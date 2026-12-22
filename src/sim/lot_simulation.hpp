@@ -333,6 +333,8 @@ private:
     std::shared_future<std::optional<content::BuildingPrices>> buildingPrices_;  // none when they can't be read
     std::optional<content::Neighborhood::LotShape> lotDescription_;
     void takeLotShape(const content::Lot& lot);
+    // The lot's fences that aren't installed (see content::replaceMissingWalls).
+    bool replaceMissingWalls(content::Lot& lot);
     std::map<std::uint16_t, std::string> floorNames_;  // the lot's floor patterns, names in lower case
     // What each floor pattern costs a route, and what the catalog holds of its floors (null when it can't be read).
     const std::map<std::string, float>& floorCosts() const;

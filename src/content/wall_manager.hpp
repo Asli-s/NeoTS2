@@ -190,7 +190,8 @@ public:
     // section there. Setting it returns false with no section there.
     std::optional<std::string> sidePattern(const WallSegment& segment) const;
     bool setSidePattern(const WallSegment& segment, const std::string& name);
-    // Either way round. False when there is none.
+    // Either way round. False when there is none. A section whose style isn't installed comes out of
+    // every layer that holds it.
     bool remove(const WallSegment& segment);
     // The fence arches' layer (wall layer 0x12, by the ids of wall graph 19), which arches need first.
     void setArches(std::vector<walllayer::Entry>* coverings) { archCoverings_ = coverings; }
@@ -222,6 +223,8 @@ public:
     // Nullopt for a style that is not a fence or half wall.
     void setFences(std::function<std::optional<Fence>(std::uint32_t style)> fenceOf) { fenceOf_ = std::move(fenceOf); }
     bool isHalfWall(std::uint32_t style) const;
+    // Whether the build scripts have the style, or the manager knows it itself. Fences are not among them.
+    static bool knownStyle(const BuildScripts& scripts, std::uint32_t style);
     std::optional<Fence> fence(std::uint32_t style) const { return fenceOf_ ? fenceOf_(style) : std::nullopt; }
     // Kept sorted by level, then x, then y, as the game keeps them.
     void setPosts(std::vector<fencepostlayer::Post>* posts) { posts_ = posts; }

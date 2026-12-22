@@ -821,6 +821,10 @@ std::optional<WallStyle> WallManager::layersOf(std::uint32_t style) const {
     return found->second;
 }
 
+bool WallManager::knownStyle(const BuildScripts& scripts, std::uint32_t style) {
+    return style == 0 || style == kInvisibleWallStyle || style == kStageWallStyle || scripts.wallStyles.contains(style) || scripts.fenceArches.contains(style);
+}
+
 // The game's every saved arch has these two numbers where a wall's sides name patterns, as an arch has
 // no sides to paint.
 constexpr std::uint16_t kArchLeft = 601, kArchRight = 21600;
@@ -1345,13 +1349,20 @@ bool WallManager::remove(const WallSegment& segment) {
         return removeArch(segment);
     }
     const std::uint32_t style = styleOf(segment);
-    const bool halfWall = isHalfWall(style);
-    const auto layers = layersOf(style);
+    const auto inLayer = [&](LayerIndex i) { return L[i] && L[i]->contains(segment); };
+    auto layers = layersOf(style);
+    const bool missing = !layers && !knownStyle(scripts_, style);
+    const bool halfWall = missing ? inLayer(kHalfWalls) || inLayer(kStageHalfWalls) : isHalfWall(style);
+    if (missing) {
+        layers.emplace();
+        layers->rendered = false;
+        layers->bearsLoad = inLayer(kLoadBearing);
+    }
     if (!layers) {
         return false;  // stage sides and invisible light blockers are not done yet
     }
     const WallStyle& d = *layers;
-    const bool fenceKind = fence(style).has_value() && !halfWall;
+    const bool fenceKind = (missing || fence(style).has_value()) && !halfWall;
     const std::int32_t id = L[kAllWalls]->idOf(segment);
     if (const auto c = coveringOf(coverings_, id); c != coverings_.end()) {
         if (!fenceKind) {
@@ -1372,7 +1383,6 @@ bool WallManager::remove(const WallSegment& segment) {
         const int kind = static_cast<int>(k);
         L[i]->remove(segment, grid, [&](const WallSegment& s) { return roomByPoint(s, kind); });
     };
-    const auto inLayer = [&](LayerIndex i) { return L[i] && L[i]->contains(segment); };
     take(kAllWalls);
     // From whichever half wall layer holds it, as a stage may have come or gone beside it since.
     if (halfWall) {

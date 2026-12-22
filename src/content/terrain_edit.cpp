@@ -570,11 +570,10 @@ bool TerrainEdit::overPool(const WallSegment& section, std::vector<TerrainRefusa
 
 // A fence at the corner that the new height would make steeper than 60 degrees.
 bool TerrainEdit::fenceBad(const TerrainCorner& c, float h, std::vector<TerrainRefusal>* refusals) const {
-    constexpr std::uint32_t kFirstFenceStyle = 0x10000;  // smaller styles are walls.txt walls
     constexpr float kSteepest = 1.7320508f;
     const float x = static_cast<float>(c.x), y = static_cast<float>(c.y);
     for (const auto& w : walls_.wallsAt(x, y, c.level)) {
-        if (w.style < kFirstFenceStyle) {
+        if (!walllayer::isFence(w.style)) {
             continue;
         }
         const float qx = w.segment.bx, qy = w.segment.by;

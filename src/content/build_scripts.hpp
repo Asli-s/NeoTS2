@@ -141,12 +141,14 @@ struct BuildScripts {
     std::string awningTextFile;
     std::uint32_t awningTextTable = 0;
     // The fences of fences.txt, in the order they first appear: each one's id, its catalog text index
-    // (-1 for none) and whether the Fences catalog may list it (no notInCatalog). Their texts are in
-    // fenceTextFile's table fenceTextTable, a price at string 3N as for walls.
+    // (-1 for none), whether the Fences catalog may list it (no notInCatalog) and its models (railModel,
+    // diagRailModel, postModel). Their texts are in fenceTextFile's table fenceTextTable, a price at
+    // string 3N as for walls.
     struct ScriptFence {
         std::uint32_t id = 0;
         int textIndex = -1;
         bool inCatalog = true;
+        std::string rail, diagonalRail, post;
     };
     std::vector<ScriptFence> fences;
     std::string fenceTextFile;

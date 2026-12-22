@@ -308,6 +308,7 @@ add_library(ts2content
     src/content/material_scripts.cpp
     src/content/nhood_catalog.cpp
     src/content/build_scripts.cpp
+    src/content/missing_walls.cpp
     src/content/wall_manager.cpp
     src/content/floor_edit.cpp
     src/content/awnings.cpp
@@ -435,9 +436,6 @@ add_library(ts2sim
     src/sim/talent_badges.cpp
     src/sim/floor_support.cpp
     src/sim/placement_ground.cpp
-    src/sim/placement_errors.cpp
-    src/sim/lot_simulation_placement.cpp
-    src/sim/snow_depth.cpp
     src/sim/placement_errors.cpp
     src/sim/lot_simulation_placement.cpp
     src/sim/snow_depth.cpp

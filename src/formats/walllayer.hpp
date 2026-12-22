@@ -14,6 +14,13 @@ struct Entry {
     std::uint16_t right = 0;
 };
 
+// Whether a type is a fence or half wall: a GUID, or the plain picket fence of fences.txt, which
+// stands in for fences that aren't installed.
+constexpr std::uint32_t kFirstFenceGuid = 0x10000, kPicketFence = 2;
+constexpr bool isFence(std::uint32_t type) {
+    return type >= kFirstFenceGuid || type == kPicketFence;
+}
+
 // cWallLayer (resource type 0x8A84D7B0).
 std::vector<Entry> parse(std::span<const std::uint8_t> data);
 

@@ -42,9 +42,9 @@ std::shared_ptr<const ts2::scene::lotshadow::Grid> LotCasters::heightsOf(const L
     try {
         using namespace ts2::scene;
         const auto saved = ts2::content::loadLot(lot.file);
-        // Fences are coverings past 0x10000. Their height comes from their models, which are not read
+        // The height of fences comes from their models, which are not read
         // here, so they cast nothing onto other lots until the lot itself is lit.
-        const auto in = lotshadow::fromLot(saved, [](std::uint32_t covering) { return covering >= 0x10000 ? std::optional<float>(0.0f) : std::nullopt; }, pagodas);
+        const auto in = lotshadow::fromLot(saved, [](std::uint32_t covering) { return ts2::walllayer::isFence(covering) ? std::optional<float>(0.0f) : std::nullopt; }, pagodas);
         auto inLot = sun;
         lot.place.rigidInverse().apply(inLot.data(), false);
         grid = std::make_shared<const lotshadow::Grid>(lotshadow::heights(in, inLot));

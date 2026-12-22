@@ -71,9 +71,7 @@ WallTiles coveredBy(const content::Lot& lot, Keep keep) {
 } // namespace
 
 WallTiles WallTiles::builtWalls(const content::Lot& lot) {
-    // Coverings below this are wall styles. Above, it is a fence's GUID.
-    constexpr std::uint32_t kFirstFenceGuid = 0x10000;
-    return coveredBy(lot, [](std::uint32_t type) { return type < kFirstFenceGuid; });
+    return coveredBy(lot, [](std::uint32_t type) { return !walllayer::isFence(type); });
 }
 
 WallTiles WallTiles::coveredWalls(const content::Lot& lot) {

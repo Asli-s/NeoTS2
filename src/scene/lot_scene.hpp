@@ -40,8 +40,8 @@ LotSceneStats addLot(SceneBuilder& builder, const std::filesystem::path& lot, bo
 // The same with the lot already loaded from that package (content::loadLot), its missing types replaced
 // (useFallbackTypes below).
 LotSceneStats addLot(SceneBuilder& builder, const content::Lot& loaded, const std::filesystem::path& lot, bool logObjects = false);
-// Gives the lot's objects of types `assets` doesn't have their fallback types (see
-// content::useFallbackTypes).
+// Gives the lot's objects of types `assets` doesn't have their fallback types, and does the same for
+// its fences (see content::useFallbackTypes and content::replaceMissingWalls).
 void useFallbackTypes(content::Lot& lot, Assets& assets);
 // The middle of a tile edge a door or window stands in, on the lot's axes, its grid level and the
 // object it belongs to (a multi-tile object's lead).

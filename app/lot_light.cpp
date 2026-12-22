@@ -186,8 +186,8 @@ void workOut(LotLight& l, ts2::scene::Scene& target) {
     if (gPortals.load()) {
         in.portals = l.found.portals;
     }
-    // Fences (coverings past 0x10000) and wall styles that don't block light let it through.
-    in.blocksLight = [&base](std::uint32_t covering) { return covering < 0x10000 && !base.clearWalls.contains(covering); };
+    // Fences and wall styles that don't block light let it through.
+    in.blocksLight = [&base](std::uint32_t covering) { return !ts2::walllayer::isFence(covering) && !base.clearWalls.contains(covering); };
     if (!base.halfWalls.empty()) {
         in.halfWall = [&base](std::uint32_t covering) { return base.halfWalls.contains(covering); };
     }

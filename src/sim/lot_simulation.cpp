@@ -17,12 +17,14 @@
 #include "content/recolour_catalog.hpp"
 #include "content/install.hpp"
 #include "content/lot.hpp"
+#include "content/missing_walls.hpp"
 #include "scene/lot_parts.hpp"
 #include "content/neighborhood.hpp"
 #include "content/scripts.hpp"
 #include "content/wants.hpp"
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
+#include "formats/propset.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/lot_description.hpp"
 #include "formats/object_archive.hpp"
@@ -104,6 +106,26 @@ std::vector<content::WantResource> modWantResources(content::ResourceIndex& inde
             out.push_back({r.entry.key, index.read(r)});
         } catch (const std::exception& ex) {
             diag::warnOnce(std::string("wants: a mod's want that can't be read is left out: ") + ex.what());
+        }
+    }
+    return out;
+}
+
+// The GUIDs of the fences and half walls among the player's mods.
+std::set<std::uint32_t> modFences(content::ResourceIndex& index) {
+    constexpr std::uint32_t kFenceProperties = 0x2CB230B8;
+    std::set<std::uint32_t> out;
+    for (const auto& r : index.resources()) {
+        if (r.entry.key.type != kFenceProperties) {
+            continue;
+        }
+        try {
+            const auto properties = propset::parse(index.read(r));
+            if (const auto guid = properties.find("guid"); guid != properties.end()) {
+                out.insert(static_cast<std::uint32_t>(std::strtoull(guid->second.c_str(), nullptr, guid->second.starts_with("0x") ? 16 : 10)));
+            }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("fences: a mod's fence that can't be read is left out: ") + ex.what());
         }
     }
     return out;
@@ -289,6 +311,9 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         const ObjectType* type = code_.objectType(guid);
         return type != nullptr && type->definition.field(objd::field::kType) != kPersonType;
     });
+    products_ = content::findProducts(install);
+    buildScripts_ = content::loadBuildScripts(products_);
+    const bool wallsReplaced = replaceMissingWalls(readLot);
     lot_ = std::make_shared<const content::Lot>(std::move(readLot));
     // Held here too, as the route world lets lot_ go when a load script first needs it.
     const std::shared_ptr<const content::Lot> held = lot_;
@@ -296,6 +321,20 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     objectModels_ = saved.objectModels;
     savedJoints_ = saved.savedJoints;
     report_ = buildWorld(saved, code_, world_);
+    if (wallsReplaced) {
+        std::vector<std::int16_t> ids;
+        world_.nextAfter(0, [&](const SimObject& o) {
+            ids.push_back(o.id);
+            return false;
+        });
+        for (const std::int16_t id : ids) {
+            constexpr std::size_t kRoomField = 0x1D;
+            SimObject* o = world_.find(id);
+            if (o != nullptr && o->data[kRoomField] != -1 && o->x >= 0 && o->y >= 0) {
+                world_.updateRoom(*o);
+            }
+        }
+    }
     // An object with its fallback type has that type's model, not a saved one.
     for (const content::LotObject& o : saved.objects) {
         const SimObject* object = o.fallback ? world_.find(static_cast<std::int16_t>(o.id)) : nullptr;
@@ -311,8 +350,6 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         savedGuids_.emplace(static_cast<std::uint32_t>(o.id), o.definition.guid());
         return false;
     });
-    products_ = content::findProducts(install);
-    buildScripts_ = content::loadBuildScripts(products_);
     buildingPrices_ = std::async(std::launch::async, [install, products = products_, scripts = buildScripts_]() -> std::optional<content::BuildingPrices> {
                           try {
                               return content::loadBuildingPrices(install, products, scripts);
@@ -639,6 +676,29 @@ void LotSimulation::enterLiveMode(const content::Lot& lot) {
     }
 }
 
+bool LotSimulation::replaceMissingWalls(content::Lot& lot) {
+    const auto anyFence = [](const auto& coverings) { return std::ranges::any_of(coverings, [](const auto& c) { return walllayer::isFence(c.type); }); };
+    std::set<std::uint32_t> known, halfWalls, greenhouse;
+    if (anyFence(lot.savedWallCoverings) || !lot.fencePosts.empty()) {
+        known = content::loadFencesWith(products_, "guid");
+        halfWalls = content::loadFencesWith(products_, "ishalfwall");
+        greenhouse = content::loadGreenhouseFences(products_);
+        known.merge(modFences(index_));
+        for (const auto& fence : buildScripts_.fences) {
+            known.insert(fence.id);
+        }
+    }
+    return content::replaceMissingWalls(lot, buildScripts_, [&](std::uint32_t style) -> std::optional<content::WallManager::Fence> {
+        if (!known.contains(style)) {
+            return std::nullopt;
+        }
+        content::WallManager::Fence fence;
+        fence.halfWall = halfWalls.contains(style);
+        fence.greenhouse = greenhouse.contains(style);
+        return fence;
+    });
+}
+
 void LotSimulation::takeLotShape(const content::Lot& lot) {
     if (lot.worldBounds) {
         const auto& b = *lot.worldBounds;
@@ -658,10 +718,9 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
     {
         // A wall style stops Sims by its blocksLocomotion, a fence unless Sims may walk over it. A
         // covering the catalog doesn't have stops them.
-        constexpr std::uint32_t kFirstFenceGuid = 0x10000;
         const std::set<std::uint32_t> walkOver = content::loadWalkOverFences(products_);
         world_.setNearWalls(WallTiles::stoppingWalls(lot, [&](std::uint32_t covering) {
-            if (covering >= kFirstFenceGuid) {
+            if (walllayer::isFence(covering)) {
                 return !walkOver.contains(covering);
             }
             const auto style = buildScripts_.wallStyles.find(covering);
@@ -670,8 +729,7 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
     }
     const std::set<std::uint32_t> greenhouse = content::loadGreenhouseFences(products_);
     world_.setLoadWalls(WallTiles::wallsCovered(lot, [this, &greenhouse](std::uint32_t covering) {
-        constexpr std::uint32_t kFirstFenceGuid = 0x10000;
-        if (covering >= kFirstFenceGuid) {
+        if (walllayer::isFence(covering)) {
             return greenhouse.contains(covering);
         }
         const auto style = buildScripts_.wallStyles.find(covering);

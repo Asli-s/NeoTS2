@@ -398,6 +398,12 @@ void BuildScripts::addFences(std::string_view text) {
             fence->textIndex = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
         } else if (key == "notInCatalog") {
             fence->inCatalog = false;
+        } else if (key == "railModel") {
+            fence->rail = value;
+        } else if (key == "diagRailModel") {
+            fence->diagonalRail = value;
+        } else if (key == "postModel") {
+            fence->post = value;
         }
     });
 }

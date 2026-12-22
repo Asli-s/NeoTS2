@@ -1243,6 +1243,11 @@ void Assets::readCatalog() {
     for (const auto& [id, p] : scripts_.roofPatterns) {
         roofPatterns_[id] = {p.top, p.under, p.edges, p.trim};
     }
+    // By the notes in fences.txt, a fence holds nothing up unless it says so, and none there does. The
+    // game's files have no models for the picket fence, so it stands unseen, as in the original.
+    for (const auto& f : scripts_.fences) {
+        fences_[f.id] = {f.rail, f.diagonalRail, f.post, false, false, false, false, f.post.empty() ? 0 : 1, false};
+    }
     for (const auto& r : catalog_.resources()) {
         const auto type = r.entry.key.type;
         if (type != kPatternProperties && type != kFenceProperties && type != kRoofProperties) {

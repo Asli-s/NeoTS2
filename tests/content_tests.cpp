@@ -11,6 +11,7 @@
 #include "content/storeys.hpp"
 #include "content/stair_plan.hpp"
 #include "content/lot_build_save.hpp"
+#include "content/missing_walls.hpp"
 #include "content/cliff_paint.hpp"
 #include "content/seabed_paint.hpp"
 #include "formats/terrain.hpp"
@@ -165,6 +166,9 @@ void buildScriptsReadPatternsAndWallStyles() {
     b.addFences("fence 2\ncatalogTextIndex 1\n");
     CHECK(b.fenceTextFile == "build" && b.fenceTextTable == 143 && b.fences.size() == 2);
     CHECK(b.fences[0].id == 2 && b.fences[0].inCatalog && b.fences[0].textIndex == 1);
+    ts2::content::BuildScripts picket;
+    picket.addFences("fence 2\nrailModel \"rail\"\ndiagRailModel \"diagonal\"\npostModel \"post\"\n");
+    CHECK(picket.fences.size() == 1 && picket.fences[0].rail == "rail" && picket.fences[0].diagonalRail == "diagonal" && picket.fences[0].post == "post");
     CHECK(b.fences[1].id == 7 && b.fences[1].inCatalog && b.fences[1].textIndex == 4);
 }
 
@@ -3515,6 +3519,70 @@ void halfWallRunsPutUpPosts() {
 
 }
 
+void missingFencesBecomeTheirStandInOrGo() {
+    using namespace ts2::content;
+    constexpr std::uint32_t kSide = 8;
+    constexpr std::uint32_t kGone = 0x0A000001, kSwapped = 0x0A000002, kHalf = 0x0A000003, kKept = 0x0A000004, kPicket = ts2::walllayer::kPicketFence;
+    Lot lot;
+    lot.worldBounds = WorldBounds{0, 0, 0, kSide - 1, kSide - 1, 1};
+    for (const std::uint32_t instance : {5u, 6u, 7u, 22u, 24u, 25u, 31u}) {
+        ts2::wallgraph::WallGraph g;
+        g.width = g.height = static_cast<std::int32_t>(kSide);
+        g.levels = 2;
+        g.rooms = {0};
+        lot.wallLayers[instance] = g;
+    }
+    lot.roomGraph = lot.wallLayers.at(5);
+    for (const std::uint32_t instance : {9u, 10u, 11u}) {
+        ts2::array3d::Array3D g;
+        g.width = g.height = kSide;
+        g.levels = 2;
+        g.elementSize = 8;
+        g.elements.assign(std::size_t{kSide} * kSide * 2 * 8, 0);
+        lot.grids[instance] = g;
+    }
+    BuildScripts scripts;
+    scripts.addWallStyles("wall 1\ndefaultPattern \"blank\"\n");
+    const auto fences = [](bool all) {
+        return [all](std::uint32_t style) -> std::optional<WallManager::Fence> {
+            WallManager::Fence fence;
+            fence.halfWall = style == kHalf;
+            return style == kPicket || style == kKept || (all && style >= ts2::walllayer::kFirstFenceGuid) ? std::optional(fence) : std::nullopt;
+        };
+    };
+    {
+        WallManager walls(lot.wallLayers, lot.grids, lot.savedWallCoverings, lot.wallPatterns, {0, 0, 0, kSide - 1, kSide - 1, 1}, scripts);
+        walls.setFences(fences(true));
+        for (const auto& s : {WallSegment{1, 1, 2, 1, 0}, {2, 1, 2, 2, 0}, {2, 2, 1, 2, 0}, {1, 2, 1, 1, 0}}) {
+            CHECK(walls.add(kGone, "", "", s));
+        }
+        for (const auto& s : {WallSegment{4, 4, 5, 4, 0}, {5, 4, 5, 5, 0}, {5, 5, 4, 5, 0}, {4, 5, 4, 4, 0}}) {
+            CHECK(walls.add(kSwapped, "", "", s));
+        }
+        CHECK(walls.add(kHalf, "blue", "red", {1, 6, 2, 6, 0}) && walls.add(kKept, "", "", {6, 1, 7, 1, 0}) && walls.add(1, "blue", "blank", {3, 6, 4, 6, 0}));
+        walls.save();
+    }
+    refreshRoomWalls(lot);
+    lot.standInWalls = {{kSwapped, kPicket}, {kHalf, kPicket}, {kKept, kPicket}, {1, 99}};
+    lot.fencePosts = {{0, 1, 1, kGone}, {0, 4, 4, kSwapped}, {0, 6, 1, kKept}};
+    CHECK(lot.roomGraph->rooms.size() == 3 && lot.wallCoverings.size() == 11 && lot.wallLayers.at(25).walls.size() == 1);
+    const Lot before = lot;
+    CHECK(!replaceMissingWalls(lot, scripts, fences(true)) && lot.savedWallCoverings.size() == 11 && lot.fencePosts.size() == 3);
+    CHECK(!replaceMissingWalls(lot, BuildScripts{}, fences(false)) && lot.savedWallCoverings.size() == 11);
+    CHECK(replaceMissingWalls(lot, scripts, fences(false)));
+    const auto count = [&](std::uint32_t style) { return std::ranges::count(lot.wallCoverings, style, &ts2::walllayer::Entry::type); };
+    CHECK(lot.wallCoverings.size() == 7 && count(kPicket) == 5 && count(kKept) == 1 && count(1) == 1);
+    CHECK(lot.roomGraph->rooms.size() == 2 && lot.roomGraph->walls.size() == 7 && lot.wallLayers.at(24).walls.size() == 7);
+    CHECK(lot.wallLayers.at(25).walls.empty() && lot.wallLayers.at(22).walls.size() == 1);
+    CHECK(lot.fencePosts.size() == 1 && lot.fencePosts.front().fence == kKept);
+    CHECK(std::ranges::none_of(lot.wallPatterns, [](const auto& p) { return p.second.name == "red"; }));
+    CHECK(std::ranges::any_of(lot.wallPatterns, [](const auto& p) { return p.second.name == "blue"; }));
+    CHECK(!replaceMissingWalls(lot, scripts, fences(false)));
+    lot = before;
+    lot.standInWalls.clear();
+    CHECK(replaceMissingWalls(lot, scripts, fences(false)) && lot.wallCoverings.size() == 2 && lot.roomGraph->rooms.size() == 1);
+}
+
 // Fences go in the rooms' graph and the graph of every wall, with no patterns, and greenhouse fences
 // also hold up the storey above. A fence arch goes in its own graph and layer only, with a post at
 // every corner of its run, in its own style.
@@ -3885,6 +3953,7 @@ std::vector<Test> contentTests() {
         {"objects stand on their storey when grids start below the ground", objectsStandOnTheirStoreyWhenGridsStartBelowTheGround},
         {"build scripts read patterns and wall styles", buildScriptsReadPatternsAndWallStyles},
         {"fences and arches go in their graphs", fencesAndArchesGoInTheirGraphs},
+        {"missing fences become their stand-in or go", missingFencesBecomeTheirStandInOrGo},
         {"the build catalog's sort matches the game's", catalogSortMatchesTheGame},
         {"a staircase builds as the game does", staircaseBuildsAsTheGameDoes},
         {"the terrain brush picks pixels as the game does", terrainBrushPicksPixelsAsTheGame},

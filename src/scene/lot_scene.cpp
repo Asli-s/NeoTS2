@@ -3,6 +3,7 @@
 
 #include "content/awnings.hpp"
 #include "content/lot.hpp"
+#include "content/missing_walls.hpp"
 #include "content/neighborhood.hpp"
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
@@ -683,8 +684,8 @@ void LotSceneBuilder::collectWalls() {
             }
         }
         const auto style = fence != nullptr ? styles.end() : styles.find(covering->second->type);
-        // A type that is neither a fence nor a wall style, such as a removed custom fence, is drawn as
-        // nothing at all, as the game draws a style it doesn't have.
+        // A type that is neither a fence nor a wall style is drawn as nothing at all, as the game draws a
+        // style it doesn't have.
         if (fence == nullptr && style == styles.end()) {
             continue;
         }
@@ -1330,6 +1331,13 @@ void useFallbackTypes(content::Lot& lot, Assets& assets) {
     content::useFallbackTypes(lot, [&assets](std::uint32_t guid) {
         const auto* definition = assets.objectDefinition(guid);
         return definition != nullptr && definition->field(objd::field::kType) != objt::kPersonKind;
+    });
+    (void)content::replaceMissingWalls(lot, assets.buildScripts(), [&assets](std::uint32_t style) -> std::optional<content::WallManager::Fence> {
+        const auto* fence = assets.fence(style);
+        if (fence == nullptr) {
+            return std::nullopt;
+        }
+        return content::WallManager::Fence{fence->halfWall, fence->postSpacing, 0, fence->bearsLoad, fence->greenhouse};
     });
 }
 

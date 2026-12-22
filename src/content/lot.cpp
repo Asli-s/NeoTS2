@@ -30,8 +30,6 @@ namespace {
 
 constexpr std::size_t kObjectIdField = 0x0B;
 constexpr std::uint32_t kRoomGraphInstance = 5;
-// The graph of the lot's actual walls and fences. The wall covering layer names its walls.
-constexpr std::uint32_t kWallGraphInstance = 24;
 
 // cWorldDB: the usual 64-byte name, class id, version and class name, then six ints. Versions from 7
 // add a flag and, when it is set, a string after them, which nothing reads.
@@ -408,6 +406,10 @@ Lot loadLot(const std::filesystem::path& path) {
                 lot.wallCoverings = walllayer::parse(package.read(e));
             } catch (const std::exception& ex) {
                 lot.problems.push_back({e.key.instance, std::string("wall layer: ") + ex.what()});
+            }
+        } else if (e.key.type == lotrecords::kPairTableType && e.key.instance == kStandInWallsInstance) {
+            if (const auto table = lotrecords::readPairTable(package.read(e), false)) {
+                lot.standInWalls.insert(table->numbers.begin(), table->numbers.end());
             }
         } else if (e.key.type == types::kFencePostLayer) {
             try {

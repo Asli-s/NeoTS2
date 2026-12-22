@@ -30,9 +30,6 @@ constexpr double kJointGap = 1.05 * 3.14159265358979323846;
 constexpr int kWallType = 15, kWallPaddingType = 14;
 constexpr int kFenceType = 13, kFencePaddingType = 12;
 
-// Wall coverings below this are wall styles. Above, they are a fence's GUID.
-constexpr std::uint32_t kFirstGuid = 0x10000;
-
 enum class Barrier { None, Wall, Fence };
 
 // Post types: the post and the padding around it (as for walls).
@@ -124,7 +121,7 @@ std::vector<RouteItem> wallRouteItems(const wallgraph::WallGraph& rooms, const s
             return stagePlaces.contains(place) ? Barrier::Wall : Barrier::None;  // else it only divides rooms
         }
         const std::uint32_t covering = it->second;
-        if (covering < kFirstGuid) {
+        if (!walllayer::isFence(covering)) {
             return Barrier::Wall;
         }
         return fenceBlocks(covering) ? Barrier::Fence : Barrier::None;
