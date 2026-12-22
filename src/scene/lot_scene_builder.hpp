@@ -58,6 +58,7 @@ constexpr std::size_t kFacingData = 1, kContainerData = 2, kSlotData = 3, kFlags
 
 // The pool's edge (wall style 0x1D) lets light through by walls.txt but the game treats it as stopping it.
 constexpr std::uint32_t kPoolEdgeStyle = 0x1D;
+constexpr std::uint32_t kFoundationStyle = 0x17;
 
 // The turn of a saved facing: direction d faces 180 - 45d degrees (0 along -X, 6 along -Y), and
 // models face +Y.

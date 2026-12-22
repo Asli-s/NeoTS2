@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstddef>
 #include <numbers>
+#include <optional>
+#include <span>
 
 namespace ts2::scene::lotlightmaps {
 
@@ -54,13 +56,13 @@ lightmaptexels::OutdoorTexel floorTexel(const Sunlight& sun, int level, int tx, 
 
 // A wall face turned to the sun: each texel's point on the face, an eighth of a tile out from it,
 // against the shadow. The bottom of the face is at the lower of its ends' floors, its height whole
-// storeys up to the floor above.
-void shadeWall(std::vector<walllight::Pixel>& texels, lightmaptexels::Size size, const Sunlight& sun, const lightmaptexels::Outdoor& outdoor,
-               int level, const walllight::Segment& seg, const std::array<float, 3>& n) {
+// metres up to the floor above, or `metres` where it reaches a roof instead.
+void shadeWall(std::span<walllight::Pixel> texels, lightmaptexels::Size size, const Sunlight& sun, const lightmaptexels::Outdoor& outdoor,
+               int level, const walllight::Segment& seg, const std::array<float, 3>& n, std::optional<int> metres) {
     const auto& lot = *sun.lot;
     const float bottom = std::min(lotshadow::elevation(lot, seg.x0, seg.y0, level), lotshadow::elevation(lot, seg.x1, seg.y1, level));
     const float top = std::max(lotshadow::elevation(lot, seg.x0, seg.y0, level + 1), lotshadow::elevation(lot, seg.x1, seg.y1, level + 1));
-    const float height = std::ceil(top - bottom);
+    const float height = metres ? static_cast<float>(*metres) : std::ceil(top - bottom);
     const bool small = size.width == 4 && size.height == 8;
     const float u0 = small ? -0.25f : 0.0f, du = small ? 0.5f : static_cast<float>(1.0 / (size.width - 1));
     const float v0 = small ? -1.0f / 12 : 0.0f, dv = small ? 1.0f / 6 : static_cast<float>(1.0 / (size.height - 1));
@@ -384,7 +386,10 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
             const auto& r = rect->second;
             const lightmaptexels::Size size{r.x1 - r.x0, r.y1 - r.y0};
             const auto& ambient = run.room == 0 ? light.walls.outsideAmbient : std::array<float, 3>{0, 0, 0};
-            auto texels = lightmaptexels::panelTexels(seg.texels, size, ambient, 0.5f, false, light.walls.falloffScale);
+            const auto attic = maps.atticFaces.find(key);
+            const std::optional<int> metres = attic != maps.atticFaces.end() ? std::optional(attic->second) : std::nullopt;
+            const bool inAttic = metres && run.room != 0;
+            auto texels = lightmaptexels::panelTexels(seg.texels, size, ambient, 0.5f, inAttic, light.walls.falloffScale);
             if (texels.size() != static_cast<std::size_t>(size.width) * static_cast<std::size_t>(size.height)) continue;
             auto keep = [&] {
                 for (int row = 0; row < size.height; ++row) {
@@ -396,17 +401,21 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
             };
             if (run.room > 0) {
                 lightmaptexels::addRoomLight(texels, roomAdd(run.room));
-                keep();
-            } else {
-                keep();
+            }
+            keep();
+            // The sun and the sky light the faces outdoors, and in an attic the part above a storey's height.
+            const int litFrom = run.room > 0 ? 3 * size.width : 0;
+            if (run.room == 0 || (inAttic && size.height > litFrom)) {
+                const lightmaptexels::Size lit{size.width, size.height - litFrom};
+                const auto part = std::span(texels).subspan(static_cast<std::size_t>(litFrom) * static_cast<std::size_t>(size.width));
                 const float dx = seg.x1 - seg.x0, dy = seg.y1 - seg.y0, len = std::sqrt(dx * dx + dy * dy);
                 if (len > 0) {
                     const std::array<float, 3> n{dy / len, -dx / len, 0};
                     const auto& sunDir = settings.outdoor.lights.empty() ? std::array<float, 3>{0, 0, 1} : settings.outdoor.lights.front().direction;
                     if (sunlight && sunlight->shadow && sunlight->lot && n[0] * sunDir[0] + n[1] * sunDir[1] > 0) {
-                        shadeWall(texels, size, *sunlight, settings.outdoor, run.level, seg, n);
+                        shadeWall(part, lit, *sunlight, settings.outdoor, run.level, seg, n, metres);
                     } else {
-                        lightmaptexels::addRoomLight(texels, lightmaptexels::outdoorAdd(settings.outdoor, n));
+                        lightmaptexels::addRoomLight(part, lightmaptexels::outdoorAdd(settings.outdoor, n));
                     }
                 }
             }

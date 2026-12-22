@@ -231,6 +231,7 @@ WallUploads putRebuiltWalls(Scene& lot, Scene& rebuilt, const std::vector<std::s
         auto& maps = *lot.lightMaps;
         maps.wallRects = rebuilt.lightMaps->wallRects;
         maps.wallSlots = rebuilt.lightMaps->wallSlots;
+        maps.atticFaces = rebuilt.lightMaps->atticFaces;
         maps.outdoorFaces = rebuilt.lightMaps->outdoorFaces;
         int bottom = 0;
         for (const auto& [key, r] : maps.wallRects) {

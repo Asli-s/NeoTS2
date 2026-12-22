@@ -1346,6 +1346,37 @@ void lotLightingIsWorkedOutAsTheGame() {
     CHECK(floorMap[(3 * 16 + 3) * 4] > floorMap[(3 * 16 + 12) * 4] && floorMap[3] == 255 && scene.images[1].rgba[0] == 128);
     lotlightmaps::fill(scene, lotlighting::Result{}, *s);  // nothing worked out: nothing changes
     CHECK(scene.images[0].rgba == floorMap);
+    {
+        Scene attic;
+        attic.images.resize(1);
+        attic.images[0].width = 16;
+        attic.images[0].height = 32;
+        attic.images[0].rgba.assign(16 * 32 * 4, 0);
+        attic.lightMaps.emplace();
+        attic.lightMaps->walls = 0;
+        const std::array<int, 5> inside{0, 0, 0, 1, 0}, outside{0, 1, 0, 0, 0};
+        attic.lightMaps->wallRects = {{inside, {0, 0, 8, 32}}, {outside, {8, 0, 16, 32}}};
+        attic.lightMaps->atticFaces = {{inside, 4}, {outside, 4}};
+        lotlighting::Result lit;
+        for (const bool in1 : {true, false}) {
+            walllight::Run run;
+            run.room = in1 ? 1 : 0;
+            walllight::Segment seg;
+            seg.x0 = in1 ? 0.0f : 1.0f;
+            seg.x1 = in1 ? 1.0f : 0.0f;
+            for (auto& c : seg.texels) c.fill({128, 128, 128, 255});
+            run.segments.push_back(seg);
+            lit.walls.runs.push_back(run);
+        }
+        lotlighting::Settings plain = *s;
+        plain.outdoor = {};
+        plain.outdoor.skylight = {0.25f, 0.25f, 0.25f};
+        const auto sky = lightmaptexels::outdoorAdd(plain.outdoor, {0, -1, 0}).r;
+        lotlightmaps::fill(attic, lit, plain);
+        const auto red = [&](int x, int row) { return attic.images[0].rgba[static_cast<std::size_t>(((31 - row) * 16 + x) * 4)]; };
+        CHECK(sky > 0 && red(3, 0) == 64 && red(3, 23) == 64 && red(3, 24) == sky && red(3, 31) == sky);
+        CHECK(red(11, 0) == 64 + sky && red(11, 24) < 64 + sky && red(11, 31) > sky);
+    }
 
     // The lamps' light on the ground around the lot: a lamp outdoors lights the skirt beside the lot
     // more than 16 tiles out, and the skirt ground (not the sea) reads it from the lot's place.
@@ -1668,6 +1699,21 @@ void lightMapTexelsAreWrittenAsTheGame() {
     auto outdoors = lightmaptexels::floorTexels(lit, fill);
     lightmaptexels::addRoomLight(outdoors, lit, [](std::int16_t) { return Pixel{10, 10, 10, 0}; });
     CHECK(outdoors.at(0, 0)->r == 64);
+    for (const int level : {0, 1}) {
+        auto split = tile(level);
+        split.tiles[0].diagonal = 1;
+        for (auto& c : split.cells) {
+            c.halves[0].light = {0.25f, 0.25f, 0.25f};
+            c.halves[1] = c.halves[0];
+            c.halves[1].light = {0.75f, 0.75f, 0.75f};
+            c.halves[0].room = 1;
+            c.halves[1].room = 2;
+        }
+        auto halves = lightmaptexels::floorTexels(split, fill);
+        lightmaptexels::addRoomLight(halves, split, [](std::int16_t room) { return room == 1 ? Pixel{10, 10, 10, 0} : Pixel{20, 20, 20, 0}; });
+        CHECK(halves.at(2, 1)->r == 64 + 10 && halves.at(6, 5)->r == 192 + 20);
+        CHECK(halves.at(3, 4)->r == (level == 0 ? 64 : 192) + 10);
+    }
 
     // Sunlight outdoors, with the day state's lights: the game's sunlit lot ground is 165, 159, 136.
     auto normalized = [](float x, float y, float z) {

@@ -306,6 +306,7 @@ struct ThickWall {
     float cutHeight = kCutWallHeight;  // how high it and the walls it meets stand when cut down
     bool stageSide = false;  // a stage's side, which takes the foot of a wall face's light
     bool toRoof = false;   // an attic wall: up to the roof over it (see WallCeiling)
+    bool foundation = false;  // a foundation's side, from the ground to its floor
     bool roomLeft = false, roomRight = false;  // a room, not outdoors, on that side
     // Indoors on that side by the game's room layer 0, which counts balconies and decks as outdoors.
     // Cutaway decides by it.
@@ -482,11 +483,19 @@ using LightRect = std::array<float, 4>;
 // ground plan, its ends too). With `cutHeight` they are cut down to that
 // height above its bottom, otherwise up to its ceiling. With `lightRects` (left, right side), the
 // sides also get light-map coordinates as the game lays them: along the face from its start to
-// its end (cut short at inside corners), from the bottom of the rect up a storey. `loweredEnds` says
+// its end (cut short at inside corners), from the bottom of the rect up a storey, or up the wall's height
+// in whole metres. Cut down, a wall shows its whole light squeezed into what stands. `loweredEnds` says
 // which ends are cut down (1 the start, 2 the end). With one of them, the top slopes from the other
 // end down to the middle.
 void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w, int topMaterial, float cutHeight = 0,
                   const std::array<std::optional<LightRect>, 2>* lightRects = nullptr, int loweredEnds = 3);
+
+// How many whole metres high a wall stands between its lowest bottom and its highest top end.
+int metresHigh(const ThickWall& w);
+
+// How many metres of light each of a wall's faces has in the light map, 1 to 4: a storey's three, except
+// for foundations and attic walls, which have their own height.
+int lightMetres(const ThickWall& w);
 
 // The materials a roof is drawn with.
 struct RoofLook {

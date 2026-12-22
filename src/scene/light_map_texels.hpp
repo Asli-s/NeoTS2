@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <vector>
 
 namespace ts2::scene::lightmaptexels {
@@ -45,7 +46,7 @@ walllight::Pixel roomAdd(const std::array<float, 3>& unlitColor, float share);
 // On a tile split by a diagonal wall each half takes its own room.
 void addRoomLight(FloorImage& image, const floorlight::Grid& grid, const std::function<walllight::Pixel(std::int16_t room)>& add);
 // Adds a byte to every texel of a wall face's rect, saturating.
-void addRoomLight(std::vector<walllight::Pixel>& panel, const walllight::Pixel& add);
+void addRoomLight(std::span<walllight::Pixel> panel, const walllight::Pixel& add);
 
 // The sunlight the game adds to the light maps of floors and wall faces outdoors: each of the
 // lighting state's outdoor lights (the sun first, times how much of it gets past the buildings'

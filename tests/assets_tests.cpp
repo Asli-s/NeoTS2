@@ -223,6 +223,56 @@ void neighborhoodBuildingMaterialsShowByDayOrNight() {
     std::filesystem::remove_all(root);
 }
 
+void wallsReadTheirLightFromTheFloorUp() {
+    auto resources = testres::squareModel("mod");
+    resources.push_back({testres::keyOf(testres::kTxmt, "brick_txmt"), testres::material("brick_txmt", "StandardMaterial", {})});
+    const auto root = testres::gameFolder("neots2-wall-light-test", resources);
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        const int brick = builder.material("brick");
+        using ts2::scene::ThickWall;
+        const std::array<std::optional<ts2::scene::LightRect>, 2> rects{ts2::scene::LightRect{0, 0, 1, 1}, ts2::scene::LightRect{0, 0, 1, 1}};
+        const auto lightAt = [&](const ThickWall& wall, float cut, bool top) {
+            std::vector<ThickWall> walls{wall};
+            ts2::scene::joinWalls(walls);
+            ts2::scene::Surfaces surfaces;
+            ts2::scene::addThickWall(builder, surfaces, walls.front(), 1000, cut, &rects);
+            const auto& p = surfaces[brick];
+            CHECK(p.lightUvs.size() * 3 == p.positions.size() * 2 && !p.lightUvs.empty());
+            float z = top ? -100.0f : 100.0f, light = -1;
+            for (std::size_t i = 0; i < p.lightUvs.size() / 2; ++i) {
+                if (const float at = p.positions[i * 3 + 2]; top ? at > z : at < z) {
+                    z = at;
+                    light = p.lightUvs[i * 2 + 1];
+                }
+            }
+            return light;
+        };
+        const auto near = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+        ThickWall w;
+        w.q = {0, 0, 1, 0, 0, 3, 0, 3};
+        w.points = {1, 2};
+        w.left = w.right = "brick";
+        CHECK(near(lightAt(w, 0, false), 1) && near(lightAt(w, 0, true), 0) && ts2::scene::lightMetres(w) == 3);
+        CHECK(near(lightAt(w, 0.2f, false), 1) && near(lightAt(w, 0.2f, true), 0));
+        w.foundation = true;
+        w.q = {0, 0, 1, 0, 0, 0.75f, 0, 0.75f};
+        CHECK(near(lightAt(w, 0, false), 1) && near(lightAt(w, 0, true), 0.25f) && ts2::scene::lightMetres(w) == 1);
+        w.q = {0, 0, 1, 0, 0, 0.75f, -0.5f, 0.75f};
+        CHECK(near(lightAt(w, 0, false), 1) && near(lightAt(w, 0, true), 0.375f) && ts2::scene::lightMetres(w) == 2);
+        w.foundation = false;
+        w.toRoof = w.coveringFromBottom = true;
+        w.q = {0, 0, 1, 0, 0, 3.5f, 0, 3.5f};
+        CHECK(near(lightAt(w, 0, true), 0.125f) && ts2::scene::lightMetres(w) == 4 && ts2::scene::metresHigh(w) == 4);
+        w.q = {0, 0, 1, 0, 0, 5.5f, 0, 5.5f};
+        CHECK(near(lightAt(w, 0, true), 1 - 5.5f / 6) && ts2::scene::lightMetres(w) == 4 && ts2::scene::metresHigh(w) == 6);
+        w.q = {0, 0, 1, 0, 0, 3, 0, 3};
+        CHECK(near(lightAt(w, 0, true), 0) && ts2::scene::lightMetres(w) == 3);
+    }
+    std::filesystem::remove_all(root);
+}
+
 // A wall whose floor is higher at its middle bends there: its sides, their paint and its top.
 void diagonalWallsFollowTheGroundAtTheirMiddle() {
     auto resources = testres::squareModel("mod");
@@ -3589,6 +3639,7 @@ std::vector<Test> assetTests() {
         {"models are built from their resources", modelsAreBuiltFromTheirResources},
         {"models keep their morphs", modelsKeepTheirMorphs},
         {"diagonal walls follow the ground at their middle", diagonalWallsFollowTheGroundAtTheirMiddle},
+        {"walls read their light from the floor up", wallsReadTheirLightFromTheFloorUp},
         {"models with missing parts are handled", modelsWithMissingPartsAreHandled},
         {"saved joints move the model", savedJointsMoveTheModel},
         {"saved joints move skinned groups", savedJointsMoveSkinnedGroups},

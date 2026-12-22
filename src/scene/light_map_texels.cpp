@@ -277,14 +277,15 @@ FloorImage floorTexels(const floorlight::Grid& grid, const walllight::Pixel& fil
 
 namespace {
 
-// Which texels of a split tile its first half wrote (index i + 8 * texel row), by the same
-// coordinates and test as writeTile.
-std::array<bool, 64> firstHalfTexels(bool ground, int diagonal) {
+// Which texels of a split tile take the light added for its first half (index i + 8 * texel row).
+// These are the ones writeTile gives that half on the ground storey. The game uses them on every storey,
+// so above the ground the texels on an x + y diagonal show the second half's light with the first's added.
+std::array<bool, 64> firstHalfTexels(int diagonal) {
     constexpr int kSide = 8;
     const double a = diagonal == 1 ? 1.0 : -1.0;
     const float b = diagonal == 1 ? std::bit_cast<float>(0x3F7D70A4u) : std::bit_cast<float>(0xBC23D70Au);
-    const float du = r24(ground ? 1.0 / kSide : 1.0 / (kSide - 1)), dv = r24(ground ? -1.0 / kSide : -1.0 / (kSide - 1));
-    float v = ground ? r24(1.0 + 0.5 * (-1.0 / kSide)) : 1.0f;
+    const float du = r24(1.0 / kSide), dv = r24(-1.0 / kSide);
+    float v = r24(1.0 + dv);
     std::array<bool, 64> first{};
     for (int r = 0; r < kSide; ++r) {
         float u = 0.0f;
@@ -332,8 +333,7 @@ void addRoomLight(FloorImage& image, const floorlight::Grid& grid, const std::fu
     if (!grid.fits() || !add || image.width != 8 * grid.width || image.height != 8 * grid.height) {
         return;
     }
-    const bool ground = grid.level == 0;
-    const auto split1 = firstHalfTexels(ground, 1), split2 = firstHalfTexels(ground, 2);
+    const auto split1 = firstHalfTexels(1), split2 = firstHalfTexels(2);
     for (int ty = 0; ty < grid.height; ++ty) {
         for (int tx = 0; tx < grid.width; ++tx) {
             const auto& tile = grid.tiles[static_cast<std::size_t>(ty) * static_cast<std::size_t>(grid.width) + static_cast<std::size_t>(tx)];
@@ -388,8 +388,7 @@ void addOutdoorLight(FloorImage& image, const floorlight::Grid& grid, const Outd
     // Neighbouring texels mostly share their normal and sun: the last texel's light is reused for them.
     std::optional<OutdoorTexel> last;
     Pixel lastAdd{};
-    const bool ground = grid.level == 0;
-    const auto split1 = firstHalfTexels(ground, 1), split2 = firstHalfTexels(ground, 2);
+    const auto split1 = firstHalfTexels(1), split2 = firstHalfTexels(2);
     for (int ty = 0; ty < grid.height; ++ty) {
         for (int tx = 0; tx < grid.width; ++tx) {
             const auto& tile = grid.tiles[static_cast<std::size_t>(ty) * static_cast<std::size_t>(grid.width) + static_cast<std::size_t>(tx)];
@@ -427,7 +426,7 @@ void addOutdoorLight(FloorImage& image, const floorlight::Grid& grid, const Outd
     }
 }
 
-void addRoomLight(std::vector<walllight::Pixel>& panel, const walllight::Pixel& add) {
+void addRoomLight(std::span<walllight::Pixel> panel, const walllight::Pixel& add) {
     for (auto& t : panel) {
         t = saturatingAdd(t, add);
     }

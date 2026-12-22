@@ -912,7 +912,9 @@ struct LightMaps {
         Rect rect;
     };
     std::vector<CurvedWall> curvedWalls;
-    int wallSlots = 0;  // places of one face's size taken in the wall map
+    int wallSlots = 0;  // places of the tallest face's size taken in the wall map
+    // The attic walls' faces and how many whole metres high they stand. Keys as wallRects.
+    std::map<std::array<int, 5>, int> atticFaces;
     // Faces the lot's light leaves out (half walls). Where one looks outdoors, the outdoor light for
     // its facing alone lights it, the same over the whole face. Keys as wallRects.
     std::vector<std::array<int, 5>> outdoorFaces;

@@ -10,6 +10,7 @@
 #include "formats/objd.hpp"
 #include "formats/resource_types.hpp"
 #include "scene/curved_pool.hpp"
+#include "scene/light_map_texels.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/view.hpp"
 #include "scene/pool_water.hpp"
@@ -724,6 +725,7 @@ void LotSceneBuilder::collectWalls() {
             t.cuttable = style->second.cutAway;
             t.clear = !style->second.blocksLight && style->first != kPoolEdgeStyle;
             t.blocksLight = style->second.blocksLight;
+            t.foundation = style->first == kFoundationStyle;
             t.coveringFromBottom = !style->second.flatTop;
             if (style->second.belowFloor) {
                 t.q.top0 -= kFloorThickness;
@@ -1131,9 +1133,11 @@ void LotSceneBuilder::cutWalls() {
     }
 }
 
-// One texel in from each side, the game's inset for these rects.
+// One texel in from each side, half of one for the narrowest rects, as the game does.
 LightRect LotSceneBuilder::insetLight(const LightMaps::Rect& rect, float mapWidth, float mapHeight) {
-    return {(rect.x0 + 1) / mapWidth, (rect.y0 + 1) / mapHeight, (rect.x1 - 1) / mapWidth, (rect.y1 - 1) / mapHeight};
+    const float in = rect.x1 - rect.x0 == 4 ? 0.5f : 1.0f;
+    return {(static_cast<float>(rect.x0) + in) / mapWidth, (static_cast<float>(rect.y0) + in) / mapHeight,
+            (static_cast<float>(rect.x1) - in) / mapWidth, (static_cast<float>(rect.y1) - in) / mapHeight};
 }
 
 // Each wall and each hub on its own, in full and cut down, so that views can choose.
@@ -1142,10 +1146,11 @@ void LotSceneBuilder::drawWalls() {
         return;
     }
     const auto hubs = joinWalls(walls_);
-    // Each face its own light-map rect, 8 texels along a tile by 24 up a storey (as the game's
-    // ordinary walls), 64 to a row of the wall light map. Grey until the light is worked out.
+    // Each face its own light-map rect at the foot of its place in the wall light map, 64 places to a
+    // row: 8 texels along a tile by 24 up a storey, or by its own height on foundations and attic walls,
+    // as in the game. Grey until the light is worked out.
     auto& maps = lightMaps();
-    constexpr int kRectWidth = 8, kRectHeight = 24, kAtlasWidth = 512, kPerRow = kAtlasWidth / kRectWidth;
+    constexpr int kRectWidth = 8, kRectHeight = 32, kStoreyTexels = 24, kAtlasWidth = 512, kPerRow = kAtlasWidth / kRectWidth;
     const int ground = content::groundGridLevel(lot_);
     auto faceKey = [ground](const ThickWall& w, bool left) {
         const int x0 = static_cast<int>(std::lround(w.q.x0)), y0 = static_cast<int>(std::lround(w.q.y0));
@@ -1164,8 +1169,8 @@ void LotSceneBuilder::drawWalls() {
                 curved.faces[k][c + 1] = static_cast<int>(std::lround(behind[k][c]));
             }
         }
-        const int x0 = (maps.wallSlots % kPerRow) * kRectWidth, y0 = (maps.wallSlots / kPerRow) * kRectHeight;
-        curved.rect = {x0, y0, x0 + 4 * kRectWidth, y0 + kRectHeight};
+        const int x0 = (maps.wallSlots % kPerRow) * kRectWidth, y1 = (maps.wallSlots / kPerRow + 1) * kRectHeight;
+        curved.rect = {x0, y1 - kStoreyTexels, x0 + 4 * kRectWidth, y1};
         maps.wallSlots += 4;
         maps.curvedWalls.push_back(curved);
     }
@@ -1174,8 +1179,12 @@ void LotSceneBuilder::drawWalls() {
             const auto key = faceKey(w, left);
             if (!maps.wallRects.contains(key)) {
                 const int i = maps.wallSlots++;
-                const int x0 = (i % kPerRow) * kRectWidth, y0 = (i / kPerRow) * kRectHeight;
-                maps.wallRects[key] = {x0, y0, x0 + kRectWidth, y0 + kRectHeight};
+                const int x0 = (i % kPerRow) * kRectWidth, y1 = (i / kPerRow + 1) * kRectHeight;
+                const auto size = lightmaptexels::panelSize(w.rooms[left ? 0 : 1] != 0, lightMetres(w));
+                maps.wallRects[key] = {x0, y1 - size.height, x0 + size.width, y1};
+                if (w.toRoof) {
+                    maps.atticFaces[key] = metresHigh(w);
+                }
             }
             if (w.flatOutdoorLight && std::find(maps.outdoorFaces.begin(), maps.outdoorFaces.end(), key) == maps.outdoorFaces.end()) {
                 maps.outdoorFaces.push_back(key);

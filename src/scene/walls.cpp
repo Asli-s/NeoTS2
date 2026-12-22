@@ -362,6 +362,24 @@ std::vector<float> WallCeiling::bends(const std::array<float, 2>& p, const std::
     return ts;
 }
 
+namespace {
+
+// Whole metres, rounded up, with room for heights a hair over one.
+int wholeMetres(float height) { return static_cast<int>(std::ceil(std::clamp(height, 0.0f, 1000.0f) - 1e-3f)); }
+
+} // namespace
+
+int metresHigh(const ThickWall& w) {
+    const auto& q = w.q;
+    const float top0 = w.toRoof ? w.ceiling.at(q.x0, q.y0, q.top0) : q.top0;
+    const float top1 = w.toRoof ? w.ceiling.at(q.x1, q.y1, q.top1) : q.top1;
+    return wholeMetres(std::max(top0, top1) - std::min(q.bottom0, q.bottom1));
+}
+
+int lightMetres(const ThickWall& w) {
+    return w.toRoof || w.foundation ? std::clamp(metresHigh(w), 1, 4) : 3;
+}
+
 // Coverings run left to right as seen from their side, once along each segment (a tile, or a tile's
 // diagonal) and once over a full storey down from the wall's own top, so short walls such as a
 // deck's skirt show the top of it, and the covering carries on where the wall is cut down or raised.
@@ -421,6 +439,20 @@ void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w,
     auto v = [&](const std::array<float, 2>& c, float z) {
         return w.coveringFromBottom ? 1 - (z - bottomAt(c)) / kLevelHeight : (ownTopAt(c) + w.coveringAbove - z) / kLevelHeight;
     };
+    // Where the wall's light ends when it is not cut down, and how much of its light-map rect a metre of
+    // it takes, counted from the covering's lowest point.
+    auto uncutTop = [&](const std::array<float, 2>& c) {
+        return w.toRoof ? std::max(bottomAt(c), w.ceiling.at(c[0], c[1], ownTopAt(c))) : ownTopAt(c);
+    };
+    float lowest = -1e9f, tallest = 0;
+    for (const float t : {0.0f, 0.5f, 1.0f}) {
+        const std::array<float, 2> c{q.x0 + dx * t, q.y0 + dy * t};
+        tallest = std::max(tallest, uncutTop(c) - bottomAt(c));
+        if (t != 0.5f) {
+            lowest = std::max(lowest, v(c, bottomAt(c)));
+        }
+    }
+    const float lightScale = kLevelHeight / static_cast<float>(std::max(1, wholeMetres(tallest)));
     // Positions along the wall where its top or bottom bends (as distances along it), in order.
     std::vector<float> bends;
     if (!cut && !sloped) {
@@ -508,8 +540,13 @@ void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w,
                     p.lightUvs.insert(p.lightUvs.end(), {r[0] + t * (r[2] - r[0]), r[3] - up * (r[3] - r[1])});
                     continue;
                 }
-                const float down = std::clamp(below / kLevelHeight, 0.0f, 1.0f);
-                p.lightUvs.insert(p.lightUvs.end(), {r[0] + t * (r[2] - r[0]), r[1] + down * (r[3] - r[1])});
+                // A cut wall keeps the light of its full height at its lowered top.
+                float z = p.positions[3 * k + 2];
+                if (const float stands = topAt(c) - bottomAt(c); (cut || sloped) && stands > 1e-4f) {
+                    z = bottomAt(c) + std::clamp((z - bottomAt(c)) / stands, 0.0f, 1.0f) * (uncutTop(c) - bottomAt(c));
+                }
+                const float up = std::clamp((lowest - v(c, z)) * lightScale, 0.0f, 1.0f);
+                p.lightUvs.insert(p.lightUvs.end(), {r[0] + t * (r[2] - r[0]), r[3] - up * (r[3] - r[1])});
             }
         };
         auto piece = [&](const std::array<float, 2>& p, const std::array<float, 2>& n) {
