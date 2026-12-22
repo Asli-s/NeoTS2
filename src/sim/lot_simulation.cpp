@@ -585,7 +585,25 @@ std::int32_t LotSimulation::stairRailings(const std::vector<std::int16_t>& piece
     return railings;
 }
 
+// Scores the rooms' floors and walls, and has the Sims' Environment follow the score from then on.
+void LotSimulation::scoreBuilding(const content::Lot& lot) {
+    const std::optional<content::BuildingPrices>& prices = buildingPrices_.get();
+    if (!prices) {
+        return;
+    }
+    roomScores_ = RoomScores(lot, world_.rooms(), buildScripts_, *prices);
+    objectsScoredAt_.reset();
+    motiveUpdate_.setRoomScore([this](const SimObject& sim) {
+        if (objectsScoredAt_ != ticks_) {
+            roomScores_.countObjects(world_, code_);
+            objectsScoredAt_ = ticks_;
+        }
+        return roomScores_.at(sim, floorLight_ ? floorLight_(sim) : std::nullopt);
+    });
+}
+
 void LotSimulation::enterLiveMode(const content::Lot& lot) {
+    scoreBuilding(lot);
     if (!lotDescription_) {
         return;
     }

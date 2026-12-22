@@ -23,6 +23,7 @@
 #include "scene/builder.hpp"
 #include "scene/lot_scene.hpp"
 #include "scene/lot_skirt.hpp"
+#include "scene/object_lights.hpp"
 #include "scene/pool_water.hpp"
 
 #include <algorithm>
@@ -633,6 +634,14 @@ void Game::startLotLife() {
         lotLife_->simulation().setHiddenPosts([this](std::int32_t level, std::int32_t x, std::int32_t y) {
             return lot_.lotWalls && lotContent_ &&
                    lot_.lotWalls->hiddenPosts.contains({ts2::content::gridIndex(*lotContent_, level), static_cast<float>(x), static_cast<float>(y)});
+        });
+        lotLife_->simulation().setFloorLight([this](const ts2::sim::SimObject& sim) -> std::optional<float> {
+            if (!lot_.lightMaps) {
+                return std::nullopt;
+            }
+            // A position's x and y run along the scene's y and x.
+            const auto tiles = [](std::int32_t position) { return static_cast<float>(position) / 65536.0f; };
+            return ts2::scene::objectlights::floorBrightness(lot_, sim.level - 1, tiles(sim.y), tiles(sim.x)).value_or(0.0f);
         });
         giveCutscenes();
         lotLife_->simulation().world().setDeclinesGameTips(options_.noGameTips);

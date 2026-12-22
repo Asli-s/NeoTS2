@@ -57,6 +57,15 @@ std::optional<std::array<std::uint8_t, 3>> floorTexel(const Scene& scene, int st
 
 } // namespace
 
+std::optional<float> floorBrightness(const Scene& scene, int storey, float x, float y) {
+    const auto texel = floorTexel(scene, storey, x, y);
+    if (!texel) {
+        return std::nullopt;
+    }
+    constexpr float kMapShare = 0.5f;  // of the light, as the map keeps it
+    return (0.3f * (*texel)[0] + 0.59f * (*texel)[1] + 0.11f * (*texel)[2]) / 255.0f / kMapShare;
+}
+
 ObjectLighting fromRoom(const roomlight::Lights& lights) {
     ObjectLighting out;
     out.ambient = lights.ambient;

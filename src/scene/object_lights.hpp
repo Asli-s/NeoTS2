@@ -16,6 +16,10 @@ namespace ts2::scene::objectlights {
 // directional lights pointing toward where the light comes from.
 ObjectLighting fromRoom(const roomlight::Lights& lights);
 
+// How bright the lot's floor is at a point (scene x and y, storeys from 0 for the ground), from its
+// light map: 0 dark, 1 full light and more in strong sun. None off the map.
+std::optional<float> floorBrightness(const Scene& scene, int storey, float x, float y);
+
 // A lamp's light on things (its "practical" light): a point light at its light node, or a spot
 // light along the node's +z. It lights things in the lamp's own room.
 struct LampLight {

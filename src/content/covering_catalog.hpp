@@ -19,6 +19,9 @@ struct Covering {
     std::string name, description;
     std::string filename;  // the catalog lists coverings by this, ignoring case
     int cost = 0;
+    // What a room's score makes of it: its price counts this many times, and `crapScore` is taken away.
+    float nicenessMultiplier = 1;
+    float crapScore = 0;
 };
 
 // The coverings the catalog shows, in its order: by file name, ignoring case. A later product's

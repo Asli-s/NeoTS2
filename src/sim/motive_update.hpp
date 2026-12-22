@@ -6,8 +6,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
+#include <utility>
 
 namespace ts2::sim {
 
@@ -33,8 +35,8 @@ float weightedMood(const ScoreCurves& weights, const SimObject& sim);
 
 // Keeps a Sim's motives moving while it lives. Called for each tick the Sim's script runs on
 // (sleeping ticks too), it does three things in the game's order:
-//  1. every 60 ticks, unless person data 0x1D is set: decay the motives, keep a copy of them
-//     (motivesAtDecay), then work out the mood.
+//  1. every 60 ticks, unless person data 0x1D is set: decay the motives, set Environment to the score
+//     of the room, keep a copy of the motives (motivesAtDecay), then work out the mood.
 //  2. add one to the tick counter (person data 0x1B).
 //  3. while person data 0x1D is below 2: move the motives by their motive changes.
 class MotiveUpdate {
@@ -42,6 +44,9 @@ public:
     // `installedPacks` as nGameState.IsEPInstalled tests them. With bit 0x80 the temperature limits
     // the mood.
     MotiveUpdate(CodeSource& code, std::uint32_t installedPacks);
+
+    // The score of the room a Sim is in, from -100 to 100. Without it Environment keeps its value.
+    void setRoomScore(std::function<float(const SimObject&)> score) { roomScore_ = std::move(score); }
 
     // `time` is the simulation's tick count.
     void tick(SimObject& sim, std::int64_t time);
@@ -52,6 +57,7 @@ private:
     void loadTemperatureLimits();
 
     CodeSource& code_;
+    std::function<float(const SimObject&)> roomScore_;
     bool temperatureLimits_ = false;
     std::map<std::uint16_t, std::optional<ScoreCurves>> weights_;
     // The temperature (person data 0x14) at and above which each mood limit applies, warmest first,

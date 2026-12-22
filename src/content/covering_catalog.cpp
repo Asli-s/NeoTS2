@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -37,6 +38,13 @@ long long number(const std::map<std::string, std::string>& p, const char* key, l
     char* end = nullptr;
     const long long v = std::strtoll(it->second.c_str(), &end, 10);
     return end != it->second.c_str() ? v : fallback;
+}
+
+float decimal(const std::map<std::string, std::string>& p, const char* key, float fallback) {
+    const auto it = p.find(key);
+    char* end = nullptr;
+    const float v = it != p.end() ? std::strtof(it->second.c_str(), &end) : fallback;
+    return it != p.end() && (end == it->second.c_str() || !std::isfinite(v)) ? fallback : v;
 }
 
 std::string text(const std::map<std::string, std::string>& p, const char* key) {
@@ -110,7 +118,8 @@ std::vector<Covering> loadCoverings(const std::vector<Product>& products, bool h
                         continue;
                     }
                     byGuid[id] = {type == "wall" ? CoveringKind::Wall : CoveringKind::Floor, id, text(p, "subsort"), text(p, "name"),
-                                  text(p, "description"), text(p, "filename"), static_cast<int>(number(p, "cost", 0))};
+                                  text(p, "description"), text(p, "filename"), static_cast<int>(number(p, "cost", 0)),
+                                  decimal(p, "nicenessmultiplier", 1), decimal(p, "crapscore", 0)};
                 }
             } catch (const std::exception& ex) {
                 diag::warnOnce(std::string("build catalog: a pattern package that can't be read is left out: ") + ex.what());

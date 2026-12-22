@@ -12,15 +12,38 @@
 
 namespace ts2::content {
 
+// What one tile or wall side with a covering adds to its room's score: its price times its
+// niceness multiplier, and what it takes away.
+struct CoveringWorth {
+    float niceness = 0;
+    float crapScore = 0;
+};
+
 // What the build catalog charges for the parts of a building.
 struct BuildingPrices {
     std::map<std::uint32_t, std::int32_t> wallStyles;  // wall styles by id, fences and half walls by GUID
     std::map<std::int32_t, std::int32_t> platforms;    // decks, foundations and pools by product id
     std::map<std::uint32_t, std::int32_t> wallCoverings, floorCoverings;  // by GUID
+    std::map<std::uint32_t, CoveringWorth> wallWorths, floorWorths;       // by GUID
     std::int32_t stairRailing = 0;  // one modular stair piece's railing
 };
 
 BuildingPrices loadBuildingPrices(const std::filesystem::path& install, const std::vector<Product>& products, const BuildScripts& scripts);
+
+// The floor patterns of a lot's quarter tiles. The lot has to outlive it.
+class FloorQuarters {
+public:
+    explicit FloorQuarters(const Lot& lot);
+    // Levels and tiles count from the lot's first, as its grids do. 0 for bare ground and for a hole
+    // such as a stairwell.
+    std::uint16_t pattern(std::int32_t level, std::int32_t x, std::int32_t y, std::size_t quarter) const;
+    // The same with what is left under a hole.
+    std::uint16_t laid(std::int32_t level, std::int32_t x, std::int32_t y, std::size_t quarter) const;
+
+private:
+    const array3d::Array3D* floors_;
+    const array3d::Array3D* solid_;
+};
 
 // The building part of a lot's value: each wall, half wall and fence, with the coverings on both sides
 // where they may be painted, then a quarter of each floor quarter's covering and of the deck,

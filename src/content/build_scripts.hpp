@@ -73,6 +73,9 @@ struct BuildScripts {
     // What walking a tile of a floor pattern costs a route (routingCost), by pattern name. The street
     // costs 4 and its crosswalks 1, as every pattern that isn't here does.
     std::map<std::string, float> floorRoutingCosts;
+    // What each tile or wall side with a pattern takes from its room's score (crapScore), by
+    // pattern name, for those that take any: a bare plywood foundation 1, a blank wall 0.1.
+    std::map<std::string, float> floorCrapScores, wallCrapScores;
     // The patterns marked "default" (the base game's wall "blank" and plywood floor). A lot naming a
     // pattern the game doesn't have, such as removed custom content, shows the default one.
     std::string defaultFloorPattern, defaultWallPattern;

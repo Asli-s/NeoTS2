@@ -70,6 +70,11 @@ void BuildScripts::addPatterns(std::string_view text, bool walls) {
             if (std::isfinite(cost) && cost > 0) {
                 floorRoutingCosts[current] = cost;
             }
+        } else if (key == "crapScore" && !current.empty()) {
+            const float score = std::strtof(value.c_str(), nullptr);
+            if (std::isfinite(score)) {
+                (walls ? wallCrapScores : floorCrapScores)[current] = score;
+            }
         } else if (key == "default" && !current.empty()) {
             (walls ? defaultWallPattern : defaultFloorPattern) = current;
         }

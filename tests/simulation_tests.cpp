@@ -1,6 +1,7 @@
 // The simulation around the VM: motives and mood, type signatures, resets, rooms, the clock and Lua limits.
 #include "test_support.hpp"
 #include "test_resources.hpp"
+#include "content/building_value.hpp"
 #include "content/household_wardrobes.hpp"
 
 #include "formats/business.hpp"
@@ -19,6 +20,7 @@
 #include "sim/lot_move.hpp"
 #include "sim/lot_save.hpp"
 #include "sim/lot_save_detail.hpp"
+#include "sim/room_score.hpp"
 #include "sim/route_goals.hpp"
 #include "sim/shop_prices.hpp"
 #include "sim/simulator_ids.hpp"
@@ -288,6 +290,92 @@ void moodIsTheWeightedAverageOfTheMotives() {
     const float energy = sim.motives[5];
     seasons.tick(sim, 180);
     CHECK(sim.motives[5] == energy);
+}
+
+void environmentFollowsTheRoomScore() {
+    using namespace ts2::sim;
+    const auto closeTo = [](float value, float wanted) { return std::abs(value - wanted) < 0.01f; };
+    constexpr std::uint32_t kSide = 10;
+    const auto grid = [](std::size_t elementSize) {
+        ts2::array3d::Array3D g;
+        g.width = g.height = kSide;
+        g.levels = 1;
+        g.elementSize = elementSize;
+        g.elements.assign(kSide * kSide * elementSize, 0);
+        return g;
+    };
+    ts2::content::Lot lot;
+    auto rooms = grid(8), floors = grid(8), solid = grid(4);
+    std::ranges::fill(solid.elements, std::uint8_t{1});
+    for (std::int32_t x = 0; x < 4; ++x) {
+        for (std::int32_t y = 0; y < 4; ++y) {
+            for (std::size_t q = 0; q < 4; ++q) {
+                rooms.at(0, x, y)[q * 2] = 1;
+                floors.at(0, x, y)[q * 2] = 5;
+            }
+        }
+    }
+    lot.grids = {{ts2::content::kFloorGridInstance, floors}, {ts2::content::kSurfaceGridInstance, solid}};
+    lot.floorPatterns[5] = {"1234abcd", 1};
+    lot.wallPatterns = {{7, {"5678abcd", 1}}, {8, {"blank", 1}}};
+    ts2::wallgraph::WallGraph walls;
+    walls.points = {{1, 1, 0, 0}, {2, 2, 0, 0}, {3, 3, 0, 0}};
+    walls.walls = {{1, 1, 1, 2, 0}, {2, 2, 1, 3, 0}};
+    lot.roomGraph = walls;
+    lot.wallCoverings = {{1, 1, 7, 7}, {2, 1, 8, 8}};
+    ts2::content::BuildScripts scripts;
+    scripts.wallPatterns["blank"] = "wall_blank";
+    scripts.defaultWallPattern = "blank";
+    scripts.wallCrapScores["blank"] = 0.5f;
+    ts2::content::BuildingPrices prices;
+    prices.floorWorths[0x1234ABCD] = {11.5f, 0};
+    prices.wallWorths[0x5678ABCD] = {14.0f, 0};
+    RoomScores scores(lot, RoomMap(rooms, 0), scripts, prices);
+    CHECK(closeTo(scores.value(RoomScores::roomKey(1)), 12.5f + 12.5f - 0.5f));
+    CHECK(scores.value(RoomScores::roomKey(2)) == 0.0f);
+    lot.grids[ts2::content::kFloorGridInstance].at(0, 0, 0)[0] = 6;
+    CHECK(closeTo(RoomScores(lot, RoomMap(rooms, 0), scripts, prices).value(RoomScores::roomKey(1)), 12.5f * 15 / 16 + 12.5f - 0.5f));
+
+    MemoryCodeSource code;
+    code.addStrings(kGlobalGroup, 0x2BC, {"(0;0) (1000;1000000)"});
+    World world;
+    auto lamp = typed(0x0BADF00D);
+    lamp.fields.resize(108);
+    lamp.fields[0x12] = 2000;
+    auto& object = world.create(kObjectGroup, lamp);
+    object.tile = Tile{1, 1, 1};
+    object.data[0x07] = 100;
+    object.data[0x1D] = 1;
+    object.data[0x56] = 3;
+    scores.countObjects(world, code);
+    CHECK(closeTo(scores.value(RoomScores::roomKey(1)), 25.0f + 24.5f - 3.0f));
+
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType));
+    CHECK(scores.at(sim, std::nullopt) == 0.0f);
+    sim.tile = Tile{2, 2, 1};
+    sim.data[0x1D] = 1;
+    CHECK(closeTo(scores.at(sim, 0.9f), 46.5f) && closeTo(scores.at(sim, std::nullopt), 46.5f));
+    CHECK(closeTo(scores.at(sim, 0.725f), 36.5f) && closeTo(scores.at(sim, 0.2f), 26.5f));
+
+    object.data[0x1D] = 0;
+    object.tile = Tile{7, 7, 1};
+    object.data[0x56] = 40;
+    object.data[0x07] = 0;
+    scores.countObjects(world, code);
+    CHECK(scores.value(RoomScores::cellKey(1, 1)) == -40.0f && scores.value(RoomScores::cellKey(0, 1)) == 0.0f);
+    sim.data[0x1D] = 0;
+    sim.x = sim.y = static_cast<std::int32_t>(7.5f * 65536.0f);
+    CHECK(closeTo(scores.at(sim, 1.0f), -40.0f));
+    sim.x = static_cast<std::int32_t>(2.5f * 65536.0f);
+    CHECK(closeTo(scores.at(sim, 1.0f), -20.0f));
+
+    MotiveUpdate update(code, 0);
+    sim.motives[motive::kEnvironment] = 5;
+    update.tick(sim, 60);
+    CHECK(sim.motives[motive::kEnvironment] == 5.0f);
+    update.setRoomScore([](const SimObject&) { return 30.0f; });
+    update.tick(sim, 120);
+    CHECK(sim.motives[motive::kEnvironment] == 30.0f && sim.motivesAtDecay[motive::kEnvironment] == 30.0f);
 }
 
 void advertisementsScaleByPersonality() {
@@ -5272,6 +5360,7 @@ std::vector<Test> simulationTests() {
         {"motives decay by their rates", motivesDecayByTheirRates},
         {"motive changes stop at their limits", motiveChangesStopAtTheirLimits},
         {"mood is the weighted average of the motives", moodIsTheWeightedAverageOfTheMotives},
+        {"environment follows the room score", environmentFollowsTheRoomScore},
         {"advertisements scale by personality", advertisementsScaleByPersonality},
         {"multiplied advertisements follow the game", multipliedAdvertisementsFollowTheGame},
         {"pets advertise by personality", petsAdvertiseByPersonality},

@@ -14,6 +14,7 @@
 #include "sim/placement_ground.hpp"
 #include "sim/placement_roofs.hpp"
 #include "sim/placement_walls.hpp"
+#include "sim/room_score.hpp"
 #include "sim/route_portals.hpp"
 #include "sim/route_search.hpp"
 #include "sim/route_world.hpp"
@@ -166,6 +167,9 @@ public:
     // enters Live mode. `lot` is the lot as it stands. The value stays as saved without the lot's
     // neighborhood, as the roads beside the lot are not known, and when the prices or walls can't be read.
     void enterLiveMode(const content::Lot& lot);
+    // How bright the floor is where a Sim stands, 0 to 1, for the room's score (see RoomScores). A lot
+    // without it, or a place it knows nothing of, counts as well lit.
+    void setFloorLight(std::function<std::optional<float>(const SimObject&)> light) { floorLight_ = std::move(light); }
     std::size_t ticks() const { return ticks_; }
 
     // Why scripts stopped (outcome, reason and detail), how often, and the first time it happened.
@@ -303,6 +307,10 @@ private:
     Vm vm_;
     std::uint32_t installedPacks_ = 0;
     MotiveUpdate motiveUpdate_;
+    RoomScores roomScores_;
+    std::optional<std::size_t> objectsScoredAt_;  // the tick roomScores_ last counted the objects at
+    std::function<std::optional<float>(const SimObject&)> floorLight_;
+    void scoreBuilding(const content::Lot& lot);
     LotWorldReport report_;
     std::int16_t liveToolDestination_ = 0;  // 0 while the tool is off
     std::size_t ticks_ = 0;

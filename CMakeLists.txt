@@ -477,6 +477,7 @@ add_library(ts2sim
     src/sim/happiness.cpp
     src/sim/genetics.cpp
     src/sim/motive_update.cpp
+    src/sim/room_score.cpp
     src/sim/advertisement.cpp
     src/sim/advertisers.cpp
     src/sim/find_best_interaction.cpp

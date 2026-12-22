@@ -77,11 +77,16 @@ std::vector<Section> sectionsOf(const wallgraph::WallGraph& graph, const std::ve
     return out;
 }
 
+const array3d::Array3D* gridOf(const Lot& lot, std::uint32_t instance, std::size_t elementSize) {
+    const auto found = lot.grids.find(instance);
+    return found != lot.grids.end() && found->second.elementSize == elementSize ? &found->second : nullptr;
+}
+
 class Sum {
 public:
     Sum(const Lot& lot, const BuildScripts& scripts, const BuildingPrices& prices)
-        : lot_(lot), scripts_(scripts), prices_(prices), bounds_(*lot.worldBounds), regions_(grid(kPlatformRegionGridInstance, 16)),
-          floors_(grid(kFloorGridInstance, 8)), solid_(grid(kSurfaceGridInstance, 4)), lockedTiles_(grid(kLockedTileGridInstance, 1)) {}
+        : lot_(lot), scripts_(scripts), prices_(prices), bounds_(*lot.worldBounds), regions_(gridOf(lot, kPlatformRegionGridInstance, 16)),
+          floors_(gridOf(lot, kFloorGridInstance, 8)), patterns_(lot), lockedTiles_(gridOf(lot, kLockedTileGridInstance, 1)) {}
 
     // The walls Build mode draws, then the sides of split-level platforms. A side with a wall or half
     // wall on it counts as that wall, so the wall's price comes twice.
@@ -114,7 +119,7 @@ public:
         std::int64_t sum = 0;
         unlockedTile([&](std::int32_t level, std::int32_t x, std::int32_t y) {
             for (std::size_t q = 0; q < kQuartersPerTile; ++q) {
-                if (const std::uint16_t id = floorPattern(level, x, y, q); id != 0) {
+                if (const std::uint16_t id = patterns_.pattern(level, x, y, q); id != 0) {
                     const auto price = floorPrices.find(id);
                     sum += price != floorPrices.end() ? price->second : 0;
                 }
@@ -130,7 +135,7 @@ public:
     bool anyFloorOrPool() const {
         return unlockedTile([&](std::int32_t level, std::int32_t x, std::int32_t y) {
             for (std::size_t q = 0; q < kQuartersPerTile; ++q) {
-                if (floorPattern(level, x, y, q) != 0) {
+                if (patterns_.pattern(level, x, y, q) != 0) {
                     return true;
                 }
                 if (regions_ != nullptr && level < levels() - 1 && regions_->contains(level, x, y)) {
@@ -190,18 +195,6 @@ private:
         return sum;
     }
 
-    const array3d::Array3D* grid(std::uint32_t instance, std::size_t elementSize) const {
-        const auto found = lot_.grids.find(instance);
-        return found != lot_.grids.end() && found->second.elementSize == elementSize ? &found->second : nullptr;
-    }
-
-    // The floor pattern of a quarter, 0 for bare ground and for a hole such as a stairwell.
-    std::uint16_t floorPattern(std::int32_t level, std::int32_t x, std::int32_t y, std::size_t quarter) const {
-        const bool floor = floors_ != nullptr && floors_->contains(level, x, y) && solid_ != nullptr && solid_->contains(level, x, y) &&
-                           solid_->at(level, x, y)[quarter] != 0;
-        return static_cast<std::uint16_t>(floor ? floors_->i16(level, x, y, quarter) : 0);
-    }
-
     // Levels and tiles counted from the lot's first, as its grids are.
     bool locked(std::int32_t level, std::int32_t x, std::int32_t y) const {
         return lockedTiles_ != nullptr && lockedTiles_->contains(level, x, y) && lockedTiles_->at(level, x, y)[0] != 0;
@@ -231,7 +224,7 @@ private:
     WorldBounds bounds_;
     const array3d::Array3D* regions_;
     const array3d::Array3D* floors_;
-    const array3d::Array3D* solid_;
+    FloorQuarters patterns_;
     const array3d::Array3D* lockedTiles_;
 };
 
@@ -243,6 +236,18 @@ bool wallsUnreadable(const Lot& lot) {
 }
 
 } // namespace
+
+FloorQuarters::FloorQuarters(const Lot& lot) : floors_(gridOf(lot, kFloorGridInstance, 8)), solid_(gridOf(lot, kSurfaceGridInstance, 4)) {}
+
+std::uint16_t FloorQuarters::pattern(std::int32_t level, std::int32_t x, std::int32_t y, std::size_t quarter) const {
+    const bool floor = solid_ != nullptr && solid_->contains(level, x, y) && solid_->at(level, x, y)[quarter] != 0;
+    return floor ? laid(level, x, y, quarter) : std::uint16_t{0};
+}
+
+std::uint16_t FloorQuarters::laid(std::int32_t level, std::int32_t x, std::int32_t y, std::size_t quarter) const {
+    const bool known = floors_ != nullptr && floors_->contains(level, x, y);
+    return static_cast<std::uint16_t>(known ? floors_->i16(level, x, y, quarter) : 0);
+}
 
 BuildingPrices loadBuildingPrices(const std::filesystem::path& install, const std::vector<Product>& products, const BuildScripts& scripts) {
     BuildingPrices out;
@@ -302,7 +307,9 @@ BuildingPrices loadBuildingPrices(const std::filesystem::path& install, const st
         }
     }
     for (const auto& c : loadCoverings(products, true)) {
-        (c.kind == CoveringKind::Wall ? out.wallCoverings : out.floorCoverings).emplace(c.guid, c.cost);
+        const bool wall = c.kind == CoveringKind::Wall;
+        (wall ? out.wallCoverings : out.floorCoverings).emplace(c.guid, c.cost);
+        (wall ? out.wallWorths : out.floorWorths).emplace(c.guid, CoveringWorth{static_cast<float>(c.cost) * c.nicenessMultiplier, c.crapScore});
     }
     return out;
 }
