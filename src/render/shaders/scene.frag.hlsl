@@ -680,7 +680,8 @@ float4 glintIn(float2 at, float size, float2x2 toPixels, float3 halfway) {
 float3 icySheen(float3 toEye, float sunThrough) {
     // Weaker by day on the ground, which is so bright that its bumps would be lost in white.
     const bool day = snow.y < 0.5, roof = snow.x > 5.5;
-    const float kSharpness = 24, sunShine = !day ? (roof ? 0.07 : 0.15) : roof ? 0.04 : 0.03, skyShine = !day ? (roof ? 0.03 : 0.06) : roof ? 0.025 : 0.02;
+    // The f keeps dxc from choosing between these as doubles, which many graphics cards don't have.
+    const float kSharpness = 24, sunShine = !day ? (roof ? 0.07f : 0.15f) : roof ? 0.04f : 0.03f, skyShine = !day ? (roof ? 0.03f : 0.06f) : roof ? 0.025f : 0.02f;
     const float facing = saturate(dot(snowFacing, normalize(shimmer.xyz + toEye)));
     const float low = 1 - saturate(dot(snowFacing, toEye));
     const float shine = pow(facing, kSharpness) * sunShine * saturate(dot(snowFacing, shimmer.xyz) * 4) * sunThrough + low * low * low * skyShine;

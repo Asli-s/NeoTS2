@@ -904,10 +904,12 @@ else()
             set(source ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/${shader}.hlsl)
             if(WIN32)
                 set(output ${shader_dir}/${shader}.dxil)
-                set(shader_target)
+                set(shader_target -Fc ${output}.txt)
+                set(shader_check COMMAND ${CMAKE_COMMAND} -DLISTING=${output}.txt -DOUTPUT=${output} -DSOURCE=${source} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/no_doubles.cmake)
             else()
                 set(output ${shader_dir}/${shader}.spv)
                 set(shader_target -spirv -fspv-target-env=vulkan1.1)
+                set(shader_check)
             endif()
             if(NEOTS2_SHADER_COMPILER_KIND STREQUAL "glslc")
                 if(shader MATCHES "vert$")
@@ -928,6 +930,7 @@ else()
                 add_custom_command(OUTPUT ${output}
                     COMMAND ${CMAKE_COMMAND} -E make_directory ${shader_dir}
                     COMMAND ${NEOTS2_SHADER_COMPILER} -nologo ${shader_target} ${metal_define} -T ${profile} -E main -Fo ${output} ${source}
+                    ${shader_check}
                     DEPENDS ${source} ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/object_light.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/scene.vert.hlsl
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/sdl_gpu.hlsli
