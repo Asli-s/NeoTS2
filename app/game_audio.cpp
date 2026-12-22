@@ -296,6 +296,10 @@ void Game::pickBuyTool(app::LotUi::Tool tool) {
     if (!lotLife_ || (buyHand_.carrying() && !buyHand_.buying())) {
         return;
     }
+    using Tool = app::LotUi::Tool;
+    if ((tool == Tool::Eyedropper || tool == Tool::Sledgehammer) && lotLife_->limits().dorm) {
+        return;
+    }
     if (buyHand_.buying()) {
         buyHand_.cancel(*lotLife_);
     }
@@ -443,7 +447,8 @@ bool Game::eyedropStaircase(std::uint32_t object) {
     constexpr int kStairTypes[] = {11, 12};
     const auto* piece = lotLife_->simulation().world().find(static_cast<std::int16_t>(object));
     if (piece == nullptr ||
-        std::find(std::begin(kStairTypes), std::end(kStairTypes), piece->definition.field(ts2::objd::field::kType)) == std::end(kStairTypes)) {
+        std::find(std::begin(kStairTypes), std::end(kStairTypes), piece->definition.field(ts2::objd::field::kType)) == std::end(kStairTypes) ||
+        lotLife_->partOfBuilding(object)) {
         return false;
     }
     const auto guid = lotLife_->eyedropGuid(object);

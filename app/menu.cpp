@@ -749,8 +749,20 @@ bool Game::toolLights() const {
 void Game::updateHand(const std::vector<std::uint8_t>& shown) {
     // Leaving the mode puts down what the hand holds, or puts it back when it can't stand there.
     // Live mode drops the undo history.
-    const bool handMode = lotUi_.handMode() && lotUi_.mode() == handMode_;
+    const bool opened = lotUi_.mode() != handMode_;
+    const bool handMode = lotUi_.handMode() && !opened;
     handMode_ = lotUi_.mode();
+    if (lotLife_ && (lotUi_.buyOrBuild() || lotUi_.inventoryHand())) {
+        const auto& now = lotLife_->limits();
+        if (opened || now.dorm != cheats_.get(ts2::sim::kDormLimit) || now.apartment != cheats_.get(ts2::sim::kApartmentLimit) ||
+            now.building != cheats_.get(ts2::sim::kApartmentBuildingLimit)) {
+            lotLife_->setLimits(ts2::sim::buildLimits(lotLife_->simulation(), cheats_));
+            lotUi_.setLimits(lotLife_->limits());
+        }
+        if (opened && lotUi_.buyOrBuild() && lotLife_->limits().apartments()) {
+            (void)lotLife_->simulation().askGlobalTree("CT - EP8 - Gametips - Build Buy Mode", {});
+        }
+    }
     if (!buyHand_.carrying() || buyHand_.buying()) {
         buyGrab_.reset();
     }
@@ -828,7 +840,10 @@ void Game::hoverTool(const std::vector<std::uint8_t>& shown, const std::array<fl
     constexpr int kStairTypes[] = {11, 12};
     const auto* piece = object != 0 ? lotLife_->simulation().world().find(static_cast<std::int16_t>(object)) : nullptr;
     const bool stairPiece = piece != nullptr && buyTool_ != app::LotUi::Tool::Design &&
-                            std::find(std::begin(kStairTypes), std::end(kStairTypes), piece->definition.field(ts2::objd::field::kType)) != std::end(kStairTypes);
+                            std::find(std::begin(kStairTypes), std::end(kStairTypes), piece->definition.field(ts2::objd::field::kType)) != std::end(kStairTypes) &&
+                            !lotLife_->partOfBuilding(object);
+    // An apartment building keeps its walls, floors, fences and roofs.
+    const bool built = !lotLife_->limits().apartments();
     const bool takes = object != 0 && (buyTool_ == app::LotUi::Tool::Design
                                            ? lotLife_->designable(object)
                                            : stairPiece || lotLife_->toolTakes(object, buyTool_ == app::LotUi::Tool::Sledgehammer));
@@ -837,12 +852,12 @@ void Game::hoverTool(const std::vector<std::uint8_t>& shown, const std::array<fl
     const std::array<float, 3> point = hit ? std::array<float, 3>{eye[0] + ray[0] * hit->distance, eye[1] + ray[1] * hit->distance,
                                                                   eye[2] + ray[2] * hit->distance}
                                            : std::array<float, 3>{};
-    if (hit && object == 0 && buyTool_ == app::LotUi::Tool::Sledgehammer) {
+    if (built && hit && object == 0 && buyTool_ == app::LotUi::Tool::Sledgehammer) {
         smashLit_ = smashHighlight(*hit, point);
     }
     // A fence's rail lights, an arch's pieces don't.
     railLit_.reset();
-    if (hit && object == 0 && toolLights()) {
+    if (built && hit && object == 0 && toolLights()) {
         if (const auto fence = fenceAt(*hit, point); fence && !assets_.get()->buildScripts().fenceArches.contains(fence->style)) {
             railLit_ = hit->instance;
         }
@@ -854,7 +869,7 @@ void Game::hoverTool(const std::vector<std::uint8_t>& shown, const std::array<fl
         } else if (takes) {
             const auto guid = lotLife_->eyedropGuid(object);
             tip = guid ? lotLife_->objectName(*guid) : std::string{};
-        } else if (const auto fence = fenceAt(*hit, point)) {
+        } else if (const auto fence = built ? fenceAt(*hit, point) : std::nullopt) {
             tip = lotUi_.fenceName(fence->style);
         } else if (const auto* covering = eyedropCovering(*hit, point)) {
             smashLit_ = smashHighlight(*hit, point);

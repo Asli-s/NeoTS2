@@ -32,6 +32,19 @@ constexpr const char* kBlankPattern = "blank";
 // Invisible light blockers and stage sides stand outside the room outline.
 constexpr std::uint32_t kInvisibleWallStyle = 300, kStageWallStyle = 301;
 
+// Whether the room a wall side faces can change, in an apartment.
+bool facesOwnRoom(LotLife& life, const ts2::sim::WallPiece& side) {
+    const auto& limits = life.limits();
+    if (!limits.apartment) {
+        return true;
+    }
+    // A little off the wall's middle, on the right of from and to.
+    constexpr float kOff = 0.1f;
+    const float dx = side.to.x - side.from.x, dy = side.to.y - side.from.y;
+    return limits.mayChange(life.simulation().world().rooms().roomAt(side.from.level, (side.from.x + side.to.x) / 2 + dy * kOff,
+                                                                     (side.from.y + side.to.y) / 2 - dx * kOff));
+}
+
 } // namespace
 
 bool Game::planPaint(const ts2::sim::WallPiece& side, const std::string& pattern) {
@@ -149,6 +162,9 @@ void Game::updatePaintTool(const std::optional<std::array<float, 3>>& ray) {
     std::optional<ts2::sim::WallPiece> picked;
     if (ray && !freeCam_) {
         picked = wallFaceAt(*ray);
+        if (picked && !facesOwnRoom(*lotLife_, *picked)) {
+            picked.reset();
+        }
     }
     const bool remove = ts2::platform::ctrlHeld();
     const bool room = ts2::platform::keyHeld(ts2::platform::Key::Shift);

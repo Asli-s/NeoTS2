@@ -1,6 +1,8 @@
 // The placement test's rules for Buy and Build mode.
 #include "test_support.hpp"
 
+#include "sim/build_limits.hpp"
+#include "sim/cheats.hpp"
 #include "sim/floor_support.hpp"
 #include "sim/placement_errors.hpp"
 #include "sim/placement_ground.hpp"
@@ -380,10 +382,66 @@ void floorsNeedSupport() {
     CHECK(!ts2::sim::FloorSupport(roofed, {}, {}).allowed(1, 5, 5));
 }
 
+void lotTypesLimitBuildAndBuy() {
+    ts2::sim::CheatProperties cheats;
+    const auto limitsOf = [&](std::uint8_t lotType) {
+        ts2::sim::setLimitsForLot(cheats, lotType);
+        return std::array{cheats.get("dormspecifictoolsdisabled"), cheats.get("aptSubLotSpecificToolsDisabled"), cheats.get("aptBaseLotSpecificToolsDisabled")};
+    };
+    CHECK((limitsOf(2) == std::array{true, false, false}));
+    CHECK((limitsOf(5) == std::array{true, false, false}));
+    CHECK((limitsOf(8) == std::array{false, false, true}));
+    CHECK((limitsOf(9) == std::array{false, true, false}));
+    CHECK((limitsOf(0) == std::array{false, false, false}));
+
+    ts2::sim::BuildLimits limits;
+    limits.rooms = {4, 7};
+    CHECK(limits.mayChange(1));
+    limits.building = true;
+    CHECK(limits.mayChange(1));
+    limits.building = false;
+    limits.apartment = true;
+    CHECK(limits.mayChange(4) && limits.mayChange(7));
+    CHECK(!limits.mayChange(0) && !limits.mayChange(1) && !limits.mayChange(-1));
+}
+
+void apartmentBuildingsKeepTheirParts() {
+    const auto object = [](std::uint32_t guid, std::int16_t category, std::uint16_t type = 4) {
+        ts2::sim::SimObject o;
+        o.definition = typed(guid, type);
+        o.data[0x3B] = category;
+        return o;
+    };
+    ts2::sim::BuildLimits none, apartment, building;
+    apartment.apartment = true;
+    building.building = true;
+    CHECK(!none.partOfBuilding(object(1, 0x13)));
+    CHECK(apartment.partOfBuilding(object(1, 0x13)) && building.partOfBuilding(object(1, 0x13)));
+    CHECK(!apartment.partOfBuilding(object(1, 0x20)) && !building.partOfBuilding(object(1, 0x20)));
+    CHECK(apartment.partOfBuilding(object(1, 0x58)) && !building.partOfBuilding(object(1, 0x58)));
+    CHECK(apartment.partOfBuilding(object(0xB4C1CFC0, 0)) && building.partOfBuilding(object(0xB4C1CFC0, 0)));
+    CHECK(apartment.partOfBuilding(object(0x8C91BB94, 0)) && !building.partOfBuilding(object(0x8C91BB94, 0)));
+
+    ts2::sim::ObjectType master;
+    master.definition = typed(2);
+    ts2::sim::BuildLimits dorm;
+    dorm.dorm = true;
+    CHECK(dorm.dormKeeps(object(1, 0, 8), master) && dorm.dormKeeps(object(1, 0, 9), master));
+    CHECK(!dorm.dormKeeps(object(1, 0), master) && !none.dormKeeps(object(1, 0, 8), master));
+    for (const std::uint16_t type : {1, 8, 0x80}) {
+        master.definition.fields[0x45] = type;
+        CHECK(dorm.dormKeeps(object(1, 0), master));
+    }
+    master.definition.fields[0x45] = 4;
+    CHECK(!dorm.dormKeeps(object(1, 0), master));
+}
+
 } // namespace
 
 std::vector<Test> placementTests() {
     return {
+        {"lot types limit Build and Buy mode", lotTypesLimitBuildAndBuy},
+        {"apartment buildings keep their parts", apartmentBuildingsKeepTheirParts},
         {"placement ground rules run in order", groundRulesRunInOrder},
         {"every broken ground rule is named", everyBrokenGroundRuleIsNamed},
         {"the lowest placement error is shown", lowestPlacementErrorIsShown},

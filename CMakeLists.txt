@@ -427,6 +427,7 @@ add_library(ts2sim
     src/sim/rooms.cpp
     src/sim/room_access.cpp
     src/sim/lot_changes.cpp
+    src/sim/build_limits.cpp
     src/sim/lot_clearing.cpp
     src/sim/lot_businesses.cpp
     src/sim/shop_prices.cpp
@@ -434,6 +435,9 @@ add_library(ts2sim
     src/sim/talent_badges.cpp
     src/sim/floor_support.cpp
     src/sim/placement_ground.cpp
+    src/sim/placement_errors.cpp
+    src/sim/lot_simulation_placement.cpp
+    src/sim/snow_depth.cpp
     src/sim/placement_errors.cpp
     src/sim/lot_simulation_placement.cpp
     src/sim/snow_depth.cpp

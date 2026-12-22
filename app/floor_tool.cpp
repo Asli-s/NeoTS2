@@ -24,6 +24,8 @@ bool sameName(const std::string& a, const std::string& b) {
 }
 constexpr int kLowX = 0, kHighY = 1, kHighX = 2, kLowY = 3;
 
+} // namespace
+
 std::optional<std::int16_t> roomOf(const ts2::content::Lot& lot, const FloorSpot& s) {
     const auto rooms = lot.grids.find(ts2::content::kRoomGridInstance);
     if (rooms == lot.grids.end() || rooms->second.elementSize != 2 * kQuarters || !rooms->second.contains(s.level, s.x, s.y)) {
@@ -31,8 +33,6 @@ std::optional<std::int16_t> roomOf(const ts2::content::Lot& lot, const FloorSpot
     }
     return rooms->second.i16(s.level, s.x, s.y, static_cast<std::size_t>(s.quarter));
 }
-
-} // namespace
 
 bool floorFillable(const ts2::content::Lot& lot, const FloorSpot& from) {
     const auto room = roomOf(lot, from);

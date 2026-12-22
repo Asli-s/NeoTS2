@@ -349,8 +349,14 @@ void Game::updateFloorTool(std::span<const std::uint8_t>, const std::optional<st
     const auto diagonal = [&](std::int32_t level, std::int32_t x, std::int32_t y) {
         return wallManager_ ? wallManager_->partingDiagonal(x + wallBounds.minX, y + wallBounds.minY, level + firstLevel) : 0;
     };
-    const auto plan = app::keepPlatformFloors(*lotContent_, app::floorStroke(*lotContent_, from, *floorHover_, pattern, {quarterTiles_, room}, diagonal, allowed),
-                                              assets_.get()->buildScripts().platformFloors);
+    auto stroke = app::floorStroke(*lotContent_, from, *floorHover_, pattern, {quarterTiles_, room}, diagonal, allowed);
+    // In an apartment floors can be laid in the family's rooms and none taken up.
+    if (const auto& limits = lotLife_->limits(); limits.apartment) {
+        std::erase_if(stroke, [&](const auto& q) {
+            return q.pattern.empty() || !limits.mayChange(app::roomOf(*lotContent_, {q.level, q.x, q.y, q.quarter}).value_or(-1));
+        });
+    }
+    const auto plan = app::keepPlatformFloors(*lotContent_, std::move(stroke), assets_.get()->buildScripts().platformFloors);
     floorPlanCost_ = app::floorStrokeCost(*lotContent_, plan, pattern.empty() ? app::FloorStroke::Remove : app::FloorStroke::Lay, [&](const std::string& name) { return lotUi_.floorPrice(name); });
     const bool refused = room && !quarterTiles_ && !app::floorFillable(*lotContent_, from);
     if (refused) {

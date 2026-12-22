@@ -26,6 +26,7 @@ constexpr std::uint32_t kBackButton = 0x10;
 constexpr std::uint32_t kBuildToolsButton = 0x000000A6;
 constexpr std::uint32_t kHalfWalls = 0x0000B130;
 constexpr std::uint32_t kFences = 0x0000BA50;
+constexpr std::uint32_t kColumns = 0x0000BA20;
 constexpr std::uint32_t kGreenhouse = 0x0000B860;
 // Terrain's brush size buttons and the strip that holds them.
 constexpr std::uint32_t kBrushSizePanel = 0x0000B750;
@@ -251,6 +252,49 @@ void BuildPanel::tick() {
 void BuildPanel::setWholesale(bool wholesale) {
     wholesale_ = wholesale;
     grid_.setWholesale(wholesale);
+}
+
+void BuildPanel::setLimits(bool dorm, bool apartment, bool building) {
+    const std::array<bool, 3> limits{dorm, apartment, building};
+    if (limits == limits_) {
+        return;
+    }
+    limits_ = limits;
+    if (screen_ != nullptr && root_ >= 0) {
+        layout();
+    }
+}
+
+bool BuildPanel::categoryAllowed(std::size_t category) const {
+    const auto [dorm, apartment, building] = limits_;
+    switch (kCategoryButtons[category]) {
+    case 0xA100:
+    case 0xA200:
+    case 0xA300:
+    case 0xA600:
+    case 0xA900:
+    case 0xAB00:
+    case 0xAC00: return !dorm && !apartment && !building;
+    case 0xA700: return !apartment;
+    case 0xAA00: return !dorm;
+    default: return true;
+    }
+}
+
+// Miscellaneous' buttons: fences, gates and elevators go in apartment buildings and apartments,
+// fireplaces, pools, connecting arches and awnings only in apartments.
+bool BuildPanel::buttonAllowed(std::uint32_t button) const {
+    const auto [dorm, apartment, building] = limits_;
+    switch (button) {
+    case kFences:
+    case 0xBA60:
+    case 0xBA90: return !apartment && !building;
+    case kFireplacesButton:
+    case 0xBA40:
+    case 0xBA80:
+    case 0xBAA0: return !apartment;
+    default: return true;
+    }
 }
 
 void BuildPanel::setCatalog(std::vector<Entry> entries) {
@@ -540,6 +584,15 @@ void BuildPanel::setWallTool(bool on) {
 // stretches from the art to its right edge, and the catalog starts there or the end cap closes it.
 void BuildPanel::layout() {
     auto& s = *screen_;
+    if (category_ >= 0 && !categoryAllowed(static_cast<std::size_t>(category_))) {
+        category_ = -1;
+    }
+    if (category_ == kMiscCategory && !buttonAllowed(chosen_[kMiscCategory])) {
+        chosen_[kMiscCategory] = kColumns;
+    }
+    for (std::size_t i = 0; i < kCategoryButtons.size(); ++i) {
+        s.setEnabled(s.find(categories_, kCategoryButtons[i]), categoryAllowed(i));
+    }
     s.setVisible(categories_, category_ < 0);
     s.setChecked(s.find(root_, kBuildToolsButton), category_ < 0);
     for (std::size_t i = 0; i < subPanels_.size(); ++i) {
@@ -562,7 +615,10 @@ void BuildPanel::layout() {
             s.setEnabled(s.find(panel, kHalfWalls), !halfWalls_.empty());
         }
         if (category_ == kMiscCategory) {
-            s.setEnabled(s.find(panel, kFences), !fences_.empty());
+            for (const std::uint32_t button : {kFireplacesButton, 0xBA40u, 0xBA60u, 0xBA80u, 0xBA90u, 0xBAA0u}) {
+                s.setEnabled(s.find(panel, button), buttonAllowed(button));
+            }
+            s.setEnabled(s.find(panel, kFences), !fences_.empty() && buttonAllowed(kFences));
         }
         for (const auto& b : kCatalogButtons) {
             if (b.category == category && b.button != 0) {
@@ -627,7 +683,7 @@ void BuildPanel::layout() {
             }
         }
     }
-    if (listing != nullptr && listing->kind == Kind::Greenhouse) {
+    if (listing != nullptr && listing->kind == Kind::Greenhouse && !limits_[1] && !limits_[2]) {
         listed.insert(listed.end(), greenhouse_.begin(), greenhouse_.end());
     }
     const bool noSubsort = listing != nullptr && listing->button == 0;

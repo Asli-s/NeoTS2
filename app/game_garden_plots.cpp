@@ -126,7 +126,15 @@ void Game::planPlots() {
             }
             return false;
         });
-        if (plotRemove_) {
+        bool ownRooms = true;
+        for (std::int32_t x = lowX; x < highX && ownRooms; ++x) {
+            for (std::int32_t y = lowY; y < highY && ownRooms; ++y) {
+                ownRooms = lotLife_->inOwnRooms({static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f, storey});
+            }
+        }
+        if (!ownRooms) {
+            plotCost_ = 0;  // outside the family's apartment nothing is planted or taken out
+        } else if (plotRemove_) {
             plotCost_ = 0;
             // Plots with something growing in them, or in use, stay. The rest are gone while the drag covers them.
             std::erase_if(empty, [&](std::uint32_t plot) { return !lotLife_->handEmptyAndFree(plot); });

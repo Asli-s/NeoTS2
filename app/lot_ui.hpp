@@ -199,6 +199,8 @@ public:
     void showCeilings(bool on);
     // Disables the puck's Buy and Build buttons and their keys while an object blocks Build/Buy.
     void allowBuildBuy(bool allowed);
+    // Greys what Buy and Build mode's panels don't offer on the lot's type.
+    void setLimits(const ts2::sim::BuildLimits& limits);
     void allowSaving(bool save, bool hoodOptions);
 
     // The puck's modes. Each but Live shows its own panel in the live panel's place.
@@ -687,6 +689,7 @@ private:
     bool stripBeforeHide_ = false;
     bool hasMembers_ = false;  // the household is known and has anyone in it
     bool buildBuyAllowed_ = true;
+    bool dormLimit_ = false;  // a dorm or hotel, which has no eyedropper and sledgehammer
     std::int16_t clickedSim_ = 0;
     std::int16_t clickedNeighbor_ = 0;
     std::optional<std::int16_t> closedNotification_;

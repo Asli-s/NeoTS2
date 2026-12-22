@@ -543,6 +543,11 @@ LotUi::Action LotUi::modeKey(Mode mode) {
 }
 
 // Set every frame, as the puck may not be loaded yet when the block starts.
+void LotUi::setLimits(const ts2::sim::BuildLimits& limits) {
+    dormLimit_ = limits.dorm;
+    buildPanel_.setLimits(limits.dorm, limits.apartment, limits.building);
+}
+
 void LotUi::allowBuildBuy(bool allowed) {
     buildBuyAllowed_ = allowed;
     screen_.setEnabled(child(screen_, puck_, kBuyMode), allowed);
@@ -2994,6 +2999,8 @@ void LotUi::showBuyTools() {
     screen_.setChecked(screen_.find(panel, b->design), tool_ == Tool::Design);
     screen_.setChecked(screen_.find(panel, b->eyedropper), tool_ == Tool::Eyedropper);
     screen_.setChecked(screen_.find(panel, b->sledgehammer), tool_ == Tool::Sledgehammer);
+    screen_.setEnabled(screen_.find(panel, b->eyedropper), !dormLimit_);
+    screen_.setEnabled(screen_.find(panel, b->sledgehammer), !dormLimit_);
     screen_.setChecked(screen_.find(panel, b->topDown), topDownView_);
     screen_.setChecked(screen_.find(panel, b->ceiling), ceilingView_);
     screen_.setEnabled(screen_.find(panel, b->undo), canUndo_);

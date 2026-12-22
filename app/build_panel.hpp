@@ -3,6 +3,7 @@
 #include "catalog_grid.hpp"
 #include "ui/screen.hpp"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -106,6 +107,9 @@ public:
     CatalogGrid& grid() { return grid_; }
     // Whether the strip has the look of buying at wholesale.
     void setWholesale(bool wholesale);
+    // Greys the categories and buttons that can't be used on the lot's type: `dorm` for dorms and
+    // hotels, `apartment` for an apartment and `building` for an apartment building.
+    void setLimits(bool dorm, bool apartment, bool building);
     bool wallCategoryOpen() const { return category_ == kWallCategory; }
     bool gardenCategoryOpen() const { return category_ == kGardenCategory; }
     bool floorCategoryOpen() const { return category_ == kFloorCategory; }
@@ -135,6 +139,8 @@ private:
     static constexpr int kLeastRoofAngle = 15, kMostRoofAngle = 75;
 
     void layout();
+    bool categoryAllowed(std::size_t category) const;
+    bool buttonAllowed(std::uint32_t button) const;
     bool autoRoofClicked(int window);
     void attachRoofAngle();
     void showRoofAngle();
@@ -144,6 +150,7 @@ private:
     int sorts_ = -1, categories_ = -1;
     std::vector<int> subPanels_;  // each category's buttons, in the category buttons' order
     bool wholesale_ = false;
+    std::array<bool, 3> limits_{};  // see setLimits
     int category_ = -1;           // the category open, -1 for the top level
     // The catalog button chosen in each category (0: none), kept while Build mode is left.
     std::vector<std::uint32_t> chosen_;

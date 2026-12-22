@@ -62,13 +62,19 @@ std::string modelKey(const std::string& model) {
     return key;
 }
 
+LotLife::HandSpot standsAt(const ts2::sim::SimObject& object) {
+    constexpr float kFixed = 65536.0f;
+    return {static_cast<float>(object.x) / kFixed, static_cast<float>(object.y) / kFixed, object.level};
+}
+
 } // namespace
 
 // The game lets the hand lift an object only while bit 0x02 of its data 0x2B is set, then while no
 // part of it is in use, no Sim sits in its slots (unless bit 0x80 of its data 0x2B is set) and
 // nothing in its slots is in use, and last while bit 0x20 of its data 0x2B is clear. The moveObjects
 // cheat skips all but the last rule and lets the hand take Sims, which keep their interaction and pose.
-// Not done yet: one more rule for some lot types.
+// Dorms, hotels, apartments and apartment buildings keep some objects in place (see BuildLimits). The
+// apartment rules come after the others, have no message and hold with the cheat on too, but not for Sims.
 std::optional<LotLife::HandRefusal> LotLife::handRefusal(std::uint32_t object) {
     constexpr std::size_t kMoveFlagsField = 0x2B;
     constexpr std::int16_t kMovable = 0x02, kNotMovable = 0x20, kSimsInSlotsAllowed = 0x80;
@@ -89,9 +95,21 @@ std::optional<LotLife::HandRefusal> LotLife::handRefusal(std::uint32_t object) {
     if (o->definition.isMultiTileMaster()) {
         return HandRefusal{};
     }
+    // Object data 0x71 is set on small things such as homework and the newspaper.
+    constexpr std::size_t kLiftedAnywhere = 0x71;
+    const auto lastRules = [&]() -> std::optional<HandRefusal> {
+        if ((o->data[kMoveFlagsField] & kNotMovable) != 0) {
+            return HandRefusal{kCantMove, lead};
+        }
+        if (limits_.apartments() && !o->isPerson() &&
+            (partOfBuilding(lead) || handIsFireplace(lead) || (o->data[kLiftedAnywhere] == 0 && !inOwnRooms(standsAt(*o))))) {
+            return HandRefusal{};
+        }
+        return std::nullopt;
+    };
     const std::int16_t move = o->data[kMoveFlagsField];
     if (moveObjects_) {
-        return (move & kNotMovable) != 0 ? std::optional{HandRefusal{kCantMove, lead}} : std::nullopt;
+        return lastRules();
     }
     if ((move & kMovable) == 0) {
         return HandRefusal{kCantMove, lead};
@@ -121,10 +139,27 @@ std::optional<LotLife::HandRefusal> LotLife::handRefusal(std::uint32_t object) {
             }
         }
     }
-    if ((move & kNotMovable) != 0) {
-        return HandRefusal{kCantMove, lead};
+    if (const auto* type = sim_->code().objectType(o->definition.guid())) {
+        const auto* master = sim_->code().multiTileMaster(*type);
+        if (limits_.dormKeeps(*o, master != nullptr ? *master : *type)) {
+            return HandRefusal{kCantMove, lead};
+        }
     }
-    return std::nullopt;
+    return lastRules();
+}
+
+bool LotLife::partOfBuilding(std::uint32_t object) {
+    const auto* lead = lotObject(handLead(object));
+    return lead != nullptr && limits_.partOfBuilding(*lead);
+}
+
+bool LotLife::inOwnRooms(const HandSpot& spot) const {
+    return !limits_.apartment || limits_.mayChange(sim_->world().rooms().roomAtPosition(spot.storey - 1, spot.x, spot.y));
+}
+
+bool LotLife::limitsRefuse(std::uint32_t object, const HandSpot& spot) {
+    const auto* o = lotObject(object);
+    return o != nullptr && !o->isPerson() && (partOfBuilding(object) || !inOwnRooms(spot));
 }
 
 bool LotLife::simInSlots(std::uint32_t object) {
@@ -949,9 +984,11 @@ void LotLife::designRestore() {
     }
 }
 
-// The game asks only whether the object has a subset to recolour, not whether it has recolours.
+// The game asks only whether the object has a subset to recolour, not whether it has recolours. In an
+// apartment it must be in the family's rooms or be the family's front door.
 bool LotLife::designable(std::uint32_t object) {
-    if (lotObject(object) == nullptr || isSim(object)) {
+    const auto* o = lotObject(object);
+    if (o == nullptr || isSim(object) || (o->id != limits_.door && !inOwnRooms(standsAt(*o)))) {
         return false;
     }
     return !designSubsets(object).empty();
@@ -968,7 +1005,8 @@ bool LotLife::handTurnsToWalls(std::uint32_t object) {
 // 0x20 is clear (the sledgehammer takes category 0xA7 either way), and never one of category 0xB6.
 // The eyedropper also needs it not a reward (OBJD 0x28 bits 0x0C00) and, unless its OBJD field 206 is
 // 0 (diagonal doors and windows), in its catalog (OBJD 0x45 above 0, or 0x28 and 0x5E above 0, or 0x28
-// set, 0x5E clear and 0x64 above 0). Not done yet: objects handed to other tools, locked tiles and the
+// set, 0x5E clear and 0x64 above 0). In an apartment the sledgehammer stays in the family's rooms, and
+// neither tool takes what belongs to an apartment building. Not done yet: objects handed to other tools, locked tiles and the
 // moveObjects cheat.
 bool LotLife::toolTakes(std::uint32_t object, bool sledgehammer) {
     constexpr std::size_t kMoveFlagsField = 0x2B, kCategoryField = 0x3B;
@@ -986,7 +1024,7 @@ bool LotLife::toolTakes(std::uint32_t object, bool sledgehammer) {
     if (category == kOtherTools || std::find(std::begin(kOtherToolTypes), std::end(kOtherToolTypes), type) != std::end(kOtherToolTypes)) {
         return false;
     }
-    if (category == kNeverTaken) {
+    if (category == kNeverTaken || partOfBuilding(object) || (sledgehammer && !inOwnRooms(standsAt(*o)))) {
         return false;
     }
     if (!(sledgehammer && category == kAlwaysSmashed) && ((move & kMovable) == 0 || (move & kNotMovable) != 0)) {

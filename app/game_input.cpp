@@ -840,11 +840,15 @@ bool Game::pickToolMouse(const pf::Event& e, float x, float y) {
             const auto* covering = hit && buyTool_ == app::LotUi::Tool::Eyedropper ? eyedropCovering(*hit, point) : nullptr;
             const auto* hitObject = hit && hit->object != 0 && lotLife_ ? lotLife_->simulation().world().find(static_cast<std::int16_t>(hit->object)) : nullptr;
             const bool stairPiece = hitObject != nullptr && hitObject->staircase >= 0;
+            // An apartment building keeps its walls, floors, fences and roofs.
+            const bool built = !lotLife_->limits().apartments();
             // The sledgehammer takes walls, floors and platforms in Buy mode too.
             if (hit && (hit->object == 0 || stairPiece) && buyTool_ == app::LotUi::Tool::Sledgehammer) {
-                smashBuilt(*hit, point);
+                if (built) {
+                    smashBuilt(*hit, point);
+                }
                 smashLit_.reset();
-            } else if (const auto fence = hit && buyTool_ == app::LotUi::Tool::Eyedropper ? fenceAt(*hit, point) : std::nullopt) {
+            } else if (const auto fence = built && hit && buyTool_ == app::LotUi::Tool::Eyedropper ? fenceAt(*hit, point) : std::nullopt) {
                 showEyedropTip({}, point);
                 smashLit_.reset();
                 lotLife_->setDesignHovered(0);

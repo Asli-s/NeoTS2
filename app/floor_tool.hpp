@@ -41,6 +41,9 @@ std::vector<ts2::sim::FloorSupport::ColumnTile> columnTiles(const ts2::content::
 // Whether the quarter has a surface a floor can go on. Ground over a pool or a hot tub's basin has none.
 bool floorSurfaceAt(const ts2::content::Lot& lot, const FloorSpot& s);
 
+// The room a quarter is in, none past the lot's edge.
+std::optional<std::int16_t> roomOf(const ts2::content::Lot& lot, const FloorSpot& spot);
+
 // Whether Shift fills from `from`: inside a room, or on floor outside one. Elsewhere the game refuses
 // with placement error 0x58.
 bool floorFillable(const ts2::content::Lot& lot, const FloorSpot& from);

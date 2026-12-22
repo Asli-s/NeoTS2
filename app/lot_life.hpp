@@ -20,6 +20,7 @@
 #include "scene/scene_ray.hpp"
 #include "scene/sim_heads.hpp"
 #include "scene/sims.hpp"
+#include "sim/build_limits.hpp"
 #include "sim/character_look.hpp"
 #include "sim/clock.hpp"
 #include "sim/family_picture.hpp"
@@ -338,6 +339,9 @@ public:
     void setMoveObjects(bool on) { moveObjects_ = on; }
     void setSlowMotion(std::int64_t stepMs) { pacer_.setMaxStep(stepMs); }
     bool moveObjects() const { return moveObjects_; }
+    // What the lot's type keeps Buy and Build mode from changing, asked again as either opens.
+    void setLimits(ts2::sim::BuildLimits limits) { limits_ = std::move(limits); }
+    const ts2::sim::BuildLimits& limits() const { return limits_; }
     bool testingCheats() const { return sim_->world().testingCheats; }
     // Only when the relationship has that value already.
     void setRelationshipValue(std::int16_t sim, std::int16_t neighbor, std::size_t index, int value);
@@ -396,6 +400,13 @@ public:
     // Whether a Sim sits in the slots of `object` or its other parts, slots inside slots too. The
     // sledgehammer refuses such an object.
     bool simInSlots(std::uint32_t object);
+    // Whether `object` belongs to the apartment building, where the lot is one or an apartment in one.
+    bool partOfBuilding(std::uint32_t object);
+    // Whether a spot is in the family's own rooms, where the lot is an apartment.
+    bool inOwnRooms(const HandSpot& spot) const;
+    // Whether an apartment or its building keeps the hand from putting `object` down at `spot`, which
+    // has no message. A Sim lifted with the moveObjects cheat can go anywhere.
+    bool limitsRefuse(std::uint32_t object, const HandSpot& spot);
     // The object the hand holds when `object` is clicked: the lead of a multi-tile object, which
     // brings its other parts along, else `object` itself.
     std::uint32_t handLead(std::uint32_t object);
@@ -1348,6 +1359,7 @@ private:
     };
     HandSlotMemory handSlotMemory_;  // see handSlotAt
     bool moveObjects_ = false;
+    ts2::sim::BuildLimits limits_;
     int wholesaleLevel_ = 0;  // see buyWholesale
     std::optional<ts2::sim::shop::Prices> shopPrices_;
     // A price with the household's own cheaper or dearer catalog.

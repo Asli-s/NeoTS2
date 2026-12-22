@@ -215,6 +215,12 @@ void BuyHand::place(LotLife& lot, const LotLife::HandSpot& spot, const LotLife::
         lot.handLeave(carried_, false);
         inWorld_ = false;
     }
+    if (lot.limitsRefuse(carried_, spot)) {
+        lot.handLeave(carried_, true);
+        lot.handMove(carried_, shown);
+        setBad(lot, ts2::sim::LotSimulation::PlaceRefusal{});
+        return;
+    }
     // A fence post comes before a slot or the floor.
     if (const auto post = lot.handFencePostSpot(carried_, shown)) {
         lot.handPut(carried_, *post);
