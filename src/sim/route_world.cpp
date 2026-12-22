@@ -279,7 +279,8 @@ std::vector<RouteItem> objectRouteItems(const SimObject& object, const SimObject
 
 constexpr std::int64_t kMaxRouteLevels = 64;
 
-RouteWorld::RouteWorld(const content::Lot& lot, const FenceBlocks& fenceBlocks, const PostFootprint& postFootprint) {
+RouteWorld::RouteWorld(const content::Lot& lot, const FenceBlocks& fenceBlocks, const PostFootprint& postFootprint,
+                       const std::map<std::string, float>& floorCosts) {
     const auto floors = lot.grids.find(content::kFloorGridInstance);
     if (!lot.roomGraph || floors == lot.grids.end()) {
         return;
@@ -310,7 +311,8 @@ RouteWorld::RouteWorld(const content::Lot& lot, const FenceBlocks& fenceBlocks, 
                                                lot.stageWalls ? &*lot.stageWalls : nullptr)) {
             grid.add(item);
         }
-        for (const auto& item : floorRouteItems(floors->second, heights, surface, lot.floorPatterns, level, lowest, width, height, water)) {
+        for (const auto& item : floorRouteItems(floors->second, heights, surface, lot.floorPatterns, floorCosts, level, lowest, width,
+                                               height, water)) {
             grid.add(item);
         }
         for (const auto& item : postRouteItems(lot.fencePosts, level, postFootprint)) {

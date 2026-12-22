@@ -139,7 +139,8 @@ void floorRouteItemsFollowTheFloors() {
     };
     setFloor(floors, 0, 0, 0, 1);  // a road tile on the ground
     setFloor(floors, 1, 2, 1, 2);  // one raised tile
-    std::map<std::uint16_t, ts2::stringmap::Entry> patterns{{1, {"road_asphalt", 1}}, {2, {"6cc25ec0", 1}}};
+    std::map<std::uint16_t, ts2::stringmap::Entry> patterns{{1, {"Road_asphalt", 1}}, {2, {"6cc25ec0", 1}}, {3, {"road_crosswalk_00", 1}}};
+    const std::map<std::string, float> costs{{"road_asphalt", 4.0f}, {"road_crosswalk_00", 1.0f}};
     // Corner heights (one more corner than tiles each way): the ground at 0, the level above 1 up from
     // route x 2 on (a foundation) and a full storey up before it.
     ts2::array3d::Array3D heights;
@@ -162,7 +163,7 @@ void floorRouteItemsFollowTheFloors() {
     surface.elementSize = 4;
     surface.elements.assign(2 * 2 * 3 * 4, 1);
 
-    const auto ground = floorRouteItems(floors, &heights, &surface, patterns, 0, 0, 3, 2);
+    const auto ground = floorRouteItems(floors, &heights, &surface, patterns, costs, 0, 0, 3, 2);
     auto has = [](const std::vector<RouteItem>& items, RouteRect r, int type, float cost) {
         return std::any_of(items.begin(), items.end(), [&](const RouteItem& i) {
             return i.rect.x0 == r.x0 && i.rect.y0 == r.y0 && i.rect.x1 == r.x1 && i.rect.y1 == r.y1 && i.type == type && i.cost == cost;
@@ -170,11 +171,14 @@ void floorRouteItemsFollowTheFloors() {
     };
     CHECK(has(ground, {0, 0, 1, 1}, 0, 4));          // the road
     CHECK(has(ground, {1, 0, 2, 1}, 0, 1.3f));       // bare ground
+    auto crossing = floors;
+    setFloor(crossing, 0, 0, 0, 3);
+    CHECK(has(floorRouteItems(crossing, &heights, &surface, patterns, costs, 0, 0, 3, 2), {0, 0, 1, 1}, 0, 1));
     CHECK(!has(ground, {2, 1, 3, 2}, 0, 1.3f));      // no ground under the raised floor...
     CHECK(has(ground, {2, 1, 3, 2}, 7, kBlockedCost));  // ...but its foundation
     CHECK(has(ground, {0, 0, 0.125f, 1}, 2, 1));     // the lot's edge
 
-    const auto upper = floorRouteItems(floors, &heights, &surface, patterns, 1, 0, 3, 2);
+    const auto upper = floorRouteItems(floors, &heights, &surface, patterns, costs, 1, 0, 3, 2);
     CHECK(has(upper, {2, 1, 3, 2}, 0, 1));
     CHECK(has(upper, {2, 1, 2.125f, 2}, 2, 1));      // edges all round the lone tile
     CHECK(upper.size() == 5);
@@ -182,13 +186,13 @@ void floorRouteItemsFollowTheFloors() {
     // A second storey a full storey up leaves the ground floor below it walkable.
     auto storeys = floors;
     setFloor(storeys, 1, 0, 1, 2);
-    const auto under = floorRouteItems(storeys, &heights, &surface, patterns, 0, 0, 3, 2);
+    const auto under = floorRouteItems(storeys, &heights, &surface, patterns, costs, 0, 0, 3, 2);
     CHECK(has(under, {0, 1, 1, 2}, 0, 1.3f) && !has(under, {0, 1, 1, 2}, 7, kBlockedCost));
     CHECK(has(under, {2, 1, 3, 2}, 7, kBlockedCost));
     // A level above without its surface flag in a quarter is no foundation.
     auto holed = surface;
     holed.elements[((2 + 1) * 3 + 2) * 4 + 3] = 0;
-    CHECK(!has(floorRouteItems(floors, &heights, &holed, patterns, 0, 0, 3, 2), {2, 1, 3, 2}, 7, kBlockedCost));
+    CHECK(!has(floorRouteItems(floors, &heights, &holed, patterns, costs, 0, 0, 3, 2), {2, 1, 3, 2}, 7, kBlockedCost));
 
     // A pond: the water stands above the terrain at one corner, so the four tiles round it block.
     ts2::terrain::Array2D water;
@@ -199,15 +203,15 @@ void floorRouteItemsFollowTheFloors() {
     const float surfaceHeight = 0.5f, below = -0.5f;
     for (std::size_t i = 0; i < 12; ++i) std::memcpy(&water.elements[i * 4], &below, 4);
     std::memcpy(&water.elements[(1 * 4 + 1) * 4], &surfaceHeight, 4);
-    const auto pond = floorRouteItems(floors, &heights, &surface, patterns, 0, 0, 3, 2, &water);
+    const auto pond = floorRouteItems(floors, &heights, &surface, patterns, costs, 0, 0, 3, 2, &water);
     CHECK(has(pond, {1, 0, 2, 1}, 15, kBlockedCost) && !has(pond, {1, 0, 2, 1}, 0, 1.3f));
     CHECK(has(pond, {0.875f, -0.125f, 2.125f, 1.125f}, 14, 1));
     CHECK(has(pond, {0, 0, 1, 1}, 15, kBlockedCost));
     CHECK(has(pond, {2, 0, 3, 1}, 0, 1.3f));
-    CHECK(!has(floorRouteItems(floors, &heights, &surface, patterns, 1, 0, 3, 2, &water), {1, 0, 2, 1}, 15, kBlockedCost));
+    CHECK(!has(floorRouteItems(floors, &heights, &surface, patterns, costs, 1, 0, 3, 2, &water), {1, 0, 2, 1}, 15, kBlockedCost));
 
     // On a lot whose grid starts a level below the ground, grid level 1 is the ground storey.
-    const auto pool = floorRouteItems(floors, &heights, &surface, patterns, 0, -1, 3, 2);
+    const auto pool = floorRouteItems(floors, &heights, &surface, patterns, costs, 0, -1, 3, 2);
     CHECK(has(pool, {2, 1, 3, 2}, 0, 1));
     CHECK(!has(pool, {0, 0, 1, 1}, 0, 4));
 }
@@ -836,7 +840,7 @@ void poolLevelsAreRouted() {
     floors.elementSize = 8;
     floors.elements = {1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0};  // a pool floor below, open ground above
     lot.grids.emplace(ts2::content::kFloorGridInstance, floors);
-    const RouteWorld world(lot, [](std::uint32_t) { return false; }, [](std::uint32_t) { return std::nullopt; });
+    const RouteWorld world(lot, [](std::uint32_t) { return false; }, [](std::uint32_t) { return std::nullopt; }, {});
     CHECK(world.lowest() == -1 && world.levels() == 2);
     const RouteGrid* pool = world.level(-1);
     const RouteGrid* ground = world.level(0);
@@ -855,7 +859,7 @@ void poolLevelsAreRouted() {
     lot.roomGraph->levels = 1;
     lot.grids.at(ts2::content::kFloorGridInstance).levels = 1;
     lot.grids.at(ts2::content::kFloorGridInstance).elements.resize(8);
-    const RouteWorld flat(lot, [](std::uint32_t) { return false; }, [](std::uint32_t) { return std::nullopt; });
+    const RouteWorld flat(lot, [](std::uint32_t) { return false; }, [](std::uint32_t) { return std::nullopt; }, {});
     CHECK(flat.lowest() == 0 && flat.levels() == 1 && flat.level(-1) == nullptr && flat.level(0) != nullptr);
 }
 

@@ -64,13 +64,20 @@ void buildScriptsReadPatternsAndWallStyles() {
     ts2::content::BuildScripts b;
     b.addPatterns("# comment\r\nwallPattern \"deckredwood\"\r\nmaterial \"wall_deckRedwoodAlpha_base\"\r\nnotInCatalog\r\n", true);
     b.addPatterns("floorPattern \"sidewalk\"\nmaterial \"floor_sidewalk\"\n", false);
+    b.addPatterns("floorPattern \"Road_Asphalt\"\nroutingCost 4\nfloorPattern \"broken\"\nroutingCost -2\nfloorPattern \"worse\"\nroutingCost nan\n", false);
+    CHECK(b.floorRoutingCosts == (std::map<std::string, float>{{"road_asphalt", 4.0f}}));
     b.addPatterns("wallPattern \"Blank\"\nmaterial \"wall_wallBoard\"\nnotInCatalog\ncrapScore 0.1\ndefault\n", true);
     CHECK(b.defaultWallPattern == "blank" && b.defaultFloorPattern.empty());
     b.addPatterns("floorPattern \"floor_plywoodFoundation\"\nmaterial \"floor_plywoodFoundation\"\nnotInCatalog\ndefault\n", false);
     CHECK(b.defaultFloorPattern == "floor_plywoodfoundation" && b.defaultWallPattern == "blank");
     b.addWallStyles("wall 16\ndefaultPattern \"deckRedwood\"\nwallThickness none\nverticalSpan floorToFloorBasedCeiling\n"
                     "wall 4\nnotRendered\nwall 1\nwallThickness standard\nwall 3\nverticalSpan floorToRoof\n"
-                    "wall 301\nstageWall\nwall 23\nverticalSpan floorToFloor\n");
+                    "wall 301\nstageWall\nwall 23\nverticalSpan floorToFloor\nmayAttachObjects false\ndeleteTool levelRoom\n"
+                    "wall 3\nverticalSpan floorToRoof\ndeleteTools roof partition\n");
+    CHECK(b.wallStyles[23].deleteTools == ts2::content::WallStyle::kDeleteLevelRoom &&
+          b.wallStyles[3].deleteTools == (ts2::content::WallStyle::kDeleteRoof | ts2::content::WallStyle::kDeletePartition) &&
+          b.wallStyles[1].deleteTools == 0x0F);
+    CHECK(!b.wallStyles[23].mayAttachObjects && b.wallStyles[301].mayAttachObjects);
     // Room walls (nWorld.GetNumWallSections): drawn and floor to floor. Fences and unknown styles are not.
     CHECK(b.isRoomWall(1) && b.isRoomWall(23));
     CHECK(!b.isRoomWall(4) && !b.isRoomWall(16) && !b.isRoomWall(3) && !b.isRoomWall(301));

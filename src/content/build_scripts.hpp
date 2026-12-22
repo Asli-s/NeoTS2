@@ -31,11 +31,12 @@ struct WallStyle {
     // requiresFlatBottom and requiresFlatTop: the ground under it, and the corners a storey up, are
     // levelled as it is built and stay so while it stands.
     bool flatBottom = true, flatTop = true;
+    bool mayAttachObjects = true;    // mayAttachObjects: pictures, lamps and the like may hang on it
     bool mayPlaceDiagonally = true;  // mayPlaceDiagonally
     bool submersible = true;         // submersible: may stand with every side in pond water
     bool supportUnderneath = true;   // requiresSupportUnderneath
     bool blocksLocomotion = true;    // blocksLocomotion
-    // deleteTool: the tools that may take it out, as bits. The wall tool is the partition tool, and
+    // deleteTool and deleteTools: the tools that may take it out, as bits. The wall tool is the partition tool, and
     // foundation, deck and pool sides go only with their platform (levelRoom).
     static constexpr std::uint8_t kDeletePartition = 1, kDeleteRoof = 2, kDeleteLevelRoom = 4, kDeleteModularStairs = 8;
     std::uint8_t deleteTools = 0x0F;
@@ -69,6 +70,9 @@ struct RoofPatternTextures {
 struct BuildScripts {
     std::map<std::string, std::string> floorPatterns;  // pattern name: material
     std::map<std::string, std::string> wallPatterns;
+    // What walking a tile of a floor pattern costs a route (routingCost), by pattern name. The street
+    // costs 4 and its crosswalks 1, as every pattern that isn't here does.
+    std::map<std::string, float> floorRoutingCosts;
     // The patterns marked "default" (the base game's wall "blank" and plywood floor). A lot naming a
     // pattern the game doesn't have, such as removed custom content, shows the default one.
     std::string defaultFloorPattern, defaultWallPattern;

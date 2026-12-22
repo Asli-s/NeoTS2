@@ -25,7 +25,12 @@ struct GameRect {
 // a corner tile when the footprint lies wholly in the quarter of that tile it misses.
 class PlacementWalls {
 public:
-    explicit PlacementWalls(const content::Lot& lot);
+    // What a wall style means for the sides of an object. Foundations, decks and stages hold nothing on
+    // their sides, and a style that doesn't block placement is no wall to them at all.
+    struct StyleRules {
+        bool mayAttachObjects = true, blocksPlacement = true;
+    };
+    explicit PlacementWalls(const content::Lot& lot, const std::function<StyleRules(std::uint32_t style)>& styleRules = {});
 
     // Whether a wall crosses `rect` on `level` (0 = ground).
     [[nodiscard]] bool crossed(const GameRect& rect, std::int32_t level) const { return crossing(rect, level).has_value(); }
@@ -35,7 +40,7 @@ public:
 
     // The placement rule for an object's sides (object data 0x0D). Bits 0x01 to 0x40 need a wall,
     // 0x100 to 0x800 forbid one, and a diagonal forbids one unless 0x20 or 0x80 allows it. A wall or
-    // fence on a forbidden side is code 8. A needed wall missing, or only a fence or half wall, is code
+    // fence on a forbidden side is code 8. A needed wall missing, or one that holds no objects, is code
     // 7, 0x3B on a tile with a diagonal wall, or 1 for `standsInFor` objects. An object with bit 0x1000
     // (a gate) needs a fence or half wall instead, one `standsOn` takes by its GUID, and a needed one
     // missing is code 0x89. With `fencesAllowed`, only a wall on a forbidden side refuses.
@@ -65,8 +70,9 @@ private:
     std::int32_t minX_ = 0, minY_ = 0, width_ = 0, height_ = 0, firstLevel_ = 0, levels_ = 0;
     // Per level and tile: 1 low x edge, 2 low y edge, 4 the diagonal from (x, y) to (x + 1, y + 1),
     // 8 the one from (x, y + 1) to (x + 1, y). The same for the segments with a wall or fence on them
-    // (room dividers have none), and for those with a wall rather than a fence or half wall.
-    std::vector<std::uint8_t> bits_, built_, solid_;
+    // (room dividers have none), for those with a wall rather than a fence or half wall, and for the
+    // walls that objects may hang on.
+    std::vector<std::uint8_t> bits_, built_, solid_, holding_;
     // The fence or half wall on each edge that has one, by level, tile and edge bit as above.
     std::map<std::tuple<std::int32_t, std::int32_t, std::int32_t, std::uint8_t>, std::uint32_t> fences_;
     std::set<std::tuple<std::int32_t, std::int32_t, std::int32_t>> lightWallPoints_;

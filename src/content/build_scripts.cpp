@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <map>
@@ -64,6 +65,11 @@ void BuildScripts::addPatterns(std::string_view text, bool walls) {
             current = lower(value);
         } else if (key == "material" && !current.empty()) {
             patterns[current] = value;
+        } else if (key == "routingCost" && !walls && !current.empty()) {
+            const float cost = std::strtof(value.c_str(), nullptr);
+            if (std::isfinite(cost) && cost > 0) {
+                floorRoutingCosts[current] = cost;
+            }
         } else if (key == "default" && !current.empty()) {
             (walls ? defaultWallPattern : defaultFloorPattern) = current;
         }
@@ -163,6 +169,8 @@ void BuildScripts::addWallStyles(std::string_view text) {
             style->supportUnderneath = lower(value) != "false";
         } else if (key == "submersible") {
             style->submersible = lower(value) != "false";
+        } else if (key == "mayAttachObjects") {
+            style->mayAttachObjects = lower(value) != "false";
         } else if (key == "blocksPlacement") {
             style->blocksPlacement = lower(value) != "false";
         } else if (key == "mayCutAway") {
@@ -173,14 +181,20 @@ void BuildScripts::addWallStyles(std::string_view text) {
             style->blocksLight = lower(value) != "false";
         } else if (key == "bearsLoad") {
             style->bearsLoad = lower(value) != "false";
-        } else if (key == "deleteTool") {
-            // One tool only. A name the game doesn't know leaves every tool allowed.
-            const std::string tool = lower(value);
-            style->deleteTools = tool == "partition"       ? WallStyle::kDeletePartition
-                                 : tool == "roof"          ? WallStyle::kDeleteRoof
-                                 : tool == "levelroom"     ? WallStyle::kDeleteLevelRoom
-                                 : tool == "modularstairs" ? WallStyle::kDeleteModularStairs
-                                                           : style->deleteTools;
+        } else if (key == "deleteTool" || key == "deleteTools") {
+            // deleteTool names one tool, deleteTools several. Names the game doesn't know leave every tool allowed.
+            std::istringstream words(lower(value));
+            std::uint8_t tools = 0;
+            for (std::string tool; words >> tool;) {
+                tools |= tool == "partition"       ? WallStyle::kDeletePartition
+                         : tool == "roof"          ? WallStyle::kDeleteRoof
+                         : tool == "levelroom"     ? WallStyle::kDeleteLevelRoom
+                         : tool == "modularstairs" ? WallStyle::kDeleteModularStairs
+                                                   : 0;
+            }
+            if (tools != 0) {
+                style->deleteTools = tools;
+            }
         } else if (key == "notRendered") {
             style->rendered = false;
         } else if (key == "defaultPattern") {

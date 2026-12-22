@@ -12,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace ts2::sim {
@@ -40,14 +41,15 @@ using PostFootprint = std::function<std::optional<RouteRect>(std::uint32_t fence
 std::vector<RouteItem> postRouteItems(const std::vector<fencepostlayer::Post>& posts, int level, const PostFootprint& footprint);
 
 // The route items of one level's floors: a tile per floored tile (every lot tile on the ground, bare
-// ground costing a little more and roads more still), and a strip along each floor edge keeping Sims
-// back. `floors` holds pattern ids per quarter tile, `patterns` their names, and `level` counts from
+// ground costing a little more and floors by `costs`), and a strip along each floor edge keeping Sims
+// back. `costs` has the cost of each floor pattern by its name in lower case (1 where it has none),
+// `floors` holds pattern ids per quarter tile, `patterns` their names, and `level` counts from
 // the ground storey (0), the grid starting at `lowestLevel` (-1 with a basement). `heights` (corner
 // heights) and `surface` (grid 21) find ground tiles under a raised floor, which block as foundation.
 // `water` (height per corner) blocks a ground tile with a corner under water, as a pond's are.
 std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const array3d::Array3D* heights, const array3d::Array3D* surface,
-                                       const std::map<std::uint16_t, stringmap::Entry>& patterns, int level, int lowestLevel, int width,
-                                       int height, const terrain::Array2D* water = nullptr);
+                                       const std::map<std::uint16_t, stringmap::Entry>& patterns, const std::map<std::string, float>& costs,
+                                       int level, int lowestLevel, int width, int height, const terrain::Array2D* water = nullptr);
 
 // The rings the path search keeps round another Sim, filed under `owner` (the Sim's id): its
 // square grown by 0.1875 tiles at cost 7.5 and by 0.0625 at cost 10, and by 0.375 at cost 5 unless

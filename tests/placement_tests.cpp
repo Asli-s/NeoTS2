@@ -137,6 +137,16 @@ void wallsThroughFootprints() {
     CHECK(sides(kFence, 0x0100, 1, 1, 0) && sides(kFence, 0x0100, 1, 1, 0)->code == 8);  // a fence still blocks
     CHECK(!sides(kDivider, 0x0100, 1, 1, 0));
     CHECK(sides(kDivider, 0x0001, 1, 1, 0) && sides(kDivider, 0x0001, 1, 1, 0)->code == 7);
+    const auto ruled = [&](std::uint16_t bits, bool attach, bool placement) {
+        ts2::content::Lot styled = lot;
+        styled.wallCoverings = {{1, kWall, 0, 0}};
+        const ts2::sim::PlacementWalls walls(styled, [&](std::uint32_t) { return ts2::sim::PlacementWalls::StyleRules{attach, placement}; });
+        const auto refusal = walls.sides(bits, 1, 1, 0, 0, false);
+        return refusal ? refusal->code : 0;
+    };
+    CHECK(ruled(0x0001, true, true) == 0 && ruled(0x0100, true, true) == 8);
+    CHECK(ruled(0x0001, false, true) == 7 && ruled(0x0100, false, true) == 8);
+    CHECK(ruled(0x0001, true, false) == 7 && ruled(0x0100, true, false) == 0);
     // A gate (bit 0x1000) needs a fence it takes on the side, not a wall, else code 0x89.
     const auto gate = [&](std::uint32_t style, bool takes) {
         ts2::content::Lot styled = lot;

@@ -42,7 +42,6 @@ constexpr float kPostPadding = 0.125f;
 // Floor costs.
 constexpr float kFloorCost = 1;
 constexpr float kGroundCost = 1.3f;  // bare ground, a little slower than floor
-constexpr float kRoadCost = 4;       // the street, avoided
 // The strip along a floor's edge.
 constexpr float kEdgeWidth = 0.125f;
 constexpr int kEdgeType = 2;
@@ -226,8 +225,8 @@ std::vector<RouteItem> postRouteItems(const std::vector<fencepostlayer::Post>& p
 }
 
 std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const array3d::Array3D* heights, const array3d::Array3D* surface,
-                                       const std::map<std::uint16_t, stringmap::Entry>& patterns, int level, int lowestLevel, int width,
-                                       int height, const terrain::Array2D* water) {
+                                       const std::map<std::uint16_t, stringmap::Entry>& patterns, const std::map<std::string, float>& costs,
+                                       int level, int lowestLevel, int width, int height, const terrain::Array2D* water) {
     // Floor grid cells are indexed by the wall graph's x and y. Route tile (x, y) is grid (y, x).
     auto floored = [&](int floorLevel, int x, int y) {
         const int index = floorLevel - lowestLevel;
@@ -241,15 +240,25 @@ std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const arr
         }
         return false;
     };
+    std::map<std::uint16_t, float> costById;
+    for (const auto& [id, pattern] : patterns) {
+        std::string name = pattern.name;
+        std::transform(name.begin(), name.end(), name.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; });
+        if (const auto cost = costs.find(name); cost != costs.end()) {
+            costById.emplace(id, cost->second);
+        }
+    }
+    // A tile costs what its dearest quarter does.
     auto costOf = [&](int x, int y) {
-        // A tile's cost follows its floor pattern: lot roads cost more, everything else the same.
+        float most = 0;
         for (std::size_t q = 0; q < 4; ++q) {
-            const auto pattern = patterns.find(static_cast<std::uint16_t>(floors.i16(level - lowestLevel, y, x, q)));
-            if (pattern != patterns.end() && pattern->second.name.starts_with("road_")) {
-                return kRoadCost;
+            const auto id = static_cast<std::uint16_t>(floors.i16(level - lowestLevel, y, x, q));
+            if (id != 0) {
+                const auto cost = costById.find(id);
+                most = std::max(most, cost != costById.end() ? cost->second : kFloorCost);
             }
         }
-        return kFloorCost;
+        return most;
     };
 
     // A ground tile is the foundation of the storey above when that storey has floor in all four

@@ -67,8 +67,9 @@ std::vector<RouteItem> objectRouteItems(const SimObject& object, const SimObject
 // A lot's route grids, one per level: walls, fences and their posts, floors, and the objects' footprints.
 class RouteWorld {
 public:
-    // The lot's walls, fences, posts and floors.
-    RouteWorld(const content::Lot& lot, const FenceBlocks& fenceBlocks, const PostFootprint& postFootprint);
+    // The lot's walls, fences, posts and floors. `floorCosts` is as for floorRouteItems.
+    RouteWorld(const content::Lot& lot, const FenceBlocks& fenceBlocks, const PostFootprint& postFootprint,
+               const std::map<std::string, float>& floorCosts);
 
     // Adds every object's footprint, from the objects' current data (their flags are set by their
     // scripts while the lot loads, so this comes after). `objectModels` is the lot's model name of each

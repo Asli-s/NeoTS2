@@ -26,7 +26,7 @@ constexpr int kCornerX[8] = {0, 0, 0, 0, 0, 1, 0, 1}, kCornerY[8] = {0, 1, 0, 0,
 
 } // namespace
 
-PlacementWalls::PlacementWalls(const content::Lot& lot) {
+PlacementWalls::PlacementWalls(const content::Lot& lot, const std::function<StyleRules(std::uint32_t style)>& styleRules) {
     if (!lot.roomGraph) {
         return;
     }
@@ -41,14 +41,14 @@ PlacementWalls::PlacementWalls(const content::Lot& lot) {
     levels_ = g.levels;
     firstLevel_ = g.firstLevel;
     bits_.assign(static_cast<std::size_t>(levels_) * width_ * height_, 0);
-    built_ = solid_ = bits_;
+    built_ = solid_ = holding_ = bits_;
     // A covering names a wall style, or a fence's or half wall's catalog GUID.
     constexpr std::uint32_t kLastWallStyle = 0xFFFF;
     std::map<std::uint32_t, std::uint32_t> styles;
     for (const auto& c : lot.wallCoverings) {
         styles[c.wall] = c.type;
     }
-    std::uint8_t built = 0, solid = 0;
+    std::uint8_t built = 0, solid = 0, holding = 0;
     std::uint32_t fence = 0;
     const auto mark = [&](std::int32_t level, std::int32_t x, std::int32_t y, std::uint8_t bit) {
         const std::int32_t l = level - firstLevel_, tx = x - minX_, ty = y - minY_;
@@ -57,6 +57,7 @@ PlacementWalls::PlacementWalls(const content::Lot& lot) {
             bits_[i] |= bit;
             built_[i] |= bit & built;
             solid_[i] |= bit & solid;
+            holding_[i] |= bit & holding;
             if (fence != 0) {
                 fences_[{level, x, y, bit}] = fence;
             }
@@ -76,6 +77,11 @@ PlacementWalls::PlacementWalls(const content::Lot& lot) {
         built = style != styles.end() ? 0xFF : 0;
         solid = style != styles.end() && style->second <= kLastWallStyle ? 0xFF : 0;
         fence = style != styles.end() && style->second > kLastWallStyle ? style->second : 0;
+        const StyleRules rules = solid != 0 && styleRules ? styleRules(style->second) : StyleRules{};
+        if (!rules.blocksPlacement) {
+            built = 0;
+        }
+        holding = rules.mayAttachObjects && rules.blocksPlacement ? solid : 0;
         const auto x0 = static_cast<std::int32_t>(std::lround(std::min(a->x, b->x)));
         const auto y0 = static_cast<std::int32_t>(std::lround(std::min(a->y, b->y)));
         const auto dx = static_cast<std::int32_t>(std::lround(std::abs(b->x - a->x)));
@@ -160,13 +166,14 @@ std::optional<PlacementWalls::SideRefusal> PlacementWalls::sides(std::uint16_t s
         }
         const bool built = (at(built_, level, tx, ty) & bit) != 0;
         const bool wall = (at(solid_, level, tx, ty) & bit) != 0;
+        const bool holding = (at(holding_, level, tx, ty) & bit) != 0;
         // A gate's side holds what it stands on only with a fence there that it takes.
         const auto fence = fences_.find({level, tx, ty, bit});
-        const bool holds = onFences ? built && !wall && fence != fences_.end() && standsOn && standsOn(fence->second) : wall;
+        const bool holds = onFences ? built && !wall && fence != fences_.end() && standsOn && standsOn(fence->second) : holding;
         const std::array<float, 2> middle{static_cast<float>(x) + 0.5f * static_cast<float>(cx + dx),
                                           static_cast<float>(y) + 0.5f * static_cast<float>(cy + dy)};
         const bool forbidden = i < 4 ? (sides & s.forbids) != 0 : (sides & s.forbids) == 0;
-        if (forbidden && (fencesAllowed ? wall : built)) {
+        if (forbidden && built && (wall || !fencesAllowed)) {
             return SideRefusal{8, middle};
         }
         if ((sides & s.needs) != 0 && !holds) {

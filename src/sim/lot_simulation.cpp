@@ -757,7 +757,12 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
         });
     }
     placementGround_.emplace(lot);
-    placementWalls_.emplace(lot);
+    // Nothing hangs on a wall whose style the catalog doesn't have.
+    placementWalls_.emplace(lot, [this](std::uint32_t style) {
+        const auto found = buildScripts_.wallStyles.find(style);
+        return found != buildScripts_.wallStyles.end() ? PlacementWalls::StyleRules{found->second.mayAttachObjects, found->second.blocksPlacement}
+                                                       : PlacementWalls::StyleRules{false, true};
+    });
     placementRoofs_.emplace(lot);
 }
 
@@ -841,7 +846,7 @@ void LotSimulation::lotChanged(const content::Lot& lot) {
     }
     if (routeSources_) {
         // Objects bought since the lot loaded keep the models the old route world was given.
-        RouteWorld built(lot, routeSources_->fenceBlocks, routeSources_->postFootprint);
+        RouteWorld built(lot, routeSources_->fenceBlocks, routeSources_->postFootprint, buildScripts_.floorRoutingCosts);
         built.addObjects(world_, code_, routeWorld_->objectModels(), routeSources_->models);
         routeWorld_ = std::move(built);
         world_.takeFootprintChanges();
@@ -895,7 +900,7 @@ const RouteWorld* LotSimulation::routeWorld() {
         if (!lot_) {
             return nullptr;
         }
-        RouteWorld built(*lot_, routeSources_->fenceBlocks, routeSources_->postFootprint);
+        RouteWorld built(*lot_, routeSources_->fenceBlocks, routeSources_->postFootprint, buildScripts_.floorRoutingCosts);
         built.addObjects(world_, code_, objectModels_, routeSources_->models);
         routeWorld_ = std::move(built);
         world_.takeFootprintChanges();  // already as they are now
