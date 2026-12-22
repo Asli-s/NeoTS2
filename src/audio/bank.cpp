@@ -31,6 +31,7 @@ constexpr SoundKey kListenerTuning{0xFFD94C49, 0x104F8C8A};
 constexpr SoundKey kDippingTuning{0xFF500B7C, 0xB90ECD35};
 // "stringRanges", hashed with its capital where soundKey takes names in lowercase.
 constexpr SoundKey kNumberWords{0xFF8CC86F, 0x6E18156D};
+constexpr SoundKey kStitcherTuning{0xFF316D54, 0xB801D7DC};
 constexpr SoundKey kMusicTuning{0xFFFA7BF6, 0x8FAD1E74};
 // The set of music categories, whose name is hashed as written, not lowercased.
 constexpr SoundKey kMusicCategories{0xFFD3706D, 0x38888A91};
@@ -422,6 +423,7 @@ void Bank::readPropertySets() {
             skillWords_[i] = numberWords(it->second);
         }
     }
+    stitchers_ = propertySet(kStitcherTuning)["Stitchers"];
     readManagerTuning(propertySet(kManagerTuning), tuning_);
     readListenerTuning(propertySet(kListenerTuning), tuning_);
     readDippingTuning(propertySet(kDippingTuning), tuning_);

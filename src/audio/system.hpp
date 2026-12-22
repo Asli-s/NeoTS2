@@ -61,6 +61,8 @@ public:
     // Stops every sound of one object, as Stop All Sounds does.
     void stopObject(std::int16_t object);
     void stopAll();
+    // The objects whose attribute 25 is to be set to 1 (see Stitcher::takeCues).
+    [[nodiscard]] std::vector<std::int16_t> takeMusicCues();
     // The game's pause and the simulator's speed index (2 normal, 3 fast, 4 fastest).
     void setPaused(bool paused);
     // Lowers the music, voices and effects while a cutscene plays (see Manager::setDipping).

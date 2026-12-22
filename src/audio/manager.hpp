@@ -24,6 +24,7 @@ struct Request {
     std::optional<Vec3> position;  // where its object is, none for no place
     float lopass = 0;  // filter cutoffs in Hz, 0 for none
     float hipass = 0;
+    std::uint32_t after = 0;  // the voice whose end starts this one, 0 to start now
 };
 
 // Why a request did not start, for the log.
@@ -45,6 +46,7 @@ public:
         float primaryGain = 1;  // the distance drop to the listener, for the steal rule
         bool stopped = false;   // to be removed
         bool endWhenSilent = false;  // stopped once its fade has run out
+        bool unheard = false;        // runs to its end in silence
     };
 
     // What a voice plays with this update.
@@ -72,6 +74,7 @@ public:
     // time. While paused, new one-shots outside the stereo, music, TV and stitcher groups are dropped
     // and new others start paused.
     void setGamePaused(bool paused);
+    [[nodiscard]] bool gamePaused() const { return gamePaused_; }
     void setListener(const Listener& listener) { listener_ = listener; }
 
     // Starts a sound, as the game's start rules allow: its id, or none with the reason it was
@@ -88,6 +91,8 @@ public:
     void pause(std::uint32_t id, bool paused, double fadeMs);
     // Fades one sound out over `fadeMs` and then removes it.
     void fadeOut(std::uint32_t id, double fadeMs);
+    // Lets one sound run to its end unheard, for a sound that starts after it.
+    void silence(std::uint32_t id);
 
     // A decoded sample's length, and how far a voice has played, from the mixer.
     void setLength(std::uint32_t id, double lengthMs);

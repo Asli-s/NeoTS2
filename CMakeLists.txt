@@ -356,6 +356,7 @@ add_library(ts2content
     src/audio/mix.cpp
     src/audio/audio_config.cpp
     src/audio/manager.cpp
+    src/audio/stitcher.cpp
 )
 target_link_libraries(ts2content PUBLIC ts2formats ts2diag ts2paths PRIVATE project_warnings speex minimp3)
 

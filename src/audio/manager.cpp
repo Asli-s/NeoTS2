@@ -234,6 +234,14 @@ void Manager::fadeOut(std::uint32_t id, double fadeMs) {
     }
 }
 
+void Manager::silence(std::uint32_t id) {
+    for (Instance& instance : instances_) {
+        if (instance.id == id) {
+            instance.unheard = true;
+        }
+    }
+}
+
 void Manager::stopAll() {
     instances_.clear();
 }
@@ -305,7 +313,7 @@ Manager::Output Manager::output(Instance& instance, double elapsedMs) {
     }
     // Group level and mute, then the cinematic dip (ramped in update()).
     const auto group = static_cast<std::size_t>(instance.request.group);
-    volume *= muted_ || groupMuted_[group] ? 0.0f : groupVolume_[group] * duck_[group];
+    volume *= muted_ || groupMuted_[group] || instance.unheard ? 0.0f : groupVolume_[group] * duck_[group];
     const auto speed = static_cast<std::size_t>(speedIndex_ >= 2 && speedIndex_ <= 4 ? speedIndex_ : 2);
     Output out;
     out.id = instance.id;

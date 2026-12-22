@@ -20,6 +20,7 @@ void System::setPerformanceLevel(int) {}
 void System::play(const Event&) {}
 void System::stopObject(std::int16_t) {}
 void System::stopAll() {}
+std::vector<std::int16_t> System::takeMusicCues() { return {}; }
 void System::setPaused(bool) {}
 void System::setSpeed(int) {}
 void System::setListener(const Vec3&, const Vec3&, const Vec3&) {}

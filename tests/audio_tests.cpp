@@ -13,6 +13,7 @@
 #include "audio/mp3.hpp"
 #include "audio/names.hpp"
 #include "audio/spx.hpp"
+#include "audio/stitcher.hpp"
 #include "audio/track.hpp"
 #include "audio/xa.hpp"
 #include "formats/anim.hpp"
@@ -140,6 +141,94 @@ void surfacesAndSkillsNameTracks() {
     (*inputs.skills)[6] = 150;
     CHECK(trackName("piano", play, inputs, {}, skills) == "piano_b");
     CHECK(trackName("piano", modifierMask("physicalskill"), inputs, {}, skills) == "piano");
+}
+
+struct FakeVoices : SectionVoices {
+    struct Voice {
+        std::uint32_t id;
+        std::int16_t object;
+        std::string track;
+        std::uint32_t after;
+        double leftMs;
+        bool silent;
+    };
+    std::vector<Voice> voices;
+    std::uint32_t nextId = 1;
+    double lengthMs = 1000;
+
+    Voice* find(std::uint32_t id) {
+        const auto it = std::ranges::find(voices, id, &Voice::id);
+        return it == voices.end() ? nullptr : &*it;
+    }
+    std::uint32_t play(std::int16_t object, const std::string& track, std::uint32_t after) override {
+        if (track == "missing") {
+            return 0;
+        }
+        voices.push_back({nextId, object, track, after, lengthMs, false});
+        return nextId++;
+    }
+    void stop(std::uint32_t id) override {
+        std::erase_if(voices, [id](const Voice& v) { return v.id == id; });
+    }
+    void silence(std::uint32_t id) override { find(id)->silent = true; }
+    std::optional<Time> time(std::uint32_t id) const override {
+        const auto it = std::ranges::find(voices, id, &Voice::id);
+        return it == voices.end() ? std::nullopt : std::optional(Time{lengthMs, it->leftMs});
+    }
+    void run(Stitcher& stitcher, double ms) {
+        for (double t = 0; t < ms; t += 50) {
+            for (Voice& v : voices) {
+                v.leftMs -= find(v.after) == nullptr ? 50 : 0;
+            }
+            std::erase_if(voices, [](const Voice& v) { return v.leftMs <= 0; });
+            stitcher.update(50, *this);
+        }
+    }
+};
+
+void bandSectionsPlayInStep() {
+    Stitcher stitcher;
+    stitcher.setKinds("djb_,1,kar_,3");
+    FakeVoices voices;
+    using Cues = std::vector<std::int16_t>;
+    stitcher.add("rock_bass_secta_c", 7, voices);
+    CHECK(voices.voices.size() == 1 && voices.voices[0].after == 0);
+    CHECK(stitcher.takeCues() == Cues{7});
+    voices.run(stitcher, 500);
+    stitcher.add("rock_bass_sectb_c", 7, voices);
+    stitcher.add("rock_piano_secta_h", 8, voices);
+    CHECK(voices.voices.size() == 1 && stitcher.takeCues().empty());
+    voices.run(stitcher, 250);
+    CHECK(voices.voices.size() == 3 && stitcher.takeCues() == Cues{8});
+    CHECK(voices.voices[1].track == "rock_bass_sectb_c" && voices.voices[2].track == "rock_piano_sectb_h");
+    CHECK(voices.voices[1].after == 1 && voices.voices[2].after == 1);
+    voices.run(stitcher, 250);
+    CHECK(voices.voices.size() == 2 && voices.find(1) == nullptr);
+
+    stitcher.remove(7, voices);
+    CHECK(voices.find(2)->silent && !voices.find(3)->silent);
+    CHECK(stitcher.objects() == Cues{8});
+    voices.run(stitcher, 1000);
+    CHECK(voices.voices.empty() && stitcher.takeCues() == Cues{8});
+    voices.run(stitcher, 500);
+    stitcher.add("rock_piano_sectc_h", 8, voices);
+    voices.run(stitcher, 450);
+    CHECK(voices.voices.empty() && stitcher.takeCues() == Cues{8});
+    voices.run(stitcher, 50);
+    CHECK(voices.voices.size() == 1 && voices.voices[0].track == "rock_piano_sectc_h");
+    stitcher.remove(8, voices);
+    CHECK(voices.voices.empty() && stitcher.objects().empty());
+
+    stitcher.add("djb_music_slow_seca", 1, voices);
+    stitcher.add("djb_music_slow_seca", 2, voices);
+    CHECK(voices.voices.size() == 1 && stitcher.objects() == Cues{1});
+    CHECK((stitcher.takeCues() == Cues{1, 2}));
+    stitcher.clear(voices);
+    CHECK(voices.voices.empty() && stitcher.objects().empty());
+
+    stitcher.add("missing", 5, voices);
+    stitcher.update(50, voices);
+    CHECK(stitcher.objects().empty() && !stitcher.takeCues().empty());
 }
 
 void distanceCurveIsTheGames() {
@@ -815,6 +904,7 @@ std::vector<Test> audioTests() {
         {"vox suffixes follow age, sex and voice", voxSuffixesFollowAgeSexAndVoice},
         {"track names append in bit order, then alias", trackNamesAppendInBitOrderThenAlias},
         {"surfaces and skills name tracks", surfacesAndSkillsNameTracks},
+        {"band sections play in step", bandSectionsPlayInStep},
         {"the sound distance curve is the game's", distanceCurveIsTheGames},
         {"listener axes drop separately", listenerAxesDropSeparately},
         {"sound pan is equal power, screen right positive", panIsEqualPowerWithScreenRightPositive},

@@ -7,6 +7,7 @@
 #include "audio/music.hpp"
 #include "audio/song_settings.hpp"
 #include "audio/spx.hpp"
+#include "audio/stitcher.hpp"
 #include "audio/xa.hpp"
 #include "diag/log.hpp"
 #include "formats/str.hpp"
@@ -28,6 +29,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -99,6 +101,8 @@ struct MixVoice {
     std::uint32_t id = 0;
     double position = 0;  // in sample frames
     double step = 1;
+    std::uint32_t after = 0;    // the voice whose end starts this one, 0 once it plays
+    std::size_t endedAt = 0;    // the frame of the pass its end fell on
     bool loop = false;
     bool advancing = true;
     bool ended = false;
@@ -150,6 +154,7 @@ void mixVoice(MixVoice& v, float* out, std::size_t frames) {
         if (v.position >= static_cast<double>(length)) {
             if (!v.loop) {
                 v.ended = true;
+                v.endedAt = i;
                 break;
             }
             v.position = std::fmod(v.position, static_cast<double>(length));
@@ -186,11 +191,38 @@ void mixVoice(MixVoice& v, float* out, std::size_t frames) {
     v.lastGains = v.gains;
 }
 
+// Mixes one pass of every voice. A voice that waits for another starts on the frame where that one ends.
+void mixVoices(std::span<MixVoice> voices, float* out, std::size_t frames) {
+    const auto plays = [](const MixVoice& v) { return v.pcm != nullptr && !v.ended && v.advancing; };
+    for (MixVoice& voice : voices) {
+        if (plays(voice) && voice.after == 0) {
+            mixVoice(voice, out, frames);
+        }
+    }
+    for (MixVoice& voice : voices) {
+        if (!plays(voice) || voice.after == 0) {
+            continue;
+        }
+        const auto first = std::ranges::find_if(voices, [&](const MixVoice& v) { return v.pcm != nullptr && v.id == voice.after; });
+        if (first != voices.end() && !first->ended) {
+            continue;
+        }
+        const std::size_t start = first != voices.end() ? std::min(first->endedAt, frames) : 0;
+        voice.after = 0;
+        mixVoice(voice, out + start * kOutputChannels, frames - start);
+    }
+}
+
 } // namespace
 
-struct System::Impl {
+struct System::Impl : SectionVoices {
     Bank bank;
     Manager manager;
+    Stitcher stitcher;
+    // Where each object playing a part of the music is.
+    std::map<std::int16_t, Vec3> partPlaces;
+    // Players told at once, as nothing plays without a device.
+    std::vector<std::int16_t> cuesWithoutDevice;
     std::thread loader;
     std::atomic<bool> loaded{false};
     bool started = false;  // set on the main thread once loading is seen done
@@ -254,7 +286,11 @@ struct System::Impl {
     std::array<float, kMixFrames * kOutputChannels> mixBuffer{};
     std::array<std::int16_t, kMixFrames * kOutputChannels> outBuffer{};
 
-    ~Impl();
+    ~Impl() override;
+    std::uint32_t play(std::int16_t object, const std::string& track, std::uint32_t after) override;
+    void stop(std::uint32_t id) override { manager.stop(id); }
+    void silence(std::uint32_t id) override { manager.silence(id); }
+    [[nodiscard]] std::optional<Time> time(std::uint32_t id) const override;
     double nowMs() const { return std::chrono::duration<double, std::milli>(now() - startTime).count(); }
     void openDevice();
     void startDecoder();
@@ -314,11 +350,7 @@ void System::Impl::feed(void* userdata, SDL_AudioStream* stream, int additional,
     while (frames > 0) {
         const std::size_t pass = std::min(frames, kMixFrames);
         std::fill_n(self->mixBuffer.begin(), pass * kOutputChannels, 0.0f);
-        for (MixVoice& voice : self->voices) {
-            if (voice.pcm != nullptr && !voice.ended && voice.advancing) {
-                mixVoice(voice, self->mixBuffer.data(), pass);
-            }
-        }
+        mixVoices(self->voices, self->mixBuffer.data(), pass);
         for (std::size_t i = 0; i < pass * kOutputChannels; ++i) {
             self->outBuffer[i] = static_cast<std::int16_t>(std::clamp(self->mixBuffer[i], -32768.0f, 32767.0f));
         }
@@ -498,6 +530,7 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
                 }
             }
             voice.id = output.id;
+            voice.after = instance->request.after;
             voice.loop = instance->settings.looping;
             voice.filtered = instance->request.lopass > 0 || instance->request.hipass > 0;
             for (std::size_t channel = 0; channel < 2; ++channel) {
@@ -533,6 +566,44 @@ std::uint32_t System::Impl::startTrack(const Request& request, std::string_view 
     const Manager::Instance* instance = manager.find(*id);
     askDecode(instance->sample);
     return *id;
+}
+
+// A section of a band's, DJ's or karaoke singer's music. Every one plays with the same settings, not its track's.
+std::uint32_t System::Impl::play(std::int16_t object, const std::string& name, std::uint32_t after) {
+    const Bank::Track* track = bank.track(soundKey(name));
+    if (track == nullptr) {
+        if (missed.size() < 4096 && missed.insert(name).second) {
+            diag::info("audio: no track for " + name);
+        }
+        return 0;
+    }
+    Request request;
+    request.track = soundKey(name);
+    request.object = object;
+    request.group = Group::Stitcher;
+    request.after = after;
+    if (const auto place = partPlaces.find(object); place != partPlaces.end()) {
+        request.position = place->second;
+    }
+    TrackSettings settings;
+    settings.positional = true;
+    settings.minDistance = 4;
+    settings.maxDistance = 32;
+    settings.priority = 32;
+    const auto id = manager.start(request, settings, bank.samples(*track), nowMs());
+    if (!id) {
+        return 0;
+    }
+    askDecode(manager.find(*id)->sample);
+    return *id;
+}
+
+std::optional<SectionVoices::Time> System::Impl::time(std::uint32_t id) const {
+    const Manager::Instance* instance = manager.find(id);
+    if (instance == nullptr || instance->stopped) {
+        return std::nullopt;
+    }
+    return Time{instance->lengthMs, instance->lengthMs - instance->playedMs};
 }
 
 namespace {
@@ -875,6 +946,7 @@ void System::play(const Event& event) {
     }
     if (name == "stopallsounds") {
         impl_->stereos.clear();
+        impl_->stitcher.clear(*impl_);
         impl_->manager.stopAll();
         return;
     }
@@ -889,6 +961,17 @@ void System::play(const Event& event) {
     }
     const std::uint32_t mask = eventMask(name, impl_->bank.listedMask(name));
     const std::string track = trackName(name, mask, event.inputs, impl_->bank.aliases(), impl_->bank.skillWords());
+    if ((mask >> modifier::kStitcher & 1u) != 0) {
+        if (event.position) {
+            impl_->partPlaces[event.object] = *event.position;
+        }
+        if (impl_->deviceFailed) {
+            impl_->cuesWithoutDevice.push_back(event.object);
+        } else {
+            impl_->stitcher.add(track, event.object, *impl_);
+        }
+        return;
+    }
     Request request;
     request.track = soundKey(track);
     request.event = soundKey(name);
@@ -900,11 +983,20 @@ void System::play(const Event& event) {
 
 void System::stopObject(std::int16_t object) {
     std::erase_if(impl_->stereos, [object](const Impl::StereoPlay& play) { return play.request.object == object; });
+    impl_->stitcher.remove(object, *impl_);
     impl_->manager.stopObject(object);
+}
+
+std::vector<std::int16_t> System::takeMusicCues() {
+    std::vector<std::int16_t> cues = impl_->stitcher.takeCues();
+    cues.insert(cues.end(), impl_->cuesWithoutDevice.begin(), impl_->cuesWithoutDevice.end());
+    impl_->cuesWithoutDevice.clear();
+    return cues;
 }
 
 void System::stopAll() {
     impl_->stereos.clear();
+    impl_->stitcher.clear(*impl_);
     impl_->manager.stopAll();
 }
 
@@ -948,9 +1040,18 @@ void System::updatePositions(const std::function<std::optional<Vec3>(std::int16_
             objects.insert(instance.request.object);
         }
     }
+    std::map<std::int16_t, Vec3> parts;
+    for (const std::int16_t object : impl_->stitcher.objects()) {
+        objects.insert(object);
+        parts.emplace(object, Vec3{});
+    }
+    std::erase_if(impl_->partPlaces, [&](const auto& place) { return !parts.contains(place.first); });
     for (const std::int16_t object : objects) {
         if (const auto at = positionOf(object)) {
             impl_->manager.moveObject(object, *at);
+            if (parts.contains(object)) {
+                impl_->partPlaces[object] = *at;
+            }
         }
     }
     // A wall speaker picks the nearest stereo by these.
@@ -980,6 +1081,7 @@ void System::update() {
         }
         impl.loader.join();
         impl.bank.addFolderSongs(impl.musicFolder);
+        impl.stitcher.setKinds(impl.bank.stitchers());
         impl.manager.setTuning(impl.bank.tuning());
         impl.manager.setPerformanceLevel(impl.performanceLevel);
         impl.startDecoder();
@@ -1005,6 +1107,7 @@ void System::update() {
     }
     impl.updateMusic();
     impl.updateStereos();
+    impl.stitcher.update(impl.manager.gamePaused() ? 0 : elapsed, impl);
     impl.syncMixer(impl.manager.update(elapsed));
 }
 

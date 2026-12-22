@@ -597,6 +597,14 @@ void Game::updateAudio() {
         });
     }
     audio_->update();
+    // An instrument's scripts wait for its music to start by this attribute.
+    constexpr std::size_t kMusicCue = 25;
+    for (const std::int16_t id : audio_->takeMusicCues()) {
+        ts2::sim::SimObject* object = lotLife_ ? lotLife_->simulation().world().find(id) : nullptr;
+        if (object != nullptr && object->attributes.size() > kMusicCue) {
+            object->attributes[kMusicCue] = 1;
+        }
+    }
 }
 
 } // namespace app
