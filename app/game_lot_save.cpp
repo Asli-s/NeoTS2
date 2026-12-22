@@ -36,7 +36,8 @@ namespace app {
 
 namespace {
 
-// Each named joint's place relative to its parent. Nullopt when `nodes` don't fit the rig.
+// Each named joint's place relative to its parent, without the body stretch, which a load puts on
+// again. Nullopt when `nodes` don't fit the rig.
 std::optional<std::vector<ts2::cobject::PosedJoint>> localJoints(const ts2::scene::Rig& rig, const std::vector<ts2::scene::Transform>& nodes) {
     if (nodes.size() != rig.nodes.size()) {
         return std::nullopt;
@@ -51,8 +52,9 @@ std::optional<std::vector<ts2::cobject::PosedJoint>> localJoints(const ts2::scen
         const int parent = rig.nodes[node].parent;
         const ts2::scene::Transform local = parent >= 0 ? nodes[static_cast<std::size_t>(parent)].rigidInverse() * nodes[node] : nodes[node];
         const auto& m = local.m;
+        const auto at = ts2::scene::stretchedPlace(rig.nodes[node], {m[3], m[7], m[11]}, rig.stretch, 1);
         const std::array<float, 4> q = local.rotation();
-        joints.push_back({rig.nodes[node].name, {word(m[3]), word(m[7]), word(m[11]), word(q[0]), word(q[1]), word(q[2]), word(q[3])}});
+        joints.push_back({rig.nodes[node].name, {word(at[0]), word(at[1]), word(at[2]), word(q[0]), word(q[1]), word(q[2]), word(q[3])}});
     }
     return joints;
 }

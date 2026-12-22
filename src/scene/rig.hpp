@@ -98,6 +98,9 @@ void stretchTeenArms(Rig& rig);
 // A joint's rest translation when its rig, now at `rig.stretch`, is sized to `stretch` instead.
 std::array<float, 3> stretchedPlace(const Rig& rig, const Rig::Node& node, float stretch);
 
+// The same for any place `at` of the joint, from a body stretch of `from` to `to`.
+std::array<float, 3> stretchedPlace(const Rig::Node& node, std::array<float, 3> at, float from, float to);
+
 // How a clip made for one body size moves a joint of another skeleton: the game fits each sampled
 // translation on the joint's stretch axis by factor = skeleton stretch / ((clip stretch - 1) x weight + 1).
 // A value of `height`'s sign moves by (factor - 1) x height, any other is scaled. Only root_trans has a

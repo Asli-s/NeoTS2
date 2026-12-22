@@ -152,21 +152,24 @@ Rig loadRig(Assets& assets, const std::string& skeleton) {
     return rig;
 }
 
-std::array<float, 3> stretchedPlace(const Rig& rig, const Rig::Node& node, float stretch) {
-    auto t = node.translation;
+std::array<float, 3> stretchedPlace(const Rig::Node& node, std::array<float, 3> at, float from, float to) {
     const float w = node.stretchWeight;
-    const float factor = ((stretch - 1) * w + 1) / ((rig.stretch - 1) * w + 1);
+    const float factor = ((to - 1) * w + 1) / ((from - 1) * w + 1);
     if (node.name.empty() || !std::isfinite(factor)) {
-        return t;
+        return at;
     }
     if (node.stretchAxis == Rig::kStretchAll) {
-        for (auto& v : t) {
+        for (auto& v : at) {
             v *= factor;
         }
     } else if (node.stretchAxis >= 0 && node.stretchAxis < 3) {
-        t[static_cast<std::size_t>(node.stretchAxis)] *= factor;
+        at[static_cast<std::size_t>(node.stretchAxis)] *= factor;
     }
-    return t;
+    return at;
+}
+
+std::array<float, 3> stretchedPlace(const Rig& rig, const Rig::Node& node, float stretch) {
+    return stretchedPlace(node, node.translation, rig.stretch, stretch);
 }
 
 std::vector<JointAdjust> jointAdjusts(const std::vector<scenegraph::DataValue>& dataLists) {
@@ -634,20 +637,42 @@ bool showsInstance(const Actor& actor, std::size_t instance) {
            std::any_of(actor.skinned.begin(), actor.skinned.end(), [&](const Actor::Skinned& s) { return s.instance == instance; });
 }
 
-// The rig at rest with the joints a save names where it has them.
+using SavedByName = std::map<std::string, const cobject::SavedJoint*>;
+
+// Saves hold a Sim's joints without its body stretch, but NeoTS2 up to 0.4.2 wrote them with it.
+// True when more of the joints lie nearer to the stretched rest places than to the plain ones.
+bool savedWithStretch(const Rig& rig, const SavedByName& saved) {
+    constexpr float kTellable = 0.001f;
+    const auto apart = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+        return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    };
+    int with = 0, without = 0;
+    for (const auto& node : rig.nodes) {
+        const auto joint = node.name.empty() ? saved.end() : saved.find(node.name);
+        const auto plain = stretchedPlace(rig, node, 1);
+        if (joint != saved.end() && apart(plain, node.translation) > kTellable) {
+            const auto& at = joint->second->translation;
+            ++(apart(at, node.translation) < apart(at, plain) ? with : without);
+        }
+    }
+    return with > without;
+}
+
+// The rig at rest with the joints a save names where it has them, sized by the rig's body stretch.
 std::vector<HeldJoint> savedPose(const Rig& rig, std::span<const cobject::SavedJoint> saved) {
-    std::map<std::string, const cobject::SavedJoint*> byName;
+    SavedByName byName;
     for (const auto& joint : saved) {
         const auto finite = [](float v) { return std::isfinite(v); };
         if (std::ranges::all_of(joint.translation, finite) && std::ranges::all_of(joint.rotation, finite)) {
             byName.emplace(lower(joint.name), &joint);
         }
     }
+    const float savedStretch = savedWithStretch(rig, byName) ? rig.stretch : 1.0f;
     std::vector<HeldJoint> pose;
     pose.reserve(rig.nodes.size());
     for (const auto& node : rig.nodes) {
         const auto joint = node.name.empty() ? byName.end() : byName.find(node.name);
-        pose.push_back(joint != byName.end() ? HeldJoint{joint->second->translation, joint->second->rotation}
+        pose.push_back(joint != byName.end() ? HeldJoint{stretchedPlace(node, joint->second->translation, savedStretch, rig.stretch), joint->second->rotation}
                                              : HeldJoint{node.translation, node.rotation});
     }
     return pose;
