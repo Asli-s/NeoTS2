@@ -270,6 +270,16 @@ void Manager::moveObject(std::int16_t object, const Vec3& position) {
     }
 }
 
+void Manager::change(std::uint32_t id, const std::optional<Vec3>& position, float volume, float lopass) {
+    for (Instance& instance : instances_) {
+        if (instance.id == id) {
+            instance.request.position = position;
+            instance.request.volume = volume;
+            instance.request.lopass = lopass;
+        }
+    }
+}
+
 const Manager::Instance* Manager::find(std::uint32_t id) const {
     const auto it = std::find_if(instances_.begin(), instances_.end(), [id](const Instance& i) { return i.id == id; });
     return it == instances_.end() ? nullptr : &*it;
@@ -278,7 +288,7 @@ const Manager::Instance* Manager::find(std::uint32_t id) const {
 Manager::Output Manager::output(Instance& instance, double elapsedMs) {
     const TrackSettings& s = instance.settings;
     const bool positional = s.positional && instance.request.position;
-    float volume = s.volume;
+    float volume = s.volume * instance.request.volume;
     float azimuthRadians = 0;
     instance.primaryGain = 1;
     if (positional) {
@@ -317,9 +327,10 @@ Manager::Output Manager::output(Instance& instance, double elapsedMs) {
     const auto speed = static_cast<std::size_t>(speedIndex_ >= 2 && speedIndex_ <= 4 ? speedIndex_ : 2);
     Output out;
     out.id = instance.id;
+    out.pitch = instance.request.pitch;
     if (followsSpeed(instance.request.group)) {
         volume *= tuning_.speedVolume[speed];
-        out.pitch = tuning_.speedPitch[speed];
+        out.pitch *= tuning_.speedPitch[speed];
     }
     out.advancing = instance.fade > 0 || target > 0;
     out.mono = channelGains(azimuthRadians, 1)[0];

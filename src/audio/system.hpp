@@ -3,6 +3,7 @@
 // Plays the install's sounds through the system's audio device, by the game's sound manager rules
 // (see manager.hpp). One per game, owned by the app and driven from its main loop.
 
+#include "audio/ambience.hpp"
 #include "audio/mix.hpp"
 #include "audio/names.hpp"
 #include "audio/track.hpp"
@@ -77,6 +78,9 @@ public:
     // wall speakers pick their stereo. None keeps the last.
     using RoomAndLevel = std::pair<int, int>;
     void updateStationRooms(const std::function<std::optional<RoomAndLevel>(std::int16_t object)>& roomOf);
+    // Once a frame on a lot or in the neighborhood: where the player is and what is around, by which the ambience plays. None ends
+    // it. The scene's `listener` is filled in here.
+    void setAmbience(std::optional<AmbienceScene> scene);
     // Once a frame: applies the rules, hands decoded samples to the mixer and drops ended sounds.
     void update();
 

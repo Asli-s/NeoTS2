@@ -595,7 +595,13 @@ void Game::updateAudio() {
             }
             return std::nullopt;
         });
+    } else if (inNeighborhood_) {
+        const auto camera = viewCamera();
+        audio_->setListener(camera.eye, camera.target, camera.up);
+        audio_->setPaused(false);
+        audio_->setSpeed(static_cast<int>(ts2::sim::Speed::Normal));
     }
+    updateAmbience();
     audio_->update();
     // An instrument's scripts wait for its music to start by this attribute.
     constexpr std::size_t kMusicCue = 25;

@@ -77,6 +77,11 @@ std::uint32_t clampedWord(double value) {
     return value <= 0 ? 0 : value >= 4294967295.0 ? 0xFFFFFFFFu : static_cast<std::uint32_t>(value);
 }
 
+// Half of a resource key, which may be written as a negative number.
+std::uint32_t keyWord(double value) {
+    return value < -2147483648.0 || value > 4294967295.0 ? 0 : static_cast<std::uint32_t>(static_cast<std::int64_t>(value));
+}
+
 } // namespace
 
 TrackSettings trackSettings(const std::map<std::string, std::string>& properties) {
@@ -101,6 +106,8 @@ TrackSettings trackSettings(const std::map<std::string, std::string>& properties
         case track_key::kInstanceMode: out.instanceMode = clampedWord(*value); break;
         case track_key::kRolloffScale: out.rolloffScale = clampedFloat(*value, 0, 1e6); break;
         case track_key::kKeepPlaying: out.keepPlaying = *value != 0; break;
+        case track_key::kHitList: out.hitList.instance = keyWord(*value); break;
+        case track_key::kHitListHigh: out.hitList.instanceHigh = keyWord(*value); break;
         default: break;
         }
     }
@@ -117,16 +124,22 @@ std::vector<SampleKey> hitListSamples(std::span<const std::uint8_t> data) {
     if (data.size() < 8) {
         return out;
     }
+    constexpr std::uint32_t kInstancesOnly = 1, kFullKeys = 56;
+    const std::uint32_t version = le32(&data[0]);
+    if (version != kInstancesOnly && version != kFullKeys) {
+        return out;
+    }
+    const std::size_t entrySize = version == kFullKeys ? 8 : 4;
     const std::size_t count = le32(&data[4]);
-    // Each entry is two words. A count past the resource is a broken file, not a long list.
-    if (count > (data.size() - 8) / 8) {
+    // A count past the resource is a broken file, not a long list.
+    if (count > (data.size() - 8) / entrySize) {
         return out;
     }
     const std::size_t kept = count < kMaxHitListSamples ? count : kMaxHitListSamples;
     out.reserve(kept);
     for (std::size_t i = 0; i < kept; ++i) {
-        const std::uint8_t* entry = &data[8 + i * 8];
-        out.push_back({le32(entry), le32(entry + 4)});
+        const std::uint8_t* entry = &data[8 + i * entrySize];
+        out.push_back({le32(entry), version == kFullKeys ? le32(entry + 4) : 0});
     }
     return out;
 }

@@ -15,6 +15,7 @@
 #include <fstream>
 #include <iterator>
 #include <set>
+#include <sstream>
 
 namespace ts2::audio {
 
@@ -33,6 +34,7 @@ constexpr SoundKey kDippingTuning{0xFF500B7C, 0xB90ECD35};
 constexpr SoundKey kNumberWords{0xFF8CC86F, 0x6E18156D};
 constexpr SoundKey kStitcherTuning{0xFF316D54, 0xB801D7DC};
 constexpr SoundKey kMusicTuning{0xFFFA7BF6, 0x8FAD1E74};
+constexpr SoundKey kAmbienceSystem{0xFFCC79EC, 0xF8B61E1C};
 // The set of music categories, whose name is hashed as written, not lowercased.
 constexpr SoundKey kMusicCategories{0xFFD3706D, 0x38888A91};
 
@@ -186,7 +188,7 @@ void Bank::load(const fs::path& installRoot) {
                 continue;
             }
             const auto index = static_cast<std::uint32_t>(packages_.size());
-            addSegment(samples_, index, package->entries(), kSample);
+            addSamples(index, package->entries());
             addSongs(index, package->entries());
             addCategories(*package, package->entries());
             addSegment(hitLists, index, package->entries(), kHitList);
@@ -200,6 +202,7 @@ void Bank::load(const fs::path& installRoot) {
     }
     readTracks(definitions, hitLists);
     readPropertySets();
+    readAmbience();
     loadTitles(installRoot);
     for (auto& package : packages_) {
         package->close();
@@ -229,6 +232,24 @@ void Bank::readTracks(const KeyMap& definitions, const KeyMap& hitLists) {
     }
     // Read package by package, so each file is read front to back once.
     std::sort(keys.begin(), keys.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second < b.second : a.first < b.first; });
+    std::unordered_map<std::uint32_t, std::uint64_t> listsByInstance;
+    for (const auto& [key, at] : hitLists) {
+        const auto [kept, added] = listsByInstance.try_emplace(static_cast<std::uint32_t>(key), key);
+        if (!added) {
+            kept->second = std::min(kept->second, key);
+        }
+    }
+    // The list a track's settings name wins over the one under its own key. Without an instance high
+    // any list of that instance will do.
+    const auto listOf = [&](std::uint64_t own, const SampleKey& named) {
+        const std::uint64_t key = named.instance == 0 ? own : mapKey(named.instance, named.instanceHigh);
+        if (named.instance != 0 && named.instanceHigh == 0) {
+            if (const auto it = listsByInstance.find(named.instance); it != listsByInstance.end()) {
+                return hitLists.find(it->second);
+            }
+        }
+        return hitLists.find(key);
+    };
     tracks_.reserve(keys.size());
     for (const auto& [key, package] : keys) {
         Track track;
@@ -238,7 +259,7 @@ void Bank::readTracks(const KeyMap& definitions, const KeyMap& hitLists) {
             } catch (const std::exception&) {
             }
         }
-        if (const auto it = hitLists.find(key); it != hitLists.end()) {
+        if (const auto it = listOf(key, track.settings.hitList); it != hitLists.end()) {
             const auto samples = hitListSamples(read(it->second));
             if (sampleLists_.size() + samples.size() <= kMaxSampleListEntries) {
                 track.firstSample = static_cast<std::uint32_t>(sampleLists_.size());
@@ -248,6 +269,29 @@ void Bank::readTracks(const KeyMap& definitions, const KeyMap& hitLists) {
         }
         tracks_.emplace(key, track);
         firstOfInstance_.try_emplace(static_cast<std::uint32_t>(key), key);
+    }
+    findNamedByInstance();
+}
+
+void Bank::findNamedByInstance() {
+    std::unordered_map<std::uint32_t, std::uint32_t> highs;
+    for (const SampleKey& sample : sampleLists_) {
+        if (sample.instanceHigh == 0) {
+            highs.emplace(sample.instance, 0);
+        }
+    }
+    if (highs.empty()) {
+        return;
+    }
+    for (const auto& [key, location] : samples_) {
+        if (const auto it = highs.find(location.entry.key.instance); it != highs.end()) {
+            it->second = location.entry.key.instanceHigh;
+        }
+    }
+    for (SampleKey& sample : sampleLists_) {
+        if (sample.instanceHigh == 0) {
+            sample.instanceHigh = highs.at(sample.instance);
+        }
     }
 }
 
@@ -261,6 +305,71 @@ std::map<std::string, std::string> Bank::propertySet(SoundKey key) {
     } catch (const std::exception&) {
         return {};
     }
+}
+
+void Bank::addSamples(std::uint32_t package, std::span<const dbpf::IndexEntry> entries) {
+    for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+        if (it->key.type != kSample) {
+            continue;
+        }
+        const auto [kept, added] = samples_.try_emplace(mapKey(it->key.instance, it->key.instanceHigh), Location{package, *it});
+        if (!added && kept->second.entry.key.group != it->key.group) {
+            sameKeySamples_.push_back({package, *it});
+        }
+    }
+}
+
+void Bank::readAmbience() {
+    constexpr std::size_t kMaxLayers = 1024;
+    constexpr std::uint32_t kAmbienceHigh = 0x414D4249;
+    auto system = propertySet(kAmbienceSystem);
+    ambience_.searchRadius = readAmbienceCurve(system["LotAmbienceZoomRadiusCurve"]);
+    ambience_.neighborhoodRadius = readAmbienceCurve(system["NHAmbienceZoomRadiusCurve"]);
+    ambience_.insideRadius = readAmbienceCurve(system["InsideAmbienceZoomRadiusCurve"]);
+    std::set<std::uint32_t> groups;
+    std::istringstream names(system["LayerIds"]);
+    for (std::string name; ambience_.layers.size() < kMaxLayers && std::getline(names, name, ',');) {
+        // Layer names are hashed as written, not in lowercase.
+        const auto properties = propertySet({0xFF000000u | hash::crc24(name), hash::crc32(lower(name))});
+        if (properties.empty()) {
+            continue;  // the list names a few layers the game doesn't have
+        }
+        ambience_.layers.push_back(readAmbienceLayer(properties));
+        groups.insert(ambience_.layers.back().scoreGroup);
+    }
+    for (const Location& sample : sameKeySamples_) {
+        const auto& key = sample.entry.key;
+        const std::pair place{key.group, mapKey(key.instance, key.instanceHigh)};
+        if (!groups.contains(key.group) || ambientSamples_.contains(place)) {
+            continue;
+        }
+        const SampleKey own{static_cast<std::uint32_t>(ambientSamples_.size()), kAmbienceHigh};
+        ambientSamples_.emplace(place, own);
+        samples_[mapKey(own.instance, own.instanceHigh)] = sample;
+    }
+    sameKeySamples_ = {};
+}
+
+std::optional<SampleKey> Bank::ambientSample(std::uint32_t group, std::string_view file) const {
+    const SoundKey key = soundKey(file.substr(0, file.rfind('.')));
+    const std::uint64_t at = mapKey(key.instance, key.instanceHigh);
+    if (const auto it = ambientSamples_.find({group, at}); it != ambientSamples_.end()) {
+        return it->second;
+    }
+    const auto it = samples_.find(at);
+    if (it == samples_.end() || it->second.entry.key.group != group) {
+        return std::nullopt;
+    }
+    return SampleKey{key.instance, key.instanceHigh};
+}
+
+std::optional<AmbientScore> Bank::ambientScore(std::uint32_t group, std::string_view name) {
+    const auto key = ambientSample(group, name);
+    if (!key) {
+        return std::nullopt;
+    }
+    const auto text = readSample(*key);
+    return readAmbientScore({reinterpret_cast<const char*>(text.data()), text.size()});
 }
 
 // A song's key is only unique within its group: one of the Pop songs shares its key with a text file in

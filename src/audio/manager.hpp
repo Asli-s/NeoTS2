@@ -25,6 +25,8 @@ struct Request {
     float lopass = 0;  // filter cutoffs in Hz, 0 for none
     float hipass = 0;
     std::uint32_t after = 0;  // the voice whose end starts this one, 0 to start now
+    float volume = 1;         // times the track's own
+    float pitch = 1;          // the playback rate
 };
 
 // Why a request did not start, for the log.
@@ -76,6 +78,7 @@ public:
     void setGamePaused(bool paused);
     [[nodiscard]] bool gamePaused() const { return gamePaused_; }
     void setListener(const Listener& listener) { listener_ = listener; }
+    [[nodiscard]] const Listener& listener() const { return listener_; }
 
     // Starts a sound, as the game's start rules allow: its id, or none with the reason it was
     // dropped. `samples` is the track's hit list, one of them is picked at random.
@@ -98,6 +101,8 @@ public:
     void setLength(std::uint32_t id, double lengthMs);
     void setPlayed(std::uint32_t id, double playedMs);
     void moveObject(std::int16_t object, const Vec3& position);
+    // Moves one sound that plays, and sets its volume and its low-pass cutoff (0 for none).
+    void change(std::uint32_t id, const std::optional<Vec3>& position, float volume, float lopass);
 
     // Applies distance, range and pause fades for `elapsedMs` since the last update, and returns
     // what each voice plays with. Stopped sounds are dropped first.

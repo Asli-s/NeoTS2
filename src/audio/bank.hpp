@@ -3,6 +3,7 @@
 // The install's sound resources: track settings, hit lists, samples and the sound property sets,
 // indexed once in the game's package order.
 
+#include "audio/ambience.hpp"
 #include "audio/names.hpp"
 #include "audio/song_titles.hpp"
 #include "audio/track.hpp"
@@ -19,6 +20,7 @@
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace ts2::audio {
@@ -95,12 +97,23 @@ public:
     // and a mode (build, buy, cas, nhood) lists the stations its music comes from. In first-seen order.
     using Category = std::pair<std::string, std::vector<std::string>>;
     [[nodiscard]] const std::vector<Category>& categories() const { return categories_; }
+    // The layers of the ambience, in the order the game's data lists them.
+    [[nodiscard]] const AmbienceRules& ambience() const { return ambience_; }
+    // A layer's score, by its group and name. None when it is not there or can't be read.
+    [[nodiscard]] std::optional<AmbientScore> ambientScore(std::uint32_t group, std::string_view name);
+    // The sample a score names by its file name. It is looked for in the score's own group, as other groups
+    // hold other recordings of the same name.
+    [[nodiscard]] std::optional<SampleKey> ambientSample(std::uint32_t group, std::string_view file) const;
 
 private:
     [[nodiscard]] std::vector<std::uint8_t> read(const Location& location);
     [[nodiscard]] std::map<std::string, std::string> propertySet(SoundKey key);
     void readTracks(const KeyMap& definitions, const KeyMap& hitLists);
+    // Completes the samples a list names by their instance alone.
+    void findNamedByInstance();
     void readPropertySets();
+    void addSamples(std::uint32_t package, std::span<const dbpf::IndexEntry> entries);
+    void readAmbience();
     void addSongs(std::uint32_t package, std::span<const dbpf::IndexEntry> entries);
     void addCategories(dbpf::Package& package, std::span<const dbpf::IndexEntry> entries);
     void loadTitles(const std::filesystem::path& installRoot);
@@ -110,6 +123,11 @@ private:
     std::vector<std::unique_ptr<dbpf::Package>> packages_;
     KeyMap samples_;
     KeyMap propertySets_;
+    // Samples whose key an earlier one of another group has. Only those of the ambience are kept, each
+    // under a key of its own.
+    std::vector<Location> sameKeySamples_;
+    std::map<std::pair<std::uint32_t, std::uint64_t>, SampleKey> ambientSamples_;
+    AmbienceRules ambience_;
     std::unordered_map<std::uint64_t, Track> tracks_;
     // The first track of each instance, for keys with instance high 0.
     std::unordered_map<std::uint32_t, std::uint64_t> firstOfInstance_;

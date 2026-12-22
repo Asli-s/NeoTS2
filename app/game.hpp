@@ -1055,6 +1055,11 @@ private:
     void playPuckSounds(bool zoomIn, bool zoomOut, bool turning);
     // Once a frame: the listener, pause and speed from the lot, then the sound system's update.
     void updateAudio();
+    // The birds, frogs, rain and wind of the lot shown (see ts2::audio::AmbiencePlayer).
+    void updateAmbience();
+    [[nodiscard]] std::shared_ptr<const ts2::audio::AmbienceSquares> ambienceSquares() const;
+    // Where the neighborhood view is and what weather it has, none where the original is silent.
+    std::optional<ts2::audio::AmbienceScene> neighborhoodAmbience();
     void drawHousehold(std::uint64_t now);
     void redrawPortrait(std::uint64_t now);
     void drawNeighborPortrait(std::uint64_t now);
@@ -1256,6 +1261,11 @@ private:
     const std::filesystem::path install_;
     const MenuOptions& options_;
     std::unique_ptr<ts2::audio::System> audio_;
+    // What lies where on the lot, for the ambience, and the lot it was read from. Read again after Buy and Build mode.
+    std::shared_ptr<const ts2::audio::AmbienceSquares> ambienceSquares_;
+    std::shared_ptr<const ts2::content::Lot> ambienceLot_;
+    // The same for the neighborhood shown, not read yet when empty.
+    std::optional<std::shared_ptr<const ts2::audio::AmbienceSquares>> hoodSquares_;
     // The puck buttons held at the last frame, and the turn loop playing (0 none).
     bool puckZoomIn_ = false, puckZoomOut_ = false;
     std::uint32_t puckTurnSound_ = 0;

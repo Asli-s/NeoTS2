@@ -27,7 +27,15 @@ constexpr std::uint32_t kPlayChance = 0xFFE1CF85;    // in percent, 0 always pla
 constexpr std::uint32_t kInstanceMode = 0xFF303B1B;  // 2: one at a time per object
 constexpr std::uint32_t kRolloffScale = 0xFF0150F2;  // scales the distance drop, 0 counts as 1
 constexpr std::uint32_t kKeepPlaying = 0xFFFBD55D;   // nonzero: never stolen or cut off
+constexpr std::uint32_t kHitList = 0xFF3C2160;       // instance of the hit list it plays
+constexpr std::uint32_t kHitListHigh = 0xFF99D2D5;   // its instance high, any when missing
 } // namespace track_key
+
+// One sample or hit list, in the index's fields.
+struct SampleKey {
+    std::uint32_t instance = 0;
+    std::uint32_t instanceHigh = 0;
+};
 
 struct TrackSettings {
     bool looping = false;
@@ -41,20 +49,16 @@ struct TrackSettings {
     std::uint32_t instanceMode = 0;
     float rolloffScale = 1;
     bool keepPlaying = false;
+    SampleKey hitList;  // often its own key, sometimes another track's, instance 0 when it names none
 };
 
 // The settings from a track's property set, keyed by the setting keys written as hex numbers.
 // Missing or unreadable values keep their defaults.
 TrackSettings trackSettings(const std::map<std::string, std::string>& properties);
 
-// One sample a hit list names, in the index's fields.
-struct SampleKey {
-    std::uint32_t instance = 0;
-    std::uint32_t instanceHigh = 0;
-};
-
 // The samples of a hit list (0x7B1ACFCD): a version, a count, then each sample's instance and
-// instance high. Empty for a list cut short. At most kMaxHitListSamples are read.
+// instance high. A version 1 list has only the instances, and their instance high stays 0. Empty for a
+// list cut short or of another version. At most kMaxHitListSamples are read.
 constexpr std::size_t kMaxHitListSamples = 4096;
 std::vector<SampleKey> hitListSamples(std::span<const std::uint8_t> data);
 

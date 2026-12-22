@@ -63,6 +63,13 @@ struct Biquad {
     float z1 = 0, z2 = 0;
     static Biquad lowpass(float hz, float sampleRate);
     static Biquad highpass(float hz, float sampleRate);
+    // Takes another filter's shape and goes on with its own sound.
+    void reshape(const Biquad& to) {
+        const float kept1 = z1, kept2 = z2;
+        *this = to;
+        z1 = kept1;
+        z2 = kept2;
+    }
     float process(float x) {
         const float y = b0 * x + z1;
         z1 = b1 * x - a1 * y + z2;

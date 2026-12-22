@@ -212,6 +212,7 @@ void Game::showNeighborhood(Built built) {
     freeImposterBaker();
     forgetDecorating();
     hood_ = std::move(built);
+    hoodSquares_.reset();
     keepUnsavedHoodPictures();
     hoodPictures_.reset();
     tenantPortraits_.reset();

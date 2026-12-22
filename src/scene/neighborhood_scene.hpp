@@ -71,6 +71,7 @@ struct NeighborhoodSceneStats {
     std::optional<nhood::SavedCamera> camera;  // where the view was when last saved
     std::size_t lots = 0, imposters = 0;      // lots, and those shown as their imposters
     std::size_t plants = 0, plantsShown = 0;  // plants, and those whose model was found
+    std::vector<std::array<float, 3>> plantPlaces;
     std::size_t decorations = 0, decorationsShown = 0;
     std::size_t imposterObjects = 0, imposterObjectsShown = 0;  // the lots' imposter objects, and those whose model was found
     std::size_t bridgesShown = 0;
@@ -88,7 +89,8 @@ struct NeighborhoodSceneStats {
     };
     std::vector<ImposterLot> imposterLots;
     float imposterZOffset = 0;
-    SeasonLook season;  // the season its plants wear, from its saved weather
+    weather::Weather weather;  // as saved
+    SeasonLook season;         // the season its plants wear, from its weather
 };
 
 // The tiles (x0, y0, x1, y1, the ends exclusive) the effect over a lot is centred on and its

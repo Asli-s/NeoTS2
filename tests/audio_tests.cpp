@@ -1,6 +1,8 @@
 #include "test_support.hpp"
 
 #include "../app/audio_options_panel.hpp"
+#include "audio/ambience.hpp"
+#include "audio/ambient_score.hpp"
 #include "audio/audio_config.hpp"
 #include "audio/bank.hpp"
 #include "audio/custom_stations.hpp"
@@ -25,6 +27,8 @@
 #include <numbers>
 #include <span>
 #include <set>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -817,6 +821,10 @@ void trackSettingsReadTheirKeys() {
     CHECK(near(s.volume, 0.5f) && s.playChance == 50 && s.instanceMode == 2);
     // The fade-out time alone is not a loop.
     CHECK(!trackSettings({{"0xff595ffd", "500"}}).looping);
+    const auto list = trackSettings({{"0xff3c2160", "4284577125"}, {"0xff99d2d5", "-1"}}).hitList;
+    CHECK(list.instance == 0xFF617565 && list.instanceHigh == 0xFFFFFFFF);
+    CHECK(trackSettings({}).hitList.instance == 0);
+    CHECK(trackSettings({{"0xff3c2160", "1e300"}}).hitList.instance == 0);
     CHECK(trackSettings({}).priority == 100 && trackSettings({}).maxDistance == 64);
 }
 
@@ -825,6 +833,11 @@ void hitListsReadTheirSamples() {
     const auto samples = hitListSamples(list);
     CHECK(samples.size() == 1 && samples[0].instance == 0xFF620828u && samples[0].instanceHigh == 0x7515F3CEu);
     list[4] = 2;  // a count past the resource
+    CHECK(hitListSamples(list).empty());
+    list[0] = 1;  // instances only
+    const auto old = hitListSamples(list);
+    CHECK(old.size() == 2 && old[0].instance == 0xFF620828u && old[0].instanceHigh == 0 && old[1].instance == 0x7515F3CEu);
+    list[0] = 2;
     CHECK(hitListSamples(list).empty());
 }
 
@@ -895,6 +908,338 @@ void animationSoundMarksNameTheirSound() {
     CHECK(!ts2::anim::soundEventName(event));
 }
 
+struct ScoreVoiceLog final : ScoreVoices {
+    std::vector<std::string> sounds;
+    std::vector<float> volumes;
+    std::vector<float> pitches;
+    std::set<std::uint32_t> alive;
+    bool ends = true;
+
+    std::uint32_t play(const ScoreCell& cell, float volume, float pitch) override {
+        sounds.push_back(cell.sound);
+        volumes.push_back(volume);
+        pitches.push_back(pitch);
+        const auto id = static_cast<std::uint32_t>(sounds.size());
+        if (!ends) {
+            alive.insert(id);
+        }
+        return id;
+    }
+    [[nodiscard]] bool playing(std::uint32_t id) const override {
+        return alive.contains(id);
+    }
+};
+
+std::string scoreText(int least, int most, const std::vector<std::string>& cells, int columns = 2) {
+    std::string out = "version 7\r\n#\tvol\r\n\t512\t0\t" + std::to_string(least) + '\t' + std::to_string(most) + '\t' +
+                      std::to_string(cells.size() / static_cast<std::size_t>(columns)) + '\t' + std::to_string(columns) +
+                      "\t60\t4\t3\t3\t2\t2\t0\t0\r\n#\tvol\r\n";
+    for (const std::string& cell : cells) {
+        out += cell + "\r\n";
+    }
+    return out;
+}
+
+std::string scoreCell(const std::string& sound, int chance, int low = 0, int high = 0, const std::string& silencedBy = {}) {
+    return "\t1024\t0\t512\t512\t1\t0\t0\t4\t1\t8\t0\t0\t" + std::to_string(chance) + '\t' + std::to_string(low) + '\t' +
+           std::to_string(high) + "\t0\t0\t0\t" + sound + '\t' + silencedBy;
+}
+
+void ambientScoresReadTheirGrid() {
+    const auto score = readAmbientScore(
+        scoreText(1, 2, {scoreCell("NONE", 0), scoreCell("frog.xa", 9, -3, 2, "(0,1)\t(1,1)"), scoreCell("owl.xa", 25)}, 1));
+    CHECK(score.has_value());
+    CHECK(near(score->volume, 0.5f));
+    CHECK(score->rows == 3 && score->columns == 1 && score->tempo == 60 && score->beatsPerBar == 4);
+    CHECK(score->cell(0, 0).sound.empty());
+    CHECK(score->cell(1, 0).sound == "frog.xa");
+    CHECK(score->cell(1, 0).chance == 9 && score->cell(1, 0).pitchLow == -3 && score->cell(1, 0).pitchHigh == 2);
+    CHECK((score->cell(1, 0).silencedBy == std::vector<std::pair<int, int>>{{0, 1}, {1, 1}}));
+    CHECK(score->cell(2, 0).chance == 20);
+
+    CHECK(!readAmbientScore(""));
+    CHECK(!readAmbientScore("version 6\n#\n\t1\t0\t1\t1\t1\t1\t60\t4\t1\t1\n"));
+    CHECK(!readAmbientScore("version 7\n#\n\t1\t0\t1\t1\t65\t1\t60\t4\t1\t1\n"));
+    CHECK(!readAmbientScore("version 7\n#\n\t1\t0\t1\t1\t1\t1\t0\t4\t1\t1\n"));
+    CHECK(!readAmbientScore("version 7\n#\n\t1\t0\t1\n"));
+    const auto cutShort = readAmbientScore("version 7\n#\n\t1\t0\t1\t1\t2\t2\t60\t4\t1\t1");
+    CHECK(cutShort && cutShort->cells.size() == 4 && cutShort->cells[3].sound.empty());
+}
+
+void ambientScoresPlayOnceABarAndNeverTheSameTwice() {
+    ScorePlayer player(*readAmbientScore(scoreText(1, 2, {scoreCell("a", 20), scoreCell("b", 20)})), 1);
+    ScoreVoiceLog log;
+    player.update(1, log);
+    CHECK(log.sounds.size() == 1);
+    player.update(3990, log);
+    CHECK(log.sounds.size() == 1);
+    for (int i = 0; i < 20; ++i) {
+        player.update(4000, log);
+    }
+    CHECK(log.sounds.size() == 21);
+    for (std::size_t i = 1; i < log.sounds.size(); ++i) {
+        CHECK(log.sounds[i] != log.sounds[i - 1]);
+    }
+}
+
+void ambientScoresKeepTheirLimitAndSilencedCells() {
+    ScoreVoiceLog log;
+    log.ends = false;
+    ScorePlayer two(*readAmbientScore(scoreText(1, 2, {scoreCell("a", 20), scoreCell("b", 20), scoreCell("c", 20), scoreCell("d", 20)})), 1);
+    for (int i = 0; i < 10; ++i) {
+        two.update(4000, log);
+    }
+    CHECK(log.sounds.size() == 2);
+    log.alive.clear();
+    two.update(4000, log);
+    two.update(4000, log);
+    CHECK(log.sounds.size() > 2);
+
+    ScoreVoiceLog alone;
+    alone.ends = false;
+    ScorePlayer silenced(*readAmbientScore(scoreText(1, 2, {scoreCell("a", 20, 0, 0, "(1,0)"), scoreCell("b", 20, 0, 0, "(0,0)")})), 1);
+    for (int i = 0; i < 10; ++i) {
+        silenced.update(4000, alone);
+    }
+    CHECK(alone.sounds.size() == 1);
+}
+
+void ambientScoresStepThePitchBothWays() {
+    ScoreVoiceLog log;
+    ScorePlayer player(*readAmbientScore(scoreText(1, 1, {scoreCell("a", 20, -12, -12), scoreCell("b", 20, 12, 12)})), 1);
+    for (int i = 0; i < 4; ++i) {
+        player.update(4000, log);
+    }
+    CHECK(log.sounds.size() >= 4);
+    for (std::size_t i = 0; i < log.sounds.size(); ++i) {
+        CHECK(near(log.pitches[i], log.sounds[i] == "a" ? 0.5f : 2.0f));
+        CHECK(near(log.volumes[i], 0.5f));
+    }
+}
+
+void ambientScoreChancesAreSharedByTheCells() {
+    ScoreVoiceLog log;
+    ScorePlayer player(*readAmbientScore(scoreText(0, 1, {scoreCell("a", 10), scoreCell("b", 10)})), 7);
+    constexpr int kBars = 4000;
+    for (int i = 0; i < kBars; ++i) {
+        player.update(4000, log);
+    }
+    const double share = static_cast<double>(log.sounds.size()) / kBars;
+    CHECK(share > 0.45 && share < 0.55);
+
+    ScoreVoiceLog none;
+    ScorePlayer never(*readAmbientScore(scoreText(1, 1, {scoreCell("a", 0), scoreCell("NONE", 20)})), 7);
+    never.update(10000, none);
+    CHECK(none.sounds.empty());
+}
+
+void ambienceCurvesAreFlatAtTheirEnds() {
+    const auto curve = readAmbienceCurve("0,0.2, 0.5,1, 1,0");
+    CHECK(curve.points.size() == 3);
+    CHECK(near(curve.at(-1), 0.2f));
+    CHECK(near(curve.at(0.25f), 0.6f));
+    CHECK(near(curve.at(0.75f), 0.5f));
+    CHECK(near(curve.at(9), 0));
+    CHECK(readAmbienceCurve("0,x").points.empty());
+    CHECK(near(readAmbienceCurve("").at(0.3f), 0.3f));
+}
+
+void ambienceLayersReadTheirWordsAndCurves() {
+    const auto layer = readAmbienceLayer({{"Name", "LotFrogs"},
+                                          {"ANDPartitionPrimitiveIds", "iswater"},
+                                          {"NOTPartitionPrimitiveIds", "isinside"},
+                                          {"EnabledPrimitiveIds", "islot,lightofday,curveisnight,isRainingheavy"},
+                                          {"curveisnight", "0.0,1.0,0.24,1.0,0.25,0.0"},
+                                          {"FreshnessGroupId", "0xac4c5684"},
+                                          {"FreshnessScoreName", "frogs"},
+                                          {"FreshnessMinDistance", "5"},
+                                          {"LoopSpatialMode", "2d"},
+                                          {"AmbientLoopName", "frog_nite_lp"},
+                                          {"LoopVolumeLerpSteps", "100"}});
+    CHECK(layer.needs == kWaterMark);
+    CHECK(layer.without == kInsideMark);
+    CHECK(layer.enabled.size() == 3);
+    CHECK(layer.enabled[1].curve.points.size() == 3);
+    CHECK(layer.scoreGroup == 0xAC4C5684);
+    CHECK(layer.score.sound == "frogs" && layer.score.placed);
+    CHECK(near(layer.score.maxDistance(), 160));
+    CHECK(layer.loop.sound == "frog_nite_lp" && !layer.loop.placed);
+    CHECK(near(layer.loop.easeSteps, 100));
+
+    AmbienceConditions now;
+    now.falling = AmbienceConditions::Falling::Rain;
+    now.strength = 2;
+    CHECK(near(ambienceProduct(layer.enabled, now, 1, 0), 1));
+    now.day = true;
+    CHECK(near(ambienceProduct(layer.enabled, now, 1, 0), 0));
+    CHECK(near(ambienceProduct({}, now, 1, 0.5f), 0.5f));
+}
+
+void ambienceWordsFollowWeatherAndSeason() {
+    AmbienceConditions now;
+    CHECK(ambienceWord("noprecipitation", now, 1) == 1);
+    CHECK(ambienceWord("isnotwinter", now, 1) == 0);
+    now.season = 3;
+    now.falling = AmbienceConditions::Falling::Snow;
+    now.strength = 1;
+    CHECK(ambienceWord("iswinter", now, 1) == 1);
+    CHECK(ambienceWord("issnowinglight", now, 1) == 1);
+    CHECK(ambienceWord("israininglight", now, 1) == 0);
+    CHECK(ambienceWord("noprecipitation", now, 1) == 0);
+    CHECK(ambienceWord("pondnotfrozen", now, 1) == 1);
+    now.zoom = 0.25f;
+    CHECK(near(*ambienceWord("zoom", now, 1), 0.25f));
+    CHECK(near(*ambienceWord("outsideness", now, 0.75f), 0.75f));
+    CHECK(!ambienceWord("nonsense", now, 1));
+    CHECK(ambienceWord("isneighborhood", now, 1) == 0);
+    now.view = AmbienceConditions::View::Neighborhood;
+    CHECK(ambienceWord("isneighborhood", now, 1) == 1 && ambienceWord("islot", now, 1) == 0);
+    CHECK(near(ambienceProduct({{"zoom", {}}, {"nonsense", {}}}, now, 1, 0), 0.25f));
+}
+
+Vec3 stay(const Vec3& at) {
+    return at;
+}
+
+void ambienceSquaresCountRoomsAndFindThings() {
+    const AmbienceSquares squares({0, 0, 0}, {9, 3, 3}, 3,
+                                  {{kInsideMark, {1, 1, 0}}, {kFloraMark, {4, 1, 0}}, {kFloraMark, {5, 2, 0}}, {kWaterMark, {8, 1, 0}}, {kFloraMark, {50, 1, 0}}},
+                                  stay);
+    CHECK(near(squares.outsideness({4.5f, 1.5f, 1.5f}, 3), 2.0f / 3));
+    CHECK(near(squares.outsideness({400, 1, 1}, 3), 1));
+    const auto found = squares.around({4.5f, 1.5f, 0}, 2);
+    CHECK(found.size() == 1);
+    CHECK(found[0].marks == kFloraMark);
+    CHECK(near(found[0].places[0].second[0], 4.5f) && near(found[0].places[0].second[1], 1.5f));
+    CHECK(squares.around({4.5f, 1.5f, 3.5f}, 10).empty());
+    CHECK(AmbienceSquares({0, 0, 0}, {3000, 3000, 3}, 3, {{kFloraMark, {1, 1, 1}}}, stay).around({1, 1, 1}, 5).empty());
+}
+
+void ambienceEasesTowardItsTarget() {
+    AmbienceEase ease;
+    ease.aim(0.5f);
+    CHECK(near(ease.value(), 0.5f));
+    ease.aim(1);
+    ease.step(16, 100, 0.01f);
+    CHECK(near(ease.value(), 0.51f));
+    ease.step(50, 10, 0);
+    CHECK(near(ease.value(), 0.559f));
+    ease.step(100000, 10, 0);
+    CHECK(near(ease.value(), 1));
+}
+
+struct HeardAmbience : AmbienceVoices {
+    std::map<std::uint32_t, AmbientSound> sounds;
+    std::vector<std::string> started;
+    std::uint32_t next = 1;
+    std::optional<AmbientScore> score(std::uint32_t, const std::string&) override { return readAmbientScore(scoreText(1, 2, {scoreCell("a", 20), scoreCell("b", 20)})); }
+    std::uint32_t start(const std::string& name, const AmbientSound& sound) {
+        started.push_back(name);
+        sounds[next] = sound;
+        return next++;
+    }
+    std::uint32_t playSample(std::uint32_t, const std::string& file, const AmbientSound& sound) override { return start(file, sound); }
+    std::uint32_t playLoop(const std::string& track, const AmbientSound& sound) override { return start(track, sound); }
+    void change(std::uint32_t id, const AmbientSound& sound) override { sounds[id] = sound; }
+    [[nodiscard]] bool playing(std::uint32_t id) const override { return sounds.contains(id); }
+    void stop(std::uint32_t id) override { sounds.erase(id); }
+};
+
+void ambiencePlaysWhereItsThingsAre() {
+    AmbienceRules rules;
+    rules.searchRadius = readAmbienceCurve("0,20,1,8");
+    rules.insideRadius = readAmbienceCurve("0,20,1,4");
+    rules.layers.push_back(readAmbienceLayer({{"ANDPartitionPrimitiveIds", "isflora"},
+                                              {"EnabledPrimitiveIds", "islot,noprecipitation"},
+                                              {"FreshnessScoreName", "birds"},
+                                              {"AmbientLoopName", "leaves"},
+                                              {"FreshnessVolumePrimitives", "outsideness"}}));
+    rules.layers.push_back(readAmbienceLayer({{"EnabledPrimitiveIds", "israininglight"}, {"AmbientLoopName", "rain"}, {"LoopSpatialMode", "2d"}}));
+    AmbiencePlayer player(rules, 1);
+    HeardAmbience voices;
+    AmbienceScene scene;
+    scene.squares = std::make_shared<AmbienceSquares>(Vec3{0, 0, 0}, Vec3{30, 30, 3}, 3.0f, std::vector<AmbienceSquares::Marked>{{kFloraMark, {10, 10, 0}}}, stay);
+    scene.target = {12, 12, 0};
+    scene.eye = {30, 30, 20};
+    scene.forward = {-1, 0, 0};
+    player.update(16, scene, voices);
+    CHECK(voices.sounds.size() == 2);
+    for (const auto& [id, sound] : voices.sounds) {
+        CHECK(sound.at && near((*sound.at)[0], 10) && near((*sound.at)[1], 10));
+    }
+    CHECK(voices.started.size() == 2);
+
+    scene.now.falling = AmbienceConditions::Falling::Rain;
+    scene.now.strength = 1;
+    player.update(16, scene, voices);
+    CHECK(voices.sounds.size() == 1);
+    CHECK(voices.started.back() == "rain" && !voices.sounds.begin()->second.at);
+    player.update(16, scene, voices);
+    CHECK(voices.started.size() == 3);
+
+    voices.sounds.clear();
+    player.update(16, scene, voices);
+    CHECK(voices.started.size() == 3);
+    player.update(1000, scene, voices);
+    CHECK(voices.started.size() == 4);
+    player.clear(voices);
+    CHECK(voices.sounds.empty());
+
+    scene.now = {};
+    scene.target = {200, 200, 0};
+    player.update(16, scene, voices);
+    CHECK(voices.sounds.empty());
+}
+
+void neighborhoodAmbienceHasBirdsWaterAndWind() {
+    AmbienceRules rules;
+    rules.searchRadius = readAmbienceCurve("0,1,1,1");
+    rules.neighborhoodRadius = readAmbienceCurve("0,160,1,150");
+    rules.layers.push_back(readAmbienceLayer({{"EnabledPrimitiveIds", "isneighborhood,noprecipitation,isspring,issummer,isfall"},
+                                              {"ANDPartitionPrimitiveIds", "isflora"},
+                                              {"AmbientLoopName", "birds"}}));
+    rules.layers.push_back(readAmbienceLayer({{"EnabledPrimitiveIds", "isneighborhood"},
+                                              {"ANDPartitionPrimitiveIds", "iswater"},
+                                              {"AmbientLoopName", "water"},
+                                              {"LoopMaxLagDistance", "1"}}));
+    rules.layers.push_back(readAmbienceLayer({{"EnabledPrimitiveIds", "isneighborhood"}, {"ANDPartitionPrimitiveIds", "isempty"}, {"AmbientLoopName", "wind"}}));
+    AmbiencePlayer player(rules, 1);
+    HeardAmbience voices;
+    AmbienceScene scene;
+    scene.now.view = AmbienceConditions::View::Neighborhood;
+    scene.now.season = 3;
+    const auto squares = [](float waterX) {
+        return std::make_shared<AmbienceSquares>(Vec3{0, 0, 0}, Vec3{192, 64, 64}, 64.0f,
+                                                 std::vector<AmbienceSquares::Marked>{{kFloraMark, {20, 30, 5}}, {kWaterMark, {waterX, 30, 0}}}, stay);
+    };
+    scene.squares = squares(80);
+    scene.target = {96, 32, 0};
+    player.update(16, scene, voices);
+    CHECK((voices.started == std::vector<std::string>{"water", "wind"}));
+    CHECK(near((*voices.sounds[1].at)[0], 80) && near((*voices.sounds[2].at)[0], 160));
+    scene.now.season = 1;
+    scene.squares = squares(100);
+    player.update(16, scene, voices);
+    CHECK(voices.started.back() == "birds");
+    CHECK(near((*voices.sounds[1].at)[0], 99));
+}
+
+void changedSoundsMoveAndFade() {
+    Manager manager;
+    Request request;
+    request.group = Group::Ambience;
+    request.pitch = 1.5f;
+    const SampleKey sample{1, 2};
+    const auto id = manager.start(request, {}, std::span<const SampleKey>(&sample, 1), 0);
+    CHECK(id.has_value());
+    const auto before = manager.update(1);
+    manager.change(*id, std::nullopt, 0.5f, 900);
+    const auto after = manager.update(1);
+    CHECK(near(before[0].pitch, 1.5f));
+    CHECK(near(after[0].mono.left, before[0].mono.left / 2));
+    CHECK(near(manager.find(*id)->request.lopass, 900));
+}
+
 } // namespace
 
 std::vector<Test> audioTests() {
@@ -935,6 +1280,19 @@ std::vector<Test> audioTests() {
         {"hit lists read their samples", hitListsReadTheirSamples},
         {"packed segments keep the file's order", packedSegmentsKeepTheFilesOrder},
         {"first sound package wins, last entry in one", firstPackageWinsAndLastEntryInOne},
+        {"ambient scores read their grid", ambientScoresReadTheirGrid},
+        {"ambient scores play once a bar and never the same twice", ambientScoresPlayOnceABarAndNeverTheSameTwice},
+        {"ambient scores keep their limit and silenced cells", ambientScoresKeepTheirLimitAndSilencedCells},
+        {"ambient scores step the pitch both ways", ambientScoresStepThePitchBothWays},
+        {"ambient score chances are shared by the cells", ambientScoreChancesAreSharedByTheCells},
+        {"ambience curves are flat at their ends", ambienceCurvesAreFlatAtTheirEnds},
+        {"ambience layers read their words and curves", ambienceLayersReadTheirWordsAndCurves},
+        {"ambience words follow weather and season", ambienceWordsFollowWeatherAndSeason},
+        {"ambience squares count rooms and find things", ambienceSquaresCountRoomsAndFindThings},
+        {"ambience eases toward its target", ambienceEasesTowardItsTarget},
+        {"ambience plays where its things are", ambiencePlaysWhereItsThingsAre},
+        {"the neighborhood's ambience has birds, water and wind", neighborhoodAmbienceHasBirdsWaterAndWind},
+        {"changed sounds move and fade", changedSoundsMoveAndFade},
         {"XA decodes its nibbles", xaDecodesItsNibbles},
         {"XA trims to the header size", xaTrimsToTheHeaderSize},
         {"XA rejects what is not XA", xaRejectsWhatIsNotXa},

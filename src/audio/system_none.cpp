@@ -25,6 +25,7 @@ void System::setPaused(bool) {}
 void System::setSpeed(int) {}
 void System::setListener(const Vec3&, const Vec3&, const Vec3&) {}
 void System::updatePositions(const std::function<std::optional<Vec3>(std::int16_t)>&) {}
+void System::setAmbience(std::optional<AmbienceScene>) {}
 void System::update() {}
 void System::startMusic(std::string_view) {}
 void System::pauseMusic(std::string_view) {}

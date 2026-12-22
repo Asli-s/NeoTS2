@@ -343,7 +343,8 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
             objects = nhood::parseObjects(package.read(e));
         } else if (e.key.type == weather::kType) {
             try {
-                stats.season = seasonLook(weather::parse(package.read(e)));
+                stats.weather = weather::parse(package.read(e));
+                stats.season = seasonLook(stats.weather);
             } catch (const std::exception& ex) {
                 builder.assets().warnings.push_back("weather: " + std::string(ex.what()));
             }
@@ -625,6 +626,9 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
         return shown;
     };
     stats.plants = objects.flora.size();
+    for (const auto& plant : objects.flora) {
+        stats.plantPlaces.push_back(plant.position);
+    }
     stats.plantsShown = placeAll(objects.flora, false);
     stats.decorations = objects.decorations.size();
     stats.decorationsShown = placeAll(objects.decorations, true);

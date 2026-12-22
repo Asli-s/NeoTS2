@@ -28,6 +28,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <set>
 #include <span>
 #include <thread>
@@ -109,6 +110,7 @@ struct MixVoice {
     std::array<EarGains, 3> gains{};  // mono, stereo left channel, stereo right channel
     std::array<EarGains, 3> lastGains{};
     bool filtered = false;
+    float lopass = 0;  // the cutoff `lowpass` was made for
     std::array<Biquad, 2> lowpass, highpass;  // by source channel
 };
 
@@ -215,7 +217,7 @@ void mixVoices(std::span<MixVoice> voices, float* out, std::size_t frames) {
 
 } // namespace
 
-struct System::Impl : SectionVoices {
+struct System::Impl : SectionVoices, AmbienceVoices {
     Bank bank;
     Manager manager;
     Stitcher stitcher;
@@ -273,6 +275,9 @@ struct System::Impl : SectionVoices {
         std::optional<int> level;
     };
     std::vector<StereoPlay> stereos;
+    // The ambience of the lot or neighborhood shown, none while there is none to hear.
+    AmbiencePlayer ambience;
+    std::optional<AmbienceScene> ambienceScene;
     // The songs decoded ahead, which the cache trim keeps.
     std::unordered_set<std::uint64_t> upcoming;
     std::chrono::steady_clock::time_point lastUpdate = now();
@@ -291,6 +296,11 @@ struct System::Impl : SectionVoices {
     void stop(std::uint32_t id) override { manager.stop(id); }
     void silence(std::uint32_t id) override { manager.silence(id); }
     [[nodiscard]] std::optional<Time> time(std::uint32_t id) const override;
+    std::optional<AmbientScore> score(std::uint32_t group, const std::string& name) override;
+    std::uint32_t playSample(std::uint32_t group, const std::string& file, const AmbientSound& sound) override;
+    std::uint32_t playLoop(const std::string& track, const AmbientSound& sound) override;
+    void change(std::uint32_t id, const AmbientSound& sound) override { manager.change(id, sound.at, sound.volume, sound.lowpass); }
+    [[nodiscard]] bool playing(std::uint32_t id) const override { return manager.playing(id); }
     double nowMs() const { return std::chrono::duration<double, std::milli>(now() - startTime).count(); }
     void openDevice();
     void startDecoder();
@@ -499,6 +509,13 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
             voice.gains = {output.mono, output.stereo[0], output.stereo[1]};
             voice.advancing = output.advancing;
             voice.step = static_cast<double>(voice.pcm->sampleRate) / kOutputRate * output.pitch;
+            const Manager::Instance* instance = manager.find(output.id);
+            if (voice.filtered && instance != nullptr && instance->request.lopass != voice.lopass) {
+                voice.lopass = instance->request.lopass;
+                for (Biquad& filter : voice.lowpass) {
+                    filter.reshape(Biquad::lowpass(voice.lopass, kOutputRate));
+                }
+            }
             played.emplace_back(voice.id, voice.position * 1000.0 / voice.pcm->sampleRate);
         }
         // New voices whose sample is decoded.
@@ -533,6 +550,7 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
             voice.after = instance->request.after;
             voice.loop = instance->settings.looping;
             voice.filtered = instance->request.lopass > 0 || instance->request.hipass > 0;
+            voice.lopass = instance->request.lopass;
             for (std::size_t channel = 0; channel < 2; ++channel) {
                 voice.lowpass[channel] = Biquad::lowpass(instance->request.lopass, kOutputRate);
                 voice.highpass[channel] = Biquad::highpass(instance->request.hipass, kOutputRate);
@@ -594,6 +612,75 @@ std::uint32_t System::Impl::play(std::int16_t object, const std::string& name, s
     if (!id) {
         return 0;
     }
+    askDecode(manager.find(*id)->sample);
+    return *id;
+}
+
+std::optional<AmbientScore> System::Impl::score(std::uint32_t group, const std::string& name) {
+    auto found = bank.ambientScore(group, name);
+    if (!found) {
+        diag::warnOnce("audio: the ambience score " + name + " is not readable");
+    } else {
+        diag::info("audio: the ambience plays the score " + name);
+    }
+    return found;
+}
+
+namespace {
+
+Request ambienceRequest(SoundKey track, const AmbientSound& sound) {
+    Request request;
+    request.track = track;
+    request.event = track;
+    request.group = Group::Ambience;
+    request.position = sound.at;
+    request.lopass = sound.lowpass;
+    request.volume = sound.volume;
+    request.pitch = sound.pitch;
+    return request;
+}
+
+void placeAmbience(TrackSettings& settings, const AmbientSound& sound) {
+    settings.positional = sound.at.has_value();
+    if (sound.at) {
+        settings.minDistance = sound.minDistance;
+        settings.maxDistance = sound.maxDistance;
+    }
+}
+
+} // namespace
+
+std::uint32_t System::Impl::playSample(std::uint32_t group, const std::string& file, const AmbientSound& sound) {
+    const auto sample = bank.ambientSample(group, file);
+    if (!sample) {
+        return 0;
+    }
+    TrackSettings settings;
+    settings.priority = 32;
+    settings.fadeOutMs = 2000;
+    placeAmbience(settings, sound);
+    const Request request = ambienceRequest({sample->instance, sample->instanceHigh}, sound);
+    const auto id = manager.start(request, settings, std::span<const SampleKey>(&*sample, 1), nowMs());
+    if (!id) {
+        return 0;
+    }
+    askDecode(*sample);
+    return *id;
+}
+
+std::uint32_t System::Impl::playLoop(const std::string& name, const AmbientSound& sound) {
+    const Bank::Track* track = bank.track(soundKey(name));
+    if (track == nullptr) {
+        diag::warnOnce("audio: no track for the ambience " + name);
+        return 0;
+    }
+    TrackSettings settings = track->settings;
+    placeAmbience(settings, sound);
+    const auto id = manager.start(ambienceRequest(soundKey(name), sound), settings, bank.samples(*track), nowMs());
+    if (!id) {
+        return 0;
+    }
+    diag::info("audio: the ambience plays the loop " + name);
     askDecode(manager.find(*id)->sample);
     return *id;
 }
@@ -995,6 +1082,7 @@ std::vector<std::int16_t> System::takeMusicCues() {
 }
 
 void System::stopAll() {
+    impl_->ambience.clear(*impl_);
     impl_->stereos.clear();
     impl_->stitcher.clear(*impl_);
     impl_->manager.stopAll();
@@ -1082,6 +1170,7 @@ void System::update() {
         impl.loader.join();
         impl.bank.addFolderSongs(impl.musicFolder);
         impl.stitcher.setKinds(impl.bank.stitchers());
+        impl.ambience = AmbiencePlayer(impl.bank.ambience(), std::random_device{}());
         impl.manager.setTuning(impl.bank.tuning());
         impl.manager.setPerformanceLevel(impl.performanceLevel);
         impl.startDecoder();
@@ -1108,7 +1197,19 @@ void System::update() {
     impl.updateMusic();
     impl.updateStereos();
     impl.stitcher.update(impl.manager.gamePaused() ? 0 : elapsed, impl);
+    if (impl.ambienceScene) {
+        auto& scene = *impl.ambienceScene;
+        scene.listener = impl.manager.listener().position;
+        impl.ambience.update(elapsed, scene, impl);
+    }
     impl.syncMixer(impl.manager.update(elapsed));
+}
+
+void System::setAmbience(std::optional<AmbienceScene> scene) {
+    if (!scene && impl_->ambienceScene) {
+        impl_->ambience.clear(*impl_);
+    }
+    impl_->ambienceScene = std::move(scene);
 }
 
 void System::startMusic(std::string_view category) {
