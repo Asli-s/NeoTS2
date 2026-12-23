@@ -70,6 +70,11 @@ struct OutfitCatalog {
 // are worn with outerwear too.
 std::uint32_t partCategories(const std::map<std::string, std::string>& properties);
 
+// A part's or face slider's age flags as the game reads them. Young adults (0x40) came with version
+// 2, so a version 1 part that fits both teens and adults fits them too, and any other version 1
+// part fits none, whatever its higher bits say.
+std::uint32_t partAges(const std::map<std::string, std::string>& properties);
+
 // An adult man's bare lower half that goes with a bare top of this fitness (0 normal, 1 fit, 2 heavy)
 // in place of `bottom`. Other parts come back as they are.
 // BUGFIX: the game's catalog lists the heavy ones as fit. A fit man of medium skin then gets a heavy

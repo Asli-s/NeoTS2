@@ -45,6 +45,17 @@ bool matches(const CatalogPart& p, const PartQuery& q, const std::optional<std::
 
 } // namespace
 
+std::uint32_t partAges(const std::map<std::string, std::string>& p) {
+    constexpr std::uint32_t kTeenAndAdult = 0x0C, kYoungAdult = 0x40;
+    const std::uint32_t ages = propset::number(p, "age");
+    // A part with no version is version 1.
+    if (p.contains("version") && (propset::number(p, "version") & 0xFFFF) != 1) {
+        return ages & 0x7F;
+    }
+    const std::uint32_t first = ages & 0x3F;
+    return (first & kTeenAndAdult) == kTeenAndAdult ? first | kYoungAdult : first;
+}
+
 std::uint32_t partCategories(const std::map<std::string, std::string>& p) {
     constexpr std::uint32_t kEveryday = 0x01, kOuterwear = 0x1000, kHairPart = 1, kFacePart = 2;
     std::uint32_t categories = propset::number(p, "category") & 0xFFFF;
@@ -90,11 +101,11 @@ scenegraph::Link matchingBareBottom(const scenegraph::Link& bottom, std::uint32_
     return out;
 }
 
-// The game keeps age in seven bits and gender and species in a byte each. A part of species 0 is human.
+// The game keeps gender and species in a byte each. A part of species 0 is human.
 CatalogPart catalogPart(const scenegraph::Link& key, const std::map<std::string, std::string>& p) {
     CatalogPart part;
     part.key = key;
-    part.age = propset::number(p, "age") & 0x7F;
+    part.age = partAges(p);
     part.gender = propset::number(p, "gender") & 0xFF;
     part.species = propset::number(p, "species") & 0xFF;
     if (part.species == 0) {
@@ -249,7 +260,7 @@ FaceSlider faceSlider(const scenegraph::Link& key, const std::map<std::string, s
     }
     const auto family = p.find("family");
     s.family = catalogGuid(family != p.end() ? family->second : std::string());
-    s.age = propset::number(p, "age");
+    s.age = partAges(p);
     s.gender = propset::number(p, "gender");
     s.species = p.contains("species") ? propset::number(p, "species") : 1;
     s.part = propset::number(p, "groupindex");

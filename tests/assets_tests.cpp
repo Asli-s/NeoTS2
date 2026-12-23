@@ -1130,6 +1130,17 @@ void oldEverydayHairsAndFacesFitOuterwear() {
     CHECK(partCategories({{"category", "1"}, {"outfit", "4"}}) == 0x1);
 }
 
+void firstVersionPartsKnowNoYoungAdults() {
+    using ts2::scene::partAges;
+    CHECK(partAges({{"age", "12"}}) == 0x4C);
+    CHECK(partAges({{"age", "31"}, {"version", "1"}}) == 0x5F);
+    CHECK(partAges({{"age", "98"}, {"version", "1"}}) == 0x22);
+    CHECK(partAges({{"age", "72"}}) == 0x08);
+    CHECK(partAges({{"age", "72"}, {"version", "2"}}) == 0x48);
+    CHECK(partAges({{"age", "12"}, {"version", "6"}}) == 0x0C);
+    CHECK(partAges({{"age", "226"}, {"version", "6"}}) == 0x62);
+}
+
 // A part's product comes from the newest copy with a "product" field, else the oldest package.
 void partProductsComeFromTheirCopies() {
     using ts2::scene::PartCopy;
@@ -3616,6 +3627,7 @@ std::vector<Test> assetTests() {
         {"catalog queries match as the game's", catalogQueriesMatchAsTheGames},
         {"outfits wear their version of a picked hair", outfitsWearTheirVersionOfAPickedHair},
         {"old everyday hairs and faces fit outerwear", oldEverydayHairsAndFacesFitOuterwear},
+        {"first version parts know no young adults", firstVersionPartsKnowNoYoungAdults},
         {"part products come from their copies", partProductsComeFromTheirCopies},
         {"game sort leaves ties as the game", gameSortLeavesTiesAsTheGame},
         {"binned parts follow the game's order", binnedPartsFollowTheGamesOrder},

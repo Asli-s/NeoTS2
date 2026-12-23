@@ -1,6 +1,7 @@
 #include "scene/newborn_face_shape.hpp"
 
 #include "scene/newborn_face.hpp"
+#include "scene/outfit_catalog.hpp"
 
 #include "diag/log.hpp"
 #include "formats/propset.hpp"
@@ -116,7 +117,7 @@ std::optional<std::vector<std::uint8_t>> baseNode(Assets& assets, const std::vec
                                                   bool far, const std::string& tone) {
     const FacePart* pick = nullptr;
     for (const auto& part : parts) {
-        if (!(number(part.properties, "age") & age) || !(number(part.properties, "gender") & gender)) {
+        if (!(partAges(part.properties) & age) || !(number(part.properties, "gender") & gender)) {
             continue;
         }
         if (pick == nullptr) {
@@ -174,7 +175,7 @@ FaceMasks cornerMasks(Assets& assets, std::uint32_t age, bool far) {
         try {
             const auto p = propset::parse(bytes);
             const auto name = p.find("name");
-            if (name == p.end() || !(number(p, "age") & age) || !human(p) || masks.contains(name->second)) {
+            if (name == p.end() || !(partAges(p) & age) || !human(p) || masks.contains(name->second)) {
                 return;
             }
             const auto refs = assets.skinResource({reflist::kType, key.group, key.instance, key.instanceHigh});
@@ -1011,7 +1012,7 @@ std::optional<std::vector<std::uint8_t>> baseFaceMaterial(Assets& assets, std::u
     const auto& parts = *partsKept;
     const FacePart* pick = nullptr;
     for (const auto& part : parts) {
-        if (!(number(part.properties, "age") & ageFlag) || !(number(part.properties, "gender") & genderFlag)) {
+        if (!(partAges(part.properties) & ageFlag) || !(number(part.properties, "gender") & genderFlag)) {
             continue;
         }
         if (pick == nullptr) {
@@ -1041,7 +1042,7 @@ std::optional<FaceMaterialParts> newbornFaceMaterialParts(Assets& assets, std::u
     assets.forEachSkinResource(kTextureOverlay, [&](const sg::Link& key, const std::vector<std::uint8_t>& bytes) {
         try {
             const auto p = propset::parse(bytes);
-            if (!(number(p, "age") & ageFlag) || !(number(p, "gender") & genderFlag) ||
+            if (!(partAges(p) & ageFlag) || !(number(p, "gender") & genderFlag) ||
                 !(noGuid(textOf(p, "skintone")) || sameGuid(textOf(p, "skintone"), skinTone))) {
                 return;
             }
