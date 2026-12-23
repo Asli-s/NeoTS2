@@ -359,6 +359,19 @@ void buildBuyCallsListTheRunningObject() {
     CHECK(!w.world.buildBuyBlocked());
 }
 
+void callToShowTheLotIsTakenOnce() {
+    MemoryCodeSource code;
+    Instruction show = call(0x0001, T, F);
+    show.operands[0] = 0x25;
+    code.add(kObjectGroup, 0x1000, bhav({show}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    CHECK(!w.world.takeShowLot());
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+    CHECK(w.world.takeShowLot());
+    CHECK(!w.world.takeShowLot());
+}
+
 // Generic call 0x0D makes every other Sim forget the stack object at once: queued interactions on it
 // go, and a Sim whose current interaction object it is gets reset.
 void abortInteractionsTellsEverySim() {
@@ -4658,6 +4671,7 @@ std::vector<Test> vmInteractionTests() {
         {"Get Outfits Information asks the Sim's looks", outfitsInformationAsksTheSimsLooks},
         {"fits with footprint tests the other footprint", fitsWithFootprintTestsTheOtherFootprint},
         {"Build and Buy calls list the running object", buildBuyCallsListTheRunningObject},
+        {"The call to show the lot is taken once", callToShowTheLotIsTakenOnce},
         {"abort interactions tells every Sim", abortInteractionsTellsEverySim},
         {"multi-tile parts use their master's interaction table", multiTilePartsUseTheirMastersTable},
         {"advertisers list objects by motive", advertisersListObjectsByMotive},

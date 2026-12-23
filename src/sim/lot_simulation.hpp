@@ -98,6 +98,8 @@ public:
     bool savesAfterLoad() const { return movingIn_.has_value() || imported_; }
     // True when a household moved in as the lot loaded (see moveIn).
     bool movedIn() const { return movingIn_.has_value(); }
+    // Whether the lot's loading controller has asked for the lot to be shown.
+    bool askedToShow() const { return askedToShow_; }
 
     // Runs one tick: sleeping scripts wait out their ticks and the others run until they sleep, end
     // or stop. Then the Sim clock moves on. The world's clock (animation time) moves on a normal tick.
@@ -383,6 +385,10 @@ private:
     void countCollegeHour();
     // At midnight every object ages and loses value (see passDay).
     void dayPassed();
+    // Runs the game's two scripts for a lot that comes into view. They play the scene of a household
+    // that just moved in, or of students who arrive at college, and let the loading controller go.
+    void startLotShownScripts();
+    bool askedToShow_ = false;
     void runOnEveryObject(std::uint16_t entry);
     void writeMode();
     FunctionRunner functionRunner();

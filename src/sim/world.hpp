@@ -855,6 +855,10 @@ public:
     }
     bool buildBuyBlocked() const { return !buildBuyBlockers_.empty(); }
 
+    // The lot's loading controller asks for the lot to be shown (Generic Sims Call 0x25).
+    void askToShowLot() { showLotAsked_ = true; }
+    bool takeShowLot() { return std::exchange(showLotAsked_, false); }
+
     // The ids `from` holds a relationship record towards, in id order.
     std::vector<std::int16_t> relationshipTargets(std::int16_t from) const {
         std::vector<std::int16_t> ids;
@@ -2869,6 +2873,7 @@ private:
     void linkBefore(std::int16_t id, std::int16_t before);
     void unlink(std::int16_t id);
     std::vector<std::int16_t> buildBuyBlockers_;
+    bool showLotAsked_ = false;
     // The Sim each neighbor GUID is on this lot (0: none), as neighborData field 0 finds it. Social
     // check trees ask it thousands of times a tick, so it's kept until objects are added or removed.
     mutable std::map<std::uint32_t, std::int16_t> simOfNeighbor_;

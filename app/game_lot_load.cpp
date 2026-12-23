@@ -688,8 +688,14 @@ void Game::startLotLife() {
         for (int i = 0; i < kLoadTicks; ++i) {
             lotLife_->simulation().tick();
         }
-        // A lot just moved into keeps running, so its scripts can make the family.
+        // A lot just moved into keeps running, so its scripts can make the family. It opens on the
+        // family's scene, which starts as the scripts ask for the lot to be shown. The limit is for
+        // lots whose scripts never do.
         const bool movedIn = lotLife_->simulation().movedIn();
+        constexpr int kMostMoveInTicks = 300;
+        for (int i = kLoadTicks; movedIn && i < kMostMoveInTicks && !lotLife_->simulation().askedToShow(); ++i) {
+            lotLife_->simulation().tick();
+        }
         lotLife_->setPaused(!options_.unpaused && !movedIn);
         if (options_.speed) {
             lotLife_->setSpeed(*options_.speed);

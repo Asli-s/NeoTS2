@@ -2921,8 +2921,17 @@ void LotSimulation::tick() {
     purgeRemoved();
     keepSelection(world_, code_, vm_.globals);
     markShownNames(world_, vm_.globals);
+    if (world_.takeShowLot()) {
+        askedToShow_ = true;
+        startLotShownScripts();
+    }
     world_.countTick();
     ++ticks_;
+}
+
+void LotSimulation::startLotShownScripts() {
+    (void)askGlobalTree("CT - Move In Cinematic - Prep", {});
+    (void)askGlobalTree("CT - Move In Cinematic", {});
 }
 
 void LotSimulation::dayPassed() {

@@ -301,10 +301,9 @@ constexpr std::uint8_t kArraySortAscending = 13;
 // builds a Sim's body again after its fitness changed, which the scene doesn't do yet. 0x1C
 // floats the money a transaction moved (temp 0 x temp 2) over the object in temp 1 (UI message 0xD6).
 // 0x48 (budget transaction trees) floats temp 0 x 10000 + temp 1 over the object in temp 2 the same
-// way. 0x25 (the lot load curtain, ready to rise) only sends the interface a message, whose effect
-// is not known yet.
+// way. 0x3F sets how many frames the game still draws behind the loading screen.
 constexpr std::uint8_t kNoOpGenericCalls[] = {
-    0x01, 0x03, 0x18, 0x1C, 0x1E, 0x1F, 0x25, 0x2A, 0x2C, 0x33, 0x48,
+    0x01, 0x03, 0x18, 0x1C, 0x1E, 0x1F, 0x2A, 0x2C, 0x33, 0x3F, 0x48,
 };
 // Generic call 0x1D waits for the character of the neighbor in temp 0 to load (see loadCharacter).
 constexpr std::uint8_t kLoadCharacterGenericCall = 0x1D;
@@ -348,6 +347,8 @@ constexpr std::uint8_t kUnlinkCharacterGenericCall = 0x26;
 // Generic calls 0x0A and 0x0B turn Build and Buy mode off and back on for the object running them.
 // Always true.
 constexpr std::uint8_t kDisableBuildBuyGenericCall = 0x0A;
+// Generic call 0x25 asks for the lot to be shown, as its loading is over. True.
+constexpr std::uint8_t kShowLotGenericCall = 0x25;
 constexpr std::uint8_t kEnableBuildBuyGenericCall = 0x0B;
 // Generic call 0x0D "abort interactions": every Sim but the stack object forgets the stack object,
 // as when it is deleted, and drops or resets what it was doing with it. Always true.

@@ -89,6 +89,10 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
         world().markFootprintChanged(stackObject());
         return true;
     }
+    if (call == kShowLotGenericCall) {
+        world().askToShowLot();
+        return true;
+    }
     if (call == kDisableBuildBuyGenericCall) {
         world().blockBuildBuy(me().id);
         return true;
