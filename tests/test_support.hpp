@@ -527,5 +527,6 @@ std::vector<Test> newNeighborhoodTests();
 std::vector<Test> giftCodesTests();
 std::vector<Test> moveInRulesTests();
 std::vector<Test> sendToCollegeTests();
+std::vector<Test> moveOutTests();
 std::vector<Test> effectMotionTests();
 std::vector<Test> effectWeatherTests();

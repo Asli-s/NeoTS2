@@ -137,7 +137,7 @@ std::vector<std::uint8_t> Game::hoodShown() {
             shown[static_cast<std::size_t>(lot.highlight)] = highlightedLot_ != 0 && lot.id == highlightedLot_ ? 1 : 0;
         }
     }
-    for (const HoodOverlay* overlay : {&friendArcs_.overlay, &moveInOutlines_.overlay}) {
+    for (const HoodOverlay* overlay : {&friendArcs_.overlay, &moveInOutlines_.overlay, &refusedLot_.overlay}) {
         if (hoodOverlayMade(*overlay) && static_cast<std::size_t>(overlay->instance) < shown.size()) {
             shown[static_cast<std::size_t>(overlay->instance)] = overlay->visible ? 1 : 0;
         }

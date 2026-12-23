@@ -475,7 +475,7 @@ private:
                simPicker_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
-               secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
+               secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
                createSimMessage_.isOpen() || (createSim_ && createSim_->turnOns.isOpen());
     }
     // Typing goes on in the naming dialog after the cheat window closes over it.
@@ -513,6 +513,19 @@ private:
     std::uint32_t makeApartment(std::uint32_t building, std::uint32_t family);
     // Combines the households the question was answered Yes for, once the box has been drawn.
     void runShownCombine();
+    // The Move Family tool (see game_move_out.cpp): a click on a lot, the household chosen in an
+    // apartment building's card, the question whether it moves out or the message why it can't, and
+    // its move to the family bin behind the box that says so.
+    void moveFamilyClicked(std::uint32_t lot);
+    void moveTenantClicked();
+    void askToMoveOut(const app::NeighborhoodUi::Resident& resident);
+    void answerMoveOut(bool yes);
+    void runShownMoveOut();
+    std::string moveOut(const app::NeighborhoodUi::Resident& resident);
+    // The tool's cursor and the highlight of the lot under the mouse.
+    void showMoveFamily(bool overPanels, std::uint32_t lot);
+    // Highlights a lot the tool can't be used on, 0 for none.
+    void showRefusedLot(std::uint32_t lot);
     // The familyFunds cheat in the neighborhood.
     void changeFundsInNeighborhood(const ts2::sim::FundsChange& change);
     // A click while a sub-neighborhood chooser or its create dialog shows.
@@ -1435,6 +1448,10 @@ private:
     app::DialogBox bulldozeAsk_;  // the Bulldoze tool's "Are you sure you want to bulldoze the lot" box
     app::SavingPopup bulldozingPopup_{app::SavingPopup::kBulldozingLot};  // shown while a lot is bulldozed
     std::uint32_t bulldozeLot_ = 0;  // the lot the open box or the shown bulldoze is for
+    app::DialogBox moveOutAsk_;
+    app::SavingPopup movingOutPopup_{app::SavingPopup::kEvictingHousehold};
+    std::optional<app::NeighborhoodUi::Resident> movingOut_;
+    int moveOutFrames_ = 0;  // frames until the shown move runs, 0 for none
     app::DialogBox moveInAsk_;  // "Move %s family into this lot?" with the cost
     app::ApartmentChoiceDialog apartmentChoice_;
     std::uint32_t apartmentBuilding_ = 0;  // the building the open choice is for
@@ -1469,6 +1486,12 @@ private:
         HoodOverlay overlay{"move-in outlines"};
     };
     MoveInOutlines moveInOutlines_;
+    struct RefusedLot {
+        std::uint32_t lot = 0;
+        int material = -1;
+        HoodOverlay overlay{"refused lot"};
+    };
+    RefusedLot refusedLot_;
     app::MoveLotTool moveLot_;
     app::PlaceLotTool placeLot_;
     app::DecorationTool decorating_;

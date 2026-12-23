@@ -77,7 +77,7 @@ constexpr std::uint32_t kReturn = 0x00000005, kReturnTip = 0x00ca000a;  // a str
 constexpr std::uint32_t kFamilyBin = 0x49001004, kLotBin = 0x49001003;
 constexpr int kBinX = 112, kBinY = -33;
 // Family bin windows.
-constexpr std::uint32_t kFamilyStripHolder = 0x0000000b, kTallStrip = 0x00002000, kMoveFamily = 0x6d13dda1, kNewFamily = 0x0000000a, kNewStudents = 0x0e97e343,
+constexpr std::uint32_t kFamilyStripHolder = 0x0000000b, kTallStrip = 0x00002000, kMoveFamily = 0x6d13dda1, kMoveStudents = 0x4ea5f9e3, kNewFamily = 0x0000000a, kNewStudents = 0x0e97e343,
                         kToCollege = 0x8ea600a9;
 // Lot bin windows: the backgrounds and parts of each view (all lots, empty lots, specialty lots),
 // its view buttons, and the filter of the lots view (occupied, unoccupied, all).
@@ -629,6 +629,13 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
             return std::int64_t{college ? ts2::simi::collegeLotValue(value, lotType, tuned) : value} +
                    (business != businesses.end() ? ts2::business::value(business->second, tuned) : 0);
         };
+        const auto visiting = [&](const ts2::fami::Family& family) -> std::optional<std::string> {
+            if (family.currentLot == family.lot) {
+                return std::nullopt;
+            }
+            const auto lot = lots.find(static_cast<std::uint32_t>(family.currentLot));
+            return lot != lots.end() ? lot->second.name : std::string{};
+        };
         std::map<std::uint32_t, SavedLot> savedLots;
         const auto savedOf = [&](std::uint32_t id) -> const SavedLot& {
             const auto [at, added] = savedLots.try_emplace(id);
@@ -682,7 +689,8 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
             }
             NeighborhoodUi::LotCard card{false, lot->second.name, {}, {}, {}};
             if (const auto value = savedOf(lot->first).value) {
-                card.money = family.funds + worth(*value, lot->first, lot->second.type);
+                card.worth = worth(*value, lot->first, lot->second.type);
+                card.money = family.funds + card.worth;
             }
             if (const auto table = strings.find(id); table != strings.end()) {
                 const auto texts = table->second.inLanguage(ts2::str::textLanguage());
@@ -690,6 +698,7 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
                 card.text = texts.size() > 1 ? texts[1]->value : std::string{};
             }
             card.family = id;
+            card.visiting = visiting(family);
             card.sims = householdSims(family);
             card.friends = householdFriends(family);
             card.lotType = lot->second.type;
@@ -729,6 +738,7 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
                 }
                 household.funds = family->second.funds;
                 household.atHome = family->second.currentLot == family->second.lot;
+                household.visiting = visiting(family->second);
                 household.lot = tenant.lot;
                 household.family = family->first;
                 household.sims = householdSims(family->second);
@@ -1355,7 +1365,7 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
     const int binX = screen_.x(puck_) + kBinX, binY = screen_.y(puck_) + kBinY;
     families_ = screen_.load(kScripts, kFamilyBin, binX, binY);
     applyScriptTypes(families_, kFamilyBin);
-    chooseVersions(screen_, families_, folder, {kMoveFamily, kNewFamily});
+    chooseVersions(screen_, families_, folder, {kMoveFamily, kMoveStudents, kNewFamily});
     const auto college = childrenWithId(screen_, families_, kToCollege);
     for (std::size_t i = 0; i < college.size(); ++i) {
         screen_.setVisible(college[i], i == 0);
@@ -1655,6 +1665,11 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
     if (id == kReturn && screen_.id(screen_.parent(window)) == kTopBar) {
         return Action::ReturnToMain;
     }
+    if ((id == kMoveFamily || id == kMoveStudents) && families_ >= 0 && screen_.parent(window) == families_) {
+        // Unlike the lots bin's tools it is let go of with a second click.
+        setTool(tool_ == Tool::MoveFamily ? Tool::None : Tool::MoveFamily);
+        return Action::None;
+    }
     if ((id == kNewFamily || id == kNewStudents) && families_ >= 0 && screen_.parent(window) == families_) {
         return Action::CreateFamily;
     }
@@ -1715,6 +1730,9 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
             const std::uint64_t now = ts2::platform::ticksNs();
             const bool twice = apartmentRowClicked_ && now - *apartmentRowClicked_ <= kDoubleClickNs;
             apartmentRowClicked_ = now;
+            if (twice && pickingTenant_) {
+                return Action::MoveTenant;
+            }
             if (twice && joining_) {
                 return tenantToJoin() ? Action::JoinTenant : Action::None;
             }
@@ -1722,6 +1740,8 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
                 return Action::EnterLot;
             }
         }
+    } else if (pickingTenant_ && id == kApartmentMove) {
+        return Action::MoveTenant;
     } else if (joining_ && (id == kApartmentMove || id == kApartmentMerge || id == HouseholdInfoPage::kEnter)) {
         return tenantToJoin() ? Action::JoinTenant : Action::None;
     } else if ((id == kFamilyEnter || id == kApartmentEnter || id == HouseholdInfoPage::kEnter) && lotToEnter() != 0) {
@@ -2149,9 +2169,10 @@ void NeighborhoodUi::showApartments(const LotCard& card) {
         }
     }
     screen_.setChecked(screen_.find(layout, kApartmentInfo), false);
-    // From a lot click the card enters the lot. From the family bin it merges the family with a tenant.
-    screen_.setVisible(screen_.find(layout, kApartmentEnter), !joining_);
-    screen_.setVisible(screen_.find(layout, kApartmentMove), joining_.has_value());
+    // From a lot click the card enters the lot. From the family bin it merges the family with a tenant,
+    // or moves a tenant out.
+    screen_.setVisible(screen_.find(layout, kApartmentEnter), !joining_ && !pickingTenant_);
+    screen_.setVisible(screen_.find(layout, kApartmentMove), joining_ || pickingTenant_);
     screen_.setVisible(screen_.find(layout, kApartmentMerge), joining_.has_value());
 }
 
@@ -2166,6 +2187,41 @@ std::optional<NeighborhoodUi::LotCard::Tenant> NeighborhoodUi::tenantToJoin() co
     }
     const auto& tenant = card->second.households[static_cast<std::size_t>(apartmentRow_ - 1)];
     return tenant && canJoin(*tenant) ? tenant : std::nullopt;
+}
+
+NeighborhoodUi::Resident NeighborhoodUi::residentOf(std::uint32_t building, const LotCard::Tenant& tenant) {
+    return {tenant.family, tenant.lot, ts2::sim::lot_type::kApartment, 0, building, tenant.name, tenant.visiting};
+}
+
+std::optional<NeighborhoodUi::Resident> NeighborhoodUi::resident(std::uint32_t lot) const {
+    const LotCard* shown = card(lot);
+    if (shown == nullptr) {
+        return std::nullopt;
+    }
+    if (shown->family != 0) {
+        return Resident{shown->family, lot, shown->lotType, shown->worth, 0, shown->name, shown->visiting};
+    }
+    const auto lived = [](const auto& household) { return household.has_value(); };
+    return std::ranges::count_if(shown->households, lived) == 1 ? std::optional(residentOf(lot, **std::ranges::find_if(shown->households, lived))) : std::nullopt;
+}
+
+void NeighborhoodUi::showTenants(std::uint32_t lot, int lotX, int lotY) {
+    pickingTenant_ = true;
+    showCard(lot, lotX, lotY);
+    if (cardLot_ == lot) {
+        screen_.setModal(card_);
+    } else {
+        pickingTenant_ = false;
+    }
+}
+
+std::optional<NeighborhoodUi::Resident> NeighborhoodUi::chosenTenant() const {
+    const LotCard* shown = card(cardLot_);
+    if (!pickingTenant_ || shown == nullptr || apartmentRow_ < 1 || apartmentRow_ > static_cast<int>(shown->households.size())) {
+        return std::nullopt;
+    }
+    const auto& tenant = shown->households[static_cast<std::size_t>(apartmentRow_ - 1)];
+    return tenant ? std::optional(residentOf(cardLot_, *tenant)) : std::nullopt;
 }
 
 void NeighborhoodUi::showApartmentSims(int n, const LotCard::Tenant& household) {
@@ -2346,8 +2402,9 @@ void NeighborhoodUi::hideCard() {
     }
     binBeforeCard_ = Bin::None;
     cardLot_ = 0;
-    if (joining_) {
+    if (joining_ || pickingTenant_) {
         joining_.reset();
+        pickingTenant_ = false;
         screen_.setModal(-1);
     }
     if (card_ >= 0) {
@@ -3031,6 +3088,11 @@ void NeighborhoodUi::setTool(Tool tool) {
     for (const auto [id, on] : {std::pair{kMoveLotTool, tool == Tool::MoveLot}, std::pair{kBulldozeTool, tool == Tool::Bulldoze}, std::pair{kMoveHouseTool, false}}) {
         for (const int c : childrenWithId(screen_, lots_, id)) {
             screen_.setChecked(c, on);
+        }
+    }
+    for (const std::uint32_t id : {kMoveFamily, kMoveStudents}) {
+        for (const int c : childrenWithId(screen_, families_, id)) {
+            screen_.setChecked(c, tool == Tool::MoveFamily);
         }
     }
     if (tool != Tool::PlaceLot) {

@@ -763,6 +763,7 @@ void Game::finishCollege() {
 
 void Game::runShownBulldoze() {
     runShownCombine();
+    runShownMoveOut();
     if (bulldozeFrames_ == 0 || --bulldozeFrames_ > 0) {
         return;
     }
@@ -908,6 +909,11 @@ void Game::showLotTag() {
         hoodUi_.showTag(0, 0, 0);
         return;
     }
+    if (hoodUi_.tool() == app::NeighborhoodUi::Tool::MoveFamily) {
+        showMoveFamily(overPanels, lot);
+        return;
+    }
+    showRefusedLot(0);
     if (hoodUi_.tool() == app::NeighborhoodUi::Tool::Bulldoze) {
         hoodCursor_ = overPanels ? app::Cursors::kArrow : app::Cursors::kBulldoze;
         if (!dragFrom_ && !turnFrom_) {
@@ -971,6 +977,7 @@ void Game::showRefreshedNeighborhood(Built built) {
         renderer_.setImpostersLeftOut({});
         bulldozingPopup_.close(screen_);
         combiningPopup_.close(screen_);
+        movingOutPopup_.close(screen_);
         return;
     }
     // Read before the bulldoze, so it is read again.
@@ -991,6 +998,7 @@ void Game::showRefreshedNeighborhood(Built built) {
         bulldozingPopup_.close(screen_);
     }
     combiningPopup_.close(screen_);
+    movingOutPopup_.close(screen_);
     hoodEffectPlayer_.reset();
     freeImposterBaker();
     const bool atNight = hood_.times.atNight;

@@ -1,0 +1,30 @@
+#pragma once
+
+#include "formats/dbpf_writer.hpp"
+
+#include <cstdint>
+#include <string>
+
+namespace ts2::sim {
+
+// A household leaving its home for the family bin, with the family bin's Move Family.
+struct MoveOut {
+    std::uint32_t family = 0;
+    std::int32_t home = 0;
+    std::uint8_t lotType = 0;   // the home's (see lot_type)
+    std::int32_t worth = 0;     // what the lot is worth
+    std::int32_t building = 0;  // the apartment building it lives in, 0 for none
+};
+
+// Takes the household off its home in the main neighborhood's package. It is paid what the lot is
+// worth. A dorm and a Greek house pay nothing, and an apartment gives its deposit back. The members of
+// a Greek house lose their membership. Returns an empty text when it worked, else why not, and the
+// package is then not to be written.
+std::string moveHouseholdOut(dbpf::PackageImage& main, const MoveOut& out);
+
+// The lots' side, in any package that places the home or its building: the home loses its owner, a
+// Greek house becomes an ordinary house, and the building no longer lists the household. False when
+// the package places neither.
+bool emptyHome(dbpf::PackageImage& hood, const MoveOut& out);
+
+} // namespace ts2::sim

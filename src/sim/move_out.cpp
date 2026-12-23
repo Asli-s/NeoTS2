@@ -1,0 +1,135 @@
+#include "sim/move_out.hpp"
+
+#include "formats/fami.hpp"
+#include "formats/lot_description.hpp"
+#include "formats/ngbh.hpp"
+#include "formats/qfs.hpp"
+#include "sim/move_in_rules.hpp"
+#include "sim/send_to_college.hpp"
+
+#include <algorithm>
+#include <array>
+#include <limits>
+#include <optional>
+#include <stdexcept>
+#include <vector>
+
+namespace ts2::sim {
+
+namespace {
+
+constexpr std::uint32_t kPackageGroup = 0xFFFFFFFF;
+
+std::vector<std::uint8_t> bodyOf(const dbpf::StoredResource& resource) {
+    return resource.compressed ? qfs::decompress(resource.bytes) : resource.bytes;
+}
+
+dbpf::StoredResource* find(dbpf::PackageImage& hood, std::uint32_t type, std::uint32_t instance) {
+    const auto it = std::ranges::find(hood.resources, dbpf::ResourceKey{type, kPackageGroup, instance, 0}, &dbpf::StoredResource::key);
+    return it != hood.resources.end() ? &*it : nullptr;
+}
+
+// The deposit the apartment's inventory keeps, in a token whose property 1 is at least 2. Properties 3
+// and 4 are its tens of thousands and the rest.
+std::int32_t deposit(const ngbh::Record& record, std::int32_t home) {
+    constexpr std::uint32_t kDeposit = 0x14602CE5;
+    constexpr std::int32_t kTenThousand = 10000;
+    for (const auto& [lot, inventory] : record.lots) {
+        if (lot != home) {
+            continue;
+        }
+        const auto token = std::ranges::find(inventory.singular, kDeposit, &xobj::Token::guid);
+        if (token != inventory.singular.end() && token->properties.size() > 4 && token->properties[1] >= 2) {
+            return token->properties[3] * kTenThousand + token->properties[4];
+        }
+    }
+    return 0;
+}
+
+// Takes the Greek house's tokens from every Sim. Property 0 of such a token is the lot. True when any
+// was taken.
+bool leaveGreekHouse(ngbh::Record& record, std::int32_t home) {
+    constexpr std::array<std::uint32_t, 2> kGreekHouseTokens{0x0EAA2454, 0x2EAA244C};
+    bool any = false;
+    for (auto& [neighbor, inventory] : record.neighbors) {
+        any |= std::erase_if(inventory.singular, [&](const xobj::Token& token) {
+                   return std::ranges::find(kGreekHouseTokens, token.guid) != kGreekHouseTokens.end() && !token.properties.empty() && token.properties[0] == home;
+               }) > 0;
+    }
+    return any;
+}
+
+} // namespace
+
+std::string moveHouseholdOut(dbpf::PackageImage& main, const MoveOut& out) {
+    try {
+        dbpf::StoredResource* household = find(main, fami::kType, out.family);
+        if (household == nullptr) {
+            return "the household is not in the neighborhood";
+        }
+        fami::Family family = fami::parse(bodyOf(*household));
+        if (family.extraBytes != 0) {
+            return "the household's record holds bytes that can't be written back";
+        }
+        std::int64_t paid = out.lotType == lot_type::kDorm || out.lotType == lot_type::kGreekHouse ? 0 : out.worth;
+        if (out.lotType == lot_type::kApartment || out.lotType == lot_type::kGreekHouse) {
+            const auto tokens = std::ranges::find_if(main.resources, [](const auto& r) { return r.key.type == ngbh::kType; });
+            std::optional<ngbh::Record> record;
+            if (tokens != main.resources.end()) {
+                const auto body = bodyOf(*tokens);
+                record = ngbh::readRecord(body);
+                if (!record) {
+                    record = ngbh::readOlderRecord(body);
+                }
+            }
+            if (!record) {
+                return "the neighborhood's inventories could not be read";
+            }
+            if (out.lotType == lot_type::kApartment) {
+                paid = deposit(*record, out.home);
+            } else if (leaveGreekHouse(*record, out.home)) {
+                *tokens = dbpf::storeResource(tokens->key, ngbh::writeRecord(*record));
+            }
+        }
+        family.lot = 0;
+        family.currentLot = 0;
+        family.funds = static_cast<std::int32_t>(std::clamp<std::int64_t>(family.funds + paid, 0, std::numeric_limits<std::int32_t>::max()));
+        family.funds2 = family.funds;
+        *household = dbpf::storeResource(household->key, fami::write(family));
+        return {};
+    } catch (const std::exception& ex) {
+        return ex.what();
+    }
+}
+
+bool emptyHome(dbpf::PackageImage& hood, const MoveOut& out) {
+    constexpr std::uint32_t kChanged = 0x20;
+    const bool marked = !markMovedOut(hood, {out.home}).empty();
+    const auto edit = [&](std::int32_t lot, const auto& change) {
+        dbpf::StoredResource* resource = lot != 0 ? find(hood, nhood::kLotDescriptionType, static_cast<std::uint32_t>(lot)) : nullptr;
+        if (resource == nullptr) {
+            return false;
+        }
+        const auto body = bodyOf(*resource);
+        auto record = nhood::readLotDescriptionRecord(body);
+        if (!record) {
+            record = nhood::readOlderLotDescriptionRecord(body);
+        }
+        if (!record) {
+            throw std::runtime_error("a lot's description is of a version that can't be written");
+        }
+        change(*record);
+        *resource = dbpf::storeResource(resource->key, nhood::writeLotDescriptionRecord(*record));
+        return true;
+    };
+    if (marked && out.lotType == lot_type::kGreekHouse) {
+        edit(out.home, [](nhood::LotDescriptionRecord& lot) { lot.own.type = 0; });
+    }
+    const bool building = edit(out.building, [&](nhood::LotDescriptionRecord& lot) {
+        std::erase_if(lot.entries, [&](const auto& tenant) { return tenant[0] == static_cast<std::uint32_t>(out.home); });
+        lot.own.flags |= kChanged;
+    });
+    return marked || building;
+}
+
+} // namespace ts2::sim

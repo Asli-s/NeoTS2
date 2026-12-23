@@ -65,6 +65,7 @@ public:
             std::string name, bio;
             std::int64_t funds = 0;
             bool atHome = false;  // its current lot is its home
+            std::optional<std::string> visiting;  // as the card's
             std::uint32_t lot = 0;  // its apartment's own lot, which entering it loads
             std::uint32_t family = 0;
             ts2::sim::HouseholdCount count;  // as the card's
@@ -79,6 +80,8 @@ public:
         // Counted only while the family bin holds a household.
         ts2::sim::HouseholdCount count;
         bool away = false;  // the household is visiting another lot
+        std::optional<std::string> visiting;  // the lot it visits by name, empty for one elsewhere
+        std::int64_t worth = 0;  // the lived-in lot's part of `money`
         // Their character files are read when the card first opens.
         std::vector<CardSim> sims;
         Friends friends;
@@ -167,17 +170,17 @@ public:
     CreditsPanel& credits() { return credits_; }
     // The screen has a new size: what sits at its bottom edge moves with it.
     void setSize(int width, int height);
-    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, DayNight, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser, SeasonChooser, ReturnToMain, CreateFamily, SendToCollege, RenameLot, PackageLot, Story, JoinTenant };
+    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, DayNight, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser, SeasonChooser, ReturnToMain, CreateFamily, SendToCollege, RenameLot, PackageLot, Story, JoinTenant, MoveTenant };
     // A button released: what the player asked for.
     Action clicked(int window);
     bool collegeOpen() const;
     // The neighborhood's character files by GUID, read when first asked for.
     std::shared_future<CharacterFiles> characterFiles() const { return characters_; }
     // The tool the mouse works as in the neighborhood: one of the lots bin's (Move House is not
-    // ported) or the decorations bin's placing.
-    enum class Tool { None, MoveLot, Bulldoze, PlaceLot, Decorate };
+    // ported), the decorations bin's placing or the family bin's Move Family.
+    enum class Tool { None, MoveLot, Bulldoze, PlaceLot, Decorate, MoveFamily };
     Tool tool() const { return tool_; }
-    // Picks the tool, pressing its button in the lots bin and letting go of the others. Any tool
+    // Picks the tool, pressing its button in the bin and letting go of the others. Any tool
     // but PlaceLot lets go of the empty lot size chosen.
     void setTool(Tool tool);
     // What a click in the lots bin chose to place: a house's catalog package or a specialty lot's
@@ -246,6 +249,21 @@ public:
     ts2::sim::ApartmentChoice apartmentChoice(const LotCard& building, const BinItem& family) const;
     // The tenant chosen on a card shown to pick who the household joins, none when it can't join one.
     std::optional<LotCard::Tenant> tenantToJoin() const;
+    // A household that can move out of its home, with the Move Family tool.
+    struct Resident {
+        std::uint32_t family = 0, home = 0;
+        std::uint8_t lotType = 0;
+        std::int64_t worth = 0;
+        std::uint32_t building = 0;  // the apartment building it lives in, 0 for none
+        std::string name;
+        std::optional<std::string> visiting;
+    };
+    // The household living on a lot, or the only one in an apartment building.
+    std::optional<Resident> resident(std::uint32_t lot) const;
+    // Shows an apartment building's card to pick the tenant that moves out.
+    void showTenants(std::uint32_t lot, int lotX, int lotY);
+    // The tenant chosen there.
+    std::optional<Resident> chosenTenant() const;
     // Shows the household chosen in the family bin at the mouse, as the game does: its family picture
     // 86 pixels square, with its bottom left corner at (`x`, `y`). Hidden when `shown` is false or no
     // household is chosen.
@@ -399,6 +417,7 @@ private:
     void showSpaceAvailable(const LotCard& card);
     // Shows apartment row `row` (1 to 4) chosen and the others not.
     void chooseApartment(int row);
+    static Resident residentOf(std::uint32_t building, const LotCard::Tenant& tenant);
     bool canJoin(const LotCard::Tenant& tenant) const;
     // Hides every apartment row's Sim thumbnails, as the game does when the card is loaded or
     // closed. Filling the card sets them only on rows with a household, so an unoccupied row, or
@@ -471,6 +490,7 @@ private:
     ts2::sim::HouseholdLimits householdLimits_;
     // The count of the household that picks a tenant to join on the open card, none otherwise.
     std::optional<ts2::sim::HouseholdCount> joining_;
+    bool pickingTenant_ = false;  // the card picks the tenant that moves out
     std::uint32_t cardLot_ = 0;
     DescriptionBox bio_;
     DescriptionBox popupBio_, popupDescription_;  // the lot description popup's household bio and community description

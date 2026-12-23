@@ -48,9 +48,13 @@ void Game::showMoveInOutlines() {
     auto& scene = hood_.scene;
     std::vector<std::uint32_t> lots;
     const auto* family = hoodUi_.movingFamily();
-    if (family != nullptr && scene.terrain && assets_.valid()) {
+    const bool movingOut = hoodUi_.tool() == NeighborhoodUi::Tool::MoveFamily;
+    if ((family != nullptr || movingOut) && scene.terrain && assets_.valid()) {
         for (const auto& footprint : hood_.stats.lotFootprints) {
-            if (const auto* card = hoodUi_.card(footprint.id); card != nullptr && hoodUi_.moveInRefusal(*card, *family) == ts2::sim::MoveInRefusal::None) {
+            const auto* card = hoodUi_.card(footprint.id);
+            // Move Family outlines every lot somebody lives on.
+            if (card != nullptr && (movingOut ? card->family != 0 || !card->households.empty()
+                                              : hoodUi_.moveInRefusal(*card, *family) == ts2::sim::MoveInRefusal::None)) {
                 lots.push_back(footprint.id);
             }
         }
