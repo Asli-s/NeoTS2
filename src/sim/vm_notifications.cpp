@@ -440,7 +440,7 @@ std::string Execution::expandTokens(std::string text, Frame& f, TokenPicture& pi
 bool Execution::textNotification(const bhav::Instruction& in, Frame& f, std::int16_t& id) {
     const auto& o = in.operands;
     const std::uint32_t owner = f.codeOwner;
-    const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : owner;
+    const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : ownTexts(f);
     const int number = (o[8] & 0x02) ? thread_.temps[0] + 1 : (o[13] | o[14] << 8);
     std::string text = number < 1 ? std::string() : code_.string(textGroup, kDialogTexts, static_cast<std::size_t>(number - 1)).value_or("");
     TokenPicture picture;
@@ -497,7 +497,7 @@ bool Execution::uiEffect(const bhav::Instruction& in, Frame& f) {
     }
     const std::uint8_t flags = o[5];
     const auto id = [&](std::uint16_t entry, bool global, bool semiGlobal) {
-        const std::uint32_t group = global ? kGlobalGroup : semiGlobal ? code_.semiGlobalGroup(f.codeOwner) : f.codeOwner;
+        const std::uint32_t group = global ? kGlobalGroup : semiGlobal ? code_.semiGlobalGroup(f.codeOwner) : ownTexts(f);
         const auto text = code_.dataName(group, kWindowIds, entry);
         if (!text) {
             throw Stop{Outcome::Error, "Bad or empty button or window GUID", hex(entry, 4)};

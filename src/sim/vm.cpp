@@ -45,7 +45,7 @@ std::optional<Execution::NamedCall> Execution::namedTree(const bhav::Instruction
     // The names: the global table, the code owner's semi-global one (flag 0x02) or the code owner's own.
     const std::uint32_t tableGroup = (flags & 0x01) ? kGlobalGroup
                                    : (flags & 0x02) ? code_.semiGlobalGroup(f.codeOwner)
-                                                    : f.codeOwner;
+                                                    : ownTexts(f);
     auto name = code_.dataName(tableGroup, kTreeNameTable, nameIndex);
     if (!name || name->empty()) {
         return std::nullopt;

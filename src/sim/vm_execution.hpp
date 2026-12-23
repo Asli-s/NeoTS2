@@ -690,6 +690,9 @@ public:
     CheckTreeKinds* checkTreeKinds = nullptr;
 
     // Private and semi-global code and constants come from the frame's code owner.
+    // The group a tree's own texts and names are in: its type's, or for a character that of the template
+    // whose trees it runs (see CodeSource::ownCodeGroup).
+    std::uint32_t ownTexts(const Frame& f) { return code_.ownCodeGroup(f.codeOwner); }
     std::uint32_t groupFor(std::uint16_t id, std::uint32_t codeOwner) {
         if (id < 0x1000) {
             return kGlobalGroup;

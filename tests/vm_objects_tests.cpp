@@ -4943,6 +4943,27 @@ void vacationBenefitsGoToTheirSims() {
     CHECK(start() == Outcome::True);
 }
 
+void charactersUseTheirTemplatesNames() {
+    constexpr std::uint32_t kTemplateGroup = 0x7F57A034;
+    struct Source : MemoryCodeSource {
+        std::uint32_t ownCodeGroup(std::uint32_t group) override { return group == kObjectGroup ? kTemplateGroup : group; }
+    } code;
+    code.addStrings(kTemplateGroup, 0x12F, {"CT - Queue - Size", "CT - Host - Idle"});
+    code.addStrings(kObjectGroup, 0x12F, {"CT - Old", "CT - Old"});
+    Instruction run = primitiveCall(0x001C, T, F);
+    run.operands[4] = 2;
+    run.operands[5] = 2;
+    code.add(kObjectGroup, 0x1000, bhav({run}));
+    Behavior idle = bhav({expr(0x08, 0, 0x05, 0x07, 21, T, E)});
+    idle.name = "CT - Host - Idle";
+    code.add(kLampGroup, 0x100C, idle);
+    SmallWorld w;
+    auto& podium = w.world.create(kLampGroup, typed(kLampGuid));
+    Vm vm(code, {}, &w.world);
+    w.controller->thread.stackObjectId = podium.id;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True && w.controller->thread.temps[0] == 21);
+}
+
 void vacationAirfares() {
     using ts2::content::vacationAirfare;
     CHECK(vacationAirfare(500, 300, 7, 0, 1) == 500);
@@ -6417,6 +6438,7 @@ std::vector<Test> vmObjectTests() {
         {"arrivals pick a lot that fits", arrivalsPickALotThatFits},
         {"vacation planner waits for the plan", vacationPlannerWaitsForThePlan},
         {"vacation airfares", vacationAirfares},
+        {"characters use their template's names", charactersUseTheirTemplatesNames},
         {"vacation benefits go to their Sims", vacationBenefitsGoToTheirSims},
         {"lots open with the household's funds", lotsOpenWithTheHouseholdsFunds},
         {"lots on sale and owned", lotsOnSaleAndOwned},

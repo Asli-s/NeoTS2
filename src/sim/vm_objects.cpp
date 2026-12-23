@@ -206,13 +206,13 @@ bool Execution::changeMaterial(const bhav::Instruction& in, Frame& f) {
     }
     auto sourceGroup = [&](bool fromSource) {
         if (!fromSource) {
-            return f.codeOwner;
+            return ownTexts(f);
         }
         const SimObject* source = world().find(read(o[8], static_cast<std::uint16_t>(o[9] | o[10] << 8), f));
         if (source == nullptr) {
             throw Stop{Outcome::Error, "could not find object reference", "Change Material source"};
         }
-        return source->group;
+        return code_.ownCodeGroup(source->group);
     };
     // Global, semi-global (none when the object has no semi-global code) or the object's own table.
     auto name = [&](std::uint32_t group, bool global, bool semiGlobal, std::uint16_t table, std::size_t index) {
@@ -270,7 +270,7 @@ bool Execution::soundEvent(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     const auto id = static_cast<std::int16_t>(o[0] | o[1] << 8);
     const int base = std::abs(static_cast<int>(id));
-    const std::uint32_t group = base >= 20000 ? code_.semiGlobalGroup(f.codeOwner) : base >= 10000 ? kGlobalGroup : f.codeOwner;
+    const std::uint32_t group = base >= 20000 ? code_.semiGlobalGroup(f.codeOwner) : base >= 10000 ? kGlobalGroup : ownTexts(f);
     const int index = id < 0 ? read(o[6], static_cast<std::uint16_t>(o[7] | o[8] << 8), f)
                              : base - (base >= 20000 ? 20000 : base >= 10000 ? 10000 : 0);
     const auto& events = world().soundEvents();
@@ -339,7 +339,7 @@ bool Execution::effectStopStart(const bhav::Instruction& in, Frame& f) {
     const bool setsState = mode >= kStateFirst && mode <= kStateLast;
     std::string name;
     if (index != -1 && !setsState) {
-        const std::uint32_t group = (flags & kFlagGlobal) ? kGlobalGroup : (flags & kFlagSemiGlobal) ? code_.semiGlobalGroup(f.codeOwner) : f.codeOwner;
+        const std::uint32_t group = (flags & kFlagGlobal) ? kGlobalGroup : (flags & kFlagSemiGlobal) ? code_.semiGlobalGroup(f.codeOwner) : ownTexts(f);
         name = group != 0 && index >= 0 ? code_.dataName(group, kEffectNames, static_cast<std::size_t>(index)).value_or(std::string()) : std::string();
         if (name.empty()) {
             throw Stop{Outcome::Error, "effect name is missing", std::to_string(index)};
@@ -546,7 +546,7 @@ bool Execution::cinematic(const bhav::Instruction& in, Frame& f) {
                                                                   : static_cast<std::int16_t>(o[0] | o[1] << 8);
     const std::uint32_t group = (o[5] & kGlobalNames)       ? kGlobalGroup
                                 : (o[5] & kSemiGlobalNames) ? code_.semiGlobalGroup(f.codeOwner)
-                                                            : f.codeOwner;
+                                                            : ownTexts(f);
     const auto name = entry >= 0 ? code_.dataName(group, kSceneNames, static_cast<std::size_t>(entry)) : std::nullopt;
     const std::vector<std::int16_t> ids = actors->arrays[0];
     if (!loadCutscene(name.value_or(""), ids, o[5])) {
@@ -821,7 +821,7 @@ std::optional<bool> Execution::destinationDialog(const bhav::Instruction& in, Fr
     }
     const auto& o = in.operands;
     const std::uint32_t owner = f.codeOwner;
-    const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : owner;
+    const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : ownTexts(f);
     constexpr std::size_t kCurrentFamily = 0x09;
     World::DestinationQuery query;
     query.grave = o[5] == kGraveDestinationPicker;
@@ -896,7 +896,7 @@ std::optional<bool> Execution::phoneBookDialog(const bhav::Instruction& in, Fram
     }
     const auto& o = in.operands;
     const std::uint32_t owner = f.codeOwner;
-    const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : owner;
+    const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : ownTexts(f);
     world().askPhoneBook({me().id, stack->arrays[0], textGroup, static_cast<std::uint16_t>(o[13] | o[14] << 8), o[6]});
     f.dialogOpen = true;
     return std::nullopt;
@@ -926,7 +926,7 @@ std::optional<bool> Execution::simPickerDialog(const bhav::Instruction& in, Fram
     }
     const auto& o = in.operands;
     const std::uint32_t owner = f.codeOwner;
-    const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : owner;
+    const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : ownTexts(f);
     world().askSimPicker({me().id, stack->arrays[0], textGroup, o[4], o[6], static_cast<std::uint16_t>(o[13] | o[14] << 8), o[10], thread_.temps[5]});
     f.dialogOpen = true;
     return std::nullopt;
@@ -1060,7 +1060,7 @@ std::optional<bool> Execution::typePickerDialog(const bhav::Instruction& in, Fra
     }
     const auto& o = in.operands;
     const std::uint32_t owner = f.codeOwner;
-    const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : owner;
+    const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : ownTexts(f);
     world().askTypePicker({me().id, std::move(types), textGroup, o[6], static_cast<std::uint16_t>(o[13] | o[14] << 8)});
     f.dialogOpen = true;
     return std::nullopt;
@@ -1275,7 +1275,7 @@ std::optional<bool> Execution::messageDialog(const bhav::Instruction& in, Frame&
         return *button == 0;
     }
     const std::uint8_t flags = o[8];
-    const std::uint32_t textGroup = (flags & 0x01) ? code_.semiGlobalGroup(f.codeOwner) : (flags & 0x40) ? kGlobalGroup : f.codeOwner;
+    const std::uint32_t textGroup = (flags & 0x01) ? code_.semiGlobalGroup(f.codeOwner) : (flags & 0x40) ? kGlobalGroup : ownTexts(f);
     auto number = [&](int fromTemp, std::uint16_t operand) {
         return (flags & fromTemp) ? static_cast<std::uint16_t>(thread_.temps[static_cast<std::size_t>(std::countr_zero(static_cast<unsigned>(fromTemp)) - 1)])
                                   : operand;
@@ -1791,7 +1791,7 @@ bool Execution::luaScript(const bhav::Instruction& in, Frame& f) {
     }
     const std::uint8_t flags = o[4];
     const auto index = static_cast<std::uint16_t>(o[2] | o[3] << 8);
-    const std::uint32_t group = (flags & 0x02) ? f.codeOwner : (flags & 0x04) ? code_.semiGlobalGroup(f.codeOwner) : kGlobalGroup;
+    const std::uint32_t group = (flags & 0x02) ? ownTexts(f) : (flags & 0x04) ? code_.semiGlobalGroup(f.codeOwner) : kGlobalGroup;
     const auto name = index == 0 ? std::nullopt : code_.dataName(group, static_cast<std::uint16_t>(o[0] | o[1] << 8), index - 1u);
     if (!name || name->empty()) {
         throw Stop{Outcome::Error, "Lua script name not found", std::to_string(index)};

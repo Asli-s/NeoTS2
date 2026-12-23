@@ -66,7 +66,7 @@ bool Execution::actionString(const bhav::Instruction& in, Frame& f) {
         } else if (flags & 0x08) {
             groups = {code_.semiGlobalGroup(f.codeOwner)};
         } else {
-            groups = {f.codeOwner, code_.semiGlobalGroup(f.codeOwner), kGlobalGroup};
+            groups = {ownTexts(f), code_.semiGlobalGroup(f.codeOwner), kGlobalGroup};
         }
         for (const auto group : groups) {
             const auto found = index > 0 ? code_.string(group, kActionStringTable, index - 1u) : std::nullopt;
