@@ -375,7 +375,7 @@ std::vector<RouteGoal> boneSlotGoals(const SimObject& owner, const slot::Entry& 
         if (!joint) {
             continue;
         }
-        const auto spot = routingSlotTarget(owner, slot, joint);
+        const auto spot = routingSlotTarget(owner, slot, joint, world.simRadius);
         if (!spot) {
             continue;
         }
@@ -612,7 +612,7 @@ void seatGoals(const SimObject& owner, const SimObject& sim, const SlotGoalWorld
         const SimObject& o = *seat.object;
         const float sx = tiles(o.x), sy = tiles(o.y);
         for (std::size_t i = 0; i < slot.joints.size(); ++i) {
-            const auto spot = slot.joints[i] ? routingSlotTarget(o, slot.entry, slot.joints[i]) : std::nullopt;
+            const auto spot = slot.joints[i] ? routingSlotTarget(o, slot.entry, slot.joints[i], world.simRadius) : std::nullopt;
             if (!spot) {
                 continue;
             }
@@ -713,7 +713,7 @@ std::vector<SeatStart> seatStarts(std::span<const Seat> parts, const SlotGoalWor
         const SimObject& o = *seat.object;
         for (const auto& joint : bone->joints) {
             const std::int16_t at = number++;
-            const auto spot = joint ? routingSlotTarget(o, bone->entry, joint) : std::nullopt;
+            const auto spot = joint ? routingSlotTarget(o, bone->entry, joint, world.simRadius) : std::nullopt;
             if (!spot) {
                 continue;
             }
@@ -743,9 +743,10 @@ std::vector<RouteGoal> sweptSlotGoals(const SimObject& owner, const slot::Entry&
         return goals;
     }
     Sweep s;
-    s.minimum = slot.minDistance;
-    s.maximum = std::min(slot.maxDistance, kMaxDistance);
-    s.optimal = slot.optimalDistance;
+    const float push = slotPush(slot, world.simRadius);
+    s.minimum = slot.minDistance + push;
+    s.maximum = std::min(slot.maxDistance + push, kMaxDistance);
+    s.optimal = slot.optimalDistance + push;
     if (!(s.minimum >= 0 && s.maximum >= 0 && s.maximum >= s.minimum && s.optimal >= s.minimum && s.optimal <= s.maximum)) {
         return goals;
     }

@@ -124,9 +124,9 @@ std::vector<std::optional<ModelBone>> Execution::slotJoints(const SimObject& own
 // The facing Snap gives the joint of bone slot `entry` whose spot is (x, y), as routing faces a Sim
 // at the joint it reached.
 std::optional<int> Execution::jointFacing(const SimObject& owner, const slot::Entry& entry,
-                                      const std::vector<std::optional<ModelBone>>& joints, float x, float y) {
+                                      const std::vector<std::optional<ModelBone>>& joints, float x, float y, float radius) {
     for (const auto& joint : joints) {
-        const auto target = joint ? routingSlotTarget(owner, entry, joint) : std::nullopt;
+        const auto target = joint ? routingSlotTarget(owner, entry, joint, radius) : std::nullopt;
         if (target && std::fabs(static_cast<float>(target->x) / 65536.0f - x) < 1e-3f &&
             std::fabs(static_cast<float>(target->y) / 65536.0f - y) < 1e-3f) {
             return target->facing;
@@ -161,7 +161,7 @@ bool Execution::placeBySlot(const std::array<std::uint8_t, 16>& o, std::int16_t 
     const auto allowedTurns = static_cast<std::uint8_t>(~o[3]);
     const auto joints = slotJoints(ref, entry, group);
     for (const auto& [x, y] : world().placementSpots()(placed, ref, entry, joints)) {
-        std::optional<int> facing = isBoneSlot(entry) ? jointFacing(ref, entry, joints, x, y) : slotGoalFacing(ref, entry, x, y);
+        std::optional<int> facing = isBoneSlot(entry) ? jointFacing(ref, entry, joints, x, y, routingRadius(placed)) : slotGoalFacing(ref, entry, x, y);
         if (facing && !mayFace(*facing)) {
             continue;
         }
@@ -262,7 +262,8 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
         }
         const slot::Entry& entry = (*slots)[static_cast<std::size_t>(slot)];
         needModels(entry, slot);
-        target = routingSlotTarget(*owner, entry, isBoneSlot(entry) ? slotBone(*owner, mode == 4 ? nullptr : type, entry) : std::nullopt);
+        target = routingSlotTarget(*owner, entry, isBoneSlot(entry) ? slotBone(*owner, mode == 4 ? nullptr : type, entry) : std::nullopt,
+                                   routingRadius(self));
         if (!target) {
             throw Stop{Outcome::Unsupported, "Snap slot's bone not found", std::to_string(slot)};
         }
@@ -285,7 +286,8 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
         }
         const slot::Entry& fromEntry = type->routingSlots[static_cast<std::size_t>(index)];
         needModels(fromEntry, index);
-        const auto spot = routingSlotTarget(*owner, fromEntry, isBoneSlot(fromEntry) ? slotBone(*owner, type, fromEntry) : std::nullopt);
+        const auto spot = routingSlotTarget(*owner, fromEntry, isBoneSlot(fromEntry) ? slotBone(*owner, type, fromEntry) : std::nullopt,
+                                            routingRadius(self));
         if (!spot) {
             throw Stop{Outcome::Unsupported, "Snap slot's bone not found", std::to_string(index)};
         }

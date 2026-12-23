@@ -1095,6 +1095,7 @@ std::vector<std::pair<float, float>> LotSimulation::placementSpots(const SimObje
     SlotGoalWorld goalWorld;
     goalWorld.walls = &world_.walls();
     goalWorld.placing = true;
+    goalWorld.simRadius = routingRadius(placed);
     goalWorld.floorCost = [grid](int, float x, float y) { return floorCostAt(*grid, x, y); };
     const RouteIntersects intersects = intersectionsFor(placed);
     goalWorld.canStand = [grid, placedLead, &intersects](int, float x, float y, std::int16_t, GoalFit fit) {
@@ -1660,6 +1661,7 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
     SlotGoalWorld goalWorld;
     goalWorld.walls = &world_.walls();
     goalWorld.throughWalls = passing.walls;
+    goalWorld.simRadius = routingRadius(sim);
     goalWorld.floorCost = [grid](int, float x, float y) { return floorCostAt(*grid, x, y); };
     // The game keeps only the object itself from blocking its goals. A multi-tile object's footprint
     // is filed under its lead, so a part's goals are blocked by the whole object.

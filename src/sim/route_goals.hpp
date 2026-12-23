@@ -82,6 +82,8 @@ struct SlotGoalWorld {
     // Set for a Sim that passes through walls (person data 0x44 bit 0x04): the wall, near-wall and door
     // tests are skipped.
     bool throughWalls = false;
+    // The routed Sim's radius (see routingRadius), which moves every goal of a slot further out.
+    float simRadius = 0;
 };
 
 // Why a slot's goals were left out, for the route's failure reason when none is left: something in

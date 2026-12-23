@@ -49,15 +49,43 @@ bool isBoneSlot(const slot::Entry& slot) {
     return (slot.objectFlags & kBoneSlot) != 0;
 }
 
-std::optional<SnapTarget> routingSlotTarget(const SimObject& owner, const slot::Entry& slot, const std::optional<ModelBone>& bone) {
+float routingRadius(const SimObject& object) {
+    constexpr std::size_t kLifeStage = 0x3A, kSpecies = 0xBA;
+    constexpr std::int16_t kLargeDog = 1, kCat = 3, kNewest = 1, kElder = 0x33;
+    const std::int16_t species = object.isPerson() ? object.personData[kSpecies] : std::int16_t{0};
+    const std::int16_t stage = object.isPerson() ? object.personData[kLifeStage] : std::int16_t{0};
+    if (species < kLargeDog || species > kCat || stage > kElder) {
+        return 0;
+    }
+    if (stage <= kNewest) {
+        return 0.07089f;
+    }
+    return species == kLargeDog ? 0.38f : 0.184f;
+}
+
+float slotPush(const slot::Entry& slot, float radius) {
+    constexpr std::uint32_t kInward = 1u << 28, kNoPush = 1u << 29;
+    if ((slot.routingFlags & kNoPush) != 0) {
+        return 0;
+    }
+    return (slot.routingFlags & kInward) != 0 ? -radius : radius;
+}
+
+std::optional<SnapTarget> routingSlotTarget(const SimObject& owner, const slot::Entry& slot, const std::optional<ModelBone>& bone, float radius) {
     const bool atBone = isBoneSlot(slot);
     if (atBone && (!bone || !std::isfinite(bone->yaw))) {
         return std::nullopt;
     }
     // The offset, (x, -y) or the bone's (x, y), turns with the owner's facing, 45 degrees a step,
     // facing 2 leaving it as it is. As in Wall in Front, that turn works on the world's axes, which are
-    // the position's y and x. The game would also push the spot out by my radius, which stays 0.
-    const float offsetX = atBone ? bone->x : slot.x, offsetY = atBone ? bone->y : -slot.y;
+    // the position's y and x.
+    float offsetX = atBone ? bone->x : slot.x, offsetY = atBone ? bone->y : -slot.y;
+    // Out is the way the bone's or the slot's own back faces.
+    if (const float push = slotPush(slot, radius); push != 0) {
+        const float turn = atBone ? bone->yaw : static_cast<float>(-slotFacing(slot)) * kPi / 4;
+        offsetX += push * std::sin(turn);
+        offsetY -= push * std::cos(turn);
+    }
     const float angle = static_cast<float>(2 - owner.data[1]) * kPi / 4;
     const float c = std::cos(angle), s = std::sin(angle);
     const float worldX = offsetX * c - offsetY * s;

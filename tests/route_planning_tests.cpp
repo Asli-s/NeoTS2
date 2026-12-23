@@ -1649,6 +1649,36 @@ void boneSlotWithABrokenTurnHasNoSpot() {
     CHECK(!ts2::sim::routingSlotTarget(chair, slot, ts2::sim::ModelBone{0.5f, 0, std::numeric_limits<float>::infinity()}));
 }
 
+void petsStandFurtherFromASlot() {
+    using namespace ts2::sim;
+    SimObject cat, box;
+    cat.definition.fields.assign(0x70, 0);
+    cat.definition.fields[ts2::objd::field::kType] = 2;
+    box.data[1] = 2;
+    box.x = box.y = 15 * 65536 + 32768;
+    ts2::slot::Entry slot;
+    slot.objectFlags = 0x20000;
+    const auto far = [&](const ModelBone& joint) {
+        const auto spot = routingSlotTarget(box, slot, joint, routingRadius(cat));
+        return std::hypot(static_cast<float>(spot->x - box.x), static_cast<float>(spot->y - box.y)) / 65536.0f;
+    };
+    const ModelBone north{0, 0.34f, 3.14159265f}, south{0, -0.34f, 0}, east{0.34f, 0, 1.57079633f};
+    CHECK(std::fabs(far(north) - 0.34f) < 1e-3f);
+    cat.personData[0x3A] = 19;
+    cat.personData[0xBA] = 3;
+    for (const auto& joint : {north, south, east}) {
+        CHECK(std::fabs(far(joint) - 0.524f) < 1e-3f);
+    }
+    cat.personData[0xBA] = 1;
+    CHECK(std::fabs(far(south) - 0.72f) < 1e-3f);
+    cat.personData[0x3A] = 1;
+    CHECK(std::fabs(far(south) - 0.41089f) < 1e-3f);
+    slot.routingFlags = 1u << 29;
+    CHECK(std::fabs(far(south) - 0.34f) < 1e-3f);
+    slot.routingFlags = 1u << 28;
+    CHECK(std::fabs(far(south) - 0.26911f) < 1e-3f);
+}
+
 // A bone slot's facing is the owner's turned by the bone. Snap only faces it with flag bit 12, as a
 // fridge's slot (without it) shows: a route there still ends facing the fridge.
 void boneSlotFacingTurnsWithTheBone() {
@@ -2425,6 +2455,7 @@ std::vector<Test> routePlanningTests() {
         {"update footprint marks every multi-tile part", updateFootprintMarksEveryMultiTilePart},
         {"snap puts me at a routing slot", snapPutsMeAtARoutingSlot},
         {"a bone slot with a broken turn has no spot", boneSlotWithABrokenTurnHasNoSpot},
+        {"pets stand further from a slot", petsStandFurtherFromASlot},
         {"a bone slot's facing turns with its bone", boneSlotFacingTurnsWithTheBone},
         {"snap into the stack object", snapIntoTheStackObject},
         {"snap uses the slot's bone", snapUsesTheSlotsBone},

@@ -26,9 +26,16 @@ bool isBoneSlot(const slot::Entry& slot);
 
 // The spot routing slot `slot` of `owner` stands for: the slot's offset, or for a bone slot the
 // bone's place in the model, turned with the owner's facing, on the owner's level, facing the slot's
-// (or bone's) way when its flag bit 12 says so. None for a bone slot without `bone` and for spots far
-// beyond any lot.
-[[nodiscard]] std::optional<SnapTarget> routingSlotTarget(const SimObject& owner, const slot::Entry& slot, const std::optional<ModelBone>& bone = std::nullopt);
+// (or bone's) way when its flag bit 12 says so. A Sim of `radius` (see routingRadius) gets a spot that
+// much further out. None for a bone slot without `bone` and for spots far beyond any lot.
+[[nodiscard]] std::optional<SnapTarget> routingSlotTarget(const SimObject& owner, const slot::Entry& slot,
+                                                          const std::optional<ModelBone>& bone = std::nullopt, float radius = 0);
+
+// How much further from a slot's owner a pet stands than the slot says, in tiles, 0 for anything else.
+[[nodiscard]] float routingRadius(const SimObject& object);
+
+// `radius` as `slot` takes it: 0 with flag bit 29, inward (negative) with bit 28.
+[[nodiscard]] float slotPush(const slot::Entry& slot, float radius);
 
 // The facing a bone slot's bone gives a Sim on it: the owner's facing turned by the bone's turn, in
 // steps of 45 degrees. Snap uses it with the slot's flag bit 12. A route to a bone slot always ends

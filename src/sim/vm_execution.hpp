@@ -1058,7 +1058,7 @@ public:
     bool placeNear(SimObject& placed, const SimObject& near);
     std::vector<std::optional<ModelBone>> slotJoints(const SimObject& owner, const slot::Entry& entry, std::uint32_t group);
     static std::optional<int> jointFacing(const SimObject& owner, const slot::Entry& entry,
-                                          const std::vector<std::optional<ModelBone>>& joints, float x, float y);
+                                          const std::vector<std::optional<ModelBone>>& joints, float x, float y, float radius);
     bool placeBySlot(const std::array<std::uint8_t, 16>& o, std::int16_t index, SimObject& placed, const SimObject& ref);
     bool snap(const bhav::Instruction& in, Frame& f);
     bool snapBlocked(SimObject& self, const SnapTarget& target, bool ask);
