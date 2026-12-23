@@ -3,6 +3,9 @@
 #include "content/ui_text.hpp"
 #include "sim/vm_execution.hpp"
 
+#include <algorithm>
+#include <cctype>
+
 namespace ts2::sim::lua_detail {
 
 namespace {
@@ -1063,7 +1066,8 @@ int neighborhoodGetLotName(lua_State* L) {
     return 1;
 }
 
-// Neighborhood:getWitchLotType(): 0 unless the current lot is of type 10, whose answer is not read yet.
+// Neighborhood:getWitchLotType(): on a secret witch lot 1 for the evil witches' and 2 for the good ones',
+// told by the lot's name in any case. 0 for one with another name and for every other lot.
 int neighborhoodGetWitchLotType(lua_State* L) {
     constexpr std::uint8_t kWitchLot = 10;
     const ScriptCall& c = call(L);
@@ -1073,7 +1077,16 @@ int neighborhoodGetWitchLotType(lua_State* L) {
         return missingLot(L, number.value_or(0));
     }
     if (*type == kWitchLot) {
-        return stopUnsupported(L, "Neighborhood:getWitchLotType on a lot of type 10");
+        const auto& names = c.world->savedNeighborhood()->lotNames;
+        const auto name = names.find(*number);
+        const auto witches = c.world->witchLotNames();
+        const auto same = [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); };
+        for (std::size_t i = 0; name != names.end() && i < witches.size(); ++i) {
+            if (!witches[i].empty() && std::ranges::equal(name->second, witches[i], same)) {
+                lua_pushnumber(L, static_cast<lua_Number>(i + 1));
+                return 1;
+            }
+        }
     }
     lua_pushnumber(L, 0);
     return 1;

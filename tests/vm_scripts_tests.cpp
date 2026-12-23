@@ -3067,8 +3067,7 @@ void cachedPersonsReachRooms() {
     CHECK(sim.thread.temps[0] == 1 && sim.thread.temps[1] == 1 && sim.thread.temps[2] == 0);
 }
 
-// Neighborhood:getLotOwner gives the owner its description names. getWitchLotType is 0 off lots of
-// type 10. A lot the neighborhood doesn't place is error 0x9B for both.
+// Neighborhood:getLotOwner gives the owner its description names. A lot the neighborhood doesn't place is error 0x9B for both.
 void neighborhoodReadsLotOwners() {
     auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
     runtime->load({}, {compileScript("Owner", R"(
@@ -3107,7 +3106,14 @@ void neighborhoodReadsLotOwners() {
     ts2::sim::ScriptCall witch;
     witch.world = &world;
     witch.temps = &temps;
-    CHECK(!runtime->run("Owner", witch) && !witch.unsupported.empty());
+    hood->lotNames[40] = "palace of neverending light";
+    CHECK(runtime->run("Owner", witch) && temps[1] == 0);
+    world.setWitchLotNames([] { return std::array<std::string, 2>{"Fortress of Eternal Darkness", "Palace of Neverending Light"}; });
+    CHECK(runtime->run("Owner", witch) && temps[1] == 2);
+    hood->lotNames[40] = "Fortress of Eternal Darkness";
+    CHECK(runtime->run("Owner", witch) && temps[1] == 1);
+    hood->lotNames[40] = "My Lot";
+    CHECK(runtime->run("Owner", witch) && temps[1] == 0);
 }
 
 // Neighborhood:getLotIdsInAllNeighborhoods lists the lots of the neighborhood and its

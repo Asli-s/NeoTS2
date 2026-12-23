@@ -2593,6 +2593,11 @@ public:
 
     // The game's Lua state, shared by every world (the game has one).
     void setScripts(std::shared_ptr<LuaRuntime> scripts) { scripts_ = std::move(scripts); }
+    // The names of the two secret witch lots in the game's language, the evil witches' first. Lots carry
+    // nothing else that tells them apart.
+    using WitchLotNames = std::function<std::array<std::string, 2>()>;
+    void setWitchLotNames(WitchLotNames names) { witchLotNames_ = std::move(names); }
+    std::array<std::string, 2> witchLotNames() const { return witchLotNames_ ? witchLotNames_() : std::array<std::string, 2>{}; }
     LuaRuntime* scripts() const { return scripts_.get(); }
 
     void setWantDefinitions(std::shared_ptr<const content::WantDefinitions> defs) { wantDefs_ = std::move(defs); }
@@ -2816,6 +2821,7 @@ private:
     std::shared_ptr<const std::vector<want_trees::Tree>> wantTrees_;
     WantsState wants_;
     std::shared_ptr<LuaRuntime> scripts_;
+    WitchLotNames witchLotNames_;
     double clockMs_ = 0;
     std::uint64_t ticks_ = 0;
     std::optional<double> eventMs_;

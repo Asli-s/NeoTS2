@@ -22,6 +22,7 @@
 #include "scene/lot_parts.hpp"
 #include "content/neighborhood.hpp"
 #include "content/scripts.hpp"
+#include "content/ui_data.hpp"
 #include "content/wants.hpp"
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
@@ -563,6 +564,11 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         });
     }
     world_.setScripts(loadScripts(install, code_));
+    world_.setWitchLotNames([install] {
+        constexpr std::uint32_t kNeighborhoodText = 0x7F3A262A, kFortress = 0x00DF0010, kPalace = 0x00DF0011;  // leakcheck: ok
+        content::UiData texts(install);
+        return std::array{texts.text(kNeighborhoodText, kFortress), texts.text(kNeighborhoodText, kPalace)};
+    });
     std::unordered_set<std::int16_t> fromSave;
     world_.nextAfter(0, [&](const SimObject& o) {
         fromSave.insert(o.id);
