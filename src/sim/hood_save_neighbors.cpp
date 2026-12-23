@@ -43,10 +43,14 @@ std::vector<std::uint8_t> bodyOf(const dbpf::StoredResource& resource) {
     return resource.compressed ? qfs::decompress(resource.bytes) : resource.bytes;
 }
 
-std::optional<std::vector<propset::Property>> dnaProperties(const Genome& genome) {
+std::optional<std::vector<propset::Property>> dnaProperties(const Genome& genome, bool bornPet) {
     std::vector<std::uint32_t> order{kSkinGene, kSkinAllelesGene, kHairGene, kEyeGene, kFaceGene};
     if (genome.contains(kCoatLayersGene)) {
         order = {kEyeGene, kSecondEyeGene, kTailGene, kEarGene, kCoatShapeGene, kCoatShapeAmountGene, kCoatFlagsGene, kCoatLayersGene};
+        if (bornPet) {
+            order = {kSkinGene, kSkinAllelesGene, kHairGene, kEyeGene, kFaceGene, kTailGene, kEarGene, kCoatFlagsGene, kCoatLayersGene,
+                     kCoatShapeGene, kCoatShapeAmountGene, kSecondEyeGene, kMeshOverlaysGene};
+        }
         for (std::uint32_t i = 0; genome.contains(kCoatColourGenes + i) && i < kMostListGenes; ++i) {
             order.insert(order.end(), {kCoatColourGenes + i, kCoatMaskGenes + i, kCoatAmountGenes + i});
         }
@@ -54,7 +58,9 @@ std::optional<std::vector<propset::Property>> dnaProperties(const Genome& genome
         for (std::uint32_t i = 0; genome.contains(kShapeStepGenes + i) && i < kMostListGenes; ++i) {
             order.push_back(kShapeStepGenes + i);
         }
-        order.push_back(kMeshOverlaysGene);
+        if (!bornPet) {
+            order.push_back(kMeshOverlaysGene);
+        }
         for (std::uint32_t i = 0; genome.contains(kMeshOverlayGenes + i) && i < kMostListGenes; ++i) {
             order.push_back(kMeshOverlayGenes + i);
         }
@@ -110,7 +116,7 @@ int addNewDna(dbpf::PackageImage& hood, const World& world, const std::set<std::
             hasResource(hood, key)) {
             continue;
         }
-        const std::optional<std::vector<propset::Property>> properties = dnaProperties(neighbor->genes);
+        const std::optional<std::vector<propset::Property>> properties = dnaProperties(neighbor->genes, neighbor->parentA != 0);
         if (!properties) {
             continue;
         }

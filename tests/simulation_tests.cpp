@@ -3549,8 +3549,18 @@ void aPetsGenesAreWrittenInOrder() {
         order += (*written)[i].name + " ";
     }
     CHECK(order == "3 14 7 8 12 13 9 10 1024 2048 3072 1025 2049 3073 11 4096 15 5120 ");
-    genes[s::kFaceGene] = {"nose,", ""};
+    for (const std::uint32_t gene : {s::kHairGene, s::kSkinAllelesGene, s::kSkinGene}) {
+        genes[gene] = {"x", ""};
+    }
     CHECK(!s::hoodsave::dnaProperties(genes));
+    const auto born = s::hoodsave::dnaProperties(genes, true);
+    order.clear();
+    for (std::size_t i = 0; born && i < born->size(); i += 2) {
+        order += (*born)[i].name + " ";
+    }
+    CHECK(order == "6 2 1 3 7 8 9 10 12 13 14 15 1024 2048 3072 1025 2049 3073 11 4096 5120 ");
+    genes[4] = {"x", ""};
+    CHECK(!s::hoodsave::dnaProperties(genes, true));
 }
 
 void strayPetsTakeABreedsLook() {

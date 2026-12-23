@@ -150,14 +150,14 @@ NewCharacterFile finish(CharacterFolder& folder, const std::filesystem::path& ho
 NewCharacterFile newbornFile(LotSimulation& simulation, scene::Assets& assets, const scene::BabyCatalog& catalog,
                              const std::filesystem::path& hoodFolder, CharacterFolder& folder, std::int16_t id, std::uint32_t group) {
     const SavedNeighbor* neighbor = simulation.world().neighbor(id);
-    if (neighbor == nullptr || neighbor->genes.empty() || neighbor->faceParentA == 0 || neighbor->faceParentB == 0) {
+    if (neighbor == nullptr || neighbor->genes.empty() || neighbor->parentA == 0 || neighbor->parentB == 0) {
         throw std::runtime_error("a newborn has no genes or parents");
     }
     const FileStart start = fileStart(simulation, hoodFolder, folder, id, *neighbor);
     const NewCharacter& character = start.character;
     const auto& templ = start.templ;
-    const auto parentA = parentFaceShape(simulation, neighbor->faceParentA);
-    const auto parentB = parentFaceShape(simulation, neighbor->faceParentB);
+    const auto parentA = parentFaceShape(simulation, neighbor->parentA);
+    const auto parentB = parentFaceShape(simulation, neighbor->parentB);
     if (!parentA || !parentB) {
         throw std::runtime_error("a newborn's parent has no face shape");
     }
@@ -206,6 +206,10 @@ bool isPet(const SavedNeighbor& neighbor) {
     return neighbor.personData.size() > kSpeciesPersonData && neighbor.personData[kSpeciesPersonData] != 0;
 }
 
+bool isMadePet(const SavedNeighbor& neighbor) {
+    return isPet(neighbor) && (neighbor.madeAs || neighbor.parentA != 0);
+}
+
 namespace {
 
 // Reading the breeds opens every file of the folder, so the last read ones are kept until the folder changes.
@@ -230,9 +234,12 @@ const std::vector<scene::pet::Breed>& breedsFor(const std::filesystem::path& pet
 
 } // namespace
 
-PetLook madePetLook(LotSimulation& simulation, const std::filesystem::path& petBreeds, const SavedNeighbor& neighbor) {
-    const SavedNeighbor::MadeAs& as = *neighbor.madeAs;
+PetLook madePetLook(LotSimulation& simulation, scene::Assets& assets, const std::filesystem::path& petBreeds, const SavedNeighbor& neighbor) {
     const auto species = std::clamp<std::int16_t>(neighbor.personData[kSpeciesPersonData], 1, 3);
+    if (!neighbor.madeAs) {
+        return bornPetLook(assets, neighbor.genes, neighbor.personData[kGenderPersonData] == 1 ? 1 : 2, 1u << species);
+    }
+    const SavedNeighbor::MadeAs& as = *neighbor.madeAs;
     const scene::pet::Wearer who{static_cast<std::uint32_t>(as.age), static_cast<std::uint32_t>(as.gender), 1u << species};
     if (const ObjectType* outfit = simulation.code().objectType(as.outfit)) {
         std::vector<TemplateResource> parts;
@@ -253,21 +260,25 @@ PetLook madePetLook(LotSimulation& simulation, const std::filesystem::path& petB
 
 namespace {
 
-// A made pet's file, whose genes the neighborhood gets with it. Throws std::runtime_error saying
-// why when it can't be made.
+// A made or born pet's file. The neighborhood gets a made one's genes with it. Throws
+// std::runtime_error saying why when it can't be made.
 NewCharacterFile petFile(LotSimulation& simulation, scene::Assets& assets, const std::filesystem::path& hoodFolder, CharacterFolder& folder,
                          std::int16_t id, const SavedNeighbor& neighbor, std::uint32_t group, const PetLook* look) {
     FileStart start = fileStart(simulation, hoodFolder, folder, id, neighbor);
     start.character.isPet = true;
-    takeNames(simulation, id, start.character);
+    if (neighbor.madeAs) {
+        takeNames(simulation, id, start.character);
+    }
     PetLookParts parts;
-    parts.look = look != nullptr ? *look : madePetLook(simulation, hoodFolder.parent_path().parent_path() / "PetBreeds", neighbor);
+    parts.look = look != nullptr ? *look : madePetLook(simulation, assets, hoodFolder.parent_path().parent_path() / "PetBreeds", neighbor);
     parts.group = group;
     parts.materialCounter = neighbor.guid;
     parts.takenMaterials = folder.materials;
     NewCharacterFile file =
         finish(folder, hoodFolder, id, start.character, petCharacterPackage(assets, start.templ, start.character, folder.installedPacks, parts));
-    simulation.world().setNeighborGenes(id, petGenes(assets, parts.look));
+    if (neighbor.madeAs) {
+        simulation.world().setNeighborGenes(id, petGenes(assets, parts.look));
+    }
     return file;
 }
 
@@ -389,7 +400,7 @@ NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& as
             }
             try {
                 const SavedNeighbor* neighbor = simulation.world().neighbor(id);
-                if (neighbor != nullptr && neighbor->madeAs && isPet(*neighbor)) {
+                if (neighbor != nullptr && isMadePet(*neighbor)) {
                     out.files.push_back(petFile(simulation, assets, hoodFolder, folder, id, *neighbor, ++group, petLook ? petLook(id) : nullptr));
                 } else if (neighbor != nullptr && neighbor->madeAs) {
                     const scene::MadeLook* look = madeLook ? madeLook(id) : nullptr;

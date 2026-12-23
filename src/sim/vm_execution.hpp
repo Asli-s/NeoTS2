@@ -878,6 +878,7 @@ public:
     bool copyLastName();
     bool goToLot(std::int32_t lot, std::int32_t neighborhood);
     bool goHome(std::int16_t family);
+    void giveGenes(SavedNeighbor& made, std::int16_t species, std::int16_t parentA, std::int16_t parentB);
     std::optional<Genome> parentGenes(std::int16_t neighbor);
     bool relationship(const bhav::Instruction& in, Frame& f);
     bool findWorstMotives(const bhav::Instruction& in);

@@ -35,7 +35,7 @@ constexpr std::uint32_t kCoatColourGenes = 1024, kCoatMaskGenes = 2048, kCoatAmo
 constexpr std::uint32_t kMostListGenes = 1024;  // the room between two lists
 
 // A Sim's genome from its SDNA properties: key "n" holds gene n's dominant value, n + 0x10000000
-// its recessive value. Other keys are left out.
+// its recessive value. Keys that are no gene's are left out.
 Genome genomeFromProperties(const std::map<std::string, std::string>& properties);
 
 // The face regions a baby's face is blended from, in the order drawn, each from parent `a` (true)
@@ -55,6 +55,16 @@ using FacePicks = std::vector<std::pair<std::string, bool>>;
 //   dominant ones, and `facePicks` gets which parent gave each.
 Genome childGenome(const Genome& a, const Genome& b, const content::GeneticsCatalog& catalog, SimRandom& random,
                    FacePicks* facePicks = nullptr);
+
+// The genes a puppy or kitten inherits from `a` (the parent who carried it) and `b`, on the same
+// generator. `species` is the species flag (2 large dog, 4 small dog, 8 cat).
+// - Genes 1-15 are drawn as a human baby's, without a face.
+// - Coat: each parent's dominant layers lead two times in three, its recessive ones otherwise. The
+//   leading layers of both are mixed into the shown coat and the others into the hidden one: layers
+//   with the same mask all come from one parent by a coin, and keep about their place in the coat.
+// - Up to three layers of the shown coat then replace the hidden coat's in the same place.
+// - The shape steps come from one parent, and so do the mesh overlays.
+Genome petChildGenome(const Genome& a, const Genome& b, std::uint32_t species, const content::GeneticsCatalog& catalog, SimRandom& random);
 
 // A Sim's personality traits by person data index: 6 outgoing, 2 nice, 5 playful, 7 neat and 3
 // active, in points times 100 (0 to 1000).

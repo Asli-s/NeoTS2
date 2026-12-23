@@ -692,9 +692,9 @@ struct SavedNeighbor {
     std::uint32_t guid = 0;
     std::vector<std::int16_t> personData;
     Genome genes;  // its DNA (SDNA), empty when none is saved
-    // A baby made during play: the parents its face is blended from (the first one carried it),
-    // which gave each region, and the draw that picks its eyebrows.
-    std::int16_t faceParentA = 0, faceParentB = 0;
+    // A baby made during play: the parents its genes are from (the first one carried it). A human's
+    // face is blended from theirs, by which gave each region, and a draw picks its eyebrows.
+    std::int16_t parentA = 0, parentB = 0;
     FacePicks facePicks;
     std::uint32_t browDraw = 0;
     // Made from a template during play (Make New Character): its age flag, gender (1 female, 2 male),

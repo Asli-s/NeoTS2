@@ -182,7 +182,12 @@ Coat loadCoat(Assets& assets, const Props& ageData, const Wearer& wearer) {
         const std::string entry = text(ageData, "pbd" + std::to_string(i));
         out.overlays.push_back(entry.substr(0, entry.find(':')));
     }
-    const std::string eye = text(ageData, "eyecolor"), secondEye = text(ageData, "alteyecolor");
+    const std::string eye = text(ageData, "eyecolor");
+    // A pet bred in play stores both eyes. The second counts only when its colour differs.
+    std::string secondEye = text(ageData, "alteyecolor");
+    if (secondEye == eye) {
+        secondEye.clear();
+    }
     if (!eye.empty()) {
         out.overlays.push_back(eye);
     }

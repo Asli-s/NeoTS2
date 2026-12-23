@@ -5099,6 +5099,67 @@ void leftoversArePicked() {
     CHECK(vm.resume(*w.controller).outcome == Outcome::False);
 }
 
+void puppiesMixTheirParentsCoats() {
+    namespace s = ts2::sim;
+    constexpr const char* kWholeDog = "f2007fbf-8615-455b-af0c-1ba00faed85b";
+    const auto parent = [&](const std::string& who, const std::vector<std::string>& masks) {
+        s::Genome g;
+        const auto put = [&](std::uint32_t gene, const std::string& value) { g[gene] = {value, value}; };
+        put(s::kTailGene, who + "tail");
+        put(s::kCoatLayersGene, std::to_string(masks.size()));
+        for (std::uint32_t i = 0; i < masks.size(); ++i) {
+            put(s::kCoatColourGenes + i, who + std::to_string(i));
+            put(s::kCoatMaskGenes + i, masks[i]);
+            put(s::kCoatAmountGenes + i, i == 0 ? "300" : "40");
+        }
+        put(s::kShapeStepsGene, "2");
+        put(s::kShapeStepGenes, who + "s0");
+        put(s::kShapeStepGenes + 1, who + "s1");
+        put(s::kMeshOverlaysGene, who == "a" ? "1" : "0");
+        put(s::kMeshOverlayGenes, who + "m");
+        return g;
+    };
+    const s::Genome a = parent("a", {"", kWholeDog, "spots", "spots", "socks"}), b = parent("b", {"", "spots", "ears"});
+    const ts2::content::GeneticsCatalog catalog;
+    s::SimRandom random(7);
+    std::set<std::string> shownCoats, tails;
+    for (int n = 0; n < 200; ++n) {
+        const s::Genome child = s::petChildGenome(a, b, 2, catalog, random);
+        const auto& layers = child.at(s::kCoatLayersGene);
+        const auto shown = static_cast<std::uint32_t>(std::stoi(layers.dominant)), hidden = static_cast<std::uint32_t>(std::stoi(layers.recessive));
+        CHECK(shown >= 1 && shown <= 8 && hidden >= 1 && hidden <= 8);
+        std::map<std::string, std::string> givers;
+        std::string coat;
+        int last = -1;
+        for (std::uint32_t i = 0; i < shown; ++i) {
+            const std::string colour = child.at(s::kCoatColourGenes + i).dominant, mask = child.at(s::kCoatMaskGenes + i).dominant;
+            const int place = colour[1] - '0';
+            givers[mask == kWholeDog ? "" : mask] += colour[0];
+            CHECK(place >= last - 1);
+            last = std::max(last, place);
+            CHECK(child.at(s::kCoatAmountGenes + i).dominant == (place == 0 ? "255" : "40"));
+            coat += colour + " ";
+        }
+        for (const auto& [mask, who] : givers) {
+            CHECK(who.find_first_not_of(who[0]) == std::string::npos);
+        }
+        CHECK(givers[""] == "aa" || givers[""] == "b");
+        shownCoats.insert(coat);
+        tails.insert(child.at(s::kTailGene).dominant);
+        const std::string steps = child.at(s::kShapeStepGenes).dominant, second = child.at(s::kShapeStepGenes + 1).recessive;
+        CHECK((steps == "as0" && second == "as1") || (steps == "bs0" && second == "bs1"));
+        CHECK(child.contains(s::kMeshOverlayGenes) == (child.at(s::kMeshOverlaysGene).dominant == "1"));
+        CHECK(!child.contains(s::kFaceGene));
+    }
+    CHECK(shownCoats.size() > 8 && tails.size() == 2);
+    CHECK(s::petChildGenome({}, {}, 8, catalog, random).at(s::kCoatLayersGene).dominant == "0");
+    s::Genome broken = a;
+    broken[s::kCoatLayersGene] = {"99999999", "-5"};
+    CHECK(s::petChildGenome(broken, broken, 2, catalog, random).size() < 6 * s::kMostListGenes);
+    const auto read = s::genomeFromProperties({{"1024", "x"}, {"268436480", "y"}, {"6143", "z"}, {"6144", "q"}, {"1000", "q"}});
+    CHECK(read.size() == 2 && read.at(1024).dominant == "x" && read.at(1024).recessive == "y" && read.contains(6143));
+}
+
 void purchasesAskForAnAmount() {
     using namespace ts2::content;
     const PurchaseAmount fridge{40, 200, 40, 50, 50, -1};
@@ -6709,6 +6770,7 @@ std::vector<Test> vmObjectTests() {
         {"purchases ask for an amount", purchasesAskForAnAmount},
         {"restaurant menus are picked", restaurantMenusArePicked},
         {"leftovers are picked", leftoversArePicked},
+        {"puppies mix their parents' coats", puppiesMixTheirParentsCoats},
         {"vacation benefits go to their Sims", vacationBenefitsGoToTheirSims},
         {"mementos fill the suitcase", mementosFillTheSuitcase},
         {"lots open with the household's funds", lotsOpenWithTheHouseholdsFunds},

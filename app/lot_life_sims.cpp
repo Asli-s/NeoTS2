@@ -89,7 +89,7 @@ std::shared_ptr<const SimLoader::MadePet> LotLife::madePet(std::int16_t neighbor
     constexpr std::size_t kTemplateGuid1 = 0x46, kTemplateGuid2 = 0x47;
     constexpr std::uint32_t kFirstFileNumber = 0x6F000000;
     const auto* saved = neighbor > 0 ? sim_->world().neighbor(neighbor) : nullptr;
-    if (saved == nullptr || !saved->madeAs || !ts2::sim::isPet(*saved) || sim_->characterFile(neighbor)) {
+    if (saved == nullptr || !ts2::sim::isMadePet(*saved) || sim_->characterFile(neighbor)) {
         return nullptr;
     }
     const auto [kept, isNew] = madePets_.try_emplace(saved->guid);
@@ -99,7 +99,7 @@ std::shared_ptr<const SimLoader::MadePet> LotLife::madePet(std::int16_t neighbor
     try {
         SimLoader::MadePet pet;
         pet.name = std::format("made pet {:08X}.package", saved->guid);
-        pet.parts.look = ts2::sim::madePetLook(*sim_, petBreeds_, *saved);
+        pet.parts.look = ts2::sim::madePetLook(*sim_, assets_, petBreeds_, *saved);
         pet.parts.group = kFirstFileNumber + static_cast<std::uint32_t>(neighbor);
         pet.parts.materialCounter = saved->guid;
         if (const auto* type = sim_->code().objectType(saved->guid)) {
@@ -286,7 +286,7 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
         look = changed != agedData_.end() ? ts2::scene::simLook(assets_, changed->second) : ts2::scene::simLook(assets_, *file);
         wearPickedFace(neighbor, look);
     } else if (const auto* made = neighbor != 0 ? sim_->world().neighbor(neighbor) : nullptr;
-               made != nullptr && sim.personData[ts2::sim::kLifeStagePersonData] == kBabyLifeStage) {
+               made != nullptr && !ts2::sim::isPet(*made) && sim.personData[ts2::sim::kLifeStagePersonData] == kBabyLifeStage) {
         // A newborn has no character file yet: it wears what the game picks for its skin gene.
         const auto skin = made->genes.find(ts2::sim::kSkinGene);
         if (skin == made->genes.end() || skin->second.dominant.empty()) {
@@ -319,12 +319,12 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
         };
         // The blend depends only on the parents and the picks, so babies alike share one face mesh
         // and a neighbor id given again later can't bring back an earlier baby's face.
-        std::string key = std::format("newborn face {} {}", made->faceParentA, made->faceParentB);
+        std::string key = std::format("newborn face {} {}", made->parentA, made->parentB);
         for (const auto& [region, fromA] : made->facePicks) {
             key += std::format(" {}={}", region, fromA ? 'a' : 'b');
         }
         baby.face = std::make_shared<const ts2::scene::MeshEdit>(ts2::scene::newbornFaceEdit(
-            assets_, newbornFaces_, std::move(key), shape(made->faceParentA), shape(made->faceParentB), made->facePicks));
+            assets_, newbornFaces_, std::move(key), shape(made->parentA), shape(made->parentB), made->facePicks));
         look = ts2::scene::newbornLook(assets_, babyCatalog_.get(), baby);
     } else if (const auto* fromTemplate = neighbor != 0 ? sim_->world().neighbor(neighbor) : nullptr;
                fromTemplate != nullptr && fromTemplate->madeAs && fromTemplate->personData.size() > kSpeciesPersonData &&

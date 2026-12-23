@@ -5771,7 +5771,15 @@ int checkPetFile(ResourceIndex& index, const char* install, const char* gameFile
             }
         }
     }
-    if (breedFolder != nullptr) {
+    if (breedFolder != nullptr && std::string_view(breedFolder) == "born") {
+        // The look from the genes its own age data stands for, as a puppy or kitten gets it.
+        ts2::scene::Assets assets(install);
+        const auto aged = ts2::propset::parse(theirs.at({0xAC598EAC, 1, 0}));
+        auto genes = ts2::sim::petGenes(assets, aged);
+        genes[ts2::sim::kSkinGene] = {aged.at("skincolor"), ""};
+        genes[ts2::sim::kHairGene] = {aged.at("haircolor"), ""};
+        parts.look = ts2::sim::bornPetLook(assets, genes, ts2::propset::number(aged, "gender"), ts2::propset::number(aged, "species"));
+    } else if (breedFolder != nullptr) {
         ts2::scene::pet::Wearer who;
         int skin = 0;
         for (const auto& [key, body] : theirs) {
@@ -7119,8 +7127,8 @@ int main(int argc, char** argv) {
             return checkBreeds(index, argv[1], argv[3], std::stoul(argv[4]), std::max<std::size_t>(of, 1));
         }
         if (mode == "--check-pet-file" && argc >= 5) {
-            // simrun <install> --check-pet-file <game file> <outfit GUID | PetBreeds folder | own> [<file to write>]
-            const bool isBreed = std::string_view(argv[4]) == "own" || std::filesystem::is_directory(argv[4]);
+            // simrun <install> --check-pet-file <game file> <outfit GUID | PetBreeds folder | own | born> [<file to write>]
+            const bool isBreed = std::string_view(argv[4]) == "own" || std::string_view(argv[4]) == "born" || std::filesystem::is_directory(argv[4]);
             return checkPetFile(index, argv[1], argv[3], isBreed ? 0 : static_cast<std::uint32_t>(std::stoul(argv[4], nullptr, 16)), isBreed ? argv[4] : nullptr,
                                 argc >= 6 ? argv[5] : nullptr);
         }

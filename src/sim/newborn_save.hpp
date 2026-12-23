@@ -56,10 +56,12 @@ NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& as
                                     const PetLookOf& petLook = {});
 
 bool isPet(const SavedNeighbor& neighbor);
+// A pet made or born this run.
+bool isMadePet(const SavedNeighbor& neighbor);
 
-// The look of a pet made during play: its outfit's, or one of the breeds in the user folder's
-// `petBreeds` drawn at random, so each call can give another. Throws std::runtime_error saying why
-// when there is none.
-PetLook madePetLook(LotSimulation& simulation, const std::filesystem::path& petBreeds, const SavedNeighbor& pet);
+// The look of a pet made or born during play. A born one's is in its genes. A made one's is its
+// outfit's, or one of the breeds in the user folder's `petBreeds` drawn at random, so each call can
+// give another. Throws std::runtime_error saying why when there is none.
+PetLook madePetLook(LotSimulation& simulation, scene::Assets& assets, const std::filesystem::path& petBreeds, const SavedNeighbor& pet);
 
 } // namespace ts2::sim

@@ -5,7 +5,10 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <map>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ts2::sim {
@@ -121,27 +124,122 @@ void inheritFace(const Genome& a, const Genome& b, SimRandom& random, Genome& ch
     child[kFaceGene] = Gene{kept, ""};
 }
 
-} // namespace
+struct CoatLayer {
+    std::string colour, mask;
+    int amount = 255;
+};
+using CoatLayers = std::vector<CoatLayer>;
 
-Genome genomeFromProperties(const std::map<std::string, std::string>& properties) {
-    Genome genome;
-    for (const auto& [key, value] : properties) {
-        char* end = nullptr;
-        const unsigned long number = std::strtoul(key.c_str(), &end, 10);
-        if (end == key.c_str() || *end != '\0') {
-            continue;
-        }
-        if (number >= kRecessiveKey && number - kRecessiveKey <= kGeneCount) {
-            genome[static_cast<std::uint32_t>(number - kRecessiveKey)].recessive = value;
-        } else if (number <= kGeneCount) {
-            genome[static_cast<std::uint32_t>(number)].dominant = value;
-        }
-    }
-    return genome;
+const std::string& valueOf(const Gene& gene, bool recessive) { return recessive ? gene.recessive : gene.dominant; }
+
+std::uint32_t listLength(const Genome& genome, std::uint32_t countGene, bool recessive) {
+    const std::string count = valueOf(geneOf(genome, countGene), recessive);
+    return static_cast<std::uint32_t>(std::clamp<long>(std::strtol(count.c_str(), nullptr, 10), 0, kMostListGenes));
 }
 
-Genome childGenome(const Genome& a, const Genome& b, const content::GeneticsCatalog& catalog, SimRandom& random,
-                   FacePicks* facePicks) {
+CoatLayers coatLayers(const Genome& genome, bool recessive) {
+    constexpr long kFullAmount = 255;
+    CoatLayers out(listLength(genome, kCoatLayersGene, recessive));
+    for (std::uint32_t i = 0; i < out.size(); ++i) {
+        out[i].colour = valueOf(geneOf(genome, kCoatColourGenes + i), recessive);
+        out[i].mask = valueOf(geneOf(genome, kCoatMaskGenes + i), recessive);
+        const std::string amount = valueOf(geneOf(genome, kCoatAmountGenes + i), recessive);
+        out[i].amount = static_cast<int>(std::clamp(std::strtol(amount.c_str(), nullptr, 10), 0L, kFullAmount));
+    }
+    return out;
+}
+
+// One coat from two. The mask that covers the whole pet counts as the same mask as the parent's first
+// layer, so a parent's base colours stay together.
+CoatLayers mixCoats(std::uint32_t species, const CoatLayers& a, const CoatLayers& b, SimRandom& random) {
+    constexpr const char* kWholeDogMask = "f2007fbf-8615-455b-af0c-1ba00faed85b";
+    constexpr const char* kWholeCatMask = "304f2db9-7e31-4acb-ad7b-a20183a970f0";
+    constexpr std::uint32_t kCat = 8;
+    const std::string whole = species == kCat ? kWholeCatMask : kWholeDogMask;
+    struct Placed {
+        const CoatLayer* layer;
+        bool fromB;
+        std::size_t place;
+    };
+    std::map<std::string, std::vector<Placed>> byMask;
+    for (const CoatLayers* coat : {&a, &b}) {
+        for (std::size_t i = 0; i < coat->size(); ++i) {
+            const std::string& mask = (*coat)[i].mask;
+            byMask[mask == whole ? coat->front().mask : mask].push_back({&(*coat)[i], coat == &b, i});
+        }
+    }
+    std::map<float, CoatLayer> mixed;
+    for (const auto& [mask, layers] : byMask) {
+        const bool fromB = !coin(random);
+        for (const Placed& p : layers) {
+            if (p.fromB == fromB) {
+                // Up to one place later, so the parents' layers of one place come in a random order.
+                const float later = static_cast<float>(static_cast<double>(static_cast<std::uint32_t>(random())) / 4294967296.0);
+                mixed[static_cast<float>(p.place) + later] = *p.layer;
+            }
+        }
+    }
+    CoatLayers out;
+    for (auto& [place, layer] : mixed) {
+        out.push_back(std::move(layer));
+    }
+    if (out.size() > kMostListGenes) {
+        out.resize(kMostListGenes);
+    }
+    return out;
+}
+
+void inheritCoat(const Genome& a, const Genome& b, std::uint32_t species, SimRandom& random, Genome& child) {
+    constexpr std::uint32_t kThird = 33, kMostShared = 3;
+    const bool recessiveA = draw(random, 100) < kThird;
+    const bool recessiveB = draw(random, 100) < kThird;
+    const CoatLayers shown = mixCoats(species, coatLayers(a, recessiveA), coatLayers(b, recessiveB), random);
+    CoatLayers hidden = mixCoats(species, coatLayers(a, !recessiveA), coatLayers(b, !recessiveB), random);
+    // A third of the time the hidden coat loses one of the layers it has more than the shown one.
+    if (draw(random, 100) < kThird && hidden.size() > shown.size()) {
+        const auto at = shown.size() + draw(random, static_cast<std::uint32_t>(hidden.size() - shown.size()));
+        hidden.erase(hidden.begin() + static_cast<std::ptrdiff_t>(at));
+    }
+    for (std::size_t left = std::min<std::size_t>(shown.size(), draw(random, kMostShared) + 1); left > 0; --left) {
+        const std::size_t at = draw(random, static_cast<std::uint32_t>(shown.size()));
+        if (at < hidden.size()) {
+            hidden[at] = shown[at];
+        } else if (hidden.size() < kMostListGenes) {
+            hidden.push_back(shown[at]);
+        }
+    }
+    child[kCoatLayersGene] = {std::to_string(shown.size()), std::to_string(hidden.size())};
+    for (std::uint32_t i = 0; i < std::max(shown.size(), hidden.size()); ++i) {
+        Gene colour, mask, amount;
+        if (i < shown.size()) {
+            colour.dominant = shown[i].colour;
+            mask.dominant = shown[i].mask;
+            amount.dominant = std::to_string(shown[i].amount);
+        }
+        if (i < hidden.size()) {
+            colour.recessive = hidden[i].colour;
+            mask.recessive = hidden[i].mask;
+            amount.recessive = std::to_string(hidden[i].amount);
+        }
+        child[kCoatColourGenes + i] = std::move(colour);
+        child[kCoatMaskGenes + i] = std::move(mask);
+        child[kCoatAmountGenes + i] = std::move(amount);
+    }
+}
+
+// The whole list of dominant values from one parent, both dominant and recessive in the child.
+void inheritList(const Genome& a, const Genome& b, std::uint32_t countGene, std::uint32_t firstGene, SimRandom& random, Genome& child) {
+    const Genome& parent = draw(random, 100) > 50 ? a : b;
+    const std::uint32_t count = listLength(parent, countGene, false);
+    child[countGene] = {std::to_string(count), std::to_string(count)};
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const std::string value = geneOf(parent, firstGene + i).dominant;
+        child[firstGene + i] = {value, value};
+    }
+}
+
+// Genes 1 to 15, but for the face, the skin shown and the shape steps.
+Genome inheritGenes(const Genome& a, const Genome& b, const content::GeneticsCatalog& catalog, SimRandom& random) {
     Genome child;
     for (std::uint32_t i = 1; i <= kGeneCount; ++i) {
         if (!a.contains(i) && !b.contains(i)) {
@@ -156,11 +254,48 @@ Genome childGenome(const Genome& a, const Genome& b, const content::GeneticsCata
         case 4:
         case kFaceGene:
         case kSkinGene:
-        case 11: break;
+        case kShapeStepsGene: break;
         default: child[i] = coin(random) ? Gene{fromA, fromB} : Gene{fromB, fromA}; break;
         }
     }
+    return child;
+}
+
+bool isGene(unsigned long number) {
+    return number <= kGeneCount || (number >= kCoatColourGenes && number < kMeshOverlayGenes + kMostListGenes);
+}
+
+} // namespace
+
+Genome genomeFromProperties(const std::map<std::string, std::string>& properties) {
+    Genome genome;
+    for (const auto& [key, value] : properties) {
+        char* end = nullptr;
+        const unsigned long number = std::strtoul(key.c_str(), &end, 10);
+        if (end == key.c_str() || *end != '\0') {
+            continue;
+        }
+        if (number >= kRecessiveKey && isGene(number - kRecessiveKey)) {
+            genome[static_cast<std::uint32_t>(number - kRecessiveKey)].recessive = value;
+        } else if (isGene(number)) {
+            genome[static_cast<std::uint32_t>(number)].dominant = value;
+        }
+    }
+    return genome;
+}
+
+Genome childGenome(const Genome& a, const Genome& b, const content::GeneticsCatalog& catalog, SimRandom& random,
+                   FacePicks* facePicks) {
+    Genome child = inheritGenes(a, b, catalog, random);
     inheritFace(a, b, random, child, facePicks);
+    return child;
+}
+
+Genome petChildGenome(const Genome& a, const Genome& b, std::uint32_t species, const content::GeneticsCatalog& catalog, SimRandom& random) {
+    Genome child = inheritGenes(a, b, catalog, random);
+    inheritCoat(a, b, species, random, child);
+    inheritList(a, b, kShapeStepsGene, kShapeStepGenes, random, child);
+    inheritList(a, b, kMeshOverlaysGene, kMeshOverlayGenes, random, child);
     return child;
 }
 

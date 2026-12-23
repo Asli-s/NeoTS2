@@ -1162,6 +1162,59 @@ std::int16_t Execution::speciesFlag(std::int16_t neighbor) {
     return species == 1 ? 2 : species == 2 ? 4 : species == 3 ? 8 : 1;
 }
 
+// The genes and personality a baby of species flag `species` gets from its parents, and the person
+// data that goes with them. A pet also gets its person data 0xC7 from both.
+void Execution::giveGenes(SavedNeighbor& made, std::int16_t species, std::int16_t parentA, std::int16_t parentB) {
+    constexpr std::size_t kMixedData = 0xC7, kTraitCopy = 0x2F, kZodiac = 0x46, kGuidLow = 0x58, kAgeValue = 0x2E;
+    constexpr std::int16_t kYoungAgeValue = 0x40;
+    const std::optional<Genome> a = parentGenes(parentA), b = parentGenes(parentB);
+    const auto* catalog = world().geneticsCatalog();
+    if (catalog == nullptr || !a || !b) {
+        return;
+    }
+    SimRandom& random = world().geneticsRandom();
+    const bool pet = species != 1;
+    made.genes = pet ? petChildGenome(*a, *b, static_cast<std::uint32_t>(species), *catalog, random)
+                     : childGenome(*a, *b, *catalog, random, &made.facePicks);
+    made.parentA = parentA;
+    made.parentB = parentB;
+    // Its personality follows on the same generator, from each parent as the lot has it.
+    const auto parentValue = [&](bool fromA, std::size_t index) {
+        const std::int16_t parent = fromA ? parentA : parentB;
+        std::optional<std::int16_t> onLot;
+        world().nextAfter(0, [&](const SimObject& o) {
+            if (o.isPerson() && world().neighborIdOf(o) == parent && index < o.personData.size()) {
+                onLot = o.personData[index];
+                return true;
+            }
+            return false;
+        });
+        return onLot ? *onLot : world().neighborPersonValue(parent, index);
+    };
+    if (pet) {
+        made.personData[kMixedData] = mixedChildData(parentValue(true, kMixedData), parentValue(false, kMixedData), random);
+    }
+    const Personality personality = childPersonality(parentValue, random, true);
+    for (const auto& [trait, value] : personality) {
+        made.personData[trait] = value;
+    }
+    // The copy holds neat, nice, active, outgoing and playful, in that order.
+    constexpr std::array<std::size_t, 5> kCopied{7, 2, 3, 6, 5};
+    for (std::size_t i = 0; i < kCopied.size(); ++i) {
+        made.personData[kTraitCopy + i] = made.personData[kCopied[i]];
+    }
+    made.personData[kZodiac] = zodiacSign(personality);
+    made.personData[kGuidLow] = static_cast<std::int16_t>(made.guid);
+    // A baby, toddler or child has 0x40. What an older Sim gets by its sign is not known yet.
+    made.personData[kAgeValue] = kYoungAgeValue;
+    if (!pet) {
+        // The eyebrows are drawn after the genes, from the catalog when the look is made. The game
+        // draws them with the birth job's generator, not the genes', so they are drawn with the
+        // factory's other draws here and the genes' stream stays as the game's.
+        made.browDraw = static_cast<std::uint32_t>(rng_());
+    }
+}
+
 // One baby of two neighbors, or nothing when it can't be made. Without a template it takes a random
 // parent's species and template, with one it is human. Age 1, fitness 0x52 = 500 and body flags 0x51 = 0.
 // When exactly one parent has person data 0xA5 set, the other parent stands for both in the genes
@@ -1205,49 +1258,7 @@ std::optional<std::int16_t> Execution::makeChild(std::int16_t parent1, std::int1
     made.personData[kGenderPersonData] = female ? 1 : 0;
     made.personData[kFitnessPersonData] = kBabyFitness;
     made.personData[kBodyFlagsPersonData] = 0;
-    if (flag == 1) {
-        const std::int16_t geneticA = marked1 != marked2 ? *decides : parent1;
-        const std::int16_t geneticB = marked1 != marked2 ? *decides : parent2;
-        const std::optional<Genome> a = parentGenes(geneticA), b = parentGenes(geneticB);
-        if (const auto* catalog = world().geneticsCatalog(); catalog != nullptr && a && b) {
-            made.genes = childGenome(*a, *b, *catalog, world().geneticsRandom(), &made.facePicks);
-            made.faceParentA = geneticA;
-            made.faceParentB = geneticB;
-            // Its personality follows on the same generator, from each parent as the lot has it, and
-            // with it the copy of its traits, its zodiac sign, its GUID's low half and its age's value.
-            constexpr std::size_t kTraitCopy = 0x2F, kZodiac = 0x46, kGuidLow = 0x58, kAgeValue = 0x2E;
-            constexpr std::int16_t kYoungAgeValue = 0x40;
-            const auto parentValue = [&](bool fromA, std::size_t index) {
-                const std::int16_t parent = fromA ? geneticA : geneticB;
-                std::optional<std::int16_t> onLot;
-                world().nextAfter(0, [&](const SimObject& o) {
-                    if (o.isPerson() && world().neighborIdOf(o) == parent && index < o.personData.size()) {
-                        onLot = o.personData[index];
-                        return true;
-                    }
-                    return false;
-                });
-                return onLot ? *onLot : world().neighborPersonValue(parent, index);
-            };
-            const Personality personality = childPersonality(parentValue, world().geneticsRandom(), true);
-            for (const auto& [trait, value] : personality) {
-                made.personData[trait] = value;
-            }
-            // The copy holds neat, nice, active, outgoing and playful, in that order.
-            constexpr std::array<std::size_t, 5> kCopied{7, 2, 3, 6, 5};
-            for (std::size_t i = 0; i < kCopied.size(); ++i) {
-                made.personData[kTraitCopy + i] = made.personData[kCopied[i]];
-            }
-            made.personData[kZodiac] = zodiacSign(personality);
-            made.personData[kGuidLow] = static_cast<std::int16_t>(made.guid);
-            // A baby, toddler or child has 0x40. What an older Sim gets by its sign is not known yet.
-            made.personData[kAgeValue] = kYoungAgeValue;
-            // The eyebrows are drawn after the genes, from the catalog when the look is made. The
-            // game draws them with the birth job's generator, not the genes', so they are drawn with
-            // the factory's other draws here and the genes' stream stays as the game's.
-            made.browDraw = static_cast<std::uint32_t>(rng_());
-        }
-    }
+    giveGenes(made, flag, marked1 != marked2 ? *decides : parent1, marked1 != marked2 ? *decides : parent2);
     const std::string surname = neighborSurname(parent1);
     const std::optional<std::int16_t> id = world().addNeighbor(std::move(made));
     if (id && !world().babyFirstName(female).empty()) {
@@ -1327,7 +1338,8 @@ std::string Execution::neighborSurname(std::int16_t neighbor) {
 }
 
 // A parent's genes: its saved DNA, else made from its age data as the game makes them (both
-// alleles of skin, hair and eyes its own colour). None without either.
+// alleles of skin, hair and eyes its own colour). None without either, and none for a pet without
+// saved DNA, whose coat genes aren't known then.
 std::optional<Genome> Execution::parentGenes(std::int16_t neighbor) {
     const SavedNeighbor* saved = world().neighbor(neighbor);
     if (saved == nullptr) {
@@ -1336,7 +1348,8 @@ std::optional<Genome> Execution::parentGenes(std::int16_t neighbor) {
     if (!saved->genes.empty()) {
         return saved->genes;
     }
-    const ObjectType* type = saved->guid != 0 ? code_.objectType(saved->guid) : nullptr;
+    const bool pet = saved->personData.size() > kSpeciesPersonData && saved->personData[kSpeciesPersonData] != 0;
+    const ObjectType* type = saved->guid != 0 && !pet ? code_.objectType(saved->guid) : nullptr;
     const auto* age = type ? code_.ageData(type->group) : nullptr;
     if (age == nullptr) {
         return std::nullopt;

@@ -39,6 +39,10 @@ PetLook outfitPetLook(std::span<const TemplateResource> outfit);
 // species (flag 2, 4 or 8), with skin tone 1 to 4 or none. Throws std::runtime_error for another age.
 PetLook breedPetLook(const scene::pet::Breed& breed, const scene::pet::Wearer& pet, int skin);
 
+// The look of a puppy or kitten born with these genes, from their dominant values. Its file holds its
+// grown and elder parts too. `species` is a flag as above.
+PetLook bornPetLook(scene::Assets& assets, const Genome& genes, std::uint32_t gender, std::uint32_t species);
+
 struct PetLookParts {
     PetLook look;
     // The number in the file's own names (see ownGroupName), and the first number to try in the

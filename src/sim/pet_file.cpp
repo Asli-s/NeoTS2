@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +22,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace ts2::sim {
 
@@ -32,7 +34,7 @@ namespace sg = scenegraph;
 constexpr std::uint32_t kOwnGroup = 0xFFFFFFFF;
 constexpr std::uint32_t kAgeDataType = 0xAC598EAC, kPartType = 0xEBCF3E27, kResourceListType = 0xAC506764, kModelType = 0xE519C933,
                         kShapeType = 0xFC6EB1F7, kNodeType = 0x7BA3838C, kMeshType = 0xAC4F8687, kMaterialType = 0x49596978;
-constexpr std::uint32_t kAdultFlag = 8, kElderFlag = 16, kFemale = 1;
+constexpr std::uint32_t kAdultFlag = 8, kElderFlag = 16, kYoungFlag = 32, kFemale = 1;
 constexpr std::uint32_t kWholeLook = 0xFFFFFFFF;  // validparts with nothing left to draw
 constexpr const char* kNullGuid = "00000000-0000-0000-0000-000000000000";
 
@@ -246,6 +248,11 @@ std::vector<Piece> piecesOf(const pet::BuiltPet& full, const pet::BuiltPet& low)
     return out;
 }
 
+// The number of a pet's life stage in the names of its parts.
+int stageNumber(std::uint32_t age) {
+    return age == kYoungFlag ? 5 : age == kElderFlag ? 4 : 3;
+}
+
 // Writes the pet's parts one life stage after the other.
 class PartWriter {
 public:
@@ -288,11 +295,23 @@ void PartWriter::addMaterials(const Piece& piece, const pet::Coat& coat, int sta
             continue;
         }
         const pet::CoatKind kind = pet::coatKindOf(g.name, coat.hasSecondEye);
+        const std::uint32_t gender = propset::number(aged_, "gender") == kFemale ? 1 : 0;
+        // Species are numbered by their flag's place: 1 a large dog, 2 a small one, 3 a cat.
+        std::uint32_t species = 0;
+        for (std::uint32_t flag = propset::number(aged_, "species"); flag > 1; flag >>= 1) {
+            ++species;
+        }
         if (kind == pet::CoatKind::None) {
-            // A beard, eyebrows and a poodle's puffs keep the catalog's own material.
-            std::string stock = g.material.substr(g.material.find('!') + 1);
-            std::transform(stock.begin(), stock.end(), stock.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            subsets.push_back({g.name, stock});
+            // A beard, eyebrows and a poodle's puffs wear a copy of the catalog's material, or the
+            // catalog's own when it can't be read.
+            std::string worn = g.material.substr(g.material.find('!') + 1);
+            if (const pet::CoatMaterial stock = pet::coatMaterial(assets_, g.material); !stock.bytes.empty()) {
+                worn = materialName(stage, gender);
+                add(package_, ownKey(kMaterialType, worn + "_txmt"),
+                    newOverlayMaterial(stock.bytes, parts_.group, worn, static_cast<int>(species)));
+            }
+            std::transform(worn.begin(), worn.end(), worn.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            subsets.push_back({g.name, worn});
             continue;
         }
         const auto layers = coat.layers.find(kind);
@@ -305,11 +324,8 @@ void PartWriter::addMaterials(const Piece& piece, const pet::Coat& coat, int sta
         look.eye = g.name == "eyel" || g.name == "eyer" || g.name == "leyes" || g.name == "reyes";
         look.seeThrough = pet::isSeeThrough(g.name);
         look.age = static_cast<std::uint32_t>(stage);
-        look.gender = propset::number(aged_, "gender") == kFemale ? 1 : 0;
-        // Species are numbered by their flag's place: 1 a large dog, 2 a small one, 3 a cat.
-        for (std::uint32_t flag = propset::number(aged_, "species"); flag > 1; flag >>= 1) {
-            ++look.species;
-        }
+        look.gender = gender;
+        look.species = species;
         std::vector<std::uint8_t> catalog = look.layers[0].color.bytes;
         if (look.seeThrough) {
             pet::CoatMaterial stock = pet::coatMaterial(assets_, g.material);
@@ -328,7 +344,7 @@ void PartWriter::addMaterials(const Piece& piece, const pet::Coat& coat, int sta
 }
 
 std::vector<std::pair<std::uint32_t, dbpf::ResourceKey>> PartWriter::addStage(std::uint32_t age) {
-    const int stage = age == kElderFlag ? 4 : 3;
+    const int stage = stageNumber(age);
     const pet::Wearer wearer{age, propset::number(aged_, "gender"), propset::number(aged_, "species")};
     const pet::BuiltPet full = pet::buildPet(assets_, aged_, wearer, pet::Detail::Full);
     const pet::BuiltPet low = pet::buildPet(assets_, aged_, wearer, pet::Detail::Low);
@@ -442,13 +458,16 @@ void addLook(dbpf::PackageImage& package, scene::Assets& assets, const PetLookPa
     }
     PartWriter writer(package, assets, parts, aged, *skeleton);
     std::vector<std::pair<std::uint32_t, dbpf::ResourceKey>> worn;
-    for (const std::uint32_t stage : stages) {
+    // A puppy's own parts come first.
+    std::vector<std::uint32_t> order(stages.begin(), stages.end());
+    std::stable_partition(order.begin(), order.end(), [](std::uint32_t stage) { return stage == kYoungFlag; });
+    for (const std::uint32_t stage : order) {
         auto written = writer.addStage(stage);
         if (stage == age) {
             worn = std::move(written);
         }
     }
-    addAgeData(package, parts.look, worn, age == kElderFlag ? 4 : 3);
+    addAgeData(package, parts.look, worn, stageNumber(age));
 }
 
 } // namespace
@@ -558,6 +577,81 @@ PetLook breedPetLook(const pet::Breed& breed, const pet::Wearer& who, int skin) 
     if (skin >= 1 && skin <= 4) {
         set(text("skincolor", std::format("{:08}-0000-0000-0000-000000000000", skin)));
     }
+    return look;
+}
+
+PetLook bornPetLook(scene::Assets& assets, const Genome& genes, std::uint32_t gender, std::uint32_t species) {
+    constexpr std::uint32_t kCat = 8, kFullAmount = 255, kEveryday = 1;
+    // The face, the body and the fur cards, which every pet has.
+    constexpr std::uint32_t kPlainParts = 0x2A;
+    constexpr const char* kPlainDogColour = "4d7b1f8e-0d23-4f13-b5d3-343f2dc9f1ee";
+    constexpr const char* kPlainCatColour = "815e9f4a-2c5f-42eb-950d-5060cbd2567d";
+    const auto gene = [&](std::uint32_t number) {
+        const auto it = genes.find(number);
+        return it != genes.end() ? it->second.dominant : std::string();
+    };
+    const auto guid = [&](std::uint32_t number) {
+        const std::string value = gene(number);
+        return value.empty() ? std::string(kNullGuid) : value;
+    };
+    const auto count = [&](std::uint32_t number) {
+        return static_cast<std::uint32_t>(std::clamp<long>(std::strtol(gene(number).c_str(), nullptr, 10), 0, kMostListGenes));
+    };
+    std::vector<propset::Property> options;
+    for (const auto& [name, number] : {std::pair{"petbodyoption0", kEarGene}, std::pair{"petbodyoption1", kTailGene}}) {
+        if (const std::string family = guid(number); family != kNullGuid) {
+            options.push_back(text(name, family));
+        }
+    }
+    const std::uint32_t parts = kPlainParts | pet::bodyOptionBits(assets, propset::parse(propset::writeBinary(options)));
+    PetLook look;
+    auto& out = look.ageData;
+    out = {number("product", 0),
+           number("age", kYoungFlag),
+           number("gender", gender),
+           number("species", species),
+           number("allowedparts", parts),
+           {propset::kFloatType, "stretch", std::bit_cast<std::uint32_t>(1.0f), {}, {}},
+           text("skincolor", guid(kSkinGene)),
+           text("haircolor", guid(kHairGene)),
+           text("eyecolor", guid(kEyeGene)),
+           number("skeletonkeyidx", 2),
+           number("fitness", 0),
+           number("validparts", kWholeLook),
+           number("activecat", kEveryday),
+           text("alteyecolor", guid(kSecondEyeGene))};
+    out.insert(out.end(), options.begin(), options.end());
+    const auto addLayer = [&](std::uint32_t at, const std::string& colour, const std::string& mask, std::uint32_t amount) {
+        const std::string i = std::to_string(at);
+        out.push_back(text("coattex" + i, colour));
+        out.push_back(text("coatmask" + i, mask));
+        out.push_back(number("coatmaskamt" + i, amount));
+    };
+    const std::uint32_t layers = count(kCoatLayersGene);
+    out.push_back(number("coatlayers", std::max(layers, 1u)));
+    for (std::uint32_t i = 0; i < layers; ++i) {
+        const long amount = std::strtol(gene(kCoatAmountGenes + i).c_str(), nullptr, 10);
+        addLayer(i, gene(kCoatColourGenes + i), gene(kCoatMaskGenes + i), static_cast<std::uint32_t>(std::clamp<long>(amount, 0, kFullAmount)));
+    }
+    if (layers == 0) {
+        addLayer(0, species == kCat ? kPlainCatColour : kPlainDogColour, "", kFullAmount);
+    }
+    const auto addList = [&](const std::string& counted, const std::string& name, std::uint32_t countGene, std::uint32_t first) {
+        const std::uint32_t n = count(countGene);
+        out.push_back(number(counted, n));
+        for (std::uint32_t i = 0; i < n; ++i) {
+            out.push_back(text(name + std::to_string(i), gene(first + i)));
+        }
+    };
+    addList("numpsd", "psd", kShapeStepsGene, kShapeStepGenes);
+    addList("numpbd", "pbd", kMeshOverlaysGene, kMeshOverlayGenes);
+    out.push_back(number("coatflags", static_cast<std::uint32_t>(std::strtoul(gene(kCoatFlagsGene).c_str(), nullptr, 10))));
+    out.push_back(text("coatshapemod", guid(kCoatShapeGene)));
+    out.push_back({propset::kFloatType, "coatshapemodamt", std::bit_cast<std::uint32_t>(std::strtof(gene(kCoatShapeAmountGene).c_str(), nullptr)), {}, {}});
+    constexpr std::uint32_t kSkeletonGroup = 0x1C0532FA;
+    const hash::ScenegraphKey skeleton = hash::scenegraphKey(species == kCat ? "kuskel_cres" : "wuskel_cres");
+    look.skeleton = {kModelType, kSkeletonGroup, skeleton.instance, skeleton.instanceHigh};
+    look.stages = {kYoungFlag, kAdultFlag, kElderFlag};
     return look;
 }
 
