@@ -47,6 +47,9 @@ void System::setSongOn(std::string_view, std::uint32_t, bool) {}
 std::uint32_t System::playUi(std::string_view) { return 0; }
 std::uint32_t System::playUiId(std::uint32_t) { return 0; }
 void System::stop(std::uint32_t) {}
+void System::end(std::uint32_t) {}
+std::uint32_t System::playEffect(std::uint32_t, const Vec3&) { return 0; }
+void System::move(std::uint32_t, const Vec3&) {}
 
 double System::playName(std::string_view) {
     diag::warnOnce("this build has no audio: sounds are silent (audio needs SDL 3)");

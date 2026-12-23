@@ -22,6 +22,7 @@ void Game::startHoodEffects() {
         return;
     }
     hoodEffectPlayer_ = std::make_unique<ts2::scene::EffectPlayer>(*file, static_cast<std::uint32_t>(lastFrame_) | 1);
+    hoodEffectPlayer_->setSoundOutput(&effectSounds_);
     if (hood_.scene.terrain) {
         hoodEffectTerrain_ = ts2::scene::effectTerrain(*hood_.scene.terrain);
         // A terrain that failed its checks has no height, and effects then play as if there were none.
@@ -193,6 +194,7 @@ void Game::startLotEffects() {
         return;
     }
     lotEffectPlayer_ = std::make_unique<ts2::scene::EffectPlayer>(*file, static_cast<std::uint32_t>(lastFrame_) | 1);
+    lotEffectPlayer_->setSoundOutput(&effectSounds_);
     lotEffects_ = std::make_unique<ts2::scene::ObjectEffects>(*lotEffectPlayer_);
     modelParticles_.clear();
     applyEffectOptions();

@@ -1867,6 +1867,9 @@ void particleBlockFieldsRead() {
     CHECK(b.ring == 22 && b.count.at(0) == 23 && b.interval == 24 && b.burstLimit == 9 && b.speedScale == 25);
     CHECK(b.size.at(0) == 26 && b.sizeVary == 27 && b.aspect.at(0) == 28 && b.aspectVary == 29 && b.rotationAxis[0] == 30);
     CHECK(b.rotationScale[0] == 36 && b.rotationOffset == 40 && b.rotation.at(0) == 42);
+    CHECK(b.rotationAxes == 1 && b.secondAxis[0] == 33 && b.secondScale[1] == 39 && b.secondOffset == 41 && b.secondRotation.at(0) == 43);
+    CHECK(b.screw == 70 && b.spiral.radius.at(0) == 118 && b.spiral.radiusVary == 119 && b.spiral.mostRadius == 120 && b.spiral.turn.at(0) == 121 &&
+          b.spiral.turnVary == 122);
     CHECK(b.pivots.size() == 1 && b.pivots[0][0] == 44 && b.pivotVary[2] == 49 && b.alpha.at(0) == 50 && b.alphaVary == 51);
     CHECK(b.colours.size() == 1 && b.colours[0][2] == 54 && b.colourVary[0] == 55 && b.texture == "smoke");
     CHECK(b.atlasColumns == 4 && b.atlasRows == 2 && b.alignment == 5 && b.blend == 7 && b.layer == 58);
@@ -1945,6 +1948,12 @@ void effectsFileReads() {
             u8(0);
             f32(0);
             text("");
+        } else if (type == 7) {
+            u32(1);
+            u16(1);
+            u32(1);
+            u32(0xFF123456);
+            for (const float v : {0.25f, 3.0f, 0.7f}) f32(v);
         } else if (type == 12) {
             // A splash, and a water surface of the effect's own, which is laid out differently.
             u32(2);
@@ -2056,6 +2065,7 @@ void effectsFileReads() {
     CHECK(levels.effects[4].components[4].index == 2 && levels.waters.at(2).size == 2 && levels.waters.at(2).strength == -0.5f);
     CHECK(levels.names["new"].size() == 1);
     CHECK(f.cameras[0].curves[5].values.size() == 2 && f.cameras[0].curves[5].values[1] == 10 && f.cameras[0].curves[8].values[0] == 2);
+    CHECK(f.sounds.size() == 1 && f.sounds[0].track == 0xFF123456 && f.sounds[0].moveEvery == 0.25f && f.sounds[0].length == 3);
     CHECK(f.waters.size() == 2 && f.waters[0].flags == 0 && f.waters[0].size == 1.5f && f.waters[0].strength == -0.4f && f.waters[0].interval == 3);
     CHECK(f.waters.size() == 2 && f.waters[1].flags == ts2::effects::WaterBlock::kOwnSurface);
     CHECK(f.sequences.size() == 1 && f.sequences[0].items[0].effect == "other" && f.sequences[0].flags == 2);

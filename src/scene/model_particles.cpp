@@ -26,6 +26,77 @@ float sampled(const std::vector<std::array<float, 3>>& values, float t, std::siz
     return values[first][i] + (values[next][i] - values[first][i]) * share;
 }
 
+using Block = effects::ParticleBlock;
+using Vec3 = std::array<float, 3>;
+using Quat = std::array<float, 4>;  // x, y, z and the real part
+
+// The turn `first` and then `second`.
+Quat turnedThen(const Quat& first, const Quat& second) {
+    const Quat &a = second, &b = first;
+    return {a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+            a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]};
+}
+
+Vec3 turnedBy(const Quat& q, const Vec3& v) {
+    const Quat back{-q[0], -q[1], -q[2], q[3]};
+    const Quat out = turnedThen(turnedThen(back, {v[0], v[1], v[2], 0}), q);
+    return {out[0], out[1], out[2]};
+}
+
+Quat aboutAxis(const Vec3& axis, float angle) {
+    const float length = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+    if (!(length > 0)) {
+        return {0, 0, 0, 1};
+    }
+    const float k = std::sin(angle / 2) / length;
+    return {axis[0] * k, axis[1] * k, axis[2] * k, std::cos(angle / 2)};
+}
+
+Vec3 unit(const Vec3& v) {
+    const float length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    return length > 0 ? Vec3{v[0] / length, v[1] / length, v[2] / length} : Vec3{};
+}
+
+// The shortest turn from one unit direction to another. Straight back turns x about z, and y about x, which leaves a shape
+// lined up by its y axis upside down, as in the original.
+Quat fromTo(const Vec3& from, const Vec3& to) {
+    const Vec3 sum{from[0] + to[0], from[1] + to[1], from[2] + to[2]};
+    if (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2] > FLT_EPSILON) {
+        const Vec3 half = unit(sum);
+        return {from[1] * half[2] - from[2] * half[1], from[2] * half[0] - from[0] * half[2], from[0] * half[1] - from[1] * half[0],
+                from[0] * half[0] + from[1] * half[1] + from[2] * half[2]};
+    }
+    const bool aboutZ = std::abs(from[2]) < std::abs(from[1]);
+    return aboutZ ? Quat{from[1], -from[0], 0, 0} : Quat{from[2], 0, -from[0], 0};
+}
+
+// A shape's own turn: about its axes when it is lined up by its emitter, otherwise along its flight.
+Quat ownTurn(const Block& b, const Particle& p, float t) {
+    if (b.alignment == Block::Camera) {
+        if (b.rotationAxes == 0) {
+            return {0, 0, 0, 1};
+        }
+        const Quat first = aboutAxis(b.rotationAxis, b.rotation.at(t) * p.rotation + b.rotationOffset);
+        return b.rotationAxes == 2 ? turnedThen(first, aboutAxis(b.secondAxis, b.secondRotation.at(t) * p.secondRotation + b.secondOffset)) : first;
+    }
+    constexpr float kAtRest = 1e-6f;
+    const bool still = std::all_of(p.velocity.begin(), p.velocity.end(), [](float v) { return std::abs(v) < kAtRest; });
+    const Vec3 along = unit((b.flags & Block::kNoSpeed) && still ? p.facing : p.velocity);
+    const Vec3 level = unit({along[0], along[1], 0});
+    const Vec3 back{-level[0], -level[1], 0};
+    // The heading first, then up or down to the flight.
+    const auto tilted = [&](const Quat& heading, const Vec3& axis) { return turnedThen(heading, fromTo(turnedBy(heading, axis), along)); };
+    switch (b.alignment) {
+    case Block::FlightX: return tilted(fromTo({1, 0, 0}, level), {1, 0, 0});
+    case Block::FlightY: return tilted(fromTo({0, 1, 0}, level), {0, 1, 0});
+    case Block::FlightZ: return tilted(fromTo({0, 1, 0}, back), {0, 0, 1});
+    case Block::LevelX: return fromTo({1, 0, 0}, level);
+    case Block::LevelY: return fromTo({0, 1, 0}, level);
+    case Block::LevelBackY: return fromTo({0, 1, 0}, back);
+    default: return {0, 0, 0, 1};
+    }
+}
+
 } // namespace
 
 Transform modelParticlePlace(const effects::ParticleBlock& b, const ParticleEmitter& emitter, const EmitterPlace& parent, const Particle& p, bool takesScale) {
@@ -35,11 +106,7 @@ Transform modelParticlePlace(const effects::ParticleBlock& b, const ParticleEmit
     for (std::size_t row = 0; row < 3; ++row) {
         at[row] = (r[row * 3] * p.position[0] + r[row * 3 + 1] * p.position[1] + r[row * 3 + 2] * p.position[2]) * parent.scale + parent.position[row];
     }
-    const float turn = b.rotation.at(t) * p.rotation + b.rotationOffset;
-    const auto& axis = b.rotationAxis;
-    const float length = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
-    const float k = length > 0 ? std::sin(turn / 2) / length : 0;
-    const Transform own = Transform::of({0, 0, 0}, {axis[0] * k, axis[1] * k, axis[2] * k, length > 0 ? std::cos(turn / 2) : 1});
+    const Transform own = Transform::of({0, 0, 0}, ownTurn(b, p, t));
     const float size = takesScale ? std::clamp(b.size.at(t) * emitter.liveSize() * p.size * parent.scale, -1.0f, 1.0f) : 1.0f;
     Transform place;
     for (std::size_t row = 0; row < 3; ++row) {
@@ -61,9 +128,6 @@ void ModelParticles::place(const EffectPlayer& player, Scene& scene, const LookO
     player.forEachParticleSystem([&](const effects::ParticleBlock& b, const ParticleEmitter& emitter, const EmitterPlace& parent) {
         if (!(b.flags & effects::ParticleBlock::kModel) || emitter.particles().empty()) {
             return;
-        }
-        if (b.alignment != effects::ParticleBlock::Camera) {
-            diag::warnOnce("effects: a shape lined up by its flight isn't turned that way yet (" + b.texture + ")");
         }
         const std::string key = lower(b.texture);
         Shape& shape = shapes_[key];

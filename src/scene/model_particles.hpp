@@ -46,8 +46,8 @@ private:
     std::map<std::string, Shape> shapes_;  // by lower-case shape name
 };
 
-// Where a model particle draws its shape: at the particle, turned by its emitter and then about the
-// block's rotation axis by the rotation curve in radians. With `takesScale` it is sized by its size
+// Where a model particle draws its shape: at the particle, turned by its emitter, and before that about the block's rotation
+// axes by the rotation curves in radians, or along the particle's flight. With `takesScale` it is sized by its size
 // curve times its emitter's and its own size and its parent's scale, kept within -1..1, else drawn
 // at its own size.
 Transform modelParticlePlace(const effects::ParticleBlock& block, const ParticleEmitter& emitter, const EmitterPlace& parent, const Particle& particle,

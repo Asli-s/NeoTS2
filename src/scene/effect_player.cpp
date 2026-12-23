@@ -60,7 +60,7 @@ bool unchanging(const effects::DecalBlock& d) {
     const auto constant = [](const effects::Curve& c) {
         return std::all_of(c.values.begin(), c.values.end(), [&](float v) { return std::isfinite(v) && v == c.values.front(); });
     };
-    return (d.draw == Block::Draw::Decal || d.draw == Block::Draw::Behind) && (d.flags & ~(Block::kLight | Block::kStatic)) == 0 &&
+    return (d.draw == Block::Draw::Decal || d.draw == Block::Draw::Behind) && (d.flags & ~Block::kStatic) == 0 &&
            d.lifeMode == Block::Life::Loops && !d.texture.empty() && !d.size.values.empty() && constant(d.rotation) && constant(d.size) && constant(d.alpha) &&
            constant(d.aspect) && d.colours.size() <= 1 &&
            std::ranges::all_of(d.colours, [](const auto& c) { return std::isfinite(c[0] + c[1] + c[2]); }) && !(d.alphaVary > 0) && !(d.sizeVary > 0) && !(d.rotationVary > 0);
@@ -328,6 +328,8 @@ void PlayingEffect::update(float seconds) {
             part.sequence->update(scaled);
         } else if (part.water) {
             player_->updateSplash(part, scaled);
+        } else if (part.sound) {
+            part.sound->update(scaled, part.parent.position);
         }
     }
 }
@@ -357,6 +359,8 @@ void EffectPart::start(bool prewarm) {
         meta->start(prewarm);
     } else if (sequence) {
         sequence->start(prewarm);
+    } else if (sound) {
+        sound->start();
     } else if (child) {
         child->start(prewarm);
     } else if (model) {
@@ -376,6 +380,8 @@ void EffectPart::stop(bool hard) {
         meta->stop(hard);
     } else if (sequence) {
         sequence->stop(hard);
+    } else if (sound) {
+        sound->stop(hard);
     } else if (child) {
         child->stop(hard);
     } else if (model) {
@@ -397,6 +403,9 @@ bool EffectPart::running() const {
     }
     if (sequence) {
         return sequence->running();
+    }
+    if (sound) {
+        return sound->running();
     }
     if (model) {
         return modelShown;
@@ -420,7 +429,7 @@ void EffectPart::setPlace(const EmitterPlace& own, const EmitterPlace& parentPla
         sequence->place(own, parentPlace);
     } else if (child) {
         child->placeIn(own, parentPlace);
-    } else if (model || decal || water) {
+    } else if (model || decal || water || sound) {
         parent = inside(parentPlace, own);
     }
 }
@@ -620,6 +629,9 @@ void EffectPlayer::setCamera(const std::array<float, 3>& eye, const std::array<f
     eye_ = eye;
     forward_ = forward;
     up_ = up;
+    conditions_.hasCamera = true;
+    conditions_.cameraRight = {forward[1] * up[2] - forward[2] * up[1], forward[2] * up[0] - forward[0] * up[2], forward[0] * up[1] - forward[1] * up[0]};
+    conditions_.cameraUp = up;
 }
 
 void EffectPlayer::rebuildAll() {
@@ -699,6 +711,11 @@ void EffectPlayer::makePart(PlayingEffect& effect, const Component& c, bool forc
         } else {
             part.setModelMessages(effect.messageAlpha_, effect.messageColour_);
         }
+    } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Sound)) {
+        if (static_cast<std::size_t>(c.index) >= file_.sounds.size()) {
+            return;
+        }
+        part.sound = std::make_unique<EffectSound>(file_.sounds[static_cast<std::size_t>(c.index)], soundOutput_);
     } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Water)) {
         if (static_cast<std::size_t>(c.index) >= file_.waters.size()) {
             return;

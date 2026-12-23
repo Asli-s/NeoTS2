@@ -87,12 +87,27 @@ std::uint16_t version(Reader& r, std::uint16_t lowest, std::uint16_t highest) {
     return v;
 }
 
-void pathPoints(Reader& r) {
-    const std::size_t n = r.count(28);
-    r.floats(7 * n);
+std::array<float, 3> vec3(Reader& r) { return {r.f32(), r.f32(), r.f32()}; }
+
+std::vector<PathPoint> pathPoints(Reader& r) {
+    std::vector<PathPoint> out(r.count(28));
+    for (PathPoint& point : out) {
+        point.position = vec3(r);
+        point.velocity = vec3(r);
+        point.time = r.f32();
+    }
+    return out;
 }
 
-std::array<float, 3> vec3(Reader& r) { return {r.f32(), r.f32(), r.f32()}; }
+std::vector<Wave> waves(Reader& r) {
+    std::vector<Wave> out(r.count(28));
+    for (Wave& wave : out) {
+        wave.frequency = r.f32();
+        wave.phase = vec3(r);
+        wave.amplitude = vec3(r);
+    }
+    return out;
+}
 
 std::string lower(std::string_view s) {
     std::string out(s);
@@ -142,29 +157,14 @@ ParticleBlock::Pin pinNamed(const std::string& name) {
     return low == "pintofloor" ? Pin::Floor : low == "pintotops" ? Pin::Tops : low == "pintopools" ? Pin::Pools : Pin::None;
 }
 
-void wiggles(Reader& r, bool listed) {
-    if (!listed) {
-        r.floats(3);
-        r.curve();
-        r.f32();
-        return;
-    }
-    r.u16();
-    const std::size_t n = r.count(23);
-    for (std::size_t i = 0; i < n; ++i) {
-        r.u16();
-        r.u8();
-        r.floats(3);
-        r.curve();
-        r.floats(2);
-    }
-}
-
-// A particle system's attractors. Those of type 0 are left out.
-std::vector<ParticleBlock::Attractor> attractors(Reader& r, bool listed, std::uint64_t flags) {
-    std::vector<ParticleBlock::Attractor> out;
+// A block's attractors. Those of type 0 are left out. An old file has one without a type, and `hasPoint` says whether it
+// is of type 1.
+std::vector<Attractor> attractors(Reader& r, bool listed, bool hasPoint) {
+    // Effects have a few at most, and every particle is pulled by each.
+    constexpr std::size_t kMostAttractors = 64;
+    std::vector<Attractor> out;
     const auto read = [&](std::uint8_t type) {
-        ParticleBlock::Attractor a;
+        Attractor a;
         a.type = type;
         a.point = {r.f32(), r.f32(), r.f32()};
         a.strength = r.curve();
@@ -172,12 +172,12 @@ std::vector<ParticleBlock::Attractor> attractors(Reader& r, bool listed, std::ui
         if (listed) {
             a.killRadius = r.f32();
         }
-        if (a.type != 0) {
+        if (a.type != 0 && out.size() < kMostAttractors) {
             out.push_back(std::move(a));
         }
     };
     if (!listed) {
-        read((flags & ParticleBlock::kOldAttractorPoint) ? 1 : 0);
+        read(hasPoint ? 1 : 0);
         return out;
     }
     r.u16();
@@ -187,17 +187,6 @@ std::vector<ParticleBlock::Attractor> attractors(Reader& r, bool listed, std::ui
         read(r.u8());
     }
     return out;
-}
-
-void emitList(Reader& r) {
-    const std::size_t n = r.count(28);
-    r.floats(7 * n);
-}
-
-void emitter(Reader& r) {
-    r.u32();
-    emitList(r);
-    r.u32();
 }
 
 ParticleBlock particles(Reader& r) {
@@ -227,21 +216,21 @@ ParticleBlock particles(Reader& r) {
     b.aspect = r.curve();
     b.aspectVary = r.f32();
     b.rotationAxis = vec3(r);
-    r.floats(3);
-    r.u8();
+    b.secondAxis = vec3(r);
+    b.rotationAxes = r.u8();
     // Before version 6 each multiplier is one value: above 0 it is (-x, x), otherwise (1, 1).
     if (v >= 6) {
         b.rotationScale = {r.f32(), r.f32()};
-        r.floats(2);
+        b.secondScale = {r.f32(), r.f32()};
     } else {
-        const float x = r.f32();
-        r.f32();
-        b.rotationScale = x > 0 ? std::array<float, 2>{-x, x} : std::array<float, 2>{1, 1};
+        const auto range = [](float x) { return x > 0 ? std::array<float, 2>{-x, x} : std::array<float, 2>{1, 1}; };
+        b.rotationScale = range(r.f32());
+        b.secondScale = range(r.f32());
     }
     b.rotationOffset = r.f32();
-    r.f32();
+    b.secondOffset = r.f32();
     b.rotation = r.curve();
-    r.curve();
+    b.secondRotation = r.curve();
     if (v >= 5) {
         b.pivots = r.vectorList();
         b.pivotVary = vec3(r);
@@ -265,8 +254,8 @@ ParticleBlock particles(Reader& r) {
     b.blastCentre = vec3(r);
     b.drag = r.f32();
     b.stretch = r.f32();
-    r.f32();
-    pathPoints(r);
+    b.screw = r.f32();
+    b.waves = waves(r);
     b.screenEdge = {r.u8(), r.u8(), r.u8(), r.u8()};
     b.colliders = colliders(r);
     b.pin = pinNamed(r.string());
@@ -278,9 +267,13 @@ ParticleBlock particles(Reader& r) {
     b.walk.speed = {r.f32(), r.f32()};
     b.walk.turn = r.f32();
     b.walk.leastTurn = r.f32();
-    b.attractors = attractors(r, v >= 8, b.flags);
+    b.attractors = attractors(r, v >= 8, (b.flags & ParticleBlock::kOldAttractorPoint) != 0);
     if (v >= 7) {
-        emitter(r);
+        r.u32();
+        b.path = pathPoints(r);
+        const std::uint32_t extends = r.u32();
+        b.extendsPathBefore = (extends & 1) != 0;
+        b.extendsPathAfter = (extends & 2) != 0;
     }
     if (v >= 4) {
         b.deathEffect = r.string();
@@ -289,12 +282,18 @@ ParticleBlock particles(Reader& r) {
         r.f32();
     }
     if (v >= 11) {
-        r.curve();
-        r.u8();
-        r.floats(2);
-        r.curve();
-        r.u8();
-        r.f32();
+        using Spiral = ParticleBlock::Spiral;
+        const auto bySpeed = [&] {
+            const std::uint8_t v = r.u8();
+            return v == 1 ? Spiral::BySpeed::Times : v == 2 ? Spiral::BySpeed::Over : Spiral::BySpeed::No;
+        };
+        b.spiral.radius = r.curve();
+        b.spiral.radiusBySpeed = bySpeed();
+        b.spiral.radiusVary = r.f32();
+        b.spiral.mostRadius = r.f32();
+        b.spiral.turn = r.curve();
+        b.spiral.turnBySpeed = bySpeed();
+        b.spiral.turnVary = r.f32();
     }
     return b;
 }
@@ -337,12 +336,7 @@ MetaParticleBlock metaParticles(Reader& r) {
     b.blastCentre = vec3(r);
     b.damping = r.f32();
     b.screw = r.f32();
-    b.waves.resize(r.count(28));
-    for (MetaParticleBlock::Wave& wave : b.waves) {
-        wave.frequency = r.f32();
-        wave.phase = vec3(r);
-        wave.amplitude = vec3(r);
-    }
+    b.waves = waves(r);
     b.screenEdge = {r.u8(), r.u8(), r.u8(), r.u8()};
     b.colliders = colliders(r);
     for (float& setting : b.terrain) {
@@ -357,29 +351,24 @@ MetaParticleBlock metaParticles(Reader& r) {
     }
     r.floats(3);
     b.alignSmoothing = r.f32();
-    b.alignSpin = r.f32();
-    r.f32();
-    wiggles(r, v >= 4);
+    // Two banking amounts, which the original reads but never turns anything by.
+    r.floats(2);
+    b.attractors = attractors(r, v >= 4, (b.flags & MetaParticleBlock::kOldAttractorPoint) != 0);
     if (v >= 3) {
         r.u32();
     }
-    b.path.resize(r.count(28));
-    for (MetaParticleBlock::PathPoint& point : b.path) {
-        point.position = vec3(r);
-        point.velocity = vec3(r);
-        point.time = r.f32();
-    }
+    b.path = pathPoints(r);
     if (v >= 3) {
         r.u32();
     }
-    r.f32();
+    b.pathSpeed = r.f32();
     return b;
 }
 
 DecalBlock decal(Reader& r) {
     version(r, 1, 1);
     DecalBlock b;
-    b.flags = r.u32() & 0x7F;
+    b.flags = r.u32() & (DecalBlock::kOnWater | DecalBlock::kRepeats | DecalBlock::kTerrainSized | DecalBlock::kStatic);
     b.texture = r.string();
     b.draw = static_cast<DecalBlock::Draw>(r.u8());
     b.lifeMode = static_cast<DecalBlock::Life>(r.u8());
@@ -409,6 +398,17 @@ SequenceBlock sequence(Reader& r) {
         item.effect = r.string();
     }
     b.flags = r.u32() & 0xF;
+    return b;
+}
+
+SoundBlock sound(Reader& r) {
+    version(r, 1, 1);
+    SoundBlock b;
+    r.u32();  // flags: a hint for the voice limit, and that a volume follows
+    b.track = r.u32();
+    b.moveEvery = r.f32();
+    b.length = r.f32();
+    r.f32();  // the volume, which the game never uses
     return b;
 }
 
@@ -486,9 +486,6 @@ void skipBlock(Reader& r, int type) {
         break;
     case 5:
         r.floats(13);
-        break;
-    case 7:
-        r.floats(5);
         break;
     case 9:
         r.floats(4);
@@ -644,6 +641,7 @@ void merge(File& into, File&& later) {
     append(into.models, later.models);
     append(into.screens, later.screens);
     append(into.waters, later.waters);
+    append(into.sounds, later.sounds);
     append(into.effects, later.effects);
     for (auto& [name, indices] : later.names) {
         auto& records = into.names[name];
@@ -687,6 +685,9 @@ File parse(std::span<const std::uint8_t> data) {
                 break;
             case 6:
                 f.sequences.push_back(sequence(r));
+                break;
+            case 7:
+                f.sounds.push_back(sound(r));
                 break;
             case 8:
                 f.cameras.push_back(camera(r));

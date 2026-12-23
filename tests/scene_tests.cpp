@@ -1361,7 +1361,7 @@ void attractorsHoldParticlesInPlace() {
     circle.walk.retime = {0.55f, 0.65f};
     circle.walk.speed = {0.9f, 1.1f};
     circle.walk.turn = 0.5f;
-    Block::Attractor back;
+    effects::Attractor back;
     back.type = 1;
     back.strength.values = {2};
     back.range = 0;
@@ -1395,7 +1395,7 @@ void attractorsHoldParticlesInPlace() {
     Block fall = stillParticles(Block::kBursts | Block::kAttractor, 1);
     fall.burstLimit = 1;
     fall.life = {40, 40};
-    Block::Attractor point;
+    effects::Attractor point;
     point.type = 1;
     point.point = {0, 0, 1};
     point.strength.values = {5};

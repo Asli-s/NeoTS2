@@ -1,5 +1,7 @@
 #include "scene/particle_quads.hpp"
 
+#include "scene/effect_motion.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -73,6 +75,42 @@ void lineUp(const Block& b, const EmitterPlace& own, const EmitterPlace& parent,
     }
 }
 
+float withSpeed(float value, Block::Spiral::BySpeed how, float speed) {
+    return how == Block::Spiral::BySpeed::Times ? value * speed : how == Block::Spiral::BySpeed::Over ? value / speed : value;
+}
+
+// Where a spiralling particle is drawn: beside its flight, turned about it.
+Vec3 onSpiral(const Block& b, const Particle& p, float t) {
+    const Vec3& v = p.velocity;
+    const float speed = std::sqrt(dot(v, v));
+    float radius = b.spiral.radius.at(t) * p.spiralRadius;
+    if (radius == 0 || speed < 1e-6f) {
+        return p.position;
+    }
+    radius = withSpeed(radius, b.spiral.radiusBySpeed, speed);
+    radius = std::min(radius, b.spiral.mostRadius);
+    radius = std::max(radius, -b.spiral.mostRadius);
+    const float turn = withSpeed(b.spiral.turn.at(t) * p.spiralTurn * kTwoPi, b.spiral.turnBySpeed, speed);
+    const float flat = std::hypot(v[0], v[1]);
+    const Vec3 side = flat > 0 ? Vec3{v[1] / flat, -v[0] / flat, 0} : Vec3{1, 0, 0};
+    // The side is level and so across the flight, which leaves nothing along it to keep.
+    const Vec3 around = cross(times(v, 1 / speed), side);
+    return plus(p.position, times(plus(times(side, std::cos(turn)), times(around, std::sin(turn))), radius));
+}
+
+// Where a sprite is drawn, before its parent places it.
+Vec3 drawnAt(const Block& b, const ParticleEmitter& emitter, const Particle& p, float t) {
+    const Vec3& centre = emitter.where().position;
+    Vec3 at = p.position;
+    if (!b.spiral.radius.values.empty()) {
+        at = onSpiral(b, p, t);
+    } else {
+        addScrew(b.screw, centre, at);
+    }
+    addWaves(b.waves, emitter.playedSeconds(), centre, at);
+    return at;
+}
+
 } // namespace
 
 int particleDrawLayer(const Block& block) {
@@ -97,7 +135,7 @@ void appendParticleQuads(const Block& b, const ParticleEmitter& emitter, const E
 
     for (const Particle& p : emitter.particles()) {
         const float t = p.age / p.life;
-        const Vec3 at = plus(times(turned(p.position, parent.rotation), parent.scale), parent.position);
+        const Vec3 at = plus(times(turned(drawnAt(b, emitter, p, t), parent.rotation), parent.scale), parent.position);
 
         float size = b.size.at(t) * emitter.liveSize() * parent.scale * p.size;
         float alpha = b.alpha.at(t) * emitter.alpha() * p.alpha;

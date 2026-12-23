@@ -16,13 +16,14 @@ namespace ts2::effects {
 // game starts them by.
 constexpr std::uint32_t kEffectsType = 0xEA5118B0;
 
-// The block types, numbered as visual effect components name them. The others (4, 5, 7, 9 and 13)
+// The block types, numbered as visual effect components name them. The others (4, 5, 9 and 13)
 // are read but their meaning is not known yet.
 enum class BlockType : std::uint8_t {
     Particles = 1,
     MetaParticles = 2,
     Decal = 3,
     Sequence = 6,
+    Sound = 7,
     Camera = 8,
     Model = 10,
     Screen = 11,
@@ -83,6 +84,32 @@ struct Collider {
     std::string bounceEffect, deathEffect;
 };
 
+// A pull on each particle. Type 0 pulls only when told to by a script, which isn't done yet, and such attractors aren't
+// kept. Type 1 pulls towards `point`, which moves with the effect. The others stay at `point` and don't move with it: 2
+// pulls towards the line through it along x, 3 towards the plane through it across x, and 4 towards the sphere of
+// radius 1 around it. `strength` runs over the distance as a share of `range`, and is held past it. A particle closer
+// than `killRadius` dies.
+struct Attractor {
+    std::uint8_t type = 0;
+    std::array<float, 3> point{};
+    Curve strength;
+    float range = 1, killRadius = -1;
+};
+
+// Waves that move where a particle is drawn, not the particle itself: each adds amplitude * sin(t * frequency +
+// phase . (position - the effect's place)), so particles close together move in step.
+struct Wave {
+    float frequency = 0;  // radians per second
+    std::array<float, 3> phase{}, amplitude{};
+};
+
+// Where a particle should be and how it should move at a time in its life, in seconds. For whole effects, time 0 on
+// the last point stands for the end of its life.
+struct PathPoint {
+    std::array<float, 3> position{}, velocity{};
+    float time = 0;
+};
+
 // A particle system. Every curve and the colour list run over a particle's life (age / life).
 // What the fields not kept here do is not known yet, or not needed so far.
 struct ParticleBlock {
@@ -92,6 +119,7 @@ struct ParticleBlock {
     static constexpr std::uint64_t kModel = 0x400000;  // `texture` names a shape to draw instead of a sprite
     static constexpr std::uint64_t kAcceptsPicture = 0x1000000;  // a script can give it another texture, as balloons do
     static constexpr std::uint64_t kSustain = 0x4;     // holds its last cycle after `burstLimit`, instead of stopping
+    static constexpr std::uint64_t kHeadStart = 0x20;  // starts half its stretched length ahead, so its tail is at the emitter
     static constexpr std::uint64_t kDirectionIsSpawn = 0x40;  // a particle flies away from where it started
     static constexpr std::uint64_t kBall = 0x100;      // starts in a ball filling the spawn box
     static constexpr std::uint64_t kScaleWithSize = 0x800;    // emission times the effect's scale
@@ -105,12 +133,29 @@ struct ParticleBlock {
     static constexpr std::uint64_t kCycleKill = 0x40000000;   // each new cycle kills the live particles
     static constexpr std::uint64_t kDirectLayer = 0x80000000;  // `layer` is the material's layer as it stands
     static constexpr std::uint64_t kAspectAfterTurn = 0x100000000;  // the aspect narrows the turned sprite
+    // Particles fly along `path`. A pulled one is still moved by forces and stopped by colliders, a rigid one isn't. From
+    // the path's start means along the path itself, otherwise along the same line from where each particle started.
+    static constexpr std::uint64_t kPulledAlongPath = 0x200000000;
+    static constexpr std::uint64_t kRigidPath = 0x400000000;
+    static constexpr std::uint64_t kFromPathStart = 0x800000000;
     // Its speed range is 0. A still shape that isn't turned to the camera then lines up along a second
     // random direction instead of its flight. Sprites aren't changed by it.
     static constexpr std::uint64_t kNoSpeed = 0x2000000000;
 
-    // Ways to line up a sprite (the effect script's align).
-    enum Alignment : std::uint8_t { Camera = 0, Ground = 1, Source = 5, ZPole = 6 };
+    // Ways to line up a sprite or a shape (the effect script's align). The flight ones turn the named axis along the
+    // particle's flight, the level ones only along its heading.
+    enum Alignment : std::uint8_t {
+        Camera = 0,
+        Ground = 1,
+        FlightX = 2,
+        FlightY = 3,
+        FlightZ = 4,
+        Source = 5,
+        ZPole = 6,
+        LevelX = 7,
+        LevelY = 8,
+        LevelBackY = 9,
+    };
     // Ways to draw a sprite (the effect script's draw).
     enum Draw : std::uint8_t {
         Decal = 0,
@@ -134,18 +179,6 @@ struct ParticleBlock {
         float turn = 0, leastTurn = 0;
     };
 
-    // A pull on each particle. Type 0 pulls only when told to by a script, which isn't done yet, and such
-    // attractors aren't kept. Type 1 pulls towards `point`, which moves with the effect. The others stay at
-    // `point` in the world: 2 pulls towards the line through it along x, 3 towards the plane through it across x,
-    // and 4 towards the sphere of radius 1 around it. `strength` runs over the distance as a share of `range`,
-    // and is held past it. A particle closer than `killRadius` dies.
-    struct Attractor {
-        std::uint8_t type = 0;
-        std::array<float, 3> point{};
-        Curve strength;
-        float range = 1, killRadius = -1;
-    };
-
     std::uint64_t flags = 0;
     std::array<float, 2> life{};  // seconds, picked from the range
     float prewarm = 0;            // seconds played before it is first shown
@@ -166,6 +199,12 @@ struct ParticleBlock {
     std::array<float, 2> rotationScale{1, 1};  // multiplies the rotation curve
     float rotationOffset = 0;
     Curve rotation;       // full turns for sprites, radians for shapes, about `rotationAxis`
+    // A shape turns about this many axes, the second one after the first. Sprites only have the first.
+    std::uint8_t rotationAxes = 1;
+    std::array<float, 3> secondAxis{0, 0, 1};
+    std::array<float, 2> secondScale{1, 1};
+    float secondOffset = 0;
+    Curve secondRotation;
     std::vector<std::array<float, 3>> pivots;  // where the sprite turns, over its life, from its middle in shares of its size
     std::array<float, 3> pivotVary{};
     Curve alpha;
@@ -188,6 +227,23 @@ struct ParticleBlock {
     std::array<std::uint8_t, 4> screenEdge{};  // the effect script's screenBloom bytes
     Walk walk;
     std::vector<Attractor> attractors;
+    float screw = 0;  // turns where a particle is drawn about the effect's upright axis, in radians per unit of height above it
+    std::vector<Wave> waves;  // t is the seconds the effect has played
+    // Draws a sprite beside its flight and circling it, over its life. Such a sprite has no screw.
+    struct Spiral {
+        // How a value goes with the particle's speed.
+        enum class BySpeed : std::uint8_t { No, Times, Over };
+        Curve radius;           // world units
+        BySpeed radiusBySpeed = BySpeed::No;
+        float radiusVary = 0;
+        float mostRadius = 0;
+        Curve turn;             // full turns
+        BySpeed turnBySpeed = BySpeed::No;
+        float turnVary = 0;
+    };
+    Spiral spiral;
+    std::vector<PathPoint> path;
+    bool extendsPathBefore = false, extendsPathAfter = false;  // it goes on straight past that end of the path
     std::string deathEffect;  // played where a particle dies
     std::vector<Collider> colliders;
     Pin pin = Pin::None;
@@ -197,6 +253,8 @@ struct ParticleBlock {
 // A particle system whose particles each play a visual effect, by name.
 struct MetaParticleBlock {
     static constexpr std::uint64_t kBursts = 0x1;     // makes `count` particles every `interval`
+    static constexpr std::uint64_t kHeadStart = 0x10;  // starts half its size ahead along its flight
+    static constexpr std::uint64_t kBall = 0x800;      // starts in a ball filling the spawn box
     static constexpr std::uint64_t kHoldCount = 0x2;  // keeps `count` particles alive, replacing the dead
     static constexpr std::uint64_t kSustain = 0x4;    // holds its last cycle after `burstLimit`, instead of stopping
     static constexpr std::uint64_t kScaleWithSize = 0x80000;     // emission times the effect's scale
@@ -206,6 +264,9 @@ struct MetaParticleBlock {
     static constexpr std::uint64_t kWanderAll = 0x800000;        // `wander` pushes all the particles alike
     static constexpr std::uint64_t kWanderEach = 0x1000000;      // `wander` pushes each particle by itself
     static constexpr std::uint64_t kWanderAtOnce = 0x2000000;    // wandering takes its strength at the start without its first wait
+    static constexpr std::uint64_t kAttractor = 0x8000000;       // `attractors` pull on the particles
+    static constexpr std::uint64_t kOldAttractorPoint = 0x10000000;  // in an old file, its one attractor has a point
+    static constexpr std::uint64_t kPulledAlongPath = 0x20000000;  // particles are drawn along `path`, and forces still move them
     static constexpr std::uint64_t kFollowsPath = 0x40000000;    // particles fly along `path` instead of by speed and forces
 
     // A pull that wanders a particle about: every `retime` seconds (picked from the range) it
@@ -239,42 +300,30 @@ struct MetaParticleBlock {
     // Above 0, a particle aligned along its flight turns about the vertical only, easing toward its
     // heading by 1 / (15 * alignSmoothing) of the way each update.
     float alignSmoothing = 0;
-    float alignSpin = 0;  // not 0: a turn of the particle's own is added, whose source is not known yet
     std::array<float, 3> gravity{};
     float windShare = 0;
     float blast = 0;  // pushes away from `blastCentre`
     std::array<float, 3> blastCentre{};
-    float screw = 0;  // above 0: motion not played yet
-    // Waves that move where each particle's effect is drawn, not the particle itself: each adds
-    // amplitude * sin(t * frequency + phase . (position - the effect's place)), t the block's interval
-    // times the seconds it has played, so particles close together move in step.
-    struct Wave {
-        float frequency = 0;  // radians per second
-        std::array<float, 3> phase{}, amplitude{};
-    };
-    std::vector<Wave> waves;
+    float screw = 0;  // as a particle system's
+    std::vector<Wave> waves;  // t is the block's interval times the seconds it has played
     std::array<std::uint8_t, 4> screenEdge{};  // the effect script's screenBloom bytes
     std::array<float, 10> terrain{};  // how particles meet the terrain, see meta_particles.cpp
     std::array<Wander, 2> wander;
     std::vector<Collider> colliders;
     std::string effect;
-    // Where a particle should be and how it should move at a time in its life, in seconds. Time 0 on the last
-    // point stands for the end of its life.
-    struct PathPoint {
-        std::array<float, 3> position{}, velocity{};
-        float time = 0;
-    };
+    std::vector<Attractor> attractors;
     std::vector<PathPoint> path;
+    // Not 0: a pulled particle further from the next point than this speed covers in the time left waits for itself, its
+    // age going back to the point before.
+    float pathSpeed = 0;
 };
 
 // A texture laid on the ground (or the water). Every curve and the colour list run over its life.
-// What the "light" and "ring" flags do is not known yet.
+// The effect script's "light" (0x02) and "ring" (0x20) flags are never used by the original.
 struct DecalBlock {
-    static constexpr std::uint32_t kLight = 0x02;
     static constexpr std::uint32_t kOnWater = 0x04;
     static constexpr std::uint32_t kRepeats = 0x08;      // repeats its texture `repeat` times
     static constexpr std::uint32_t kTerrainSized = 0x10;
-    static constexpr std::uint32_t kRing = 0x20;
     static constexpr std::uint32_t kStatic = 0x40;       // only its alpha changes over its life
     // How it is drawn over what is below: the game's OverlayDecal, OverlayAdditive, OverlayModulate,
     // OverlayDecalInverseDepth and OverlayDrawNoOverlap materials.
@@ -314,6 +363,13 @@ struct WaterBlock {
     float size = 0;      // how many rings of points it pushes, a quarter of a tile apart
     float strength = 0;  // how high it lifts the water
     float interval = 0;  // seconds between splashes, 0 for a single one
+};
+
+// Plays a sound at the effect's place from its start until it is stopped.
+struct SoundBlock {
+    std::uint32_t track = 0;  // the low half of the track's key
+    float moveEvery = 0.5f;   // seconds between moves of the sound to where the effect is, 0 to leave it where it started
+    float length = 0;         // seconds until it is cut, 0 to play until stopped
 };
 
 // Shows a model from its start until it is stopped, where its effect places it. Its colour and
@@ -396,6 +452,7 @@ struct File {
     std::vector<DecalBlock> decals;
     std::vector<ModelBlock> models;
     std::vector<ScreenBlock> screens;
+    std::vector<SoundBlock> sounds;
     std::vector<WaterBlock> waters;
     std::vector<VisualEffect> effects;
     // Lower-case name -> effect indices. A name can have one record per level.

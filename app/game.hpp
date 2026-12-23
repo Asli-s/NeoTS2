@@ -4,6 +4,7 @@
 #include "menu.hpp"
 #include "baby_name_dialog.hpp"
 #include "audio/system.hpp"
+#include "effect_sounds.hpp"
 #include "lifetime_benefits_dialog.hpp"
 #include "secondary_aspiration_dialog.hpp"
 #include "family_tree_dialog.hpp"
@@ -1278,6 +1279,7 @@ private:
     const std::filesystem::path install_;
     const MenuOptions& options_;
     std::unique_ptr<ts2::audio::System> audio_;
+    app::EffectSounds effectSounds_{audio_};
     // What lies where on the lot, for the ambience, and the lot it was read from. Read again after Buy and Build mode.
     std::shared_ptr<const ts2::audio::AmbienceSquares> ambienceSquares_;
     std::shared_ptr<const ts2::content::Lot> ambienceLot_;

@@ -609,6 +609,8 @@ add_library(ts2scene
     src/scene/model_particles.cpp
     src/scene/pie_head.cpp
     src/scene/effect_collision.cpp
+    src/scene/effect_motion.cpp
+    src/scene/effect_sound.cpp
     src/scene/effect_terrain.cpp
     src/scene/neighborhood_decals.cpp
     src/scene/neighborhood_plumbobs.cpp
@@ -751,7 +753,7 @@ else()
         tests/vm_scripts_tests.cpp tests/simulation_tests.cpp tests/route_planning_tests.cpp tests/vm_walking_tests.cpp
         tests/vm_set_to_next_tests.cpp tests/vm_animation_tests.cpp tests/formats_tests.cpp
         tests/models_and_images_tests.cpp tests/scene_tests.cpp tests/assets_tests.cpp tests/lighting_tests.cpp tests/render_plan_tests.cpp tests/content_tests.cpp
-        tests/ui_and_diag_tests.cpp tests/paths_tests.cpp tests/placement_tests.cpp tests/fuzz_regressions_tests.cpp tests/audio_tests.cpp tests/movie_tests.cpp tests/new_neighborhood_tests.cpp tests/gamepad_tests.cpp src/platform/gamepad.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/font_metrics.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp src/ui/accelerators.cpp app/object_materials.cpp app/placement_errors.cpp app/pad_controls.cpp)
+        tests/ui_and_diag_tests.cpp tests/paths_tests.cpp tests/placement_tests.cpp tests/fuzz_regressions_tests.cpp tests/audio_tests.cpp tests/movie_tests.cpp tests/new_neighborhood_tests.cpp tests/effect_motion_tests.cpp tests/gamepad_tests.cpp src/platform/gamepad.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/font_metrics.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp src/ui/accelerators.cpp app/object_materials.cpp app/placement_errors.cpp app/pad_controls.cpp)
     target_link_libraries(vm_tests PRIVATE ts2renderplan ts2sim ts2scene ts2paths ts2settings lua50 project_warnings)
     # Every fuzz target's entry point under its own name, so the tests replay the inputs kept in
     # fuzz/regressions/<target> through the same code the fuzzer ran.

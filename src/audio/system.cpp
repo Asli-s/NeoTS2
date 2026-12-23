@@ -1429,6 +1429,24 @@ void System::stop(std::uint32_t id) {
     impl_->manager.stop(id);
 }
 
+void System::end(std::uint32_t id) {
+    impl_->manager.end(id);
+}
+
+std::uint32_t System::playEffect(std::uint32_t track, const Vec3& position) {
+    if (!impl_->started || track == 0) {
+        return 0;
+    }
+    Request request;
+    request.track = {track, 0};
+    request.position = position;
+    return impl_->startTrack(request, "effect sound " + std::to_string(track));
+}
+
+void System::move(std::uint32_t id, const Vec3& position) {
+    impl_->manager.change(id, position, 1, 0);
+}
+
 double System::playName(std::string_view name) {
     while (!impl_->started && (impl_->loader.joinable() || impl_->loaded)) {
         update();

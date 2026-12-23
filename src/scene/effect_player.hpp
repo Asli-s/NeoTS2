@@ -1,6 +1,7 @@
 #pragma once
 
 #include "formats/effects.hpp"
+#include "scene/effect_sound.hpp"
 #include "scene/meta_particles.hpp"
 #include "scene/particle_emitter.hpp"
 
@@ -16,7 +17,7 @@ namespace ts2::scene {
 
 // Plays visual effects by name: it picks the record for the Graphic Effects level, makes the parts the
 // level of detail and the game's state allow, places them and ends the effect when they finish.
-// Played parts: particle systems, metaparticles, sequences, models, splashes, ground decals that don't change while
+// Played parts: particle systems, metaparticles, sequences, models, splashes, sounds, ground decals that don't change while
 // they play, and other effects by name. Other block types play without those parts and say so in the log, and so do
 // effects attached to the camera or the cursor, or kept to a size on the screen.
 
@@ -134,6 +135,7 @@ struct EffectPart {
     std::unique_ptr<ParticleEmitter> emitter;
     std::unique_ptr<MetaParticleEmitter> meta;
     std::unique_ptr<EffectSequence> sequence;
+    std::unique_ptr<EffectSound> sound;
     std::shared_ptr<PlayingEffect> child;
     const effects::ModelBlock* model = nullptr;
     bool modelShown = false;  // from its start until it is stopped
@@ -142,7 +144,7 @@ struct EffectPart {
     const effects::WaterBlock* water = nullptr;
     bool splashing = false;
     float splashClock = 0;
-    EmitterPlace parent;  // the emitter's parent place, which carries its particles, or a model's, a decal's or a splash's place in the world
+    EmitterPlace parent;  // the emitter's parent place, which carries its particles, or a model's, a sound's, a decal's or a splash's place in the world
     std::array<float, 4> modelColour{1, 1, 1, 1};  // red, green, blue and alpha
     std::array<float, 2> rate{1, 1}, size{1, 1}, alpha{1, 1};  // by level of detail: this level's and the next's
 
@@ -204,6 +206,9 @@ public:
     void setConditions(const EffectConditions& conditions) { conditions_ = conditions; }
     const EffectConditions& conditions() const { return conditions_; }
 
+    // Where sounds made from now on go. It must outlive the player.
+    void setSoundOutput(EffectSoundOutput* output) { soundOutput_ = output; }
+
     // Moves every effect on. Effects run on `gameSeconds` unless they have the realTime keyword.
     void update(float gameSeconds, float realSeconds);
 
@@ -230,6 +235,7 @@ private:
     std::vector<std::shared_ptr<PlayingEffect>> effects_;
     std::vector<WaterSplash> splashes_;
     EffectConditions conditions_;
+    EffectSoundOutput* soundOutput_ = nullptr;
     std::uint32_t particleTarget_ = 10000;
     bool hasCamera_ = false;
     std::array<float, 3> eye_{}, forward_{}, up_{};

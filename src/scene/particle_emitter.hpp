@@ -55,6 +55,9 @@ struct EffectConditions {
     // None on a lot yet. The game gives a lot its ground too, with the water at 0.
     const EffectTerrain* terrain = nullptr;
     const EffectSurfaces* surfaces = nullptr;  // a lot's floors and walls, none elsewhere
+    // The camera's sides, as unit directions in the world. Particles with a head start take it across the view.
+    bool hasCamera = false;
+    std::array<float, 3> cameraRight{}, cameraUp{};
 };
 
 struct Particle {
@@ -64,6 +67,9 @@ struct Particle {
     float size = 1, aspect = 1, rotation = 1, alpha = 1;  // its random factors, set when it starts
     std::array<float, 3> pivot{0.5f, 0.5f, 0};
     std::array<float, 3> colour{1, 1, 1};
+    float secondRotation = 1, spiralRadius = 1, spiralTurn = 1;
+    std::array<float, 3> facing{};  // the direction a still shape lines up along
+    std::array<float, 3> pathPosition{}, pathVelocity{};  // where its path had it last, before the emitter places it
 };
 
 class ParticleEmitter {
@@ -103,6 +109,7 @@ public:
 
     // True from start until stopped and every particle is gone.
     bool running() const { return running_; }
+    float playedSeconds() const { return static_cast<float>(played_); }
     const std::vector<Particle>& particles() const { return particles_; }
 
     // The size factor of particles already alive, which only a block with kScaleExisting changes.
@@ -130,8 +137,9 @@ private:
     void flow(float seconds);
     void emit(float seconds);
     void walk(float seconds);
-    void placeAttractors();
-    bool pull(const Particle& particle, std::array<float, 3>& force);
+    bool followPath(Particle& particle) const;
+    void joinPath(Particle& particle, std::array<float, 3>& velocity) const;
+    void headStart(Particle& particle, float speed) const;
 
     const effects::ParticleBlock& block_;
     bool playable_ = false;
@@ -140,6 +148,9 @@ private:
     std::vector<std::array<float, 3>> deaths_;
     std::vector<EffectHit> hits_;
     const EffectSurfaces* surfaces_ = nullptr;
+    bool hasCamera_ = false;
+    std::array<float, 3> cameraRight_{}, cameraUp_{};
+    double played_ = 0;  // seconds since it was started, for the block's waves
     EmitterPlace place_, parent_;
     EmitterScales scales_;
     std::array<float, 3> lastPosition_{};

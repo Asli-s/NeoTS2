@@ -16,9 +16,8 @@ class PlayingEffect;
 
 // A particle system whose particles are whole visual effects, by name: each one plays its effect where it
 // flies, sized, turned and faded over its life. With a terrain, particles can start on the ground or the water,
-// only at some depths, keep inside it, steer away from shallows and stay above the ground. Not played yet:
-// attractors, screw motion, alignment along x or z and the screen's edge. A block using them plays without
-// them and says so in the log.
+// only at some depths, keep inside it, steer away from shallows and stay above the ground. The screen's edge isn't
+// played yet, and a block using it says so in the log.
 class MetaParticleEmitter {
 public:
     // Keeps references to `block` and `player`, which must outlive the emitter. `nesting` is how many
@@ -84,7 +83,7 @@ private:
     std::array<float, 3> fromWorld(const std::array<float, 3>& at) const;
     std::array<float, 3> turnToWorld(const std::array<float, 3>& direction) const;
     std::array<float, 3> turnFromWorld(const std::array<float, 3>& direction) const;
-    const std::vector<effects::MetaParticleBlock::PathPoint>& path() const { return path_.empty() ? block_.path : path_; }
+    const std::vector<effects::PathPoint>& path() const { return path_.empty() ? block_.path : path_; }
     bool followPath(Particle& particle) const;
     void finish(Particle& particle);
     void playAt(const std::string& effect, const std::array<float, 3>& position);
@@ -92,6 +91,7 @@ private:
     void hold(float seconds);
     void burst(float seconds);
     void flow(float seconds);
+    std::array<float, 9> rotationAlong(const std::array<float, 3>& direction) const;
     void alignAlongFlight(Particle& particle, std::array<float, 9>& rotation) const;
     void moveEffects();
 
@@ -104,11 +104,12 @@ private:
     std::vector<std::shared_ptr<PlayingEffect>> dying_;  // effects of dead particles, still finishing
     std::array<Pull, 2> sharedPulls_;
     std::array<float, 3> acceleration_{};
+    std::vector<std::array<float, 3>> attractorPoints_;  // where each attractor is now
     EmitterPlace own_, parent_;
     const EffectTerrain* terrain_ = nullptr;
     const EffectSurfaces* surfaces_ = nullptr;
     double clock_ = 0;      // cycles played
-    double played_ = 0;     // seconds played since it was made, for the block's waves
+    double played_ = 0;     // seconds since it was started, for the block's waves
     double clockRate_ = 1;  // cycles per second
     std::uint32_t cycle_ = 0;
     float owed_ = 0;   // the part of a particle not yet made
@@ -118,7 +119,7 @@ private:
     int budget_ = 0;   // small steps left in this update, a guard against broken files
     std::string picture_;
     int firstFrame_ = -1;
-    std::vector<effects::MetaParticleBlock::PathPoint> path_;  // given by setPath
+    std::vector<effects::PathPoint> path_;  // given by setPath
     bool running_ = false;
     bool stopping_ = false;
     bool hardStopped_ = false;

@@ -122,7 +122,12 @@ public:
     // does not play.
     std::uint32_t playUi(std::string_view name);
     std::uint32_t playUiId(std::uint32_t id);
+    // Stops a sound at once, and `end` lets it fade out as its track says.
     void stop(std::uint32_t id);
+    void end(std::uint32_t id);
+    // An effect's sound at a place in the world, by its track's id. Its id, 0 when it does not play.
+    std::uint32_t playEffect(std::uint32_t track, const Vec3& position);
+    void move(std::uint32_t id, const Vec3& position);
 
     // Plays a track by name, waiting for indexing first and for the sound to end, for
     // --play-sound. Its length in seconds, 0 when nothing played.
