@@ -1209,7 +1209,8 @@ private:
         // clip started in a slot hangs from the slot's bone as it is now (`hung`), so a driver whose
         // clip starts as the car drives in stays in the seat. One started as the Sim snaps into a
         // carrier's slot (`snapped`, the bone not posed with it yet) plays right at that bone, as the
-        // game hangs a carried Sim. A newborn's clips start while the birth turns that bone fast.
+        // game hangs a carried Sim. A newborn's clips start while the birth turns that bone fast. Out of
+        // the world nothing is kept yet.
         void noteStarts(const ts2::sim::SimObject& object, const ts2::scene::Transform& place, bool walks,
                         const std::optional<ts2::scene::Transform>& hung, bool snapped, std::pair<std::int16_t, std::int16_t> holderSlot);
         // Where and on which storey its lights were last picked.

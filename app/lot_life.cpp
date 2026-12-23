@@ -252,6 +252,11 @@ void LotLife::OwnAnimations::noteStarts(const ts2::sim::SimObject& object, const
                            [&](const ts2::sim::PlayingOverlay& o) { return o.startMs == s.startMs && o.name == s.name; });
     };
     std::erase_if(started, [&](const auto& s) { return !drawn(s); });
+    // Out of the world the Sim has no place (see placeSim). Its clips take the place it has once it is
+    // back, so a taxi driver snapped into the seat while the car is still off the lot sits at the seat.
+    if (object.x == ts2::sim::kOffLot || object.y == ts2::sim::kOffLot) {
+        return;
+    }
     const auto note = [&](const std::string& name, double startMs) {
         if (std::none_of(started.begin(), started.end(), [&](const auto& s) { return s.startMs == startMs && s.name == name; })) {
             Started& s = started.emplace_back(Started{name, startMs, place});
