@@ -12,6 +12,7 @@
 #include "type_picker_dialog.hpp"
 #include "sim_picker_dialog.hpp"
 #include "destination_dialog.hpp"
+#include "apartment_choice_dialog.hpp"
 #include "college_dialogs.hpp"
 #include "season_chooser.hpp"
 #include "sub_hood_chooser.hpp"
@@ -467,12 +468,12 @@ private:
     // Whether one of the game's dialogs is open over the lot or the neighborhood: the quit box, an
     // object error, the naming dialog, the phone book, the type picker, the appearance editor, a
     // message box, the "Saving Lot" box, a pack's Welcome dialog, the college dialogs, a placed
-    // lot's naming or the move-in question. The camera stays put meanwhile.
+    // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
                simPicker_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
-               secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || createSimAsk_.isOpen() ||
+               secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
                createSimMessage_.isOpen() || (createSim_ && createSim_->turnOns.isOpen());
     }
     // Typing goes on in the naming dialog after the cheat window closes over it.
@@ -493,14 +494,21 @@ private:
     void answerBulldoze(bool yes);
     // Bulldozes the lot the question was answered Yes for, once the box has been drawn.
     void runShownBulldoze();
-    // A click on a lot while a household is chosen in the family bin: the game's question whether to
-    // move it in, with the cost. A lot it can't move into takes no click. On a lived-in lot, the
-    // question whether to combine the two, or the message why not.
+    // A click on a lot while a household is chosen in the family bin: the question whether to move it
+    // in, with the cost, or to combine it with the household living there, or the message why it
+    // can't. In an apartment building the player first picks an empty apartment or a tenant to join.
     void moveInClicked(std::uint32_t lot);
-    void combineClicked(std::uint32_t lot, const app::NeighborhoodUi::BinItem& family, const app::NeighborhoodUi::LotCard& card);
+    void showMoveInRefusal(ts2::sim::MoveInRefusal refusal, const std::string& moving, const std::string& livingThere);
+    void askToMoveIn(std::uint32_t lot, const app::NeighborhoodUi::BinItem& family, const app::NeighborhoodUi::LotCard& card);
+    void askToCombine(std::uint32_t lot, const app::NeighborhoodUi::BinItem& family, std::uint32_t with, const std::string& livingThere);
+    void openMoveInAsk(const std::string& text);
+    void apartmentAnswer(app::ApartmentChoiceDialog::Answer answer);
+    void joinTenantClicked();
     // The question answered: Yes enters the lot with the household moving in, or combines the two
-    // behind the "Combining Households" box.
+    // behind the "Combining Households" box. In a building it enters a new apartment.
     void answerMoveIn(bool yes);
+    // Makes an apartment in a building for a household and saves it. Returns its lot, 0 when it failed.
+    std::uint32_t makeApartment(std::uint32_t building, std::uint32_t family);
     // Combines the households the question was answered Yes for, once the box has been drawn.
     void runShownCombine();
     // A click while a sub-neighborhood chooser or its create dialog shows.
@@ -656,7 +664,7 @@ private:
     std::vector<std::uint8_t> hoodShown();
     // Shows the neighborhood's instances as hoodShown says.
     void showHoodInstances();
-    void showLotCard(std::uint32_t lot);
+    void showLotCard(std::uint32_t lot, bool join = false);
     // Where a lot's centre is on screen, in UI units, at its height less 2 as the game projects it.
     std::optional<std::array<int, 2>> lotCentreOnUi(std::uint32_t lot) const;
     void showLotTag();
@@ -1408,6 +1416,8 @@ private:
     app::SavingPopup bulldozingPopup_{app::SavingPopup::kBulldozingLot};  // shown while a lot is bulldozed
     std::uint32_t bulldozeLot_ = 0;  // the lot the open box or the shown bulldoze is for
     app::DialogBox moveInAsk_;  // "Move %s family into this lot?" with the cost
+    app::ApartmentChoiceDialog apartmentChoice_;
+    std::uint32_t apartmentBuilding_ = 0;  // the building the open choice is for
     std::uint32_t moveInLot_ = 0;  // the lot the open move-in question is for
     app::MoveIn moveIn_;           // and the household and cost it asks about
     std::uint32_t combineWith_ = 0;  // the lot's household an open question would add the chosen one to

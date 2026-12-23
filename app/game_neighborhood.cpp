@@ -475,87 +475,6 @@ void Game::answerBulldoze(bool yes) {
     bulldozeFrames_ = 2;
 }
 
-// Apartments, dorms and other lot kinds are not done yet, so those lots take no click.
-void Game::moveInClicked(std::uint32_t lot) {
-    constexpr std::uint32_t kMoveInAskText = 0x00820006, kMoveInCostText = 0x00820007;  // string ids, leakcheck: ok
-    constexpr std::uint32_t kUiText = 0x7FA7DC7C, kYesText = 0x008E0003, kNoText = 0x008E0004;  // string ids, leakcheck: ok
-    constexpr std::uint32_t kForSaleIcon = 0xA9601494;
-    constexpr std::uint8_t kResidential = 0;
-    const app::NeighborhoodUi::BinItem* family = hoodUi_.movingFamily();
-    const auto* card = hoodUi_.card(lot);
-    if (family == nullptr || card == nullptr || card->lotType != kResidential || card->apartmentLot) {
-        return;
-    }
-    if (card->family != 0) {
-        combineClicked(lot, *family, *card);
-        return;
-    }
-    if (!hoodUi_.canMoveInto(*card, *family)) {
-        return;
-    }
-    endCameraDrag();
-    combineWith_ = 0;
-    moveInLot_ = lot;
-    moveIn_ = app::MoveIn{family->household, static_cast<std::int32_t>(*card->value)};
-    const std::string text = withValue(data_.text(kNeighborhoodText, kMoveInAskText), family->familyName) + "\n" +
-                             data_.text(kNeighborhoodText, kMoveInCostText) + ts2::content::moneyText(*card->value);
-    const auto picture = data_.image(kImages, kForSaleIcon);
-    moveInAsk_.open(screen_, uiWidth_, uiHeight_, {}, text, {{kYesButton, data_.text(kUiText, kYesText)}, {kNoButton, data_.text(kUiText, kNoText)}},
-                    picture ? &*picture : nullptr);
-}
-
-void Game::combineClicked(std::uint32_t lot, const app::NeighborhoodUi::BinItem& family, const app::NeighborhoodUi::LotCard& card) {
-    constexpr std::uint32_t kCombineAskText = 0x00C90013, kTooManyText = 0x00C90014, kTooManyWithBabiesText = 0x00C9001D;  // string ids, leakcheck: ok
-    constexpr std::uint32_t kNoHumansText = 0x00C90023, kAwayText = 0x00D20017;  // string ids, leakcheck: ok
-    constexpr std::uint32_t kUiText = 0x7FA7DC7C, kYesText = 0x008E0003, kNoText = 0x008E0004, kOkText = 0x008E0001;  // string ids, leakcheck: ok
-    constexpr std::uint32_t kForSaleIcon = 0xA9601494, kAwayIcon = 0xA9601497;
-    constexpr std::uint32_t kOkButton = 2;
-    endCameraDrag();
-    using Refusal = ts2::sim::CombineRefusal;
-    const Refusal refusal = ts2::sim::combineRefusal(card.count, family.count, card.away, hoodUi_.householdLimits());
-    if (refusal != Refusal::None) {
-        std::string text;
-        if (refusal == Refusal::Away) {
-            text = withValue(withValue(data_.text(kNeighborhoodText, kAwayText), card.name), family.familyName);
-        } else if (refusal == Refusal::TooMany) {
-            text = withValue(data_.text(kNeighborhoodText, kTooManyText), family.familyName);
-        } else if (refusal == Refusal::TooManyWithBabies) {
-            text = data_.text(kNeighborhoodText, kTooManyWithBabiesText);
-        } else {
-            text = data_.text(kNeighborhoodText, kNoHumansText);
-        }
-        const auto picture = refusal == Refusal::Away ? data_.image(kImages, kAwayIcon) : std::nullopt;
-        hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, text, {{kOkButton, data_.text(kUiText, kOkText)}}, picture ? &*picture : nullptr);
-        return;
-    }
-    moveInLot_ = lot;
-    combineWith_ = card.family;
-    moveIn_ = app::MoveIn{family.household, 0};
-    const std::string text = withValue(withValue(data_.text(kNeighborhoodText, kCombineAskText), family.familyName), card.name);
-    const auto picture = data_.image(kImages, kForSaleIcon);
-    moveInAsk_.open(screen_, uiWidth_, uiHeight_, {}, text, {{kYesButton, data_.text(kUiText, kYesText)}, {kNoButton, data_.text(kUiText, kNoText)}},
-                    picture ? &*picture : nullptr);
-}
-
-void Game::answerMoveIn(bool yes) {
-    moveInAsk_.close(screen_);
-    const std::uint32_t lot = std::exchange(moveInLot_, 0);
-    const std::uint32_t with = std::exchange(combineWith_, 0);
-    if (!yes || lot == 0) {
-        return;
-    }
-    hoodUi_.hideCard();
-    hoodUi_.dropMovingFamily();
-    if (with != 0) {
-        combineMoving_ = moveIn_.family;
-        combineLot_ = with;
-        combiningPopup_.open(screen_, uiWidth_, uiHeight_);
-        combineFrames_ = 2;
-        return;
-    }
-    enterLot(lot, moveIn_);
-}
-
 void Game::runShownCombine() {
     if (combineFrames_ == 0 || --combineFrames_ > 0) {
         return;
@@ -996,13 +915,13 @@ void Game::showLotTag() {
     hoodUi_.showTag(lot, tagX, tagY);
 }
 
-void Game::showLotCard(std::uint32_t lot) {
+void Game::showLotCard(std::uint32_t lot, bool join) {
     if (neighborhoodCovered()) {
         return;
     }
     if (const auto ui = lotCentreOnUi(lot)) {
         drawMissingFamilyPicture(lot);
-        hoodUi_.showCard(lot, (*ui)[0], (*ui)[1]);
+        hoodUi_.showCard(lot, (*ui)[0], (*ui)[1], join);
     }
 }
 

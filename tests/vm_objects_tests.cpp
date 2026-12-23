@@ -980,8 +980,13 @@ void addToFamilyLeavesTheOldFamily() {
     }
     {
         SmallWorld w;
-        CHECK(join(w, {0x0D000009}, 9) == Outcome::Unsupported);
+        CHECK(join(w, {0x0D000009}, 3) == Outcome::Unsupported);
         CHECK(w.world.hasFamily(4) && w.world.neighborPersonValue(9, 0x3D) == 4);
+    }
+    {
+        SmallWorld w;  // out of an apartment
+        CHECK(join(w, {0x0D000009}, 9) == Outcome::True);
+        CHECK(!w.world.hasFamily(4) && w.world.lotChanges().at(20).flagsSet == 8 && w.world.placedLotOwner(20) == 0);
     }
     {
         SmallWorld w;

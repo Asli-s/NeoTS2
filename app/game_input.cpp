@@ -1340,6 +1340,10 @@ bool Game::questionKey(const pf::Event& e) {
         if (answers) {
             answerBulldoze(yes);
         }
+    } else if (inNeighborhood_ && apartmentChoice_.isOpen()) {
+        if (answers) {
+            apartmentAnswer(apartmentChoice_.key(screen_, e.key));
+        }
     } else if (inNeighborhood_ && moveInAsk_.isOpen()) {
         if (answers) {
             answerMoveIn(yes);
@@ -1653,7 +1657,7 @@ void Game::mouseEvent(const pf::Event& e) {
         down_ = false;
         const auto [ux, uy] = toUi(x, y);
         if (inNeighborhood_ && !neighborhoodCovered() && !hoodMessage_.isOpen() && !welcome_.isOpen() && !storyAlbum_.isOpen() && !bulldozeAsk_.isOpen() &&
-            !moveInAsk_.isOpen() && !bulldozingPopup_.isOpen() && !combiningPopup_.isOpen() && !colleges_.isOpen() && !collegeMaking_.valid() &&
+            !moveInAsk_.isOpen() && !apartmentChoice_.isOpen() && !bulldozingPopup_.isOpen() && !combiningPopup_.isOpen() && !colleges_.isOpen() && !collegeMaking_.valid() &&
             !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() && std::abs(x - downX_) < 4 && std::abs(y - downY_) < 4 &&
             !screen_.over(ux, uy)) {
             if (hoodUi_.tool() == app::NeighborhoodUi::Tool::Bulldoze) {
@@ -1729,6 +1733,10 @@ void Game::windowClicked(int window) {
     }
     if (const auto button = bulldozeAsk_.clicked(screen_, window)) {
         answerBulldoze(*button == kYesButton);
+        return;
+    }
+    if (apartmentChoice_.isOpen()) {
+        apartmentAnswer(apartmentChoice_.clicked(screen_, window));
         return;
     }
     if (const auto button = moveInAsk_.clicked(screen_, window)) {
@@ -1834,6 +1842,8 @@ void Game::windowClicked(int window) {
             const std::uint32_t lot = hoodUi_.lotToEnter();
             hoodUi_.hideCard();
             enterLot(lot);
+        } else if (action == app::NeighborhoodUi::Action::JoinTenant) {
+            joinTenantClicked();
         } else if (action == app::NeighborhoodUi::Action::RenameLot) {
             startRenamingLot();
         } else if (action == app::NeighborhoodUi::Action::PackageLot) {

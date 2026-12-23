@@ -13,16 +13,17 @@ namespace {
 
 constexpr const char* kFirstMaterialName = "lotoutline-res-corner1";
 
-// Adds the outline's materials to the scene, one for each of its pieces, and returns the first one's
-// index. A piece whose texture is missing keeps a see-through material.
+// Adds the outlines' materials to the scene, one for each piece of an ordinary lot's outline and then
+// of a dorm's, and returns the first one's index. A piece whose texture is missing keeps a
+// see-through material.
 int addOutlineMaterials(ts2::scene::Scene& scene, ts2::scene::Assets& assets) {
     // In the order of ts2::scene::OutlinePiece.
     constexpr std::array<const char*, ts2::scene::kOutlinePieces> kPieces{"corner1", "corner4", "corner3", "corner2", "edge4",  "edge3",
                                                                           "edge2",   "edge1",   "short4",  "short3",  "short2", "short1"};
     const int first = static_cast<int>(scene.materials.size());
-    for (const char* piece : kPieces) {
+    for (std::size_t i = 0; i < 2 * kPieces.size(); ++i) {
         ts2::scene::Material m;
-        m.name = std::string("lotoutline-res-") + piece;
+        m.name = std::string(i < kPieces.size() ? "lotoutline-res-" : "lotoutline-dorm-") + kPieces[i % kPieces.size()];
         m.color = {1, 1, 1, 0};
         m.alpha = ts2::scene::AlphaMode::Blend;
         m.unlit = true;
@@ -49,7 +50,7 @@ void Game::showMoveInOutlines() {
     const auto* family = hoodUi_.movingFamily();
     if (family != nullptr && scene.terrain && assets_.valid()) {
         for (const auto& footprint : hood_.stats.lotFootprints) {
-            if (const auto* card = hoodUi_.card(footprint.id); card != nullptr && hoodUi_.canMoveInto(*card, *family)) {
+            if (const auto* card = hoodUi_.card(footprint.id); card != nullptr && hoodUi_.moveInRefusal(*card, *family) == ts2::sim::MoveInRefusal::None) {
                 lots.push_back(footprint.id);
             }
         }
@@ -65,16 +66,19 @@ void Game::showMoveInOutlines() {
         if (outlines.firstMaterial < 0 || first >= scene.materials.size() || scene.materials[first].name != kFirstMaterialName) {
             outlines.firstMaterial = addOutlineMaterials(scene, *assets_.get());
         }
-        std::array<ts2::scene::Primitive, ts2::scene::kOutlinePieces> pieces;
+        std::array<ts2::scene::Primitive, ts2::scene::kOutlinePieces> pieces, dormPieces;
         for (const auto& footprint : hood_.stats.lotFootprints) {
             if (std::ranges::find(outlines.lots, footprint.id) != outlines.lots.end()) {
-                ts2::scene::addLotOutline(*scene.terrain, footprint, pieces);
+                const auto* card = hoodUi_.card(footprint.id);
+                const bool dorm = card != nullptr && card->lotType == ts2::sim::lot_type::kDorm;
+                ts2::scene::addLotOutline(*scene.terrain, footprint, dorm ? dormPieces : pieces);
             }
         }
-        for (std::size_t i = 0; i < pieces.size(); ++i) {
-            if (!pieces[i].indices.empty()) {
-                pieces[i].material = outlines.firstMaterial + static_cast<int>(i);
-                mesh.primitives.push_back(std::move(pieces[i]));
+        for (std::size_t i = 0; i < 2 * pieces.size(); ++i) {
+            auto& piece = i < pieces.size() ? pieces[i] : dormPieces[i - pieces.size()];
+            if (!piece.indices.empty()) {
+                piece.material = outlines.firstMaterial + static_cast<int>(i);
+                mesh.primitives.push_back(std::move(piece));
             }
         }
     }

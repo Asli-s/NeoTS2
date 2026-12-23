@@ -433,7 +433,7 @@ bool Execution::addToFamily() {
 // Takes a Sim out of `family` for "add to family", with temp 0 as the call leaves it. False when the
 // family doesn't list the Sim.
 bool Execution::leaveFamilyToJoin(std::uint32_t family, std::uint32_t guid) {
-    constexpr std::uint8_t kGreekHouse = 3, kApartment = 9;
+    constexpr std::uint8_t kGreekHouse = 3;
     constexpr std::uint32_t kFirstTownies = 32000;
     const std::optional<World::FamilyLotIds> lots = world().familyLotIds(family);
     if (!lots) {
@@ -441,8 +441,8 @@ bool Execution::leaveFamilyToJoin(std::uint32_t family, std::uint32_t guid) {
     }
     const std::optional<std::uint8_t> type = world().placedLotType(lots->home);
     const bool movesOut = lots->home != 0 && world().familyMemberGuids(family).size() < 2;
-    if (movesOut && (type == kGreekHouse || type == kApartment || world().lotNumber() == lots->home)) {
-        throw Stop{Outcome::Unsupported, "add to family: moving out of a Greek house, an apartment or the lot being played", std::to_string(family)};
+    if (movesOut && (type == kGreekHouse || world().lotNumber() == lots->home)) {
+        throw Stop{Outcome::Unsupported, "add to family: moving out of a Greek house or the lot being played", std::to_string(family)};
     }
     thread_.temps[0] = movesOut && !type ? static_cast<std::int16_t>(fundsOf(family)) : std::int16_t{0};
     if (movesOut && type) {
