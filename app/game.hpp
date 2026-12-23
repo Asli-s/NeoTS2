@@ -18,6 +18,7 @@
 #include "sub_hood_chooser.hpp"
 #include "make_neighborhood.hpp"
 #include "gift_codes_dialog.hpp"
+#include "send_to_college_dialog.hpp"
 #include "new_neighborhood_dialogs.hpp"
 #include "first_load.hpp"
 #include "change_appearance_dialog.hpp"
@@ -472,7 +473,8 @@ private:
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
                simPicker_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
-               lotUi_.designDialog().isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
+               lotUi_.designDialog().isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
+               sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
                createSimMessage_.isOpen() || (createSim_ && createSim_->turnOns.isOpen());
     }
@@ -1251,6 +1253,14 @@ private:
     bool previewEvent(const ts2::platform::Event& e);
     bool newNeighborhoodEvent(const ts2::platform::Event& e);
     bool giftCodesEvent(const ts2::platform::Event& e);
+    // The family bin's Send Sims to College (see game_send_to_college.cpp).
+    void openSendToCollege();
+    void updateSendToCollege(std::uint64_t ms);
+    bool sendToCollegeEvent(const ts2::platform::Event& e);
+    void sendToCollegeClicked(int window);
+    std::string sendSimsToCollege(const std::vector<std::int16_t>& picked, const std::string& name);
+    void showHoodMessage(const std::string& text);
+    const std::string& mainHoodName() const;
     // Opens Pets' gift codes once their button in an options menu was clicked.
     void updateGiftCodes(std::uint64_t ms);
     ts2::content::GiftRewards& giftRewards();
@@ -1344,6 +1354,14 @@ private:
     app::SubHoodChooser subHoods_;          // the chooser the preview's College button opens
     app::NewNeighborhoodDialogs newNeighborhood_;
     app::GiftCodesDialog giftCodes_;
+    struct CollegeTeens {
+        std::vector<ts2::sim::CollegeBound> sims;
+        std::vector<app::SendToCollegeDialog::Teen> teens;
+    };
+    app::SendToCollegeDialog sendToCollege_;
+    std::future<CollegeTeens> collegeTeensReading_;
+    std::vector<ts2::sim::CollegeBound> collegeSims_;  // those the open window offers
+    std::future<ts2::scene::OutfitCatalog> collegeOutfits_;
     std::optional<ts2::content::GiftRewards> giftRewards_;  // read when first needed
     std::future<app::MadeNeighborhood> hoodMaking_;
 

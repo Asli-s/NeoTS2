@@ -8,7 +8,9 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -23,12 +25,26 @@ public:
         // The line under the picked list, with %d for the limit. Empty hides it.
         std::string most;
     };
+    struct Style {
+        std::uint32_t script = 0x8C159242;
+        std::uint32_t mark = 0;  // a picture before the names of the `marked` Sims, none when 0
+        std::set<std::int16_t> marked;
+        PhoneBookDialog::Sort sort = PhoneBookDialog::Sort::Name;
+    };
 
     // `limit` is the most Sims that can be picked, none when 0 or less. An empty title or heading
     // keeps the script's own. False when the script is missing.
-    bool open(ts2::ui::Screen& screen, int width, int height, const Texts& texts, int limit, std::vector<Entry> entries);
+    bool open(ts2::ui::Screen& screen, int width, int height, const Texts& texts, int limit, std::vector<Entry> entries, Style style);
+    bool open(ts2::ui::Screen& screen, int width, int height, const Texts& texts, int limit, std::vector<Entry> entries) {
+        return open(screen, width, height, texts, limit, std::move(entries), Style{});
+    }
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return root_ >= 0; }
+    int root() const { return root_; }
+    // The Sim shown, null when no row is picked.
+    const Entry* chosen() const;
+    // The neighbors in the picked list, in its order.
+    std::vector<std::int16_t> picked() const;
     void updatePictures(ts2::ui::Screen& screen, const std::function<const ts2::tga::Pixels*(std::int16_t)>& pictureOf);
     // A released button or a click on a row. True when the dialog is answered: then `answer` is the
     // neighbors picked in the picked list's order, or nothing for Cancel.
@@ -55,6 +71,7 @@ private:
     int root_ = -1;
     int modalBefore_ = -1;
     int limit_ = 0;
+    Style style_;
     std::array<Side, 2> side_;  // the Sims to choose from, then those picked
 };
 

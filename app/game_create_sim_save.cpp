@@ -146,9 +146,6 @@ std::string Game::saveCreateSimFamily() {
     if (options_.lock == nullptr) {
         return "the save folder is not held by this game";
     }
-    if (create.college) {
-        return "saving a college household isn't done yet";
-    }
     if (!create.family) {
         return "no household id was free when Create a Sim opened";
     }
@@ -170,7 +167,8 @@ std::string Game::saveCreateSimFamily() {
             looks.push_back(member.state.look.look(catalog));
             lotLife_->setMadeLook(member.sim.neighbor, looks.back());
             const auto eyes = looks.back().data.properties.find("eyecolor");
-            sims.push_back({member.sim, member.state.look.firstName(), familyName, &looks.back().data, member.state.look.skin(),
+            // Students have last names of their own.
+            sims.push_back({member.sim, member.state.look.firstName(), create.college ? member.state.look.lastName() : familyName, &looks.back().data, member.state.look.skin(),
                             member.state.look.hairColour(), eyes != looks.back().data.properties.end() ? eyes->second : std::string(),
                             member.state.fromParents});
             if (!member.state.person.bio.empty()) {
@@ -185,7 +183,7 @@ std::string Game::saveCreateSimFamily() {
             const auto* part = ts2::scene::findPart(catalog, outfit);
             return part != nullptr ? part->product : 1u;
         };
-        ts2::sim::writeMadeFamily(hood, simulation, sims, family, familyName, false, productOf, catalog);
+        ts2::sim::writeMadeFamily(hood, simulation, sims, family, familyName, create.college, productOf, catalog);
         ts2::sim::NewCharacterFiles made = lotLife_->newCharacterFiles(openFolder_, true);
         if (!made.problem.empty()) {
             return made.problem;

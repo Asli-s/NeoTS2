@@ -157,6 +157,7 @@ void addHousehold(dbpf::PackageImage& hood, std::int16_t id, const NewHousehold&
     family.funds = family.funds2 = household.funds;
     family.members = household.members;
     family.id7 = household.album;
+    family.value8 = household.college ? 2 : 1;
     put(hood, {fami::kType, kPackageGroup, instance, 0}, fami::write(family));
     putFamilyFirst(hood, instance);
     // The name, then an empty description, in US English alone.

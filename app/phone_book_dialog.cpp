@@ -81,6 +81,10 @@ ts2::ui::Window markWindow(std::uint32_t image, int x, int y) {
 } // namespace
 
 int PhoneBookDialog::compare(const Entry& a, const Entry& b, Sort sort) {
+    if (sort == Sort::LastName) {
+        const int last = compareNames(a.last, b.last);
+        return last != 0 ? last : compareNames(a.first, b.first);
+    }
     return sort == Sort::Name ? compareByName(a, b) : sort == Sort::Relationship ? compareByRelationship(a, b) : compareByChemistry(a, b);
 }
 

@@ -12,14 +12,14 @@ namespace app {
 
 namespace {
 
-constexpr std::uint32_t kScripts = 0xA99D8A11, kImages = 0x499DB772, kScript = 0x8C159242;
+constexpr std::uint32_t kScripts = 0xA99D8A11, kImages = 0x499DB772;
 constexpr std::uint32_t kTitle = 0xD000, kAvailableHeading = 0xA000, kPickedHeading = 0xB000, kMost = 0xC000;
 constexpr std::uint32_t kAdd = 0x2000, kRemove = 0x1000, kOk = 0xAAAA, kCancel = 0xBBBB;
 constexpr std::uint32_t kPortraitFrame = 0x9000, kPortrait = 0x9002, kPortraitShape = 0xA9590995;
 // Each side's sort buttons are A-Z, relationship and chemistry.
 constexpr std::array<std::uint32_t, 2> kLists{0x5000, 0x6000};
 constexpr std::array<std::array<std::uint32_t, 3>, 2> kSorts{{{0x3000, 0x4000, 0xE000}, {0x7000, 0x8000, 0xF000}}};
-constexpr int kRowHeight = 20, kRowTextX = 4;
+constexpr int kRowHeight = 20, kRowTextX = 4, kMarkColumn = 15;
 constexpr std::array<std::uint32_t, 2> kFirstRowIds{0x00C30000, 0x00C38000};  // window ids, leakcheck: ok
 constexpr ListBoxRows::BarImages kBar{kImages, 0xA9591035, 0xA9591040};
 constexpr std::array<float, 4> kRowColor{5 / 255.0f, 6 / 255.0f, 113 / 255.0f, 1}, kPickedRowColor{0, 1, 0, 1};
@@ -30,15 +30,16 @@ PhoneBookDialog::Sort sortOf(std::size_t button) {
 
 } // namespace
 
-bool SimPickerDialog::open(ts2::ui::Screen& screen, int width, int height, const Texts& texts, int limit, std::vector<Entry> entries) {
+bool SimPickerDialog::open(ts2::ui::Screen& screen, int width, int height, const Texts& texts, int limit, std::vector<Entry> entries, Style style) {
     close(screen);
-    root_ = screen.load(kScripts, kScript, 0, 0);
+    style_ = std::move(style);
+    root_ = screen.load(kScripts, style_.script, 0, 0);
     if (root_ < 0) {
         return false;
     }
     modalBefore_ = screen.modal();
     limit_ = limit;
-    paintFills(screen, root_, kScripts, kScript);
+    paintFills(screen, root_, kScripts, style_.script);
     const auto set = [&](std::uint32_t id, const std::string& text) {
         if (!text.empty()) {
             screen.setText(screen.find(root_, id), text);
@@ -54,8 +55,8 @@ bool SimPickerDialog::open(ts2::ui::Screen& screen, int width, int height, const
         side_[s].list.attach(screen, screen.find(root_, kLists[s]), kRowHeight, kBar);
     }
     side_[0].entries = std::move(entries);
-    sortSide(screen, 0, Sort::Name);
-    sortSide(screen, 1, Sort::Name);
+    sortSide(screen, 0, style_.sort);
+    sortSide(screen, 1, style_.sort);
     pick(screen, 0, side_[0].entries.empty() ? std::nullopt : std::optional<std::size_t>(0));
     screen.move(root_, (width - screen.width(root_)) / 2, (height - screen.height(root_)) / 2);
     screen.raise(root_);
@@ -86,14 +87,27 @@ void SimPickerDialog::makeRows(ts2::ui::Screen& screen, std::size_t s) {
     }
     side.rows.clear();
     const int list = screen.find(root_, kLists[s]);
+    // The picture holds a button's four states side by side. The first is shown.
+    auto mark = style_.mark != 0 ? screen.data().image(kImages, style_.mark) : std::nullopt;
+    if (mark) {
+        mark = ts2::content::placed(*mark, mark->width / 4, mark->height, 0, 0);
+    }
+    const int textX = style_.mark != 0 ? kMarkColumn + kRowTextX : kRowTextX;
     for (std::size_t i = 0; i < side.entries.size(); ++i) {
         ts2::ui::Window row{{{"iid", "IGZWinBtn"}, {"winflag_visible", "yes"}, {"id", std::format("0x{:08x}", kFirstRowIds[s] + i)},
                              {"area", std::format("(0,0,{},{})", side.list.width(), kRowHeight)}, {"showcaption", "yes"},
                              {"font", "PhoneBooksListBox"}, {"colorfontnormal", "(5,6,113)"}, {"colorfonthilited", "(204,214,255)"},
-                             {"gutters", std::format("({},0,0,0)", kRowTextX)}, {"align", "left"}},
+                             {"gutters", std::format("({},0,0,0)", textX)}, {"align", "left"}},
                             {}};
         const int made = screen.addWindows({row}, 0, 0, list);
         screen.setText(made, fullName(side.entries[i].first, side.entries[i].last));
+        if (mark && style_.marked.contains(side.entries[i].neighbor)) {
+            const int width = static_cast<int>(mark->width), height = static_cast<int>(mark->height), y = (kRowHeight - height) / 2;
+            const int picture = screen.addWindows({{{{"iid", "IGZWinBMP"}, {"winflag_visible", "yes"}, {"area", std::format("(0,{},{},{})", y, width, y + height)}}, {}}},
+                                                  0, 0, made);
+            screen.setImage(picture, *mark);
+            screen.setPassive(picture);
+        }
         side.rows.push_back(made);
     }
     side.list.setRows(side.rows);
@@ -171,6 +185,23 @@ void SimPickerDialog::showPicked(ts2::ui::Screen& screen) {
     }
 }
 
+const SimPickerDialog::Entry* SimPickerDialog::chosen() const {
+    for (const Side& side : side_) {
+        if (side.picked) {
+            return &side.entries[*side.picked];
+        }
+    }
+    return nullptr;
+}
+
+std::vector<std::int16_t> SimPickerDialog::picked() const {
+    std::vector<std::int16_t> out;
+    for (const Entry& e : side_[1].entries) {
+        out.push_back(e.neighbor);
+    }
+    return out;
+}
+
 void SimPickerDialog::updatePictures(ts2::ui::Screen& screen, const std::function<const ts2::tga::Pixels*(std::int16_t)>& pictureOf) {
     if (root_ < 0) {
         return;
@@ -194,11 +225,7 @@ bool SimPickerDialog::clicked(ts2::ui::Screen& screen, int window, std::optional
     }
     const std::uint32_t id = screen.id(window);
     if (id == kOk) {
-        std::vector<std::int16_t> picked;
-        for (const Entry& e : side_[1].entries) {
-            picked.push_back(e.neighbor);
-        }
-        answer = std::move(picked);
+        answer = picked();
         return true;
     }
     if (id == kCancel) {

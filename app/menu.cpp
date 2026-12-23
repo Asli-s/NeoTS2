@@ -1525,6 +1525,11 @@ void Game::tickPanels(std::uint64_t now) {
             list->tick(now / 1'000'000);
         }
     }
+    if (sendToCollege_.isOpen()) {
+        for (auto* list : sendToCollege_.lists()) {
+            list->tick(now / 1'000'000);
+        }
+    }
     if (destination_.isOpen()) {
         destination_.list().tick(now / 1'000'000);
     }
@@ -1536,6 +1541,7 @@ void Game::tickPanels(std::uint64_t now) {
     }
     newNeighborhood_.tick(screen_, now / 1'000'000);
     updateGiftCodes(now / 1'000'000);
+    updateSendToCollege(now / 1'000'000);
     if (clickedTile_ && now - tileClickedAt_ > kDoubleClickNs) {
         chosen_ = *clickedTile_;
         clickedTile_.reset();

@@ -568,8 +568,7 @@ void Game::openCollegeChooser(std::uint32_t type) {
         hoodUi_.showOptions(false);
     }
     // The title names the main neighborhood, in a college too. Quit can't be pressed on a lot.
-    const std::string& name = openHood_ < hoods_.size() ? hoods_[openHood_].name : openName_;
-    if (!colleges_.openChooser(screen_, data_, uiWidth_, uiHeight_, name, chooserColleges(type), !inLot_, type)) {
+    if (!colleges_.openChooser(screen_, data_, uiWidth_, uiHeight_, mainHoodName(), chooserColleges(type), !inLot_, type)) {
         closeCollegeChooser();
     }
 }
@@ -637,8 +636,7 @@ void Game::collegeAnswer(const app::CollegeDialogs::Answer& answer) {
         constexpr std::uint32_t kBonVoyage = 0x400;
         const bool addAll = (colleges_.type() == kUniversityType || colleges_.type() == kVacationType) &&
                             (ts2::content::installedPacksMask(ts2::content::inGameOrder(ts2::content::findProducts(install_))) & kBonVoyage) != 0;
-        const std::string& name = openHood_ < hoods_.size() ? hoods_[openHood_].name : openName_;
-        colleges_.openCreate(screen_, data_, uiWidth_, uiHeight_, std::move(templates), addAll, name);
+        colleges_.openCreate(screen_, data_, uiWidth_, uiHeight_, std::move(templates), addAll, mainHoodName());
     } else if (answer.kind == Kind::Play && !answer.college.empty() && !collegeMaking_.valid()) {
         if (!inLot_) {
             openCollege(answer.college, answer.collegeName);

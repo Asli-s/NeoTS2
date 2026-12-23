@@ -49,7 +49,7 @@ CharacterFiles characterFiles(const fs::path& neighborhood) {
     return files;
 }
 
-std::string nameIn(ts2::dbpf::Package& package) {
+std::pair<std::string, std::string> nameIn(ts2::dbpf::Package& package) {
     constexpr std::size_t kFirstName = 0, kSurname = 2;
     std::optional<std::uint32_t> strings;
     for (const auto& e : package.entries()) {
@@ -63,13 +63,18 @@ std::string nameIn(ts2::dbpf::Package& package) {
             const auto table = ts2::str::parse(package.read(e));
             const auto lines = table.inLanguage(ts2::str::textLanguage());
             const auto line = [&](std::size_t n) { return n < lines.size() ? lines[n]->value : std::string{}; };
-            return ts2::content::fullName(line(kFirstName), line(kSurname));
+            return {line(kFirstName), line(kSurname)};
         }
     }
     return {};
 }
 
 } // namespace
+
+std::pair<std::string, std::string> characterName(const fs::path& file) {
+    ts2::dbpf::Package package{file};
+    return nameIn(package);
+}
 
 std::shared_future<CharacterFiles> charactersOnDemand(const fs::path& neighborhood) {
     return std::async(std::launch::deferred, [neighborhood] { return characterFiles(neighborhood); }).share();
@@ -124,7 +129,8 @@ void completeCardSims(std::vector<CardSim>& sims, const CharacterFiles& files, c
         sim.file = file->second;
         try {
             ts2::dbpf::Package package{sim.file};
-            sim.name = nameIn(package);
+            const auto [first, last] = nameIn(package);
+            sim.name = ts2::content::fullName(first, last);
             if (!sim.portraitImage) {
                 continue;
             }

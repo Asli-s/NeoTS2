@@ -30,6 +30,10 @@
 
 namespace app {
 
+// The game's tuning list for families and lots, none when it can't be read. It opens a large package,
+// so it is for a thread that can wait.
+std::optional<ts2::fcns::Tunings> familyTunings(const std::filesystem::path& install);
+
 // The game's panels over a neighborhood: the puck in the bottom left corner, the top bar with the
 // neighborhood's name, and the bins the puck opens (families without a home, lots to place), placed
 // as the game places them.
@@ -138,6 +142,8 @@ public:
     // Shows each top bar sub-neighborhood chooser's version for whether the neighborhood in `folder`
     // has one of that kind, as after a college is made.
     void showSubNeighborhoodChoosers(const std::filesystem::path& folder);
+    // Lets the family bin's Send Sims to College be clicked when there is a college.
+    void enableSendToCollege(const std::filesystem::path& folder);
     // The households read again after a save or a bulldoze wrote the neighborhood: the family bin,
     // the lots' cards and which lots are lived in. The other bins stay as they are.
     void takeHouseholds(Content content);
@@ -161,10 +167,12 @@ public:
     CreditsPanel& credits() { return credits_; }
     // The screen has a new size: what sits at its bottom edge moves with it.
     void setSize(int width, int height);
-    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, DayNight, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser, SeasonChooser, ReturnToMain, CreateFamily, RenameLot, PackageLot, Story, JoinTenant };
+    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, DayNight, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser, SeasonChooser, ReturnToMain, CreateFamily, SendToCollege, RenameLot, PackageLot, Story, JoinTenant };
     // A button released: what the player asked for.
     Action clicked(int window);
     bool collegeOpen() const;
+    // The neighborhood's character files by GUID, read when first asked for.
+    std::shared_future<CharacterFiles> characterFiles() const { return characters_; }
     // The tool the mouse works as in the neighborhood: one of the lots bin's (Move House is not
     // ported) or the decorations bin's placing.
     enum class Tool { None, MoveLot, Bulldoze, PlaceLot, Decorate };

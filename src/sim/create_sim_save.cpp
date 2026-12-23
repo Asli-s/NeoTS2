@@ -111,6 +111,7 @@ void writeMadeFamily(dbpf::PackageImage& hood, LotSimulation& simulation, std::s
     }
     household.funds = startingFunds(simulation.code(), members, college);
     household.album = newNumber(simulation);
+    household.college = college;
     addHousehold(hood, family, household);
     addWardrobe(hood, family, broughtOutfits(looks, catalog), newNumber(simulation), productOf);
     fillMadeHouseholdPackage(hood, world);

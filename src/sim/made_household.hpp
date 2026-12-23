@@ -44,6 +44,7 @@ struct NewHousehold {
     std::vector<std::uint32_t> members;  // the Sims' GUIDs
     std::int32_t funds = 0;
     std::uint32_t album = 0;
+    bool college = false;  // made in a college, whose family bin then lists it
 };
 
 // Writes the family record and name, in no lot, over an empty family's record and old wardrobe.

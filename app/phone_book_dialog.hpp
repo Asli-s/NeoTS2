@@ -29,7 +29,7 @@ public:
         // The chemistry sort's key. Not known yet, so 0 for everyone (see UI-60).
         int chemistry = 0;
     };
-    enum class Sort { Name, Relationship, Chemistry };
+    enum class Sort { Name, Relationship, Chemistry, LastName };
     // Below 0 when `a` comes first under `sort`.
     static int compare(const Entry& a, const Entry& b, Sort sort);
 

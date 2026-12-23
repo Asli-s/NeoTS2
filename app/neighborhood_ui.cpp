@@ -1,5 +1,6 @@
 #include "neighborhood_ui.hpp"
 
+#include "first_load.hpp"
 #include "neighborhood.hpp"
 
 #include "content/family_friends.hpp"
@@ -464,7 +465,8 @@ SavedLot savedLot(const fs::path& folder, const ts2::nhood::LotDescription& lot)
     return saved;
 }
 
-// The game's tuning list for families and lots (FCNS instance 4), or none when it can't be read.
+} // namespace
+
 std::optional<ts2::fcns::Tunings> familyTunings(const fs::path& install) {
     constexpr std::uint32_t kTunings = 0x46434E53, kGlobalGroup = 0x7FD46CD0, kFamilyTunings = 4;
     try {
@@ -483,6 +485,8 @@ std::optional<ts2::fcns::Tunings> familyTunings(const fs::path& install) {
     }
     return std::nullopt;
 }
+
+namespace {
 
 // One that can't be read is left out.
 std::map<std::uint32_t, ts2::business::Business> lotBusinesses(const fs::path& hoodPackage) {
@@ -1265,7 +1269,16 @@ NeighborhoodUi::Content NeighborhoodUi::read(const fs::path& hoodPackage, const 
             ts2::content::readUserProps(user).flag(kHouseInfoKey).value_or(false), hood ? readHouseholdLimits(install) : ts2::sim::HouseholdLimits{}};
 }
 
+// Sims can go to college when the neighborhood has one.
+void NeighborhoodUi::enableSendToCollege(const fs::path& folder) {
+    const bool any = hoodType_ == kUniversity || !subNeighborhoods(folder, kUniversity).empty();
+    for (const int button : childrenWithId(screen_, families_, kToCollege)) {
+        screen_.setEnabled(button, any);
+    }
+}
+
 void NeighborhoodUi::showSubNeighborhoodChoosers(const fs::path& folder) {
+    enableSendToCollege(folder);
     for (const int c : screen_.children(panel_)) {
         if (screen_.id(c) == kTopBar && screen_.visible(c)) {
             std::map<std::uint32_t, std::vector<int>> byId;
@@ -1346,8 +1359,8 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
     const auto college = childrenWithId(screen_, families_, kToCollege);
     for (std::size_t i = 0; i < college.size(); ++i) {
         screen_.setVisible(college[i], i == 0);
-        screen_.setEnabled(college[i], false);  // no college attached
     }
+    enableSendToCollege(folder);
     const int familyHolder = screen_.find(families_, kFamilyStripHolder);
     occupied_ = std::move(content.occupied);
     openStrip(familyStrip_, familyHolder, std::move(content.families), false);
@@ -1644,6 +1657,9 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
     }
     if ((id == kNewFamily || id == kNewStudents) && families_ >= 0 && screen_.parent(window) == families_) {
         return Action::CreateFamily;
+    }
+    if (id == kToCollege && families_ >= 0 && screen_.parent(window) == families_) {
+        return Action::SendToCollege;
     }
     if (screen_.parent(window) == puck_ && id == kPuckOptions) {
         showOptions(!screen_.visible(options_));

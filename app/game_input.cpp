@@ -970,8 +970,8 @@ bool Game::blockedWhileLoading(const pf::Event& e) {
 
 bool Game::openListEvent(const pf::Event& e) {
     std::vector<app::ListBoxRows*> lists;
-    if (simPicker_.isOpen()) {
-        const auto both = simPicker_.lists();
+    if (simPicker_.isOpen() || sendToCollege_.isOpen()) {
+        const auto both = simPicker_.isOpen() ? simPicker_.lists() : sendToCollege_.lists();
         lists.assign(both.begin(), both.end());
     } else if (app::ListBoxRows* list = phoneBook_.isOpen()     ? &phoneBook_.list()
                                         : typePicker_.isOpen()  ? &typePicker_.list()
@@ -1589,7 +1589,7 @@ void Game::handleEvent(const pf::Event& e) {
         return;
     }
     // The order matters: the first to take the event keeps it from the rest.
-    if (giftCodesEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
+    if (giftCodesEvent(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
         return;
     }
     if (familyTree_.isOpen() && e.type == pf::Event::Type::KeyDown && !e.repeat && e.key == pf::Key::Escape) {
@@ -1659,7 +1659,7 @@ void Game::mouseEvent(const pf::Event& e) {
     } else if (e.type == pf::Event::Type::MouseUp && e.button == pf::MouseButton::Left) {
         down_ = false;
         const auto [ux, uy] = toUi(x, y);
-        if (inNeighborhood_ && !neighborhoodCovered() && !hoodMessage_.isOpen() && !welcome_.isOpen() && !storyAlbum_.isOpen() && !bulldozeAsk_.isOpen() &&
+        if (inNeighborhood_ && !neighborhoodCovered() && !hoodMessage_.isOpen() && !sendToCollege_.isOpen() && !welcome_.isOpen() && !storyAlbum_.isOpen() && !bulldozeAsk_.isOpen() &&
             !moveInAsk_.isOpen() && !apartmentChoice_.isOpen() && !bulldozingPopup_.isOpen() && !combiningPopup_.isOpen() && !colleges_.isOpen() && !collegeMaking_.valid() &&
             !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() && std::abs(x - downX_) < 4 && std::abs(y - downY_) < 4 &&
             !screen_.over(ux, uy)) {
@@ -1705,6 +1705,10 @@ void Game::windowClicked(int window) {
     }
     if (seasonChooser_.isOpen()) {
         seasonChooserClicked(window);
+        return;
+    }
+    if (sendToCollege_.isOpen() && !hoodMessage_.isOpen()) {
+        sendToCollegeClicked(window);
         return;
     }
     if (giftCodes_.isOpen()) {
@@ -1845,6 +1849,9 @@ void Game::windowClicked(int window) {
             const std::uint32_t lot = hoodUi_.lotToEnter();
             hoodUi_.hideCard();
             enterLot(lot);
+        } else if (action == app::NeighborhoodUi::Action::SendToCollege && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() &&
+                   !collegeMaking_.valid()) {
+            openSendToCollege();
         } else if (action == app::NeighborhoodUi::Action::JoinTenant) {
             joinTenantClicked();
         } else if (action == app::NeighborhoodUi::Action::RenameLot) {
