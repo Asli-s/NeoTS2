@@ -1431,6 +1431,15 @@ public:
     std::optional<std::uint32_t> familyAtHomeOn(std::int32_t lot) const {
         return hood_ ? firstFamilyAt(hood_->familyLots, lot) : std::nullopt;
     }
+    // The funds a lot opens with, whatever the lot itself saved: its household's, or on a trip those of
+    // the household living on the trip's home lot. 0 on a lot opened with neither.
+    std::int32_t openingFunds() const {
+        auto family = lotHousehold();
+        if (!family && lotTrip_.homeLot != 0) {
+            family = familyAtHomeOn(lotTrip_.homeLot);
+        }
+        return family ? familyFunds(*family).value_or(0) : 0;
+    }
     // A family's lots as CachedFamily reads them, or nothing for a family the neighborhood doesn't have.
     // A family added during this run has 0 for all three.
     struct FamilyLotIds {
@@ -1972,38 +1981,65 @@ public:
     // The asker's answer once given: the neighbor picked, or 0 for Cancel. Nothing while it waits.
     // 0 too when the asker has none, which only a broken caller can see.
     std::optional<std::int16_t> takePhoneBookAnswer(std::int16_t asker) { return phoneBooks_.take(asker, 0); }
-    // "Where would you like to go?" (Dialog type 0x1E, asked as a taxi or car arrives for a trip):
-    // the lots of types 1 (community) and 5 placed in the neighborhood of the lot being played,
-    // other than that lot, to pick one from. Not known yet: the order the game lists them in, its
-    // list of other neighborhoods and the rules in a vacation neighborhood. Asking and the order of
-    // requests work as for the phone book. With asking off the dialog waits a tick and is true,
-    // leaving temps 0 and 1 as they were.
-    struct DestinationRequest {
-        std::int16_t asker = 0;
+    // "Where would you like to go?" (Dialog type 0x1E, asked as a taxi or car arrives for a trip) and
+    // "Where would you like to move the grave?" (type 0x1D): the neighborhoods to pick from, the main
+    // one first, each with its lots. Asking and the order of requests work as for the phone book. With
+    // asking off the dialog waits a tick and is true, leaving temps 0 and 1 as they were.
+    struct DestinationPlace {
         std::int32_t neighborhood = 0;
         std::vector<std::int32_t> lots;
+    };
+    struct DestinationRequest {
+        std::int16_t asker = 0;
+        std::vector<DestinationPlace> places;
         // The line over the lists: string table 0x12D of this group, numbered from 1, 0 for none.
         std::uint32_t textGroup = 0;
         std::uint16_t message = 0;
-        bool grave = false;  // asks where to move a grave (Dialog type 0x1D)
+        // Trip, a grave's new lot (type 0x1D), a booked vacation's lodging (0x47), any lot (0x44), a
+        // community lot (0x25) or vacation home (0x43) to buy, a lot of the asker's own (0x27) or one
+        // to give to another Sim (0x26).
+        enum class Kind { Trip, Grave, Lodging, Anywhere, BuyCommunityLot, BuyVacationHome, OwnLot, TransferLot };
+        Kind kind = Kind::Trip;
+        bool onVacation = false;  // a lodging asked for from a vacation place
     };
-    struct Destination {
-        std::int32_t neighborhood = 0, lot = 0;
+    // What decides which neighborhoods and lots a traveller may pick.
+    struct DestinationQuery {
+        bool grave = false;
+        std::int32_t type = 0;       // only neighborhoods of this type, 0 for any
+        std::uint32_t family = 0;    // the household being played
+        bool hobbyMember = false;    // the traveller is a member of a secret hobby lot
+        std::uint32_t hobbies = 0;   // and of which hobbies' (see hobbyLotMemberships)
+        bool secretLotMap = false;   // the traveller holds the map to the vacation place's secret lot
     };
-    std::vector<std::int32_t> communityLotsToVisit() const {
-        constexpr std::uint8_t kCommunityLot = 1, kListedToo = 5;
+    // A trip leads to the main neighborhood and its sub-neighborhoods. A vacation place offers only
+    // its own lots and is not offered elsewhere, and colleges are offered only to students. On
+    // vacation without lodging, hotels and the household's own lots are the only choice.
+    std::vector<DestinationPlace> placesToVisit(const DestinationQuery& query) const;
+    // Where a household can lodge: the hotels and its own lots of every vacation place, or of the one
+    // it is in.
+    std::vector<DestinationPlace> lodgingToBook(std::uint32_t family) const;
+    // What the windows for buying, selling and any lot list for a Sim (see DestinationRequest::Kind).
+    // Community lots on sale are those the Sim doesn't own, outside colleges and vacation places, and
+    // vacation homes on sale are the homes of vacation places. Lots owned by others are listed too.
+    std::vector<DestinationPlace> lotsToDeal(DestinationRequest::Kind kind, std::int16_t neighbor) const;
+    // The lots a household that reached a neighborhood without naming one can go on to: its community
+    // lots, or in a vacation place, while it has no lodging, the hotels and its own homes.
+    struct ArrivalLots {
+        bool lodging = false;
         std::vector<std::int32_t> lots;
-        if (!hood_) {
-            return lots;
-        }
-        const std::optional<std::int32_t> open = lotNumber_ ? placedLotNeighborhood(*lotNumber_) : hood_->id;
-        for (const auto& [id, type] : hood_->lotTypes) {
-            if ((type == kCommunityLot || type == kListedToo) && id != lotNumber_ && placedLotNeighborhood(id) == open) {
-                lots.push_back(id);
-            }
-        }
-        return lots;
-    }
+    };
+    ArrivalLots arrivalLots(std::int32_t neighborhood, std::uint32_t family) const;
+    // The neighborhood of the lot being played.
+    std::optional<std::int32_t> openNeighborhood() const { return lotNumber_ ? placedLotNeighborhood(*lotNumber_) : hood_ ? std::optional(hood_->id) : std::nullopt; }
+    // Whether a Sim of the household owns the lot. On a trip the household is the one whose home the
+    // trip started from.
+    bool householdOwnsLot(std::uint32_t family, std::int32_t lot) const;
+    bool isVacationPlace(std::int32_t neighborhood) const;
+    // The hobbies whose secret lot a neighbor is a member of, bit 0 the first hobby.
+    std::uint32_t hobbyLotMemberships(std::int16_t neighbor);
+    struct Destination {
+        std::int32_t neighborhood = 0, lot = 0;  // lot 0 for the neighborhood itself
+    };
     void setAsksDestination(bool asks) { asksDestination_ = asks; }
     bool asksDestination() const { return asksDestination_; }
     void askDestination(DestinationRequest request) { destinations_.ask(std::move(request)); }
@@ -2015,6 +2051,30 @@ public:
     std::optional<std::optional<Destination>> takeDestinationAnswer(std::int16_t asker) {
         return destinations_.take(asker, std::nullopt);
     }
+    // "Choose Vacation Benefits" (Dialog type 0x4A): a party home from a good vacation spends points on
+    // six benefits, each Sim for themself. Asking and the order of requests work as for the phone book.
+    // With asking off the dialog waits a tick and is true, and nobody gets a benefit.
+    struct VacationBenefitsRequest {
+        struct Traveller {
+            std::int16_t neighbor = 0;
+            bool child = false, bigfoot = false;  // some benefits do nothing for them
+        };
+        std::int16_t asker = 0;
+        std::int16_t points = 0;  // for each Sim
+        std::uint32_t textGroup = 0;
+        std::vector<Traveller> travellers;
+    };
+    static constexpr std::size_t kVacationBenefits = 6;
+    struct VacationBenefits {
+        std::int16_t neighbor = 0;
+        std::array<bool, kVacationBenefits> chosen{};
+    };
+    void setAsksVacationBenefits(bool asks) { asksVacationBenefits_ = asks; }
+    bool asksVacationBenefits() const { return asksVacationBenefits_; }
+    void askVacationBenefits(VacationBenefitsRequest request) { vacationBenefits_.ask(std::move(request)); }
+    const VacationBenefitsRequest* vacationBenefitsAsked() const { return vacationBenefits_.shown(); }
+    void answerVacationBenefits(std::vector<VacationBenefits> chosen) { vacationBenefits_.answer(std::move(chosen)); }
+    std::optional<std::vector<VacationBenefits>> takeVacationBenefitsAnswer(std::int16_t asker) { return vacationBenefits_.take(asker, {}); }
     // The object type picker (Dialog type 0x34, "Call Sim Options" and the service phone book):
     // object types listed by catalog name, to pick one from. Asking and the order of requests work
     // as for the phone book. With asking off the dialog waits a tick and is true.
@@ -2054,6 +2114,24 @@ public:
     std::optional<std::optional<std::vector<std::int16_t>>> takeSimPickerAnswer(std::int16_t asker) {
         return simPickers_.take(asker, std::nullopt);
     }
+    // "Trip Planning" (Dialog type 0x45) and the newlyweds' box (0x4C), with the friends who can come.
+    struct TripPlanRequest {
+        std::int16_t asker = 0;
+        std::vector<std::int16_t> friends;
+        std::int16_t today = 0;  // the weekday, 0 Monday
+        bool honeymoon = false;
+    };
+    struct TripPlan {
+        std::vector<std::int16_t> guests;
+        std::int16_t startDay = 0, days = 0;
+        std::int32_t airfare = 0;
+    };
+    void setAsksTripPlan(bool asks) { asksTripPlan_ = asks; }
+    bool asksTripPlan() const { return asksTripPlan_; }
+    void askTripPlan(TripPlanRequest request) { tripPlans_.ask(std::move(request)); }
+    const TripPlanRequest* tripPlanAsked() const { return tripPlans_.shown(); }
+    void answerTripPlan(std::optional<TripPlan> plan) { tripPlans_.answer(std::move(plan)); }
+    std::optional<std::optional<TripPlan>> takeTripPlanAnswer(std::int16_t asker) { return tripPlans_.take(asker, std::nullopt); }
     // The appearance editor (Dialog type 0x15, Change Appearance at a mirror or dresser) for the Sim
     // that runs it. Asking and the order of requests work as for the phone book. With asking off the
     // dialog waits a tick and is true, as OK on an unchanged look would be.
@@ -2771,13 +2849,16 @@ private:
     };
     std::vector<NameRequest> nameRequests_;  // in the order asked
     bool asksPhoneBook_ = false, asksTypePicker_ = false, asksMessages_ = false, declinesGameTips_ = false,
-         asksChangeAppearance_ = false, asksDestination_ = false, asksPlanOutfit_ = false, asksSimPicker_ = false, asksBusinessOutfit_ = false,
+         asksChangeAppearance_ = false, asksDestination_ = false, asksPlanOutfit_ = false, asksSimPicker_ = false, asksTripPlan_ = false, asksBusinessOutfit_ = false,
          asksSuggestOutfit_ = false,
          asksBuyClothes_ = false,
          createSimLot_ = false;
     DialogQueue<PhoneBookRequest, std::int16_t> phoneBooks_;     // answers: the neighbor, 0 for Cancel
     DialogQueue<DestinationRequest, std::optional<Destination>> destinations_;  // answers: none for Cancel
     DialogQueue<TypePickerRequest, std::uint32_t> typePickers_;  // answers: the GUID, 0 for Cancel
+    DialogQueue<TripPlanRequest, std::optional<TripPlan>> tripPlans_;  // answers: none for Cancel
+    DialogQueue<VacationBenefitsRequest, std::vector<VacationBenefits>> vacationBenefits_;
+    bool asksVacationBenefits_ = false;
     DialogQueue<SimPickerRequest, std::optional<std::vector<std::int16_t>>> simPickers_;  // answers: none for Cancel
     DialogQueue<ChangeAppearanceRequest, bool> changeAppearances_;  // answers: true for OK
     DialogQueue<PlanOutfitRequest, bool> planOutfits_;  // answers: true for OK

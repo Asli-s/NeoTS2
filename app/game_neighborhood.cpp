@@ -383,12 +383,17 @@ void Game::lotClicked(float x, float y) {
         moveInClicked(id);
         return;
     }
+    if (id != 0 && arrivalLotRefused(id)) {
+        clickedLot_ = 0;
+        hoodUi_.hideCard();
+        return;
+    }
     if (!hoodUi_.clickable(id)) {
         clickedLot_ = 0;
         hoodUi_.hideCard();
         return;
     }
-    if (!hoodUi_.binOpen() && (hoodUi_.forSale(id) || hoodUi_.communityType(id) != 0)) {
+    if (!arrival_ && !hoodUi_.binOpen() && (hoodUi_.forSale(id) || hoodUi_.communityType(id) != 0)) {
         clickedLot_ = 0;
         showEmptyLotMessage(id);
         return;
@@ -396,7 +401,7 @@ void Game::lotClicked(float x, float y) {
     const std::uint64_t now = ts2::platform::ticksNs();
     const auto& lived = hoodUi_.occupiedLots();
     if (clickedLot_ == id && now - clickedAt_ <= kDoubleClickNs &&
-        (hoodUi_.enterableEmpty(id) || std::find(lived.begin(), lived.end(), id) != lived.end())) {
+        (arrival_ || hoodUi_.enterableEmpty(id) || std::find(lived.begin(), lived.end(), id) != lived.end())) {
         clickedLot_ = 0;
         hoodUi_.hideCard();
         enterLot(id);
@@ -404,6 +409,38 @@ void Game::lotClicked(float x, float y) {
     }
     clickedLot_ = id;
     clickedAt_ = now;
+}
+
+const Game::Arrival* Game::arrival() {
+    if (arrival_ && arrival_->neighborhood != currentHoodId_) {
+        arrival_.reset();
+    }
+    return arrival_ ? &*arrival_ : nullptr;
+}
+
+// Says why a trip can't go on to a lot. False when it can, and with no trip.
+bool Game::arrivalLotRefused(std::uint32_t lot) {
+    constexpr std::uint32_t kUiText = 0x7FA7DC7C, kOkText = 0x008E0001, kVisitCommunity = 0x00870001;  // string ids, leakcheck: ok
+    constexpr std::uint32_t kHomeTaken = 0x02580010, kHotelTaken = 0x02580011, kPickLodging = 0x02580012, kLotTaken = 0x00D20005;  // string ids, leakcheck: ok
+    constexpr std::uint32_t kOkButton = 2;
+    const Arrival* here = arrival();
+    const auto* card = hoodUi_.card(lot);
+    if (here == nullptr || card == nullptr) {
+        return false;
+    }
+    const bool fits = std::ranges::find(here->choice.lots, static_cast<std::int32_t>(lot)) != here->choice.lots.end();
+    if (fits && !card->visited) {
+        return false;
+    }
+    std::string text;
+    if (!here->choice.lodging) {
+        text = fits ? data_.text(kNeighborhoodText, kLotTaken) : data_.text(kUiText, kVisitCommunity);
+    } else {
+        text = data_.text(kUiText, !fits ? kPickLodging : card->lotType == ts2::sim::lot_type::kHotel ? kHotelTaken : kHomeTaken);
+    }
+    endCameraDrag();
+    hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, text, {{kOkButton, data_.text(kUiText, kOkText)}}, nullptr);
+    return true;
 }
 
 // A community lot of type 1 has its own text. Others show the lot for sale's.

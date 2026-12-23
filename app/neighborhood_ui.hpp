@@ -89,6 +89,7 @@ public:
         std::uint8_t lotType = 0;   // the lot description's type
         bool movedOutOf = false;    // a household moved out of it (lot flag 8)
         bool owned = false;         // a neighbor owns the lot, as with an owned business
+        bool visited = false;       // a household is there now
         // From the top: the lot's season (0 spring to 3 winter), or each household's on a lived-in
         // apartment lot, then 4, an empty picture, when an apartment is free.
         std::vector<std::uint8_t> tagIcons;

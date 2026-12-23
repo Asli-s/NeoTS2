@@ -169,19 +169,23 @@ void PhoneBookDialog::makeRows(ts2::ui::Screen& screen) {
                             {}};
         const int made = screen.addWindows({row}, 0, 0, list);
         screen.setText(made, fullName(e.first, e.last));
-        // Each mark's picture is a strip of square frames: the first is shown.
-        auto mark = [&](std::uint32_t image, int x) {
-            const int window = screen.addWindows({markWindow(image, x, kMarkY)}, x, kMarkY, made);
-            const auto size = screen.imageSize(window);
-            screen.setImagePart(window, {0, 0, size[1], size[1]});
-        };
-        if (e.love || e.crush) {
-            mark(e.love ? kListLove : kListCrush, kLoveMarkX);
-        }
-        if (e.friendMark || e.enemy) {
-            mark(e.friendMark ? kListFriend : kListEnemy, kFriendMarkX);
-        }
+        addRowMarks(screen, made, e, kLoveMarkX, kFriendMarkX);
         rows_.push_back(made);
+    }
+}
+
+void PhoneBookDialog::addRowMarks(ts2::ui::Screen& screen, int row, const Entry& entry, int loveX, int friendX) {
+    // Each mark's picture is a strip of square frames. The first is shown.
+    const auto mark = [&](std::uint32_t image, int x) {
+        const int window = screen.addWindows({markWindow(image, x, kMarkY)}, x, kMarkY, row);
+        const auto size = screen.imageSize(window);
+        screen.setImagePart(window, {0, 0, size[1], size[1]});
+    };
+    if (entry.love || entry.crush) {
+        mark(entry.love ? kListLove : kListCrush, loveX);
+    }
+    if (entry.friendMark || entry.enemy) {
+        mark(entry.friendMark ? kListFriend : kListEnemy, friendX);
     }
 }
 

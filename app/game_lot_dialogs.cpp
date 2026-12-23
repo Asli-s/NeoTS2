@@ -9,6 +9,7 @@
 #include "lot_life.hpp"
 #include "names.hpp"
 
+#include "content/trip_booking.hpp"
 #include "content/ui_text.hpp"
 #include "diag/log.hpp"
 #include "formats/lot_description.hpp"
@@ -22,6 +23,7 @@
 #include <fstream>
 #include <future>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -59,6 +61,7 @@ void Game::openQuitBoxWithoutSaving(std::uint32_t group, std::uint32_t text, boo
 namespace {
 
 constexpr std::uint32_t kUiText = 0x7FA7DC7C;
+constexpr std::uint32_t kVacationTexts = 600;  // the UI text table of vacations
 constexpr std::uint32_t kExitLosesChanges = 0x00990011, kQuitLosesChanges = 0x00990012,  // string ids, leakcheck: ok
                         kExitWithoutSaving = 0x0099001F, kQuitWithoutSaving = 0x00990020,      // string ids, leakcheck: ok
                         kQuitAwayFromHome = 0x00D20013;                                        // a string id, leakcheck: ok
@@ -329,6 +332,35 @@ void Game::closeTypePicker() {
     typePicker_.close(screen_);
 }
 
+// The picker rows of `neighbors`, with the marks of what `asker` feels for them.
+std::vector<app::SimPickerDialog::Entry> Game::simEntries(std::int16_t asker, const std::vector<std::int16_t>& neighbors) {
+    // Relationship bits: crush 0, love 1, friend 4, best friend 5, enemy 7.
+    std::map<std::int16_t, app::LotLife::Relationship> relationships;
+    for (const auto& r : lotLife_->relationships(asker)) {
+        relationships[r.neighbor] = r;
+    }
+    std::vector<app::SimPickerDialog::Entry> entries;
+    for (const std::int16_t neighbor : neighbors) {
+        app::SimPickerDialog::Entry e;
+        e.neighbor = neighbor;
+        if (const auto name = lotLife_->neighborName(e.neighbor)) {
+            e.first = name->first;
+            e.last = name->last;
+        }
+        e.picture = lotUi_.phoneBookPicture(*lotLife_, neighbor);
+        if (const auto it = relationships.find(e.neighbor); it != relationships.end()) {
+            const int flags = it->second.flags;
+            e.friendMark = (flags & 0x30) != 0;
+            e.enemy = (flags & 0x80) != 0;
+            e.love = (flags & 0x02) != 0;
+            e.crush = (flags & 0x01) != 0;
+            e.relationship = it->second.daily + it->second.lifetime;
+        }
+        entries.push_back(std::move(e));
+    }
+    return entries;
+}
+
 void Game::updateSimPicker() {
     constexpr std::uint16_t kDialogTexts = 0x12D;
     auto& world = lotLife_->simulation().world();
@@ -342,36 +374,12 @@ void Game::updateSimPicker() {
         simPicker_.updatePictures(screen_, pictureOf);
         return;
     }
-    // Relationship bits: crush 0, love 1, friend 4, best friend 5, enemy 7.
-    std::map<std::int16_t, app::LotLife::Relationship> relationships;
-    for (const auto& r : lotLife_->relationships(asked->asker)) {
-        relationships[r.neighbor] = r;
-    }
-    std::vector<app::SimPickerDialog::Entry> entries;
-    for (const std::int16_t neighbor : asked->neighbors) {
-        app::SimPickerDialog::Entry e;
-        e.neighbor = neighbor;
-        if (const auto name = lotLife_->neighborName(e.neighbor)) {
-            e.first = name->first;
-            e.last = name->last;
-        }
-        e.picture = pictureOf(e.neighbor);
-        if (const auto it = relationships.find(e.neighbor); it != relationships.end()) {
-            const int flags = it->second.flags;
-            e.friendMark = (flags & 0x30) != 0;
-            e.enemy = (flags & 0x80) != 0;
-            e.love = (flags & 0x02) != 0;
-            e.crush = (flags & 0x01) != 0;
-            e.relationship = it->second.daily + it->second.lifetime;
-        }
-        entries.push_back(std::move(e));
-    }
     auto& code = lotLife_->simulation().code();
     auto text = [&](std::uint16_t number) {
         return number == 0 ? std::string{} : code.string(asked->textGroup, kDialogTexts, number - 1u).value_or(std::string{});
     };
     const app::SimPickerDialog::Texts texts{text(asked->title), text(asked->available), text(asked->picked), text(asked->most)};
-    if (simPicker_.open(screen_, uiWidth_, uiHeight_, texts, asked->limit, std::move(entries))) {
+    if (simPicker_.open(screen_, uiWidth_, uiHeight_, texts, asked->limit, simEntries(asked->asker, asked->neighbors))) {
         endCameraDrag();
         pausedBeforeSimPicker_ = lotLife_->paused();
         lotLife_->setPaused(true);
@@ -396,7 +404,193 @@ void Game::closeSimPicker() {
     simPicker_.close(screen_);
 }
 
-// "Where would you like to go?" (Dialog type 0x1E) and the grave's (0x1D). Pauses the game.
+// "Trip Planning" (Dialog type 0x45) and the newlyweds' box (0x4C). Pauses the game.
+void Game::updateTripPlan() {
+    auto& world = lotLife_->simulation().world();
+    const auto* asked = world.tripPlanAsked();
+    if (asked == nullptr) {
+        closeTripPlan();
+        return;
+    }
+    if (tripPlanner_.isOpen()) {
+        tripPlanner_.updatePictures(screen_, [&](std::int16_t neighbor) { return lotUi_.phoneBookPicture(*lotLife_, neighbor); });
+        return;
+    }
+    constexpr std::uint32_t kNow = 8, kLength = 10, kLengths = 11, kFirstFare = 12, kAirfare = 13, kLastFare = 14;
+    constexpr std::uint32_t kLiveText = 0x7F96C284, kSunday = 0x008A0008;  // Monday to Saturday follow it, leakcheck: ok
+    const auto text = [&](std::uint32_t line) { return data_.text(kUiText, kVacationTexts << 16 | line); };
+    app::TripPlannerDialog::Texts texts;
+    texts.now = text(kNow);
+    for (std::uint32_t day = 0; day < texts.days.size(); ++day) {
+        texts.days[day] = data_.text(kLiveText, kSunday + (day + 1) % static_cast<std::uint32_t>(texts.days.size()));
+    }
+    texts.lengths = ts2::content::numberList(text(kLengths));
+    texts.length = text(kLength);
+    texts.firstFare = std::atoi(text(kFirstFare).c_str());
+    texts.lastFare = std::atoi(text(kLastFare).c_str());
+    texts.airfare = text(kAirfare);
+    const bool opened = asked->honeymoon ? tripPlanner_.openHoneymoon(screen_, uiWidth_, uiHeight_, std::move(texts))
+                                         : tripPlanner_.openTrip(screen_, uiWidth_, uiHeight_, std::move(texts), asked->today,
+                                                                 simEntries(asked->asker, asked->friends));
+    if (opened) {
+        endCameraDrag();
+        pausedBeforeTripPlan_ = lotLife_->paused();
+        lotLife_->setPaused(true);
+    } else {
+        ts2::diag::warnOnce("Trip planner: its UI script is missing, no vacation is booked");
+        world.answerTripPlan(std::nullopt);
+    }
+}
+
+void Game::answerTripPlan(std::optional<app::TripPlannerDialog::Plan> plan) {
+    if (lotLife_) {
+        lotLife_->simulation().world().answerTripPlan(
+            plan ? std::optional(ts2::sim::World::TripPlan{std::move(plan->guests), plan->startDay, plan->days, plan->airfare}) : std::nullopt);
+    }
+    closeTripPlan();
+}
+
+void Game::updateVacationBenefits() {
+    auto& world = lotLife_->simulation().world();
+    const auto* asked = world.vacationBenefitsAsked();
+    if (asked == nullptr) {
+        closeVacationBenefits();
+        return;
+    }
+    const auto pictureOfSim = [&](std::int16_t neighbor) { return lotUi_.phoneBookPicture(*lotLife_, neighbor); };
+    if (vacationBenefits_.isOpen()) {
+        vacationBenefits_.updatePictures(screen_, pictureOfSim);
+        return;
+    }
+    constexpr std::uint16_t kBenefitTexts = 0x93, kDialogLines = 0x94;
+    constexpr std::size_t kAccept = 0, kNotYet = 1;
+    constexpr std::uint32_t kMaxPictureSide = 256;
+    auto& code = lotLife_->simulation().code();
+    const std::uint32_t group = asked->textGroup;
+    const auto text = [&](std::uint16_t table, std::size_t line) { return code.string(group, table, line).value_or(std::string{}); };
+    app::VacationBenefitsDialog::Texts texts;
+    texts.accept = text(kDialogLines, kAccept);
+    texts.notYet = text(kDialogLines, kNotYet);
+    for (std::size_t i = 1; i <= app::VacationBenefitsDialog::kBenefits; ++i) {
+        texts.benefits.push_back(text(kBenefitTexts, i));
+    }
+    vacationBenefitPictures_.clear();
+    const auto pictureOf = [this, &code, group](std::size_t benefit) -> const ts2::tga::Pixels* {
+        auto it = vacationBenefitPictures_.find(benefit);
+        if (it == vacationBenefitPictures_.end()) {
+            it = vacationBenefitPictures_.emplace(benefit, code.image(group, static_cast<std::uint32_t>(benefit + 1), kMaxPictureSide)).first;
+        }
+        return it->second ? &*it->second : nullptr;
+    };
+    std::vector<app::VacationBenefitsDialog::Traveller> travellers;
+    for (const auto& sim : asked->travellers) {
+        const auto name = lotLife_->neighborName(sim.neighbor);
+        travellers.push_back({sim.neighbor, name ? app::fullName(name->first, name->last) : std::string{}, pictureOfSim(sim.neighbor), {}});
+    }
+    if (vacationBenefits_.open(screen_, uiWidth_, uiHeight_, std::move(texts), asked->points, std::move(travellers), pictureOf)) {
+        endCameraDrag();
+        pausedBeforeVacationBenefits_ = lotLife_->paused();
+        lotLife_->setPaused(true);
+    } else {
+        ts2::diag::warnOnce("vacation benefits: the window's UI script is missing, nobody gets one");
+        world.answerVacationBenefits({});
+    }
+}
+
+void Game::vacationBenefitsClicked(int window) {
+    constexpr std::uint32_t kYesText = 0x008E0003, kNoText = 0x008E0004;  // string ids, leakcheck: ok
+    constexpr std::uint32_t kYes = 2, kNo = 3;
+    constexpr std::uint16_t kDialogLines = 0x94;
+    constexpr std::size_t kNoUse = 2, kTitle = 3;
+    constexpr std::size_t kCharm = 3, kIndustrious = 4;  // no use to children, nor charm to Bigfoot
+    if (!lotLife_) {
+        return;
+    }
+    auto& world = lotLife_->simulation().world();
+    const auto* asked = world.vacationBenefitsAsked();
+    if (asked == nullptr) {
+        return;
+    }
+    if (vacationBenefitsAsk_.isOpen()) {
+        const auto answer = vacationBenefitsAsk_.clicked(screen_, window);
+        if (!answer) {
+            return;
+        }
+        vacationBenefitsAsk_.close(screen_);
+        if (*answer != kYes) {
+            return;
+        }
+    } else {
+        if (!vacationBenefits_.clicked(screen_, window)) {
+            return;
+        }
+        const auto& sims = vacationBenefits_.travellers();
+        bool noUse = false;
+        for (std::size_t i = 0; i < sims.size() && i < asked->travellers.size(); ++i) {
+            const auto& who = asked->travellers[i];
+            noUse = noUse || (sims[i].chosen[kCharm] && (who.bigfoot || who.child)) || (sims[i].chosen[kIndustrious] && who.child);
+        }
+        if (noUse) {
+            auto& code = lotLife_->simulation().code();
+            const auto text = [&](std::size_t line) { return code.string(asked->textGroup, kDialogLines, line).value_or(std::string{}); };
+            vacationBenefitsAsk_.open(screen_, uiWidth_, uiHeight_, text(kTitle), text(kNoUse),
+                                      {{kYes, data_.text(kUiText, kYesText)}, {kNo, data_.text(kUiText, kNoText)}}, nullptr);
+            return;
+        }
+    }
+    std::vector<ts2::sim::World::VacationBenefits> chosen;
+    for (const auto& sim : vacationBenefits_.travellers()) {
+        chosen.push_back({sim.neighbor, sim.chosen});
+    }
+    world.answerVacationBenefits(std::move(chosen));
+    closeVacationBenefits();
+}
+
+void Game::closeVacationBenefits() {
+    if (lotLife_ && pausedBeforeVacationBenefits_) {
+        lotLife_->setPaused(*pausedBeforeVacationBenefits_);
+    }
+    pausedBeforeVacationBenefits_.reset();
+    vacationBenefitsAsk_.close(screen_);
+    vacationBenefits_.close(screen_);
+}
+
+void Game::closeTripPlan() {
+    if (lotLife_ && pausedBeforeTripPlan_) {
+        lotLife_->setPaused(*pausedBeforeTripPlan_);
+    }
+    pausedBeforeTripPlan_.reset();
+    tripPlanner_.close(screen_);
+}
+
+namespace {
+
+// A lot's picture with roofs: image 0x35CA0002 of its package, or image 2 in some lots. Empty when it
+// has none.
+ts2::tga::Pixels lotPicture(const std::filesystem::path& folder, std::int32_t id) {
+    constexpr std::uint32_t kImageType = 0x856DDBAC;
+    constexpr std::array<std::uint32_t, 2> kLotPictures{0x35CA0002, 0x00000002};
+    try {
+        ts2::dbpf::Package package{folder / "Lots" / (folder.filename().string() + "_Lot" + std::to_string(id) + ".package")};
+        for (const std::uint32_t instance : kLotPictures) {
+            for (const auto& e : package.entries()) {
+                if (e.key.type == kImageType && e.key.instance == instance) {
+                    if (auto picture = ts2::image::decode(package.read(e))) {
+                        return std::move(*picture);
+                    }
+                }
+            }
+        }
+    } catch (const std::exception& ex) {
+        ts2::diag::warnOnce(std::string("destination box: a lot's picture can't be read: ") + ex.what());
+    }
+    return {};
+}
+
+} // namespace
+
+// "Where would you like to go?" (Dialog type 0x1E) and the other windows that pick a lot (see
+// World::DestinationRequest). Pauses the game.
 void Game::updateDestination() {
     constexpr std::uint16_t kDialogTexts = 0x12D;
     auto& world = lotLife_->simulation().world();
@@ -408,8 +602,13 @@ void Game::updateDestination() {
     if (destination_.isOpen()) {
         return;
     }
-    std::map<std::int32_t, ts2::nhood::LotDescription> descriptions;
+    constexpr std::uint32_t kBusyLot = 0x40;  // lot description flag: a household is there now
+    struct Known {
+        std::map<std::int32_t, ts2::nhood::LotDescription> lots;
+        std::map<std::int32_t, app::DestinationDialog::Hood> hoods;
+    };
     const std::filesystem::path folder = lotFile_.parent_path().parent_path();
+    auto known = std::make_shared<Known>();
     std::error_code ec;
     for (const auto& file : std::filesystem::directory_iterator(folder, ec)) {
         if (file.path().extension() != ".package") {
@@ -419,59 +618,78 @@ void Game::updateDestination() {
             ts2::dbpf::Package package{file.path()};
             for (const auto& e : package.entries()) {
                 if (e.key.type == ts2::nhood::kLotDescriptionType) {
-                    descriptions[static_cast<std::int32_t>(e.key.instance)] = ts2::nhood::parseLotDescription(package.read(e));
+                    known->lots[static_cast<std::int32_t>(e.key.instance)] = ts2::nhood::parseLotDescription(package.read(e));
                 }
+            }
+            if (const auto identity = ts2::content::neighborhoodIdentity(file.path())) {
+                app::DestinationDialog::Hood hood;
+                hood.id = identity->id;
+                hood.vacation = app::isVacationType(identity->type);
+                auto named = app::namedNeighborhood(file.path());
+                hood.name = std::move(named.name);
+                hood.description = std::move(named.description);
+                hood.picture = readImage(named.picture).value_or(ts2::tga::Pixels{});
+                known->hoods[hood.id] = std::move(hood);
             }
         } catch (const std::exception& ex) {
             ts2::diag::warnOnce(std::string("destination box: a neighborhood package that can't be read is left out: ") + ex.what());
         }
     }
-    // The lot's picture with roofs is image 0x35CA0002, or image 2 in some lots.
-    constexpr std::uint32_t kImageType = 0x856DDBAC;
-    constexpr std::array<std::uint32_t, 2> kLotPictures{0x35CA0002, 0x00000002};
-    const auto lotPicture = [&](std::int32_t id) {
-        const std::filesystem::path package = folder / "Lots" / (folder.filename().string() + "_Lot" + std::to_string(id) + ".package");
-        try {
-            ts2::dbpf::Package p{package};
-            for (const std::uint32_t instance : kLotPictures) {
-                for (const auto& e : p.entries()) {
-                    if (e.key.type == kImageType && e.key.instance == instance) {
-                        if (auto picture = ts2::image::decode(p.read(e))) {
-                            return std::move(*picture);
-                        }
-                    }
-                }
+    std::vector<app::DestinationDialog::Hood> hoods;
+    std::vector<std::vector<std::int32_t>> lotsByHood;
+    for (const auto& place : asked->places) {
+        if (const auto it = known->hoods.find(place.neighborhood); it != known->hoods.end()) {
+            hoods.push_back(it->second);
+            lotsByHood.push_back(place.lots);
+        }
+    }
+    const auto lotsOf = [known, folder, lotsByHood, &world](std::size_t index) {
+        std::vector<app::DestinationDialog::Lot> lots;
+        for (const std::int32_t id : lotsByHood[index]) {
+            app::DestinationDialog::Lot lot;
+            lot.id = id;
+            if (const auto it = known->lots.find(id); it != known->lots.end()) {
+                lot.name = it->second.name;
+                lot.description = it->second.description;
+                lot.width = it->second.width;
+                lot.depth = it->second.depth;
+                lot.busy = (it->second.flags & kBusyLot) != 0;
             }
-        } catch (const std::exception& ex) {
-            ts2::diag::warnOnce(std::string("destination box: a lot's picture can't be read: ") + ex.what());
+            lot.owned = world.placedLotOwner(id) != 0;
+            lot.picture = lotPicture(folder, id);
+            lots.push_back(std::move(lot));
         }
-        return ts2::tga::Pixels{};
+        return lots;
     };
-    std::vector<app::DestinationDialog::Lot> lots;
-    for (const std::int32_t id : asked->lots) {
-        app::DestinationDialog::Lot lot;
-        lot.id = id;
-        if (const auto it = descriptions.find(id); it != descriptions.end()) {
-            lot.name = it->second.name;
-            lot.description = it->second.description;
-        }
-        lot.picture = lotPicture(id);
-        lots.push_back(std::move(lot));
-    }
-    // A trip from a sub-neighborhood lists no neighborhood, as its own picture and text are not read yet.
-    std::optional<app::DestinationDialog::Place> hood;
-    try {
-        const auto identity = ts2::content::neighborhoodIdentity(ts2::content::neighborhoodPackage(folder));
-        if (identity && identity->id == asked->neighborhood) {
-            auto entry = ts2::content::neighborhoodEntry(folder);
-            hood = app::DestinationDialog::Place{std::move(entry.name), std::move(entry.description), readImage(entry.thumbnail).value_or(ts2::tga::Pixels{})};
-        }
-    } catch (const std::exception& ex) {
-        ts2::diag::warnOnce(std::string("destination box: the neighborhood can't be read: ") + ex.what());
-    }
     auto& code = lotLife_->simulation().code();
     const std::string message = asked->message == 0 ? std::string{} : code.string(asked->textGroup, kDialogTexts, asked->message - 1u).value_or(std::string{});
-    if (destination_.open(screen_, uiWidth_, uiHeight_, message, std::move(hood), std::move(lots), asked->grave)) {
+    constexpr std::uint32_t kUponArrival = 15, kFromNeighborhood = 19, kLotSize = 0x00810018;  // string ids, leakcheck: ok
+    using Purpose = app::DestinationDialog::Purpose;
+    const Purpose purpose = [&] {
+        using Kind = ts2::sim::World::DestinationRequest::Kind;
+        switch (asked->kind) {
+        case Kind::Grave:           return Purpose::Grave;
+        case Kind::Lodging:         return Purpose::Lodging;
+        case Kind::Anywhere:        return Purpose::Anywhere;
+        case Kind::BuyCommunityLot:
+        case Kind::BuyVacationHome: return Purpose::Buy;
+        case Kind::OwnLot:          return Purpose::Own;
+        case Kind::TransferLot:     return Purpose::Transfer;
+        case Kind::Trip:            break;
+        }
+        return Purpose::Trip;
+    }();
+    app::DestinationDialog::Texts texts{message, data_.text(kUiText, kVacationTexts << 16 | (asked->onVacation ? kFromNeighborhood : kUponArrival)),
+                                        data_.text(kNeighborhoodText, kLotSize)};
+    const auto priceOf = [this](std::int32_t lot) {
+        constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
+        auto& simulation = lotLife_->simulation();
+        const auto& globals = simulation.globals();
+        const std::int16_t type = globals.size() > kNeighborhoodTypeGlobal ? globals[kNeighborhoodTypeGlobal] : std::int16_t{0};
+        const auto worth = ts2::sim::lotWorth(simulation.world(), simulation.code(), type, lot, simulation.world().lotNumber() == lot);
+        return worth ? ts2::content::moneyText(*worth) : std::string{};
+    };
+    if (destination_.open(screen_, uiWidth_, uiHeight_, std::move(hoods), lotsOf, priceOf, purpose, std::move(texts))) {
         endCameraDrag();
         pausedBeforeDestination_ = lotLife_->paused();
         lotLife_->setPaused(true);
@@ -481,13 +699,28 @@ void Game::updateDestination() {
     }
 }
 
-void Game::answerDestination(std::optional<std::int32_t> lot) {
-    if (lotLife_) {
-        auto& world = lotLife_->simulation().world();
-        const auto* asked = world.destinationAsked();
-        world.answerDestination(lot && asked ? std::optional(ts2::sim::World::Destination{asked->neighborhood, *lot}) : std::nullopt);
+void Game::destinationClicked(int window) {
+    constexpr std::uint32_t kOkText = 0x008E0001;  // a string id, leakcheck: ok
+    constexpr std::uint32_t kNoLots = 0x00CE000A, kNoVacationLots = 0x00DD001F, kPickLot = 0x00CE0007, kLotBusy = 0x00D20015, kLotOwned = 0x00D20016;  // string ids, leakcheck: ok
+    constexpr int kOkButton = 2;
+    using Kind = app::DestinationDialog::Answer::Kind;
+    const auto answer = destination_.clicked(screen_, window);
+    if (!answer) {
+        return;
     }
-    closeDestination();
+    if (answer->kind == Kind::Go || answer->kind == Kind::Cancel) {
+        if (lotLife_) {
+            lotLife_->simulation().world().answerDestination(
+                answer->kind == Kind::Go ? std::optional(ts2::sim::World::Destination{answer->neighborhood, answer->lot}) : std::nullopt);
+        }
+        closeDestination();
+        return;
+    }
+    const std::uint32_t text = answer->kind == Kind::PickLot    ? kPickLot
+                               : answer->kind == Kind::LotBusy  ? kLotBusy
+                               : answer->kind == Kind::LotOwned ? kLotOwned
+                               : destination_.onVacation() ? kNoVacationLots : kNoLots;
+    destinationNotice_.open(screen_, uiWidth_, uiHeight_, {}, data_.text(kNeighborhoodText, text), {{kOkButton, data_.text(kUiText, kOkText)}}, nullptr);
 }
 
 void Game::closeDestination() {
@@ -617,8 +850,33 @@ void Game::updateBuildBuyBlock() {
     updateBuildShop();
 }
 
+// The open neighborhood or a sub-neighborhood of it, by its id.
+std::optional<Game::CollegePick> Game::neighborhoodById(std::int32_t id) const {
+    std::error_code ec;
+    for (const auto& file : std::filesystem::directory_iterator(openFolder_, ec)) {
+        if (file.path().extension() != ".package") {
+            continue;
+        }
+        try {
+            const auto identity = ts2::content::neighborhoodIdentity(file.path());
+            if (identity && identity->id == id) {
+                return CollegePick{file.path(), app::namedNeighborhood(file.path()).name};
+            }
+        } catch (const std::exception& ex) {
+            ts2::diag::warnOnce(std::string("a neighborhood package can't be read: ") + ex.what());
+        }
+    }
+    return std::nullopt;
+}
+
+// Leaves the lot for its own neighborhood, or for `other`.
+void Game::leaveForNeighborhood(std::optional<CollegePick> other) {
+    leaveToCollege_ = std::move(other);
+    leaveFor(leaveToCollege_ ? std::optional(openHood_) : std::nullopt);
+}
+
 // A script's Exit Lot: saves a changed lot, then opens the neighborhood, with no question. A failed
-// save stays on the lot. Other neighborhood and main menu ids are not done yet.
+// save stays on the lot. The main menu's id is not done yet.
 void Game::updateExitLot() {
     constexpr std::size_t kCurrentNeighborhoodGlobal = 0x28;
     const auto id = lotLife_->simulation().world().takeExitLot();
@@ -626,22 +884,29 @@ void Game::updateExitLot() {
         return;
     }
     const auto globals = lotLife_->simulation().globals();
-    if (globals.size() <= kCurrentNeighborhoodGlobal || static_cast<std::uint16_t>(globals[kCurrentNeighborhoodGlobal]) != *id) {
-        ts2::diag::warnOnce(std::format("Exit Lot to neighborhood {} isn't done yet, only to the one the lot is in", *id));
+    if (globals.size() <= kCurrentNeighborhoodGlobal) {
         return;
+    }
+    std::optional<CollegePick> other;
+    if (static_cast<std::uint16_t>(globals[kCurrentNeighborhoodGlobal]) != *id) {
+        other = neighborhoodById(*id);
+        if (!other) {
+            ts2::diag::warnOnce(std::format("Exit Lot to neighborhood {} isn't done, as the lot's neighborhood has none with this id", *id));
+            return;
+        }
     }
     ts2::diag::step("Exit Lot (script)");
     if (!lotChanged()) {
-        leaveFor(std::nullopt);
+        leaveForNeighborhood(std::move(other));
         return;
     }
-    saveLotShown([this](const std::string& problem) {
+    saveLotShown([this, other](const std::string& problem) {
         if (!problem.empty()) {
             ts2::diag::error("the lot could not be saved: " + problem);
             return;
         }
         if (inLot_) {
-            leaveFor(std::nullopt);
+            leaveForNeighborhood(other);
         }
     });
 }
@@ -660,11 +925,22 @@ void Game::updateTravel() {
         return;
     }
     const auto globals = lotLife_->simulation().globals();
-    if (globals.size() <= kCurrentNeighborhoodGlobal || globals[kCurrentNeighborhoodGlobal] != request->neighborhood) {
-        ts2::diag::warnOnce(std::format("travel to neighborhood {} isn't done yet, only to lots of the one the lot is in", request->neighborhood));
+    if (globals.size() <= kCurrentNeighborhoodGlobal) {
         return;
     }
+    // Going home asks for the neighborhood the trip is in, so the lot's own one counts.
+    const std::int32_t to = world.placedLotNeighborhood(request->lot).value_or(request->neighborhood);
+    std::optional<CollegePick> other;
+    if (globals[kCurrentNeighborhoodGlobal] != to) {
+        other = neighborhoodById(to);
+        if (!other) {
+            ts2::diag::warnOnce(std::format("travel to neighborhood {} isn't done, as the lot's neighborhood has none with this id", to));
+            return;
+        }
+    }
     const std::uint32_t lot = static_cast<std::uint32_t>(request->lot);
+    constexpr std::size_t kCurrentFamily = 0x09;
+    const auto choice = world.arrivalLots(to, static_cast<std::uint32_t>(static_cast<std::int32_t>(globals[kCurrentFamily])));
     const auto trip = world.tripEnded() ? std::nullopt : std::optional(world.lotTrip());
     ts2::diag::step(std::format("travel to lot {}", lot));
     if (const std::string problem = saveLot((request->flags & kSavedFlags) == kSavedFlags); !problem.empty()) {
@@ -674,8 +950,10 @@ void Game::updateTravel() {
     if (lot != 0) {
         travelTo_ = lot;
         travelTrip_ = trip;
+    } else if (trip) {
+        arrival_ = Arrival{*trip, to, choice};
     }
-    leaveFor(std::nullopt);
+    leaveForNeighborhood(std::move(other));
 }
 
 void Game::askToLeave(std::optional<std::size_t> hood, bool newNeighborhood) {

@@ -30,6 +30,10 @@ public:
         std::uint32_t mark = 0;  // a picture before the names of the `marked` Sims, none when 0
         std::set<std::int16_t> marked;
         PhoneBookDialog::Sort sort = PhoneBookDialog::Sort::Name;
+        // Each side's sort buttons: A-Z, relationship and chemistry.
+        std::array<std::array<std::uint32_t, 3>, 2> sorts{{{0x3000, 0x4000, 0xE000}, {0x7000, 0x8000, 0xF000}}};
+        bool ownTexts = false;       // the script's texts stay as they are
+        bool relationMarks = false;  // the asker's love and friend marks at the end of each row
     };
 
     // `limit` is the most Sims that can be picked, none when 0 or less. An empty title or heading

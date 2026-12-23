@@ -571,6 +571,9 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     if (beforeLoad) {
         beforeLoad(*this);
     }
+    if (world_.lotNumber()) {
+        setFunds(vm_.globals, world_.openingFunds());
+    }
     vm_.onStep = std::move(onLoadStep);
     // Effects a script starts or stops as the lot loads go into the ones the lot opens with.
     world_.setEffectCommands([this](const EffectCommand& c) {

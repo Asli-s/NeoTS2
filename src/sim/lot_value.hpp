@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -22,6 +23,11 @@ struct LotValueParts {
 // What the parts add up to for the household playing the lot: the land, the objects and 0.8 of the
 // building, its fraction dropped.
 std::int32_t lotValue(const LotValueParts& parts);
+
+// What a lot and the business on it are worth: for the lot being played (`played`) the value it had
+// as it last entered Live mode, else the one it was saved with. In a college (`neighborhoodType` 2)
+// only part of it counts. None when it can't be read.
+std::optional<std::int32_t> lotWorth(const World& world, CodeSource& code, std::int16_t neighborhoodType, std::int32_t lot, bool played);
 
 // The land's value for a lot of `width` x `depth` neighborhood tiles (10 lot tiles each) as its lot
 // info gives them, with a road on each side set in `roadSides`. A road on side 0 or 2 takes a row

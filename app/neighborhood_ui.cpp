@@ -673,6 +673,7 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
             }
             cards[id].lotType = lot.type;
             cards[id].owned = lot.owner != 0;
+            cards[id].visited = (lot.flags & 0x40) != 0;
             cards[id].movedOutOf = (lot.flags & kMovedOutOf) != 0;
             if (lot.type != kOrdinaryCommunityLot) {
                 cards[id].tagIcons = {seasonIcon(id)};
@@ -703,6 +704,7 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
             card.friends = householdFriends(family);
             card.lotType = lot->second.type;
             card.owned = lot->second.owner != 0;
+            card.visited = (lot->second.flags & 0x40) != 0;
             card.movedOutOf = (lot->second.flags & kMovedOutOf) != 0;
             card.tagIcons = std::move(cards[lot->first].tagIcons);
             cards[lot->first] = std::move(card);

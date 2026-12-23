@@ -546,6 +546,36 @@ void travelGoesToLotAndHome() {
     CHECK(run(0x1002) == Outcome::Error);
 }
 
+void familiesOnVacationGoBackToTheirLodging() {
+    MemoryCodeSource code;
+    Instruction home = call(0x0001, T, F);
+    home.operands[0] = 0x14;
+    code.add(kObjectGroup, 0x1000, bhav({home}));
+    const auto goesTo = [&](std::int32_t from, std::int16_t neighborhood) {
+        SmallWorld w;
+        auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+        hood->familyLots[6] = 10;
+        hood->familyCurrentLots[6] = 40;
+        hood->familyVacationLots[6] = 40;
+        std::map<std::int32_t, ts2::nhoodid::NeighborhoodId> all;
+        all[2].type = 1;
+        all[4].type = 7;
+        hood->allNeighborhoods = std::make_shared<const std::map<std::int32_t, ts2::nhoodid::NeighborhoodId>>(std::move(all));
+        w.world.setNeighborhood(hood);
+        w.world.setLotNumber(from);
+        w.world.setLotTrip({true, false, 2, 10});
+        Vm vm(code, {}, &w.world);
+        vm.globals[0x28] = neighborhood;
+        w.controller->thread.temps[0] = 6;
+        CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+        const auto travel = w.world.takeTravel();
+        return travel ? travel->lot : 0;
+    };
+    CHECK(goesTo(41, 4) == 40);
+    CHECK(goesTo(40, 4) == 10);
+    CHECK(goesTo(41, 2) == 10);
+}
+
 // Generic call 0x2D gives the stack object's Sim the surname of the Sim in temp 0, saved later.
 void copyLastNameGivesTheSurname() {
     MemoryCodeSource code;
@@ -4672,6 +4702,7 @@ std::vector<Test> vmInteractionTests() {
         {"fits with footprint tests the other footprint", fitsWithFootprintTestsTheOtherFootprint},
         {"Build and Buy calls list the running object", buildBuyCallsListTheRunningObject},
         {"The call to show the lot is taken once", callToShowTheLotIsTakenOnce},
+        {"families on vacation go back to their lodging", familiesOnVacationGoBackToTheirLodging},
         {"abort interactions tells every Sim", abortInteractionsTellsEverySim},
         {"multi-tile parts use their master's interaction table", multiTilePartsUseTheirMastersTable},
         {"advertisers list objects by motive", advertisersListObjectsByMotive},

@@ -848,30 +848,8 @@ std::optional<std::int32_t> Execution::homeValue(std::uint32_t family) {
 
 std::optional<std::int32_t> Execution::lotWorth(std::int32_t lot, bool played) {
     constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
-    constexpr std::int16_t kCollege = 2;
-    const std::uint8_t type = world().placedLotType(lot).value_or(0);
-    const std::optional<World::SavedLotMoney> saved = world().savedLotMoney(lot);
-    std::optional<std::int32_t> home;
-    if (played) {
-        home = world().lotValueParts() ? std::optional(lotValue(*world().lotValueParts())) : std::nullopt;
-    } else {
-        home = saved ? saved->value : std::nullopt;
-    }
-    if (!home || !saved) {
-        return std::nullopt;
-    }
-    if (globals_.size() > kNeighborhoodTypeGlobal && globals_[kNeighborhoodTypeGlobal] == kCollege) {
-        home = simi::collegeLotValue(*home, type, code_.familyTunings());  // only its part
-    }
-    if (world().businessUnreadable(lot)) {
-        return std::nullopt;
-    }
-    const business::Business* business = world().business(lot);
-    if (business == nullptr) {
-        return home;
-    }
-    const std::int32_t value = business::value(*business, code_.familyTunings());
-    return static_cast<std::int32_t>(static_cast<std::uint32_t>(*home) + static_cast<std::uint32_t>(value));
+    const std::int16_t type = globals_.size() > kNeighborhoodTypeGlobal ? globals_[kNeighborhoodTypeGlobal] : std::int16_t{0};
+    return sim::lotWorth(world(), code_, type, lot, played);
 }
 
 // The neighbor in temp 1's household is the first family listing its Sim (a missing neighbor is
@@ -1298,9 +1276,7 @@ bool Execution::goToLot(std::int32_t lot, std::int32_t neighborhood) {
 }
 
 // Generic Sims Calls 0x14 (the family in temp 0) and 0x13 (the family of the neighbor in temp 0) send
-// a family home. A family with a vacation lot that isn't the
-// current lot goes there instead when its neighborhood allows. That neighborhood rule is not known
-// yet, so such a family stays.
+// a family home. In a vacation place that is the lot it is lodging at, from any other lot.
 bool Execution::goHome(std::int16_t family) {
     constexpr std::int16_t kLastFamily = 31999;
     if (!world().transitionsEnabled()) {
@@ -1311,12 +1287,10 @@ bool Execution::goHome(std::int16_t family) {
     if (!lots) {
         throw Stop{Outcome::Error, "family not found", std::to_string(family)};
     }
-    if (lots->vacation != 0 && lots->vacation != world().lotNumber().value_or(0)) {
-        diag::warnOnce("sending a family with a vacation lot home isn't done yet");
-        thread_.temps[2] = -1;
-        return true;
-    }
-    return goToLot(lots->home, 0);
+    constexpr std::size_t kCurrentNeighborhoodGlobal = 0x28;
+    const bool lodging = lots->vacation != 0 && lots->vacation != world().lotNumber().value_or(0) &&
+                         world().isVacationPlace(globals_[kCurrentNeighborhoodGlobal]);
+    return goToLot(lodging ? lots->vacation : lots->home, 0);
 }
 
 // Generic Sims Call 0x2D. A missing stack object or object in temp 0 is an error, and the call is

@@ -49,6 +49,14 @@ void Game::showMoveInOutlines() {
     std::vector<std::uint32_t> lots;
     const auto* family = hoodUi_.movingFamily();
     const bool movingOut = hoodUi_.tool() == NeighborhoodUi::Tool::MoveFamily;
+    const Arrival* here = family == nullptr && !movingOut ? arrival() : nullptr;
+    if (here != nullptr && scene.terrain && assets_.valid()) {
+        for (const auto& footprint : hood_.stats.lotFootprints) {
+            if (std::ranges::find(here->choice.lots, static_cast<std::int32_t>(footprint.id)) != here->choice.lots.end()) {
+                lots.push_back(footprint.id);
+            }
+        }
+    }
     if ((family != nullptr || movingOut) && scene.terrain && assets_.valid()) {
         for (const auto& footprint : hood_.stats.lotFootprints) {
             const auto* card = hoodUi_.card(footprint.id);

@@ -77,6 +77,10 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
         reshapeMovedBeach(id, file);
     }
     enteredLot_ = id;
+    if (arrival() != nullptr) {
+        travelTrip_ = arrival_->trip;
+        arrival_.reset();
+    }
     hoodSavedInLot_ = false;
     lotFile_ = file;
     // The lot reads its seasons from the neighborhood package, so picked ones are written first.
@@ -558,6 +562,11 @@ void Game::leaveLot() {
     typePicker_.close(screen_);
     pausedBeforeSimPicker_.reset();
     simPicker_.close(screen_);
+    pausedBeforeTripPlan_.reset();
+    tripPlanner_.close(screen_);
+    pausedBeforeVacationBenefits_.reset();
+    vacationBenefitsAsk_.close(screen_);
+    vacationBenefits_.close(screen_);
     pausedBeforeChangeAppearance_.reset();
     changeAppearance_.close(screen_);
     pausedBeforePlanOutfit_.reset();
@@ -624,6 +633,8 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksPhoneBook(true);
         lotLife_->simulation().world().setAsksTypePicker(true);
         lotLife_->simulation().world().setAsksSimPicker(true);
+        lotLife_->simulation().world().setAsksTripPlan(true);
+        lotLife_->simulation().world().setAsksVacationBenefits(true);
         lotLife_->simulation().world().setAsksDestination(true);
         lotLife_->simulation().world().setAsksChangeAppearance(true);
         lotLife_->simulation().world().setAsksPlanOutfit(true);

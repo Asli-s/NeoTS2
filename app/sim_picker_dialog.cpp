@@ -16,9 +16,7 @@ constexpr std::uint32_t kScripts = 0xA99D8A11, kImages = 0x499DB772;
 constexpr std::uint32_t kTitle = 0xD000, kAvailableHeading = 0xA000, kPickedHeading = 0xB000, kMost = 0xC000;
 constexpr std::uint32_t kAdd = 0x2000, kRemove = 0x1000, kOk = 0xAAAA, kCancel = 0xBBBB;
 constexpr std::uint32_t kPortraitFrame = 0x9000, kPortrait = 0x9002, kPortraitShape = 0xA9590995;
-// Each side's sort buttons are A-Z, relationship and chemistry.
 constexpr std::array<std::uint32_t, 2> kLists{0x5000, 0x6000};
-constexpr std::array<std::array<std::uint32_t, 3>, 2> kSorts{{{0x3000, 0x4000, 0xE000}, {0x7000, 0x8000, 0xF000}}};
 constexpr int kRowHeight = 20, kRowTextX = 4, kMarkColumn = 15;
 constexpr std::array<std::uint32_t, 2> kFirstRowIds{0x00C30000, 0x00C38000};  // window ids, leakcheck: ok
 constexpr ListBoxRows::BarImages kBar{kImages, 0xA9591035, 0xA9591040};
@@ -48,9 +46,11 @@ bool SimPickerDialog::open(ts2::ui::Screen& screen, int width, int height, const
     set(kTitle, texts.title);
     set(kAvailableHeading, texts.available);
     set(kPickedHeading, texts.picked);
-    const int most = screen.find(root_, kMost);
-    screen.setText(most, ts2::content::formatted(texts.most, {std::to_string(limit)}));
-    screen.setVisible(most, !texts.most.empty());
+    if (!style_.ownTexts) {
+        const int most = screen.find(root_, kMost);
+        screen.setText(most, ts2::content::formatted(texts.most, {std::to_string(limit)}));
+        screen.setVisible(most, !texts.most.empty());
+    }
     for (std::size_t s = 0; s < side_.size(); ++s) {
         side_[s].list.attach(screen, screen.find(root_, kLists[s]), kRowHeight, kBar);
     }
@@ -108,6 +108,9 @@ void SimPickerDialog::makeRows(ts2::ui::Screen& screen, std::size_t s) {
             screen.setImage(picture, *mark);
             screen.setPassive(picture);
         }
+        if (style_.relationMarks) {
+            PhoneBookDialog::addRowMarks(screen, made, side.entries[i], side.list.width() - 2 * kMarkColumn, side.list.width() - kMarkColumn);
+        }
         side.rows.push_back(made);
     }
     side.list.setRows(side.rows);
@@ -124,8 +127,8 @@ void SimPickerDialog::sortSide(ts2::ui::Screen& screen, std::size_t s, Sort sort
         side.picked = static_cast<std::size_t>(it - side.entries.begin());
     }
     makeRows(screen, s);
-    for (std::size_t b = 0; b < kSorts[s].size(); ++b) {
-        screen.setChecked(screen.find(root_, kSorts[s][b]), sortOf(b) == sort);
+    for (std::size_t b = 0; b < style_.sorts[s].size(); ++b) {
+        screen.setChecked(screen.find(root_, style_.sorts[s][b]), sortOf(b) == sort);
     }
     showPicked(screen);
 }
@@ -237,8 +240,8 @@ bool SimPickerDialog::clicked(ts2::ui::Screen& screen, int window, std::optional
         return false;
     }
     for (std::size_t s = 0; s < side_.size(); ++s) {
-        for (std::size_t b = 0; b < kSorts[s].size(); ++b) {
-            if (id == kSorts[s][b]) {
+        for (std::size_t b = 0; b < style_.sorts[s].size(); ++b) {
+            if (id == style_.sorts[s][b]) {
                 sortSide(screen, s, sortOf(b));
                 return false;
             }

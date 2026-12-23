@@ -1,5 +1,6 @@
 // Primitives that find, make, compare and remove objects, neighbors and relationships.
 #include "content/building_value.hpp"
+#include "content/trip_booking.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "formats/qfs.hpp"
 #include "sim/lot_clearing.hpp"
@@ -931,6 +932,27 @@ void addToFamilyZeroJoinsTheLotsHousehold() {
     w.world.setLotNumber(5);
     w.world.neighborPersonData(9)->at(0x3D) = 0;
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Unsupported);
+}
+
+void lotsOpenWithTheHouseholdsFunds() {
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->familyLots = {{1, 4}, {3, 0}, {6, 10}};
+    hood->familyFunds = {{1, 500}, {3, 77}, {6, 83947}};
+    world.setNeighborhood(hood);
+    world.setLotNumber(10);
+    CHECK(world.openingFunds() == 83947);
+    world.setLotNumber(18);
+    CHECK(world.openingFunds() == 0);
+    world.setLotTrip({true, false, 2, 10});
+    CHECK(world.openingFunds() == 83947);
+    world.setFamilyFunds(6, 83900);
+    CHECK(world.openingFunds() == 83900);
+    world.setLotNumber(4);
+    CHECK(world.openingFunds() == 500);
+    world.setLotTrip({true, false, 2, 5});
+    world.setLotNumber(18);
+    CHECK(world.openingFunds() == 0);
 }
 
 void addToFamilyLeavesTheOldFamily() {
@@ -4639,7 +4661,7 @@ void destinationWaitsForThePick() {
     w.world.setAsksDestination(true);
     CHECK(start() == Outcome::Sleeping);
     const auto* asked = w.world.destinationAsked();
-    CHECK(asked != nullptr && asked->asker == w.controller->id && asked->neighborhood == 2);
+    CHECK(asked != nullptr && asked->asker == w.controller->id && asked->places.empty());
     CHECK(vm.resume(*w.controller).outcome == Outcome::Sleeping);
     w.world.answerDestination(ts2::sim::World::Destination{2, 31});
     CHECK(vm.resume(*w.controller).outcome == Outcome::True);
@@ -4648,6 +4670,287 @@ void destinationWaitsForThePick() {
     w.world.answerDestination(std::nullopt);
     CHECK(vm.resume(*w.controller).outcome == Outcome::False);  // Cancel
     CHECK(w.controller->thread.temps[0] == 7 && w.controller->thread.temps[1] == 8);
+}
+
+std::shared_ptr<ts2::sim::SavedNeighborhood> hoodWithPlaces() {
+    using ts2::nhoodid::NeighborhoodId;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    std::map<std::int32_t, NeighborhoodId> all;
+    std::map<std::string, std::vector<std::int32_t>> lists;
+    const auto add = [&](std::int32_t id, std::int32_t type, std::int32_t pack, std::int32_t flags) {
+        NeighborhoodId record;
+        record.prefix = "N001";
+        record.id = id;
+        record.type = type;
+        record.pack = pack;
+        record.flags = flags;
+        all[id] = record;
+        lists["N001"].push_back(id);
+    };
+    add(1, 1, 0, 0);
+    add(2, 2, 1, 0);
+    add(3, 3, 2, 0);
+    add(4, 5, 10, 0);
+    add(5, 4, 13, 4);
+    add(6, 4, 6, 4);
+    add(7, 4, 3, 8);
+    add(8, 4, 16, 4);
+    hood->allNeighborhoods = std::make_shared<const std::map<std::int32_t, NeighborhoodId>>(std::move(all));
+    hood->neighborhoodLists = std::make_shared<const std::map<std::string, std::vector<std::int32_t>>>(std::move(lists));
+    const auto lot = [&](std::int32_t id, std::int32_t in, std::uint8_t type) {
+        hood->lotTypes[id] = type;
+        hood->lotNeighborhoods[id] = in;
+    };
+    lot(10, 1, 0);
+    lot(11, 1, 1);
+    lot(12, 1, 1);
+    lot(20, 2, 1);
+    lot(30, 3, 1);
+    lot(40, 4, 5);
+    lot(41, 4, 1);
+    lot(42, 4, 6);
+    lot(43, 4, 0);
+    lot(50, 5, 7);
+    lot(51, 5, 7);
+    hood->lotHobbies = {{50, 1u}, {51, 2u}};
+    hood->lotOwners[43] = 9;
+    hood->neighbors[9].personData.assign(0x40, 0);
+    hood->neighbors[9].personData[0x3D] = 6;
+    hood->familyLots = {{6, 10}};
+    hood->familyCurrentLots = {{6, 10}};
+    hood->familyVacationLots = {{6, 0}};
+    hood->familyNames = {{6, "Travers"}};
+    return hood;
+}
+
+using Places = std::vector<std::pair<std::int32_t, std::vector<std::int32_t>>>;
+
+Places placesFrom(std::int32_t lot, const ts2::sim::World::DestinationQuery& query, bool lodging = false) {
+    auto hood = hoodWithPlaces();
+    if (lodging) {
+        hood->familyVacationLots[6] = 40;
+    }
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.setLotNumber(lot);
+    Places out;
+    for (const auto& place : world.placesToVisit(query)) {
+        out.emplace_back(place.neighborhood, place.lots);
+    }
+    return out;
+}
+
+void tripsLeadToOtherNeighborhoods() {
+    ts2::sim::World::DestinationQuery query;
+    query.family = 6;
+    CHECK((placesFrom(11, query) == Places{{1, {12}}, {3, {30}}}));
+    CHECK((placesFrom(20, query) == Places{{1, {11, 12}}, {2, {}}, {3, {30}}}));
+    query.type = 3;
+    CHECK((placesFrom(11, query) == Places{{3, {30}}}));
+    query.type = 0;
+    query.hobbyMember = true;
+    query.hobbies = 2;
+    CHECK((placesFrom(11, query) == Places{{1, {12}}, {3, {30}}, {5, {51}}}));
+}
+
+void tripsOnVacationStayThere() {
+    ts2::sim::World::DestinationQuery query;
+    query.family = 6;
+    CHECK((placesFrom(41, query) == Places{{4, {40, 43}}}));
+    CHECK((placesFrom(41, query, true) == Places{{4, {40}}}));
+    query.secretLotMap = true;
+    CHECK((placesFrom(40, query, true) == Places{{4, {41, 42}}}));
+}
+
+void gravesMoveToAnyNeighborhood() {
+    ts2::sim::World::DestinationQuery query;
+    query.family = 6;
+    query.grave = true;
+    CHECK((placesFrom(11, query) == Places{{1, {12}}, {2, {20}}, {3, {30}}, {4, {40, 43}}}));
+}
+
+Places lodgingFrom(std::int32_t lot, bool ownsHome) {
+    auto hood = hoodWithPlaces();
+    if (!ownsHome) {
+        hood->lotOwners.clear();
+    }
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.setLotNumber(lot);
+    Places out;
+    for (const auto& place : world.lodgingToBook(6)) {
+        out.emplace_back(place.neighborhood, place.lots);
+    }
+    return out;
+}
+
+void vacationsOfferHotelsAndOwnedHomes() {
+    CHECK((lodgingFrom(11, true) == Places{{4, {40, 43}}}));
+    CHECK((lodgingFrom(11, false) == Places{{4, {40}}}));
+    CHECK((lodgingFrom(41, true) == Places{{4, {40, 43}}}));
+    CHECK((lodgingFrom(40, true) == Places{{4, {43}}}));
+}
+
+void lotsOnSaleAndOwned() {
+    using Kind = ts2::sim::World::DestinationRequest::Kind;
+    auto hood = hoodWithPlaces();
+    hood->lotTypes[44] = 0;
+    hood->lotNeighborhoods[44] = 4;
+    hood->lotOwners[12] = 8;
+    hood->lotOwners[30] = 9;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.setLotNumber(11);
+    const auto from = [&](Kind kind, std::int16_t neighbor) {
+        Places out;
+        for (const auto& place : world.lotsToDeal(kind, neighbor)) {
+            out.emplace_back(place.neighborhood, place.lots);
+        }
+        return out;
+    };
+    CHECK((from(Kind::BuyCommunityLot, 9) == Places{{1, {11, 12}}, {3, {}}}));
+    CHECK((from(Kind::BuyCommunityLot, 7) == Places{{1, {11, 12}}, {3, {30}}}));
+    CHECK((from(Kind::BuyVacationHome, 9) == Places{{4, {44}}}));
+    CHECK((from(Kind::OwnLot, 9) == Places{{1, {}}, {3, {30}}, {4, {43}}}));
+    CHECK((from(Kind::TransferLot, 8) == Places{{1, {12}}, {3, {}}, {4, {}}}));
+    world.setLotNumber(30);
+    CHECK((from(Kind::OwnLot, 9) == Places{{1, {}}, {3, {}}, {4, {43}}}));
+    CHECK(from(Kind::Anywhere, 9).size() == 8);
+}
+
+void lotDealsWaitForThePick() {
+    using Kind = ts2::sim::World::DestinationRequest::Kind;
+    MemoryCodeSource code;
+    const std::pair<std::uint8_t, Kind> windows[] = {{std::uint8_t{0x25}, Kind::BuyCommunityLot}, {std::uint8_t{0x43}, Kind::BuyVacationHome},
+                                                     {std::uint8_t{0x27}, Kind::OwnLot}, {std::uint8_t{0x26}, Kind::TransferLot}};
+    std::uint16_t tree = 0x1000;
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    for (const auto& [type, kind] : windows) {
+        code.add(kObjectGroup, tree, bhav({dialog(type, 0x00)}));
+        const auto start = [&] {
+            w.controller->thread = {};
+            w.controller->thread.temps[0] = 7;
+            return vm.run(*w.controller, tree).outcome;
+        };
+        w.world.setAsksDestination(false);
+        CHECK(start() == Outcome::Sleeping);
+        CHECK(vm.resume(*w.controller).outcome == Outcome::False);
+        w.world.setAsksDestination(true);
+        CHECK(start() == Outcome::Sleeping);
+        CHECK(w.world.destinationAsked() != nullptr && w.world.destinationAsked()->kind == kind);
+        w.world.answerDestination(ts2::sim::World::Destination{3, 30});
+        CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+        CHECK(w.controller->thread.temps[0] == 3 && w.controller->thread.temps[1] == 30);
+        ++tree;
+    }
+}
+
+void arrivalsPickALotThatFits() {
+    auto hood = hoodWithPlaces();
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.setLotNumber(10);
+    const auto town = world.arrivalLots(1, 6);
+    CHECK(!town.lodging && (town.lots == std::vector<std::int32_t>{11, 12}));
+    const auto away = world.arrivalLots(4, 6);
+    CHECK(away.lodging && (away.lots == std::vector<std::int32_t>{40, 43}));
+    hood->familyVacationLots[6] = 40;
+    const auto lodged = world.arrivalLots(4, 6);
+    CHECK(!lodged.lodging && (lodged.lots == std::vector<std::int32_t>{41}));
+}
+
+void vacationPlannerWaitsForThePlan() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x45, 0x00)}));
+    code.add(kObjectGroup, 0x1001, bhav({dialog(0x4C, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    vm.globals[0x22] = 5;
+    w.world.find(3)->arrays = {{195, 48, 55}};
+    auto start = [&](std::uint16_t tree) {
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = 3;
+        w.controller->thread.temps[0] = 77;
+        return vm.run(*w.controller, tree).outcome;
+    };
+    CHECK(start(0x1000) == Outcome::Sleeping);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False);
+    w.world.setAsksTripPlan(true);
+    CHECK(start(0x1000) == Outcome::Sleeping);
+    const auto* asked = w.world.tripPlanAsked();
+    CHECK(asked != nullptr && !asked->honeymoon && asked->today == 5);
+    CHECK((asked->friends == std::vector<std::int16_t>{195, 48, 55}));
+    CHECK(vm.resume(*w.controller).outcome == Outcome::Sleeping);
+    w.world.answerTripPlan(ts2::sim::World::TripPlan{{55, 48}, 6, 4, 12345});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    const auto& temps = w.controller->thread.temps;
+    CHECK(temps[0] == 6 && temps[1] == 4 && temps[2] == 2345 && temps[3] == 1);
+    CHECK((w.world.find(3)->arrays[0] == std::vector<std::int16_t>{55, 48}));
+    CHECK(start(0x1000) == Outcome::Sleeping);
+    w.world.answerTripPlan(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False);
+    CHECK(start(0x1001) == Outcome::Sleeping);
+    CHECK(w.world.tripPlanAsked() != nullptr && w.world.tripPlanAsked()->honeymoon);
+    w.world.answerTripPlan(ts2::sim::World::TripPlan{{}, 0, 7, 0});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(w.controller->thread.temps[0] == 7);
+}
+
+void vacationBenefitsGoToTheirSims() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x4A, 0x00)}));
+    Behavior child = bhav({expr(0x09, 0, 0x02, 0x07, 48, T, F)}, 2);
+    child.name = "CT - Am I Child?";
+    code.add(kObjectGroup, 0x1001, child);
+    Behavior give = bhav({expr(0x08, 2, 0x03, 0x09, 0, 1, E), expr(0x08, 3, 0x03, 0x09, 1, T, E)}, 2);
+    give.name = "CT - Give";
+    code.add(kObjectGroup, 0x1002, give);
+    code.addConstants(kObjectGroup, 0x1011, {10, 3, 2, 1});
+    SmallWorld w;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighbors[48].guid = 0x51515151;
+    hood->neighbors[55];
+    w.world.setNeighborhood(hood);
+    Vm vm(code, {}, &w.world);
+    const auto hold = [&](std::vector<std::int16_t> values) {
+        w.world.inventory(ts2::sim::InventoryKind::Neighbor, 48)->singular = {
+            std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{0x334F2151, 0, 0, 0, 0, std::move(values)})};
+    };
+    auto start = [&] {
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = 5;
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    hold({9, 1, 3, 48, 55, 77});
+    CHECK(start() == Outcome::Sleeping);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    w.world.setAsksVacationBenefits(true);
+    CHECK(start() == Outcome::Sleeping);
+    const auto* asked = w.world.vacationBenefitsAsked();
+    CHECK(asked != nullptr && asked->points == 2 && asked->travellers.size() == 2);
+    CHECK(asked->travellers[0].child && !asked->travellers[1].child && !asked->travellers[0].bigfoot);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::Sleeping);
+    w.world.answerVacationBenefits({{48, {true, false, true}}, {55, {false, false, false, false, false, true}}});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(w.controller->thread.temps[2] == 48 + 48 + 55 && w.controller->thread.temps[3] == 0 + 2 + 5);
+    hold({9, 30, 100, 55});
+    CHECK(start() == Outcome::Sleeping);
+    CHECK(w.world.vacationBenefitsAsked()->points == 0 && w.world.vacationBenefitsAsked()->travellers.size() == 1);
+    w.world.answerVacationBenefits({});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    hold({8, 0, 1, 48});
+    CHECK(start() == Outcome::True);
+}
+
+void vacationAirfares() {
+    using ts2::content::vacationAirfare;
+    CHECK(vacationAirfare(500, 300, 7, 0, 1) == 500);
+    CHECK(vacationAirfare(500, 300, 7, 1, 1) == 466);
+    CHECK(vacationAirfare(500, 300, 7, 3, 2) == 800);
+    CHECK(vacationAirfare(500, 300, 7, 6, 9) == 2700);
+    CHECK((ts2::content::numberList("3,4,5,6,7") == std::vector<int>{3, 4, 5, 6, 7}));
+    CHECK(ts2::content::numberList("").empty());
 }
 
 // "Where would you like to move the grave?" (type 0x1D) is the same box. With nobody to show it the
@@ -4665,7 +4968,7 @@ void graveDestinationWaitsForThePick() {
     CHECK(vm.resume(*w.controller).outcome == Outcome::False);
     w.world.setAsksDestination(true);
     CHECK(start() == Outcome::Sleeping);
-    CHECK(w.world.destinationAsked() != nullptr && w.world.destinationAsked()->grave);
+    CHECK(w.world.destinationAsked() != nullptr && w.world.destinationAsked()->kind == ts2::sim::World::DestinationRequest::Kind::Grave);
     w.world.answerDestination(ts2::sim::World::Destination{1, 31});
     CHECK(vm.resume(*w.controller).outcome == Outcome::True);
     CHECK(w.controller->thread.temps[0] == 1 && w.controller->thread.temps[1] == 31);
@@ -6110,6 +6413,17 @@ std::vector<Test> vmObjectTests() {
         {"phone invite waits for the pick", phoneInviteWaitsForThePick},
         {"destination box waits for the pick", destinationWaitsForThePick},
         {"destination box waits for the pick", graveDestinationWaitsForThePick},
+        {"vacations offer hotels and owned homes", vacationsOfferHotelsAndOwnedHomes},
+        {"arrivals pick a lot that fits", arrivalsPickALotThatFits},
+        {"vacation planner waits for the plan", vacationPlannerWaitsForThePlan},
+        {"vacation airfares", vacationAirfares},
+        {"vacation benefits go to their Sims", vacationBenefitsGoToTheirSims},
+        {"lots open with the household's funds", lotsOpenWithTheHouseholdsFunds},
+        {"lots on sale and owned", lotsOnSaleAndOwned},
+        {"lot deals wait for the pick", lotDealsWaitForThePick},
+        {"trips lead to other neighborhoods", tripsLeadToOtherNeighborhoods},
+        {"trips on vacation stay there", tripsOnVacationStayThere},
+        {"graves move to any neighborhood", gravesMoveToAnyNeighborhood},
         {"object type picker waits for the pick", typePickerWaitsForThePick},
         {"change appearance waits for the answer", changeAppearanceWaitsForTheAnswer},
         {"plan outfit waits for the answer", planOutfitWaitsForTheAnswer},

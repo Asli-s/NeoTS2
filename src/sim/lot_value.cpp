@@ -75,6 +75,30 @@ void passDay(SimObject& object, CodeSource& code, std::span<const std::int16_t> 
     object.data[kDaysLeft] = wrapped(object.data[kDaysLeft] - 1);
 }
 
+std::optional<std::int32_t> lotWorth(const World& world, CodeSource& code, std::int16_t neighborhoodType, std::int32_t lot, bool played) {
+    constexpr std::int16_t kCollege = 2;
+    const std::uint8_t type = world.placedLotType(lot).value_or(0);
+    const std::optional<World::SavedLotMoney> saved = world.savedLotMoney(lot);
+    std::optional<std::int32_t> home;
+    if (played) {
+        home = world.lotValueParts() ? std::optional(lotValue(*world.lotValueParts())) : std::nullopt;
+    } else {
+        home = saved ? saved->value : std::nullopt;
+    }
+    if (!home || !saved || world.businessUnreadable(lot)) {
+        return std::nullopt;
+    }
+    if (neighborhoodType == kCollege) {
+        home = simi::collegeLotValue(*home, type, code.familyTunings());
+    }
+    const business::Business* business = world.business(lot);
+    if (business == nullptr) {
+        return home;
+    }
+    const std::int32_t value = business::value(*business, code.familyTunings());
+    return static_cast<std::int32_t>(static_cast<std::uint32_t>(*home) + static_cast<std::uint32_t>(value));
+}
+
 std::int32_t lotValue(const LotValueParts& parts) {
     return simi::lotValue({parts.land, parts.furnishings, parts.buildObjects, parts.building}, false);
 }

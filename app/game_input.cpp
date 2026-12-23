@@ -641,9 +641,30 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
     }
     if (destination_.isOpen()) {
         cursors_.show(app::Cursors::kArrow);
-        std::optional<std::int32_t> picked;
-        if (const auto clicked = clickAt(ix, iy); clicked && destination_.clicked(screen_, *clicked, picked)) {
-            answerDestination(picked);
+        if (const auto clicked = clickAt(ix, iy); clicked && destinationNotice_.isOpen()) {
+            if (destinationNotice_.clicked(screen_, *clicked)) {
+                destinationNotice_.close(screen_);
+            }
+        } else if (clicked) {
+            destinationClicked(*clicked);
+        }
+        return true;
+    }
+    if (tripPlanner_.isOpen()) {
+        cursors_.show(app::Cursors::kArrow);
+        std::optional<app::TripPlannerDialog::Plan> plan;
+        if (const auto clicked = clickAt(ix, iy); clicked && tripPlanner_.clicked(screen_, *clicked, plan)) {
+            answerTripPlan(std::move(plan));
+        }
+        return true;
+    }
+    if (vacationBenefits_.isOpen()) {
+        cursors_.show(app::Cursors::kArrow);
+        if (e.type == pf::Event::Type::MouseMotion && !vacationBenefitsAsk_.isOpen()) {
+            vacationBenefits_.mouseAt(screen_, ix, iy);
+        }
+        if (const auto clicked = clickAt(ix, iy)) {
+            vacationBenefitsClicked(*clicked);
         }
         return true;
     }
@@ -970,12 +991,15 @@ bool Game::blockedWhileLoading(const pf::Event& e) {
 
 bool Game::openListEvent(const pf::Event& e) {
     std::vector<app::ListBoxRows*> lists;
-    if (simPicker_.isOpen() || sendToCollege_.isOpen()) {
-        const auto both = simPicker_.isOpen() ? simPicker_.lists() : sendToCollege_.lists();
+    if (tripPlanner_.isOpen()) {
+        lists = tripPlanner_.lists();
+    } else if (vacationBenefits_.isOpen()) {
+        lists.push_back(&vacationBenefits_.list());
+    } else if (simPicker_.isOpen() || sendToCollege_.isOpen() || destination_.isOpen()) {
+        const auto both = simPicker_.isOpen() ? simPicker_.lists() : sendToCollege_.isOpen() ? sendToCollege_.lists() : destination_.lists();
         lists.assign(both.begin(), both.end());
     } else if (app::ListBoxRows* list = phoneBook_.isOpen()     ? &phoneBook_.list()
                                         : typePicker_.isOpen()  ? &typePicker_.list()
-                                        : destination_.isOpen() ? &destination_.list()
                                         : subHoods_.isOpen()    ? subHoods_.list()
                                                                 : colleges_.list()) {
         lists.push_back(list);

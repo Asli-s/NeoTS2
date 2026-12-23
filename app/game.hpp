@@ -11,6 +11,8 @@
 #include "phone_book_dialog.hpp"
 #include "type_picker_dialog.hpp"
 #include "sim_picker_dialog.hpp"
+#include "trip_planner_dialog.hpp"
+#include "vacation_benefits_dialog.hpp"
 #include "destination_dialog.hpp"
 #include "apartment_choice_dialog.hpp"
 #include "college_dialogs.hpp"
@@ -313,7 +315,7 @@ private:
     void menuClicked(int window, std::uint32_t id);
 
     // The neighborhood.
-    // A college to open in place of a neighborhood's own package: its <hood>_University package and name.
+    // A neighborhood to open in place of the main one: its package, such as <hood>_University, and name.
     struct CollegePick {
         std::filesystem::path package;
         std::string name;
@@ -371,7 +373,17 @@ private:
     void updateSimPicker();
     void answerSimPicker(std::optional<std::vector<std::int16_t>> picked);
     void closeSimPicker();
-    void answerDestination(std::optional<std::int32_t> lot);
+    void updateTripPlan();
+    void answerTripPlan(std::optional<app::TripPlannerDialog::Plan> plan);
+    void closeTripPlan();
+    // "Choose Vacation Benefits". Accept asks first when a benefit does nothing for its Sim.
+    void updateVacationBenefits();
+    void vacationBenefitsClicked(int window);
+    void closeVacationBenefits();
+    std::vector<app::SimPickerDialog::Entry> simEntries(std::int16_t asker, const std::vector<std::int16_t>& neighbors);
+    void destinationClicked(int window);
+    std::optional<CollegePick> neighborhoodById(std::int32_t id) const;
+    void leaveForNeighborhood(std::optional<CollegePick> other);
     void closeDestination();
     // Shows the appearance editor when a mirror's or dresser's script asks, and closes it when answered.
     void updateChangeAppearance();
@@ -472,7 +484,7 @@ private:
     // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               simPicker_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
@@ -837,6 +849,17 @@ private:
     void updateTravel();
     std::optional<std::uint32_t> travelTo_;  // the lot a travel opens once the neighborhood shows
     std::optional<ts2::sim::World::LotTrip> travelTrip_;  // the trip that lot opens with
+    // A trip that led to a neighborhood without naming a lot. The player picks one there, and it
+    // goes on on that lot.
+    struct Arrival {
+        ts2::sim::World::LotTrip trip;
+        std::int32_t neighborhood = 0;
+        ts2::sim::World::ArrivalLots choice;
+    };
+    std::optional<Arrival> arrival_;
+    // The arrival in the neighborhood shown, null without one. One left for another neighborhood ends.
+    const Arrival* arrival();
+    bool arrivalLotRefused(std::uint32_t lot);
     void leaveFor(std::optional<std::size_t> hood);
     std::optional<std::size_t> leaveTo_;  // where the open leave question goes on Yes or No
     std::optional<CollegePick> leaveToCollege_;  // and the college of it to open, picked in a college chooser
@@ -1416,7 +1439,13 @@ private:
     std::vector<std::string> lifetimeBenefitLines_;  // STR# 0x95 of the benefits' controller
     app::TypePickerDialog typePicker_;  // the game's object type picker ("Call Sim Options")
     app::DestinationDialog destination_;  // "Where would you like to go?"
+    app::DialogBox destinationNotice_;    // and why its OK does nothing
     app::SimPickerDialog simPicker_;
+    app::TripPlannerDialog tripPlanner_;
+    app::VacationBenefitsDialog vacationBenefits_;
+    app::DialogBox vacationBenefitsAsk_;
+    std::map<std::size_t, std::optional<ts2::tga::Pixels>> vacationBenefitPictures_;
+    std::optional<bool> pausedBeforeVacationBenefits_;
     app::CollegeDialogs colleges_;      // the sub-neighborhood choosers and their create dialogs
     app::SeasonChooser seasonChooser_;
     struct UnsavedSeasons {
@@ -1527,6 +1556,7 @@ private:
     std::optional<bool> pausedBeforePlanOutfit_;        // and the outfit planner
     std::optional<std::int16_t> planOutfitSim_;          // the Sim the open outfit planner shows
     std::optional<bool> pausedBeforeSimPicker_;         // and the Sim picker
+    std::optional<bool> pausedBeforeTripPlan_;          // and the trip planner
     struct PlanOutfitShown {
         std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>> outfit;
         ViewSim sim;

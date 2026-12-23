@@ -253,8 +253,10 @@ constexpr std::uint16_t kUiEffectOpcode = 0x0022;
 // Dialog types (byte 5).
 constexpr std::uint8_t kTextNotification = 0x08, kStopNotification = 0x09, kModifyNotification = 0x0A,
                        kAppendNotification = 0x1C, kTutorialTasks = 0x12, kTutorialNext = 0x16, kTutorialNextModal = 0x19,
-                       kHint = 0x39, kSetBabyName = 0x17, kPhoneInvite = 0x06, kDestinationPicker = 0x1E, kGraveDestinationPicker = 0x1D, kObjectTypePicker = 0x34, kChangeAppearance = 0x15, kPlanOutfit = 0x11,
-                       kSimPicker = 0x46, kBusinessOutfit = 0x29, kSuggestOutfit = 0x31, kBuyClothes = 0x10, kShopForClothes = 0x2E, kBuyJewelry = 0x0C, kShopForJewelry = 0x2C,
+                       kHint = 0x39, kSetBabyName = 0x17, kPhoneInvite = 0x06, kDestinationPicker = 0x1E, kGraveDestinationPicker = 0x1D, kAnyLotPicker = 0x44,
+                       kCommunityLotShop = 0x25, kVacationHomeShop = 0x43, kOwnLotPicker = 0x27, kLotTransfer = 0x26,
+                       kObjectTypePicker = 0x34, kChangeAppearance = 0x15, kPlanOutfit = 0x11,
+                       kSimPicker = 0x46, kTripPlanner = 0x45, kLodgingPicker = 0x47, kHoneymoonPlanner = 0x4C, kVacationBenefits = 0x4A, kBusinessOutfit = 0x29, kSuggestOutfit = 0x31, kBuyClothes = 0x10, kShopForClothes = 0x2E, kBuyJewelry = 0x0C, kShopForJewelry = 0x2C,
                        kMessage = 0x00, kYesNo = 0x01, kYesNoCancel = 0x02, kMessageNoTimeout = 0x04;
 constexpr std::uint8_t kCloseBox = 0x80;  // byte 7: a close box in place of OK (not shown yet)
 // Pickers, which list the stack object's object arrays.
@@ -811,8 +813,7 @@ public:
     // The value of a family's home, 0 for a family without one or one in an apartment that isn't being
     // played. Nothing when the lot's saved value or business can't be read.
     std::optional<std::int32_t> homeValue(std::uint32_t family);
-    // What a lot and the business on it are worth: for the lot being played (`played`) the value it
-    // had as it last entered Live mode, else the one it was saved with. None when it can't be read.
+    // See sim::lotWorth.
     std::optional<std::int32_t> lotWorth(std::int32_t lot, bool played);
     // The family's funds, the Budget's for the household playing the lot.
     std::int32_t fundsOf(std::uint32_t family);
@@ -902,6 +903,8 @@ public:
     std::optional<bool> phoneBookDialog(const bhav::Instruction& in, Frame& f);
     std::optional<bool> typePickerDialog(const bhav::Instruction& in, Frame& f);
     std::optional<bool> simPickerDialog(const bhav::Instruction& in, Frame& f);
+    std::optional<bool> tripPlanDialog(const bhav::Instruction& in, Frame& f);
+    std::optional<bool> vacationBenefitsDialog(Frame& f);
     std::optional<bool> changeAppearanceDialog(Frame& f);
     std::optional<bool> planOutfitDialog(Frame& f);
     std::optional<bool> suggestOutfitDialog(const bhav::Instruction& in, Frame& f);

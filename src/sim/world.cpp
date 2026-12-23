@@ -291,6 +291,7 @@ void World::removeOne(SimObject& object) {
         destinations_.forget(object.id);
         typePickers_.forget(object.id);
         simPickers_.forget(object.id);
+        tripPlans_.forget(object.id);
         changeAppearances_.forget(object.id);
         planOutfits_.forget(object.id);
         suggestOutfits_.forget(object.id);

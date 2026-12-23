@@ -2064,12 +2064,19 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
         world.setAsksDestination(destination.has_value());
         sim.tick();
         if (const auto* asked = world.destinationAsked()) {
-            std::printf("tick %zu: destination box for %d in neighborhood %d, lots:", tick, asked->asker, asked->neighborhood);
-            for (const std::int32_t lot : asked->lots) {
-                std::printf(" %d", lot);
+            // The neighborhood that lists the lot, else the first one.
+            std::int32_t neighborhood = asked->places.empty() ? 0 : asked->places.front().neighborhood;
+            for (const auto& place : asked->places) {
+                std::printf("tick %zu: destination box for %d, neighborhood %d, lots:", tick, asked->asker, place.neighborhood);
+                for (const std::int32_t lot : place.lots) {
+                    std::printf(" %d", lot);
+                    if (lot == *destination) {
+                        neighborhood = place.neighborhood;
+                    }
+                }
+                std::printf("\n");
             }
-            std::printf("\n");
-            world.answerDestination(ts2::sim::World::Destination{asked->neighborhood, *destination});
+            world.answerDestination(ts2::sim::World::Destination{neighborhood, *destination});
         }
         if (const auto travel = world.takeTravel()) {
             std::printf("tick %zu: travel to lot %d of neighborhood %d, flags 0x%X\n", tick, travel->lot, travel->neighborhood, travel->flags);

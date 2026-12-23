@@ -1267,6 +1267,8 @@ void Game::updateLotRequests() {
     updatePhoneBook();
     updateTypePicker();
     updateSimPicker();
+    updateTripPlan();
+    updateVacationBenefits();
     updateDestination();
     updateChangeAppearance();
     updatePlanOutfit();
@@ -1481,7 +1483,7 @@ void Game::showLoadedLot() {
         }
         leaveLotFor(*std::exchange(leavingFor_, std::nullopt));
     }
-    if (travelTo_ && !inLot_ && !leavingFor_ && !loading(lotBuilding_)) {
+    if (travelTo_ && !inLot_ && !leavingFor_ && !building_.valid() && !loading(lotBuilding_)) {
         enterLot(*std::exchange(travelTo_, std::nullopt));
     }
     if (loading(lotBuilding_) && !createSim_) {
@@ -1525,13 +1527,24 @@ void Game::tickPanels(std::uint64_t now) {
             list->tick(now / 1'000'000);
         }
     }
+    if (vacationBenefits_.isOpen()) {
+        vacationBenefits_.list().tick(now / 1'000'000);
+        vacationBenefits_.tick();
+    }
+    if (tripPlanner_.isOpen()) {
+        for (auto* list : tripPlanner_.lists()) {
+            list->tick(now / 1'000'000);
+        }
+    }
     if (sendToCollege_.isOpen()) {
         for (auto* list : sendToCollege_.lists()) {
             list->tick(now / 1'000'000);
         }
     }
     if (destination_.isOpen()) {
-        destination_.list().tick(now / 1'000'000);
+        for (auto* list : destination_.lists()) {
+            list->tick(now / 1'000'000);
+        }
     }
     if (auto* list = colleges_.list()) {
         list->tick(now / 1'000'000);

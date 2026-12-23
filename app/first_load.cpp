@@ -360,6 +360,17 @@ std::vector<CollegeTemplate> neighborhoodTemplates(const fs::path& install, cons
     return out;
 }
 
+NamedNeighborhood namedNeighborhood(const fs::path& package) {
+    NamedNeighborhood n;
+    n.picture = fs::path(package).replace_extension(".png");
+    readCatalogNames(package, n.name, n.description);
+    return n;
+}
+
+bool isVacationType(std::int32_t type) {
+    return type >= static_cast<std::int32_t>(kFirstVacationType) && type <= static_cast<std::int32_t>(kLastVacationType);
+}
+
 std::vector<NamedNeighborhood> subNeighborhoods(const fs::path& hoodFolder, std::uint32_t type) {
     std::vector<NamedNeighborhood> out;
     const std::string prefix = ts2::paths::utf8Text(hoodFolder.filename()) + "_";

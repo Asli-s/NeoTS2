@@ -714,11 +714,19 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kPhoneInvite && world().asksPhoneBook()) {
         return phoneBookDialog(in, f);
     }
-    if ((type == kDestinationPicker || type == kGraveDestinationPicker) && world().asksDestination()) {
+    const bool dealsInLots = type == kCommunityLotShop || type == kVacationHomeShop || type == kOwnLotPicker || type == kLotTransfer;
+    const bool picksLot = type == kDestinationPicker || type == kGraveDestinationPicker || type == kLodgingPicker || type == kAnyLotPicker;
+    if ((picksLot || dealsInLots) && world().asksDestination()) {
         return destinationDialog(in, f);
     }
     if (type == kObjectTypePicker && world().asksTypePicker()) {
         return typePickerDialog(in, f);
+    }
+    if ((type == kTripPlanner || type == kHoneymoonPlanner) && world().asksTripPlan()) {
+        return tripPlanDialog(in, f);
+    }
+    if (type == kVacationBenefits && world().asksVacationBenefits()) {
+        return vacationBenefitsDialog(f);
     }
     if (type == kSimPicker && world().asksSimPicker()) {
         return simPickerDialog(in, f);
@@ -747,8 +755,10 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (f.dialogOpen) {
         f.dialogOpen = false;
         // A grave stays where it is when nobody can pick its lot. True would move it to whatever lot
-        // temps 0 and 1 happen to name. Nobody picking clothes leaves the rack as it is.
-        return !declined && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes;
+        // temps 0 and 1 happen to name, and no lot is bought or sold either. Nobody picking clothes leaves the rack as it is, and nobody
+        // planning a vacation books none.
+        const bool vacation = type == kTripPlanner || type == kLodgingPicker || type == kHoneymoonPlanner;
+        return !declined && !vacation && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots;
     }
     if (type == kTutorialTasks) {
         return true;
@@ -787,13 +797,15 @@ std::optional<bool> Execution::babyNameDialog(Frame& f) {
     return std::nullopt;
 }
 
-// "Where would you like to go?" lists the community lots to visit (see World::DestinationRequest)
-// and waits for the pick. OK puts the neighborhood in temp 0 and the lot in temp 1 and is true.
-// Cancel is false. Bytes 13-14 number the line over the lists, in the string table the phone
+// "Where would you like to go?" lists the neighborhoods and lots to visit (see World::placesToVisit)
+// and waits for the pick. For a trip temp 0 is the neighborhood type wanted, 0 for any, and temp 1
+// the traveller's neighbor id. OK puts the neighborhood in temp 0 and the lot in temp 1 and is true.
+// Cancel is false. A booked vacation's lodging (type 0x47) is asked the same way, with lot 0 to
+// choose it on arrival. Bytes 13-14 number the line over the lists, in the string table the phone
 // book's texts come from. "Where would you like to move the grave?" (type 0x1D) is the same box with
-// another title.
+// another title. So are the windows for buying and selling lots, which list what the running Sim may
+// buy or owns (see World::lotsToDeal).
 std::optional<bool> Execution::destinationDialog(const bhav::Instruction& in, Frame& f) {
-    constexpr std::size_t kCurrentNeighborhoodGlobal = 0x28;
     if (f.dialogOpen) {
         const auto answer = world().takeDestinationAnswer(me().id);
         if (!answer) {
@@ -810,8 +822,50 @@ std::optional<bool> Execution::destinationDialog(const bhav::Instruction& in, Fr
     const auto& o = in.operands;
     const std::uint32_t owner = f.codeOwner;
     const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : owner;
-    world().askDestination({me().id, globals_[kCurrentNeighborhoodGlobal], world().communityLotsToVisit(), textGroup,
-                            static_cast<std::uint16_t>(o[13] | o[14] << 8), o[5] == kGraveDestinationPicker});
+    constexpr std::size_t kCurrentFamily = 0x09;
+    World::DestinationQuery query;
+    query.grave = o[5] == kGraveDestinationPicker;
+    query.family = static_cast<std::uint32_t>(static_cast<std::int32_t>(globals_[kCurrentFamily]));
+    using Kind = World::DestinationRequest::Kind;
+    const auto lotKind = [&]() -> std::optional<Kind> {
+        switch (o[5]) {
+        case kAnyLotPicker:     return Kind::Anywhere;
+        case kCommunityLotShop: return Kind::BuyCommunityLot;
+        case kVacationHomeShop: return Kind::BuyVacationHome;
+        case kOwnLotPicker:     return Kind::OwnLot;
+        case kLotTransfer:      return Kind::TransferLot;
+        default:                return std::nullopt;
+        }
+    }();
+    if (lotKind) {
+        World::DestinationRequest request{me().id, world().lotsToDeal(*lotKind, world().neighborIdOf(me())), textGroup,
+                                          static_cast<std::uint16_t>(o[13] | o[14] << 8), *lotKind};
+        world().askDestination(std::move(request));
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    if (o[5] == kLodgingPicker) {
+        const auto open = world().openNeighborhood();
+        World::DestinationRequest request{me().id, world().lodgingToBook(query.family), textGroup};
+        request.kind = Kind::Lodging;
+        request.onVacation = open && world().isVacationPlace(*open);
+        world().askDestination(std::move(request));
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    if (!query.grave) {
+        const std::int16_t traveller = thread_.temps[1];
+        query.type = thread_.temps[0];
+        const auto asks = [&](const char* name) {
+            const auto tree = traveller != 0 ? code_.behaviorByName(kGlobalGroup, name) : std::nullopt;
+            return tree && runOnMe(kGlobalGroup, *tree, 0, std::array<std::int16_t, 2>{traveller, 0}).outcome == Outcome::True;
+        };
+        query.hobbyMember = asks("CT - Has Secret Hobby Membership?");
+        query.secretLotMap = asks("Vacation - Is Secret Lot Map in Sim's Inventory?");
+        query.hobbies = world().hobbyLotMemberships(traveller);
+    }
+    world().askDestination({me().id, world().placesToVisit(query), textGroup, static_cast<std::uint16_t>(o[13] | o[14] << 8),
+                            query.grave ? Kind::Grave : Kind::Trip});
     f.dialogOpen = true;
     return std::nullopt;
 }
@@ -874,6 +928,104 @@ std::optional<bool> Execution::simPickerDialog(const bhav::Instruction& in, Fram
     const std::uint32_t owner = f.codeOwner;
     const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : owner;
     world().askSimPicker({me().id, stack->arrays[0], textGroup, o[4], o[6], static_cast<std::uint16_t>(o[13] | o[14] << 8), o[10], thread_.temps[5]});
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// "Trip Planning" (type 0x45) lists the friends in object array 0. OK is true and leaves those
+// invited there, the weekday to leave in temp 0, the days in temp 1 and the airfare in temps 2 and 3
+// as its remainder and quotient by 10000. The newlyweds' box (type 0x4C) gives only the days, in
+// temp 0. Cancel is false.
+std::optional<bool> Execution::tripPlanDialog(const bhav::Instruction& in, Frame& f) {
+    constexpr std::int32_t kPriceSplit = 10000;
+    const bool honeymoon = in.operands[5] == kHoneymoonPlanner;
+    SimObject* stack = world().find(stackObject());
+    if (f.dialogOpen) {
+        auto answer = world().takeTripPlanAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (!*answer) {
+            return false;
+        }
+        World::TripPlan& plan = **answer;
+        if (honeymoon) {
+            thread_.temps[0] = plan.days;
+            return true;
+        }
+        thread_.temps[0] = plan.startDay;
+        thread_.temps[1] = plan.days;
+        thread_.temps[2] = static_cast<std::int16_t>(plan.airfare % kPriceSplit);
+        thread_.temps[3] = static_cast<std::int16_t>(plan.airfare / kPriceSplit);
+        if (stack != nullptr && !stack->arrays.empty()) {
+            stack->arrays[0] = std::move(plan.guests);
+        }
+        return true;
+    }
+    if (!honeymoon && (stack == nullptr || stack->arrays.empty())) {
+        throw Stop{Outcome::Error, "bad object array", "Dialog picker"};
+    }
+    world().askTripPlan({me().id, honeymoon ? std::vector<std::int16_t>{} : stack->arrays[0], globals_[global::kDayOfWeek], honeymoon});
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// "Choose Vacation Benefits" (type 0x4A) lists the party of the vacation the stack object's Sim is home
+// from. The Sim holds a token (GUID 0x334F2151) with type 9, the vacation's result, the number of Sims
+// and their neighbor ids. The points come from the controller's tuning 0x1011, one constant past the
+// result. Accept runs "CT - Give" with each Sim's neighbor id and each benefit chosen, numbered from 0,
+// and is true. There is no Cancel.
+std::optional<bool> Execution::vacationBenefitsDialog(Frame& f) {
+    constexpr std::uint32_t kVacationToken = 0x334F2151;
+    constexpr std::int16_t kResultType = 9;
+    constexpr std::uint16_t kPointsTuning = 0x1011;
+    const std::uint32_t code = f.codeOwner;
+    const auto run = [&](const char* name, std::int16_t neighbor, std::int16_t benefit) {
+        const auto tree = code_.behaviorByName(code, name);
+        return tree && runOnMe(code, *tree, 0, std::array<std::int16_t, 2>{neighbor, benefit}).outcome == Outcome::True;
+    };
+    if (f.dialogOpen) {
+        const auto answer = world().takeVacationBenefitsAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        for (const auto& sim : *answer) {
+            for (std::size_t i = 0; i < sim.chosen.size(); ++i) {
+                if (sim.chosen[i]) {
+                    run("CT - Give", sim.neighbor, static_cast<std::int16_t>(i));
+                }
+            }
+        }
+        return true;
+    }
+    const SimObject* stack = world().find(stackObject());
+    const std::int16_t sim = stack != nullptr ? world().neighborIdOf(*stack) : std::int16_t{0};
+    const Inventory* held = sim != 0 ? world().inventory(InventoryKind::Neighbor, sim) : nullptr;
+    World::VacationBenefitsRequest request{me().id, 0, code, {}};
+    for (const auto& token : held != nullptr ? held->singular : decltype(held->singular){}) {
+        const auto& values = token->properties;
+        if (token->guid != kVacationToken || values.size() < 4 || values[0] != kResultType) {
+            continue;
+        }
+        const auto* points = code_.constants(code, kPointsTuning);
+        const int entry = values[1] + 1;
+        if (points != nullptr && entry >= 0 && static_cast<std::size_t>(entry) < points->size()) {
+            request.points = (*points)[static_cast<std::size_t>(entry)];
+        }
+        const std::size_t count = std::min<std::size_t>(static_cast<std::size_t>(std::max<std::int16_t>(values[2], 0)), values.size() - 3);
+        for (std::size_t i = 0; i < count; ++i) {
+            if (const std::int16_t id = values[3 + i]; world().neighbor(id) != nullptr) {
+                request.travellers.push_back({id, run("CT - Am I Child?", id, 0), run("CT - Am I Bigfoot?", id, 0)});
+            }
+        }
+        break;
+    }
+    if (request.travellers.empty()) {
+        return true;
+    }
+    world().askVacationBenefits(std::move(request));
     f.dialogOpen = true;
     return std::nullopt;
 }

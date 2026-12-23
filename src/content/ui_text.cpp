@@ -98,7 +98,7 @@ std::string formatted(std::string_view pattern, std::initializer_list<std::strin
     std::string out;
     auto next = values.begin();
     for (std::size_t i = 0; i < pattern.size(); ++i) {
-        if (pattern[i] == '%' && i + 1 < pattern.size() && (pattern[i + 1] == 's' || pattern[i + 1] == 'd')) {
+        if (pattern[i] == '%' && i + 1 < pattern.size() && (pattern[i + 1] == 's' || pattern[i + 1] == 'd' || pattern[i + 1] == 'u')) {
             if (next != values.end()) {
                 out += *next++;
             }
