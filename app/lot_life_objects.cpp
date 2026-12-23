@@ -9,7 +9,9 @@
 #include "scene/view.hpp"
 #include "scene/object_lights.hpp"
 #include "scene/object_shadow_picture.hpp"
+#include "scene/portrait.hpp"
 #include "sim/object_model.hpp"
+#include "sim/stored_objects.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -1323,6 +1325,7 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
         ts2::scene::PlacedObject placed{static_cast<std::uint32_t>(o.id), index, lotFrame_, {}};
         placed.model = model;
         placed.chosen = kept;
+        placed.savedBlends = o.storedShapes;
         masks.insert(masks.end(), built.begin(), built.end());
         placed.overrides = std::move(masks);
         for (std::size_t slot = 0; slot < assets_.containerSlotCount(o.definition.guid()) && !model.empty(); ++slot) {
@@ -1400,6 +1403,73 @@ std::optional<LotLife::ObjectPicture> LotLife::addModelPicture(ts2::scene::Scene
         return std::nullopt;
     }
     return ObjectPicture{{addPictureInstance(scene, mesh, model, {})}, std::move(*view)};
+}
+
+std::optional<LotLife::ObjectPicture> LotLife::addStoredPicture(ts2::scene::Scene& scene, std::uint32_t archive, std::int16_t owner) {
+    const auto stored = ts2::sim::storedObjects(sim_->world(), sim_->code(), archive, owner);
+    // Where each object's model stands, none for one that hangs in nothing drawn.
+    std::vector<std::optional<ts2::scene::Transform>> places(stored.size());
+    std::array<float, 3> low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f};
+    ObjectPicture picture;
+    for (std::size_t i = 0; i < stored.size(); ++i) {
+        const auto& object = stored[i];
+        std::vector<ts2::scenegraph::MaterialOverride> overrides;
+        auto shapes = object.shapes;
+        // The scene still knows how the lot showed an object it was loaded with.
+        const auto shown = std::ranges::find(scene.placedObjects, static_cast<std::uint32_t>(object.id), &ts2::scene::PlacedObject::object);
+        if (object.fromLot && shown != scene.placedObjects.end()) {
+            overrides = shown->overrides;
+            shapes = shown->savedBlends;
+        }
+        for (const auto& change : object.materials) {
+            const std::string group = ts2::scene::lower(change.group);
+            if (!group.empty()) {
+                std::erase_if(overrides, [&](const auto& o) { return ts2::scene::lower(o.group) == group; });
+                overrides.push_back({change.material, group});
+            }
+        }
+        const int plain = object.model.empty() ? -1 : objectMaterials_.model(object.model, overrides, scene);
+        if (i == 0) {
+            places[i] = ts2::scene::Transform{};
+        } else if (object.holder && places[*object.holder]) {
+            const auto& holder = stored[*object.holder];
+            const std::string bone = object.slot < assets_.containerSlotCount(holder.guid) ? assets_.slotBone(holder.guid, object.slot) : std::string();
+            const auto* at = bone.empty() ? nullptr : objectMaterials_.bone(holder.model, bone);
+            places[i] = at != nullptr ? *places[*object.holder] * *at : *places[*object.holder];
+        }
+        const auto box = places[i] && plain >= 0 ? objectMaterials_.modelBox(object.model) : std::nullopt;
+        if (!box) {
+            continue;
+        }
+        for (int corner = 0; corner < 8; ++corner) {
+            std::array<float, 3> at{};
+            for (std::size_t k = 0; k < 3; ++k) {
+                at[k] = (corner & (1 << k)) != 0 ? box->second[k] : box->first[k];
+            }
+            places[i]->apply(at.data(), true);
+            for (std::size_t k = 0; k < 3; ++k) {
+                low[k] = std::min(low[k], at[k]);
+                high[k] = std::max(high[k], at[k]);
+            }
+        }
+        // Only a skinned model draws shapes (see animateObjects).
+        const int skinned = objectMaterials_.savedMorphNames(object.model).empty() ? -1 : objectMaterials_.skinnedModel(object.model, overrides, scene);
+        const auto rig = skinned >= 0 ? objectMaterials_.objectRig(object.model, {}) : nullptr;
+        const bool posed = rig && !rig->nodes.empty();
+        picture.instances.push_back(addPictureInstance(scene, posed ? skinned : plain, object.model, *places[i]));
+        if (posed) {
+            const auto clip = object.animation ? animations_.bound(rig, object.animation->name) : nullptr;
+            const float atMs = clip ? clipMs(*object.animation, clip->animation->duration, drawnMs()) : 0.0f;
+            ts2::scene::poseObjectForPicture(scene, picture.instances.back(), *rig, clip.get(), atMs, shapes, picture.posed);
+        }
+    }
+    auto view = picture.instances.empty() ? std::nullopt : ts2::scene::modelPictureView(assets_, stored.front().model + "_cres", low, high);
+    if (!view) {
+        removeObjectPicture(scene, picture);
+        return std::nullopt;
+    }
+    picture.view = std::move(*view);
+    return picture;
 }
 
 std::vector<LotLife::DirtPile> LotLife::dirtPiles(const ts2::scene::Scene& scene) const {

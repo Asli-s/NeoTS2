@@ -1,5 +1,6 @@
 #include "scene/portrait.hpp"
 
+#include "scene/assets.hpp"
 #include "scene/family_picture_shadow.hpp"
 #include "scene/hair_swing.hpp"
 #include "scene/rig_layers.hpp"
@@ -181,6 +182,34 @@ void swingViewHair(const Rig& rig, float turn, ViewHair& hair, std::vector<Trans
 }
 
 } // namespace
+
+void poseObjectForPicture(const Scene& scene, std::size_t instance, const Rig& rig, const RigAnimation* clip, float atMs,
+                          std::span<const cobject::SavedBlend> shapes, PortraitShot& out) {
+    const int index = instance < scene.instances.size() ? scene.instances[instance].mesh : -1;
+    if (index < 0 || static_cast<std::size_t>(index) >= scene.meshes.size()) {
+        return;
+    }
+    const Mesh& mesh = scene.meshes[static_cast<std::size_t>(index)];
+    std::vector<Transform> world;
+    poseRig(rig, clip, atMs, world);
+    const std::span<const RigAnimation* const> animations(&clip, clip != nullptr ? 1 : 0);
+    skinMatrices(mesh, skinNodes(mesh, rig), rig, animations, world, out.joints.emplace_back(instance, std::vector<Transform>{}).second, true);
+    if (mesh.morphs.empty()) {
+        return;
+    }
+    auto& weights = out.morphs.emplace_back(instance, std::vector<float>(mesh.morphs.size(), 0.0f)).second;
+    for (std::size_t m = 0; m < mesh.morphs.size(); ++m) {
+        for (const auto& shape : shapes) {
+            if (std::isfinite(shape.weight) && lower(shape.group) == mesh.morphs[m].group && lower(shape.name) == mesh.morphs[m].name) {
+                weights[m] = shape.weight;
+            }
+        }
+    }
+    LayeredClip playing;
+    playing.animation = clip;
+    playing.ms = atMs;
+    mixMorphWeights(mesh, std::span<const LayeredClip>(&playing, clip != nullptr ? 1 : 0), weights);
+}
 
 bool portraitShot(const Scene& scene, const Actor& actor, const RigAnimation* pose, PortraitShot& out) {
     out.joints.clear();

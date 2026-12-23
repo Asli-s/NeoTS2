@@ -507,6 +507,12 @@ std::optional<ts2::tga::Pixels> Game::drawPicture(const std::optional<LotLife::O
         renderer_.setInstance(lot_, instance);
         visible[instance] = 1;
     }
+    for (const auto& [instance, joints] : picture->posed.joints) {
+        renderer_.setJoints(instance, joints);
+    }
+    for (const auto& [instance, weights] : picture->posed.morphs) {
+        renderer_.setMorphWeights(instance, weights);
+    }
     renderer_.show(std::move(visible));
     const auto& view = picture->view;
     ts2::render::Camera camera;

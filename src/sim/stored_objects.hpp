@@ -1,0 +1,40 @@
+#pragma once
+
+#include "formats/cobject.hpp"
+#include "formats/object_archive.hpp"
+#include "sim/world.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace ts2::sim {
+
+class CodeSource;
+
+// The materials (the scene record's, then the ones chosen for the object, as the game sets them) and
+// the shapes an archive keeps of an object's model.
+[[nodiscard]] std::vector<MaterialChange> storedMaterials(const archive::Object& archived);
+[[nodiscard]] std::vector<cobject::SavedBlend> storedShapes(const cobject::ObjectPart& scene);
+
+// How an object put away in an inventory looks: what its archive keeps of its model.
+struct StoredObject {
+    std::uint32_t guid = 0;
+    std::int16_t id = 0;                // the id it had when it was put away
+    std::optional<std::size_t> holder;  // the object of the same archive it is in, at slot `slot`
+    std::size_t slot = 0;
+    std::string model;  // as the scene draws it, empty for none
+    std::vector<MaterialChange> materials;  // by mesh group
+    std::vector<cobject::SavedBlend> shapes;
+    bool fromLot = false;  // put away since the last save, so `animation` can have changed `shapes`
+    std::optional<PlayingAnimation> animation;
+};
+
+// The objects in archive `archive` of the inventory of neighbor `owner` (0 for the neighborhood's
+// file), the one its token stands for first: a plate, then the food on it. A multi-tile object counts
+// once. Empty when the archive is missing or can't be read.
+[[nodiscard]] std::vector<StoredObject> storedObjects(const World& world, CodeSource& code, std::uint32_t archive, std::int16_t owner);
+
+} // namespace ts2::sim

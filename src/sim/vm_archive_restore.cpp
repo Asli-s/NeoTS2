@@ -2,6 +2,7 @@
 #include "formats/object_archive.hpp"
 #include "sim/lot_world.hpp"
 #include "sim/object_reset.hpp"
+#include "sim/stored_objects.hpp"
 #include "sim/vm_execution.hpp"
 
 #include <algorithm>
@@ -31,6 +32,9 @@ void takeArchivedState(SimObject& made, const SimObject& archived) {
     made.savedMaterialNames = archived.savedMaterialNames;
     made.recolours = archived.recolours;
     made.model = archived.model;
+    made.storedShapes = archived.storedShapes;
+    made.materialChanges = archived.materialChanges;
+    ++made.materialVersion;
 }
 
 // The objects an archived object is made of: a multi-tile object's parts, lead first, or the object
@@ -134,6 +138,11 @@ std::int16_t Execution::restoreArchive(std::uint32_t archiveId, std::span<const 
             }
             newIds[archived.parts[i].state.data[kObjectIdField]] = parts[i]->id;
         }
+        // The lead's model looks as it did when it was put away: burnt food stays burnt.
+        SimObject& lead = *parts.front();
+        lead.materialChanges = storedMaterials(archived);
+        lead.storedShapes = storedShapes(archived.scene.object);
+        ++lead.materialVersion;
         objects.push_back(std::move(parts));
     }
     return settleRestored(objects, newIds, params);

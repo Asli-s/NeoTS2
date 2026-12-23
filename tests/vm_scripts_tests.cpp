@@ -12,6 +12,7 @@
 #include "sim/lot_businesses.hpp"
 #include "sim/lot_simulation.hpp"
 #include "sim/room_access.hpp"
+#include "sim/stored_objects.hpp"
 
 #include <fstream>
 #include <random>
@@ -707,6 +708,8 @@ void manageInventoryCopiesATokenWithItsObjects() {
     CHECK(from.size() == 1 && to.size() == 1 && to[0]->guid == kFridgeGuid && to[0]->flags == from[0]->flags);
     const auto* archive = world.findPendingArchive(to[0]->value2, 0);
     CHECK(archive != nullptr && archive->copied && archive->state.size() == 1);
+    const auto stored = ts2::sim::storedObjects(world, code, to[0]->value2, 0);
+    CHECK(stored.size() == 1 && stored[0].guid == kFridgeGuid && stored[0].id == fridgeId && stored[0].fromLot && !stored[0].holder);
 
     CHECK(vm.run(sim, kObjectGroup, 0x1003).outcome == Outcome::True);
     const auto* made = world.find(sim.thread.stackObjectId);
@@ -717,6 +720,43 @@ void manageInventoryCopiesATokenWithItsObjects() {
     from[0]->value2 = 5000;  // an archive that is gone
     sim.thread.temps[0] = 1;
     CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::False && to.size() == 1);
+}
+
+void storedObjectsKeepTheirLooks() {
+    MemoryCodeSource code;
+    ts2::archive::Record record;
+    const auto archived = [&](std::uint32_t guid, std::int16_t id, std::int16_t container, std::int16_t slot, const std::string& model) {
+        ts2::archive::Part part;
+        part.state.version = ts2::xobj::kWrittenVersion;
+        part.state.tail.emplace();
+        part.state.tail->relationshipVersion = 3;
+        part.state.data[0x0B] = id;
+        part.state.data[0x02] = container;
+        part.state.data[0x03] = slot;
+        ts2::archive::Object object;
+        object.guid = guid;
+        object.parts = {part};
+        object.scene.object.model = model;
+        object.scene.object.materials = {{model, 12, {{model + "_burnt", "state"}}}};
+        object.scene.object.blends = {{"pile", "half", 0x3F000000}};
+        record.objects.push_back(object);
+    };
+    archived(0x11, 132, 20, 0, "plate_cres");
+    archived(0x22, 159, 132, 1, "food");
+    archived(0x33, 160, 161, 0, "loopA");
+    archived(0x44, 161, 160, 0, "nullModel");
+    ts2::sim::World world;
+    CHECK(ts2::sim::storedObjects(world, code, 1000, 0).empty());
+    world.setArchiveReader([bytes = ts2::archive::writeRecord(record)](std::uint32_t id, std::int16_t) {
+        return id == 1000 ? std::optional(bytes) : std::optional(std::vector<std::uint8_t>{1, 2, 3});
+    });
+    const auto stored = ts2::sim::storedObjects(world, code, 1000, 0);
+    CHECK(stored.size() == 4 && ts2::sim::storedObjects(world, code, 1001, 0).empty() && ts2::sim::storedObjects(world, code, 0, 0).empty());
+    CHECK(stored[0].model == "plate" && !stored[0].holder && !stored[0].fromLot);
+    CHECK(stored[1].guid == 0x22 && stored[1].holder == 0u && stored[1].slot == 1);
+    CHECK(stored[1].materials.size() == 1 && stored[1].materials[0].group == "state" && stored[1].materials[0].material == "food_burnt");
+    CHECK(stored[1].shapes.size() == 1 && stored[1].shapes[0].name == "half" && stored[1].shapes[0].weight == 0.5f);
+    CHECK(!stored[2].holder && stored[3].holder == 2u && stored[3].model.empty());
 }
 
 // The copy of an archive the files hold keeps its bytes, under an id of the new owner.
@@ -853,6 +893,8 @@ void restoredObjectsAreToldOfNewIds() {
         ts2::archive::Object object;
         object.guid = kFridgeGuid;
         object.parts = {part};
+        object.scene.object.materials = {{"fridge", 12, {{"fridge_burnt", "state"}}}};
+        object.scene.object.blends = {{"pile", "half", 0x3F000000}};
         record.objects.push_back(object);
     };
     archived(2, 1, 40);
@@ -863,6 +905,9 @@ void restoredObjectsAreToldOfNewIds() {
     CHECK(vm.objectFromToken(kFridgeGuid, 1000, {}) == 1);
     CHECK(world.find(1)->attributes[0] == 2 && world.find(2)->attributes[0] == 1);
     CHECK(world.find(1)->attributes[1] == 0 && world.find(1)->data[0x5A] == 0);
+    const auto& changes = world.find(2)->materialChanges;
+    CHECK(changes.size() == 1 && changes[0].group == "state" && changes[0].material == "fridge_burnt");
+    CHECK(world.find(2)->storedShapes.size() == 1 && world.find(2)->storedShapes[0].weight == 0.5f);
 }
 
 // Manage Inventory 0x11 takes the object of the token at the index out and makes it the stack
@@ -3415,6 +3460,7 @@ std::vector<Test> vmScriptTests() {
         {"Taking out what stays on the lot makes a copy", takingOutWhatStaysOnTheLotMakesACopy},
         {"Manage Inventory copies a token with its objects", manageInventoryCopiesATokenWithItsObjects},
         {"saved object archives are copied as they are", savedArchivesAreCopiedAsTheyAre},
+        {"stored objects keep their looks", storedObjectsKeepTheirLooks},
         {"Manage Inventory adds counts to another inventory", manageInventoryAddsCountsToAnotherInventory},
         {"CachedNeighbor scripts read the neighbor", cachedNeighborScriptsReadTheNeighbor},
         {"CachedNeighbor full name joins the names", cachedNeighborFullNameJoinsTheNames},

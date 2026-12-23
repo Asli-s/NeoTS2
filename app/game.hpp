@@ -10,6 +10,7 @@
 #include "price_dialog.hpp"
 #include "major_dialog.hpp"
 #include "purchase_dialog.hpp"
+#include "leftovers_dialog.hpp"
 #include "secondary_aspiration_dialog.hpp"
 #include "family_tree_dialog.hpp"
 #include "phone_book_dialog.hpp"
@@ -402,6 +403,10 @@ private:
     void updatePurchase();
     bool purchaseEvent(const ts2::platform::Event& e, int x, int y);
     void closePurchase();
+    // The leftovers window. The lot stays paused while it is open.
+    void updateLeftovers();
+    void leftoversClicked(int window);
+    void closeLeftovers();
     app::AspirationLists aspirationLists();
     void aspirationClicked(int window);
     void closeAspiration();
@@ -490,6 +495,8 @@ private:
                                                    const std::string& pose = {});
     // The catalog picture the game draws of object type `guid` when it has none of its own.
     std::optional<ts2::tga::Pixels> drawObjectPicture(std::uint32_t guid, std::uint32_t named = 0);
+    // The picture of a dish in the fridge with its food, `side` pixels wide and high at 100% UI Size.
+    std::optional<ts2::tga::Pixels> leftoverPicture(std::uint32_t guid, std::uint32_t archive, std::uint32_t side);
     // The picture the game draws of a colour choice it hasn't cached: `model` drawn in the colours
     // given as (material, subset).
     std::optional<ts2::tga::Pixels> drawColourPicture(const std::string& model, const std::vector<std::pair<std::string, std::string>>& colours);
@@ -509,7 +516,7 @@ private:
     // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
@@ -1477,6 +1484,13 @@ private:
     std::optional<bool> pausedBeforeMajor_;
     app::PurchaseDialog purchase_;
     std::optional<bool> pausedBeforePurchase_;
+    app::LeftoversDialog leftovers_;
+    std::optional<bool> pausedBeforeLeftovers_;
+    struct LeftoverPicture {
+        bool tried = false;
+        std::optional<ts2::tga::Pixels> picture;
+    };
+    std::vector<LeftoverPicture> leftoverPictures_;  // by dish
     app::DialogBox vacationBenefitsAsk_;
     std::map<std::size_t, std::optional<ts2::tga::Pixels>> vacationBenefitPictures_;
     std::optional<bool> pausedBeforeVacationBenefits_;

@@ -746,6 +746,9 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kRestaurantMenu && world().asksSimPicker()) {
         return restaurantMenuDialog(in, f);
     }
+    if (type == kLeftovers && world().asksLeftovers()) {
+        return leftoversDialog(f);
+    }
     if (type == kSimPicker && world().asksSimPicker()) {
         return simPickerDialog(in, f);
     }
@@ -774,10 +777,11 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
         f.dialogOpen = false;
         // A grave stays where it is when nobody can pick its lot. True would move it to whatever lot
         // temps 0 and 1 happen to name, and no lot is bought or sold either. Nobody picking clothes leaves the rack as it is, and nobody
-        // planning a vacation books none. A price, a wage and a major stay as they are too, no food is bought, and a menu keeps its dishes.
+        // planning a vacation books none. A price, a wage and a major stay as they are too, no food is bought
+        // or taken from the fridge, and a menu keeps its dishes.
         const bool vacation = type == kTripPlanner || type == kLodgingPicker || type == kHoneymoonPlanner;
         return !declined && !vacation && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
-               type != kChangeMajor && type != kRestaurantMenu && !buysAmount;
+               type != kChangeMajor && type != kRestaurantMenu && type != kLeftovers && !buysAmount;
     }
     if (type == kTutorialTasks) {
         return true;
@@ -1141,6 +1145,39 @@ std::optional<bool> Execution::restaurantMenuDialog(const bhav::Instruction& in,
         }
     }
     world().askSimPicker(std::move(request));
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// Asks which leftovers to take from the fridge, which are the lot inventory's tokens of category 1 that
+// show and are no memories. OK puts the chosen one's number in the inventory in temp 0, counted from 1,
+// or 0 when none is chosen.
+std::optional<bool> Execution::leftoversDialog(Frame& f) {
+    if (f.dialogOpen) {
+        const auto answer = world().takeLeftoversAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (*answer) {
+            thread_.temps[0] = **answer;
+        }
+        return answer->has_value();
+    }
+    constexpr std::uint16_t kFridge = 1, kShows = 0x01, kShowingFlags = 0x07;
+    constexpr std::size_t kMostNumbers = 0x7FFF;
+    World::LeftoversRequest request{me().id, {}};
+    const auto lot = world().lotNumber();
+    if (const Inventory* inventory = lot ? world().inventory(InventoryKind::Lot, *lot) : nullptr) {
+        const auto& tokens = inventory->singular;
+        for (std::size_t i = 0; i < std::min(tokens.size(), kMostNumbers); ++i) {
+            const InventoryToken& token = *tokens[i];
+            if (token.category == kFridge && (token.flags & kShowingFlags) == kShows && code_.objectType(token.guid) != nullptr) {
+                request.dishes.push_back({token.guid, static_cast<std::int16_t>(i + 1), token.value2});
+            }
+        }
+    }
+    world().askLeftovers(std::move(request));
     f.dialogOpen = true;
     return std::nullopt;
 }

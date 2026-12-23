@@ -2,6 +2,7 @@
 
 #include "object_materials.hpp"
 #include "content/recolour_catalog.hpp"
+#include "scene/portrait.hpp"
 #include "scene/age_data.hpp"
 #include "scene/animation_library.hpp"
 #include "scene/cas_picture.hpp"
@@ -923,11 +924,15 @@ public:
     struct ObjectPicture {
         std::vector<std::size_t> instances;
         ts2::scene::PictureView view;
+        ts2::scene::PortraitShot posed;  // the joints and shapes of the instances that have any
     };
     std::optional<ObjectPicture> addObjectPicture(ts2::scene::Scene& scene, std::uint32_t guid, std::uint32_t named = 0);
     // The same for model `model` with material overrides `overrides`, as a colour choice's picture is drawn.
     std::optional<ObjectPicture> addModelPicture(ts2::scene::Scene& scene, const std::string& model,
                                                  const std::vector<ts2::scenegraph::MaterialOverride>& overrides);
+    // The same for what archive `archive` of neighbor `owner`'s inventory holds (0 for the
+    // neighborhood's), each object where it sits in the first: a dish with its food as it was put away.
+    std::optional<ObjectPicture> addStoredPicture(ts2::scene::Scene& scene, std::uint32_t archive, std::int16_t owner);
     // The same for an awning, shown as two tiles of its end piece `cap` back to back.
     std::optional<ObjectPicture> addAwningPicture(ts2::scene::Scene& scene, const std::string& cap);
     // The same for the foundation, deck or stage kind with catalog key `key`, shown as one tile of it

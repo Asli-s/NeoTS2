@@ -6,6 +6,7 @@
 #include "content/wants.hpp"
 #include "formats/bhav.hpp"
 #include "formats/business.hpp"
+#include "formats/cobject.hpp"
 #include "formats/famt.hpp"
 #include "formats/lot_records.hpp"
 #include "formats/neighborhood_id.hpp"
@@ -319,6 +320,8 @@ struct SimObject {
     // before it. `materialVersion` goes up whenever they change. Not saved yet.
     std::vector<MaterialChange> materialChanges;
     std::uint32_t materialVersion = 0;
+    // The shapes it had when it was put away, for one made from an archive (an eaten cake slice).
+    std::vector<cobject::SavedBlend> storedShapes;
     // Its per-subset recolour list: the save's, or the colours Buy mode gave it when it was bought.
     std::vector<ChosenRecolour> recolours;
     // Its recolor's materials, entry n + 1 standing in for entry n of its material names (string
@@ -2097,6 +2100,25 @@ public:
     // Answers the shown request with the amount, nothing for Cancel, and shows the next.
     void answerPurchase(std::optional<std::int32_t> amount) { purchases_.answer(amount); }
     std::optional<std::optional<std::int32_t>> takePurchaseAnswer(std::int16_t asker) { return purchases_.take(asker, std::nullopt); }
+    // The food in the fridge (Dialog type 0x42). Asking and the order of requests work as for the phone
+    // book. With asking off the dialog waits a tick and is false, and no food is taken.
+    struct LeftoversRequest {
+        struct Dish {
+            std::uint32_t guid = 0;
+            std::int16_t number = 0;  // its place in the lot's inventory, from 1
+            std::uint32_t archive = 0;  // the archive with the dish and its food, 0 for none
+        };
+        std::int16_t asker = 0;
+        std::vector<Dish> dishes;
+    };
+    void setAsksLeftovers(bool asks) { asksLeftovers_ = asks; }
+    bool asksLeftovers() const { return asksLeftovers_; }
+    void askLeftovers(LeftoversRequest request) { leftovers_.ask(std::move(request)); }
+    const LeftoversRequest* leftoversAsked() const { return leftovers_.shown(); }
+    // Answers the shown request with a dish's number, 0 for none picked and nothing for Cancel, and
+    // shows the next.
+    void answerLeftovers(std::optional<std::int16_t> number) { leftovers_.answer(number); }
+    std::optional<std::optional<std::int16_t>> takeLeftoversAnswer(std::int16_t asker) { return leftovers_.take(asker, std::nullopt); }
     // A Sim's college major (Dialog type 0x1A). Asking and the order of requests work as for the phone
     // book. With asking off the dialog waits a tick and is false, and the major stays.
     struct MajorRequest {
@@ -2960,6 +2982,8 @@ private:
     bool asksMajor_ = false;
     DialogQueue<PurchaseRequest, std::optional<std::int32_t>> purchases_;  // answers: none for Cancel
     bool asksPurchase_ = false;
+    DialogQueue<LeftoversRequest, std::optional<std::int16_t>> leftovers_;  // answers: none for Cancel
+    bool asksLeftovers_ = false;
     DialogQueue<SimPickerRequest, std::optional<std::vector<std::int16_t>>> simPickers_;  // answers: none for Cancel
     DialogQueue<ChangeAppearanceRequest, bool> changeAppearances_;  // answers: true for OK
     DialogQueue<PlanOutfitRequest, bool> planOutfits_;  // answers: true for OK

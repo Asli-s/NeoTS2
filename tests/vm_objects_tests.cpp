@@ -5064,6 +5064,41 @@ void restaurantMenusArePicked() {
     CHECK(vm.resume(holder).outcome == Outcome::False && holder.arrays[0].size() == 1);
 }
 
+void leftoversArePicked() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x42, 0x00)}));
+    SmallWorld w;
+    constexpr std::uint32_t kPlate = 0x53D08989;
+    code.addObjectType(kObjectGroup, typed(kPlate));
+    w.world.setLotNumber(0);
+    auto* inventory = w.world.inventory(ts2::sim::InventoryKind::Lot, *w.world.lotNumber());
+    const auto put = [&](std::uint32_t guid, std::uint16_t flags, std::uint16_t category) {
+        inventory->singular.push_back(std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{guid, flags, 0, 0, category, {}}));
+    };
+    put(kPlate, 1, 0);
+    put(kPlate, 1, 1);
+    put(kPlate, 0, 1);
+    put(kPlate, 3, 1);
+    put(kPlate, 5, 1);
+    put(0x12345678, 1, 1);
+    put(kPlate, 9, 1);
+    Vm vm(code, {}, &w.world);
+    const auto start = [&] {
+        w.controller->thread = {};
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::False);
+    w.world.setAsksLeftovers(true);
+    CHECK(start() == Outcome::Sleeping && w.world.leftoversAsked() != nullptr);
+    const auto dishes = w.world.leftoversAsked()->dishes;
+    CHECK(dishes.size() == 2 && dishes[0].number == 2 && dishes[1].number == 7);
+    w.world.answerLeftovers(std::int16_t{7});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && w.controller->thread.temps[0] == 7);
+    CHECK(start() == Outcome::Sleeping);
+    w.world.answerLeftovers(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False);
+}
+
 void purchasesAskForAnAmount() {
     using namespace ts2::content;
     const PurchaseAmount fridge{40, 200, 40, 50, 50, -1};
@@ -6646,6 +6681,7 @@ std::vector<Test> vmObjectTests() {
         {"majors are picked", majorsArePicked},
         {"purchases ask for an amount", purchasesAskForAnAmount},
         {"restaurant menus are picked", restaurantMenusArePicked},
+        {"leftovers are picked", leftoversArePicked},
         {"vacation benefits go to their Sims", vacationBenefitsGoToTheirSims},
         {"mementos fill the suitcase", mementosFillTheSuitcase},
         {"lots open with the household's funds", lotsOpenWithTheHouseholdsFunds},

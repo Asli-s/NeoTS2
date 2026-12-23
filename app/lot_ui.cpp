@@ -159,6 +159,20 @@ ts2::tga::Pixels fitted(const ts2::tga::Pixels& image, std::uint32_t width, std:
     return ts2::content::scaled(image, width, height);
 }
 
+constexpr std::uint32_t kMaxPictureSide = 512;
+
+std::uint32_t modelIndex(const ts2::objd::ObjectDefinition& d) {
+    constexpr std::size_t kModelIndexLow = 0x48, kModelIndexHigh = 0x49;
+    return d.field(kModelIndexLow) | static_cast<std::uint32_t>(d.field(kModelIndexHigh)) << 16;
+}
+
+// The image of its group an object's type brings as its picture.
+std::uint32_t pictureInstance(const ts2::objd::ObjectDefinition& d) {
+    constexpr std::size_t kThumbnailField = 0x32;
+    const std::uint32_t model = modelIndex(d);
+    return d.field(kThumbnailField) != 0 ? d.field(kThumbnailField) : model != 0 ? model : 1;
+}
+
 // Marks the key of an object's sharper picture among its usual ones.
 constexpr std::uint32_t kSharpKey = 0x80000000;
 
@@ -1217,22 +1231,26 @@ void LotUi::wantPopupTexts(LotLife& life, const ts2::swaf::Want& w, const ts2::c
     p.description = row(4);
 }
 
+std::optional<ts2::tga::Pixels> LotUi::ownImage(LotLife& life, std::uint32_t guid) {
+    auto& code = life.simulation().code();
+    const auto* type = code.objectType(guid);
+    return type != nullptr ? code.image(type->group, pictureInstance(type->definition), kMaxPictureSide) : std::nullopt;
+}
+
 std::optional<ts2::tga::Pixels> LotUi::objectImage(LotLife& life, std::uint32_t guid, std::uint32_t named) {
     // The game's thumbnail service: image (the one named, else OBJD field 0x32, else the model's
     // index, else 1) of the object's group. Objects without that image are rendered in 3D and
     // cached, filed by the object's model name (list 0x85 entry at the named index, else at the
     // model index, the 32-bit value in fields 0x48 and 0x49). Those the cache lacks are drawn here.
-    constexpr std::size_t kThumbnailField = 0x32, kModelIndexLow = 0x48, kModelIndexHigh = 0x49;
     constexpr std::uint16_t kModelNames = 0x85;
-    constexpr std::uint32_t kMaxPictureSide = 512;
     auto& code = life.simulation().code();
     const auto* type = code.objectType(guid);
     if (type == nullptr) {
         return std::nullopt;
     }
     const auto& d = type->definition;
-    const std::uint32_t model = d.field(kModelIndexLow) | static_cast<std::uint32_t>(d.field(kModelIndexHigh)) << 16;
-    const std::uint32_t instance = named != 0 ? named : d.field(kThumbnailField) != 0 ? d.field(kThumbnailField) : model != 0 ? model : 1;
+    const std::uint32_t model = modelIndex(d);
+    const std::uint32_t instance = named != 0 ? named : pictureInstance(d);
     auto image = code.image(type->group, instance, kMaxPictureSide);
     if (image) {
         return image;

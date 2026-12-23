@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -70,6 +71,11 @@ struct PortraitShot {
 // The same pose for a part picture, which brings its own camera and lights: only the joints, morph
 // weights and eyes are set. False when the actor has no rig or nothing skinned.
 [[nodiscard]] bool posedForPicture(const Scene& scene, const Actor& actor, const RigAnimation* pose, PortraitShot& out);
+
+// Adds the pose of a lot object's skinned instance to `out`: as `clip` has it at `atMs`, at rest for
+// none. Its shapes start with the weights in `shapes`, by name.
+void poseObjectForPicture(const Scene& scene, std::size_t instance, const Rig& rig, const RigAnimation* clip, float atMs,
+                          std::span<const cobject::SavedBlend> shapes, PortraitShot& out);
 
 struct ViewHair {
     HairMotion motion;

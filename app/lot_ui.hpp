@@ -479,6 +479,8 @@ public:
     // object's usual one (0: none).
     const ts2::tga::Pixels* objectPicture(LotLife& life, std::uint32_t guid, std::uint32_t width, std::uint32_t height = 0,
                                           std::uint32_t named = 0);
+    // The picture an object's type brings with it, at its own size. None for one the game draws.
+    std::optional<ts2::tga::Pixels> ownImage(LotLife& life, std::uint32_t guid);
     // A message box's picture, 40 x 40: the middle of a neighbor's portrait, else an object type's
     // picture. None while it loads or when there is none.
     std::optional<ts2::tga::Pixels> messagePicture(LotLife& life, std::int16_t neighbor, std::uint32_t objectType);
