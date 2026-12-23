@@ -107,12 +107,12 @@ std::vector<std::uint8_t> withPortrait(std::span<const std::uint8_t> characterFi
 
 // A character file with the Sim's face built anew for `face`, as the game's save writes it after a
 // makeup change. Every part property set, model, shape, geometry node, material, texture, resource
-// list and portrait goes, except the age data, the face part of the Sim's age (the first part) and
+// list and portrait goes, except the age data, the face part of the Sim's age (made the first part) and
 // what it leads to. Meshes stay. The face's material gets a new name (faceMaterialName, counted on
 // from `counter` past `takenMaterials`, keys as instance high << 32 | instance) and is rewritten
 // (rewriteFaceMaterial), and its shape draws it. The face's mesh overlays are written as the parts
 // after it, so the age data's face lists must name them. Throws std::runtime_error when the file
-// can't be read, holds records whose rebuild is not known yet, or its first part isn't the face.
+// can't be read, holds records whose rebuild is not known yet, or it has no face of that age.
 std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFile, const FaceOverlays& face, std::uint32_t counter,
                                       const std::set<std::uint64_t>& takenMaterials);
 

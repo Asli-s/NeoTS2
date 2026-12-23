@@ -2030,12 +2030,13 @@ std::vector<LotLife::ChangedLook> LotLife::changedLooks() {
             if (const auto* saved = sim_->world().neighbor(neighbor)) {
                 changed.guid = saved->guid;
             }
-            // Each face list that starts with the Sim's own face names the face's mesh overlays after
-            // it, as the parts the face is written with.
+            // Each face list that starts with one of the file's own faces names the new one, the file's
+            // first part, and the face's mesh overlays after it.
             constexpr std::uint32_t kFacePart = 2, kPartProperties = 0xEBCF3E27, kOwnGroup = 0xFFFFFFFF;
             const ts2::dbpf::ResourceKey ownFace{kPartProperties, kOwnGroup, 1, 0};
             for (const auto& [key, keys] : changed.look.lists) {
-                if (changed.face && (key & 0xFFFF) == kFacePart && !keys.empty() && keys.front() == ownFace) {
+                if (changed.face && (key & 0xFFFF) == kFacePart && !keys.empty() && keys.front().type == kPartProperties &&
+                    keys.front().group == kOwnGroup) {
                     auto& listed = changed.faceLists[key];
                     listed.assign(1, ownFace);
                     for (std::size_t k = 0; k < changed.face->meshOverlays.size(); ++k) {

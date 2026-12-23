@@ -381,6 +381,58 @@ void addFaceMeshOverlays(dbpf::PackageImage& package, const Bodies& bodies, std:
     }
 }
 
+using Bodies = std::unordered_map<dbpf::ResourceKey, std::vector<std::uint8_t>, dbpf::ResourceKeyHash>;
+
+// Makes the face part of `age` the file's first part, as it is the only one the rewrite keeps. Part 1
+// shares its resource list with the age data, so the list's first entries become that face's.
+void putFaceFirst(dbpf::PackageImage& package, Bodies& bodies, std::uint32_t age) {
+    constexpr dbpf::ResourceKey kFirstPart{kPartType, kOwnGroup, 1, 0}, kFirstList{kResourceListType, kOwnGroup, 1, 0};
+    constexpr std::uint32_t kFaceParts = 2;
+    const auto isFace = [&](const dbpf::ResourceKey& key) {
+        const auto it = bodies.find(key);
+        if (it == bodies.end()) {
+            return false;
+        }
+        // Older files don't say which part of the body it is.
+        const auto part = propset::parse(it->second);
+        return propset::number(part, "age") == age && (!part.contains("parts") || propset::number(part, "parts") == kFaceParts);
+    };
+    if (isFace(kFirstPart)) {
+        return;
+    }
+    std::optional<dbpf::ResourceKey> face;
+    for (const auto& [key, bytes] : bodies) {
+        if (key.type == kPartType && key.group == kOwnGroup && (!face || key.instance < face->instance) && isFace(key)) {
+            face = key;
+        }
+    }
+    const auto first = bodies.find(kFirstPart), sharedList = bodies.find(kFirstList);
+    const auto faceList = face ? bodies.find({kResourceListType, kOwnGroup, face->instance, 0}) : bodies.end();
+    if (first == bodies.end() || sharedList == bodies.end() || faceList == bodies.end()) {
+        throw std::runtime_error("the character file has no face of the Sim's age");
+    }
+    std::vector<dbpf::ResourceKey> keys;
+    for (const auto& l : reflist::parse(sharedList->second)) {
+        keys.push_back({l.type, l.group, l.instance, l.instanceHigh});
+    }
+    const auto links = reflist::parse(faceList->second);
+    const auto was = propset::parse(first->second), now = propset::parse(bodies.at(*face));
+    for (const char* index : {"resourcekeyidx", "shapekeyidx"}) {
+        const std::uint32_t at = propset::number(now, index);
+        if (propset::number(was, index) != at || at >= links.size() || at >= keys.size()) {
+            throw std::runtime_error("the character file's face can't be made its first part");
+        }
+        keys[at] = {links[at].type, links[at].group, links[at].instance, links[at].instanceHigh};
+    }
+    first->second = bodies.at(*face);
+    sharedList->second = resourceList(keys);
+    for (auto& resource : package.resources) {
+        if (resource.key == kFirstPart || resource.key == kFirstList) {
+            resource = dbpf::storeResource(resource.key, bodies.at(resource.key));
+        }
+    }
+}
+
 } // namespace
 
 std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFile, const FaceOverlays& face, std::uint32_t counter,
@@ -388,7 +440,7 @@ std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFil
     constexpr dbpf::ResourceKey kAgeData{kAgeDataType, kOwnGroup, 1, 0};
     dbpf::PackageImage package = dbpf::readImage(characterFile);
     dbpf::Package reader(characterFile);
-    std::unordered_map<dbpf::ResourceKey, std::vector<std::uint8_t>, dbpf::ResourceKeyHash> bodies;
+    Bodies bodies;
     for (const auto& entry : reader.entries()) {
         if (entry.key.type == kUnknownA || entry.key.type == kUnknownB) {
             throw std::runtime_error("the character file holds records whose rebuild is not known yet");
@@ -406,11 +458,8 @@ std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFil
         throw std::runtime_error("the character file has no age data");
     }
     const std::uint32_t age = propset::number(propset::parse(*aged), "age");
-    // The face part of the Sim's age stays: the first part. Its mesh overlays are written again after it.
-    const auto* facePartBody = body({kPartType, kOwnGroup, 1, 0});
-    if (facePartBody == nullptr || propset::number(propset::parse(*facePartBody), "age") != age) {
-        throw std::runtime_error("the character file's first part isn't a face of the Sim's age");
-    }
+    // Only the face part of the Sim's age stays. Its mesh overlays are written again after it.
+    putFaceFirst(package, bodies, age);
     const std::vector<std::uint32_t> kept{1};
     // What the kept parts lead to stays too: their resource lists' models, the models' shapes, the
     // shapes' geometry nodes and materials, and the materials' textures the file holds.
