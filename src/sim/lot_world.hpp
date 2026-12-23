@@ -28,6 +28,8 @@ struct LotWorldReport {
     std::size_t staleDataTables = 0;
     // Placeholders and TemplatePersons marked for delete as the lot loaded (see World::keepUntilUnload).
     std::size_t keptUntilUnload = 0;
+    // Objects whose saved use count (object data 0x3E) names users the lot no longer has, now 0.
+    std::vector<std::int16_t> leftInUse;
     std::vector<LotWorldProblem> problems;
 };
 

@@ -6169,6 +6169,32 @@ void missingTypesLoadAsTheirFallback() {
     CHECK(world.find(5) == nullptr && world.find(6) == nullptr);
 }
 
+void objectsLeftInUseAreFreedAtLoad() {
+    constexpr std::uint32_t kSim = 0x7FD96B54;
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+    code.addObjectType(kObjectGroup, typed(kSim, 0x10));
+    ts2::content::Lot lot;
+    for (const auto& [id, uses] : {std::pair{1u, 1}, {2u, 2}, {3u, 1}, {4u, 0}}) {
+        ts2::content::LotObject saved;
+        saved.id = id;
+        saved.type = ts2::objt::Entry{};
+        saved.type->guid = kFridgeGuid;
+        saved.state.data[0x3E] = static_cast<std::int16_t>(uses);
+        lot.objects.push_back(saved);
+    }
+    ts2::content::LotObject sim;
+    sim.id = 5;
+    sim.type = ts2::objt::Entry{};
+    sim.type->guid = kSim;
+    sim.state.person.emplace();
+    sim.state.person->state.runs = {{2, 0, false}, {3, 1, false}};
+    lot.objects.push_back(sim);
+    ts2::sim::World world;
+    CHECK(ts2::sim::buildWorld(lot, code, world).leftInUse == std::vector<std::int16_t>{1});
+    CHECK(world.find(1)->data[0x3E] == 0 && world.find(2)->data[0x3E] == 1 && world.find(3)->data[0x3E] == 1);
+}
+
 // A saved Placeholder or TemplatePerson among the ids the object map's wait table covers is marked
 // for delete as the lot loads, as the game does. Purges keep it until a script removes it.
 void loadedPlaceholdersAreKeptUntilUnload() {
@@ -6721,6 +6747,7 @@ std::vector<Test> vmObjectTests() {
         {"graphic writes change the model", graphicWritesChangeTheModel},
         {"an empty graphic row keeps the made model", emptyGraphicRowKeepsTheMadeModel},
         {"missing types load as their fallback, never the debug hug", missingTypesLoadAsTheirFallback},
+        {"objects left in use are freed at load", objectsLeftInUseAreFreedAtLoad},
         {"loaded Placeholders and TemplatePersons are kept until unload", loadedPlaceholdersAreKeptUntilUnload},
         {"loaded objects keep their saved attributes", loadedObjectsKeepTheirSavedAttributes},
         {"a made person keeps its points and sign", madePersonKeepsItsPointsAndSign},

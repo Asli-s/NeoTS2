@@ -17,6 +17,7 @@
 #include <limits>
 #include <optional>
 #include <set>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace ts2::sim {
@@ -573,6 +574,41 @@ RoomMap lotRooms(const content::Lot& lot) {
     return rooms;
 }
 
+namespace {
+
+// An object's use count (object data 0x3E) is how many of the Sims' saved runs are on it. A higher
+// count comes down to that, and one that comes down to 0 is noted for its reset.
+void freeUnusedObjects(const content::Lot& lot, World& world, LotWorldReport& report) {
+    constexpr std::size_t kUseCountField = 0x3E;
+    std::unordered_map<std::int16_t, std::int16_t> runs;
+    for (const content::LotObject& loaded : lot.objects) {
+        const xobj::SavedObject& saved = loaded.state;
+        // Without every Sim's runs the counts can't be told.
+        if (saved.person && saved.person->stateUnread) {
+            return;
+        }
+        if (saved.person) {
+            for (const xobj::SavedRun& run : saved.person->state.runs) {
+                std::int16_t& count = runs[run.object];
+                count = static_cast<std::int16_t>(std::min(count + 1, static_cast<int>(INT16_MAX)));
+            }
+        }
+    }
+    world.nextAfter(0, [&](SimObject& o) {
+        const auto found = runs.find(o.id);
+        const std::int16_t users = found != runs.end() ? found->second : std::int16_t{0};
+        if (o.data[kUseCountField] > users) {
+            o.data[kUseCountField] = users;
+            if (users == 0) {
+                report.leftInUse.push_back(o.id);
+            }
+        }
+        return false;
+    });
+}
+
+} // namespace
+
 LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& world) {
     LotWorldReport report;
     world.setRooms(lotRooms(lot));
@@ -654,6 +690,7 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         ++report.objects;
         report.threads += object.thread.isRunning();
     }
+    freeUnusedObjects(lot, world, report);
     world.orderList(lot.objectMap.order);
     // A step over portal whose id is now free or another type's is forgotten.
     world.nextAfter(0, [&](SimObject& o) {

@@ -2312,11 +2312,19 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
         }
     }
     if (listObjects) {
-        // Every object but the Sims: where it is, its direction (data 1) and its lead (data 0x13).
+        // Every object but the Sims: where it is, its direction (data 1), its lead (data 0x13), its container (data 2),
+        // whether it is marked in use (flag 6), its use count (data 0x3E) and how many frames have it in use.
+        std::map<std::int16_t, int> users;
+        world.nextAfter(0, [&](const ts2::sim::SimObject& o) {
+            for (const auto& f : o.thread.frames) {
+                users[f.runningOnId] += f.inUseList;
+            }
+            return false;
+        });
         world.nextAfter(0, [&](const ts2::sim::SimObject& o) {
             if (!o.isPerson()) {
-                std::printf("object %d %s at %.2f %.2f level %d dir %d lead %d\n", o.id, o.definition.name.c_str(), o.x / 65536.0,
-                            o.y / 65536.0, o.level, o.data[1], o.data[0x13]);
+                std::printf("object %d %s at %.2f %.2f level %d dir %d lead %d in %d%s uses %d of %d\n", o.id, o.definition.name.c_str(), o.x / 65536.0,
+                            o.y / 65536.0, o.level, o.data[1], o.data[0x13], o.data[2], (o.data[8] & 0x20) != 0 ? " marked in use" : "", o.data[0x3E], users[o.id]);
             } else {
                 std::printf("sim %d %s GUID 0x%08X at %.2f %.2f level %d\n", o.id, o.definition.name.c_str(), o.definition.guid(), o.x / 65536.0,
                             o.y / 65536.0, o.level);

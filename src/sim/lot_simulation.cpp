@@ -605,6 +605,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     if (movingIn_) {
         startMoveIn(*movingIn_);
     }
+    freeLeftInUse();
     // What the load deleted is gone before Live mode starts, so the ids of the lot's unknown objects
     // are free for its tool and the first tick.
     forgetRemoved();
@@ -2194,6 +2195,19 @@ void LotSimulation::clearAfterMoveOut() {
     diag::info(std::format("lot {}: cleared after its household moved out, {} objects", *lot, left.size()));
 }
 
+// Up to 0.4.3 a Sim that left the lot kept what it was using in use, so nobody could use it again.
+void LotSimulation::freeLeftInUse() {
+    for (const std::int16_t id : report_.leftInUse) {
+        SimObject* object = world_.find(id);
+        if (const ObjectType* type = object != nullptr ? code_.objectType(object->definition.guid()) : nullptr) {
+            resetAfterFailure(*object, *type);
+        }
+    }
+    if (!report_.leftInUse.empty()) {
+        diag::info(std::format("lot: {} objects a Sim left in use are free again", report_.leftInUse.size()));
+    }
+}
+
 void LotSimulation::runImportLot(bool fromTemplate) {
     runTreeOnEveryObject("import lot", {static_cast<std::int16_t>(fromTemplate ? 1 : 0), 0, 0, 0});
 }
@@ -2626,23 +2640,43 @@ void LotSimulation::purgeRemoved() {
     for (const std::int16_t id : world_.takeNewlyKept()) {
         run(id, kOnDelete);
     }
-    for (const std::int16_t id : world_.removedIds()) {
-        run(id, kOnDelete);
-    }
-    for (const std::int16_t id : world_.removedIds()) {
-        run(id, kPlacement);
-        run(id, kPickup);
-        SimObject* o = world_.findIncludingRemoved(id);
-        if (o == nullptr || !o->removed || o->keptUntilUnload || o->definition.field(objd::field::kMultiTileMasterId) != 0) {
-            continue;
+    // What these resets delete in turn goes the same way. A broken mod's objects can delete each other
+    // without end, so only so many rounds run.
+    constexpr int kMostRounds = 8;
+    std::unordered_set<std::int16_t> done;
+    for (int round = 0; round < kMostRounds; ++round) {
+        std::vector<std::int16_t> going = world_.removedIds();
+        std::erase_if(going, [&](std::int16_t id) { return done.contains(id); });
+        if (going.empty()) {
+            break;
         }
-        constexpr std::size_t kResetFields[] = {0x19, 0x3E};
-        for (const std::size_t field : kResetFields) {
-            o->data[field] = 0;
+        if (round > 0) {
+            forgetRemoved();
         }
-        if (!run(id, kCleanup)) {
+        done.insert(going.begin(), going.end());
+        for (const std::int16_t id : going) {
+            run(id, kOnDelete);
+        }
+        for (const std::int16_t id : going) {
             run(id, kPlacement);
             run(id, kPickup);
+            SimObject* o = world_.findIncludingRemoved(id);
+            if (o == nullptr || !o->removed || o->keptUntilUnload || o->definition.field(objd::field::kMultiTileMasterId) != 0) {
+                continue;
+            }
+            // A Sim's reset ends its scripts too. What it was using is let go of, or stays in use for good.
+            if (o->isPerson() && resettingSims_.insert(id).second) {
+                letGoOfUsed(*o, {}, !o->sparesOthersInUse);
+                resettingSims_.erase(id);
+            }
+            constexpr std::size_t kResetFields[] = {0x19, 0x3E};
+            for (const std::size_t field : kResetFields) {
+                o->data[field] = 0;
+            }
+            if (!run(id, kCleanup)) {
+                run(id, kPlacement);
+                run(id, kPickup);
+            }
         }
     }
     for (const std::int16_t id : world_.removedIds()) {
@@ -2731,6 +2765,45 @@ void LotSimulation::answerObjectError(ErrorAnswer answer) {
     }
 }
 
+void LotSimulation::letGoOfUsed(SimObject& sim, std::span<const std::int16_t> inUse, bool resetUsed) {
+    std::vector<std::int16_t> used(inUse.begin(), inUse.end());
+    for (auto f = sim.thread.frames.rbegin(); f != sim.thread.frames.rend(); ++f) {
+        if (f->inUseList && f->runningOnId != sim.id && std::ranges::find(used, f->runningOnId) == used.end()) {
+            used.push_back(f->runningOnId);
+        }
+    }
+    world_.releaseUses(sim.thread.frames);
+    sim.thread.frames.clear();
+    sim.runDepths.clear();
+    if (!resetUsed) {
+        return;
+    }
+    // Each of them is reset as the Sim lets go of it: every other Sim forgets it, then it gets the
+    // reset an error gives it. A broken object a Sim was using shows its own error this way.
+    for (const std::int16_t id : used) {
+        SimObject* object = world_.find(id);
+        const ObjectType* type = object != nullptr ? code_.objectType(object->definition.guid()) : nullptr;
+        if (type == nullptr) {
+            continue;
+        }
+        std::vector<std::int16_t> sims;
+        world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
+            if (o.isPerson() && o.id != id) {
+                sims.push_back(o.id);
+            }
+            return false;
+        });
+        for (const std::int16_t simId : sims) {
+            if (SimObject* other = world_.find(simId)) {
+                forget(*other, id);
+            }
+        }
+        if (SimObject* again = world_.find(id); again != nullptr && !again->removed) {
+            resetAfterFailure(*again, *type);
+        }
+    }
+}
+
 void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type, std::span<const std::int16_t> inUse, bool resetUsed) {
     constexpr std::uint16_t kInit = 0, kCleanup = 3;  // OBJf entries
     if (object.isPerson()) {
@@ -2739,43 +2812,7 @@ void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type,
             return;
         }
         resettingSims_.insert(object.id);
-        // The objects whose interactions the Sim runs, the last one first.
-        std::vector<std::int16_t> used(inUse.begin(), inUse.end());
-        for (auto f = object.thread.frames.rbegin(); f != object.thread.frames.rend(); ++f) {
-            if (f->inUseList && f->runningOnId != object.id && std::ranges::find(used, f->runningOnId) == used.end()) {
-                used.push_back(f->runningOnId);
-            }
-        }
-        if (!resetUsed) {
-            used.clear();
-        }
-        world_.releaseUses(object.thread.frames);
-        object.thread.frames.clear();
-        object.runDepths.clear();
-        // Each of them is reset as the Sim lets go of it: every other Sim forgets it, then it gets the
-        // reset an error gives it. A broken object a Sim was using shows its own error this way.
-        for (const std::int16_t id : used) {
-            SimObject* usedObject = world_.find(id);
-            const ObjectType* usedType = usedObject != nullptr ? code_.objectType(usedObject->definition.guid()) : nullptr;
-            if (usedType == nullptr) {
-                continue;
-            }
-            std::vector<std::int16_t> sims;
-            world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
-                if (o.isPerson() && o.id != id) {
-                    sims.push_back(o.id);
-                }
-                return false;
-            });
-            for (const std::int16_t simId : sims) {
-                if (SimObject* sim = world_.find(simId)) {
-                    forget(*sim, id);
-                }
-            }
-            if (SimObject* again = world_.find(id); again != nullptr && !again->removed) {
-                resetAfterFailure(*again, *usedType);
-            }
-        }
+        letGoOfUsed(object, inUse, resetUsed);
         if (SimObject* me = world_.find(object.id)) {
             restartSim(*me, type);
         }
@@ -2804,8 +2841,15 @@ void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type,
         note(r, id);
     };
     if (const std::uint16_t cleanup = tree(kCleanup); cleanup != 0) {
+        // The object is free again: its lockout and use count are 0 and it isn't marked in use.
+        constexpr std::size_t kFlagsField = 0x08, kLockoutField = 0x19, kUseCountField = 0x3E;
+        constexpr std::int16_t kInUseFlag = 0x20;
+        object.data[kLockoutField] = 0;
+        object.data[kUseCountField] = 0;
         runAtOnce(cleanup);
         if (SimObject* me = world_.find(id); me != nullptr && !me->removed) {
+            me->data[kFlagsField] = static_cast<std::int16_t>(me->data[kFlagsField] & ~kInUseFlag);
+            me->data[kUseCountField] = 0;
             restartMain(*me, type, code_);
         }
         return;
