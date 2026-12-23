@@ -1199,7 +1199,7 @@ void Execution::giveGenes(SavedNeighbor& made, std::int16_t species, std::int16_
         made.personData[trait] = value;
     }
     // The copy holds neat, nice, active, outgoing and playful, in that order.
-    constexpr std::array<std::size_t, 5> kCopied{7, 2, 3, 6, 5};
+    static constexpr std::array<std::size_t, 5> kCopied{7, 2, 3, 6, 5};
     for (std::size_t i = 0; i < kCopied.size(); ++i) {
         made.personData[kTraitCopy + i] = made.personData[kCopied[i]];
     }
@@ -1555,7 +1555,7 @@ bool Execution::changeOutfit(const bhav::Instruction& in, Frame& f) {
 // 0x3A gets the stage's years and 0x77-0x78 (outfit source GUID) is cleared. What my slots hold goes
 // back into the same slots on the new body, built from the new age's data: each leaves its slot and
 // is put back as the game's object moves do (see leaveSpot and putIntoSlot).
-// Not done yet: the new walk and run sets, a pet's routing size (PR-62).
+// Not done yet: the new walk and run sets (PR-62).
 bool Execution::age(const bhav::Instruction& in) {
     constexpr std::size_t kOutfitSourceLow = 0x77, kOutfitSourceHigh = 0x78;
     if (!me().isPerson()) {

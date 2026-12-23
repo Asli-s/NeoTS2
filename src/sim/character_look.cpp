@@ -7,6 +7,7 @@
 #include "formats/reference_list.hpp"
 #include "formats/scenegraph.hpp"
 #include "parse_float.hpp"
+#include "sim/pet_file.hpp"
 
 #include <algorithm>
 #include <array>
@@ -101,14 +102,15 @@ std::vector<std::uint8_t> rewriteOutfitLook(std::span<const std::uint8_t> charac
     dbpf::PackageImage package = dbpf::readImage(characterFile);
     dbpf::Package reader(characterFile);
     std::optional<std::map<std::string, std::string>> values;
+    std::optional<std::vector<propset::Property>> fields;  // the same in the file's order, when it is binary
     std::optional<std::vector<scenegraph::Link>> referenceList;
     for (const auto& entry : reader.entries()) {
         if (entry.key == kAgeData) {
             const std::vector<std::uint8_t> body = reader.read(entry);
             // The game reads the binary form and the older text form alike.
-            const bool binary = propset::readBinary(body).has_value();
+            fields = propset::readBinary(body);
             const bool textForm = !body.empty() && body.front() == '<';
-            if (binary || textForm) {
+            if (fields || textForm) {
                 values = propset::parse(body);
             }
         } else if (entry.key == kAgeDataList) {
@@ -163,6 +165,9 @@ std::vector<std::uint8_t> rewriteOutfitLook(std::span<const std::uint8_t> charac
             }
         }
     }
+    if (look.skeleton) {
+        skeleton = look.skeleton;
+    }
     const auto place = [&](const dbpf::ResourceKey& key) {
         auto at = findKey(keys, key);
         if (at == keys.end()) {
@@ -198,38 +203,46 @@ std::vector<std::uint8_t> rewriteOutfitLook(std::span<const std::uint8_t> charac
         }
         return number(name.c_str(), propset::number({{name, *v}}, name));
     };
-    std::vector<propset::Property> out;
-    constexpr std::uint32_t kNoProduct = 0, kEveryPart = 0x3F;
-    out.push_back(wholeNumber("product", kNoProduct));
-    out.push_back(wholeNumber("age"));
-    out.push_back(wholeNumber("gender"));
-    out.push_back(wholeNumber("species"));
-    out.push_back(wholeNumber("allowedparts", kEveryPart));
-    const std::optional<float> stretch = parseFloat(required("stretch"));
-    if (!stretch) {
-        throw std::runtime_error("the look's stretch is not a number");
+    const bool pet = word("species") > 1;
+    if (pet && !fields) {
+        throw std::runtime_error("the pet's age data isn't binary");
     }
-    out.push_back({propset::kFloatType, "stretch", std::bit_cast<std::uint32_t>(*stretch), {}, {}});
-    for (const char* tone : {"skincolor", "haircolor", "eyecolor"}) {
-        out.push_back(text(tone, required(tone)));
-    }
-    // The skeleton is named by its place in the list. One that isn't among the kept entries goes after them, before
-    // the outfits' parts.
-    out.push_back(number("skeletonkeyidx", place(*skeleton)));
-    out.push_back(wholeNumber("fitness"));
-    out.push_back(wholeNumber("validparts"));
-    out.push_back(wholeNumber("activecat"));
-    out.push_back(text("creatorid", required("creatorid")));
-    out.push_back(number("listcnt", static_cast<std::uint32_t>(look.lists.size())));
-    std::size_t n = 0;
-    for (const auto& [key, parts] : look.lists) {
-        const std::string i = std::to_string(n++);
-        out.push_back(text("ls" + i, std::to_string(parts.size())));
-        out.push_back(text("lk" + i, std::to_string(key)));
-        for (std::size_t j = 0; j < parts.size(); ++j) {
-            out.push_back(number(("le" + i + "_" + std::to_string(j)).c_str(), place(parts[j])));
+    const auto humanAgeData = [&] {
+        std::vector<propset::Property> out;
+        constexpr std::uint32_t kNoProduct = 0, kEveryPart = 0x3F;
+        out.push_back(wholeNumber("product", kNoProduct));
+        out.push_back(wholeNumber("age"));
+        out.push_back(wholeNumber("gender"));
+        out.push_back(wholeNumber("species"));
+        out.push_back(wholeNumber("allowedparts", kEveryPart));
+        const std::optional<float> stretch = parseFloat(required("stretch"));
+        if (!stretch) {
+            throw std::runtime_error("the look's stretch is not a number");
         }
-    }
+        out.push_back({propset::kFloatType, "stretch", std::bit_cast<std::uint32_t>(*stretch), {}, {}});
+        for (const char* tone : {"skincolor", "haircolor", "eyecolor"}) {
+            out.push_back(text(tone, required(tone)));
+        }
+        // The skeleton is named by its place in the list. One that isn't among the kept entries goes after
+        // them, before the outfits' parts.
+        out.push_back(number("skeletonkeyidx", place(*skeleton)));
+        out.push_back(wholeNumber("fitness"));
+        out.push_back(wholeNumber("validparts"));
+        out.push_back(wholeNumber("activecat"));
+        out.push_back(text("creatorid", required("creatorid")));
+        out.push_back(number("listcnt", static_cast<std::uint32_t>(look.lists.size())));
+        std::size_t n = 0;
+        for (const auto& [key, parts] : look.lists) {
+            const std::string i = std::to_string(n++);
+            out.push_back(text("ls" + i, std::to_string(parts.size())));
+            out.push_back(text("lk" + i, std::to_string(key)));
+            for (std::size_t j = 0; j < parts.size(); ++j) {
+                out.push_back(number(("le" + i + "_" + std::to_string(j)).c_str(), place(parts[j])));
+            }
+        }
+        return out;
+    };
+    const std::vector<propset::Property> out = pet ? petAgeData(*fields, look.properties, look.lists, *skeleton, keys) : humanAgeData();
     for (auto& resource : package.resources) {
         if (resource.key == kAgeData) {
             resource = dbpf::storeResource(kAgeData, propset::writeBinary(out));

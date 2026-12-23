@@ -434,7 +434,7 @@ std::optional<std::set<std::uint32_t>> LotLife::buildAgeData(const ts2::sim::Sim
         }
         auto made = ts2::scene::ageUp(*old, age, ts2::scene::characterParts(*file), outfitCatalog_.get(), lookRandom());
         if (!made) {
-            ts2::diag::warnOnce("Age: a baby's, a pet's or a new young adult's body isn't built yet (PR-62)");
+            ts2::diag::warnOnce("Age: a baby's or a new young adult's body, or a pet's without parts of its new age, isn't built yet (PR-62)");
             return std::nullopt;
         }
         std::set<std::uint32_t> filled;
@@ -446,7 +446,6 @@ std::optional<std::set<std::uint32_t>> LotLife::buildAgeData(const ts2::sim::Sim
         agedData_[neighbor] = std::move(*made);
         // The new age data reaches the character file when the lot is saved, as the game's does.
         looksChanged_.insert(neighbor);
-        looksRebuilt_.insert(neighbor);
         // The working copy is dropped, as Age drops it, and made again from the new age data.
         outfitData_.erase(neighbor);
         return filled;
@@ -2018,6 +2017,9 @@ std::vector<LotLife::ChangedLook> LotLife::changedLooks() {
         changed.file = *file;
         changed.look.properties = aged->second.properties;
         changed.look.keepsResourceList = !looksRebuilt_.contains(neighbor);
+        if (const auto& s = aged->second.skeleton) {
+            changed.look.skeleton = ts2::dbpf::ResourceKey{s->type, s->group, s->instance, s->instanceHigh};
+        }
         for (const auto& [key, parts] : aged->second.lists) {
             auto& keys = changed.look.lists[key];
             for (const auto& p : parts) {

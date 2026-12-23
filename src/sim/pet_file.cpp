@@ -5,6 +5,7 @@
 #include "formats/rcol.hpp"
 #include "formats/reference_list.hpp"
 #include "formats/scenegraph.hpp"
+#include "parse_float.hpp"
 #include "scene/assets.hpp"
 #include "scene/pet_build.hpp"
 #include "scene/pet_coat.hpp"
@@ -402,46 +403,9 @@ void addAgeData(dbpf::PackageImage& package, const PetLook& look,
     std::vector<dbpf::ResourceKey> references{ownKey(kModelType, "age" + std::to_string(stage) + "_0_cres"),
                                               {},
                                               {look.skeleton.type, look.skeleton.group, look.skeleton.instance, look.skeleton.instanceHigh}};
-    const auto place = [&](const dbpf::ResourceKey& key) {
-        const auto at = std::find_if(references.begin(), references.end(), [&](const dbpf::ResourceKey& k) { return k == key; });
-        if (at != references.end()) {
-            return static_cast<std::uint32_t>(at - references.begin());
-        }
-        references.push_back(key);
-        return static_cast<std::uint32_t>(references.size() - 1);
-    };
-    const auto isList = [](const std::string& name) {
-        return name.starts_with("listcnt") || ((name.starts_with("lss") || name.starts_with("lks") || name.starts_with("les")) && name.size() > 3 &&
-                                               std::isdigit(static_cast<unsigned char>(name[3])));
-    };
-    const auto isOverlay = [](const std::string& name) { return name == "numpbd" || name.starts_with("pbd"); };
-    std::vector<propset::Property> out;
-    const auto addLists = [&] {
-        out.push_back(text("creatorid", kNullGuid));
-        out.push_back(number("listcntStd", static_cast<std::uint32_t>(lists.size())));
-        std::size_t n = 0;
-        for (const auto& [key, keys] : lists) {
-            const std::string i = std::to_string(n++);
-            out.push_back(text("lss" + i, std::to_string(keys.size())));
-            out.push_back(text("lks" + i, std::to_string(key)));
-            for (std::size_t j = 0; j < keys.size(); ++j) {
-                out.push_back(number("les" + i + "_" + std::to_string(j), place(keys[j])));
-            }
-        }
-        out.push_back(number("listcntOverride", 0));
-    };
-    for (std::size_t i = 0; i < look.ageData.size(); ++i) {
-        const propset::Property& p = look.ageData[i];
-        if (isList(p.name) || p.name == "creatorid" || p.name == "numpacc") {
-            continue;
-        }
-        out.push_back(p.name == "skeletonkeyidx" ? number(p.name, 2) : p);
-        if (p.name == "activecat") {
-            addLists();
-        } else if (isOverlay(p.name) && (i + 1 == look.ageData.size() || !isOverlay(look.ageData[i + 1].name))) {
-            out.push_back(number("numpacc", 0));
-        }
-    }
+    std::vector<propset::Property> made = look.ageData;
+    std::erase_if(made, [](const propset::Property& p) { return p.name == "creatorid" || p.name == "numpacc"; });
+    const std::vector<propset::Property> out = petAgeData(made, {}, lists, references[2], references);
     add(package, {kAgeDataType, kOwnGroup, 1, 0}, propset::writeBinary(out));
     add(package, {kResourceListType, kOwnGroup, 1, 0}, resourceList(references));
 }
@@ -578,6 +542,74 @@ PetLook breedPetLook(const pet::Breed& breed, const pet::Wearer& who, int skin) 
         set(text("skincolor", std::format("{:08}-0000-0000-0000-000000000000", skin)));
     }
     return look;
+}
+
+std::vector<propset::Property> petAgeData(std::span<const propset::Property> saved, const std::map<std::string, std::string>& changed,
+                                          const std::map<std::uint32_t, std::vector<dbpf::ResourceKey>>& lists,
+                                          dbpf::ResourceKey skeleton, std::vector<dbpf::ResourceKey>& references) {
+    static constexpr std::array kShared{"age", "gender", "species", "allowedparts", "stretch", "skincolor", "haircolor", "eyecolor", "fitness", "validparts", "activecat"};
+    const auto place = [&](const dbpf::ResourceKey& key) {
+        const auto at = std::find_if(references.begin(), references.end(), [&](const dbpf::ResourceKey& k) { return k == key; });
+        if (at != references.end()) {
+            return static_cast<std::uint32_t>(at - references.begin());
+        }
+        references.push_back(key);
+        return static_cast<std::uint32_t>(references.size() - 1);
+    };
+    const auto isList = [](const std::string& name) {
+        if (name.starts_with("listcnt")) {
+            return true;
+        }
+        // Older data names them ls0, lk0 and le0_0, newer data lss0, lks0 and les0_0.
+        const std::string_view rest = std::string_view(name).substr(std::min<std::size_t>(name.size(), 2));
+        const std::size_t digit = rest.starts_with('s') ? 1 : 0;
+        return (name.starts_with("ls") || name.starts_with("lk") || name.starts_with("le")) && rest.size() > digit &&
+               std::isdigit(static_cast<unsigned char>(rest[digit])) != 0;
+    };
+    const auto isOverlay = [](const std::string& name) { return name == "numpbd" || name.starts_with("pbd"); };
+    const auto named = [&](std::string_view name) {
+        return std::find_if(saved.begin(), saved.end(), [&](const propset::Property& p) { return p.name == name; });
+    };
+    const auto creator = named("creatorid");
+    std::vector<propset::Property> out;
+    const auto addLists = [&] {
+        out.push_back(creator != saved.end() ? *creator : text("creatorid", kNullGuid));
+        out.push_back(number("listcntStd", static_cast<std::uint32_t>(lists.size())));
+        std::size_t n = 0;
+        for (const auto& [key, keys] : lists) {
+            const std::string i = std::to_string(n++);
+            out.push_back(text("lss" + i, std::to_string(keys.size())));
+            out.push_back(text("lks" + i, std::to_string(key)));
+            for (std::size_t j = 0; j < keys.size(); ++j) {
+                out.push_back(number("les" + i + "_" + std::to_string(j), place(keys[j])));
+            }
+        }
+        out.push_back(number("listcntOverride", 0));
+    };
+    for (std::size_t i = 0; i < saved.size(); ++i) {
+        propset::Property p = saved[i];
+        if (isList(p.name) || p.name == "creatorid") {
+            continue;
+        }
+        if (p.name == "skeletonkeyidx") {
+            p = number(p.name, place(skeleton));
+        } else if (const auto it = changed.find(p.name); it != changed.end() && std::find(kShared.begin(), kShared.end(), p.name) != kShared.end()) {
+            if (p.type == propset::kStringType) {
+                p.text = it->second;
+            } else if (p.type == propset::kFloatType) {
+                p.word = std::bit_cast<std::uint32_t>(parseFloat(it->second).value_or(std::bit_cast<float>(p.word)));
+            } else {
+                p.word = propset::number(changed, p.name);
+            }
+        }
+        out.push_back(p);
+        if (p.name == "activecat") {
+            addLists();
+        } else if (isOverlay(p.name) && (i + 1 == saved.size() || !isOverlay(saved[i + 1].name)) && named("numpacc") == saved.end()) {
+            out.push_back(number("numpacc", 0));
+        }
+    }
+    return out;
 }
 
 PetLook bornPetLook(scene::Assets& assets, const Genome& genes, std::uint32_t gender, std::uint32_t species) {

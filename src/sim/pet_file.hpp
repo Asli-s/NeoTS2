@@ -39,6 +39,14 @@ PetLook outfitPetLook(std::span<const TemplateResource> outfit);
 // species (flag 2, 4 or 8), with skin tone 1 to 4 or none. Throws std::runtime_error for another age.
 PetLook breedPetLook(const scene::pet::Breed& breed, const scene::pet::Wearer& pet, int skin);
 
+// A pet's age data as the game writes it: the fields of `saved` in their order, the ones pets share
+// with Sims (age, stretch, tones...) taken from `changed` when it has them, its outfit lists (category
+// << 16 | part) and its skeleton. The parts and the skeleton take their places in `references`, the
+// data's resource list, added at its end when it lacks them.
+std::vector<propset::Property> petAgeData(std::span<const propset::Property> saved, const std::map<std::string, std::string>& changed,
+                                          const std::map<std::uint32_t, std::vector<dbpf::ResourceKey>>& lists,
+                                          dbpf::ResourceKey skeleton, std::vector<dbpf::ResourceKey>& references);
+
 // The look of a puppy or kitten born with these genes, from their dominant values. Its file holds its
 // grown and elder parts too. `species` is a flag as above.
 PetLook bornPetLook(scene::Assets& assets, const Genome& genes, std::uint32_t gender, std::uint32_t species);

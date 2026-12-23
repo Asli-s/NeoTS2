@@ -6266,6 +6266,9 @@ int checkLookRewrite(const char* before, const char* after) {
     ts2::sim::OutfitLook look;
     look.properties = data.properties;
     look.keepsResourceList = true;
+    if (data.skeleton) {
+        look.skeleton = ts2::dbpf::ResourceKey{data.skeleton->type, data.skeleton->group, data.skeleton->instance, data.skeleton->instanceHigh};
+    }
     for (const auto& [key, parts] : data.lists) {
         for (const auto& p : parts) {
             look.lists[key].push_back({p.type, p.group, p.instance, p.instanceHigh});
@@ -6280,6 +6283,51 @@ int checkLookRewrite(const char* before, const char* after) {
         differ += same ? 0 : 1;
     }
     return differ != 0 ? 1 : 0;
+}
+
+// Lets a pet of the game's file grow up, or a grown one turn young, and back again. Its lists and
+// skeleton must come out as the game saved them. Returns 1 when they don't.
+int checkPetGrows(const char* gameFile) {
+    constexpr std::uint32_t kYoung = 0x20, kGrown = 8;
+    std::vector<std::uint8_t> aged, refs;
+    ts2::dbpf::Package game{gameFile};
+    for (const auto& e : game.entries()) {
+        if (e.key.type == 0xAC598EAC && e.key.instance == 1) {
+            aged = game.read(e);
+        } else if (e.key.type == 0xAC506764 && e.key.instance == 1) {
+            refs = game.read(e);
+        }
+    }
+    const auto links = ts2::reflist::parse(refs);
+    const ts2::scene::AgeData saved = ts2::scene::readAgeData(ts2::propset::parse(aged), links);
+    const auto parts = ts2::scene::characterParts(gameFile);
+    const ts2::scene::OutfitCatalog none;
+    ts2::scene::OutfitRandom random(0);
+    const std::uint32_t age = ts2::propset::number(saved.properties, "age");
+    const auto other = ts2::scene::ageUp(saved, age == kYoung ? kGrown : kYoung, parts, none, random);
+    const auto back = other ? ts2::scene::ageUp(*other, age, parts, none, random) : std::nullopt;
+    if (!back) {
+        std::printf("no parts for the other age\n");
+        return 1;
+    }
+    const auto same = [](const ts2::scenegraph::Link& a, const ts2::scenegraph::Link& b) {
+        return a.type == b.type && a.group == b.group && a.instance == b.instance && a.instanceHigh == b.instanceHigh;
+    };
+    int differ = 0, changed = 0;
+    for (const auto& [key, list] : saved.lists) {
+        const auto it = back->lists.find(key);
+        const bool equal = it != back->lists.end() && std::equal(list.begin(), list.end(), it->second.begin(), it->second.end(), same);
+        differ += equal ? 0 : 1;
+        const auto was = other->lists.find(key);
+        changed += was == other->lists.end() || !std::equal(list.begin(), list.end(), was->second.begin(), was->second.end(), same) ? 1 : 0;
+        if (!equal) {
+            std::printf("list 0x%X differs\n", key);
+        }
+    }
+    const bool skeleton = saved.skeleton && same(*saved.skeleton, *back->skeleton);
+    std::printf("age %u: %zu lists, %zu after, %d changed at the other age, %d differ, skeleton %s\n", age, saved.lists.size(), back->lists.size(), changed, differ,
+                skeleton ? "same" : "differs");
+    return differ != 0 || !skeleton || back->lists.size() != saved.lists.size() ? 1 : 0;
 }
 
 // Runs the neighbor outfit check on the age data of `before`, a character file the game later saved
@@ -6942,6 +6990,10 @@ int main(int argc, char** argv) {
         if (mode == "--check-look-rewrite" && argc >= 5) {
             // simrun <install> --check-look-rewrite <character file before a save> <the game's file after it>
             return checkLookRewrite(argv[3], argv[4]);
+        }
+        if (mode == "--check-pet-grows" && argc >= 4) {
+            // simrun <install> --check-pet-grows <the game's file of a pet>
+            return checkPetGrows(argv[3]);
         }
         if (mode == "--check-neighbor-outfits" && argc >= 5) {
             // simrun <install> --check-neighbor-outfits <character file before its Sim was made on a lot> <the game's file after>

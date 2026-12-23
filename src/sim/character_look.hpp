@@ -81,8 +81,10 @@ dbpf::ResourceKey newFaceModelKey(int age, int part = 0);
 struct OutfitLook {
     std::map<std::string, std::string> properties;
     std::map<std::uint32_t, std::vector<dbpf::ResourceKey>> lists;
-    // Set when only scripts changed the look, which the game's household save writes onto the old
-    // resource list. Otherwise (the appearance editor, aging) the list is made anew.
+    // The skeleton it stands on, none for the file's own. A Sim that aged can need another.
+    std::optional<dbpf::ResourceKey> skeleton;
+    // Set when only scripts or aging changed the look, which the game's household save writes onto the
+    // old resource list. Otherwise (the appearance editor) the list is made anew.
     bool keepsResourceList = false;
 };
 
@@ -90,12 +92,12 @@ struct OutfitLook {
 // `look`, as the game's save writes them. Every other record stays as it was. The age data, read
 // from its binary or text form, is written in binary with the game's fields in the game's order:
 // product, age, gender, species, allowedparts, stretch, the three tones, skeletonkeyidx, fitness,
-// validparts, activecat, creatorid and the lists. A missing product is 0 and missing allowedparts
+// validparts, activecat, creatorid and the lists. A pet's keeps the file's fields (petAgeData). A
+// missing product is 0 and missing allowedparts
 // 0x3F, as the game fills them. An older file's skeltype, skelgroup and skelinst become its
 // skeleton's key. Each part and the skeleton take their place in the resource list, added at its
 // end when it lacks them. With keepsResourceList the old list is kept whole. Otherwise it keeps only
-// the entries before the first one an outfit list uses (its model and skeleton). A Sim that aged
-// keeps its old age's model entry, as the game's saves keep it. The portrait of the age the file
+// the entries before the first one an outfit list uses (its model and skeleton). The portrait of the age the file
 // held and its shadow are left out, for the game to draw anew. Throws std::runtime_error when the
 // file has no age data, it can't be read or it lacks a field the game needs.
 std::vector<std::uint8_t> rewriteOutfitLook(std::span<const std::uint8_t> characterFile, const OutfitLook& look);

@@ -412,7 +412,7 @@ std::string fillMadeSimPersonData(std::span<std::int16_t> personData, std::uint3
     }
     personData[kAspiration] = signAspiration(sign, personData[kLifeStage]);
     // The copy holds neat, nice, active, outgoing and playful, in that order.
-    constexpr std::array<std::size_t, 5> kCopied{7, 2, 3, 6, 5};
+    static constexpr std::array<std::size_t, 5> kCopied{7, 2, 3, 6, 5};
     for (std::size_t i = 0; i < kCopied.size(); ++i) {
         personData[kTraitCopy + i] = personData[kCopied[i]];
     }

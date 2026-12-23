@@ -1386,6 +1386,46 @@ void teensAgeIntoAdults() {
           elder->lists.at(0x10001).front().instance == 5);
 }
 
+void puppiesGrowUp() {
+    using namespace ts2::scene;
+    const auto own = [](std::uint32_t instance) { return sg::Link{0xEBCF3E27, 0xFFFFFFFF, instance, 0}; };
+    const auto part = [&](std::uint32_t instance, const char* age, const char* parts, const char* gender = "2") {
+        return catalogPart(own(instance), {{"age", age}, {"gender", gender}, {"parts", parts}, {"species", "2"}, {"version", "6"}});
+    };
+    const std::vector<CatalogPart> parts{part(1, "32", "2"), part(2, "32", "8"), part(3, "32", "128"), part(4, "8", "2"), part(5, "8", "2"),
+                                         part(6, "8", "8"),  part(7, "8", "1024"), part(8, "8", "2", "1"), part(9, "16", "2")};
+    AgeData puppy;
+    puppy.properties = {{"age", "32"}, {"gender", "2"}, {"species", "2"}, {"allowedparts", "170"}, {"stretch", "1"}, {"skeletonkeyidx", "2"}, {"coatlayers", "3"}};
+    for (const std::uint32_t category : {0x1u, 0x80u}) {
+        puppy.lists[category << 16 | 0x2] = {own(1)};
+        puppy.lists[category << 16 | 0x8] = {own(2)};
+        puppy.lists[category << 16 | 0x80] = {own(3)};
+    }
+    OutfitCatalog catalog;
+    OutfitRandom random(1);
+    const auto dog = ageUp(puppy, 8, parts, catalog, random);
+    CHECK(dog.has_value());
+    if (!dog) {
+        return;
+    }
+    CHECK(dog->properties.at("age") == "8" && dog->properties.at("coatlayers") == "3" && !dog->properties.contains("skeletonkeyidx"));
+    CHECK(dog->skeleton && dog->skeleton->instance == 0xFF464BED && dog->skeleton->group == 0x1C0532FA);
+    const auto instances = [&](std::uint32_t key) {
+        std::vector<std::uint32_t> out;
+        if (const auto it = dog->lists.find(key); it != dog->lists.end()) {
+            for (const auto& link : it->second) {
+                out.push_back(link.instance);
+            }
+        }
+        return out;
+    };
+    CHECK(instances(0x10002) == std::vector<std::uint32_t>({4, 5}) && instances(0x10008) == std::vector<std::uint32_t>({6}));
+    CHECK(instances(0x10080) == std::vector<std::uint32_t>({3}) && instances(0x10400).empty());
+    CHECK(instances(0x800002) == std::vector<std::uint32_t>({1}));
+    CHECK(!ageUp(puppy, 4, parts, catalog, random));
+    CHECK(skeletonOf(8, 4) == "luskel" && skeletonOf(32, 8) == "kuskel" && skeletonOf(16, 8) == "fuskel" && skeletonOf(2, 1) == "cuskel" && skeletonOf(64, 1) == "auskel");
+}
+
 // A made Sim keeps clothes and hair for every age, grey only as an elder.
 void editedSimsKeepClothesForEveryAge() {
     using namespace ts2::scene;
@@ -3660,6 +3700,7 @@ std::vector<Test> assetTests() {
         {"Bare bottoms follow the fitness", bareBottomsFollowTheFitness},
         {"special outfit collections fit the Sim", specialOutfitCollectionsFitTheSim},
         {"teens age into adults", teensAgeIntoAdults},
+        {"puppies grow up", puppiesGrowUp},
         {"edited Sims keep clothes for every age", editedSimsKeepClothesForEveryAge},
         {"edited Sims wear clothes as the clothes page", editedSimsWearClothesAsTheClothesPage},
         {"the head bin lists fitting templates", headBinListsFittingTemplates},

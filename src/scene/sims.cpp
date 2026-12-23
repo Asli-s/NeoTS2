@@ -52,31 +52,15 @@ std::string resourceName(const std::string& name, const char* suffix) {
     return name.size() > s.size() && lower(name.substr(name.size() - s.size())) == s ? name.substr(0, name.size() - s.size()) : name;
 }
 
-// A pet young enough for the puppy and kitten skeletons, poses and idles.
-bool youngPet(std::uint32_t age) {
-    return age == kToddlerAge || age == kChildAge || age == kTeenAge || age == kBabyAge;
-}
-
-// The skeleton the game gives a Sim of this age and species when its age data names none.
-std::string defaultSkeleton(std::uint32_t age, std::uint32_t species) {
-    switch (species) {
-    case kDogSpecies:      return youngPet(age) ? "wuskel" : "duskel";
-    case kSmallDogSpecies: return youngPet(age) ? "wuskel" : "luskel";
-    case kCatSpecies:      return youngPet(age) ? "kuskel" : "fuskel";
-    default:               break;
-    }
-    return age == kToddlerAge ? "puskel" : age == kChildAge ? "cuskel" : age == kBabyAge ? "buskel" : "auskel";
-}
-
 // A pet's idle list: the string table its species' idle controller keeps (group and instance).
 // Elders use the adult list, as the game's own elder lists are empty. None for a human.
 std::optional<std::pair<std::uint32_t, std::uint16_t>> petIdleList(std::uint32_t age, std::uint32_t species) {
     constexpr std::uint32_t kDogIdleGroup = 0x7F4C1DD2, kSmallDogIdleGroup = 0x7F820EC2, kCatIdleGroup = 0x7FE9E283;
     constexpr std::uint16_t kDogList = 0x8D, kSmallDogList = 0x9B, kCatList = 0x8C, kPuppyList = 0x99, kKittenList = 0x9A;
     switch (species) {
-    case kDogSpecies:      return std::pair{kDogIdleGroup, youngPet(age) ? kPuppyList : kDogList};
-    case kSmallDogSpecies: return std::pair{kSmallDogIdleGroup, youngPet(age) ? kPuppyList : kSmallDogList};
-    case kCatSpecies:      return std::pair{kCatIdleGroup, youngPet(age) ? kKittenList : kCatList};
+    case kDogSpecies:      return std::pair{kDogIdleGroup, isYoungPet(age) ? kPuppyList : kDogList};
+    case kSmallDogSpecies: return std::pair{kSmallDogIdleGroup, isYoungPet(age) ? kPuppyList : kSmallDogList};
+    case kCatSpecies:      return std::pair{kCatIdleGroup, isYoungPet(age) ? kKittenList : kCatList};
     default:               return std::nullopt;
     }
 }
@@ -85,8 +69,8 @@ std::optional<std::pair<std::uint32_t, std::uint16_t>> petIdleList(std::uint32_t
 std::string petPrefix(std::uint32_t age, std::uint32_t species) {
     switch (species) {
     case kDogSpecies:
-    case kSmallDogSpecies: return youngPet(age) ? "w-" : species == kDogSpecies ? "d-" : "l-";
-    case kCatSpecies:      return youngPet(age) ? "k-" : "f-";
+    case kSmallDogSpecies: return isYoungPet(age) ? "w-" : species == kDogSpecies ? "d-" : "l-";
+    case kCatSpecies:      return isYoungPet(age) ? "k-" : "f-";
     default:               return {};
     }
 }
@@ -123,7 +107,7 @@ std::string skeletonName(Assets& assets, const std::map<std::string, std::string
     if (useRefs && listed) {
         key = *listed;
     }
-    const auto cres = key ? assets.byKey(*key) : assets.byName(kCres, defaultSkeleton(ageFlag, species) + "_cres");
+    const auto cres = key ? assets.byKey(*key) : assets.byName(kCres, skeletonOf(ageFlag, species) + "_cres");
     if (!cres) {
         problems.push_back("no skeleton");
         return {};

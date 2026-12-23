@@ -1,6 +1,7 @@
 #include "scene/age_data.hpp"
 
 #include "content/resource_index.hpp"
+#include "formats/hash.hpp"
 #include "formats/propset.hpp"
 #include "scene/outfit_hair.hpp"
 
@@ -19,7 +20,7 @@ namespace sg = ts2::scenegraph;
 constexpr std::uint32_t kHair = 0x01, kFace = 0x02, kTop = 0x04, kBody = 0x08, kBottom = 0x10, kGlasses = 0x20;
 constexpr std::uint32_t kSkinCategory = 0x80, kPlantCategory = 0x800;
 constexpr int kCategories = 13;  // 0x1 to 0x1000
-constexpr std::uint32_t kTeen = 0x04, kAdult = 0x08, kElder = 0x10, kBaby = 0x20, kYoungAdult = 0x40;
+constexpr std::uint32_t kToddler = 0x01, kChild = 0x02, kTeen = 0x04, kAdult = 0x08, kElder = 0x10, kBaby = 0x20, kYoungAdult = 0x40;
 constexpr std::uint32_t kHuman = 1;
 constexpr const char* kGreyHair = "00000005-0000-0000-0000-000000000000";
 constexpr const char* kNoSkinTone = "00000002-0000-0000-0000-000000000000";
@@ -286,7 +287,10 @@ public:
         : CatalogDraws(catalog, random, age), a_(old), age_(age), own_(own), was_(looksOf(old)) {}
 
     std::optional<AgeData> run() {
-        if (was_.species != kHuman || was_.age == kBaby) {
+        if (was_.species != kHuman) {
+            return growPet();
+        }
+        if (was_.age == kBaby) {
             return std::nullopt;
         }
         copy();
@@ -295,11 +299,7 @@ public:
             n_.properties["haircolor"] = kGreyHair;
         }
         n_.properties["stretch"] = age_ == kTeen ? "0.94" : "1";
-        // The new age wears its own skeleton, whatever the file named.
-        for (const char* name : {"skeletonkeyidx", "skeltype", "skelgroup", "skelinst"}) {
-            n_.properties.erase(name);
-        }
-        n_.skeleton.reset();
+        standOnOwnSkeleton(n_);
         if (!faces()) {
             return std::nullopt;
         }
@@ -311,6 +311,49 @@ public:
     }
 
 private:
+    // The new age stands on its own skeleton, whatever the file named.
+    void standOnOwnSkeleton(AgeData& data) const {
+        constexpr std::uint32_t kModel = 0xE519C933, kSharedGroup = 0x1C0532FA;
+        for (const char* name : {"skeletonkeyidx", "skeltype", "skelgroup", "skelinst"}) {
+            data.properties.erase(name);
+        }
+        const hash::ScenegraphKey key = hash::scenegraphKey(skeletonOf(age_, was_.species) + "_cres");
+        data.skeleton = sg::Link{kModel, kSharedGroup, key.instance, key.instanceHigh};
+    }
+
+    // A pet's file holds its parts for every age it can reach. Each kind (face, body, fur cards, ears,
+    // tail) that has some of the new age is swapped in every outfit but the bare skin.
+    std::optional<AgeData> growPet() {
+        constexpr std::uint32_t kPetParts = 0x3FEA, kCatSpecies = 8, kNotForCats = 0x280;
+        const std::uint32_t swapped = was_.species == kCatSpecies ? kPetParts & ~kNotForCats : kPetParts;
+        const std::uint32_t allowed = propset::number(a_.properties, "allowedparts");
+        std::map<std::uint32_t, std::vector<sg::Link>> grown;  // by kind
+        for (const auto& p : own_) {
+            for (std::uint32_t kinds = p.parts; p.age == age_ && p.gender == was_.gender && kinds != 0; kinds &= kinds - 1) {
+                grown[kinds & (~kinds + 1)].push_back(p.key);
+            }
+        }
+        if (grown.empty()) {
+            return std::nullopt;
+        }
+        AgeData d = a_;
+        d.properties["age"] = std::to_string(age_);
+        d.properties["stretch"] = "1";
+        standOnOwnSkeleton(d);
+        for (int i = 0; i < kCategories; ++i) {
+            const std::uint32_t category = 1u << i;
+            for (std::uint32_t kinds = category != kSkinCategory ? kPetParts : 0; kinds != 0; kinds &= kinds - 1) {
+                const std::uint32_t kind = kinds & (~kinds + 1);
+                if ((kind & allowed) == 0) {
+                    d.lists.erase(listKey(category, kind));
+                } else if (const auto it = grown.find(kind); it != grown.end() && (kind & swapped) != 0) {
+                    d.lists[listKey(category, kind)] = it->second;
+                }
+            }
+        }
+        return d;
+    }
+
     void copyList(std::uint32_t key) {
         if (const auto it = a_.lists.find(key); it != a_.lists.end() && !it->second.empty()) {
             n_.lists[key] = it->second;
@@ -989,6 +1032,21 @@ private:
 };
 
 } // namespace
+
+bool isYoungPet(std::uint32_t age) {
+    return age == kToddler || age == kChild || age == kTeen || age == kBaby;
+}
+
+std::string skeletonOf(std::uint32_t age, std::uint32_t species) {
+    constexpr std::uint32_t kLargeDog = 2, kSmallDog = 4, kCat = 8;
+    switch (species) {
+    case kLargeDog: return isYoungPet(age) ? "wuskel" : "duskel";
+    case kSmallDog: return isYoungPet(age) ? "wuskel" : "luskel";
+    case kCat:      return isYoungPet(age) ? "kuskel" : "fuskel";
+    default:        break;
+    }
+    return age == kToddler ? "puskel" : age == kChild ? "cuskel" : age == kBaby ? "buskel" : "auskel";
+}
 
 AgeData readAgeData(const std::map<std::string, std::string>& file, const std::vector<sg::Link>& references) {
     AgeData data;

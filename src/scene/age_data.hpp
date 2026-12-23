@@ -33,6 +33,13 @@ AgeData readAgeData(const std::map<std::string, std::string>& file, const std::v
 // list all three.
 AgeData workingCopy(AgeData data);
 
+// The model name of the skeleton a Sim or pet of this age and species stands on ("auskel"). `species`
+// is its flag: 1 human, 2 large dog, 4 small dog, 8 cat.
+std::string skeletonOf(std::uint32_t age, std::uint32_t species);
+
+// A pet young enough for the puppy and kitten skeletons, poses and idles.
+bool isYoungPet(std::uint32_t age);
+
 // The part property sets in a character file (the Sim's own faces and parts), in the file's order.
 std::vector<CatalogPart> characterParts(const std::filesystem::path& characterFile);
 
@@ -52,8 +59,9 @@ private:
 // 0x40 young adult), as the game makes it: the old data copied, faces of exactly the new age from the
 // Sim's own parts (`ownParts`, its character file's part property sets), default skin outfits, each hair
 // turned into the new age's of its family (elders go grey), clothes at random and PlantSim parts kept or
-// swapped. Nullopt for what isn't known yet: a baby, a pet, or a teen becoming a young adult with no
-// young adult face of its own.
+// swapped. A pet's outfits take each kind of part its file holds for the new age and keep the others.
+// Nullopt for what isn't known yet: a baby, a pet whose file has no part of the new age, or a teen
+// becoming a young adult with no young adult face of its own.
 std::optional<AgeData> ageUp(const AgeData& old, std::uint32_t age, const std::vector<CatalogPart>& ownParts,
                              const OutfitCatalog& catalog, OutfitRandom& random);
 

@@ -4724,6 +4724,56 @@ void aScriptChangedLookKeepsTheOldList() {
     CHECK(refs.size() == 5 && refs[3].instance == unused.instance && refs[4].instance == coat.instance);
 }
 
+void aGrownPetKeepsItsCoat() {
+    using ts2::propset::Property;
+    constexpr auto kText = ts2::propset::kStringType, kUint = ts2::propset::kUintType, kFloat = ts2::propset::kFloatType;
+    const ts2::dbpf::ResourceKey young{0xE519C933, 0x1C0532FA, 0xFF32DD37, 1}, grown{0xE519C933, 0x1C0532FA, 0xFF464BED, 2}, oldFace{0xEBCF3E27, 0xFFFFFFFF, 1, 0},
+        newFace{0xEBCF3E27, 0xFFFFFFFF, 5, 0};
+    const std::vector<Property> props{{kUint, "product", 17, {}, {}},       {kUint, "age", 32, {}, {}},         {kUint, "gender", 1, {}, {}},
+                                      {kUint, "species", 2, {}, {}},        {kUint, "allowedparts", 0x2A, {}, {}}, {kFloat, "stretch", 0x3F800000, {}, {}},
+                                      {kText, "skincolor", 0, "s", {}},     {kText, "haircolor", 0, "h", {}},   {kText, "eyecolor", 0, "e", {}},
+                                      {kUint, "skeletonkeyidx", 0, {}, {}}, {kUint, "fitness", 0, {}, {}},      {kUint, "validparts", 0xFFFFFFFF, {}, {}},
+                                      {kUint, "activecat", 1, {}, {}},      {kText, "creatorid", 0, "c", {}},   {kUint, "listcntStd", 1, {}, {}},
+                                      {kText, "lss0", 0, "1", {}},          {kText, "lks0", 0, "65538", {}},    {kUint, "les0_0", 1, {}, {}},
+                                      {kUint, "listcntOverride", 0, {}, {}}, {kUint, "coatlayers", 1, {}, {}},  {kText, "coattex0", 0, "brown", {}},
+                                      {kUint, "numpbd", 1, {}, {}},         {kText, "pbd0", 0, "beard", {}},    {kUint, "coatflags", 4, {}, {}}};
+    std::vector<ts2::scenegraph::Link> links;
+    for (const auto& k : {young, oldFace}) {
+        links.push_back({k.type, k.group, k.instance, k.instanceHigh});
+    }
+    ts2::dbpf::PackageImage made;
+    made.resources = {ts2::dbpf::storeResource({0xAC598EAC, 0xFFFFFFFF, 1, 0}, ts2::propset::writeBinary(props)),
+                      ts2::dbpf::storeResource({0xAC506764, 0xFFFFFFFF, 1, 0}, ts2::reflist::write(links))};
+    made.dataOrder = {0, 1};
+    ts2::sim::OutfitLook look;
+    look.keepsResourceList = true;
+    look.skeleton = grown;
+    look.properties = {{"age", "8"}, {"stretch", "1"}, {"coatlayers", "9"}};
+    look.lists[0x10002] = {newFace};
+    const auto out = ts2::sim::rewriteOutfitLook(ts2::dbpf::writeImage(made), look);
+    ts2::dbpf::Package package{std::span<const std::uint8_t>(out)};
+    std::vector<Property> rewritten;
+    std::vector<ts2::scenegraph::Link> refs;
+    for (const auto& e : package.entries()) {
+        if (e.key.type == 0xAC598EAC) {
+            rewritten = ts2::propset::readBinary(package.read(e)).value_or(std::vector<Property>{});
+        } else if (e.key.type == 0xAC506764) {
+            refs = ts2::reflist::parse(package.read(e));
+        }
+    }
+    CHECK(refs.size() == 4 && refs[0].instance == young.instance && refs[2].instance == grown.instance && refs[3].instance == newFace.instance);
+    std::vector<Property> expected = props;
+    expected[1].word = 8;
+    expected[9].word = 2;
+    expected[17].word = 3;
+    expected.insert(expected.end() - 1, {kUint, "numpacc", 0, {}, {}});
+    CHECK(rewritten.size() == expected.size());
+    for (std::size_t i = 0; i < std::min(rewritten.size(), expected.size()); ++i) {
+        CHECK(rewritten[i].name == expected[i].name && rewritten[i].type == expected[i].type && rewritten[i].word == expected[i].word &&
+              rewritten[i].text == expected[i].text);
+    }
+}
+
 // A Sim that aged is saved with its new age data, as the game's saves hold Sims who aged with the
 // face of their new age already in their files: the age and stretch change, the old age's model and
 // the skeleton stay at the top of the resource list, and the old age's portrait goes.
@@ -5787,6 +5837,7 @@ std::vector<Test> simulationTests() {
         {"newborn look records cover every age", newbornLookRecordsCoverEveryAge},
         {"a changed look rewrites the age data and its list", aChangedLookRewritesTheAgeDataAndItsList},
         {"a changed look keeps the skeleton", aChangedLookKeepsTheSkeleton},
+        {"a grown pet keeps its coat in its file", aGrownPetKeepsItsCoat},
         {"a script-changed look keeps the old list", aScriptChangedLookKeepsTheOldList},
         {"an aged look is saved with its new age", anAgedLookIsSavedWithItsNewAge},
         {"animations hang from the seat they started in", animationsHangFromTheSeatTheyStartedIn},

@@ -1346,8 +1346,8 @@ private:
     // character files don't hold it yet.
     std::map<std::int16_t, ts2::scene::AgeData> agedData_;
     std::set<std::int16_t> looksChanged_;  // neighbors whose look changed while the lot is open
-    // Of those, the ones whose resource list the save makes anew: the ones that aged, that the
-    // appearance editor changed or that got a new skin. Only scripts changed the others' looks.
+    // Of those, the ones whose resource list the save makes anew: the ones the appearance editor changed
+    // or that got a new skin. The others aged, or only scripts changed their looks.
     std::set<std::int16_t> looksRebuilt_;
     // Each Sim's working copy of its age data, which it is dressed from, by neighbor id (see buildOutfit).
     std::map<std::int16_t, ts2::scene::AgeData> outfitData_;
