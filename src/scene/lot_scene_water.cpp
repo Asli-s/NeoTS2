@@ -88,6 +88,7 @@ void LotSceneBuilder::drawPoolWater() {
         p.indices = std::move(layer.indices);
         mesh.primitives.push_back(std::move(p));
     }
+    poolwater::sortSheets(mesh);
     b_.scene().meshes.push_back(std::move(mesh));
     if (auto* water = b_.place(static_cast<int>(b_.scene().meshes.size() - 1), "pool water", Transform{}, Part::Floor, ground)) {
         water->poolWater = true;
@@ -327,6 +328,7 @@ void LotSceneBuilder::drawPondsAsPools(const terrain::Array2D& water, const std:
         sheet.indices = std::move(layer.indices);
         mesh.primitives.push_back(std::move(sheet));
     }
+    poolwater::sortSheets(mesh);
     b_.scene().meshes.push_back(std::move(mesh));
     auto* pond = b_.place(static_cast<int>(b_.scene().meshes.size() - 1), kPondWaterName, Transform{}, Part::Floor, ground);
     if (pond == nullptr) {

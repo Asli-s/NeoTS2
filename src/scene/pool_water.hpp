@@ -33,6 +33,10 @@ struct Layer {
 // `height(x, y)` is the water's height at a tile corner or centre (see surfaceHeight).
 std::array<Layer, 3> depthLayers(const std::vector<Quarter>& quarters, const std::function<float(float x, float y)>& height);
 
+// Numbers a water mesh's sheets, given from the surface down, so the deepest is drawn first and the
+// surface last. Their distances alone can't tell once the water reaches behind the camera.
+void sortSheets(Mesh& water);
+
 // The water's surface lies 2.75 above the level below the ground storey, a quarter of a tile under
 // the ground where storeys are 3 apart.
 float surfaceHeight(float levelBelow);

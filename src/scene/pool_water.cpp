@@ -73,6 +73,13 @@ std::vector<Quarter> waterQuarters(const content::Lot& lot) {
     return out;
 }
 
+void sortSheets(Mesh& water) {
+    int sort = static_cast<int>(water.primitives.size());
+    for (auto& sheet : water.primitives) {
+        sheet.alphaSort = sort--;
+    }
+}
+
 std::array<Layer, 3> depthLayers(const std::vector<Quarter>& quarters, const std::function<float(float, float)>& height) {
     std::set<std::tuple<int, int, int>> water;
     for (const auto& q : quarters) {

@@ -6,6 +6,7 @@
 #include "render/mesh_pack.hpp"
 #include "render/system_cards.hpp"
 #include "render/terrain_mesh.hpp"
+#include "scene/pool_water.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -894,6 +895,39 @@ void tiedBlendedGroupsDrawTheLaterGroupFirst() {
     CHECK(blended.size() == 2 && blended[0].primitive->groupIndex == 1 && blended[1].primitive->groupIndex == 0);
 }
 
+void poolSurfaceDrawsLastWithTheCameraOverThePool() {
+    scene::Scene s;
+    scene::Material sheet;
+    sheet.alpha = scene::AlphaMode::Blend;
+    s.materials = {sheet, sheet, sheet, sheet};
+    scene::Mesh water;
+    for (int n = 0; n < 4; ++n) {
+        const float z = -0.75f * static_cast<float>(n);
+        scene::Primitive p;
+        p.material = n;
+        p.positions = {-20, -20, z, 20, -20, z, 20, 20, z, -20, 20, z};
+        p.indices = {0, 1, 2, 0, 2, 3};
+        water.primitives.push_back(p);
+    }
+    scene::poolwater::sortSheets(water);
+    s.meshes = {water};
+    s.instances = {at(0, 0, 0, 0)};
+    StateOnly r;
+    r.load(s);
+    for (const float back : {5.0f, 60.0f}) {
+        Camera camera = front();
+        camera.eye = {0, -back, 3};
+        const FrameView f = FrameView::make(camera, 1280, 800);
+        std::vector<Draw> draws, layers, blended;
+        FramePlan::collectDraws(r, r, f, draws, layers, blended);
+        std::vector<int> order;
+        for (const Draw& d : blended) {
+            order.push_back(d.primitive->material);
+        }
+        CHECK((order == std::vector<int>{3, 2, 1, 0}));
+    }
+}
+
 // Opaque surfaces sharing a material draw together, so textures are bound less often. Roofs come
 // first in the order placed, and a lower layer stays before a higher one.
 void opaqueDrawsGroupByMaterial() {
@@ -1136,6 +1170,7 @@ std::vector<Test> renderPlanTests() {
         {"fading leaves keep more of their pixels", fadingLeavesKeepMoreOfTheirPixels},
         {"Blended groups draw by their sort numbers", blendedGroupsDrawByTheirSortNumbers},
         {"Tied blended groups draw the later group first", tiedBlendedGroupsDrawTheLaterGroupFirst},
+        {"a pool's surface draws last with the camera over the pool", poolSurfaceDrawsLastWithTheCameraOverThePool},
         {"Packed meshes share their buffers", packedMeshesAreLaidOutInTheSharedBuffers},
         {"Linux's graphics cards are read from their folders", systemCardsAreReadFromTheirFolders},
     };
