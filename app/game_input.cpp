@@ -658,6 +658,29 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         }
         return true;
     }
+    if (price_.isOpen()) {
+        return priceEvent(e, ix, iy);
+    }
+    if (purchase_.isOpen()) {
+        return purchaseEvent(e, ix, iy);
+    }
+    if (major_.isOpen()) {
+        cursors_.show(app::Cursors::kArrow);
+        if (const auto clicked = clickAt(ix, iy)) {
+            majorClicked(*clicked);
+        }
+        return true;
+    }
+    if (aspiration_.isOpen()) {
+        cursors_.show(app::Cursors::kArrow);
+        if (aspiration_.chooser().isOpen() && aspiration_.chooser().mouseEvent(screen_, e, ix, iy)) {
+            return true;
+        }
+        if (const auto clicked = clickAt(ix, iy)) {
+            aspirationClicked(*clicked);
+        }
+        return true;
+    }
     if (vacationMementos_.isOpen()) {
         cursors_.show(app::Cursors::kArrow);
         if (const auto clicked = clickAt(ix, iy)) {
@@ -1624,7 +1647,7 @@ void Game::handleEvent(const pf::Event& e) {
         return;
     }
     // The order matters: the first to take the event keeps it from the rest.
-    if (giftCodesEvent(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
+    if (giftCodesEvent(e) || priceKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
         return;
     }
     if (familyTree_.isOpen() && e.type == pf::Event::Type::KeyDown && !e.repeat && e.key == pf::Key::Escape) {

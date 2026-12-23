@@ -10,10 +10,12 @@
 #include "names.hpp"
 
 #include "content/trip_booking.hpp"
+#include "content/turn_ons.hpp"
 #include "content/ui_text.hpp"
 #include "diag/log.hpp"
 #include "formats/lot_description.hpp"
 #include "platform/platform.hpp"
+#include "sim/lifetime_benefits.hpp"
 
 #include <algorithm>
 #include <array>
@@ -495,6 +497,80 @@ void Game::updateVacationBenefits() {
         ts2::diag::warnOnce("vacation benefits: the window's UI script is missing, nobody gets one");
         world.answerVacationBenefits({});
     }
+}
+
+app::AspirationLists Game::aspirationLists() {
+    app::AspirationLists lists;
+    const auto* wants = lotLife_->simulation().world().wantDefinitions();
+    for (const int flag : {1, 2, 4, 0x10, 0x20, 0x40, 0x80, 0x100}) {
+        auto text = app::aspirationText(screen_.data(), flag);
+        lists.descriptions[flag] = {std::move(text.title), std::move(text.description)};
+        if (wants != nullptr) {
+            lists.wants[flag] = app::lifetimeWants(*wants, flag);
+        }
+    }
+    return lists;
+}
+
+void Game::updateAspiration() {
+    auto& world = lotLife_->simulation().world();
+    const auto* asked = world.aspirationAsked();
+    if (asked == nullptr) {
+        closeAspiration();
+        return;
+    }
+    if (aspiration_.isOpen()) {
+        return;
+    }
+    constexpr std::size_t kAspiration = 0x2E, kGender = 0x41;
+    constexpr int kGrowUp = 0x40;
+    // The question for a man and a woman, as a child grows up and for a later change.
+    constexpr std::uint32_t kGrownUp = 0x00910014, kNext = 0x00C90001;  // string ids, leakcheck: ok
+    std::int16_t sim = 0;
+    world.nextAfter(0, [&](const ts2::sim::SimObject& o) {
+        sim = o.isPerson() && world.neighborIdOf(o) == asked->neighbor ? o.id : std::int16_t{0};
+        return sim != 0;
+    });
+    const auto data = lotLife_->personData(sim);
+    const auto value = [&](std::size_t index) { return index < data.size() ? static_cast<int>(data[index]) : 0; };
+    const int secondary = ts2::sim::lifetime_benefits::secondaryFlag(world, asked->neighbor);
+    app::AspirationDialog::Inputs in;
+    in.turnOnsOnly = asked->turnOnsOnly;
+    in.aspiration = value(kAspiration) ^ secondary;
+    const std::uint32_t question = (value(kAspiration) == kGrowUp ? kGrownUp : kNext) + (value(kGender) == 1 ? 1 : 0);
+    const auto name = lotLife_->neighborName(asked->neighbor);
+    in.question = ts2::content::formatted(screen_.data().text(kLiveText, question), {name ? app::fullName(name->first, name->last) : std::string{}});
+    ts2::content::listTurnOns(data, false, std::span(in.turnOns).first(2));
+    ts2::content::listTurnOns(data, true, std::span(in.turnOns).last(1));
+    in.portrait = lotUi_.portrait(sim);
+    if (!in.turnOnsOnly) {
+        in.lists = aspirationLists();
+    }
+    if (aspiration_.open(screen_, uiWidth_, uiHeight_, std::move(in))) {
+        endCameraDrag();
+        pausedBeforeAspiration_ = lotLife_->paused();
+        lotLife_->setPaused(true);
+    } else {
+        ts2::diag::warnOnce("aspiration: the window's UI script is missing, the Sim keeps the one they have");
+        world.answerAspiration(std::nullopt);
+    }
+}
+
+void Game::aspirationClicked(int window) {
+    if (!lotLife_ || !aspiration_.clicked(screen_, window)) {
+        return;
+    }
+    lotLife_->simulation().world().answerAspiration(
+        ts2::sim::World::AspirationPick{static_cast<std::int16_t>(aspiration_.aspiration()), aspiration_.turnOns()});
+    closeAspiration();
+}
+
+void Game::closeAspiration() {
+    if (lotLife_ && pausedBeforeAspiration_) {
+        lotLife_->setPaused(*pausedBeforeAspiration_);
+    }
+    pausedBeforeAspiration_.reset();
+    aspiration_.close(screen_);
 }
 
 void Game::updateVacationMementos() {
@@ -1138,14 +1214,7 @@ void Game::openSecondaryAspiration() {
     const std::string full = name.last.empty() ? name.first : name.first + " " + name.last;
     const std::uint32_t questionLine = personValue(kGender) == 1 ? 10 : 9;
     in.question = ts2::content::formatted(screen_.data().text(kLiveText, kQuestions << 16 | questionLine), {full});
-    const auto* wants = lotLife_->simulation().world().wantDefinitions();
-    for (const int flag : {1, 2, 4, 0x10, 0x20, 0x40, 0x80, 0x100}) {
-        auto text = app::aspirationText(screen_.data(), flag);
-        in.descriptions[flag] = {std::move(text.title), std::move(text.description)};
-        if (wants != nullptr) {
-            in.wants[flag] = app::lifetimeWants(*wants, flag);
-        }
-    }
+    in.lists = aspirationLists();
     if (const auto* portrait = lotUi_.portrait(state.sim)) {
         in.portrait = *portrait;
     }

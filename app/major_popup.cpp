@@ -32,6 +32,11 @@ std::uint32_t skillEntry(int flag) {
 
 } // namespace
 
+std::string focusedSkillName(ts2::ui::Screen& screen, int flag) {
+    const std::uint32_t entry = skillEntry(flag);
+    return entry != 0 ? screen.data().text(kLiveText, kSkillNames << 16 | entry) : std::string();
+}
+
 void MajorPopup::attach(ts2::ui::Screen& screen, int content) {
     screen_ = &screen;
     popup_.attach(screen, content, kScript, kFirstSkill + kSkills - 1);
@@ -90,10 +95,10 @@ int MajorPopup::fill(int popup, const Content& content) {
         if (line < 0) {
             continue;
         }
-        const std::uint32_t entry = i < static_cast<int>(content.skills.size()) ? skillEntry(content.skills[static_cast<std::size_t>(i)]) : 0;
-        s.setVisible(line, entry != 0);
-        if (entry != 0) {
-            s.setText(line, s.data().text(kLiveText, kSkillNames << 16 | entry));
+        const std::string name = i < static_cast<int>(content.skills.size()) ? focusedSkillName(s, content.skills[static_cast<std::size_t>(i)]) : std::string();
+        s.setVisible(line, !name.empty());
+        if (!name.empty()) {
+            s.setText(line, name);
         } else {
             hidden += s.height(line);
         }

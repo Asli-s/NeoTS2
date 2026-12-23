@@ -12,6 +12,7 @@
 #include "buy_panel.hpp"
 #include "design_dialog.hpp"
 #include "live_panel.hpp"
+#include "major_dialog.hpp"
 #include "season_indicator.hpp"
 #include "pet_panel.hpp"
 #include "lot_life.hpp"
@@ -433,6 +434,8 @@ public:
     void showHousehold(std::vector<Skewer::Member> members);
     // Puts a household Sim's newly drawn portrait on its thumbnail and the live panel.
     void setPortrait(std::int16_t sim, const ts2::tga::Pixels& portrait);
+    // The eleven college majors by ID, for the window that picks one.
+    std::array<MajorDialog::Major, MajorDialog::kMajors> majors(LotLife& life);
     // A household Sim's portrait as drawn, null before it is.
     const ts2::tga::Pixels* portrait(std::int16_t sim) const {
         const auto it = portraits_.find(sim);
@@ -452,6 +455,7 @@ public:
     AspirationPopup::Content aspirationPopupContent(LotLife& life, std::int16_t sim);
     LtaPopup::Content ltaPopupContent(LotLife& life, std::int16_t sim);
     MajorPopup::Content majorPopupContent(LotLife& life, std::int16_t sim);
+    MajorPopup::Content majorContent(LotLife& life, const ts2::sim::SimObject& major);
     InfluencePopup::Content influencePopupContent(LotLife& life, std::int16_t sim);
     // The Sims that are contacts of the selected Sim without being friends or best friends.
     int contactsNotFriends(LotLife& life, std::int16_t sim);
@@ -470,6 +474,11 @@ public:
 
     // A neighbor's portrait as the Personal Phonebook shows it, null while it loads.
     const ts2::tga::Pixels* phoneBookPicture(LotLife& life, std::int16_t neighbor) { return targetPicture(phoneBookPortraits_, life, neighbor); }
+    // An object's picture (a want's object, a memory's subject) `width` x `height` (`height` 0:
+    // square), made once. Null when none. `named`: the picture a caller names instead of the
+    // object's usual one (0: none).
+    const ts2::tga::Pixels* objectPicture(LotLife& life, std::uint32_t guid, std::uint32_t width, std::uint32_t height = 0,
+                                          std::uint32_t named = 0);
     // A message box's picture, 40 x 40: the middle of a neighbor's portrait, else an object type's
     // picture. None while it loads or when there is none.
     std::optional<ts2::tga::Pixels> messagePicture(LotLife& life, std::int16_t neighbor, std::uint32_t objectType);
@@ -514,11 +523,6 @@ private:
     std::vector<WantsPanel::Want> panelWants(LotLife& life, const std::vector<ts2::swaf::Want>& saved);
     void wantPopupTexts(LotLife& life, const ts2::swaf::Want& want, const ts2::content::WantDefinition& definition, WantsPanel::Want& out);
     void showQueue(LotLife& life, std::int16_t sim);
-    // An object's picture (a want's object, a memory's subject) `width` x `height` (`height` 0:
-    // square), made once. Null when none. `named`: the picture a caller names instead of the
-    // object's usual one (0: none).
-    const ts2::tga::Pixels* objectPicture(LotLife& life, std::uint32_t guid, std::uint32_t width, std::uint32_t height = 0,
-                                          std::uint32_t named = 0);
     // The portrait of a Sim known only by its object (see LotLife::characterObjectPortrait) at
     // `size`, else the object's picture.
     const ts2::tga::Pixels* characterObjectPicture(LotLife& life, std::uint32_t guid, std::uint32_t size);

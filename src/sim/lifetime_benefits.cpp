@@ -190,6 +190,26 @@ void dropSecondary(World& world, State& state) {
     state.secondary = -1;
 }
 
+int secondaryFlag(World& world, std::int16_t neighbor) {
+    Inventory* inventory = world.inventory(InventoryKind::Neighbor, neighbor);
+    const auto token = inventory != nullptr ? findToken(*inventory, kSecondaryToken) : nullptr;
+    return token && !token->properties.empty() && token->properties[0] > 0 ? token->properties[0] : 0;
+}
+
+void setPrimary(World& world, SimObject& person, std::int16_t neighbor, int flag) {
+    const int secondary = secondaryFlag(world, neighbor);
+    if (secondary != 0 && secondary == flag) {
+        findToken(*world.inventory(InventoryKind::Neighbor, neighbor), kSecondaryToken)->properties[0] = -1;
+    }
+    const auto value = static_cast<std::int16_t>(flag | secondary);
+    if (kAspiration < person.personData.size()) {
+        person.personData[kAspiration] = value;
+    }
+    if (auto* saved = world.neighborPersonData(neighbor); saved != nullptr && kAspiration < saved->size()) {
+        (*saved)[kAspiration] = value;
+    }
+}
+
 void accept(World& world, Vm& vm, CodeSource& code, const Tables& tables, const State& state) {
     SimObject* person = world.find(state.sim);
     if (person == nullptr) {

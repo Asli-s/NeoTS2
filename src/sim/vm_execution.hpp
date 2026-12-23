@@ -256,7 +256,7 @@ constexpr std::uint8_t kTextNotification = 0x08, kStopNotification = 0x09, kModi
                        kHint = 0x39, kSetBabyName = 0x17, kPhoneInvite = 0x06, kDestinationPicker = 0x1E, kGraveDestinationPicker = 0x1D, kAnyLotPicker = 0x44,
                        kCommunityLotShop = 0x25, kVacationHomeShop = 0x43, kOwnLotPicker = 0x27, kLotTransfer = 0x26,
                        kObjectTypePicker = 0x34, kChangeAppearance = 0x15, kPlanOutfit = 0x11,
-                       kSimPicker = 0x46, kTripPlanner = 0x45, kLodgingPicker = 0x47, kHoneymoonPlanner = 0x4C, kVacationBenefits = 0x4A, kBusinessOutfit = 0x29, kSuggestOutfit = 0x31, kBuyClothes = 0x10, kShopForClothes = 0x2E, kBuyJewelry = 0x0C, kShopForJewelry = 0x2C,
+                       kSimPicker = 0x46, kTripPlanner = 0x45, kLodgingPicker = 0x47, kHoneymoonPlanner = 0x4C, kVacationBenefits = 0x4A, kChooseAspiration = 0x18, kChooseTurnOns = 0x22, kSetPrice = 0x28, kSetWage = 0x30, kChangeMajor = 0x1A, kBuyGroceries = 0x0E, kBuyShopFood = 0x2A, kPayReaper = 0x1B, kBusinessOutfit = 0x29, kSuggestOutfit = 0x31, kBuyClothes = 0x10, kShopForClothes = 0x2E, kBuyJewelry = 0x0C, kShopForJewelry = 0x2C,
                        kMessage = 0x00, kYesNo = 0x01, kYesNoCancel = 0x02, kMessageNoTimeout = 0x04;
 constexpr std::uint8_t kCloseBox = 0x80;  // byte 7: a close box in place of OK (not shown yet)
 // Pickers, which list the stack object's object arrays.
@@ -909,6 +909,10 @@ public:
     std::optional<bool> simPickerDialog(const bhav::Instruction& in, Frame& f);
     std::optional<bool> tripPlanDialog(const bhav::Instruction& in, Frame& f);
     std::optional<bool> vacationBenefitsDialog(Frame& f);
+    std::optional<bool> aspirationDialog(Frame& f, bool turnOnsOnly);
+    std::optional<bool> priceDialog(Frame& f, bool wage);
+    std::optional<bool> majorDialog(Frame& f);
+    std::optional<bool> purchaseDialog(const bhav::Instruction& in, Frame& f);
     std::optional<bool> changeAppearanceDialog(Frame& f);
     std::optional<bool> planOutfitDialog(Frame& f);
     std::optional<bool> suggestOutfitDialog(const bhav::Instruction& in, Frame& f);

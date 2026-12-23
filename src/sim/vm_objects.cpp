@@ -1,4 +1,6 @@
 #include "diag/log.hpp"
+#include "content/turn_ons.hpp"
+#include "sim/lifetime_benefits.hpp"
 #include "sim/lot_businesses.hpp"
 #include "sim/recolour_rows.hpp"
 #include "sim/simulator_ids.hpp"
@@ -728,6 +730,19 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kVacationBenefits && world().asksVacationBenefits()) {
         return vacationBenefitsDialog(f);
     }
+    if ((type == kChooseAspiration || type == kChooseTurnOns) && world().asksAspiration()) {
+        return aspirationDialog(f, type == kChooseTurnOns);
+    }
+    if ((type == kSetPrice || type == kSetWage) && world().asksPrice()) {
+        return priceDialog(f, type == kSetWage);
+    }
+    const bool buysAmount = type == kBuyGroceries || type == kBuyShopFood || type == kPayReaper;
+    if (buysAmount && world().asksPurchase()) {
+        return purchaseDialog(in, f);
+    }
+    if (type == kChangeMajor && world().asksMajor()) {
+        return majorDialog(f);
+    }
     if (type == kSimPicker && world().asksSimPicker()) {
         return simPickerDialog(in, f);
     }
@@ -756,9 +771,10 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
         f.dialogOpen = false;
         // A grave stays where it is when nobody can pick its lot. True would move it to whatever lot
         // temps 0 and 1 happen to name, and no lot is bought or sold either. Nobody picking clothes leaves the rack as it is, and nobody
-        // planning a vacation books none.
+        // planning a vacation books none. A price, a wage and a major stay as they are too, and no food is bought.
         const bool vacation = type == kTripPlanner || type == kLodgingPicker || type == kHoneymoonPlanner;
-        return !declined && !vacation && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots;
+        return !declined && !vacation && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
+               type != kChangeMajor && !buysAmount;
     }
     if (type == kTutorialTasks) {
         return true;
@@ -1026,6 +1042,213 @@ std::optional<bool> Execution::vacationBenefitsDialog(Frame& f) {
         return true;
     }
     world().askVacationBenefits(std::move(request));
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// Asks how much to buy. From the local byte 11 names: the amount there already, the price of a step,
+// what delivery costs and the most there can be, then for a shop its stock, the most stock and the
+// price's ten thousands, or for the Grim Reaper the neighbor to resurrect. OK puts the amount in temp 0.
+std::optional<bool> Execution::purchaseDialog(const bhav::Instruction& in, Frame& f) {
+    if (f.dialogOpen) {
+        const auto answer = world().takePurchaseAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (*answer) {
+            thread_.temps[0] = static_cast<std::int16_t>(**answer);
+        }
+        return answer->has_value();
+    }
+    constexpr std::int32_t kFoodStep = 50;
+    using Request = World::PurchaseRequest;
+    const auto& o = in.operands;
+    const std::size_t first = o[11];
+    const std::size_t needed = o[5] == kBuyGroceries ? 4 : o[5] == kPayReaper ? 5 : 6;
+    if (f.locals.size() < first + needed) {
+        throw Stop{Outcome::Error, "bad local", "Dialog purchase"};
+    }
+    const auto local = [&](std::size_t i) { return std::int32_t{f.locals[first + i]}; };
+    Request request;
+    request.asker = me().id;
+    request.amount = {local(0), local(3), local(1), 1, local(2), -1};
+    if (o[5] == kPayReaper) {
+        request.kind = Request::Kind::Resurrection;
+        request.neighbor = static_cast<std::int16_t>(local(4));
+    } else {
+        request.amount.step = kFoodStep;
+    }
+    if (o[5] == kBuyShopFood) {
+        request.kind = Request::Kind::ShopFood;
+        request.amount.stock = std::max(local(4), 0);
+        request.stockMost = local(5);
+        request.amount.price = local(1) % 10000 + (f.locals.size() > first + 6 ? local(6) * 10000 : 0);
+    }
+    world().askPurchase(request);
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// The neighbor in the stack object picks a college major, a global object whose GUID goes to person
+// data 0xAA (low half) and 0xAB.
+std::optional<bool> Execution::majorDialog(Frame& f) {
+    constexpr std::size_t kMajorLow = 0xAA, kMajorHigh = 0xAB;
+    const std::int16_t neighbor = stackObject();
+    if (!f.dialogOpen) {
+        if (neighbor == 0 || world().neighborPersonData(neighbor) == nullptr) {
+            return false;
+        }
+        world().askMajor({me().id, neighbor});
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    const auto answer = world().takeMajorAnswer(me().id);
+    if (!answer) {
+        return std::nullopt;
+    }
+    f.dialogOpen = false;
+    if (!*answer) {
+        return false;
+    }
+    const auto set = [&](auto& data) {
+        if (data.size() > kMajorHigh) {
+            data[kMajorLow] = static_cast<std::int16_t>(**answer & 0xFFFF);
+            data[kMajorHigh] = static_cast<std::int16_t>(**answer >> 16);
+        }
+    };
+    if (auto* data = world().neighborPersonData(neighbor)) {
+        set(*data);
+    }
+    world().nextAfter(0, [&](const SimObject& o) {
+        if (o.isPerson() && world().neighborIdOf(o) == neighbor) {
+            set(world().find(o.id)->personData);
+            return true;
+        }
+        return false;
+    });
+    return true;
+}
+
+// The price of the stack object, kept in its data table 1 as the price (key 1) and the price without
+// a markup (key 2), or an employee's wage. On opening, temp 0 is 1 for a window that also takes a typed
+// price, and temp 1 is 1 when OK puts the price in the table and in temps 0 (ten thousands) and 1.
+// Otherwise OK puts the picked level's markup in temp 0. A wage opens with its level, from 0, in temp 0
+// and the fair wage in temp 1, and OK puts the new level in temp 0.
+std::optional<bool> Execution::priceDialog(Frame& f, bool wage) {
+    constexpr std::uint32_t kPriceTable = 1;
+    constexpr std::uint16_t kMarkups = 0x0158, kWageLevels = 0x015F;
+    constexpr int kAverage = 4;
+    using Request = World::PriceRequest;
+    SimObject* stack = world().find(stackObject());
+    const std::vector<std::int16_t>* levels = code_.constants(kGlobalGroup, wage ? kWageLevels : kMarkups);
+    DataValue* price = nullptr;
+    std::int32_t base = 0;
+    if (stack != nullptr && !wage) {
+        if (const auto table = stack->dataTables.find(kPriceTable); table != stack->dataTables.end()) {
+            auto& values = table->second.values;
+            const auto kept = values.find(DataValue::ofInt(1)), full = values.find(DataValue::ofInt(2));
+            price = kept != values.end() ? &kept->second : nullptr;
+            base = full != values.end() ? wholeNumber(full->second) : 0;
+        }
+    }
+    if (f.dialogOpen) {
+        const auto answer = world().takePriceAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (!*answer) {
+            return false;
+        }
+        const int level = (*answer)->level;
+        if (wage) {
+            thread_.temps[0] = static_cast<std::int16_t>(level - 1);
+        } else if (f.keepsPrice) {
+            const std::int32_t value = (*answer)->price;
+            if (price != nullptr) {
+                switch (price->kind) {
+                case DataValue::Kind::Float: *price = DataValue::ofFloat(static_cast<float>(value)); break;
+                case DataValue::Kind::Unsigned: price->u = static_cast<std::uint32_t>(value); break;
+                default: *price = DataValue::ofInt(value); break;
+                }
+                stack->dataTablesChanged = true;
+            }
+            thread_.temps[0] = static_cast<std::int16_t>(value / 10000);
+            thread_.temps[1] = static_cast<std::int16_t>(value % 10000);
+        } else if (levels != nullptr && level >= 1 && static_cast<std::size_t>(level) <= levels->size()) {
+            thread_.temps[0] = (*levels)[static_cast<std::size_t>(level - 1)];
+        }
+        return true;
+    }
+    if (stack == nullptr) {
+        return false;
+    }
+    Request request;
+    request.asker = me().id;
+    request.object = stack->id;
+    for (std::size_t i = 0; i < request.factors.size(); ++i) {
+        const float percent = levels != nullptr && i < levels->size() ? static_cast<float>((*levels)[i]) * 0.01f : 0.0f;
+        request.factors[i] = wage ? percent : percent + 1.0f;
+    }
+    if (wage) {
+        request.kind = Request::Kind::Wage;
+        request.base = thread_.temps[1];
+        request.level = std::clamp<int>(thread_.temps[0] + 1, 1, content::kPriceLevels);
+        request.price = content::priceAt(request.base, request.factors[static_cast<std::size_t>(request.level - 1)]);
+    } else {
+        const bool typed = thread_.temps[0] == 1;
+        f.keepsPrice = thread_.temps[1] == 1;
+        request.kind = typed ? Request::Kind::Price : Request::Kind::Markup;
+        request.base = base;
+        request.price = price != nullptr ? wholeNumber(*price) : 0;
+        request.level = content::priceLevel(base, request.price, request.factors);
+        if (!typed && request.level == content::kCustomPrice) {
+            request.level = kAverage;
+            request.price = content::priceAt(base, request.factors[kAverage - 1]);
+        }
+    }
+    world().askPrice(request);
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// The neighbor in the stack object picks an aspiration, two turn-ons and a turn-off. There is no
+// Cancel. Once they are picked they become the Sim's. It is true at once for a Sim who isn't on the lot.
+std::optional<bool> Execution::aspirationDialog(Frame& f, bool turnOnsOnly) {
+    const std::int16_t neighbor = stackObject();
+    SimObject* person = nullptr;
+    world().nextAfter(0, [&](const SimObject& o) {
+        if (o.isPerson() && world().neighborIdOf(o) == neighbor) {
+            person = world().find(o.id);
+            return true;
+        }
+        return false;
+    });
+    if (f.dialogOpen) {
+        const auto answer = world().takeAspirationAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (*answer && person != nullptr) {
+            lifetime_benefits::setPrimary(world(), *person, neighbor, (*answer)->aspiration);
+            const auto on = content::turnOnBits(std::span((*answer)->turnOns).first(2));
+            const auto off = content::turnOnBits(std::span((*answer)->turnOns).last(1));
+            for (std::size_t i = 0; i < content::kTurnOnGroups.size(); ++i) {
+                const auto& group = content::kTurnOnGroups[i];
+                if (std::max(group.turnOns, group.turnOffs) < person->personData.size()) {
+                    person->personData[group.turnOns] = on[i];
+                    person->personData[group.turnOffs] = off[i];
+                }
+            }
+        }
+        return true;
+    }
+    if (person == nullptr || neighbor == 0) {
+        return true;
+    }
+    world().askAspiration({me().id, neighbor, turnOnsOnly});
     f.dialogOpen = true;
     return std::nullopt;
 }

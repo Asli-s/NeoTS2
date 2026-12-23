@@ -6,6 +6,10 @@
 #include "audio/system.hpp"
 #include "effect_sounds.hpp"
 #include "lifetime_benefits_dialog.hpp"
+#include "aspiration_dialog.hpp"
+#include "price_dialog.hpp"
+#include "major_dialog.hpp"
+#include "purchase_dialog.hpp"
 #include "secondary_aspiration_dialog.hpp"
 #include "family_tree_dialog.hpp"
 #include "phone_book_dialog.hpp"
@@ -382,6 +386,23 @@ private:
     void vacationBenefitsClicked(int window);
     void closeVacationBenefits();
     void updateVacationMementos();
+    void updateAspiration();
+    // "Set Price" and "Set Wage" while a script asks for one.
+    void updatePrice();
+    bool priceEvent(const ts2::platform::Event& e, int x, int y);
+    bool priceKeys(const ts2::platform::Event& e);
+    void closePrice();
+    // "What major will they choose to study?" while a script asks.
+    void updateMajor();
+    void majorClicked(int window);
+    void closeMajor();
+    // "Buy Food" and the Grim Reaper's price while a script asks.
+    void updatePurchase();
+    bool purchaseEvent(const ts2::platform::Event& e, int x, int y);
+    void closePurchase();
+    app::AspirationLists aspirationLists();
+    void aspirationClicked(int window);
+    void closeAspiration();
     std::vector<app::SimPickerDialog::Entry> simEntries(std::int16_t asker, const std::vector<std::int16_t>& neighbors);
     void destinationClicked(int window);
     std::optional<CollegePick> neighborhoodById(std::int32_t id) const;
@@ -486,7 +507,7 @@ private:
     // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
@@ -1446,6 +1467,14 @@ private:
     app::TripPlannerDialog tripPlanner_;
     app::VacationBenefitsDialog vacationBenefits_;
     app::VacationMementosDialog vacationMementos_;
+    app::AspirationDialog aspiration_;
+    std::optional<bool> pausedBeforeAspiration_;
+    app::PriceDialog price_;
+    std::optional<bool> pausedBeforePrice_;
+    app::MajorDialog major_;
+    std::optional<bool> pausedBeforeMajor_;
+    app::PurchaseDialog purchase_;
+    std::optional<bool> pausedBeforePurchase_;
     app::DialogBox vacationBenefitsAsk_;
     std::map<std::size_t, std::optional<ts2::tga::Pixels>> vacationBenefitPictures_;
     std::optional<bool> pausedBeforeVacationBenefits_;

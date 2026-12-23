@@ -11,6 +11,7 @@
 #include "sim/lot_save_detail.hpp"
 #include "sim/lot_value.hpp"
 #include "sim/lua_runtime.hpp"
+#include "sim/lifetime_benefits.hpp"
 #include "sim/made_person.hpp"
 #include "sim/object_model.hpp"
 #include "sim/object_reset.hpp"
@@ -4908,6 +4909,162 @@ void mementosFillTheSuitcase() {
     CHECK(travelerRank(steps, 45) == 10 && travelerRank({}, 5) == 0);
 }
 
+void aspirationsArePickedOnGrowingUp() {
+    namespace lb = ts2::sim::lifetime_benefits;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x18, 0x00)}));
+    code.add(kObjectGroup, 0x1001, bhav({dialog(0x22, 0x00)}));
+    SmallWorld w;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighbors[48].guid = 0x51515151;
+    w.world.setNeighborhood(hood);
+    Vm vm(code, {}, &w.world);
+    auto& person = *w.world.find(5);
+    CHECK(person.isPerson() && w.world.neighborIdOf(person) == 48);
+    person.personData[0x2E] = 0x40;
+    const auto start = [&](std::uint16_t tree, std::int16_t neighbor) {
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = neighbor;
+        return vm.run(*w.controller, tree).outcome;
+    };
+    CHECK(start(0x1000, 48) == Outcome::Sleeping && w.world.aspirationAsked() == nullptr);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && person.personData[0x2E] == 0x40);
+    w.world.setAsksAspiration(true);
+    CHECK(start(0x1000, 77) == Outcome::True);
+    CHECK(start(0x1000, 48) == Outcome::Sleeping);
+    const auto* asked = w.world.aspirationAsked();
+    CHECK(asked != nullptr && asked->neighbor == 48 && !asked->turnOnsOnly);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::Sleeping);
+    w.world.answerAspiration(ts2::sim::World::AspirationPick{4, {1, 15, 34}});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(person.personData[0x2E] == 4 && (*w.world.neighborPersonData(48))[0x2E] == 4);
+    CHECK(person.personData[0xB6] == 1 && person.personData[0xB7] == 1 && person.personData[0xC9] == 0);
+    CHECK(person.personData[0xB8] == 0 && person.personData[0xB9] == 0 && person.personData[0xCA] == 8);
+    auto token = std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{0x53D08989, 0, 0, 0, 0, {0x10}});
+    w.world.inventory(ts2::sim::InventoryKind::Neighbor, 48)->singular = {token};
+    CHECK(lb::secondaryFlag(w.world, 48) == 0x10);
+    lb::setPrimary(w.world, person, 48, 2);
+    CHECK(person.personData[0x2E] == 0x12 && token->properties[0] == 0x10);
+    CHECK(start(0x1001, 48) == Outcome::Sleeping && w.world.aspirationAsked()->turnOnsOnly);
+    w.world.answerAspiration(ts2::sim::World::AspirationPick{0x10, {2, 3, 4}});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(person.personData[0x2E] == 0x10 && token->properties[0] == -1 && person.personData[0xB6] == 6);
+}
+
+void pricesAndWagesAreSet() {
+    using ts2::sim::DataValue;
+    using Request = ts2::sim::World::PriceRequest;
+    CHECK(ts2::content::priceAt(250, 1.15f) == 288 && ts2::content::priceAt(200, 0.5f) == 100);
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x28, 0x00)}));
+    code.add(kObjectGroup, 0x1001, bhav({dialog(0x30, 0x00)}));
+    code.addConstants(ts2::sim::kGlobalGroup, 0x0158, {-50, -20, 5, 15, 25, 50, 100});
+    code.addConstants(ts2::sim::kGlobalGroup, 0x015F, {25, 50, 75, 100, 125, 150, 175});
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    auto& thing = *w.world.find(5);
+    auto& table = thing.dataTables[1].values;
+    table[DataValue::ofInt(1)] = DataValue::ofInt(230);
+    table[DataValue::ofInt(2)] = DataValue::ofInt(200);
+    const auto start = [&](std::uint16_t tree, std::int16_t temp0, std::int16_t temp1) {
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = 5;
+        w.controller->thread.temps[0] = temp0;
+        w.controller->thread.temps[1] = temp1;
+        return vm.run(*w.controller, tree).outcome;
+    };
+    const auto& temps = w.controller->thread.temps;
+    CHECK(start(0x1000, 1, 1) == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::False);
+    w.world.setAsksPrice(true);
+    CHECK(start(0x1000, 1, 1) == Outcome::Sleeping);
+    const auto* asked = w.world.priceAsked();
+    CHECK(asked != nullptr && asked->kind == Request::Kind::Price && asked->object == 5 && asked->level == 4);
+    CHECK(asked->price == 230 && asked->base == 200);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::Sleeping);
+    w.world.answerPrice(ts2::sim::World::PriceAnswer{ts2::content::kCustomPrice, 12345});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(temps[0] == 1 && temps[1] == 2345 && thing.dataTablesChanged);
+    CHECK(table[DataValue::ofInt(1)] == DataValue::ofInt(12345));
+    CHECK(start(0x1000, 1, 1) == Outcome::Sleeping && w.world.priceAsked()->level == ts2::content::kCustomPrice);
+    w.world.answerPrice(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False && table[DataValue::ofInt(1)] == DataValue::ofInt(12345));
+    CHECK(start(0x1000, 0, 0) == Outcome::Sleeping);
+    asked = w.world.priceAsked();
+    CHECK(asked->kind == Request::Kind::Markup && asked->level == 4 && asked->price == 230);
+    w.world.answerPrice(ts2::sim::World::PriceAnswer{6, 300});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(temps[0] == 50 && table[DataValue::ofInt(1)] == DataValue::ofInt(12345));
+    CHECK(start(0x1001, 4, 20) == Outcome::Sleeping);
+    asked = w.world.priceAsked();
+    CHECK(asked->kind == Request::Kind::Wage && asked->level == 5 && asked->price == 25 && asked->base == 20);
+    w.world.answerPrice(ts2::sim::World::PriceAnswer{7, 35});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && temps[0] == 6);
+}
+
+void majorsArePicked() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x1A, 0x00)}));
+    SmallWorld w;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighbors[48].guid = 0x51515151;
+    w.world.setNeighborhood(hood);
+    Vm vm(code, {}, &w.world);
+    auto& person = *w.world.find(5);
+    w.world.neighborPersonData(48)->resize(0x100, 0);
+    const auto start = [&](std::int16_t neighbor) {
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = neighbor;
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    CHECK(start(48) == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::False);
+    w.world.setAsksMajor(true);
+    CHECK(start(0) == Outcome::False);
+    CHECK(start(48) == Outcome::Sleeping && w.world.majorAsked() != nullptr && w.world.majorAsked()->neighbor == 48);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::Sleeping);
+    w.world.answerMajor(0x8E97BF31u);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(static_cast<std::uint16_t>(person.personData[0xAA]) == 0xBF31 && static_cast<std::uint16_t>(person.personData[0xAB]) == 0x8E97);
+    CHECK(static_cast<std::uint16_t>((*w.world.neighborPersonData(48))[0xAB]) == 0x8E97);
+    CHECK(start(48) == Outcome::Sleeping);
+    w.world.answerMajor(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False && static_cast<std::uint16_t>(person.personData[0xAA]) == 0xBF31);
+}
+
+void purchasesAskForAnAmount() {
+    using namespace ts2::content;
+    const PurchaseAmount fridge{40, 200, 40, 50, 50, -1};
+    CHECK(purchaseCost(fridge, 0) == 50 && purchaseCost(fridge, 1) == 51 && purchaseCost(fridge, 50) == 90);
+    CHECK(purchasable(fridge, 500, 100000) == 160 && purchasable(fridge, -5, 100000) == 0);
+    CHECK(purchasable(fridge, 160, 90) == 50 && purchasable(fridge, 160, 10) == 0);
+    CHECK(purchasable({0, 300, 40, 50, 0, 20}, 100, 100000) == 20);
+    CHECK(meterStep(0, 200, 79, 1) == 3 && meterStep(3, 200, 79, -1) == 0 && meterStep(200, 200, 79, 1) == 200);
+    MemoryCodeSource code;
+    const auto buy = [](std::uint8_t type) {
+        auto in = dialog(type, 0x00);
+        in.operands[11] = 1;
+        return in;
+    };
+    code.add(kObjectGroup, 0x1000, bhav({buy(0x0E)}, 0, 8));
+    code.add(kObjectGroup, 0x1001, bhav({buy(0x2A)}, 0, 8));
+    code.add(kObjectGroup, 0x1002, bhav({buy(0x1B)}, 0, 3));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    const auto start = [&](std::uint16_t tree) {
+        w.controller->thread = {};
+        return vm.run(*w.controller, tree).outcome;
+    };
+    CHECK(start(0x1000) == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::False);
+    w.world.setAsksPurchase(true);
+    CHECK(start(0x1000) == Outcome::Sleeping && w.world.purchaseAsked() != nullptr);
+    CHECK(w.world.purchaseAsked()->amount.step == 50 && w.world.purchaseAsked()->amount.stock == -1);
+    w.world.answerPurchase(75);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && w.controller->thread.temps[0] == 75);
+    CHECK(start(0x1001) == Outcome::Sleeping && w.world.purchaseAsked()->amount.stock == 0);
+    w.world.answerPurchase(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False);
+    CHECK(start(0x1002) == Outcome::Error);
+}
+
 void vacationBenefitsGoToTheirSims() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({dialog(0x4A, 0x00)}));
@@ -6450,6 +6607,10 @@ std::vector<Test> vmObjectTests() {
         {"vacation planner waits for the plan", vacationPlannerWaitsForThePlan},
         {"vacation airfares", vacationAirfares},
         {"characters use their template's names", charactersUseTheirTemplatesNames},
+        {"aspirations are picked on growing up", aspirationsArePickedOnGrowingUp},
+        {"prices and wages are set", pricesAndWagesAreSet},
+        {"majors are picked", majorsArePicked},
+        {"purchases ask for an amount", purchasesAskForAnAmount},
         {"vacation benefits go to their Sims", vacationBenefitsGoToTheirSims},
         {"mementos fill the suitcase", mementosFillTheSuitcase},
         {"lots open with the household's funds", lotsOpenWithTheHouseholdsFunds},

@@ -568,6 +568,14 @@ void Game::leaveLot() {
     vacationBenefitsAsk_.close(screen_);
     vacationBenefits_.close(screen_);
     vacationMementos_.close(screen_);
+    pausedBeforeAspiration_.reset();
+    aspiration_.close(screen_);
+    pausedBeforePrice_.reset();
+    price_.close(screen_);
+    pausedBeforeMajor_.reset();
+    major_.close(screen_);
+    pausedBeforePurchase_.reset();
+    purchase_.close(screen_);
     pausedBeforeChangeAppearance_.reset();
     changeAppearance_.close(screen_);
     pausedBeforePlanOutfit_.reset();
@@ -636,6 +644,10 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksSimPicker(true);
         lotLife_->simulation().world().setAsksTripPlan(true);
         lotLife_->simulation().world().setAsksVacationBenefits(true);
+        lotLife_->simulation().world().setAsksAspiration(true);
+        lotLife_->simulation().world().setAsksPrice(true);
+        lotLife_->simulation().world().setAsksMajor(true);
+        lotLife_->simulation().world().setAsksPurchase(true);
         lotLife_->simulation().world().setAsksDestination(true);
         lotLife_->simulation().world().setAsksChangeAppearance(true);
         lotLife_->simulation().world().setAsksPlanOutfit(true);

@@ -3546,9 +3546,50 @@ InfluencePopup::Content LotUi::influencePopupContent(LotLife& life, std::int16_t
 // skills (constant 0x102A, flags) in semi-attribute 3. Its ideal careers are the global career
 // objects whose "Tuning - Flags" constant 0x1056 entry 2 has bit ID - 1 set, in object list order.
 // Majors and careers set object data 0x3B to 0x61 and 0x20.
+constexpr std::size_t kObjectKind = 0x3B, kMajorId = 0;
+constexpr std::int16_t kMajorKind = 0x61;
+
 MajorPopup::Content LotUi::majorPopupContent(LotLife& life, std::int16_t sim) {
-    constexpr std::size_t kMajorLow = 0xAA, kMajorHigh = 0xAB, kKindField = 0x3B, kMajorId = 0, kFocusedSkills = 3;
-    constexpr std::int16_t kMajorKind = 0x61, kCareerKind = 0x20;
+    constexpr std::size_t kMajorLow = 0xAA, kMajorHigh = 0xAB;
+    const auto data = life.personData(sim);
+    const auto value = [&](std::size_t index) -> std::uint16_t { return index < data.size() ? static_cast<std::uint16_t>(data[index]) : 0; };
+    const std::uint32_t guid = static_cast<std::uint32_t>(value(kMajorHigh)) << 16 | value(kMajorLow);
+    auto& world = life.simulation().world();
+    for (const std::int16_t id : world.listOrder()) {
+        const auto* o = world.find(id);
+        if (o != nullptr && o->data[kObjectKind] == kMajorKind && o->definition.guid() == guid) {
+            return majorContent(life, *o);
+        }
+    }
+    return {};
+}
+
+std::array<MajorDialog::Major, MajorDialog::kMajors> LotUi::majors(LotLife& life) {
+    std::array<MajorDialog::Major, MajorDialog::kMajors> majors;
+    auto& world = life.simulation().world();
+    auto& code = life.simulation().code();
+    for (const std::int16_t id : world.listOrder()) {
+        const auto* o = world.find(id);
+        if (o == nullptr || o->data[kObjectKind] != kMajorKind) {
+            continue;
+        }
+        const int number = o->semiAttributes[kMajorId];
+        const ts2::sim::ObjectType* type = code.objectType(o->definition.guid());
+        if (number < 1 || number > MajorDialog::kMajors || type == nullptr) {
+            continue;
+        }
+        MajorDialog::Major& major = majors[static_cast<std::size_t>(number - 1)];
+        if (major.guid == 0) {
+            const auto set = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
+            major = {o->definition.guid(), code.catalogString(type->group, set, 0).value_or(""), majorContent(life, *o)};
+        }
+    }
+    return majors;
+}
+
+MajorPopup::Content LotUi::majorContent(LotLife& life, const ts2::sim::SimObject& major) {
+    constexpr std::size_t kFocusedSkills = 3;
+    constexpr std::int16_t kCareerKind = 0x20;
     constexpr std::uint16_t kCareerFlags = 0x1056;
     constexpr std::size_t kMajorsEntry = 2;
     constexpr std::uint32_t kLiveText = 0x7F96C284, kCollegeTexts = 0xC8, kMajorTitle = 0x16;
@@ -3556,22 +3597,8 @@ MajorPopup::Content LotUi::majorPopupContent(LotLife& life, std::int16_t sim) {
     // The order the game lists a major's focused skills in.
     constexpr int kSkillOrder[] = {0x40, 0x01, 0x04, 0x02, 0x20, 0x08, 0x10};
     MajorPopup::Content content;
-    const auto data = life.personData(sim);
-    const auto value = [&](std::size_t index) -> std::uint16_t { return index < data.size() ? static_cast<std::uint16_t>(data[index]) : 0; };
-    const std::uint32_t guid = static_cast<std::uint32_t>(value(kMajorHigh)) << 16 | value(kMajorLow);
     auto& world = life.simulation().world();
     auto& code = life.simulation().code();
-    const ts2::sim::SimObject* major = nullptr;
-    for (const std::int16_t id : world.listOrder()) {
-        const auto* o = world.find(id);
-        if (o != nullptr && o->data[kKindField] == kMajorKind && o->definition.guid() == guid) {
-            major = o;
-            break;
-        }
-    }
-    if (major == nullptr) {
-        return content;
-    }
     const auto catalog = [&](const ts2::sim::SimObject& o, std::size_t entry) {
         const ts2::sim::ObjectType* type = code.objectType(o.definition.guid());
         if (type == nullptr) {
@@ -3580,18 +3607,18 @@ MajorPopup::Content LotUi::majorPopupContent(LotLife& life, std::int16_t sim) {
         const auto set = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
         return code.catalogString(type->group, set, entry).value_or("");
     };
-    content.title = ts2::content::formatted(screen_.data().text(kLiveText, kCollegeTexts << 16 | kMajorTitle), {catalog(*major, 0)});
-    content.description = catalog(*major, 1);
-    const int majorId = major->semiAttributes[kMajorId];
+    content.title = ts2::content::formatted(screen_.data().text(kLiveText, kCollegeTexts << 16 | kMajorTitle), {catalog(major, 0)});
+    content.description = catalog(major, 1);
+    const int majorId = major.semiAttributes[kMajorId];
     for (const int flag : kSkillOrder) {
-        if ((major->semiAttributes[kFocusedSkills] & flag) != 0) {
+        if ((major.semiAttributes[kFocusedSkills] & flag) != 0) {
             content.skills.push_back(flag);
         }
     }
     if (majorId >= 1 && majorId <= 11) {
         for (const std::int16_t id : world.listOrder()) {
             const auto* o = world.find(id);
-            const ts2::sim::ObjectType* type = o != nullptr && o->data[kKindField] == kCareerKind ? code.objectType(o->definition.guid()) : nullptr;
+            const ts2::sim::ObjectType* type = o != nullptr && o->data[kObjectKind] == kCareerKind ? code.objectType(o->definition.guid()) : nullptr;
             const auto* flags = type ? code.constants(type->group, kCareerFlags) : nullptr;
             if (flags == nullptr || flags->size() <= kMajorsEntry || ((*flags)[kMajorsEntry] & (1 << (majorId - 1))) == 0) {
                 continue;

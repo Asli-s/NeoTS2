@@ -1,14 +1,12 @@
 #pragma once
 
+#include "aspiration_panel.hpp"
 #include "benefit_popup.hpp"
 #include "formats/tga.hpp"
-#include "lifetime_wants.hpp"
 #include "ui/screen.hpp"
 
-#include <chrono>
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -30,9 +28,7 @@ public:
         // also needs Nightlife.
         bool romanceFamilyBlocked = false, pleasureAvailable = true;
         std::optional<ts2::tga::Pixels> portrait;
-        // By aspiration flag: the panel's title and description, and the lifetime wants.
-        std::map<int, std::pair<std::string, std::string>> descriptions;
-        std::map<int, std::vector<LifetimeWant>> wants;
+        AspirationLists lists;
         // BCON 0x1019 "Reward Track Translation" and STR# 0x95's lines.
         std::vector<std::int16_t> translation;
         std::vector<std::string> benefits;
@@ -52,21 +48,14 @@ public:
     void tick(ts2::ui::Screen& screen);
 
 private:
-    // The panel: in, out, or out after it is filled for a new pick.
-    enum class Panel { Fill, In, Out };
     void showPick(ts2::ui::Screen& screen);
-    void fillPanel(ts2::ui::Screen& screen);
     int benefitIndex(int n) const;
 
     int root_ = -1, modalBefore_ = -1;
     Inputs inputs_;
     std::function<const ts2::tga::Pixels*(int)> pictureOf_;
     ts2::tga::Pixels shape_;  // the benefit pictures' shape
-    Panel panel_ = Panel::In;
-    float panelX_ = 0, panelTarget_ = 0;
-    int rootWidth_ = 0;
-    std::chrono::steady_clock::time_point lastTick_;
-    std::vector<int> wantItems_;  // the lifetime wants' items made in the panel
+    AspirationPanel panel_;
     BenefitPopup popup_;
 };
 

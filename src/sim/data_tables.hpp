@@ -64,6 +64,19 @@ struct DataValue {
     friend bool operator==(const DataValue& a, const DataValue& b) { return !(a < b) && !(b < a); }
 };
 
+// A number to the nearest whole one, as the business windows read prices. Anything else is 0.
+inline std::int32_t wholeNumber(const DataValue& v) {
+    switch (v.kind) {
+    case DataValue::Kind::Float: {
+        const float whole = std::nearbyint(v.f);
+        return whole >= -2147483648.0f && whole < 2147483648.0f ? static_cast<std::int32_t>(whole) : 0;
+    }
+    case DataValue::Kind::Int: return v.i;
+    case DataValue::Kind::Unsigned: return static_cast<std::int32_t>(v.u);
+    default: return 0;
+    }
+}
+
 // The number the game's hash maps file a data table key by: a number's own value or bits, 1 or 0
 // for a bool. The game files a text or a table by its place in memory, which can't be matched, so
 // those take 0 here.

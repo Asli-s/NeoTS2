@@ -1110,6 +1110,7 @@ void Game::updateInventoryHand() {
     }
     lifetimeBenefits_.tick();
     secondaryAspiration_.tick(screen_);
+    aspiration_.tick(screen_);
     familyTree_.tick(screen_);
     if (lotUi_.takeInventoryDeleteClicked() && buyHand_.carrying() && lotUi_.inventoryHand()) {
         deleteInInventoryHand();
@@ -1270,6 +1271,10 @@ void Game::updateLotRequests() {
     updateTripPlan();
     updateVacationBenefits();
     updateVacationMementos();
+    updateAspiration();
+    updatePrice();
+    updateMajor();
+    updatePurchase();
     updateDestination();
     updateChangeAppearance();
     updatePlanOutfit();

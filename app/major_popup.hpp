@@ -13,6 +13,9 @@
 
 namespace app {
 
+// The name of a focused skill flag, empty for none.
+std::string focusedSkillName(ts2::ui::Screen& screen, int flag);
+
 // The college page's major popup: once the mouse has rested 0.5 s on the major's title it shows the
 // major's name and description, its ideal careers' icons and its focused skills. It stands on the
 // page's major popup anchor and hides when the mouse leaves the title.

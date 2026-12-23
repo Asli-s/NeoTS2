@@ -1,6 +1,8 @@
 #pragma once
 
 #include "content/lot_outfits.hpp"
+#include "content/price_levels.hpp"
+#include "content/purchase_amount.hpp"
 #include "content/wants.hpp"
 #include "formats/bhav.hpp"
 #include "formats/business.hpp"
@@ -120,6 +122,8 @@ struct Frame {
     std::optional<std::array<std::int16_t, 4>> resumedPause;
     // The Dialog at pc posted a dialog and waits for its answer.
     bool dialogOpen = false;
+    // The "Set Price" at pc writes the price into its object on OK.
+    bool keepsPrice = false;
     // The Make New Character at pc made children and waits for them to be built.
     bool childrenPending = false;
     // Ticks a Generic Sims Call 0x1D in this frame may still wait for a character to load, below 0 for
@@ -2075,6 +2079,75 @@ public:
     const VacationBenefitsRequest* vacationBenefitsAsked() const { return vacationBenefits_.shown(); }
     void answerVacationBenefits(std::vector<VacationBenefits> chosen) { vacationBenefits_.answer(std::move(chosen)); }
     std::optional<std::vector<VacationBenefits>> takeVacationBenefitsAnswer(std::int16_t asker) { return vacationBenefits_.take(asker, {}); }
+    // How much to buy: groceries by phone or computer (Dialog type 0x0E), food in a shop (0x2A) or the
+    // Grim Reaper's service (0x1B). Asking and the order of requests work as for the phone book. With
+    // asking off the dialog waits a tick and is false, and nothing is bought.
+    struct PurchaseRequest {
+        enum class Kind { Groceries, ShopFood, Resurrection };
+        std::int16_t asker = 0;
+        Kind kind = Kind::Groceries;
+        content::PurchaseAmount amount;
+        std::int32_t stockMost = 0;
+        std::int16_t neighbor = 0;  // the Sim to resurrect
+    };
+    void setAsksPurchase(bool asks) { asksPurchase_ = asks; }
+    bool asksPurchase() const { return asksPurchase_; }
+    void askPurchase(PurchaseRequest request) { purchases_.ask(request); }
+    const PurchaseRequest* purchaseAsked() const { return purchases_.shown(); }
+    // Answers the shown request with the amount, nothing for Cancel, and shows the next.
+    void answerPurchase(std::optional<std::int32_t> amount) { purchases_.answer(amount); }
+    std::optional<std::optional<std::int32_t>> takePurchaseAnswer(std::int16_t asker) { return purchases_.take(asker, std::nullopt); }
+    // A Sim's college major (Dialog type 0x1A). Asking and the order of requests work as for the phone
+    // book. With asking off the dialog waits a tick and is false, and the major stays.
+    struct MajorRequest {
+        std::int16_t asker = 0, neighbor = 0;
+    };
+    void setAsksMajor(bool asks) { asksMajor_ = asks; }
+    bool asksMajor() const { return asksMajor_; }
+    void askMajor(MajorRequest request) { majors_.ask(request); }
+    const MajorRequest* majorAsked() const { return majors_.shown(); }
+    // Answers the shown request with a major's GUID, nothing for Cancel, and shows the next.
+    void answerMajor(std::optional<std::uint32_t> major) { majors_.answer(major); }
+    std::optional<std::optional<std::uint32_t>> takeMajorAnswer(std::int16_t asker) { return majors_.take(asker, std::nullopt); }
+    // "Set Price" (Dialog type 0x28) for a thing a business sells or its ticket machine, and "Set Wage"
+    // (0x30) for an employee. Asking and the order of requests work as for the phone book. With asking
+    // off the dialog waits a tick and is false, and the price or wage stays.
+    struct PriceRequest {
+        enum class Kind { Price, Markup, Wage };
+        std::int16_t asker = 0, object = 0;
+        Kind kind = Kind::Price;
+        std::int32_t price = 0, base = 0;
+        content::PriceFactors factors{};
+        int level = 0;  // 1 to 7, or kCustomPrice
+    };
+    struct PriceAnswer {
+        int level = 0;
+        std::int32_t price = 0;
+    };
+    void setAsksPrice(bool asks) { asksPrice_ = asks; }
+    bool asksPrice() const { return asksPrice_; }
+    void askPrice(PriceRequest request) { prices_.ask(request); }
+    const PriceRequest* priceAsked() const { return prices_.shown(); }
+    // Answers the shown request, with nothing for Cancel, and shows the next.
+    void answerPrice(std::optional<PriceAnswer> answer) { prices_.answer(answer); }
+    std::optional<std::optional<PriceAnswer>> takePriceAnswer(std::int16_t asker) { return prices_.take(asker, std::nullopt); }
+    // A Sim's aspiration, and the two turn-ons and the turn-off, picked as they grow up (Dialog type
+    // 0x18) or drink ReNuYuSenso (0x22, turn-ons only). Asking and the order of requests work as for
+    // the phone book. With asking off the dialog waits a tick and is true, and nothing changes.
+    struct AspirationRequest {
+        std::int16_t asker = 0, neighbor = 0;
+        bool turnOnsOnly = false;
+    };
+    struct AspirationPick {
+        std::int16_t aspiration = 0;       // its flag, without the secondary aspiration's
+        std::array<int, 3> turnOns{};      // two turn-ons and the turn-off, by number from 1
+    };
+    void setAsksAspiration(bool asks) { asksAspiration_ = asks; }
+    bool asksAspiration() const { return asksAspiration_; }
+    void askAspiration(AspirationRequest request) { aspirations_.ask(request); }
+    const AspirationRequest* aspirationAsked() const { return aspirations_.shown(); }
+    void answerAspiration(std::optional<AspirationPick> pick) { aspirations_.answer(pick); }
+    std::optional<std::optional<AspirationPick>> takeAspirationAnswer(std::int16_t asker) { return aspirations_.take(asker, std::nullopt); }
     // The object type picker (Dialog type 0x34, "Call Sim Options" and the service phone book):
     // object types listed by catalog name, to pick one from. Asking and the order of requests work
     // as for the phone book. With asking off the dialog waits a tick and is true.
@@ -2865,6 +2938,14 @@ private:
     DialogQueue<TripPlanRequest, std::optional<TripPlan>> tripPlans_;  // answers: none for Cancel
     DialogQueue<VacationBenefitsRequest, std::vector<VacationBenefits>> vacationBenefits_;
     bool asksVacationBenefits_ = false;
+    DialogQueue<AspirationRequest, std::optional<AspirationPick>> aspirations_;  // answers: none when it can't be shown
+    bool asksAspiration_ = false;
+    DialogQueue<PriceRequest, std::optional<PriceAnswer>> prices_;  // answers: none for Cancel
+    bool asksPrice_ = false;
+    DialogQueue<MajorRequest, std::optional<std::uint32_t>> majors_;  // answers: none for Cancel
+    bool asksMajor_ = false;
+    DialogQueue<PurchaseRequest, std::optional<std::int32_t>> purchases_;  // answers: none for Cancel
+    bool asksPurchase_ = false;
     DialogQueue<SimPickerRequest, std::optional<std::vector<std::int16_t>>> simPickers_;  // answers: none for Cancel
     DialogQueue<ChangeAppearanceRequest, bool> changeAppearances_;  // answers: true for OK
     DialogQueue<PlanOutfitRequest, bool> planOutfits_;  // answers: true for OK

@@ -68,6 +68,11 @@ void choose(State& state, const Tables& tables, int track, int level, bool check
 void setSecondary(World& world, State& state, int flag);
 // Drops the secondary aspiration: its flag leaves person data 0x2E and the token's value 0 becomes -1.
 void dropSecondary(World& world, State& state);
+// A neighbor's secondary aspiration's flag, 0 for none.
+int secondaryFlag(World& world, std::int16_t neighbor);
+// Gives `person` the aspiration `flag` as the primary one and keeps the secondary one, unless they
+// are the same: then that one is the primary and there is no secondary any more.
+void setPrimary(World& world, SimObject& person, std::int16_t neighbor, int flag);
 
 // Accept: every newly chosen benefit is given by "CT - GiveBenefits" (with the neighbor and the
 // benefit), the track levels are kept in the Sim's "Token - LTA Superpowers" (values 3 to 6), and
