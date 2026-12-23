@@ -356,7 +356,7 @@ struct WornGroup {
 };
 
 void addEntries(WornGroup& group, std::uint32_t kind, const PickedList& picked) {
-    const std::size_t first = wearsLastEntryOnly(kind) && !picked.entries.empty() ? picked.entries.size() - 1 : 0;
+    const std::size_t first = wearsLastEntryOnly(kind, kHumanSpecies) && !picked.entries.empty() ? picked.entries.size() - 1 : 0;
     for (std::size_t j = first; j < picked.entries.size(); ++j) {
         group.entries.emplace_back(kind, picked.entries[j]);
     }
@@ -429,8 +429,8 @@ void dressHuman(Assets& assets, const AgeData& data, SimLook& look, const std::f
 
 } // namespace
 
-bool wearsLastEntryOnly(std::uint32_t part) {
-    return part == kHairPart || part == kTopPart || part == kBodyPart || part == kBottomPart;
+bool wearsLastEntryOnly(std::uint32_t part, std::uint32_t species) {
+    return part == kHairPart || part == kTopPart || part == kBottomPart || (part == kBodyPart && species == kHumanSpecies);
 }
 
 std::optional<AgeData> characterAgeData(Assets& assets, const std::filesystem::path& characterFile) {
@@ -510,7 +510,7 @@ SimLook simLook(Assets& assets, const AgeData& source, std::optional<std::uint32
             continue;
         }
         const std::size_t entries = list.size();
-        const bool lastOnly = wearsLastEntryOnly(kind);
+        const bool lastOnly = wearsLastEntryOnly(kind, look.species);
         for (std::size_t j = lastOnly && !skin && !plant && entries > 0 ? entries - 1 : 0; j < entries; ++j) {
             if (list[j].type != kPartProperties) {
                 look.problems.push_back("an outfit list holds no part property set");

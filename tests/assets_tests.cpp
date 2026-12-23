@@ -1002,9 +1002,9 @@ void theDefaultSkinIsTheFirstMediumSkinPart() {
 // accessory.
 void simsWearTheLastHairTopBottomAndBody() {
     using namespace ts2::scene;
-    CHECK(wearsLastEntryOnly(kHairPart) && wearsLastEntryOnly(kTopPart) && wearsLastEntryOnly(kBodyPart) &&
-          wearsLastEntryOnly(kBottomPart));
-    CHECK(!wearsLastEntryOnly(kFacePart) && !wearsLastEntryOnly(0x20));
+    CHECK(wearsLastEntryOnly(kHairPart, 1) && wearsLastEntryOnly(kTopPart, 1) && wearsLastEntryOnly(kBodyPart, 1) &&
+          wearsLastEntryOnly(kBottomPart, 1));
+    CHECK(!wearsLastEntryOnly(kBodyPart, 2) && !wearsLastEntryOnly(kFacePart, 1) && !wearsLastEntryOnly(0x20, 1));
 }
 
 // The skin catalog lists parts per part bit in key order and keeps only those that match.

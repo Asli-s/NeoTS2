@@ -146,8 +146,9 @@ SimLook shopViewLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t
 
 // Whether a Sim wears only the last entry of an outfit's list of this part (kHairPart...). A Sim
 // wears one hair, top, bottom and body each, so the game takes the last of those (a PlantSim's
-// everyday hair list holds its old hair, then the leaf crown). Faces and accessories keep every entry.
-bool wearsLastEntryOnly(std::uint32_t part);
+// everyday hair list holds its old hair, then the leaf crown). Faces and accessories keep every entry,
+// and so does a pet's body, whose list also holds its fur.
+bool wearsLastEntryOnly(std::uint32_t part, std::uint32_t species);
 
 // Whether `skinTone` is the alien skin, the fifth of the game's own skin colours (its "_s5" skins).
 bool alienSkin(const std::string& skinTone);
