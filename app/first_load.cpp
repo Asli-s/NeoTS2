@@ -134,6 +134,14 @@ std::function<std::uint32_t(std::uint32_t)> guidCountDraws() {
     return [](std::uint32_t counts) { return ts2::sim::takeGuidCounts(counts); };
 }
 
+std::vector<fs::path> templatePackages(const std::vector<ts2::content::Product>& products) {
+    std::vector<fs::path> packages;
+    for (const auto& t : installTemplates(products)) {
+        packages.push_back(t.folder / (t.id + "_Neighborhood.package"));
+    }
+    return packages;
+}
+
 std::vector<std::uint8_t> installedPacksRecordOf(const fs::path& install, const std::vector<std::string>& packTitles) {
     const auto products = ts2::content::findProducts(install);
     const std::uint32_t mask = ts2::content::installedPacksMask(products);

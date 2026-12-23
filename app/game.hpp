@@ -14,6 +14,8 @@
 #include "college_dialogs.hpp"
 #include "season_chooser.hpp"
 #include "sub_hood_chooser.hpp"
+#include "make_neighborhood.hpp"
+#include "new_neighborhood_dialogs.hpp"
 #include "first_load.hpp"
 #include "change_appearance_dialog.hpp"
 #include "plan_outfit_dialog.hpp"
@@ -290,7 +292,17 @@ private:
     void setUpTiles();
     void readVideos();
     void dropVideos();
+    void countPages();
     void showPage();
+    // The plus tile after the neighborhoods: the windows that make a custom neighborhood.
+    void openNewNeighborhood();
+    void newNeighborhoodAnswer(const app::NewNeighborhoodDialogs::Answer& answer);
+    // The message why a city can't become a neighborhood.
+    void refuseCity(bool notSmall);
+    // Opens the neighborhood the windows asked for once it is made, or asks to leave the lot first.
+    void finishNewNeighborhood();
+    // Gives a neighborhood made in `folder` its place among the tiles. Returns its index in hoods_.
+    std::size_t addNeighborhoodTile(const std::filesystem::path& folder);
     void showPreview();
     void playVideos();
     void menuClicked(int window, std::uint32_t id);
@@ -1174,7 +1186,7 @@ private:
     // loading screens, which show the hourglass and take no clicks. The engine has only the
     // neighborhood's loading screen yet and keeps the last screen up for the others, so it shows the
     // hourglass and drops clicks itself.
-    bool loadingScene() const { return building_.valid() || hoodShownNext_.has_value() || lotBuilding_.valid() || loading(lotSimBuilding_); }
+    bool loadingScene() const { return building_.valid() || hoodShownNext_.has_value() || hoodMaking_.valid() || lotBuilding_.valid() || loading(lotSimBuilding_); }
     // Whether a worker reads the neighborhood's scene, a lot being built or a lot just left still
     // finishing its neighbors' houses. The main thread must not change the scene meanwhile.
     bool hoodSceneInUse() const { return lotBuilding_.valid() || loading(lotFreeing_); }
@@ -1217,6 +1229,7 @@ private:
     bool optionsPanelEvent(const ts2::platform::Event& e);
     bool cheatConsoleEvent(const ts2::platform::Event& e);
     bool previewEvent(const ts2::platform::Event& e);
+    bool newNeighborhoodEvent(const ts2::platform::Event& e);
     bool collegePreviewEvent(const ts2::platform::Event& e);
     bool packageLotEvent(const ts2::platform::Event& e);
     bool placeLotDialogEvent(const ts2::platform::Event& e);
@@ -1302,6 +1315,8 @@ private:
     std::vector<std::string> subHoodTips_;  // the preview's sub-neighborhood buttons' tips, "%s" for the name
     app::DescriptionBox description_;       // the preview's description
     app::SubHoodChooser subHoods_;          // the chooser the preview's College button opens
+    app::NewNeighborhoodDialogs newNeighborhood_;
+    std::future<app::MadeNeighborhood> hoodMaking_;
 
     // The main menu's neighborhood tiles, kPerPage to a page.
     std::vector<ts2::content::NeighborhoodEntry> hoods_;

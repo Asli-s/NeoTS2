@@ -7,6 +7,9 @@
 #include <string>
 #include <vector>
 
+namespace ts2::content {
+struct Product;
+}
 namespace ts2::paths {
 class SaveFolderLock;
 }
@@ -46,6 +49,9 @@ std::function<std::uint32_t(std::uint32_t counts)> guidCountDraws();
 // the install's newest pack's title from `packTitles` and its program's version. Empty when either
 // can't be read.
 std::vector<std::uint8_t> installedPacksRecordOf(const std::filesystem::path& install, const std::vector<std::string>& packTitles);
+
+// The neighborhood package of every template of the installed products.
+std::vector<std::filesystem::path> templatePackages(const std::vector<ts2::content::Product>& products);
 
 // A template a create dialog lists: its name and description (language 1's) and its picture's file.
 struct CollegeTemplate {

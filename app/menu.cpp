@@ -55,7 +55,8 @@ constexpr std::uint32_t kScripts = 0xA99D8A11;
 constexpr std::uint32_t kMainMenu = 0x49001017;
 constexpr std::uint32_t kNeighborhoodTile = 0x49001018;
 constexpr std::uint32_t kTilePicture = 0x000000a1, kTileName = 0x000000a5;
-constexpr std::uint32_t kTileButton = 0x000000a2;
+constexpr std::uint32_t kTileButton = 0x000000a2, kTileNameBox = 0x000000b3;
+constexpr std::uint32_t kPlusPicture = 0xCCC29095, kPlusTip = 0x00860032;  // Create Custom Neighborhood, a string id, leakcheck: ok
 constexpr std::size_t kTileNameCharacters = 30;  // the name box's maxtext
 constexpr std::uint32_t kPlumbob = 0x00000abc, kAnimationConstants = 0x8d9df6d4;
 constexpr std::uint32_t kNoDescription = 0x00860034;  // a string id, leakcheck: ok
@@ -383,7 +384,12 @@ void Game::setUpTiles() {
     // Whether the game starts the videos over on each page is not known yet.
     readVideos();
     playing_.resize(kPerPage);
-    pages_ = std::max(1, (static_cast<int>(hoods_.size()) + kPerPage - 1) / kPerPage);
+    countPages();
+}
+
+// One more tile than neighborhoods, for the plus tile.
+void Game::countPages() {
+    pages_ = static_cast<int>(hoods_.size()) / kPerPage + 1;
 }
 
 // The videos take about 100 MB, so they go while the menu is away.
@@ -412,7 +418,15 @@ void Game::showPage() {
         const int tile = tiles_[static_cast<std::size_t>(i)];
         Playing& p = playing_[static_cast<std::size_t>(i)];
         p = {};
-        screen_.setVisible(tile, n < hoods_.size());
+        const bool plus = n == hoods_.size();
+        screen_.setVisible(tile, n <= hoods_.size());
+        // The plus tile shows no name box.
+        screen_.setVisible(screen_.find(tile, kTileName), !plus);
+        screen_.setVisible(screen_.find(tile, kTileNameBox), !plus);
+        if (plus) {
+            screen_.setImage(screen_.find(tile, kTilePicture), kImages, kPlusPicture);
+            screen_.setTip(screen_.find(tile, kTileButton), data_.text(kNeighborhoodText, kPlusTip));
+        }
         if (n >= hoods_.size()) {
             continue;
         }
@@ -509,6 +523,19 @@ void Game::playVideos() {
 }
 
 void Game::menuClicked(int window, std::uint32_t id) {
+    if (hoodMessage_.isOpen()) {
+        if (hoodMessage_.clicked(screen_, window)) {
+            hoodMessage_.close(screen_);
+        }
+        return;
+    }
+    if (newNeighborhood_.isOpen()) {
+        newNeighborhoodAnswer(newNeighborhood_.clicked(screen_, window));
+        return;
+    }
+    if (hoodMaking_.valid()) {
+        return;
+    }
     const auto tile = std::find(tiles_.begin(), tiles_.end(), screen_.parent(window));
     if (subHoods_.isOpen()) {
         subHoodAnswer(subHoods_.clicked(screen_, window));
@@ -553,6 +580,11 @@ void Game::menuClicked(int window, std::uint32_t id) {
         // A second click opens the neighborhood without the preview. The tiles' own wait is not
         // known yet, so it is the lots'.
         const auto index = static_cast<std::size_t>(page_ * kPerPage + (tile - tiles_.begin()));
+        if (index == hoods_.size()) {
+            clickedTile_.reset();
+            openNewNeighborhood();
+            return;
+        }
         const std::uint64_t now = ts2::platform::ticksNs();
         if (clickedTile_ == index && now - tileClickedAt_ <= kDoubleClickNs) {
             clickedTile_.reset();
@@ -1406,7 +1438,7 @@ void Game::showLoadedNeighborhood() {
         hoodShownNext_ = std::move(opened);
     } else if (building_.valid()) {
         loadingScreen_.tick(screen_, ts2::platform::ticksNs());
-    } else if (loadingScreen_.isOpen() && !hoodShownNext_ && !createSim_ && !collegeMaking_.valid() && collegesAfterLot_.empty()) {  // the build failed
+    } else if (loadingScreen_.isOpen() && !hoodShownNext_ && !createSim_ && !collegeMaking_.valid() && !hoodMaking_.valid() && collegesAfterLot_.empty()) {  // the build failed
         loadingScreen_.close(screen_);
     }
     // The lot still uses the neighborhood's scene, so this waits until the lot is freed.
@@ -1499,6 +1531,7 @@ void Game::tickPanels(std::uint64_t now) {
     if (auto* list = subHoods_.list()) {
         list->tick(now / 1'000'000);
     }
+    newNeighborhood_.tick(screen_, now / 1'000'000);
     if (clickedTile_ && now - tileClickedAt_ > kDoubleClickNs) {
         chosen_ = *clickedTile_;
         clickedTile_.reset();
@@ -1620,6 +1653,7 @@ void Game::run() {
         runShownSave();
         runShownBulldoze();
         finishCollege();
+        finishNewNeighborhood();
         // A minimized game stops, unless Sim While Minimized is on.
         if (running_ && pf::firstWindowMinimized() && !lotUi_.gameOptions().flag("simInBackground", false)) {
             pf::waitForEvent(kMinimizedWaitMs);

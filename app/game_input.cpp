@@ -1146,6 +1146,17 @@ bool Game::previewEvent(const pf::Event& e) {
     return false;
 }
 
+bool Game::newNeighborhoodEvent(const pf::Event& e) {
+    if (!newNeighborhood_.isOpen() || quitBox_.isOpen()) {
+        return false;
+    }
+    const auto [ux, uy] = mouseOnUi();
+    app::NewNeighborhoodDialogs::Answer answer;
+    const bool taken = newNeighborhood_.event(screen_, e, ux, uy, answer);
+    newNeighborhoodAnswer(answer);
+    return taken;
+}
+
 bool Game::collegePreviewEvent(const pf::Event& e) {
     if (auto* box = colleges_.previewDescription()) {
         const auto [ux, uy] = mouseOnUi();
@@ -1333,7 +1344,7 @@ bool Game::questionKey(const pf::Event& e) {
         if (answers) {
             answerMoveIn(yes);
         }
-    } else if (inNeighborhood_ && hoodMessage_.isOpen()) {
+    } else if (hoodMessage_.isOpen()) {
         if (answers) {
             hoodMessage_.close(screen_);
         }
@@ -1571,7 +1582,7 @@ void Game::handleEvent(const pf::Event& e) {
         return;
     }
     // The order matters: the first to take the event keeps it from the rest.
-    if (openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
+    if (newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
         return;
     }
     if (familyTree_.isOpen() && e.type == pf::Event::Type::KeyDown && !e.repeat && e.key == pf::Key::Escape) {
