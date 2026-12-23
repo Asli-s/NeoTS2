@@ -774,6 +774,7 @@ public:
     };
 
     // Run Tree by Name, the primitive dispatch and call arguments (vm.cpp).
+    const SimObject* apartmentResident(std::uint8_t owner, std::uint16_t data, const Frame& f);
     std::optional<NamedCall> namedTree(const bhav::Instruction& in, Frame& f);
     bool primitive(const bhav::Instruction& in, Frame& f);
     std::array<std::int16_t, 8> callArgs(const bhav::Instruction& in, Frame& f,

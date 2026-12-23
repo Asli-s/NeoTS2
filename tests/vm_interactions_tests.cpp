@@ -1854,6 +1854,25 @@ void runTreeByNameCanPassTheCallersParams() {
     CHECK(s.fridge->attributes[0] == 15);
 }
 
+void apartmentResidentsSleepByTheirOwnJobLevel() {
+    constexpr std::uint32_t kApartmentResidents = 0x7F5B142F;
+    NamedTreeSetup s;
+    s.code.addStrings(kApartmentResidents, 0x12F, {"Restock"});
+    s.code.addStrings(kSimGroup, 0x12F, {"Restock"});
+    Instruction call = runTreeByName(0, 0x10, 0x02, T, F);
+    call.operands[6] = owner::kStackObjectPersonData;
+    call.operands[7] = 0x39;
+    s.code.add(kApartmentResidents, 0x1017, named("Asleep", {call}, 1));
+    s.code.add(kSimGroup, 0x1017, named("Asleep", {call}, 1));
+    auto& residents = s.world.create(kApartmentResidents, typed(kChairGuid));
+    residents.thread.stackObjectId = s.fridge->id;
+    s.sim->personData[0x39] = 6;
+    Vm vm(s.code, {}, &s.world);
+    const std::int16_t args[] = {s.sim->id};
+    CHECK(vm.run(residents, 0x1017, args).outcome == Outcome::True && s.fridge->attributes[0] == 16);
+    CHECK(vm.run(*s.sim, 0x1017, args).outcome == Outcome::Error);
+}
+
 // Without either argument flag the called tree gets my temps as its params.
 void runTreeByNamePassesTheTempsWithoutFlags() {
     NamedTreeSetup s;
@@ -4778,6 +4797,7 @@ std::vector<Test> vmInteractionTests() {
         {"Run Tree by Name runs on a stack object removed this tick", runTreeByNameRunsOnAStackObjectRemovedThisTick},
         {"Run Tree by Name pushes put the object in use", runTreeByNamePushPutsTheObjectInUse},
         {"Run Tree by Name takes false when the tree is missing", runTreeByNameTakesFalseWhenTheTreeIsMissing},
+        {"apartment residents sleep by their own job level", apartmentResidentsSleepByTheirOwnJobLevel},
         {"Run Tree by Name can pass the caller's params", runTreeByNameCanPassTheCallersParams},
         {"Notify out of Idle ends a Sleep counted in param 0", notifyOutOfIdleEndsASleep},
         {"Run Tree by Name passes the temps without flags", runTreeByNamePassesTheTempsWithoutFlags},

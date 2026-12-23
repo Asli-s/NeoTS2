@@ -9,6 +9,20 @@ namespace ts2::sim {
 
 namespace vm_detail {
 
+// BUGFIX: to learn when a neighbor in an apartment building should sleep, the original asks the job object
+// for the Sim's job level, which is an error and starts the residents' controller over each time. The level
+// is the Sim's, whose id is the tree's first param.
+const SimObject* Execution::apartmentResident(std::uint8_t owner, std::uint16_t data, const Frame& f) {
+    constexpr std::uint32_t kApartmentResidents = 0x7F5B142F;
+    constexpr std::uint16_t kJobLevel = 0x39;
+    if (f.codeOwner != kApartmentResidents || owner != owner::kStackObjectPersonData || data != kJobLevel || f.params.empty()) {
+        return nullptr;
+    }
+    const SimObject* asked = world().find(stackObject());
+    const SimObject* sim = world().find(f.params[0]);
+    return asked != nullptr && !asked->isPerson() && sim != nullptr && sim->isPerson() ? sim : nullptr;
+}
+
 // Run Tree by Name. Byte 4 is the name's entry in string table 0x12F, from 1 (plus 0x100 with flag
 // 0x40), in the global table (flag 0x01), the code owner's semi-global one (0x02) or its own.
 // Mode (byte 5) 0 and 1 run the tree to its end at once, as me or as the stack object (see
@@ -78,7 +92,8 @@ std::optional<Execution::NamedCall> Execution::namedTree(const bhav::Instruction
     } else if (flags & 0x10) {
         for (std::size_t i = 0; i < 3; ++i) {
             const auto data = static_cast<std::uint16_t>(o[7 + 3 * i] | o[8 + 3 * i] << 8);
-            call.args[i] = read(o[6 + 3 * i], data, f);
+            const SimObject* resident = apartmentResident(o[6 + 3 * i], data, f);
+            call.args[i] = resident != nullptr ? resident->personData[data] : read(o[6 + 3 * i], data, f);
         }
     } else {
         // Without either flag the called tree's params are the temps of the object it runs on, my
