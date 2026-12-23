@@ -712,6 +712,7 @@ struct Actor {
     std::size_t instance = static_cast<std::size_t>(-1);
     std::uint32_t age = 0, gender = 0;  // as its look has them (see SimLook)
     std::uint32_t shoe = 0;             // the shoes of its bottom, else of its full outfit (see SimPart)
+    std::uint32_t simType = 0;  // a Sim's type (GUID), which tells it from the next Sim given its object id
     std::shared_ptr<const Rig> rig;
     std::shared_ptr<const RigAnimation> animation;
     double start = 0;  // seconds: when the animation started

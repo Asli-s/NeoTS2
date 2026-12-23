@@ -400,6 +400,7 @@ void LotSceneBuilder::placeSims() {
         std::vector<Transform> world;
         Actor actor = buildSim(b_, rigs_, look, at, level, std::to_string(sim->id), idle, world);
         actor.object = sim->id;
+        actor.simType = sim->type->guid;
         actor.basePose = standingPose(assets_, look.age, look.species);
         if (const auto saved = lot_.savedJoints.find(sim->id); saved != lot_.savedJoints.end()) {
             actor.savedJoints = saved->second;

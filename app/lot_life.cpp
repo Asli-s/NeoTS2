@@ -472,7 +472,7 @@ void LotLife::traceIn(ts2::scene::Scene& scene, const ts2::scene::ScenePose& pos
         return 1.0f;
     });
     sim_->world().setRayQuery([this, &scene, &pose, &shown](const ts2::sim::RayRequest& request) -> std::optional<ts2::sim::RayAnswer> {
-        addCreatedObjects(scene, false);
+        addCreatedObjects(scene);
         placeObjects(scene);
         auto point = [](const ts2::sim::RayPoint& p) {
             return ts2::scene::SceneRays::Point{static_cast<std::uint32_t>(p.object), p.kind, p.slot};
@@ -782,6 +782,8 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
     if (leadMs_ > 0) {
         sim_->tellAnimationEvents(drawnMs());
     }
+    // Before anything dresses or poses a Sim, so none is done to the figure of the one who had its id.
+    removeGoneSims(scene);
     buildNewAges(scene);
     if (!loadedSimsDressed_) {
         loadedSimsDressed_ = true;

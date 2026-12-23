@@ -1059,7 +1059,8 @@ private:
     std::optional<ts2::scene::Transform> slotPlace(const ts2::scene::PlacedObject& placed, std::size_t slot, const ts2::scene::Scene& scene);
     float platformTurn(const ts2::sim::SimObject& object);
     const ts2::scene::Transform& standingPlace(const ts2::scene::PlacedObject& placed, const ts2::scene::Scene& scene) const;
-    void addCreatedObjects(ts2::scene::Scene& scene, bool removeSims = true);
+    void removeGoneSims(ts2::scene::Scene& scene);
+    void addCreatedObjects(ts2::scene::Scene& scene);
     // Puts a Sim created during play into the scene. False when it has no look to draw.
     bool addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject& sim);
     const ts2::scene::MadeLook* madeLook(std::int16_t neighbor, const ts2::sim::SavedNeighbor::MadeAs& as);
@@ -1352,7 +1353,7 @@ private:
     std::map<std::int16_t, ts2::scene::AgeData> outfitData_;
     bool loadedSimsDressed_ = false;
     std::shared_ptr<ts2::scene::NewbornFaceData> newbornFaces_ = std::make_shared<ts2::scene::NewbornFaceData>();
-    std::set<std::int16_t> triedSims_;  // Sims already drawn or tried
+    std::map<std::int16_t, std::uint32_t> triedSims_;  // Sims already drawn or tried: id -> type (GUID)
     std::unique_ptr<SimLoader> simLoader_;
     std::set<std::int16_t> claimingSims_;  // Sims that took their loaded character (see SimLoader::claim)
     // The loader's meshes, materials, images and cubes -> the scene's.

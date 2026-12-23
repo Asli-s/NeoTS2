@@ -18,6 +18,7 @@
 #include <climits>
 #include <format>
 #include <iterator>
+#include <utility>
 
 namespace app {
 
@@ -1064,13 +1065,46 @@ void LotLife::dressForSeason(ts2::scene::Scene& scene) {
     }
 }
 
+// Lets go of the figures of Sims that are gone, so a new Sim given one's id is drawn as itself, without
+// the old one's clips or the outfit being made for it. The id can pass on before this runs, to another
+// Sim or to an object such as the next carpool's parts, as several ticks can run between two updates.
+// Only the update may call this: the frame's pose finds Sims by actor list place and their instances by
+// number, so a ray query between frames needs both left as they are.
+void LotLife::removeGoneSims(ts2::scene::Scene& scene) {
+    auto& world = sim_->world();
+    std::erase_if(scene.actors, [&](const ts2::scene::Actor& a) {
+        if (a.object == 0 || a.object > static_cast<std::uint32_t>(INT16_MAX)) {
+            return false;
+        }
+        const auto id = static_cast<std::int16_t>(a.object);
+        const auto created = createdSims_.find(id);
+        const auto* sim = world.findIncludingRemoved(id);
+        // A Sim the lot was loaded with keeps its figure while Buy mode's undo could bring it back.
+        const bool kept = sim != nullptr && (!sim->removed || (sim->keptUntilUnload && created == createdSims_.end()));
+        if (kept && sim->isPerson() && sim->definition.guid() == a.simType) {
+            return false;
+        }
+        for (const auto& s : a.skinned) {
+            if (s.instance < scene.instances.size()) {
+                freeSimInstance(scene, s.instance);
+            }
+        }
+        if (created != createdSims_.end()) {
+            createdSims_.erase(created);
+        }
+        triedSims_.erase(id);
+        ownAnimations_.erase(a.object);
+        latestOutfit_.erase(id);
+        return true;
+    });
+}
+
 // Draws objects scripts create after load as the lot draws its objects (placeObjects finds them moved
 // from nowhere). One without a model gets an empty instance so RayTrace can start or end on it, at
 // the object's origin, as the game aims at its model bounds' middle. A removed one's instance goes to
 // the next object created. New objects take the lowest free id, so all ids are checked, and an id now
-// held by another type is drawn anew. Removed Sims go only with `removeSims`, as the frame's pose finds
-// Sims by actor list place and their instances by number, so a ray query between frames leaves both.
-void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
+// held by another type is drawn anew. Removed Sims are left to removeGoneSims.
+void LotLife::addCreatedObjects(ts2::scene::Scene& scene) {
     // A lot that keeps creating objects can't grow the scene past this.
     constexpr std::size_t kMaxCreated = 4096;
     auto& world = sim_->world();
@@ -1167,48 +1201,16 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
             undraw(id);
         }
     }
-    // A Sim's id can pass to a new object before this runs, such as the next carpool's parts.
-    for (auto it = createdSims_.begin(); it != createdSims_.end();) {
-        const auto* sim = world.find(it->first);
-        if (!removeSims || (sim != nullptr && !sim->removed && sim->isPerson())) {
-            ++it;
-            continue;
-        }
-        for (const std::size_t index : it->second) {
-            freeSimInstance(scene, index);
-        }
-        std::erase_if(scene.actors, [&](const ts2::scene::Actor& a) { return a.object == static_cast<std::uint32_t>(it->first); });
-        triedSims_.erase(it->first);
-        // A new Sim given its id starts without its clips.
-        ownAnimations_.erase(static_cast<std::uint32_t>(it->first));
-        it = createdSims_.erase(it);
-    }
-    // A Sim the lot was loaded with goes the same way once removed, so a new Sim given its id is drawn
-    // as itself, without its clips.
-    std::erase_if(scene.actors, [&](const ts2::scene::Actor& a) {
-        if (!removeSims || a.object == 0 || a.object > static_cast<std::uint32_t>(INT16_MAX)) {
-            return false;
-        }
-        const auto* sim = world.findIncludingRemoved(static_cast<std::int16_t>(a.object));
-        if (sim != nullptr && sim->isPerson() && (!sim->removed || sim->keptUntilUnload)) {
-            return false;
-        }
-        for (const auto& s : a.skinned) {
-            if (s.instance < scene.instances.size()) {
-                freeSimInstance(scene, s.instance);
-            }
-        }
-        triedSims_.erase(static_cast<std::int16_t>(a.object));
-        ownAnimations_.erase(a.object);
-        return true;
-    });
     // New objects take the lowest free id, so Sims are looked for among all of them. Each is tried once.
     world.nextAfter(0, [&](const ts2::sim::SimObject& o) {
         if (o.isPerson() && !o.removed && !triedSims_.contains(o.id)) {
             loadMadePet(world.neighborIdOf(o));
         }
         // A Sim the loader is building is drawn once it is built.
-        if (!o.isPerson() || o.removed || simLoading(o) || !triedSims_.insert(o.id).second ||
+        if (!o.isPerson() || o.removed || simLoading(o)) {
+            return false;
+        }
+        if (std::exchange(triedSims_[o.id], o.definition.guid()) == o.definition.guid() ||
             std::any_of(scene.actors.begin(), scene.actors.end(), [&](const ts2::scene::Actor& a) { return a.object == static_cast<std::uint32_t>(o.id); })) {
             return false;
         }

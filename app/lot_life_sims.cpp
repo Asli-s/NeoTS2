@@ -203,6 +203,7 @@ bool LotLife::addLoadedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject& 
         h.instance = placed.at(h.instance);
     }
     actor.object = static_cast<std::uint32_t>(sim.id);
+    actor.simType = sim.definition.guid();
     actor.lotFrame = lotFrame_;
     actor.floorHeight = scene.floorHeight;
     actor.slotNodes = boneNodes(actor.rig.get(), built.slotBones);
@@ -357,6 +358,7 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
                                                               ts2::scene::standingIdle(assets_, look.age, look.species), scene,
                                                               freeSimInstances_);
     actor.object = static_cast<std::uint32_t>(sim.id);
+    actor.simType = sim.definition.guid();
     actor.basePose = ts2::scene::standingPose(assets_, look.age, look.species);
     actor.lotFrame = lotFrame_;
     actor.floorHeight = scene.floorHeight;
