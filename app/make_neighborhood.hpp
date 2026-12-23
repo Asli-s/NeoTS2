@@ -1,5 +1,8 @@
 #pragma once
 
+#include "content/install.hpp"
+#include "sim/city_import.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -29,6 +32,18 @@ struct MadeNeighborhood {
 
 // Whether the city can become a neighborhood, without making one.
 MadeNeighborhood::Result checkCityFile(const std::filesystem::path& city);
+
+struct CityLand {
+    MadeNeighborhood::Result result = MadeNeighborhood::Result::Failed;
+    ts2::sim::CityNeighborhood land;  // once made
+};
+
+// The land, roads and trees the order's city becomes. Throws std::runtime_error when the catalog has no
+// plants.
+CityLand cityLand(const std::vector<ts2::content::Product>& products, const NeighborhoodOrder& order, ts2::scene::Assets& assets, std::uint32_t seed);
+
+// The order's picture, or `otherwise` when the city has none.
+std::vector<std::uint8_t> orderPicture(const NeighborhoodOrder& order, const std::vector<std::uint8_t>& otherwise);
 
 // Makes a main neighborhood from the city file and saves it with its picture in the save folder's
 // next free folder. `pictureOtherwise` is a PNG file's bytes for a city without a picture. Without

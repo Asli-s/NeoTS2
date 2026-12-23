@@ -1280,6 +1280,7 @@ void neighborhoodManagerReadsNeighborhoods() {
     otherSuburb.id = 13;
     otherSuburb.type = 4;
     otherSuburb.pack = 7;
+    otherSuburb.subPrefix.clear();
     elsewhere.id = 9;
     elsewhere.prefix = "N001";
     ts2::sim::World world;

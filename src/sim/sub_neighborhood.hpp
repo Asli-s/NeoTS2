@@ -18,9 +18,9 @@ struct SubNeighborhoodPlace {
     std::int32_t number = 0;      // its neighborhood number: the first one no neighborhood of the save folder has
     std::uint32_t newestPack = 0; // the newest installed pack's number (17, Mansion & Garden Stuff)
     std::string templateId;       // the template it is made from ("P001"), which its info record names
-    std::uint32_t type = 4;       // its neighborhood type: 2 a University, 4 a suburb
-    // The pack its info record names. 0 keeps the template's, as a pack's suburb does. A University
-    // takes the pack of the dialog that made it, as its template's older record names none.
+    std::uint32_t type = 4;       // its neighborhood type: 2 a University, 3 a downtown, 4 a suburb, 5 to 7 a vacation place
+    // The pack its info record names. 0 keeps the template's, as a pack's suburb does. One made in a
+    // dialog takes the dialog's.
     std::uint32_t pack = 0;
     // The template's lot ids and the ids its lots take in the neighborhood.
     std::map<std::int32_t, std::int32_t> lotIds;

@@ -27,10 +27,12 @@ namespace app {
 // the description and the ground.
 class NewNeighborhoodDialogs {
 public:
-    // Cities are listed by file name. `nameTaken` says whether a neighborhood already has a name.
-    // False when the window's script is missing.
+    // `type` is the type of the neighborhood to make: 1 a main one, 2 a college, 3 a downtown, 4 a
+    // shopping district, 5 to 7 a vacation place in the Far East, the mountains or on an island. Cities
+    // are listed by file name. `nameTaken` says whether a neighborhood already has a name. False when
+    // the window's script is missing.
     bool open(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height, const std::filesystem::path& cities,
-              std::function<bool(const std::string&)> nameTaken);
+              std::function<bool(const std::string&)> nameTaken, std::uint32_t type = 1);
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return list_ >= 0; }
 
@@ -41,6 +43,7 @@ public:
         std::filesystem::path picture;
         std::string name, description;
         std::size_t ground = 0;  // an index into ts2::sim::kNewNeighborhoodGrounds
+        std::uint32_t type = 1;  // the type asked for
     };
     // The mouse and keys, the mouse at (x, y) in UI pixels. True when an open window took the event.
     bool event(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y, Answer& answer);
@@ -66,7 +69,9 @@ private:
     std::filesystem::path folder_;
     std::function<bool(const std::string&)> nameTaken_;
 
+    std::uint32_t type_ = 1;
     int list_ = -1, picture_ = -1;
+    int rowHeight_ = 0;
     int modalBefore_ = -1;
     std::vector<std::filesystem::path> cities_;
     std::vector<int> rows_, rowMarks_;  // each row's button and its picked background

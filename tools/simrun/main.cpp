@@ -3846,7 +3846,7 @@ int checkFirstLoad(ResourceIndex& index, const char* installPath, const char* ho
     in.templates = ts2::sim::templatesToMake(templates, ts2::content::installedPacksMask(products), ts2::sim::subNeighborhoodTemplates(before));
     in.typeAttributeTemplates = in.templates;
     if (collegeTemplate != nullptr) {
-        // Create a College: the one template, named by the University pack's dialog.
+        // A create dialog: the one template, named by the dialog's pack.
         in.templates.clear();
         for (const auto& t : templates) {
             if (t.id == collegeTemplate) {
@@ -3855,7 +3855,9 @@ int checkFirstLoad(ResourceIndex& index, const char* installPath, const char* ho
         }
         in.typeAttributeTemplates = in.templates;
         in.neighborhoodTypeAttributes = true;
-        in.dialogPack = 1;
+        for (const auto& t : in.templates) {
+            in.dialogPack = t.type == 2 ? 1 : t.type == 3 ? 2 : t.type == 4 ? 3 : 10;
+        }
     }
     for (const auto& t : in.templates) {
         std::printf("makes %s (pack %u)\n", t.id.c_str(), t.pack);
@@ -3935,7 +3937,8 @@ int checkFirstLoad(ResourceIndex& index, const char* installPath, const char* ho
             }
             return out;
         };
-        if (rel.find("_Suburb") != std::string::npos || rel.find("_University") != std::string::npos) {
+        const auto kinds = {"_Suburb", "_University", "_Downtown", "_Vacation"};
+        if (std::any_of(kinds.begin(), kinds.end(), [&](const char* kind) { return rel.find(kind) != std::string::npos; })) {
             const auto mine = resourcesOf(bytes, false), gameOnes = resourcesOf(gameBytes, false);
             if (mine == gameOnes) {
                 ++subSame;

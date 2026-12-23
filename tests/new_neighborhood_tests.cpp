@@ -9,6 +9,7 @@
 #include "formats/str.hpp"
 #include "sim/city_import.hpp"
 #include "sim/new_neighborhood.hpp"
+#include "sim/template_households.hpp"
 
 namespace {
 
@@ -234,6 +235,7 @@ void newNeighborhoodIsWrittenAsTheGame() {
         if (entry.key.type == ts2::lotrecords::kNeighborhoodInfoType) {
             const auto info = ts2::lotrecords::readNeighborhoodInfo(body);
             CHECK(info && info->id == "N001" && info->value1 == 1 && info->value2 == 1 && info->linked.empty() && info->products == 17);
+            CHECK(info && info->value3 == 0 && info->value4 == 17);
         } else if (entry.key.type == ts2::ngbh::kType) {
             const auto record = ts2::ngbh::readRecord(body);
             CHECK(record && record->terrain == "Desert" && record->lots.empty() && record->families.empty() && record->neighbors.empty());
@@ -243,8 +245,47 @@ void newNeighborhoodIsWrittenAsTheGame() {
             CHECK(ts2::nhood::readObjectsRecord(body).has_value());
         }
     }
+
+    made.type = 3;
+    made.pack = 2;
+    const auto downtown = ts2::sim::newNeighborhoodPackage(made, land);
+    ts2::dbpf::Package second{std::span<const std::uint8_t>(downtown)};
+    CHECK(second.entries().size() == 8);
+    for (const auto& entry : second.entries()) {
+        CHECK(entry.key.type != ts2::lotrecords::kShortRecordType);
+        if (entry.key.type == ts2::lotrecords::kNeighborhoodInfoType) {
+            const auto info = ts2::lotrecords::readNeighborhoodInfo(second.read(entry));
+            CHECK(info && info->id == "N001" && info->value2 == 3 && info->value3 == 1 && info->value4 == 2 && info->linked.empty());
+        }
+    }
     std::error_code error;
     fs::remove_all(root, error);
+}
+
+void templateHouseholdsJoinByType() {
+    using ts2::sim::bringsTemplateHousehold;
+    constexpr std::uint32_t kUniversity = 2, kDowntown = 3, kSuburb = 4, kVacation = 6;
+    constexpr std::int16_t kOrdinary = 1, kDowntownSims = 0x7FFC, kStaff = 0x7FFE, kTownies = 0x7FFF;
+    for (const std::uint32_t type : {kDowntown, kVacation}) {
+        for (const std::int16_t household : {std::int16_t{0}, kOrdinary, kDowntownSims, kTownies}) {
+            CHECK(bringsTemplateHousehold(type, household, 1, 0));
+            CHECK(!bringsTemplateHousehold(type, household, 2, 0));
+        }
+    }
+    CHECK(bringsTemplateHousehold(kSuburb, kTownies, 3, 0));
+    CHECK(bringsTemplateHousehold(kUniversity, 0, 2, 0));
+    CHECK(bringsTemplateHousehold(kUniversity, kOrdinary, 3, 0));
+    CHECK(!bringsTemplateHousehold(kUniversity, kDowntownSims, 1, 0));
+    CHECK(bringsTemplateHousehold(kUniversity, kTownies, 1, 0));
+    CHECK(!bringsTemplateHousehold(kUniversity, kTownies, 2, 0));
+    CHECK(bringsTemplateHousehold(kUniversity, kStaff, 1, 49));
+    CHECK(!bringsTemplateHousehold(kUniversity, kStaff, 1, 50));
+    CHECK(bringsTemplateHousehold(kUniversity, kStaff, 2, 50));
+    CHECK(bringsTemplateHousehold(kUniversity, 0, 1, 0, true));
+    CHECK(!bringsTemplateHousehold(kUniversity, kOrdinary, 1, 0, true));
+    CHECK(bringsTemplateHousehold(kUniversity, kTownies, 1, 0, true));
+    CHECK(!bringsTemplateHousehold(kSuburb, kTownies, 1, 0, true));
+    CHECK(bringsTemplateHousehold(kDowntown, kDowntownSims, 1, 0, true));
 }
 
 } // namespace
@@ -255,5 +296,6 @@ std::vector<Test> newNeighborhoodTests() {
         {"only small cities are taken", onlySmallCitiesAreTaken},
         {"a city becomes a neighborhood", cityBecomesANeighborhood},
         {"a new neighborhood is written as the game", newNeighborhoodIsWrittenAsTheGame},
+        {"a template's households join by its type", templateHouseholdsJoinByType},
     };
 }

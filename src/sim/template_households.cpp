@@ -195,6 +195,25 @@ std::vector<std::int16_t> templateHouseholdOrder(const dbpf::PackageImage& tmpl,
     return lacking;
 }
 
+bool bringsTemplateHousehold(std::uint32_t type, std::int16_t household, int ofType, int staff, bool custom) {
+    constexpr std::uint32_t kUniversity = 2, kDowntown = 3, kFirstVacation = 5, kLastVacation = 7;
+    constexpr std::int16_t kDowntownSims = 0x7FFC, kStaff = 0x7FFE, kTownies = 0x7FFF;
+    constexpr int kStaffEach = 50;
+    if (type == kDowntown || (type >= kFirstVacation && type <= kLastVacation)) {
+        return ofType == 1;
+    }
+    if (type != kUniversity) {
+        return !custom;
+    }
+    switch (household) {
+    case kNoHousehold: return true;
+    case kDowntownSims: return false;
+    case kStaff: return staff < ofType * kStaffEach;
+    case kTownies: return ofType == 1;
+    default: return !custom;
+    }
+}
+
 std::set<std::int16_t> unloadedHouseholds(const dbpf::PackageImage& hood) {
     std::set<std::int16_t> out;
     for (const dbpf::StoredResource& r : hood.resources) {

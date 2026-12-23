@@ -1,9 +1,12 @@
 #pragma once
 
+#include "make_neighborhood.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -62,7 +65,6 @@ struct CollegeTemplate {
 // The install's templates of neighborhood type `type` in its order, without those the neighborhood
 // in `hoodFolder` already has. Type 5 takes all three vacation types.
 std::vector<CollegeTemplate> neighborhoodTemplates(const std::filesystem::path& install, const std::filesystem::path& hoodFolder, std::uint32_t type);
-std::vector<CollegeTemplate> collegeTemplates(const std::filesystem::path& install, const std::filesystem::path& hoodFolder);
 
 // A sub-neighborhood as a chooser shows it: its name and description (language 1's) and its
 // picture's file.
@@ -76,10 +78,27 @@ struct NamedNeighborhood {
 std::vector<NamedNeighborhood> subNeighborhoods(const std::filesystem::path& hoodFolder, std::uint32_t type);
 std::vector<NamedNeighborhood> neighborhoodColleges(const std::filesystem::path& hoodFolder);
 
-// Makes a college of the neighborhood from each template in `ids`, as Create a College's Play does,
-// and saves it (see setUpFirstLoad). Returns why it failed, empty when it was made.
-std::string addColleges(const std::filesystem::path& install, const std::filesystem::path& user, const std::filesystem::path& hoodFolder,
-                        const ts2::paths::SaveFolderLock* lock, ts2::scene::Assets& assets, const FirstLoadTexts& texts, std::uint32_t seed,
-                        const std::vector<std::string>& ids);
+struct SubNeighborhoodsMade {
+    std::string problem;            // why it failed, empty when they were made
+    std::uint32_t welcomePack = 0;  // the pack whose Welcome dialog shows, 0 for none
+};
+
+// Makes a sub-neighborhood of the neighborhood from each template in `ids`, as Play does in the
+// create dialog of type `type` (2 a college, 3 a downtown, 4 a shopping district, 5 a vacation
+// place), and saves it (see setUpFirstLoad).
+SubNeighborhoodsMade addSubNeighborhoods(const std::filesystem::path& install, const std::filesystem::path& user, const std::filesystem::path& hoodFolder,
+                                         const ts2::paths::SaveFolderLock* lock, ts2::scene::Assets& assets, const FirstLoadTexts& texts,
+                                         std::uint32_t seed, std::uint32_t type, const std::vector<std::string>& ids);
+
+// As addSubNeighborhoods, one of type `type` (2 to 7) made from the city Create Custom's windows picked.
+// `pictureOtherwise` is a PNG file's bytes for a city without a picture.
+SubNeighborhoodsMade addCustomSubNeighborhood(const std::filesystem::path& install, const std::filesystem::path& user, const std::filesystem::path& hoodFolder,
+                                              const ts2::paths::SaveFolderLock* lock, ts2::scene::Assets& assets, const FirstLoadTexts& texts,
+                                              std::uint32_t seed, std::uint32_t type, const NeighborhoodOrder& order,
+                                              const std::vector<std::uint8_t>& pictureOtherwise);
+
+// The names of the save folder's neighborhoods and their sub-neighborhoods, none of which a new one can
+// take.
+std::set<std::string> takenNeighborhoodNames(const std::filesystem::path& neighborhoods);
 
 } // namespace app

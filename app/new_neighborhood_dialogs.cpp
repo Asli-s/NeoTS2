@@ -25,11 +25,26 @@ constexpr std::uint32_t kScripts = 0xA99D8A11, kImages = 0x499DB772;
 constexpr std::uint32_t kNeighborhoodText = 0x7F3A262A, kUiText = 0x7FA7DC7C;
 constexpr std::uint32_t kOk = 0x000000c2, kClose = 0x000000c3;
 
-constexpr std::uint32_t kListScript = 0x49001023;
+// The windows that list the cities, by the type of neighborhood they make. Each sets its rows' height.
+struct ListWindow {
+    std::uint32_t type, script;
+    int rowHeight;
+    std::uint32_t place;  // the text that says which kind of vacation place its title names, or 0
+};
+constexpr std::array<ListWindow, 7> kListWindows{{
+    {1, 0x49001023, 26, 0},
+    {2, 0x49000016, 24, 0},
+    {3, 0xCAFE5040, 24, 0},
+    {4, 0xABBA5040, 24, 0},
+    {5, 0xACDC0003, 24, 0xDD << 16 | 0x16},  // Far East, a string id, leakcheck: ok
+    {6, 0xACDC0003, 24, 0xDD << 16 | 0x18},  // Mountain, a string id, leakcheck: ok
+    {7, 0xACDC0003, 24, 0xDD << 16 | 0x17},  // Island, a string id, leakcheck: ok
+}};
+constexpr std::uint32_t kTitle = 0x0000100b;
 constexpr std::uint32_t kList = 0x00004000, kGenericPicture = 0x000000c4, kPictureArea = 0x00003001, kNoCities = 0xadc2d13c;
 // The list's rows and scroll bar, from the script's constants table. Where the game puts the text
 // in a row is not known yet (UI-57).
-constexpr int kRowHeight = 26, kRowTextX = 4;
+constexpr int kRowTextX = 4;
 constexpr ListBoxRows::BarImages kBar{kImages, 0xCCC30020, 0xCCC30015};
 constexpr std::array<float, 4> kRowColor{5 / 255.0f, 6 / 255.0f, 113 / 255.0f, 1}, kPickedRowColor{0, 1, 0, 1};
 constexpr std::array<std::uint8_t, 4> kListColor{109, 165, 182, 255}, kPickedRowFill{80, 123, 143, 255};
@@ -74,9 +89,10 @@ fs::path pictureOf(const fs::path& city, std::size_t ground) {
 } // namespace
 
 bool NewNeighborhoodDialogs::open(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height, const fs::path& cities,
-                                  std::function<bool(const std::string&)> nameTaken) {
+                                  std::function<bool(const std::string&)> nameTaken, std::uint32_t type) {
     close(screen);
-    list_ = screen.load(kScripts, kListScript, 0, 0);
+    const auto window = std::ranges::find(kListWindows, type, &ListWindow::type);
+    list_ = window == kListWindows.end() ? -1 : screen.load(kScripts, window->script, 0, 0);
     if (list_ < 0) {
         return false;
     }
@@ -85,14 +101,27 @@ bool NewNeighborhoodDialogs::open(ts2::ui::Screen& screen, ts2::content::UiData&
     height_ = height;
     folder_ = cities;
     nameTaken_ = std::move(nameTaken);
-    paintFills(screen, list_, kScripts, kListScript);
+    type_ = type;
+    rowHeight_ = window->rowHeight;
+    paintFills(screen, list_, kScripts, window->script);
+    if (window->place != 0) {
+        const int title = screen.find(list_, kTitle);
+        std::string text = screen.text(title);
+        if (const auto at = text.find("%s"); at != std::string::npos) {
+            screen.setText(title, text.replace(at, 2, data.text(kNeighborhoodText, window->place)));
+        }
+    }
     screen.move(list_, (width - screen.width(list_)) / 2, (height - screen.height(list_)) / 2);
     modalBefore_ = screen.modal();
 
-    const int area = screen.find(list_, kPictureArea);
-    const ts2::ui::Window picture{
-        {{"iid", "IGZWinBMP"}, {"winflag_visible", "no"}, {"area", std::format("(0,0,{},{})", screen.width(area), screen.height(area))}}, {}};
-    picture_ = screen.addWindows({picture}, 0, 0, area);
+    // Only a main neighborhood's window has an area for the picture beside the generic one's.
+    if (const int area = screen.find(list_, kPictureArea); area >= 0) {
+        const ts2::ui::Window picture{
+            {{"iid", "IGZWinBMP"}, {"winflag_visible", "no"}, {"area", std::format("(0,0,{},{})", screen.width(area), screen.height(area))}}, {}};
+        picture_ = screen.addWindows({picture}, 0, 0, area);
+    } else {
+        picture_ = screen.find(list_, kGenericPicture);
+    }
     fillList(screen);
     screen.raise(list_);
     screen.setModal(list_);
@@ -110,7 +139,7 @@ void NewNeighborhoodDialogs::fillList(ts2::ui::Screen& screen) {
               [](const fs::path& a, const fs::path& b) { return lower(ts2::paths::utf8Text(a.filename())) < lower(ts2::paths::utf8Text(b.filename())); });
 
     const int list = screen.find(list_, kList);
-    cityRows_.attach(screen, list, kRowHeight, kBar);
+    cityRows_.attach(screen, list, rowHeight_, kBar);
     const int rowWidth = cityRows_.width();
     const ts2::ui::Window background{{{"iid", "IGZWinBMP"}, {"winflag_visible", "yes"}, {"area", std::format("(0,0,{},{})", rowWidth, screen.height(list))}}, {}};
     const int fill = screen.addWindows({background}, 0, 0, list);
@@ -118,7 +147,7 @@ void NewNeighborhoodDialogs::fillList(ts2::ui::Screen& screen) {
     screen.setPassive(fill);
     std::vector<int> containers;
     for (const fs::path& city : cities_) {
-        const std::string area = std::format("(0,0,{},{})", rowWidth, kRowHeight);
+        const std::string area = std::format("(0,0,{},{})", rowWidth, rowHeight_);
         const ts2::ui::Window row{
             {{"iid", "IGZWinGen"}, {"winflag_visible", "yes"}, {"area", area}},
             {{{{"iid", "IGZWinBMP"}, {"winflag_visible", "no"}, {"area", area}}, {}},
@@ -154,8 +183,8 @@ void NewNeighborhoodDialogs::pick(ts2::ui::Screen& screen, std::size_t row) {
     screen.setEnabled(screen.find(list_, kOk), true);
     const fs::path file = pictureOf(cities_[row], 0);
     auto picture = file.empty() ? std::nullopt : readPicture(file);
-    screen.setVisible(picture_, picture.has_value());
     screen.setVisible(screen.find(list_, kGenericPicture), !picture);
+    screen.setVisible(picture_, picture.has_value());
     if (picture) {
         screen.setImage(picture_, std::move(*picture));
     }
@@ -251,7 +280,7 @@ NewNeighborhoodDialogs::Answer NewNeighborhoodDialogs::accept(ts2::ui::Screen& s
         return {};
     }
     const fs::path& city = cities_[*picked_];
-    return {Answer::Kind::Make, city, pictureOf(city, ground_), name_.text(), description_.text(), ground_};
+    return {Answer::Kind::Make, city, pictureOf(city, ground_), name_.text(), description_.text(), ground_, type_};
 }
 
 NewNeighborhoodDialogs::Answer NewNeighborhoodDialogs::clicked(ts2::ui::Screen& screen, int window) {

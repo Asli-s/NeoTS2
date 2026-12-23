@@ -468,7 +468,7 @@ void Game::showPreview() {
         const auto count = std::count_if(ids.begin(), ids.end(), [&](const auto& entry) {
             const auto& n = entry.second;
             const bool kind = vacation ? n.type >= 5 && n.type <= 7 : n.type == button.type;
-            return n.prefix == prefix && !n.subPrefix.empty() && kind && n.pack == button.pack;
+            return n.prefix == prefix && kind && n.pack == button.pack;
         });
         screen_.setEnabled(window, count > 0);
         if (count > 0 && b < subHoodTips_.size()) {

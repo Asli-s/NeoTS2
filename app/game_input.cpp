@@ -1688,6 +1688,10 @@ void Game::windowClicked(int window) {
         createSimClicked(window);
         return;
     }
+    if (newNeighborhood_.isOpen()) {
+        newNeighborhoodAnswer(newNeighborhood_.clicked(screen_, window));
+        return;
+    }
     if (colleges_.isOpen()) {
         collegeClicked(window);
         return;

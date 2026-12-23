@@ -529,10 +529,11 @@ std::vector<std::uint8_t> writeShortRecord(std::uint16_t value) {
 std::optional<KeyedLists> readKeyedLists(std::span<const std::uint8_t> data) {
     return attempt(data, [](Reader& r) {
         r.expect(kKeyedListsType);
-        // Versions 0x54 and 0x4F (older neighborhood templates, the University ones 0x4F) are laid out
-        // the same.
-        constexpr Word kUniversityVersion = 0x4F;
-        if (const Word version = r.word(); version != kKeyedListsVersion && version != kKeyedListsOldVersion && version != kUniversityVersion) {
+        // The older neighborhood templates' versions are laid out the same: 0x4F for University and
+        // Nightlife, 0x51 for Open for Business and 0x54.
+        constexpr Word kUniversityVersion = 0x4F, kBusinessVersion = 0x51;
+        if (const Word version = r.word(); version != kKeyedListsVersion && version != kKeyedListsOldVersion && version != kUniversityVersion &&
+                                           version != kBusinessVersion) {
             throw std::runtime_error("lot records: another version");
         }
         r.expect(0);

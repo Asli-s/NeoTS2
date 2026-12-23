@@ -341,8 +341,8 @@ bool hasGuidTable(const dbpf::PackageImage& lot) {
 }
 
 dbpf::PackageImage copyTemplateLotWhole(const dbpf::PackageImage& lot, const neighbor_remap::Tables& tables) {
-    // The template's table is version 0x4F, laid out as the newest one.
-    constexpr std::uint32_t kTemplateGuidTableVersion = 0x4F;
+    // The older templates' tables, 0x50 in Open for Business, are laid out as the newest one.
+    constexpr std::uint32_t kTemplateGuidTableVersion = 0x4F, kBusinessGuidTableVersion = 0x50;
     constexpr std::size_t kPairsAt = kGuidTablePadding + 16;
     dbpf::PackageImage out = lot;
     for (dbpf::StoredResource& r : out.resources) {
@@ -356,7 +356,7 @@ dbpf::PackageImage copyTemplateLotWhole(const dbpf::PackageImage& lot, const nei
         }
         const std::uint32_t version = u32(body, kGuidTablePadding + 4);
         const std::uint32_t count = u32(body, kGuidTablePadding + 12);
-        if ((version != kTemplateGuidTableVersion && version != kGuidTableVersion) || count > (body.size() - kPairsAt) / 8 ||
+        if ((version != kTemplateGuidTableVersion && version != kBusinessGuidTableVersion && version != kGuidTableVersion) || count > (body.size() - kPairsAt) / 8 ||
             body.size() != kPairsAt + std::size_t{count} * 8) {
             fail("its GUID table can't be read");
         }

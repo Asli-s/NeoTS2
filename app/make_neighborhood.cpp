@@ -95,6 +95,48 @@ Result checkCityFile(const fs::path& city) {
     return problem ? resultOf(*problem) : Result::Made;
 }
 
+CityLand cityLand(const std::vector<ts2::content::Product>& products, const NeighborhoodOrder& order, ts2::scene::Assets& assets, std::uint32_t seed) {
+    const auto read = ts2::city::readCity(readFile(order.city, kMostCityBytes));
+    if (const auto* problem = std::get_if<ts2::city::Problem>(&read)) {
+        return {resultOf(*problem), {}};
+    }
+    const auto types = ts2::content::neighborhoodObjectTypes(products);
+    std::vector<std::uint32_t> flora;
+    for (const auto& [guid, type] : types) {
+        if (type.sort == "flora") {
+            flora.push_back(guid);
+        }
+    }
+    if (flora.empty()) {
+        throw std::runtime_error("the catalog has no plants");
+    }
+    std::mt19937 random(seed != 0 ? seed : std::random_device{}());
+    Footprints footprints(assets, types);
+    ts2::sim::CityImport how;
+    how.terrainType = ts2::sim::kNewNeighborhoodGrounds.at(order.ground);
+    how.treeSeed = random();
+    // The game draws each tree's kind anew, seeded by the clock's second, so all the trees it makes
+    // within one second are of the same kind.
+    std::optional<std::chrono::sys_seconds> drawnAt;
+    std::uint32_t kind = 0;
+    how.plant = [&] {
+        const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+        if (drawnAt != now) {
+            drawnAt = now;
+            kind = flora[random() % flora.size()];
+        }
+        return kind;
+    };
+    how.bounds = [&](std::uint32_t type, const std::array<float, 3>& position, float angle) { return footprints.of(type, position, angle); };
+    return {Result::Made, ts2::sim::importCity(std::get<ts2::city::City>(read), how)};
+}
+
+std::vector<std::uint8_t> orderPicture(const NeighborhoodOrder& order, const std::vector<std::uint8_t>& otherwise) {
+    constexpr std::uintmax_t kMostPictureBytes = 16u << 20;
+    auto picture = order.picture.empty() ? otherwise : readFile(order.picture, kMostPictureBytes);
+    return picture.empty() ? otherwise : picture;
+}
+
 MadeNeighborhood makeNeighborhood(const fs::path& install, const NeighborhoodOrder& order, const ts2::paths::SaveFolderLock* lock,
                                   ts2::scene::Assets& assets, const std::vector<std::string>& packTitles,
                                   const std::vector<std::uint8_t>& pictureOtherwise, std::uint32_t seed) {
@@ -103,42 +145,11 @@ MadeNeighborhood makeNeighborhood(const fs::path& install, const NeighborhoodOrd
             throw std::runtime_error("the save folder is not held by this game");
         }
         ts2::diag::Timer timer("neighborhood: Create Custom Neighborhood");
-        const auto read = ts2::city::readCity(readFile(order.city, kMostCityBytes));
-        if (const auto* problem = std::get_if<ts2::city::Problem>(&read)) {
-            return {resultOf(*problem), {}};
-        }
-
         const auto products = ts2::content::inGameOrder(ts2::content::findProducts(install));
-        const auto types = ts2::content::neighborhoodObjectTypes(products);
-        std::vector<std::uint32_t> flora;
-        for (const auto& [guid, type] : types) {
-            if (type.sort == "flora") {
-                flora.push_back(guid);
-            }
+        const auto [result, land] = cityLand(products, order, assets, seed);
+        if (result != Result::Made) {
+            return {result, {}};
         }
-        if (flora.empty()) {
-            throw std::runtime_error("the catalog has no plants");
-        }
-        std::mt19937 random(seed != 0 ? seed : std::random_device{}());
-        Footprints footprints(assets, types);
-        ts2::sim::CityImport how;
-        how.terrainType = ts2::sim::kNewNeighborhoodGrounds.at(order.ground);
-        how.treeSeed = random();
-        // The game draws each tree's kind anew, seeded by the clock's second, so all the trees it makes
-        // within one second are of the same kind.
-        std::optional<std::chrono::sys_seconds> drawnAt;
-        std::uint32_t kind = 0;
-        how.plant = [&] {
-            const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
-            if (drawnAt != now) {
-                drawnAt = now;
-                kind = flora[random() % flora.size()];
-            }
-            return kind;
-        };
-        how.bounds = [&](std::uint32_t type, const std::array<float, 3>& position, float angle) { return footprints.of(type, position, angle); };
-        const auto land = ts2::sim::importCity(std::get<ts2::city::City>(read), how);
-
         const fs::path neighborhoods = lock->folder() / "Neighborhoods";
         ts2::sim::NewNeighborhood made;
         made.id = ts2::sim::firstFreeNeighborhoodId(neighborhoods);
@@ -176,11 +187,7 @@ MadeNeighborhood makeNeighborhood(const fs::path& install, const NeighborhoodOrd
             throw;
         }
 
-        constexpr std::uintmax_t kMostPictureBytes = 16u << 20;
-        auto picture = order.picture.empty() ? pictureOtherwise : readFile(order.picture, kMostPictureBytes);
-        if (picture.empty()) {
-            picture = pictureOtherwise;
-        }
+        const auto picture = orderPicture(order, pictureOtherwise);
         std::ofstream out(folder / (made.id + "_Neighborhood.png"), std::ios::binary);
         out.write(reinterpret_cast<const char*>(picture.data()), static_cast<std::streamsize>(picture.size()));
         if (!out) {

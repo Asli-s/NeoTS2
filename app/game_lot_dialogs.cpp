@@ -705,9 +705,11 @@ void Game::leaveLotFor(std::optional<std::size_t> hood) {
     leaveLot();
     if (!collegesAfterLot_.empty()) {
         lotAfterColleges_ = enteredLot_;
-        const auto templates = app::collegeTemplates(install_, openFolder_);
+        const auto templates = app::neighborhoodTemplates(install_, openFolder_, makingType_);
         const auto first = std::find_if(templates.begin(), templates.end(), [&](const auto& t) { return t.id == collegesAfterLot_.front(); });
-        showCollegeLoading(first != templates.end() ? first->name : std::string{});
+        showCollegeLoading(first != templates.end()                                    ? first->name
+                           : collegesAfterLot_.front().empty() && customOrder_ ? customOrder_->name
+                                                                               : std::string{});
     }
     auto college = std::exchange(leaveToCollege_, std::nullopt);
     if (hood && college && *hood < hoods_.size()) {

@@ -2,6 +2,7 @@
 #include "game_shared.hpp"
 
 #include "content/neighborhood.hpp"
+#include "first_load.hpp"
 #include "make_neighborhood.hpp"
 
 #include <algorithm>
@@ -23,16 +24,15 @@ constexpr std::uint32_t kUnreadableText = 0x83 << 16 | 0x23, kNotSmallText = 0x8
 
 } // namespace
 
-void Game::openNewNeighborhood() {
+void Game::openNewNeighborhood(std::uint32_t type) {
     if (hoodMaking_.valid()) {
         return;
     }
     for (auto& name : tileNames_) {
         name.unfocus(screen_);
     }
-    newNeighborhood_.open(screen_, data_, uiWidth_, uiHeight_, options_.user / "SC4Terrains", [this](const std::string& name) {
-        return std::ranges::any_of(hoods_, [&](const auto& hood) { return hood.name == name; });
-    });
+    newNeighborhood_.open(screen_, data_, uiWidth_, uiHeight_, options_.user / "SC4Terrains",
+                          [taken = takenNeighborhoodNames(options_.user / "Neighborhoods")](const std::string& name) { return taken.contains(name); }, type);
 }
 
 void Game::newNeighborhoodAnswer(const NewNeighborhoodDialogs::Answer& answer) {
@@ -50,6 +50,13 @@ void Game::newNeighborhoodAnswer(const NewNeighborhoodDialogs::Answer& answer) {
         return;
     }
     const NeighborhoodOrder order{answer.city, answer.picture, answer.name, answer.description, answer.ground};
+    if (answer.type != 1) {
+        customOrder_ = order;
+        makingType_ = answer.type;
+        closeCollegeChooser();
+        askForColleges({std::string{}});
+        return;
+    }
     // Over a lot the chooser stays until the neighborhood is made, as leaving the lot asks about saving.
     if (!inLot_) {
         showCollegeLoading(order.name);

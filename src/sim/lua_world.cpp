@@ -642,7 +642,7 @@ int neighborhoodManagerCountOfType(lua_State* L) {
     std::int32_t count = 0;
     if (current != nullptr && all != nullptr) {
         for (const auto& [id, n] : *all) {
-            if (n.prefix == current->prefix && !n.subPrefix.empty() && (type == 0 || n.type == type) &&
+            if (n.prefix == current->prefix && n.isSub() && (type == 0 || n.type == type) &&
                 (!value || n.pack == *value)) {
                 ++count;
             }

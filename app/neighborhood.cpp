@@ -108,7 +108,7 @@ std::set<std::uint32_t> choosersWithoutPlus(const std::filesystem::path& folder)
                     continue;
                 }
                 const auto id = ts2::nhoodid::parse(package.read(e));
-                if (id.subPrefix.empty()) {
+                if (!id.isSub()) {
                     continue;
                 }
                 if (id.type == kUniversity) {

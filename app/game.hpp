@@ -297,7 +297,8 @@ private:
     void countPages();
     void showPage();
     // The plus tile after the neighborhoods: the windows that make a custom neighborhood.
-    void openNewNeighborhood();
+    // `type` is NewNeighborhoodDialogs::open's.
+    void openNewNeighborhood(std::uint32_t type = 1);
     void newNeighborhoodAnswer(const app::NewNeighborhoodDialogs::Answer& answer);
     // The message why a city can't become a neighborhood.
     void refuseCity(bool notSmall);
@@ -518,10 +519,15 @@ private:
     // Writes the seasons the Season Chooser picked into their neighborhood's identity record. The
     // game keeps them in memory until it next writes the neighborhood, as leaving it does.
     void saveSeasons();
+    // Asks for sub-neighborhoods of type makingType_: made at once, or on a lot once the player has said
+    // whether to save it.
+    void askForColleges(const std::vector<std::string>& ids);
+    // Makes a sub-neighborhood of the open neighborhood from each template, in the create dialog of
+    // makingType_. An empty id stands for customOrder_'s city.
     void makeColleges(const std::vector<std::string>& ids);
     void showCollegeLoading(const std::string& name);
-    // Once a college is made, makes the next one Play asked for. After the last, the top bar's
-    // University button shows them and the last one made opens, or the lot they were asked from.
+    // Once a sub-neighborhood is made, makes the next one Play asked for. After the last, the top bar's
+    // buttons show them and the last one made opens, or the lot they were asked from.
     void finishCollege();
     void makeNextCollege();
     app::FirstLoadTexts firstLoadTexts();
@@ -809,7 +815,9 @@ private:
     void leaveFor(std::optional<std::size_t> hood);
     std::optional<std::size_t> leaveTo_;  // where the open leave question goes on Yes or No
     std::optional<CollegePick> leaveToCollege_;  // and the college of it to open, picked in a college chooser
-    std::vector<std::string> collegesAfterLot_;  // the templates to make colleges of once the lot is left
+    // The city the sub-neighborhood of an empty template id is made from.
+    std::optional<app::NeighborhoodOrder> customOrder_;
+    std::vector<std::string> collegesAfterLot_;  // the templates to make sub-neighborhoods of once the lot is left
     std::optional<std::uint32_t> lotAfterColleges_;  // and the lot to go back to once they are made
     std::size_t openHood_ = 0;            // the neighborhood shown, as an index into hoods_
     // The ids of the neighborhood shown and of the one shown before it, as the game keeps them for
@@ -1375,10 +1383,11 @@ private:
         app::SeasonChooser::Seasons seasons{};
     };
     std::optional<UnsavedSeasons> unsavedSeasons_;
-    std::future<std::string> collegeMaking_;  // the colleges Play makes, and why they failed
+    std::future<app::SubNeighborhoodsMade> collegeMaking_;  // the sub-neighborhood Play makes
+    std::uint32_t makingType_ = 2;  // the type of the create dialog it was asked in
     std::filesystem::path collegeFolder_;     // the neighborhood they are made in
     std::vector<std::pair<std::string, std::string>> collegesToMake_;  // the templates still to make, id and name
-    std::vector<std::filesystem::path> collegesBefore_;  // the pictures of its colleges before the one being made
+    std::vector<std::filesystem::path> collegesBefore_;  // the pictures of its sub-neighborhoods of that type before the one being made
     std::optional<std::pair<std::filesystem::path, std::string>> madeCollege_;  // the last made, package and name
     app::ChangeAppearanceDialog changeAppearance_;  // the game's appearance editor (mirrors, dressers)
     app::PlanOutfitDialog planOutfit_;  // the game's outfit planner (dressers)
@@ -1392,7 +1401,7 @@ private:
     app::WelcomeDialog welcome_;  // a pack's Welcome dialog after a neighborhood's first load
     app::StoryAlbumDialog storyAlbum_;  // the neighborhood's story album on its first visit
     // The pack whose Welcome dialog the next neighborhood shown opens, 0 for none. A first load's
-    // last pack sub-neighborhood and a college made by Create a College set it. It lasts until the
+    // last pack sub-neighborhood and one made in a create dialog set it. It lasts until the
     // game quits, as the game keeps it in a setting it doesn't save ("neighborhoodEPJustInstalled").
     std::uint32_t packJustInstalled_ = 0;
     app::DialogBox bulldozeAsk_;  // the Bulldoze tool's "Are you sure you want to bulldoze the lot" box

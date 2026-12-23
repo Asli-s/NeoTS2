@@ -38,6 +38,19 @@ std::set<std::int16_t> unloadedHouseholds(const dbpf::PackageImage& hood);
 // Throws std::runtime_error for a household record of the template with an id out of range.
 std::vector<std::int16_t> templateHouseholdOrder(const dbpf::PackageImage& tmpl, const dbpf::PackageImage& hood);
 
+// Whether a sub-neighborhood made from a template brings one of the template's households into the
+// neighborhood. `ofType` is how many sub-neighborhoods of its type the neighborhood has, with it.
+// - A University brings its own households each time, but the townies (0x7FFF) only with the first,
+//   its staff (0x7FFE) only while the neighborhood has fewer than 50 for each University, and never a
+//   household 0x7FFC. `staff` counts the neighborhood's household 0x7FFE Sims that are young adults
+//   and not unlinked.
+// - A downtown or a vacation place brings its households only when it is the first of its type.
+// - A suburb or a shopping district always brings them.
+// One made from a city (`custom`) takes the households of a template like it, but not those that live
+// there: a University's own, or any of a shopping district's.
+// The Sims of a household left out aren't copied.
+bool bringsTemplateHousehold(std::uint32_t type, std::int16_t household, int ofType, int staff, bool custom = false);
+
 // Merges one template's households into `hood`, the neighborhood package, as the game does, and gives
 // each template household's id in the neighborhood. Call it before mergeTemplateSims, with the
 // templates in pack order.

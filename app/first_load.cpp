@@ -42,6 +42,28 @@ constexpr std::uint32_t kUniversityType = 2, kUniversityPack = 1;
 constexpr std::uint32_t kSuburbType = 4, kFirstVacationType = 5, kLastVacationType = 7;
 // The shopping district chooser lists only the suburbs of its own pack, Open for Business.
 constexpr std::int32_t kShoppingPack = 3;
+constexpr std::uint32_t kNightlifePack = 2, kVacationPack = 10;
+
+// Whether a create dialog of type `dialog` makes sub-neighborhoods of type `type`. The vacation dialog
+// makes all three kinds of vacation place.
+bool inDialog(std::uint32_t dialog, std::uint32_t type) {
+    return dialog == kFirstVacationType ? type >= kFirstVacationType && type <= kLastVacationType : type == dialog;
+}
+
+// The pack a create dialog belongs to.
+std::uint32_t dialogPack(std::uint32_t dialog) {
+    switch (dialog) {
+    case kUniversityType: return kUniversityPack;
+    case kSuburbType: return kShoppingPack;
+    case kFirstVacationType: return kVacationPack;
+    default: return kNightlifePack;
+    }
+}
+
+// The pack a custom sub-neighborhood of type `type` belongs to.
+std::uint32_t customPack(std::uint32_t type) {
+    return dialogPack(type >= kFirstVacationType && type <= kLastVacationType ? kFirstVacationType : type);
+}
 constexpr std::uint32_t kCatalogStrings = 0x43545353;  // a neighborhood's name and description
 
 std::vector<std::uint8_t> readFile(const fs::path& path) {
@@ -338,10 +360,6 @@ std::vector<CollegeTemplate> neighborhoodTemplates(const fs::path& install, cons
     return out;
 }
 
-std::vector<CollegeTemplate> collegeTemplates(const fs::path& install, const fs::path& hoodFolder) {
-    return neighborhoodTemplates(install, hoodFolder, kUniversityType);
-}
-
 std::vector<NamedNeighborhood> subNeighborhoods(const fs::path& hoodFolder, std::uint32_t type) {
     std::vector<NamedNeighborhood> out;
     const std::string prefix = ts2::paths::utf8Text(hoodFolder.filename()) + "_";
@@ -362,7 +380,7 @@ std::vector<NamedNeighborhood> subNeighborhoods(const fs::path& hoodFolder, std:
                 const auto idType = static_cast<std::uint32_t>(id.type);
                 const bool matches = type == kFirstVacationType ? idType >= kFirstVacationType && idType <= kLastVacationType
                                                                 : idType == type && (type != kSuburbType || id.pack == kShoppingPack);
-                if (!id.subPrefix.empty() && matches) {
+                if (matches) {
                     files.push_back(it->path());
                 }
                 break;
@@ -396,8 +414,64 @@ std::vector<NamedNeighborhood> neighborhoodColleges(const fs::path& hoodFolder) 
     return subNeighborhoods(hoodFolder, kUniversityType);
 }
 
-std::string addColleges(const fs::path& install, const fs::path& user, const fs::path& hoodFolder, const ts2::paths::SaveFolderLock* lock,
-                        ts2::scene::Assets& assets, const FirstLoadTexts& texts, std::uint32_t seed, const std::vector<std::string>& ids) {
+SubNeighborhoodsMade addCustomSubNeighborhood(const fs::path& install, const fs::path& user, const fs::path& hoodFolder,
+                                              const ts2::paths::SaveFolderLock* lock, ts2::scene::Assets& assets, const FirstLoadTexts& texts,
+                                              std::uint32_t seed, std::uint32_t type, const NeighborhoodOrder& order,
+                                              const std::vector<std::uint8_t>& pictureOtherwise) {
+    try {
+        if (lock == nullptr) {
+            throw std::runtime_error("the save folder is not held by this game");
+        }
+        ts2::diag::Timer timer("neighborhood: making a custom sub-neighborhood");
+        const auto products = ts2::content::inGameOrder(ts2::content::findProducts(install));
+        auto [result, land] = cityLand(products, order, assets, seed);
+        if (result != MadeNeighborhood::Result::Made) {
+            throw std::runtime_error("its city can't be read");
+        }
+        ts2::sim::FirstLoadInput in;
+        in.hoodFolder = hoodFolder;
+        const auto templates = installTemplates(products);
+        if (const auto* like = ts2::sim::customHouseholdTemplate(templates, type)) {
+            in.templates.push_back(*like);
+        }
+        in.custom = {type, order.name, order.description, std::move(land), orderPicture(order, pictureOtherwise)};
+        in.neighborhoodTypeAttributes = true;
+        in.dialogPack = customPack(type);
+        const auto out = makeAndSave(in, products, ts2::content::installedPacksMask(products), user, *lock, assets, texts, seed);
+        ts2::diag::info(std::format("made a sub-neighborhood of type {} from {} ({} new files)", type, ts2::paths::utf8Text(order.city.filename()),
+                                    out.newFiles.size() + out.otherFiles.size()));
+        return {{}, out.welcomePack};
+    } catch (const std::exception& ex) {
+        ts2::diag::error(std::string("the custom sub-neighborhood could not be made: ") + ex.what());
+        return {ex.what(), 0};
+    }
+}
+
+std::set<std::string> takenNeighborhoodNames(const fs::path& neighborhoods) {
+    std::set<std::string> names;
+    std::error_code error;
+    for (fs::directory_iterator folder(neighborhoods, error), end; !error && folder != end; folder.increment(error)) {
+        const std::string prefix = ts2::paths::utf8Text(folder->path().filename()) + "_";
+        std::error_code inside;
+        for (fs::directory_iterator file(folder->path(), inside); !inside && file != end; file.increment(inside)) {
+            if (!ts2::paths::utf8Text(file->path().filename()).starts_with(prefix) || file->path().extension() != ".package") {
+                continue;
+            }
+            std::string name, description;
+            try {
+                readCatalogNames(file->path(), name, description);
+            } catch (const std::exception& ex) {
+                ts2::diag::warning("a neighborhood's name can't be read: " + std::string(ex.what()));
+            }
+            names.insert(std::move(name));
+        }
+    }
+    return names;
+}
+
+SubNeighborhoodsMade addSubNeighborhoods(const fs::path& install, const fs::path& user, const fs::path& hoodFolder, const ts2::paths::SaveFolderLock* lock,
+                                         ts2::scene::Assets& assets, const FirstLoadTexts& texts, std::uint32_t seed, std::uint32_t type,
+                                         const std::vector<std::string>& ids) {
     try {
         if (lock == nullptr) {
             throw std::runtime_error("the save folder is not held by this game");
@@ -407,23 +481,26 @@ std::string addColleges(const fs::path& install, const fs::path& user, const fs:
         in.hoodFolder = hoodFolder;
         const auto templates = installTemplates(products);
         for (const auto& id : ids) {
-            const auto t = std::find_if(templates.begin(), templates.end(), [&](const auto& t) { return t.id == id && t.type == kUniversityType; });
+            const auto t = std::find_if(templates.begin(), templates.end(), [&](const auto& t) { return t.id == id && inDialog(type, t.type); });
             if (t == templates.end()) {
-                throw std::runtime_error("the college template " + id + " is not installed");
+                throw std::runtime_error("the neighborhood template " + id + " is not installed");
             }
             in.templates.push_back(*t);
         }
-        ts2::diag::Timer timer("neighborhood: Create a College");
+        ts2::diag::Timer timer("neighborhood: making sub-neighborhoods");
         in.typeAttributeTemplates = in.templates;
         in.neighborhoodTypeAttributes = true;
-        in.dialogPack = kUniversityPack;
+        in.dialogPack = dialogPack(type);
         const auto out = makeAndSave(in, products, ts2::content::installedPacksMask(products), user, *lock, assets, texts, seed);
-        ts2::diag::info(std::format("Create a College: made {} ({} new files)", ids.size() == 1 ? ids[0] : std::to_string(ids.size()) + " colleges",
-                                    out.newFiles.size() + out.otherFiles.size()));
-        return {};
+        std::string made;
+        for (const auto& id : ids) {
+            made += (made.empty() ? "" : ", ") + id;
+        }
+        ts2::diag::info(std::format("made the sub-neighborhoods of {} ({} new files)", made, out.newFiles.size() + out.otherFiles.size()));
+        return {{}, out.welcomePack};
     } catch (const std::exception& ex) {
-        ts2::diag::error(std::string("the college could not be made: ") + ex.what());
-        return ex.what();
+        ts2::diag::error(std::string("the sub-neighborhood could not be made: ") + ex.what());
+        return {ex.what(), 0};
     }
 }
 

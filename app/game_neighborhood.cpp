@@ -50,15 +50,8 @@ constexpr std::string_view kVisitedNeighborhoods = "visitedNeighborhoods";
 // The neighborhood loading screen. Its video's sweep starts at frame 101.
 constexpr std::uint32_t kLoadingText = 0x00840010, kHoodVideo = 0x8DA3ADEB, kHoodIcon = 0x8DA3ADF3;  // a string id, leakcheck: ok
 constexpr std::size_t kHoodVideoSweep = 101;
-constexpr std::uint32_t kUniversityType = 2, kDowntownType = 3, kSuburbType = 4, kVacationType = 5;
-
-const char* customName(std::uint32_t type) {
-    switch (type) {
-    case kDowntownType: return "Create Custom Downtown";
-    case kSuburbType: return "Create Custom Shopping District";
-    default: return "Create Custom College";
-    }
-}
+constexpr std::uint32_t kUniversityType = 2, kVacationType = 5;
+constexpr std::uint32_t kPngType = 0x856DDBAC, kGenericPicture = 0xCCC30155;
 
 } // namespace
 
@@ -286,8 +279,8 @@ void Game::showNeighborhood(Built built) {
     screen_.setVisible(preview_, false);
     screen_.setModal(-1);
     // The Welcome dialog is modal, so it opens after the chooser lets go of the mouse. University's
-    // waits until a college is open.
-    constexpr std::uint32_t kUniversityPack = 1;
+    // waits until a college is open, and Bon Voyage has none.
+    constexpr std::uint32_t kUniversityPack = 1, kBonVoyagePack = 10;
     constexpr std::int32_t kCollegeType = 2;
     if (hood_.welcomePack != 0) {
         packJustInstalled_ = hood_.welcomePack;
@@ -295,6 +288,9 @@ void Game::showNeighborhood(Built built) {
     std::uint32_t welcomePack = std::exchange(packJustInstalled_, 0);
     if (welcomePack == kUniversityPack && hoodType != kCollegeType) {
         packJustInstalled_ = welcomePack;
+        welcomePack = 0;
+    }
+    if (welcomePack == kBonVoyagePack) {
         welcomePack = 0;
     }
     if (hood_.storyAlbum) {
@@ -694,7 +690,7 @@ void Game::collegeAnswer(const app::CollegeDialogs::Answer& answer) {
         // With every template used, only the vacation dialog shows (with its all-used message). The
         // others go straight to Create Custom.
         if (templates.empty() && colleges_.type() != kVacationType) {
-            ts2::diag::info(std::string(customName(colleges_.type())) + " is not done yet");
+            openNewNeighborhood(colleges_.type());
             return;
         }
         constexpr std::uint32_t kBonVoyage = 0x400;
@@ -714,26 +710,31 @@ void Game::collegeAnswer(const app::CollegeDialogs::Answer& answer) {
             leaveToCollege_ = CollegePick{answer.college, answer.collegeName};
             askToLeave(openHood_);
         }
-    } else if (answer.kind == Kind::Make && colleges_.type() != kUniversityType) {
-        ts2::diag::info("making a sub-neighborhood other than a college from its template is not done yet");
     } else if (answer.kind == Kind::Make && !answer.templates.empty() && !collegeMaking_.valid()) {
+        makingType_ = colleges_.type();
         closeCollegeChooser();
-        if (!inLot_) {
-            makeColleges(answer.templates);
-            return;
-        }
-        collegesAfterLot_ = answer.templates;
-        askToLeave(std::nullopt, true);
+        askForColleges(answer.templates);
+    } else if (answer.kind == Kind::Custom && !collegeMaking_.valid()) {
+        openNewNeighborhood(answer.customType);
     }
+}
+
+void Game::askForColleges(const std::vector<std::string>& ids) {
+    if (!inLot_) {
+        makeColleges(ids);
+        return;
+    }
+    collegesAfterLot_ = ids;
+    askToLeave(std::nullopt, true);
 }
 
 void Game::makeColleges(const std::vector<std::string>& ids) {
     collegeFolder_ = openFolder_;
     collegesToMake_.clear();
-    const auto templates = app::collegeTemplates(install_, openFolder_);
+    const auto templates = app::neighborhoodTemplates(install_, openFolder_, makingType_);
     for (const auto& id : ids) {
         const auto t = std::find_if(templates.begin(), templates.end(), [&](const auto& t) { return t.id == id; });
-        collegesToMake_.push_back({id, t != templates.end() ? t->name : std::string{}});
+        collegesToMake_.push_back({id, t != templates.end() ? t->name : id.empty() && customOrder_ ? customOrder_->name : std::string{}});
     }
     madeCollege_.reset();
     makeNextCollege();
@@ -748,13 +749,18 @@ void Game::makeNextCollege() {
     const auto [id, name] = collegesToMake_.front();
     collegesToMake_.erase(collegesToMake_.begin());
     collegesBefore_.clear();
-    for (const auto& c : app::neighborhoodColleges(openFolder_)) {
+    for (const auto& c : app::subNeighborhoods(openFolder_, makingType_)) {
         collegesBefore_.push_back(c.picture);
     }
     showCollegeLoading(name);
     collegeMaking_ = std::async(std::launch::async, [assets = assets_, install = install_, user = options_.user, folder = openFolder_, lock = options_.lock,
-                                                     texts = firstLoadTexts(), seed = options_.seed, ids = std::vector<std::string>{id}] {
-        return app::addColleges(install, user, folder, lock, *assets.get(), texts, seed.value_or(0), ids);
+                                                     texts = firstLoadTexts(), seed = options_.seed, type = makingType_, ids = std::vector<std::string>{id},
+                                                     custom = id.empty() ? customOrder_ : std::nullopt,
+                                                     picture = id.empty() ? data_.bytes(kPngType, kImages, kGenericPicture) : std::vector<std::uint8_t>{}] {
+        if (custom) {
+            return app::addCustomSubNeighborhood(install, user, folder, lock, *assets.get(), texts, seed.value_or(0), type, *custom, picture);
+        }
+        return app::addSubNeighborhoods(install, user, folder, lock, *assets.get(), texts, seed.value_or(0), type, ids);
     });
 }
 
@@ -775,16 +781,14 @@ void Game::finishCollege() {
         loadingScreen_.tick(screen_, ts2::platform::ticksNs());
         return;
     }
-    const std::string problem = collegeMaking_.get();
-    // University's Welcome dialog is kept for the next open college.
-    constexpr std::uint32_t kUniversityPack = 1;
-    if (problem.empty()) {
-        packJustInstalled_ = kUniversityPack;
+    const auto [problem, welcomePack] = collegeMaking_.get();
+    if (welcomePack != 0) {
+        packJustInstalled_ = welcomePack;
     }
     const bool here = inNeighborhood_ && collegeFolder_ == openFolder_;
     if (!problem.empty() || !here) {
         if (!problem.empty()) {
-            ts2::diag::error("the college could not be made: " + problem);
+            ts2::diag::error("the sub-neighborhood could not be made: " + problem);
         }
         collegesToMake_.clear();
         loadingScreen_.close(screen_);
@@ -795,7 +799,7 @@ void Game::finishCollege() {
         }
         return;
     }
-    for (const auto& c : app::neighborhoodColleges(openFolder_)) {
+    for (const auto& c : app::subNeighborhoods(openFolder_, makingType_)) {
         if (std::find(collegesBefore_.begin(), collegesBefore_.end(), c.picture) == collegesBefore_.end()) {
             madeCollege_ = {std::filesystem::path(c.picture).replace_extension(".package"), c.name};
         }

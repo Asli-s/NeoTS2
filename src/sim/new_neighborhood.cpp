@@ -28,7 +28,7 @@ namespace {
 constexpr std::uint32_t kGroup = 0xFFFFFFFF;
 constexpr std::uint32_t kInstalledPacksType = 0xEBFEE342;
 constexpr int kMostNeighborhoods = 999;  // the id has three digits
-constexpr std::uint32_t kMainNeighborhood = 1;
+constexpr std::uint32_t kMainNeighborhood = 1, kDowntown = 3;
 constexpr std::array<std::uint8_t, 4> kSeasons{1, 2, 3, 0};
 constexpr std::uint32_t kRecordSize = 0x80;  // values 1 and 2 of every neighborhood's record
 
@@ -36,10 +36,10 @@ std::vector<std::uint8_t> infoRecord(const NewNeighborhood& made) {
     lotrecords::NeighborhoodInfo info;
     info.id = made.id;
     info.value1 = made.number;
-    info.value2 = kMainNeighborhood;
-    info.value3 = 1;
+    info.value2 = made.type;
+    info.value3 = made.type == kDowntown ? 1 : 0;  // whether it is night, as it always starts in a downtown
     info.products = made.newestPack;
-    info.value4 = made.newestPack;
+    info.value4 = made.type == kMainNeighborhood ? made.newestPack : made.pack;
     info.bytes = kSeasons;
     return lotrecords::writeNeighborhoodInfo(info);
 }
@@ -129,9 +129,11 @@ std::vector<std::uint8_t> newNeighborhoodPackage(const NewNeighborhood& made, co
     add(nhood::kTerrainType, 0, nhood::writeTerrainRecord(land.terrain));
     add(nhood::kObjectsType, 0, nhood::writeObjectsRecord(land.objects));
     add(lotrecords::kKeyedListsType, 1, typeAttributes(made));
-    add(lotrecords::kShortRecordType, 0, lotrecords::writeShortRecord(1));
-    add(lotrecords::kDnaIndexType, 0, lotrecords::writeDnaIndex({}));
-    add(famt::kType, 0, famt::write({}));
+    if (made.type == kMainNeighborhood) {
+        add(lotrecords::kShortRecordType, 0, lotrecords::writeShortRecord(1));
+        add(lotrecords::kDnaIndexType, 0, lotrecords::writeDnaIndex({}));
+        add(famt::kType, 0, famt::write({}));
+    }
     add(types::kCatalogString, 1, str::writeRecord(names));
     add(kInstalledPacksType, 1, made.installedPacks);
     image.dataOrder.resize(image.resources.size());

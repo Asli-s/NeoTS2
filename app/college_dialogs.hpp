@@ -53,10 +53,11 @@ public:
 
     // What a click asks for.
     struct Answer {
-        enum class Kind { None, Closed, Quit, Create, Make, Play } kind = Kind::None;
+        enum class Kind { None, Closed, Quit, Create, Make, Play, Custom } kind = Kind::None;
         std::vector<std::string> templates;  // for Make, the templates to make colleges of
         std::filesystem::path college;       // for Play, the package of the college to open
         std::string collegeName;             // and its name
+        std::uint32_t customType = 0;        // for Custom, the type to make from a city
     };
     Answer clicked(ts2::ui::Screen& screen, int window);
     // The open college preview's description box, for its scroll bar and the wheel, or none.

@@ -47,7 +47,10 @@ constexpr std::uint32_t kConstants = 0x4dc1dce2, kUpperLeftSim = 0x000000e1, kLo
 
 // The create dialogs.
 constexpr std::uint32_t kList = 0x00004000, kPicture = 0x000000c4, kDescription = 0xae9f3bce, kAllUsed = 0x8eb0383a,
-                        kAllUsedPicture = 0x8eb0383b, kPlay = 0x000000c2, kCreateClose = 0x000000c3;
+                        kAllUsedPicture = 0x8eb0383b, kPlay = 0x000000c2, kCreateClose = 0x000000c3,
+                        kCreateCustom = 0x0ea85d7d;
+// The vacation dialog's three Create Custom buttons, for types 5, 6 and 7.
+constexpr std::uint32_t kFirstCustomPlace = 0xacdc1000, kLastCustomPlace = 0xacdc1002, kFirstVacationType = 5;
 // A dialog with the Downtown toggle keeps its template list hidden. The toggle picks the first
 // template while pressed and none when not.
 constexpr std::uint32_t kTemplateToggle = 0x2fb4389c, kNoPickPicture = 0x000000c5;
@@ -421,6 +424,12 @@ CollegeDialogs::Answer CollegeDialogs::clicked(ts2::ui::Screen& screen, int wind
                     answer.templates.push_back(t.id);
                 }
             }
+            return answer;
+        }
+        if (screen.parent(window) == create_ && (id == kCreateCustom || (id >= kFirstCustomPlace && id <= kLastCustomPlace))) {
+            Answer answer;
+            answer.kind = Kind::Custom;
+            answer.customType = id == kCreateCustom ? type_ : kFirstVacationType + (id - kFirstCustomPlace);
             return answer;
         }
         if (window == toggle_) {

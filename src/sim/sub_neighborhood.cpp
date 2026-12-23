@@ -26,8 +26,18 @@ bool validLotId(std::int32_t id) {
     return id >= 0 && id <= std::numeric_limits<std::int16_t>::max();
 }
 constexpr std::uint32_t kObjectsVersion = 0xCB;
-// The season of each quarter a sub-neighborhood made from a template starts with.
-constexpr std::array<std::uint8_t, 4> kTemplateSeasons{1, 2, 3, 0};
+constexpr std::uint32_t kDowntown = 3;
+
+// The season of each quarter a sub-neighborhood made from a template starts with. The three kinds of
+// vacation place have their own.
+std::array<std::uint8_t, 4> templateSeasons(std::uint32_t type) {
+    switch (type) {
+    case 5: return {0, 0, 2, 2};
+    case 6: return {2, 2, 3, 3};
+    case 7: return {1, 1, 1, 1};
+    default: return {1, 2, 3, 0};
+    }
+}
 
 std::vector<std::uint8_t> bodyOf(const dbpf::StoredResource& resource) {
     return resource.compressed ? qfs::decompress(resource.bytes) : resource.bytes;
@@ -71,8 +81,8 @@ void moveNeighborhoodRecord(dbpf::StoredResource& resource, const SubNeighborhoo
     rewrite(resource, ngbh::writeRecord(*record));
 }
 
-// The objects record of the older Pets template (0xC2) and of the University templates (0x70) is
-// laid out as the newest one.
+// The objects record of the older Pets (0xC2), Nightlife (0xBE) and University (0x70) templates is laid
+// out as the newest one.
 void upgradeObjects(dbpf::StoredResource& resource) {
     auto body = bodyOf(resource);
     if (body.size() < 4) {
@@ -82,8 +92,8 @@ void upgradeObjects(dbpf::StoredResource& resource) {
     if (version == kObjectsVersion) {
         return;
     }
-    constexpr std::uint32_t kUniversityObjectsVersion = 0x70;
-    if (version != ngbh::kSameLayoutVersion && version != kUniversityObjectsVersion) {
+    constexpr std::uint32_t kUniversityObjectsVersion = 0x70, kNightlifeObjectsVersion = 0xBE;
+    if (version != ngbh::kSameLayoutVersion && version != kUniversityObjectsVersion && version != kNightlifeObjectsVersion) {
         throw std::runtime_error("sub-neighborhood: the template's objects record is of a version not known yet");
     }
     body[0] = static_cast<std::uint8_t>(kObjectsVersion);
@@ -117,11 +127,12 @@ void nameNeighborhood(dbpf::StoredResource& resource, const SubNeighborhoodPlace
     info->id = place.mainId;
     info->value1 = place.number;
     info->value2 = place.type;
+    info->value3 = place.type == kDowntown ? 1 : 0;
     info->products = place.newestPack;
     if (place.pack != 0) {
         info->value4 = place.pack;
     }
-    info->bytes = kTemplateSeasons;
+    info->bytes = templateSeasons(place.type);
     rewrite(resource, lotrecords::writeNeighborhoodInfo(*info));
 }
 

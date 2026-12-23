@@ -25,7 +25,9 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <stdexcept>
+#include <utility>
 
 namespace ts2::sim {
 
@@ -33,7 +35,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr std::uint32_t kUniversity = 2, kSuburb = 4, kEveryNeighborhood = 4;
+constexpr std::uint32_t kSuburb = 4, kEveryNeighborhood = 4;
 constexpr std::size_t kHouseholdNumber = 0x3D, kGender = 0x41, kSpecies = 0xBA;  // person data
 constexpr std::uint32_t kGroupBase = 0x6F000000;
 // The game's sub-neighborhood files are numbered from 001 to 999.
@@ -204,6 +206,32 @@ std::uint32_t singleGuid(const FirstLoadDraws& draws) {
     return (top & 7u) << 29 | (draws.guidCounts(1) & 0x1FFFFFFFu);
 }
 
+const char* fileKind(std::uint32_t type) {
+    switch (type) {
+    case 2: return "_University";
+    case 3: return "_Downtown";
+    case kSuburb: return "_Suburb";
+    case 5:
+    case 6:
+    case 7: return "_Vacation";
+    default: throw std::runtime_error("first load: a template of an unknown neighborhood type");
+    }
+}
+
+// The young adults of the neighborhood's household 0x7FFE that aren't unlinked.
+int staffCount(const dbpf::PackageImage& hood) {
+    constexpr std::size_t kUnlinked = 0xA5, kYoungAdult = 0xAF;
+    constexpr std::int16_t kStaff = 0x7FFE;
+    int count = 0;
+    for (const auto& r : hood.resources) {
+        if (r.key.type == sdsc::kType) {
+            const auto pd = sdsc::parse(bodyOf(r)).personData;
+            count += pd.size() > kYoungAdult && pd[kHouseholdNumber] == kStaff && pd[kYoungAdult] != 0 && pd[kUnlinked] == 0 ? 1 : 0;
+        }
+    }
+    return count;
+}
+
 bool special(std::int16_t household) {
     return household < 1 || household >= kFirstSpecialHousehold;
 }
@@ -320,6 +348,18 @@ std::vector<std::uint8_t> installedPacksRecord(const std::string& title, const s
     return propset::writeBinary(properties);
 }
 
+const PackTemplate* customHouseholdTemplate(const std::vector<PackTemplate>& templates, std::uint32_t type) {
+    constexpr std::uint32_t kUniversity = 2, kDowntown = 3, kFirstVacation = 5, kLastVacation = 7;
+    const auto of = [&](const auto& matches) {
+        const auto found = std::find_if(templates.begin(), templates.end(), [&](const PackTemplate& t) { return t.type == type && matches(t); });
+        return found == templates.end() ? nullptr : &*found;
+    };
+    if (type == kUniversity || type == kDowntown) {
+        return of([&](const PackTemplate& t) { return t.id == (type == kUniversity ? "U001" : "D001"); });
+    }
+    return type >= kFirstVacation && type <= kLastVacation ? of([](const PackTemplate&) { return true; }) : nullptr;
+}
+
 FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
     FirstLoadOutput out;
     const std::string mainId = in.hoodFolder.filename().string();
@@ -353,10 +393,24 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
         }
     }
 
+    // The type and pack of each sub-neighborhood the neighborhood has.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> kinds;
+    for (const fs::path& file : neighborhoodPackages(in.hoodFolder)) {
+        if (const auto info = infoOfFile(file)) {
+            kinds.emplace_back(info->value2, info->value4);
+        }
+    }
+
     std::optional<std::uint32_t> nextWardrobeEntry;
     std::set<std::int16_t> unloaded = unloadedHouseholds(hood);
-    for (const PackTemplate& t : in.templates) {
-        const dbpf::PackageImage tmpl = dbpf::readImage(readFile(t.folder / (t.id + "_Neighborhood.package")));
+    std::vector<PackTemplate> templates = in.templates;
+    if (in.custom) {
+        templates.resize(1);
+        templates.front().type = in.custom->type;
+    }
+    for (const PackTemplate& t : templates) {
+        const bool fromTemplate = !t.folder.empty();
+        const dbpf::PackageImage tmpl = fromTemplate ? dbpf::readImage(readFile(t.folder / (t.id + "_Neighborhood.package"))) : dbpf::PackageImage{};
 
         SubNeighborhoodPlace place;
         place.mainId = mainId;
@@ -372,7 +426,7 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
         std::vector<std::int32_t> templateLots;
         for (const std::size_t at : tmpl.dataOrder) {
             const dbpf::StoredResource& r = tmpl.resources.at(at);
-            if (r.key.type == nhood::kLotDescriptionType) {
+            if (!in.custom && r.key.type == nhood::kLotDescriptionType) {
                 const std::uint32_t id = nhood::parseLotDescription(bodyOf(r)).id;
                 if (id >= kMostLotIds || std::find(templateLots.begin(), templateLots.end(), static_cast<std::int32_t>(id)) != templateLots.end()) {
                     throw std::runtime_error("a template's lot descriptions are broken");
@@ -385,10 +439,10 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
             lotIds.insert(to);
             place.lotIds[from] = to;
         }
-        const char* kind = t.type == kUniversity ? "_University" : t.type == kSuburb ? "_Suburb" : nullptr;
-        if (kind == nullptr) {
-            throw std::runtime_error("first load: a template of a neighborhood type not done yet");
-        }
+        kinds.emplace_back(t.type, in.dialogPack != 0 ? in.dialogPack : t.pack);
+        const auto ofType = static_cast<int>(std::count_if(kinds.begin(), kinds.end(), [&](const auto& k) { return k.first == t.type; }));
+        const bool firstOfItsPack = std::count(kinds.begin(), kinds.end(), kinds.back()) == 1;
+        const char* kind = fileKind(t.type);
         std::string subName;
         for (int n = 1; n <= kMostSubNeighborhoods && subName.empty(); ++n) {
             char digits[8];
@@ -402,17 +456,44 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
             throw std::runtime_error("first load: no free sub-neighborhood file name left");
         }
         hoodFiles.push_back(subName);
-        out.newFiles.emplace_back(in.hoodFolder / subName, dbpf::writeImage(makeSubNeighborhood(tmpl, place)));
-        copyStorytelling(t.folder / "Storytelling", in.hoodFolder / "Storytelling", place.number, out.otherFiles);
+        const fs::path subPicture = in.hoodFolder / (subName.substr(0, subName.size() - 8) + ".png");
+        if (in.custom) {
+            const NewNeighborhood made{mainId,        place.number,   in.custom->name, in.custom->description, t.type,
+                                       in.dialogPack, in.newestPack, typeAttributes,  in.installedPacks};
+            out.newFiles.emplace_back(in.hoodFolder / subName, newNeighborhoodPackage(made, in.custom->land));
+            out.otherFiles.emplace_back(subPicture, in.custom->picture);
+        } else {
+            out.newFiles.emplace_back(in.hoodFolder / subName, dbpf::writeImage(makeSubNeighborhood(tmpl, place)));
+            copyStorytelling(t.folder / "Storytelling", in.hoodFolder / "Storytelling", place.number, out.otherFiles);
+        }
         // Create a College also gives the college the template's picture beside its file. The game
         // encodes it again with the same pixels, and here it is copied as it is. A template without a
         // picture gives none.
         std::error_code pictureError;
-        if (const fs::path pictureFile = t.folder / (t.id + "_Neighborhood.png"); in.dialogPack != 0 && fs::is_regular_file(pictureFile, pictureError)) {
+        if (const fs::path pictureFile = t.folder / (t.id + "_Neighborhood.png"); !in.custom && in.dialogPack != 0 && fs::is_regular_file(pictureFile, pictureError)) {
             if (auto picture = readFile(pictureFile); !picture.empty()) {
-                out.otherFiles.emplace_back(in.hoodFolder / (subName.substr(0, subName.size() - 8) + ".png"), std::move(picture));
+                out.otherFiles.emplace_back(subPicture, std::move(picture));
             }
         }
+        if (firstOfItsPack) {
+            out.welcomePack = kinds.back().second;
+        }
+        if (!fromTemplate) {
+            continue;
+        }
+
+        TemplateHouseholds households;
+        households.order = templateHouseholdOrder(tmpl, hood);
+        const int staff = staffCount(hood);
+        std::set<std::int16_t> leftOut;
+        for (const std::int16_t id : households.order) {
+            if (!bringsTemplateHousehold(t.type, id, ofType, staff, in.custom.has_value())) {
+                leftOut.insert(id);
+            }
+        }
+        std::erase_if(households.order, [&](std::int16_t id) { return leftOut.contains(id); });
+        households.unloaded = unloaded;
+        households.lots = place.lotIds;
 
         // The template's Sims: those with a character file are copied, the ones the neighborhood
         // already has keep their ids.
@@ -450,14 +531,14 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
             if (sim == templateSimOfGuid.end() || hoodIdOfGuid.contains(*guid)) {
                 continue;
             }
+            const auto& pd = sim->second.personData;
+            if (pd.size() > kHouseholdNumber && leftOut.contains(pd[kHouseholdNumber])) {
+                continue;
+            }
             copies.push_back({file, std::move(image), &sim->second});
         }
 
         // New ordinary households get their GUIDs first, then the Sims theirs.
-        TemplateHouseholds households;
-        households.order = templateHouseholdOrder(tmpl, hood);
-        households.unloaded = unloaded;
-        households.lots = place.lotIds;
         for (const std::int16_t id : households.order) {
             if (!special(id)) {
                 households.ids7[id] = singleGuid(in.draws);
@@ -608,7 +689,6 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
                 }
             }
         }
-        out.welcomePack = t.pack;
     }
     out.neighborhood = dbpf::writeImage(hood);
     return out;

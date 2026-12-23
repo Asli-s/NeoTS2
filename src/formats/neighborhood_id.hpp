@@ -17,7 +17,9 @@ struct NeighborhoodId {
     std::int32_t id = 0;    // unique across the Neighborhoods folder, 0 is the tutorial
     // 1 primary, 2 university, 3 downtown, 4 suburb, 5 asia, 6 mountains, 7 tropics.
     std::int32_t type = 0;
-    std::string subPrefix;  // a sub-neighborhood's own prefix, such as "U001", empty for a main one
+    // The template a sub-neighborhood was made from, such as "U001". Empty for a main neighborhood and
+    // for a sub-neighborhood made from a city.
+    std::string subPrefix;
     // Not 0 when the neighborhood is shown at night (its Day/Night Toggle). A downtown saved before
     // version 6 is at night.
     std::int32_t night = 0;
@@ -27,6 +29,8 @@ struct NeighborhoodId {
     std::int32_t pack = 0;
     std::int32_t flags = 0;   // meaning not known yet
     std::array<std::int32_t, 4> seasons{1, 2, 3, 0};  // the season of each quadrant
+
+    bool isSub() const { return type != 1; }
 };
 
 // Reads the record as the game does, filling what older versions lack from the type.

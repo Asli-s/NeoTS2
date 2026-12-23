@@ -1,6 +1,7 @@
 #pragma once
 
 #include "content/groups_cache.hpp"
+#include "sim/new_neighborhood.hpp"
 #include "sim/template_records.hpp"
 
 #include <cstdint>
@@ -50,9 +51,24 @@ struct FirstLoadDraws {
     std::function<std::vector<std::pair<std::string, std::string>>(bool female, bool human)> names;
 };
 
+// A sub-neighborhood made from a city instead of a template.
+struct CustomSubNeighborhood {
+    std::uint32_t type = 0;  // as SubNeighborhoodPlace::type
+    std::string name, description;
+    CityNeighborhood land;
+    std::vector<std::uint8_t> picture;  // a PNG file's bytes
+};
+
+// The template whose households a custom sub-neighborhood of type `type` brings, or none: University's
+// first (U001) for a college, Nightlife's (D001) for a downtown, and for a vacation place the one of its
+// type. A shopping district brings none.
+const PackTemplate* customHouseholdTemplate(const std::vector<PackTemplate>& templates, std::uint32_t type);
+
 struct FirstLoadInput {
     std::filesystem::path hoodFolder;          // <user>/Neighborhoods/N001
     std::vector<PackTemplate> templates;       // what templatesToMake gives
+    // Makes this one alone, and `templates` holds only its customHouseholdTemplate, if any.
+    std::optional<CustomSubNeighborhood> custom;
     // The templates whose type attribute lists every new sub-neighborhood holds (see
     // SubNeighborhoodPlace::typeAttributes).
     std::vector<PackTemplate> typeAttributeTemplates;
@@ -60,8 +76,9 @@ struct FirstLoadInput {
     // does: the game gives the new sub-neighborhood every list the open neighborhood holds.
     bool neighborhoodTypeAttributes = false;
     std::uint32_t newestPack = 0;
-    // The pack of the dialog that makes the sub-neighborhoods, which their info records name (1 for
-    // Create a College). 0 keeps each template's own, as a first load does.
+    // The pack of the dialog that makes the sub-neighborhoods, which their info records name: 1 for a
+    // college, 2 a downtown, 3 a shopping district, 10 a vacation place. 0 keeps each template's own,
+    // as a first load does.
     std::uint32_t dialogPack = 0;
     std::vector<std::uint8_t> installedPacks;  // see installedPacksRecord
     // The user folder's Groups.cache, when it has one.
@@ -94,7 +111,9 @@ struct FirstLoadOutput {
 // - Each new ordinary household gets a single new GUID as it is made, the template's Sims one batch
 //   (eight to a count), and the wardrobe entries one run from a single GUID, the newest household
 //   first in each template.
-// - The last template's pack is the one whose Welcome dialog shows.
+// - Households and their Sims are left out as bringsTemplateHousehold says.
+// - The Welcome dialog that shows is the last one's that is the neighborhood's first of its type and
+//   pack.
 // Not known yet: the group the game gives a new file Groups.cache lacks, which only changes a lot
 // copy's index order. The next number after the cache's highest is taken.
 // Throws std::runtime_error for a template or neighborhood file that can't be read.
