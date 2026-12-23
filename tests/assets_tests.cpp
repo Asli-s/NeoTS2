@@ -9,6 +9,7 @@
 #include "formats/propset.hpp"
 #include "formats/reference_list.hpp"
 #include "formats/str.hpp"
+#include "scene/animation_library.hpp"
 #include "scene/age_data.hpp"
 #include "scene/assets.hpp"
 #include "scene/business_outfit.hpp"
@@ -77,6 +78,29 @@ void handMadeResourcesReadBack() {
     CHECK(image.width == 2 && image.height == 2 && image.format == 1 && image.mips.size() == 1);
     const auto rgba = sg::decodeRgba(image.mips[0].data, 2, 2, image.format);
     CHECK(rgba.size() == 16 && rgba[0] == 255 && rgba[1] == 0 && rgba[5] == 255 && rgba[10] == 255 && rgba[12] == 255);
+}
+
+void clipsFollowTheirOwnRig() {
+    const auto root = testres::gameFolder("neots2-rig-clips-test", testres::squareModel("square"));
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::AnimationLibrary library(assets);
+        const std::string turn = "o-proceduralcasplatformrotateccw";
+        const auto kept = std::make_shared<ts2::scene::Rig>();
+        kept->nodes.resize(2);
+        const auto keptClip = library.bound(kept, turn);
+        for (std::size_t joints = 1; joints <= 32; ++joints) {
+            const std::shared_ptr<ts2::scene::Rig> rig(new ts2::scene::Rig);
+            rig->nodes.resize(joints);
+            const auto clip = library.bound(rig, turn);
+            CHECK(clip && clip->rotation.size() == joints);
+            CHECK(library.bound(rig, turn) == clip);
+        }
+        CHECK(keptClip && library.bound(kept, turn) == keptClip);
+        CHECK(library.bound(kept, "no such clip") == nullptr);
+        CHECK(library.bound(nullptr, turn) == nullptr);
+    }
+    std::filesystem::remove_all(root);
 }
 
 // Textures and other scenegraph resources are found by name in the game folder's model packages.
@@ -3602,6 +3626,7 @@ void aBeachLotsBedMeetsItsEdges() {
 std::vector<Test> assetTests() {
     return {
         {"hand-made resources read back", handMadeResourcesReadBack},
+        {"a rig gets only the clips bound to it", clipsFollowTheirOwnRig},
         {"assets find resources by name", assetsFindResourcesByName},
         {"assets keep a DXT texture's levels as stored", assetsKeepDxtLevelsAsStored},
         {"the default skin is the first medium skin part", theDefaultSkinIsTheFirstMediumSkinPart},

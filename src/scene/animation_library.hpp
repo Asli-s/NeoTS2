@@ -45,8 +45,14 @@ public:
 private:
     Assets& assets_;
     std::map<std::string, std::shared_ptr<const anim::Animation>> animations_;  // null: known missing
-    // Looked up without copying the name, as clips are asked for every frame.
-    std::map<std::tuple<const Rig*, std::string, bool>, std::shared_ptr<const RigAnimation>, std::less<>> bound_;
+    // The clips bound to one rig, by name and mirrored. Looked up without copying the name, as clips are
+    // asked for every frame.
+    struct RigClips {
+        std::weak_ptr<const Rig> rig;
+        std::map<std::tuple<std::string, bool>, std::shared_ptr<const RigAnimation>, std::less<>> clips;
+    };
+    RigClips& clipsOf(const std::shared_ptr<const Rig>& rig);
+    std::map<const Rig*, RigClips> bound_;
 };
 
 } // namespace ts2::scene

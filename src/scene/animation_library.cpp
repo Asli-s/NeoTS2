@@ -26,19 +26,30 @@ std::shared_ptr<const anim::Animation> AnimationLibrary::find(const std::string&
     return animations_[name] = found;
 }
 
+// Clips fit only the rig they were bound to. A Sim with hair or clothes of its own joints has its own
+// rig, and once that Sim is gone another rig can take the same address.
+AnimationLibrary::RigClips& AnimationLibrary::clipsOf(const std::shared_ptr<const Rig>& rig) {
+    const auto known = bound_.find(rig.get());
+    if (known != bound_.end() && !known->second.rig.expired()) {
+        return known->second;
+    }
+    std::erase_if(bound_, [](const auto& entry) { return entry.second.rig.expired(); });
+    auto& fresh = bound_[rig.get()];
+    fresh.rig = rig;
+    return fresh;
+}
+
 std::shared_ptr<const RigAnimation> AnimationLibrary::bound(const std::shared_ptr<const Rig>& rig, const std::string& name, bool mirrored) {
     if (!rig) {
         return nullptr;
     }
-    if (const auto it = bound_.find(std::tuple<const Rig*, const std::string&, bool>(rig.get(), name, mirrored)); it != bound_.end()) {
+    auto& clips = clipsOf(rig).clips;
+    if (const auto it = clips.find(std::tuple<const std::string&, bool>(name, mirrored)); it != clips.end()) {
         return it->second;
     }
-    const auto key = std::make_tuple(rig.get(), name, mirrored);
     const auto animation = find(name);
-    if (!animation) {
-        return bound_[key] = nullptr;
-    }
-    return bound_[key] = std::make_shared<const RigAnimation>(bindAnimation(*rig, animation, mirrored));
+    auto bound = animation ? std::make_shared<const RigAnimation>(bindAnimation(*rig, animation, mirrored)) : nullptr;
+    return clips[{name, mirrored}] = std::move(bound);
 }
 
 std::optional<float> AnimationLibrary::rootTurn(const std::string& name, float ms) {
