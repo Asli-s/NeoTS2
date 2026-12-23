@@ -29,7 +29,7 @@ bool BuyClothesDialog::open(ts2::ui::Screen& screen, int width, int height, Sour
         return false;
     }
     source_ = std::move(source);
-    part_ = source_.separates ? Part::Top : Part::Body;
+    part_ = source_.everyday ? Part::Top : Part::Body;
     fillRack();
     tryOn(part_);
     picked();
@@ -58,7 +58,9 @@ ShopDialog::Layout BuyClothesDialog::cartLayout() const {
 
 void BuyClothesDialog::fillRack() {
     rack_ = source_.rack ? source_.rack(age_, gender_) : Rack{};
-    if (part_ != Part::Body && offered(part_).empty()) {
+    // Outside everyday a lone top or bottom has nothing to go with, and no button to leave it.
+    const bool alone = !source_.everyday && (offered(Part::Top).empty() || offered(Part::Bottom).empty());
+    if (part_ != Part::Body && (alone || offered(part_).empty())) {
         part_ = Part::Body;
     }
 }
@@ -88,7 +90,8 @@ void BuyClothesDialog::pickStart() {
 }
 
 // Dresses the figure in the pieces picked for `part`: a top goes with a bottom, a whole outfit alone.
-// A part with nothing picked yet takes the first starting piece on the rack.
+// A part with nothing picked yet takes the first starting piece on the rack. Only the game's everyday
+// tops and bottoms have starting pieces, so the other categories fall back to the rack's first one.
 void BuyClothesDialog::tryOn(Part part) {
     worn_.clear();
     const auto wear = [&](Part kind) {
@@ -97,7 +100,10 @@ void BuyClothesDialog::tryOn(Part part) {
             return;
         }
         const auto& list = offered(kind);
-        const auto first = std::ranges::find_if(list, [&](const Piece& p) { return holds(rack_.starting, p); });
+        auto first = std::ranges::find_if(list, [&](const Piece& p) { return holds(rack_.starting, p); });
+        if (first == list.end() && kind != Part::Body && !source_.everyday) {
+            first = list.begin();
+        }
         if (first != list.end()) {
             worn_[kind] = *first;
             if (kind == part) {
@@ -133,7 +139,7 @@ void BuyClothesDialog::shopFor(ts2::ui::Screen& screen, std::uint32_t age, std::
 }
 
 void BuyClothesDialog::showRackButtons(ts2::ui::Screen& screen) {
-    const bool mixes = source_.separates && !offered(Part::Top).empty() && !offered(Part::Bottom).empty();
+    const bool mixes = !offered(Part::Top).empty() && !offered(Part::Bottom).empty();
     for (const auto& [id, part] : {std::pair{kTops, Part::Top}, std::pair{kBottoms, Part::Bottom}, std::pair{kBodies, Part::Body}}) {
         if (const int window = screen.find(root_, id); window >= 0) {
             screen.setEnabled(window, !offered(part).empty());

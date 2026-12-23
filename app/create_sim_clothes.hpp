@@ -46,6 +46,7 @@ public:
 
 private:
     bool offers(std::uint32_t category, std::uint32_t parts) const;
+    bool offersEachPart(std::uint32_t category) const;
     void showButtons(ts2::ui::Screen& screen);
     void fill(ts2::ui::Screen& screen);
     void showPage(ts2::ui::Screen& screen);

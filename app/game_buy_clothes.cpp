@@ -118,7 +118,8 @@ BuyJewelryDialog::Source Game::buyJewelrySource(const ts2::sim::World::BuyClothe
 
 BuyClothesDialog::Source Game::buyClothesSource(const ts2::sim::World::BuyClothesRequest& asked) {
     using Piece = ts2::scenegraph::Link;
-    // Only the three everyday outfits are sold as tops and bottoms too.
+    // The original sells only the three everyday outfits as tops and bottoms too. NeoTS2 sells them for
+    // every category custom content has both for.
     constexpr std::int16_t kEveryday = 0, kSecondEveryday = 9, kThirdEveryday = 10;
     constexpr std::int16_t kUniversity = 2;
     const auto buyer = std::make_shared<const LotLife::AppearanceHairs>(lotLife_->appearanceHairs(asked.asker));
@@ -127,7 +128,7 @@ BuyClothesDialog::Source Game::buyClothesSource(const ts2::sim::World::BuyClothe
 
     BuyClothesDialog::Source source;
     source.goods = shopGoods(asked, *buyer);
-    source.separates = outfit == kEveryday || outfit == kSecondEveryday || outfit == kThirdEveryday;
+    source.everyday = outfit == kEveryday || outfit == kSecondEveryday || outfit == kThirdEveryday;
     source.college = neighborhoodType(lotLife_->simulation().globals()) == kUniversity;
     if (!asked.shop) {
         source.makesOutfits = [this, buyer, category](const std::vector<Piece>& cart) {

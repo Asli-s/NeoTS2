@@ -23,7 +23,7 @@ public:
     };
     struct Source {
         Goods goods;
-        bool separates = true;  // the category has tops and bottoms as well as whole outfits
+        bool everyday = true;  // opens on tops, the other categories on whole outfits
         bool college = false;   // young adults are shopped for too
         std::function<Rack(std::uint32_t age, std::uint32_t gender)> rack;
         // Whether every top and bottom of a cart has something to go with. Not asked when empty.

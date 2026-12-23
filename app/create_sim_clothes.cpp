@@ -74,6 +74,10 @@ bool CreateSimClothes::offers(std::uint32_t category, std::uint32_t parts) const
     return false;
 }
 
+bool CreateSimClothes::offersEachPart(std::uint32_t category) const {
+    return offers(category, kTop) && offers(category, kBottom) && offers(category, kBody);
+}
+
 void CreateSimClothes::setSim(ts2::ui::Screen& screen, Source source, bool listsChanged) {
     if (page_ < 0) {
         return;
@@ -95,9 +99,8 @@ void CreateSimClothes::open(ts2::ui::Screen& screen) {
     }
     // Leaving the page put the Sim back in everyday.
     category_ = kEveryday;
-    const bool tops = offers(category_, kTop);
-    partsOffered_ = tops && offers(category_, kBottom) && offers(category_, kBody);
-    part_ = tops ? kTop : kBody;
+    partsOffered_ = offersEachPart(category_);
+    part_ = offers(category_, kTop) ? kTop : kBody;
     fill(screen);
 }
 
@@ -223,18 +226,17 @@ CreateSimClothes::Click CreateSimClothes::clicked(ts2::ui::Screen& screen, int w
             fill(screen);
         }
     } else {
-        // Everyday keeps the open part. The other categories show full outfits alone.
+        // Everyday keeps the open part, the other categories open on full outfits. The original offers
+        // tops and bottoms for everyday alone. NeoTS2 offers them wherever custom content has both.
         for (const auto& button : kCategoryButtons) {
             if (id != kFirstCategoryButton + button.number) {
                 continue;
             }
             const bool changed = button.category != category_;
             category_ = button.category;
-            if (category_ == kEveryday) {
-                partsOffered_ = offers(category_, kTop) && offers(category_, kBottom) && offers(category_, kBody);
-            } else {
+            partsOffered_ = offersEachPart(category_);
+            if (category_ != kEveryday) {
                 part_ = kBody;
-                partsOffered_ = false;
             }
             fill(screen);
             return changed ? Click{Click::Kind::Category, {}, category_, part_} : Click{};
