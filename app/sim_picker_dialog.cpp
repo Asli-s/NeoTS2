@@ -15,7 +15,9 @@ namespace {
 constexpr std::uint32_t kScripts = 0xA99D8A11, kImages = 0x499DB772;
 constexpr std::uint32_t kTitle = 0xD000, kAvailableHeading = 0xA000, kPickedHeading = 0xB000, kMost = 0xC000;
 constexpr std::uint32_t kAdd = 0x2000, kRemove = 0x1000, kOk = 0xAAAA, kCancel = 0xBBBB;
-constexpr std::uint32_t kPortraitFrame = 0x9000, kPortrait = 0x9002, kPortraitShape = 0xA9590995;
+constexpr std::uint32_t kPortraitFrame = 0x9000, kPortrait = 0x9002;
+constexpr std::uint32_t kSkillBar = 0xB09994C6, kSkillFill = 3, kSkillPicture = 0xAB201945;
+constexpr int kMostSkill = 10;
 constexpr std::array<std::uint32_t, 2> kLists{0x5000, 0x6000};
 constexpr int kRowHeight = 20, kRowTextX = 4, kMarkColumn = 15;
 constexpr std::array<std::uint32_t, 2> kFirstRowIds{0x00C30000, 0x00C38000};  // window ids, leakcheck: ok
@@ -54,7 +56,10 @@ bool SimPickerDialog::open(ts2::ui::Screen& screen, int width, int height, const
     for (std::size_t s = 0; s < side_.size(); ++s) {
         side_[s].list.attach(screen, screen.find(root_, kLists[s]), kRowHeight, kBar);
     }
-    side_[0].entries = std::move(entries);
+    for (Entry& entry : entries) {
+        side_[style_.starting.contains(entry.neighbor) ? 1 : 0].entries.push_back(std::move(entry));
+    }
+    skill_ = MeterBar(screen, style_.skills.empty() ? -1 : screen.find(screen.find(root_, kSkillBar), kSkillFill), kSkillPicture, false, kMostSkill);
     sortSide(screen, 0, style_.sort);
     sortSide(screen, 1, style_.sort);
     pick(screen, 0, side_[0].entries.empty() ? std::nullopt : std::optional<std::size_t>(0));
@@ -128,7 +133,9 @@ void SimPickerDialog::sortSide(ts2::ui::Screen& screen, std::size_t s, Sort sort
     }
     makeRows(screen, s);
     for (std::size_t b = 0; b < style_.sorts[s].size(); ++b) {
-        screen.setChecked(screen.find(root_, style_.sorts[s][b]), sortOf(b) == sort);
+        if (style_.sorts[s][b] != 0) {
+            screen.setChecked(screen.find(root_, style_.sorts[s][b]), sortOf(b) == sort);
+        }
     }
     showPicked(screen);
 }
@@ -178,10 +185,13 @@ void SimPickerDialog::showPicked(ts2::ui::Screen& screen) {
             shown = &side.entries[*side.picked];
         }
     }
+    if (shown != nullptr && style_.skills.contains(shown->neighbor)) {
+        skill_.show(style_.skills.at(shown->neighbor), kMostSkill);
+    }
     const int frame = screen.find(root_, kPortraitFrame);
     screen.setVisible(frame, shown != nullptr && shown->picture != nullptr);
     if (shown != nullptr && shown->picture != nullptr) {
-        const ts2::tga::Pixels shape = screen.data().image(kImages, kPortraitShape).value_or(ts2::tga::Pixels{});
+        const ts2::tga::Pixels shape = screen.data().image(kImages, style_.portraitShape).value_or(ts2::tga::Pixels{});
         const ts2::tga::Pixels& picture = *shown->picture;
         screen.setImage(screen.find(root_, kPortrait),
                         shape.width > 0 ? ts2::content::fadedToShape(ts2::content::scaled(picture, shape.width, shape.height), shape) : picture);
@@ -241,7 +251,7 @@ bool SimPickerDialog::clicked(ts2::ui::Screen& screen, int window, std::optional
     }
     for (std::size_t s = 0; s < side_.size(); ++s) {
         for (std::size_t b = 0; b < style_.sorts[s].size(); ++b) {
-            if (id == style_.sorts[s][b]) {
+            if (id != 0 && id == style_.sorts[s][b]) {
                 sortSide(screen, s, sortOf(b));
                 return false;
             }

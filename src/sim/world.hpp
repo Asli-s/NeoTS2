@@ -2176,6 +2176,20 @@ public:
         std::uint32_t textGroup = 0;
         std::uint16_t title = 0, available = 0, picked = 0, most = 0;
         std::int16_t limit = 0;  // the most Sims that can be picked, none when 0 or less
+        // A restaurant's menu instead (Dialog type 0x33): the dishes to put on it, answered by their
+        // objects' ids.
+        struct Dish {
+            std::int16_t object = 0;
+            std::uint32_t guid = 0;
+            std::string name;
+            std::int16_t skill = 0;  // the cooking skill it needs, 0 to 10
+            bool onMenu = false;
+        };
+        struct Menu {
+            std::string title, off, on, skill;  // the texts, `skill` empty when no dish shows its skill
+            std::vector<Dish> dishes;
+        };
+        std::optional<Menu> menu;
     };
     void setAsksSimPicker(bool asks) { asksSimPicker_ = asks; }
     bool asksSimPicker() const { return asksSimPicker_; }

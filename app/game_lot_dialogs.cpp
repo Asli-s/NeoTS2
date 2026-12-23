@@ -363,6 +363,28 @@ std::vector<app::SimPickerDialog::Entry> Game::simEntries(std::int16_t asker, co
     return entries;
 }
 
+bool Game::openMenu(const ts2::sim::World::SimPickerRequest::Menu& menu) {
+    using Dialog = app::SimPickerDialog;
+    Dialog::Style style;
+    style.script = Dialog::kMenuScript;
+    style.sorts = {};
+    style.portraitShape = 0xABBA6105;
+    std::vector<Dialog::Entry> entries;
+    for (const auto& dish : menu.dishes) {
+        Dialog::Entry entry;
+        entry.neighbor = dish.object;
+        entry.first = dish.name;
+        entries.push_back(std::move(entry));
+        if (dish.onMenu) {
+            style.starting.insert(dish.object);
+        }
+        if (!menu.skill.empty()) {
+            style.skills[dish.object] = dish.skill;
+        }
+    }
+    return simPicker_.open(screen_, uiWidth_, uiHeight_, {menu.title, menu.off, menu.on, menu.skill}, 0, std::move(entries), std::move(style));
+}
+
 void Game::updateSimPicker() {
     constexpr std::uint16_t kDialogTexts = 0x12D;
     auto& world = lotLife_->simulation().world();
@@ -371,7 +393,13 @@ void Game::updateSimPicker() {
         closeSimPicker();
         return;
     }
-    auto pictureOf = [&](std::int16_t neighbor) { return lotUi_.phoneBookPicture(*lotLife_, neighbor); };
+    auto pictureOf = [&](std::int16_t id) {
+        constexpr std::uint32_t kDishSide = 70;
+        const auto* dish = asked->menu ? world.find(id) : nullptr;
+        return !asked->menu    ? lotUi_.phoneBookPicture(*lotLife_, id)
+            : dish != nullptr ? lotUi_.objectPicture(*lotLife_, dish->definition.guid(), kDishSide)
+                              : nullptr;
+    };
     if (simPicker_.isOpen()) {
         simPicker_.updatePictures(screen_, pictureOf);
         return;
@@ -381,7 +409,7 @@ void Game::updateSimPicker() {
         return number == 0 ? std::string{} : code.string(asked->textGroup, kDialogTexts, number - 1u).value_or(std::string{});
     };
     const app::SimPickerDialog::Texts texts{text(asked->title), text(asked->available), text(asked->picked), text(asked->most)};
-    if (simPicker_.open(screen_, uiWidth_, uiHeight_, texts, asked->limit, simEntries(asked->asker, asked->neighbors))) {
+    if (asked->menu ? openMenu(*asked->menu) : simPicker_.open(screen_, uiWidth_, uiHeight_, texts, asked->limit, simEntries(asked->asker, asked->neighbors))) {
         endCameraDrag();
         pausedBeforeSimPicker_ = lotLife_->paused();
         lotLife_->setPaused(true);

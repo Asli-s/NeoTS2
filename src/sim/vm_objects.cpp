@@ -743,6 +743,9 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kChangeMajor && world().asksMajor()) {
         return majorDialog(f);
     }
+    if (type == kRestaurantMenu && world().asksSimPicker()) {
+        return restaurantMenuDialog(in, f);
+    }
     if (type == kSimPicker && world().asksSimPicker()) {
         return simPickerDialog(in, f);
     }
@@ -771,10 +774,10 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
         f.dialogOpen = false;
         // A grave stays where it is when nobody can pick its lot. True would move it to whatever lot
         // temps 0 and 1 happen to name, and no lot is bought or sold either. Nobody picking clothes leaves the rack as it is, and nobody
-        // planning a vacation books none. A price, a wage and a major stay as they are too, and no food is bought.
+        // planning a vacation books none. A price, a wage and a major stay as they are too, no food is bought, and a menu keeps its dishes.
         const bool vacation = type == kTripPlanner || type == kLodgingPicker || type == kHoneymoonPlanner;
         return !declined && !vacation && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
-               type != kChangeMajor && !buysAmount;
+               type != kChangeMajor && type != kRestaurantMenu && !buysAmount;
     }
     if (type == kTutorialTasks) {
         return true;
@@ -1086,6 +1089,58 @@ std::optional<bool> Execution::purchaseDialog(const bhav::Instruction& in, Frame
         request.amount.price = local(1) % 10000 + (f.locals.size() > first + 6 ? local(6) * 10000 : 0);
     }
     world().askPurchase(request);
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// Asks which dishes a restaurant serves. Temp 0 is the object that lists them and temp 1 the object
+// array they are in. With temp 2 the next array says which are on the menu, and with temp 3 the one after
+// holds the skill each needs. OK leaves the dishes on the menu in the first array.
+std::optional<bool> Execution::restaurantMenuDialog(const bhav::Instruction& in, Frame& f) {
+    SimObject* holder = world().find(thread_.temps[0]);
+    const std::int32_t first = thread_.temps[1];
+    const auto array = [&](std::int32_t i) {
+        return holder != nullptr && i >= 0 && static_cast<std::size_t>(i) < holder->arrays.size() ? &holder->arrays[static_cast<std::size_t>(i)] : nullptr;
+    };
+    if (f.dialogOpen) {
+        auto answer = world().takeSimPickerAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (auto* listed = array(first); listed != nullptr && *answer) {
+            *listed = std::move(**answer);
+        }
+        return answer->has_value();
+    }
+    const auto& o = in.operands;
+    const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(f.codeOwner) : (o[8] & 0x40) ? kGlobalGroup : ownTexts(f);
+    const auto text = [&](std::uint32_t number) {
+        constexpr std::uint16_t kDialogTexts = 0x12D;
+        auto found = number != 0 ? code_.string(textGroup, kDialogTexts, number - 1) : std::nullopt;
+        TokenPicture picture;
+        return found ? expandTokens(std::move(*found), f, picture) : std::string();
+    };
+    const bool showsMenu = thread_.temps[2] != 0, showsSkills = thread_.temps[3] != 0;
+    World::SimPickerRequest request;
+    request.asker = me().id;
+    auto& menu = request.menu.emplace();
+    menu = {text(o[6]), text(static_cast<std::uint32_t>(o[13] | o[14] << 8)), text(o[3]), showsSkills ? text(o[4]) : std::string(), {}};
+    const auto* listed = array(first);
+    const auto* on = showsMenu ? array(first + 1) : nullptr;
+    const auto* skills = showsSkills ? array(showsMenu ? first + 2 : 1) : nullptr;
+    const auto covers = [&](bool wanted, const std::vector<std::int16_t>* a) { return !wanted || (a != nullptr && a->size() >= listed->size()); };
+    if (listed != nullptr && covers(showsMenu, on) && covers(showsSkills, skills)) {
+        for (std::size_t i = 0; i < listed->size(); ++i) {
+            const SimObject* dish = world().find((*listed)[i]);
+            const std::uint32_t guid = dish != nullptr ? dish->definition.guid() : 0;
+            // Two dishes of a kind are listed once.
+            if (dish != nullptr && std::ranges::none_of(menu.dishes, [&](const auto& d) { return d.guid == guid; })) {
+                menu.dishes.push_back({dish->id, guid, catalogName(guid), skills != nullptr ? (*skills)[i] : std::int16_t{0}, on != nullptr && (*on)[i] != 0});
+            }
+        }
+    }
+    world().askSimPicker(std::move(request));
     f.dialogOpen = true;
     return std::nullopt;
 }

@@ -1,12 +1,14 @@
 #pragma once
 
 #include "list_box_rows.hpp"
+#include "meter_bar.hpp"
 #include "phone_book_dialog.hpp"
 #include "ui/screen.hpp"
 
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -16,7 +18,8 @@
 namespace app {
 
 // The game's Sim picker (Dialog type 0x46, "Pick Sims" before a trip), in the party guest list's UI
-// script 0x8C159242. Both lists open sorted A-Z with the first Sim on the left picked.
+// script 0x8C159242. Both lists open sorted A-Z with the first Sim on the left picked. A restaurant's
+// menu (Dialog type 0x33) is picked in the same way from its dishes, in script 0xABBA4750.
 class SimPickerDialog {
 public:
     using Entry = PhoneBookDialog::Entry;
@@ -34,7 +37,11 @@ public:
         std::array<std::array<std::uint32_t, 3>, 2> sorts{{{0x3000, 0x4000, 0xE000}, {0x7000, 0x8000, 0xF000}}};
         bool ownTexts = false;       // the script's texts stay as they are
         bool relationMarks = false;  // the asker's love and friend marks at the end of each row
+        std::uint32_t portraitShape = 0xA9590995;
+        std::set<std::int16_t> starting;               // the entries that open in the picked list
+        std::map<std::int16_t, std::int16_t> skills;   // the skill bar's value for each entry, 0 to 10
     };
+    static constexpr std::uint32_t kMenuScript = 0xABBA4750;
 
     // `limit` is the most Sims that can be picked, none when 0 or less. An empty title or heading
     // keeps the script's own. False when the script is missing.
@@ -76,6 +83,7 @@ private:
     int modalBefore_ = -1;
     int limit_ = 0;
     Style style_;
+    MeterBar skill_;
     std::array<Side, 2> side_;  // the Sims to choose from, then those picked
 };
 

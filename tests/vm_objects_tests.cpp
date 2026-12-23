@@ -5030,6 +5030,40 @@ void majorsArePicked() {
     CHECK(vm.resume(*w.controller).outcome == Outcome::False && static_cast<std::uint16_t>(person.personData[0xAA]) == 0xBF31);
 }
 
+void restaurantMenusArePicked() {
+    MemoryCodeSource code;
+    auto in = dialog(0x33, 0x00);
+    in.operands[6] = 1;
+    in.operands[13] = 2;
+    in.operands[3] = 3;
+    in.operands[4] = 4;
+    code.add(kObjectGroup, 0x1000, bhav({in}));
+    code.addStrings(kObjectGroup, 0x12D, {"Menu", "Off", "On", "Skill"});
+    SmallWorld w;
+    auto& holder = *w.controller;
+    holder.arrays = {{2, 3, 4}, {0, 1, 1}, {7, 3, 7}};
+    Vm vm(code, {}, &w.world);
+    const auto start = [&](std::int16_t menu, std::int16_t skills) {
+        holder.thread = {};
+        holder.thread.temps[0] = holder.id;
+        holder.thread.temps[2] = menu;
+        holder.thread.temps[3] = skills;
+        return vm.run(holder, 0x1000).outcome;
+    };
+    CHECK(start(1, 1) == Outcome::Sleeping && vm.resume(holder).outcome == Outcome::False && holder.arrays[0].size() == 3);
+    w.world.setAsksSimPicker(true);
+    CHECK(start(1, 1) == Outcome::Sleeping && w.world.simPickerAsked() != nullptr && w.world.simPickerAsked()->menu);
+    const auto menu = *w.world.simPickerAsked()->menu;
+    CHECK(menu.title == "Menu" && menu.off == "Off" && menu.on == "On" && menu.skill == "Skill" && menu.dishes.size() == 2);
+    CHECK(!menu.dishes[0].onMenu && menu.dishes[0].skill == 7 && menu.dishes[1].onMenu && menu.dishes[1].skill == 3);
+    w.world.answerSimPicker(std::vector<std::int16_t>{3});
+    CHECK(vm.resume(holder).outcome == Outcome::True && holder.arrays[0] == std::vector<std::int16_t>{3});
+    holder.arrays[1].clear();
+    CHECK(start(1, 0) == Outcome::Sleeping && w.world.simPickerAsked()->menu->dishes.empty() && w.world.simPickerAsked()->menu->skill.empty());
+    w.world.answerSimPicker(std::nullopt);
+    CHECK(vm.resume(holder).outcome == Outcome::False && holder.arrays[0].size() == 1);
+}
+
 void purchasesAskForAnAmount() {
     using namespace ts2::content;
     const PurchaseAmount fridge{40, 200, 40, 50, 50, -1};
@@ -6611,6 +6645,7 @@ std::vector<Test> vmObjectTests() {
         {"prices and wages are set", pricesAndWagesAreSet},
         {"majors are picked", majorsArePicked},
         {"purchases ask for an amount", purchasesAskForAnAmount},
+        {"restaurant menus are picked", restaurantMenusArePicked},
         {"vacation benefits go to their Sims", vacationBenefitsGoToTheirSims},
         {"mementos fill the suitcase", mementosFillTheSuitcase},
         {"lots open with the household's funds", lotsOpenWithTheHouseholdsFunds},

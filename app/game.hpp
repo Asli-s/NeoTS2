@@ -376,6 +376,8 @@ private:
     void closeTypePicker();
     void updateDestination();
     void updateSimPicker();
+    // A restaurant's menu in the Sim picker. False when its UI script is missing.
+    bool openMenu(const ts2::sim::World::SimPickerRequest::Menu& menu);
     void answerSimPicker(std::optional<std::vector<std::int16_t>> picked);
     void closeSimPicker();
     void updateTripPlan();
