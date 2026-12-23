@@ -73,6 +73,9 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
     if (!buildNeverEnteredLot(id, file)) {
         return;
     }
+    if (!builtNewLot_) {
+        reshapeMovedBeach(id, file);
+    }
     enteredLot_ = id;
     hoodSavedInLot_ = false;
     lotFile_ = file;
@@ -100,8 +103,8 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
     }
     lotSimBuilding_ = std::async(std::launch::async, [install = install_, file, neighborhoodPackage, last = lastHoodId_, moveIn, trip = std::exchange(travelTrip_, std::nullopt),
                                                       stations = audio_ ? audio_->customStationNames() : std::vector<std::string>{},
-                                                      names = std::move(names)]() mutable {
-        return app::loadSimulation(install, file, std::nullopt, last, moveIn, std::move(stations), trip, neighborhoodPackage, std::move(names));
+                                                      names = std::move(names), newLot = builtNewLot_]() mutable {
+        return app::loadSimulation(install, file, std::nullopt, last, moveIn, std::move(stations), trip, neighborhoodPackage, std::move(names), newLot);
     });
     lotUi_.setObjectThumbnails(openFolder_.parent_path().parent_path() / "Thumbnails" / "ObjectThumbnails.package");
     const app::GameOptionsPanel::LotView lotViewOptions = lotUi_.gameOptions().lotView();

@@ -3,6 +3,7 @@
 #include "content/downloads.hpp"
 #include "sim/footsteps.hpp"
 #include "sim/forget_object.hpp"
+#include "sim/beach_objects.hpp"
 #include "sim/global_objects.hpp"
 #include "sim/ground_click.hpp"
 #include "sim/in_view.hpp"
@@ -578,6 +579,9 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         }
     });
     makeGlobalObjects(world_, code_, vm_);
+    if (newLot_) {
+        makeBeachObjects(world_, vm_);
+    }
     startObjects();
     clearAfterMoveOut();
     if (!saved.importSignatures.empty()) {

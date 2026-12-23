@@ -37,9 +37,9 @@ std::optional<std::filesystem::path> findLotTemplate(const std::vector<content::
 // level half a unit under the ground, the lot texture's canvas from the description, the objects
 // turned with the lot and the lot info taken from the description. The records the game writes on
 // the lot's first save that the template lacks or holds at older versions are added as the game
-// writes them. `firstSeason` is firstQuadrantSeason of the lot's neighborhood, for the lot's
-// weather record. `europeanRoads` picks the European crosswalks. Empty with `why` set for a beach
-// lot (not ported yet) or a template that can't be read.
+// writes them. A beach lot's ground goes down to the sea on the side across from its front. `firstSeason` is
+// firstQuadrantSeason of the lot's neighborhood, for the lot's weather record. `europeanRoads` picks the
+// European crosswalks. Empty with `why` set for a template that can't be read.
 std::optional<dbpf::PackageImage> firstEntryPackage(const dbpf::PackageImage& lotTemplate, std::int32_t lot, const MoveHood& hood, bool europeanRoads,
                                                     std::optional<std::int32_t> firstSeason, std::string& why);
 

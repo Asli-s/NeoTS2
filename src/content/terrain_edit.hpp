@@ -86,6 +86,15 @@ private:
     std::map<std::pair<std::int32_t, std::int32_t>, Water> water_;
 };
 
+struct GroundHeight {
+    std::int32_t x = 0, y = 0;
+    float height = 0;
+};
+
+// Puts ground corners at their heights by themselves, each at most once, and works the pond water out
+// again round them together. Nothing is checked.
+void setGround(Lot& lot, const std::vector<GroundHeight>& corners, TerrainChanges& changes);
+
 // The game's ground levelling for the wall and floor tools, with its terrain check. Changes go into
 // `changes` as they are made.
 class TerrainEdit {
@@ -161,9 +170,6 @@ private:
     static std::uint32_t gapFlags(std::uint32_t flags);
     void write(const TerrainCorner& corner, float h);
     void push(const TerrainCorner& corner, float h);
-    // Without `terrainBefore` every corner is made pond. With it, there is one corner, and that height
-    // decides whether it was wet.
-    void reflood(const std::vector<TerrainCorner>& corners, std::optional<float> terrainBefore);
     void put(const TerrainCorner& corner, float h);
 
     bool cornerInLot(const TerrainCorner& c) const;

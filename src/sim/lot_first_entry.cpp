@@ -14,6 +14,7 @@
 #include "formats/wallgraph.hpp"
 #include "formats/world_db.hpp"
 #include "formats/xobj.hpp"
+#include "sim/beach_shape.hpp"
 #include "sim/lot_move_detail.hpp"
 
 #include <algorithm>
@@ -35,14 +36,11 @@ using movedetail::Ground;
 
 // The group a lot's own resources are filed under.
 constexpr std::uint32_t kLocalGroup = 0xFFFFFFFF;
-constexpr std::uint32_t kBeachFlag = 0x80;
 // Lot types with templates of their own. Types 6 and 7 take the plain template even on a beach.
 constexpr std::uint8_t kCommunityType = 1, kDormType = 2, kFraternityType = 3, kCommunityType2 = 10, kPlainType6 = 6, kPlainType7 = 7;
 // A lot side is this many lot tiles per neighborhood tile.
 constexpr std::int32_t kTilesPerHoodTile = 10;
 constexpr float kHoodTileSize = 10.0f;
-// The step inner ground corners are rounded to, the lot elevation step.
-constexpr float kHeightStep = 0.1875f;
 // The water level under the ground of every corner.
 constexpr float kWaterDepth = 0.5f;
 constexpr int kSmoothingPasses = 8;
@@ -50,20 +48,15 @@ constexpr std::int32_t kSmoothingReach = 2;
 constexpr std::size_t kQuarters = 4;
 constexpr std::size_t kDirectionField = 1;
 constexpr std::int32_t kStripDepth = 10;
+// A beach lot's ground goes down to the sea floor over the last rows before its sea side: the first
+// rows from the sea lie this far under the sea, the next climb this much in steps up to its level, and
+// the rest of the beach lies at it.
 
 std::vector<std::uint8_t> bodyOf(const dbpf::StoredResource& resource) {
     return resource.compressed ? qfs::decompress(resource.bytes) : resource.bytes;
 }
 
 void replace(dbpf::StoredResource& resource, std::span<const std::uint8_t> body) { resource = dbpf::storeResource(resource.key, body); }
-
-// Rounds to the nearest multiple of `step` (ties to even) as the game does, by adding 1.5 * 2^23 to
-// the quotient in single precision.
-float roundToStep(double value, float step) {
-    const auto rounded = static_cast<float>(value / step + 12582912.0);
-    const std::int32_t whole = std::bit_cast<std::int32_t>(rounded) - 0x4B400000;
-    return static_cast<float>(static_cast<double>(whole) * step);
-}
 
 // A grid's cells as byte runs, in the game's order: a 3D grid by level, then x, then y, a 2D grid by
 // y, then x (x over the first size in both). The list grids' cells differ in length.
@@ -146,6 +139,28 @@ Cells turnedCells(const Cells& from, int facing) {
                 const auto [tx, ty] = turned(facing, x, y, from.grid.width, from.grid.height);
                 to.cells[to.index(level, tx, ty)] = from.cells[from.index(level, x, y)];
             }
+        }
+    }
+    return to;
+}
+
+// A beach template's paint map turned to the lot's own facing. The game leaves out the map's last row
+// and column as it turns, so the turned map's last ones hold no paint.
+Cells turnedPaintMap(const Cells& from, int facing) {
+    if (facing % 4 == 0 || from.grid.width < 2 || from.grid.height < 2) {
+        return from;
+    }
+    Cells to = from;
+    if (facing % 2 != 0) {
+        std::swap(to.grid.width, to.grid.height);
+    }
+    for (auto& cell : to.cells) {
+        cell.assign(1, 0);
+    }
+    for (std::uint32_t x = 0; x + 1 < from.grid.width; ++x) {
+        for (std::uint32_t y = 0; y + 1 < from.grid.height; ++y) {
+            const auto [tx, ty] = turned(facing, x, y, from.grid.width - 1, from.grid.height - 1);
+            to.cells[to.index(0, tx, ty)] = from.cells[from.index(0, x, y)];
         }
     }
     return to;
@@ -483,7 +498,7 @@ void buildHeights(Cells& heights, const Floors& floors, const nhood::LotDescript
         for (std::uint32_t x = 0; x <= w; ++x) {
             const auto v = static_cast<float>(hoodHeight(terrain, static_cast<float>(x) + cornerX, static_cast<float>(y) + cornerY) - elevation);
             const bool edge = x == 0 || y == 0 || x == w || y == h;
-            setFloat(heights, 0, x, y, edge ? v : roundToStep(v, kHeightStep));
+            setFloat(heights, 0, x, y, edge ? v : movedetail::roundCorner(v));
         }
     }
     std::vector<bool> fixed(static_cast<std::size_t>(w + 1) * (h + 1));
@@ -521,7 +536,7 @@ void buildHeights(Cells& heights, const Floors& floors, const nhood::LotDescript
                         total += weight;
                     }
                 }
-                setFloat(heights, 0, x, y, roundToStep(sum / total, kHeightStep));
+                setFloat(heights, 0, x, y, movedetail::roundCorner(sum / total));
             }
         }
     }
@@ -737,7 +752,7 @@ bool neverEntered(const dbpf::PackageImage& lot) {
 }
 
 std::string lotTemplateName(const nhood::LotInfoRecord& own) {
-    const bool beach = (own.flags & kBeachFlag) != 0;
+    const bool beach = (own.flags & kBeachLotFlag) != 0;
     std::string kind = beach ? "BeachLotTemplate" : "LotTemplate";
     switch (own.type) {
     case kCommunityType: kind = beach ? "BeachCommunityLotTemplate" : "CommunityLotTemplate"; break;
@@ -776,11 +791,8 @@ std::optional<dbpf::PackageImage> firstEntryPackage(const dbpf::PackageImage& lo
         return std::nullopt;
     }
     const nhood::LotDescriptionRecord& desc = found->second;
-    if ((desc.own.flags & kBeachFlag) != 0) {
-        why = "beach lots can't be built yet";
-        return std::nullopt;
-    }
     const int facing = desc.own.ownFacing & 3;
+    const bool beach = (desc.own.flags & kBeachLotFlag) != 0;
     dbpf::PackageImage package = lotTemplate;
     try {
         // Every grid turned. The floors, their pattern map, the heights and the water are made anew below.
@@ -795,7 +807,8 @@ std::optional<dbpf::PackageImage> firstEntryPackage(const dbpf::PackageImage& lo
                 why = std::format("grid {:X} of the template can't be read", r.key.instance);
                 return std::nullopt;
             }
-            (grid->threeD ? grids3D : grids2D).insert_or_assign(r.key.instance, turnedCells(*cells, facing));
+            const bool paintMap = beach && !grid->threeD && r.key.instance >= content::kFirstPaintMapInstance && r.key.instance <= content::kByteListGridInstance;
+            (grid->threeD ? grids3D : grids2D).insert_or_assign(r.key.instance, paintMap ? turnedPaintMap(*cells, facing) : turnedCells(*cells, facing));
         }
         const auto floorsAt = grids3D.find(content::kFloorGridInstance), lockedAt = grids3D.find(content::kLockedTileGridInstance),
                    heightsAt = grids3D.find(content::kFloorHeightGridInstance);
@@ -829,6 +842,12 @@ std::optional<dbpf::PackageImage> firstEntryPackage(const dbpf::PackageImage& lo
             }
         }
         buildHeights(heights, floors, desc, hood.terrain);
+        if (beach) {
+            shapeBeach(desc.own.ownFacing, static_cast<std::int32_t>(heights.grid.width) - 1, static_cast<std::int32_t>(heights.grid.height) - 1,
+                       hood.terrain.seaLevel - std::bit_cast<float>(desc.elevation), [&](std::int32_t x, std::int32_t y, float height) {
+                           setFloat(heights, 0, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y), height);
+                       });
+        }
         Cells& water = waterAt->second;
         if (water.grid.width != heights.grid.width || water.grid.height != heights.grid.height) {
             why = "the template's water grid doesn't match its heights";

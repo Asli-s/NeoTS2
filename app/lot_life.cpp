@@ -298,11 +298,11 @@ ts2::sim::RouteSources loadingRouteSources(const std::filesystem::path& install,
 LoadedSimulation loadSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
                                 std::optional<std::uint32_t> seed, std::optional<std::int16_t> lastNeighborhood, std::optional<MoveIn> moveIn,
                                 std::vector<std::string> customStations, std::optional<ts2::sim::World::LotTrip> trip,
-                                const std::filesystem::path& neighborhoodPackage, std::optional<NameTexts> names) {
+                                const std::filesystem::path& neighborhoodPackage, std::optional<NameTexts> names, bool newLot) {
     LoadedSimulation loaded;
     loaded.looks = std::make_shared<LoadLooks>();
     const auto lookup = [install, looks = loaded.looks, moveIn, customStations = std::move(customStations), trip,
-                         names = std::move(names)](ts2::sim::LotSimulation& sim) {
+                         names = std::move(names), newLot](ts2::sim::LotSimulation& sim) {
         if (names) {
             sim.world().setBabyFirstNames(names->babyBoy, names->babyGirl);
             sim.world().setNameTables(names->tables);
@@ -315,6 +315,9 @@ LoadedSimulation loadSimulation(const std::filesystem::path& install, const std:
         }
         if (trip) {
             sim.enterLot(*trip);
+        }
+        if (newLot) {
+            sim.setNewLot();
         }
         // A stereo saved on a custom station starts it again as the lot loads, and falls back to a
         // station of the game's when the saved one is not among the names.

@@ -33,7 +33,7 @@ TileRect emptyLotRect(const EmptyLotSize& size, const LotSpot& spot);
 
 // The game's checks for an empty lot at a spot: those of checkLotSpot for its tiles, road row
 // included, with no lot of its own, and no road on the tiles past its road row. Its road sides
-// need not match anything. A beach lot is not checked (not ported yet).
+// need not match anything. A beach lot may reach under the sea, and must do so at its sea side.
 SpotCheck checkEmptyLotSpot(const MoveHood& hood, const EmptyLotSize& size, const LotSpot& spot, const CatalogRules& catalog, float maxSlope);
 
 // How the ground under a new empty lot is smoothed: Neighborhood.ini's [SmoothingUnderNewLot]
@@ -50,7 +50,8 @@ struct LotSmoothing {
 // lot's elevation where it meets its front row), the roads beyond are graded into it, its ground is
 // smoothed and its corner heights are rounded to the lot elevation steps. Its front is its first
 // road side. The new description goes into `hood.lots` and `hood.newLots`, with no texture yet
-// (see lotPaintUnder). False when the spot has no road side.
+// (see lotPaintUnder). A beach lot's sea side goes down to the sea floor before its roads are
+// graded. False when the spot has no road side.
 bool placeEmptyLot(MoveHood& hood, std::int32_t id, const EmptyLotSize& size, const LotSpot& spot, const std::string& name, std::uint8_t type,
                    const CatalogRules& catalog, const LotSmoothing& smoothing);
 

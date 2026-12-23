@@ -74,7 +74,8 @@ struct LotInfoRecord {
     std::uint32_t flags = 0;
     std::string name;
     std::string description;
-    std::vector<std::uint32_t> values;  // a counted list of floats, kept as their bits
+    // The lot's own ground height at each neighborhood tile corner, row by row, as the floats' bits.
+    std::vector<std::uint32_t> values;
     std::array<std::uint8_t, 22> rest{};
 };
 

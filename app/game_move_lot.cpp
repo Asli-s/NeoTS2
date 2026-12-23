@@ -453,13 +453,13 @@ void Game::placeCarriedLot() {
         built.alphaSize = ground->alphaSize;
         built.paintIds = ground->paintIds;
         built.roads = ground->roads;
-        built.beachLots = ground->beachLots;
     }
     // The game writes a moved lot's neighborhood only at its next save. This writes the package once
     // the lot is shown placed (see finishLotPlacing).
     tool.saved = std::async(std::launch::async, [file = openPackage_, data = tool.data.get(), lot = tool.lot, spot = tool.spot,
                                                  hood = std::move(*tool.hood), package = std::move(tool.package), built = std::move(built),
-                                                 light = hood_.times.now().terrain, night = hood_.times.atNight]() mutable {
+                                                 light = hood_.times.now().terrain, night = hood_.times.atNight,
+                                                 deepenSea = options_.smoothLotSkirts]() mutable {
         app::MoveLotTool::Placed out;
         try {
             const auto flora = hood.objects.flora;
@@ -467,6 +467,10 @@ void Game::placeCarriedLot() {
             ts2::sim::placeLot(hood, lot, spot, catalogRules(data->catalog));
             ts2::sim::writeMoveHood(hood, package);
             if (data->paints && built.columns > 0) {
+                if (deepenSea) {
+                    built.beachLots = app::beachLotsOf(hood);
+                }
+                out.beachLots = built.beachLots;
                 out.ground = ts2::scene::repaintGround(built, sceneTerrain(hood.terrain), sceneRoads(hood.objects), *data->paints, light);
                 out.night = night;
             }
@@ -578,6 +582,7 @@ bool Game::showPlacedGround(app::MoveLotTool::Placed& placed) {
     // The ground, lit as the neighborhood is now.
     auto& ground = *scene.terrain;
     auto& repaint = *placed.ground;
+    ground.beachLots = std::move(placed.beachLots);
     ground.heights = std::move(repaint.heights);
     ground.normals = std::move(repaint.normals);
     ground.alphas = std::move(repaint.alphas);

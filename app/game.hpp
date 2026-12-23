@@ -576,6 +576,9 @@ private:
     // its own file so that it loads as any other lot. Leaving it unsaved puts the file back as it was.
     // False when such a lot couldn't be built, which has no ground to show.
     bool buildNeverEnteredLot(std::uint32_t id, const std::filesystem::path& file);
+    // A beach lot that was placed or moved since it was last entered gets its beach made again where it
+    // stands (see sim::reshapeMovedBeach), in its own file as above.
+    void reshapeMovedBeach(std::uint32_t id, const std::filesystem::path& file);
     void restoreUnsavedNewLot();
     // The decorations bin's tool (game_decorations.cpp): the decoration `guid` is held and follows
     // the ground under the mouse, a press and drag turns it, and a release where it may stand places
@@ -1420,8 +1423,9 @@ private:
     std::uint32_t renamingLot_ = 0;  // the lot placeLotDialog_ asks a new name for, 0 when a new lot's
     // The next id a new lot may take (see sim::newLotId). The game starts it at 1 each run.
     std::int32_t nextLotId_ = 1;
-    // The file of the lot being played as it was before its first entry built it, until it is saved.
+    // The file of the lot being played as it was before entering it built it or its beach, until it is saved.
     std::optional<std::vector<std::uint8_t>> unsavedNewLot_;
+    bool builtNewLot_ = false;  // entering it built it from its lot template
     // The installed packs record every lot save writes, made at the first save.
     std::vector<std::uint8_t> installedPacksRecord_;
     std::optional<bool> pausedBeforeErrorBox_;  // the game stops while it is open

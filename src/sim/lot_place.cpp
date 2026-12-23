@@ -5,6 +5,7 @@
 #include "formats/qfs.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/str.hpp"
+#include "sim/beach_shape.hpp"
 #include "sim/lot_move_detail.hpp"
 
 #include <algorithm>
@@ -24,7 +25,7 @@ constexpr std::array<std::int32_t, 20> kWidths{2, 3, 4, 3, 4, 5, 3, 5, 4, 5, 2, 
 constexpr std::array<std::int32_t, 20> kDepths{3, 3, 3, 4, 4, 3, 5, 4, 5, 5, 2, 6, 3, 2, 2, 5, 3, 4, 5, 6};
 constexpr int kFirstBeachSize = 16;
 
-// A new empty lot's flags (0x80 is added for a beach lot).
+// A new empty lot's flags.
 constexpr std::uint32_t kEmptyLotFlags = 0x2020;
 // How much of a drop past the talus slope one smoothing step moves.
 constexpr float kSmoothingShare = 0.2f;
@@ -109,8 +110,7 @@ void smoothUnderLot(Ground& ground, const TileRect& r, const LotSmoothing& smoot
         for (std::int32_t y = r.y0; y <= r.y1; ++y) {
             for (std::int32_t x = r.x0; x <= r.x1; ++x) {
                 float h = ground.heightAt(x, y);
-                // The game reads a corner's own lock from the rect's first row.
-                const bool heldHere = locked[static_cast<std::size_t>(x - r.x0)];
+                const bool heldHere = locked[static_cast<std::size_t>(y - r.y0) * static_cast<std::size_t>(columns) + static_cast<std::size_t>(x - r.x0)];
                 for (std::size_t n = 0; n < 8; ++n) {
                     const std::int32_t nx = x + kDx[n], ny = y + kDy[n];
                     if (nx < r.x0 || ny < r.y0 || nx > r.x1 || ny > r.y1) {
@@ -202,14 +202,11 @@ TileRect emptyLotRect(const EmptyLotSize& size, const LotSpot& spot) {
 
 SpotCheck checkEmptyLotSpot(const MoveHood& hood, const EmptyLotSize& size, const LotSpot& spot, const CatalogRules& catalog, float maxSlope) {
     SpotCheck out;
-    if (size.beach) {
-        return out;
-    }
     MoveHood copy = hood;
     Ground ground(copy);
     const TileRect r = emptyLotRect(size, spot);
     std::array<bool, 4> sides{};
-    if (!movedetail::spotFits(ground, 0, r, catalog, maxSlope, sides)) {
+    if (!movedetail::spotFits(ground, 0, r, size.beach, catalog, maxSlope, sides)) {
         return out;
     }
     std::array<float, 4> elevations{};
@@ -217,6 +214,9 @@ SpotCheck checkEmptyLotSpot(const MoveHood& hood, const EmptyLotSize& size, cons
         return out;
     }
     if (ground.anyObjectIn(ownTiles(size, spot), movedetail::kRoad)) {
+        return out;
+    }
+    if (size.beach && !movedetail::beachFits(ground, r, sides, elevations, std::nullopt)) {
         return out;
     }
     out.ok = true;
@@ -230,7 +230,7 @@ bool placeEmptyLot(MoveHood& hood, std::int32_t id, const EmptyLotSize& size, co
     const TileRect r = emptyLotRect(size, spot);
     // The road sides as the last check found them, before anything changes.
     std::array<bool, 4> sides{};
-    if (!movedetail::spotFits(ground, 0, r, catalog, std::numeric_limits<float>::max(), sides)) {
+    if (!movedetail::spotFits(ground, 0, r, size.beach, catalog, std::numeric_limits<float>::max(), sides)) {
         return false;
     }
     const auto first = std::find(sides.begin(), sides.end(), true);
@@ -243,6 +243,9 @@ bool placeEmptyLot(MoveHood& hood, std::int32_t id, const EmptyLotSize& size, co
     movedetail::roadElevations(ground, r, sides, elevations, true);
     const float elevation = elevations[static_cast<std::size_t>(front)];
     flattenRoadsOutside(ground, r, front, elevation);
+    if (size.beach) {
+        movedetail::shapeBeachUnder(ground, r, front);
+    }
     movedetail::gradeRoadsAround(ground, r);
     smoothUnderLot(ground, r, smoothing, kSmoothingShare);
     roundHeights(ground, r);
@@ -255,7 +258,7 @@ bool placeEmptyLot(MoveHood& hood, std::int32_t id, const EmptyLotSize& size, co
         d.own.roadSides |= static_cast<std::uint8_t>(sides[side] ? 1u << side : 0u);
     }
     d.own.ownFacing = static_cast<std::uint8_t>(front);
-    d.own.flags = kEmptyLotFlags;
+    d.own.flags = kEmptyLotFlags | (size.beach ? kBeachLotFlag : 0);
     d.own.name = name;
     // The lot info keeps the elevation too, in the first of its last bytes.
     putFloat(d.own.rest, elevation);

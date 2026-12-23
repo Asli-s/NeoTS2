@@ -1,11 +1,14 @@
 #include "sim/lot_move.hpp"
 
+#include "content/lot.hpp"
 #include "formats/qfs.hpp"
+#include "sim/beach_shape.hpp"
 #include "sim/lot_move_detail.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace ts2::sim {
@@ -18,9 +21,9 @@ using movedetail::Vertex;
 namespace {
 
 constexpr float kTile = 10.0f;
-// The flag of a beach lot, and of an apartment's own lot standing in its building (left out of the
-// neighborhood's lot lookups).
-constexpr std::uint32_t kBeachLot = 0x80, kTenantLot = 0x10;
+// The flag of an apartment's own lot standing in its building, left out of the neighborhood's lot
+// lookups.
+constexpr std::uint32_t kTenantLot = 0x10;
 // What the drop sets on a moved lot (0x100, which brings 0x20 with it) and clears (1).
 constexpr std::uint32_t kMovedFlags = 0x120, kClearedFlags = 0x1;
 // Heights closer than this count as the same.
@@ -342,7 +345,8 @@ void writeMoveHood(const MoveHood& hood, dbpf::PackageImage& package) {
     }
 }
 
-bool movedetail::spotFits(const Ground& ground, std::int32_t lot, const TileRect& r, const CatalogRules& catalog, float maxSlope, std::array<bool, 4>& roadSides) {
+bool movedetail::spotFits(const Ground& ground, std::int32_t lot, const TileRect& r, bool beach, const CatalogRules& catalog, float maxSlope,
+                          std::array<bool, 4>& roadSides) {
     roadSides = {};
     // Both corners on the map.
     const auto onMap = [&](std::int32_t x, std::int32_t y) { return x >= 0 && y >= 0 && x <= ground.width() - 1 && y <= ground.height() - 1; };
@@ -373,7 +377,7 @@ bool movedetail::spotFits(const Ground& ground, std::int32_t lot, const TileRect
         }
     }
     // No corner under the sea.
-    for (std::int32_t y = r.y0; y <= r.y1; ++y) {
+    for (std::int32_t y = r.y0; !beach && y <= r.y1; ++y) {
         for (std::int32_t x = r.x0; x <= r.x1; ++x) {
             if (ground.heightAt(x, y) < ground.seaLevel()) {
                 return false;
@@ -532,19 +536,31 @@ std::optional<std::map<Vertex, float>> fitHeights(const Ground& ground, std::int
     return wanted;
 }
 
+// The elevation a lot was built at, which stays with it when it moves: the first of its last bytes.
+std::optional<float> builtElevation(const nhood::LotDescriptionRecord& d) {
+    float elevation = 0;
+    static_assert(sizeof d.own.rest >= sizeof elevation);
+    std::memcpy(&elevation, d.own.rest.data(), sizeof elevation);
+    return elevation;
+}
+
 // The full test, keeping the road side elevations for the drop.
 SpotCheck check(Ground& ground, std::int32_t lot, const LotSpot& spot, const CatalogRules& catalog, float maxSlope, std::array<float, 4>& elevations) {
     SpotCheck out;
     const auto found = ground.hood().lots.find(lot);
-    if (found == ground.hood().lots.end() || (found->second.own.flags & kBeachLot) != 0) {
+    if (found == ground.hood().lots.end()) {
         return out;
     }
     const auto& d = found->second;
+    const bool beach = (d.own.flags & kBeachLotFlag) != 0;
     const TileRect r = lotRectAt(d, spot);
-    if (!movedetail::spotFits(ground, lot, r, catalog, maxSlope, out.roadSides)) {
+    if (!movedetail::spotFits(ground, lot, r, beach, catalog, maxSlope, out.roadSides)) {
         return out;
     }
     if (!movedetail::roadElevations(ground, r, out.roadSides, elevations, false)) {
+        return out;
+    }
+    if (beach && !movedetail::beachFits(ground, r, out.roadSides, elevations, builtElevation(d))) {
         return out;
     }
     // The lot's own road sides, turned to the spot, must be the spot's.
@@ -562,7 +578,7 @@ SpotCheck check(Ground& ground, std::int32_t lot, const LotSpot& spot, const Cat
 // other lot and no road is near goes to its old elevation.
 void flattenOldSpot(Ground& ground, std::int32_t lot) {
     const auto& d = ground.hood().lots.at(lot);
-    if ((d.own.flags & kBeachLot) != 0) {
+    if ((d.own.flags & kBeachLotFlag) != 0) {
         return;
     }
     const TileRect r = ground.lotRect(lot);
@@ -584,6 +600,11 @@ void flattenOldSpot(Ground& ground, std::int32_t lot) {
 }
 
 } // namespace
+
+Vertex movedetail::lotCornerAt(const nhood::LotDescriptionRecord& d, std::int32_t i, std::int32_t j) {
+    const Vertex offset = turned(turnOf(d.facing, d.own.ownFacing), i, j, static_cast<std::int32_t>(d.own.width), static_cast<std::int32_t>(d.own.depth));
+    return {static_cast<std::int32_t>(d.x) + offset.x, static_cast<std::int32_t>(d.y) + offset.y};
+}
 
 void movedetail::clearPlants(Ground& ground, const TileRect& r, const CatalogRules& catalog) {
     for (const ObjectRef& o : ground.objectsIn(r, movedetail::kFlora | movedetail::kDecoration)) {
@@ -637,6 +658,9 @@ void placeLot(MoveHood& hood, std::int32_t lot, const LotSpot& spot, const Catal
             ground.setHeight(v.x, v.y, h);
         }
     }
+    if ((d.own.flags & kBeachLotFlag) != 0) {
+        movedetail::shapeBeachUnder(ground, r, spot.facing);
+    }
     if (d.own.type == kApartmentBuilding) {
         for (const auto& tenant : d.entries) {
             const auto t = hood.lots.find(static_cast<std::int32_t>(tenant[0]));
@@ -648,6 +672,40 @@ void placeLot(MoveHood& hood, std::int32_t lot, const LotSpot& spot, const Catal
     }
     ground.refitChanged();
     ground.dropRemoved();
+}
+
+bool putCornerHeights(dbpf::PackageImage& package, const content::Lot& lot) {
+    constexpr std::uint32_t kLotTiles = 10;  // lot tiles along a neighborhood tile
+    const auto grid = lot.grids.find(content::kFloorHeightGridInstance);
+    if (grid == lot.grids.end() || grid->second.elementSize != 4) {
+        return false;
+    }
+    const std::int32_t level = content::groundGridLevel(lot);
+    bool changed = false;
+    for (auto& r : package.resources) {
+        if (r.key.type != nhood::kLotInfoType) {
+            continue;
+        }
+        auto info = nhood::readLotInfo(bodyOf(r));
+        if (!info || info->width > kMostLotSide || info->depth > kMostLotSide || grid->second.width != info->width * kLotTiles + 1 ||
+            grid->second.height != info->depth * kLotTiles + 1) {
+            continue;
+        }
+        std::vector<std::uint32_t> heights;
+        heights.reserve((std::size_t{info->width} + 1) * (std::size_t{info->depth} + 1));
+        for (std::uint32_t y = 0; y <= info->depth; ++y) {
+            for (std::uint32_t x = 0; x <= info->width; ++x) {
+                heights.push_back(std::bit_cast<std::uint32_t>(
+                    grid->second.f32(level, static_cast<std::int32_t>(x * kLotTiles), static_cast<std::int32_t>(y * kLotTiles), 0)));
+            }
+        }
+        if (heights != info->values) {
+            info->values = std::move(heights);
+            r = dbpf::storeResource(r.key, nhood::writeLotInfo(*info));
+            changed = true;
+        }
+    }
+    return changed;
 }
 
 } // namespace ts2::sim

@@ -174,6 +174,16 @@ ts2::nhood::LotDescription imposterDescription(const ts2::nhood::LotDescriptionR
     return d;
 }
 
+std::vector<ts2::scene::BeachLot> beachLotsOf(const ts2::sim::MoveHood& hood) {
+    std::vector<ts2::scene::BeachLot> out;
+    for (const auto& [id, lot] : hood.lots) {
+        if (const auto beach = ts2::scene::beachLot(ts2::scene::lotFootprint(imposterDescription(lot)), kTile)) {
+            out.push_back(*beach);
+        }
+    }
+    return out;
+}
+
 ts2::scene::Mesh lotGhost(const ts2::scene::PaintedTerrain& ground, const ts2::sim::TileRect& rect, const std::array<bool, 4>& roadSides,
                           std::uint8_t facing, float lift, int house, int road, int arrow) {
     ts2::scene::Mesh mesh;

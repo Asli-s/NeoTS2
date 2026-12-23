@@ -68,7 +68,8 @@ struct LoadedSimulation {
 
 // A lot's simulation. Its sim is null (saying why) when it can't be built.
 // A move-in is a family from the family bin and what it pays for the lot (see LotSimulation::moveIn).
-// `neighborhoodPackage` is for a lot outside the neighborhoods.
+// `neighborhoodPackage` is for a lot outside the neighborhoods. `newLot` is for a lot just built from
+// its template.
 struct MoveIn {
     std::uint32_t family = 0;
     std::int32_t cost = 0;
@@ -85,7 +86,8 @@ LoadedSimulation loadSimulation(const std::filesystem::path& install, const std:
                                 std::optional<MoveIn> moveIn = std::nullopt,
                                 std::vector<std::string> customStations = {},
                                 std::optional<ts2::sim::World::LotTrip> trip = std::nullopt,
-                                const std::filesystem::path& neighborhoodPackage = {}, std::optional<NameTexts> names = std::nullopt);
+                                const std::filesystem::path& neighborhoodPackage = {}, std::optional<NameTexts> names = std::nullopt,
+                                bool newLot = false);
 
 // A lot's Sims driven by their own scripts: the lot's simulation, run in step with real time, and
 // each Sim's actor playing the animation its scripts started last (its idle loop until then).

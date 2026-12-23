@@ -13,6 +13,10 @@
 #include <set>
 #include <string>
 
+namespace ts2::content {
+struct Lot;
+}
+
 namespace ts2::sim {
 
 // What the lots bin's Move or Rotate Lot tool reads and changes in a neighborhood's package: its
@@ -69,7 +73,8 @@ struct CatalogRules {
 // road tiles, nothing that can't stand on a lot is in it, no corner is under the sea, its ground is
 // not steeper than `maxSlope` (a tangent), its edge rows are either full rows of road or have no road
 // past their corners, those roads lie at one height, they match the lot's own road sides turned to
-// the spot, and its ground can take the lot's heights. A beach lot is not checked (not ported yet).
+// the spot, and its ground can take the lot's heights. A beach lot may reach under the sea, and must do so
+// at its sea side (see beachFits).
 SpotCheck checkLotSpot(const MoveHood& hood, std::int32_t lot, const LotSpot& spot, const CatalogRules& catalog, float maxSlope);
 
 // Places a lot that checkLotSpot found fit, as the game's drop does: its old spot's ground goes flat
@@ -78,6 +83,11 @@ SpotCheck checkLotSpot(const MoveHood& hood, std::int32_t lot, const LotSpot& sp
 // the plants and roads on changed ground follow it. The lot's description takes the spot and its
 // elevation and is marked as moved. An apartment building's tenant lots move with it.
 void placeLot(MoveHood& hood, std::int32_t lot, const LotSpot& spot, const CatalogRules& catalog);
+
+// Puts the ground height at each neighborhood tile corner of a lot into the description its package
+// keeps, as each save does. A lot whose description lacks them can't be moved. False when nothing
+// changes or the ground doesn't have the described size.
+bool putCornerHeights(dbpf::PackageImage& package, const content::Lot& lot);
 
 namespace movedetail {
 

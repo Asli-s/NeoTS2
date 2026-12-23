@@ -490,6 +490,9 @@ std::string Game::saveLot(bool writeLot) {
                     return rig && !rig->nodes.empty() ? std::optional(restJoints(*rig)) : std::nullopt;
                 });
         const int buildRecords = putBuildWork(package);
+        if (lotContent_) {
+            ts2::sim::putCornerHeights(package, *lotContent_);
+        }
         putPacksRecord(package);
         ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(hoodBytes);
         const ts2::sim::NewNeighbors newNeighbors = made.problem.empty() ? ts2::sim::NewNeighbors::Written : ts2::sim::NewNeighbors::LeftOut;

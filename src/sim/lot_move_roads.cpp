@@ -1,6 +1,7 @@
 #include "sim/lot_move_detail.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 
@@ -208,6 +209,14 @@ void smoothRun(std::vector<Sample>& samples, int passes, float talus) {
             }
         }
     }
+}
+
+float roundCorner(double height) {
+    // The game rounds by adding 1.5 * 2^23 to the quotient in single precision.
+    constexpr float kStep = 0.1875f;
+    const auto rounded = static_cast<float>(height / kStep + 12582912.0);
+    const std::int32_t whole = std::bit_cast<std::int32_t>(rounded) - 0x4B400000;
+    return static_cast<float>(static_cast<double>(whole) * kStep);
 }
 
 float roundElevation(float height) {

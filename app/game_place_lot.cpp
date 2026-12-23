@@ -4,6 +4,7 @@
 #include "message_box.hpp"
 #include "neighborhood.hpp"
 
+#include "content/lot_build_save.hpp"
 #include "content/save_writer.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf_writer.hpp"
@@ -15,6 +16,7 @@
 #include "scene/assets.hpp"
 #include "scene/imposters.hpp"
 #include "scene/neighborhood_scene.hpp"
+#include "sim/beach_shape.hpp"
 #include "sim/lot_first_entry.hpp"
 #include "sim/lot_household.hpp"
 #include "sim/lot_move.hpp"
@@ -163,7 +165,7 @@ void Game::startPlacingLot(const app::NeighborhoodUi::PlaceChoice& choice) {
     }
     if (choice.emptySize >= 0) {
         tool.size = ts2::sim::emptyLotSize(choice.emptySize);
-        if (!tool.size || tool.size->beach) {
+        if (!tool.size) {
             ts2::diag::warning(std::format("empty lot size {} can't be placed yet", choice.emptySize));
             tool.size.reset();
             return;
@@ -448,10 +450,10 @@ void Game::savePlacedLot(const std::string& name, std::uint8_t type) {
         built.alphaSize = ground->alphaSize;
         built.paintIds = ground->paintIds;
         built.roads = ground->roads;
-        built.beachLots = ground->beachLots;
     }
     tool.saved = std::async(std::launch::async, [built = std::move(built), light = hood_.times.now().terrain, night = hood_.times.atNight,
                                                  assets = assets_, imposterZOffset = hood_.stats.imposterZOffset, season = hood_.stats.season,
+                                                 deepenSea = options_.smoothLotSkirts,
                                                  lock = options_.lock, hoodFolder = openFolder_, hoodFile = openPackage_,
                                                  lotFile = lotFileOf(openFolder_, tool.id), data = moveLot_.data.get(), id = tool.id, spot = tool.spot,
                                                  size = tool.size, catalogLot = tool.catalogLot, household = tool.household,
@@ -535,6 +537,10 @@ void Game::savePlacedLot(const std::string& name, std::uint8_t type) {
             writer.commit();
             // The placed lot is shown without building the neighborhood again.
             if (data->paints && built.columns > 0 && assets.valid()) {
+                if (deepenSea) {
+                    built.beachLots = app::beachLotsOf(hood);
+                }
+                out.beachLots = built.beachLots;
                 out.ground = ts2::scene::repaintGround(built, sceneTerrain(hood.terrain), sceneRoads(hood.objects), *data->paints, light);
                 out.night = night;
                 plantChanges(flora, hood.objects.flora, out.plants);
@@ -646,6 +652,7 @@ bool Game::showNewLot(app::MoveLotTool::Placed& placed) {
 
 bool Game::buildNeverEnteredLot(std::uint32_t id, const std::filesystem::path& file) {
     unsavedNewLot_.reset();
+    builtNewLot_ = false;
     std::vector<std::uint8_t> before = readWhole(file);
     if (before.empty() || options_.lock == nullptr) {
         return true;
@@ -676,6 +683,7 @@ bool Game::buildNeverEnteredLot(std::uint32_t id, const std::filesystem::path& f
         writer.add(file, ts2::dbpf::writeImage(*built), ts2::content::SaveTarget::Replace);
         writer.commit();
         unsavedNewLot_ = std::move(before);
+        builtNewLot_ = true;
         ts2::diag::info(std::format("built lot {} from {}", id, name));
         return true;
     } catch (const std::exception& ex) {
@@ -686,6 +694,41 @@ bool Game::buildNeverEnteredLot(std::uint32_t id, const std::filesystem::path& f
                                      ex.what()),
                          pf::mouseFocus());
         return false;
+    }
+}
+
+void Game::reshapeMovedBeach(std::uint32_t id, const std::filesystem::path& file) {
+    if (options_.lock == nullptr) {
+        return;
+    }
+    try {
+        const auto lot = static_cast<std::int32_t>(id);
+        ts2::dbpf::Package descriptions{openPackage_};
+        const auto entry = std::find_if(descriptions.entries().begin(), descriptions.entries().end(), [&](const auto& e) {
+            return e.key.type == ts2::nhood::kLotDescriptionType && e.key.instance == id;
+        });
+        if (entry == descriptions.entries().end() || !ts2::sim::beachMoved(ts2::nhood::parseLotDescription(descriptions.read(*entry)).flags)) {
+            return;
+        }
+        std::vector<std::uint8_t> before = readWhole(file);
+        std::string why;
+        const auto hood = ts2::sim::readMoveHood(ts2::dbpf::readImage(readWhole(openPackage_)), why);
+        if (!hood) {
+            throw std::runtime_error(why);
+        }
+        ts2::content::Lot content = ts2::content::loadLot(file);
+        ts2::dbpf::PackageImage package = ts2::dbpf::readImage(before);
+        if (!ts2::sim::reshapeMovedBeach(content, *hood, lot) || ts2::content::putBuildRecords(package, content) == 0) {
+            throw std::runtime_error("its ground can't be changed");
+        }
+        ts2::sim::clearBeachMoved(package);
+        ts2::content::SaveWriter writer(*options_.lock);
+        writer.add(file, ts2::dbpf::writeImage(package), ts2::content::SaveTarget::Replace);
+        writer.commit();
+        unsavedNewLot_ = std::move(before);
+        ts2::diag::info(std::format("made the beach of lot {} again where it stands now", id));
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::format("the beach of lot {}, which was moved, stays as it was: {}", id, ex.what()));
     }
 }
 

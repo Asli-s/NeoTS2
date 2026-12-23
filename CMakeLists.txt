@@ -413,6 +413,8 @@ add_library(ts2sim
     src/sim/lot_save_types.cpp
     src/sim/look_at.cpp
     src/sim/ground_click.cpp
+    src/sim/beach_objects.cpp
+    src/sim/beach_shape.cpp
     src/sim/route_portals.cpp
     src/sim/step_over.cpp
     src/sim/pie_menu.cpp

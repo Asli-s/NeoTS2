@@ -45,6 +45,39 @@ void writeFloat(std::vector<std::uint8_t>& elements, std::size_t at, float v) {
     }
 }
 
+// The place of a corner's height in the height grid's elements. Empty off the grid.
+std::optional<std::size_t> cornerIndex(const Lot& lot, const array3d::Array3D& grid, const TerrainCorner& c) {
+    const WorldBounds b = lot.worldBounds.value_or(WorldBounds{});
+    const std::int32_t l = gridIndex(lot, c.level), x = c.x - b.minX, y = c.y - b.minY;
+    if (grid.elementSize != 4 || !grid.contains(l, x, y)) {
+        return std::nullopt;
+    }
+    return (static_cast<std::size_t>(l) * grid.width + static_cast<std::size_t>(x)) * grid.height + static_cast<std::size_t>(y);
+}
+
+float cornerHeight(const Lot& lot, const TerrainCorner& c) {
+    const auto g = lot.grids.find(kFloorHeightGridInstance);
+    if (g == lot.grids.end()) {
+        return 0;
+    }
+    const auto at = cornerIndex(lot, g->second, c);
+    float h = 0;
+    if (at && (*at + 1) * 4 <= g->second.elements.size()) {
+        std::memcpy(&h, g->second.elements.data() + *at * 4, 4);
+    }
+    return h;
+}
+
+void putCornerHeight(Lot& lot, const TerrainCorner& c, float h) {
+    const auto g = lot.grids.find(kFloorHeightGridInstance);
+    if (g == lot.grids.end()) {
+        return;
+    }
+    if (const auto at = cornerIndex(lot, g->second, c)) {
+        writeFloat(g->second.elements, *at * 4, h);
+    }
+}
+
 std::int32_t readInt(std::span<const std::uint8_t> e, std::size_t index) {
     std::int32_t v = kNone;
     if ((index + 1) * 4 <= e.size()) {
@@ -108,29 +141,157 @@ void TerrainChanges::toggle(Lot& lot) {
     }
 }
 
+namespace {
+
+// A ground corner whose height changed, and the height it had, which decides whether it was wet. Without
+// one the corner is made pond.
+struct MovedCorner {
+    std::int32_t x = 0, y = 0;
+    std::optional<float> before;
+};
+
+// Works pond water out again after ground corners moved. Wet corners join their pond, whose water
+// settles under the lowest dry ground round it.
+void refloodWater(Lot& lot, const std::vector<MovedCorner>& corners, TerrainChanges& changes) {
+    auto w = lot.flatGrids.find(kWaterHeightGridInstance);
+    if (w == lot.flatGrids.end() || w->second.elementSize != 4) {
+        return;
+    }
+    auto& grid = w->second;
+    const auto inGrid = [&](std::int32_t x, std::int32_t y) {
+        return x >= 0 && y >= 0 && static_cast<std::uint32_t>(x) < grid.width && static_cast<std::uint32_t>(y) < grid.height;
+    };
+    const auto water = [&](std::int32_t x, std::int32_t y) { return inGrid(x, y) ? grid.f32(x, y).value_or(0.0f) : 0.0f; };
+    const auto setWater = [&](std::int32_t x, std::int32_t y, float v) {
+        if (inGrid(x, y)) {
+            writeFloat(grid.elements, (static_cast<std::size_t>(y) * grid.width + x) * 4, v);
+        }
+    };
+    const auto terrain = [&](std::int32_t x, std::int32_t y) { return cornerHeight(lot, {x, y, 0}); };
+    const auto wet = [&](std::int32_t x, std::int32_t y) { return terrain(x, y) - water(x, y) <= kWetReach; };
+    struct Entry {
+        std::int32_t x, y;
+        float terrain, before, after;
+        bool visited = false, pond = false;
+    };
+    std::vector<Entry> list;
+    std::map<std::pair<std::int32_t, std::int32_t>, std::size_t> listed;  // each corner's place in the list
+    const auto add = [&](std::int32_t x, std::int32_t y, bool pond) {
+        listed.emplace(std::pair{x, y}, list.size());
+        list.push_back({x, y, terrain(x, y), water(x, y), water(x, y), false, pond});
+    };
+    for (const auto& c : corners) {
+        if (!inGrid(c.x, c.y) || listed.contains({c.x, c.y})) {
+            continue;
+        }
+        add(c.x, c.y, !c.before);
+        if (c.before) {
+            Entry& e = list.back();
+            if (!(*c.before - e.before <= kWetReach)) {
+                e.after = e.terrain - kWaterUnderDryGround;
+                setWater(e.x, e.y, e.after);
+            }
+            e.pond = e.terrain - e.after <= kWetReach;
+        }
+    }
+    // The pass reaches the corners it adds too, so the whole wet patch is listed in one.
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        for (const auto& [dx, dy] : kNeighbours) {
+            const std::int32_t nx = list[i].x + dx, ny = list[i].y + dy;
+            if (inGrid(nx, ny) && !listed.contains({nx, ny}) && wet(nx, ny)) {
+                add(nx, ny, true);
+            }
+        }
+    }
+    const std::size_t count = list.size();
+    for (std::size_t i = 0; i < count; ++i) {
+        if (list[i].visited) {
+            continue;
+        }
+        if (!list[i].pond) {
+            list[i].visited = true;
+            continue;
+        }
+        std::vector<std::size_t> group{i};
+        list[i].visited = true;
+        float lowest = std::numeric_limits<float>::max();
+        for (std::size_t g = 0; g < group.size(); ++g) {
+            const Entry here = list[group[g]];
+            for (const auto& [dx, dy] : kNeighbours) {
+                const std::int32_t nx = here.x + dx, ny = here.y + dy;
+                if (!inGrid(nx, ny)) {
+                    continue;
+                }
+                if (!listed.contains({nx, ny})) {
+                    add(nx, ny, false);
+                }
+                const std::size_t index = listed.at({nx, ny});
+                Entry& at = list[index];
+                if (at.pond) {
+                    if (!at.visited) {
+                        at.visited = true;
+                        group.push_back(index);
+                    }
+                } else {
+                    lowest = std::min(lowest, at.terrain);
+                }
+            }
+        }
+        const float level = lowest - kWetReach;
+        for (const std::size_t g : group) {
+            Entry& e = list[g];
+            e.after = e.terrain - level <= kWetReach ? level : e.terrain - kWaterUnderDryGround;
+            setWater(e.x, e.y, e.after);
+        }
+    }
+    for (Entry& e : list) {
+        if (wet(e.x, e.y)) {
+            continue;
+        }
+        e.after = e.terrain - kWaterUnderDryGround;
+        for (const auto& [dx, dy] : kNeighbours) {
+            const std::int32_t nx = e.x + dx, ny = e.y + dy;
+            if (inGrid(nx, ny) && wet(nx, ny)) {
+                e.after = water(nx, ny) - kShoreDrop;
+                break;
+            }
+        }
+        setWater(e.x, e.y, e.after);
+    }
+    for (const Entry& e : list) {
+        if (e.after != e.before) {
+            changes.noteWater(e.x, e.y, e.before, e.after);
+        }
+    }
+}
+
+} // namespace
+
+void setGround(Lot& lot, const std::vector<GroundHeight>& corners, TerrainChanges& changes) {
+    std::vector<MovedCorner> moved;
+    moved.reserve(corners.size());
+    for (const GroundHeight& c : corners) {
+        const TerrainCorner at{c.x, c.y, 0};
+        const float before = cornerHeight(lot, at);
+        moved.push_back({c.x, c.y, before});
+        changes.noteHeight(at, before, c.height);
+        putCornerHeight(lot, at, c.height);
+    }
+    refloodWater(lot, moved, changes);
+}
+
 TerrainEdit::TerrainEdit(Lot& lot, const WallManager& walls, const BuildScripts& scripts, TerrainObjects objects, TerrainChanges& changes,
                          std::optional<std::uint8_t> beachSide)
     : lot_(lot), walls_(walls), scripts_(scripts), objects_(std::move(objects)), changes_(changes), bounds_(lot.worldBounds.value_or(WorldBounds{})),
       beachSide_(beachSide) {}
 
 float TerrainEdit::height(const TerrainCorner& c) const {
-    const auto g = lot_.grids.find(kFloorHeightGridInstance);
-    if (g == lot_.grids.end() || g->second.elementSize != 4) {
-        return 0;
-    }
-    const std::int32_t l = gridIndex(lot_, c.level), x = c.x - bounds_.minX, y = c.y - bounds_.minY;
-    return g->second.contains(l, x, y) ? g->second.f32(l, x, y, 0) : 0.0f;
+    return cornerHeight(lot_, c);
 }
 
 void TerrainEdit::put(const TerrainCorner& c, float h) {
-    const auto g = lot_.grids.find(kFloorHeightGridInstance);
-    if (g == lot_.grids.end() || g->second.elementSize != 4 || !cornerInLot(c)) {
-        return;
-    }
-    auto& grid = g->second;
-    const std::int32_t l = gridIndex(lot_, c.level), x = c.x - bounds_.minX, y = c.y - bounds_.minY;
-    if (grid.contains(l, x, y)) {
-        writeFloat(grid.elements, ((static_cast<std::size_t>(l) * grid.width + x) * grid.height + y) * 4, h);
+    if (cornerInLot(c)) {
+        putCornerHeight(lot_, c, h);
     }
 }
 
@@ -483,7 +644,7 @@ void TerrainEdit::platformAdded(const TerrainCorner& c, float h) {
         write(below, h - kGap);
         push(below, h - kGap);
         if (below.level == 0) {
-            reflood({below}, terrainBefore);
+            refloodWater(lot_, {{below.x, below.y, terrainBefore}}, changes_);
         }
     }
     setHeight(c, h);
@@ -745,7 +906,7 @@ void TerrainEdit::putGround(const TerrainCorner& c, float h) {
     }
     const float before = height(c);
     write(c, h);
-    reflood({c}, before);
+    refloodWater(lot_, {{c.x, c.y, before}}, changes_);
 }
 
 void TerrainEdit::digGround(const TerrainCorner& c, float h) {
@@ -755,7 +916,11 @@ void TerrainEdit::digGround(const TerrainCorner& c, float h) {
 }
 
 void TerrainEdit::floodPond(const std::vector<TerrainCorner>& corners) {
-    reflood(corners, std::nullopt);
+    std::vector<MovedCorner> pond;
+    for (const TerrainCorner& c : corners) {
+        pond.push_back({c.x, c.y, std::nullopt});
+    }
+    refloodWater(lot_, pond, changes_);
 }
 
 void TerrainEdit::putCorner(const TerrainCorner& c, float h, bool floorsHeldAbove) {
@@ -764,121 +929,7 @@ void TerrainEdit::putCorner(const TerrainCorner& c, float h, bool floorsHeldAbov
     }
     const float before = height({c.x, c.y, 0});
     setHeight(c, h, floorsHeldAbove);
-    reflood({{c.x, c.y, 0}}, before);
-}
-
-// Works pond water out again after ground corners moved. Wet corners join their pond, whose water
-// settles under the lowest dry ground round it.
-void TerrainEdit::reflood(const std::vector<TerrainCorner>& corners, std::optional<float> terrainBefore) {
-    auto w = lot_.flatGrids.find(kWaterHeightGridInstance);
-    if (w == lot_.flatGrids.end() || w->second.elementSize != 4) {
-        return;
-    }
-    auto& grid = w->second;
-    const auto inGrid = [&](std::int32_t x, std::int32_t y) {
-        return x >= 0 && y >= 0 && static_cast<std::uint32_t>(x) < grid.width && static_cast<std::uint32_t>(y) < grid.height;
-    };
-    const auto water = [&](std::int32_t x, std::int32_t y) { return inGrid(x, y) ? grid.f32(x, y).value_or(0.0f) : 0.0f; };
-    const auto setWater = [&](std::int32_t x, std::int32_t y, float v) {
-        if (inGrid(x, y)) {
-            writeFloat(grid.elements, (static_cast<std::size_t>(y) * grid.width + x) * 4, v);
-        }
-    };
-    const auto terrain = [&](std::int32_t x, std::int32_t y) { return height({x, y, 0}); };
-    const auto wet = [&](std::int32_t x, std::int32_t y) { return terrain(x, y) - water(x, y) <= kWetReach; };
-    struct Entry {
-        std::int32_t x, y;
-        float terrain, before, after;
-        bool visited = false, pond = false;
-    };
-    std::vector<Entry> list;
-    std::map<std::pair<std::int32_t, std::int32_t>, std::size_t> listed;  // each corner's place in the list
-    const auto add = [&](std::int32_t x, std::int32_t y, bool pond) {
-        listed.emplace(std::pair{x, y}, list.size());
-        list.push_back({x, y, terrain(x, y), water(x, y), water(x, y), false, pond});
-    };
-    for (const auto& c : corners) {
-        if (inGrid(c.x, c.y) && !listed.contains({c.x, c.y})) {
-            add(c.x, c.y, !terrainBefore);
-        }
-    }
-    if (terrainBefore && !list.empty()) {
-        Entry& e = list.front();
-        if (!(*terrainBefore - e.before <= kWetReach)) {
-            e.after = e.terrain - kWaterUnderDryGround;
-            setWater(e.x, e.y, e.after);
-        }
-        e.pond = e.terrain - e.after <= kWetReach;
-    }
-    // The pass reaches the corners it adds too, so the whole wet patch is listed in one.
-    for (std::size_t i = 0; i < list.size(); ++i) {
-        for (const auto& [dx, dy] : kNeighbours) {
-            const std::int32_t nx = list[i].x + dx, ny = list[i].y + dy;
-            if (inGrid(nx, ny) && !listed.contains({nx, ny}) && wet(nx, ny)) {
-                add(nx, ny, true);
-            }
-        }
-    }
-    const std::size_t count = list.size();
-    for (std::size_t i = 0; i < count; ++i) {
-        if (list[i].visited) {
-            continue;
-        }
-        if (!list[i].pond) {
-            list[i].visited = true;
-            continue;
-        }
-        std::vector<std::size_t> group{i};
-        list[i].visited = true;
-        float lowest = std::numeric_limits<float>::max();
-        for (std::size_t g = 0; g < group.size(); ++g) {
-            const Entry here = list[group[g]];
-            for (const auto& [dx, dy] : kNeighbours) {
-                const std::int32_t nx = here.x + dx, ny = here.y + dy;
-                if (!inGrid(nx, ny)) {
-                    continue;
-                }
-                if (!listed.contains({nx, ny})) {
-                    add(nx, ny, false);
-                }
-                const std::size_t index = listed.at({nx, ny});
-                Entry& at = list[index];
-                if (at.pond) {
-                    if (!at.visited) {
-                        at.visited = true;
-                        group.push_back(index);
-                    }
-                } else {
-                    lowest = std::min(lowest, at.terrain);
-                }
-            }
-        }
-        const float level = lowest - kWetReach;
-        for (const std::size_t g : group) {
-            Entry& e = list[g];
-            e.after = e.terrain - level <= kWetReach ? level : e.terrain - kWaterUnderDryGround;
-            setWater(e.x, e.y, e.after);
-        }
-    }
-    for (Entry& e : list) {
-        if (wet(e.x, e.y)) {
-            continue;
-        }
-        e.after = e.terrain - kWaterUnderDryGround;
-        for (const auto& [dx, dy] : kNeighbours) {
-            const std::int32_t nx = e.x + dx, ny = e.y + dy;
-            if (inGrid(nx, ny) && wet(nx, ny)) {
-                e.after = water(nx, ny) - kShoreDrop;
-                break;
-            }
-        }
-        setWater(e.x, e.y, e.after);
-    }
-    for (const Entry& e : list) {
-        if (e.after != e.before) {
-            changes_.noteWater(e.x, e.y, e.before, e.after);
-        }
-    }
+    refloodWater(lot_, {{c.x, c.y, before}}, changes_);
 }
 
 // One corner to `h`: refused under a pond's water or by the check, else set.
@@ -898,7 +949,7 @@ bool TerrainEdit::flattenOne(const TerrainCorner& c, float h, std::vector<Terrai
     if (ok && height(c) != h) {
         const float before = height({c.x, c.y, 0});
         setHeight(c, h);
-        reflood({{c.x, c.y, 0}}, before);
+        refloodWater(lot_, {{c.x, c.y, before}}, changes_);
     }
     return ok;
 }

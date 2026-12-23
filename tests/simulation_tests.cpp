@@ -7,6 +7,7 @@
 #include "formats/business.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "sim/in_view.hpp"
+#include "sim/beach_shape.hpp"
 #include "sim/lot_place.hpp"
 #include "sim/animation.hpp"
 #include "sim/ground_click.hpp"
@@ -2683,6 +2684,105 @@ void movedLotsFollowTheGameRules() {
     // The old spot's far corner goes flat, the new one takes the lot's height.
     CHECK(hood.terrain.heights[4 * 17 + 8] == 99.9375f);
     CHECK(hood.terrain.heights[10 * 17 + 8] == 100.9375f);
+}
+
+void aBeachGoesDownToTheSeaFloor() {
+    std::map<std::pair<std::int32_t, std::int32_t>, float> put;
+    ts2::sim::shapeBeach(3, 30, 40, -1.5f, [&](std::int32_t x, std::int32_t y, float h) { put[{x, y}] = h; });
+    CHECK(put.size() == 29u * 20u);
+    CHECK(put.at({1, 39}) == -4.5f && put.at({29, 32}) == -4.5f);
+    CHECK(put.at({5, 31}) == -2.8125f && put.at({5, 30}) == -2.4375f && put.at({5, 29}) == -1.875f && put.at({5, 28}) == -1.5f);
+    CHECK(put.at({5, 20}) == -1.5f && !put.contains({5, 19}) && !put.contains({5, 40}) && !put.contains({0, 30}));
+}
+
+void aSavedLotKeepsItsCornerHeights() {
+    ts2::content::Lot lot;
+    auto& grid = lot.grids[ts2::content::kFloorHeightGridInstance];
+    grid.width = 21;
+    grid.height = 11;
+    grid.levels = 1;
+    grid.elementSize = 4;
+    grid.elements.assign(21 * 11 * 4, 0);
+    const float raised = 1.5f;
+    std::memcpy(grid.at(0, 20, 0).data(), &raised, 4);
+    ts2::nhood::LotInfoRecord info;
+    info.width = 2;
+    info.depth = 1;
+    ts2::dbpf::PackageImage package;
+    package.resources.push_back(ts2::dbpf::storeResource({ts2::nhood::kLotInfoType, 0xFFFFFFFF, 0, 0}, ts2::nhood::writeLotInfo(info)));
+    CHECK(ts2::sim::putCornerHeights(package, lot) && !ts2::sim::putCornerHeights(package, lot));
+    const auto& stored = package.resources[0];
+    const auto kept = ts2::nhood::readLotInfo(stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes);
+    const std::vector<std::uint32_t> corners{0, 0, std::bit_cast<std::uint32_t>(raised), 0, 0, 0};
+    CHECK(kept && kept->values == corners);
+    grid.width = 31;
+    CHECK(!ts2::sim::putCornerHeights(package, lot));
+}
+
+ts2::sim::MoveHood smallBeachHood() {
+    ts2::sim::MoveHood hood = smallMoveHood();
+    hood.terrain.seaLevel = 99.0f;
+    for (std::size_t y = 0; y < 17; ++y) {
+        hood.terrain.heights[y * 17 + 11] = 98.8f;
+    }
+    return hood;
+}
+
+void anEmptyBeachLotStandsOnlyAtTheSea() {
+    ts2::sim::MoveHood hood = smallBeachHood();
+    const ts2::sim::CatalogRules catalog{[](std::uint32_t) { return true; }, [](std::uint32_t) { return true; }};
+    const auto size = ts2::sim::emptyLotSize(16);
+    CHECK(size && size->beach && size->width == 5 && size->depth == 3);
+    CHECK(ts2::sim::checkEmptyLotSpot(hood, *size, {6, 8, 0}, catalog, 0.36f).ok);
+    CHECK(!ts2::sim::checkEmptyLotSpot(hood, *ts2::sim::emptyLotSize(5), {6, 8, 0}, catalog, 0.36f).ok);
+    ts2::sim::MoveHood dry = hood;
+    dry.terrain.seaLevel = 98.0f;
+    CHECK(!ts2::sim::checkEmptyLotSpot(dry, *size, {6, 8, 0}, catalog, 0.36f).ok);
+
+    CHECK(ts2::sim::placeEmptyLot(hood, 2, *size, {6, 8, 0}, "Beach", 0, catalog, {18.0f, 8}));
+    CHECK(hood.lots.at(2).own.flags == 0x20A0);
+    const auto height = [&](std::size_t x, std::size_t y) { return hood.terrain.heights[y * 17 + x]; };
+    CHECK(height(11, 9) == 96.0f && height(10, 9) == 99.0f && height(9, 9) == 99.0f && height(5, 9) == 99.9375f);
+    CHECK(height(11, 6) == 98.8f);
+}
+
+void aMovedBeachLotTakesTheNewShore() {
+    ts2::sim::MoveHood hood = smallBeachHood();
+    auto& d = hood.lots.at(1);
+    d.own.width = 6;
+    d.own.depth = 3;
+    d.own.flags = 0x80;
+    CHECK(!ts2::sim::beachMoved(d.own.flags) && ts2::sim::beachMoved(d.own.flags | 0x120));
+    d.x = 5;
+    d.y = 8;
+    hood.terrain.heights[8 * 17 + 11] = 96.0f;
+    hood.terrain.heights[9 * 17 + 11] = 97.0f;
+    ts2::content::Lot lot;
+    auto& grid = lot.grids[ts2::content::kFloorHeightGridInstance];
+    grid.width = 61;
+    grid.height = 31;
+    grid.levels = 1;
+    grid.elementSize = 4;
+    grid.elements.assign(61 * 31 * 4, 0);
+    auto& water = lot.flatGrids[ts2::content::kWaterHeightGridInstance];
+    water.width = 61;
+    water.height = 31;
+    water.elementSize = 4;
+    for (int i = 0; i < 61 * 31; ++i) {
+        const float under = -0.5f;
+        const auto* bytes = reinterpret_cast<const std::uint8_t*>(&under);
+        water.elements.insert(water.elements.end(), bytes, bytes + 4);
+    }
+    CHECK(ts2::sim::reshapeMovedBeach(lot, hood, 1));
+    const auto close = [](float a, float b) { return std::fabs(a - b) < 0.001f; };
+    CHECK(grid.f32(0, 60, 0, 0) == 96.0f - 99.9375f);
+    CHECK(close(grid.f32(0, 60, 5, 0), 96.5f - 99.9375f));
+    CHECK(close(grid.f32(0, 55, 0, 0), (96.0f + 99.9375f) / 2 - 99.9375f));
+    CHECK(close(grid.f32(0, 59, 5, 0), -3.9375f) && close(grid.f32(0, 41, 5, 0), -0.9375f) && grid.f32(0, 39, 5, 0) == 0);
+    CHECK(close(water.f32(59, 5).value_or(0), -4.4375f));
+
+    d.own.width = 7;
+    CHECK(!ts2::sim::reshapeMovedBeach(lot, hood, 1));
 }
 
 // A new lot that takes an old lot's id doesn't take over the business it ran.
@@ -5627,6 +5727,10 @@ std::vector<Test> simulationTests() {
         {"game-wide store reads a new folder's record", gameWideStoreReadsANewFoldersRecord},
         {"moved lots follow the game's rules", movedLotsFollowTheGameRules},
         {"a renamed lot keeps its other texts", aRenamedLotKeepsItsOtherTexts},
+        {"a saved lot keeps its corner heights", aSavedLotKeepsItsCornerHeights},
+        {"a beach goes down to the sea floor", aBeachGoesDownToTheSeaFloor},
+        {"an empty beach lot stands only at the sea", anEmptyBeachLotStandsOnlyAtTheSea},
+        {"a moved beach lot takes the new shore", aMovedBeachLotTakesTheNewShore},
         {"a lot is packed as the game does", aLotIsPackedAsTheGameDoes},
         {"a household is packed with its relatives", aHouseholdIsPackedWithItsRelatives},
         {"decorations place by the game's rules", decorationsPlaceByTheGameRules},

@@ -2,7 +2,7 @@
 
 // The neighborhood ground the Move or Rotate Lot tool works on (see lot_move.hpp): heights, the lots
 // and the objects on it, looked up the way the game's neighborhood looks them up. Used by the lot
-// move, lot place, lot first entry and decoration place code only.
+// move, lot place, lot first entry, beach shape and decoration place code only.
 
 #include "sim/lot_move.hpp"
 
@@ -111,14 +111,22 @@ bool groupElevation(const Ground& ground, const std::vector<std::size_t>& roads,
 void flattenRoads(Ground& ground, const std::vector<std::size_t>& roads, float elevation);
 
 // The game's spot test before the road sides and the ground (see checkLotSpot), for `lot` (0 for a
-// new empty lot). Fills the sides of the spot whose edge row is a full row of road.
-bool spotFits(const Ground& ground, std::int32_t lot, const TileRect& r, const CatalogRules& catalog, float maxSlope, std::array<bool, 4>& roadSides);
+// new empty lot). Fills the sides of the spot whose edge row is a full row of road. A beach lot may have
+// corners under the sea.
+bool spotFits(const Ground& ground, std::int32_t lot, const TileRect& r, bool beach, const CatalogRules& catalog, float maxSlope,
+              std::array<bool, 4>& roadSides);
 
 // Takes away the plants and decorations under a rect that a lot removes.
 void clearPlants(Ground& ground, const TileRect& r, const CatalogRules& catalog);
 
 // Grades the roads around a lot rect into it (the game's re-grade after a lot is placed).
 void gradeRoadsAround(Ground& ground, const TileRect& rect);
+
+// The height a lot's own ground corner takes for `height`: the nearest multiple of 3/16 (ties to even).
+float roundCorner(double height);
+
+// The neighborhood corner a lot stands over with its own corner (i, j), in neighborhood tiles.
+Vertex lotCornerAt(const nhood::LotDescriptionRecord& lot, std::int32_t i, std::int32_t j);
 
 // The road piece corners that must take a corner's height with it: the corner across the road.
 std::vector<Vertex> roadPartners(const Ground& ground, std::size_t road, const Vertex& corner);

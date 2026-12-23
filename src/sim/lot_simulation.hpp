@@ -88,6 +88,9 @@ public:
     // trip, global 0x2C "Lot Entry Method" becomes 1, which sends the arriving lot's scripts down
     // their path that brings the travellers in. Without a trip it keeps its saved value.
     void enterLot(const World::LotTrip& trip);
+    // The lot was just built from its template and never entered before: a beach lot then gets the
+    // objects along its sea (see makeBeachObjects). Call it from beforeLoad.
+    void setNewLot() { newLot_ = true; }
 
     // True when the game saves the lot and the neighborhood as soon as the lot is built, before its
     // first tick: after a move-in, and on the first load of a lot that holds an import signature
@@ -305,6 +308,7 @@ private:
     std::unordered_set<std::int16_t> madeAsLoaded_;
     std::optional<std::uint32_t> movingIn_;  // the family moveIn set
     bool imported_ = false;                  // the lot loaded with an import signature
+    bool newLot_ = false;                    // set by setNewLot
     World world_;
     Vm vm_;
     std::uint32_t installedPacks_ = 0;

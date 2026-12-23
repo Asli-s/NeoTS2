@@ -3,6 +3,7 @@
 #include "content/nhood_catalog.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "formats/nhood_paint_rules.hpp"
+#include "scene/beach_sea_bed.hpp"
 #include "scene/neighborhood_scene.hpp"
 #include "scene/scene.hpp"
 #include "sim/lot_move.hpp"
@@ -56,6 +57,7 @@ struct MoveLotTool {
         std::string problem;
         std::optional<ReadHood> read;
         std::optional<ts2::scene::GroundRepaint> ground;
+        std::vector<ts2::scene::BeachLot> beachLots;  // those the ground was repainted with
         bool night = false;  // the ground's light map is the night one
         struct Plant {
             std::array<float, 3> from{};
@@ -161,6 +163,9 @@ ts2::nhood::LotDescription imposterDescription(const ts2::nhood::LotDescriptionR
 // the lot's own road sides turned to the spot.
 ts2::scene::Mesh lotGhost(const ts2::scene::PaintedTerrain& ground, const ts2::sim::TileRect& rect, const std::array<bool, 4>& roadSides,
                           std::uint8_t facing, float lift, int house, int road, int arrow);
+
+// Where a neighborhood's beach lots stand, for the sea bed around them.
+std::vector<ts2::scene::BeachLot> beachLotsOf(const ts2::sim::MoveHood& hood);
 
 // The point of the ground the camera's ray from `eye` along `ray` hits first, none when it misses.
 std::optional<std::array<float, 3>> hoodGroundHit(const ts2::scene::PaintedTerrain& ground, const std::array<float, 3>& eye, const std::array<float, 3>& ray);
