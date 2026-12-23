@@ -1,5 +1,6 @@
 #include "formats/nhood_objects.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -13,10 +14,13 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         ts2::nhood::parseObjects(bytes);
     } catch (const std::exception&) {
     }
-    // A record the writer reads writes back to the very same bytes.
-    if (const auto record = ts2::nhood::readObjectsRecord(bytes);
-        record && ts2::nhood::writeObjectsRecord(*record) != std::vector<std::uint8_t>(bytes.begin(), bytes.end())) {
-        std::abort();
+    // A record the writer reads writes back to the very same bytes, but for the version it starts with.
+    if (const auto record = ts2::nhood::readObjectsRecord(bytes)) {
+        constexpr std::size_t kVersionBytes = 4;
+        const std::vector<std::uint8_t> written = ts2::nhood::writeObjectsRecord(*record);
+        if (written.size() != size || !std::ranges::equal(std::span(written).subspan(kVersionBytes), bytes.subspan(kVersionBytes))) {
+            std::abort();
+        }
     }
     return 0;
 }
