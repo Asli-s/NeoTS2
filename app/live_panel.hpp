@@ -153,6 +153,7 @@ public:
         rewards_.mouseAt(x, y);
         majorPopup_.mouseAt(x, y);
     }
+    bool takeMementos() { return simology_.takeMementos(); }
     // Simology's bio text box while its popup shows, and the bio as edited since the last call.
     DescriptionBox* textBox() { return simology_.textBox(); }
     std::optional<std::pair<std::int16_t, std::string>> takeBioEdit() { return simology_.takeBioEdit(); }

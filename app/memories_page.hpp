@@ -35,6 +35,9 @@ public:
     // it was one.
     bool clicked(int window);
 
+    // True once after a click on the button of the Sim's vacation mementos.
+    bool takeMementos() { return std::exchange(mementos_, false); }
+
     // Shows the "maximized" art (wants open) or the "minimized" one.
     void setMaximized(bool maximized);
 
@@ -67,6 +70,7 @@ private:
     ts2::ui::Screen* screen_ = nullptr;
     int page_ = -1;
     bool expanded_ = false;
+    bool mementos_ = false;
     int pageNumber_ = 0;
     std::vector<Memory> memories_;
     std::vector<Thumbnail> collapsed_, expandedThumbs_;

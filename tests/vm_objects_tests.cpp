@@ -1,6 +1,7 @@
 // Primitives that find, make, compare and remove objects, neighbors and relationships.
 #include "content/building_value.hpp"
 #include "content/trip_booking.hpp"
+#include "content/vacation_mementos.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "formats/qfs.hpp"
 #include "sim/lot_clearing.hpp"
@@ -4897,6 +4898,16 @@ void vacationPlannerWaitsForThePlan() {
     CHECK(w.controller->thread.temps[0] == 7);
 }
 
+void mementosFillTheSuitcase() {
+    using ts2::content::suitcaseFor;
+    using ts2::content::travelerRank;
+    CHECK(suitcaseFor(0) == 0 && suitcaseFor(11) == 0 && suitcaseFor(12) == 1 && suitcaseFor(22) == 1 && suitcaseFor(23) == 2);
+    CHECK(suitcaseFor(33) == 2 && suitcaseFor(34) == 3 && suitcaseFor(44) == 3 && suitcaseFor(45) == 4);
+    const std::vector<int> steps{0, 2, 5, 8, 10, 12, 15, 20, 30, 40, 42};
+    CHECK(travelerRank(steps, 0) == 0 && travelerRank(steps, 1) == 0 && travelerRank(steps, 2) == 1 && travelerRank(steps, 41) == 9);
+    CHECK(travelerRank(steps, 45) == 10 && travelerRank({}, 5) == 0);
+}
+
 void vacationBenefitsGoToTheirSims() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({dialog(0x4A, 0x00)}));
@@ -6440,6 +6451,7 @@ std::vector<Test> vmObjectTests() {
         {"vacation airfares", vacationAirfares},
         {"characters use their template's names", charactersUseTheirTemplatesNames},
         {"vacation benefits go to their Sims", vacationBenefitsGoToTheirSims},
+        {"mementos fill the suitcase", mementosFillTheSuitcase},
         {"lots open with the household's funds", lotsOpenWithTheHouseholdsFunds},
         {"lots on sale and owned", lotsOnSaleAndOwned},
         {"lot deals wait for the pick", lotDealsWaitForThePick},

@@ -100,6 +100,8 @@ public:
     void setChoosersWithoutPlus(const std::set<std::uint32_t>& choosers);
     const GameOptionsPanel& gameOptions() const { return gameOptions_; }
     GameOptionsPanel& gameOptions() { return gameOptions_; }
+    // True once after a click on the button of the shown Sim's vacation mementos.
+    bool takeMementos() { return panel_.takeMementos(); }
     std::optional<bool> takeFreeWill() { return gameOptions_.takeFreeWill(); }
     void setFreeWill(bool on) { gameOptions_.setFreeWill(on); }
     // A balloon's picture of an object, using its image `index`. None when the object has no picture.

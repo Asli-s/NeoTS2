@@ -41,7 +41,7 @@ constexpr std::uint32_t kThumbnailScript = 0x4906500A;
 constexpr std::uint32_t kCollapsed = 0x1000, kExpanded = 0x2000;
 constexpr std::uint32_t kCollapsedArea = 0x1006, kExpandedArea = 0x2006;
 constexpr std::uint32_t kPrevious[] = {0x1004, 0x2004}, kNext[] = {0x1005, 0x2005}, kScrollBars[] = {0x1008, 0x2008};
-constexpr std::uint32_t kExpand = 0x1009, kCollapse = 0x2009;
+constexpr std::uint32_t kExpand = 0x1009, kCollapse = 0x2009, kMementos = 0x100D;
 constexpr std::uint32_t kMaximizedArt[] = {0xA1, 0xB1}, kMinimizedArt[] = {0xA2, 0xB2};
 // The Constants Table: six columns 2 pixels apart, one row collapsed and four expanded.
 constexpr std::size_t kColumns = 6, kCollapsedRows = 1, kExpandedRows = 4;
@@ -126,6 +126,9 @@ bool MemoriesPage::clicked(int window) {
         pageNumber_ = std::max(0, pageNumber_ - 1);
     } else if (id == kNext[0] || id == kNext[1]) {
         ++pageNumber_;
+    } else if (id == kMementos) {
+        mementos_ = true;
+        return true;
     } else if (id == kExpand || id == kCollapse) {
         expanded_ = id == kExpand;
     } else {

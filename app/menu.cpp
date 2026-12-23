@@ -1269,6 +1269,7 @@ void Game::updateLotRequests() {
     updateSimPicker();
     updateTripPlan();
     updateVacationBenefits();
+    updateVacationMementos();
     updateDestination();
     updateChangeAppearance();
     updatePlanOutfit();

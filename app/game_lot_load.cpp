@@ -567,6 +567,7 @@ void Game::leaveLot() {
     pausedBeforeVacationBenefits_.reset();
     vacationBenefitsAsk_.close(screen_);
     vacationBenefits_.close(screen_);
+    vacationMementos_.close(screen_);
     pausedBeforeChangeAppearance_.reset();
     changeAppearance_.close(screen_);
     pausedBeforePlanOutfit_.reset();

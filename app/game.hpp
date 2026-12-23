@@ -13,6 +13,7 @@
 #include "sim_picker_dialog.hpp"
 #include "trip_planner_dialog.hpp"
 #include "vacation_benefits_dialog.hpp"
+#include "vacation_mementos_dialog.hpp"
 #include "destination_dialog.hpp"
 #include "apartment_choice_dialog.hpp"
 #include "college_dialogs.hpp"
@@ -380,6 +381,7 @@ private:
     void updateVacationBenefits();
     void vacationBenefitsClicked(int window);
     void closeVacationBenefits();
+    void updateVacationMementos();
     std::vector<app::SimPickerDialog::Entry> simEntries(std::int16_t asker, const std::vector<std::int16_t>& neighbors);
     void destinationClicked(int window);
     std::optional<CollegePick> neighborhoodById(std::int32_t id) const;
@@ -484,7 +486,7 @@ private:
     // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
@@ -1443,6 +1445,7 @@ private:
     app::SimPickerDialog simPicker_;
     app::TripPlannerDialog tripPlanner_;
     app::VacationBenefitsDialog vacationBenefits_;
+    app::VacationMementosDialog vacationMementos_;
     app::DialogBox vacationBenefitsAsk_;
     std::map<std::size_t, std::optional<ts2::tga::Pixels>> vacationBenefitPictures_;
     std::optional<bool> pausedBeforeVacationBenefits_;

@@ -53,6 +53,7 @@ public:
     }
     // The bio popup's text box while it shows, for the mouse and the keyboard.
     DescriptionBox* textBox() { return personality_.textBox(); }
+    bool takeMementos() { return memories_.takeMementos(); }
     // The bio as edited since the last call, with whose it is.
     std::optional<std::pair<std::int16_t, std::string>> takeBioEdit() { return personality_.takeBioEdit(); }
 

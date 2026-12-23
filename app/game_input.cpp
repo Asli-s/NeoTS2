@@ -658,6 +658,13 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         }
         return true;
     }
+    if (vacationMementos_.isOpen()) {
+        cursors_.show(app::Cursors::kArrow);
+        if (const auto clicked = clickAt(ix, iy)) {
+            vacationMementos_.clicked(screen_, *clicked);
+        }
+        return true;
+    }
     if (vacationBenefits_.isOpen()) {
         cursors_.show(app::Cursors::kArrow);
         if (e.type == pf::Event::Type::MouseMotion && !vacationBenefitsAsk_.isOpen()) {

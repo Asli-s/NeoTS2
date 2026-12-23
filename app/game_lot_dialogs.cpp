@@ -497,6 +497,20 @@ void Game::updateVacationBenefits() {
     }
 }
 
+void Game::updateVacationMementos() {
+    if (!lotUi_.takeMementos() || vacationMementos_.isOpen()) {
+        return;
+    }
+    const auto* sim = lotLife_->simulation().world().find(lotLife_->selected());
+    if (sim == nullptr) {
+        return;
+    }
+    const auto text = [&](std::uint32_t entry) { return data_.text(kUiText, entry); };
+    if (vacationMementos_.open(screen_, uiWidth_, uiHeight_, sim->vacationCollectibles, text)) {
+        endCameraDrag();
+    }
+}
+
 void Game::vacationBenefitsClicked(int window) {
     constexpr std::uint32_t kYesText = 0x008E0003, kNoText = 0x008E0004;  // string ids, leakcheck: ok
     constexpr std::uint32_t kYes = 2, kNo = 3;
