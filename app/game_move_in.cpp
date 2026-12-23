@@ -36,15 +36,6 @@ std::filesystem::path lotFileOf(const std::filesystem::path& folder, std::int32_
     return folder / "Lots" / (folder.filename().u8string() + u8"_Lot" + std::filesystem::path(std::to_string(id)).u8string() + u8".package");
 }
 
-ts2::dbpf::PackageImage readPackage(const std::filesystem::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (bytes.empty()) {
-        throw std::runtime_error("a package could not be read");
-    }
-    return ts2::dbpf::readImage(bytes);
-}
-
 } // namespace
 
 void Game::moveInClicked(std::uint32_t lot) {

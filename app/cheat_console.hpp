@@ -9,7 +9,9 @@
 #include <cstdint>
 #include <cstddef>
 #include <deque>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -45,6 +47,8 @@ public:
     // Typing into the line and the keys the window uses while it is open. Enter runs the line on
     // `lot`, null outside a lot.
     void text(ts2::ui::Screen& screen, const std::string& typed);
+    // What a familyFunds line run outside a lot asks for, once.
+    std::optional<ts2::sim::FundsChange> takeFamilyFunds() { return std::exchange(familyFunds_, std::nullopt); }
     void key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim::CheatLot* lot, bool shift = false, bool ctrl = false);
 
 private:
@@ -61,6 +65,7 @@ private:
     bool eraseSelection();
 
     ts2::sim::CheatProperties& properties_;
+    std::optional<ts2::sim::FundsChange> familyFunds_;
     bool open_ = false;
     bool expanded_ = false;  // the output part is shown
     bool focused_ = false;   // typing goes to the text field

@@ -67,11 +67,14 @@ constexpr Command kCommands[] = {
     {"boolProp", "*<name:string> <value:bool>"},
     {"clear", "*Clears the text in the cheat window."},
     {"expand", "Expands or contracts the output portion of the cheat console."},
+    {"familyFunds", "Use 'familyFunds [familyName][value]' to set the amount of funds.  Use 'familyFunds [familyName] [+/-][value]' to add/subtract from current funds."},
     {"help", "[wildcard] [-all]  Logs this help output."},
     {"hide", "*Hides the cheat window."},
+    {"kaChing", "*Increases the amount of funds."},
     {"letterBox", "[X] letterbox the screen (add black borders on top and bottom). X is the letterbox value [0,0.4]. Must use 'boolProp enablePostProcessing true' first."},
     {"lockAspiration", "lockAspiration [on/off]: Locks/Unlocks the aspiration score of sims on the lot."},
     {"maxMotives", "Sets all the motives to maximum for all sims on the lot"},
+    {"motherLode", "*Increases the amount of funds."},
     {"motiveDecay", "motiveDecay [on/off]: Turns motive decay on/off for all sims on the lot "},
     {"moveObjects", "[on|off] Allows user to move objects that are normally unmoveable."},
     {"PlumbBobToggle", "Toggle the showing of plumbBob"},
@@ -238,6 +241,25 @@ CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_vie
                     }
                 }
             });
+        }
+        return result;
+    }
+    if (sameNoCase(name, "kaChing") || sameNoCase(name, "motherLode")) {
+        constexpr std::int64_t kMostFunds = 9'999'999;
+        result.ok = true;
+        if (lot != nullptr) {
+            const std::int64_t given = sameNoCase(name, "kaChing") ? 1'000 : 50'000;
+            setFunds(lot->globals, static_cast<std::int32_t>(std::min(funds(lot->globals) + given, kMostFunds)));
+        }
+        return result;
+    }
+    if (sameNoCase(name, "familyFunds")) {
+        result.ok = true;
+        const auto change = args.size() >= 3 ? readFundsChange(args[1], args[2]) : std::nullopt;
+        if (change && lot != nullptr) {
+            changeFamilyFunds(lot->world, lot->globals, *change);
+        } else {
+            result.familyFunds = change;
         }
         return result;
     }

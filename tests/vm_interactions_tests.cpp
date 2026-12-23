@@ -2,13 +2,16 @@
 #include "test_support.hpp"
 
 #include "content/animation_lists.hpp"
+#include "formats/fami.hpp"
 #include "sim/chemistry.hpp"
+#include "sim/clock.hpp"
 #include "sim/cheats.hpp"
 #include "sim/create_sim_events.hpp"
 #include "sim/create_sim_ties.hpp"
 #include "sim/create_sim_tree_layout.hpp"
 #include "sim/find_best_interaction.hpp"
 #include "sim/game_sort.hpp"
+#include "sim/hood_save_detail.hpp"
 #include "sorted_choices_data.hpp"
 #include "sorted_wants_data.hpp"
 
@@ -3159,6 +3162,7 @@ void cheatWindowRunsTheGamesCommands() {
     const std::vector<std::string> help{
         "TSCheatSystem: bloom               : [R G B X] Changes color of screen visual. RGB is color [0,1], and X is the bloom amount [0,1]. Must use 'boolProp enablePostProcessing true' first.",
         "TSCheatSystem: expand              : Expands or contracts the output portion of the cheat console.",
+        "TSCheatSystem: familyFunds         : Use 'familyFunds [familyName][value]' to set the amount of funds.  Use 'familyFunds [familyName] [+/-][value]' to add/subtract from current funds.",
         "TSCheatSystem: help                : [wildcard] [-all]  Logs this help output.",
         "TSCheatSystem: letterBox           : [X] letterbox the screen (add black borders on top and bottom). X is the letterbox value [0,0.4]. Must use 'boolProp enablePostProcessing true' first.",
         "TSCheatSystem: lockAspiration      : lockAspiration [on/off]: Locks/Unlocks the aspiration score of sims on the lot.",
@@ -3173,7 +3177,7 @@ void cheatWindowRunsTheGamesCommands() {
     result = runCheat(properties, nullptr, "help");
     CHECK(result.ok && result.output == help);
     const std::vector<std::string> unknown{"Unknown command"};
-    result = runCheat(properties, nullptr, "motherlode");
+    result = runCheat(properties, nullptr, "rosebud");
     CHECK(!result.ok && result.output == unknown);
     CHECK(runCheat(properties, nullptr, "Expand").window == CheatResult::Window::Expand);
     CHECK(runCheat(properties, nullptr, "hide").window == CheatResult::Window::Hide);
@@ -3182,6 +3186,48 @@ void cheatWindowRunsTheGamesCommands() {
 }
 
 // snapObjectsToGrid starts on. setQuarterTilePlacement takes only a single "on" or "off", in any case.
+void familyFundsCheatChangesAHousehold() {
+    using ts2::sim::runCheat;
+    ts2::sim::CheatProperties properties;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->familyNames = {{1, "Goth"}, {2, "Pleasant"}, {3, "goth"}};
+    hood->familyLots = {{1, 20}, {2, 21}, {3, 0}};
+    hood->familyFunds = {{1, 500}, {2, 600}, {3, 700}};
+    hood->familyRanks = {{1, 9}, {2, 8}, {3, 4}};
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.setLotNumber(21);
+    std::array<std::int16_t, 256> globals{};
+    ts2::sim::setFunds(globals, 12000);
+    ts2::sim::CheatLot lot{world, globals};
+    CHECK(runCheat(properties, &lot, "familyfunds GOTH 25000").ok && world.familyFunds(1) == 25000 && world.familyLastSavedFunds(1) == 25000);
+    CHECK(world.familyFunds(3) == 700 && ts2::sim::funds(globals) == 12000);
+    CHECK(runCheat(properties, &lot, "familyFunds Goth -30000").ok && world.familyFunds(1) == -5000);
+    CHECK(runCheat(properties, &lot, "familyFunds Goth +9999999").ok && world.familyFunds(1) == 9994999);
+    CHECK(runCheat(properties, &lot, "familyFunds Goth +9999999").ok && world.familyFunds(1) == 9999999);
+    CHECK(runCheat(properties, &lot, "familyFunds Pleasant +500").ok && ts2::sim::funds(globals) == 12500 && world.familyFunds(2) == 12500);
+    for (const char* nothing : {"familyFunds Goth", "familyFunds Goth 0", "familyFunds Goth +", "familyFunds Goth 12345678", "familyFunds Goth 5x",
+                                "familyFunds Broke 5"}) {
+        CHECK(runCheat(properties, &lot, nothing).ok && world.familyFunds(1) == 9999999);
+    }
+    const auto asked = runCheat(properties, nullptr, "familyFunds \"Goth\" -40").familyFunds;
+    CHECK(asked && asked->family == "Goth" && asked->amount == -40 && asked->add);
+
+    ts2::content::Neighborhood neighborhood;
+    ts2::fami::Family family;
+    family.funds = 300;
+    family.funds2 = 200;
+    neighborhood.families[1] = family;
+    neighborhood.familyNames[1] = "Goth";
+    ts2::dbpf::PackageImage package;
+    package.resources.push_back(ts2::dbpf::storeResource({ts2::fami::kType, 0xFFFFFFFF, 1, 0}, ts2::fami::write(family)));
+    CHECK(asked && ts2::sim::changeFamilyFunds(package, neighborhood, *asked));
+    const auto written = ts2::fami::parse(ts2::sim::hoodsave::bodyOf(package.resources[0]));
+    CHECK(written.funds == 260 && written.funds2 == 260);
+    CHECK(!ts2::sim::changeFamilyFunds(package, neighborhood, {"Goth", 260, false}));
+    CHECK(!ts2::sim::changeFamilyFunds(package, neighborhood, {"Broke", 5, false}));
+}
+
 void cheatWindowSetsTheHandsSnap() {
     using ts2::sim::runCheat;
     ts2::sim::CheatProperties properties;
@@ -3274,6 +3320,12 @@ void lotCheatsSetEverySim() {
     CHECK(runCheat(properties, &lot, "setHour 24").ok && globals[0x00] == 6);
     CHECK(!runCheat(properties, &lot, "setHour noon").ok && globals[0x00] == 6);
     CHECK(runCheat(properties, nullptr, "setHour 3").ok);
+    ts2::sim::setFunds(globals, 700);
+    CHECK(runCheat(properties, &lot, "kaching").ok && ts2::sim::funds(globals) == 1700);
+    CHECK(runCheat(properties, &lot, "MOTHERLODE").ok && ts2::sim::funds(globals) == 51700);
+    ts2::sim::setFunds(globals, 9999000);
+    CHECK(runCheat(properties, &lot, "kaChing").ok && ts2::sim::funds(globals) == 9999999);
+    CHECK(runCheat(properties, nullptr, "motherlode").ok && ts2::sim::funds(globals) == 9999999);
 }
 
 // A Shift-click marks every part with the clicked object's lead. A debug line (interaction table flag
@@ -4667,6 +4719,7 @@ std::vector<Test> vmInteractionTests() {
         {"Add/Change the Action String sets text and icon", actionStringSetsTextAndIcon},
         {"pie menu offers what checks allow", pieMenuOffersWhatChecksAllow},
         {"cheat window runs the game's commands", cheatWindowRunsTheGamesCommands},
+        {"familyFunds changes a household's money", familyFundsCheatChangesAHousehold},
         {"cheat window sets the hand's snap", cheatWindowSetsTheHandsSnap},
         {"filming cheats set the view, the clock and the plumbob", filmingCheatsSetTheView},
         {"lot cheats set every Sim's motives and fields, and the hour", lotCheatsSetEverySim},

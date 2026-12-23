@@ -1,9 +1,12 @@
 #pragma once
 
+#include "sim/family_funds.hpp"
+
 #include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -71,12 +74,15 @@ struct CheatResult {
     std::vector<std::string> output;  // lines for the output part
     enum class Window { None, Expand, Clear, Hide };
     Window window = Window::None;  // what the line asks of the window itself
+    // familyFunds outside a lot: what to change in the open neighborhood.
+    std::optional<FundsChange> familyFunds;
 };
 
 // Runs one line of the cheat window as the game's cheat system does. Command names are compared
 // without case. The commands kept so far: boolProp <name> <on|off>, help, the window's own expand,
 // clear and hide, setQuarterTilePlacement <on|off>, and on a lot maxMotives, motiveDecay <on|off>,
-// lockAspiration <on|off>, moveObjects <on|off>, setHour <0-23> and PlumbBobToggle. For filming there are
+// lockAspiration <on|off>, moveObjects <on|off>, setHour <0-23>, PlumbBobToggle, and kaChing and motherLode,
+// which give the household 1,000 and 50,000. familyFunds <name> <amount> works in the neighborhood too. For filming there are
 // slowMotion <0-8>, bloom <r g b x>, vignette <x y amount> and letterBox <0-0.4>. help lists every
 // command, as its pattern and -all aren't kept yet. `lot` is null outside a lot, and then the lot's commands do nothing.
 CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_view line);

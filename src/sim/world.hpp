@@ -1457,6 +1457,11 @@ public:
         const auto it = hood_->familySavedFunds.find(family);
         return it != hood_->familySavedFunds.end() ? it->second : 0;
     }
+    // The last saved funds this run gave a family, nothing when its FAMI's stand.
+    std::optional<std::int32_t> familyLastSavedFundsSet(std::uint32_t family) const {
+        const auto it = savedFunds_.find(family);
+        return it != savedFunds_.end() ? std::optional(it->second) : std::nullopt;
+    }
     // A family's funds: what a script set this run, else its FAMI's. Nothing for a family the
     // neighborhood doesn't have. The household playing the lot keeps its funds in the Budget globals,
     // which these don't follow.

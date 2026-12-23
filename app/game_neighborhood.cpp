@@ -521,6 +521,28 @@ void Game::runShownCombine() {
     }
 }
 
+void Game::changeFundsInNeighborhood(const ts2::sim::FundsChange& change) {
+    if (!inNeighborhood_ || options_.lock == nullptr) {
+        return;
+    }
+    try {
+        // The households live in the main neighborhood's package, also when a college or downtown is open.
+        const auto file = ts2::content::neighborhoodPackage(openFolder_);
+        saveDecorations();
+        ts2::dbpf::PackageImage package = readPackage(file);
+        if (!ts2::sim::changeFamilyFunds(package, ts2::content::loadNeighborhood(file), change)) {
+            return;
+        }
+        ts2::content::SaveWriter writer(*options_.lock);
+        writer.add(file, ts2::dbpf::writeImage(package), ts2::content::SaveTarget::Replace);
+        writer.commit();
+    } catch (const std::exception& ex) {
+        ts2::diag::error(std::string("the household's funds could not be changed: ") + ex.what());
+        return;
+    }
+    refreshNeighborhood();
+}
+
 std::vector<app::CollegeDialogs::College> Game::chooserColleges(std::uint32_t type) {
     std::vector<app::CollegeDialogs::College> colleges;
     for (const auto& c : app::subNeighborhoods(openFolder_, type)) {

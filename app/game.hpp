@@ -511,6 +511,8 @@ private:
     std::uint32_t makeApartment(std::uint32_t building, std::uint32_t family);
     // Combines the households the question was answered Yes for, once the box has been drawn.
     void runShownCombine();
+    // The familyFunds cheat in the neighborhood.
+    void changeFundsInNeighborhood(const ts2::sim::FundsChange& change);
     // A click while a sub-neighborhood chooser or its create dialog shows.
     void collegeClicked(int window);
     std::vector<app::CollegeDialogs::College> chooserColleges(std::uint32_t type);

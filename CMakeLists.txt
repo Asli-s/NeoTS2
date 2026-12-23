@@ -391,6 +391,7 @@ add_library(ts2sim
     src/sim/hood_save_made.cpp
     src/sim/hood_save_neighbors.cpp
     src/sim/lot_bulldoze.cpp
+    src/sim/family_funds.cpp
     src/sim/household_combine.cpp
     src/sim/move_in_rules.cpp
     src/sim/lot_move.cpp

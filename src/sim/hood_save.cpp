@@ -238,8 +238,10 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
                 counts.family = true;
                 counts.savedFunds = std::pair{resource.key.instance, family.funds};
             } else if (const auto scriptFunds = world.familyFundsSet(resource.key.instance); scriptFunds && *scriptFunds != family.funds) {
-                // Another family keeps the funds a script gave it, and its last saved funds stay.
+                // Another family keeps the funds a script gave it. Only the familyFunds cheat changes its
+                // last saved funds.
                 family.funds = *scriptFunds;
+                family.funds2 = world.familyLastSavedFundsSet(resource.key.instance).value_or(family.funds2);
                 rewrite = true;
             }
             // A family that moved in this run has this lot as its home and current lot, and scripts

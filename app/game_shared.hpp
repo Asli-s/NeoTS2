@@ -2,6 +2,7 @@
 #include "game.hpp"
 
 #include "diag/log.hpp"
+#include "formats/dbpf_writer.hpp"
 #include "formats/image.hpp"
 #include "platform/platform.hpp"
 
@@ -11,7 +12,9 @@
 #include <format>
 #include <fstream>
 #include <future>
+#include <iterator>
 #include <optional>
+#include <stdexcept>
 #include <vector>
 
 namespace app {
@@ -36,6 +39,17 @@ inline std::optional<ts2::tga::Pixels> readImage(const std::filesystem::path& pa
     std::ifstream in(path, std::ios::binary);
     const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     return bytes.empty() ? std::nullopt : ts2::image::decode(bytes);
+}
+
+// Reads a whole package and closes the file, so a save can replace it. Throws std::runtime_error for
+// one that can't be read.
+inline ts2::dbpf::PackageImage readPackage(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (bytes.empty()) {
+        throw std::runtime_error("a package could not be read");
+    }
+    return ts2::dbpf::readImage(bytes);
 }
 
 inline ts2::render::Vec3 screenRay(const ts2::render::Camera& c, int width, int height, float mx, float my) {

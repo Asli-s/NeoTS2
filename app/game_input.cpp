@@ -1100,6 +1100,9 @@ bool Game::cheatConsoleEvent(const pf::Event& e) {
                 });
             }
             cheatConsole_.key(screen_, e.key, lot ? &*lot : nullptr, e.shift, e.ctrl);
+            if (const auto change = cheatConsole_.takeFamilyFunds()) {
+                changeFundsInNeighborhood(*change);
+            }
             keepBabyNameTyping();
         } else if (freeCam_) {
             freeCam_->key(e.scancode, false);
