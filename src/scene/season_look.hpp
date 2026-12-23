@@ -22,6 +22,10 @@ struct SeasonLook {
     return look.season * 10 + (look.snow ? look.accumulation : 0);
 }
 [[nodiscard]] SeasonLook seasonLook(const weather::Weather& weather);
+// The state bits the season and the weather set for visual effects: what falls (bits 4 to 6: snow, rain, hail)
+// and how heavily (7 to 9), an overcast sky (10), the season (12 to 15) and what lies on the ground (16 to 18).
+// Without Seasons it is always summer.
+[[nodiscard]] std::uint32_t weatherEffectState(const weather::Weather& weather, bool seasons);
 // The season as an object under a roof or a floor wears it, without snow.
 [[nodiscard]] inline SeasonLook underRoof(SeasonLook look) {
     look.snow = false;

@@ -3,6 +3,7 @@
 #include "diag/log.hpp"
 #include "scene/effect_collision.hpp"
 #include "scene/effect_motion.hpp"
+#include "scene/effect_terrain.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -33,13 +34,11 @@ constexpr float kAlwaysFullBurst = 20;
 // An emitter moved further than this between updates jumped, so new particles aren't spread along the way.
 constexpr float kLongestMoveSquared = 1;
 
-// Blocks with these flags need small steps: collisions (0x8, 0x10), terrain collide (0x8000), terrain repel
-// (0x20000) and attractors (0x4000000).
-constexpr std::uint64_t kSmallStepFlags = 0x8 | 0x10 | 0x8000 | 0x20000 | 0x4000000;
+// Blocks with these flags need small steps.
+constexpr std::uint64_t kSmallStepFlags = Block::kCollides | Block::kMeetsGround | Block::kAvoidsGround | Block::kAttractor;
 
-// Flags for behaviour not played yet: the terrain's of those above, sticking to the terrain (0x10000), dying off it
-// (0x40000) and pinning to it (0x80000).
-constexpr std::uint64_t kNotPlayedFlags = (kSmallStepFlags & ~(Block::kCollides | Block::kAttractor)) | 0x10000 | 0x40000 | 0x80000;
+// Starting on the terrain is not played yet. None of the game's effects does.
+constexpr std::uint64_t kNotPlayedFlags = 0x80000;
 
 // Limits that keep a broken file from taking over the game. The first is the particle target of Graphic
 // Effects at High, which all effects together aim for. The second allows a 30000 second prewarm, the longest
@@ -64,7 +63,7 @@ bool playable(const Block& b) {
            finite(b.speed) && finite(b.spawnLow) && finite(b.spawnHigh) && finite(b.ring) && finite(b.count) && finite(b.interval) && finite(b.speedScale) &&
            finite(b.sizeVary) && finite(b.aspectVary) && finite(b.rotationScale) && finite(b.pivotVary) && finite(b.alphaVary) && finite(b.colourVary) &&
            finite(b.gravity) && finite(b.windShare) && finite(b.blast) && finite(b.blastCentre) && finite(b.drag) && finite(b.walk.retime) &&
-           finite(b.pinOffset) && finite(b.walk.speed) && finite(b.walk.turn) && finite(b.walk.leastTurn) &&
+           finite(b.pinOffset) && finite(b.terrain) && finite(b.walk.speed) && finite(b.walk.turn) && finite(b.walk.leastTurn) &&
            playableMotion(b.attractors) && playableMotion(b.waves) && playableMotion(b.path) && finite(b.screw) && finite(b.stretch) && finite(b.size) &&
            finite(b.rotationAxis) && finite(b.secondAxis) && finite(b.secondScale) && finite(b.spiral.radius) && finite(b.spiral.radiusVary) &&
            finite(b.spiral.mostRadius) && finite(b.spiral.turn) && finite(b.spiral.turnVary) &&
@@ -91,7 +90,7 @@ ParticleEmitter::ParticleEmitter(const Block& block, std::uint32_t seed)
     if (!playable_) {
         diag::warnOnce("effects: a particle system with values out of range makes no particles (" + block.texture + ")");
     }
-    if ((block.flags & kNotPlayedFlags) || block.pin == Block::Pin::Tops || block.pin == Block::Pin::Pools) {
+    if (block.flags & kNotPlayedFlags) {
         diag::warnOnce("effects: a particle system uses motion not played yet (" + block.texture + ")");
     }
 }
@@ -266,7 +265,7 @@ Particle ParticleEmitter::makeParticle() {
     if ((b.flags & Block::kHeadStart) && !onPath) {
         headStart(p, speed);
     }
-    if (b.pin == Block::Pin::Floor && surfaces_) {
+    if (b.pin != Block::Pin::None && surfaces_) {
         pin(p.position);
     }
 
@@ -299,11 +298,20 @@ void ParticleEmitter::headStart(Particle& p, float speed) const {
     }
 }
 
-// Moves a point to the floor under it, both with the block's offset along the lot's axes.
+// Moves a point to the floor under it, or to the next landing place whatever the point was, both with the
+// block's offset along the lot's axes.
 void ParticleEmitter::pin(Vec3& position) const {
     const EmitterPlace& lot = surfaces_->place;
-    const Vec3 at = placedBack(placed(position, parent_), lot);
     const Vec3& offset = block_.pinOffset;
+    if (block_.pin != Block::Pin::Floor) {
+        const auto& next = block_.pin == Block::Pin::Tops ? surfaces_->nextTop : surfaces_->nextPool;
+        if (next) {
+            const Vec3 spot = next();
+            position = placedBack(placed({spot[0] + offset[0], spot[1] + offset[1], spot[2] + offset[2]}, lot), parent_);
+        }
+        return;
+    }
+    const Vec3 at = placedBack(placed(position, parent_), lot);
     const Vec3 moved{at[0] + offset[0], at[1] + offset[1], at[2]};
     position = placedBack(placed({moved[0], moved[1], floorUnder(*surfaces_, moved) + offset[2]}, lot), parent_);
 }
@@ -314,6 +322,41 @@ bool ParticleEmitter::meetColliders(Particle& p, const Vec3& from) {
     const float aspect = block_.aspect.at(t);
     const float size = block_.size.at(t) * liveSize_ * p.size * std::max(aspect, 1.0f) * (1 + std::abs(block_.aspectVary)) * parent_.scale;
     return collide(block_.colliders, {place_, parent_, surfaces_, from, size}, [this] { return random(0, 1); }, p.position, p.velocity, hits_);
+}
+
+// One small step's meeting with the terrain. False when the particle dies of it.
+bool ParticleEmitter::meetTerrain(Particle& p, float seconds) {
+    constexpr std::uint64_t kAny = Block::kMeetsGround | Block::kAvoidsGround | Block::kDiesOffTerrain;
+    if (!terrain_ || !(block_.flags & kAny)) {
+        return true;
+    }
+    Vec3 at = placed(p.position, parent_);
+    if (!(at[0] > 0 && at[1] > 0 && at[0] < terrain_->width && at[1] < terrain_->depth)) {
+        return !(block_.flags & Block::kDiesOffTerrain);
+    }
+    const auto& t = block_.terrain;
+    const TerrainMeeting meeting{t[0], t[1], t[2], t[3], t[4], t[5], t[6]};
+    if (block_.flags & Block::kAvoidsGround) {
+        Vec3 push{};
+        if (!pushFromGround(*terrain_, meeting, placed(pointAhead(meeting, p.position, p.velocity), parent_), seconds, parent_.rotation, push)) {
+            return false;
+        }
+        for (std::size_t i = 0; i < 3; ++i) {
+            p.velocity[i] += push[i];
+        }
+        return true;
+    }
+    if (!(block_.flags & Block::kMeetsGround)) {
+        return true;
+    }
+    const float ground = terrain_->height(at[0], at[1]);
+    // A bouncing particle never lies on the ground.
+    if (!(at[2] < ground) && (!(block_.flags & Block::kLiesOnGround) || meeting.bounce != 0)) {
+        return true;
+    }
+    at[2] = ground;
+    p.position = placedBack(at, parent_);
+    return meetGround(*terrain_, meeting, at, parent_.rotation, [this] { return random(0, 1); }, p.velocity);
 }
 
 // Moves a particle as far as its path went on since last time, from wherever the particle is, and gives the path's
@@ -393,7 +436,7 @@ bool ParticleEmitter::step(Particle& p, float seconds) {
         for (std::size_t i = 0; i < 3; ++i) {
             p.velocity[i] = (p.velocity[i] + (acceleration_[i] + force[i]) * h) * keep;
         }
-        if (!alive || ((block_.flags & Block::kCollides) && !meetColliders(p, from))) {
+        if (!alive || ((block_.flags & Block::kCollides) && !meetColliders(p, from)) || !meetTerrain(p, h)) {
             return false;
         }
         seconds -= h;
@@ -582,6 +625,7 @@ void ParticleEmitter::update(float seconds, const EffectConditions& conditions) 
     }
     budget_ = kMostStepsAnUpdate;
     surfaces_ = conditions.surfaces;
+    terrain_ = conditions.terrain;
     hasCamera_ = conditions.hasCamera;
     if (hasCamera_) {
         cameraRight_ = conditions.cameraRight;

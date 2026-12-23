@@ -1878,6 +1878,7 @@ void particleBlockFieldsRead() {
     CHECK((b.screenEdge == std::array<std::uint8_t, 4>{11, 12, 13, 14}));
     CHECK(b.walk.retime[0] == 111 && b.walk.speed[1] == 114 && b.walk.turn == 115 && b.walk.leastTurn == 116 && b.deathEffect == "poof");
     CHECK(b.pin == ts2::effects::ParticleBlock::Pin::Floor && b.pinOffset[0] == 98 && b.pinOffset[2] == 100);
+    CHECK(b.terrain[0] == 101 && b.terrain[6] == 107);
     CHECK(b.colliders.size() == 1);
     for (const auto& c : b.colliders) {
         CHECK(c.kind == ts2::effects::Collider::Kind::Plane && c.point[0] == 71 && c.edgeA[0] == 74 && c.edgeB[2] == 79);

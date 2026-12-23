@@ -4,6 +4,7 @@
 #include "scene/effect_collision.hpp"
 #include "scene/effect_motion.hpp"
 #include "scene/effect_player.hpp"
+#include "scene/effect_terrain.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -27,7 +28,7 @@ constexpr float kOneStepDrag = 0.05f;  // a particle moves in one step unless it
 constexpr std::uint64_t kSmallStepFlags = 0x29000360;
 constexpr std::uint64_t kCollides = 0x20;
 
-// How particles meet the terrain. The block's terrain values are named by their place in its list.
+// How particles meet the terrain. The first seven of the block's terrain values are in TerrainMeeting's order.
 constexpr std::uint64_t kStayAboveGround = 0x40;  // a particle below the ground comes back up to it
 constexpr std::uint64_t kOnGround = 0x80;         // with kStayAboveGround: it always lies on the ground
 constexpr std::uint64_t kAvoidShallows = 0x100;   // it steers away from ground ahead
@@ -38,13 +39,6 @@ constexpr std::uint64_t kStartOnWater = 0x8000;   // with kStartOnGround: on whi
 constexpr std::uint64_t kStartAtDepth = 0x10000;  // only where the ground lies between two depths below the water
 constexpr std::uint64_t kStartsOnTerrain = 0x7C000;
 constexpr std::uint64_t kTerrainFlags = kStayAboveGround | kOnGround | kAvoidShallows | kStayInside | kPinned | kStartsOnTerrain;
-constexpr std::size_t kBounce = 0;       // not 0: a particle back up from the ground bounces off it by this much
-constexpr std::size_t kAvoidHeight = 1;  // ground ahead closer below than this pushes it away
-constexpr std::size_t kAvoidStrength = 2;
-constexpr std::size_t kLookAhead = 3;    // how far ahead it looks, in seconds of its flight
-constexpr std::size_t kAvoidUpward = 4;  // the share of the push that goes up
-constexpr std::size_t kDeathHeight = 5;  // ground ahead closer below than this kills it
-constexpr std::size_t kBounceDeath = 6;  // the chance a bounce kills it
 constexpr float kLeastPull = 0.001f;   // a weaker pull isn't steered
 constexpr std::size_t kLowestDepth = 8, kHighestDepth = 9;  // with kStartAtDepth, the ground's height minus the water's
 
@@ -541,25 +535,18 @@ bool MetaParticleEmitter::step(Particle& p, float seconds) {
 // One small step's meeting with the terrain. False when the particle dies of it.
 bool MetaParticleEmitter::meetTerrain(Particle& p, float seconds) {
     const Block& b = block_;
+    const auto& t = b.terrain;
+    const TerrainMeeting meeting{t[0], t[1], t[2], t[3], t[4], t[5], t[6]};
     Vec3 w = toWorld(p.position);
     if ((b.flags & kStayInside) && !(w[0] > 0 && w[1] > 0 && w[0] < terrain_->width && w[1] < terrain_->depth)) {
         return false;
     }
     if (b.flags & kAvoidShallows) {
-        // Looks along its flight, a fixed share of its speed when it is slow.
-        const float speed = std::sqrt(lengthSquared(p.velocity));
-        const float k = b.terrain[kLookAhead] * (speed > 10 ? 1 / speed : 0.1f);
-        const Vec3 ahead = toWorld({p.position[0] + p.velocity[0] * k, p.position[1] + p.velocity[1] * k, p.position[2] + p.velocity[2] * k});
-        // Off the terrain there is nothing ahead to steer from.
-        const bool inside = ahead[0] > 0 && ahead[1] > 0 && ahead[0] < terrain_->width && ahead[1] < terrain_->depth;
-        const float clear = inside ? ahead[2] - terrain_->height(ahead[0], ahead[1]) : 0;
-        if (inside && clear < b.terrain[kDeathHeight]) {
+        Vec3 force{};
+        if (!pushFromGround(*terrain_, meeting, toWorld(pointAhead(meeting, p.position, p.velocity)), seconds, parent_.rotation, force)) {
             return false;
         }
-        if (inside && clear < b.terrain[kAvoidHeight]) {
-            const Vec3 n = terrain_->normal(ahead[0], ahead[1]);
-            const float push = (b.terrain[kAvoidHeight] - clear) * (b.terrain[kAvoidHeight] - clear) * seconds * b.terrain[kAvoidStrength];
-            const Vec3 force = turnFromWorld({n[0] * push, n[1] * push, n[2] * b.terrain[kAvoidUpward] * push});
+        if (force != Vec3{}) {
             if (b.flags & Block::kWanderEach) {
                 // It turns its first pull's heading instead of being pushed.
                 Pull& pull = p.pulls[0];
@@ -584,20 +571,7 @@ bool MetaParticleEmitter::meetTerrain(Particle& p, float seconds) {
             p.position = fromWorld(w);
         }
         if (comesUp) {
-            const Vec3 n = turnFromWorld(terrain_->normal(w[0], w[1]));
-            const float into = p.velocity[0] * n[0] + p.velocity[1] * n[1] + p.velocity[2] * n[2];
-            if (b.terrain[kBounce] != 0) {
-                for (std::size_t i = 0; i < 3; ++i) {
-                    p.velocity[i] -= n[i] * (1 + b.terrain[kBounce]) * into;
-                }
-                if (b.terrain[kBounceDeath] > 0 && random(0, 1) < b.terrain[kBounceDeath]) {
-                    return false;
-                }
-            } else if (into < 0) {
-                for (std::size_t i = 0; i < 3; ++i) {
-                    p.velocity[i] -= n[i] * into;
-                }
-            }
+            return meetGround(*terrain_, meeting, w, parent_.rotation, [this] { return random(0, 1); }, p.velocity);
         }
     }
     return true;
@@ -929,9 +903,6 @@ void MetaParticleEmitter::update(float seconds, const EffectConditions& conditio
     played_ += seconds;
     terrain_ = conditions.terrain;
     surfaces_ = conditions.surfaces;
-    if (!terrain_ && (block_.flags & kTerrainFlags)) {
-        diag::warnOnce("effects: metaparticles meet the ground only in the neighborhood so far (" + block_.effect + ")");
-    }
     for (std::size_t i = 0; i < 3; ++i) {
         acceleration_[i] = block_.gravity[i] + conditions.wind[i] * block_.windShare;
     }

@@ -28,10 +28,6 @@ Vec3 turned(const Vec3& v, const std::array<float, 9>& r) {
     return {r[0] * v[0] + r[1] * v[1] + r[2] * v[2], r[3] * v[0] + r[4] * v[1] + r[5] * v[2], r[6] * v[0] + r[7] * v[1] + r[8] * v[2]};
 }
 
-Vec3 turnedBack(const Vec3& v, const std::array<float, 9>& r) {
-    return {r[0] * v[0] + r[3] * v[1] + r[6] * v[2], r[1] * v[0] + r[4] * v[1] + r[7] * v[2], r[2] * v[0] + r[5] * v[1] + r[8] * v[2]};
-}
-
 int levelOf(const EffectSurfaces& s, const Vec3& at) {
     for (int level = s.highestLevel; level >= s.lowestLevel; --level) {
         if (s.height(level, at[0], at[1]) < at[2] + kFloorReach) {
@@ -236,6 +232,10 @@ bool hitCollider(const Collider& c, const CollisionStep& step, Vec3& position, V
 } // namespace
 
 Vec3 placed(const Vec3& v, const EmitterPlace& place) { return along(place.position, turned(v, place.rotation), place.scale); }
+
+Vec3 turnedBack(const Vec3& v, const std::array<float, 9>& r) {
+    return {r[0] * v[0] + r[3] * v[1] + r[6] * v[2], r[1] * v[0] + r[4] * v[1] + r[7] * v[2], r[2] * v[0] + r[5] * v[1] + r[8] * v[2]};
+}
 
 Vec3 placedBack(const Vec3& v, const EmitterPlace& place) {
     const Vec3 out = turnedBack(minus(v, place.position), place.rotation);

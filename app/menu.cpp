@@ -1461,8 +1461,11 @@ void Game::showLoadedNeighborhood() {
             app::showPlumbobs(openFolder_, hood_.stats, hood_.plumbobs);
             ts2::diag::info("neighborhood: households read again after the lot's save");
             // The season may have passed while the lot was played.
-            if (const auto weather = ts2::content::neighborhoodWeather(openPackage_); weather && ts2::scene::seasonLook(*weather) != hood_.stats.season) {
-                refreshNeighborhood();
+            if (const auto weather = ts2::content::neighborhoodWeather(openPackage_)) {
+                hood_.stats.weather = *weather;
+                if (ts2::scene::seasonLook(*weather) != hood_.stats.season) {
+                    refreshNeighborhood();
+                }
             }
         }
     }

@@ -126,6 +126,10 @@ struct ParticleBlock {
     static constexpr std::uint64_t kScaleWithArea = 0x1000;   // emission times its square
     static constexpr std::uint64_t kScaleWithVolume = 0x2000;  // emission times its cube
     static constexpr std::uint64_t kScaleParticles = 0x4000;  // new particles' size times the effect's scale
+    static constexpr std::uint64_t kMeetsGround = 0x8000;     // it stays above the ground, sliding along it or bouncing off
+    static constexpr std::uint64_t kLiesOnGround = 0x10000;   // with kMeetsGround, always
+    static constexpr std::uint64_t kAvoidsGround = 0x20000;   // it steers away from ground ahead instead of meeting it
+    static constexpr std::uint64_t kDiesOffTerrain = 0x40000;
     static constexpr std::uint64_t kRandomWalk = 0x100000;    // `walk` pushes all the particles about
     static constexpr std::uint64_t kAttractor = 0x4000000;    // `attractors` pull on the particles
     static constexpr std::uint64_t kOldAttractorPoint = 0x8000000;  // in an old file, its one attractor has a point
@@ -246,6 +250,7 @@ struct ParticleBlock {
     bool extendsPathBefore = false, extendsPathAfter = false;  // it goes on straight past that end of the path
     std::string deathEffect;  // played where a particle dies
     std::vector<Collider> colliders;
+    std::array<float, 7> terrain{};  // how particles meet the terrain, in scene::TerrainMeeting's order
     Pin pin = Pin::None;
     std::array<float, 3> pinOffset{};
 };

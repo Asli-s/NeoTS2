@@ -52,7 +52,6 @@ struct EffectConditions {
     float density = 1;        // particleDensity in Graphics Rules, lowered while over the particle target
     float particleScale = 1;  // particleScale in Graphics Rules
     std::array<float, 3> wind{};  // pushes in proportion to a block's windShare
-    // None on a lot yet. The game gives a lot its ground too, with the water at 0.
     const EffectTerrain* terrain = nullptr;
     const EffectSurfaces* surfaces = nullptr;  // a lot's floors and walls, none elsewhere
     // The camera's sides, as unit directions in the world. Particles with a head start take it across the view.
@@ -129,6 +128,7 @@ private:
     void pin(std::array<float, 3>& position) const;
     bool step(Particle& particle, float seconds);
     bool meetColliders(Particle& particle, const std::array<float, 3>& from);
+    bool meetTerrain(Particle& particle, float seconds);
     void addAged(Particle particle, float seconds);
     void finish(const Particle& particle);
     void removeAll();
@@ -148,6 +148,7 @@ private:
     std::vector<std::array<float, 3>> deaths_;
     std::vector<EffectHit> hits_;
     const EffectSurfaces* surfaces_ = nullptr;
+    const EffectTerrain* terrain_ = nullptr;
     bool hasCamera_ = false;
     std::array<float, 3> cameraRight_{}, cameraUp_{};
     double played_ = 0;  // seconds since it was started, for the block's waves

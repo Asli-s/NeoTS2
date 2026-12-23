@@ -262,7 +262,10 @@ ParticleBlock particles(Reader& r) {
     if (v >= 11) {
         b.pinOffset = vec3(r);
     }
-    r.floats(10);
+    for (float& setting : b.terrain) {
+        setting = r.f32();
+    }
+    r.floats(3);
     b.walk.retime = {r.f32(), r.f32()};
     b.walk.speed = {r.f32(), r.f32()};
     b.walk.turn = r.f32();

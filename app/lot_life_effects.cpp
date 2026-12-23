@@ -2,6 +2,7 @@
 #include "lot_life.hpp"
 
 #include "formats/hash.hpp"
+#include "sim/footsteps.hpp"
 #include "sim/object_model.hpp"
 
 #include <algorithm>
@@ -28,11 +29,27 @@ std::string otherSide(std::string name) {
     return name;
 }
 
+// Whether a Sim's right foot is higher than its left, along its root's own upward axis.
+bool rightFootHigher(std::int16_t sim, const ts2::scene::ObjectEffects::PlaceOf& places) {
+    using State = ts2::scene::ObjectEffects::Where::State;
+    const auto root = places(sim, "root_rot"), right = places(sim, "r_foot"), left = places(sim, "l_foot");
+    if (root.state != State::Here || right.state != State::Here || left.state != State::Here) {
+        return false;
+    }
+    const auto& r = root.place.rotation;
+    float up = 0;
+    for (std::size_t i = 0; i < 3; ++i) {
+        up += r[3 * i + 2] * (right.place.position[i] - left.place.position[i]);
+    }
+    return up > 0;
+}
+
 } // namespace
 
 // Each object's clip and overlays, from the time each was last seen. Clips already playing as the lot opens have told
 // theirs. A clip played more than once starts its effects again each play.
-void LotLife::clipEffects(const ts2::scene::Scene& scene, const std::function<void(const ts2::sim::EffectCommand&)>& send) {
+void LotLife::clipEffects(const ts2::scene::Scene& scene, const ts2::scene::ObjectEffects::PlaceOf& places,
+                          const std::function<void(const ts2::sim::EffectCommand&)>& send) {
     const double now = sim_->world().eventClockMs();
     std::map<std::tuple<std::int16_t, double, std::string>, double> seen;
     const auto repeatMs = [&](const std::string& name, bool repeats) {
@@ -54,7 +71,9 @@ void LotLife::clipEffects(const ts2::scene::Scene& scene, const std::function<vo
             if (const auto clip = animations_.find(name)) {
                 for (const auto& event : clip->events) {
                     if (auto effect = ts2::anim::effectEvent(event)) {
-                        list.push_back({static_cast<float>(event.timeMs), std::move(*effect)});
+                        list.push_back({static_cast<float>(event.timeMs), std::move(*effect), {}});
+                    } else if (auto sound = ts2::anim::soundEventName(event)) {
+                        list.push_back({static_cast<float>(event.timeMs), {}, std::move(*sound)});
                     }
                 }
                 std::stable_sort(list.begin(), list.end(), [](const ClipEffect& a, const ClipEffect& b) { return a.ms < b.ms; });
@@ -77,6 +96,21 @@ void LotLife::clipEffects(const ts2::scene::Scene& scene, const std::function<vo
                 }
                 ts2::sim::EffectCommand c;
                 using Do = ts2::sim::EffectCommand::Do;
+                if (!e.sound.empty()) {
+                    const auto* walker = sim_->world().find(id);
+                    // Asked first with either foot, as most sounds aren't steps on snow or wet ground.
+                    if (walker == nullptr || !ts2::sim::stepEffect(sim_->world(), *walker, e.sound, false)) {
+                        continue;
+                    }
+                    const auto step = ts2::sim::stepEffect(sim_->world(), *walker, e.sound, rightFootHigher(id, places));
+                    c.what = Do::Start;
+                    c.object = id;
+                    c.name = step->name;
+                    c.bone = step->bone;
+                    c.kind = 0;
+                    send(c);
+                    continue;
+                }
                 const std::string& op = e.event.op;
                 const auto is = [&](std::string_view word) {
                     return op.size() == word.size() && std::equal(op.begin(), op.end(), word.begin(), [](char a, char b) {

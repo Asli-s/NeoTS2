@@ -17,6 +17,9 @@ struct WallInfo;
 std::array<float, 3> placed(const std::array<float, 3>& v, const EmitterPlace& place);
 std::array<float, 3> placedBack(const std::array<float, 3>& v, const EmitterPlace& place);
 
+// A direction in the space around a space turned by `rotation`, as that space sees it.
+std::array<float, 3> turnedBack(const std::array<float, 3>& direction, const std::array<float, 9>& rotation);
+
 // Whether a collider's values are numbers.
 bool playableCollider(const effects::Collider& collider);
 
@@ -27,6 +30,8 @@ struct EffectSurfaces {
     std::function<float(int level, float x, float y)> height;  // of the level's floor, also where it has none
     std::function<bool(int level, float x, float y)> hasFloor;
     const std::vector<WallInfo>* walls = nullptr;  // only those that block light stop particles
+    // The next place on the lot where rain or hail lands, and where it hits a pool or steam rises from it.
+    std::function<std::array<float, 3>()> nextTop, nextPool;
 };
 
 // The surfaces of a lot's scene, which must outlive them. They follow its walls and floors as they change, but not

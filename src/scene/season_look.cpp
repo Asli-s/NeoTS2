@@ -68,6 +68,20 @@ SeasonLook seasonLook(const weather::Weather& weather) {
     return {weather.values[Weather::kSeason], weather.values[Weather::kAccumulationType] == kSnow, weather.values[Weather::kAccumulationLevel]};
 }
 
+std::uint32_t weatherEffectState(const weather::Weather& weather, bool seasons) {
+    using Weather = weather::Weather;
+    if (!seasons) {
+        return 1u << 13;
+    }
+    // The bit each value from `first` on sets, one after another.
+    const auto bits = [&](Weather::Value value, std::int32_t first, int bit, int count) {
+        const std::int64_t step = std::int64_t{weather.values[value]} - first;
+        return step >= 0 && step < count ? 1u << (bit + step) : 0u;
+    };
+    return bits(Weather::kPrecipitationType, 1, 4, 3) | bits(Weather::kPrecipitationIntensity, 1, 7, 3) | bits(Weather::kSkyClarity, 1, 10, 1) |
+           bits(Weather::kSeason, 0, 12, 4) | bits(Weather::kAccumulationLevel, 1, 16, 2) | bits(Weather::kAccumulationType, 1, 18, 1);
+}
+
 std::string withoutSeason(std::string name) {
     const auto at = lower(name).find(kTag);
     return at == std::string::npos ? name : name.erase(at, kTagLength);

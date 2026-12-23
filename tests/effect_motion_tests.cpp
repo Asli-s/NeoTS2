@@ -3,6 +3,8 @@
 #include "scene/effect_collision.hpp"
 #include "scene/effect_motion.hpp"
 #include "scene/effect_player.hpp"
+#include "scene/effect_terrain.hpp"
+#include "scene/scene.hpp"
 #include "scene/model_particles.hpp"
 #include "scene/particle_quads.hpp"
 
@@ -255,6 +257,89 @@ void particlesFlyAlongPaths() {
     CHECK(near(flown(Particles::kRigidPath | Particles::kFromPathStart, 3, {}).position, {3, 0, 0}, 5e-2f));
 }
 
+scene::Particle afterASecondOver(const scene::EffectTerrain& ground, Particles b, const scene::EmitterPlace& at = {}) {
+    scene::ParticleEmitter e(b, 1);
+    scene::EffectConditions conditions;
+    conditions.terrain = &ground;
+    e.place({}, at);
+    e.start(false);
+    for (int i = 0; i < 100; ++i) {
+        e.update(0.01f, conditions);
+    }
+    return e.particles().empty() ? scene::Particle{} : e.particles()[0];
+}
+
+scene::EffectTerrain slope(float rise) {
+    scene::EffectTerrain out;
+    out.width = out.depth = 100;
+    out.height = [rise](float x, float) { return x * rise; };
+    const float length = std::sqrt(rise * rise + 1);
+    out.normal = [rise, length](float, float) { return Vec3{-rise / length, 0, 1 / length}; };
+    return out;
+}
+
+void particlesMeetTheGround() {
+    const scene::EffectTerrain level = slope(0), hill = slope(1);
+    Particles b = oneFlying<Particles>(Particles::kMeetsGround, {0, 0, -1}, 4);
+    b.spawnLow = b.spawnHigh = {10, 10, 2};
+    CHECK(near(afterASecondOver(level, b).position, {10, 10, 0}));
+
+    b.terrain[0] = 0.5f;
+    const scene::Particle bounced = afterASecondOver(level, b);
+    CHECK(near(bounced.velocity, {0, 0, 2}) && near(bounced.position[2], 1, 5e-2f));
+    b.terrain[6] = 1;
+    CHECK(afterASecondOver(level, b).velocity[2] <= 0);
+
+    b.terrain = {};
+    b.spawnLow = b.spawnHigh = {10, 10, 12};
+    const Vec3 slid = afterASecondOver(hill, b).velocity;
+    CHECK(near(slid, {-2, 0, -2}, 1e-2f));
+
+    b.spawnLow = b.spawnHigh = {-10, 10, 2};
+    CHECK(near(afterASecondOver(level, b).position, {-10, 10, -2}));
+    b.flags |= Particles::kDiesOffTerrain;
+    CHECK(afterASecondOver(level, b).life == 0);
+}
+
+void particlesLieOnTheGround() {
+    const scene::EffectTerrain hill = slope(1);
+    Particles b = oneFlying<Particles>(Particles::kMeetsGround | Particles::kLiesOnGround, {0, 1, 0}, 4);
+    b.spawnLow = b.spawnHigh = {10, 10, 30};
+    CHECK(near(afterASecondOver(hill, b).position, {10, 14, 10}));
+    scene::EmitterPlace turned;
+    turned.rotation = {0, -1, 0, 1, 0, 0, 0, 0, 1};
+    turned.position = {50, 10, 0};
+    b.directionLow = b.directionHigh = {0, -1, 0};
+    CHECK(near(afterASecondOver(hill, b, turned).velocity, {0, -2, 2}, 1e-2f));
+}
+
+void particlesAvoidTheGround() {
+    const scene::EffectTerrain level = slope(0);
+    Particles b = oneFlying<Particles>(Particles::kAvoidsGround, {1, 0, 0}, 4);
+    b.spawnLow = b.spawnHigh = {10, 10, 2};
+    b.terrain = {0, 3, 1, 1, 2, -1, 0};
+    const scene::Particle pushed = afterASecondOver(level, b);
+    CHECK(pushed.velocity[2] > 0.5f && pushed.position[2] > 2.2f && near(pushed.velocity[0], 4));
+    b.terrain[5] = 2.5f;
+    CHECK(afterASecondOver(level, b).life == 0);
+}
+
+void lotGroundForEffects() {
+    scene::Scene lot;
+    CHECK(!scene::effectTerrain(lot).height);
+    lot.lotSize = {10, 20};
+    lot.floorHeight = [](int, float x, float y) { return x * 0.5f - y * 0.25f; };
+    const scene::EffectTerrain ground = scene::effectTerrain(lot);
+    CHECK(ground.width == 10 && ground.depth == 20 && ground.waterLevel == 0);
+    CHECK(near(ground.height(3.5f, 7.25f), 1.75f - 1.8125f) && near(ground.height(50, -3), 5));
+    const float length = std::sqrt(0.25f + 0.0625f + 1);
+    const Vec3 expected{-0.5f / length, 0.25f / length, 1 / length};
+    CHECK(near(ground.normal(3.5f, 7.25f), expected) && near(ground.normal(0, 0), expected) && near(ground.normal(10, 20), expected));
+    lot.floorHeight = [](int, float x, float y) { return x == 5 && y == 5 ? 1.0f : 0.0f; };
+    const Vec3 left = ground.normal(4.5f, 5), right = ground.normal(5.5f, 5);
+    CHECK(near(ground.normal(5, 5), {0, 0, 1}) && left[0] < 0 && near(left, {-right[0], right[1], right[2]}));
+}
+
 void pathsGoOnStraight() {
     Particles b;
     effects::PathPoint at;
@@ -471,6 +556,10 @@ std::vector<Test> effectMotionTests() {
         {"metaparticles are pulled along a path", metaParticlesArePulledAlongAPath},
         {"paths wait for slow particles", pathsWaitForSlowParticles},
         {"particles fly along paths", particlesFlyAlongPaths},
+        {"particles meet the ground", particlesMeetTheGround},
+        {"particles lie on the ground", particlesLieOnTheGround},
+        {"particles avoid the ground", particlesAvoidTheGround},
+        {"a lot's ground for effects", lotGroundForEffects},
         {"paths go on straight", pathsGoOnStraight},
         {"particles take a head start", particlesTakeAHeadStart},
         {"sprites screw, wave and spiral", spritesScrewWaveAndSpiral},

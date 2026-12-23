@@ -237,6 +237,8 @@ private:
     EffectConditions conditions_;
     EffectSoundOutput* soundOutput_ = nullptr;
     std::uint32_t particleTarget_ = 10000;
+    EmitterPlace cameraPlace() const;
+
     bool hasCamera_ = false;
     std::array<float, 3> eye_{}, forward_{}, up_{};
     std::uint32_t randomState_ = 1;

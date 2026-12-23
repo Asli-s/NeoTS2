@@ -717,7 +717,8 @@ public:
     void traceIn(ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose, const std::vector<std::uint8_t>& shown);
 
     // Tells of the effects clips have reached since the last call, as commands.
-    void clipEffects(const ts2::scene::Scene& scene, const std::function<void(const ts2::sim::EffectCommand&)>& send);
+    void clipEffects(const ts2::scene::Scene& scene, const ts2::scene::ObjectEffects::PlaceOf& places,
+                     const std::function<void(const ts2::sim::EffectCommand&)>& send);
     // Where an object's node, or a bone of it, is now, for its effects. An empty bone or "locator" is
     // the node. Effects hide on storeys above `highestLevelShown`.
     ts2::scene::ObjectEffects::Where effectPlace(const ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose, std::int16_t object, const std::string& bone, int highestLevelShown);
@@ -1143,6 +1144,7 @@ private:
     struct ClipEffect {
         float ms = 0;
         ts2::anim::EffectEvent event;
+        std::string sound;  // a sound event instead, which may be a step in snow or rain
     };
     std::map<std::string, std::vector<ClipEffect>, std::less<>> clipEffects_;  // each clip's, by time
     // How far each playing clip's effects have been told: by its object, start and name, in milliseconds on the clock.

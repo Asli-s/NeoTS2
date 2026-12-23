@@ -215,9 +215,9 @@ std::vector<ts2::scene::Image> neighborhoodSky(ts2::scene::SceneBuilder& builder
 
 } // namespace
 
-std::uint32_t neighborhoodEffectState(bool night) {
-    constexpr std::uint32_t kAlways = 0x800 | 0x2000;
-    return kAlways | (night ? 0u : 0x1u);
+std::uint32_t neighborhoodEffectState(bool night, const ts2::weather::Weather& weather) {
+    constexpr std::uint32_t kOutside = 0x800;
+    return kOutside | (night ? 0u : 0x1u) | ts2::scene::weatherEffectState(weather, true);
 }
 
 int lotSkirtMargin(const std::filesystem::path& install) {

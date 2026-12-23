@@ -39,9 +39,9 @@ struct NeighborhoodTimes {
     const NeighborhoodTime& now() const { return atNight && night ? *night : day; }
 };
 
-// The effect state bits the neighborhood plays its effects with: bit 0 by day, and the bits a lot
-// always sets. Snow and weather bits stay clear.
-std::uint32_t neighborhoodEffectState(bool night);
+// The effect state bits the neighborhood plays its effects with: bit 0 by day, bit 11 as its camera is always
+// outside, and those of its season and weather.
+std::uint32_t neighborhoodEffectState(bool night, const ts2::weather::Weather& weather = {});
 
 // A neighborhood's id from the identity record in its own package, none when it can't be read.
 std::optional<std::int32_t> neighborhoodId(const std::filesystem::path& hoodPackage);

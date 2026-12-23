@@ -552,6 +552,8 @@ void Game::lotShapeChanged() {
     takeLotHeights();
     if (lotLife_) {
         lotLife_->simulation().lotChanged(*lotContent_);
+        landingSpots_.reset();
+        cameraShelter_.reset();
     }
     // The lot's light and the buildings' sun shadow are worked out again.
     if (lotDaylight_) {

@@ -3,7 +3,10 @@
 #include "content/lot.hpp"
 #include "sim/rooms.hpp"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -31,5 +34,30 @@ private:
     std::int32_t width_ = 0, height_ = 0, levels_ = 0;
     std::vector<std::uint8_t> bytes_;
 };
+
+// Where rain, hail and steam land on a lot and on the land around it, as the game picks the places when a
+// lot opens: 20,000 random ones on whatever lies on top there, and 1,000 on the water of the pools.
+// Each splash takes the next one. x and y are the lot's.
+struct LandingSpots {
+    struct Top {
+        std::array<float, 3> at{};
+        int level = 0;      // the storey of the floor it lies on
+        bool roof = false;  // or it lies on a roof
+    };
+    std::vector<Top> tops;
+    std::vector<std::array<float, 3>> pools;  // none on a lot without a pool
+    std::size_t nextTop = 0, nextPool = 0;
+
+    // The next place, far below everything when it lies on a storey over `viewLevel` or on a roof that
+    // isn't shown.
+    std::array<float, 3> top(int viewLevel, bool roofsShown);
+    std::array<float, 3> pool();
+};
+// `around` gives the height of the land around the lot.
+LandingSpots landingSpots(const content::Lot& lot, const std::function<float(float x, float y)>& around, std::uint32_t seed);
+
+// Whether the camera, at a point of the lot, counts as outside, which lets rain and snow fall in front of it.
+// Off the lot it counts as over the lot's nearest edge.
+bool cameraOutside(const content::Lot& lot, const OutsideGrid& outside, const std::array<float, 3>& eye);
 
 } // namespace ts2::sim

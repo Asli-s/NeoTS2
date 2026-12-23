@@ -22,11 +22,11 @@ constexpr std::size_t kMostEffects = 20000;
 // A change to these state bits starts the parts it brings with a prewarm, as they should look long started.
 constexpr std::uint32_t kPrewarmedState = 0x80800;
 
-// Effects placed by something this player doesn't do yet: cameraAttached, applyCursor and clampScreenSize.
-constexpr std::uint32_t kNotPlaced = VisualEffect::kCameraAttached | VisualEffect::kApplyCursor | VisualEffect::kClampScreenSize;
+// Effects placed by something this player doesn't do yet: applyCursor and clampScreenSize.
+constexpr std::uint32_t kNotPlaced = VisualEffect::kApplyCursor | VisualEffect::kClampScreenSize;
 
 // These are placed anew every update, as the camera moves.
-constexpr std::uint32_t kFollowsCamera = VisualEffect::kViewRelative | VisualEffect::kCameraFacing;
+constexpr std::uint32_t kFollowsCamera = VisualEffect::kViewRelative | VisualEffect::kCameraFacing | VisualEffect::kCameraAttached;
 
 constexpr std::array<float, 9> kNoTurn{1, 0, 0, 0, 1, 0, 0, 0, 1};
 
@@ -130,6 +130,9 @@ void PlayingEffect::placeIn(const EmitterPlace& own, const EmitterPlace& parent)
     parentGiven_ = parent;
     own_ = own;
     parent_ = parent;
+    if ((flags & VisualEffect::kCameraAttached) && player_->hasCamera_) {
+        own_ = player_->cameraPlace();
+    }
     if (flags & VisualEffect::kIgnoreScale) {
         own_.scale = 1;
         parent_.scale = 1;
@@ -575,8 +578,9 @@ std::shared_ptr<PlayingEffect> EffectPlayer::make(std::string_view name, int nes
         return nullptr;
     }
     const VisualEffect* record = file_.find(name, level_);
-    if (record && (record->flags & kNotPlaced)) {
-        diag::warnOnce("effects: an effect placed by the camera or the cursor plays where it was put (" + std::string(name) + ")");
+    // The effects that hang on the camera say applyCursor too, which changes nothing about them.
+    if (record && (record->flags & kNotPlaced) && !(record->flags & VisualEffect::kCameraAttached)) {
+        diag::warnOnce("effects: an effect placed by the cursor plays where it was put (" + std::string(name) + ")");
     }
     std::shared_ptr<PlayingEffect> effect(new PlayingEffect(*this, std::string(name), record, nesting));
     effects_.push_back(effect);
@@ -632,6 +636,15 @@ void EffectPlayer::setCamera(const std::array<float, 3>& eye, const std::array<f
     conditions_.hasCamera = true;
     conditions_.cameraRight = {forward[1] * up[2] - forward[2] * up[1], forward[2] * up[0] - forward[0] * up[2], forward[0] * up[1] - forward[1] * up[0]};
     conditions_.cameraUp = up;
+}
+
+// The camera's own place: x to its right, y ahead and z up.
+EmitterPlace EffectPlayer::cameraPlace() const {
+    const auto& r = conditions_.cameraRight;
+    EmitterPlace out;
+    out.rotation = {r[0], forward_[0], up_[0], r[1], forward_[1], up_[1], r[2], forward_[2], up_[2]};
+    out.position = eye_;
+    return out;
 }
 
 void EffectPlayer::rebuildAll() {

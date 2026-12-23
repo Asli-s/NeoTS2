@@ -6,6 +6,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace ts2::sim {
 
@@ -36,5 +37,12 @@ std::string footstepSurface(const World& world, CodeSource& code, const SimObjec
 // which is a paw for pets and a bare foot for people. Nothing on snow, where every shoe sounds alike,
 // nor for a number no shoe has.
 std::optional<std::string> footstepShoe(const World& world, const SimObject& walker, std::uint32_t shoe);
+
+// The effect a step leaves in deep snow, or on the wet ground of a heavy rain for people, and the bone it starts on.
+// `sound` is the step's sound event. The right foot's effect is another than the left's.
+struct StepEffect {
+    std::string name, bone;
+};
+std::optional<StepEffect> stepEffect(const World& world, const SimObject& walker, std::string_view sound, bool rightFoot);
 
 } // namespace ts2::sim

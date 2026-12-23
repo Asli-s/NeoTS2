@@ -2,7 +2,9 @@
 
 #include "content/awnings.hpp"
 #include "diag/log.hpp"
+#include "scene/curved_pool.hpp"
 #include "scene/lot_parts.hpp"
+#include "scene/terrain_water.hpp"
 
 #include <algorithm>
 #include <array>
@@ -64,6 +66,9 @@ public:
         : ground_(content::gridIndex(lot, 0)), heights_(gridOf(lot, content::kFloorHeightGridInstance, 4)),
           floors_(gridOf(lot, content::kFloorGridInstance, 8)), surface_(gridOf(lot, content::kSurfaceGridInstance, 4)),
           pools_(gridOf(lot, kPoolGridInstance, 16)), blocked_(gridOf(lot, content::kAwningGridInstance, 8)) {
+        if (const auto water = lot.flatGrids.find(content::kWaterHeightGridInstance); water != lot.flatGrids.end()) {
+            water_ = &water->second;
+        }
         if (heights_ != nullptr) {
             top_ = static_cast<std::int32_t>(heights_->levels) - 1 - ground_;
         }
@@ -80,6 +85,8 @@ public:
     }
 
     std::int32_t levels() const { return top_ + 1; }
+    std::int32_t belowGround() const { return ground_; }
+    const array3d::Array3D* pools() const { return pools_; }
 
     // The floor's height on a storey at a point, between the heights at the tile's corners.
     float floorHeight(std::int32_t level, float x, float y) const {
@@ -127,9 +134,8 @@ public:
         return blocked_ != nullptr && blocked_->contains(l, x, y) && i32(*blocked_, l, x, y, 0) != -1;
     }
 
-    // What lies over a point: the highest roof covering it, else the highest storey with a floor
-    // there, else the ground.
-    float topHeight(float px, float py, std::int32_t x, std::int32_t y, std::size_t q) const {
+    // The highest roof covering a point.
+    std::optional<float> roofHeight(float px, float py) const {
         std::optional<float> roof;
         for (const auto& [area, grid] : roofs_) {
             if (area[0] <= px && px <= area[2] && area[1] <= py && py <= area[3]) {
@@ -137,22 +143,125 @@ public:
                 roof = std::max(roof.value_or(-std::numeric_limits<float>::infinity()), h);
             }
         }
-        if (roof) {
-            return *roof;
+        return roof;
+    }
+
+    // What lies over a point: the highest roof covering it, else the highest storey with a floor
+    // there, else the ground.
+    float topHeight(float px, float py, std::int32_t x, std::int32_t y, std::size_t q) const { return top(px, py, x, y, q).at[2]; }
+    LandingSpots::Top top(float px, float py, std::int32_t x, std::int32_t y, std::size_t q) const {
+        if (const auto roof = roofHeight(px, py)) {
+            return {{px, py, *roof}, 0, true};
         }
         for (std::int32_t level = top_; level >= 1; --level) {
             if (solid(level, x, y, q)) {
-                return floorHeight(level, px, py);
+                return {{px, py, floorHeight(level, px, py)}, level, false};
             }
         }
-        return floorHeight(0, px, py) - (poolBelow(0, x, y, q) ? kPoolDrop : 0.0f);
+        return {{px, py, floorHeight(0, px, py) - (poolBelow(0, x, y, q) ? kPoolDrop : 0.0f)}, 0, false};
+    }
+
+    // The water over the ground of a tile with a corner under it.
+    std::optional<float> pondHeight(float px, float py, std::int32_t x, std::int32_t y) const {
+        if (water_ == nullptr) {
+            return std::nullopt;
+        }
+        for (const auto& [dx, dy] : {std::pair{0, 0}, std::pair{1, 0}, std::pair{0, 1}, std::pair{1, 1}}) {
+            const auto level = scene::terrainwater::cornerHeight(*water_, x + dx, y + dy);
+            if (level && floorHeight(0, static_cast<float>(x + dx), static_cast<float>(y + dy)) < *level) {
+                return scene::terrainwater::heightAt(*water_, px, py);
+            }
+        }
+        return std::nullopt;
     }
 
 private:
     std::int32_t ground_ = 0, top_ = -1;
     const array3d::Array3D *heights_, *floors_, *surface_, *pools_, *blocked_;
+    const terrain::Array2D* water_ = nullptr;
     std::vector<std::pair<std::array<float, 4>, std::optional<scene::RoofGrid>>> roofs_;
 };
+
+// Random numbers from 0 to 1.
+class Chance {
+public:
+    explicit Chance(std::uint32_t seed) : state_(seed == 0 ? 1 : seed) {}
+    std::uint32_t bits() {
+        state_ ^= state_ << 13;
+        state_ ^= state_ >> 17;
+        state_ ^= state_ << 5;
+        return state_;
+    }
+    float share() { return static_cast<float>(bits() >> 8) / 16777216.0f; }
+
+private:
+    std::uint32_t state_;
+};
+
+// Whether a rounded corner cuts the pool away at a point.
+bool cutByCorner(const content::Lot& lot, float x, float y) {
+    return std::ranges::any_of(lot.curvedPools, [&](const content::CurvedPoolCorner& corner) {
+        const auto cx = static_cast<float>(corner.x), cy = static_cast<float>(corner.y);
+        if (!(std::abs(x - cx) < 1 && std::abs(y - cy) < 1)) {
+            return false;
+        }
+        constexpr float kRadius = 1.85f;  // a little inside the wall
+        const auto middle = scene::curvedpool::centre(corner);
+        return std::hypot(x - middle[0], y - middle[1]) >= kRadius;
+    });
+}
+
+struct PoolQuarter {
+    std::int32_t x = 0, y = 0;
+    std::size_t q = 0;
+};
+
+// The water's quarters of each pool. A pool's tiles hang together by their sides.
+std::vector<std::vector<PoolQuarter>> poolsOf(const Builder& b, std::int32_t width, std::int32_t height) {
+    std::vector<std::vector<PoolQuarter>> pools;
+    std::vector<bool> seen(static_cast<std::size_t>(width) * height);
+    const auto waterAt = [&](std::int32_t x, std::int32_t y) {
+        for (std::size_t q = 0; q < kQuarters.size(); ++q) {
+            if (b.poolBelow(0, x, y, q)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (std::int32_t x = 0; x < width; ++x) {
+        for (std::int32_t y = 0; y < height; ++y) {
+            std::vector<std::pair<std::int32_t, std::int32_t>> next;
+            const auto visit = [&](std::int32_t tx, std::int32_t ty) {
+                if (tx < 0 || ty < 0 || tx >= width || ty >= height || seen[static_cast<std::size_t>(tx) * height + ty] || !waterAt(tx, ty)) {
+                    return;
+                }
+                seen[static_cast<std::size_t>(tx) * height + ty] = true;
+                next.emplace_back(tx, ty);
+            };
+            visit(x, y);
+            if (next.empty()) {
+                continue;
+            }
+            auto& pool = pools.emplace_back();
+            while (!next.empty()) {
+                const auto [tx, ty] = next.back();
+                next.pop_back();
+                for (std::size_t q = 0; q < kQuarters.size(); ++q) {
+                    if (b.poolBelow(0, tx, ty, q)) {
+                        pool.push_back({tx, ty, q});
+                    }
+                }
+                visit(tx - 1, ty);
+                visit(tx + 1, ty);
+                visit(tx, ty - 1);
+                visit(tx, ty + 1);
+            }
+        }
+    }
+    return pools;
+}
+
+constexpr float kFarDown = 10000.0f;  // moves a place where nothing is to be seen out of sight
 
 } // namespace
 
@@ -211,6 +320,102 @@ std::optional<bool> OutsideGrid::open(std::int32_t level, float x, float y) cons
     const auto tx = static_cast<std::int32_t>(x), ty = static_cast<std::int32_t>(y);
     const std::size_t q = quarterOf(x - static_cast<float>(tx), y - static_cast<float>(ty));
     return (tile(level, tx, ty) & kQuarters[q].bit) != 0;
+}
+
+std::array<float, 3> LandingSpots::top(int viewLevel, bool roofsShown) {
+    if (tops.empty()) {
+        return {0, 0, -kFarDown};
+    }
+    nextTop = nextTop < tops.size() ? nextTop : 0;
+    const Top& spot = tops[nextTop++];
+    std::array<float, 3> at = spot.at;
+    if (spot.level > viewLevel || (spot.roof && !roofsShown)) {
+        at[2] -= kFarDown;
+    }
+    return at;
+}
+
+std::array<float, 3> LandingSpots::pool() {
+    if (pools.empty()) {
+        return {0, 0, -kFarDown};
+    }
+    nextPool = nextPool < pools.size() ? nextPool : 0;
+    return pools[nextPool++];
+}
+
+LandingSpots landingSpots(const content::Lot& lot, const std::function<float(float x, float y)>& around, std::uint32_t seed) {
+    constexpr std::size_t kTops = 20000, kPools = 1000;
+    constexpr float kPastTheLot = 25.0f;  // tiles
+    LandingSpots out;
+    const auto* surface = gridOf(lot, content::kSurfaceGridInstance, 4);
+    if (surface == nullptr || surface->width > static_cast<std::uint32_t>(kMaxSide) || surface->height > static_cast<std::uint32_t>(kMaxSide)) {
+        return out;
+    }
+    const Builder b(lot);
+    const auto width = static_cast<std::int32_t>(surface->width), height = static_cast<std::int32_t>(surface->height);
+    Chance chance(seed);
+    const auto alongSide = [&](std::int32_t side) { return -kPastTheLot + chance.share() * (static_cast<float>(side) + 2 * kPastTheLot); };
+    out.tops.reserve(kTops);
+    for (std::size_t i = 0; i < kTops; ++i) {
+        const float x = alongSide(width), y = alongSide(height);
+        LandingSpots::Top spot{{x, y, 0}, 0, false};
+        if (x >= 0 && y >= 0 && x < static_cast<float>(width) && y < static_cast<float>(height)) {
+            const auto tx = static_cast<std::int32_t>(x), ty = static_cast<std::int32_t>(y);
+            const std::size_t q = quarterOf(x - static_cast<float>(tx), y - static_cast<float>(ty));
+            spot = b.top(x, y, tx, ty, q);
+            if (!spot.roof && spot.level == 0 && !b.poolBelow(0, tx, ty, q)) {
+                spot.at[2] = std::max(spot.at[2], b.pondHeight(x, y, tx, ty).value_or(spot.at[2]));
+            }
+        } else {
+            spot.at[2] = around ? around(x, y) : -kFarDown;
+        }
+        // A roof without a known shape covers its place at any height.
+        if (!std::isfinite(spot.at[2])) {
+            spot.at[2] = -kFarDown;
+        }
+        out.tops.push_back(spot);
+    }
+
+    const auto pools = poolsOf(b, width, height);
+    for (std::size_t i = 0; !pools.empty() && i < kPools; ++i) {
+        // Up to a tile further along both sides from the middle of a quarter of the water, which a place past
+        // the pool's edge doesn't use.
+        const auto& pool = pools[chance.bits() % pools.size()];
+        const PoolQuarter& quarter = pool[chance.bits() % pool.size()];
+        std::array<float, 3> at{static_cast<float>(quarter.x) + 0.5f + kQuarters[quarter.q].dx, static_cast<float>(quarter.y) + 0.5f + kQuarters[quarter.q].dy, 0};
+        at[2] = b.floorHeight(0, at[0], at[1]) - kPoolDrop;
+        at[0] += chance.share();
+        at[1] += chance.share();
+        const auto tx = static_cast<std::int32_t>(at[0]), ty = static_cast<std::int32_t>(at[1]);
+        const std::size_t q = quarterOf(at[0] - static_cast<float>(tx), at[1] - static_cast<float>(ty));
+        if (tx >= width || ty >= height || !b.poolBelow(0, tx, ty, q) || cutByCorner(lot, at[0], at[1])) {
+            at[2] -= kFarDown;
+        }
+        out.pools.push_back(at);
+    }
+    return out;
+}
+
+bool cameraOutside(const content::Lot& lot, const OutsideGrid& outside, const std::array<float, 3>& eye) {
+    if (outside.width() <= 0 || outside.height() <= 0 || outside.levels() <= 0) {
+        return true;
+    }
+    constexpr float kOnFloor = 0.01f;
+    const Builder b(lot);
+    const float ex = std::isfinite(eye[0]) ? eye[0] : 0, ey = std::isfinite(eye[1]) ? eye[1] : 0;
+    std::int32_t level = b.levels() - 1;
+    while (level > -b.belowGround() && b.floorHeight(level, ex, ey) >= eye[2] + kOnFloor) {
+        --level;
+    }
+    const float x = std::clamp(ex, 0.0f, static_cast<float>(outside.width() - 1)), y = std::clamp(ey, 0.0f, static_cast<float>(outside.height() - 1));
+    if (outside.open(level, x, y).value_or(false)) {
+        return true;
+    }
+    const auto tx = static_cast<std::int32_t>(x), ty = static_cast<std::int32_t>(y);
+    if (level <= 0 || b.solid(level, tx, ty, quarterOf(x - static_cast<float>(tx), y - static_cast<float>(ty)))) {
+        return false;
+    }
+    return b.roofHeight(x, y).value_or(0.0f) < eye[2];
 }
 
 } // namespace ts2::sim

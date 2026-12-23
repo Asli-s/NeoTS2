@@ -55,6 +55,7 @@ int main(int argc, char** argv) {
     for (auto& t : newNeighborhoodTests()) tests.push_back(t);
     for (auto& t : giftCodesTests()) tests.push_back(t);
     for (auto& t : effectMotionTests()) tests.push_back(t);
+    for (auto& t : effectWeatherTests()) tests.push_back(t);
 
     std::size_t run = 0;
     for (std::size_t i = 0; i < tests.size(); ++i) {

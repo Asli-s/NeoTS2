@@ -2,6 +2,7 @@
 
 #include "formats/objd.hpp"
 #include "sim/code_source.hpp"
+#include "sim/snow_depth.hpp"
 
 #include <array>
 #include <cmath>
@@ -35,6 +36,21 @@ std::optional<std::string> objectSurface(CodeSource& code, const SimObject& obje
     }
     auto name = code.dataName(object.group, kSoundInfo, 0);
     return name && !name->empty() ? name : std::nullopt;
+}
+
+enum class Gait { None, Walk, Run };
+
+// How a Sim moves by the sound event of its step.
+Gait gaitOf(std::string_view sound) {
+    if (sound == "foot_step" || sound == "foot_shuffle") {
+        return Gait::Walk;
+    }
+    for (const std::string_view part : {"foot_stomp", "foot_slide", "foot_drag", "foot_creak", "foot_crawl", "foot_turn"}) {
+        if (sound.find(part) != std::string_view::npos) {
+            return Gait::Walk;
+        }
+    }
+    return sound.find("foot_run") != std::string_view::npos ? Gait::Run : Gait::None;
 }
 
 } // namespace
@@ -93,6 +109,42 @@ std::optional<std::string> footstepShoe(const World& world, const SimObject& wal
         shoe = walker.personData[kSpecies] != 0 ? kPaw : kBare;
     }
     return shoe <= kShoes.size() ? std::optional<std::string>(kShoes[shoe - 1]) : std::nullopt;
+}
+
+std::optional<StepEffect> stepEffect(const World& world, const SimObject& walker, std::string_view sound, bool rightFoot) {
+    constexpr std::int32_t kSnow = 1, kRain = 2, kMuch = 2;
+    constexpr std::size_t kHiddenFlags = 0x22, kAge = 0x3A, kSpecies = 0xBA;
+    constexpr std::int16_t kHidden = 0x5, kLargeDog = 1, kSmallDog = 2;
+    constexpr std::int16_t kLastBabyAge = 1, kLastToddlerAge = 2, kLastChildAge = 15, kLastYoungAge = 18, kLastAdultAge = 50;
+    const Gait gait = walker.isPerson() ? gaitOf(sound) : Gait::None;
+    const auto& now = world.weather().values;
+    const std::int32_t lies = now[weather::Weather::kAccumulationType];
+    if (gait == Gait::None || (walker.data[kHiddenFlags] & kHidden) != 0 || now[weather::Weather::kAccumulationLevel] < kMuch) {
+        return std::nullopt;
+    }
+    const std::int16_t age = walker.personData[kAge], species = walker.personData[kSpecies];
+    const bool dog = species == kLargeDog || species == kSmallDog;
+    if (species != 0 && !(dog && age > kLastYoungAge && lies == kSnow)) {
+        return std::nullopt;
+    }
+    // A position's x and y run along the grid's y and x.
+    const float x = tiles(walker.y), y = tiles(walker.x);
+    if (!(lies == kSnow && walker.level == 1 && snowDepth(world, x, y) == kMuch) && !(lies == kRain && world.outside().open(walker.level - 1, x, y).value_or(false))) {
+        return std::nullopt;
+    }
+    const std::string weather = lies == kSnow ? "snow" : "rain";
+    if (dog) {
+        return StepEffect{"ep5_route" + weather + (species == kLargeDog ? "largedog" : "smalldog"), "neck0"};
+    }
+    const char* who = age > kLastAdultAge     ? "elder"
+                      : age > kLastYoungAge   ? "adult"
+                      : age > kLastChildAge   ? "teen"
+                      : age > kLastToddlerAge ? "child"
+                      : age > kLastBabyAge    ? "toddler"
+                                              : "baby";
+    const bool toddler = age > kLastBabyAge && age <= kLastToddlerAge;
+    return StepEffect{(gait == Gait::Run ? "ep5_run" : "ep5_walk") + weather + who + (rightFoot ? "right" : "left"),
+                      toddler ? "neck" : rightFoot ? "r_foot" : "l_foot"};
 }
 
 } // namespace ts2::sim

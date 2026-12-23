@@ -18,7 +18,7 @@ void Game::startHoodEffects() {
     hoodEffectPlayer_.reset();
     hoodEffectImages_.clear();
     const ts2::effects::File* file = hood_.effects ? hood_.effects->all() : nullptr;
-    if (!file || hood_.stats.slotEffects.empty()) {
+    if (!file) {
         return;
     }
     hoodEffectPlayer_ = std::make_unique<ts2::scene::EffectPlayer>(*file, static_cast<std::uint32_t>(lastFrame_) | 1);
@@ -35,6 +35,10 @@ void Game::startHoodEffects() {
     applyEffectOptions();
     updateHoodEffectState();
     hoodEffectPlayer_->update(0, 0);  // takes the state at once, so the effects are built for it
+    // Its rain, hail and snow. The sky that belongs to the same effect of the game's is drawn apart.
+    if (hoodWeatherEffect_ = hoodEffectPlayer_->create("nhood_weather_effects_holder"); hoodWeatherEffect_) {
+        hoodWeatherEffect_->start(false);
+    }
     for (const auto& slot : hood_.stats.slotEffects) {
         if (auto effect = hoodEffectPlayer_->create(slot.effect)) {
             const float c = std::cos(slot.turn), s = std::sin(slot.turn);
@@ -55,7 +59,7 @@ void Game::startHoodEffects() {
 void Game::updateHoodEffectState() {
     if (hoodEffectPlayer_) {
         hoodEffectPlayer_->setDetail(!freeCam_ && orbit_.rig ? ts2::camera::effectDetailAt(*orbit_.rig, orbit_.distance) : 1.0f);
-        hoodEffectPlayer_->setState(app::neighborhoodEffectState(hood_.times.atNight));
+        hoodEffectPlayer_->setState(app::neighborhoodEffectState(hood_.times.atNight, hood_.stats.weather));
     }
 }
 
@@ -200,8 +204,14 @@ void Game::startLotEffects() {
     applyEffectOptions();
     if (!createSim_) {
         lotEffectSurfaces_ = ts2::scene::effectSurfaces(lot_);
+        landingSpots_.reset();
+        cameraShelter_.reset();
+        lotEffectSurfaces_.nextTop = [this] { return landingSpots().top(lotView_.view.level - lotView_.ground, lotView_.view.roofs); };
+        lotEffectSurfaces_.nextPool = [this] { return landingSpots().pool(); };
         ts2::scene::EffectConditions conditions = lotEffectPlayer_->conditions();
         conditions.surfaces = &lotEffectSurfaces_;
+        lotEffectTerrain_ = ts2::scene::effectTerrain(lot_);
+        conditions.terrain = lotEffectTerrain_.height ? &lotEffectTerrain_ : nullptr;
         lotEffectPlayer_->setConditions(conditions);
     }
     // The sea's look is chosen as a lot opens, so a change waits for the next lot.
@@ -228,10 +238,11 @@ void Game::startLotEffects() {
 
 // The game plays the effect "lotfx" as a lot opens, at the lot's corner and turned with the lot. Its
 // day group (state bit 0 set, by day and in the evening) shows the sun with its two coronas, and its
-// night group (at night and in the morning) the moon, the stars and a comet. Its weather parts wait
-// for weather bits this engine doesn't set yet. The game's skirt boundary walls hide most of it, and
-// this engine has none (see addSkirtGround). Create a Sim has an effect of its own instead. With the
-// neighborhood's sun on it is not turned, so the sun stands where the light comes from.
+// night group (at night and in the morning) the moon, the stars and a comet. Its weather parts are the rain,
+// hail and snow in front of the camera, the splashes and the steam of the pools. The game's skirt boundary
+// walls hide most of the sky, and this engine has none (see addSkirtGround). Create a Sim has an effect of
+// its own instead. With the neighborhood's sun on it is not turned, so the sun stands where the light
+// comes from.
 void Game::startLotSky() {
     constexpr std::string_view kLotSky = "lotfx", kCreateSimSky = "CASfx";
     lotSkyEffect_ = lotEffectPlayer_->create(createSim_ ? kCreateSimSky : kLotSky);
@@ -355,11 +366,10 @@ void Game::stopLotEffects() {
 }
 
 // The level of detail goes with the camera's zoom, and the state bits say the time of day (bits 0 and 1). Bit 11 is
-// the camera being outside a room, which it is taken to be for now. Bit 13 is the season's. The bits of
-// weather are not set yet, so none of its effects play.
+// the camera being outside, under no roof or floor. The others say the season and the weather.
 void Game::updateLotEffectConditions() {
     lotEffectPlayer_->setDetail(!freeCam_ && orbit_.rig ? ts2::camera::effectDetailAt(*orbit_.rig, orbit_.distance) : 1.0f);
-    constexpr std::uint32_t kAlways = 0x800 | 0x2000;
+    constexpr std::uint32_t kOutside = 0x800, kSeasonsPack = 0x80;
     std::uint32_t time = 0x1;
     if (lotDaylight_) {
         using ts2::content::StateTime;
@@ -370,11 +380,41 @@ void Game::updateLotEffectConditions() {
         case StateTime::Night: time = 0; break;
         }
     }
-    lotEffectPlayer_->setState(kAlways | time);
+    auto& simulation = lotLife_->simulation();
+    lotEffectPlayer_->setState(time | (cameraOutside() ? kOutside : 0) |
+                               ts2::scene::weatherEffectState(simulation.world().weather(), (simulation.installedPacks() & kSeasonsPack) != 0));
     lotEffectSurfaces_.highestLevel = std::max({lot_.boundsTopLevel, lot_.groundLevel, lotView_.top});
     const auto& m = lotPlace_.m;
     lotEffectSurfaces_.place.rotation = {m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]};
     lotEffectSurfaces_.place.position = {m[3], m[7], m[11]};
+}
+
+bool Game::cameraOutside() {
+    if (createSim_ || !lotContent_ || !lotLife_) {
+        return true;
+    }
+    const auto camera = viewCamera();
+    std::array<float, 3> at{camera.eye[0], camera.eye[1], camera.eye[2]};
+    lotPlace_.rigidInverse().apply(at.data(), true);
+    if (!cameraShelter_ || cameraShelter_->eye != at) {
+        cameraShelter_ = {at, ts2::sim::cameraOutside(*lotContent_, lotLife_->simulation().world().outside(), at)};
+    }
+    return cameraShelter_->outside;
+}
+
+ts2::sim::LandingSpots& Game::landingSpots() {
+    if (!landingSpots_) {
+        ts2::scene::EffectTerrain land;
+        if (skirtSource_ && skirtSource_->hood && skirtSource_->hood->terrain) {
+            land = ts2::scene::effectTerrain(*skirtSource_->hood->terrain);
+        }
+        const auto around = [&](float x, float y) {
+            const auto& m = lotPlace_.m;
+            return land.height ? land.height(m[0] * x + m[1] * y + m[3], m[4] * x + m[5] * y + m[7]) - m[11] : 0.0f;
+        };
+        landingSpots_ = lotContent_ ? ts2::sim::landingSpots(*lotContent_, around, static_cast<std::uint32_t>(lastFrame_) | 1) : ts2::sim::LandingSpots{};
+    }
+    return *landingSpots_;
 }
 
 // Model particles' shapes are drawn by lot instances, a shape's first built when it is first shown.
@@ -477,7 +517,7 @@ void Game::updateLotEffects(float realSeconds) {
         const auto over = ts2::render::cross(beside, ahead);
         lotEffectPlayer_->setCamera({camera.eye[0], camera.eye[1], camera.eye[2]}, {ahead[0], ahead[1], ahead[2]}, {over[0], over[1], over[2]});
     }
-    lotLife_->clipEffects(lot_, [this](const ts2::sim::EffectCommand& c) { doEffectCommand(c); });
+    lotLife_->clipEffects(lot_, effectPlaces(), [this](const ts2::sim::EffectCommand& c) { doEffectCommand(c); });
     if (!lotLife_->paused()) {
         lotEffects_->advanceQueues(lotLife_->simulation().world().ticks(), effectPlaces());
     }

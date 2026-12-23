@@ -1642,10 +1642,21 @@ private:
     std::unique_ptr<ts2::scene::EffectPlayer> lotEffectPlayer_;
     std::unique_ptr<ts2::scene::EffectPlayer> hoodEffectPlayer_;  // the neighborhood's decorations' effects
     ts2::scene::EffectSurfaces lotEffectSurfaces_;                 // the floors and walls the lot's effects meet
+    ts2::scene::EffectTerrain lotEffectTerrain_;                   // and the ground
+    std::optional<ts2::sim::LandingSpots> landingSpots_;  // where rain lands, picked with the first splash and again once the lot changed
+    // Whether the camera is outside, as of the place it was last asked for.
+    struct CameraShelter {
+        std::array<float, 3> eye{};
+        bool outside = true;
+    };
+    std::optional<CameraShelter> cameraShelter_;
+    bool cameraOutside();
+    ts2::sim::LandingSpots& landingSpots();
     ts2::scene::EffectTerrain hoodEffectTerrain_;                  // the ground and water they meet
     std::map<std::string, int> hoodEffectImages_;  // their textures by name: index into the neighborhood's images
     std::unique_ptr<ts2::scene::ObjectEffects> lotEffects_;
-    std::shared_ptr<ts2::scene::PlayingEffect> lotSkyEffect_;  // the sun, moon and stars over the lot
+    std::shared_ptr<ts2::scene::PlayingEffect> lotSkyEffect_;  // the sun, moon and stars over the lot, and its weather
+    std::shared_ptr<ts2::scene::PlayingEffect> hoodWeatherEffect_;
     std::map<std::string, int> effectImages_;  // the scene's image of each effect texture, negative for none
     // Pictures waiting for a Sim's portrait, and a want's badge to go on it.
     struct EffectPortrait {
