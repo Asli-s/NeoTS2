@@ -1721,7 +1721,7 @@ std::shared_ptr<const ts2::faceshape::FaceShape> LotLife::faceStart(const ts2::s
 std::optional<ts2::scene::NewbornFaceVertices> LotLife::editedFaceVertices(const ts2::scene::EditedSim& sim,
                                                                            const std::vector<ts2::scene::FaceStep>& steps) {
     // Face shape ages by age flag: toddler, child, teen, adult, elder, baby, then a young adult's adult.
-    constexpr std::array<std::uint32_t, 7> kAgeFlags{0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40};
+    static constexpr std::array<std::uint32_t, 7> kAgeFlags{0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40};
     const auto flag = std::find(kAgeFlags.begin(), kAgeFlags.end(), sim.age());
     const auto start = faceStart(sim);
     if (flag == kAgeFlags.end() || !start) {

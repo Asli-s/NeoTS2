@@ -778,7 +778,7 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
     }
     world_.setWallSections(std::move(sections));
     {
-        constexpr std::uint32_t kKeptOutStyles[] = {300, 301};
+        static constexpr std::uint32_t kKeptOutStyles[] = {300, 301};
         std::vector<WallPiece> pieces;
         for (const auto& e : lot.wallCoverings) {
             const auto wall = walls.find(static_cast<std::int32_t>(e.wall));

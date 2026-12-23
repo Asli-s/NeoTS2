@@ -28,7 +28,7 @@ Place placeOf(const SimObject& o) {
 // Kinds of objects that never show snow, and whatever stands in a bay window.
 bool staysBare(const World& world, const SimObject& o) {
     constexpr std::int16_t kNoSnow = 0x08;
-    constexpr std::int16_t kBareCategories[] = {0x02, 0x03, 0x52, 0x53, 0x67, 0x68, 0x76};
+    static constexpr std::int16_t kBareCategories[] = {0x02, 0x03, 0x52, 0x53, 0x67, 0x68, 0x76};
     constexpr std::uint32_t kWeddingArchGroup = 0x7F6C4753;
     constexpr std::size_t kBuildTypeField = 0x4B;  // of the object definition
     constexpr std::uint32_t kBayWindow = 0x93;
@@ -42,7 +42,7 @@ bool staysBare(const World& world, const SimObject& o) {
 
 // Whether an object with this data keeps the weather off its tile.
 bool keepsWeatherOff(std::int16_t category, std::int16_t snowFlags) {
-    constexpr std::int16_t kShelteringCategories[] = {0x68, 0xA0, 0xAE};
+    static constexpr std::int16_t kShelteringCategories[] = {0x68, 0xA0, 0xAE};
     constexpr std::int16_t kKeepsSnowOff = 0x20, kOnlyFlattens = 0x10;
     return std::ranges::find(kShelteringCategories, category) != std::end(kShelteringCategories) ||
            (snowFlags & (kKeepsSnowOff | kOnlyFlattens)) == kKeepsSnowOff;

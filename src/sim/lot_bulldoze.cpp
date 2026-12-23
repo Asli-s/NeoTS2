@@ -76,7 +76,7 @@ constexpr std::uint32_t kGraveToken = 0xCF6FF511;
 
 // The number a grave token has for an urnstone's object type, empty for any other type.
 std::optional<std::int16_t> urnstoneType(std::uint32_t guid) {
-    constexpr std::array<std::uint32_t, 9> kUrnstones = {
+    static constexpr std::array<std::uint32_t, 9> kUrnstones = {
         0xCDB66B3F,  // Family
         0x2DB66EB0,  // Friends
         0x0DB66F06,  // Knowledge

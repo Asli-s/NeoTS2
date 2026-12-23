@@ -867,7 +867,7 @@ void Game::hoverTool(const std::vector<std::uint8_t>& shown, const std::array<fl
     const std::uint32_t object = hit ? hit->object : 0;
     // Staircase pieces (OBJD type 11 or 12) are left to the stairs tool, but these tools
     // take them.
-    constexpr int kStairTypes[] = {11, 12};
+    static constexpr int kStairTypes[] = {11, 12};
     const auto* piece = object != 0 ? lotLife_->simulation().world().find(static_cast<std::int16_t>(object)) : nullptr;
     const bool stairPiece = piece != nullptr && buyTool_ != app::LotUi::Tool::Design &&
                             std::find(std::begin(kStairTypes), std::end(kStairTypes), piece->definition.field(ts2::objd::field::kType)) != std::end(kStairTypes) &&

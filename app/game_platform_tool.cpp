@@ -77,7 +77,7 @@ bool mayStandOnStage(const ts2::sim::SimObject& o) {
     // Wall-mounted: any of the wall placement bits in object data 0x0D.
     constexpr std::uint16_t kWallBits = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x40;
     if ((static_cast<std::uint16_t>(o.data[0x0D]) & kWallBits) != 0) {
-        constexpr std::array<std::int16_t, 7> kRefused{1, 4, 5, 6, 28, 70, 148};
+        static constexpr std::array<std::int16_t, 7> kRefused{1, 4, 5, 6, 28, 70, 148};
         constexpr std::uint32_t kRefusedGuid = 0xB0860D98;
         if (std::find(kRefused.begin(), kRefused.end(), o.data[0x3B]) != kRefused.end() || o.definition.guid() == kRefusedGuid) {
             return false;
@@ -87,7 +87,7 @@ bool mayStandOnStage(const ts2::sim::SimObject& o) {
         }
     }
     // Come And See, Go Here, Swim Here and the like.
-    constexpr std::array<std::uint32_t, 6> kHelpers{0x4C859106, 0xACC53DFF, 0xEC85F0F3, 0x000007C4, 0xECFEDB37, 0x6CD4A8BC};
+    static constexpr std::array<std::uint32_t, 6> kHelpers{0x4C859106, 0xACC53DFF, 0xEC85F0F3, 0x000007C4, 0xECFEDB37, 0x6CD4A8BC};
     return std::find(kHelpers.begin(), kHelpers.end(), o.definition.guid()) != kHelpers.end();
 }
 

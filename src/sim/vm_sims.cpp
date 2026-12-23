@@ -1662,7 +1662,7 @@ bool Execution::setMotiveChange(const bhav::Instruction& in, Frame& f) {
         return true;
     }
     const std::uint8_t motive = o[2];
-    constexpr std::array<std::uint8_t, 9> kChangeableMotives{0, 1, 5, 6, 7, 8, 9, 14, 15};
+    static constexpr std::array<std::uint8_t, 9> kChangeableMotives{0, 1, 5, 6, 7, 8, 9, 14, 15};
     if (std::find(kChangeableMotives.begin(), kChangeableMotives.end(), motive) == kChangeableMotives.end()) {
         throw Stop{Outcome::Error, "motive number out of range", std::to_string(motive)};
     }

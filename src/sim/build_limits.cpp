@@ -24,12 +24,12 @@ bool BuildLimits::partOfBuilding(const SimObject& lead) const {
     if (!apartments()) {
         return false;
     }
-    constexpr std::array<std::int16_t, 12> kCategories{0x09, 0x13, 0x16, 0x1A, 0x51, 0x68, 0x6B, 0x76, 0x93, 0xA7, 0xCA, 0xCB};
+    static constexpr std::array<std::int16_t, 12> kCategories{0x09, 0x13, 0x16, 0x1A, 0x51, 0x68, 0x6B, 0x76, 0x93, 0xA7, 0xCA, 0xCB};
     constexpr std::int16_t kApartmentCategory = 0x58;
     // The secret door bookcase and the two closets.
-    constexpr std::array<std::uint32_t, 3> kBuiltIn{0xB4C1CFC0, 0xD4FD644A, 0xB582692A};
+    static constexpr std::array<std::uint32_t, 3> kBuiltIn{0xB4C1CFC0, 0xD4FD644A, 0xB582692A};
     // The pool slide, diving board, ladder and wall lamp.
-    constexpr std::array<std::uint32_t, 4> kPoolParts{0x9231472B, 0x6CB01BD4, 0x8C91BB94, 0xEFBF0DA5};
+    static constexpr std::array<std::uint32_t, 4> kPoolParts{0x9231472B, 0x6CB01BD4, 0x8C91BB94, 0xEFBF0DA5};
     const std::int16_t category = lead.data[kCategoryField];
     const std::uint32_t guid = lead.definition.guid();
     return std::ranges::find(kCategories, category) != kCategories.end() || std::ranges::find(kBuiltIn, guid) != kBuiltIn.end() ||
@@ -39,7 +39,7 @@ bool BuildLimits::partOfBuilding(const SimObject& lead) const {
 bool BuildLimits::dormKeeps(const SimObject& object, const ObjectType& master) const {
     constexpr int kDoor = 8, kWindow = 9;  // object types
     constexpr std::size_t kBuildType = 0x45;
-    constexpr std::array<int, 3> kBuildTypes{0x01, 0x08, 0x80};
+    static constexpr std::array<int, 3> kBuildTypes{0x01, 0x08, 0x80};
     if (!dorm) {
         return false;
     }

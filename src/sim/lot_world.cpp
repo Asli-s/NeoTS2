@@ -335,7 +335,7 @@ void restoreOverlays(const content::Lot& lot, std::uint32_t id, SimObject& objec
     if (saved == lot.savedAnimations.end()) {
         return;
     }
-    constexpr std::array<int, 5> kPriorityLayers{1, 3, 5, 7, 0};
+    static constexpr std::array<int, 5> kPriorityLayers{1, 3, 5, 7, 0};
     for (const auto& a : saved->second) {
         const auto layer = std::find(kPriorityLayers.begin(), kPriorityLayers.end(), a.layer);
         // An Animate Object clip ("obj") is restoreObjectClip's, on whatever layer a broken save puts it.

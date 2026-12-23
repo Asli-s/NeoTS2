@@ -14,8 +14,8 @@ using namespace ts2::scene;
 
 // The lot's own floor parts, by name. The neighbors' houses have instances of the same names.
 bool isFloorPart(const Instance& i) {
-    constexpr std::array<std::string_view, 5> kFloors{"floors", "stage floors", "ceilings", "floor edges", "wall edge bands"};
-    constexpr std::array<std::string_view, 2> kGrids{"storey grid", "active storey grid"};
+    static constexpr std::array<std::string_view, 5> kFloors{"floors", "stage floors", "ceilings", "floor edges", "wall edge bands"};
+    static constexpr std::array<std::string_view, 2> kGrids{"storey grid", "active storey grid"};
     if (i.neighborHouse || i.imposterLot) {
         return false;
     }

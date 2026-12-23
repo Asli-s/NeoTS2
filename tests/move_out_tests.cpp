@@ -103,7 +103,7 @@ void aGreekHouseLosesItsMembers() {
     putLot(hood, 7, 3);
     ngbh::Record record;
     ngbh::Inventory inventory;
-    inventory.singular = {token(0x0EAA2454, {7}), token(0x0EAA2454, {6}), token(0x2EAA244C, {7}), token(0x2EAA244C, {})};
+    inventory.singular = {token(0x0EAA2454, {7}), token(0x0EAA2454, {6}), token(0x2EAA244C, {7}), token(0x2EAA244C, {}), token(0x12345678, {7})};
     record.neighbors.emplace_back(std::int16_t{11}, inventory);
     put(hood, ngbh::kType, 1, ngbh::writeRecord(record));
     const sim::MoveOut out{3, 7, 3, 25000, 0};
@@ -112,7 +112,7 @@ void aGreekHouseLosesItsMembers() {
     CHECK(fami::parse(body(hood, fami::kType, 3)).funds == 1000);
     CHECK(lotOf(hood, 7).own.type == 0);
     const auto after = ngbh::readRecord(body(hood, ngbh::kType, 1));
-    CHECK(after && after->neighbors.size() == 1 && after->neighbors[0].second.singular.size() == 2);
+    CHECK(after && after->neighbors.size() == 1 && after->neighbors[0].second.singular.size() == 3);
 }
 
 } // namespace

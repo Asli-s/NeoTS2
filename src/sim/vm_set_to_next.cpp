@@ -611,7 +611,7 @@ bool Execution::nextAllRound(const std::array<std::uint8_t, 16>& o, std::uint8_t
     const auto onTile = [&](const Tile& tile, std::int16_t after) {
         return world().nextAfter(after, [&](const SimObject& s) { return s.tile == tile && s.id != reference.id && !s.deleting; });
     };
-    constexpr std::array<std::pair<int, int>, 9> kRound{{{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}, {0, 0}}};
+    static constexpr std::array<std::pair<int, int>, 9> kRound{{{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}, {0, 0}}};
     std::size_t step = 0;
     if (const SimObject* current = world().find(read(targetOwner, targetData, f)); current != nullptr && current->tile) {
         if (const SimObject* next = onTile(*current->tile, current->id)) {

@@ -214,7 +214,7 @@ bool TerrainEdit::crossesDiagonal(const TileQuarter& tile, bool stageSide) const
 bool TerrainEdit::supported(const WallSegment& s) const {
     constexpr std::uint32_t kFlatTopHip = 6;
     constexpr std::int32_t kRoofMargin = 3;
-    constexpr std::uint32_t kHoldingStyles[] = {1, 3, 5, 6, 7, 8, 9, 10, 15, 22, 23};
+    static constexpr std::uint32_t kHoldingStyles[] = {1, 3, 5, 6, 7, 8, 9, 10, 15, 22, 23};
     const auto floors = lot_.grids.find(kFloorGridInstance);
     const auto surfaces = lot_.grids.find(kSurfaceGridInstance);
     for (const TileQuarter& side : {leftQuarter(s), leftQuarter(s.reversed())}) {

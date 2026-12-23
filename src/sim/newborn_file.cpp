@@ -229,7 +229,7 @@ int ageNumber(std::uint32_t ageFlag) {
 } // namespace
 
 std::vector<std::uint32_t> agesFrom(std::uint32_t ageFlag) {
-    constexpr std::array<std::uint32_t, 6> kOrder{0x01, 0x02, 0x04, 0x40, 0x08, 0x10};
+    static constexpr std::array<std::uint32_t, 6> kOrder{0x01, 0x02, 0x04, 0x40, 0x08, 0x10};
     const auto it = std::find(kOrder.begin(), kOrder.end(), ageFlag);
     return it == kOrder.end() ? std::vector<std::uint32_t>{} : std::vector<std::uint32_t>(it, kOrder.end());
 }

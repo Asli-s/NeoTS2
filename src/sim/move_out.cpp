@@ -49,7 +49,9 @@ std::int32_t deposit(const ngbh::Record& record, std::int32_t home) {
 // Takes the Greek house's tokens from every Sim. Property 0 of such a token is the lot. True when any
 // was taken.
 bool leaveGreekHouse(ngbh::Record& record, std::int32_t home) {
-    constexpr std::array<std::uint32_t, 2> kGreekHouseTokens{0x0EAA2454, 0x2EAA244C};
+    // Static, as Microsoft's newest compiler can make a second copy of a local list for a lambda. A
+    // search that found nothing then looks like a match.
+    static constexpr std::array<std::uint32_t, 2> kGreekHouseTokens{0x0EAA2454, 0x2EAA244C};
     bool any = false;
     for (auto& [neighbor, inventory] : record.neighbors) {
         any |= std::erase_if(inventory.singular, [&](const xobj::Token& token) {

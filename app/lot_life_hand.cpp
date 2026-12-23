@@ -258,7 +258,7 @@ LotLife::HandSpot LotLife::handSpotAt(const std::array<float, 3>& scenePoint, in
 
 bool LotLife::handQuarterTiles(std::uint32_t object) {
     constexpr std::size_t kNoQuarterTilesField = 0x22;
-    constexpr int kWholeTileTypes[] = {8, 9, 0x13};
+    static constexpr int kWholeTileTypes[] = {8, 9, 0x13};
     const auto* o = lotObject(object);
     if (o == nullptr || o->definition.field(kNoQuarterTilesField) == 1) {
         return false;
@@ -612,7 +612,7 @@ void LotLife::followWater(const ts2::scene::Scene& scene, const std::vector<std:
     constexpr std::size_t kPlacementField = 0x2A, kWallPlacementField = 0x0D;
     constexpr std::uint16_t kFloats = 0x4000;
     // Come And See, its deleted copy and one more stay wherever they are.
-    constexpr std::array<std::uint32_t, 3> kStays{0x4C859106, 0xACC53DFF, 0xEC85F0F3};
+    static constexpr std::array<std::uint32_t, 3> kStays{0x4C859106, 0xACC53DFF, 0xEC85F0F3};
     constexpr float kFixed = 65536.0f;
     if (!scene.objectHeight) {
         return;
@@ -1013,7 +1013,7 @@ bool LotLife::toolTakes(std::uint32_t object, bool sledgehammer) {
     constexpr std::size_t kMoveFlagsField = 0x2B, kCategoryField = 0x3B;
     constexpr std::int16_t kMovable = 0x02, kNotMovable = 0x20;
     constexpr std::int16_t kAlwaysSmashed = 0xA7, kNeverTaken = 0xB6, kOtherTools = 0x76;
-    constexpr int kOtherToolTypes[] = {11, 12};
+    static constexpr int kOtherToolTypes[] = {11, 12};
     constexpr std::size_t kBuildType = 0x45, kFunctionSort = 0x28, kSubsort = 0x5E, kOtherSort = 0x64;
     constexpr std::uint16_t kRewardBits = 0x0C00;
     const auto* o = lotObject(object);

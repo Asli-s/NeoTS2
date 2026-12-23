@@ -189,7 +189,7 @@ bool cornerOnStage(const array3d::Array3D& regions, std::int32_t level, float x,
         std::int32_t dx, dy;
         std::array<std::size_t, 2> quarters;
     };
-    constexpr std::array<Near, 4> kNear{{{-1, -1, {1, 2}}, {0, -1, {0, 1}}, {0, 0, {0, 3}}, {-1, 0, {2, 3}}}};
+    static constexpr std::array<Near, 4> kNear{{{-1, -1, {1, 2}}, {0, -1, {0, 1}}, {0, 0, {0, 3}}, {-1, 0, {2, 3}}}};
     // A broken file's point can be far off the lot or not a number.
     if (!(std::abs(x) < 1.0e6f && std::abs(y) < 1.0e6f)) {
         return false;

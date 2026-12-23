@@ -919,7 +919,7 @@ void LotLife::shapeColors(ts2::scene::Scene& scene) {
 void LotLife::leaveOutOfReflections(ts2::scene::Scene& scene) {
     constexpr std::size_t kStateFlags = 0x54;
     constexpr int kVampireFlag = 4;
-    constexpr std::array<std::uint32_t, 3> kUnreflected{0xF37E5AE0, 0x109D91A1, 0x0CBBE10E};  // PlumbBob, PlumbBob - Employee, Overhead Meter
+    static constexpr std::array<std::uint32_t, 3> kUnreflected{0xF37E5AE0, 0x109D91A1, 0x0CBBE10E};  // PlumbBob, PlumbBob - Employee, Overhead Meter
     const auto leaveOut = [&](std::size_t index, bool out) {
         if (index < scene.instances.size() && scene.instances[index].noReflection != out) {
             scene.instances[index].noReflection = out;

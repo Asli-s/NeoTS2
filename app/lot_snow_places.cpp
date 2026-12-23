@@ -22,7 +22,7 @@ using ts2::content::Lot;
 std::set<std::pair<std::int32_t, std::int32_t>> clearedTiles(const ts2::sim::World& world) {
     constexpr std::size_t kCategory = 0x3B, kSnowFlags = 0x62;
     constexpr std::int16_t kFlattensSnow = 0x30, kClears = 0x76, kMostlyClears = 0x3D;
-    constexpr std::uint32_t kKept[2] = {0x4C8DA668, 0x2DBA063D};
+    static constexpr std::uint32_t kKept[2] = {0x4C8DA668, 0x2DBA063D};
     std::set<std::pair<std::int32_t, std::int32_t>> tiles;
     world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const ts2::sim::SimObject& o) {
         const std::int16_t category = o.data[kCategory];

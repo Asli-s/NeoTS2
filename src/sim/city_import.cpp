@@ -169,7 +169,7 @@ void addSign(CityNeighborhood& out, const nhood::RoadRecord& road, std::uint8_t 
 }
 
 void addRoads(CityNeighborhood& out, const city::City& city, const CityImport& how) {
-    constexpr std::array<std::uint32_t, 5> kTaken{kStraight, kEnd, kCorner, kThreeWay, kFourWay};
+    static constexpr std::array<std::uint32_t, 5> kTaken{kStraight, kEnd, kCorner, kThreeWay, kFourWay};
     constexpr std::array<std::array<std::uint8_t, 2>, 4> kCorners{{{0, 0}, {0, 1}, {1, 1}, {1, 0}}};
     for (const city::RoadTile& tile : city.roads) {
         const auto sides = streetSides(tile.sides);

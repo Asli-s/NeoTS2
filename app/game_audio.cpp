@@ -444,7 +444,7 @@ void Game::useBuyTool(std::uint32_t object) {
 // the first listed is taken.
 bool Game::eyedropStaircase(std::uint32_t object) {
     using Tool = app::LotUi::Tool;
-    constexpr int kStairTypes[] = {11, 12};
+    static constexpr int kStairTypes[] = {11, 12};
     const auto* piece = lotLife_->simulation().world().find(static_cast<std::int16_t>(object));
     if (piece == nullptr ||
         std::find(std::begin(kStairTypes), std::end(kStairTypes), piece->definition.field(ts2::objd::field::kType)) == std::end(kStairTypes) ||

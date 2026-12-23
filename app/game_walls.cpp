@@ -415,7 +415,7 @@ std::vector<ts2::content::TerrainObject> Game::terrainObjects(std::int32_t x, st
     constexpr double kUnit = 65536;
     // Helper objects that never stop the storey under them getting lower: Come And See (and its
     // deleted copy and one more), Destination, Swim Here and the grave marker.
-    constexpr std::uint32_t kHelpers[] = {0x4C859106, 0xACC53DFF, 0xEC85F0F3, 0x000007C4, 0xECFEDB37, 0x6CD4A8BC};
+    static constexpr std::uint32_t kHelpers[] = {0x4C859106, 0xACC53DFF, 0xEC85F0F3, 0x000007C4, 0xECFEDB37, 0x6CD4A8BC};
     static const std::map<std::uint32_t, std::string> kNone;
     const auto& saved = lotContent_ ? lotContent_->objectModels : kNone;
     lotLife_->simulation().world().nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const ts2::sim::SimObject& o) {

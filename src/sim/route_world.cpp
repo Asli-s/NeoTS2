@@ -373,7 +373,7 @@ void RouteWorld::addObjects(World& world, CodeSource& code, const std::map<std::
 std::vector<int> RouteWorld::updateObjects(World& world, CodeSource& code, const RouteModelLookup& models, const std::set<std::int16_t>& objects) {
     // Each level is changed once, for all objects whose items there differ from what they had.
     // Only doors make solid squares and areas, so those are filed under door leads alone.
-    constexpr RouteItemKind kKinds[] = {RouteItemKind::Object, RouteItemKind::Solid, RouteItemKind::Area};
+    static constexpr RouteItemKind kKinds[] = {RouteItemKind::Object, RouteItemKind::Solid, RouteItemKind::Area};
     std::vector<std::vector<std::uint32_t>> stale(grids_.size());
     std::vector<std::vector<RouteItem>> added(grids_.size());
     for (const std::int16_t id : objects) {
