@@ -5,7 +5,35 @@
 
 #include <charconv>
 
+#if defined(_MSC_VER) && defined(_DEBUG)
+namespace {
+
+const char* running = "";
+
+// A debug check that fails is printed and ends the run. The box it opens otherwise waits for a click.
+void printDebugErrors() {
+    _set_error_mode(_OUT_TO_STDERR);
+    _set_abort_behavior(0, _CALL_REPORTFAULT);
+    for (const int kind : {_CRT_ASSERT, _CRT_ERROR}) {
+        _CrtSetReportMode(kind, _CRTDBG_MODE_FILE);
+        _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
+    }
+    _CrtSetReportHook([](int kind, char*, int*) {
+        if (kind == _CRT_ASSERT || kind == _CRT_ERROR) {
+            std::fflush(stdout);
+            std::fprintf(stderr, "[FAIL] %s\n", running);
+        }
+        return 0;
+    });
+}
+
+} // namespace
+#endif
+
 int main(int argc, char** argv) {
+#if defined(_MSC_VER) && defined(_DEBUG)
+    printDebugErrors();
+#endif
     std::string_view filter;
     std::size_t group = 0, groups = 1;
     for (int i = 1; i < argc; ++i) {
@@ -72,6 +100,7 @@ int main(int argc, char** argv) {
         // In debug builds, memory a test leaves allocated is a failure. Scratch lists the engine keeps
         // between calls grow only the first time, so a test that leaves memory is run once more and
         // fails only if it leaves memory again.
+        running = name;
         _CrtMemState start, end, change;
         auto leaks = [&] {
             _CrtMemCheckpoint(&start);
