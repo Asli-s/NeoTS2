@@ -97,7 +97,7 @@ public:
     // Builds the Sims scripts wait for (Generic Sims Call 0x1D) in the background, one at a time, with
     // an asset reader of its own for `install`. Without it they are ready at once and each new Sim is
     // built as it appears.
-    void loadSimsInBackground(const std::filesystem::path& install);
+    void loadSimsInBackground(const std::filesystem::path& install, const std::filesystem::path& petBreeds);
 
     // Runs the simulation for `ms` of real time at its speed, then has each Sim's actor play what its
     // scripts animate. It runs whole ticks and the rest waits for the next call. Nothing runs while paused.
@@ -699,7 +699,10 @@ public:
         return ts2::sim::newCharacterFiles(*sim_, assets_, babyCatalog_.get(), hoodFolder, &outfitCatalog_.get(), [this](std::int16_t id) {
             const auto* neighbor = sim_->world().neighbor(id);
             return neighbor != nullptr && neighbor->madeAs ? madeLook(id, *neighbor->madeAs) : nullptr;
-        }, laterAges);
+        }, laterAges, [this](std::int16_t id) {
+            const auto pet = madePet(id);
+            return pet ? &pet->parts.look : nullptr;
+        });
     }
     ts2::scene::AnimationLibrary& animations() { return animations_; }
 
@@ -1052,6 +1055,11 @@ private:
     // Puts a Sim created during play into the scene. False when it has no look to draw.
     bool addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject& sim);
     const ts2::scene::MadeLook* madeLook(std::int16_t neighbor, const ts2::sim::SavedNeighbor::MadeAs& as);
+    // The pet made this run as `neighbor`, its look drawn once and kept. Null for any other neighbor,
+    // one with a character file, and a pet no look is found for.
+    std::shared_ptr<const SimLoader::MadePet> madePet(std::int16_t neighbor);
+    // Has the loader build `neighbor` when it is a pet made this run.
+    void loadMadePet(std::int16_t neighbor);
     // Puts a Sim the loader built into the scene, with what it brought of meshes, materials and textures.
     bool addLoadedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject& sim, SimLoader::Built built);
     // Whether a new Sim waits for the loader still, to be drawn once built.
@@ -1308,6 +1316,8 @@ private:
                                                   const std::vector<std::uint32_t>& bins, std::uint32_t category, bool owned) const;
     std::map<std::int16_t, ts2::scene::MadeLook> madeLooks_;      // by neighbor (see madeLook)
     std::map<std::int16_t, std::uint32_t> madeCategories_;        // by neighbor
+    std::map<std::uint32_t, std::shared_ptr<const SimLoader::MadePet>> madePets_;  // by the pet's own GUID
+    std::filesystem::path petBreeds_;
     struct PreparedSim {
         std::uint64_t job = 0;
         ts2::scene::MadeLook look;

@@ -20,8 +20,9 @@ namespace hoodsave {
 std::vector<std::uint8_t> bodyOf(const dbpf::StoredResource& resource);
 
 // A neighbor's DNA (0xEBFEE33F) as the game writes a new one: genes 6, 2, 1, 3 and 5, each
-// dominant then recessive. Empty for a genome holding another gene, whose place in that order is
-// not known yet.
+// dominant then recessive. A pet's holds genes 3, 14, 7, 8, 12, 13, 9 and 10, its coat layer by layer
+// (colour, mask, amount), 11 and the shape steps, then 15 and the mesh overlays. Empty for a genome
+// holding another gene, whose place in that order is not known yet.
 std::optional<std::vector<propset::Property>> dnaProperties(const Genome& genome);
 
 // Adds a description (0xAACE2EFB) for each neighbor made since the neighborhood loaded that the

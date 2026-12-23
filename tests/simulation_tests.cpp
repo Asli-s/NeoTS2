@@ -29,6 +29,7 @@
 #include "sim/simulator_ids.hpp"
 #include "sim/linked_interactions.hpp"
 #include "sim/hood_save.hpp"
+#include "sim/pet_file.hpp"
 #include "sim/hood_save_detail.hpp"
 #include "sim/household_combine.hpp"
 #include "sim/lot_bulldoze.hpp"
@@ -3321,6 +3322,109 @@ void aKeptNameTakesTheTemplatesNameText() {
     CHECK(line(44, 0).value == "Social Worker" && line(44, 2).description == ts2::sim::kNewNameComment);
 }
 
+void aPetsGenesAreWrittenInOrder() {
+    namespace s = ts2::sim;
+    s::Genome genes;
+    for (const std::uint32_t gene : {s::kEyeGene, s::kSecondEyeGene, s::kTailGene, s::kEarGene, s::kCoatShapeGene, s::kCoatShapeAmountGene, s::kCoatFlagsGene,
+                                     s::kCoatLayersGene, s::kShapeStepsGene, s::kMeshOverlaysGene, 1024u, 1025u, 2048u, 2049u, 3072u, 3073u, 4096u, 5120u}) {
+        genes[gene] = {std::to_string(gene), ""};
+    }
+    const auto written = s::hoodsave::dnaProperties(genes);
+    std::string order;
+    for (std::size_t i = 0; written && i < written->size(); i += 2) {
+        order += (*written)[i].name + " ";
+    }
+    CHECK(order == "3 14 7 8 12 13 9 10 1024 2048 3072 1025 2049 3073 11 4096 15 5120 ");
+    genes[s::kFaceGene] = {"nose,", ""};
+    CHECK(!s::hoodsave::dnaProperties(genes));
+}
+
+void strayPetsTakeABreedsLook() {
+    namespace pet = ts2::scene::pet;
+    using ts2::propset::Property;
+    constexpr std::uint32_t kList = 0xAC506764, kAged = 0xAC598EAC, kEntry = 0x0C560F39, kCollection = 0x6C4F359D;
+    const auto number = [](const char* name, std::uint32_t value) { return Property{ts2::propset::kUintType, name, value, {}, {}}; };
+    const auto folder = std::filesystem::temp_directory_path() / ("neots2-breeds-test-" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(folder);
+    const auto writeBreed = [&](const char* name, std::uint32_t species, std::uint32_t collectionGroup, std::uint32_t collection) {
+        const auto aged = ts2::propset::writeBinary({number("product", 7), number("age", 24), number("gender", 3), number("species", species),
+                                                     {ts2::propset::kStringType, "skincolor", 0, "none", {}}, number("skeletonkeyidx", 0),
+                                                     number("validparts", 0x3800)});
+        const auto entry = ts2::propset::writeBinary({number("binidx", 1), number("objectidx", 2)});
+        const auto links = ts2::reflist::write(std::vector<ts2::scenegraph::Link>{
+            {0xE519C933, 0x1C0532FA, 5, 6}, {kCollection, collectionGroup, collection, 0}, {kAged, 0xFFFFFFFF, 9, 0}});
+        ts2::dbpf::PackageImage image;
+        for (const auto& [type, body] : {std::pair{kAged, &aged}, std::pair{kEntry, &entry}, std::pair{kList, &links}}) {
+            image.dataOrder.push_back(image.resources.size());
+            image.resources.push_back(ts2::dbpf::storeResource({type, 0xFFFFFFFF, 9, 0}, *body));
+        }
+        const auto bytes = ts2::dbpf::writeImage(image);
+        std::ofstream(folder / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    writeBreed("cat.package", 8, 0xFF89B128, 0x2000);
+    writeBreed("dog.package", 2, 0xFF89B128, 0x2000);
+    writeBreed("locked_cat.package", 8, 0x4F184AA9, 0x51EA1269);
+    std::ofstream(folder / "broken.package") << "DBPF";
+    const pet::Wearer cat{8, 1, 8};
+    const auto breeds = pet::readBreeds(folder, cat);
+    CHECK(breeds.size() == 1 && breeds[0].skeleton.instance == 5);
+    CHECK(pet::readBreeds(folder / "missing", cat).empty());
+    std::filesystem::remove_all(folder);
+    if (breeds.empty()) {
+        return;
+    }
+    const auto look = ts2::sim::breedPetLook(breeds[0], cat, 2);
+    const auto props = ts2::propset::parse(ts2::propset::writeBinary(look.ageData));
+    CHECK(props.at("age") == "8" && props.at("gender") == "1" && props.at("product") == "0" && props.at("validparts") == "4294967295");
+    CHECK(props.at("skincolor") == "00000002-0000-0000-0000-000000000000");
+    CHECK(look.stages == std::set<std::uint32_t>({8, 16}));
+    CHECK(ts2::sim::breedPetLook(breeds[0], {16, 1, 8}, 0).stages == std::set<std::uint32_t>({16}));
+    bool refused = false;
+    try {
+        ts2::sim::breedPetLook(breeds[0], {1, 1, 8}, 0);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
+void aPetsNameTextKeepsTheTemplatesLines() {
+    std::vector<std::uint8_t> definition(64 + 2 * 0x6C, 0);
+    definition[64] = 140;
+    definition[64 + 2 * 0x29] = 0xD0;
+    definition[64 + 2 * 0x29 + 1] = 0x07;
+    definition.insert(definition.end(), {0, 0, 0, 0});
+    ts2::str::Record own;
+    own.entries = {{1, "DogTemplate", ""}, {1, "DogTemplate", "needs text"}, {3, "Chien", ""}, {3, "DogTemplate", "needs text"}};
+    const std::vector<ts2::sim::TemplateResource> templ{{{ts2::types::kObjectDefinition, 0x7F815047, 0x80, 0}, definition},
+                                                        {{ts2::types::kCatalogString, 0x7F815047, 0x7D0, 0}, ts2::str::writeRecord(own)}};
+    ts2::sim::NewCharacter dog;
+    dog.fileName = "N002_User00143";
+    dog.firstName = "Bailey";
+    dog.isPet = true;
+    dog.languageNames.assign(ts2::sim::kNameLanguages, {"Bailey", ""});
+    dog.languageNames[2] = {"Newton", ""};
+    const ts2::dbpf::PackageImage made = ts2::sim::newCharacterPackage(templ, dog, std::vector<std::uint8_t>{1});
+    const auto body = [&](std::size_t i) {
+        const auto& r = made.resources[i];
+        return r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes;
+    };
+    CHECK(body(0)[64] == 141);
+    const auto names = ts2::str::readRecord(body(1));
+    CHECK(names && names->entries.size() == 3 * 44);
+    const auto line = [&](std::size_t language, std::size_t n) { return names->entries[3 * (language - 1) + n]; };
+    CHECK(line(1, 0).value == "Bailey" && line(1, 0).description.empty() && line(1, 1).value == "DogTemplate" && line(1, 1).description == "needs text");
+    CHECK(line(2, 0).value == "Bailey" && line(3, 0).value == "Newton" && line(3, 2).value.empty() && line(3, 2).description == ts2::sim::kNewNameComment);
+    dog.languageNames.resize(2);
+    bool refused = false;
+    try {
+        ts2::sim::newCharacterPackage(templ, dog, std::vector<std::uint8_t>{1});
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
 // An edited bio or surname goes into the character file's names as the game's save commits them:
 // in an English game line 1 or 2 of the US English names only, the other languages kept.
 void editedNamesAreCommittedInTheGamesLanguage() {
@@ -3637,6 +3741,11 @@ void newFaceModelsBuildOnTheSkeleton() {
     const auto& shape = std::get<rc::ShapeRef>(model.blocks[5]);
     CHECK(shape.names == morphs && shape.values.size() == 1 && shape.data.size() == 16 && shape.node.transform.joint == 0x7FFFFFFF);
     CHECK(std::get<rc::DataList>(model.blocks[1]).value.items[0].text == "glasses_grip");
+    const ts2::sim::GripAdjust jaw{"root_trans", {1, 2, 3}, {0, 0, 1, 0}};
+    const auto pet = rc::read(ts2::sim::newFaceModel(rc::write(skeleton), 3, 0x6F000001, std::span(&jaw, 1), morphs, 1, ts2::sim::PetModel{2, 14}));
+    CHECK(std::get<rc::ResourceNode>(pet.blocks[0]).value == 14 && std::get<rc::ShapeRef>(pet.blocks[5]).data.size() == 32);
+    const auto& placed = std::get<rc::TransformBlock>(pet.blocks[4]).transform;
+    CHECK(placed.tree.graph.name == "root_trans" && placed.translation == jaw.translation && placed.rotation == jaw.rotation);
 }
 
 // A new face mesh is the catalog mesh renamed, with its face's positions and normals replaced and
@@ -5433,6 +5542,9 @@ std::vector<Test> simulationTests() {
         {"saving a lot adds new relationships", savingALotAddsNewRelationships},
         {"saving a lot writes a newborn's neighborhood records", savingALotWritesANewbornsNeighborhoodRecords},
         {"new character files start from their template", newCharacterFilesStartFromTheirTemplate},
+        {"a pet's genes are written in order", aPetsGenesAreWrittenInOrder},
+        {"stray pets take a breed's look", strayPetsTakeABreedsLook},
+        {"a pet's name text keeps the template's lines", aPetsNameTextKeepsTheTemplatesLines},
         {"a made Sim's name text holds every language", aMadeSimsNameTextHoldsEveryLanguage},
         {"a kept name takes the template's name text", aKeptNameTakesTheTemplatesNameText},
         {"edited names are committed in the game's language", editedNamesAreCommittedInTheGamesLanguage},

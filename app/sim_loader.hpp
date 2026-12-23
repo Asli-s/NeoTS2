@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scene/scene.hpp"
+#include "sim/pet_file.hpp"
 
 #include <chrono>
 #include <condition_variable>
@@ -52,14 +53,24 @@ public:
         std::chrono::steady_clock::time_point readyAt;
     };
 
+    // A pet made this run, which has no character file yet: the name its look is kept under in place
+    // of a file, the look, and the template whose slots and bones it has.
+    struct MadePet {
+        std::filesystem::path name;
+        ts2::sim::PetLookParts parts;
+        std::uint32_t templateGuid = 0;
+    };
+
     explicit SimLoader(std::filesystem::path install);
     ~SimLoader();
     SimLoader(const SimLoader&) = delete;
     SimLoader& operator=(const SimLoader&) = delete;
 
     // Whether the Sim of `neighbor` is built from `file`, standing in `lotFrame`, and as long ago as
-    // the game takes to load one. A first ask starts its load.
-    bool load(std::int16_t neighbor, const std::filesystem::path& file, const ts2::scene::Transform& lotFrame);
+    // the game takes to load one. A first ask starts its load. A made pet is built from its look, and
+    // `file` is its name.
+    bool load(std::int16_t neighbor, const std::filesystem::path& file, const ts2::scene::Transform& lotFrame,
+              std::shared_ptr<const MadePet> pet = nullptr);
     // Whether a build of `neighbor` is waiting or running, and no Sim made from it waits to be drawn.
     bool loading(std::int16_t neighbor) const;
     // Gives the built Sim of `neighbor` to the Sim just made from it. As in the game, making a Sim
@@ -75,6 +86,7 @@ private:
         std::int16_t neighbor = 0;
         std::filesystem::path file;
         ts2::scene::Transform lotFrame;
+        std::shared_ptr<const MadePet> pet;
     };
     void run();
     Built build(const Job& job);
@@ -90,6 +102,7 @@ private:
     std::unique_ptr<ts2::scene::Assets> assets_;
     std::unique_ptr<ts2::scene::SceneBuilder> builder_;
     std::unique_ptr<ts2::scene::RigLibrary> rigs_;
+    std::set<std::filesystem::path> madePets_;  // the ones assets_ holds, by name
     std::set<int> sentMeshes_, sentMaterials_, sentImages_, sentCubes_;
     std::chrono::steady_clock::time_point lastReady_;  // when the last load would be done in the game
 

@@ -2973,6 +2973,29 @@ void aReplacedPackageIsReadAgain() {
     std::filesystem::remove_all(folder, error);
 }
 
+void aPackageInMemoryIsReadLikeAFile() {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "neots2-memory-package";
+    std::filesystem::remove_all(folder);
+    ts2::content::ResourceIndex index;
+    index.addPackage("made pet.package", testres::package({{{0x1, 0xFFFFFFFF, 1, 0}, {1, 2, 3}}}), 0x7F000001);
+    for (std::uint32_t i = 0; i < 20; ++i) {
+        const auto file = folder / (std::to_string(i) + ".package");
+        testres::writeFile(file, testres::package({{{0x1, 0x5, i, 0}, {static_cast<std::uint8_t>(i)}}}));
+        index.addPackage(file);
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        const auto* held = index.find({0x1, 0x7F000001, 1, 0});
+        CHECK(held != nullptr && index.read(*held) == (std::vector<std::uint8_t>{1, 2, 3}));
+        for (std::uint32_t i = 0; i < 20; ++i) {
+            const auto* r = index.find({0x1, 0x5, i, 0});
+            CHECK(r != nullptr && index.read(*r).size() == 1);
+        }
+    }
+    index = {};
+    std::error_code error;
+    std::filesystem::remove_all(folder, error);
+}
+
 // A package read again doesn't take over a key that a package loaded after it holds.
 void aReplacedPackageKeepsTheLoadOrder() {
     const std::filesystem::path folder = std::filesystem::temp_directory_path() / "neots2-replaced-order";
@@ -3920,6 +3943,7 @@ void awningsArePutAndTaken() {
 
 std::vector<Test> contentTests() {
     return {
+        {"a package in memory is read like a file", aPackageInMemoryIsReadLikeAFile},
         {"a replaced package keeps the load order", aReplacedPackageKeepsTheLoadOrder},
         {"many resources stay found after drops", manyResourcesStayFoundAfterDrops},
         {"walls closing a loop make a room", wallsClosingALoopMakeARoom},

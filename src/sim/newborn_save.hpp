@@ -17,6 +17,8 @@ struct OutfitCatalog;
 namespace ts2::sim {
 
 class LotSimulation;
+struct PetLook;
+struct SavedNeighbor;
 
 // A character file a save adds for a Sim made during play.
 struct NewCharacterFile {
@@ -28,11 +30,12 @@ struct NewCharacterFile {
 // The character files a save of the running lot writes for the neighbors made since the
 // neighborhood in `hoodFolder` loaded, one for each without one yet: a newborn's (see
 // newbornCharacterPackage), and a Sim's Make New Character made from a template (see
-// madeCharacterPackage), whose look `madeLook` gives by neighbor id. Each is named after the first
-// free file number, made from its template as installed, and gets the installed packs record the
-// neighborhood's other files hold. Its face material names count on from its GUID, as the game
-// counts both with time, past the names the other files have. Every file's scenegraph names carry
-// a group number of its own.
+// madeCharacterPackage), whose look `madeLook` gives by neighbor id, or a pet's (see
+// petCharacterPackage), whose look `petLook` gives, or madePetLook without one. Each is named
+// after the first free file number, made from its template as installed, and gets the installed
+// packs record the neighborhood's other files hold. Its face material names count on from its GUID,
+// as the game counts both with time, past the names the other files have. Every file's scenegraph
+// names carry a group number of its own.
 //
 // All or nothing: when any file can't be made, there are none, and `problem` says why. A made Sim
 // whose look or names in every language aren't known can't be made.
@@ -44,8 +47,17 @@ struct NewCharacterFiles {
     std::string problem;
 };
 using MadeLookOf = std::function<const scene::MadeLook*(std::int16_t)>;
+using PetLookOf = std::function<const PetLook*(std::int16_t)>;
 NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& assets, const scene::BabyCatalog& catalog,
                                     const std::filesystem::path& hoodFolder, const scene::OutfitCatalog* outfits = nullptr,
-                                    const MadeLookOf& madeLook = {}, bool laterAges = false);
+                                    const MadeLookOf& madeLook = {}, bool laterAges = false,
+                                    const PetLookOf& petLook = {});
+
+bool isPet(const SavedNeighbor& neighbor);
+
+// The look of a pet made during play: its outfit's, or one of the breeds in the user folder's
+// `petBreeds` drawn at random, so each call can give another. Throws std::runtime_error saying why
+// when there is none.
+PetLook madePetLook(LotSimulation& simulation, const std::filesystem::path& petBreeds, const SavedNeighbor& pet);
 
 } // namespace ts2::sim

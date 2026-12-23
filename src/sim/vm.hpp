@@ -219,8 +219,10 @@ public:
     // Takes an object off the lot as Remove Object Instance does. It is deleted as the tick or load ends.
     void removeObject(SimObject& object);
 
-    // As Make New Character does from the human template. Nothing without a neighborhood.
+    // As Make New Character does from the human template, or a large dog (species 1), small dog (2) or
+    // cat (3) from the template type `templateGuid` in the outfit `outfit`. Nothing without a neighborhood.
     std::optional<std::int16_t> addNewCharacter(int age, int gender);
+    std::optional<std::int16_t> addNewPet(int species, int age, int gender, std::uint32_t templateGuid, std::uint32_t outfit);
 
     // Runs an event tree for `me` as the game does, on top of whatever `me` is running: until it
     // ends, with `stackObject` as its stack object and sharing `me`'s temps. With `keepTemps` my

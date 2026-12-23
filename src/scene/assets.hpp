@@ -130,6 +130,9 @@ public:
     // Makes a Sim's character file (Neighborhoods/<hood>/Characters/*.package) the one in use. Its
     // resources are indexed under the file's own group on first use. An empty path stops using one.
     void useCharacterFile(const std::filesystem::path& file);
+    // Holds the character package `bytes` in memory, so that useCharacterFile finds it by `name`,
+    // which need not be a file. The first one kept under a name stays.
+    void addCharacterPackage(const std::filesystem::path& name, std::span<const std::uint8_t> bytes);
     // Reads again a character file a save has replaced, if it was in use before.
     void refreshCharacterFile(const std::filesystem::path& file);
     // Makes a group of the object packages the character in use, as a Sim without a character file

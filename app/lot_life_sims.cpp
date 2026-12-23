@@ -85,11 +85,47 @@ void LotLife::keepSimParts(std::int16_t id, const ts2::scene::Actor& actor, bool
     }
 }
 
-void LotLife::loadSimsInBackground(const std::filesystem::path& install) {
+std::shared_ptr<const SimLoader::MadePet> LotLife::madePet(std::int16_t neighbor) {
+    constexpr std::size_t kTemplateGuid1 = 0x46, kTemplateGuid2 = 0x47;
+    constexpr std::uint32_t kFirstFileNumber = 0x6F000000;
+    const auto* saved = neighbor > 0 ? sim_->world().neighbor(neighbor) : nullptr;
+    if (saved == nullptr || !saved->madeAs || !ts2::sim::isPet(*saved) || sim_->characterFile(neighbor)) {
+        return nullptr;
+    }
+    const auto [kept, isNew] = madePets_.try_emplace(saved->guid);
+    if (!isNew) {
+        return kept->second;
+    }
+    try {
+        SimLoader::MadePet pet;
+        pet.name = std::format("made pet {:08X}.package", saved->guid);
+        pet.parts.look = ts2::sim::madePetLook(*sim_, petBreeds_, *saved);
+        pet.parts.group = kFirstFileNumber + static_cast<std::uint32_t>(neighbor);
+        pet.parts.materialCounter = saved->guid;
+        if (const auto* type = sim_->code().objectType(saved->guid)) {
+            pet.templateGuid = static_cast<std::uint32_t>(type->definition.field(kTemplateGuid1)) |
+                               static_cast<std::uint32_t>(type->definition.field(kTemplateGuid2)) << 16;
+        }
+        kept->second = std::make_shared<const SimLoader::MadePet>(std::move(pet));
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::format("neighbor {}: a made pet's look can't be drawn: {}", neighbor, ex.what()));
+    }
+    return kept->second;
+}
+
+void LotLife::loadMadePet(std::int16_t neighbor) {
+    if (const auto pet = simLoader_ ? madePet(neighbor) : nullptr) {
+        simLoader_->load(neighbor, pet->name, lotFrame_, pet);
+    }
+}
+
+void LotLife::loadSimsInBackground(const std::filesystem::path& install, const std::filesystem::path& petBreeds) {
+    petBreeds_ = petBreeds;
     simLoader_ = std::make_unique<SimLoader>(install);
     sim_->world().setCharacterLoad([this](std::int16_t neighbor) -> std::optional<bool> {
         const auto file = sim_->characterFile(neighbor);
         if (!file) {
+            loadMadePet(neighbor);
             return std::nullopt;
         }
         // A Sim made from the loaded character since it was last asked for takes it.
@@ -230,9 +266,13 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
     // A Sim the loader couldn't build is built here, in case its trouble was the loader's own. So is
     // one whose age data changed since its file was read (see checkNeighborOutfits).
     const auto changed = file ? agedData_.find(neighbor) : agedData_.end();
-    if (auto built = simLoader_ && file ? simLoader_->take(neighbor, *file) : std::nullopt) {
+    const auto pet = madePet(neighbor);
+    if (auto built = simLoader_ && (file || pet) ? simLoader_->take(neighbor, file ? *file : pet->name) : std::nullopt) {
         if (built->drawn && changed == agedData_.end()) {
             return addLoadedSim(scene, sim, std::move(*built));
+        }
+        for (const auto& problem : pet ? built->problems : std::vector<std::string>{}) {
+            ts2::diag::warnOnce(std::format("Sim {}, a made pet: {}", sim.id, problem));
         }
         simLoader_->giveBack(std::move(*built));
     }

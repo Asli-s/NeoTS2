@@ -1,6 +1,7 @@
 #include "../../app/route_sources.hpp"
 #include "lot_household_check.hpp"
 #include "made_household_check.hpp"
+#include "pet_shape_check.hpp"
 #include "save_fields.hpp"
 #include "content/build_scripts.hpp"
 #include "content/building_value.hpp"
@@ -47,6 +48,7 @@
 #include "sim/character_look.hpp"
 #include "sim/character_models.hpp"
 #include "sim/newborn_file.hpp"
+#include "sim/pet_file.hpp"
 #include "sim/newborn_save.hpp"
 #include "sim/household_combine.hpp"
 #include "sim/lot_bulldoze.hpp"
@@ -172,6 +174,7 @@ std::optional<std::pair<std::uint32_t, std::int32_t>> moveIn;
 std::optional<std::pair<std::int32_t, std::int32_t>> trip;
 std::optional<std::filesystem::path> saveTo;
 std::optional<std::filesystem::path> saveFolder;
+std::optional<std::pair<std::uint32_t, std::uint32_t>> makeDog;  // template and outfit GUIDs
 // The first names a birth gives, as the naming dialog would.
 std::optional<std::pair<std::string, std::string>> babyNames;
 // --destination <lot>: the lot picked in "Where would you like to go?", with the lots listed printed.
@@ -1725,7 +1728,7 @@ void writeLot(ts2::sim::LotSimulation& sim, const std::filesystem::path& lotPath
 
 // Writes the app's save of the running lot (the lot, the neighborhood and the character files of
 // Sims made this run) into `out`, a folder laid out as a neighborhood folder. Looks changed at a
-// mirror are not written. The lot's own neighborhood folder is only read, and refused as `out`.
+// mirror and the outfits of made Sims are not written. The lot's own neighborhood folder is only read, and refused as `out`.
 void writeSaveFolder(ts2::sim::LotSimulation& sim, const std::filesystem::path& install, const std::filesystem::path& lotPath,
                      const std::filesystem::path& out) {
     const auto readFile = [](const std::filesystem::path& path) {
@@ -1753,7 +1756,19 @@ void writeSaveFolder(ts2::sim::LotSimulation& sim, const std::filesystem::path& 
     const auto lotId = static_cast<std::uint32_t>(std::stoul(lotName.substr(lotAt + 4)));
     ts2::scene::Assets assets(install);
     const ts2::scene::BabyCatalog catalog = ts2::scene::readBabyCatalog(assets.skinPackages());
-    const ts2::sim::NewCharacterFiles made = ts2::sim::newCharacterFiles(sim, assets, catalog, hoodFolder);
+    const auto outfits = ts2::scene::readOutfitCatalog(assets.skinCatalog(), assets.skinCatalogProducts());
+    ts2::scene::OutfitRandom random(1);
+    std::map<std::int16_t, ts2::scene::MadeLook> looks;
+    const auto lookOf = [&](std::int16_t id) -> const ts2::scene::MadeLook* {
+        const auto* neighbor = sim.world().neighbor(id);
+        if (neighbor == nullptr || !neighbor->madeAs) {
+            return nullptr;
+        }
+        const ts2::scene::NewCharacter who{static_cast<std::uint32_t>(neighbor->madeAs->age), static_cast<std::uint32_t>(neighbor->madeAs->gender),
+                                           neighbor->madeAs->skin};
+        return &looks.emplace(id, ts2::scene::makeLook(who, {}, outfits, random)).first->second;
+    };
+    const ts2::sim::NewCharacterFiles made = ts2::sim::newCharacterFiles(sim, assets, catalog, hoodFolder, &outfits, lookOf);
     if (!made.problem.empty()) {
         std::printf("save: the Sims made this run are left out: %s\n", made.problem.c_str());
     }
@@ -2226,6 +2241,15 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
     printBusiness(sim.world());
     if (saveTo) {
         writeLot(sim, lotPath, *saveTo);
+    }
+    if (makeDog) {
+        const auto dog = sim.vm().addNewPet(1, 8, 2, makeDog->first, makeDog->second);
+        for (const std::int16_t id : sim.world().addedNeighbors()) {
+            const std::string name = dog && id == *dog ? "Testdog" : "Test";
+            sim.world().setNeighborFirstName(id, name);
+            sim.world().setNeighborLanguageNames(id, std::vector<std::pair<std::string, std::string>>(ts2::sim::kNameLanguages, {name, ""}));
+        }
+        std::printf("made dog: neighbor %d\n", dog.value_or(0));
     }
     if (saveFolder) {
         writeSaveFolder(sim, install, lotPath, *saveFolder);
@@ -5649,6 +5673,135 @@ int checkOutfitFace(ResourceIndex& index, const char* install, const char* gameF
     return compareCharacterFile(ts2::sim::madeCharacterPackage(assets, catalog, made->templ, made->character, made->packs, parts), theirs);
 }
 
+// Writes the character file of a grown and an elder pet of every breed in `folder` whose number leaves
+// `rest` when divided by `of`, and prints the ones that can't be written.
+int checkBreeds(ResourceIndex& index, const char* install, const char* folder, std::size_t rest, std::size_t of) {
+    constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 3> kTemplates{{{2, 0x0F83C946}, {4, 0x111D8FFF}, {8, 0x911D900A}}};
+    ts2::sim::IndexCodeSource code(index);
+    ts2::scene::Assets assets(install);
+    std::size_t number = 0, written = 0, failed = 0;
+    for (const auto& [species, guid] : kTemplates) {
+        const auto* type = code.objectType(guid);
+        if (type == nullptr) {
+            continue;
+        }
+        std::vector<ts2::sim::TemplateResource> templ;
+        for (auto& [key, bytes] : code.everyGroupResource(type->group)) {
+            templ.push_back({key, std::move(bytes)});
+        }
+        ts2::sim::NewCharacter character;
+        character.firstName = "Test";
+        character.isPet = true;
+        for (const std::uint32_t age : {8u, 16u}) {
+            const ts2::scene::pet::Wearer who{age, 1, species};
+            for (const auto& breed : ts2::scene::pet::readBreeds(folder, who)) {
+                if (number++ % of != rest) {
+                    continue;
+                }
+                try {
+                    ts2::sim::PetLookParts parts;
+                    parts.look = ts2::sim::breedPetLook(breed, who, 0);
+                    ts2::sim::petCharacterPackage(assets, templ, character, {}, parts);
+                    ts2::sim::petGenes(assets, parts.look);
+                    ++written;
+                } catch (const std::exception& ex) {
+                    ++failed;
+                    std::printf("breed %zu (species %u, age %u): %s\n", number - 1, species, age, ex.what());
+                }
+            }
+        }
+    }
+    std::printf("%zu pets written, %zu failed, of %zu\n", written, failed, number);
+    return failed == 0 ? 0 : 1;
+}
+
+// Writes a made pet's character file from its template and the outfit object it was made in, or the
+// breed of `breedFolder` it looks like ("own" for the look in the file itself), and compares it
+// with the file the game wrote for that pet. `out` is where to write it, if anywhere.
+int checkPetFile(ResourceIndex& index, const char* install, const char* gameFile, std::uint32_t outfitGuid, const char* breedFolder, const char* out) {
+    using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;
+    auto made = gameCharacter(index, gameFile);
+    ts2::sim::IndexCodeSource code(index);
+    const auto* outfit = code.objectType(outfitGuid);
+    if (!made || (outfit == nullptr && breedFolder == nullptr)) {
+        std::fprintf(stderr, "the file's start or the outfit is missing\n");
+        return 1;
+    }
+    std::map<Key, std::vector<std::uint8_t>> theirs;
+    ts2::sim::PetLookParts parts;
+    parts.materialCounter = ~0u;
+    ts2::dbpf::Package game{gameFile};
+    made->character.isPet = true;
+    made->character.languageNames.resize(ts2::sim::kNameLanguages);
+    for (const auto& e : game.entries()) {
+        const auto& body = theirs[{e.key.type, e.key.instance, e.key.instanceHigh}] = game.read(e);
+        if (e.key.type == 0xFC6EB1F7) {
+            const std::string text(body.begin(), body.end());
+            parts.group = static_cast<std::uint32_t>(std::stoul(text.substr(text.find("#0x") + 1, 10), nullptr, 16));
+            for (const auto& s : ts2::scenegraph::parseShape(body).parts) {
+                parts.materialCounter = std::min(parts.materialCounter, static_cast<std::uint32_t>(std::stoul(s.material.substr(s.material.find("_0x") + 1), nullptr, 16)));
+            }
+        } else if (e.key.type == ts2::types::kCatalogString) {
+            std::map<int, int> lines;
+            const auto record = ts2::str::readRecord(body);
+            for (const auto& entry : record ? record->entries : std::vector<ts2::str::Entry>{}) {
+                const int line = lines[entry.language]++;
+                if (entry.language >= 1 && entry.language <= ts2::sim::kNameLanguages && (line == 0 || line == 2)) {
+                    auto& names = made->character.languageNames[entry.language - 1u];
+                    (line == 0 ? names.first : names.second) = entry.value;
+                }
+            }
+        }
+    }
+    if (breedFolder != nullptr) {
+        ts2::scene::pet::Wearer who;
+        int skin = 0;
+        for (const auto& [key, body] : theirs) {
+            if (std::get<0>(key) == 0xAC598EAC) {
+                const auto props = ts2::propset::parse(body);
+                who = {ts2::propset::number(props, "age"), ts2::propset::number(props, "gender"), ts2::propset::number(props, "species")};
+                skin = std::atoi(props.at("skincolor").c_str());
+            }
+        }
+        auto breeds = ts2::scene::pet::readBreeds(breedFolder, who);
+        if (std::string_view(breedFolder) == "own") {
+            const auto& body = theirs.at({0xAC598EAC, 1, 0});
+            const auto links = ts2::reflist::parse(theirs.at({0xAC506764, 1, 0}));
+            breeds = {{ts2::propset::readBinary(body).value(), links.at(ts2::propset::number(ts2::propset::parse(body), "skeletonkeyidx"))}};
+        }
+        std::printf("%zu breeds fit\n", breeds.size());
+        for (const auto& breed : breeds) {
+            auto look = ts2::sim::breedPetLook(breed, who, skin);
+            const auto ours = ts2::propset::parse(ts2::propset::writeBinary(look.ageData));
+            const auto& their = ts2::propset::parse(theirs.at({0xAC598EAC, 1, 0}));
+            if (std::string_view(breedFolder) == "own" || std::all_of(ours.begin(), ours.end(), [&](const auto& p) {
+                    const auto it = their.find(p.first);
+                    return p.first == "listcntStd" || p.first == "skeletonkeyidx" || (it != their.end() && it->second == p.second);
+                })) {
+                parts.look = std::move(look);
+            }
+        }
+    } else {
+        std::vector<ts2::sim::TemplateResource> records;
+        for (auto& [key, bytes] : code.everyGroupResource(outfit->group)) {
+            records.push_back({key, std::move(bytes)});
+        }
+        parts.look = ts2::sim::outfitPetLook(records);
+    }
+    if (parts.look.ageData.empty()) {
+        std::fprintf(stderr, "no breed looks like this pet\n");
+        return 1;
+    }
+    std::printf("names group 0x%08X, material counter 0x%X\n", parts.group, parts.materialCounter);
+    ts2::scene::Assets assets(install);
+    const auto package = ts2::sim::petCharacterPackage(assets, made->templ, made->character, made->packs, parts);
+    if (out != nullptr) {
+        const auto bytes = ts2::dbpf::writeImage(package);
+        std::ofstream(out, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    return compareCharacterFile(package, theirs);
+}
+
 // Writes the glasses (mesh overlay) records of age number `age` of a character file the game wrote,
 // fitted to that file's own face, and compares each with the game's: node, mesh, shape, model and
 // materials. The names' group and the material counter come from the file's face material.
@@ -6592,6 +6745,9 @@ int main(int argc, char** argv) {
                     saveTo = std::filesystem::path(argv[++i]);
                 } else if (std::string_view(argv[i]) == "--save-folder" && i + 1 < argc) {
                     saveFolder = std::filesystem::path(argv[++i]);
+                } else if (std::string_view(argv[i]) == "--make-dog" && i + 2 < argc) {
+                    makeDog = std::pair{static_cast<std::uint32_t>(std::stoul(argv[i + 1], nullptr, 16)), static_cast<std::uint32_t>(std::stoul(argv[i + 2], nullptr, 16))};
+                    i += 2;
                 } else if (std::string_view(argv[i]) == "--trip" && i + 2 < argc) {
                     trip = std::pair{std::stoi(argv[i + 1]), std::stoi(argv[i + 2])};
                     i += 2;
@@ -6641,6 +6797,13 @@ int main(int argc, char** argv) {
         if (mode == "--lot-value-parts" && argc >= 4) {
             // simrun <install> --lot-value-parts <lot package> [objects | land | building]
             return printLotValueParts(argv[1], argv[3], argc >= 5 ? std::string_view(argv[4]) : std::string_view());
+        }
+        if (mode == "--check-pet-shape" && argc >= 4) {
+            return checkPetShape(argv[1], argv[3]);
+        }
+        if (mode == "--check-pet-dna" && argc >= 5) {
+            // simrun <install> --check-pet-dna <character package> <neighborhood package>
+            return checkPetDna(argv[1], argv[3], argv[4]);
         }
         if (mode == "--wall-sides" && argc >= 4) {
             return printWallSides(argv[1], std::filesystem::path(argv[3]));
@@ -6931,6 +7094,17 @@ int main(int argc, char** argv) {
                 }
             }
             return 0;
+        }
+        if (mode == "--check-breeds" && argc >= 6) {
+            // simrun <install> --check-breeds <PetBreeds folder> <rest> <of>
+            const std::size_t of = std::stoul(argv[5]);
+            return checkBreeds(index, argv[1], argv[3], std::stoul(argv[4]), std::max<std::size_t>(of, 1));
+        }
+        if (mode == "--check-pet-file" && argc >= 5) {
+            // simrun <install> --check-pet-file <game file> <outfit GUID | PetBreeds folder | own> [<file to write>]
+            const bool isBreed = std::string_view(argv[4]) == "own" || std::filesystem::is_directory(argv[4]);
+            return checkPetFile(index, argv[1], argv[3], isBreed ? 0 : static_cast<std::uint32_t>(std::stoul(argv[4], nullptr, 16)), isBreed ? argv[4] : nullptr,
+                                argc >= 6 ? argv[5] : nullptr);
         }
         if (mode == "--check-made-file" && argc >= 5) {
             // simrun <install> --check-made-file <game file> <face template family>

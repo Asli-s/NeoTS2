@@ -150,13 +150,21 @@ bool ResourceIndex::addPackage(const std::filesystem::path& path,
         diag::warnOnce("packages: AppleDouble metadata is left out: " + diag::utf8(path.filename()));
         return false;
     }
+    keepPackage(std::move(package), path, localGroup);
+    return true;
+}
+
+void ResourceIndex::addPackage(const std::filesystem::path& path, std::span<const std::uint8_t> bytes, std::optional<std::uint32_t> localGroup) {
+    keepPackage(std::make_unique<dbpf::Package>(bytes), path, localGroup);
+}
+
+void ResourceIndex::keepPackage(std::unique_ptr<dbpf::Package> package, const std::filesystem::path& path, std::optional<std::uint32_t> localGroup) {
     addEntries(package->entries(), localGroup);
     // The index now holds them, and reading a resource takes its entry from there.
     package->forgetEntries();
     packages_.push_back(std::move(package));
     paths_.push_back(path);
     localGroups_.push_back(localGroup);
-    return true;
 }
 
 void ResourceIndex::refreshPackage(const std::filesystem::path& path) {

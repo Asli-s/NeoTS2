@@ -11,6 +11,7 @@
 #include <cstring>
 #include <map>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 #include <type_traits>
 #include <variant>
@@ -47,45 +48,14 @@ std::string ownGroupName(std::uint32_t group, std::string_view name) {
     return prefix + std::string(name);
 }
 
-std::vector<std::uint8_t> newFaceNode(std::span<const std::uint8_t> catalogNode, int age, bool far, std::uint32_t group) {
+std::vector<std::uint8_t> newPartNode(std::span<const std::uint8_t> catalogNode, const std::string& stem, std::uint32_t group) {
     rcol::Resource node = rcol::read(catalogNode);
     auto* geometry = node.blocks.empty() ? nullptr : std::get_if<rcol::GeometryNode>(&node.blocks[0]);
     const bool lists = std::all_of(node.blockTypes.begin() + (node.blocks.empty() ? 0 : 1), node.blockTypes.end(),
                                    [](std::uint32_t t) { return t == kDataListType; });
     if (geometry == nullptr || node.links.size() != 1 || node.links[0].type != kMeshType || !lists) {
-        throw std::runtime_error("a catalog face node that isn't one geometry node, a mesh link and data lists");
+        throw std::runtime_error("a catalog node that isn't one geometry node, a mesh link and data lists");
     }
-    const hash::ScenegraphKey mesh = hash::scenegraphKey(ageName(age, far, "_gmdc"));
-    node.links[0] = {kMeshType, kOwnGroup, mesh.instance, mesh.instanceHigh};
-    geometry->name.name = ownGroupName(group, ageName(age, far, "_gmnd"));
-    std::reverse(node.blocks.begin() + 1, node.blocks.end());
-    return rcol::write(node);
-}
-
-std::vector<std::uint8_t> newFaceShape(int age, std::uint32_t group, std::string_view material) {
-    rcol::Shape shape;
-    shape.header = {"cShape", kShapeType, 8};
-    shape.name = {{"cSGResource", 0, 2}, ownGroupName(group, "age" + std::to_string(age) + "_00_shpe")};
-    shape.referent = {"cReferentNode", 0, 1};
-    shape.graph.header = {"cObjectGraphNode", 0, 4};
-    shape.items.push_back({0, 1, ownGroupName(group, ageName(age, false, "_gmnd")), 0, 0});
-    shape.items.push_back({15, 1, ownGroupName(group, ageName(age, true, "_gmnd")), 0, 0});
-    shape.parts.push_back({"face", std::string(material), 0, {}, 0});
-    rcol::Resource resource;
-    resource.blocks.push_back(std::move(shape));
-    resource.blockTypes.push_back(kShapeType);
-    return rcol::write(resource);
-}
-
-std::vector<std::uint8_t> newOverlayNode(std::span<const std::uint8_t> catalogNode, int age, int part, std::uint32_t group) {
-    rcol::Resource node = rcol::read(catalogNode);
-    auto* geometry = node.blocks.empty() ? nullptr : std::get_if<rcol::GeometryNode>(&node.blocks[0]);
-    const bool lists = std::all_of(node.blockTypes.begin() + (node.blocks.empty() ? 0 : 1), node.blockTypes.end(),
-                                   [](std::uint32_t t) { return t == kDataListType; });
-    if (geometry == nullptr || node.links.size() != 1 || node.links[0].type != kMeshType || !lists) {
-        throw std::runtime_error("a catalog mesh overlay node that isn't one geometry node, a mesh link and data lists");
-    }
-    const std::string stem = "age" + std::to_string(age) + "_" + std::to_string(part);
     const hash::ScenegraphKey mesh = hash::scenegraphKey(stem + "_gmdc");
     node.links[0] = {kMeshType, kOwnGroup, mesh.instance, mesh.instanceHigh};
     geometry->name.name = ownGroupName(group, stem + "_gmnd");
@@ -93,14 +63,16 @@ std::vector<std::uint8_t> newOverlayNode(std::span<const std::uint8_t> catalogNo
     return rcol::write(node);
 }
 
-std::vector<std::uint8_t> newOverlayShape(int age, int part, std::uint32_t group, std::span<const OverlaySubset> subsets) {
-    const std::string stem = "age" + std::to_string(age) + "_" + std::to_string(part);
+std::vector<std::uint8_t> newPartShape(const std::string& stem, bool hasFar, std::uint32_t group, std::span<const OverlaySubset> subsets) {
     rcol::Shape shape;
     shape.header = {"cShape", kShapeType, 8};
     shape.name = {{"cSGResource", 0, 2}, ownGroupName(group, stem + "0_shpe")};
     shape.referent = {"cReferentNode", 0, 1};
     shape.graph.header = {"cObjectGraphNode", 0, 4};
     shape.items.push_back({0, 1, ownGroupName(group, stem + "_gmnd"), 0, 0});
+    if (hasFar) {
+        shape.items.push_back({15, 1, ownGroupName(group, stem + "LOD15_gmnd"), 0, 0});
+    }
     for (const OverlaySubset& s : subsets) {
         shape.parts.push_back({s.subset, s.material, 0, {}, 0});
     }
@@ -108,6 +80,23 @@ std::vector<std::uint8_t> newOverlayShape(int age, int part, std::uint32_t group
     resource.blocks.push_back(std::move(shape));
     resource.blockTypes.push_back(kShapeType);
     return rcol::write(resource);
+}
+
+std::vector<std::uint8_t> newFaceNode(std::span<const std::uint8_t> catalogNode, int age, bool far, std::uint32_t group) {
+    return newPartNode(catalogNode, ageName(age, far, ""), group);
+}
+
+std::vector<std::uint8_t> newFaceShape(int age, std::uint32_t group, std::string_view material) {
+    const OverlaySubset face{"face", std::string(material)};
+    return newPartShape(ageName(age, false, ""), true, group, {&face, 1});
+}
+
+std::vector<std::uint8_t> newOverlayNode(std::span<const std::uint8_t> catalogNode, int age, int part, std::uint32_t group) {
+    return newPartNode(catalogNode, "age" + std::to_string(age) + "_" + std::to_string(part), group);
+}
+
+std::vector<std::uint8_t> newOverlayShape(int age, int part, std::uint32_t group, std::span<const OverlaySubset> subsets) {
+    return newPartShape("age" + std::to_string(age) + "_" + std::to_string(part), false, group, subsets);
 }
 
 std::vector<std::uint8_t> newOverlayMaterial(std::span<const std::uint8_t> catalogMaterial, std::uint32_t group, std::string_view name,
@@ -451,7 +440,8 @@ std::string skeletonModelName(int age) {
 }
 
 std::vector<std::uint8_t> newFaceModel(std::span<const std::uint8_t> skeleton, int age, std::uint32_t group,
-                                       std::span<const GripAdjust> grips, std::span<const std::string> morphs, int part) {
+                                       std::span<const GripAdjust> grips, std::span<const std::string> morphs, int part,
+                                       const std::optional<PetModel>& pet) {
     rcol::Resource model = rcol::read(skeleton);
     auto* root = model.blocks.empty() ? nullptr : std::get_if<rcol::ResourceNode>(&model.blocks[0]);
     if (root == nullptr || root->root == 0 || root->tree.children.size() != 1) {
@@ -476,6 +466,15 @@ std::vector<std::uint8_t> newFaceModel(std::span<const std::uint8_t> skeleton, i
             }
         }
     }
+    // A pet's joints stand where its lists place them.
+    for (auto& block : model.blocks) {
+        auto* joint = pet ? std::get_if<rcol::TransformBlock>(&block) : nullptr;
+        const auto grip = joint != nullptr ? std::find_if(grips.begin(), grips.end(), [&](const GripAdjust& g) { return g.bone == nodeName(block); }) : grips.end();
+        if (grip != grips.end()) {
+            joint->transform.translation = grip->translation;
+            joint->transform.rotation = grip->rotation;
+        }
+    }
     // The grips' lists and the shape reference go after the skeleton's blocks until the blocks are
     // put in order.
     const std::size_t skeletonBlocks = model.blocks.size();
@@ -488,9 +487,7 @@ std::vector<std::uint8_t> newFaceModel(std::span<const std::uint8_t> skeleton, i
     const auto shapeRef = static_cast<std::uint32_t>(model.blocks.size());
     rcol::ShapeRef shapeRefBlock = faceShapeRef(morphs);
     // A mesh overlay's model leaves out the 16 bytes of data a face model's shape reference has.
-    if (part != 0) {
-        shapeRefBlock.data.clear();
-    }
+    shapeRefBlock.data.assign((pet ? pet->groups : part == 0 ? 1 : 0) * kShapeRefDataBytes, 0);
     model.blocks.push_back(std::move(shapeRefBlock));
     model.blockTypes.push_back(kShapeRefType);
     root = &std::get<rcol::ResourceNode>(model.blocks[0]);
@@ -536,7 +533,7 @@ std::vector<std::uint8_t> newFaceModel(std::span<const std::uint8_t> skeleton, i
     }
     auto& model0 = std::get<rcol::ResourceNode>(out.blocks[0]);
     model0.name.name = ownGroupName(group, stem + "_cres");
-    model0.value = kFaceModelValue;
+    model0.value = pet ? pet->value : kFaceModelValue;
     return rcol::write(out);
 }
 

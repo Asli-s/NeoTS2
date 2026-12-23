@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -30,6 +31,9 @@ std::uint32_t baseFaceAgeFlag(int age);
 // by name would give too). Throws std::runtime_error when the catalog node is not one geometry
 // node, a mesh link and data lists.
 std::vector<std::uint8_t> newFaceNode(std::span<const std::uint8_t> catalogNode, int age, bool far, std::uint32_t group);
+
+// The same for any part, whose node and mesh are named "<stem>_gmnd" and "<stem>_gmdc".
+std::vector<std::uint8_t> newPartNode(std::span<const std::uint8_t> catalogNode, const std::string& stem, std::uint32_t group);
 
 // A face shape: the near node at level of detail 0 and the far-away one at 15, its one mesh group
 // "face" drawn with material `material`, named "age<N>_00_shpe" in `group`.
@@ -146,9 +150,14 @@ struct GripAdjust {
 // a skeleton that isn't a model whose one child is its top joint, or with blocks it doesn't reach.
 // A mesh overlay's model, part `part` from 1, is built the same way with no grips and its own mesh's
 // morphs, named "age<N>_<part>_cres" and drawing its shape "age<N>_<part>0_shpe". Its shape
-// reference has no data.
+// reference has no data. A pet's model has data for each mesh group it draws, and its own last number.
+struct PetModel {
+    std::size_t groups = 0;
+    std::uint32_t value = 0;
+};
 std::vector<std::uint8_t> newFaceModel(std::span<const std::uint8_t> skeleton, int age, std::uint32_t group,
-                                       std::span<const GripAdjust> grips, std::span<const std::string> morphs, int part = 0);
+                                       std::span<const GripAdjust> grips, std::span<const std::string> morphs, int part = 0,
+                                       const std::optional<PetModel>& pet = std::nullopt);
 
 // A mesh overlay (glasses) the Sim wears as part `part` (from 1) of its look at age number `age`:
 // its geometry node, a copy of the catalog's `catalogNode` named "age<N>_<part>_gmnd" in `group` and
@@ -168,6 +177,8 @@ std::vector<std::uint8_t> newOverlayMesh(std::span<const std::uint8_t> catalogMe
 struct OverlaySubset {
     std::string subset, material;
 };
+// `stem` is a part's "age<N>_<part>". With `hasFar` its LOD15 node is drawn at level of detail 15.
+std::vector<std::uint8_t> newPartShape(const std::string& stem, bool hasFar, std::uint32_t group, std::span<const OverlaySubset> subsets);
 std::vector<std::uint8_t> newOverlayShape(int age, int part, std::uint32_t group, std::span<const OverlaySubset> subsets);
 
 // One of its materials: a copy of the catalog material `catalogMaterial` named "<name>_txmt" in

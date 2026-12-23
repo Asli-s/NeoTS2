@@ -14,6 +14,8 @@
 #include "scene/hair_swing.hpp"
 #include "scene/pie_head.hpp"
 #include "scene/face_sliders.hpp"
+#include "scene/pet_coat.hpp"
+#include "scene/pet_shape.hpp"
 #include "scene/sim_builder.hpp"
 #include "scene/neighborhood_scene.hpp"
 #include "scene/object_fade.hpp"
@@ -100,6 +102,175 @@ std::size_t systemsPlaying(const ts2::scene::EffectPlayer& player) {
     std::size_t n = 0;
     player.forEachParticleSystem([&](const auto&, const auto& emitter, const auto&) { n += emitter.running(); });
     return n;
+}
+
+namespace pet = ts2::scene::pet;
+
+pet::Group petGroup(std::vector<float> positions, std::vector<std::uint32_t> ids) {
+    pet::Group g;
+    g.positions = std::move(positions);
+    g.ids = std::move(ids);
+    return g;
+}
+
+void petStepsComeFromTheAgeData() {
+    const std::map<std::string, std::string> aged{{"numpsd", "3"},
+                                                  {"psd0", "arch:1:0.5"},
+                                                  {"psd1", "body;snout;:3:0"},
+                                                  {"psd2", "broken"},
+                                                  {"coatshapemod", "fur"},
+                                                  {"coatshapemodamt", "0.25"}};
+    const auto sculpt = pet::readSculpt(aged);
+    const auto& steps = sculpt.steps;
+    CHECK(steps.size() == 2);
+    CHECK(steps[0].kind == pet::Step::Kind::BaseShape && steps[0].target == "arch" && steps[0].amount == 0.5);
+    CHECK(steps[1].kind == pet::Step::Kind::Regions && steps[1].target == "body;snout;");
+    CHECK(sculpt.coatShape == "fur" && sculpt.coatAmount == 0.25);
+    CHECK(pet::readSculpt({{"numpsd", "99999999"}}).steps.empty());
+}
+
+void petCoatPicksLayersByGroupName() {
+    CHECK(pet::coatKindOf("face", false) == pet::CoatKind::Head);
+    CHECK(pet::coatKindOf("ears", false) == pet::CoatKind::Head);
+    CHECK(pet::coatKindOf("tail", false) == pet::CoatKind::Body);
+    CHECK(pet::coatKindOf("teethtongue", false) == pet::CoatKind::Body);
+    CHECK(pet::coatKindOf("futaillongbrushalpha5", false) == pet::CoatKind::Tail);
+    CHECK(pet::coatKindOf("leyes", false) == pet::CoatKind::Body);
+    CHECK(pet::coatKindOf("leyes", true) == pet::CoatKind::SecondEye);
+    CHECK(pet::coatKindOf("collar", false) == pet::CoatKind::None);
+    CHECK(pet::isSeeThrough("bodyfurcards7") && pet::isSeeThrough("dutailbrushalpha3"));
+    CHECK(!pet::isSeeThrough("tail") && !pet::isSeeThrough("body"));
+}
+
+void petCoatNameListsItsLayers() {
+    const pet::CoatLayer under{{"brown", "", {}}, {}, 255}, over{{"red", "", {}}, {"stripes", "", {}}, 48};
+    CHECK(pet::compositeName({under, over}) == "_brown_red@48stripes-diffuse");
+}
+
+void petBaseShapesPullByIdWithinRegions() {
+    const pet::Part base{petGroup({0, 0, 0, 1, 0, 0}, {7, 8})};
+    const pet::Part target{petGroup({1, 2, 0, 0, 0, 4}, {8, 7})};
+    pet::Group mask = petGroup({0, 0, 0, 0, 0, 0}, {7, 8});
+    mask.alpha = {1.0f, 0.5f};
+    const pet::Part masks{mask};
+    pet::PartShapes shapes;
+    shapes.baseShapes["a"].mesh = &target;
+    shapes.regionMasks["snout"] = &masks;
+    const std::vector<pet::Step> steps{{pet::Step::Kind::Regions, "Snout;", 0}, {pet::Step::Kind::BaseShape, "a", 0.5}};
+    const auto out = pet::replaySteps(base, {steps, {}, 0}, shapes);
+    CHECK(out[0].positions == std::vector<float>({0, 0, 2, 1, 0.5f, 0}));
+    const std::vector<pet::Step> missing{{pet::Step::Kind::Regions, "nomask;", 0}, {pet::Step::Kind::BaseShape, "a", 1}};
+    CHECK(pet::replaySteps(base, {missing, {}, 0}, shapes)[0].positions == std::vector<float>({0, 0, 4, 1, 2, 0}));
+    shapes.regionMasks["snout"] = nullptr;
+    CHECK(pet::replaySteps(base, {steps, {}, 0}, shapes)[0].positions == base[0].positions);
+    const pet::Part noMesh;
+    shapes.regionMasks["snout"] = &noMesh;
+    CHECK(pet::replaySteps(base, {steps, {}, 0}, shapes)[0].positions == std::vector<float>({0, 0, 2, 1, 1, 0}));
+    shapes.modifiers["fur"] = {{3, 1, 1, {&target, nullptr}}};
+    CHECK(pet::replaySteps(base, {missing, "fur", 0.5}, shapes)[0].positions == std::vector<float>({0, 0, 6, 1, 3, 0}));
+    shapes.baseShapes["a"].mesh = nullptr;
+    CHECK(pet::replaySteps(base, {missing, {}, 0}, shapes)[0].positions == base[0].positions);
+}
+
+void petModifiersSplitTheirSlider() {
+    const pet::Part base{petGroup({0, 0, 0, 1, 1, 1}, {1, 2})};
+    const pet::Part down{petGroup({0, 0, -1, 1, 1, 1.00005f}, {1, 2})};
+    const pet::Part up{petGroup({0, 0, 2, 1, 1, 1}, {1, 2})};
+    pet::PartShapes shapes;
+    shapes.modifiers["m"] = {{1, 1, 1, {&down, nullptr}}, {2, 1, 1, {&up, nullptr}}};
+    const std::vector<pet::Step> steps{{pet::Step::Kind::Modifier, "m", 0.5}, {pet::Step::Kind::Modifier, "m", -1}};
+    const auto out = pet::replaySteps(base, {steps, {}, 0}, shapes);
+    CHECK(out[0].positions == std::vector<float>({0, 0, -0.5f, 1, 1, 1}));
+    const std::vector<pet::Step> away{{pet::Step::Kind::ModifierAway, "m", 0.5}};
+    CHECK(pet::replaySteps(base, {away, {}, 0}, shapes)[0].positions == std::vector<float>({0, 0, 0.5f, 1, 1, 1}));
+    shapes.modifiers["m"][0].shape.mesh = &base;
+    CHECK(pet::replaySteps(base, {away, {}, 0}, shapes)[0].positions == std::vector<float>({0, 0, -1, 1, 1, 1}));
+}
+
+void petPartsMeetAtTheirSeams() {
+    pet::Group a = petGroup({0, 0, 0, 2, 0, 0, 0, 1, 0}, {1, 2, 3});
+    a.seams = {0, 5, 0};
+    a.indices = {0, 1, 2};
+    pet::Group b = petGroup({4, 0, 0, 9, 9, 9}, {1, 2});
+    b.seams = {5, 6};
+    b.indices = {0, 1, 0};
+    pet::Part pa{a}, pb{b};
+    pet::Part* parts[] = {&pa, &pb};
+    pet::glueParts(parts);
+    CHECK(pa[0].positions == std::vector<float>({0, 0, 0, 10.0f / 3, 0, 0, 0, 1, 0}));
+    CHECK(pb[0].positions == std::vector<float>({10.0f / 3, 0, 0, 9, 9, 9}));
+}
+
+void petJointsMoveWithTheirRegion() {
+    const pet::Part base{petGroup({0, 0, 0}, {1})}, target{petGroup({1, 0, 0}, {1})};
+    const pet::Joints start{{"jaw_grip", {{0, 0, 0}, {0, 0, 0, 1}}}, {"headtarget_surface", {{0, 0, 0}, {0, 0, 0, 1}}}};
+    const pet::Joints moved{{"jaw_grip", {{2, 0, 0}, {0, 0, 1, 0}}}, {"headtarget_surface", {{2, 0, 0}, {0, 0, 0, 1}}}};
+    pet::PartShapes shapes;
+    shapes.regionMasks["snout"] = nullptr;
+    shapes.baseShapes["a"] = {&target, &moved};
+    pet::Joints joints = start;
+    pet::replaySteps(base, {{{pet::Step::Kind::Regions, "snout;", 0}, {pet::Step::Kind::BaseShape, "a", 0.5}}, {}, 0}, shapes, &joints);
+    CHECK(joints["jaw_grip"].translation[0] == 1 && joints["headtarget_surface"].translation[0] == 0);
+    CHECK(near(joints["jaw_grip"].rotation[2], std::numbers::sqrt2_v<float> / 2) && near(joints["jaw_grip"].rotation[3], std::numbers::sqrt2_v<float> / 2));
+    joints = start;
+    pet::replaySteps(base, {{{pet::Step::Kind::Regions, "Snout;", 0}, {pet::Step::Kind::BaseShape, "a", 0.5}}, {}, 0}, shapes, &joints);
+    CHECK(joints["jaw_grip"].translation[0] == 0);
+}
+
+void petNormalsAreMeansAtSeams() {
+    pet::Group a = petGroup({0, 0, 0, 1, 0, 0, 0, 1, 0}, {1, 2, 3});
+    a.seams = {5, 0, 0};
+    a.indices = {0, 1, 2};
+    pet::Group b = petGroup({0, 0, 0, 0, 1, 0, 0, 0, 1}, {1, 2, 3});
+    b.seams = {5, 0, 0};
+    b.indices = {0, 1, 2};
+    pet::Part pa{a}, pb{b};
+    pet::Part* parts[] = {&pa, &pb};
+    pet::remakeNormals(parts);
+    const float up = pa[0].normals[5], out = pb[0].normals[3];
+    CHECK(std::abs(up) == 1 && std::abs(out) == 1);
+    CHECK(pa[0].normals[0] == out / 2 && pa[0].normals[1] == 0 && pa[0].normals[2] == up / 2);
+    pet::Group plain;
+    plain.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    plain.indices = {0, 1, 2};
+    pet::Part teeth{plain};
+    pet::Part* alone[] = {&teeth};
+    pet::remakeNormals(alone);
+    CHECK(teeth[0].normals.size() == 9 && std::abs(teeth[0].normals[8]) == 1);
+}
+
+void petOverlaysJoinWhereTheyMeet() {
+    pet::Group a = petGroup({0, 0, 0, 3, 0, 0}, {}), b = petGroup({6, 0, 0}, {});
+    a.normals = {1, 0, 0, 0, 0, 1};
+    b.normals = {0, 0, -1};
+    a.seams = {0, 5};
+    b.seams = {5};
+    pet::Part pa{a}, pb{b};
+    pet::Part* parts[] = {&pa, &pb};
+    pet::joinOverlays(parts);
+    CHECK(pa[0].positions == std::vector<float>({0, 0, 0, 4.5f, 0, 0}) && pb[0].positions == std::vector<float>({4.5f, 0, 0}));
+    CHECK(pa[0].normals == std::vector<float>({1, 0, 0, 0, 0, 0}));
+}
+
+void petOverlaysFollowTheirPart() {
+    pet::Group g = petGroup({0, 0, 0, 1, 0, 0}, {1, 2});
+    g.normals = {0, 0, 1, 0, 0, 1};
+    const pet::Part base{g};
+    g.positions = {0, 0, 1, 1, 0, 3};
+    g.normals = {1, 0, 0, 0, 1, 0};
+    const pet::Part built{g};
+    pet::Group cards = petGroup({0, 0, 0, 1, 0, 0, 0.4f, 0, 1}, {});
+    cards.normals = {0, 0, 1, 1, 0, 0, 0, 1, 0};
+    pet::Group teeth = petGroup({0.4f, 0, 1.1f}, {9});
+    teeth.name = "teeth";
+    teeth.normals = {0, 0, 1};
+    pet::Part baseWithTeeth = base, builtWithTeeth = built;
+    baseWithTeeth.push_back(teeth);
+    teeth.positions = {9, 9, 9};
+    builtWithTeeth.push_back(teeth);
+    const auto out = pet::followPart({cards}, baseWithTeeth, builtWithTeeth);
+    CHECK(out[0].positions == std::vector<float>({0, 0, 1, 1, 0, 3, 0.4f, 0, 3}));
+    CHECK(out[0].normals == std::vector<float>({1, 0, 0, 1, 0, 0, 0, 1, 0}));
 }
 
 // A model part shows from its start until it is stopped, where its effect is, tinted by the effect's
@@ -6815,6 +6986,16 @@ std::vector<Test> sceneTests() {
         {"house light maps are compressed with all their levels", lightMapsAreCompressedWithLevels},
         {"a primitive drops the points it doesn't draw", unusedPointsAreDropped},
         {"friend arcs span the two homes", friendArcsSpanTheTwoHomes},
+        {"pet steps come from the age data", petStepsComeFromTheAgeData},
+        {"pet base shapes pull by id within regions", petBaseShapesPullByIdWithinRegions},
+        {"pet coat picks layers by group name", petCoatPicksLayersByGroupName},
+        {"pet coat name lists its layers", petCoatNameListsItsLayers},
+        {"pet modifiers split their slider", petModifiersSplitTheirSlider},
+        {"pet parts meet at their seams", petPartsMeetAtTheirSeams},
+        {"pet joints move with their region", petJointsMoveWithTheirRegion},
+        {"pet normals are means at seams", petNormalsAreMeansAtSeams},
+        {"pet overlays follow their part", petOverlaysFollowTheirPart},
+        {"pet overlays join where they meet", petOverlaysJoinWhereTheyMeet},
         {"a scene finds the images its instances draw with", usedImagesAreFound},
     };
 }

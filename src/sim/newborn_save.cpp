@@ -10,8 +10,10 @@
 #include "scene/sims.hpp"
 #include "sim/lot_simulation.hpp"
 #include "sim/newborn_file.hpp"
+#include "sim/pet_file.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <format>
 #include <stdexcept>
 
@@ -180,6 +182,59 @@ NewCharacterFile newbornFile(LotSimulation& simulation, scene::Assets& assets, c
     return finish(folder, hoodFolder, id, character, newbornCharacterPackage(assets, templ, character, folder.installedPacks, parts));
 }
 
+std::vector<std::pair<std::string, std::string>> languageNames(LotSimulation& simulation, std::int16_t id) {
+    const auto* names = simulation.world().neighborLanguageNames(id);
+    if (names == nullptr || names->empty()) {
+        throw std::runtime_error("a made Sim's names in every language aren't known");
+    }
+    return *names;
+}
+
+} // namespace
+
+bool isPet(const SavedNeighbor& neighbor) {
+    return neighbor.personData.size() > kSpeciesPersonData && neighbor.personData[kSpeciesPersonData] != 0;
+}
+
+PetLook madePetLook(LotSimulation& simulation, const std::filesystem::path& petBreeds, const SavedNeighbor& neighbor) {
+    const SavedNeighbor::MadeAs& as = *neighbor.madeAs;
+    if (const ObjectType* outfit = simulation.code().objectType(as.outfit)) {
+        std::vector<TemplateResource> parts;
+        for (auto& [key, bytes] : simulation.code().everyGroupResource(outfit->group)) {
+            parts.push_back({key, std::move(bytes)});
+        }
+        return outfitPetLook(parts);
+    }
+    static scene::OutfitRandom random(static_cast<std::uint32_t>(std::clock()));
+    const auto species = std::clamp<std::int16_t>(neighbor.personData[kSpeciesPersonData], 1, 3);
+    const scene::pet::Wearer who{static_cast<std::uint32_t>(as.age), static_cast<std::uint32_t>(as.gender), 1u << species};
+    const auto breeds = scene::pet::readBreeds(petBreeds, who);
+    if (breeds.empty()) {
+        throw std::runtime_error("the PetBreeds folder has no breed for a pet made without an outfit");
+    }
+    return breedPetLook(breeds[random.below(static_cast<std::uint32_t>(breeds.size()))], who, as.skin);
+}
+
+namespace {
+
+// A made pet's file, whose genes the neighborhood gets with it. Throws std::runtime_error saying
+// why when it can't be made.
+NewCharacterFile petFile(LotSimulation& simulation, scene::Assets& assets, const std::filesystem::path& hoodFolder, CharacterFolder& folder,
+                         std::int16_t id, const SavedNeighbor& neighbor, std::uint32_t group, const PetLook* look) {
+    FileStart start = fileStart(simulation, hoodFolder, folder, id, neighbor);
+    start.character.isPet = true;
+    start.character.languageNames = languageNames(simulation, id);
+    PetLookParts parts;
+    parts.look = look != nullptr ? *look : madePetLook(simulation, hoodFolder.parent_path().parent_path() / "PetBreeds", neighbor);
+    parts.group = group;
+    parts.materialCounter = neighbor.guid;
+    parts.takenMaterials = folder.materials;
+    NewCharacterFile file =
+        finish(folder, hoodFolder, id, start.character, petCharacterPackage(assets, start.templ, start.character, folder.installedPacks, parts));
+    simulation.world().setNeighborGenes(id, petGenes(assets, parts.look));
+    return file;
+}
+
 // One made Sim's file. Throws std::runtime_error saying why when it can't be made.
 NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, const scene::OutfitCatalog& outfits, const scene::MadeLook& look,
                           const std::filesystem::path& hoodFolder, CharacterFolder& folder, std::int16_t id, std::uint32_t group,
@@ -187,8 +242,8 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
     constexpr std::uint32_t kFacialHair = 0, kEyebrows = 1, kEyes = 3, kGlasses = 5, kTextureOverlayType = 0x2C1FD8A1,
                             kMeshOverlayType = 0x0C1FE246;
     const SavedNeighbor* neighbor = simulation.world().neighbor(id);
-    if (neighbor == nullptr || neighbor->personData.size() <= kSpeciesPersonData || neighbor->personData[kSpeciesPersonData] != 0) {
-        throw std::runtime_error("a made Sim that isn't human can't be written yet");
+    if (neighbor == nullptr) {
+        throw std::runtime_error("a made Sim that isn't in the neighborhood");
     }
     if (!look.problems.empty()) {
         throw std::runtime_error(std::format("a made Sim's look isn't fully made yet (neighbor {}, made in outfit 0x{:08X}): {}", id,
@@ -246,11 +301,7 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
     const ObjectType* templateType = simulation.code().objectType(start.character.templateGuid);
     start.character.keepsTemplateNames = templateType != nullptr && templateType->definition.field(kKeepsName) != 0;
     if (!start.character.keepsTemplateNames) {
-        const auto* names = simulation.world().neighborLanguageNames(id);
-        if (names == nullptr || names->empty()) {
-            throw std::runtime_error("a made Sim's names in every language aren't known");
-        }
-        start.character.languageNames = *names;
+        start.character.languageNames = languageNames(simulation, id);
     }
     MadeLookParts parts;
     parts.data = look.data;
@@ -273,7 +324,7 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
 
 NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& assets, const scene::BabyCatalog& catalog,
                                     const std::filesystem::path& hoodFolder, const scene::OutfitCatalog* outfits, const MadeLookOf& madeLook,
-                                    bool laterAges) {
+                                    bool laterAges, const PetLookOf& petLook) {
     NewCharacterFiles out;
     const std::set<std::int16_t>& made = simulation.world().addedNeighbors();
     std::int16_t current = 0;
@@ -296,7 +347,9 @@ NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& as
             if (neighbor != nullptr && neighbor->forType) {
                 continue;
             }
-            if (neighbor != nullptr && neighbor->madeAs) {
+            if (neighbor != nullptr && neighbor->madeAs && isPet(*neighbor)) {
+                out.files.push_back(petFile(simulation, assets, hoodFolder, folder, id, *neighbor, ++group, petLook ? petLook(id) : nullptr));
+            } else if (neighbor != nullptr && neighbor->madeAs) {
                 const scene::MadeLook* look = madeLook ? madeLook(id) : nullptr;
                 if (look == nullptr || outfits == nullptr) {
                     throw std::runtime_error("a made Sim's look isn't known");

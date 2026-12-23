@@ -1202,6 +1202,9 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
     });
     // New objects take the lowest free id, so Sims are looked for among all of them. Each is tried once.
     world.nextAfter(0, [&](const ts2::sim::SimObject& o) {
+        if (o.isPerson() && !o.removed && !triedSims_.contains(o.id)) {
+            loadMadePet(world.neighborIdOf(o));
+        }
         // A Sim the loader is building is drawn once it is built.
         if (!o.isPerson() || o.removed || simLoading(o) || !triedSims_.insert(o.id).second ||
             std::any_of(scene.actors.begin(), scene.actors.end(), [&](const ts2::scene::Actor& a) { return a.object == static_cast<std::uint32_t>(o.id); })) {

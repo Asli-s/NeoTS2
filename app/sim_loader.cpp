@@ -1,6 +1,7 @@
 #include "sim_loader.hpp"
 
 #include "diag/log.hpp"
+#include "formats/dbpf_writer.hpp"
 #include "scene/assets.hpp"
 #include "scene/builder.hpp"
 #include "scene/sim_builder.hpp"
@@ -38,7 +39,8 @@ SimLoader::~SimLoader() {
     thread_.join();
 }
 
-bool SimLoader::load(std::int16_t neighbor, const std::filesystem::path& file, const ts2::scene::Transform& lotFrame) {
+bool SimLoader::load(std::int16_t neighbor, const std::filesystem::path& file, const ts2::scene::Transform& lotFrame,
+                     std::shared_ptr<const MadePet> pet) {
     {
         std::lock_guard lock(mutex_);
         if (const auto it = done_.find(neighbor); it != done_.end() && it->second.file == file) {
@@ -48,7 +50,7 @@ bool SimLoader::load(std::int16_t neighbor, const std::filesystem::path& file, c
             return false;
         }
         busy_.insert(neighbor);
-        queue_.push_back({neighbor, file, lotFrame});
+        queue_.push_back({neighbor, file, lotFrame, std::move(pet)});
     }
     wake_.notify_all();
     return false;
@@ -181,6 +183,9 @@ SimLoader::Built SimLoader::build(const Job& job) {
     }
     Built built;
     built.file = job.file;
+    if (job.pet && madePets_.insert(job.file).second) {
+        assets_->addCharacterPackage(job.file, ts2::dbpf::writeImage(ts2::sim::petLookPackage(*assets_, job.pet->parts)));
+    }
     const ts2::scene::Assets::CharacterInUse inUse(*assets_, job.file);
     const ts2::scene::SimLook look = ts2::scene::simLook(*assets_, job.file);
     built.problems = look.problems;
@@ -192,14 +197,18 @@ SimLoader::Built SimLoader::build(const Job& job) {
     std::vector<ts2::scene::Transform> pose;
     try {
         built.actor = ts2::scene::buildSim(*builder_, *rigs_, look, job.lotFrame, 0, std::to_string(job.neighbor),
-                                           ts2::scene::standingIdle(*assets_, look.age), pose);
+                                           ts2::scene::standingIdle(*assets_, look.age, look.species), pose);
     } catch (...) {
         scene.instances.resize(first);
         throw;
     }
-    built.actor.basePose = ts2::scene::standingPose(*assets_, look.age);
-    built.slotBones = ts2::scene::simSlotBones(*assets_, job.file);
-    built.targetBones = ts2::scene::simSlotBones(*assets_, job.file, true);
+    built.actor.basePose = ts2::scene::standingPose(*assets_, look.age, look.species);
+    const auto bones = [&](bool targeting) {
+        return job.pet ? ts2::scene::npcSlotBones(*assets_, job.pet->templateGuid, targeting)
+                       : ts2::scene::simSlotBones(*assets_, job.file, targeting);
+    };
+    built.slotBones = bones(false);
+    built.targetBones = bones(true);
     collect(built, first);
     built.drawn = true;
     return built;

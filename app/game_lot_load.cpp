@@ -615,8 +615,7 @@ void Game::startLotLife() {
     if (loaded && loaded->sim) {
         stepTaken_ = true;
         lotLife_ = std::make_unique<app::LotLife>(std::move(*loaded), *assets_.get(), lotRouteModels_);
-        lotLife_->loadSimsInBackground(install_);
-        ts2::sim::setLimitsForLot(cheats_, lotLife_->simulation().world().lotType());
+        lotLife_->loadSimsInBackground(install_, openFolder_.parent_path().parent_path() / "PetBreeds");
         lotUi_.setFreeWill(lotLife_->simulation().globals()[ts2::sim::global::kFreeWill] != 0);
         lotLife_->simulation().world().setAsksNames(true);
         lotLife_->simulation().world().setAsksPhoneBook(true);

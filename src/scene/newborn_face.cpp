@@ -23,28 +23,33 @@ constexpr std::uint32_t kBabyAgeFlag = 0x20;
 
 } // namespace
 
-std::optional<sg::Mesh> shapeMesh(Assets& assets, const sg::Link& link) {
+std::optional<MeshSource> shapeMeshSource(Assets& assets, const sg::Link& link, std::size_t from) {
     const auto shpe = assets.byKey(link);
     if (!shpe) {
         return std::nullopt;
     }
     const sg::Shape shape = sg::parseShape(*shpe);
-    for (std::size_t i = 0; i < shape.geometryNodes.size() || i < shape.geometryLinks.size(); ++i) {
+    for (std::size_t i = from; i < shape.geometryNodes.size() || i < shape.geometryLinks.size(); ++i) {
         const auto linked = i < shape.geometryLinks.size() ? shape.geometryLinks[i] : std::nullopt;
-        const auto gmnd = linked ? (*linked < shape.container.links.size() ? assets.byKey(shape.container.links[*linked]) : std::nullopt)
-                                 : assets.byName(kGmnd, shape.geometryNodes[i]);
+        auto gmnd = linked ? (*linked < shape.container.links.size() ? assets.byKey(shape.container.links[*linked]) : std::nullopt)
+                           : assets.byName(kGmnd, shape.geometryNodes[i]);
         if (!gmnd) {
             continue;
         }
         for (const auto& l : sg::parseContainer(*gmnd).links) {
             if (l.type == kGmdc) {
-                if (const auto bytes = assets.byKey(l)) {
-                    return sg::parseMesh(*bytes);
+                if (auto bytes = assets.byKey(l)) {
+                    return MeshSource{std::move(*gmnd), std::move(*bytes)};
                 }
             }
         }
     }
     return std::nullopt;
+}
+
+std::optional<sg::Mesh> shapeMesh(Assets& assets, const sg::Link& link, std::size_t from) {
+    const auto source = shapeMeshSource(assets, link, from);
+    return source ? std::optional(sg::parseMesh(source->mesh)) : std::nullopt;
 }
 
 // A mask point's weight is its vertex colour's alpha.

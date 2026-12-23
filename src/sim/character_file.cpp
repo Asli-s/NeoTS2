@@ -27,6 +27,8 @@ constexpr std::size_t kFieldsStart = kNameBytes;
 constexpr std::size_t kSecondNameAt = kFieldsStart + 2 * 0x6C;
 constexpr std::size_t kTypeField = 0x09, kGuidField = 0x0E, kOwnGuidField = 0x1D, kTemplateGuidField = 0x46;
 constexpr std::size_t kCatalogStringsField = 0x29;
+constexpr std::size_t kVersionField = 0;
+constexpr std::uint16_t kDefinitionVersion = 141;
 constexpr std::uint8_t kPersonType = 2;
 constexpr int kMostCharacterFiles = 32000;
 
@@ -72,6 +74,7 @@ std::vector<std::uint8_t> renamedDefinition(std::span<const std::uint8_t> templ,
     std::vector<std::uint8_t> out(templ.begin(), templ.begin() + kSecondNameAt);
     std::fill(out.begin(), out.begin() + kNameBytes, std::uint8_t{0});
     std::copy(name.begin(), name.end(), out.begin());
+    setField(out, kVersionField, kDefinitionVersion);  // some pet templates have an older one
     setField(out, kTypeField, kPersonType);
     setGuid(out, kGuidField, character.guid);
     setGuid(out, kOwnGuidField, character.guid);
@@ -210,18 +213,36 @@ dbpf::PackageImage newCharacterPackage(std::span<const TemplateResource> templ, 
         throw std::runtime_error("character file: template without an object definition");
     }
     str::Record name;
+    const bool petLines = character.isPet && !character.keepsTemplateNames && templateNames != nullptr;
     if (character.keepsTemplateNames) {
         const std::optional<str::Record> kept = templateNames != nullptr ? str::readRecord(templateNames->body) : std::nullopt;
         if (!kept) {
             throw std::runtime_error("character file: template without a name text");
         }
         name.entries = keptNames(*kept);
+    } else if (petLines) {
+        const std::optional<str::Record> kept = str::readRecord(templateNames->body);
+        if (!kept || character.languageNames.size() != kNameLanguages) {
+            throw std::runtime_error("character file: a pet without a readable name text or its names in every language");
+        }
+        name.entries = keptNames(*kept);
+        std::size_t line = 0;
+        for (std::size_t i = 0; i < name.entries.size(); ++i) {
+            str::Entry& e = name.entries[i];
+            line = i > 0 && name.entries[i - 1].language == e.language ? line + 1 : 0;
+            const auto& [first, surname] = character.languageNames[e.language - 1];
+            if (line == 0) {
+                e.value = first;
+            } else if (line == 2) {
+                e.value = surname;
+            }
+        }
     } else if (character.languageNames.empty()) {
         name.entries = {{1, character.firstName, kNewNameComment}, {1, "", kNewNameComment}, {1, character.surname, kNewNameComment}};
     }
     // Only the first name and surname lines are given in each language, so the line between them
     // has no comment.
-    for (std::size_t i = 0; i < character.languageNames.size(); ++i) {
+    for (std::size_t i = 0; !petLines && i < character.languageNames.size(); ++i) {
         const auto language = static_cast<std::uint8_t>(i + 1);
         const auto& [first, surname] = character.languageNames[i];
         name.entries.push_back({language, first, kNewNameComment});

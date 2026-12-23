@@ -33,6 +33,9 @@ struct NewCharacter {
     // text then takes the template's own lines in each language, the US English ones where the
     // template lacks a language, with an empty surname.
     bool keepsTemplateNames = false;
+    // Set for a pet. Where its template has a name text, the pet's takes that one's lines and their
+    // comments in each language, with its own name and surname put in.
+    bool isPet = false;
 };
 
 // The comment every text of a Sim's name gets when the game names a new Sim. Where the game takes

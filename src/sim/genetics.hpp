@@ -21,11 +21,18 @@ struct Gene {
 };
 
 // Genes by number: 1 hair tone, 2 skin tone alleles, 3 eye colour, 5 face (the dominant value
-// lists the face regions passed on dominant, as "nose,mouth,"), 6 skin tone shown. What 4 and 7-15
-// hold is not known yet.
+// lists the face regions passed on dominant, as "nose,mouth,"), 6 skin tone shown. What 4 holds is
+// not known yet. The rest are a pet's (see petGenes): 7 tail, 8 ears, 9 coat flags, 10 how many coat
+// layers, 11 how many shape steps, 12 and 13 coat shape and its amount, 14 second eye colour, 15 how
+// many mesh overlays. Then come the lists: 1024 on the layers' colours, 2048 on their masks, 3072 on
+// their amounts, 4096 on the shape steps and 5120 on the mesh overlays.
 using Genome = std::map<std::uint32_t, Gene>;
 
 constexpr std::uint32_t kHairGene = 1, kSkinAllelesGene = 2, kEyeGene = 3, kFaceGene = 5, kSkinGene = 6;
+constexpr std::uint32_t kTailGene = 7, kEarGene = 8, kCoatFlagsGene = 9, kCoatLayersGene = 10, kShapeStepsGene = 11, kCoatShapeGene = 12,
+                        kCoatShapeAmountGene = 13, kSecondEyeGene = 14, kMeshOverlaysGene = 15;
+constexpr std::uint32_t kCoatColourGenes = 1024, kCoatMaskGenes = 2048, kCoatAmountGenes = 3072, kShapeStepGenes = 4096, kMeshOverlayGenes = 5120;
+constexpr std::uint32_t kMostListGenes = 1024;  // the room between two lists
 
 // A Sim's genome from its SDNA properties: key "n" holds gene n's dominant value, n + 0x10000000
 // its recessive value. Other keys are left out.

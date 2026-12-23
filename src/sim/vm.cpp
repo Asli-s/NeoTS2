@@ -629,6 +629,19 @@ std::optional<std::int16_t> Vm::addNewCharacter(int age, int gender) {
     }
 }
 
+std::optional<std::int16_t> Vm::addNewPet(int species, int age, int gender, std::uint32_t templateGuid, std::uint32_t outfit) {
+    if (world_ == nullptr) {
+        return std::nullopt;
+    }
+    ThreadState scratch;
+    Execution ex(code_, globals, scratch, world_, nullptr, rng);
+    try {
+        return ex.addNewCharacter({.species = species, .age = age, .gender = gender, .outfit = outfit, .templateGuid = templateGuid});
+    } catch (const Stop&) {
+        return std::nullopt;
+    }
+}
+
 RunResult Vm::checkFromTree(SimObject& who, std::uint32_t codeOwner, std::uint16_t tree, std::int16_t stackObject,
                             std::span<const std::int16_t> callArgs, const ttab::Interaction& line, ttab::Interaction& changed,
                             InteractionIcon* icon, std::vector<OfferedAction>* offeredOut) {

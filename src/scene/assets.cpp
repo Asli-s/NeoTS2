@@ -251,6 +251,14 @@ void Assets::useCharacterFile(const fs::path& file) {
     }
 }
 
+void Assets::addCharacterPackage(const fs::path& name, std::span<const std::uint8_t> bytes) {
+    const std::lock_guard lock(mutex_);
+    if (!added_.contains(name)) {
+        models_.addPackage(name, bytes, content::localGroupFor(name));
+        added_.insert(name);
+    }
+}
+
 sg::Link Assets::ownLink(const sg::Link& link) const {
     const std::lock_guard lock(mutex_);
     sg::Link own = link;

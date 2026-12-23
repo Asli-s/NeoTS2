@@ -103,6 +103,9 @@ public:
     bool addPackage(const std::filesystem::path& path,
                     std::optional<std::uint32_t> localGroup = std::nullopt);
 
+    // The same for a package held in memory, known by `path`, which need not exist.
+    void addPackage(const std::filesystem::path& path, std::span<const std::uint8_t> bytes, std::optional<std::uint32_t> localGroup);
+
     // The same for a package whose index was read before, which opens no file. Its resources in
     // group 0xFFFFFFFF are indexed under `localGroup`.
     void addIndexed(const std::filesystem::path& path, std::uintmax_t fileSize, std::span<const dbpf::IndexEntry> entries, std::uint32_t localGroup);
@@ -133,6 +136,7 @@ private:
     dbpf::Package& use(std::size_t package);
     dbpf::Package& packageAt(std::size_t package);
     void addEntries(std::span<const dbpf::IndexEntry> entries, std::optional<std::uint32_t> localGroup);
+    void keepPackage(std::unique_ptr<dbpf::Package> package, const std::filesystem::path& path, std::optional<std::uint32_t> localGroup);
     void addEntriesOf(std::size_t packageIndex, std::span<const dbpf::IndexEntry> entries, std::optional<std::uint32_t> localGroup);
 
     std::vector<std::unique_ptr<dbpf::Package>> packages_;

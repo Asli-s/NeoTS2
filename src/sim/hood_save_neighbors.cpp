@@ -44,14 +44,29 @@ std::vector<std::uint8_t> bodyOf(const dbpf::StoredResource& resource) {
 }
 
 std::optional<std::vector<propset::Property>> dnaProperties(const Genome& genome) {
-    static constexpr std::array<std::uint32_t, 5> kOrder{kSkinGene, kSkinAllelesGene, kHairGene, kEyeGene, kFaceGene};
+    std::vector<std::uint32_t> order{kSkinGene, kSkinAllelesGene, kHairGene, kEyeGene, kFaceGene};
+    if (genome.contains(kCoatLayersGene)) {
+        order = {kEyeGene, kSecondEyeGene, kTailGene, kEarGene, kCoatShapeGene, kCoatShapeAmountGene, kCoatFlagsGene, kCoatLayersGene};
+        for (std::uint32_t i = 0; genome.contains(kCoatColourGenes + i) && i < kMostListGenes; ++i) {
+            order.insert(order.end(), {kCoatColourGenes + i, kCoatMaskGenes + i, kCoatAmountGenes + i});
+        }
+        order.push_back(kShapeStepsGene);
+        for (std::uint32_t i = 0; genome.contains(kShapeStepGenes + i) && i < kMostListGenes; ++i) {
+            order.push_back(kShapeStepGenes + i);
+        }
+        order.push_back(kMeshOverlaysGene);
+        for (std::uint32_t i = 0; genome.contains(kMeshOverlayGenes + i) && i < kMostListGenes; ++i) {
+            order.push_back(kMeshOverlayGenes + i);
+        }
+    }
+    const std::set<std::uint32_t> known(order.begin(), order.end());
     for (const auto& [gene, value] : genome) {
-        if (std::find(kOrder.begin(), kOrder.end(), gene) == kOrder.end()) {
+        if (!known.contains(gene)) {
             return std::nullopt;
         }
     }
     std::vector<propset::Property> out;
-    for (const std::uint32_t gene : kOrder) {
+    for (const std::uint32_t gene : order) {
         const auto it = genome.find(gene);
         if (it == genome.end()) {
             continue;
@@ -88,8 +103,10 @@ int addNewDna(dbpf::PackageImage& hood, const World& world) {
         const SavedNeighbor* neighbor = world.neighbor(id);
         const auto instance = static_cast<std::uint32_t>(static_cast<std::uint16_t>(id));
         const dbpf::ResourceKey key{types::kSimDna, 0xFFFFFFFF, instance, 0};
-        // A made Sim has only its face gene until Create a Sim gives it the rest.
-        if (neighbor == nullptr || neighbor->genes.empty() || (neighbor->madeAs && !neighbor->genes.contains(kSkinGene)) ||
+        // A made Sim has only its face gene until Create a Sim gives it the rest, or for a pet its
+        // character file.
+        if (neighbor == nullptr || neighbor->genes.empty() ||
+            (neighbor->madeAs && !neighbor->genes.contains(kSkinGene) && !neighbor->genes.contains(kCoatLayersGene)) ||
             hasResource(hood, key)) {
             continue;
         }

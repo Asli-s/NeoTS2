@@ -1,0 +1,23 @@
+#pragma once
+
+#include "formats/propset.hpp"
+#include "formats/scenegraph.hpp"
+#include "scene/pet_parts.hpp"
+
+#include <filesystem>
+#include <vector>
+
+namespace ts2::scene::pet {
+
+// A breed a pet can be made as: its age data's properties, and the skeleton they name.
+struct Breed {
+    std::vector<propset::Property> ageData;
+    scenegraph::Link skeleton;
+};
+
+// The breeds of the user folder's PetBreeds folder for a pet of this age, gender and species, by file
+// name. Only the ones in the game's own breed collection count, which leaves the locked breeds out. A
+// file that can't be read is passed over.
+std::vector<Breed> readBreeds(const std::filesystem::path& folder, const Wearer& wearer);
+
+} // namespace ts2::scene::pet

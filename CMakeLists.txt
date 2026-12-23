@@ -383,6 +383,7 @@ add_library(ts2sim
     src/sim/character_look.cpp
     src/sim/character_models.cpp
     src/sim/newborn_file.cpp
+    src/sim/pet_file.cpp
     src/sim/newborn_save.cpp
     src/sim/hood_save.cpp
     src/sim/hood_save_made.cpp
@@ -554,6 +555,11 @@ add_library(ts2scene
     src/scene/face_blend.cpp
     src/scene/newborn_face.cpp
     src/scene/newborn_face_shape.cpp
+    src/scene/pet_shape.cpp
+    src/scene/pet_parts.cpp
+    src/scene/pet_coat.cpp
+    src/scene/pet_breeds.cpp
+    src/scene/pet_build.cpp
     src/scene/face_sliders.cpp
     src/scene/overlay_fit.cpp
     src/scene/sim_content.cpp
@@ -731,7 +737,7 @@ else()
     add_executable(ts2index tools/ts2index/main.cpp)
     target_link_libraries(ts2index PRIVATE ts2content project_warnings)
 
-    add_executable(simrun tools/simrun/main.cpp tools/simrun/lot_household_check.cpp tools/simrun/made_household_check.cpp tools/simrun/save_fields.cpp app/route_sources.cpp)
+    add_executable(simrun tools/simrun/main.cpp tools/simrun/lot_household_check.cpp tools/simrun/made_household_check.cpp tools/simrun/pet_shape_check.cpp tools/simrun/save_fields.cpp app/route_sources.cpp)
     target_link_libraries(simrun PRIVATE ts2sim ts2scene project_warnings)
 
     enable_testing()
