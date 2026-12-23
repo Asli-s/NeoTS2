@@ -436,7 +436,9 @@ void GiftRewards::save() {
                 }
             }
             const auto unlocks = [&](const dbpf::ResourceKey& part) {
-                if (std::any_of(moved.begin(), moved.end(), [&](const State* s) { return std::ranges::find(s->reward.parts, part) != s->reward.parts.end(); })) {
+                // A find for the key itself doesn't build with Clang on Microsoft's newest library.
+                const auto same = [&](const dbpf::ResourceKey& k) { return k == part; };
+                if (std::any_of(moved.begin(), moved.end(), [&](const State* s) { return std::ranges::any_of(s->reward.parts, same); })) {
                     return true;
                 }
                 const auto e = families.find(part);
