@@ -68,7 +68,7 @@ HoodSaveCounts fillMadeHouseholdPackage(dbpf::PackageImage& hood, const World& w
     for (dbpf::StoredResource& resource : hood.resources) {
         const auto id = static_cast<std::int16_t>(resource.key.instance);
         if (resource.key.type == sdsc::kType && household.contains(id)) {
-            std::optional<sdsc::Record> record = sdsc::readRecord(hoodsave::bodyOf(resource));
+            std::optional<sdsc::Record> record = sdsc::readUpgradedRecord(hoodsave::bodyOf(resource));
             if (!record) {
                 continue;
             }

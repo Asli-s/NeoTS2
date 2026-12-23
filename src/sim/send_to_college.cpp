@@ -101,7 +101,7 @@ SentToCollege sendToCollege(dbpf::PackageImage& main, const std::string& name, s
     sent.household = static_cast<std::uint32_t>(id);
     for (const CollegeBound& sim : sims) {
         dbpf::StoredResource* description = find(main, sdsc::kType, static_cast<std::uint16_t>(sim.neighbor));
-        std::optional<sdsc::Record> record = description != nullptr ? sdsc::readRecord(bodyOf(*description)) : std::nullopt;
+        std::optional<sdsc::Record> record = description != nullptr ? sdsc::readUpgradedRecord(bodyOf(*description)) : std::nullopt;
         if (!record || record->guid != sim.guid) {
             throw std::runtime_error("a Sim's description is missing or of a version that can't be written");
         }

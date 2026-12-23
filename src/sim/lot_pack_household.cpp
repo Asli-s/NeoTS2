@@ -8,7 +8,10 @@
 #include "formats/neighbor_remap.hpp"
 #include "formats/ngbh.hpp"
 #include "formats/objd.hpp"
+#include "formats/objf.hpp"
+#include "formats/propset.hpp"
 #include "formats/qfs.hpp"
+#include "formats/reference_list.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/sdsc.hpp"
 #include "formats/srel.hpp"
@@ -26,6 +29,7 @@
 #include <set>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 
 namespace ts2::sim {
 
@@ -85,7 +89,7 @@ Hood readHood(const dbpf::PackageImage& package) {
     for (const dbpf::StoredResource& r : package.resources) {
         hood.byKey[{r.key.type, r.key.instance, r.key.instanceHigh}] = &r;
         if (r.key.type == sdsc::kType) {
-            auto record = sdsc::readRecord(bodyOf(r));
+            auto record = sdsc::readUpgradedRecord(bodyOf(r));
             if (!record) {
                 throw std::runtime_error("a Sim's description can't be read");
             }
@@ -201,7 +205,8 @@ void addSims(dbpf::PackageImage& out, const Hood& hood, const Company& company) 
     for (const std::int16_t id : company.all()) {
         ids.insert(id);
         const HoodSim& sim = hood.sims.at(id);
-        dbpf::StoredResource description = *sim.stored;
+        // The game writes every description at its own version.
+        dbpf::StoredResource description = sdsc::readRecord(bodyOf(*sim.stored)) ? *sim.stored : dbpf::storeResource(sim.stored->key, sdsc::writeRecord(sim.record));
         description.key.instance = sim.record.guid;
         add(out, std::move(description));
         for (const std::uint32_t towards : sim.record.relationships) {
@@ -238,11 +243,38 @@ void addSims(dbpf::PackageImage& out, const Hood& hood, const Company& company) 
     add(out, neighbor_remap::kExportType, kExportedInstance, neighbor_remap::writeExport(tables));
 }
 
+// The entries of a wardrobe the game doesn't pack. Where several name one piece of clothing, it packs
+// the one stored last in the package.
+std::set<std::uint32_t> repeatedEntries(const dbpf::PackageImage& package, const Hood& hood, const std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>>& wardrobe) {
+    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>, std::uint32_t> last;  // by piece of clothing
+    std::set<std::uint32_t> repeated;
+    for (const std::size_t at : package.dataOrder) {
+        const dbpf::StoredResource& r = package.resources[at];
+        if (r.key.type != kWardrobeEntryType || r.key.instanceHigh != 0 || !wardrobe.contains({r.key.type, r.key.group, r.key.instance})) {
+            continue;
+        }
+        const dbpf::StoredResource* list = hood.find(reflist::kType, r.key.instance);
+        const std::vector<scenegraph::Link> links = list != nullptr ? reflist::parse(bodyOf(*list)) : std::vector<scenegraph::Link>{};
+        const std::uint32_t object = propset::number(propset::parse(bodyOf(r)), "objectidx");
+        if (object >= links.size()) {
+            continue;
+        }
+        const scenegraph::Link& piece = links[object];
+        const auto [there, added] = last.try_emplace({piece.type, piece.group, piece.instance, piece.instanceHigh}, r.key.instance);
+        if (!added) {
+            repeated.insert(std::exchange(there->second, r.key.instance));
+        }
+    }
+    return repeated;
+}
+
 void addFamily(dbpf::PackageImage& out, const dbpf::PackageImage& package, const Hood& hood, std::int16_t id, fami::Family family, std::uint8_t language,
-               std::span<const std::uint8_t> picture) {
+               std::span<const std::uint8_t> picture, PackFor packFor) {
     const std::uint32_t instance = neighborInstance(id);
-    family.value6 = 0;
-    family.id7 = 0;  // its story album stays behind
+    if (packFor == PackFor::File) {
+        family.value6 = 0;
+        family.id7 = 0;  // its story album stays behind
+    }
     add(out, fami::kType, instance, fami::write(family));
     if (const auto* stored = hood.find(types::kStringTable, instance)) {
         const auto body = bodyOf(*stored);
@@ -260,8 +292,9 @@ void addFamily(dbpf::PackageImage& out, const dbpf::PackageImage& package, const
     const std::array<std::uint32_t, 4> link{2, 1, instance, 0xFFFFFFFF};
     add(out, kHouseholdLink, kExportedInstance, words(link));
     const auto wardrobe = wardrobeKeys(package, instance);
+    const std::set<std::uint32_t> repeated = repeatedEntries(package, hood, wardrobe);
     for (const dbpf::StoredResource& r : package.resources) {
-        if (r.key.instanceHigh == 0 && wardrobe.contains({r.key.type, r.key.group, r.key.instance})) {
+        if (r.key.instanceHigh == 0 && wardrobe.contains({r.key.type, r.key.group, r.key.instance}) && !repeated.contains(r.key.instance)) {
             add(out, r);
         }
     }
@@ -278,8 +311,14 @@ std::vector<std::uint8_t> readFile(const std::filesystem::path& file) {
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
-std::map<std::uint32_t, std::filesystem::path> filesByGuid(std::span<const std::filesystem::path> characterFiles, std::set<std::uint32_t> wanted,
-                                                           const std::atomic<bool>& stop) {
+} // namespace
+
+dbpf::PackageImage readCharacter(const std::filesystem::path& file) {
+    return dbpf::readImage(readFile(file));
+}
+
+std::map<std::uint32_t, std::filesystem::path> charactersByGuid(std::span<const std::filesystem::path> characterFiles, std::set<std::uint32_t> wanted,
+                                                                const std::atomic<bool>& stop) {
     std::map<std::uint32_t, std::filesystem::path> out;
     for (const auto& file : characterFiles) {
         if (stop) {
@@ -309,14 +348,9 @@ std::map<std::uint32_t, std::filesystem::path> filesByGuid(std::span<const std::
     return out;
 }
 
-} // namespace
-
-PackedHousehold packHousehold(const dbpf::PackageImage& package, std::int32_t lot, std::uint8_t language,
-                              std::span<const std::filesystem::path> characterFiles, std::span<const std::uint8_t> picture,
-                              const std::atomic<bool>& stop) {
-    const Hood hood = readHood(package);
+std::optional<std::pair<std::int16_t, fami::Family>> householdOn(const dbpf::PackageImage& hood, std::int32_t lot) {
     std::optional<std::pair<std::int16_t, fami::Family>> family;
-    for (const dbpf::StoredResource& r : package.resources) {
+    for (const dbpf::StoredResource& r : hood.resources) {
         if (r.key.type != fami::kType) {
             continue;
         }
@@ -329,6 +363,14 @@ PackedHousehold packHousehold(const dbpf::PackageImage& package, std::int32_t lo
             family.emplace(id, std::move(read));
         }
     }
+    return family;
+}
+
+PackedHousehold packHousehold(const dbpf::PackageImage& package, std::int32_t lot, std::uint8_t language,
+                              std::span<const std::filesystem::path> characterFiles, std::span<const std::uint8_t> picture,
+                              const std::atomic<bool>& stop, PackFor packFor) {
+    const Hood hood = readHood(package);
+    const auto family = householdOn(package, lot);
     if (!family) {
         throw std::runtime_error("no household lives there");
     }
@@ -344,13 +386,13 @@ PackedHousehold packHousehold(const dbpf::PackageImage& package, std::int32_t lo
     PackedHousehold out;
     out.family = emptyPackage();
     addSims(out.family, hood, company);
-    addFamily(out.family, package, hood, family->first, family->second, language, picture);
+    addFamily(out.family, package, hood, family->first, family->second, language, picture, packFor);
 
     std::set<std::uint32_t> guids;
     for (const std::int16_t id : company.all()) {
         guids.insert(hood.sims.at(id).record.guid);
     }
-    const auto files = filesByGuid(characterFiles, std::move(guids), stop);
+    const auto files = charactersByGuid(characterFiles, std::move(guids), stop);
     for (const std::int16_t id : company.all()) {
         if (stop) {
             throw std::runtime_error("stopped");
@@ -358,10 +400,10 @@ PackedHousehold packHousehold(const dbpf::PackageImage& package, std::int32_t lo
         PackedSim sim;
         sim.guid = hood.sims.at(id).record.guid;
         sim.file = files.at(sim.guid);
-        sim.character = dbpf::readImage(readFile(sim.file));
+        sim.character = readCharacter(sim.file);
         if (company.others.contains(id)) {
-            dbpf::removeResources(sim.character, [](const dbpf::ResourceKey& key) {
-                return key.type != types::kObjectDefinition && key.type != types::kCatalogString && key.type != types::kImage;
+            dbpf::removeResources(sim.character, [packFor](const dbpf::ResourceKey& key) {
+                return key.type != types::kObjectDefinition && (key.type != objf::kType || packFor == PackFor::File) && key.type != types::kCatalogString && key.type != types::kImage;
             });
         }
         out.sims.push_back(std::move(sim));

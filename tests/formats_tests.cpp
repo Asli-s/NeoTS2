@@ -27,6 +27,7 @@
 #include "formats/srel.hpp"
 #include "formats/lot_grid.hpp"
 #include "formats/lot_records.hpp"
+#include "formats/binary_writer.hpp"
 #include "formats/sdsc.hpp"
 #include "formats/fami.hpp"
 #include "formats/famt.hpp"
@@ -3184,6 +3185,25 @@ void neighborhoodRecordsWriteBack() {
     broken[simBytes.size() - 9] = 1;  // the byte the game writes as 0
     CHECK(!ts2::sdsc::readRecord(broken));
     CHECK(!ts2::sdsc::readRecord(std::span(simBytes).first(simBytes.size() - 1)));
+    CHECK(ts2::sdsc::writeRecord(*ts2::sdsc::readUpgradedRecord(simBytes)) == simBytes);
+    ts2::BinaryWriter olderSim;
+    olderSim.u32(0x70);
+    olderSim.i32(0x20);
+    olderSim.i32(0x1F);
+    for (std::uint16_t i = 0; i < 170; ++i) {
+        olderSim.u16(i);
+    }
+    olderSim.u16(12);
+    olderSim.u32(0xDEADBEEF);
+    olderSim.i32(3);
+    olderSim.u32(1);
+    olderSim.u32(0x5A);
+    olderSim.u8(2);
+    const auto olderBytes = olderSim.take();
+    const auto upgradedSim = ts2::sdsc::readUpgradedRecord(olderBytes);
+    CHECK(!ts2::sdsc::readRecord(olderBytes) && upgradedSim && upgradedSim->personData[169] == 169 && upgradedSim->personData[170] == 0);
+    CHECK(upgradedSim && upgradedSim->neighborId == 12 && upgradedSim->guid == 0xDEADBEEF && upgradedSim->relationships == std::vector<std::uint32_t>{0x5A});
+    CHECK(!ts2::sdsc::readUpgradedRecord(std::span(olderBytes).first(olderBytes.size() - 1)));
 }
 
 // The small lot records write back as the game writes them.

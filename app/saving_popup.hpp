@@ -12,7 +12,7 @@ namespace app {
 class SavingPopup {
 public:
     static constexpr std::uint32_t kSavingLot = 0x49065010, kBulldozingLot = 0x49001055, kCombiningHouseholds = 0xCE920EE0,
-                                   kEvictingHousehold = 0x49001057;
+                                   kEvictingHousehold = 0x49001057, kMovingHouse = 0x49001056;
     explicit SavingPopup(std::uint32_t script = kSavingLot) : script_(script) {}
 
     // Shows the box in the middle of a `width` x `height` screen. Closing it makes the window that

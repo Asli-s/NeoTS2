@@ -162,7 +162,7 @@ std::string combineHouseholds(dbpf::PackageImage& hood, std::uint32_t moving, st
             if (r.key.type != sdsc::kType) {
                 continue;
             }
-            std::optional<sdsc::Record> read = sdsc::readRecord(bodyOf(r));
+            std::optional<sdsc::Record> read = sdsc::readUpgradedRecord(bodyOf(r));
             if (!read) {
                 std::uint32_t guid = 0;
                 try {

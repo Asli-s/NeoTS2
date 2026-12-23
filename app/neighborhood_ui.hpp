@@ -177,9 +177,9 @@ public:
     bool collegeOpen() const;
     // The neighborhood's character files by GUID, read when first asked for.
     std::shared_future<CharacterFiles> characterFiles() const { return characters_; }
-    // The tool the mouse works as in the neighborhood: one of the lots bin's (Move House is not
-    // ported), the decorations bin's placing or the family bin's Move Family.
-    enum class Tool { None, MoveLot, Bulldoze, PlaceLot, Decorate, MoveFamily };
+    // The tool the mouse works as in the neighborhood: one of the lots bin's, the
+    // decorations bin's placing or the family bin's Move Family.
+    enum class Tool { None, MoveLot, Bulldoze, PlaceLot, Decorate, MoveFamily, MoveHouse };
     Tool tool() const { return tool_; }
     // Picks the tool, pressing its button in the bin and letting go of the others. Any tool
     // but PlaceLot lets go of the empty lot size chosen.

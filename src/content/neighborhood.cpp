@@ -311,7 +311,7 @@ Neighborhood loadNeighborhood(const fs::path& neighborhoodPackage) {
                 const std::vector<std::uint8_t> bytes = package.read(e);
                 auto s = sdsc::parse(bytes);
                 hood.neighbors[id] = Neighbor{s.guid, std::move(s.personData), {}};
-                if (auto record = sdsc::readRecord(bytes)) {
+                if (auto record = sdsc::readUpgradedRecord(bytes)) {
                     hood.neighbors[id].relationshipList = std::move(record->relationships);
                 }
             } catch (const std::exception& ex) {

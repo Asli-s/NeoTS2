@@ -519,7 +519,7 @@ private:
                aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
-               secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
+               secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || moveHouseAsk_.isOpen() || movingHousePopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
                createSimMessage_.isOpen() || (createSim_ && createSim_->turnOns.isOpen());
     }
     // Typing goes on in the naming dialog after the cheat window closes over it.
@@ -560,6 +560,13 @@ private:
     // The Move Family tool (see game_move_out.cpp): a click on a lot, the household chosen in an
     // apartment building's card, the question whether it moves out or the message why it can't, and
     // its move to the family bin behind the box that says so.
+    std::filesystem::path lotPackage(std::uint32_t lot) const;  // its file in the open neighborhood
+    std::string moveHouseRefusal(std::uint32_t lot) const;
+    void moveHouseClicked(std::uint32_t lot);
+    void answerMoveHouse(bool yes);
+    void runShownMoveHouse();
+    std::string moveHouse(std::uint32_t lot);
+    void showMoveHouse(bool overPanels, std::uint32_t lot);
     void moveFamilyClicked(std::uint32_t lot);
     void moveTenantClicked();
     void askToMoveOut(const app::NeighborhoodUi::Resident& resident);
@@ -1529,6 +1536,14 @@ private:
     app::SavingPopup movingOutPopup_{app::SavingPopup::kEvictingHousehold};
     std::optional<app::NeighborhoodUi::Resident> movingOut_;
     int moveOutFrames_ = 0;  // frames until the shown move runs, 0 for none
+    app::DialogBox moveHouseAsk_;
+    app::SavingPopup movingHousePopup_{app::SavingPopup::kMovingHouse};
+    std::uint32_t houseMoving_ = 0;  // the lot the open question or the shown move is for
+    int moveHouseFrames_ = 0;        // frames until the shown move runs, 0 for none
+    struct {
+        std::uint32_t lot = 0;
+        bool movable = false;
+    } moveHouseOver_;  // the lot under the mouse with the Move House tool
     app::DialogBox moveInAsk_;  // "Move %s family into this lot?" with the cost
     app::ApartmentChoiceDialog apartmentChoice_;
     std::uint32_t apartmentBuilding_ = 0;  // the building the open choice is for

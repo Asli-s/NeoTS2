@@ -3,6 +3,7 @@
 #include "formats/binary_reader.hpp"
 #include "formats/binary_writer.hpp"
 
+#include <algorithm>
 #include <array>
 #include <stdexcept>
 #include <utility>
@@ -96,6 +97,40 @@ std::optional<Record> readRecord(std::span<const std::uint8_t> data) {
             return std::nullopt;
         }
         return record;
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    }
+}
+
+std::optional<Record> readUpgradedRecord(std::span<const std::uint8_t> data) {
+    constexpr std::uint32_t kOlderVersion = 0x70;
+    if (auto record = readRecord(data)) {
+        return record;
+    }
+    try {
+        const SimDescription older = parse(data);
+        if ((older.version != kOlderVersion && older.version != kWrittenVersion) || older.personDataVersion > kWrittenPersonDataVersion ||
+            older.personData.empty()) {
+            return std::nullopt;
+        }
+        Record record;
+        std::copy(older.personData.begin(), older.personData.end(), record.personData.begin());
+        record.neighborId = older.neighborId;
+        record.guid = older.guid;
+        BinaryReader r(older.rest);
+        if (r.i32() != kRelationshipListVersion) {
+            return std::nullopt;
+        }
+        record.relationships.resize(r.u32Count(4));
+        for (std::uint32_t& id : record.relationships) {
+            id = r.u32();
+        }
+        r.u8();  // 1 or 2 in some of version 0x70, which the game writes back as 0
+        if (older.version == kWrittenVersion) {
+            record.value1 = r.u32();
+            record.value2 = r.u32();
+        }
+        return r.remaining() == 0 ? std::optional(std::move(record)) : std::nullopt;
     } catch (const std::runtime_error&) {
         return std::nullopt;
     }

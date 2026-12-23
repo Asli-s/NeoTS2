@@ -23,8 +23,9 @@ enum class SaveTarget { Replace, Create, Delete };
 
 // Writes the packages of one save into a save folder, so that either every one of them is replaced
 // or none is. It never writes outside the folder's Neighborhoods, only to .package files, and only
-// while NeoTS2 holds the folder's lock. The one thing it does elsewhere is delete packages straight
-// inside the folder's LotCatalog, as placing a lived-in catalog lot takes its files out of the bin.
+// while NeoTS2 holds the folder's lock. Elsewhere it only makes and deletes packages straight inside
+// the folder's LotCatalog, the lots bin: moving a house there makes its files, and placing a lived-in
+// one takes them out.
 //
 // Each new package is checked before it is written, written beside its target, flushed to the disk
 // and read back. Only when all of them are there does a journal beside the save folder list the set,
@@ -36,8 +37,8 @@ public:
     explicit SaveWriter(const paths::SaveFolderLock& lock);
 
     // Adds a package to the save. `bytes` must be a whole package made as `layout` says.
-    // Throws SaveError when the target can't take part: outside the Neighborhoods folder, not a
-    // .package file, missing for Replace or present for Create, already in this save, or when the
+    // Throws SaveError when the target can't take part: outside the Neighborhoods folder (Create also
+    // takes a target straight inside the LotCatalog folder), not a .package file, missing for Replace or present for Create, already in this save, or when the
     // package fails its check.
     void add(const std::filesystem::path& target, std::vector<std::uint8_t> bytes, SaveTarget kind,
              dbpf::PackageLayout layout = dbpf::PackageLayout::Rewritten);

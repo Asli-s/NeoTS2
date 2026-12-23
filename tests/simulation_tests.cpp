@@ -62,6 +62,7 @@
 #include "formats/reference_list.hpp"
 #include "formats/sims2pack.hpp"
 #include "sim/lot_pack_household.hpp"
+#include "sim/house_move.hpp"
 #include "formats/neighbor_remap.hpp"
 #include "formats/objd.hpp"
 #include "formats/str.hpp"
@@ -2644,6 +2645,117 @@ void aHouseholdIsPackedWithItsRelatives() {
         threw = true;
     }
     CHECK(threw);
+}
+
+void aMovedHouseLeavesItsSimsForTheFamilyTrees() {
+    using ts2::dbpf::storeResource;
+    const std::vector<std::string> names{"cx_00000009.package", "cx_00000062.package", "cx_0000009a.package", "cx_99.package", "cx_Character_cx_00000099_00000001.package"};
+    CHECK(ts2::sim::newCatalogNumber(names) == 63 && ts2::sim::newCatalogNumber({}) == 1);
+    CHECK(ts2::sim::catalogHouseName(64) == "cx_00000064.package");
+    CHECK(ts2::sim::catalogSimName(64, 0xABC123) == "cx_Character_cx_00000064_00abc123.package");
+
+    ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(ts2::sim::emptyLotPackage());
+    const auto put = [&](std::uint32_t type, std::uint32_t instance, const std::vector<std::uint8_t>& body) {
+        hood.resources.push_back(storeResource({type, 0xFFFFFFFF, instance, 0}, body));
+        hood.dataOrder.push_back(hood.resources.size() - 1);
+    };
+    const std::map<std::int16_t, std::vector<std::uint32_t>> relationships{{1, {2, 3}}, {2, {1}}, {3, {1, 4}}, {4, {3, 1}}};
+    const std::uint32_t unlisted = 2u << 16 | 4u;
+    put(ts2::srel::kType, unlisted, ts2::srel::writeRecord({{1}}));
+    for (const auto& [id, list] : relationships) {
+        ts2::sdsc::Record record;
+        record.neighborId = id;
+        record.guid = 0x100u * static_cast<std::uint32_t>(id);
+        record.personData[0x3D] = id <= 2 ? 3 : 5;
+        record.relationships = list;
+        put(ts2::sdsc::kType, static_cast<std::uint32_t>(id), ts2::sdsc::writeRecord(record));
+        for (const std::uint32_t to : list) {
+            put(ts2::srel::kType, static_cast<std::uint32_t>(id) << 16 | to, ts2::srel::writeRecord({{1}}));
+        }
+    }
+    ts2::ngbh::Record record;
+    record.families = {{3, {ts2::ngbh::kInventoryVersion, {}, {}}}, {5, {ts2::ngbh::kInventoryVersion, {}, {}}}};
+    put(ts2::ngbh::kType, 1, ts2::ngbh::writeRecord(record));
+    ts2::fami::Family family;
+    family.magic = 0x46414D49;
+    family.lot = family.currentLot = 10;
+    family.members = {0x100, 0x200};
+    put(ts2::fami::kType, 3, ts2::fami::write(family));
+    family.lot = family.currentLot = 11;
+    family.members = {0x300, 0x400};
+    family.funds = 500;
+    put(ts2::fami::kType, 5, ts2::fami::write(family));
+    for (const std::int32_t id : {12, 13}) {
+        ts2::nhood::LotDescriptionRecord lot;
+        lot.id = id;
+        lot.owner = id == 12 ? 1 : 3;
+        lot.own.flags = 0x41;
+        put(ts2::nhood::kLotDescriptionType, static_cast<std::uint32_t>(id), ts2::nhood::writeLotDescriptionRecord(lot));
+        put(ts2::business::kType, static_cast<std::uint32_t>(id), {1});
+    }
+
+    const auto folder = std::filesystem::temp_directory_path() / "neots2-house-move";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    std::vector<std::filesystem::path> files;
+    for (std::uint32_t id = 1; id <= 4; ++id) {
+        std::vector<std::uint8_t> definition(64 + 2 * 0x60, 0);
+        definition[64] = id == 1 ? 0x8B : 0x8E;
+        definition[64 + 2 * ts2::objd::field::kType] = 9;
+        definition[64 + 2 * ts2::objd::field::kGuid1 + 1] = static_cast<std::uint8_t>(id);
+        files.push_back(folder / std::format("H001_User{:05}.package", id));
+        testres::writeFile(files.back(), testres::package({{{ts2::types::kObjectDefinition, 0xFFFFFFFF, 0x80, 0}, definition},
+                                                           {{ts2::types::kImage, 0xFFFFFFFF, 8, 0}, {9}},
+                                                           {{0xAC598EAC, 0xFFFFFFFF, 1, 0}, {1}}}));
+    }
+    const std::vector<std::uint8_t> packs{4, 5, 6};
+    const auto moved = ts2::sim::removeMovedHousehold(hood, 10, files, packs);
+    std::filesystem::remove_all(folder);
+    CHECK(moved && moved->family == 3 && (moved->members == std::set<std::int32_t>{1, 2}) && moved->characters.size() == 2);
+    const auto body = [](const ts2::dbpf::StoredResource& r) { return r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes; };
+    std::set<std::uint32_t> kept, families;
+    std::map<std::int16_t, ts2::sdsc::Record> sims;
+    for (const auto& r : hood.resources) {
+        if (r.key.type == ts2::srel::kType) {
+            kept.insert(r.key.instance);
+        } else if (r.key.type == ts2::fami::kType) {
+            families.insert(r.key.instance);
+        } else if (r.key.type == ts2::sdsc::kType) {
+            const auto read = ts2::sdsc::readRecord(body(r));
+            sims[read->neighborId] = *read;
+        }
+    }
+    CHECK((kept == std::set<std::uint32_t>{3u << 16 | 4u, 4u << 16 | 3u, unlisted}) && (families == std::set<std::uint32_t>{5}));
+    CHECK(sims[1].personData[0x3D] == 0 && sims[1].personData[0xA5] == 1 && sims[1].relationships.empty() && sims[2].relationships.empty());
+    CHECK((sims[3].relationships == std::vector<std::uint32_t>{4}) && (sims[4].relationships == std::vector<std::uint32_t>{3}));
+    CHECK(sims[3].personData[0x3D] == 5 && sims[3].personData[0xA5] == 0);
+    if (moved) {
+        for (const auto& [file, character] : moved->characters) {
+            CHECK(character.resources.size() == 3);
+            const auto definition = body(character.resources.front());
+            const bool older = file.filename() == "H001_User00001.package";
+            CHECK(definition[64] == (older ? 0x8D : 0x8E) && definition[64 + 2 * 0x40] == (older ? 1 : 0) && definition[64 + 2 * ts2::objd::field::kType] == 0x11);
+        }
+    }
+
+    CHECK(ts2::sim::giveUpOwnedLots(hood, {1, 2}) && !ts2::sim::giveUpOwnedLots(hood, {1, 2}));
+    std::set<std::uint32_t> businesses;
+    for (const auto& r : hood.resources) {
+        if (r.key.type == ts2::business::kType) {
+            businesses.insert(r.key.instance);
+        } else if (r.key.type == ts2::nhood::kLotDescriptionType) {
+            const auto lot = ts2::nhood::readLotDescriptionRecord(body(r));
+            CHECK(lot && lot->owner == (lot->id == 12 ? 0 : 3) && lot->own.flags == (lot->id == 12 ? 0x1u : 0x41u));
+        }
+    }
+    CHECK((businesses == std::set<std::uint32_t>{13}));
+    CHECK(ts2::sim::payLotOwner(hood, 3, 1000) && !ts2::sim::payLotOwner(hood, 1, 1000) && !ts2::sim::payLotOwner(hood, 0, 1000));
+    for (const auto& r : hood.resources) {
+        if (r.key.type == ts2::fami::kType) {
+            CHECK(ts2::fami::parse(body(r)).funds == 1500);
+        }
+    }
+    CHECK(!ts2::sim::removeMovedHousehold(hood, 10, files, packs));
 }
 
 void movedLotsFollowTheGameRules() {
@@ -5735,6 +5847,7 @@ std::vector<Test> simulationTests() {
         {"a moved beach lot takes the new shore", aMovedBeachLotTakesTheNewShore},
         {"a lot is packed as the game does", aLotIsPackedAsTheGameDoes},
         {"a household is packed with its relatives", aHouseholdIsPackedWithItsRelatives},
+        {"a moved house leaves its Sims for the family trees", aMovedHouseLeavesItsSimsForTheFamilyTrees},
         {"decorations place by the game's rules", decorationsPlaceByTheGameRules},
         {"lifetime benefit costs follow the game", lifetimeBenefitCostsFollowTheGame},
         {"talent badges follow their tokens", talentBadgesFollowTheirTokens},

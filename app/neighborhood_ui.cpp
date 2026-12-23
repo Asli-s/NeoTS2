@@ -84,7 +84,7 @@ constexpr std::uint32_t kFamilyStripHolder = 0x0000000b, kTallStrip = 0x00002000
 constexpr std::uint32_t kLotsBackground = 0x0000c200, kEmptyLotsBackground = 0x0000d200, kLotsView = 0x0000c000,
                         kEmptyLotsView = 0x0000d000, kEmptyLotsSizes = 0x1111d000, kSpecialtyView = 0x0000f000,
                         kLotsButton = 0x0000c100, kEmptyLotsButton = 0x0000d100, kAllLots = 0x0000c600;
-// The lots bin's tool buttons: Move or Rotate Lot, Bulldoze and Move House (Move House is not ported).
+// The lots bin's tool buttons: Move or Rotate Lot, Bulldoze and Move House.
 constexpr std::uint32_t kMoveLotTool = 0x0000a000, kBulldozeTool = 0x0000b000, kMoveHouseTool = 0x0000e000;
 // The other tabs and their backgrounds, the Empty Lots view's lot size panels (regular and beach) and
 // its two kind buttons, the lot size buttons, the Lots & Houses filters, and each view's strip holder.
@@ -3087,7 +3087,7 @@ void NeighborhoodUi::setTool(Tool tool) {
     if (lots_ < 0) {
         return;
     }
-    for (const auto [id, on] : {std::pair{kMoveLotTool, tool == Tool::MoveLot}, std::pair{kBulldozeTool, tool == Tool::Bulldoze}, std::pair{kMoveHouseTool, false}}) {
+    for (const auto [id, on] : {std::pair{kMoveLotTool, tool == Tool::MoveLot}, std::pair{kBulldozeTool, tool == Tool::Bulldoze}, std::pair{kMoveHouseTool, tool == Tool::MoveHouse}}) {
         for (const int c : childrenWithId(screen_, lots_, id)) {
             screen_.setChecked(c, on);
         }
@@ -3184,6 +3184,7 @@ bool NeighborhoodUi::lotBinClicked(int window) {
     // A pressed tool's button stays pressed when clicked again, as in the game.
     case kMoveLotTool: setTool(Tool::MoveLot); return true;
     case kBulldozeTool: setTool(Tool::Bulldoze); return true;
+    case kMoveHouseTool: setTool(Tool::MoveHouse); return true;
     case kLotsButton: showLotView(LotView::Lots); return true;
     case kEmptyLotsButton:
     case kRegularLotsButton: showLotView(LotView::EmptyLots); return true;

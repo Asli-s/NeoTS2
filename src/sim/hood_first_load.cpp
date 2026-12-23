@@ -84,8 +84,8 @@ std::optional<lotrecords::NeighborhoodInfo> infoOfFile(const fs::path& path) {
     }
 }
 
-// The packages of a neighborhood folder that are neighborhoods: "<id>_Neighborhood.package" and its
-// sub-neighborhoods ("<id>_Suburb001.package" and so on).
+} // namespace
+
 std::vector<fs::path> neighborhoodPackages(const fs::path& hoodFolder) {
     std::vector<fs::path> out;
     std::error_code error;
@@ -99,6 +99,8 @@ std::vector<fs::path> neighborhoodPackages(const fs::path& hoodFolder) {
     std::sort(out.begin(), out.end());
     return out;
 }
+
+namespace {
 
 // Every neighborhood number the save folder's neighborhoods have, as the game's neighborhood list
 // numbers them. A pack neighborhood shipped with a number the base game's already use has the one

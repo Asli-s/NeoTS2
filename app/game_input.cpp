@@ -1408,6 +1408,10 @@ bool Game::questionKey(const pf::Event& e) {
         if (answers) {
             apartmentAnswer(apartmentChoice_.key(screen_, e.key));
         }
+    } else if (inNeighborhood_ && moveHouseAsk_.isOpen()) {
+        if (answers) {
+            answerMoveHouse(yes);
+        }
     } else if (inNeighborhood_ && moveOutAsk_.isOpen()) {
         if (answers) {
             answerMoveOut(yes);
@@ -1433,7 +1437,7 @@ void Game::keyPressed(const pf::Event& e, const std::optional<ts2::ui::Accelerat
     }
     if (inNeighborhood_ && !e.repeat && command == app::command::kCancel &&
         (hoodUi_.tool() != app::NeighborhoodUi::Tool::None || hoodUi_.movingFamily() != nullptr) && !bulldozingPopup_.isOpen() &&
-        !combiningPopup_.isOpen() && !movingOutPopup_.isOpen()) {
+        !combiningPopup_.isOpen() && !movingOutPopup_.isOpen() && !movingHousePopup_.isOpen()) {
         hoodUi_.setTool(app::NeighborhoodUi::Tool::None);
         return;
     }
@@ -1725,11 +1729,13 @@ void Game::mouseEvent(const pf::Event& e) {
         down_ = false;
         const auto [ux, uy] = toUi(x, y);
         if (inNeighborhood_ && !neighborhoodCovered() && !hoodMessage_.isOpen() && !sendToCollege_.isOpen() && !welcome_.isOpen() && !storyAlbum_.isOpen() && !bulldozeAsk_.isOpen() &&
-            !moveInAsk_.isOpen() && !moveOutAsk_.isOpen() && !movingOutPopup_.isOpen() && !apartmentChoice_.isOpen() && !bulldozingPopup_.isOpen() && !combiningPopup_.isOpen() && !colleges_.isOpen() && !collegeMaking_.valid() &&
+            !moveInAsk_.isOpen() && !moveOutAsk_.isOpen() && !movingOutPopup_.isOpen() && !moveHouseAsk_.isOpen() && !movingHousePopup_.isOpen() && !apartmentChoice_.isOpen() && !bulldozingPopup_.isOpen() && !combiningPopup_.isOpen() && !colleges_.isOpen() && !collegeMaking_.valid() &&
             !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() && std::abs(x - downX_) < 4 && std::abs(y - downY_) < 4 &&
             !screen_.over(ux, uy)) {
             if (hoodUi_.tool() == app::NeighborhoodUi::Tool::MoveFamily) {
                 moveFamilyClicked(lotAt(orbit_.camera(), width_, height_, x, y, hood_.stats.lotFootprints));
+            } else if (hoodUi_.tool() == app::NeighborhoodUi::Tool::MoveHouse) {
+                moveHouseClicked(lotAt(orbit_.camera(), width_, height_, x, y, hood_.stats.lotFootprints));
             } else if (hoodUi_.tool() == app::NeighborhoodUi::Tool::Bulldoze) {
                 bulldozeClicked(lotAt(orbit_.camera(), width_, height_, x, y, hood_.stats.lotFootprints));
             } else if (hoodUi_.tool() != app::NeighborhoodUi::Tool::MoveLot && hoodUi_.tool() != app::NeighborhoodUi::Tool::PlaceLot &&
@@ -1811,6 +1817,10 @@ void Game::windowClicked(int window) {
     }
     if (apartmentChoice_.isOpen()) {
         apartmentAnswer(apartmentChoice_.clicked(screen_, window));
+        return;
+    }
+    if (const auto button = moveHouseAsk_.clicked(screen_, window)) {
+        answerMoveHouse(*button == kYesButton);
         return;
     }
     if (const auto button = moveOutAsk_.clicked(screen_, window)) {

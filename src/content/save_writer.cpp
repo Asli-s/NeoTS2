@@ -201,7 +201,7 @@ struct JournalEntry {
     fs::path target;
 };
 
-// The save folder's LotCatalog, where a save may only delete a package (a placed catalog lot's files).
+// The save folder's LotCatalog, the lots bin, where a save may only make and delete packages.
 fs::path lotCatalogOf(const fs::path& neighborhoods) {
     return neighborhoods.parent_path() / "LotCatalog";
 }
@@ -215,9 +215,9 @@ std::string journalText(const fs::path& neighborhoods, const std::vector<Journal
     std::string text(kJournalFirstLine);
     text += '\n';
     for (const JournalEntry& entry : entries) {
-        if (entry.kind == SaveTarget::Delete && inLotCatalog(entry.target, neighborhoods)) {
+        if (entry.kind != SaveTarget::Replace && inLotCatalog(entry.target, neighborhoods)) {
             const std::u8string name = entry.target.filename().generic_u8string();
-            text += "delete-catalog ";
+            text += entry.kind == SaveTarget::Create ? "create-catalog " : "delete-catalog ";
             text.append(reinterpret_cast<const char*>(name.data()), name.size());
             text += '\n';
             continue;
@@ -277,8 +277,8 @@ JournalState readJournal(const fs::path& journal, const fs::path& neighborhoods,
         JournalEntry entry;
         std::string rest;
         bool catalog = false;
-        if (line->starts_with("delete-catalog ")) {
-            entry.kind = SaveTarget::Delete;
+        if (line->starts_with("delete-catalog ") || line->starts_with("create-catalog ")) {
+            entry.kind = line->starts_with("create") ? SaveTarget::Create : SaveTarget::Delete;
             catalog = true;
             rest = line->substr(15);
         } else if (line->starts_with("replace ")) {
@@ -486,7 +486,7 @@ fs::path SaveWriter::checkedTarget(const fs::path& target, SaveTarget kind) cons
     if (named.empty() || !nameIsPackage(named) || paths::isWorkName(named.filename())) {
         throw SaveError("not a package a save can write: " + shown);
     }
-    const bool catalog = kind == SaveTarget::Delete && fs::is_directory(named.parent_path(), error) && inLotCatalog(named, neighborhoods_);
+    const bool catalog = kind != SaveTarget::Replace && fs::is_directory(named.parent_path(), error) && inLotCatalog(named, neighborhoods_);
     if (!catalog && (!fs::is_directory(neighborhoods_, error) || !fs::is_directory(named.parent_path(), error) ||
                      !paths::isWithin(named.parent_path(), neighborhoods_))) {
         throw SaveError(shown + " is not inside the save folder's Neighborhoods");

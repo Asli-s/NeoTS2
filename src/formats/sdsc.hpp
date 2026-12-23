@@ -46,6 +46,11 @@ struct Record {
 // or bytes cut short or left over.
 std::optional<Record> readRecord(std::span<const std::uint8_t> data);
 
+// Reads a record of the written version, or an older one (0x70, or 0x71 with fewer person-data values)
+// as the game upgrades it when it saves that Sim: the values the older one lacks are 0. The shipped
+// neighborhoods keep older records until then. Empty for bytes cut short or left over.
+std::optional<Record> readUpgradedRecord(std::span<const std::uint8_t> data);
+
 // Throws std::runtime_error for a list too long to write.
 std::vector<std::uint8_t> writeRecord(const Record& record);
 

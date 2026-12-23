@@ -173,7 +173,7 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
         if (resource.key.type == sdsc::kType) {
             const auto id = static_cast<std::int16_t>(resource.key.instance);
             const auto sim = onLot.find(id);
-            std::optional<sdsc::Record> record = sdsc::readRecord(bodyOf(resource));
+            std::optional<sdsc::Record> record = sdsc::readUpgradedRecord(bodyOf(resource));
             if (!record) {
                 continue;
             }

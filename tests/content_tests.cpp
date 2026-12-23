@@ -2479,6 +2479,29 @@ void saveWriterDeletesALotCatalogPackage() {
     }
     {
         saves::Folder f;
+        const fs::path catalog = f.saves / "LotCatalog/cx_00000026.package";
+        fs::create_directories(catalog.parent_path());
+        {
+            const ts2::paths::SaveFolderLock lock(f.saves);
+            ts2::content::SaveWriter writer(lock);
+            writer.add(catalog, f.newLot, ts2::content::SaveTarget::Create);
+            writer.remove(f.lot);
+            writer.commit();
+        }
+        CHECK(saves::bytesOf(catalog) == f.newLot && !fs::exists(f.lot) && !saves::workFilesLeft(f.saves));
+    }
+    {
+        saves::Folder f;
+        const fs::path catalog = f.saves / "LotCatalog/cx_00000026.package";
+        fs::create_directories(catalog.parent_path());
+        saves::put(catalog, f.newLot);
+        saves::put(ts2::content::saveJournalPath(f.saves), "NeoTS2 save journal 1\ncreate-catalog cx_00000026.package\nend\n");
+        const ts2::paths::SaveFolderLock lock(f.saves);
+        CHECK(ts2::content::recoverInterruptedSave(lock).problem.empty());
+        CHECK(!fs::exists(catalog) && !saves::workFilesLeft(f.saves));
+    }
+    {
+        saves::Folder f;
         const fs::path catalog = f.saves / "LotCatalog/cx_00000025.package";
         const fs::path deeper = f.saves / "LotCatalog/a/cx_00000026.package";
         fs::create_directories(deeper.parent_path());
@@ -2488,7 +2511,7 @@ void saveWriterDeletesALotCatalogPackage() {
         ts2::content::SaveWriter writer(lock);
         int refused = 0;
         for (const auto& attempt : {std::function<void()>([&] { writer.add(catalog, f.newLot, ts2::content::SaveTarget::Replace); }),
-                                    std::function<void()>([&] { writer.add(f.saves / "LotCatalog/cx_1.package", f.newLot, ts2::content::SaveTarget::Create); }),
+                                    std::function<void()>([&] { writer.add(f.saves / "LotCatalog/a/cx_1.package", f.newLot, ts2::content::SaveTarget::Create); }),
                                     std::function<void()>([&] { writer.remove(deeper); })}) {
             try {
                 attempt();

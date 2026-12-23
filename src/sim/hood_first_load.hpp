@@ -37,6 +37,10 @@ std::optional<PackTemplate> readPackTemplate(const std::filesystem::path& folder
 std::vector<PackTemplate> templatesToMake(std::vector<PackTemplate> templates, std::uint32_t installedMask,
                                           const std::set<std::string>& madeFrom);
 
+// The packages of a neighborhood folder that are neighborhoods: "<id>_Neighborhood.package" and its
+// sub-neighborhoods ("<id>_Suburb001.package" and so on).
+std::vector<std::filesystem::path> neighborhoodPackages(const std::filesystem::path& hoodFolder);
+
 // The ids of the templates the sub-neighborhoods in `hoodFolder` were made from.
 std::set<std::string> subNeighborhoodTemplates(const std::filesystem::path& hoodFolder);
 
