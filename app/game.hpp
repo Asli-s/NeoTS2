@@ -16,6 +16,7 @@
 #include "season_chooser.hpp"
 #include "sub_hood_chooser.hpp"
 #include "make_neighborhood.hpp"
+#include "gift_codes_dialog.hpp"
 #include "new_neighborhood_dialogs.hpp"
 #include "first_load.hpp"
 #include "change_appearance_dialog.hpp"
@@ -469,7 +470,7 @@ private:
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
                simPicker_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
-               lotUi_.designDialog().isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
+               lotUi_.designDialog().isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || createSimAsk_.isOpen() ||
                createSimMessage_.isOpen() || (createSim_ && createSim_->turnOns.isOpen());
     }
@@ -1231,6 +1232,12 @@ private:
     bool cheatConsoleEvent(const ts2::platform::Event& e);
     bool previewEvent(const ts2::platform::Event& e);
     bool newNeighborhoodEvent(const ts2::platform::Event& e);
+    bool giftCodesEvent(const ts2::platform::Event& e);
+    // Opens Pets' gift codes once their button in an options menu was clicked.
+    void updateGiftCodes(std::uint64_t ms);
+    ts2::content::GiftRewards& giftRewards();
+    // Lets the lot's scripts unlock the rewards.
+    void giveGiftRewards();
     bool collegePreviewEvent(const ts2::platform::Event& e);
     bool packageLotEvent(const ts2::platform::Event& e);
     bool placeLotDialogEvent(const ts2::platform::Event& e);
@@ -1318,6 +1325,8 @@ private:
     app::DescriptionBox description_;       // the preview's description
     app::SubHoodChooser subHoods_;          // the chooser the preview's College button opens
     app::NewNeighborhoodDialogs newNeighborhood_;
+    app::GiftCodesDialog giftCodes_;
+    std::optional<ts2::content::GiftRewards> giftRewards_;  // read when first needed
     std::future<app::MadeNeighborhood> hoodMaking_;
 
     // The main menu's neighborhood tiles, kPerPage to a page.

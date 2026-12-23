@@ -1517,6 +1517,15 @@ public:
         return savedLotMoneyReader_ ? savedLotMoneyReader_(lot) : std::nullopt;
     }
 
+    // Pets' rewards with gift codes, for the career scripts of pets. Without them there are none left.
+    struct GiftRewardHooks {
+        std::function<int()> unlockRandom;  // the unlocked reward's id, -1 for none left
+        std::function<int()> lockedCount;
+    };
+    void setGiftRewards(GiftRewardHooks hooks) { giftRewards_ = std::move(hooks); }
+    int unlockGiftReward() { return giftRewards_.unlockRandom ? giftRewards_.unlockRandom() : -1; }
+    int lockedGiftRewards() const { return giftRewards_.lockedCount ? giftRewards_.lockedCount() : 0; }
+
     // The business on a lot: the saved one until changed, null for none or one that can't be read.
     // changeBusiness gives it for changing, which a save then writes (see saveBusinesses).
     const business::Business* business(std::int32_t lot) const;
@@ -2712,6 +2721,7 @@ private:
     std::map<std::int16_t, std::uint32_t> lastArchiveIds_;  // by neighbor, see nextArchiveId(owner)
     ArchiveCounterReader archiveCounterReader_;
     SavedLotMoneyReader savedLotMoneyReader_;
+    GiftRewardHooks giftRewards_;
     std::optional<LotValueParts> lotValueParts_;
     std::vector<PendingArchive> pendingArchives_;
     std::vector<std::pair<std::uint32_t, std::int16_t>> deletedArchives_;

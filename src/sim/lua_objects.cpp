@@ -466,6 +466,18 @@ int setSimulatorGlobal(lua_State* L) {
     return 0;
 }
 
+// KissingPointsUnlock() gives the household a random one of the pet rewards with gift codes still locked, and
+// returns its id or -1. KissingPointsNumLeft() counts those still locked.
+int kissingPointsUnlock(lua_State* L) {
+    lua_pushnumber(L, call(L).world->unlockGiftReward());
+    return 1;
+}
+
+int kissingPointsNumLeft(lua_State* L) {
+    lua_pushnumber(L, call(L).world->lockedGiftRewards());
+    return 1;
+}
+
 // Object arrays: GetNumObjectArrays(id), GetObjectArrayCopy(id, array) as a Lua array, and
 // SetObjectArray(id, array, values), which replaces the array with the table's values in the
 // order Lua's next() gives them.

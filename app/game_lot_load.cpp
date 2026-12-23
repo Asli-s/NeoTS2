@@ -653,6 +653,7 @@ void Game::startLotLife() {
             return ts2::scene::objectlights::floorBrightness(lot_, sim.level - 1, tiles(sim.y), tiles(sim.x)).value_or(0.0f);
         });
         giveCutscenes();
+        giveGiftRewards();
         lotLife_->simulation().world().setDeclinesGameTips(options_.noGameTips);
         lotLife_->simulation().world().setCreateSimLot(createSim_.has_value());
         lotLife_->simulation().world().setGameWideInventory(gameWide_->inventory());

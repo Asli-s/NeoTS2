@@ -524,4 +524,5 @@ std::vector<Test> fuzzRegressionTests();
 std::vector<Test> audioTests();
 std::vector<Test> movieTests();
 std::vector<Test> newNeighborhoodTests();
+std::vector<Test> giftCodesTests();
 std::vector<Test> effectMotionTests();

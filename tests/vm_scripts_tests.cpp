@@ -62,6 +62,25 @@ ScriptEnd runScript(const char* source) {
     return r.outcome == Outcome::True ? ScriptEnd::True : ScriptEnd::False;
 }
 
+void scriptsUnlockGiftRewards() {
+    CHECK(runScript("SetScriptReturnValue(KissingPointsUnlock() == -1 and KissingPointsNumLeft() == 0)") == ScriptEnd::True);
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Script", "SetScriptReturnValue(KissingPointsNumLeft() == 2 and KissingPointsUnlock() == 31 and KissingPointsNumLeft() == 1)")});
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Script"});
+    code.add(kObjectGroup, 0x1000, bhav({luaScriptCall(1)}));
+    ts2::sim::World world;
+    world.setScripts(runtime);
+    int left = 2;
+    world.setGiftRewards({[&] {
+                              --left;
+                              return 31;
+                          },
+                          [&] { return left; }});
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(world.create(kObjectGroup, typed(kFridgeGuid)), 0x1000).outcome == Outcome::True);
+}
+
 // MultiplyAdValues scales the line a check tree tests, for the Sim running it (the table keeps its
 // own values). Before any check tree, with no or too many arguments, or run by an object that is
 // not a Sim, it raises an object error.
@@ -3443,6 +3462,7 @@ std::vector<Test> vmScriptTests() {
         {"data table scripts keep values", dataTableScriptsKeepValues},
         {"object scripts read and write values", objectScriptsReadAndWriteValues},
         {"scripts multiply the tested advertisements", scriptsMultiplyTheTestedAdvertisements},
+        {"scripts unlock gift rewards", scriptsUnlockGiftRewards},
         {"scripts run trees by name", scriptsRunTreesByName},
         {"RunTreeWithGuid runs another type's tree", scriptsRunTreesOfAnotherType},
         {"MoveObjectToLocation faces the object its number", scriptsMoveObjectsFacingTheirNumber},

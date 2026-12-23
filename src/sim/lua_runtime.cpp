@@ -157,12 +157,13 @@ constexpr Function kFunctions[] = {
     {"GetNumObjectArrays", getNumObjectArrays},
     {"GetObjectArrayCopy", getObjectArrayCopy},
     {"SetObjectArray", setObjectArray},
+    {"KissingPointsUnlock", kissingPointsUnlock},
+    {"KissingPointsNumLeft", kissingPointsNumLeft},
 };
 
 // Functions the game registers that the engine doesn't implement yet.
 constexpr const char* kNotYetImplemented[] = {
-    "KissingPointsUnlock", "KissingPointsNumLeft", "ObjectError", "ObjectAssert",
-    "GetMasterSelector",
+    "ObjectError", "ObjectAssert", "GetMasterSelector",
 };
 
 // The world-facing parts of the API.

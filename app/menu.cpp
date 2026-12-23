@@ -1532,6 +1532,7 @@ void Game::tickPanels(std::uint64_t now) {
         list->tick(now / 1'000'000);
     }
     newNeighborhood_.tick(screen_, now / 1'000'000);
+    updateGiftCodes(now / 1'000'000);
     if (clickedTile_ && now - tileClickedAt_ > kDoubleClickNs) {
         chosen_ = *clickedTile_;
         clickedTile_.reset();

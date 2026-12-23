@@ -1582,7 +1582,7 @@ void Game::handleEvent(const pf::Event& e) {
         return;
     }
     // The order matters: the first to take the event keeps it from the rest.
-    if (newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
+    if (giftCodesEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
         return;
     }
     if (familyTree_.isOpen() && e.type == pf::Event::Type::KeyDown && !e.repeat && e.key == pf::Key::Escape) {
@@ -1694,6 +1694,10 @@ void Game::windowClicked(int window) {
     }
     if (seasonChooser_.isOpen()) {
         seasonChooserClicked(window);
+        return;
+    }
+    if (giftCodes_.isOpen()) {
+        giftCodes_.clicked(screen_, window);
         return;
     }
     if (welcome_.clicked(screen_, window)) {

@@ -266,6 +266,8 @@ int setNeighborRelationship(lua_State* L);
 int getNeighborData(lua_State* L);
 int setSimulatorGlobal(lua_State* L);
 int getNumObjectArrays(lua_State* L);
+int kissingPointsUnlock(lua_State* L);
+int kissingPointsNumLeft(lua_State* L);
 int getObjectArrayCopy(lua_State* L);
 int setObjectArray(lua_State* L);
 int newNeighborhood(lua_State* L);

@@ -20,9 +20,10 @@ constexpr std::uint32_t kScripts = 0xA99D8A11, kGameOptions = 0x49060F02;
 constexpr std::uint32_t kFirstGroup = 0xA0, kLastGroup = 0xAC;
 // A settings group has at most this many buttons, with ids from 1.
 constexpr std::uint32_t kMaxButtons = 16;
-// Buttons that open things NeoTS2 doesn't have yet: the custom content list, the unlocked assets
-// and Sims gift codes (shown with H&M Fashion Stuff), and Default Settings.
-constexpr std::uint32_t kCustomContentList = 0x2FBC027E, kGiftCodes = 0x719A685F, kDefaultSettings = 0xAABBCCDD;
+// Buttons that open things NeoTS2 doesn't have yet: the custom content list and Default Settings.
+constexpr std::uint32_t kCustomContentList = 0x2FBC027E, kDefaultSettings = 0xAABBCCDD;
+// The unlocked pet rewards and their Sims gift codes.
+constexpr std::uint32_t kGiftCodes = 0x719A685F;
 // The options menu's Game Options button.
 constexpr std::uint32_t kMenuButton = 0x0000A243;
 // The House-Specific Options frames: the one used on a lot and the greyed one used in the
@@ -113,7 +114,7 @@ void GameOptionsPanel::load(Place place) {
         }
     }
     addImposterGroup();
-    for (const std::uint32_t id : {kCustomContentList, kGiftCodes, kDefaultSettings}) {
+    for (const std::uint32_t id : {kCustomContentList, kDefaultSettings}) {
         screen_.setTip(screen_.find(panel_, id), kButtonNotWorking);
     }
     screen_.setVisible(screen_.find(panel_, kFreeWillFrame), place == Place::Lot);
@@ -253,6 +254,10 @@ bool GameOptionsPanel::clicked(int window) {
     // The button opens its panel, or closes it when it is the one open, as each panel button does.
     if (window == menu_.button(kMenuButton)) {
         show(!shown());
+        return true;
+    }
+    if (window == screen_.find(panel_, kGiftCodes)) {
+        giftCodes_ = true;
         return true;
     }
     if (imposterGroup_ >= 0 && screen_.parent(window) == imposterGroup_) {

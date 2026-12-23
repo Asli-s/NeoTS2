@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -38,6 +39,8 @@ public:
     bool clicked(int window);
     // True once after a choice has changed.
     bool takeChanged();
+    // True once after a click on the button of Pets' gift codes.
+    bool takeGiftCodes() { return std::exchange(giftCodes_, false); }
     // The lot's Free Will, shown from now on.
     void setFreeWill(bool on) {
         freeWill_ = on;
@@ -83,6 +86,7 @@ private:
     std::map<std::string, std::string> defaults_;  // globalProps.xml's settings
     std::string graphicsRules_;                     // the install's Graphics Rules.sgr
     bool changed_ = false;
+    bool giftCodes_ = false;
     bool freeWill_ = true;
     LotImposters imposters_ = LotImposters::Original;
     int imposterGroup_ = -1;
