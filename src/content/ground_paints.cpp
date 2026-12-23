@@ -12,9 +12,12 @@ constexpr std::array<const char*, kGroundPaints> kPaintNames{"terrain-cliff", "t
 constexpr std::size_t kPaintsPerPoint = 3;
 constexpr std::uint8_t kNoPaint = 0xFF;
 
+char lowered(char c) {
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+}
+
 bool sameName(std::string_view a, std::string_view b) {
-    const auto low = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; };
-    return std::ranges::equal(a, b, [&](char x, char y) { return low(x) == low(y); });
+    return std::ranges::equal(a, b, [](char x, char y) { return lowered(x) == lowered(y); });
 }
 
 } // namespace
@@ -164,6 +167,67 @@ std::uint8_t& GroundPaints::listed(std::size_t cell, std::size_t id, std::uint8_
         own = 0;
     }
     return own;
+}
+
+PaintsUnderfoot::PaintsUnderfoot(const Lot& lot) {
+    if (!lot.terrainTextures) {
+        return;
+    }
+    constexpr std::size_t kMostPaints = 64;  // more than a lot has maps for
+    names_ = lot.terrainTextures->paints;
+    names_.resize(std::min(names_.size(), kMostPaints));
+    for (std::size_t n = 0; n < names_.size(); ++n) {
+        const auto map = lot.flatGrids.find(kFirstPaintMapInstance + static_cast<std::uint32_t>(n));
+        if (map == lot.flatGrids.end() || map->second.elementSize != 1) {
+            continue;
+        }
+        const auto& strength = map->second;
+        if (near_.empty()) {
+            width_ = strength.width / kPaintStepsPerTile;
+            height_ = strength.height / kPaintStepsPerTile;
+            near_.resize(static_cast<std::size_t>(width_) * height_);
+        }
+        const std::size_t points = std::min(strength.elements.size(), static_cast<std::size_t>(strength.width) * strength.height);
+        for (std::size_t i = 0; i < points; ++i) {
+            if (strength.elements[i] == 0) {
+                continue;
+            }
+            // A tile takes the points from one tile before its first corner to its far corner.
+            constexpr std::size_t kSteps = kPaintStepsPerTile;
+            const std::size_t px = i % strength.width, py = i / strength.width;
+            const std::size_t lastX = std::min<std::size_t>(px / kSteps + 1, width_ == 0 ? 0 : width_ - 1);
+            const std::size_t lastY = std::min<std::size_t>(py / kSteps + 1, height_ == 0 ? 0 : height_ - 1);
+            for (std::size_t y = py <= kSteps ? 0 : (py - 1) / kSteps; y <= lastY && y < height_; ++y) {
+                for (std::size_t x = px <= kSteps ? 0 : (px - 1) / kSteps; x <= lastX && x < width_; ++x) {
+                    near_[y * width_ + x] |= std::uint64_t{1} << n;
+                }
+            }
+        }
+    }
+    names_.push_back(lot.terrainTextures->canvas);
+    for (auto& name : names_) {
+        std::ranges::transform(name, name.begin(), lowered);
+    }
+}
+
+std::optional<std::string> PaintsUnderfoot::sound(int x, int y, const std::map<std::string, std::string>& sounds) const {
+    if (names_.empty()) {
+        return std::nullopt;
+    }
+    if (!near_.empty()) {
+        const auto column = static_cast<std::size_t>(std::clamp<std::int64_t>(x, 0, static_cast<std::int64_t>(width_) - 1));
+        const auto row = static_cast<std::size_t>(std::clamp<std::int64_t>(y, 0, static_cast<std::int64_t>(height_) - 1));
+        const std::uint64_t paints = near_[row * width_ + column];
+        for (std::size_t n = 0; n + 1 < names_.size(); ++n) {
+            if ((paints >> n & 1) != 0) {
+                if (const auto found = sounds.find(names_[n]); found != sounds.end()) {
+                    return found->second;
+                }
+            }
+        }
+    }
+    const auto base = sounds.find(names_.back());
+    return base != sounds.end() ? std::optional(base->second) : std::nullopt;
 }
 
 } // namespace ts2::content

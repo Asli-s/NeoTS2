@@ -75,6 +75,8 @@ struct BuildScripts {
     std::map<std::string, float> floorRoutingCosts;
     // What each floor pattern sounds like underfoot (surfaceType), such as "cment" or "wdeck", by pattern name.
     std::map<std::string, std::string> floorSurfaces;
+    // What each terrain paint sounds like underfoot (terrainTypeSoundSuffix), such as "grass", by paint name.
+    std::map<std::string, std::string> groundSounds;
     // What each tile or wall side with a pattern takes from its room's score (crapScore), by
     // pattern name, for those that take any: a bare plywood foundation 1, a blank wall 0.1.
     std::map<std::string, float> floorCrapScores, wallCrapScores;
@@ -265,6 +267,7 @@ struct BuildScripts {
     void addPlatformCatalog(std::string_view text);
     void addToolProxies(std::string_view text);
     void addSculptBrushes(std::string_view text);
+    void addGroundPaints(std::string_view text);
 };
 
 // The scripts of every product, in load order.

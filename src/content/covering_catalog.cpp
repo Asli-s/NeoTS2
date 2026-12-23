@@ -1,6 +1,8 @@
 #include "content/covering_catalog.hpp"
 
 #include "content/catalog_sort.hpp"
+#include "content/downloads.hpp"
+#include "content/resource_index.hpp"
 
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
@@ -90,7 +92,51 @@ std::optional<std::map<std::string, std::string>> properties(dbpf::Package& pack
     return propset::parse(data);
 }
 
+std::string lowered(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
 } // namespace
+
+void addGroundSounds(const std::vector<Product>& products, std::map<std::string, std::string>& sounds) {
+    constexpr std::uint32_t kGroundPaintProperties = 0x4DCADB7E;
+    const auto add = [&](const std::map<std::string, std::string>& set) {
+        if (std::string name = lowered(text(set, "texturetname")); !name.empty() && sounds.size() < kMostCoverings) {
+            sounds.insert_or_assign(std::move(name), lowered(text(set, "soundsuffix")));
+        }
+    };
+    for (const auto& packages : patternPackages(products)) {
+        for (const auto& path : packages) {
+            try {
+                dbpf::Package package{path};
+                for (const auto& e : package.entries()) {
+                    if (e.key.type == kGroundPaintProperties) {
+                        if (const auto set = properties(package, e)) {
+                            add(*set);
+                        }
+                    }
+                }
+            } catch (const std::exception& ex) {
+                diag::warnOnce(std::string("ground sounds: a pattern package that can't be read is left out: ") + ex.what());
+            }
+        }
+    }
+    ResourceIndex downloads;
+    addDownloads(downloads);
+    for (const auto& r : downloads.resources()) {
+        if (r.entry.key.type != kGroundPaintProperties || r.entry.size > kMostPropertyBytes) {
+            continue;
+        }
+        try {
+            if (const auto data = downloads.read(r); data.size() <= kMostPropertyBytes) {
+                add(propset::parse(data));
+            }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("ground sounds: a custom terrain paint that can't be read is left out: ") + ex.what());
+        }
+    }
+}
 
 std::vector<Covering> loadCoverings(const std::vector<Product>& products, bool hidden) {
     std::map<std::uint32_t, Covering> byGuid;
@@ -131,8 +177,7 @@ std::vector<Covering> loadCoverings(const std::vector<Product>& products, bool h
     std::vector<std::pair<std::string, Covering>> keyed;
     keyed.reserve(byGuid.size());
     for (auto& [guid, covering] : byGuid) {
-        std::string key = covering.filename;
-        std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::string key = lowered(covering.filename);
         keyed.emplace_back(std::move(key), std::move(covering));
     }
     std::stable_sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });

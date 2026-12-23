@@ -23,9 +23,14 @@ using SteppedFloors = std::function<SteppedFloor(std::uint16_t pattern)>;
 // Whether snow lies where the object stands: some has fallen and the sky is open above.
 bool snowUnder(const World& world, const SimObject& object);
 
+// What bare ground at a tile sounds like, or nothing when it names no sound.
+using SteppedGround = std::function<std::optional<std::string>(int x, int y)>;
+
 // The surface under a walker: "snow", then a rug's or another object's on its tile, then the floor's,
-// then "cment" on a street and "grass" on other ground.
-std::string footstepSurface(const World& world, CodeSource& code, const SimObject& walker, const SteppedFloors& floors);
+// then "cment" on a street and the ground's own elsewhere, "grass" when it names none. Empty on ground
+// where steps make no sound.
+std::string footstepSurface(const World& world, CodeSource& code, const SimObject& walker, const SteppedFloors& floors,
+                            const SteppedGround& ground = {});
 
 // The shoe a walker's steps are named after. `shoe` is the "shoe" of the clothes it wears, 0 for none,
 // which is a paw for pets and a bare foot for people. Nothing on snow, where every shoe sounds alike,

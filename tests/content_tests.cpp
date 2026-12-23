@@ -8,6 +8,7 @@
 #include "content/download_index.hpp"
 #include "content/family_friends.hpp"
 #include "content/floor_edit.hpp"
+#include "content/ground_paints.hpp"
 #include "content/storeys.hpp"
 #include "content/stair_plan.hpp"
 #include "content/lot_build_save.hpp"
@@ -61,6 +62,35 @@
 
 namespace {
 
+void stepsSoundLikeTheFirstPaintNearby() {
+    using namespace ts2::content;
+    Lot lot;
+    CHECK(!PaintsUnderfoot(lot).sound(0, 0, {}));
+    lot.terrainTextures.emplace();
+    lot.terrainTextures->canvas = "Desert";
+    lot.terrainTextures->paints = {"Gone", "Cliff", "Gravel"};
+    const std::map<std::string, std::string> sounds{{"desert", "dirt"}, {"cliff", ""}, {"gravel", "gravel"}};
+    CHECK(PaintsUnderfoot(lot).sound(2, 2, sounds) == "dirt");
+    constexpr std::uint32_t kTiles = 6, kPoints = kTiles * 4 + 1;
+    ts2::terrain::Array2D bare{1, kPoints, kPoints, 1, std::vector<std::uint8_t>(kPoints * kPoints)};
+    auto everywhere = bare, corner = bare, spot = bare;
+    everywhere.elements.assign(everywhere.elements.size(), 255);
+    corner.elements[0] = 1;
+    spot.elements[8 * kPoints + 12] = 1;
+    lot.flatGrids = {{kFirstPaintMapInstance, everywhere}, {kFirstPaintMapInstance + 1, corner}, {kFirstPaintMapInstance + 2, spot}};
+    const PaintsUnderfoot paints(lot);
+    CHECK(paints.sound(0, 0, sounds) == "" && paints.sound(1, 1, sounds) == "" && paints.sound(2, 0, sounds) == "dirt");
+    for (int y = 0; y < static_cast<int>(kTiles); ++y) {
+        for (int x = 2; x < static_cast<int>(kTiles); ++x) {
+            CHECK(paints.sound(x, y, sounds) == (x >= 2 && x <= 4 && y >= 1 && y <= 3 ? "gravel" : "dirt"));
+        }
+    }
+    CHECK(paints.sound(-5, 99, sounds) == "dirt" && !paints.sound(5, 5, {}));
+    lot.flatGrids[kFirstPaintMapInstance + 1].elements.resize(3);
+    lot.flatGrids[kFirstPaintMapInstance + 2] = {1, 3, 3, 1, std::vector<std::uint8_t>(9, 1)};
+    CHECK(PaintsUnderfoot(lot).sound(5, 5, sounds) == "dirt");
+}
+
 // The build catalog scripts: pattern materials keyed in lowercase, wall styles and roof patterns.
 void buildScriptsReadPatternsAndWallStyles() {
     ts2::content::BuildScripts b;
@@ -69,6 +99,8 @@ void buildScriptsReadPatternsAndWallStyles() {
     b.addPatterns("floorPattern \"Road_Asphalt\"\nroutingCost 4\nfloorPattern \"broken\"\nroutingCost -2\nfloorPattern \"worse\"\nroutingCost nan\n", false);
     b.addPatterns("floorPattern \"deckRedwood\"\nsurfaceType \"wdeck\"\n", false);
     CHECK(b.floorSurfaces == (std::map<std::string, std::string>{{"deckredwood", "wdeck"}}));
+    b.addGroundPaints("terrainPaint \"lotTexture-Dirt\"\nterrainTypeSoundSuffix \"grass\"\nterrainPaint \"cliff\"\nbrushWidth 3\n");
+    CHECK(b.groundSounds == (std::map<std::string, std::string>{{"lottexture-dirt", "grass"}, {"cliff", ""}}));
     CHECK(b.floorRoutingCosts == (std::map<std::string, float>{{"road_asphalt", 4.0f}}));
     b.addPatterns("wallPattern \"Blank\"\nmaterial \"wall_wallBoard\"\nnotInCatalog\ncrapScore 0.1\ndefault\n", true);
     CHECK(b.defaultWallPattern == "blank" && b.defaultFloorPattern.empty());
@@ -4012,6 +4044,7 @@ std::vector<Test> contentTests() {
         {"Light files are read as the game reads them", lightFilesAreReadAsTheGame},
         {"objects stand on their storey when grids start below the ground", objectsStandOnTheirStoreyWhenGridsStartBelowTheGround},
         {"build scripts read patterns and wall styles", buildScriptsReadPatternsAndWallStyles},
+        {"steps sound like the first paint nearby", stepsSoundLikeTheFirstPaintNearby},
         {"fences and arches go in their graphs", fencesAndArchesGoInTheirGraphs},
         {"missing fences become their stand-in or go", missingFencesBecomeTheirStandInOrGo},
         {"a repainted side keeps pattern ids apart", repaintedSideKeepsPatternIdsApart},

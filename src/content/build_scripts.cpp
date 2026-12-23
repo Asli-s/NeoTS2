@@ -83,6 +83,20 @@ void BuildScripts::addPatterns(std::string_view text, bool walls) {
     });
 }
 
+void BuildScripts::addGroundPaints(std::string_view text) {
+    std::string current;
+    forEachLine(text, [&](const std::string& key, const std::string& value) {
+        if (key == "terrainPaint") {
+            current = lower(value);
+            if (!current.empty()) {
+                groundSounds[current].clear();
+            }
+        } else if (key == "terrainTypeSoundSuffix" && !current.empty()) {
+            groundSounds[current] = value;
+        }
+    });
+}
+
 void BuildScripts::addWallStyles(std::string_view text) {
     // A wall style has at most a few catalog clones. A larger number is a broken script and is left out.
     constexpr std::size_t kMostClones = 16;
@@ -697,6 +711,7 @@ BuildScripts loadBuildScripts(const std::vector<Product>& products) {
         scripts.addPlatformCatalog(read(folder / "deckfoundations.txt"));
         scripts.addToolProxies(read(folder / "userToolProxies.txt"));
         scripts.addSculptBrushes(read(folder / "terrainSculptBrushes.txt"));
+        scripts.addGroundPaints(read(folder / "terrainPaints.txt"));
     }
     return scripts;
 }

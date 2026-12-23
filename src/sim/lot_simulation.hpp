@@ -1,6 +1,7 @@
 #pragma once
 
 #include "content/build_scripts.hpp"
+#include "content/ground_paints.hpp"
 #include "content/building_value.hpp"
 #include "content/install.hpp"
 #include "content/neighborhood.hpp"
@@ -335,6 +336,7 @@ private:
     void takeLotShape(const content::Lot& lot);
     // The lot's fences that aren't installed (see content::replaceMissingWalls).
     bool replaceMissingWalls(content::Lot& lot);
+    content::PaintsUnderfoot paintsUnderfoot_;
     std::map<std::uint16_t, std::string> floorNames_;  // the lot's floor patterns, names in lower case
     // What each floor pattern costs a route, and what the catalog holds of its floors (null when it can't be read).
     const std::map<std::string, float>& floorCosts() const;

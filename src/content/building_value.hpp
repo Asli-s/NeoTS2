@@ -29,6 +29,8 @@ struct BuildingPrices {
     // pattern name or a GUID in hex. See BuildScripts::floorRoutingCosts and floorSurfaces.
     std::map<std::string, float> floorRoutingCosts;
     std::map<std::string, std::string> floorSurfaces;
+    // Every terrain paint's sound underfoot. See BuildScripts::groundSounds and addGroundSounds.
+    std::map<std::string, std::string> groundSounds;
     std::int32_t stairRailing = 0;  // one modular stair piece's railing
 };
 

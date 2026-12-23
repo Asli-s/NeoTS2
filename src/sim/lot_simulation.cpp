@@ -788,6 +788,7 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
         world_.setWeatherRegions(RoomMap(graph->second));
     }
     world_.setOutside(OutsideGrid(lot, world_.weatherRegions()));
+    paintsUnderfoot_ = content::PaintsUnderfoot(lot);
     floorNames_.clear();
     for (const auto& [id, pattern] : lot.floorPatterns) {
         std::string name = pattern.name;
@@ -1005,6 +1006,8 @@ std::string LotSimulation::footstepSurface(const SimObject& sim) {
             floor.surface = surface->second;
         }
         return floor;
+    }, [&](int x, int y) {
+        return paintsUnderfoot_.sound(x, y, catalog != nullptr ? catalog->groundSounds : buildScripts_.groundSounds);
     });
 }
 

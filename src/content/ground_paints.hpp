@@ -5,6 +5,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace ts2::content {
@@ -45,6 +48,24 @@ private:
     std::array<std::size_t, kGroundPaints> ids_{};
     std::vector<std::vector<std::uint8_t>*> maps_;
     std::vector<std::uint8_t>* points_ = nullptr;
+    std::uint32_t width_ = 0, height_ = 0;
+};
+
+// The terrain paints near each tile of a lot, which decide how steps on bare ground sound.
+class PaintsUnderfoot {
+public:
+    PaintsUnderfoot() = default;
+    explicit PaintsUnderfoot(const Lot& lot);
+
+    // The sound of the lot's first paint within a tile of this one, however faint, or of its base
+    // ground where there is none. `sounds` holds each installed paint's sound by its name in lower
+    // case, and a paint it lacks counts as not there. Empty for a silent paint, nothing for a base
+    // ground it lacks.
+    std::optional<std::string> sound(int x, int y, const std::map<std::string, std::string>& sounds) const;
+
+private:
+    std::vector<std::string> names_;  // in lower case, the base ground last
+    std::vector<std::uint64_t> near_;  // for each tile, a bit for each paint near it
     std::uint32_t width_ = 0, height_ = 0;
 };
 

@@ -344,6 +344,8 @@ void footstepsAndRoutesFollowTheGround() {
     CHECK(footstepSurface(world, code, sim, known) == "cment");
     standAt(sim, 3, 3);
     CHECK(footstepSurface(world, code, sim, known) == "grass");
+    CHECK(footstepSurface(world, code, sim, known, [](int x, int y) { return x == 3 && y == 3 ? std::optional<std::string>("dirt") : std::nullopt; }) == "dirt");
+    CHECK(footstepSurface(world, code, sim, known, [](int, int) { return std::nullopt; }) == "grass");
     CHECK(footstepShoe(world, sim, 0) == "bare" && footstepShoe(world, sim, 3) == "heel" && !footstepShoe(world, sim, 10));
     sim.personData[0xBA] = 1;
     CHECK(footstepShoe(world, sim, 0) == "paw");

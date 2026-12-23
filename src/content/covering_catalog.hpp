@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,11 @@ struct Covering {
 // siding and the like) or deprecated set are left out unless `hidden` is true, and so is anything
 // that can't be read.
 std::vector<Covering> loadCoverings(const std::vector<Product>& products, bool hidden = false);
+
+// Adds what each terrain paint sounds like underfoot, from its property set (resource 0x4DCADB7E in
+// each product's Catalog/Patterns packages, then in Downloads), by its name in lower case. A set
+// without a soundsuffix is silent. It takes the place of what `sounds` had under that name.
+void addGroundSounds(const std::vector<Product>& products, std::map<std::string, std::string>& sounds);
 
 // The name a covering's cached catalog picture is filed under: its GUID as 8 lower-case hex digits.
 std::string coveringPictureName(std::uint32_t guid);

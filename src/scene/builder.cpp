@@ -1123,7 +1123,9 @@ int SceneBuilder::terrainMaterial(const std::string& texture, int repeats, float
     }
     const int base = image(texture);
     if (base < 0 || scene_.images[static_cast<std::size_t>(base)].width == 0 || scene_.images[static_cast<std::size_t>(base)].height == 0) {
-        return -1;
+        // A base ground that isn't installed, such as removed custom content, becomes the catalog's first.
+        const std::string kFirstGround = "lottexture-test-01";
+        return paint || lower(texture) == kFirstGround ? -1 : terrainMaterial(kFirstGround, repeats, shade, paint);
     }
     Material m;
     m.name = texture + " terrain";

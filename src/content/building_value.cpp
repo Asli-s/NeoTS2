@@ -308,6 +308,8 @@ BuildingPrices loadBuildingPrices(const std::filesystem::path& install, const st
     }
     out.floorRoutingCosts = scripts.floorRoutingCosts;
     out.floorSurfaces = scripts.floorSurfaces;
+    out.groundSounds = scripts.groundSounds;
+    addGroundSounds(products, out.groundSounds);
     for (const auto& c : loadCoverings(products, true)) {
         const bool wall = c.kind == CoveringKind::Wall;
         (wall ? out.wallCoverings : out.floorCoverings).emplace(c.guid, c.cost);

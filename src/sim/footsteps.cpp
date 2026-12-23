@@ -47,7 +47,8 @@ bool snowUnder(const World& world, const SimObject& object) {
            world.outside().open(object.level - 1, tiles(object.y), tiles(object.x)).value_or(false);
 }
 
-std::string footstepSurface(const World& world, CodeSource& code, const SimObject& walker, const SteppedFloors& floors) {
+std::string footstepSurface(const World& world, CodeSource& code, const SimObject& walker, const SteppedFloors& floors,
+                            const SteppedGround& ground) {
     if (snowUnder(world, walker)) {
         return "snow";
     }
@@ -78,8 +79,7 @@ std::string footstepSurface(const World& world, CodeSource& code, const SimObjec
             }
         }
     }
-    // The terrain paints that name a sound of their own all name this one too.
-    return "grass";
+    return (ground ? ground(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y))) : std::nullopt).value_or("grass");
 }
 
 std::optional<std::string> footstepShoe(const World& world, const SimObject& walker, std::uint32_t shoe) {
