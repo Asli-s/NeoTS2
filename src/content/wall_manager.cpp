@@ -1332,8 +1332,9 @@ bool WallManager::setSidePattern(const WallSegment& segment, const std::string& 
         return false;
     }
     std::uint16_t& side = runsAsStored(segment, *stored) ? c->left : c->right;
-    releasePattern(side);
+    // The new pattern is counted first, so it never takes over the old one's id.
     addPattern(name);
+    releasePattern(side);
     side = patternId(name);
     return true;
 }

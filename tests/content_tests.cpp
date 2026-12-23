@@ -50,6 +50,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <tuple>
 #ifdef _WIN32
 #include <fcntl.h>
@@ -3594,10 +3595,10 @@ void missingFencesBecomeTheirStandInOrGo() {
     }
     refreshRoomWalls(lot);
     lot.standInWalls = {{kSwapped, kPicket}, {kHalf, kPicket}, {kKept, kPicket}, {1, 99}};
-    lot.fencePosts = {{0, 1, 1, kGone}, {0, 4, 4, kSwapped}, {0, 6, 1, kKept}};
+    lot.fencePosts = {{0, 1, 1, kGone}, {0, 4, 4, kSwapped}, {0, 6, 1, kKept}, {0, 1, 2, kKept}};
     CHECK(lot.roomGraph->rooms.size() == 3 && lot.wallCoverings.size() == 11 && lot.wallLayers.at(25).walls.size() == 1);
     const Lot before = lot;
-    CHECK(!replaceMissingWalls(lot, scripts, fences(true)) && lot.savedWallCoverings.size() == 11 && lot.fencePosts.size() == 3);
+    CHECK(!replaceMissingWalls(lot, scripts, fences(true)) && lot.savedWallCoverings.size() == 11 && lot.fencePosts.size() == 4);
     CHECK(!replaceMissingWalls(lot, BuildScripts{}, fences(false)) && lot.savedWallCoverings.size() == 11);
     CHECK(replaceMissingWalls(lot, scripts, fences(false)));
     const auto count = [&](std::uint32_t style) { return std::ranges::count(lot.wallCoverings, style, &ts2::walllayer::Entry::type); };
@@ -3611,6 +3612,34 @@ void missingFencesBecomeTheirStandInOrGo() {
     lot = before;
     lot.standInWalls.clear();
     CHECK(replaceMissingWalls(lot, scripts, fences(false)) && lot.wallCoverings.size() == 2 && lot.roomGraph->rooms.size() == 1);
+    lot = before;
+    lot.fencePosts.push_back({0, 3, 3, kKept});
+    lot.fencePosts.push_back({0, 3, 6, kKept});
+    lot.fencePosts.push_back({1, 6, 1, kKept});
+    lot.fencePosts.push_back({0, std::numeric_limits<float>::quiet_NaN(), 1, kKept});
+    CHECK(replaceMissingWalls(lot, scripts, fences(true)) && lot.fencePosts.size() == 4 && lot.savedWallCoverings.size() == 11);
+    CHECK(!replaceMissingWalls(lot, scripts, fences(true)));
+}
+
+void repaintedSideKeepsPatternIdsApart() {
+    using namespace ts2::content;
+    std::map<std::uint32_t, ts2::wallgraph::WallGraph> graphs;
+    std::map<std::uint32_t, ts2::array3d::Array3D> grids;
+    std::vector<ts2::walllayer::Entry> coverings;
+    std::map<std::uint16_t, ts2::stringmap::Entry> patterns;
+    graphs[24].width = graphs[24].height = 8;
+    graphs[24].levels = 1;
+    graphs[24].rooms = {0};
+    BuildScripts scripts;
+    scripts.addWallStyles("wall 1\ndefaultPattern \"blank\"\n");
+    WallManager walls(graphs, grids, coverings, patterns, {0, 0, 0, 7, 7, 0}, scripts);
+    const WallSegment side{1, 1, 2, 1, 0};
+    CHECK(walls.add(1, "blue", "red", side) && patterns.size() == 2 && patterns.at(0).name == "blue" && patterns.at(1).name == "red");
+    CHECK(walls.setSidePattern(side, "green") && walls.sidePattern(side) == "green");
+    CHECK(patterns.size() == 2 && patterns.at(1).name == "red" && patterns.at(2).name == "green" && patterns.at(2).uses == 1);
+    CHECK(walls.setSidePattern(side, "green") && patterns.at(2).name == "green" && patterns.at(2).uses == 1);
+    CHECK(walls.setSidePattern(side.reversed(), "green") && patterns.size() == 1 && patterns.at(2).uses == 2);
+    CHECK(walls.setSidePattern(side, "blue") && patterns.at(0).name == "blue" && patterns.at(2).uses == 1);
 }
 
 // Fences go in the rooms' graph and the graph of every wall, with no patterns, and greenhouse fences
@@ -3985,6 +4014,7 @@ std::vector<Test> contentTests() {
         {"build scripts read patterns and wall styles", buildScriptsReadPatternsAndWallStyles},
         {"fences and arches go in their graphs", fencesAndArchesGoInTheirGraphs},
         {"missing fences become their stand-in or go", missingFencesBecomeTheirStandInOrGo},
+        {"a repainted side keeps pattern ids apart", repaintedSideKeepsPatternIdsApart},
         {"the build catalog's sort matches the game's", catalogSortMatchesTheGame},
         {"a staircase builds as the game does", staircaseBuildsAsTheGameDoes},
         {"the terrain brush picks pixels as the game does", terrainBrushPicksPixelsAsTheGame},

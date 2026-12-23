@@ -6,7 +6,9 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace ts2::content {
@@ -38,6 +40,42 @@ std::vector<std::pair<WallSegment, std::uint32_t>> sectionsOf(const Lot& lot, st
     return out;
 }
 
+// Takes out the posts at corners where no fence, half wall or fence arch stands. Returns whether there
+// were any.
+bool dropLoosePosts(Lot& lot) {
+    const auto walls = lot.wallLayers.find(kWallGraphInstance);
+    if (lot.fencePosts.empty() || walls == lot.wallLayers.end()) {
+        return false;
+    }
+    std::set<std::tuple<std::int32_t, float, float>> held;
+    const auto hold = [&](const wallgraph::WallGraph& graph, const auto& holds) {
+        const wallgraph::PointIndex points(graph);
+        for (const auto& w : graph.walls) {
+            if (!holds(static_cast<std::uint32_t>(w.id))) {
+                continue;
+            }
+            for (const auto* p : {points(w.from), points(w.to)}) {
+                if (p != nullptr && usableCoordinate(p->x) && usableCoordinate(p->y)) {
+                    held.emplace(p->level, p->x, p->y);
+                }
+            }
+        }
+    };
+    std::unordered_set<std::uint32_t> fences;
+    for (const auto& c : lot.savedWallCoverings) {
+        if (walllayer::isFence(c.type)) {
+            fences.insert(c.wall);
+        }
+    }
+    hold(walls->second, [&](std::uint32_t id) { return fences.contains(id); });
+    if (const auto arches = lot.wallLayers.find(kArchWallGraphInstance); arches != lot.wallLayers.end()) {
+        hold(arches->second, [](std::uint32_t) { return true; });
+    }
+    return std::erase_if(lot.fencePosts, [&](const auto& p) {
+               return !usableCoordinate(p.x) || !usableCoordinate(p.y) || !held.contains({p.level, p.x, p.y});
+           }) > 0;
+}
+
 } // namespace
 
 bool replaceMissingWalls(Lot& lot, const BuildScripts& scripts, const std::function<std::optional<WallManager::Fence>(std::uint32_t)>& fenceOf) {
@@ -61,7 +99,7 @@ bool replaceMissingWalls(Lot& lot, const BuildScripts& scripts, const std::funct
         look(p.fence);
     }
     if (missing.empty()) {
-        return false;
+        return dropLoosePosts(lot);
     }
     const auto sections = sectionsOf(lot, kWallGraphInstance, lot.savedWallCoverings, missing);
     const auto arches = sectionsOf(lot, kArchWallGraphInstance, lot.archCoverings, missing);
@@ -84,6 +122,7 @@ bool replaceMissingWalls(Lot& lot, const BuildScripts& scripts, const std::funct
     }
     std::erase_if(lot.fencePosts, [&](const auto& p) { return missing.contains(p.fence); });
     walls.save();
+    (void)dropLoosePosts(lot);
     refreshRoomWalls(lot);
     diag::info("missing fences: " + std::to_string(missing.size()) + " not installed, " + std::to_string(swapped) + " sections became their stand-in, " +
                std::to_string(removed) + " are left out");
