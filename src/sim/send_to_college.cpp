@@ -10,6 +10,8 @@
 #include "sim/template_households.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 
@@ -42,7 +44,7 @@ std::int32_t scholarships(const content::Neighborhood& hood, std::int16_t neighb
     if (inventory == hood.record->neighbors.end()) {
         return 0;
     }
-    std::int32_t worth = 0;
+    std::int64_t worth = 0;
     for (const auto* tokens : {&inventory->second.singular, &inventory->second.counted}) {
         for (const auto& token : *tokens) {
             if (token.guid == kScholarship && (token.flags & kHidden) == 0) {
@@ -52,7 +54,7 @@ std::int32_t scholarships(const content::Neighborhood& hood, std::int16_t neighb
             }
         }
     }
-    return worth;
+    return static_cast<std::int32_t>(std::clamp<std::int64_t>(worth, std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max()));
 }
 
 dbpf::StoredResource* find(dbpf::PackageImage& hood, std::uint32_t type, std::uint32_t instance) {
@@ -119,12 +121,14 @@ SentToCollege sendToCollege(dbpf::PackageImage& main, const std::string& name, s
         record->personData[kClearedOnJoin] = 0;
         *description = dbpf::storeResource(description->key, sdsc::writeRecord(*record));
         made.members.push_back(sim.guid);
-        made.funds += sim.brings;
+        made.funds = static_cast<std::int32_t>(
+            std::clamp<std::int64_t>(std::int64_t{made.funds} + sim.brings, std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max()));
     }
     addHousehold(main, id, made);
     for (const std::uint32_t old : sent.left) {
         const fami::Family family = fami::parse(bodyOf(*find(main, fami::kType, old)));
-        if (!family.members.empty()) {
+        // The game keeps household 0.
+        if (old == 0 || !family.members.empty()) {
             continue;
         }
         if (family.lot != 0) {

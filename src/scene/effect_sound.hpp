@@ -13,6 +13,8 @@ public:
     virtual ~EffectSoundOutput() = default;
     // Starts a track at a place in the world. Its id, 0 when it doesn't play.
     virtual std::uint32_t start(std::uint32_t track, const std::array<float, 3>& position) = 0;
+    // False while sounds can't start yet but will be able to. An effect's sound then waits.
+    virtual bool ready() const { return true; }
     virtual void move(std::uint32_t id, const std::array<float, 3>& position) = 0;
     // `hard` ends it at once, otherwise it fades out as its track says.
     virtual void stop(std::uint32_t id, bool hard) = 0;
@@ -30,6 +32,8 @@ public:
 
     void start();
     void stop(bool hard);
+    // Ends the track but not the sound, which plays its track from the start at the next update.
+    void suspend();
     void update(float seconds, const std::array<float, 3>& position);
     bool running() const { return running_; }
 

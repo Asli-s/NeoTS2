@@ -33,7 +33,6 @@ public:
 
     enum class Answer { None, Send, Cancel };
     Answer clicked(ts2::ui::Screen& screen, int window);
-    // The Sims picked, in the list's order.
     std::vector<std::int16_t> picked() const { return picker_.picked(); }
     std::string name() const { return name_.name(); }
     // Whether the name is missing or holds a letter the game refuses.

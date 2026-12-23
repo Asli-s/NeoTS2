@@ -5106,6 +5106,7 @@ void purchasesAskForAnAmount() {
     CHECK(purchasable(fridge, 500, 100000) == 160 && purchasable(fridge, -5, 100000) == 0);
     CHECK(purchasable(fridge, 160, 90) == 50 && purchasable(fridge, 160, 10) == 0);
     CHECK(purchasable({0, 300, 40, 50, 0, 20}, 100, 100000) == 20);
+    CHECK(purchasable({0, 300, 0, 1, 50}, 100, 20) == 0 && purchasable({0, 300, 0, 1, 50}, 100, 50) == 100);
     CHECK(meterStep(0, 200, 79, 1) == 3 && meterStep(3, 200, 79, -1) == 0 && meterStep(200, 200, 79, 1) == 200);
     MemoryCodeSource code;
     const auto buy = [](std::uint8_t type) {

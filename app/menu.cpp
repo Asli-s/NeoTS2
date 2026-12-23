@@ -387,7 +387,6 @@ void Game::setUpTiles() {
     countPages();
 }
 
-// One more tile than neighborhoods, for the plus tile.
 void Game::countPages() {
     pages_ = static_cast<int>(hoods_.size()) / kPerPage + 1;
 }
@@ -420,7 +419,6 @@ void Game::showPage() {
         p = {};
         const bool plus = n == hoods_.size();
         screen_.setVisible(tile, n <= hoods_.size());
-        // The plus tile shows no name box.
         screen_.setVisible(screen_.find(tile, kTileName), !plus);
         screen_.setVisible(screen_.find(tile, kTileNameBox), !plus);
         if (plus) {
@@ -1281,8 +1279,11 @@ void Game::updateLotRequests() {
     updatePlanOutfit();
     updatePieHead();
     updateMessage();
-    updateExitLot();
-    updateTravel();
+    // Two saves at once would undo each other.
+    if (!hoodMaking_.valid() && !collegeMaking_.valid()) {
+        updateExitLot();
+        updateTravel();
+    }
     updateBuildBuyBlock();
     updateObjectErrors();
     followSimStorey();
@@ -1490,7 +1491,7 @@ void Game::showLoadedLot() {
         }
         leaveLotFor(*std::exchange(leavingFor_, std::nullopt));
     }
-    if (travelTo_ && !inLot_ && !leavingFor_ && !building_.valid() && !loading(lotBuilding_)) {
+    if (travelTo_ && !inLot_ && !leavingFor_ && !building_.valid() && !hoodShownNext_ && !loading(lotBuilding_)) {
         enterLot(*std::exchange(travelTo_, std::nullopt));
     }
     if (loading(lotBuilding_) && !createSim_) {
@@ -1740,6 +1741,12 @@ void Game::run() {
         }
         drawFrame();
         paceFrame();
+    }
+    if (hoodMaking_.valid()) {
+        hoodMaking_.wait();
+    }
+    if (collegeMaking_.valid()) {
+        collegeMaking_.wait();
     }
     restoreUnsavedNewLot();
     gameWide_->save(options_.lock);

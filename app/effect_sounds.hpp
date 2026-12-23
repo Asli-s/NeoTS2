@@ -15,6 +15,7 @@ public:
     std::uint32_t start(std::uint32_t track, const std::array<float, 3>& at) override {
         return audio_ ? audio_->playEffect(track, {at[0], at[1], at[2]}) : 0;
     }
+    bool ready() const override { return !audio_ || audio_->ready(); }
     void move(std::uint32_t id, const std::array<float, 3>& at) override {
         if (audio_) {
             audio_->move(id, {at[0], at[1], at[2]});

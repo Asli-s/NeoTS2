@@ -61,7 +61,7 @@ private:
     int airfare() const;
 
     SimPickerDialog guests_;
-    int root_ = -1;  // the newlyweds' box, -1 for a trip's
+    int root_ = -1;
     int modalBefore_ = -1;
     Texts texts_;
     std::vector<std::int16_t> weekdays_;  // of each day row

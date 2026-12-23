@@ -310,7 +310,6 @@ private:
     // `type` is NewNeighborhoodDialogs::open's.
     void openNewNeighborhood(std::uint32_t type = 1);
     void newNeighborhoodAnswer(const app::NewNeighborhoodDialogs::Answer& answer);
-    // The message why a city can't become a neighborhood.
     void refuseCity(bool notSmall);
     // Opens the neighborhood the windows asked for once it is made, or asks to leave the lot first.
     void finishNewNeighborhood();
@@ -390,16 +389,13 @@ private:
     void closeVacationBenefits();
     void updateVacationMementos();
     void updateAspiration();
-    // "Set Price" and "Set Wage" while a script asks for one.
     void updatePrice();
     bool priceEvent(const ts2::platform::Event& e, int x, int y);
     bool priceKeys(const ts2::platform::Event& e);
     void closePrice();
-    // "What major will they choose to study?" while a script asks.
     void updateMajor();
     void majorClicked(int window);
     void closeMajor();
-    // "Buy Food" and the Grim Reaper's price while a script asks.
     void updatePurchase();
     bool purchaseEvent(const ts2::platform::Event& e, int x, int y);
     void closePurchase();
@@ -573,11 +569,9 @@ private:
     void answerMoveOut(bool yes);
     void runShownMoveOut();
     std::string moveOut(const app::NeighborhoodUi::Resident& resident);
-    // The tool's cursor and the highlight of the lot under the mouse.
     void showMoveFamily(bool overPanels, std::uint32_t lot);
     // Highlights a lot the tool can't be used on, 0 for none.
     void showRefusedLot(std::uint32_t lot);
-    // The familyFunds cheat in the neighborhood.
     void changeFundsInNeighborhood(const ts2::sim::FundsChange& change);
     // A click while a sub-neighborhood chooser or its create dialog shows.
     void collegeClicked(int window);
@@ -896,13 +890,11 @@ private:
         ts2::sim::World::ArrivalLots choice;
     };
     std::optional<Arrival> arrival_;
-    // The arrival in the neighborhood shown, null without one. One left for another neighborhood ends.
     const Arrival* arrival();
     bool arrivalLotRefused(std::uint32_t lot);
     void leaveFor(std::optional<std::size_t> hood);
     std::optional<std::size_t> leaveTo_;  // where the open leave question goes on Yes or No
     std::optional<CollegePick> leaveToCollege_;  // and the college of it to open, picked in a college chooser
-    // The city the sub-neighborhood of an empty template id is made from.
     std::optional<app::NeighborhoodOrder> customOrder_;
     std::vector<std::string> collegesAfterLot_;  // the templates to make sub-neighborhoods of once the lot is left
     std::optional<std::uint32_t> lotAfterColleges_;  // and the lot to go back to once they are made
@@ -1328,7 +1320,6 @@ private:
     bool previewEvent(const ts2::platform::Event& e);
     bool newNeighborhoodEvent(const ts2::platform::Event& e);
     bool giftCodesEvent(const ts2::platform::Event& e);
-    // The family bin's Send Sims to College (see game_send_to_college.cpp).
     void openSendToCollege();
     void updateSendToCollege(std::uint64_t ms);
     bool sendToCollegeEvent(const ts2::platform::Event& e);
@@ -1336,10 +1327,8 @@ private:
     std::string sendSimsToCollege(const std::vector<std::int16_t>& picked, const std::string& name);
     void showHoodMessage(const std::string& text);
     const std::string& mainHoodName() const;
-    // Opens Pets' gift codes once their button in an options menu was clicked.
     void updateGiftCodes(std::uint64_t ms);
     ts2::content::GiftRewards& giftRewards();
-    // Lets the lot's scripts unlock the rewards.
     void giveGiftRewards();
     bool collegePreviewEvent(const ts2::platform::Event& e);
     bool packageLotEvent(const ts2::platform::Event& e);
@@ -1430,14 +1419,15 @@ private:
     app::NewNeighborhoodDialogs newNeighborhood_;
     app::GiftCodesDialog giftCodes_;
     struct CollegeTeens {
+        std::filesystem::path neighborhood;  // the package they were read from
         std::vector<ts2::sim::CollegeBound> sims;
         std::vector<app::SendToCollegeDialog::Teen> teens;
     };
     app::SendToCollegeDialog sendToCollege_;
     std::future<CollegeTeens> collegeTeensReading_;
-    std::vector<ts2::sim::CollegeBound> collegeSims_;  // those the open window offers
+    std::vector<ts2::sim::CollegeBound> collegeSims_;
     std::future<ts2::scene::OutfitCatalog> collegeOutfits_;
-    std::optional<ts2::content::GiftRewards> giftRewards_;  // read when first needed
+    std::optional<ts2::content::GiftRewards> giftRewards_;
     std::future<app::MadeNeighborhood> hoodMaking_;
 
     // The main menu's neighborhood tiles, kPerPage to a page.
@@ -1478,7 +1468,7 @@ private:
     std::vector<std::string> lifetimeBenefitLines_;  // STR# 0x95 of the benefits' controller
     app::TypePickerDialog typePicker_;  // the game's object type picker ("Call Sim Options")
     app::DestinationDialog destination_;  // "Where would you like to go?"
-    app::DialogBox destinationNotice_;    // and why its OK does nothing
+    app::DialogBox destinationNotice_;
     app::SimPickerDialog simPicker_;
     app::TripPlannerDialog tripPlanner_;
     app::VacationBenefitsDialog vacationBenefits_;
@@ -1508,8 +1498,8 @@ private:
         app::SeasonChooser::Seasons seasons{};
     };
     std::optional<UnsavedSeasons> unsavedSeasons_;
-    std::future<app::SubNeighborhoodsMade> collegeMaking_;  // the sub-neighborhood Play makes
-    std::uint32_t makingType_ = 2;  // the type of the create dialog it was asked in
+    std::future<app::SubNeighborhoodsMade> collegeMaking_;
+    std::uint32_t makingType_ = 2;
     std::filesystem::path collegeFolder_;     // the neighborhood they are made in
     std::vector<std::pair<std::string, std::string>> collegesToMake_;  // the templates still to make, id and name
     std::vector<std::filesystem::path> collegesBefore_;  // the pictures of its sub-neighborhoods of that type before the one being made
@@ -1619,7 +1609,7 @@ private:
     std::optional<bool> pausedBeforePlanOutfit_;        // and the outfit planner
     std::optional<std::int16_t> planOutfitSim_;          // the Sim the open outfit planner shows
     std::optional<bool> pausedBeforeSimPicker_;         // and the Sim picker
-    std::optional<bool> pausedBeforeTripPlan_;          // and the trip planner
+    std::optional<bool> pausedBeforeTripPlan_;
     struct PlanOutfitShown {
         std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>> outfit;
         ViewSim sim;
@@ -1797,7 +1787,7 @@ private:
     std::unique_ptr<ts2::scene::EffectPlayer> lotEffectPlayer_;
     std::unique_ptr<ts2::scene::EffectPlayer> hoodEffectPlayer_;  // the neighborhood's decorations' effects
     ts2::scene::EffectSurfaces lotEffectSurfaces_;                 // the floors and walls the lot's effects meet
-    ts2::scene::EffectTerrain lotEffectTerrain_;                   // and the ground
+    ts2::scene::EffectTerrain lotEffectTerrain_;
     std::optional<ts2::sim::LandingSpots> landingSpots_;  // where rain lands, picked with the first splash and again once the lot changed
     // Whether the camera is outside, as of the place it was last asked for.
     struct CameraShelter {

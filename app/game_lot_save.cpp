@@ -9,6 +9,7 @@
 #include "diag/log.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "formats/propset.hpp"
+#include "paths/names.hpp"
 #include "sim/character_file.hpp"
 #include "sim/create_sim_save.hpp"
 #include "sim/hood_save.hpp"
@@ -232,7 +233,7 @@ bool Game::addChangedLooks(CharacterEdits& edits, std::map<std::int16_t, std::st
         try {
             bytes = ts2::sim::rewriteOutfitLook(character, changed.look);
         } catch (const std::exception& ex) {
-            ts2::diag::warning("save: a Sim's changed look is left out: " + std::string(ex.what()));
+            ts2::diag::warning("save: the changed look of " + ts2::paths::utf8Text(changed.file.filename()) + " is left out: " + ex.what());
             continue;
         }
         // A makeup change builds the face anew. A face that fails stays as saved.
@@ -249,7 +250,7 @@ bool Game::addChangedLooks(CharacterEdits& edits, std::map<std::int16_t, std::st
                 bytes = ts2::sim::rebuildFace(ts2::sim::rewriteOutfitLook(character, withFace), *changed.face, changed.guid, *takenMaterials);
                 edits.faces.push_back(changed.neighbor);
             } catch (const std::exception& ex) {
-                ts2::diag::warning("save: a Sim's new face is left out: " + std::string(ex.what()));
+                ts2::diag::warning("save: the new face of " + ts2::paths::utf8Text(changed.file.filename()) + " is left out: " + ex.what());
             }
         }
         // The rewrite took out the portrait of the Sim's age and its shadow, which are drawn anew.
@@ -475,10 +476,10 @@ std::string Game::saveLot(bool writeLot) {
             return "the lot was last saved by an older version of the game, which NeoTS2 cannot write yet";
         }
         const std::optional<ts2::sim::LotCameraView> view = cameraToSave();
-        // Newborn Sims are saved with their files, or not at all.
+        // Sims made this run are saved with their files, or not at all.
         ts2::sim::NewCharacterFiles made = lotLife_->newCharacterFiles(openFolder_);
         if (!made.problem.empty()) {
-            ts2::diag::warning("save: the Sims made this run are left out: " + made.problem);
+            ts2::diag::warning("save: Sims made this run are left out: " + made.problem);
         }
         const ts2::sim::LotSaveCounts counts =
             ts2::sim::fillLotPackage(
@@ -495,9 +496,8 @@ std::string Game::saveLot(bool writeLot) {
         }
         putPacksRecord(package);
         ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(hoodBytes);
-        const ts2::sim::NewNeighbors newNeighbors = made.problem.empty() ? ts2::sim::NewNeighbors::Written : ts2::sim::NewNeighbors::LeftOut;
         ts2::sim::HoodSaveCounts hoodCounts = ts2::sim::fillNeighborhoodPackage(
-            hood, package, enteredLot_, lotLife_->simulation().world(), lotLife_->simulation().globals(), newNeighbors,
+            hood, package, enteredLot_, lotLife_->simulation().world(), lotLife_->simulation().globals(), made.leftOut,
             subHood ? ts2::sim::HoodPart::Sims : ts2::sim::HoodPart::All);
         int newClothes = 0;
         if (const auto& added = lotLife_->simulation().world().addedToWardrobes(); !added.empty()) {
@@ -517,7 +517,7 @@ std::string Game::saveLot(bool writeLot) {
         if (subHood) {
             ts2::dbpf::PackageImage own = ts2::dbpf::readImage(subHoodBytes);
             const ts2::sim::HoodSaveCounts place = ts2::sim::fillNeighborhoodPackage(
-                own, package, enteredLot_, lotLife_->simulation().world(), lotLife_->simulation().globals(), newNeighbors,
+                own, package, enteredLot_, lotLife_->simulation().world(), lotLife_->simulation().globals(), made.leftOut,
                 ts2::sim::HoodPart::Place);
             hoodCounts.lotDescription = place.lotDescription;
             hoodCounts.weather = place.weather;
@@ -528,7 +528,7 @@ std::string Game::saveLot(bool writeLot) {
             try {
                 const auto& world = lotLife_->simulation().world();
                 ts2::dbpf::PackageImage image = ts2::dbpf::readImage(readFile(other));
-                const int changed = ts2::sim::saveLotChanges(image, world, made.problem.empty() ? std::set<std::int16_t>{} : world.addedNeighbors());
+                const int changed = ts2::sim::saveLotChanges(image, world, made.leftOut);
                 writer.add(other, ts2::dbpf::writeImage(image), ts2::content::SaveTarget::Replace);
                 hoodCounts.changedLots += changed;
             } catch (const std::exception& ex) {  // the lot being played is still saved

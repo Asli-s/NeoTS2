@@ -47,7 +47,6 @@ public:
     // Typing into the line and the keys the window uses while it is open. Enter runs the line on
     // `lot`, null outside a lot.
     void text(ts2::ui::Screen& screen, const std::string& typed);
-    // What a familyFunds line run outside a lot asks for, once.
     std::optional<ts2::sim::FundsChange> takeFamilyFunds() { return std::exchange(familyFunds_, std::nullopt); }
     void key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim::CheatLot* lot, bool shift = false, bool ctrl = false);
 

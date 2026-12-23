@@ -159,7 +159,7 @@ ts2::tga::Pixels fitted(const ts2::tga::Pixels& image, std::uint32_t width, std:
     return ts2::content::scaled(image, width, height);
 }
 
-constexpr std::uint32_t kMaxPictureSide = 512;
+constexpr std::uint32_t kLargestImageSide = 512;
 
 std::uint32_t modelIndex(const ts2::objd::ObjectDefinition& d) {
     constexpr std::size_t kModelIndexLow = 0x48, kModelIndexHigh = 0x49;
@@ -1234,7 +1234,7 @@ void LotUi::wantPopupTexts(LotLife& life, const ts2::swaf::Want& w, const ts2::c
 std::optional<ts2::tga::Pixels> LotUi::ownImage(LotLife& life, std::uint32_t guid) {
     auto& code = life.simulation().code();
     const auto* type = code.objectType(guid);
-    return type != nullptr ? code.image(type->group, pictureInstance(type->definition), kMaxPictureSide) : std::nullopt;
+    return type != nullptr ? code.image(type->group, pictureInstance(type->definition), kLargestImageSide) : std::nullopt;
 }
 
 std::optional<ts2::tga::Pixels> LotUi::objectImage(LotLife& life, std::uint32_t guid, std::uint32_t named) {
@@ -1251,7 +1251,7 @@ std::optional<ts2::tga::Pixels> LotUi::objectImage(LotLife& life, std::uint32_t 
     const auto& d = type->definition;
     const std::uint32_t model = modelIndex(d);
     const std::uint32_t instance = named != 0 ? named : pictureInstance(d);
-    auto image = code.image(type->group, instance, kMaxPictureSide);
+    auto image = code.image(type->group, instance, kLargestImageSide);
     if (image) {
         return image;
     }
@@ -1269,12 +1269,12 @@ std::optional<ts2::tga::Pixels> LotUi::objectImage(LotLife& life, std::uint32_t 
         const auto key = ts2::content::ObjectThumbnails::key(type->group, *namedModel);
         if (!name || !key || key != ts2::content::ObjectThumbnails::key(type->group, *name)) {
             if (!key) {
-                return objectThumbnails_->picture(type->group, *namedModel, kMaxPictureSide);
+                return objectThumbnails_->picture(type->group, *namedModel, kLargestImageSide);
             }
             if (const auto drawn = drawnModels_.find({type->group, *key}); drawn != drawnModels_.end()) {
                 return drawn->second;
             }
-            image = objectThumbnails_->picture(type->group, *namedModel, kMaxPictureSide);
+            image = objectThumbnails_->picture(type->group, *namedModel, kLargestImageSide);
             if (!image) {
                 modelsToDraw_.try_emplace({type->group, *key}, PictureToDraw{guid, named, {}, {}, {}, type->group, *key});
             }
@@ -1286,7 +1286,7 @@ std::optional<ts2::tga::Pixels> LotUi::objectImage(LotLife& life, std::uint32_t 
         return drawn->second;
     }
     if (name && !redraw_.contains(guid)) {
-        image = objectThumbnails_->picture(type->group, *name, kMaxPictureSide);
+        image = objectThumbnails_->picture(type->group, *name, kLargestImageSide);
     }
     // The game draws the picture of an object that has neither, and keeps it in the cache.
     if (!image) {

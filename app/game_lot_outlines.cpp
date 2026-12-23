@@ -60,7 +60,6 @@ void Game::showMoveInOutlines() {
     if ((family != nullptr || movingOut) && scene.terrain && assets_.valid()) {
         for (const auto& footprint : hood_.stats.lotFootprints) {
             const auto* card = hoodUi_.card(footprint.id);
-            // Move Family outlines every lot somebody lives on.
             if (card != nullptr && (movingOut ? card->family != 0 || !card->households.empty()
                                               : hoodUi_.moveInRefusal(*card, *family) == ts2::sim::MoveInRefusal::None)) {
                 lots.push_back(footprint.id);

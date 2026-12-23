@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdint>
+#include <limits>
 #include <string>
 
 namespace app {
@@ -65,6 +67,7 @@ void PriceDialog::close(ts2::ui::Screen& screen) {
     if (root_ < 0) {
         return;
     }
+    text_.unfocus(screen);
     text_ = {};
     screen.remove(root_);
     screen.setModal(modalBefore_);
@@ -98,7 +101,7 @@ void PriceDialog::showLevel(ts2::ui::Screen& screen) {
 }
 
 void PriceDialog::step(ts2::ui::Screen& screen, std::int32_t by) {
-    price_ = std::max(price_ + by, 0);
+    price_ = static_cast<std::int32_t>(std::clamp<std::int64_t>(std::int64_t{price_} + by, 0, std::numeric_limits<std::int32_t>::max()));
     text_.replaceText(screen, std::to_string(price_));
 }
 

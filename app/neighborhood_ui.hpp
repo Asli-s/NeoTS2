@@ -175,7 +175,6 @@ public:
     // A button released: what the player asked for.
     Action clicked(int window);
     bool collegeOpen() const;
-    // The neighborhood's character files by GUID, read when first asked for.
     std::shared_future<CharacterFiles> characterFiles() const { return characters_; }
     // The tool the mouse works as in the neighborhood: one of the lots bin's, the
     // decorations bin's placing or the family bin's Move Family.
@@ -263,7 +262,6 @@ public:
     std::optional<Resident> resident(std::uint32_t lot) const;
     // Shows an apartment building's card to pick the tenant that moves out.
     void showTenants(std::uint32_t lot, int lotX, int lotY);
-    // The tenant chosen there.
     std::optional<Resident> chosenTenant() const;
     // Shows the household chosen in the family bin at the mouse, as the game does: its family picture
     // 86 pixels square, with its bottom left corner at (`x`, `y`). Hidden when `shown` is false or no
@@ -489,9 +487,8 @@ private:
     std::vector<std::uint32_t> occupied_;
     std::map<std::uint32_t, LotCard> cards_;
     ts2::sim::HouseholdLimits householdLimits_;
-    // The count of the household that picks a tenant to join on the open card, none otherwise.
     std::optional<ts2::sim::HouseholdCount> joining_;
-    bool pickingTenant_ = false;  // the card picks the tenant that moves out
+    bool pickingTenant_ = false;
     std::uint32_t cardLot_ = 0;
     DescriptionBox bio_;
     DescriptionBox popupBio_, popupDescription_;  // the lot description popup's household bio and community description

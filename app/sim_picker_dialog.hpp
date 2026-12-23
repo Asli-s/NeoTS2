@@ -52,9 +52,7 @@ public:
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return root_ >= 0; }
     int root() const { return root_; }
-    // The Sim shown, null when no row is picked.
     const Entry* chosen() const;
-    // The neighbors in the picked list, in its order.
     std::vector<std::int16_t> picked() const;
     void updatePictures(ts2::ui::Screen& screen, const std::function<const ts2::tga::Pixels*(std::int16_t)>& pictureOf);
     // A released button or a click on a row. True when the dialog is answered: then `answer` is the

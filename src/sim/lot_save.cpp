@@ -91,8 +91,7 @@ void refuseNewSims(const World& world, const std::set<std::int16_t>& written) {
         const std::int16_t neighbor = world.neighborIdOf(object);
         const SavedNeighbor* made = world.addedNeighbors().contains(neighbor) ? world.neighbor(neighbor) : nullptr;
         if (object.isPerson() && made != nullptr && !made->forType && !written.contains(neighbor)) {
-            throw std::runtime_error("a Sim made since the lot loaded other than a newborn cannot be saved yet, as NeoTS2 "
-                                     "does not write its character file yet");
+            throw std::runtime_error("a Sim made since the lot loaded can't be saved, as its character file could not be made");
         }
         return false;
     });

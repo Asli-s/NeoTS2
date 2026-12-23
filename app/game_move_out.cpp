@@ -44,7 +44,6 @@ void Game::moveFamilyClicked(std::uint32_t lot) {
         askToMoveOut(*resident);
         return;
     }
-    // A building with several households asks which one.
     const auto* card = hoodUi_.card(lot);
     if (card != nullptr && std::ranges::any_of(card->households, [](const auto& household) { return household.has_value(); })) {
         if (const auto ui = lotCentreOnUi(lot)) {
@@ -67,7 +66,7 @@ void Game::askToMoveOut(const NeighborhoodUi::Resident& resident) {
     constexpr std::uint32_t kAsk = 0x00830013, kAskStudents = 0x00C90004, kAskGreekHouse = 0x00C9001E;  // leakcheck: ok
     constexpr std::uint32_t kStudentsIcon = 0xCCC30325, kPetsIcon = 0xCCC30310, kFamilyIcon = 0xCCC30311, kPetsPack = 1u << 6;
     const bool college = hoodUi_.collegeOpen();
-    const bool pets = (ts2::content::installedPacksMask(ts2::content::inGameOrder(ts2::content::findProducts(install_))) & kPetsPack) != 0;
+    const bool pets = (ts2::content::installedPacksMask(lotUi_.products()) & kPetsPack) != 0;
     const auto picture = data_.image(kImages, college ? kStudentsIcon : pets ? kPetsIcon : kFamilyIcon);
     const auto text = [&](std::uint32_t id) { return data_.text(kNeighborhoodText, id); };
     endCameraDrag();
@@ -102,7 +101,6 @@ void Game::answerMoveOut(bool yes) {
     // The button lets go once a household moves. Whether the original's tool goes on is not known yet.
     hoodUi_.setTool(NeighborhoodUi::Tool::None);
     movingOutPopup_.open(screen_, uiWidth_, uiHeight_);
-    // This frame draws the box, the next one moves the household.
     moveOutFrames_ = 2;
 }
 

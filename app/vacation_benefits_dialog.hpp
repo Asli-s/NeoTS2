@@ -42,7 +42,6 @@ public:
     bool clicked(ts2::ui::Screen& screen, int window);
     // The mouse at (x, y) in screen pixels: a benefit's popup shows while the mouse is on its button.
     void mouseAt(ts2::ui::Screen& screen, int x, int y);
-    // Moves the popup's fade on. Call it every frame.
     void tick() { popup_.tick(); }
     ListBoxRows& list() { return list_; }
 

@@ -63,7 +63,7 @@ void Game::openQuitBoxWithoutSaving(std::uint32_t group, std::uint32_t text, boo
 namespace {
 
 constexpr std::uint32_t kUiText = 0x7FA7DC7C;
-constexpr std::uint32_t kVacationTexts = 600;  // the UI text table of vacations
+constexpr std::uint32_t kVacationTexts = 600;
 constexpr std::uint32_t kExitLosesChanges = 0x00990011, kQuitLosesChanges = 0x00990012,  // string ids, leakcheck: ok
                         kExitWithoutSaving = 0x0099001F, kQuitWithoutSaving = 0x00990020,      // string ids, leakcheck: ok
                         kQuitAwayFromHome = 0x00D20013;                                        // a string id, leakcheck: ok
@@ -228,6 +228,9 @@ void Game::updatePhoneBook() {
         phoneBook_.updatePictures(screen_, pictureOf);
         return;
     }
+    if (dialogOpen()) {
+        return;
+    }
     // Relationship bits: crush 0, love 1, friend 4, best friend 5, enemy 7.
     std::map<std::int16_t, app::LotLife::Relationship> relationships;
     for (const auto& r : lotLife_->relationships(asked->asker)) {
@@ -292,7 +295,7 @@ void Game::updateTypePicker() {
         closeTypePicker();
         return;
     }
-    if (typePicker_.isOpen()) {
+    if (typePicker_.isOpen() || dialogOpen()) {
         return;
     }
     auto& code = lotLife_->simulation().code();
@@ -404,6 +407,9 @@ void Game::updateSimPicker() {
         simPicker_.updatePictures(screen_, pictureOf);
         return;
     }
+    if (dialogOpen()) {
+        return;
+    }
     auto& code = lotLife_->simulation().code();
     auto text = [&](std::uint16_t number) {
         return number == 0 ? std::string{} : code.string(asked->textGroup, kDialogTexts, number - 1u).value_or(std::string{});
@@ -446,8 +452,11 @@ void Game::updateTripPlan() {
         tripPlanner_.updatePictures(screen_, [&](std::int16_t neighbor) { return lotUi_.phoneBookPicture(*lotLife_, neighbor); });
         return;
     }
+    if (dialogOpen()) {
+        return;
+    }
     constexpr std::uint32_t kNow = 8, kLength = 10, kLengths = 11, kFirstFare = 12, kAirfare = 13, kLastFare = 14;
-    constexpr std::uint32_t kLiveText = 0x7F96C284, kSunday = 0x008A0008;  // Monday to Saturday follow it, leakcheck: ok
+    constexpr std::uint32_t kSunday = 0x008A0008;  // Monday to Saturday follow it, leakcheck: ok
     const auto text = [&](std::uint32_t line) { return data_.text(kUiText, kVacationTexts << 16 | line); };
     app::TripPlannerDialog::Texts texts;
     texts.now = text(kNow);
@@ -490,6 +499,9 @@ void Game::updateVacationBenefits() {
     const auto pictureOfSim = [&](std::int16_t neighbor) { return lotUi_.phoneBookPicture(*lotLife_, neighbor); };
     if (vacationBenefits_.isOpen()) {
         vacationBenefits_.updatePictures(screen_, pictureOfSim);
+        return;
+    }
+    if (dialogOpen()) {
         return;
     }
     constexpr std::uint16_t kBenefitTexts = 0x93, kDialogLines = 0x94;
@@ -547,13 +559,13 @@ void Game::updateAspiration() {
         closeAspiration();
         return;
     }
-    if (aspiration_.isOpen()) {
+    if (aspiration_.isOpen() || dialogOpen()) {
         return;
     }
     constexpr std::size_t kAspiration = 0x2E, kGender = 0x41;
     constexpr int kGrowUp = 0x40;
     // The question for a man and a woman, as a child grows up and for a later change.
-    constexpr std::uint32_t kGrownUp = 0x00910014, kNext = 0x00C90001;  // string ids, leakcheck: ok
+    constexpr std::uint32_t kGrownUp = 0x00910014, kLater = 0x00C90001;  // string ids, leakcheck: ok
     std::int16_t sim = 0;
     world.nextAfter(0, [&](const ts2::sim::SimObject& o) {
         sim = o.isPerson() && world.neighborIdOf(o) == asked->neighbor ? o.id : std::int16_t{0};
@@ -565,7 +577,7 @@ void Game::updateAspiration() {
     app::AspirationDialog::Inputs in;
     in.turnOnsOnly = asked->turnOnsOnly;
     in.aspiration = value(kAspiration) ^ secondary;
-    const std::uint32_t question = (value(kAspiration) == kGrowUp ? kGrownUp : kNext) + (value(kGender) == 1 ? 1 : 0);
+    const std::uint32_t question = (value(kAspiration) == kGrowUp ? kGrownUp : kLater) + (value(kGender) == 1 ? 1 : 0);
     const auto name = lotLife_->neighborName(asked->neighbor);
     in.question = ts2::content::formatted(screen_.data().text(kLiveText, question), {name ? app::fullName(name->first, name->last) : std::string{}});
     ts2::content::listTurnOns(data, false, std::span(in.turnOns).first(2));
@@ -717,7 +729,7 @@ void Game::updateDestination() {
         closeDestination();
         return;
     }
-    if (destination_.isOpen()) {
+    if (destination_.isOpen() || dialogOpen()) {
         return;
     }
     constexpr std::uint32_t kBusyLot = 0x40;  // lot description flag: a household is there now

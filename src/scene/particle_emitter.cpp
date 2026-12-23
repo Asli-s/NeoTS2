@@ -331,7 +331,7 @@ bool ParticleEmitter::meetTerrain(Particle& p, float seconds) {
         return true;
     }
     Vec3 at = placed(p.position, parent_);
-    if (!(at[0] > 0 && at[1] > 0 && at[0] < terrain_->width && at[1] < terrain_->depth)) {
+    if (!terrain_->holds(at[0], at[1])) {
         return !(block_.flags & Block::kDiesOffTerrain);
     }
     const auto& t = block_.terrain;

@@ -218,6 +218,11 @@ void addBridges(CityNeighborhood& out, const city::City& city) {
             corners[2][0] = corners[3][0] = (corners[3][0] + corners[0][0]) * 0.5f;
         }
         placeCentre(bridge.road);
+        // A broken file's bridge off the map is left out.
+        const auto& c = bridge.road.center;
+        if (!(c[0] >= 0 && c[1] >= 0 && c[0] <= static_cast<float>(out.terrain.width) * kTile && c[1] <= static_cast<float>(out.terrain.height) * kTile)) {
+            continue;
+        }
         bridge.road.piece = tile.road.piece;
         bridge.road.value = tile.road.value;
         bridge.road.flags1 = tile.road.rotation >> 7;

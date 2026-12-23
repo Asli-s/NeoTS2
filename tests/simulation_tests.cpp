@@ -2397,8 +2397,8 @@ void savingACollegeLotSplitsItsRecords() {
         return ts2::ngbh::readRecord(stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes);
     };
     ts2::dbpf::PackageImage main = package(), college = package();
-    const auto sims = ts2::sim::fillNeighborhoodPackage(main, {}, 34, world, {}, ts2::sim::NewNeighbors::LeftOut, ts2::sim::HoodPart::Sims);
-    const auto place = ts2::sim::fillNeighborhoodPackage(college, {}, 34, world, {}, ts2::sim::NewNeighbors::LeftOut, ts2::sim::HoodPart::Place);
+    const auto sims = ts2::sim::fillNeighborhoodPackage(main, {}, 34, world, {}, std::nullopt, ts2::sim::HoodPart::Sims);
+    const auto place = ts2::sim::fillNeighborhoodPackage(college, {}, 34, world, {}, std::nullopt, ts2::sim::HoodPart::Place);
     const auto inMain = record(main), inCollege = record(college);
     CHECK(sims.inventories == 1 && !sims.weather && place.inventories == 1 && place.weather);
     CHECK(inMain && inMain->neighbors[0].second.singular.size() == 1 && inMain->lots[0].second.singular.empty());
@@ -3394,7 +3394,7 @@ void savingALotWritesANewbornsNeighborhoodRecords() {
     CHECK(without.newNeighbors == 0 && without.newDna == 0 && without.familyMembers == 0 && !without.familyTies &&
           !without.neighborCounter && leftOut.resources.size() == 4);
     const ts2::sim::HoodSaveCounts counts =
-        ts2::sim::fillNeighborhoodPackage(neighborhood, {}, 1, world, {}, ts2::sim::NewNeighbors::Written);
+        ts2::sim::fillNeighborhoodPackage(neighborhood, {}, 1, world, {}, std::set<std::int16_t>{});
     const auto body = [&](const ts2::dbpf::StoredResource& stored) {
         return stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes;
     };
@@ -4581,8 +4581,9 @@ std::vector<ts2::propset::Property> withLookFields(std::vector<ts2::propset::Pro
 
 // A changed look keeps the Sim's skeleton: a file can name it twice, near the top without the
 // key's high instance and far down with it, the age data naming the second. The game's rewrite keeps
-// the top entry with the age data's key, and the age data names it there.
-void aChangedLookKeepsTheSkeleton() {
+// the top entry with the age data's key, and the age data names it there. A skeleton only named far down goes after
+// the top entries.
+void checkSkeletonInNewList(std::uint32_t topSkeleton, std::uint32_t at) {
     const ts2::dbpf::ResourceKey model{0xE519C933, 0xFFFFFFFF, 0xFFDF89DF, 0}, skeleton{0xE519C933, 0x1C0532FA, 0xFF6B8A91, 0x3CC1ADAA},
         hairA{0xEBCF3E27, 0x2C17B74A, 0xA, 0}, hairB{0xEBCF3E27, 0x2C17B74A, 0xB, 0}, top{0xEBCF3E27, 0x2C17B74A, 0xC, 0};
     const std::vector<ts2::propset::Property> props{{ts2::propset::kUintType, "age", 8, {}, {}},
@@ -4603,7 +4604,7 @@ void aChangedLookKeepsTheSkeleton() {
     put(0xDEADBEEF);
     put(2);
     put(6);
-    const ts2::dbpf::ResourceKey bareSkeleton{skeleton.type, skeleton.group, skeleton.instance, 0};
+    const ts2::dbpf::ResourceKey bareSkeleton{skeleton.type, skeleton.group, topSkeleton, 0};
     for (const auto& k : {model, ts2::dbpf::ResourceKey{}, bareSkeleton, hairA, top, skeleton}) {
         put(k.type);
         put(k.group);
@@ -4633,8 +4634,13 @@ void aChangedLookKeepsTheSkeleton() {
             index = p.word;
         }
     }
-    CHECK(refs.size() == 4 && index == 2 && refs[index].instance == skeleton.instance && refs[index].group == skeleton.group &&
+    CHECK(refs.size() == at + 2 && index == at && refs[index].instance == skeleton.instance && refs[index].group == skeleton.group &&
           refs[index].instanceHigh == skeleton.instanceHigh);
+}
+
+void aChangedLookKeepsTheSkeleton() {
+    checkSkeletonInNewList(0xFF6B8A91, 2);
+    checkSkeletonInNewList(0xFFF14E1D, 3);
 }
 
 // A look only scripts changed is written as the game's household save wrote Brittany's older text

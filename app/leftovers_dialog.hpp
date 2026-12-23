@@ -14,7 +14,6 @@ namespace app {
 // be chosen. A single dish is chosen from the start.
 class LeftoversDialog {
 public:
-    // The answer to the window: the chosen dish's place in the list, empty when none is chosen.
     struct Answer {
         bool accepted = false;
         std::optional<std::size_t> dish;

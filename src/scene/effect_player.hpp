@@ -208,6 +208,8 @@ public:
 
     // Where sounds made from now on go. It must outlive the player.
     void setSoundOutput(EffectSoundOutput* output) { soundOutput_ = output; }
+    // Silences its effects until its next update.
+    void suspendSounds();
 
     // Moves every effect on. Effects run on `gameSeconds` unless they have the realTime keyword.
     void update(float gameSeconds, float realSeconds);

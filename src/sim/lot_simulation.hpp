@@ -98,7 +98,6 @@ public:
     bool savesAfterLoad() const { return movingIn_.has_value() || imported_; }
     // True when a household moved in as the lot loaded (see moveIn).
     bool movedIn() const { return movingIn_.has_value(); }
-    // Whether the lot's loading controller has asked for the lot to be shown.
     bool askedToShow() const { return askedToShow_; }
 
     // Runs one tick: sleeping scripts wait out their ticks and the others run until they sleep, end
@@ -310,7 +309,7 @@ private:
     std::unordered_set<std::int16_t> madeAsLoaded_;
     std::optional<std::uint32_t> movingIn_;  // the family moveIn set
     bool imported_ = false;                  // the lot loaded with an import signature
-    bool newLot_ = false;                    // set by setNewLot
+    bool newLot_ = false;
     World world_;
     Vm vm_;
     std::uint32_t installedPacks_ = 0;

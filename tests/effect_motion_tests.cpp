@@ -335,6 +335,13 @@ void lotGroundForEffects() {
     const float length = std::sqrt(0.25f + 0.0625f + 1);
     const Vec3 expected{-0.5f / length, 0.25f / length, 1 / length};
     CHECK(near(ground.normal(3.5f, 7.25f), expected) && near(ground.normal(0, 0), expected) && near(ground.normal(10, 20), expected));
+    scene::EmitterPlace corner;
+    corner.rotation = {0, -1, 0, 1, 0, 0, 0, 0, 1};
+    corner.position = {100, 200, 30};
+    const scene::EffectTerrain moved = scene::effectTerrain(lot, corner);
+    CHECK(moved.waterLevel == 30 && near(moved.height(100 - 7.25f, 200 + 3.5f), 30 + 1.75f - 1.8125f));
+    CHECK(near(moved.normal(100 - 7.25f, 200 + 3.5f), {-expected[1], expected[0], expected[2]}));
+    CHECK(moved.holds(81, 209) && !moved.holds(101, 201) && !moved.holds(3, 7) && !moved.holds(99, 211));
     lot.floorHeight = [](int, float x, float y) { return x == 5 && y == 5 ? 1.0f : 0.0f; };
     const Vec3 left = ground.normal(4.5f, 5), right = ground.normal(5.5f, 5);
     CHECK(near(ground.normal(5, 5), {0, 0, 1}) && left[0] < 0 && near(left, {-right[0], right[1], right[2]}));
@@ -475,6 +482,8 @@ void brokenMotionMakesNothing() {
 struct SoundLog final : scene::EffectSoundOutput {
     std::vector<std::string> said;
     std::uint32_t next = 1;
+    bool loaded = true;
+    bool ready() const override { return loaded; }
     std::uint32_t start(std::uint32_t track, const Vec3& at) override {
         said.push_back("start " + std::to_string(track) + " at " + std::to_string(static_cast<int>(at[0])));
         return next++;
@@ -516,6 +525,27 @@ void testEffectSounds() {
     player.update(0.1f, 0.1f);
     effect->stop(true);
     CHECK(log.said.size() == 5 && log.said.back() == "cut 2");
+}
+
+void testEffectSoundsWaitAndResume() {
+    effects::File file;
+    file.sounds.push_back({9, 0, 1.0f});
+    addEffect(file, "fountain", effectOf(effects::BlockType::Sound));
+    SoundLog log;
+    log.loaded = false;
+    scene::EffectPlayer player{file, 1};
+    player.setDetail(1);
+    player.setSoundOutput(&log);
+    player.create("fountain")->start(false);
+    player.update(5, 5);
+    CHECK(log.said.empty() && player.effectCount() == 1);
+    log.loaded = true;
+    player.update(0.1f, 0.1f);
+    CHECK(log.said.size() == 1);
+    player.suspendSounds();
+    CHECK(log.said.size() == 2 && log.said.back() == "cut 1");
+    player.update(0.1f, 0.1f);
+    CHECK(log.said.size() == 3 && log.said.back().starts_with("start 9"));
 }
 
 void testEffectSoundLength() {
@@ -566,6 +596,7 @@ std::vector<Test> effectMotionTests() {
         {"shapes line up with their flight", shapesLineUpWithTheirFlight},
         {"broken motion makes nothing", brokenMotionMakesNothing},
         {"effects play sounds", testEffectSounds},
+        {"effect sounds wait and resume", testEffectSoundsWaitAndResume},
         {"effect sounds have a length", testEffectSoundLength},
     };
 }

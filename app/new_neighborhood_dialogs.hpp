@@ -48,7 +48,6 @@ public:
     // The mouse and keys, the mouse at (x, y) in UI pixels. True when an open window took the event.
     bool event(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y, Answer& answer);
     Answer clicked(ts2::ui::Screen& screen, int window);
-    // Called each frame, `ms` in milliseconds.
     void tick(ts2::ui::Screen& screen, std::uint64_t ms);
 
 private:

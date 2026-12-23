@@ -36,7 +36,6 @@ public:
     // The keyboard, and the mouse at (x, y) in UI pixels for the price box. True when it took the event.
     bool event(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
     void tick(ts2::ui::Screen& screen, std::uint64_t ms);
-    // The picture once it is ready.
     void setPicture(ts2::ui::Screen& screen, const ts2::tga::Pixels* picture);
 
 private:

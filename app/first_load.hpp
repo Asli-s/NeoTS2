@@ -75,7 +75,6 @@ struct NamedNeighborhood {
 
 // A neighborhood package's names and picture. Throws when it can't be read.
 NamedNeighborhood namedNeighborhood(const std::filesystem::path& package);
-// Whether a neighborhood type is a vacation place's.
 bool isVacationType(std::int32_t type);
 
 // The sub-neighborhoods of type `type` of the neighborhood in `hoodFolder`, in the game's order, as a

@@ -638,7 +638,6 @@ void EffectPlayer::setCamera(const std::array<float, 3>& eye, const std::array<f
     conditions_.cameraUp = up;
 }
 
-// The camera's own place: x to its right, y ahead and z up.
 EmitterPlace EffectPlayer::cameraPlace() const {
     const auto& r = conditions_.cameraRight;
     EmitterPlace out;
@@ -928,6 +927,16 @@ std::size_t EffectPlayer::particleCount() const {
         }
     }
     return count;
+}
+
+void EffectPlayer::suspendSounds() {
+    for (const auto& effect : effects_) {
+        for (EffectPart& part : effect->parts_) {
+            if (part.sound) {
+                part.sound->suspend();
+            }
+        }
+    }
 }
 
 void EffectPlayer::forEachParticleSystem(const ParticleVisitor& visit) const {

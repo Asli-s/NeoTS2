@@ -27,6 +27,9 @@ struct PetLook {
     std::set<std::uint32_t> stages;
 };
 
+// Whether an outfit is for a pet of this age, gender and species. A pet made in another gets a breed's look.
+bool petOutfitFits(std::span<const TemplateResource> outfit, const scene::pet::Wearer& who);
+
 // The look of a pet made in an outfit, from every resource of the outfit object. Throws
 // std::runtime_error when it has no pet's age data or parts, or leaves part of the look to be drawn
 // (validparts).

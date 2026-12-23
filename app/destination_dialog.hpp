@@ -26,7 +26,7 @@ public:
     struct Lot : Place {
         std::int32_t id = 0;
         std::uint32_t width = 0, depth = 0;  // tiles
-        bool busy = false;                   // another household is there now
+        bool busy = false;
         bool owned = false;
     };
     struct Hood : Place {
@@ -46,7 +46,6 @@ public:
         std::string later;    // the first row of a lodging's lots, which leaves it open
         std::string lotSize;  // "Lot Size: (%d x %d)"
     };
-    // What a lot costs, as shown.
     using PriceOf = std::function<std::string(std::int32_t lot)>;
     // The lots of the neighborhood at an index of `hoods`, asked for once it is picked.
     using LotsOf = std::function<std::vector<Lot>(std::size_t)>;
@@ -61,7 +60,6 @@ public:
     // A released button or a click on a row. Gives an answer for OK and Cancel. All but Cancel and Go
     // say why OK does nothing, and the dialog stays open.
     std::optional<Answer> clicked(ts2::ui::Screen& screen, int window);
-    // Whether the picked neighborhood is a vacation place.
     bool onVacation() const { return hood_ && hoods_[*hood_].vacation; }
     // The mouse and the wheel on the two lists' scroll bars and rows (see ListBoxRows).
     std::array<ListBoxRows*, 2> lists() { return {&list_, &hoodList_}; }

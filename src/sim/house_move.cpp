@@ -242,7 +242,7 @@ bool payLotOwner(dbpf::PackageImage& main, std::int32_t owner, std::int64_t valu
     constexpr std::size_t kFamily = 0x3D;  // person data
     const auto sims = simsOf(main);
     const auto sim = sims.find(static_cast<std::int16_t>(owner));
-    if (owner <= 0 || sim == sims.end() || sim->second.record.personData[kFamily] <= 0) {
+    if (owner <= 0 || owner > std::numeric_limits<std::int16_t>::max() || sim == sims.end() || sim->second.record.personData[kFamily] <= 0) {
         return false;
     }
     const dbpf::ResourceKey key{fami::kType, kLocalGroup, static_cast<std::uint32_t>(sim->second.record.personData[kFamily]), 0};

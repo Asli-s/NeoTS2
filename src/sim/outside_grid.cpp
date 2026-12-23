@@ -63,7 +63,7 @@ std::int32_t i32(const array3d::Array3D& g, std::int32_t level, std::int32_t x, 
 class Builder {
 public:
     explicit Builder(const content::Lot& lot)
-        : ground_(content::gridIndex(lot, 0)), heights_(gridOf(lot, content::kFloorHeightGridInstance, 4)),
+        : lot_(lot), ground_(content::gridIndex(lot, 0)), heights_(gridOf(lot, content::kFloorHeightGridInstance, 4)),
           floors_(gridOf(lot, content::kFloorGridInstance, 8)), surface_(gridOf(lot, content::kSurfaceGridInstance, 4)),
           pools_(gridOf(lot, kPoolGridInstance, 16)), blocked_(gridOf(lot, content::kAwningGridInstance, 8)) {
         if (const auto water = lot.flatGrids.find(content::kWaterHeightGridInstance); water != lot.flatGrids.end()) {
@@ -71,16 +71,6 @@ public:
         }
         if (heights_ != nullptr) {
             top_ = static_cast<std::int32_t>(heights_->levels) - 1 - ground_;
-        }
-        for (const auto& roof : lot.roofs) {
-            if (!scene::sensibleRoof(roof)) {
-                continue;
-            }
-            const float eave = floorHeight(content::gridIndex(lot, roof.level0) - ground_, roof.x0, roof.y0);
-            // A roof covers its rectangle, not its overhang. Those not shaped yet cover it at any height.
-            const std::array<float, 4> area{std::min(roof.x0, roof.x1), std::min(roof.y0, roof.y1), std::max(roof.x0, roof.x1),
-                                            std::max(roof.y0, roof.y1)};
-            roofs_.push_back({area, scene::RoofGrid::of(roof, eave)});
         }
     }
 
@@ -137,7 +127,7 @@ public:
     // The highest roof covering a point.
     std::optional<float> roofHeight(float px, float py) const {
         std::optional<float> roof;
-        for (const auto& [area, grid] : roofs_) {
+        for (const auto& [area, grid] : roofs()) {
             if (area[0] <= px && px <= area[2] && area[1] <= py && py <= area[3]) {
                 const float h = grid ? grid->surface(px, py) : std::numeric_limits<float>::infinity();
                 roof = std::max(roof.value_or(-std::numeric_limits<float>::infinity()), h);
@@ -176,13 +166,33 @@ public:
     }
 
 private:
+    using Roofs = std::vector<std::pair<std::array<float, 4>, std::optional<scene::RoofGrid>>>;
+
+    // Shaped the first time one is asked for, as that costs far more than the rest.
+    const Roofs& roofs() const {
+        if (!roofs_) {
+            roofs_.emplace();
+            for (const auto& roof : lot_.roofs) {
+                if (!scene::sensibleRoof(roof)) {
+                    continue;
+                }
+                const float eave = floorHeight(content::gridIndex(lot_, roof.level0) - ground_, roof.x0, roof.y0);
+                // A roof covers its rectangle, not its overhang. Those not shaped yet cover it at any height.
+                const std::array<float, 4> area{std::min(roof.x0, roof.x1), std::min(roof.y0, roof.y1), std::max(roof.x0, roof.x1),
+                                                std::max(roof.y0, roof.y1)};
+                roofs_->push_back({area, scene::RoofGrid::of(roof, eave)});
+            }
+        }
+        return *roofs_;
+    }
+
+    const content::Lot& lot_;
     std::int32_t ground_ = 0, top_ = -1;
     const array3d::Array3D *heights_, *floors_, *surface_, *pools_, *blocked_;
     const terrain::Array2D* water_ = nullptr;
-    std::vector<std::pair<std::array<float, 4>, std::optional<scene::RoofGrid>>> roofs_;
+    mutable std::optional<Roofs> roofs_;
 };
 
-// Random numbers from 0 to 1.
 class Chance {
 public:
     explicit Chance(std::uint32_t seed) : state_(seed == 0 ? 1 : seed) {}

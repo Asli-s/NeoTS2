@@ -229,6 +229,7 @@ std::uint32_t Game::makeApartment(std::uint32_t building, std::uint32_t family) 
         return static_cast<std::uint32_t>(*id);
     } catch (const std::exception& ex) {
         ts2::diag::error(std::string("the apartment could not be made: ") + ex.what());
+        showHoodMessage(std::string("The household could not be moved in: ") + ex.what());
         return 0;
     }
 }

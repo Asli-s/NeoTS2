@@ -412,6 +412,10 @@ void Game::lotClicked(float x, float y) {
 }
 
 const Game::Arrival* Game::arrival() {
+    // The trip's neighborhood isn't shown yet.
+    if (building_.valid() || hoodShownNext_) {
+        return nullptr;
+    }
     if (arrival_ && arrival_->neighborhood != currentHoodId_) {
         arrival_.reset();
     }
@@ -559,7 +563,8 @@ void Game::runShownCombine() {
 }
 
 void Game::changeFundsInNeighborhood(const ts2::sim::FundsChange& change) {
-    if (!inNeighborhood_ || options_.lock == nullptr) {
+    // Loading and making neighborhoods read and write the same package.
+    if (!inNeighborhood_ || options_.lock == nullptr || loadingScene() || collegeMaking_.valid()) {
         return;
     }
     try {

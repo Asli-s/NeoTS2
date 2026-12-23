@@ -5,7 +5,9 @@
 #include "content/ui_text.hpp"
 #include "diag/log.hpp"
 
+#include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 
 namespace app {
@@ -21,18 +23,23 @@ void Game::updateMajor() {
         major_.tick(screen_);
         return;
     }
+    if (dialogOpen()) {
+        return;
+    }
     constexpr std::uint32_t kLiveText = 0x7F96C284;
     constexpr std::size_t kGender = 0x41, kMajorLow = 0xAA, kMajorHigh = 0xAB;
-    // The question for a woman, one line before a man's, by whether the Sim has a major.
+    // The question for a man, one line before a woman's, by whether the Sim has a major.
     constexpr std::uint32_t kFirstMajor = 0x00C90003, kNewMajor = 0x00C90007;  // string ids, leakcheck: ok
     std::int16_t sim = 0;
     world.nextAfter(0, [&](const ts2::sim::SimObject& o) {
         sim = o.isPerson() && world.neighborIdOf(o) == asked->neighbor ? o.id : std::int16_t{0};
         return sim != 0;
     });
-    const auto* data = world.neighborPersonData(asked->neighbor);
+    // A Sim on the lot can have changed since the neighborhood's copy was made.
+    const auto own = sim != 0 ? lotLife_->personData(sim) : std::span<const std::int16_t>{};
+    const auto* saved = world.neighborPersonData(asked->neighbor);
     const auto value = [&](std::size_t index) {
-        return data != nullptr && index < data->size() ? static_cast<std::uint16_t>((*data)[index]) : std::uint16_t{0};
+        return static_cast<std::uint16_t>(index < own.size() ? own[index] : own.empty() && saved != nullptr && index < saved->size() ? (*saved)[index] : 0);
     };
     MajorDialog::Inputs in;
     in.major = static_cast<std::uint32_t>(value(kMajorHigh)) << 16 | value(kMajorLow);

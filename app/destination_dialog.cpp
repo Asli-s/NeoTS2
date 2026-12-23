@@ -18,7 +18,6 @@ constexpr std::uint32_t kTitle = 0x7000, kGraveTitle = 0x8000, kMessage = 0xC000
 constexpr std::uint32_t kHoodList = 0x3000, kLotHeader = 0x9000, kLotList = 0x4000, kNoLots = 0xB000;
 constexpr std::uint32_t kPickedName = 0xA000, kPickedDescription = 0x6000, kPicture = 0x5000, kMissingPicture = 0x500A;
 constexpr std::uint32_t kOk = 0xAAAA, kCancel = 0xBBBB;
-// The lot script's titles, one for each of its windows.
 constexpr std::uint32_t kPickTitle = 0x7002, kTransferTitle = 0x7001, kPurchaseTitle = 0x7003, kLotSize = 0xD000, kLotPrice = 0xC001;
 // The rows, from the script's constants table: row height and the normal and picked text colours.
 constexpr int kRowHeight = 20, kRowTextX = 4;

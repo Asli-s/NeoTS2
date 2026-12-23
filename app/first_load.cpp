@@ -50,7 +50,6 @@ bool inDialog(std::uint32_t dialog, std::uint32_t type) {
     return dialog == kFirstVacationType ? type >= kFirstVacationType && type <= kLastVacationType : type == dialog;
 }
 
-// The pack a create dialog belongs to.
 std::uint32_t dialogPack(std::uint32_t dialog) {
     switch (dialog) {
     case kUniversityType: return kUniversityPack;
@@ -60,7 +59,6 @@ std::uint32_t dialogPack(std::uint32_t dialog) {
     }
 }
 
-// The pack a custom sub-neighborhood of type `type` belongs to.
 std::uint32_t customPack(std::uint32_t type) {
     return dialogPack(type >= kFirstVacationType && type <= kLastVacationType ? kFirstVacationType : type);
 }

@@ -639,7 +639,7 @@ bool showsInstance(const Actor& actor, std::size_t instance) {
 
 using SavedByName = std::map<std::string, const cobject::SavedJoint*>;
 
-// Saves hold a Sim's joints without its body stretch, but NeoTS2 up to 0.4.2 wrote them with it.
+// Saves hold a Sim's joints without its body stretch, but NeoTS2 up to 0.4.3 wrote them with it.
 // True when more of the joints lie nearer to the stretched rest places than to the plain ones.
 bool savedWithStretch(const Rig& rig, const SavedByName& saved) {
     constexpr float kTellable = 0.001f;

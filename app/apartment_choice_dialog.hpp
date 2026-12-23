@@ -15,9 +15,7 @@ public:
     bool open(ts2::ui::Screen& screen, int width, int height);
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return window_ >= 0; }
-    // An answer closes the window.
     Answer clicked(ts2::ui::Screen& screen, int window);
-    // Enter accepts once something is chosen, and Escape cancels.
     Answer key(ts2::ui::Screen& screen, ts2::platform::Key key);
 
 private:

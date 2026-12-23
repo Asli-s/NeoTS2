@@ -19,7 +19,6 @@ namespace {
 
 constexpr std::uint32_t kPngType = 0x856DDBAC, kGenericPicture = 0xCCC30155;
 constexpr std::uint32_t kUiText = 0x7FA7DC7C, kOkText = 0x8E << 16 | 1, kOkButton = 2;  // a string id, leakcheck: ok
-// Why a city can't become a neighborhood.
 constexpr std::uint32_t kUnreadableText = 0x83 << 16 | 0x23, kNotSmallText = 0x83 << 16 | 0x24;
 
 } // namespace

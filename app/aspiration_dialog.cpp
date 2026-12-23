@@ -103,7 +103,6 @@ bool AspirationDialog::clicked(ts2::ui::Screen& screen, int window) {
         chooser_.open(screen, width_, height_, turnOns_[slot_], turnOns_);
         return false;
     }
-    // Clicking the picked aspiration again slides its panel in or out.
     if (const int flag = aspirationOfButton(screen, window); flag != 0 && !turnOnsOnly_) {
         if (flag == aspiration_) {
             panel_.toggle();

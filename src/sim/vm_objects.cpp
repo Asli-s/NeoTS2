@@ -1138,7 +1138,6 @@ std::optional<bool> Execution::restaurantMenuDialog(const bhav::Instruction& in,
         for (std::size_t i = 0; i < listed->size(); ++i) {
             const SimObject* dish = world().find((*listed)[i]);
             const std::uint32_t guid = dish != nullptr ? dish->definition.guid() : 0;
-            // Two dishes of a kind are listed once.
             if (dish != nullptr && std::ranges::none_of(menu.dishes, [&](const auto& d) { return d.guid == guid; })) {
                 menu.dishes.push_back({dish->id, guid, catalogName(guid), skills != nullptr ? (*skills)[i] : std::int16_t{0}, on != nullptr && (*on)[i] != 0});
             }

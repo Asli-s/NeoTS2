@@ -11,8 +11,8 @@
 namespace ts2::scene {
 
 // One particle system of a playing visual effect: it makes particles as its block says and moves
-// them, with nothing drawn here. Not played yet: meeting the terrain, pins to the lot's tops and
-// pools, screw motion and paths. A block using them plays without them and says so in the log.
+// them, with nothing drawn here.
+// A block with behaviour not played yet plays without it and says so in the log.
 
 // Where an emitter sits: rows of a rotation, then a uniform scale, then a position.
 struct EmitterPlace {
@@ -36,18 +36,30 @@ struct EmitterScales {
     std::array<float, 3> colour{1, 1, 1};
 };
 
-// What all effects share, from the Graphic Effects setting and the weather.
-// The ground and water effects meet, in the world: the neighborhood's terrain, from its corner at 0.
+// The ground and water effects meet. Heights, normals and places are in the world the effects play in.
 struct EffectTerrain {
     float width = 0, depth = 0;
+    EmitterPlace place;  // where its corner stands, turned about the upright only
     float waterLevel = 0;
     std::function<float(float x, float y)> height;
     std::function<std::array<float, 3>(float x, float y)> normal;  // unit, pointing up
+
+    // A point from the terrain's corner, along its width and its depth.
+    std::array<float, 2> fromCorner(float x, float y) const {
+        const auto& r = place.rotation;
+        const float dx = x - place.position[0], dy = y - place.position[1];
+        return {r[0] * dx + r[3] * dy, r[1] * dx + r[4] * dy};
+    }
+    bool holds(float x, float y) const {
+        const auto at = fromCorner(x, y);
+        return at[0] > 0 && at[1] > 0 && at[0] < width && at[1] < depth;
+    }
 };
 
 struct EffectSurfaces;
 struct EffectHit;
 
+// What all effects share, from the Graphic Effects setting and the weather.
 struct EffectConditions {
     float density = 1;        // particleDensity in Graphics Rules, lowered while over the particle target
     float particleScale = 1;  // particleScale in Graphics Rules

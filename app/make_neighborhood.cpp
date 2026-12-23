@@ -53,7 +53,7 @@ Result resultOf(ts2::city::Problem problem) {
     return problem == ts2::city::Problem::NotSmall ? Result::NotSmall : Result::Unreadable;
 }
 
-// The ground models cover, measured once for each catalog entry.
+// The ground models cover, worked out once for each catalog entry.
 class Footprints {
 public:
     Footprints(ts2::scene::Assets& assets, const std::map<std::uint32_t, ts2::content::NeighborhoodObjectType>& types)
@@ -169,11 +169,11 @@ MadeNeighborhood makeNeighborhood(const fs::path& install, const NeighborhoodOrd
 
         const fs::path folder = neighborhoods / made.id;
         const auto package = ts2::sim::newNeighborhoodPackage(made, land);
-        fs::create_directory(folder);
-        for (const char* inside : kFolders) {
-            fs::create_directory(folder / inside);
-        }
         try {
+            fs::create_directory(folder);
+            for (const char* inside : kFolders) {
+                fs::create_directory(folder / inside);
+            }
             ts2::content::SaveWriter writer(*lock);
             writer.add(folder / (made.id + "_Neighborhood.package"), package, ts2::content::SaveTarget::Create);
             writer.commit();

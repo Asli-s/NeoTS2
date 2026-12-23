@@ -22,7 +22,6 @@ constexpr std::uint32_t kFirstGroup = 0xA0, kLastGroup = 0xAC;
 constexpr std::uint32_t kMaxButtons = 16;
 // Buttons that open things NeoTS2 doesn't have yet: the custom content list and Default Settings.
 constexpr std::uint32_t kCustomContentList = 0x2FBC027E, kDefaultSettings = 0xAABBCCDD;
-// The unlocked pet rewards and their Sims gift codes.
 constexpr std::uint32_t kGiftCodes = 0x719A685F;
 // The options menu's Game Options button.
 constexpr std::uint32_t kMenuButton = 0x0000A243;

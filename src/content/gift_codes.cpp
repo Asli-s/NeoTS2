@@ -352,9 +352,9 @@ int GiftRewards::unlockRandom(const std::function<std::uint32_t(std::uint32_t)>&
         return -1;
     }
     State& picked = *left[below(static_cast<std::uint32_t>(left.size())) % left.size()];
-    picked.unlocked = true;
+    picked.unlocked = picked.toFile = true;
     keepCode(picked.reward.id, makeGiftCode(picked.reward.id, picked.name));
-    save(&picked);
+    save();
     return picked.reward.id;
 }
 
@@ -364,11 +364,11 @@ bool GiftRewards::unlockCode(std::string_view code) {
     if (state == nullptr) {
         return false;
     }
-    const bool moves = !state->unlocked;
-    state->unlocked = true;
+    // Entering the code of a reward the player has files its parts again, which a save that failed can have left out.
+    state->unlocked = state->toFile = true;
     state->name = read->name;
     keepCode(read->reward, makeGiftCode(read->reward, read->name));
-    save(moves ? state : nullptr);
+    save();
     return true;
 }
 
@@ -395,41 +395,62 @@ bool GiftRewards::rename(int reward, std::string_view name) {
     const std::string code = makeGiftCode(reward, name);
     state->name = readGiftCode(code).value_or(GiftCode{}).name;
     keepCode(reward, code);
-    save(nullptr);
+    save();
     return true;
 }
 
-// Writes the codes, and files the parts of `moved` under the collections players are offered. The parts are filed by
-// the package's own catalog entries, whose reference lists name the collection.
-void GiftRewards::save(const State* moved) {
+// What `read` gives, or nothing for a resource that can't be read, so that one broken resource stops no other.
+template <class Read>
+auto readable(const Read& read) -> std::optional<decltype(read())> {
+    try {
+        return read();
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+// Writes the codes, and files the parts of rewards just unlocked under the collections players are offered. The parts are
+// filed by the package's own catalog entries, whose reference lists name the collection.
+void GiftRewards::save() {
     std::error_code error;
     if (!writes_ || !fs::is_regular_file(file_, error)) {
         return;
     }
+    std::vector<State*> moved;
+    for (State& s : states_) {
+        if (s.toFile) {
+            moved.push_back(&s);
+        }
+    }
+    const bool byFamily = std::any_of(moved.begin(), moved.end(), [](const State* s) { return !s->reward.families.empty(); });
     try {
         std::vector<dbpf::StoredResource> changed;
         {
             dbpf::Package package{file_};
             std::unordered_map<dbpf::ResourceKey, dbpf::IndexEntry, dbpf::ResourceKeyHash> families;
             std::optional<dbpf::Package> parts;
-            if (moved != nullptr && !moved->reward.families.empty() && fs::is_regular_file(parts_, error)) {
+            if (byFamily && fs::is_regular_file(parts_, error)) {
                 parts.emplace(parts_);
                 for (const auto& e : parts->entries()) {
                     families.emplace(e.key, e);
                 }
             }
             const auto unlocks = [&](const dbpf::ResourceKey& part) {
-                const GiftReward& r = moved->reward;
-                if (std::find(r.parts.begin(), r.parts.end(), part) != r.parts.end()) {
+                if (std::any_of(moved.begin(), moved.end(), [&](const State* s) { return std::ranges::find(s->reward.parts, part) != s->reward.parts.end(); })) {
                     return true;
                 }
                 const auto e = families.find(part);
                 if (e == families.end()) {
                     return false;
                 }
-                const auto properties = propset::parse(parts->read(e->second));
-                const auto family = properties.find("family");
-                return family != properties.end() && std::find(r.families.begin(), r.families.end(), familyOf(family->second)) != r.families.end();
+                const auto properties = readable([&] { return propset::parse(parts->read(e->second)); });
+                if (!properties) {
+                    return false;
+                }
+                const auto family = properties->find("family");
+                return family != properties->end() && std::any_of(moved.begin(), moved.end(), [name = familyOf(family->second)](const State* s) {
+                    return std::ranges::find(s->reward.families, name) != s->reward.families.end();
+                });
             };
             std::unordered_map<dbpf::ResourceKey, dbpf::IndexEntry, dbpf::ResourceKeyHash> lists;
             for (const auto& e : package.entries()) {
@@ -442,15 +463,20 @@ void GiftRewards::save(const State* moved) {
                 if (e.key.type == kStringTable && e.key.instance == kGiftCodesInstance) {
                     codesKey = e.key;
                 }
-                if (moved == nullptr || e.key.type != kBinaryIndexType) {
+                if (moved.empty() || e.key.type != kBinaryIndexType) {
                     continue;
                 }
                 const auto list = lists.find({reflist::kType, e.key.group, e.key.instance, e.key.instanceHigh});
                 if (list == lists.end()) {
                     continue;
                 }
-                auto links = reflist::parse(package.read(list->second));
-                const auto keys = binaryIndexKeys(propset::parse(package.read(e)), links);
+                auto read = readable([&] { return reflist::parse(package.read(list->second)); });
+                const auto entry = readable([&] { return propset::parse(package.read(e)); });
+                if (!read || !entry) {
+                    continue;
+                }
+                auto& links = *read;
+                const auto keys = binaryIndexKeys(*entry, links);
                 if (!keys) {
                     continue;
                 }
@@ -478,6 +504,10 @@ void GiftRewards::save(const State* moved) {
         }
         if (const std::string problem = dbpf::appendToPackage(file_, changed); !problem.empty()) {
             diag::warnOnce("gift codes: " + problem);
+            return;
+        }
+        for (State* s : moved) {
+            s->toFile = false;
         }
     } catch (const std::exception& ex) {
         diag::warnOnce(std::string("gift codes: the unlocked reward can't be saved: ") + ex.what());

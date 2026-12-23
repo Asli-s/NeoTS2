@@ -778,7 +778,6 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
     return cards;
 }
 
-// What a move-in asks about a lot, from its card.
 ts2::sim::MoveInLot moveInLot(const NeighborhoodUi::LotCard& card) {
     ts2::sim::MoveInLot lot;
     lot.type = card.lotType;

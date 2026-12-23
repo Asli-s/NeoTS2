@@ -35,8 +35,8 @@ HoodSaveCounts fillMadeHouseholdPackage(dbpf::PackageImage& hood, const World& w
     for (const auto& [id, tables] : world.neighborDataTablesInUse()) {
         other(id);
     }
-    counts.newNeighbors = hoodsave::addNewDescriptions(hood, world);
-    counts.newDna = hoodsave::addNewDna(hood, world);
+    counts.newNeighbors = hoodsave::addNewDescriptions(hood, world, {});
+    counts.newDna = hoodsave::addNewDna(hood, world, {});
     std::map<std::int16_t, std::vector<std::uint32_t>> lists;
     for (const std::int16_t from : household) {
         for (const std::int16_t to : world.neighborRelationshipTargets(from)) {

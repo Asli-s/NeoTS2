@@ -54,7 +54,6 @@ std::optional<Problem> checkCity(std::span<const std::uint8_t> file);
 // Reads a small city. Records the game can't read are left out one by one, as it does.
 std::variant<City, Problem> readCity(std::span<const std::uint8_t> file);
 
-// The readers of each resource, for a body already unpacked.
 std::vector<RoadTile> readRoadTiles(std::span<const std::uint8_t> body);
 std::vector<BridgeTile> readBridgeTiles(std::span<const std::uint8_t> body);
 std::vector<TreeGroup> readTreeGroups(std::span<const std::uint8_t> body);

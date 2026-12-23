@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <format>
 #include <fstream>
 #include <iterator>
@@ -68,6 +69,11 @@ ts2::tga::Pixels colorPixel(const std::array<std::uint8_t, 4>& c) {
 }
 
 std::optional<ts2::tga::Pixels> readPicture(const fs::path& path) {
+    constexpr std::uintmax_t kMostPictureBytes = 16u << 20;
+    std::error_code error;
+    if (const auto size = fs::file_size(path, error); error || size > kMostPictureBytes) {
+        return std::nullopt;
+    }
     std::ifstream in(path, std::ios::binary);
     const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     return bytes.empty() ? std::nullopt : ts2::image::decode(bytes);

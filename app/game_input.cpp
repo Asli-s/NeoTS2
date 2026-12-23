@@ -1772,6 +1772,13 @@ void Game::windowClicked(int window) {
         newNeighborhoodAnswer(newNeighborhood_.clicked(screen_, window));
         return;
     }
+    // It says what is wrong with the city picked in the chooser under it.
+    if (colleges_.isOpen() && hoodMessage_.isOpen()) {
+        if (hoodMessage_.clicked(screen_, window)) {
+            hoodMessage_.close(screen_);
+        }
+        return;
+    }
     if (colleges_.isOpen()) {
         collegeClicked(window);
         return;

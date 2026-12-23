@@ -119,7 +119,7 @@ private:
     int budget_ = 0;   // small steps left in this update, a guard against broken files
     std::string picture_;
     int firstFrame_ = -1;
-    std::vector<effects::PathPoint> path_;  // given by setPath
+    std::vector<effects::PathPoint> path_;
     bool running_ = false;
     bool stopping_ = false;
     bool hardStopped_ = false;

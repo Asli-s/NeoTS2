@@ -13,8 +13,11 @@
 #include "sim/pet_file.hpp"
 
 #include <algorithm>
+#include <array>
 #include <ctime>
+#include <filesystem>
 #include <format>
+#include <map>
 #include <stdexcept>
 
 namespace ts2::sim {
@@ -90,6 +93,10 @@ struct FileStart {
     std::vector<TemplateResource> templ;
 };
 
+// A template whose definition has this field set (the Unsavory Charlatan's) gives its Sims its own name text, and
+// their files are named after its first name.
+constexpr std::size_t kKeepsName = 0x30;
+
 FileStart fileStart(LotSimulation& simulation, const std::filesystem::path& hoodFolder, const CharacterFolder& folder, std::int16_t id,
                     const SavedNeighbor& neighbor) {
     World& world = simulation.world();
@@ -113,9 +120,6 @@ FileStart fileStart(LotSimulation& simulation, const std::filesystem::path& hood
     for (auto& [key, bytes] : simulation.code().everyGroupResource(templateType->group)) {
         out.templ.push_back({key, std::move(bytes)});
     }
-    // A template whose definition field 0x30 is set (the Unsavory Charlatan's) gives its Sims its own
-    // name text, and their files are named after its first name.
-    constexpr std::size_t kKeepsName = 0x30;
     character.firstName = first.value_or("");
     if (character.firstName.empty() && templateType->definition.field(kKeepsName) != 0) {
         character.firstName = templateFirstName(out.templ);
@@ -182,12 +186,18 @@ NewCharacterFile newbornFile(LotSimulation& simulation, scene::Assets& assets, c
     return finish(folder, hoodFolder, id, character, newbornCharacterPackage(assets, templ, character, folder.installedPacks, parts));
 }
 
-std::vector<std::pair<std::string, std::string>> languageNames(LotSimulation& simulation, std::int16_t id) {
+// Gives a made Sim's file its names in every language, or its template's when the template keeps them.
+void takeNames(LotSimulation& simulation, std::int16_t id, NewCharacter& character) {
+    const ObjectType* type = simulation.code().objectType(character.templateGuid);
+    character.keepsTemplateNames = type != nullptr && type->definition.field(kKeepsName) != 0;
+    if (character.keepsTemplateNames) {
+        return;
+    }
     const auto* names = simulation.world().neighborLanguageNames(id);
     if (names == nullptr || names->empty()) {
         throw std::runtime_error("a made Sim's names in every language aren't known");
     }
-    return *names;
+    character.languageNames = *names;
 }
 
 } // namespace
@@ -196,19 +206,45 @@ bool isPet(const SavedNeighbor& neighbor) {
     return neighbor.personData.size() > kSpeciesPersonData && neighbor.personData[kSpeciesPersonData] != 0;
 }
 
+namespace {
+
+// Reading the breeds opens every file of the folder, so the last read ones are kept until the folder changes.
+const std::vector<scene::pet::Breed>& breedsFor(const std::filesystem::path& petBreeds, const scene::pet::Wearer& who) {
+    struct Kept {
+        std::filesystem::path folder;
+        std::filesystem::file_time_type changed;
+        std::map<std::array<std::uint32_t, 3>, std::vector<scene::pet::Breed>> breeds;
+    };
+    static Kept kept;
+    std::error_code error;
+    const auto changed = std::filesystem::last_write_time(petBreeds, error);
+    if (kept.folder != petBreeds || kept.changed != changed) {
+        kept = {petBreeds, changed, {}};
+    }
+    const auto [at, isNew] = kept.breeds.try_emplace({who.age, who.gender, who.species});
+    if (isNew) {
+        at->second = scene::pet::readBreeds(petBreeds, who);
+    }
+    return at->second;
+}
+
+} // namespace
+
 PetLook madePetLook(LotSimulation& simulation, const std::filesystem::path& petBreeds, const SavedNeighbor& neighbor) {
     const SavedNeighbor::MadeAs& as = *neighbor.madeAs;
+    const auto species = std::clamp<std::int16_t>(neighbor.personData[kSpeciesPersonData], 1, 3);
+    const scene::pet::Wearer who{static_cast<std::uint32_t>(as.age), static_cast<std::uint32_t>(as.gender), 1u << species};
     if (const ObjectType* outfit = simulation.code().objectType(as.outfit)) {
         std::vector<TemplateResource> parts;
         for (auto& [key, bytes] : simulation.code().everyGroupResource(outfit->group)) {
             parts.push_back({key, std::move(bytes)});
         }
-        return outfitPetLook(parts);
+        if (petOutfitFits(parts, who)) {
+            return outfitPetLook(parts);
+        }
     }
     static scene::OutfitRandom random(static_cast<std::uint32_t>(std::clock()));
-    const auto species = std::clamp<std::int16_t>(neighbor.personData[kSpeciesPersonData], 1, 3);
-    const scene::pet::Wearer who{static_cast<std::uint32_t>(as.age), static_cast<std::uint32_t>(as.gender), 1u << species};
-    const auto breeds = scene::pet::readBreeds(petBreeds, who);
+    const auto& breeds = breedsFor(petBreeds, who);
     if (breeds.empty()) {
         throw std::runtime_error("the PetBreeds folder has no breed for a pet made without an outfit");
     }
@@ -223,7 +259,7 @@ NewCharacterFile petFile(LotSimulation& simulation, scene::Assets& assets, const
                          std::int16_t id, const SavedNeighbor& neighbor, std::uint32_t group, const PetLook* look) {
     FileStart start = fileStart(simulation, hoodFolder, folder, id, neighbor);
     start.character.isPet = true;
-    start.character.languageNames = languageNames(simulation, id);
+    takeNames(simulation, id, start.character);
     PetLookParts parts;
     parts.look = look != nullptr ? *look : madePetLook(simulation, hoodFolder.parent_path().parent_path() / "PetBreeds", neighbor);
     parts.group = group;
@@ -297,12 +333,7 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
     }
     const std::string browFamily = look.outfitFaceGroup ? std::string() : familyOf(0);
     FileStart start = fileStart(simulation, hoodFolder, folder, id, *neighbor);
-    constexpr std::size_t kKeepsName = 0x30;
-    const ObjectType* templateType = simulation.code().objectType(start.character.templateGuid);
-    start.character.keepsTemplateNames = templateType != nullptr && templateType->definition.field(kKeepsName) != 0;
-    if (!start.character.keepsTemplateNames) {
-        start.character.languageNames = languageNames(simulation, id);
-    }
+    takeNames(simulation, id, start.character);
     MadeLookParts parts;
     parts.data = look.data;
     parts.faceFamily = look.faceFamily;
@@ -327,46 +358,61 @@ NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& as
                                     bool laterAges, const PetLookOf& petLook) {
     NewCharacterFiles out;
     const std::set<std::int16_t>& made = simulation.world().addedNeighbors();
-    std::int16_t current = 0;
     if (made.empty()) {
         return out;
     }
+    // A neighbor made at load for a person type gets its look from the type and has no character file, as in
+    // the game's neighborhoods.
+    const auto needsFile = [&](std::int16_t id) {
+        const SavedNeighbor* neighbor = simulation.world().neighbor(id);
+        return neighbor == nullptr || !neighbor->forType;
+    };
+    const auto leaveOut = [&](std::int16_t id, const char* why) {
+        out.leftOut.insert(id);
+        const SavedNeighbor* neighbor = simulation.world().neighbor(id);
+        const ObjectType* type = neighbor != nullptr ? simulation.code().objectType(neighbor->guid) : nullptr;
+        const std::string problem = std::format("{} (neighbor {}, GUID 0x{:08X}, {})", why, id, neighbor != nullptr ? neighbor->guid : 0,
+                                                type != nullptr ? type->definition.name : std::string("no type"));
+        out.problem += (out.problem.empty() ? "" : ", ") + problem;
+    };
     try {
         CharacterFolder folder = readCharacterFolder(hoodFolder / "Characters");
         // The game numbers each package it opens in a run from 0x6F000000.
         std::uint32_t group = 0x6F000000;
         for (const std::int16_t id : made) {
-            current = id;
             if (simulation.characterFile(id)) {
                 out.neighbors.insert(id);
                 continue;
             }
-            const SavedNeighbor* neighbor = simulation.world().neighbor(id);
-            // A neighbor made at load for a person type gets its look from the type and has no
-            // character file, as in the game's neighborhoods.
-            if (neighbor != nullptr && neighbor->forType) {
+            if (!needsFile(id)) {
                 continue;
             }
-            if (neighbor != nullptr && neighbor->madeAs && isPet(*neighbor)) {
-                out.files.push_back(petFile(simulation, assets, hoodFolder, folder, id, *neighbor, ++group, petLook ? petLook(id) : nullptr));
-            } else if (neighbor != nullptr && neighbor->madeAs) {
-                const scene::MadeLook* look = madeLook ? madeLook(id) : nullptr;
-                if (look == nullptr || outfits == nullptr) {
-                    throw std::runtime_error("a made Sim's look isn't known");
+            try {
+                const SavedNeighbor* neighbor = simulation.world().neighbor(id);
+                if (neighbor != nullptr && neighbor->madeAs && isPet(*neighbor)) {
+                    out.files.push_back(petFile(simulation, assets, hoodFolder, folder, id, *neighbor, ++group, petLook ? petLook(id) : nullptr));
+                } else if (neighbor != nullptr && neighbor->madeAs) {
+                    const scene::MadeLook* look = madeLook ? madeLook(id) : nullptr;
+                    if (look == nullptr || outfits == nullptr) {
+                        throw std::runtime_error("a made Sim's look isn't known");
+                    }
+                    out.files.push_back(madeFile(simulation, assets, *outfits, *look, hoodFolder, folder, id, ++group, laterAges));
+                } else {
+                    out.files.push_back(newbornFile(simulation, assets, catalog, hoodFolder, folder, id, ++group));
                 }
-                out.files.push_back(madeFile(simulation, assets, *outfits, *look, hoodFolder, folder, id, ++group, laterAges));
-            } else {
-                out.files.push_back(newbornFile(simulation, assets, catalog, hoodFolder, folder, id, ++group));
+                out.neighbors.insert(id);
+            } catch (const std::exception& ex) {
+                leaveOut(id, ex.what());
             }
-            out.neighbors.insert(id);
         }
     } catch (const std::exception& ex) {
-        out.files.clear();
-        out.neighbors.clear();
-        const SavedNeighbor* neighbor = simulation.world().neighbor(current);
-        const ObjectType* type = neighbor != nullptr ? simulation.code().objectType(neighbor->guid) : nullptr;
-        out.problem = std::format("{} (neighbor {}, GUID 0x{:08X}, {})", ex.what(), current, neighbor != nullptr ? neighbor->guid : 0,
-                                  type != nullptr ? type->definition.name : std::string("no type"));
+        for (const std::int16_t id : made) {
+            if (!simulation.characterFile(id) && needsFile(id)) {
+                leaveOut(id, ex.what());
+            } else if (simulation.characterFile(id)) {
+                out.neighbors.insert(id);
+            }
+        }
     }
     return out;
 }

@@ -496,6 +496,17 @@ Genome petGenes(scene::Assets& assets, const PetLook& look) {
     return petGenes(assets, ageDataOf(look));
 }
 
+bool petOutfitFits(std::span<const TemplateResource> outfit, const pet::Wearer& who) {
+    return std::ranges::any_of(outfit, [&](const TemplateResource& r) {
+        if (r.key.type != kAgeDataType || r.key.instance != 1) {
+            return false;
+        }
+        const Props aged = propset::parse(r.body);
+        return (propset::number(aged, "age") & who.age) != 0 && (propset::number(aged, "gender") & who.gender) != 0 &&
+               (propset::number(aged, "species") & who.species) != 0;
+    });
+}
+
 PetLook outfitPetLook(std::span<const TemplateResource> outfit) {
     const TemplateResource& ageData = needed(outfit, kAgeDataType, 1);
     const auto properties = propset::readBinary(ageData.body);

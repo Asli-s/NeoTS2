@@ -30,7 +30,10 @@ inline std::int32_t purchasable(const PurchaseAmount& p, std::int32_t wanted, st
         most = std::min(most, p.stock);
     }
     wanted = std::clamp(wanted, 0, most);
-    if (p.price > 0 && purchaseCost(p, wanted) > funds) {
+    if (purchaseCost(p, wanted) > funds) {
+        if (p.price <= 0) {
+            return 0;
+        }
         const std::int64_t affordable = (funds - p.fee) * std::max(p.step, 1) / p.price;
         wanted = static_cast<std::int32_t>(std::clamp<std::int64_t>(affordable, 0, wanted));
     }

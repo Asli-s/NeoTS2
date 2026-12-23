@@ -13,9 +13,9 @@ namespace ts2::scene {
 // the water at the neighborhood's sea level. Places off the terrain take its nearest edge.
 EffectTerrain effectTerrain(const PaintedTerrain& terrain);
 
-// A lot's own ground as its effects meet it, with the water at 0, in lot coordinates. It follows the ground as it
-// changes, and the lot must outlive it. Without a height for a lot of no size.
-EffectTerrain effectTerrain(const Scene& lot);
+// A lot's own ground as its effects meet it, with the water at the height of the lot's 0. The lot stands at `place` in
+// the world. The ground follows the lot's changes, and the lot must outlive it. Without a height for a lot of no size.
+EffectTerrain effectTerrain(const Scene& lot, const EmitterPlace& place = {});
 
 // How a block's particles meet the terrain.
 struct TerrainMeeting {

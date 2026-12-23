@@ -77,7 +77,8 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
         reshapeMovedBeach(id, file);
     }
     enteredLot_ = id;
-    if (arrival() != nullptr) {
+    // A household that moves in isn't the one travelling, whose trip goes on waiting for its lot.
+    if (!moveIn && arrival() != nullptr) {
         travelTrip_ = arrival_->trip;
         arrival_.reset();
     }
@@ -461,6 +462,9 @@ void Game::showLot(LotBuilt& built) {
         musicMode_ = app::LotUi::Mode::Live;
     }
 
+    if (hoodEffectPlayer_) {
+        hoodEffectPlayer_->suspendSounds();
+    }
     screen_.setVisible(hoodUi_.root(), false);
     hoodUi_.showOptions(false);
     hoodUi_.showBin(app::NeighborhoodUi::Bin::None);
@@ -639,6 +643,7 @@ void Game::startLotLife() {
         stepTaken_ = true;
         lotLife_ = std::make_unique<app::LotLife>(std::move(*loaded), *assets_.get(), lotRouteModels_);
         lotLife_->loadSimsInBackground(install_, openFolder_.parent_path().parent_path() / "PetBreeds");
+        ts2::sim::setLimitsForLot(cheats_, lotLife_->simulation().world().lotType());
         lotUi_.setFreeWill(lotLife_->simulation().globals()[ts2::sim::global::kFreeWill] != 0);
         lotLife_->simulation().world().setAsksNames(true);
         lotLife_->simulation().world().setAsksPhoneBook(true);

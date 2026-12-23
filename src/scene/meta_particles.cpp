@@ -26,7 +26,6 @@ constexpr float kOneStepDrag = 0.05f;  // a particle moves in one step unless it
 
 // Blocks with these flags need small steps.
 constexpr std::uint64_t kSmallStepFlags = 0x29000360;
-constexpr std::uint64_t kCollides = 0x20;
 
 // How particles meet the terrain. The first seven of the block's terrain values are in TerrainMeeting's order.
 constexpr std::uint64_t kStayAboveGround = 0x40;  // a particle below the ground comes back up to it
@@ -328,7 +327,8 @@ Vec3 MetaParticleEmitter::turnFromWorld(const Vec3& direction) const {
 bool MetaParticleEmitter::onTerrain(Particle& p) {
     const Block& b = block_;
     Vec3 w = toWorld(p.position);
-    if (!(w[0] >= 0 && w[1] >= 0 && w[0] < terrain_->width && w[1] < terrain_->depth)) {
+    const auto from = terrain_->fromCorner(w[0], w[1]);
+    if (!(from[0] >= 0 && from[1] >= 0 && from[0] < terrain_->width && from[1] < terrain_->depth)) {
         return false;
     }
     const float ground = terrain_->height(w[0], w[1]);
@@ -538,7 +538,7 @@ bool MetaParticleEmitter::meetTerrain(Particle& p, float seconds) {
     const auto& t = b.terrain;
     const TerrainMeeting meeting{t[0], t[1], t[2], t[3], t[4], t[5], t[6]};
     Vec3 w = toWorld(p.position);
-    if ((b.flags & kStayInside) && !(w[0] > 0 && w[1] > 0 && w[0] < terrain_->width && w[1] < terrain_->depth)) {
+    if ((b.flags & kStayInside) && !terrain_->holds(w[0], w[1])) {
         return false;
     }
     if (b.flags & kAvoidShallows) {

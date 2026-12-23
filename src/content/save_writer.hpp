@@ -38,7 +38,8 @@ public:
 
     // Adds a package to the save. `bytes` must be a whole package made as `layout` says.
     // Throws SaveError when the target can't take part: outside the Neighborhoods folder (Create also
-    // takes a target straight inside the LotCatalog folder), not a .package file, missing for Replace or present for Create, already in this save, or when the
+    // takes a target straight inside the LotCatalog folder), not a .package file, missing for Replace or
+    // present for Create, already in this save, or when the
     // package fails its check.
     void add(const std::filesystem::path& target, std::vector<std::uint8_t> bytes, SaveTarget kind,
              dbpf::PackageLayout layout = dbpf::PackageLayout::Rewritten);

@@ -18,7 +18,7 @@ void Game::updatePurchase() {
         closePurchase();
         return;
     }
-    if (purchase_.isOpen()) {
+    if (purchase_.isOpen() || dialogOpen()) {
         return;
     }
     Dialog::Inputs in;

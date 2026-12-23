@@ -105,7 +105,6 @@ void Game::answerMoveHouse(bool yes) {
         return;
     }
     movingHousePopup_.open(screen_, uiWidth_, uiHeight_);
-    // This frame draws the box, the next one moves the house.
     moveHouseFrames_ = 2;
 }
 

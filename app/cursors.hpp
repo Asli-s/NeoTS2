@@ -42,7 +42,6 @@ public:
     static constexpr std::uint32_t kDelete = 0x15;
     // The neighborhood's Bulldoze tool, the same over anything.
     static constexpr std::uint32_t kBulldoze = 0x31;
-    // The Move Family tool's, in a neighborhood and in a college.
     static constexpr std::uint32_t kMoveFamily = 0x32, kMoveStudents = 0x33;
     // The lots bin's Move House tool.
     static constexpr std::uint32_t kMoveHouse = 0x34;

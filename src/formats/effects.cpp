@@ -89,6 +89,10 @@ std::uint16_t version(Reader& r, std::uint16_t lowest, std::uint16_t highest) {
 
 std::array<float, 3> vec3(Reader& r) { return {r.f32(), r.f32(), r.f32()}; }
 
+// Every particle walks its path's points and adds up its waves, so a broken file's are cut to these. The game's have at
+// most 500 points and 4 waves.
+constexpr std::size_t kMostPathPoints = 4096, kMostWaves = 64;
+
 std::vector<PathPoint> pathPoints(Reader& r) {
     std::vector<PathPoint> out(r.count(28));
     for (PathPoint& point : out) {
@@ -96,6 +100,7 @@ std::vector<PathPoint> pathPoints(Reader& r) {
         point.velocity = vec3(r);
         point.time = r.f32();
     }
+    out.resize(std::min(out.size(), kMostPathPoints));
     return out;
 }
 
@@ -106,6 +111,7 @@ std::vector<Wave> waves(Reader& r) {
         wave.phase = vec3(r);
         wave.amplitude = vec3(r);
     }
+    out.resize(std::min(out.size(), kMostWaves));
     return out;
 }
 

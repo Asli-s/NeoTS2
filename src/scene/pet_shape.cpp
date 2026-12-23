@@ -350,6 +350,13 @@ double shareOf(const Slider& s, std::size_t side, bool away, double value) {
     return upper ? -scaled : scaled;
 }
 
+// A step's amount. The game's lie around 0 to 1, and a broken file's are kept from tearing the shape apart.
+double amountOf(const char* text) {
+    constexpr double kMost = 100;
+    const double amount = std::strtod(text, nullptr);
+    return std::isfinite(amount) ? std::clamp(amount, -kMost, kMost) : 0;
+}
+
 } // namespace
 
 Sculpt readSculpt(const std::map<std::string, std::string>& ageData) {
@@ -370,13 +377,13 @@ Sculpt readSculpt(const std::map<std::string, std::string>& ageData) {
         if (kind < 1 || kind > 4) {
             continue;
         }
-        out.steps.push_back({static_cast<Step::Kind>(kind), text->substr(0, a), std::strtod(text->c_str() + b + 1, nullptr)});
+        out.steps.push_back({static_cast<Step::Kind>(kind), text->substr(0, a), amountOf(text->c_str() + b + 1)});
     }
     const auto coat = value(ageData, "coatshapemod");
     const auto coatAmount = value(ageData, "coatshapemodamt");
     if (coat && coatAmount) {
         out.coatShape = *coat;
-        out.coatAmount = std::strtod(coatAmount->c_str(), nullptr);
+        out.coatAmount = amountOf(coatAmount->c_str());
     }
     return out;
 }
@@ -457,7 +464,6 @@ Part replaySteps(const Part& base, const Sculpt& sculpt, const PartShapes& shape
         const double after = before + step.amount;
         totals[step.target] = after;
         const bool away = step.kind == Step::Kind::ModifierAway;
-        // A value that changes side leaves the old one first.
         const std::size_t old = shareOf(slider->second, 1, away, before) != 0 ? 1 : 0;
         for (const std::size_t side : {old, 1 - old}) {
             const double by = shareOf(slider->second, side, away, after) - shareOf(slider->second, side, away, before);

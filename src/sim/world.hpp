@@ -862,7 +862,6 @@ public:
     }
     bool buildBuyBlocked() const { return !buildBuyBlockers_.empty(); }
 
-    // The lot's loading controller asks for the lot to be shown (Generic Sims Call 0x25).
     void askToShowLot() { showLotAsked_ = true; }
     bool takeShowLot() { return std::exchange(showLotAsked_, false); }
 
@@ -2036,7 +2035,6 @@ public:
         std::vector<std::int32_t> lots;
     };
     ArrivalLots arrivalLots(std::int32_t neighborhood, std::uint32_t family) const;
-    // The neighborhood of the lot being played.
     std::optional<std::int32_t> openNeighborhood() const { return lotNumber_ ? placedLotNeighborhood(*lotNumber_) : hood_ ? std::optional(hood_->id) : std::nullopt; }
     // Whether a Sim of the household owns the lot. On a trip the household is the one whose home the
     // trip started from.
@@ -2097,7 +2095,6 @@ public:
     bool asksPurchase() const { return asksPurchase_; }
     void askPurchase(PurchaseRequest request) { purchases_.ask(request); }
     const PurchaseRequest* purchaseAsked() const { return purchases_.shown(); }
-    // Answers the shown request with the amount, nothing for Cancel, and shows the next.
     void answerPurchase(std::optional<std::int32_t> amount) { purchases_.answer(amount); }
     std::optional<std::optional<std::int32_t>> takePurchaseAnswer(std::int16_t asker) { return purchases_.take(asker, std::nullopt); }
     // The food in the fridge (Dialog type 0x42). Asking and the order of requests work as for the phone
@@ -2971,18 +2968,18 @@ private:
     DialogQueue<PhoneBookRequest, std::int16_t> phoneBooks_;     // answers: the neighbor, 0 for Cancel
     DialogQueue<DestinationRequest, std::optional<Destination>> destinations_;  // answers: none for Cancel
     DialogQueue<TypePickerRequest, std::uint32_t> typePickers_;  // answers: the GUID, 0 for Cancel
-    DialogQueue<TripPlanRequest, std::optional<TripPlan>> tripPlans_;  // answers: none for Cancel
+    DialogQueue<TripPlanRequest, std::optional<TripPlan>> tripPlans_;
     DialogQueue<VacationBenefitsRequest, std::vector<VacationBenefits>> vacationBenefits_;
     bool asksVacationBenefits_ = false;
-    DialogQueue<AspirationRequest, std::optional<AspirationPick>> aspirations_;  // answers: none when it can't be shown
+    DialogQueue<AspirationRequest, std::optional<AspirationPick>> aspirations_;
     bool asksAspiration_ = false;
-    DialogQueue<PriceRequest, std::optional<PriceAnswer>> prices_;  // answers: none for Cancel
+    DialogQueue<PriceRequest, std::optional<PriceAnswer>> prices_;
     bool asksPrice_ = false;
-    DialogQueue<MajorRequest, std::optional<std::uint32_t>> majors_;  // answers: none for Cancel
+    DialogQueue<MajorRequest, std::optional<std::uint32_t>> majors_;
     bool asksMajor_ = false;
-    DialogQueue<PurchaseRequest, std::optional<std::int32_t>> purchases_;  // answers: none for Cancel
+    DialogQueue<PurchaseRequest, std::optional<std::int32_t>> purchases_;
     bool asksPurchase_ = false;
-    DialogQueue<LeftoversRequest, std::optional<std::int16_t>> leftovers_;  // answers: none for Cancel
+    DialogQueue<LeftoversRequest, std::optional<std::int16_t>> leftovers_;
     bool asksLeftovers_ = false;
     DialogQueue<SimPickerRequest, std::optional<std::vector<std::int16_t>>> simPickers_;  // answers: none for Cancel
     DialogQueue<ChangeAppearanceRequest, bool> changeAppearances_;  // answers: true for OK

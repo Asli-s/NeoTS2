@@ -817,7 +817,6 @@ public:
     // The value of a family's home, 0 for a family without one or one in an apartment that isn't being
     // played. Nothing when the lot's saved value or business can't be read.
     std::optional<std::int32_t> homeValue(std::uint32_t family);
-    // See sim::lotWorth.
     std::optional<std::int32_t> lotWorth(std::int32_t lot, bool played);
     // The family's funds, the Budget's for the household playing the lot.
     std::int32_t fundsOf(std::uint32_t family);

@@ -25,10 +25,10 @@ bool descriptionTakesPersonData(std::size_t index);
 std::array<std::int16_t, 231> savedDescriptionPersonData(std::span<const std::int16_t> description,
                                                          std::span<const std::int16_t> sim);
 
-// Whether a save writes the neighbors made since the neighborhood loaded. It writes them only with
-// their character files (see newCharacterFiles), as the game would load a description with no
-// character file behind it. Left out, every relationship, member and tie naming them goes too.
-enum class NewNeighbors { LeftOut, Written };
+// The neighbors made since the neighborhood loaded that a save leaves out, with every relationship, member
+// and tie naming them. The others are written, which needs their character files (see newCharacterFiles), as
+// the game would load a description with no character file behind it. Without a value all are left out.
+using LeftOutNeighbors = std::optional<std::set<std::int16_t>>;
 
 // Which records of a lot's save a neighborhood package takes. A lot a sub-neighborhood places (a
 // college's) saves its Sims, families and relationships into the main neighborhood's package, where
@@ -69,7 +69,7 @@ struct HoodSaveCounts {
 // records the package takes.
 HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::PackageImage& lot, std::uint32_t lotId,
                                        const World& world, std::span<const std::int16_t> globals,
-                                       NewNeighbors newNeighbors = NewNeighbors::LeftOut, HoodPart part = HoodPart::All);
+                                       const LeftOutNeighbors& notWritten = std::nullopt, HoodPart part = HoodPart::All);
 
 // The records of a household Create Family saves. No other neighbor's records change, so every
 // neighbor made this run must belong to the household.

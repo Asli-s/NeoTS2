@@ -27,7 +27,6 @@ namespace {
 
 constexpr std::uint32_t kAgeData = 0xAC598EAC;
 
-// The outfits in a character file, none for one that can't be read.
 std::optional<ts2::scene::AgeData> ownOutfits(const std::filesystem::path& file) {
     ts2::dbpf::Package package{file};
     std::optional<ts2::dbpf::IndexEntry> data, references;
@@ -54,6 +53,7 @@ void Game::openSendToCollege() {
     collegeTeensReading_ = std::async(std::launch::async, [main = ts2::content::neighborhoodPackage(openFolder_), install = install_,
                                                            characters = hoodUi_.characterFiles()] {
         CollegeTeens out;
+        out.neighborhood = main;
         const auto hood = ts2::content::loadNeighborhood(main);
         const auto tunings = familyTunings(install);
         const CharacterFiles& files = characters.get();
@@ -82,7 +82,7 @@ void Game::openSendToCollege() {
 }
 
 void Game::updateSendToCollege(std::uint64_t ms) {
-    if (auto read = finished(collegeTeensReading_, "the teens for college"); read && inNeighborhood_ && !dialogOpen()) {
+    if (auto read = finished(collegeTeensReading_, "the teens for college"); read && inNeighborhood_ && !dialogOpen() && read->neighborhood == ts2::content::neighborhoodPackage(openFolder_)) {
         collegeSims_ = std::move(read->sims);
         endCameraDrag();
         if (sendToCollege_.open(screen_, uiWidth_, uiHeight_, mainHoodName(), std::move(read->teens))) {

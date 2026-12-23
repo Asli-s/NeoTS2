@@ -564,10 +564,14 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         });
     }
     world_.setScripts(loadScripts(install, code_));
-    world_.setWitchLotNames([install] {
+    world_.setWitchLotNames([install, names = std::optional<std::array<std::string, 2>>{}]() mutable {
+        if (names) {
+            return *names;
+        }
         constexpr std::uint32_t kNeighborhoodText = 0x7F3A262A, kFortress = 0x00DF0010, kPalace = 0x00DF0011;  // leakcheck: ok
         content::UiData texts(install);
-        return std::array{texts.text(kNeighborhoodText, kFortress), texts.text(kNeighborhoodText, kPalace)};
+        names = {texts.text(kNeighborhoodText, kFortress), texts.text(kNeighborhoodText, kPalace)};
+        return *names;
     });
     std::unordered_set<std::int16_t> fromSave;
     world_.nextAfter(0, [&](const SimObject& o) {

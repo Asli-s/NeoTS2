@@ -77,12 +77,12 @@ std::optional<std::vector<propset::Property>> dnaProperties(const Genome& genome
     return out;
 }
 
-int addNewDescriptions(dbpf::PackageImage& hood, const World& world) {
+int addNewDescriptions(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut) {
     int added = 0;
     for (const std::int16_t id : world.addedNeighbors()) {
         const SavedNeighbor* neighbor = world.neighbor(id);
         const dbpf::ResourceKey key{sdsc::kType, 0xFFFFFFFF, static_cast<std::uint32_t>(static_cast<std::uint16_t>(id)), 0};
-        if (neighbor == nullptr || hasResource(hood, key)) {
+        if (neighbor == nullptr || leftOut.contains(id) || hasResource(hood, key)) {
             continue;
         }
         sdsc::Record record;
@@ -97,7 +97,7 @@ int addNewDescriptions(dbpf::PackageImage& hood, const World& world) {
     return added;
 }
 
-int addNewDna(dbpf::PackageImage& hood, const World& world) {
+int addNewDna(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut) {
     std::vector<std::uint32_t> made;
     for (const std::int16_t id : world.addedNeighbors()) {
         const SavedNeighbor* neighbor = world.neighbor(id);
@@ -105,7 +105,7 @@ int addNewDna(dbpf::PackageImage& hood, const World& world) {
         const dbpf::ResourceKey key{types::kSimDna, 0xFFFFFFFF, instance, 0};
         // A made Sim has only its face gene until Create a Sim gives it the rest, or for a pet its
         // character file.
-        if (neighbor == nullptr || neighbor->genes.empty() ||
+        if (neighbor == nullptr || leftOut.contains(id) || neighbor->genes.empty() ||
             (neighbor->madeAs && !neighbor->genes.contains(kSkinGene) && !neighbor->genes.contains(kCoatLayersGene)) ||
             hasResource(hood, key)) {
             continue;

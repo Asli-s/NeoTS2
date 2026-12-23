@@ -87,7 +87,7 @@ void anApartmentGivesItsDepositBack() {
     ngbh::Record record;
     ngbh::Inventory inventory;
     inventory.singular = {token(0x14602CE5, {0, 2, 0, 1, 250})};
-    record.lots.push_back({9, inventory});
+    record.lots.emplace_back(std::int16_t{9}, inventory);
     put(hood, ngbh::kType, 1, ngbh::writeRecord(record));
     const sim::MoveOut out{3, 9, 9, 99999, 8};
     CHECK(sim::moveHouseholdOut(hood, out).empty());
@@ -104,7 +104,7 @@ void aGreekHouseLosesItsMembers() {
     ngbh::Record record;
     ngbh::Inventory inventory;
     inventory.singular = {token(0x0EAA2454, {7}), token(0x0EAA2454, {6}), token(0x2EAA244C, {7}), token(0x2EAA244C, {})};
-    record.neighbors.push_back({11, inventory});
+    record.neighbors.emplace_back(std::int16_t{11}, inventory);
     put(hood, ngbh::kType, 1, ngbh::writeRecord(record));
     const sim::MoveOut out{3, 7, 3, 25000, 0};
     CHECK(sim::moveHouseholdOut(hood, out).empty());

@@ -30,7 +30,6 @@ using Block = effects::ParticleBlock;
 using Vec3 = std::array<float, 3>;
 using Quat = std::array<float, 4>;  // x, y, z and the real part
 
-// The turn `first` and then `second`.
 Quat turnedThen(const Quat& first, const Quat& second) {
     const Quat &a = second, &b = first;
     return {a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],

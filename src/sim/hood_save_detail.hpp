@@ -27,12 +27,13 @@ std::optional<std::vector<propset::Property>> dnaProperties(const Genome& genome
 
 // Adds a description (0xAACE2EFB) for each neighbor made since the neighborhood loaded that the
 // package has none of: its working copy of the person data, no relationships yet and both closing
-// values 0, as the game's new ones have. The save then fills it like any other. Returns how many.
-int addNewDescriptions(dbpf::PackageImage& hood, const World& world);
+// values 0, as the game's new ones have. The save then fills it like any other. Those in `leftOut` get none.
+// Returns how many.
+int addNewDescriptions(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut);
 
 // Adds the DNA of each neighbor made since the neighborhood loaded that has genes and no DNA
-// record, and lists it in the DNA index (0x2C310F46). Returns how many.
-int addNewDna(dbpf::PackageImage& hood, const World& world);
+// record, and lists it in the DNA index (0x2C310F46). Those in `leftOut` get none. Returns how many.
+int addNewDna(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut);
 
 // Rewrites the family ties record (FAMT) with the ties the neighbors hold now: each listed Sim's
 // ties, and a new entry, with the value 1 every game entry has, for a Sim that gained its first.

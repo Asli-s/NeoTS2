@@ -102,7 +102,6 @@ bool MajorDialog::clicked(ts2::ui::Screen& screen, int window, std::optional<std
     if (majors_[static_cast<std::size_t>(major - 1)].guid == 0) {
         return false;
     }
-    // Clicking the picked major again slides its panel in or out.
     if (major == shown_) {
         panel_.toggle();
     } else {

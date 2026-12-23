@@ -64,20 +64,16 @@ std::array<std::int16_t, 231> savedDescriptionPersonData(std::span<const std::in
 }
 
 HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::PackageImage& lot, std::uint32_t lotId,
-                                       const World& world, std::span<const std::int16_t> globals, NewNeighbors newNeighbors,
+                                       const World& world, std::span<const std::int16_t> globals, const LeftOutNeighbors& notWritten,
                                        HoodPart part) {
     HoodSaveCounts counts;
     const bool sims = part != HoodPart::Place;
     const bool place = part != HoodPart::Sims;
-    // Neighbors made this run that the save leaves out, with every record naming them.
-    const bool leaveOut = newNeighbors == NewNeighbors::LeftOut;
-    const auto isLeftOut = [&](std::int16_t id) { return leaveOut && world.addedNeighbors().contains(id); };
+    const std::set<std::int16_t> leftOut = notWritten.value_or(world.addedNeighbors());
     std::set<std::uint32_t> leftOutGuids;
-    if (leaveOut) {
-        for (const std::int16_t id : world.addedNeighbors()) {
-            if (const SavedNeighbor* n = world.neighbor(id)) {
-                leftOutGuids.insert(n->guid);
-            }
+    for (const std::int16_t id : leftOut) {
+        if (const SavedNeighbor* n = world.neighbor(id)) {
+            leftOutGuids.insert(n->guid);
         }
     }
     const std::optional<std::uint32_t> household = world.lotHousehold();
@@ -99,9 +95,9 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
         }
     }
     // A neighbor made this run gets its description and DNA first, and is then saved like the others.
-    if (!leaveOut && sims) {
-        counts.newNeighbors = hoodsave::addNewDescriptions(hood, world);
-        counts.newDna = hoodsave::addNewDna(hood, world);
+    if (sims) {
+        counts.newNeighbors = hoodsave::addNewDescriptions(hood, world, leftOut);
+        counts.newDna = hoodsave::addNewDna(hood, world, leftOut);
     }
     std::map<std::uint32_t, std::size_t> relationshipRecords;
     for (std::size_t i = 0; i < hood.resources.size(); ++i) {
@@ -120,7 +116,7 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
         for (const std::int16_t from : *neighbors) {
             for (const std::int16_t to : world.neighborRelationshipTargets(from)) {
                 const std::vector<std::int32_t>* values = world.neighborRelationshipValues(from, to);
-                if (values == nullptr || isLeftOut(from) || isLeftOut(to)) {
+                if (values == nullptr || leftOut.contains(from) || leftOut.contains(to)) {
                     continue;
                 }
                 const auto at = relationshipRecords.find(instanceOf(from, to));
@@ -197,7 +193,7 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
             const SavedNeighbor* neighbor = world.neighbor(id);
             std::vector<std::uint32_t> kept, added;
             for (const std::int16_t to : world.neighborRelationshipTargets(id)) {
-                if (isLeftOut(to)) {
+                if (leftOut.contains(to)) {
                     continue;
                 }
                 kept.push_back(static_cast<std::uint16_t>(to));
@@ -269,11 +265,11 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
                 resource = dbpf::storeResource(resource.key, fami::write(family));
             }
         } else if (resource.key.type == famt::kType) {
-            counts.familyTies = hoodsave::saveFamilyTies(resource, world, leaveOut ? world.addedNeighbors() : std::set<std::int16_t>{});
+            counts.familyTies = hoodsave::saveFamilyTies(resource, world, leftOut);
         } else if (resource.key.type == ngbh::kType) {
             counts.inventories =
-                hoodsave::saveInventories(resource, world, leaveOut ? world.addedNeighbors() : std::set<std::int16_t>{}, part, lotId);
-        } else if (resource.key.type == lotrecords::kShortRecordType && !leaveOut) {
+                hoodsave::saveInventories(resource, world, leftOut, part, lotId);
+        } else if (resource.key.type == lotrecords::kShortRecordType && notWritten) {
             counts.neighborCounter = hoodsave::saveNeighborCounter(resource, world);
         } else if (resource.key.type == nhood::kLotDescriptionType) {
             const bool played = resource.key.instance == lotId && lotInfo && place;
@@ -301,16 +297,16 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
             resource = dbpf::storeResource(resource.key, nhood::writeLotDescriptionRecord(*record));
         }
     }
-    counts.changedLots += saveBusinesses(hood, world, leaveOut ? world.addedNeighbors() : std::set<std::int16_t>{});
+    counts.changedLots += saveBusinesses(hood, world, leftOut);
     if (!sims) {
         return counts;
     }
     for (const std::uint32_t family : world.removedFamilies()) {
         removeHousehold(hood, family);
     }
-    counts.wants = hoodsave::saveWants(hood, world, leaveOut ? world.addedNeighbors() : std::set<std::int16_t>{});
+    counts.wants = hoodsave::saveWants(hood, world, leftOut);
     std::tie(counts.dataTables, counts.dataTablesRemoved) =
-        hoodsave::saveNeighborDataTables(hood, world, leaveOut ? world.addedNeighbors() : std::set<std::int16_t>{});
+        hoodsave::saveNeighborDataTables(hood, world, leftOut);
     for (dbpf::StoredResource& resource : madeRecords) {
         hood.resources.push_back(std::move(resource));
         hood.dataOrder.push_back(hood.resources.size() - 1);

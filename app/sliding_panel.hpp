@@ -15,7 +15,6 @@ public:
     void detach() { root_ = -1; }
     void slideOut() { out_ = true; }
     void toggle() { out_ = !out_; }
-    // Moves the slide on. Call it every frame.
     void tick(ts2::ui::Screen& screen);
 
 private:

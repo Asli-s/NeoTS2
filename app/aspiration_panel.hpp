@@ -24,13 +24,9 @@ class AspirationPanel {
 public:
     void attach(ts2::ui::Screen& screen, int root, AspirationLists lists);
     void detach();
-    // Shows an aspiration's texts and wants.
     void fill(ts2::ui::Screen& screen, int flag);
-    // Fills the panel for a new pick and slides it out.
     void show(int flag);
-    // Slides the panel in, or out when it is in.
     void toggle() { slide_.toggle(); }
-    // Moves the slide on. Call it every frame.
     void tick(ts2::ui::Screen& screen);
 
 private:

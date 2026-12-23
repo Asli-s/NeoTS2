@@ -43,7 +43,6 @@ struct CardSim {
 };
 
 using CharacterFiles = std::map<std::uint32_t, std::filesystem::path>;
-// A character file's first and last name, empty for one without names.
 std::pair<std::string, std::string> characterName(const std::filesystem::path& file);
 std::shared_future<CharacterFiles> charactersOnDemand(const std::filesystem::path& neighborhood);
 

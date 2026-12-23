@@ -26,6 +26,9 @@ void Game::updatePrice() {
         price_.tick(screen_, ts2::platform::ticksNs() / 1'000'000);
         return;
     }
+    if (dialogOpen()) {
+        return;
+    }
     const Dialog::Inputs in{asked->kind == Kind::Price ? Dialog::Kind::Price
                             : asked->kind == Kind::Wage ? Dialog::Kind::Wage
                                                         : Dialog::Kind::Markup,
@@ -54,7 +57,6 @@ bool Game::priceEvent(const ts2::platform::Event& e, int x, int y) {
     return true;
 }
 
-// The keys go to the price box while it is typed in.
 bool Game::priceKeys(const ts2::platform::Event& e) {
     using Type = ts2::platform::Event::Type;
     if (!price_.isOpen() || quitBox_.isOpen() || (e.type != Type::Text && e.type != Type::KeyDown)) {

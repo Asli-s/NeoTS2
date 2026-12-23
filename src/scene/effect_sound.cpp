@@ -18,8 +18,18 @@ void EffectSound::stop(bool hard) {
     running_ = waiting_ = false;
 }
 
+void EffectSound::suspend() {
+    if (running_) {
+        stop(true);
+        start();
+    }
+}
+
 void EffectSound::update(float seconds, const std::array<float, 3>& position) {
     if (!running_) {
+        return;
+    }
+    if (waiting_ && output_ != nullptr && !output_->ready()) {
         return;
     }
     clock_ += seconds;

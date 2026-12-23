@@ -4,6 +4,7 @@
 #include "diag/log.hpp"
 #include "ui/edge_upscale.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -21,7 +22,7 @@ void Game::updateLeftovers() {
     if (leftovers_.isOpen()) {
         bool drew = false;
         leftovers_.updatePictures(screen_, [&](std::size_t dish) -> const ts2::tga::Pixels* {
-            if (dish >= asked->dishes.size()) {
+            if (dish >= std::min(asked->dishes.size(), leftoverPictures_.size())) {
                 return nullptr;
             }
             const auto& [guid, number, archive] = asked->dishes[dish];
@@ -36,6 +37,9 @@ void Game::updateLeftovers() {
             }
             return shown.tried ? lotUi_.objectPicture(*lotLife_, guid, kPictureSide) : nullptr;
         });
+        return;
+    }
+    if (dialogOpen()) {
         return;
     }
     leftoverPictures_.assign(asked->dishes.size(), {});

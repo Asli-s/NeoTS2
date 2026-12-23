@@ -37,13 +37,15 @@ struct NewCharacterFile {
 // as the game counts both with time, past the names the other files have. Every file's scenegraph
 // names carry a group number of its own.
 //
-// All or nothing: when any file can't be made, there are none, and `problem` says why. A made Sim
-// whose look or names in every language aren't known can't be made.
+// A Sim whose file can't be made is left out and the others are kept. A made Sim whose look or names in every
+// language aren't known can't be made.
 struct NewCharacterFiles {
     std::vector<NewCharacterFile> files;
     // Every neighbor made this run that has a character file once the save is written: those in
     // `files` and those an earlier save wrote (LotSimulation::addCharacterFile).
     std::set<std::int16_t> neighbors;
+    // The others, which the save leaves out, and why the first of them can't be made.
+    std::set<std::int16_t> leftOut;
     std::string problem;
 };
 using MadeLookOf = std::function<const scene::MadeLook*(std::int16_t)>;

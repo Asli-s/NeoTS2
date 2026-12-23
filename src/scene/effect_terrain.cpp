@@ -117,7 +117,7 @@ EffectTerrain effectTerrain(const PaintedTerrain& terrain) {
     return out;
 }
 
-EffectTerrain effectTerrain(const Scene& lot) {
+EffectTerrain effectTerrain(const Scene& lot, const EmitterPlace& place) {
     constexpr float kMostTiles = 256;
     EffectTerrain out;
     if (!lot.floorHeight || !(lot.lotSize[0] >= 1) || !(lot.lotSize[1] >= 1) || lot.lotSize[0] > kMostTiles || lot.lotSize[1] > kMostTiles) {
@@ -126,27 +126,34 @@ EffectTerrain effectTerrain(const Scene& lot) {
     const GroundCorners ground{lot, static_cast<int>(lot.lotSize[0]), static_cast<int>(lot.lotSize[1])};
     out.width = static_cast<float>(ground.width);
     out.depth = static_cast<float>(ground.depth);
+    out.place = place;
+    out.waterLevel = place.position[2];
+    EffectTerrain corner;
+    corner.place = place;
     const auto tileAt = [](float at, int tiles, float& across) {
         const float on = std::clamp(std::isfinite(at) ? at : 0.0f, 0.0f, static_cast<float>(tiles));
         const int tile = std::min(static_cast<int>(on), tiles - 1);
         across = on - static_cast<float>(tile);
         return tile;
     };
-    out.height = [ground, tileAt](float x, float y) {
+    out.height = [ground, tileAt, corner](float x, float y) {
+        const auto at = corner.fromCorner(x, y);
         float across = 0, up = 0;
-        const int tx = tileAt(x, ground.width, across), ty = tileAt(y, ground.depth, up);
-        return blended(ground.corner(tx, ty), ground.corner(tx + 1, ty), ground.corner(tx, ty + 1), ground.corner(tx + 1, ty + 1), across, up);
+        const int tx = tileAt(at[0], ground.width, across), ty = tileAt(at[1], ground.depth, up);
+        return corner.place.position[2] + blended(ground.corner(tx, ty), ground.corner(tx + 1, ty), ground.corner(tx, ty + 1), ground.corner(tx + 1, ty + 1), across, up);
     };
-    out.normal = [ground, tileAt](float x, float y) {
+    out.normal = [ground, tileAt, corner](float x, float y) {
+        const auto at = corner.fromCorner(x, y);
         float across = 0, up = 0;
-        const int tx = tileAt(x, ground.width, across), ty = tileAt(y, ground.depth, up);
+        const int tx = tileAt(at[0], ground.width, across), ty = tileAt(at[1], ground.depth, up);
         const Vec3 a = ground.cornerNormal(tx, ty), b = ground.cornerNormal(tx + 1, ty);
         const Vec3 c = ground.cornerNormal(tx, ty + 1), d = ground.cornerNormal(tx + 1, ty + 1);
         Vec3 n{};
         for (std::size_t i = 0; i < 3; ++i) {
             n[i] = blended(a[i], b[i], c[i], d[i], across, up);
         }
-        return unit(n);
+        const auto& r = corner.place.rotation;
+        return unit({r[0] * n[0] + r[1] * n[1] + r[2] * n[2], r[3] * n[0] + r[4] * n[1] + r[5] * n[2], r[6] * n[0] + r[7] * n[1] + r[8] * n[2]});
     };
     return out;
 }
@@ -161,7 +168,7 @@ bool pushFromGround(const EffectTerrain& terrain, const TerrainMeeting& meeting,
                     const std::array<float, 9>& rotation, Vec3& push) {
     push = {};
     // Off the terrain there is nothing ahead to steer from.
-    if (!(ahead[0] > 0 && ahead[1] > 0 && ahead[0] < terrain.width && ahead[1] < terrain.depth)) {
+    if (!terrain.holds(ahead[0], ahead[1])) {
         return true;
     }
     const float clear = ahead[2] - terrain.height(ahead[0], ahead[1]);

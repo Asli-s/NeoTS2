@@ -1781,7 +1781,7 @@ void writeSaveFolder(ts2::sim::LotSimulation& sim, const std::filesystem::path& 
     ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(readFile(hoodFolder / (hoodName + "_Neighborhood.package")));
     const ts2::sim::HoodSaveCounts hoodCounts =
         ts2::sim::fillNeighborhoodPackage(hood, lot, lotId, sim.world(), sim.globals(),
-                                          made.problem.empty() ? ts2::sim::NewNeighbors::Written : ts2::sim::NewNeighbors::LeftOut);
+                                          made.leftOut);
     if (!writeFile(out / "Lots" / lotPath.filename(), ts2::dbpf::writeImage(lot)) ||
         !writeFile(out / (hoodName + "_Neighborhood.package"), ts2::dbpf::writeImage(hood))) {
         return;
@@ -2913,7 +2913,7 @@ int checkNewNeighborRecords(const char* before, const char* after) {
             }
         }
     }
-    const ts2::sim::HoodSaveCounts counts = ts2::sim::fillNeighborhoodPackage(was, {}, 0, world, {}, ts2::sim::NewNeighbors::Written);
+    const ts2::sim::HoodSaveCounts counts = ts2::sim::fillNeighborhoodPackage(was, {}, 0, world, {}, std::set<std::int16_t>{});
     std::printf("added %d descriptions, %d DNA, %d family member lists, ties %s, counter %s\n", counts.newNeighbors, counts.newDna,
                 counts.familyMembers, counts.familyTies ? "rewritten" : "kept", counts.neighborCounter ? "rewritten" : "kept");
     int differ = 0;

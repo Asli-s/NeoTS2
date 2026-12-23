@@ -19,7 +19,6 @@ public:
               const std::function<std::string(std::uint32_t)>& text);
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return root_ >= 0; }
-    // A released button.
     void clicked(ts2::ui::Screen& screen, int window);
 
 private:

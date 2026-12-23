@@ -38,6 +38,16 @@ float finite(float value) {
     return value;
 }
 
+// A length of the city's in the neighborhood's scale. Far outside any map, later sums would lose their meaning.
+float onMap(float value) {
+    constexpr float kFarthest = 1e6f;
+    const float scaled = finite(value * kScale);
+    if (std::abs(scaled) > kFarthest) {
+        throw std::runtime_error("city file: a place far off the map");
+    }
+    return scaled;
+}
+
 void require(bool fits) {
     if (!fits) {
         throw std::runtime_error("city file: a record of another version");
@@ -46,7 +56,7 @@ void require(bool fits) {
 
 // City positions have y up.
 std::array<float, 3> position(BinaryReader& in) {
-    const float x = finite(in.f32() * kScale), z = finite(in.f32() * kScale), y = finite(in.f32() * kScale);
+    const float x = onMap(in.f32()), z = onMap(in.f32()), y = onMap(in.f32());
     return {x, y, z};
 }
 
@@ -152,8 +162,10 @@ TreeGroup treeGroup(BinaryReader& in) {
 // and the next is found by its size.
 template <typename T>
 std::vector<T> records(std::span<const std::uint8_t> body, T (*read)(BinaryReader&)) {
+    // Far more than a small city holds. A broken file's others are left out.
+    constexpr std::size_t kMostRecords = 1u << 17;
     std::vector<T> out;
-    while (body.size() >= kRecordHeader) {
+    while (body.size() >= kRecordHeader && out.size() < kMostRecords) {
         const std::uint32_t size = BinaryReader(body).u32();
         if (size < kRecordHeader || size > body.size()) {
             break;
@@ -168,7 +180,6 @@ std::vector<T> records(std::span<const std::uint8_t> body, T (*read)(BinaryReade
     return out;
 }
 
-// The resource's bytes, or none when the city lacks it.
 std::vector<std::uint8_t> resource(dbpf::Package& package, std::uint32_t type, std::uint32_t group, std::uint32_t instance) {
     const dbpf::ResourceKey key{type, group, instance, 0};
     const auto& entries = package.entries();
@@ -227,7 +238,7 @@ std::variant<City, Problem> readCity(std::span<const std::uint8_t> file) {
         in.skip(2);
         city.heights.reserve(std::size_t{city.columns} * city.rows);
         for (std::size_t i = 0; i < std::size_t{city.columns} * city.rows; ++i) {
-            city.heights.push_back(finite(in.f32() * kScale));
+            city.heights.push_back(onMap(in.f32()));
         }
         city.roads = readRoadTiles(resource(package, kRoadsType, kRecordsGroup, 0));
         city.bridges = readBridgeTiles(resource(package, kPrebuiltType, kRecordsGroup, 0));

@@ -210,7 +210,8 @@ void Game::startLotEffects() {
         lotEffectSurfaces_.nextPool = [this] { return landingSpots().pool(); };
         ts2::scene::EffectConditions conditions = lotEffectPlayer_->conditions();
         conditions.surfaces = &lotEffectSurfaces_;
-        lotEffectTerrain_ = ts2::scene::effectTerrain(lot_);
+        const auto& m = lotPlace_.m;
+        lotEffectTerrain_ = ts2::scene::effectTerrain(lot_, {{m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]}, 1, {m[3], m[7], m[11]}});
         conditions.terrain = lotEffectTerrain_.height ? &lotEffectTerrain_ : nullptr;
         lotEffectPlayer_->setConditions(conditions);
     }

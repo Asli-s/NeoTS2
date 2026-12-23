@@ -64,6 +64,7 @@ public:
         GiftReward reward;
         bool unlocked = false;
         std::string name;  // the name its code carries, often empty
+        bool toFile = false;  // its parts still have to be put with those players are offered
     };
 
     GiftRewards() = default;
@@ -86,13 +87,13 @@ public:
 private:
     State* find(int reward);
     void keepCode(int reward, std::string code);
-    void save(const State* moved);
+    void save();
 
     GiftRewardList list_;
     std::filesystem::path parts_, file_;
     bool writes_ = false;
     std::vector<State> states_;
-    std::vector<std::string> codes_;  // in the file's order
+    std::vector<std::string> codes_;
 };
 
 // The install's rewards with the codes unlocked in `userFolder`. Empty without Pets.
