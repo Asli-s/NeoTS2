@@ -1283,6 +1283,14 @@ void Game::showLotPanels(std::uint64_t now) {
                                                           : drawColourPicture(asked->model, colours));
     }
     lotUi_.showNotifications(*lotLife_, static_cast<double>(now - lastFrame_) / 1e9);
+    if (const auto sounds = lotUi_.takeNotificationSounds(); audio_) {
+        if (sounds.opened) {
+            (void)audio_->playUi("ui_text_notification_open");
+        }
+        if (sounds.closed) {
+            (void)audio_->playUi("ui_text_notification_close");
+        }
+    }
 }
 
 void Game::updateLotRequests() {

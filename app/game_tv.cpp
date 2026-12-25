@@ -1,6 +1,7 @@
 #include "game.hpp"
 
 #include "content/install.hpp"
+#include "content/user_props.hpp"
 #include "diag/log.hpp"
 
 #include <algorithm>
@@ -20,6 +21,7 @@ void Game::startTvStations() {
             ts2::diag::warning(std::string("TV stations could not be read: ") + e.what());
             broadcasts_ = std::make_shared<const ts2::content::Broadcasts>();
         }
+        tvVolume_ = ts2::content::tvVolume(install_);
     }
     tvStations_ = std::make_unique<TvStations>(broadcasts_);
     tvClockMs_ = lotLife_->speedClockMs();
@@ -29,13 +31,16 @@ void Game::startTvStations() {
 }
 
 // Movies run on the speed clock, so they hold at pause and run faster at fast and ultra speed, and a
-// console game lasts the same Sim time at every speed. The game plays them in real time.
+// console game lasts the same Sim time at every speed. The game plays them in real time. The sound can't
+// follow, so it rests at fast and ultra speed.
 void Game::updateTvStations() {
     if (tvStations_ && lotLife_) {
         const std::int64_t now = lotLife_->speedClockMs();
         const auto elapsedMs = static_cast<double>(std::max<std::int64_t>(0, now - tvClockMs_));
         tvClockMs_ = now;
-        tvStations_->update(lotLife_->simulation().world(), elapsedMs, lotLife_->objectMaterials(), renderer_);
+        const TvStations::Sound sound{audio_.get(), [this](std::int16_t id) { return soundPlace(id); }, tvVolume_,
+                                      lotLife_->speed() == ts2::sim::Speed::Normal};
+        tvStations_->update(lotLife_->simulation().world(), elapsedMs, lotLife_->objectMaterials(), renderer_, sound);
     }
 }
 

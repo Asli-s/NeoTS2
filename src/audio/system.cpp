@@ -247,6 +247,14 @@ struct System::Impl : SectionVoices, AmbienceVoices, MusicGroups {
     std::unordered_set<std::uint64_t> failed;
     std::array<std::shared_ptr<const Pcm>, kMaxVoices> slotPcm;
     std::unordered_map<std::uint32_t, std::size_t> slotOf;
+    // The sounds of movies by voice, which come decoded and from no package. `seekMs` is where the voice is to go on.
+    struct MovieVoice {
+        std::shared_ptr<const Pcm> pcm;
+        std::optional<double> seekMs;
+    };
+    std::unordered_map<std::uint32_t, MovieVoice> movies;
+    // A voice's sound, null while it isn't decoded.
+    [[nodiscard]] std::shared_ptr<const Pcm> soundOf(const Manager::Instance& instance) const;
     std::set<std::string> missed;
     // The music states by category name: whether it plays, is held where it is, has played a song, and
     // its current song.
@@ -492,6 +500,14 @@ void System::Impl::trimCache() {
     }
 }
 
+std::shared_ptr<const Pcm> System::Impl::soundOf(const Manager::Instance& instance) const {
+    if (const auto movie = movies.find(instance.id); movie != movies.end()) {
+        return movie->second.pcm;
+    }
+    const auto cached = cache.find(sampleId(instance.sample));
+    return cached != cache.end() ? cached->second : nullptr;
+}
+
 void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
     std::unordered_map<std::uint32_t, const Manager::Output*> byId;
     for (const auto& output : outputs) {
@@ -504,14 +520,14 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
     std::unordered_map<std::uint32_t, std::unique_ptr<Stream>> streams;
     for (const auto& output : outputs) {
         const Manager::Instance* instance = slotOf.contains(output.id) ? nullptr : manager.find(output.id);
-        const auto cached = instance != nullptr ? cache.find(sampleId(instance->sample)) : cache.end();
-        if (cached == cache.end() || !cached->second->mp3) {
+        const auto sound = instance != nullptr ? soundOf(*instance) : nullptr;
+        if (!sound || !sound->mp3) {
             continue;
         }
         try {
             auto kept = std::make_unique<Stream>();
-            kept->reader = std::make_unique<Mp3Reader>(cached->second->mp3);
-            kept->window.resize(kStreamFrames * cached->second->channels);
+            kept->reader = std::make_unique<Mp3Reader>(sound->mp3);
+            kept->window.resize(kStreamFrames * sound->channels);
             streams.emplace(output.id, std::move(kept));
         } catch (const std::exception& ex) {
             diag::warnOnce(std::string("sound sample: ") + ex.what());
@@ -546,6 +562,9 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
                     filter.reshape(Biquad::lowpass(voice.lopass, kOutputRate));
                 }
             }
+            if (const auto movie = movies.find(voice.id); movie != movies.end() && movie->second.seekMs) {
+                voice.position = *std::exchange(movie->second.seekMs, std::nullopt) * voice.pcm->sampleRate / 1000.0;
+            }
             played.emplace_back(voice.id, voice.position * 1000.0 / voice.pcm->sampleRate);
         }
         // New voices whose sample is decoded.
@@ -555,8 +574,8 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
                 continue;
             }
             const Manager::Instance* instance = manager.find(output.id);
-            const auto cached = instance != nullptr ? cache.find(sampleId(instance->sample)) : cache.end();
-            if (cached == cache.end()) {
+            auto sound = instance != nullptr ? soundOf(*instance) : nullptr;
+            if (!sound) {
                 continue;
             }
             const auto free = std::find_if(voices.begin(), voices.end(), [](const MixVoice& v) { return v.pcm == nullptr; });
@@ -565,9 +584,12 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
                 continue;
             }
             const auto slot = static_cast<std::size_t>(free - voices.begin());
-            slotPcm[slot] = cached->second;
+            slotPcm[slot] = std::move(sound);
             MixVoice& voice = *free;
             voice.pcm = slotPcm[slot].get();
+            if (const auto movie = movies.find(output.id); movie != movies.end() && movie->second.seekMs) {
+                voice.position = *std::exchange(movie->second.seekMs, std::nullopt) * voice.pcm->sampleRate / 1000.0;
+            }
             if (voice.pcm->mp3) {
                 const auto made = streams.find(output.id);
                 if (made != streams.end()) {
@@ -597,6 +619,7 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
     for (const std::uint32_t id : ended) {
         manager.stop(id);
     }
+    std::erase_if(movies, [this](const auto& movie) { return !manager.playing(movie.first); });
 }
 
 std::uint32_t System::Impl::startTrack(const Request& request, std::string_view name) {
@@ -1365,6 +1388,9 @@ void System::update() {
     impl.takeDecoded();
     // Sounds whose sample cannot be decoded never start.
     for (const auto& instance : impl.manager.instances()) {
+        if (impl.movies.contains(instance.id)) {
+            continue;
+        }
         if (impl.failed.contains(sampleId(instance.sample))) {
             impl.manager.stop(instance.id);
         } else if (instance.lengthMs == 0) {
@@ -1445,6 +1471,46 @@ std::uint32_t System::playEffect(std::uint32_t track, const Vec3& position) {
 
 void System::move(std::uint32_t id, const Vec3& position) {
     impl_->manager.change(id, position, 1, 0);
+}
+
+std::uint32_t System::playMovie(std::shared_ptr<const Pcm> sound, std::int16_t object, const Vec3& position, float volume, double fromMs) {
+    if (!impl_->started || !sound || sound->frames() == 0 || sound->sampleRate == 0) {
+        return 0;
+    }
+    TrackSettings settings;
+    settings.positional = true;
+    settings.minDistance = 4;
+    settings.maxDistance = 32;
+    settings.priority = 32;
+    settings.volume = volume;
+    settings.fadeInMs = settings.fadeOutMs = 100;
+    Request request;
+    request.object = object;
+    request.position = position;
+    request.group = Group::Television;
+    const SampleKey none;  // the movie brings its sound with it
+    const auto id = impl_->manager.start(request, settings, std::span<const SampleKey>(&none, 1), impl_->nowMs());
+    if (!id) {
+        return 0;
+    }
+    impl_->manager.setLength(*id, sound->seconds() * 1000);
+    impl_->movies[*id] = {std::move(sound), std::max(fromMs, 0.0)};
+    return *id;
+}
+
+std::optional<double> System::movieTime(std::uint32_t id) const {
+    const auto movie = impl_->movies.find(id);
+    const Manager::Instance* instance = impl_->manager.find(id);
+    if (impl_->stream == nullptr || movie == impl_->movies.end() || instance == nullptr || instance->stopped) {
+        return std::nullopt;
+    }
+    return movie->second.seekMs.value_or(instance->playedMs);
+}
+
+void System::seekMovie(std::uint32_t id, double ms) {
+    if (const auto movie = impl_->movies.find(id); movie != impl_->movies.end()) {
+        movie->second.seekMs = std::max(ms, 0.0);
+    }
 }
 
 double System::playName(std::string_view name) {

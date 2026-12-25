@@ -8,6 +8,7 @@
 #include "audio/music_switch.hpp"
 #include "audio/names.hpp"
 #include "audio/track.hpp"
+#include "audio/xa.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -128,6 +129,14 @@ public:
     // An effect's sound at a place in the world, by its track's id. Its id, 0 when it does not play.
     std::uint32_t playEffect(std::uint32_t track, const Vec3& position);
     void move(std::uint32_t id, const Vec3& position);
+
+    // A TV's movie sound on the TV `object` at `position`, from `fromMs` on. Its id, 0 when it does not play.
+    // `volume` is the tvVolume setting.
+    std::uint32_t playMovie(std::shared_ptr<const Pcm> sound, std::int16_t object, const Vec3& position, float volume, double fromMs);
+    // Where a movie's sound is, none when it has ended or isn't heard on any device.
+    [[nodiscard]] std::optional<double> movieTime(std::uint32_t id) const;
+    // Moves a movie's sound to another time.
+    void seekMovie(std::uint32_t id, double ms);
 
     // Plays a track by name, waiting for indexing first and for the sound to end, for
     // --play-sound. Its length in seconds, 0 when nothing played.

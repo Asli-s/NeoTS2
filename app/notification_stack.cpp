@@ -62,6 +62,8 @@ void NotificationStack::fill(ts2::ui::Screen& screen, Bubble& b, const ts2::sim:
     b.priority = n.priority;
     b.timeout = n.timeout;
     b.neighbor = n.neighbor;
+    b.objectType = n.objectType;
+    b.extra = n.extra;
     if (b.root < 0) {
         ts2::diag::warnOnce("notifications: the layouts' UI script is missing, nothing is shown");
         return;
@@ -324,6 +326,7 @@ std::vector<std::int16_t> NotificationStack::update(ts2::ui::Screen& screen, con
                     screen.remove(b.root);
                 }
                 changed = true;
+                sounds_.closed = sounds_.closed || onStack;
                 return true;
             }
             // A picture still loading goes in once it has loaded.
@@ -391,6 +394,7 @@ std::vector<std::int16_t> NotificationStack::update(ts2::ui::Screen& screen, con
             moves.push_back({d, 0, s});
         }
         startMoves(b, std::move(moves));
+        sounds_.opened = true;
         state_ = 2;
     } else if (state_ == 2 && sliding_->moves.empty()) {
         sliding_->shownAt = clock_;
@@ -434,6 +438,9 @@ std::optional<NotificationStack::Click> NotificationStack::clicked(ts2::ui::Scre
         click.close = b->id;
     } else if (id == kPicture && b->neighbor != 0) {
         click.neighbor = b->neighbor;
+    } else if (id == kPicture && b->objectType != 0) {
+        click.object = b->extra;
+        click.objectType = b->objectType;
     }
     return click;
 }

@@ -415,6 +415,34 @@ void cinematicDippingFadesAndComesBack() {
     CHECK(out.size() == 2 && near(out[0].mono.left, centre * 0.1f) && near(out[1].mono.left, centre));
 }
 
+void tvSoundIsSilentPastItsRangeAndAtFastSpeeds() {
+    const std::vector<SampleKey> samples{{0, 0}};
+    TrackSettings settings = oneShot();
+    settings.positional = true;
+    settings.minDistance = 4;
+    settings.maxDistance = 32;
+    Request tv = request(1, 5, Group::Television);
+    tv.position = Vec3{100, 0, 0};
+    Request effect = request(2, 6);
+    effect.position = Vec3{2, 0, 0};
+    Manager manager;
+    const auto id = manager.start(tv, settings, samples, 0);
+    CHECK(id && manager.start(effect, settings, samples, 0));
+    manager.moveObject(6, {100, 0, 0});
+    (void)manager.update(100);
+    auto out = manager.update(100);
+    CHECK(out.size() == 1 && out[0].id == *id && out[0].mono.left == 0 && out[0].advancing);
+    manager.moveObject(5, {2, 0, 0});
+    out = manager.update(100);
+    CHECK(out.size() == 1 && out[0].mono.left + out[0].mono.right > 0);
+    manager.setSpeedIndex(3);
+    out = manager.update(100);
+    CHECK(out.size() == 1 && out[0].mono.left + out[0].mono.right == 0 && out[0].advancing);
+    manager.setSpeedIndex(2);
+    out = manager.update(100);
+    CHECK(out.size() == 1 && out[0].mono.left + out[0].mono.right > 0);
+}
+
 void musicTuningReadsItsValues() {
     Tuning tuning;
     readMusicTuning({{"defaultmusicvolume", ".7"}, {"musicpriority", "128"}, {"trackfadeouttime", "3000"},
@@ -1415,6 +1443,7 @@ std::vector<Test> audioTests() {
         {"pause drops one-shots and holds loops", pauseDropsOneShotsAndHoldsLoops},
         {"group volumes, mutes and dipping scale the mix", groupVolumesMutesAndDippingScaleTheMix},
         {"cinematic dipping fades and comes back", cinematicDippingFadesAndComesBack},
+        {"tv sound is silent past its range and at fast speeds", tvSoundIsSilentPastItsRangeAndAtFastSpeeds},
         {"dipping tuning reads its values", dippingTuningReadsItsValues},
         {"biquad filters pass their band", biquadFiltersPassTheirBand},
         {"music tuning reads its values", musicTuningReadsItsValues},

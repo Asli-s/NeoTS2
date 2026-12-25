@@ -8,6 +8,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -34,12 +35,20 @@ public:
     std::vector<std::int16_t> update(ts2::ui::Screen& screen, const std::vector<ts2::sim::Notification>& shown, double realSeconds,
                                      bool paused, const Look& look);
     // A click on one of the bubbles' buttons: the X (or Ignore) gives the notification to close, a
-    // Sim's picture the neighbor whose Sim the camera should centre on.
+    // Sim's picture the neighbor whose Sim the camera should centre on. An object's picture gives the
+    // object, or its type when the notification names no object that is still there.
     struct Click {
         std::optional<std::int16_t> close;
         std::optional<std::int16_t> neighbor;
+        std::optional<std::int16_t> object;
+        std::optional<std::uint32_t> objectType;
     };
     std::optional<Click> clicked(ts2::ui::Screen& screen, int window) const;
+    // Whether a bubble slid in or one on the stack closed since the last call. Each has a sound.
+    struct Sounds {
+        bool opened = false, closed = false;
+    };
+    Sounds takeSounds() { return std::exchange(sounds_, {}); }
     // Takes every bubble off the screen.
     void clear(ts2::ui::Screen& screen);
 
@@ -54,6 +63,8 @@ private:
         std::uint8_t priority = 0, timeout = 0;
         int root = -1;
         std::int16_t neighbor = 0;  // whose Sim its picture shows, 0 for none
+        std::uint32_t objectType = 0;  // the type its picture shows otherwise
+        std::int16_t extra = 0;        // the object it is about, 0 for none
         bool waiting = false;       // a picture it shows was still loading
         double queuedAt = 0;        // real seconds, when it first waited to slide in
         double shownAt = 0;         // on the stack's clock, when it last joined or changed
@@ -73,6 +84,7 @@ private:
     std::vector<Bubble> shown_;    // top first
     std::vector<Bubble> pending_;  // highest priority first
     std::optional<Bubble> sliding_;
+    Sounds sounds_;
     int state_ = 0;      // 0 idle, 1 pushing the stack down, 2 sliding a new one in
     double clock_ = 0;   // seconds the game wasn't paused
     double now_ = 0;     // real seconds, for the moves

@@ -49,6 +49,9 @@ struct PagodaTuning {
 // left at the fallback, as no roof reaches that far.
 PagodaTuning pagodaTuning(const UserProps& props);
 
+// How loud TVs play their movies, from 0 to 1: tvVolume in the newest globalProps.xml, 1 without it.
+float tvVolume(const std::filesystem::path& install);
+
 // Reads the user folder's Config/userProps.xml. Empty when there is none or it can't be read.
 UserProps readUserProps(const std::filesystem::path& userFolder);
 

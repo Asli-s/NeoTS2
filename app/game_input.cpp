@@ -306,6 +306,11 @@ void Game::lotAction(app::LotUi::Action action) {
             centreOnSim(*sim);
         }
         break;
+    case Action::CentreOnObject:
+        if (const auto [object, type] = lotUi_.clickedObject(); !centreOnObject(object)) {
+            centreOnObject(lotLife_->simulation().world().firstWithGuid(type, false));
+        }
+        break;
     default: break;
     }
 }

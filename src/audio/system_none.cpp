@@ -50,6 +50,9 @@ void System::stop(std::uint32_t) {}
 void System::end(std::uint32_t) {}
 std::uint32_t System::playEffect(std::uint32_t, const Vec3&) { return 0; }
 void System::move(std::uint32_t, const Vec3&) {}
+std::uint32_t System::playMovie(std::shared_ptr<const Pcm>, std::int16_t, const Vec3&, float, double) { return 0; }
+std::optional<double> System::movieTime(std::uint32_t) const { return std::nullopt; }
+void System::seekMovie(std::uint32_t, double) {}
 
 double System::playName(std::string_view) {
     diag::warnOnce("this build has no audio: sounds are silent (audio needs SDL 3)");

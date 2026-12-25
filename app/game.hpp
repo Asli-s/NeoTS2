@@ -1839,6 +1839,7 @@ private:
     std::optional<ts2::sim::GameWideStore> gameWide_;
     std::shared_ptr<const ts2::content::Broadcasts> broadcasts_;  // read on the first lot
     std::unique_ptr<app::TvStations> tvStations_;
+    float tvVolume_ = 1;
     std::int64_t tvClockMs_ = 0;  // the lot's speed clock when the stations last moved
     // What plays visual effects on the lot, kept while the lot is open. The file stays for the next lot.
     std::unique_ptr<ts2::content::EffectsFiles> effectsFiles_;

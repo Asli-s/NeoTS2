@@ -172,7 +172,8 @@ std::shared_ptr<const AmbienceSquares> Game::ambienceSquares() const {
             known->second = isFlora(simulation.code(), object.group);
         }
         if (known->second) {
-            const float x = static_cast<float>(object.x) / 65536.0f, y = static_cast<float>(object.y) / 65536.0f;
+            // The lot's x and y are the position's y and x.
+            const float x = static_cast<float>(object.y) / 65536.0f, y = static_cast<float>(object.x) / 65536.0f;
             marks.push_back({ts2::audio::kFloraMark, {x, y, lot_.floorHeight(object.level, x, y)}});
         }
         return false;

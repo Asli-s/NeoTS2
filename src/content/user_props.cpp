@@ -442,6 +442,17 @@ PagodaTuning pagodaTuning(const UserProps& props) {
     return t;
 }
 
+float tvVolume(const std::filesystem::path& install) {
+    const auto file = newestDataFile(findProducts(install), "Res/Config/globalProps.xml");
+    if (!file) {
+        return 1;
+    }
+    const UserProps props = readPropsFile(*file);
+    const auto it = props.values.find("tvVolume");
+    const auto value = it != props.values.end() ? parseFloat(it->second) : std::nullopt;
+    return value && std::isfinite(*value) ? std::clamp(*value, 0.0f, 1.0f) : 1.0f;
+}
+
 UserProps readNeoProps(const std::filesystem::path& userFolder) {
     return readPropsFile(userFolder / "Config" / "neots2Props.xml");
 }

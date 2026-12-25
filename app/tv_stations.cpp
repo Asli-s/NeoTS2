@@ -1,9 +1,11 @@
 #include "tv_stations.hpp"
 
 #include "object_materials.hpp"
+#include "audio/movie_sound.hpp"
 #include "diag/log.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <exception>
 #include <fstream>
 #include <set>
@@ -29,6 +31,16 @@ std::vector<std::uint8_t> readMovie(const std::filesystem::path& path) {
 }
 
 } // namespace
+
+TvStations::Loaded TvStations::load(const std::filesystem::path& path) {
+    Loaded out;
+    out.file = readMovie(path);
+    out.movie = ts2::movie::read(out.file);
+    if (out.movie.sound.channels != 0) {
+        out.sound = std::make_shared<const ts2::audio::Pcm>(ts2::audio::decodeMovieSound(out.file, out.movie.sound));
+    }
+    return out;
+}
 
 // A load still running is kept until it ends, as dropping its future would wait for the read.
 void TvStations::keepLoading(Playing& playing) {
@@ -79,8 +91,62 @@ std::optional<std::filesystem::path> TvStations::nextMovie(const ts2::content::S
     return std::nullopt;
 }
 
-void TvStations::start(Playing& playing, const std::string& name) {
+void TvStations::stopSound(Playing& playing, const Sound& sound) {
+    for (const auto& [tv, voice] : playing.voices) {
+        if (sound.system != nullptr && voice != 0) {
+            sound.system->stop(voice);
+        }
+    }
+    playing.voices.clear();
+}
+
+void TvStations::playSound(Playing& playing, const std::string& name, const ts2::sim::World& world, bool moving, const Sound& sound) {
+    if (sound.system == nullptr || !playing.sound) {
+        return;
+    }
+    const auto& links = world.tvLinks().links();
+    std::erase_if(playing.voices, [&](const auto& voice) {
+        const auto link = links.find(voice.first);
+        if (link != links.end() && link->second.station == name) {
+            return false;
+        }
+        if (voice.second != 0) {
+            sound.system->stop(voice.second);
+        }
+        return true;
+    });
+    if (moving && sound.normalSpeed) {
+        std::optional<double> heard;
+        for (const auto& [tv, voice] : playing.voices) {
+            const auto at = sound.system->movieTime(voice);
+            if (!at) {
+                continue;
+            }
+            if (std::abs(*at - playing.clockMs) > kMaxSoundDriftMs) {
+                sound.system->seekMovie(voice, playing.clockMs);
+            } else if (!heard) {
+                heard = at;
+            }
+        }
+        playing.clockMs = heard.value_or(playing.clockMs);
+    }
+    if (!sound.system->ready() || playing.clockMs >= playing.sound->seconds() * 1000) {
+        return;
+    }
+    for (const auto& [tv, link] : links) {
+        if (link.station != name || playing.voices.contains(tv)) {
+            continue;
+        }
+        if (const auto place = sound.placeOf(tv)) {
+            playing.voices[tv] = sound.system->playMovie(playing.sound, tv, *place, sound.volume, playing.clockMs);
+        }
+    }
+}
+
+void TvStations::start(Playing& playing, const std::string& name, const Sound& sound) {
     keepLoading(playing);
+    stopSound(playing, sound);
+    playing.sound.reset();
     playing.movie.reset();
     playing.file.clear();
     playing.decoder = ts2::movie::VideoDecoder{kQuality};
@@ -92,12 +158,12 @@ void TvStations::start(Playing& playing, const std::string& name) {
         const auto file = path->filename().u8string();
         ts2::diag::info("TV: " + name + " plays " + std::string(file.begin(), file.end()));
         // Read off the drawing thread, so a show starting never holds a frame up.
-        playing.loading = std::async(std::launch::async, [p = *path] { return readMovie(p); });
+        playing.loading = std::async(std::launch::async, [p = *path] { return load(p); });
     }
 }
 
 bool TvStations::play(Playing& playing, const std::string& name, double elapsedMs, ts2::sim::World& world, std::optional<int> image,
-                      ts2::render::IRenderer& renderer) {
+                      ts2::render::IRenderer& renderer, const Sound& sound) {
     if (playing.nothingToPlay) {
         return true;
     }
@@ -106,8 +172,10 @@ bool TvStations::play(Playing& playing, const std::string& name, double elapsedM
             return true;
         }
         try {
-            playing.file = playing.loading.get();
-            playing.movie = ts2::movie::read(playing.file);
+            Loaded loaded = playing.loading.get();
+            playing.file = std::move(loaded.file);
+            playing.movie = std::move(loaded.movie);
+            playing.sound = std::move(loaded.sound);
         } catch (const std::exception& e) {
             ts2::diag::warnOnce(std::string("TV: a movie of ") + name + " can't be played: " + e.what());
             playing.nothingToPlay = true;
@@ -116,6 +184,7 @@ bool TvStations::play(Playing& playing, const std::string& name, double elapsedM
     }
     const ts2::movie::Movie& movie = *playing.movie;
     playing.clockMs += elapsedMs;
+    playSound(playing, name, world, elapsedMs > 0, sound);
     const auto target = static_cast<long>(playing.clockMs / std::max<int>(movie.frameMs, kMinFrameMs));
     if (target >= static_cast<long>(movie.frames.size())) {
         const auto& entry = playing.station->entry;
@@ -123,7 +192,7 @@ bool TvStations::play(Playing& playing, const std::string& name, double elapsedM
             world.tvLinks().end(name, [&world](std::int16_t id) { return world.find(id); });
             return false;
         }
-        start(playing, name);
+        start(playing, name, sound);
         return true;
     }
     if (target <= playing.decoded) {
@@ -153,7 +222,8 @@ bool TvStations::play(Playing& playing, const std::string& name, double elapsedM
     return true;
 }
 
-void TvStations::update(ts2::sim::World& world, double elapsedMs, ObjectMaterials& materials, ts2::render::IRenderer& renderer) {
+void TvStations::update(ts2::sim::World& world, double elapsedMs, ObjectMaterials& materials, ts2::render::IRenderer& renderer,
+                        const Sound& sound) {
     std::set<std::string> tuned;
     for (const auto& [tv, link] : world.tvLinks().links()) {
         tuned.insert(link.station);
@@ -165,6 +235,7 @@ void TvStations::update(ts2::sim::World& world, double elapsedMs, ObjectMaterial
             return false;
         }
         keepLoading(p.second);
+        stopSound(p.second, sound);
         return true;
     });
     for (const std::string& name : tuned) {
@@ -177,13 +248,14 @@ void TvStations::update(ts2::sim::World& world, double elapsedMs, ObjectMaterial
         }
         Playing& p = playing_[name];
         p.station = s;
-        start(p, name);
+        start(p, name, sound);
     }
     for (auto it = playing_.begin(); it != playing_.end();) {
-        if (play(it->second, it->first, elapsedMs, world, materials.stationImage(it->first), renderer)) {
+        if (play(it->second, it->first, elapsedMs, world, materials.stationImage(it->first), renderer, sound)) {
             ++it;
         } else {
             keepLoading(it->second);
+            stopSound(it->second, sound);
             it = playing_.erase(it);
         }
     }

@@ -46,7 +46,8 @@ std::optional<render::Vec3> Game::pictureSpot(std::int16_t id) const {
     if (object == nullptr || object->x == ts2::sim::kOffLot || object->y == ts2::sim::kOffLot) {
         return std::nullopt;
     }
-    const float x = static_cast<float>(object->x) / 65536.0f, y = static_cast<float>(object->y) / 65536.0f;
+    // The lot's x and y are the position's y and x.
+    const float x = static_cast<float>(object->y) / 65536.0f, y = static_cast<float>(object->x) / 65536.0f;
     float at[3] = {x, y, lot_.floorHeight(object->level, x, y)};
     lotPlace_.apply(at, true);
     return render::Vec3{at[0], at[1], at[2]};

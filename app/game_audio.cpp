@@ -116,9 +116,10 @@ std::optional<ts2::audio::Vec3> Game::soundPlace(std::int16_t id) const {
     if (object->x == ts2::sim::kOffLot || !lot_.floorHeight) {
         return std::nullopt;
     }
-    // The object's own place (in 1/65536 tiles) at its storey's floor, not its lead tile's.
-    const float x = static_cast<float>(object->x) / 65536.0f;
-    const float y = static_cast<float>(object->y) / 65536.0f;
+    // The object's own place (in 1/65536 tiles) at its storey's floor, not its lead tile's. The lot's x
+    // and y are the position's y and x.
+    const float x = static_cast<float>(object->y) / 65536.0f;
+    const float y = static_cast<float>(object->x) / 65536.0f;
     float at[3] = {x, y, lot_.floorHeight(object->level, x, y)};
     lotPlace_.apply(at, true);
     return ts2::audio::Vec3{at[0], at[1], at[2]};

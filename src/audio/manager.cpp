@@ -28,6 +28,11 @@ bool stealable(Group group, const TrackSettings& settings) {
            !isAny(group, {Group::Stereo, Group::Music, Group::Cinematic, Group::Television, Group::Stitcher});
 }
 
+// Sounds that are only silent past their range. Others stop there, or wait when they loop.
+bool playsAtAnyRange(Group group) {
+    return isAny(group, {Group::Cinematic, Group::Television});
+}
+
 // Speed changes the pitch and volume of these groups only.
 bool followsSpeed(Group group) {
     return group == Group::Sfx || group == Group::Voice;
@@ -362,8 +367,9 @@ Manager::Output Manager::output(Instance& instance, double elapsedMs) {
         instance.primaryGain = distanceGain(d, s.minDistance, s.maxDistance, tuning_.rolloff);
         // Out of range a one-shot ends, a loop waits until its object is near again.
         const bool exempt = s.keepPlaying || isAny(instance.request.group, {Group::Stereo, Group::Stitcher});
-        instance.outOfRange = s.looping && d >= s.maxDistance;
-        if (!s.looping && !exempt && d >= s.maxDistance) {
+        const bool past = d >= s.maxDistance && !playsAtAnyRange(instance.request.group);
+        instance.outOfRange = s.looping && past;
+        if (!s.looping && !exempt && past) {
             instance.stopped = true;
         }
         // The second listener stands at the first, so it only softens the drop.
@@ -400,6 +406,10 @@ Manager::Output Manager::output(Instance& instance, double elapsedMs) {
     if (followsSpeed(instance.request.group)) {
         volume *= tuning_.speedVolume[speed];
         out.pitch *= tuning_.speedPitch[speed];
+    }
+    // Movies run faster at fast speeds here, unlike in the original, so their sound rests there.
+    if (instance.request.group == Group::Television && speed > 2) {
+        volume = 0;
     }
     out.advancing = instance.fade > 0 || target > 0;
     out.mono = channelGains(azimuthRadians, 1)[0];

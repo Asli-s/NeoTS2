@@ -102,6 +102,7 @@ public:
     const CameraOptionsPanel& cameraOptions() const { return cameraOptions_; }
     const GameTipsPanel& gameTips() const { return gameTips_; }
     CreditsPanel& credits() { return credits_; }
+    NotificationStack::Sounds takeNotificationSounds() { return notifications_.takeSounds(); }
     // The live panel's right edge and the top of the part that opens above it. None without the panel.
     std::optional<std::array<int, 2>> livePanelCorner() const;
     // The screen has a new size: what sits at its bottom and right edges moves with them.
@@ -172,7 +173,7 @@ public:
     void hideForFreeCamera(bool hide);
 
     // What a released button asks for.
-    enum class Action { None, Neighborhood, ReturnToNeighborhood, Quit, Save, Pause, Resume, Normal, High, Ultra, LeftLiveMode, BackToLiveMode, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, RewardsOpened, RewardsClosed, SelectSim, TrackSim, CentreOnNeighbor, CloseNotification, SellHeld, HandTool, DesignTool, EyedropperTool, SledgehammerTool, DayNight, TopDownView, CeilingView, Undo, Redo, FloorUp, FloorDown, WallMode, ToggleCeiling, MainMenu, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser };
+    enum class Action { None, Neighborhood, ReturnToNeighborhood, Quit, Save, Pause, Resume, Normal, High, Ultra, LeftLiveMode, BackToLiveMode, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, RewardsOpened, RewardsClosed, SelectSim, TrackSim, CentreOnNeighbor, CentreOnObject, CloseNotification, SellHeld, HandTool, DesignTool, EyedropperTool, SledgehammerTool, DayNight, TopDownView, CeilingView, Undo, Redo, FloorUp, FloorDown, WallMode, ToggleCeiling, MainMenu, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser };
     Action clicked(int window);
     // The puck's camera button held down under the mouse.
     enum class CameraButton { None, RotateLeft, RotateRight, ZoomIn, ZoomOut };
@@ -512,6 +513,9 @@ public:
     void showNotifications(LotLife& life, double realSeconds);
     // The neighbor whose notification picture was clicked (for CentreOnNeighbor).
     std::int16_t clickedNeighbor() const { return clickedNeighbor_; }
+    // The object of the notification picture that was clicked and its type (for CentreOnObject). The
+    // object is 0 when the notification names none.
+    std::pair<std::int16_t, std::uint32_t> clickedObject() const { return clickedObject_; }
     // Removes the notification whose X was clicked.
     void closeClickedNotification(LotLife& life);
 
@@ -796,6 +800,7 @@ private:
     bool dormLimit_ = false;  // a dorm or hotel, which has no eyedropper and sledgehammer
     std::int16_t clickedSim_ = 0;
     std::int16_t clickedNeighbor_ = 0;
+    std::pair<std::int16_t, std::uint32_t> clickedObject_{};
     std::optional<std::int16_t> closedNotification_;
     NotificationStack notifications_;
     ts2::content::TargetPictures notificationPortraits_{ts2::content::readCharacterPortrait, 0};  // whole portraits

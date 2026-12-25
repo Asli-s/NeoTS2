@@ -813,6 +813,10 @@ LotUi::Action LotUi::clicked(int window) {
             clickedNeighbor_ = *click->neighbor;
             return Action::CentreOnNeighbor;
         }
+        if (click->objectType) {
+            clickedObject_ = {click->object.value_or(0), *click->objectType};
+            return Action::CentreOnObject;
+        }
         return Action::None;
     }
     if (wallMenu_ >= 0 && screen_.parent(window) == wallMenu_) {
