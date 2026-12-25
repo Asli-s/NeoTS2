@@ -90,14 +90,15 @@ struct MaterialOverride {
     std::string material;
 };
 
+// A timer On Timer (0x7A) set on the object.
 struct TimerEntry {
-    std::uint32_t value1 = 0;
-    std::uint32_t value2 = 0;
-    std::uint16_t value3 = 0;
-    std::uint32_t value4 = 0;
-    std::int32_t value5 = 0;
-    std::int32_t value6 = 0;
-    std::array<std::int16_t, 8> values{};
+    std::uint32_t id = 0;
+    std::uint32_t tree = 0;
+    std::uint16_t setter = 0;  // object id
+    std::uint32_t flags = 0;   // bit 0 repeats
+    std::int32_t interval = 0;
+    std::int32_t countdown = 0;
+    std::array<std::int16_t, 8> args{};
 };
 
 // Everything after the object data, for versions 0x93 and later.

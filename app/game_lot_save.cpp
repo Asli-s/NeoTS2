@@ -13,6 +13,7 @@
 #include "sim/character_file.hpp"
 #include "sim/create_sim_save.hpp"
 #include "sim/hood_save.hpp"
+#include "sim/house_move.hpp"
 #include "sim/lot_place.hpp"
 #include "sim/lot_save.hpp"
 
@@ -419,6 +420,30 @@ void Game::addInventories(CharacterEdits& edits, const ts2::sim::LotSaveCounts& 
     }
 }
 
+// Someone unlinked from their character keeps only names and pictures in the file, for the family trees.
+void Game::addUnlinkedSims(CharacterEdits& edits) {
+    constexpr std::uint32_t kAgeData = 0xAC598EAC;
+    auto& simulation = lotLife_->simulation();
+    for (const std::int16_t neighbor : simulation.world().unlinkedNeighbors()) {
+        const auto path = simulation.characterFile(neighbor);
+        if (!path) {
+            continue;
+        }
+        const auto edited = edits.files.find(*path);
+        try {
+            ts2::dbpf::PackageImage character = ts2::dbpf::readImage(edited != edits.files.end() ? edited->second : readFile(*path));
+            // Without a look it was already saved this way.
+            if (std::ranges::none_of(character.resources, [](const auto& r) { return r.key.type == kAgeData; })) {
+                continue;
+            }
+            putPacksRecord(character);
+            edits.files[*path] = ts2::dbpf::writeImage(ts2::sim::familyTreeCharacter(std::move(character), installedPacksRecord_));
+        } catch (const std::exception& ex) {
+            ts2::diag::warning("save: the file of an unlinked Sim stays as it was: " + std::string(ex.what()));
+        }
+    }
+}
+
 void Game::dropSavedArchives(const SavedArchives& archives) {
     auto& world = lotLife_->simulation().world();
     for (const std::int16_t owner : archives.deleted) {
@@ -557,6 +582,7 @@ std::string Game::saveLot(bool writeLot) {
         addBios(edits, bios);
         addNames(edits, made);
         addInventories(edits, counts, archives);
+        addUnlinkedSims(edits);
         std::vector<std::filesystem::path> rewritten;
         for (auto& [path, bytes] : edits.files) {
             writer.add(path, std::move(bytes), ts2::content::SaveTarget::Replace);

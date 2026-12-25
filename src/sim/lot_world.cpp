@@ -16,6 +16,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -535,6 +536,15 @@ std::vector<std::string> applySavedState(SimObject& object, const xobj::SavedObj
         for (const auto& e : state.tail->effects) {
             object.savedEffects.push_back({e.name, e.slot, static_cast<std::int32_t>(e.value1), static_cast<std::uint8_t>(e.value2), e.value3});
         }
+        // A broken file could hold any number of timers.
+        if (state.tail->timers.size() > kMaxObjectTimers) {
+            problems.push_back("more saved timers than the engine keeps");
+        }
+        object.timers.clear();
+        for (const auto& timer : state.tail->timers | std::views::take(kMaxObjectTimers)) {
+            object.timers.push_back({timer.countdown, timer.interval, static_cast<std::uint16_t>(timer.tree), timer.flags,
+                                     static_cast<std::uint16_t>(timer.id), static_cast<std::int16_t>(timer.setter), timer.args});
+        }
     } else {
         object.slots.assign(type.containerSlots, 0);
     }
@@ -602,6 +612,20 @@ void freeUnusedObjects(const content::Lot& lot, World& world, LotWorldReport& re
             if (users == 0) {
                 report.leftInUse.push_back(o.id);
             }
+        }
+        return false;
+    });
+}
+
+// BUGFIX: NeoTS2 up to 0.4.4 saved tables that had forgotten the chairs bought into their slots. An
+// object that names a slot its container has empty gets that slot back.
+void refillForgottenSlots(World& world) {
+    constexpr std::size_t kContainerField = 2, kSlotField = 3;
+    world.nextAfter(0, [&](SimObject& o) {
+        SimObject* container = o.data[kContainerField] > 0 ? world.find(o.data[kContainerField]) : nullptr;
+        const auto slot = static_cast<std::size_t>(o.data[kSlotField]);
+        if (container != nullptr && container != &o && slot < container->slots.size() && container->slots[slot] == 0) {
+            container->slots[slot] = o.id;
         }
         return false;
     });
@@ -690,6 +714,7 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         ++report.objects;
         report.threads += object.thread.isRunning();
     }
+    refillForgottenSlots(world);
     freeUnusedObjects(lot, world, report);
     world.orderList(lot.objectMap.order);
     // A step over portal whose id is now free or another type's is forgotten.

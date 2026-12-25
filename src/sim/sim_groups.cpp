@@ -183,6 +183,9 @@ void SimGroups::store(World& world) {
         } else if (entry.token) {
             line = entry.line;
             writeMembers(*entry.token, entry.members);
+            // BUGFIX: The original keeps the old number when a group is deleted and one of the same name
+            // is made in the same visit, so the number the scripts were given names no group.
+            entry.token->properties[kNumber] = entry.number;
         } else if (entry.exists) {
             line = freeLine(world, line);
             if (line == 0) {

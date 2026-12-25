@@ -1308,11 +1308,12 @@ public:
     void removeFamilyTie(std::int16_t a, std::int16_t b);
     // Unlinks neighbor `id`'s character (Generic Sims Call 0x26): it loses its relationships both
     // ways and its family (person data 0x3D), person data 0xA5 marks it unlinked and its type
-    // becomes family-tree-only. Deleting its Sims is the caller's. It lasts for this run only, as
-    // nothing is saved yet.
+    // becomes family-tree-only. Deleting its Sims is the caller's. The next save writes it, and keeps
+    // only the names and pictures in its character file.
     void unlinkNeighbor(std::int16_t id);
     // Whether neighbor `id` was unlinked during this run, which makes it family-tree-only.
     bool unlinkedNeighbor(std::int16_t id) const { return unlinkedNeighbors_.contains(id); }
+    const std::set<std::int16_t>& unlinkedNeighbors() const { return unlinkedNeighbors_; }
     // Makes neighbor `a` neighbor `b`'s `type` (father, mother, spouse, sibling or child), as the game's
     // family ties do, and returns whether every step took. See World::setFamilyTie.
     bool setFamilyTie(std::int16_t a, std::int16_t b, famt::TieType type);

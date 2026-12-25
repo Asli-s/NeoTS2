@@ -1675,6 +1675,14 @@ void savingALotGivesNewObjectsARecord() {
     // It takes the state of the object it is for, its 8 attributes included (a type without a count
     // in OBJD 0x3A has 8), whatever another record of the type kept.
     CHECK(read.attributes.size() == 8 && read.data[0x20] == 55);
+
+    const std::vector<std::uint8_t> cutOff{3, 0, 0, 0, 9};
+    package.resources[4] = ts2::dbpf::storeResource(package.resources[4].key, cutOff);
+    ts2::sim::fillLotPackage(package, world, globals, 0, {}, nullptr);
+    const auto isWeather = [](const ts2::dbpf::StoredResource& r) { return r.key.type == ts2::weather::kType; };
+    const auto weather = std::ranges::find_if(package.resources, isWeather);
+    CHECK(std::ranges::count_if(package.resources, isWeather) == 1);
+    CHECK(weather != package.resources.end() && ts2::weather::parse(ts2::sim::lot_save_detail::bodyOf(*weather)).name == "WeatherInfo for lot ");
 }
 
 // A save writes a business outfit made since the lot loaded with its catalog entry and collection,
@@ -2256,6 +2264,54 @@ void savingALotWritesTheSimsDescriptions() {
           written->personData[0x50] == 55 && written->personData[0x02] == 0);
 }
 
+void aSaveLetsGoOfAnUnlinkedSim() {
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    ts2::dbpf::PackageImage neighborhood;
+    const std::map<std::int16_t, std::vector<std::uint32_t>> lists{{3, {4}}, {4, {3, 6}}, {6, {4}}};
+    for (const auto& [id, list] : lists) {
+        hood->neighborIds.insert(id);
+        hood->neighbors[id].guid = 0x100u + static_cast<std::uint32_t>(id);
+        hood->neighbors[id].personData.assign(231, 0);
+        hood->neighbors[id].personData[0x3D] = 9;
+        hood->neighbors[id].relationshipTable = list;
+        ts2::sdsc::Record record;
+        record.neighborId = id;
+        record.guid = hood->neighbors[id].guid;
+        record.personData[0x3D] = 9;
+        record.relationships = list;
+        neighborhood.resources.push_back(ts2::dbpf::storeResource({ts2::sdsc::kType, 0xFFFFFFFF, static_cast<std::uint32_t>(id), 0}, ts2::sdsc::writeRecord(record)));
+    }
+    using Pair = std::pair<std::int16_t, std::int16_t>;
+    const auto pair = [](int from, int to) { return Pair{static_cast<std::int16_t>(from), static_cast<std::int16_t>(to)}; };
+    for (const auto& [from, to] : {pair(3, 4), pair(4, 3), pair(4, 6), pair(6, 4), pair(6, 3)}) {
+        if (from != 6 || to != 3) {
+            hood->relationships[std::pair{from, to}] = {5};
+        }
+        const auto instance = static_cast<std::uint32_t>(from) << 16 | static_cast<std::uint32_t>(to);
+        neighborhood.resources.push_back(ts2::dbpf::storeResource({ts2::srel::kType, 0xFFFFFFFF, instance, 0}, ts2::srel::writeRecord({{5}})));
+    }
+    for (std::size_t i = 0; i < neighborhood.resources.size(); ++i) {
+        neighborhood.dataOrder.push_back(i);
+    }
+    world.setNeighborhood(hood);
+    world.unlinkNeighbor(3);
+    ts2::sim::fillNeighborhoodPackage(neighborhood, {}, 1, world, {});
+    std::vector<std::uint32_t> relationships;
+    std::map<std::uint32_t, ts2::sdsc::Record> sims;
+    for (const auto& r : neighborhood.resources) {
+        if (r.key.type == ts2::srel::kType) {
+            relationships.push_back(r.key.instance);
+        } else {
+            sims[r.key.instance] = ts2::sdsc::readRecord(r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes).value_or(ts2::sdsc::Record{});
+        }
+    }
+    CHECK(relationships == std::vector<std::uint32_t>({0x40006, 0x60004, 0x60003}));
+    CHECK(sims[3].relationships.empty() && sims[3].personData[0xA5] == 1 && sims[3].personData[0x3D] == 0);
+    CHECK(sims[4].relationships == std::vector<std::uint32_t>({6}) && sims[4].personData[0x3D] == 9);
+    CHECK(sims[6].relationships == std::vector<std::uint32_t>({4}));
+}
+
 // A save writes the weather and season the lot's scripts left into the neighborhood's weather
 // record when the lot is a home, keeping its name. A record of an older version keeps its bytes.
 void savingALotWritesTheWeather() {
@@ -2690,6 +2746,19 @@ void groupsOfSimsAreKept() {
     CHECK(package.resources[1].key.type == ts2::lotrecords::kGroupCounterType &&
           ts2::lotrecords::readGroupCounter(ts2::sim::hoodsave::bodyOf(package.resources[1])) == 5);
     CHECK(!ts2::lotrecords::readGroupCounter(std::vector<std::uint8_t>{1, 0}));
+
+    ts2::dbpf::PackageImage broken;
+    const std::vector<std::uint8_t> cutOff{1, 2, 3};
+    broken.resources.push_back(ts2::dbpf::storeResource({ts2::types::kStringTable, 0xFFFFFFFF, 0x1F4, 0}, cutOff));
+    broken.dataOrder.push_back(0);
+    CHECK(ts2::sim::hoodsave::saveGroups(broken, world) == 0 && broken.resources.size() == 2);
+    CHECK(ts2::sim::hoodsave::bodyOf(broken.resources[0]) == cutOff);
+
+    ts2::sim::SimGroups again(world);
+    again.erase("Outing");
+    CHECK(again.create("Outing", 0xED2FC2F1) && again.number("Outing") == 5);
+    again.store(world);
+    CHECK(kept[0]->properties[1] == 5 && kept[0]->properties[2] == 3);
 
     ts2::sim::World other;
     ts2::sim::SimGroups none(other);
@@ -3730,6 +3799,40 @@ void newCharacterFilesStartFromTheirTemplate() {
     // A file renamed in another case still holds its number.
     const std::vector<std::string> renamed{"n002_user00000.package"};
     CHECK(ts2::sim::newCharacterFileName("N002", renamed) == "N002_User00001");
+}
+
+void aMadeSimsFaceOverlaysComeInAnyOrder() {
+    const auto part = [](std::uint32_t type, std::uint32_t subtype) {
+        ts2::scene::CatalogPart p;
+        p.key.type = type;
+        p.subtype = subtype;
+        return p;
+    };
+    constexpr std::uint32_t kTexture = 0x2C1FD8A1, kMesh = 0x0C1FE246;
+    const auto brows = part(kTexture, 1), eyes = part(kTexture, 3), makeup = part(kTexture, 4), glasses = part(kMesh, 5), other = part(kMesh, 11);
+    using Worn = std::vector<ts2::sim::WornOverlay>;
+    const auto sorted = [](const Worn& worn) {
+        ts2::sim::MadeLookParts parts;
+        ts2::sim::sortFaceOverlays(worn, parts);
+        return parts;
+    };
+    const auto usual = sorted({{&brows, "b"}, {&eyes, "e"}, {&glasses, "g"}, {&makeup, "m"}});
+    CHECK(usual.browFamily == "b" && usual.browFirst && usual.meshOverlays.size() == 1);
+    CHECK((usual.facialHairFamilies == std::vector<std::string>{"m"} && usual.overlayOrder == std::vector<std::string>{"g", "m"}));
+    const auto eyesFirst = sorted({{&eyes, "e"}, {&brows, "b"}});
+    CHECK(eyesFirst.browFamily == "b" && !eyesFirst.browFirst && eyesFirst.overlayOrder.empty());
+    CHECK((sorted({{&makeup, "m"}, {&brows, "b"}}).browFamily == "b"));
+    CHECK((sorted({{&eyes, "e"}}).browFamily.empty() && sorted({}).browFamily.empty()));
+    const auto refused = [&](const Worn& worn) {
+        try {
+            sorted(worn);
+            return false;
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+    };
+    CHECK((refused({{&other, "x"}})));
+    CHECK((refused({{nullptr, "x"}})));
 }
 
 // A made Sim's name is written in each language its names were drawn in, the line between its
@@ -6130,6 +6233,7 @@ std::vector<Test> simulationTests() {
         {"saving a lot adds new relationships", savingALotAddsNewRelationships},
         {"saving a lot writes a newborn's neighborhood records", savingALotWritesANewbornsNeighborhoodRecords},
         {"new character files start from their template", newCharacterFilesStartFromTheirTemplate},
+        {"a made Sim's face overlays come in any order", aMadeSimsFaceOverlaysComeInAnyOrder},
         {"a pet's genes are written in order", aPetsGenesAreWrittenInOrder},
         {"stray pets take a breed's look", strayPetsTakeABreedsLook},
         {"a pet's name text keeps the template's lines", aPetsNameTextKeepsTheTemplatesLines},
@@ -6144,6 +6248,7 @@ std::vector<Test> simulationTests() {
         {"newborn look records cover every age", newbornLookRecordsCoverEveryAge},
         {"a changed look rewrites the age data and its list", aChangedLookRewritesTheAgeDataAndItsList},
         {"a changed look keeps the skeleton", aChangedLookKeepsTheSkeleton},
+        {"a save lets go of an unlinked Sim", aSaveLetsGoOfAnUnlinkedSim},
         {"a grown pet keeps its coat in its file", aGrownPetKeepsItsCoat},
         {"a script-changed look keeps the old list", aScriptChangedLookKeepsTheOldList},
         {"an aged look is saved with its new age", anAgedLookIsSavedWithItsNewAge},

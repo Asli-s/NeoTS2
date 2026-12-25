@@ -88,6 +88,18 @@ struct MadeLookParts {
     std::optional<std::uint32_t> outfitFaceGroup;
 };
 
+// An overlay a made Sim's face wears: its catalog part (none when the catalog lacks it) and its family's GUID.
+struct WornOverlay {
+    const scene::CatalogPart* part = nullptr;
+    std::string family;
+};
+
+// Fills the eyebrows, facial hair, makeup and mesh overlays of `parts` from a face's overlays in any
+// order. A face from Create a Sim's bin or from Make a Child can list its eyes before its eyebrows, and a
+// face can have no eyebrows. The eyes are left out, as the age data names them. Throws
+// std::runtime_error for an overlay of another kind.
+void sortFaceOverlays(std::span<const WornOverlay> worn, MadeLookParts& parts);
+
 // Age flags from `ageFlag` on, youngest first. Empty for a baby or an unknown flag.
 std::vector<std::uint32_t> agesFrom(std::uint32_t ageFlag);
 

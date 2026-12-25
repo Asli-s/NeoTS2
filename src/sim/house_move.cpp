@@ -63,9 +63,13 @@ std::vector<std::uint8_t> familyTreeDefinition(std::vector<std::uint8_t> objd) {
     return objd;
 }
 
+} // namespace
+
 dbpf::PackageImage familyTreeCharacter(dbpf::PackageImage character, std::span<const std::uint8_t> installedPacks) {
+    constexpr std::uint32_t kAlsoKept = 0x5B12BF90;  // not known yet what it holds, no shipped Sim has one
     dbpf::removeResources(character, [](const dbpf::ResourceKey& key) {
-        return key.type != types::kObjectDefinition && key.type != objf::kType && key.type != types::kCatalogString && key.type != types::kImage;
+        return key.type != types::kObjectDefinition && key.type != objf::kType && key.type != types::kCatalogString && key.type != types::kImage &&
+               key.type != kAlsoKept;
     });
     for (dbpf::StoredResource& r : character.resources) {
         if (r.key.type == types::kObjectDefinition) {
@@ -75,6 +79,8 @@ dbpf::PackageImage familyTreeCharacter(dbpf::PackageImage character, std::span<c
     putInstalledPacks(character, installedPacks);
     return character;
 }
+
+namespace {
 
 struct StoredSim {
     dbpf::StoredResource* stored = nullptr;

@@ -232,6 +232,32 @@ int ageNumber(std::uint32_t ageFlag) {
 
 } // namespace
 
+void sortFaceOverlays(std::span<const WornOverlay> worn, MadeLookParts& parts) {
+    constexpr std::uint32_t kFacialHair = 0, kEyebrows = 1, kEyes = 3, kGlasses = 5, kTextureOverlayType = 0x2C1FD8A1,
+                            kMeshOverlayType = 0x0C1FE246;
+    bool eyesListed = false;
+    for (const auto& [part, family] : worn) {
+        const bool texture = part != nullptr && part->key.type == kTextureOverlayType;
+        if (texture && part->subtype == kEyes) {
+            eyesListed = true;
+            continue;
+        }
+        if (texture && part->subtype == kEyebrows && parts.browFamily.empty()) {
+            parts.browFamily = family;
+            parts.browFirst = !eyesListed;
+            continue;
+        }
+        if (texture) {
+            parts.facialHairFamilies.push_back(family);
+        } else if (part != nullptr && part->key.type == kMeshOverlayType && (part->subtype == kFacialHair || part->subtype == kGlasses)) {
+            parts.meshOverlays.push_back({part->key, family, part->category});
+        } else {
+            throw std::runtime_error("a made Sim's face overlay isn't facial hair, makeup or glasses");
+        }
+        parts.overlayOrder.push_back(family);
+    }
+}
+
 std::vector<std::uint32_t> agesFrom(std::uint32_t ageFlag) {
     static constexpr std::array<std::uint32_t, 6> kOrder{0x01, 0x02, 0x04, 0x40, 0x08, 0x10};
     const auto it = std::find(kOrder.begin(), kOrder.end(), ageFlag);

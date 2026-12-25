@@ -944,6 +944,7 @@ private:
     void addBios(CharacterEdits& edits, const std::map<std::int16_t, std::string>& bios);
     void addNames(CharacterEdits& edits, const ts2::sim::NewCharacterFiles& made);
     void addInventories(CharacterEdits& edits, const ts2::sim::LotSaveCounts& counts, SavedArchives& archives);
+    void addUnlinkedSims(CharacterEdits& edits);
     void dropSavedArchives(const SavedArchives& archives);
     void readCharactersAgain(const std::vector<std::filesystem::path>& files);
     // The effects each object plays now, for a save (see TypeOwners::runningEffects).

@@ -141,6 +141,24 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
             }
         }
     }
+    // A Sim unlinked from its character loses its relationships both ways. A record neither Sim's list
+    // names stays, as the game leaves it.
+    std::set<std::uint32_t> unlinkedRelationships;
+    if (sims) {
+        const auto lists = [&world](std::int16_t from, std::int16_t to) {
+            const SavedNeighbor* neighbor = world.neighbor(from);
+            return neighbor != nullptr && std::ranges::any_of(neighbor->relationshipTable, [to](std::uint32_t id) { return static_cast<std::int16_t>(id) == to; });
+        };
+        changed.insert(world.unlinkedNeighbors().begin(), world.unlinkedNeighbors().end());
+        for (const auto& [instance, at] : relationshipRecords) {
+            const auto from = static_cast<std::int16_t>(instance >> 16), to = static_cast<std::int16_t>(instance & 0xFFFF);
+            if ((world.unlinkedNeighbor(from) || world.unlinkedNeighbor(to)) && world.neighborRelationshipValues(from, to) == nullptr &&
+                (lists(from, to) || lists(to, from))) {
+                unlinkedRelationships.insert(instance);
+                changed.insert(from);
+            }
+        }
+    }
     // The neighborhood's weather and season take those of the home last played. A record the game would
     // not write back the same way (an older version, or extra bytes) keeps its bytes.
     for (dbpf::StoredResource& resource : hood.resources) {
@@ -307,6 +325,9 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
     }
     for (const std::uint32_t family : world.removedFamilies()) {
         removeHousehold(hood, family);
+    }
+    if (!unlinkedRelationships.empty()) {
+        dbpf::removeResources(hood, [&](const dbpf::ResourceKey& key) { return key.type == srel::kType && unlinkedRelationships.contains(key.instance); });
     }
     counts.groupNames = hoodsave::saveGroups(hood, world);
     counts.wants = hoodsave::saveWants(hood, world, leftOut);

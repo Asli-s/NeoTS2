@@ -1,5 +1,6 @@
 #include "sim/hood_save_detail.hpp"
 
+#include "diag/log.hpp"
 #include "formats/datatables.hpp"
 #include "formats/famt.hpp"
 #include "formats/lot_records.hpp"
@@ -225,34 +226,47 @@ void putHoodResource(dbpf::PackageImage& hood, std::uint32_t type, std::uint32_t
     hood.dataOrder.push_back(hood.resources.size() - 1);
 }
 
-} // namespace
-
-int saveGroups(dbpf::PackageImage& hood, const World& world) {
+// Writes the changed lines of the neighborhood's table of group names. A table that can't be read stays
+// as it is and this is false, so the rest of the save goes on.
+bool saveGroupNames(dbpf::PackageImage& hood, const std::set<int>& lines, const std::vector<std::string>& names) {
     constexpr std::uint32_t kGroupNames = 0x1F4;
-    const SavedNeighborhood* saved = world.savedNeighborhood();
-    if (saved == nullptr) {
-        return 0;
-    }
-    const auto& lines = world.changedGroupNames();
-    if (!lines.empty()) {
+    str::StringTable table;
+    try {
         std::vector<std::uint8_t> body;
         for (const dbpf::StoredResource& resource : hood.resources) {
             if (resource.key.type == types::kStringTable && resource.key.instance == kGroupNames) {
                 body = bodyOf(resource);
             }
         }
-        str::StringTable table = body.empty() ? str::StringTable{} : str::parse(body);
-        for (const int line : lines) {
-            const auto place = static_cast<std::size_t>(line - 1);
-            auto record = str::withText(table, str::textLanguage(), place, saved->groupNames.at(place));
-            table.entries = std::move(record.entries);
+        if (!body.empty()) {
+            table = str::parse(body);
         }
-        putHoodResource(hood, types::kStringTable, kGroupNames, str::writeRecord({table.name, table.entries}));
+    } catch (const std::exception& ex) {
+        diag::warning(std::string("save: the table of group names can't be read, so changed names aren't saved: ") + ex.what());
+        return false;
     }
+    for (const int line : lines) {
+        const auto place = static_cast<std::size_t>(line - 1);
+        auto record = str::withText(table, str::textLanguage(), place, names.at(place));
+        table.entries = std::move(record.entries);
+    }
+    putHoodResource(hood, types::kStringTable, kGroupNames, str::writeRecord({table.name, table.entries}));
+    return true;
+}
+
+} // namespace
+
+int saveGroups(dbpf::PackageImage& hood, const World& world) {
+    const SavedNeighborhood* saved = world.savedNeighborhood();
+    if (saved == nullptr) {
+        return 0;
+    }
+    const auto& lines = world.changedGroupNames();
+    const bool written = !lines.empty() && saveGroupNames(hood, lines, saved->groupNames);
     if (world.groupNumberChanged()) {
         putHoodResource(hood, lotrecords::kGroupCounterType, 0, lotrecords::writeGroupCounter(saved->nextGroupNumber.value_or(1)));
     }
-    return static_cast<int>(lines.size());
+    return written ? static_cast<int>(lines.size()) : 0;
 }
 
 namespace {

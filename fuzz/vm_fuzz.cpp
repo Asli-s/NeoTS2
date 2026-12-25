@@ -386,7 +386,7 @@ private:
             if (at == owner->timers.end()) {
                 continue;
             }
-            if (fired.repeats && again) {
+            if ((fired.flags & sim::ObjectTimer::kRepeats) != 0 && again) {
                 at->countdown = fired.interval;
                 ++i;
             } else {

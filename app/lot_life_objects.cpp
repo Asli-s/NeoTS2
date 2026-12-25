@@ -223,10 +223,12 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
             const auto container = std::find_if(scene.placedObjects.begin(), scene.placedObjects.end(),
                                                 [&](const ts2::scene::PlacedObject& c) { return c.object == static_cast<std::uint32_t>(now.container); });
             if (container != scene.placedObjects.end() && container->instance < scene.instances.size()) {
-                place = slotPlace(*container, static_cast<std::size_t>(now.slot), scene).value_or(standingPlace(*container, scene));
+                auto inSlot = slotPlace(*container, static_cast<std::size_t>(now.slot), scene);
+                if (!inSlot && now.slot >= 0) {
+                    inSlot = partSlot(now.container, static_cast<std::size_t>(now.slot), scene);
+                }
+                place = inSlot.value_or(standingPlace(*container, scene));
             } else if (const auto onPart = now.slot >= 0 ? partSlot(now.container, static_cast<std::size_t>(now.slot), scene) : std::nullopt) {
-                // A multi-tile part has no model of its own: what is on the far end of a dining table
-                // sits at that part's slot in the lead's model.
                 place = *onPart;
             } else {
                 continue;
@@ -396,9 +398,10 @@ void LotLife::relayRug(ts2::scene::Scene& scene, const ts2::scene::PlacedObject&
     changedInstances_.push_back(placed.instance);
 }
 
-// Where container slot `slot` of a multi-tile part without a model of its own holds what is in it:
-// at the bone of the part's slot in its lead's model, as the lead draws the whole object. None for
-// other objects, and when the lead's model has no such bone.
+// Where container slot `slot` of a multi-tile part without a model of its own holds what is in it (a
+// plate on the far end of a dining table, a chair at a card table): at the bone of the part's slot in
+// its lead's model, as the lead draws the whole object. None for other objects, and when the lead's
+// model has no such bone. A part bought since the lot opened is among the placed objects even so.
 std::optional<ts2::scene::Transform> LotLife::partSlot(std::int16_t part, std::size_t slot, const ts2::scene::Scene& scene) {
     const auto* object = sim_->world().find(part);
     if (object == nullptr || object->data[ts2::sim::kLeadTileField] == part) {

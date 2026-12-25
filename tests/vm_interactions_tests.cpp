@@ -12,6 +12,8 @@
 #include "sim/find_best_interaction.hpp"
 #include "sim/game_sort.hpp"
 #include "sim/hood_save_detail.hpp"
+#include "sim/lot_world.hpp"
+#include "sim/object_turn.hpp"
 #include "sorted_choices_data.hpp"
 #include "sorted_wants_data.hpp"
 
@@ -2908,6 +2910,43 @@ void idleForInputTestsWhatStarts() {
     CHECK(fridge.attributes[0] == 3 && fridge.attributes[2] == 1);
 }
 
+void savedTimersComeBack() {
+    MemoryCodeSource code;
+    ts2::sim::World world;
+    auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+    ts2::xobj::SavedObject saved;
+    saved.tail.emplace();
+    saved.tail->timers.assign(300, {7, 0x2001, 12, 1, 60, 25, {1, 2, 3}});
+    ts2::sim::ObjectType type;
+    type.group = kObjectGroup;
+    type.definition = typed(kChairGuid);
+    CHECK(ts2::sim::applySavedState(chair, saved, code, type).size() == 1 && chair.timers.size() == ts2::sim::kMaxObjectTimers);
+    const auto& timer = chair.timers.front();
+    CHECK(timer.id == 7 && timer.tree == 0x2001 && timer.setter == 12 && timer.flags == ts2::sim::ObjectTimer::kRepeats);
+    CHECK(timer.interval == 60 && timer.countdown == 25 && timer.args[2] == 3);
+}
+
+void countsGoDownInAnObjectsTurn() {
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+    CHECK(ts2::sim::countsWhileAsleep(sim) && !ts2::sim::countsWhileAsleep(chair));
+    chair.data[0x57] = 2;
+    CHECK(!ts2::sim::countsWhileAsleep(chair));
+    chair.data[0x19] = 1;
+    CHECK(ts2::sim::countsWhileAsleep(chair));
+    ts2::sim::countTicksDown(chair);
+    CHECK(chair.data[0x19] == 0 && chair.data[0x57] == 1);
+    ts2::sim::countTicksDown(chair);
+    ts2::sim::countTicksDown(chair);
+    CHECK(chair.data[0x19] == 0 && chair.data[0x57] == 0);
+    CHECK(!ts2::sim::isSwitchedOff(chair));
+    chair.data[0x38] = 0x08;
+    CHECK(!ts2::sim::isSwitchedOff(chair));
+    chair.data[0x38] = 0x04;
+    CHECK(ts2::sim::isSwitchedOff(chair));
+}
+
 void onTimerSetsChangesAndRemovesTimers() {
     Instruction set;
     set.opcode = 0x007A;
@@ -2933,11 +2972,11 @@ void onTimerSetsChangesAndRemovesTimers() {
     CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::True && chair.timers.size() == 1);
     const auto& timer = chair.timers.front();
     CHECK(timer.id == 1 && sim.thread.temps[0] == 1 && timer.setter == sim.id && timer.tree == 0x2001);
-    CHECK(timer.countdown == 5 && timer.interval == 5 && timer.repeats);
+    CHECK(timer.countdown == 5 && timer.interval == 5 && timer.flags == ts2::sim::ObjectTimer::kRepeats);
     CHECK(timer.args[0] == 11 && timer.args[1] == 22 && timer.args[2] == 33 && timer.args[3] == 0);
 
     CHECK(vm.run(sim, kObjectGroup, 0x1101).outcome == Outcome::True);
-    CHECK(timer.interval == 9 && timer.countdown == 9 && !timer.repeats && timer.setter == sim.id);
+    CHECK(timer.interval == 9 && timer.countdown == 9 && timer.flags == ts2::sim::ObjectTimer::kStartedOver && timer.setter == sim.id);
     CHECK(vm.run(sim, kObjectGroup, 0x1102).outcome == Outcome::True && chair.timers.empty());
     // Another set gets a new id.
     CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::True && chair.timers.size() == 1 && sim.thread.temps[0] == 2);
@@ -4905,6 +4944,8 @@ std::vector<Test> vmInteractionTests() {
         {"queued interactions show and cancel", queuedInteractionsShowAndCancel},
         {"linked interactions drop each other", linkedInteractionsDropEachOther},
         {"On Timer sets, changes and removes timers", onTimerSetsChangesAndRemovesTimers},
+        {"saved timers come back", savedTimersComeBack},
+        {"counts go down in an object's turn", countsGoDownInAnObjectsTurn},
         {"Message runs the receiver's handler on me", messageRunsTheReceiversHandlerOnMe},
         {"Message can go to objects indoors or outdoors", messageCanGoIndoorsOrOutdoors},
         {"Find Best Object picks the best rated nearest", findBestObjectPicksTheBestRatedNearest},

@@ -268,9 +268,8 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
 
 // Generic Sims Call 0x26: the neighbor in temp 0 is unlinked from its character when its Sim has a
 // character file of its own and isn't unlinked yet (person data 0xA5). Every Sim of its type on the
-// lot is deleted, then World::unlinkNeighbor does the rest. The game also removes the character
-// file's resources, which waits for saving, and sends message 0x9E, whose readers are not known
-// yet. Always true, for an unknown neighbor too.
+// lot is deleted, then World::unlinkNeighbor does the rest. The game also sends message 0x9E, whose
+// readers are not known yet. Always true, for an unknown neighbor too.
 bool Execution::unlinkCharacter() {
     constexpr std::size_t kUnlinkedPersonData = 0xA5;
     const std::int16_t id = thread_.temps[0];

@@ -2968,7 +2968,7 @@ bool Execution::onTimer(const bhav::Instruction& in, Frame& f) {
         if (const auto timer = byId(); timer != timers.end()) {
             timer->tree = tree;
             timer->interval = time;
-            timer->repeats = (flags & 0x02) != 0;
+            timer->flags = (flags & 0x02 ? ObjectTimer::kRepeats : 0) | (flags & 0x04 ? ObjectTimer::kStartedOver : 0);
             if (flags & 0x04) {
                 timer->countdown = time;
             }
@@ -2988,7 +2988,7 @@ bool Execution::onTimer(const bhav::Instruction& in, Frame& f) {
     timer.countdown = time;
     timer.interval = time;
     timer.tree = tree;
-    timer.repeats = (flags & 0x02) != 0;
+    timer.flags = flags & 0x02 ? ObjectTimer::kRepeats : 0;
     timer.setter = me().id;
     if (flags & 0x01) {
         std::copy_n(f.params.begin(), std::min(f.params.size(), timer.args.size()), timer.args.begin());

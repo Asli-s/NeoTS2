@@ -274,6 +274,9 @@ void BuyHand::takeNew(LotLife& lot, std::optional<LotLife::HandSpot> at) {
     // It stands at no spot until its first test.
     lot.handSettle(carried_);
     if (at) {
+        // The last one may fill the slot at that spot, so this one looks for its own.
+        at->container = 0;
+        at->slot = -1;
         lastSpot_ = std::array<float, 3>{at->x, at->y, static_cast<float>(at->storey)};
         place(lot, *at, *at);
     } else {

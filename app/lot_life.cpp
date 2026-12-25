@@ -202,11 +202,9 @@ void placeSim(ts2::scene::Actor& actor, const ts2::sim::World& world, const ts2:
                 return;
             }
         }
-        if (container == scene.placedObjects.end()) {
-            if (const auto at = partSlot(holder, slot)) {
-                actor.place = *at;
-                return;
-            }
+        if (const auto at = partSlot(holder, slot)) {
+            actor.place = *at;
+            return;
         }
     }
     const float x = frame.y;  // the lot's x and y are the position's y and x
@@ -1015,6 +1013,9 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
         });
         if (container != scene.placedObjects.end() && container->instance < scene.instances.size()) {
             hung = slotPlace(*container, static_cast<std::size_t>(holderSlot.second), scene);
+        }
+        if (!hung) {
+            hung = partSlot(holderSlot.first, static_cast<std::size_t>(holderSlot.second), scene);
         }
     }
     for (auto& s : own.started) {

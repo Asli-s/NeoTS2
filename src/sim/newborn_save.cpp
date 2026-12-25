@@ -286,8 +286,6 @@ NewCharacterFile petFile(LotSimulation& simulation, scene::Assets& assets, const
 NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, const scene::OutfitCatalog& outfits, const scene::MadeLook& look,
                           const std::filesystem::path& hoodFolder, CharacterFolder& folder, std::int16_t id, std::uint32_t group,
                           bool laterAges) {
-    constexpr std::uint32_t kFacialHair = 0, kEyebrows = 1, kEyes = 3, kGlasses = 5, kTextureOverlayType = 0x2C1FD8A1,
-                            kMeshOverlayType = 0x0C1FE246;
     const SavedNeighbor* neighbor = simulation.world().neighbor(id);
     if (neighbor == nullptr) {
         throw std::runtime_error("a made Sim that isn't in the neighborhood");
@@ -296,8 +294,7 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
         throw std::runtime_error(std::format("a made Sim's look isn't fully made yet (neighbor {}, made in outfit 0x{:08X}): {}", id,
                                              neighbor->madeAs ? neighbor->madeAs->outfit : 0u, look.problems.front()));
     }
-    // Its overlays are its eyebrows, eyes, any facial hair and glasses, as Make New Character picks
-    // them. The overlays are the catalog's face overlays, not its parts.
+    // The look's overlays are the catalog's face overlays, not its parts.
     const auto partOf = [&](std::size_t i) -> const scene::CatalogPart* {
         const auto& key = look.faceOverlays[i];
         const auto it = std::find_if(outfits.faceOverlays.begin(), outfits.faceOverlays.end(), [&](const scene::CatalogPart& p) {
@@ -315,46 +312,28 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
         return family->second;
     };
     const auto familyOf = [&](std::size_t i) { return familyOfKey(look.faceOverlays[i]); };
-    const auto subtypeIs = [&](std::size_t i, std::uint32_t subtype) {
-        const scene::CatalogPart* part = partOf(i);
-        return part != nullptr && part->subtype == subtype && part->key.type == kTextureOverlayType;
-    };
-    // A Sim wearing an outfit's own face wears no drawn overlays.
-    if (!look.outfitFaceGroup && (look.faceOverlays.size() < 2 || !subtypeIs(0, kEyebrows) || !subtypeIs(1, kEyes))) {
-        throw std::runtime_error("a made Sim's face overlays aren't its eyebrows and eyes");
+    MadeLookParts parts;
+    std::vector<WornOverlay> worn;
+    for (std::size_t i = 0; i < look.faceOverlays.size(); ++i) {
+        worn.push_back({partOf(i), familyOf(i)});
     }
-    std::vector<std::string> facialHair, overlayOrder;
-    std::vector<MadeLookParts::MeshOverlay> meshOverlays;
-    for (std::size_t i = 2; i < look.faceOverlays.size(); ++i) {
-        const scene::CatalogPart* part = partOf(i);
-        const std::string family = familyOf(i);
-        if (part != nullptr && part->key.type == kTextureOverlayType && part->subtype != kEyebrows && part->subtype != kEyes) {
-            facialHair.push_back(family);
-        } else if (part != nullptr && part->key.type == kMeshOverlayType && (part->subtype == kFacialHair || part->subtype == kGlasses)) {
-            meshOverlays.push_back({part->key, family, part->category});
-        } else {
-            throw std::runtime_error("a made Sim's face overlay isn't facial hair, makeup or glasses");
-        }
-        overlayOrder.push_back(family);
+    sortFaceOverlays(worn, parts);
+    // A Sim wearing an outfit's own face wears no drawn eyebrows.
+    if (look.outfitFaceGroup) {
+        parts.browFamily.clear();
     }
     for (const auto& piece : scene::wornJewelry(outfits, scene::jewelryLists(look.data))) {
         const std::string family = familyOfKey(piece.piece);
-        meshOverlays.push_back({piece.piece, family, piece.outfits});
-        overlayOrder.push_back(family);
+        parts.meshOverlays.push_back({piece.piece, family, piece.outfits});
+        parts.overlayOrder.push_back(family);
     }
-    const std::string browFamily = look.outfitFaceGroup ? std::string() : familyOf(0);
     FileStart start = fileStart(simulation, hoodFolder, folder, id, *neighbor);
     takeNames(simulation, id, start.character);
-    MadeLookParts parts;
     parts.data = look.data;
     parts.faceFamily = look.faceFamily;
     parts.faceShape = look.faceShape;
     parts.outfitFaceGroup = look.outfitFaceGroup;
-    parts.browFamily = browFamily;
-    parts.facialHairFamilies = std::move(facialHair);
     parts.laterAges = laterAges;
-    parts.meshOverlays = std::move(meshOverlays);
-    parts.overlayOrder = std::move(overlayOrder);
     parts.group = group;
     parts.materialCounter = neighbor->guid;
     parts.takenMaterials = folder.materials;

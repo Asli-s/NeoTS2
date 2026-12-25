@@ -38,6 +38,7 @@
 #include "sim/memories.hpp"
 #include "sim/object_footprint.hpp"
 #include "sim/object_reset.hpp"
+#include "sim/object_turn.hpp"
 #include "sim/overlay_events.hpp"
 #include "sim/pie_menu.hpp"
 #include "sim/recolour_rows.hpp"
@@ -2647,14 +2648,6 @@ bool LotSimulation::settleFailedRun(std::int16_t id) {
     return true;
 }
 
-// Object data 0x19, the lockout, counts ticks. Find Best Object skips an object while it is above 0.
-void LotSimulation::countDownLockout(std::int16_t id) {
-    constexpr std::size_t kLockoutField = 0x19;
-    if (SimObject* o = world_.find(id); o != nullptr && o->data[kLockoutField] > 0) {
-        --o->data[kLockoutField];
-    }
-}
-
 // A Sim whose sight another Sim enters or leaves runs "CT - Visible People List Changed" with that
 // Sim's id, 1 when it left and 1 when it left the lot or the storey. The tree makes it glance over.
 void LotSimulation::noticePeople(SimObject& sim) {
@@ -2683,11 +2676,17 @@ void LotSimulation::stepObject(std::int16_t id) {
     object->inViewStale = true;
     // A thread that waits n ticks runs again on the n-th tick after: a Sleep of 1 goes on next tick.
     if (object->thread.sleepTicks > 0 && --object->thread.sleepTicks > 0) {
+        if (countsWhileAsleep(*object)) {
+            countTicksDown(*object);
+        }
         motiveUpdate_.tick(*object, static_cast<std::int64_t>(ticks_));
         noticePeople(*object);
         return;
     }
     const RunResult r = vm_.resume(*object);
+    if (SimObject* ran = world_.findIncludingRemoved(id); ran != nullptr) {
+        countTicksDown(*ran);
+    }
     if (r.outcome != Outcome::Sleeping) {
         note(r, id);
     }
@@ -3049,7 +3048,7 @@ void LotSimulation::runTimers(std::int16_t id) {
         if (at == after.end()) {
             continue;  // the tree removed it itself
         }
-        if (fired.repeats && again) {
+        if ((fired.flags & ObjectTimer::kRepeats) != 0 && again) {
             at->countdown = fired.interval;
         } else {
             after.erase(at);
@@ -3092,7 +3091,7 @@ void LotSimulation::tick() {
     const std::int16_t last = world_.highestId();
     for (int i = 1; i <= last; ++i) {
         const auto id = static_cast<std::int16_t>(i);
-        if (world_.findIncludingRemoved(id) == nullptr) {
+        if (const SimObject* o = world_.findIncludingRemoved(id); o == nullptr || isSwitchedOff(*o)) {
             continue;
         }
         // The destinations a Sim made to make way go once nothing uses them, checked as its tick
@@ -3100,7 +3099,6 @@ void LotSimulation::tick() {
         if (SimObject* o = world_.find(id); o != nullptr && !o->destinations.empty()) {
             cleanUpDestinations(world_, *o, false);
         }
-        countDownLockout(id);
         stepObject(id);
         runTimers(id);
         if (SimObject* o = world_.findIncludingRemoved(id); o != nullptr && o->removed && !o->destinations.empty()) {
@@ -3242,7 +3240,7 @@ void LotSimulation::pausedPass() {
     for (int i = 1; i <= last; ++i) {
         const auto id = static_cast<std::int16_t>(i);
         SimObject* o = world_.find(id);
-        if (o == nullptr || !o->runsWhilePaused) {
+        if (o == nullptr || !o->runsWhilePaused || isSwitchedOff(*o)) {
             continue;
         }
         // Its make-way destinations are kept up as in a tick (the game runs the same tick here).

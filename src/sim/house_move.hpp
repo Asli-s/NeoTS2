@@ -42,6 +42,11 @@ struct CatalogHouse {
 CatalogHouse packHouse(dbpf::PackageImage lot, const MoveHood& hood, const dbpf::PackageImage& hoodPackage, std::int32_t id, std::uint8_t language,
                        std::span<const std::uint8_t> installedPacks, const HouseholdFiles* household, const std::atomic<bool>& stop);
 
+// The character file of a Sim who from now on exists only in family trees, as the game leaves it: its
+// names, bio, pictures, object definition and functions, and `installedPacks`, the record of the packs
+// it was saved with. Throws std::runtime_error for a definition that is too short.
+dbpf::PackageImage familyTreeCharacter(dbpf::PackageImage character, std::span<const std::uint8_t> installedPacks);
+
 // What stays of a household whose house moved to the catalog.
 struct MovedHousehold {
     std::uint32_t family = 0;

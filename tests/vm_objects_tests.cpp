@@ -7649,6 +7649,35 @@ void missingTypesLoadAsTheirFallback() {
     CHECK(world.find(5) == nullptr && world.find(6) == nullptr);
 }
 
+void forgottenSlotsAreRefilledAtLoad() {
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+    ts2::content::Lot lot;
+    const auto add = [&](std::uint32_t id, std::int16_t container, std::int16_t slot, std::vector<std::int16_t> slots) {
+        ts2::content::LotObject saved;
+        saved.id = id;
+        saved.type = ts2::objt::Entry{};
+        saved.type->guid = kFridgeGuid;
+        saved.state.data[2] = container;
+        saved.state.data[3] = slot;
+        saved.state.tail.emplace();
+        saved.state.tail->slots.marker = -101;
+        saved.state.tail->slots.values = std::move(slots);
+        lot.objects.push_back(saved);
+    };
+    add(1, 0, -1, {0, 7});
+    add(2, 1, 0, {});
+    add(3, 1, 1, {});
+    add(4, 1, 0, {});
+    add(5, 1, 6, {});
+    add(6, 1, -1, {});
+    add(7, 1, 1, {});
+    add(8, 9, 0, {});
+    ts2::sim::World world;
+    ts2::sim::buildWorld(lot, code, world);
+    CHECK((world.find(1)->slots == std::vector<std::int16_t>{2, 7}));
+}
+
 void objectsLeftInUseAreFreedAtLoad() {
     constexpr std::uint32_t kSim = 0x7FD96B54;
     MemoryCodeSource code;
@@ -8273,6 +8302,7 @@ std::vector<Test> vmObjectTests() {
         {"an empty graphic row keeps the made model", emptyGraphicRowKeepsTheMadeModel},
         {"missing types load as their fallback, never the debug hug", missingTypesLoadAsTheirFallback},
         {"objects left in use are freed at load", objectsLeftInUseAreFreedAtLoad},
+        {"forgotten slots are refilled at load", forgottenSlotsAreRefilledAtLoad},
         {"loaded Placeholders and TemplatePersons are kept until unload", loadedPlaceholdersAreKeptUntilUnload},
         {"loaded objects keep their saved attributes", loadedObjectsKeepTheirSavedAttributes},
         {"a made person keeps its points and sign", madePersonKeepsItsPointsAndSign},

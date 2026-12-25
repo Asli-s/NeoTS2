@@ -493,6 +493,10 @@ xobj::SavedObject objectRecord(const xobj::SavedObject& loaded, const SimObject&
                 tail.materials.push_back({r.model, r.subset, r.material});
             }
         }
+        tail.timers.clear();
+        for (const ObjectTimer& t : object.timers) {
+            tail.timers.push_back({t.id, t.tree, static_cast<std::uint16_t>(t.setter), t.flags, t.interval, t.countdown, t.args});
+        }
         tail.token.guid = object.token.guid;
         tail.token.flags = object.token.flags;
         tail.token.value1 = object.token.value1;

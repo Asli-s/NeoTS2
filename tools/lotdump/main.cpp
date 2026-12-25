@@ -86,6 +86,10 @@ int showObject(const std::filesystem::path& path, std::uint32_t id) {
             for (std::size_t i = 0; i < s.tail->strings.size(); ++i) {
                 std::printf("  string %zu: %s\n", i, s.tail->strings[i].c_str());
             }
+            for (const auto& t : s.tail->timers) {
+                std::printf("  timer %u: tree 0x%04X, set by %d, flags %u, every %d ticks, %d left\n", t.id, t.tree, t.setter, t.flags, t.interval,
+                            t.countdown);
+            }
             for (const auto& m : s.tail->materials) {
                 std::printf("  material: resource %s, subset %s, material %s\n", m.resource.c_str(), m.subset.c_str(),
                             m.material.c_str());

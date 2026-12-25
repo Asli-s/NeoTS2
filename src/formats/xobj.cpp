@@ -199,13 +199,13 @@ Tail readTail(BinaryReader& r, std::uint32_t version, RecordKind kind, bool full
         const std::size_t timers = r.checkedCount(r.u32(), kTimerEntrySize);
         for (std::size_t i = 0; i < timers; ++i) {
             TimerEntry e;
-            e.value1 = r.u32();
-            e.value2 = r.u32();
-            e.value3 = r.u16();
-            e.value4 = r.u32();
-            e.value5 = r.i32();
-            e.value6 = r.i32();
-            for (auto& v : e.values) {
+            e.id = r.u32();
+            e.tree = r.u32();
+            e.setter = r.u16();
+            e.flags = r.u32();
+            e.interval = r.i32();
+            e.countdown = r.i32();
+            for (auto& v : e.args) {
                 v = r.i16();
             }
             t.timers.push_back(e);
@@ -683,13 +683,13 @@ void writeTail(Writer& w, const Tail& t, RecordKind kind) {
 
     w.u32(static_cast<std::uint32_t>(t.timers.size()));
     for (const TimerEntry& e : t.timers) {
-        w.u32(e.value1);
-        w.u32(e.value2);
-        w.u16(e.value3);
-        w.u32(e.value4);
-        w.i32(e.value5);
-        w.i32(e.value6);
-        w.shorts(e.values);
+        w.u32(e.id);
+        w.u32(e.tree);
+        w.u16(e.setter);
+        w.u32(e.flags);
+        w.i32(e.interval);
+        w.i32(e.countdown);
+        w.shorts(e.args);
     }
 
     if (kind == RecordKind::ObjectWithMaterial) {

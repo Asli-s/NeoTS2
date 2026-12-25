@@ -4126,7 +4126,7 @@ void savedObjectsWriteBack() {
     t.effects = {{"glow", "slot", 1, 2, 3}};
     t.materials = {{"res", "subset", "mat"}};
     TimerEntry timer;
-    timer.value3 = 4;
+    timer.setter = 4;
     t.timers = {timer};
     o.tail = t;
     for (const RecordKind kind : {RecordKind::Object, RecordKind::ObjectWithMaterial, RecordKind::Person}) {
