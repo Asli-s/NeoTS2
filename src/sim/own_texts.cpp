@@ -29,14 +29,18 @@ std::string ownDescription(const SimObject& object) { return textOf(object, kDes
 
 std::string descriptionNote(const SimObject& object) { return textOf(object, kNote); }
 
-void setOwnTexts(SimObject& object, std::string name, std::string description) {
+void setOwnName(SimObject& object, std::string name) {
     DataTable& table = object.dataTables[kSalesInfo];
     if (table.name.empty()) {
         table.name = kSalesInfoName;
     }
     table.values[DataValue::ofInt(kName)] = DataValue::ofString(std::move(name));
-    table.values[DataValue::ofInt(kDescription)] = DataValue::ofString(std::move(description));
     object.dataTablesChanged = true;
+}
+
+void setOwnTexts(SimObject& object, std::string name, std::string description) {
+    setOwnName(object, std::move(name));
+    object.dataTables[kSalesInfo].values[DataValue::ofInt(kDescription)] = DataValue::ofString(std::move(description));
 }
 
 } // namespace ts2::sim

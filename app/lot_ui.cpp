@@ -2889,8 +2889,7 @@ const ts2::tga::Pixels* LotUi::colourPicture(std::uint32_t group, const std::str
     return it->second ? &*it->second : nullptr;
 }
 
-std::vector<SwatchStrip::Choices> LotUi::designSwatches(LotLife& life) {
-    constexpr std::uint32_t kSwatchSide = 44;
+std::vector<SwatchStrip::Choices> LotUi::designSwatches(LotLife& life, std::uint32_t side) {
     const auto lower = [](std::string m) {
         std::transform(m.begin(), m.end(), m.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (m.ends_with("_cres")) {
@@ -2919,7 +2918,7 @@ std::vector<SwatchStrip::Choices> LotUi::designSwatches(LotLife& life) {
             const std::string& model = mine != drawn.end() ? mine->second : choice.model;
             const auto owner = groups.find(lower(model));
             const std::uint32_t group = owner != groups.end() ? owner->second : own;
-            shown.pictures.push_back(colourPicture(group, model, choice.subset, choice.material, kSwatchSide, kSwatchSide));
+            shown.pictures.push_back(colourPicture(group, model, choice.subset, choice.material, side, side));
         }
         strips.push_back(std::move(shown));
     }
@@ -2942,10 +2941,10 @@ bool LotUi::openDesign(LotLife& life, std::uint32_t object, int x, int y, std::i
     return designDialog_.open(screen_, x, y, life.objectName(sale->guid), line, strips);
 }
 
-std::vector<SwatchStrip::Choices> LotUi::productColours(LotLife& life, std::uint32_t object) {
+std::vector<SwatchStrip::Choices> LotUi::productColours(LotLife& life, std::uint32_t object, std::uint32_t side) {
     designStrips_ = life.designStrips(object);
     designObject_ = object;
-    return designSwatches(life);
+    return designSwatches(life, side);
 }
 
 std::vector<ts2::content::RecolourChoice> LotUi::designedColours(bool replaced) const { return designedColours(designDialog_.chosen(), replaced); }
@@ -3088,7 +3087,6 @@ std::vector<ts2::content::RecolourChoice> LotUi::boughtColours() {
 std::vector<CatalogGrid::Strip> LotUi::colourStrips(LotLife& life, std::uint32_t guid, bool forBuying) {
     constexpr std::uint16_t kModelNames = 0x85;
     constexpr std::size_t kModelIndexLow = 0x48, kModelIndexHigh = 0x49;
-    constexpr std::uint32_t kSwatchSide = 44;
     auto& code = life.simulation().code();
     const auto* type = code.objectType(guid);
     if (type == nullptr) {

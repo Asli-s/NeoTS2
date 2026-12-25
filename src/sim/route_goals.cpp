@@ -303,7 +303,7 @@ std::vector<std::optional<ModelBone>> slotJoints(const World& world, CodeSource&
     constexpr std::uint16_t kModelBones = 0x90;
     std::vector<std::optional<ModelBone>> joints;
     if (isBoneSlot(entry) && entry.bone >= 0 && world.modelBones()) {
-        if (const auto names = code.dataName(group, kModelBones, static_cast<std::size_t>(entry.bone))) {
+        if (const auto names = code.dataName(code.ownCodeGroup(group), kModelBones, static_cast<std::size_t>(entry.bone))) {
             for (const auto& name : slotJointNames(*names)) {
                 joints.push_back(modelJoint(world, owner, name));
             }

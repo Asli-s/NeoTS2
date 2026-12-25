@@ -158,8 +158,9 @@ inline std::size_t containerSlotsOf(CodeSource& code, const ObjectType& type) {
 }
 
 // A slot entry's bone names: the first is the bone, as entry `bone` of the "Model - Bones" string
-// table 0x90 of `type`. Sims' character files mostly carry no such table and read the template
-// person's, as the Sim's model does. None for a bone past the table or below 0.
+// table 0x90 of `type`. A Sim's names come from where its trees do (see ownCodeGroup): a character
+// file made under an older pack has an older table, which lacks the forearm a pet bird sits on. The
+// template person's stand in when there is no table. None for a bone past the table or below 0.
 inline std::optional<std::string> slotBoneNames(CodeSource& code, const ObjectType& type, std::int32_t bone) {
     constexpr std::uint16_t kBoneNames = 0x90;
     constexpr std::uint16_t kPerson = 2;
@@ -167,7 +168,7 @@ inline std::optional<std::string> slotBoneNames(CodeSource& code, const ObjectTy
     if (bone < 0) {
         return std::nullopt;
     }
-    std::uint32_t group = type.group;
+    std::uint32_t group = code.ownCodeGroup(type.group);
     if (type.definition.field(objd::field::kType) == kPerson && !code.dataName(group, kBoneNames, 0)) {
         const ObjectType* templatePerson = code.objectType(kTemplatePersonGuid);
         group = templatePerson != nullptr ? templatePerson->group : group;

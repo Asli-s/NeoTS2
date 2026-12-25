@@ -61,6 +61,8 @@ struct PortraitWindows {
 // four wall modes, which closes on a pick or when the mouse leaves the area around it.
 class LotUi {
 public:
+    static constexpr std::uint32_t kSwatchSide = 44;  // a colour swatch picture
+
     LotUi(ts2::ui::Screen& screen, int width, int height);
 
     // Loads the panels, hidden, a part per call. open() loads what is left. Loading them all takes a
@@ -474,9 +476,9 @@ public:
     std::vector<ts2::content::RecolourChoice> designedColours(bool replaced = false) const;
     // The same for the window of a product just made, opened with `productColours` and showing `chosen`.
     std::vector<ts2::content::RecolourChoice> designedColours(const std::vector<std::size_t>& chosen, bool replaced = false) const;
-    // The strips of colours for the product `object`, and again with the pictures drawn by now.
-    std::vector<SwatchStrip::Choices> productColours(LotLife& life, std::uint32_t object);
-    std::vector<SwatchStrip::Choices> productPictures(LotLife& life) { return designSwatches(life); }
+    // The strips of colours for the product `object`, with square pictures, and again with the pictures drawn by now.
+    std::vector<SwatchStrip::Choices> productColours(LotLife& life, std::uint32_t object, std::uint32_t side = kSwatchSide);
+    std::vector<SwatchStrip::Choices> productPictures(LotLife& life, std::uint32_t side = kSwatchSide) { return designSwatches(life, side); }
     // Whether colour pictures were drawn since this was last asked.
     bool takeColoursDrawn() { return std::exchange(newColours_, false); }
     // The colours picked in the Buy catalog item's strips that differ from the item's default ones.
@@ -784,7 +786,7 @@ private:
     std::uint32_t designObject_ = 0;                          // the object the dialog recolours
     bool newColours_ = false;
     // The swatches of the Design dialog's strips, with the pictures drawn so far.
-    std::vector<SwatchStrip::Choices> designSwatches(LotLife& life);
+    std::vector<SwatchStrip::Choices> designSwatches(LotLife& life, std::uint32_t side = kSwatchSide);
     Mode mode_ = Mode::Live;
     int petLive_ = -1;  // the pets' live panel
     bool petShown_ = false;  // whether the selected Sim is a pet, which has its own live panel

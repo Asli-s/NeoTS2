@@ -5788,6 +5788,48 @@ void groupsAreChangedAndPicked() {
     CHECK((vm.resume(*w.controller).outcome == Outcome::True && temps[0] == 4 && arrays[0] == std::vector<std::int16_t>{9, 8, 7}));
 }
 
+void breedsAreAskedFor() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x3D, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    const auto start = [&] {
+        w.controller->thread = {};
+        w.controller->thread.temps[0] = 41;
+        w.controller->thread.temps[1] = 50;
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::False);
+    w.world.setAsksBreed(true);
+    for (const bool registered : {false, true}) {
+        CHECK(start() == Outcome::Sleeping && w.world.breedAsked() != nullptr && w.world.breedAsked()->pet == 41 && w.world.breedAsked()->price == 50);
+        w.world.answerBreed(registered);
+        CHECK(vm.resume(*w.controller).outcome == (registered ? Outcome::True : Outcome::False) && w.world.breedAsked() == nullptr);
+    }
+}
+
+void cagePetsAreChosen() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x3E, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    const auto pet = w.controller->id;
+    const auto start = [&] {
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = pet;
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::True);
+    w.world.setAsksCagePet(true);
+    CHECK(start() == Outcome::Sleeping && w.world.cagePetAsked() != nullptr && w.world.cagePetAsked()->pet == pet);
+    w.world.answerCagePet(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False && ts2::sim::ownName(*w.world.find(pet)).empty());
+    CHECK(start() == Outcome::Sleeping);
+    w.world.answerCagePet("Polly");
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && ts2::sim::ownName(*w.world.find(pet)) == "Polly");
+    CHECK(ts2::sim::ownDescription(*w.world.find(pet)).empty() && w.world.cagePetAsked() == nullptr);
+}
+
 void roommatesArePicked() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({dialog(0x56, 0x00)}));
@@ -8281,6 +8323,8 @@ std::vector<Test> vmObjectTests() {
         {"cheats add choices to a Sim's menu", cheatsAddToASimsMenu},
         {"cheats ask the lot's view to build", buildCheatsAskTheLotsView},
         {"cheats change the lot's type and class", lotCheatsChangeTypeAndClass},
+        {"a breed is asked for", breedsAreAskedFor},
+        {"a cage pet gets a name", cagePetsAreChosen},
         {"trips keep their household", tripsKeepTheirHousehold},
         {"contests take the best dishes", contestsTakeTheBestDishes},
         {"spell books list what a witch knows", spellbooksListWhatAWitchKnows},

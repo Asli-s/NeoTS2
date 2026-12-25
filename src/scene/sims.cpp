@@ -1684,6 +1684,19 @@ slot::Slots personSlots(Assets& assets, const objd::ObjectDefinition& definition
     return own;
 }
 
+// The group a character file's Sim reads its bone names from in place of its own table: that of the
+// NPC template (OBJD type 0x10) it was made from, or the template person's when the file has no trees
+// of its own. The file's table is a copy that can be older than the template's. None: its own.
+std::optional<std::uint32_t> boneNameGroup(Assets& assets, const objd::ObjectDefinition& definition, bool ownTrees) {
+    constexpr std::uint16_t kNpcTemplateType = 0x10;
+    const std::uint32_t originalGuid = objd::originalGuid(definition);
+    const objd::ObjectDefinition* original = originalGuid != 0 ? assets.objectDefinition(originalGuid) : nullptr;
+    if (original != nullptr) {
+        return original->field(objd::field::kType) == kNpcTemplateType ? assets.objectGroup(originalGuid) : std::nullopt;
+    }
+    return ownTrees ? std::nullopt : assets.objectGroup(kTemplatePersonGuid);
+}
+
 // The bones (lowercase) a Sim's SLOT entries sit at, named by its "Model - Bones" strings: each
 // container slot's by slot, or with `targeting` each targeting slot's. A container slot names a bone
 // only when its flag word has 0x20000, as the game reads it. Any other gets none and holds what is
@@ -1742,21 +1755,23 @@ std::vector<std::string> simSlotBones(Assets& assets, const std::filesystem::pat
                 names = &e;
             }
         }
-        // A file with no trees reads its strings from the template person, as its code does.
-        const std::optional<std::uint32_t> templateGroup =
-            names == nullptr && !trees ? assets.objectGroup(kTemplatePersonGuid) : std::nullopt;
-        if (slots == nullptr || (names == nullptr && !templateGroup)) {
+        if (slots == nullptr) {
             return {};
         }
         const auto parsed = personSlots(assets, parsedDefinition, slot::parse(package.read(*slots)));
         std::vector<std::string> entries;
-        if (names != nullptr) {
+        if (const auto group = boneNameGroup(assets, parsedDefinition, trees)) {
+            entries = assets.objectStrings(*group, kBoneNames);
+        }
+        if (entries.empty() && names != nullptr) {
             const auto table = str::parse(package.read(*names));
             for (const str::Entry* e : table.forLanguage(1)) {
                 entries.push_back(e->value);
             }
-        } else {
-            entries = assets.objectStrings(*templateGroup, kBoneNames);
+        }
+        if (entries.empty()) {
+            const auto group = assets.objectGroup(kTemplatePersonGuid);
+            entries = group ? assets.objectStrings(*group, kBoneNames) : std::vector<std::string>();
         }
         return slotBonesOf(parsed, entries, targeting);
     } catch (const std::exception&) {

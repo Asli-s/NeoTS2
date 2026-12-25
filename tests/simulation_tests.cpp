@@ -32,6 +32,7 @@
 #include "sim/simulator_ids.hpp"
 #include "sim/linked_interactions.hpp"
 #include "sim/hood_save.hpp"
+#include "sim/new_breed.hpp"
 #include "sim/pet_file.hpp"
 #include "sim/hood_save_detail.hpp"
 #include "sim/household_combine.hpp"
@@ -3918,6 +3919,56 @@ void aPetsGenesAreWrittenInOrder() {
     CHECK(!s::hoodsave::dnaProperties(genes, true));
 }
 
+void breedsAreRegistered() {
+    namespace pet = ts2::scene::pet;
+    using ts2::propset::Property;
+    constexpr std::uint32_t kList = 0xAC506764, kAged = 0xAC598EAC;
+    const auto number = [](const char* name, std::uint32_t value) { return Property{ts2::propset::kUintType, name, value, {}, {}}; };
+    const auto folder = std::filesystem::temp_directory_path() / ("neots2-new-breed-test-" + std::to_string(std::random_device{}()));
+    const std::vector<Property> look{number("product", 7), number("age", 8), number("gender", 1), number("species", 8),
+                                     {ts2::propset::kStringType, "petbodyoption0", 0, "a tail", {}}, number("skeletonkeyidx", 1),
+                                     number("listcntStd", 1), number("ls0", 65537), number("lk0_n", 0)};
+    const ts2::scenegraph::Link skeleton{0xE519C933, 0x1C0532FA, 5, 6};
+    ts2::dbpf::PackageImage image;
+    const auto aged = ts2::propset::writeBinary(look);
+    const auto links = ts2::reflist::write(std::vector<ts2::scenegraph::Link>{{}, skeleton});
+    for (const auto& [type, body] : {std::pair{kAged, &aged}, std::pair{kList, &links}}) {
+        image.dataOrder.push_back(image.resources.size());
+        image.resources.push_back(ts2::dbpf::storeResource({type, 0xFFFFFFFF, 1, 0}, *body));
+    }
+    const auto file = ts2::dbpf::writeImage(image);
+    ts2::dbpf::Package character{std::span<const std::uint8_t>(file)};
+    const auto breed = ts2::sim::breedOf(character);
+    CHECK(breed && breed->skeleton == skeleton);
+    if (!breed) {
+        return;
+    }
+    CHECK(pet::nextBreedSortIndex(folder) == 0);
+    ts2::sim::registerBreed(folder, *breed, "Alley Cat");
+    CHECK(pet::nextBreedSortIndex(folder) == 1);
+    ts2::sim::registerBreed(folder, *breed, "Barn Cat");
+    CHECK(pet::nextBreedSortIndex(folder) == 2);
+    const auto made = pet::readBreeds(folder, pet::Wearer{16, 2, 8});
+    CHECK(made.size() == 2 && pet::readBreeds(folder, pet::Wearer{8, 1, 2}).empty());
+    std::set<std::string> names;
+    for (const auto& e : std::filesystem::directory_iterator(folder)) {
+        ts2::dbpf::Package package{e.path()};
+        for (const auto& r : package.entries()) {
+            if (r.key.type == ts2::types::kStringTable) {
+                names.insert(ts2::str::parse(package.read(r)).entries.at(0).value);
+            }
+        }
+    }
+    CHECK((names == std::set<std::string>{"Alley Cat", "Barn Cat"}));
+    std::filesystem::remove_all(folder);
+    if (made.empty()) {
+        return;
+    }
+    const auto props = ts2::propset::parse(ts2::propset::writeBinary(made[0].ageData));
+    CHECK(made[0].skeleton == skeleton && props.at("petbodyoption0") == "a tail" && ts2::propset::number(props, "product") == 0);
+    CHECK(ts2::propset::number(props, "listcntStd") == 0 && !props.contains("ls0"));
+}
+
 void strayPetsTakeABreedsLook() {
     namespace pet = ts2::scene::pet;
     using ts2::propset::Property;
@@ -6236,6 +6287,7 @@ std::vector<Test> simulationTests() {
         {"a made Sim's face overlays come in any order", aMadeSimsFaceOverlaysComeInAnyOrder},
         {"a pet's genes are written in order", aPetsGenesAreWrittenInOrder},
         {"stray pets take a breed's look", strayPetsTakeABreedsLook},
+        {"a breed is registered", breedsAreRegistered},
         {"a pet's name text keeps the template's lines", aPetsNameTextKeepsTheTemplatesLines},
         {"a made Sim's name text holds every language", aMadeSimsNameTextHoldsEveryLanguage},
         {"a kept name takes the template's name text", aKeptNameTakesTheTemplatesNameText},

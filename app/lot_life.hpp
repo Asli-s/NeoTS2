@@ -1050,6 +1050,8 @@ public:
     std::optional<ts2::scene::Actor> addEverydaySim(ts2::scene::Scene& scene, std::int16_t simId, bool fromData = false);
     // Whether an outfit asked for the Sim is still being made, so the Sim isn't drawn in it yet.
     bool redressing(std::int16_t simId) const { return latestOutfit_.contains(simId); }
+    // Registers a pet's look as a breed with this name. False when it can't be read or written.
+    bool registerBreed(std::int16_t pet, const std::string& name);
     // Whether this human was made in play and has no character file until the save.
     bool isMadeHuman(std::int16_t neighbor) const;
     // A copy of neighbor `neighbor` in its everyday outfit, built from its character file at `place`

@@ -8,6 +8,7 @@
 #include "scene/portrait.hpp"
 #include "scene/newborn_face.hpp"
 #include "scene/newborn_face_shape.hpp"
+#include "sim/new_breed.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -113,6 +114,31 @@ std::shared_ptr<const SimLoader::MadePet> LotLife::madePet(std::int16_t neighbor
         ts2::diag::warning(std::format("neighbor {}: a made pet's look can't be drawn: {}", neighbor, ex.what()));
     }
     return kept->second;
+}
+
+bool LotLife::registerBreed(std::int16_t pet, const std::string& name) {
+    try {
+        std::optional<ts2::scene::pet::Breed> breed;
+        if (const auto file = sim_->characterFile(pet)) {
+            ts2::dbpf::Package package(*file);
+            breed = ts2::sim::breedOf(package);
+            // A pet that grew up since the save has another skeleton and age data than its file.
+            if (const auto aged = agedData_.find(pet); breed && aged != agedData_.end() && aged->second.skeleton) {
+                breed->skeleton = *aged->second.skeleton;
+            }
+        } else if (const auto made = madePet(pet)) {
+            breed = ts2::scene::pet::Breed{made->parts.look.ageData, made->parts.look.skeleton};
+        }
+        if (!breed) {
+            ts2::diag::warning(std::format("neighbor {}: no pet's look to register as a breed", pet));
+            return false;
+        }
+        ts2::sim::registerBreed(petBreeds_, *breed, name);
+        return true;
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::format("neighbor {}: its breed can't be registered: {}", pet, ex.what()));
+        return false;
+    }
 }
 
 void LotLife::loadMadePet(std::int16_t neighbor) {

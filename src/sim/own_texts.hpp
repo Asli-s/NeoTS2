@@ -13,6 +13,7 @@ std::string ownName(const SimObject& object);
 std::string ownDescription(const SimObject& object);
 // A line shown under the description, value 5 of the same table.
 std::string descriptionNote(const SimObject& object);
+void setOwnName(SimObject& object, std::string name);
 void setOwnTexts(SimObject& object, std::string name, std::string description);
 
 } // namespace ts2::sim

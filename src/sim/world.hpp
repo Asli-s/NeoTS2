@@ -2534,6 +2534,32 @@ public:
     const AdoptionRequest* adoptionAsked() const { return adoptions_.shown(); }
     void answerAdoption(std::optional<AdoptionAnswer> answer) { adoptions_.answer(std::move(answer)); }
     std::optional<std::optional<AdoptionAnswer>> takeAdoptionAnswer(std::int16_t asker) { return adoptions_.take(asker, std::nullopt); }
+    // "Register a Breed" (Dialog type 0x3D) for the pet with this neighbor id, at this price. The
+    // answer is whether the breed was registered. With asking off the dialog is cancelled.
+    struct BreedRequest {
+        std::int16_t asker = 0;
+        std::int16_t pet = 0;
+        std::int16_t price = 0;
+    };
+    void setAsksBreed(bool asks) { asksBreed_ = asks; }
+    bool asksBreed() const { return asksBreed_; }
+    void askBreed(BreedRequest request) { breeds_.ask(std::move(request)); }
+    const BreedRequest* breedAsked() const { return breeds_.shown(); }
+    void answerBreed(bool registered) { breeds_.answer(registered); }
+    std::optional<bool> takeBreedAnswer(std::int16_t asker) { return breeds_.take(asker, false); }
+
+    // "Choose a Pet" (Dialog type 0x3E) for the bird or womrat object just bought for a cage. The
+    // answer is its name, or nothing for Cancel. With asking off the pet keeps its look and name.
+    struct CagePetRequest {
+        std::int16_t asker = 0;
+        std::int16_t pet = 0;
+    };
+    void setAsksCagePet(bool asks) { asksCagePet_ = asks; }
+    bool asksCagePet() const { return asksCagePet_; }
+    void askCagePet(CagePetRequest request) { cagePets_.ask(std::move(request)); }
+    const CagePetRequest* cagePetAsked() const { return cagePets_.shown(); }
+    void answerCagePet(std::optional<std::string> name) { cagePets_.answer(std::move(name)); }
+    std::optional<std::optional<std::string>> takeCagePetAnswer(std::int16_t asker) { return cagePets_.take(asker, std::nullopt); }
     // The photo organizer (Dialog type 0x48), where a photo or an album of photos is ordered. Closing
     // it without an order cancels. With asking off the dialog is cancelled.
     struct PhotoOrderRequest {
@@ -3450,6 +3476,10 @@ private:
     bool asksRack_ = false;
     DialogQueue<AdoptionRequest, std::optional<AdoptionAnswer>> adoptions_;
     bool asksAdoption_ = false;
+    DialogQueue<BreedRequest, bool> breeds_;
+    bool asksBreed_ = false;
+    DialogQueue<CagePetRequest, std::optional<std::string>> cagePets_;
+    bool asksCagePet_ = false;
     DialogQueue<PhotoOrderRequest, std::optional<PhotoOrder>> photoOrders_;
     bool asksPhotoOrder_ = false;
     DialogQueue<PhotoAlbumRequest, bool> photoAlbums_;

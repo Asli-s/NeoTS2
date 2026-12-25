@@ -909,6 +909,12 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kFindRoommate && world().asksRoommate()) {
         return roommateDialog(f);
     }
+    if (type == kRegisterBreed && world().asksBreed()) {
+        return registerBreedDialog(f);
+    }
+    if (type == kCagePet && world().asksCagePet()) {
+        return cagePetDialog(f);
+    }
     if (type == kPhotoOrganizer && world().asksPhotoOrder()) {
         return photoOrganizerDialog(f);
     }
@@ -943,10 +949,10 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
         // planning a vacation books none. A price, a wage and a major stay as they are too, no food is bought,
         // stocked or taken from the fridge, and a menu keeps its dishes. No pet is adopted, given up, made or changed
         // either: true would go on with no pet picked, and the adoption call would ask again forever. No photo is
-        // ordered, no group is called and no roommate moves in.
+        // ordered, no group is called, no roommate moves in and no breed is registered or paid for.
         const bool vacation = type == kTripPlanner || type == kLodgingPicker || type == kHoneymoonPlanner;
         const bool picksPet = type == kGiveUpPet || type == kAdoptPet || type == kMakeShopPet || type == kChangeBreed;
-        return !declined && !vacation && !picksPet && type != kPhotoOrganizer && type != kPickGroup && type != kFindRoommate && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
+        return !declined && !vacation && !picksPet && type != kPhotoOrganizer && type != kPickGroup && type != kFindRoommate && type != kRegisterBreed && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
                type != kChangeMajor && type != kRestaurantMenu && type != kLeftovers && !stocks && !buysAmount;
     }
     if (type == kTutorialTasks) {
@@ -1209,6 +1215,44 @@ std::optional<bool> Execution::groupsDialog(const bhav::Instruction& in, Frame& 
     world().askGroups(std::move(request));
     f.dialogOpen = true;
     return std::nullopt;
+}
+
+// "Register a Breed" (type 0x3D): temp 0 is the pet's neighbor id and temp 1 the price. True once the
+// breed is registered.
+std::optional<bool> Execution::registerBreedDialog(Frame& f) {
+    if (f.dialogOpen) {
+        const auto answer = world().takeBreedAnswer(me().id);
+        if (answer) {
+            f.dialogOpen = false;
+        }
+        return answer;
+    }
+    world().askBreed({me().id, thread_.temps[0], thread_.temps[1]});
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// "Choose a Pet" (type 0x3E): the stack object is the pet just bought for a cage. OK gives it the picked
+// look and its name, and is true.
+std::optional<bool> Execution::cagePetDialog(Frame& f) {
+    SimObject* pet = world().find(stackObject());
+    if (!f.dialogOpen) {
+        if (pet == nullptr) {
+            return false;
+        }
+        world().askCagePet({me().id, pet->id});
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    auto answer = world().takeCagePetAnswer(me().id);
+    if (!answer) {
+        return std::nullopt;
+    }
+    f.dialogOpen = false;
+    if (*answer && !(*answer)->empty() && pet != nullptr) {
+        setOwnName(*pet, std::move(**answer));
+    }
+    return answer->has_value();
 }
 
 // "Roommate postings for the day" (type 0x56) lists the neighbors in the stack object's array 0. OK is
