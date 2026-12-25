@@ -258,4 +258,29 @@ Awnings::WallBetween awningWalls(const Lot& lot) {
     };
 }
 
+std::map<std::int32_t, std::vector<std::array<float, 2>>> awningPosts(const Lot& lot) {
+    std::map<std::int32_t, std::vector<std::array<float, 2>>> found;
+    const auto grid = lot.grids.find(kAwningGridInstance);
+    if (grid == lot.grids.end() || grid->second.elementSize != 2 * sizeof(std::int32_t)) {
+        return found;
+    }
+    constexpr std::int32_t kMostLevels = 64;  // for broken files
+    const std::int32_t firstLevel = lot.roomGraph ? std::clamp(lot.roomGraph->firstLevel, -kMostLevels, kMostLevels) : 0;
+    const Awnings awnings(grid->second, awningWalls(lot));
+    const auto& g = grid->second;
+    for (std::int32_t level = 0; g.contains(level, 0, 0); ++level) {
+        for (std::int32_t x = 0; g.contains(level, x, 0); ++x) {
+            for (std::int32_t y = 0; g.contains(level, x, y); ++y) {
+                if (awnings.awningAt({x, y, level}) == -1) {
+                    continue;
+                }
+                for (const auto& post : awnings.posts({x, y, level})) {
+                    found[level + firstLevel].push_back(post);
+                }
+            }
+        }
+    }
+    return found;
+}
+
 } // namespace ts2::content

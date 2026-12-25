@@ -619,14 +619,14 @@ void routeSearchLetsGhostsThrough() {
     walls.walls = true;
     low.lowObjects = true;
     const RouteGrid wall = room(RouteItemKind::Wall, 15), fence = room(RouteItemKind::Wall, 13), table = room(RouteItemKind::Object, 11),
-                    lowOne = room(RouteItemKind::Object, 9), hole = room(RouteItemKind::FloorHole, 7);
+                    lowOne = room(RouteItemKind::Object, 9), eaves = room(RouteItemKind::LowRoof, 7);
     CHECK(!reaches(wall, {}) && !reaches(wall, objects) && !reaches(wall, low) && reaches(wall, walls));
     CHECK(!reaches(fence, {}) && !reaches(fence, objects) && reaches(fence, low) && reaches(fence, walls));
     CHECK(!reaches(table, {}) && !reaches(table, walls) && !reaches(table, low) && reaches(table, objects));
     CHECK(!reaches(lowOne, {}) && reaches(lowOne, low) && reaches(lowOne, objects));
     RoutePassing all = objects;
     all.walls = all.lowObjects = true;
-    CHECK(!reaches(hole, all));
+    CHECK(!reaches(eaves, all));
 }
 
 // When no path is found, a second search names the first object on the way, or the door that refuses

@@ -2,7 +2,9 @@
 
 #include "content/lot.hpp"
 
+#include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -27,6 +29,13 @@ public:
 
     // Whether a roof leaves no room at (x, y) on `level`, in the game's axes and levels (0 = ground).
     [[nodiscard]] bool tooLow(float x, float y, std::int32_t level) const;
+
+    // The middles of the quarter tiles on `level` where a roof leaves no room to walk, on a lot of `width`
+    // by `height` tiles. A roof is asked for on its own storey, the one below, and the one above where
+    // `floored` says the tile has floor in any quarter. A diagonal roof is asked only on the tiles
+    // whose low corner is within its walls.
+    [[nodiscard]] std::vector<std::array<float, 2>> lowQuarters(std::int32_t level, int width, int height,
+                                                                const std::function<bool(int x, int y)>& floored) const;
 
 private:
     struct Roof;

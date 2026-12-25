@@ -1,7 +1,6 @@
 // The game's placement test for a whole object: which rules a spot breaks and the one its message names.
 #include "sim/lot_simulation.hpp"
 
-#include "content/awnings.hpp"
 #include "sim/placement_errors.hpp"
 #include "sim/snap.hpp"
 #include "sim/snow_depth.hpp"
@@ -30,31 +29,6 @@ constexpr std::int16_t kOutOfBounds = 2, kNotCentred = 4, kInTheWay = 0xC, kStag
 constexpr float kAwningPostRadius = 0.02f;
 
 } // namespace
-
-// Where the posts of the lot's awnings stand, on the game's axes with levels from 0 for the ground.
-void LotSimulation::takeAwningPosts(const content::Lot& lot) {
-    awningPosts_.clear();
-    const auto grid = lot.grids.find(content::kAwningGridInstance);
-    if (grid == lot.grids.end() || grid->second.elementSize != 2 * sizeof(std::int32_t)) {
-        return;
-    }
-    constexpr std::int32_t kMostLevels = 64;  // for broken files
-    const std::int32_t firstLevel = lot.roomGraph ? std::clamp(lot.roomGraph->firstLevel, -kMostLevels, kMostLevels) : 0;
-    const content::Awnings awnings(grid->second, content::awningWalls(lot));
-    const auto& g = grid->second;
-    for (std::int32_t level = 0; g.contains(level, 0, 0); ++level) {
-        for (std::int32_t x = 0; g.contains(level, x, 0); ++x) {
-            for (std::int32_t y = 0; g.contains(level, x, y); ++y) {
-                if (awnings.awningAt({x, y, level}) == -1) {
-                    continue;
-                }
-                for (const auto& post : awnings.posts({x, y, level})) {
-                    awningPosts_[level + firstLevel].push_back(post);
-                }
-            }
-        }
-    }
-}
 
 // The footprint of `placed` at a spot on the game's axes, without the parts that cover nothing.
 std::vector<GameRect> LotSimulation::placementFootprint(const SimObject& placed, const ObjectType& type, float x, float y,

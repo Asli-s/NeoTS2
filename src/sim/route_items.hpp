@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content/lot.hpp"
 #include "formats/array3d.hpp"
 #include "formats/fencepostlayer.hpp"
 #include "formats/stringmap.hpp"
@@ -8,6 +9,7 @@
 #include "formats/wallgraph.hpp"
 #include "sim/route_grid.hpp"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -53,6 +55,19 @@ std::vector<RouteItem> postRouteItems(const std::vector<fencepostlayer::Post>& p
 std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const array3d::Array3D* heights, const array3d::Array3D* surface,
                                        const std::map<std::uint16_t, stringmap::Entry>& patterns, const std::map<std::string, float>& costs,
                                        int level, int lowestLevel, int width, int height, const terrain::Array2D* water = nullptr);
+
+// The route items of one level's awning posts, given in the wall graph's axes: a small square and a
+// padded copy each.
+std::vector<RouteItem> awningPostRouteItems(const std::vector<std::array<float, 2>>& posts);
+
+// The route items of the lot's rounded pool corners on one level: a chain of small squares along each
+// curve, on the ground and in the pool below it. On the ground the curve's two straight sides, from its
+// centre to its ends, block as walls too.
+std::vector<RouteItem> roundPoolRouteItems(const std::vector<content::CurvedPoolCorner>& corners, int level);
+
+// The route items of the quarter tiles where a roof is too low to stand under, by their middles in the
+// wall graph's axes (see PlacementRoofs::lowQuarters): each blocked, with a padded copy around it.
+std::vector<RouteItem> lowRoofRouteItems(const std::vector<std::array<float, 2>>& middles);
 
 // The rings the path search keeps round another Sim, filed under `owner` (the Sim's id): its
 // square grown by 0.1875 tiles at cost 7.5 and by 0.0625 at cost 10, and by 0.375 at cost 5 unless

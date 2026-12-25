@@ -9,8 +9,11 @@
 #include "sim/placement_ground.hpp"
 #include "sim/placement_roofs.hpp"
 #include "sim/placement_walls.hpp"
+#include "sim/route_items.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <limits>
 
@@ -305,6 +308,23 @@ void roofsLeaveRoom() {
     CHECK(low.tooLow(2.0f, 2.0f, 0));
     CHECK(!low.tooLow(0.2f, 3.8f, 0));  // not under it
     CHECK(!low.tooLow(2.0f, 2.0f, -1));
+
+    const auto anywhere = [](int, int) { return true; };
+    const auto nowhere = [](int, int) { return false; };
+    const auto has = [](const std::vector<std::array<float, 2>>& spots, float x, float y) {
+        return std::ranges::find(spots, std::array<float, 2>{x, y}) != spots.end();
+    };
+    const auto spots = low.lowQuarters(0, 4, 4, nowhere);
+    CHECK(has(spots, 1.75f, 1.75f) && has(spots, 2.25f, 2.25f) && !has(spots, 0.25f, 3.75f));
+    CHECK(std::ranges::all_of(spots, [&](const auto& s) { return low.tooLow(s[0], s[1], 0); }));
+    CHECK(none.lowQuarters(0, 4, 4, anywhere).empty() && low.lowQuarters(-1, 4, 4, anywhere).empty());
+    CHECK(low.lowQuarters(0, 2, 2, nowhere).size() < spots.size() && low.lowQuarters(0, 0, 4, nowhere).empty());
+    CHECK(low.lowQuarters(1, 4, 4, nowhere).empty() && low.lowQuarters(2, 4, 4, anywhere).empty());
+
+    const auto items = ts2::sim::lowRoofRouteItems({{1.25f, 2.75f}});
+    const ts2::sim::RouteRect quarter{2.5f, 1.0f, 3.0f, 1.5f};
+    CHECK(items.size() == 2 && items[0].rect == quarter);
+    CHECK(items[0].type == 7 && items[1].type == 6 && items[1].rect.covers(items[0].rect));
 }
 
 // A roof covers a spot only from the spot's storey or the one below. Under a tower roof saved three
@@ -335,6 +355,29 @@ void roofsHighUpLeaveTheGroundFree() {
     CHECK(!tower.tooLow(2.0f, 2.0f, 0));
     CHECK(!tower.tooLow(2.0f, 2.0f, 1));
     CHECK(tower.tooLow(2.0f, 1.2f, 3));  // under the roof's own low eave
+}
+
+void roundPoolCornersBlockRoutes() {
+    using namespace ts2::sim;
+    const std::vector<ts2::content::CurvedPoolCorner> corner{{10, 20, 0}};
+    const auto ground = roundPoolRouteItems(corner, 0), pool = roundPoolRouteItems(corner, -1);
+    CHECK(ground.size() == 40 && pool.size() == 32 && roundPoolRouteItems(corner, 1).empty());
+    const auto blocks = [](const std::vector<RouteItem>& items, float x, float y) {
+        return std::ranges::any_of(items, [&](const RouteItem& i) { return i.rect.covers({x, y, x, y}); });
+    };
+    const float d = 1.85f * std::sqrt(0.5f);
+    CHECK(blocks(pool, 19 + d, 9 + d) && blocks(pool, 19.0f, 10.85f) && blocks(pool, 20.85f, 9.0f));
+    CHECK(!blocks(pool, 19 + d - 0.2f, 9 + d - 0.2f) && !blocks(pool, 20.0f, 9.0f));
+    CHECK(blocks(ground, 19.5f, 9.0f) && blocks(ground, 20.5f, 9.0f) && blocks(ground, 19.0f, 9.5f) && blocks(ground, 19.0f, 10.5f));
+    CHECK(!blocks(ground, 19.7f, 9.7f));
+    for (const int direction : {2, 4, 6}) {
+        CHECK(roundPoolRouteItems({{10, 20, direction}}, 0).size() == 40);
+    }
+    CHECK(blocks(roundPoolRouteItems({{10, 20, 4}}, 0), 21 - d, 11 - d) && blocks(roundPoolRouteItems({{10, 20, 4}}, 0), 20.5f, 11.0f));
+
+    const auto posts = awningPostRouteItems({{3.0625f, 7.9375f}});
+    CHECK(posts.size() == 2 && posts[0].type == 15 && posts[1].type == 14 && posts[1].rect.covers(posts[0].rect));
+    CHECK(posts[0].rect.covers({7.9375f, 3.0625f, 7.9375f, 3.0625f}) && std::abs(posts[0].rect.x1 - posts[0].rect.x0 - 0.08f) < 1e-5f);
 }
 
 void floorsNeedSupport() {
@@ -454,6 +497,7 @@ std::vector<Test> placementTests() {
         {"arch ends stop footprints", archEndsStopFootprints},
         {"placement walls through footprints", wallsThroughFootprints},
         {"placement roofs leave room", roofsLeaveRoom},
+        {"round pool corners and awning posts block routes", roundPoolCornersBlockRoutes},
         {"placement roofs high up leave the ground free", roofsHighUpLeaveTheGroundFree},
         {"floors need support from below", floorsNeedSupport},
     };

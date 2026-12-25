@@ -30,9 +30,10 @@ enum class RouteItemKind : std::uint16_t {
     Object = 101,    // an object's footprint
     Wall = 102,      // a wall or fence piece
     Soft = 103,      // a costly area around some objects
-    FloorHole = 104, // part of a tile without floor on an upper level
-    Post = 105,      // a fence post
+    LowRoof = 104,   // a quarter tile where a roof is too low to stand under
+    Post = 105,      // a fence's or an awning's post
     WallJoint = 106, // a wall end or corner, costly to brush past
+    RoundPool = 107, // the rounded edge of a curved pool corner
 };
 
 // Cost of a cell no normal Sim can enter.

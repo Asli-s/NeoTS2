@@ -1,7 +1,9 @@
 #include "sim/route_world.hpp"
 
 #include "diag/log.hpp"
+#include "content/awnings.hpp"
 #include "sim/object_footprint.hpp"
+#include "sim/placement_roofs.hpp"
 #include "sim/route_portals.hpp"
 
 #include <algorithm>
@@ -305,6 +307,8 @@ RouteWorld::RouteWorld(const content::Lot& lot, const FenceBlocks& fenceBlocks, 
     const auto waterGrid = lot.flatGrids.find(content::kWaterHeightGridInstance);
     const terrain::Array2D* water = waterGrid != lot.flatGrids.end() ? &waterGrid->second : nullptr;
     lowest_ = lowest;
+    const PlacementRoofs roofs(lot);
+    const auto awningPosts = content::awningPosts(lot);
     for (int level = lowest; level < levels; ++level) {
         RouteGrid& grid = grids_.emplace_back(static_cast<float>(width), static_cast<float>(height));
         for (const auto& item : wallRouteItems(*lot.roomGraph, lot.wallCoverings, level, fenceBlocks, width, height,
@@ -316,6 +320,28 @@ RouteWorld::RouteWorld(const content::Lot& lot, const FenceBlocks& fenceBlocks, 
             grid.add(item);
         }
         for (const auto& item : postRouteItems(lot.fencePosts, level, postFootprint)) {
+            grid.add(item);
+        }
+        const auto floored = [&](int x, int y) {
+            const array3d::Array3D& patterns = floors->second;
+            if (!patterns.contains(level - lowest, x, y)) {
+                return false;
+            }
+            bool floor = false;
+            for (const std::size_t quarter : {0u, 1u, 2u, 3u}) {
+                floor |= patterns.i16(level - lowest, x, y, quarter) != 0;
+            }
+            return floor && (surface == nullptr || std::ranges::any_of(surface->at(level - lowest, x, y), [](std::uint8_t q) { return q != 0; }));
+        };
+        for (const auto& item : lowRoofRouteItems(roofs.lowQuarters(level, height, width, floored))) {
+            grid.add(item);
+        }
+        if (const auto posts = awningPosts.find(level); posts != awningPosts.end()) {
+            for (const auto& item : awningPostRouteItems(posts->second)) {
+                grid.add(item);
+            }
+        }
+        for (const auto& item : roundPoolRouteItems(lot.curvedPools, level)) {
             grid.add(item);
         }
     }

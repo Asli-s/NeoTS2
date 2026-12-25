@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -65,6 +66,9 @@ private:
     const array3d::Array3D& grid_;
     WallBetween wall_;
 };
+
+// Where the posts of all the lot's awnings stand, on the game's axes, by level (0 for the ground).
+std::map<std::int32_t, std::vector<std::array<float, 2>>> awningPosts(const Lot& lot);
 
 // Whether a wall awnings take as one stands between two tile corners of the lot, as Awnings asks it.
 Awnings::WallBetween awningWalls(const Lot& lot);

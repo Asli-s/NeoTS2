@@ -1,8 +1,11 @@
 #include "sim/route_items.hpp"
 
+#include "scene/curved_pool.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numbers>
 #include <set>
 #include <span>
 #include <string>
@@ -46,6 +49,7 @@ constexpr float kSlopeStart = 0.5f, kSlopeLimit = 1.0f, kSlopeCost = 20;
 constexpr float kEdgeWidth = 0.125f;
 constexpr int kEdgeType = 2;
 // The foundation under a raised floor: the tile itself and a margin around it.
+constexpr int kLowRoofType = 7, kLowRoofPaddingType = 6;
 constexpr int kFoundationType = 7, kFoundationPaddingType = 6;
 constexpr float kFoundationMargin = 0.125f;
 // Ground under water: the tile and a margin around it, as wide as a foundation's.
@@ -220,6 +224,69 @@ std::vector<RouteItem> postRouteItems(const std::vector<fencepostlayer::Post>& p
         const RouteRect core{x + shape->x0, y + shape->y0, x + shape->x1, y + shape->y1};
         items.push_back({core, kBlockedCost, kPostType, RouteItemKind::Post, false, 0});
         items.push_back({{core.x0 - p, core.y0 - p, core.x1 + p, core.y1 + p}, kBlockedCost, kPostPaddingType, RouteItemKind::Post, false, 0});
+    }
+    return items;
+}
+
+std::vector<RouteItem> awningPostRouteItems(const std::vector<std::array<float, 2>>& posts) {
+    std::vector<RouteItem> items;
+    for (const auto& [graphX, graphY] : posts) {
+        constexpr float kHalf = 0.04f, kPadded = kHalf + kPaddingGrowth;
+        const float x = graphY, y = graphX;
+        items.push_back({{x - kHalf, y - kHalf, x + kHalf, y + kHalf}, kBlockedCost, kPostType, RouteItemKind::Post, false, 0});
+        items.push_back({{x - kPadded, y - kPadded, x + kPadded, y + kPadded}, kBlockedCost, kPostPaddingType, RouteItemKind::Post, false, 0});
+    }
+    return items;
+}
+
+std::vector<RouteItem> roundPoolRouteItems(const std::vector<content::CurvedPoolCorner>& corners, int level) {
+    constexpr int kPieces = 32, kSideTiles = 2;
+    constexpr float kRadius = 1.85f, kHalfWidth = 0.035f, kQuarterTurn = std::numbers::pi_v<float> / 2;
+    std::vector<RouteItem> items;
+    if (level != 0 && level != -1) {
+        return items;
+    }
+    for (const auto& corner : corners) {
+        const auto [centreX, centreY] = scene::curvedpool::centre(corner);
+        // The curve starts a quarter turn further on for each corner direction (0, 2, 4 and 6).
+        const float start = static_cast<float>(corner.direction / 2) * kQuarterTurn;
+        const auto at = [&](int i) {
+            const float angle = start + static_cast<float>(i) * kQuarterTurn / kPieces;
+            return std::array<float, 2>{centreX + std::cos(angle) * kRadius, centreY + std::sin(angle) * kRadius};
+        };
+        for (int i = 0; i < kPieces; ++i) {
+            const auto a = at(i), b = at(i + 1);
+            const auto [x0, x1] = std::minmax(a[1], b[1]);
+            const auto [y0, y1] = std::minmax(a[0], b[0]);
+            items.push_back({{x0 - kHalfWidth, y0 - kHalfWidth, x1 + kHalfWidth, y1 + kHalfWidth}, kBlockedCost, kWallType, RouteItemKind::RoundPool, false, 0});
+        }
+        if (level != 0) {
+            continue;
+        }
+        for (const auto& end : {at(0), at(kPieces)}) {
+            const float x0 = std::nearbyint(std::min(centreY, end[1])), y0 = std::nearbyint(std::min(centreX, end[0]));
+            const bool alongX = std::abs(end[1] - centreY) > std::abs(end[0] - centreX);
+            for (int tile = 0; tile < kSideTiles; ++tile) {
+                const float x = alongX ? x0 + static_cast<float>(tile) : x0, y = alongX ? y0 : y0 + static_cast<float>(tile);
+                const RouteRect core = alongX ? RouteRect{x, y - kWallHalfWidth, x + 1, y + kWallHalfWidth}
+                                              : RouteRect{x - kWallHalfWidth, y, x + kWallHalfWidth, y + 1};
+                const float g = kPaddingGrowth;
+                items.push_back({core, kBlockedCost, kWallType, RouteItemKind::Wall, false, 0});
+                items.push_back({{core.x0 - g, core.y0 - g, core.x1 + g, core.y1 + g}, kBlockedCost, kWallPaddingType, RouteItemKind::Wall, false, 0});
+            }
+        }
+    }
+    return items;
+}
+
+std::vector<RouteItem> lowRoofRouteItems(const std::vector<std::array<float, 2>>& middles) {
+    std::vector<RouteItem> items;
+    items.reserve(middles.size() * 2);
+    for (const auto& [graphX, graphY] : middles) {
+        constexpr float kHalf = 0.25f, kPadded = kHalf + kPaddingGrowth;
+        const float x = graphY, y = graphX;
+        items.push_back({{x - kHalf, y - kHalf, x + kHalf, y + kHalf}, kBlockedCost, kLowRoofType, RouteItemKind::LowRoof, false, 0});
+        items.push_back({{x - kPadded, y - kPadded, x + kPadded, y + kPadded}, kBlockedCost, kLowRoofPaddingType, RouteItemKind::LowRoof, false, 0});
     }
     return items;
 }

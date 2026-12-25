@@ -866,7 +866,7 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
                                                        : PlacementWalls::StyleRules{false, true};
     });
     placementRoofs_.emplace(lot);
-    takeAwningPosts(lot);
+    awningPosts_ = content::awningPosts(lot);
 }
 
 // Every object in a room the rebuild changed takes its room again. One whose room is now another, or a

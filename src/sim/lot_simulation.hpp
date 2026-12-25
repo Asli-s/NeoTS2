@@ -447,7 +447,6 @@ private:
         std::int16_t facing = 0;
     };
     void gateErrors(PlacementErrors& errors, std::span<const PlacedPart> parts);
-    void takeAwningPosts(const content::Lot& lot);
     std::vector<GameRect> placementFootprint(const SimObject& placed, const ObjectType& type, float x, float y, std::int16_t direction);
     bool awningPostIn(std::span<const GameRect> footprint, std::int32_t level) const;
     // The object standing at the grid corner (x, y) of a position, but for those `leaveOut` names.

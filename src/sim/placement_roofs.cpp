@@ -73,4 +73,56 @@ bool PlacementRoofs::tooLow(float x, float y, std::int32_t level) const {
     return floor + kClearance < highest && highest < floor + kStorey;
 }
 
+std::vector<std::array<float, 2>> PlacementRoofs::lowQuarters(std::int32_t level, int width, int height,
+                                                              const std::function<bool(int x, int y)>& floored) const {
+    std::vector<std::array<float, 2>> low;
+    if (level < 0 || width <= 0 || height <= 0) {
+        return low;
+    }
+    std::vector<bool> asked(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+    const auto ask = [&](const Roof& roof, int x, int y) {
+        const auto at = static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x);
+        if (asked[at] || (roof.level < level && !floored(x, y))) {
+            return;
+        }
+        asked[at] = true;
+        for (const float dx : {0.25f, 0.75f}) {
+            for (const float dy : {0.25f, 0.75f}) {
+                const std::array<float, 2> middle{static_cast<float>(x) + dx, static_cast<float>(y) + dy};
+                if (tooLow(middle[0], middle[1], level)) {
+                    low.push_back(middle);
+                }
+            }
+        }
+    };
+    for (const Roof& r : roofs_) {
+        if (!r.shape || r.level < level - 1 || r.level > level + 1) {
+            continue;
+        }
+        if (r.shape->diagonal) {
+            for (const auto& [x, y] : r.shape->diagonal->tiles) {
+                if (x >= 0 && y >= 0 && x < width && y < height) {
+                    ask(r, x, y);
+                }
+            }
+            continue;
+        }
+        const auto& grid = r.shape->grid;
+        const auto& round = r.shape->round;
+        if (!grid && !round) {
+            continue;
+        }
+        // The tiles under the roof with its overhang, held to the lot.
+        const auto first = [](float edge, int size) { return static_cast<int>(std::clamp(edge, 0.0f, static_cast<float>(size))); };
+        const auto last = [](float edge, int size) { return static_cast<int>(std::ceil(std::clamp(edge, 0.0f, static_cast<float>(size)))); };
+        const int x1 = last(grid ? grid->maxX() : round->maxX, width), y1 = last(grid ? grid->maxY() : round->maxY, height);
+        for (int x = first(grid ? grid->minX : round->minX, width); x < x1; ++x) {
+            for (int y = first(grid ? grid->minY : round->minY, height); y < y1; ++y) {
+                ask(r, x, y);
+            }
+        }
+    }
+    return low;
+}
+
 } // namespace ts2::sim
