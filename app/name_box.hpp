@@ -14,7 +14,7 @@ namespace app {
 class NameBox {
 public:
     // The window's constants give the blink's times, and the text box's own text is the prompt.
-    void attach(ts2::ui::Screen& screen, int frame, int box);
+    void attach(ts2::ui::Screen& screen, int frame, int box, std::size_t maxCharacters = 18);
     void attachBiography(ts2::ui::Screen& screen, int box, std::size_t maxCharacters, DescriptionBox::BarPictures bar);
     void showPrompt(ts2::ui::Screen& screen);
     void setName(ts2::ui::Screen& screen, const std::string& name);

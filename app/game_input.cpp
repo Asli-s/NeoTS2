@@ -636,6 +636,14 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         }
         return true;
     }
+    if (lotUi_.collectionWindowOpen()) {
+        cursors_.show(app::Cursors::kArrow);
+        lotUi_.collectionWindowEvent(e, ix, iy);
+        if (const auto clicked = clickAt(ix, iy); clicked && lotLife_) {
+            lotUi_.collectionWindowClicked(*clicked, *lotLife_);
+        }
+        return true;
+    }
     if (lotUi_.designDialog().isOpen()) {
         cursors_.show(app::Cursors::kArrow);
         bool accepted = false;
@@ -839,7 +847,9 @@ bool Game::toolMouse(const pf::Event& e, float x, float y, std::optional<std::ar
 
 bool Game::buildToolMouse(const pf::Event& e, float x, float y) {
     using Tool = app::LotUi::Tool;
-    if (!lotLife_ || lotUi_.mode() != app::LotUi::Mode::Build) {
+    // Buy mode's collections hand out the floor and wall paint tools.
+    const bool painting = lotUi_.mode() == app::LotUi::Mode::Buy && (buyTool_ == Tool::Floor || buyTool_ == Tool::WallPaint);
+    if (!lotLife_ || (lotUi_.mode() != app::LotUi::Mode::Build && !painting)) {
         return false;
     }
     const auto [ix, iy] = toUi(x, y);
@@ -1417,6 +1427,24 @@ bool Game::babyNamesEvent(const pf::Event& e) {
     return false;
 }
 
+// The collections' windows keep the keyboard to themselves.
+bool Game::collectionKeys(const pf::Event& e) {
+    using Type = pf::Event::Type;
+    if (!lotUi_.collectionWindowOpen() || quitBox_.isOpen() || (e.type != Type::Text && e.type != Type::KeyDown)) {
+        return false;
+    }
+    if (lotUi_.collectionQuestionOpen()) {
+        const bool yes = e.key == pf::Key::Return;
+        if (e.type == Type::KeyDown && !e.repeat && lotLife_ && (yes || e.key == pf::Key::Escape)) {
+            lotUi_.answerCollectionQuestion(yes, *lotLife_);
+        }
+        return true;
+    }
+    const auto [x, y] = mouseOnUi();
+    lotUi_.collectionWindowEvent(e, x, y);
+    return true;
+}
+
 bool Game::questionKey(const pf::Event& e) {
     // Only a fresh press with no modifier or mouse button answers.
     const bool fresh = !e.repeat && !e.shift && !e.ctrl && !e.alt && mouseHeld_ == 0;
@@ -1697,7 +1725,7 @@ void Game::handleEvent(const pf::Event& e) {
         return;
     }
     // The order matters: the first to take the event keeps it from the rest.
-    if (giftCodesEvent(e) || priceKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
+    if (giftCodesEvent(e) || priceKeys(e) || collectionKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
         return;
     }
     if (familyTree_.isOpen() && e.type == pf::Event::Type::KeyDown && !e.repeat && e.key == pf::Key::Escape) {

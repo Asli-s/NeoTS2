@@ -20,9 +20,10 @@ constexpr std::uint32_t kLeftEnd = 1, kStretched = 2, kPrevious = 4, kNext = 5, 
                         kRemoveBox = 0xA;
 // The scroll bars' track and thumb pictures (the script's containerimage and thumbimage).
 constexpr std::uint32_t kBarImages = 0x499DB772, kBarTrack = 0xA9200330, kBarThumb = 0xA9200335;
-// The collections' Organize Items and Remove from Collection buttons. The game hides them in the
-// other sorts, and collections aren't shown yet.
+// The Organize Items and Remove from Collection buttons, shown only for a collection, and the text
+// in the place of an empty one's items.
 constexpr std::uint32_t kOrganize = 0x3001, kRemove = 0x000A;
+constexpr std::uint32_t kUiText = 0x7FA7DC7C, kEmptyCollection = 0x00AA000C;  // string ids, leakcheck: ok
 // The plain strip shown in place of the collapsed catalog's rounded left end when joined.
 constexpr std::uint32_t kJoinedLeft = 0x00B7;
 // A catalog cell (44 x 44): its background, which holds four 44 pixel frames, its picture and button.
@@ -86,7 +87,8 @@ void CatalogGrid::attach(ts2::ui::Screen& screen, int catalog) {
         strips_[k].attach(s, s.find(popup_, kStrips[k]), kSwatchesShown);
     }
 
-    s.setVisible(s.find(catalog, kInfoText), false);
+    s.setText(s.find(catalog, kInfoText), s.data().text(kUiText, kEmptyCollection));
+    s.setWrapped(s.find(catalog, kInfoText), true);
     for (int h = 0; h < kHalfCount; ++h) {
         Half& half = geometry_[h];
         halves_[h] = s.find(catalog, kHalves[h]);
@@ -97,8 +99,6 @@ void CatalogGrid::attach(ts2::ui::Screen& screen, int catalog) {
         half.width = s.width(halves_[h]);
         half.areaWidth = s.width(half.area);
         s.setVisible(half.area, true);
-        s.setVisible(s.find(halves_[h], kOrganize), false);
-        s.setVisible(s.find(s.find(halves_[h], kHalves[h] + kRemoveBox), kRemove), false);
         bars_[h].attach(s, s.find(halves_[h], kHalves[h] + kScrollbar), kBarImages, kBarTrack, kBarThumb, true);
         // What sits right of the area keeps its distance from the half's right edge, and the
         // background, area and scroll bar stretch.
@@ -110,6 +110,26 @@ void CatalogGrid::attach(ts2::ui::Screen& screen, int catalog) {
                 half.parts.push_back({c, s.x(c), s.width(c), stretches});
             }
         }
+    }
+    showCollectionButtons();
+}
+
+void CatalogGrid::setCollectionShown(bool shown) {
+    collectionShown_ = shown;
+    showCollectionButtons();
+}
+
+void CatalogGrid::showCollectionButtons() {
+    if (screen_ == nullptr || catalog_ < 0) {
+        return;
+    }
+    auto& s = *screen_;
+    s.setVisible(s.find(catalog_, kInfoText), collectionShown_ && items_.empty());
+    for (int h = 0; h < kHalfCount; ++h) {
+        s.setVisible(s.find(halves_[h], kOrganize), collectionShown_);
+        const int remove = s.find(s.find(halves_[h], kHalves[h] + kRemoveBox), kRemove);
+        s.setVisible(remove, collectionShown_);
+        s.setEnabled(remove, chosen_.has_value());
     }
 }
 
@@ -162,6 +182,10 @@ void CatalogGrid::fit() {
     }
     s.resize(halves_[h], half.width + grow, s.height(halves_[h]));
     s.resize(catalog_, half.width + grow, s.height(catalog_));
+    // The text of an empty collection takes the whole half.
+    const int info = s.find(catalog_, kInfoText);
+    s.move(info, s.x(halves_[h]), s.y(halves_[h]));
+    s.resize(info, s.width(halves_[h]), s.height(halves_[h]));
     if (static_cast<int>(slots_[h].size()) != columns * rows) {
         for (const int slot : slots_[h]) {
             s.remove(slot);
@@ -206,11 +230,22 @@ bool CatalogGrid::clicked(int window) {
             for (std::size_t k = 0; k < slots.size(); ++k) {
                 s.setChecked(s.find(slots[k], kCellButton), k == i);
             }
+            showCollectionButtons();
             return true;
         }
     }
-    closeDescription();
     const std::uint32_t here = kHalves[shownHalf()];
+    if (id == kOrganize) {
+        collectionClick_ = CollectionClick{CollectionButton::Organize};
+        return true;
+    }
+    if (id == kRemove && s.id(parent) == here + kRemoveBox) {
+        if (chosen_) {
+            collectionClick_ = CollectionClick{CollectionButton::Remove, *chosen_};
+        }
+        return true;
+    }
+    closeDescription();
     if (id == here + kPrevious) {
         page_ = std::max(0, page_ - 1);
         showPage();
@@ -293,6 +328,7 @@ void CatalogGrid::showPage() {
     if (!expanded_) {
         s.setVisible(s.find(halves_[h], kHalves[h] + kResize), items_.size() > pageSize);
     }
+    showCollectionButtons();
 }
 
 void CatalogGrid::showPictures(const Picture& picture) {
@@ -431,6 +467,10 @@ bool CatalogGrid::clickedPopup(int window) {
             return true;
         }
     }
+    if (s.id(window) == kPopupButton && chosen_) {
+        collectionClick_ = CollectionClick{CollectionButton::Add, *chosen_};
+        return true;
+    }
     return false;
 }
 
@@ -441,6 +481,7 @@ void CatalogGrid::closeDescription() {
         for (const int slot : slots_[shownHalf()]) {
             screen_->setChecked(screen_->find(slot, kCellButton), false);
         }
+        showCollectionButtons();
     }
 }
 

@@ -405,6 +405,7 @@ void LotUi::close() {
     hasMembers_ = false;
     skewer_.setHousehold({});
     showHoodPanel(false);
+    closeCollectionWindows();
 }
 
 void LotUi::setNeighborhood(const std::string& name) {
@@ -544,8 +545,8 @@ void LotUi::anchor(int panel) {
 }
 
 LotUi::Action LotUi::modeKey(Mode mode) {
-    // The Design dialog holds the mouse, and the mode keys with it.
-    if (designDialog_.isOpen()) {
+    // The Design dialog and the collections' windows hold the mouse, and the mode keys with it.
+    if (designDialog_.isOpen() || collectionWindowOpen()) {
         return Action::None;
     }
     const std::uint32_t id = mode == Mode::Live ? kLiveMode : mode == Mode::Buy ? kBuyMode : mode == Mode::Build ? kBuildMode : 0;
@@ -739,6 +740,7 @@ void LotUi::mouseMoved(int x, int y) {
     petPanel_.mouseMoved(x, y);
     businessPanel_.mouseAt(x, y);
     buyPanel_.grid().mouseAt(x, y);
+    buyPanel_.collectionPage().mouseAt(x, y);
     buildPanel_.mouseAt(x, y);
     queue_.mouseAt(x, y);
     if (wallMenu_ < 0 || !wallMenuFade_.shown()) {
@@ -1601,15 +1603,15 @@ bool isPart(const ts2::sim::ObjectType& type) {
 } // namespace
 
 void LotUi::showCatalogs(LotLife& life) {
-    // Buy's sort fields: room sort flags (OBJD 0x27), function sort flags (0x28) and function subsort
-    // (0x5E). Build's: build type (0x45) and build subsort (0x4A). An item with field 0x10 set is
-    // listed only when its GUID is in a list not known yet.
-    constexpr std::size_t kRooms = 0x27, kFunctions = 0x28, kSubsort = 0x5E, kBuildType = 0x45, kBuildSubsort = 0x4A,
-                          kListedField = 0x10;
+    // Buy's sort fields are those of BuySorts. Build's: build type (0x45) and build subsort (0x4A).
+    // An item with field 0x10 set is listed only when its GUID is in a list not known yet.
+    constexpr std::size_t kRooms = 0x27, kFunctions = 0x28, kSubsort = 0x5E, kCommunities = 0x64, kBuildType = 0x45, kBuildSubsort = 0x4A,
+                          kListedField = 0x10, kHiddenLotTypes = 0x69;
     auto& code = life.simulation().code();
-    if (mode_ == Mode::Buy && !buyPanel_.hasCatalog()) {
-        // On a lived-in lot the function sort lists only items with a room sort. Parts of larger
-        // objects aren't listed, even those with sort fields of their own.
+    const std::uint8_t lotType = life.simulation().world().lotType();
+    if (mode_ == Mode::Buy && (!buyPanel_.hasCatalog() || buyCatalogLot_ != lotType)) {
+        buyCatalogLot_ = lotType;
+        // Parts of larger objects aren't listed, even those with sort fields of their own.
         std::vector<BuyPanel::Entry> entries;
         for (const std::uint32_t guid : code.objectTypeGuids()) {
             const auto* type = code.objectType(guid);
@@ -1617,15 +1619,20 @@ void LotUi::showCatalogs(LotLife& life) {
                 continue;
             }
             const auto& d = type->definition;
-            if (d.field(kRooms) != 0 && d.field(kFunctions) != 0 && d.field(kListedField) == 0) {
-                entries.push_back({guid, d.field(kFunctions), d.field(kSubsort), d.field(kRooms), d.field(ts2::objd::field::kPrice)});
+            const ts2::sim::BuySorts sorts{d.field(kRooms), d.field(kFunctions), d.field(kSubsort), d.field(kCommunities)};
+            if ((sorts.rooms != 0 || sorts.communities != 0) && d.field(kListedField) == 0 && !ts2::sim::hiddenOnLot(d.field(kHiddenLotTypes), lotType)) {
+                entries.push_back({guid, sorts, d.field(ts2::objd::field::kPrice)});
             }
         }
         // Cheapest first, as the game lists. Items of the same price may come in another order than the game's.
         std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.price < b.price; });
-        buyPanel_.setCatalog(std::move(entries));
+        buyPanel_.setCatalog(std::move(entries), ts2::sim::sortsByCommunity(lotType));
     }
-    if (mode_ == Mode::Build && !buildPanel_.hasCatalog()) {
+    if (mode_ == Mode::Buy) {
+        listCollections(life);
+    }
+    if (mode_ == Mode::Build && (!buildPanel_.hasCatalog() || buildCatalogLot_ != lotType)) {
+        buildCatalogLot_ = lotType;
         std::vector<std::pair<int, BuildPanel::Entry>> priced;
         for (const std::uint32_t guid : code.objectTypeGuids()) {
             const auto* type = code.objectType(guid);
@@ -1633,7 +1640,7 @@ void LotUi::showCatalogs(LotLife& life) {
                 continue;
             }
             const auto& d = type->definition;
-            if (d.field(kBuildType) != 0 && d.field(kListedField) == 0) {
+            if (d.field(kBuildType) != 0 && d.field(kListedField) == 0 && !ts2::sim::hiddenOnLot(d.field(kHiddenLotTypes), lotType)) {
                 priced.push_back({d.field(ts2::objd::field::kPrice), {guid, d.field(kBuildType), d.field(kBuildSubsort)}});
             }
         }
@@ -1659,20 +1666,12 @@ void LotUi::showCatalogs(LotLife& life) {
         wallToolsLoaded_ = true;
         loadWallTools();
     }
-    // Buy mode's eyedropper names floors and walls too.
-    const bool coveringsWanted = mode_ == Mode::Build || (mode_ == Mode::Buy && tool_ == Tool::Eyedropper);
+    // Buy mode's eyedropper names floors and walls too, and its collections list some.
+    const bool coveringsWanted = mode_ == Mode::Build || (mode_ == Mode::Buy && (tool_ == Tool::Eyedropper || (buyPanel_.collectionsOpen() && collections_)));
     if (coveringsWanted && !coveringsLoaded_ && !buildPanel_.hasCoverings() && !install_.empty()) {
         coveringsLoaded_ = true;
         if (coverings_.empty()) {
-            coverings_ = ts2::content::loadCoverings(products_);
-            for (std::size_t i = 0; i < coverings_.size(); ++i) {
-                const auto& c = coverings_[i];
-                const bool wall = c.kind == ts2::content::CoveringKind::Wall;
-                std::string file = c.filename;
-                std::transform(file.begin(), file.end(), file.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-                coveringByGuid_.try_emplace({wall, c.guid}, i);
-                coveringByFile_.try_emplace({wall, std::move(file)}, i);
-            }
+            takeCoverings(ts2::content::loadCoverings(products_));
         }
         if (!coveringsAhead_.valid()) {
             std::vector<std::pair<std::uint32_t, ts2::content::CoveringKind>> wanted;
@@ -1805,6 +1804,9 @@ void LotUi::showCatalogs(LotLife& life) {
         eyedropStaircase_ = false;
     }
     if (mode_ == Mode::Buy) {
+        if (buyPanel_.takeRelisted()) {
+            collectionCovering_.reset();
+        }
         showCatalog(life, buyPanel_.grid());
     } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Tools) {
         showWallToolCatalog(buildPanel_.grid());
@@ -2513,6 +2515,25 @@ void LotUi::showWallToolCatalog(CatalogGrid& grid) {
     });
 }
 
+void LotUi::takeCoverings(std::vector<ts2::content::Covering> coverings) {
+    coverings_ = std::move(coverings);
+    for (std::size_t i = 0; i < coverings_.size(); ++i) {
+        const auto& c = coverings_[i];
+        const bool wall = c.kind == ts2::content::CoveringKind::Wall;
+        std::string file = c.filename;
+        std::transform(file.begin(), file.end(), file.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        coveringByGuid_.try_emplace({wall, c.guid}, i);
+        coveringByFile_.try_emplace({wall, std::move(file)}, i);
+    }
+}
+
+void LotUi::describeCovering(CatalogGrid& grid, const ts2::content::Covering& covering) {
+    const bool wall = covering.kind == ts2::content::CoveringKind::Wall;
+    grid.showDescription({covering.name, fundsText(covering.cost), covering.description, "", coveringPicture(covering.guid, wall, kDescriptionPictureSide), {}, true});
+    (wall ? wallCoveringChosen_ : floorChosen_) = covering.guid;
+    (wall ? wallCoveringPicked_ : floorPicked_) = true;
+}
+
 void LotUi::showCoveringCatalog(CatalogGrid& grid, bool walls) {
     constexpr std::uint32_t kPictureSide = kCoveringPictureSide;
     constexpr int kPicturesPerFrame = 4;
@@ -2529,9 +2550,7 @@ void LotUi::showCoveringCatalog(CatalogGrid& grid, bool walls) {
     if (const auto chosen = grid.takeChosen()) {
         const auto it = std::find_if(coverings_.begin(), coverings_.end(), [&](const auto& c) { return c.guid == *chosen; });
         if (it != coverings_.end()) {
-            grid.showDescription({it->name, fundsText(it->cost), it->description, "", coveringPicture(it->guid, walls, kDescriptionPictureSide), {}, true});
-            (walls ? wallCoveringChosen_ : floorChosen_) = it->guid;
-            (walls ? wallCoveringPicked_ : floorPicked_) = true;
+            describeCovering(grid, *it);
         }
     }
     int budget = kPicturesPerFrame;
@@ -2697,6 +2716,17 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
             boughtFrom_ = &grid;
         }
     }
+    // A collection's floor or wall covering picks the tool that paints it, as Build mode's does.
+    const bool buying = &grid == &buyPanel_.grid();
+    const auto* covering = buying && grid.picked() ? collectionCovering(*grid.picked()) : nullptr;
+    if (buying && grid.picked()) {
+        collectionCovering_ = covering != nullptr ? std::optional(covering->kind == ts2::content::CoveringKind::Wall) : std::nullopt;
+    }
+    if (covering != nullptr) {
+        grid.takeChosen();
+        described_.erase(&grid);
+        describeCovering(grid, *covering);
+    }
     // A clicked item's description: its catalog name and text (catalog strings 0 and 1) and price.
     if (const auto chosen = grid.takeChosen()) {
         // Build mode's catalog buys its doors, windows and other objects as Buy mode's does. A
@@ -2772,9 +2802,15 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
     const bool pools = &grid == &buildPanel_.grid();
     const auto read = [&](std::uint32_t guid) {
         return objectPictures_.contains({guid, kPictureSide << 16 | kPictureSide, 0}) || (greenhouse && isGreenhousePart(guid)) ||
-               (pools && isPoolKind(guid));
+               (pools && isPoolKind(guid)) || (buying && collectionCovering(guid) != nullptr);
     };
     grid.showPictures([&](std::uint32_t guid) -> const ts2::tga::Pixels* {
+        if (const auto* listed = buying ? collectionCovering(guid) : nullptr) {
+            if (!coveringImages_.contains({guid, kCoveringPictureSide}) && std::chrono::steady_clock::now() - start > kShownBudget) {
+                return nullptr;
+            }
+            return coveringPicture(guid, listed->kind == ts2::content::CoveringKind::Wall, kCoveringPictureSide);
+        }
         if (const auto fireplace = scriptedItems_.find(guid); fireplace != scriptedItems_.end() && fireplace->second.picture) {
             return &*fireplace->second.picture;
         }
@@ -3949,9 +3985,11 @@ void LotUi::showLife(LotLife& life) {
     const std::int16_t sim = life.selected();
     skewer_.select(sim);
     buyPanel_.grid().tick();
+    buyPanel_.collectionPage().tick();
     buildPanel_.tick();
     wallMenuFade_.tick();
     showCatalogs(life);
+    showCollectionWindows(life);
     showHeld(life);
     showBuyTools();
     showBusiness(life);
@@ -4265,6 +4303,7 @@ void LotUi::mouseButton(int x, int y, bool down, LotLife& life) {
         }
     }
     buyPanel_.grid().mouseButton(x, y, down);
+    buyPanel_.collectionPage().mouseButton(x, y, down);
     buildPanel_.mouseButton(x, y, down);
     panel_.mouseButton(x, y, down);
     petPanel_.mouseButton(x, y, down);

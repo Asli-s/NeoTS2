@@ -7,7 +7,6 @@ namespace app {
 namespace {
 
 constexpr std::uint32_t kPlain = 2, kOrange = 3;
-constexpr std::size_t kNameCharacters = 18;
 
 std::string trimmed(const std::string& text) {
     constexpr const char* kSpaces = " \t\n";
@@ -17,7 +16,7 @@ std::string trimmed(const std::string& text) {
 
 } // namespace
 
-void NameBox::attach(ts2::ui::Screen& screen, int frame, int box) {
+void NameBox::attach(ts2::ui::Screen& screen, int frame, int box, std::size_t maxCharacters) {
     *this = {};
     if (frame < 0 || box < 0) {
         return;
@@ -29,7 +28,7 @@ void NameBox::attach(ts2::ui::Screen& screen, int frame, int box) {
     orangeMs_ = static_cast<std::uint64_t>(std::max(0, ts2::ui::Screen::constantOf(constants, "kBlinkOnTime", 0)));
     plainMs_ = static_cast<std::uint64_t>(std::max(0, ts2::ui::Screen::constantOf(constants, "kBlinkOffTime", 0)));
     prompt_ = screen.text(box);
-    text_.attach(screen, box, kNameCharacters, true);
+    text_.attach(screen, box, maxCharacters, true);
     showPrompt(screen);
 }
 

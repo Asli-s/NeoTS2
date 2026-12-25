@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <map>
 #include <set>
 
 namespace ts2::content {
@@ -118,6 +119,23 @@ std::optional<tga::Pixels> UiData::image(std::uint32_t group, std::uint32_t inst
         return std::nullopt;
     }
     return image::decode(index_.read(*r));
+}
+
+std::vector<tga::Pixels> UiData::sharedImages(std::uint32_t group) {
+    std::map<std::uint32_t, const ResourceIndex::Resource*> found;
+    for (const auto& r : index_.resources()) {
+        const auto& key = r.entry.key;
+        if (key.type == types::kImage && key.group == group && lower(utf8(index_.packagePath(r.package).filename())) == "ui.package") {
+            found[key.instance] = &r;
+        }
+    }
+    std::vector<tga::Pixels> images;
+    for (const auto& [instance, resource] : found) {
+        if (auto picture = image::decode(index_.read(*resource))) {
+            images.push_back(std::move(*picture));
+        }
+    }
+    return images;
 }
 
 std::vector<std::uint8_t> UiData::bytes(std::uint32_t type, std::uint32_t group, std::uint32_t instance) {

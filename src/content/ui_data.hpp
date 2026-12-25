@@ -37,6 +37,8 @@ public:
     [[nodiscard]] std::optional<std::vector<ui::Window>> script(std::uint32_t group, std::uint32_t instance);
     // An image a script names as {group, instance}, empty when it is missing or unreadable.
     [[nodiscard]] std::optional<tga::Pixels> image(std::uint32_t group, std::uint32_t instance);
+    // Every image of this group in the products' shared ui.package files, by instance.
+    [[nodiscard]] std::vector<tga::Pixels> sharedImages(std::uint32_t group);
     // A resource's bytes as stored, such as a loading screen's Reia video (type 0 in the images'
     // group). Empty when it is missing.
     std::vector<std::uint8_t> bytes(std::uint32_t type, std::uint32_t group, std::uint32_t instance);

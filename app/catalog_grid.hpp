@@ -79,6 +79,16 @@ public:
     // New pictures for the colour strips of the description shown, its colours chosen kept.
     void showStripPictures(const std::vector<Strip>& strips);
     void closeDescription();
+    // Whether the items are a collection's. Its catalog has buttons to put them in order and to take
+    // one out, and tells how to fill it while it is empty.
+    void setCollectionShown(bool shown);
+    // A button of the open collection, or of a description to add its item to one, with that item.
+    enum class CollectionButton { Organize, Remove, Add };
+    struct CollectionClick {
+        CollectionButton button;
+        std::uint32_t guid = 0;  // 0 for Organize
+    };
+    std::optional<CollectionClick> takeCollectionClick() { return std::exchange(collectionClick_, std::nullopt); }
     // Removes the description popup, a window of its own, and lets go of the catalog's windows.
     void remove();
     // The mouse is at screen (x, y): the description popup hides once the mouse is over neither it
@@ -97,6 +107,7 @@ public:
     bool takePreviewPicked() { return std::exchange(previewPicked_, false); }
 
 private:
+    void showCollectionButtons();
     void showPage();
     // Turns to the page the scroll bar shows.
     void followBar();
@@ -148,6 +159,8 @@ private:
     // on each side, read from the popup's script.
     int bottomMargin_ = 0, bottomOverhang_ = 0;
     bool colourPicked_ = false;
+    bool collectionShown_ = false;  // see setCollectionShown
+    std::optional<CollectionClick> collectionClick_;
     bool previewPicked_ = false;
     std::optional<std::uint32_t> chosen_, chosenNow_, firstPicked_;
 };

@@ -26,7 +26,7 @@ public:
         // relationship sort's key (daily plus lifetime).
         bool friendMark = false, enemy = false, love = false, crush = false;
         int relationship = 0;
-        // The chemistry sort's key. Not known yet, so 0 for everyone (see UI-60).
+        // The chemistry sort's key, the one the relationships panel sorts by.
         int chemistry = 0;
     };
     enum class Sort { Name, Relationship, Chemistry, LastName };

@@ -128,8 +128,8 @@ std::optional<ts2::sim::WallPiece> Game::wallFaceAt(const std::array<float, 3>& 
 void Game::updatePaintTool(const std::optional<std::array<float, 3>>& ray) {
     using Tool = app::LotUi::Tool;
     const auto choice = lotUi_.wallCoveringChoice();
-    if (!lotLife_ || !lotContent_ || !lotContent_->roomGraph || buyTool_ != Tool::WallPaint || lotUi_.mode() != app::LotUi::Mode::Build ||
-        !choice) {
+    if (!lotLife_ || !lotContent_ || !lotContent_->roomGraph || buyTool_ != Tool::WallPaint ||
+        !lotUi_.wallCoveringCategoryOpen() || !choice) {
         if (paintHover_ || !paintPlan_.empty()) {
             stopPaintTool();
         }

@@ -65,6 +65,10 @@ inline constexpr std::uint32_t kGameSimKind = 0x1;
 
 std::uint32_t collectionKind(std::string_view type);
 
+// A collection's or binary index's "sortindex", which may be negative. Unsigned and hex text wraps
+// around, as the game keeps the field in 32 bits.
+std::int32_t sortIndexOf(const std::map<std::string, std::string>& properties);
+
 // Every product's Catalog/Bins packages, in the game's product order.
 std::vector<std::filesystem::path> catalogBinPackages(const std::vector<content::Product>& products);
 

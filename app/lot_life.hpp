@@ -383,6 +383,11 @@ public:
     double seconds() const { return drawnMs() / 1000.0; }
 
     ts2::sim::LotSimulation& simulation() { return *sim_; }
+    // The catalog's bins, null while they are still being read.
+    const ts2::scene::CatalogBins* catalogBins() const {
+        const bool read = catalogBins_.valid() && catalogBins_.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        return read ? &catalogBins_.get() : nullptr;
+    }
 
     // Where Buy mode's hand holds an object: a position in tiles (the simulation's x and y), its
     // storey (1 = ground) and its facing (object data 1).

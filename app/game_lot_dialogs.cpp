@@ -252,6 +252,7 @@ void Game::updatePhoneBook() {
             e.love = (flags & 0x02) != 0;
             e.crush = (flags & 0x01) != 0;
             e.relationship = it->second.daily + it->second.lifetime;
+            e.chemistry = it->second.chemistryKey;
         }
         entries.push_back(std::move(e));
     }
@@ -360,6 +361,7 @@ std::vector<app::SimPickerDialog::Entry> Game::simEntries(std::int16_t asker, co
             e.love = (flags & 0x02) != 0;
             e.crush = (flags & 0x01) != 0;
             e.relationship = it->second.daily + it->second.lifetime;
+            e.chemistry = it->second.chemistryKey;
         }
         entries.push_back(std::move(e));
     }

@@ -40,9 +40,14 @@ struct KeyLess {
     bool operator()(const scenegraph::Link& a, const scenegraph::Link& b) const { return tied(a) < tied(b); }
 };
 
-// A field that may be negative, as sort indexes often are. Unsigned and hex text wraps around, as
-// the game keeps the field in 32 bits.
-std::int32_t signedNumber(const std::map<std::string, std::string>& p, const std::string& key) {
+bool noTone(const std::string& tone) {
+    return std::all_of(tone.begin(), tone.end(), [](char c) { return c == '0'; });
+}
+
+} // namespace
+
+std::int32_t sortIndexOf(const std::map<std::string, std::string>& p) {
+    const std::string key = "sortindex";
     const auto it = p.find(key);
     if (it == p.end()) {
         return 0;
@@ -55,12 +60,6 @@ std::int32_t signedNumber(const std::map<std::string, std::string>& p, const std
     const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), value);
     return error == std::errc{} ? static_cast<std::int32_t>(value) : 0;
 }
-
-bool noTone(const std::string& tone) {
-    return std::all_of(tone.begin(), tone.end(), [](char c) { return c == '0'; });
-}
-
-} // namespace
 
 std::uint32_t collectionKind(std::string_view type) {
     // The game's own list. "lotcollection" sets two bits, as written.
@@ -109,7 +108,7 @@ std::optional<CatalogBinEntry> binaryIndexEntry(const std::map<std::string, std:
         return std::nullopt;
     }
     const auto icon = [](const scenegraph::Link& key) { return key.type != 0 ? std::optional(key) : std::nullopt; };
-    CatalogBinEntry entry{keys->object, keys->collection, signedNumber(p, "sortindex"), std::nullopt};
+    CatalogBinEntry entry{keys->object, keys->collection, sortIndexOf(p), std::nullopt};
     if (p.contains("objectidx") && p.contains("binidx")) {
         if (p.contains("iconidx")) {
             if (const std::uint32_t at = propset::number(p, "iconidx"); at < links.size()) {
@@ -183,7 +182,7 @@ void readBins(content::ResourceIndex& index, CatalogBins& bins, bool downloaded)
                 bins.collections.push_back({{key.type, key.group, key.instance, key.instanceHigh},
                                             collectionKind(type != p.end() ? type->second : std::string()),
                                             propset::number(p, "flags"),
-                                            signedNumber(p, "sortindex"),
+                                            sortIndexOf(p),
                                             collectionName(index, r.entry.key, p)});
                 continue;
             }

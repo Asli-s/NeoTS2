@@ -10,6 +10,7 @@
 #include "sim/hood_save.hpp"
 #include "sim/index_code_source.hpp"
 #include "sim/lot_businesses.hpp"
+#include "sim/buy_sorts.hpp"
 #include "sim/lot_class.hpp"
 #include "sim/lot_simulation.hpp"
 #include "sim/room_access.hpp"
@@ -62,6 +63,18 @@ ScriptEnd runScript(const char* source) {
         return ScriptEnd::Stopped;
     }
     return r.outcome == Outcome::True ? ScriptEnd::True : ScriptEnd::False;
+}
+
+void buyModeSortsGoodsByLot() {
+    using namespace ts2::sim;
+    CHECK(sortsByCommunity(1) && sortsByCommunity(5) && !sortsByCommunity(0) && !sortsByCommunity(2) && !sortsByCommunity(8));
+    CHECK(hiddenOnLot(0x0002, 1) && !hiddenOnLot(0x0002, 0) && hiddenOnLot(0x8000, 15) && !hiddenOnLot(0xFFFF, 16));
+    const BuySorts home{0x08, 0x01, 0x02, 0}, shop{0, 0x01, 0x02, 0x02}, both{0x08, 0x01, 0x02, 0x80};
+    CHECK(inFunctionSort(home, 1, 0, false, false) && inFunctionSort(both, 1, 2, false, false) && !inFunctionSort(shop, 1, 0, false, false));
+    CHECK(!inFunctionSort(home, 1, 0, true, false) && inFunctionSort(shop, 1, 0, true, false) && inFunctionSort(both, 1, 0, true, false));
+    CHECK(inFunctionSort(home, 1, 0, true, true) && inFunctionSort(shop, 1, 0, true, true));
+    CHECK(!inFunctionSort(home, 2, 0, false, false) && !inFunctionSort(home, 1, 4, false, false));
+    CHECK(inGroupSort(0x08, 1, 0x08, 0) && inGroupSort(0x08, 1, 0x08, 1) && !inGroupSort(0x08, 1, 0x08, 2) && !inGroupSort(0x08, 1, 0x10, 0));
 }
 
 void scriptsUnlockGiftRewards() {
@@ -3622,5 +3635,6 @@ std::vector<Test> vmScriptTests() {
         {"scripts can't change class metatables", scriptsCantChangeClassMetatables},
         {"shared tables copy within a limit", sharedTablesCopyWithinALimit},
         {"patterns stop within limits", patternsStopWithinLimits},
+        {"Buy mode sorts goods by lot", buyModeSortsGoodsByLot},
     };
 }

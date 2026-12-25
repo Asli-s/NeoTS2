@@ -67,7 +67,7 @@ void Game::openStoreysOverColumn() {
 }
 
 void Game::checkColumns() {
-    if (lotUi_.mode() == app::LotUi::Mode::Build && liveColumns() != supportColumns_) {
+    if ((lotUi_.mode() == app::LotUi::Mode::Build || buyTool_ == app::LotUi::Tool::Floor) && liveColumns() != supportColumns_) {
         supportChanged();
     }
 }
@@ -243,7 +243,7 @@ std::optional<std::array<float, 2>> Game::storeyPoint(int storey, const std::arr
 void Game::updateFloorTool(std::span<const std::uint8_t>, const std::optional<std::array<float, 3>>& ray) {
     using Tool = app::LotUi::Tool;
     const auto choice = lotUi_.floorChoice();
-    if (!lotLife_ || !lotContent_ || buyTool_ != Tool::Floor || lotUi_.mode() != app::LotUi::Mode::Build || !choice) {
+    if (!lotLife_ || !lotContent_ || buyTool_ != Tool::Floor || !lotUi_.floorCategoryOpen() || !choice) {
         if (floorHover_ || !floorPlanWas_.empty()) {
             stopFloorTool();
         }

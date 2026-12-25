@@ -10,6 +10,8 @@
 #include "business_panel.hpp"
 #include "business_perks_dialog.hpp"
 #include "buy_panel.hpp"
+#include "collection_windows.hpp"
+#include "dialog_box.hpp"
 #include "design_dialog.hpp"
 #include "live_panel.hpp"
 #include "major_dialog.hpp"
@@ -25,6 +27,7 @@
 #include "content/covering_catalog.hpp"
 #include "content/object_thumbnails.hpp"
 #include "content/target_pictures.hpp"
+#include "scene/buy_collections.hpp"
 #include "sim/clock.hpp"
 #include "ui/screen.hpp"
 
@@ -82,6 +85,7 @@ public:
         groundPaintImages_.clear();
         fenceImages_.clear();
         coveringThumbnailsFile_ = userFolder / "Thumbnails" / "BuildModeThumbnails.package";
+        collectionsFolder_ = userFolder / "Collections";
     }
     // The base texture of a floor (`wall` false) or wall covering's material by its catalog GUID, for
     // the catalog pictures that aren't cached.
@@ -282,8 +286,10 @@ public:
     bool wallCategoryOpen() const { return mode_ == Mode::Build && (buildPanel_.wallCategoryOpen() || buildPanel_.fencesOpen() || greenhouseWall() != nullptr); }
     bool takeWallPicked() { return buildPanel_.takeWallPicked(); }
     // Build mode's Flooring category: whether it is open, the floor clicked in its catalog (once a
-    // call), which picks the floor tool, and that floor's pattern name and catalog price.
-    bool floorCategoryOpen() const { return mode_ == Mode::Build && buildPanel_.floorCategoryOpen(); }
+    // call), which picks the floor tool, and that floor's pattern name and catalog price. A floor
+    // picked from one of Buy mode's collections counts as the category open too, until something else
+    // is picked there.
+    bool floorCategoryOpen() const { return mode_ == Mode::Build ? buildPanel_.floorCategoryOpen() : mode_ == Mode::Buy && collectionCovering_ == false; }
     bool takeFloorPicked() { return std::exchange(floorPicked_, false); }
     struct FloorChoice {
         std::string pattern;
@@ -291,7 +297,9 @@ public:
     };
     std::optional<FloorChoice> floorChoice() const;
     // The same for Build mode's Wall Coverings category and the wall paint tool.
-    bool wallCoveringCategoryOpen() const { return mode_ == Mode::Build && buildPanel_.wallCoveringCategoryOpen(); }
+    bool wallCoveringCategoryOpen() const {
+        return mode_ == Mode::Build ? buildPanel_.wallCoveringCategoryOpen() : mode_ == Mode::Buy && collectionCovering_ == true;
+    }
     bool takeWallCoveringPicked() { return std::exchange(wallCoveringPicked_, false); }
     std::optional<FloorChoice> wallCoveringChoice() const;
     // The Stairs category's staircase list: the staircase clicked (once a call) and the id of the
@@ -435,6 +443,14 @@ public:
     bool openDesign(LotLife& life, std::uint32_t object, int x, int y, std::int32_t cost);
     DesignDialog& designDialog() { return designDialog_; }
     const DesignDialog& designDialog() const { return designDialog_; }
+    // The windows that make, change, organize and choose Buy mode's collections, one of which may be
+    // open. They take the mouse at (x, y) in UI pixels, released buttons and the keyboard.
+    bool collectionWindowOpen() const;
+    void collectionWindowEvent(const ts2::platform::Event& e, int x, int y);
+    void collectionWindowClicked(int window, LotLife& life);
+    // Whether one of them asks a yes or no question, and its answer.
+    bool collectionQuestionOpen() const { return collectionWindows_.ask.isOpen(); }
+    void answerCollectionQuestion(bool yes, LotLife& life);
     // The colours picked in the Design tool's dialog that differ from the object's own, and the
     // object's own colours they replace.
     std::vector<ts2::content::RecolourChoice> designedColours(bool replaced = false) const;
@@ -570,6 +586,53 @@ private:
     // Gives the Buy and Build panels their catalogs once, and the pictures and description of the
     // catalog shown.
     void showCatalogs(LotLife& life);
+    // Reads the player's collections in the background and gives Buy mode's panel those for the lot.
+    void listCollections(LotLife& life);
+    void takeCoverings(std::vector<ts2::content::Covering> coverings);
+    // The covering with this GUID among those the open collection lists, null for anything else.
+    const ts2::content::Covering* collectionCovering(std::uint32_t guid) const;
+    const ts2::content::Covering* coveringOf(std::uint32_t guid) const;
+    // The goods of a collection that are installed, with each one's place among its items.
+    struct CollectionGood {
+        std::uint32_t guid = 0;
+        std::size_t place = 0;
+    };
+    std::vector<CollectionGood> collectionGoods(LotLife& life, const ts2::scene::BuyCollection& collection);
+    // The windows of the collections and what they are about.
+    struct CollectionWindows {
+        MakeCollectionWindow make;
+        OrganizeWindow organize;
+        ChooseCollectionWindow choose;
+        DialogBox ask;
+        std::optional<std::uint64_t> changing;  // the collection `make` changes, none for a new one
+        std::vector<ts2::tga::Pixels> packageIcons, icons;
+        std::optional<std::uint64_t> organizing;  // the collection whose items are put in order, none for the collections
+        std::vector<std::size_t> order;           // the places of the collections `organize` lists
+        std::vector<CollectionGood> goods;        // the items it lists
+        struct Adding {
+            ts2::scene::CollectionItem::Kind kind = ts2::scene::CollectionItem::Kind::Object;
+            std::uint32_t id = 0;
+        };
+        std::optional<Adding> adding;  // the item `choose` finds a collection for
+        enum class Question { Delete, Remove } question = Question::Delete;
+        std::uint64_t asked = 0;      // the collection asked about
+        std::uint32_t askedGood = 0;  // the item to remove from it
+        // What a button asked for, until the collections are read.
+        std::optional<std::function<void(LotUi&, LotLife&)>> waiting;
+    };
+    void showCollectionWindows(LotLife& life);
+    void closeCollectionWindows();
+    void collectionButtonClicked(LotLife& life, const CatalogGrid::CollectionClick& click);
+    ts2::scene::BuyCollection* collectionBy(std::optional<std::uint64_t> id);
+    void relistCollections(LotLife& life, std::optional<std::uint64_t> open);
+    void openMakeCollection(LotLife& life, std::optional<std::uint64_t> changing);
+    void makeOrChangeCollection(LotLife& life, const MakeCollectionWindow::Answer& answer);
+    void askCollection(CollectionWindows::Question question, std::uint64_t collection, std::uint32_t guid = 0);
+    void showCollectionChoice(LotLife& life, std::optional<std::uint64_t> chosen);
+    void openOrganize(LotLife& life, std::optional<std::uint64_t> collection);
+    void showOrganized(LotLife& life, std::optional<std::size_t> chosen);
+    void moveOrganized(LotLife& life, ts2::scene::CollectionMove move);
+    void describeCovering(CatalogGrid& grid, const ts2::content::Covering& covering);
     void showHeld(LotLife& life);
     // The window ids of the buttons Buy and Build mode's panels share, each panel having its own.
     struct SharedButtons {
@@ -704,6 +767,8 @@ private:
     CreditsPanel credits_{screen_, optionsMenu_};
     BuyPanel buyPanel_;
     BuildPanel buildPanel_;
+    // The lot type each panel's catalog was made for.
+    std::uint8_t buyCatalogLot_ = 0, buildCatalogLot_ = 0;
     Skewer skewer_;
     PauseFrame pauseFrame_;
     BusinessPanel businessPanel_;
@@ -785,6 +850,23 @@ private:
     std::filesystem::path install_, coveringThumbnailsFile_;
     std::vector<ts2::content::Product> products_;  // see setFolders
     std::vector<ts2::content::Covering> coverings_;
+    std::filesystem::path collectionsFolder_;
+    // The player's collections, and the coverings when they weren't read before, read together as a
+    // collection names a covering by its hash.
+    struct ReadCollections {
+        std::vector<ts2::scene::BuyCollection> collections;
+        std::vector<ts2::content::Covering> coverings;
+    };
+    std::future<ReadCollections> collectionsAhead_;
+    std::optional<std::vector<ts2::scene::BuyCollection>> collections_;
+    std::optional<std::uint8_t> collectionsLot_;    // the lot type the collections were listed for
+    std::set<std::uint32_t> collectionCoverings_;   // the GUIDs of the coverings in them
+    std::optional<bool> collectionCovering_;        // see floorCategoryOpen: true for a wall covering
+    std::optional<std::uint64_t> collectionToOpen_;  // the one the next listing opens
+    CollectionWindows collectionWindows_;
+    // The coverings by kind and hash, as a collection names them, and how many there were when hashed.
+    std::map<std::pair<bool, std::uint32_t>, std::size_t> coveringByHash_;
+    std::size_t coveringsHashed_ = 0;
     // The coverings by kind and GUID, and by kind and lowercase file name, for covering().
     std::map<std::pair<bool, std::uint32_t>, std::size_t> coveringByGuid_;
     std::map<std::pair<bool, std::string>, std::size_t> coveringByFile_;

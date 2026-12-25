@@ -17,6 +17,8 @@
 #include "content/lighting_state.hpp"
 #include "content/lighting.hpp"
 #include "scene/cas_picture.hpp"
+#include "scene/buy_collections.hpp"
+#include "scene/collection_edit.hpp"
 #include "scene/catalog_bins.hpp"
 #include "scene/face_blend.hpp"
 #include "scene/game_sort.hpp"
@@ -1292,6 +1294,198 @@ void bareBottomsFollowTheFitness() {
     CHECK(catalogPart(heavy, {{"fitness", "1"}}).fitness == 2 && catalogPart(fit, {{"fitness", "1"}}).fitness == 1);
 }
 
+std::vector<std::uint32_t> itemIds(const ts2::scene::BuyCollection& c) {
+    std::vector<std::uint32_t> ids;
+    for (const auto& item : c.items) {
+        ids.push_back(item.id);
+    }
+    return ids;
+}
+
+void collectionsListTheirItems() {
+    namespace ps = ts2::propset;
+    using namespace ts2::scene;
+    constexpr std::uint32_t kLocal = 0xFFFFFFFF, kColl = 0x6C4F359D, kIndex = 0x0C560F39, k3idr = 0xAC506764, kText = 0x53545223, kPicture = 0x856DDBAC;
+    const auto root = std::filesystem::temp_directory_path() / "neots2-collections-test";
+    std::filesystem::remove_all(root);
+    const auto number = [](const char* name, std::uint32_t v) { return ps::Property{ps::kUintType, name, v, {}, {}}; };
+    const auto text = [](const char* name, const char* v) { return ps::Property{ps::kStringType, name, 0, v, {}}; };
+    const auto names = [](const std::string& name) {
+        testres::Bytes b;
+        b.out.resize(64);
+        b.u16(0xFFFD);
+        b.u16(1);
+        b.u8(1);
+        b.bytes({name.begin(), name.end()});
+        b.u8(0);
+        b.u8(0);
+        return b.out;
+    };
+    testres::Bytes icon;
+    icon.bytes({0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 0x28, 10, 20, 30, 255});
+    const std::uint32_t group = ts2::hash::groupId("mine");
+    const auto file = [&](std::uint32_t instance, std::uint32_t type, std::uint32_t objectGroup, std::uint32_t object, std::uint32_t place) {
+        return std::vector<testres::Resource>{
+            {{kIndex, kLocal, instance, 0}, ps::writeBinary({number("objectidx", 0), number("binidx", 1), number("sortindex", place)})},
+            {{k3idr, kLocal, instance, 0}, ts2::reflist::write(std::vector<ts2::scenegraph::Link>{{type, objectGroup, object, 0}, {kColl, instance % 2 != 0 ? kLocal : group, 9, 0}})}};
+    };
+    std::vector<testres::Resource> mine{
+        {{kColl, kLocal, 9, 0}, ps::writeBinary({text("type", "lotcollection"), number("flags", 18), number("sortindex", 4),
+                                                 number("iconidx", 0), number("stringsetidx", 1), number("stringindex", 0)})},
+        {{k3idr, kLocal, 9, 0}, ts2::reflist::write(std::vector<ts2::scenegraph::Link>{{kPicture, kLocal, 1, 0}, {kText, group, 1, 0}})},
+        {{kText, kLocal, 1, 0}, names("Mine")},
+        {{kPicture, kLocal, 1, 0}, icon.out}};
+    for (const auto& item : {file(1, 0xE9DA450E, 2, coveringHash(0xAB12), 7), file(2, 0x69DA3F9F, 0, 0x1234, 3),
+                             file(3, 0xE9DA450E, 1, coveringHash(0x5), 5), file(4, 0xE9DA450E, 3, 1, 1), file(5, 0x11111111, 0, 1, 2)}) {
+        mine.insert(mine.end(), item.begin(), item.end());
+    }
+    testres::writeFile(root / "Mine.package", testres::package(mine));
+    const auto plain = [&](const char* name, const char* type, std::uint32_t flags, std::uint32_t place) {
+        testres::writeFile(root / name, testres::package({{{kColl, kLocal, 9, 0}, ps::writeBinary({text("type", type), number("flags", flags),
+                                                                                                   number("sortindex", place)})}}));
+    };
+    plain("community.package", "communitylotcollection", 2, 0xFFFFFFFE);
+    plain("home.package", "collection", 0, 1);
+    plain("hidden.package", "collection", 6, 0);
+    plain("unshown.package", "communitylotcollection", 0, 0);
+    const auto foreign = [&](std::uint32_t instance, const char* package, std::uint32_t object) {
+        return std::vector<testres::Resource>{
+            {{kIndex, kLocal, instance, 0}, ps::writeBinary({number("objectidx", 0), number("binidx", 1), number("sortindex", 1)})},
+            {{k3idr, kLocal, instance, 0}, ts2::reflist::write(std::vector<ts2::scenegraph::Link>{{0x69DA3F9F, 0, object, 0}, {kColl, ts2::hash::groupId(package), 9, 0}})}};
+    };
+    auto apart = foreign(1, "mine", 0x77);
+    for (const auto& r : foreign(2, "home", 0x78)) {
+        apart.push_back(r);
+    }
+    testres::writeFile(root / "apart.package", testres::package(apart));
+    testres::writeFile(root / "broken.package", {1, 2, 3});
+
+    const auto read = readBuyCollections(root);
+    CHECK(read.size() == 5);
+    const auto homes = shownCollections(read, {}, false), community = shownCollections(read, {}, true);
+    CHECK(homes.size() == 2 && community.size() == 2);
+    if (homes.size() != 2 || community.size() != 2) {
+        return;
+    }
+    CHECK(read[homes[0]].collection.kind == kHomeCollection && homes[1] == community[1]);
+    CHECK(read[community[0]].collection.kind == kCommunityCollection && read[community[0]].collection.sortIndex == -2);
+    const auto& own = read[homes[1]];
+    auto shared = read[homes[0]];
+    CHECK(itemIds(shared) == std::vector<std::uint32_t>{0x78} && shared.items[0].elsewhere == root / "apart.package");
+    addCollectionItem(shared, CollectionItem::Kind::Object, 0x79);
+    CHECK(moveCollectionItem(shared, 1, CollectionMove::Earlier) == 0);
+    const auto again = readBuyCollections(root);
+    const auto found = std::ranges::find(again, shared.package, &BuyCollection::package);
+    CHECK(found != again.end() && itemIds(*found) == std::vector<std::uint32_t>({0x79, 0x78}));
+    removeCollectionItem(shared, 1);
+    CHECK(shared.items.size() == 1);
+    CHECK(own.name == "Mine" && own.icon && own.icon->width == 1 && own.icon->rgba == std::vector<std::uint8_t>({30, 20, 10, 255}));
+    CHECK(own.items.size() == 3);
+    if (own.items.size() == 3) {
+        using Kind = CollectionItem::Kind;
+        CHECK(own.items[0].kind == Kind::Object && own.items[0].id == 0x1234);
+        CHECK(own.items[1].kind == Kind::Floor && own.items[1].id == ts2::hash::crc32("5"));
+        CHECK(own.items[2].kind == Kind::Wall && own.items[2].id == ts2::hash::crc32("ab12"));
+    }
+    CHECK(readBuyCollections(root / "none").empty());
+    std::filesystem::remove_all(root);
+}
+
+void collectionsAreMadeAndChanged() {
+    using namespace ts2::scene;
+    using Kind = CollectionItem::Kind;
+    using Ids = std::vector<std::uint32_t>;
+    const auto root = std::filesystem::temp_directory_path() / "neots2-collection-edit-test";
+    std::filesystem::remove_all(root);
+    const ts2::tga::Pixels icon{2, 2, {1, 2, 3, 255, 4, 5, 6, 0, 7, 8, 9, 128, 10, 11, 12, 255}}, other{1, 1, {9, 8, 7, 255}};
+
+    CHECK(nextSortIndex({}, {}, kHomeCollection) == 0);
+    auto made = makeCollection(root, "Garden \xC3\xA9", icon, kHomeCollection, 3);
+    CHECK(made.package.filename().string().starts_with("0x") && made.package.extension() == ".package");
+    addCollectionItem(made, Kind::Object, 0x1234);
+    addCollectionItem(made, Kind::Wall, 0x55);
+    addCollectionItem(made, Kind::Floor, 0x55);
+    addCollectionItem(made, Kind::Object, 0x1234);
+    CHECK(made.items.size() == 3 && holds(made, Kind::Wall, 0x55) && !holds(made, Kind::Object, 0x55));
+
+    auto read = readBuyCollections(root);
+    CHECK(read.size() == 1);
+    if (read.size() != 1) {
+        return;
+    }
+    const auto same = [&] {
+        const auto back = readBuyCollections(root);
+        const auto& a = read.front();
+        return back.size() == 1 && back[0].name == a.name && back[0].icon && back[0].icon->rgba == a.icon->rgba && itemIds(back[0]) == itemIds(a) &&
+               back[0].collection.kind == a.collection.kind && back[0].collection.sortIndex == a.collection.sortIndex &&
+               back[0].collection.key.group == a.collection.key.group && back[0].package == a.package;
+    };
+    CHECK(read[0].name == "Garden \xC3\xA9" && read[0].icon && read[0].icon->rgba == icon.rgba && read[0].collection.sortIndex == 3);
+    CHECK(read[0].collection.flags == 0x12 && read[0].collection.key.group == made.collection.key.group && itemIds(read[0]) == itemIds(made));
+    CHECK(shownCollections(read, {}, false).size() == 1 && shownCollections(read, {}, true).empty());
+    CHECK(nextSortIndex(read, {}, kHomeCollection) == 4 && nextSortIndex(read, {}, kCommunityCollection) == 0);
+
+    auto& c = read.front();
+    changeCollection(c, {"Pool", other, kHomeCollection | kCommunityCollection, -2});
+    CHECK(c.name == "Pool" && c.collection.sortIndex == -2 && same());
+    CHECK(shownCollections(read, {}, true).size() == 1);
+
+    addCollectionItem(c, Kind::Object, 7);
+    CHECK(itemIds(c) == (Ids{0x1234, 0x55, 0x55, 7}));
+    CHECK(moveCollectionItem(c, 3, CollectionMove::ToFront) == 0 && itemIds(c) == (Ids{7, 0x1234, 0x55, 0x55}) && same());
+    CHECK(moveCollectionItem(c, 0, CollectionMove::Later) == 1 && itemIds(c) == (Ids{0x1234, 7, 0x55, 0x55}) && same());
+    CHECK(moveCollectionItem(c, 2, CollectionMove::Earlier) == 1 && itemIds(c) == (Ids{0x1234, 0x55, 7, 0x55}) && same());
+    CHECK(moveCollectionItem(c, 0, CollectionMove::ToBack) == 3 && itemIds(c) == (Ids{0x55, 7, 0x55, 0x1234}) && same());
+    CHECK(moveCollectionItem(c, 0, CollectionMove::Earlier) == 0 && moveCollectionItem(c, 3, CollectionMove::Later) == 3);
+    removeCollectionItem(c, 1);
+    removeCollectionItem(c, 9);
+    CHECK(itemIds(c) == (Ids{0x55, 0x55, 0x1234}) && same());
+
+    for (int i = 0; i < 3; ++i) {
+        (void)makeCollection(root, std::string(1, static_cast<char>('a' + i)), icon, kCommunityCollection, 5);
+    }
+    auto all = readBuyCollections(root);
+    auto order = organizedCollections(all, {});
+    const auto names = [&](const std::vector<BuyCollection>& from, const std::vector<std::size_t>& places) {
+        std::string s;
+        for (const std::size_t p : places) {
+            s += from[p].name.substr(0, 1);
+        }
+        return s;
+    };
+    const auto kept = [&] {
+        const auto back = readBuyCollections(root);
+        return names(back, rankedPlaces(back, {})) == names(all, order);
+    };
+    CHECK(order.size() == 4 && kept());
+    const std::string start = names(all, order);
+    const auto turned = [&](std::string places) {
+        std::ranges::transform(places, places.begin(), [&](char c) { return start[static_cast<std::size_t>(c - '0')]; });
+        return places;
+    };
+    CHECK(moveCollection(all, order, 0, CollectionMove::Later) == 1 && names(all, order) == turned("1023") && kept());
+    CHECK(moveCollection(all, order, 3, CollectionMove::ToFront) == 0 && names(all, order) == turned("3102") && kept());
+    CHECK(moveCollection(all, order, 0, CollectionMove::ToBack) == 3 && names(all, order) == turned("1023") && kept());
+    CHECK(moveCollection(all, order, 0, CollectionMove::Earlier) == 0);
+
+    deleteCollection(c);
+    CHECK(readBuyCollections(root).size() == 3);
+    const auto throws = [](const auto& run) {
+        try {
+            run();
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    CollectionChange renamed;
+    renamed.name = "x";
+    CHECK(throws([&] { deleteCollection(c); }) && throws([&] { changeCollection(c, renamed); }) && c.name == "Pool");
+    CHECK(throws([&] { (void)makeCollection(root, "x", {}, kHomeCollection, 0); }));
+    CHECK(throws([&] { (void)makeCollection(root, "x", icon, 0x8, 0); }));
+    std::filesystem::remove_all(root);
+}
+
 // The cosmetics bins list face overlays, and the overlay search keeps those of the Sim's age and
 // gender, not hidden, of its hair colour or of none.
 void cosmeticsBinsListFaceOverlays() {
@@ -1790,9 +1984,9 @@ void outfitsArePlanned() {
     AgeData sim;
     sim.properties = {{"age", "8"}, {"gender", "2"}, {"species", "1"}, {"skincolor", kSkin}};
     const auto rack = outfitRack(catalog, wardrobe, sim, 0x08);
-    CHECK(ids(rack.tops) == Ids({1, 6}));
-    CHECK(ids(rack.bottoms) == Ids({2}));
-    CHECK(ids(rack.bodies) == Ids({4, 8}));
+    CHECK(ids(rack.tops) == (Ids{1, 6}));
+    CHECK(ids(rack.bottoms) == (Ids{2}));
+    CHECK(ids(rack.bodies) == (Ids{4, 8}));
     // Formal for adult males: tops 1 and 6 times bottom 2, plus bodies 4, 7 and 8 (tones aren't looked at).
     CHECK(wardrobeOutfitCount(catalog, wardrobe, 0x08, 0x02, 0x08) == 5);
     CHECK(wardrobeOutfitCount(catalog, wardrobe, 0x08, 0x01, 0x08) == 0);  // nothing for females
@@ -1803,25 +1997,25 @@ void outfitsArePlanned() {
     sim.lists[0x10008] = {key(3)};
     // The outfit it wears changes nothing, though its body isn't in the wardrobe.
     sim.lists[0x80008] = {key(30)};
-    CHECK(wornOutfit(sim, 0x08).size() == 3 && ids(wornOutfit(sim, 0x08).at(0x08)) == Ids({30}));
-    CHECK(!wearPlannedOutfit(sim, 0x08, wornOutfit(sim, 0x08)) && ids(sim.lists.at(0x80008)) == Ids({30}));
+    CHECK(wornOutfit(sim, 0x08).size() == 3 && ids(wornOutfit(sim, 0x08).at(0x08)) == (Ids{30}));
+    CHECK(!wearPlannedOutfit(sim, 0x08, wornOutfit(sim, 0x08)) && ids(sim.lists.at(0x80008)) == (Ids{30}));
     sim.lists[0x80008] = {key(4)};
     const auto planned = plannedOutfit(sim, 0x08, {key(1), key(2), std::nullopt});
-    CHECK(planned.size() == 4 && ids(planned.at(0x04)) == Ids({1}) && ids(planned.at(0x10)) == Ids({2}));
-    CHECK(ids(planned.at(0x01)) == Ids({20}) && !planned.contains(0x08));
+    CHECK(planned.size() == 4 && ids(planned.at(0x04)) == (Ids{1}) && ids(planned.at(0x10)) == (Ids{2}));
+    CHECK(ids(planned.at(0x01)) == (Ids{20}) && !planned.contains(0x08));
     CHECK(!wearPlannedOutfit(sim, 0x08, plannedOutfit(sim, 0x08, {std::nullopt, std::nullopt, key(4)})));
     CHECK(wearPlannedOutfit(sim, 0x08, planned));
-    CHECK(!sim.lists.contains(0x80008) && ids(sim.lists.at(0x80004)) == Ids({1}));
-    CHECK(ids(sim.lists.at(0x80001)) == Ids({20}) && ids(sim.lists.at(0x10008)) == Ids({3}));
+    CHECK(!sim.lists.contains(0x80008) && ids(sim.lists.at(0x80004)) == (Ids{1}));
+    CHECK(ids(sim.lists.at(0x80001)) == (Ids{20}) && ids(sim.lists.at(0x10008)) == (Ids{3}));
 
     // Bought clothes: a body takes the place of the top and bottom, a top only that of a body.
     CHECK(wearBoughtClothes(sim.lists, 0x08, {key(4)}, catalog));
-    CHECK(ids(sim.lists.at(0x80008)) == Ids({4}) && !sim.lists.contains(0x80004) && !sim.lists.contains(0x80010));
+    CHECK(ids(sim.lists.at(0x80008)) == (Ids{4}) && !sim.lists.contains(0x80004) && !sim.lists.contains(0x80010));
     CHECK(wearBoughtClothes(sim.lists, 0x08, {key(1)}, catalog));
-    CHECK(ids(sim.lists.at(0x80004)) == Ids({1}) && !sim.lists.contains(0x80008) && !sim.lists.contains(0x80010));
-    CHECK(wearBoughtClothes(sim.lists, 0x08, {key(2)}, catalog) && ids(sim.lists.at(0x80004)) == Ids({1}));
+    CHECK(ids(sim.lists.at(0x80004)) == (Ids{1}) && !sim.lists.contains(0x80008) && !sim.lists.contains(0x80010));
+    CHECK(wearBoughtClothes(sim.lists, 0x08, {key(2)}, catalog) && ids(sim.lists.at(0x80004)) == (Ids{1}));
     CHECK(!wearBoughtClothes(sim.lists, 0x08, {key(6), key(9)}, catalog));  // two parts at once, not in the catalog
-    CHECK(ids(sim.lists.at(0x10008)) == Ids({3}) && ids(sim.lists.at(0x80001)) == Ids({20}));
+    CHECK(ids(sim.lists.at(0x10008)) == (Ids{3}) && ids(sim.lists.at(0x80001)) == (Ids{20}));
 }
 
 void cartsNeedSomethingToGoWith() {
@@ -3730,6 +3924,8 @@ std::vector<Test> assetTests() {
         {"saved joints move skinned groups", savedJointsMoveSkinnedGroups},
         {"joint hulls are clicked where their joints rest", jointHullsAreClickedWhereTheirJointsRest},
         {"null materials draw nothing", nullMaterialsDrawNothing},
+        {"collections list their items", collectionsListTheirItems},
+        {"collections are made and changed", collectionsAreMadeAndChanged},
         {"shapes sit where their node puts them", shapesSitWhereTheirNodePutsThem},
         {"imposter objects come from its resource node", imposterObjectsComeFromItsResourceNode},
         {"a camera node keeps the nodes after it", aCameraNodeKeepsTheNodesAfterIt},
