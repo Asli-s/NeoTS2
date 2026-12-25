@@ -20,6 +20,7 @@
 #include "sim/selection.hpp"
 #include "sim/snap.hpp"
 #include "sim/own_texts.hpp"
+#include "sim/food_contest.hpp"
 #include "sim/spellbook.hpp"
 #include "sim/stored_objects.hpp"
 #include "sim/synth_songs.hpp"
@@ -2632,6 +2633,7 @@ void snapIntoPutsTheObjectInTheSlot() {
     other.ending = other.animation;
     CHECK(vm.run(sim, 0x1003).outcome == Outcome::True && sim.slots[19] == other.id);
     CHECK(other.animation && other.animation->name == "o-generic-resettozero-pose" && !other.animation->fades && !other.ending);
+    CHECK(other.goneClips.size() == 1 && other.goneClips[0].name == "o2a-table-foodServe-servedPlate-animation");
     // A clip played until stopped plays on through the reset pose, as the plumbob turns on in a head.
     auto& plumbob = world.create(kLampGroup, typed(kLampGuid));
     plumbob.data[4] = 1;
@@ -5210,6 +5212,52 @@ void songNamesAreAsked() {
     CHECK(vm.resume(*w.controller).outcome == Outcome::True && w.world.songAsked() == nullptr);
 }
 
+void contestsTakeTheBestDishes() {
+    constexpr std::uint32_t kPlatter = 0x0C1EA2D1, kBowl = 0x4C32DFE0, kInstantMeal = 0xAFD872A2;
+    MemoryCodeSource code;
+    ts2::sim::World world;
+    std::map<std::uint32_t, std::vector<std::uint8_t>> files;
+    ts2::sim::Inventory inventory;
+    const auto dish = [&](std::uint32_t holder, std::uint32_t food, std::int16_t servings, std::int16_t quality, std::int16_t spoiled = 0,
+                          std::uint16_t flags = 1) {
+        ts2::archive::Record record;
+        for (const bool isFood : {false, true}) {
+            ts2::archive::Part part;
+            part.state.version = ts2::xobj::kWrittenVersion;
+            part.state.tail.emplace();
+            part.state.tail->relationshipVersion = 3;
+            part.state.data[0x0B] = isFood ? 21 : 20;
+            part.state.data[0x02] = isFood ? 20 : 0;
+            part.state.semiAttributes.assign(20, 0);
+            part.state.semiAttributes[13] = servings;
+            part.state.semiAttributes[2] = quality;
+            part.state.semiAttributes[17] = spoiled;
+            ts2::archive::Object object;
+            object.guid = isFood ? food : holder;
+            object.parts = {part};
+            record.objects.push_back(object);
+        }
+        const auto id = static_cast<std::uint32_t>(1000 + files.size());
+        files[id] = ts2::archive::writeRecord(record);
+        inventory.singular.push_back(std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{holder, flags, 0, id, 0, {}}));
+    };
+    dish(kPlatter, 0x100, 6, 40);
+    dish(kPlatter, 0x100, 6, 70);
+    dish(kPlatter, 0x100, 6, 90, 1);
+    dish(kPlatter, 0x100, 4, 95);
+    dish(kBowl, 0x200, 6, 10);
+    dish(kPlatter, 0x300, 6, 50, 0, 5);
+    dish(kPlatter, kInstantMeal, 6, 50);
+    dish(0x12345678, 0x400, 6, 50);
+    dish(kPlatter, 0x500, 5, 50, 2);
+    inventory.singular.push_back(std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{kPlatter, 1, 0, 5000, 0, {}}));
+    world.setArchiveReader([&](std::uint32_t id, std::int16_t owner) {
+        return owner == 8 && files.contains(id) ? std::optional(files[id]) : std::nullopt;
+    });
+    CHECK(ts2::sim::contestDishes(world, code, inventory, 8) == (std::vector<std::size_t>{1, 4, 8}));
+    CHECK(ts2::sim::contestDishes(world, code, inventory, 9).empty());
+}
+
 void spellbooksListWhatAWitchKnows() {
     namespace book = ts2::sim::spellbook;
     constexpr std::uint32_t kController = 0xB4B33AB5;
@@ -7208,6 +7256,7 @@ std::vector<Test> vmObjectTests() {
         {"bug boxes show a collection", bugBoxesShowACollection},
         {"synthesizer songs are kept", synthesizerSongsAreKept},
         {"song names are asked", songNamesAreAsked},
+        {"contests take the best dishes", contestsTakeTheBestDishes},
         {"spell books list what a witch knows", spellbooksListWhatAWitchKnows},
         {"novels get a plot and a cover", novelsGetAPlotAndACover},
         {"puppies mix their parents' coats", puppiesMixTheirParentsCoats},

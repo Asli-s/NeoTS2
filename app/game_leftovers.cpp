@@ -30,7 +30,7 @@ void Game::updateLeftovers() {
             // One a frame, so the window opens without a hitch.
             if (!shown.tried && !drew) {
                 drew = shown.tried = true;
-                shown.picture = storedPicture(guid, archive, 0, kPictureSide);
+                shown.picture = storedPicture(guid, archive, asked->contestant, kPictureSide);
             }
             if (shown.picture) {
                 return &*shown.picture;
@@ -43,7 +43,7 @@ void Game::updateLeftovers() {
         return;
     }
     leftoverPictures_.assign(asked->dishes.size(), {});
-    if (leftovers_.open(screen_, uiWidth_, uiHeight_, asked->dishes.size())) {
+    if (leftovers_.open(screen_, uiWidth_, uiHeight_, asked->dishes.size(), asked->contestant != 0)) {
         endCameraDrag();
         pausedBeforeLeftovers_ = lotLife_->paused();
         lotLife_->setPaused(true);

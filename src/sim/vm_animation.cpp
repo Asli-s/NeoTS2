@@ -502,7 +502,10 @@ bool Execution::animateObject(const bhav::Instruction& in, Frame& f) {
     const bool keepEarlier = target->animation && target->animation->finished(play.startMs) && target->ending &&
                              std::isfinite(target->ending->lengthMs) && !target->ending->finished(play.startMs);
     if (target->animation && !keepEarlier) {
+        target->loseClip(target->ending);
         target->ending = std::move(target->animation);
+    } else {
+        target->loseClip(target->animation);
     }
     target->animation = std::move(play);
     if (me().isPerson()) {
@@ -878,6 +881,7 @@ void Execution::playHandOffClip(const Reaching& reach) {
     play.fadeInMs = fades.inMs;
     play.fadeOutMs = fades.outMs;
     if (object->animation) {
+        object->loseClip(object->ending);
         object->ending = std::move(object->animation);
     }
     object->animation = std::move(play);
@@ -902,7 +906,8 @@ void Execution::resetObjectPose(SimObject& object) {
     play.speed = 1;
     play.lengthMs = *length;
     play.fades = false;
-    object.ending.reset();
+    object.loseClip(object.ending);
+    object.loseClip(object.animation);
     object.animation = std::move(play);
 }
 

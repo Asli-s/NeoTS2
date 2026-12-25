@@ -525,6 +525,10 @@ struct SimObject {
     // The Animate Sim clip it last finished, while that fades out (see PlayingAnimation::blendsOut).
     // For an object, the clip Animate Object last replaced. An instant Animate Stop removes it.
     std::optional<PlayingAnimation> ending;
+    // The last few clips an object lost before that, newest last. A clip can come and go within one
+    // tick, unseen, and the shape it gave its model still stays: a served plate's whole pastries.
+    std::vector<PlayingAnimation> goneClips;
+    void loseClip(std::optional<PlayingAnimation>& clip);
     // Animations laid over it, oldest first.
     std::vector<PlayingOverlay> overlays;
     // Where a Sim's head looks (Look At): the head's controller, and what each look it was given
@@ -2125,16 +2129,17 @@ public:
     const PurchaseRequest* purchaseAsked() const { return purchases_.shown(); }
     void answerPurchase(std::optional<std::int32_t> amount) { purchases_.answer(amount); }
     std::optional<std::optional<std::int32_t>> takePurchaseAnswer(std::int16_t asker) { return purchases_.take(asker, std::nullopt); }
-    // The food in the fridge (Dialog type 0x42). Asking and the order of requests work as for the phone
+    // The food in the fridge (Dialog type 0x42), or the dishes a Sim can enter in a food contest (type 0x4F). Asking and the order of requests work as for the phone
     // book. With asking off the dialog waits a tick and is false, and no food is taken.
     struct LeftoversRequest {
         struct Dish {
             std::uint32_t guid = 0;
-            std::int16_t number = 0;  // its place in the lot's inventory, from 1
+            std::int16_t number = 0;  // its place in the inventory, from 1
             std::uint32_t archive = 0;  // the archive with the dish and its food, 0 for none
         };
         std::int16_t asker = 0;
         std::vector<Dish> dishes;
+        std::int16_t contestant = 0;  // the neighbor whose dishes these are, 0 for the fridge
     };
     void setAsksLeftovers(bool asks) { asksLeftovers_ = asks; }
     bool asksLeftovers() const { return asksLeftovers_; }

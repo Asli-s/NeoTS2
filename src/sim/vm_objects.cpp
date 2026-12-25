@@ -1,5 +1,6 @@
 #include "diag/log.hpp"
 #include "content/turn_ons.hpp"
+#include "sim/food_contest.hpp"
 #include "sim/lifetime_benefits.hpp"
 #include "sim/lot_businesses.hpp"
 #include "sim/lot_value.hpp"
@@ -752,8 +753,8 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kRestaurantMenu && world().asksSimPicker()) {
         return restaurantMenuDialog(in, f);
     }
-    if (type == kLeftovers && world().asksLeftovers()) {
-        return leftoversDialog(f);
+    if ((type == kLeftovers || type == kFoodContest) && world().asksLeftovers()) {
+        return leftoversDialog(f, type == kFoodContest);
     }
     const bool rack = type == kMagazineRack || type == kVideoGameRack || type == kShopMagazineRack || type == kShopVideoGameRack;
     if (rack && world().asksRack()) {
@@ -1178,9 +1179,9 @@ std::optional<bool> Execution::restaurantMenuDialog(const bhav::Instruction& in,
 }
 
 // Asks which leftovers to take from the fridge, which are the lot inventory's tokens of category 1 that
-// show and are no memories. OK puts the chosen one's number in the inventory in temp 0, counted from 1,
-// or 0 when none is chosen.
-std::optional<bool> Execution::leftoversDialog(Frame& f) {
+// show and are no memories, or for a `contest` which of my dishes to enter. OK puts the chosen one's
+// number in the inventory in temp 0, counted from 1, or 0 when none is chosen.
+std::optional<bool> Execution::leftoversDialog(Frame& f, bool contest) {
     if (f.dialogOpen) {
         const auto answer = world().takeLeftoversAnswer(me().id);
         if (!answer) {
@@ -1196,7 +1197,15 @@ std::optional<bool> Execution::leftoversDialog(Frame& f) {
     constexpr std::size_t kMostNumbers = 0x7FFF;
     World::LeftoversRequest request{me().id, {}};
     const auto lot = world().lotNumber();
-    if (const Inventory* inventory = lot ? world().inventory(InventoryKind::Lot, *lot) : nullptr) {
+    if (contest) {
+        request.contestant = world().neighborIdOf(me());
+        const Inventory* mine = request.contestant > 0 ? world().inventory(InventoryKind::Neighbor, request.contestant) : nullptr;
+        for (const std::size_t i : mine != nullptr ? contestDishes(world(), code_, *mine, request.contestant) : std::vector<std::size_t>{}) {
+            if (i < kMostNumbers) {
+                request.dishes.push_back({mine->singular[i]->guid, static_cast<std::int16_t>(i + 1), mine->singular[i]->value2});
+            }
+        }
+    } else if (const Inventory* inventory = lot ? world().inventory(InventoryKind::Lot, *lot) : nullptr) {
         const auto& tokens = inventory->singular;
         for (std::size_t i = 0; i < std::min(tokens.size(), kMostNumbers); ++i) {
             const InventoryToken& token = *tokens[i];

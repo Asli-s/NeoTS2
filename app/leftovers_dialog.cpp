@@ -9,7 +9,7 @@ namespace app {
 
 namespace {
 
-constexpr std::uint32_t kScripts = 0xA99D8A11, kScript = 0xDAFE6502, kCell = 0xDAFE6503;
+constexpr std::uint32_t kScripts = 0xA99D8A11, kLeftovers = 0xDAFE6502, kFoodContest = 0x0BB4001C, kCell = 0xDAFE6503;
 constexpr std::uint32_t kOk = 0x11111111, kCancel = 0x22222222;
 constexpr std::uint32_t kGrid = 0x1006, kPrevious = 0x1004, kNext = 0x1005, kConstants = 0x3000;
 constexpr std::uint32_t kCellPicture = 2, kCellButton = 3;
@@ -18,9 +18,10 @@ constexpr int kMostRows = 16, kMostColumns = 16;
 
 } // namespace
 
-bool LeftoversDialog::open(ts2::ui::Screen& screen, int width, int height, std::size_t dishes) {
+bool LeftoversDialog::open(ts2::ui::Screen& screen, int width, int height, std::size_t dishes, bool contest) {
     close(screen);
-    root_ = screen.load(kScripts, kScript, 0, 0);
+    const std::uint32_t script = contest ? kFoodContest : kLeftovers;
+    root_ = screen.load(kScripts, script, 0, 0);
     if (root_ < 0) {
         return false;
     }
@@ -31,7 +32,7 @@ bool LeftoversDialog::open(ts2::ui::Screen& screen, int width, int height, std::
     chosen_ = dishes_ == 1 ? std::optional<std::size_t>(0) : std::nullopt;
     page_ = 0;
     modalBefore_ = screen.modal();
-    paintFills(screen, root_, kScripts, kScript);
+    paintFills(screen, root_, kScripts, script);
     screen.move(root_, (width - screen.width(root_)) / 2, (height - screen.height(root_)) / 2);
     screen.raise(root_);
     screen.setModal(root_);

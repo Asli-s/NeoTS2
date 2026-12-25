@@ -18,8 +18,9 @@ public:
         bool accepted = false;
         std::optional<std::size_t> dish;
     };
-    // Shows `dishes` of them in the middle of a `width` x `height` screen. False when the UI script is missing.
-    bool open(ts2::ui::Screen& screen, int width, int height, std::size_t dishes);
+    // Shows `dishes` of them in the middle of a `width` x `height` screen, or as "Select a Dish" (0x0BB4001C)
+    // the ones for a food `contest`. False when the UI script is missing.
+    bool open(ts2::ui::Screen& screen, int width, int height, std::size_t dishes, bool contest);
     // Gives the page's dishes the pictures they don't have yet. `pictureOf` gives a dish's, null while it loads.
     void updatePictures(ts2::ui::Screen& screen, const std::function<const ts2::tga::Pixels*(std::size_t)>& pictureOf);
     void close(ts2::ui::Screen& screen);

@@ -16,8 +16,10 @@
 #include <algorithm>
 #include <bit>
 #include <climits>
+#include <cmath>
 #include <format>
 #include <iterator>
+#include <ranges>
 #include <utility>
 
 namespace app {
@@ -100,6 +102,30 @@ bool lacksShownGroup(const ts2::sim::SimObject& o, ObjectMaterials& materials, t
     return std::ranges::any_of(shown, [&](const ts2::scenegraph::MaterialOverride& m) {
         return std::ranges::none_of(primitives, [&](const ts2::scene::Primitive& p) { return p.group == m.group; });
     });
+}
+
+// Lays the shape the last lost clip with one left under the object's other clips, as the game keeps a
+// morph's last weight. Pastries served whole stay whole as a pose of their own lays the plate flat.
+void keepLostShape(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, ts2::scene::AnimationLibrary& animations) {
+    // Under the layer of a clip kept for its morphs only, so any other clip's shape counts first.
+    constexpr int kLostShapeLayer = -3;
+    for (const auto& gone : std::views::reverse(object.goneClips)) {
+        if (!std::isfinite(gone.lengthMs)) {
+            continue;
+        }
+        auto bound = animations.bound(actor.rig, gone.name, gone.flipped);
+        if (!bound || !bound->animation || bound->animation->morphTargets.empty()) {
+            continue;
+        }
+        auto& kept = actor.clips.emplace_back();
+        kept.animation = std::move(bound);
+        kept.layer = kLostShapeLayer;
+        kept.start = gone.startMs / 1000.0;
+        kept.end = kept.start;
+        kept.fadeIn = kept.fadeOut = false;
+        kept.atMs = clipMs(gone, kept.animation->animation->duration, gone.startMs + gone.lengthMs);
+        return;
+    }
 }
 
 } // namespace
@@ -628,6 +654,9 @@ void LotLife::animateObjects(ts2::scene::Scene& scene) {
                 kept.fadeIn = kept.fadeOut = false;
                 kept.atMs = clipMs(*replaced, kept.animation->animation->duration, replaced->startMs + replaced->lengthMs);
             }
+        }
+        if (own) {
+            keepLostShape(*actor, *object, animations_);
         }
         // The replaced clip is gone in the game. Its last pose stays only on joints no other clip moves.
         if (replacedDone && !rootMoves) {

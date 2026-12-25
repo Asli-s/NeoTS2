@@ -20,6 +20,9 @@ StoredObject fromRecord(const archive::Object& archived) {
     out.model = drawnModelName(scene.model);
     out.materials = storedMaterials(archived);
     out.shapes = storedShapes(scene);
+    if (!archived.parts.empty()) {
+        out.semiAttributes = archived.parts.front().state.semiAttributes;
+    }
     return out;
 }
 
@@ -30,6 +33,7 @@ StoredObject fromObject(const SimObject& object, CodeSource& code) {
     out.model = createdModelName(object, [&](std::size_t row) { return code.dataName(object.group, kModelNames, row); });
     out.materials = object.materialChanges;
     out.shapes = object.storedShapes;
+    out.semiAttributes.assign(object.semiAttributes.begin(), object.semiAttributes.end());
     out.fromLot = true;
     out.animation = object.animation;
     return out;

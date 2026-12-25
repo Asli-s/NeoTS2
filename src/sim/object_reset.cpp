@@ -280,4 +280,16 @@ void finishSingleTileReset(SimObject& object, const ObjectType& type) {
     notePausedRun(object);
 }
 
+void SimObject::loseClip(std::optional<PlayingAnimation>& clip) {
+    constexpr std::size_t kMostGoneClips = 4;
+    if (clip && !isPerson()) {
+        std::erase_if(goneClips, [&](const PlayingAnimation& c) { return c.name == clip->name && c.flipped == clip->flipped; });
+        if (goneClips.size() >= kMostGoneClips) {
+            goneClips.erase(goneClips.begin());
+        }
+        goneClips.push_back(std::move(*clip));
+    }
+    clip.reset();
+}
+
 } // namespace ts2::sim

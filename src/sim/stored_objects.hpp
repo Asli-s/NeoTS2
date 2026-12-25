@@ -32,6 +32,7 @@ struct StoredObject {
     std::string model;  // as the scene draws it, empty for none
     std::vector<MaterialChange> materials;  // by mesh group
     std::vector<cobject::SavedBlend> shapes;
+    std::vector<std::int16_t> semiAttributes;
     bool fromLot = false;  // put away since the last save, so `animation` can have changed `shapes`
     std::optional<PlayingAnimation> animation;
 };

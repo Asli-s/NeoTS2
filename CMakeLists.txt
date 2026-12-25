@@ -472,7 +472,7 @@ add_library(ts2sim
     src/sim/vm_objects.cpp
     src/sim/vm_stock.cpp
     src/sim/vm_archive_restore.cpp
-    src/sim/stored_objects.cpp src/sim/spellbook.cpp src/sim/synth_songs.cpp
+    src/sim/stored_objects.cpp src/sim/food_contest.cpp src/sim/spellbook.cpp src/sim/synth_songs.cpp
     src/sim/vm_notifications.cpp
     src/sim/vm_inventory.cpp
     src/sim/clothing_token.cpp
