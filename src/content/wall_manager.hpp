@@ -156,7 +156,7 @@ public:
     // `style` is a wall style, a fence or half wall's GUID or a fence arch's id, and the patterns are
     // names, empty for none. A fence takes no patterns and an arch stands in its own graph (19) with
     // its own layer (see setArches). False with no lot tile on either side, or for stage sides and
-    // invisible light blockers, which are not done yet.
+    // light blockers, which have their own calls.
     bool add(std::uint32_t style, const std::string& left, const std::string& right, const WallSegment& segment);
     // Either way round.
     bool has(const WallSegment& segment) const;
@@ -193,6 +193,11 @@ public:
     // Either way round. False when there is none. A section whose style isn't installed comes out of
     // every layer that holds it.
     bool remove(const WallSegment& segment);
+    // Light blockers (wall style 300) are invisible walls that only stop light, as round an elevator's
+    // shaft. They stand in their own graph (26) and may share a section with another wall. False with a
+    // side off the lot or one already there, and when there is none to take out.
+    bool addLightBlocker(const WallSegment& segment);
+    bool removeLightBlocker(const WallSegment& segment);
     // The fence arches' layer (wall layer 0x12, by the ids of wall graph 19), which arches need first.
     void setArches(std::vector<walllayer::Entry>* coverings) { archCoverings_ = coverings; }
     // A stage's sides (wall style 301) stand in their own graph (28) and in the rooms' (5), with their

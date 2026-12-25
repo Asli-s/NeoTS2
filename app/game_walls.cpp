@@ -870,7 +870,7 @@ bool Game::keepDemolished() {
     const std::int32_t refund = wallRefund_;
     const auto id = static_cast<std::uint32_t>(wallsBuilt_.size());
     wallsBuilt_.push_back({std::move(wallDemolished_), {}, true, std::move(wallDemolishSold_), std::move(wallDemolishPosts_),
-                           std::move(wallDemolishPostsRemoved_), std::move(wallDemolishPostsChanged_)});
+                           std::move(wallDemolishPostsRemoved_), std::move(wallDemolishPostsChanged_), {}});
     wallDemolishPosts_.clear();
     wallDemolishPostsRemoved_.clear();
     wallDemolishPostsChanged_.clear();
@@ -1324,6 +1324,9 @@ void Game::toggleBuiltWalls(std::uint32_t id, bool in) {
             wallManager_->remove(it->segment);
         }
     }
+    for (const auto& s : built.shaft) {
+        (void)(in != built.removed ? wallManager_->addLightBlocker(s) : wallManager_->removeLightBlocker(s));
+    }
     // A post the change made another fence's is as it was again after an undo, before the posts it
     // put up go, as one of those may be the changed one.
     if (!in) {
@@ -1360,6 +1363,31 @@ void Game::toggleBuiltWalls(std::uint32_t id, bool in) {
     }
     supportChanged();
     lotShapeChanged();
+}
+
+std::optional<std::uint32_t> Game::changeShaft(std::uint32_t object, bool stands) {
+    if (!lotLife_ || !lotContent_) {
+        return std::nullopt;
+    }
+    auto sides = lotLife_->handShaftSides(object, !stands);
+    if (sides.empty()) {
+        return std::nullopt;
+    }
+    startWallManager();
+    std::erase_if(sides, [&](const ts2::content::WallSegment& s) {
+        return !(stands ? wallManager_->addLightBlocker(s) : wallManager_->removeLightBlocker(s));
+    });
+    if (sides.empty()) {
+        return std::nullopt;
+    }
+    const auto id = static_cast<std::uint32_t>(wallsBuilt_.size());
+    wallsBuilt_.emplace_back();
+    wallsBuilt_.back().removed = !stands;
+    wallsBuilt_.back().shaft = std::move(sides);
+    wallsChanged();
+    supportChanged();
+    lotShapeChanged();
+    return id;
 }
 
 bool Game::buildFree() {

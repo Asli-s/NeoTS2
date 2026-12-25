@@ -5,6 +5,7 @@
 #include "formats/objd.hpp"
 #include "scene/lot_parts.hpp"
 #include "sim/come_and_see.hpp"
+#include "sim/elevator_shaft.hpp"
 #include "sim/recolour_rows.hpp"
 #include "sim/selection.hpp"
 #include "sim/snap.hpp"
@@ -288,17 +289,45 @@ std::optional<ts2::sim::LotSimulation::PlaceRefusal> LotLife::handPlaceRefusal(s
     if (o == nullptr) {
         return ts2::sim::LotSimulation::PlaceRefusal{0, spot.x, spot.y, spot.storey};
     }
-    if (moveObjects_) {
-        return std::nullopt;
-    }
-    // The game's hand tests the lot's locked tiles before the placement test.
     constexpr float kFixed = 65536.0f;
     const ts2::sim::SnapTarget at{static_cast<std::int32_t>(std::lround(spot.x * kFixed)), static_cast<std::int32_t>(std::lround(spot.y * kFixed)),
                                   spot.storey, spot.facing};
+    // The game keeps shafts in line even with the moveObjects cheat, and says nothing about it.
+    const auto shaftRefusal = [&]() -> std::optional<ts2::sim::LotSimulation::PlaceRefusal> {
+        return breaksShaft(*o, at) ? std::optional(ts2::sim::LotSimulation::PlaceRefusal{0, spot.x, spot.y, spot.storey}) : std::nullopt;
+    };
+    if (moveObjects_) {
+        return shaftRefusal();
+    }
+    // The game's hand tests the lot's locked tiles before the placement test.
     if (const auto code = ts2::sim::lockedTileRefusal(sim_->world(), *o, at)) {
         return ts2::sim::LotSimulation::PlaceRefusal{*code, spot.x, spot.y, spot.storey};
     }
-    return sim_->groupRefusal(*o, spot.x, spot.y, spot.storey, spot.facing, fencesAllowed, firstOnly);
+    const auto refusal = sim_->groupRefusal(*o, spot.x, spot.y, spot.storey, spot.facing, fencesAllowed, firstOnly);
+    return refusal ? refusal : shaftRefusal();
+}
+
+bool LotLife::breaksShaft(const ts2::sim::SimObject& object, const ts2::sim::SnapTarget& spot) const {
+    return ts2::sim::isElevator(object) && !ts2::sim::shaftLinesUp(sim_->world(), object, spot);
+}
+
+std::vector<ts2::content::WallSegment> LotLife::handShaftSides(std::uint32_t object, bool goingAway) {
+    const auto* o = lotObject(object);
+    if (o == nullptr || !ts2::sim::isElevator(*o)) {
+        return {};
+    }
+    const auto parts = handGroup(object);
+    return goingAway ? ts2::sim::ownShaftSides(sim_->world(), parts) : ts2::sim::shaftSides(sim_->world(), parts);
+}
+
+std::vector<std::uint32_t> LotLife::smashedWith(std::uint32_t object) {
+    const std::uint32_t lead = handLead(object);
+    const auto* o = lotObject(lead);
+    if (o == nullptr || !ts2::sim::isElevator(*o)) {
+        return {object};
+    }
+    const auto stack = ts2::sim::elevatorStack(sim_->world(), *o);
+    return {stack.begin(), stack.end()};
 }
 
 std::uint32_t LotLife::handPutDownSound(std::uint32_t object) {
@@ -565,15 +594,15 @@ std::optional<LotLife::HandSale> LotLife::handSale(std::uint32_t object) {
 
 // An object can be deleted while bit 0x02 of its data 0x6A is set, or while bit 0x40 of its data
 // 0x2B is clear. Not done yet: the object function the game asks first when an object has one.
-std::optional<std::int32_t> LotLife::handSell(std::uint32_t object) {
+bool LotLife::handDeletable(std::uint32_t object) {
     constexpr std::size_t kValueFlagsField = 0x6A, kKeepField = 0x2B;
-    auto* o = lotObject(object);
+    const auto* o = lotObject(object);
+    return o != nullptr && ((o->data[kValueFlagsField] & 0x02) != 0 || (o->data[kKeepField] & 0x40) == 0);
+}
+
+std::optional<std::int32_t> LotLife::handSell(std::uint32_t object) {
     const auto sale = handSale(object);
-    if (o == nullptr || !sale) {
-        return std::nullopt;
-    }
-    const bool deletable = (o->data[kValueFlagsField] & 0x02) != 0 || (o->data[kKeepField] & 0x40) == 0;
-    if (!deletable) {
+    if (!sale || !handDeletable(object)) {
         return std::nullopt;
     }
     handKeep(object, sale->value);
@@ -1002,17 +1031,17 @@ bool LotLife::handTurnsToWalls(std::uint32_t object) {
     return o != nullptr && (o->data[kWallPlacementField] & kAgainstWalls) != 0 && o->data[kCategoryField] != kNotTurned;
 }
 
-// The eyedropper and the sledgehammer take an object while bit 0x02 of its data 0x2B is set and bit
-// 0x20 is clear (the sledgehammer takes category 0xA7 either way), and never one of category 0xB6.
+// The eyedropper and the sledgehammer take every elevator. They take another object while bit 0x02 of
+// its data 0x2B is set and bit 0x20 is clear (the sledgehammer takes category 0xA7 either way), and never one of category 0xB6.
 // The eyedropper also needs it not a reward (OBJD 0x28 bits 0x0C00) and, unless its OBJD field 206 is
 // 0 (diagonal doors and windows), in its catalog (OBJD 0x45 above 0, or 0x28 and 0x5E above 0, or 0x28
 // set, 0x5E clear and 0x64 above 0). In an apartment the sledgehammer stays in the family's rooms, and
-// neither tool takes what belongs to an apartment building. Not done yet: objects handed to other tools, locked tiles and the
+// neither tool takes what belongs to an apartment building. Not done yet: locked tiles and the
 // moveObjects cheat.
 bool LotLife::toolTakes(std::uint32_t object, bool sledgehammer) {
     constexpr std::size_t kMoveFlagsField = 0x2B, kCategoryField = 0x3B;
     constexpr std::int16_t kMovable = 0x02, kNotMovable = 0x20;
-    constexpr std::int16_t kAlwaysSmashed = 0xA7, kNeverTaken = 0xB6, kOtherTools = 0x76;
+    constexpr std::int16_t kAlwaysSmashed = 0xA7, kNeverTaken = 0xB6;
     static constexpr int kOtherToolTypes[] = {11, 12};
     constexpr std::size_t kBuildType = 0x45, kFunctionSort = 0x28, kSubsort = 0x5E, kOtherSort = 0x64;
     constexpr std::uint16_t kRewardBits = 0x0C00;
@@ -1022,7 +1051,10 @@ bool LotLife::toolTakes(std::uint32_t object, bool sledgehammer) {
     }
     const std::int16_t category = o->data[kCategoryField], move = o->data[kMoveFlagsField];
     const int type = o->definition.field(ts2::objd::field::kType);
-    if (category == kOtherTools || std::find(std::begin(kOtherToolTypes), std::end(kOtherToolTypes), type) != std::end(kOtherToolTypes)) {
+    if (ts2::sim::isElevator(*o)) {
+        return !sledgehammer || !(partOfBuilding(object) || !inOwnRooms(standsAt(*o)));
+    }
+    if (std::find(std::begin(kOtherToolTypes), std::end(kOtherToolTypes), type) != std::end(kOtherToolTypes)) {
         return false;
     }
     if (category == kNeverTaken || partOfBuilding(object) || (sledgehammer && !inOwnRooms(standsAt(*o)))) {
@@ -1697,9 +1729,41 @@ void LotLife::placeToolTiles(ts2::scene::Scene& scene) {
     }
 }
 
+void LotLife::showElevatorMarkers(std::uint32_t held, bool buying) {
+    const auto* o = held != 0 ? lotObject(held) : nullptr;
+    const bool shown = o != nullptr && ts2::sim::isElevator(*o);
+    const bool stale = std::exchange(elevatorMarkersStale_, false);
+    if (shown == elevatorMarkersShown_ && !(shown && stale)) {
+        return;
+    }
+    elevatorMarkersShown_ = shown;
+    elevatorMarkers_.clear();
+    if (!shown) {
+        return;
+    }
+    const auto unbought = buying ? handGroup(held) : std::vector<std::int16_t>{};
+    constexpr float kFixed = 65536.0f, kOverElevator = 3.1f;
+    constexpr std::size_t kFacing = 1;
+    for (const auto& [tile, opens] : ts2::sim::elevatorTiles(sim_->world())) {
+        if (std::find(unbought.begin(), unbought.end(), tile->id) != unbought.end()) {
+            continue;
+        }
+        elevatorMarkers_.push_back({.model = opens ? "elevatorPlacementMarkerDoors" : "elevatorPlacementMarker",
+                                .x = static_cast<float>(tile->x) / kFixed,
+                                .y = static_cast<float>(tile->y) / kFixed,
+                                .storey = tile->tile->level,
+                                .lift = kOverElevator,
+                                .direction = tile->data[kFacing],
+                                .alwaysShown = true,
+                                .fullWhite = true});
+    }
+}
+
 void LotLife::placeToolMarkers(ts2::scene::Scene& scene) {
     std::map<std::string, std::size_t> used;
-    for (const auto& marker : toolMarkers_) {
+    std::vector<ToolMarker> markers = toolMarkers_;
+    markers.insert(markers.end(), elevatorMarkers_.begin(), elevatorMarkers_.end());
+    for (const auto& marker : markers) {
         auto& pool = toolMarkerInstances_[marker.model];
         const std::size_t n = used[marker.model]++;
         if (n >= pool.size()) {
@@ -1717,7 +1781,8 @@ void LotLife::placeToolMarkers(ts2::scene::Scene& scene) {
         auto& instance = scene.instances[pool[n]];
         if (instance.transform.m != place.m) {
             instance.transform = place;
-            instance.level = scene.groundLevel + marker.storey - 1;
+            instance.level = marker.alwaysShown ? 0 : scene.groundLevel + marker.storey - 1;
+            instance.refusedLook = marker.fullWhite;
             changedInstances_.push_back(pool[n]);
         }
     }

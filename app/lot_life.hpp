@@ -26,6 +26,8 @@
 #include "sim/clock.hpp"
 #include "sim/family_picture.hpp"
 #include "content/ui_meters.hpp"
+#include "content/wall_manager.hpp"
+#include "sim/elevator_shaft.hpp"
 #include "formats/cobject_record.hpp"
 #include "formats/tga.hpp"
 #include "sim/lot_businesses.hpp"
@@ -33,6 +35,7 @@
 #include "sim/newborn_save.hpp"
 #include "sim/pie_menu.hpp"
 #include "sim/shop_prices.hpp"
+#include "sim/snap.hpp"
 #include "sim/speed_clock.hpp"
 #include "route_sources.hpp"
 #include "sim_loader.hpp"
@@ -445,6 +448,19 @@ public:
     std::array<float, 3> scenePointAt(float x, float y, int storey, const ts2::scene::Scene& scene) const;
     // A scene point as a route position on the lot (x and y, see SimObject::x).
     std::array<float, 2> routePoint(const std::array<float, 3>& scenePoint) const;
+    // The sides of the shaft round an elevator (see sim/elevator_shaft.hpp), or only those that go when
+    // it does. Empty for anything else.
+    std::vector<ts2::content::WallSegment> handShaftSides(std::uint32_t object, bool goingAway);
+    // Links the lot's elevators anew, but not the one in the hand (`held`, 0 for none).
+    void linkElevators(std::uint32_t held) {
+        ts2::sim::linkElevators(sim_->world(), static_cast<std::int16_t>(held));
+        elevatorMarkersStale_ = true;
+    }
+    // What the sledgehammer takes with `object`: every elevator above and below an elevator, else just
+    // the object.
+    std::vector<std::uint32_t> smashedWith(std::uint32_t object);
+    // Whether the game lets `object` be deleted.
+    bool handDeletable(std::uint32_t object);
     // Moves `object` to `spot`, with what sits in its slots.
     void handMove(std::uint32_t object, const HandSpot& spot);
     // Runs the User Placement function (OBJf entry 11) of `object`, or of its lead for a part of a
@@ -558,8 +574,15 @@ public:
         int storey = 1;
         float lift = 0;
         std::int16_t direction = 0;
+        bool alwaysShown = false;  // in views of lower storeys too
+        bool fullWhite = false;    // with full white ambient light added (the game's WhiteAmbient draw style)
     };
     void setToolMarkers(std::vector<ToolMarker> markers) { toolMarkers_ = std::move(markers); }
+    // Markers over every elevator on the lot while the hand holds one (`held`, 0 for nothing), of one kind
+    // where it opens into a room and another where it doesn't. One not bought yet (`buying`) has none. As
+    // in the game they change only when an elevator comes into the hand, is put down, undone or redone, so
+    // a lifted one's old place keeps its marker.
+    void showElevatorMarkers(std::uint32_t held, bool buying);
     // The see-through box the platform tool shows while dragging, in the lot's object axes: its base
     // from corner (x0, y0) along sides (ax, ay) and (bx, by), a rectangle or a diamond, standing from
     // height z0 to z1 in the lot's frame. In the game's colour for a box that can go (`placeable`) or
@@ -1374,6 +1397,8 @@ private:
         std::optional<std::vector<std::string>> savedNames;
     };
     std::vector<KeptColours> designKept_;  // see designKeep
+    // Whether an elevator at `spot` would leave its shaft broken (see sim::shaftLinesUp).
+    bool breaksShaft(const ts2::sim::SimObject& object, const ts2::sim::SnapTarget& spot) const;
     // `object` and, for a part of a multi-tile object, its other parts.
     std::vector<std::int16_t> handGroup(std::uint32_t object);
     struct HandSlotMemory {
@@ -1415,7 +1440,8 @@ private:
     std::array<std::vector<std::size_t>, 2> handMarkers_;  // the good and bad marker instances made so far
     void placeHandMarker(ts2::scene::Scene& scene);
     void placeToolMarkers(ts2::scene::Scene& scene);
-    std::vector<ToolMarker> toolMarkers_;
+    std::vector<ToolMarker> toolMarkers_, elevatorMarkers_;
+    bool elevatorMarkersShown_ = false, elevatorMarkersStale_ = false;
     std::map<std::string, std::vector<std::size_t>> toolMarkerInstances_;  // by model, see placeToolMarkers
     std::optional<ToolBox> toolBox_;
     std::array<std::size_t, 2> toolBoxInstances_{};  // the placeable and not placeable boxes, once made

@@ -472,13 +472,20 @@ bool Game::eyedropStaircase(std::uint32_t object) {
 }
 
 void Game::smashObject(std::uint32_t object) {
-    // A Sim in its slots keeps an object from being smashed, unless moveObjects is on.
-    if (!lotLife_->moveObjects() && lotLife_->simInSlots(object)) {
-        constexpr int kCantDelete = 0x24;  // placement error code
-        refusedHand({app::BuyHand::Paid::What::Refused, 0, kCantDelete, lotLife_->handLead(object)});
-        return;
+    // All the elevators of a shaft go together, or none of them when one can't.
+    const auto objects = lotLife_->smashedWith(object);
+    for (const std::uint32_t o : objects) {
+        // A Sim in its slots keeps an object from being smashed, unless moveObjects is on.
+        if (!lotLife_->moveObjects() && lotLife_->simInSlots(o)) {
+            constexpr int kCantDelete = 0x24;  // placement error code
+            refusedHand({app::BuyHand::Paid::What::Refused, 0, kCantDelete, lotLife_->handLead(o)});
+            return;
+        }
+        if (objects.size() > 1 && !lotLife_->handDeletable(o)) {
+            return;
+        }
     }
-    if (const auto sold = buyHand_.smash(*lotLife_, object)) {
+    if (const auto sold = buyHand_.smashAll(*lotLife_, objects)) {
         // A door or window smashed leaves no hole in its wall.
         recutPending_ = true;
         if (audio_) {

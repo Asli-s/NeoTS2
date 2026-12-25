@@ -453,6 +453,7 @@ add_library(ts2sim
     src/sim/lot_simulation_placement.cpp
     src/sim/snow_depth.cpp
     src/sim/placement_walls.cpp
+    src/sim/elevator_shaft.cpp
     src/sim/placement_roofs.cpp
     src/sim/vm.cpp
     src/sim/vm_values.cpp

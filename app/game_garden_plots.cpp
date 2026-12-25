@@ -227,7 +227,7 @@ void Game::plotButton(bool down) {
         if (plotRemove_) {
             const auto plots = plotsHidden_;
             showHiddenPlots();
-            buyHand_.smashAll(*lotLife_, plots);
+            (void)buyHand_.smashAll(*lotLife_, plots);
         } else {
             buyHand_.plant(*lotLife_, kGardenPlotGuid, plotSpots_);
         }

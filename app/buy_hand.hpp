@@ -99,8 +99,9 @@ public:
     // The sledgehammer on `object`: sells all of it with undo, as the hand does. Returns what it sold
     // for, none when it wasn't sold. What else stops a smash in the game is not known yet.
     std::optional<std::int32_t> smash(LotLife& lot, std::uint32_t object);
-    // The sledgehammer on each of `objects`, undone together.
-    void smashAll(LotLife& lot, std::span<const std::uint32_t> objects);
+    // The sledgehammer on each of `objects`, undone together. Returns what they sold for, none when
+    // nothing was sold.
+    std::optional<std::int32_t> smashAll(LotLife& lot, std::span<const std::uint32_t> objects);
     // Buys a one-tile `guid` for each spot that still fits it, undone together.
     void plant(LotLife& lot, std::uint32_t guid, std::span<const LotLife::HandSpot> spots);
     // The mouse moved over `at`: the held object goes to the spot it snaps to there, or to `at`
@@ -140,6 +141,9 @@ public:
     // and pays again.
     void recordWalls(std::uint32_t id, std::int32_t cost);
     void setWalls(std::function<void(std::uint32_t id, bool in)> walls) { walls_ = std::move(walls); }
+    // Builds the invisible walls round an elevator's shaft as it is put down (`stands`) and takes them
+    // out as it is lifted, sold or smashed. Gives the id to record them with, none when nothing changed.
+    void setShaft(std::function<std::optional<std::uint32_t>(std::uint32_t object, bool stands)> shaft) { shaft_ = std::move(shaft); }
     // Notes floors laid or taken up for `cost` (negative for a refund), undone and redone as walls are.
     void recordFloors(std::uint32_t id, std::int32_t cost);
     void setFloors(std::function<void(std::uint32_t id, bool in)> floors) { floors_ = std::move(floors); }
@@ -204,6 +208,9 @@ private:
     // `spot` when that fits, or else stands out of the world, drawn at `shown`.
     void place(LotLife& lot, const LotLife::HandSpot& spot, const LotLife::HandSpot& shown);
     void record(const Change& change);
+    // Records a change to the held object with its shaft's walls, those taken out as it was lifted and,
+    // when it now `stands`, those built round it.
+    void recordHeld(const Change& change, bool stands);
     // Makes one group of the changes recorded since there were `count`.
     void groupSince(std::size_t count);
     // Takes one change back or makes it again. Returns false when it can't be.
@@ -240,6 +247,8 @@ private:
     std::optional<ts2::sim::LotSimulation::PlaceRefusal> refusal_;  // why the spot held over is refused
     std::vector<Change> undo_, redo_;
     std::function<void(std::uint32_t, bool)> walls_;
+    std::function<std::optional<std::uint32_t>(std::uint32_t, bool)> shaft_;
+    std::optional<std::uint32_t> liftedShaft_;  // the shaft walls taken out as the held object was lifted
     std::function<void(std::uint32_t, bool)> floors_;
     std::function<void(std::uint32_t, bool)> platforms_;
     std::function<void(std::uint32_t, bool)> roofs_;

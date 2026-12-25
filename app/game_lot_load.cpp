@@ -321,6 +321,7 @@ void Game::forgetBuildWork() {
 
 void Game::connectBuyHand() {
     buyHand_.setWalls([this](std::uint32_t id, bool in) { toggleBuiltWalls(id, in); });
+    buyHand_.setShaft([this](std::uint32_t object, bool stands) { return changeShaft(object, stands); });
     buyHand_.setFloors([this](std::uint32_t id, bool in) { toggleFloors(id, in); });
     buyHand_.setPlatforms([this](std::uint32_t id, bool in) { togglePlatform(id, in); });
     buyHand_.setRoofs([this](std::uint32_t id, bool in) { toggleRoofs(id, in); });

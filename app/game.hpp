@@ -2049,6 +2049,7 @@ private:
         std::vector<ts2::fencepostlayer::Post> postsRemoved;  // and those it took down
         // Posts it made another fence's, before and after.
         std::vector<std::pair<ts2::fencepostlayer::Post, ts2::fencepostlayer::Post>> postsChanged;
+        std::vector<ts2::content::WallSegment> shaft;  // the sides of an elevator's shaft
     };
     std::vector<std::pair<std::uint32_t, std::int32_t>> wallDemolishSold_;
     bool wallDemolishOk_ = true;
@@ -2142,6 +2143,8 @@ private:
     bool buildFree();
     // Undo takes out the walls built with `id` (`in` false) and redo puts them back.
     void toggleBuiltWalls(std::uint32_t id, bool in);
+    // Builds or takes out the walls round an elevator's shaft (see BuyHand::setShaft).
+    std::optional<std::uint32_t> changeShaft(std::uint32_t object, bool stands);
     // Writes the wall manager's changes to the lot and draws its walls again.
     void wallsChanged(bool roofsToo = false);
     // Draws the lot's walls again after the wall manager changed them.

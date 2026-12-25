@@ -8,6 +8,7 @@
 #include "formats/dbpf_writer.hpp"
 #include "sim/in_view.hpp"
 #include "sim/beach_shape.hpp"
+#include "sim/elevator_shaft.hpp"
 #include "sim/lot_place.hpp"
 #include "sim/animation.hpp"
 #include "sim/ground_click.hpp"
@@ -1824,6 +1825,81 @@ void savingALotWritesTheTypesValuesNow() {
     const std::array<std::uint16_t, 10> now{0x34, 0x12, 0x40, 0x20, 5, 0, 6, 0, 9, 10};
     CHECK(written.entries[0].unknown == now && written.entries[0].index == 40 && written.entries[0].name == "Lamp");
     CHECK(written.entries[1].unknown == entry.unknown && written.entries[1].index == 41);
+}
+
+void elevatorShaftsLineUp() {
+    using ts2::sim::SnapTarget;
+    ts2::sim::World world;
+    std::uint32_t guid = 0x3100;
+    const auto shaft = [&](std::int32_t x, std::int32_t y, std::int32_t level, std::uint16_t kind) {
+        std::vector<std::int16_t> ids;
+        constexpr std::array<std::int16_t, 4> kSides{0x09, 0x0C, 0x03, 0x06};
+        ++guid;
+        for (std::int32_t i = 0; i < 4; ++i) {
+            auto type = typed(guid);
+            type.fields[ts2::objd::field::kMultiTileMasterId] = 1;
+            type.fields[ts2::objd::field::kMultiTileSubIndex] = static_cast<std::uint16_t>((i / 2) << 8 | (i % 2));
+            type.fields[0x4C] = kind;
+            auto& o = world.create(kObjectGroup, type);
+            ids.push_back(static_cast<std::int16_t>(o.id));
+            o.data[ts2::sim::kLeadTileField] = ids.front();
+            o.data[0x3B] = 118;
+            o.data[0x67] = kSides[static_cast<std::size_t>(i)];
+        }
+        const SnapTarget at{(x << 16) + 0x8000, (y << 16) + 0x8000, level, std::int16_t{0}};
+        ts2::sim::SimObject* lead = world.find(ids.front());
+        lead->x = at.x;
+        lead->y = at.y;
+        lead->level = level;
+        const auto tileAt = [](std::int32_t tx, std::int32_t ty, std::int32_t tl) {
+            return ts2::sim::Tile{static_cast<std::uint8_t>(tx), static_cast<std::uint8_t>(ty), static_cast<std::uint8_t>(tl)};
+        };
+        lead->tile = tileAt(x, y, level);
+        for (const auto& spot : ts2::sim::partSpots(world, *lead, at)) {
+            auto* part = world.find(spot.id);
+            part->tile = tileAt(spot.x >> 16, spot.y >> 16, spot.level);
+        }
+        return ids;
+    };
+    const auto car = shaft(10, 10, 1, 1);
+    const auto sides = ts2::sim::shaftSides(world, car);
+    CHECK(sides.size() == 8 && ts2::sim::ownShaftSides(world, car).size() == 8);
+    CHECK(std::ranges::all_of(sides, [](const auto& s) { return s.level == 0; }));
+
+    const auto extension = shaft(30, 30, 1, 2);
+    const auto* held = world.find(extension.front());
+    const auto spot = [](std::int32_t x, std::int32_t y, std::int32_t level) {
+        return SnapTarget{(x << 16) + 0x8000, (y << 16) + 0x8000, level, std::int16_t{0}};
+    };
+    CHECK(ts2::sim::shaftLinesUp(world, *held, spot(10, 10, 2)));
+    CHECK(!ts2::sim::shaftLinesUp(world, *held, spot(11, 10, 2)) && !ts2::sim::shaftLinesUp(world, *held, spot(20, 20, 2)));
+    CHECK(!ts2::sim::shaftLinesUp(world, *held, spot(10, 10, 3)));
+    const auto* lifted = world.find(car.front());
+    CHECK(ts2::sim::shaftLinesUp(world, *lifted, spot(20, 20, 1)) && ts2::sim::shaftLinesUp(world, *lifted, spot(30, 30, 2)));
+    CHECK(!ts2::sim::shaftLinesUp(world, *lifted, spot(30, 31, 2)));
+
+    const auto before = world.find(car.front())->tile;
+    const auto beside = shaft(before->x + 2, before->y, 1, 1);
+    CHECK(ts2::sim::ownShaftSides(world, beside).size() == 6);
+    CHECK(ts2::sim::shaftSides(world, std::array<std::int16_t, 1>{0}).empty());
+
+    const auto second = shaft(10, 10, 2, 2), third = shaft(10, 10, 3, 2);
+    ts2::sim::linkElevators(world, 0);
+    const auto links = [&](const std::vector<std::int16_t>& parts, std::int16_t above, std::int16_t below) {
+        const auto* lead = world.find(parts.front());
+        return lead->data[0x50] == above && lead->data[0x51] == below && lead->attributes.at(0) == below && lead->attributes.at(1) == above;
+    };
+    CHECK(links(car, second.front(), -1) && links(second, third.front(), car.front()) && links(third, -1, second.front()));
+    CHECK(links(beside, -1, -1));
+    CHECK((ts2::sim::elevatorStack(world, *world.find(second.front())) == std::vector<std::int16_t>{third.front(), car.front(), second.front()}));
+    ts2::sim::linkElevators(world, third.front());
+    CHECK(links(second, -1, car.front()));
+    world.find(car.front())->data[0x45] = 0x10;
+    const auto tiles = ts2::sim::elevatorTiles(world);
+    CHECK(tiles.size() == car.size() + extension.size() + second.size() + third.size() + beside.size());
+    CHECK(std::count_if(tiles.begin(), tiles.end(), [](const auto& t) { return t.opens; }) == 1);
+    world.find(car.front())->data[0x51] = second.front();
+    CHECK(ts2::sim::elevatorStack(world, *world.find(second.front())).size() == 2);
 }
 
 void aNewMultiTileObjectIsSavedWithItsBlock() {
@@ -5806,6 +5882,7 @@ std::vector<Test> simulationTests() {
         {"saving a lot keeps what it does not fill", savingALotKeepsWhatItDoesNotFill},
         {"saving a lot gives new objects a record", savingALotGivesNewObjectsARecord},
         {"saving a lot lists only new objects with a record", savingALotListsOnlyNewObjectsWithARecord},
+        {"elevator shafts line up", elevatorShaftsLineUp},
         {"a new multi-tile object is saved with its block", aNewMultiTileObjectIsSavedWithItsBlock},
         {"saving a lot adds new types", savingALotAddsNewTypes},
         {"saving a lot tells reused ids apart", savingALotTellsReusedIdsApart},

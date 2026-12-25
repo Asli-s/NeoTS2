@@ -118,6 +118,7 @@ void BuyHand::release(LotLife& lot) {
     buying_ = 0;
     from_.reset();
     lifted_ = 0;
+    liftedShaft_.reset();
     stashed_ = false;
     takingOut_ = false;
     careerOwner_ = 0;
@@ -306,7 +307,7 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
                     careerUsed_(buying_, careerOwner_, true);
                 }
             }
-            record(purchase);
+            recordHeld(purchase, true);
             lot.handPay(cost);
             lot.handComeAndSee(carried_, *to, false);
             lot.stockWholesale(carried_);
@@ -323,7 +324,7 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
             const std::uint32_t placed = carried_;
             Change change{dropOnCancel_ ? Change::Kind::Reward : Change::Kind::TakeOut, placed, *to, *to, 0};
             change.owner = owner_;
-            record(change);
+            recordHeld(change, true);
             if (takenOut_) {
                 takenOut_(placed, owner_, dropOnCancel_, true);
             }
@@ -335,7 +336,7 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
             swap.replaced = lifted_;
             record(swap);
         } else if (from_) {
-            record({Change::Kind::Move, carried_, *from_, *to, 0});
+            recordHeld({Change::Kind::Move, carried_, *from_, *to, 0}, true);
         }
         release(lot);
         return {Paid::What::PutDown, 0, 0, 0, std::nullopt, sound};
@@ -351,6 +352,7 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
     inWorld_ = true;
     from_ = lot.handSpotOf(carried_);
     lastSpot_.reset();
+    liftedShaft_ = shaft_ ? shaft_(carried_, false) : std::nullopt;
     setBad(lot, std::nullopt);
     return {Paid::What::Lifted};
 }
@@ -428,6 +430,9 @@ void BuyHand::cancel(LotLife& lot) {
             lot.handLeave(carried_, false);
         }
         lot.handPut(carried_, *from_);
+        if (liftedShaft_ && walls_) {
+            walls_(*liftedShaft_, false);
+        }
     }
     release(lot);
 }
@@ -486,7 +491,7 @@ std::optional<std::int32_t> BuyHand::sell(LotLife& lot) {
         change.owner = owner_;
         record(change);
     } else if (from_ && to) {
-        record({Change::Kind::Sale, carried_, *from_, *to, *sold});
+        recordHeld({Change::Kind::Sale, carried_, *from_, *to, *sold}, false);
     }
     release(lot);
     return sold;
@@ -508,6 +513,7 @@ std::optional<std::int32_t> BuyHand::smash(LotLife& lot, std::uint32_t object) {
     }
     const std::uint32_t lead = lot.handLead(object);
     const auto at = lot.handSpotOf(lead);
+    const auto shaft = at && shaft_ ? shaft_(lead, false) : std::nullopt;
     // The game's sledgehammer takes the object into its hand and deletes it from there: User
     // Pickup runs, the object leaves its tiles, then User Delete runs. A connecting column's
     // neighbours find it gone and let it go.
@@ -518,20 +524,32 @@ std::optional<std::int32_t> BuyHand::smash(LotLife& lot, std::uint32_t object) {
     }
     const auto sold = at ? lot.handSell(lead) : std::nullopt;
     if (sold) {
+        const std::size_t before = undo_.size();
+        if (shaft) {
+            recordWalls(*shaft, 0);
+        }
         record({Change::Kind::Sale, lead, *at, *at, *sold});
+        groupSince(before);
     } else if (at) {
         lot.handMove(lead, *at);
         lot.handUserPlacement(lead);
+        if (shaft && walls_) {
+            walls_(*shaft, false);
+        }
     }
     return sold;
 }
 
-void BuyHand::smashAll(LotLife& lot, std::span<const std::uint32_t> objects) {
+std::optional<std::int32_t> BuyHand::smashAll(LotLife& lot, std::span<const std::uint32_t> objects) {
     const std::size_t before = undo_.size();
+    std::optional<std::int32_t> sold;
     for (const std::uint32_t object : objects) {
-        (void)smash(lot, object);
+        if (const auto one = smash(lot, object)) {
+            sold = sold.value_or(0) + *one;
+        }
     }
     groupSince(before);
+    return sold;
 }
 
 void BuyHand::plant(LotLife& lot, std::uint32_t guid, std::span<const LotLife::HandSpot> spots) {
@@ -604,6 +622,19 @@ void BuyHand::record(const Change& change) {
     undo_.push_back(change);
     redo_.clear();
     changedLot_ = true;
+}
+
+void BuyHand::recordHeld(const Change& change, bool stands) {
+    const std::size_t before = undo_.size();
+    if (liftedShaft_) {
+        recordWalls(*liftedShaft_, 0);
+        liftedShaft_.reset();
+    }
+    record(change);
+    if (const auto built = stands && shaft_ ? shaft_(change.object, true) : std::nullopt) {
+        recordWalls(*built, 0);
+    }
+    groupSince(before);
 }
 
 void BuyHand::groupSince(std::size_t count) {

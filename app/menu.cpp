@@ -1068,7 +1068,9 @@ void Game::runLotLife(std::uint64_t now) {
     }
     if (objectsChanged) {
         checkColumns();
+        lotLife_->linkElevators(buyHand_.carried());
     }
+    lotLife_->showElevatorMarkers(buyHand_.carrying() ? buyHand_.carried() : 0, buyHand_.buying());
     lotRan_ = lotRan_ || !lotLife_->paused();
     if (lotDaylight_) {
         lotDaylight_->update(static_cast<double>(now - lastFrame_) / 1e9, lotLife_->simulation().globals(), *assets_.get(), lot_, renderer_,

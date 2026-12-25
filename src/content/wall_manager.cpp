@@ -1344,6 +1344,37 @@ bool WallManager::has(const WallSegment& segment) const {
     return all && all->contains(segment);
 }
 
+bool WallManager::addLightBlocker(const WallSegment& segment) {
+    auto& L = layers_->layers;
+    const auto onLot = [&](const TileQuarter& t) {
+        return bounds_.minX <= t.x && t.x <= bounds_.maxX && bounds_.minY <= t.y && t.y <= bounds_.maxY && bounds_.minLevel <= t.level &&
+               t.level <= bounds_.maxLevel;
+    };
+    if (!L[kInvisibleLightBlocking] || L[kInvisibleLightBlocking]->contains(segment) || !onLot(leftQuarter(segment)) ||
+        !onLot(leftQuarter(segment.reversed()))) {
+        return false;
+    }
+    if (L[kLightBlocking] && !L[kLightBlocking]->contains(segment)) {
+        L[kLightBlocking]->add(segment, layers_->grids[0] ? &*layers_->grids[0] : nullptr, [&](const WallSegment& s) { return roomByPoint(s, 0); });
+    }
+    L[kInvisibleLightBlocking]->add(segment, nullptr, [](const WallSegment&) { return 0; });
+    return true;
+}
+
+bool WallManager::removeLightBlocker(const WallSegment& segment) {
+    auto& L = layers_->layers;
+    const auto inLayer = [&](LayerIndex i) { return L[i] && L[i]->contains(segment); };
+    if (!inLayer(kInvisibleLightBlocking)) {
+        return false;
+    }
+    // A drawn wall on the section still stops light.
+    if (inLayer(kLightBlocking) && !inLayer(kSpanFloorToFloor) && !inLayer(kSpanFloorToRoof)) {
+        L[kLightBlocking]->remove(segment, layers_->grids[0] ? &*layers_->grids[0] : nullptr, [&](const WallSegment& s) { return roomByPoint(s, 0); });
+    }
+    L[kInvisibleLightBlocking]->remove(segment, nullptr, [](const WallSegment&) { return 0; });
+    return true;
+}
+
 bool WallManager::remove(const WallSegment& segment) {
     auto& L = layers_->layers;
     if (!L[kAllWalls] || !L[kAllWalls]->contains(segment)) {
@@ -1360,7 +1391,7 @@ bool WallManager::remove(const WallSegment& segment) {
         layers->bearsLoad = inLayer(kLoadBearing);
     }
     if (!layers) {
-        return false;  // stage sides and invisible light blockers are not done yet
+        return false;  // stage sides and light blockers have their own calls
     }
     const WallStyle& d = *layers;
     const bool fenceKind = (missing || fence(style).has_value()) && !halfWall;

@@ -3176,6 +3176,40 @@ void wallsLevelTheGroundUnderThem() {
     CHECK(edit.height({3, 0, 0}) == 0.75f);
 }
 
+void lightBlockersShareSectionsWithWalls() {
+    using namespace ts2::content;
+    constexpr std::int32_t kSide = 8;
+    std::map<std::uint32_t, ts2::wallgraph::WallGraph> graphs;
+    for (const std::uint32_t instance : {5u, 6u, 7u, 22u, 24u, 26u}) {
+        ts2::wallgraph::WallGraph g;
+        g.width = g.height = kSide;
+        g.levels = 1;
+        g.rooms = {0};
+        graphs[instance] = g;
+    }
+    std::map<std::uint32_t, ts2::array3d::Array3D> grids;
+    std::vector<ts2::walllayer::Entry> coverings;
+    std::map<std::uint16_t, ts2::stringmap::Entry> patterns;
+    BuildScripts scripts;
+    scripts.addWallStyles("wall 1\ndefaultPattern \"blank\"\n");
+    WallManager walls(graphs, grids, coverings, patterns, {0, 0, 0, kSide - 1, kSide - 1, 0}, scripts);
+    const WallSegment side{2, 2, 3, 2, 0};
+    const auto counts = [&] {
+        walls.save();
+        return std::array<std::size_t, 4>{graphs[5].walls.size(), graphs[7].walls.size(), graphs[24].walls.size(), graphs[26].walls.size()};
+    };
+    CHECK(walls.addLightBlocker(side) && !walls.addLightBlocker(side.reversed()) && !walls.addLightBlocker({2, 0, 3, 0, 0}));
+    CHECK((counts() == std::array<std::size_t, 4>{0, 1, 0, 1}) && !walls.has(side));
+    CHECK(walls.add(1, "blank", "blank", side));
+    CHECK((counts() == std::array<std::size_t, 4>{1, 1, 1, 1}));
+    CHECK(walls.removeLightBlocker(side) && !walls.removeLightBlocker(side));
+    CHECK((counts() == std::array<std::size_t, 4>{1, 1, 1, 0}));
+    CHECK(walls.addLightBlocker(side) && walls.remove(side));
+    CHECK((counts() == std::array<std::size_t, 4>{0, 1, 0, 1}));
+    CHECK(walls.removeLightBlocker(side.reversed()));
+    CHECK((counts() == std::array<std::size_t, 4>{0, 0, 0, 0}));
+}
+
 void seabedRulesComeFromTheInstallsSettings() {
     const auto rules = ts2::content::readSeabedRules("[WaterRenderParameters]\r\n;MaxBeachWidth=9\r\nShallowPaintDepthMax = 4\r\nBeachIntensityFactor=2.5\r\nMaxBeachWidth=x\r\n");
     CHECK(rules.shallowMax == 4.0f && rules.beachIntensity == 2.5f && rules.beachWidth == 1.5f && rules.deepMin == 0.5f);
@@ -4036,6 +4070,7 @@ std::vector<Test> contentTests() {
         {"half walls go in their layers", halfWallsGoInTheirLayers},
         {"half wall runs put up posts", halfWallRunsPutUpPosts},
         {"walls level the ground under them", wallsLevelTheGroundUnderThem},
+        {"light blockers share sections with walls", lightBlockersShareSectionsWithWalls},
         {"walls stay off pool water", wallsStayOffPoolWater},
         {"digs ponds and paints their beds", digsPondsAndPaintsTheirBeds},
         {"seabed rules come from the install's settings", seabedRulesComeFromTheInstallsSettings},
