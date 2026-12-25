@@ -465,7 +465,7 @@ const ObjectType* IndexCodeSource::multiTileMaster(const ObjectType& part) {
 }
 
 std::vector<const ObjectType*> IndexCodeSource::multiTileParts(const ObjectType& master) {
-    constexpr std::size_t kLeadPartField = 0x3F;
+    constexpr std::size_t kLeadPartField = 0x3F, kLevelOffsetField = 0x38;
     const std::uint16_t multiTileId = master.definition.field(objd::field::kMultiTileMasterId);
     if (multiTileId == 0) {
         return {};
@@ -481,7 +481,13 @@ std::vector<const ObjectType*> IndexCodeSource::multiTileParts(const ObjectType&
             parts.push_back(part);
         }
     }
-    const auto lead = std::ranges::find_if(parts, [](const ObjectType* p) { return p->definition.field(kLeadPartField) != 0; });
+    auto lead = std::ranges::find_if(parts, [](const ObjectType* p) { return p->definition.field(kLeadPartField) != 0; });
+    // Without a part marked as lead, the one on the object's first tile and level is.
+    if (lead == parts.end()) {
+        lead = std::ranges::find_if(parts, [](const ObjectType* p) {
+            return p->definition.field(objd::field::kMultiTileSubIndex) == 0 && p->definition.field(kLevelOffsetField) == 0;
+        });
+    }
     if (lead == parts.end()) {
         return {};
     }

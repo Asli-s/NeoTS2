@@ -177,6 +177,20 @@ std::optional<Execution::NamedCall> Execution::functionalTree(const bhav::Instru
     return call;
 }
 
+// Modes 1 to 3 of Gosub Found Action do nothing, so the Sim stays at the instruction. No script of the
+// game uses them.
+bool Execution::foundActionStays(const bhav::Instruction& in) {
+    constexpr int kLastStaying = 3;
+    const int mode = in.operands[0] | in.operands[1] << 8;
+    if (!me().isPerson()) {
+        throw Stop{Outcome::Error, "primitive not supported for this type of object", hex(kGosubFoundActionOpcode, 4)};
+    }
+    if (stackObject() == 0) {
+        throw Stop{Outcome::Error, "Gosub Found Action without a stack object", ""};
+    }
+    return mode >= 1 && mode <= kLastStaying;
+}
+
 // Gosub Found Action (0x1E, Sims, operand bytes 0-1 must be 0): runs what Find Best Interaction
 // picked, on my stack: the action tree of the stack object's interaction line whose id is in my
 // object data 0x14, running on the stack object, with it as stack object and the pick's params
@@ -185,14 +199,8 @@ std::optional<Execution::NamedCall> Execution::functionalTree(const bhav::Instru
 std::optional<Execution::NamedCall> Execution::foundAction(const bhav::Instruction& in) {
     const auto& o = in.operands;
     const auto mode = static_cast<std::uint16_t>(o[0] | o[1] << 8);
-    if (!me().isPerson()) {
-        throw Stop{Outcome::Unsupported, "Gosub Found Action on an object that is not a person", ""};
-    }
-    if (stackObject() == 0) {
-        throw Stop{Outcome::Error, "Gosub Found Action without a stack object", ""};
-    }
     if (mode != 0) {
-        throw Stop{mode <= 3 ? Outcome::Unsupported : Outcome::Error, "Gosub Found Action mode", std::to_string(mode)};
+        throw Stop{Outcome::Error, "Gosub Found Action mode", std::to_string(mode)};
     }
     SimObject* object = world().find(stackObject());
     const auto table = object != nullptr ? interactionsOf(code_, *object).table : nullptr;
@@ -288,7 +296,7 @@ bool Execution::findBestInteraction(const bhav::Instruction& in) {
     constexpr std::size_t kMaxCheckSteps = 2'000'000;
     SimObject& sim = me();
     if (!sim.isPerson()) {
-        throw Stop{Outcome::Unsupported, "Find Best Interaction on an object that is not a person", ""};
+        throw Stop{Outcome::Error, "primitive not supported for this type of object", hex(kFindBestInteractionOpcode, 4)};
     }
     // Each check tree starts with the temps the one before left. The Sim gets its own back at the
     // end, on this thread and on its main one, which the check trees use.
@@ -402,7 +410,7 @@ bool Execution::passesStartCheck(SimObject& sim, const SimObject& object, Queued
     waiting.testFlags = testedFlags(sim, check.outcome == Outcome::True);
     waiting.testValue = sim.data[kTestValueField];
     if (check.outcome == Outcome::Sleeping) {
-        throw Stop{Outcome::Unsupported, "interaction test tree waited", hex(line->test, 4)};
+        throw Stop{Outcome::Error, kCheckTreeBlocked, hex(line->test, 4)};
     }
     if (check.outcome != Outcome::True && check.outcome != Outcome::False) {
         throw Stop{check.outcome, "interaction test tree: " + check.reason, check.detail};
@@ -526,7 +534,7 @@ Execution::IdleResult Execution::idleForInput(const bhav::Instruction& in, Frame
     const auto& o = in.operands;
     SimObject& sim = me();
     if (!sim.isPerson()) {
-        throw Stop{Outcome::Unsupported, "Idle for Input on an object that is not a person", ""};
+        throw Stop{Outcome::Error, "primitive not supported for this type of object", hex(kIdleForInputOpcode, 4)};
     }
     const auto firstOf = [&sim](bool nested) {
         return std::find_if(sim.queue.begin(), sim.queue.end(), [nested](const QueuedInteraction& q) { return q.nested == nested; });
@@ -825,7 +833,7 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
         ttab::Interaction changed;
         const RunResult check = runCheck(sim, object->group, entry.test, object->id, queued.args, entry, changed, nullptr, nullptr);
         if (check.outcome == Outcome::Sleeping) {
-            throw Stop{Outcome::Unsupported, "interaction test tree waited", hex(entry.test, 4)};
+            throw Stop{Outcome::Error, kCheckTreeBlocked, hex(entry.test, 4)};
         }
         if (check.outcome != Outcome::True && check.outcome != Outcome::False) {
             throw Stop{check.outcome, "interaction test tree: " + check.reason, check.detail};

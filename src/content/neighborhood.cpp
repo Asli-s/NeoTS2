@@ -30,6 +30,13 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// The record's first 16 values. Missing ones are 0.
+std::array<std::int16_t, 16> firstValues(const ngbh::Neighborhood& record) {
+    std::array<std::int16_t, 16> values{};
+    std::copy_n(record.values.begin(), std::min(record.values.size(), values.size()), values.begin());
+    return values;
+}
+
 constexpr std::uint32_t kCatalogStrings = 0x43545353;
 
 // Each neighborhood package's id in the game's list of a Neighborhoods folder, by listedKey.
@@ -281,6 +288,9 @@ void addSubNeighborhoodLots(Neighborhood& hood, const fs::path& mainPackage, con
             if (const auto it = listed.find(listedKey(path)); id && it != listed.end()) {
                 id = it->second;
             }
+            if (id && record) {
+                hood.recordValues[*id] = firstValues(*record);
+            }
             for (const std::int32_t lot : lots) {
                 if (id) {
                     hood.lotNeighborhoods[lot] = *id;
@@ -413,6 +423,9 @@ Neighborhood loadNeighborhood(const fs::path& neighborhoodPackage) {
         }
         for (const std::int32_t lot : mainLots) {
             hood.lotNeighborhoods[lot] = hood.identity->id;
+        }
+        if (hood.record) {
+            hood.recordValues[hood.identity->id] = firstValues(*hood.record);
         }
     }
     addSubNeighborhoodLots(hood, neighborhoodPackage, listed);

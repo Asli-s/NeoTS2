@@ -198,9 +198,6 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
     if (call == kOutfitsInformationGenericCall) {
         return outfitsInformation();
     }
-    if (call == kAddToFamilyGenericCall) {
-        return addToFamily();
-    }
     if (call == kRemoveFromFamilyGenericCall) {
         return removeFromFamily();
     }
@@ -263,7 +260,10 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
     if (const auto result = familyAndClothesCall(call)) {
         return *result;
     }
-    throw Stop{Outcome::Unsupported, "Generic Sims Call not implemented", hex(call, 2)};
+    if (std::ranges::find(kMissingGenericCalls, call) != std::end(kMissingGenericCalls)) {
+        throw Stop{Outcome::Unsupported, "Generic Sims Call not implemented", hex(call, 2)};
+    }
+    throw Stop{Outcome::Error, "invalid global sim call", hex(call, 2)};
 }
 
 // Generic Sims Call 0x26: the neighbor in temp 0 is unlinked from its character when its Sim has a
@@ -387,13 +387,13 @@ bool Execution::fitsWhereItStands(SimObject& object) {
 // "Add to family": the neighbor whose id is my stack object joins family temp 0, or with 0 the
 // household living on the lot, which is made when the neighborhood doesn't have it (32767 holds the
 // NPCs). Its person data "family" (0x3D) and 0x43 are set, also on its Sim when on the lot, its
-// GUID joins the family's members, and temp 0 becomes 0. False when it is already in that family. A lot with no household makes the
-// game wait for one, which isn't done.
+// GUID joins the family's members, and temp 0 becomes 0. False when it is already in that family. On a
+// lot with no household it waits for one, giving none until then.
 // A neighbor of another family leaves it first. The last one leaving also moves that family out of its
 // home, and the empty family is deleted.
 // BUGFIX: a Sim from another family brings the clothes it wears into the household's wardrobe. In the
 // game it brings none, so a dresser has nothing to plan its outfits from.
-bool Execution::addToFamily() {
+std::optional<bool> Execution::addToFamily() {
     constexpr std::size_t kFamilyField = 0x3D, kClearedOnJoin = 0x43;
     const std::int16_t neighborId = stackObject();
     const SavedNeighbor* neighbor = world().neighbor(neighborId);
@@ -405,7 +405,7 @@ bool Execution::addToFamily() {
     if (family == 0) {
         const std::optional<std::uint32_t> household = world().lotHousehold();
         if (!household) {
-            throw Stop{Outcome::Unsupported, "add to family: no household on the lot", ""};
+            return std::nullopt;
         }
         family = static_cast<std::int16_t>(*household);
     }
@@ -415,6 +415,12 @@ bool Execution::addToFamily() {
     }
     const std::uint32_t guid = neighbor->guid;
     if (current != 0) {
+        // The game never moves a family out of the lot being played, so its last Sim waits for good.
+        const auto lots = world().familyLotIds(static_cast<std::uint16_t>(current));
+        if (lots && lots->home != 0 && world().lotNumber() == lots->home &&
+            world().familyMemberGuids(static_cast<std::uint16_t>(current)).size() < 2) {
+            return std::nullopt;
+        }
         if (!leaveFamilyToJoin(static_cast<std::uint16_t>(current), guid)) {
             return false;
         }
@@ -445,12 +451,13 @@ bool Execution::leaveFamilyToJoin(std::uint32_t family, std::uint32_t guid) {
     constexpr std::uint32_t kFirstTownies = 32000;
     const std::optional<World::FamilyLotIds> lots = world().familyLotIds(family);
     if (!lots) {
-        throw Stop{Outcome::Unsupported, "add to family: the old family doesn't exist", std::to_string(family)};
+        // The game breaks off outside its own script errors here.
+        throw Stop{Outcome::Error, "family not found", std::to_string(family)};
     }
     const std::optional<std::uint8_t> type = world().placedLotType(lots->home);
     const bool movesOut = lots->home != 0 && world().familyMemberGuids(family).size() < 2;
-    if (movesOut && (type == kGreekHouse || world().lotNumber() == lots->home)) {
-        throw Stop{Outcome::Unsupported, "add to family: moving out of a Greek house or the lot being played", std::to_string(family)};
+    if (movesOut && type == kGreekHouse) {
+        throw Stop{Outcome::Unsupported, "add to family: moving out of a Greek house", std::to_string(family)};
     }
     thread_.temps[0] = movesOut && !type ? static_cast<std::int16_t>(fundsOf(family)) : std::int16_t{0};
     if (movesOut && type) {
@@ -1312,7 +1319,9 @@ bool Execution::goHome(std::int16_t family) {
 }
 
 // Generic Sims Call 0x2D. A missing stack object or object in temp 0 is an error, and the call is
-// otherwise true. Unlike Lua's setSurname it works on any Sim, a character file of its own or not.
+// otherwise true. Unlike Lua's setSurname it works on any Sim, a character file of its own or not. An
+// object that isn't a Sim gives its type's third catalog text. The game also changes that text when
+// such an object is to take the name, which is left out here.
 bool Execution::copyLastName() {
     const SimObject* to = world().find(stackObject());
     if (to == nullptr) {
@@ -1323,20 +1332,23 @@ bool Execution::copyLastName() {
         throw Stop{Outcome::Error, "object in temp 0 does not exist", std::to_string(thread_.temps[0])};
     }
     const std::int16_t toId = world().neighborIdOf(*to), fromId = world().neighborIdOf(*from);
-    if (toId == 0 || fromId == 0) {
-        throw Stop{Outcome::Unsupported, "Copy Last Name for an object that isn't a Sim not implemented", ""};
+    if (toId != 0) {
+        world().renameSurname(toId, fromId != 0 ? neighborSurname(fromId) : typeSurname(code_.objectType(from->definition.guid())));
     }
-    world().renameSurname(toId, neighborSurname(fromId));
     return true;
 }
 
 std::string Execution::neighborSurname(std::int16_t neighbor) {
-    constexpr std::size_t kSurnameEntry = 2;
     if (auto taken = world().neighborSurname(neighbor)) {
         return std::move(*taken);
     }
     const SavedNeighbor* saved = world().neighbor(neighbor);
-    const ObjectType* type = saved ? code_.objectType(saved->guid) : nullptr;
+    return typeSurname(saved ? code_.objectType(saved->guid) : nullptr);
+}
+
+// The third catalog text of a type, which holds a Sim's last name.
+std::string Execution::typeSurname(const ObjectType* type) {
+    constexpr std::size_t kSurnameEntry = 2;
     if (type == nullptr) {
         return {};
     }
@@ -1566,7 +1578,7 @@ bool Execution::changeOutfit(const bhav::Instruction& in, Frame& f) {
 bool Execution::age(const bhav::Instruction& in) {
     constexpr std::size_t kOutfitSourceLow = 0x77, kOutfitSourceHigh = 0x78;
     if (!me().isPerson()) {
-        throw Stop{Outcome::Unsupported, "only a Sim can age", hex(me().definition.guid(), 8)};
+        throw Stop{Outcome::Error, "primitive not supported for this type of object", hex(kAgeOpcode, 4)};
     }
     // The years, and the age flag the scene dresses the Sim for (none for a baby, whose age data
     // the game leaves as it is).
@@ -1675,7 +1687,7 @@ bool Execution::setMotiveChange(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     SimObject& sim = me();
     if (!sim.isPerson()) {
-        throw Stop{Outcome::Unsupported, "Set Motive Change on an object that is not a person", ""};
+        throw Stop{Outcome::Error, "primitive not supported for this type of object", hex(kSetMotiveChangeOpcode, 4)};
     }
     if (o[3] & 0x01) {
         sim.motiveChanges.clear();

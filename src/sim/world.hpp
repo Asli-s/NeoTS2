@@ -603,6 +603,11 @@ struct SimObject {
     std::optional<std::string> failedRun;
     // Whether that was a primitive the engine doesn't run yet, which never asks the player.
     bool failedRunGap = false;
+    // The tree that failed and its line, for the log. All zero when not known.
+    struct FailedPlace {
+        std::uint32_t group = 0;
+        std::uint16_t instance = 0, line = 0;
+    } failedRunAt;
     // Whether its scripts run on while the game is paused (the plumbob, which follows the selected
     // Sim). It is object data 0x3C as the object was last loaded or reset, so a script setting that
     // field later changes nothing until the next reset.
@@ -740,6 +745,9 @@ struct SavedNeighborhood {
     // And the tiles it covers in that neighborhood: its corner and its corner plus its size, end
     // exclusive. The size is turned when it is placed a quarter turn from how it was built.
     std::map<std::int32_t, std::array<std::int32_t, 4>> lotRects;
+    // Each neighborhood's saved values by its id, which scripts read as neighborhood data (NGBH).
+    using Values = std::array<std::int16_t, 16>;
+    std::map<std::int32_t, Values> neighborhoodValues;
     std::map<std::uint32_t, std::int32_t> familyLots;  // each family's home lot (FAMI instance -> lot, 0 for none)
     std::map<std::uint32_t, std::string> familyNames;  // and its name
     std::vector<std::string> groupNames;               // the outing groups' names (see content::Neighborhood)
@@ -1058,6 +1066,15 @@ public:
         }
         const auto it = hood_->lotNeighborhoods.find(id);
         return it != hood_->lotNeighborhoods.end() ? std::optional(it->second) : std::nullopt;
+    }
+    // The values saved with the neighborhood that places the lot being played, all 0 when it saved none.
+    SavedNeighborhood::Values neighborhoodValues() const {
+        const auto id = lotNumber_ ? placedLotNeighborhood(*lotNumber_) : std::nullopt;
+        if (!hood_ || !id) {
+            return {};
+        }
+        const auto it = hood_->neighborhoodValues.find(*id);
+        return it != hood_->neighborhoodValues.end() ? it->second : SavedNeighborhood::Values{};
     }
     // The tiles a lot covers in the neighborhood (see SavedNeighborhood::lotRects). The game keeps
     // these only for the lots placed by the neighborhood package that places the lot being played,

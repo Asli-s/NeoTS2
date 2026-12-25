@@ -43,7 +43,9 @@ std::int16_t Execution::read(std::uint8_t owner, std::uint16_t data, Frame& f) {
     case owner::kNeighborInStackObject: return neighborField(stackObject(), data);
     case owner::kNeighborPersonData:    return neighborPersonData(data);
     case owner::kNeighborObjectDefinition: return neighborDefinitionField(data);
-    case owner::kTemporaryToken:        return temporaryTokenField(data);
+    case owner::kTemporaryToken:        return temporaryTokenField(me(), data);
+    case owner::kStackObjectTemporaryToken: return temporaryTokenField(stackData(), data);
+    case owner::kNeighborhoodData:      return neighborhoodData(data);
     case owner::kMySlot:                return slotValue(me(), data);
     case owner::kStackObjectSlot:       return slotValue(stackData(), data);
     case owner::kMySlotByTemp:          return slotValue(me(), tempValue(data));
@@ -58,16 +60,42 @@ std::int16_t Execution::read(std::uint8_t owner, std::uint16_t data, Frame& f) {
     case owner::kStackObjectArrayAtIterator: return arrayValue(stackData(), data, true);
     case owner::kMyArrayAtTemp:              return arrayElement(me(), data, thread_.temps[0]);
     case owner::kStackObjectArrayAtTemp:     return arrayElement(stackData(), data, thread_.temps[0]);
-    default:
-        throw Stop{Outcome::Unsupported, "data owner not implemented", hex(owner, 2)};
+    default:                            throw noSuchOwner(owner);
     }
+}
+
+// The stop for a data owner read and write have no case for. The type attributes exist in the game and
+// are missing here. Any other owner is the game's own error.
+Stop Execution::noSuchOwner(std::uint8_t owner) {
+    if (owner == owner::kMyTypeAttribute || owner == owner::kStackObjectTypeAttribute) {
+        return Stop{Outcome::Unsupported, "type attributes not implemented", hex(owner, 2)};
+    }
+    if (owner == owner::kJobData) {
+        return Stop{Outcome::Error, "job data not found", ""};
+    }
+    return Stop{Outcome::Error, "illegal owner field in data reference", hex(owner, 2)};
+}
+
+// "Neighborhood data": field 1 to 15 of the values saved with the neighborhood the lot stands in.
+std::int16_t Execution::neighborhoodData(std::uint16_t data) {
+    const auto field = static_cast<std::int16_t>(data);
+    if (field < 1 || static_cast<std::size_t>(field) >= std::tuple_size_v<SavedNeighborhood::Values>) {
+        throw Stop{Outcome::Error, "neighborhood data index out of range", std::to_string(field)};
+    }
+    if (!world().neighbors()) {
+        throw Stop{Outcome::Unsupported, "neighborhood data needs the neighborhood", std::to_string(field)};
+    }
+    return world().neighborhoodValues()[static_cast<std::size_t>(field)];
 }
 
 // Room fields: 0 ambient light, 1 outside, 2 level, 3 area (counted in quarter tiles), 4 pool,
 // 5 windows (how many are in the room), 6 greenhouse. Fields 1 and 7 are the room's region in room layers 0 and 1 (0 = outdoors).
+// Field 0 is not done yet. A room without tiles, such as -1 for an object in no room, gives 0 for all but
+// field 5.
 std::int16_t Execution::roomField(std::int16_t roomId, std::uint16_t field) {
-    // Room -1 (an object in no room) has no region in any layer, so it is never outside. The game
-    // keeps no tiles for it either, so its level and area are 0 and it is not a pool.
+    if (field > kRoomLayer1) {
+        throw Stop{Outcome::Error, "bad room value requested", std::to_string(field)};
+    }
     if (field == kRoomWindows) {
         // The lot's objects of category 22 (object data 0x3B) whose room (object data 0x1D) is this one,
         // deleted ones left out. Any room id is asked, -1 and rooms the lot doesn't have too.
@@ -80,22 +108,18 @@ std::int16_t Execution::roomField(std::int16_t roomId, std::uint16_t field) {
         }
         return count;
     }
-    if (roomId == -1 && (field == kRoomOutside || field == kRoomLayer1 || field == kRoomLevel || field == kRoomArea ||
-                         field == kRoomPool)) {
-        return 0;
+    if (field == kRoomAmbientLight) {
+        throw Stop{Outcome::Unsupported, "room field not implemented", std::to_string(field)};
     }
-    const RoomInfo* room = world().rooms().room(roomId);
+    const RoomInfo* room = roomId != -1 ? world().rooms().room(roomId) : nullptr;
     if (room == nullptr) {
-        throw Stop{Outcome::Unsupported, "room not known", std::to_string(roomId)};
+        return 0;
     }
     switch (field) {
     case kRoomOutside:
     case kRoomLayer1: {
         const std::int32_t region = room->layerRegion[field == kRoomOutside ? 0 : 1];
-        if (region == RoomMap::kNoRoom) {
-            throw Stop{Outcome::Unsupported, "room has no region in that layer", std::to_string(roomId)};
-        }
-        // 1 when the layer's walls don't enclose the room (region 0), else 0.
+        // 1 when the layer's walls don't enclose the room (region 0), else 0, also without a region.
         return region == 0 ? 1 : 0;
     }
     case kRoomLevel:   return static_cast<std::int16_t>(room->level + 1);
@@ -123,8 +147,7 @@ std::int16_t Execution::roomField(std::int16_t roomId, std::uint16_t field) {
         }
         return outline->mostlyGreenhouse(world().rooms(), roomId, world().greenhouseFences()) ? 1 : 0;
     }
-    default:
-        throw Stop{Outcome::Unsupported, "room field not implemented", std::to_string(field)};
+    default: return 0;
     }
 }
 
@@ -215,21 +238,17 @@ std::int16_t Execution::neighborField(std::int16_t neighborId, std::uint16_t fie
     if (field >= World::kNeighborDataCount) {
         return 0;
     }
-    const auto value = world().neighborData(neighborId, field);
-    if (!value) {
-        throw Stop{Outcome::Unsupported, "neighbor field not implemented", std::to_string(field)};
-    }
-    return *value;
+    return world().neighborData(neighborId, field).value_or(0);
 }
 
-// "Temporary Token": my token reference, fields 0-7 as SimObject::TokenSource lists them. The game
-// keeps a pointer to the token itself in fields 8 and 9, which has no value here.
-std::int16_t& Execution::temporaryTokenField(std::uint16_t data) {
+// "Temporary Token": an object's token reference, fields 0-7 as SimObject::TokenSource lists them. The
+// game keeps a pointer to the token itself in fields 8 and 9, which has no value here.
+std::int16_t& Execution::temporaryTokenField(SimObject& object, std::uint16_t data) {
     const auto field = static_cast<std::int16_t>(data);
     if (field < 0 || field > 9) {
         throw Stop{Outcome::Error, "temporary token field out of range", std::to_string(field)};
     }
-    auto& t = me().tokenSource;
+    auto& t = object.tokenSource;
     switch (field) {
     case 0: return t.kind;
     case 1: return t.id;
@@ -310,7 +329,8 @@ void Execution::write(std::uint8_t owner, std::uint16_t data, Frame& f, std::int
         return;
     case owner::kStackObjectTemp: stackTemp(data) = value; return;
     case owner::kStackObjectMasterDefinition:
-        throw Stop{Outcome::Unsupported, "writing a master definition not implemented", hex(owner, 2)};
+        writeMasterDefinition(data, value);
+        return;
     case owner::kGlobal:
         if (data != global::kMode && data != global::kScreenMode) {
             slotAt(globals_, data, "global") = value;
@@ -326,18 +346,20 @@ void Execution::write(std::uint8_t owner, std::uint16_t data, Frame& f, std::int
     case owner::kLiteral:
     case owner::kConstant:
     case owner::kConstantByTemp:
-        throw Stop{Outcome::Error, "write to a read-only operand", hex(owner, 2)};
     case owner::kRoomByTemp:
-        throw Stop{Outcome::Unsupported, "writing room fields not implemented", hex(owner, 2)};
     case owner::kNeighborInStackObject:
-        throw Stop{Outcome::Unsupported, "writing neighbor fields not implemented", hex(owner, 2)};
-    case owner::kNeighborPersonData: neighborPersonData(data) = value; return;
+    case owner::kNeighborhoodData:
     case owner::kNeighborObjectDefinition:
-        throw Stop{Outcome::Unsupported, "writing a neighbor's object definition not implemented", hex(owner, 2)};
-    case owner::kTemporaryToken: temporaryTokenField(data) = value; return;
     case owner::kMySlot:
     case owner::kStackObjectSlot:
-        throw Stop{Outcome::Unsupported, "writing slots not implemented", hex(owner, 2)};
+    case owner::kMySlotByTemp:
+    case owner::kStackObjectSlotByTemp:
+    case owner::kStackObjectHasFunction:
+        read(owner, data, f);  // a field that doesn't exist is that error first
+        throw Stop{Outcome::Error, "write to a read-only operand", hex(owner, 2)};
+    case owner::kNeighborPersonData: neighborPersonData(data) = value; return;
+    case owner::kTemporaryToken: temporaryTokenField(me(), data) = value; return;
+    case owner::kStackObjectTemporaryToken: temporaryTokenField(stackData(), data) = value; return;
     case owner::kCheckTreeAdMin:   testedAd(data).min = value; return;
     case owner::kCheckTreeAdRange: testedAd(data).delta = value; return;
     case owner::kCheckTreeAdPersonality: testedAd(data).type = personalityType(value); return;
@@ -347,47 +369,80 @@ void Execution::write(std::uint8_t owner, std::uint16_t data, Frame& f, std::int
     case owner::kStackObjectArrayAtIterator: arrayValue(stackData(), data, true) = value; return;
     case owner::kMyArrayAtTemp:              arrayElement(me(), data, thread_.temps[0]) = value; return;
     case owner::kStackObjectArrayAtTemp:     arrayElement(stackData(), data, thread_.temps[0]) = value; return;
-    default:
-        throw Stop{Outcome::Unsupported, "data owner not implemented", hex(owner, 2)};
+    default:                                 throw noSuchOwner(owner);
     }
 }
 
-// The owners whose next word is the next value of the same array (data + 1). Only these are known
-// to work with Assign 32bit Value.
-static bool hasNextWord(std::uint8_t owner) {
+// Data owner 0x33. An object of one tile has its own copy of its definition, which scripts change alone.
+void Execution::writeMasterDefinition(std::uint16_t data, std::int16_t value) {
+    SimObject& object = stackData();
+    if (object.definition.field(objd::field::kMultiTileMasterId) != 0) {
+        // The game writes to the type all these objects share. None of its scripts does this.
+        throw Stop{Outcome::Unsupported, "writing a multi-tile object's master definition not implemented", std::to_string(object.id)};
+    }
+    slotAt(object.definition.fields, data, "object definition field") = static_cast<std::uint16_t>(value);
+    world().definitionWritten();
+}
+
+// An operand of Assign 32bit Value as a plain owner and data, whose next word is at data + 1. An
+// index kept in a temp or a param is looked up. None for an owner without a next word.
+std::optional<Execution::WordPlace> Execution::wordPlace(std::uint8_t owner, std::uint16_t data, Frame& f) {
+    const auto at = [](std::uint8_t plain, std::int16_t index) { return WordPlace{plain, static_cast<std::uint16_t>(index)}; };
     switch (owner) {
     case owner::kMyAttribute:
     case owner::kStackObjectAttribute:
+    case owner::kMySemiAttribute:
     case owner::kStackObjectSemiAttribute:
+    case owner::kMyData:
+    case owner::kStackObjectData:
+    case owner::kGlobal:
     case owner::kTemp:
     case owner::kParam:
     case owner::kStackObjectTemp:
     case owner::kMyPersonData:
     case owner::kStackObjectPersonData:
     case owner::kStackObjectDefinition:
+    case owner::kStackObjectMasterDefinition:
     case owner::kLocal:
     case owner::kNeighborPersonData:
-        return true;
-    default:
-        return false;
+    case owner::kTemporaryToken:
+    case owner::kStackObjectTemporaryToken:
+    case owner::kMyArrayIterator:
+    case owner::kStackObjectArrayIterator:
+        return WordPlace{owner, data};
+    case owner::kTempByTemp:                      return at(owner::kTemp, tempValue(data));
+    case owner::kMyPersonDataByTemp:              return at(owner::kMyPersonData, tempValue(data));
+    case owner::kStackObjectPersonDataByTemp:     return at(owner::kStackObjectPersonData, tempValue(data));
+    case owner::kStackObjectAttributeByParam:     return at(owner::kStackObjectAttribute, slotAt(f.params, data, "param"));
+    case owner::kStackObjectSemiAttributeByParam: return at(owner::kStackObjectSemiAttribute, slotAt(f.params, data, "param"));
+    default:                                      return std::nullopt;
     }
 }
 
 // Both words of each side must exist before anything is written. The second word is read after the
 // first one is written, as in the game.
 void Execution::assign32(const bhav::ExpressionOperands& x, Frame& f) {
-    if (!hasNextWord(x.lhsOwner) || !hasNextWord(x.rhsOwner)) {
-        throw Stop{Outcome::Unsupported, "Assign 32bit Value with this data owner",
-                   hex(x.lhsOwner, 2) + " " + hex(x.rhsOwner, 2)};
+    // Two elements of an object's array also work in the game. None of its scripts does that.
+    const auto isElement = [](std::uint8_t owner) {
+        return owner >= owner::kMyArrayAtIterator && owner <= owner::kStackObjectArrayAtTemp;
+    };
+    if (isElement(x.lhsOwner) || isElement(x.rhsOwner)) {
+        throw Stop{Outcome::Unsupported, "Assign 32bit Value with array elements", hex(x.lhsOwner, 2) + " " + hex(x.rhsOwner, 2)};
     }
-    const auto lhsNext = static_cast<std::uint16_t>(x.lhsData + 1);
-    const auto rhsNext = static_cast<std::uint16_t>(x.rhsData + 1);
     read(x.lhsOwner, x.lhsData, f);
-    read(x.lhsOwner, lhsNext, f);
     read(x.rhsOwner, x.rhsData, f);
-    read(x.rhsOwner, rhsNext, f);
-    write(x.lhsOwner, x.lhsData, f, read(x.rhsOwner, x.rhsData, f));
-    write(x.lhsOwner, lhsNext, f, read(x.rhsOwner, rhsNext, f));
+    const auto lhs = wordPlace(x.lhsOwner, x.lhsData, f), rhs = wordPlace(x.rhsOwner, x.rhsData, f);
+    if (!lhs) {
+        throw Stop{Outcome::Error, "write to a read-only operand", hex(x.lhsOwner, 2)};
+    }
+    if (!rhs) {
+        throw Stop{Outcome::Error, "bad destination for a 32bit write", hex(x.rhsOwner, 2)};
+    }
+    const auto lhsNext = static_cast<std::uint16_t>(lhs->data + 1), rhsNext = static_cast<std::uint16_t>(rhs->data + 1);
+    read(lhs->owner, lhsNext, f);
+    read(rhs->owner, rhsNext, f);
+    write(lhs->owner, lhs->data, f, read(rhs->owner, rhs->data, f));
+    write(lhs->owner, lhsNext, f, read(rhs->owner, rhsNext, f));
 }
 
 // The motive a motive owner names, else null.
@@ -449,6 +504,9 @@ bool Execution::expression(const bhav::Instruction& in, Frame& f) {
         }
         return value;
     };
+    // The remainder is that of the numbers without their signs, so -7 and 3 give 1. -32768 has no
+    // positive value in 16 bits and stays as it is.
+    const auto withoutSign = [](std::int16_t value) { return static_cast<std::int16_t>(std::abs(value)); };
     const auto evaluate = [&]() -> bool {
         switch (x.op) {
         case op::kGreater:             return lhs() > rhs();
@@ -462,7 +520,7 @@ bool Execution::expression(const bhav::Instruction& in, Frame& f) {
         case op::kAssign:              set(rhs()); return true;
         case op::kMultiply:            set(lhs() * rhs()); return true;
         case op::kDivide:              { const auto d = nonZero(rhs()); set(lhs() / d); return true; }
-        case op::kModulo:              { const auto d = nonZero(rhs()); set(lhs() % d); return true; }
+        case op::kModulo:              { const auto d = withoutSign(nonZero(rhs())); set(withoutSign(lhs()) % d); return true; }
         case op::kAnd:                 set(lhs() & rhs()); return true;
         case op::kOr:                  set(lhs() | rhs()); return true;
         case op::kXor:                 set(lhs() ^ rhs()); return true;
@@ -474,7 +532,7 @@ bool Execution::expression(const bhav::Instruction& in, Frame& f) {
         case op::kDecrementAndGreater: return set(lhs() - 1) > rhs();
         case op::kAssign32:            assign32(x, f); return true;
         default:
-            throw Stop{Outcome::Unsupported, "expression operator not implemented", hex(x.op, 2)};
+            throw Stop{Outcome::Error, "bad operator", hex(x.op, 2)};
         }
     };
     // An expression with my or the stack object's graphic (object data 0) on its left gives that
@@ -555,7 +613,8 @@ bool Execution::arrayOperation(const bhav::Instruction& in, Frame& f) {
     case kArrayResize: {
         const std::int16_t size = read(valueOwner, valueData, f);
         if (size < 0) {
-            throw Stop{Outcome::Unsupported, "array resize to a negative size", std::to_string(size)};
+            // The game breaks off outside its own script errors here.
+            throw Stop{Outcome::Error, "array resize to a negative size", std::to_string(size)};
         }
         a.resize(static_cast<std::size_t>(size), 0);
         return true;

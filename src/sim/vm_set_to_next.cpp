@@ -255,9 +255,14 @@ bool Execution::setToNext(const bhav::Instruction& in, Frame& f) {
         matches = [category](const SimObject& s) { return s.data[kCategoryField] == category; };
         break;
     }
+    // These work in the game, and none of its scripts asks for them: the next person near the Sim in
+    // temp 0, and the next and the previous object of a linked group.
+    case kSearchNearPerson:
+    case kSearchNextLinked:
+    case kSearchPreviousLinked:
+        throw Stop{Outcome::Unsupported, "Set to Next search type not implemented", hex(searchType, 2)};
     default:
-        throw Stop{Outcome::Unsupported, "Set to Next search type not implemented",
-                   hex(searchType, 2)};
+        throw Stop{Outcome::Error, "search type is invalid", hex(searchType, 2)};
     }
 
     // These searches walk the game's object list, where a multi-tile object's parts stand before

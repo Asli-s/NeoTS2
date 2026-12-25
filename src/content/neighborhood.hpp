@@ -138,6 +138,8 @@ struct Neighborhood {
     std::size_t wantsWithExtraBytes = 0;  // stale bytes after the history, which the game ignores
     // The neighborhood record (NGBH): the global, lot, family and neighbor inventories.
     std::optional<ngbh::Neighborhood> record;
+    // The 16 values of each neighborhood's own record (NGBH), the sub-neighborhoods' too, by neighborhood id.
+    std::map<std::int32_t, std::array<std::int16_t, 16>> recordValues;
     // Each neighbor's script data tables (instance = neighbor id).
     std::map<std::int16_t, datatables::DataTables> dataTables;
     // Its identity: id, type and the season of each quadrant.

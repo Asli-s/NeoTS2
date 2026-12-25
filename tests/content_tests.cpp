@@ -1558,6 +1558,7 @@ void overridesReplaceDefinitionsOfTheirGuid() {
     std::filesystem::create_directories(root);
     constexpr std::uint32_t kOld = 0x7F000001, kNew = 0x7F000002;
     constexpr std::uint32_t kPhone = 0x4C7C5B50, kMaster = 0x13BB746A, kPart = 0xF3BB7466, kUnknown = 0x12121212;
+    constexpr std::uint32_t kPlainMaster = 0x0A000021, kPlainPart = 0x0A000022, kPlainFirst = 0x0A000023;
     const auto definition = [](std::uint32_t guid, std::uint16_t type, std::uint16_t multiTile, std::uint16_t subIndex) {
         std::vector<std::uint8_t> bytes(64 + 2 * 0x48, 0);
         const auto set = [&](std::size_t field, std::uint16_t v) {
@@ -1569,7 +1570,7 @@ void overridesReplaceDefinitionsOfTheirGuid() {
         set(ts2::objd::field::kGuid2, static_cast<std::uint16_t>(guid >> 16));
         set(ts2::objd::field::kMultiTileMasterId, multiTile);
         set(ts2::objd::field::kMultiTileSubIndex, subIndex);
-        set(0x3F, multiTile != 0 && subIndex == 0 ? 1 : 0);  // the lead part
+        set(0x3F, multiTile == 1 && subIndex == 0 ? 1 : 0);  // the lead part, which object 2 has none of
         return bytes;
     };
     const auto write = [&](const char* name, std::uint32_t group, std::uint16_t phoneType, bool unknown) {
@@ -1578,6 +1579,9 @@ void overridesReplaceDefinitionsOfTheirGuid() {
         writer.add({ts2::types::kObjectDefinition, group, 0x41A7, 0}, definition(kPhone, phoneType, 0, 0), false, 0);
         writer.add({ts2::types::kObjectDefinition, group, 0x41A8, 0}, definition(kMaster, 4, 1, 0xFFFF), false, 0);
         writer.add({ts2::types::kObjectDefinition, group, 0x41A9, 0}, definition(kPart, 4, 1, 0), false, 0);
+        writer.add({ts2::types::kObjectDefinition, group, 0x41B0, 0}, definition(kPlainMaster, 4, 2, 0xFFFF), false, 0);
+        writer.add({ts2::types::kObjectDefinition, group, 0x41B1, 0}, definition(kPlainPart, 4, 2, 1), false, 0);
+        writer.add({ts2::types::kObjectDefinition, group, 0x41B2, 0}, definition(kPlainFirst, 4, 2, 0), false, 0);
         if (unknown) {
             writer.add({ts2::types::kObjectDefinition, group, 0x41AA, 0}, definition(kUnknown, 4, 0, 0), false, 0);
         }
@@ -1599,6 +1603,10 @@ void overridesReplaceDefinitionsOfTheirGuid() {
         CHECK(master != nullptr && master->group == kNew && parts.size() == 1 && parts[0] == code.objectType(kPart));
         CHECK(parts.size() == 1 && parts[0]->group == kNew && code.multiTileMaster(*parts[0]) == master);
         CHECK(std::ranges::count(code.objectDefinitionGuids(), kPhone) == 1);
+        // Without a part marked as lead, the one on the first tile leads.
+        const auto* plain = code.objectType(kPlainMaster);
+        const auto plainParts = plain != nullptr ? code.multiTileParts(*plain) : std::vector<const ts2::sim::ObjectType*>{};
+        CHECK(plainParts.size() == 2 && plainParts[0] == code.objectType(kPlainFirst));
     }
     std::error_code error;
     std::filesystem::remove_all(root, error);

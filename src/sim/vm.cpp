@@ -34,7 +34,7 @@ std::optional<Execution::NamedCall> Execution::namedTree(const bhav::Instruction
     const auto& o = in.operands;
     const std::uint8_t mode = o[5];
     if (mode > kRunTypeTreeFromTemps) {
-        throw Stop{Outcome::Unsupported, "Run Tree by Name mode " + hex(mode, 2) + " not implemented", ""};
+        throw Stop{Outcome::Error, "bad parameter to call named tree", hex(mode, 2)};
     }
     const std::uint8_t flags = o[2];
     const std::size_t nameNumber = o[4] | ((flags & 0x40) ? 0x100 : 0);
@@ -167,9 +167,11 @@ bool Execution::primitive(const bhav::Instruction& in, Frame& f) {
     }
     // Debug only does something with the game's debug (cheat) setting on: console commands.
     case kDebugOpcode:
+    case kAlwaysTrueOpcode:
         return true;
+    // The game has no other primitives. A few old trees still call 0x18, 0x29 and 0x2C.
     default:
-        throw Stop{Outcome::Unsupported, "primitive not implemented", hex(in.opcode, 4)};
+        throw Stop{Outcome::Error, "primitive not supported for this type of object", hex(in.opcode, 4)};
     }
 }
 
@@ -362,6 +364,7 @@ void noteFailure(SimObject& object, const RunResult& r) {
     if (r.outcome != Outcome::True && r.outcome != Outcome::False && r.outcome != Outcome::Sleeping && !object.failedRun) {
         object.failedRun = r.detail.empty() ? r.reason : r.reason + " " + r.detail;
         object.failedRunGap = r.outcome == Outcome::Unsupported;
+        object.failedRunAt = {r.group, r.instance, r.pc};
     }
 }
 
@@ -550,6 +553,7 @@ void Vm::startOver(std::int16_t id) {
         std::ranges::fill(each->attributes, std::int16_t{0});
         each->semiAttributes.fill(0);
         each->failedRun.reset();
+        each->failedRunAt = {};
     }
     if (lead) {
         resetCreatedParts(parts);
@@ -1024,6 +1028,7 @@ bool Vm::RunState::runAtOnce(const Execution::NamedCall& call) {
         throw Stop{r.outcome, r.reason, r.detail};
     default:
         target->failedRun = r.outcome == Outcome::Sleeping ? kCheckTreeBlocked : r.reason;
+        target->failedRunAt = {r.group, r.instance, r.pc};
         return false;
     }
 }
@@ -1130,6 +1135,9 @@ Vm::RunState::Next Vm::RunState::step() {
         if (in.operands[0] == kLoadCharacterGenericCall) {
             return branchOrWait(ex_.loadCharacter(f));
         }
+        if (in.operands[0] == kAddToFamilyGenericCall) {
+            return branchOrWait(ex_.addToFamily());
+        }
         return branch(ex_.primitive(in, f));
     case kSleepOpcode:
         return sleep(in, f);
@@ -1162,6 +1170,9 @@ Vm::RunState::Next Vm::RunState::runTreeByName(const bhav::Instruction& in, Fram
 }
 
 Vm::RunState::Next Vm::RunState::gosubFoundAction(const bhav::Instruction& in) {
+    if (ex_.foundActionStays(in)) {
+        return waitTick();
+    }
     auto call = ex_.foundAction(in);
     if (!call) {
         return branch(false);

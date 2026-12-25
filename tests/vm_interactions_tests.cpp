@@ -597,6 +597,37 @@ void copyLastNameGivesTheSurname() {
     CHECK(w.world.neighborSurname(3) == std::optional<std::string>{"Goth"} && w.world.renamedSurnames().contains(3));
     w.controller->thread.temps[0] = 99;
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Error);
+
+    // An object that isn't a Sim takes no name, and the call is still true.
+    w.controller->thread.stackObjectId = 2;
+    w.controller->thread.temps[0] = other;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True && w.world.renamedSurnames().size() == 1);
+}
+
+// Gosub Found Action's modes 1 to 3 keep the Sim at the instruction, higher ones are an error, and
+// only a Sim can run it.
+void gosubFoundActionModes() {
+    MemoryCodeSource code;
+    for (std::uint8_t mode = 1; mode <= 4; ++mode) {
+        Instruction gosub = primitiveCall(0x001E, T, F);
+        gosub.operands[0] = mode;
+        code.add(kObjectGroup, static_cast<std::uint16_t>(0x1000 + mode), bhav({gosub}));
+    }
+    for (int mode = 1; mode <= 4; ++mode) {
+        SmallWorld w;
+        ts2::sim::SimObject& sim = *w.world.find(5);
+        Vm vm(code, {}, &w.world);
+        sim.thread.stackObjectId = 2;
+        const auto expected = mode <= 3 ? Outcome::Sleeping : Outcome::Error;
+        CHECK(vm.run(sim, kObjectGroup, static_cast<std::uint16_t>(0x1000 + mode)).outcome == expected);
+    }
+    SmallWorld w;
+    ts2::sim::SimObject& sim = *w.world.find(5);
+    Vm vm(code, {}, &w.world);
+    w.controller->thread.stackObjectId = 2;
+    CHECK(vm.run(*w.controller, 0x1001).reason == "primitive not supported for this type of object");
+    sim.thread.stackObjectId = 0;
+    CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::Error);
 }
 
 // Generic call 0x23 gives the lot description's type of a placed lot, -1 for a lot not placed.
@@ -1764,6 +1795,16 @@ void otherGenericCallsReportTheirId() {
     const RunResult r = runPrivate(code, t, 0x1000);
     CHECK(r.outcome == Outcome::Unsupported);
     CHECK(r.detail == "0x0C");
+
+    // A number the game doesn't have is its own error.
+    for (const int call : {0x07, 0x10, 0x55, 0xFF}) {
+        Instruction invalid = primitiveCall(0x0001, T, F);
+        invalid.operands[0] = static_cast<std::uint8_t>(call);
+        code.add(kObjectGroup, 0x1001, bhav({invalid}));
+        ThreadState u;
+        const RunResult error = runPrivate(code, u, 0x1001);
+        CHECK(error.outcome == Outcome::Error && error.reason == "invalid global sim call");
+    }
 }
 
 Behavior named(const char* name, std::vector<Instruction> code, std::uint8_t args = 0,
@@ -2026,6 +2067,7 @@ void runTreeByNameInMyStackRunsAtOnce() {
     Vm vm(s.code, {}, &s.world);
     CHECK(vm.run(*s.sim, 0x1000).outcome == Outcome::False);
     CHECK(s.sim->thread.temps[1] == 5 && s.sim->failedRun.has_value());
+    CHECK(s.sim->failedRunAt.instance == 0x1006 && s.sim->failedRunAt.line == 0);
     CHECK(!s.fridge->failedRun.has_value());
     // Until I am reset, another run at once as me runs nothing and is false.
     s.code.add(kSimGroup, 0x1001, named("Restocker", {runTreeByName(0, 0x00, 0x00, T, F)}));
@@ -2049,8 +2091,8 @@ void runTreeByNameOtherModesReportThemselves() {
     s.code.add(kSimGroup, 0x1000, named("Caller", {runTreeByName(0, 0x00, 0x04, T, F)}));
     Vm vm(s.code, {}, &s.world);
     const RunResult r = vm.run(*s.sim, 0x1000);
-    CHECK(r.outcome == Outcome::Unsupported);
-    CHECK(r.reason == "Run Tree by Name mode 0x04 not implemented");
+    CHECK(r.outcome == Outcome::Error);
+    CHECK(r.reason == "bad parameter to call named tree");
 }
 
 // Mode 2 pushes the stack object's tree onto my stack. Mode 3 runs a tree of the
@@ -4791,6 +4833,7 @@ std::vector<Test> vmInteractionTests() {
         {"exit lot asks to leave", exitLotAsksToLeave},
         {"travel goes to a lot and home", travelGoesToLotAndHome},
         {"copy last name gives the surname", copyLastNameGivesTheSurname},
+        {"Gosub Found Action modes", gosubFoundActionModes},
         {"hair override is queued for the scene", hairOverrideIsQueuedForTheScene},
         {"face override is queued for the scene", faceOverrideIsQueuedForTheScene},
         {"transaction money float is true", transactionMoneyFloatIsTrue},

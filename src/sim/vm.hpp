@@ -41,8 +41,16 @@ constexpr std::uint8_t kStackObjectSlot = 0x10;
 constexpr std::uint8_t kMySlot = 0x14;
 constexpr std::uint8_t kNeighborInStackObject = 0x18;
 constexpr std::uint8_t kNeighborPersonData = 0x20;
+// Always an error in the game.
+constexpr std::uint8_t kJobData = 0x21;
+// Values saved with the neighborhood the lot stands in, which scripts can only read.
+constexpr std::uint8_t kNeighborhoodData = 0x22;
+// Attributes all objects of my or the stack object's type share. No script of the game uses them.
+constexpr std::uint8_t kMyTypeAttribute = 0x24;
+constexpr std::uint8_t kStackObjectTypeAttribute = 0x25;
 constexpr std::uint8_t kNeighborObjectDefinition = 0x26;
 constexpr std::uint8_t kTemporaryToken = 0x27;
+constexpr std::uint8_t kStackObjectTemporaryToken = 0x28;
 constexpr std::uint8_t kMyArrayIterator = 0x29;
 constexpr std::uint8_t kStackObjectArrayIterator = 0x2A;
 constexpr std::uint8_t kMyArrayAtIterator = 0x2B;

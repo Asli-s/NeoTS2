@@ -2250,7 +2250,9 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
                           Tile{static_cast<std::uint8_t>(self.x >> 16), static_cast<std::uint8_t>(self.y >> 16),
                                static_cast<std::uint8_t>(self.level)}};
     } else if (o[4] != kPlaceOutOfWorld) {
-        throw Stop{Outcome::Unsupported, "Create Object placement not implemented", hex(o[4], 2)};
+        // Any other number, such as the 0xFF of some shipped scripts, is the lot's first corner on my level.
+        const std::int32_t level = me().level;
+        spot = CreateSpot{0, 0, level, Tile{0, 0, static_cast<std::uint8_t>(level)}};
     }
     if (spot && tileRefuses(*spot, flags, type->definition.guid())) {
         return false;
@@ -2310,11 +2312,11 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
 // A multi-tile master's type makes its parts, each an object of its own, lead first (see
 // CodeSource::multiTileParts). Each part's data 0x13 names the lead, and the lead's current value
 // (data 0x29) is the master's price. The lead becomes the stack object. With a spot, the whole object
-// must pass the placement test with its lead there, else every part is deleted. A master without a
-// lead part is not supported.
+// must pass the placement test with its lead there, else every part is deleted. False when the master
+// has no parts.
 bool Execution::createParts(const ObjectType& master, const std::optional<CreateSpot>& spot, std::uint8_t flags) {
     if (code_.multiTileParts(master).empty()) {
-        throw Stop{Outcome::Unsupported, "Create Object of a multi-tile object without a lead part", hex(master.definition.guid(), 8)};
+        return false;
     }
     const std::vector<SimObject*> parts = makeParts(world(), code_, master, globals_);
     SimObject& lead = *parts.front();
@@ -2774,7 +2776,7 @@ bool Execution::notifyOutOfIdle() {
 }
 
 // Test Object Type. Operands:
-//   bytes 0-3  GUID
+//   bytes 0-3  GUID, or 0x4C7CAB2B for the type of my Temporary Token
 //   bytes 4-5  object id (data), byte 6 its owner
 //   byte 7     flags: 0x04 "does this GUID exist", 0x02 neighbor id, 0x01 compare the GUID the
 //              object's type was cloned from (OBJD fields 0x46-0x47) instead of its own
@@ -2782,10 +2784,12 @@ bool Execution::notifyOutOfIdle() {
 // A missing object or neighbor is false, not an error.
 bool Execution::testObjectType(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
-    const std::uint32_t guid = readGuid(o);
+    std::uint32_t guid = readGuid(o);
     const std::uint8_t flags = o[7];
-    if (guid == kTestOwnTypeGuid) {
-        throw Stop{Outcome::Unsupported, "Test Object Type with the special 'own type' GUID", ""};
+    if (guid == kTestTokenGuid) {
+        // BUGFIX: the game reads the GUID of my Temporary Token two bytes too far, so it never matches.
+        const auto& token = me().tokenSource;
+        guid = static_cast<std::uint16_t>(token.guidLow) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(token.guidHigh)) << 16;
     }
     if (flags & kTestGuidExists) {
         if (code_.objectType(guid) == nullptr) {

@@ -172,8 +172,9 @@ constexpr float kTicksPerSimHour = 1800.0f;
 constexpr std::uint16_t kCreateObjectOpcode = 0x002A;
 constexpr std::uint16_t kRunTreeByNameOpcode = 0x001C;
 constexpr std::uint16_t kRelationshipOpcode = 0x001A;
-constexpr std::uint32_t kTestOwnTypeGuid = 0x4C7CAB2B;
+constexpr std::uint32_t kTestTokenGuid = 0x4C7CAB2B;
 constexpr std::uint16_t kRemoveObjectOpcode = 0x0012;
+constexpr std::uint16_t kAlwaysTrueOpcode = 0x000A;
 constexpr std::uint16_t kMakeNewCharacterOpcode = 0x0013;
 constexpr int kYoungAdultAgeFlag = 0x40;
 constexpr std::size_t kNewAgePersonData = 0x3A, kYoungAdultPersonData = 0xAF;
@@ -200,6 +201,7 @@ constexpr std::uint8_t kRelationshipFailIfMissing = 0x01;
 constexpr std::uint8_t kRelationshipNeighborIds = 0x02;
 constexpr std::uint8_t kRelationshipWrite = 0x04;
 constexpr std::uint8_t kRelationshipOnlyA = 0x08;
+constexpr std::uint16_t kRoomAmbientLight = 0;
 constexpr std::uint16_t kRoomOutside = 1;
 constexpr std::uint16_t kRoomLevel = 2;
 constexpr std::uint16_t kRoomArea = 3;
@@ -308,6 +310,9 @@ constexpr std::uint8_t kArraySortAscending = 13;
 constexpr std::uint8_t kNoOpGenericCalls[] = {
     0x01, 0x03, 0x18, 0x1C, 0x1E, 0x1F, 0x2A, 0x2C, 0x33, 0x3F, 0x48,
 };
+// Generic calls the game has and this engine doesn't yet: turning a vampire's (0x45) and a werewolf's
+// (0x4D) look on or off, and 0x0C and 0x4B, which no script of the game uses.
+constexpr std::uint8_t kMissingGenericCalls[] = {0x0C, 0x45, 0x4B, 0x4D};
 // Generic call 0x1D waits for the character of the neighbor in temp 0 to load (see loadCharacter).
 constexpr std::uint8_t kLoadCharacterGenericCall = 0x1D;
 // Generic call 0x21 marks the stack object's route footprint as changed. The route world updates
@@ -593,6 +598,9 @@ constexpr std::uint8_t kSearchJobObject = 0x0E;
 constexpr std::size_t kJobGuidHighPersonData = 0x5A, kJobGuidLowPersonData = 0x59;
 // Search 0x0B: the next lot id (see nextLot).
 constexpr std::uint8_t kSearchLot = 0x0B;
+constexpr std::uint8_t kSearchNearPerson = 0x0D;
+constexpr std::uint8_t kSearchNextLinked = 0x13;
+constexpr std::uint8_t kSearchPreviousLinked = 0x14;
 // Search 0x0F: the job object of the neighbor in the target (see neighborJobObject).
 constexpr std::uint8_t kSearchNeighborJobObject = 0x0F;
 constexpr std::size_t kRelationshipFlagsVariable = 1;
@@ -793,7 +801,10 @@ public:
     std::int16_t& arrayElement(SimObject& object, std::uint16_t data, std::int16_t element);
     std::int16_t neighborField(std::int16_t neighborId, std::uint16_t field);
     std::int16_t neighborDefinitionField(std::uint16_t data);
-    std::int16_t& temporaryTokenField(std::uint16_t data);
+    std::int16_t& temporaryTokenField(SimObject& object, std::uint16_t data);
+    std::int16_t neighborhoodData(std::uint16_t data);
+    static Stop noSuchOwner(std::uint8_t owner);
+    void writeMasterDefinition(std::uint16_t data, std::int16_t value);
     std::int16_t& neighborPersonData(std::uint16_t data);
     void write(std::uint8_t owner, std::uint16_t data, Frame& f, std::int16_t value);
     bool expression(const bhav::Instruction& in, Frame& f);
@@ -803,12 +814,17 @@ public:
     void playHandOffClip(const Reaching& reach);
     void runHandOffTrees(const Reaching& reach, bool moved);
     void resetObjectPose(SimObject& object);
+    struct WordPlace {
+        std::uint8_t owner;
+        std::uint16_t data;
+    };
+    std::optional<WordPlace> wordPlace(std::uint8_t owner, std::uint16_t data, Frame& f);
     void assign32(const bhav::ExpressionOperands& x, Frame& f);
     bool arrayOperation(const bhav::Instruction& in, Frame& f);
 
     // Generic Sims Calls, family, new characters, relationships, motives and wants (vm_sims.cpp).
     bool genericSimsCall(const bhav::Instruction& in);
-    bool addToFamily();
+    std::optional<bool> addToFamily();
     bool leaveFamilyToJoin(std::uint32_t family, std::uint32_t guid);
     bool removeFromFamily();
     bool setSelectedSim();
@@ -879,6 +895,7 @@ public:
     std::optional<std::int16_t> makeChild(std::int16_t parent1, std::int16_t parent2, std::optional<std::uint32_t> templateGuid);
     // A neighbor's surname: the one it took while playing, else its character's (catalog string 2).
     std::string neighborSurname(std::int16_t neighbor);
+    std::string typeSurname(const ObjectType* type);
     bool copyLastName();
     bool goToLot(std::int32_t lot, std::int32_t neighborhood);
     bool goHome(std::int16_t family);
@@ -1242,6 +1259,7 @@ public:
     bool actionString(const bhav::Instruction& in, Frame& f);
     void setActionIcon(SimObject& self, std::uint16_t flags, std::int16_t object, std::uint32_t guid, std::uint32_t index);
     std::optional<NamedCall> functionalTree(const bhav::Instruction& in, const Frame& f);
+    bool foundActionStays(const bhav::Instruction& in);
     std::optional<NamedCall> foundAction(const bhav::Instruction& in);
     bool findBestObject(const bhav::Instruction& in, Frame& f);
     bool findBestInteraction(const bhav::Instruction& in);

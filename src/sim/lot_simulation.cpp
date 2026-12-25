@@ -278,7 +278,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
                              std::function<void(const StepInfo&)> onLoadStep, std::optional<std::uint32_t> seed,
                              std::optional<std::int16_t> lastNeighborhood,
                              const std::function<void(LotSimulation&)>& beforeLoad, const std::filesystem::path& neighborhoodPackage)
-    : index_(loadCode(install, neighborhoodPackage.empty() ? content::neighborhoodOfLot(lot) : neighborhoodPackage.parent_path())), code_(index_), vm_(code_, {kMaxStepsPerRun, 64}, &world_),
+    : index_(loadCode(install, neighborhoodPackage.empty() ? content::neighborhoodOfLot(lot) : neighborhoodPackage.parent_path())), code_(index_), vm_(code_, {.maxSteps = kMaxStepsPerRun}, &world_),
       installedPacks_(content::installedPacksMask(content::findProducts(install))), motiveUpdate_(code_, installedPacks_) {
     lotFile_ = lot;
     world_.setLoadingLot(true);
@@ -2593,6 +2593,10 @@ bool LotSimulation::settleFailedRun(std::int16_t id) {
     failed.outcome = Outcome::Error;
     failed.reason = "a tree run on it from another object failed";
     failed.detail = *object->failedRun;
+    const auto at = std::exchange(object->failedRunAt, {});
+    failed.group = at.group;
+    failed.instance = at.instance;
+    failed.pc = at.line;
     note(failed, id);
     object->failedRun.reset();
     // The dialog names the error of the tree that failed on it.

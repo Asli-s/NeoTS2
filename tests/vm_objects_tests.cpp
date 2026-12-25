@@ -958,7 +958,7 @@ void addToFamilyZeroJoinsTheLotsHousehold() {
     CHECK(members.size() == 2 && members[0] == 0x0D000001 && members[1] == 0x0D000009);
     w.world.setLotNumber(5);
     w.world.neighborPersonData(9)->at(0x3D) = 0;
-    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Unsupported);
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping);  // waits for a household
 }
 
 void lotsOpenWithTheHouseholdsFunds() {
@@ -1869,6 +1869,20 @@ void testObjectTypeComparesTheOriginalGuid() {
     CHECK(vm.run(me, kObjectGroup, 0x1001).outcome == Outcome::False);
 }
 
+// The GUID 0x4C7CAB2B stands for the type of my Temporary Token.
+void testObjectTypeComparesMyTokensGuid() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({testObjectType(0x4C7CAB2B, owner::kStackObjectId, 0, T, F)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    w.controller->tokenSource.guidLow = static_cast<std::int16_t>(kFridgeGuid & 0xFFFF);
+    w.controller->tokenSource.guidHigh = static_cast<std::int16_t>(kFridgeGuid >> 16);
+    w.controller->thread.stackObjectId = 2;  // a fridge
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+    w.controller->thread.stackObjectId = 3;  // a chair
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::False);
+}
+
 // A Sim made during play has as many container slots as the person it was made from, when newer
 // packs give that person more than the Sim's own copy has. A Sim's Cleanup empties slot 19.
 void madeSimsHaveTheirOriginalPersonsSlots() {
@@ -2737,6 +2751,21 @@ void createObjectGoesUnderneathMe() {
     CHECK(vm.run(sim, 0x1000).outcome == Outcome::False && world.size() == before);
 }
 
+// A placement number the game doesn't have, such as the 0xFF of some shipped scripts, is the lot's first
+// corner on my level.
+void createObjectWithAnUnknownPlacementGoesInTheCorner() {
+    MemoryCodeSource code;
+    code.addObjectType(kLampGroup, typed(kLampGuid));
+    code.add(kObjectGroup, 0x1000, bhav({createObject(kLampGuid, 0xFF, 0, T, F)}));
+    ts2::sim::World world;
+    auto& me = world.create(kObjectGroup, typed(0x51515151));
+    me.level = 2;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(me, 0x1000).outcome == Outcome::True);
+    const ts2::sim::SimObject* made = world.find(me.thread.stackObjectId);
+    CHECK(made != nullptr && made->tile && made->tile->x == 0 && made->tile->y == 0 && made->tile->level == 2);
+}
+
 // Placement 0 "in front of me" puts the new object one whole tile from my exact place along my
 // facing (2 is towards higher x), on my level. A tile off the lot fails.
 void createObjectGoesInFrontOfMe() {
@@ -3493,7 +3522,7 @@ void ageSetsTheLifeStage() {
     CHECK(vm.run(sim, 0x1002).outcome == Outcome::True);
     CHECK(sim.personData[0x3A] == 16 && sim.personData[0x77] == 5);
     CHECK(vm.run(sim, 0x1003).outcome == Outcome::True && sim.personData[0x3A] == 51 && sim.newAge == 0x10u);
-    CHECK(vm.run(cup, 0x1003).outcome == Outcome::Unsupported);
+    CHECK(vm.run(cup, 0x1003).outcome == Outcome::Error);
     // The new age's data is built as Age runs, and the Sim gets a new body only when it was.
     std::vector<std::uint32_t> asked;
     bool builds = true;
@@ -7427,6 +7456,8 @@ void roomFieldsAreReadThroughTempZero() {
     CHECK(vm.run(me, 0x1001).outcome == Outcome::True && me.thread.temps[3] == 0);
     const RunResult unknown = vm.run(me, 0x1002);
     CHECK(unknown.outcome == Outcome::Unsupported && unknown.reason == "room field not implemented");
+    code.add(kObjectGroup, 0x1005, bhav({expr(owner::kTemp, 3, op::kAssign, owner::kRoomByTemp, 8, T, E)}));
+    CHECK(vm.run(me, 0x1005).outcome == Outcome::Error);
     // Room -1, an object in no room, has level 0, area 0 and no pool, as the game keeps no tiles for it.
     CHECK(vm.run(me, 0x1003).outcome == Outcome::True);
     CHECK(me.thread.temps[1] == 0 && me.thread.temps[2] == 0 && me.thread.temps[3] == 0);
@@ -7481,7 +7512,7 @@ void outsideIsRegionZeroInLayerZero() {
     CHECK(vm.run(me, 0x1001).outcome == Outcome::True && me.thread.temps[1] == 0);
     me.thread.temps[0] = 5;
     const RunResult layer1 = vm.run(me, 0x1001);
-    CHECK(layer1.outcome == Outcome::Unsupported && layer1.reason == "room has no region in that layer");
+    CHECK(layer1.outcome == Outcome::True && me.thread.temps[1] == 0);  // a layer the lot doesn't have
 }
 
 } // namespace
@@ -7557,6 +7588,8 @@ std::vector<Test> vmObjectTests() {
         {"Create Object goes in my hand", createObjectGoesInMyHand},
         {"Create Object goes in another object's slot", createObjectGoesInAnotherObjectsSlot},
         {"Create Object goes underneath me", createObjectGoesUnderneathMe},
+        {"Create Object with an unknown placement goes in the corner", createObjectWithAnUnknownPlacementGoesInTheCorner},
+        {"Test Object Type compares my token's GUID", testObjectTypeComparesMyTokensGuid},
         {"Create Object beside me stops at walls", createObjectBesideMeStopsAtWalls},
         {"Create Object can face like the stack object", createObjectFacesLikeTheStackObject},
         {"Create Object goes in front of me", createObjectGoesInFrontOfMe},

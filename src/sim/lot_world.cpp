@@ -959,6 +959,7 @@ std::shared_ptr<const SavedNeighborhood> savedNeighborhood(const content::Neighb
     saved->apartments = hood.apartments;
     saved->lotRoomLights = hood.lotRoomLights;
     saved->lotNeighborhoods = hood.lotNeighborhoods;
+    saved->neighborhoodValues = hood.recordValues;
     for (const auto& [id, shape] : hood.lotShapes) {
         const bool turned = ((static_cast<unsigned>(shape.facing) - shape.ownFacing) & 1) != 0;
         const std::uint32_t w = turned ? shape.depth : shape.width, d = turned ? shape.width : shape.depth;

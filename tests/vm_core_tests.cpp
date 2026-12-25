@@ -254,8 +254,72 @@ void unimplementedPrimitiveStopsWithItsOpcode() {
     code.add(kObjectGroup, 0x1000, bhav({unimplemented}));
     ThreadState t;
     const RunResult r = runPrivate(code, t, 0x1000);
-    CHECK(r.outcome == Outcome::Unsupported);
+    CHECK(r.outcome == Outcome::Error && r.reason == "primitive not supported for this type of object");
     CHECK(r.detail == "0x0004");
+
+    // 0x0A is one the game has, which does nothing and is true.
+    code.add(kObjectGroup, 0x1001, bhav({primitiveCall(0x000A, T, F)}));
+    ThreadState u;
+    CHECK(runPrivate(code, u, 0x1001).outcome == Outcome::True);
+}
+
+// Data owners the game doesn't have are its own error, and so is job data. The type attributes are
+// real ones this engine lacks.
+void unknownDataOwnersAreErrors() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({expr(owner::kTemp, 0, op::kAssign, 0x40, 0, T, E)}));
+    code.add(kObjectGroup, 0x1001, bhav({expr(0x40, 0, op::kAssign, owner::kLiteral, 1, T, E)}));
+    code.add(kObjectGroup, 0x1002, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kJobData, 0, T, E)}));
+    code.add(kObjectGroup, 0x1003, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kMyTypeAttribute, 0, T, E)}));
+    code.add(kObjectGroup, 0x1004, bhav({expr(owner::kLiteral, 0, op::kAssign, owner::kLiteral, 1, T, E)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    const auto run = [&](std::uint16_t tree) { return vm.run(*w.controller, tree); };
+    CHECK(run(0x1000).outcome == Outcome::Error && run(0x1000).reason == "illegal owner field in data reference");
+    CHECK(run(0x1001).outcome == Outcome::Error && run(0x1001).reason == "illegal owner field in data reference");
+    CHECK(run(0x1002).outcome == Outcome::Error && run(0x1002).reason == "job data not found");
+    CHECK(run(0x1003).outcome == Outcome::Unsupported);
+    CHECK(run(0x1004).outcome == Outcome::Error && run(0x1004).reason == "write to a read-only operand");
+}
+
+// Neighborhood data is read from the neighborhood that places the lot, fields 1 to 15.
+void neighborhoodDataIsTheLotsNeighborhoods() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kNeighborhoodData, 2, T, E)}));
+    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kNeighborhoodData, 0, T, E)}));
+    code.add(kObjectGroup, 0x1002, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kNeighborhoodData, 16, T, E)}));
+    code.add(kObjectGroup, 0x1003, bhav({expr(owner::kNeighborhoodData, 2, op::kAssign, owner::kLiteral, 1, T, E)}));
+    SmallWorld w;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->lotNeighborhoods = {{10, 1}, {20, 3}, {30, 4}};
+    hood->neighborhoodValues[1][2] = 7;
+    hood->neighborhoodValues[3][2] = 9;
+    w.world.setNeighborhood(hood);
+    Vm vm(code, {}, &w.world);
+    for (const auto [lot, value] : {std::pair{10, 7}, std::pair{20, 9}, std::pair{30, 0}}) {
+        w.world.setLotNumber(lot);
+        CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True && w.controller->thread.temps[0] == value);
+    }
+    for (const int tree : {0x1001, 0x1002, 0x1003}) {
+        CHECK(vm.run(*w.controller, static_cast<std::uint16_t>(tree)).outcome == Outcome::Error);
+    }
+}
+
+// The stack object's Temporary Token is read and written like my own.
+void theStackObjectsTokenIsReadAndWritten() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({
+        expr(owner::kStackObjectTemporaryToken, 7, op::kAssign, owner::kLiteral, 12, 1, E),
+        expr(owner::kTemp, 0, op::kAssign, owner::kStackObjectTemporaryToken, 7, 2, E),
+        expr(owner::kTemp, 1, op::kAssign, owner::kTemporaryToken, 7, T, E),
+    }));
+    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kStackObjectTemporaryToken, 10, T, E)}));
+    SmallWorld w;
+    w.controller->thread.stackObjectId = 2;
+    Vm vm(code, {}, &w.world);
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+    CHECK(w.controller->thread.temps[0] == 12 && w.controller->thread.temps[1] == 0);
+    CHECK(vm.run(*w.controller, 0x1001).outcome == Outcome::Error);
 }
 
 void jumpPastTheEndIsAnError() {
@@ -504,7 +568,7 @@ void assign32CopiesTwoWords() {
     me.thread.temps[0] = 5;
     CHECK(vm.run(me, 0x1001).outcome == Outcome::Error);
     CHECK(me.thread.temps[7] == 0);
-    CHECK(vm.run(me, 0x1002).outcome == Outcome::Unsupported);
+    CHECK(vm.run(me, 0x1002).outcome == Outcome::True && me.data[0] == me.thread.temps[0] && me.data[1] == me.thread.temps[1]);
 
     // Attributes, the stack object's and my own, are arrays too, so the last one has no second word.
     CHECK(vm.run(me, 0x1003).outcome == Outcome::True);
@@ -664,7 +728,7 @@ void setMotiveChangeKeepsChanges() {
     CHECK(vm.run(sim, 0x1001).outcome == Outcome::True && sim.motiveChanges.empty());
     const RunResult bad = vm.run(sim, 0x1002);
     CHECK(bad.outcome == Outcome::Error && bad.reason == "motive number out of range");
-    CHECK(vm.run(chair, 0x1000).outcome == Outcome::Unsupported);
+    CHECK(vm.run(chair, 0x1000).outcome == Outcome::Error);
 }
 
 // An Expression that writes a motive works on the float, as the game does: a sofa's comfort step
@@ -899,6 +963,26 @@ void breakPointOnOwnerMinusOneAlwaysStops() {
     ThreadState t;
     const RunResult r = runPrivate(code, t, 0x1000);
     CHECK(r.outcome == Outcome::Error && r.reason == "Hit Break Point Primitive.");
+}
+
+void remaindersIgnoreSigns() {
+    const auto remainder = [](std::int16_t left, std::int16_t right) {
+        MemoryCodeSource code;
+        code.add(kObjectGroup, 0x1000, bhav({
+            expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, static_cast<std::uint16_t>(left), 1, E),
+            expr(owner::kTemp, 0, op::kModulo, owner::kLiteral, static_cast<std::uint16_t>(right), T, F),
+        }));
+        ThreadState thread;
+        const RunResult r = runPrivate(code, thread, 0x1000);
+        return r.outcome == Outcome::True ? std::optional(thread.temps[0]) : std::nullopt;
+    };
+    CHECK(remainder(7, 3) == 1);
+    CHECK(remainder(-7, 3) == 1);
+    CHECK(remainder(7, -3) == 1);
+    CHECK(remainder(-7, -3) == 1);
+    CHECK(remainder(-8, 8) == 0);
+    CHECK(remainder(-32768, 7) == -1);
+    CHECK(!remainder(7, 0));
 }
 
 void expressionIgnoresStaleOperandBytes() {
@@ -1224,6 +1308,9 @@ void purgeDropsRelationshipsWithoutTheirObjects() {
 
 std::vector<Test> vmCoreTests() {
     return {
+        {"unknown data owners are errors", unknownDataOwnersAreErrors},
+        {"neighborhood data is the lot's neighborhood's", neighborhoodDataIsTheLotsNeighborhoods},
+        {"the stack object's token is read and written", theStackObjectsTokenIsReadAndWritten},
         {"assign and return true", assignAndReturnTrue},
         {"trees are found by range", treesAreFoundByRange},
         {"purge drops relationships without their objects", purgeDropsRelationshipsWithoutTheirObjects},
@@ -1282,6 +1369,7 @@ std::vector<Test> vmCoreTests() {
         {"Break Point with true condition is an error", breakPointWithTrueConditionIsAnError},
         {"Break Point on owner -1 always stops", breakPointOnOwnerMinusOneAlwaysStops},
         {"Expression ignores stale operand bytes", expressionIgnoresStaleOperandBytes},
+        {"remainders ignore signs", remaindersIgnoreSigns},
         {"Sleep yields inside a call and resumes", sleepYieldsInsideACallAndResumes},
         {"Sleep as last instruction completes on resume", sleepAsLastInstructionCompletesOnResume},
         {"a Sleep of no ticks goes on at once", sleepOfNoTicksGoesOnAtOnce},
