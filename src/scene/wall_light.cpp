@@ -558,6 +558,48 @@ bool lightFromSources(Walls& walls, const std::vector<LightSource>& sources, con
     return budget > 0;
 }
 
+void carryPastStoreys(Walls& walls, const FloorAt& floorAt, std::set<int>& changed) {
+    struct Carried {
+        Segment* to;
+        std::size_t half, row;
+        Pixel light;
+        int run;
+    };
+    std::vector<Carried> carried;
+    for (auto& run : walls.runs) {
+        const Pixel ambient = pack(run.room == 0 ? walls.outsideAmbient : walls.insideAmbient);
+        for (std::size_t i = 0; i < run.segments.size() && i < kMaxSegments; ++i) {
+            const Segment& s = run.segments[i];
+            // A quarter tile in front of the face, where a balcony's floor would stop the light.
+            const float x = (s.x0 + s.x1) * 0.5f + (s.y1 - s.y0) * 0.25f, y = (s.y0 + s.y1) * 0.5f - (s.x1 - s.x0) * 0.25f;
+            for (const bool up : {true, false}) {
+                Segment* other = linked(walls, run, s, up);
+                const int to = (up ? s.up : s.down).run;
+                if (!other || walls.runs[static_cast<std::size_t>(to)].room != run.room || (floorAt && floorAt(x, y, up ? run.level + 1 : run.level))) {
+                    continue;
+                }
+                for (std::size_t half = 0; half < 2; ++half) {
+                    const Pixel& edge = s.halves[half][up ? 0 : 5];
+                    float kept = 1;
+                    for (std::size_t k = 0; k < 6; ++k) {
+                        kept *= kKeptPerRow;
+                        const auto part = [kept](std::uint8_t lit, std::uint8_t unlit) {
+                            return static_cast<std::uint8_t>(static_cast<float>(unlit) + static_cast<float>(std::max(lit - unlit, 0)) * kept);
+                        };
+                        carried.push_back({other, half, up ? 5 - k : k,
+                                           {part(edge.b, ambient.b), part(edge.g, ambient.g), part(edge.r, ambient.r), 255}, to});
+                    }
+                }
+            }
+        }
+    }
+    for (const auto& c : carried) {
+        if (brighten(c.to->halves[c.half][c.row], c.light)) {
+            changed.insert(c.run);
+        }
+    }
+}
+
 void lightFromFloor(Walls& walls, const FloorLight& floorLight, std::set<int>& changed) {
     if (!floorLight) {
         return;
@@ -702,6 +744,9 @@ bool light(Walls& walls, const std::vector<LightSource>& sources, const FloorAt&
     std::set<int> changed;
     resetToAmbient(walls);
     const bool lit = lightFromSources(walls, sources, floorAt, changed);
+    if (walls.pastStoreys) {
+        carryPastStoreys(walls, floorAt, changed);
+    }
     lightFromFloor(walls, floorLight, changed);
     const bool spreadAll = spread(walls, changed);
     pad(walls);

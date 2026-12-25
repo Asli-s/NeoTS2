@@ -58,6 +58,41 @@ float sunVisible(float depth, float zone) {
     return std::max(1.0f - depth * zone, 0.0f);
 }
 
+std::vector<std::array<float, 3>> ceilings(const Inputs& in, const std::function<std::int16_t(int level, float x, float y)>& roomAt,
+                                           const std::function<bool(int x, int y)>& open) {
+    std::vector<std::array<float, 3>> out;
+    constexpr int kMaxSide = 256;
+    if (!roomAt || in.width <= 0 || in.height <= 0 || in.width > kMaxSide || in.height > kMaxSide) {
+        return out;
+    }
+    // Under the floor above, so the outer walls standing on it stay clear of it.
+    constexpr float kBelow = 0.05f;
+    constexpr float kQuarterMiddle = 1.0f / 3;
+    for (int level = 0; level < in.levels; ++level) {
+        for (int y = 0; y < in.height; ++y) {
+            for (int x = 0; x < in.width; ++x) {
+                const float fx = static_cast<float>(x), fy = static_cast<float>(y);
+                std::optional<Corners> top;
+                constexpr std::array<std::array<float, 2>, 4> kCorners{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
+                constexpr std::array<std::array<float, 2>, 4> kOut{{{0, -1}, {1, 0}, {0, 1}, {-1, 0}}};
+                for (std::size_t q = 0; q < 4; ++q) {
+                    const float px = fx + 0.5f + kOut[q][0] * kQuarterMiddle, py = fy + 0.5f + kOut[q][1] * kQuarterMiddle;
+                    if (roomAt(level, px, py) <= 0 || roomAt(level + 1, px, py) > 0 || (open && open(x, y))) {
+                        continue;
+                    }
+                    if (!top) {
+                        top = cornersOf(in, x, y, level + 1);
+                    }
+                    for (const auto& at : {kCorners[q], kCorners[(q + 1) % 4], std::array<float, 2>{0.5f, 0.5f}}) {
+                        out.push_back({fx + at[0], fy + at[1], top->between(at[0], at[1]) - kBelow});
+                    }
+                }
+            }
+        }
+    }
+    return out;
+}
+
 Inputs around(const Inputs& in, int margin) {
     Inputs out;
     if (margin <= 0 || !in.corner || in.width <= 0 || in.height <= 0 || in.width > kMaxTiles || in.height > kMaxTiles) {

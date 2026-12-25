@@ -795,6 +795,8 @@ public:
     const std::vector<std::size_t>& relitInstances() const { return relit_; }
     // The lot instances whose shape colour the last update changed (see Renderer::setShapeColor).
     const std::vector<std::size_t>& shapeColored() const { return shapeColored_; }
+    // The lot instances that are see-through only because the camera is near them.
+    const std::vector<std::size_t>& fadedNearCamera() const { return fadedNearCamera_; }
     const std::vector<std::size_t>& shaded() const { return shaded_; }
     // The lot instances the last update took out of reflections or gave back (see Renderer::setNoReflection).
     const std::vector<std::size_t>& reflectionChanged() const { return reflectionChanged_; }
@@ -1433,6 +1435,7 @@ private:
     bool shownChanged_ = false;
     std::vector<std::size_t> relit_;
     std::vector<std::size_t> shapeColored_;
+    std::vector<std::size_t> fadedNearCamera_;
     std::vector<std::size_t> shaded_;
     std::vector<std::size_t> reflectionChanged_;
     std::set<std::uint32_t> handRefusedParts_;  // the refused object and its other parts

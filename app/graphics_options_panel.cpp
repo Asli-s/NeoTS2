@@ -56,8 +56,10 @@ constexpr std::uint32_t kFirstSmoothEdgeRow = 0xC8;
 // Ambient Occlusion, not in the original game, and its quality, Full Size or Half Size.
 constexpr std::uint32_t kOcclusionGroup = 0xD3, kFirstOcclusionRow = 0xCC;
 constexpr std::uint32_t kOcclusionSizeGroup = 0xD2, kOcclusionFullSize = 0xD0, kOcclusionHalfSize = 0xD1;
-// Water and Sky, not in the original game: Classic as the game draws it, or Realistic.
-constexpr std::uint32_t kWaterGroup = 0xE0, kSkyGroup = 0xE8, kClassicRow = 0xE1, kRealisticRow = 0xE2;
+// Water, Sky and Sun Shadows, not in the original game: Classic as the game draws it, or Realistic.
+constexpr std::uint32_t kWaterGroup = 0xE0, kSkyGroup = 0xE8, kSunShadowsGroup = 0xE4, kClassicRow = 0xE1, kRealisticRow = 0xE2;
+// Lamp Shadows, not in the original game, under Sun Shadows.
+constexpr std::uint32_t kLampShadowsGroup = 0xFC, kLampShadowsOff = 0xFD, kLampShadowsOn = 0xFE;
 // Terrain Detail, not in the original game: the tiles one picture of the neighborhood ground's paints
 // covers, the game's own 13 first. Fewer show more of each picture's detail.
 constexpr std::uint32_t kTerrainGroup = 0xEC, kFirstTerrainRow = 0xF0;
@@ -81,8 +83,13 @@ constexpr std::uint32_t kOffText = 0x00800003;  // string id, leakcheck: ok
 constexpr std::uint32_t kMediumText = 0x00800005;  // string id, leakcheck: ok
 // UI Size, not in the original game, in the free room under the Frame Rate list.
 constexpr std::uint32_t kUiSizeGroup = 0xD7, kFirstUiSizeRow = 0xD8;
+// NeoTS2's own groups. Each is found by its id among all the windows here, so no row may share it.
+constexpr std::uint32_t kOwnGroups[] = {kOcclusionGroup, kOcclusionSizeGroup, kWaterGroup, kSkyGroup, kSunShadowsGroup, kLampShadowsGroup, kTerrainGroup, kTreeGroup, kUiSizeGroup, kBackgroundGroup};
+static_assert(std::none_of(std::begin(kOwnGroups), std::end(kOwnGroups), [](std::uint32_t id) {
+    return id >= kFirstUiSizeRow && id < kFirstUiSizeRow + std::size(ts2::content::kUiScales);
+}));
 constexpr int kUiSizeGap = 4;
-const std::string kUiScaleKey = "uiScale", kWaterKey = "realisticWater", kSkyKey = "realisticSky";
+const std::string kUiScaleKey = "uiScale", kWaterKey = "realisticWater", kSkyKey = "realisticSky", kSunShadowsKey = "realisticShadows", kLampShadowsKey = "lampShadows";
 // Older versions kept Pond Water and Sea Water apart.
 const std::string kOldPondsKey = "realisticPonds", kOldSeaKey = "realisticSea";
 const std::string kTerrainKey = "terrainDetail", kTreeKey = "detailedTrees", kBackgroundKey = "backgroundFrameRate";
@@ -159,6 +166,8 @@ GraphicsOptionsPanel::Display GraphicsOptionsPanel::savedDisplay(const std::file
     // Either of the older options Realistic makes Water so.
     out.realisticWater = own.flag(kWaterKey).value_or(own.flag(kOldPondsKey).value_or(false) || own.flag(kOldSeaKey).value_or(false));
     out.realisticSky = own.flag(kSkyKey).value_or(false);
+    out.realisticShadows = own.flag(kSunShadowsKey).value_or(false);
+    out.lampShadows = own.flag(kLampShadowsKey).value_or(false);
     out.detailedTrees = own.flag(kTreeKey).value_or(false);
     if (const auto saved = own.values.find(kTerrainKey); saved != own.values.end()) {
         int detail = 0;
@@ -346,7 +355,7 @@ int GraphicsOptionsPanel::addChoiceGroup(std::uint32_t id, int x, int y, const s
 
 int GraphicsOptionsPanel::addOwnGroups() {
     // Ambient Occlusion, AO Quality and Tree Detail under Screen Size, Sky, Water and Terrain Detail
-    // under Smooth Edges, and In Background under UI Size.
+    // under Smooth Edges, In Background and Sun Shadows under UI Size, and Lamp Shadows beside Sun Shadows.
     const auto place = [&](int window) {
         std::array<int, 2> at{0, screen_.height(window)};
         for (int w = window; w >= 0 && w != panel_; w = screen_.parent(w)) {
@@ -398,6 +407,13 @@ int GraphicsOptionsPanel::addOwnGroups() {
                        "Not in the original game: while you use another window, the game draws at most this many frames a second, "
                        "and nothing while it can't be seen. The simulation keeps its speed.");
     }
+    const int shadows = under(background, kSunShadowsGroup, "Sun Shadows", styles);
+    screen_.setTip(screen_.find(shadows, kRealisticRow), "Not in the original game: buildings, plants, objects and Sims on a lot cast detailed "
+                                                        "shadows from the sun, which fall on everything outdoors. The Shadows option must be on.");
+    const int lampShadows = terrain < 0 || shadows < 0 ? -1 : addChoiceGroup(kLampShadowsGroup, place(terrain)[0], place(shadows)[1] - screen_.height(shadows),
+                                                                             "Lamp Shadows", {{kLampShadowsOff, off}, {kLampShadowsOn, "On"}});
+    screen_.setTip(screen_.find(lampShadows, kLampShadowsOn), "Not in the original game: lamps cast the shadows of furniture, objects "
+                                                             "and Sims, and shine out of the windows. The Shadows option must be on.");
     screen_.setTip(screen_.find(sky, kRealisticRow), "Not in the original game: the game's skies recoloured. It shows the next time a lot or neighborhood opens.");
     screen_.setTip(screen_.find(water, kRealisticRow), "Not in the original game: ponds and the sea are drawn like pools, with waves, a colour that "
                                                       "deepens with the water and caustics, on lots and in the neighborhood.");
@@ -409,7 +425,7 @@ float GraphicsOptionsPanel::terrainTiles(int detail) {
 }
 
 bool GraphicsOptionsPanel::ownGroup(int window) const {
-    for (const std::uint32_t id : {kOcclusionGroup, kOcclusionSizeGroup, kWaterGroup, kSkyGroup, kTerrainGroup, kTreeGroup, kUiSizeGroup, kBackgroundGroup}) {
+    for (const std::uint32_t id : kOwnGroups) {
         if (window >= 0 && window == screen_.find(panel_, id)) {
             return true;
         }
@@ -611,11 +627,15 @@ void GraphicsOptionsPanel::showDisplay() {
     const int quality = screen_.find(panel_, kOcclusionSizeGroup);
     screen_.setChecked(screen_.find(quality, kOcclusionFullSize), !display_.occlusionHalfSize);
     screen_.setChecked(screen_.find(quality, kOcclusionHalfSize), display_.occlusionHalfSize);
-    for (const auto& [id, realistic] : {std::pair{kWaterGroup, display_.realisticWater}, std::pair{kSkyGroup, display_.realisticSky}}) {
+    for (const auto& [id, realistic] : {std::pair{kWaterGroup, display_.realisticWater}, std::pair{kSkyGroup, display_.realisticSky},
+                                       std::pair{kSunShadowsGroup, display_.realisticShadows}}) {
         const int water = screen_.find(panel_, id);
         screen_.setChecked(screen_.find(water, kClassicRow), !realistic);
         screen_.setChecked(screen_.find(water, kRealisticRow), realistic);
     }
+    const int lampShadows = screen_.find(panel_, kLampShadowsGroup);
+    screen_.setChecked(screen_.find(lampShadows, kLampShadowsOff), !display_.lampShadows);
+    screen_.setChecked(screen_.find(lampShadows, kLampShadowsOn), display_.lampShadows);
     const int terrain = screen_.find(panel_, kTerrainGroup);
     for (std::size_t i = 0; i < std::size(kTerrainTiles); ++i) {
         screen_.setChecked(screen_.find(terrain, kFirstTerrainRow + static_cast<std::uint32_t>(i)), static_cast<int>(i) == display_.terrainDetail);
@@ -668,6 +688,8 @@ GraphicsOptionsPanel::Display GraphicsOptionsPanel::pickedDisplay() const {
     out.occlusionHalfSize = screen_.checked(screen_.find(screen_.find(panel_, kOcclusionSizeGroup), kOcclusionHalfSize));
     out.realisticWater = screen_.checked(screen_.find(screen_.find(panel_, kWaterGroup), kRealisticRow));
     out.realisticSky = screen_.checked(screen_.find(screen_.find(panel_, kSkyGroup), kRealisticRow));
+    out.realisticShadows = screen_.checked(screen_.find(screen_.find(panel_, kSunShadowsGroup), kRealisticRow));
+    out.lampShadows = screen_.checked(screen_.find(screen_.find(panel_, kLampShadowsGroup), kLampShadowsOn));
     out.detailedTrees = screen_.checked(screen_.find(screen_.find(panel_, kTreeGroup), kHighTreesRow));
     for (std::size_t i = 0; i < std::size(kTerrainTiles); ++i) {
         if (screen_.checked(screen_.find(screen_.find(panel_, kTerrainGroup), kFirstTerrainRow + static_cast<std::uint32_t>(i)))) {
@@ -832,7 +854,7 @@ void GraphicsOptionsPanel::keep() {
     if (display_.fullscreen != displayBefore_.fullscreen || display_.frameLimit != displayBefore_.frameLimit || display_.smoothEdges != displayBefore_.smoothEdges ||
         display_.ambientOcclusion != displayBefore_.ambientOcclusion || display_.occlusionHalfSize != displayBefore_.occlusionHalfSize ||
         display_.uiScale != displayBefore_.uiScale || display_.realisticWater != displayBefore_.realisticWater ||
-        display_.realisticSky != displayBefore_.realisticSky || display_.detailedTrees != displayBefore_.detailedTrees ||
+        display_.realisticSky != displayBefore_.realisticSky || display_.realisticShadows != displayBefore_.realisticShadows || display_.lampShadows != displayBefore_.lampShadows || display_.detailedTrees != displayBefore_.detailedTrees ||
         display_.terrainDetail != displayBefore_.terrainDetail || display_.backgroundRate != displayBefore_.backgroundRate) {
         if (!ts2::content::saveNeoProps(userFolder_, {{kFullscreenKey, {display_.fullscreen ? "true" : "false", true}},
                                                       {kFrameLimitKey, {std::to_string(display_.frameLimit), false}},
@@ -842,6 +864,8 @@ void GraphicsOptionsPanel::keep() {
                                                       {kUiScaleKey, {std::to_string(display_.uiScale), false}},
                                                       {kWaterKey, {display_.realisticWater ? "true" : "false", true}},
                                                       {kSkyKey, {display_.realisticSky ? "true" : "false", true}},
+                                                      {kSunShadowsKey, {display_.realisticShadows ? "true" : "false", true}},
+                                                      {kLampShadowsKey, {display_.lampShadows ? "true" : "false", true}},
                                                       {kTerrainKey, {std::to_string(display_.terrainDetail), false}},
                                                       {kTreeKey, {display_.detailedTrees ? "true" : "false", true}},
                                                       {kBackgroundKey, {std::to_string(display_.backgroundRate), false}}})) {

@@ -31,10 +31,25 @@ double roundHalfEven(double v) {
     return rest > 0.5 || (rest == 0.5 && std::fmod(down, 2.0) != 0) ? down + 1 : down;
 }
 
+// How much a surface faces the sun, as a texel's alpha.
+std::uint8_t facingSun(const lightmaptexels::Outdoor& outdoor, const std::array<float, 3>& n) {
+    if (outdoor.lights.empty()) {
+        return 0;
+    }
+    const auto& d = outdoor.lights.front().direction;
+    return static_cast<std::uint8_t>(std::lround(255 * std::clamp(n[0] * d[0] + n[1] * d[1] + n[2] * d[2], 0.0f, 1.0f)));
+}
+
 // The sun on a floor texel of a level: under the shadow it fades, and the game keeps how much
 // reaches the texel in its alpha (the square root of it, as a byte).
 lightmaptexels::OutdoorTexel floorTexel(const Sunlight& sun, int level, int tx, int ty, int i, int k) {
     lightmaptexels::OutdoorTexel out;
+    if (sun.apart) {
+        if (level == 0 && sun.terrain && sun.terrain(tx, ty) && sun.terrainNormal) {
+            out.normal = sun.terrainNormal(static_cast<float>(tx) + i / 8.0f, static_cast<float>(ty) + k / 8.0f);
+        }
+        return out;
+    }
     const int sx = lotshadow::kSamplesPerTile * tx + i, sy = lotshadow::kSamplesPerTile * ty + k;
     const auto& grid = *sun.shadow;
     if (sx < 0 || sy < 0 || sx >= grid.width || sy >= grid.height) return out;
@@ -84,11 +99,53 @@ void shadeWall(std::span<walllight::Pixel> texels, lightmaptexels::Size size, co
     }
 }
 
-// Writes a light map's incidence map into its image when the sizes agree.
-void putIncidence(Image* target, const Image& lightMap, const lotlighting::Settings& settings, float heightClamp) {
+int brightness(const std::uint8_t* rgb) {
+    return rgb[0] + rgb[1] + rgb[2];
+}
+
+// What the lamps and windows give of a texel's light: red, green and blue added up.
+std::uint16_t lampPart(const walllight::Pixel& lit, const walllight::Pixel& unlit) {
+    return static_cast<std::uint16_t>(std::max(lit.r + lit.g + lit.b - unlit.r - unlit.g - unlit.b, 0));
+}
+
+constexpr std::uint16_t kNoFace = 0xFFFF;  // a texel no wall face uses
+
+// Writes a light map's incidence map into its image when the sizes agree. Its alpha, which the game leaves
+// full, holds the lamps' and windows' share of the light in `whole` for Lamp Shadows.
+void putIncidence(Image* target, const Image& lightMap, const lotlighting::Settings& settings, float heightClamp,
+                  const std::vector<std::uint16_t>& lamps, const Image& whole) {
     if (!target) return;
     Image incidence = incidenceMap(lightMap, settings.incidenceScale, heightClamp);
     if (incidence.width == target->width && incidence.height == target->height) {
+        const std::size_t width = whole.width;
+        if (width / 2 == incidence.width && whole.height / 2 == incidence.height && lamps.size() == width * whole.height &&
+            whole.rgba.size() == lamps.size() * 4) {
+            std::vector<std::uint8_t> used(static_cast<std::size_t>(incidence.width) * incidence.height);
+            for (std::size_t y = 0; y < incidence.height; ++y) {
+                for (std::size_t x = 0; x < incidence.width; ++x) {
+                    int lit = 0, all = 0;
+                    for (const std::size_t at : {2 * y * width + 2 * x, 2 * y * width + 2 * x + 1, (2 * y + 1) * width + 2 * x, (2 * y + 1) * width + 2 * x + 1}) {
+                        if (lamps[at] != kNoFace) {
+                            lit += lamps[at];
+                            all += brightness(&whole.rgba[at * 4]);
+                            used[y * incidence.width + x] = 1;
+                        }
+                    }
+                    incidence.rgba[(y * incidence.width + x) * 4 + 3] = static_cast<std::uint8_t>(all > 0 ? std::min(255, 255 * lit / all) : 0);
+                }
+            }
+            // The texels around a face take its edge's share, as a face's edge is blended with them.
+            const auto share = [&](std::size_t x, std::size_t y) { return incidence.rgba[(y * incidence.width + x) * 4 + 3]; };
+            const auto isUsed = [&](std::size_t x, std::size_t y) { return x < incidence.width && y < incidence.height && used[y * incidence.width + x] != 0; };
+            for (std::size_t y = 0; y < incidence.height; ++y) {
+                for (std::size_t x = 0; x < incidence.width; ++x) {
+                    if (!isUsed(x, y)) {
+                        auto& alpha = incidence.rgba[(y * incidence.width + x) * 4 + 3];
+                        alpha = isUsed(x, y + 1) ? share(x, y + 1) : isUsed(x, y - 1) ? share(x, y - 1) : isUsed(x - 1, y) ? share(x - 1, y) : std::uint8_t{0};
+                    }
+                }
+            }
+        }
         *target = std::move(incidence);
     }
 }
@@ -319,6 +376,18 @@ void fillSkirtLamps(Image& target, const lotlighting::Result& light, const Sunli
     }
 }
 
+std::array<float, 3> sunLight(const lightmaptexels::Outdoor& outdoor) {
+    std::array<float, 3> out{};
+    if (!outdoor.lights.empty()) {
+        // The skylight gives way to a light by its strength, as outdoorAdd has it.
+        const auto& sun = outdoor.lights.front();
+        for (std::size_t k = 0; k < 3; ++k) {
+            out[k] = (sun.color[k] - outdoor.skylight[k]) * sun.strength * 0.5f * outdoor.strength;
+        }
+    }
+    return out;
+}
+
 void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Settings& settings, const Sunlight* sunlight) {
     if (!scene.lightMaps) {
         return;
@@ -335,6 +404,7 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
         return room <= 0 || it == light.rooms.end() ? walllight::Pixel{} : lightmaptexels::roomAdd(settings.unlit.color, it->second.unlitShare);
     };
 
+    const bool apart = sunlight && sunlight->shadow && sunlight->lot && sunlight->apart;
     // Floors, level by level (`level` counts from the ground storey).
     for (std::size_t i = 0; i < light.floors.size(); ++i) {
         const int level = light.lowest + static_cast<int>(i);
@@ -348,26 +418,47 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
         if (!target || texels.width != static_cast<int>(target->width) || texels.height != static_cast<int>(target->height)) {
             continue;
         }
+        std::vector<std::uint16_t> lamps(texels.texels.size());
+        lightmaptexels::FloorImage unlit{texels.width, texels.height, std::vector<walllight::Pixel>(texels.texels.size())};
+        const auto inside = walllight::pack(grid.insideAmbient);
+        lightmaptexels::addRoomLight(unlit, grid, [&](std::int16_t room) { return room > 0 ? inside : walllight::Pixel{}; });
+        for (std::size_t t = 0; t < lamps.size(); ++t) {
+            lamps[t] = lampPart(texels.texels[t], unlit.texels[t]);
+        }
         lightmaptexels::addRoomLight(texels, grid, roomAdd);
         // As the game: the incidence map from the light before the sunlight outdoors is added.
+        Image before;
         if (static_cast<std::size_t>(m) < maps.floorIncidence.size()) {
-            Image before{target->width, target->height, std::vector<std::uint8_t>(target->rgba.size())};
+            before = {target->width, target->height, std::vector<std::uint8_t>(target->rgba.size())};
             for (int y = 0; y < texels.height; ++y) {
                 for (int x = 0; x < texels.width; ++x) {
                     put(before, static_cast<std::size_t>(x), static_cast<std::size_t>(y), *texels.at(x, y));
                 }
             }
-            putIncidence(image(maps.floorIncidence[static_cast<std::size_t>(m)]), before, settings, settings.incidenceHeightClamp);
         }
         lightmaptexels::OutdoorAt at;
         if (sunlight && sunlight->shadow && sunlight->lot) {
-            at = [&, level](int tx, int ty, int i, int k) { return floorTexel(*sunlight, level, tx, ty, i, k); };
+            at = [&, level](int tx, int ty, int i, int k) {
+                auto texel = floorTexel(*sunlight, level, tx, ty, i, k);
+                if (apart) {
+                    texel.alpha = facingSun(settings.outdoor, texel.normal);
+                }
+                return texel;
+            };
+        }
+        if (apart) {
+            for (auto& t : texels.texels) {
+                t.a = 0;
+            }
         }
         lightmaptexels::addOutdoorLight(texels, grid, settings.outdoor, at);
         for (int y = 0; y < texels.height; ++y) {
             for (int x = 0; x < texels.width; ++x) {
                 put(*target, static_cast<std::size_t>(x), static_cast<std::size_t>(y), *texels.at(x, y));
             }
+        }
+        if (!before.rgba.empty()) {
+            putIncidence(image(maps.floorIncidence[static_cast<std::size_t>(m)]), before, settings, settings.incidenceHeightClamp, lamps, *target);
         }
     }
 
@@ -377,6 +468,23 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
         return;
     }
     Image before = *walls;  // the wall light before the sunlight outdoors, for the incidence map
+    std::vector<std::uint16_t> lamps(static_cast<std::size_t>(walls->width) * walls->height, kNoFace);
+    const auto keepLamps = [&](const LightMaps::Rect& r, lightmaptexels::Size size, std::span<const walllight::Pixel> texels, const walllight::Pixel& unlit) {
+        for (int row = 0; row < size.height; ++row) {
+            for (int x = 0; x < size.width; ++x) {
+                const std::size_t across = static_cast<std::size_t>(r.x0 + x), down = static_cast<std::size_t>(r.y1 - 1 - row);
+                if (across < walls->width && down < walls->height) {
+                    lamps[down * walls->width + across] = lampPart(texels[static_cast<std::size_t>(row * size.width + x)], unlit);
+                }
+            }
+        }
+    };
+    const auto halved = [](const std::array<float, 3>& c) { return walllight::pack({c[0] * 0.5f, c[1] * 0.5f, c[2] * 0.5f}); };
+    if (apart) {
+        for (std::size_t i = 3; i < walls->rgba.size(); i += 4) {
+            walls->rgba[i] = 0;
+        }
+    }
     for (const auto& run : light.walls.runs) {
         for (const auto& seg : run.segments) {
             const std::array<int, 5> key{run.level, static_cast<int>(std::lround(seg.x0)), static_cast<int>(std::lround(seg.y0)),
@@ -391,6 +499,24 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
             const bool inAttic = metres && run.room != 0;
             auto texels = lightmaptexels::panelTexels(seg.texels, size, ambient, 0.5f, inAttic, light.walls.falloffScale);
             if (texels.size() != static_cast<std::size_t>(size.width) * static_cast<std::size_t>(size.height)) continue;
+            // A foundation's side shows the foot of a whole storey's light, so the light carried down from
+            // the storey above starts at its own top.
+            const bool above = seg.up.run >= 0 && static_cast<std::size_t>(seg.up.run) < light.walls.runs.size() && seg.up.segment >= 0 &&
+                               static_cast<std::size_t>(seg.up.segment) < light.walls.runs[static_cast<std::size_t>(seg.up.run)].segments.size();
+            if (light.walls.pastStoreys && above && run.room == 0 && !metres && size.height < 3 * size.width) {
+                const auto& over = light.walls.runs[static_cast<std::size_t>(seg.up.run)];
+                const auto foot = lightmaptexels::panelTexels(over.segments[static_cast<std::size_t>(seg.up.segment)].texels, {size.width, 3 * size.width},
+                                                              ambient, 0.5f, false, light.walls.falloffScale);
+                for (std::size_t t = 0; over.room == 0 && t < texels.size() && foot.size() >= static_cast<std::size_t>(size.width); ++t) {
+                    const auto across = static_cast<int>(t) % size.width, up = static_cast<int>(t) / size.width;
+                    constexpr float kTexelsPerRow = 4;
+                    const float kept = std::pow(walllight::kKeptPerRow, (static_cast<float>(size.height - up) - 0.5f) / kTexelsPerRow);
+                    const auto carried = [kept](std::uint8_t c) { return static_cast<std::uint8_t>(static_cast<float>(c) * kept); };
+                    const auto& from = foot[static_cast<std::size_t>(across)];
+                    texels[t] = {std::max(texels[t].b, carried(from.b)), std::max(texels[t].g, carried(from.g)), std::max(texels[t].r, carried(from.r)), texels[t].a};
+                }
+            }
+            keepLamps(r, size, texels, run.room == 0 ? walllight::Pixel{} : halved(light.walls.insideAmbient));
             auto keep = [&] {
                 for (int row = 0; row < size.height; ++row) {
                     for (int x = 0; x < size.width; ++x) {
@@ -403,6 +529,11 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
                 lightmaptexels::addRoomLight(texels, roomAdd(run.room));
             }
             keep();
+            if (apart) {
+                for (auto& t : texels) {
+                    t.a = 0;
+                }
+            }
             // The sun and the sky light the faces outdoors, and in an attic the part above a storey's height.
             const int litFrom = run.room > 0 ? 3 * size.width : 0;
             if (run.room == 0 || (inAttic && size.height > litFrom)) {
@@ -412,10 +543,13 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
                 if (len > 0) {
                     const std::array<float, 3> n{dy / len, -dx / len, 0};
                     const auto& sunDir = settings.outdoor.lights.empty() ? std::array<float, 3>{0, 0, 1} : settings.outdoor.lights.front().direction;
-                    if (sunlight && sunlight->shadow && sunlight->lot && n[0] * sunDir[0] + n[1] * sunDir[1] > 0) {
+                    if (!apart && sunlight && sunlight->shadow && sunlight->lot && n[0] * sunDir[0] + n[1] * sunDir[1] > 0) {
                         shadeWall(part, lit, *sunlight, settings.outdoor, run.level, seg, n, metres);
                     } else {
                         lightmaptexels::addRoomLight(part, lightmaptexels::outdoorAdd(settings.outdoor, n));
+                        for (auto& t : part) {
+                            t.a = apart ? facingSun(settings.outdoor, n) : t.a;
+                        }
                     }
                 }
             }
@@ -438,7 +572,13 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
             const lightmaptexels::Size size{r.x1 - r.x0, r.y1 - r.y0};
             auto texels = lightmaptexels::panelTexels(seg.texels, size, {0, 0, 0}, 0.5f, false, light.halfWalls.falloffScale);
             if (texels.size() != static_cast<std::size_t>(size.width) * static_cast<std::size_t>(size.height)) continue;
+            keepLamps(r, size, texels, halved(light.halfWalls.insideAmbient));
             lightmaptexels::addRoomLight(texels, roomAdd(run.room));
+            if (apart) {
+                for (auto& t : texels) {
+                    t.a = 0;
+                }
+            }
             for (int row = 0; row < size.height; ++row) {
                 for (int x = 0; x < size.width; ++x) {
                     put(*walls, static_cast<std::size_t>(r.x0 + x), static_cast<std::size_t>(r.y1 - 1 - row),
@@ -460,11 +600,15 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
         const auto* cell = light.floors[static_cast<std::size_t>(level)].at(static_cast<int>(std::floor(2 * px)), static_cast<int>(std::floor(2 * py)));
         if (cell == nullptr || !cell->halves[0].outside) continue;
         auto add = lightmaptexels::outdoorAdd(settings.outdoor, {nx, ny, 0});
-        add.a = 255;
+        add.a = apart ? facingSun(settings.outdoor, {nx, ny, 0}) : 255;
         const auto& r = rect->second;
         for (int y = r.y0; y < r.y1; ++y) {
             for (int x = r.x0; x < r.x1; ++x) {
                 put(*walls, static_cast<std::size_t>(x), static_cast<std::size_t>(y), add);
+                const std::size_t across = static_cast<std::size_t>(x), down = static_cast<std::size_t>(y);
+                if (across < walls->width && down < walls->height) {
+                    lamps[down * walls->width + across] = 0;
+                }
             }
         }
     }
@@ -473,7 +617,7 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
     lightCurvedWalls(maps, *walls);
     lightCurvedWalls(maps, before);
     // Walls take 0.8 for the height clamp.
-    putIncidence(image(maps.wallIncidence), before, settings, 0.8f);
+    putIncidence(image(maps.wallIncidence), before, settings, 0.8f, lamps, *walls);
 }
 
 void blendCurvedCorners(const LightMaps& maps, Image& walls) {

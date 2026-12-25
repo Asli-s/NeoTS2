@@ -1242,6 +1242,12 @@ void LotSceneBuilder::drawWalls() {
                 instance->cut = cut;
                 instance->loweredEnds = lowered;
                 instance->walls = {wallBase_ + static_cast<int>(i)};
+                instance->halfWall = w.halfWall;
+                if (w.indoorLeft != w.indoorRight) {
+                    // Its left side faces (dy, -dx).
+                    const float out = w.indoorLeft ? -1.0f : 1.0f, nx = (w.q.y1 - w.q.y0) * out, ny = (w.q.x0 - w.q.x1) * out;
+                    instance->outdoorSide = {nx, ny, nx * w.q.x0 + ny * w.q.y0};
+                }
                 if (w.clear) {
                     instance->litOutdoors = true;
                     continue;
@@ -1283,6 +1289,7 @@ void LotSceneBuilder::drawWalls() {
                                           walls_[hub.walls.front()].level)) {
                 wallParts_.push_back(b_.scene().instances.size() - 1);
                 instance->cut = cut;
+                instance->halfWall = walls_[hub.walls.front()].halfWall;
                 for (const std::size_t i : hub.walls) {
                     instance->walls.push_back(wallBase_ + static_cast<int>(i));
                 }

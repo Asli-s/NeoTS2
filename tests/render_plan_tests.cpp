@@ -3,6 +3,7 @@
 #include "test_support.hpp"
 #include "render/censor_cells.hpp"
 #include "render/frame_plan.hpp"
+#include "render/lamp_shadows.hpp"
 #include "render/mesh_pack.hpp"
 #include "render/system_cards.hpp"
 #include "render/terrain_mesh.hpp"
@@ -370,6 +371,198 @@ void aPoolsSunViewIsFittedAsTheGames() {
     CHECK(frame.frame[0] == 5.0f / 8 && frame.frame[1] == 1.0f / 4 && frame.color[0] == 0.75f);
 }
 
+void theSunSeesTheWholeLot() {
+    const std::vector<Vec3> lot{{0, 0, 0}, {30, 0, 0}, {30, 40, 0}, {0, 40, 12}};
+    const auto view = sunView(lot, {1.5f, 1.2f, 2}, 8);
+    CHECK(view.has_value());
+    const auto at = [&](const Mat4& m, const Vec3& p) {
+        Vec3 out{};
+        for (std::size_t row = 0; row < 3; ++row) {
+            out[row] = m.m[row * 4] * p[0] + m.m[row * 4 + 1] * p[1] + m.m[row * 4 + 2] * p[2] + m.m[row * 4 + 3];
+        }
+        return out;
+    };
+    for (const Vec3& p : lot) {
+        const Vec3 clip = at(view->clip, p), texture = at(view->texture, p);
+        CHECK(std::fabs(clip[0]) < 1 && std::fabs(clip[1]) < 1 && clip[2] > 0 && clip[2] < 1);
+        CHECK(std::fabs(texture[0] - (0.5f * clip[0] + 0.5f)) < 1e-4f && std::fabs(texture[1] - (0.5f - 0.5f * clip[1])) < 1e-4f);
+        const Vec3 above = at(view->texture, {p[0] + view->toSun[0], p[1] + view->toSun[1], p[2] + view->toSun[2]});
+        CHECK(above[2] < texture[2] && std::fabs(above[0] - texture[0]) < 1e-4f && std::fabs(above[1] - texture[1]) < 1e-4f);
+    }
+    CHECK(!sunView({}, {0, 0, 1}, 8) && !sunView(lot, {0, 0, 0}, 8));
+    CHECK(!sunView(std::vector<Vec3>{{std::nanf(""), 0, 0}}, {0, 0, 1}, 8));
+    CHECK(sunView(lot, {0, 0, 1}, 8).has_value());
+}
+
+ShadowLamp lampAt(std::uint64_t key, const Vec3& position, float brightness) {
+    ShadowLamp lamp;
+    lamp.point = true;
+    lamp.key = key;
+    lamp.object = static_cast<std::uint32_t>(key);
+    lamp.position = position;
+    lamp.range = 6;
+    lamp.brightness = brightness;
+    return lamp;
+}
+
+void aLampSeesAllAroundIt() {
+    const ShadowLamp lamp = lampAt(1, {3, 4, 2}, 1);
+    for (int face = 0; face < 6; ++face) {
+        const Mat4 view = lampView(lamp, face);
+        Vec3 ahead = lamp.position;
+        ahead[static_cast<std::size_t>(face / 2)] += face % 2 == 0 ? -2.0f : 2.0f;
+        for (int other = 0; other < 6; ++other) {
+            CHECK(boxOutside(lampView(lamp, other), ahead, ahead) == (other != face));
+            CHECK(lampFaces(lamp, other, ahead, ahead) == (other == face));
+        }
+        const auto row = [&](std::size_t r) { return view.m[r] * ahead[0] + view.m[r + 1] * ahead[1] + view.m[r + 2] * ahead[2] + view.m[r + 3]; };
+        CHECK(std::fabs(row(0)) < 1e-4f && std::fabs(row(4)) < 1e-4f && std::fabs(row(12) - 2) < 1e-4f);
+        const float depth = lamp.range / (lamp.range - kLampNear) * (1 - kLampNear / 2);
+        CHECK(std::fabs(row(8) / row(12) - depth) < 1e-4f);
+    }
+}
+
+void nothingALampSeesIsLeftOut() {
+    std::mt19937 random(7);
+    std::uniform_real_distribution<float> place(-5, 5), size(0, 3);
+    const ShadowLamp lamp = lampAt(1, {0.5f, -0.5f, 1}, 1);
+    for (int i = 0; i < 2000; ++i) {
+        const Vec3 low{place(random), place(random), place(random)};
+        const Vec3 high{low[0] + size(random), low[1] + size(random), low[2] + size(random)};
+        for (int face = 0; face < 6; ++face) {
+            CHECK(boxOutside(lampView(lamp, face), low, high) || lampFaces(lamp, face, low, high));
+        }
+    }
+}
+
+void theLampsThatMatterMostCastShadows() {
+    const Mat4 everything;  // a view of -1 to 1, which every lamp here reaches
+    const Vec3 eye{0, 0, 10}, down{0, 0, -1};
+    std::vector<ShadowLamp> lamps;
+    for (std::uint64_t i = 1; i <= kShadowLamps + 1; ++i) {
+        lamps.push_back(lampAt(i, {0, 0, 0.5f}, static_cast<float>(i)));
+    }
+    LampPicks picks;
+    picks.update(lamps, everything, eye, down, 0);
+    const auto weightOf = [&](std::uint64_t key) {
+        for (const auto& slot : picks.slots()) {
+            if (slot.used && slot.lamp.key == key) {
+                return slot.weight;
+            }
+        }
+        return -1.0f;
+    };
+    const auto drawAll = [&] {
+        for (std::size_t i = 0; i < kShadowLamps; ++i) {
+            picks.setReady(i);
+        }
+    };
+    drawAll();
+    CHECK(weightOf(1) < 0);
+    for (std::uint64_t i = 2; i <= kShadowLamps + 1; ++i) {
+        CHECK(weightOf(i) == 1);
+    }
+    lamps[0].brightness = 2.5f;
+    picks.update(lamps, everything, eye, down, 0.1f);
+    CHECK(weightOf(1) < 0 && weightOf(2) == 1);
+    lamps[0].brightness = 50;
+    picks.update(lamps, everything, eye, down, 0.1f);
+    CHECK(weightOf(2) > 0 && weightOf(2) < 1 && weightOf(1) < 0);
+    picks.update(lamps, everything, eye, down, 1);
+    CHECK(weightOf(2) < 0 && weightOf(1) == 0);
+    picks.update(lamps, everything, eye, down, 0.1f);
+    CHECK(weightOf(1) == 0);
+    drawAll();
+    picks.update(lamps, everything, eye, down, 0.1f);
+    CHECK(weightOf(1) > 0 && weightOf(1) < 1);
+    lamps[3].brightness = std::nanf("");
+    lamps[4].position[0] = std::nanf("");
+    picks.update(lamps, everything, eye, down, 1);
+    picks.update(lamps, everything, eye, down, 1);
+    CHECK(weightOf(4) < 0 && weightOf(5) < 0);
+    picks.update({}, everything, eye, down, 1);
+    CHECK(!picks.any());
+}
+
+void aLampOutOfViewKeepsItsShadows() {
+    Mat4 elsewhere;
+    elsewhere.m[3] = 100;
+    const Vec3 eye{0, 0, 10}, down{0, 0, -1};
+    const std::vector<ShadowLamp> lamps{lampAt(1, {0, 0, 0.5f}, 1)};
+    LampPicks picks;
+    picks.update(lamps, {}, eye, down, 0);
+    picks.setReady(0);
+    picks.update(lamps, elsewhere, eye, down, 1);
+    CHECK(picks.slots()[0].used && picks.slots()[0].weight == 1 && !picks.slots()[0].inView);
+    picks.update(lamps, {}, eye, down, 0);
+    CHECK(picks.slots()[0].used && picks.slots()[0].weight == 1 && picks.slots()[0].inView);
+}
+
+void aLampReplacingAnotherHasRoomInTheMap() {
+    const Vec3 eye{0, 0, 10}, down{0, 0, -1};
+    std::vector<ShadowLamp> lamps;
+    for (std::uint64_t i = 1; i <= 4; ++i) {
+        lamps.push_back(lampAt(i, {0, 0, 0.5f}, 1));
+    }
+    LampPicks picks;
+    CHECK(picks.slotsNeeded() == 0);
+    picks.update(lamps, {}, eye, down, 0);
+    CHECK(picks.slotsNeeded() == 4);
+    lamps[0].key = 9;
+    picks.update(lamps, {}, eye, down, 0.1f);
+    CHECK(picks.slotsNeeded() == 5 && picks.slots()[4].lamp.key == 9);
+    CHECK(lampLayout(picks.slotsNeeded()).lamps() > 4);
+    picks.update(lamps, {}, eye, down, 1);
+    CHECK(!picks.slots()[0].used && picks.slotsNeeded() == 5);
+}
+
+void everyLampHasItsPlaceInTheMap() {
+    for (std::size_t lamps = 0; lamps <= kShadowLamps + 5; ++lamps) {
+        const LampLayout layout = lampLayout(lamps);
+        CHECK(layout.lamps() >= std::min(std::max<std::size_t>(lamps, 1), kShadowLamps));
+        CHECK(layout.width() <= 8192 && layout.height() <= 8192);
+        for (std::size_t i = 0; i < layout.lamps(); ++i) {
+            for (std::size_t view = 0; view < LampLayout::kViews; ++view) {
+                const auto place = layout.place(i, view);
+                CHECK(place.x + place.side <= layout.width() && place.y + place.side <= layout.height());
+            }
+        }
+    }
+}
+
+void aSimKeepsItsPlaceForShadows() {
+    std::vector<ShadowSims::Sim> sims;
+    for (std::uint32_t i = 1; i <= kShadowSims + 1; ++i) {
+        sims.push_back({i, {}, {1, 1, 1}, 0, true});
+    }
+    ShadowSims picks;
+    picks.update(sims);
+    CHECK(picks.placeOf(1) == 0 && picks.placeOf(kShadowSims + 1) == -1 && picks.placeOf(0) == -1);
+    std::rotate(sims.begin(), sims.begin() + 5, sims.end());
+    picks.update(sims);
+    CHECK(picks.placeOf(1) == 0 && picks.placeOf(kShadowSims + 1) == -1);
+    std::find_if(sims.begin(), sims.end(), [](const auto& s) { return s.key == 3; })->inView = false;
+    picks.update(sims);
+    CHECK(picks.placeOf(3) == -1 && picks.placeOf(kShadowSims + 1) == 2);
+}
+
+void aCloseViewHoldsItsSim() {
+    ShadowLamp lamp = lampAt(1, {3, 4, 2.5f}, 1);
+    lamp.range = kLampReach;
+    const Vec3 low{5, 5, 0}, high{6, 5.5f, 2};
+    const auto view = closeView(lamp, low, high);
+    CHECK(view.has_value());
+    for (int corner = 0; view && corner < 8; ++corner) {
+        const Vec3 p{corner & 1 ? high[0] : low[0], corner & 2 ? high[1] : low[1], corner & 4 ? high[2] : low[2]};
+        std::array<float, 4> c{};
+        for (std::size_t row = 0; row < 4; ++row) {
+            c[row] = dot({view->clip.m[row * 4], view->clip.m[row * 4 + 1], view->clip.m[row * 4 + 2]}, p) + view->clip.m[row * 4 + 3];
+        }
+        CHECK(c[3] > 0 && std::fabs(c[0]) < c[3] && std::fabs(c[1]) < c[3] && c[2] > 0 && c[2] < c[3]);
+    }
+    CHECK(!closeView(lamp, {2, 3, 1}, {4, 5, 3}) && !closeView(lamp, low, low));
+}
+
 void aFrameViewTakesItsFovAndNearPlane() {
     Camera camera = front();
     FrameView f = FrameView::make(camera, 1000, 500);
@@ -720,8 +913,10 @@ void deepSnowOpensByCursor() {
     const auto parts = [&] {
         std::array<float, 3> out{};
         for (const Draw& d : draws) {
-            const FragmentUniforms u = FramePlan::uniformsFor(r, r, f, d, 0).fragment;
+            const DrawUniforms all = FramePlan::uniformsFor(r, r, f, d, 0);
+            const FragmentUniforms& u = all.fragment;
             out[static_cast<std::size_t>(d.instance->transform.m[3])] = u.snowRepeat[3];
+            CHECK(FramePlan::depthFirst(d, all) == (u.snowRepeat[3] == 0));
             CHECK(u.snowRepeat[3] == 0 || (u.snowRepeat[0] == 3 && u.snowRepeat[1] == 4 && u.snowRepeat[2] == 5));
         }
         return out;
@@ -1228,6 +1423,15 @@ std::vector<Test> renderPlanTests() {
         {"A mirror's glass in view is found", aMirrorGlassInViewIsFound},
         {"Mirror glasses share images by plane", mirrorGlassesShareImagesByPlane},
         {"A pool's sun view is fitted as the game's", aPoolsSunViewIsFittedAsTheGames},
+        {"The sun's view holds the whole lot", theSunSeesTheWholeLot},
+        {"a lamp sees all around it", aLampSeesAllAroundIt},
+        {"nothing a lamp sees is left out", nothingALampSeesIsLeftOut},
+        {"the lamps that matter most cast shadows", theLampsThatMatterMostCastShadows},
+        {"a lamp out of view keeps its shadows", aLampOutOfViewKeepsItsShadows},
+        {"a lamp replacing another has room in the map", aLampReplacingAnotherHasRoomInTheMap},
+        {"every lamp has its place in the map", everyLampHasItsPlaceInTheMap},
+        {"a Sim keeps its place for shadows", aSimKeepsItsPlaceForShadows},
+        {"a close view holds its Sim", aCloseViewHoldsItsSim},
         {"A frame view takes its fov and near plane as the game does", aFrameViewTakesItsFovAndNearPlane},
         {"Draws are sorted as the game sorts them", drawsAreSortedAsTheGameSortsThem},
         {"A hidden material is not drawn", aMaterialSetToHiddenIsNotDrawn},

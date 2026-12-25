@@ -157,6 +157,7 @@ bool lightPass(Result& r, const Settings& s, const std::vector<LightSource>& sou
     w.steps = s.steps;
     w.brightFloor = s.brightWallFloor;
     w.darkFloor = s.darkWallFloor;
+    w.pastStoreys = true;
     ok = walllight::light(
              w, sources,
              [&](float x, float y, int level) { return stops(level, x, y); },

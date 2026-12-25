@@ -478,6 +478,7 @@ void LotSceneBuilder::drawTerrain() {
     if (instance && -lightMaps().lowest >= 0 && static_cast<std::size_t>(-lightMaps().lowest) < lightMaps().floors.size()) {
         // The game's lot terrain: its paint times twice its diffuse (0.9) times the light map, at most 1.
         instance->lightMap = lightMaps().floors[static_cast<std::size_t>(-lightMaps().lowest)];
+        instance->incidenceMap = lightMaps().floorIncidence[static_cast<std::size_t>(-lightMaps().lowest)];
         instance->lightMapGain = 1.8f;
         instance->lightMapOnly = true;
         instance->lightMapMultiply = true;

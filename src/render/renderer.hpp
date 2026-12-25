@@ -159,13 +159,16 @@ private:
         // drawn already, brightened, depth only, wireframe, blended over the surface under it, or
         // wireframe behind its faces.
         // Opaque and alpha-tested surfaces write depth, blended ones don't, except a Sim's blended hair
-        // and the Build mode previews. Opaque over depth is only made with one sample, depth clamped
-        // and without the game's alpha blending.
+        // and the Build mode previews. Opaque over depth is only made with depth clamped and without
+        // the game's alpha blending.
         SDL_GPUGraphicsPipeline* scene[2][13] = {};
         SDL_GPUGraphicsPipeline* skinnedScene[2][13] = {};  // the same for skinned primitives
         // Opaque surfaces drawn at several places at once (see RepeatedDraw), by two-sided, then over a
         // depth drawn already. Not made with the game's alpha blending.
         SDL_GPUGraphicsPipeline* repeatedScene[2][2] = {};
+        // Opaque surfaces' depth alone, drawn first so that the light of what they cover is never worked out. By
+        // whether they can have holes, then plain, skinned or repeated, then two-sided. Only made for smooth edges.
+        SDL_GPUGraphicsPipeline* depthFirst[2][3][2] = {};
         std::array<SDL_GPUGraphicsPipeline*, 8> particles{};  // by effects::ParticleBlock::Draw
         SDL_GPUGraphicsPipeline* censor = nullptr;  // the blocks over a naked Sim
         SDL_GPUGraphicsPipeline* sprite = nullptr;
@@ -243,6 +246,7 @@ private:
     // Whether the main view uses the smooth-edge targets, occlusion, and occlusion's depth to start from.
     struct MainPass {
         bool smooth = false, occluded = false, overDepth = false;
+        bool depthFirst = false;  // the opaque surfaces' depth is drawn before them
         bool film = false;  // drawn into film_.scene for the filming cheats, the UI left for after them
         bool censored = false;  // drawn into censorScene_, for drawCensored to finish
     };
@@ -324,6 +328,11 @@ private:
     void releaseOcclusion();
     void syncOcclusionPipelines();
     [[nodiscard]] bool occlusionReady(unsigned width, unsigned height);
+    using DepthPipelines = SDL_GPUGraphicsPipeline* [3][2];
+    // Draws the opaque surfaces' depth, and with occlusion's pipelines their normals. `leaveOut` for the main view's
+    // pass, without those FramePlan::depthFirst leaves out.
+    void drawDepth(const Frame& f, SDL_GPURenderPass* pass, std::span<const Draw> opaque, std::span<const DrawUniforms> uniforms,
+                   std::span<const RepeatedDraw> repeated, const DepthPipelines& solid, const DepthPipelines& holes, bool leaveOut);
     void drawOcclusion(const Frame& f, std::span<const Draw> opaque, std::span<const DrawUniforms> uniforms, std::span<const RepeatedDraw> repeated);
     // Traces the objects' bounce light for the view, after the occlusion. Whether it did.
     [[nodiscard]] bool drawObjectBounce(const Frame& f);
@@ -453,6 +462,60 @@ private:
     SDL_GPUSampler* causticsSampler_ = nullptr;  // repeats the tile at its full size
     SDL_GPUTexture* poolShadow_ = nullptr;
     SDL_GPUTexture* poolShadowDepth_ = nullptr;
+    // What the sun sees, for Sun Shadows at Realistic (not in the original game): made when first
+    // turned on, released when turned off.
+    struct SunMap {
+        SDL_GPUGraphicsPipeline* pipeline = nullptr;
+        SDL_GPUGraphicsPipeline* skinnedPipeline = nullptr;
+        SDL_GPUTexture* depth = nullptr;
+        // The ceilings the sun's view is drawn with besides the scene (see Shadows::ceilings).
+        std::shared_ptr<const std::vector<std::array<float, 3>>> ceilings;
+        SDL_GPUBuffer* ceilingVertices = nullptr;
+        SDL_GPUBuffer* ceilingExtras = nullptr;
+        std::uint32_t ceilingCount = 0;
+        bool failed = false;
+    } sunMap_;
+    void updateSunCeilings(const Frame& f);
+    void releaseSunCeilings();
+    bool sunMapReady();
+    void makeSunMap();
+    void releaseSunMap();
+    // Draws it for this frame. Whether surfaces take the sun's shadows from it.
+    bool drawSunMap(const Frame& f, ShadowUniforms& shadows);
+    // Draws what casts a shadow as the sun or a lamp sees it through `clip`, as depth alone. `bound` is
+    // the pipeline bound in this pass so far.
+    struct CasterPipelines {
+        SDL_GPUGraphicsPipeline* plain = nullptr;
+        SDL_GPUGraphicsPipeline* skinned = nullptr;
+    };
+    // Without `holes`, a wall's doors, arches and windows are closed.
+    void drawCaster(const Frame& f, SDL_GPURenderPass* pass, const CasterPipelines& pipelines, const Mat4& clip, const Draw& d,
+                    SDL_GPUGraphicsPipeline*& bound, bool holes = true, bool throughHair = false);
+    // With `keepNearer`, what stands nearer than the view's near side is kept, at that side.
+    // `smallDepth` is for a map of 16 bits a texel, half the usual.
+    CasterPipelines makeCasterPipelines(bool keepNearer, bool smallDepth);
+    // What each lamp casting shadows sees (Lamp Shadows, not in the original game, see LampLayout). Made when first turned on, released when turned off.
+    struct LampMap {
+        CasterPipelines pipelines;
+        SDL_GPUGraphicsPipeline* wipe = nullptr;  // empties a view before it is drawn again
+        SDL_GPUTexture* depth = nullptr;
+        LampLayout layout;
+        // What each view was last drawn with, 0 for nothing. One is drawn again only when that changes.
+        std::array<std::array<std::uint64_t, LampLayout::kViews>, kShadowLamps> drawn{};
+        std::array<std::uint64_t, kShadowSims * kSimLamps> simDrawn{};  // the same for the views of single Sims
+        std::array<std::array<std::uint32_t, kWindowViews>, kShadowLamps> windows{};  // see windowsInView
+        std::array<Vec3, kShadowLamps> places{};  // where each lamp stood then
+        std::size_t frames = 0;
+        std::uint64_t lastTime = 0;
+        bool failed = false;
+    } lampMap_;
+    bool lampMapReady(std::size_t lamps);
+    void makeLampMap(const LampLayout& layout);
+    void releaseLampMap();
+    // Draws it for this frame. Whether any lamp casts shadows.
+    bool drawLampMap(const Frame& f, LampUniforms& values);
+    LampUniforms lampValues_{};
+    SimLampUniforms simLampValues_{};
     // The shadow maps of the neighbors' pools (real houses), the nearest to the camera this frame first.
     std::vector<NeighborPool> neighborPools_;
     std::size_t neighborPoolsShown_ = 0;
@@ -530,6 +593,7 @@ private:
         MirrorTarget water, pool, sea;
         std::array<MirrorTarget, kMirrorTargets> mirrors;
         OcclusionTargets occlusion;
+        std::size_t lampFrames = 0;  // see LampMap::frames, by which each view looks at its lamps in turn
     };
     InsetView inset_;
     // Swaps the main view's targets with the second view's.

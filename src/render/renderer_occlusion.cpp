@@ -161,22 +161,8 @@ bool SdlGpuRenderer::occlusionReady(unsigned width, unsigned height) {
     return true;
 }
 
-// `uniforms` are the main pass's, one for each of `opaque`.
-void SdlGpuRenderer::drawOcclusion(const Frame& f, std::span<const Draw> opaque, std::span<const DrawUniforms> uniforms,
-                                   std::span<const RepeatedDraw> repeated) {
-    SDL_GPUDepthStencilTargetInfo depth{};
-    depth.texture = occlusion_.depth;
-    depth.clear_depth = 0;
-    depth.load_op = SDL_GPU_LOADOP_CLEAR;
-    depth.store_op = SDL_GPU_STOREOP_STORE;
-    depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
-    depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    // Alpha 0 where nothing is drawn.
-    SDL_GPUColorTargetInfo normals{};
-    normals.texture = occlusion_.normals;
-    normals.load_op = SDL_GPU_LOADOP_CLEAR;
-    normals.store_op = SDL_GPU_STOREOP_STORE;
-    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(f.cmd, &normals, 1, &depth);
+void SdlGpuRenderer::drawDepth(const Frame& f, SDL_GPURenderPass* pass, std::span<const Draw> opaque, std::span<const DrawUniforms> uniforms,
+                               std::span<const RepeatedDraw> repeated, const DepthPipelines& solid, const DepthPipelines& holes, bool leaveOut) {
     SDL_GPUGraphicsPipeline* bound = nullptr;
     const MeshBuffers* boundBuffers = nullptr;
     auto next = repeated.begin();
@@ -195,10 +181,13 @@ void SdlGpuRenderer::drawOcclusion(const Frame& f, std::span<const Draw> opaque,
         }
         const bool skinned = d.primitive->skinned;
         const DrawUniforms& u = uniforms[i];
+        if (leaveOut && !FramePlan::depthFirst(d, u)) {
+            continue;
+        }
         // The same tests as ao_depth.frag's: a surface that can't leave a hole skips the texture reads.
         // Sims take it too, as it marks them for bounce light.
-        const bool holes = u.fragment.wallMask[0] > 0.5f || u.fragment.alphaCutoff > 0 || u.fragment.simLighting > 0.5f;
-        SDL_GPUGraphicsPipeline* pipeline = (holes ? occlusion_.depthPipelines : occlusion_.solidPipelines)[run ? 2 : skinned ? 1 : 0][d.material && d.material->doubleSided ? 1 : 0];
+        const bool open = u.fragment.wallMask[0] > 0.5f || u.fragment.alphaCutoff > 0 || u.fragment.simLighting > 0.5f;
+        SDL_GPUGraphicsPipeline* pipeline = (open ? holes : solid)[run ? 2 : skinned ? 1 : 0][d.material && d.material->doubleSided ? 1 : 0];
         if (pipeline != bound) {
             SDL_BindGPUGraphicsPipeline(pass, pipeline);
             bound = pipeline;
@@ -211,7 +200,7 @@ void SdlGpuRenderer::drawOcclusion(const Frame& f, std::span<const Draw> opaque,
         } else {
             SDL_PushGPUVertexUniformData(f.cmd, 0, &u.vertex.frame, sizeof(u.vertex.frame));
         }
-        if (holes) {
+        if (open) {
             SDL_PushGPUFragmentUniformData(f.cmd, 0, &u.fragment, sizeof(u.fragment));
             const SDL_GPUTextureSamplerBinding cut[2] = {{textureFor(u.samplers[0].texture), samplerFor(u.samplers[0].sampler)},
                                                          {textureFor(u.samplers[6].texture), samplerFor(u.samplers[6].sampler)}};
@@ -227,6 +216,25 @@ void SdlGpuRenderer::drawOcclusion(const Frame& f, std::span<const Draw> opaque,
         }
         SDL_DrawGPUIndexedPrimitives(pass, d.count(), static_cast<Uint32>(step), d.firstIndex(), 0, 0);
     }
+}
+
+// `uniforms` are the main pass's, one for each of `opaque`.
+void SdlGpuRenderer::drawOcclusion(const Frame& f, std::span<const Draw> opaque, std::span<const DrawUniforms> uniforms,
+                                   std::span<const RepeatedDraw> repeated) {
+    SDL_GPUDepthStencilTargetInfo depth{};
+    depth.texture = occlusion_.depth;
+    depth.clear_depth = 0;
+    depth.load_op = SDL_GPU_LOADOP_CLEAR;
+    depth.store_op = SDL_GPU_STOREOP_STORE;
+    depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    // Alpha 0 where nothing is drawn.
+    SDL_GPUColorTargetInfo normals{};
+    normals.texture = occlusion_.normals;
+    normals.load_op = SDL_GPU_LOADOP_CLEAR;
+    normals.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(f.cmd, &normals, 1, &depth);
+    drawDepth(f, pass, opaque, uniforms, repeated, occlusion_.solidPipelines, occlusion_.depthPipelines, false);
     SDL_EndGPURenderPass(pass);
 
     OcclusionUniforms u{};

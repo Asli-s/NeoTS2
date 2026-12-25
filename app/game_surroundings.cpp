@@ -562,8 +562,43 @@ std::pair<ts2::scene::Scene, ts2::scene::SkirtArea> Game::makeSkirt(const SkirtS
     return {std::move(builder.scene()), area};
 }
 
-std::vector<std::uint8_t> Game::lotShown() const {
-    auto shown = ts2::scene::visibleInstances(lot_, lotView_.view);
+std::vector<std::uint8_t> Game::lotShown() const { return lotShown(lotView_.view); }
+
+std::vector<std::uint8_t> Game::sunCasters() const {
+    ts2::scene::View whole;
+    whole.level = ts2::scene::everyLevel(lot_);
+    auto casters = lotShown(whole);
+    // What is mostly see-through casts none, unless it only fades because the camera is near it, as
+    // everything around the lot does.
+    std::vector<std::uint8_t> nearCamera(casters.size());
+    const auto mark = [&](std::size_t first, std::size_t count) {
+        for (std::size_t i = first; i < first + count && i < nearCamera.size(); ++i) {
+            nearCamera[i] = 1;
+        }
+    };
+    for (const auto& [margin, around] : surroundings_) {
+        mark(around.first, around.count);
+    }
+    for (const NeighborHouse& house : neighborHouses_) {
+        mark(house.first, house.count);
+        mark(house.interiorPlace.first, house.interiorPlace.count);
+    }
+    if (lotLife_) {
+        for (const std::size_t instance : lotLife_->fadedNearCamera()) {
+            mark(instance, 1);
+        }
+    }
+    for (std::size_t i = 0; i < casters.size() && i < lot_.instances.size(); ++i) {
+        const auto& color = lot_.instances[i].shapeColor;
+        if (color && (*color)[3] < 0.5f && !nearCamera[i]) {
+            casters[i] = 0;
+        }
+    }
+    return casters;
+}
+
+std::vector<std::uint8_t> Game::lotShown(const ts2::scene::View& view) const {
+    auto shown = ts2::scene::visibleInstances(lot_, view);
     const auto hide = [&](std::size_t first, std::size_t count) {
         for (std::size_t i = first; i < first + count && i < shown.size(); ++i) {
             shown[i] = 0;

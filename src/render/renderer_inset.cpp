@@ -26,6 +26,7 @@ void SdlGpuRenderer::swapViewTargets() {
     std::swap(seaReflection_, inset_.sea);
     std::swap(mirrorTargets_, inset_.mirrors);
     std::swap(static_cast<OcclusionTargets&>(occlusion_), inset_.occlusion);
+    std::swap(lampMap_.frames, inset_.lampFrames);
 }
 
 bool SdlGpuRenderer::drawInset(const Camera& camera, unsigned width, unsigned height) {

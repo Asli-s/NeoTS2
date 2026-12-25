@@ -243,6 +243,8 @@ Game::Game(ts2::content::UiData& data, ts2::ui::Fonts& fonts, ts2::render::IRend
     hoodUi_.gameOptions().takeSettings(lotUi_.gameOptions());
     hoodUi_.graphicsOptions().takeSettings(lotUi_.graphicsOptions());
     hoodUi_.audioOptions().takeSettings(lotUi_.audioOptions());
+    realisticShadows_ = lotUi_.graphicsOptions().display().realisticShadows;
+    lampShadows_ = lotUi_.graphicsOptions().display().lampShadows;
     applyGraphicsOptions();
     lotUi_.graphicsOptions().setWindowSize(width_, height_);
     hoodUi_.graphicsOptions().setWindowSize(width_, height_);
@@ -1343,6 +1345,9 @@ void Game::updateLot(std::uint64_t now) {
     const auto shown = lotShown();
     lotVisible_ = shown;
     renderer_.show(shown);
+    if (lotLight_.sunApart || lotLight_.lampShadows) {
+        renderer_.setSunCasters(sunCasters());
+    }
     lotUi_.showWallMode(lotView_.wallMode());
     lotUi_.showStoreyLimits(lotView_.canGoUp(), lotView_.canGoDown());
     lotUi_.showCeilings(lotView_.view.ceilings);

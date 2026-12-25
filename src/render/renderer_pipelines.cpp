@@ -198,6 +198,11 @@ void SdlGpuRenderer::releasePassPipelines(PassPipelines& pipelines) {
     for (auto& row : pipelines.repeatedScene) {
         std::for_each(std::begin(row), std::end(row), release);
     }
+    for (auto& holes : pipelines.depthFirst) {
+        for (auto& row : holes) {
+            std::for_each(std::begin(row), std::end(row), release);
+        }
+    }
     std::for_each(pipelines.particles.begin(), pipelines.particles.end(), release);
     for (auto* p : {pipelines.sprite, pipelines.censor, pipelines.terrain, pipelines.road, pipelines.imposterLight, pipelines.imposterTerrain, pipelines.imposterWall, pipelines.imposterRoof,
                     pipelines.imposterFadedWall, pipelines.imposterFadedRoof, pipelines.imposterSnow, pipelines.sky, pipelines.water, pipelines.pond, pipelines.pool, pipelines.sea, pipelines.mirror}) {
@@ -251,15 +256,41 @@ void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, Pa
     const Shader vertex = loadShader(device_, shaders, "scene.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
     const Shader skinnedVertex = loadShader(device_, shaders, "skinned.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 2);
     const Shader repeatedVertex = loadShader(device_, shaders, "scene_repeated.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-    const Shader fragment = loadShader(device_, shaders, "scene.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 16, 2, 2);
+    const Shader fragment = loadShader(device_, shaders, "scene.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 16, 4, 2);
 
+    if (samples > 1) {
+        const Shader holes = loadShader(device_, shaders, "ao_depth.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2);
+        const Shader solid = loadShader(device_, shaders, "ao_solid.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
+        SDL_GPUVertexBufferDescription buffers[3]{};
+        SDL_GPUVertexAttribute attributes[11]{};
+        SDL_GPUColorTargetDescription color{};
+        color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
+        color.blend_state.enable_color_write_mask = true;
+        color.blend_state.color_write_mask = 0;
+        for (int kind = 0; kind < 3; ++kind) {
+            kind == 2 ? repeatedVertexLayout(buffers, attributes) : sceneVertexLayout(buffers, attributes);
+            for (int open = 0; open < 2; ++open) {
+                for (int twoSided = 0; twoSided < 2; ++twoSided) {
+                    SDL_GPUGraphicsPipelineCreateInfo info =
+                        pipelineInfo(kind == 2 ? repeatedVertex : kind == 1 ? skinnedVertex : vertex, open ? holes : solid, buffers, kind > 0 ? 3 : 2, attributes,
+                                     kind == 2 ? kRepeatedAttributes : kind == 1 ? 11 : 7, &color, sampleCount(samples));
+                    info.rasterizer_state.cull_mode = twoSided ? SDL_GPU_CULLMODE_NONE : SDL_GPU_CULLMODE_BACK;
+                    info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+                    out.depthFirst[open][kind][twoSided] = SDL_CreateGPUGraphicsPipeline(device_, &info);
+                    if (out.depthFirst[open][kind][twoSided] == nullptr) {
+                        throw sdlError("pipeline");
+                    }
+                }
+            }
+        }
+    }
     // Only a mirror image clips depth, and those are always drawn with one sample.
     for (int clip = 0; clip < (samples > 1 || gameAlpha ? 1 : 2); ++clip)
     for (int skinned = 0; skinned < 2; ++skinned)
     for (int twoSided = 0; twoSided < 2; ++twoSided) {
         for (int blend = 0; blend <= kCelOutline; ++blend) {
             const bool lines = blend == kWireframe || blend == kWireframeBehind;
-            if (blend == kOpaqueOverDepth && !(clip == 0 && samples <= 1 && !gameAlpha)) {
+            if (blend == kOpaqueOverDepth && (clip != 0 || gameAlpha)) {
                 continue;
             }
             SDL_GPUVertexBufferDescription buffers[3]{};
@@ -825,6 +856,97 @@ void SdlGpuRenderer::makeCausticsPipelines(const std::filesystem::path& shaders)
     poolShadowDepth_ = SDL_CreateGPUTexture(device_, &texture);
     if (causticsTile_ == nullptr || poolShadow_ == nullptr || poolShadowDepth_ == nullptr) {
         throw sdlError("caustics textures");
+    }
+}
+
+SdlGpuRenderer::CasterPipelines SdlGpuRenderer::makeCasterPipelines(bool keepNearer, bool smallDepth) {
+    CasterPipelines out;
+    const Shader vertex = loadShader(device_, shaderFolder_, "scene.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    const Shader skinnedVertex = loadShader(device_, shaderFolder_, "skinned.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 2);
+    const Shader fragment = loadShader(device_, shaderFolder_, "sun_caster.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2);
+    SDL_GPUVertexBufferDescription buffers[3]{};
+    SDL_GPUVertexAttribute attributes[11]{};
+    sceneVertexLayout(buffers, attributes);
+    for (const bool skinned : {false, true}) {
+        SDL_GPUGraphicsPipelineCreateInfo info{};
+        info.vertex_shader = skinned ? skinnedVertex : vertex;
+        info.fragment_shader = fragment;
+        info.vertex_input_state.vertex_buffer_descriptions = buffers;
+        info.vertex_input_state.num_vertex_buffers = skinned ? 3 : 2;
+        info.vertex_input_state.vertex_attributes = attributes;
+        info.vertex_input_state.num_vertex_attributes = skinned ? 11 : 7;
+        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        info.rasterizer_state.enable_depth_clip = !keepNearer;
+        info.depth_stencil_state.enable_depth_test = true;
+        info.depth_stencil_state.enable_depth_write = true;
+        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+        info.target_info.depth_stencil_format = smallDepth ? SDL_GPU_TEXTUREFORMAT_D16_UNORM : SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+        info.target_info.has_depth_stencil_target = true;
+        (skinned ? out.skinned : out.plain) = SDL_CreateGPUGraphicsPipeline(device_, &info);
+    }
+    return out;
+}
+
+void SdlGpuRenderer::makeLampMap(const LampLayout& layout) {
+    constexpr SDL_GPUTextureFormat kDepth = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+    SDL_GPUTextureCreateInfo texture{};
+    texture.type = SDL_GPU_TEXTURETYPE_2D;
+    texture.format = kDepth;
+    texture.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    texture.width = layout.width();
+    texture.height = layout.height();
+    texture.layer_count_or_depth = 1;
+    texture.num_levels = 1;
+    lampMap_.depth = SDL_CreateGPUTexture(device_, &texture);
+    if (lampMap_.depth == nullptr) {
+        throw sdlError("lamp shadow texture");
+    }
+    lampMap_.layout = layout;
+    lampMap_.drawn = {};
+    lampMap_.simDrawn = {};
+    if (lampMap_.wipe != nullptr) {
+        return;
+    }
+    lampMap_.pipelines = makeCasterPipelines(false, true);
+    const Shader wholeView = loadShader(device_, shaderFolder_, "sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+    const Shader nothing = loadShader(device_, shaderFolder_, "shadow_caster.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
+    SDL_GPUGraphicsPipelineCreateInfo wipe{};
+    wipe.vertex_shader = wholeView;
+    wipe.fragment_shader = nothing;
+    wipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    wipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    wipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    wipe.rasterizer_state.enable_depth_clip = true;
+    wipe.depth_stencil_state.enable_depth_test = true;
+    wipe.depth_stencil_state.enable_depth_write = true;
+    wipe.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_ALWAYS;
+    wipe.target_info.depth_stencil_format = kDepth;
+    wipe.target_info.has_depth_stencil_target = true;
+    lampMap_.wipe = SDL_CreateGPUGraphicsPipeline(device_, &wipe);
+    if (lampMap_.pipelines.plain == nullptr || lampMap_.pipelines.skinned == nullptr || lampMap_.wipe == nullptr) {
+        throw sdlError("lamp shadow pipeline");
+    }
+}
+
+void SdlGpuRenderer::makeSunMap() {
+    const CasterPipelines made = makeCasterPipelines(true, false);
+    sunMap_.pipeline = made.plain;
+    sunMap_.skinnedPipeline = made.skinned;
+    if (sunMap_.pipeline == nullptr || sunMap_.skinnedPipeline == nullptr) {
+        throw sdlError("sun shadow pipeline");
+    }
+    SDL_GPUTextureCreateInfo texture{};
+    texture.type = SDL_GPU_TEXTURETYPE_2D;
+    texture.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    texture.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    texture.width = texture.height = kSunMap;
+    texture.layer_count_or_depth = 1;
+    texture.num_levels = 1;
+    sunMap_.depth = SDL_CreateGPUTexture(device_, &texture);
+    if (sunMap_.depth == nullptr) {
+        throw sdlError("sun shadow texture");
     }
 }
 

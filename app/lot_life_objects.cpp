@@ -898,6 +898,7 @@ void LotLife::fadeObjects(ts2::scene::Scene& scene, const ts2::scene::ScenePose&
     fadePose_ = &pose;
     fadeSims(scene);
     shapeColors(scene);
+    fadedNearCamera_.insert(fadedNearCamera_.end(), fadedSims_.begin(), fadedSims_.end());
     fadePose_ = nullptr;
 }
 
@@ -913,6 +914,7 @@ void LotLife::shapeColors(ts2::scene::Scene& scene) {
                           kOtherAlphaField = 0x39;
     constexpr std::int16_t kFadingStyle = 4;
     const auto byte = [](std::int16_t value) { return static_cast<float>(static_cast<std::uint8_t>(value)) / 255.0f; };
+    fadedNearCamera_.clear();
     for (const auto& placed : scene.placedObjects) {
         if (placed.object > static_cast<std::uint32_t>(INT16_MAX) || placed.instance >= scene.instances.size()) {
             continue;
@@ -924,6 +926,10 @@ void LotLife::shapeColors(ts2::scene::Scene& scene) {
             const auto alpha = static_cast<std::uint8_t>(std::min(object->data[kOtherAlphaField], object->data[kAlphaField]));
             color = std::array<float, 4>{byte(object->data[kRedField]), byte(object->data[kGreenField]), byte(object->data[kBlueField]),
                                          ts2::scene::objectfade::fadedByte(alpha, nearness)};
+            constexpr std::uint8_t kHalf = 128;
+            if (nearness < 1 && alpha >= kHalf) {
+                fadedNearCamera_.push_back(placed.instance);
+            }
         } else if (object != nullptr && !object->removed && ts2::scene::showsOwnColor(object->definition)) {
             color = std::array<float, 4>{byte(object->data[kRedField]), byte(object->data[kGreenField]), byte(object->data[kBlueField]), 1.0f};
         }

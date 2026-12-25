@@ -527,6 +527,47 @@ void FramePlan::refreshInstanceBlocks(RendererState& s, const ResourceQuery& q) 
     refreshSkinBoxes(s, meshes);
 }
 
+std::optional<FramePlan::PartBox> FramePlan::posedPartBox(const RendererState& s, const ResourceQuery& q, std::size_t index) {
+    const auto& instance = s.instances_[index];
+    const auto& meshes = q.meshes();
+    if (index >= s.jointBase_.size() || s.jointBase_[index] < 0 || instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= meshes.size()) {
+        return std::nullopt;
+    }
+    const auto joints = static_cast<std::size_t>(std::max(s.jointCount_[index], 0)), start = static_cast<std::size_t>(s.jointBase_[index]) * 12;
+    if (start + joints * 12 > s.jointData_.size()) {
+        return std::nullopt;
+    }
+    std::optional<PartBox> box;
+    const auto& t = instance.transform.m;
+    for (const auto& p : meshes[static_cast<std::size_t>(instance.mesh)].primitives) {
+        if (!p.skinned || !p.hasBox) {
+            continue;
+        }
+        for (std::size_t j = 0; j < joints; ++j) {
+            const float* m = &s.jointData_[start + j * 12];
+            for (int c = 0; c < 8; ++c) {
+                const Vec3 at{c & 1 ? p.high[0] : p.low[0], c & 2 ? p.high[1] : p.low[1], c & 4 ? p.high[2] : p.low[2]};
+                Vec3 posed{}, placed{};
+                for (std::size_t k = 0; k < 3; ++k) {
+                    posed[k] = m[k * 4] * at[0] + m[k * 4 + 1] * at[1] + m[k * 4 + 2] * at[2] + m[k * 4 + 3];
+                }
+                for (std::size_t k = 0; k < 3; ++k) {
+                    placed[k] = t[k * 4] * posed[0] + t[k * 4 + 1] * posed[1] + t[k * 4 + 2] * posed[2] + t[k * 4 + 3];
+                }
+                if (!std::isfinite(dot(placed, placed))) {
+                    return std::nullopt;
+                }
+                box = box ? *box : PartBox{placed, placed};
+                for (std::size_t k = 0; k < 3; ++k) {
+                    box->low[k] = std::min(box->low[k], placed[k]);
+                    box->high[k] = std::max(box->high[k], placed[k]);
+                }
+            }
+        }
+    }
+    return box;
+}
+
 void FramePlan::refreshSkinBoxes(RendererState& s, const std::vector<GpuMesh>& meshes) {
     s.skinBoxes_.resize(s.instances_.size());
     for (std::size_t i = 0; i < s.instances_.size(); ++i) {
@@ -858,6 +899,10 @@ DrawUniforms FramePlan::uniformsFor(const RendererState& s, const ResourceQuery&
     return u;
 }
 
+bool FramePlan::sunShades(const RendererState& s, const Draw& d) {
+    return s.sunSeen_ && s.shadows_.sunLight && !d.instance->neighborHouse;
+}
+
 void FramePlan::setLights(const RendererState& s, DrawUniforms& u, const Draw& d, const scene::ObjectLighting& l, bool skirt, bool roof,
                           bool bumped) {
     SkinnedUniforms& vu = u.vertex;
@@ -930,11 +975,23 @@ void FramePlan::setLights(const RendererState& s, DrawUniforms& u, const Draw& d
                 vu.frame.lightCones[i][2] = 1;
             }
         }
-        const float share = light.sun && !skirt ? d.sun : 1.0f;
+        // Where the sun's view shades it, the scene shader takes away the sun's share.
+        const bool seen = light.sun && !light.point && sunShades(s, d);
+        if (seen) {
+            vu.frame.lightPositions[i][3] = 1;
+        }
+        const float share = !light.sun || skirt ? 1.0f : seen ? (d.instance->sunTest == scene::SunTest::NoSun ? 0.0f : 1.0f) : d.sun;
         for (std::size_t k = 0; k < 3; ++k) {
             vu.frame.lightColors[i][k] = light.color[k] * share;
         }
     }
+}
+
+bool FramePlan::depthFirst(const Draw& d, const DrawUniforms& u) {
+    const bool water = d.material && (d.material->pondWater || d.material->poolSurface || d.material->skirtSea);
+    const bool aroundNeighbors = u.fragment.neighborLight[3] > 1.5f && u.fragment.neighborLight[3] < 2.5f;
+    const bool openByCursor = u.fragment.snowRepeat[3] > 0.5f;
+    return !water && !aroundNeighbors && !openByCursor && u.fragment.skinLight[1] < 0.5f;
 }
 
 bool FramePlan::writesDepthFirst(const Draw& d) {
@@ -1053,8 +1110,8 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
             fu.shadowReceiver[2] = level == s.shadows_.groundLevel ? 1.0f : 0.0f;
             fu.shadowReceiver[3] = d.instance->part == scene::Part::Floor && !d.instance->lightMapMultiply ? 1.0f : 0.0f;
         }
-        // A floor's or wall's normal map, against its light map's incidence map.
-        const int k = d.instance->incidenceMap;
+        // A floor's or wall's normal map, against its light map's incidence map. A rug's isn't used.
+        const int k = d.instance->object == 0 ? d.instance->incidenceMap : -1;
         if (s.bumpMapping_ && s.floorAndWallNormalMapping_ && m && m->normalMap >= 0 && q.hasImage(m->normalMap) && k >= 0 && q.hasImage(k) &&
             !d.instance->lightMapMultiply) {
             normalMap = m->normalMap;
@@ -1094,6 +1151,35 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
     for (int k = 0; k < static_cast<int>(vu.frame.pixelLights[0]); ++k) {
         const auto& lightColor = vu.frame.lightColors[static_cast<int>(vu.frame.pixelLights[k + 1])];
         std::copy(lightColor, lightColor + 4, fu.pixelLightColors[k]);
+        const int light = static_cast<int>(vu.frame.pixelLights[k + 1]);
+        fu.pixelLightColors[k][3] = vu.frame.lightDirections[light][3] > 0 ? 0.0f : vu.frame.lightPositions[light][3];
+    }
+    if (sunShades(s, d)) {
+        std::copy(s.shadows_.sunLight->begin(), s.shadows_.sunLight->end(), fu.sunSplit);
+        fu.sunSplit[3] = 1;
+        // A thing in a room takes the sun that comes in at the windows.
+        const auto isSun = [](const scene::ObjectLighting::Light& light) { return light.sun && !light.point; };
+        if (lighting && s.objectLighting_ && d.instance->part == scene::Part::Object && lighting->thumbnailScale <= 0 &&
+            std::none_of(lighting->lights.begin(), lighting->lights.end(), isSun)) {
+            fu.sunSplit[0] = fu.sunSplit[1] = fu.sunSplit[2] = 0;
+            for (const auto& light : s.objectLighting_->lights) {
+                for (std::size_t k = 0; isSun(light) && k < 3; ++k) {
+                    fu.sunSplit[k] += light.color[k];
+                }
+            }
+            fu.sunSplit[3] = 3;
+        }
+    } else if (s.sunSeen_ && s.shadows_.sunLight && d.instance->neighborHouse && fu.lightMap[2] > 0.5f) {
+        // The lot's shadows go on over a neighbor's ground, which has the neighbor's own in its light map.
+        std::copy(s.shadows_.sunLight->begin(), s.shadows_.sunLight->end(), fu.sunSplit);
+        fu.sunSplit[3] = 2;
+    }
+    const auto lampBits = shadowLampBits(s, d, fu, lighting);
+    fu.skinLight[3] = lampBits[0];
+    fu.wallMask[2] = lampBits[1];
+    fu.wallMask[3] = lampBits[2];
+    if (const int k = d.instance->incidenceMap; fu.skinLight[3] < 0 && k >= 0 && q.hasImage(k)) {
+        incidence = {TextureRef::Kind::Image, k};
     }
     if (m && (m->emissive[0] > 0 || m->emissive[1] > 0 || m->emissive[2] > 0)) {
         std::copy(m->emissive.begin(), m->emissive.end(), fu.emissive);
@@ -1364,7 +1450,9 @@ ShadowUniforms FramePlan::shadowUniforms(const RendererState& s, std::size_t cas
         std::copy(camera.begin(), camera.end(), u.cameras[i]);
         u.casters[i][0] = static_cast<float>(i % kShadowTilesAcross) / kShadowTilesAcross;
         u.casters[i][1] = static_cast<float>(i / kShadowTilesAcross) / kShadowTilesAcross;
-        u.casters[i][2] = static_cast<float>(caster.level);
+        // The sun's view holds the Sims outdoors, so no surface is on their pictures' level.
+        constexpr float kNoLevel = -1000;
+        u.casters[i][2] = s.sunSeen_ && !caster.indoor ? kNoLevel : static_cast<float>(caster.level);
         u.casters[i][3] = caster.indoor ? 1.0f : 0.0f;
     }
     std::copy(s.shadows_.shade.begin(), s.shadows_.shade.end(), u.shade);
@@ -1542,6 +1630,230 @@ void FramePlan::poolCasters(const RendererState& s, const ResourceQuery& q, cons
             out.push_back({&p, &instance, m, 0, 0, 1});
         }
     }
+}
+
+std::optional<SunView> sunView(std::span<const Vec3> points, const Vec3& toSun, float margin) {
+    const float length2 = dot(toSun, toSun);
+    if (points.empty() || !std::isfinite(length2) || length2 < 1e-8f) {
+        return std::nullopt;
+    }
+    SunView out;
+    out.toSun = normalize(toSun);
+    const Vec3 forward = scale(out.toSun, -1);
+    Vec3 right = cross(forward, {0, 0, 1});
+    right = dot(right, right) > 1e-8f ? normalize(right) : Vec3{1, 0, 0};
+    const Vec3 up = cross(right, forward);
+    const Vec3 axes[3] = {right, up, forward};
+    Vec3 low{}, high{};
+    for (std::size_t a = 0; a < 3; ++a) {
+        low[a] = std::numeric_limits<float>::max();
+        high[a] = std::numeric_limits<float>::lowest();
+        for (const Vec3& p : points) {
+            const float at = dot(axes[a], p);
+            if (!std::isfinite(at)) {
+                return std::nullopt;
+            }
+            low[a] = std::min(low[a], at);
+            high[a] = std::max(high[a], at);
+        }
+        low[a] -= margin;
+        high[a] += margin;
+    }
+    const float side = std::max(high[0] - low[0], high[1] - low[1]);
+    const float depth = high[2] - low[2];
+    out.texel = side / kSunMap;
+    for (std::size_t c = 0; c < 3; ++c) {
+        out.clip.m[c] = 2 / side * right[c];
+        out.clip.m[4 + c] = 2 / side * up[c];
+        out.clip.m[8 + c] = forward[c] / depth;
+        out.texture.m[c] = right[c] / side;
+        out.texture.m[4 + c] = -up[c] / side;
+        out.texture.m[8 + c] = forward[c] / depth;
+    }
+    out.clip.m[3] = -(low[0] + high[0]) / side;
+    out.clip.m[7] = -(low[1] + high[1]) / side;
+    out.clip.m[11] = out.texture.m[11] = -low[2] / depth;
+    out.texture.m[3] = 0.5f - (low[0] + high[0]) / 2 / side;
+    out.texture.m[7] = 0.5f + (low[1] + high[1]) / 2 / side;
+    out.clip.m[15] = out.texture.m[15] = 1;
+    return out;
+}
+
+std::optional<SunView> FramePlan::lotSunView(const RendererState& s, const ResourceQuery& q) {
+    if (!s.shadows_.sunLight) {
+        return std::nullopt;
+    }
+    thread_local std::vector<Vec3> points;
+    points.clear();
+    const auto& meshes = q.meshes();
+    for (const auto& instance : s.instances_) {
+        const bool built = (instance.lightMap >= 0 && instance.part != scene::Part::Skirt) || instance.part == scene::Part::Roof;
+        if (!built || instance.neighborHouse || instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= meshes.size()) {
+            continue;
+        }
+        for (const auto& p : meshes[static_cast<std::size_t>(instance.mesh)].primitives) {
+            for (int c = 0; p.hasBox && c < 8; ++c) {
+                float at[3] = {c & 1 ? p.high[0] : p.low[0], c & 2 ? p.high[1] : p.low[1], c & 4 ? p.high[2] : p.low[2]};
+                instance.transform.apply(at, true);
+                points.push_back({at[0], at[1], at[2]});
+            }
+        }
+    }
+    // Shadows go on this far past the lot, in tiles.
+    constexpr float kMargin = 12;
+    return sunView(points, s.shadows_.toSun, kMargin);
+}
+
+template <typename Take>
+void FramePlan::eachCaster(const RendererState& s, const ResourceQuery& q, const Take& take) {
+    const auto& meshes = q.meshes();
+    for (std::size_t i = 0; i < s.instances_.size() && i < s.sunCasters_.size(); ++i) {
+        const auto& instance = s.instances_[i];
+        if (!s.sunCasters_[i] || instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= meshes.size() ||
+            instance.part == scene::Part::Skirt || (instance.part == scene::Part::Other && instance.object == 0)) {
+            continue;
+        }
+        for (const auto& p : meshes[static_cast<std::size_t>(instance.mesh)].primitives) {
+            int material = p.material;
+            if (i < s.instanceMaterials_.size() && p.source < s.instanceMaterials_[i].size()) {
+                material = s.instanceMaterials_[i][p.source];
+            }
+            if (material == scene::kHiddenMaterial || p.shadowGroup) {
+                continue;
+            }
+            const scene::Material* m = material >= 0 && static_cast<std::size_t>(material) < s.materials_.size()
+                                           ? &s.materials_[static_cast<std::size_t>(material)]
+                                           : nullptr;
+            const bool solid = !m || m->alpha == scene::AlphaMode::Opaque || m->alpha == scene::AlphaMode::Mask || m->blendedHair;
+            if (!solid || (m && (!shownNow(s, *m) || m->poolSurface || m->wireframe)) ||
+                (p.skinned && (i >= s.jointBase_.size() || s.jointBase_[i] < 0 || !q.skinReady(p.buffers)))) {
+                continue;
+            }
+            take(i, Draw{&p, &instance, m, 0, 0, 1});
+        }
+    }
+}
+
+void FramePlan::sunCasters(const RendererState& s, const ResourceQuery& q, const Mat4& clip, std::vector<Draw>& out) {
+    // The sun's view keeps what stands nearer the sun than its near side, so only its other sides leave things out.
+    Mat4 flat = clip;
+    flat.m[8] = flat.m[9] = flat.m[10] = 0;
+    flat.m[11] = 0.5f;
+    const scene::Instance* last = nullptr;
+    Mat4 toClip;
+    eachCaster(s, q, [&](std::size_t, const Draw& d) {
+        if (d.instance != last) {
+            last = d.instance;
+            Mat4 model;
+            std::copy_n(last->transform.m.begin(), 12, model.m.begin());
+            toClip = flat * model;
+        }
+        if (d.primitive->skinned || !d.primitive->hasBox || !boxOutside(toClip, d.primitive->low, d.primitive->high)) {
+            out.push_back(d);
+        }
+    });
+}
+
+void FramePlan::lampCasters(const RendererState& s, const ResourceQuery& q, std::vector<LampCaster>& out) {
+    constexpr float kEverywhere = 1e6f;
+    constexpr std::uint16_t kDoor = 8, kWindow = 9;
+    thread_local std::vector<int> windowWalls, doorWalls;
+    windowWalls.clear();
+    doorWalls.clear();
+    for (const auto& instance : s.instances_) {
+        if (instance.objectType == kWindow || instance.objectType == kDoor) {
+            auto& walls = instance.objectType == kWindow ? windowWalls : doorWalls;
+            walls.insert(walls.end(), instance.walls.begin(), instance.walls.end());
+        }
+    }
+    std::sort(windowWalls.begin(), windowWalls.end());
+    std::sort(doorWalls.begin(), doorWalls.end());
+    const auto holds = [](const std::vector<int>& walls, const scene::Instance& instance) {
+        return instance.part == scene::Part::Wall &&
+               std::any_of(instance.walls.begin(), instance.walls.end(), [&](int wall) { return std::binary_search(walls.begin(), walls.end(), wall); });
+    };
+    eachCaster(s, q, [&](std::size_t i, const Draw& d) {
+        const auto& p = *d.primitive;
+        LampCaster caster{d, {-kEverywhere, -kEverywhere, -kEverywhere}, {kEverywhere, kEverywhere, kEverywhere}, false, false};
+        if (p.skinned) {
+            if (i < s.skinBoxes_.size() && s.skinBoxes_[i].valid) {
+                caster.low = s.skinBoxes_[i].low;
+                caster.high = s.skinBoxes_[i].high;
+            }
+        } else if (p.hasBox) {
+            const auto& m = d.instance->transform.m;
+            for (std::size_t row = 0; row < 3; ++row) {
+                caster.low[row] = caster.high[row] = m[row * 4 + 3];
+                for (std::size_t k = 0; k < 3; ++k) {
+                    const float a = m[row * 4 + k] * p.low[k], b = m[row * 4 + k] * p.high[k];
+                    caster.low[row] += std::min(a, b);
+                    caster.high[row] += std::max(a, b);
+                }
+            }
+        }
+        const auto& instance = *d.instance;
+        caster.building = !instance.halfWall && (instance.part != scene::Part::Object || instance.objectType == kDoor || instance.objectType == kWindow);
+        const auto& side = instance.outdoorSide;
+        const auto& place = instance.transform.m;
+        caster.outdoorSide = {place[0] * side[0] + place[1] * side[1], place[4] * side[0] + place[5] * side[1], 0};
+        caster.outdoorSide[2] = side[2] + caster.outdoorSide[0] * place[3] + caster.outdoorSide[1] * place[7];
+        caster.window = (side[0] != 0 || side[1] != 0) && holds(windowWalls, instance);
+        caster.door = holds(doorWalls, instance);
+        out.push_back(caster);
+    });
+}
+
+std::array<float, 3> FramePlan::shadowLampBits(const RendererState& s, const Draw& d, const FragmentUniforms& fu, const scene::ObjectLighting* lighting) {
+    if (!s.lampsSeen_ || d.instance->neighborHouse || fu.caustics[0] > 0 || fu.unlit > 0 || d.instance->part == scene::Part::Skirt) {
+        return {0, 0, 0};
+    }
+    if (fu.lightMap[0] > 0) {
+        return {-1, 0, 1};
+    }
+    if (!lighting || lighting->thumbnailScale > 0) {
+        return {0, 0, 0};
+    }
+    const auto instance = static_cast<std::size_t>(d.instance - s.instances_.data());
+    const int sim = instance < s.shadowSimKeys_.size() ? s.shadowSims_.placeOf(s.shadowSimKeys_[instance]) : -1;
+    const auto& slots = s.lampPicks_.slots();
+    constexpr std::size_t kBits = 24;  // whole numbers a float holds
+    std::array<float, 3> bits{0, 0, sim >= 0 ? static_cast<float>(sim + 2) : 1.0f};
+    for (std::size_t i = 0; i < slots.size(); ++i) {
+        if (!slots[i].used || !slots[i].ready) {
+            continue;
+        }
+        const auto isLamp = [&](const scene::ObjectLighting::Light& light) {
+            const Vec3 apart = sub(light.position, slots[i].lamp.position);
+            return light.point && dot(apart, apart) < 1e-4f;
+        };
+        if (std::any_of(lighting->lights.begin(), lighting->lights.end(), isLamp)) {
+            bits[i / kBits] += static_cast<float>(1U << (i % kBits));
+        }
+    }
+    return bits;
+}
+
+SunCasterUniforms FramePlan::sunCasterUniforms(const RendererState& s, const ResourceQuery& q, const Draw& d, bool holes) {
+    SunCasterUniforms u{};
+    u.uvTile[0] = u.uvTile[1] = 1;
+    const scene::Material* m = d.material;
+    if (!m) {
+        return u;
+    }
+    if (m->tiles > 1 && m->tileSpeed > 0) {
+        const double frames = std::floor(s.lotTime_ * m->tileSpeed);
+        u.uvTile[0] = 1.0f / static_cast<float>(m->tiles);
+        u.uvTile[2] = static_cast<float>(frames - std::floor(frames / m->tiles) * m->tiles) * u.uvTile[0];
+    }
+    constexpr float kHairAlpha = 0.5f;
+    u.cut[0] = m->alpha == scene::AlphaMode::Mask ? m->alphaReference : m->blendedHair ? kHairAlpha : 0;
+    u.cut[1] = m->image >= 0 && q.hasImage(m->image) ? 1.0f : 0.0f;
+    u.cut[2] = m->color[3];
+    if (holes && m->mask >= 0 && q.hasImage(m->mask)) {
+        u.mask[0] = 1;
+        u.mask[1] = m->maskMirrored ? 1.0f : 0.0f;
+    }
+    return u;
 }
 
 PoolLight poolLight(const std::array<float, 12>& t, const std::array<float, 6>& box, const Vec3& toSun) {

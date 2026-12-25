@@ -656,6 +656,9 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
     f.extras = drawScene_ && !instancesOnly_;
     f.water = f.extras && gpu_->terrainIndexCount > 0 && gpu_->waterIndexCount > 0 && reflectionReady(width, height);
 
+    if (!picturing_ && !instancesOnly_) {
+        FramePlan::refreshInstanceBlocks(*this, *this);
+    }
     ShadowUniforms shadows = frameShadows(f);
 
     if (picturePools_ != nullptr) {
@@ -666,9 +669,6 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
     opaque.clear();
     layers.clear();
     blended.clear();
-    if (!picturing_ && !instancesOnly_) {
-        FramePlan::refreshInstanceBlocks(*this, *this);
-    }
     FramePlan::collectDraws(*this, *this, f, opaque, layers, blended);
     const Draw* pool = f.extras || picturePools_ != nullptr ? FramePlan::poolWater(blended) : nullptr;
     const Draw* sea = f.extras ? FramePlan::skirtSea(blended) : nullptr;
@@ -708,7 +708,7 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
     const bool film = uiDepth != nullptr;
     const bool censored = f.extras && !picturing_ && collectCensor(f, {0, 0, static_cast<int>(width), static_cast<int>(height), 0});
     drawMainPass(f, film ? film_.scene : target, depthTexture, camera, {opaque, layers, blended, opaqueUniforms, repeated}, shadows,
-                 {smooth, occluded, overDepth, film, censored});
+                 {smooth, occluded, overDepth, smooth && (lampsSeen_ || sunSeen_), film, censored});
     if (film) {
         drawFilm(cmd, target);
         drawSpritesOver(f, target, uiDepth);
@@ -723,6 +723,11 @@ ShadowUniforms SdlGpuRenderer::frameShadows(Frame& f) {
         updateLitGround(f);
         updateSimBalls(f);
     }
+    ShadowUniforms sun{};
+    sunSeen_ = f.extras && !picturing_ && drawSunMap(f, sun);
+    lampValues_ = {};
+    simLampValues_ = {};
+    lampsSeen_ = f.extras && !picturing_ && drawLampMap(f, lampValues_);
     ShadowUniforms shadows = FramePlan::shadowUniforms(*this, f.extras ? drawShadows(f) : 0);
     if (f.extras) {
         std::copy(objectGridArea_.begin(), objectGridArea_.end(), shadows.objectGrid);
@@ -730,6 +735,13 @@ ShadowUniforms SdlGpuRenderer::frameShadows(Frame& f) {
         std::copy(objectFloorsArea_.begin() + 12, objectFloorsArea_.end(), shadows.objectFloors);
         std::copy(litGroundArea_.begin(), litGroundArea_.begin() + 12, &shadows.litGroundToLot[0][0]);
         std::copy(litGroundArea_.begin() + 12, litGroundArea_.end(), &shadows.litGround[0][0]);
+    }
+    if (sunSeen_) {
+        std::copy(std::begin(sun.sunMap), std::end(sun.sunMap), shadows.sunMap);
+        std::copy(std::begin(sun.sunMapToSun), std::end(sun.sunMapToSun), shadows.sunMapToSun);
+        std::copy(std::begin(sun.sunMapSize), std::end(sun.sunMapSize), shadows.sunMapSize);
+        // The objects' pictures give way to it.
+        std::fill(std::begin(shadows.objectGrid), std::end(shadows.objectGrid), 0.0f);
     }
     // A picture of some instances stands apart from the neighborhood, so its water doesn't darken or haze them.
     if (gpu_ && gpu_->terrainVertices && !instancesOnly_) {
@@ -840,8 +852,9 @@ bool SdlGpuRenderer::drawOcclusionPasses(const Frame& f, const std::vector<Draw>
     // leave the same pixels as in the main view, which water and the ground cut away under neighbors'
     // houses don't.
     const bool overDepth = !smooth && !picturing_ && pictureDepth_ == nullptr && shadows.neighborGrounds[0] == 0 &&
-                std::none_of(opaque.begin(), opaque.end(), [](const Draw& d) {
-                    return d.material && (d.material->pondWater || d.material->poolSurface || d.material->skirtSea);
+                std::none_of(opaque.begin(), opaque.end(), [this](const Draw& d) {
+                    return (d.material && (d.material->pondWater || d.material->poolSurface || d.material->skirtSea)) ||
+                           (snowCursor_ && d.instance->snow.byCursor == scene::SnowCover::ByCursor::Solid);
                 });
     shadows.ambientOcclusion[occlusionStrength_ > 0 ? 0 : 1] = 1;
     pushShadows(f, shadows);
@@ -876,7 +889,10 @@ void SdlGpuRenderer::drawMainPass(Frame& f, SDL_GPUTexture* target, SDL_GPUTextu
         drawSky(f, f.pass, sky, skyCamera(f, 1));
     }
 
-    drawList(f, lists.opaque, 0, lists.opaqueUniforms, how.overDepth, lists.repeated);
+    if (how.depthFirst) {
+        drawDepth(f, f.pass, lists.opaque, lists.opaqueUniforms, lists.repeated, smooth_.depthFirst[0], smooth_.depthFirst[1], true);
+    }
+    drawList(f, lists.opaque, 0, lists.opaqueUniforms, how.overDepth || how.depthFirst, lists.repeated);
     if (f.extras && gpu_->terrainVertices) {
         if (gpu_->terrainIndexCount > 0) {
             drawTerrain(f, f.pass, f.viewProjection, false);
@@ -1287,6 +1303,8 @@ const NeighborPool* SdlGpuRenderer::neighborPoolOf(const Draw& d) const {
 void SdlGpuRenderer::pushShadows(const Frame& f, const ShadowUniforms& shadows) {
     shadowsPushed_ = shadows;
     SDL_PushGPUFragmentUniformData(f.cmd, 1, &shadows, sizeof(shadows));
+    SDL_PushGPUFragmentUniformData(f.cmd, 2, &lampValues_, sizeof(lampValues_));
+    SDL_PushGPUFragmentUniformData(f.cmd, 3, &simLampValues_, sizeof(simLampValues_));
 }
 
 // A pool's water surface over the pool's reflection (see pool.vert.hlsl).
@@ -1464,10 +1482,11 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
             continue;
         }
         const bool skinned = d.primitive->skinned;
+        const bool covered = overDepth && (drawing_ != &smooth_ || ready.empty() || FramePlan::depthFirst(d, ready[i]));
         const int kind = m && m->wireframe                     ? (m->wireframeBehind ? kWireframeBehind : kWireframe)
                          : m && m->depthTestOff && blend         ? kNoDepthTest
                          : m && m->overSurface && blend          ? kOverSurface
-                         : overDepth                             ? kOpaqueOverDepth
+                         : covered                               ? kOpaqueOverDepth
                          : d.instance->refusedLook && blend      ? 2
                          : !blend || !m                          ? blend
                          : m->alpha == scene::AlphaMode::Add ? 2
@@ -1476,7 +1495,7 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
                          : m->blendedHair || m->blendWritesDepth ? 4
                                                              : blend;
         const auto& set = f.depthClip ? (skinned ? clippedSkinnedPipelines_ : clippedPipelines_) : (skinned ? drawing_->skinnedScene : drawing_->scene);
-        SDL_GPUGraphicsPipeline* pipeline = run ? drawing_->repeatedScene[m && m->doubleSided ? 1 : 0][overDepth ? 1 : 0] : set[m && m->doubleSided ? 1 : 0][kind];
+        SDL_GPUGraphicsPipeline* pipeline = run ? drawing_->repeatedScene[m && m->doubleSided ? 1 : 0][covered ? 1 : 0] : set[m && m->doubleSided ? 1 : 0][kind];
         if (pipeline != bound) {
             SDL_BindGPUGraphicsPipeline(f.pass, pipeline);
             bound = pipeline;
@@ -1501,13 +1520,14 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
             samplers[k] = {textureFor(u.samplers[k].texture), samplerFor(u.samplers[k].sampler)};
         }
         samplers[u.samplers.size()] = {shadowBlurred_, shadowSampler_};
-        samplers[u.samplers.size() + 1] = {objectPictures_, shadowSampler_};
+        samplers[u.samplers.size() + 1] = sunSeen_ ? SDL_GPUTextureSamplerBinding{sunMap_.depth, shadowPoint_} : SDL_GPUTextureSamplerBinding{objectPictures_, shadowSampler_};
         samplers[u.samplers.size() + 2] = {objectPlaces_, shadowPoint_};
         samplers[u.samplers.size() + 3] = {objectGrid_, shadowPoint_};
         // Only a pool-style sea, not in the original game, reads the tile's smaller levels.
         samplers[u.samplers.size() + 4] = {causticsTile_, m && m->caustics == 4 ? sampler_ : causticsSampler_};
         const NeighborPool* const pool = neighborPoolOf(d);
-        samplers[u.samplers.size() + 5] = {pool ? pool->map : poolShadow_, shadowPoint_};
+        // The lamps' map takes the pools' place on anything without caustics.
+        samplers[u.samplers.size() + 5] = {pool ? pool->map : lampsSeen_ && u.fragment.wallMask[3] > 0 ? lampMap_.depth : poolShadow_, shadowPoint_};
         if (pool) {
             ShadowUniforms own = shadowsPushed_;
             std::copy(pool->light.texture.m.begin(), pool->light.texture.m.end(), own.poolShadow);

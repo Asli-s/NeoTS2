@@ -3,6 +3,7 @@
 // the plan out with its own calls.
 #pragma once
 
+#include "render/lamp_shadows.hpp"
 #include "render/math.hpp"
 #include "render/mesh_pack.hpp"
 #include "render/shared_state.hpp"
@@ -71,11 +72,11 @@ struct FragmentUniforms {
     float shadowReceiver[4];  // x: 1 when Sims' projected shadows fall on it, y: its level, z: 1 to fade them by the light map, w: 1 for a floor
     float caustics[4];        // x: 1 for a pool floor, 2 for a pool wall, 3 for the caustics alone over a pond's ground, 0 for none (see scene::Material), yzw: the texture light
     float neighborLight[4];   // w: 2 for the ground around the lot, which leaves out the neighbors' real houses' lots
-    float wallMask[4];        // x: 1 when a wall mask cuts it, y: 1 when the mask runs the other way along u (see scene::Material::mask)
+    float wallMask[4];        // x: 1 when a wall mask cuts it, y: 1 when the mask runs the other way along u (see scene::Material::mask), z: the bits of the other shadow lamps (see skinLight), w: 1 when lamps' shadows and light through windows may fall on it, for a Sim with views of its own 2 plus its place
     float terrainTexture[4];  // x: 1 for terrain, y: 1 with a detail texture, z: its repeats (see scene::Material::terrain), w: 1 to hide how the texture itself repeats
     float underwaterShade[4];  // x: 1 when darkened below the water (see scene::Material::partlyUnderwater), y: 1 when hazed under a pool-style sea, z: 1 for the ground lot view hazes
     float skirtLamps[3][4];    // a lot skirt's lamp light from the light map: its coordinates' rows, then x the gain (see scene::Instance::skirtLampMap)
-    float skinLight[4];        // x: 1 to light it as skin (see IRenderer::setSoftSkinLight), y: 1 when its texture's alpha is how much is skin, z: 1 for an alien's
+    float skinLight[4];        // x: 1 to light it as skin (see IRenderer::setSoftSkinLight), y: 1 when its texture's alpha is how much is skin, z: 1 for an alien's, w: the bits of the first 24 shadow lamps lighting it, -1 for all of them (0 for none)
     float highlight[4];        // x: 1 for a highlighted floor tile, 2 for a wall tile (0: none), y: its grey (see TileHighlight)
     float highlightToTile[2][4];  // the scene to the tile's u and v, 0 to 1 across it
     float streetShadow[2][4];     // see IRenderer::setStreetShadow
@@ -88,6 +89,7 @@ struct FragmentUniforms {
     float snowTint[4];     // rgb: see scene::snowTint, w: see scene::snowLeastSun
     float shimmer[4];      // xyz: the direction to the light the snow's glints catch, w: how strong they are (see IRenderer::setSnowShimmer)
     float shimmerEye[4];   // xyz: the camera's position
+    float sunSplit[4];     // rgb: the sun's light in the light map, w: 1 when the sun's view shades it, 2 for a neighbor's ground, 3 for a thing in a room, whose lights hold no sun, rgb then the sun's light on things outdoors (see Shadows::sunLight)
 };
 
 // The shaders' constant buffers pack in 16-byte rows, so these must match them field for field.
@@ -148,9 +150,38 @@ struct ShadowUniforms {
     // none).
     float litGroundToLot[3][4];
     float litGround[4][4];
+    // What the sun sees (see SunView): the world to its texture coordinates and depth, toward the sun,
+    // and its size in texels (0 for none) with how far a surface is moved out along its normal and
+    // toward the sun, so that it doesn't shade itself.
+    float sunMap[16];
+    float sunMapToSun[4];
+    float sunMapSize[4];
 };
 static_assert(sizeof(ShadowUniforms) % 16 == 0 && offsetof(ShadowUniforms, shade) == 1280 && offsetof(ShadowUniforms, objectGrid) == 1296 &&
               offsetof(ShadowUniforms, poolShadow) == 1312 && offsetof(ShadowUniforms, poolSun) == 1440);
+
+// The lamps casting shadows (see LampPicks): each one's place with the height of its storey's floor, its
+// colour with its falloff, for a spot light the way back up its beam with its cone's outer edge (a
+// cosine), both times its strength on floors over that on things, then one over the cone's soft width
+// (over the same), for others floorColor, floorFade and floorRest in their place, 1 for a spot light plus 2 with a window near, how much of its shadows show
+// and how far it lights things.
+struct LampUniforms {
+    float lampPlaces[kShadowLamps][4];
+    float lampColors[kShadowLamps][4];
+    float lampAxes[kShadowLamps][4];
+    float lampCones[kShadowLamps][4];
+    float lampMap[4];  // x: the texels a side of each view, y: how far their shadows reach, zw: rows and blocks (see LampLayout)
+    std::uint32_t lampWindows[kShadowLamps][kWindowViews];  // see windowsInView
+};
+// A shader reads no farther than this into its values with Vulkan.
+static_assert(sizeof(ShadowUniforms) <= 4096 && sizeof(LampUniforms) <= 4096);
+
+// The views of single Sims (see ShadowSims), a Sim's kSimLamps after each other.
+struct SimLampUniforms {
+    float views[kShadowSims * kSimLamps][3][4];  // see CloseView::rows, the first one's w: its lamp's place plus 1 (0 for none)
+    float simMap[4];                             // x: the texels a side of each, y: where they start down the lamps' map, zw: that map's size
+};
+static_assert(sizeof(SimLampUniforms) <= 4096);
 
 // The lot objects' pictures from the sun: an atlas of kObjectTilesAcross square tiles of
 // simshadows::kResolution texels, each picture in the corner of its tile.
@@ -261,6 +292,25 @@ constexpr unsigned kPoolShadowMap = 1024;
 struct PoolLight {
     Mat4 clip, texture, toLot;
 };
+// The sun's view of the played lot, for Sun Shadows at Realistic (not in the original game). `clip` takes
+// the world to its clip space, `texture` to its texture coordinates and depth.
+constexpr unsigned kSunMap = 4096;
+struct SunView {
+    Mat4 clip, texture;
+    Vec3 toSun{};
+    float texel = 0;  // a texel's side in the world
+};
+// Looking along the sun at the box around `points`, `margin` wider to each side. A caster nearer the
+// sun than the box counts as standing at its near side. None without points or with a broken one.
+std::optional<SunView> sunView(std::span<const Vec3> points, const Vec3& toSun, float margin);
+
+// What a surface that blocks the sun is drawn with (see sun_caster.frag.hlsl).
+struct SunCasterUniforms {
+    float uvTile[4];
+    float cut[4];   // x: the least alpha drawn (0 for all), y: 1 with a texture, z: the material's alpha, w: 1 to let light through see-through hair
+    float mask[4];  // x: 1 when a wall mask cuts it, y: 1 when the mask runs the other way along u
+};
+
 PoolLight poolLight(const std::array<float, 12>& lotPlace, const std::array<float, 6>& box, const Vec3& toSun);
 
 // What draws the caustics tile: the flipbook's frame (column, row) out of 8 by 4, and its colour.
@@ -433,6 +483,11 @@ struct FramePlan {
     // Makes the instance boxes that are missing or out of date (see RendererState::instanceBlocks_).
     static void refreshInstanceBlocks(RendererState& state, const ResourceQuery& resources);
     // Makes this frame's boxes around posed Sims (see RendererState::skinBoxes_).
+    // About where a posed Sim's part is, from its joints. Unlike the boxes above a vertex may stand out of it.
+    struct PartBox {
+        Vec3 low{}, high{};
+    };
+    static std::optional<PartBox> posedPartBox(const RendererState& state, const ResourceQuery& resources, std::size_t index);
     static void refreshSkinBoxes(RendererState& state, const std::vector<GpuMesh>& meshes);
     // The mesh instance `i` is drawn with: its own, or its detailed one (see IRenderer::setDetailedTrees).
     static int meshShown(const RendererState& state, const std::vector<GpuMesh>& meshes, std::size_t i);
@@ -449,6 +504,9 @@ struct FramePlan {
     // material adds that pass for a fading object unless the material is alpha-tested or adds its
     // colour, or its name holds "book", "teddybear" or "bed". A refused object always has it.
     static bool writesDepthFirst(const Draw& d);
+    // Whether an opaque surface's depth can be drawn before it. Not water, the ground cut away under neighbors'
+    // houses, nor clothes whose alpha is how much skin shows, which would leave other pixels.
+    static bool depthFirst(const Draw& d, const DrawUniforms& u);
     // Turns a cel-shaded draw's uniforms into its outline's: pushed out by the outline's width and
     // in its colour.
     static void makeCelOutline(DrawUniforms& u, const scene::CelShade& cel, float nearZ);
@@ -474,6 +532,26 @@ struct FramePlan {
     // What casts the pools' shadow for their caustics, as the game draws it: lot objects and Sims, and
     // the pool's own floor and walls, wherever they reach the sun's view `clip`.
     static void poolCasters(const RendererState& state, const ResourceQuery& resources, const Mat4& clip, std::vector<Draw>& out);
+    // The played lot as the sun sees it, none with Sun Shadows at Classic or the sun's shadows off.
+    static std::optional<SunView> lotSunView(const RendererState& state, const ResourceQuery& resources);
+    // What blocks the sun in that view: everything in setSunCasters but glass and ground shadows.
+    static void sunCasters(const RendererState& state, const ResourceQuery& resources, const Mat4& clip, std::vector<Draw>& out);
+    // What can cast a shadow from the picked lamps, with its box in the world.
+    struct LampCaster {
+        Draw draw;
+        Vec3 low{}, high{};
+        bool building = false;  // walls that stop the lot's own light, floors, roofs, doors and windows
+        bool window = false;    // a wall between a room and the outdoors with a window's hole in it
+        bool door = false;      // a wall with a door's or arch's hole in it
+        std::array<float, 3> outdoorSide{};  // the wall's, as scene::Instance::outdoorSide but in the world
+        // Whether a lamp's light gets through its holes. Windows only let it out, as the lot's own light has
+        // the rest. An arch lets it through both ways, and a closed door's leaf holds it back.
+        [[nodiscard]] bool letsThrough(const Vec3& lamp) const {
+            return door || (window && lamp[0] * outdoorSide[0] + lamp[1] * outdoorSide[1] < outdoorSide[2]);
+        }
+    };
+    static void lampCasters(const RendererState& state, const ResourceQuery& resources, std::vector<LampCaster>& out);
+    static SunCasterUniforms sunCasterUniforms(const RendererState& state, const ResourceQuery& resources, const Draw& d, bool holes = true);
 
     // The Sims casting projected shadows this frame, at most kMaxShadowCasters (the rest cast none).
     // Each one's skinned primitives that can be drawn, in its tile's order.
@@ -492,6 +570,13 @@ private:
     static bool atNight(const RendererState& state);
     // Whether a material shown only by day or only at night shows in the lighting drawn now.
     static bool shownNow(const RendererState& state, const scene::Material& m);
+    // Whether the sun's view shades a surface. A neighbor's house keeps the shadows in its light maps.
+    static bool sunShades(const RendererState& state, const Draw& d);
+    // Every primitive of setSunCasters that blocks light, given to `take` with its instance's number.
+    template <typename Take>
+    static void eachCaster(const RendererState& state, const ResourceQuery& resources, const Take& take);
+    // Which of the picked lamps light a draw, a bit each.
+    static std::array<float, 3> shadowLampBits(const RendererState& state, const Draw& d, const FragmentUniforms& fu, const scene::ObjectLighting* lighting);
     static void setLights(const RendererState& state, DrawUniforms& u, const Draw& d, const scene::ObjectLighting& l, bool skirt, bool roof,
                           bool bumped);
     static void setMaterial(const RendererState& state, const ResourceQuery& resources, DrawUniforms& u, const FrameView& f, const Draw& d,

@@ -649,6 +649,9 @@ bool layRug(Scene& scene, Instance& instance, int texinfo, int texture, int own,
         return true;
     }
     instance.lightMap = lightMap;
+    if (static_cast<std::size_t>(instance.level) < scene.lightMaps->floorIncidence.size()) {
+        instance.incidenceMap = scene.lightMaps->floorIncidence[static_cast<std::size_t>(instance.level)];
+    }
     instance.lightMapGain = 1.6f;
     instance.lightMapOnly = true;
     return true;

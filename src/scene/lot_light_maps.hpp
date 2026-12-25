@@ -46,7 +46,12 @@ struct Sunlight {
     std::function<std::array<float, 3>(float x, float y)> terrainNormal;
     // The shadow with the ground around the lot (lotshadow::around), for the lot skirt.
     const lotshadow::Grid* around = nullptr;
+    // Sun Shadows at Realistic (not in the original game): the sun reaches every spot outdoors, and the
+    // alpha is how much each faces it, 0 indoors, for the renderer to take away where it is blocked.
+    bool apart = false;
 };
+// The sun's light on a light map's texel that faces it, for taking it away again.
+std::array<float, 3> sunLight(const lightmaptexels::Outdoor& outdoor);
 // Fills a lot scene's light maps (Scene::lightMaps, laid out by addLot) with the lot's worked-out
 // light, texel for texel as the game's lighting manager writes its textures: the floors of each
 // level and each wall face, with the unlit room light and the outdoor sunlight added (shaded by

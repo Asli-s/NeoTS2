@@ -24,9 +24,12 @@ namespace app {
 
 // What Graphics options change in a lot's light from the next time it is worked out: the buildings'
 // sun shadow over the lot (heightMapShadows, off with Shadows Off) and light through windows
-// (portalLighting, off at Low Lighting Quality).
+// (portalLighting, off at Low Lighting Quality). With `sunApart` (Sun Shadows at Realistic, not in the
+// original game) a played lot's light keeps the sun apart (see lotlightmaps::Sunlight::apart).
+// With `lampShadows` (Lamp Shadows, not in the original game) the scene is given its lit lamps.
 struct LotLightOptions {
-    bool sunShadow = true, portals = true;
+    bool sunShadow = true, portals = true, sunApart = false, lampShadows = false;
+    bool operator==(const LotLightOptions&) const = default;
 };
 void setLotLightOptions(const LotLightOptions& options);
 

@@ -5,6 +5,7 @@
 #include "scene/lit_ground.hpp"
 #include "scene/object_shadow.hpp"
 #include "scene/particle_quads.hpp"
+#include "scene/scene.hpp"
 
 #include <array>
 #include <cstddef>
@@ -69,6 +70,14 @@ struct Shadows {
     Vec3 toSun{0, 0, 1};                  // the lighting state's sun line, toward the sun
     std::array<float, 3> shade{1, 1, 1};  // what a shadow multiplies the ground by (see simshadows::shade)
     int groundLevel = 0;                  // the level of the lot's terrain
+    // Sun Shadows at Realistic: the sun's light in the lot's light maps (see scene::Scene::ShadowLook).
+    // The sun's shadows are then drawn from what it sees, in place of the outdoor pictures here.
+    std::optional<std::array<float, 3>> sunLight;
+    // The ceilings it is drawn with besides the scene, sent again only when they change, and their place.
+    std::shared_ptr<const std::vector<std::array<float, 3>>> ceilings;
+    scene::Transform ceilingPlace;
+    // Lamp Shadows: the lamps lit now, null with it off.
+    std::shared_ptr<const std::vector<scene::ShadowLamp>> lamps;
     // The lot objects' shadows from the sun. Their pictures are drawn again only when this changes.
     std::shared_ptr<const scene::objectshadow::Layout> objects;
     // The lot's lit ground for bounce light (not in the original game), sent again only when this changes.

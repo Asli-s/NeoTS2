@@ -1804,6 +1804,27 @@ void indoorLightStaysSafeOnBadData() {
     CHECK(stack.runs[0].segments[0].halves[0][2].r > 0);
     auto plain = testWall();
     CHECK(walllight::light(plain, {lamp}, nullptr, nullptr));
+    walllight::Walls storeys;
+    for (int level = 0; level < 3; ++level) {
+        walllight::Run run;
+        run.level = level;
+        run.room = 1;
+        walllight::Segment s;
+        s.x1 = 1;
+        s.up = level < 2 ? walllight::Link{level + 1, 0} : walllight::Link{};
+        s.down = level > 0 ? walllight::Link{level - 1, 0} : walllight::Link{};
+        for (auto& half : s.halves) {
+            half.fill(walllight::pack({level == 1 ? 0.8f : 0.0f, 0, 0}));
+        }
+        run.segments.push_back(s);
+        storeys.runs.push_back(run);
+    }
+    std::set<int> reached;
+    walllight::carryPastStoreys(storeys, [](float, float, int level) { return level == 1; }, reached);
+    CHECK(reached == std::set<int>{2});
+    const auto& above = storeys.runs[2].segments[0].halves[0];
+    CHECK(above[5].r > above[4].r && above[1].r > above[0].r && above[0].r > 0 && above[5].r < storeys.runs[1].segments[0].halves[0][0].r);
+    CHECK(storeys.runs[0].segments[0].halves[0][0].r == 0);
     auto floor = testFloor(4, 4);
     CHECK(floorlight::light(floor, {lamp}, nullptr));
 }
@@ -1895,6 +1916,27 @@ void incidenceMapsFollowTheGame() {
     CHECK(ts2::scene::incidenceMap(ts2::scene::Image{1, 4, std::vector<std::uint8_t>(16, 0)}, 100, 1).rgba.empty());
     CHECK(ts2::scene::incidenceMap(ts2::scene::Image{2, 2, std::vector<std::uint8_t>(3, 0)}, 100, 1).rgba.empty());
     CHECK(ts2::scene::incidenceMap(even, 0, 1).rgba.empty());
+}
+
+void roomsAreClosedToTheSunAbove() {
+    using namespace ts2::scene;
+    lotshadow::Inputs in;
+    in.width = in.height = 3;
+    in.levels = 3;
+    in.corner = [](int, int, int level) { return 3.0f * static_cast<float>(level); };
+    const auto rooms = [](int level, float x, float y) -> std::int16_t {
+        const bool below = level == 0 && x > 0 && x < 2 && y > 0 && y < 1;
+        const bool above = level == 1 && x > 0 && x < 1 && y > 0 && y < 1;
+        return below || above ? 1 : 0;
+    };
+    const auto closed = lotshadow::ceilings(in, rooms, {});
+    CHECK(closed.size() == 2 * 4 * 3);
+    for (const auto& p : closed) {
+        CHECK(p[2] > 5.9f && p[2] < 6 ? p[0] <= 1 : p[2] > 2.9f && p[2] < 3 && p[0] >= 1 && p[0] <= 2);
+        CHECK(p[1] >= 0 && p[1] <= 1);
+    }
+    CHECK(lotshadow::ceilings(in, rooms, [](int x, int) { return x == 1; }).size() == 4 * 3);
+    CHECK(lotshadow::ceilings(in, {}, {}).empty());
 }
 
 // The ground's normals come from the lot's own triangles only: a flat lot faces straight up to its
@@ -2283,6 +2325,7 @@ void wallsStandInALampsWay() {
 
 std::vector<Test> lightingTests() {
     return {
+        {"Rooms are closed to the sun above", roomsAreClosedToTheSunAbove},
         {"Per-pixel lights follow the shader scripts", perPixelLightsFollowTheShaderScripts},
         {"Corners behind curved pool walls are blended", cornersBehindCurvedPoolWallsAreBlended},
         {"Incidence maps follow the game", incidenceMapsFollowTheGame},

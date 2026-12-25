@@ -448,6 +448,9 @@ public:
     // The ground under the cursor. A lot's deep snow within a tile of it gets more see-through towards it.
     // Instances with SnowCover::ByCursor::SeeThrough draw that part, and those with Solid the rest. None by default.
     virtual void setSnowCursor(std::optional<std::array<float, 3>> ground) = 0;
+    // Sun Shadows at Realistic: which instances block the sun, whatever the view hides (see
+    // Shadows::sunLight). None by default.
+    virtual void setSunCasters(std::vector<std::uint8_t> casters) = 0;
     // Not in the original game: the picture the lot skirt takes the neighbors' houses' shadow from.
     // `image`'s alpha is how much sun gets through, and `rows` map a scene point to its coordinates.
     // -1 for none, the default.

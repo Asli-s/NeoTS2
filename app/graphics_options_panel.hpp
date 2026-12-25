@@ -67,6 +67,12 @@ public:
         bool realisticWater = false;
         // Not in the original game: the game's skies recoloured (see ts2::scene::recolourRealisticSky).
         bool realisticSky = false;
+        // Not in the original game: the sun's shadows on the played lot drawn from what the sun sees
+        // (Sun Shadows).
+        bool realisticShadows = false;
+        // Not in the original game: the lamps that matter most in view cast the shadows of things and
+        // Sims (Lamp Shadows).
+        bool lampShadows = false;
         // Not in the original game: the neighborhood ground's paints drawn finer (Terrain Detail), an
         // index into the panel's steps, 0 for the game's own.
         int terrainDetail = 0;

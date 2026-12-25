@@ -112,6 +112,38 @@ void setLightsByType(bool on) { gLightsByType = on; }
 
 bool lightsByType() { return gLightsByType; }
 
+std::vector<ShadowLamp> shadowLamps(const std::vector<LampLight>& lamps, float cutoff, float floorThreshold, float insideAmbient, float outsideAmbient) {
+    std::vector<ShadowLamp> out;
+    for (const auto& lamp : lamps) {
+        const auto points = pointLights({}, {lamp}, cutoff);
+        if (lamp.object != 0 && !points.empty()) {
+            ShadowLamp& s = out.emplace_back();
+            static_cast<ObjectLighting::Light&>(s) = points.front().light;
+            s.key = std::uint64_t{lamp.object} << 32 | lamp.node;
+            s.object = lamp.object;
+            s.brightness = points.front().strength;
+            s.above = lamp.above;
+            s.floorColor = lamp.floorColor;
+            if (lamp.spot && lamp.room == 0) {
+                for (float& c : s.floorColor) {
+                    c *= std::clamp(1 - outsideAmbient, 0.0f, 1.0f);  // a beam fills what the ambient leaves
+                }
+            }
+            const float step = lamp.floorFalloff * floorThreshold;  // see floorlight::light
+            if (!lamp.spot && step > 0 && std::isfinite(step)) {
+                const float rest = 0.01f * (1 + step) / step;
+                s.floorFade = 2 * std::log1p(step);
+                s.floorRest = rest - (lamp.room == 0 ? outsideAmbient : insideAmbient);
+                const float start = std::exp(std::min(s.floorFade * std::max(lamp.floorReach, 0.0f), 8.0f));
+                for (float& c : s.floorColor) {
+                    c = std::max(c - rest, 0.0f) * start;
+                }
+            }
+        }
+    }
+    return out;
+}
+
 std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>& portals, const std::vector<LampLight>& lamps, float cutoff,
                                     const std::shared_ptr<const LightBlockers>& blockers) {
     std::vector<PointLight> out;

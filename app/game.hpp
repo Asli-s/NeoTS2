@@ -1359,6 +1359,9 @@ private:
     // The lot's instances shown this frame: those its view shows, less the neighborhood's
     // decorations when the Decorations option is off.
     std::vector<std::uint8_t> lotShown() const;
+    std::vector<std::uint8_t> lotShown(const ts2::scene::View& view) const;
+    // What blocks the sun for Sun Shadows at Realistic: the whole lot, whatever the view hides or fades.
+    std::vector<std::uint8_t> sunCasters() const;
     // Shows or hides the neighbors' lots and the neighborhood's decorations around the lot at once,
     // as the game does when a Lot View Option changes.
     void applyLotViewOptions();
@@ -1517,7 +1520,7 @@ private:
     int uiPercent_ = 100;  // the UI Size asked for, which uiScale_ may lower to fit the window
     // Realistic ponds and sea, both from the Graphics options' Water (or --pool-style-ponds and
     // --pool-style-sea), read by the next lot or neighborhood built.
-    bool realisticPonds_ = false, realisticSea_ = false, realisticSky_ = false;
+    bool realisticPonds_ = false, realisticSea_ = false, realisticSky_ = false, realisticShadows_ = false, lampShadows_ = false;
     bool hoodSea_ = false;                 // the realistic sea the neighborhood's scene was built with
     bool hoodPonds_ = false;               // and ponds, which its lots' ponds take with the sea
     // Whether the neighborhood's scene was built with other water than chosen now.

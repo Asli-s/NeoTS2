@@ -414,9 +414,22 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
                 const auto color = attrs && attrs->color ? *attrs->color : own ? own->color : std::array<float, 3>{1, 1, 1};
                 objectlights::LampLight light;
                 light.room = room;
+                light.object = lit.id;
+                light.node = static_cast<std::uint32_t>(n);
                 light.position = p;
+                if (const float floor = lamps.floorHeight ? lamps.floorHeight(lamplights::levelAt(lamps, p[0], p[1], p[2]), p[0], p[1]) : 0.0f; std::isfinite(floor)) {
+                    light.above = std::max(p[2] - floor, 0.0f);
+                }
                 const float scale = intensity * mod.practicalStrength * strength;
                 light.color = {color[0] * scale, color[1] * scale, color[2] * scale};
+                if (source) {
+                    const auto& spread = out.lamps[*source];
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        light.floorColor[c] = spread.color[c] * spread.floorIntensity;
+                    }
+                    light.floorFalloff = spread.falloff;
+                    light.floorReach = (std::fabs(spread.x1 - spread.x0) + std::fabs(spread.y1 - spread.y0)) / 4;
+                }
                 light.falloff = (attrs && attrs->falloffRate ? *attrs->falloffRate : own ? own->falloffRate : 1.0f) * mod.practicalFalloff;
                 if (own && own->kind == "cSpotLight") {
                     constexpr float kRadians = 3.14159265358979f / 180;

@@ -668,7 +668,7 @@ target_link_libraries(ts2scene PUBLIC ts2content PRIVATE ts2sim project_warnings
 # What every renderer shares, apart from any graphics API: the CPU side of a scene, culling and
 # draw order, and the numbers each draw's shaders are given.
 add_library(ts2renderplan src/render/frame_plan.cpp src/render/mesh_pack.cpp src/render/shared_state.cpp src/render/system_cards.cpp
-            src/render/terrain_mesh.cpp src/render/censor_cells.cpp)
+            src/render/terrain_mesh.cpp src/render/censor_cells.cpp src/render/lamp_shadows.cpp)
 target_link_libraries(ts2renderplan PUBLIC ts2scene PRIVATE project_warnings)
 
 if(NEOTS2_FUZZ)
@@ -947,7 +947,7 @@ else()
             set(metal_define -DNEOTS2_METAL=1)
         endif()
         if(sdlgpu_enabled)
-        foreach(shader ao_depth.frag ao_solid.frag ao.frag ao_blur.frag ao_halfdepth.frag ao_upsample.frag bounce.frag bounce_up.frag scene.vert scene_repeated.vert skinned.vert scene.frag ui.vert ui.frag particle.vert particle.frag terrain.vert terrain.frag sky.vert sky.frag water.vert water.frag pool.vert pool.frag sea.vert sea.frag pond.vert pond.frag mirror.vert mirror.frag caustics.frag pool_shadow.frag road.vert road.frag imposter.vert imposter.frag shadow_caster.frag shadow_blur.frag object_blur.frag film_blur.frag film_bloom.frag film_view.frag)
+        foreach(shader ao_depth.frag ao_solid.frag ao.frag ao_blur.frag ao_halfdepth.frag ao_upsample.frag bounce.frag bounce_up.frag scene.vert scene_repeated.vert skinned.vert scene.frag ui.vert ui.frag particle.vert particle.frag terrain.vert terrain.frag sky.vert sky.frag water.vert water.frag pool.vert pool.frag sea.vert sea.frag pond.vert pond.frag mirror.vert mirror.frag caustics.frag pool_shadow.frag sun_caster.frag road.vert road.frag imposter.vert imposter.frag shadow_caster.frag shadow_blur.frag object_blur.frag film_blur.frag film_bloom.frag film_view.frag)
             if(shader MATCHES "vert$")
                 set(profile vs_6_0)
             else()
@@ -1058,7 +1058,7 @@ else()
         target_link_libraries(ts2render PUBLIC ts2renderplan ts2platform PRIVATE project_warnings)
         if(sdlgpu_enabled)
             target_sources(ts2render PRIVATE src/render/renderer.cpp src/render/renderer_pipelines.cpp src/render/renderer_scene.cpp
-                           src/render/renderer_upload.cpp src/render/upload_pass.cpp src/render/gpu_report.cpp src/render/renderer_draw.cpp src/render/renderer_object_shadows.cpp src/render/renderer_occlusion.cpp src/render/renderer_film.cpp src/render/renderer_inset.cpp src/render/renderer_censor.cpp)
+                           src/render/renderer_upload.cpp src/render/upload_pass.cpp src/render/gpu_report.cpp src/render/renderer_draw.cpp src/render/renderer_object_shadows.cpp src/render/renderer_sun_shadows.cpp src/render/renderer_lamp_shadows.cpp src/render/renderer_occlusion.cpp src/render/renderer_film.cpp src/render/renderer_inset.cpp src/render/renderer_censor.cpp)
             target_link_libraries(ts2render PUBLIC SDL3::SDL3)
             target_compile_definitions(ts2render PUBLIC NEOTS2_SDLGPU=1)
         endif()

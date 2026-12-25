@@ -261,10 +261,13 @@ struct Options {
     bool wallBumps = true;
     bool poolStylePonds = false;  // lots' ponds drawn like pools (--pool-style-ponds)
     int bench = 0;  // frames to time before the shot (--bench)
+    bool sunShadows = false;  // Sun Shadows at Realistic (--sun-shadows)
+    bool lampShadows = false;  // Lamp Shadows on (--lamp-shadows)
     std::string lightState;  // a lighting state to light the lot with, in place of its clock's
     int hour = -1, minute = 0;  // the lot's clock to start from (--clock), -1 for the saved one
     std::optional<std::uint32_t> seed;  // the neighborhood ground's variants (--seed), random when empty
     bool topDown = false;  // the shot looks straight down on the 64 tiles square a lot imposter's ground shows
+    int smoothEdges = 1;  // samples a pixel (--smooth-edges)
     float ambientOcclusion = 0;  // how dark corners and contacts are drawn (--ambient-occlusion), 0 for not at all
     bool occlusionFullSize = false;  // ambient occlusion at the view's full size (--full-size-occlusion), not half
     ts2::render::Backend backend = ts2::render::defaultBackend();  // what draws (--renderer)
@@ -286,6 +289,8 @@ bool parseOptions(int argc, char** argv, Options& o) {
             o.topDown = true;
         } else if (arg == "--ambient-occlusion" && i + 1 < argc) {
             o.ambientOcclusion = std::stof(argv[++i]);
+        } else if (arg == "--smooth-edges" && i + 1 < argc) {
+            o.smoothEdges = std::stoi(argv[++i]);
         } else if (arg == "--full-size-occlusion") {
             o.occlusionFullSize = true;
         } else if (arg == "--numbers" && i + 1 < argc) {
@@ -343,6 +348,10 @@ bool parseOptions(int argc, char** argv, Options& o) {
         } else if (arg == "--wall-bumps" && i + 1 < argc && std::string_view(argv[i + 1]) == "off") {
             o.wallBumps = false;
             ++i;
+        } else if (arg == "--sun-shadows") {
+            o.sunShadows = true;
+        } else if (arg == "--lamp-shadows") {
+            o.lampShadows = true;
         } else if (arg == "--bench" && i + 1 < argc) {
             o.bench = std::clamp(std::stoi(argv[++i]), 0, 100000);
         } else if (arg == "--seed" && i + 1 < argc) {
@@ -606,7 +615,7 @@ int main(int argc, char** argv) {
     }
     if (!parsed) {
         std::fprintf(stderr, "Usage: neots2 <install folder> <lot.package> [--shot <out.png> [yaw pitch distance]]\n"
-                             "              [--walls up|cutaway|down] [--level n] [--target x y z] [--roofs off] [--bench frames]\n"
+                             "              [--walls up|cutaway|down] [--level n] [--target x y z] [--roofs off] [--sun-shadows] [--lamp-shadows] [--bench frames]\n"
                              "              [--light-state <name>] [--bounce-light]\n");
         return 1;
     }
@@ -645,6 +654,7 @@ int main(int argc, char** argv) {
             }
             const auto stats = ts2::scene::addLot(builder, lot, utf8Path(argv[2]));
             lightState = options.lightState.empty() ? app::savedLightingState(assets.lighting(), lot) : options.lightState;
+            app::setLotLightOptions({.sunApart = options.sunShadows, .lampShadows = options.lampShadows});
             lightBase = app::lightLot(assets, builder.scene(), lot, utf8Path(argv[2]), lightState);
             ts2::diag::info(std::format("{} objects, {} walls, {} roofs, {} terrain paints", stats.objects, stats.walls, stats.roofs,
                                         stats.terrainPaints));
@@ -679,6 +689,7 @@ int main(int argc, char** argv) {
         {
             const auto rendererOwner = app::openRenderer(window, options.backend, windowOptions, shaders, shot);
             ts2::render::IRenderer& renderer = *rendererOwner;
+            renderer.setSmoothEdges(options.smoothEdges);
             renderer.setAmbientOcclusion(options.ambientOcclusion);
             renderer.setAmbientOcclusionHalfSize(!options.occlusionFullSize);
             renderer.setBumpMapping(options.bumpMapping);
@@ -775,6 +786,11 @@ int main(int argc, char** argv) {
                 view.eyeHeight = orbit.camera().eye[2];
                 view.eye = std::array<float, 2>{orbit.camera().eye[0], orbit.camera().eye[1]};
                 renderer.show(ts2::scene::visibleInstances(scene, view));
+                if (options.sunShadows || options.lampShadows) {
+                    ts2::scene::View whole;
+                    whole.level = ts2::scene::everyLevel(scene);
+                    renderer.setSunCasters(ts2::scene::visibleInstances(scene, whole));
+                }
                 auto camera = orbit.camera();
                 if (options.fov > 0) {
                     camera.fovX = 0;

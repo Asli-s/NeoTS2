@@ -3,6 +3,7 @@
 #pragma once
 
 #include "render/irenderer.hpp"
+#include "render/lamp_shadows.hpp"
 
 #include <array>
 #include <cstddef>
@@ -65,6 +66,7 @@ public:
     void setSoftSkinLight(bool on) override { softSkinLight_ = on; }
     void setSnowShimmer(bool on) override { snowShimmer_ = on; }
     void setSnowCursor(std::optional<std::array<float, 3>> ground) override { snowCursor_ = ground; }
+    void setSunCasters(std::vector<std::uint8_t> casters) override { sunCasters_ = std::move(casters); }
     void setStreetShadow(int image, const std::array<std::array<float, 4>, 2>& rows) override {
         streetShadow_ = image;
         streetShadowRows_ = rows;
@@ -200,6 +202,12 @@ protected:
     bool softSkinLight_ = false;
     bool snowShimmer_ = false;
     std::optional<std::array<float, 3>> snowCursor_;
+    std::vector<std::uint8_t> sunCasters_;
+    LampPicks lampPicks_;     // the lamps casting shadows
+    ShadowSims shadowSims_;
+    std::vector<std::uint32_t> shadowSimKeys_;  // which Sim each instance is a part of (see ShadowSims::Sim::key), 0 for none
+    bool lampsSeen_ = false;  // this frame draws their shadows
+    bool sunSeen_ = false;  // this frame's sun shadows are drawn from what the sun sees
     int streetShadow_ = -1;
     std::array<std::array<float, 4>, 2> streetShadowRows_{};
     std::uint32_t highlightObject_ = 0;

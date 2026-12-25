@@ -444,6 +444,10 @@ struct Instance {
     // end to its middle.
     std::uint8_t loweredEnds = 0;
     std::vector<int> walls;
+    // A wall between a room and the outdoors: a point (x, y) on its own axes is on the outdoor side where
+    // x times the first plus y times the second is more than the third. All 0 for other walls.
+    std::array<float, 3> outdoorSide{};
+    bool halfWall = false;  // a half wall's painted part, which the lot's own light goes through
     // An awning: on the storey looked at it shows only with the walls up.
     bool needsWallsUp = false;
     // A half wall's rails and posts, and a greenhouse wall above its foot: gone on the storey looked at
@@ -887,6 +891,18 @@ struct ObjectLighting {
     bool operator==(const ObjectLighting&) const = default;
 };
 
+// A lit lamp that can cast shadows: its light on things, where it stands in the scene.
+struct ShadowLamp : ObjectLighting::Light {
+    std::uint64_t key = 0;     // which lamp it is, from one light to the next
+    std::uint32_t object = 0;  // the lamp's object, which casts no shadow in its own light
+    float brightness = 0;
+    float above = 0;  // its height over the floor of its storey, in tiles
+    // Its light on floors as the light maps spread it: at the lamp, how fast it fades (the light at d
+    // tiles is floorColor * exp(-floorFade * d) + floorRest), for a spot light its whole light alone.
+    std::array<float, 3> floorColor{0, 0, 0};
+    float floorFade = 0, floorRest = 0;
+};
+
 // The lights a Sim outdoors gets: `lighting`'s own and its Sim-only ones, brightest first as the
 // game scores directional lights (by the length of their colour), at most eight.
 ObjectLighting withSimLights(const ObjectLighting& lighting);
@@ -1026,6 +1042,15 @@ struct Scene {
     struct ShadowLook {
         std::array<float, 3> toSun{0, 0, 1};
         std::array<float, 3> shade{1, 1, 1};
+        // Set when the light maps keep the sun apart (see lotlightmaps::Sunlight::apart): the sun's
+        // light in them (see lotlightmaps::sunLight).
+        std::optional<std::array<float, 3>> sunLight;
+        // With it, what closes the rooms with nothing over them to the sun (see lotshadow::ceilings),
+        // in the lot's own coordinates, and where the lot stands.
+        std::shared_ptr<const std::vector<std::array<float, 3>>> ceilings;
+        Transform place;
+        // Lamp Shadows (not in the original game): the lamps lit now, null with it off.
+        std::shared_ptr<const std::vector<ShadowLamp>> lamps;
     };
     std::optional<ShadowLook> shadowLook;
     // The lot objects' shadows from the sun, rebuilt whenever the sun moves (see objectshadow).

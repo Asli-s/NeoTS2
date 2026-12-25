@@ -71,6 +71,12 @@ struct Grid {
 Inputs fromLot(const content::Lot& lot, const std::function<std::optional<float>(std::uint32_t covering)>& fenceHeight,
               const content::PagodaTuning& pagodas = {}, const std::function<bool(std::uint32_t covering)>& halfWall = {});
 
+// Not in the original game: a ceiling over every tile quarter that is in a room and has none above it,
+// as triangles, so that the sun Sun Shadows at Realistic draws reaches rooms through their windows
+// alone. `roomAt` gives the room at a point of a level, 0 outdoors. `open` picks tiles under glass.
+std::vector<std::array<float, 3>> ceilings(const Inputs& in, const std::function<std::int16_t(int level, float x, float y)>& roomAt,
+                                           const std::function<bool(int x, int y)>& open);
+
 // The height of a level's floor at a point: between its four corners (levels outside the lot's are
 // a storey (3) below its lowest or above its highest).
 float elevation(const Inputs& in, float x, float y, int level);

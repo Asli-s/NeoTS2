@@ -104,6 +104,7 @@ Output main(Input input) {
     output.skirtSun = ownPlace;
 #ifndef GL2
     output.skinWrap = float4(skinWrapLight(output.normal, world.xyz), skinShare(input.lightUv.x));
+    output.sunShare = sunShareLight(output.normal, world.xyz);
 #endif
     output.reflection = reflectedView(output.normal, world.xyz);
     output.specular = cel.x > 0.5 ? celShadeLight(output.normal, world.xyz) : gameSpecular(output.normal, output.reflection, output.light.w);

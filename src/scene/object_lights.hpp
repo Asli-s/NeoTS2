@@ -30,6 +30,11 @@ struct LampLight {
     float falloff = 1;
     bool spot = false;
     float coneAngle = 0, conePenumbra = 0;  // radians
+    std::uint32_t object = 0;  // the lamp's object
+    std::uint32_t node = 0;    // which of its lights
+    float above = 0;           // its height over the floor of its storey, in tiles
+    std::array<float, 3> floorColor{0, 0, 0};  // its light on the floor under it
+    float floorFalloff = 0, floorReach = 0;    // how fast that fades, and from how far around it (tiles)
 };
 
 // The room a point is in, 0 outdoors. `level` counts from the ground storey.
@@ -54,6 +59,10 @@ struct PointLight {
 // their light falls to `rangeCutoff`. Lights too weak to reach anything are left out.
 std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>& portals, const std::vector<LampLight>& lamps, float rangeCutoff,
                                     const std::shared_ptr<const LightBlockers>& blockers = {});
+
+// The lamps as Lamp Shadows takes them, in the lot's own coordinates. `floorThreshold` is what their
+// falloff on floors is multiplied by, the ambients the light a floor has without lamps, which floors outdoors leave out.
+std::vector<ShadowLamp> shadowLamps(const std::vector<LampLight>& lamps, float rangeCutoff, float floorThreshold, float insideAmbient, float outsideAmbient);
 
 // Whether a spot lamp lights the floor by its beam as it lights things, only inside its cone (not in
 // the original game, which lights the floor around every lamp evenly, so a garden light's beam on a

@@ -27,7 +27,7 @@ COMBINED SamplerState detailSampler : register(s7, space2);
 #ifndef GL2
 COMBINED Texture2D<float4> shadowTexture : register(t8, space2);  // the Sims' blurred shadow pictures
 COMBINED SamplerState shadowSampler : register(s8, space2);
-COMBINED Texture2D<float4> objectPictures : register(t9, space2);  // the lot objects' pictures from the sun
+COMBINED Texture2D<float4> objectPictures : register(t9, space2);  // the lot objects' pictures from the sun, or with sunMapSize what the sun sees
 COMBINED SamplerState objectPicturesSampler : register(s9, space2);
 COMBINED Texture2D<float4> objectPlaces : register(t10, space2);    // where each object lays its picture
 COMBINED SamplerState objectPlacesSampler : register(s10, space2);
@@ -71,7 +71,7 @@ cbuffer Material : register(b0, space3) {
     float4 terrainTexture;  // x: 1 for terrain (the texture's alpha plays no part), y: 1 with a detail texture, z: how many times it repeats over the texture, w: 1 to hide how the texture itself repeats (not under OpenGL 2)
     float4 underwaterShade; // x: 1 when darkened below the water by the underwater gradient, y: 1 when hazed under a pool-style sea, z: 1 for the ground lot view hazes
     float4 skirtLamps[3];   // a lot skirt's lamp light from the light map: the rows giving its coordinates, then x the gain (0: none)
-    float4 skinLight;       // x: 1 to light it as skin lit softly, y: 1 when the texture's alpha is how much of it is skin, z: 1 for an alien's
+    float4 skinLight;       // x: 1 to light it as skin lit softly, y: 1 when the texture's alpha is how much of it is skin, z: 1 for an alien's, w: the bits of the shadow lamps lighting it (0: none, and none under OpenGL 2)
     float4 highlight;       // x: 1 for a highlighted floor tile, 2 for a wall tile (0: none), y: its grey
     float4 highlightToTile[2];  // the scene to the tile's u and v, 0 to 1 across it
     float4 streetShadow[2];     // rows giving a lot skirt's coordinates in the neighbors' house shadow (skirtLamps[2].y 1 when there is one)
@@ -82,6 +82,7 @@ cbuffer Material : register(b0, space3) {
     float4 snowTint;            // rgb: the colour of the sun on deep snow and objects, or the light added to a roof's thin snow, w: the least sun a roof's deep snow shows on its dark side
     float4 shimmer;             // xyz: the direction to the light the snow's glints catch, w: how strong they are (0: none, and none under OpenGL 2)
     float4 shimmerEye;          // xyz: the camera's position
+    float4 sunSplit;            // rgb: the sun's light in the light map, w: 1 when what the sun sees shades it, 2 for a neighbor's ground, whose light map has its own shadows, 3 for a thing in a room, whose light holds no sun (0 under OpenGL 2)
 };
 
 #ifndef GL2
@@ -105,6 +106,18 @@ cbuffer Shadows : register(b1, space3) {
     float4 seaTile;                        // x: the size of those tiles
     float4 litGroundToLot[3];              // the scene's frame to the lot's, for the lit ground
     float4 litGround[4];                   // the lit ground's texels along x and y, its levels (0: none) and its strength, then x: the ground's level, y: 1 with walls, then the objects' grid's origin and cell, and its cells along x, y, z and its levels
+    row_major float4x4 sunMap;             // the world to what the sun sees: its texture coordinates and depth
+    float4 sunMapToSun;                    // xyz: toward the sun
+    float4 sunMapSize;                     // x: its texels a side (0: none), y: how far a surface moves out along its normal, z: and toward the sun
+};
+
+cbuffer Lamps : register(b2, space3) {
+    float4 lampPlaces[48];                  // the lamps casting shadows: xyz: where each is, w: the height of the floor of its storey
+    float4 lampColors[48];                  // rgb: its light, w: its falloff
+    float4 lampAxes[48];                    // a spot light's way back up its beam, w: its cone's outer edge (see LampUniforms for other lamps)
+    float4 lampCones[48];                   // x: one over the cone's soft width, y: 1 for a spot light plus 2 with a window near, z: how much of its shadows show, w: how far it lights things
+    float4 lampMap;                        // x: the texels a side of each of the lamps' views, which are in the pools' shadow map's place, y: how far their shadows reach, z: how many lamps stand in a block of the map, w: its blocks
+    uint4 lampWindows[60];                 // the part of each of five views of a lamp with windows in it (see LampUniforms)
 };
 
 // Whether the sea lies over each of the neighborhood's tiles in lot view, 1 or 0 (see
@@ -269,6 +282,264 @@ float3 simShadow(float3 world, float sun) {
 }
 
 #ifndef GL2
+// Not in the original game: how much of the sun reaches a surface at `world` facing `normal`, by what
+// the sun sees, `unknown` where it doesn't look. The nearest texels are weighed by their distance
+// after each is compared, so edges are soft.
+float sunReaching(float3 world, float3 normal, float unknown) {
+    const float3 n = normalize(normal);
+    const float facing = dot(n, sunMapToSun.xyz);
+    const float3 from = world + n * (sunMapSize.y * sqrt(saturate(1 - facing * facing))) + sunMapToSun.xyz * sunMapSize.z;
+    const float3 at = mul(sunMap, float4(from, 1)).xyz;
+    const float2 texel = at.xy * sunMapSize.x - 0.5;
+    if (any(texel < 4) || any(texel > sunMapSize.x - 5) || at.z >= 1) {
+        return unknown;
+    }
+    const float2 corner = floor(texel), part = texel - corner;
+    float sum = 0, all = 0;
+    [unroll] for (int y = -3; y <= 3; y += 2) {
+        [unroll] for (int x = -3; x <= 3; x += 2) {
+            const float4 depths = objectPictures.GatherRed(objectPicturesSampler, (corner + float2(x, y) + 1) / sunMapSize.x);
+            const float2 across = max(4 - abs(float2(x, x + 1) - part.x), 0), along = max(4 - abs(float2(y, y + 1) - part.y), 0);
+            const float4 weights = float4(across.x * along.y, across.y * along.y, across.y * along.x, across.x * along.x);
+            sum += dot(weights, step(at.z, depths));
+            all += dot(weights, float4(1, 1, 1, 1));
+        }
+    }
+    // It fades towards the edges of what the sun sees, so that no shadow is cut off there.
+    const float kFade = 0.03;
+    const float2 edge = min(at.xy, 1 - at.xy);
+    return lerp(unknown, sum / all, saturate(min(min(edge.x, edge.y), 1 - at.z) / kFade));
+}
+
+cbuffer SimLamps : register(b3, space3) {
+    float4 simViews[192];  // three rows for each view of a single Sim (see SimLampUniforms)
+    float4 simMap;         // x: the texels a side of each, y: where they start down the lamps' map, zw: that map's size
+};
+
+// Each pixel of a two by two block looks up other taps, and the block shares what they find (see acrossBlock).
+static float lampBlockPart = 0;             // which of the four it is
+static float4 lampBlockTurn = float4(1, 0, 0, 1);  // its taps' turn
+
+void startLampBlock(float2 pixel) {
+    lampBlockPart = fmod(floor(pixel.x), 2) + 2 * fmod(floor(pixel.y), 2);
+    float s, c;
+    sincos(lampBlockPart * 2.39996323, s, c);
+    lampBlockTurn = float4(c, -s, s, c);
+}
+
+float3 acrossBlock(float3 value, float2 pixel) {
+    const float2 way = 1 - 2 * fmod(floor(pixel), 2);
+    value += ddx_fine(value) * way.x * 0.5;
+    return value + ddy_fine(value) * way.y * 0.5;
+}
+
+// Tap k of a pixel's `count`, a block's together spread evenly over a disc.
+float2 lampTap(int k, int count) {
+    float s, c;
+    sincos(k * 4 * 2.39996323, s, c);
+    return float2(dot(lampBlockTurn.xy, float2(c, s)), dot(lampBlockTurn.zw, float2(c, s))) * sqrt((k * 4 + lampBlockPart + 0.5) / (count * 4));
+}
+
+// Not in the original game: how much of lamp i's light things hold back from a surface at `world` facing
+// `normal`, the lamp being `away` along `toLamp`. A lamp shines from all of its shade, so a shadow is sharp
+// where it starts and dissolves farther from what casts it, over at most `most` texels. None where the building is between them (see renderer_lamp_shadows.cpp).
+// y: how much of its light comes in through a window there, looked up with `windows` only. `own` is the
+// Sim's own view from the lamp, -1 for none. z: how much of the lamp the building leaves in sight.
+float3 lampBlocked(int i, float3 world, float3 normal, float3 toLamp, float away, float facing, float most, bool windows, bool shadows, int own) {
+    const float kNear = 0.12, kScale = 0.88, kLampSize = 0.16;
+    const float size = lampMap.x;
+    float texel = 2 * away / (kScale * size);
+    float3 from = world + normal * (texel * 4 * sqrt(saturate(1 - facing * facing)) + 0.01) + toLamp * (texel + 0.01);
+    // The top of a wall is looked up a little lower, clear of the rough depth of the floor over it.
+    const float over = lampPlaces[i].w + (world.z < lampPlaces[i].w ? 0 : 3);
+    from.z = abs(normal.z) < 0.5 && world.z < over ? min(from.z, over - 0.2) : from.z;
+    const float3 d = from - lampPlaces[i].xyz, a = abs(d);
+    const int axis = a.x >= a.y && a.x >= a.z ? 0 : a.y >= a.z ? 1 : 2;
+    float w = axis == 0 ? a.x : axis == 1 ? a.y : a.z;
+    if (w <= kNear) {
+        return float3(0, 0, 1);
+    }
+    const float along = axis == 0 ? d.x : axis == 1 ? d.y : d.z;
+    const float2 across = axis == 0 ? d.yz : axis == 1 ? d.zx : d.xy;
+    const float2 inView = float2(0.5, 0.5) + float2(0.5, -0.5) * kScale * across / w;
+    const float face = axis * 2 + (along > 0 ? 1 : 0);
+    const float block = floor(i / lampMap.z);
+    const float2 atlas = simMap.zw;
+    const float2 tile = float2(face + 13.5 * block, i - block * lampMap.z);
+    const float far = max(lampMap.y, kNear * 2), slope = far / (far - kNear);
+    float2 inTile = clamp(inView * size, 1.5, size - 1.5) - 0.5;
+    const float2 corner = floor(inTile), part = inTile - corner;
+
+    float4 seen = float4(1, 1, 0, 0);
+    if (windows && face < 4.5) {
+        const int entry = i * 5 + (int)face;
+        const uint packed = lampWindows[entry / 4][entry % 4];
+        seen = float4(packed & 255, packed >> 8 & 255, packed >> 16 & 255, packed >> 24) / 255;
+    }
+    const bool atWindow = all(inView > seen.xy) && all(inView < seen.zw);
+    if (!shadows && !atWindow) {
+        return float3(0, 0, 0);
+    }
+    // The building.
+    const float4 walls = poolShadowTexture.GatherRed(poolShadowSampler, (tile * size + corner + 1) / atlas);
+    const float4 clear = step(slope * (1 - kNear / max(w - 0.05, kNear)), walls);
+    const float open = lerp(lerp(clear.w, clear.z, part.x), lerp(clear.x, clear.y, part.x), part.y);
+    int k;
+    float window = 0;
+    [branch] if (atWindow && open < 1) {
+        // Not on the wall itself, whose own rough depth would show as light on it.
+        const float wall = kNear / max(1 - lerp(lerp(walls.w, walls.z, part.x), lerp(walls.x, walls.y, part.x), part.y) / slope, 1e-3);
+        const bool onFloor = normal.z > 0.5;
+        const float hidden = saturate((w - wall - (onFloor ? 0.02 : 0.06 + min(texel / max(facing, 0.05), 0.5))) * (onFloor ? 30 : 8));
+        [branch] if (hidden > 0) {
+            // Its edges are softer the farther behind the window it falls.
+            const float half = size * 0.5, soft = clamp(0.4 * (w - wall) / wall / (texel * 2), 2, half * 0.06);
+            const float2 place = tile * size + float2(12 - face + fmod(face, 3) * 0.5, floor(face / 3) * 0.5) * size;
+            const float behind = slope * (1 - kNear / max(w - (onFloor ? 0.02 : 0.1), kNear));
+            [unroll] for (k = 0; k < 4; ++k) {
+                const float2 tap = clamp(inView * half + lampTap(k, 4) * soft, 1, half - 1) - 0.5;
+                // Only what the closed window would hold back, not what gets around a wall's end.
+                const float4 closed = poolShadowTexture.GatherRed(poolShadowSampler, (tile * size + floor(tap * 2 + 1) + 1) / atlas);
+                const float4 opened = poolShadowTexture.GatherRed(poolShadowSampler, (place + floor(tap) + 1) / atlas);
+                const float4 free = step(behind, opened);
+                const float2 rest = frac(tap);
+                window += all(closed < behind) ? 0.25 * lerp(lerp(free.w, free.z, rest.x), lerp(free.x, free.y, rest.x), rest.y) : 0;
+            }
+            window *= hidden;
+        }
+    }
+    if ((open <= 0 || !shadows) && window <= 0) {
+        return float3(0, 0, open);
+    }
+
+    float2 corner0 = (tile + float2(6, 0)) * size;
+    float side = size, least = 1;
+    [branch] if (own >= 0) {
+        const float3 right = simViews[own * 3].xyz, up = simViews[own * 3 + 1].xyz, ahead = simViews[own * 3 + 2].xyz;
+        const float fine = 2 * away / (length(right) * simMap.x);
+        const float3 e = world + normal * (fine * 3 * sqrt(saturate(1 - facing * facing)) + 0.004) + toLamp * (fine + 0.006) - lampPlaces[i].xyz;
+        const float depth = dot(ahead, e);
+        const float2 place = float2(0.5, 0.5) + float2(0.5, -0.5) * float2(dot(right, e), dot(up, e)) / max(depth, kNear);
+        if (depth > kNear && all(abs(place - 0.5) < 0.5)) {
+            side = simMap.x;
+            inTile = clamp(place * side, 1.5, side - 1.5) - 0.5;
+            corner0 = float2(fmod(own, 24), floor(own / 24.0)) * side + float2(0, simMap.y);
+            w = depth;
+            texel = fine;
+            most = 10;
+            least = 1.5;
+        }
+    }
+    const float at = slope * (1 - kNear / w);
+    float blockers = 0, sum = 0;
+    const float wide = min(most, 1.5 * kLampSize / texel);
+    [unroll] for (k = 0; k < 4; ++k) {
+        const float2 tap = clamp(inTile + lampTap(k, 4) * wide + 0.5, 1, side - 1);
+        const float4 held = poolShadowTexture.GatherRed(poolShadowSampler, (corner0 + tap) / atlas);
+        const float4 blocks = step(held, at - 2e-5);
+        blockers += dot(blocks, float4(1, 1, 1, 1));
+        sum += dot(blocks, kNear / max(1 - held / slope, 1e-4));
+    }
+    if (blockers < 0.5) {
+        return float3(0, window, open);
+    }
+    if (blockers > 15.5) {
+        return float3(open, 0, open);
+    }
+    const float blocker = sum / blockers;
+    const float soft = clamp(kLampSize * max(w - blocker, 0) / max(blocker, kNear) / texel, least, most);
+    float shaded = 0;
+    [unroll] for (k = 0; k < 5; ++k) {
+        const float2 tap = clamp(inTile + lampTap(k, 5) * soft, 0.5, side - 1.5);
+        const float2 first = floor(tap), rest = tap - first;
+        const float4 blocks = step(poolShadowTexture.GatherRed(poolShadowSampler, (corner0 + first + 1) / atlas), at - 2e-5);
+        shaded += lerp(lerp(blocks.w, blocks.z, rest.x), lerp(blocks.x, blocks.y, rest.x), rest.y);
+    }
+    shaded /= 5;
+    return float3(open * shaded, window * (1 - shaded), open);
+}
+
+// The light of the picked lamps in skinLight.w that things hold back from a surface, and `all` of what
+// they would give it, `given` being all the light it has and `mapped` what lamps have in its light map.
+// `added` is what lamps throw on it through windows, for a light map the brightest of them in its units, and
+// `beams` what spot lights then fill of what is left up to full light. A light map's lamps light floors and walls farther than things, and more evenly.
+float3 lampsHeldBack(float3 world, float3 normal, float3 given, float3 mapped, bool inLightMap, out float3 all, out float3 added, out float3 beams) {
+    all = float3(0, 0, 0);
+    added = float3(0, 0, 0);
+    beams = float3(0, 0, 0);
+    float3 lost = float3(0, 0, 0);
+    const float3 n = normalize(normal);
+    [loop] for (int i = 0; i < 48; ++i) {
+        const float3 v = lampPlaces[i].xyz - world;
+        const float away = length(v);
+        if (away >= lampMap.y || lampCones[i].z <= 0 || away < 1e-3) {
+            continue;
+        }
+        const bool lights = inLightMap || (away < lampCones[i].w && fmod(floor((i < 24 ? skinLight.w : wallMask.z) / exp2(i % 24)), 2) > 0.5);
+        bool windows = lampCones[i].y > 1.5 && (inLightMap || !lights);
+        if (!lights && !windows) {
+            continue;
+        }
+        const float3 toLamp = v / away;
+        const float facing = dot(n, toLamp);
+        float reach = saturate(facing * (inLightMap ? 2.5 : 1)) / (1 + lampColors[i].w * (inLightMap ? 0.35 : 1) * away * away);
+        if (fmod(lampCones[i].y, 2) > 0.5) {
+            reach *= saturate((dot(toLamp, lampAxes[i].xyz) - lampAxes[i].w) * lampCones[i].x);
+        }
+        // Through a window or arch a floor is lit as the light map lights the one the lamp stands on, so the two meet.
+        float3 thrown = float3(0, 0, 0);
+        if (inLightMap && windows) {
+            if (fmod(lampCones[i].y, 2) > 0.5) {
+                const float above = clamp(lampPlaces[i].z - lampPlaces[i].w, 0, 4.5);
+                const float cone = saturate((dot(toLamp, lampAxes[i].xyz) - lampAxes[i].w) * lampCones[i].x);
+                thrown = lampColors[i].rgb * (length(lampAxes[i].xyz) * min((1 + lampColors[i].w * above * above) * facing * cone / (1 + lampColors[i].w * away * away), 1));
+            } else {
+                const float along = length(float3(v.xy, max(lampPlaces[i].w - world.z, 0)));
+                thrown = lampAxes[i].xyz * exp(-lampAxes[i].w * along) + lampCones[i].x;
+            }
+            // A wall's light map holds half as much.
+            thrown = max(thrown, 0) * (abs(n.z) < 0.5 ? 0.5 * saturate(facing * 2.5) : 1);
+            windows = facing > 0 && any(thrown > (fmod(lampCones[i].y, 2) > 0.5 ? 0.01 : max(mapped * 0.2, 0.01)));
+        }
+        if (reach <= 0.002 && !(inLightMap && windows)) {
+            continue;
+        }
+        int own = -1;
+        if (wallMask.w > 1.5) {
+            const int first = (int)(wallMask.w - 1.5) * 4;
+            [unroll] for (int k = 0; k < 4; ++k) {
+                own = abs(simViews[(first + k) * 3].w - (i + 1)) < 0.5 ? first + k : own;
+            }
+        }
+        // Shadows fade before they end, and where the lamp gives little of the light.
+        const float share = dot(lampColors[i].rgb, float3(1, 1, 1)) * reach / max(dot(given, float3(1, 1, 1)), 0.01);
+        // They reach down a foundation but not to the storey below.
+        const float down = saturate(world.z - lampPlaces[i].w + 2.5);
+        const float fade = lampCones[i].z * saturate((1 - away / lampMap.y) * 4);
+        windows = windows && (inLightMap || share * fade > 0.03);
+        const float shown = lights ? fade * down * saturate(share * (own >= 0 ? 24 : 9) - 1) : 0;
+        if (shown <= 0 && !windows) {
+            continue;
+        }
+        float3 blocked = lampBlocked(i, world, n, toLamp, away, facing, (inLightMap ? 28 : 3) * lampMap.x / 512, windows, shown > 0, own);
+        // A wall passes its light on down past the lamp's floor, so what the building hides there is in shadow too.
+        if (inLightMap && abs(n.z) < 0.5 && world.z < lampPlaces[i].w) {
+            blocked.xz = float2(blocked.x + 1 - blocked.z, 1);
+        }
+        all += lampColors[i].rgb * (reach * shown * blocked.z);
+        lost += lampColors[i].rgb * (reach * shown * blocked.x);
+        thrown *= fade * blocked.y;
+        if (!inLightMap) {
+            added += lampColors[i].rgb * (reach * fade * blocked.y);
+        } else if (fmod(lampCones[i].y, 2) > 0.5) {
+            beams += thrown * saturate(1 - beams);
+        } else {
+            added = max(added, thrown);
+        }
+    }
+    return lost;
+}
+
 // The scene's point at a point in the lit ground's lot frame.
 float3 fromLot(float3 lot) {
     const float3 d = lot - float3(litGroundToLot[0].w, litGroundToLot[1].w, litGroundToLot[2].w);
@@ -469,6 +740,7 @@ struct Input {
     float3 skirtSun : TEXCOORD12;
 #ifndef GL2
     float4 skinWrap : TEXCOORD13;
+    float3 sunShare : TEXCOORD14;
 #endif
     bool front : SV_IsFrontFace;
 };
@@ -476,14 +748,21 @@ struct Input {
 // The light of the lights lit per pixel, as the game's pixel shader adds it to the vertices': the
 // normal from the normal map (normalized, straight out without one) against each light's
 // interpolated tangent-space vector, clamped, times the light's colour.
+static float sunSeen = 1;  // how much of the sun reaches this point
+
+// How much of light k the sun leaves here (pixelLightColors w is 1 for the sun).
+float reaching(int k) {
+    return pixelLightColors[k].w > 0.5 ? sunSeen : 1;
+}
+
 float3 normalMappedLight(Input input) {
     const float3 n = normalMapped > 0.5 ? normalize(normalTexture.Sample(normalSampler, input.uv).xyz * 2 - 1) : float3(0, 0, 1);
-    float3 sum = saturate(dot(n, input.lightVector0)) * pixelLightColors[0].rgb;
+    float3 sum = saturate(dot(n, input.lightVector0)) * pixelLightColors[0].rgb * reaching(0);
     if (pixelLightCount > 1.5) {
-        sum += saturate(dot(n, input.lightVector1)) * pixelLightColors[1].rgb;
+        sum += saturate(dot(n, input.lightVector1)) * pixelLightColors[1].rgb * reaching(1);
     }
     if (pixelLightCount > 2.5) {
-        sum += saturate(dot(n, input.lightVector2)) * pixelLightColors[2].rgb;
+        sum += saturate(dot(n, input.lightVector2)) * pixelLightColors[2].rgb * reaching(2);
     }
     return sum;
 }
@@ -860,16 +1139,49 @@ float4 shade(Input input) {
         if (lightMapFade < 1) {
             map = lerp(lightMapFromTexture.Sample(lightMapFromSampler, input.lightUv), map, lightMapFade);
         }
-        const float3 lit = map.rgb;
+        float3 lit = map.rgb;
+        float3 kept = float3(1, 1, 1);
 #ifndef GL2
+        // The light map holds the sun as if nothing blocked it, and its alpha how much of it. A
+        // neighbor's alpha is the square root of how much gets past the buildings.
+        if (sunSplit.w > 0.5) {
+            const float3 facingNormal = input.front ? input.normal : -input.normal;
+            const float facing = saturate(dot(normalize(facingNormal), sunMapToSun.xyz));
+            const float held = sunSplit.w > 1.5 ? map.a * map.a * facing : map.a;
+            // Indoors the map holds no sun, and what comes in at the windows is added.
+            const float missing = sunSplit.w < 1.5 && sunMapSize.x > 0 ? max(facing - held, 0) : 0;
+            sunSeen = held + missing > 0 && sunMapSize.x > 0 ? sunReaching(input.world, facingNormal, held > 0 ? 1 : 0) : 1;
+            lit = max(lit - sunSplit.rgb * (held * (1 - sunSeen) - missing * sunSeen), 0);
+            kept = lit / max(map.rgb, 1.0 / 255);
+        }
         if (caustics.x > 0.5) {
             return poolCaustics(input, texel, lit);
         }
+        if (wallMask.w > 0.5) {
+            // The light map holds each lamp's light among the rest, and the brightest of what overlaps. The
+            // incidence map's alpha is how much of it lamps gave, so a shadow takes no more than that.
+            const float kMostHeld = 0.45;
+            const float mapped = incidenceTexture.Sample(incidenceSampler, input.lightUv).a;
+            float3 lamps, thrown, beams;
+            startLampBlock(input.position.xy);
+            float3 lost = lampsHeldBack(input.world, input.front ? input.normal : -input.normal, lit * lightMap.x, map.rgb * mapped, true, lamps, thrown, beams);
+            beams = acrossBlock(beams, input.position.xy);
+            lost = acrossBlock(lost, input.position.xy);
+            thrown = acrossBlock(thrown, input.position.xy);
+            // The same share of every colour, so that night light doesn't turn a shadow blue.
+            const float all = max(dot(lit, float3(1, 1, 1)), 1.0 / 255);
+            const float lamplit = min(mapped * dot(map.rgb, float3(1, 1, 1)), all);
+            const float held = saturate(dot(lost, float3(1, 1, 1)) / max(max(lamplit * lightMap.x, dot(lamps, float3(1, 1, 1))), 3.0 / 255));
+            const float through = 1 - kMostHeld * held * lamplit / all;
+            thrown = max(thrown, map.rgb * mapped * through);
+            lit = lit * through + thrown - map.rgb * mapped * through + beams * saturate(1 - thrown);
+            kept *= through;
+        }
 #endif
         const float3 shadow = simShadow(input.world, map.a);
-        surfaceSun = map.a;
+        surfaceSun = sunSplit.w > 1.5 ? min(sunSeen, map.a) : sunSplit.w > 0.5 ? sunSeen : map.a;
         surfaceLight = lit * shadow;
-        surfaceShadow = shadow;
+        surfaceShadow = shadow * kept;
         // A bump-mapped floor or wall: times how much the normal map faces the incidence map's
         // direction (where the light map grows brighter, straight out where it is even).
         float bump = 1;
@@ -893,12 +1205,38 @@ float4 shade(Input input) {
     if (unlit > 0.5) {
         return albedo;
     }
+#ifndef GL2
+    if (sunSplit.w > 2.5) {
+        const float3 facingNormal = input.front ? input.normal : -input.normal;
+        const float facing = saturate(dot(normalize(facingNormal), sunMapToSun.xyz));
+        if (sunMapSize.x > 0 && facing > 0 && input.light.w > 0.5) {
+            input.light.rgb += sunSplit.rgb * (facing * sunReaching(input.world, facingNormal, 0));
+        }
+    } else if (sunSplit.w > 0.5 && sunMapSize.x > 0 && (any(input.sunShare > 0) || pixelLightCount > 0.5)) {
+        sunSeen = sunReaching(input.world, input.front ? input.normal : -input.normal, 1);
+        input.light.rgb = max(input.light.rgb - input.sunShare * (1 - sunSeen), 0);
+    }
+#endif
     // A family thumbnail: the texture times the light, which already holds the material's diffuse.
     if (input.light.w > 1.5) {
         return float4((hasTexture > 0.5 ? texel.rgb : color.rgb) * input.light.rgb, albedo.a);
     }
     if (input.light.w > 0.5) {
-        const float3 pixel = pixelLightCount > 0.5 ? normalMappedLight(input) : float3(0, 0, 0);
+        float3 pixel = pixelLightCount > 0.5 ? normalMappedLight(input) : float3(0, 0, 0);
+#ifndef GL2
+        if (wallMask.w > 0.5) {
+            float3 lamps, thrown, beams;
+            startLampBlock(input.position.xy);
+            float3 lost = lampsHeldBack(input.world, input.front ? input.normal : -input.normal, input.light.rgb + pixel, float3(0, 0, 0), false, lamps, thrown, beams);
+            lost = acrossBlock(lost, input.position.xy);
+            thrown = acrossBlock(thrown, input.position.xy);
+            // Most of a Sim's light comes from no lamp in particular, so the shadows are deepened to show on faces.
+            const float deepened = wallMask.w > 1.5 ? 2 : 1, most = wallMask.w > 1.5 ? 0.65 : 1;
+            const float3 through = 1 - min(saturate(deepened * lost / max(max(input.light.rgb + pixel, lamps), 1.0 / 255)), most);
+            input.light.rgb = input.light.rgb * through + thrown;
+            pixel *= through;
+        }
+#endif
         // A Sim: the vertex light times the diffuse scaled by 0.8, the per-pixel light times 0.8
         // alone, then the texture (the diffuse stands in for a missing one).
         if (simLighting > 0.5) {
@@ -935,15 +1273,22 @@ float4 shade(Input input) {
             // The neighbors' houses shade it too (not in the original game), from their own picture
             // in the incidence map's place.
             float sunThrough = map.a;
+            if (sunSplit.w > 0.5 && sunMapSize.x > 0) {
+                sunThrough = sunReaching(input.world, input.normal, sunThrough);
+            }
             if (skirtLamps[2].y > 0) {
                 const float2 street = float2(dot(streetShadow[0], w), dot(streetShadow[1], w));
                 sunThrough = min(sunThrough, incidenceTexture.Sample(incidenceSampler, street).a);
             }
+            const float3 whole = saturate(light + map.rgb * skirtLamps[2].x);
             light = saturate(light - (1 - sunThrough) * input.skirtSun + map.rgb * skirtLamps[2].x);
+            const float3 kept = sunSplit.w > 0.5 ? light / max(whole, 1.0 / 255) : float3(1, 1, 1);
             // The Sims' and lot objects' shadows from the sun go on past the lot's edge too, fading
             // where the buildings already shade the sun (the game's stop at the edge).
             surfaceShadow = simShadow(input.world, sunThrough);
             light *= surfaceShadow;
+            // Snow takes it from here, as on the lot.
+            surfaceShadow *= kept;
             surfaceSun = sunThrough;
         }
         light = max(light + groundBounce(input.world, input.front ? input.normal : -input.normal, input.position.xy), 0);
@@ -1074,7 +1419,7 @@ float4 main(Input input) : SV_Target {
         lit.rgb = poolSeaHaze(lit.rgb, depth.x, depth.y);
     }
 #endif
-    lit.rgb += input.specular;
+    lit.rgb += input.specular * sunSeen;
     if (envCube.w > 0.5) {
         float3 r = input.reflection;
         if (cameraRight.w > 0.5) {

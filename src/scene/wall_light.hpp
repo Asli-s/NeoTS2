@@ -56,6 +56,7 @@ struct Walls {
     int steps = 50;                          // wallPropagationSteps
     float brightFloor = 1;                   // brightWallFloorContribution
     float darkFloor = 0.5f;                  // darkWallFloorContribution
+    bool pastStoreys = false;                // lights go on up and down a wall past their storey
 };
 
 // Whether the floor at a point (in tiles) on a level is solid there.
@@ -68,6 +69,11 @@ using FloorLight = std::function<std::array<float, 3>(float x, float y, int leve
 // (never on a real lot, so worth logging).
 void resetToAmbient(Walls& walls);
 [[nodiscard]] bool lightFromSources(Walls& walls, const std::vector<LightSource>& sources, const FloorAt& floorAt, std::set<int>& changed);
+constexpr float kKeptPerRow = 0.82f;  // of the light, for each row farther from the storey it comes from
+// Lets the lights' share of a wall go on fading into the storeys above and below it.
+// BUGFIX: the original passes light on between storeys too, but it fades so fast there that a line
+// shows across the wall at each floor.
+void carryPastStoreys(Walls& walls, const FloorAt& floorAt, std::set<int>& changed);
 void lightFromFloor(Walls& walls, const FloorLight& floorLight, std::set<int>& changed);
 [[nodiscard]] bool spread(Walls& walls, const std::set<int>& changed);
 // Fills every segment's texels from its halves and its neighbours' along the run and on the

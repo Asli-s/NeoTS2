@@ -460,6 +460,10 @@ inline ts2::render::Shadows simShadows(const ts2::scene::Scene& scene, const ts2
     out.toSun = scene.shadowLook->toSun;
     out.shade = scene.shadowLook->shade;
     out.groundLevel = scene.groundLevel;
+    out.sunLight = scene.shadowLook->sunLight;
+    out.ceilings = scene.shadowLook->ceilings;
+    out.ceilingPlace = scene.shadowLook->place;
+    out.lamps = scene.shadowLook->lamps;
     out.objects = scene.objectShadows;
     out.litGround = scene.litGround;
     if (ts2::scene::litground::on()) {

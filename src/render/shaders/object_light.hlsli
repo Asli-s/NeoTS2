@@ -23,6 +23,7 @@ struct Output {
     float3 skirtSun : TEXCOORD12;
 #ifndef GL2
     float4 skinWrap : TEXCOORD13;  // the vertex lights' extra light on skin (see skinWrapLight), w: how much (see skinShare)
+    float3 sunShare : TEXCOORD14;  // the sun's part of `light` (see sunShareLight)
 #endif
 };
 
@@ -126,6 +127,33 @@ float3 skinWrapLight(float3 normal, float3 world) {
         }
     }
     return sum;
+}
+#endif
+
+#ifndef GL2
+// Not in the original game: the sun's share of gameLight, for the scene shader to take away where the
+// sun is blocked. A directional light's lightPositions w is 1 for the sun.
+float3 sunShareLight(float3 normal, float3 world) {
+    if (ambient.w < 0.5 || ambient.w > 2.5) {
+        return float3(0, 0, 0);
+    }
+    const float3 n = normalize(normal);
+    float3 sum = ambient.rgb;
+    float3 sun = float3(0, 0, 0);
+    [unroll] for (int i = 0; i < 8; ++i) {
+        if (!perPixel(i)) {
+            float reach;
+            const float3 l = towardLight(i, world, reach);
+            const float3 c = max(0, dot(n, l) * reach) * lightColors[i].rgb;
+            sum += c;
+            sun += lightDirections[i].w <= 0 && lightPositions[i].w > 0.5 ? c : float3(0, 0, 0);
+        }
+    }
+    if (thumbnail.w > 0) {
+        const float3 scale = thumbnail.rgb * thumbnail.w;
+        return 2 * (saturate(sum * scale) - saturate((sum - sun) * scale));
+    }
+    return sun;
 }
 #endif
 

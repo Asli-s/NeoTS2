@@ -73,6 +73,11 @@ void Game::applyDisplay(const app::GraphicsOptionsPanel::Display& display) {
     renderer_.setAmbientOcclusionHalfSize(display.occlusionHalfSize);
     renderer_.setTerrainTiles(app::GraphicsOptionsPanel::terrainTiles(display.terrainDetail));
     renderer_.setDetailedTrees(display.detailedTrees);
+    if (display.realisticShadows != realisticShadows_ || display.lampShadows != lampShadows_) {
+        realisticShadows_ = display.realisticShadows;
+        lampShadows_ = display.lampShadows;
+        applyGraphicsOptions();
+    }
 }
 
 // Picks how frames are paced under the Frame Rate chosen. Half, Third and a rate that divides the
@@ -240,8 +245,10 @@ void Game::applyGraphicsOptions() {
     renderer_.setSnowShimmer(options_.snowShimmer);
     renderer_.setShadowOptions({graphics.propOn("Shadows", "simShadows"), graphics.propOn("Shadows", "objectShadows"), graphics.propOn("Shadows", "guob")});
     renderer_.setReflections(graphics.propOn("Reflection", "reflectionWithExtraViewer"));
-    const app::LotLightOptions light{graphics.propOn("Shadows", "heightMapShadows"), graphics.propOn("LightingQuality", "portalLighting")};
-    if (light.sunShadow != lotLight_.sunShadow || light.portals != lotLight_.portals) {
+    const app::LotLightOptions light{graphics.propOn("Shadows", "heightMapShadows"), graphics.propOn("LightingQuality", "portalLighting"),
+                                     realisticShadows_ && renderer_.capabilities().projectedShadows,
+                                     lampShadows_ && renderer_.capabilities().projectedShadows && graphics.propOn("Shadows", "heightMapShadows")};
+    if (light != lotLight_) {
         lotLight_ = light;
         app::setLotLightOptions(light);
         if (lotDaylight_) {
