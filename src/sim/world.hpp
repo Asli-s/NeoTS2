@@ -2444,6 +2444,7 @@ public:
             std::vector<Dish> dishes;
         };
         std::optional<Menu> menu;
+        bool givesUpPets = false;  // "Who Do You Want to Give Up for Adoption?" (Dialog type 0x37)
     };
     void setAsksSimPicker(bool asks) { asksSimPicker_ = asks; }
     bool asksSimPicker() const { return asksSimPicker_; }
@@ -2455,6 +2456,26 @@ public:
     std::optional<std::optional<std::vector<std::int16_t>>> takeSimPickerAnswer(std::int16_t asker) {
         return simPickers_.take(asker, std::nullopt);
     }
+    // "Adopt a Pet" (Dialog type 0x38), with the pets waiting for a home. OK gives the chosen pet's
+    // neighbor id and new first name. With asking off the dialog is cancelled.
+    struct AdoptionRequest {
+        struct Pet {
+            std::int16_t neighbor = 0;
+            std::int16_t fee = 0;
+        };
+        std::int16_t asker = 0;
+        std::vector<Pet> pets;
+    };
+    struct AdoptionAnswer {
+        std::int16_t neighbor = 0;
+        std::string firstName;  // empty when it keeps its own
+    };
+    void setAsksAdoption(bool asks) { asksAdoption_ = asks; }
+    bool asksAdoption() const { return asksAdoption_; }
+    void askAdoption(AdoptionRequest request) { adoptions_.ask(std::move(request)); }
+    const AdoptionRequest* adoptionAsked() const { return adoptions_.shown(); }
+    void answerAdoption(std::optional<AdoptionAnswer> answer) { adoptions_.answer(std::move(answer)); }
+    std::optional<std::optional<AdoptionAnswer>> takeAdoptionAnswer(std::int16_t asker) { return adoptions_.take(asker, std::nullopt); }
     // "Trip Planning" (Dialog type 0x45) and the newlyweds' box (0x4C), with the friends who can come.
     struct TripPlanRequest {
         std::int16_t asker = 0;
@@ -3304,6 +3325,8 @@ private:
     bool asksLeftovers_ = false;
     DialogQueue<RackRequest, std::optional<std::vector<std::int16_t>>> racks_;
     bool asksRack_ = false;
+    DialogQueue<AdoptionRequest, std::optional<AdoptionAnswer>> adoptions_;
+    bool asksAdoption_ = false;
     DialogQueue<NamingRequest, std::optional<NamingAnswer>> namings_;
     bool asksNaming_ = false;
     DialogQueue<NovelRequest, std::optional<NovelPlot>> novels_;

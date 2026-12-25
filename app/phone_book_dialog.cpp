@@ -175,18 +175,18 @@ void PhoneBookDialog::makeRows(ts2::ui::Screen& screen) {
 }
 
 void PhoneBookDialog::addRowMarks(ts2::ui::Screen& screen, int row, const Entry& entry, int loveX, int friendX) {
-    // Each mark's picture is a strip of square frames. The first is shown.
-    const auto mark = [&](std::uint32_t image, int x) {
-        const int window = screen.addWindows({markWindow(image, x, kMarkY)}, x, kMarkY, row);
-        const auto size = screen.imageSize(window);
-        screen.setImagePart(window, {0, 0, size[1], size[1]});
-    };
     if (entry.love || entry.crush) {
-        mark(entry.love ? kListLove : kListCrush, loveX);
+        addRowMark(screen, row, entry.love ? kListLove : kListCrush, loveX);
     }
     if (entry.friendMark || entry.enemy) {
-        mark(entry.friendMark ? kListFriend : kListEnemy, friendX);
+        addRowMark(screen, row, entry.friendMark ? kListFriend : kListEnemy, friendX);
     }
+}
+
+void PhoneBookDialog::addRowMark(ts2::ui::Screen& screen, int row, std::uint32_t image, int x) {
+    const int window = screen.addWindows({markWindow(image, x, kMarkY)}, x, kMarkY, row);
+    const auto size = screen.imageSize(window);
+    screen.setImagePart(window, {0, 0, size[1], size[1]});
 }
 
 void PhoneBookDialog::showPicture(ts2::ui::Screen& screen, std::size_t entry) {

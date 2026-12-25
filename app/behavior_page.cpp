@@ -19,11 +19,15 @@ constexpr std::uint32_t kLiveText = 0x7F96C284, kTip = 0xE8 << 16 | 1;
 } // namespace
 
 void BehaviorPage::attach(ts2::ui::Screen& screen, int content) {
-    screen_ = &screen;
     const int page = screen.find(content, kPage);
+    attach(screen, page, screen.find(page, kList));
+}
+
+void BehaviorPage::attach(ts2::ui::Screen& screen, int page, int list) {
+    screen_ = &screen;
     behaviors_.clear();
     petName_.clear();
-    cells_.attach(screen, screen.find(page, kList), kCellScript, CellList::Place::Centred);
+    cells_.attach(screen, list, kCellScript, CellList::Place::Centred);
     emptyText_ = screen.find(page, kEmptyText);
     emptyFormat_ = emptyText_ >= 0 ? screen.text(emptyText_) : std::string();
     fill_ = screen.data().image(kImages, kFillPicture).value_or(ts2::tga::Pixels{});

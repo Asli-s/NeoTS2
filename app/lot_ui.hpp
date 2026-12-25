@@ -545,6 +545,11 @@ public:
 
     // A neighbor's portrait as the Personal Phonebook shows it, null while it loads.
     const ts2::tga::Pixels* phoneBookPicture(LotLife& life, std::int16_t neighbor) { return targetPicture(phoneBookPortraits_, life, neighbor); }
+    // The same as large as an adoption window's cell shows it.
+    const ts2::tga::Pixels* adoptionPicture(LotLife& life, std::int16_t neighbor) { return targetPicture(adoptionPortraits_, life, neighbor); }
+    // What a pet has learned, by its neighbor id: the names of its commands, and its behaviors.
+    static std::vector<std::string> petCommandNames(LotLife& life, std::int16_t neighbor);
+    static std::vector<BehaviorPage::Behavior> petBehaviors(LotLife& life, std::int16_t neighbor);
     // An object's picture (a want's object, a memory's subject) `width` x `height` (`height` 0:
     // square), made once. Null when none. `named`: the picture a caller names instead of the
     // object's usual one (0: none).
@@ -732,7 +737,6 @@ private:
     // Gives the Sim the values its need bars were dragged to.
     static void takeNeedEdits(LotLife& life, std::int16_t sim, const std::vector<NeedsPanel::Edit>& edits);
     PetJobPage::Commands petCommands(LotLife& life, std::int16_t sim);
-    std::vector<BehaviorPage::Behavior> petBehaviors(LotLife& life, std::int16_t sim);
     // The pets' commands by number, read once (see pet_learning::commandTypes).
     std::map<std::int16_t, std::uint32_t> petCommandTypes_;
     // The selected Sim's relationships as the relationships panel lists them.
@@ -876,6 +880,7 @@ private:
     ts2::content::TargetPictures wantPopupPortraits_{ts2::content::readCharacterPortrait, 46};  // the want popup's picture size
     ts2::content::TargetPictures queuePortraits_{ts2::content::readCharacterPortrait, 40};  // a queue icon's picture size
     ts2::content::TargetPictures phoneBookPortraits_{ts2::content::readCharacterPortrait, 46};  // a phone book cell's picture size
+    ts2::content::TargetPictures adoptionPortraits_{ts2::content::readCharacterPortrait, 101};
     // By GUID, width << 16 | height and the picture named.
     std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::optional<ts2::tga::Pixels>> objectPictures_;
     std::map<std::uint32_t, PictureToDraw> picturesToDraw_;  // objects asked for that the game would draw, by GUID

@@ -92,6 +92,9 @@ public:
                 const std::string& petName, const PetJobPage::Commands& commands) {
         job_.show(personData, globals, code, petName, commands);
     }
+    // Shows the five trait bars in `window` for person data 0xC7: two bits a trait, the left end's
+    // first, and the middle with neither.
+    static void showPersonality(ts2::ui::Screen& screen, int window, std::int16_t personality);
     // Shows the pet's Petology: its personality (person data 0xC7) and zodiac sign (0x46).
     void setPetology(std::span<const std::int16_t> personData);
     void setBehaviors(const std::vector<BehaviorPage::Behavior>& behaviors, const std::string& petName, const BehaviorPage::Picture& picture) {

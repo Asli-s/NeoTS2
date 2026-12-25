@@ -636,6 +636,7 @@ void Game::leaveLot() {
     pausedBeforeLeftovers_.reset();
     leftovers_.close(screen_);
     pausedBeforeNaming_.reset();
+    pausedBeforeAdoption_.reset();
     pausedBeforeNovel_.reset();
     closeNovel();
     closeSnapshot();
@@ -650,6 +651,7 @@ void Game::leaveLot() {
     pausedBeforeBusinessInfo_.reset();
     closeBusinessInfo();
     closeNaming();
+    closeAdoption();
     pausedBeforeRack_.reset();
     rack_.close(screen_);
     pausedBeforeStock_.reset();
@@ -736,6 +738,7 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksLeftovers(true);
         lotLife_->simulation().world().setAsksRack(true);
         lotLife_->simulation().world().setAsksNaming(true);
+        lotLife_->simulation().world().setAsksAdoption(true);
         lotLife_->simulation().world().setAsksNovel(true);
         lotLife_->simulation().world().setAsksSnapshot(true);
         lotLife_->simulation().world().setAsksBugBox(true);

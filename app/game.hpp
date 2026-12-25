@@ -14,6 +14,7 @@
 #include "leftovers_dialog.hpp"
 #include "bug_box_dialog.hpp"
 #include "naming_dialog.hpp"
+#include "adopt_pet_dialog.hpp"
 #include "song_dialog.hpp"
 #include "spellbook_dialog.hpp"
 #include "novel_dialog.hpp"
@@ -398,6 +399,7 @@ private:
     void updateSimPicker();
     // A restaurant's menu in the Sim picker. False when its UI script is missing.
     bool openMenu(const ts2::sim::World::SimPickerRequest::Menu& menu);
+    bool openGiveUpPets(const ts2::sim::World::SimPickerRequest& asked);
     void answerSimPicker(std::optional<std::vector<std::int16_t>> picked);
     void closeSimPicker();
     void updateTripPlan();
@@ -433,6 +435,10 @@ private:
     bool namingEvent(const ts2::platform::Event& e, int x, int y);
     bool namingKeys(const ts2::platform::Event& e);
     void closeNaming();
+    void updateAdoption();
+    bool adoptionEvent(const ts2::platform::Event& e, int x, int y);
+    bool adoptionKeys(const ts2::platform::Event& e);
+    void closeAdoption();
     // Shows "Novel Writing" when a Sim starts a novel, and closes it when answered.
     void updateNovel();
     bool novelEvent(int x, int y);
@@ -586,7 +592,7 @@ private:
     // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || deleteHoodAsk_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || lotUi_.businessWindowOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || surgery_.window.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || adoption_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || lotUi_.businessWindowOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || surgery_.window.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.collectionWindowOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || moveHouseAsk_.isOpen() || movingHousePopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
@@ -1626,6 +1632,8 @@ private:
     std::vector<StoredPicture> leftoverPictures_;  // by dish
     app::NamingDialog naming_;
     std::optional<bool> pausedBeforeNaming_;
+    app::AdoptPetDialog adoption_;
+    std::optional<bool> pausedBeforeAdoption_;
     app::NovelDialog novel_;
     std::optional<bool> pausedBeforeNovel_;
     int viewfinder_ = -1;  // the window a snapshot is framed in

@@ -16,6 +16,7 @@
 #include <array>
 #include <bit>
 #include <format>
+#include <ranges>
 #include <utility>
 
 namespace ts2::sim::vm_detail {
@@ -871,6 +872,12 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kSimPicker && world().asksSimPicker()) {
         return simPickerDialog(in, f);
     }
+    if (type == kGiveUpPet && world().asksSimPicker()) {
+        return giveUpPetsDialog(f);
+    }
+    if (type == kAdoptPet && world().asksAdoption()) {
+        return adoptPetDialog(f);
+    }
     if (type == kChangeAppearance && world().asksChangeAppearance()) {
         return changeAppearanceDialog(f);
     }
@@ -897,9 +904,11 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
         // A grave stays where it is when nobody can pick its lot. True would move it to whatever lot
         // temps 0 and 1 happen to name, and no lot is bought or sold either. Nobody picking clothes leaves the rack as it is, and nobody
         // planning a vacation books none. A price, a wage and a major stay as they are too, no food is bought,
-        // stocked or taken from the fridge, and a menu keeps its dishes.
+        // stocked or taken from the fridge, and a menu keeps its dishes. No pet is adopted, given up, made or changed
+        // either: true would go on with no pet picked, and the adoption call would ask again forever.
         const bool vacation = type == kTripPlanner || type == kLodgingPicker || type == kHoneymoonPlanner;
-        return !declined && !vacation && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
+        const bool picksPet = type == kGiveUpPet || type == kAdoptPet || type == kMakeShopPet || type == kChangeBreed;
+        return !declined && !vacation && !picksPet && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
                type != kChangeMajor && type != kRestaurantMenu && type != kLeftovers && !stocks && !buysAmount;
     }
     if (type == kTutorialTasks) {
@@ -1070,6 +1079,76 @@ std::optional<bool> Execution::simPickerDialog(const bhav::Instruction& in, Fram
     const std::uint32_t owner = f.codeOwner;
     const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : ownTexts(f);
     world().askSimPicker({me().id, stack->arrays[0], textGroup, o[4], o[6], static_cast<std::uint16_t>(o[13] | o[14] << 8), o[10], thread_.temps[5]});
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// "Who Do You Want to Give Up for Adoption?" (type 0x37) lists the pets in the stack object's array 0.
+// OK is true and leaves those picked there, the lowest neighbor id first. Cancel is false.
+std::optional<bool> Execution::giveUpPetsDialog(Frame& f) {
+    SimObject* stack = world().find(stackObject());
+    if (f.dialogOpen) {
+        auto answer = world().takeSimPickerAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (*answer && stack != nullptr && !stack->arrays.empty()) {
+            std::ranges::sort(**answer, {}, [](std::int16_t id) { return static_cast<std::uint16_t>(id); });
+            stack->arrays[0] = std::move(**answer);
+        }
+        return answer->has_value();
+    }
+    World::SimPickerRequest request;
+    request.asker = me().id;
+    request.givesUpPets = true;
+    if (stack != nullptr && !stack->arrays.empty()) {
+        request.neighbors = stack->arrays[0];
+    }
+    world().askSimPicker(std::move(request));
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// "Adopt a Pet" (type 0x38) shows the pets in the stack object's array 0, each at the fee the global
+// tree 0x0581 gives in temp 0 for its neighbor id. OK gives the pet its new name and puts its neighbor
+// id in temp 0. Cancel is false.
+std::optional<bool> Execution::adoptPetDialog(Frame& f) {
+    if (f.dialogOpen) {
+        const auto answer = world().takeAdoptionAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (!*answer) {
+            return false;
+        }
+        const auto& [neighbor, name] = **answer;
+        if (!name.empty()) {
+            world().renameFirstName(neighbor, name);
+        }
+        thread_.temps[0] = neighbor;
+        return true;
+    }
+    constexpr std::uint16_t kPetValue = 0x0581;
+    // Far more than a neighborhood has waiting. A broken script could list the same pet without end.
+    constexpr std::size_t kMostPets = 1024;
+    World::AdoptionRequest request;
+    request.asker = me().id;
+    const SimObject* stack = world().find(stackObject());
+    const std::vector<std::int16_t> waiting = stack != nullptr && !stack->arrays.empty() ? stack->arrays[0] : std::vector<std::int16_t>{};
+    const auto temps = thread_.temps;
+    for (const std::int16_t neighbor : waiting | std::views::take(kMostPets)) {
+        const std::int16_t species = world().neighborPersonValue(neighbor, kSpeciesPersonData);
+        if (species < 1 || species > 3) {
+            continue;
+        }
+        const std::array<std::int16_t, 1> args{neighbor};
+        const RunResult run = runOnMe(kGlobalGroup, kPetValue, neighbor, args);
+        request.pets.push_back({neighbor, run.outcome == Outcome::True ? thread_.temps[0] : std::int16_t{0}});
+    }
+    thread_.temps = temps;
+    world().askAdoption(std::move(request));
     f.dialogOpen = true;
     return std::nullopt;
 }

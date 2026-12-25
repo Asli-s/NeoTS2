@@ -26,6 +26,8 @@ public:
 
     // `content` is the loaded Petology script's root window.
     void attach(ts2::ui::Screen& screen, int content);
+    // The same in `page`, the window with the empty list's text, whose cells and buttons are in `list`.
+    void attach(ts2::ui::Screen& screen, int page, int list);
     // A behavior's picture by its GUID, `side` pixels wide and high. Null when it has none.
     using Picture = std::function<const ts2::tga::Pixels*(std::uint32_t type, std::uint32_t side)>;
     void show(const std::vector<Behavior>& behaviors, const std::string& petName, const Picture& picture);

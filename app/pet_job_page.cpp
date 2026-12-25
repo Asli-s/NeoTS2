@@ -18,10 +18,6 @@ constexpr std::uint32_t kNoJobText = 0x71ECC381, kTooOldText = 0x71ECC38B, kSpec
 constexpr std::uint32_t kPerformanceTip = 0x0C1FC419, kRetiredText = 0x2D0A50A7;
 // The commands: those a promotion needs, the learned ones' list and the text for a pet with none.
 constexpr std::uint32_t kCommandsPart = 0xD002, kNeededText = 0xABCD0001, kCommandList = 0xD0A2, kNoCommandsText = 0xD0A1;
-// The list's looks, from the script's constants table.
-constexpr int kRowHeight = 16;
-constexpr ListBoxRows::BarImages kBar{0x499DB772, 0xA9591035, 0xA9591040};
-constexpr std::uint32_t kFirstRowId = 0x00C30000;  // window id, leakcheck: ok
 
 // Person data.
 constexpr std::size_t kLifeStage = 0x3A, kPerformanceValue = 0x3F, kPension = 0x7B, kSpecies = 0xBA, kGender = 0x41;
@@ -49,11 +45,7 @@ std::string joined(const std::vector<std::string>& names) {
 void PetJobPage::attach(ts2::ui::Screen& screen, int content) {
     attachView(screen, content);
     commandsWindow_ = screen.find(content, kCommandsPart);
-    const int empty = screen.find(commandsWindow_, kNoCommandsText);
-    emptyFormat_ = empty >= 0 ? screen.text(empty) : std::string();
-    rows_.clear();
-    learned_.clear();
-    list_.attach(screen, screen.find(commandsWindow_, kCommandList), kRowHeight, kBar);
+    learned_.attach(screen, screen.find(commandsWindow_, kCommandList), screen.find(commandsWindow_, kNoCommandsText), {});
 }
 
 void PetJobPage::show(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code,
@@ -105,32 +97,8 @@ void PetJobPage::show(std::span<const std::int16_t> personData, std::span<const 
 }
 
 void PetJobPage::showCommands(const std::string& petName, const Commands& commands) {
-    auto& s = *screen_;
     setText(commandsWindow_, kNeededText, commands.needed.empty() ? liveText(kPetTexts, kNoneNeededLine) : joined(commands.needed));
-    const bool none = commands.learned.empty();
-    const int list = s.find(commandsWindow_, kCommandList);
-    s.setVisible(list, !none);
-    s.setVisible(s.find(commandsWindow_, kNoCommandsText), none);
-    setText(commandsWindow_, kNoCommandsText, ts2::content::formatted(emptyFormat_, {petName}));
-    if (commands.learned == learned_ || list < 0) {
-        return;
-    }
-    learned_ = commands.learned;
-    for (const int row : rows_) {
-        s.remove(row);
-    }
-    rows_.clear();
-    for (const std::string& name : learned_) {
-        const auto id = kFirstRowId + static_cast<std::uint32_t>(rows_.size());
-        ts2::ui::Window row{{{"iid", "IGZWinBtn"}, {"winflag_visible", "yes"}, {"id", std::format("0x{:08x}", id)},
-                             {"area", std::format("(0,0,{},{})", list_.width(), kRowHeight)}, {"showcaption", "yes"}, {"font", "OptionsText"},
-                             {"colorfontnormal", "(5,6,113)"}, {"colorfonthilited", "(5,6,113)"}, {"align", "left"}},
-                            {}};
-        const int made = s.addWindows({row}, 0, 0, list);
-        s.setText(made, name);
-        rows_.push_back(made);
-    }
-    list_.setRows(rows_);
+    learned_.show(commands.learned, petName);
 }
 
 } // namespace app

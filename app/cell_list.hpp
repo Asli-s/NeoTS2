@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace app {
@@ -20,6 +21,13 @@ public:
     // Shows a list of `count` items from the page it is on.
     void show(std::size_t count, const Fill& fill);
     void toFirstPage() { first_ = 0; }
+    // The page shown, the number of pages, and a turn to a page. `showItem` turns to an item's page.
+    std::size_t page() const { return cells_.empty() ? 0 : first_ / cells_.size(); }
+    std::size_t pages() const { return cells_.empty() ? 0 : (count_ + cells_.size() - 1) / cells_.size(); }
+    void toPage(std::size_t page);
+    void showItem(std::size_t index) { toPage(cells_.empty() ? 0 : index / cells_.size()); }
+    // The item whose cell holds `window`, if any.
+    std::optional<std::size_t> itemAt(int window) const;
     // Whether the page has turned since the list was last shown.
     bool turned() const { return turned_; }
     // Turns the page when `window` is one of the list's buttons. Returns whether it was one.

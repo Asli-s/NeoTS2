@@ -104,6 +104,17 @@ void PetPanel::selectTab(int tab) {
     }
 }
 
+void PetPanel::showPersonality(ts2::ui::Screen& screen, int window, std::int16_t personality) {
+    const auto traits = static_cast<std::uint16_t>(personality);
+    for (std::uint32_t k = 0; k < 5; ++k) {
+        const int bar = screen.find(window, kPersonalityBars + k);
+        const bool left = (traits >> (2 * k) & 1) != 0, right = (traits >> (2 * k + 1) & 1) != 0;
+        screen.setVisible(screen.find(bar, kLeftPip), left);
+        screen.setVisible(screen.find(bar, kRightPip), right);
+        screen.setVisible(screen.find(bar, kMiddlePip), !left && !right);
+    }
+}
+
 void PetPanel::setPetology(std::span<const std::int16_t> personData) {
     if (screen_ == nullptr) {
         return;

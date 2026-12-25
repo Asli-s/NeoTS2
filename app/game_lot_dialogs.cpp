@@ -390,6 +390,18 @@ bool Game::openMenu(const ts2::sim::World::SimPickerRequest::Menu& menu) {
     return simPicker_.open(screen_, uiWidth_, uiHeight_, {menu.title, menu.off, menu.on, menu.skill}, 0, std::move(entries), std::move(style));
 }
 
+bool Game::openGiveUpPets(const ts2::sim::World::SimPickerRequest& asked) {
+    using Dialog = app::SimPickerDialog;
+    constexpr std::uint16_t kSpecies = 0xBA;
+    const auto& world = lotLife_->simulation().world();
+    const bool askerIsPet = world.neighborPersonValue(lotLife_->neighborId(asked.asker), kSpecies) != 0;
+    std::map<std::int16_t, std::uint32_t> marks;
+    for (const auto& r : lotLife_->relationships(asked.asker)) {
+        marks[r.neighbor] = Dialog::petMark(r.flags, askerIsPet);
+    }
+    return simPicker_.open(screen_, uiWidth_, uiHeight_, {}, 0, simEntries(asked.asker, asked.neighbors), Dialog::giveUpPets(std::move(marks)));
+}
+
 void Game::updateSimPicker() {
     constexpr std::uint16_t kDialogTexts = 0x12D;
     auto& world = lotLife_->simulation().world();
@@ -417,7 +429,7 @@ void Game::updateSimPicker() {
         return number == 0 ? std::string{} : code.string(asked->textGroup, kDialogTexts, number - 1u).value_or(std::string{});
     };
     const app::SimPickerDialog::Texts texts{text(asked->title), text(asked->available), text(asked->picked), text(asked->most)};
-    if (asked->menu ? openMenu(*asked->menu) : simPicker_.open(screen_, uiWidth_, uiHeight_, texts, asked->limit, simEntries(asked->asker, asked->neighbors))) {
+    if (asked->menu ? openMenu(*asked->menu) : asked->givesUpPets ? openGiveUpPets(*asked) : simPicker_.open(screen_, uiWidth_, uiHeight_, texts, asked->limit, simEntries(asked->asker, asked->neighbors))) {
         endCameraDrag();
         pausedBeforeSimPicker_ = lotLife_->paused();
         lotLife_->setPaused(true);

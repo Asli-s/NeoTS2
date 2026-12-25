@@ -1,7 +1,7 @@
 #pragma once
 
 #include "career_view.hpp"
-#include "list_box_rows.hpp"
+#include "command_list.hpp"
 
 #include <span>
 #include <string>
@@ -24,16 +24,13 @@ public:
               const Commands& commands);
 
     // The mouse and the wheel on the learned commands' list (see ListBoxRows).
-    ListBoxRows& list() { return list_; }
+    ListBoxRows& list() { return learned_.list(); }
 
 private:
     void showCommands(const std::string& petName, const Commands& commands);
 
     int commandsWindow_ = -1;
-    std::string emptyFormat_;
-    ListBoxRows list_;
-    std::vector<int> rows_;
-    std::vector<std::string> learned_;
+    CommandList learned_;
 };
 
 } // namespace app

@@ -34,6 +34,8 @@ public:
     static int compare(const Entry& a, const Entry& b, Sort sort);
     // Puts a Sim's marks in its row of a list: love before a crush, and a friend before an enemy.
     static void addRowMarks(ts2::ui::Screen& screen, int row, const Entry& entry, int loveX, int friendX);
+    // One mark `x` from the row's left. Its picture is a strip of square frames, the first one shown.
+    static void addRowMark(ts2::ui::Screen& screen, int row, std::uint32_t image, int x);
 
     // Shows the dialog over everything, in the middle of a `width` x `height` screen (half the room
     // left, rounded down). `caption` is the line over the picked Sim with %s for its name. False

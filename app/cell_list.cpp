@@ -58,6 +58,18 @@ void CellList::show(std::size_t count, const Fill& fill) {
     s.setVisible(s.find(page_, kNext), first_ + cells_.size() < count_);
 }
 
+void CellList::toPage(std::size_t page) {
+    const std::size_t first = page * cells_.size();
+    turned_ = turned_ || first != first_;
+    first_ = first;
+}
+
+std::optional<std::size_t> CellList::itemAt(int window) const {
+    const auto cell = screen_ != nullptr && window >= 0 ? std::ranges::find(cells_, screen_->parent(window)) : cells_.end();
+    const std::size_t index = first_ + static_cast<std::size_t>(cell - cells_.begin());
+    return cell != cells_.end() && index < count_ ? std::optional(index) : std::nullopt;
+}
+
 bool CellList::clicked(int window) {
     if (screen_ == nullptr || screen_->parent(window) != page_) {
         return false;

@@ -6307,6 +6307,87 @@ void graveDestinationWaitsForThePick() {
     CHECK(w.controller->thread.temps[0] == 1 && w.controller->thread.temps[1] == 31);
 }
 
+// The windows that pick a pet answer false while nobody shows them, so no pet is adopted or given up.
+void petPickersAreCancelledHeadless() {
+    MemoryCodeSource code;
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    w.world.find(3)->arrays = {{1, 2}};
+    for (const std::uint8_t type : {0x37, 0x38, 0x3A, 0x3C}) {
+        code.add(kObjectGroup, 0x1000, bhav({dialog(type, 0x00)}));
+        w.controller->thread = {};
+        CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping);
+        CHECK(vm.resume(*w.controller).outcome == Outcome::False);
+    }
+}
+
+// "Who Do You Want to Give Up for Adoption?" leaves the pets picked in array 0, the lowest id first.
+void givenUpPetsAreLeftInTheArray() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x37, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    w.world.setAsksSimPicker(true);
+    auto& holder = *w.world.find(3);
+    const auto start = [&] {
+        holder.arrays = {{5, 9, 7}};
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = 3;
+        CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping);
+        CHECK(w.world.simPickerAsked() != nullptr && w.world.simPickerAsked()->givesUpPets);
+        CHECK((w.world.simPickerAsked()->neighbors == std::vector<std::int16_t>{5, 9, 7}));
+    };
+    start();
+    w.world.answerSimPicker(std::vector<std::int16_t>{9, 5});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && (holder.arrays[0] == std::vector<std::int16_t>{5, 9}));
+    start();
+    w.world.answerSimPicker(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False && holder.arrays[0].size() == 3);
+}
+
+// "Adopt a Pet" shows only dogs and cats, each at the fee the global tree 0x0581 gives, and leaves the
+// adopted pet's neighbor id in temp 0.
+void petsAreAdopted() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x38, 0x00)}));
+    code.add(0x7FD46CD0, 0x0581, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kParam, 0, 1, E), expr(owner::kTemp, 0, op::kMultiply, owner::kLiteral, 100, T, E)}, 1));
+    SmallWorld w;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    const auto neighbor = [&](std::int16_t id, std::int16_t species) {
+        hood->neighborIds.insert(id);
+        auto& data = hood->neighbors[id].personData;
+        data.assign(0xD0, 0);
+        data[0xBA] = species;
+    };
+    neighbor(5, 1);
+    neighbor(6, 0);
+    neighbor(7, 3);
+    w.world.setNeighborhood(hood);
+    Vm vm(code, {}, &w.world);
+    w.world.setAsksAdoption(true);
+    w.world.find(3)->arrays = {{5, 6, 7}};
+    const auto start = [&] {
+        w.controller->thread = {};
+        w.controller->thread.temps[0] = 11;
+        w.controller->thread.stackObjectId = 3;
+        CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping);
+        CHECK(w.controller->thread.temps[0] == 11);
+        const auto* asked = w.world.adoptionAsked();
+        CHECK(asked != nullptr && asked->pets.size() == 2);
+        CHECK(asked->pets[0].neighbor == 5 && asked->pets[0].fee == 500 && asked->pets[1].neighbor == 7 && asked->pets[1].fee == 700);
+    };
+    start();
+    w.world.answerAdoption(ts2::sim::World::AdoptionAnswer{7, "Tom"});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(w.controller->thread.temps[0] == 7 && w.world.neighborFirstName(7) == "Tom" && w.world.renamedFirstNames().contains(7));
+    start();
+    w.world.answerAdoption(ts2::sim::World::AdoptionAnswer{5, ""});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && !w.world.neighborFirstName(5));
+    start();
+    w.world.answerAdoption(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False);
+}
+
 // The object type picker (type 0x34, "Call Sim Options") lists the GUIDs array 0 holds in halves,
 // title from byte 6 and caption from bytes 13-14. OK leaves only the picked GUID's halves in the
 // array, Cancel is false and leaves the array. Without anyone showing it the dialog is true.
@@ -7926,6 +8007,7 @@ std::vector<Test> vmObjectTests() {
         {"phone invite waits for the pick", phoneInviteWaitsForThePick},
         {"destination box waits for the pick", destinationWaitsForThePick},
         {"destination box waits for the pick", graveDestinationWaitsForThePick},
+        {"pet pickers are cancelled headless", petPickersAreCancelledHeadless},
         {"vacations offer hotels and owned homes", vacationsOfferHotelsAndOwnedHomes},
         {"arrivals pick a lot that fits", arrivalsPickALotThatFits},
         {"vacation planner waits for the plan", vacationPlannerWaitsForThePlan},
@@ -7939,6 +8021,8 @@ std::vector<Test> vmObjectTests() {
         {"leftovers are picked", leftoversArePicked},
         {"racks sell what is picked", racksSellWhatIsPicked},
         {"made objects are named", madeObjectsAreNamed},
+        {"given up pets are left in the array", givenUpPetsAreLeftInTheArray},
+        {"pets are adopted", petsAreAdopted},
         {"stored objects keep their tables", storedObjectsKeepTheirTables},
         {"bug boxes show a collection", bugBoxesShowACollection},
         {"synthesizer songs are kept", synthesizerSongsAreKept},

@@ -306,6 +306,7 @@ void World::removeOne(SimObject& object) {
         leftovers_.forget(object.id);
         racks_.forget(object.id);
         namings_.forget(object.id);
+        adoptions_.forget(object.id);
         stocks_.forget(object.id);
         tvLinks_.forget(object.id);
         if (object.walking) {

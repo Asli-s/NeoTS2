@@ -3900,6 +3900,7 @@ void LotUi::showHousehold(std::vector<Skewer::Member> members) {
     businessSeen_ = {};
     businessPanel_.forgetSims();
     phoneBookPortraits_.clear();
+    adoptionPortraits_.clear();
     memoryPortraits_.clear();
     wantPopupPortraits_.clear();
     balloonPortraits_.clear();
@@ -3996,7 +3997,7 @@ void LotUi::showLife(LotLife& life) {
     }
     // Portraits are made with as much detail as the UI Size shows.
     for (auto* pictures : {&targets_, &relationshipPictures_, &customerPictures_, &employeePictures_, &memoryPortraits_, &wantPopupPortraits_, &queuePortraits_, &phoneBookPortraits_,
-                           &notificationSmallPortraits_}) {
+                           &notificationSmallPortraits_, &adoptionPortraits_}) {
         pictures->setDetail(screen_.uiSize());
     }
     targets_.collect();
@@ -4007,6 +4008,7 @@ void LotUi::showLife(LotLife& life) {
     wantPopupPortraits_.collect();
     queuePortraits_.collect();
     phoneBookPortraits_.collect();
+    adoptionPortraits_.collect();
     balloonPortraits_.collect();
     // The live panel shows the selected Sim's portrait over its shadow.
     if (sim != portraitShown_ && live_ >= 0) {
@@ -4101,7 +4103,7 @@ void LotUi::showPetPanel(LotLife& life, std::int16_t sim) {
     } else if (petPanel_.sub() == PetPanel::Sub::Petology) {
         petPanel_.setPetology(personData);
         if (petPanel_.showsBehaviors()) {
-            petPanel_.setBehaviors(petBehaviors(life, sim), petFirstName(life, sim),
+            petPanel_.setBehaviors(petBehaviors(life, life.neighborId(sim)), petFirstName(life, sim),
                                    [&](std::uint32_t type, std::uint32_t side) { return objectPicture(life, type, side, side); });
         } else if (petPanel_.showsMemories()) {
             petPanel_.setMemories(panelMemories(life, sim));
@@ -4114,6 +4116,16 @@ std::string LotUi::petFirstName(LotLife& life, std::int16_t sim) {
     return name ? name->first : std::string();
 }
 
+std::vector<std::string> LotUi::petCommandNames(LotLife& life, std::int16_t neighbor) {
+    namespace learning = ts2::sim::pet_learning;
+    auto& code = life.simulation().code();
+    std::vector<std::string> out;
+    for (const auto& item : learning::learnedCommands(life.simulation().world(), code, neighbor)) {
+        out.push_back(learning::texts(code, item.type).name);
+    }
+    return out;
+}
+
 PetJobPage::Commands LotUi::petCommands(LotLife& life, std::int16_t sim) {
     namespace learning = ts2::sim::pet_learning;
     constexpr std::size_t kJobLevel = 0x39, kCareerLow = 0x59, kCareerHigh = 0x5A;
@@ -4123,9 +4135,7 @@ PetJobPage::Commands LotUi::petCommands(LotLife& life, std::int16_t sim) {
     }
     const auto learned = learning::learnedCommands(life.simulation().world(), code, life.neighborId(sim));
     PetJobPage::Commands out;
-    for (const auto& item : learned) {
-        out.learned.push_back(learning::texts(code, item.type).name);
-    }
+    out.learned = petCommandNames(life, life.neighborId(sim));
     const auto data = life.personData(sim);
     const auto person = [&](std::size_t index) -> std::int16_t { return index < data.size() ? data[index] : 0; };
     const auto guid = static_cast<std::uint32_t>(static_cast<std::uint16_t>(person(kCareerHigh))) << 16 | static_cast<std::uint16_t>(person(kCareerLow));
@@ -4173,11 +4183,11 @@ void LotUi::takeNeedEdits(LotLife& life, std::int16_t sim, const std::vector<Nee
     }
 }
 
-std::vector<BehaviorPage::Behavior> LotUi::petBehaviors(LotLife& life, std::int16_t sim) {
+std::vector<BehaviorPage::Behavior> LotUi::petBehaviors(LotLife& life, std::int16_t neighbor) {
     namespace learning = ts2::sim::pet_learning;
     auto& code = life.simulation().code();
     std::vector<BehaviorPage::Behavior> out;
-    for (const auto& item : learning::items(life.simulation().world(), code, life.neighborId(sim), learning::Kind::Behavior)) {
+    for (const auto& item : learning::items(life.simulation().world(), code, neighbor, learning::Kind::Behavior)) {
         auto [name, description] = learning::texts(code, item.type);
         auto [opposite, oppositeDescription] = learning::oppositeTexts(code, item.type);
         out.push_back({item.type, item.value, std::move(name), std::move(description), std::move(opposite), std::move(oppositeDescription)});

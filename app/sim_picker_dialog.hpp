@@ -40,8 +40,17 @@ public:
         std::uint32_t portraitShape = 0xA9590995;
         std::set<std::int16_t> starting;               // the entries that open in the picked list
         std::map<std::int16_t, std::int16_t> skills;   // the skill bar's value for each entry, 0 to 10
+        std::map<std::int16_t, std::uint32_t> endMarks;  // a picture at the end of an entry's row
+        std::uint32_t ok = 0xAAAA, cancel = 0xBBBB, portrait = 0x9002;
+        bool needsPicked = false;     // OK waits until someone is in the picked list
+        bool firstAfterMove = false;  // a move picks the first row left, not the one in the moved row's place
     };
     static constexpr std::uint32_t kMenuScript = 0xABBA4750;
+    // "Who Do You Want to Give Up for Adoption?" (Dialog type 0x37). `marks` as in Style::endMarks.
+    static Style giveUpPets(std::map<std::int16_t, std::uint32_t> marks);
+    // The mark such a row gets for what the asker feels for the pet, by the relationship's flags. Only
+    // the strongest shows, and a best friend has none. 0 for none.
+    static std::uint32_t petMark(int relationshipFlags, bool askerIsPet);
 
     // `limit` is the most Sims that can be picked, none when 0 or less. An empty title or heading
     // keeps the script's own. False when the script is missing.

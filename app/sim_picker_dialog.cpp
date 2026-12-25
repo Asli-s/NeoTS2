@@ -14,8 +14,8 @@ namespace {
 
 constexpr std::uint32_t kScripts = 0xA99D8A11, kImages = 0x499DB772;
 constexpr std::uint32_t kTitle = 0xD000, kAvailableHeading = 0xA000, kPickedHeading = 0xB000, kMost = 0xC000;
-constexpr std::uint32_t kAdd = 0x2000, kRemove = 0x1000, kOk = 0xAAAA, kCancel = 0xBBBB;
-constexpr std::uint32_t kPortraitFrame = 0x9000, kPortrait = 0x9002;
+constexpr std::uint32_t kAdd = 0x2000, kRemove = 0x1000;
+constexpr std::uint32_t kPortraitFrame = 0x9000;
 constexpr std::uint32_t kSkillBar = 0xB09994C6, kSkillFill = 3, kSkillPicture = 0xAB201945;
 constexpr int kMostSkill = 10;
 constexpr std::array<std::uint32_t, 2> kLists{0x5000, 0x6000};
@@ -29,6 +29,37 @@ PhoneBookDialog::Sort sortOf(std::size_t button) {
 }
 
 } // namespace
+
+SimPickerDialog::Style SimPickerDialog::giveUpPets(std::map<std::int16_t, std::uint32_t> marks) {
+    Style style;
+    style.script = 0xFEED8000;
+    style.sorts = {};
+    style.ownTexts = true;
+    style.endMarks = std::move(marks);
+    style.ok = 0x11111111;
+    style.cancel = 0x22222222;
+    style.portrait = 1;
+    style.needsPicked = true;
+    style.firstAfterMove = true;
+    return style;
+}
+
+std::uint32_t SimPickerDialog::petMark(int relationshipFlags, bool askerIsPet) {
+    struct Mark {
+        int flag;
+        std::uint32_t picture;
+    };
+    const std::array<Mark, 8> marks{{{0x02, 0xA9590171},                               // love
+                                     {0x01, 0xA9590166},                               // crush
+                                     {0x400, 0xFEED7F00},                              // master
+                                     {0x800, 0xFEED7F05},                              // mine
+                                     {0x20, 0},                                        // best friend
+                                     {0x10, askerIsPet ? 0xA9590161 : 0xFEED7F20},     // friend
+                                     {0x200, 0xFEED7F15},                              // pack
+                                     {0x80, 0xA9590157}}};                             // enemy
+    const auto mark = std::ranges::find_if(marks, [&](const Mark& m) { return (relationshipFlags & m.flag) != 0; });
+    return mark != marks.end() ? mark->picture : 0;
+}
 
 bool SimPickerDialog::open(ts2::ui::Screen& screen, int width, int height, const Texts& texts, int limit, std::vector<Entry> entries, Style style) {
     close(screen);
@@ -116,9 +147,15 @@ void SimPickerDialog::makeRows(ts2::ui::Screen& screen, std::size_t s) {
         if (style_.relationMarks) {
             PhoneBookDialog::addRowMarks(screen, made, side.entries[i], side.list.width() - 2 * kMarkColumn, side.list.width() - kMarkColumn);
         }
+        if (const auto end = style_.endMarks.find(side.entries[i].neighbor); end != style_.endMarks.end() && end->second != 0) {
+            PhoneBookDialog::addRowMark(screen, made, end->second, side.list.width() - kMarkColumn);
+        }
         side.rows.push_back(made);
     }
     side.list.setRows(side.rows);
+    if (style_.needsPicked) {
+        screen.setEnabled(screen.find(root_, style_.ok), !side_[1].entries.empty());
+    }
 }
 
 void SimPickerDialog::sortSide(ts2::ui::Screen& screen, std::size_t s, Sort sort) {
@@ -169,7 +206,7 @@ void SimPickerDialog::move(ts2::ui::Screen& screen, std::size_t from) {
     makeRows(screen, from);
     sortSide(screen, 1 - from, side_[1 - from].sort);
     if (!side.entries.empty()) {
-        pick(screen, from, std::min(at, side.entries.size() - 1));
+        pick(screen, from, style_.firstAfterMove ? 0 : std::min(at, side.entries.size() - 1));
     } else {
         pick(screen, 1 - from, side_[1 - from].entries.empty() ? std::nullopt : std::optional<std::size_t>(0));
     }
@@ -193,7 +230,7 @@ void SimPickerDialog::showPicked(ts2::ui::Screen& screen) {
     if (shown != nullptr && shown->picture != nullptr) {
         const ts2::tga::Pixels shape = screen.data().image(kImages, style_.portraitShape).value_or(ts2::tga::Pixels{});
         const ts2::tga::Pixels& picture = *shown->picture;
-        screen.setImage(screen.find(root_, kPortrait),
+        screen.setImage(screen.find(frame, style_.portrait),
                         shape.width > 0 ? ts2::content::fadedToShape(ts2::content::scaled(picture, shape.width, shape.height), shape) : picture);
     }
 }
@@ -237,11 +274,11 @@ bool SimPickerDialog::clicked(ts2::ui::Screen& screen, int window, std::optional
         return false;
     }
     const std::uint32_t id = screen.id(window);
-    if (id == kOk) {
+    if (id == style_.ok) {
         answer = picked();
         return true;
     }
-    if (id == kCancel) {
+    if (id == style_.cancel) {
         answer.reset();
         return true;
     }
