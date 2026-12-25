@@ -58,7 +58,8 @@ public:
     void setAspirationBars(int sim, int aspirationScore, int lifetimeHappiness, int influence, int influenceLevel, std::uint64_t nowMs) {
         aspirationBars_.show(sim, aspirationScore, lifetimeHappiness, influence, influenceLevel, nowMs);
     }
-    // The UI sounds the panel's animations started with since last asked, empty for none.
+    void forgetBarsSim() { aspirationBars_.forgetSim(); }
+    // The sounds to play since the last call, empty for none.
     std::array<std::string, 2> takeSounds() { return {aspirationBars_.takeSound(), std::exchange(glowSound_, {})}; }
     // Shows the selected Sim's life stage, how far through it the Sim is and the age tooltip.
     void setAge(std::int16_t lifeStage, int lived, int length, const ts2::content::AgeTip& tip) { age_.show(lifeStage, lived, length, tip); }

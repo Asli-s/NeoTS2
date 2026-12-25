@@ -149,10 +149,16 @@ void WantsPanel::show(const std::vector<Want>& wants, const std::vector<Want>& f
 }
 
 void WantsPanel::refresh() {
+    const auto forget = [](Want& want) { want.targetPicture = want.popupTargetPicture = nullptr; };
+    std::ranges::for_each(wants_, forget);
+    std::ranges::for_each(fears_, forget);
     for (Layout& layout : layouts_) {
         for (auto* slots : {&layout.wants, &layout.fears}) {
             for (Slot& slot : *slots) {
                 slot.stale = true;
+                if (slot.target) {
+                    forget(*slot.target);
+                }
             }
         }
     }

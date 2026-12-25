@@ -38,7 +38,7 @@ std::filesystem::path LotUi::customFile(LotLife& life, bool building, std::uint3
     using Listing = BuildPanel::Listing;
     const Listing listing = building ? buildPanel_.listing() : Listing::Objects;
     if (listing == Listing::Greenhouse && isGreenhousePart(item)) {
-        return customOf(fences_, item);
+        return customOf(greenhouseWalls_, item);
     }
     switch (listing) {
     case Listing::Objects:
@@ -187,6 +187,9 @@ void LotUi::unlistCustom(LotLife& life, const std::filesystem::path& file) {
     if (std::erase_if(fences_, isGone) > 0) {
         buildPanel_.setFences(guids(fences_));
     }
+    if (std::erase_if(greenhouseWalls_, isGone) > 0) {
+        listGreenhouse();
+    }
     if (std::erase_if(roofPatterns_, isGone) > 0) {
         buildPanel_.setRoofPatterns(guids(roofPatterns_));
     }
@@ -209,6 +212,9 @@ void LotUi::unlistCustom(LotLife& life, const std::filesystem::path& file) {
         const std::size_t last = strip.choices.empty() ? 0 : strip.choices.size() - 1;
         strip.chosen = std::min(worn, last);
         chosenStrips_.push_back(std::min(picked, last));
+    }
+    if (collections_) {
+        relistCollections(life, buyPanel_.openCollection());
     }
 }
 

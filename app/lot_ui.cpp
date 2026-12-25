@@ -410,6 +410,11 @@ void LotUi::close() {
     // The skewer isn't in the puck, so hiding the puck leaves it up.
     hasMembers_ = false;
     skewer_.setHousehold({});
+    // The date's meter is a window of its own too.
+    dateMeter_.hide();
+    dateWants_ = {};
+    // The next lot's Sims can have the same object ids.
+    panel_.forgetBarsSim();
     showHoodPanel(false);
     closeCollectionWindows();
 }
@@ -1329,9 +1334,16 @@ std::optional<ts2::tga::Pixels> LotUi::objectImage(LotLife& life, std::uint32_t 
     return image;
 }
 
+void LotUi::refreshWantPictures() {
+    wantsPending_ = dateWants_.pending = true;
+    panel_.refreshWants();
+    dateMeter_.wants().refresh();
+}
+
 void LotUi::redrawPicture(std::uint32_t guid) {
     drawnPictures_.erase(guid);
     std::erase_if(objectPictures_, [&](const auto& entry) { return std::get<0>(entry.first) == guid; });
+    refreshWantPictures();
     redraw_.insert(guid);
 }
 
@@ -1426,7 +1438,7 @@ void LotUi::setDrawnPicture(const PictureToDraw& asked, std::optional<ts2::tga::
         drawnModels_[{asked.group, asked.key}] = std::move(picture);
         std::erase_if(objectPictures_, [](const auto& entry) { return std::get<2>(entry.first) != 0; });
         heldFilled_ = 0;
-        wantsPending_ = true;
+        refreshWantPictures();
         return;
     }
     if (asked.guid != 0) {
@@ -1439,7 +1451,7 @@ void LotUi::setDrawnPicture(const PictureToDraw& asked, std::optional<ts2::tga::
         drawnNow_.insert(asked.guid);
         // The held object's panel, the inventory's offer and the wants are filled again with the picture.
         heldFilled_ = 0;
-        wantsPending_ = true;
+        refreshWantPictures();
         offerStale_ = offerStale_ || asked.guid == offered_;
         return;
     }
@@ -3932,8 +3944,7 @@ void LotUi::showHousehold(std::vector<Skewer::Member> members) {
     notificationSmallPortraits_.clear();
     drawnPortraits_.clear();
     portraitsWanted_.clear();
-    panel_.refreshWants();  // their pictures may be of the last household
-    wantsPending_ = true;  // the wants shown point at the pictures just cleared
+    refreshWantPictures();
     portraitShown_ = -1;
     for (auto& m : members) {
         // A broken character file could hold a huge picture. Portraits are 256 pixels.
@@ -4016,6 +4027,7 @@ void LotUi::showLife(LotLife& life) {
     if (pet != petShown_ && petLive_ >= 0) {
         const bool shown = screen_.visible(live_) || screen_.visible(petLive_);
         petShown_ = pet;
+        panel_.forgetBarsSim();
         showLivePanel(shown);
         portraitShown_ = -1;
     }
@@ -4023,6 +4035,10 @@ void LotUi::showLife(LotLife& life) {
     for (auto* pictures : {&targets_, &relationshipPictures_, &customerPictures_, &employeePictures_, &memoryPortraits_, &wantPopupPortraits_, &queuePortraits_, &phoneBookPortraits_,
                            &notificationSmallPortraits_, &adoptionPortraits_}) {
         pictures->setDetail(screen_.uiSize());
+    }
+    if (portraitDetail_ != screen_.uiSize()) {
+        portraitDetail_ = screen_.uiSize();
+        refreshWantPictures();
     }
     targets_.collect();
     relationshipPictures_.collect();

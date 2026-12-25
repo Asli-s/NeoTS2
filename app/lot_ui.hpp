@@ -168,7 +168,7 @@ public:
         objectThumbnailsFile_ = std::move(file);
         objectThumbnails_.reset();
         objectPictures_.clear();
-        wantsPending_ = true;
+        refreshWantPictures();
         careerIcons_.clear();
         rewardObjects_.reset();
     }
@@ -793,6 +793,9 @@ private:
     int businessPanelBottom() const;
     void showDateMeter(LotLife& life, std::int16_t sim);
     void showDateWants(LotLife& life, std::int16_t partner);
+    // The selected Sim's wants and the date partner's are made again on the next frame. Call it whenever
+    // pictures of Sims or objects are dropped, as the wants point at them.
+    void refreshWantPictures();
     // The middle of a neighbor's portrait at the size `pictures` makes, made once. Null when it has none.
     const ts2::tga::Pixels* targetPicture(ts2::content::TargetPictures& pictures, LotLife& life, std::int16_t neighbor);
     int top(int window) const;
@@ -932,6 +935,7 @@ private:
     std::int16_t wantsSim_ = 0;
     std::uint32_t wantsNames_ = 0;
     bool wantsPending_ = true;
+    float portraitDetail_ = 1;  // the UI Size the Sims' pictures were last made for
     ts2::content::TargetPictures targets_;
     // Relationship thumbnails' pictures, at their portrait window's size.
     ts2::content::TargetPictures relationshipPictures_{ts2::content::readCharacterPortrait, 56};

@@ -29,6 +29,8 @@ public:
     // Shows an aspiration score (person data 0xA0), a lifetime aspiration happiness (0xD8) and
     // the influence bar's value at an influence level (0..4) of `sim`. Call it every frame.
     void show(int sim, int aspirationScore, int lifetimeHappiness, int influence, int influenceLevel, std::uint64_t nowMs);
+    // The next Sim shown counts as another one, so its bars stand at their values at once.
+    void forgetSim() { sim_ = -1; }
     // The UI sound an animation started with since last asked, empty for none.
     std::string takeSound() { return std::exchange(sound_, {}); }
 

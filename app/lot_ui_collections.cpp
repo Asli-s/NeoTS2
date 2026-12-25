@@ -97,7 +97,7 @@ std::vector<LotUi::CollectionGood> LotUi::collectionGoods(LotLife& life, const s
         const auto& item = collection.items[place];
         // Items of a pack or custom content that isn't installed are left out.
         if (item.kind == Kind::Object) {
-            if (code.objectType(item.id) != nullptr) {
+            if (code.objectType(item.id) != nullptr && !deletedTypes_.contains(item.id)) {
                 goods.push_back({item.id, place});
             }
         } else if (const auto it = coveringByHash_.find({item.kind == Kind::Wall, item.id}); it != coveringByHash_.end()) {
