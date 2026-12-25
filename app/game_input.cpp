@@ -715,6 +715,9 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
     if (gift_.isOpen()) {
         return giftEvent(e, ix, iy);
     }
+    if (hire_.isOpen() || jobOffer_.isOpen()) {
+        return hiringEvent(e, ix, iy);
+    }
     if (stock_.isOpen()) {
         return stockEvent(e, ix, iy);
     }
@@ -1843,7 +1846,7 @@ void Game::handleEvent(const pf::Event& e) {
         return;
     }
     // The order matters: the first to take the event keeps it from the rest.
-    if (giftCodesEvent(e) || priceKeys(e) || namingKeys(e) || adoptionKeys(e) || roommatesWheel(e) || breedKeys(e) || cagePetKeys(e) || groupsKeys(e) || photoWindowKeys(e) || songKeys(e) || collectionKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
+    if (giftCodesEvent(e) || priceKeys(e) || namingKeys(e) || adoptionKeys(e) || roommatesWheel(e) || hiringWheel(e) || breedKeys(e) || cagePetKeys(e) || groupsKeys(e) || photoWindowKeys(e) || songKeys(e) || collectionKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
         return;
     }
     if (familyTree_.isOpen() && e.type == pf::Event::Type::KeyDown && !e.repeat && e.key == pf::Key::Escape) {

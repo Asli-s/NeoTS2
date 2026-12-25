@@ -2417,6 +2417,25 @@ public:
         }
     }
     std::optional<std::optional<std::vector<std::int16_t>>> takeGiftAnswer(std::int16_t asker) { return gifts_.take(asker, std::nullopt); }
+    // New employees for a business: those who can be hired (Dialog type 0x24), or one Sim offered a job
+    // in person (type 0x32). OK gives the Sims hired, for an offer an empty list. With asking off the
+    // dialog waits a tick and is false.
+    struct HireRequest {
+        std::int16_t asker = 0;
+        std::vector<std::int16_t> neighbors;
+        std::int16_t most = 0;  // how many can be hired
+        bool offer = false;
+    };
+    void setAsksHire(bool asks) { asksHire_ = asks; }
+    bool asksHire() const { return asksHire_; }
+    void askHire(HireRequest request) { hires_.ask(std::move(request)); }
+    const HireRequest* hireAsked() const { return hires_.shown(); }
+    void answerHire(std::optional<std::vector<std::int16_t>> hired) {
+        if (hires_.shown() != nullptr) {
+            hires_.answer(std::move(hired));
+        }
+    }
+    std::optional<std::optional<std::vector<std::int16_t>>> takeHireAnswer(std::int16_t asker) { return hires_.take(asker, std::nullopt); }
     // A Sim's college major (Dialog type 0x1A). Asking and the order of requests work as for the phone
     // book. With asking off the dialog waits a tick and is false, and the major stays.
     struct MajorRequest {
@@ -3572,6 +3591,8 @@ private:
     bool asksStock_ = false;
     DialogQueue<GiftRequest, std::optional<std::vector<std::int16_t>>> gifts_;
     bool asksGift_ = false;
+    DialogQueue<HireRequest, std::optional<std::vector<std::int16_t>>> hires_;
+    bool asksHire_ = false;
     DialogQueue<SimPickerRequest, std::optional<std::vector<std::int16_t>>> simPickers_;  // answers: none for Cancel
     DialogQueue<ChangeAppearanceRequest, bool> changeAppearances_;  // answers: true for OK
     DialogQueue<PlanOutfitRequest, bool> planOutfits_;  // answers: true for OK

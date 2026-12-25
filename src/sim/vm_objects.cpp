@@ -894,6 +894,9 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kGiveGift && world().asksGift()) {
         return giftDialog(f);
     }
+    if ((type == kHireSims || type == kJobOffer) && world().asksHire()) {
+        return type == kHireSims ? hireDialog(f) : jobOfferDialog(f);
+    }
     if (type == kSitterPicker && world().asksTypePicker()) {
         return sitterDialog(in, f);
     }
@@ -964,12 +967,12 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
         // planning a vacation books none. A price, a wage and a major stay as they are too, no food is bought,
         // stocked or taken from the fridge, and a menu keeps its dishes. No pet is adopted, given up, made or changed
         // either: true would go on with no pet picked, and the adoption call would ask again forever. No photo is
-        // ordered, no group is called, no roommate moves in, nothing is given, sewn or tried on, no pet's look
+        // ordered, no group is called, no roommate moves in, nobody is hired, nothing is given, sewn or tried on, no pet's look
         // changes and no breed is registered or paid for.
         const bool vacation = type == kTripPlanner || type == kLodgingPicker || type == kHoneymoonPlanner;
         const bool picksPet = type == kGiveUpPet || type == kAdoptPet || type == kMakeShopPet || type == kChangeBreed;
         return !declined && !vacation && !picksPet && type != kPhotoOrganizer && type != kPickGroup && type != kFindRoommate && type != kRegisterBreed && type != kPetLook && type != kSewClothes && type != kSewCustom && type != kTryOn && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
-               type != kChangeMajor && type != kRestaurantMenu && type != kLeftovers && type != kGiveGift && !stocks && !buysAmount;
+               type != kChangeMajor && type != kRestaurantMenu && type != kLeftovers && type != kGiveGift && type != kHireSims && type != kJobOffer && !stocks && !buysAmount;
     }
     if (type == kTutorialTasks) {
         return true;

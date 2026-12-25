@@ -555,6 +555,9 @@ public:
     const ts2::tga::Pixels* phoneBookPicture(LotLife& life, std::int16_t neighbor) { return targetPicture(phoneBookPortraits_, life, neighbor); }
     // The same as large as an adoption window's cell shows it.
     const ts2::tga::Pixels* adoptionPicture(LotLife& life, std::int16_t neighbor) { return targetPicture(adoptionPortraits_, life, neighbor); }
+    // A neighbor's talent badges. Its Sim needn't be on the lot.
+    static std::vector<ts2::sim::TalentBadge> talentBadges(LotLife& life, std::int16_t neighbor);
+    const ts2::tga::Pixels* badgePicture(LotLife& life, const ts2::sim::TalentBadge& badge);
     // What a pet has learned, by its neighbor id: the names of its commands, and its behaviors.
     static std::vector<std::string> petCommandNames(LotLife& life, std::int16_t neighbor);
     static std::vector<BehaviorPage::Behavior> petBehaviors(LotLife& life, std::int16_t neighbor);
@@ -594,9 +597,6 @@ private:
     // Fills the page of `panel` that is open for the business on `lot`.
     void fillBusinessPanel(BusinessPanel& panel, SeenBusiness& seen, LotLife& life, const ts2::business::Business& business, std::int32_t lot);
     BusinessPanel::Employee businessEmployee(LotLife& life, const ts2::business::Business& business, std::int16_t neighbor) const;
-    // A neighbor's talent badges. Its Sim needn't be on the lot.
-    static std::vector<ts2::sim::TalentBadge> talentBadges(LotLife& life, std::int16_t neighbor);
-    const ts2::tga::Pixels* badgePicture(LotLife& life, const ts2::sim::TalentBadge& badge);
     // Sets the Sims' names as the tips of their thumbnails and the live panel's portrait.
     void showNames(LotLife& life, std::int16_t sim);
     // The Sims' live panel and the pets' for the selected Sim and pet.

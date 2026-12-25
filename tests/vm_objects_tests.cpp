@@ -5878,6 +5878,51 @@ void roommatesArePicked() {
     CHECK(start() == Outcome::Error);
 }
 
+void simsAreHired() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x24, 0x00)}));
+    code.add(kObjectGroup, 0x1001, bhav({dialog(0x32, 0x00)}));
+    constexpr std::uint32_t kSim = 0x51515151;
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighbors[9].guid = kSim;
+    world.setNeighborhood(hood);
+    const auto askerId = world.create(kObjectGroup, typed(kChairGuid)).id;
+    const auto listId = world.create(kObjectGroup, typed(kChairGuid)).id;
+    const auto simId = world.create(kObjectGroup, typed(kSim, ts2::sim::kPersonType)).id;
+    auto& asker = *world.find(askerId);
+    auto& arrays = world.find(listId)->arrays;
+    arrays = {{41, 42, 43}};
+    Vm vm(code, {}, &world);
+    const auto start = [&](std::uint16_t tree, std::int16_t stack) {
+        asker.thread = {};
+        asker.thread.stackObjectId = stack;
+        asker.thread.temps[0] = 2;
+        return vm.run(asker, tree).outcome;
+    };
+    for (const std::uint16_t tree : {std::uint16_t{0x1000}, std::uint16_t{0x1001}}) {
+        CHECK(start(tree, listId) == Outcome::Sleeping && vm.resume(asker).outcome == Outcome::False);
+    }
+    world.setAsksHire(true);
+    CHECK(start(0x1000, listId) == Outcome::Sleeping && world.hireAsked() != nullptr);
+    CHECK(world.hireAsked()->neighbors == arrays[0] && world.hireAsked()->most == 2 && !world.hireAsked()->offer);
+    CHECK(vm.resume(asker).outcome == Outcome::Sleeping);
+    world.answerHire(std::nullopt);
+    CHECK(vm.resume(asker).outcome == Outcome::False && arrays[0].size() == 3 && asker.thread.temps[0] == 2);
+    CHECK(start(0x1000, listId) == Outcome::Sleeping);
+    world.answerHire(std::vector<std::int16_t>{43, 41});
+    CHECK(vm.resume(asker).outcome == Outcome::True && asker.thread.temps[0] == -1);
+    CHECK((arrays[0] == std::vector<std::int16_t>{43, 41}));
+
+    CHECK(start(0x1001, listId) == Outcome::False && world.hireAsked() == nullptr);
+    for (const bool accepts : {false, true}) {
+        CHECK(start(0x1001, simId) == Outcome::Sleeping && world.hireAsked() != nullptr && world.hireAsked()->offer);
+        CHECK((world.hireAsked()->neighbors == std::vector<std::int16_t>{9}));
+        world.answerHire(accepts ? std::optional(std::vector<std::int16_t>{}) : std::nullopt);
+        CHECK(vm.resume(asker).outcome == (accepts ? Outcome::True : Outcome::False));
+    }
+}
+
 void simCheatsChangeTheSelectedSim() {
     using ts2::sim::runCheat;
     constexpr std::uint32_t kReward = 0x51515160, kTile = 0x51515161, kChair = 0x51515162;
@@ -8638,6 +8683,7 @@ std::vector<Test> vmObjectTests() {
         {"photos and albums are ordered", photosAndAlbumsAreOrdered},
         {"groups are changed and picked", groupsAreChangedAndPicked},
         {"roommates are picked", roommatesArePicked},
+        {"Sims are hired", simsAreHired},
         {"cheats change the selected Sim", simCheatsChangeTheSelectedSim},
         {"cheats add choices to a Sim's menu", cheatsAddToASimsMenu},
         {"cheats ask the lot's view to build", buildCheatsAskTheLotsView},
