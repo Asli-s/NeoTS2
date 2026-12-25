@@ -175,6 +175,8 @@ public:
     // What a released button asks for.
     enum class Action { None, Neighborhood, ReturnToNeighborhood, Quit, Save, Pause, Resume, Normal, High, Ultra, LeftLiveMode, BackToLiveMode, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, RewardsOpened, RewardsClosed, SelectSim, TrackSim, CentreOnNeighbor, CentreOnObject, CloseNotification, SellHeld, HandTool, DesignTool, EyedropperTool, SledgehammerTool, DayNight, TopDownView, CeilingView, Undo, Redo, FloorUp, FloorDown, WallMode, ToggleCeiling, MainMenu, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser };
     Action clicked(int window);
+    // The window `id` in the top window `top`, by the ids scripts name them with, or -1.
+    int scriptWindow(std::uint32_t top, std::uint32_t id) const;
     // The puck's camera button held down under the mouse.
     enum class CameraButton { None, RotateLeft, RotateRight, ZoomIn, ZoomOut };
     CameraButton heldCameraButton() const;

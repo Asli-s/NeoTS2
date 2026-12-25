@@ -2724,6 +2724,28 @@ public:
     }
     std::vector<std::uint32_t> takeNewPictures() { return std::exchange(newPictures_, {}); }
 
+    // The buttons scripts pressed for the player, oldest first: the ids of the top window and of the
+    // button in it. A game tip opens the panel it tells of that way. The app takes one each frame, as a
+    // panel has to open before a button in it can be clicked.
+    struct ButtonPress {
+        std::uint32_t top = 0, button = 0;
+    };
+    void pressButton(ButtonPress press) {
+        constexpr std::size_t kMost = 16;  // with no app to take them, only the latest are kept
+        if (buttonPresses_.size() >= kMost) {
+            buttonPresses_.erase(buttonPresses_.begin());
+        }
+        buttonPresses_.push_back(press);
+    }
+    std::optional<ButtonPress> takeButtonPress() {
+        if (buttonPresses_.empty()) {
+            return std::nullopt;
+        }
+        const ButtonPress press = buttonPresses_.front();
+        buttonPresses_.erase(buttonPresses_.begin());
+        return press;
+    }
+
     // Where the game's cutscenes are read from. Without it the Cinematic primitive plays none.
     void setCutsceneScenes(CutsceneScenes scenes) { cutsceneScenes_ = std::move(scenes); }
     const CutsceneScenes& cutsceneScenes() const { return cutsceneScenes_; }
@@ -3163,6 +3185,7 @@ private:
     std::uint64_t ticks_ = 0;
     std::optional<double> eventMs_;
     std::vector<CameraCommand> cameraCommands_;
+    std::vector<ButtonPress> buttonPresses_;
     std::vector<std::uint32_t> newPictures_;
     CutsceneScenes cutsceneScenes_;
     std::optional<Cutscene> cutscene_;

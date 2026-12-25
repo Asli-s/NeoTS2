@@ -460,7 +460,8 @@ void Game::showPreview() {
     if (auto picture = readImage(hood.thumbnail)) {
         screen_.setImage(screen_.find(preview_, kPreviewPicture), std::move(*picture));
     }
-    // A pack's button is grey until the neighborhood has a sub-neighborhood of its kind.
+    // A pack's button is grey until the neighborhood has a sub-neighborhood of its kind. Its tip names
+    // the neighborhood either way.
     const auto ids = ts2::content::neighborhoodIds(options_.user / "Neighborhoods");
     const std::string prefix = hood.folder.filename().string();
     for (std::size_t b = 0; b < std::size(kSubHoodButtons); ++b) {
@@ -476,7 +477,7 @@ void Game::showPreview() {
             return n.prefix == prefix && kind && n.pack == button.pack;
         });
         screen_.setEnabled(window, count > 0);
-        if (count > 0 && b < subHoodTips_.size()) {
+        if (b < subHoodTips_.size()) {
             std::string tip = subHoodTips_[b];
             if (const auto at = tip.find("%s"); at != std::string::npos) {
                 tip.replace(at, 2, hood.name);
@@ -1367,6 +1368,7 @@ void Game::updateLot(std::uint64_t now) {
         showLotPanels(now);
         updateLotRequests();
         updatePicture();
+        pressScriptButtons();
     }
     app::animateActors(lot_, lotLife_ ? lotLife_->seconds() : static_cast<double>(now - lotShown_) / 1e9, renderer_, lotPose_);
     updateLotEffects(dt);

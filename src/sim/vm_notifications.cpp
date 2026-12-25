@@ -483,14 +483,17 @@ bool Execution::textNotification(const bhav::Instruction& in, Frame& f, std::int
     return true;
 }
 
-// UI Effect: makes a window of the game's UI stand out, for the tutorial and the first-time tips.
-// Byte 0 is the effect. Bytes 3-4 and 1-2 are entries of STR# 0x96 that give, as text, the id of the
+// UI Effect: does something to a window of the game's UI, for the tutorial and the game tips. Byte 0
+// is the effect: 0 presses the button, 1 disables it and 2 enables it, 5 puts it back as it was, 3
+// points a bouncing arrow at it (at no window: takes the arrow away), 4 runs the tree in bytes 8-9
+// on me when the player clicks it, 7 stops waiting for clicks, 9 shows the window and 10 hides it.
+// Only 0 is done, the others are the tutorial's. Bytes 3-4 and 1-2 are entries of STR# 0x96 that give, as text, the id of the
 // window and of the top window it is in. Byte 5 picks each entry's table: bits 2 (window) and 0 (top
 // window) the global one, bits 3 and 1 the semi-global one, else the tree's own. Effect 8 names no
 // window and does nothing yet. It is always true.
 bool Execution::uiEffect(const bhav::Instruction& in, Frame& f) {
     constexpr std::uint16_t kWindowIds = 0x96;
-    constexpr std::uint8_t kHudEffect = 8;
+    constexpr std::uint8_t kPress = 0, kHudEffect = 8;
     const auto& o = in.operands;
     const std::uint8_t effect = o[0];
     if (effect == kHudEffect) {
@@ -515,7 +518,11 @@ bool Execution::uiEffect(const bhav::Instruction& in, Frame& f) {
     }
     // The game also stops with an error when its UI has no such window. The simulation can't see
     // the UI, so that isn't checked here.
-    ts2::diag::warnOnce("UI Effect: the tips' windows aren't made to stand out yet");
+    if (effect == kPress) {
+        world().pressButton({top, window});
+    } else {
+        ts2::diag::warnOnce("UI Effect: only pressing a button is done, the tutorial's effects aren't yet");
+    }
     return true;
 }
 

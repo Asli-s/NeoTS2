@@ -1019,6 +1019,8 @@ private:
         float distance = 0, nearPlane = 0, farPlane = 0;
     };
     void updatePicture();
+    // Clicks the next button a script pressed, as the game tips do.
+    void pressScriptButtons();
     void followCameraCommand(const ts2::sim::CameraCommand& command);
     // Opens the window on the object. It closes instead when the option is off, the object isn't on
     // the lot or the player sees it already.

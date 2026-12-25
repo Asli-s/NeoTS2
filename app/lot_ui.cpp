@@ -799,6 +799,12 @@ LotUi::CameraButton LotUi::heldCameraButton() const {
     return CameraButton::None;
 }
 
+int LotUi::scriptWindow(std::uint32_t top, std::uint32_t id) const {
+    // The main window is the puck. The live panel's parts are top windows of their own in the game.
+    constexpr std::uint32_t kMainWindow = 0x480E8304;
+    return screen_.find(top == kMainWindow ? puck_ : screen_.find(live_, top), id);
+}
+
 LotUi::Action LotUi::clicked(int window) {
     constexpr std::uint32_t kSellButton = 2;
     const std::uint32_t id = screen_.id(window);

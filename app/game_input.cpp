@@ -174,6 +174,14 @@ app::LotUi::Action Game::lotKey(const ts2::ui::Accelerators::Binding& binding) {
     }
 }
 
+void Game::pressScriptButtons() {
+    if (const auto press = lotLife_->simulation().world().takeButtonPress()) {
+        if (const int window = lotUi_.scriptWindow(press->top, press->button); window >= 0) {
+            lotAction(lotUi_.clicked(window));
+        }
+    }
+}
+
 void Game::lotAction(app::LotUi::Action action) {
     using Action = app::LotUi::Action;
     if (action == Action::Neighborhood) {

@@ -6531,6 +6531,23 @@ void findLocationForPassesOverARemovedObject() {
     CHECK(vm.run(sim, 0x1001).outcome == Outcome::Error);
 }
 
+void scriptsPressButtons() {
+    MemoryCodeSource code;
+    code.addStrings(kObjectGroup, 0x96, {"0x480e8304", "0x37d97b25", ""});
+    Instruction press = call(0x0022, T, F);
+    press.operands = {0, 0, 0, 1, 0, 0};
+    code.add(kObjectGroup, 0x1000, bhav({press}));
+    press.operands[3] = 2;
+    code.add(kObjectGroup, 0x1001, bhav({press}));
+    SmallWorld w;
+    ts2::sim::SimObject& sim = *w.world.find(5);
+    Vm vm(code, {}, &w.world);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    const auto pressed = w.world.takeButtonPress();
+    CHECK(pressed && pressed->top == 0x480E8304 && pressed->button == 0x37D97B25 && !w.world.takeButtonPress());
+    CHECK(vm.run(sim, 0x1001).outcome == Outcome::Error && !w.world.takeButtonPress());
+}
+
 void beachFindsGoToTheHousehold() {
     MemoryCodeSource code;
     Instruction give = call(0x0001, T, F);
@@ -7432,6 +7449,7 @@ std::vector<Test> vmObjectTests() {
         {"Find Location For passes over a removed object", findLocationForPassesOverARemovedObject},
         {"objects on fence posts stand on no tile", fencePostObjectsStandOnNoTile},
         {"a Sim being deleted is no neighbor's Sim", aSimBeingDeletedIsNoNeighborsSim},
+        {"scripts press the player's buttons", scriptsPressButtons},
         {"beach finds go to the household", beachFindsGoToTheHousehold},
         {"Find Location For on level ground clears a placement bit", findLocationForOnLevelGroundClearsAPlacementBit},
         {"Find Location For places by a global slot", findLocationForPlacesByAGlobalSlot},
