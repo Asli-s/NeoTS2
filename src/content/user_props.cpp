@@ -141,7 +141,7 @@ std::optional<OptionControl> parseOptionCaption(std::string_view caption) {
 }
 
 bool setUserProp(std::string& xml, std::string_view key, std::string_view value, bool isBool) {
-    if (!plainWord(key) || !plainWord(value)) {
+    if (!plainWord(key) || !plainWord(!isBool && value.starts_with('-') ? value.substr(1) : value)) {
         return false;
     }
     if (const auto place = findSetting(xml, key)) {

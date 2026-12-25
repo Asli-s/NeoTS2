@@ -2297,6 +2297,7 @@ void userOptionsAreSavedKeepingTheRestOfTheFile() {
     CHECK(props.flag("edgeScrolling") == false && props.flag("rotateCameraSims1Mode") == true);
     CHECK(props.values.at("optionLotSkirtSizeIncrease") == "2");
     // Nothing that isn't a plain word goes in, and a file without its list is left alone.
+    CHECK(ts2::content::setUserProp(xml, "frameLimit", "-2", false) && xml.find("\"frameLimit\" type=\"0xeb61e4f7\">-2<") != std::string::npos);
     CHECK(!ts2::content::setUserProp(xml, "edgeScrolling", "<x>", true) && !ts2::content::setUserProp(xml, "a b", "1", false));
     std::string broken = "<cGZPropertySetString>";
     CHECK(!ts2::content::setUserProp(broken, "a", "1", false) && broken == "<cGZPropertySetString>");
