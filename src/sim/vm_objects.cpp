@@ -852,7 +852,7 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if ((type == kSetPrice || type == kSetWage) && world().asksPrice()) {
         return priceDialog(f, type == kSetWage);
     }
-    const bool buysAmount = type == kBuyGroceries || type == kBuyShopFood || type == kPayReaper;
+    const bool buysAmount = type == kBuyGroceries || type == kBuyShopFood || type == kPayReaper || type == kPayMatchmaker;
     if (buysAmount && world().asksPurchase()) {
         return purchaseDialog(in, f);
     }
@@ -1530,7 +1530,8 @@ std::optional<bool> Execution::vacationBenefitsDialog(Frame& f) {
 
 // Asks how much to buy. From the local byte 11 names: the amount there already, the price of a step,
 // what delivery costs and the most there can be, then for a shop its stock, the most stock and the
-// price's ten thousands, or for the Grim Reaper the neighbor to resurrect. OK puts the amount in temp 0.
+// price's ten thousands, or for the Grim Reaper the neighbor to resurrect and for the Gypsy Matchmaker
+// her own neighbor id. OK puts the amount in temp 0.
 std::optional<bool> Execution::purchaseDialog(const bhav::Instruction& in, Frame& f) {
     if (f.dialogOpen) {
         const auto answer = world().takePurchaseAnswer(me().id);
@@ -1547,7 +1548,8 @@ std::optional<bool> Execution::purchaseDialog(const bhav::Instruction& in, Frame
     using Request = World::PurchaseRequest;
     const auto& o = in.operands;
     const std::size_t first = o[11];
-    const std::size_t needed = o[5] == kBuyGroceries ? 4 : o[5] == kPayReaper ? 5 : 6;
+    const bool paysPerson = o[5] == kPayReaper || o[5] == kPayMatchmaker;
+    const std::size_t needed = o[5] == kBuyGroceries ? 4 : paysPerson ? 5 : 6;
     if (f.locals.size() < first + needed) {
         throw Stop{Outcome::Error, "bad local", "Dialog purchase"};
     }
@@ -1555,8 +1557,8 @@ std::optional<bool> Execution::purchaseDialog(const bhav::Instruction& in, Frame
     Request request;
     request.asker = me().id;
     request.amount = {local(0), local(3), local(1), 1, local(2), -1};
-    if (o[5] == kPayReaper) {
-        request.kind = Request::Kind::Resurrection;
+    if (paysPerson) {
+        request.kind = o[5] == kPayReaper ? Request::Kind::Resurrection : Request::Kind::Matchmaking;
         request.neighbor = static_cast<std::int16_t>(local(4));
     } else {
         request.amount.step = kFoodStep;

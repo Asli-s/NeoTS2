@@ -31,9 +31,10 @@ public:
         std::function<std::uint32_t(std::int16_t object)> typeOf;
     };
     // Brings the bubbles in line with the simulation's notifications. Returns those whose timeout
-    // ran out, which the caller removes from the simulation.
+    // ran out, which the caller removes from the simulation. The stack starts below `under`, the bottom
+    // of the window at the top right (0 for none).
     std::vector<std::int16_t> update(ts2::ui::Screen& screen, const std::vector<ts2::sim::Notification>& shown, double realSeconds,
-                                     bool paused, const Look& look);
+                                     bool paused, const Look& look, int under);
     // A click on one of the bubbles' buttons: the X (or Ignore) gives the notification to close, a
     // Sim's picture the neighbor whose Sim the camera should centre on. An object's picture gives the
     // object, or its type when the notification names no object that is still there.
@@ -93,6 +94,7 @@ private:
         int topOffset = 8, rightOffset = 10, margin = 3;
     };
     std::optional<Constants> constants_;
+    int top_ = 8;  // where the stack starts
 };
 
 } // namespace app

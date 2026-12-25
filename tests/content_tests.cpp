@@ -5,6 +5,7 @@
 #include "content/awning_edit.hpp"
 #include "content/awnings.hpp"
 #include "content/catalog_sort.hpp"
+#include "content/date_meter.hpp"
 #include "content/download_index.hpp"
 #include "content/family_friends.hpp"
 #include "content/floor_edit.hpp"
@@ -1850,6 +1851,29 @@ void moodMeterPicksAColumn() {
     CHECK(move.at(4900, 8) == (Frame{10, 10, 1.0f, std::nullopt}));
     CHECK(ts2::content::meterRowBetween(20, 50, 0.5f, -100, 100, 200) == 135);
     CHECK(ts2::content::meterRowBetween(100, 100, 1.0f, -100, 100, 200) == 199);
+}
+
+void aDatesScoreFillsItsMeter() {
+    using ts2::content::dateLevel;
+    const std::vector<std::int16_t> levels{100, 200, 300, 425, 650, 950, 1000, 7, 8, 9, 1000};
+    const auto curve = ts2::content::dateScoreCurve(levels);
+    CHECK(curve.points.size() == 8);
+    CHECK(curve.at(-50) == 0.0f && curve.at(0) == 0.0f);
+    CHECK(std::abs(curve.at(50) - 0.5f / 7) < 1e-5f);
+    CHECK(std::abs(curve.at(800) - 5.5f / 7) < 1e-5f);
+    CHECK(std::abs(curve.at(5000) - 1) < 1e-5f);
+    CHECK(dateLevel(curve.at(0)) == 0 && dateLevel(curve.at(100)) == 0 && dateLevel(curve.at(101)) == 1);
+    CHECK(dateLevel(curve.at(250)) == 2 && dateLevel(curve.at(420)) == 3 && dateLevel(curve.at(960)) == 6 && dateLevel(curve.at(1000)) == 6);
+    CHECK(dateLevel(-1) == 0 && dateLevel(9) == 6);
+    CHECK(ts2::content::dateScoreCurve(std::vector<std::int16_t>{1, 2, 3}).points.empty());
+    CHECK(ts2::content::dateTimeLeft(125) == "02:05");
+    CHECK(ts2::content::dateTimeLeft(0) == "00:00");
+
+    ts2::content::MeterMove move(500);
+    move.set(100, false, 1000);
+    move.set(200, true, 1000);
+    CHECK(move.at(1250, 0).t == 0.5f);
+    CHECK(move.at(1501, 0).from == 200);
 }
 
 // The age bar counts the stage as its duration plus one day and the days left plus one, at most
@@ -4603,5 +4627,6 @@ std::vector<Test> contentTests() {
         {"pack neighborhoods take free ids and their albums follow", packNeighborhoodsTakeFreeIdsAndTheirAlbumsFollow},
         {"awnings take their shapes from the tiles around", awningsTakeTheirShapesFromTheTilesAround},
         {"awnings are put and taken", awningsArePutAndTaken},
+        {"a date's score fills its meter", aDatesScoreFillsItsMeter},
     };
 }

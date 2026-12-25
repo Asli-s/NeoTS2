@@ -33,11 +33,12 @@ tga::Pixels paintColumns(const tga::Pixels& fill, const tga::Pixels& gradient, i
 // The gradient row of a meter on its way between two values, `t` from 0 to 1.
 int meterRowBetween(int from, int to, float t, int min, int max, int rows);
 
-// A meter that moves to a new value: the bar goes there evenly over 1.5 seconds with a stripe
-// pattern running over it. A new value in the middle of a move starts from where the bar is, for
-// another 1.5 seconds.
+// A meter that moves to a new value: the bar goes there evenly over 1.5 seconds (or `durationMs`)
+// with a stripe pattern running over it. A new value in the middle of a move starts from where the
+// bar is, for the whole time again.
 class MeterMove {
 public:
+    explicit MeterMove(std::uint64_t durationMs = 1500) : durationMs_(durationMs) {}
     // Sets the value, at once or moving there. The first value is always set at once.
     void set(int value, bool animate, std::uint64_t nowMs);
 
@@ -51,6 +52,7 @@ public:
     [[nodiscard]] Frame at(std::uint64_t nowMs, int stripes) const;
 
 private:
+    std::uint64_t durationMs_;
     std::optional<int> value_;
     int from_ = 0;
     std::optional<std::uint64_t> since_;

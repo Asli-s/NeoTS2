@@ -11,17 +11,17 @@
 namespace app {
 
 // The window that asks how much to buy: "Buy Food" for groceries by phone or computer (UI script
-// 0x2CB242F8) and in a shop (0xABBA9000), which also shows the stock left, and the Grim Reaper's "How
-// much would you like to pay?" (0x2CB242F9). A meter holds the amount, moved by its arrows or a drag.
+// 0x2CB242F8) and in a shop (0xABBA9000), which also shows the stock left, the Grim Reaper's "How
+// much would you like to pay?" (0x2CB242F9) and the Gypsy Matchmaker's window (0xCAFE0060). A meter holds the amount, moved by its arrows or a drag.
 class PurchaseDialog {
 public:
-    enum class Kind { Groceries, ShopFood, Resurrection };
+    enum class Kind { Groceries, ShopFood, Resurrection, Matchmaking };
     struct Inputs {
         Kind kind = Kind::Groceries;
         ts2::content::PurchaseAmount amount;
         std::int32_t stockMost = 0;
         std::int64_t funds = 0;
-        std::string name;                           // the Sim to resurrect
+        std::string name;                           // the Sim to resurrect, or the matchmaker
         const ts2::tga::Pixels* portrait = nullptr;
     };
     // Shows the window in the middle of a `width` x `height` screen. False when its script is missing.

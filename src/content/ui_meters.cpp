@@ -39,7 +39,7 @@ int meterRowBetween(int from, int to, float t, int min, int max, int rows) {
 }
 
 namespace {
-constexpr std::uint64_t kMeterMoveMs = 1500, kStripeStepMs = 33;
+constexpr std::uint64_t kStripeStepMs = 33;
 }
 
 void MeterMove::set(int value, bool animate, std::uint64_t nowMs) {
@@ -59,10 +59,10 @@ void MeterMove::set(int value, bool animate, std::uint64_t nowMs) {
 MeterMove::Frame MeterMove::at(std::uint64_t nowMs, int stripes) const {
     const int value = value_.value_or(0);
     const std::uint64_t elapsed = since_ && nowMs > *since_ ? nowMs - *since_ : 0;
-    if (!since_ || elapsed > kMeterMoveMs) {
+    if (!since_ || elapsed > durationMs_) {
         return {value, value, 1.0f, std::nullopt};
     }
-    Frame frame{from_, value, static_cast<float>(elapsed) / static_cast<float>(kMeterMoveMs), std::nullopt};
+    Frame frame{from_, value, static_cast<float>(elapsed) / static_cast<float>(durationMs_), std::nullopt};
     if (stripes > 0) {
         const int column = static_cast<int>(elapsed / kStripeStepMs % static_cast<std::uint64_t>(stripes));
         frame.stripe = value < from_ && column != 0 ? stripes - column : column;

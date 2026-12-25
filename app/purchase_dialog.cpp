@@ -14,7 +14,8 @@ namespace {
 namespace pf = ts2::platform;
 
 constexpr std::uint32_t kScripts = 0xA99D8A11, kImages = 0x499DB772;
-constexpr std::uint32_t kGroceriesScript = 0x2CB242F8, kShopScript = 0xABBA9000, kResurrectionScript = 0x2CB242F9;
+constexpr std::uint32_t kGroceriesScript = 0x2CB242F8, kShopScript = 0xABBA9000, kResurrectionScript = 0x2CB242F9,
+                        kMatchmakerScript = 0xCAFE0060;
 constexpr std::uint32_t kMeter = 0xCCB5FD79, kStock = 0x507F4B5F, kStockText = 0x507F4B5E;
 // In a meter: its arrows, the bar, and the gradient the bar's color comes from.
 constexpr std::uint32_t kLess = 1, kMore = 2, kBar = 3, kGradient = 4;
@@ -25,6 +26,7 @@ constexpr std::uint32_t kOk = 0xACB50208, kCancel = 0xACB50200;
 std::uint32_t scriptOf(PurchaseDialog::Kind kind) {
     return kind == PurchaseDialog::Kind::ShopFood ? kShopScript
         : kind == PurchaseDialog::Kind::Resurrection ? kResurrectionScript
+        : kind == PurchaseDialog::Kind::Matchmaking  ? kMatchmakerScript
                                                      : kGroceriesScript;
 }
 
@@ -51,7 +53,7 @@ bool PurchaseDialog::open(ts2::ui::Screen& screen, int width, int height, const 
     amount_ = inputs.amount;
     stockMost_ = inputs.stockMost;
     funds_ = inputs.funds;
-    flat_ = inputs.kind == Kind::Resurrection;
+    flat_ = inputs.kind == Kind::Resurrection || inputs.kind == Kind::Matchmaking;
     held_ = false;
     bar_ = meter(screen, kMeter);
     stock_ = meter(screen, kStock);

@@ -44,6 +44,8 @@ constexpr std::uint32_t kNoBadge = 0xC0050000;
 // 1 below that, the hint right under it with the lock 8 below its top, the popup 36 below the hint.
 constexpr std::uint32_t kPopupScript = 0x49064903;
 constexpr std::uint32_t kPopupBackground = 0xA0CB, kPopupHorribleBackground = 0xA0CA, kPopupPointer = 0xA02A;
+// The pointers of a popup under the wants, on a date.
+constexpr std::uint32_t kPopupTopPointer = 0xA01A, kPopupHorriblePointer = 0xA01B, kPopupAnchorBelow = 0xE00F;
 constexpr std::uint32_t kPopupBurst = 0xA001, kPopupPicture = 0xA002, kPopupBadge = 0xA003;
 constexpr std::uint32_t kPopupName = 0xA004, kPopupDescription = 0xA005, kPopupBox = 0xA006, kPopupDivider = 0xA007,
                         kPopupLock = 0xA008, kPopupHint = 0xA009;
@@ -230,6 +232,23 @@ std::array<int, 2> WantsPanel::screenPlace(int window) const {
     return at;
 }
 
+void WantsPanel::setHorrible(bool horrible) {
+    horrible_ = horrible;
+    showPopupArt();
+}
+
+void WantsPanel::showPopupArt() {
+    if (popup_ < 0) {
+        return;
+    }
+    auto show = [&](std::uint32_t id, bool shown) { screen_->setVisible(screen_->find(popup_, id), shown); };
+    show(kPopupBackground, !horrible_);
+    show(kPopupHorribleBackground, horrible_);
+    show(kPopupPointer, !popupBelow_);
+    show(kPopupTopPointer, popupBelow_ && !horrible_);
+    show(kPopupHorriblePointer, popupBelow_ && horrible_);
+}
+
 void WantsPanel::showPopup(const Want& want) {
     auto& s = *screen_;
     if (popup_ < 0) {
@@ -240,7 +259,7 @@ void WantsPanel::showPopup(const Want& want) {
         for (const std::uint32_t id : {kPopupName, kPopupDescription, kPopupHint}) {
             s.setWrapped(s.find(popup_, id), true);
         }
-        s.setVisible(s.find(popup_, kPopupHorribleBackground), false);
+        showPopupArt();
         popupFade_.attach(s, popup_);
     }
     popupWant_ = want;
@@ -284,22 +303,26 @@ void WantsPanel::showPopup(const Want& want) {
     const int height = s.y(hint) + s.height(hint) + kPopupBottom;
     const int width = s.width(popup_);
     s.resize(popup_, width, height);
-    const int background = part(kPopupBackground);
-    s.resize(background, width, height - kBackgroundGap - s.y(background));
+    for (const std::uint32_t id : {kPopupBackground, kPopupHorribleBackground}) {
+        const int background = part(id);
+        s.resize(background, width, height - kBackgroundGap - s.y(background));
+    }
 
-    // Centred on the anchor, its bottom on the anchor's top, the pointer over the anchor.
-    const int anchor = shown_ >= 0 ? s.find(layouts_[static_cast<std::size_t>(shown_)].group, kPopupAnchor) : -1;
+    // Centred on the anchor, its bottom on the anchor's top (or its top, below the wants), the pointer
+    // over the anchor.
+    const int anchor = shown_ >= 0 ? s.find(layouts_[static_cast<std::size_t>(shown_)].group, popupBelow_ ? kPopupAnchorBelow : kPopupAnchor) : -1;
     if (anchor < 0) {
         return;
     }
     const auto anchorAt = screenPlace(anchor), contentAt = screenPlace(content_);
     const int anchorX = anchorAt[0] - contentAt[0], anchorY = anchorAt[1] - contentAt[1];
-    const int pointer = part(kPopupPointer);
     const int pointerWidth = s.width(anchor) - kPointerNarrower;
     const int pointerX = (width - pointerWidth) / 2;
-    s.move(pointer, pointerX, height - kPointerHeight);
-    s.resize(pointer, pointerWidth, kPointerHeight);
-    s.move(popup_, anchorX + (s.width(anchor) - pointerWidth) / 2 - pointerX, anchorY - height);
+    for (const std::uint32_t id : {kPopupPointer, kPopupTopPointer, kPopupHorriblePointer}) {
+        s.move(part(id), pointerX, id == kPopupPointer ? height - kPointerHeight : 0);
+        s.resize(part(id), pointerWidth, kPointerHeight);
+    }
+    s.move(popup_, anchorX + (s.width(anchor) - pointerWidth) / 2 - pointerX, popupBelow_ ? anchorY : anchorY - height);
     popupFade_.show(true);
     highlight();
 }

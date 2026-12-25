@@ -8,7 +8,7 @@
 namespace ts2::content {
 
 // A purchase by amount, as "Buy Food" makes it: food units on top of those in the fridge, or the
-// money offered to the Grim Reaper.
+// money offered to the Grim Reaper or the Gypsy Matchmaker.
 struct PurchaseAmount {
     std::int32_t current = 0, capacity = 0;  // the amount there already, and the most there can be
     std::int32_t price = 0, step = 1;        // the price of `step` units

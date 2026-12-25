@@ -6,6 +6,7 @@
 #include "camera_options_panel.hpp"
 #include "game_tips_panel.hpp"
 #include "credits_panel.hpp"
+#include "date_meter.hpp"
 #include "build_panel.hpp"
 #include "business_panel.hpp"
 #include "business_perks_dialog.hpp"
@@ -50,6 +51,10 @@
 namespace app {
 
 // The live panel's portrait windows as its script describes them (see portraitWindows).
+// Whether two lists hold the same wants, and whether a want's picture is still loading.
+bool sameWants(const std::vector<ts2::swaf::Want>& a, const std::vector<ts2::swaf::Want>& b);
+bool wantPicturesLoading(const std::vector<WantsPanel::Want>& wants);
+
 struct PortraitWindows {
     ts2::tga::Pixels shape, shadowShape;
     int shadowX = 5, shadowY = 5;
@@ -105,6 +110,7 @@ public:
     const GameTipsPanel& gameTips() const { return gameTips_; }
     CreditsPanel& credits() { return credits_; }
     std::array<std::string, 2> takePanelSounds() { return panel_.takeSounds(); }
+    std::vector<std::string> takeDateSounds() { return dateMeter_.takeSounds(); }
     NotificationStack::Sounds takeNotificationSounds() { return notifications_.takeSounds(); }
     // The live panel's right edge and the top of the part that opens above it. None without the panel.
     std::optional<std::array<int, 2>> livePanelCorner() const;
@@ -744,6 +750,10 @@ private:
     // The selected Sim's relationships as the relationships panel lists them.
     std::vector<RelationshipsPanel::Person> panelRelationships(LotLife& life, std::int16_t sim);
     void showSeasons(LotLife& life);
+    // The bottom of the business panel while it shows, else 0.
+    int businessPanelBottom() const;
+    void showDateMeter(LotLife& life, std::int16_t sim);
+    void showDateWants(LotLife& life, std::int16_t partner);
     // The middle of a neighbor's portrait at the size `pictures` makes, made once. Null when it has none.
     const ts2::tga::Pixels* targetPicture(ts2::content::TargetPictures& pictures, LotLife& life, std::int16_t neighbor);
     int top(int window) const;
@@ -825,6 +835,16 @@ private:
     Skewer skewer_;
     PauseFrame pauseFrame_;
     BusinessPanel businessPanel_;
+    DateMeter dateMeter_;
+    // The date partner's wants as last read, and the panel's form of them.
+    struct DateWants {
+        std::int16_t partner = 0;
+        std::uint32_t names = 0;
+        bool pending = false;
+        std::vector<ts2::swaf::Want> wants, fears;
+        std::vector<WantsPanel::Want> wantsShown, fearsShown;
+    };
+    DateWants dateWants_;
     BusinessPerksDialog businessPerks_;
     std::map<int, std::optional<ts2::tga::Pixels>> perkPictures_;  // by perk number
     SeenBusiness businessSeen_, businessPagesSeen_;

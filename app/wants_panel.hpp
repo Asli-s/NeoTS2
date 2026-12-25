@@ -42,6 +42,10 @@ public:
 
     // `content` is the loaded wants script's root window.
     void attach(ts2::ui::Screen& screen, int content);
+    // On a date the popup opens under the wants instead of above them, with its darker look while
+    // the date is Horrible.
+    void setPopupBelow(bool below) { popupBelow_ = below; }
+    void setHorrible(bool horrible);
 
     // Whose wants are shown and where their refill stands.
     struct Refill {
@@ -100,6 +104,8 @@ private:
     void animate(Slot& slot, bool fear);
     void stopAnimations(Slot& slot);
     void showPopup(const Want& want);
+    // The popup's background, and its pointer above or below.
+    void showPopupArt();
     void highlight();
     // A window's place on the screen.
     std::array<int, 2> screenPlace(int window) const;
@@ -108,6 +114,7 @@ private:
     ts2::ui::Screen* screen_ = nullptr;
     int content_ = -1;
     int popup_ = -1;
+    bool popupBelow_ = false, horrible_ = false;
     PopupFade popupFade_;
     std::optional<Want> popupWant_;  // the clicked want: what the popup shows
     std::vector<Want> wants_, fears_;  // as last shown

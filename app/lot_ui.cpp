@@ -35,13 +35,6 @@ namespace app {
 
 namespace {
 
-bool sameWants(const std::vector<ts2::swaf::Want>& a, const std::vector<ts2::swaf::Want>& b) {
-    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const ts2::swaf::Want& x, const ts2::swaf::Want& y) {
-        return x.version == y.version && x.id == y.id && x.guid == y.guid && x.type == y.type && x.argument == y.argument &&
-               x.value == y.value && x.tail == y.tail && x.flags == y.flags;
-    });
-}
-
 constexpr std::uint32_t kScripts = 0xA99D8A11;
 constexpr std::uint32_t kPuck = 0x4905F85B, kLivePanel = 0x49060005, kOptionsMenu = 0x49060001;
 // The live panel for a selected pet.
@@ -228,6 +221,17 @@ PortraitWindows portraitWindows(ts2::ui::Screen& screen) {
 }
 
 } // namespace
+
+bool sameWants(const std::vector<ts2::swaf::Want>& a, const std::vector<ts2::swaf::Want>& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const ts2::swaf::Want& x, const ts2::swaf::Want& y) {
+        return x.version == y.version && x.id == y.id && x.guid == y.guid && x.type == y.type && x.argument == y.argument &&
+               x.value == y.value && x.tail == y.tail && x.flags == y.flags;
+    });
+}
+
+bool wantPicturesLoading(const std::vector<WantsPanel::Want>& wants) {
+    return std::any_of(wants.begin(), wants.end(), [](const WantsPanel::Want& w) { return w.hasTarget && (!w.targetPicture || !w.popupTargetPicture); });
+}
 
 LotUi::LotUi(ts2::ui::Screen& screen, int width, int height) : screen_(screen), width_(width), height_(height) {}
 
@@ -750,6 +754,7 @@ void LotUi::mouseMoved(int x, int y) {
     panel_.mouseMoved(x, y);
     petPanel_.mouseMoved(x, y);
     businessPanel_.mouseAt(x, y);
+    dateMeter_.mouseAt(x, y);
     buyPanel_.grid().mouseAt(x, y);
     buyPanel_.collectionPage().mouseAt(x, y);
     buildPanel_.mouseAt(x, y);
@@ -937,6 +942,9 @@ LotUi::Action LotUi::clicked(int window) {
         }
         return Action::None;
     }
+    if (dateMeter_.clicked(window)) {
+        return Action::None;
+    }
     if (petShown_ && petPanel_.clicked(window)) {
         return Action::None;
     }
@@ -1059,7 +1067,7 @@ void LotUi::showNotifications(LotLife& life, double realSeconds) {
         return o != nullptr ? o->definition.guid() : 0u;
     };
     auto& world = life.simulation().world();
-    for (const std::int16_t id : notifications_.update(screen_, world.notifications(), realSeconds, life.paused(), look)) {
+    for (const std::int16_t id : notifications_.update(screen_, world.notifications(), realSeconds, life.paused(), look, std::max(businessPanelBottom(), dateMeter_.bottom()))) {
         world.hideNotification(id);
     }
 }
@@ -4047,6 +4055,7 @@ void LotUi::showLife(LotLife& life) {
     } else {
         showSimPanel(life, sim);
     }
+    showDateMeter(life, sim);
     showSeasons(life);
     // Global 0x36 holds the type of the neighborhood that places the lot.
     constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
@@ -4328,8 +4337,7 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
         fearsSaved_ = fears;
         wantsSim_ = sim;
         wantsNames_ = life.namesVersion();
-        const auto loading = [](const WantsPanel::Want& w) { return w.hasTarget && (!w.targetPicture || !w.popupTargetPicture); };
-        wantsPending_ = std::any_of(wantsShown_.begin(), wantsShown_.end(), loading) || std::any_of(fearsShown_.begin(), fearsShown_.end(), loading);
+        wantsPending_ = wantPicturesLoading(wantsShown_) || wantPicturesLoading(fearsShown_);
     }
     const auto slots = life.wantSlots(sim);
     panel_.setWants(wantsShown_, fearsShown_, slots.wants, slots.fears, {sim, life.wantsRefilling(sim), &life.satisfiedWantPlaces(sim)});

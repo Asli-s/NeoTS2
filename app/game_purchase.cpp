@@ -24,11 +24,12 @@ void Game::updatePurchase() {
     Dialog::Inputs in;
     in.kind = asked->kind == Kind::ShopFood ? Dialog::Kind::ShopFood
         : asked->kind == Kind::Resurrection ? Dialog::Kind::Resurrection
+        : asked->kind == Kind::Matchmaking  ? Dialog::Kind::Matchmaking
                                             : Dialog::Kind::Groceries;
     in.amount = asked->amount;
     in.stockMost = asked->stockMost;
     in.funds = lotLife_->funds();
-    if (asked->kind == Kind::Resurrection) {
+    if (asked->neighbor != 0) {
         const auto name = lotLife_->neighborName(asked->neighbor);
         in.name = name ? fullName(name->first, name->last) : std::string();
         in.portrait = lotUi_.phoneBookPicture(*lotLife_, asked->neighbor);

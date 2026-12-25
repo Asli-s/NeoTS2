@@ -2195,16 +2195,16 @@ public:
     const VacationBenefitsRequest* vacationBenefitsAsked() const { return vacationBenefits_.shown(); }
     void answerVacationBenefits(std::vector<VacationBenefits> chosen) { vacationBenefits_.answer(std::move(chosen)); }
     std::optional<std::vector<VacationBenefits>> takeVacationBenefitsAnswer(std::int16_t asker) { return vacationBenefits_.take(asker, {}); }
-    // How much to buy: groceries by phone or computer (Dialog type 0x0E), food in a shop (0x2A) or the
-    // Grim Reaper's service (0x1B). Asking and the order of requests work as for the phone book. With
+    // How much to buy: groceries by phone or computer (Dialog type 0x0E), food in a shop (0x2A), the Grim
+    // Reaper's service (0x1B) or the Gypsy Matchmaker's (0x1F). Asking and the order of requests work as for the phone book. With
     // asking off the dialog waits a tick and is false, and nothing is bought.
     struct PurchaseRequest {
-        enum class Kind { Groceries, ShopFood, Resurrection };
+        enum class Kind { Groceries, ShopFood, Resurrection, Matchmaking };
         std::int16_t asker = 0;
         Kind kind = Kind::Groceries;
         content::PurchaseAmount amount;
         std::int32_t stockMost = 0;
-        std::int16_t neighbor = 0;  // the Sim to resurrect
+        std::int16_t neighbor = 0;  // the Sim to resurrect, or the matchmaker
     };
     void setAsksPurchase(bool asks) { asksPurchase_ = asks; }
     bool asksPurchase() const { return asksPurchase_; }

@@ -38,6 +38,8 @@ public:
     const std::string& startSound() const { return startSound_; }
     int frames() const { return frames_; }
     bool hideWhenDone() const { return hideWhenDone_; }
+    // How long one loop takes, there and back for one played back and forth.
+    std::uint32_t loopMs() const { return (pingPong_ && steps_ > 0 ? 2 * (steps_ - 1) : steps_) * stepMs_; }
 
 private:
     // The frame of the picture a step of the timeline shows: the first one through the first hold,

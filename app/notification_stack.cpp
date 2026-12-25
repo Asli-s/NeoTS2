@@ -275,7 +275,7 @@ void NotificationStack::animate(ts2::ui::Screen& screen) {
 // Each shown bubble's place, top first: the right edge kRightOffset from the screen's, each
 // kNotificationMargin below the one above. A bubble not there bounces to it.
 void NotificationStack::layOut(ts2::ui::Screen& screen) {
-    int y = constants_->topOffset;
+    int y = top_;
     for (Bubble& b : shown_) {
         if (b.root < 0) {
             continue;
@@ -297,7 +297,7 @@ void NotificationStack::layOut(ts2::ui::Screen& screen) {
 }
 
 std::vector<std::int16_t> NotificationStack::update(ts2::ui::Screen& screen, const std::vector<ts2::sim::Notification>& shown,
-                                                    double realSeconds, bool paused, const Look& look) {
+                                                    double realSeconds, bool paused, const Look& look, int under) {
     if (!constants_) {
         Constants c;
         if (const auto script = screen.data().script(kScripts, kConstantsScript); script && !script->empty()) {
@@ -311,6 +311,7 @@ std::vector<std::int16_t> NotificationStack::update(ts2::ui::Screen& screen, con
         }
         constants_ = c;
     }
+    top_ = under > 0 ? std::max(constants_->topOffset, under + constants_->topOffset / 2) : constants_->topOffset;
     now_ += realSeconds;
     clock_ += paused ? 0 : realSeconds;
     bool changed = screen.size()[0] != screenWidth_;
@@ -359,7 +360,7 @@ std::vector<std::int16_t> NotificationStack::update(ts2::ui::Screen& screen, con
         b.id = n.id;
         fill(screen, b, n, look);
         b.queuedAt = now_;
-        screen.move(b.root, screenWidth_, constants_->topOffset);  // off the screen until it slides in
+        screen.move(b.root, screenWidth_, top_);  // off the screen until it slides in
         pending_.push_back(std::move(b));
     }
     const auto byPriority = [](const Bubble& a, const Bubble& b) { return a.priority > b.priority; };
@@ -386,9 +387,9 @@ std::vector<std::int16_t> NotificationStack::update(ts2::ui::Screen& screen, con
         state_ = 1;
     } else if (state_ == 1 && !moving()) {
         Bubble& b = *sliding_;
-        screen.move(b.root, screenWidth_, constants_->topOffset);
+        screen.move(b.root, screenWidth_, top_);
         b.fromX = screenWidth_;
-        b.fromY = constants_->topOffset;
+        b.fromY = top_;
         std::vector<Move> moves;
         for (const auto& [d, s] : bounce(-constants_->rightOffset - screen.width(b.root))) {
             moves.push_back({d, 0, s});

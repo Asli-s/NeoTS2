@@ -6407,6 +6407,7 @@ void purchasesAskForAnAmount() {
     code.add(kObjectGroup, 0x1000, bhav({buy(0x0E)}, 0, 8));
     code.add(kObjectGroup, 0x1001, bhav({buy(0x2A)}, 0, 8));
     code.add(kObjectGroup, 0x1002, bhav({buy(0x1B)}, 0, 3));
+    code.add(kObjectGroup, 0x1003, bhav({expr(0x19, 2, 0x05, 0x07, 1, 1, E), expr(0x19, 4, 0x05, 0x07, 5000, 2, E), expr(0x19, 5, 0x05, 0x07, 48, 3, E), buy(0x1F)}, 0, 6));
     SmallWorld w;
     Vm vm(code, {}, &w.world);
     const auto start = [&](std::uint16_t tree) {
@@ -6423,6 +6424,12 @@ void purchasesAskForAnAmount() {
     w.world.answerPurchase(std::nullopt);
     CHECK(vm.resume(*w.controller).outcome == Outcome::False);
     CHECK(start(0x1002) == Outcome::Error);
+    CHECK(start(0x1003) == Outcome::Sleeping);
+    const auto* paid = w.world.purchaseAsked();
+    CHECK(paid != nullptr && paid->kind == ts2::sim::World::PurchaseRequest::Kind::Matchmaking && paid->neighbor == 48);
+    CHECK(paid->amount.capacity == 5000 && paid->amount.price == 1 && paid->amount.step == 1 && paid->amount.fee == 0);
+    w.world.answerPurchase(700);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && w.controller->thread.temps[0] == 700);
 }
 
 void vacationBenefitsGoToTheirSims() {
