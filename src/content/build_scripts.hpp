@@ -205,7 +205,8 @@ struct BuildScripts {
     // the square kind, 1 the diagonal one. Its key, which the game's cached catalog picture is filed
     // under, counts the kinds in load order. Its catalog text index N has its price at string 3N of
     // the platform text table, its name at 3N + 1 and its description at 3N + 2 (-1 for none), and
-    // its building tip (counted from 1, 0 for none) ends the description.
+    // its building tip (counted from 1, 0 for none) ends the description. The kinds share the text of
+    // a product that has only one, as a pool does.
     struct PlatformEntry {
         std::int32_t key = 0, product = 0;
         Platform::Kind kind = Platform::Kind::Foundation;

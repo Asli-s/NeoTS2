@@ -35,8 +35,8 @@ public:
         std::string subsort;
     };
     // What the catalog shown lists. AutoRoof and RoofAngle show their panel and no catalog. For
-    // Greenhouse see setGreenhouse.
-    enum class Listing { Objects, Walls, Floors, Tools, HalfWalls, Fences, Greenhouse, Platforms, Awnings, Roofs, RoofPatterns, AutoRoof, RoofAngle, Elevation, Water };
+    // Greenhouse see setGreenhouse, and for Pools setPools.
+    enum class Listing { Objects, Walls, Floors, Tools, HalfWalls, Fences, Greenhouse, Pools, Platforms, Awnings, Roofs, RoofPatterns, AutoRoof, RoofAngle, Elevation, Water };
 
     // `root` is the loaded panel script's root window.
     void attach(ts2::ui::Screen& screen, int root);
@@ -56,6 +56,8 @@ public:
     // What the garden center's greenhouse button lists after its objects: the GUIDs of the greenhouse
     // walls, then the greenhouse roofs by their ids in setRoofs.
     void setGreenhouse(std::vector<std::uint32_t> items);
+    // What Pools lists before its objects: the kinds of pool to dig, by their ids in setPlatforms.
+    void setPools(std::vector<std::uint32_t> items);
     // Whether Miscellaneous shows Fences, which uses the wall tool.
     bool fencesOpen() const;
     // The fireplaces' mantle GUIDs, in the order Fireplaces lists them.
@@ -168,6 +170,7 @@ private:
     std::vector<std::uint32_t> halfWalls_;
     std::vector<std::uint32_t> fences_;
     std::vector<std::uint32_t> greenhouse_;  // see setGreenhouse
+    std::vector<std::uint32_t> pools_;       // see setPools
     std::vector<std::uint32_t> fireplaces_;
     std::vector<std::uint32_t> staircases_;
     std::vector<std::uint32_t> platforms_;  // see setPlatforms

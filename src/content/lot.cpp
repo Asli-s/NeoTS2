@@ -1,4 +1,5 @@
 #include "content/lot.hpp"
+#include "content/round_pool_corner.hpp"
 
 #include "formats/binary_reader.hpp"
 #include "formats/cobject.hpp"
@@ -186,7 +187,7 @@ std::vector<CurvedPoolCorner> curvedPoolCorners(std::span<const std::uint8_t> da
         if (x < 1 || y < 1 || x >= kMaxSide || y >= kMaxSide || direction > 6 || direction % 2 != 0) {
             continue;
         }
-        out.push_back({static_cast<std::int32_t>(x), static_cast<std::int32_t>(y), static_cast<std::int32_t>(direction)});
+        out.push_back({static_cast<std::int32_t>(x), static_cast<std::int32_t>(y), static_cast<std::int32_t>(direction), table->words[i]});
     }
     return out;
 }
@@ -230,7 +231,7 @@ Lot loadLotGround(const std::filesystem::path& path) {
             } else if (e.key.type == types::kArray2D && e.key.instance == kWaterHeightGridInstance) {
                 lot.flatGrids.emplace(e.key.instance, terrain::parseArray2D(package.read(e)));
             } else if (e.key.type == lotrecords::kFourWordTableType) {
-                lot.curvedPools = curvedPoolCorners(package.read(e));
+                readCurvedPools(lot, package.read(e));
             }
         } catch (const std::exception& ex) {
             lot.problems.push_back({e.key.instance, std::string("ground: ") + ex.what()});
@@ -426,7 +427,7 @@ Lot loadLot(const std::filesystem::path& path) {
                 lot.problems.push_back({e.key.instance, std::string("simulator state: ") + ex.what()});
             }
         } else if (e.key.type == lotrecords::kFourWordTableType) {
-            lot.curvedPools = curvedPoolCorners(package.read(e));
+            readCurvedPools(lot, package.read(e));
         } else if (e.key.type == types::kRoofs) {
             try {
                 lot.roofs = roofs::parse(package.read(e));

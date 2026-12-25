@@ -418,7 +418,7 @@ ts2::sim::LandingSpots& Game::landingSpots() {
     return *landingSpots_;
 }
 
-// Model particles' shapes are drawn by lot instances, a shape's first built when it is first shown.
+// The models effects show are drawn by lot instances, a model's first built when it is first shown.
 void Game::placeModelParticles() {
     if (!assets_.valid()) {
         return;
@@ -427,7 +427,7 @@ void Game::placeModelParticles() {
     bool built = false;
     modelParticles_.place(*lotEffectPlayer_, lot_, [&](const std::string& shape) -> std::optional<ts2::scene::Instance> {
         ts2::scene::SceneBuilder builder(*assets_.get());
-        const int mesh = builder.model(shape, {});
+        const int mesh = builder.model(ts2::scene::modelName(shape), {});
         if (builder.place(mesh, "effect " + shape, ts2::scene::Transform{}) == nullptr) {
             return std::nullopt;
         }

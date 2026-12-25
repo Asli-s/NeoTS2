@@ -1814,6 +1814,8 @@ void LotUi::showCatalogs(LotLife& life) {
         showFenceCatalog(buildPanel_.grid(), fences_, fenceChosen_);
     } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Greenhouse) {
         showGreenhouseCatalog(life, buildPanel_.grid());
+    } else if (poolsOpen()) {
+        showPoolCatalog(life, buildPanel_.grid());
     } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Awnings) {
         showAwningCatalog(buildPanel_.grid());
     } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Platforms) {
@@ -1899,14 +1901,15 @@ void LotUi::loadPlatformKinds(const ts2::content::BuildScripts& scripts) {
     const auto texts = data.texts(group, scripts.platformTextTable);
     const auto tips = data.texts(group, kBuildingTips);
     ts2::content::CoveringColors pictures{coveringThumbnailsFile_};
-    // The game lists no pools here. The square kinds come first and the diagonal ones after, as the
-    // game's catalog shows them, each in key order.
+    // Pools have a list of their own. In each list the square kinds come first and the diagonal ones
+    // after, as the game's catalog shows them, each in key order.
     platformKinds_.clear();
     platformsToDraw_.clear();
-    for (const int variant : {0, 1}) {
+    std::size_t pools = 0;
+    for (const auto& [pool, variant] : {std::pair{false, 0}, {false, 1}, {true, 0}, {true, 1}}) {
         for (const auto& kind : scripts.platformCatalog) {
             const auto at = static_cast<std::size_t>(kind.textIndex) * 3;
-            if (kind.variant != variant || kind.kind == Kind::Pool || kind.textIndex < 0 || at + 2 >= texts.size()) {
+            if (kind.variant != variant || (kind.kind == Kind::Pool) != pool || kind.textIndex < 0 || at + 2 >= texts.size()) {
                 continue;
             }
             ScriptedItemText text{texts[at + 1], texts[at + 2], static_cast<std::int32_t>(std::strtol(texts[at].c_str(), nullptr, 10))};
@@ -1919,13 +1922,15 @@ void LotUi::loadPlatformKinds(const ts2::content::BuildScripts& scripts) {
                 platformsToDraw_.insert(kind.key);
             }
             platformKinds_.emplace_back(kind, std::move(text));
+            pools += pool ? 1 : 0;
         }
     }
-    std::vector<std::uint32_t> ids;
+    std::vector<std::uint32_t> ids, poolIds;
     for (std::size_t i = 0; i < platformKinds_.size(); ++i) {
-        ids.push_back(static_cast<std::uint32_t>(i + 1));
+        (i + pools < platformKinds_.size() ? ids : poolIds).push_back(static_cast<std::uint32_t>(i + 1));
     }
     buildPanel_.setPlatforms(std::move(ids));
+    buildPanel_.setPools(std::move(poolIds));
 }
 
 std::optional<LotUi::ScriptedItemText> LotUi::scriptedText(const std::string& file, std::uint32_t table, int index, int tip,
@@ -2239,10 +2244,11 @@ std::int32_t LotUi::levelPrice() const {
 }
 
 std::optional<LotUi::PlatformChoice> LotUi::platformChoice() const {
-    if (platformChosen_ >= platformKinds_.size()) {
+    const std::size_t chosen = poolsOpen() && poolChosen_ != 0 ? poolChosen_ - 1 : platformChosen_;
+    if (chosen >= platformKinds_.size()) {
         return std::nullopt;
     }
-    const auto& [kind, text] = platformKinds_[platformChosen_];
+    const auto& [kind, text] = platformKinds_[chosen];
     return PlatformChoice{kind, text.price};
 }
 
@@ -2263,6 +2269,27 @@ void LotUi::showPlatformCatalog(CatalogGrid& grid) {
     grid.showPictures([&](std::uint32_t id) -> const ts2::tga::Pixels* {
         return valid(id) && platformKinds_[id - 1].second.picture ? &*platformKinds_[id - 1].second.picture : nullptr;
     });
+}
+
+void LotUi::showPoolCatalog(LotLife& life, CatalogGrid& grid) {
+    // Its objects are bought as in any list, while a kind of pool starts the platform tool.
+    if (const auto picked = grid.picked()) {
+        poolChosen_ = isPoolKind(*picked) ? *picked : 0;
+        if (poolChosen_ != 0) {
+            (void)grid.takeFirstPicked();
+            const bool clicked = grid.takeChosen().has_value();
+            described_.erase(&grid);
+            platformPicked_ = true;
+            const auto& e = platformKinds_[poolChosen_ - 1].second;
+            if (clicked) {
+                grid.showDescription({e.name, fundsText(e.price), e.description, "", e.bigPicture ? &*e.bigPicture : nullptr});
+            }
+        }
+    }
+    if (poolChosen_ != 0) {
+        grid.choose(poolChosen_);
+    }
+    showCatalog(life, grid);
 }
 
 void LotUi::loadFireplaces(ts2::sim::CodeSource& code) {
@@ -2684,8 +2711,10 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
     }
     const auto start = std::chrono::steady_clock::now();
     const bool greenhouse = &grid == &buildPanel_.grid() && buildPanel_.listing() == BuildPanel::Listing::Greenhouse;
+    const bool pools = &grid == &buildPanel_.grid();
     const auto read = [&](std::uint32_t guid) {
-        return objectPictures_.contains({guid, kPictureSide << 16 | kPictureSide, 0}) || (greenhouse && isGreenhousePart(guid));
+        return objectPictures_.contains({guid, kPictureSide << 16 | kPictureSide, 0}) || (greenhouse && isGreenhousePart(guid)) ||
+               (pools && isPoolKind(guid));
     };
     grid.showPictures([&](std::uint32_t guid) -> const ts2::tga::Pixels* {
         if (const auto fireplace = scriptedItems_.find(guid); fireplace != scriptedItems_.end() && fireplace->second.picture) {
@@ -2693,6 +2722,10 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
         }
         if (greenhouse && isGreenhousePart(guid)) {
             return greenhousePicture(guid);
+        }
+        if (pools && isPoolKind(guid)) {
+            const auto& picture = platformKinds_[guid - 1].second.picture;
+            return picture ? &*picture : nullptr;
         }
         if (!read(guid) && std::chrono::steady_clock::now() - start > kShownBudget) {
             return nullptr;

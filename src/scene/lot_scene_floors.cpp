@@ -261,9 +261,20 @@ void LotSceneBuilder::drawTerrain() {
     }
     // Ground with no surface (over a pool or a sunken pond) is left open.
     const auto surface = lot_.grids.find(content::kSurfaceGridInstance);
-    auto open = [&](std::uint32_t i, std::uint32_t j) {
-        return surface != lot_.grids.end() &&
-               surfaceOpen(surface->second, ground, (static_cast<float>(i) + 0.5f) * step, (static_cast<float>(j) + 0.5f) * step);
+    auto openAt = [&](float i, float j) { return surface != lot_.grids.end() && surfaceOpen(surface->second, ground, i * step, j * step); };
+    // A cell's two triangles, split along the tile's diagonal it lies on so that each stays inside one
+    // quarter: a diagonal pool may take only one of them.
+    struct Half {
+        std::array<std::uint32_t, 3> corners;
+        bool open;
+    };
+    auto halves = [&](std::uint32_t i, std::uint32_t j) -> std::array<Half, 2> {
+        const std::uint32_t a = i * rows + j, b = (i + 1) * rows + j;
+        const auto x = static_cast<float>(i), y = static_cast<float>(j);
+        if (i % kSteps + j % kSteps == kSteps - 1) {
+            return {Half{{a, b, a + 1}, openAt(x + 0.25f, y + 0.25f)}, Half{{b, b + 1, a + 1}, openAt(x + 0.75f, y + 0.75f)}};
+        }
+        return {Half{{a, b, b + 1}, openAt(x + 0.75f, y + 0.25f)}, Half{{a, b + 1, a + 1}, openAt(x + 0.25f, y + 0.75f)}};
     };
     // A curved pool corner's terrain stops at its quarter circle: the cells it reaches are drawn as
     // the pieces outside it, with points of their own between the cell's corners.
@@ -318,7 +329,13 @@ void LotSceneBuilder::drawTerrain() {
         }
     };
     auto cell = [&](std::vector<std::uint32_t>& indices, std::uint32_t i, std::uint32_t j) {
-        if (open(i, j)) {
+        const auto [low, high] = halves(i, j);
+        if (low.open != high.open) {
+            const auto& kept = low.open ? high.corners : low.corners;
+            indices.insert(indices.end(), kept.begin(), kept.end());
+            return;
+        }
+        if (low.open) {
             return;
         }
         if (const auto cut = cutCells.find({i, j}); cut != cutCells.end()) {
@@ -453,8 +470,8 @@ void LotSceneBuilder::drawTerrain() {
         instance->lightMapOnly = true;
         instance->lightMapMultiply = true;
     }
-    // The ground storey's grid for Buy and Build modes, the texture once per tile. Each cell is split
-    // along the tile's diagonal it lies on, so that every triangle stays inside one quarter.
+    // The ground storey's grid for Buy and Build modes, the texture once per tile. Every
+    // triangle stays inside one quarter.
     // Ponds cover it: the original's water hides what is drawn after it, and water drawn like a pool's
     // doesn't, so there the grid is drawn first.
     if (const int material = b_.groundGridMaterial(b_.poolStylePonds()); instance && material >= 0) {
@@ -468,19 +485,17 @@ void LotSceneBuilder::drawTerrain() {
         }
         for (std::uint32_t i = 0; i + 1 < columns; ++i) {
             for (std::uint32_t j = 0; j + 1 < rows; ++j) {
-                if (open(i, j)) {
-                    continue;
-                }
                 auto& quarters = drawnGround->gridQuarters;
-                if (const auto cut = cutCells.find({i, j}); cut != cutCells.end()) {
+                const auto cut = cutCells.find({i, j});
+                const auto split = halves(i, j);
+                if (cut != cutCells.end() && !split[0].open && !split[1].open) {
                     quarters.insert(quarters.end(), cut->second.begin(), cut->second.end());
                     continue;
                 }
-                const std::uint32_t a = i * rows + j, b = (i + 1) * rows + j;
-                if (i % kSteps + j % kSteps == kSteps - 1) {
-                    quarters.insert(quarters.end(), {a, b, a + 1, b, b + 1, a + 1});
-                } else {
-                    quarters.insert(quarters.end(), {a, b, b + 1, a, b + 1, a + 1});
+                for (const auto& half : split) {
+                    if (!half.open) {
+                        quarters.insert(quarters.end(), half.corners.begin(), half.corners.end());
+                    }
                 }
             }
         }

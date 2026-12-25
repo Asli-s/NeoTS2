@@ -863,7 +863,7 @@ void Game::hoverHand(const std::vector<std::uint8_t>& shown) {
 }
 
 void Game::hoverTool(const std::vector<std::uint8_t>& shown, const std::array<float, 3>& eye, const std::array<float, 3>& ray) {
-    const auto hit = lotPicker_.pick(lot_, shown, eye, ray, &lotPose_);
+    const auto hit = pickForTool(shown, eye, ray);
     const std::uint32_t object = hit ? hit->object : 0;
     // Staircase pieces (OBJD type 11 or 12) are left to the stairs tool, but these tools
     // take them.

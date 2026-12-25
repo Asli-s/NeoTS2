@@ -300,8 +300,11 @@ public:
     }
     // Build mode's Foundations & Decks category: whether it is open, the kind picked in it (once a
     // call), which picks the platform tool, and the kind chosen with its catalog price. Null when the
-    // category lists nothing.
-    bool platformCategoryOpen() const { return mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Platforms; }
+    // category lists nothing. The kinds of pool to dig are the same in Pools, where picking an object
+    // puts the tool away.
+    bool platformCategoryOpen() const {
+        return mode_ == Mode::Build && (buildPanel_.listing() == BuildPanel::Listing::Platforms || (poolsOpen() && poolChosen_ != 0));
+    }
     bool takePlatformPicked() { return std::exchange(platformPicked_, false); }
     struct PlatformChoice {
         ts2::content::BuildScripts::PlatformEntry kind;
@@ -774,6 +777,10 @@ private:
     // garden center's list, 0 after an object of it.
     std::vector<ts2::content::CatalogFence> greenhouseWalls_;
     std::uint32_t greenhouseChosen_ = 0;
+    bool poolsOpen() const { return mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Pools; }
+    // Whether an item of Pools is a kind of pool, by its id in setPools.
+    bool isPoolKind(std::uint32_t id) const { return poolsOpen() && id >= 1 && id <= platformKinds_.size(); }
+    void showPoolCatalog(LotLife& life, CatalogGrid& grid);
     void listGreenhouse();
     void showGreenhouseCatalog(LotLife& life, CatalogGrid& grid);
     // The greenhouse wall or roof kind chosen while that list shows, none for anything else.
@@ -824,9 +831,11 @@ private:
     std::int32_t staircaseChosen_ = -1;
     bool staircasePicked_ = false;
     std::map<std::int32_t, std::int32_t> platformPrices_;  // by product, see platformPrice
-    // Foundations & Decks' kinds by platform catalog key, listed under their index + 1, and the one chosen.
+    // Foundations & Decks' kinds and then the pools' by platform catalog key, listed under their index + 1,
+    // and the one of the first chosen.
     std::vector<std::pair<ts2::content::BuildScripts::PlatformEntry, ScriptedItemText>> platformKinds_;
     std::size_t platformChosen_ = 0;
+    std::uint32_t poolChosen_ = 0;  // the kind of pool chosen in Pools, listed the same way, 0 after an object of it
     bool platformPicked_ = false;  // see takePlatformPicked
     // Awnings' kinds, listed under their index + 1, and the one chosen.
     std::vector<std::pair<AwningChoice, ScriptedItemText>> awningKinds_;

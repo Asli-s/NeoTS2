@@ -16,6 +16,7 @@
 #include "content/lot.hpp"
 #include "content/material_scripts.hpp"
 #include "content/neighborhood.hpp"
+#include "content/storeys.hpp"
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
 #include "platform/platform.hpp"
@@ -173,6 +174,11 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
             builder.setSmoothLotSkirts(smoothLotSkirts);
             auto lot = ts2::content::loadLot(file);
             ts2::scene::useFallbackTypes(lot, *assets.get());
+            // Pools are dug on the storey under the ground, which most lots come without. Saving leaves it
+            // out again when nothing was built there.
+            if (!createSim) {
+                ts2::content::openStoreyBelow(lot);
+            }
             worldBounds = lot.worldBounds;
             if (footprint && hoodScene->terrain) {
                 builder.setLotSea(ts2::scene::lotSea(*hoodScene->terrain, *footprint, worldBounds ? &*worldBounds : nullptr));
@@ -304,6 +310,7 @@ void Game::forgetBuildWork() {
     wallBuilder_.reset();
     floorBuilder_.reset();
     groundBuilder_.reset();
+    poolBuilder_.reset();
     roofBuilder_.reset();
     roofPreviewShown_ = false;
     roofStart_.reset();

@@ -5,6 +5,7 @@
 #include "platform_area.hpp"
 
 #include "content/floor_edit.hpp"
+#include "content/round_pool_corner.hpp"
 #include "content/terrain_edit.hpp"
 #include "sim/floor_support.hpp"
 
@@ -65,6 +66,20 @@ std::int32_t sharedRegion(const ts2::array3d::Array3D& grid, std::int32_t level,
         shared = v;
     }
     return shared.value_or(kNoPlatform);
+}
+
+// Opens the ground over a quarter (0) or closes it (1), and notes the change.
+void setSurface(ts2::content::Lot& lot, std::int32_t level, std::int32_t x, std::int32_t y, int quarter, std::uint8_t v) {
+    const auto grid = lot.grids.find(ts2::content::kSurfaceGridInstance);
+    if (grid != lot.grids.end() && grid->second.elementSize == kQuarters && grid->second.contains(level, x, y)) {
+        grid->second.at(level, x, y)[static_cast<std::size_t>(quarter)] = v;
+    }
+}
+
+std::uint8_t surfaceAt(const ts2::content::Lot& lot, std::int32_t level, std::int32_t x, std::int32_t y, int quarter) {
+    const auto grid = lot.grids.find(ts2::content::kSurfaceGridInstance);
+    const bool there = grid != lot.grids.end() && grid->second.elementSize == kQuarters && grid->second.contains(level, x, y);
+    return there ? grid->second.at(level, x, y)[static_cast<std::size_t>(quarter)] : std::uint8_t{1};
 }
 
 // Both pool products count as one platform when the game compares the sides of a wall.
@@ -181,22 +196,64 @@ bool Game::smashPlatform(std::int32_t level, std::int32_t x, std::int32_t y) {
         return true;
     }
     // The platform tool's demolish of the one tile, which says why when refused.
-    if (const auto refused = demolishPlatform(PlatformArea::square(x, y, x + 1, y + 1), storey, stage)) {
+    tellPlatformSmashed(demolishPlatform(PlatformArea::square(x, y, x + 1, y + 1), storey, stage ? PlatformKind::Stage : found->second.kind), x, y,
+                        storey + 1);
+    return true;
+}
+
+bool Game::smashPool(std::int32_t level, std::int32_t x, std::int32_t y, std::uint8_t mask) {
+    auto* grid = lotContent_ ? regionGrid(*lotContent_) : nullptr;
+    if (!lotLife_ || grid == nullptr) {
+        return false;
+    }
+    const auto& platforms = assets_.get()->buildScripts().platforms;
+    const std::int32_t storey = level - ts2::content::groundGridLevel(*lotContent_);
+    const auto on = platforms.find(sharedRegion(*grid, level, x, y, mask));
+    if (storey >= 0 || on == platforms.end() || on->second.kind != PlatformKind::Pool) {
+        return false;
+    }
+    const auto round = ts2::content::curvedPoolOnTile(*lotContent_, x, y);
+    auto refused = round ? roundCornerStays(*round) : poolTileRefusal(storey, x, y);
+    const auto area = round ? PlatformArea::square(round->x - 1, round->y - 1, round->x + 1, round->y + 1) : PlatformArea::square(x, y, x + 1, y + 1);
+    // Whatever keeps a side, the message is that the wall can't be taken out.
+    constexpr int kSideStays = 0x83;
+    if (!refused && demolishPlatform(area, storey, PlatformKind::Pool, round ? &*round : nullptr)) {
+        refused = kSideStays;
+    }
+    tellPlatformSmashed(refused, x, y, 1);
+    return true;
+}
+
+std::optional<int> Game::poolTileRefusal(int storey, std::int32_t x, std::int32_t y) {
+    constexpr int kSimInTheWay = 0x2D, kPoolObjectInTheWay = 0x2E;
+    constexpr std::int32_t kPoolSubsort = 0x40;
+    for (const auto& o : terrainObjects(x, y, storey)) {
+        if (o.sim) {
+            return kSimInTheWay;
+        }
+        if (o.buildSubsort == kPoolSubsort) {
+            return kPoolObjectInTheWay;
+        }
+    }
+    return std::nullopt;
+}
+
+void Game::tellPlatformSmashed(std::optional<int> refused, std::int32_t x, std::int32_t y, int level) {
+    if (refused) {
         constexpr std::uint32_t kUiText = 0x7FA7DC7C;  // string id, leakcheck: ok
         const std::string text = app::placementErrorText(
             [&](std::uint32_t table, std::uint32_t line) { return screen_.data().text(kUiText, table << 16 | line); }, *refused, 0, 0);
         if (!text.empty()) {
-            showWorldTip(text, lotLife_->scenePointAt(static_cast<float>(y) + 0.5f, static_cast<float>(x) + 0.5f, storey + 1, lot_));
+            showWorldTip(text, lotLife_->scenePointAt(static_cast<float>(y) + 0.5f, static_cast<float>(x) + 0.5f, level, lot_));
         }
         if (audio_) {
             (void)audio_->playUi("ui_error");
         }
-        return true;
+        return;
     }
     if (audio_) {
         (void)audio_->playUi("ui_object_sell");
     }
-    return true;
 }
 
 std::optional<std::uint32_t> Game::columnOn(std::int32_t x, std::int32_t y, std::int32_t storey) {
@@ -289,16 +346,20 @@ void Game::relayColumns(const std::vector<ts2::content::WallSegment>& edges, std
 }
 
 bool Game::smashPlatformSide(const ts2::content::WallSegment& segment) {
-    constexpr std::uint32_t kFoundationSide = 23, kDeckSide = 16;
+    constexpr std::uint32_t kFoundationSide = 23, kDeckSide = 16, kPoolSide = 29;
     const auto style = wallManager_ ? wallManager_->styleOn(segment) : std::nullopt;
     const bool stageSide = wallManager_ && wallManager_->stageSideOn(segment);
     auto* grid = lotContent_ ? regionGrid(*lotContent_) : nullptr;
-    if ((!stageSide && (!style || (*style != kFoundationSide && *style != kDeckSide))) || grid == nullptr) {
+    if ((!stageSide && (!style || (*style != kFoundationSide && *style != kDeckSide && *style != kPoolSide))) || grid == nullptr) {
         return false;
     }
     // The side stands where a platform meets no platform, so one side has it.
     const auto& scripts = assets_.get()->buildScripts();
     const std::int32_t level = segment.level + ts2::content::groundGridLevel(*lotContent_);
+    if (!stageSide && *style == kPoolSide) {
+        const auto sides = sidesOf(segment);
+        return std::any_of(sides.begin(), sides.end(), [&](const Side& side) { return smashPool(level, side.x, side.y, side.mask); });
+    }
     for (const auto& side : sidesOf(segment)) {
         const auto found = scripts.platforms.find(sharedRegion(*grid, level, side.x, side.y, side.mask));
         if (found == scripts.platforms.end()) {
@@ -324,6 +385,12 @@ void Game::togglePlatform(std::uint32_t id, bool in) {
     startWallManager();
     stopFloorTool();
     auto& smashed = platformsSmashed_[id];
+    if (const auto& gone = in ? smashed.roundRemoved : smashed.roundAdded) {
+        ts2::content::removeCurvedPool(*lotContent_, *gone);
+    }
+    if (const auto& back = in ? smashed.roundAdded : smashed.roundRemoved) {
+        ts2::content::addCurvedPool(*lotContent_, *back);
+    }
     // An undo goes from the last change to the first, a redo the other way.
     if (!in) {
         for (auto it = smashed.columns.rbegin(); it != smashed.columns.rend(); ++it) {
@@ -346,12 +413,18 @@ void Game::togglePlatform(std::uint32_t id, bool in) {
             lotLife_->handRestore(object, 0);
         }
         ts2::content::setFloors(*lotContent_, smashed.floorsBefore);
+        for (const auto& s : smashed.surfaces) {
+            setSurface(*lotContent_, s.level, s.x, s.y, s.quarter, s.before);
+        }
         for (const auto& r : smashed.regions) {
             writeRegion(*grid, r.level, r.x, r.y, r.quarter, r.before);
         }
     } else {
         for (const auto& r : smashed.regions) {
             writeRegion(*grid, r.level, r.x, r.y, r.quarter, r.after);
+        }
+        for (const auto& s : smashed.surfaces) {
+            setSurface(*lotContent_, s.level, s.x, s.y, s.quarter, s.after);
         }
         ts2::content::setFloors(*lotContent_, smashed.floorsAfter);
         for (const auto& [object, value] : smashed.sold) {
@@ -376,6 +449,9 @@ void Game::togglePlatform(std::uint32_t id, bool in) {
     }
     floorBlocked_.clear();
     wallsChanged();
+    if (!smashed.surfaces.empty() || smashed.roundAdded || smashed.roundRemoved) {
+        poolsChanged();
+    }
     floorsChanged();
 }
 
@@ -434,7 +510,8 @@ std::vector<ts2::content::WallSegment> stageSidesWithin(const ts2::content::Wall
 
 } // namespace
 
-void Game::buildPlatform(std::int32_t product, const PlatformArea& area, int storey, float top, std::int32_t cost) {
+void Game::buildPlatform(std::int32_t product, const PlatformArea& area, int storey, float top, std::int32_t cost,
+                         const ts2::content::CurvedPoolCorner* round) {
     auto* grid = lotContent_ ? regionGrid(*lotContent_) : nullptr;
     const auto& scripts = assets_.get()->buildScripts();
     const auto built = scripts.platforms.find(product);
@@ -457,11 +534,17 @@ void Game::buildPlatform(std::int32_t product, const PlatformArea& area, int sto
         const auto* p = platformOf(id);
         return p != nullptr && p->kind == PlatformKind::Stage;
     };
-    // A stage's top, sides and floor are on its own storey, a foundation's or deck's a storey up.
+    // A stage's top, sides and floor are on its own storey. A foundation's or deck's top and floor are a
+    // storey up. A pool is on the storey below its rim and has its floor there.
     const bool stage = built->second.kind == PlatformKind::Stage;
+    const bool pool = built->second.kind == PlatformKind::Pool;
     const int topStorey = stage ? storey : storey + 1;
-    const std::int32_t floorLevel = stage ? level : level + 1;
+    const std::int32_t floorLevel = stage || pool ? level : level + 1;
     SmashedPlatform change;
+
+    if (round != nullptr) {
+        change.roundAdded = ts2::content::addCurvedPool(*lotContent_, *round);
+    }
 
     // Every quarter of the area takes the product.
     const auto quarters = area.quarters();
@@ -481,7 +564,17 @@ void Game::buildPlatform(std::int32_t product, const PlatformArea& area, int sto
                                        [this](std::int32_t tx, std::int32_t ty, std::int32_t l) { return terrainObjects(tx, ty, l); },
                                        change.heights, lotLife_->simulation().world().lotShape().beachSide);
         for (const auto& [cx, cy] : area.topCorners()) {
-            edit.platformAdded({cx + bounds.minX, cy + bounds.minY, topStorey}, top);
+            edit.platformAdded({cx + bounds.minX, cy + bounds.minY, topStorey}, top, pool);
+        }
+    }
+    // The ground opens over a pool. The round corner's product leaves it closed.
+    constexpr std::int32_t kStraightPool = 3;
+    if (product == kStraightPool) {
+        for (const auto& [x, y, q] : quarters) {
+            if (const std::uint8_t was = surfaceAt(*lotContent_, level + 1, x, y, q); was != 0) {
+                setSurface(*lotContent_, level + 1, x, y, q, 0);
+                change.surfaces.push_back({level + 1, x, y, q, was, 0});
+            }
         }
     }
 
@@ -606,11 +699,14 @@ void Game::buildPlatform(std::int32_t product, const PlatformArea& area, int sto
     }
 
     // A deck laid out with corner columns gets them along its outline.
-    if (!stage) {
+    if (!stage && !pool) {
         relayColumns(area.outline(storey), level, change);
     }
 
     platformsSmashed_.push_back(std::move(change));
+    if (pool) {
+        poolsChanged();
+    }
     const std::int32_t charged = buildFree() ? 0 : cost;
     buyHand_.recordPlatform(static_cast<std::uint32_t>(platformsSmashed_.size() - 1), charged);
     lotLife_->handPay(charged);
@@ -622,7 +718,9 @@ void Game::buildPlatform(std::int32_t product, const PlatformArea& area, int sto
     floorsChanged();
 }
 
-std::optional<int> Game::demolishPlatform(const PlatformArea& area, int storey, bool stage) {
+std::optional<int> Game::demolishPlatform(const PlatformArea& area, int storey, PlatformKind taken,
+                                          const ts2::content::CurvedPoolCorner* round) {
+    const bool stage = taken == PlatformKind::Stage, pool = taken == PlatformKind::Pool;
     auto* grid = lotContent_ ? regionGrid(*lotContent_) : nullptr;
     if (!lotLife_ || grid == nullptr) {
         return std::nullopt;
@@ -641,9 +739,9 @@ std::optional<int> Game::demolishPlatform(const PlatformArea& area, int storey, 
         const auto* p = platformOf(id);
         return p != nullptr && p->kind == PlatformKind::Stage;
     };
-    // A stage's top, sides and floor are on its own storey, a foundation's or deck's a storey up.
+    // As in buildPlatform.
     const int topStorey = stage ? storey : storey + 1;
-    const std::int32_t floorLevel = stage ? level : level + 1;
+    const std::int32_t floorLevel = stage || pool ? level : level + 1;
     SmashedPlatform change;
     float cost = 0;
 
@@ -767,6 +865,12 @@ std::optional<int> Game::demolishPlatform(const PlatformArea& area, int storey, 
         }
         return refused;
     }
+    if (round != nullptr) {
+        ts2::content::removeCurvedPool(*lotContent_, *round);
+        change.roundRemoved = *round;
+        // Built for the price of one tile, it gives back a quarter of what its four would.
+        cost /= 4;
+    }
 
     // Each edge of the outline between the hole and a platform still standing gets that platform's
     // side, unless a wall stands there.
@@ -794,6 +898,16 @@ std::optional<int> Game::demolishPlatform(const PlatformArea& area, int storey, 
     }
     wallManager_->save();
 
+    // The ground closes where the pool was.
+    if (pool) {
+        for (const auto& r : change.regions) {
+            if (const std::uint8_t was = surfaceAt(*lotContent_, level + 1, r.x, r.y, r.quarter); was != 1) {
+                setSurface(*lotContent_, level + 1, r.x, r.y, r.quarter, 1);
+                change.surfaces.push_back({level + 1, r.x, r.y, r.quarter, was, 1});
+            }
+        }
+    }
+
     // The corners of the storey that was the top go back to a storey above the corners under them
     // where the game's check allows.
     {
@@ -804,16 +918,19 @@ std::optional<int> Game::demolishPlatform(const PlatformArea& area, int storey, 
                                        change.heights, lotLife_->simulation().world().lotShape().beachSide);
         edit.setFloorAllowed([&](const ts2::content::TerrainCorner& t) { return support.allowed(t.level + ground, t.x - bounds.minX, t.y - bounds.minY); });
         for (const auto& [cx, cy] : area.topCorners()) {
-            edit.platformRemoved({cx + bounds.minX, cy + bounds.minY, topStorey});
+            edit.platformRemoved({cx + bounds.minX, cy + bounds.minY, topStorey}, pool);
         }
     }
 
-    // A stage stands on no columns.
-    if (!stage) {
+    // A stage or a pool has no columns.
+    if (!stage && !pool) {
         relayColumns(outline, level, change);
     }
 
     platformsSmashed_.push_back(std::move(change));
+    if (pool) {
+        poolsChanged();
+    }
     const auto charged = buildFree() ? 0 : static_cast<std::int32_t>(cost);
     buyHand_.recordPlatform(static_cast<std::uint32_t>(platformsSmashed_.size() - 1), charged);
     lotLife_->handPay(charged);

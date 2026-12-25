@@ -25,6 +25,29 @@ bool isFloorPart(const Instance& i) {
     return i.part == Part::Floor && std::find(kFloors.begin(), kFloors.end(), i.name) != kFloors.end();
 }
 
+// The pools and the ponds drawn like them share one reflection, over a box round all of them.
+void shareReflection(Scene& lot, WallUploads& up) {
+    const auto inLot = [&](int mesh) { return mesh >= 0 && static_cast<std::size_t>(mesh) < lot.meshes.size(); };
+    std::array<float, 6> box{};
+    bool any = false;
+    const auto shares = [](const Instance& i) { return i.poolWater && !i.neighborHouse && !i.imposterLot && i.part == Part::Floor; };
+    for (const Instance& i : lot.instances) {
+        if (shares(i) && inLot(i.mesh) && !lot.meshes[static_cast<std::size_t>(i.mesh)].primitives.empty()) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                box[k] = any ? std::min(box[k], i.poolBox[k]) : i.poolBox[k];
+                box[k + 3] = any ? std::max(box[k + 3], i.poolBox[k + 3]) : i.poolBox[k + 3];
+            }
+            any = true;
+        }
+    }
+    for (std::size_t i = 0; any && i < lot.instances.size(); ++i) {
+        if (shares(lot.instances[i]) && lot.instances[i].poolBox != box) {
+            lot.instances[i].poolBox = box;
+            up.instances.push_back(i);
+        }
+    }
+}
+
 } // namespace
 
 WallUploads putRebuiltFloors(Scene& lot, Scene& rebuilt, const std::vector<std::string>& imageKeys, std::map<std::string, int>& sharedImages,
@@ -121,6 +144,23 @@ std::optional<std::vector<std::pair<std::uint32_t, std::uint32_t>>> changedPoint
 
 } // namespace
 
+WallUploads putRebuiltPools(Scene& lot, Scene& rebuilt, const std::vector<std::string>& imageKeys, std::map<std::string, int>& sharedImages) {
+    WallUploads up;
+    const auto materialAt = takeMaterials(lot, rebuilt, imageKeys, sharedImages, true);
+    std::vector<std::size_t> old;
+    for (std::size_t i = 0; i < lot.instances.size(); ++i) {
+        const Instance& part = lot.instances[i];
+        if (!part.neighborHouse && !part.imposterLot && (part.name == kPoolWaterName || part.name == kPoolGridName)) {
+            old.push_back(i);
+        }
+    }
+    for (const std::size_t i : putParts(lot, rebuilt, lot.lotWalls ? lot.lotWalls->place : Transform{}, materialAt, old, up)) {
+        lot.instances[i].poolWater = lot.instances[i].poolWater && lot.instances[i].mesh >= 0;
+    }
+    shareReflection(lot, up);
+    return up;
+}
+
 WallUploads putRebuiltGround(Scene& lot, Scene& rebuilt, const std::vector<std::string>& imageKeys, std::map<std::string, int>& sharedImages) {
     WallUploads up;
     if (!lot.lotGround || !rebuilt.lotGround || lot.lotGround->meshes.empty() || rebuilt.lotGround->meshes.empty()) {
@@ -194,25 +234,7 @@ WallUploads putRebuiltGround(Scene& lot, Scene& rebuilt, const std::vector<std::
         up.instances.push_back(lot.instances.size());
         lot.instances.push_back(std::move(pond));
     }
-    // The pools and the ponds drawn like them share one reflection, over a box round all of them.
-    std::array<float, 6> box{};
-    bool any = false;
-    const auto shares = [](const Instance& i) { return i.poolWater && !i.neighborHouse && !i.imposterLot && i.part == Part::Floor; };
-    for (const Instance& i : lot.instances) {
-        if (shares(i) && inLot(i.mesh) && !lot.meshes[static_cast<std::size_t>(i.mesh)].primitives.empty()) {
-            for (std::size_t k = 0; k < 3; ++k) {
-                box[k] = any ? std::min(box[k], i.poolBox[k]) : i.poolBox[k];
-                box[k + 3] = any ? std::max(box[k + 3], i.poolBox[k + 3]) : i.poolBox[k + 3];
-            }
-            any = true;
-        }
-    }
-    for (std::size_t i = 0; any && i < lot.instances.size(); ++i) {
-        if (shares(lot.instances[i]) && lot.instances[i].poolBox != box) {
-            lot.instances[i].poolBox = box;
-            up.instances.push_back(i);
-        }
-    }
+    shareReflection(lot, up);
     return up;
 }
 

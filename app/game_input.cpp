@@ -894,7 +894,7 @@ bool Game::pickToolMouse(const pf::Event& e, float x, float y) {
         if (!leftDown) {
             const auto ray = screenRay(orbit_.camera(), width_, height_, x, y);
             const auto& eye = orbit_.camera().eye;
-            const auto hit = lotPicker_.pick(lot_, lotVisible_, eye, ray, &lotPose_);
+            const auto hit = pickForTool(lotVisible_, eye, ray);
             const std::array<float, 3> point = hit ? std::array<float, 3>{eye[0] + ray[0] * hit->distance, eye[1] + ray[1] * hit->distance,
                                                                           eye[2] + ray[2] * hit->distance}
                                                    : std::array<float, 3>{};
@@ -1635,6 +1635,10 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
         // Both keys turn a dormer the same way.
         if (!e.repeat) {
             turnDormer(1);
+        }
+    } else if (command == cmd::kRotateObject && tools && roundCornerPicked()) {
+        if (!e.repeat) {
+            turnRoundCorner((binding.param < 0 ? -1 : 1) * (sims1Turn_ ? -1 : 1));
         }
     } else if (command == cmd::kRotateObject && tools && buyHand_.carrying() && lotUi_.handMode()) {
         // With an object in hand "," and "." turn it, once a press. Sims 1 Style turns the

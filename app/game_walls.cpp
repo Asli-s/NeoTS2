@@ -6,6 +6,7 @@
 #include "lot_wall_rebuild.hpp"
 #include "placement_errors.hpp"
 
+#include "content/lighting_state.hpp"
 #include "content/storeys.hpp"
 #include "diag/timing.hpp"
 #include "scene/builder.hpp"
@@ -14,6 +15,7 @@
 #include "formats/scenegraph.hpp"
 #include "scene/lot_scene.hpp"
 #include "scene/lot_shadow.hpp"
+#include "scene/pool_water.hpp"
 #include "sim/placement_walls.hpp"
 
 #include <algorithm>
@@ -445,6 +447,8 @@ std::vector<ts2::content::TerrainObject> Game::terrainObjects(std::int32_t x, st
             const auto* own = code.objectType(o.definition.guid());
             const auto* master = own != nullptr ? code.multiTileMaster(*own) : nullptr;
             priced = master != nullptr ? &master->definition : priced;
+            constexpr std::size_t kBuildSubsortField = 0x4A;  // OBJD
+            t.buildSubsort = priced->field(kBuildSubsortField);
         }
         t.bought = priced->field(ts2::objd::field::kPrice) != 0;
         t.x = static_cast<float>(o.y / kUnit);
@@ -605,6 +609,26 @@ void Game::pondsChanged(const std::vector<std::array<std::int32_t, 2>>& tiles) {
     if (lotLife_) {
         lotLife_->followWater(lot_, tiles);
     }
+}
+
+void Game::poolsChanged() {
+    ts2::diag::Timer timer("pools: draw again");
+    if (!poolBuilder_) {
+        poolBuilder_ = std::make_unique<ts2::scene::SceneBuilder>(*assets_.get());
+    }
+    // The ripples follow the old water's points.
+    endPoolRipples();
+    auto& built = poolBuilder_->scene();
+    built.meshes.clear();
+    built.instances.clear();
+    ts2::scene::rebuildLotPools(*poolBuilder_, *lotContent_);
+    uploadParts(app::putRebuiltPools(lot_, built, poolBuilder_->imageKeys(), sharedImages_));
+    const bool day = !lotDaylight_ || ts2::content::stateTime(lotDaylight_->state()) != ts2::content::StateTime::Night;
+    for (const std::size_t i : ts2::scene::poolwater::lightPoolWater(lot_, day)) {
+        renderer_.setInstance(lot_, i);
+    }
+    // The ground's holes are drawn with it.
+    pondsChanged({});
 }
 
 void Game::updateGroundHoles() {
@@ -956,6 +980,18 @@ void Game::smashSection(const app::WallTool::Section& section, const std::array<
     }
     wallStart_.reset();
     wallPlanMode_ = mode;
+}
+
+std::optional<ts2::scene::Picker::Hit> Game::pickForTool(const std::vector<std::uint8_t>& shown, const std::array<float, 3>& eye,
+                                                                 const std::array<float, 3>& ray) const {
+    const auto hit = lotPicker_.pick(lot_, shown, eye, ray, &lotPose_);
+    const std::function<bool(const ts2::scene::Instance&)> notPoolWater = [](const auto& i) {
+        return i.name != ts2::scene::kPoolWaterName && i.name != ts2::scene::kPoolGridName;
+    };
+    if (hit && buyTool_ == app::LotUi::Tool::Sledgehammer && !notPoolWater(lot_.instances[hit->instance])) {
+        return lotPicker_.pickAmong(lot_, shown, eye, ray, notPoolWater);
+    }
+    return hit;
 }
 
 void Game::smashBuilt(const ts2::scene::Picker::Hit& hit, const std::array<float, 3>& point) {

@@ -1068,6 +1068,10 @@ private:
     bool eyedropStaircase(std::uint32_t object);
     // Sells `object` with undo as the sledgehammer does, refused while a Sim is in its slots.
     void smashObject(std::uint32_t object);
+    // What the eyedropper or sledgehammer is over. The sledgehammer reaches a pool's bottom and sides
+    // through its water and the grid on it.
+    [[nodiscard]] std::optional<ts2::scene::Picker::Hit> pickForTool(const std::vector<std::uint8_t>& shown, const std::array<float, 3>& eye,
+                                                                     const std::array<float, 3>& ray) const;
     // The sledgehammer in Build mode on a wall or floor at `point`, as the wall and floor tools take
     // them out, with their refund and undo: one tile's length of wall, or one tile's floor. A roof goes
     // as the Roof tool's Ctrl click takes it.
@@ -1101,21 +1105,35 @@ private:
     // deck holding it up, else a stage it is on, loses that tile as the platform tool takes it out.
     // False when none is there, for the plain floor smash.
     bool smashPlatform(std::int32_t level, std::int32_t x, std::int32_t y);
-    // The sledgehammer on a foundation's, deck's or stage's side: the platform's tile beside it goes.
+    // The same on a pool's bottom: the whole tile goes when the quarters in `mask` are the pool's, and all
+    // of a round corner.
+    bool smashPool(std::int32_t level, std::int32_t x, std::int32_t y, std::uint8_t mask);
+    // The sledgehammer on a foundation's, deck's, stage's or pool's side: the platform's tile beside it goes.
     // False for any other wall.
     bool smashPlatformSide(const ts2::content::WallSegment& segment);
+    // What keeps the sledgehammer off a pool's tile, as a placement error code: a Sim on it, or a part of a
+    // multi-tile pool object. `storey` is the pool's own, one under the ground.
+    std::optional<int> poolTileRefusal(int storey, std::int32_t x, std::int32_t y);
+    // Shows why a platform's tile stays, or plays the sound of it going. `level` is where the message shows.
+    void tellPlatformSmashed(std::optional<int> refused, std::int32_t x, std::int32_t y, int level);
     // Why stage tile (x, y) of storey `storey` (0 the ground) may not lose the quarters in `mask`
     // (game_platform_tool.cpp): its placement error, none when it may.
     std::optional<int> stageRemovalRefusal(int storey, std::int32_t x, std::int32_t y, std::uint8_t mask);
     // Undo puts the platform tile back (`in` false) and redo takes it out again.
     void togglePlatform(std::uint32_t id, bool in);
-    // The platform tool builds `product` on `area` of storey `storey` (0 the ground), its top levelled
+    // The platform tool builds `product` on `area` of storey `storey` (0 the ground, -1 for a pool), its top levelled
     // to `top` (game_platforms.cpp). `cost` is what the tool showed.
-    void buildPlatform(std::int32_t product, const PlatformArea& area, int storey, float top, std::int32_t cost);
-    // Its demolish takes every foundation and deck off an area, or with `stage` the stages on that
-    // storey, and the sledgehammer takes one tile with it. When the wall checks keep a side nothing
-    // changes and their placement error comes back.
-    std::optional<int> demolishPlatform(const PlatformArea& area, int storey, bool stage = false);
+    // With `round` it is the round pool corner's product on that corner's tiles.
+    void buildPlatform(std::int32_t product, const PlatformArea& area, int storey, float top, std::int32_t cost,
+                       const ts2::content::CurvedPoolCorner* round = nullptr);
+    // Its demolish takes every platform on an area of storey `storey`: the foundations and decks, or the
+    // stages or pools when `taken` is one of those. The sledgehammer takes one tile with it. When the wall
+    // checks keep a side nothing changes and their placement error comes back. With `round` the area is
+    // that round pool corner, which goes too for a quarter of the money.
+    std::optional<int> demolishPlatform(const PlatformArea& area, int storey, ts2::content::BuildScripts::Platform::Kind taken,
+                                        const ts2::content::CurvedPoolCorner* round = nullptr);
+    // Draws the pools' water and the ground with its holes again.
+    void poolsChanged();
     // A texture by name as an image of the lot's scene, loaded once, -1 when missing.
     int selectionImage(const std::string& texture);
     std::map<std::string, int> selectionImages_;
@@ -2098,6 +2116,12 @@ private:
             std::int32_t level = 0, x = 0, y = 0, quarter = 0, before = -1, after = -1;
         };
         std::vector<Region> regions;
+        // The ground quarters a pool opened or gave back, by their place in the surface grid.
+        struct Surface {
+            std::int32_t level = 0, x = 0, y = 0, quarter = 0;
+            std::uint8_t before = 1, after = 1;
+        };
+        std::vector<Surface> surfaces;
         std::vector<ts2::content::FloorQuarter> floorsBefore, floorsAfter;
         std::vector<PlacedWall> wallsRemoved, wallsAdded;
         std::vector<PlacedWall> stageSidesRemoved, stageSidesAdded;
@@ -2105,6 +2129,7 @@ private:
         std::vector<std::pair<std::uint32_t, std::int32_t>> sold;
         std::vector<std::uint32_t> columns;  // the deck columns put up
         ts2::content::TerrainChanges heights;
+        std::optional<ts2::content::CurvedPoolCorner> roundAdded, roundRemoved;  // the round pool corner
     };
     std::vector<SmashedPlatform> platformsSmashed_;
     // The first deck support column (an object of OBJD type 5) on floor tile (x, y) of `storey` (0 the
@@ -2139,6 +2164,7 @@ private:
     ts2::content::SeabedPaint seabedPaint_;
     ts2::content::CliffPaint cliffPaint_;
     std::unique_ptr<ts2::scene::SceneBuilder> groundBuilder_;  // kept for the lot, so the textures are read once
+    std::unique_ptr<ts2::scene::SceneBuilder> poolBuilder_;    // the same for the pools' water
     bool groundPaintsWhole_ = false;  // drawn for a brush at work (see ts2::scene::rebuildLotGround)
     // Cuts the ground open over the lot's dirt piles again when one came, went or changed its size.
     void updateGroundHoles();
@@ -2278,6 +2304,18 @@ private:
     void platformButton(bool down);
     void stopPlatformTool();
     void showPlatformMarker(const std::string& name);
+    // The round pool corner tool (game_round_corner_tool.cpp), which is the platform tool's with its product
+    // picked: the marker at the tile corner under the mouse, whose turn a drag or the turn keys pick, and
+    // the corner built or with Ctrl taken out on release.
+    [[nodiscard]] bool roundCornerPicked() const;
+    void turnRoundCorner(int quarters);
+    void aimRoundCorner(const std::array<float, 2>& at, int level);
+    void showRoundCorner();
+    void roundCornerButton(bool down);
+    // Why it can't be built on `level` (0 the ground storey), and the height its rim would be at.
+    std::optional<ts2::content::TerrainRefusal> roundCornerRefusal(const ts2::content::CurvedPoolCorner& corner, int level, float& rim);
+    // What keeps one of its tiles from being taken out (see poolTileRefusal).
+    std::optional<int> roundCornerStays(const ts2::content::CurvedPoolCorner& corner);
     // Works out whether the box from the press to the corner under the mouse can go, and its price.
     void planPlatform();
     std::optional<std::array<float, 2>> platformMouse_;  // the mouse in the window, while it is over the lot
@@ -2287,6 +2325,15 @@ private:
         bool operator==(const PlatformCorner&) const = default;
     };
     std::optional<PlatformCorner> platformCorner_, platformStart_;
+    int roundCornerTurn_ = 2;  // the direction of the next round corner, see CurvedPoolCorner
+    std::optional<std::array<float, 2>> roundCornerMouse_;  // where the mouse last turned it
+    struct RoundCornerShown {
+        PlatformCorner corner;
+        int turn = 0;
+        bool demolish = false;
+        bool operator==(const RoundCornerShown&) const = default;
+    };
+    std::optional<RoundCornerShown> roundCornerShown_;
     bool platformDemolish_ = false;  // the tool's mode, which only changes while no drag is under way
     float platformTarget_ = 0;  // the height the box's top is levelled to
     std::optional<PlatformCorner> platformPlanned_;  // the corner the plan shown was made for

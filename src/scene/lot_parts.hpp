@@ -536,6 +536,8 @@ RoofShape addRoof(Surfaces& surfaces, const roofs::Roof& roof, float eave, float
 // line where their surfaces meet.
 void addValleys(Surfaces& surfaces, const RoofShape& a, const RoofShape& b, int material);
 
+inline constexpr const char* kPoolWaterName = "pool water";
+inline constexpr const char* kPoolGridName = "pool grid";
 // A lot's ponds have both surfaces, and the weather decides which one shows.
 inline constexpr const char* kPondWaterName = "pond water";
 // Each has a mesh of its own.

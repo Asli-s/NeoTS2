@@ -342,6 +342,27 @@ void effectModelsShowUntilStopped() {
     CHECK(near(now[0].second[1], 0.5f) && near(now[0].second[2], 0.5f) && near(now[0].second[3], 0.5f));
     const auto q = scene::modelTurn(now[0].first);
     CHECK(near(q[2], std::sqrt(0.5f)) && near(q[3], std::sqrt(0.5f)) && near(q[0], 0) && near(q[1], 0));
+
+    CHECK(scene::modelName("boat_CRES") == "boat" && scene::modelName("boat") == "boat" && scene::modelName("_cres") == "_cres");
+    scene::ModelParticles models;
+    scene::Scene lot;
+    int asked = 0;
+    std::vector<scene::ModelParticles::Placed> placed;
+    std::vector<std::size_t> added;
+    const auto look = [&](const std::string& name) -> std::optional<scene::Instance> {
+        ++asked;
+        CHECK(name == "boat_cres");
+        return scene::Instance{};
+    };
+    models.place(player, lot, look, placed, added);
+    CHECK(asked == 1 && added.size() == 1 && lot.instances.size() == 1 && placed.size() == 1);
+    CHECK(placed[0].shown && near(placed[0].transform.m[3], 10) && near(placed[0].transform.m[11], 32));
+    CHECK(placed[0].shapeColor && near((*placed[0].shapeColor)[1], 0.5f));
+    added.clear();
+    effect->setHidden(true);
+    models.place(player, lot, look, placed, added);
+    CHECK(asked == 1 && added.empty() && placed.size() == 1 && !placed[0].shown);
+    effect->setHidden(false);
     effect->stop(false);
     CHECK(shown().empty());
 }

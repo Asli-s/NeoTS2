@@ -483,10 +483,11 @@ void Game::smashFloor(std::int32_t level, const std::array<float, 2>& at) {
     if (!lotLife_ || !lotContent_) {
         return;
     }
-    // The game takes up the whole tile's floor, all four quarters. Over a foundation, deck or stage it takes
-    // out the platform's tile instead. Pools are not done yet.
+    // The game takes up the whole tile's floor, all four quarters. Over a foundation, deck, stage or pool it
+    // takes out the platform's tile instead.
     const auto spot = app::floorSpotAt(at[1], at[0], level);
-    if (smashPlatform(spot.level, spot.x, spot.y) || app::platformTile(*lotContent_, spot.level, spot.x, spot.y)) {
+    if (smashPool(spot.level, spot.x, spot.y, static_cast<std::uint8_t>(1u << spot.quarter)) || smashPlatform(spot.level, spot.x, spot.y) ||
+        app::platformTile(*lotContent_, spot.level, spot.x, spot.y)) {
         return;
     }
     std::vector<ts2::content::FloorQuarter> plan;

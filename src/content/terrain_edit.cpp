@@ -613,7 +613,7 @@ bool TerrainEdit::platformNear(const TerrainCorner& c) const {
     return false;
 }
 
-void TerrainEdit::platformRemoved(const TerrainCorner& c) {
+void TerrainEdit::platformRemoved(const TerrainCorner& c, bool pool) {
     const TerrainCorner below{c.x, c.y, c.level - 1};
     if (!cornerInLot(c) || !cornerInLot(below) || c.x <= bounds_.minX || c.x > bounds_.maxX || c.y <= bounds_.minY || c.y > bounds_.maxY) {
         return;
@@ -626,19 +626,31 @@ void TerrainEdit::platformRemoved(const TerrainCorner& c) {
     if (c.level != 1 || platformNear(c)) {
         flags ^= 8;
     }
+    if (pool) {
+        flags &= ~kPoolUnderFlag;
+    }
     if (check(c, target, flags, nullptr)) {
-        setHeight(c, target);
+        putCorner(c, target);
     }
 }
 
-void TerrainEdit::platformAdded(const TerrainCorner& c, float h) {
+void TerrainEdit::platformAdded(const TerrainCorner& c, float h, bool pool) {
     if (!cornerInLot(c) || c.x <= bounds_.minX || c.x > bounds_.maxX || c.y <= bounds_.minY || c.y > bounds_.maxY) {
+        return;
+    }
+    const TerrainCorner below{c.x, c.y, c.level - 1};
+    if (pool) {
+        if (check(c, h, kWallFlags & ~kPoolUnderFlag, nullptr)) {
+            if (cornerInLot(below)) {
+                write(below, h - kStorey);
+            }
+            putCorner(c, h);
+        }
         return;
     }
     if (h == height(c) || !check(c, h, kWallFlags, nullptr)) {
         return;
     }
-    const TerrainCorner below{c.x, c.y, c.level - 1};
     if (cornerInLot(below) && height(below) > h - kGap) {
         const float terrainBefore = height({c.x, c.y, 0});
         write(below, h - kGap);
@@ -647,7 +659,49 @@ void TerrainEdit::platformAdded(const TerrainCorner& c, float h) {
             refloodWater(lot_, {{below.x, below.y, terrainBefore}}, changes_);
         }
     }
-    setHeight(c, h);
+    putCorner(c, h);
+}
+
+std::optional<int> TerrainEdit::poolGroundRefusal(const TerrainCorner& tile) const {
+    constexpr int kPondWater = 0x1E, kObject = 0x0C, kNotHere = 0x87, kAllBands = 7;
+    constexpr std::uint16_t kGroundMayGo = 0x200;  // object data 0x2A
+    if (tileWet(tile)) {
+        return kPondWater;
+    }
+    if (isBeachLocation(bounds_, beachSide_, tile.x + 0.5, tile.y + 0.5, kAllBands)) {
+        return kNotHere;
+    }
+    if (objects_) {
+        for (const auto& o : objects_(tile.x, tile.y, tile.level)) {
+            if (o.hidden == 0 && (o.placement & kGroundMayGo) == 0) {
+                return kObject;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<int> TerrainEdit::poolRefusal(const TerrainCorner& tile) const {
+    if (const auto why = poolGroundRefusal(tile)) {
+        return why;
+    }
+    constexpr int kNotHere = 0x87;
+    // Each neighbouring tile and the directions of a round corner there that would face the pool.
+    struct Beside {
+        std::int32_t dx, dy, first, second;
+    };
+    constexpr std::array<Beside, 4> kBeside{{{-1, 0, 0, 6}, {0, 1, 4, 6}, {1, 0, 2, 4}, {0, -1, 0, 2}}};
+    const std::int32_t x = tile.x - bounds_.minX, y = tile.y - bounds_.minY;
+    for (const auto& b : kBeside) {
+        for (const auto& c : lot_.curvedPools) {
+            const std::int32_t tx = x + b.dx, ty = y + b.dy;
+            const bool on = tx >= c.x - 1 && tx <= c.x && ty >= c.y - 1 && ty <= c.y;
+            if (on && (c.direction == b.first || c.direction == b.second)) {
+                return kNotHere;
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 // Pool water on the storey below, in the quarters touching the corner.
@@ -828,7 +882,7 @@ bool TerrainEdit::check(const TerrainCorner& c, float h, std::uint32_t flags, st
     if ((flags & 0x100) && failed(wallsBad(c, refusals))) {
         return false;
     }
-    if ((flags & 0x200) && failed(poolBad(c))) {
+    if ((flags & kPoolUnderFlag) && failed(poolBad(c))) {
         return false;
     }
     if ((flags & 0x400) && failed(wallsInWaterBad(c, refusals))) {

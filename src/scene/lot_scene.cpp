@@ -520,6 +520,7 @@ void LotSceneBuilder::rebuildWalls(const LotWalls& before, const LightMaps& maps
     placeFencePosts();
     placeArches();
     placeAwnings();
+    drawCurvedPoolCorners();
     part.reset();
     auto kept = std::make_shared<LotWalls>();
     kept->walls = walls_;
@@ -743,6 +744,12 @@ void LotSceneBuilder::collectWalls() {
         const float shift = onStageHalfWall ? kStageHeight : platformSide ? 0.0f : -0.01f;
         for (float* z : {&t.q.bottom0, &t.q.bottom1, &t.q.top0, &t.q.top1}) {
             *z += shift;
+        }
+        // The ground round a pool is drawn lower than its height here, and in the game it hides the
+        // outer half of the pool's edge. So the edge goes down with the ground.
+        if (style != styles.end() && style->first == kPoolEdgeStyle) {
+            t.q.top0 -= kGroundDrop;
+            t.q.top1 -= kGroundDrop;
         }
         if (onStageHalfWall) {
             t.halfThickness = kStageSideHalfThickness;
@@ -1161,15 +1168,14 @@ void LotSceneBuilder::drawWalls() {
     };
     // The curved pool walls come first, each four faces wide.
     constexpr std::size_t kMostCurvedWalls = 1024;  // far more than fit on a lot, for broken files
-    for (std::size_t n = 0; !rebuilding_ && n < std::min(lot_.curvedPools.size(), kMostCurvedWalls); ++n) {
+    for (std::size_t n = 0; n < std::min(lot_.curvedPools.size(), kMostCurvedWalls); ++n) {
         LightMaps::CurvedWall curved;
-        const auto behind = curvedpool::wallsBehind(lot_.curvedPools[n]);
-        for (std::size_t k = 0; k < behind.size(); ++k) {
-            curved.faces[k][0] = -1;
-            for (std::size_t c = 0; c < 4; ++c) {
-                curved.faces[k][c + 1] = static_cast<int>(std::lround(behind[k][c]));
-            }
+        curved.faces = curvedpool::facesBehind(lot_.curvedPools[n]);
+        if (std::ranges::any_of(maps.curvedWalls, [&](const auto& had) { return had.faces == curved.faces; })) {
+            continue;
         }
+        // Its four places lie in one row.
+        maps.wallSlots = (maps.wallSlots + 3) / 4 * 4;
         const int x0 = (maps.wallSlots % kPerRow) * kRectWidth, y1 = (maps.wallSlots / kPerRow + 1) * kRectHeight;
         curved.rect = {x0, y1 - kStoreyTexels, x0 + 4 * kRectWidth, y1};
         maps.wallSlots += 4;
@@ -1201,6 +1207,7 @@ void LotSceneBuilder::drawWalls() {
     }
     const auto atlasHeight = static_cast<std::uint32_t>(std::max(1, (maps.wallSlots + kPerRow - 1) / kPerRow) * kRectHeight);
     const float atlasW = static_cast<float>(kAtlasWidth), atlasH = static_cast<float>(atlasHeight);
+    wallMapSize_ = {atlasW, atlasH};
     // A rebuild keeps the scene's wall light map, which the caller grows by the new rows.
     if (!rebuilding_) {
         Image atlas;
@@ -1216,21 +1223,11 @@ void LotSceneBuilder::drawWalls() {
         if (it == maps.wallRects.end()) return std::nullopt;
         return insetLight(it->second, atlasW, atlasH);
     };
-    // The straight walls behind a curved pool wall stay in the ground, and their tops would show through it.
-    std::set<EdgeKey> behindCurves;
-    for (const auto& corner : lot_.curvedPools) {
-        for (const auto& b : curvedpool::wallsBehind(corner)) {
-            behindCurves.insert(edgeKey(b[0], b[1], b[2], b[3], ground - 1));
-        }
-    }
     for (auto& w : walls_) {
         w.cutHeight = w.level == ground ? groundCutHeight_ : kCutWallHeight;
     }
     for (std::size_t i = 0; i < walls_.size(); ++i) {
         const auto& w = walls_[i];
-        if (behindCurves.contains(edgeKey(w.q.x0, w.q.y0, w.q.x1, w.q.y1, w.level))) {
-            continue;
-        }
         const std::array<std::optional<LightRect>, 2> rects{lightRect(w, true), lightRect(w, false)};
         // Full, sloped down from either end, and cut down whole.
         for (std::uint8_t lowered = 0; lowered < 4; ++lowered) {
@@ -1378,6 +1375,10 @@ void rebuildLotRoofs(SceneBuilder& builder, const content::Lot& lot, const roofs
 
 void rebuildLotFloors(SceneBuilder& builder, const content::Lot& lot, const LightMaps& maps, const std::set<std::int32_t>& levels) {
     lotscene::LotSceneBuilder(builder, lot, {}, false).rebuildFloors(maps, levels);
+}
+
+void rebuildLotPools(SceneBuilder& builder, const content::Lot& lot) {
+    lotscene::LotSceneBuilder(builder, lot, {}, false).rebuildPools();
 }
 
 void rebuildLotGround(SceneBuilder& builder, const content::Lot& lot, const LightMaps& maps, bool wholePaints) {

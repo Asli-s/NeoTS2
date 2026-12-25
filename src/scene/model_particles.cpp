@@ -2,6 +2,7 @@
 
 #include "diag/log.hpp"
 #include "scene/assets.hpp"
+#include "scene/effect_models.hpp"
 
 #include <algorithm>
 #include <cfloat>
@@ -121,66 +122,98 @@ Transform modelParticlePlace(const effects::ParticleBlock& b, const ParticleEmit
     return place;
 }
 
+ModelParticles::Shape& ModelParticles::shapeOf(const std::string& name, const Scene& scene, const LookOf& lookOf) {
+    Shape& shape = shapes_[lower(name)];
+    if (shape.asked) {
+        return shape;
+    }
+    shape.asked = true;
+    shape.look = lookOf(name);
+    if (!shape.look) {
+        diag::warnOnce("effects: shape " + name + " is missing");
+    } else if (shape.look->mesh >= 0 && static_cast<std::size_t>(shape.look->mesh) < scene.meshes.size()) {
+        for (const auto& primitive : scene.meshes[static_cast<std::size_t>(shape.look->mesh)].primitives) {
+            if (primitive.material >= 0 && static_cast<std::size_t>(primitive.material) < scene.materials.size()) {
+                const Material& m = scene.materials[static_cast<std::size_t>(primitive.material)];
+                shape.takesScale = shape.takesScale || m.takesParticleScale;
+                shape.takesColour = shape.takesColour || m.takesParticleColour;
+            }
+        }
+    }
+    return shape;
+}
+
 void ModelParticles::place(const EffectPlayer& player, Scene& scene, const LookOf& lookOf, std::vector<Placed>& out, std::vector<std::size_t>& added) {
     out.clear();
-    std::map<std::string, std::size_t> used;
+    std::map<const Shape*, std::size_t> used;
+    // The shape's next free instance. None once it has as many as the scene keeps.
+    const auto next = [&](Shape& shape, const std::string& name) -> std::optional<std::size_t> {
+        std::size_t& n = used[&shape];
+        if (n >= shape.instances.size()) {
+            if (shape.instances.size() >= kMostOfOneShape) {
+                diag::warnOnce("effects: shape " + name + " is shown more often than the scene keeps");
+                return std::nullopt;
+            }
+            scene.instances.push_back(*shape.look);
+            shape.instances.push_back(scene.instances.size() - 1);
+            added.push_back(scene.instances.size() - 1);
+        }
+        return shape.instances[n++];
+    };
+    // Drawn as it is when all four are 1 to within 32 steps of a float.
+    const auto tint = [](Placed& placed, const std::array<float, 4>& colour) {
+        if (std::any_of(colour.begin(), colour.end(), [](float v) { return !(std::abs(v - 1) <= 32 * FLT_EPSILON); })) {
+            placed.shapeColor = colour;
+        }
+    };
     player.forEachParticleSystem([&](const effects::ParticleBlock& b, const ParticleEmitter& emitter, const EmitterPlace& parent) {
         if (!(b.flags & effects::ParticleBlock::kModel) || emitter.particles().empty()) {
             return;
         }
-        const std::string key = lower(b.texture);
-        Shape& shape = shapes_[key];
-        if (!shape.asked) {
-            shape.asked = true;
-            shape.look = lookOf(b.texture);
-            if (!shape.look) {
-                diag::warnOnce("effects: shape " + b.texture + " is missing");
-            } else if (shape.look->mesh >= 0 && static_cast<std::size_t>(shape.look->mesh) < scene.meshes.size()) {
-                for (const auto& primitive : scene.meshes[static_cast<std::size_t>(shape.look->mesh)].primitives) {
-                    if (primitive.material >= 0 && static_cast<std::size_t>(primitive.material) < scene.materials.size()) {
-                        const Material& m = scene.materials[static_cast<std::size_t>(primitive.material)];
-                        shape.takesScale = shape.takesScale || m.takesParticleScale;
-                        shape.takesColour = shape.takesColour || m.takesParticleColour;
-                    }
-                }
-            }
-        }
+        Shape& shape = shapeOf(b.texture, scene, lookOf);
         if (!shape.look) {
             return;
         }
-        std::size_t& n = used[key];
         for (const Particle& p : emitter.particles()) {
-            if (n >= shape.instances.size()) {
-                if (shape.instances.size() >= kMostOfOneShape) {
-                    diag::warnOnce("effects: shape " + b.texture + " is shown more often than the scene keeps");
-                    return;
-                }
-                scene.instances.push_back(*shape.look);
-                shape.instances.push_back(scene.instances.size() - 1);
-                added.push_back(scene.instances.size() - 1);
+            const auto instance = next(shape, b.texture);
+            if (!instance) {
+                return;
             }
             Placed placed;
-            placed.instance = shape.instances[n++];
+            placed.instance = *instance;
             placed.shown = true;
             placed.transform = modelParticlePlace(b, emitter, parent, p, shape.takesScale);
             // A shape whose materials don't take the particle's colour keeps its own colour and alpha.
-            if (!shape.takesColour) {
-                out.push_back(placed);
-                continue;
-            }
-            const float t = p.life > 0 ? p.age / p.life : 0;
-            const auto& live = emitter.colour();
-            const std::array<float, 4> colour{sampled(b.colours, t, 0) * p.colour[0] * live[0], sampled(b.colours, t, 1) * p.colour[1] * live[1],
-                                              sampled(b.colours, t, 2) * p.colour[2] * live[2], b.alpha.at(t) * emitter.alpha() * p.alpha};
-            // Drawn as it is when all four are 1 to within 32 steps of a float.
-            if (std::any_of(colour.begin(), colour.end(), [](float v) { return !(std::abs(v - 1) <= 32 * FLT_EPSILON); })) {
-                placed.shapeColor = colour;
+            if (shape.takesColour) {
+                const float t = p.life > 0 ? p.age / p.life : 0;
+                const auto& live = emitter.colour();
+                tint(placed, {sampled(b.colours, t, 0) * p.colour[0] * live[0], sampled(b.colours, t, 1) * p.colour[1] * live[1],
+                              sampled(b.colours, t, 2) * p.colour[2] * live[2], b.alpha.at(t) * emitter.alpha() * p.alpha});
             }
             out.push_back(placed);
         }
     });
+    player.forEachModel([&](const effects::ModelBlock& block, const EmitterPlace& where, const std::array<float, 4>& colour) {
+        if (!std::all_of(where.position.begin(), where.position.end(), [](float v) { return std::isfinite(v); })) {
+            return;
+        }
+        Shape& shape = shapeOf(block.model, scene, lookOf);
+        if (!shape.look) {
+            return;
+        }
+        const auto instance = next(shape, block.model);
+        if (!instance) {
+            return;
+        }
+        Placed placed;
+        placed.instance = *instance;
+        placed.shown = true;
+        placed.transform = Transform::of(where.position, modelTurn(where));
+        tint(placed, colour);
+        out.push_back(placed);
+    });
     for (const auto& [key, shape] : shapes_) {
-        const auto u = used.find(key);
+        const auto u = used.find(&shape);
         for (std::size_t i = u == used.end() ? 0 : u->second; i < shape.instances.size(); ++i) {
             Placed placed;
             placed.instance = shape.instances[i];

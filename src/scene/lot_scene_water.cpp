@@ -65,7 +65,7 @@ void LotSceneBuilder::drawPoolWater() {
         return poolwater::surfaceHeight(below);
     };
     Mesh mesh;
-    mesh.name = "pool water";
+    mesh.name = kPoolWaterName;
     if (auto s = poolwater::surface(quarters, height); !s.indices.empty()) {
         Primitive p;
         // The game's poolWater-1 material, on poolWaterLayer (5).
@@ -90,7 +90,7 @@ void LotSceneBuilder::drawPoolWater() {
     }
     poolwater::sortSheets(mesh);
     b_.scene().meshes.push_back(std::move(mesh));
-    if (auto* water = b_.place(static_cast<int>(b_.scene().meshes.size() - 1), "pool water", Transform{}, Part::Floor, ground)) {
+    if (auto* water = b_.place(static_cast<int>(b_.scene().meshes.size() - 1), kPoolWaterName, Transform{}, Part::Floor, ground)) {
         water->poolWater = true;
         water->poolBox = poolBox(quarters, ground);
     }
@@ -128,21 +128,21 @@ void LotSceneBuilder::drawPoolGrid(const std::vector<poolwater::Quarter>& quarte
         return;
     }
     Mesh mesh;
-    mesh.name = "pool grid";
+    mesh.name = kPoolGridName;
     mesh.primitives.push_back(std::move(grid));
     b_.scene().meshes.push_back(std::move(mesh));
-    b_.place(static_cast<int>(b_.scene().meshes.size() - 1), "pool grid", Transform{}, Part::Grid, content::groundGridLevel(lot_));
+    b_.place(static_cast<int>(b_.scene().meshes.size() - 1), kPoolGridName, Transform{}, Part::Grid, content::groundGridLevel(lot_));
 }
 
 // Lays the curved wall's light (see LightMaps::curvedWalls) over it, from the start of the curve to its
 // end. `corner` is its index in the lot.
 void LotSceneBuilder::lightCurvedPoolWall(Primitive& wall, std::size_t corner) {
     const auto& maps = lightMaps();
-    if (corner >= maps.curvedWalls.size() || maps.walls < 0) {
+    const auto curved = std::ranges::find(maps.curvedWalls, curvedpool::facesBehind(lot_.curvedPools[corner]), &LightMaps::CurvedWall::faces);
+    if (curved == maps.curvedWalls.end() || maps.walls < 0) {
         return;
     }
-    const Image& map = b_.scene().images[static_cast<std::size_t>(maps.walls)];
-    const LightRect light = insetLight(maps.curvedWalls[corner].rect, static_cast<float>(map.width), static_cast<float>(map.height));
+    const LightRect light = insetLight(curved->rect, wallMapSize_[0], wallMapSize_[1]);
     wall.lightUvs.clear();
     for (std::size_t i = 0; i + 2 < wall.positions.size(); i += 3) {
         const float along = curvedpool::alongWall(wall.positions[i], wall.positions[i + 1]);
@@ -194,6 +194,7 @@ void LotSceneBuilder::drawCurvedPoolCorners() {
             instance->lightMap = lightMaps().walls;
             instance->incidenceMap = lightMaps().wallIncidence;
             instance->lightMapOnly = true;
+            wallParts_.push_back(b_.scene().instances.size() - 1);
         }
     }
 }

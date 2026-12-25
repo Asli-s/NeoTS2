@@ -1,5 +1,7 @@
 #include "content/awnings.hpp"
 #include "content/lot_build_save.hpp"
+#include "content/round_pool_corner.hpp"
+#include "content/storeys.hpp"
 
 #include "diag/log.hpp"
 #include "formats/fencepostlayer.hpp"
@@ -27,6 +29,8 @@ namespace {
 
 // The group a lot's own resources are filed under.
 constexpr std::uint32_t kLocalGroup = 0xFFFFFFFF;
+// Values of the lot's world database record.
+constexpr std::size_t kLowestLevel = 2, kHighestLevel = 5;
 
 std::vector<std::uint8_t> bodyOf(const dbpf::StoredResource& resource) {
     return resource.compressed ? qfs::decompress(resource.bytes) : resource.bytes;
@@ -111,6 +115,9 @@ std::optional<std::vector<std::uint8_t>> buildRecord(const dbpf::StoredResource&
             return std::nullopt;
         }
     }
+    if (key.type == lotrecords::kFourWordTableType) {
+        return curvedPoolCorners(bodyOf(resource)) == lot.curvedPools ? std::nullopt : std::optional(curvedPoolRecord(lot.curvedPools));
+    }
     if (key.type == types::kArray3D) {
         const auto grid = lot.grids.find(key.instance);
         if (grid != lot.grids.end()) {
@@ -121,10 +128,12 @@ std::optional<std::vector<std::uint8_t>> buildRecord(const dbpf::StoredResource&
     }
     if (key.type == types::kWorldDatabase) {
         auto record = worlddb::readAnyVersion(bodyOf(resource));
-        if (!record || !lot.worldBounds || record->values[5] == lot.worldBounds->maxLevel) {
+        if (!record || !lot.worldBounds ||
+            (record->values[kLowestLevel] == lot.worldBounds->minLevel && record->values[kHighestLevel] == lot.worldBounds->maxLevel)) {
             return std::nullopt;
         }
-        record->values[5] = lot.worldBounds->maxLevel;
+        record->values[kLowestLevel] = lot.worldBounds->minLevel;
+        record->values[kHighestLevel] = lot.worldBounds->maxLevel;
         return worlddb::writeRecord(*record);
     }
     if (key.type == types::kLotTexture) {
@@ -151,6 +160,16 @@ std::optional<std::vector<std::uint8_t>> buildRecord(const dbpf::StoredResource&
 } // namespace
 
 int putBuildRecords(dbpf::PackageImage& package, const Lot& lot) {
+    // A lot saved without a storey below the ground gets one only once something is built there.
+    if (storeyBelowEmpty(lot)) {
+        const auto world = std::ranges::find(package.resources, types::kWorldDatabase, [](const auto& r) { return r.key.type; });
+        const auto record = world != package.resources.end() ? worlddb::readAnyVersion(bodyOf(*world)) : std::nullopt;
+        if (record && record->values[kLowestLevel] == 0) {
+            Lot saved = lot;
+            closeStoreyBelow(saved);
+            return putBuildRecords(package, saved);
+        }
+    }
     std::vector<std::pair<std::size_t, dbpf::StoredResource>> written;
     try {
         for (std::size_t i = 0; i < package.resources.size(); ++i) {
@@ -189,6 +208,10 @@ int putBuildRecords(dbpf::PackageImage& package, const Lot& lot) {
                 const auto& g = grid->second;
                 added.emplace_back(map, lotgrid::writeGrid({false, g.width, g.height, 1, g.elements}));
             }
+        }
+        const dbpf::ResourceKey roundCorners{lotrecords::kFourWordTableType, kLocalGroup, 0, 0};
+        if (!lot.curvedPools.empty() && missing(roundCorners)) {
+            added.emplace_back(roundCorners, curvedPoolRecord(lot.curvedPools));
         }
         const dbpf::ResourceKey roofList{roofs::kType, kLocalGroup, 0, 0};
         if (!lot.roofs.empty() && missing(roofList)) {

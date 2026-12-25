@@ -5,7 +5,9 @@
 #include "wall_tool.hpp"
 #include "platform/platform.hpp"
 
+#include "content/awnings.hpp"
 #include "content/floor_edit.hpp"
+#include "content/round_pool_corner.hpp"
 #include "sim/world.hpp"
 #include "content/terrain_edit.hpp"
 
@@ -41,6 +43,12 @@ constexpr int kOffLot = 0x02, kFoundationUpstairs = 0x1A, kCornerUpstairs = 0x2F
 // an object that can't stay, a fence or half wall on it.
 constexpr int kStageObject = 0x0C, kStageWall = 0x98, kStageOnPlatform = 0x99, kStageOverPool = 0x1C, kStageNotLevel = 0x12,
               kStageSideRefused = 0x21, kStagePlatformOnTile = 0x9C, kStageObjectStays = 0x96, kStageWallStays = 0x97;
+// Pool refusals: a pool starts on the ground, and not on a foundation, deck or stage.
+constexpr int kPoolUpstairs = 0x8B, kPoolNotHere = 0x87;
+// A round corner goes only as a whole, with its own tool.
+constexpr int kRoundCornerThere = 0x88;
+// An awning's post in the way, which the game refuses without a message.
+constexpr int kAwningPost = 0;
 // A stage's top is drawn this far above the floor it stands on.
 constexpr float kStageRise = 0.75f;
 
@@ -113,6 +121,7 @@ void Game::stopPlatformTool() {
         platformMarker_.reset();
     }
     platformMarkerName_.clear();
+    roundCornerShown_.reset();
     platformCorner_.reset();
     platformStart_.reset();
     platformPlanned_.reset();
@@ -139,6 +148,11 @@ void Game::updatePlatformTool(std::span<const std::uint8_t> shown, const std::op
     if (ray && !freeCam_) {
         if (const auto floor = app::BuyHand::floorPoint(lot_, shown, lotPicker_, orbit_.camera().eye, *ray, lot_.groundLevel, lotContent_.get(), true)) {
             const auto at = lotLife_->routePoint(floor->point);
+            if (roundCornerPicked()) {
+                aimRoundCorner(at, floor->storey - 1);
+                showRoundCorner();
+                return;
+            }
             // The tool snaps to the nearest tile corner, or while a diagonal kind is dragged to the end
             // of the tile edge nearest the mouse that a diagonal from the start can reach. A drag keeps
             // the storey it started on.
@@ -149,26 +163,28 @@ void Game::updatePlatformTool(std::span<const std::uint8_t> shown, const std::op
                 corner.x = reach.x;
                 corner.y = reach.y;
             }
-            // Each corner the drag reaches says so.
-            if (platformStart_ && platformCorner_ && corner != *platformCorner_ && audio_) {
+            // Each corner the drag reaches says so, but for a pool.
+            const bool pool = lotUi_.platformChoice()->kind.kind == PlatformKind::Pool;
+            if (!pool && platformStart_ && platformCorner_ && corner != *platformCorner_ && audio_) {
                 (void)audio_->playUi("ui_build_deck_section");
             }
             platformCorner_ = corner;
         }
     }
+    if (roundCornerPicked()) {
+        return;
+    }
+    roundCornerShown_.reset();
     if (!platformCorner_) {
         return;
     }
-    // Ctrl picks the demolish mode, which a drag keeps until it ends. Foundations, decks and stages all
-    // use the deck markers, the active one while the button is held.
+    // Ctrl picks the demolish mode, which a drag keeps until it ends. Pools have markers of their own,
+    // the others all use the deck's, the active one while the button is held.
     if (!platformStart_) {
         platformDemolish_ = ts2::platform::ctrlHeld();
     }
-    if (platformDemolish_) {
-        showPlatformMarker(platformStart_ ? "deckDrawDemolishActive" : "deckDrawDemolish");
-    } else {
-        showPlatformMarker(platformStart_ ? "deckDrawCreateActive" : "deckDrawCreate");
-    }
+    const std::string markers = lotUi_.platformChoice()->kind.kind == PlatformKind::Pool ? "poolDraw" : "deckDraw";
+    showPlatformMarker(markers + (platformDemolish_ ? "Demolish" : "Create") + (platformStart_ ? "Active" : ""));
     const int storey = (platformStart_ ? platformStart_->level : platformCorner_->level) + 1;
     if (platformMarker_) {
         platformMarker_->place(ts2::scene::EmitterPlace::at(lotLife_->scenePointAt(static_cast<float>(platformCorner_->x), static_cast<float>(platformCorner_->y), storey, lot_)));
@@ -196,6 +212,9 @@ void Game::planPlatform() {
     const int level = start.level;
     const bool foundation = choice->kind.kind == PlatformKind::Foundation;
     const bool stage = choice->kind.kind == PlatformKind::Stage;
+    const bool pool = choice->kind.kind == PlatformKind::Pool;
+    // The storey its quarters and sides are on: a pool's is under the ground.
+    const int own = pool ? level - 1 : level;
     const bool diagonal = choice->kind.variant == 1;
     const auto bounds = lot.worldBounds.value_or(ts2::content::WorldBounds{});
     // The plan works in the floor grid's axes, the tool's y and x. The terrain edit counts them from
@@ -208,10 +227,41 @@ void Game::planPlatform() {
                                    [this](std::int32_t x, std::int32_t y, std::int32_t l) { return terrainObjects(x, y, l); }, unused,
                                    lotLife_->simulation().world().lotShape().beachSide);
     const float ground = edit.height(corner(s[0], s[1], level));
-    // A stage's top is the floor it stands on, which it is drawn a little above.
-    platformTarget_ = stage ? ground : ground + (level == 0 ? 4.0f * kTerrainStep : kStoreyHeight);
+    // A drag that starts at the corner of another platform keeps to that one's top, unless a stage is there
+    // too.
+    const auto besidePlatform = [&] {
+        constexpr std::array<std::array<std::int32_t, 3>, 4> kRound{{{-1, -1, 0x6}, {0, -1, 0x3}, {0, 0, 0x9}, {-1, 0, 0xC}}};
+        const auto& platforms = assets_.get()->buildScripts().platforms;
+        bool other = false;
+        for (const auto& [dx, dy, touching] : kRound) {
+            // The tile counts when the quarters that touch the corner have one platform.
+            std::optional<std::int32_t> shared;
+            for (int q = 0; q < 4; ++q) {
+                if ((touching >> q & 1) == 0) {
+                    continue;
+                }
+                const std::int32_t id = regionAt(lot, ts2::content::groundGridLevel(lot) + level, s[0] + dx, s[1] + dy, q);
+                if (const auto on = platforms.find(id); on != platforms.end() && on->second.kind == PlatformKind::Stage) {
+                    return false;
+                }
+                shared = !shared || *shared == id ? id : kNoPlatform;
+            }
+            other = other || *shared != kNoPlatform;
+        }
+        return other;
+    };
+    // A stage's top is the floor it stands on, which it is drawn a little above, and a pool's rim the ground.
+    if (stage) {
+        platformTarget_ = ground;
+    } else if (besidePlatform()) {
+        platformTarget_ = edit.height(corner(s[0], s[1], level + 1));
+    } else if (pool) {
+        platformTarget_ = ground;
+    } else {
+        platformTarget_ = ground + (level == 0 ? 4.0f * kTerrainStep : kStoreyHeight);
+    }
     // The storey whose corners the top levels.
-    const int topLevel = stage ? level : level + 1;
+    const int topLevel = stage || pool ? level : level + 1;
     // The first refusal, shown at its corner.
     std::optional<std::pair<int, PlatformCorner>> refusal;
     const auto refuse = [&](int code, std::int32_t gx, std::int32_t gy) {
@@ -243,9 +293,12 @@ void Game::planPlatform() {
     if (!area) {
         refuse(kNoArea, low[0], low[1]);
     }
-    // A foundation stands only on the ground storey.
+    // A foundation stands only on the ground storey, and a pool is dug only from it.
     if (foundation && level > 0) {
         refuse(kFoundationUpstairs, low[0], low[1]);
+    }
+    if (pool && level > 0) {
+        refuse(kPoolUpstairs, low[0], low[1]);
     }
     // Both corners on the lot.
     const std::int32_t gridGround = ts2::content::groundGridLevel(lot);
@@ -268,12 +321,36 @@ void Game::planPlatform() {
                 refuse(level == 0 ? kCornerGround : kCornerUpstairs, gx, gy);
             }
         }
+        // No awning's post may stand on the tiles the corners belong to.
+        if (const auto grid = lot.grids.find(ts2::content::kAwningGridInstance); grid != lot.grids.end() && !stage) {
+            const ts2::content::Awnings awnings(grid->second, ts2::content::awningWalls(lot));
+            const auto box = area->bounds();
+            for (std::int32_t gx = box[0]; gx <= box[2]; ++gx) {
+                for (std::int32_t gy = box[1]; gy <= box[3]; ++gy) {
+                    const ts2::content::AwningTile tile{gx, gy, gridGround + level};
+                    if (area->contains(static_cast<float>(gx), static_cast<float>(gy)) && awnings.awningAt(tile) != -1 && !awnings.posts(tile).empty()) {
+                        refuse(kAwningPost, gx, gy);
+                    }
+                }
+            }
+        }
     }
     const auto quarters = area ? area->quarters() : std::vector<std::array<std::int32_t, 3>>{};
     // The quarters by tile.
     std::map<std::array<std::int32_t, 2>, std::uint8_t> byTile;
     for (const auto& [gx, gy, q] : quarters) {
         byTile[{gx, gy}] |= static_cast<std::uint8_t>(1u << q);
+    }
+    if (area && pool && !platformDemolish_ && level == 0) {
+        for (const auto& [tile, mask] : byTile) {
+            if (const auto why = refusal ? std::nullopt : edit.poolRefusal(corner(tile[0], tile[1], 0))) {
+                refuse(*why, tile[0], tile[1]);
+            }
+        }
+        // A drag from the corner of a foundation, deck or stage says so before anything else.
+        if (scripts.platforms.contains(regionAt(lot, gridGround, s[0], s[1], 0))) {
+            refusal = std::pair{kPoolNotHere, PlatformCorner{s[1], s[0], level}};
+        }
     }
     const auto objectsOn = [&](std::int32_t gx, std::int32_t gy) {
         std::vector<const ts2::sim::SimObject*> on;
@@ -375,14 +452,14 @@ void Game::planPlatform() {
         });
         const auto platformOn = [&](const Side& side) {
             for (int q = 0; q < 4; ++q) {
-                if ((side.mask >> q & 1) != 0 && regionAt(lot, gridGround + level, side.x, side.y, q) != kNoPlatform) {
+                if ((side.mask >> q & 1) != 0 && regionAt(lot, gridGround + own, side.x, side.y, q) != kNoPlatform) {
                     return true;
                 }
             }
             return false;
         };
         constexpr int kSharesEdge = 0x41;
-        for (const auto& edge : area->outline(level)) {
+        for (const auto& edge : area->outline(own)) {
             const auto sides = sidesOf(edge);
             if (!platformOn(sides[0]) && !platformOn(sides[1])) {
                 continue;
@@ -392,7 +469,14 @@ void Game::planPlatform() {
                 refuse(stage ? kStageSideRefused : kSideRefused, static_cast<std::int32_t>(edge.ax), static_cast<std::int32_t>(edge.ay));
             }
         }
-        if (!stage) {
+        for (const auto& [tile, mask] : pool ? byTile : std::map<std::array<std::int32_t, 2>, std::uint8_t>{}) {
+            if (ts2::content::curvedPoolOnTile(lot, tile[0], tile[1])) {
+                refuse(kRoundCornerThere, tile[0], tile[1]);
+            } else if (const auto code = poolTileRefusal(own, tile[0], tile[1])) {
+                refuse(*code, tile[0], tile[1]);
+            }
+        }
+        if (!stage && !pool) {
             for (const auto& [gx, gy, q] : quarters) {
                 for (int up = 0; up < 2; ++up) {
                     if (kindAt(level + up, gx, gy, q) == PlatformKind::Stage) {
@@ -416,7 +500,7 @@ void Game::planPlatform() {
     };
     const std::int32_t product = platformDemolish_ ? kNoPlatform : choice->kind.product;
     for (const auto& [gx, gy, q] : quarters) {
-        const std::int32_t was = regionAt(lot, gridGround + level, gx, gy, q);
+        const std::int32_t was = regionAt(lot, gridGround + own, gx, gy, q);
         if (was != product) {
             cost += (price(product, false) - price(was, true)) * 0.25f;
         }
@@ -435,7 +519,7 @@ void Game::planPlatform() {
     // taking out, on the top where they have a floor (a rectangle's tile only where all four do). A
     // ground tile with no floor on any quarter is bare ground.
     std::vector<LotLife::ToolTile> tiles;
-    const int tileLevel = platformDemolish_ && !stage ? level + 1 : level;
+    const int tileLevel = platformDemolish_ && !stage && !pool ? level + 1 : level;
     if (tileLevel >= bounds.minLevel && tileLevel <= bounds.maxLevel) {
         std::map<std::array<std::int32_t, 2>, std::uint8_t> lit;
         for (const auto& [gx, gy, q] : quarters) {
@@ -469,7 +553,7 @@ void Game::planPlatform() {
     platformSize_ = app::WallTool::sizeText(from, app::WallTool::Plan{.end = to, .diagonal = diagonal});
     platformArea_ = area;
     // A box with no area says nothing.
-    if (refusal && refusal->first != kNoArea) {
+    if (refusal && refusal->first != kNoArea && refusal->first != kAwningPost) {
         constexpr std::uint32_t kUiText = 0x7FA7DC7C;  // string id, leakcheck: ok
         const std::string text = app::placementErrorText(
             [&](std::uint32_t table, std::uint32_t line) { return screen_.data().text(kUiText, table << 16 | line); }, refusal->first, 0, 0);
@@ -545,6 +629,10 @@ void Game::platformButton(bool down) {
     if (!lotLife_ || !lotContent_) {
         return;
     }
+    if (roundCornerPicked()) {
+        roundCornerButton(down);
+        return;
+    }
     if (down) {
         if (!platformCorner_) {
             return;
@@ -553,12 +641,17 @@ void Game::platformButton(bool down) {
         // storey, except on the ground storey. A stage stands on the storey the mouse is on.
         PlatformCorner start = *platformCorner_;
         const auto choice = lotUi_.platformChoice();
-        if (!(choice && choice->kind.kind == PlatformKind::Stage)) {
+        const bool pool = choice && choice->kind.kind == PlatformKind::Pool;
+        if (pool) {
+            start.level = std::max(start.level, 0);
+        } else if (!(choice && choice->kind.kind == PlatformKind::Stage)) {
             start.level = std::max(start.level - 1, 0);
         }
         platformStart_ = start;
         platformCorner_ = start;
-        openStoreysTo(start.level + 1);
+        if (!pool) {
+            openStoreysTo(start.level + 1);
+        }
         platformPlanned_.reset();
         if (lotEffectPlayer_) {
             if (auto poof = lotEffectPlayer_->create("build_mode_tool_poof")) {
@@ -568,7 +661,7 @@ void Game::platformButton(bool down) {
             }
         }
         if (audio_) {
-            (void)audio_->playUi("ui_build_deck_mdown");
+            (void)audio_->playUi(pool ? "ui_build_pool_mdown" : "ui_build_deck_mdown");
         }
         return;
     }
@@ -582,15 +675,17 @@ void Game::platformButton(bool down) {
     const PlatformCorner start = *platformStart_;
     const bool affordable = lotLife_->canPay(platformCost_);
     const bool planOk = choice && platformPlaceable_ && affordable;
+    const bool pool = choice && choice->kind.kind == PlatformKind::Pool;
+    const int own = pool ? start.level - 1 : start.level;
     if (planOk && platformArea_) {
         // The tool's demolish says nothing when the wall checks keep a side.
         if (platformDemolish_) {
-            (void)demolishPlatform(*platformArea_, start.level, choice->kind.kind == PlatformKind::Stage);
+            (void)demolishPlatform(*platformArea_, own, choice->kind.kind);
         } else {
-            buildPlatform(choice->kind.product, *platformArea_, start.level, platformTarget_, platformCost_);
+            buildPlatform(choice->kind.product, *platformArea_, own, platformTarget_, platformCost_);
             // The view rises to the platform's top when it is lower: the storey above the ground
-            // storey, or the platform's own storey higher up. A stage leaves the view as it is.
-            if (choice->kind.kind != PlatformKind::Stage) {
+            // storey, or the platform's own storey higher up. A stage or pool leaves the view as it is.
+            if (choice->kind.kind != PlatformKind::Stage && !pool) {
                 const int top = lotView_.ground + (start.level == 0 ? 1 : start.level);
                 if (lotView_.view.level < top) {
                     lotView_.changeLevel(std::min(top, lotView_.top) - lotView_.view.level, orbit_);
@@ -608,7 +703,7 @@ void Game::platformButton(bool down) {
         }
     }
     if (planOk && audio_) {
-        (void)audio_->playUi("ui_build_deck_mup");
+        (void)audio_->playUi(pool ? "ui_build_pool_mup" : "ui_build_deck_mup");
     }
     // A box that could go but costs more than the household has says so. A refused one already said why.
     const bool broke = choice && platformPlaceable_ && !affordable;

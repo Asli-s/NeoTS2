@@ -31,6 +31,7 @@
 #include "content/downloads.hpp"
 #include "content/nhood_catalog.hpp"
 #include "content/resource_index.hpp"
+#include "content/round_pool_corner.hpp"
 #include "content/save_folder.hpp"
 #include "content/save_writer.hpp"
 #include "content/graphics_options.hpp"
@@ -190,7 +191,7 @@ void buildScriptsReadPatternsAndWallStyles() {
                          "catalogTextIndex 9\nfoundation 0\ncatalogTextIndices 20 21\n");
     const auto& kinds = b.platformCatalog;
     CHECK(kinds.size() == 11 && kinds[0].product == 0 && kinds[1].variant == 1 && kinds[1].textIndex == 1 && kinds[1].tip == 4);
-    CHECK(kinds[5].product == 2 && kinds[5].textIndex == 5 && kinds[5].tip == 5 && kinds[7].textIndex == -1);
+    CHECK(kinds[5].product == 2 && kinds[5].textIndex == 5 && kinds[5].tip == 5 && kinds[7].textIndex == 6 && kinds[7].tip == 23);
     CHECK(kinds[8].kind == ts2::content::BuildScripts::Platform::Kind::Stage && kinds[9].textIndex == 8 && kinds[9].tip == 29);
     CHECK(kinds[10].key == 10 && kinds[10].product == 5 && kinds[10].textIndex == 9 && kinds[10].tip == 35);
     // Script fences in the order they first come, a later product's taking an id's place.
@@ -2838,6 +2839,34 @@ void aStoreyOpensAsTheGame() {
         }
     }
 
+    content::Lot dug = lot;
+    CHECK(content::openStoreyBelow(dug) && !content::openStoreyBelow(dug));
+    CHECK(dug.worldBounds->minLevel == -1 && dug.roomGraph->firstLevel == -1 && dug.roomGraph->levels == 3 && dug.wallLayers.at(5).firstLevel == -1);
+    CHECK(content::groundGridLevel(dug) == 1);
+    CHECK(dug.grids.at(content::kFloorHeightGridInstance).f32(0, 0, 1, 0) == -2.25f && dug.grids.at(content::kFloorHeightGridInstance).f32(1, 0, 1, 0) == 0.75f);
+    CHECK(dug.grids.at(content::kFloorGridInstance).i16(0, 1, 1, 3) == 0 && dug.grids.at(content::kFloorGridInstance).i16(1, 1, 1, 3) == 0x0707);
+    CHECK(dug.grids.at(content::kLockedTileGridInstance).elements[3] == 1 && dug.grids.at(content::kSurfaceGridInstance).elements[0] == 1);
+    CHECK(dug.grids.at(content::kPlatformRegionGridInstance).levels == 2 && dug.listGrids.at(content::kListGridInstance).cells[4].size() == 2);
+    CHECK(content::storeyBelowEmpty(dug) && !content::storeyBelowEmpty(lot));
+    const auto lowestSaved = [&](const content::Lot& built) {
+        auto package = image;
+        CHECK(content::putBuildRecords(package, built) > 0);
+        for (const auto& r : package.resources) {
+            if (r.key.type == types::kWorldDatabase) {
+                return worlddb::readRecord(r.compressed ? qfs::decompress(r.bytes) : r.bytes)->values[2];
+            }
+        }
+        return 99;
+    };
+    CHECK(lowestSaved(dug) == 0);
+    dug.grids.at(content::kFloorGridInstance).elements[0] = 1;
+    CHECK(!content::storeyBelowEmpty(dug) && lowestSaved(dug) == -1);
+    dug.grids.at(content::kFloorGridInstance).elements[0] = 0;
+    content::closeStoreyBelow(dug);
+    CHECK(dug.worldBounds->minLevel == 0 && dug.roomGraph->firstLevel == 0 && dug.roomGraph->levels == 2);
+    CHECK(dug.grids.at(content::kFloorHeightGridInstance).elements == lot.grids.at(content::kFloorHeightGridInstance).elements);
+    CHECK(dug.listGrids.at(content::kListGridInstance).cells == lot.listGrids.at(content::kListGridInstance).cells);
+
     // Building opens five storeys at most, and a lot whose grids don't agree on its storeys stays as it is.
     content::Lot deep = lot;
     deep.worldBounds->minLevel = deep.roomGraph->firstLevel = -1000000;
@@ -3384,6 +3413,177 @@ void steepGroundIsPaintedAsCliff() {
 }
 
 // A wall over a pool's water is refused, one along its edge is not.
+void roundPoolCornersKeepTheirRules() {
+    using namespace ts2::content;
+    constexpr std::uint32_t kSide = 12, kCorners = kSide + 1;
+    Lot lot;
+    lot.worldBounds = WorldBounds{0, 0, -1, kSide - 1, kSide - 1, 1};
+    ts2::wallgraph::WallGraph rooms;
+    rooms.firstLevel = -1;
+    lot.roomGraph = rooms;
+    ts2::array3d::Array3D heights;
+    heights.width = heights.height = kCorners;
+    heights.levels = 3;
+    heights.elementSize = 4;
+    heights.elements.assign(std::size_t{kCorners} * kCorners * 3 * 4, 0);
+    lot.grids[kFloorHeightGridInstance] = heights;
+    ts2::array3d::Array3D regions;
+    regions.width = regions.height = kSide;
+    regions.levels = 3;
+    regions.elementSize = 16;
+    regions.elements.assign(std::size_t{kSide} * kSide * 3 * 16, 0xFF);
+    const auto dig = [&](std::int32_t x, std::int32_t y, std::uint8_t product) {
+        for (std::size_t q = 0; q < 4; ++q) {
+            auto cell = regions.at(0, x, y);
+            cell[q * 4] = product;
+            cell[q * 4 + 1] = cell[q * 4 + 2] = cell[q * 4 + 3] = product == 0xFF ? 0xFF : 0;
+        }
+        lot.grids[kPlatformRegionGridInstance] = regions;
+    };
+    dig(5, 3, 3);
+    dig(6, 3, 3);
+    std::map<std::uint32_t, ts2::wallgraph::WallGraph> graphs;
+    for (const std::uint32_t instance : {5u, 6u, 7u, 22u, 24u}) {
+        ts2::wallgraph::WallGraph g;
+        g.width = g.height = static_cast<std::int32_t>(kSide);
+        g.levels = 3;
+        g.firstLevel = -1;
+        g.rooms = {0};
+        graphs[instance] = g;
+    }
+    std::map<std::uint32_t, ts2::array3d::Array3D> grids;
+    std::vector<ts2::walllayer::Entry> coverings;
+    std::map<std::uint16_t, ts2::stringmap::Entry> patterns;
+    BuildScripts scripts;
+    scripts.wallStyles[1].deleteTools = WallStyle::kDeletePartition;
+    WallManager walls(graphs, grids, coverings, patterns, {0, 0, -1, kSide - 1, kSide - 1, 1}, scripts);
+    TerrainChanges changes;
+    const TerrainObjects objects = [](std::int32_t x, std::int32_t y, std::int32_t) {
+        return x == 9 && y == 9 ? std::vector<TerrainObject>(1) : std::vector<TerrainObject>{};
+    };
+    const TerrainEdit edit(lot, walls, scripts, objects, changes, std::nullopt);
+    const auto code = [&](std::int32_t x, std::int32_t y, std::int32_t direction) {
+        const auto refusal = edit.roundCornerRefusal({x, y, direction}, 0);
+        return refusal ? refusal->code : -1;
+    };
+    CHECK(code(6, 5, 0) == -1 && code(6, 5, 2) == -1);
+    CHECK(code(6, 5, 4) == 0 && code(6, 5, 6) == 0);
+    CHECK(code(6, 4, 0) == 0x87);
+    CHECK(code(9, 9, 0) == 0x0C);
+    CHECK(code(0, 5, 0) == 0x02);
+
+    CHECK(!curvedPoolAtCorner(lot, 6, 2));
+    const auto first = addCurvedPool(lot, {6, 2, 4});
+    CHECK(first.id == 1);
+    for (std::int32_t x = 5; x <= 6; ++x) {
+        dig(x, 1, 5);
+        dig(x, 2, 5);
+        dig(x, 3, 0xFF);
+    }
+    CHECK(code(6, 4, 0) == -1);
+    lot.curvedPools[0].direction = 0;
+    CHECK(code(6, 4, 0) == 0);
+    lot.curvedPools[0].direction = 4;
+    CHECK(code(7, 4, 0) == 0);
+    CHECK(curvedPoolOnTile(lot, 5, 1) == first && curvedPoolOnTile(lot, 6, 2) == first && !curvedPoolOnTile(lot, 7, 2));
+    CHECK(curvedPoolAtCorner(lot, 7, 3) == first && !curvedPoolAtCorner(lot, 8, 3));
+
+    CHECK(walls.add(1, "", "", {6, 7, 6, 8, 0}));
+    CHECK(code(6, 8, 0) == 0x46 && code(7, 8, 0) == 0x85 && code(8, 8, 0) == -1);
+
+    Lot loaded;
+    readCurvedPools(loaded, curvedPoolRecord(lot.curvedPools));
+    CHECK(loaded.curvedPools == lot.curvedPools);
+    CHECK(addCurvedPool(loaded, {2, 9, 6}).id == 3);
+    removeCurvedPool(loaded, first);
+    CHECK(loaded.curvedPools.size() == 1 && loaded.curvedPools[0].id == 3);
+    CHECK(addCurvedPool(loaded, first).id == 1);
+}
+
+void poolsDigTheGroundAndItsWater() {
+    using namespace ts2::content;
+    constexpr std::uint32_t kSide = 8, kCorners = kSide + 1;
+    Lot lot;
+    lot.worldBounds = WorldBounds{0, 0, -1, kSide - 1, kSide - 1, 1};
+    ts2::wallgraph::WallGraph rooms;
+    rooms.firstLevel = -1;
+    lot.roomGraph = rooms;
+    ts2::array3d::Array3D heights;
+    heights.width = heights.height = kCorners;
+    heights.levels = 3;
+    heights.elementSize = 4;
+    ts2::terrain::Array2D water;
+    water.width = water.height = kCorners;
+    water.elementSize = 4;
+    const auto put = [](std::vector<std::uint8_t>& out, float v) {
+        const auto bits = std::bit_cast<std::uint32_t>(v);
+        for (int i = 0; i < 4; ++i) {
+            out.push_back(static_cast<std::uint8_t>(bits >> (8 * i)));
+        }
+    };
+    for (std::uint32_t level = 0; level < 3; ++level) {
+        for (std::uint32_t x = 0; x < kCorners; ++x) {
+            for (std::uint32_t y = 0; y < kCorners; ++y) {
+                put(heights.elements, 0.25f * static_cast<float>(x) + 3.0f * static_cast<float>(level) - 3.0f);
+                if (level == 0) {
+                    put(water.elements, x == 7 && y == 7 ? 9.0f : 0.25f * static_cast<float>(y) - 0.5f);
+                }
+            }
+        }
+    }
+    lot.grids[kFloorHeightGridInstance] = heights;
+    lot.flatGrids[kWaterHeightGridInstance] = water;
+    ts2::array3d::Array3D regions;
+    regions.width = regions.height = kSide;
+    regions.levels = 3;
+    regions.elementSize = 16;
+    regions.elements.assign(std::size_t{kSide} * kSide * 3 * 16, 0xFF);
+    for (std::size_t q = 0; q < 4; ++q) {
+        auto cell = regions.at(0, 3, 3);
+        cell[q * 4] = 3;
+        cell[q * 4 + 1] = cell[q * 4 + 2] = cell[q * 4 + 3] = 0;
+    }
+    lot.grids[kPlatformRegionGridInstance] = regions;
+    lot.curvedPools.push_back({2, 5, 0});
+    std::map<std::uint32_t, ts2::wallgraph::WallGraph> graphs;
+    for (const std::uint32_t instance : {5u, 6u, 7u, 22u, 24u}) {
+        ts2::wallgraph::WallGraph g;
+        g.width = g.height = static_cast<std::int32_t>(kSide);
+        g.levels = 3;
+        g.firstLevel = -1;
+        g.rooms = {0};
+        graphs[instance] = g;
+    }
+    std::map<std::uint32_t, ts2::array3d::Array3D> grids;
+    std::vector<ts2::walllayer::Entry> coverings;
+    std::map<std::uint16_t, ts2::stringmap::Entry> patterns;
+    BuildScripts scripts;
+    WallManager walls(graphs, grids, coverings, patterns, {0, 0, -1, kSide - 1, kSide - 1, 1}, scripts);
+    TerrainChanges changes;
+    const TerrainObjects objects = [](std::int32_t x, std::int32_t y, std::int32_t) {
+        std::vector<TerrainObject> on;
+        if (x == 5 && (y == 1 || y == 2 || y == 3)) {
+            TerrainObject o;
+            o.placement = y == 2 ? 0x200 : 0;
+            o.hidden = y == 3 ? 1 : 0;
+            on.push_back(o);
+        }
+        return on;
+    };
+    TerrainEdit edit(lot, walls, scripts, objects, changes, std::nullopt);
+    CHECK(edit.poolRefusal({5, 1, 0}) == 0x0C && !edit.poolRefusal({5, 2, 0}) && !edit.poolRefusal({5, 3, 0}));
+    CHECK(edit.poolRefusal({6, 6, 0}) == 0x1E);
+    CHECK(edit.poolRefusal({3, 5, 0}).has_value() != edit.poolRefusal({0, 5, 0}).has_value());
+
+    edit.platformAdded({3, 3, 0}, 0.5f);
+    CHECK(edit.height({3, 3, 0}) == 0.75f && edit.height({3, 3, -1}) == -2.25f);
+    edit.platformAdded({3, 3, 0}, 0.5f, true);
+    CHECK(edit.height({3, 3, 0}) == 0.5f && edit.height({3, 3, -1}) == -2.5f && edit.height({3, 3, 1}) == 3.5f);
+    CHECK(lot.flatGrids.at(kWaterHeightGridInstance).f32(3, 3) == 0.0f);
+    changes.toggle(lot);
+    CHECK(edit.height({3, 3, 0}) == 0.75f && edit.height({3, 3, -1}) == -2.25f && lot.flatGrids.at(kWaterHeightGridInstance).f32(3, 3) == 0.25f);
+}
+
 void wallsStayOffPoolWater() {
     using namespace ts2::content;
     constexpr std::uint32_t kSide = 8;
@@ -4073,6 +4273,8 @@ std::vector<Test> contentTests() {
         {"walls level the ground under them", wallsLevelTheGroundUnderThem},
         {"light blockers share sections with walls", lightBlockersShareSectionsWithWalls},
         {"walls stay off pool water", wallsStayOffPoolWater},
+        {"pools dig the ground and its water", poolsDigTheGroundAndItsWater},
+        {"round pool corners keep their rules", roundPoolCornersKeepTheirRules},
         {"digs ponds and paints their beds", digsPondsAndPaintsTheirBeds},
         {"seabed rules come from the install's settings", seabedRulesComeFromTheInstallsSettings},
         {"steep ground is painted as cliff", steepGroundIsPaintedAsCliff},

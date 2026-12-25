@@ -32,6 +32,9 @@ float turn(const content::CurvedPoolCorner& corner);
 // (x0, y0) to (x1, y1) on the pool's storey, with the pool on its right.
 std::array<std::array<float, 4>, 4> wallsBehind(const content::CurvedPoolCorner& corner);
 
+// The same walls' faces, as LightMaps::wallRects names them.
+std::array<std::array<int, 5>, 4> facesBehind(const content::CurvedPoolCorner& corner);
+
 // The wall whose pattern the curved wall takes, the first of those behind it.
 std::array<float, 4> patternWall(const content::CurvedPoolCorner& corner);
 

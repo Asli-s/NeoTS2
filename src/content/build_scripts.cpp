@@ -682,9 +682,9 @@ void BuildScripts::addPlatformCatalog(std::string_view text) {
             }
         } else if (key == "catalogTextIndex" || key == "catalogTextIndices") {
             const auto indices = numbers(value);
-            for (std::size_t v = 0; v < count && v < indices.size(); ++v) {
+            for (std::size_t v = 0; v < count && !indices.empty(); ++v) {
                 auto& entry = platformCatalog[first + v];
-                entry.textIndex = indices[v];
+                entry.textIndex = indices[std::min(v, indices.size() - 1)];
                 entry.tip = v < tips.size() ? tips[v] : 0;
             }
         }

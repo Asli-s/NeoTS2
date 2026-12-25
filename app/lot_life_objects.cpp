@@ -1543,13 +1543,16 @@ std::optional<LotLife::ObjectPicture> LotLife::addDormerPicture(ts2::scene::Scen
 
 std::optional<LotLife::ObjectPicture> LotLife::addPlatformPicture(ts2::scene::Scene& scene, std::int32_t key) {
     using Kind = ts2::content::BuildScripts::Platform::Kind;
-    constexpr float kTop = 0.5f, kFoot = -2.5f, kPostFoot = -0.35f;
+    constexpr float kTop = 0.5f, kPostFoot = -0.35f;
     const auto& scripts = assets_.buildScripts();
     const auto entry = std::ranges::find_if(scripts.platformCatalog, [&](const auto& k) { return k.key == key; });
     const auto platform = entry != scripts.platformCatalog.end() ? scripts.platforms.find(entry->product) : scripts.platforms.end();
-    if (platform == scripts.platforms.end() || platform->second.kind == Kind::Pool) {
+    if (platform == scripts.platforms.end()) {
         return std::nullopt;
     }
+    // A pool is a shallow basin seen from inside, its floor at the bottom. Its water isn't drawn yet.
+    const bool pool = platform->second.kind == Kind::Pool;
+    const float foot = pool ? -0.25f : -2.5f, floorAt = pool ? foot : kTop;
     const auto floor = scripts.platformFloors.find(entry->product);
     if (floor == scripts.platformFloors.end()) {
         return std::nullopt;
@@ -1594,8 +1597,9 @@ std::optional<LotLife::ObjectPicture> LotLife::addPlatformPicture(ts2::scene::Sc
     };
     ts2::scene::Primitive deck;
     deck.material = top;
-    addQuad(deck, {{{0, 0, kTop}, {1, 0, kTop}, {1, 1, kTop}, {0, 1, kTop}}}, {0, 0, 1},
-            diagonal ? std::array<float, 8>{-0.5f, 0.5f, 0.5f, -0.5f, 1.5f, 0.5f, 0.5f, 1.5f} : std::array<float, 8>{0, 0, 0, 1, 1, 1, 1, 0});
+    addQuad(deck, {{{0, 0, floorAt}, {1, 0, floorAt}, {1, 1, floorAt}, {0, 1, floorAt}}}, {0, 0, 1},
+            pool       ? std::array<float, 8>{0, 0.3f, 0.3f, 0.3f, 0.3f, 0.75f, 0, 0.75f}
+            : diagonal ? std::array<float, 8>{-0.5f, 0.5f, 0.5f, -0.5f, 1.5f, 0.5f, 0.5f, 1.5f} : std::array<float, 8>{0, 0, 0, 1, 1, 1, 1, 0});
     mesh.primitives.push_back(std::move(deck));
     const auto style = scripts.wallStyles.find(platform->second.wallStyle);
     if (style != scripts.wallStyles.end() && style->second.rendered) {
@@ -1603,10 +1607,12 @@ std::optional<LotLife::ObjectPicture> LotLife::addPlatformPicture(ts2::scene::Sc
         sides.material = pictureMaterial(style->second.defaultPattern, true);
         // The wall's texture repeats twice across a side.
         constexpr std::array<float, 8> kSide{0, 1, 2, 1, 2, 0, 0, 0};
-        addQuad(sides, {{{0, 1, kFoot}, {0, 0, kFoot}, {0, 0, kTop}, {0, 1, kTop}}}, {-1, 0, 0}, kSide);
-        addQuad(sides, {{{0, 0, kFoot}, {1, 0, kFoot}, {1, 0, kTop}, {0, 0, kTop}}}, {0, -1, 0}, kSide);
-        addQuad(sides, {{{1, 0, kFoot}, {1, 1, kFoot}, {1, 1, kTop}, {1, 0, kTop}}}, {1, 0, 0}, kSide);
-        addQuad(sides, {{{1, 1, kFoot}, {0, 1, kFoot}, {0, 1, kTop}, {1, 1, kTop}}}, {0, 1, 0}, kSide);
+        constexpr std::array<std::array<float, 2>, 5> kRound{{{0, 1}, {0, 0}, {1, 0}, {1, 1}, {0, 1}}};
+        for (std::size_t i = 0; i + 1 < kRound.size(); ++i) {
+            const auto &from = pool ? kRound[i + 1] : kRound[i], &to = pool ? kRound[i] : kRound[i + 1];
+            addQuad(sides, {{{from[0], from[1], foot}, {to[0], to[1], foot}, {to[0], to[1], kTop}, {from[0], from[1], kTop}}},
+                    {to[1] - from[1], from[0] - to[0], 0}, kSide);
+        }
         if (sides.material >= 0) {
             mesh.primitives.push_back(std::move(sides));
         }

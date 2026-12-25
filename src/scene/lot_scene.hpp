@@ -66,6 +66,8 @@ void rebuildLotRoofs(SceneBuilder& builder, const content::Lot& lot, const roofs
 // Draws only a lot's floors, ceilings, floor edges and upper storeys' grids again, the grids where the
 // builder's floorAllowed lets a floor go. With `levels`, only those grid levels.
 void rebuildLotFloors(SceneBuilder& builder, const content::Lot& lot, const LightMaps& maps, const std::set<std::int32_t>& levels = {});
+// Draws only the water of a lot's pools and the grid on it again. It draws nothing where the lot has none.
+void rebuildLotPools(SceneBuilder& builder, const content::Lot& lot);
 // Draws only a lot's ground with its paints, the Buy and Build grid on it and its pond water again. The
 // builder needs the settings the lot was drawn with (see SceneBuilder::setPoolStylePonds and setLotSea).
 // With `wholePaints` every paint's triangles cover all of the ground, seen or not, so that drawing it

@@ -94,10 +94,7 @@ Counts modelCounts(const effects::File& file, std::string_view name, int nesting
 std::size_t EffectModels::reserve(SceneBuilder& builder, const effects::File& file, const std::string& effect) {
     std::size_t added = 0;
     for (const auto& [model, count] : modelCounts(file, effect, 0)) {
-        std::string name = model;
-        if (name.size() > kModelSuffix.size() && lower(name.substr(name.size() - kModelSuffix.size())) == kModelSuffix) {
-            name.resize(name.size() - kModelSuffix.size());
-        }
+        const std::string name = modelName(model);
         const int mesh = builder.model(name, {});
         if (mesh < 0) {
             diag::warnOnce("effects: model " + model + " is missing");
@@ -118,6 +115,13 @@ std::size_t EffectModels::reserve(SceneBuilder& builder, const effects::File& fi
         }
     }
     return added;
+}
+
+std::string modelName(std::string name) {
+    if (name.size() > kModelSuffix.size() && lower(name.substr(name.size() - kModelSuffix.size())) == kModelSuffix) {
+        name.resize(name.size() - kModelSuffix.size());
+    }
+    return name;
 }
 
 std::array<float, 4> modelTurn(const EmitterPlace& place) {

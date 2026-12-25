@@ -926,6 +926,7 @@ struct LightMaps {
         std::array<std::array<int, 5>, 4> faces{};
         Rect rect;
     };
+    // Those of corners taken out stay, for one put back there.
     std::vector<CurvedWall> curvedWalls;
     int wallSlots = 0;  // places of the tallest face's size taken in the wall map
     // The attic walls' faces and how many whole metres high they stand. Keys as wallRects.

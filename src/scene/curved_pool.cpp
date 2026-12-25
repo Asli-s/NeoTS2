@@ -96,6 +96,18 @@ std::array<std::array<float, 4>, 4> wallsBehind(const content::CurvedPoolCorner&
     return walls;
 }
 
+std::array<std::array<int, 5>, 4> facesBehind(const content::CurvedPoolCorner& corner) {
+    std::array<std::array<int, 5>, 4> faces{};
+    const auto behind = wallsBehind(corner);
+    for (std::size_t k = 0; k < behind.size(); ++k) {
+        faces[k][0] = -1;
+        for (std::size_t c = 0; c < 4; ++c) {
+            faces[k][c + 1] = static_cast<int>(std::lround(behind[k][c]));
+        }
+    }
+    return faces;
+}
+
 std::array<float, 4> patternWall(const content::CurvedPoolCorner& corner) {
     return wallsBehind(corner)[0];
 }

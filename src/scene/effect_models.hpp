@@ -48,4 +48,7 @@ private:
 // so a scale in it is dropped.
 std::array<float, 4> modelTurn(const EmitterPlace& place);
 
+// The name of a model block's model without its "_cres" ending, as SceneBuilder::model takes it.
+std::string modelName(std::string name);
+
 } // namespace ts2::scene

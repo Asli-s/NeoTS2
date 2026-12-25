@@ -39,6 +39,8 @@ struct TerrainObject {
     std::vector<std::array<float, 4>> footprint;
     bool byBox = false;
     std::int32_t type = 0;        // object definition field 9
+    // For a part of a multi-tile object, its master's OBJD 0x4A, the Build catalog's subsort.
+    std::int32_t buildSubsort = 0;
     float x = 0, y = 0;           // where it stands, in the wall graph's axes
     std::int32_t direction = 0;   // object data 1
     float elevation = 0;
@@ -133,6 +135,8 @@ public:
     bool checkWall(const WallSegment& section, const WallRules& rules, std::vector<TerrainRefusal>& refusals) const;
     // The check's flags for the wall and floor tools' levelling.
     static constexpr std::uint32_t kWallFlags = 0x2BB7;
+    // The flag that refuses a corner with a pool one storey down.
+    static constexpr std::uint32_t kPoolUnderFlag = 0x200;
     // The flags for the terrain tools: the wall flags plus bit 6.
     static constexpr std::uint32_t kTerrainToolFlags = 0x2BF7;
     // The flags for the water tool: the terrain tools' plus bit 10, which refuses a corner where a wall
@@ -144,11 +148,22 @@ public:
     // platform's top) a storey above the corner under it, where the check allows. The check also
     // refuses corners of tiles that still hold a floor up, when the corner is above the ground storey
     // or a platform is near it one storey down.
-    void platformRemoved(const TerrainCorner& corner);
+    // With `pool`, `corner` is on the pool's rim and a pool under it doesn't stop it.
+    void platformRemoved(const TerrainCorner& corner, bool pool = false);
     // When a foundation, deck or stage is built: puts `corner` (on the storey that is the platform's
     // top) at the top's height `h`, where the check allows. The corner under it is first lowered to a
     // gap (four terrain steps) below `h` when it is higher.
-    void platformAdded(const TerrainCorner& corner, float h);
+    // With `pool`, `corner` is on the pool's rim, its bed goes a storey below `h`, and a pool already under
+    // it doesn't stop it.
+    void platformAdded(const TerrainCorner& corner, float h, bool pool = false);
+    // Why a pool can't be dug under a ground tile, as a placement error: pond water on it, a beach, an
+    // object in the way or a round pool corner beside it that the pool would cut into. None when it can.
+    std::optional<int> poolRefusal(const TerrainCorner& tile) const;
+    // The same but for the round corners beside it.
+    std::optional<int> poolGroundRefusal(const TerrainCorner& tile) const;
+    // Why a round pool corner can't go on the ground, with its rim at height `rim`. Code 0 is refused without
+    // a message.
+    std::optional<TerrainRefusal> roundCornerRefusal(const CurvedPoolCorner& corner, float rim) const;
     // Puts a corner the check allowed at `h`, as the levelling does: the storeys above move with it and
     // pond water follows the ground. With `floorsHeldAbove`, as the level terrain tool asks, a storey
     // above only moves where its floors also stay held up.

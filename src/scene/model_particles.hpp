@@ -13,8 +13,9 @@
 
 namespace ts2::scene {
 
-// The shapes model particles draw (particle blocks with kModel, as the memory icons over a Sim's
-// head): one instance in the scene for each live particle, kept and used again by later particles.
+// The models effects show on a lot: those of model particles (particle blocks with kModel, as the
+// memory icons over a Sim's head) and of model blocks (as the round pool corner tool's marker). Each
+// one shown gets an instance in the scene, kept and used again later.
 class ModelParticles {
 public:
     // One instance as it should be drawn now.
@@ -29,7 +30,7 @@ public:
     // shape is missing. Asked once for each shape.
     using LookOf = std::function<std::optional<Instance>(const std::string& shape)>;
 
-    // Places an instance for every live particle of the model blocks `player` plays, adding
+    // Places an instance for every live model particle and every model block `player` shows, adding
     // instances to `scene` as needed (their indexes go to `added`). Instances left over are hidden.
     void place(const EffectPlayer& player, Scene& scene, const LookOf& lookOf, std::vector<Placed>& out, std::vector<std::size_t>& added);
 
@@ -43,6 +44,9 @@ private:
         std::vector<std::size_t> instances;
         bool takesScale = false, takesColour = false;  // whether any of its materials take them
     };
+    // The shape of this name, its look asked for the first time.
+    Shape& shapeOf(const std::string& name, const Scene& scene, const LookOf& lookOf);
+
     std::map<std::string, Shape> shapes_;  // by lower-case shape name
 };
 

@@ -94,6 +94,7 @@ public:
     void rebuildFloors(const LightMaps& maps, const std::set<std::int32_t>& levels);
     // See rebuildLotGround.
     void rebuildGround(const LightMaps& maps, bool wholePaints);
+    void rebuildPools() { drawPoolWater(); }
     // Draws only these roofs (see rebuildLotRoofs). With `preview`, as they show while dragged.
     void rebuildRoofs(const std::vector<roofs::Roof>& roofs, bool preview = false);
 
@@ -169,10 +170,11 @@ private:
     int edge_ = -1;
     int wallTop_ = -1;
     std::vector<ThickWall> walls_;
+    std::array<float, 2> wallMapSize_{1, 1};  // the wall light map's width and height, once the walls are drawn
     float groundCutHeight_ = kCutWallHeight;  // see LotWalls::groundCutHeight
     int wallBase_ = 0;  // index of walls_[0] in the scene's walls
     std::map<EdgeKey, std::size_t> wallAt_;  // walls_ by their middle
-    std::vector<std::size_t> wallParts_;     // the instances of the walls, their hubs and the fences' rails and posts
+    std::vector<std::size_t> wallParts_;     // the instances of the walls, their hubs, the round pool corners and the fences' rails and posts
     bool wholePaints_ = false;  // see rebuildLotGround
     bool rebuilding_ = false;                // drawing walls or floors again into a loaded lot
     std::set<std::int32_t> onlyLevels_;      // the grid levels rebuildFloors draws, all when empty

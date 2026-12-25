@@ -63,6 +63,8 @@ bool isBeachLocation(const WorldBounds& bounds, std::optional<std::uint8_t> beac
 // for direction 0, (x + 1, y - 1) for 2, (x + 1, y + 1) for 4 and (x - 1, y + 1) for 6.
 struct CurvedPoolCorner {
     std::int32_t x = 0, y = 0, direction = 0;
+    std::uint32_t id = 0;  // its number in the lot's record
+    bool operator==(const CurvedPoolCorner&) const = default;
 };
 
 // The rounded corners of a lot's curved pool records (0x916DA14D, version 1: an id, x, y and the
@@ -108,6 +110,7 @@ struct Lot {
     std::vector<fencepostlayer::Post> fencePosts;
     std::vector<roofs::Roof> roofs;
     std::vector<CurvedPoolCorner> curvedPools;
+    std::uint32_t curvedPoolIds = 0;  // the id given last, one past the highest saved after loading
     // The terrain's canvas and paint textures, and c2DArray grids by instance (paint i's strength,
     // 0-255 at four points per tile, is instance kFirstPaintMapInstance + i).
     std::optional<terrain::LotTexture> terrainTextures;
