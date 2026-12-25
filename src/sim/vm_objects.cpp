@@ -771,6 +771,9 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kSong && world().asksSong()) {
         return songDialog(f);
     }
+    if (type == kSpellbook && world().asksSpellbook()) {
+        return spellbookDialog(f);
+    }
     const bool stocks = type == kStockFridge || type == kStockJuicer;
     if (stocks && world().asksStock()) {
         return stockDialog(in, f);
@@ -1308,6 +1311,20 @@ std::optional<bool> Execution::songDialog(Frame& f) {
         synth_songs::save(world(), neighbor, {**answer, {temps[1], temps[2], temps[3]}, temps[11]});
     }
     return true;
+}
+
+// The spell book of the neighbor in temp 0.
+std::optional<bool> Execution::spellbookDialog(Frame& f) {
+    if (!f.dialogOpen) {
+        world().askSpellbook({me().id, thread_.temps[0]});
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    const auto answer = world().takeSpellbookAnswer(me().id);
+    if (answer) {
+        f.dialogOpen = false;
+    }
+    return answer;
 }
 
 // What an object costs in a player's shop: with object data 0x6A set, the price its owner gave it (data

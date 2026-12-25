@@ -699,6 +699,9 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
     if (song_.isOpen()) {
         return songEvent(e, ix, iy);
     }
+    if (spellbook_.isOpen()) {
+        return spellbookEvent(ix, iy);
+    }
     if (rack_.isOpen()) {
         return rackEvent(e, ix, iy);
     }
@@ -1083,6 +1086,8 @@ bool Game::openListEvent(const pf::Event& e) {
     std::vector<app::ListBoxRows*> lists;
     if (tripPlanner_.isOpen()) {
         lists = tripPlanner_.lists();
+    } else if (spellbook_.isOpen()) {
+        lists.push_back(&spellbook_.list());
     } else if (vacationBenefits_.isOpen()) {
         lists.push_back(&vacationBenefits_.list());
     } else if (simPicker_.isOpen() || sendToCollege_.isOpen() || destination_.isOpen()) {

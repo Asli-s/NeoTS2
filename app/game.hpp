@@ -15,6 +15,7 @@
 #include "bug_box_dialog.hpp"
 #include "naming_dialog.hpp"
 #include "song_dialog.hpp"
+#include "spellbook_dialog.hpp"
 #include "novel_dialog.hpp"
 #include "rack_dialog.hpp"
 #include "stock_dialog.hpp"
@@ -437,6 +438,11 @@ private:
     bool songEvent(const ts2::platform::Event& e, int x, int y);
     bool songKeys(const ts2::platform::Event& e);
     void closeSong();
+    // Shows a witch's spell book when it is asked for. Closing it marks everything in it as seen.
+    void updateSpellbook();
+    bool spellbookEvent(int x, int y);
+    void closeSpellbook();
+    app::SpellbookDialog::Contents spellbookContents(const ts2::sim::InventoryToken& witch, std::int16_t asker, std::int16_t neighbor);
     // The "Stock Food" window. The lot stays paused while it is open.
     void updateStock();
     bool stockEvent(const ts2::platform::Event& e, int x, int y);
@@ -552,7 +558,7 @@ private:
     // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.collectionWindowOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || moveHouseAsk_.isOpen() || movingHousePopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
@@ -1578,6 +1584,8 @@ private:
     std::optional<bool> pausedBeforeBugBox_;
     app::SongDialog song_;
     std::optional<bool> pausedBeforeSong_;
+    app::SpellbookDialog spellbook_;
+    std::optional<bool> pausedBeforeSpellbook_;
     app::RackDialog rack_;
     std::optional<bool> pausedBeforeRack_;
     app::StockDialog stock_;

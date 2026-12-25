@@ -2445,6 +2445,23 @@ std::optional<std::array<std::int16_t, 3>> LotSimulation::askObjectTree(std::int
     return tree ? askTree(*me, type->group, *tree, id, args) : std::nullopt;
 }
 
+std::optional<std::array<std::int16_t, 3>> LotSimulation::askTypeTree(std::int16_t id, std::uint32_t guid, const std::string& name,
+                                                                       std::int16_t first) {
+    SimObject* me = world_.find(id);
+    const ObjectType* type = me != nullptr ? code_.objectType(guid) : nullptr;
+    const auto tree = type != nullptr ? treeByName(*type, name) : std::nullopt;
+    if (!tree) {
+        return std::nullopt;
+    }
+    const std::uint32_t group = type->group;
+    const std::int16_t before = std::exchange(me->thread.temps[0], first);
+    const auto answer = askTree(*me, group, *tree, 0, {});
+    if (SimObject* after = world_.find(id)) {
+        after->thread.temps[0] = before;
+    }
+    return answer;
+}
+
 std::optional<std::uint16_t> LotSimulation::treeByName(const ObjectType& type, const std::string& name) {
     for (const std::uint32_t group : {type.group, code_.semiGlobalGroup(type.group), kGlobalGroup}) {
         if (const auto tree = code_.behaviorByName(group, name)) {

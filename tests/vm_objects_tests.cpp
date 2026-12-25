@@ -20,6 +20,7 @@
 #include "sim/selection.hpp"
 #include "sim/snap.hpp"
 #include "sim/own_texts.hpp"
+#include "sim/spellbook.hpp"
 #include "sim/stored_objects.hpp"
 #include "sim/synth_songs.hpp"
 #include "test_support.hpp"
@@ -5209,6 +5210,55 @@ void songNamesAreAsked() {
     CHECK(vm.resume(*w.controller).outcome == Outcome::True && w.world.songAsked() == nullptr);
 }
 
+void spellbooksListWhatAWitchKnows() {
+    namespace book = ts2::sim::spellbook;
+    constexpr std::uint32_t kController = 0xB4B33AB5;
+    ts2::sim::InventoryToken witch;
+    witch.guid = book::kWitchToken;
+    witch.properties = {-250, 640, 0x0007, 0x0001, 0x0002, 0x0001, 0, 0x0001};
+    CHECK(book::alignment(witch) == -250 && book::skill(witch) == 640);
+    const auto frame = [](std::int16_t side, std::int16_t order) {
+        std::vector<std::int16_t> v(17, 0);
+        v[0] = side;
+        v[15] = 2;
+        v[16] = order;
+        return v;
+    };
+    std::map<std::pair<std::uint32_t, std::uint16_t>, std::vector<std::int16_t>> lists;
+    lists[{kController, 0x1004}] = {0x10, 0x20, 0x11, 0x20};
+    lists[{0x00020001, 0x1000}] = frame(0, 9);
+    lists[{0x00020002, 0x1000}] = frame(0, 4);
+    lists[{0x00020003, 0x1000}] = frame(1000, 1);
+    lists[{0x00020011, 0x1000}] = frame(-1000, 1);
+    lists[{0x00020001, 0x1001}] = {0, 3};
+    book::Source source;
+    source.constants = [&](std::uint32_t guid, std::uint16_t instance) {
+        const auto it = lists.find({guid, instance});
+        return it != lists.end() ? &it->second : nullptr;
+    };
+    source.ask = [](std::uint32_t guid, const std::string& tree, std::int16_t first) -> std::optional<std::array<std::int16_t, 3>> {
+        if (tree.ends_with("Get No Spells")) {
+            return std::array<std::int16_t, 3>{38, 0, 0};
+        }
+        if (guid != kController) {
+            return std::array<std::int16_t, 3>{0x1000, 0x1001, 0};
+        }
+        return std::array<std::int16_t, 3>{first, static_cast<std::int16_t>(tree.ends_with("Reagent") ? 3 : 2), 0};
+    };
+    const auto known = book::read(witch, source);
+    CHECK(known.neutral.size() == 2 && known.good.size() == 1 && known.evil.size() == 1 && known.craftables.size() == 2);
+    if (known.neutral.size() == 2 && known.craftables.size() == 2) {
+        CHECK(known.neutral[0].guid == 0x00020002 && known.neutral[0].fresh);
+        CHECK(known.neutral[1].guid == 0x00020001 && !known.neutral[1].fresh);
+        CHECK(known.neutral[1].reagents.size() == 1 && known.neutral[1].reagents[0].guid == 0x00200011 && known.neutral[1].reagents[0].count == 3);
+        CHECK(known.craftables[0].guid == 0x00030001 && known.craftables[1].guid == 0x00030010);
+    }
+    book::markShown(witch);
+    CHECK(witch.properties.size() == 12 && witch.properties[7] == 0x0007 && witch.properties[8] == 1 && witch.properties[10] == 2 && witch.properties[11] == 1);
+    const auto again = book::read(witch, source);
+    CHECK(!again.neutral.empty() && !again.neutral[0].fresh);
+}
+
 void storedObjectsKeepTheirTables() {
     using ts2::sim::DataValue;
     ts2::sim::DataTables tables;
@@ -7158,6 +7208,7 @@ std::vector<Test> vmObjectTests() {
         {"bug boxes show a collection", bugBoxesShowACollection},
         {"synthesizer songs are kept", synthesizerSongsAreKept},
         {"song names are asked", songNamesAreAsked},
+        {"spell books list what a witch knows", spellbooksListWhatAWitchKnows},
         {"novels get a plot and a cover", novelsGetAPlotAndACover},
         {"puppies mix their parents' coats", puppiesMixTheirParentsCoats},
         {"goods move to the fridge and the juicer", goodsMoveToTheFridgeAndTheJuicer},

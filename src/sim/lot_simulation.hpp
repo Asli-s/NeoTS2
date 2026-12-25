@@ -282,6 +282,9 @@ public:
     // own tree of that name, else its semi-global's or a global one. Gives temps 0 to 2 as
     // askGlobalTree does.
     std::optional<std::array<std::int16_t, 3>> askObjectTree(std::int16_t id, const std::string& name, std::span<const std::int16_t> args = {});
+    // Runs the tree `name` of object type `guid` as object `id` there and then, with `first` in its
+    // temp 0. Gives temps 0 to 2 as askGlobalTree does.
+    std::optional<std::array<std::int16_t, 3>> askTypeTree(std::int16_t id, std::uint32_t guid, const std::string& name, std::int16_t first);
     // Placement (OBJf 9), then Room Changed (OBJf 7) when the rooms the object's portals join changed,
     // with the object as its stack object and the two rooms as its params (see portalRoomsChanged).
     void runPlacement(std::int16_t id);
