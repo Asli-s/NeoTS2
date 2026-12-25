@@ -10,7 +10,7 @@ namespace {
 // Far more than every text of the game in one language.
 constexpr std::size_t kMaxFileBytes = 256u << 20;
 
-std::string quoted(std::string_view text) {
+std::string quotedText(std::string_view text) {
     std::string out = "\"";
     for (const char c : text) {
         switch (c) {
@@ -130,10 +130,10 @@ std::string write(const std::vector<Message>& messages, std::string_view languag
             out += "#, fuzzy\n";
         }
         if (!m.context.empty()) {
-            out += "msgctxt " + quoted(m.context) + '\n';
+            out += "msgctxt " + quotedText(m.context) + '\n';
         }
-        out += "msgid " + quoted(m.source) + '\n';
-        out += "msgstr " + quoted(m.translation) + '\n';
+        out += "msgid " + quotedText(m.source) + '\n';
+        out += "msgstr " + quotedText(m.translation) + '\n';
     }
     return out;
 }

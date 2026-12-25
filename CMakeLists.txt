@@ -12,6 +12,13 @@ option(NEOTS2_COVERAGE "Measure which lines the tests run (Clang only; see tools
 option(NEOTS2_STRICT "Treat compiler warnings as errors" OFF)
 option(NEOTS2_HARDEN "Build with Windows exploit protections (Control Flow Guard, CET shadow stacks)" ON)
 option(NEOTS2_ANALYZE "Run the compiler's code analysis on our code (MSVC; slow, for a separate check build)" OFF)
+# Off, builds take longer but each build folder is about 2 GB smaller.
+# Tools that read the exported compile commands, such as clang-tidy, can't use the compiler's headers.
+set(NEOTS2_PCH_DEFAULT OFF)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND NOT NEOTS2_FUZZ AND NOT NEOTS2_ANALYZE AND NOT CMAKE_EXPORT_COMPILE_COMMANDS)
+    set(NEOTS2_PCH_DEFAULT ON)
+endif()
+option(NEOTS2_PCH "Read the headers most files share once, as precompiled headers" ${NEOTS2_PCH_DEFAULT})
 option(NEOTS2_STL_CHECKS "Check every index into standard containers (vector, array, span, string...) in all builds" ON)
 # Crash reports on Linux and macOS need Crashpad, downloaded when CMake runs (and libcurl's headers on
 # Linux). On by default in release builds only, so other builds need neither.
@@ -1246,6 +1253,42 @@ else()
                 endif()
             endforeach()
         endforeach()
+    endif()
+endif()
+
+# Precompiled headers. Only the standard library's go in, as a change to one of our own headers would
+# compile a whole library again. app/game.hpp brings in most of the game, so the files that include it
+# are a group of their own that shares it. They all compile again when it changes anyway.
+if(NEOTS2_PCH)
+    set(common_headers algorithm array atomic bit cctype charconv chrono cmath cstddef cstdint cstdio cstdlib cstring
+        exception filesystem format fstream functional iterator limits map memory optional random set span
+        stdexcept string string_view system_error tuple unordered_map unordered_set utility vector)
+    list(TRANSFORM common_headers REPLACE "(.+)" "$<$<COMPILE_LANGUAGE:CXX>:<\\1$<ANGLE-R>>")
+    foreach(target ts2formats ts2content ts2sim ts2scene ts2ui neots2 vm_tests)
+        if(TARGET ${target})
+            target_precompile_headers(${target} PRIVATE ${common_headers})
+        endif()
+    endforeach()
+    if(TARGET neots2)
+        get_target_property(app_sources neots2 SOURCES)
+        set(game_sources)
+        foreach(source ${app_sources})
+            if(source MATCHES "^app/.*[.]cpp$")
+                file(STRINGS ${source} game_include REGEX "^#include \"game[.]hpp\"" LIMIT_COUNT 1)
+                if(game_include)
+                    list(APPEND game_sources ${source})
+                endif()
+            endif()
+        endforeach()
+        list(REMOVE_ITEM app_sources ${game_sources})
+        add_library(neots2_game OBJECT ${game_sources})
+        set_property(TARGET neots2 PROPERTY SOURCES ${app_sources} $<TARGET_OBJECTS:neots2_game>)
+        target_link_libraries(neots2_game PRIVATE ts2render ts2ui ts2sim ts2diag project_warnings)
+        target_include_directories(neots2_game PRIVATE $<TARGET_PROPERTY:neots2,INCLUDE_DIRECTORIES>)
+        target_compile_definitions(neots2_game PRIVATE $<TARGET_PROPERTY:neots2,COMPILE_DEFINITIONS>)
+        get_target_property(app_needs neots2 MANUALLY_ADDED_DEPENDENCIES)
+        add_dependencies(neots2_game ${app_needs})
+        target_precompile_headers(neots2_game PRIVATE ${common_headers} app/game.hpp)
     endif()
 endif()
 
