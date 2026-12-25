@@ -45,6 +45,20 @@ std::array<std::uint8_t, 3> pixel(const tga::Pixels& picture, std::uint32_t x, s
     return {picture.rgba[at], picture.rgba[at + 1], picture.rgba[at + 2]};
 }
 
+namespace {
+
+// The fill's alpha masks every channel, as the game's meter does (premultiplied).
+void maskWith(tga::Pixels& painted, const tga::Pixels& fill) {
+    for (std::size_t i = 0; i < painted.rgba.size(); i += 4) {
+        const unsigned a = fill.rgba[i + 3];
+        for (std::size_t c = 0; c < 4; ++c) {
+            painted.rgba[i + c] = static_cast<std::uint8_t>(painted.rgba[i + c] * a / 255);
+        }
+    }
+}
+
+} // namespace
+
 tga::Pixels paintBar(const tga::Pixels& fill, const tga::Pixels& gradient, int row) {
     if (!complete(fill) || !complete(gradient)) {
         return fill;
@@ -53,10 +67,12 @@ tga::Pixels paintBar(const tga::Pixels& fill, const tga::Pixels& gradient, int r
     tga::Pixels out = fill;
     for (std::uint32_t y = 0; y < out.height; ++y) {
         for (std::uint32_t x = 0; x < out.width; ++x) {
-            const auto colour = pixel(gradient, std::min(x, gradient.width - 1), from);
-            std::copy(colour.begin(), colour.end(), out.rgba.begin() + static_cast<std::ptrdiff_t>((static_cast<std::size_t>(y) * out.width + x) * 4));
+            const std::size_t source = (static_cast<std::size_t>(from) * gradient.width + std::min(x, gradient.width - 1)) * 4;
+            std::copy_n(gradient.rgba.begin() + static_cast<std::ptrdiff_t>(source), 4,
+                        out.rgba.begin() + static_cast<std::ptrdiff_t>((static_cast<std::size_t>(y) * out.width + x) * 4));
         }
     }
+    maskWith(out, fill);
     return out;
 }
 
@@ -74,13 +90,7 @@ tga::Pixels paintColumns(const tga::Pixels& fill, const tga::Pixels& gradient, i
                         out.rgba.begin() + static_cast<std::ptrdiff_t>((static_cast<std::size_t>(y) * out.width + x) * 4));
         }
     }
-    // Then the fill's alpha masks every channel, as the game's meter does (premultiplied).
-    for (std::size_t i = 0; i < out.rgba.size(); i += 4) {
-        const unsigned a = fill.rgba[i + 3];
-        for (std::size_t c = 0; c < 4; ++c) {
-            out.rgba[i + c] = static_cast<std::uint8_t>(out.rgba[i + c] * a / 255);
-        }
-    }
+    maskWith(out, fill);
     return out;
 }
 

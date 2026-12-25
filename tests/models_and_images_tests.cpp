@@ -1404,12 +1404,14 @@ void jpegDecodesAsTheGame() {
 
 void barPaintingKeepsTheFillShape() {
     ts2::tga::Pixels fill{3, 2, {9, 9, 9, 0, 9, 9, 9, 128, 9, 9, 9, 255, 9, 9, 9, 255, 9, 9, 9, 64, 9, 9, 9, 0}};
-    ts2::tga::Pixels gradient{3, 2, {1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255, 13, 14, 15, 255, 16, 17, 18, 255}};
+    ts2::tga::Pixels gradient{3, 2, {1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255, 13, 14, 15, 0, 16, 17, 18, 255}};
     const auto painted = ts2::content::paintBar(fill, gradient, 1);
     CHECK(painted.width == 3 && painted.height == 2);
     for (std::size_t i = 0; i < 6; ++i) {
-        CHECK(painted.rgba[i * 4] == gradient.rgba[(3 + i % 3) * 4]);
-        CHECK(painted.rgba[i * 4 + 3] == fill.rgba[i * 4 + 3]);
+        const unsigned mask = fill.rgba[i * 4 + 3];
+        for (std::size_t c = 0; c < 4; ++c) {
+            CHECK(painted.rgba[i * 4 + c] == gradient.rgba[(3 + i % 3) * 4 + c] * mask / 255);
+        }
     }
     ts2::tga::Pixels broken{4, 4, {1, 2, 3}};
     CHECK(ts2::content::paintBar(broken, gradient, 0).rgba.size() == 3);  // left as it is

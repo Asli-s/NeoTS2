@@ -693,6 +693,9 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
     if (novel_.isOpen()) {
         return novelEvent(ix, iy);
     }
+    if (bugBox_.isOpen()) {
+        return bugBoxEvent(ix, iy);
+    }
     if (song_.isOpen()) {
         return songEvent(e, ix, iy);
     }

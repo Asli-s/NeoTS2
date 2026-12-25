@@ -5165,6 +5165,21 @@ void novelsGetAPlotAndACover() {
     CHECK(temps[0] == 3 && temps[1] == 44 && temps[2] == 3 && temps[3] == 1 && temps[4] == 17 && temps[5] == 6);
 }
 
+void bugBoxesShowACollection() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x51, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    w.world.setAsksBugBox(true);
+    w.controller->thread = {};
+    w.controller->thread.temps[0] = 12;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping);
+    CHECK(w.world.bugBoxAsked() != nullptr && w.world.bugBoxAsked()->neighbor == 12);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::Sleeping);
+    w.world.answerBugBox(true);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && w.world.bugBoxAsked() == nullptr);
+}
+
 void synthesizerSongsAreKept() {
     SmallWorld w;
     CHECK(ts2::sim::synth_songs::save(w.world, 5, {"Kite", {3, 4, 5}, 2}));
@@ -6122,6 +6137,34 @@ void findLocationForPassesOverARemovedObject() {
     CHECK(vm.run(sim, 0x1001).outcome == Outcome::Error);
 }
 
+void beachFindsGoToTheHousehold() {
+    MemoryCodeSource code;
+    Instruction give = call(0x0001, T, F);
+    give.operands[0] = 0x51;
+    code.add(kObjectGroup, 0x1000, bhav({give}));
+    SmallWorld w;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->familyLots[3] = 1;
+    w.world.setNeighborhood(hood);
+    ts2::sim::SimObject& sim = *w.world.find(5);
+    sim.personData[0x3D] = 3;
+    Vm vm(code, {}, &w.world);
+    const auto dig = [&](std::int16_t first, std::int16_t second) {
+        sim.thread.temps[0] = sim.id;
+        sim.thread.temps[1] = first;
+        sim.thread.temps[2] = second;
+        CHECK(vm.run(sim, 0x1000).outcome == Outcome::False);
+        return w.world.familyWardrobe(3).size();
+    };
+    CHECK(dig(0, 1) == 0);
+    w.world.setBeachJewelry([](std::size_t index) {
+        return index < 4 ? std::optional(ts2::scenegraph::Link{0x0C1FE246, 1, static_cast<std::uint32_t>(index), 0}) : std::nullopt;
+    });
+    CHECK(dig(0, 2) == 2 && dig(2, -1) == 2 && dig(1, 4) == 3);
+    sim.personData[0x3D] = 4;
+    CHECK(dig(3, 3) == 3 && w.world.familyWardrobe(4).empty());
+}
+
 void aSimBeingDeletedIsNoNeighborsSim() {
     ts2::sim::World world;
     auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
@@ -6995,6 +7038,7 @@ std::vector<Test> vmObjectTests() {
         {"Find Location For passes over a removed object", findLocationForPassesOverARemovedObject},
         {"objects on fence posts stand on no tile", fencePostObjectsStandOnNoTile},
         {"a Sim being deleted is no neighbor's Sim", aSimBeingDeletedIsNoNeighborsSim},
+        {"beach finds go to the household", beachFindsGoToTheHousehold},
         {"Find Location For on level ground clears a placement bit", findLocationForOnLevelGroundClearsAPlacementBit},
         {"Find Location For places by a global slot", findLocationForPlacesByAGlobalSlot},
         {"Find Location For takes the slot number from a param or local", findLocationForTakesTheSlotNumberFromAParamOrLocal},
@@ -7111,6 +7155,7 @@ std::vector<Test> vmObjectTests() {
         {"racks sell what is picked", racksSellWhatIsPicked},
         {"made objects are named", madeObjectsAreNamed},
         {"stored objects keep their tables", storedObjectsKeepTheirTables},
+        {"bug boxes show a collection", bugBoxesShowACollection},
         {"synthesizer songs are kept", synthesizerSongsAreKept},
         {"song names are asked", songNamesAreAsked},
         {"novels get a plot and a cover", novelsGetAPlotAndACover},

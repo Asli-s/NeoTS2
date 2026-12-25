@@ -12,6 +12,7 @@
 #include "major_dialog.hpp"
 #include "purchase_dialog.hpp"
 #include "leftovers_dialog.hpp"
+#include "bug_box_dialog.hpp"
 #include "naming_dialog.hpp"
 #include "song_dialog.hpp"
 #include "novel_dialog.hpp"
@@ -427,6 +428,10 @@ private:
     void updateNovel();
     bool novelEvent(int x, int y);
     void closeNovel();
+    // Shows a Sim's bug collection when a bug box is looked at, and closes it when answered.
+    void updateBugBox();
+    bool bugBoxEvent(int x, int y);
+    void closeBugBox();
     // Asks for the name of a song composed on the synthesizer. Return accepts it too.
     void updateSong();
     bool songEvent(const ts2::platform::Event& e, int x, int y);
@@ -547,7 +552,7 @@ private:
     // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || novel_.isOpen() || song_.isOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.collectionWindowOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || moveHouseAsk_.isOpen() || movingHousePopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
@@ -1569,6 +1574,8 @@ private:
     std::optional<bool> pausedBeforeNaming_;
     app::NovelDialog novel_;
     std::optional<bool> pausedBeforeNovel_;
+    app::BugBoxDialog bugBox_;
+    std::optional<bool> pausedBeforeBugBox_;
     app::SongDialog song_;
     std::optional<bool> pausedBeforeSong_;
     app::RackDialog rack_;

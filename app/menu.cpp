@@ -1309,6 +1309,7 @@ void Game::updateLotRequests() {
     updateRack();
     updateNaming();
     updateNovel();
+    updateBugBox();
     updateSong();
     updateStock();
     updateDestination();

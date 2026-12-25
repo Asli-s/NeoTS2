@@ -253,8 +253,8 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
     if (call == kPauseAlongRouteGenericCall) {
         return pauseAlongRoute();
     }
-    if (call == kGiveCosmeticsGenericCall) {
-        diag::warnOnce("Generic Sims Call 0x51: the dug-up cosmetics aren't given to the family yet (PR-70)");
+    if (call == kGiveBeachJewelryGenericCall) {
+        giveBeachJewelry();
         return false;
     }
     if (const auto result = familyAndClothesCall(call)) {

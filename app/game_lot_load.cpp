@@ -638,6 +638,8 @@ void Game::leaveLot() {
     pausedBeforeNaming_.reset();
     pausedBeforeNovel_.reset();
     closeNovel();
+    pausedBeforeBugBox_.reset();
+    closeBugBox();
     pausedBeforeSong_.reset();
     closeSong();
     closeNaming();
@@ -722,6 +724,7 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksRack(true);
         lotLife_->simulation().world().setAsksNaming(true);
         lotLife_->simulation().world().setAsksNovel(true);
+        lotLife_->simulation().world().setAsksBugBox(true);
         lotLife_->simulation().world().setAsksSong(true);
         lotLife_->simulation().world().setAsksStock(true);
         lotLife_->simulation().world().setAsksDestination(true);

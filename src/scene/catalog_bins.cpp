@@ -303,6 +303,16 @@ std::vector<BinnedPart> listedParts(const CatalogBins& bins, const OutfitCatalog
     return parts;
 }
 
+// The face overlays the collection at `place` of `ranked` files, none past its end.
+std::vector<const CatalogPart*> overlaysOf(const CatalogBins& bins, const OutfitCatalog& catalog, const std::vector<CatalogCollection>& ranked,
+                                           std::size_t place) {
+    std::vector<const CatalogPart*> overlays;
+    for (const auto& entry : listedParts(bins, catalog, kCosmeticsKind, ranked, [&](std::size_t i) { return i == place; })) {
+        overlays.push_back(entry.part);
+    }
+    return overlays;
+}
+
 } // namespace
 
 std::vector<BinnedPart> binnedEntries(const CatalogBins& bins, const OutfitCatalog& catalog, std::uint32_t kind) {
@@ -318,11 +328,13 @@ std::vector<const CatalogPart*> namedCollectionOverlays(const CatalogBins& bins,
     const auto ranked = rankedCollections(bins);
     const auto named = static_cast<std::size_t>(
         std::ranges::find_if(ranked, [&](const CatalogCollection& c) { return std::ranges::equal(c.name, name, {}, lower, lower); }) - ranked.begin());
-    std::vector<const CatalogPart*> overlays;
-    for (const auto& entry : listedParts(bins, catalog, kCosmeticsKind, ranked, [&](std::size_t i) { return i == named; })) {
-        overlays.push_back(entry.part);
-    }
-    return overlays;
+    return overlaysOf(bins, catalog, ranked, named);
+}
+
+std::vector<const CatalogPart*> collectionOverlays(const CatalogBins& bins, const OutfitCatalog& catalog, const scenegraph::Link& key) {
+    const auto ranked = rankedCollections(bins);
+    const auto found = std::ranges::find_if(ranked, [&](const CatalogCollection& c) { return c.key == key; });
+    return overlaysOf(bins, catalog, ranked, static_cast<std::size_t>(found - ranked.begin()));
 }
 
 std::vector<const CatalogPart*> builderParts(const std::vector<const CatalogPart*>& binned, const BuilderQuery& query) {

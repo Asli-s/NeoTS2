@@ -458,6 +458,12 @@ LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
     sim_->world().setWardrobeOutfits([this](std::uint32_t family, std::uint32_t age, std::uint32_t gender, std::uint32_t category) {
         return ts2::scene::wardrobeOutfitCount(outfitCatalog_.get(), sim_->world().familyWardrobe(family), age, gender, category);
     });
+    sim_->world().setBeachJewelry([this](std::size_t index) -> std::optional<ts2::scenegraph::Link> {
+        constexpr std::uint32_t kJewelry = 8;
+        const ts2::scenegraph::Link collection{0x6C4F359D, 0x4F184AA9, 0xB343967F, 0};
+        const auto found = ts2::scene::collectionOverlays(catalogBins_.get(), outfitCatalog_.get(), collection);
+        return index < found.size() && found[index]->subtype == kJewelry ? std::optional(found[index]->key) : std::nullopt;
+    });
     sim_->world().setAgeDataBuild([this](const ts2::sim::SimObject& sim, std::uint32_t age) { return buildAgeData(sim, age); });
 }
 

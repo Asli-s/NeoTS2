@@ -21,12 +21,12 @@ int moodRow(int mood, int rows);
 std::array<std::uint8_t, 3> pixel(const tga::Pixels& picture, std::uint32_t x, std::uint32_t y);
 
 // A needs bar's fill picture painted with one row of the bar gradient: every row takes that row's
-// colours, and the fill keeps its own alpha (the bar's rounded shape).
+// colours, see-through where the gradient is, and the fill's alpha (the bar's rounded shape) then
+// scales all four channels.
 tga::Pixels paintBar(const tga::Pixels& fill, const tga::Pixels& gradient, int row);
 
 // The same for a meter that picks a column (the mood meter, the aspiration bars): every column
-// takes the gradient column, rows below the gradient keep the fill's pixels, and the fill's alpha
-// then scales all four channels.
+// takes the gradient column, and rows below the gradient keep the fill's pixels.
 tga::Pixels paintColumns(const tga::Pixels& fill, const tga::Pixels& gradient, int column);
 
 // How fast a need is moving, as the needs bars' arrows show it. The panel adds the need's value

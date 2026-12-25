@@ -1536,6 +1536,9 @@ void cosmeticsBinsListFaceOverlays() {
     const auto named = namedCollectionOverlays(bins, catalog, "ep6 - non vacation");
     CHECK(named.size() == 2 && named[0]->key.instance == 2 && named[1]->key.instance == 4);
     CHECK(namedCollectionOverlays(bins, catalog, "ep6").empty());
+    const auto keyed = collectionOverlays(bins, catalog, second);
+    CHECK(keyed.size() == 2 && keyed[0]->key.instance == 2 && keyed[1]->key.instance == 4);
+    CHECK(collectionOverlays(bins, catalog, {kColl, 7, 3, 0}).empty());
     CHECK(overlayPictureShot(8, 0x33) == "face_earring_right_square" && overlayPictureShot(8, 0x3C) == "hand_right_square");
     CHECK(overlayPictureShot(1, 3) == "face_brow_square" && overlayPictureShot(8, 0x37) == "face_fullFace_cropH");
 }

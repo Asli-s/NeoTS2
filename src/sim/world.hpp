@@ -2203,6 +2203,17 @@ public:
     // Answers the shown request with the plot, or nothing for Cancel, and shows the next.
     void answerNovel(std::optional<NovelPlot> plot) { novels_.answer(std::move(plot)); }
     std::optional<std::optional<NovelPlot>> takeNovelAnswer(std::int16_t asker) { return novels_.take(asker, std::nullopt); }
+    // The bugs a Sim caught (Dialog type 0x51). Asking and the order of requests work as for the phone
+    // book. With asking off the dialog waits a tick and is true.
+    struct BugBoxRequest {
+        std::int16_t asker = 0, neighbor = 0;
+    };
+    void setAsksBugBox(bool asks) { asksBugBox_ = asks; }
+    bool asksBugBox() const { return asksBugBox_; }
+    void askBugBox(BugBoxRequest request) { bugBoxes_.ask(request); }
+    const BugBoxRequest* bugBoxAsked() const { return bugBoxes_.shown(); }
+    void answerBugBox(bool accepted) { bugBoxes_.answer(accepted); }
+    std::optional<bool> takeBugBoxAnswer(std::int16_t asker) { return bugBoxes_.take(asker, false); }
     // The name for a song composed on the synthesizer (Dialog type 0x52), nothing when cancelled.
     // Asking and the order of requests work as for the phone book. With asking off the dialog waits a
     // tick and is true.
@@ -2750,6 +2761,11 @@ public:
     using WardrobeOutfits = std::function<std::uint32_t(std::uint32_t family, std::uint32_t age, std::uint32_t gender, std::uint32_t category)>;
     void setWardrobeOutfits(WardrobeOutfits f) { wardrobeOutfits_ = std::move(f); }
     const WardrobeOutfits& wardrobeOutfits() const { return wardrobeOutfits_; }
+    // The jewelry Sims find on a beach: piece `index` of the collection that lists it, none past its
+    // end. Without it a find gives nothing.
+    using BeachJewelry = std::function<std::optional<scenegraph::Link>(std::size_t index)>;
+    void setBeachJewelry(BeachJewelry f) { beachJewelry_ = std::move(f); }
+    const BeachJewelry& beachJewelry() const { return beachJewelry_; }
     // The colours babies inherit, read when first asked. Without it babies get no genes.
     using GeneticsCatalogSource = std::function<const content::GeneticsCatalog*()>;
     void setGeneticsCatalog(GeneticsCatalogSource f) { geneticsCatalog_ = std::move(f); }
@@ -3127,6 +3143,8 @@ private:
     bool asksNaming_ = false;
     DialogQueue<NovelRequest, std::optional<NovelPlot>> novels_;
     bool asksNovel_ = false;
+    DialogQueue<BugBoxRequest, bool> bugBoxes_;
+    bool asksBugBox_ = false;
     DialogQueue<SongRequest, std::optional<std::string>> songs_;
     bool asksSong_ = false;
     DialogQueue<StockRequest, std::optional<StockAnswer>> stocks_;
@@ -3176,6 +3194,7 @@ private:
     ArchiveReader archiveReader_;
     HasOutfit hasOutfit_;
     WardrobeOutfits wardrobeOutfits_;
+    BeachJewelry beachJewelry_;
     GeneticsCatalogSource geneticsCatalog_;
     SimRandom geneticsRandom_{0};
     SimRandom characterRandom_{0};

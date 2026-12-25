@@ -107,6 +107,9 @@ std::vector<BinnedPart> binnedEntries(const CatalogBins& bins, const OutfitCatal
 // "ep6 - non vacation" of Free Time and later never hides Bon Voyage's "EP6 - Non Vacation".
 std::vector<const CatalogPart*> namedCollectionOverlays(const CatalogBins& bins, const OutfitCatalog& catalog, std::string_view name);
 
+// The face overlays the collection `key` files, in the same order.
+std::vector<const CatalogPart*> collectionOverlays(const CatalogBins& bins, const OutfitCatalog& catalog, const scenegraph::Link& key);
+
 // What the Sim builder's part search asks of a binned part. Age, gender, species and parts are
 // flags and a part needs a bit in common with each (a part's species 0 is human). A part with no
 // parts flags passes the parts test. A tone given asks

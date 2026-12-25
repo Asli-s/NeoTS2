@@ -765,6 +765,9 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kNovel && world().asksNovel()) {
         return novelDialog(f);
     }
+    if (type == kBugBox && world().asksBugBox()) {
+        return bugBoxDialog(f);
+    }
     if (type == kSong && world().asksSong()) {
         return songDialog(f);
     }
@@ -1268,6 +1271,20 @@ std::optional<bool> Execution::novelDialog(Frame& f) {
     }
     thread_.temps[kPlotLength] = (*answer)->cover;
     return true;
+}
+
+// The bug collection of the neighbor in temp 0.
+std::optional<bool> Execution::bugBoxDialog(Frame& f) {
+    if (!f.dialogOpen) {
+        world().askBugBox({me().id, thread_.temps[0]});
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    const auto answer = world().takeBugBoxAnswer(me().id);
+    if (answer) {
+        f.dialogOpen = false;
+    }
+    return answer;
 }
 
 // Names and keeps the song this Sim composed: its tracks are in temps 1 to 3 and its style in temp 11.

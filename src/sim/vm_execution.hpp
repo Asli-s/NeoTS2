@@ -256,7 +256,7 @@ constexpr std::uint8_t kTextNotification = 0x08, kStopNotification = 0x09, kModi
                        kHint = 0x39, kSetBabyName = 0x17, kPhoneInvite = 0x06, kDestinationPicker = 0x1E, kGraveDestinationPicker = 0x1D, kAnyLotPicker = 0x44,
                        kCommunityLotShop = 0x25, kVacationHomeShop = 0x43, kOwnLotPicker = 0x27, kLotTransfer = 0x26,
                        kObjectTypePicker = 0x34, kChangeAppearance = 0x15, kPlanOutfit = 0x11,
-                       kSimPicker = 0x46, kTripPlanner = 0x45, kLodgingPicker = 0x47, kHoneymoonPlanner = 0x4C, kVacationBenefits = 0x4A, kChooseAspiration = 0x18, kChooseTurnOns = 0x22, kSetPrice = 0x28, kSetWage = 0x30, kChangeMajor = 0x1A, kBuyGroceries = 0x0E, kBuyShopFood = 0x2A, kPayReaper = 0x1B, kRestaurantMenu = 0x33, kLeftovers = 0x42, kMagazineRack = 0x0B, kVideoGameRack = 0x0D, kShopMagazineRack = 0x2B, kShopVideoGameRack = 0x2D, kNaming = 0x54, kProductNaming = 0x23, kNovel = 0x53, kSong = 0x52, kStockFridge = 0x3F, kStockJuicer = 0x41, kBusinessOutfit = 0x29, kSuggestOutfit = 0x31, kBuyClothes = 0x10, kShopForClothes = 0x2E, kBuyJewelry = 0x0C, kShopForJewelry = 0x2C,
+                       kSimPicker = 0x46, kTripPlanner = 0x45, kLodgingPicker = 0x47, kHoneymoonPlanner = 0x4C, kVacationBenefits = 0x4A, kChooseAspiration = 0x18, kChooseTurnOns = 0x22, kSetPrice = 0x28, kSetWage = 0x30, kChangeMajor = 0x1A, kBuyGroceries = 0x0E, kBuyShopFood = 0x2A, kPayReaper = 0x1B, kRestaurantMenu = 0x33, kLeftovers = 0x42, kMagazineRack = 0x0B, kVideoGameRack = 0x0D, kShopMagazineRack = 0x2B, kShopVideoGameRack = 0x2D, kNaming = 0x54, kProductNaming = 0x23, kNovel = 0x53, kBugBox = 0x51, kSong = 0x52, kStockFridge = 0x3F, kStockJuicer = 0x41, kBusinessOutfit = 0x29, kSuggestOutfit = 0x31, kBuyClothes = 0x10, kShopForClothes = 0x2E, kBuyJewelry = 0x0C, kShopForJewelry = 0x2C,
                        kMessage = 0x00, kYesNo = 0x01, kYesNoCancel = 0x02, kMessageNoTimeout = 0x04;
 constexpr std::uint8_t kCloseBox = 0x80;  // byte 7: a close box in place of OK (not shown yet)
 // Pickers, which list the stack object's object arrays.
@@ -371,10 +371,10 @@ constexpr std::uint8_t kEnableTransitionsGenericCall = 0x28;
 // Generic call 0x00 "Exit Lot" leaves the lot for the neighborhood whose id is in temp 0, in the
 // shipped scripts the lot's own (see World::requestExitLot). Always true.
 constexpr std::uint8_t kExitLotGenericCall = 0x00;
-// Generic call 0x51 (the beach collectibles' dig loop) gives the family of the Sim in temp 0
-// entries temp 1 and temp 2 (none for -1) of the cosmetics collection 0xB343967F. Always false.
-// Where the family keeps them is not known yet, so nothing is given (PR-70).
-constexpr std::uint8_t kGiveCosmeticsGenericCall = 0x51;
+// Generic call 0x51 (the beach collectibles' dig loop) gives the household of the Sim in temp 0 the
+// pieces temp 1 and temp 2 (none for -1) of the jewelry found on a beach (see World::beachJewelry).
+// Always false.
+constexpr std::uint8_t kGiveBeachJewelryGenericCall = 0x51;
 // Generic call 0x43 asks the Sim of the neighbor in temp 0 to pause along its route (see
 // Execution::pauseOnRoute). True only while that Sim is walking a route.
 constexpr std::uint8_t kPauseAlongRouteGenericCall = 0x43;
@@ -836,6 +836,7 @@ public:
     bool fitsWhereItStands(SimObject& object);
     // The Generic Sims Calls of vm_generic_calls.cpp, none for a call it doesn't know.
     std::optional<bool> familyAndClothesCall(std::uint8_t call);
+    void giveBeachJewelry();
     bool takeBoughtClothes();
     std::uint32_t familyOfNeighbor(std::int16_t neighbor);
     scenegraph::Link outfitInTemps() const;
@@ -918,6 +919,7 @@ public:
     std::optional<bool> rackDialog(const bhav::Instruction& in, Frame& f);
     std::optional<bool> namingDialog(const bhav::Instruction& in, Frame& f);
     std::optional<bool> novelDialog(Frame& f);
+    std::optional<bool> bugBoxDialog(Frame& f);
     std::optional<bool> songDialog(Frame& f);
     std::optional<bool> stockDialog(const bhav::Instruction& in, Frame& f);
     void stockGoods(World::StockRequest::Kind kind, SimObject& container, Inventory& inventory, std::int16_t neighbor,

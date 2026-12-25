@@ -39,6 +39,23 @@ std::uint32_t joined(std::int16_t high, std::int16_t low) {
 
 } // namespace
 
+void Execution::giveBeachJewelry() {
+    const SimObject* sim = world().find(thread_.temps[0]);
+    const auto& jewelry = world().beachJewelry();
+    if (sim == nullptr || !sim->isPerson() || !jewelry) {
+        return;
+    }
+    const auto family = static_cast<std::uint32_t>(std::int32_t{sim->personData[kFamilyPersonData]});
+    if (!world().hasFamily(family)) {
+        return;
+    }
+    for (const std::int16_t index : {thread_.temps[1], thread_.temps[2]}) {
+        if (const auto piece = index >= 0 ? jewelry(static_cast<std::size_t>(index)) : std::nullopt) {
+            world().addToFamilyWardrobe(family, *piece);
+        }
+    }
+}
+
 std::optional<bool> Execution::familyAndClothesCall(std::uint8_t call) {
     auto& temps = thread_.temps;
     switch (call) {
