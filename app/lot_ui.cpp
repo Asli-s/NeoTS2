@@ -2850,11 +2850,11 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
         grid.pictureChanged(guid);
     }
     const auto start = std::chrono::steady_clock::now();
-    const bool greenhouse = &grid == &buildPanel_.grid() && buildPanel_.listing() == BuildPanel::Listing::Greenhouse;
-    const bool pools = &grid == &buildPanel_.grid();
+    const bool building = &grid == &buildPanel_.grid();
+    const bool greenhouse = building && buildPanel_.listing() == BuildPanel::Listing::Greenhouse;
     const auto read = [&](std::uint32_t guid) {
         return objectPictures_.contains({guid, kPictureSide << 16 | kPictureSide, 0}) || (greenhouse && isGreenhousePart(guid)) ||
-               (pools && isPoolKind(guid)) || (buying && collectionCovering(guid) != nullptr);
+               (building && isPoolKind(guid)) || (buying && collectionCovering(guid) != nullptr);
     };
     grid.showPictures([&](std::uint32_t guid) -> const ts2::tga::Pixels* {
         if (const auto* listed = buying ? collectionCovering(guid) : nullptr) {
@@ -2869,7 +2869,7 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
         if (greenhouse && isGreenhousePart(guid)) {
             return greenhousePicture(guid);
         }
-        if (pools && isPoolKind(guid)) {
+        if (building && isPoolKind(guid)) {
             const auto& picture = platformKinds_[guid - 1].second.picture;
             return picture ? &*picture : nullptr;
         }
@@ -3049,7 +3049,6 @@ void LotUi::eyedropFence(std::uint32_t guid) {
 }
 
 void LotUi::eyedropAwning(std::int32_t id) {
-    // The kinds are read when Build mode first opens.
     if (!awningKinds_.empty() && awningName(id).empty()) {
         return;
     }
@@ -4157,14 +4156,21 @@ std::string LotUi::petFirstName(LotLife& life, std::int16_t sim) {
     return name ? name->first : std::string();
 }
 
-std::vector<std::string> LotUi::petCommandNames(LotLife& life, std::int16_t neighbor) {
-    namespace learning = ts2::sim::pet_learning;
-    auto& code = life.simulation().code();
+namespace {
+
+std::vector<std::string> commandNames(ts2::sim::CodeSource& code, const std::vector<ts2::sim::pet_learning::Item>& learned) {
     std::vector<std::string> out;
-    for (const auto& item : learning::learnedCommands(life.simulation().world(), code, neighbor)) {
-        out.push_back(learning::texts(code, item.type).name);
+    for (const auto& item : learned) {
+        out.push_back(ts2::sim::pet_learning::texts(code, item.type).name);
     }
     return out;
+}
+
+} // namespace
+
+std::vector<std::string> LotUi::petCommandNames(LotLife& life, std::int16_t neighbor) {
+    auto& code = life.simulation().code();
+    return commandNames(code, ts2::sim::pet_learning::learnedCommands(life.simulation().world(), code, neighbor));
 }
 
 PetJobPage::Commands LotUi::petCommands(LotLife& life, std::int16_t sim) {
@@ -4176,7 +4182,7 @@ PetJobPage::Commands LotUi::petCommands(LotLife& life, std::int16_t sim) {
     }
     const auto learned = learning::learnedCommands(life.simulation().world(), code, life.neighborId(sim));
     PetJobPage::Commands out;
-    out.learned = petCommandNames(life, life.neighborId(sim));
+    out.learned = commandNames(code, learned);
     const auto data = life.personData(sim);
     const auto person = [&](std::size_t index) -> std::int16_t { return index < data.size() ? data[index] : 0; };
     const auto guid = static_cast<std::uint32_t>(static_cast<std::uint16_t>(person(kCareerHigh))) << 16 | static_cast<std::uint16_t>(person(kCareerLow));

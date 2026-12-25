@@ -13,7 +13,6 @@ constexpr std::uint16_t kReagentGuids = 0x1004;  // the controller's list of rea
 constexpr int kCraftables = 23, kBitsPerProperty = 16;
 constexpr int kMostSpells = 48;  // three properties of known spells
 
-// The witch token's properties.
 enum Property : std::size_t { kAlignment = 0, kSkill = 1 };
 // Which property holds what is known, and which what the book has shown.
 struct Bits {
@@ -22,16 +21,8 @@ struct Bits {
 constexpr std::array<Bits, 3> kSpellBits{{{2, 7}, {3, 8}, {6, 9}}};
 constexpr std::array<Bits, 2> kCraftableBits{{{4, 10}, {5, 11}}};
 
-std::int16_t property(const InventoryToken& token, std::size_t index) {
-    return index < token.properties.size() ? token.properties[index] : std::int16_t{0};
-}
-
 std::int16_t at(const std::vector<std::int16_t>* list, std::size_t index) {
     return list != nullptr && index < list->size() ? (*list)[index] : std::int16_t{0};
-}
-
-std::uint32_t guidOf(std::int16_t low, std::int16_t high) {
-    return static_cast<std::uint16_t>(low) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16;
 }
 
 bool hasBit(std::int16_t bits, int bit) { return (static_cast<std::uint16_t>(bits) >> bit & 1) != 0; }
@@ -41,11 +32,11 @@ template <std::size_t N>
 std::optional<Entry> known(const InventoryToken& witch, const std::array<Bits, N>& where, int number) {
     const Bits& bits = where[static_cast<std::size_t>(number / kBitsPerProperty)];
     const int bit = number % kBitsPerProperty;
-    if (!hasBit(property(witch, bits.known), bit)) {
+    if (!hasBit(propertyOf(witch, bits.known), bit)) {
         return std::nullopt;
     }
     Entry entry;
-    entry.fresh = !hasBit(property(witch, bits.shown), bit);
+    entry.fresh = !hasBit(propertyOf(witch, bits.shown), bit);
     return entry;
 }
 
@@ -53,7 +44,7 @@ std::vector<Reagent> reagentsOf(const std::vector<std::int16_t>* counts, const s
     std::vector<Reagent> out;
     for (std::size_t i = 0; counts != nullptr && i < counts->size(); ++i) {
         if ((*counts)[i] > 0) {
-            out.push_back({guidOf(at(guids, 2 * i), at(guids, 2 * i + 1)), (*counts)[i]});
+            out.push_back({guidFromHalves(at(guids, 2 * i), at(guids, 2 * i + 1)), (*counts)[i]});
         }
     }
     return out;
@@ -61,8 +52,8 @@ std::vector<Reagent> reagentsOf(const std::vector<std::int16_t>* counts, const s
 
 } // namespace
 
-std::int16_t alignment(const InventoryToken& witch) { return property(witch, kAlignment); }
-std::int16_t skill(const InventoryToken& witch) { return property(witch, kSkill); }
+std::int16_t alignment(const InventoryToken& witch) { return propertyOf(witch, kAlignment); }
+std::int16_t skill(const InventoryToken& witch) { return propertyOf(witch, kSkill); }
 
 Book read(const InventoryToken& witch, const Source& source) {
     // A spell's constants: which side it is on, whether it is a spell the book lists, and its order.
@@ -79,7 +70,7 @@ Book read(const InventoryToken& witch, const Source& source) {
         if (!guid) {
             continue;
         }
-        entry->guid = guidOf((*guid)[0], (*guid)[1]);
+        entry->guid = guidFromHalves((*guid)[0], (*guid)[1]);
         const auto lists = source.ask(entry->guid, "CT - Code - Return Tuning And Type", 0);
         const auto* frame = lists ? source.constants(entry->guid, static_cast<std::uint16_t>((*lists)[0])) : nullptr;
         if (at(frame, kKind) != kListed) {
@@ -106,7 +97,7 @@ Book read(const InventoryToken& witch, const Source& source) {
         auto entry = known(witch, kCraftableBits, i);
         const auto guid = entry ? source.ask(kController, "CT - Code - Get in Temp 0,1 Guid of Reagent", static_cast<std::int16_t>(i)) : std::nullopt;
         if (guid) {
-            entry->guid = guidOf((*guid)[0], (*guid)[1]);
+            entry->guid = guidFromHalves((*guid)[0], (*guid)[1]);
             book.craftables.push_back(std::move(*entry));
         }
     }
@@ -118,7 +109,7 @@ void markShown(InventoryToken& witch) {
         if (bits.shown >= witch.properties.size()) {
             witch.properties.resize(bits.shown + 1);
         }
-        witch.properties[bits.shown] = property(witch, bits.known);
+        witch.properties[bits.shown] = propertyOf(witch, bits.known);
     };
     std::ranges::for_each(kSpellBits, copy);
     std::ranges::for_each(kCraftableBits, copy);

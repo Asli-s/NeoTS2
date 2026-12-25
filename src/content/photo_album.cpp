@@ -34,7 +34,6 @@ std::optional<std::uint32_t> hexNumber(std::string_view text) {
     return error == std::errc{} && end == text.data() + text.size() ? std::optional(value) : std::nullopt;
 }
 
-// The photo a file name of this kind names, with case ignored.
 std::optional<AlbumPhoto> photoNamed(std::string name, std::string_view kind) {
     std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     std::string_view rest = name;

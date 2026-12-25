@@ -6,15 +6,15 @@
 #include "sim/sim_cheats.hpp"
 #include "sim/world.hpp"
 
-#include <utility>
 #include <algorithm>
-#include <cmath>
-#include <cstdlib>
 #include <climits>
+#include <cmath>
 #include <cstdint>
-#include <iterator>
+#include <cstdlib>
 #include <format>
+#include <iterator>
 #include <optional>
+#include <utility>
 
 namespace ts2::sim {
 

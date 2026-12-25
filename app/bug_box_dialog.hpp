@@ -19,7 +19,7 @@ public:
         std::int16_t butterfliesAndSpiders = 0;  // spiders 1 to 10 in bits 0 to 9, butterflies 1 to 5 in bits 10 to 14
         std::int16_t beetlesAndButterflies = 0;  // butterflies 6 to 10 in bits 0 to 4, beetles 1 to 10 in bits 5 to 14
     };
-    // Whether bug `bug` is caught, counted from 0 over the pages.
+    // `bug` counts from 0 over all the pages.
     static bool isCaught(const Caught& caught, int bug);
 
     // Shows it in the middle of a `width` x `height` screen. False when the UI script is missing.

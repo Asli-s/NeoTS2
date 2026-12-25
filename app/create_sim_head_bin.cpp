@@ -12,7 +12,6 @@ namespace {
 
 constexpr std::uint32_t kScripts = 0xA99D8A11, kImages = 0x499DB772;
 constexpr std::uint32_t kGrid = 0x4011, kPrevious = 0x4008, kNext = 0x4009, kBar = 0xEC8D06FF;
-constexpr std::uint32_t kDeleteButton = 0x2CFD6FDC;
 constexpr std::uint32_t kBarTrack = 0xCA200405, kBarThumb = 0xCA200400;
 constexpr std::uint32_t kItemPicture = 0x6, kItemButton = 0x5;
 
@@ -111,14 +110,14 @@ void CreateSimHeadBin::showPage(ts2::ui::Screen& screen) {
     // The delete button shows only while the Sim has a head from Downloads.
     const auto wornAt = std::find(heads.begin(), heads.end(), worn);
     const auto at = static_cast<std::size_t>(wornAt - heads.begin());
-    screen.setVisible(screen.find(page_, kDeleteButton), wornAt != heads.end() && at < source_.downloaded.size() && source_.downloaded[at]);
+    screen.setVisible(screen.find(page_, kDeleteCustomButton), wornAt != heads.end() && at < source_.downloaded.size() && source_.downloaded[at]);
     screen.setVisible(screen.find(page_, kNext), heads.size() > first_ + perPage_);
     screen.setVisible(screen.find(page_, kPrevious), first_ != 0);
     bar_.set(screen, static_cast<int>((heads.size() + perPage_ - 1) / perPage_), 1, static_cast<int>(first_ / perPage_));
 }
 
 std::optional<std::size_t> CreateSimHeadBin::toDelete(const ts2::ui::Screen& screen, int window) const {
-    if (page_ < 0 || !screen.visible(page_) || screen.find(page_, kDeleteButton) != window || !source_.worn) {
+    if (page_ < 0 || !screen.visible(page_) || screen.find(page_, kDeleteCustomButton) != window || !source_.worn) {
         return std::nullopt;
     }
     const auto at = std::find(source_.heads.begin(), source_.heads.end(), source_.worn());

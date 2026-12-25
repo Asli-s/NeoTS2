@@ -177,8 +177,7 @@ std::optional<Execution::NamedCall> Execution::functionalTree(const bhav::Instru
     return call;
 }
 
-// Modes 1 to 3 of Gosub Found Action do nothing, so the Sim stays at the instruction. No script of the
-// game uses them.
+// Modes 1 to 3 of Gosub Found Action do nothing, so the Sim stays at the instruction.
 bool Execution::foundActionStays(const bhav::Instruction& in) {
     constexpr int kLastStaying = 3;
     const int mode = in.operands[0] | in.operands[1] << 8;
@@ -860,9 +859,8 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
         self.data[kPrimitiveResultField] = 3;
         return false;
     }
-    // Autonomy's choice runs with the params it was offered with, such as the baby to feed, and keeps
-    // the queue icon it was found with, whose object is also who it is with. The test above ran with
-    // my params.
+    // Autonomy's choice keeps the params it was offered with, such as the baby to feed, and its queue icon. The
+    // test above ran with my params.
     if (fromAutonomy) {
         queued.args = self.foundParams;
         queued.partner = self.foundIcon.object;

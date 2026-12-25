@@ -1,8 +1,8 @@
 // Lamp Shadows, not in the original game: what the picked lamps see is drawn as depth alone, and the
 // scene's shader takes a lamp's light away from what it doesn't see. Where the building itself is in the
 // way, the light a floor or wall has came around it, so nothing is taken there. A lamp lights its own room
-// only and what comes in at doors, arches and windows is light of its own, so walls have no holes here.
-// The light a lamp throws through a window is added, where only a view with the windows open shows the lamp.
+// only, so walls have no holes here. What it throws through a window is added, from a view with the
+// windows open.
 
 #include "render/lamp_shadows.hpp"
 #include "render/renderer.hpp"
@@ -38,7 +38,6 @@ float apartSquared(const Vec3& p, const Vec3& low, const Vec3& high) {
     return sum;
 }
 
-// What tells one state of a view from another.
 class Signature {
 public:
     void add(std::uint64_t bits) {
@@ -116,7 +115,6 @@ bool SdlGpuRenderer::drawLampMap(const Frame& f, LampUniforms& values) {
     std::stable_sort(casters.begin(), casters.end(),
                      [](const auto& a, const auto& b) { return a.draw.primitive->skinned < b.draw.primitive->skinned; });
 
-    // What each caster looks like now, worked out for those near a lamp. 0 for the rest.
     thread_local std::vector<std::uint64_t> states;
     states.assign(casters.size(), 0);
     const auto stateOf = [&](std::size_t c) {
@@ -146,7 +144,7 @@ bool SdlGpuRenderer::drawLampMap(const Frame& f, LampUniforms& values) {
     struct View {
         Mat4 clip;
         LampLayout::Place place;
-        std::size_t first, count;  // its casters in `seen`
+        std::size_t first, count;
         bool ofSim;
         std::optional<Vec3> windowsFrom;  // the lamp, with its windows open
     };
@@ -174,7 +172,6 @@ bool SdlGpuRenderer::drawLampMap(const Frame& f, LampUniforms& values) {
         if (!slot.ready) {
             lookedAt = slot.weight >= 1 || (slot.inView ? newInView-- : newOutOfView--) > 0;
         } else if (!lookedAt && slot.inView) {
-            // The lamps that matter most are looked at every other frame, those beside a Sim every third, the rest in turn.
             const bool besideSim = std::any_of(firstSkinned, casters.end(), [&](const auto& c) {
                                    return apartSquared(lamp.position, c.low, c.high) < kLampReach * kLampReach;
                                });
@@ -263,7 +260,6 @@ bool SdlGpuRenderer::drawLampMap(const Frame& f, LampUniforms& values) {
         values.lampCones[i][2] = slot.weight;
         values.lampCones[i][3] = lit;
     }
-    // The head of every Sim in view is seen closely from the lamps that light it most.
     thread_local std::vector<ShadowSims::Sim> sims;
     sims.clear();
     shadowSimKeys_.assign(instances_.size(), 0);
@@ -278,7 +274,7 @@ bool SdlGpuRenderer::drawLampMap(const Frame& f, LampUniforms& values) {
         if (!box) {
             continue;
         }
-        // A Sim's body, head and hair follow each other and stand at the same place. The smallest is about its head.
+        // A Sim's parts follow each other and stand at the same place. The smallest is about its head.
         const bool samePlace = last && last->transform.m == instance.transform.m;
         last = &instance;
         const Vec3 size = sub(box->high, box->low);
@@ -294,7 +290,7 @@ bool SdlGpuRenderer::drawLampMap(const Frame& f, LampUniforms& values) {
         sim.lightSet = sim.lightSet < 0 ? instance.lightSet : sim.lightSet;
         shadowSimKeys_[i] = sim.key;
     }
-    // With room for longer hair and the shoulders.
+    // Room for longer hair and the shoulders.
     constexpr float kAroundHead = 0.12f, kMostAcross = 1;
     for (auto& sim : sims) {
         const Vec3 middle = scale(add(sim.low, sim.high), 0.5f);

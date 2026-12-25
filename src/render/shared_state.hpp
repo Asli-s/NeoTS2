@@ -185,6 +185,12 @@ protected:
     bool jointsChanged_ = false;
 
     std::vector<Sprite> sprites_;
+    // Leaves the UI's sprites out while it lives, and puts them back even if drawing throws.
+    struct WithoutSprites {
+        std::vector<Sprite>& sprites;
+        std::vector<Sprite> kept = std::exchange(sprites, {});
+        ~WithoutSprites() { sprites = std::move(kept); }
+    };
     float spriteScale_ = 1;
     float terrainTiles_ = 0;  // see setTerrainTiles
     bool detailedTrees_ = false;

@@ -651,7 +651,7 @@ std::filesystem::path Game::imposterCache(const std::filesystem::path& hood, boo
     return poolStylePonds ? folder / "RealisticWater" : folder;
 }
 
-// The folder the imposters of lots saved with changes are kept in when the High option is off.
+// For lots saved with changes while the High option is off.
 std::filesystem::path Game::redrawnImposters(const std::filesystem::path& hood) const {
     return imposterCache(hood, false) / "Redrawn";
 }
@@ -705,7 +705,6 @@ void Game::startImposterBaker(bool high) {
     }
 }
 
-// A lot's new imposter shows: the models it carries, its highlight and its plumbob follow.
 void Game::showRedrawnLot(app::ImposterBaker::Baked& baked) {
     auto& scene = hood_.scene;
     const auto footprint = std::find_if(hood_.stats.lotFootprints.begin(), hood_.stats.lotFootprints.end(), [&](const auto& f) { return f.id == baked.lot; });
@@ -723,7 +722,6 @@ void Game::showRedrawnLot(app::ImposterBaker::Baked& baked) {
     }
     const std::size_t first = scene.instances.size();
     app::appendScene(scene, std::move(*baked.objects), ts2::scene::Transform{});
-    // Its plumbob floats as far over the new top.
     const auto before = footprint->effectAnchor;
     const float over = before[2] - footprint->top;
     footprint->top = baked.top;

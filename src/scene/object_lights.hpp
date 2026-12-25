@@ -30,7 +30,7 @@ struct LampLight {
     float falloff = 1;
     bool spot = false;
     float coneAngle = 0, conePenumbra = 0;  // radians
-    std::uint32_t object = 0;  // the lamp's object
+    std::uint32_t object = 0;
     std::uint32_t node = 0;    // which of its lights
     float above = 0;           // its height over the floor of its storey, in tiles
     std::array<float, 3> floorColor{0, 0, 0};  // its light on the floor under it

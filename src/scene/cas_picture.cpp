@@ -334,10 +334,6 @@ std::optional<PictureView> fittedView(Assets& assets, std::array<float, 3> low, 
     return v;
 }
 
-} // namespace
-
-namespace {
-
 // The spot lights of stage `stage`, with the light files' settings over each light's own.
 std::vector<ObjectLighting::Light> stageSpots(const sg::ResourceNode& stage, const std::vector<sg::LightResource>& own, const content::Lighting& lighting) {
     constexpr float kRadians = 3.14159265f / 180;

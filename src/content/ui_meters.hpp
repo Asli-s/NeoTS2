@@ -116,9 +116,7 @@ std::uint32_t petAgeWindow(std::int16_t species, std::int16_t lifeStage);
 // of their stage with their own text for the last day. Other species than dogs and cats have none.
 AgeTip petAgeTip(std::int16_t species, std::int16_t lifeStage, std::int16_t ageDuration, std::int16_t ageDaysLeft, std::int16_t daysBefore);
 
-// The needs panel's layouts.
 enum class NeedsLayout { Toddler, Child, Grown, Servo, PlantSim, YoungPet, GrownPet, SpectralCat };
-// The kinds of Sim with needs of their own.
 enum class NeedsKind { Usual, Servo, PlantSim, SpectralCat };
 // The layout for a Sim's life stage (person data 0x3A), species (0xBA) and kind. Babies get the
 // grown one.

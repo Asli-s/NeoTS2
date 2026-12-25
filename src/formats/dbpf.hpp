@@ -58,8 +58,8 @@ public:
     // A package whose index is already known. It holds no entries, and touches the file only when
     // read with an entry from that index.
     Package(const std::filesystem::path& path, std::uintmax_t fileSize);
-    // Keeps the file's bytes in memory, for a file about to be deleted. Every Package of this path,
-    // made before or later, reads them once the file is gone. Throws when it can't be read.
+    // Keeps the bytes of a file about to be deleted, for packages whose index is already known. Throws
+    // when it can't be read.
     static void keepBytes(const std::filesystem::path& path);
     // Only the header of the package at `path`, far quicker than reading its index. It throws as
     // opening the package would for a header that is broken.

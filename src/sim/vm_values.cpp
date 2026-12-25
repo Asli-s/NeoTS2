@@ -64,8 +64,7 @@ std::int16_t Execution::read(std::uint8_t owner, std::uint16_t data, Frame& f) {
     }
 }
 
-// The stop for a data owner read and write have no case for. The type attributes exist in the game and
-// are missing here. Any other owner is the game's own error.
+// Type attributes are not done yet. Any other owner is the game's own error.
 Stop Execution::noSuchOwner(std::uint8_t owner) {
     if (owner == owner::kMyTypeAttribute || owner == owner::kStackObjectTypeAttribute) {
         return Stop{Outcome::Unsupported, "type attributes not implemented", hex(owner, 2)};
@@ -377,7 +376,7 @@ void Execution::write(std::uint8_t owner, std::uint16_t data, Frame& f, std::int
 void Execution::writeMasterDefinition(std::uint16_t data, std::int16_t value) {
     SimObject& object = stackData();
     if (object.definition.field(objd::field::kMultiTileMasterId) != 0) {
-        // The game writes to the type all these objects share. None of its scripts does this.
+        // The game writes to the type all these objects share, which is not done yet.
         throw Stop{Outcome::Unsupported, "writing a multi-tile object's master definition not implemented", std::to_string(object.id)};
     }
     slotAt(object.definition.fields, data, "object definition field") = static_cast<std::uint16_t>(value);
@@ -422,7 +421,7 @@ std::optional<Execution::WordPlace> Execution::wordPlace(std::uint8_t owner, std
 // Both words of each side must exist before anything is written. The second word is read after the
 // first one is written, as in the game.
 void Execution::assign32(const bhav::ExpressionOperands& x, Frame& f) {
-    // Two elements of an object's array also work in the game. None of its scripts does that.
+    // Two elements of an object's array are not done yet.
     const auto isElement = [](std::uint8_t owner) {
         return owner >= owner::kMyArrayAtIterator && owner <= owner::kStackObjectArrayAtTemp;
     };
@@ -613,7 +612,6 @@ bool Execution::arrayOperation(const bhav::Instruction& in, Frame& f) {
     case kArrayResize: {
         const std::int16_t size = read(valueOwner, valueData, f);
         if (size < 0) {
-            // The game breaks off outside its own script errors here.
             throw Stop{Outcome::Error, "array resize to a negative size", std::to_string(size)};
         }
         a.resize(static_cast<std::size_t>(size), 0);

@@ -105,7 +105,7 @@ int brightness(const std::uint8_t* rgb) {
     return rgb[0] + rgb[1] + rgb[2];
 }
 
-// What the lamps and windows give of a texel's light: red, green and blue added up.
+// The lamps' and windows' part of a texel's light, its three colours added up.
 std::uint16_t lampPart(const walllight::Pixel& lit, const walllight::Pixel& unlit) {
     return static_cast<std::uint16_t>(std::max(lit.r + lit.g + lit.b - unlit.r - unlit.g - unlit.b, 0));
 }

@@ -25,7 +25,7 @@ public:
         return true;
     }
 
-    // Shows or hides one window inside it. False when it has none with that id.
+    // False when it has no window with that id.
     bool showControl(ts2::ui::Screen& screen, std::uint32_t id, bool shown) {
         const int window = screen.find(root_, id);
         if (window < 0) {

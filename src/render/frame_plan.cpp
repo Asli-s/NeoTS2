@@ -291,8 +291,13 @@ constexpr float kPoolRepeatX = 5, kPoolRepeatY = 6, kPoolWaveHeight = 0.01f, kPo
 constexpr float kPoolRippleShift = 0.1f;
 // The most murky water's blur reaches, in texture units, at full murk.
 constexpr float kPoolMurkReach = 0.016f;
-// The most a sea's waves lift it (see sea.vert.hlsl).
+// See sea.vert.hlsl.
 constexpr float kSeaWaveHeight = 0.002f;
+
+// The object types of doors and arches, and of windows.
+constexpr std::uint16_t kDoor = 8, kWindow = 9;
+
+bool isOpening(const scene::Instance& instance) { return instance.objectType == kDoor || instance.objectType == kWindow; }
 
 } // namespace
 
@@ -975,7 +980,6 @@ void FramePlan::setLights(const RendererState& s, DrawUniforms& u, const Draw& d
                 vu.frame.lightCones[i][2] = 1;
             }
         }
-        // Where the sun's view shades it, the scene shader takes away the sun's share.
         const bool seen = light.sun && !light.point && sunShades(s, d);
         if (seen) {
             vu.frame.lightPositions[i][3] = 1;
@@ -1170,7 +1174,7 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
             fu.sunSplit[3] = 3;
         }
     } else if (s.sunSeen_ && s.shadows_.sunLight && d.instance->neighborHouse && fu.lightMap[2] > 0.5f) {
-        // The lot's shadows go on over a neighbor's ground, which has the neighbor's own in its light map.
+        // A neighbor's ground has the neighbor's own shadows in its light map.
         std::copy(s.shadows_.sunLight->begin(), s.shadows_.sunLight->end(), fu.sunSplit);
         fu.sunSplit[3] = 2;
     }
@@ -1760,12 +1764,11 @@ void FramePlan::sunCasters(const RendererState& s, const ResourceQuery& q, const
 
 void FramePlan::lampCasters(const RendererState& s, const ResourceQuery& q, std::vector<LampCaster>& out) {
     constexpr float kEverywhere = 1e6f;
-    constexpr std::uint16_t kDoor = 8, kWindow = 9;
     thread_local std::vector<int> windowWalls, doorWalls;
     windowWalls.clear();
     doorWalls.clear();
     for (const auto& instance : s.instances_) {
-        if (instance.objectType == kWindow || instance.objectType == kDoor) {
+        if (isOpening(instance)) {
             auto& walls = instance.objectType == kWindow ? windowWalls : doorWalls;
             walls.insert(walls.end(), instance.walls.begin(), instance.walls.end());
         }
@@ -1796,7 +1799,7 @@ void FramePlan::lampCasters(const RendererState& s, const ResourceQuery& q, std:
             }
         }
         const auto& instance = *d.instance;
-        caster.building = !instance.halfWall && (instance.part != scene::Part::Object || instance.objectType == kDoor || instance.objectType == kWindow);
+        caster.building = !instance.halfWall && (instance.part != scene::Part::Object || isOpening(instance));
         const auto& side = instance.outdoorSide;
         const auto& place = instance.transform.m;
         caster.outdoorSide = {place[0] * side[0] + place[1] * side[1], place[4] * side[0] + place[5] * side[1], 0};
@@ -1821,8 +1824,7 @@ std::array<float, 5> FramePlan::shadowLampBits(const RendererState& s, const Dra
     const int sim = instance < s.shadowSimKeys_.size() ? s.shadowSims_.placeOf(s.shadowSimKeys_[instance]) : -1;
     const auto& slots = s.lampPicks_.slots();
     constexpr std::size_t kBits = 24;  // whole numbers a float holds
-    constexpr std::uint16_t kDoor = 8, kWindow = 9;
-    const bool opening = d.instance->objectType == kDoor || d.instance->objectType == kWindow;
+    const bool opening = isOpening(*d.instance);
     std::array<float, 5> bits{0, 0, sim >= 0 ? static_cast<float>(sim + 2) : opening ? 1.25f : 1.0f, 0, 0};
     for (std::size_t i = 0; i < slots.size(); ++i) {
         if (!slots[i].used || !slots[i].ready) {

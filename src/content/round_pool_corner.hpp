@@ -1,6 +1,3 @@
-// The round pool corners Build mode's round corner tool makes: finding, adding, removing and saving them.
-// The check of where one may go is TerrainEdit::roundCornerRefusal.
-
 #pragma once
 
 #include "content/lot.hpp"

@@ -59,7 +59,6 @@ ShopDialog& Game::shopWindow() {
     return buyClothes_.window;
 }
 
-// What all three windows are told. The pictures are set apart.
 ShopDialog::Goods Game::shopGoods(const ts2::sim::World::BuyClothesRequest& asked, const LotLife::AppearanceHairs& buyer) {
     ShopDialog::Goods goods;
     goods.age = buyer.age;

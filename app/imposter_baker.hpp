@@ -106,7 +106,7 @@ private:
     };
     std::unique_ptr<Job> build(const Lot& lot);
     Baked finish(std::unique_ptr<Job> job);
-    // The imposter with its pictures as the neighborhood shows it. Nullopt when there is none.
+    // Nullopt when there is none.
     std::optional<Baked> placed(const Lot& lot, const ts2::scene::DrawnImposter* drawn);
     const std::filesystem::path& folder() const { return high_ ? folders_.high : folders_.redrawn; }
     void takeFinished(std::vector<Baked>& out);

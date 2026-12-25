@@ -20,7 +20,7 @@ constexpr std::uint32_t kMoodButton = 0x49064809;
 constexpr std::uint32_t kSubHolder = 0xA94E97EA, kSubTile = 0xA94E97F5, kEndCapSub = 0xA94E97EB;
 constexpr std::uint32_t kEndCap = 0xD152176B, kNoSubPiece = 0x4906480B;
 // The age pictures: puppy, grown dog and elder dog, then kitten, grown, elder and spectral cat.
-constexpr std::uint32_t kAgeWindows[] = {0xBD8A9F0B, 0xBD8A9F0E, 0xBD8A9F0F, 0xAD8A9F0B, 0xAD8A9F0E, 0xAD8A9F0F, 0x0AD8A9F0};
+constexpr std::uint32_t kAgeWindows[] = {0xBD8A9F0B, 0xBD8A9F0E, 0xBD8A9F0F, 0xAD8A9F0B, 0xAD8A9F0E, 0xAD8A9F0F, PetPanel::kSpectralAge};
 
 constexpr std::size_t kZodiac = 0x46, kPersonality = 0xC7;
 // Petology's tab buttons and their pages: personality, interests, learned behaviors and memories.

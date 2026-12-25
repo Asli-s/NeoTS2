@@ -12,16 +12,7 @@ namespace {
 constexpr std::size_t kMark = 0, kNumber = 1, kLine = 2, kCount = 3, kFirstMember = 4;
 constexpr std::int16_t kMarkValue = 14;
 constexpr int kMostLines = 10000;  // where the game stops looking for a free line
-// The deleted flag of an inventory token.
 constexpr std::uint16_t kDeleted = 0x04;
-
-std::int16_t propertyOf(const InventoryToken& token, std::size_t i) {
-    return i < token.properties.size() ? token.properties[i] : std::int16_t{0};
-}
-
-std::uint32_t guidAt(const InventoryToken& token, std::size_t i) {
-    return static_cast<std::uint32_t>(static_cast<std::uint16_t>(propertyOf(token, i + 1))) << 16 | static_cast<std::uint16_t>(propertyOf(token, i));
-}
 
 void writeMembers(InventoryToken& token, const SimGroups::Members& members) {
     token.properties.resize(kFirstMember + 2 * members.size());
@@ -87,7 +78,8 @@ SimGroups::SimGroups(World& world) {
         const std::size_t held = token->properties.size() > kFirstMember ? (token->properties.size() - kFirstMember) / 2 : 0;
         const std::size_t count = std::min(held, static_cast<std::size_t>(std::max<std::int16_t>(propertyOf(*token, kCount), 0)));
         for (std::size_t i = 0; i < count; ++i) {
-            const std::uint32_t guid = guidAt(*token, kFirstMember + 2 * i);
+            const std::size_t at = kFirstMember + 2 * i;
+            const std::uint32_t guid = guidFromHalves(propertyOf(*token, at), propertyOf(*token, at + 1));
             if (canJoinGroup(world, world.neighborIdWithGuid(guid))) {
                 entry.members.insert(static_cast<std::int32_t>(guid));
             }

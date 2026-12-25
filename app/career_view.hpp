@@ -26,13 +26,12 @@ protected:
         std::string text(std::uint16_t table, std::size_t index) const;
         // As a career, the line of the job title a Sim or pet has in it.
         std::size_t titleLine(std::span<const std::int16_t> personData) const;
-        // The object's catalog name (its catalog strings' first entry).
+        // The object's catalog name.
         std::string name() const;
     };
     // The career of a Sim or pet, without a type when it has no job.
     static ObjectData careerOf(std::span<const std::int16_t> personData, ts2::sim::CodeSource& code);
 
-    // What a pet's job shows besides a Sim's.
     struct PetJob {
         std::string species;   // "Dog" or "Cat", which goes into the title
         std::string commands;  // the commands its next promotion needs, empty for none
@@ -48,13 +47,12 @@ protected:
     void showPension(int page, std::span<const std::int16_t> personData);
     void showPerformance(int value, int min, int max);
     void setText(int page, std::uint32_t id, const std::string& text);
-    // `hideWithout`: the window is hidden when there is no picture (else it stays as it is).
+    // With `hideWithout` a window without a picture is hidden.
     void showIcon(int window, const ObjectData& object, std::uint32_t instance, bool hideWithout = true);
     std::string liveText(std::uint16_t table, std::size_t index);
 
-    // The window of the performance bar.
     static constexpr std::uint32_t kPerformance = 0xA7;
-    // The game's thumbnail service shows a career or school as picture 1 of its object's group.
+    // A career's or school's picture is image 1 of its object's group.
     static constexpr std::uint32_t kPagePicture = 1;
 
     ts2::ui::Screen* screen_ = nullptr;

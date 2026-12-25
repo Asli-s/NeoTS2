@@ -10,7 +10,7 @@
 
 namespace app {
 
-// "Roommate postings for the day" (Dialog type 0x56). Pauses the game.
+// "Roommate postings for the day" (Dialog type 0x56).
 void Game::updateRoommates() {
     constexpr std::uint32_t kLiveText = 0x7F96C284, kUnemployed = 0x00880008;  // string id, leakcheck: ok
     constexpr std::size_t kPersonFields = 0xE7;

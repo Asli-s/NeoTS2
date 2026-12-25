@@ -16,8 +16,7 @@ namespace ts2::scene {
 // communitylotcollection for community lots and hotels. A lotcollection is both.
 inline constexpr std::uint32_t kHomeCollection = 0x100, kCommunityCollection = 0x400;
 
-// An item of a collection: an object by its GUID, or a floor or wall covering by the CRC-32 of its
-// GUID, which is written in lowercase hex without leading zeros for it (see coveringHash).
+// An object by its GUID, or a floor or wall covering by its coveringHash.
 struct CollectionItem {
     enum class Kind : std::uint8_t { Object, Floor, Wall };
     Kind kind = Kind::Object;
@@ -36,6 +35,7 @@ struct BuyCollection {
     std::vector<CollectionItem> items;  // in the order the catalog lists them
 };
 
+// The CRC-32 of a covering's GUID in lowercase hex without leading zeros.
 std::uint32_t coveringHash(std::uint32_t guid);
 
 // The collections of every package in `folder`. Anything that can't be read is left out. A collection

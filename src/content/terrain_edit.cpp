@@ -1,6 +1,7 @@
 #include "terrain_edit.hpp"
 
 #include "content/awnings.hpp"
+#include "content/round_pool_corner.hpp"
 
 #include <algorithm>
 #include <array>
@@ -693,12 +694,8 @@ std::optional<int> TerrainEdit::poolRefusal(const TerrainCorner& tile) const {
     constexpr std::array<Beside, 4> kBeside{{{-1, 0, 0, 6}, {0, 1, 4, 6}, {1, 0, 2, 4}, {0, -1, 0, 2}}};
     const std::int32_t x = tile.x - bounds_.minX, y = tile.y - bounds_.minY;
     for (const auto& b : kBeside) {
-        for (const auto& c : lot_.curvedPools) {
-            const std::int32_t tx = x + b.dx, ty = y + b.dy;
-            const bool on = tx >= c.x - 1 && tx <= c.x && ty >= c.y - 1 && ty <= c.y;
-            if (on && (c.direction == b.first || c.direction == b.second)) {
-                return kNotHere;
-            }
+        if (const auto c = curvedPoolOnTile(lot_, x + b.dx, y + b.dy); c && (c->direction == b.first || c->direction == b.second)) {
+            return kNotHere;
         }
     }
     return std::nullopt;

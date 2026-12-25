@@ -236,7 +236,6 @@ public:
     const content::SeabedRules& seabedRules() const { return seabedRules_; }
     // How steep ground is painted, from the same file.
     const content::CliffRules& cliffRules() const { return cliffRules_; }
-    // How the terrain paint brush works, from the same file.
     const content::PaintBrushRules& paintBrushRules() const { return paintBrushRules_; }
 
     // Names of every material in the Sims3D packages (for finding doors' and windows' wall masks).

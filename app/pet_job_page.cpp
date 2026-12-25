@@ -11,15 +11,11 @@ namespace app {
 
 namespace {
 
-// The groups: puppies and kittens, a career, retired and no job, with the no job texts for grown
-// pets, for elders and for spectral cats.
 constexpr std::uint32_t kYoung = 0xA1, kCareer = 0xA4, kRetired = 0xA9, kNoJob = 0xA5;
 constexpr std::uint32_t kNoJobText = 0x71ECC381, kTooOldText = 0x71ECC38B, kSpectralText = 0x71ECC38C;
 constexpr std::uint32_t kPerformanceTip = 0x0C1FC419, kRetiredText = 0x2D0A50A7;
-// The commands: those a promotion needs, the learned ones' list and the text for a pet with none.
 constexpr std::uint32_t kCommandsPart = 0xD002, kNeededText = 0xABCD0001, kCommandList = 0xD0A2, kNoCommandsText = 0xD0A1;
 
-// Person data.
 constexpr std::size_t kLifeStage = 0x3A, kPerformanceValue = 0x3F, kPension = 0x7B, kSpecies = 0xBA, kGender = 0x41;
 constexpr std::size_t kFormerCareerLow = 0xA7, kFormerCareerHigh = 0xA8, kFormerLevel = 0xA9;
 constexpr std::int16_t kCat = 3;

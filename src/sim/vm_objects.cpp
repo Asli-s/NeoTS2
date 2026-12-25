@@ -343,8 +343,7 @@ std::uint32_t Execution::portraitWanted() {
     return neighbor || (guid != 0 && world().firstWithGuid(guid, false) != 0) ? guid : 0;
 }
 
-// Asks for the picture and waits. Once there it is kept with the lot, with its number in temps 4 and
-// 5 and temp 2 set to 1. False without one.
+// Asks for the picture and waits. Its number goes in temps 4 and 5, and temp 2 becomes 1. False without one.
 std::optional<bool> Execution::takePicture(World::SnapshotRequest request, Frame& f) {
     auto& temps = thread_.temps;
     if (!f.dialogOpen) {
@@ -962,13 +961,7 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     }
     if (f.dialogOpen) {
         f.dialogOpen = false;
-        // A grave stays where it is when nobody can pick its lot. True would move it to whatever lot
-        // temps 0 and 1 happen to name, and no lot is bought or sold either. Nobody picking clothes leaves the rack as it is, and nobody
-        // planning a vacation books none. A price, a wage and a major stay as they are too, no food is bought,
-        // stocked or taken from the fridge, and a menu keeps its dishes. No pet is adopted, given up, made or changed
-        // either: true would go on with no pet picked, and the adoption call would ask again forever. No photo is
-        // ordered, no group is called, no roommate moves in, nobody is hired, nothing is given, sewn or tried on, no pet's look
-        // changes and no breed is registered or paid for.
+        // Without a player to answer, these change nothing, so they are false.
         const bool vacation = type == kTripPlanner || type == kLodgingPicker || type == kHoneymoonPlanner;
         const bool picksPet = type == kGiveUpPet || type == kAdoptPet || type == kMakeShopPet || type == kChangeBreed;
         return !declined && !vacation && !picksPet && type != kPhotoOrganizer && type != kPickGroup && type != kFindRoommate && type != kRegisterBreed && type != kPetLook && type != kSewClothes && type != kSewCustom && type != kTryOn && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
@@ -2583,11 +2576,10 @@ void Execution::stampBirth(SimObject& created) const {
 // The outfit check before a neighbor's Sim of GUID `guid` is made. Pets (person data 0xBA, the
 // species) and servos are left out.
 void Execution::checkNeighborOutfits(std::uint32_t guid) {
-    constexpr std::size_t kSpecies = 0xBA;
     const auto& check = world().neighborOutfitCheck();
     const std::int16_t neighbor = world().neighborIdWithGuid(guid);
     const SavedNeighbor* saved = neighbor != 0 ? world().neighbor(neighbor) : nullptr;
-    if (!check || saved == nullptr || (saved->personData.size() > kSpecies && saved->personData[kSpecies] != 0)) {
+    if (!check || saved == nullptr || (saved->personData.size() > kSpeciesPersonData && saved->personData[kSpeciesPersonData] != 0)) {
         return;
     }
     if (const ObjectType* type = code_.objectType(guid); type != nullptr && isServo(*type, globals_)) {
@@ -2707,7 +2699,7 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
                           Tile{static_cast<std::uint8_t>(self.x >> 16), static_cast<std::uint8_t>(self.y >> 16),
                                static_cast<std::uint8_t>(self.level)}};
     } else if (o[4] != kPlaceOutOfWorld) {
-        // Any other number, such as the 0xFF of some shipped scripts, is the lot's first corner on my level.
+        // Any other number is the lot's first corner on my level.
         const std::int32_t level = me().level;
         spot = CreateSpot{0, 0, level, Tile{0, 0, static_cast<std::uint8_t>(level)}};
     }

@@ -22,8 +22,7 @@ struct CustomSet {
     std::vector<std::string> texts;
 };
 
-// Every property set of resource type `type` in the chosen Downloads, in their load order. One that
-// can't be read is left out. Real collections hold thousands of small files, so several threads read them.
+// The Downloads' property sets of this type, in load order, without those that can't be read.
 [[nodiscard]] std::vector<CustomSet> readCustomSets(std::uint32_t type);
 
 // The same without the packages deleted since. Read once and kept until other Downloads are chosen.

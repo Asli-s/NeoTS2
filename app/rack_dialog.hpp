@@ -47,7 +47,6 @@ public:
     std::optional<Answer> clicked(ts2::ui::Screen& screen, int window);
     // Takes the mouse for the page bar. True when the bar used it.
     bool mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
-    // Once a frame.
     void tick(ts2::ui::Screen& screen);
 
 private:
@@ -71,7 +70,7 @@ private:
     std::vector<std::size_t> picked_;
     std::optional<std::size_t> described_;
     bool describedPictured_ = false;
-    std::size_t page_ = 0, pageSize_ = 1, columns_ = 1;
+    std::size_t page_ = 0, columns_ = 1;
     int popupLeastHeight_ = 0;
     ts2::tga::Pixels stockFill_, stockGradient_;
 };

@@ -51,10 +51,8 @@ bool RackDialog::open(ts2::ui::Screen& screen, int width, int height, Goods good
     bar_.attach(screen, screen.find(root_, kBar), kImages, kBarTrack, kBarThumb, true);
     stockFill_ = screen.data().image(kImages, kStockFill).value_or(ts2::tga::Pixels{});
     stockGradient_ = screen.data().image(kImages, kStockGradient).value_or(ts2::tga::Pixels{});
-    // One row, with as many columns as fit.
     const int area = screen.find(root_, kArea);
     columns_ = static_cast<std::size_t>(std::max((screen.width(area) + kMargin) / (kCellSide + kMargin), 1));
-    pageSize_ = columns_;
     page_ = 0;
     showPage(screen);
     showStock(screen);
@@ -102,7 +100,7 @@ void RackDialog::showPage(ts2::ui::Screen& screen) {
     }
     cells_.clear();
     const int area = screen.find(root_, kArea), parent = area >= 0 ? screen.parent(area) : -1;
-    const std::size_t count = goods_.items.size(), first = page_ * pageSize_, last = std::min(count, first + pageSize_);
+    const std::size_t count = goods_.items.size(), first = page_ * columns_, last = std::min(count, first + columns_);
     const int rowWidth = static_cast<int>(columns_) * (kCellSide + kMargin) - kMargin;
     for (std::size_t i = first; parent >= 0 && i < last; ++i) {
         const int cell = screen.load(kScripts, kCell, 0, 0, parent);
@@ -116,7 +114,7 @@ void RackDialog::showPage(ts2::ui::Screen& screen) {
         screen.setTip(screen.find(cell, kCellButton), goods_.showsPrices ? item.name + ": " + item.price : item.name);
         cells_.push_back({cell});
     }
-    const std::size_t pages = (count + pageSize_ - 1) / pageSize_;
+    const std::size_t pages = (count + columns_ - 1) / columns_;
     screen.setVisible(screen.find(root_, kPrevious), pages > 1);
     screen.setVisible(screen.find(root_, kNext), pages > 1);
     screen.setEnabled(screen.find(root_, kPrevious), page_ > 0);
@@ -127,7 +125,7 @@ void RackDialog::showPage(ts2::ui::Screen& screen) {
 
 void RackDialog::showPicks(ts2::ui::Screen& screen) {
     for (std::size_t c = 0; c < cells_.size(); ++c) {
-        const std::size_t item = page_ * pageSize_ + c;
+        const std::size_t item = page_ * columns_ + c;
         const bool picked = isPicked(item), can = picked || affordable(item);
         const int button = screen.find(cells_[c].window, kCellButton);
         screen.setChecked(button, picked);
@@ -152,7 +150,6 @@ void RackDialog::showStock(ts2::ui::Screen& screen) {
     }
 }
 
-// The description stands above the middle of the window.
 void RackDialog::describe(ts2::ui::Screen& screen, std::size_t item) {
     described_ = item;
     describedPictured_ = false;
@@ -182,7 +179,7 @@ void RackDialog::describe(ts2::ui::Screen& screen, std::size_t item) {
 
 void RackDialog::updatePictures(ts2::ui::Screen& screen,
                                 const std::function<const ts2::tga::Pixels*(std::size_t, std::uint32_t)>& pictureOf) {
-    const std::size_t first = page_ * pageSize_;
+    const std::size_t first = page_ * columns_;
     const auto give = [&](int window, std::size_t item, std::uint32_t side) {
         const ts2::tga::Pixels* picture = window >= 0 ? pictureOf(item, side) : nullptr;
         if (picture != nullptr) {
@@ -231,8 +228,8 @@ std::optional<RackDialog::Answer> RackDialog::clicked(ts2::ui::Screen& screen, i
     }
     const auto cell = std::ranges::find(cells_, screen.parent(window), &Cell::window);
     if (id == kCellButton && cell != cells_.end()) {
-        pick(screen, page_ * pageSize_ + static_cast<std::size_t>(cell - cells_.begin()));
-    } else if (id == kNext && (page_ + 1) * pageSize_ < goods_.items.size()) {
+        pick(screen, page_ * columns_ + static_cast<std::size_t>(cell - cells_.begin()));
+    } else if (id == kNext && (page_ + 1) * columns_ < goods_.items.size()) {
         ++page_;
         showPage(screen);
     } else if (id == kPrevious && page_ > 0) {

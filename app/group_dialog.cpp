@@ -117,8 +117,7 @@ const GroupDialog::Sim* GroupDialog::pickedSim() const {
     return rows_[kMembers].picked ? members_[*rows_[kMembers].picked] : nullptr;
 }
 
-// A Sim's row has the plumbob of a playable Sim before the name, and the phone book's members their
-// portrait before both.
+// A plumbob before the name marks a playable Sim.
 void GroupDialog::makeRows(ts2::ui::Screen& screen, List which, const std::vector<std::string>& names, const std::vector<const Sim*>& sims) {
     Rows& rows = rows_[which];
     for (const int window : rows.windows) {

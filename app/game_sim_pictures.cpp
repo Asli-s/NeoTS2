@@ -471,11 +471,10 @@ std::optional<ts2::tga::Pixels> Game::drawCollarPicture(const ts2::scenegraph::L
     return pet ? drawCasPicture(pet->actor.age, pet->actor, pet->view, pet->pose, side) : std::nullopt;
 }
 
-// Cached pictures are read. The rest are drawn and added to the cache.
 std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)> Game::collarPictures() {
     auto cache = std::make_shared<CasPictureCache>(openFolder_.parent_path().parent_path() / "Thumbnails" / "CASThumbnails.package");
     return [this, cache](const ts2::scenegraph::Link& collar) {
-        const std::string name = lotLife_->collarPictureName(collar);
+        const std::string name = lotLife_->petOverlayPictureName(collar);
         if (!name.empty()) {
             if (auto cached = cache->picture(ts2::hash::crc32(name), ts2::hash::crc24(name))) {
                 return cached;
@@ -493,7 +492,7 @@ std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)> Gam
 std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)> Game::markingPictures() {
     auto cache = std::make_shared<CasPictureCache>(openFolder_.parent_path().parent_path() / "Thumbnails" / "CASThumbnails.package");
     return [this, cache](const ts2::scenegraph::Link& marking) -> std::optional<ts2::tga::Pixels> {
-        const std::string name = lotLife_->collarPictureName(marking);
+        const std::string name = lotLife_->petOverlayPictureName(marking);
         return name.empty() ? std::nullopt : cache->picture(ts2::hash::crc32(name), ts2::hash::crc24(name));
     };
 }

@@ -36,7 +36,6 @@ public:
     // use or by room. A lot of the first kind starts with the function sort.
     void setCatalog(std::vector<Entry> entries, bool byCommunity);
     bool hasCatalog() const { return !entries_.empty(); }
-    // Takes these items out of the catalog.
     void removeItems(const std::set<std::uint32_t>& guids);
     // A collection and the GUIDs of what it lists, in order. A floor or wall covering among them is
     // told by its GUID, which no object has.
@@ -47,9 +46,7 @@ public:
     // The collections for the lot, in order. The one open stays open unless another is asked for by its id.
     void setCollections(std::vector<Collection> collections, std::optional<std::uint64_t> open = std::nullopt);
     bool collectionsOpen() const { return sort_ == Sort::Collections; }
-    // The id of the collection chosen on the page, if any.
     std::optional<std::uint64_t> openCollection() const;
-    // A button beside the page of collections, once.
     enum class PageButton { New, Delete, Organize, Modify };
     std::optional<PageButton> takePageButton() { return std::exchange(pageButton_, std::nullopt); }
     CollectionPage& collectionPage() { return collectionPage_; }
@@ -77,7 +74,6 @@ private:
     int showGroupSort();
     bool clickedGroupSort(std::uint32_t id);
     void chooseSort(Sort sort, bool back);
-    // Whether the sort shown lists an item with what is chosen in it.
     bool listed(const Entry& entry) const;
     bool anyInFunction(int function, int subsort) const;
     bool anyInGroup(int group, int function) const;

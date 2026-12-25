@@ -43,7 +43,6 @@ public:
     void brush(std::int32_t x, std::int32_t y, std::uint8_t amount);
     // Takes `amount` from every paint at the point but the cliff.
     void weaken(std::int32_t x, std::int32_t y, std::uint8_t amount);
-    // Whether any paint shows at the point.
     bool painted(std::int32_t x, std::int32_t y) const;
 
     // A point's paints by their number on the lot, 0xFF for none, and their strengths.
@@ -54,8 +53,8 @@ public:
     void put(std::int32_t x, std::int32_t y, const Point& point);
 
 private:
-    // Takes the lot's paints with `wanted` added to them, and returns the numbers of those. Nothing is
-    // taken when the lot has no room for them all.
+    // Adds `wanted` to the lot's paints and returns their numbers, empty when the lot has no room for
+    // them all.
     std::vector<std::size_t> open(Lot& lot, const std::vector<std::string>& wanted);
     void lower(std::size_t cell, std::size_t kept, std::uint8_t amount) const;
     std::size_t cellAt(std::int32_t x, std::int32_t y) const { return static_cast<std::size_t>(y) * width_ + static_cast<std::size_t>(x); }

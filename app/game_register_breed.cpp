@@ -6,7 +6,7 @@
 
 namespace app {
 
-// "Register a Breed" (Dialog type 0x3D). Pauses the game.
+// "Register a Breed" (Dialog type 0x3D).
 void Game::updateBreed() {
     auto& world = lotLife_->simulation().world();
     const auto* asked = world.breedAsked();

@@ -21,7 +21,6 @@ namespace app {
 // picks one. Nothing reaches the neighborhood before OK (see SimGroups).
 class GroupDialog {
 public:
-    // A Sim the lists can show.
     struct Sim {
         std::int16_t neighbor = 0;
         std::uint32_t guid = 0;

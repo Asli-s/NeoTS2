@@ -29,7 +29,6 @@ public:
 
     // The names of the groups the Sim is in, the saved ones first in the order they are kept.
     std::vector<std::string> namesWith(std::uint32_t guid) const;
-    // Null for no such group.
     const Members* members(const std::string& name) const;
     std::int16_t number(const std::string& name) const;
 

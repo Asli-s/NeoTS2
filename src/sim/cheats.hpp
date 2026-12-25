@@ -78,7 +78,6 @@ private:
     std::map<std::string, bool, NoCase> values_;
 };
 
-// What a line typed into the cheat window did.
 // What a cheat asks of the lot's view, which has the walls, the roofs and the undo history.
 struct LotRequest {
     enum class What { DeleteWalls, DeleteFences, DeleteHalfWalls, DeleteAwnings, DeleteObjects, AllRoofSlopes, PickedRoofSlope, StretchSkeleton };
@@ -87,6 +86,7 @@ struct LotRequest {
     std::uint32_t objectType = 0;  // what DeleteObjects sells, by object definition field 0x09
 };
 
+// What a line typed into the cheat window did.
 struct CheatResult {
     // False for an unknown command or bad arguments. Then, and after help, the game opens the window's
     // output part. After any other line the window closes unless its output part is open.
@@ -99,14 +99,8 @@ struct CheatResult {
     std::optional<LotRequest> request;
 };
 
-// Runs one line of the cheat window as the game's cheat system does. Command names are compared
-// without case. The commands kept so far: boolProp <name> <on|off>, help, the window's own expand,
-// clear and hide, setQuarterTilePlacement <on|off>, showHeadlines <on|off>, AgeSimsCheat
-// and addNeighborToFamilyCheat <on|off>, those of runSimCheat and runBuildCheat, and on a lot maxMotives, motiveDecay <on|off>,
-// lockAspiration <on|off>, moveObjects <on|off>, setHour <0-23>, PlumbBobToggle, and kaChing and motherLode,
-// which give the household 1,000 and 50,000. familyFunds <name> <amount> works in the neighborhood too. For filming there are
-// slowMotion <0-8>, bloom <r g b x>, vignette <x y amount> and letterBox <0-0.4>. help lists every
-// command, as its pattern and -all aren't kept yet. `lot` is null outside a lot, and then the lot's commands do nothing.
+// Runs one line of the cheat window. Command names are compared without case. help lists every command, as its
+// pattern and -all aren't kept yet. `lot` is null outside a lot, and then the lot's commands do nothing.
 CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_view line);
 
 } // namespace ts2::sim

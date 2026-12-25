@@ -50,9 +50,8 @@ public:
     // An empty name starts a new collection. False when the script is missing.
     bool open(ts2::ui::Screen& screen, const std::string& name, std::uint32_t kind, const std::vector<ts2::tga::Pixels>& icons);
     void close();
-    // A released button. True when it answers: then `answer` is empty for Cancel.
+    // True when the click answers the window. `answer` is empty for Cancel.
     bool clicked(int window, std::optional<Answer>& answer);
-    // The keyboard, and the mouse at (x, y) in UI pixels.
     void event(const ts2::platform::Event& e, int x, int y);
     void tick();
 
@@ -72,15 +71,12 @@ class OrganizeWindow : public CollectionWindow {
 public:
     bool open(ts2::ui::Screen& screen, bool collections);
     void close();
-    // Shows the list as it is now, with the entry at `chosen` picked.
     void setEntries(std::vector<CollectionPage::Entry> entries, std::optional<std::size_t> chosen);
-    // The entry picked, which a move is for.
     std::optional<std::size_t> chosen() const { return page_.chosen(); }
     // A released button. True for Accept, which only closes the window, as each move is kept at once.
     bool clicked(int window);
     void event(const ts2::platform::Event& e, int x, int y);
     void tick() { page_.tick(); }
-    // The move just asked for, once.
     std::optional<ts2::scene::CollectionMove> takeMove() { return std::exchange(move_, std::nullopt); }
     void showPictures(const std::function<const ts2::tga::Pixels*(std::size_t place)>& picture) { page_.showPictures(picture); }
 
@@ -99,7 +95,6 @@ public:
     bool open(ts2::ui::Screen& screen);
     void close();
     void setEntries(std::vector<CollectionPage::Entry> entries, std::optional<std::size_t> chosen);
-    // The id of the collection chosen, if any.
     std::optional<std::uint64_t> chosenId() const;
     enum class Click { None, Accept, Cancel, New, Delete };
     Click clicked(int window);

@@ -60,8 +60,8 @@ struct DrawnImposter {
 // Adds a lot's imposter (the "imposter" model and textures in its lot package) to the terrain's
 // imposters, placed where the neighborhood has the lot and lifted by `zOffset` (the game's
 // ImposterZOffset). Returns false when the lot has no imposter. Problems go to `warnings`. `top` gets
-// the height of the imposter's highest point. With `drawn` the
-// package's own textures are not used at all. `objects` gets the imposter's objects, placed with it.
+// the height of the imposter's highest point. With `drawn` the package's own textures are not used at
+// all. `objects` gets the imposter's objects, placed with it.
 bool addImposter(PaintedTerrain& terrain, const std::filesystem::path& lotPackage, const nhood::LotDescription& lot,
                  float zOffset, std::vector<std::string>& warnings, float* top = nullptr,
                  const DrawnImposter* drawn = nullptr, std::vector<ImposterObject>* objects = nullptr);

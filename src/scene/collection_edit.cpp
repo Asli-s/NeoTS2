@@ -66,7 +66,6 @@ void writeFile(const fs::path& file, const std::vector<std::uint8_t>& bytes) {
     }
 }
 
-// A collection's package, changed in memory and written as a whole.
 class CollectionFile {
 public:
     CollectionFile() = default;
@@ -118,7 +117,6 @@ public:
         writeFile(file, bytes);
     }
 
-    // Puts the file back as it was read.
     void undo(const fs::path& file) const { writeFile(file, before_); }
 
 private:
@@ -167,7 +165,6 @@ propset::Property sortIndexProperty(std::int32_t value) {
     return {propset::kIntType, "sortindex", static_cast<std::uint32_t>(value), {}, {}};
 }
 
-// What a collection's and an item's record have in common.
 struct Common {
     Link icon{}, strings{};
     std::string creator = "00000000-0000-0000-0000-000000000000";
@@ -567,7 +564,6 @@ std::size_t moveCollection(std::vector<BuyCollection>& collections, std::vector<
     try {
         changeCollection(other, {{}, {}, {}, own});
     } catch (...) {
-        // Neither moves when the other can't be written.
         changeCollection(moved, {{}, {}, {}, own});
         throw;
     }
@@ -576,7 +572,8 @@ std::size_t moveCollection(std::vector<BuyCollection>& collections, std::vector<
 }
 
 std::vector<tga::Pixels> playerCollectionIcons(const fs::path& folder) {
-    // A folder of ordinary pictures would make the window slow to open, so the count and size are limited.
+    // A folder of ordinary pictures would make the window slow to open and fill the memory, so their count,
+    // their size and what is kept of them are limited.
     constexpr std::size_t kMostFiles = 1000;
     constexpr std::uintmax_t kMostBytes = 1u << 20;
     constexpr std::uint32_t kMostSide = 512;

@@ -1,5 +1,4 @@
-// Sun Shadows at Realistic, not in the original game: the played lot is drawn from the sun, as depth
-// alone, and the scene's shader takes the sun's light away from what it doesn't see.
+// Sun Shadows at Realistic, not in the original game: the played lot's depth as the sun sees it.
 
 #include "render/renderer.hpp"
 #include "render/renderer_internals.hpp"

@@ -3,6 +3,7 @@
 #include "formats/ngbh.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -20,6 +21,16 @@ struct InventoryToken {
     std::vector<std::int16_t> properties;
 };
 
+// A token's property, or 0 past its end.
+inline std::int16_t propertyOf(const InventoryToken& token, std::size_t index) {
+    return index < token.properties.size() ? token.properties[index] : std::int16_t{0};
+}
+
+// The GUID that two properties hold as its low and high half.
+inline std::uint32_t guidFromHalves(std::int16_t low, std::int16_t high) {
+    return static_cast<std::uint16_t>(low) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16;
+}
+
 // Counted tokens keep their count in their first property. Singular tokens are one each. Tokens
 // are shared so that a script holding one keeps it after it leaves the inventory.
 struct Inventory {
@@ -34,9 +45,8 @@ inline bool addCountedToken(std::vector<std::shared_ptr<InventoryToken>>& tokens
     if (count < 1) {
         return false;
     }
-    const auto property = [](const InventoryToken& t, std::size_t i) { return i < t.properties.size() ? t.properties[i] : std::int16_t{0}; };
     for (const auto& t : tokens) {
-        if (t && t->guid == guid && property(*t, 1) == kind) {
+        if (t && t->guid == guid && propertyOf(*t, 1) == kind) {
             if (t->properties.empty()) {
                 t->properties.push_back(0);
             }

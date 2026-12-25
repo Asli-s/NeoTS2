@@ -160,15 +160,15 @@ struct ShadowUniforms {
 static_assert(sizeof(ShadowUniforms) % 16 == 0 && offsetof(ShadowUniforms, shade) == 1280 && offsetof(ShadowUniforms, objectGrid) == 1296 &&
               offsetof(ShadowUniforms, poolShadow) == 1312 && offsetof(ShadowUniforms, poolSun) == 1440);
 
-// The lamps casting shadows (see LampPicks): each one's place with the height of its storey's floor, its
-// colour with its falloff, for a spot light the way back up its beam with its cone's outer edge (a
-// cosine), both times its strength on floors over that on things, then one over the cone's soft width
-// (over the same), for others floorColor, floorFade and floorRest in their place, 1 for a spot light plus 2 with a window near, how much of its shadows show
-// and how far it lights things.
+// The lamps casting shadows (see LampPicks).
 struct LampUniforms {
-    float lampPlaces[kShadowLamps][4];
-    float lampColors[kShadowLamps][4];
+    float lampPlaces[kShadowLamps][4];  // xyz, w: the height of its storey's floor
+    float lampColors[kShadowLamps][4];  // rgb, w: its falloff
+    // A spot light's way back up its beam, w: its cone's outer edge (a cosine), both times its strength on
+    // floors over that on things. For others floorColor and floorFade.
     float lampAxes[kShadowLamps][4];
+    // x: one over a spot light's cone's soft width (over the same strength), for others floorRest, y: 1 for a
+    // spot light plus 2 with a window near, z: how much of its shadows show, w: how far it lights things.
     float lampCones[kShadowLamps][4];
     float lampMap[4];  // x: the texels a side of each view, y: how far their shadows reach, zw: rows and blocks (see LampLayout)
     std::uint32_t lampWindows[kShadowLamps][kWindowViews];  // see windowsInView
@@ -482,12 +482,12 @@ using Place = std::array<float, 12>;  // an instance's transform, as the repeate
 struct FramePlan {
     // Makes the instance boxes that are missing or out of date (see RendererState::instanceBlocks_).
     static void refreshInstanceBlocks(RendererState& state, const ResourceQuery& resources);
-    // Makes this frame's boxes around posed Sims (see RendererState::skinBoxes_).
-    // About where a posed Sim's part is, from its joints. Unlike the boxes above a vertex may stand out of it.
+    // About where a posed Sim's part is. A vertex may stand out of it.
     struct PartBox {
         Vec3 low{}, high{};
     };
     static std::optional<PartBox> posedPartBox(const RendererState& state, const ResourceQuery& resources, std::size_t index);
+    // Makes this frame's boxes around posed Sims (see RendererState::skinBoxes_).
     static void refreshSkinBoxes(RendererState& state, const std::vector<GpuMesh>& meshes);
     // The mesh instance `i` is drawn with: its own, or its detailed one (see IRenderer::setDetailedTrees).
     static int meshShown(const RendererState& state, const std::vector<GpuMesh>& meshes, std::size_t i);
@@ -505,7 +505,8 @@ struct FramePlan {
     // colour, or its name holds "book", "teddybear" or "bed". A refused object always has it.
     static bool writesDepthFirst(const Draw& d);
     // Whether an opaque surface's depth can be drawn before it. Not water, the ground cut away under neighbors'
-    // houses, nor clothes whose alpha is how much skin shows, which would leave other pixels.
+    // houses, deep snow open round the cursor, nor clothes whose alpha is how much skin shows, which would leave
+    // other pixels.
     static bool depthFirst(const Draw& d, const DrawUniforms& u);
     // Turns a cel-shaded draw's uniforms into its outline's: pushed out by the outline's width and
     // in its colour.
@@ -575,7 +576,8 @@ private:
     // Every primitive of setSunCasters that blocks light, given to `take` with its instance's number.
     template <typename Take>
     static void eachCaster(const RendererState& state, const ResourceQuery& resources, const Take& take);
-    // Which of the picked lamps light a draw, a bit each.
+    // The picked lamps that light a draw, a bit each: FragmentUniforms' skinLight w, wallMask z and w, then
+    // skinLight y and z for a door, arch or window.
     static std::array<float, 5> shadowLampBits(const RendererState& state, const Draw& d, const FragmentUniforms& fu, const scene::ObjectLighting* lighting);
     static void setLights(const RendererState& state, DrawUniforms& u, const Draw& d, const scene::ObjectLighting& l, bool skirt, bool roof,
                           bool bumped);

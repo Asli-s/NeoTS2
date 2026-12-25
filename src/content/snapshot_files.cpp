@@ -19,7 +19,6 @@ constexpr unsigned kThumbnailWidth = 128, kThumbnailHeight = 96;
 constexpr int kThumbnailQuality = 90;
 constexpr std::uintmax_t kMaxHistoryBytes = 1 << 20;
 
-// The picture made smaller, each pixel the average of those it covers.
 tga::Pixels shrunk(const tga::Pixels& from, unsigned width, unsigned height) {
     tga::Pixels out{width, height, std::vector<std::uint8_t>(std::size_t{width} * height * 4, 255)};
     const auto span = [](unsigned at, unsigned side, unsigned sideFrom) {

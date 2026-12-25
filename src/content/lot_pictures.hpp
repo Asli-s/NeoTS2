@@ -26,7 +26,6 @@ struct LotPicture {
 // The material name objects show the picture by.
 [[nodiscard]] std::string lotPictureMaterial(std::string_view name);
 
-// A picture's name from its number.
 [[nodiscard]] std::string paintingName(std::uint32_t number);
 
 // The picture showing `image`: a copy of the material `base` drawing the new texture. Throws

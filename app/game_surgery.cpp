@@ -1,4 +1,3 @@
-// The Home Plastic Surgery Kit's window.
 #include "game.hpp"
 
 #include "lot_life.hpp"
@@ -16,7 +15,7 @@
 
 namespace app {
 
-// Pauses the game. True while the kit's window is the one asked for.
+// True while the kit's window is the one asked for.
 bool Game::updateSurgery() {
     auto& world = lotLife_->simulation().world();
     const auto* asked = world.changeAppearanceAsked();

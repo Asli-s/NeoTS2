@@ -3,6 +3,7 @@
 
 #include "content/delete_neighborhood.hpp"
 #include "content/neighborhood.hpp"
+#include "content/ui_text.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -25,10 +26,7 @@ void Game::askToDeleteNeighborhood() {
     if (chosen_ >= hoods_.size()) {
         return;
     }
-    std::string text = data_.text(kNeighborhoodText, kQuestion);
-    if (const auto at = text.find("%s"); at != std::string::npos) {
-        text.replace(at, 2, hoods_[chosen_].name);
-    }
+    const std::string text = ts2::content::formatted(data_.text(kNeighborhoodText, kQuestion), {hoods_[chosen_].name});
     deleteHoodAsk_.open(screen_, uiWidth_, uiHeight_, data_.text(kNeighborhoodText, kQuestionTitle), text,
                         {{kYesButton, data_.text(kUiText, kYesText)}, {kNoButton, data_.text(kUiText, kNoText)}});
 }

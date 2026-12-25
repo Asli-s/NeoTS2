@@ -57,7 +57,6 @@ bool Game::namingEvent(const ts2::platform::Event& e, int x, int y) {
         world.answerNaming(answer ? std::optional(Texts{std::move(answer->name), std::move(answer->description)}) : std::nullopt);
         closeNaming();
     } else if (naming_.takePicked()) {
-        // A colour shows on the product at once.
         if (const auto* asked = lotLife_->simulation().world().namingAsked()) {
             lotLife_->designRestore();
             lotLife_->handRecolour(static_cast<std::uint32_t>(asked->object), lotUi_.designedColours(naming_.chosen()));

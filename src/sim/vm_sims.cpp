@@ -266,10 +266,9 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
     throw Stop{Outcome::Error, "invalid global sim call", hex(call, 2)};
 }
 
-// Generic Sims Call 0x26: the neighbor in temp 0 is unlinked from its character when its Sim has a
-// character file of its own and isn't unlinked yet (person data 0xA5). Every Sim of its type on the
-// lot is deleted, then World::unlinkNeighbor does the rest. The game also sends message 0x9E, whose
-// readers are not known yet. Always true, for an unknown neighbor too.
+// Generic Sims Call 0x26: the neighbor in temp 0 is unlinked from its character when its Sim has a character
+// file of its own and isn't unlinked yet (person data 0xA5). Every Sim of its type on the lot is deleted, then
+// World::unlinkNeighbor does the rest. Always true, for an unknown neighbor too.
 bool Execution::unlinkCharacter() {
     constexpr std::size_t kUnlinkedPersonData = 0xA5;
     const std::int16_t id = thread_.temps[0];
@@ -450,7 +449,6 @@ bool Execution::leaveFamilyToJoin(std::uint32_t family, std::uint32_t guid) {
     constexpr std::uint32_t kFirstTownies = 32000;
     const std::optional<World::FamilyLotIds> lots = world().familyLotIds(family);
     if (!lots) {
-        // The game breaks off outside its own script errors here.
         throw Stop{Outcome::Error, "family not found", std::to_string(family)};
     }
     const std::optional<std::uint8_t> type = world().placedLotType(lots->home);

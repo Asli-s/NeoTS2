@@ -50,11 +50,11 @@
 
 namespace app {
 
-// The live panel's portrait windows as its script describes them (see portraitWindows).
 // Whether two lists hold the same wants, and whether a want's picture is still loading.
 bool sameWants(const std::vector<ts2::swaf::Want>& a, const std::vector<ts2::swaf::Want>& b);
 bool wantPicturesLoading(const std::vector<WantsPanel::Want>& wants);
 
+// The live panel's portrait windows as its script describes them (see portraitWindows).
 struct PortraitWindows {
     ts2::tga::Pixels shape, shadowShape;
     int shadowX = 5, shadowY = 5;
@@ -220,9 +220,9 @@ public:
     // when the UI script is missing.
     bool openBusinessWindow();
     bool businessWindowOpen() const { return businessWindow_ >= 0; }
-    // Shows the business on `lot`. Call it every frame.
+    // Call it every frame.
     void updateBusinessWindow(LotLife& life, std::int32_t lot);
-    // Handles a click in the window. True when it closes it.
+    // True when the click closes the window.
     bool businessWindowClicked(int window);
     void businessWindowMouseAt(int x, int y) { businessPages_.mouseAt(x, y); }
     void closeBusinessWindow();
@@ -503,7 +503,7 @@ public:
     // The strips of colours for the product `object`, with square pictures, and again with the pictures drawn by now.
     std::vector<SwatchStrip::Choices> productColours(LotLife& life, std::uint32_t object, std::uint32_t side = kSwatchSide);
     std::vector<SwatchStrip::Choices> productPictures(LotLife& life, std::uint32_t side = kSwatchSide) { return designSwatches(life, side); }
-    // Whether colour pictures were drawn since this was last asked.
+    // True once after colour pictures were drawn.
     bool takeColoursDrawn() { return std::exchange(newColours_, false); }
     // The colours picked in the Buy catalog item's strips that differ from the item's default ones.
     std::vector<ts2::content::RecolourChoice> boughtColours();
@@ -571,7 +571,7 @@ public:
 
     // A neighbor's portrait as the Personal Phonebook shows it, null while it loads.
     const ts2::tga::Pixels* phoneBookPicture(LotLife& life, std::int16_t neighbor) { return targetPicture(phoneBookPortraits_, life, neighbor); }
-    // The same as large as an adoption window's cell shows it.
+    // The same at the size of an adoption window's cell.
     const ts2::tga::Pixels* adoptionPicture(LotLife& life, std::int16_t neighbor) { return targetPicture(adoptionPortraits_, life, neighbor); }
     // A neighbor's talent badges. Its Sim needn't be on the lot.
     static std::vector<ts2::sim::TalentBadge> talentBadges(LotLife& life, std::int16_t neighbor);
@@ -666,7 +666,6 @@ private:
         std::size_t place = 0;
     };
     std::vector<CollectionGood> collectionGoods(LotLife& life, const ts2::scene::BuyCollection& collection);
-    // The windows of the collections and what they are about.
     struct CollectionWindows {
         MakeCollectionWindow make;
         OrganizeWindow organize;
@@ -750,7 +749,6 @@ private:
     void loadGroundPaints();
     void listGroundPaints();
     std::vector<BuildPanel::CoveringEntry> coveringEntries() const;
-    // The question about deleting custom content.
     struct CustomDelete {
         DialogBox ask;
         bool allowed = false;
@@ -875,7 +873,6 @@ private:
     CreditsPanel credits_{screen_, optionsMenu_};
     BuyPanel buyPanel_;
     BuildPanel buildPanel_;
-    // The lot type each panel's catalog was made for.
     std::uint8_t buyCatalogLot_ = 0, buildCatalogLot_ = 0;
     Skewer skewer_;
     PauseFrame pauseFrame_;

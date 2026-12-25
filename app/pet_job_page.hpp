@@ -13,10 +13,8 @@ namespace app {
 // commands its next promotion needs and those it has learned.
 class PetJobPage : private CareerView {
 public:
-    // `content` is the loaded script's root window.
     void attach(ts2::ui::Screen& screen, int content);
 
-    // The commands' names.
     struct Commands {
         std::vector<std::string> learned, needed;
     };

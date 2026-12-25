@@ -33,9 +33,7 @@ public:
     std::vector<std::size_t> chosen() const;
     // Shows or hides the button that deletes the colour picked in strip `strip`, a custom one.
     void showDelete(ts2::ui::Screen& screen, std::size_t strip, bool show);
-    // The strip whose delete button was just clicked, once.
     std::optional<std::size_t> takeDelete() { return std::exchange(delete_, std::nullopt); }
-    // Lists `strips` in place of the choices shown, with `chosen` picked in each.
     void showChoices(std::vector<SwatchStrip::Choices> strips, const std::vector<std::size_t>& chosen);
     // Puts in pictures drawn since the dialog opened, for the strips in the order given.
     void showPictures(const std::vector<SwatchStrip::Choices>& strips);

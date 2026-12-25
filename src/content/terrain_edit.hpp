@@ -127,10 +127,10 @@ public:
     bool flattenDiamond(const TerrainCorner& a, const TerrainCorner& b, float h, std::uint32_t style, std::vector<TerrainRefusal>& refusals);
     // The floor tool's levelling: every corner of the box from `a` to `b` goes to `h` where the check allows.
     void flattenFloorBox(const TerrainCorner& a, const TerrainCorner& b, float h);
-    // Flatten Lot: how many terrain steps the ground corners that may go to street level (height 0) move
-    // in all, each corner rounded by itself, a half to the even one. The tool's price is paid per step.
+    // The terrain steps Flatten Lot moves in all, which its price is paid by. Each corner is rounded by
+    // itself, a half to the even one.
     std::int32_t flattenLotSteps() const;
-    // Puts those corners at street level, one by one, so a corner may free or block the next. Refused
+    // Puts the ground corners at street level, one by one, so a corner may free or block the next. Refused
     // corners stay as they are.
     void flattenLot();
     // Refused (error 0x46) when every side of the section that is on the lot has a pool one storey down.
@@ -165,7 +165,7 @@ public:
     // Why a pool can't be dug under a ground tile, as a placement error: pond water on it, a beach, an
     // object in the way or a round pool corner beside it that the pool would cut into. None when it can.
     std::optional<int> poolRefusal(const TerrainCorner& tile) const;
-    // The same but for the round corners beside it.
+    // poolRefusal without the round corners beside the tile.
     std::optional<int> poolGroundRefusal(const TerrainCorner& tile) const;
     // Why a round pool corner can't go on the ground, with its rim at height `rim`. Code 0 is refused without
     // a message.

@@ -171,7 +171,7 @@ bool Execution::primitive(const bhav::Instruction& in, Frame& f) {
     case kDebugOpcode:
     case kAlwaysTrueOpcode:
         return true;
-    // The game has no other primitives. A few old trees still call 0x18, 0x29 and 0x2C.
+    // The game has no other primitives.
     default:
         throw Stop{Outcome::Error, "primitive not supported for this type of object", hex(in.opcode, 4)};
     }
@@ -552,7 +552,6 @@ void Vm::dropFrames(SimObject& object) {
     if (isRunning(object)) {
         replacedFrames_.push_back(std::exchange(object.thread.frames, {}));
         ++object.thread.restarts;
-        // An error met in the frames dropped goes with them.
         object.failedRun.reset();
     } else {
         object.thread.frames.clear();
@@ -872,9 +871,9 @@ public:
     // Runs the current instruction.
     void countStep();
     Next step();
-    // Whether my object was started over or reset by what just ran, so that this run's frames are gone.
+    // Whether what just ran started my object over, so this run's frames are gone.
     bool startedOver() const { return me_ != nullptr && me_->thread.restarts != restarts_; }
-    // Goes on after that. My own thread runs the new Main at once.
+    // My own thread goes on with the new Main at once.
     Next goOnStartedOver(Next next);
 
 private:

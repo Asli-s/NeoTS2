@@ -139,7 +139,8 @@ void Game::stopPlatformTool() {
 
 void Game::updatePlatformTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray) {
     using Tool = app::LotUi::Tool;
-    if (!lotLife_ || !lotContent_ || buyTool_ != Tool::Platform || lotUi_.mode() != app::LotUi::Mode::Build || !lotUi_.platformChoice()) {
+    const auto choice = lotUi_.platformChoice();
+    if (!lotLife_ || !lotContent_ || buyTool_ != Tool::Platform || lotUi_.mode() != app::LotUi::Mode::Build || !choice) {
         if (platformCorner_ || platformMarker_) {
             stopPlatformTool();
         }
@@ -158,13 +159,13 @@ void Game::updatePlatformTool(std::span<const std::uint8_t> shown, const std::op
             // the storey it started on.
             PlatformCorner corner{static_cast<std::int32_t>(std::floor(at[0] + 0.5f)), static_cast<std::int32_t>(std::floor(at[1] + 0.5f)),
                                   platformStart_ ? platformStart_->level : floor->storey - 1};
-            if (const auto choice = lotUi_.platformChoice(); platformStart_ && choice && choice->kind.variant == 1) {
+            if (platformStart_ && choice->kind.variant == 1) {
                 const auto reach = app::WallTool::diagonalEnd({platformStart_->x, platformStart_->y}, at[0], at[1]);
                 corner.x = reach.x;
                 corner.y = reach.y;
             }
             // Each corner the drag reaches says so, but for a pool.
-            const bool pool = lotUi_.platformChoice()->kind.kind == PlatformKind::Pool;
+            const bool pool = choice->kind.kind == PlatformKind::Pool;
             if (!pool && platformStart_ && platformCorner_ && corner != *platformCorner_ && audio_) {
                 (void)audio_->playUi("ui_build_deck_section");
             }
@@ -183,7 +184,7 @@ void Game::updatePlatformTool(std::span<const std::uint8_t> shown, const std::op
     if (!platformStart_) {
         platformDemolish_ = ts2::platform::ctrlHeld();
     }
-    const std::string markers = lotUi_.platformChoice()->kind.kind == PlatformKind::Pool ? "poolDraw" : "deckDraw";
+    const std::string markers = choice->kind.kind == PlatformKind::Pool ? "poolDraw" : "deckDraw";
     showPlatformMarker(markers + (platformDemolish_ ? "Demolish" : "Create") + (platformStart_ ? "Active" : ""));
     const int storey = (platformStart_ ? platformStart_->level : platformCorner_->level) + 1;
     if (platformMarker_) {

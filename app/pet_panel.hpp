@@ -27,6 +27,7 @@ namespace app {
 class PetPanel {
 public:
     enum class Sub { None, Needs, Relationships, Job, Petology };
+    static constexpr std::uint32_t kSpectralAge = 0x0AD8A9F0;  // the spectral cat's age picture's window
 
     // `panel` is the loaded pet panel script's root window.
     void attach(ts2::ui::Screen& screen, int panel);
@@ -87,7 +88,6 @@ public:
     }
     // A spectral cat's age picture, which has no bar.
     void setSpectralAge() { age_.showStage(kSpectralAge, 0, 0, ts2::content::kSpectralCatAgeTip); }
-    // Shows the pet's job and commands (see PetJobPage).
     void setJob(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code,
                 const std::string& petName, const PetJobPage::Commands& commands) {
         job_.show(personData, globals, code, petName, commands);
@@ -101,7 +101,6 @@ public:
         behaviors_.show(behaviors, petName, picture);
     }
     void setMemories(std::vector<MemoriesPage::Memory> memories) { memories_.show(std::move(memories)); }
-    // Whether Petology is open on its learned behaviors or its memories.
     bool showsBehaviors() const { return sub_ == Sub::Petology && tab_ == 3; }
     bool showsMemories() const { return sub_ == Sub::Petology && tab_ == 4; }
     Sub sub() const { return sub_; }
@@ -114,7 +113,6 @@ public:
     bool takeFamilyTreeClicked() { return relationships_.takeFamilyTreeClicked(); }
 
 private:
-    static constexpr std::uint32_t kSpectralAge = 0x0AD8A9F0;
     void layout();
     void selectTab(int tab);
     static std::uint64_t milliseconds();

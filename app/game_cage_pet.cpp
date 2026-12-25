@@ -6,7 +6,7 @@
 
 namespace app {
 
-// "Choose a Pet" (Dialog type 0x3E). Pauses the game.
+// "Choose a Pet" (Dialog type 0x3E).
 void Game::updateCagePet() {
     auto& world = lotLife_->simulation().world();
     const auto* asked = world.cagePetAsked();

@@ -32,9 +32,8 @@ std::optional<tga::Pixels> readPhoto(const std::filesystem::path& file);
 // no picture.
 std::vector<AlbumPhoto> cameraPhotos(const std::filesystem::path& storytelling, std::uint32_t album);
 
-// Copies a photo's files into another album under the same number and dates them now, so that the
-// album keeps its photo when the first one is deleted. A copy that is there already is taken as it
-// is. Nothing when a file can't be copied.
+// Copies a photo into another album under the same number, dated now. A copy already there stays.
+// Nothing when a file can't be copied.
 std::optional<AlbumPhoto> copyPhoto(const std::filesystem::path& storytelling, const AlbumPhoto& photo, std::uint32_t album);
 void removePhoto(const std::filesystem::path& storytelling, const AlbumPhoto& photo);
 
@@ -47,7 +46,6 @@ struct PhotoAlbum {
     std::vector<AlbumPhoto> photos;
 };
 
-// False when the file can't be written.
 bool writePhotoAlbum(const std::filesystem::path& storytelling, const PhotoAlbum& album);
 
 // The photos of an album, in their order. Empty when it has no entry file.

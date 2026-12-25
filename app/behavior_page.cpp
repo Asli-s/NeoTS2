@@ -9,7 +9,6 @@ namespace {
 
 constexpr std::uint32_t kPage = 0x3A000000, kList = 0x1000, kEmptyText = 0x3151E9E4;
 constexpr std::uint32_t kCellScript = 0xFEED2016;
-// A cell's picture, the buttons with the tips of the behavior and of its opposite, and its bar.
 constexpr std::uint32_t kPicture = 2, kNameTip = 3, kOppositeTip = 4, kBar = 0xAA, kBarFill = 3;
 constexpr std::uint32_t kImages = 0x499DB772, kFillPicture = 0xFEED2075, kGradientPicture = 0xFEED2085;
 constexpr int kLeast = -1000, kMost = 1000;

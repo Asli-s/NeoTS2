@@ -32,7 +32,6 @@ struct Book {
     std::vector<Entry> neutral, good, evil, craftables;
 };
 
-// Where the spells are read from.
 struct Source {
     // Runs an object type's tree by name with a number in temp 0, and gives temps 0 to 2 when it is true.
     std::function<std::optional<std::array<std::int16_t, 3>>(std::uint32_t guid, const std::string& tree, std::int16_t first)> ask;

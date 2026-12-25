@@ -35,7 +35,6 @@ public:
     bool clicked(ts2::ui::Screen& screen, int window, std::optional<Answer>& answer);
 
 private:
-    int addCell(ts2::ui::Screen& screen, std::uint32_t script, int area, int x, int y);
     void showPicture(ts2::ui::Screen& screen, int cell, std::uint32_t picture);
     void show(ts2::ui::Screen& screen);
 

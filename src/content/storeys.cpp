@@ -70,7 +70,6 @@ void addLevel(std::uint32_t instance, array3d::Array3D& grid) {
     }
 }
 
-// The same for a storey under the lowest one.
 void addLevelBelow(std::uint32_t instance, array3d::Array3D& grid) {
     const NewCells& cells = *newCellsOf(instance);
     grid.elementSize = cells.elementSize;
@@ -90,7 +89,6 @@ void addLevelBelow(std::uint32_t instance, array3d::Array3D& grid) {
     ++grid.levels;
 }
 
-// Whether every grid and wall graph has the lot's `levels` levels.
 bool levelsAgree(const Lot& lot, std::int64_t levels) {
     const auto same = [levels](const auto& entry) { return entry.second.levels == levels; };
     return lot.grids.contains(kFloorGridInstance) && lot.grids.contains(kFloorHeightGridInstance) && lot.roomGraph->levels == levels &&
@@ -98,7 +96,6 @@ bool levelsAgree(const Lot& lot, std::int64_t levels) {
            std::ranges::all_of(lot.listGrids, same) && std::ranges::all_of(lot.wallLayers, same);
 }
 
-// Calls `change` with each of the lot's wall graphs.
 template <typename Change>
 void changeGraphs(Lot& lot, const Change& change) {
     change(*lot.roomGraph);

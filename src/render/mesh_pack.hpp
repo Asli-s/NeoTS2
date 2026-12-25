@@ -74,7 +74,7 @@ struct GpuPrimitive {
     bool hasBox = false;  // the box is finite
     bool cullable = false;
     // For a sea's surface (see scene::Material::skirtSea): boxes around its triangles that aren't
-    // faded out whole, by square of ground, which tell where on the screen it is far closer than its one large box.
+    // faded out whole, by square of ground.
     struct Patch {
         std::array<float, 3> low, high;
     };

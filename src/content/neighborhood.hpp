@@ -144,8 +144,8 @@ struct Neighborhood {
     std::map<std::int16_t, datatables::DataTables> dataTables;
     // Its identity: id, type and the season of each quadrant.
     std::optional<nhoodid::NeighborhoodId> identity;
-    // The id the next new neighbor starts from (0xCC2A6A34), as saved.
     std::optional<std::int32_t> nextGroupNumber;  // the number the next outing group gets
+    // The id the next new neighbor starts from (0xCC2A6A34), as saved.
     std::optional<std::uint16_t> nextNeighborId;
     // Its weather and season (Seasons), nullopt when not saved.
     std::optional<weather::Weather> weather;

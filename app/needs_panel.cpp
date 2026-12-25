@@ -26,7 +26,6 @@ constexpr std::uint32_t kBar = 7, kFill = 3, kName = 8;
 constexpr std::uint32_t kToddler = 0xA003, kChild = 0xA004, kTeenAdultElder = 0xA005, kServo = 0xA006;
 constexpr std::uint32_t kGrownPet = 0xA007, kYoungPet = 0xA008, kPlantSim = 0xA009, kSpectralCat = 0xA00A;
 constexpr std::uint32_t kFirstLayout = kToddler, kLastLayout = kSpectralCat;
-// The needs person data holds.
 constexpr std::size_t kPower = NeedsPanel::kPersonData + 0x68, kSunlight = NeedsPanel::kPersonData + 0x6F;
 // A pet's motive 1, Chew for dogs and Scratch for cats.
 constexpr std::size_t kPetMotive1 = 1;
@@ -71,7 +70,6 @@ void NeedsPanel::attach(ts2::ui::Screen& screen, int content, bool pets) {
     for (std::uint32_t id = kFirstLayout; id <= kLastLayout; ++id) {
         screen.setVisible(screen.find(content, id), false);
     }
-    // Each layout's slots and the need each shows.
     using Kind = ts2::content::NeedsLayout;
     if (pets) {
         layouts_.push_back(build(Kind::YoungPet, kYoungPet, {{0xA1, motive::kHunger}, {0xA2, motive::kComfort}, {0xA3, motive::kBladder},
@@ -120,7 +118,6 @@ NeedsPanel::Layout NeedsPanel::build(ts2::content::NeedsLayout kind, std::uint32
     return layout;
 }
 
-// Puts a need's name, in the layout's own words, and its popup on a bar.
 void NeedsPanel::nameBar(const Layout& layout, const Bar& bar, std::int16_t species) {
     const bool plantSim = layout.kind == ts2::content::NeedsLayout::PlantSim;
     std::uint32_t table = kNeedNames, entry = nameString(bar.need);

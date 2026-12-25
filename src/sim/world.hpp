@@ -2196,8 +2196,8 @@ public:
     void answerVacationBenefits(std::vector<VacationBenefits> chosen) { vacationBenefits_.answer(std::move(chosen)); }
     std::optional<std::vector<VacationBenefits>> takeVacationBenefitsAnswer(std::int16_t asker) { return vacationBenefits_.take(asker, {}); }
     // How much to buy: groceries by phone or computer (Dialog type 0x0E), food in a shop (0x2A), the Grim
-    // Reaper's service (0x1B) or the Gypsy Matchmaker's (0x1F). Asking and the order of requests work as for the phone book. With
-    // asking off the dialog waits a tick and is false, and nothing is bought.
+    // Reaper's service (0x1B) or the Gypsy Matchmaker's (0x1F). With asking off the dialog is false and nothing
+    // is bought.
     struct PurchaseRequest {
         enum class Kind { Groceries, ShopFood, Resurrection, Matchmaking };
         std::int16_t asker = 0;
@@ -2212,8 +2212,8 @@ public:
     const PurchaseRequest* purchaseAsked() const { return purchases_.shown(); }
     void answerPurchase(std::optional<std::int32_t> amount) { purchases_.answer(amount); }
     std::optional<std::optional<std::int32_t>> takePurchaseAnswer(std::int16_t asker) { return purchases_.take(asker, std::nullopt); }
-    // The food in the fridge (Dialog type 0x42), or the dishes a Sim can enter in a food contest (type 0x4F). Asking and the order of requests work as for the phone
-    // book. With asking off the dialog waits a tick and is false, and no food is taken.
+    // The food in the fridge (Dialog type 0x42), or the dishes a Sim can enter in a food contest (0x4F). With
+    // asking off the dialog is false and no food is taken.
     struct LeftoversRequest {
         struct Dish {
             std::uint32_t guid = 0;
@@ -2232,9 +2232,8 @@ public:
     // shows the next.
     void answerLeftovers(std::optional<std::int16_t> number) { leftovers_.answer(number); }
     std::optional<std::optional<std::int16_t>> takeLeftoversAnswer(std::int16_t asker) { return leftovers_.take(asker, std::nullopt); }
-    // What a rack sells (Dialog types 0x0B, 0x0D, 0x2B and 0x2D): the objects of the stack object's
-    // object array 0. Asking and the order of requests work as for the phone book. With asking off
-    // the dialog waits a tick and is true, leaving the array as it was.
+    // What a rack sells (Dialog types 0x0B, 0x0D, 0x2B and 0x2D): the objects of the stack object's object
+    // array 0. With asking off the dialog is true and the array stays.
     struct RackRequest {
         struct Item {
             std::int16_t object = 0;
@@ -2251,13 +2250,11 @@ public:
     bool asksRack() const { return asksRack_; }
     void askRack(RackRequest request) { racks_.ask(std::move(request)); }
     const RackRequest* rackAsked() const { return racks_.shown(); }
-    // Answers the shown request with the objects picked, or nothing for Cancel, and shows the next.
     void answerRack(std::optional<std::vector<std::int16_t>> objects) { racks_.answer(std::move(objects)); }
     std::optional<std::optional<std::vector<std::int16_t>>> takeRackAnswer(std::int16_t asker) { return racks_.take(asker, std::nullopt); }
-    // The name and description for something a Sim made (Dialog type 0x54), or for a product made to
-    // sell (type 0x23), which gets its colours in the same window. Asking and the order of
-    // requests work as for the phone book. With asking off the dialog waits a tick and is true,
-    // leaving the object its catalog texts.
+    // The name and description for something a Sim made (Dialog type 0x54), or for a product made to sell
+    // (0x23), which gets its colours in the same window. With asking off the dialog is true and the object
+    // keeps its catalog texts.
     struct NamingRequest {
         std::int16_t asker = 0;
         std::int16_t object = 0;
@@ -2271,12 +2268,10 @@ public:
     bool asksNaming() const { return asksNaming_; }
     void askNaming(NamingRequest request) { namings_.ask(std::move(request)); }
     const NamingRequest* namingAsked() const { return namings_.shown(); }
-    // Answers the shown request with the texts, or nothing for Cancel, and shows the next.
     void answerNaming(std::optional<NamingAnswer> texts) { namings_.answer(std::move(texts)); }
     std::optional<std::optional<NamingAnswer>> takeNamingAnswer(std::int16_t asker) { return namings_.take(asker, std::nullopt); }
-    // The plot and cover of a novel a Sim starts (Dialog type 0x53). Asking and the order of requests
-    // work as for the phone book. With asking off the dialog waits a tick and is true, leaving the
-    // temps as they are.
+    // The plot and cover of a novel a Sim starts (Dialog type 0x53). With asking off the dialog is true and the
+    // temps stay.
     struct NovelRequest {
         std::int16_t asker = 0;
     };
@@ -2288,11 +2283,9 @@ public:
     bool asksNovel() const { return asksNovel_; }
     void askNovel(NovelRequest request) { novels_.ask(std::move(request)); }
     const NovelRequest* novelAsked() const { return novels_.shown(); }
-    // Answers the shown request with the plot, or nothing for Cancel, and shows the next.
     void answerNovel(std::optional<NovelPlot> plot) { novels_.answer(std::move(plot)); }
     std::optional<std::optional<NovelPlot>> takeNovelAnswer(std::int16_t asker) { return novels_.take(asker, std::nullopt); }
-    // The bugs a Sim caught (Dialog type 0x51). Asking and the order of requests work as for the phone
-    // book. With asking off the dialog waits a tick and is true.
+    // The bugs a Sim caught (Dialog type 0x51). With asking off the dialog is true.
     struct BugBoxRequest {
         std::int16_t asker = 0, neighbor = 0;
     };
@@ -2302,9 +2295,8 @@ public:
     const BugBoxRequest* bugBoxAsked() const { return bugBoxes_.shown(); }
     void answerBugBox(bool accepted) { bugBoxes_.answer(accepted); }
     std::optional<bool> takeBugBoxAnswer(std::int16_t asker) { return bugBoxes_.take(asker, false); }
-    // The name for a song composed on the synthesizer (Dialog type 0x52), nothing when cancelled.
-    // Asking and the order of requests work as for the phone book. With asking off the dialog waits a
-    // tick and is true.
+    // The name for a song composed on the synthesizer (Dialog type 0x52), nothing when cancelled. With asking
+    // off the dialog is true.
     struct SongRequest {
         std::int16_t asker = 0;
     };
@@ -2314,8 +2306,7 @@ public:
     const SongRequest* songAsked() const { return songs_.shown(); }
     void answerSong(std::optional<std::string> name) { songs_.answer(std::move(name)); }
     std::optional<std::optional<std::string>> takeSongAnswer(std::int16_t asker) { return songs_.take(asker, std::nullopt); }
-    // The business on a lot (Dialog type 0x2F). Asking and the order of requests work as for the phone
-    // book. With asking off the dialog waits a tick and is true.
+    // The business on a lot (Dialog type 0x2F). With asking off the dialog is true.
     struct BusinessInfoRequest {
         std::int16_t asker = 0;
         std::int32_t lot = 0;
@@ -2326,8 +2317,8 @@ public:
     const BusinessInfoRequest* businessInfoAsked() const { return businessInfos_.shown(); }
     void answerBusinessInfo(bool accepted) { businessInfos_.answer(accepted); }
     std::optional<bool> takeBusinessInfoAnswer(std::int16_t asker) { return businessInfos_.take(asker, false); }
-    // The viewfinder a picture is framed in (Change Material's snapshot mode). Asking and the order of
-    // requests work as for the phone book. With asking off it counts as cancelled.
+    // The viewfinder a picture is framed in (Change Material's snapshot mode). With asking off it counts as
+    // cancelled.
     struct SnapshotRequest {
         enum class Frame { Tall, Square, Wide };
         std::int16_t asker = 0;
@@ -2359,8 +2350,7 @@ public:
     // The pictures made on the lot since it loaded, which its next save adds to its package.
     void addLotPicture(content::LotPicture picture) { lotPictures_.push_back(std::move(picture)); }
     const std::vector<content::LotPicture>& lotPictures() const { return lotPictures_; }
-    // A witch's spell book (Dialog type 0x55). Asking and the order of requests work as for the phone
-    // book. With asking off the dialog waits a tick and is true.
+    // A witch's spell book (Dialog type 0x55). With asking off the dialog is true.
     struct SpellbookRequest {
         std::int16_t asker = 0, neighbor = 0;
     };
@@ -2370,9 +2360,8 @@ public:
     const SpellbookRequest* spellbookAsked() const { return spellbooks_.shown(); }
     void answerSpellbook(bool accepted) { spellbooks_.answer(accepted); }
     std::optional<bool> takeSpellbookAnswer(std::int16_t asker) { return spellbooks_.take(asker, false); }
-    // Goods to move between a Sim's inventory and a fridge (Dialog type 0x3F) or a juicer (0x41).
-    // Asking and the order of requests work as for the phone book. With asking off the dialog waits a
-    // tick and is false, and nothing moves.
+    // Goods to move between a Sim's inventory and a fridge (Dialog type 0x3F) or a juicer (0x41). With asking
+    // off the dialog is false and nothing moves.
     struct StockRequest {
         enum class Kind { Fridge, Juicer, TakeOut };
         struct Good {
@@ -2393,15 +2382,14 @@ public:
     bool asksStock() const { return asksStock_; }
     void askStock(StockRequest request) { stocks_.ask(std::move(request)); }
     const StockRequest* stockAsked() const { return stocks_.shown(); }
-    // Answers the shown request, nothing for Cancel, and shows the next.
     void answerStock(std::optional<std::vector<std::int16_t>> numbers) {
         if (const StockRequest* asked = stocks_.shown()) {
             stocks_.answer(numbers ? std::optional(StockAnswer{asked->kind, std::move(*numbers)}) : std::nullopt);
         }
     }
     std::optional<std::optional<StockAnswer>> takeStockAnswer(std::int16_t asker) { return stocks_.take(asker, std::nullopt); }
-    // Things of its own a Sim gives another (Dialog type 0x40). Asking and the order of requests work as
-    // for the phone book. With asking off the dialog waits a tick and is false, and nothing is given.
+    // Things of its own a Sim gives another (Dialog type 0x40). With asking off the dialog is false and nothing
+    // is given.
     struct GiftRequest {
         std::int16_t asker = 0, giver = 0, receiver = 0;  // the asker by object id, the others by neighbor id
         std::vector<StockRequest::Good> gifts;
@@ -2410,7 +2398,6 @@ public:
     bool asksGift() const { return asksGift_; }
     void askGift(GiftRequest request) { gifts_.ask(std::move(request)); }
     const GiftRequest* giftAsked() const { return gifts_.shown(); }
-    // Answers the shown request with the chosen ones' numbers, nothing for Cancel, and shows the next.
     void answerGift(std::optional<std::vector<std::int16_t>> numbers) {
         if (gifts_.shown() != nullptr) {
             gifts_.answer(std::move(numbers));

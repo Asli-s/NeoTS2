@@ -11,7 +11,6 @@ namespace ts2::content {
 
 namespace {
 
-// Heights at the lot's ground corners, read between them.
 template <class Corner>
 float between(float x, float y, std::int32_t tileX, std::int32_t tileY, const Corner& corner) {
     const float fx = x - static_cast<float>(tileX), fy = y - static_cast<float>(tileY);
@@ -20,7 +19,7 @@ float between(float x, float y, std::int32_t tileX, std::int32_t tileY, const Co
     return low * (1 - fy) + high * fy;
 }
 
-// Whether a paint point, counted from the lot's low corner, lies under a pond's water.
+// Paint points are counted from the lot's low corner.
 bool underWater(const Lot& lot, std::int32_t level, std::int32_t px, std::int32_t py) {
     const auto heights = lot.grids.find(kFloorHeightGridInstance);
     const auto water = lot.flatGrids.find(kWaterHeightGridInstance);

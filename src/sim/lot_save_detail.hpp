@@ -298,7 +298,6 @@ std::vector<propset::Property> outfitProperties(const content::LotOutfit& outfit
 // Writes the business outfits made since the lot loaded, each with its catalog entry, and drops the
 // records of those deleted. The game draws an outfit without a picture itself.
 void writeLotOutfits(SaveState& save);
-// The pictures made on the lot since it loaded (see World::lotPictures).
 void writeLotPictures(SaveState& save);
 
 } // namespace ts2::sim::lot_save_detail

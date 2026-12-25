@@ -11,7 +11,7 @@
 
 namespace app {
 
-// A mirror's "Change Your Pet's Appearance" (Dialog type 0x3B). Pauses the game.
+// A mirror's "Change Your Pet's Appearance" (Dialog type 0x3B).
 void Game::updatePetLook() {
     auto& world = lotLife_->simulation().world();
     const auto* asked = world.petLookAsked();

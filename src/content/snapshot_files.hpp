@@ -15,11 +15,8 @@ std::array<unsigned, 2> snapshotSize(int option);
 // Its JPEG quality, up to 100, for the Snapshot Quality option (1 to 3). Other values give the best.
 int snapshotQuality(int option);
 
-// Writes a snapshot of a story album and its thumbnail into a neighborhood's Storytelling folder:
-// snapshot_<album>_<number>.jpg and thumbnail_<album>_<number>.jpg, both numbers in hexadecimal.
-// Both files are written or neither, and a file that is there already is never replaced. False when
-// they can't be written. A photo from a Sim's camera has its place's letter before both names, 0 for
-// none.
+// Writes a snapshot and its thumbnail (see AlbumPhoto for their names). Both are written or neither,
+// and a file already there is never replaced.
 bool storeSnapshot(const std::filesystem::path& storytelling, std::uint32_t album, std::uint32_t number,
                    const tga::Pixels& picture, int quality, char place = 0);
 

@@ -9,7 +9,7 @@
 #include <chrono>
 #include <exception>
 #include <format>
-#include <map>
+#include <iterator>
 #include <utility>
 
 // Buy mode's collections: the ones the lot shows, and the windows that make, change, organize and
@@ -149,7 +149,6 @@ void LotUi::closeCollectionWindows() {
     w.waiting.reset();
 }
 
-// Buy mode's page and catalog show the collections as they are now, with this one open.
 void LotUi::relistCollections(LotLife& life, std::optional<std::uint64_t> open) {
     collectionsLot_.reset();
     collectionToOpen_ = open;
@@ -243,7 +242,6 @@ void LotUi::answerCollectionQuestion(bool yes, LotLife& life) {
     showCollectionChoice(life, std::nullopt);
 }
 
-// The list of the window that asks which collection an item goes in.
 void LotUi::showCollectionChoice(LotLife& life, std::optional<std::uint64_t> chosen) {
     auto& w = collectionWindows_;
     const auto* bins = life.catalogBins();
@@ -263,7 +261,6 @@ void LotUi::showCollectionChoice(LotLife& life, std::optional<std::uint64_t> cho
     w.choose.setEntries(std::move(entries), place);
 }
 
-// The list of the window that puts collections or a collection's items in order.
 void LotUi::showOrganized(LotLife& life, std::optional<std::size_t> chosen) {
     auto& w = collectionWindows_;
     std::vector<CollectionPage::Entry> entries;

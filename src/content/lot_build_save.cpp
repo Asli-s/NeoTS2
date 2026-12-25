@@ -29,7 +29,7 @@ namespace {
 
 // The group a lot's own resources are filed under.
 constexpr std::uint32_t kLocalGroup = 0xFFFFFFFF;
-// Values of the lot's world database record.
+// Places in the world database record's values.
 constexpr std::size_t kLowestLevel = 2, kHighestLevel = 5;
 
 std::vector<std::uint8_t> bodyOf(const dbpf::StoredResource& resource) {

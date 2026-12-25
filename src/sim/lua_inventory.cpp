@@ -371,11 +371,10 @@ int inventoryCopyCountedToken(lua_State* L) {
     const bool found = index >= 0 && static_cast<std::size_t>(index) < from->counted.size() && from->counted[static_cast<std::size_t>(index)];
     if (found) {
         const InventoryToken token = *from->counted[static_cast<std::size_t>(index)];
-        const auto property = [&](std::size_t i) { return i < token.properties.size() ? token.properties[i] : std::int16_t{0}; };
         if (inventory.counted.size() >= kMaxScriptList) {
             return scriptCheckError(L, "Too many tokens.");
         }
-        addCountedToken(inventory.counted, token.guid, property(1), token.flags, property(0), token.category);
+        addCountedToken(inventory.counted, token.guid, propertyOf(token, 1), token.flags, propertyOf(token, 0), token.category);
     }
     lua_pushboolean(L, found);
     return 1;

@@ -44,7 +44,7 @@ private:
         std::vector<std::size_t> instances;
         bool takesScale = false, takesColour = false;  // whether any of its materials take them
     };
-    // The shape of this name, its look asked for the first time.
+    // Asks for the shape's look the first time.
     Shape& shapeOf(const std::string& name, const Scene& scene, const LookOf& lookOf);
 
     std::map<std::string, Shape> shapes_;  // by lower-case shape name

@@ -82,6 +82,7 @@ bool LotLife::changePetLook(std::int16_t neighbor, const ts2::sim::PetLook& look
         changed.name = std::format("changed pet {} {}.package", neighbor, ++petLooksMade_);
         const auto genes = ts2::sim::petGenes(assets_, look);
         const auto file = sim_->characterFile(neighbor);
+        std::shared_ptr<const SimLoader::MadePet> newMade;
         if (file) {
             ts2::sim::PetLookParts parts;
             parts.look = look;
@@ -96,7 +97,7 @@ bool LotLife::changePetLook(std::int16_t neighbor, const ts2::sim::PetLook& look
             pet.name = changed.name;
             pet.parts.look = look;
             assets_.addCharacterPackage(changed.name, ts2::dbpf::writeImage(ts2::sim::petLookPackage(assets_, pet.parts)));
-            madePets_[saved->guid] = std::make_shared<const SimLoader::MadePet>(std::move(pet));
+            newMade = std::make_shared<const SimLoader::MadePet>(std::move(pet));
         } else {
             throw std::runtime_error("it has no character file");
         }
@@ -105,6 +106,9 @@ bool LotLife::changePetLook(std::int16_t neighbor, const ts2::sim::PetLook& look
         if (!data) {
             throw std::runtime_error("its new look can't be read");
         }
+        if (newMade) {
+            madePets_[saved->guid] = std::move(newMade);
+        }
         agedData_.insert_or_assign(neighbor, std::move(*data));
         outfitData_.erase(neighbor);
         if (file) {
@@ -112,7 +116,6 @@ bool LotLife::changePetLook(std::int16_t neighbor, const ts2::sim::PetLook& look
         }
         changedPets_.insert_or_assign(neighbor, std::move(changed));
         world.changePetGenes(neighbor, genes);
-        // Dressing the pet again draws the new look.
         constexpr std::uint16_t kSimOnLot = 0;
         constexpr std::size_t kCurrentOutfit = 0x08;
         if (auto* pet = world.find(world.neighborData(neighbor, kSimOnLot).value_or(0)); pet != nullptr && pet->personData.size() > kCurrentOutfit) {

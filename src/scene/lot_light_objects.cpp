@@ -417,8 +417,9 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
                 light.object = lit.id;
                 light.node = static_cast<std::uint32_t>(n);
                 light.position = p;
-                if (const float floor = lamps.floorHeight ? lamps.floorHeight(lamplights::levelAt(lamps, p[0], p[1], p[2]), p[0], p[1]) : 0.0f; std::isfinite(floor)) {
-                    light.above = std::max(p[2] - floor, 0.0f);
+                const float floorUnder = lamps.floorHeight ? lamps.floorHeight(lamplights::levelAt(lamps, p[0], p[1], p[2]), p[0], p[1]) : 0.0f;
+                if (std::isfinite(floorUnder)) {
+                    light.above = std::max(p[2] - floorUnder, 0.0f);
                 }
                 const float scale = intensity * mod.practicalStrength * strength;
                 light.color = {color[0] * scale, color[1] * scale, color[2] * scale};
@@ -447,8 +448,7 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
                     // Things take the beam as strongly as the floor does, up to two and a half times,
                     // so Sims under a ceiling spot aren't left dim beside the lit floor.
                     if (queries.beams && std::isfinite(light.falloff)) {
-                        const float floor = lamps.floorHeight ? lamps.floorHeight(lamplights::levelAt(lamps, p[0], p[1], p[2]), p[0], p[1]) : 0.0f;
-                        const float above = std::clamp(std::isfinite(floor) ? p[2] - floor : 0.0f, 0.0f, 4.5f);
+                        const float above = std::clamp(std::isfinite(floorUnder) ? p[2] - floorUnder : 0.0f, 0.0f, 4.5f);
                         const float gain = std::min(1 + std::max(light.falloff, 0.0f) * above * above, 2.5f);
                         for (auto& c : light.color) {
                             c *= gain;

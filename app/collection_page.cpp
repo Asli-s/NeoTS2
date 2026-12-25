@@ -14,7 +14,6 @@ namespace {
 constexpr std::uint32_t kPrevious = 0x1004, kNext = 0x1005, kArea = 0x1006, kScrollbar = 0x1008;
 constexpr std::uint32_t kBarImages = 0x499DB772, kBarThumb = 0xA9200335;
 constexpr std::uint32_t kScripts = 0xA99D8A11;
-// An icon's cell: a button for each kind of collection, of which one shows, and the icon.
 constexpr std::uint32_t kIconCell = 0x8CABEAEE;
 constexpr std::uint32_t kBothButton = 0x01, kHomeButton = 0xB1, kCommunityButton = 0xA1, kIcon = 0x02;
 constexpr std::uint32_t kButtons[] = {kBothButton, kHomeButton, kCommunityButton};

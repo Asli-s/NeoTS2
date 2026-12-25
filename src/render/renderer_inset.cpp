@@ -1,4 +1,4 @@
-// The second view of the scene, drawn small for the picture-in-picture window (see drawInset).
+// The second view, for the picture-in-picture window.
 
 #include "render/renderer.hpp"
 #include "render/renderer_internals.hpp"
@@ -39,8 +39,7 @@ bool SdlGpuRenderer::drawInset(const Camera& camera, unsigned width, unsigned he
     if (cmd == nullptr) {
         return false;
     }
-    // The UI, the filming cheats and a view being faded from belong to the main view. Everything is
-    // put back even if drawing throws.
+    // The UI, the filming cheats and a view being faded from belong to the main view.
     struct Own {
         SdlGpuRenderer& r;
         std::vector<Sprite> sprites = std::exchange(r.sprites_, {});

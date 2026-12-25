@@ -16,7 +16,6 @@ constexpr std::uint32_t kSortArt[2][4] = {{0x4CC48AA1, 0x4CC48AA2, 0x4CC48AA5, 0
 constexpr std::uint32_t kMiddle[] = {0x4CC48AA6, 0x5CC48AA6}, kEndCap[] = {0x4CC48AA4, 0x5CC48AA4};
 // Pieces no sort uses.
 constexpr std::uint32_t kOtherArt[] = {0x4CC48AA7, 0x4CC48AA8, 0x5CC48AA8};
-// The sort buttons, and the collections' container.
 constexpr std::uint32_t kFunctionSort = 0x2C584E6C, kRoomSort = 0x4C578F23, kCommunitySort = 0x0D87DCF9, kCollectionsSort = 0x2CACE0CD;
 constexpr std::uint32_t kCollections = 0x00000E00;
 // The function sort's container, its category buttons and each category's subcategory buttons.
@@ -82,7 +81,6 @@ constexpr FunctionButton kCommunityFunctions[] = {{0xA1000, 0x001}, {0xA2000, 0x
                                                   {0xA3000, 0x020}, {0xA8000, 0x040}, {0xA7000, 0x080}, {0xA9000, 0x100}};
 constexpr GroupSort kRoomGroups{0x00000C00, 0xC000, 0xD000, kRooms, kRoomFunctions};
 constexpr GroupSort kCommunityGroups{0x00000F00, 0xF000, 0xA0000, kCommunities, kCommunityFunctions};
-// The buttons beside the page of collections, and the picture of its scroll bar.
 struct CollectionPageButton {
     std::uint32_t window;
     BuyPanel::PageButton button;
@@ -441,7 +439,6 @@ void BuyPanel::layout() {
         }
     }
     relisted_ = true;
-    // Changing and deleting are for the collection chosen.
     for (const auto& b : kPageButtons) {
         const bool needsOne = b.button == PageButton::Modify || b.button == PageButton::Delete;
         s.setEnabled(s.find(s.find(root_, kCollections), b.window), !needsOne || collectionPage_.chosen().has_value());
@@ -472,7 +469,6 @@ void BuyPanel::layout() {
     const int catalog = grid_.window();
     s.move(catalog, right, s.y(catalog));
     s.setVisible(catalog, catalogShown);
-    // The grid remembers each list by a number of its own.
     const int category = indexOf(function_);
     const Group list = sort_ == Sort::Function ? Group{function_, category >= 0 ? subsorts_[static_cast<std::size_t>(category)] : 0}
                                                : sort_ == Sort::Room ? room_ : community_;

@@ -12,10 +12,8 @@
 
 namespace app {
 
-// A page of collections, of the icons to give one, or of a collection's goods: rows of cells with the
-// page buttons at the sides and a scroll bar under them. Buy mode's panel has one (window 0xE00), and
-// so have the windows that make, organize and choose collections. An icon's tip is its collection's
-// name. Its frame tells the collections for homes, for community lots and for both apart.
+// Rows of cells for collections, their icons or their goods, with page buttons and a scroll bar. A
+// frame's colour tells the collections for homes, for community lots and for both apart.
 class CollectionPage {
 public:
     // The cells a page always keeps room for, from the script's kCollapsed constants, and what is in them.
@@ -36,9 +34,8 @@ public:
     // What is shown, in order. One chosen before stays chosen if it is still there.
     void setEntries(std::vector<Entry> entries);
     const std::vector<Entry>& entries() const { return entries_; }
-    // The place of the entry chosen, if any.
     std::optional<std::size_t> chosen() const;
-    // Chooses an entry and turns to its page, or lets go of the one chosen.
+    // Also turns to the entry's page. Nullopt chooses none.
     void choose(std::optional<std::size_t> place);
     // Handles a click on one of the page's windows. Returns whether an entry was clicked.
     bool clicked(int window);

@@ -8,10 +8,8 @@
 #include <string>
 #include <vector>
 
-// Making and changing the collections of Buy mode, as its collection windows do. Each change is
-// written to the collection's own package at once: beside the old file first, which it then replaces.
-// All of them throw std::runtime_error when the file can't be read or written, and then neither the
-// file nor the collection in memory has changed.
+// Making and changing Buy mode's collections. Each change is written to the collection's package at once.
+// All of them throw std::runtime_error when a file can't be read or written, and then nothing has changed.
 namespace ts2::scene {
 
 // A new package in `folder` for a collection of `kind` (home, community or both) with no items.
@@ -22,7 +20,6 @@ namespace ts2::scene {
 // The place after the last collection of `kind`, 0 when there is none.
 [[nodiscard]] std::int32_t nextSortIndex(const std::vector<BuyCollection>& collections, const CatalogBins& bins, std::uint32_t kind);
 
-// What a change leaves empty stays as it is.
 struct CollectionChange {
     std::optional<std::string> name;  // for the game's language only
     std::optional<tga::Pixels> icon;
@@ -31,7 +28,6 @@ struct CollectionChange {
 };
 void changeCollection(BuyCollection& collection, const CollectionChange& change);
 
-// Deletes the collection's package.
 void deleteCollection(const BuyCollection& collection);
 
 [[nodiscard]] bool holds(const BuyCollection& collection, CollectionItem::Kind kind, std::uint32_t id);
@@ -55,7 +51,7 @@ std::size_t moveCollectionItem(BuyCollection& collection, std::size_t place, Col
 std::size_t moveCollection(std::vector<BuyCollection>& collections, std::vector<std::size_t>& order, std::size_t place, CollectionMove move);
 
 // The pictures the player keeps in `folder` for icons, by file name: bitmaps, Targas, JPEGs and PNGs.
-// Files that can't be read or are too large are left out.
+// Files that can't be read or are too large are left out, and so are those past 64 MB of pictures.
 [[nodiscard]] std::vector<tga::Pixels> playerCollectionIcons(const std::filesystem::path& folder);
 
 } // namespace ts2::scene

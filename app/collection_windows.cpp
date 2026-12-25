@@ -14,11 +14,9 @@ using ts2::scene::CollectionMove;
 constexpr std::uint32_t kScripts = 0xA99D8A11, kMakeScript = 0xFEED3000, kOrganizeScript = 0xFEED3001, kChooseScript = 0x8CABEAEC;
 constexpr std::uint32_t kPage = 0xA3, kCancel = 0xA1, kAccept = 0xA2;
 
-// The window that makes a collection. Its name box is in window 0xA3.
 constexpr std::uint32_t kNameEdit = 1, kHomes = 0xB1, kCommunity = 0xB2;
 constexpr std::size_t kNameCharacters = 36;
 
-// The window that organizes, with a header for items and one for collections.
 constexpr std::uint32_t kItemsHeader = 0x10000001, kCollectionsHeader = 0x10000002, kOrganizePage = 0x100000A3, kOrganizeAccept = 0x100000A2;
 struct MoveButton {
     std::uint32_t button;

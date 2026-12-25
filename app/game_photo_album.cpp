@@ -18,7 +18,6 @@ constexpr std::uint32_t kUiText = 0x7FA7DC7C;  // the text file, leakcheck: ok
 
 } // namespace
 
-// The photo organizer. Pauses the game.
 void Game::updatePhotoOrder() {
     constexpr std::uint32_t kOwnerText = 0x00A90005;  // a string id, leakcheck: ok
     auto& world = lotLife_->simulation().world();
@@ -81,7 +80,6 @@ void Game::answerPhotoOrder(PhotoOrganizerDialog::Answer answer) {
     closePhotoOrder();
 }
 
-// The album put together in the organizer, written with the household's names.
 std::optional<ts2::sim::World::PhotoOrder> Game::orderPhotoAlbum() {
     constexpr std::uint32_t kFamilyTitle = 0x00160008, kHouseholdTitle = 0x00C80001, kNeighborhoodTitle = 0x0084000F;  // string ids, leakcheck: ok
     constexpr std::uint32_t kNeighborhoodText = 0x7F3A262A;
@@ -132,7 +130,6 @@ void Game::closePhotoOrder() {
     photoOrganizer_.close(screen_);
 }
 
-// A photo album's window. Pauses the game.
 void Game::updatePhotoAlbum() {
     auto& world = lotLife_->simulation().world();
     const auto* asked = world.photoAlbumAsked();
@@ -163,7 +160,6 @@ bool Game::photoAlbumEvent(int x, int y) {
     return true;
 }
 
-// Escape closes either window.
 bool Game::photoWindowKeys(const ts2::platform::Event& e) {
     using Type = ts2::platform::Event::Type;
     if ((!photoOrganizer_.isOpen() && !photoAlbum_.isOpen()) || quitBox_.isOpen() || e.type != Type::KeyDown || e.key != ts2::platform::Key::Escape) {

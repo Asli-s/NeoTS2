@@ -68,7 +68,7 @@ std::int32_t sharedRegion(const ts2::array3d::Array3D& grid, std::int32_t level,
     return shared.value_or(kNoPlatform);
 }
 
-// Opens the ground over a quarter (0) or closes it (1), and notes the change.
+// 0 opens the ground over a quarter and 1 closes it.
 void setSurface(ts2::content::Lot& lot, std::int32_t level, std::int32_t x, std::int32_t y, int quarter, std::uint8_t v) {
     const auto grid = lot.grids.find(ts2::content::kSurfaceGridInstance);
     if (grid != lot.grids.end() && grid->second.elementSize == kQuarters && grid->second.contains(level, x, y)) {
@@ -739,7 +739,6 @@ std::optional<int> Game::demolishPlatform(const PlatformArea& area, int storey, 
         const auto* p = platformOf(id);
         return p != nullptr && p->kind == PlatformKind::Stage;
     };
-    // As in buildPlatform.
     const int topStorey = stage ? storey : storey + 1;
     const std::int32_t floorLevel = stage || pool ? level : level + 1;
     SmashedPlatform change;
@@ -898,7 +897,6 @@ std::optional<int> Game::demolishPlatform(const PlatformArea& area, int storey, 
     }
     wallManager_->save();
 
-    // The ground closes where the pool was.
     if (pool) {
         for (const auto& r : change.regions) {
             if (const std::uint8_t was = surfaceAt(*lotContent_, level + 1, r.x, r.y, r.quarter); was != 1) {
@@ -922,7 +920,6 @@ std::optional<int> Game::demolishPlatform(const PlatformArea& area, int storey, 
         }
     }
 
-    // A stage or a pool has no columns.
     if (!stage && !pool) {
         relayColumns(outline, level, change);
     }

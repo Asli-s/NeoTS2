@@ -93,7 +93,7 @@ struct NeighborhoodSceneStats {
     struct ImposterLot {
         nhood::LotDescription lot;
         std::filesystem::path file;
-        bool high = false;    // shows High pictures
+        bool high = false;
         bool redraw = false;  // its imposter is laid out from the lot itself (see imposterOutdated)
         bool drawn = false;   // and shown so already
         bool empty = false;   // the package has none, as for a lot never entered
@@ -116,7 +116,6 @@ std::array<float, 4> groundBesideRoads(const LotFootprint& lot);
 // A lot's footprint as addNeighborhood places it, before its imposter and highlights are added.
 LotFootprint lotFootprint(const nhood::LotDescription& lot);
 
-// Adds the models a lot's imposter carries, as addNeighborhood adds them.
 void placeImposterObjects(SceneBuilder& builder, const std::vector<ImposterObject>& objects, std::uint32_t lot);
 
 // A lot placed in an already built neighborhood scene, made as addNeighborhood makes each lot. Its

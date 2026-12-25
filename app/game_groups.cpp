@@ -85,7 +85,7 @@ std::optional<GroupDialog::Setup> Game::groupSetup(const ts2::sim::SimGroups& gr
     return setup;
 }
 
-// The windows for groups of Sims (Dialog types 0x20 and 0x21). Pauses the game.
+// The windows for groups of Sims (Dialog types 0x20 and 0x21).
 void Game::updateGroups() {
     auto& world = lotLife_->simulation().world();
     if (world.groupsAsked() == nullptr) {

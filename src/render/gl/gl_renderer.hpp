@@ -293,7 +293,7 @@ private:
     // The off-screen target of drawOffscreen, remade when its size changes.
     GLuint targetFramebuffer_ = 0, targetColor_ = 0, targetDepth_ = 0;
     unsigned targetWidth_ = 0, targetHeight_ = 0;
-    // The second view's own (see drawInset). `picture` is its colour texture, 0 until it is drawn.
+    // The second view's own (see drawInset).
     struct InsetTarget {
         GLuint framebuffer = 0, depth = 0;
         unsigned width = 0, height = 0;

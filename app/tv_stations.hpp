@@ -82,7 +82,7 @@ private:
 
     std::optional<std::filesystem::path> nextMovie(const ts2::content::Station& station, Progress& progress);
     void start(Playing& playing, const std::string& name, const Sound& sound);
-    // Gives each TV of the station its sound, takes it from those that left, and keeps the movie's clock with it.
+    // Also keeps the movie's clock with its sound.
     static void playSound(Playing& playing, const std::string& name, const ts2::sim::World& world, bool moving, const Sound& sound);
     static void stopSound(Playing& playing, const Sound& sound);
     void keepLoading(Playing& playing);

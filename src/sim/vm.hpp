@@ -49,7 +49,7 @@ constexpr std::uint8_t kNeighborPersonData = 0x20;
 constexpr std::uint8_t kJobData = 0x21;
 // Values saved with the neighborhood the lot stands in, which scripts can only read.
 constexpr std::uint8_t kNeighborhoodData = 0x22;
-// Attributes all objects of my or the stack object's type share. No script of the game uses them.
+// Attributes all objects of my or the stack object's type share.
 constexpr std::uint8_t kMyTypeAttribute = 0x24;
 constexpr std::uint8_t kStackObjectTypeAttribute = 0x25;
 constexpr std::uint8_t kNeighborObjectDefinition = 0x26;
@@ -288,7 +288,6 @@ private:
                         std::span<const std::int16_t> args, std::optional<std::uint32_t> entryGroup);
     // Starts an object made by Create New Object Instance, before the primitive returns.
     void startCreated(SimObject& created, const ObjectType& type);
-    // Sets the person data of a Sim just made or started over.
     void resetPersonData(SimObject& sim, const ObjectType& type);
     void markVisitor(SimObject& created);
     bool inLotHousehold(const SimObject& sim) const;
@@ -297,19 +296,13 @@ private:
     // The reset and Init both start with, before Main runs. `resetCreatedParts` does all parts.
     void resetCreated(SimObject& created, const ObjectType& type);
     void resetCreatedParts(std::span<SimObject* const> parts);
-    // Starts an object over where it stands (Generic Sims Call 0x4F): the reset and Init of a new
-    // object, its attributes cleared, Main from its next turn. A multi-tile lead takes its parts along
-    // and another part is reset alone without Init. A Sim takes its person data from its neighbor
-    // again, and its running interaction ends while its queue, clothes, needs and animations stay. It
-    // stops walking or turning where it is, and an object it reaches for still changes hands. An
-    // object whose own code runs right now goes on in its new Main at once.
+    // Starts an object over where it stands (Generic Sims Call 0x4F), as if just made. A multi-tile lead takes
+    // its parts along, and another part is reset alone without Init. A Sim keeps its queue, clothes, needs and
+    // animations. An object whose own code runs right now goes on in its new Main at once.
     void startOver(std::int16_t object);
     void endRunningInteraction(SimObject& sim);
-    // Ends the walk or turn of a Sim started over or reset.
     void leaveRoute(SimObject& sim);
-    // Whether only one run of `object` is in progress.
     bool inOutermostRun(const SimObject& object) const;
-    // Sets what a primitive needs from the VM to run trees and start objects.
     void connect(vm_detail::Execution& ex, ThreadState& thread, SimObject* me);
     // Every Sim but `object` forgets it at once (Generic Sims Call 0x0D). A Sim reset by this whose own
     // code runs right now goes on in its new Main.

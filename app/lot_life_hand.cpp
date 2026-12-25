@@ -1040,13 +1040,13 @@ bool LotLife::handTurnsToWalls(std::uint32_t object) {
     return o != nullptr && (o->data[kWallPlacementField] & kAgainstWalls) != 0 && o->data[kCategoryField] != kNotTurned;
 }
 
-// The eyedropper and the sledgehammer take every elevator. They take another object while bit 0x02 of
-// its data 0x2B is set and bit 0x20 is clear (the sledgehammer takes category 0xA7 either way), and never one of category 0xB6.
-// The eyedropper also needs it not a reward (OBJD 0x28 bits 0x0C00) and, unless its OBJD field 206 is
-// 0 (diagonal doors and windows), in its catalog (OBJD 0x45 above 0, or 0x28 and 0x5E above 0, or 0x28
-// set, 0x5E clear and 0x64 above 0). In an apartment the sledgehammer stays in the family's rooms, and
-// neither tool takes what belongs to an apartment building. Not done yet: locked tiles and the
-// moveObjects cheat.
+// The eyedropper and the sledgehammer take every elevator. They take another object while bit 0x02 of its
+// data 0x2B is set and bit 0x20 is clear (the sledgehammer takes category 0xA7 either way), and never one
+// of category 0xB6. The eyedropper also needs it not a reward (OBJD 0x28 bits 0x0C00) and, unless its
+// OBJD field 206 is 0 (diagonal doors and windows), in its catalog (OBJD 0x45 above 0, or 0x28 and 0x5E
+// above 0, or 0x28 set, 0x5E clear and 0x64 above 0). In an apartment the sledgehammer stays in the
+// family's rooms, and neither tool takes what belongs to an apartment building. Not done yet: locked
+// tiles and the moveObjects cheat.
 bool LotLife::toolTakes(std::uint32_t object, bool sledgehammer) {
     constexpr std::size_t kMoveFlagsField = 0x2B, kCategoryField = 0x3B;
     constexpr std::int16_t kMovable = 0x02, kNotMovable = 0x20;

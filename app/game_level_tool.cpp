@@ -265,7 +265,6 @@ void Game::keepLevelled(ts2::content::TerrainChanges changes, std::int32_t cost)
 }
 
 void Game::askFlattenLot() {
-    // String ids, leakcheck: ok
     constexpr std::uint32_t kUiText = 0x7FA7DC7C, kAsk = 0x0099000C, kYes = 0x008E0003, kNo = 0x008E0004;  // leakcheck: ok
     auto& data = screen_.data();
     flattenAsk_.open(screen_, uiWidth_, uiHeight_, {}, data.text(kUiText, kAsk), {{kYesButton, data.text(kUiText, kYes)}, {kNoButton, data.text(kUiText, kNo)}},

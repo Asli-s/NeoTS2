@@ -48,8 +48,8 @@ constexpr float kSlopeStart = 0.5f, kSlopeLimit = 1.0f, kSlopeCost = 20;
 // The strip along a floor's edge.
 constexpr float kEdgeWidth = 0.125f;
 constexpr int kEdgeType = 2;
-// The foundation under a raised floor: the tile itself and a margin around it.
 constexpr int kLowRoofType = 7, kLowRoofPaddingType = 6;
+// The foundation under a raised floor: the tile itself and a margin around it.
 constexpr int kFoundationType = 7, kFoundationPaddingType = 6;
 constexpr float kFoundationMargin = 0.125f;
 // Ground under water: the tile and a margin around it, as wide as a foundation's.

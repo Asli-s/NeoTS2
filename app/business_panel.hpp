@@ -144,7 +144,7 @@ private:
     ts2::ui::Screen* screen_ = nullptr;
     int panel_ = -1;
     bool shown_ = false, expanded_ = true;
-    bool inWindow_ = false;  // see attachIn
+    bool inWindow_ = false;
     Page page_ = Page::None;
     std::size_t summary_ = 0;  // 0 rank, 1 value, 2 profit
     // The panel's texts as its script has them, with a %s for what they show.

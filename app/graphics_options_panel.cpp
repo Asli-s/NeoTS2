@@ -354,8 +354,6 @@ int GraphicsOptionsPanel::addChoiceGroup(std::uint32_t id, int x, int y, const s
 }
 
 int GraphicsOptionsPanel::addOwnGroups() {
-    // Ambient Occlusion, AO Quality and Tree Detail under Screen Size, Sky, Water and Terrain Detail
-    // under Smooth Edges, In Background and Sun Shadows under UI Size, and Lamp Shadows beside Sun Shadows.
     const auto place = [&](int window) {
         std::array<int, 2> at{0, screen_.height(window)};
         for (int w = window; w >= 0 && w != panel_; w = screen_.parent(w)) {
@@ -629,9 +627,9 @@ void GraphicsOptionsPanel::showDisplay() {
     screen_.setChecked(screen_.find(quality, kOcclusionHalfSize), display_.occlusionHalfSize);
     for (const auto& [id, realistic] : {std::pair{kWaterGroup, display_.realisticWater}, std::pair{kSkyGroup, display_.realisticSky},
                                        std::pair{kSunShadowsGroup, display_.realisticShadows}}) {
-        const int water = screen_.find(panel_, id);
-        screen_.setChecked(screen_.find(water, kClassicRow), !realistic);
-        screen_.setChecked(screen_.find(water, kRealisticRow), realistic);
+        const int choices = screen_.find(panel_, id);
+        screen_.setChecked(screen_.find(choices, kClassicRow), !realistic);
+        screen_.setChecked(screen_.find(choices, kRealisticRow), realistic);
     }
     const int lampShadows = screen_.find(panel_, kLampShadowsGroup);
     screen_.setChecked(screen_.find(lampShadows, kLampShadowsOff), !display_.lampShadows);
@@ -851,11 +849,10 @@ void GraphicsOptionsPanel::keep() {
             ts2::diag::warnOnce("graphics options: the screen size could not be saved to userProps.xml");
         }
     }
-    if (display_.fullscreen != displayBefore_.fullscreen || display_.frameLimit != displayBefore_.frameLimit || display_.smoothEdges != displayBefore_.smoothEdges ||
-        display_.ambientOcclusion != displayBefore_.ambientOcclusion || display_.occlusionHalfSize != displayBefore_.occlusionHalfSize ||
-        display_.uiScale != displayBefore_.uiScale || display_.realisticWater != displayBefore_.realisticWater ||
-        display_.realisticSky != displayBefore_.realisticSky || display_.realisticShadows != displayBefore_.realisticShadows || display_.lampShadows != displayBefore_.lampShadows || display_.detailedTrees != displayBefore_.detailedTrees ||
-        display_.terrainDetail != displayBefore_.terrainDetail || display_.backgroundRate != displayBefore_.backgroundRate) {
+    Display before = displayBefore_;
+    before.width = display_.width;
+    before.height = display_.height;
+    if (display_ != before) {
         if (!ts2::content::saveNeoProps(userFolder_, {{kFullscreenKey, {display_.fullscreen ? "true" : "false", true}},
                                                       {kFrameLimitKey, {std::to_string(display_.frameLimit), false}},
                                                       {kSmoothEdgesKey, {std::to_string(display_.smoothEdges), false}},

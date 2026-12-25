@@ -54,7 +54,7 @@ bool Game::bugBoxEvent(int x, int y) {
     return true;
 }
 
-// A script's progress window (nUI.OpenProgressDialog and the two beside it).
+// A script's progress window (nUI.OpenProgressDialog).
 bool Game::changeProgressWindow(const ts2::sim::World::ProgressWindow& change) {
     using Do = ts2::sim::World::ProgressWindow::Do;
     if (change.action == Do::ShowControl) {

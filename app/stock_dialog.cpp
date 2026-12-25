@@ -97,7 +97,7 @@ void StockDialog::enableButtons(ts2::ui::Screen& screen) {
     screen.setEnabled(screen.find(root_, kOk), !(kind_ == Kind::TakeOut ? left_ : right_).goods.empty());
 }
 
-// The next one is then chosen, or the one before after the last.
+// The next one is chosen then, or the last one when none follows.
 void StockDialog::move(ts2::ui::Screen& screen, Grid& from, Grid& to) {
     const std::size_t at = *from.chosen;
     to.goods.push_back(from.goods[at]);

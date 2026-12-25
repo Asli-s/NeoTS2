@@ -35,8 +35,7 @@ bool Execution::findLocationFor(const bhav::Instruction& in, Frame& f) {
     if (placed == nullptr) {
         throw Stop{Outcome::Error, "no object to place", std::to_string(placedId)};
     }
-    // One already going stays where it is. An arriving witch's script puts away the broom it has just
-    // removed, and goes on.
+    // An object already going stays where it is.
     if (placed->removed || placed->removing || placed->deleting) {
         return false;
     }

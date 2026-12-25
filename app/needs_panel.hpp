@@ -13,10 +13,8 @@
 
 namespace app {
 
-// The live panel's needs: one bar per need, laid out for the Sim (see needsLayout). Each bar is
-// coloured from the game's bar gradient by the need's value. A bar is repainted only when its colour
-// row changes. Arrows beside a bar show how fast its need is rising or falling (see NeedTrend). A
-// need's name has a popup about it. Pets have names and popups of their own.
+// The live panel's needs, one bar each, laid out for the Sim (see needsLayout). Arrows beside a bar
+// show how fast its need rises or falls (see NeedTrend).
 class NeedsPanel {
 public:
     // `content` is the loaded needs script's root window. `pets` lays it out for pets.

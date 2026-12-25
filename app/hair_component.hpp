@@ -54,9 +54,7 @@ public:
     // The open outfit's hair, when `window` is the delete button.
     std::optional<ts2::scenegraph::Link> toDelete(const ts2::ui::Screen& screen, int window) const;
 
-    // Back to the everyday outfit, as the page is left.
     void openEveryday(ts2::ui::Screen& screen);
-    // The outfit category whose hair shows marked.
     std::uint32_t outfit() const { return outfit_; }
 
     const std::string& hairTone() const { return workingTone_; }
@@ -76,6 +74,7 @@ private:
     void openOutfit(ts2::ui::Screen& screen, std::uint32_t category);
     void listHairs();
     std::optional<ts2::scenegraph::Link>& openSlot();
+    const std::optional<ts2::scenegraph::Link>& openSlot() const;
 
     int component_ = -1;
     Source source_;

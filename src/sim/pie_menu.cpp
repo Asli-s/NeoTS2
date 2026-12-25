@@ -219,8 +219,7 @@ std::optional<QueuedInteraction> queuedChoice(CodeSource& code, const World& wor
     queued.args = choice.params;
     queued.source = QueuedInteraction::Source::Player;
     queued.name = choice.name;
-    // Line flag 0x8000 shows it nested in the queue.
-    queued.nested = line != nullptr && (line->flags & 0x8000) != 0;
+    queued.nested = line != nullptr && (line->flags & kNested) != 0;
     if (line != nullptr) {
         queued.lineFlags = line->flags;
         queued.attenuationCode = line->attenuationCode;
@@ -348,7 +347,6 @@ void offerJoin(Vm& vm, CodeSource& code, SimObject& sim, const SimObject& other,
     const SimObject* object = running && !running->ownTree && vm.world() != nullptr ? vm.world()->find(running->object) : nullptr;
     const auto found = object != nullptr ? interactionsOf(code, *object) : ObjectInteractions{};
     const ttab::Interaction* doing = found.table ? ttab::find(*found.table, running->index) : nullptr;
-    // Ids above 0x7FFF can't be named by scripts or the queue.
     if (doing == nullptr || (doing->flags & kJoinable) == 0 || doing->joiningIndex < 0 || doing->joiningIndex > 0x7FFF) {
         return;
     }
@@ -359,7 +357,6 @@ void offerJoin(Vm& vm, CodeSource& code, SimObject& sim, const SimObject& other,
     }
 }
 
-// What the menu cheats add to a Sim's menu (see World::menuCheats).
 void offerCheats(Vm& vm, SimObject& object, PieMenu& menu) {
     const World* world = vm.world();
     if (world == nullptr || !object.isPerson()) {

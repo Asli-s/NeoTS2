@@ -17,9 +17,8 @@
 
 namespace app {
 
-// "Adopt a Pet" (Dialog type 0x38, UI script 0xFEED8005): the pets waiting for a home by kind, large
-// dogs, small dogs and cats, with the chosen one's fee, traits and what it has learned. The player can
-// give it another first name.
+// "Adopt a Pet" (Dialog type 0x38, UI script 0xFEED8005): the pets waiting for a home, by kind. The
+// player can give the chosen one another first name.
 class AdoptPetDialog {
 public:
     struct Pet {
@@ -51,7 +50,7 @@ public:
 
     // True when the click answers the window. `answer` then holds the choice, or nothing for Cancel.
     bool clicked(ts2::ui::Screen& screen, int window, std::optional<Answer>& answer);
-    // The mouse and keys of the name, the command list and the scroll bar. True when one took the event.
+    // True when it took the event.
     bool event(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
     void tick(ts2::ui::Screen& screen, std::uint64_t ms);
 

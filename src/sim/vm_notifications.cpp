@@ -499,14 +499,11 @@ void Execution::scriptNotification(ScriptCall::Text text, Frame& f) {
                               text.priority, text.timeout, 0});
 }
 
-// UI Effect: does something to a window of the game's UI, for the tutorial and the game tips. Byte 0
-// is the effect: 0 presses the button, 1 disables it and 2 enables it, 5 puts it back as it was, 3
-// points a bouncing arrow at it (at no window: takes the arrow away), 4 runs the tree in bytes 8-9
-// on me when the player clicks it, 7 stops waiting for clicks, 9 shows the window and 10 hides it.
-// Only 0 is done, the others are the tutorial's. Bytes 3-4 and 1-2 are entries of STR# 0x96 that give, as text, the id of the
-// window and of the top window it is in. Byte 5 picks each entry's table: bits 2 (window) and 0 (top
-// window) the global one, bits 3 and 1 the semi-global one, else the tree's own. Effect 8 names no
-// window and does nothing yet. It is always true.
+// UI Effect: acts on a window of the game's UI, for the tutorial and the game tips. Byte 0 is the effect. Only
+// 0, which presses the button, is done yet. Bytes 3-4 and 1-2 are entries of STR# 0x96 that give, as text, the
+// id of the window and of the top window it is in. Byte 5 picks each entry's table: bits 2 (window) and 0 (top
+// window) the global one, bits 3 and 1 the semi-global one, else the tree's own. Effect 8 names no window. It
+// is always true.
 bool Execution::uiEffect(const bhav::Instruction& in, Frame& f) {
     constexpr std::uint16_t kWindowIds = 0x96;
     constexpr std::uint8_t kPress = 0, kHudEffect = 8;

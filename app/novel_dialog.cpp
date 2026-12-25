@@ -18,11 +18,11 @@ constexpr int kRows = 3, kPlotGap = 5, kCoverGap = 25, kPickedGap = 28;
 
 constexpr std::uint32_t lastPage(std::uint32_t count, std::uint32_t perPage) { return (count - 1) / perPage; }
 
-} // namespace
-
-int NovelDialog::addCell(ts2::ui::Screen& screen, std::uint32_t script, int area, int x, int y) {
+int addCell(ts2::ui::Screen& screen, std::uint32_t script, int area, int x, int y) {
     return area >= 0 ? screen.load(kScripts, script, x, y, area) : -1;
 }
+
+} // namespace
 
 bool NovelDialog::open(ts2::ui::Screen& screen, int width, int height, PictureOf pictureOf) {
     close(screen);
@@ -143,7 +143,6 @@ bool NovelDialog::clicked(ts2::ui::Screen& screen, int window, std::optional<Ans
     } else if (const std::size_t c = cellOf(coverCells_); c < kCoverPage) {
         cover_ = coverPage_ * kCoverPage + static_cast<std::uint32_t>(c);
     } else if (const std::size_t p = cellOf(pickedCells_); p < picked_.size()) {
-        // A picked picture clicked goes, and the ones after it move up.
         picked_.erase(picked_.begin() + static_cast<std::ptrdiff_t>(p));
     }
     show(screen);

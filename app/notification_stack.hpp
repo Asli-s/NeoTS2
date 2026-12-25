@@ -45,7 +45,7 @@ public:
         std::optional<std::uint32_t> objectType;
     };
     std::optional<Click> clicked(ts2::ui::Screen& screen, int window) const;
-    // Whether a bubble slid in or one on the stack closed since the last call. Each has a sound.
+    // What happened since the last call.
     struct Sounds {
         bool opened = false, closed = false;
     };
@@ -94,7 +94,7 @@ private:
         int topOffset = 8, rightOffset = 10, margin = 3;
     };
     std::optional<Constants> constants_;
-    int top_ = 8;  // where the stack starts
+    int top_ = 8;
 };
 
 } // namespace app

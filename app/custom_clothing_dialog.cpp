@@ -16,7 +16,7 @@ constexpr std::uint32_t kFabricShape = 0xCF090965;
 constexpr std::size_t kTiles = 3;  // on a page
 constexpr std::size_t kPages = ts2::sim::kSewnFabrics / kTiles;
 
-// The windows of a part's row, whose ids count up from the first part's.
+// Window ids of the first part's row. The other parts' follow.
 constexpr std::uint32_t partBox(std::size_t part) { return 0x0001CAEF + static_cast<std::uint32_t>(part) * 0x10000; }  // window id, leakcheck: ok
 constexpr std::uint32_t tileBox(std::size_t tile) { return 0x1000CAEF + static_cast<std::uint32_t>(tile) * 0x10000000; }
 constexpr std::uint32_t tilePicture(std::size_t tile) { return 0x61 + static_cast<std::uint32_t>(tile); }

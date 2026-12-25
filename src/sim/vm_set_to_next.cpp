@@ -255,8 +255,8 @@ bool Execution::setToNext(const bhav::Instruction& in, Frame& f) {
         matches = [category](const SimObject& s) { return s.data[kCategoryField] == category; };
         break;
     }
-    // These work in the game, and none of its scripts asks for them: the next person near the Sim in
-    // temp 0, and the next and the previous object of a linked group.
+    // Not done yet: the next person near the Sim in temp 0, and the next and the previous object of a linked
+    // group.
     case kSearchNearPerson:
     case kSearchNextLinked:
     case kSearchPreviousLinked:

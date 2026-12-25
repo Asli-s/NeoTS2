@@ -44,7 +44,6 @@ public:
     bool open(ts2::ui::Screen& screen, int width, int height, Source source, Shape start);
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return root_ >= 0; }
-    // The face as edited.
     const Shape& face() const { return face_; }
 
     // A released button. The answer once given: true for OK, false for Cancel.

@@ -10,8 +10,8 @@ namespace ts2::render {
 
 namespace {
 
-// How much a lamp's shadows matter now: its brightness and range by how near it is to where the camera looks, or
-// to the nearer half of the way there. Any in view matters more than those out of it.
+// How much a lamp's shadows matter now: its brightness and range by how near it is to where the camera
+// looks.
 float scoreOf(const ShadowLamp& lamp, bool inView, const Vec3& eye, const Vec3& ahead) {
     const Vec3& p = lamp.position;
     if (!(lamp.brightness > 0) || !(lamp.range > kLampNear)) {
@@ -127,7 +127,6 @@ void LampPicks::update(std::span<const ShadowLamp> lamps, const Mat4& viewProjec
         const bool inView = lampInView(lamp, viewProjection);
         float score = scoreOf(lamp, inView, eye, ahead);
         if (score > 0) {
-            // One that casts already is kept until another matters clearly more.
             constexpr float kKept = 1.5f;
             score *= slotOf(lamp.key) != slots_.end() ? kKept : 1;
             ranked.push_back({&lamp, score, inView});

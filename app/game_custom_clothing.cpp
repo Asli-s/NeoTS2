@@ -5,7 +5,7 @@
 
 namespace app {
 
-// The sewing machine's "Custom Clothing" (Dialog type 0x4E). Pauses the game.
+// The sewing machine's "Custom Clothing" (Dialog type 0x4E).
 void Game::updateCustomClothing() {
     auto& world = lotLife_->simulation().world();
     const auto* asked = world.customClothingAsked();

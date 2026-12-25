@@ -22,7 +22,6 @@ constexpr std::pair<std::uint32_t, const char*> kSwatches[] = {{0x8800, "0000000
                                                              {0x8802, "00000003-0000-0000-0000-000000000000"},
                                                              {0x8803, "00000004-0000-0000-0000-000000000000"}};
 constexpr std::uint32_t kCustomSwatch = 0x8804;
-constexpr std::uint32_t kDeleteButton = 0x2CFD6FDC;
 constexpr std::uint32_t kOutfitButtons[] = {0x921BFDA1, 0x921BFDA2, 0x921BFDA3, 0x921BFDA4, 0x921BFDA5, 0x921BFDA6, 0x921BFDB0};
 // The two share one place: the first shows while a hair goes to all outfits, the second otherwise.
 constexpr std::uint32_t kPerOutfit = 0x921BFDB2, kForAllOutfits = 0x921BFDB1;
@@ -92,8 +91,11 @@ void HairComponent::showOutfits(ts2::ui::Screen& screen) {
     }
 }
 
-// The open outfit's slot, by category bit number.
 std::optional<ts2::scenegraph::Link>& HairComponent::openSlot() {
+    return slots_[static_cast<std::size_t>(std::countr_zero(outfit_))];
+}
+
+const std::optional<ts2::scenegraph::Link>& HairComponent::openSlot() const {
     return slots_[static_cast<std::size_t>(std::countr_zero(outfit_))];
 }
 
@@ -210,7 +212,6 @@ void HairComponent::tick(ts2::ui::Screen& screen) {
     }
 }
 
-// The open outfit's hair shows marked.
 void HairComponent::markChosen(ts2::ui::Screen& screen) {
     const auto& chosen = openSlot();
     for (std::size_t at = 0; at < items_.size(); ++at) {
@@ -219,14 +220,13 @@ void HairComponent::markChosen(ts2::ui::Screen& screen) {
             screen.setChecked(button, chosen && i < hairs_.size() && sameHair(hairs_[i], *chosen));
         }
     }
-    if (const int remove = component_ >= 0 ? screen.find(component_, kDeleteButton) : -1; remove >= 0) {
+    if (const int remove = component_ >= 0 ? screen.find(component_, kDeleteCustomButton) : -1; remove >= 0) {
         screen.setVisible(remove, chosen && source_.deletable && source_.deletable(*chosen));
     }
 }
 
 std::optional<ts2::scenegraph::Link> HairComponent::toDelete(const ts2::ui::Screen& screen, int window) const {
-    return component_ >= 0 && screen.find(component_, kDeleteButton) == window ? slots_[static_cast<std::size_t>(std::countr_zero(outfit_))]
-                                                                              : std::nullopt;
+    return component_ >= 0 && screen.find(component_, kDeleteCustomButton) == window ? openSlot() : std::nullopt;
 }
 
 // Only the game's own colours are kept. The everyday hair's version in the new colour goes to the

@@ -339,7 +339,6 @@ std::vector<ImposterBaker::Baked> ImposterBaker::step(std::chrono::nanoseconds b
                 job.putting.get();
             }
             if (job.cutting) {
-                // The slices are known now, so the real shots can start.
                 job.cutting = false;
                 job.next = 0;
                 auto& parts = job.plan->imposter.parts;

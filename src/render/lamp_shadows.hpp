@@ -19,9 +19,8 @@ constexpr std::size_t kShadowLamps = 48;
 constexpr float kLampReach = 7;      // the farthest a lamp's shadows go, in tiles
 
 // How the lamps' views share one texture: `blocks` side by side, each a column of `rows` lamps. A lamp has
-// six views of the building in a row, then six of everything else, then six at half the size of the
-// building with its windows open. A lot with many lamps gets smaller views. Below them are the views of
-// single Sims.
+// six views of the building, six of everything else, then six at half size with the windows open. Below
+// them are the views of single Sims.
 constexpr std::size_t kShadowSims = 16, kSimLamps = 4;  // the Sims with views of their own, and from how many lamps each
 struct LampLayout {
     static constexpr std::size_t kViews = 18;
@@ -45,8 +44,7 @@ struct LampLayout {
 };
 LampLayout lampLayout(std::size_t lamps);
 
-// The lamps casting shadows now. One keeps its place, also out of view, until another needs it more. One
-// that comes in or goes out fades, so its shadows don't pop.
+// The lamps casting shadows now. One keeps its place until another needs it more, and fades in and out.
 class LampPicks {
 public:
     struct Slot {
@@ -55,11 +53,11 @@ public:
         bool used = false;
         bool ready = false;  // its views are drawn, until then nothing of it shows
         bool inView = false;
-        bool close = false;  // among the few that matter most
+        bool close = false;
     };
-    // `viewProjection` and `eye` are the camera's, looking along `ahead`. `seconds` have passed since the last call.
+    // `seconds` have passed since the last call.
     void update(std::span<const ShadowLamp> lamps, const Mat4& viewProjection, const Vec3& eye, const Vec3& ahead, float seconds);
-    // A lamp's views are drawn. One out of view shows fully at once.
+    // One out of view shows fully at once.
     void setReady(std::size_t slot);
     void clear() { slots_ = {}; }
     [[nodiscard]] const std::array<Slot, kShadowLamps>& slots() const { return slots_; }
@@ -85,7 +83,7 @@ public:
     void update(std::span<const Sim> sims);
     void clear() { places_ = {}; }
     [[nodiscard]] const std::array<Sim, kShadowSims>& places() const { return places_; }
-    [[nodiscard]] int placeOf(std::uint32_t key) const;  // -1 for none
+    [[nodiscard]] int placeOf(std::uint32_t key) const;
 
 private:
     std::array<Sim, kShadowSims> places_{};
@@ -106,7 +104,7 @@ struct CloseView {
     std::array<Vec3, 3> rows{};
 };
 std::optional<CloseView> closeView(const ShadowLamp& lamp, const Vec3& low, const Vec3& high);
-// Whether a box can reach into that side's view. It may say so of one that just misses it.
+// Whether a box can reach into that side's view, with some room to spare.
 bool lampFaces(const ShadowLamp& lamp, int face, const Vec3& low, const Vec3& high);
 
 constexpr std::size_t kWindowViews = 5;  // a lamp's views but the one up

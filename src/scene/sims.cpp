@@ -1588,12 +1588,11 @@ std::string dashedGuid(const std::string& guid) {
 
 std::string overlayPictureName(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const std::string& family,
                                const std::string& hairTone, std::uint32_t species) {
-    constexpr std::uint32_t kLargeDog = 2, kSmallDog = 4, kCat = 8;
     const CatalogPart* part = overlayOfTone(catalog, kTextureOverlayType, family, age, gender, species, hairTone);
     if (part == nullptr) {
         part = overlayOfTone(catalog, kMeshOverlayType, family, age, gender, species, hairTone);
     }
-    const char* speciesWord = species == kLargeDog ? "dog" : species == kSmallDog ? "smalldog" : species == kCat ? "cat" : "";
+    const char* speciesWord = species == kDogSpecies ? "dog" : species == kSmallDogSpecies ? "smalldog" : species == kCatSpecies ? "cat" : "";
     const char* ageWord = age == kToddlerAge ? "toddler" : age == kChildAge ? "child" : age == kTeenAge ? "teen" : age == kAdultAge ? "adult"
                         : age == kElderAge ? "elder" : age == kYoungAdultAge ? "youngadult" : nullptr;
     const char* genderWord = gender == 1 ? "female" : gender == 2 ? "male" : nullptr;

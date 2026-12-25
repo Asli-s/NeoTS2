@@ -253,15 +253,87 @@ constexpr std::uint16_t kDialogOpcode = 0x0024;
 constexpr std::uint16_t kCameraControlOpcode = 0x0023;
 constexpr std::uint16_t kUiEffectOpcode = 0x0022;
 // Dialog types (byte 5).
-constexpr std::uint8_t kTextNotification = 0x08, kStopNotification = 0x09, kModifyNotification = 0x0A,
-                       kAppendNotification = 0x1C, kTutorialTasks = 0x12, kTutorialNext = 0x16, kTutorialNextModal = 0x19,
-                       kHint = 0x39, kSetBabyName = 0x17, kPhoneInvite = 0x06, kDestinationPicker = 0x1E, kGraveDestinationPicker = 0x1D, kAnyLotPicker = 0x44,
-                       kCommunityLotShop = 0x25, kVacationHomeShop = 0x43, kOwnLotPicker = 0x27, kLotTransfer = 0x26,
-                       kObjectTypePicker = 0x34, kChangeAppearance = 0x15, kPlanOutfit = 0x11,
-                       kSimPicker = 0x46, kSimList = 0x07, kSitterPicker = 0x05, kTripPlanner = 0x45, kLodgingPicker = 0x47, kHoneymoonPlanner = 0x4C, kVacationBenefits = 0x4A, kChooseAspiration = 0x18, kChooseTurnOns = 0x22, kSetPrice = 0x28, kSetWage = 0x30, kChangeMajor = 0x1A, kBuyGroceries = 0x0E, kBuyShopFood = 0x2A, kPayReaper = 0x1B, kPayMatchmaker = 0x1F, kRestaurantMenu = 0x33, kLeftovers = 0x42, kMagazineRack = 0x0B, kVideoGameRack = 0x0D, kShopMagazineRack = 0x2B, kShopVideoGameRack = 0x2D, kNaming = 0x54, kProductNaming = 0x23, kNovel = 0x53, kBugBox = 0x51, kSong = 0x52, kSpellbook = 0x55, kFoodContest = 0x4F, kBusinessInfo = 0x2F, kStockFridge = 0x3F, kStockJuicer = 0x41, kGiveGift = 0x40, kHireSims = 0x24, kJobOffer = 0x32, kBusinessOutfit = 0x29, kSuggestOutfit = 0x31, kBuyClothes = 0x10, kShopForClothes = 0x2E, kBuyJewelry = 0x0C, kShopForJewelry = 0x2C, kBuyCollar = 0x36, kSewClothes = 0x4D, kSewCustom = 0x4E, kTryOn = 0x14,
-                       kGiveUpPet = 0x37, kAdoptPet = 0x38, kMakeShopPet = 0x3A, kChangeBreed = 0x3C, kPhotoOrganizer = 0x48, kPhotoAlbum = 0x49,
-                       kGroups = 0x20, kPickGroup = 0x21, kFindRoommate = 0x56, kRegisterBreed = 0x3D, kPetLook = 0x3B, kCagePet = 0x3E,
-                       kMessage = 0x00, kYesNo = 0x01, kYesNoCancel = 0x02, kMessageNoTimeout = 0x04;
+constexpr std::uint8_t kMessage = 0x00;
+constexpr std::uint8_t kYesNo = 0x01;
+constexpr std::uint8_t kYesNoCancel = 0x02;
+constexpr std::uint8_t kMessageNoTimeout = 0x04;
+constexpr std::uint8_t kSitterPicker = 0x05;
+constexpr std::uint8_t kPhoneInvite = 0x06;
+constexpr std::uint8_t kSimList = 0x07;
+constexpr std::uint8_t kTextNotification = 0x08;
+constexpr std::uint8_t kStopNotification = 0x09;
+constexpr std::uint8_t kModifyNotification = 0x0A;
+constexpr std::uint8_t kMagazineRack = 0x0B;
+constexpr std::uint8_t kBuyJewelry = 0x0C;
+constexpr std::uint8_t kVideoGameRack = 0x0D;
+constexpr std::uint8_t kBuyGroceries = 0x0E;
+constexpr std::uint8_t kBuyClothes = 0x10;
+constexpr std::uint8_t kPlanOutfit = 0x11;
+constexpr std::uint8_t kTutorialTasks = 0x12;
+constexpr std::uint8_t kTryOn = 0x14;
+constexpr std::uint8_t kChangeAppearance = 0x15;
+constexpr std::uint8_t kTutorialNext = 0x16;
+constexpr std::uint8_t kSetBabyName = 0x17;
+constexpr std::uint8_t kChooseAspiration = 0x18;
+constexpr std::uint8_t kTutorialNextModal = 0x19;
+constexpr std::uint8_t kChangeMajor = 0x1A;
+constexpr std::uint8_t kPayReaper = 0x1B;
+constexpr std::uint8_t kAppendNotification = 0x1C;
+constexpr std::uint8_t kGraveDestinationPicker = 0x1D;
+constexpr std::uint8_t kDestinationPicker = 0x1E;
+constexpr std::uint8_t kPayMatchmaker = 0x1F;
+constexpr std::uint8_t kGroups = 0x20;
+constexpr std::uint8_t kPickGroup = 0x21;
+constexpr std::uint8_t kChooseTurnOns = 0x22;
+constexpr std::uint8_t kProductNaming = 0x23;
+constexpr std::uint8_t kHireSims = 0x24;
+constexpr std::uint8_t kCommunityLotShop = 0x25;
+constexpr std::uint8_t kLotTransfer = 0x26;
+constexpr std::uint8_t kOwnLotPicker = 0x27;
+constexpr std::uint8_t kSetPrice = 0x28;
+constexpr std::uint8_t kBusinessOutfit = 0x29;
+constexpr std::uint8_t kBuyShopFood = 0x2A;
+constexpr std::uint8_t kShopMagazineRack = 0x2B;
+constexpr std::uint8_t kShopForJewelry = 0x2C;
+constexpr std::uint8_t kShopVideoGameRack = 0x2D;
+constexpr std::uint8_t kShopForClothes = 0x2E;
+constexpr std::uint8_t kBusinessInfo = 0x2F;
+constexpr std::uint8_t kSetWage = 0x30;
+constexpr std::uint8_t kSuggestOutfit = 0x31;
+constexpr std::uint8_t kJobOffer = 0x32;
+constexpr std::uint8_t kRestaurantMenu = 0x33;
+constexpr std::uint8_t kObjectTypePicker = 0x34;
+constexpr std::uint8_t kBuyCollar = 0x36;
+constexpr std::uint8_t kGiveUpPet = 0x37;
+constexpr std::uint8_t kAdoptPet = 0x38;
+constexpr std::uint8_t kHint = 0x39;
+constexpr std::uint8_t kMakeShopPet = 0x3A;
+constexpr std::uint8_t kPetLook = 0x3B;
+constexpr std::uint8_t kChangeBreed = 0x3C;
+constexpr std::uint8_t kRegisterBreed = 0x3D;
+constexpr std::uint8_t kCagePet = 0x3E;
+constexpr std::uint8_t kStockFridge = 0x3F;
+constexpr std::uint8_t kGiveGift = 0x40;
+constexpr std::uint8_t kStockJuicer = 0x41;
+constexpr std::uint8_t kLeftovers = 0x42;
+constexpr std::uint8_t kVacationHomeShop = 0x43;
+constexpr std::uint8_t kAnyLotPicker = 0x44;
+constexpr std::uint8_t kTripPlanner = 0x45;
+constexpr std::uint8_t kSimPicker = 0x46;
+constexpr std::uint8_t kLodgingPicker = 0x47;
+constexpr std::uint8_t kPhotoOrganizer = 0x48;
+constexpr std::uint8_t kPhotoAlbum = 0x49;
+constexpr std::uint8_t kVacationBenefits = 0x4A;
+constexpr std::uint8_t kHoneymoonPlanner = 0x4C;
+constexpr std::uint8_t kSewClothes = 0x4D;
+constexpr std::uint8_t kSewCustom = 0x4E;
+constexpr std::uint8_t kFoodContest = 0x4F;
+constexpr std::uint8_t kBugBox = 0x51;
+constexpr std::uint8_t kSong = 0x52;
+constexpr std::uint8_t kNovel = 0x53;
+constexpr std::uint8_t kNaming = 0x54;
+constexpr std::uint8_t kSpellbook = 0x55;
+constexpr std::uint8_t kFindRoommate = 0x56;
 constexpr std::uint8_t kCloseBox = 0x80;  // byte 7: a close box in place of OK (not shown yet)
 // Pickers, which list the stack object's object arrays.
 constexpr std::uint8_t kPickerDialogs[] = {0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0F, 0x21, 0x33, 0x34, 0x46};
@@ -321,8 +393,7 @@ constexpr std::uint8_t kArraySortAscending = 13;
 constexpr std::uint8_t kNoOpGenericCalls[] = {
     0x01, 0x03, 0x18, 0x1C, 0x1E, 0x1F, 0x2A, 0x2C, 0x33, 0x3F, 0x48,
 };
-// Generic calls the game has and this engine doesn't yet: turning a vampire's (0x45) and a werewolf's
-// (0x4D) look on or off, and 0x0C and 0x4B, which no script of the game uses.
+// Generic calls not done yet: a vampire's look (0x45), a werewolf's look (0x4D), 0x0C and 0x4B.
 constexpr std::uint8_t kMissingGenericCalls[] = {0x0C, 0x45, 0x4B, 0x4D};
 // Generic call 0x1D waits for the character of the neighbor in temp 0 to load (see loadCharacter).
 constexpr std::uint8_t kLoadCharacterGenericCall = 0x1D;
@@ -1243,7 +1314,7 @@ public:
     // route it was started inside of goes on. endAside ends a step-aside, its route below going on.
     void releaseWait(RouteBlock& block);
     void dropWalk(SimObject& sim);
-    // Ends my walk or turn where I am, as when I start over. With `fades` the walk's clips fade out.
+    // Ends my walk or turn where I am. With `fades` the walk's clips fade out.
     void leaveRoute(SimObject& sim, bool fades);
     void endAside(Walking& walk);
     bool stepAside(SimObject& sim, Walking& walk, const SimObject& other);

@@ -45,7 +45,6 @@ struct RecolourStrip {
 class RecolourCatalog {
 public:
     void add(RecolourMaterial material);
-    // Takes out the materials of a Downloads package.
     void removeCustom(const std::filesystem::path& package);
     // The recolour material for this model, subset and material (names in any case), or null.
     [[nodiscard]] const RecolourMaterial* find(const std::string& model, const std::string& subset, const std::string& name) const;

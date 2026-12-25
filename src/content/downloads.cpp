@@ -56,8 +56,8 @@ std::mutex& sharedLock() {
     return lock;
 }
 
-// What the player chose, and what deleteDownload did to it since. `readAgain` chooses the same
-// again, as a deleted package may have overridden resources the shared packages no longer know.
+// `readAgain` chooses the same again after a deletion, as the deleted package may have overridden
+// other resources.
 struct Choice {
     std::mutex lock;
     std::uint64_t number = 1;

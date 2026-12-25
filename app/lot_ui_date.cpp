@@ -13,7 +13,7 @@ namespace app {
 
 namespace {
 
-// The Sim on the lot that is a neighbor, 0 when that neighbor isn't here.
+// 0 when that neighbor isn't on the lot.
 std::int16_t simOfNeighbor(ts2::sim::World& world, std::int16_t neighbor) {
     std::int16_t found = 0;
     if (neighbor != 0) {

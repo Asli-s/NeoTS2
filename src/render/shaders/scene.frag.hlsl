@@ -316,7 +316,7 @@ cbuffer SimLamps : register(b3, space3) {
     float4 simMap;         // x: the texels a side of each, y: where they start down the lamps' map, zw: that map's size
 };
 
-// Each pixel of a two by two block looks up other taps, and the block shares what they find (see acrossBlock).
+// Each pixel of a two by two block looks up other taps, and acrossBlock shares what they find.
 static float lampBlockPart = 0;             // which of the four it is
 static float4 lampBlockTurn = float4(1, 0, 0, 1);  // its taps' turn
 
@@ -345,11 +345,10 @@ bool inHole() {
     return wallMask.w > 1.1 && wallMask.w < 1.4;
 }
 
-// Not in the original game: how much of lamp i's light things hold back from a surface at `world` facing
-// `normal`, the lamp being `away` along `toLamp`. A lamp shines from all of its shade, so a shadow is sharp
-// where it starts and dissolves farther from what casts it, over at most `most` texels. None where the building is between them (see renderer_lamp_shadows.cpp).
-// y: how much of its light comes in through a window there, looked up with `windows` only. `own` is the
-// Sim's own view from the lamp, -1 for none. z: how much of the lamp the building leaves in sight.
+// Not in the original game: how much of lamp i's light things hold back from a surface at `world`, none
+// where the building is between them (see renderer_lamp_shadows.cpp). y: how much of it comes in through a
+// window there. z: how much of the lamp the building leaves in sight. `most` is the widest soft edge in
+// texels, and `own` the Sim's own view from the lamp, -1 for none.
 float3 lampBlocked(int i, float3 world, float3 normal, float3 toLamp, float away, float facing, float most, bool windows, bool shadows, int own) {
     const float kNear = 0.12, kScale = 0.88, kLampSize = 0.16;
     const float size = lampMap.x;
@@ -397,7 +396,6 @@ float3 lampBlocked(int i, float3 world, float3 normal, float3 toLamp, float away
         const bool onFloor = normal.z > 0.5;
         const float hidden = inHole() ? 1 : saturate((w - wall - (onFloor ? 0.02 : 0.06 + min(texel / max(facing, 0.05), 0.5))) * (onFloor ? 30 : 8));
         [branch] if (hidden > 0) {
-            // Its edges are softer the farther behind the window it falls.
             const float half = size * 0.5, soft = clamp(0.4 * (w - wall) / wall / (texel * 2), 2, half * 0.035);
             const float2 place = tile * size + float2(12 - face + fmod(face, 3) * 0.5, floor(face / 3) * 0.5) * size;
             // Looked up farther off a wall the light grazes, or the coarse depth of its own face shows as teeth.
@@ -471,10 +469,10 @@ float3 lampBlocked(int i, float3 world, float3 normal, float3 toLamp, float away
     return float3(open * shaded, window * (1 - shaded), open);
 }
 
-// The light of the picked lamps in skinLight.w that things hold back from a surface, and `all` of what
-// they would give it, `given` being all the light it has and `mapped` what lamps have in its light map.
-// `added` is what lamps throw on it through windows, for a light map the brightest of them in its units, and
-// `beams` what spot lights then fill of what is left up to full light. A light map's lamps light floors and walls farther than things, and more evenly.
+// The picked lamps' light that things hold back from a surface, and `all` they would give it. `given` is all
+// the light it has, `mapped` the lamps' part of its light map. `added` is what comes through windows, for a
+// light map the brightest of them in its units, and `beams` what spot lights fill of the rest. A light map's
+// lamps light floors and walls farther than things, and more evenly.
 float3 lampsHeldBack(float3 world, float3 normal, float3 given, float3 mapped, bool inLightMap, bool outdoors, out float3 all, out float3 added, out float3 beams) {
     all = float3(0, 0, 0);
     added = float3(0, 0, 0);
@@ -768,9 +766,6 @@ struct Input {
     bool front : SV_IsFrontFace;
 };
 
-// The light of the lights lit per pixel, as the game's pixel shader adds it to the vertices': the
-// normal from the normal map (normalized, straight out without one) against each light's
-// interpolated tangent-space vector, clamped, times the light's colour.
 static float sunSeen = 1;  // how much of the sun reaches this point
 
 // How much of light k the sun leaves here (pixelLightColors w is 1 for the sun).
@@ -778,6 +773,9 @@ float reaching(int k) {
     return pixelLightColors[k].w > 0.5 ? sunSeen : 1;
 }
 
+// The light of the lights lit per pixel, as the game's pixel shader adds it to the vertices': the
+// normal from the normal map (normalized, straight out without one) against each light's
+// interpolated tangent-space vector, clamped, times the light's colour.
 float3 normalMappedLight(Input input) {
     const float3 n = normalMapped > 0.5 ? normalize(normalTexture.Sample(normalSampler, input.uv).xyz * 2 - 1) : float3(0, 0, 1);
     float3 sum = saturate(dot(n, input.lightVector0)) * pixelLightColors[0].rgb * reaching(0);

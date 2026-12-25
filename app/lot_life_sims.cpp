@@ -834,8 +834,8 @@ void LotLife::buildNewAges(ts2::scene::Scene& scene) {
             }
             sim->wornOutfit = sim->personData[kCurrentOutfit];
             wearNewBody(scene, actor, std::move(built), look, ts2::scene::simSlotBones(assets_, *file), ts2::scene::simSlotBones(assets_, *file, true));
-            if (std::ranges::find(agedSims_, sim->id) == agedSims_.end()) {
-                agedSims_.push_back(sim->id);
+            if (std::ranges::find(stalePortraits_, sim->id) == stalePortraits_.end()) {
+                stalePortraits_.push_back(sim->id);
             }
         } catch (const std::exception& ex) {
             ts2::diag::warning(std::format("Sim {} keeps its body: its new age can't be built: {}", sim->id, ex.what()));
@@ -851,15 +851,15 @@ std::optional<std::int16_t> LotLife::takeStalePortrait() {
     auto& world = sim_->world();
     for (const std::uint32_t guid : world.takeNewPictures()) {
         const auto* sim = world.nextAfter(0, [&](const ts2::sim::SimObject& o) { return o.isPerson() && o.definition.guid() == guid; });
-        if (sim != nullptr && std::ranges::find(agedSims_, sim->id) == agedSims_.end()) {
-            agedSims_.push_back(sim->id);
+        if (sim != nullptr && std::ranges::find(stalePortraits_, sim->id) == stalePortraits_.end()) {
+            stalePortraits_.push_back(sim->id);
         }
     }
-    if (agedSims_.empty()) {
+    if (stalePortraits_.empty()) {
         return std::nullopt;
     }
-    const std::int16_t sim = agedSims_.front();
-    agedSims_.erase(agedSims_.begin());
+    const std::int16_t sim = stalePortraits_.front();
+    stalePortraits_.erase(stalePortraits_.begin());
     return sim;
 }
 
@@ -1491,7 +1491,7 @@ bool LotLife::failSurgery(const ts2::sim::SimObject& sim) {
     if (!shape || !wearReshapedFace(sim.id, shape, true)) {
         return false;
     }
-    agedSims_.push_back(sim.id);
+    stalePortraits_.push_back(sim.id);
     return true;
 }
 
@@ -2297,9 +2297,9 @@ std::optional<LotLife::CollarPicturePet> LotLife::addCollarPicturePet(ts2::scene
     }
 }
 
-std::string LotLife::collarPictureName(const ts2::scenegraph::Link& collar) {
+std::string LotLife::petOverlayPictureName(const ts2::scenegraph::Link& overlay) {
     constexpr std::uint32_t kAdult = 8;
-    const auto* part = ts2::scene::findPart(outfitCatalog_.get(), collar);
+    const auto* part = ts2::scene::findPart(outfitCatalog_.get(), overlay);
     if (part == nullptr) {
         return {};
     }
@@ -2578,7 +2578,6 @@ std::optional<ts2::scene::Actor> LotLife::addPhotoSim(ts2::scene::Scene& scene, 
     return copyDrawnSim(scene, simId, kPeopleParts, place);
 }
 
-// The parts `parts` of a Sim as drawn now.
 std::optional<ts2::scene::Actor> LotLife::copyDrawnSim(ts2::scene::Scene& scene, std::int16_t simId, std::uint32_t parts,
                                                        const ts2::scene::Transform& place) {
     const auto found = std::find_if(scene.actors.begin(), scene.actors.end(),

@@ -12,7 +12,7 @@ namespace ts2::sim {
 
 // The lot description's types that decide who can move in.
 namespace lot_type {
-constexpr std::uint8_t kCommunity = 1, kDorm = 2, kGreekHouse = 3, kHotel = 5, kApartments = 8, kApartment = 9;
+constexpr std::uint8_t kResidential = 0, kCommunity = 1, kDorm = 2, kGreekHouse = 3, kHotel = 5, kApartments = 8, kApartment = 9;
 }
 
 // A household living on a lot, as one from the family bin meets it.

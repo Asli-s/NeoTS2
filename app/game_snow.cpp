@@ -308,7 +308,7 @@ void Game::layLotSnow(const ts2::scene::SnowState& state) {
         const auto places = lotSnowPlaces(lotContent_, world, realisticPonds_);
         if (snow_.thinMaterial < 0) {
             ts2::scene::Material thin;
-            thin.name = "lot snow";
+            thin.name = kLotSnow;
             thin.alpha = ts2::scene::AlphaMode::Blend;
             thin.layer = ts2::scene::kThinSnowLayer;
             ts2::scene::Material deep;

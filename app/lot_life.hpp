@@ -163,7 +163,7 @@ public:
     // A Sim whose portrait is out of date, to draw it again: it got its new age's body, as the game
     // keeps a portrait for each life stage, or a script asked for it. Nullopt when there is none.
     std::optional<std::int16_t> takeStalePortrait();
-    // Whether a Sim's look is still to change: a script asked for it, or its new clothes are being made.
+    // True while a new look is asked for or being made.
     [[nodiscard]] bool lookPending(const ts2::sim::SimObject& sim) const;
     // Turns Create a Sim's podium (an object) and what stands on it by `radians`, on top of earlier turns.
     void turnPlatform(std::int16_t object, float radians) { platformTurns_[static_cast<std::uint32_t>(object)].add(radians, drawnMs()); }
@@ -396,7 +396,7 @@ public:
     double seconds() const { return drawnMs() / 1000.0; }
 
     ts2::sim::LotSimulation& simulation() { return *sim_; }
-    // The catalog's bins, null while they are still being read.
+    // Null while they are still being read.
     const ts2::scene::CatalogBins* catalogBins() const {
         const bool read = catalogBins_.valid() && catalogBins_.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
         return read ? &catalogBins_.get() : nullptr;
@@ -478,7 +478,6 @@ public:
     // What the sledgehammer takes with `object`: every elevator above and below an elevator, else just
     // the object.
     std::vector<std::uint32_t> smashedWith(std::uint32_t object);
-    // Whether the game lets `object` be deleted.
     bool handDeletable(std::uint32_t object);
     // Moves `object` to `spot`, with what sits in its slots.
     void handMove(std::uint32_t object, const HandSpot& spot);
@@ -800,7 +799,6 @@ public:
     const std::vector<std::size_t>& relitInstances() const { return relit_; }
     // The lot instances whose shape colour the last update changed (see Renderer::setShapeColor).
     const std::vector<std::size_t>& shapeColored() const { return shapeColored_; }
-    // The lot instances that are see-through only because the camera is near them.
     const std::vector<std::size_t>& fadedNearCamera() const { return fadedNearCamera_; }
     const std::vector<std::size_t>& shaded() const { return shaded_; }
     // The lot instances the last update took out of reflections or gave back (see Renderer::setNoReflection).
@@ -829,9 +827,9 @@ public:
     // colour of their own are left out.
     std::vector<ts2::scenegraph::Link> appearanceHairs(const AppearanceHairs& sim, const std::string& tone, bool onlyTone,
                                                        std::uint32_t category = 0x1);
-    // Parts are 4 top, 8 body, 16 bottom.
     // The clothing bins' parts in the game's order.
     const std::vector<const ts2::scene::CatalogPart*>& clothing();
+    // Parts are 4 top, 8 body, 16 bottom.
     std::vector<ts2::scenegraph::Link> clothingPieces(const AppearanceHairs& sim, std::uint32_t part, std::uint32_t category);
     std::vector<ts2::scene::SimTemplate> headBinTemplates(std::uint32_t age, std::uint32_t gender, const std::string& skinTone);
     std::vector<ts2::scene::SimTemplate> simBinTemplates(std::uint32_t age, std::uint32_t gender);
@@ -879,7 +877,6 @@ public:
     // The overlay families the Sim's everyday face wears (the face picked since the lot was saved, else
     // its character file's), as the catalog keeps GUIDs. Jewelry is left out.
     std::vector<std::string> appearanceWornOverlays(const AppearanceHairs& sim);
-    // The hair tone of the face a Sim like `sim` wears now.
     std::string wornFaceTone(const AppearanceHairs& sim);
     // The jewelry of any of `bins` the Sim's household owns that fits it in an outfit category, one
     // piece a family where it first comes.
@@ -909,7 +906,7 @@ public:
     std::filesystem::path deletablePackage(const ts2::scenegraph::Link& part);
     std::filesystem::path deletableOverlay(const std::string& family);
     std::filesystem::path deletableSkin(const std::string& family);
-    // Forgets the parts of a package that was deleted, and returns them.
+    // Returns the parts dropped.
     std::vector<ts2::scene::CatalogPart> dropDownload(const std::filesystem::path& package);
     // The version of `hair` a Sim like `sim` wears in outfit `category` with hair colour `tone` (see
     // ts2::scene::outfitHair).
@@ -985,7 +982,6 @@ public:
         std::uint32_t guid = 0;
     };
     std::vector<ChangedLook> changedLooks();
-    // See ts2::sim::reshapedCharacterFile.
     std::vector<std::uint8_t> reshapedCharacterFile(std::span<const std::uint8_t> characterFile, const ts2::sim::MadeLookParts& parts) {
         return ts2::sim::reshapedCharacterFile(assets_, outfitCatalog_.get(), characterFile, parts);
     }
@@ -1007,9 +1003,8 @@ public:
         std::string pose;
     };
     std::optional<CollarPicturePet> addCollarPicturePet(ts2::scene::Scene& scene, const ts2::scenegraph::Link& collar);
-    // The same for a whole pet standing in a look of its own.
+    // A whole pet standing in `look`.
     std::optional<CollarPicturePet> addPetLookSim(ts2::scene::Scene& scene, const ts2::sim::PetLook& look);
-    // A pet's look as it is now, as its character file or the lot has it.
     std::optional<ts2::sim::PetLook> petLook(std::int16_t neighbor);
     // Gives a pet a new look: its body on the lot, its genes and, once the lot is saved, its character
     // file. False when it can't be made.
@@ -1027,7 +1022,7 @@ public:
     std::string petOverlayName(const std::string& family);
     std::optional<ts2::scenegraph::Link> petOverlayPart(const std::string& family);
     // The name a collar's or marking's picture has in the game's picture cache, empty for one the catalog lacks.
-    std::string collarPictureName(const ts2::scenegraph::Link& collar);
+    std::string petOverlayPictureName(const ts2::scenegraph::Link& overlay);
     // Puts the model of object type `guid` (its list 0x85 entry `named`, else its own) into `scene`
     // at the origin without shadows, for its catalog picture. Nullopt when it has no model or the
     // light rig can't be read. Take it out with removeObjectPicture.
@@ -1048,7 +1043,7 @@ public:
     std::optional<ObjectPicture> addStoredPicture(ts2::scene::Scene& scene, std::uint32_t archive, std::int16_t owner);
     // The same for an awning, shown as two tiles of its end piece `cap` back to back.
     std::optional<ObjectPicture> addAwningPicture(ts2::scene::Scene& scene, const std::string& cap);
-    // The same for a dormer's catalog picture, by its model.
+    // For a dormer's catalog picture.
     std::optional<ObjectPicture> addDormerPicture(ts2::scene::Scene& scene, const std::string& name);
     // The same for the foundation, deck or stage kind with catalog key `key`, shown as one tile of it
     // with the post a raised deck stands on.
@@ -1105,7 +1100,7 @@ public:
     // Sews clothes of a player's own design and keeps the outfit in Downloads, where the game looks for
     // it too. Nothing when it can't be read or written.
     std::optional<ts2::scenegraph::Link> sewClothes(const ts2::sim::SewnClothes& clothes);
-    // Registers a pet's look as a breed with this name. False when it can't be read or written.
+    // False when it can't be read or written.
     bool registerBreed(std::int16_t pet, const std::string& name);
     // Whether this human was made in play and has no character file until the save.
     bool isMadeHuman(std::int16_t neighbor) const;
@@ -1129,7 +1124,6 @@ public:
     std::optional<ts2::scene::FamilyPictureStage> familyPictureStage(const std::string& camera);
     std::optional<ts2::scene::FamilyPictureStage> photoBoothStage() { return ts2::scene::photoBoothStage(assets_); }
 
-    // The instances that draw the plumbobs, which pictures leave out.
     std::vector<std::size_t> plumbobInstances(const ts2::scene::Scene& scene) const;
 
 private:
@@ -1183,7 +1177,7 @@ private:
         int node = -1;
     };
     LookAim lookAim(const ts2::sim::SimObject& sim, const ts2::scene::Scene& scene);
-    // Fills in `aim` with an object's targeting (kind 1) or routing slot (kind 2).
+    // `kind` is 1 for targeting slots, 2 for routing slots.
     void aimAtSlot(LookAim& aim, const ts2::sim::SimObject& object, int kind, std::size_t slot, const ts2::scene::Scene& scene);
     ts2::scene::SceneRays::Point rayPoint(const ts2::sim::RayPoint& point, const ts2::scene::Scene& scene);
     std::optional<ts2::scene::Transform> drawnJoint(const LookAim& aim, double nowMs);
@@ -1309,7 +1303,7 @@ private:
     std::map<std::filesystem::path, FilePictures> filePictures_;
     std::map<std::int16_t, std::optional<ts2::tga::Pixels>> npcPortraits_;  // by neighbor, once read
     std::map<std::uint32_t, std::optional<ts2::tga::Pixels>> characterObjectPortraits_;  // by object type, once read
-    std::vector<std::int16_t> agedSims_;  // see takeStalePortrait
+    std::vector<std::int16_t> stalePortraits_;
     std::vector<std::int16_t> remadeSims_;
     std::map<std::uint32_t, ts2::scene::PlatformTurn> platformTurns_;  // by object
     std::optional<std::array<float, 3>> cameraEye_;
@@ -1458,7 +1452,7 @@ private:
     void wearPickedFace(std::int16_t neighbor, ts2::scene::SimLook& look);
     std::optional<ts2::sim::FaceOverlays> savedFace(const ts2::scene::AgeData& data, const PickedFace& face);
     ts2::sim::MadeLookParts reshapedParts(const ts2::scene::AgeData& data, const PickedFace& face);
-    // A face at random from the game's failed plastic surgeries, for the Sim's age and gender.
+    // Gives the Sim one of the game's failed surgery faces at random.
     bool failSurgery(const ts2::sim::SimObject& sim);
     std::uint64_t shapesNamed_ = 0;
     const std::vector<const ts2::scene::CatalogPart*>& cosmetics();
@@ -1477,7 +1471,6 @@ private:
     };
     std::map<std::int16_t, ChangedPet> changedPets_;  // by neighbor
     std::uint64_t petLooksMade_ = 0;
-    // The file a neighbor is drawn from.
     std::optional<std::filesystem::path> lookFile(std::int16_t neighbor) const;
     std::set<std::filesystem::path> collarPicturePets_;  // the picture pets already made, kept in assets_
     std::filesystem::path petBreeds_, downloads_;
@@ -1529,7 +1522,7 @@ private:
         std::optional<std::vector<std::string>> savedNames;
     };
     std::vector<KeptColours> designKept_;  // see designKeep
-    // Whether an elevator at `spot` would leave its shaft broken (see sim::shaftLinesUp).
+    // See sim::shaftLinesUp.
     bool breaksShaft(const ts2::sim::SimObject& object, const ts2::sim::SnapTarget& spot) const;
     // `object` and, for a part of a multi-tile object, its other parts.
     std::vector<std::int16_t> handGroup(std::uint32_t object);

@@ -14,9 +14,8 @@
 
 namespace app {
 
-// "Give a Gift" (UI script 0xFEEDEABD): what the Sim can give on the left, the chosen gifts on the
-// right, and between them two arrows that move the marked one across, under the receiver's portrait.
-// Each side has a marked one of its own.
+// "Give a Gift" (UI script 0xFEEDEABD): what the Sim can give on the left and the chosen gifts on
+// the right. Each side has a marked one of its own.
 class GiftDialog {
 public:
     struct Answer {
@@ -32,7 +31,6 @@ public:
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return root_ >= 0; }
     std::optional<Answer> clicked(ts2::ui::Screen& screen, int window);
-    // True when a scroll bar took the event.
     bool mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
     void tick(ts2::ui::Screen& screen);
 

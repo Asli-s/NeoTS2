@@ -16,7 +16,6 @@ constexpr int kDateLevels = 7;
 // them the meter rises evenly. Empty when the table is too short.
 TuningCurve dateScoreCurve(std::span<const std::int16_t> levels);
 
-// The level a meter filled to `value` (0 to 1) shows.
 int dateLevel(float value);
 
 // The minutes left as the meter's clock shows them, hours and minutes ("02:05").

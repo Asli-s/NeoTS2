@@ -370,7 +370,11 @@ void Game::roofButton(bool down) {
         endRoofDrag();
         poof(*roofCorner_);
         sound("ui_build_roof_mup");
-        roofSlopes_ ? slopeRoofAtMouse() : demolishRoofAtMouse();
+        if (roofSlopes_) {
+            slopeRoofAtMouse();
+        } else {
+            demolishRoofAtMouse();
+        }
         return;
     }
     const bool placeable = planRoof(true);

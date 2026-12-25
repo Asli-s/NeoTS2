@@ -16,7 +16,7 @@ namespace app {
 
 namespace {
 
-// The witch token of a neighbor, null when they are no witch.
+// Null when they are no witch.
 ts2::sim::InventoryToken* witchToken(ts2::sim::World& world, std::int16_t neighbor) {
     const auto* inventory = world.inventory(ts2::sim::InventoryKind::Neighbor, neighbor);
     if (inventory == nullptr) {

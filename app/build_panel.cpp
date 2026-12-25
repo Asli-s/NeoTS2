@@ -101,8 +101,7 @@ constexpr CatalogButton kCatalogButtons[] = {
     // Stairs: the stair objects and the catalog scripts' staircases (see setStaircases).
     {0xB630, 5, {{{1, 0x20}}}, 1},
     {0xB640, 5, {}, 0, Kind::Staircases},
-    // Terrain: Elevation lists the terrain tools (see setElevation), Grass the terrain paints (see
-    // setGroundPaints) and Water the water tool (see setWater).
+    // Terrain: Elevation, Grass (the terrain paints) and Water.
     {0xB720, 6, {}, 0, Kind::Elevation},
     {0xB730, 6, {}, 0, Kind::GroundPaints},
     {0xB740, 6, {}, 0, Kind::Water},
@@ -113,16 +112,13 @@ constexpr CatalogButton kCatalogButtons[] = {
     {0xB840, 7, {{{4, 0x04}}}, 1},
     {kGreenhouse, 7, {{{4, 0x10}}}, 1, Kind::Greenhouse},
     {0xB850, 7, {{{4, 0}}}, 1},
-    // Roofs: Roof Types lists the Roof tool's kinds (see setRoofs), then the roof patterns (see
-    // setRoofPatterns), then the dormers, then Auto Roof and the roof angle, which have a panel and no catalog.
+    // Roofs. Auto Roof and the roof angle have a panel and no catalog.
     {0xB920, 8, {}, 0, Kind::Roofs},
     {0xB930, 8, {}, 0, Kind::RoofPatterns},
     {0xB940, 8, {}, 0, Kind::Dormers},
     {0xB950, 8, {}, 0, Kind::AutoRoof},
     {0xB960, 8, {}, 0, Kind::RoofAngle},
-    // Miscellaneous: columns, fireplaces, pools, fences, gates, multi-story columns, connecting arches,
-    // elevators, awnings. Pools list the kinds of pool to dig before the objects (see setPools). Fireplaces list the catalog scripts' fireplaces (see setFireplaces), Fences the
-    // fences (see setFences) and Awnings the awning tool's kinds (see setAwnings).
+    // Miscellaneous. Pools list the kinds of pool to dig before the objects.
     {0xBA20, 9, {{{1, 0x08}}}, 1},
     {0xBA30, 9, {}, 0, Kind::Fireplaces},
     {0xBA40, 9, {{{1, 0x40}}}, 1, Kind::Pools},

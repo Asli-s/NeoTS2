@@ -15,7 +15,6 @@ namespace {
 constexpr std::uint32_t kImages = 0x499DB772;
 constexpr std::uint32_t kOverlayGrid = 0x4011, kOverlayPrevious = 0x4008, kOverlayNext = 0x4009, kOverlayBar = 0xEC8D06FF;
 constexpr std::uint32_t kOverlayIcon = 0xADA5FB3D, kOverlayItem = 0xCB980E93, kConstantsTable = 0xACA52919;
-constexpr std::uint32_t kDeleteButton = 0x2CFD6FDC;
 constexpr std::uint32_t kNoneSlash = 0x3, kOverlayButton = 0x5, kOverlayPicture = 0x6, kOverlayShape = 0xCB002255;
 constexpr std::uint32_t kDrawnPicture = 0x6, kDrawnShape = 0xCF090965, kCasItem = 0xCB980E53, kCasShape = 0xCA200705;
 constexpr std::uint32_t kEyeItem = 0xCB980E65, kEyeShape = 0xCA200870;
@@ -207,7 +206,7 @@ void OverlayRows::show(ts2::ui::Screen& screen, Row& row) {
         }
     }
     // The delete button shows only while the Sim wears a choice from Downloads.
-    if (const int remove = screen.find(component, kDeleteButton); remove >= 0) {
+    if (const int remove = screen.find(component, kDeleteCustomButton); remove >= 0) {
         screen.setVisible(remove, std::any_of(row.choices.begin(), row.choices.end(),
                                               [&](const Choice& c) { return c.deletable && wears(c.family); }));
     }
@@ -259,7 +258,7 @@ void OverlayRows::pick(ts2::ui::Screen& screen, Row& row, const Choice& choice) 
 }
 
 std::optional<std::string> OverlayRows::toDelete(const ts2::ui::Screen& screen, int window) {
-    const Row* row = root_ >= 0 && window >= 0 && screen.id(window) == kDeleteButton ? rowOf(screen, window) : nullptr;
+    const Row* row = root_ >= 0 && window >= 0 && screen.id(window) == kDeleteCustomButton ? rowOf(screen, window) : nullptr;
     if (row == nullptr) {
         return std::nullopt;
     }

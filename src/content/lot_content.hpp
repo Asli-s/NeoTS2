@@ -11,13 +11,10 @@
 
 namespace ts2::content {
 
-// Whether a floor tile (`wall` false) or a wall of the lot has the covering with this GUID.
 [[nodiscard]] bool usesCovering(const Lot& lot, bool wall, std::uint32_t guid);
 
-// Whether a wall of the lot is this kind of fence or half wall, by its GUID.
 [[nodiscard]] bool usesFence(const Lot& lot, std::uint32_t guid);
 
-// Whether the terrain paint with this texture name shows anywhere on the lot's ground.
 [[nodiscard]] bool hasGroundPaint(const Lot& lot, const std::string& texture);
 
 sims2pack::PackedFile packedDownload(const ResourceIndex& downloads, std::size_t package, const std::string& type);

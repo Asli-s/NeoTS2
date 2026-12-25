@@ -5,7 +5,6 @@
 #include "platform/platform.hpp"
 #include "ui/screen.hpp"
 
-#include <array>
 #include <cstddef>
 #include <functional>
 #include <optional>

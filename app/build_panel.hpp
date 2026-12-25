@@ -43,7 +43,6 @@ public:
     // The items the catalogs can list, in the order they list them.
     void setCatalog(std::vector<Entry> entries);
     bool hasCatalog() const { return !entries_.empty(); }
-    // Takes these items out of the catalog.
     void removeItems(const std::set<std::uint32_t>& guids);
     // The wall and floor coverings the catalogs can list, in the order they list them.
     void setCoverings(std::vector<CoveringEntry> coverings);
@@ -102,7 +101,7 @@ public:
     void setElevation(std::vector<std::uint32_t> tools);
     // The water tool that Terrain's Water lists, in the same way.
     void setWater(std::vector<std::uint32_t> tools);
-    // The terrain paints that Terrain's Grass lists, in the same way.
+    // The terrain paints that Grass lists.
     void setGroundPaints(std::vector<std::uint32_t> paints);
     Listing listing() const { return listing_; }
     // Shows the panel as Build mode opens.
@@ -171,7 +170,7 @@ private:
     int category_ = -1;           // the category open, -1 for the top level
     // The catalog button chosen in each category (0: none), kept while Build mode is left.
     std::vector<std::uint32_t> chosen_;
-    bool flattenPicked_ = false;  // see takeFlattenLot
+    bool flattenPicked_ = false;
     bool catalogClosed_ = false;  // Flatten Lot closed the category's catalog
     std::vector<Entry> entries_;
     std::vector<CoveringEntry> coverings_;

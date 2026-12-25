@@ -10,9 +10,9 @@
 
 namespace app {
 
-// The window that asks how much to buy: "Buy Food" for groceries by phone or computer (UI script
-// 0x2CB242F8) and in a shop (0xABBA9000), which also shows the stock left, the Grim Reaper's "How
-// much would you like to pay?" (0x2CB242F9) and the Gypsy Matchmaker's window (0xCAFE0060). A meter holds the amount, moved by its arrows or a drag.
+// The window that asks how much to buy: groceries by phone or computer, food in a shop, which also
+// shows the stock left, the Grim Reaper's price and the Gypsy Matchmaker's. A meter holds the amount,
+// moved by its arrows or a drag.
 class PurchaseDialog {
 public:
     enum class Kind { Groceries, ShopFood, Resurrection, Matchmaking };

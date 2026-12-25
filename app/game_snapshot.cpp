@@ -27,8 +27,9 @@ constexpr std::uint32_t kGroup = 0xA99D8A11, kFrame = 0x6D3388D3, kMaterial = 0x
 constexpr std::uint32_t kTallScript = 0x3C605F90, kSquareScript = 0x3C605F97, kWideScript = 0x3C605F95;
 // Whatever the frame's shape, its picture is stretched to this size.
 constexpr unsigned kWidth = 600, kHeight = 450;
+constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
 
-// The part of `image` in the rectangle (in pixels) stretched to the picture's size, opaque.
+// The rectangle is in pixels of `image`. The result is opaque.
 ts2::tga::Pixels stretched(const ts2::scene::Image& image, float left, float top, float width, float height) {
     ts2::tga::Pixels out{kWidth, kHeight, std::vector<std::uint8_t>(std::size_t{kWidth} * kHeight * 4, 255)};
     const auto place = [](float at, unsigned side) {
@@ -54,7 +55,7 @@ ts2::tga::Pixels stretched(const ts2::scene::Image& image, float left, float top
 
 } // namespace
 
-// A new number for a snapshot or an album, the kind new GUIDs get.
+// Snapshots and albums are numbered the way new GUIDs are.
 std::uint32_t Game::uniqueNumber() {
     return (std::random_device{}() & 7u) << 29 | (ts2::sim::takeGuidCounts(1) & 0x1FFFFFFF);
 }
@@ -95,7 +96,7 @@ void Game::updateSnapshot() {
     screen_.move(viewfinder_, (width - screen_.width(viewfinder_)) / 2, (height - screen_.height(viewfinder_)) / 2);
 }
 
-// C takes the picture and Escape gives up. Other keys go on to the camera.
+// Other keys go on to the camera.
 bool Game::snapshotKey(const pf::Event& e) {
     if (viewfinder_ < 0 || !lotLife_ || e.repeat || (e.key != pf::Key::C && e.key != pf::Key::Escape)) {
         return false;
@@ -138,11 +139,9 @@ std::optional<ts2::tga::Pixels> Game::framedView() {
 }
 
 std::optional<ts2::sim::World::Snapshot> Game::keepPhoto(const ts2::tga::Pixels& picture) {
-    constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
     constexpr int kQuality = 90;
     const std::uint32_t album = snapshotAlbum(), number = uniqueNumber();
-    const auto& globals = lotLife_->simulation().vm().globals;
-    const int type = globals.size() > kNeighborhoodTypeGlobal ? globals[kNeighborhoodTypeGlobal] : 0;
+    const int type = lotLife_->simulation().vm().globals[kNeighborhoodTypeGlobal];
     if (album == 0 || !ts2::content::storeSnapshot(openPackage_.parent_path() / "Storytelling", album, number, picture, kQuality, ts2::content::photoPlace(type))) {
         return std::nullopt;
     }
@@ -236,7 +235,6 @@ std::optional<ts2::tga::Pixels> Game::photoBoothPicture(const ts2::sim::World::S
         ts2::diag::warning(std::string("snapshot: a photo booth's picture can't be drawn: ") + ex.what());
         drawn = false;
     }
-    // The copies leave the lot at once, so they are never drawn there.
     lotLife_->removeObjectPicture(lot_, *backdrop);
     for (const auto& a : actors) {
         lotLife_->removePictureSim(lot_, a.actor);
@@ -246,7 +244,6 @@ std::optional<ts2::tga::Pixels> Game::photoBoothPicture(const ts2::sim::World::S
     return drawn ? std::optional(std::move(joined)) : std::nullopt;
 }
 
-// `image` as a new picture of the lot, on a copy of `material`.
 std::optional<ts2::sim::World::Snapshot> Game::makeSnapshot(const std::string& material, const ts2::tga::Pixels& image) {
     const auto base = assets_.get()->byName(kMaterial, material + "_txmt");
     if (!base) {
@@ -319,7 +316,6 @@ void Game::takeAlbumSnapshot() {
     }
 }
 
-// Where snapshots go, said with an album's first one.
 void Game::showSnapshotHelp(std::uint32_t album) {
     if (snapshotHelpSeen_ || ts2::content::snapshotHelpShown(options_.user, album)) {
         return;
@@ -327,7 +323,6 @@ void Game::showSnapshotHelp(std::uint32_t album) {
     constexpr std::uint32_t kUiText = 0x7FA7DC7C, kOkText = 0x008E0001, kGameName = 0x00010012, kOk = 2;  // string ids, leakcheck: ok
     constexpr std::uint32_t kFamilyHelp = 0x00A9002C, kHouseholdHelp = 0x00CB0001;                         // string ids, leakcheck: ok
     constexpr std::int32_t kUniversity = 2;
-    constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
     const std::int32_t type = inLot_ ? lotLife_->simulation().vm().globals[kNeighborhoodTypeGlobal] : hoodUi_.hoodType();
     hoodMessage_.open(screen_, uiWidth_, uiHeight_, data_.text(kUiText, kGameName),
                       data_.text(kUiText, type == kUniversity ? kHouseholdHelp : kFamilyHelp), {{kOk, data_.text(kUiText, kOkText)}}, nullptr);

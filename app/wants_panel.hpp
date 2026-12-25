@@ -58,7 +58,7 @@ public:
     // animations on. An emptied place keeps its want's icon while the Sim waits for new wants.
     void show(const std::vector<Want>& wants, const std::vector<Want>& fears, std::size_t wantSlots, std::size_t fearSlots,
               const Refill& refill);
-    // Refills every slot on the next show (the pictures they point to may be gone).
+    // Refills every slot on the next show and lets go of the pictures, which may be gone.
     void refresh();
     // The want (index, and whether it is a fear) whose icon `window` is part of, if any.
     struct SlotRef {
@@ -104,7 +104,6 @@ private:
     void animate(Slot& slot, bool fear);
     void stopAnimations(Slot& slot);
     void showPopup(const Want& want);
-    // The popup's background, and its pointer above or below.
     void showPopupArt();
     void highlight();
     // A window's place on the screen.

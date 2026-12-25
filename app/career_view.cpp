@@ -12,7 +12,6 @@ namespace {
 constexpr std::uint32_t kImages = 0x499DB772;
 constexpr std::uint32_t kLiveText = 0x7F96C284;
 
-// A job's windows.
 constexpr std::uint32_t kJobTitle = 0x77E74B47, kSalary = 0x47E74B6D, kJobHours = 0x27E74B64, kVacation = 0xEC2CFCFD;
 // A job's picture and the button over it, whose tip names the career.
 constexpr std::uint32_t kJobIcon = 0x4C2D86DF, kJobIconButton = 0xCCC728CD;
@@ -23,7 +22,6 @@ constexpr std::uint32_t kPension = 0x2D0A50A6;
 // The performance bar's fill and gradient (a column a value).
 constexpr std::uint32_t kPerformanceFill = 3, kPerformancePicture = 0xAB201875, kPerformanceGradient = 0xAB201876;
 
-// Person data.
 constexpr std::size_t kJobLevel = 0x39, kGender = 0x41, kSpecies = 0xBA, kCareerLow = 0x59, kCareerHigh = 0x5A;
 constexpr std::size_t kVacationDays = 0x45, kPensionAmount = 0x7B, kOwnBusiness = 0xC3, kHourlyPay = 0xC4;
 constexpr std::int16_t kCat = 3;
@@ -169,7 +167,6 @@ void CareerView::showIcon(int window, const ObjectData& object, std::uint32_t in
     if (picture == pictures_.end()) {
         picture = pictures_.emplace(key, object.type ? object.code->image(key.first, instance, kMaxPictureSide) : std::nullopt).first;
     }
-    // Without a picture the job icon is hidden, as the game does.
     if (hideWithout) {
         screen_->setVisible(window, picture->second.has_value());
     }

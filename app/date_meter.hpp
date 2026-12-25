@@ -39,13 +39,10 @@ public:
     void hide();
     // The bottom of its window, 0 while hidden.
     int bottom() const { return root_ >= 0 ? screen_->y(root_) + screen_->height(root_) : 0; }
-    // Whether the partner's wants are open, and the panel they are shown in.
     bool wantsOpen() const { return root_ >= 0 && wantsOpen_; }
     WantsPanel& wants() { return wants_; }
-    // Whether the click was on the meter.
     bool clicked(int window);
     void mouseAt(int x, int y);
-    // The sounds to play since the last call.
     std::vector<std::string> takeSounds() { return std::exchange(sounds_, {}); }
 
 private:
@@ -72,7 +69,6 @@ private:
     void play(Animation& animation, std::uint32_t id, std::uint32_t tableParent, bool endless, std::uint64_t nowMs);
     void stop(Animation& animation);
     void tick(Animation& animation, std::uint64_t nowMs);
-    // One of the meter's own windows, -1 for none.
     int part(std::uint32_t id) const;
 
     ts2::ui::Screen* screen_ = nullptr;
@@ -87,7 +83,6 @@ private:
     int level_ = -1;
     bool horrible_ = false;
     int frames_ = 0;  // counted while the time blinks
-    // The meter's fill.
     ts2::content::MeterMove move_{500};
     int fill_ = -1, column_ = -1;
     std::optional<int> stripe_;

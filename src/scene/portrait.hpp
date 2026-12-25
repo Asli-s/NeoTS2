@@ -12,14 +12,12 @@
 
 namespace ts2::scene {
 
-// What a portrait's pose and framing depend on.
 struct PortraitKind {
     std::uint32_t age = 0, gender = 0, species = 1;  // as its look has them (see SimLook)
     std::uint16_t lifeStates = 0;                    // person data 0x54
 };
 PortraitKind portraitKind(const Actor& actor);
 
-// How many UI poses a Sim can be drawn in for its portrait.
 int portraitPoseCount(const PortraitKind& kind);
 
 // The animation (without "_anim") of UI pose `pick` (1 to portraitPoseCount): "a-UIPose-M03" for an
@@ -27,7 +25,6 @@ int portraitPoseCount(const PortraitKind& kind);
 // babies, "d-UIPose-pose2" for a big dog. Teens and elders use the adults' poses.
 std::string portraitPose(const PortraitKind& kind, int pick);
 
-// The poses of the Sim on a hate letter.
 constexpr int kHateLetterPoses = 2;
 std::string hateLetterPose(int pick);
 

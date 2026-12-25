@@ -33,7 +33,6 @@ constexpr float kPerTile = 1.0f / static_cast<float>(kTopTiles);
 constexpr int kCellTiles = 4;
 constexpr int kCellTexels = kSide * kCellTiles / kTopTiles;
 constexpr float kStageHeight = 0.75f;
-// The style of a stage's sides.
 constexpr std::uint32_t kStageStyle = 301;
 // A wall under a gable's end stops this far below the roof's top.
 constexpr float kUnderRoof = 0.25f;
@@ -45,8 +44,8 @@ using Corner = std::array<float, 2>;
 // The wall sections of one graph, each both ways round (2n and 2n + 1), and how they follow each other.
 struct Sections {
     std::vector<content::WallSegment> ways;
-    std::vector<int> next;      // the next one round the corner each starts from
-    std::vector<int> previous;  // and the one before it
+    std::vector<int> next;  // the next one round the corner each starts from
+    std::vector<int> previous;
 
     explicit Sections(const wallgraph::WallGraph& graph) {
         const wallgraph::PointIndex point(graph);
@@ -102,7 +101,6 @@ struct Sections {
     }
 };
 
-// The line through a gable's end.
 struct GableEnd {
     const LotRoof* roof = nullptr;
     Corner a{}, b{};
@@ -154,7 +152,6 @@ private:
 
     float floorAt(const Corner& p, std::int32_t level) const { return heights_.corner(content::gridIndex(lot_, level), p[0], p[1]); }
 
-    // The top of a wall of this style at one of its ends.
     float topAt(const Corner& p, std::int32_t level, const ImposterWallStyle& style) const {
         // Under a gable's end it reaches up to the roof that stands on its own storey.
         std::optional<float> gable;
@@ -205,7 +202,7 @@ private:
         return panel;
     }
 
-    // Packs a panel, one higher than a texture in pieces.
+    // A panel higher than a texture is packed in pieces.
     void place(const ImposterPanel& panel) {
         const float height = panel.top - panel.bottom;
         constexpr float kMostHeight = static_cast<float>(kMostTiles);
@@ -289,7 +286,7 @@ class CutHeights {
 public:
     void add(float h) { heights_.insert(h); }
     std::vector<float> all() const {
-        // Each is drawn, and only a broken file has more than the highest lot.
+        // Only a broken file has more.
         constexpr std::size_t kMost = 256;
         std::vector<float> out(heights_.begin(), heights_.end());
         out.resize(std::min(out.size(), kMost));
@@ -549,7 +546,6 @@ std::vector<ImposterObject> imposterObjects(Assets& assets, const Scene& scene) 
 
 namespace {
 
-// The ground, through a corner every 10 tiles.
 std::optional<LotImposter::Part> groundPart(const content::Lot& lot, std::uint8_t roadSides) {
     constexpr int kStep = 10;
     const auto b = boundsOf(lot, roadSides);
@@ -620,10 +616,10 @@ std::optional<LotImposter::Part> roofPart(const Scene& scene) {
 
 ImposterPlan planImposter(Assets& assets, const content::Lot& lot, const Scene& scene, std::uint8_t roadSides) {
     SceneBuilder models(assets);
-    std::map<std::uint32_t, float> heights;  // each fence's
+    std::map<std::uint32_t, float> fenceHeights;
     const ImposterWallStyles styles = [&](std::uint32_t id) -> std::optional<ImposterWallStyle> {
         if (const auto* fence = assets.fence(id)) {
-            const auto [height, fresh] = heights.try_emplace(id, 0.0f);
+            const auto [height, fresh] = fenceHeights.try_emplace(id, 0.0f);
             if (fresh) {
                 if (const std::string& model = fence->post.empty() ? fence->rail : fence->post; !model.empty()) {
                     (void)models.model(model, {});

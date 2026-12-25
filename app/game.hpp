@@ -436,11 +436,9 @@ private:
     void updatePurchase();
     bool purchaseEvent(const ts2::platform::Event& e, int x, int y);
     void closePurchase();
-    // The "Give a Gift" window. The lot stays paused while it is open.
     void updateGift();
     bool giftEvent(const ts2::platform::Event& e, int x, int y);
     void closeGift();
-    // The hiring window and the job offer. The lot stays paused while one is open.
     void updateHiring();
     bool hiringEvent(const ts2::platform::Event& e, int x, int y);
     bool hiringWheel(const ts2::platform::Event& e);
@@ -450,11 +448,11 @@ private:
     void updateLeftovers();
     void leftoversClicked(int window);
     void closeLeftovers();
-    // The window of a magazine or video game rack. The lot stays paused while it is open.
+    // The window of a magazine or video game rack.
     void updateRack();
     bool rackEvent(const ts2::platform::Event& e, int x, int y);
     void closeRack();
-    // The window that names a novel or sewn clothes. The lot stays paused while it is open.
+    // The window that names a novel or sewn clothes.
     void updateNaming();
     bool namingEvent(const ts2::platform::Event& e, int x, int y);
     bool namingKeys(const ts2::platform::Event& e);
@@ -487,7 +485,7 @@ private:
     bool breedEvent(const ts2::platform::Event& e, int x, int y);
     bool breedKeys(const ts2::platform::Event& e);
     void closeBreed();
-    // The window that names a pet bought for a cage and picks its look. The lot stays paused while it is open.
+    // The window that names a pet bought for a cage and picks its look.
     void updateCagePet();
     bool cagePetEvent(const ts2::platform::Event& e, int x, int y);
     bool cagePetKeys(const ts2::platform::Event& e);
@@ -500,17 +498,15 @@ private:
     bool adoptionEvent(const ts2::platform::Event& e, int x, int y);
     bool adoptionKeys(const ts2::platform::Event& e);
     void closeAdoption();
-    // Shows "Novel Writing" when a Sim starts a novel, and closes it when answered.
     void updateNovel();
     bool novelEvent(int x, int y);
     void closeNovel();
-    // Shows a Sim's bug collection when a bug box is looked at, and closes it when answered.
     void updateBugBox();
     bool bugBoxEvent(int x, int y);
     void closeBugBox();
     bool changeProgressWindow(const ts2::sim::World::ProgressWindow& change);
     void closeProgressWindow();
-    // Asks for the name of a song composed on the synthesizer. Return accepts it too.
+    // Asks for the name of a song composed on the synthesizer.
     void updateSong();
     bool songEvent(const ts2::platform::Event& e, int x, int y);
     bool songKeys(const ts2::platform::Event& e);
@@ -538,12 +534,10 @@ private:
     static std::uint32_t uniqueNumber();
     void showSnapshotHelp(std::uint32_t album);
     void updateSnapshotFlash();
-    // The Business Information window of a computer. The lot stays paused while it is open.
     void updateBusinessInfo();
     bool businessInfoEvent(int x, int y);
     void closeBusinessInfo();
     app::SpellbookDialog::Contents spellbookContents(const ts2::sim::InventoryToken& witch, std::int16_t asker, std::int16_t neighbor);
-    // The "Stock Food" window. The lot stays paused while it is open.
     void updateStock();
     bool stockEvent(const ts2::platform::Event& e, int x, int y);
     void closeStock();
@@ -648,8 +642,8 @@ private:
     std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)> markingPictures();
     // The catalog picture the game draws of object type `guid` when it has none of its own.
     std::optional<ts2::tga::Pixels> drawObjectPicture(std::uint32_t guid, std::uint32_t named = 0);
-    // The picture of a dish in the fridge with its food, `side` pixels wide and high at 100% UI Size.
-    // The picture of an object in archive `archive` of neighbor `owner`'s inventory (0 for the neighborhood's).
+    // The picture of an object in archive `archive` of neighbor `owner`'s inventory (0 for the neighborhood's),
+    // `side` pixels wide and high at 100% UI Size.
     std::optional<ts2::tga::Pixels> storedPicture(std::uint32_t guid, std::uint32_t archive, std::int16_t owner, std::uint32_t side);
     // The picture the game draws of a colour choice it hasn't cached: `model` drawn in the colours
     // given as (material, subset).
@@ -665,17 +659,79 @@ private:
     void answerMessage(std::uint8_t button);
     void closeMessage();
     std::optional<ts2::tga::Pixels> framedPicture(const std::optional<ts2::tga::Pixels>& picture);
-    // Whether one of the game's dialogs is open over the lot or the neighborhood: the quit box, an
-    // object error, the Flatten Lot question, the naming dialog, the phone book, the type picker, the appearance editor, a
-    // message box, the "Saving Lot" box, a pack's Welcome dialog, the college dialogs, a placed
-    // lot's naming or the move-in questions. The camera stays put meanwhile.
+    // Whether one of the game's dialogs is open over the lot or the neighborhood. The camera stays put meanwhile.
     bool dialogOpen() const {
-        return quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || deleteHoodAsk_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || gift_.isOpen() || hire_.isOpen() || jobOffer_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || adoption_.isOpen() || groupDialog_.isOpen() || roommates_.isOpen() || customClothing_.isOpen() || petLook_.window.isOpen() || breedDialog_.isOpen() || cagePetDialog_.isOpen() || photoOrganizer_.isOpen() || photoAlbum_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || lotUi_.businessWindowOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || surgery_.window.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || buyClothes_.collars.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
-               lotUi_.designDialog().isOpen() || lotUi_.collectionWindowOpen() || lotUi_.customQuestionOpen() || decorationDeleteAsk_.isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
-               sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
-               secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || moveHouseAsk_.isOpen() || movingHousePopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
-               createSimMessage_.isOpen() || (createSim_ && createSim_->turnOns.isOpen());
+        return quitBox_.isOpen() ||
+               errorBox_.isOpen() ||
+               flattenAsk_.isOpen() ||
+               deleteHoodAsk_.isOpen() ||
+               babyNames_.isOpen() ||
+               phoneBook_.isOpen() ||
+               typePicker_.isOpen() ||
+               aspiration_.isOpen() ||
+               price_.isOpen() ||
+               major_.isOpen() ||
+               purchase_.isOpen() ||
+               gift_.isOpen() ||
+               hire_.isOpen() ||
+               jobOffer_.isOpen() ||
+               leftovers_.isOpen() ||
+               rack_.isOpen() ||
+               naming_.isOpen() ||
+               adoption_.isOpen() ||
+               groupDialog_.isOpen() ||
+               roommates_.isOpen() ||
+               customClothing_.isOpen() ||
+               petLook_.window.isOpen() ||
+               breedDialog_.isOpen() ||
+               cagePetDialog_.isOpen() ||
+               photoOrganizer_.isOpen() ||
+               photoAlbum_.isOpen() ||
+               novel_.isOpen() ||
+               bugBox_.isOpen() ||
+               song_.isOpen() ||
+               spellbook_.isOpen() ||
+               lotUi_.businessWindowOpen() ||
+               stock_.isOpen() ||
+               simPicker_.isOpen() ||
+               tripPlanner_.isOpen() ||
+               vacationBenefits_.isOpen() ||
+               vacationMementos_.isOpen() ||
+               destination_.isOpen() ||
+               changeAppearance_.isOpen() ||
+               surgery_.window.isOpen() ||
+               planOutfit_.isOpen() ||
+               businessOutfit_.window.isOpen() ||
+               buyClothes_.window.isOpen() ||
+               buyClothes_.jewelry.isOpen() ||
+               buyClothes_.collars.isOpen() ||
+               messageBox_.isOpen() ||
+               hoodMessage_.isOpen() ||
+               savingPopup_.isOpen() ||
+               lotUi_.designDialog().isOpen() ||
+               lotUi_.collectionWindowOpen() ||
+               lotUi_.customQuestionOpen() ||
+               decorationDeleteAsk_.isOpen() ||
+               lotUi_.businessPerks().isOpen() ||
+               welcome_.isOpen() ||
+               giftCodes_.isOpen() ||
+               sendToCollege_.isOpen() ||
+               storyAlbum_.isOpen() ||
+               colleges_.isOpen() ||
+               seasonChooser_.isOpen() ||
+               lifetimeBenefits_.isOpen() ||
+               secondaryAspiration_.isOpen() ||
+               familyTree_.isOpen() ||
+               placeLotDialog_.isOpen() ||
+               moveInAsk_.isOpen() ||
+               moveOutAsk_.isOpen() ||
+               movingOutPopup_.isOpen() ||
+               moveHouseAsk_.isOpen() ||
+               movingHousePopup_.isOpen() ||
+               apartmentChoice_.isOpen() ||
+               createSimAsk_.isOpen() ||
+               createSimMessage_.isOpen() ||
+               (createSim_ && createSim_->turnOns.isOpen());
     }
     // Typing goes on in the naming dialog after the cheat window closes over it.
     void keepBabyNameTyping() {
@@ -1658,7 +1714,7 @@ private:
     std::future<ts2::scene::OutfitCatalog> collegeOutfits_;
     std::optional<ts2::content::GiftRewards> giftRewards_;
     std::future<app::MadeNeighborhood> hoodMaking_;
-    std::future<void> hoodRemoving_;  // removes a deleted neighborhood's files
+    std::future<void> hoodRemoving_;
 
     // The main menu's neighborhood tiles, kPerPage to a page.
     std::vector<ts2::content::NeighborhoodEntry> hoods_;
@@ -1717,10 +1773,10 @@ private:
         bool tried = false;
         std::optional<ts2::tga::Pixels> picture;
     };
-    std::vector<StoredPicture> leftoverPictures_;  // by dish
+    std::vector<StoredPicture> leftoverPictures_;
     app::GiftDialog gift_;
     std::optional<bool> pausedBeforeGift_;
-    std::vector<StoredPicture> giftPictures_;  // by thing
+    std::vector<StoredPicture> giftPictures_;
     app::HireDialog hire_;
     app::JobOfferDialog jobOffer_;
     std::optional<bool> pausedBeforeHiring_;
@@ -1755,13 +1811,13 @@ private:
     std::optional<bool> pausedBeforePhotoAlbum_;
     app::NovelDialog novel_;
     std::optional<bool> pausedBeforeNovel_;
-    int viewfinder_ = -1;  // the window a snapshot is framed in
-    int snapshotFlash_ = -1;  // the white window over the view
+    int viewfinder_ = -1;
+    int snapshotFlash_ = -1;
     std::chrono::steady_clock::time_point snapshotFlashStart_;
     bool snapshotHelpSeen_ = false;  // the message comes at most once a run
     app::BugBoxDialog bugBox_;
     std::optional<bool> pausedBeforeBugBox_;
-    app::ScriptWindow progressWindow_;  // a script's own window (nUI.OpenProgressDialog)
+    app::ScriptWindow progressWindow_;
     std::optional<bool> pausedBeforeProgress_;
     app::SongDialog song_;
     std::optional<bool> pausedBeforeSong_;
@@ -1772,7 +1828,7 @@ private:
     std::optional<bool> pausedBeforeRack_;
     app::StockDialog stock_;
     std::optional<bool> pausedBeforeStock_;
-    std::vector<StoredPicture> stockPictures_;  // by good
+    std::vector<StoredPicture> stockPictures_;
     app::DialogBox vacationBenefitsAsk_;
     std::map<std::size_t, std::optional<ts2::tga::Pixels>> vacationBenefitPictures_;
     std::optional<bool> pausedBeforeVacationBenefits_;
@@ -1904,7 +1960,7 @@ private:
     std::optional<PlanOutfitShown> planOutfitShown_;
     struct BusinessOutfit {
         app::BusinessOutfitDialog window;
-        std::optional<std::int16_t> sim;  // the Sim it is open for
+        std::optional<std::int16_t> sim;
         std::optional<bool> pausedBefore;
         std::optional<PlanOutfitShown> shown;
     };
@@ -1929,11 +1985,11 @@ private:
     std::optional<AppearanceShown> appearanceShown_;
     struct Surgery {
         app::SurgeryDialog window;
-        std::optional<std::int16_t> sim;  // the Sim it is open for
+        std::optional<std::int16_t> sim;
         std::optional<bool> pausedBefore;
         std::optional<ViewSim> shown;
         app::SurgeryDialog::Shape shownFace;  // the face `shown` was built with
-        std::optional<app::FaceDrag> drag;    // while a slider is dragged
+        std::optional<app::FaceDrag> drag;
     };
     Surgery surgery_;
     // The head in the open pie menu, built anew for each ring and page it shows.
@@ -2031,7 +2087,7 @@ private:
         int turning = 0;         // the turn button held, as CreateSimWindow::turning tells it
         std::optional<float> dragX;  // where the mouse last turned the Sim
         std::pair<float, float> dragFrom{};  // where the turning drag began, in window pixels
-        std::optional<app::FaceDrag> faceDrag;  // while a slider is dragged
+        std::optional<app::FaceDrag> faceDrag;
         bool dragged = false;        // the scripts haven't heard of the mouse's last turn
         std::optional<std::chrono::steady_clock::time_point> saving;
         int flash = -1;  // the flash's white window, -1 for none
@@ -2866,17 +2922,16 @@ private:
     // the cliff wears off. The stroke is paid and kept in the history on release.
     void updateGroundPaintTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray);
     void groundPaintButton(bool down);
-    // Asks about deleting custom content when its button was clicked, and takes the answer.
     void askCustomDelete();
     bool customDeleteMouse(int x, int y);
     bool customDeleteKeys(const ts2::platform::Event& e);
     void customDeleteAnswered(bool coloursChanged);
-    // The same for a custom decoration of the neighborhood, which is always allowed.
+    // A custom decoration of the neighborhood can always be deleted.
     void askDecorationDelete();
     void answerDecorationDelete(bool yes);
     void groundPaintDab();
     void stopGroundPaintTool();
-    // The ground's paints changed: they are drawn again and steps sound by them.
+    // Draws the changed paints and updates the sounds of steps on them.
     void groundPainted();
     struct GroundPaintTool {
         std::optional<std::array<float, 2>> mouse;  // in the window, while it is over the lot

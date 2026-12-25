@@ -48,7 +48,6 @@ public:
     const ts2::sim::PetLook& look() const { return source_.look; }
     bool changed() const { return changed_; }
 
-    // Dragging the view turns the pet.
     bool overSimView(const ts2::ui::Screen& screen, int x, int y) const;
     void startTurn(int x) { turnFrom_ = x; }
     void turnTo(int x);

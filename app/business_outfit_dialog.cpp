@@ -1,6 +1,7 @@
 #include "business_outfit_dialog.hpp"
 
 #include "dialog_fills.hpp"
+#include "overlay_rows.hpp"
 #include "scene/business_outfit.hpp"
 
 #include <algorithm>
@@ -16,7 +17,7 @@ constexpr std::uint32_t kOk = 0xA000, kCancel = 0xA001, kAdd = 0xA002, kCreateTa
 constexpr std::uint32_t kMaking = 0x00010000, kKeeping = 0x00020000;  // window ids, leakcheck: ok
 constexpr std::uint32_t kHairs = 0x2CEDF326, kClothesPage = 0xCB980E84, kClothes = 0x3086DE9B;
 constexpr std::uint32_t kHairButton = 0x0200000A, kFirstCategoryButton = 0x02000000, kLastCategoryButton = 0x02000009;
-constexpr std::uint32_t kBin = 0xCB980E86, kDeleteButton = 0x2CFD6FDC;
+constexpr std::uint32_t kBin = 0xCB980E86;
 constexpr std::uint32_t kSimView = 0x2CC7315A;
 constexpr std::uint32_t kTurnLeft = 0x2CAFB772, kTurnRight = 0x4CAFB7AA, kZoomIn = 0x2D486AC2, kZoomOut = 0x2D486ACD;
 constexpr std::array<std::uint32_t, 2> kHairBar{0xCA200405, 0xCA200400};
@@ -140,7 +141,7 @@ void BusinessOutfitDialog::listSaved(ts2::ui::Screen& screen) {
     };
     source.worn = [this] { return selected_ != 0 ? std::to_string(selected_) : std::string(); };
     bin_.setSim(screen, std::move(source), true);
-    screen.setVisible(screen.find(root_, kDeleteButton), true);
+    screen.setVisible(screen.find(root_, kDeleteCustomButton), true);
 }
 
 // The look as planned is the work outfit's, so each change is copied there from the outfit it was
@@ -229,7 +230,7 @@ std::optional<bool> BusinessOutfitDialog::clicked(ts2::ui::Screen& screen, int w
     default: break;
     }
     if (tab_ == Tab::Saved) {
-        if (id == kDeleteButton) {
+        if (id == kDeleteCustomButton) {
             askDelete(screen);
             return std::nullopt;
         }
@@ -240,7 +241,7 @@ std::optional<bool> BusinessOutfitDialog::clicked(ts2::ui::Screen& screen, int w
             showSimView(screen);
         }
         refresh(screen);
-        screen.setVisible(screen.find(root_, kDeleteButton), true);
+        screen.setVisible(screen.find(root_, kDeleteCustomButton), true);
         return std::nullopt;
     }
     if (tab_ == Tab::Hair) {

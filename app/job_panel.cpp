@@ -62,7 +62,6 @@ constexpr std::uint32_t kMinimized[] = {0x8CB609AC, 0xD06E0E90, 0x306E0EF0};
 constexpr std::uint32_t kSchoolIconButton = 0x0DB4B9D7;
 // The family friends: those the Sim has, and how many more the next level needs.
 constexpr std::uint32_t kFriendsHave = 0x4C3CC65C, kFriendsNeed = 0x4C3CC65D;
-// The picture of a career or school on the teen's and elder's school and job buttons.
 constexpr std::uint32_t kButtonPicture = 2;
 // School's windows.
 constexpr std::uint32_t kSchoolName = 0x0DB4B9D5, kGrade = 0xEC2D3BBA, kSchoolHours = 0xAC2D3A85, kSchoolIcon = 0x0DB4B9D6;
@@ -74,12 +73,10 @@ constexpr std::size_t kJobPerformance = 0x3F, kGradePoints = 0x38, kPensionAmoun
 constexpr std::size_t kInCollege = 0xAF, kCollegeFlags = 0xAD, kSemester = 0xAE, kMajorLow = 0xAA, kMajorHigh = 0xAB;
 // Life stages.
 constexpr std::int16_t kToddler = 2, kChild = 3, kTeen = 16, kAdult = 19, kElderAbove = 50;
-// A career's number of levels.
 constexpr std::uint16_t kLevels = 0x1019;
 // Live text tables (1-based entries): job and school texts.
 constexpr std::uint16_t kJobTexts = 0x89, kSchoolTexts = 0x8B;
 constexpr std::size_t kSchoolHoursTip = 0x12;
-// The family friends' texts and the performance bar's tips for a job and for school.
 constexpr std::size_t kFriendsHaveText = 0x14, kFriendsNeedText = 0x15, kJobPerformanceTip = 0x16, kSchoolPerformanceTip = 3;
 
 std::int16_t at(std::span<const std::int16_t> data, std::size_t index) { return index < data.size() ? data[index] : 0; }

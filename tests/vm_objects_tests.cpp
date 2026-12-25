@@ -5962,7 +5962,7 @@ void simCheatsChangeTheSelectedSim() {
     std::string ran;
     lot.askTree = [&](std::int16_t object, std::uint32_t, const std::string& tree) {
         ran = object == sim.id ? tree : "";
-        return std::optional<std::int16_t>(0);
+        return std::optional(std::int16_t{0});
     };
     const auto run = [&](const char* line) { return runCheat(properties, &lot, line).ok; };
     CHECK(run("aspirationPoints 500") && run("forceTwins") && sim.personData[0xA1] == 0 && ran.empty());
@@ -6033,7 +6033,7 @@ void lotCheatsChangeTypeAndClass() {
     };
     globals[0x3A] = 1;
     CHECK(!run("changeLotZoning apartmentbase") && world.lotType() == 1 && changed == 0);
-    invalid = 0;
+    invalid = std::int16_t{0};
     CHECK(run("changeLotZoning apartmentbase") && world.lotType() == 8 && changed == mailbox.id);
 }
 
@@ -6158,7 +6158,7 @@ void spellbooksListWhatAWitchKnows() {
         v[16] = order;
         return v;
     };
-    std::map<std::pair<std::uint32_t, std::uint16_t>, std::vector<std::int16_t>> lists;
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<std::int16_t>> lists;
     lists[{kController, 0x1004}] = {0x10, 0x20, 0x11, 0x20};
     lists[{0x00020001, 0x1000}] = frame(0, 9);
     lists[{0x00020002, 0x1000}] = frame(0, 4);
@@ -6685,7 +6685,7 @@ void petPickersAreCancelledHeadless() {
     SmallWorld w;
     Vm vm(code, {}, &w.world);
     w.world.find(3)->arrays = {{1, 2}};
-    for (const std::uint8_t type : {0x37, 0x38, 0x3A, 0x3C}) {
+    for (const std::uint8_t type : std::array<std::uint8_t, 4>{0x37, 0x38, 0x3A, 0x3C}) {
         code.add(kObjectGroup, 0x1000, bhav({dialog(type, 0x00)}));
         w.controller->thread = {};
         CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping);
@@ -7120,7 +7120,7 @@ void collarsAreBoughtAtRack() {
     const ts2::scenegraph::Link collar{0x0C1FE246, 0x1C050000, 0x77, 0}, other{0x0C1FE246, 0x1C050000, 0x78, 0};
     MemoryCodeSource code;
     const Instruction rack = dialog(0x36, 0x00);
-    for (const std::int16_t shop : {0, 1}) {
+    for (const std::int16_t shop : std::array<std::int16_t, 2>{0, 1}) {
         code.add(kObjectGroup, static_cast<std::uint16_t>(0x1000 + shop),
                  bhav({expr(owner::kLocal, 0, op::kAssign, owner::kLiteral, shop, 1, E), expr(owner::kLocal, 1, op::kAssign, owner::kLiteral, 40, 2, E), rack}, 0, 8));
     }
@@ -7180,8 +7180,8 @@ void sewnOutfitGoesInTemps() {
     CHECK(start(1) == Outcome::Sleeping);
     CHECK(vm.resume(sewer).outcome == Outcome::False);
     world.setAsksBuyClothes(true);
-    for (const auto& [number, flag] : std::map<std::int16_t, int>{{0, 1}, {1, 1}, {2, 8}, {3, 0x200}, {4, 0x20}, {5, 0x10}, {6, 0x40}, {7, 1}, {13, 0x200}, {16, 0x40}, {17, 1}}) {
-        CHECK(start(number) == Outcome::Sleeping);
+    for (const auto& [number, flag] : std::map<int, std::uint32_t>{{0, 1}, {1, 1}, {2, 8}, {3, 0x200}, {4, 0x20}, {5, 0x10}, {6, 0x40}, {7, 1}, {13, 0x200}, {16, 0x40}, {17, 1}}) {
+        CHECK(start(static_cast<std::int16_t>(number)) == Outcome::Sleeping);
         CHECK(world.buyClothesAsked()->sewing && world.buyClothesAsked()->choice.category == flag);
         world.answerBuyClothes(std::nullopt);
         CHECK(vm.resume(sewer).outcome == Outcome::False && t[2] == 0);
@@ -7209,8 +7209,8 @@ void triedOnOutfitIsWorn() {
     CHECK(start(0) == Outcome::Sleeping);
     CHECK(vm.resume(shopper).outcome == Outcome::False);
     world.setAsksBuyClothes(true);
-    for (const auto& [number, flag] : std::map<std::int16_t, int>{{0, 1}, {2, 8}, {3, 0x200}, {6, 1}, {11, 0x40}}) {
-        CHECK(start(number) == Outcome::Sleeping);
+    for (const auto& [number, flag] : std::map<int, std::uint32_t>{{0, 1}, {2, 8}, {3, 0x200}, {6, 1}, {11, 0x40}}) {
+        CHECK(start(static_cast<std::int16_t>(number)) == Outcome::Sleeping);
         CHECK(world.buyClothesAsked()->tryOn && world.buyClothesAsked()->choice.category == flag);
         world.answerBuyClothes(std::nullopt);
         CHECK(vm.resume(shopper).outcome == Outcome::False);

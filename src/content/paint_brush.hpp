@@ -33,7 +33,6 @@ private:
     std::map<std::pair<std::int32_t, std::int32_t>, std::pair<GroundPaints::Point, GroundPaints::Point>> points_;
 };
 
-// One dab of the terrain paint brush.
 struct PaintDab {
     // The paint's texture name. An empty one weakens every paint but the ground's own cliff.
     std::string paint;

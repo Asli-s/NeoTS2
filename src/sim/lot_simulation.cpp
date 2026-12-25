@@ -2131,7 +2131,7 @@ void LotSimulation::findCharacterFiles() {
 namespace {
 
 // The parts of the multi-tile object `part` belongs to, its lead first.
-std::vector<SimObject*> multiTileParts(World& world, CodeSource& code, const SimObject& part) {
+std::vector<SimObject*> partsOnLot(World& world, CodeSource& code, const SimObject& part) {
     const std::int16_t lead = part.data[kLeadTileField];
     std::vector<SimObject*> parts;
     world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](SimObject& o) {
@@ -2147,11 +2147,10 @@ std::vector<SimObject*> multiTileParts(World& world, CodeSource& code, const Sim
 
 } // namespace
 
-// What the game does with each object once the lot is loaded: it runs the object's Load function, and
-// an object whose type changed since the save is reset, runs Init and then its Reset function (a Sim
-// gets the Sim reset and runs only Reset). One changed part of a multi-tile object resets every part.
-// All are reset before any runs Init, and only the changed ones run Reset. Object functions run to
-// the end there and then, each within the usual step limit.
+// Runs each object's Load function once the lot is loaded. An object whose type changed since the save is also
+// reset, runs Init and then its Reset function. A Sim gets the Sim reset and runs only Reset. One changed part
+// resets its whole multi-tile object, and only the changed parts run Reset. All are reset before any runs Init.
+// Each function runs to its end at once, within the usual step limit.
 // What another object holds comes after its holder, so a Sim reset in bed is put beside a bed that is
 // already back in place.
 void LotSimulation::startObjects() {
@@ -2188,7 +2187,7 @@ void LotSimulation::startObjects() {
         if (lead > 0 && !resetLeads.insert(lead).second) {
             return;
         }
-        for (SimObject* part : multiTileParts(world_, code_, object)) {
+        for (SimObject* part : partsOnLot(world_, code_, object)) {
             resetObject(*part, *code_.objectType(part->definition.guid()), code_);
             ++resets_;
             resetParts.push_back(part->id);
@@ -2811,9 +2810,6 @@ void LotSimulation::purgeRemoved() {
     world_.purge();
 }
 
-// The game's reset after a script error. An object with a Cleanup function runs it and starts Main
-// again with its data kept. One without gets the full reset a new object gets: data from its OBJD,
-// Main, Init and the two placement fields. Only the failing part of a multi-tile object is reset.
 // Before removed objects are freed, every Sim forgets each of them, as the game's delete tells them.
 void LotSimulation::forgetRemoved() {
     const std::vector<std::int16_t> removed = world_.removedIds();
@@ -2929,6 +2925,9 @@ void LotSimulation::letGoOfUsed(SimObject& sim, std::span<const std::int16_t> in
     }
 }
 
+// The game's reset after a script error. An object with a Cleanup function runs it and starts Main
+// again with its data kept. One without gets a new object's reset, and so do all parts of its
+// multi-tile object.
 void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type, std::span<const std::int16_t> inUse, bool resetUsed) {
     constexpr std::uint16_t kInit = 0, kCleanup = 3;  // OBJf entries
     if (object.isPerson()) {
@@ -2982,7 +2981,7 @@ void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type,
     std::vector<std::int16_t> ids{id};
     if (isMultiTilePart(type)) {
         ids.clear();
-        for (SimObject* part : multiTileParts(world_, code_, object)) {
+        for (SimObject* part : partsOnLot(world_, code_, object)) {
             if (part->id != id) {
                 vm_.dropFrames(*part);
             }

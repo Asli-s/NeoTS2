@@ -17,7 +17,6 @@
 
 namespace app {
 
-// A Sim who could work for a business.
 struct Applicant {
     // The person data of each skill shown: cooking, mechanical, charisma, body, logic, creativity, cleaning.
     static constexpr std::array<std::size_t, 7> kSkills{0x0A, 0x0C, 0x0B, 0x11, 0x12, 0x0F, 0x09};
@@ -32,7 +31,6 @@ struct Applicant {
 // The talent badges and skills both hiring windows show.
 class ApplicantSheet {
 public:
-    // `skills` is the id of the window with the skill bars.
     void attach(ts2::ui::Screen& screen, int root, std::uint32_t skills);
     void showSkills(const Applicant* applicant);
     // Call it every frame, as a page turned shows then.
@@ -60,7 +58,6 @@ public:
     // True when the window is answered. `answer` is then the Sims hired in that order, or nothing for
     // Cancel. OK asks first when some of them have a job already.
     bool clicked(ts2::ui::Screen& screen, int window, std::optional<std::vector<std::int16_t>>& answer);
-    // True when the list took the event.
     bool event(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
     void tick(ts2::ui::Screen& screen, std::uint64_t ms);
 

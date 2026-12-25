@@ -12,8 +12,7 @@ namespace {
 
 float tiles(std::int32_t fixed) { return static_cast<float>(fixed) / 65536.0f; }
 
-// True for a route whose first point is a portal, as one that starts in a seat is. There is nothing
-// to walk before the portal, so its Portal tree runs at once.
+// Whether the route starts at a portal, as from a seat. Its Portal tree then runs at once.
 bool beginsAtPortal(const Walking& walk) { return walk.ahead && walk.route.points.size() == 1; }
 
 // A stair's Portal tree sets my data 0x44 flag 0x40 to have the route planned again past it.
@@ -366,7 +365,7 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
     // object, the slot as named and its number (-1 for a global slot), and the route's length
     // rounded to a tile. What the game passes as the third value (0 or 1) and why the fourth
     // is sometimes another object isn't known yet. 0 and the object are passed.
-    // One begun inside a Portal tree has the pre-route tree of the route around it behind it.
+    // A route begun inside a Portal tree runs no pre-route tree, as the route around it already did.
     if (auto pre = resumes || inPortal ? std::nullopt : routeTree(sim, kPreRouteEntry)) {
         WalkStep step{WalkStep::Kind::PreRoute};
         step.group = pre->group;

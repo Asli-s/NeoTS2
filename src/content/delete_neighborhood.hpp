@@ -18,11 +18,10 @@ struct DeletedNeighborhood {
 // new neighborhood can get the same name.
 DeletedNeighborhood deleteNeighborhood(const paths::SaveFolderLock& lock, const std::filesystem::path& folder);
 
-// Removes the files of a deleted neighborhood, which can take a while. What a crash leaves goes with
-// the next save's leftovers.
+// Can take a while. What a crash leaves is removed at the next save.
 void removeDeletedNeighborhood(const std::filesystem::path& leftover);
 
-// Removes every deleted neighborhood still beside the save folder's Neighborhoods. Returns how many.
+// Removes what earlier deletions left in the save folder. Returns how many.
 int removeDeletedNeighborhoods(const std::filesystem::path& saveFolder);
 
 } // namespace ts2::content

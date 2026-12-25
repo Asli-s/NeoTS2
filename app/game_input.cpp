@@ -1548,7 +1548,6 @@ bool Game::babyNamesEvent(const pf::Event& e) {
     return false;
 }
 
-// The collections' windows keep the keyboard to themselves.
 bool Game::collectionKeys(const pf::Event& e) {
     using Type = pf::Event::Type;
     if (customDeleteKeys(e)) {

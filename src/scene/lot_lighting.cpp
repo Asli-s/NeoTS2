@@ -372,13 +372,13 @@ Result compute(const Inputs& in, const Settings& s) {
     if (in.halfWall) {
         std::set<std::array<float, 5>> standing;
         for (const auto& run : wallruns::build(wallruns::wallsOf(lot, in.halfWall), faceRoom, wallruns::floorSolidOf(lot)).runs) {
-            for (const auto& s : run.segments) {
-                standing.insert({static_cast<float>(run.level), s.x0, s.y0, s.x1, s.y1});
+            for (const auto& half : run.segments) {
+                standing.insert({static_cast<float>(run.level), half.x0, half.y0, half.x1, half.y1});
             }
         }
         for (auto& run : r.layout.runs) {
-            for (auto& s : run.segments) {
-                s.underHalfWall = run.room == 0 && standing.contains({static_cast<float>(run.level + 1), s.x0, s.y0, s.x1, s.y1});
+            for (auto& below : run.segments) {
+                below.underHalfWall = run.room == 0 && standing.contains({static_cast<float>(run.level + 1), below.x0, below.y0, below.x1, below.y1});
             }
         }
     }

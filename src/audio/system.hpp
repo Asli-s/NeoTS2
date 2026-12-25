@@ -135,7 +135,6 @@ public:
     std::uint32_t playMovie(std::shared_ptr<const Pcm> sound, std::int16_t object, const Vec3& position, float volume, double fromMs);
     // Where a movie's sound is, none when it has ended or isn't heard on any device.
     [[nodiscard]] std::optional<double> movieTime(std::uint32_t id) const;
-    // Moves a movie's sound to another time.
     void seekMovie(std::uint32_t id, double ms);
 
     // Plays a track by name, waiting for indexing first and for the sound to end, for

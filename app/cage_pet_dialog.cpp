@@ -12,7 +12,6 @@ constexpr std::uint32_t kScripts = 0xA99D8A11, kScript = 0xFEEDBAAF, kCellScript
 constexpr std::uint32_t kLooks = 0x1001, kName = 0x2002, kOk = 0x11111111, kCancel = 0x22222222;
 constexpr std::uint32_t kCellPicture = 0x2, kCellButton = 0x3;
 constexpr std::size_t kMaxName = 18;
-// The list shows as many columns as its width holds.
 constexpr CellList::Grid kGrid{.rows = 2};
 
 } // namespace

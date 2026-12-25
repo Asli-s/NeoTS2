@@ -152,12 +152,7 @@ bool SdlGpuRenderer::holdView(const Camera& camera) {
     if (cmd == nullptr) {
         return false;
     }
-    // The UI's sprites are left out, and put back even if drawing throws.
-    struct WithoutSprites {
-        std::vector<Sprite>& sprites;
-        std::vector<Sprite> kept = std::exchange(sprites, {});
-        ~WithoutSprites() { sprites = std::move(kept); }
-    } without{sprites_};
+    const WithoutSprites without{sprites_};
     const bool drawn = render(cmd, target, w, h, camera);
     if (!submit(cmd) || !drawn) {
         return false;
@@ -260,11 +255,7 @@ bool SdlGpuRenderer::drawToFile(const Camera& camera, unsigned width, unsigned h
 }
 
 std::optional<scene::Image> SdlGpuRenderer::drawViewToImage(const Camera& camera, unsigned width, unsigned height) {
-    struct WithoutSprites {
-        std::vector<Sprite>& sprites;
-        std::vector<Sprite> kept = std::exchange(sprites, {});
-        ~WithoutSprites() { sprites = std::move(kept); }
-    } without{sprites_};
+    const WithoutSprites without{sprites_};
     scene::Image image;
     const bool drawn = drawOffscreen(camera, width, height, image);
     return drawn ? std::optional<scene::Image>(std::move(image)) : std::nullopt;
@@ -740,7 +731,6 @@ ShadowUniforms SdlGpuRenderer::frameShadows(Frame& f) {
         std::copy(std::begin(sun.sunMap), std::end(sun.sunMap), shadows.sunMap);
         std::copy(std::begin(sun.sunMapToSun), std::end(sun.sunMapToSun), shadows.sunMapToSun);
         std::copy(std::begin(sun.sunMapSize), std::end(sun.sunMapSize), shadows.sunMapSize);
-        // The objects' pictures give way to it.
         std::fill(std::begin(shadows.objectGrid), std::end(shadows.objectGrid), 0.0f);
     }
     // A picture of some instances stands apart from the neighborhood, so its water doesn't darken or haze them.
@@ -849,8 +839,8 @@ bool SdlGpuRenderer::drawOcclusionPasses(const Frame& f, const std::vector<Draw>
         shadows.ambientOcclusion[2] = 1;
     }
     // With one sample the main view starts from occlusion's depth. That needs every opaque surface to
-    // leave the same pixels as in the main view, which water and the ground cut away under neighbors'
-    // houses don't.
+    // leave the same pixels as in the main view, which water, the ground cut away under neighbors'
+    // houses and deep snow open round the cursor don't.
     const bool overDepth = !smooth && !picturing_ && pictureDepth_ == nullptr && shadows.neighborGrounds[0] == 0 &&
                 std::none_of(opaque.begin(), opaque.end(), [this](const Draw& d) {
                     return (d.material && (d.material->pondWater || d.material->poolSurface || d.material->skirtSea)) ||

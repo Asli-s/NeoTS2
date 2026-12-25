@@ -1,5 +1,6 @@
 #include "game.hpp"
 #include "game_shared.hpp"
+#include "overlay_rows.hpp"
 
 #include "content/downloads.hpp"
 #include "sim/genetics.hpp"
@@ -12,8 +13,7 @@ namespace app {
 // Create a Sim's Delete Custom Content button, for what is picked on the open page. The pages show it
 // only while that comes from a package of Downloads.
 bool Game::askCreateSimItemDelete(int window) {
-    constexpr std::uint32_t kDeleteButton = 0x2CFD6FDC;
-    if (!lotLife_ || !createSim_ || !createSim_->editing || window < 0 || screen_.id(window) != kDeleteButton) {
+    if (!lotLife_ || !createSim_ || !createSim_->editing || window < 0 || screen_.id(window) != kDeleteCustomButton) {
         return false;
     }
     CreateSim& create = *createSim_;
@@ -66,7 +66,6 @@ void Game::dropCreateSimParts(const std::vector<ts2::scene::CatalogPart>& gone) 
     CreateSim& create = *createSim_;
     const auto& catalog = lotLife_->outfitCatalog().get();
     const auto& clothing = lotLife_->clothing();
-    // What changed, or 0.
     const auto drop = [&](const ts2::sim::CreateSimLot::Made& sim, ts2::scene::EditedSim& look) -> std::uint32_t {
         const std::string skin = look.skin(), hair = look.hairColour(), eyes = look.eyeColour();
         const auto slots = look.hairSlots();
@@ -105,7 +104,6 @@ void Game::dropCreateSimParts(const std::vector<ts2::scene::CatalogPart>& gone) 
     }
 }
 
-// What is left stays on the page it was on.
 void Game::relistCreateSimPages(const std::filesystem::path& deleted) {
     CreateSim& create = *createSim_;
     auto& pages = create.window;

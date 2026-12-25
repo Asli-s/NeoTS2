@@ -35,7 +35,6 @@ private:
     std::vector<Space> spaces_;
 };
 
-// What a wall's style means for its panel.
 struct ImposterWallStyle {
     bool fence = false;  // a fence, half wall or fence arch, `height` high
     bool halfWall = false;
@@ -60,7 +59,6 @@ struct ImposterPanel {
 // The panels of a lot's walls and its stages' sides, both sides of each, packed into textures. A panel
 // reaches from the lowest floor under it to the highest top over it.
 std::vector<ImposterPanel> imposterPanels(const content::Lot& lot, const RoofHeights& roofs, const ImposterWallStyles& styles);
-// The panels as parts, one for each texture.
 std::vector<LotImposter::Part> imposterWallParts(const std::vector<ImposterPanel>& panels);
 
 // The heights a lot's floors are cut at, lowest first: every panel's bottom and top and every tile up from

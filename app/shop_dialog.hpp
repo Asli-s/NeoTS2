@@ -17,9 +17,9 @@
 
 namespace app {
 
-// What the game's Buy Clothing, Buy Jewelry and Buy Collar windows share: a figure trying the pieces on beside two
-// tabs, the rack, with buttons for the age and gender to shop for, and the cart with its total. A
-// player's shop shows the rack's stock too. Dragging the figure turns it.
+// What the Buy Clothing, Buy Jewelry and Buy Collar windows share: a figure that tries the pieces on
+// and turns when dragged, a tab with the rack and one with the cart. A player's shop shows the rack's
+// stock too.
 class ShopDialog {
 public:
     using Piece = ts2::scenegraph::Link;

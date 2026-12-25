@@ -18,6 +18,9 @@
 
 namespace app {
 
+// The Delete Custom Content button of every page that has one.
+constexpr std::uint32_t kDeleteCustomButton = 0x2CFD6FDC;
+
 // Read as C reads a number, so "0x8c159283" too.
 std::uint32_t tableNumber(const std::vector<std::string>& lines, std::string_view name, std::uint32_t fallback);
 
@@ -67,7 +70,7 @@ public:
     // For another Sim, whose pictures differ.
     void forgetPictures() { pictures_.clear(); }
     void setFaceTone(std::string tone);
-    // The rows keep their choices and pages. They show it once filled again.
+    // Shows once the rows are filled again.
     void setWorn(std::vector<std::string> worn) { worn_ = std::move(worn); }
     void setKinds(std::size_t row, std::vector<std::uint32_t> subtypes, std::vector<std::uint32_t> bins);
     const std::vector<std::uint32_t>& bins(std::size_t row) const { return rows_[row].bins; }
@@ -78,9 +81,9 @@ public:
     bool mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
     void tick(ts2::ui::Screen& screen);
     bool offers(const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins) const;
-    // The worn family a row's delete button is for, when `window` is one.
+    // The worn family to delete, when `window` is a row's delete button.
     std::optional<std::string> toDelete(const ts2::ui::Screen& screen, int window);
-    // The rows list anew once filled, each on the page it shows.
+    // The next fill lists each row anew and keeps its page.
     void relist();
 
     const std::vector<std::string>& worn() const { return worn_; }

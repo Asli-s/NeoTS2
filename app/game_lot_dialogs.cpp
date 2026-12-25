@@ -151,9 +151,7 @@ constexpr std::uint32_t kErrorCancel = 1, kErrorReset = 2, kErrorDelete = 3;
 } // namespace
 
 void Game::updateObjectErrors() {
-    if (!lotLife_ || errorBox_.isOpen() || quitBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-        simPicker_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || surgery_.window.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() ||
-        shopWindow().isOpen() || messageBox_.isOpen()) {
+    if (!lotLife_ || dialogOpen()) {
         return;
     }
     auto& sim = lotLife_->simulation();
@@ -286,7 +284,6 @@ void Game::closePhoneBook() {
     phoneBook_.close(screen_);
 }
 
-// The object type picker (Dialog type 0x34), as in "Call Sim Options". Pauses the game.
 std::optional<ts2::tga::Pixels> Game::sitterPicture(const ts2::sim::World::TypePickerRequest::Sitters& sitters, std::uint32_t object) {
     constexpr std::uint32_t kPictures = 0x499DB772, kShape = 0xA9590995;
     const auto choice = std::ranges::find_if(sitters.choices, [&](const auto& c) { return static_cast<std::uint32_t>(c.object) == object; });
@@ -313,6 +310,7 @@ bool Game::openSitters(const ts2::sim::World::TypePickerRequest::Sitters& sitter
                             sitters.caption.empty() ? data_.text(kUiText, kPhoneTexts | kCaption) : sitters.caption, std::move(options), false);
 }
 
+// The object type picker (Dialog type 0x34), as in "Call Sim Options". Pauses the game.
 void Game::updateTypePicker() {
     constexpr std::uint16_t kDialogTexts = 0x12D;
     constexpr std::uint32_t kTypePicture = 1;  // the caption's icon, the picked type's picture 1 (UI-57)

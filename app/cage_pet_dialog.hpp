@@ -24,13 +24,12 @@ public:
     bool open(ts2::ui::Screen& screen, int width, int height, SwatchStrip::Choices looks);
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return root_ >= 0; }
-    // Puts in pictures drawn since the window opened.
     void showPictures(ts2::ui::Screen& screen, const SwatchStrip::Choices& looks);
 
     Click clicked(ts2::ui::Screen& screen, int window);
     std::size_t chosen() const { return chosen_; }
     std::string name() const { return name_.name(); }
-    // The mouse and keys of the name box. True when it took the event.
+    // True when it took the event.
     bool event(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
     void tick(ts2::ui::Screen& screen, std::uint64_t ms);
 

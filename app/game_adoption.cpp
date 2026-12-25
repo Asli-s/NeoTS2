@@ -8,7 +8,7 @@
 
 namespace app {
 
-// "Adopt a Pet" (Dialog type 0x38). Pauses the game.
+// "Adopt a Pet" (Dialog type 0x38).
 void Game::updateAdoption() {
     constexpr std::uint16_t kGender = 0x41, kSpecies = 0xBA, kPersonality = 0xC7;
     auto& world = lotLife_->simulation().world();

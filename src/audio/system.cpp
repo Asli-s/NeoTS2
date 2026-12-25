@@ -253,7 +253,6 @@ struct System::Impl : SectionVoices, AmbienceVoices, MusicGroups {
         std::optional<double> seekMs;
     };
     std::unordered_map<std::uint32_t, MovieVoice> movies;
-    // A voice's sound, null while it isn't decoded.
     [[nodiscard]] std::shared_ptr<const Pcm> soundOf(const Manager::Instance& instance) const;
     std::set<std::string> missed;
     // The music states by category name: whether it plays, is held where it is, has played a song, and

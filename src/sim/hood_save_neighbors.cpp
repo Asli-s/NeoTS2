@@ -233,7 +233,6 @@ bool saveNeighborCounter(dbpf::StoredResource& resource, const World& world) {
 
 namespace {
 
-// Replaces the package's resource of this type and instance, or adds it.
 void putHoodResource(dbpf::PackageImage& hood, std::uint32_t type, std::uint32_t instance, const std::vector<std::uint8_t>& body) {
     for (dbpf::StoredResource& resource : hood.resources) {
         if (resource.key.type == type && resource.key.instance == instance) {
