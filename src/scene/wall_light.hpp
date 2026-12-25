@@ -33,6 +33,7 @@ struct Segment {
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;  // in tiles, the face looks to the right of x0,y0 -> x1,y1
     std::array<Row, 2> halves;
     Link up, down;
+    bool underHalfWall = false;  // lights of the storeys above leave it dark, as they do the half wall on it
     // The segment's light as the game draws it: the previous segment's edge column, the two
     // halves, then the next segment's edge column, each with the rows above and below added.
     std::array<Column, 4> texels{};

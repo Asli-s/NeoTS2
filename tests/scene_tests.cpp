@@ -2524,6 +2524,24 @@ void atticWallsReachTheRoofsUnderside() {
     cross.planes = {{4, 0, 1, 0}};  // rising along x from x = 4
     ceiling.gables.push_back(&cross);
     CHECK(ceiling.at(5, 0, 6) == 7.5f);
+    std::vector<ts2::scene::ThickWall> walls(3);
+    walls[0].q = {0, 0, 1, 0, 3, 6, 3, 6};
+    walls[0].points = {1, 2};
+    walls[1].q = {1, 0, 2, 0, 3, 6, 3, 6};
+    walls[1].points = {2, 3};
+    walls[2].q = {1, 0, 1, 1, 3, 6, 3, 6};
+    walls[2].points = {2, 4};
+    for (auto& w : walls) {
+        w.toRoof = true;
+        w.ceiling.gables.push_back(&roof);
+    }
+    const auto hubs = ts2::scene::joinWalls(walls);
+    CHECK(hubs.size() == 1 && hubs[0].top == 3.5f && hubs[0].tops.size() == hubs[0].corners.size());
+    for (const auto& hub : hubs) {
+        for (std::size_t k = 0; k < std::min(hub.tops.size(), hub.corners.size()); ++k) {
+            CHECK(std::fabs(hub.tops[k] - std::max(3.0f, roof.height(hub.corners[k][0], hub.corners[k][1]) - roof.thickness)) < 1e-4f);
+        }
+    }
 }
 
 // A custom window lists no material names, so its wall masks are looked up by the names the game

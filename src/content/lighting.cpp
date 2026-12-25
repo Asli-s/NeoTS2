@@ -372,6 +372,19 @@ struct Reader {
     }
 };
 
+// BUGFIX (original game): the colour that textured materials without lighting take at night, such as
+// the leaves of the trees around a lot, was left at the first game's 80% white in the vacation
+// neighborhoods' night when the other nights got a dark blue, so those trees looked as bright as by
+// day. It takes the lots' night colour. A mod that gives the state another colour keeps it.
+void fixVacationNight(Lighting& lighting) {
+    constexpr std::array<float, 3> kLeftBright{0.8f, 0.8f, 0.8f};
+    const auto night = lighting.states.find("night");
+    const auto vacation = lighting.states.find("vacationNight");
+    if (night != lighting.states.end() && vacation != lighting.states.end() && vacation->second.environment == kLeftBright) {
+        vacation->second.environment = night->second.environment;
+    }
+}
+
 } // namespace
 
 const Lighting::LightAttributes* Lighting::light(const std::string& name) const {
@@ -398,6 +411,7 @@ Lighting readLighting(const std::vector<Product>& products) {
             }
         }
     }
+    fixVacationNight(out);
     if (realisticNights()) {
         makeNightsRealistic(out);
     }
@@ -410,6 +424,7 @@ Lighting readLightingText(const std::string& text) {
     reader.followIncludes = false;
     std::istringstream in(text);
     reader.text(in, fs::path(), 0);
+    fixVacationNight(out);
     return out;
 }
 

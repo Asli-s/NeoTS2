@@ -1498,6 +1498,11 @@ void lotLightingStateFollowsTheClock() {
     // The sky follows the state's part of the day.
     using ts2::content::StateTime;
     CHECK(ts2::content::stateTime("night") == StateTime::Night && ts2::content::stateTime("nightNoPortals") == StateTime::Night);
+    const std::string nights = "lightingState night\nenvironment (0.5, 0.5, 1) 0.7\nend\nlightingState vacationNight\nenvironment ";
+    CHECK((ts2::content::readLightingText(nights + "(1, 1, 1) .8\nend\n").states.at("vacationNight").environment ==
+          std::array<float, 3>{0.5f * 0.7f, 0.5f * 0.7f, 0.7f}));
+    CHECK((ts2::content::readLightingText(nights + "(1, 1, 1) .6\nend\n").states.at("vacationNight").environment ==
+          std::array<float, 3>{0.6f, 0.6f, 0.6f}));
     CHECK(ts2::content::stateTime("vacationNight") == StateTime::Night && ts2::content::stateTime("NeighborhoodNight") == StateTime::Night);
     CHECK(ts2::content::stateTime("Winter") == StateTime::Day && ts2::content::stateTime("NoPortals") == StateTime::Day);
     CHECK(ts2::content::stateTime("evening") == StateTime::Evening);
@@ -1667,6 +1672,13 @@ void lightMapTexelsAreWrittenAsTheGame() {
     std::array<walllight::Column, 4> flat{};
     for (auto& c : flat) c.fill({128, 128, 128, 255});
     const auto normal = lightmaptexels::panelTexels(flat, {8, 24}, {0, 0, 0}, 0.5f, false, 0.137f);
+    auto ramp = flat;
+    for (std::size_t c = 0; c < ramp.size(); ++c) {
+        ramp[c].fill(walllight::pack({0.2f * static_cast<float>(c), 0, 0}));
+    }
+    const auto joined = lightmaptexels::panelTexels(ramp, {8, 24}, {0, 0, 0}, 0.5f, false, 0.137f, true);
+    CHECK(std::abs((joined[0].r + joined[1].r) / 2.0 - 0.05 * 255) < 1.5);
+    CHECK(std::abs((joined[6].r + joined[7].r) / 2.0 - 0.25 * 255) < 1.5);
     const auto small = lightmaptexels::panelTexels(flat, {4, 8}, {0, 0, 0}, 0.5f, false, 0.137f);
     CHECK(normal.size() == 8 * 24 && (normal.front() == Pixel{64, 64, 64, 255}) && (normal.back() == Pixel{64, 64, 64, 255}));
     CHECK(small.size() == 4 * 8 && (small[13] == Pixel{64, 64, 64, 255}));
@@ -1804,6 +1816,21 @@ void indoorLightStaysSafeOnBadData() {
     CHECK(stack.runs[0].segments[0].halves[0][2].r > 0);
     auto plain = testWall();
     CHECK(walllight::light(plain, {lamp}, nullptr, nullptr));
+    for (const int level : {0, 1}) {
+        auto under = testWall();
+        under.pastStoreys = true;
+        under.steps = 0;
+        for (auto& run : under.runs) {
+            for (auto& s : run.segments) {
+                s.underHalfWall = true;
+            }
+        }
+        const auto before = under.runs[0].segments[0].halves[0][2];
+        auto over = lamp;
+        over.level = under.runs[0].level + level;
+        walllight::light(under, {over}, nullptr, nullptr);
+        CHECK((under.runs[0].segments[0].halves[0][2].r > before.r) == (level == 0));
+    }
     walllight::Walls storeys;
     for (int level = 0; level < 3; ++level) {
         walllight::Run run;
@@ -2287,6 +2314,12 @@ void wallsStandInALampsWay() {
     // Other rooms, other levels and outdoors are not in the way.
     CHECK(blockers->seen(0, 4, 4, 3, 4, 7) == 1 && blockers->seen(1, 3, 4, 3, 4, 7) == 1);
     CHECK(!blockers->seesInRoom(3, 4, 3, 4, 7) && blockers->seesInRoom(3, 4, 3, 4, 4) && blockers->seesInRoom(0, 4, 3, 4, 7));
+    const float none = std::nanf("");
+    blockers->floors.push_back({3, 2, {none, 3, 3, none, 3, 3}});
+    CHECK(blockers->floorBetween({1.5f, 0.5f, 2}, {2.5f, 0.5f, 5}) && blockers->floorBetween({1.5f, 0.5f, 5}, {2.5f, 0.5f, 1}));
+    CHECK(!blockers->floorBetween({0.5f, 0.5f, 2}, {0.5f, 1.5f, 5}) && !blockers->floorBetween({1.5f, 0.5f, 5}, {2.5f, 0.5f, 2.9f}));
+    CHECK(blockers->floorBetween({1.5f, 0.5f, 2.9f}, {2.5f, 0.5f, 5}) && !blockers->floorBetween({1.5f, 0.5f, 2.9f}, {2.5f, 0.5f, 1}));
+    CHECK(!blockers->floorBetween({9, 0.5f, 2}, {9, 0.5f, 5}) && !blockers->floorBetween({1.5f, 0.5f, none}, {2.5f, 0.5f, 5}));
     // A wall lamp on the wall along x = 0 lights the room on its side.
     CHECK(blockers->seen(0, 3, 0.3f, 2, 3, 2) == 1);
     CHECK(blockers->seen(0, 3, 4, 3, std::nanf(""), 7) == 1);

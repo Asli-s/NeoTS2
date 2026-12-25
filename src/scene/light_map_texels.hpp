@@ -36,8 +36,10 @@ Size panelSize(bool inside, int heightUnits);
 // outside wall ambient for faces looking outdoors, else none), times `scale` (0.5 in the game).
 // `attic`: an inside face of an attic wall, whose rows above the sampled ones are cleared.
 // `fade` scales those rows of tall rects (wallDiffusionThreshold).
+// `joined` lets the light run on to the next face without a step. BUGFIX: walls are drawn from a texel
+// inside their rect's edge, but the original counts the light from half a texel inside.
 std::vector<walllight::Pixel> panelTexels(const std::array<walllight::Column, 4>& texels, Size size, const std::array<float, 3>& ambient,
-                                          float scale, bool attic, float fade);
+                                          float scale, bool attic, float fade, bool joined = false);
 
 // The byte the game adds to every light-map texel of a room for its unlit room light: half the
 // colour times the room's share (roomlight::unlitShare).

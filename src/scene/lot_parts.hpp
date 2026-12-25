@@ -324,10 +324,11 @@ struct ThickWall {
 };
 
 // The top of the space where three or more walls meet, which no wall's own top covers: the point
-// and the side corners around it, at the walls' top height there.
+// and the side corners around it, each at its wall's top height there, under a roof the roof's.
 struct WallHub {
     float x = 0, y = 0, top = 0, bottom = 0;
     std::vector<std::array<float, 2>> corners;
+    std::vector<float> tops;  // by corner
     std::vector<std::size_t> walls;  // the walls meeting there
 };
 

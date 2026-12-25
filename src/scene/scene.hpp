@@ -873,6 +873,7 @@ struct ObjectLighting {
         bool operator==(const Light&) const = default;
     };
     std::vector<Light> lights;  // the renderer uses the first eight
+    std::int16_t room = 0;      // the room it is the light of, 0 outdoors
     // Lights only Sims get outdoors (a lighting state's simFill1 and simFill2), see withSimLights.
     std::vector<Light> simLights;
     // Above 0, lit as the game lights family thumbnails: per vertex, the sum times the material's
@@ -895,6 +896,7 @@ struct ObjectLighting {
 struct ShadowLamp : ObjectLighting::Light {
     std::uint64_t key = 0;     // which lamp it is, from one light to the next
     std::uint32_t object = 0;  // the lamp's object, which casts no shadow in its own light
+    std::int16_t room = 0;     // the room it stands in, 0 outdoors
     float brightness = 0;
     float above = 0;  // its height over the floor of its storey, in tiles
     // Its light on floors as the light maps spread it: at the lamp, how fast it fades (the light at d

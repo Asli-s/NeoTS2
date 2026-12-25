@@ -1178,6 +1178,10 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
     fu.skinLight[3] = lampBits[0];
     fu.wallMask[2] = lampBits[1];
     fu.wallMask[3] = lampBits[2];
+    if (lampBits[2] > 1 && lampBits[2] < 2) {
+        fu.skinLight[1] = -lampBits[3];
+        fu.skinLight[2] = -lampBits[4];
+    }
     if (const int k = d.instance->incidenceMap; fu.skinLight[3] < 0 && k >= 0 && q.hasImage(k)) {
         incidence = {TextureRef::Kind::Image, k};
     }
@@ -1803,21 +1807,23 @@ void FramePlan::lampCasters(const RendererState& s, const ResourceQuery& q, std:
     });
 }
 
-std::array<float, 3> FramePlan::shadowLampBits(const RendererState& s, const Draw& d, const FragmentUniforms& fu, const scene::ObjectLighting* lighting) {
+std::array<float, 5> FramePlan::shadowLampBits(const RendererState& s, const Draw& d, const FragmentUniforms& fu, const scene::ObjectLighting* lighting) {
     if (!s.lampsSeen_ || d.instance->neighborHouse || fu.caustics[0] > 0 || fu.unlit > 0 || d.instance->part == scene::Part::Skirt) {
-        return {0, 0, 0};
+        return {};
     }
     if (fu.lightMap[0] > 0) {
-        return {-1, 0, 1};
+        return {-1, 0, 1, 0, 0};
     }
     if (!lighting || lighting->thumbnailScale > 0) {
-        return {0, 0, 0};
+        return {};
     }
     const auto instance = static_cast<std::size_t>(d.instance - s.instances_.data());
     const int sim = instance < s.shadowSimKeys_.size() ? s.shadowSims_.placeOf(s.shadowSimKeys_[instance]) : -1;
     const auto& slots = s.lampPicks_.slots();
     constexpr std::size_t kBits = 24;  // whole numbers a float holds
-    std::array<float, 3> bits{0, 0, sim >= 0 ? static_cast<float>(sim + 2) : 1.0f};
+    constexpr std::uint16_t kDoor = 8, kWindow = 9;
+    const bool opening = d.instance->objectType == kDoor || d.instance->objectType == kWindow;
+    std::array<float, 5> bits{0, 0, sim >= 0 ? static_cast<float>(sim + 2) : opening ? 1.25f : 1.0f, 0, 0};
     for (std::size_t i = 0; i < slots.size(); ++i) {
         if (!slots[i].used || !slots[i].ready) {
             continue;
@@ -1828,6 +1834,8 @@ std::array<float, 3> FramePlan::shadowLampBits(const RendererState& s, const Dra
         };
         if (std::any_of(lighting->lights.begin(), lighting->lights.end(), isLamp)) {
             bits[i / kBits] += static_cast<float>(1U << (i % kBits));
+        } else if (opening && slots[i].lamp.room != lighting->room) {
+            bits[3 + i / kBits] += static_cast<float>(1U << (i % kBits));
         }
     }
     return bits;

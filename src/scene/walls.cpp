@@ -313,8 +313,11 @@ std::vector<WallHub> joinWalls(std::vector<ThickWall>& walls) {
                 }
                 hub.x = px;
                 hub.y = py;
-                hub.top = a.end == 0 ? w.q.top0 : w.q.top1;
                 hub.bottom = a.end == 0 ? w.q.bottom0 : w.q.bottom1;
+                const auto topAt = [&](float x, float y) { return std::max(hub.bottom, w.ceiling.at(x, y, a.end == 0 ? w.q.top0 : w.q.top1)); };
+                hub.top = topAt(px, py);
+                hub.tops.push_back(topAt(cw[0], cw[1]));
+                hub.tops.push_back(topAt(ccw[0], ccw[1]));
                 hub.walls.push_back(a.wall);
                 hub.corners.push_back(cw);
                 hub.corners.push_back(ccw);
@@ -330,10 +333,10 @@ std::vector<WallHub> joinWalls(std::vector<ThickWall>& walls) {
 std::vector<std::array<std::array<float, 3>, 4>> hubEndFaces(const WallHub& hub) {
     std::vector<std::array<std::array<float, 3>, 4>> faces;
     // Each wall gives the hub its clockwise and counterclockwise end corners, in that order.
-    for (std::size_t k = 0; k + 1 < hub.corners.size(); k += 2) {
+    for (std::size_t k = 0; k + 1 < std::min(hub.corners.size(), hub.tops.size()); k += 2) {
         const auto& cw = hub.corners[k];
         const auto& ccw = hub.corners[k + 1];
-        faces.push_back({{{cw[0], cw[1], hub.bottom}, {ccw[0], ccw[1], hub.bottom}, {ccw[0], ccw[1], hub.top}, {cw[0], cw[1], hub.top}}});
+        faces.push_back({{{cw[0], cw[1], hub.bottom}, {ccw[0], ccw[1], hub.bottom}, {ccw[0], ccw[1], hub.tops[k + 1]}, {cw[0], cw[1], hub.tops[k]}}});
     }
     return faces;
 }

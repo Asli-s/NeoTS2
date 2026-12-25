@@ -340,6 +340,11 @@ float2 lampTap(int k, int count) {
     return float2(dot(lampBlockTurn.xy, float2(c, s)), dot(lampBlockTurn.zw, float2(c, s))) * sqrt((k * 4 + lampBlockPart + 0.5) / (count * 4));
 }
 
+// Whether this is a door, arch or window, which stands in a wall's hole, so only the opened wall can be in its light's way.
+bool inHole() {
+    return wallMask.w > 1.1 && wallMask.w < 1.4;
+}
+
 // Not in the original game: how much of lamp i's light things hold back from a surface at `world` facing
 // `normal`, the lamp being `away` along `toLamp`. A lamp shines from all of its shade, so a shadow is sharp
 // where it starts and dissolves farther from what casts it, over at most `most` texels. None where the building is between them (see renderer_lamp_shadows.cpp).
@@ -351,7 +356,7 @@ float3 lampBlocked(int i, float3 world, float3 normal, float3 toLamp, float away
     float texel = 2 * away / (kScale * size);
     float3 from = world + normal * (texel * 4 * sqrt(saturate(1 - facing * facing)) + 0.01) + toLamp * (texel + 0.01);
     // The top of a wall is looked up a little lower, clear of the rough depth of the floor over it.
-    const float over = lampPlaces[i].w + (world.z < lampPlaces[i].w ? 0 : 3);
+    const float over = lampPlaces[i].w + 3;
     from.z = abs(normal.z) < 0.5 && world.z < over ? min(from.z, over - 0.2) : from.z;
     const float3 d = from - lampPlaces[i].xyz, a = abs(d);
     const int axis = a.x >= a.y && a.x >= a.z ? 0 : a.y >= a.z ? 1 : 2;
@@ -386,24 +391,31 @@ float3 lampBlocked(int i, float3 world, float3 normal, float3 toLamp, float away
     const float open = lerp(lerp(clear.w, clear.z, part.x), lerp(clear.x, clear.y, part.x), part.y);
     int k;
     float window = 0;
-    [branch] if (atWindow && open < 1) {
+    [branch] if (atWindow && (open < 1 || inHole())) {
         // Not on the wall itself, whose own rough depth would show as light on it.
         const float wall = kNear / max(1 - lerp(lerp(walls.w, walls.z, part.x), lerp(walls.x, walls.y, part.x), part.y) / slope, 1e-3);
         const bool onFloor = normal.z > 0.5;
-        const float hidden = saturate((w - wall - (onFloor ? 0.02 : 0.06 + min(texel / max(facing, 0.05), 0.5))) * (onFloor ? 30 : 8));
+        const float hidden = inHole() ? 1 : saturate((w - wall - (onFloor ? 0.02 : 0.06 + min(texel / max(facing, 0.05), 0.5))) * (onFloor ? 30 : 8));
         [branch] if (hidden > 0) {
             // Its edges are softer the farther behind the window it falls.
-            const float half = size * 0.5, soft = clamp(0.4 * (w - wall) / wall / (texel * 2), 2, half * 0.06);
+            const float half = size * 0.5, soft = clamp(0.4 * (w - wall) / wall / (texel * 2), 2, half * 0.035);
             const float2 place = tile * size + float2(12 - face + fmod(face, 3) * 0.5, floor(face / 3) * 0.5) * size;
-            const float behind = slope * (1 - kNear / max(w - (onFloor ? 0.02 : 0.1), kNear));
-            [unroll] for (k = 0; k < 4; ++k) {
-                const float2 tap = clamp(inView * half + lampTap(k, 4) * soft, 1, half - 1) - 0.5;
+            // Looked up farther off a wall the light grazes, or the coarse depth of its own face shows as teeth.
+            const float3 e = d + normal * (onFloor ? 0 : (inHole() ? 2 : 8) * texel * sqrt(saturate(1 - facing * facing)));
+            const float deep = max(abs(axis == 0 ? e.x : axis == 1 ? e.y : e.z), kNear);
+            const float2 openView = float2(0.5, 0.5) + float2(0.5, -0.5) * kScale * (axis == 0 ? e.yz : axis == 1 ? e.zx : e.xy) / deep;
+            const float behind = slope * (1 - kNear / max(deep - (onFloor ? 0.02 : 0.1), kNear));
+            [unroll] for (k = 0; k < 8; ++k) {
+                const float2 tap = clamp(openView * half + lampTap(k, 8) * soft, 1, half - 1) - 0.5;
                 // Only what the closed window would hold back, not what gets around a wall's end.
                 const float4 closed = poolShadowTexture.GatherRed(poolShadowSampler, (tile * size + floor(tap * 2 + 1) + 1) / atlas);
                 const float4 opened = poolShadowTexture.GatherRed(poolShadowSampler, (place + floor(tap) + 1) / atlas);
                 const float4 free = step(behind, opened);
                 const float2 rest = frac(tap);
-                window += all(closed < behind) ? 0.25 * lerp(lerp(free.w, free.z, rest.x), lerp(free.x, free.y, rest.x), rest.y) : 0;
+                const float2 edge = frac(tap * 2 + 1);
+                const float4 shut = 1 - step(behind, closed);
+                window += 0.125 * (inHole() ? 1 : lerp(lerp(shut.w, shut.z, edge.x), lerp(shut.x, shut.y, edge.x), edge.y)) *
+                          lerp(lerp(free.w, free.z, rest.x), lerp(free.x, free.y, rest.x), rest.y);
             }
             window *= hidden;
         }
@@ -463,7 +475,7 @@ float3 lampBlocked(int i, float3 world, float3 normal, float3 toLamp, float away
 // they would give it, `given` being all the light it has and `mapped` what lamps have in its light map.
 // `added` is what lamps throw on it through windows, for a light map the brightest of them in its units, and
 // `beams` what spot lights then fill of what is left up to full light. A light map's lamps light floors and walls farther than things, and more evenly.
-float3 lampsHeldBack(float3 world, float3 normal, float3 given, float3 mapped, bool inLightMap, out float3 all, out float3 added, out float3 beams) {
+float3 lampsHeldBack(float3 world, float3 normal, float3 given, float3 mapped, bool inLightMap, bool outdoors, out float3 all, out float3 added, out float3 beams) {
     all = float3(0, 0, 0);
     added = float3(0, 0, 0);
     beams = float3(0, 0, 0);
@@ -477,18 +489,28 @@ float3 lampsHeldBack(float3 world, float3 normal, float3 given, float3 mapped, b
         }
         const bool lights = inLightMap || (away < lampCones[i].w && fmod(floor((i < 24 ? skinLight.w : wallMask.z) / exp2(i % 24)), 2) > 0.5);
         bool windows = lampCones[i].y > 1.5 && (inLightMap || !lights);
+        // A door's or window's part takes only what comes through from another room.
+        if (windows && inHole()) {
+            windows = fmod(floor((i < 24 ? -skinLight.y : -skinLight.z) / exp2(i % 24)), 2) > 0.5;
+        }
         if (!lights && !windows) {
             continue;
         }
         const float3 toLamp = v / away;
         const float facing = dot(n, toLamp);
-        float reach = saturate(facing * (inLightMap ? 2.5 : 1)) / (1 + lampColors[i].w * (inLightMap ? 0.35 : 1) * away * away);
+        // A wall outdoors passes a lamp's light on down as strong as it is a metre over the lamp's floor.
+        const bool passedDown = outdoors && abs(n.z) < 0.5 && world.z < lampPlaces[i].w + 1;
+        const float3 lit = passedDown ? float3(v.xy, lampPlaces[i].z - lampPlaces[i].w - 1) : v;
+        const float square = max(dot(lit, lit), 1e-6);
+        float reach = saturate(dot(n, lit) / sqrt(square) * (inLightMap ? 2.5 : 1)) / (1 + lampColors[i].w * (inLightMap ? 0.35 : 1) * square);
         if (fmod(lampCones[i].y, 2) > 0.5) {
             reach *= saturate((dot(toLamp, lampAxes[i].xyz) - lampAxes[i].w) * lampCones[i].x);
         }
-        // Through a window or arch a floor is lit as the light map lights the one the lamp stands on, so the two meet.
+        // Through a window or arch a floor is lit as the light map lights the one the lamp stands on, so the two meet,
+        // and the frame around it like the wall it stands in.
         float3 thrown = float3(0, 0, 0);
-        if (inLightMap && windows) {
+        const bool asMapped = inLightMap || inHole();
+        if (asMapped && windows) {
             if (fmod(lampCones[i].y, 2) > 0.5) {
                 const float above = clamp(lampPlaces[i].z - lampPlaces[i].w, 0, 4.5);
                 const float cone = saturate((dot(toLamp, lampAxes[i].xyz) - lampAxes[i].w) * lampCones[i].x);
@@ -498,10 +520,10 @@ float3 lampsHeldBack(float3 world, float3 normal, float3 given, float3 mapped, b
                 thrown = lampAxes[i].xyz * exp(-lampAxes[i].w * along) + lampCones[i].x;
             }
             // A wall's light map holds half as much.
-            thrown = max(thrown, 0) * (abs(n.z) < 0.5 ? 0.5 * saturate(facing * 2.5) : 1);
+            thrown = max(thrown, 0) * (!inLightMap ? saturate(facing * 2.5) : abs(n.z) < 0.5 ? 0.5 * saturate(facing * 2.5) : 1);
             windows = facing > 0 && any(thrown > (fmod(lampCones[i].y, 2) > 0.5 ? 0.01 : max(mapped * 0.2, 0.01)));
         }
-        if (reach <= 0.002 && !(inLightMap && windows)) {
+        if (reach <= 0.002 && !(asMapped && windows)) {
             continue;
         }
         int own = -1;
@@ -513,25 +535,26 @@ float3 lampsHeldBack(float3 world, float3 normal, float3 given, float3 mapped, b
         }
         // Shadows fade before they end, and where the lamp gives little of the light.
         const float share = dot(lampColors[i].rgb, float3(1, 1, 1)) * reach / max(dot(given, float3(1, 1, 1)), 0.01);
-        // They reach down a foundation but not to the storey below.
-        const float down = saturate(world.z - lampPlaces[i].w + 2.5);
+        // They reach down a foundation but not to the storey below, except on walls outdoors.
+        const float down = passedDown ? 1 : saturate(world.z - lampPlaces[i].w + 2.5);
         const float fade = lampCones[i].z * saturate((1 - away / lampMap.y) * 4);
-        windows = windows && (inLightMap || share * fade > 0.03);
+        windows = windows && (asMapped || share * fade > 0.03);
         const float shown = lights ? fade * down * saturate(share * (own >= 0 ? 24 : 9) - 1) : 0;
         if (shown <= 0 && !windows) {
             continue;
         }
         float3 blocked = lampBlocked(i, world, n, toLamp, away, facing, (inLightMap ? 28 : 3) * lampMap.x / 512, windows, shown > 0, own);
-        // A wall passes its light on down past the lamp's floor, so what the building hides there is in shadow too.
-        if (inLightMap && abs(n.z) < 0.5 && world.z < lampPlaces[i].w) {
-            blocked.xz = float2(blocked.x + 1 - blocked.z, 1);
+        // What the building hides down there is in shadow too. No other light is near, so the shadows get deeper.
+        if (passedDown) {
+            blocked.xz = world.z < lampPlaces[i].w ? float2(blocked.x + 1 - blocked.z, 1) : blocked.xz;
+            blocked.x *= 1 + min(lampPlaces[i].w + 1 - world.z, 1);
         }
         all += lampColors[i].rgb * (reach * shown * blocked.z);
         lost += lampColors[i].rgb * (reach * shown * blocked.x);
         thrown *= fade * blocked.y;
-        if (!inLightMap) {
+        if (!asMapped) {
             added += lampColors[i].rgb * (reach * fade * blocked.y);
-        } else if (fmod(lampCones[i].y, 2) > 0.5) {
+        } else if (inLightMap && fmod(lampCones[i].y, 2) > 0.5) {
             beams += thrown * saturate(1 - beams);
         } else {
             added = max(added, thrown);
@@ -1164,14 +1187,14 @@ float4 shade(Input input) {
             const float mapped = incidenceTexture.Sample(incidenceSampler, input.lightUv).a;
             float3 lamps, thrown, beams;
             startLampBlock(input.position.xy);
-            float3 lost = lampsHeldBack(input.world, input.front ? input.normal : -input.normal, lit * lightMap.x, map.rgb * mapped, true, lamps, thrown, beams);
+            float3 lost = lampsHeldBack(input.world, input.front ? input.normal : -input.normal, lit * lightMap.x, map.rgb * mapped, true, sunSplit.w > 0.5 && map.a > 0.002, lamps, thrown, beams);
             beams = acrossBlock(beams, input.position.xy);
             lost = acrossBlock(lost, input.position.xy);
             thrown = acrossBlock(thrown, input.position.xy);
             // The same share of every colour, so that night light doesn't turn a shadow blue.
             const float all = max(dot(lit, float3(1, 1, 1)), 1.0 / 255);
             const float lamplit = min(mapped * dot(map.rgb, float3(1, 1, 1)), all);
-            const float held = saturate(dot(lost, float3(1, 1, 1)) / max(max(lamplit * lightMap.x, dot(lamps, float3(1, 1, 1))), 3.0 / 255));
+            const float held = clamp(dot(lost, float3(1, 1, 1)) / max(max(lamplit * lightMap.x, dot(lamps, float3(1, 1, 1))), 3.0 / 255), 0, 2);
             const float through = 1 - kMostHeld * held * lamplit / all;
             thrown = max(thrown, map.rgb * mapped * through);
             lit = lit * through + thrown - map.rgb * mapped * through + beams * saturate(1 - thrown);
@@ -1227,7 +1250,7 @@ float4 shade(Input input) {
         if (wallMask.w > 0.5) {
             float3 lamps, thrown, beams;
             startLampBlock(input.position.xy);
-            float3 lost = lampsHeldBack(input.world, input.front ? input.normal : -input.normal, input.light.rgb + pixel, float3(0, 0, 0), false, lamps, thrown, beams);
+            float3 lost = lampsHeldBack(input.world, input.front ? input.normal : -input.normal, input.light.rgb + pixel, float3(0, 0, 0), false, false, lamps, thrown, beams);
             lost = acrossBlock(lost, input.position.xy);
             thrown = acrossBlock(thrown, input.position.xy);
             // Most of a Sim's light comes from no lamp in particular, so the shadows are deepened to show on faces.

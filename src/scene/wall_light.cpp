@@ -151,8 +151,13 @@ Facing facing(const Run& run, float x, float y) {
 
 // Brightens the middle rows of one half segment. The top and bottom rows take the next,
 // faded value. Returns whether anything brightened.
-bool lightHalf(Run& run, int half, Pixel& color, int fadeBy) {
-    Row& row = run.segments[static_cast<std::size_t>(half / 2)].halves[static_cast<std::size_t>(half % 2)];
+bool lightHalf(Run& run, int half, Pixel& color, int fadeBy, bool fromAbove) {
+    Segment& segment = run.segments[static_cast<std::size_t>(half / 2)];
+    if (fromAbove && segment.underHalfWall) {
+        color = fade(color, fadeBy);
+        return true;
+    }
+    Row& row = segment.halves[static_cast<std::size_t>(half % 2)];
     bool changed = false;
     for (std::size_t i = 1; i <= 4; ++i) {
         changed |= brighten(row[i], color);
@@ -167,17 +172,17 @@ bool lightHalf(Run& run, int half, Pixel& color, int fadeBy) {
 
 // Lights a run from the half nearest the light, fading half by half both ways until it no
 // longer brightens anything.
-void lightAlong(Run& run, int nearest, const Pixel& color, int fadeBy) {
+void lightAlong(Run& run, int nearest, const Pixel& color, int fadeBy, bool fromAbove) {
     Pixel down = color;
     for (int h = nearest; h >= 0; --h) {
-        if (!lightHalf(run, h, down, fadeBy)) {
+        if (!lightHalf(run, h, down, fadeBy, fromAbove)) {
             break;
         }
     }
     Pixel upward = fade(color, fadeBy);
     const int halves = 2 * static_cast<int>(run.segments.size());
     for (int h = nearest + 1; h < halves; ++h) {
-        if (!lightHalf(run, h, upward, fadeBy)) {
+        if (!lightHalf(run, h, upward, fadeBy, fromAbove)) {
             break;
         }
     }
@@ -208,7 +213,7 @@ float seenFrom(const Run& run, const LightSource& light, float x, float y, float
     const float dx = x - px, dy = y - py;
     const float d = std::sqrt(dx * dx + dy * dy);
     const float step = d > 0 ? std::min(0.2f, d * 0.5f) / d : 0.0f;
-    return light.blockers->seen(run.level, run.room, x, y, px + dx * step, py + dy * step);
+    return light.blockers->seen(light.level, run.room, x, y, px + dx * step, py + dy * step);
 }
 
 // How much of the lamp the run sees where its light lands. When the nearest point is hidden, `f`
@@ -264,7 +269,8 @@ bool lightRun(Walls& walls, Run& run, const LightSource& light, const FloorAt& f
         return false;  // behind the face
     }
     float intensity = light.wallIntensity;
-    if (light.blockers && run.level == light.level && showsAt(walls, light, f.distance)) {
+    // Below its own storey a lamp is hidden by the walls round it, as the wall over this one sees it.
+    if (light.blockers && (walls.pastStoreys || run.level == light.level) && showsAt(walls, light, f.distance)) {
         const float share = seenOnRun(run, light, x, y, f);
         if (!(share > 0)) {
             return false;
@@ -308,7 +314,7 @@ bool lightRun(Walls& walls, Run& run, const LightSource& light, const FloorAt& f
     if (!(falloff > 0)) {
         falloff = 0;
     }
-    lightAlong(run, f.half, pack(color), fadeFactor(static_cast<double>(falloff) * (run.diagonal ? 1.4 : 1.0)));
+    lightAlong(run, f.half, pack(color), fadeFactor(static_cast<double>(falloff) * (run.diagonal ? 1.4 : 1.0)), light.level > run.level);
     return true;
 }
 
@@ -569,7 +575,7 @@ void carryPastStoreys(Walls& walls, const FloorAt& floorAt, std::set<int>& chang
     for (auto& run : walls.runs) {
         const Pixel ambient = pack(run.room == 0 ? walls.outsideAmbient : walls.insideAmbient);
         for (std::size_t i = 0; i < run.segments.size() && i < kMaxSegments; ++i) {
-            const Segment& s = run.segments[i];
+            Segment& s = run.segments[i];
             // A quarter tile in front of the face, where a balcony's floor would stop the light.
             const float x = (s.x0 + s.x1) * 0.5f + (s.y1 - s.y0) * 0.25f, y = (s.y0 + s.y1) * 0.5f - (s.x1 - s.x0) * 0.25f;
             for (const bool up : {true, false}) {
@@ -579,7 +585,11 @@ void carryPastStoreys(Walls& walls, const FloorAt& floorAt, std::set<int>& chang
                     continue;
                 }
                 for (std::size_t half = 0; half < 2; ++half) {
-                    const Pixel& edge = s.halves[half][up ? 0 : 5];
+                    // A storey's top and bottom rows are darker, which shows as a band where the wall goes on.
+                    Pixel& edge = s.halves[half][up ? 0 : 5];
+                    if (brighten(edge, s.halves[half][up ? 1 : 4])) {
+                        changed.insert(static_cast<int>(&run - walls.runs.data()));
+                    }
                     float kept = 1;
                     for (std::size_t k = 0; k < 6; ++k) {
                         kept *= kKeptPerRow;

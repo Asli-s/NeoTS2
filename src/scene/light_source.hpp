@@ -12,7 +12,7 @@
 
 namespace ts2::scene {
 
-// The walls of each room that stand in a lamp's way (not in the original game, which lets a lamp
+// The walls of each room and the floors that stand in a lamp's way (not in the original game, which lets a lamp
 // light every wall face of its room it stands in front of, also one round the end of a partition).
 struct LightBlockers {
     struct Wall {
@@ -56,6 +56,37 @@ struct LightBlockers {
             }
         }
         return true;
+    }
+
+    // The floors of a storey over the ground's: each tile's height row by row, NaN where there is none.
+    struct Floors {
+        int width = 0, height = 0;
+        std::vector<float> heights;
+    };
+    std::vector<Floors> floors;
+
+    // Whether a floor lies between a lamp and a point. A point just under a floor counts as on it,
+    // since the things on a storey reach a little below its floor.
+    bool floorBetween(const std::array<float, 3>& lamp, const std::array<float, 3>& point) const {
+        constexpr float kUnder = 0.35f;
+        const auto finite = [](const std::array<float, 3>& p) { return std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]); };
+        if (!finite(lamp) || !finite(point)) {
+            return false;
+        }
+        return std::any_of(floors.begin(), floors.end(), [&](const Floors& f) {
+            const auto heightAt = [&](float x, float y) {
+                const bool inside = x >= 0 && y >= 0 && x < static_cast<float>(f.width) && y < static_cast<float>(f.height);
+                const std::size_t tile = inside ? static_cast<std::size_t>(y) * static_cast<std::size_t>(f.width) + static_cast<std::size_t>(x) : f.heights.size();
+                return tile < f.heights.size() ? f.heights[tile] : std::numeric_limits<float>::quiet_NaN();
+            };
+            // A storey's floors are level, so any of them tells how high the way passes through.
+            const auto some = std::find_if(f.heights.begin(), f.heights.end(), [](float z) { return std::isfinite(z); });
+            if (some == f.heights.end() || (lamp[2] > *some) == (point[2] > *some - kUnder)) {
+                return false;
+            }
+            const float t = std::clamp((*some - lamp[2]) / (point[2] - lamp[2]), 0.0f, 1.0f);
+            return std::isfinite(heightAt(lamp[0] + (point[0] - lamp[0]) * t, lamp[1] + (point[1] - lamp[1]) * t));
+        });
     }
 
 private:

@@ -72,11 +72,11 @@ struct FragmentUniforms {
     float shadowReceiver[4];  // x: 1 when Sims' projected shadows fall on it, y: its level, z: 1 to fade them by the light map, w: 1 for a floor
     float caustics[4];        // x: 1 for a pool floor, 2 for a pool wall, 3 for the caustics alone over a pond's ground, 0 for none (see scene::Material), yzw: the texture light
     float neighborLight[4];   // w: 2 for the ground around the lot, which leaves out the neighbors' real houses' lots
-    float wallMask[4];        // x: 1 when a wall mask cuts it, y: 1 when the mask runs the other way along u (see scene::Material::mask), z: the bits of the other shadow lamps (see skinLight), w: 1 when lamps' shadows and light through windows may fall on it, for a Sim with views of its own 2 plus its place
+    float wallMask[4];        // x: 1 when a wall mask cuts it, y: 1 when the mask runs the other way along u (see scene::Material::mask), z: the bits of the other shadow lamps (see skinLight), w: 1 when lamps' shadows and light through windows may fall on it, 1.25 for a door, arch or window, for a Sim with views of its own 2 plus its place
     float terrainTexture[4];  // x: 1 for terrain, y: 1 with a detail texture, z: its repeats (see scene::Material::terrain), w: 1 to hide how the texture itself repeats
     float underwaterShade[4];  // x: 1 when darkened below the water (see scene::Material::partlyUnderwater), y: 1 when hazed under a pool-style sea, z: 1 for the ground lot view hazes
     float skirtLamps[3][4];    // a lot skirt's lamp light from the light map: its coordinates' rows, then x the gain (see scene::Instance::skirtLampMap)
-    float skinLight[4];        // x: 1 to light it as skin (see IRenderer::setSoftSkinLight), y: 1 when its texture's alpha is how much is skin, z: 1 for an alien's, w: the bits of the first 24 shadow lamps lighting it, -1 for all of them (0 for none)
+    float skinLight[4];        // x: 1 to light it as skin (see IRenderer::setSoftSkinLight), y: 1 when its texture's alpha is how much is skin, z: 1 for an alien's, w: the bits of the first 24 shadow lamps lighting it, -1 for all of them (0 for none). For a door, arch or window y and z are less than 0, the bits of the lamps in other rooms than its part
     float highlight[4];        // x: 1 for a highlighted floor tile, 2 for a wall tile (0: none), y: its grey (see TileHighlight)
     float highlightToTile[2][4];  // the scene to the tile's u and v, 0 to 1 across it
     float streetShadow[2][4];     // see IRenderer::setStreetShadow
@@ -576,7 +576,7 @@ private:
     template <typename Take>
     static void eachCaster(const RendererState& state, const ResourceQuery& resources, const Take& take);
     // Which of the picked lamps light a draw, a bit each.
-    static std::array<float, 3> shadowLampBits(const RendererState& state, const Draw& d, const FragmentUniforms& fu, const scene::ObjectLighting* lighting);
+    static std::array<float, 5> shadowLampBits(const RendererState& state, const Draw& d, const FragmentUniforms& fu, const scene::ObjectLighting* lighting);
     static void setLights(const RendererState& state, DrawUniforms& u, const Draw& d, const scene::ObjectLighting& l, bool skirt, bool roof,
                           bool bumped);
     static void setMaterial(const RendererState& state, const ResourceQuery& resources, DrawUniforms& u, const FrameView& f, const Draw& d,

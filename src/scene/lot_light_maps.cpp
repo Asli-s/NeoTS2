@@ -2,11 +2,13 @@
 
 #include "scene/incidence_map.hpp"
 #include "scene/light_map_texels.hpp"
+#include "scene/object_lights.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -497,23 +499,26 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
             const auto attic = maps.atticFaces.find(key);
             const std::optional<int> metres = attic != maps.atticFaces.end() ? std::optional(attic->second) : std::nullopt;
             const bool inAttic = metres && run.room != 0;
-            auto texels = lightmaptexels::panelTexels(seg.texels, size, ambient, 0.5f, inAttic, light.walls.falloffScale);
+            auto texels = lightmaptexels::panelTexels(seg.texels, size, ambient, 0.5f, inAttic, light.walls.falloffScale, true);
             if (texels.size() != static_cast<std::size_t>(size.width) * static_cast<std::size_t>(size.height)) continue;
-            // A foundation's side shows the foot of a whole storey's light, so the light carried down from
-            // the storey above starts at its own top.
+            // A foundation's side goes on with the light at the foot of the wall on it. The outer side of a
+            // half wall takes no lamp light, so none shows under it either.
             const bool above = seg.up.run >= 0 && static_cast<std::size_t>(seg.up.run) < light.walls.runs.size() && seg.up.segment >= 0 &&
                                static_cast<std::size_t>(seg.up.segment) < light.walls.runs[static_cast<std::size_t>(seg.up.run)].segments.size();
             if (light.walls.pastStoreys && above && run.room == 0 && !metres && size.height < 3 * size.width) {
                 const auto& over = light.walls.runs[static_cast<std::size_t>(seg.up.run)];
                 const auto foot = lightmaptexels::panelTexels(over.segments[static_cast<std::size_t>(seg.up.segment)].texels, {size.width, 3 * size.width},
-                                                              ambient, 0.5f, false, light.walls.falloffScale);
+                                                              ambient, 0.5f, false, light.walls.falloffScale, true);
                 for (std::size_t t = 0; over.room == 0 && t < texels.size() && foot.size() >= static_cast<std::size_t>(size.width); ++t) {
-                    const auto across = static_cast<int>(t) % size.width, up = static_cast<int>(t) / size.width;
-                    constexpr float kTexelsPerRow = 4;
-                    const float kept = std::pow(walllight::kKeptPerRow, (static_cast<float>(size.height - up) - 0.5f) / kTexelsPerRow);
-                    const auto carried = [kept](std::uint8_t c) { return static_cast<std::uint8_t>(static_cast<float>(c) * kept); };
-                    const auto& from = foot[static_cast<std::size_t>(across)];
-                    texels[t] = {std::max(texels[t].b, carried(from.b)), std::max(texels[t].g, carried(from.g)), std::max(texels[t].r, carried(from.r)), texels[t].a};
+                    const auto& from = foot[t % static_cast<std::size_t>(size.width)];
+                    texels[t] = {std::max(texels[t].b, from.b), std::max(texels[t].g, from.g), std::max(texels[t].r, from.r), texels[t].a};
+                }
+            }
+            const std::array<int, 5> onTop{key[0] + 1, key[1], key[2], key[3], key[4]};
+            if (light.walls.pastStoreys && run.room == 0 && !metres && size.height < 3 * size.width &&
+                std::find(maps.outdoorFaces.begin(), maps.outdoorFaces.end(), onTop) != maps.outdoorFaces.end()) {
+                for (auto& t : texels) {
+                    t = {0, 0, 0, t.a};
                 }
             }
             keepLamps(r, size, texels, run.room == 0 ? walllight::Pixel{} : halved(light.walls.insideAmbient));
@@ -548,7 +553,7 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
                     } else {
                         lightmaptexels::addRoomLight(part, lightmaptexels::outdoorAdd(settings.outdoor, n));
                         for (auto& t : part) {
-                            t.a = apart ? facingSun(settings.outdoor, n) : t.a;
+                            t.a = apart ? std::max<std::uint8_t>(facingSun(settings.outdoor, n), 1) : t.a;
                         }
                     }
                 }
@@ -561,16 +566,25 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
             }
         }
     }
+    // The lamps' light on half walls outdoors, which the original leaves out.
+    std::map<std::array<int, 5>, std::vector<walllight::Pixel>> lampsOutdoors;
     // A half wall's face looking into a room takes the foot of an ordinary wall face's light there.
     for (const auto& run : light.halfWalls.runs) {
         for (const auto& seg : run.segments) {
             const std::array<int, 5> key{run.level, static_cast<int>(std::lround(seg.x0)), static_cast<int>(std::lround(seg.y0)),
                                          static_cast<int>(std::lround(seg.x1)), static_cast<int>(std::lround(seg.y1))};
             const auto rect = maps.wallRects.find(key);
-            if (run.room <= 0 || rect == maps.wallRects.end()) continue;
+            if (rect == maps.wallRects.end()) continue;
             const auto& r = rect->second;
             const lightmaptexels::Size size{r.x1 - r.x0, r.y1 - r.y0};
-            auto texels = lightmaptexels::panelTexels(seg.texels, size, {0, 0, 0}, 0.5f, false, light.halfWalls.falloffScale);
+            if (run.room <= 0) {
+                if (run.room == 0 && objectlights::lightsByType()) {
+                    lampsOutdoors[key] = lightmaptexels::panelTexels(seg.texels, size, light.halfWalls.outsideAmbient, 0.5f, false,
+                                                                    light.halfWalls.falloffScale, true);
+                }
+                continue;
+            }
+            auto texels = lightmaptexels::panelTexels(seg.texels, size, {0, 0, 0}, 0.5f, false, light.halfWalls.falloffScale, true);
             if (texels.size() != static_cast<std::size_t>(size.width) * static_cast<std::size_t>(size.height)) continue;
             keepLamps(r, size, texels, halved(light.halfWalls.insideAmbient));
             lightmaptexels::addRoomLight(texels, roomAdd(run.room));
@@ -600,8 +614,26 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
         const auto* cell = light.floors[static_cast<std::size_t>(level)].at(static_cast<int>(std::floor(2 * px)), static_cast<int>(std::floor(2 * py)));
         if (cell == nullptr || !cell->halves[0].outside) continue;
         auto add = lightmaptexels::outdoorAdd(settings.outdoor, {nx, ny, 0});
-        add.a = apart ? facingSun(settings.outdoor, {nx, ny, 0}) : 255;
+        add.a = apart ? std::max<std::uint8_t>(facingSun(settings.outdoor, {nx, ny, 0}), 1) : 255;
         const auto& r = rect->second;
+        const auto& grid = light.floors[static_cast<std::size_t>(level)];
+        const std::size_t tile = static_cast<std::size_t>(std::floor(py)) * static_cast<std::size_t>(grid.width) + static_cast<std::size_t>(std::floor(px));
+        // Only the side with a floor before it, as light creeps round the ends of the wall to the other.
+        const bool onFloor = tile < grid.tiles.size() && grid.tiles[tile].floor;
+        if (const auto lit = lampsOutdoors.find(key); onFloor && lit != lampsOutdoors.end()) {
+            const lightmaptexels::Size size{r.x1 - r.x0, r.y1 - r.y0};
+            auto& texels = lit->second;
+            if (texels.size() == static_cast<std::size_t>(size.width) * static_cast<std::size_t>(size.height)) {
+                keepLamps(r, size, texels, {});
+                lightmaptexels::addRoomLight(texels, add);
+                for (std::size_t t = 0; t < texels.size(); ++t) {
+                    texels[t].a = add.a;
+                    put(*walls, static_cast<std::size_t>(r.x0) + t % static_cast<std::size_t>(size.width),
+                        static_cast<std::size_t>(r.y1 - 1) - t / static_cast<std::size_t>(size.width), texels[t]);
+                }
+                continue;
+            }
+        }
         for (int y = r.y0; y < r.y1; ++y) {
             for (int x = r.x0; x < r.x1; ++x) {
                 put(*walls, static_cast<std::size_t>(x), static_cast<std::size_t>(y), add);

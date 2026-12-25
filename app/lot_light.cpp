@@ -811,7 +811,7 @@ PutLight putLotLight(ts2::scene::Scene& scene, const LotLight& light, const ts2:
         inLot.transform = toLot * instance.transform;
         const int storey = instance.level - scene.groundLevel;
         bool relit = false;
-        if (!scripted[i] && !instance.sun.empty() && scene.thingSun) {
+        if (!scripted[i] && scene.thingSun) {
             if (auto sun = scene.thingSun(scene, inLot); sun != instance.sun) {
                 instance.sun = std::move(sun);
                 relit = true;

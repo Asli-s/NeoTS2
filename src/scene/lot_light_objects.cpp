@@ -473,6 +473,22 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
                         const float above = std::clamp(lamp.beam.position[2], 0.0f, 4.5f);
                         lamp.beam.gain = std::isfinite(light.falloff) ? 1 + std::max(light.falloff, 0.0f) * above * above : 1.0f;
                         lamp.spot = length > 0;
+                        // A lamp that shines up also lights the floor, in a cone that starts at the lamp and opens
+                        // the way it points, or all around under one that points straight up.
+                        if (lamp.spot && lamp.beam.direction[2] > 0) {
+                            LightSource ground = lamp;
+                            ground.wallIntensity = 0;
+                            const float x = lamp.beam.direction[0], y = lamp.beam.direction[1], across = std::sqrt(x * x + y * y);
+                            const float ahead = std::min(2 * across, 1.0f), turn = 0.8f * ahead;
+                            const float side = across > 0 ? std::sin(turn) / across : 0.0f;
+                            ground.beam.direction = {x * side, y * side, -std::cos(turn)};
+                            ground.beam.coneInner = std::cos(0.4f);
+                            ground.beam.coneOuter = std::cos(1.1f - 0.3f * ahead);
+                            ground.beam.position[2] = std::max(lamp.beam.position[2], 1.2f - 0.6f * ahead);
+                            const float up = std::min(ground.beam.position[2], 4.5f);
+                            ground.beam.gain = std::isfinite(light.falloff) ? 1 + std::max(light.falloff, 0.0f) * up * up : 1.0f;
+                            out.lamps.push_back(ground);
+                        }
                     }
                 }
                 out.lampLights.push_back(light);

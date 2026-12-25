@@ -175,7 +175,7 @@ std::array<float, 3> channels(const Pixel& p) {
 }
 
 // The rows a rect samples from the padded grid: u across 0.5 .. 2.5, v from 6.5 down.
-void sample(std::vector<Pixel>& out, const std::array<walllight::Column, 4>& t, int w, int rows, float vstep, const Color& ambient, float scale) {
+void sample(std::vector<Pixel>& out, const std::array<walllight::Column, 4>& t, int w, int rows, float vstep, const Color& ambient, float scale, bool joined) {
     // Every row steps u the same way and reads the same texels: work those out once.
     std::array<std::array<Color, 8>, 4> texel{};
     for (std::size_t i = 0; i < 4; ++i) {
@@ -194,19 +194,22 @@ void sample(std::vector<Pixel>& out, const std::array<walllight::Column, 4>& t, 
     // next face's the same way, as both read the same columns there.
     const bool smooth = objectlights::lightsByType();
     std::array<Across, 64> across{};  // panelTexels keeps w at most 64
-    const float ustep = r24(2.0 / (w - 1));
-    float u = 0.5f;
+    const float ustep = r24(2.0 / (joined ? w - 2 : w - 1));
+    float u = joined ? 0.5f - ustep / 2 : 0.5f;
     for (int x = 0; x < w && x < 64; ++x) {
         auto& a = across[static_cast<std::size_t>(x)];
         a.lu = static_cast<std::size_t>(std::clamp(std::floor(u), 0.0f, 3.0f));
         a.hu = static_cast<std::size_t>(std::clamp(std::ceil(u), 0.0f, 3.0f));
         a.fu = r24(static_cast<double>(u) - std::floor(u));
         a.near = u < 1.5f ? 1 : 2;
-        const float d = std::clamp(u - static_cast<float>(a.near), -0.5f, 0.5f);
+        const float off = u - static_cast<float>(a.near), d = std::clamp(off, -0.5f, 0.5f);
         a.weights = {0.5f * (0.5f - d) * (0.5f - d), 0.75f - d * d, 0.5f * (0.5f + d) * (0.5f + d)};
+        // Past the face's ends the curve goes straight on.
+        a.weights[off < 0 ? 0 : 2] += std::abs(off - d);
+        a.weights[1] -= std::abs(off - d);
         u = r24(static_cast<double>(u) + ustep);
     }
-    float v = 6.5f;
+    float v = joined ? 6.5f + vstep / 2 : 6.5f;
     for (int r = 0; r < rows; ++r) {
         const auto lv = static_cast<std::size_t>(std::clamp(std::floor(v), 0.0f, 7.0f)), hv = static_cast<std::size_t>(std::clamp(std::ceil(v), 0.0f, 7.0f));
         const double fv = static_cast<double>(v) - std::floor(v);
@@ -438,7 +441,7 @@ Size panelSize(bool inside, int heightUnits) {
 }
 
 std::vector<walllight::Pixel> panelTexels(const std::array<walllight::Column, 4>& t, Size size, const std::array<float, 3>& ambient, float scale,
-                                          bool attic, float fade) {
+                                          bool attic, float fade, bool joined) {
     const int w = size.width, h = size.height;
     if (w <= 1 || h <= 0 || w > 64 || h > 256) {
         return {};
@@ -456,11 +459,11 @@ std::vector<walllight::Pixel> panelTexels(const std::array<walllight::Column, 4>
             }
         }
     } else if (3 * w == h) {
-        sample(out, t, w, h, r24(6.0 / (h - 1)), ambient, scale);
+        sample(out, t, w, h, r24(6.0 / (joined ? h - 2 : h - 1)), ambient, scale, joined);
     } else if (h % w == 0) {
         // Shorter rects take the bottom of the 3:1 sampling. Taller ones fade upward from it.
         const int rows = std::min(h, 3 * w);
-        sample(out, t, w, rows, r24(6.0 / (3 * w - 1)), ambient, scale);
+        sample(out, t, w, rows, r24(6.0 / (joined ? 3 * w - 2 : 3 * w - 1)), ambient, scale, joined);
         const auto kF = boundedInt(roundHalfEven(65536.0 * r24(0.0625 / (static_cast<double>(fade) * 0.4 + 1.0))));
         auto ch = [kF](std::uint8_t c) { return static_cast<std::uint8_t>(std::clamp((c * 16 * kF) >> 16, 0, 255)); };
         for (int r = rows; r < h; ++r) {

@@ -121,6 +121,7 @@ std::vector<ShadowLamp> shadowLamps(const std::vector<LampLight>& lamps, float c
             static_cast<ObjectLighting::Light&>(s) = points.front().light;
             s.key = std::uint64_t{lamp.object} << 32 | lamp.node;
             s.object = lamp.object;
+            s.room = lamp.room;
             s.brightness = points.front().strength;
             s.above = lamp.above;
             s.floorColor = lamp.floorColor;
@@ -151,6 +152,7 @@ std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>&
         PointLight p;
         p.room = lamp.room;
         p.blockers = blockers;
+        p.stoppedByWalls = true;
         p.light.point = true;
         p.light.position = lamp.position;
         p.light.color = lamp.color;
@@ -175,6 +177,7 @@ std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>&
         auto add = [&](const windowlight::Light& from, bool spill) {
             PointLight p;
             p.room = portal.into;
+            p.blockers = blockers;
             p.light.point = true;
             p.light.position = portal.lightPosition;
             p.light.color = from.color;
@@ -223,18 +226,19 @@ Corners boxCorners(const Primitive& primitive, const Transform& transform) {
     return out;
 }
 
-// Whether a lamp sees the middle or any corner of a box past the walls of its room.
+// Whether a light reaches the middle or any corner of a box past the floors and, for a lamp, the walls of its room.
 bool sees(const PointLight& p, const Corners& corners) {
-    const float lx = p.light.position[0], ly = p.light.position[1];
-    float x = 0, y = 0;
+    std::array<float, 3> middle{};
     for (const auto& c : corners) {
-        x += c[0] / 8;
-        y += c[1] / 8;
+        for (std::size_t k = 0; k < 3; ++k) {
+            middle[k] += c[k] / 8;
+        }
     }
-    if (p.blockers->seesInRoom(p.room, lx, ly, x, y)) {
-        return true;
-    }
-    return std::any_of(corners.begin(), corners.end(), [&](const auto& c) { return p.blockers->seesInRoom(p.room, lx, ly, c[0], c[1]); });
+    const auto reaches = [&](const std::array<float, 3>& at) {
+        return !p.blockers->floorBetween(p.light.position, at) &&
+               (!p.stoppedByWalls || p.blockers->seesInRoom(p.room, p.light.position[0], p.light.position[1], at[0], at[1]));
+    };
+    return reaches(middle) || std::any_of(corners.begin(), corners.end(), reaches);
 }
 
 // The game's score of a point light for a box: the best of its corners.
@@ -302,6 +306,7 @@ ObjectLighting choose(ObjectLighting base, const std::vector<PointLight>& points
         scored.resize(kMaxLights);
     }
     std::stable_partition(scored.begin(), scored.end(), [](const auto& s) { return !s.second.point; });
+    base.room = room;
     base.lights.clear();
     for (const auto& s : scored) {
         base.lights.push_back(s.second);
@@ -317,6 +322,7 @@ bool hasPointLight(const ObjectLighting& set) {
 std::vector<float> key(const ObjectLighting& set) {
     std::vector<float> out(set.ambient.begin(), set.ambient.end());
     out.insert(out.end(), set.textureLight.begin(), set.textureLight.end());
+    out.push_back(static_cast<float>(set.room));
     for (const auto& l : set.lights) {
         out.insert(out.end(), {l.point ? 1.0f : 0.0f, l.direction[0], l.direction[1], l.direction[2], l.color[0], l.color[1], l.color[2],
                                l.position[0], l.position[1], l.position[2], l.falloff, l.range, l.spot ? 1.0f : 0.0f, l.coneInner, l.coneOuter});

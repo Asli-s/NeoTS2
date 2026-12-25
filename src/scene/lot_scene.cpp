@@ -1261,13 +1261,14 @@ void LotSceneBuilder::drawWalls() {
     // Fan from each hub's point to each pair of neighboring corners (counterclockwise, so facing up).
     for (const auto& hub : hubs) {
         for (const bool cut : {false, true}) {
-            const float top = cut ? std::min(hub.top, hub.bottom + walls_[hub.walls.front()].cutHeight) : hub.top;
+            const auto topOf = [&](float top) { return cut ? std::min(top, hub.bottom + walls_[hub.walls.front()].cutHeight) : top; };
             Surfaces surfaces;
             for (std::size_t i = 0; i < hub.corners.size(); ++i) {
                 const auto& c0 = hub.corners[i];
-                const auto& c1 = hub.corners[(i + 1) % hub.corners.size()];
-                for (const auto& p : {std::array<float, 3>{hub.x, hub.y, top}, std::array<float, 3>{c0[0], c0[1], top},
-                                      std::array<float, 3>{c1[0], c1[1], top}}) {
+                const std::size_t next = (i + 1) % hub.corners.size();
+                const auto& c1 = hub.corners[next];
+                for (const auto& p : {std::array<float, 3>{hub.x, hub.y, topOf(hub.top)}, std::array<float, 3>{c0[0], c0[1], topOf(hub.tops[i])},
+                                      std::array<float, 3>{c1[0], c1[1], topOf(hub.tops[next])}}) {
                     addVertex(surfaces[wallTop_], p, {0, 0, 1}, {p[0], p[1]});
                 }
             }

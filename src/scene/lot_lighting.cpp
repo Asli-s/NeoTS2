@@ -4,12 +4,14 @@
 #include "diag/log.hpp"
 #include "scene/light_corners.hpp"
 #include "scene/light_grid.hpp"
+#include "scene/lot_parts.hpp"
 #include "scene/object_lights.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <limits>
 #include <set>
 
 namespace ts2::scene::lotlighting {
@@ -367,6 +369,19 @@ Result compute(const Inputs& in, const Settings& s) {
     // outdoors.
     const auto faceRoom = [&](int level, float x, float y) { return in.roomAt ? in.roomAt(level, x, y) : gridRoom(r, level, x, y); };
     r.layout = wallruns::build(walls, faceRoom, wallruns::floorSolidOf(lot));
+    if (in.halfWall) {
+        std::set<std::array<float, 5>> standing;
+        for (const auto& run : wallruns::build(wallruns::wallsOf(lot, in.halfWall), faceRoom, wallruns::floorSolidOf(lot)).runs) {
+            for (const auto& s : run.segments) {
+                standing.insert({static_cast<float>(run.level), s.x0, s.y0, s.x1, s.y1});
+            }
+        }
+        for (auto& run : r.layout.runs) {
+            for (auto& s : run.segments) {
+                s.underHalfWall = run.room == 0 && standing.contains({static_cast<float>(run.level + 1), s.x0, s.y0, s.x1, s.y1});
+            }
+        }
+    }
     r.walls.runs = r.layout.runs;
     r.complete = r.layout.complete;
 
@@ -378,6 +393,21 @@ Result compute(const Inputs& in, const Settings& s) {
             for (const auto& segment : run.segments) {
                 inWay.push_back({segment.x0, segment.y0, segment.x1, segment.y1});
             }
+        }
+        const Heights heights(lot);
+        const int ground = content::groundGridLevel(lot);
+        for (const auto& grid : r.floors) {
+            if (grid.level < 1 || !grid.fits()) {
+                continue;
+            }
+            LightBlockers::Floors floors{grid.width, grid.height, std::vector<float>(grid.tiles.size(), std::numeric_limits<float>::quiet_NaN())};
+            for (std::size_t t = 0; t < grid.tiles.size(); ++t) {
+                if (grid.tiles[t].floor) {
+                    const auto width = static_cast<std::size_t>(grid.width);
+                    floors.heights[t] = heights.surface(grid.level + ground, static_cast<float>(t % width) + 0.5f, static_cast<float>(t / width) + 0.5f);
+                }
+            }
+            blockers->floors.push_back(std::move(floors));
         }
         r.blockers = blockers;
         for (auto& lamp : lamps) {
@@ -419,6 +449,11 @@ Result compute(const Inputs& in, const Settings& s) {
                 }
             }
             if (pl.lights) {
+                for (auto& source : pl.lights->sources) {
+                    if (source.room == 0) {
+                        source.blockers = r.blockers;
+                    }
+                }
                 sources.insert(sources.end(), pl.lights->sources.begin(), pl.lights->sources.end());
             }
             r.portals.push_back(std::move(pl));

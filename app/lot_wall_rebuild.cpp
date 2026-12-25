@@ -7,6 +7,7 @@
 #include <cmath>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 
 namespace app {
 
@@ -52,6 +53,25 @@ bool sameDrawing(const Mesh& had, const Mesh& made, const std::vector<int>& mate
     return true;
 }
 
+// The light on a fence piece, an arch or an awning, by its model and place.
+struct PieceLight {
+    int lightSet = -1;
+    std::vector<int> partLightSets;
+    std::vector<float> sun;
+};
+using PieceKey = std::pair<std::string, decltype(Transform::m)>;
+
+std::map<PieceKey, PieceLight> pieceLights(const Scene& lot, const std::vector<std::size_t>& slots) {
+    std::map<PieceKey, PieceLight> lights;
+    for (const std::size_t at : slots) {
+        if (at < lot.instances.size() && lot.instances[at].part == Part::Object && lot.instances[at].mesh >= 0) {
+            const Instance& i = lot.instances[at];
+            lights.try_emplace({i.name, i.transform.m}, PieceLight{i.lightSet, i.partLightSets, i.sun});
+        }
+    }
+    return lights;
+}
+
 } // namespace
 
 std::vector<std::size_t> putParts(Scene& lot, Scene& rebuilt, const Transform& place, const std::vector<int>& materialAt,
@@ -94,9 +114,16 @@ std::vector<std::size_t> putParts(Scene& lot, Scene& rebuilt, const Transform& p
         meshOf.emplace(made, at);
         return at;
     };
+    // Pieces that stay keep their light until the lot is lit again.
+    const auto lights = pieceLights(lot, slots);
     std::size_t slot = 0;
     for (Instance& made : rebuilt.instances) {
         made.transform = place * made.transform;
+        if (const auto had = made.part == Part::Object ? lights.find({made.name, made.transform.m}) : lights.end(); had != lights.end()) {
+            made.lightSet = had->second.lightSet;
+            made.partLightSets = had->second.partLightSets;
+            made.sun = had->second.sun;
+        }
         const int madeMesh = made.mesh;
         if (madeMesh < 0 || static_cast<std::size_t>(madeMesh) >= rebuilt.meshes.size()) {
             continue;

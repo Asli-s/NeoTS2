@@ -51,8 +51,10 @@ struct PointLight {
     bool plane = false;
     std::array<float, 3> planePoint{0, 0, 0};
     std::array<float, 2> planeNormal{0, 0};
-    // A thing none of whose box the lamp sees past these walls doesn't take its light.
+    // A thing none of whose box the light reaches past these floors doesn't take it, nor past these
+    // walls for a lamp.
     std::shared_ptr<const LightBlockers> blockers;
+    bool stoppedByWalls = false;
 };
 
 // The point lights of the lamps and of the windows and doors (`portals`), their reach ending where
