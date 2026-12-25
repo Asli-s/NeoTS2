@@ -28,6 +28,48 @@ int meterRow(int value, int min, int max, int rows) {
     return std::clamp(row, 0, rows - 1);
 }
 
+int meterRowBetween(int from, int to, float t, int min, int max, int rows) {
+    if (rows <= 0 || max <= min) {
+        return 0;
+    }
+    const float scale = static_cast<float>(rows) / (static_cast<float>(max) - static_cast<float>(min));
+    const float start = static_cast<float>(std::clamp(from, min, max) - min) * scale;
+    const float end = static_cast<float>(std::clamp(to, min, max) - min) * scale;
+    return std::clamp(static_cast<int>(std::floor(start + (end - start) * std::clamp(t, 0.0f, 1.0f))), 0, rows - 1);
+}
+
+namespace {
+constexpr std::uint64_t kMeterMoveMs = 1500, kStripeStepMs = 33;
+}
+
+void MeterMove::set(int value, bool animate, std::uint64_t nowMs) {
+    if (value_ == value) {
+        return;
+    }
+    if (!value_ || !animate) {
+        since_.reset();
+    } else {
+        const Frame now = at(nowMs, 1);
+        from_ = now.from + static_cast<int>(std::floor(now.t * static_cast<float>(now.to - now.from)));
+        since_ = nowMs;
+    }
+    value_ = value;
+}
+
+MeterMove::Frame MeterMove::at(std::uint64_t nowMs, int stripes) const {
+    const int value = value_.value_or(0);
+    const std::uint64_t elapsed = since_ && nowMs > *since_ ? nowMs - *since_ : 0;
+    if (!since_ || elapsed > kMeterMoveMs) {
+        return {value, value, 1.0f, std::nullopt};
+    }
+    Frame frame{from_, value, static_cast<float>(elapsed) / static_cast<float>(kMeterMoveMs), std::nullopt};
+    if (stripes > 0) {
+        const int column = static_cast<int>(elapsed / kStripeStepMs % static_cast<std::uint64_t>(stripes));
+        frame.stripe = value < from_ && column != 0 ? stripes - column : column;
+    }
+    return frame;
+}
+
 int moodRow(int mood, int rows) {
     if (rows <= 0) {
         return 0;

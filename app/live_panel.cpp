@@ -206,6 +206,7 @@ bool LivePanel::playGlow(bool reverse) {
     if (glow.type() != ts2::ui::AnimatedBitmap::Type::AlphaFade || !glow.play(0)) {
         return false;
     }
+    glowSound_ = glow.startSound();
     glow_ = std::move(glow);
     glowStarted_ = std::chrono::steady_clock::now();
     s.setImageColor(window, {1, 1, 1, static_cast<float>(glow_->alpha(reverse ? glow_->frames() - 1 : 0)) / 255.0f});

@@ -4246,9 +4246,9 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
     panel_.setMood(life.mood(sim), life.aspirationScore(sim));
     const auto personData = life.personData(sim);
     const auto person = [&](std::size_t index) -> std::int16_t { return index < personData.size() ? personData[index] : 0; };
-    panel_.setAspirationBars(life.aspirationScore(sim), person(kLifetimeHappiness),
+    panel_.setAspirationBars(sim, life.aspirationScore(sim), person(kLifetimeHappiness),
                              ts2::content::influenceMeterValue(life.influenceLevels(), person(kInfluencePoints)),
-                             std::clamp<int>(person(kInfluenceLevel), 0, 4));
+                             std::clamp<int>(person(kInfluenceLevel), 0, 4), ts2::platform::ticksNs() / 1000000);
     const auto age = life.ageProgress(sim);
     const auto tip = needs.layout == ts2::content::NeedsLayout::Servo
                          ? ts2::content::kServoAgeTip

@@ -1822,6 +1822,23 @@ void moodMeterPicksAColumn() {
     ts2::tga::Pixels tall{1, 3, {9, 9, 9, 255, 9, 9, 9, 255, 9, 9, 9, 255}};
     ts2::tga::Pixels flat{1, 2, {1, 2, 3, 255, 4, 5, 6, 255}};
     CHECK(ts2::content::paintColumns(tall, flat, 0).rgba == (std::vector<std::uint8_t>{1, 2, 3, 255, 4, 5, 6, 255, 9, 9, 9, 255}));
+
+    ts2::content::MeterMove move;
+    using Frame = ts2::content::MeterMove::Frame;
+    move.set(20, true, 1000);
+    CHECK(move.at(1000, 8) == (Frame{20, 20, 1.0f, std::nullopt}));
+    move.set(50, true, 2000);
+    CHECK(move.at(2000, 8) == (Frame{20, 50, 0.0f, 0}));
+    CHECK(move.at(2750, 8) == (Frame{20, 50, 0.5f, 750 / 33 % 8}));
+    CHECK(move.at(2750, 0) == (Frame{20, 50, 0.5f, std::nullopt}));
+    CHECK(move.at(3501, 8) == (Frame{50, 50, 1.0f, std::nullopt}));
+    move.set(20, true, 4000);
+    move.set(0, true, 4750);
+    CHECK(move.at(4850, 8) == (Frame{35, 0, 100.0f / 1500.0f, 5}));
+    move.set(10, false, 4900);
+    CHECK(move.at(4900, 8) == (Frame{10, 10, 1.0f, std::nullopt}));
+    CHECK(ts2::content::meterRowBetween(20, 50, 0.5f, -100, 100, 200) == 135);
+    CHECK(ts2::content::meterRowBetween(100, 100, 1.0f, -100, 100, 200) == 199);
 }
 
 // The age bar counts the stage as its duration plus one day and the days left plus one, at most

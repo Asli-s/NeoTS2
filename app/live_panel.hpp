@@ -24,6 +24,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -54,9 +55,11 @@ public:
     void setMood(int mood, int aspirationScore) { mood_.show(mood, aspirationScore); }
     // Shows the selected Sim's aspiration score (person data 0xA0), lifetime aspiration happiness
     // (0xD8) and influence (the bar's value at a level 0..4) on the bars beside the portrait.
-    void setAspirationBars(int aspirationScore, int lifetimeHappiness, int influence, int influenceLevel) {
-        aspirationBars_.show(aspirationScore, lifetimeHappiness, influence, influenceLevel);
+    void setAspirationBars(int sim, int aspirationScore, int lifetimeHappiness, int influence, int influenceLevel, std::uint64_t nowMs) {
+        aspirationBars_.show(sim, aspirationScore, lifetimeHappiness, influence, influenceLevel, nowMs);
     }
+    // The UI sounds the panel's animations started with since last asked, empty for none.
+    std::array<std::string, 2> takeSounds() { return {aspirationBars_.takeSound(), std::exchange(glowSound_, {})}; }
     // Shows the selected Sim's life stage, how far through it the Sim is and the age tooltip.
     void setAge(std::int16_t lifeStage, int lived, int length, const ts2::content::AgeTip& tip) { age_.show(lifeStage, lived, length, tip); }
     // Shows a young adult with a major on the college timer instead.
@@ -209,6 +212,7 @@ private:
     NeedsPanel needs_;
     MoodMeter mood_;
     AspirationBars aspirationBars_;
+    std::string glowSound_;
     AspirationPopup aspirationPopup_;
     MoodPopup moodPopup_;
     LtaPopup ltaPopup_;

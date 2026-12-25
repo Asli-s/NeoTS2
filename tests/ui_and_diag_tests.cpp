@@ -615,6 +615,8 @@ void animatedBitmapsPlayAsTheGame() {
     ts2::ui::AnimatedBitmap b(spin, 800, 40);
     CHECK(b.play(27) && b.frames() == 20 && b.at(0).frame == 7 && b.at(33).frame == 8 && b.at(429).frame == 0);
     CHECK(!b.at(1499).done && b.at(1500).done && b.at(1500).frame == 12);
+    const std::vector<std::string> sounding{"kStartSound=ui_wf_meterglow"};
+    CHECK(ts2::ui::AnimatedBitmap(sounding, 80, 40).startSound() == "ui_wf_meterglow" && b.startSound().empty());
     ts2::ui::AnimatedBitmap still({}, 40, 40);
     CHECK(!still.play(0));
     // The menu's plumbob has no table: 31 frames of its window's width, 30 a second, over and over.

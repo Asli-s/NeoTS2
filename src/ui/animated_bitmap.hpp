@@ -34,6 +34,8 @@ public:
     [[nodiscard]] int alpha(int frame) const;
 
     Type type() const { return type_; }
+    // The UI sound played when it starts, empty without one.
+    const std::string& startSound() const { return startSound_; }
     int frames() const { return frames_; }
     bool hideWhenDone() const { return hideWhenDone_; }
 
@@ -43,6 +45,7 @@ private:
     int pictureFrame(std::uint32_t step) const;
 
     Type type_ = Type::Strip;
+    std::string startSound_;
     std::uint32_t frameRate_ = 0, duration_ = 0, loops_ = 0, delay_ = 0, firstHold_ = 0, lastHold_ = 0, startOffset_ = 0;
     bool random_ = false, pingPong_ = false, hideWhenDone_ = false;
     int frames_ = 0;  // frames of the picture

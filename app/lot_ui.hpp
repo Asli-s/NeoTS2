@@ -102,6 +102,7 @@ public:
     const CameraOptionsPanel& cameraOptions() const { return cameraOptions_; }
     const GameTipsPanel& gameTips() const { return gameTips_; }
     CreditsPanel& credits() { return credits_; }
+    std::array<std::string, 2> takePanelSounds() { return panel_.takeSounds(); }
     NotificationStack::Sounds takeNotificationSounds() { return notifications_.takeSounds(); }
     // The live panel's right edge and the top of the part that opens above it. None without the panel.
     std::optional<std::array<int, 2>> livePanelCorner() const;

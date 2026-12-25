@@ -1292,6 +1292,11 @@ void Game::showLotPanels(std::uint64_t now) {
             (void)audio_->playUi("ui_text_notification_close");
         }
     }
+    for (const std::string& sound : lotUi_.takePanelSounds()) {
+        if (audio_ && !sound.empty()) {
+            (void)audio_->playUi(sound);
+        }
+    }
 }
 
 void Game::updateLotRequests() {

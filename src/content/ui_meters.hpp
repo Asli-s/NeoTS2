@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <optional>
 
 namespace ts2::content {
 
@@ -28,6 +29,32 @@ tga::Pixels paintBar(const tga::Pixels& fill, const tga::Pixels& gradient, int r
 // The same for a meter that picks a column (the mood meter, the aspiration bars): every column
 // takes the gradient column, and rows below the gradient keep the fill's pixels.
 tga::Pixels paintColumns(const tga::Pixels& fill, const tga::Pixels& gradient, int column);
+
+// The gradient row of a meter on its way between two values, `t` from 0 to 1.
+int meterRowBetween(int from, int to, float t, int min, int max, int rows);
+
+// A meter that moves to a new value: the bar goes there evenly over 1.5 seconds with a stripe
+// pattern running over it. A new value in the middle of a move starts from where the bar is, for
+// another 1.5 seconds.
+class MeterMove {
+public:
+    // Sets the value, at once or moving there. The first value is always set at once.
+    void set(int value, bool animate, std::uint64_t nowMs);
+
+    struct Frame {
+        int from = 0, to = 0;
+        float t = 1.0f;
+        std::optional<int> stripe;  // the pattern's column while it moves
+        bool operator==(const Frame&) const = default;
+    };
+    // The pattern is `stripes` columns wide and runs the other way for a falling value.
+    [[nodiscard]] Frame at(std::uint64_t nowMs, int stripes) const;
+
+private:
+    std::optional<int> value_;
+    int from_ = 0;
+    std::optional<std::uint64_t> since_;
+};
 
 // How fast a need is moving, as the needs bars' arrows show it. The panel adds the need's value
 // every half second. The trend keeps the last 10 values and, for each, their average (rounded
