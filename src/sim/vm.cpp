@@ -1176,6 +1176,7 @@ Vm::RunState::Next Vm::RunState::gosubFoundAction(const bhav::Instruction& in) {
     noteCurrentInteraction(*me_, me_->data[kTreeTableEntryField], *call->stackObject);
     notePriority(*me_, &*call->interaction);
     call->interaction->id = ++me_->nextInteractionId;
+    me_->interactionPartner = call->interaction->iconObject != 0 ? call->interaction->iconObject : call->interaction->object;
     if (vm_.onInteractionStart) {
         vm_.onInteractionStart(*me_, *call->interaction);
     }

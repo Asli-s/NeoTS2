@@ -1058,7 +1058,8 @@ std::optional<std::int16_t> World::neighborData(std::int16_t neighborId, std::ui
         const auto [cached, added] = simOfNeighbor_.try_emplace(n->guid, std::int16_t{0});
         if (added) {
             for (const auto& [id, o] : objects_) {
-                if (!o->removed && o->isPerson() && o->definition.guid() == n->guid) {
+                // One being deleted is only back while its last trees run.
+                if (!o->removed && !o->deleting && o->isPerson() && o->definition.guid() == n->guid) {
                     cached->second = id;
                     break;
                 }

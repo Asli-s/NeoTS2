@@ -137,17 +137,22 @@ public:
     }
 };
 
+// The GUID of the person a Sim was made from (OBJD 0x46-0x47), which is an NPC template's for NPCs
+// and servos. 0 for none.
+inline std::uint32_t templateGuid(const ObjectType& type) {
+    constexpr std::size_t kLow = 0x46, kHigh = 0x47;
+    return type.definition.field(kLow) | static_cast<std::uint32_t>(type.definition.field(kHigh)) << 16;
+}
+
 // The container slots an object of `type` has when made or loaded. A Sim's follow the person it was
-// made from (OBJD 0x46-0x47, its original GUID) when that has more, as newer packs give the person
+// made from when that has more, as newer packs give the person
 // more slots than a Sim's own copy has.
 inline std::size_t containerSlotsOf(CodeSource& code, const ObjectType& type) {
     constexpr std::uint16_t kPerson = 2;
-    constexpr std::size_t kOriginalGuidLow = 0x46, kOriginalGuidHigh = 0x47;
     if (type.definition.field(objd::field::kType) != kPerson) {
         return type.containerSlots;
     }
-    const std::uint32_t guid = type.definition.field(kOriginalGuidLow) |
-                               static_cast<std::uint32_t>(type.definition.field(kOriginalGuidHigh)) << 16;
+    const std::uint32_t guid = templateGuid(type);
     const ObjectType* original = guid != 0 ? code.objectType(guid) : nullptr;
     return original != nullptr ? std::max(type.containerSlots, original->containerSlots) : type.containerSlots;
 }

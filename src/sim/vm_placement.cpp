@@ -31,9 +31,14 @@ bool Execution::findLocationFor(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     const bool inOperands = (o[2] & kObjectsInOperands) != 0;
     const std::int16_t placedId = inOperands ? read(o[4], static_cast<std::uint16_t>(o[5] | o[6] << 8), f) : stackObject();
-    SimObject* placed = world().find(placedId);
+    SimObject* placed = world().findIncludingRemoved(placedId);
     if (placed == nullptr) {
         throw Stop{Outcome::Error, "no object to place", std::to_string(placedId)};
+    }
+    // One already going stays where it is. An arriving witch's script puts away the broom it has just
+    // removed, and goes on.
+    if (placed->removed || placed->removing || placed->deleting) {
+        return false;
     }
     if (o[0] == 1) {
         leaveSpot(*placed, true);

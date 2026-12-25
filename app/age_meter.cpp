@@ -15,7 +15,7 @@ constexpr std::uint32_t kAges = 0x2E9AF844;
 // A button over the pictures that only carries the tooltip.
 constexpr std::uint32_t kTooltip = 0xAD8A9F10;
 // The tooltip texts: Live text table 0x83.
-constexpr std::uint32_t kLiveText = 0x7F96C284, kAgeTexts = 0x83;
+constexpr std::uint32_t kLiveText = 0x7F96C284;
 // Toddler, child, teen, adult and elder.
 constexpr std::uint32_t kStageWindows[] = {0xAD8A9F0B, 0xAD8A9F0C, 0xAD8A9F0D, 0xAD8A9F0E, 0xAD8A9F0F};
 constexpr std::uint32_t kProgressBar = 1, kFill = 3;
@@ -67,9 +67,9 @@ void AgeMeter::showStage(std::uint32_t stageWindow, int lived, int length, const
         return;
     }
     showContainer(false);
-    if (tip.entry != tip_.entry || tip.days != tip_.days) {
+    if (tip != tip_) {
         tip_ = tip;
-        const std::string text = tip.entry != 0 ? screen_->data().text(kLiveText, kAgeTexts << 16 | tip.entry) : std::string();
+        const std::string text = tip.entry != 0 ? screen_->data().text(kLiveText, static_cast<std::uint32_t>(tip.table) << 16 | tip.entry) : std::string();
         screen_->setTip(tooltip_, ts2::content::formatted(text, {std::to_string(tip.days)}));
     }
     const std::uint32_t filled = ts2::content::barFill(lived, length, fill_.width);

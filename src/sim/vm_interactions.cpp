@@ -715,8 +715,8 @@ static bool birthAlreadyWaiting(const SimObject& sim, const SimObject& object, s
 //                autonomous (person data 0xA6 while it runs). Bit 6: linked with the link number
 //                in owner byte 8, data bytes 9-10. Bit 7: its link number goes to owner byte 11,
 //                data bytes 12-13 (see linked_interactions.hpp)
-//   byte 14      bit 0: my parameters are its arguments. Bit 1: object and number from autonomy's
-//                choice (person data 0x35, object data 0x14). Bit 2: the queue icon is the type
+//   byte 14      bit 0: my parameters are its arguments. Bit 1: object, number, arguments and queue
+//                icon from autonomy's choice (person data 0x35, object data 0x14). Bit 2: the queue icon is the type
 //                with GUID temp 5 << 16 | temp 4. Bit 3: the icon's index is temp 6, not byte 15.
 //                Bit 4: while it is interrupted, no continuation starts (holdsContinuations)
 // On failure my object data 0x34 says why: 1 no priority, 2 the test tree said no, 3 queue full,
@@ -851,6 +851,16 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
     if (!runsAtOnce && sim.queue.size() >= kMaxQueuedWithContinuations) {
         self.data[kPrimitiveResultField] = 3;
         return false;
+    }
+    // Autonomy's choice runs with the params it was offered with, such as the baby to feed, and keeps
+    // the queue icon it was found with, whose object is also who it is with. The test above ran with
+    // my params.
+    if (fromAutonomy) {
+        queued.args = self.foundParams;
+        queued.partner = self.foundIcon.object;
+        queued.noIconObject = false;
+        queued.iconGuid = self.foundIcon.guid;
+        queued.iconIndex = self.foundIcon.index;
     }
     // The links are made before the queue takes it, so a refused push still leaves them written.
     if (o[3] & 0x40) {

@@ -867,6 +867,12 @@ void LotLife::setMotive(std::int16_t sim, std::size_t motive, int value) {
     }
 }
 
+void LotLife::setPersonData(std::int16_t sim, std::size_t field, std::int16_t value) {
+    if (auto* object = sim_->world().find(sim); object != nullptr && object->isPerson() && field < object->personData.size()) {
+        object->personData[field] = value;
+    }
+}
+
 int LotLife::mood(std::int16_t sim) {
     const auto* object = sim_->world().find(sim);
     return object ? ts2::sim::wholeMotive(*object, ts2::sim::motive::kMood) : 0;

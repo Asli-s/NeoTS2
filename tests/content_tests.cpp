@@ -1843,6 +1843,18 @@ void ageBarFollowsTheStage() {
 void ageTipFollowsTheStage() {
     using ts2::content::ageTip;
     const auto is = [](ts2::content::AgeTip t, std::uint16_t entry, int days) { return t.entry == entry && t.days == days; };
+    {
+        using ts2::content::needsLayout;
+        using Layout = ts2::content::NeedsLayout;
+        using Kind = ts2::content::NeedsKind;
+        const auto usual = [](std::int16_t stage, std::int16_t species) { return needsLayout(stage, species, Kind::Usual); };
+        CHECK(usual(1, 0) == Layout::Grown && usual(2, 0) == Layout::Toddler && usual(3, 0) == Layout::Child);
+        CHECK(usual(15, 0) == Layout::Child && usual(16, 0) == Layout::Grown && usual(51, 0) == Layout::Grown);
+        CHECK(usual(18, 1) == Layout::YoungPet && usual(19, 3) == Layout::GrownPet);
+        CHECK(needsLayout(2, 0, Kind::PlantSim) == Layout::PlantSim && needsLayout(19, 0, Kind::Servo) == Layout::Servo);
+        CHECK(needsLayout(18, 3, Kind::SpectralCat) == Layout::SpectralCat);
+        CHECK(ageTip(19, false, 28, 4, 0).table == 0x83 && ts2::content::kServoAgeTip.table == 0xDA);
+    }
     CHECK(is(ageTip(19, false, 28, 4, 0), 0x2C, 5));   // adult, 5 days left
     CHECK(is(ageTip(19, false, 28, 0, 0), 0x30, 1));   // adult, last day
     CHECK(is(ageTip(16, false, 14, 2, 0), 0x2D, 3));   // teen

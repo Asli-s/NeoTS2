@@ -5946,6 +5946,59 @@ void newObjectsLeadThemselves() {
     CHECK(vm.run(me, 0x1000).outcome == Outcome::True && me.thread.temps[0] == marker.id);
 }
 
+void findLocationForPassesOverARemovedObject() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({removeObject(1, 0x00, 1, F), call(0x0010, T, F)}));
+    Instruction away = call(0x0010, T, F);
+    away.operands = {1, 0, 0x08, 0, owner::kStackObjectId, 0, 0, owner::kMyData, 0x0B, 0};
+    code.add(kObjectGroup, 0x1001, bhav({away}));
+    SmallWorld w;
+    ts2::sim::SimObject& sim = *w.world.find(5);
+    sim.tile = ts2::sim::Tile{3, 4, 1};
+    auto& broom = w.world.create(kObjectGroup, typed(0x51515151));
+    sim.thread.stackObjectId = broom.id;
+    Vm vm(code, {}, &w.world);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::False);
+    CHECK(vm.run(sim, 0x1001).outcome == Outcome::False);
+    sim.thread.stackObjectId = 0;
+    CHECK(vm.run(sim, 0x1001).outcome == Outcome::Error);
+}
+
+void aSimBeingDeletedIsNoNeighborsSim() {
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {7};
+    hood->neighbors[7].guid = 0x51515151;
+    world.setNeighborhood(hood);
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    CHECK(world.neighborData(7, 0) == sim.id);
+
+    ts2::sim::World leaving;
+    leaving.setNeighborhood(hood);
+    leaving.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType)).deleting = true;
+    CHECK(leaving.neighborData(7, 0) == 0);
+}
+
+void fencePostObjectsStandOnNoTile() {
+    MemoryCodeSource code;
+    Instruction next = call(0x001F, T, F);
+    next.operands = {0, 0, 0, 0, 0x88, owner::kStackObjectId, 0, 0};
+    code.add(kObjectGroup, 0x1000, bhav({next}));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& chair = world.create(kObjectGroup, typed(0x51515152));
+    auto& lamp = world.create(kObjectGroup, typed(0x51515153));
+    auto& table = world.create(kObjectGroup, typed(0x51515154));
+    chair.tile = lamp.tile = table.tile = ts2::sim::Tile{3, 4, 1};
+    lamp.data[0x2A] = 0x2300;
+    sim.thread.stackObjectId = chair.id;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && sim.thread.stackObjectId == table.id);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && sim.thread.stackObjectId == chair.id);
+    sim.thread.stackObjectId = lamp.id;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::Error);
+}
+
 void removeObjectRefusesProtectedObjects() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({removeObject(1, 0x00, T, F)}));
@@ -6781,6 +6834,9 @@ std::vector<Test> vmObjectTests() {
         {"Find Location For starts in front of the reference", findLocationForStartsInFrontOfTheReference},
         {"Find Location For walks the reference's line", findLocationForWalksTheReferencesLine},
         {"Find Location For skips the Sim's own tile", findLocationForSkipsTheSimsTile},
+        {"Find Location For passes over a removed object", findLocationForPassesOverARemovedObject},
+        {"objects on fence posts stand on no tile", fencePostObjectsStandOnNoTile},
+        {"a Sim being deleted is no neighbor's Sim", aSimBeingDeletedIsNoNeighborsSim},
         {"Find Location For on level ground clears a placement bit", findLocationForOnLevelGroundClearsAPlacementBit},
         {"Find Location For places by a global slot", findLocationForPlacesByAGlobalSlot},
         {"Find Location For takes the slot number from a param or local", findLocationForTakesTheSlotNumberFromAParamOrLocal},

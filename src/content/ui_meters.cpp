@@ -182,6 +182,22 @@ AgeTip petAgeTip(std::int16_t species, std::int16_t lifeStage, std::int16_t ageD
     }
 }
 
+NeedsLayout needsLayout(std::int16_t lifeStage, std::int16_t species, NeedsKind kind) {
+    constexpr std::int16_t kToddler = 2, kLastChild = 15;
+    switch (kind) {
+    case NeedsKind::Servo: return NeedsLayout::Servo;
+    case NeedsKind::PlantSim: return NeedsLayout::PlantSim;
+    case NeedsKind::SpectralCat: return NeedsLayout::SpectralCat;
+    case NeedsKind::Usual: break;
+    }
+    if (species != 0) {
+        return petAgeGroup(lifeStage) == 0 ? NeedsLayout::YoungPet : NeedsLayout::GrownPet;
+    }
+    return lifeStage == kToddler                              ? NeedsLayout::Toddler
+           : lifeStage > kToddler && lifeStage <= kLastChild ? NeedsLayout::Child
+                                                              : NeedsLayout::Grown;
+}
+
 std::uint32_t barFill(int lived, int length, std::uint32_t width) {
     if (length <= 0 || lived <= 0) {
         return 0;

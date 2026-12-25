@@ -45,10 +45,7 @@ public:
 
     // Shows the aspiration button for the selected Sim's Aspiration person data (one flag set).
     void setAspiration(std::int16_t aspiration);
-    // Shows the selected Sim's needs (life stage and motives as whole numbers).
-    void setNeeds(std::int16_t sim, std::int16_t lifeStage, const std::array<int, 16>& motives) {
-        needs_.show(sim, lifeStage, 0, motives, sub_ == Sub::Needs);
-    }
+    void setNeeds(const NeedsPanel::Needs& needs) { needs_.show(needs, sub_ == Sub::Needs); }
     // Shows the selected Sim's wants and fears in its want and fear slots.
     // Call it every frame: it also moves on the glow while the wants' frame grows.
     void setWants(const std::vector<WantsPanel::Want>& wants, const std::vector<WantsPanel::Want>& fears, std::size_t wantSlots,

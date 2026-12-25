@@ -552,8 +552,8 @@ constexpr std::size_t kSpeciesPersonData = 0xBA;
 // data 0x6B. Set to Next flag bits 0 and 2 turn these filters off.
 constexpr std::size_t kSearchSkipFlagsField = 0x38;
 constexpr std::size_t kSearchSkipField = 0x6B;
-// Search 0x08: objects on the same tile. A target with bit 0x2000 set in object data 0x2A is an
-// error.
+// Search 0x08: objects on the same tile. A target on a fence post (bit 0x2000 of object data 0x2A) is
+// an error, as it stands on no tile (see standsOnTile).
 constexpr std::uint8_t kSearchSameTile = 0x08;
 constexpr std::size_t kSameTileRefusedField = 0x2A;
 // Search 0x03: the parts of a multi-tile object, which all hold the lead object's id in object

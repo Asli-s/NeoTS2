@@ -699,6 +699,9 @@ private:
     std::vector<MemoriesPage::Memory> panelMemories(LotLife& life, std::int16_t sim);
     std::string petFirstName(LotLife& life, std::int16_t sim);
     // The commands a pet has learned and those its next promotion needs.
+    static NeedsPanel::Needs needsOf(LotLife& life, std::int16_t sim);
+    // Gives the Sim the values its need bars were dragged to.
+    static void takeNeedEdits(LotLife& life, std::int16_t sim, const std::vector<NeedsPanel::Edit>& edits);
     PetJobPage::Commands petCommands(LotLife& life, std::int16_t sim);
     std::vector<BehaviorPage::Behavior> petBehaviors(LotLife& life, std::int16_t sim);
     // The pets' commands by number, read once (see pet_learning::commandTypes).

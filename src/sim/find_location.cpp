@@ -2,6 +2,7 @@
 
 #include "sim/idle_spot.hpp"
 #include "sim/snap.hpp"
+#include "sim/tile_objects.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -96,7 +97,7 @@ Offset onLine(int direction, std::int64_t n) {
 
 bool holdsSomethingElse(const World& world, const SimObject& placed, const Tile& tile) {
     return world.nextAfter(0, [&](const SimObject& s) {
-        return s.id != placed.id && s.tile == tile && (s.data[kPlacementFlagsField] & kIgnoredByPreferEmpty) == 0;
+        return s.id != placed.id && standsOnTile(s, tile) && (s.data[kPlacementFlagsField] & kIgnoredByPreferEmpty) == 0;
     }) != nullptr;
 }
 

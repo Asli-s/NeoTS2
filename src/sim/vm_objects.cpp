@@ -3,7 +3,9 @@
 #include "sim/lifetime_benefits.hpp"
 #include "sim/lot_businesses.hpp"
 #include "sim/recolour_rows.hpp"
+#include "sim/sim_kinds.hpp"
 #include "sim/simulator_ids.hpp"
+#include "sim/tile_objects.hpp"
 #include "sim/vm_execution.hpp"
 
 #include <array>
@@ -1729,7 +1731,7 @@ bool Execution::tileRefuses(const CreateSpot& spot, std::uint8_t flags, std::uin
                                               static_cast<std::uint8_t>(spot.level)});
     bool occupied = false, duplicate = false;
     world().nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
-        if (!o.removed && o.tile == tile) {
+        if (!o.removed && standsOnTile(o, tile)) {
             occupied = true;
             duplicate |= o.definition.guid() == guid;
         }
@@ -1806,11 +1808,8 @@ void Execution::stampBirth(SimObject& created) const {
 }
 
 // The outfit check before a neighbor's Sim of GUID `guid` is made. Pets (person data 0xBA, the
-// species) and servos are left out: a servo is a Sim made from the servo template while Open for
-// Business is installed.
+// species) and servos are left out.
 void Execution::checkNeighborOutfits(std::uint32_t guid) {
-    constexpr std::uint32_t kServoTemplate = 0xD07B9CE9;
-    constexpr std::int16_t kOpenForBusiness = 0x08;  // its Game Edition bit
     constexpr std::size_t kSpecies = 0xBA;
     const auto& check = world().neighborOutfitCheck();
     const std::int16_t neighbor = world().neighborIdWithGuid(guid);
@@ -1818,12 +1817,8 @@ void Execution::checkNeighborOutfits(std::uint32_t guid) {
     if (!check || saved == nullptr || (saved->personData.size() > kSpecies && saved->personData[kSpecies] != 0)) {
         return;
     }
-    if (const ObjectType* type = code_.objectType(guid)) {
-        const std::uint32_t original = type->definition.field(kOriginalGuidLow) |
-                                       static_cast<std::uint32_t>(type->definition.field(kOriginalGuidHigh)) << 16;
-        if (original == kServoTemplate && (globals_[global::kGameEdition] & kOpenForBusiness)) {
-            return;
-        }
+    if (const ObjectType* type = code_.objectType(guid); type != nullptr && isServo(*type, globals_)) {
+        return;
     }
     check(neighbor);
 }

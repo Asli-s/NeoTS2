@@ -1547,6 +1547,10 @@ void weighOfferedLines(bool checkPasses) {
     }));
     code.add(kObjectGroup, 0x1100, bhav({primitiveCall(0x0003, T, F)}));
     code.add(kObjectGroup, 0x1101, bhav({primitiveCall(0x001E, T, F)}));
+    Instruction push = primitiveCall(0x000D, T, F);
+    push.operands[2] = 2;
+    push.operands[14] = 0x02;
+    code.add(kObjectGroup, 0x1102, bhav({push}));
 
     ts2::sim::World world;
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
@@ -1562,7 +1566,15 @@ void weighOfferedLines(bool checkPasses) {
     CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.thread.stackObjectId == toy.id && sim.data[0x14] == 5);
     CHECK(sim.foundName == "Play Tag" && sim.foundParams[0] == toy.id && sim.foundParams[1] == 42);
     CHECK(vm.run(sim, 0x1101).outcome == Outcome::True && sim.thread.temps[1] == 42 && sim.thread.temps[2] == toy.id);
-    CHECK(sim.actionString == "Play Tag");
+    CHECK(sim.actionString == "Play Tag" && sim.interactionPartner == toy.id);
+
+    sim.foundIcon = {sim.id, 0x1234, 3};
+    sim.thread.stackObjectId = sim.id;
+    CHECK(vm.run(sim, 0x1102).outcome == (checkPasses ? Outcome::True : Outcome::False));
+    if (checkPasses) {
+        CHECK(sim.queue.size() == 1 && sim.queue[0].object == toy.id && sim.queue[0].args[0] == toy.id && sim.queue[0].args[1] == 42);
+        CHECK(sim.queue[0].partner == sim.id && sim.queue[0].iconGuid == 0x1234 && sim.queue[0].iconIndex == 3);
+    }
 }
 
 void findBestInteractionWeighsOfferedLines() {

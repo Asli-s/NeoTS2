@@ -2,6 +2,7 @@
 
 #include "content/ui_meters.hpp"
 #include "content/ui_text.hpp"
+#include "sim/sim_kinds.hpp"
 
 #include <algorithm>
 #include <format>
@@ -74,10 +75,10 @@ void PetJobPage::show(std::span<const std::int16_t> personData, std::span<const 
     show(kCareer, hasJob);
     show(kNoJob, working && !hasJob);
     show(kPerformance, hasJob);
-    // Spectral cats have their own text, not shown yet as telling them apart isn't known.
-    show(kNoJobText, adult);
-    show(kTooOldText, elder);
-    show(kSpectralText, false);
+    const bool spectral = ts2::sim::isSpectralCat(personData, globals);
+    show(kNoJobText, adult && !spectral);
+    show(kTooOldText, elder && !spectral);
+    show(kSpectralText, spectral);
     show(kCommandsPart, !young);
     if (hasJob) {
         const PetJob job{s.data().text(kCreateText, species == kCat ? kCatWord : kDog), joined(commands.needed)};

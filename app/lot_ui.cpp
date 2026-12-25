@@ -21,6 +21,7 @@
 #include "sim/pet_learning.hpp"
 #include "sim/want_refill.hpp"
 #include "sim/selection.hpp"
+#include "sim/sim_kinds.hpp"
 #include "ui/edge_upscale.hpp"
 
 #include <algorithm>
@@ -4101,15 +4102,17 @@ void LotUi::showPetPanel(LotLife& life, std::int16_t sim) {
     const auto personData = life.personData(sim);
     const auto person = [&](std::size_t index) -> std::int16_t { return index < personData.size() ? personData[index] : 0; };
     const std::int16_t species = person(kSpecies);
-    for (const auto& e : petPanel_.takeNeedEdits()) {
-        life.setMotive(sim, e.motive, e.value);
-    }
+    takeNeedEdits(life, sim, petPanel_.takeNeedEdits());
     petPanel_.setNeedsDrag(life.testingCheats());
-    petPanel_.setNeeds(sim, life.lifeStage(sim), species, life.motives(sim));
+    petPanel_.setNeeds(needsOf(life, sim));
     petPanel_.setMood(life.mood(sim));
-    const auto age = life.ageProgress(sim);
-    petPanel_.setAge(species, life.lifeStage(sim), age.lived, age.length,
-                     ts2::content::petAgeTip(species, life.lifeStage(sim), person(kAgeDuration), person(kAgeDaysLeft), person(kDaysBeforeElder)));
+    if (ts2::sim::isSpectralCat(personData, life.simulation().globals())) {
+        petPanel_.setSpectralAge();
+    } else {
+        const auto age = life.ageProgress(sim);
+        petPanel_.setAge(species, life.lifeStage(sim), age.lived, age.length,
+                         ts2::content::petAgeTip(species, life.lifeStage(sim), person(kAgeDuration), person(kAgeDaysLeft), person(kDaysBeforeElder)));
+    }
     if (petPanel_.showsRelationships()) {
         for (const auto& e : petPanel_.takeRelationshipEdits()) {
             life.setRelationshipValue(sim, e.neighbor, e.index, e.value);
@@ -4156,6 +4159,42 @@ PetJobPage::Commands LotUi::petCommands(LotLife& life, std::int16_t sim) {
         }
     }
     return out;
+}
+
+NeedsPanel::Needs LotUi::needsOf(LotLife& life, std::int16_t sim) {
+    using Kind = ts2::content::NeedsKind;
+    constexpr std::size_t kSpecies = 0xBA, kPower = 0x68, kSunlight = 0x6F;
+    const auto data = life.personData(sim);
+    const auto person = [&](std::size_t index) -> std::int16_t { return index < data.size() ? data[index] : 0; };
+    auto& simulation = life.simulation();
+    const auto* object = simulation.world().find(sim);
+    const auto* type = object != nullptr ? simulation.code().objectType(object->definition.guid()) : nullptr;
+    Kind kind = Kind::Usual;
+    if (type != nullptr && ts2::sim::isServo(*type, simulation.globals())) {
+        kind = Kind::Servo;
+    } else if ((person(kPersonFlags) & kPlantSim) != 0) {
+        kind = Kind::PlantSim;
+    } else if (ts2::sim::isSpectralCat(data, simulation.globals())) {
+        kind = Kind::SpectralCat;
+    }
+    NeedsPanel::Needs needs;
+    needs.sim = sim;
+    needs.species = person(kSpecies);
+    needs.layout = ts2::content::needsLayout(life.lifeStage(sim), needs.species, kind);
+    needs.motives = life.motives(sim);
+    needs.power = person(kPower);
+    needs.sunlight = person(kSunlight);
+    return needs;
+}
+
+void LotUi::takeNeedEdits(LotLife& life, std::int16_t sim, const std::vector<NeedsPanel::Edit>& edits) {
+    for (const auto& e : edits) {
+        if (e.need >= NeedsPanel::kPersonData) {
+            life.setPersonData(sim, e.need - NeedsPanel::kPersonData, static_cast<std::int16_t>(e.value));
+        } else {
+            life.setMotive(sim, e.need, e.value);
+        }
+    }
 }
 
 std::vector<BehaviorPage::Behavior> LotUi::petBehaviors(LotLife& life, std::int16_t sim) {
@@ -4222,13 +4261,12 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
     if (panel_.sub() == LivePanel::Sub::Rewards) {
         panel_.setRewards(rewardsOf(life, sim));
     }
-    for (const auto& e : panel_.takeNeedEdits()) {
-        life.setMotive(sim, e.motive, e.value);
-    }
+    takeNeedEdits(life, sim, panel_.takeNeedEdits());
     // The game allows dragging the bars only from the next lot load after the cheat. Ours allows it
     // at once on purpose.
     panel_.setNeedsDrag(life.testingCheats());
-    panel_.setNeeds(sim, life.lifeStage(sim), life.motives(sim));
+    const NeedsPanel::Needs needs = needsOf(life, sim);
+    panel_.setNeeds(needs);
     panel_.setMood(life.mood(sim), life.aspirationScore(sim));
     const auto personData = life.personData(sim);
     const auto person = [&](std::size_t index) -> std::int16_t { return index < personData.size() ? personData[index] : 0; };
@@ -4236,8 +4274,10 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
                              ts2::content::influenceMeterValue(life.influenceLevels(), person(kInfluencePoints)),
                              std::clamp<int>(person(kInfluenceLevel), 0, 4));
     const auto age = life.ageProgress(sim);
-    const auto tip = ts2::content::ageTip(life.lifeStage(sim), (person(kPersonFlags) & kPlantSim) != 0, person(kAgeDuration), person(kAgeDaysLeft),
-                                          person(kDaysBeforeElder));
+    const auto tip = needs.layout == ts2::content::NeedsLayout::Servo
+                         ? ts2::content::kServoAgeTip
+                         : ts2::content::ageTip(life.lifeStage(sim), (person(kPersonFlags) & kPlantSim) != 0, person(kAgeDuration),
+                                                person(kAgeDaysLeft), person(kDaysBeforeElder));
     const auto college = collegeTimer(life, sim);
     if (college) {
         panel_.setCollegeAge(*college);

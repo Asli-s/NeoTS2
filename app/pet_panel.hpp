@@ -78,16 +78,15 @@ public:
     // Handles a click on one of the panel's own buttons. Returns whether it was one.
     bool clicked(int window);
 
-    // Shows the pet's needs: its life stage and species (person data 0x3A and 0xBA) and motives.
-    void setNeeds(std::int16_t sim, std::int16_t lifeStage, std::int16_t species, const std::array<int, 16>& motives) {
-        needs_.show(sim, lifeStage, species, motives, sub_ == Sub::Needs);
-    }
+    void setNeeds(const NeedsPanel::Needs& needs) { needs_.show(needs, sub_ == Sub::Needs); }
     // Shows the pet's mood (-100..100) on the mood meter.
     void setMood(int mood) { mood_.showMood(mood); }
     // Shows the pet's age picture with `lived` of its stage's `length` days gone, and its tooltip.
     void setAge(std::int16_t species, std::int16_t lifeStage, int lived, int length, const ts2::content::AgeTip& tip) {
         age_.showStage(ts2::content::petAgeWindow(species, lifeStage), lived, length, tip);
     }
+    // A spectral cat's age picture, which has no bar.
+    void setSpectralAge() { age_.showStage(kSpectralAge, 0, 0, ts2::content::kSpectralCatAgeTip); }
     // Shows the pet's job and commands (see PetJobPage).
     void setJob(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code,
                 const std::string& petName, const PetJobPage::Commands& commands) {
@@ -112,6 +111,7 @@ public:
     bool takeFamilyTreeClicked() { return relationships_.takeFamilyTreeClicked(); }
 
 private:
+    static constexpr std::uint32_t kSpectralAge = 0x0AD8A9F0;
     void layout();
     void selectTab(int tab);
     static std::uint64_t milliseconds();

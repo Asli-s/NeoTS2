@@ -184,6 +184,7 @@ public:
     std::int16_t lifeStage(std::int16_t sim);
     std::array<int, 16> motives(std::int16_t sim);
     void setMotive(std::int16_t sim, std::size_t motive, int value);
+    void setPersonData(std::int16_t sim, std::size_t field, std::int16_t value);
     int mood(std::int16_t sim);
     // A Sim's current wants and fears, and what a want is (null for an unknown one).
     const std::vector<ts2::swaf::Want>& wants(std::int16_t sim);

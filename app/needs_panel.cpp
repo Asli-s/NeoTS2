@@ -22,23 +22,22 @@ constexpr std::uint32_t kFillPicture = 0x000B2050, kBarGradient = 0x000B2060;
 constexpr std::uint32_t kFallingArrows[] = {4, 5, 6}, kRisingArrows[] = {3, 2, 1};
 // The bar's windows: the bar, its fill and the need's name.
 constexpr std::uint32_t kBar = 7, kFill = 3, kName = 8;
-// The needs script's layouts.
-constexpr std::uint32_t kToddler = 0xA003, kChild = 0xA004, kTeenAdultElder = 0xA005;
-constexpr std::uint32_t kOtherLayouts[] = {0xA006, 0xA007, 0xA008, 0xA009, 0xA00A};
-// The pets' layouts, for grown pets and for puppies and kittens, and the rest hidden with them.
-constexpr std::uint32_t kGrownPet = 0xA007, kYoungPet = 0xA008;
-constexpr std::uint32_t kNotPetLayouts[] = {0xA003, 0xA004, 0xA005, 0xA006, 0xA009, 0xA00A};
-// Life stages (person data 0x3A) with their own layout.
-constexpr std::int16_t kToddlerStage = 2, kChildStage = 3;
+// The needs script's layouts, the first and last of their window ids.
+constexpr std::uint32_t kToddler = 0xA003, kChild = 0xA004, kTeenAdultElder = 0xA005, kServo = 0xA006;
+constexpr std::uint32_t kGrownPet = 0xA007, kYoungPet = 0xA008, kPlantSim = 0xA009, kSpectralCat = 0xA00A;
+constexpr std::uint32_t kFirstLayout = kToddler, kLastLayout = kSpectralCat;
+// The needs person data holds.
+constexpr std::size_t kPower = NeedsPanel::kPersonData + 0x68, kSunlight = NeedsPanel::kPersonData + 0x6F;
 // A pet's motive 1, Chew for dogs and Scratch for cats.
 constexpr std::size_t kPetMotive1 = 1;
 // How often the arrows look at the needs.
 constexpr auto kSampleTime = std::chrono::milliseconds(500);
 
-// The need names: string table 0x82 of the Live text package (group 0x7F96C284).
-constexpr std::uint32_t kLiveText = 0x7F96C284, kNeedNames = 0x82;
-std::uint32_t nameString(std::size_t m) {
-    switch (m) {
+// The need names: string table 0x82 of the Live text package (group 0x7F96C284). Each name's popup
+// text is the entry after it. Power's are in the servos' table.
+constexpr std::uint32_t kLiveText = 0x7F96C284, kNeedNames = 0x82, kServoTexts = 0xDA, kPowerName = 1;
+std::uint32_t nameString(std::size_t need) {
+    switch (need) {
     case motive::kHunger: return 0x02;
     case motive::kEnergy: return 0x04;
     case motive::kComfort: return 0x06;
@@ -47,6 +46,7 @@ std::uint32_t nameString(std::size_t m) {
     case motive::kSocial: return 0x0C;
     case motive::kBladder: return 0x0E;
     case motive::kEnvironment: return 0x10;
+    case kSunlight: return 0x2C;
     default: return 0;
     }
 }
@@ -54,6 +54,8 @@ std::uint32_t nameString(std::size_t m) {
 constexpr std::uint32_t kPetNames = 0x13;
 // Motive 1's name for dogs (species 1 and 2) and for cats (species 3).
 constexpr std::uint32_t kChew = 0x25, kScratch = 0x23;
+// A PlantSim's names for hygiene and social: Water and Love.
+constexpr std::uint32_t kWater = 0x28, kLove = 0x2A;
 
 } // namespace
 
@@ -62,83 +64,101 @@ void NeedsPanel::attach(ts2::ui::Screen& screen, int content, bool pets) {
     content_ = content;
     pets_ = pets;
     dragged_ = nullptr;
+    shown_ = nullptr;
+    layouts_.clear();
     fill_ = screen.data().image(kImages, kFillPicture).value_or(ts2::tga::Pixels{});
     gradient_ = screen.data().image(kImages, kBarGradient).value_or(ts2::tga::Pixels{});
-    if (pets) {
-        layouts_[0] = build(kYoungPet, {{0xA1, motive::kHunger}, {0xA2, motive::kComfort}, {0xA3, motive::kBladder},
-                                        {0xA4, motive::kEnergy}, {0xA6, motive::kSocial}});
-        layouts_[1] = build(kGrownPet, {{0xA1, motive::kHunger}, {0xA2, motive::kComfort}, {0xA3, motive::kBladder},
-                                        {0xA4, motive::kEnergy}, {0xA5, motive::kFun}, {0xA6, motive::kSocial},
-                                        {0xA7, motive::kHygiene}, {0xA8, kPetMotive1}});
-        for (const std::uint32_t id : kNotPetLayouts) {
-            screen.setVisible(screen.find(content, id), false);
-        }
-        return;
-    }
-    // Each layout's slots and the motive each shows.
-    layouts_[0] = build(kToddler, {{0xA1, motive::kHunger}, {0xA7, motive::kHygiene}, {0xA3, motive::kBladder},
-                                   {0xA4, motive::kEnergy}, {0xA5, motive::kFun}, {0xA6, motive::kSocial}});
-    layouts_[1] = build(kChild, {{0xA1, motive::kHunger}, {0xA2, motive::kComfort}, {0xA7, motive::kHygiene}, {0xA3, motive::kBladder},
-                                 {0xA4, motive::kEnergy}, {0xA5, motive::kFun}, {0xA6, motive::kSocial}});
-    layouts_[2] = build(kTeenAdultElder, {{0xA1, motive::kHunger}, {0xA2, motive::kComfort}, {0xA7, motive::kHygiene},
-                                          {0xA3, motive::kBladder}, {0xA4, motive::kEnergy}, {0xA5, motive::kFun},
-                                          {0xA6, motive::kSocial}, {0xA8, motive::kEnvironment}});
-    for (const std::uint32_t id : kOtherLayouts) {
+    for (std::uint32_t id = kFirstLayout; id <= kLastLayout; ++id) {
         screen.setVisible(screen.find(content, id), false);
     }
+    // Each layout's slots and the need each shows.
+    using Kind = ts2::content::NeedsLayout;
+    if (pets) {
+        layouts_.push_back(build(Kind::YoungPet, kYoungPet, {{0xA1, motive::kHunger}, {0xA2, motive::kComfort}, {0xA3, motive::kBladder},
+                                        {0xA4, motive::kEnergy}, {0xA6, motive::kSocial}}));
+        layouts_.push_back(build(Kind::GrownPet, kGrownPet, {{0xA1, motive::kHunger}, {0xA2, motive::kComfort}, {0xA3, motive::kBladder},
+                                        {0xA4, motive::kEnergy}, {0xA5, motive::kFun}, {0xA6, motive::kSocial},
+                                        {0xA7, motive::kHygiene}, {0xA8, kPetMotive1}}));
+        layouts_.push_back(build(Kind::SpectralCat, kSpectralCat, {{0xA1, motive::kHunger}, {0xA2, motive::kComfort}, {0xA7, motive::kHygiene},
+                                                                   {0xA4, motive::kEnergy}, {0xA5, motive::kFun}, {0xA6, motive::kSocial},
+                                                                   {0xA8, kPetMotive1}}));
+        return;
+    }
+    layouts_.push_back(build(Kind::Toddler, kToddler, {{0xA1, motive::kHunger}, {0xA7, motive::kHygiene}, {0xA3, motive::kBladder},
+                                   {0xA4, motive::kEnergy}, {0xA5, motive::kFun}, {0xA6, motive::kSocial}}));
+    layouts_.push_back(build(Kind::Child, kChild, {{0xA1, motive::kHunger}, {0xA2, motive::kComfort}, {0xA7, motive::kHygiene}, {0xA3, motive::kBladder},
+                                 {0xA4, motive::kEnergy}, {0xA5, motive::kFun}, {0xA6, motive::kSocial}}));
+    layouts_.push_back(build(Kind::Grown, kTeenAdultElder, {{0xA1, motive::kHunger}, {0xA2, motive::kComfort}, {0xA7, motive::kHygiene},
+                                          {0xA3, motive::kBladder}, {0xA4, motive::kEnergy}, {0xA5, motive::kFun},
+                                          {0xA6, motive::kSocial}, {0xA8, motive::kEnvironment}}));
+    layouts_.push_back(build(Kind::Servo, kServo, {{0xA9, kPower}, {0xA5, motive::kFun}, {0xA6, motive::kSocial}, {0xA8, motive::kEnvironment}}));
+    layouts_.push_back(build(Kind::PlantSim, kPlantSim, {{0xA1, kSunlight}, {0xA2, motive::kHygiene}, {0xA3, motive::kSocial}}));
 }
 
-NeedsPanel::Layout NeedsPanel::build(std::uint32_t group, const std::vector<std::pair<std::uint32_t, std::size_t>>& slots) {
+NeedsPanel::Layout NeedsPanel::build(ts2::content::NeedsLayout kind, std::uint32_t group,
+                                     const std::vector<std::pair<std::uint32_t, std::size_t>>& slots) {
     auto& s = *screen_;
     Layout layout;
+    layout.kind = kind;
     layout.group = s.find(content_, group);
     // The bar script has several windows at its top, the first one an arrow. Loading moves the
     // first window to the place it is given, so the script is given that arrow's own place.
     const auto script = s.data().script(kScripts, kBarScript);
     const auto area = script && !script->empty() ? script->front().list("area") : std::vector<std::int64_t>{};
     const int x = area.size() == 4 ? static_cast<int>(area[0]) : 0, y = area.size() == 4 ? static_cast<int>(area[1]) : 0;
-    for (const auto& [slotId, m] : slots) {
+    for (const auto& [slotId, need] : slots) {
         // The bar script has several top windows, so its windows are looked up in the slot.
         const int bar = s.find(layout.group, slotId);
         if (bar < 0 || s.load(kScripts, kBarScript, x, y, bar) < 0) {
             continue;
         }
-        s.setText(s.find(bar, kName), needName(m, 0));
-        Bar shown{m, s.find(s.find(bar, kBar), kFill), -1, bar};
+        Bar shown{need, s.find(s.find(bar, kBar), kFill), -1, bar};
+        nameBar(layout, shown, 0);
         showArrows(shown, 0);
         layout.bars.push_back(std::move(shown));
     }
     return layout;
 }
 
-std::string NeedsPanel::needName(std::size_t m, std::int16_t species) const {
-    std::uint32_t entry = nameString(m);
-    if (pets_) {
-        if (m == kPetMotive1) {
-            entry = species == 1 || species == 2 ? kChew : species == 3 ? kScratch : 0;
-        } else if (entry != 0) {
-            entry += kPetNames;
-        }
+// Puts a need's name, in the layout's own words, and its popup on a bar.
+void NeedsPanel::nameBar(const Layout& layout, const Bar& bar, std::int16_t species) {
+    const bool plantSim = layout.kind == ts2::content::NeedsLayout::PlantSim;
+    std::uint32_t table = kNeedNames, entry = nameString(bar.need);
+    if (bar.need == kPower) {
+        table = kServoTexts;
+        entry = kPowerName;
+    } else if (plantSim && bar.need == motive::kHygiene) {
+        entry = kWater;
+    } else if (plantSim && bar.need == motive::kSocial) {
+        entry = kLove;
+    } else if (pets_ && bar.need == kPetMotive1) {
+        entry = species == 1 || species == 2 ? kChew : species == 3 ? kScratch : 0;
+    } else if (pets_ && entry != 0) {
+        entry += kPetNames;
     }
-    return entry != 0 ? screen_->data().text(kLiveText, kNeedNames << 16 | entry) : std::string();
+    const auto text = [&](std::uint32_t at) { return entry != 0 ? screen_->data().text(kLiveText, table << 16 | at) : std::string(); };
+    const int name = screen_->find(bar.window, kName);
+    screen_->setText(name, text(entry));
+    screen_->setTip(name, text(entry + 1));
+    screen_->setTip(screen_->find(bar.window, kBar), text(entry + 1));
 }
 
-void NeedsPanel::show(std::int16_t sim, std::int16_t lifeStage, std::int16_t species, const std::array<int, 16>& motives, bool open) {
+void NeedsPanel::show(const Needs& needs, bool open) {
     if (screen_ == nullptr) {
         return;
     }
     // Motive 1's name goes by the pet's species.
-    if (pets_ && species != species_) {
-        species_ = species;
-        for (const Bar& bar : layouts_[1].bars) {
-            if (bar.motive == kPetMotive1) {
-                screen_->setText(screen_->find(bar.window, kName), needName(bar.motive, species));
+    if (pets_ && needs.species != species_) {
+        species_ = needs.species;
+        for (const Layout& layout : layouts_) {
+            for (const Bar& bar : layout.bars) {
+                nameBar(layout, bar, species_);
             }
         }
     }
     // Another Sim's needs start without arrows.
-    if (sim != sim_) {
-        sim_ = sim;
+    if (needs.sim != sim_) {
+        sim_ = needs.sim;
         for (Layout& layout : layouts_) {
             for (Bar& bar : layout.bars) {
                 bar.trend.clear();
@@ -146,17 +166,23 @@ void NeedsPanel::show(std::int16_t sim, std::int16_t lifeStage, std::int16_t spe
             }
         }
     }
-    const std::size_t shown = pets_ ? (ts2::content::petAgeGroup(lifeStage) == 0 ? 0 : 1)
-                                    : lifeStage == kToddlerStage ? 0 : lifeStage == kChildStage ? 1 : 2;
-    for (std::size_t i = 0; i < layouts_.size(); ++i) {
-        screen_->setVisible(layouts_[i].group, i == shown);
-    }
+    const auto at = std::ranges::find(layouts_, needs.layout, &Layout::kind);
+    Layout* shown = at != layouts_.end() ? &*at : nullptr;
     if (shown != shown_) {
         dragged_ = nullptr;
+        for (const Layout& layout : layouts_) {
+            screen_->setVisible(layout.group, &layout == shown);
+        }
+        shown_ = shown;
     }
-    shown_ = shown;
-    for (Bar& bar : layouts_[shown].bars) {
-        const int row = ts2::content::meterRow(motives[bar.motive], -100, 100, static_cast<int>(gradient_.height));
+    if (shown == nullptr) {
+        return;
+    }
+    const auto value = [&](const Bar& bar) {
+        return bar.need == kPower ? needs.power : bar.need == kSunlight ? needs.sunlight : needs.motives[bar.need];
+    };
+    for (Bar& bar : shown->bars) {
+        const int row = ts2::content::meterRow(value(bar), -100, 100, static_cast<int>(gradient_.height));
         if (row != bar.row) {
             screen_->setImage(bar.fill, ts2::content::paintBar(fill_, gradient_, row));
             bar.row = row;
@@ -166,8 +192,8 @@ void NeedsPanel::show(std::int16_t sim, std::int16_t lifeStage, std::int16_t spe
     const auto now = std::chrono::steady_clock::now();
     if (open && now - lastSample_ >= kSampleTime) {
         lastSample_ = now;
-        for (Bar& bar : layouts_[shown].bars) {
-            bar.trend.add(motives[bar.motive]);
+        for (Bar& bar : shown->bars) {
+            bar.trend.add(value(bar));
             showArrows(bar, bar.trend.arrows());
         }
     }
@@ -185,10 +211,10 @@ void NeedsPanel::mouseButton(int x, int y, bool down) {
         dragged_ = nullptr;
         return;
     }
-    if (screen_ == nullptr || !drag_) {
+    if (screen_ == nullptr || shown_ == nullptr || !drag_) {
         return;
     }
-    for (Bar& bar : layouts_[shown_].bars) {
+    for (Bar& bar : shown_->bars) {
         bool visible = bar.fill >= 0;
         for (int w = bar.fill; w >= 0 && visible; w = screen_->parent(w)) {
             visible = screen_->visible(w);
@@ -233,7 +259,7 @@ void NeedsPanel::dragTo(int x) {
         screen_->setImage(dragged_->fill, ts2::content::paintBar(fill_, gradient_, row));
         dragged_->row = row;
     }
-    edits_.push_back({dragged_->motive, value});
+    edits_.push_back({dragged_->need, value});
 }
 
 void NeedsPanel::showArrows(const Bar& bar, int arrows) {

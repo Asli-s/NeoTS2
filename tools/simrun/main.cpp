@@ -387,7 +387,7 @@ int scan(ResourceIndex& index, std::size_t maxSteps, bool interactions,
             world.setWantDefinitions(wants);
         }
         world.setScripts(scripts);
-        ts2::sim::Vm vm(code, {maxSteps, 64}, &world);
+        ts2::sim::Vm vm(code, {maxSteps}, &world);
         vm.onStep = onStep;
         ts2::sim::SimObject* runner = nullptr;
         RunResult result;

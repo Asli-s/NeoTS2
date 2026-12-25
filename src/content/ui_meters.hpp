@@ -68,7 +68,11 @@ int ageStage(std::int16_t lifeStage);
 struct AgeTip {
     std::uint16_t entry = 0;
     int days = 0;
+    std::uint16_t table = 0x83;
+    bool operator==(const AgeTip&) const = default;
 };
+// Servos and spectral cats never age, and their tooltips say so.
+inline constexpr AgeTip kServoAgeTip{3, 0, 0xDA}, kSpectralCatAgeTip{2, 0, 0x335};
 AgeTip ageTip(std::int16_t lifeStage, bool plantSim, std::int16_t ageDuration, std::int16_t ageDaysLeft, std::int16_t daysBefore);
 
 // A pet's age group by its life stage (person data 0x3A): 0 puppy or kitten (up to 18), 1 adult
@@ -82,6 +86,14 @@ std::uint32_t petAgeWindow(std::int16_t species, std::int16_t lifeStage);
 // The pet live panel's age tooltip, as ageTip: elders show their age in days, others the days left
 // of their stage with their own text for the last day. Other species than dogs and cats have none.
 AgeTip petAgeTip(std::int16_t species, std::int16_t lifeStage, std::int16_t ageDuration, std::int16_t ageDaysLeft, std::int16_t daysBefore);
+
+// The needs panel's layouts.
+enum class NeedsLayout { Toddler, Child, Grown, Servo, PlantSim, YoungPet, GrownPet, SpectralCat };
+// The kinds of Sim with needs of their own.
+enum class NeedsKind { Usual, Servo, PlantSim, SpectralCat };
+// The layout for a Sim's life stage (person data 0x3A), species (0xBA) and kind. Babies get the
+// grown one.
+NeedsLayout needsLayout(std::int16_t lifeStage, std::int16_t species, NeedsKind kind);
 
 // How many of a bar's `width` columns are filled for `lived` of `length`.
 std::uint32_t barFill(int lived, int length, std::uint32_t width);

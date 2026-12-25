@@ -2,6 +2,7 @@
 #include "sim/character_file.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/selection.hpp"
+#include "sim/sim_kinds.hpp"
 #include "sim/want_history.hpp"
 #include "sim/want_refill.hpp"
 
@@ -668,7 +669,7 @@ void Execution::queueFaceOverride(SimObject& sim, std::string family, bool on) {
 
 // Generic Sims Call 0x3C: the Sim's skin becomes the GUID the stack object's table text names, or
 // for temp 0 = 0 its own: DNA gene 6's dominant value, else gene 2's. No text or the all-zero GUID
-// is false. A Sim without a character file is true and keeps its skin. An object is false.
+// is false. A Sim without a character file is true and keeps its skin. An object and a servo are false.
 bool Execution::setSkin() {
     SimObject& self = me();
     if (!self.isPerson()) {
@@ -698,6 +699,9 @@ bool Execution::setSkin() {
         }
     }
     if (digits.find_first_not_of('0') == std::string::npos) {
+        return false;
+    }
+    if (const ObjectType* type = code_.objectType(self.definition.guid()); type != nullptr && isServo(*type, globals_)) {
         return false;
     }
     digits.resize(32, '0');

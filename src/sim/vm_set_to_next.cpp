@@ -1,3 +1,4 @@
+#include "sim/tile_objects.hpp"
 #include "sim/vm_execution.hpp"
 
 namespace ts2::sim::vm_detail {
@@ -609,7 +610,7 @@ bool Execution::nextAllRound(const std::array<std::uint8_t, 16>& o, std::uint8_t
     const Tile origin = *reference.tile;
     // The game keeps its own order per tile, which isn't saved. We use id order.
     const auto onTile = [&](const Tile& tile, std::int16_t after) {
-        return world().nextAfter(after, [&](const SimObject& s) { return s.tile == tile && s.id != reference.id && !s.deleting; });
+        return world().nextAfter(after, [&](const SimObject& s) { return standsOnTile(s, tile) && s.id != reference.id && !s.deleting; });
     };
     static constexpr std::array<std::pair<int, int>, 9> kRound{{{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}, {0, 0}}};
     std::size_t step = 0;
@@ -672,7 +673,7 @@ bool Execution::nextAdjacent(const std::array<std::uint8_t, 16>& o, std::uint8_t
                         origin.level};
         // The game takes the first object of the tile's own list. We use the lowest id.
         const SimObject* candidate = world().nextAfter(std::numeric_limits<std::int16_t>::min(),
-                                                       [&](const SimObject& s) { return s.tile == side; });
+                                                       [&](const SimObject& s) { return standsOnTile(s, side) && !s.deleting; });
         if (candidate != nullptr && candidate->data[kRoomDataField] == reference.data[kRoomDataField]) {
             write(targetOwner, targetData, f, candidate->id);
             return true;
@@ -763,7 +764,7 @@ bool Execution::nextOnSameTile(const std::array<std::uint8_t, 16>& o, std::uint8
                     std::uint16_t targetData, Frame& f) {
     const std::int16_t targetId = read(targetOwner, targetData, f);
     const SimObject* target = targetId != 0 ? world().find(targetId) : nullptr;
-    if (target == nullptr || !target->tile) {
+    if (target == nullptr || !target->tile || target->deleting) {
         return false;
     }
     const std::uint8_t flags = o[8];
@@ -785,7 +786,7 @@ bool Execution::nextOnSameTile(const std::array<std::uint8_t, 16>& o, std::uint8
     }
     const Tile tile = *target->tile;
     const SimObject* next = world().nextAround(targetId, [&](const SimObject& s) {
-        return s.id == targetId || (s.tile == tile && passesFilters(s));
+        return s.id == targetId || (standsOnTile(s, tile) && !s.deleting && passesFilters(s));
     });
     write(targetOwner, targetData, f, next->id);
     return true;
