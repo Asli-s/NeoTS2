@@ -317,13 +317,25 @@ std::vector<BinnedPart> listedParts(const CatalogBins& bins, const OutfitCatalog
 }
 
 // The face overlays the collection at `place` of `ranked` files, none past its end.
+std::vector<const CatalogPart*> partsAt(const CatalogBins& bins, const OutfitCatalog& catalog, std::uint32_t kind,
+                                        const std::vector<CatalogCollection>& ranked, std::size_t place) {
+    std::vector<const CatalogPart*> parts;
+    for (const auto& entry : listedParts(bins, catalog, kind, ranked, [&](std::size_t i) { return i == place; })) {
+        parts.push_back(entry.part);
+    }
+    return parts;
+}
+
 std::vector<const CatalogPart*> overlaysOf(const CatalogBins& bins, const OutfitCatalog& catalog, const std::vector<CatalogCollection>& ranked,
                                            std::size_t place) {
-    std::vector<const CatalogPart*> overlays;
-    for (const auto& entry : listedParts(bins, catalog, kCosmeticsKind, ranked, [&](std::size_t i) { return i == place; })) {
-        overlays.push_back(entry.part);
-    }
-    return overlays;
+    return partsAt(bins, catalog, kCosmeticsKind, ranked, place);
+}
+
+// The place of the first collection with this name, past the end when there is none.
+std::size_t placeOf(const std::vector<CatalogCollection>& ranked, std::string_view name) {
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+    return static_cast<std::size_t>(
+        std::ranges::find_if(ranked, [&](const CatalogCollection& c) { return std::ranges::equal(c.name, name, {}, lower, lower); }) - ranked.begin());
 }
 
 } // namespace
@@ -337,11 +349,13 @@ std::vector<BinnedPart> binnedEntries(const CatalogBins& bins, const OutfitCatal
 }
 
 std::vector<const CatalogPart*> namedCollectionOverlays(const CatalogBins& bins, const OutfitCatalog& catalog, std::string_view name) {
-    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
     const auto ranked = rankedCollections(bins);
-    const auto named = static_cast<std::size_t>(
-        std::ranges::find_if(ranked, [&](const CatalogCollection& c) { return std::ranges::equal(c.name, name, {}, lower, lower); }) - ranked.begin());
-    return overlaysOf(bins, catalog, ranked, named);
+    return overlaysOf(bins, catalog, ranked, placeOf(ranked, name));
+}
+
+std::vector<const CatalogPart*> namedCollectionParts(const CatalogBins& bins, const OutfitCatalog& catalog, std::string_view name) {
+    const auto ranked = rankedCollections(bins);
+    return partsAt(bins, catalog, kClothingKind, ranked, placeOf(ranked, name));
 }
 
 std::vector<const CatalogPart*> collectionOverlays(const CatalogBins& bins, const OutfitCatalog& catalog, const scenegraph::Link& key) {

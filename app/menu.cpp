@@ -1327,6 +1327,7 @@ void Game::updateLotRequests() {
     updateAdoption();
     updateGroups();
     updateRoommates();
+    updateCustomClothing();
     updatePetLook();
     updateBreed();
     updateCagePet();

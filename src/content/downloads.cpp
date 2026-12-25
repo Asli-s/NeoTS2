@@ -32,6 +32,12 @@ constexpr std::size_t kMostPackages = 500000;
 constexpr std::uintmax_t kMostIndexBytes = 1u << 30;
 constexpr unsigned kMostReadingThreads = 8;
 
+// Packages written or changed since the chosen ones were read (addWrittenDownload).
+std::vector<fs::path>& written() {
+    static std::vector<fs::path> packages;
+    return packages;
+}
+
 std::vector<IndexedPackage>& chosen() {
     static std::vector<IndexedPackage> packages;
     return packages;
@@ -256,7 +262,15 @@ void loadDownloads(const fs::path& saveFolder, const fs::path& indexFile) {
     choose(std::move(list));
 }
 
+void addWrittenDownload(const fs::path& package) {
+    const std::lock_guard lock(sharedLock());
+    if (std::ranges::find(written(), package) == written().end()) {
+        written().push_back(package);
+    }
+}
+
 std::size_t addDownloads(ResourceIndex& index) {
+    std::vector<fs::path> changed;
     std::shared_ptr<const ResourceIndex::SharedPackages> packages;
     {
         const std::lock_guard lock(sharedLock());
@@ -271,10 +285,18 @@ std::size_t addDownloads(ResourceIndex& index) {
             sharedPackages() = std::move(made);
         }
         packages = sharedPackages();
+        changed = written();
     }
     const std::size_t added = packages->packageCount();
     if (added > 0) {
         index.addShared(std::move(packages));
+    }
+    for (const fs::path& package : changed) {
+        try {
+            index.addPackage(package, packageNameGroup(package));
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("downloads: a package written during play can't be read: ") + ex.what());
+        }
     }
     return added;
 }

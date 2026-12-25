@@ -294,6 +294,16 @@ sg::Link Assets::ownLink(const sg::Link& link) const {
     return own;
 }
 
+void Assets::takeSewnPackage(const fs::path& file) {
+    const std::lock_guard lock(mutex_);
+    readSkins();
+    for (content::ResourceIndex* index : {&models_, &skins_}) {
+        if (!index->refreshPackage(file)) {
+            index->addPackage(file, content::packageNameGroup(file));
+        }
+    }
+}
+
 void Assets::refreshCharacterFile(const fs::path& file) {
     const std::lock_guard lock(mutex_);
     models_.refreshPackage(file);

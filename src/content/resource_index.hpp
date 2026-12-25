@@ -113,8 +113,8 @@ public:
     // Reads again a package of this index that a save has replaced, at `path`: its resources take
     // the new file's places, those it no longer holds are dropped, and new ones are added under it.
     // A dropped resource that overrode another package's leaves no resource at its key. Throws
-    // when the new file can't be read. Nothing happens when the index doesn't hold the package.
-    void refreshPackage(const std::filesystem::path& path);
+    // when the new file can't be read. False when the index doesn't hold the package.
+    bool refreshPackage(const std::filesystem::path& path);
 
     // Adds these packages after what the index holds, so they override it, and what is added later
     // overrides them. An index takes one such set, and a later set replaces it.

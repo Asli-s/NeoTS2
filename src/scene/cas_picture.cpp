@@ -222,7 +222,7 @@ std::string petStandPose(std::uint32_t species) {
 }
 
 std::string petPicturePose(std::uint32_t species) {
-    return species == kCat ? "f-neutral-pose-stand" : species == kSmallDog ? "l-idle-stand-pose" : "d-pose-neutral-stand";
+    return species == kCat ? "f-idle-sit-pose" : species == kSmallDog ? "l-idle-sit-pose" : "d-idle-sit-pose";
 }
 
 namespace {

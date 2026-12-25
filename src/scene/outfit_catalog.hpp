@@ -84,6 +84,9 @@ scenegraph::Link matchingBareBottom(const scenegraph::Link& bottom, std::uint32_
 // Reads a part property set's fields as the catalog keeps them.
 CatalogPart catalogPart(const scenegraph::Link& key, const std::map<std::string, std::string>& properties);
 
+// Adds a part made during play, or puts it in the place of the one with its key.
+void addPart(OutfitCatalog& catalog, CatalogPart part);
+
 // The catalog's part or face overlay with this key, or null.
 const CatalogPart* findPart(const OutfitCatalog& catalog, const scenegraph::Link& key);
 

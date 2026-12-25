@@ -78,6 +78,8 @@ public:
     void claim(std::int16_t neighbor);
     // The built Sim of `neighbor` from `file`, taken out (one claimed first). None when there is none.
     std::optional<Built> take(std::int16_t neighbor, const std::filesystem::path& file);
+    // Has the next Sims built with the outfits of a package written to Downloads during play.
+    void takeSewnPackage(const std::filesystem::path& file);
     // Takes back a built Sim that won't be drawn. Its shared parts go with the next Sim taken.
     void giveBack(Built&& built);
 
@@ -109,6 +111,7 @@ private:
     mutable std::mutex mutex_;  // guards what follows
     std::condition_variable wake_;
     std::deque<Job> queue_;
+    std::set<std::filesystem::path> sewnPackages_;  // for the worker to take in before its next Sim
     std::set<std::int16_t> busy_;  // waiting or running
     std::map<std::int16_t, Built> done_;
     std::map<std::int16_t, Built> claimed_;  // given to a Sim made from it, not drawn yet

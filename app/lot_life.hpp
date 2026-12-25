@@ -41,6 +41,7 @@
 #include "sim/speed_clock.hpp"
 #include "route_sources.hpp"
 #include "sim_loader.hpp"
+#include "sim/sewn_outfit.hpp"
 
 #include <array>
 #include <deque>
@@ -106,6 +107,8 @@ public:
     // an asset reader of its own for `install`. Without it they are ready at once and each new Sim is
     // built as it appears.
     void loadSimsInBackground(const std::filesystem::path& install, const std::filesystem::path& petBreeds);
+    // The save folder's Downloads, where sewn outfits go.
+    void setDownloads(const std::filesystem::path& downloads) { downloads_ = downloads; }
 
     // Runs the simulation for `ms` of real time at its speed, then has each Sim's actor play what its
     // scripts animate. It runs whole ticks and the rest waits for the next call. Nothing runs while paused.
@@ -915,8 +918,8 @@ public:
     // wardrobe pieces it may wear there (see ts2::scene::outfitRack).
     ts2::scene::OutfitRack outfitRack(const AppearanceHairs& sim, std::uint32_t category);
     // The rack of Suggest an Outfit: the catalog's clothes for a Sim like `sim` in that category, but
-    // for the top, bottom and body it wears there.
-    ts2::scene::OutfitRack shopRack(const AppearanceHairs& sim, std::uint32_t category);
+    // for the top, bottom and body it wears there. "Try On" has those too (`withWorn`).
+    ts2::scene::OutfitRack shopRack(const AppearanceHairs& sim, std::uint32_t category, bool withWorn = false);
     // Buy Clothing's rack for an age and gender: the catalog's clothes in that category. The first ones
     // of `starting` are what the figure has on before anything is picked.
     struct ShopClothes {
@@ -954,6 +957,9 @@ public:
     // ts2::scene::wearPlannedOutfit) and are saved with its look. It is drawn in them at its next outfit
     // change, as the dresser script's spin makes. False when nothing changed.
     bool wearPlannedOutfit(std::int16_t simId, std::uint32_t category, const std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>>& planned);
+    // "Try On" at a clothing rack: the try-on outfit (category 0x400) becomes the one the Sim wears in
+    // `category` with the picked `pieces` in place of its clothes. The rack's script then dresses the Sim in it.
+    void wearTryOnOutfit(std::int16_t simId, std::uint32_t category, const std::vector<ts2::scenegraph::Link>& pieces);
     // A Sim that aged or had its look changed in the appearance editor this run: its character file,
     // its look as it is now and, after a makeup change, its face as picked and its GUID (which a
     // new face material's name counts on from), for a save to write.
@@ -1086,6 +1092,9 @@ public:
     std::optional<ts2::scene::Actor> addEverydaySim(ts2::scene::Scene& scene, std::int16_t simId, bool fromData = false);
     // Whether an outfit asked for the Sim is still being made, so the Sim isn't drawn in it yet.
     bool redressing(std::int16_t simId) const { return latestOutfit_.contains(simId); }
+    // Sews clothes of a player's own design and keeps the outfit in Downloads, where the game looks for
+    // it too. Nothing when it can't be read or written.
+    std::optional<ts2::scenegraph::Link> sewClothes(const ts2::sim::SewnClothes& clothes);
     // Registers a pet's look as a breed with this name. False when it can't be read or written.
     bool registerBreed(std::int16_t pet, const std::string& name);
     // Whether this human was made in play and has no character file until the save.
@@ -1461,7 +1470,9 @@ private:
     // The file a neighbor is drawn from.
     std::optional<std::filesystem::path> lookFile(std::int16_t neighbor) const;
     std::set<std::filesystem::path> collarPicturePets_;  // the picture pets already made, kept in assets_
-    std::filesystem::path petBreeds_;
+    std::filesystem::path petBreeds_, downloads_;
+    // The catalogs from before each outfit was sewn. Lists made from them still point into them.
+    std::vector<std::shared_future<ts2::scene::OutfitCatalog>> olderCatalogs_;
     struct PreparedSim {
         std::uint64_t job = 0;
         ts2::scene::MadeLook look;

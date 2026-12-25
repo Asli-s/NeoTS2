@@ -937,6 +937,15 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (buysClothes && world().asksBuyClothes()) {
         return buyClothesDialog(in, f);
     }
+    if (type == kSewClothes && world().asksBuyClothes()) {
+        return sewClothesDialog(f);
+    }
+    if (type == kTryOn && world().asksBuyClothes()) {
+        return tryOnDialog(f);
+    }
+    if (type == kSewCustom && world().asksCustomClothing()) {
+        return customClothingDialog(f);
+    }
     if (type == kBusinessOutfit && world().asksBusinessOutfit()) {
         return businessOutfitDialog(f);
     }
@@ -952,11 +961,11 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
         // planning a vacation books none. A price, a wage and a major stay as they are too, no food is bought,
         // stocked or taken from the fridge, and a menu keeps its dishes. No pet is adopted, given up, made or changed
         // either: true would go on with no pet picked, and the adoption call would ask again forever. No photo is
-        // ordered, no group is called, no roommate moves in, no pet's look
+        // ordered, no group is called, no roommate moves in, nothing is sewn or tried on, no pet's look
         // changes and no breed is registered or paid for.
         const bool vacation = type == kTripPlanner || type == kLodgingPicker || type == kHoneymoonPlanner;
         const bool picksPet = type == kGiveUpPet || type == kAdoptPet || type == kMakeShopPet || type == kChangeBreed;
-        return !declined && !vacation && !picksPet && type != kPhotoOrganizer && type != kPickGroup && type != kFindRoommate && type != kRegisterBreed && type != kPetLook && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
+        return !declined && !vacation && !picksPet && type != kPhotoOrganizer && type != kPickGroup && type != kFindRoommate && type != kRegisterBreed && type != kPetLook && type != kSewClothes && type != kSewCustom && type != kTryOn && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
                type != kChangeMajor && type != kRestaurantMenu && type != kLeftovers && !stocks && !buysAmount;
     }
     if (type == kTutorialTasks) {
@@ -2141,6 +2150,87 @@ ClothingChoice Execution::rackChoice(const bhav::Instruction& in, const Frame& f
 bool Execution::inPlayersShop(const bhav::Instruction& in, const Frame& f) {
     const std::uint8_t type = in.operands[5];
     return type == kShopForClothes || type == kShopForJewelry || (type == kBuyCollar && rackLocal(in, f, 0) != 0);
+}
+
+namespace {
+
+// The outfit category the sewing machine's window shows for a script's number: 1 everyday, 2 swimwear,
+// 3 athletic, 4 formal, 5 sleepwear and 6 underwear, or the same from 11 up. Others are everyday too.
+std::uint16_t sewnCategory(std::int16_t number) {
+    constexpr std::array<std::uint16_t, 6> kFlags{0x01, 0x08, 0x200, 0x20, 0x10, 0x40};
+    constexpr std::int16_t kSecondSet = 10;
+    const int at = (number > kSecondSet ? number - kSecondSet : number) - 1;
+    return at >= 0 && at < static_cast<int>(kFlags.size()) ? kFlags[static_cast<std::size_t>(at)] : kFlags[0];
+}
+
+} // namespace
+
+// "Sew Clothing" (type 0x4D): temp 0 is the category's number. True for OK, with the picked outfit's
+// resource key in temps 2 to 7, from its instance to its type.
+std::optional<bool> Execution::sewClothesDialog(Frame& f) {
+    auto& temps = thread_.temps;
+    if (!f.dialogOpen) {
+        World::BuyClothesRequest request;
+        request.asker = me().id;
+        request.sewing = true;
+        request.choice.category = sewnCategory(temps[0]);
+        world().askBuyClothes(std::move(request));
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    const auto answer = world().takeBuyClothesAnswer(me().id);
+    if (!answer) {
+        return std::nullopt;
+    }
+    f.dialogOpen = false;
+    if (!*answer || (*answer)->empty()) {
+        return false;
+    }
+    putOutfitInTemps((*answer)->front());
+    return true;
+}
+
+// "Try On" (type 0x14) at a clothing rack: temp 0 is the outfit category to pick for, with the try-on
+// outfit itself (6) counting as everyday. True for OK, once the app has put the pieces in the Sim's
+// try-on outfit, which the script then changes the Sim into.
+std::optional<bool> Execution::tryOnDialog(Frame& f) {
+    constexpr std::int16_t kTryOnOutfit = 6;
+    if (!f.dialogOpen) {
+        World::BuyClothesRequest request;
+        request.asker = me().id;
+        request.tryOn = true;
+        request.choice.outfit = thread_.temps[0] == kTryOnOutfit ? std::int16_t{0} : thread_.temps[0];
+        request.choice.category = SimObject::OutfitChange{request.choice.outfit, std::nullopt}.categoryFlag();
+        world().askBuyClothes(std::move(request));
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    const auto answer = world().takeBuyClothesAnswer(me().id);
+    if (!answer) {
+        return std::nullopt;
+    }
+    f.dialogOpen = false;
+    return answer->has_value();
+}
+
+// "Custom Clothing" (type 0x4E): temps 4 and 5 are the age and gender flags to sew for. True for OK, with
+// the new outfit's resource key in temps 2 to 7, as in "Sew Clothing".
+std::optional<bool> Execution::customClothingDialog(Frame& f) {
+    if (!f.dialogOpen) {
+        const auto flags = [&](std::size_t temp) { return static_cast<std::uint32_t>(static_cast<std::uint16_t>(thread_.temps[temp])); };
+        world().askCustomClothing({me().id, flags(4), flags(5)});
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    const auto answer = world().takeCustomClothingAnswer(me().id);
+    if (!answer) {
+        return std::nullopt;
+    }
+    f.dialogOpen = false;
+    if (*answer) {
+        putOutfitInTemps(**answer);
+    }
+    return answer->has_value();
 }
 
 // Buy Clothing (types 0x10 and 0x2E), Buy Jewelry (0x0C and 0x2C) or Buy Collar (0x36) opens on me and

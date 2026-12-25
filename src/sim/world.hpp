@@ -2564,6 +2564,20 @@ public:
     void answerPetLook(bool changed) { petLooks_.answer(changed); }
     std::optional<bool> takePetLookAnswer(std::int16_t asker) { return petLooks_.take(asker, false); }
 
+    // "Custom Clothing" (Dialog type 0x4E) at the sewing machine, for clothes of this age and gender,
+    // given as flags. The answer is the outfit sewn, or nothing for Cancel. With asking off the dialog
+    // is cancelled.
+    struct CustomClothingRequest {
+        std::int16_t asker = 0;
+        std::uint32_t age = 0, gender = 0;
+    };
+    void setAsksCustomClothing(bool asks) { asksCustomClothing_ = asks; }
+    bool asksCustomClothing() const { return asksCustomClothing_; }
+    void askCustomClothing(CustomClothingRequest request) { customClothing_.ask(std::move(request)); }
+    const CustomClothingRequest* customClothingAsked() const { return customClothing_.shown(); }
+    void answerCustomClothing(std::optional<scenegraph::Link> outfit) { customClothing_.answer(std::move(outfit)); }
+    std::optional<std::optional<scenegraph::Link>> takeCustomClothingAnswer(std::int16_t asker) { return customClothing_.take(asker, std::nullopt); }
+
     // "Choose a Pet" (Dialog type 0x3E) for the bird or womrat object just bought for a cage. The
     // answer is its name, or nothing for Cancel. With asking off the pet keeps its look and name.
     struct CagePetRequest {
@@ -2713,6 +2727,11 @@ public:
         // other community lots, where OK pays for them.
         bool shop = false;
         bool jewelry = false, collars = false;
+        // The sewing machine's "Sew Clothing" (0x4D). Nothing is paid, and the answer is the one outfit
+        // picked.
+        bool sewing = false;
+        // "Try On" (0x14) at a clothing rack. Nothing is paid, and the answer is what the Sim puts on.
+        bool tryOn = false;
         std::int32_t stock = 0, mostStock = 0;  // pieces on the rack, and when full
         std::vector<scenegraph::Link> cart;     // what the Sim already took from this rack and hasn't paid for
     };
@@ -3181,6 +3200,11 @@ public:
     using FailedSurgery = std::function<bool(const SimObject& sim)>;
     void setFailedSurgery(FailedSurgery f) { failedSurgery_ = std::move(f); }
     const FailedSurgery& failedSurgery() const { return failedSurgery_; }
+    // Whether the game's clothing packages or the mods hold an outfit, which the simulation's own files
+    // don't tell. Set by the app.
+    using OutfitExists = std::function<bool(const scenegraph::Link& outfit)>;
+    void setOutfitExists(OutfitExists f) { outfitExists_ = std::move(f); }
+    const OutfitExists& outfitExists() const { return outfitExists_; }
     // Checks the outfits in the age data of neighbor `neighbor` as Create New Object Instance makes
     // its Sim, as the game's Sim builder does for humans other than servos (see checkNeighborOutfits).
     // Set by the app. Without it the outfits stay as they are.
@@ -3498,6 +3522,8 @@ private:
     DialogQueue<PetLookRequest, bool> petLooks_;
     std::set<std::int16_t> changedGenes_;  // neighbors whose saved DNA no longer holds their genes
     bool asksPetLook_ = false;
+    DialogQueue<CustomClothingRequest, std::optional<scenegraph::Link>> customClothing_;
+    bool asksCustomClothing_ = false;
     DialogQueue<CagePetRequest, std::optional<std::string>> cagePets_;
     bool asksCagePet_ = false;
     DialogQueue<PhotoOrderRequest, std::optional<PhotoOrder>> photoOrders_;
@@ -3604,6 +3630,7 @@ private:
     OutfitBuild outfitBuild_;
     NeighborOutfitCheck neighborOutfitCheck_;
     FailedSurgery failedSurgery_;
+    OutfitExists outfitExists_;
     StepBlocker stepBlocker_;
     SnapBlocker snapBlocker_;
     std::size_t removedCount_ = 0;

@@ -130,7 +130,7 @@ std::optional<bool> Execution::familyAndClothesCall(std::uint8_t call) {
         world().addToFamilyWardrobe(family, outfit);
         return true;
     }
-    case kOutfitExists: return code_.hasResource(outfitInTemps());
+    case kOutfitExists: return outfitExists(outfitInTemps());
     default: return std::nullopt;
     }
 }
@@ -156,7 +156,7 @@ bool Execution::takeBoughtClothes() {
     }
     std::vector<scenegraph::Link> found;
     for (const auto& piece : purchase->pieces) {
-        if (code_.hasResource(piece)) {
+        if (outfitExists(piece)) {
             found.push_back(piece);
         }
     }
@@ -207,6 +207,20 @@ scenegraph::Link Execution::outfitInTemps() const {
     key.instance = joined(t[2], t[3]);
     key.instanceHigh = 0;
     return key;
+}
+
+bool Execution::outfitExists(const scenegraph::Link& outfit) {
+    const auto& inPackages = world().outfitExists();
+    return code_.hasResource(outfit) || (inPackages && inPackages(outfit));
+}
+
+void Execution::putOutfitInTemps(const scenegraph::Link& outfit) {
+    constexpr std::size_t kFirst = 2;
+    std::size_t at = kFirst;
+    for (const std::uint32_t part : {outfit.instance, outfit.group, outfit.type}) {
+        thread_.temps[at++] = static_cast<std::int16_t>(part >> 16);
+        thread_.temps[at++] = static_cast<std::int16_t>(part & 0xFFFF);
+    }
 }
 
 // The worth of the family in temp 0 (its funds and its home) joins the lot's funds, as income of the

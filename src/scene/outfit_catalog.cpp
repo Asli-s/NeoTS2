@@ -334,6 +334,15 @@ OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packag
     return catalog;
 }
 
+void addPart(OutfitCatalog& catalog, CatalogPart part) {
+    const auto at = std::lower_bound(catalog.parts.begin(), catalog.parts.end(), part, keyOrder);
+    if (at != catalog.parts.end() && !keyOrder(part, *at)) {
+        *at = std::move(part);
+    } else {
+        catalog.parts.insert(at, std::move(part));
+    }
+}
+
 const CatalogPart* findPart(const OutfitCatalog& catalog, const scenegraph::Link& key) {
     CatalogPart probe;
     probe.key = key;

@@ -10,6 +10,7 @@
 #include "scene/newborn_face.hpp"
 #include "scene/newborn_face_shape.hpp"
 #include "sim/new_breed.hpp"
+#include "content/downloads.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -18,6 +19,7 @@
 #include <format>
 #include <future>
 #include <set>
+#include <utility>
 
 namespace app {
 
@@ -140,6 +142,44 @@ bool LotLife::registerBreed(std::int16_t pet, const std::string& name) {
     } catch (const std::exception& ex) {
         ts2::diag::warning(std::format("neighbor {}: its breed can't be registered: {}", pet, ex.what()));
         return false;
+    }
+}
+
+std::optional<ts2::scenegraph::Link> LotLife::sewClothes(const ts2::sim::SewnClothes& clothes) {
+    try {
+        const auto& catalog = outfitCatalog_.get();
+        const auto patterns = ts2::scene::namedCollectionParts(catalogBins_.get(), catalog, ts2::sim::kSewingPatterns);
+        const auto pattern = std::ranges::find_if(patterns, [&](const auto* p) { return (p->age & clothes.age) != 0 && (p->gender & clothes.gender) != 0; });
+        if (pattern == patterns.end()) {
+            throw std::runtime_error("no pattern fits this age and gender");
+        }
+        const ts2::scenegraph::Link key = (*pattern)->key;
+        const auto properties = assets_.skinResource(key);
+        const auto links = assets_.skinResource({ts2::reflist::kType, key.group, key.instance, key.instanceHigh});
+        auto read = properties ? ts2::propset::readBinary(*properties) : std::nullopt;
+        if (!read || !links) {
+            throw std::runtime_error("the pattern can't be read");
+        }
+        const auto outfit = ts2::sim::sewnOutfit({std::move(*read), ts2::reflist::parse(*links)}, clothes);
+        const auto file = downloads_ / "SewnOutfits.package";
+        const auto sewn = ts2::sim::storeSewnOutfit(file, key, clothes, outfit,
+                                                    [&](const ts2::scenegraph::Link& k) { return ts2::scene::findPart(catalog, k) != nullptr; });
+        ts2::content::addWrittenDownload(file);
+        assets_.takeSewnPackage(file);
+        if (simLoader_) {
+            simLoader_->takeSewnPackage(file);
+        }
+        ts2::scene::OutfitCatalog withSewn = catalog;
+        auto part = ts2::scene::catalogPart(sewn, ts2::propset::parse(ts2::propset::writeBinary(outfit.properties)));
+        part.downloaded = true;
+        ts2::scene::addPart(withSewn, std::move(part));
+        std::promise<ts2::scene::OutfitCatalog> ready;
+        ready.set_value(std::move(withSewn));
+        olderCatalogs_.push_back(std::exchange(outfitCatalog_, ready.get_future().share()));
+        return sewn;
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::string("custom clothing: the outfit can't be sewn: ") + ex.what());
+        return std::nullopt;
     }
 }
 
@@ -1073,7 +1113,7 @@ std::uint32_t LotLife::pieceParts(const ts2::scenegraph::Link& piece) {
     return part != nullptr ? part->parts : 0;
 }
 
-ts2::scene::OutfitRack LotLife::shopRack(const AppearanceHairs& sim, std::uint32_t category) {
+ts2::scene::OutfitRack LotLife::shopRack(const AppearanceHairs& sim, std::uint32_t category, bool withWorn) {
     constexpr std::uint32_t kTop = 0x04, kBody = 0x08, kBottom = 0x10;
     const auto wears = [&](const ts2::scenegraph::Link& piece) {
         return std::ranges::any_of(std::array{kTop, kBody, kBottom}, [&](std::uint32_t part) {
@@ -1084,7 +1124,7 @@ ts2::scene::OutfitRack LotLife::shopRack(const AppearanceHairs& sim, std::uint32
     ts2::scene::OutfitRack rack;
     for (const auto& piece : clothingPieces(sim, kTop | kBody | kBottom, category)) {
         const std::uint32_t parts = pieceParts(piece);
-        if (parts != 0 && !wears(piece)) {
+        if (parts != 0 && (withWorn || !wears(piece))) {
             auto& tab = (parts & kTop) != 0 ? rack.tops : (parts & kBottom) != 0 ? rack.bottoms : rack.bodies;
             tab.push_back(piece);
         }
@@ -1216,6 +1256,20 @@ bool LotLife::wearPlannedOutfit(std::int16_t simId, std::uint32_t category,
     const ts2::sim::SimObject* sim = sim_->world().find(simId);
     return sim != nullptr &&
            changeAgeData(*sim, [&](ts2::scene::AgeData& data) { return ts2::scene::wearPlannedOutfit(data, category, planned); });
+}
+
+void LotLife::wearTryOnOutfit(std::int16_t simId, std::uint32_t category, const std::vector<ts2::scenegraph::Link>& pieces) {
+    constexpr std::uint32_t kTryOn = 0x400, kTop = 0x04, kBottom = 0x10;
+    ts2::scene::OutfitPick pick;
+    for (const auto& piece : pieces) {
+        const std::uint32_t parts = pieceParts(piece);
+        ((parts & kTop) != 0 ? pick.top : (parts & kBottom) != 0 ? pick.bottom : pick.body) = piece;
+    }
+    if (const ts2::sim::SimObject* sim = sim_->world().find(simId)) {
+        changeAgeData(*sim, [&](ts2::scene::AgeData& data) {
+            return ts2::scene::wearPlannedOutfit(data, kTryOn, ts2::scene::plannedOutfit(data, category, pick));
+        });
+    }
 }
 
 bool LotLife::changeAgeData(const ts2::sim::SimObject& sim, const std::function<bool(ts2::scene::AgeData&)>& change) {

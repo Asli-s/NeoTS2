@@ -27,6 +27,10 @@ void loadDownloads(const std::filesystem::path& saveFolder, const std::filesyste
 // Chooses these packages for addDownloads, reading each.
 void useDownloads(const std::vector<std::filesystem::path>& packages);
 
+// Has every later addDownloads take in this package of Downloads again after the chosen ones, as it was
+// written or changed since they were read.
+void addWrittenDownload(const std::filesystem::path& package);
+
 // Adds the chosen packages after what `index` holds, so they override it. A package that can't be
 // read is left out, and logged when first read. Returns how many were added.
 std::size_t addDownloads(ResourceIndex& index);

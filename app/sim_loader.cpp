@@ -125,6 +125,11 @@ void SimLoader::addShared(Built& built) {
     shared_ = {};
 }
 
+void SimLoader::takeSewnPackage(const std::filesystem::path& file) {
+    const std::lock_guard lock(mutex_);
+    sewnPackages_.insert(file);
+}
+
 void SimLoader::run() {
     // The asset reader is made at once, so that the first Sim asked for takes no longer than the rest.
     const auto start = std::chrono::steady_clock::now();
@@ -138,6 +143,7 @@ void SimLoader::run() {
     }
     for (;;) {
         Job job;
+        std::set<std::filesystem::path> sewn;
         {
             std::unique_lock lock(mutex_);
             wake_.wait(lock, [&] { return stopping_ || !queue_.empty(); });
@@ -146,10 +152,16 @@ void SimLoader::run() {
             }
             job = std::move(queue_.front());
             queue_.pop_front();
+            sewn.swap(sewnPackages_);
         }
         Built built;
         const auto started = std::chrono::steady_clock::now();
         try {
+            for (const auto& file : sewn) {
+                if (assets_) {
+                    assets_->takeSewnPackage(file);
+                }
+            }
             built = build(job);
             ts2::diag::info(std::format("neighbor {} built in the background in {:.0f} ms", job.neighbor, msSince(started)));
         } catch (const std::exception& ex) {

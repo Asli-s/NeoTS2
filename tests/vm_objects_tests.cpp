@@ -5,6 +5,7 @@
 #include "content/vacation_mementos.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "formats/hash.hpp"
+#include "formats/propset.hpp"
 #include "formats/qfs.hpp"
 #include "formats/rcol.hpp"
 #include "formats/scenegraph.hpp"
@@ -27,6 +28,7 @@
 #include "sim/snap.hpp"
 #include "sim/own_texts.hpp"
 #include "sim/food_contest.hpp"
+#include "sim/sewn_outfit.hpp"
 #include "sim/spellbook.hpp"
 #include "sim/stored_objects.hpp"
 #include "sim/synth_songs.hpp"
@@ -7004,6 +7006,151 @@ void collarsAreBoughtAtRack() {
     CHECK(token->pieces == std::vector{collar} && token->choice.collar);
 }
 
+// "Sew Clothing" (type 0x4D) for the category number in temp 0.
+void sewnOutfitGoesInTemps() {
+    const ts2::scenegraph::Link outfit{0xEBCF3E27, 0x2C17B74A, 0x946D3651, 7};
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x4D, 0x00)}));
+    ts2::sim::World world;
+    world.setNeighborhood(twoFamilies());
+    ts2::sim::SimObject& sewer = world.create(kObjectGroup, typed(0x0D000008, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    const auto& t = sewer.thread.temps;
+    const auto start = [&](std::int16_t category) {
+        sewer.thread = {};
+        sewer.thread.temps[0] = category;
+        return vm.run(sewer, 0x1000).outcome;
+    };
+    CHECK(start(1) == Outcome::Sleeping);
+    CHECK(vm.resume(sewer).outcome == Outcome::False);
+    world.setAsksBuyClothes(true);
+    for (const auto& [number, flag] : std::map<std::int16_t, int>{{0, 1}, {1, 1}, {2, 8}, {3, 0x200}, {4, 0x20}, {5, 0x10}, {6, 0x40}, {7, 1}, {13, 0x200}, {16, 0x40}, {17, 1}}) {
+        CHECK(start(number) == Outcome::Sleeping);
+        CHECK(world.buyClothesAsked()->sewing && world.buyClothesAsked()->choice.category == flag);
+        world.answerBuyClothes(std::nullopt);
+        CHECK(vm.resume(sewer).outcome == Outcome::False && t[2] == 0);
+    }
+    CHECK(start(1) == Outcome::Sleeping);
+    world.answerBuyClothes(std::vector{outfit});
+    CHECK(vm.resume(sewer).outcome == Outcome::True);
+    const std::array<std::uint16_t, 6> key{0x946D, 0x3651, 0x2C17, 0xB74A, 0xEBCF, 0x3E27};
+    CHECK(std::equal(key.begin(), key.end(), t.begin() + 2, [](std::uint16_t a, std::int16_t b) { return a == static_cast<std::uint16_t>(b); }));
+}
+
+// "Custom Clothing" (type 0x4E) for the flags in temps 4 and 5.
+void triedOnOutfitIsWorn() {
+    const ts2::scenegraph::Link top{0xEBCF3E27, 0x2C17B74A, 0x946D3651, 0};
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x14, 0x00)}));
+    ts2::sim::World world;
+    ts2::sim::SimObject& shopper = world.create(kObjectGroup, typed(0x0D000008, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    const auto start = [&](std::int16_t category) {
+        shopper.thread = {};
+        shopper.thread.temps[0] = category;
+        return vm.run(shopper, 0x1000).outcome;
+    };
+    CHECK(start(0) == Outcome::Sleeping);
+    CHECK(vm.resume(shopper).outcome == Outcome::False);
+    world.setAsksBuyClothes(true);
+    for (const auto& [number, flag] : std::map<std::int16_t, int>{{0, 1}, {2, 8}, {3, 0x200}, {6, 1}, {11, 0x40}}) {
+        CHECK(start(number) == Outcome::Sleeping);
+        CHECK(world.buyClothesAsked()->tryOn && world.buyClothesAsked()->choice.category == flag);
+        world.answerBuyClothes(std::nullopt);
+        CHECK(vm.resume(shopper).outcome == Outcome::False);
+    }
+    CHECK(start(0) == Outcome::Sleeping);
+    world.answerBuyClothes(std::vector{top});
+    CHECK(vm.resume(shopper).outcome == Outcome::True);
+}
+
+void customOutfitGoesInTemps() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x4E, 0x00)}));
+    ts2::sim::World world;
+    world.setNeighborhood(twoFamilies());
+    ts2::sim::SimObject& sewer = world.create(kObjectGroup, typed(0x0D000008, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    auto& t = sewer.thread.temps;
+    const auto start = [&] {
+        sewer.thread = {};
+        t[4] = 0x40;
+        t[5] = 2;
+        return vm.run(sewer, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping);
+    CHECK(vm.resume(sewer).outcome == Outcome::False);
+    world.setAsksCustomClothing(true);
+    CHECK(start() == Outcome::Sleeping);
+    CHECK(world.customClothingAsked()->age == 0x40 && world.customClothingAsked()->gender == 2);
+    world.answerCustomClothing(std::nullopt);
+    CHECK(vm.resume(sewer).outcome == Outcome::False && t[4] == 0x40);
+    CHECK(start() == Outcome::Sleeping);
+    world.answerCustomClothing(ts2::scenegraph::Link{0xEBCF3E27, 0x2C17B74A, 0x946D3651, 0});
+    CHECK(vm.resume(sewer).outcome == Outcome::True && t[2] == static_cast<std::int16_t>(0x946D) && t[3] == 0x3651 && t[7] == 0x3E27);
+    Instruction outfitExists = primitiveCall(0x0001, T, F);
+    outfitExists.operands[0] = 0x54;
+    code.add(kObjectGroup, 0x1001, bhav({outfitExists}));
+    CHECK(vm.run(sewer, 0x1001).outcome == Outcome::False);
+    world.setOutfitExists([](const ts2::scenegraph::Link& outfit) { return outfit.instance == 0x946D3651; });
+    CHECK(vm.run(sewer, 0x1001).outcome == Outcome::True);
+}
+
+ts2::sim::OutfitRecord sewingPattern() {
+    using ts2::propset::Property;
+    const auto number = [](const char* name, std::uint32_t value) { return Property{ts2::propset::kUintType, name, value, {}, {}}; };
+    const auto text = [](const char* name, const char* value) { return Property{ts2::propset::kStringType, name, 0, value, {}}; };
+    return {{number("age", 0x48), number("gender", 1), number("resourcekeyidx", 0), number("shapekeyidx", 1), number("numoverrides", 2), text("override0subset", "part1"),
+             number("override0resourcekeyidx", 2), text("override1subset", "flesh"), number("override1resourcekeyidx", 3)},
+            {{0xE519C933, 1, 1, 0}, {0xFC6EB1F7, 1, 2, 0}, {0x49596978, 1, 3, 0}, {0x49596978, 1, 4, 0}}};
+}
+
+void customOutfitKeepsPattern() {
+    const auto outfit = ts2::sim::sewnOutfit(sewingPattern(), {0x40, 1, {1, 0, 5}});
+    const auto props = ts2::propset::parse(ts2::propset::writeBinary(outfit.properties));
+    CHECK(ts2::propset::number(props, "age") == 0x40 && ts2::propset::number(props, "gender") == 1);
+    CHECK(ts2::propset::number(props, "numoverrides") == 4 && outfit.links.size() == 6);
+    const auto material = [&](const std::string& subset) {
+        for (int i = 0; i < 4; ++i) {
+            const std::string name = "override" + std::to_string(i);
+            if (props.at(name + "subset") == subset) {
+                return outfit.links.at(ts2::propset::number(props, name + "resourcekeyidx"));
+            }
+        }
+        return ts2::scenegraph::Link{};
+    };
+    CHECK((material("flesh") == ts2::scenegraph::Link{0x49596978, 1, 4, 0}));
+    CHECK(material("part1").instance == 0xFFB3A0A4 && material("part2").instance == 0xFF9379BC && material("part3").instance == 0xFF3AB43A);
+    auto broken = sewingPattern();
+    broken.properties.resize(4);
+    const auto throws = [&] {
+        try {
+            ts2::sim::sewnOutfit(broken, {});
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(throws());
+}
+
+void customOutfitsHaveOwnKeys() {
+    const ts2::scenegraph::Link girl{0xEBCF3E27, 0x2C17B74A, 0x946D364F, 0}, boy{0xEBCF3E27, 0x2C17B74A, 0x946D3650, 0};
+    const auto none = [](const ts2::scenegraph::Link&) { return false; };
+    ts2::dbpf::PackageImage package;
+    const auto sew = [&](const ts2::scenegraph::Link& pattern, const ts2::sim::SewnClothes& clothes, const std::function<bool(const ts2::scenegraph::Link&)>& taken) {
+        return ts2::sim::addSewnOutfit(package, pattern, clothes, ts2::sim::sewnOutfit(sewingPattern(), clothes), taken).instance;
+    };
+    CHECK(sew(girl, {1, 1, {1, 2, 3}}, none) == girl.instance + 321);
+    CHECK(sew(girl, {1, 1, {1, 2, 3}}, none) == girl.instance + 321 && package.resources.size() == 2);
+    CHECK(sew(boy, {1, 2, {0, 2, 3}}, none) == boy.instance + 1320);
+    CHECK(sew(boy, {1, 2, {4, 0, 0}}, [&](const ts2::scenegraph::Link& k) { return k.instance == boy.instance + 4; }) == boy.instance + 1004);
+    const auto again = ts2::dbpf::readImage(ts2::dbpf::writeImage(package));
+    CHECK(again.resources.size() == 6);
+    package = again;
+    CHECK(sew(boy, {1, 2, {0, 2, 3}}, none) == boy.instance + 1320 && package.resources.size() == 6);
+}
+
 // Suggest an Outfit (type 0x31) for a shopper, then Generic Sims Call 0x46 at the register. The locals
 // are swimwear (2) for 12 each, with the shop's value 13005 as 3005 and one ten thousand.
 void suggestedOutfitIsKeptUntilPaid() {
@@ -8418,6 +8565,11 @@ std::vector<Test> vmObjectTests() {
         {"clothes bought on a community lot are paid at once", boughtClothesArePaidAtOnce},
         {"jewelry is bought as clothes are", jewelryIsBoughtLikeClothes},
         {"collars are bought at a rack", collarsAreBoughtAtRack},
+        {"a sewn outfit goes in the temps", sewnOutfitGoesInTemps},
+        {"a custom outfit goes in the temps", customOutfitGoesInTemps},
+        {"an outfit tried on is worn", triedOnOutfitIsWorn},
+        {"a custom outfit keeps its pattern", customOutfitKeepsPattern},
+        {"custom outfits have keys of their own", customOutfitsHaveOwnKeys},
         {"business outfit waits for the answer", businessOutfitWaitsForTheAnswer},
         {"message box waits for a button", messageBoxWaitsForAButton},
         {"texts name households, lots and groups", textsNameHouseholdsLotsAndGroups},

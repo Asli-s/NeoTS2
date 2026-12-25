@@ -258,7 +258,7 @@ constexpr std::uint8_t kTextNotification = 0x08, kStopNotification = 0x09, kModi
                        kHint = 0x39, kSetBabyName = 0x17, kPhoneInvite = 0x06, kDestinationPicker = 0x1E, kGraveDestinationPicker = 0x1D, kAnyLotPicker = 0x44,
                        kCommunityLotShop = 0x25, kVacationHomeShop = 0x43, kOwnLotPicker = 0x27, kLotTransfer = 0x26,
                        kObjectTypePicker = 0x34, kChangeAppearance = 0x15, kPlanOutfit = 0x11,
-                       kSimPicker = 0x46, kSimList = 0x07, kSitterPicker = 0x05, kTripPlanner = 0x45, kLodgingPicker = 0x47, kHoneymoonPlanner = 0x4C, kVacationBenefits = 0x4A, kChooseAspiration = 0x18, kChooseTurnOns = 0x22, kSetPrice = 0x28, kSetWage = 0x30, kChangeMajor = 0x1A, kBuyGroceries = 0x0E, kBuyShopFood = 0x2A, kPayReaper = 0x1B, kRestaurantMenu = 0x33, kLeftovers = 0x42, kMagazineRack = 0x0B, kVideoGameRack = 0x0D, kShopMagazineRack = 0x2B, kShopVideoGameRack = 0x2D, kNaming = 0x54, kProductNaming = 0x23, kNovel = 0x53, kBugBox = 0x51, kSong = 0x52, kSpellbook = 0x55, kFoodContest = 0x4F, kBusinessInfo = 0x2F, kStockFridge = 0x3F, kStockJuicer = 0x41, kBusinessOutfit = 0x29, kSuggestOutfit = 0x31, kBuyClothes = 0x10, kShopForClothes = 0x2E, kBuyJewelry = 0x0C, kShopForJewelry = 0x2C, kBuyCollar = 0x36,
+                       kSimPicker = 0x46, kSimList = 0x07, kSitterPicker = 0x05, kTripPlanner = 0x45, kLodgingPicker = 0x47, kHoneymoonPlanner = 0x4C, kVacationBenefits = 0x4A, kChooseAspiration = 0x18, kChooseTurnOns = 0x22, kSetPrice = 0x28, kSetWage = 0x30, kChangeMajor = 0x1A, kBuyGroceries = 0x0E, kBuyShopFood = 0x2A, kPayReaper = 0x1B, kRestaurantMenu = 0x33, kLeftovers = 0x42, kMagazineRack = 0x0B, kVideoGameRack = 0x0D, kShopMagazineRack = 0x2B, kShopVideoGameRack = 0x2D, kNaming = 0x54, kProductNaming = 0x23, kNovel = 0x53, kBugBox = 0x51, kSong = 0x52, kSpellbook = 0x55, kFoodContest = 0x4F, kBusinessInfo = 0x2F, kStockFridge = 0x3F, kStockJuicer = 0x41, kBusinessOutfit = 0x29, kSuggestOutfit = 0x31, kBuyClothes = 0x10, kShopForClothes = 0x2E, kBuyJewelry = 0x0C, kShopForJewelry = 0x2C, kBuyCollar = 0x36, kSewClothes = 0x4D, kSewCustom = 0x4E, kTryOn = 0x14,
                        kGiveUpPet = 0x37, kAdoptPet = 0x38, kMakeShopPet = 0x3A, kChangeBreed = 0x3C, kPhotoOrganizer = 0x48, kPhotoAlbum = 0x49,
                        kGroups = 0x20, kPickGroup = 0x21, kFindRoommate = 0x56, kRegisterBreed = 0x3D, kPetLook = 0x3B, kCagePet = 0x3E,
                        kMessage = 0x00, kYesNo = 0x01, kYesNoCancel = 0x02, kMessageNoTimeout = 0x04;
@@ -863,6 +863,8 @@ public:
     bool takeBoughtClothes();
     std::uint32_t familyOfNeighbor(std::int16_t neighbor);
     scenegraph::Link outfitInTemps() const;
+    bool outfitExists(const scenegraph::Link& outfit);
+    void putOutfitInTemps(const scenegraph::Link& outfit);
     bool addFamilyWorthToFunds();
     bool setGameSpeed();
     bool setScaledPersonData();
@@ -972,6 +974,9 @@ public:
     std::optional<bool> buyClothesDialog(const bhav::Instruction& in, Frame& f);
     World::BuyClothesRequest buyClothesRequest(const bhav::Instruction& in, const Frame& f);
     bool inPlayersShop(const bhav::Instruction& in, const Frame& f);
+    std::optional<bool> sewClothesDialog(Frame& f);
+    std::optional<bool> tryOnDialog(Frame& f);
+    std::optional<bool> customClothingDialog(Frame& f);
     ClothingChoice rackChoice(const bhav::Instruction& in, const Frame& f, std::size_t tenThousands);
     std::optional<bool> businessOutfitDialog(Frame& f);
     std::optional<bool> messageDialog(const bhav::Instruction& in, Frame& f, std::int16_t& answerTemp);

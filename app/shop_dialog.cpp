@@ -245,8 +245,7 @@ void ShopDialog::showButtons(ts2::ui::Screen& screen) {
         screen.setChecked(screen.find(root_, tab), cart == cartTab_);
         screen.setVisible(screen.find(root_, page), cart == cartTab_);
     }
-    // The game lets nobody spend their last simoleon here.
-    enable(controls().ok, total() < goods_.funds && changed());
+    enable(controls().ok, canAccept());
     enable(kAdd, canAdd());
     enable(kRemove, !cartPicks_.empty());
     const auto write = [&](std::uint32_t id, const std::string& pattern, const std::string& value) {
@@ -334,6 +333,11 @@ void ShopDialog::turnPage(ts2::ui::Screen& screen) {
 void ShopDialog::removeFromCart(ts2::ui::Screen& screen) {
     std::erase_if(cart_, [&](const Piece& piece) { return holds(cartPicks_, piece); });
     openList(screen);
+}
+
+// The game lets nobody spend their last simoleon here.
+bool ShopDialog::canAccept() const {
+    return total() < goods_.funds && changed();
 }
 
 bool ShopDialog::accept(ts2::ui::Screen&) {

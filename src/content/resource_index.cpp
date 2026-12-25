@@ -167,8 +167,9 @@ void ResourceIndex::keepPackage(std::unique_ptr<dbpf::Package> package, const st
     localGroups_.push_back(localGroup);
 }
 
-void ResourceIndex::refreshPackage(const std::filesystem::path& path) {
+bool ResourceIndex::refreshPackage(const std::filesystem::path& path) {
     std::error_code error;
+    bool held = false;
     for (std::size_t i = 0; i < paths_.size(); ++i) {
         if (paths_[i] != path && !std::filesystem::equivalent(paths_[i], path, error)) {
             continue;
@@ -214,7 +215,9 @@ void ResourceIndex::refreshPackage(const std::filesystem::path& path) {
         packages_[i] = std::move(fresh);
         const std::lock_guard lock(*listLock_);
         listed_ = false;
+        held = true;
     }
+    return held;
 }
 
 void ResourceIndex::addIndexed(const std::filesystem::path& path, std::uintmax_t fileSize, std::span<const dbpf::IndexEntry> entries, std::uint32_t localGroup) {

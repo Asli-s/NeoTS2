@@ -641,6 +641,8 @@ void Game::leaveLot() {
     closeGroups();
     pausedBeforeRoommates_.reset();
     closeRoommates();
+    pausedBeforeCustomClothing_.reset();
+    closeCustomClothing();
     petLook_.pausedBefore.reset();
     closePetLook();
     pausedBeforeBreed_.reset();
@@ -737,6 +739,7 @@ void Game::startLotLife() {
         stepTaken_ = true;
         lotLife_ = std::make_unique<app::LotLife>(std::move(*loaded), *assets_.get(), lotRouteModels_);
         lotLife_->loadSimsInBackground(install_, openFolder_.parent_path().parent_path() / "PetBreeds");
+        lotLife_->setDownloads(openFolder_.parent_path().parent_path() / "Downloads");
         ts2::sim::setLimitsForLot(cheats_, lotLife_->simulation().world().lotType());
         lotUi_.setFreeWill(lotLife_->simulation().globals()[ts2::sim::global::kFreeWill] != 0);
         lotLife_->simulation().world().setAsksNames(true);
@@ -755,6 +758,7 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksAdoption(true);
         lotLife_->simulation().world().setAsksGroups(true);
         lotLife_->simulation().world().setAsksRoommate(true);
+        lotLife_->simulation().world().setAsksCustomClothing(true);
         lotLife_->simulation().world().setAsksPetLook(true);
         lotLife_->simulation().world().setAsksBreed(true);
         lotLife_->simulation().world().setAsksCagePet(true);

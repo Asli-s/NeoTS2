@@ -113,6 +113,9 @@ std::vector<BinnedPart> binnedEntries(const CatalogBins& bins, const OutfitCatal
 // "ep6 - non vacation" of Free Time and later never hides Bon Voyage's "EP6 - Non Vacation".
 std::vector<const CatalogPart*> namedCollectionOverlays(const CatalogBins& bins, const OutfitCatalog& catalog, std::string_view name);
 
+// The part property sets that collection files, in the same order.
+std::vector<const CatalogPart*> namedCollectionParts(const CatalogBins& bins, const OutfitCatalog& catalog, std::string_view name);
+
 // The face overlays the collection `key` files, in the same order.
 std::vector<const CatalogPart*> collectionOverlays(const CatalogBins& bins, const OutfitCatalog& catalog, const scenegraph::Link& key);
 

@@ -155,14 +155,19 @@ BuyClothesDialog::Source Game::buyClothesSource(const ts2::sim::World::BuyClothe
 
     BuyClothesDialog::Source source;
     source.goods = shopGoods(asked, *buyer);
-    source.everyday = outfit == kEveryday || outfit == kSecondEveryday || outfit == kThirdEveryday;
-    source.college = neighborhoodType(lotLife_->simulation().globals()) == kUniversity;
-    if (!asked.shop) {
+    source.sewing = asked.sewing;
+    source.tryOn = asked.tryOn;
+    source.everyday = !asked.sewing && (outfit == kEveryday || outfit == kSecondEveryday || outfit == kThirdEveryday);
+    source.college = !asked.sewing && !asked.tryOn && neighborhoodType(lotLife_->simulation().globals()) == kUniversity;
+    if (!asked.shop && !asked.sewing && !asked.tryOn) {
         source.makesOutfits = [this, buyer, category](const std::vector<Piece>& cart) {
             return lotLife_->cartMakesOutfits(buyer->family, category, cart);
         };
     }
-    source.rack = [this, buyer, category](std::uint32_t age, std::uint32_t gender) {
+    source.rack = [this, buyer, category, tryOn = asked.tryOn](std::uint32_t age, std::uint32_t gender) {
+        if (tryOn) {
+            return BuyClothesDialog::Rack{lotLife_->shopRack(*buyer, category, true), {}};
+        }
         auto clothes = lotLife_->shopClothes(age, gender, buyer->species, category);
         return BuyClothesDialog::Rack{std::move(clothes.rack), std::move(clothes.starting)};
     };
@@ -179,10 +184,12 @@ BuyClothesDialog::Source Game::buyClothesSource(const ts2::sim::World::BuyClothe
         }
         return pictures(piece);
     };
-    source.simView = [this, buyer](std::uint32_t age, std::uint32_t gender, const std::vector<Piece>& worn, unsigned width, unsigned height,
-                                   float turn) {
-        constexpr std::uint32_t kSwimwear = 0x08;  // whose hair the figure always has
-        return drawShopView({age, gender, worn, lotLife_->shopViewHair(*buyer, age, gender, kSwimwear), {}}, width, height, turn);
+    // The figure has the buyer's swimwear hair in the shop, and the everyday hair while sewing.
+    constexpr std::uint32_t kEverydayHair = 0x01, kSwimwearHair = 0x08;
+    const std::uint32_t hairCategory = asked.sewing ? kEverydayHair : kSwimwearHair;
+    source.simView = [this, buyer, hairCategory](std::uint32_t age, std::uint32_t gender, const std::vector<Piece>& worn, unsigned width,
+                                                 unsigned height, float turn) {
+        return drawShopView({age, gender, worn, lotLife_->shopViewHair(*buyer, age, gender, hairCategory), {}}, width, height, turn);
     };
     return source;
 }
@@ -192,7 +199,11 @@ void Game::answerBuyClothes(bool ok) {
         auto& world = lotLife_->simulation().world();
         const auto* asked = world.buyClothesAsked();
         const bool own = ok && asked != nullptr && buyClothes_.sim == asked->asker;
-        world.answerBuyClothes(own ? shopWindow().answer() : std::nullopt);
+        const auto answer = own ? shopWindow().answer() : std::nullopt;
+        if (answer && asked->tryOn) {
+            lotLife_->wearTryOnOutfit(asked->asker, asked->choice.category, *answer);
+        }
+        world.answerBuyClothes(answer);
     }
     closeBuyClothes();
 }

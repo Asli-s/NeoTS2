@@ -45,7 +45,7 @@ std::optional<PictureView> hairPictureView(Assets& assets, PictureAge age);
 // ("face_hair_square" for hairs, "face_fullFace_cropH" for a whole face, "face_brow_square" for eyebrows).
 std::optional<PictureView> casPictureView(Assets& assets, PictureAge age, const std::string& shot);
 // The same for a pet's picture, whose cameras are named after its species (a flag, 2 large dog, 4 small
-// dog, 8 cat), and the pose the pet stands in.
+// dog, 8 cat), and the pose the pet sits in for its head and collar.
 std::optional<PictureView> petPictureView(Assets& assets, std::uint32_t species, const std::string& shot);
 std::string petPicturePose(std::uint32_t species);
 // The pose of a whole pet's picture, which stands.

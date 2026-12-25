@@ -98,6 +98,7 @@ protected:
     virtual void showRackButtons(ts2::ui::Screen& screen) = 0;
     virtual bool rackButton(ts2::ui::Screen& screen, std::uint32_t id) = 0;  // a button of the window's own
     virtual std::optional<ts2::tga::Pixels> figure(unsigned width, unsigned height, float turn) = 0;
+    virtual bool canAccept() const;  // whether OK is lit
     // OK was pressed. False when the window stays open for a question.
     virtual bool accept(ts2::ui::Screen& screen);
     virtual bool asking() const { return false; }  // whether that question is open

@@ -14,7 +14,10 @@
 namespace app {
 
 // The game's Buy Clothing window (Dialog types 0x10 and 0x2E, UI script 0x8C159251), opened at a shop's
-// clothing rack for one outfit category (see ShopDialog).
+// clothing rack for one outfit category (see ShopDialog). The sewing machine's "Sew Clothing" (type 0x4D,
+// script 0x0BB40009) is the same window without a cart: it offers whole outfits, and OK takes the one
+// the figure has on. "Try On" (type 0x14, script 0x8C159255) has the rack alone, and OK takes what is
+// picked for the Sim to put on.
 class BuyClothesDialog : public ShopDialog {
 public:
     struct Rack {
@@ -25,6 +28,8 @@ public:
         Goods goods;
         bool everyday = true;  // opens on tops, the other categories on whole outfits
         bool college = false;   // young adults are shopped for too
+        bool sewing = false;
+        bool tryOn = false;
         std::function<Rack(std::uint32_t age, std::uint32_t gender)> rack;
         // Whether every top and bottom of a cart has something to go with. Not asked when empty.
         std::function<bool(const std::vector<Piece>&)> makesOutfits;
@@ -53,6 +58,7 @@ private:
     void showRackButtons(ts2::ui::Screen& screen) override;
     bool rackButton(ts2::ui::Screen& screen, std::uint32_t id) override;
     std::optional<ts2::tga::Pixels> figure(unsigned width, unsigned height, float turn) override;
+    bool canAccept() const override;
     bool accept(ts2::ui::Screen& screen) override;
     bool asking() const override { return ask_.isOpen(); }
     std::optional<bool> questionClicked(ts2::ui::Screen& screen, int window) override;

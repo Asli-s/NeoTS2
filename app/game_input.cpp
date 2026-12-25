@@ -724,6 +724,9 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
     if (roommates_.isOpen()) {
         return roommatesEvent(e, ix, iy);
     }
+    if (customClothing_.isOpen()) {
+        return customClothingEvent(ix, iy);
+    }
     if (petLook_.window.isOpen()) {
         if (petLook_.window.mouseEvent(screen_, e, ix, iy)) {
             cursors_.show(app::Cursors::kArrow);
