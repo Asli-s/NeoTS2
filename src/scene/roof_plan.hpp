@@ -105,6 +105,6 @@ struct RoofAngleRefusal {
 };
 std::optional<RoofAngleRefusal> roofAngleRefusal(std::uint32_t type, int degrees);
 // The slope the tool saves for an angle.
-float slopeForAngle(std::uint32_t type, int degrees);
+float slopeForAngle(std::uint32_t type, float degrees);
 
 } // namespace ts2::scene

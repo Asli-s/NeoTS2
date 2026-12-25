@@ -13,6 +13,7 @@ namespace ts2::sim {
 // empty value was not changed.
 struct LotChanges {
     std::optional<std::int32_t> owner;  // a neighbor id, 0 for none
+    std::optional<std::uint8_t> type;  // see content::Neighborhood::lotTypes
     std::optional<std::uint8_t> apartments;
     std::optional<std::uint32_t> lowestRent, highestRent;
     // An apartment building's tenants, by family.

@@ -1147,6 +1147,18 @@ private:
     // as the Roof tool's Ctrl click takes it.
     void smashBuilt(const ts2::scene::Picker::Hit& hit, const std::array<float, 3>& point);
     void smashWall(const ts2::scene::WallInfo& wall, const std::array<float, 2>& at);
+    // What the cheats ask of the lot (game_lot_cheats.cpp). Each change is one step for undo.
+    void runLotCheat(const ts2::sim::LotRequest& request);
+    // Takes out every wall whose style is `wanted`, with its refund and what hangs on it. One in use, one the
+    // wall tool may not take or one an awning needs stays.
+    void demolishAll(const std::function<bool(std::uint32_t style)>& wanted);
+    void smashAllAwnings();
+    void smashAllOfType(std::uint32_t objectType);
+    void slopeAllRoofs(float degrees);
+    // Gives the roof under the mouse the slope of individualRoofSlopeAngle, if that cheat set one.
+    void slopeRoofAtMouse();
+    std::optional<float> pickedRoofDegrees_;
+    bool roofSlopes_ = false;  // Ctrl and Alt are held, so a Roof tool click changes a slope
     // The fence or fence arch section whose rail or arch piece the pick hit at `point`, and its style
     // (a fence's GUID or an arch's id). None over anything else.
     struct FencePick {
@@ -2193,6 +2205,8 @@ private:
     std::int32_t wallRefund_ = 0;
     // Takes out the walls standing on a demolish plan's sections, in place of the ones taken out before.
     void showDemolishPlan(const std::vector<app::WallTool::Section>& sections);
+    // With `each` a wall that must stay only keeps itself, not the whole plan, and nothing says why.
+    void planDemolish(const std::vector<ts2::content::WallSegment>& wanted, bool each);
     std::vector<BuiltWalls> wallsBuilt_;
     // A platform tile the sledgehammer took out, or a box the platform tool built, to be undone and
     // done again.

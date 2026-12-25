@@ -342,9 +342,9 @@ std::optional<RoofAngleRefusal> roofAngleRefusal(std::uint32_t type, int degrees
     }
 }
 
-float slopeForAngle(std::uint32_t type, int degrees) {
+float slopeForAngle(std::uint32_t type, float degrees) {
     constexpr std::uint32_t kSpire = 9;
-    const float rise = std::tan(static_cast<float>(degrees) * std::numbers::pi_v<float> / 180.0f);
+    const float rise = std::tan(degrees * std::numbers::pi_v<float> / 180.0f);
     return type == kSpire ? rise : rise * 0.5f;
 }
 

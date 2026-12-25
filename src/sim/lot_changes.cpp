@@ -27,6 +27,9 @@ void applyLotChanges(nhood::LotInfoRecord& info, const LotChanges& changes) {
     // then the standing its class comes from and whether it is kept.
     constexpr std::size_t kApartments = 8, kHighestRent = 9, kLowestRent = 13, kStanding = 17, kStandingKept = 21;
     info.flags = (info.flags & ~changes.flagsCleared) | changes.flagsSet;
+    if (changes.type) {
+        info.type = *changes.type;
+    }
     if (changes.apartments) {
         info.rest[kApartments] = *changes.apartments;
     }
@@ -87,6 +90,17 @@ bool World::setTenantValue(std::int32_t lot, std::uint32_t family, std::uint32_t
     return true;
 }
 
+void World::changeLotType(std::int32_t lot, std::uint8_t type) {
+    if (!placedLotType(lot)) {
+        return;
+    }
+    ownNeighborhood().lotTypes[lot] = type;
+    lotChanges_[lot].type = type;
+    if (lotNumber_ == lot) {
+        lotType_ = type;
+    }
+}
+
 void World::setLotFlags(std::int32_t lot, std::uint32_t flags, bool set) {
     LotChanges& changes = lotChanges_[lot];
     changes.flagsSet = set ? changes.flagsSet | flags : changes.flagsSet & ~flags;
@@ -120,6 +134,12 @@ void World::setLotStanding(std::int32_t lot, std::uint32_t standing, bool kept) 
     }
     now = {standing, kept};
     lotChanges_[lot].standing = now;
+}
+
+void World::clearLotStanding(std::int32_t lot) {
+    if (placedLotType(lot)) {
+        lotChanges_[lot].standing = ownNeighborhood().lotStandings[lot] = {0, false};
+    }
 }
 
 std::optional<std::array<std::int32_t, 2>> World::placedLotCorner(std::int32_t lot) const {

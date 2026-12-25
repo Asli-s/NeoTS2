@@ -1,29 +1,24 @@
 #include "sim/cheats.hpp"
 
+#include "sim/build_cheats.hpp"
+#include "sim/cheat_words.hpp"
 #include "sim/clock.hpp"
+#include "sim/sim_cheats.hpp"
 #include "sim/world.hpp"
 
+#include <utility>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <climits>
 #include <cstdint>
 #include <iterator>
-#include <cctype>
 #include <format>
 #include <optional>
 
 namespace ts2::sim {
 
 namespace {
-
-char lower(char c) {
-    return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-}
-
-bool sameNoCase(std::string_view a, std::string_view b) {
-    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return lower(x) == lower(y); });
-}
 
 // A typed line is far shorter than this. Longer lines are not run, so a pasted file can't fill memory.
 constexpr std::size_t kMaxLine = 4096;
@@ -63,13 +58,30 @@ struct Command {
 
 // The game's own help texts, sorted by name as help lists them.
 constexpr Command kCommands[] = {
+    {"addNeighborToFamilyCheat", "Usage:  addNeighborToFamilyCheat <on|off>"},
+    {"AgeSimsCheat", "Usage:  AgeSimsCheat <on|off>"},
+    {"aging", "[on|off] - Turns aging on or off"},
+    {"aspirationLevel", "Sets the aspiration level of the selected sim [0-5]."},
+    {"aspirationPoints", "[num] give the selected sim some extra aspiration reward points."},
     {"bloom", "[R G B X] Changes color of screen visual. RGB is color [0,1], and X is the bloom amount [0,1]. Must use 'boolProp enablePostProcessing true' first."},
     {"boolProp", "*<name:string> <value:bool>"},
+    {"bugJarTimeDecay", "[on|off] - toggle if bugs in jar can live forever or not"},
+    {"changeLotClassification", "[low | middle | high ]"},
+    {"changeLotZoning", "[residential | community | greek | dorm | secretsociety | secretvacationlot | hotel | secrethobbylot | apartmentbase | apartmentsublot | secretwitchlot ] changes the zoning type of the lot."},
     {"clear", "*Clears the text in the cheat window."},
+    {"clearLotClassValue", "[clears lotclass value and override flag ]"},
+    {"deleteAllAwnings", "Remove all awnings"},
+    {"deleteAllFences", "Remove all fences"},
+    {"deleteAllHalfwalls", "Remove all half walls that can be deleted"},
+    {"deleteAllObjects", "[arg] doors/windows/stairs"},
+    {"deleteAllWalls", "Remove all walls that can be deleted"},
+    {"disablePuppyKittenAging", "[on|off] - turns the disabling of puppy/kitten aging on or off"},
     {"expand", "Expands or contracts the output portion of the cheat console."},
     {"familyFunds", "Use 'familyFunds [familyName][value]' to set the amount of funds.  Use 'familyFunds [familyName] [+/-][value]' to add/subtract from current funds."},
+    {"forcetwins", "Force the selected pregnant sim to have twins."},
     {"help", "[wildcard] [-all]  Logs this help output."},
     {"hide", "*Hides the cheat window."},
+    {"individualRoofSlopeAngle", "Slope Angle in Degrees [15 - 75] (45 is default)"},
     {"kaChing", "*Increases the amount of funds."},
     {"letterBox", "[X] letterbox the screen (add black borders on top and bottom). X is the letterbox value [0,0.4]. Must use 'boolProp enablePostProcessing true' first."},
     {"lockAspiration", "lockAspiration [on/off]: Locks/Unlocks the aspiration score of sims on the lot."},
@@ -78,14 +90,18 @@ constexpr Command kCommands[] = {
     {"motiveDecay", "motiveDecay [on/off]: Turns motive decay on/off for all sims on the lot "},
     {"moveObjects", "[on|off] Allows user to move objects that are normally unmoveable."},
     {"PlumbBobToggle", "Toggle the showing of plumbBob"},
+    {"roofSlopeAngle", "Slope Angle in Degrees [15 - 75] (45 is default)"},
     {"setHour", "[0-23] sets the hour of the day"},
     {"setQuarterTilePlacement", "args: [on | off] Turns quarter tile placement on/off."},
+    {"showHeadlines", "[on|off] - Shows/Hides all thought bubbles, speech ballons etc"},
     {"slowMotion", "[0-8] slows the animation timer (0=normal speed)"},
+    {"stretchSkeleton", "[factor] stretches skeleton of the selected Sim - factor=1.0 indicates no stretch (factor<1.0 makes shorter, factor>1.0 makes taller."},
+    {"unlockCareerRewards", "Unlocks all career reward objects for the selected sim."},
     {"vignette", "[centerX centerY X] Blur rendering from specified center (upper left is 0,0, lower right is 1,1).  X is the amoung of blurring [0,1]. Must use 'boolProp enablePostProcessing true' first."},
 };
 
 constexpr std::string_view kQuarterTiles = "quarterTilePlacementEnabled";
-constexpr std::string_view kOnByDefault[] = {"snapObjectsToGrid"};
+constexpr std::string_view kOnByDefault[] = {"snapObjectsToGrid", "ShowHeadlines"};
 
 // Person data 0x1D: 2 stops a Sim's motives from decaying and from moving by their motive changes.
 constexpr std::size_t kMotivesPaused = 0x1D;
@@ -93,9 +109,8 @@ constexpr std::size_t kMotivesPaused = 0x1D;
 constexpr std::size_t kAspirationLocked = 0xC1;
 // maxMotives leaves these motives alone and sets every other of the 16 to 100.
 constexpr std::size_t kMotivesKept[] = {2, 10, 11, 12, 13};
-// Setting the time also sets global 0x1D to 30, whose meaning is not known yet.
-constexpr std::size_t kTimeSetGlobal = 0x1D;
-constexpr std::int16_t kTimeSetValue = 30;
+// Setting the time also gives months their 30 days.
+constexpr std::int16_t kMonthDays = 30;
 
 // Each command whose help text isn't hidden, as "name: text" with the name padded to 20. The game
 // logs them in its cheat system's group, so each line shows after "TSCheatSystem: ".
@@ -107,18 +122,6 @@ std::vector<std::string> helpLines() {
         }
     }
     return out;
-}
-
-// An on/off argument. The game's script parser names true and on 1, false and off 0. Other
-// spellings, such as numbers, aren't known to work in the game yet.
-std::optional<bool> boolValue(std::string_view word) {
-    if (sameNoCase(word, "true") || sameNoCase(word, "on")) {
-        return true;
-    }
-    if (sameNoCase(word, "false") || sameNoCase(word, "off")) {
-        return false;
-    }
-    return std::nullopt;
 }
 
 // A plain decimal number. What the game makes of other words is not known yet.
@@ -180,7 +183,7 @@ bool setOnLot(CheatLot* lot, const std::vector<std::string_view>& args, std::siz
 } // namespace
 
 bool CheatProperties::NoCase::operator()(std::string_view a, std::string_view b) const {
-    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y) { return lower(x) < lower(y); });
+    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y) { return lowerCase(x) < lowerCase(y); });
 }
 
 bool CheatProperties::get(std::string_view name) const {
@@ -280,10 +283,10 @@ CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_vie
         result.ok = true;
         const int hour = std::stoi(std::string(word));
         // The hour and minute 0 are set, the rest of the date is left as it is.
-        if (hour < 24 && lot != nullptr && lot->globals.size() > kTimeSetGlobal) {
+        if (hour < 24 && lot != nullptr && lot->globals.size() > global::kDaysPerMonth) {
             lot->globals[global::kHour] = static_cast<std::int16_t>(hour);
             lot->globals[global::kMinute] = 0;
-            lot->globals[kTimeSetGlobal] = kTimeSetValue;
+            lot->globals[global::kDaysPerMonth] = kMonthDays;
             updateTimeOfDay(lot->globals);
         }
         return result;
@@ -348,6 +351,24 @@ CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_vie
             properties.set(kQuarterTiles, sameNoCase(args[1], "on"));
         }
         return result;
+    }
+    constexpr std::pair<std::string_view, const char*> kSwitches[] = {
+        {"showHeadlines", "ShowHeadlines"}, {"AgeSimsCheat", "bAgeSimsCheat"}, {"addNeighborToFamilyCheat", "bAddNeighborToFamilyCheat"}};
+    for (const auto& [command, property] : kSwitches) {
+        if (sameNoCase(name, command)) {
+            const auto on = args.size() >= 2 ? boolValue(args[1]) : std::nullopt;
+            result.ok = on || args.size() < 2;
+            if (on) {
+                properties.set(property, *on);
+            }
+            return result;
+        }
+    }
+    if (auto done = runSimCheat(args, lot)) {
+        return std::move(*done);
+    }
+    if (auto done = runBuildCheat(args, lot)) {
+        return std::move(*done);
     }
     result.output.emplace_back("Unknown command");
     return result;

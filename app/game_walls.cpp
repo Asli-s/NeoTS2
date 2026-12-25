@@ -663,6 +663,10 @@ void Game::showDemolishPlan(const std::vector<WallTool::Section>& sections) {
     for (const auto& s : sections) {
         wanted.push_back(segmentOf(s));
     }
+    planDemolish(wanted, false);
+}
+
+void Game::planDemolish(const std::vector<ts2::content::WallSegment>& wanted, bool each) {
     if (sameSegments(wanted, wallDemolishWanted_) || !lotContent_ || !lot_.lotWalls || !lot_.lightMaps) {
         return;
     }
@@ -705,6 +709,7 @@ void Game::showDemolishPlan(const std::vector<WallTool::Section>& sections) {
     constexpr float kRefund = 0.8f;
     std::set<int> refusals;
     const auto passes = [&] { return refusals.empty() || *refusals.begin() == kNoWall || *refusals.begin() == kNoWallEither; };
+    const bool awnings = awningGrid() != nullptr;
     for (const auto& s : wanted) {
         const auto kept = wallManager_->keptOn(s);
         if (!kept) {
@@ -721,7 +726,7 @@ void Game::showDemolishPlan(const std::vector<WallTool::Section>& sections) {
         const auto refused = demolishRefusals(kept->segment, hung);
         refusals.insert(refused.begin(), refused.end());
         if (!refused.empty()) {
-            if (!passes()) {
+            if (!each && !passes()) {
                 wallDemolishOk_ = false;
                 break;
             }
@@ -729,6 +734,15 @@ void Game::showDemolishPlan(const std::vector<WallTool::Section>& sections) {
         }
         if (!wallManager_->remove(kept->segment)) {
             continue;
+        }
+        if (each && awnings) {
+            wallManager_->save();
+            if (!awningsStillFit(true)) {
+                wallManager_->add(kept->style, kept->left, kept->right, kept->segment);
+                wallManager_->save();
+                (void)awningsStillFit(true);
+                continue;
+            }
         }
         wallDemolished_.push_back({kept->segment, kept->style, kept->left, kept->right});
         wallRefund_ += static_cast<std::int32_t>(static_cast<float>(lotUi_.wallStylePrice(kept->style)) * kRefund);
@@ -745,15 +759,29 @@ void Game::showDemolishPlan(const std::vector<WallTool::Section>& sections) {
     // Then each corner of the line, both ends too: a fence, half wall or arch's post no longer needed
     // comes down, and a corner that needs a post and has none gets the post of its tallest fence.
     if (wallDemolishOk_ && !wanted.empty()) {
-        std::vector<std::array<float, 2>> corners{{wanted.front().ax, wanted.front().ay}};
-        for (const auto& s : wanted) {
-            corners.push_back({s.bx, s.by});
+        struct Corner {
+            float x, y;
+            std::int32_t level;
+            auto operator<=>(const Corner&) const = default;
+        };
+        std::vector<Corner> corners;
+        if (each) {
+            for (const auto& s : wanted) {
+                corners.push_back({s.ax, s.ay, s.level});
+                corners.push_back({s.bx, s.by, s.level});
+            }
+            std::ranges::sort(corners);
+            corners.erase(std::unique(corners.begin(), corners.end()), corners.end());
+        } else {
+            corners.push_back({wanted.front().ax, wanted.front().ay, wanted.front().level});
+            for (const auto& s : wanted) {
+                corners.push_back({s.bx, s.by, wanted.front().level});
+            }
         }
-        const std::int32_t level = wanted.front().level;
         const auto fence = [this](std::uint32_t style) {
             return assets_.get()->fence(style) != nullptr || assets_.get()->buildScripts().fenceArches.contains(style);
         };
-        for (const auto& [x, y] : corners) {
+        for (const auto& [x, y, level] : corners) {
             const auto post = wallManager_->postAt(x, y, level);
             const bool need = wallManager_->needsPost(x, y, level);
             if (!post && need) {
@@ -775,7 +803,7 @@ void Game::showDemolishPlan(const std::vector<WallTool::Section>& sections) {
     }
     // The game says why, for its first reason that isn't a missing wall.
     for (const int code : refusals) {
-        if (code == kNoWall || code == kNoWallEither || !lotLife_) {
+        if (each || code == kNoWall || code == kNoWallEither || !lotLife_) {
             continue;
         }
         constexpr std::uint32_t kUiText = 0x7FA7DC7C;  // string id, leakcheck: ok

@@ -48,6 +48,7 @@ public:
     // `lot`, null outside a lot.
     void text(ts2::ui::Screen& screen, const std::string& typed);
     std::optional<ts2::sim::FundsChange> takeFamilyFunds() { return std::exchange(familyFunds_, std::nullopt); }
+    std::optional<ts2::sim::LotRequest> takeRequest() { return std::exchange(request_, std::nullopt); }
     void key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim::CheatLot* lot, bool shift = false, bool ctrl = false);
 
 private:
@@ -65,6 +66,7 @@ private:
 
     ts2::sim::CheatProperties& properties_;
     std::optional<ts2::sim::FundsChange> familyFunds_;
+    std::optional<ts2::sim::LotRequest> request_;
     bool open_ = false;
     bool expanded_ = false;  // the output part is shown
     bool focused_ = false;   // typing goes to the text field

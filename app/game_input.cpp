@@ -12,6 +12,7 @@
 
 #include "content/neighborhood.hpp"
 #include "diag/log.hpp"
+#include "sim/sim_cheats.hpp"
 #include "platform/platform.hpp"
 
 #include <algorithm>
@@ -1217,13 +1218,16 @@ bool Game::cheatConsoleEvent(const pf::Event& e) {
         } else if (e.type == pf::Event::Type::KeyDown) {
             std::optional<ts2::sim::CheatLot> lot;
             if (lotLife_) {
-                lot.emplace(lotLife_->simulation().world(), lotLife_->simulation().globals(), [this](std::uint32_t guid, const std::string& tree) {
-                    lotLife_->simulation().runNamedTree(guid, tree);
-                });
+                lot.emplace(ts2::sim::cheatLot(lotLife_->simulation()));
+                using Mode = ts2::sim::CheatLot::Mode;
+                lot->mode = lotUi_.mode() == app::LotUi::Mode::Build ? Mode::Build : lotUi_.mode() == app::LotUi::Mode::Buy ? Mode::Buy : Mode::Other;
             }
             cheatConsole_.key(screen_, e.key, lot ? &*lot : nullptr, e.shift, e.ctrl);
             if (const auto change = cheatConsole_.takeFamilyFunds()) {
                 changeFundsInNeighborhood(*change);
+            }
+            if (const auto request = cheatConsole_.takeRequest()) {
+                runLotCheat(*request);
             }
             keepBabyNameTyping();
         } else if (freeCam_) {

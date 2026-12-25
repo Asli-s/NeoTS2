@@ -92,6 +92,7 @@ public:
     std::vector<WallSegment> segmentsAt(float x, float y, std::int32_t level) const;
     // The section the way round it was added, when it is in the layer.
     std::optional<WallSegment> storedOf(const WallSegment& segment) const;
+    std::vector<WallSegment> segments() const;
     // The id of the section between the segment's corners, either way round, or -1.
     std::int32_t idOf(const WallSegment& segment) const;
     // Adds a section and, with a room grid, splits the room it closes. `roomOf` gives a section's left room.
@@ -166,6 +167,8 @@ public:
         std::uint32_t style = 0;
     };
     std::vector<WallAt> wallsAt(float x, float y, std::int32_t level) const;
+    // Every wall, fence and half wall of the lot, in the order they were built.
+    std::vector<WallAt> allWalls() const;
     std::optional<std::uint32_t> styleOn(const WallSegment& segment) const;
     // The diagonal that halves the tile for the floor tool: 1 from (x, y) to (x + 1, y + 1), 2 the
     // other, 0 none. Fence arches and wall styles 300 and 301 don't count. With both, 2 wins.

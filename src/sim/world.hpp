@@ -1164,6 +1164,8 @@ public:
     // apartment is in. False for any other lot and a family that doesn't live there.
     enum class TenantValue { ControlRoom, Roommate };
     bool setTenantValue(std::int32_t lot, std::uint32_t family, std::uint32_t value, TenantValue which);
+    // Makes a placed lot another type (see content::Neighborhood::lotTypes), the lot being played too.
+    void changeLotType(std::int32_t lot, std::uint8_t type);
     // Sets or clears flags of a lot's own description.
     void setLotFlags(std::int32_t lot, std::uint32_t flags, bool set);
     // The standing a placed lot's class comes from (see sim/lot_class.hpp). One marked as kept is only
@@ -1171,6 +1173,8 @@ public:
     std::uint32_t lotStanding(std::int32_t lot) const;
     bool lotStandingKept(std::int32_t lot) const;
     void setLotStanding(std::int32_t lot, std::uint32_t standing, bool kept);
+    // Takes it away, also a kept one.
+    void clearLotStanding(std::int32_t lot);
     // A placed lot's corner in neighborhood tiles.
     std::optional<std::array<std::int32_t, 2>> placedLotCorner(std::int32_t lot) const;
     const std::map<std::int32_t, LotChanges>& lotChanges() const { return lotChanges_; }
@@ -1194,6 +1198,9 @@ public:
         const auto it = hood_->neighborhoodLists->find(prefix);
         return it != hood_->neighborhoodLists->end() ? &it->second : nullptr;
     }
+    // Whether Sims show speech and thought balloons (the showHeadlines cheat).
+    bool showsHeadlines() const { return showsHeadlines_; }
+    void setShowsHeadlines(bool shows) { showsHeadlines_ = shows; }
     // This lot's type (see content::Neighborhood::lotTypes). 0 when the neighborhood doesn't place it.
     std::uint8_t lotType() const { return lotType_; }
     void setLotType(std::uint8_t type) { lotType_ = type; }
@@ -2587,6 +2594,10 @@ public:
     void markShiftClick(SimObject& object, bool shift);
     // The testingCheatsEnabled cheat, which lets a Shift-clicked object start debug lines.
     bool testingCheats = false;
+    // The cheats that add choices to a Sim's menu: Set Age, and Add Sim to Family for a Sim of no family.
+    struct MenuCheats {
+        bool ageSims = false, addToFamily = false;
+    } menuCheats;
     // The outfit part lists that hold a part, each keyed (category << 16) | part, of Sims that aged
     // on this lot, by the Sim's GUID. Their character files don't hold them yet. Change Outfit reads
     // these in place of the file's, as aging changes the Sim's own age data at once.
@@ -3092,6 +3103,7 @@ private:
     SavedNeighborhood& ownNeighborhood();
     std::set<std::int16_t> unlinkedNeighbors_;
     std::uint8_t lotType_ = 0;
+    bool showsHeadlines_ = true;
     std::int16_t nextNeighborId_ = 1;  // where the search for a new neighbor's id starts
     std::set<std::int16_t> addedNeighbors_;
     weather::Weather weather_;

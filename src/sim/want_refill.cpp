@@ -922,6 +922,28 @@ std::int32_t aspirationScore(const std::array<std::int32_t, 7>& levels, std::int
     return std::clamp(rounded, -327680, 327670);
 }
 
+void giveAspiration(const content::WantDefinitions* wants, std::span<std::int16_t> values, std::int32_t value, bool asLevel) {
+    constexpr std::size_t kLevel = 0xA0, kLocked = 0xC1;
+    if (values.size() <= kLocked || values[kLocked] != 0) {
+        return;
+    }
+    const std::array<std::int32_t, 7>* levels = nullptr;
+    if (wants != nullptr) {
+        const auto age = wants->aspirationLevels.find(wantAgeCode(values[kLifeStage]));
+        levels = age != wants->aspirationLevels.end() ? &age->second : nullptr;
+    }
+    std::int32_t level = 0, score = 0;
+    if (asLevel) {
+        level = std::clamp(value, -100, 100);
+        score = levels != nullptr ? aspirationScore(*levels, level) : 0;
+    } else {
+        score = std::clamp(value, -327680, 327670);
+        level = levels != nullptr ? aspirationLevel(*levels, score) : 0;
+    }
+    values[kAspirationScore] = static_cast<std::int16_t>(score / 10);
+    values[kLevel] = static_cast<std::int16_t>(level);
+}
+
 std::int32_t aspirationBand(const std::array<std::int32_t, 7>& levels, std::int32_t score) {
     std::int32_t band = 0;
     for (std::int32_t k = 1; k <= 5; ++k) {

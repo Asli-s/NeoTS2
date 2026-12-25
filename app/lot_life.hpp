@@ -128,6 +128,9 @@ public:
     std::int16_t aspiration();
     // The selected Sim's object id (0: none), and picking another Sim.
     std::int16_t selected();
+    // Sizes a Sim's skeleton for the stretchSkeleton cheat, 1 as its bones are made. It lasts until the Sim's
+    // look is built again.
+    void stretchSkeleton(ts2::scene::Scene& scene, std::int16_t sim, float stretch);
     void select(std::int16_t sim);
     // Passes control to the next Sim in the game's order (see sim::nextSelected).
     void selectNext();
@@ -432,7 +435,8 @@ public:
     // To the middle of the tile, to the nearest quarter of a tile on each axis, or not at all.
     enum class HandSnap { Tile, Quarter, None };
     HandSpot handSpotAt(const std::array<float, 3>& scenePoint, int storey, std::int16_t facing, HandSnap snap = HandSnap::Tile) const;
-    // Not when OBJD field 0x22 is 1 or the object type is 8, 9 or 0x13.
+    // Not when OBJD field 0x22 is 1 or the object type is 8, 9 or 0x13. Rugs may, though
+    // the original keeps them to whole tiles, but not pieces of a driveway, which have a rug's type.
     bool handQuarterTiles(std::uint32_t object);
     // Why `object` fails the game's placement test at `spot`, with all its parts, if it does. With
     // `fencesAllowed`, fences and half walls don't count in its wall rules. `firstOnly` stops at the first
@@ -1117,6 +1121,7 @@ private:
     // Outfits asked of the worker so far, and each Sim's latest one not yet worn.
     std::uint64_t outfitsAsked_ = 0;
     std::map<std::int16_t, std::uint64_t> latestOutfit_;
+    std::map<std::int16_t, float> stretchedFrom_;  // the stretch a Sim's rig had before the stretchSkeleton cheat
     // Applies the special outfit looks scripts put on or took off (Generic Sims Call 0x4E), as the
     // game does: each fitting part of the collection joins or leaves the age data lists of its outfit
     // categories (taking off removes one copy), each face overlay joins or leaves the face, and the

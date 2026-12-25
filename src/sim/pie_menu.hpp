@@ -55,8 +55,8 @@ struct PieMenu {
 
 // What `sim` may do with `object`, as the game's pie menu offers it: each line of the object's
 // interaction table that passes the game's checks and its check tree, highest order first. A debug
-// menu ends with the game's own "Force Error" line. "Dump Happy Log" and the cheat menus are not
-// offered yet.
+// menu ends with the game's own "Force Error" line. "Dump Happy Log" is not offered
+// yet. The menu cheats add their choices to a Sim's menu (see World::menuCheats).
 // On another Sim, two join lines can follow. When `sim` is doing something joinable (line flag 0x2),
 // the first has the other Sim join it. When the other Sim is, the second has `sim` join them. Each is
 // the line the running line's joining index names, on the running interaction's own object.
@@ -100,7 +100,7 @@ bool overrideTreeTable(CodeSource& code, SimObject& object, std::uint8_t instanc
                                                             const PieChoice& choice);
 
 // Whether a choice of `object`'s menu runs at once when picked instead of waiting in the Sim's queue
-// (interaction table flag 0x4, as the lights' Turn On and Turn Off have). Force Error always does.
+// (interaction table flag 0x4, as the lights' Turn On and Turn Off have). Force Error and Add Sim to Family always do.
 [[nodiscard]] bool runsAtOnce(CodeSource& code, const SimObject& object, const PieChoice& choice);
 
 // Runs such a choice as the game does when it is picked: its line is checked again and dropped

@@ -13,6 +13,8 @@ constexpr std::uint32_t kVisitorsMay = 0x1;
 constexpr std::uint32_t kDebugOnly = 0x80;
 // The game's own Force Error line: its id (-2, which no table line has) and its global tree.
 constexpr std::uint16_t kForceErrorLine = 0xFFFE, kForceErrorTree = 0x02DA;
+// Its other lines run at once under the same id, or wait in the queue under this one.
+constexpr std::uint16_t kQueuedExtraLine = 0xFFFF;
 // The line names its own queue icon (an object type and picture).
 constexpr std::uint32_t kOwnIcon = 0x00400000;  // a flag bit, leakcheck: ok
 constexpr std::uint32_t kNested = 0x8000;
@@ -250,7 +252,7 @@ bool runsAtOnce(CodeSource& code, const SimObject& object, const PieChoice& choi
 RunResult runAtOnce(Vm& vm, CodeSource& code, World& world, SimObject& sim, SimObject& object, const PieChoice& choice) {
     const auto menu = pieMenu(vm, code, sim, object, {.debug = object.shiftClicked && world.testingCheats});
     const bool offered = std::any_of(menu.choices.begin(), menu.choices.end(), [&](const PieChoice& c) {
-        return c.interaction == choice.interaction && c.params == choice.params && c.disabled == OfferedAction::Disabled::No;
+        return c.interaction == choice.interaction && c.tree == choice.tree && c.params == choice.params && c.disabled == OfferedAction::Disabled::No;
     });
     const auto queued = offered ? queuedChoice(code, world, object, choice) : std::nullopt;
     SimObject* part = queued ? world.find(queued->object) : nullptr;
@@ -357,6 +359,28 @@ void offerJoin(Vm& vm, CodeSource& code, SimObject& sim, const SimObject& other,
     }
 }
 
+// What the menu cheats add to a Sim's menu (see World::menuCheats).
+void offerCheats(Vm& vm, SimObject& object, PieMenu& menu) {
+    const World* world = vm.world();
+    if (world == nullptr || !object.isPerson()) {
+        return;
+    }
+    const auto add = [&](const char* name, std::uint16_t line, std::uint16_t tree) {
+        menu.choices.push_back(PieChoice{name, line, {}, OfferedAction::Disabled::No, 0, {}, tree});
+    };
+    if (world->menuCheats.ageSims) {
+        add("Set Age/Toddler", kQueuedExtraLine, 0x2010);
+        add("Set Age/Child", kQueuedExtraLine, 0x2011);
+        add("Set Age/Teen", kQueuedExtraLine, 0x202A);
+        add("Set Age/Adult", kQueuedExtraLine, 0x202B);
+        add("Set Age/Elder", kQueuedExtraLine, 0x202C);
+    }
+    constexpr std::uint16_t kMayJoinFamily = 0x237E, kAddToFamily = 0x237F;
+    if (world->menuCheats.addToFamily && vm.runEvent(object, object.group, kMayJoinFamily, object.id, {}, true).outcome == Outcome::True) {
+        add("Add Sim to Family", kForceErrorLine, kAddToFamily);
+    }
+}
+
 } // namespace
 
 PieMenu pieMenu(Vm& vm, CodeSource& code, SimObject& sim, SimObject& object, const PieMenuOptions& options) {
@@ -392,6 +416,9 @@ PieMenu pieMenu(Vm& vm, CodeSource& code, SimObject& sim, SimObject& object, con
         offerJoin(vm, code, object, sim, 0, options, menu);
         offerJoin(vm, code, sim, object, object.id, options, menu);
         object.thread.temps = otherTemps;
+    }
+    if (!(options.firstOnly && !menu.choices.empty())) {
+        offerCheats(vm, object, menu);
     }
     sim.thread.temps = temps;
     std::stable_sort(menu.choices.begin(), menu.choices.end(), [](const PieChoice& a, const PieChoice& b) { return a.order > b.order; });

@@ -703,6 +703,15 @@ bool WallLayer::remove(const WallSegment& s, RoomGrid* grid, const std::function
     return true;
 }
 
+std::vector<WallSegment> WallLayer::segments() const {
+    std::vector<WallSegment> out;
+    out.reserve(edges_.size());
+    for (const auto& e : edges_) {
+        out.push_back(segmentOf({e.get(), 0}));
+    }
+    return out;
+}
+
 wallgraph::WallGraph WallLayer::saved() const {
     wallgraph::WallGraph g = header_;
     for (const auto& v : vertices_) {
@@ -1245,6 +1254,16 @@ std::vector<WallManager::WallAt> WallManager::wallsAt(float x, float y, std::int
     std::vector<WallAt> out;
     if (const auto& all = layers_->layers[kAllWalls]) {
         for (const auto& s : all->segmentsAt(x, y, level)) {
+            out.push_back({s, styleOf(s)});
+        }
+    }
+    return out;
+}
+
+std::vector<WallManager::WallAt> WallManager::allWalls() const {
+    std::vector<WallAt> out;
+    if (const auto& all = layers_->layers[kAllWalls]) {
+        for (const auto& s : all->segments()) {
             out.push_back({s, styleOf(s)});
         }
     }

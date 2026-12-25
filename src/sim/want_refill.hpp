@@ -33,6 +33,10 @@ int wantAgeCode(std::int16_t lifeStage);
 // -100 at rock bottom, -50, 0 at neutral, 25, 50, 75 and 100 at perfect, straight between them.
 std::int32_t aspirationLevel(const std::array<std::int32_t, 7>& levels, std::int32_t score);
 
+// Sets a Sim's aspiration in its person data `values`, from a score as above or, with `asLevel`, a level. Nothing
+// happens while lockAspiration holds it (0xC1).
+void giveAspiration(const content::WantDefinitions* wants, std::span<std::int16_t> values, std::int32_t value, bool asLevel);
+
 // The other way: the score (person data 0xA2 times 10) a level on -100..100 stands for, straight
 // between the same points and kept within the age's levels.
 std::int32_t aspirationScore(const std::array<std::int32_t, 7>& levels, std::int32_t level);

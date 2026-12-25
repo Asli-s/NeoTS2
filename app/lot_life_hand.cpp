@@ -4,6 +4,7 @@
 
 #include "formats/objd.hpp"
 #include "scene/lot_parts.hpp"
+#include "scene/lot_scene.hpp"
 #include "sim/come_and_see.hpp"
 #include "sim/elevator_shaft.hpp"
 #include "sim/recolour_rows.hpp"
@@ -261,7 +262,15 @@ bool LotLife::handQuarterTiles(std::uint32_t object) {
     constexpr std::size_t kNoQuarterTilesField = 0x22;
     static constexpr int kWholeTileTypes[] = {8, 9, 0x13};
     const auto* o = lotObject(object);
-    if (o == nullptr || o->definition.field(kNoQuarterTilesField) == 1) {
+    if (o == nullptr) {
+        return false;
+    }
+    constexpr std::size_t kCategoryField = 0x3B;
+    constexpr std::int16_t kRugCategory = 0x6C;
+    if (o->definition.field(ts2::objd::field::kType) == ts2::scene::kRugType && o->data[kCategoryField] == kRugCategory) {
+        return true;
+    }
+    if (o->definition.field(kNoQuarterTilesField) == 1) {
         return false;
     }
     return std::ranges::find(kWholeTileTypes, static_cast<int>(o->definition.field(ts2::objd::field::kType))) == std::end(kWholeTileTypes);

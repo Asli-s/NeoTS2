@@ -141,9 +141,11 @@ void Game::updateRoofTool(std::span<const std::uint8_t> shown, const std::option
         updateDormer(*choice);
         return;
     }
-    // Ctrl picks the demolish mode, which a drag keeps until it ends.
+    // Ctrl picks the demolish mode, and with Alt the mode for the individualRoofSlopeAngle cheat, whose
+    // marker is the same. A drag keeps its mode until it ends.
     if (!roofStart_) {
         roofDemolish_ = ts2::platform::ctrlHeld();
+        roofSlopes_ = roofDemolish_ && ts2::platform::altHeld();
     }
     showRoofMarker(std::string(roofDemolish_ ? "roofDrawDemolish" : "roofDrawCreate") + (roofStart_ ? "Active" : ""));
     if (roofMarker_) {
@@ -368,7 +370,7 @@ void Game::roofButton(bool down) {
         endRoofDrag();
         poof(*roofCorner_);
         sound("ui_build_roof_mup");
-        demolishRoofAtMouse();
+        roofSlopes_ ? slopeRoofAtMouse() : demolishRoofAtMouse();
         return;
     }
     const bool placeable = planRoof(true);
@@ -620,7 +622,7 @@ void Game::roofAngleButton(bool down) {
     stopFloorTool();
     RoofChange change;
     change.before = lot.roofs;
-    roof->slope = ts2::scene::slopeForAngle(roof->type, angle);
+    roof->slope = ts2::scene::slopeForAngle(roof->type, static_cast<float>(angle));
     change.after = lot.roofs;
     keepRoofChange(std::move(change), 0);
 }

@@ -10,6 +10,7 @@ namespace ts2::sim {
 namespace {
 
 constexpr std::uint8_t kHome = 0, kCommunity = 1, kBuilding = 8, kApartment = 9;
+constexpr std::size_t kLotClassGlobal = 59;
 constexpr std::uint32_t kEveryClass = kLowClassLot | kMiddleClassLot | kHighClassLot;
 
 // The game counts with 32-bit numbers that wrap around.
@@ -34,7 +35,6 @@ std::uint32_t objectsStanding(const World& world) {
 }
 
 void giveClass(World& world, std::int32_t lot, std::uint32_t standing, const LotClassTuning& tuning, std::span<std::int16_t> globals) {
-    constexpr std::size_t kLotClassGlobal = 59;
     const std::uint32_t flag = lotClass(world.placedLotType(lot).value_or(kHome), standing, tuning);
     world.setLotFlags(lot, kEveryClass, false);
     world.setLotFlags(lot, flag, true);
@@ -150,6 +150,36 @@ void classSavedLot(World& world, CodeSource& code, std::span<std::int16_t> globa
     standing += objectsStanding(world);
     world.setLotStanding(*lot, movedByNeighbors(world, *lot, standing, *tuning), false);
     giveClass(world, *lot, world.lotStanding(*lot), *tuning, globals);
+}
+
+void giveLotClass(World& world, CodeSource& code, std::span<std::int16_t> globals, std::uint32_t asked) {
+    const auto lot = world.lotNumber();
+    const auto type = lot ? world.placedLotType(*lot) : std::nullopt;
+    const auto tuning = type ? LotClassTuning::from(code) : std::nullopt;
+    if (!tuning) {
+        return;
+    }
+    const auto& limits = type == kApartment ? tuning->apartment : type == kCommunity ? tuning->community : tuning->home;
+    const std::int32_t half = (limits.high - limits.middle) / 2;
+    const std::int32_t standing = asked == kLowClassLot ? limits.middle / 2 : (asked == kMiddleClassLot ? limits.middle : limits.high) + half;
+    // An apartment building's description has no class, but its scripts still read the global.
+    if (type != kBuilding) {
+        world.setLotFlags(*lot, kEveryClass, false);
+        world.setLotFlags(*lot, asked, true);
+        world.setLotStanding(*lot, static_cast<std::uint32_t>(std::max(standing, 0)), false);
+    }
+    if (kLotClassGlobal < globals.size()) {
+        globals[kLotClassGlobal] = static_cast<std::int16_t>(asked);
+    }
+}
+
+void clearLotClass(World& world, CodeSource& code, std::span<std::int16_t> globals) {
+    const auto lot = world.lotNumber();
+    const auto tuning = lot ? LotClassTuning::from(code) : std::nullopt;
+    if (tuning) {
+        world.clearLotStanding(*lot);
+        giveClass(world, *lot, 0, *tuning, globals);
+    }
 }
 
 } // namespace ts2::sim

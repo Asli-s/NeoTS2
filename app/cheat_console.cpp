@@ -350,6 +350,7 @@ void CheatConsole::run(ts2::ui::Screen& screen, ts2::sim::CheatLot* lot) {
     const auto result = ts2::sim::runCheat(properties_, lot, line);
     ts2::diag::step(std::format("cheat \"{}\": {}", line, result.ok ? "done" : "failed"));
     familyFunds_ = result.familyFunds;
+    request_ = result.request;
     for (const auto& text : result.output) {
         addOutput(text);
     }

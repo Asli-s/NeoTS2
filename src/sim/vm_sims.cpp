@@ -1993,35 +1993,13 @@ void Execution::recalcWants() {
 // is the one that level stands for. Otherwise the value is the score in points, kept within
 // -327680..327670, and its level follows. An age without levels gets 0 for the other.
 void Execution::setAspirationScore(SimObject* sim, std::int16_t neighbor, std::int32_t value, bool asLevel) {
-    constexpr std::size_t kLifeStage = 0x3A, kLevel = 0xA0, kScore = 0xA2, kHeld = 0xC1;
-    const auto set = [&](auto& values) {
-        if (values.size() <= kHeld || values[kHeld] != 0) {
-            return;
-        }
-        const content::WantDefinitions* defs = world().wantDefinitions();
-        const std::array<std::int32_t, 7>* levels = nullptr;
-        if (defs != nullptr) {
-            const auto age = defs->aspirationLevels.find(wantAgeCode(values[kLifeStage]));
-            levels = age != defs->aspirationLevels.end() ? &age->second : nullptr;
-        }
-        std::int32_t level = 0, score = 0;
-        if (asLevel) {
-            level = std::clamp(value, -100, 100);
-            score = levels != nullptr ? aspirationScore(*levels, level) : 0;
-        } else {
-            score = std::clamp(value, -327680, 327670);
-            level = levels != nullptr ? aspirationLevel(*levels, score) : 0;
-        }
-        values[kScore] = static_cast<std::int16_t>(score / 10);
-        values[kLevel] = static_cast<std::int16_t>(level);
-    };
     if (sim == nullptr) {
         sim = world().nextAfter(0, [&](const SimObject& o) { return o.isPerson() && world().neighborIdOf(o) == neighbor; });
     }
     if (sim != nullptr) {
-        set(sim->personData);
+        giveAspiration(world().wantDefinitions(), sim->personData, value, asLevel);
     } else if (auto* saved = world().neighborPersonData(neighbor)) {
-        set(*saved);
+        giveAspiration(world().wantDefinitions(), *saved, value, asLevel);
     }
 }
 

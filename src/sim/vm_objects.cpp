@@ -460,6 +460,11 @@ bool Execution::effectStopStart(const bhav::Instruction& in, Frame& f) {
             }
         }
     }
+    // A Sim's balloons come out of this slot. With showHeadlines off they are left out.
+    constexpr std::uint8_t kContainer = 2, kBalloonSlot = 4;
+    if (!world().showsHeadlines() && object->definition.field(objd::field::kType) == kPersonType && o[9] == kContainer && o[6] == kBalloonSlot) {
+        return true;
+    }
     const bool stopsAll = mode == kStopPrimitive || mode == kForgetOther || mode == kForgetPrimitive || mode == kForgetAll || mode == kStopEvery;
     if (index == -1 && !stopsAll && mode <= kStartKept && !setsState) {
         throw Stop{Outcome::Error, "effect name is missing", "-1"};

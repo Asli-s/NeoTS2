@@ -609,6 +609,7 @@ void LotLife::wearNewBody(ts2::scene::Scene& scene, ts2::scene::Actor& actor, ts
         shapeBody(actor, *sim);
     }
     actor.rig = built.rig;
+    stretchedFrom_.erase(static_cast<std::int16_t>(actor.object));
     actor.animation = built.animation;
     actor.clips.clear();
     actor.skinned = std::move(built.skinned);
@@ -855,9 +856,20 @@ void LotLife::wearChangedOutfits(ts2::scene::Scene& scene) {
     }
 }
 
+void LotLife::stretchSkeleton(ts2::scene::Scene& scene, std::int16_t sim, float stretch) {
+    const auto actor = std::ranges::find(scene.actors, static_cast<std::uint32_t>(sim), &ts2::scene::Actor::object);
+    if (sim != 0 && actor != scene.actors.end() && actor->rig) {
+        stretchedFrom_.try_emplace(sim, actor->rig->stretch);
+        actor->rig = std::make_shared<ts2::scene::Rig>(ts2::scene::stretched(*actor->rig, stretch));
+        ownAnimations_[actor->object].litLevel = -1;
+    }
+}
+
 void LotLife::wearDressed(ts2::scene::Scene& scene, ObjectMaterials::DressedSim& dressed) {
-    const auto sameRig = [](const ts2::scene::Rig& a, const ts2::scene::Rig& b) {
-        return a.stretch == b.stretch && std::ranges::equal(a.nodes, b.nodes, [](const auto& x, const auto& y) {
+    // A rig the stretchSkeleton cheat sized still wears the outfits made for its own size.
+    const auto sized = stretchedFrom_.find(dressed.sim);
+    const auto sameRig = [&](const ts2::scene::Rig& a, const ts2::scene::Rig& b) {
+        return a.stretch == (sized != stretchedFrom_.end() ? sized->second : b.stretch) && std::ranges::equal(a.nodes, b.nodes, [](const auto& x, const auto& y) {
                    return x.name == y.name && x.parent == y.parent;
                });
     };

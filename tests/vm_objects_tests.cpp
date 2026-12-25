@@ -8,6 +8,8 @@
 #include "formats/qfs.hpp"
 #include "formats/rcol.hpp"
 #include "formats/scenegraph.hpp"
+#include "sim/cheats.hpp"
+#include "sim/lot_changes.hpp"
 #include "sim/lot_clearing.hpp"
 #include "sim/forget_object.hpp"
 #include "sim/global_objects.hpp"
@@ -3981,6 +3983,18 @@ void effectStopStartNamesASimsBoneFromTheTemplatePerson() {
     Vm again(code, {}, &world);
     CHECK(again.run(sim, 0x1000).outcome == Outcome::True);
     CHECK(asked.size() == 1 && asked[0].bone == "own_head");
+    // Its fourth container slot is where its balloons come out.
+    head.objectFlags = 0;
+    code.addObjectType(kCharacterGroup, typed(kSimGuid, ts2::sim::kPersonType), {}, std::vector(6, head), {head});
+    code.add(kCharacterGroup, 0x1000, bhav({effectStopStart(0, 0, 4, 2)}));
+    code.add(kCharacterGroup, 0x1001, bhav({effectStopStart(0, 0, 5, 2)}));
+    asked.clear();
+    Vm quiet(code, {}, &world);
+    world.setShowsHeadlines(false);
+    CHECK(quiet.run(sim, 0x1000).outcome == Outcome::True && asked.empty());
+    CHECK(quiet.run(sim, 0x1001).outcome == Outcome::True && asked.size() == 1);
+    world.setShowsHeadlines(true);
+    CHECK(quiet.run(sim, 0x1000).outcome == Outcome::True && asked.size() == 2);
 }
 
 void effectStopStartAsksForEffects() {
@@ -5335,6 +5349,163 @@ void snapshotsAskForAPicture() {
     w.world.answerSnapshot(ts2::sim::World::Snapshot{0x00020001, {"painting_00020001", {1}, {2}}});
     CHECK(vm.resume(*w.controller).outcome == Outcome::True && temps[2] == 1 && temps[4] == 1 && temps[5] == 2 &&
           ts2::content::lotPictureName(changes.back().material) == "painting_00020001");
+}
+
+void simCheatsChangeTheSelectedSim() {
+    using ts2::sim::runCheat;
+    constexpr std::uint32_t kReward = 0x51515160, kTile = 0x51515161, kChair = 0x51515162;
+    class Code : public MemoryCodeSource {
+    public:
+        std::vector<std::uint32_t> guids{kReward, kTile, kChair};
+        const std::vector<std::uint32_t>& objectTypeGuids() override { return guids; }
+    } code;
+    auto reward = typed(kReward), tile = typed(kTile);
+    reward.fields[0x28] = tile.fields[0x28] = 0x800;
+    tile.fields[ts2::objd::field::kMultiTileMasterId] = 5;
+    tile.fields[ts2::objd::field::kMultiTileSubIndex] = 1;
+    code.addObjectType(kObjectGroup, reward);
+    code.addObjectType(kObjectGroup, tile);
+    code.addObjectType(kObjectGroup, typed(kChair));
+
+    ts2::sim::CheatProperties properties;
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighbors[9].guid = 0x51515151;
+    world.setNeighborhood(hood);
+    auto wants = std::make_shared<ts2::content::WantDefinitions>();
+    wants->aspirationLevels[ts2::sim::wantAgeCode(20)] = {-2000, -1000, 0, 500, 1000, 1500, 2000};
+    world.setWantDefinitions(wants);
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    sim.personData[0x3A] = 20;
+    std::array<std::int16_t, 256> globals{};
+    ts2::sim::CheatLot lot{world, globals};
+    lot.code = &code;
+    std::string ran;
+    lot.askTree = [&](std::int16_t object, std::uint32_t, const std::string& tree) {
+        ran = object == sim.id ? tree : "";
+        return std::optional<std::int16_t>(0);
+    };
+    const auto run = [&](const char* line) { return runCheat(properties, &lot, line).ok; };
+    CHECK(run("aspirationPoints 500") && run("forceTwins") && sim.personData[0xA1] == 0 && ran.empty());
+    globals[0x03] = sim.id;
+    CHECK(run("aspirationPoints 505") && sim.personData[0xA1] == 50);
+    CHECK(run("aspirationpoints -0x64") && run("aspirationPoints") && sim.personData[0xA1] == 40);
+    CHECK(run("aspirationPoints 2000000") && sim.personData[0xA1] == INT16_MAX);
+    CHECK(run("aspirationPoints 99999999999999999999") && sim.personData[0xA1] == INT16_MAX);
+    CHECK(run("aspirationLevel 5") && sim.personData[0xA2] == 175);
+    CHECK(run("aspirationLevel GREEN") && sim.personData[0xA2] == 75);
+    CHECK(run("aspirationLevel Platinum") && sim.personData[0xA2] == 175);
+    CHECK(run("aspirationLevel 99") && sim.personData[0xA2] == 175);
+    CHECK(run("aspirationLevel failure") && sim.personData[0xA2] == -150);
+    CHECK(run("forceTwins") && ran == "DEBUG - Force Twins");
+    CHECK(run("unlockCareerRewards") && run("unlockCareerRewards"));
+    const auto& tokens = world.inventory(ts2::sim::InventoryKind::Neighbor, 9)->counted;
+    CHECK(tokens.size() == 1 && tokens[0]->guid == kReward && tokens[0]->properties[0] == 1);
+
+    CHECK(run("aging on") && globals[0x2A] == 1 && run("aging off") && globals[0x2A] == 0);
+    CHECK(run("disablePuppyKittenAging on") && globals[0x38] == 1);
+    CHECK(run("bugJarTimeDecay true") && globals[0x39] == 1);
+    CHECK(!run("aging maybe") && run("aging") && globals[0x2A] == 0);
+    CHECK(properties.showHeadlines() && run("showHeadlines off") && !properties.showHeadlines());
+    CHECK(run("boolProp ShowHeadlines true") && properties.showHeadlines());
+    CHECK(runCheat(properties, nullptr, "aging off").ok && runCheat(properties, nullptr, "unlockCareerRewards").ok);
+}
+
+void lotCheatsChangeTypeAndClass() {
+    using ts2::sim::runCheat;
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(0x0CCA243B));
+    std::vector<std::int16_t> tuning(31, 0);
+    tuning[0] = tuning[1] = 1000;
+    tuning[3] = 1;
+    tuning[4] = 5;
+    code.addConstants(kObjectGroup, 0x101B, tuning);
+    ts2::sim::CheatProperties properties;
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->lotTypes = {{10, std::uint8_t{0}}, {11, std::uint8_t{1}}};
+    world.setNeighborhood(hood);
+    std::array<std::int16_t, 256> globals{};
+    ts2::sim::CheatLot lot{world, globals};
+    lot.code = &code;
+    const auto run = [&](const char* line) { return runCheat(properties, &lot, line).ok; };
+    CHECK(!run("changeLotZoning community") && !run("changeLotClassification low"));
+    world.setLotNumber(10);
+    CHECK(run("changeLotClassification middle") && globals[59] == 0x2000 && world.lotStanding(10) == 3000);
+    CHECK(run("changeLotClassification low") && globals[59] == 0x1000 && world.lotStanding(10) == 500);
+    CHECK(run("changeLotClassification high") && globals[59] == 0x4000 && world.lotStanding(10) == 7000);
+    CHECK(!run("changeLotClassification rich") && run("changeLotClassification") && globals[59] == 0x4000);
+    ts2::nhood::LotInfoRecord info;
+    ts2::sim::applyLotChanges(info, world.lotChanges().at(10));
+    CHECK(info.type == 0 && (info.flags & 0x7000) == 0x4000);
+    world.setLotStanding(10, 6000, true);
+    CHECK(run("clearLotClassValue") && globals[59] == 0x1000 && world.lotStanding(10) == 0 && !world.lotStandingKept(10));
+
+    CHECK(run("changeLotZoning community") && world.lotType() == 1 && globals[0x29] == 1);
+    ts2::sim::applyLotChanges(info, world.lotChanges().at(10));
+    CHECK(info.type == 1 && world.placedLotType(10) == 1 && world.placedLotType(11) == 1);
+    CHECK(!run("changeLotZoning Dorm") && run("changeLotZoning") && !run("changeLotZoning apartmentbase") && world.lotType() == 1);
+    auto& mailbox = world.create(kObjectGroup, typed(0x39CCF441));
+    std::optional<std::int16_t> invalid = std::int16_t{1};
+    std::int16_t changed = 0;
+    lot.askTree = [&](std::int16_t object, std::uint32_t type, const std::string&) {
+        changed = type == 0 ? object : changed;
+        return invalid;
+    };
+    globals[0x3A] = 1;
+    CHECK(!run("changeLotZoning apartmentbase") && world.lotType() == 1 && changed == 0);
+    invalid = 0;
+    CHECK(run("changeLotZoning apartmentbase") && world.lotType() == 8 && changed == mailbox.id);
+}
+
+void cheatsAddToASimsMenu() {
+    constexpr std::uint32_t kSim = 0x51515151;
+    MemoryCodeSource code;
+    auto type = typed(kSim, ts2::sim::kPersonType);
+    type.fields[ts2::objd::field::kInteractionTableId] = 0x81;
+    code.addObjectType(kObjectGroup, type);
+    code.addInteractionTable(kObjectGroup, 0x81, {});
+    code.add(kSemiGroup, 0x237E, bhav({expr(owner::kLiteral, 1, op::kEquals, owner::kLiteral, 1, T, F)}));
+    code.add(kSemiGroup, 0x237F, bhav({expr(owner::kStackObjectData, 5, op::kAssign, owner::kLiteral, 77, T, F)}));
+    ts2::sim::World world;
+    const auto simId = world.create(kObjectGroup, type).id;
+    const auto otherId = world.create(kObjectGroup, type).id;
+    auto& sim = *world.find(simId);
+    auto& other = *world.find(otherId);
+    Vm vm(code, {}, &world);
+    CHECK(ts2::sim::pieMenu(vm, code, sim, other).choices.empty());
+    world.menuCheats = {true, true};
+    const auto menu = ts2::sim::pieMenu(vm, code, sim, other);
+    CHECK(menu.choices.size() == 6 && menu.choices[0].name == "Set Age/Toddler" && menu.choices[5].name == "Add Sim to Family");
+    if (menu.choices.size() == 6) {
+        CHECK(!ts2::sim::runsAtOnce(code, other, menu.choices[4]) && ts2::sim::runsAtOnce(code, other, menu.choices[5]));
+        const auto aged = ts2::sim::queuedChoice(code, world, other, menu.choices[4]);
+        CHECK(aged && aged->action == 0x202C && aged->object == otherId);
+        CHECK(ts2::sim::runAtOnce(vm, code, world, sim, other, menu.choices[5]).outcome == Outcome::True && other.data[5] == 77);
+    }
+}
+
+void buildCheatsAskTheLotsView() {
+    using ts2::sim::runCheat;
+    using What = ts2::sim::LotRequest::What;
+    ts2::sim::CheatProperties properties;
+    ts2::sim::World world;
+    std::array<std::int16_t, 64> globals{};
+    ts2::sim::CheatLot lot{world, globals};
+    const auto run = [&](const char* line) { return runCheat(properties, &lot, line); };
+    CHECK(!run("deleteAllWalls").ok && run("deleteAllWalls").output.size() == 1 && !run("deleteAllWalls").request);
+    lot.mode = ts2::sim::CheatLot::Mode::Buy;
+    CHECK(!run("deleteAllAwnings").ok && run("deleteAllObjects windows").request->objectType == 9);
+    lot.mode = ts2::sim::CheatLot::Mode::Build;
+    CHECK(run("deleteallwalls").request->what == What::DeleteWalls && run("deleteAllFences").request->what == What::DeleteFences);
+    CHECK(run("deleteAllHalfwalls").request->what == What::DeleteHalfWalls && run("deleteAllAwnings").request->what == What::DeleteAwnings);
+    CHECK(run("deleteAllObjects doors").request->objectType == 8 && run("deleteAllObjects stairs").request->objectType == 10);
+    CHECK(run("deleteAllObjects chairs").ok && !run("deleteAllObjects chairs").request && !run("deleteAllObjects").request);
+    CHECK(run("roofSlopeAngle 80").request->number == 75.0f && run("roofSlopeAngle 1").request->number == 15.0f);
+    CHECK(run("individualRoofSlopeAngle 30.5").request->number == 30.5f && !run("roofSlopeAngle").request);
+    CHECK(run("stretchSkeleton 1.5").request->number == 1.5f && run("stretchSkeleton nan").request->number == 0.02f);
+    CHECK(!runCheat(properties, nullptr, "stretchSkeleton 2").request);
+    CHECK(run("AgeSimsCheat on").ok && properties.ageSims() && run("addNeighborToFamilyCheat on").ok && properties.addNeighborToFamily());
 }
 
 void contestsTakeTheBestDishes() {
@@ -7384,6 +7555,10 @@ std::vector<Test> vmObjectTests() {
         {"business info is shown", businessInfoIsShown},
         {"lot pictures are made and saved", lotPicturesAreMadeAndSaved},
         {"snapshots ask for a picture", snapshotsAskForAPicture},
+        {"cheats change the selected Sim", simCheatsChangeTheSelectedSim},
+        {"cheats add choices to a Sim's menu", cheatsAddToASimsMenu},
+        {"cheats ask the lot's view to build", buildCheatsAskTheLotsView},
+        {"cheats change the lot's type and class", lotCheatsChangeTypeAndClass},
         {"contests take the best dishes", contestsTakeTheBestDishes},
         {"spell books list what a witch knows", spellbooksListWhatAWitchKnows},
         {"novels get a plot and a cover", novelsGetAPlotAndACover},

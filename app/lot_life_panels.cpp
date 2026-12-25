@@ -9,6 +9,7 @@
 #include "formats/image.hpp"
 #include "formats/objd.hpp"
 #include "formats/resource_types.hpp"
+#include "sim/career_rewards.hpp"
 #include "sim/chemistry.hpp"
 #include "sim/ground_click.hpp"
 #include "sim/motives.hpp"
@@ -775,20 +776,14 @@ void LotLife::useCareerReward(std::int16_t sim, std::uint32_t guid, bool giveBac
     if (inventory == nullptr) {
         return;
     }
+    if (giveBack) {
+        ts2::sim::giveCareerReward(sim_->world(), neighbor, guid);
+        return;
+    }
     // A counted token's count is its first property.
     auto& tokens = inventory->counted;
     const auto token = std::find_if(tokens.begin(), tokens.end(), [&](const auto& t) { return t && t->guid == guid; });
-    if (giveBack) {
-        if (token != tokens.end()) {
-            auto& count = (*token)->properties;
-            if (count.empty()) {
-                count.push_back(0);
-            }
-            count[0] = static_cast<std::int16_t>(std::min(count[0] + 1, 0x7FFF));
-        } else {
-            tokens.push_back(std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{guid, 0, 0, 0, 0, {1, 0}}));
-        }
-    } else if (token != tokens.end()) {
+    if (token != tokens.end()) {
         auto& count = (*token)->properties;
         if (!count.empty() && count[0] > 1) {
             --count[0];

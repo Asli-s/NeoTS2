@@ -48,4 +48,10 @@ void classLoadedLot(World& world, CodeSource& code, std::span<std::int16_t> glob
 // building's households.
 void classSavedLot(World& world, CodeSource& code, std::span<std::int16_t> globals, std::int32_t width, std::int32_t homeValue);
 
+// Gives the lot being played one of the class flags above, with a standing in the middle of that class.
+void giveLotClass(World& world, CodeSource& code, std::span<std::int16_t> globals, std::uint32_t asked);
+
+// Takes the lot's standing away, kept or not, and works out the class of a lot without one.
+void clearLotClass(World& world, CodeSource& code, std::span<std::int16_t> globals);
+
 } // namespace ts2::sim

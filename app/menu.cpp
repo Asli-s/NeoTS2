@@ -1343,6 +1343,8 @@ void Game::updateLot(std::uint64_t now) {
     if (lotLife_) {
         lotLife_->setTestingCheats(cheats_.testingCheats());
         lotLife_->setMoveObjects(cheats_.moveObjects);
+        lotLife_->simulation().world().setShowsHeadlines(cheats_.showHeadlines());
+        lotLife_->simulation().world().menuCheats = {cheats_.ageSims(), cheats_.addNeighborToFamily()};
         lotLife_->setSlowMotion(cheats_.slowMotionStepMs);
         buyHand_.setSnap(*lotLife_, {cheats_.snapObjectsToGrid(), handQuarterTiles_ && cheats_.quarterTilePlacement()});
     }
