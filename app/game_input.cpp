@@ -721,6 +721,9 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
     if (groupDialog_.isOpen()) {
         return groupsEvent(e, ix, iy);
     }
+    if (roommates_.isOpen()) {
+        return roommatesEvent(e, ix, iy);
+    }
     if (adoption_.isOpen()) {
         return adoptionEvent(e, ix, iy);
     }
@@ -1820,7 +1823,7 @@ void Game::handleEvent(const pf::Event& e) {
         return;
     }
     // The order matters: the first to take the event keeps it from the rest.
-    if (giftCodesEvent(e) || priceKeys(e) || namingKeys(e) || adoptionKeys(e) || groupsKeys(e) || photoWindowKeys(e) || songKeys(e) || collectionKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
+    if (giftCodesEvent(e) || priceKeys(e) || namingKeys(e) || adoptionKeys(e) || roommatesWheel(e) || groupsKeys(e) || photoWindowKeys(e) || songKeys(e) || collectionKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
         return;
     }
     if (familyTree_.isOpen() && e.type == pf::Event::Type::KeyDown && !e.repeat && e.key == pf::Key::Escape) {

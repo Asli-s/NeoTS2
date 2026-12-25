@@ -1103,7 +1103,7 @@ const ts2::tga::Pixels* LotUi::targetPicture(ts2::content::TargetPictures& pictu
             pictures.make(neighbor, drawnHere->second.value_or(ts2::tga::Pixels{}));
         } else if (life.simulation().world().nextAfter(0, [&](const ts2::sim::SimObject& o) {
                        return o.isPerson() && life.simulation().world().neighborIdOf(o) == neighbor;
-                   }) != nullptr || life.simulation().characterFile(neighbor)) {
+                   }) != nullptr || life.simulation().characterFile(neighbor) || life.isMadeHuman(neighbor)) {
             askPortrait(neighbor);  // looked for again once it is drawn
         } else {
             pictures.make(neighbor, {});

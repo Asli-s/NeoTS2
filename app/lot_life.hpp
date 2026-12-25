@@ -1050,6 +1050,8 @@ public:
     std::optional<ts2::scene::Actor> addEverydaySim(ts2::scene::Scene& scene, std::int16_t simId, bool fromData = false);
     // Whether an outfit asked for the Sim is still being made, so the Sim isn't drawn in it yet.
     bool redressing(std::int16_t simId) const { return latestOutfit_.contains(simId); }
+    // Whether this human was made in play and has no character file until the save.
+    bool isMadeHuman(std::int16_t neighbor) const;
     // A copy of neighbor `neighbor` in its everyday outfit, built from its character file at `place`
     // out of the lot's actors, for the family picture or a portrait. It needs no Sim on the lot.
     // Nullopt when it can't be built. Take it out again with removePictureSim.

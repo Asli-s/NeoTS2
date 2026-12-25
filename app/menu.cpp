@@ -1326,6 +1326,7 @@ void Game::updateLotRequests() {
     updateNaming();
     updateAdoption();
     updateGroups();
+    updateRoommates();
     updatePhotoOrder();
     updatePhotoAlbum();
     updateNovel();

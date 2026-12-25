@@ -5788,6 +5788,32 @@ void groupsAreChangedAndPicked() {
     CHECK((vm.resume(*w.controller).outcome == Outcome::True && temps[0] == 4 && arrays[0] == std::vector<std::int16_t>{9, 8, 7}));
 }
 
+void roommatesArePicked() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x56, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    auto& temps = w.controller->thread.temps;
+    const auto start = [&] {
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = 3;
+        temps[0] = 11;
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    auto& arrays = w.world.find(3)->arrays;
+    arrays = {{41, 42}};
+    CHECK(start() == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::False && temps[0] == 11);
+    w.world.setAsksRoommate(true);
+    CHECK(start() == Outcome::Sleeping && w.world.roommateAsked() != nullptr && w.world.roommateAsked()->candidates == arrays[0]);
+    w.world.answerRoommate(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False && temps[0] == 11);
+    CHECK(start() == Outcome::Sleeping);
+    w.world.answerRoommate(std::int16_t{42});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && temps[0] == 42 && w.world.roommateAsked() == nullptr);
+    arrays.clear();
+    CHECK(start() == Outcome::Error);
+}
+
 void simCheatsChangeTheSelectedSim() {
     using ts2::sim::runCheat;
     constexpr std::uint32_t kReward = 0x51515160, kTile = 0x51515161, kChair = 0x51515162;
@@ -8250,6 +8276,7 @@ std::vector<Test> vmObjectTests() {
         {"camera photos are kept as files", cameraPhotosAreKeptAsFiles},
         {"photos and albums are ordered", photosAndAlbumsAreOrdered},
         {"groups are changed and picked", groupsAreChangedAndPicked},
+        {"roommates are picked", roommatesArePicked},
         {"cheats change the selected Sim", simCheatsChangeTheSelectedSim},
         {"cheats add choices to a Sim's menu", cheatsAddToASimsMenu},
         {"cheats ask the lot's view to build", buildCheatsAskTheLotsView},

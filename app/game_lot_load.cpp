@@ -639,6 +639,8 @@ void Game::leaveLot() {
     pausedBeforeAdoption_.reset();
     pausedBeforeGroups_.reset();
     closeGroups();
+    pausedBeforeRoommates_.reset();
+    closeRoommates();
     pausedBeforePhotoOrder_.reset();
     closePhotoOrder();
     pausedBeforePhotoAlbum_.reset();
@@ -746,6 +748,7 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksNaming(true);
         lotLife_->simulation().world().setAsksAdoption(true);
         lotLife_->simulation().world().setAsksGroups(true);
+        lotLife_->simulation().world().setAsksRoommate(true);
         lotLife_->simulation().world().setAsksPhotoOrder(true);
         lotLife_->simulation().world().setAsksPhotoAlbum(true);
         lotLife_->simulation().world().setAsksNovel(true);

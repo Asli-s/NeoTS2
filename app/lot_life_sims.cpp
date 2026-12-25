@@ -260,7 +260,6 @@ const ts2::scene::MadeLook* LotLife::madeLook(std::int16_t neighbor, const ts2::
 // loader built is taken from it. A Sim Make New Character made wears the look drawn for it.
 bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject& sim) {
     constexpr std::int16_t kBabyLifeStage = 1;
-    constexpr std::size_t kSpeciesPersonData = 0xBA;  // 0 human
     const std::int16_t neighbor = sim_->world().neighborIdOf(sim);
     const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
     if (!scene.floorHeight) {
@@ -328,9 +327,7 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
         baby.face = std::make_shared<const ts2::scene::MeshEdit>(ts2::scene::newbornFaceEdit(
             assets_, newbornFaces_, std::move(key), shape(made->parentA), shape(made->parentB), made->facePicks));
         look = ts2::scene::newbornLook(assets_, babyCatalog_.get(), baby);
-    } else if (const auto* fromTemplate = neighbor != 0 ? sim_->world().neighbor(neighbor) : nullptr;
-               fromTemplate != nullptr && fromTemplate->madeAs && fromTemplate->personData.size() > kSpeciesPersonData &&
-               fromTemplate->personData[kSpeciesPersonData] == 0) {
+    } else if (isMadeHuman(neighbor)) {
         // A human made from a template during play: its look drawn as Make New Character draws it.
         if (preparedSim_ && preparedSim_->neighbor == neighbor && preparedSim_->actor.rig) {
             look = std::move(preparedSim_->parts);
@@ -338,7 +335,7 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
             prepared->animation = animations_.bound(prepared->rig, ts2::scene::standingIdle(assets_, look.age, look.species));
             preparedSim_.reset();
         } else {
-            look = ts2::scene::madeSimLook(assets_, outfitCatalog_.get(), *madeLook(neighbor, *fromTemplate->madeAs), kEverydayOutfit);
+            look = ts2::scene::madeSimLook(assets_, outfitCatalog_.get(), *madeLook(neighbor, *sim_->world().neighbor(neighbor)->madeAs), kEverydayOutfit);
         }
     } else {
         // A neighbor's character is the object type with its GUID, so an NPC without a character
@@ -2522,19 +2519,29 @@ std::optional<ts2::scene::Actor> LotLife::addEverydaySim(ts2::scene::Scene& scen
     }
 }
 
+bool LotLife::isMadeHuman(std::int16_t neighbor) const {
+    const auto* saved = neighbor != 0 ? sim_->world().neighbor(neighbor) : nullptr;
+    return saved != nullptr && saved->madeAs && !ts2::sim::isPet(*saved) && !sim_->characterFile(neighbor);
+}
+
 std::optional<ts2::scene::Actor> LotLife::addFamilyPictureSim(ts2::scene::Scene& scene, std::int16_t neighbor, const ts2::scene::Transform& place) {
     constexpr std::uint32_t kEveryday = 0x01;
     const auto file = sim_->characterFile(neighbor);
-    if (!file) {
+    const bool made = isMadeHuman(neighbor);
+    if (!file && !made) {
         return std::nullopt;
     }
     try {
-        const ts2::scene::Assets::CharacterInUse inUse(assets_, *file);
+        std::optional<ts2::scene::Assets::CharacterInUse> inUse;
+        if (file) {
+            inUse.emplace(assets_, *file);
+        }
         const auto working = outfitData_.find(neighbor);
         const auto aged = agedData_.find(neighbor);
         ts2::scene::SimLook look = working != outfitData_.end() ? ts2::scene::simLook(assets_, working->second, kEveryday)
                                    : aged != agedData_.end()    ? ts2::scene::simLook(assets_, aged->second, kEveryday)
-                                                                : ts2::scene::simLook(assets_, *file, kEveryday);
+                                   : made ? ts2::scene::madeSimLook(assets_, outfitCatalog_.get(), *madeLook(neighbor, *sim_->world().neighbor(neighbor)->madeAs), kEverydayOutfit)
+                                          : ts2::scene::simLook(assets_, *file, kEveryday);
         wearPickedFace(neighbor, look);
         if (look.parts.empty()) {
             return std::nullopt;

@@ -2587,6 +2587,18 @@ public:
     // The lines set since the neighborhood loaded, and whether the number was.
     const std::set<int>& changedGroupNames() const { return changedGroupNames_; }
     bool groupNumberChanged() const { return groupNumberChanged_; }
+    // "Roommate postings for the day" (Dialog type 0x56), with the neighbors who would move in. OK gives
+    // the one picked. With asking off the dialog is cancelled.
+    struct RoommateRequest {
+        std::int16_t asker = 0;
+        std::vector<std::int16_t> candidates;
+    };
+    void setAsksRoommate(bool asks) { asksRoommate_ = asks; }
+    bool asksRoommate() const { return asksRoommate_; }
+    void askRoommate(RoommateRequest request) { roommates_.ask(std::move(request)); }
+    const RoommateRequest* roommateAsked() const { return roommates_.shown(); }
+    void answerRoommate(std::optional<std::int16_t> neighbor) { roommates_.answer(neighbor); }
+    std::optional<std::optional<std::int16_t>> takeRoommateAnswer(std::int16_t asker) { return roommates_.take(asker, std::nullopt); }
     // "Trip Planning" (Dialog type 0x45) and the newlyweds' box (0x4C), with the friends who can come.
     struct TripPlanRequest {
         std::int16_t asker = 0;
@@ -3444,6 +3456,8 @@ private:
     bool asksPhotoAlbum_ = false;
     DialogQueue<GroupRequest, std::optional<PickedGroup>> groupDialogs_;
     bool asksGroups_ = false;
+    DialogQueue<RoommateRequest, std::optional<std::int16_t>> roommates_;
+    bool asksRoommate_ = false;
     std::set<int> changedGroupNames_;
     bool groupNumberChanged_ = false;
     DialogQueue<NamingRequest, std::optional<NamingAnswer>> namings_;

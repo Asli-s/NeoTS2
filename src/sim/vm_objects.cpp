@@ -906,6 +906,9 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if ((type == kGroups || type == kPickGroup) && world().asksGroups()) {
         return groupsDialog(in, f);
     }
+    if (type == kFindRoommate && world().asksRoommate()) {
+        return roommateDialog(f);
+    }
     if (type == kPhotoOrganizer && world().asksPhotoOrder()) {
         return photoOrganizerDialog(f);
     }
@@ -940,10 +943,10 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
         // planning a vacation books none. A price, a wage and a major stay as they are too, no food is bought,
         // stocked or taken from the fridge, and a menu keeps its dishes. No pet is adopted, given up, made or changed
         // either: true would go on with no pet picked, and the adoption call would ask again forever. No photo is
-        // ordered and no group is called.
+        // ordered, no group is called and no roommate moves in.
         const bool vacation = type == kTripPlanner || type == kLodgingPicker || type == kHoneymoonPlanner;
         const bool picksPet = type == kGiveUpPet || type == kAdoptPet || type == kMakeShopPet || type == kChangeBreed;
-        return !declined && !vacation && !picksPet && type != kPhotoOrganizer && type != kPickGroup && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
+        return !declined && !vacation && !picksPet && type != kPhotoOrganizer && type != kPickGroup && type != kFindRoommate && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
                type != kChangeMajor && type != kRestaurantMenu && type != kLeftovers && !stocks && !buysAmount;
     }
     if (type == kTutorialTasks) {
@@ -1204,6 +1207,29 @@ std::optional<bool> Execution::groupsDialog(const bhav::Instruction& in, Frame& 
         request.most = code_.string(textGroup, kDialogTexts, o[3] - 1u).value_or(std::string{});
     }
     world().askGroups(std::move(request));
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// "Roommate postings for the day" (type 0x56) lists the neighbors in the stack object's array 0. OK is
+// true with the one picked in temp 0. Cancel is false, and so is OK with nobody to pick.
+std::optional<bool> Execution::roommateDialog(Frame& f) {
+    if (f.dialogOpen) {
+        const auto answer = world().takeRoommateAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (*answer) {
+            thread_.temps[0] = **answer;
+        }
+        return answer->has_value();
+    }
+    const SimObject* stack = world().find(stackObject());
+    if (stack == nullptr || stack->arrays.empty()) {
+        throw Stop{Outcome::Error, "bad object array", "Dialog picker"};
+    }
+    world().askRoommate({me().id, stack->arrays[0]});
     f.dialogOpen = true;
     return std::nullopt;
 }
