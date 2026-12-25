@@ -1525,6 +1525,22 @@ std::optional<LotLife::ObjectPicture> LotLife::addAwningPicture(ts2::scene::Scen
     return picture;
 }
 
+std::optional<LotLife::ObjectPicture> LotLife::addDormerPicture(ts2::scene::Scene& scene, const std::string& name) {
+    const std::string model = ts2::sim::drawnModelName(name);
+    const int mesh = model.empty() ? -1 : objectMaterials_.model(model, {}, scene);
+    const auto box = model.empty() ? std::nullopt : objectMaterials_.modelBox(model);
+    if (mesh < 0 || static_cast<std::size_t>(mesh) >= scene.meshes.size() || !box) {
+        return std::nullopt;
+    }
+    auto view = ts2::scene::dormerPictureView(assets_, box->first, box->second);
+    if (!view) {
+        return std::nullopt;
+    }
+    ObjectPicture picture{{}, std::move(*view)};
+    picture.instances.push_back(addPictureInstance(scene, mesh, model, ts2::scene::Transform::at(0, 0, 0, 0)));
+    return picture;
+}
+
 std::optional<LotLife::ObjectPicture> LotLife::addPlatformPicture(ts2::scene::Scene& scene, std::int32_t key) {
     using Kind = ts2::content::BuildScripts::Platform::Kind;
     constexpr float kTop = 0.5f, kFoot = -2.5f, kPostFoot = -0.35f;

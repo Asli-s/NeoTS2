@@ -1,6 +1,7 @@
 #pragma once
 
 #include "catalog_grid.hpp"
+#include "description_box.hpp"
 #include "ui/screen.hpp"
 
 #include <array>
@@ -66,7 +67,7 @@ public:
     // Foundations & Decks lists them.
     void setPlatforms(std::vector<std::uint32_t> platforms);
     // The Roof tool's kinds, in the same way.
-    void setRoofs(std::vector<std::uint32_t> roofs);
+    void setRoofs(std::vector<std::uint32_t> roofs, std::vector<std::uint32_t> dormers);
     // The roof patterns' GUIDs, in the order Roof Patterns lists them.
     void setRoofPatterns(std::vector<std::uint32_t> guids);
     // Whether Roof Patterns, Auto Roof or the roof angle slider was opened since the last call.
@@ -80,6 +81,11 @@ public:
     std::optional<AutoRoofPick> takeAutoRoof() { return std::exchange(autoRoofPicked_, std::nullopt); }
     // The angle the slider shows, in degrees.
     int roofAngle() const { return kLeastRoofAngle + angleBar_.value(); }
+    // The angle's text box while the angle shows, for the mouse and the keyboard. After each key or typed
+    // text call angleTyped: only digits stay, and Enter moves the slider to the number, or to the
+    // nearest angle there is.
+    DescriptionBox* angleBox();
+    void angleTyped(bool enter);
     // The mouse on the catalog and the slider, at screen (x, y).
     void mouseAt(int x, int y);
     void mouseButton(int x, int y, bool down);
@@ -102,6 +108,8 @@ public:
     // Opens Miscellaneous on Fences with fence or arch `guid` pressed, or the greenhouse list for a
     // greenhouse wall, and picks the wall tool, as the eyedropper's pick of a fence does.
     void showFence(std::uint32_t guid);
+    // Opens Miscellaneous on Awnings with item `id` of setAwnings pressed, in the same way.
+    void showAwning(std::uint32_t id);
     // Handles a click on one of the panel's own windows. Returns whether it was one.
     bool clicked(int window);
     CatalogGrid& grid() { return grid_; }
@@ -163,7 +171,7 @@ private:
     std::vector<std::uint32_t> fireplaces_;
     std::vector<std::uint32_t> staircases_;
     std::vector<std::uint32_t> platforms_;  // see setPlatforms
-    std::vector<std::uint32_t> roofs_;      // see setRoofs
+    std::vector<std::uint32_t> roofs_, dormers_;  // see setRoofs
     std::vector<std::uint32_t> roofPatterns_;
     std::vector<std::uint32_t> awnings_;    // see setAwnings
     std::vector<std::uint32_t> elevation_;  // see setElevation
@@ -173,6 +181,7 @@ private:
     int anglePanel_ = -1;                   // the roof angle's slider panel
     GameScrollBar angleBar_;                // its value counts up from the least angle
     int angleShown_ = 0;
+    DescriptionBox angleBox_;
     bool roofOptionOpened_ = false;  // see takeRoofOptionOpened
     Listing listing_ = Listing::Objects;
     bool wallPicked_ = false;  // see takeWallPicked

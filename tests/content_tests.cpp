@@ -2845,8 +2845,9 @@ void aStoreyOpensAsTheGame() {
     CHECK(content::openStoreysTo(lot, 9) && lot.worldBounds->maxLevel == content::kHighestOpenedLevel);
     CHECK(lot.grids.at(content::kFloorHeightGridInstance).f32(4, 0, 1, 0) == 12.75f);
     CHECK(!content::openStoreysTo(lot, 9));
+    CHECK(content::openStoreysTo(lot, 9, 5) && lot.worldBounds->maxLevel == 5 && lot.roomGraph->levels == 6);
     lot.worldBounds->maxLevel = 2;
-    CHECK(!content::openStoreysTo(lot, 3) && lot.grids.at(content::kFloorGridInstance).levels == 5);
+    CHECK(!content::openStoreysTo(lot, 3) && lot.grids.at(content::kFloorGridInstance).levels == 6);
 }
 
 // A package being read can be moved aside, as a save moves a character file it replaces, and goes on

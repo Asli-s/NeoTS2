@@ -24,6 +24,8 @@ constexpr std::uint32_t kFireplaceThumbnail = 0xCC48C51F;
 constexpr std::uint32_t kStaircaseThumbnail = 0xCC44B5EC;
 // An awning's picture, filed under its id in awnings.txt.
 constexpr std::uint32_t kAwningThumbnail = 0xF03D464C;
+// A dormer's picture, filed under its id in roofs.txt.
+constexpr std::uint32_t kDormerThumbnail = 0x2C488BCA;
 constexpr std::uint32_t kAnyGroup = 0xFFFFFFFF;  // the group every cached picture has
 // A deck, foundation, pool or stage kind's picture, filed under its platform catalog key.
 constexpr std::uint32_t kPlatformThumbnail = 0x2C43CBD4;
@@ -204,6 +206,10 @@ std::optional<tga::Pixels> CoveringColors::awningPicture(std::int32_t id, std::u
     return cached(kAwningThumbnail, static_cast<std::uint32_t>(id), maxSide);
 }
 
+std::optional<tga::Pixels> CoveringColors::dormerPicture(std::uint32_t style, std::uint32_t maxSide) {
+    return cached(kDormerThumbnail, style, maxSide);
+}
+
 std::optional<tga::Pixels> CoveringColors::staircasePicture(std::int32_t id, std::uint32_t maxSide) {
     return cached(kStaircaseThumbnail, static_cast<std::uint32_t>(id), maxSide);
 }
@@ -237,6 +243,10 @@ bool CoveringColors::store(CoveringKind kind, const std::string& name, const tga
 
 bool CoveringColors::storeAwning(std::int32_t id, const tga::Pixels& picture) {
     return append({kAwningThumbnail, kAnyGroup, static_cast<std::uint32_t>(id), 0}, picture);
+}
+
+bool CoveringColors::storeDormer(std::uint32_t style, const tga::Pixels& picture) {
+    return append({kDormerThumbnail, kAnyGroup, style, 0}, picture);
 }
 
 bool CoveringColors::storePlatform(std::int32_t key, const tga::Pixels& picture) {

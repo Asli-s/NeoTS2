@@ -914,6 +914,11 @@ bool Game::pickToolMouse(const pf::Event& e, float x, float y) {
                 smashLit_.reset();
                 lotLife_->setDesignHovered(0);
                 lotUi_.eyedropFence(fence->style);
+            } else if (const auto awning = built && hit && buyTool_ == app::LotUi::Tool::Eyedropper ? awningAt(*hit, point) : std::nullopt) {
+                showEyedropTip({}, point);
+                smashLit_.reset();
+                lotLife_->setDesignHovered(0);
+                lotUi_.eyedropAwning(*awning);
             } else if (covering != nullptr) {
                 showEyedropTip({}, point);
                 smashLit_.reset();
@@ -1300,6 +1305,16 @@ bool Game::bioEvent(const pf::Event& e) {
         const auto [ux, uy] = scriptedMouse_ ? toUi(e.x, e.y) : mouseOnUi();
         return textBoxEvent(*bio, e, ux, uy);
     }
+    auto& build = lotUi_.buildPanel();
+    if (auto* angle = inLot_ ? build.angleBox() : nullptr) {
+        const auto [ux, uy] = scriptedMouse_ ? toUi(e.x, e.y) : mouseOnUi();
+        const bool keys = angle->focused() && (e.type == pf::Event::Type::Text || e.type == pf::Event::Type::KeyDown);
+        const bool taken = textBoxEvent(*angle, e, ux, uy);
+        if (keys) {
+            build.angleTyped(e.type == pf::Event::Type::KeyDown && e.key == pf::Key::Return);
+        }
+        return taken;
+    }
     return false;
 }
 
@@ -1616,6 +1631,11 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
         quarterTiles_ = !quarterTiles_;
     } else if (command == cmd::kQuarterTileToggle && !e.repeat && tools && lotUi_.buyOrBuild() && buyTool_ == app::LotUi::Tool::Hand) {
         handQuarterTiles_ = !handQuarterTiles_;
+    } else if (command == cmd::kRotateObject && tools && dormerPicked()) {
+        // Both keys turn a dormer the same way.
+        if (!e.repeat) {
+            turnDormer(1);
+        }
     } else if (command == cmd::kRotateObject && tools && buyHand_.carrying() && lotUi_.handMode()) {
         // With an object in hand "," and "." turn it, once a press. Sims 1 Style turns the
         // other way.

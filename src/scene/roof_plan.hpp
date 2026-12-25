@@ -20,11 +20,23 @@ constexpr std::uint32_t kAtticWallStyle = 3;
 constexpr int kMansardMargin = 3, kMansardSide = 7;
 // A roof must cover less than this many square tiles.
 constexpr float kMostRoofArea = 1840;
+// The slope of new roofs, 45 degrees, for kinds whose script sets none.
+constexpr float kNewRoofSlope = 0.5f;
 
 // The saved type of a roofs.txt roof drawn `dx` by `dy` tiles, and the roofs.txt id of a saved type.
-// None for the dormers, which the Roof tool can't draw yet.
+// None for the dormers, which aren't drawn (see dormerRoof).
 std::optional<std::uint32_t> roofTypeFor(std::uint32_t style, float dx, float dy);
 std::optional<std::uint32_t> roofStyleOf(std::uint32_t type);
+
+// The dormers, roofs.txt 6 to 8 with a gable and 9 to 11 with a hip: how many tiles wide one is, 0 for
+// any other roof. It is two tiles longer than that.
+std::int32_t dormerWidth(std::uint32_t style);
+// The roof of a dormer placed on `level` at the corner (x, y), turned by quarters (0 to 3): from the
+// corner to x and y above it, to x below it, to y below it, and above again but lying the other way.
+// It stands on the storey above its walls. None for any other roof.
+std::optional<roofs::Roof> dormerRoof(std::uint32_t style, std::int32_t x, std::int32_t y, std::int32_t level, int turn);
+// The walls under it, a tile each.
+std::vector<content::WallSegment> dormerSides(const roofs::Roof& roof);
 
 // A straight, diagonal or round roof of the lot, with one of the three shapes.
 struct LotRoof {

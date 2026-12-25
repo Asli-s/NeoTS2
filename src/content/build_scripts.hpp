@@ -107,6 +107,7 @@ struct BuildScripts {
         std::uint32_t thumbnailGroup = 0, thumbnailInstance = 0;
         std::optional<float> slope;
         std::string floorPattern;
+        std::string model;  // a dormer's shape, shown at the mouse until it is placed
     };
     std::map<std::uint32_t, RoofKind> roofKinds;
     // Their ids in catalog order: as the scripts first name them, older products first.

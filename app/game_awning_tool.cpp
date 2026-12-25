@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <utility>
 
 namespace app {
@@ -422,6 +423,23 @@ bool Game::awningsStillFit(bool planning) {
         return true;
     }
     return std::ranges::includes(*awningMisfits_, misfits);
+}
+
+std::optional<std::int32_t> Game::awningAt(const ts2::scene::Picker::Hit& hit, const std::array<float, 3>& point) {
+    if (!lotLife_ || !lotContent_ || hit.object != 0 || hit.instance >= lot_.instances.size() || !lot_.instances[hit.instance].name.starts_with("awning ")) {
+        return std::nullopt;
+    }
+    const auto* grid = awningGrid();
+    const auto at = lotLife_->routePoint(point);
+    // The awning grid's x and y are the route's y and x.
+    const auto x = static_cast<std::int32_t>(std::floor(at[1])), y = static_cast<std::int32_t>(std::floor(at[0]));
+    const std::int32_t level = lot_.instances[hit.instance].level;
+    if (grid == nullptr || !grid->contains(level, x, y)) {
+        return std::nullopt;
+    }
+    std::int32_t id = -1;
+    std::memcpy(&id, grid->at(level, x, y).data(), sizeof id);
+    return id >= 0 ? std::optional(id) : std::nullopt;
 }
 
 void Game::smashAwning(std::int32_t level, const std::array<float, 2>& at) {

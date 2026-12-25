@@ -2711,6 +2711,19 @@ void roofPlansFollowTheGame() {
     CHECK(roofTypeFor(5, 7, -7) == 6u && roofTypeFor(5, 7, 6) == 5u);  // too narrow for a flat top
     CHECK(!roofTypeFor(6, 4, 4) && !roofTypeFor(32, 4, 4) && !roofTypeFor(99, 4, 4));
     CHECK(roofStyleOf(6) == 5u && roofStyleOf(15) == 23u);
+    CHECK(dormerWidth(5) == 0 && dormerWidth(6) == 1 && dormerWidth(8) == 3 && dormerWidth(9) == 1 && dormerWidth(11) == 3 && dormerWidth(12) == 0);
+    CHECK(!dormerRoof(4, 10, 20, 1, 0));
+    const auto box = [](std::uint32_t style, int turn) {
+        const auto roof = dormerRoof(style, 10, 20, 1, turn).value();
+        return std::array<float, 4>{roof.x0, roof.y0, roof.x1, roof.y1};
+    };
+    CHECK((box(6, 0) == std::array<float, 4>{10, 20, 11, 23} && box(6, 1) == std::array<float, 4>{7, 20, 10, 21}));
+    CHECK((box(11, 2) == std::array<float, 4>{10, 15, 13, 20} && box(11, 3) == std::array<float, 4>{10, 20, 15, 23}));
+    const auto dormer = dormerRoof(10, 10, 20, 1, 0).value();
+    CHECK(dormer.type == 5 && dormer.extra == 10 && dormer.level0 == 2 && dormer.level1 == 2 && dormerRoof(8, 0, 0, 0, 0)->type == 4);
+    const auto sides = dormerSides(dormer);
+    CHECK(sides.size() == 12 && sides.front().level == 1);
+    CHECK(sides.front().ax == 10 && sides.front().by == 21 && sides.back().ax == 11 && sides.back().ay == 24 && sides.back().bx == 12);
     // The angle tool's limits: steep for a shed roof at 60 degrees and a gable at 53, and a mansard is fixed.
     using ts2::scene::roofAngleRefusal;
     CHECK(!roofAngleRefusal(1, 59) && roofAngleRefusal(1, 60)->limit == 59);

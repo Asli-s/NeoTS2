@@ -1327,6 +1327,13 @@ std::optional<LotUi::PictureToDraw> LotUi::pictureToDraw() {
         platformsToDraw_.erase(platformsToDraw_.begin());
         return asked;
     }
+    if (roofTypesOpen() && !dormersToDraw_.empty()) {
+        PictureToDraw asked;
+        asked.dormer = dormersToDraw_.begin()->first;
+        asked.model = std::move(dormersToDraw_.begin()->second);
+        dormersToDraw_.erase(dormersToDraw_.begin());
+        return asked;
+    }
     if (awningsOpen() && !awningsToDraw_.empty()) {
         PictureToDraw asked;
         asked.awning = awningsToDraw_.begin()->first;
@@ -1353,6 +1360,17 @@ void LotUi::setDrawnPicture(const PictureToDraw& asked, std::optional<ts2::tga::
                 coveringPictures_.emplace(coveringThumbnailsFile_);
             }
             coveringPictures_->storeAwning(*asked.awning, *picture);
+        }
+        return;
+    }
+    if (asked.dormer) {
+        const auto kind = std::ranges::find_if(roofKinds_, [&](const auto& k) { return k.first.style == *asked.dormer; });
+        if (picture && kind != roofKinds_.end()) {
+            setItemPicture(kind->second, *picture);
+            if (!coveringPictures_) {
+                coveringPictures_.emplace(coveringThumbnailsFile_);
+            }
+            coveringPictures_->storeDormer(*asked.dormer, *picture);
         }
         return;
     }
@@ -1763,6 +1781,17 @@ void LotUi::showCatalogs(LotLife& life) {
     } else if (fenceEyedropped_ != 0 && mode_ != Mode::Build) {
         fenceEyedropped_ = 0;
     }
+    if (awningEyedropped_ && mode_ == Mode::Build && !awningKinds_.empty()) {
+        const auto kind = std::ranges::find(awningKinds_, *awningEyedropped_, [](const auto& k) { return k.first.id; });
+        if (kind != awningKinds_.end()) {
+            awningChosen_ = static_cast<std::size_t>(kind - awningKinds_.begin());
+            awningPicked_ = true;
+            buildPanel_.showAwning(static_cast<std::uint32_t>(awningChosen_ + 1));
+        }
+        awningEyedropped_.reset();
+    } else if (awningEyedropped_ && mode_ != Mode::Build) {
+        awningEyedropped_.reset();
+    }
     if (eyedropShown_ != 0 && !buyOrBuild()) {
         eyedropShown_ = 0;
     } else if (eyedropShown_ != 0 && (mode_ == Mode::Buy ? buyPanel_.hasCatalog() : buildPanel_.hasCatalog())) {
@@ -1988,25 +2017,37 @@ std::int32_t LotUi::awningPrice(std::int32_t id) const {
 }
 
 void LotUi::loadRoofKinds(const ts2::content::BuildScripts& scripts) {
+    constexpr std::uint32_t kMaxPictureSide = 512;
+    ts2::content::CoveringColors pictures{coveringThumbnailsFile_};
     roofKinds_.clear();
+    dormersToDraw_.clear();
     roofChosen_ = 0;
-    std::vector<std::uint32_t> ids;
+    std::vector<std::uint32_t> ids, dormers;
     for (const std::uint32_t id : scripts.roofKindOrder) {
         const auto& kind = scripts.roofKinds.at(id);
-        // Only the kinds the Roof tool can draw, whatever their size.
-        if (!ts2::scene::roofTypeFor(id, 1, 1)) {
+        const bool dormer = ts2::scene::dormerWidth(id) > 0;
+        // Only the dormers and the kinds the Roof tool can draw, whatever their size.
+        if (!dormer && !ts2::scene::roofTypeFor(id, 1, 1)) {
             continue;
         }
         if (auto text = scriptedText(scripts.roofTextFile, scripts.roofTextTable, kind.textIndex, kind.tip, kind.thumbnailGroup, kind.thumbnailInstance)) {
-            const RoofChoice choice{id, text->price, kind.slope, kind.floorPattern};
+            // The game draws the dormers' pictures itself and keeps them.
+            if (const auto image = dormer ? pictures.dormerPicture(id, kMaxPictureSide) : std::nullopt) {
+                setItemPicture(*text, *image);
+            } else if (dormer) {
+                dormersToDraw_[id] = kind.model;
+            }
+            const RoofChoice choice{id, text->price, kind.slope, kind.floorPattern, kind.model};
             roofKinds_.emplace_back(choice, std::move(*text));
             // The greenhouse roofs are listed with the greenhouse walls instead.
-            if (ts2::scene::roofTypeFor(id, 1, 1) != ts2::scene::kGreenhouseRoof) {
+            if (dormer) {
+                dormers.push_back(static_cast<std::uint32_t>(roofKinds_.size()));
+            } else if (ts2::scene::roofTypeFor(id, 1, 1) != ts2::scene::kGreenhouseRoof) {
                 ids.push_back(static_cast<std::uint32_t>(roofKinds_.size()));
             }
         }
     }
-    buildPanel_.setRoofs(std::move(ids));
+    buildPanel_.setRoofs(std::move(ids), std::move(dormers));
     listGreenhouse();
 }
 
@@ -2816,6 +2857,22 @@ void LotUi::eyedropFence(std::uint32_t guid) {
         setMode(Mode::Build);
     }
     fenceEyedropped_ = guid;
+}
+
+void LotUi::eyedropAwning(std::int32_t id) {
+    // The kinds are read when Build mode first opens.
+    if (!awningKinds_.empty() && awningName(id).empty()) {
+        return;
+    }
+    if (mode_ != Mode::Build) {
+        setMode(Mode::Build);
+    }
+    awningEyedropped_ = id;
+}
+
+std::string LotUi::awningName(std::int32_t id) const {
+    const auto kind = std::ranges::find(awningKinds_, id, [](const auto& k) { return k.first.id; });
+    return kind != awningKinds_.end() ? kind->second.name : std::string{};
 }
 
 std::string LotUi::fenceName(std::uint32_t guid) const {

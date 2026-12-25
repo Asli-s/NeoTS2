@@ -71,11 +71,11 @@ void addLevel(std::uint32_t instance, array3d::Array3D& grid) {
 
 } // namespace
 
-bool openStoreysTo(Lot& lot, std::int32_t level) {
+bool openStoreysTo(Lot& lot, std::int32_t level, std::int32_t highestOpened) {
     if (!lot.worldBounds || !lot.roomGraph || lot.roomGraph->firstLevel != lot.worldBounds->minLevel) {
         return false;
     }
-    const std::int32_t highest = lot.worldBounds->maxLevel, wanted = std::min(level, kHighestOpenedLevel);
+    const std::int32_t highest = lot.worldBounds->maxLevel, wanted = std::min(level, highestOpened);
     if (wanted <= highest) {
         return false;
     }

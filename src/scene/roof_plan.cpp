@@ -70,6 +70,46 @@ std::optional<std::uint32_t> roofStyleOf(std::uint32_t type) {
     return found != std::end(kStyleTypes) ? std::optional(found->first) : std::nullopt;
 }
 
+std::int32_t dormerWidth(std::uint32_t style) {
+    constexpr std::uint32_t kFirst = 6, kLast = 11, kWidths = 3;
+    return style >= kFirst && style <= kLast ? static_cast<std::int32_t>((style - kFirst) % kWidths) + 1 : 0;
+}
+
+std::optional<roofs::Roof> dormerRoof(std::uint32_t style, std::int32_t x, std::int32_t y, std::int32_t level, int turn) {
+    constexpr std::uint32_t kFirstHipped = 9, kGable = 4;
+    const std::int32_t width = dormerWidth(style), length = width + 2;
+    if (width == 0) {
+        return std::nullopt;
+    }
+    const bool alongX = turn % 2 != 0;
+    const std::int32_t x0 = turn == 1 ? x - length : x, y0 = turn == 2 ? y - length : y;
+    roofs::Roof roof;
+    roof.x0 = static_cast<float>(x0);
+    roof.y0 = static_cast<float>(y0);
+    roof.x1 = static_cast<float>(x0 + (alongX ? length : width));
+    roof.y1 = static_cast<float>(y0 + (alongX ? width : length));
+    roof.level0 = roof.level1 = level + 1;
+    roof.type = style < kFirstHipped ? kGable : kHip;
+    roof.extra = style;
+    return roof;
+}
+
+std::vector<content::WallSegment> dormerSides(const roofs::Roof& roof) {
+    std::vector<content::WallSegment> sides;
+    const std::int32_t level = roof.level0 - 1;
+    for (const float x : {roof.x0, roof.x1}) {
+        for (float y = roof.y0; y < roof.y1; ++y) {
+            sides.push_back({x, y, x, y + 1, level});
+        }
+    }
+    for (const float y : {roof.y0, roof.y1}) {
+        for (float x = roof.x0; x < roof.x1; ++x) {
+            sides.push_back({x, y, x + 1, y, level});
+        }
+    }
+    return sides;
+}
+
 RoofHeights::RoofHeights(const content::Lot& lot, const content::PagodaTuning& pagodas) : lot_(lot), pagodas_(pagodas), heights_(lot) {
     for (const auto& roof : lot.roofs) {
         if (auto known = shape(roof)) {

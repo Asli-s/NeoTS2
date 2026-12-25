@@ -300,6 +300,8 @@ void BuildScripts::addRoofKinds(std::string_view text) {
             }
         } else if (key == "roofFloorPattern") {
             kind->floorPattern = lower(value);
+        } else if (key == "defaultRoofPattern") {
+            kind->model = lower(value);
         }
     });
 }

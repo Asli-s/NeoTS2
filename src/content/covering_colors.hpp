@@ -61,6 +61,8 @@ public:
     [[nodiscard]] std::optional<tga::Pixels> staircasePicture(std::int32_t id, std::uint32_t maxSide);
     // The same for an awning, filed under its id in awnings.txt.
     [[nodiscard]] std::optional<tga::Pixels> awningPicture(std::int32_t id, std::uint32_t maxSide);
+    // A dormer's by its id in roofs.txt.
+    [[nodiscard]] std::optional<tga::Pixels> dormerPicture(std::uint32_t style, std::uint32_t maxSide);
     // The same for a kind of deck, foundation, pool or stage, filed under its platform catalog key
     // (see BuildScripts::PlatformEntry).
     [[nodiscard]] std::optional<tga::Pixels> platformPicture(std::int32_t key, std::uint32_t maxSide);
@@ -70,6 +72,7 @@ public:
     bool store(CoveringKind kind, const std::string& name, const tga::Pixels& picture);
     // The same for a picture drawn of an awning.
     bool storeAwning(std::int32_t id, const tga::Pixels& picture);
+    bool storeDormer(std::uint32_t style, const tga::Pixels& picture);
     // And of a foundation, deck or stage kind, by its catalog key.
     bool storePlatform(std::int32_t key, const tga::Pixels& picture);
     // True when the cache file was written since this read it, so a fresh read sees pictures added

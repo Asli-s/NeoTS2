@@ -132,6 +132,8 @@ public:
         bool preview = false;
         // An awning's id in awnings.txt, with its end piece as `model`.
         std::optional<std::int32_t> awning;
+        // A dormer's id in roofs.txt, with its shape as `model`.
+        std::optional<std::uint32_t> dormer;
         // A foundation, deck or stage kind's catalog key.
         std::optional<std::int32_t> platform;
     };
@@ -186,6 +188,8 @@ public:
     void mouseButton(int x, int y, bool down, LotLife& life);
     // Simology's bio text box while its popup shows, for the mouse and the keyboard.
     DescriptionBox* textBox() { return panel_.textBox(); }
+    // The roof angle's, with its panel (see BuildPanel::angleTyped).
+    BuildPanel& buildPanel() { return buildPanel_; }
     BusinessPanel& businessPanel() { return businessPanel_; }
     BusinessPerksDialog& businessPerks() { return businessPerks_; }
     const BusinessPerksDialog& businessPerks() const { return businessPerks_; }
@@ -335,6 +339,7 @@ public:
         std::int32_t price = 0;
         std::optional<float> slope;
         std::string floorPattern;
+        std::string previewModel;  // a dormer's shape
     };
     std::optional<RoofChoice> roofChoice() const;
     // The price per tile of a roofs.txt id, 0 for one not listed.
@@ -379,6 +384,10 @@ public:
     // The eyedropper's pick of a fence or fence arch by its GUID or id: Build mode opens on it in
     // Fences once the fences are read, and the wall tool takes it.
     void eyedropFence(std::uint32_t guid);
+    // The same for an awning by its awnings.txt id, with its name for the tip. A kind the catalog
+    // doesn't list has no name here and can't be picked.
+    void eyedropAwning(std::int32_t id);
+    std::string awningName(std::int32_t id) const;
     // A fence's or fence arch's catalog name, empty for one not listed.
     std::string fenceName(std::uint32_t guid) const;
     // A wall tool entry of the catalog (Wall Tool, Room Tool and so on): its wall style, its clone
@@ -821,11 +830,13 @@ private:
     bool platformPicked_ = false;  // see takePlatformPicked
     // Awnings' kinds, listed under their index + 1, and the one chosen.
     std::vector<std::pair<AwningChoice, ScriptedItemText>> awningKinds_;
+    std::map<std::uint32_t, std::string> dormersToDraw_;  // those without a cached picture, with their models
     std::map<std::int32_t, std::int32_t> awningPrices_;  // by id, also of those not listed
     std::set<std::int32_t> platformsToDraw_;  // the keys of the kinds without a picture, drawn once listed
     std::map<std::int32_t, std::string> awningsToDraw_;  // the end pieces of those without a picture, drawn once listed
     std::size_t awningChosen_ = 0;
     bool awningPicked_ = false;  // see takeAwningPicked
+    std::optional<std::int32_t> awningEyedropped_;  // see eyedropAwning, until shown
     // Roof Types' kinds, listed under their index + 1, and the one chosen.
     std::vector<std::pair<RoofChoice, ScriptedItemText>> roofKinds_;
     std::size_t roofChosen_ = 0;

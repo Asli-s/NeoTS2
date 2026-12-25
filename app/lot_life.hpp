@@ -958,6 +958,8 @@ public:
     std::optional<ObjectPicture> addStoredPicture(ts2::scene::Scene& scene, std::uint32_t archive, std::int16_t owner);
     // The same for an awning, shown as two tiles of its end piece `cap` back to back.
     std::optional<ObjectPicture> addAwningPicture(ts2::scene::Scene& scene, const std::string& cap);
+    // The same for a dormer's catalog picture, by its model.
+    std::optional<ObjectPicture> addDormerPicture(ts2::scene::Scene& scene, const std::string& name);
     // The same for the foundation, deck or stage kind with catalog key `key`, shown as one tile of it
     // with the post a raised deck stands on.
     std::optional<ObjectPicture> addPlatformPicture(ts2::scene::Scene& scene, std::int32_t key);

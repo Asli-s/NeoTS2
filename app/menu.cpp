@@ -901,6 +901,8 @@ void Game::hoverTool(const std::vector<std::uint8_t>& shown, const std::array<fl
             tip = guid ? lotLife_->objectName(*guid) : std::string{};
         } else if (const auto fence = built ? fenceAt(*hit, point) : std::nullopt) {
             tip = lotUi_.fenceName(fence->style);
+        } else if (const auto awning = built ? awningAt(*hit, point) : std::nullopt) {
+            tip = lotUi_.awningName(*awning);
         } else if (const auto* covering = eyedropCovering(*hit, point)) {
             smashLit_ = smashHighlight(*hit, point);
             tip = covering->name;
@@ -1256,6 +1258,7 @@ void Game::showLotPanels(std::uint64_t now) {
         auto colours = asked->also;
         colours.insert(colours.begin(), {asked->material, asked->subset});
         lotUi_.setDrawnPicture(*asked, asked->awning     ? drawAwningPicture(asked->model)
+                                       : asked->dormer    ? drawDormerPicture(asked->model)
                                        : asked->platform  ? drawPlatformPicture(*asked->platform)
                                        : asked->guid != 0 ? drawObjectPicture(asked->guid, asked->named)
                                                           : drawColourPicture(asked->model, colours));

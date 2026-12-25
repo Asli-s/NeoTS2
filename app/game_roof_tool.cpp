@@ -4,6 +4,7 @@
 #include "placement_errors.hpp"
 
 #include "content/floor_edit.hpp"
+#include "content/storeys.hpp"
 #include "content/terrain_edit.hpp"
 #include "diag/timing.hpp"
 #include "platform/platform.hpp"
@@ -28,8 +29,6 @@ namespace {
 using ts2::content::WallSegment;
 
 constexpr float kStoreyHeight = 3.0f;
-// The slope of new roofs, 45 degrees, for kinds whose script sets none.
-constexpr float kNewRoofSlope = 0.5f;
 // What the household gets back for a roof it takes down.
 constexpr float kSellBack = 0.8f;
 constexpr std::uint32_t kMansard = 6, kSpire = 9;
@@ -96,6 +95,7 @@ void Game::updateToolView() {
 void Game::endRoofDrag() {
     roofStart_.reset();
     roofPlanned_.reset();
+    dormerShown_.reset();
     showRoofPreview(std::nullopt);
     roofLabels_.hide(screen_);
     if (roofTipShown_) {
@@ -112,7 +112,13 @@ void Game::updateRoofTool(std::span<const std::uint8_t> shown, const std::option
         }
         return;
     }
-    if (ray && !freeCam_) {
+    const auto choice = lotUi_.roofChoice();
+    const bool dormer = dormerPicked();
+    if (!dormer) {
+        hideDormer();
+    }
+    // A dormer stays where the button went down.
+    if (ray && !freeCam_ && !(dormer && roofStart_)) {
         roofRay_ = *ray;
         if (const auto floor = app::BuyHand::floorPoint(lot_, shown, lotPicker_, orbit_.camera().eye, *ray, lot_.groundLevel, lotContent_.get(), true)) {
             const auto at = lotLife_->routePoint(floor->point);
@@ -129,6 +135,10 @@ void Game::updateRoofTool(std::span<const std::uint8_t> shown, const std::option
         }
     }
     if (!roofCorner_) {
+        return;
+    }
+    if (dormer) {
+        updateDormer(*choice);
         return;
     }
     // Ctrl picks the demolish mode, which a drag keeps until it ends.
@@ -218,7 +228,7 @@ bool Game::planRoof(bool release) {
         std::tie(roof.x0, roof.x1) = std::pair(std::minmax({roof.x0, roof.x1}));
         std::tie(roof.y0, roof.y1) = std::pair(std::minmax({roof.y0, roof.y1}));
     }
-    roof.slope = choice->slope.value_or(kNewRoofSlope);
+    roof.slope = choice->slope.value_or(ts2::scene::kNewRoofSlope);
     roof.extra = choice->style;
     roof.pattern = roofPattern_;
     if (area >= ts2::scene::kMostRoofArea) {
@@ -273,9 +283,9 @@ bool Game::planRoof(bool release) {
         if (edit.height(terrainCorner(start)) != edit.height(terrainCorner(end))) {
             return refuse(kCornersNotLevel, roofScenePoint(end));
         }
-        // The game adds a storey to the lot for a flat top above its highest. Lots can't grow here yet.
-        if (roof.type == kMansard && roof.level0 + 1 > bounds.maxLevel) {
-            return refuse(kTooHigh, roofScenePoint(end));
+        // A flat top opens a storey of its own.
+        if (roof.type == kMansard && roof.level0 > ts2::content::kHighestOpenedLevel) {
+            return refuse(kTooHigh, roofScenePoint(start));
         }
     }
     // The attic walls have no price of their own.
@@ -320,6 +330,10 @@ bool Game::roofClearsObjects(const ts2::scene::LotRoof& roof, const ts2::scene::
 
 void Game::roofButton(bool down) {
     if (!lotLife_ || !lotContent_ || !roofCorner_) {
+        return;
+    }
+    if (dormerPicked()) {
+        dormerButton(down, *lotUi_.roofChoice());
         return;
     }
     const auto poof = [&](const PlatformCorner& at) {
@@ -370,7 +384,7 @@ void Game::roofButton(bool down) {
         roofTipShown_ = false;
         return;
     }
-    buildRoof(*roof, roofCost_);
+    buildRoof(*roof, roofCost_, {});
     poof(start);
     sound("ui_build_roof_mup");
 }
@@ -433,18 +447,36 @@ void Game::takeOutAtticWall(const WallSegment& edge, RoofChange& change) {
     }
 }
 
-void Game::buildRoof(ts2::roofs::Roof roof, std::int32_t cost) {
+void Game::openStoreyForRoof(std::int32_t level) {
+    if (ts2::content::openStoreysTo(*lotContent_, level, ts2::content::kHighestOpenedLevel + 1)) {
+        startWallManager();
+        wallManager_->setHighestLevel(lotContent_->worldBounds->maxLevel);
+        floorSupport_.reset();
+        gridSupport_.reset();
+        takeLotHeights();
+    }
+    const int top = lotView_.ground + level;
+    lotView_.top = std::max(lotView_.top, top);
+    if (lotView_.view.level < top) {
+        lotView_.changeLevel(top - lotView_.view.level, orbit_);
+    }
+}
+
+void Game::buildRoof(ts2::roofs::Roof roof, std::int32_t cost, RoofChange change) {
     auto& lot = *lotContent_;
     startWallManager();
     stopFloorTool();
-    RoofChange change;
+    if (roof.type == kMansard) {
+        openStoreyForRoof(roof.level0 + 1);
+    }
     change.before = lot.roofs;
     roof.id = ts2::scene::unusedRoofId(lot.roofs);
     lot.roofs.push_back(roof);
     const ts2::scene::RoofHeights roofs(lot, assets_.get()->pagodaTuning());
     const auto* shape = roofs.find(roof.id);
     if (shape == nullptr) {
-        lot.roofs = std::move(change.before);
+        putRoofChange(change, false);
+        roofsChanged();
         return;
     }
     closeRoofEnds(openRoofEnds(*shape, roofs), change);
@@ -487,12 +519,6 @@ void Game::layFlatTop(const ts2::scene::RoofGrid& roof, RoofChange& change) {
         }
     }
     change.floorsBefore = ts2::content::setFloors(lot, change.floorsAfter);
-    // The view goes up with the new storey.
-    const int top = lotView_.ground + roof.level + 1;
-    lotView_.top = std::max(lotView_.top, top);
-    if (lotView_.view.level < top) {
-        lotView_.changeLevel(top - lotView_.view.level, orbit_);
-    }
 }
 
 std::optional<std::array<float, 3>> Game::roofPointAtMouse(int& level) const {
@@ -758,7 +784,7 @@ void Game::roofStorey(std::uint32_t kind, std::int32_t level, RoofChange& change
     const auto& tuning = assets_.get()->pagodaTuning();
     ts2::roofs::Roof roof;
     roof.level0 = roof.level1 = level;
-    roof.slope = kNewRoofSlope;
+    roof.slope = ts2::scene::kNewRoofSlope;
     roof.extra = kind;
     roof.pattern = roofPattern_;
     const auto rects = ts2::scene::autoRoofRects(ts2::scene::openTiles(lot, ts2::scene::RoofHeights(lot, tuning), level));

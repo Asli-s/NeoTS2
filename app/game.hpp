@@ -503,6 +503,7 @@ private:
     // given as (material, subset).
     std::optional<ts2::tga::Pixels> drawColourPicture(const std::string& model, const std::vector<std::pair<std::string, std::string>>& colours);
     std::optional<ts2::tga::Pixels> drawAwningPicture(const std::string& cap);
+    std::optional<ts2::tga::Pixels> drawDormerPicture(const std::string& model);
     std::optional<ts2::tga::Pixels> drawPlatformPicture(std::int32_t key);
     // Draws a model LotLife put in the lot for a picture, then takes it out again.
     std::optional<ts2::tga::Pixels> drawPicture(const std::optional<LotLife::ObjectPicture>& picture);
@@ -2129,6 +2130,9 @@ private:
     // A tool's press opens the storey above the one it is on: the view can go up to it and the tools
     // build on it. The view stays where it is.
     void openStoreysTo(std::int32_t level);
+    // The storey a roof on `level` stands on, one above the highest building opens when need be. The
+    // view goes up to it.
+    void openStoreyForRoof(std::int32_t level);
     // Whether a scene instance's object stands (true), is put aside by a sale that can be undone
     // (false) or is gone for good (none). Instances that aren't objects stand.
     std::optional<bool> instanceStands(std::size_t instance);
@@ -2329,6 +2333,8 @@ private:
     void toggleAwnings(std::uint32_t id, bool in);
     // The sledgehammer on the awning over a point of grid level `level`.
     void smashAwning(std::int32_t level, const std::array<float, 2>& at);
+    // The awnings.txt id of the awning the pick hit at `point`, none over anything else.
+    std::optional<std::int32_t> awningAt(const ts2::scene::Picker::Hit& hit, const std::array<float, 3>& point);
     // The lot's awning grid, made when it has none. Null when the lot has no floors either.
     ts2::array3d::Array3D* awningGrid();
     ts2::content::AwningEdit awningEdit(ts2::array3d::Array3D& grid);
@@ -2370,6 +2376,13 @@ private:
     void updateRoofTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray);
     void roofButton(bool down);
     void stopRoofTool();
+    // The dormers (see scene::dormerRoof): the one picked follows the mouse, turned by quarters.
+    [[nodiscard]] bool dormerPicked() const;
+    void updateDormer(const app::LotUi::RoofChoice& choice);
+    void hideDormer();
+    void turnDormer(int quarters);
+    void dormerButton(bool down, const app::LotUi::RoofChoice& choice);
+    void placeDormer(const PlatformCorner& corner, const app::LotUi::RoofChoice& choice);
     // Walls up with the roofs while a tool that needs them is in use, then the player's own view again.
     void updateToolView();
     void endRoofDrag();
@@ -2382,7 +2395,8 @@ private:
     // can't go, after saying why. On `release` it is also tested against the objects under it.
     bool planRoof(bool release);
     bool roofClearsObjects(const ts2::scene::LotRoof& roof, const ts2::scene::RoofHeights& roofs, const ts2::content::TerrainEdit& edit);
-    void buildRoof(ts2::roofs::Roof roof, std::int32_t cost);
+    // `change` holds what was built for the roof before it.
+    void buildRoof(ts2::roofs::Roof roof, std::int32_t cost, RoofChange change);
     // Lays the floor on top of a mansard roof.
     std::string flatTopPattern() const;
     void layFlatTop(const ts2::scene::RoofGrid& roof, RoofChange& change);
@@ -2422,6 +2436,16 @@ private:
     std::optional<std::array<float, 2>> roofMouse_;  // the mouse in the window, while it is over the lot
     std::array<float, 3> roofRay_{};                 // the way it points
     std::optional<PlatformCorner> roofCorner_, roofStart_, roofPlanned_;
+    struct DormerShown {
+        PlatformCorner corner;
+        int turn = 0;
+        std::uint32_t style = 0;
+        bool operator==(const DormerShown&) const = default;
+    };
+    std::optional<DormerShown> dormerShown_;
+    int dormerTurn_ = 0;                    // in quarters
+    std::array<float, 2> dormerPress_{};    // where the button went down in the window
+    bool dormerTurned_ = false;             // since the button went down
     bool roofDemolish_ = false, roofPlaceable_ = false, roofTipShown_ = false, roofPreviewShown_ = false;
     std::optional<ts2::roofs::Roof> roofPlan_;
     std::int32_t roofCost_ = 0;

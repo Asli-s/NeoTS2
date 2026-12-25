@@ -492,6 +492,10 @@ std::optional<ts2::tga::Pixels> Game::drawAwningPicture(const std::string& cap) 
     return lotLife_ ? drawPicture(lotLife_->addAwningPicture(lot_, cap)) : std::nullopt;
 }
 
+std::optional<ts2::tga::Pixels> Game::drawDormerPicture(const std::string& model) {
+    return lotLife_ ? drawPicture(lotLife_->addDormerPicture(lot_, model)) : std::nullopt;
+}
+
 std::optional<ts2::tga::Pixels> Game::drawPlatformPicture(std::int32_t key) {
     return lotLife_ ? drawPicture(lotLife_->addPlatformPicture(lot_, key)) : std::nullopt;
 }
