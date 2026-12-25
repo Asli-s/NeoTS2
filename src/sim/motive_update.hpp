@@ -36,7 +36,8 @@ float weightedMood(const ScoreCurves& weights, const SimObject& sim);
 // Keeps a Sim's motives moving while it lives. Called for each tick the Sim's script runs on
 // (sleeping ticks too), it does three things in the game's order:
 //  1. every 60 ticks, unless person data 0x1D is set: decay the motives, set Environment to the score
-//     of the room, keep a copy of the motives (motivesAtDecay), then work out the mood.
+//     of the room, keep a copy of the motives (motivesAtDecay), then work out the mood
+//     and the Memory Score.
 //  2. add one to the tick counter (person data 0x1B).
 //  3. while person data 0x1D is below 2: move the motives by their motive changes.
 class MotiveUpdate {
@@ -48,6 +49,9 @@ public:
     // The score of the room a Sim is in, from -100 to 100. Without it Environment keeps its value.
     void setRoomScore(std::function<float(const SimObject&)> score) { roomScore_ = std::move(score); }
 
+    // Works out a Sim's Memory Score (person data 0x36) after each decay.
+    void setMemoryScore(std::function<void(SimObject&)> update) { memoryScore_ = std::move(update); }
+
     // `time` is the simulation's tick count.
     void tick(SimObject& sim, std::int64_t time);
 
@@ -58,6 +62,7 @@ private:
 
     CodeSource& code_;
     std::function<float(const SimObject&)> roomScore_;
+    std::function<void(SimObject&)> memoryScore_;
     bool temperatureLimits_ = false;
     std::map<std::uint16_t, std::optional<ScoreCurves>> weights_;
     // The temperature (person data 0x14) at and above which each mood limit applies, warmest first,

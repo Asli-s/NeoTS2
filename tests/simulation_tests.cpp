@@ -81,6 +81,7 @@
 #include "sim/turn.hpp"
 #include "sim/walk_path.hpp"
 #include "sim/business_perks.hpp"
+#include "sim/memories.hpp"
 #include "sim/pet_learning.hpp"
 #include "sim/lifetime_benefits.hpp"
 #include "sim/lua_runtime.hpp"
@@ -3141,6 +3142,46 @@ void businessPerksAreBoughtLikeTheGame() {
     CHECK(after.points == 2 && after.owned == bought);
 }
 
+void memoriesFadeAndScore() {
+    using namespace ts2::sim;
+    Inventory inventory;
+    const auto add = [&](std::uint16_t flags, std::int16_t start, std::int16_t end, std::int16_t fading, std::int16_t strength, std::int16_t matters) {
+        InventoryToken token;
+        token.flags = flags;
+        token.properties = {0, 0, 0, 0, 0, 0, 0, start, end, fading, strength, matters};
+        inventory.singular.push_back(std::make_shared<InventoryToken>(std::move(token)));
+    };
+    const auto strength = [&](std::size_t i) { return inventory.singular[i]->properties[10]; };
+    CHECK(memoryScore(inventory, 64) == 0);
+    add(3, 75, 5, 25, 5, 2);
+    add(3, 50, 5, 25, 5, 4);
+    add(3, 50, 0, 20325, 0, 7);
+    add(3, -100, 10, 0, -100, 6);
+    add(2, 100, 10, 25, 10, 2);
+    CHECK(memoryScore(inventory, 64) == -26);
+
+    inventory.singular.clear();
+    add(3, 75, 0, -25, 60, 0);
+    add(3, -100, 10, 25, -5, 0);
+    add(3, 50, 0, 0, 40, 0);
+    add(1, 75, 0, 25, 60, 0);
+    fadeMemories(inventory);
+    CHECK(strength(0) == 35 && strength(1) == 10 && strength(2) == 40 && strength(3) == 60);
+    fadeMemories(inventory);
+    fadeMemories(inventory);
+    CHECK(strength(0) == 0 && strength(1) == 10);
+
+    inventory.singular.clear();
+    for (int i = 0; i < 1000; ++i) {
+        add(i % 2 == 0 ? 2 : 3, 75, 0, 25, 0, 0);
+    }
+    dropFadedMemories(inventory);
+    CHECK(inventory.singular.size() == 1000);
+    add(2, 75, 0, 25, 0, 0);
+    dropFadedMemories(inventory);
+    CHECK(inventory.singular.size() == 1001 - 451);
+}
+
 void petsLearnCommandsAndBehaviors() {
     namespace learning = ts2::sim::pet_learning;
     using ts2::sim::DataValue;
@@ -6058,6 +6099,7 @@ std::vector<Test> simulationTests() {
         {"talent badges follow their tokens", talentBadgesFollowTheirTokens},
         {"business perks are bought like the game", businessPerksAreBoughtLikeTheGame},
         {"pets learn commands and behaviors", petsLearnCommandsAndBehaviors},
+        {"memories fade and score", memoriesFadeAndScore},
         {"shop prices follow the game", shopPricesFollowTheGame},
         {"script text lists are read", scriptTextListsAreRead},
         {"household wardrobes read as the game", householdWardrobesReadAsTheGame},

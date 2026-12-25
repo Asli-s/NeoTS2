@@ -388,8 +388,10 @@ private:
     // As each game hour starts on a college's lot, every selectable Sim's college hours (person
     // data 0xAC) go down by 1, to no lower than -10.
     void countCollegeHour();
-    // At midnight every object ages and loses value (see passDay).
+    // At midnight every object ages and loses value (see passDay). A Sim's memories fade, and in a
+    // vacation place its vacation gets a day shorter (person data 0xC8, to no lower than -10).
     void dayPassed();
+    void updateMemoryScore(SimObject& sim);
     // Runs the game's two scripts for a lot that comes into view. They play the scene of a household
     // that just moved in, or of students who arrive at college, and let the loading controller go.
     void startLotShownScripts();

@@ -154,6 +154,9 @@ void MotiveUpdate::tick(SimObject& sim, std::int64_t time) {
             }
             sim.motivesAtDecay = sim.motives;
             updateMood(sim);
+            if (memoryScore_) {
+                memoryScore_(sim);
+            }
         }
     }
     auto& counter = sim.personData[kTickCounter];

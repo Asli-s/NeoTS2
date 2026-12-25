@@ -35,6 +35,7 @@
 #include "formats/simi.hpp"
 #include "paths/names.hpp"
 #include "sim/lua_runtime.hpp"
+#include "sim/memories.hpp"
 #include "sim/object_footprint.hpp"
 #include "sim/object_reset.hpp"
 #include "sim/overlay_events.hpp"
@@ -280,6 +281,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     : index_(loadCode(install, neighborhoodPackage.empty() ? content::neighborhoodOfLot(lot) : neighborhoodPackage.parent_path())), code_(index_), vm_(code_, {kMaxStepsPerRun, 64}, &world_),
       installedPacks_(content::installedPacksMask(content::findProducts(install))), motiveUpdate_(code_, installedPacks_) {
     lotFile_ = lot;
+    motiveUpdate_.setMemoryScore([this](SimObject& sim) { updateMemoryScore(sim); });
     vm_.onInteractionStart = [this](const SimObject& sim, const QueuedInteraction& started) { logInteractionStart(sim, started); };
     code_.setDefinitionPackages(definitionPackages(index_, install), definitionRanks(index_));
     code_.setTypePackages(objectTypePackages(index_, install));
@@ -3084,10 +3086,34 @@ void LotSimulation::dayPassed() {
     // A hotel's furniture keeps its value.
     constexpr std::uint8_t kHotel = 5;
     const bool keepsValue = world_.lotType() == kHotel;
+    constexpr std::size_t kNeighborhoodTypeGlobal = 0x36, kVacationDaysLeft = 0xC8, kNeighborId = 0x1F;
+    constexpr std::int16_t kFirstVacationType = 5, kLastVacationType = 7, kFewestDays = -10;
+    const std::int16_t hood = vm_.globals.at(kNeighborhoodTypeGlobal);
+    const bool vacation = hood >= kFirstVacationType && hood <= kLastVacationType;
     world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](SimObject& o) {
+        if (vacation && o.isPerson() && o.personData[kVacationDaysLeft] > kFewestDays) {
+            --o.personData[kVacationDaysLeft];
+        }
         passDay(o, code_, vm_.globals, keepsValue);
+        if (o.isPerson() && o.personData[kNeighborId] > 0) {
+            if (Inventory* inventory = world_.inventory(InventoryKind::Neighbor, o.personData[kNeighborId])) {
+                dropFadedMemories(*inventory);
+                fadeMemories(*inventory);
+            }
+            updateMemoryScore(o);
+        }
         return false;
     });
+}
+
+void LotSimulation::updateMemoryScore(SimObject& sim) {
+    constexpr std::size_t kAspiration = 0x2E, kMemoryScore = 0x36, kNeighborId = 0x1F;
+    if (sim.personData[kNeighborId] <= 0) {
+        return;
+    }
+    if (const Inventory* inventory = world_.inventory(InventoryKind::Neighbor, sim.personData[kNeighborId])) {
+        sim.personData[kMemoryScore] = memoryScore(*inventory, sim.personData[kAspiration]);
+    }
 }
 
 void LotSimulation::runOnEveryObject(std::uint16_t entry) {

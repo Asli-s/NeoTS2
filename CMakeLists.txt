@@ -505,6 +505,7 @@ add_library(ts2sim
     src/sim/in_view.cpp
     src/sim/happiness.cpp
     src/sim/genetics.cpp
+    src/sim/memories.cpp
     src/sim/motive_update.cpp
     src/sim/room_score.cpp
     src/sim/advertisement.cpp
