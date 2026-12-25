@@ -504,8 +504,7 @@ void Vm::tellSimsObjectGoes(std::int16_t object) {
         if (sim == nullptr || !forgetObject(*sim, object)) {
             continue;
         }
-        const bool busy = std::ranges::any_of(running_, [&](const auto& run) { return run.first == &sim->thread || run.second == sim; });
-        if (busy) {
+        if (isRunning(*sim)) {
             throw Stop{Outcome::Unsupported, "a Sim reset while its own code runs", std::to_string(id)};
         }
         if (!resetSim) {
@@ -513,6 +512,10 @@ void Vm::tellSimsObjectGoes(std::int16_t object) {
         }
         resetSim(*sim);
     }
+}
+
+bool Vm::isRunning(const SimObject& object) const {
+    return std::ranges::any_of(running_, [&](const auto& run) { return run.first == &object.thread || run.second == &object; });
 }
 
 void Vm::startOver(std::int16_t id) {
@@ -535,7 +538,7 @@ void Vm::startOver(std::int16_t id) {
         });
     }
     for (SimObject* each : parts) {
-        if (std::ranges::any_of(running_, [&](const auto& run) { return run.first == &each->thread || run.second == each; })) {
+        if (isRunning(*each)) {
             throw Stop{Outcome::Unsupported, "an object started over while its own code runs", std::to_string(each->id)};
         }
     }

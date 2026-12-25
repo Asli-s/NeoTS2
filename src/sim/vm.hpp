@@ -192,6 +192,9 @@ public:
     // Runs tree `tree` of `codeGroup` for `me` on a thread of its own until it ends, leaving `me`'s
     // own thread alone: how the game runs an object's Load and Init functions while a lot loads.
     RunResult runOnce(SimObject& me, std::uint32_t codeGroup, std::uint16_t tree, std::span<const std::int16_t> args = {});
+    // Whether `object`'s thread, or a tree run for it, is running right now. Its frames must stay then.
+    bool isRunning(const SimObject& object) const;
+
     // Runs tree `tree` of `codeGroup` to its end at once as `who`, on top of its own thread and on
     // its temps, as a message handler runs: how the wants manager runs a want's checkTree on the
     // wants controller.

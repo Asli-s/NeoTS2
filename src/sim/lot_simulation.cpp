@@ -2070,10 +2070,30 @@ void LotSimulation::findCharacterFiles() {
     }
 }
 
+namespace {
+
+// The parts of the multi-tile object `part` belongs to, its lead first.
+std::vector<SimObject*> multiTileParts(World& world, CodeSource& code, const SimObject& part) {
+    const std::int16_t lead = part.data[kLeadTileField];
+    std::vector<SimObject*> parts;
+    world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](SimObject& o) {
+        if (o.id == part.id || (lead > 0 && o.data[kLeadTileField] == lead && !o.isPerson())) {
+            if (const ObjectType* type = code.objectType(o.definition.guid()); type != nullptr && isMultiTilePart(*type)) {
+                parts.insert(o.id == lead ? parts.begin() : parts.end(), &o);
+            }
+        }
+        return false;
+    });
+    return parts;
+}
+
+} // namespace
+
 // What the game does with each object once the lot is loaded: it runs the object's Load function, and
 // an object whose type changed since the save is reset, runs Init and then its Reset function (a Sim
-// gets the Sim reset and runs only Reset). The parts of a multi-tile object are all reset before any
-// of them runs Init. Object functions run to the end there and then, each within the usual step limit.
+// gets the Sim reset and runs only Reset). One changed part of a multi-tile object resets every part.
+// All are reset before any runs Init, and only the changed ones run Reset. Object functions run to
+// the end there and then, each within the usual step limit.
 // What another object holds comes after its holder, so a Sim reset in bed is put beside a bed that is
 // already back in place.
 void LotSimulation::startObjects() {
@@ -2098,10 +2118,24 @@ void LotSimulation::startObjects() {
         if (const ObjectType* type = me ? code_.objectType(me->definition.guid()) : nullptr) {
             finishSingleTileReset(*me, *type);
         }
-        runFunction(id, kReset);
+        if (changed.contains(id)) {
+            runFunction(id, kReset);
+        }
         updateWallAdjacency(world_, code_, id, functionRunner(), true);
     };
     std::vector<std::int16_t> resetParts;  // of multi-tile objects
+    std::set<std::int16_t> resetLeads;
+    const auto resetWholeObject = [&](const SimObject& object) {
+        const std::int16_t lead = object.data[kLeadTileField];
+        if (lead > 0 && !resetLeads.insert(lead).second) {
+            return;
+        }
+        for (SimObject* part : multiTileParts(world_, code_, object)) {
+            resetObject(*part, *code_.objectType(part->definition.guid()), code_);
+            ++resets_;
+            resetParts.push_back(part->id);
+        }
+    };
     const auto start = [&](std::int16_t id) {
         runFunction(id, kLoad);
         SimObject* object = world_.find(id);
@@ -2114,11 +2148,11 @@ void LotSimulation::startObjects() {
             runFunction(id, kReset);
             return;
         }
-        resetObject(*object, *type, code_);
-        ++resets_;
         if (isMultiTilePart(*type)) {
-            resetParts.push_back(id);
+            resetWholeObject(*object);
         } else {
+            resetObject(*object, *type, code_);
+            ++resets_;
             finishReset(id);
         }
     };
@@ -2826,29 +2860,30 @@ void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type,
     object.runDepths.clear();
     ++resets_;
     const std::int16_t id = object.id;
-    const auto* functions = code_.objectFunctions(type);
-    auto tree = [&](std::uint16_t entry) -> std::uint16_t {
+    auto treeOf = [&](const ObjectType& t, std::uint16_t entry) -> std::uint16_t {
+        const auto* functions = code_.objectFunctions(t);
         return functions != nullptr && entry < functions->size() ? (*functions)[entry].action : 0;
     };
     // Cleanup and Init run to their end at once. One that waits is the object's own error, as the
     // game's error 0x451 is, so it is reset again or asks next.
-    auto runAtOnce = [&](std::uint16_t entryTree) {
-        const RunResult r = vm_.runOnce(object, type.group, entryTree);
+    auto runAtOnce = [&](SimObject& on, const ObjectType& t, std::uint16_t entryTree) {
+        const std::int16_t onId = on.id;
+        const RunResult r = vm_.runOnce(on, t.group, entryTree);
         if (r.outcome == Outcome::Sleeping) {
-            if (SimObject* me = world_.find(id); me != nullptr && !me->removed && !me->failedRun) {
+            if (SimObject* me = world_.find(onId); me != nullptr && !me->removed && !me->failedRun) {
                 me->failedRun = kCheckTreeBlocked;
             }
             return;
         }
-        note(r, id);
+        note(r, onId);
     };
-    if (const std::uint16_t cleanup = tree(kCleanup); cleanup != 0) {
+    if (const std::uint16_t cleanup = treeOf(type, kCleanup); cleanup != 0) {
         // The object is free again: its lockout and use count are 0 and it isn't marked in use.
         constexpr std::size_t kFlagsField = 0x08, kLockoutField = 0x19, kUseCountField = 0x3E;
         constexpr std::int16_t kInUseFlag = 0x20;
         object.data[kLockoutField] = 0;
         object.data[kUseCountField] = 0;
-        runAtOnce(cleanup);
+        runAtOnce(object, type, cleanup);
         if (SimObject* me = world_.find(id); me != nullptr && !me->removed) {
             me->data[kFlagsField] = static_cast<std::int16_t>(me->data[kFlagsField] & ~kInUseFlag);
             me->data[kUseCountField] = 0;
@@ -2856,13 +2891,39 @@ void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type,
         }
         return;
     }
-    resetObject(object, type, code_);
-    if (const std::uint16_t init = tree(kInit); init != 0) {
-        runAtOnce(init);
+    // A multi-tile object starts over as a whole: every part is reset before any runs Init.
+    std::vector<std::int16_t> ids{id};
+    if (isMultiTilePart(type)) {
+        ids.clear();
+        for (SimObject* part : multiTileParts(world_, code_, object)) {
+            if (part->id != id) {
+                if (vm_.isRunning(*part)) {
+                    continue;
+                }
+                world_.releaseUses(part->thread.frames);
+                part->runDepths.clear();
+            }
+            ids.push_back(part->id);
+        }
     }
-    if (SimObject* me = world_.find(id); me != nullptr && !me->removed) {
-        finishSingleTileReset(*me, type);
-    }
+    const auto forEach = [&](const auto& action) {
+        for (const std::int16_t each : ids) {
+            SimObject* me = world_.find(each);
+            if (const ObjectType* t = me != nullptr && !me->removed ? code_.objectType(me->definition.guid()) : nullptr) {
+                action(*me, *t);
+            }
+        }
+    };
+    forEach([&](SimObject& me, const ObjectType& t) { resetObject(me, t, code_); });
+    forEach([&](SimObject& me, const ObjectType& t) {
+        const std::int16_t meId = me.id;
+        if (const std::uint16_t init = treeOf(t, kInit); init != 0) {
+            runAtOnce(me, t, init);
+        }
+        if (SimObject* again = world_.find(meId); again != nullptr && !again->removed) {
+            finishSingleTileReset(*again, t);
+        }
+    });
 }
 
 // The object's timers count down after its turn, as the game's scheduler runs them. One that runs
