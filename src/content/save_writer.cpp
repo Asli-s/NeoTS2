@@ -1,5 +1,6 @@
 #include "content/save_writer.hpp"
 
+#include "content/delete_neighborhood.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "paths/names.hpp"
@@ -447,7 +448,7 @@ SaveRecovery recoverInterruptedSave(const paths::SaveFolderLock& lock) {
         }
         syncFolder(journal.parent_path());
     }
-    out.cleaned += removeLeftovers(neighborhoods);
+    out.cleaned += removeLeftovers(neighborhoods) + removeDeletedNeighborhoods(lock.folder());
     if (fs::is_directory(lotCatalogOf(neighborhoods), error)) {
         out.cleaned += removeLeftovers(lotCatalogOf(neighborhoods));
     }

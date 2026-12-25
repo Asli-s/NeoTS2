@@ -330,6 +330,11 @@ private:
     void finishNewNeighborhood();
     // Gives a neighborhood made in `folder` its place among the tiles. Returns its index in hoods_.
     std::size_t addNeighborhoodTile(const std::filesystem::path& folder);
+    void removeNeighborhoodTile(std::size_t index);
+    // The preview's Delete: a question, then the neighborhood goes with every place added to it. The one
+    // that is open and the last one stay.
+    void askToDeleteNeighborhood();
+    void answerDeleteNeighborhood(bool yes);
     void showPreview();
     void playVideos();
     void menuClicked(int window, std::uint32_t id);
@@ -580,7 +585,7 @@ private:
     // message box, the "Saving Lot" box, a pack's Welcome dialog, the college dialogs, a placed
     // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
-        return quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
+        return quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || deleteHoodAsk_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
                aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || lotUi_.businessWindowOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || surgery_.window.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.collectionWindowOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
@@ -1557,6 +1562,7 @@ private:
     std::future<ts2::scene::OutfitCatalog> collegeOutfits_;
     std::optional<ts2::content::GiftRewards> giftRewards_;
     std::future<app::MadeNeighborhood> hoodMaking_;
+    std::future<void> hoodRemoving_;  // removes a deleted neighborhood's files
 
     // The main menu's neighborhood tiles, kPerPage to a page.
     std::vector<ts2::content::NeighborhoodEntry> hoods_;
@@ -2665,6 +2671,7 @@ private:
     void answerFlattenLot(bool yes);
     std::string cantAffordText();
     app::DialogBox flattenAsk_;
+    app::DialogBox deleteHoodAsk_;
     // Undo puts the levelled corners back (`in` false) and redo levels them again.
     void toggleLevelled(std::uint32_t id, bool in);
     void terrainLevelled();

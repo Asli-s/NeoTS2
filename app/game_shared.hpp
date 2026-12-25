@@ -28,7 +28,7 @@ constexpr std::uint32_t kNeighborhoodText = 0x7F3A262A, kTileTip = 0x0086003F;  
 constexpr std::uint64_t kDoubleClickNs = 250000000;
 
 constexpr std::uint32_t kPreviewPicture = 0x00002001, kPreviewDescription = 0x00002002, kPreviewName = 0x00002003, kPreviewPlay = 0x000000b2,
-                        kPreviewClose = 0x000000b3;
+                        kPreviewClose = 0x000000b3, kPreviewDelete = 0x000000b1;
 
 constexpr std::uint32_t kStartButtons = 0x8dc06b6a, kNeighborhoodButtons = 0x00003000, kChooserClose = 0x000000a3,
                         kChooserQuit = 0x000000a4;

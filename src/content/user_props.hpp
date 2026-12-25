@@ -102,9 +102,14 @@ std::vector<std::string> stringSet(std::string_view xml, std::string_view key);
 // the game writes it. False when the text has no closing tag, or the key or name holds anything but
 // letters, digits and underscores.
 bool addToStringSet(std::string& xml, std::string_view key, std::string_view name);
+// Takes a name out of such a list. Nothing changes when the file has no such list or name.
+void removeFromStringSet(std::string& xml, std::string_view key, std::string_view name);
 // The same for the user folder's Config/userProps.xml.
 std::vector<std::string> readUserStringSet(const std::filesystem::path& userFolder, std::string_view key);
 bool saveToUserStringSet(const std::filesystem::path& userFolder, std::string_view key, std::string_view name);
+// Takes neighborhood packages, by name without their ending, out of every list of visited neighborhoods:
+// the one for the story album and those for each pack's offer to add a place. False when it can't be saved.
+bool forgetVisitedNeighborhoods(const std::filesystem::path& userFolder, const std::vector<std::string>& names);
 
 // NeoTS2's own settings, which the game has none of: Config/neots2Props.xml in the user folder, kept
 // the way userProps.xml is. Separate so the game's file holds only what the game knows.

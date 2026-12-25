@@ -328,6 +328,26 @@ bool addToStringSet(std::string& xml, std::string_view key, std::string_view nam
     return true;
 }
 
+void removeFromStringSet(std::string& xml, std::string_view key, std::string_view name) {
+    const auto tag = findSetTag(xml, key);
+    if (!tag || xml[tag->second - 2] == '/') {
+        return;
+    }
+    const std::string element = "<Element>" + std::string(name) + "</Element>", close = "</" + std::string(kSetElement) + ">";
+    const std::size_t at = xml.find(element, tag->second);
+    std::size_t end = xml.find(close, tag->second);
+    if (at == std::string::npos || end == std::string::npos || at > end) {
+        return;
+    }
+    const std::size_t from = xml.find_last_not_of(" \t\r\n", at - 1) + 1;
+    xml.erase(from, at + element.size() - from);
+    if (stringSet(xml, key).empty()) {
+        // An empty list is written as one tag ending "/>".
+        end = xml.find(close, tag->second);
+        xml.replace(tag->second - 1, end + close.size() - (tag->second - 1), "/>");
+    }
+}
+
 std::vector<std::string> readUserStringSet(const std::filesystem::path& userFolder, std::string_view key) {
     const std::filesystem::path file = userFolder / "Config" / "userProps.xml";
     std::error_code error;
@@ -345,6 +365,27 @@ std::vector<std::string> readUserStringSet(const std::filesystem::path& userFold
 
 bool saveToUserStringSet(const std::filesystem::path& userFolder, std::string_view key, std::string_view name) {
     return savePropsFile(userFolder, "userProps.xml", [&](std::string& text) { return addToStringSet(text, key, name); });
+}
+
+bool forgetVisitedNeighborhoods(const std::filesystem::path& userFolder, const std::vector<std::string>& names) {
+    std::error_code error;
+    if (!std::filesystem::exists(userFolder / "Config" / "userProps.xml", error)) {
+        return true;
+    }
+    const std::string base = "visitedNeighborhoods";
+    std::vector<std::string> lists{base, base + "NoCollege", base + "NoDowntown"};
+    constexpr int kLastPack = 31;
+    for (int pack = 1; pack <= kLastPack; ++pack) {
+        lists.push_back(base + "NoNeighborhoodForEP" + std::to_string(pack));
+    }
+    return savePropsFile(userFolder, "userProps.xml", [&](std::string& text) {
+        for (const auto& list : lists) {
+            for (const auto& name : names) {
+                removeFromStringSet(text, list, name);
+            }
+        }
+        return true;
+    });
 }
 
 bool saveNeoProps(const std::filesystem::path& userFolder, const std::map<std::string, std::pair<std::string, bool>>& settings) {

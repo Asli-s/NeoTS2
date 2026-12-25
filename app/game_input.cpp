@@ -604,7 +604,7 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         }
         return true;
     }
-    if (quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen()) {
+    if (quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || deleteHoodAsk_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen()) {
         cursors_.show(app::Cursors::kArrow);
         if (const auto clicked = clickAt(ix, iy)) {
             windowClicked(*clicked);
@@ -1256,7 +1256,7 @@ bool Game::cheatConsoleEvent(const pf::Event& e) {
 }
 
 bool Game::previewEvent(const pf::Event& e) {
-    if (screen_.visible(preview_) && !subHoods_.isOpen() && !quitBox_.isOpen()) {
+    if (screen_.visible(preview_) && !subHoods_.isOpen() && !quitBox_.isOpen() && !deleteHoodAsk_.isOpen()) {
         const auto [ux, uy] = mouseOnUi();
         const bool left = e.button == pf::MouseButton::Left;
         if (e.type == pf::Event::Type::MouseDown && left && description_.mouseDown(screen_, ux, uy, ts2::platform::ticksNs() / 1'000'000, e.shift)) {
@@ -1529,6 +1529,10 @@ bool Game::questionKey(const pf::Event& e) {
     } else if (inNeighborhood_ && moveInAsk_.isOpen()) {
         if (answers) {
             answerMoveIn(yes);
+        }
+    } else if (deleteHoodAsk_.isOpen()) {
+        if (answers) {
+            answerDeleteNeighborhood(yes);
         }
     } else if (flattenAsk_.isOpen()) {
         if (answers) {

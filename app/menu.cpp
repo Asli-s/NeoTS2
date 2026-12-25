@@ -531,6 +531,12 @@ void Game::playVideos() {
 }
 
 void Game::menuClicked(int window, std::uint32_t id) {
+    if (deleteHoodAsk_.isOpen()) {
+        if (const auto button = deleteHoodAsk_.clicked(screen_, window)) {
+            answerDeleteNeighborhood(*button == kYesButton);
+        }
+        return;
+    }
     if (hoodMessage_.isOpen()) {
         if (hoodMessage_.clicked(screen_, window)) {
             hoodMessage_.close(screen_);
@@ -565,6 +571,8 @@ void Game::menuClicked(int window, std::uint32_t id) {
             screen_.setModal(-1);
             closeChooser();
             askToLeave(chosen_);
+        } else if (id == kPreviewDelete) {
+            askToDeleteNeighborhood();
         } else if (id == kPreviewPlay) {
             openNeighborhood();
         } else if (const auto button = std::ranges::find(kSubHoodButtons, id, &SubHoodButton::id);

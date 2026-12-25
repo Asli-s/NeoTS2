@@ -34,6 +34,7 @@
 #include "content/resource_index.hpp"
 #include "content/round_pool_corner.hpp"
 #include "content/save_folder.hpp"
+#include "content/delete_neighborhood.hpp"
 #include "content/save_writer.hpp"
 #include "content/graphics_options.hpp"
 #include "content/story_album.hpp"
@@ -2673,6 +2674,38 @@ void saveWriterUndoesAFailedSave() {
 
 // After a crash part way through a save, the next start puts every target back as it was, or keeps
 // the new save once the journal says it was done. A journal it can't trust leaves everything alone.
+void deletedNeighborhoodsGoWithTheirPlaces() {
+    saves::Folder f;
+    const auto hood = f.saves / "Neighborhoods" / "N001", other = f.saves / "Neighborhoods" / "N002";
+    const auto props = f.saves / "Config" / "userProps.xml";
+    fs::create_directories(other);
+    fs::create_directories(props.parent_path());
+    saves::put(hood / "N001_Neighborhood.package", "main");
+    saves::put(hood / "N001_University001.package", "college");
+    saves::put(other / "N002_Neighborhood.package", "other");
+    std::string xml = "<cGZPropertySetString>\r\n</cGZPropertySetString>\r\n";
+    CHECK(ts2::content::addToStringSet(xml, "visitedNeighborhoods", "N001_Neighborhood"));
+    CHECK(ts2::content::addToStringSet(xml, "visitedNeighborhoods", "N002_Neighborhood"));
+    CHECK(ts2::content::addToStringSet(xml, "visitedNeighborhoods", "N001_University001"));
+    CHECK(ts2::content::addToStringSet(xml, "visitedNeighborhoodsNoNeighborhoodForEP16", "N001_Neighborhood"));
+    saves::put(props, xml);
+    {
+        const ts2::paths::SaveFolderLock lock(f.saves);
+        CHECK(!ts2::content::deleteNeighborhood(lock, f.saves / "Neighborhoods").problem.empty());
+        CHECK(!ts2::content::deleteNeighborhood(lock, f.saves / "Neighborhoods" / "N009").problem.empty());
+        CHECK(fs::exists(hood) && fs::exists(other));
+        const auto deleted = ts2::content::deleteNeighborhood(lock, hood);
+        CHECK(deleted.problem.empty() && !fs::exists(hood) && fs::exists(deleted.leftover / "N001_University001.package"));
+        CHECK(fs::exists(other / "N002_Neighborhood.package"));
+        CHECK(ts2::content::recoverInterruptedSave(lock).problem.empty() && !fs::exists(deleted.leftover));
+    }
+    CHECK(ts2::content::readUserStringSet(f.saves, "visitedNeighborhoods") == std::vector<std::string>{"N002_Neighborhood"});
+    const auto after = saves::bytesOf(props);
+    CHECK(std::string(after.begin(), after.end()) ==
+          "<cGZPropertySetString>\r\n  <AnyStringSet key=\"visitedNeighborhoods\" type=\"0xad9a861e\">\r\n    <Element>N002_Neighborhood</Element>\r\n"
+          "  </AnyStringSet>\r\n  <AnyStringSet key=\"visitedNeighborhoodsNoNeighborhoodForEP16\" type=\"0xad9a861e\"/>\r\n</cGZPropertySetString>\r\n");
+}
+
 void interruptedSavesAreUndone() {
     using ts2::content::newPackagePath;
     using ts2::content::oldPackagePath;
@@ -4449,6 +4482,7 @@ std::vector<Test> contentTests() {
         {"save writer deletes a LotCatalog package", saveWriterDeletesALotCatalogPackage},
         {"save writer undoes a failed save", saveWriterUndoesAFailedSave},
         {"interrupted saves are undone", interruptedSavesAreUndone},
+        {"deleted neighborhoods go with their places", deletedNeighborhoodsGoWithTheirPlaces},
         {"Animate Sim uses its age's list", animateSimUsesItsAgesList},
         {"option captions are read as the game reads them", optionCaptionsAreReadAsTheGameReadsThem},
         {"graphics option buttons pick the game settings", graphicsOptionButtonsPickTheGamesSettings},
