@@ -1924,7 +1924,7 @@ void inventoriesRemoveByGuidAndCopyCounts() {
     ts2::sim::ScriptCall remove;
     CHECK(runScript(runtime, "Remove", remove, world, temps) && temps[0] == 101);
     CHECK(own.singular.size() == 3 && own.singular[0]->guid == 6 && own.singular[1]->flags == 5 && own.singular[2]->category == 3);
-    CHECK((world.deletedArchives() == std::vector<std::pair<std::uint32_t, std::int16_t>>{{40, 8}}));
+    CHECK((world.deletedArchives() == std::vector<std::pair<std::uint32_t, std::int16_t>>{{40, std::int16_t{8}}}));
 
     auto& from = *world.inventory(ts2::sim::InventoryKind::Neighbor, 9);
     from.counted = {token(5, 3, 2, 0, {20000, 4}), token(6, 0, 0, 0, {0, 0})};
@@ -1954,7 +1954,7 @@ void neighborhoodListsItsLotsAndUpdatesClasses() {
     CHECK(runtime.problems.empty());
     auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
     hood->id = 2;
-    hood->lotTypes = {{10, 1}, {29, 0}, {40, 0}};
+    hood->lotTypes = {{10, std::uint8_t{1}}, {29, std::uint8_t{0}}, {40, std::uint8_t{0}}};
     hood->lotNeighborhoods = {{10, 2}, {29, 2}, {40, 7}};
     ts2::sim::World world;
     world.setNeighborhood(hood);

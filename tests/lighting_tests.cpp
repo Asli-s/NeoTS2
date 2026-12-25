@@ -1828,7 +1828,7 @@ void indoorLightStaysSafeOnBadData() {
         const auto before = under.runs[0].segments[0].halves[0][2];
         auto over = lamp;
         over.level = under.runs[0].level + level;
-        walllight::light(under, {over}, nullptr, nullptr);
+        CHECK(walllight::light(under, {over}, nullptr, nullptr));
         CHECK((under.runs[0].segments[0].halves[0][2].r > before.r) == (level == 0));
     }
     walllight::Walls storeys;
