@@ -168,6 +168,32 @@ std::vector<float> poolEdgeDrops(const content::Lot& lot, int level, std::uint32
     return drops;
 }
 
+// How strongly a paint shows at each point of the ground, from 0 to 1. A lot's saved strength maps can
+// hold 0 along their last row and column, so each paint fades out over the lot's last quarter tile
+// there and the canvas shows as a thin line. Lots with smooth skirts (not in the original game) take
+// the row and column before instead.
+std::vector<float> paintAlphas(const terrain::Array2D& strength, std::uint32_t columns, std::uint32_t rows, bool smooth) {
+    std::vector<float> alphas;
+    alphas.reserve(static_cast<std::size_t>(columns) * rows);
+    for (std::uint32_t i = 0; i < columns; ++i) {
+        for (std::uint32_t j = 0; j < rows; ++j) {
+            const std::uint32_t si = smooth && i + 1 == columns && i > 0 ? i - 1 : i;
+            const std::uint32_t sj = smooth && j + 1 == rows && j > 0 ? j - 1 : j;
+            alphas.push_back(static_cast<float>(strength.byte(static_cast<std::int32_t>(si), static_cast<std::int32_t>(sj))) / 255);
+        }
+    }
+    return alphas;
+}
+
+// Adds the value at the points between a cut cell's corners to values kept per terrain point.
+template <class Points>
+void addBetweenPoints(std::vector<float>& values, const Points& between, std::uint32_t rows) {
+    for (const auto& p : between) {
+        const std::size_t a = static_cast<std::size_t>(p.i) * rows + p.j, b = static_cast<std::size_t>(p.i + 1) * rows + p.j;
+        values.push_back((values[a] * (1 - p.fx) + values[b] * p.fx) * (1 - p.fy) + (values[a + 1] * (1 - p.fx) + values[b + 1] * p.fx) * p.fy);
+    }
+}
+
 } // namespace
 
 bool onStage(const array3d::Array3D& regions, std::int32_t level, std::int32_t x, std::int32_t y, std::size_t quarter) {
@@ -321,13 +347,6 @@ void LotSceneBuilder::drawTerrain() {
             }
         }
     }
-    // A value kept per terrain point, for the points between a cut cell's corners.
-    auto addBetween = [&](std::vector<float>& values) {
-        for (const auto& p : between) {
-            const std::uint32_t a = p.i * rows + p.j, b = (p.i + 1) * rows + p.j;
-            values.push_back((values[a] * (1 - p.fx) + values[b] * p.fx) * (1 - p.fy) + (values[a + 1] * (1 - p.fx) + values[b + 1] * p.fx) * p.fy);
-        }
-    };
     auto cell = [&](std::vector<std::uint32_t>& indices, std::uint32_t i, std::uint32_t j) {
         const auto [low, high] = halves(i, j);
         if (low.open != high.open) {
@@ -362,6 +381,7 @@ void LotSceneBuilder::drawTerrain() {
         }
     }
     mesh.primitives.push_back(canvas);
+    std::vector<std::pair<std::size_t, std::uint32_t>> paintParts;
     for (std::size_t n = 0; textures != nullptr && n < textures->paints.size(); ++n) {
         const auto map = lot_.flatGrids.find(content::kFirstPaintMapInstance + static_cast<std::uint32_t>(n));
         if (map == lot_.flatGrids.end() || map->second.width != columns || map->second.height != rows) {
@@ -392,19 +412,9 @@ void LotSceneBuilder::drawTerrain() {
         paint.normals = canvas.normals;
         paint.uvs = canvas.uvs;
         paint.lightUvs = canvas.lightUvs;
-        // A lot's saved strength maps can hold 0 along their last row and column, so each paint fades
-        // out over the lot's last quarter tile there and the canvas shows as a thin line. Lots
-        // with smooth skirts (not in the original game) take the row and column before instead.
-        const bool smooth = b_.smoothLotSkirts();
-        paint.alphas.reserve(canvas.positions.size() / 3);
-        for (std::uint32_t i = 0; i < columns; ++i) {
-            for (std::uint32_t j = 0; j < rows; ++j) {
-                const std::uint32_t si = smooth && i + 1 == columns && i > 0 ? i - 1 : i;
-                const std::uint32_t sj = smooth && j + 1 == rows && j > 0 ? j - 1 : j;
-                paint.alphas.push_back(static_cast<float>(strength.byte(static_cast<std::int32_t>(si), static_cast<std::int32_t>(sj))) / 255);
-            }
-        }
-        addBetween(paint.alphas);
+        paint.alphas = paintAlphas(strength, columns, rows, b_.smoothLotSkirts());
+        addBetweenPoints(paint.alphas, between, rows);
+        paintParts.push_back({mesh.primitives.size(), static_cast<std::uint32_t>(n)});
         mesh.primitives.push_back(std::move(paint));
         ++stats_.terrainPaints;
     }
@@ -423,7 +433,7 @@ void LotSceneBuilder::drawTerrain() {
                 caustics.alphas.push_back(top ? (*top - (height(i, j) - kGroundDrop)) / kFadeDepth : -1.0f);
             }
         }
-        addBetween(caustics.alphas);
+        addBetweenPoints(caustics.alphas, between, rows);
         if (wholePaints_) {
             caustics.indices = canvas.indices;
         }
@@ -451,6 +461,8 @@ void LotSceneBuilder::drawTerrain() {
     drawnGround->columns = columns;
     drawnGround->rows = rows;
     drawnGround->level = ground;
+    drawnGround->paints = std::move(paintParts);
+    drawnGround->smoothEdge = b_.smoothLotSkirts();
     drawnGround->sea = b_.edgeSea();
     for (const auto& p : between) {
         drawnGround->between.push_back({p.i, p.j, p.fx, p.fy});
@@ -854,6 +866,45 @@ int regridLotGround(Scene& scene, const content::Lot& lot) {
         grid.indices.insert(grid.indices.end(), {a, b, c});
     }
     return g->grid;
+}
+
+std::vector<std::pair<std::uint32_t, std::uint32_t>> repaintLotGround(Scene& scene, const content::Lot& lot) {
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> runs;
+    if (!scene.lotGround || scene.lotGround->meshes.empty() || scene.lotGround->meshes.front() < 0 ||
+        static_cast<std::size_t>(scene.lotGround->meshes.front()) >= scene.meshes.size()) {
+        return runs;
+    }
+    const LotGround& g = *scene.lotGround;
+    auto& parts = scene.meshes[static_cast<std::size_t>(g.meshes.front())].primitives;
+    std::vector<bool> changed;
+    for (const auto& [part, paint] : g.paints) {
+        const auto map = lot.flatGrids.find(content::kFirstPaintMapInstance + paint);
+        if (part >= parts.size() || map == lot.flatGrids.end() || map->second.width != g.columns || map->second.height != g.rows) {
+            continue;
+        }
+        auto alphas = paintAlphas(map->second, g.columns, g.rows, g.smoothEdge);
+        addBetweenPoints(alphas, g.between, g.rows);
+        auto& drawn = parts[part].alphas;
+        if (drawn.size() != alphas.size()) {
+            continue;
+        }
+        changed.resize(alphas.size());
+        for (std::size_t k = 0; k < alphas.size(); ++k) {
+            changed[k] = changed[k] || drawn[k] != alphas[k];
+        }
+        drawn = std::move(alphas);
+    }
+    for (std::size_t k = 0; k < changed.size(); ++k) {
+        if (!changed[k]) {
+            continue;
+        }
+        if (k > 0 && changed[k - 1]) {
+            ++runs.back().second;
+        } else {
+            runs.push_back({static_cast<std::uint32_t>(k), 1});
+        }
+    }
+    return runs;
 }
 
 std::vector<std::size_t> moveLotGround(Scene& scene, const content::Lot& lot, std::vector<std::pair<std::uint32_t, std::uint32_t>>* runs) {

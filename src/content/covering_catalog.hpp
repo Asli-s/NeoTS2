@@ -39,6 +39,17 @@ std::vector<Covering> loadCoverings(const std::vector<Product>& products, bool h
 // without a soundsuffix is silent. It takes the place of what `sounds` had under that name.
 void addGroundSounds(const std::vector<Product>& products, std::map<std::string, std::string>& sounds);
 
+// A terrain paint as Build mode's Grass catalog lists it, from the same property sets.
+struct CatalogGroundPaint {
+    std::string name, description;
+    std::string texture;  // the name the lot keeps it by
+    int price = 0;
+};
+// The terrain paints the catalog shows: custom ones first, then the newest product's first, and within
+// a package in the order their data lies in the file. Those with showincatalog 0 or deprecated set are
+// left out, and so is anything that can't be read.
+std::vector<CatalogGroundPaint> loadGroundPaints(const std::vector<Product>& products);
+
 // The name a covering's cached catalog picture is filed under: its GUID as 8 lower-case hex digits.
 std::string coveringPictureName(std::uint32_t guid);
 

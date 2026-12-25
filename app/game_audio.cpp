@@ -204,8 +204,9 @@ void Game::sellHeld() {
 }
 
 void Game::undoHand(bool redo) {
-    // A garden plot drag hides plots the last step may have bought.
-    if (!lotLife_ || plotStart_) {
+    // A garden plot drag hides plots the last step may have bought. A brush stroke is a step only once
+    // the button is let go.
+    if (!lotLife_ || plotStart_ || groundPaint_.held || sculptHeld_) {
         return;
     }
     if (redo ? buyHand_.redo(*lotLife_) : buyHand_.undo(*lotLife_)) {
@@ -328,6 +329,7 @@ std::uint32_t Game::buyToolCursor() const {
     case Tool::RoofAngle: return app::Cursors::kRoofAngle;
     case Tool::Level: break;      // nor the level terrain tool's
     case Tool::Sculpt: break;     // the brushes name terrain_dig_cursor, which is not drawn yet
+    case Tool::GroundPaint: break;  // the terrain paint tool's is not known yet
     }
     return app::Cursors::kArrow;
 }

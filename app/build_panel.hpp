@@ -36,7 +36,7 @@ public:
     };
     // What the catalog shown lists. AutoRoof and RoofAngle show their panel and no catalog. For
     // Greenhouse see setGreenhouse, and for Pools setPools.
-    enum class Listing { Objects, Walls, Floors, Tools, HalfWalls, Fences, Greenhouse, Pools, Platforms, Awnings, Roofs, RoofPatterns, AutoRoof, RoofAngle, Elevation, Water };
+    enum class Listing { Objects, Walls, Floors, Tools, HalfWalls, Fences, Greenhouse, Pools, Platforms, Awnings, Roofs, RoofPatterns, AutoRoof, RoofAngle, Elevation, Water, GroundPaints };
 
     // `root` is the loaded panel script's root window.
     void attach(ts2::ui::Screen& screen, int root);
@@ -81,6 +81,8 @@ public:
         bool keep = false;
     };
     std::optional<AutoRoofPick> takeAutoRoof() { return std::exchange(autoRoofPicked_, std::nullopt); }
+    // Terrain's Flatten Lot button clicked, once. It closes the open catalog until a button is picked again.
+    bool takeFlattenLot() { return std::exchange(flattenPicked_, false); }
     // The angle the slider shows, in degrees.
     int roofAngle() const { return kLeastRoofAngle + angleBar_.value(); }
     // The angle's text box while the angle shows, for the mouse and the keyboard. After each key or typed
@@ -98,6 +100,8 @@ public:
     void setElevation(std::vector<std::uint32_t> tools);
     // The water tool that Terrain's Water lists, in the same way.
     void setWater(std::vector<std::uint32_t> tools);
+    // The terrain paints that Terrain's Grass lists, in the same way.
+    void setGroundPaints(std::vector<std::uint32_t> paints);
     Listing listing() const { return listing_; }
     // Shows the panel as Build mode opens.
     void open();
@@ -144,6 +148,7 @@ private:
     static constexpr int kMiscCategory = 9;
     static constexpr std::uint32_t kFireplacesButton = 0x0000BA30;
     static constexpr int kStairsCategory = 5;
+    static constexpr int kTerrainCategory = 6;
     static constexpr std::uint32_t kStaircasesButton = 0x0000B640;
 
     static constexpr int kLeastRoofAngle = 15, kMostRoofAngle = 75;
@@ -164,6 +169,8 @@ private:
     int category_ = -1;           // the category open, -1 for the top level
     // The catalog button chosen in each category (0: none), kept while Build mode is left.
     std::vector<std::uint32_t> chosen_;
+    bool flattenPicked_ = false;  // see takeFlattenLot
+    bool catalogClosed_ = false;  // Flatten Lot closed the category's catalog
     std::vector<Entry> entries_;
     std::vector<CoveringEntry> coverings_;
     std::vector<std::uint32_t> tools_;  // see setTools
@@ -179,6 +186,7 @@ private:
     std::vector<std::uint32_t> awnings_;    // see setAwnings
     std::vector<std::uint32_t> elevation_;  // see setElevation
     std::vector<std::uint32_t> water_;      // see setWater
+    std::vector<std::uint32_t> groundPaints_;  // see setGroundPaints
     int autoRoofPanel_ = -1;                // the Auto Roof buttons' panel
     std::optional<AutoRoofPick> autoRoofPicked_;
     int anglePanel_ = -1;                   // the roof angle's slider panel

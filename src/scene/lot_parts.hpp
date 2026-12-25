@@ -441,6 +441,10 @@ struct LotGround {
     int level = 0;  // the grid level drawn
     std::optional<LotSea> sea;
     std::vector<Between> between;
+    // The paints drawn, as the part of the terrain mesh and the paint's number on the lot, and whether
+    // their edge row and column take the strengths before them (see drawTerrain).
+    std::vector<std::pair<std::size_t, std::uint32_t>> paints;
+    bool smoothEdge = false;
     int grid = -1;  // the ground grid mesh
     // The ground grid's triangles on every quarter tile, each inside one quarter, before those with
     // a floor are left out (see regridLotGround).

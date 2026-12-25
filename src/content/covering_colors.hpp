@@ -67,6 +67,9 @@ public:
     // (see BuildScripts::PlatformEntry).
     [[nodiscard]] std::optional<tga::Pixels> platformPicture(std::int32_t key, std::uint32_t maxSide);
 
+    // The same for a terrain paint, filed under its texture's name.
+    [[nodiscard]] std::optional<tga::Pixels> groundPaintPicture(const std::string& texture, std::uint32_t maxSide);
+
     // Adds a covering picture the game would draw (see coveringThumbnail) to the cache file, as the
     // game files the ones it draws. False when the file is missing or can't be written.
     bool store(CoveringKind kind, const std::string& name, const tga::Pixels& picture);
@@ -75,6 +78,8 @@ public:
     bool storeDormer(std::uint32_t style, const tga::Pixels& picture);
     // And of a foundation, deck or stage kind, by its catalog key.
     bool storePlatform(std::int32_t key, const tga::Pixels& picture);
+    // And of a terrain paint, which looks like a floor's.
+    bool storeGroundPaint(const std::string& texture, const tga::Pixels& picture);
     // True when the cache file was written since this read it, so a fresh read sees pictures added
     // since. The game never remembers a missing picture and finds a new one at its next look.
     [[nodiscard]] bool changedOnDisk() const;

@@ -233,6 +233,13 @@ Game::Game(ts2::content::UiData& data, ts2::ui::Fonts& fonts, ts2::render::IRend
         }
         return ts2::tga::Pixels{image->width, image->height, std::move(image->rgba)};
     });
+    lotUi_.setGroundTextures([this](const std::string& texture) -> std::optional<ts2::tga::Pixels> {
+        auto image = assets_.get()->texture(texture);
+        if (!image) {
+            return std::nullopt;
+        }
+        return ts2::tga::Pixels{image->width, image->height, std::move(image->rgba)};
+    });
     hoodUi_.gameOptions().takeSettings(lotUi_.gameOptions());
     hoodUi_.graphicsOptions().takeSettings(lotUi_.graphicsOptions());
     hoodUi_.audioOptions().takeSettings(lotUi_.audioOptions());
@@ -853,7 +860,7 @@ void Game::hoverHand(const std::vector<std::uint8_t>& shown) {
                buyTool_ == app::LotUi::Tool::Stairs || buyTool_ == app::LotUi::Tool::Platform || buyTool_ == app::LotUi::Tool::Roof ||
                buyTool_ == app::LotUi::Tool::GardenPlot || buyTool_ == app::LotUi::Tool::Awning ||
                buyTool_ == app::LotUi::Tool::RoofPattern || buyTool_ == app::LotUi::Tool::AutoRoof || buyTool_ == app::LotUi::Tool::RoofAngle || buyTool_ == app::LotUi::Tool::Level ||
-               buyTool_ == app::LotUi::Tool::Sculpt) {
+               buyTool_ == app::LotUi::Tool::Sculpt || buyTool_ == app::LotUi::Tool::GroundPaint) {
         lotLife_->setDesignHovered(0);
     } else if (buyTool_ != app::LotUi::Tool::Hand) {
         hoverTool(shown, eye, ray);
@@ -931,6 +938,7 @@ void Game::updateBuildTools(const std::vector<std::uint8_t>& shown) {
     updateRoofAngleTool(ray(Tool::RoofAngle, roofMouse_));
     updateLevelTool(shown, ray(Tool::Level, levelScreenMouse_));
     updateSculptTool(shown, ray(Tool::Sculpt, sculptScreenMouse_));
+    updateGroundPaintTool(shown, ray(Tool::GroundPaint, groundPaint_.mouse));
 }
 
 void Game::updateHover(const std::vector<std::uint8_t>& shown, std::uint64_t now) {
@@ -1221,11 +1229,20 @@ void Game::updateCatalogPicks() {
         pickBuyTool(app::LotUi::Tool::AutoRoof);
         buildAutoRoof(roofs->kind, roofs->keep);
     }
+    if (lotUi_.takeFlattenLot()) {
+        askFlattenLot();
+    }
     if (lotUi_.takeElevationPicked()) {
         const auto choice = lotUi_.elevationChoice();
         pickBuyTool(choice && choice->brush ? app::LotUi::Tool::Sculpt : app::LotUi::Tool::Level);
         sculptPicked_ = true;
     } else if ((buyTool_ == app::LotUi::Tool::Level || buyTool_ == app::LotUi::Tool::Sculpt) && !lotUi_.elevationOpen()) {
+        buyTool_ = app::LotUi::Tool::Hand;
+    }
+    if (lotUi_.takeGroundPaintPicked()) {
+        pickBuyTool(app::LotUi::Tool::GroundPaint);
+        groundPaint_.picked = true;
+    } else if (buyTool_ == app::LotUi::Tool::GroundPaint && !lotUi_.groundPaintsOpen()) {
         buyTool_ = app::LotUi::Tool::Hand;
     }
     lotUi_.setTool(buyTool_);

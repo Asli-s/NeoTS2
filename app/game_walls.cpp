@@ -596,7 +596,7 @@ void Game::pondsChanged(const std::vector<std::array<std::int32_t, 2>>& tiles) {
         auto& built = groundBuilder_->scene();
         built.meshes.clear();
         built.instances.clear();
-        groundPaintsWhole_ = sculptHeld_;
+        groundPaintsWhole_ = sculptHeld_ || groundPaint_.held;
         ts2::scene::rebuildLotGround(*groundBuilder_, *lotContent_, *lot_.lightMaps, groundPaintsWhole_);
         uploadParts(app::putRebuiltGround(lot_, built, groundBuilder_->imageKeys(), sharedImages_));
         // The new ground has none of the old one's holes, and water that came in may lie frozen.

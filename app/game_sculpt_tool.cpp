@@ -61,6 +61,11 @@ void Game::stopSculptTool() {
 }
 
 void Game::sculptTip(int code, const std::array<float, 2>& at) {
+    showTerrainTip(code, at, sculptStorey_);
+    sculptTipShown_ = true;
+}
+
+void Game::showTerrainTip(int code, const std::array<float, 2>& at, int storey) {
     constexpr std::uint32_t kUiText = 0x7FA7DC7C;  // string id, leakcheck: ok
     const std::string text = app::placementErrorText(
         [&](std::uint32_t table, std::uint32_t line) { return screen_.data().text(kUiText, table << 16 | line); }, code, 0, 0);
@@ -69,8 +74,13 @@ void Game::sculptTip(int code, const std::array<float, 2>& at) {
     }
     // The terrain grid's x and y are the lot's object axes' y and x, from the lot's world bounds.
     const auto bounds = lotContent_->worldBounds.value_or(ts2::content::WorldBounds{});
-    showWorldTip(text, lotLife_->scenePointAt(at[1] - static_cast<float>(bounds.minY), at[0] - static_cast<float>(bounds.minX), sculptStorey_, lot_));
-    sculptTipShown_ = true;
+    showWorldTip(text, lotLife_->scenePointAt(at[1] - static_cast<float>(bounds.minY), at[0] - static_cast<float>(bounds.minX), storey, lot_));
+}
+
+std::array<float, 2> Game::terrainPoint(const std::array<float, 3>& point) const {
+    const auto at = lotLife_->routePoint(point);
+    const auto bounds = lotContent_->worldBounds.value_or(ts2::content::WorldBounds{});
+    return {at[1] + static_cast<float>(bounds.minX), at[0] + static_cast<float>(bounds.minY)};
 }
 
 void Game::updateSculptTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray) {
@@ -101,9 +111,7 @@ void Game::updateSculptTool(std::span<const std::uint8_t> shown, const std::opti
     }
     if (ray && !freeCam_) {
         if (const auto floor = app::BuyHand::floorPoint(lot_, shown, lotPicker_, orbit_.camera().eye, *ray, lot_.groundLevel, lotContent_.get(), true)) {
-            const auto at = lotLife_->routePoint(floor->point);
-            const auto bounds = lotContent_->worldBounds.value_or(ts2::content::WorldBounds{});
-            sculptPoint_ = std::array<float, 2>{at[1] + static_cast<float>(bounds.minX), at[0] + static_cast<float>(bounds.minY)};
+            sculptPoint_ = terrainPoint(floor->point);
             sculptStorey_ = floor->storey;
         }
     }
@@ -228,6 +236,9 @@ void Game::sculptButton(bool down) {
         return;
     }
     if (down) {
+        if (sculptHeld_) {
+            sculptButton(false);
+        }
         if (!sculptPoint_ || !sculptBrush_) {
             return;
         }
@@ -261,7 +272,7 @@ void Game::sculptButton(bool down) {
     if (sculptChanges_.empty()) {
         return;
     }
-    levelled_.push_back(std::move(sculptChanges_));
+    levelled_.push_back({std::move(sculptChanges_), {}});
     sculptChanges_ = {};
     buyHand_.recordTerrain(static_cast<std::uint32_t>(levelled_.size() - 1), sculptCost_);
     lotLife_->handPay(sculptCost_);

@@ -172,6 +172,8 @@ public:
     std::optional<std::string> footstepShoe(const SimObject& sim, std::uint32_t shoe) const;
     // Takes the walls, floors and ground again from `lot` after Build mode changed them, routing too.
     void lotChanged(const content::Lot& lot);
+    // Takes only the terrain paints again, which decide how steps on bare ground sound.
+    void groundPainted(const content::Lot& lot) { paintsUnderfoot_ = content::PaintsUnderfoot(lot); }
     // Works out the lot's value and sets the globals it shows in, as the game does whenever it
     // enters Live mode. `lot` is the lot as it stands. The value stays as saved without the lot's
     // neighborhood, as the roads beside the lot are not known, and when the prices or walls can't be read.

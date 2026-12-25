@@ -5044,6 +5044,8 @@ void roomSamplesAreGatheredAsTheGame() {
         CHECK(!cache.picture(ts2::content::CoveringKind::Floor, "0cc13dca", 512) && !before.changedOnDisk());
         CHECK(cache.store(ts2::content::CoveringKind::Floor, "0cc13dca", floor));
         CHECK(!cache.awningPicture(16, 512) && cache.storeAwning(16, floor) && cache.awningPicture(16, 512));
+        CHECK(!cache.groundPaintPicture("lottexture-a", 512) && cache.storeGroundPaint("lottexture-a", floor) && cache.groundPaintPicture("LotTexture-A", 512));
+        CHECK(!cache.dormerPicture(3, 512) && cache.storeDormer(3, floor) && cache.dormerPicture(3, 512));
         const auto kept = cache.picture(ts2::content::CoveringKind::Floor, "0cc13dca", 512);
         CHECK(kept && kept->width == 128 && kept->height == 128 && px(*kept, 5, 5)[3] == 0 && px(*kept, 60, 60)[3] == 255);
         CHECK(!cache.picture(ts2::content::CoveringKind::Wall, "0cc13dca", 512) && before.changedOnDisk() && !cache.changedOnDisk());

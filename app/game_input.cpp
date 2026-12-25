@@ -486,6 +486,13 @@ void Game::toggleFreeCamera() {
     }
     pieMenu_.close();
     endCameraDrag();
+    // The free camera takes the mouse, so the tools would never see the button let go.
+    if (groundPaint_.held) {
+        groundPaintButton(false);
+    }
+    if (sculptHeld_) {
+        sculptButton(false);
+    }
     freeCam_.emplace(*freeRig_);
     freeCam_->enter(orbit_);
     hovered_ = 0;
@@ -583,7 +590,7 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         }
         return true;
     }
-    if (quitBox_.isOpen() || errorBox_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen()) {
+    if (quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen()) {
         cursors_.show(app::Cursors::kArrow);
         if (const auto clicked = clickAt(ix, iy)) {
             windowClicked(*clicked);
@@ -850,6 +857,7 @@ bool Game::buildToolMouse(const pf::Event& e, float x, float y) {
     case Tool::Roof: return toolMouse(e, x, y, roofMouse_, roofStart_.has_value(), &Game::roofButton);
     case Tool::RoofAngle: return toolMouse(e, x, y, roofMouse_, roofAnglePressed_, &Game::roofAngleButton);
     case Tool::Sculpt: return toolMouse(e, x, y, sculptScreenMouse_, sculptHeld_, &Game::sculptButton);
+    case Tool::GroundPaint: return toolMouse(e, x, y, groundPaint_.mouse, groundPaint_.held, &Game::groundPaintButton);
     case Tool::Level: return toolMouse(e, x, y, levelScreenMouse_, levelStart_.has_value(), &Game::levelButton);
     case Tool::Floor: return toolMouse(e, x, y, floorMouse_, floorStart_.has_value(), &Game::floorButton);
     default: return false;
@@ -1438,6 +1446,10 @@ bool Game::questionKey(const pf::Event& e) {
         if (answers) {
             answerMoveIn(yes);
         }
+    } else if (flattenAsk_.isOpen()) {
+        if (answers) {
+            answerFlattenLot(yes);
+        }
     } else if (hoodMessage_.isOpen()) {
         if (answers) {
             hoodMessage_.close(screen_);
@@ -1863,6 +1875,10 @@ void Game::windowClicked(int window) {
     }
     if (const auto button = moveInAsk_.clicked(screen_, window)) {
         answerMoveIn(*button == kYesButton);
+        return;
+    }
+    if (const auto button = flattenAsk_.clicked(screen_, window)) {
+        answerFlattenLot(*button == kYesButton);
         return;
     }
     if (const auto button = errorBox_.clicked(screen_, window)) {

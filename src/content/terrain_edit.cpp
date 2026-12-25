@@ -1058,6 +1058,30 @@ void TerrainEdit::flattenFloorBox(const TerrainCorner& a, const TerrainCorner& b
     }
 }
 
+std::int32_t TerrainEdit::flattenLotSteps() const {
+    std::int32_t steps = 0;
+    for (std::int32_t x = bounds_.minX; x <= bounds_.maxX + 1; ++x) {
+        for (std::int32_t y = bounds_.minY; y <= bounds_.maxY + 1; ++y) {
+            const float h = height({x, y, 0});
+            if (h != 0 && check({x, y, 0}, 0, kWallFlags, nullptr)) {
+                steps += static_cast<std::int32_t>(std::nearbyint(std::fabs(h) / kScale));
+            }
+        }
+    }
+    return steps;
+}
+
+void TerrainEdit::flattenLot() {
+    for (std::int32_t x = bounds_.minX; x <= bounds_.maxX + 1; ++x) {
+        for (std::int32_t y = bounds_.minY; y <= bounds_.maxY + 1; ++y) {
+            const TerrainCorner c{x, y, 0};
+            if (height(c) != 0 && check(c, 0, kWallFlags, nullptr)) {
+                putCorner(c, 0);
+            }
+        }
+    }
+}
+
 bool TerrainEdit::flattenDiamond(const TerrainCorner& from, const TerrainCorner& to, float h, std::uint32_t style, std::vector<TerrainRefusal>& refusals) {
     const std::int32_t dx = to.x - from.x, dy = to.y - from.y;
     if (std::abs(dx) == std::abs(dy)) {

@@ -78,6 +78,7 @@
 #include "content/stair_plan.hpp"
 #include "content/cliff_paint.hpp"
 #include "content/seabed_paint.hpp"
+#include "content/paint_brush.hpp"
 #include "content/terrain_brush.hpp"
 #include "content/terrain_edit.hpp"
 #include "content/wall_manager.hpp"
@@ -517,11 +518,11 @@ private:
     void closeMessage();
     std::optional<ts2::tga::Pixels> framedPicture(const std::optional<ts2::tga::Pixels>& picture);
     // Whether one of the game's dialogs is open over the lot or the neighborhood: the quit box, an
-    // object error, the naming dialog, the phone book, the type picker, the appearance editor, a
+    // object error, the Flatten Lot question, the naming dialog, the phone book, the type picker, the appearance editor, a
     // message box, the "Saving Lot" box, a pack's Welcome dialog, the college dialogs, a placed
     // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
-        return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
+        return quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
                aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
@@ -2539,6 +2540,13 @@ private:
     void placeLevelAnchor(const std::array<float, 2>& at);
     std::int32_t levelCost(const PlatformCorner& from, const PlatformCorner& to);
     void applyLevel(const PlatformCorner& from, const PlatformCorner& to, std::int32_t cost);
+    // Pays for corners the tools moved and keeps them as one undo step.
+    void keepLevelled(ts2::content::TerrainChanges changes, std::int32_t cost);
+    // Terrain's Flatten Lot button asks first, and yes puts the whole lot at street level as one step.
+    void askFlattenLot();
+    void answerFlattenLot(bool yes);
+    std::string cantAffordText();
+    app::DialogBox flattenAsk_;
     // Undo puts the levelled corners back (`in` false) and redo levels them again.
     void toggleLevelled(std::uint32_t id, bool in);
     void terrainLevelled();
@@ -2552,7 +2560,12 @@ private:
     std::string levelSize_;
     std::shared_ptr<ts2::scene::PlayingEffect> levelAnchor_, levelMarker_;
     app::CostLabels levelLabels_;
-    std::vector<ts2::content::TerrainChanges> levelled_;  // each stroke's corners, by the id the history holds
+    // Each stroke's corners or paints, by the id the history holds.
+    struct TerrainStroke {
+        ts2::content::TerrainChanges corners;
+        ts2::content::PaintChanges paints;
+    };
+    std::vector<TerrainStroke> levelled_;
     // Build mode's sculpt brush tool (game_sculpt_tool.cpp): Elevation's raise, lower and smooth brushes
     // and the water tool.
     // While the button is held the brush works on the ground round the mouse every tenth of a second,
@@ -2563,6 +2576,9 @@ private:
     void sculptDab();
     // Shows placement error `code` at a point in the terrain grid's x and y.
     void sculptTip(int code, const std::array<float, 2>& at);
+    void showTerrainTip(int code, const std::array<float, 2>& at, int storey);
+    // A point of the scene in the terrain grid's x and y.
+    std::array<float, 2> terrainPoint(const std::array<float, 3>& point) const;
     std::optional<std::array<float, 2>> sculptScreenMouse_;  // the mouse in the window, while it is over the lot
     std::optional<std::array<float, 2>> sculptPoint_;        // the mouse in the terrain grid's x and y
     int sculptStorey_ = 1;
@@ -2580,6 +2596,33 @@ private:
     std::shared_ptr<ts2::scene::PlayingEffect> sculptMarker_;
     std::string sculptMarkerName_;
     std::uint32_t sculptSound_ = 0;
+    // Build mode's terrain paint tool (game_ground_paint_tool.cpp). While the button is held the paint
+    // chosen in Terrain's Grass goes on the ground round the mouse, or with Ctrl every paint there but
+    // the cliff wears off. The stroke is paid and kept in the history on release.
+    void updateGroundPaintTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray);
+    void groundPaintButton(bool down);
+    void groundPaintDab();
+    void stopGroundPaintTool();
+    // The ground's paints changed: they are drawn again and steps sound by them.
+    void groundPainted();
+    struct GroundPaintTool {
+        std::optional<std::array<float, 2>> mouse;  // in the window, while it is over the lot
+        std::optional<std::array<float, 2>> point;  // in the terrain grid's x and y
+        int storey = 1;
+        bool picked = false;  // a paint was just picked, which sets the brush size back to small
+        bool held = false;
+        bool tipShown = false;
+        int size = 0;  // small, medium or large
+        std::uint64_t nextDab = 0;
+        double units = 0;  // the paint points the stroke has worked on
+        std::int32_t cost = 0;
+        ts2::content::PaintChanges changes;
+        std::optional<ts2::content::BrushImage> brush;
+        std::shared_ptr<ts2::scene::PlayingEffect> marker;
+        std::string markerName;
+        std::uint32_t sound = 0;
+    };
+    GroundPaintTool groundPaint_;
     // The staircases built, for undo: their pieces and the ground corners they levelled.
     struct BuiltStairs {
         std::vector<std::uint32_t> pieces;

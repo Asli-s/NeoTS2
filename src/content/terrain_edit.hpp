@@ -127,6 +127,12 @@ public:
     bool flattenDiamond(const TerrainCorner& a, const TerrainCorner& b, float h, std::uint32_t style, std::vector<TerrainRefusal>& refusals);
     // The floor tool's levelling: every corner of the box from `a` to `b` goes to `h` where the check allows.
     void flattenFloorBox(const TerrainCorner& a, const TerrainCorner& b, float h);
+    // Flatten Lot: how many terrain steps the ground corners that may go to street level (height 0) move
+    // in all, each corner rounded by itself, a half to the even one. The tool's price is paid per step.
+    std::int32_t flattenLotSteps() const;
+    // Puts those corners at street level, one by one, so a corner may free or block the next. Refused
+    // corners stay as they are.
+    void flattenLot();
     // Refused (error 0x46) when every side of the section that is on the lot has a pool one storey down.
     bool overPool(const WallSegment& section, std::vector<TerrainRefusal>& refusals) const;
     // The game's checks of building `section` once its ground is levelled. Returns false when refused,

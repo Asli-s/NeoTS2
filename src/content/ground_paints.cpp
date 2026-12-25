@@ -23,25 +23,43 @@ bool sameName(std::string_view a, std::string_view b) {
 } // namespace
 
 GroundPaints::GroundPaints(Lot& lot) {
+    const auto ids = open(lot, {kPaintNames.begin(), kPaintNames.end()});
+    std::ranges::copy(ids, ids_.begin());
+}
+
+GroundPaints::GroundPaints(Lot& lot, const std::string& paint) {
+    const auto ids = open(lot, paint.empty() ? std::vector<std::string>{} : std::vector{paint});
+    if (points_ == nullptr) {
+        return;
+    }
+    const auto& names = lot.terrainTextures->paints;
+    for (std::size_t i = 0; i < kPaintNames.size(); ++i) {
+        const auto at = std::ranges::find_if(names, [&](const std::string& n) { return sameName(n, kPaintNames[i]); });
+        ids_[i] = at != names.end() ? static_cast<std::size_t>(at - names.begin()) : kNoId;
+    }
+    brush_ = ids.empty() ? kNoId : ids.front();
+}
+
+std::vector<std::size_t> GroundPaints::open(Lot& lot, const std::vector<std::string>& wanted) {
     const auto found = lot.flatGrids.find(kByteListGridInstance);
     if (!lot.terrainTextures || found == lot.flatGrids.end() || found->second.elementSize != kPaintsPerPoint) {
-        return;
+        return {};
     }
     auto& grid = found->second;
     auto& names = lot.terrainTextures->paints;
-    std::array<std::size_t, kGroundPaints> ids{};
+    std::vector<std::size_t> ids(wanted.size());
     std::size_t added = 0;
-    for (std::size_t i = 0; i < kPaintNames.size(); ++i) {
-        const auto at = std::ranges::find_if(names, [&](const std::string& n) { return sameName(n, kPaintNames[i]); });
+    for (std::size_t i = 0; i < wanted.size(); ++i) {
+        const auto at = std::ranges::find_if(names, [&](const std::string& n) { return sameName(n, wanted[i]); });
         ids[i] = at != names.end() ? static_cast<std::size_t>(at - names.begin()) : names.size() + added++;
     }
     // Every paint has its map in the instances before the points' own grid.
     if (names.size() + added > kByteListGridInstance - kFirstPaintMapInstance) {
-        return;
+        return {};
     }
-    for (std::size_t i = 0; i < kPaintNames.size(); ++i) {
+    for (std::size_t i = 0; i < wanted.size(); ++i) {
         if (ids[i] >= names.size()) {
-            names.emplace_back(kPaintNames[i]);
+            names.push_back(wanted[i]);
         }
     }
     for (std::size_t n = 0; n < names.size(); ++n) {
@@ -52,10 +70,10 @@ GroundPaints::GroundPaints(Lot& lot) {
         const bool fits = map->second.elementSize == 1 && map->second.width == grid.width && map->second.height == grid.height;
         maps_.push_back(fits ? &map->second.elements : nullptr);
     }
-    ids_ = ids;
     width_ = grid.width;
     height_ = grid.height;
     points_ = &grid.elements;
+    return ids;
 }
 
 bool GroundPaints::fits(std::int32_t columns, std::int32_t rows) const {
@@ -101,6 +119,68 @@ void GroundPaints::evenOut(std::int32_t x, std::int32_t y) {
         }
     }
     dropUnseen(cell);
+}
+
+void GroundPaints::brush(std::int32_t x, std::int32_t y, std::uint8_t amount) {
+    const std::size_t cell = cellAt(x, y);
+    if (auto* own = strength(cell, brush_)) {
+        lower(cell, brush_, 1);
+        auto& now = listed(cell, brush_, *own);
+        now = static_cast<std::uint8_t>(std::min(255, now + amount));
+    }
+}
+
+void GroundPaints::weaken(std::int32_t x, std::int32_t y, std::uint8_t amount) {
+    lower(cellAt(x, y), idOf(GroundPaint::Cliff), amount);
+}
+
+bool GroundPaints::painted(std::int32_t x, std::int32_t y) const {
+    const auto point = at(x, y);
+    return std::ranges::any_of(point.strengths, [](std::uint8_t s) { return s > 0; });
+}
+
+GroundPaints::Point GroundPaints::at(std::int32_t x, std::int32_t y) const {
+    const std::size_t cell = cellAt(x, y);
+    Point point;
+    for (std::size_t s = 0; points_ != nullptr && s < kPaintsPerPoint; ++s) {
+        const auto* own = strength(cell, slots(cell)[s]);
+        point.paints[s] = slots(cell)[s];
+        point.strengths[s] = own != nullptr ? *own : std::uint8_t{0};
+    }
+    return point;
+}
+
+void GroundPaints::put(std::int32_t x, std::int32_t y, const Point& point) {
+    if (points_ == nullptr || x < 0 || y < 0 || static_cast<std::uint32_t>(x) >= width_ || static_cast<std::uint32_t>(y) >= height_) {
+        return;
+    }
+    const std::size_t cell = cellAt(x, y);
+    for (std::size_t s = 0; s < kPaintsPerPoint; ++s) {
+        if (auto* gone = strength(cell, slots(cell)[s])) {
+            *gone = 0;
+        }
+    }
+    for (std::size_t s = 0; s < kPaintsPerPoint; ++s) {
+        slots(cell)[s] = point.paints[s];
+        if (auto* own = strength(cell, point.paints[s])) {
+            *own = point.strengths[s];
+        }
+    }
+}
+
+// Takes `amount` from every paint at a point but `kept`, and drops those with nothing left.
+void GroundPaints::lower(std::size_t cell, std::size_t kept, std::uint8_t amount) const {
+    for (std::size_t s = kPaintsPerPoint; s-- > 0;) {
+        const std::uint8_t id = slots(cell)[s];
+        auto* own = strength(cell, id);
+        if (id == kept || own == nullptr) {
+            continue;
+        }
+        *own = static_cast<std::uint8_t>(*own > amount ? *own - amount : 0);
+        if (*own == 0) {
+            dropSlot(cell, s);
+        }
+    }
 }
 
 std::uint8_t* GroundPaints::strength(std::size_t cell, std::size_t id) const {

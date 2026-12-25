@@ -1829,6 +1829,8 @@ void LotUi::showCatalogs(LotLife& life) {
         // A panel and no catalog.
     } else if (mode_ == Mode::Build && elevationOpen()) {
         showElevationCatalog(buildPanel_.grid());
+    } else if (groundPaintsOpen()) {
+        showGroundPaintCatalog(buildPanel_.grid());
     } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Objects) {
         showCatalog(life, buildPanel_.grid());
     } else if (mode_ == Mode::Build) {
@@ -1859,6 +1861,7 @@ void LotUi::loadWallTools() {
     loadAwningKinds(scripts);
     loadRoofKinds(scripts);
     loadElevationTools(scripts);
+    loadGroundPaints();
     if (scripts.wallTextFile.empty()) {
         return;
     }
@@ -2212,6 +2215,61 @@ void LotUi::showElevationCatalog(CatalogGrid& grid) {
     grid.showPictures([&](std::uint32_t id) -> const ts2::tga::Pixels* {
         return valid(id) && elevationTools_[id - 1].text.picture ? &*elevationTools_[id - 1].text.picture : nullptr;
     });
+}
+
+void LotUi::loadGroundPaints() {
+    groundPaints_ = ts2::content::loadGroundPaints(products_);
+    groundPaintChosen_ = 0;
+    std::vector<std::uint32_t> ids;
+    for (std::size_t i = 0; i < groundPaints_.size(); ++i) {
+        ids.push_back(static_cast<std::uint32_t>(i + 1));
+    }
+    buildPanel_.setGroundPaints(std::move(ids));
+}
+
+void LotUi::showGroundPaintCatalog(CatalogGrid& grid) {
+    constexpr int kPicturesPerFrame = 4;
+    const auto valid = [&](std::uint32_t id) { return id >= 1 && id <= groundPaints_.size(); };
+    // The paint picked on opening the catalog, or clicked, starts the tool.
+    if (const auto first = grid.takeFirstPicked(); first && valid(*first)) {
+        groundPaintChosen_ = *first - 1;
+        groundPaintPicked_ = true;
+    }
+    if (const auto chosen = grid.takeChosen(); chosen && valid(*chosen)) {
+        groundPaintChosen_ = *chosen - 1;
+        groundPaintPicked_ = true;
+        const auto& paint = groundPaints_[groundPaintChosen_];
+        grid.showDescription({paint.name, fundsText(paint.price), paint.description, "", groundPaintPicture(groundPaintChosen_, kDescriptionPictureSide)});
+    }
+    grid.choose(static_cast<std::uint32_t>(groundPaintChosen_ + 1));
+    int budget = kPicturesPerFrame;
+    grid.showPictures([&](std::uint32_t id) -> const ts2::tga::Pixels* {
+        if (!valid(id) || (!groundPaintImages_.contains({id - 1, kCoveringPictureSide}) && budget-- <= 0)) {
+            return nullptr;
+        }
+        return groundPaintPicture(id - 1, kCoveringPictureSide);
+    });
+}
+
+const ts2::tga::Pixels* LotUi::groundPaintPicture(std::size_t paint, std::uint32_t side) {
+    constexpr std::uint32_t kMaxPictureSide = 512;
+    auto it = groundPaintImages_.find({paint, side});
+    if (it == groundPaintImages_.end()) {
+        if (!coveringPictures_) {
+            coveringPictures_.emplace(coveringThumbnailsFile_);
+        }
+        const std::string& name = groundPaints_[paint].texture;
+        std::optional<ts2::tga::Pixels> picture;
+        if (const auto image = coveringPictures_->groundPaintPicture(name, kMaxPictureSide)) {
+            picture = fitted(*image, side, side);
+        } else if (const auto texture = groundTextures_ ? groundTextures_(name) : std::nullopt) {
+            const auto drawn = ts2::content::coveringThumbnail(*texture, ts2::content::CoveringKind::Floor);
+            coveringPictures_->storeGroundPaint(name, drawn);
+            picture = fitted(drawn, side, side);
+        }
+        it = groundPaintImages_.emplace(std::pair{paint, side}, std::move(picture)).first;
+    }
+    return it->second ? &*it->second : nullptr;
 }
 
 std::optional<LotUi::ElevationChoice> LotUi::elevationChoice() const {

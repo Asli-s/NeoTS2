@@ -25,7 +25,7 @@ namespace ts2::content {
 
 namespace {
 
-constexpr std::uint32_t kPatternProperties = 0xCCA8E925;
+constexpr std::uint32_t kPatternProperties = 0xCCA8E925, kGroundPaintProperties = 0x4DCADB7E;
 // Property sets are small. A larger one is broken and left out.
 constexpr std::size_t kMostPropertyBytes = 64 * 1024;
 // The game ships about 2,300 patterns. Far more is a broken install, and the rest are left out.
@@ -97,10 +97,28 @@ std::string lowered(std::string s) {
     return s;
 }
 
+// Gives `use` each terrain paint set in the Downloads.
+template <class Use>
+void eachCustomGroundPaint(const Use& use) {
+    ResourceIndex downloads;
+    addDownloads(downloads);
+    for (const auto& r : downloads.resources()) {
+        if (r.entry.key.type != kGroundPaintProperties || r.entry.size > kMostPropertyBytes) {
+            continue;
+        }
+        try {
+            if (const auto data = downloads.read(r); data.size() <= kMostPropertyBytes) {
+                use(propset::parse(data));
+            }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("terrain paints: a custom one that can't be read is left out: ") + ex.what());
+        }
+    }
+}
+
 } // namespace
 
 void addGroundSounds(const std::vector<Product>& products, std::map<std::string, std::string>& sounds) {
-    constexpr std::uint32_t kGroundPaintProperties = 0x4DCADB7E;
     const auto add = [&](const std::map<std::string, std::string>& set) {
         if (std::string name = lowered(text(set, "texturetname")); !name.empty() && sounds.size() < kMostCoverings) {
             sounds.insert_or_assign(std::move(name), lowered(text(set, "soundsuffix")));
@@ -122,20 +140,7 @@ void addGroundSounds(const std::vector<Product>& products, std::map<std::string,
             }
         }
     }
-    ResourceIndex downloads;
-    addDownloads(downloads);
-    for (const auto& r : downloads.resources()) {
-        if (r.entry.key.type != kGroundPaintProperties || r.entry.size > kMostPropertyBytes) {
-            continue;
-        }
-        try {
-            if (const auto data = downloads.read(r); data.size() <= kMostPropertyBytes) {
-                add(propset::parse(data));
-            }
-        } catch (const std::exception& ex) {
-            diag::warnOnce(std::string("ground sounds: a custom terrain paint that can't be read is left out: ") + ex.what());
-        }
-    }
+    eachCustomGroundPaint(add);
 }
 
 std::vector<Covering> loadCoverings(const std::vector<Product>& products, bool hidden) {
@@ -307,6 +312,42 @@ std::vector<CatalogFence> loadRoofPatterns(const std::vector<Product>& products,
     catalogSort(all, [](const CatalogFence& f) { return f.price; });
     std::erase_if(all, [](const CatalogFence& f) { return !f.listed; });
     return all;
+}
+
+std::vector<CatalogGroundPaint> loadGroundPaints(const std::vector<Product>& products) {
+    // The game ships 37. Far more is a broken install, and the rest are left out.
+    constexpr std::size_t kMostPaints = 10000;
+    std::vector<CatalogGroundPaint> out;
+    const auto add = [&](const std::map<std::string, std::string>& set) {
+        CatalogGroundPaint paint{text(set, "name"), text(set, "description"), text(set, "texturetname"),
+                                 static_cast<int>(std::clamp(number(set, "cost", 0), 0ll, 1'000'000ll))};
+        if (!paint.texture.empty() && number(set, "showincatalog", 1) != 0 && number(set, "deprecated", 0) == 0 && out.size() < kMostPaints) {
+            out.push_back(std::move(paint));
+        }
+    };
+    eachCustomGroundPaint(add);
+    for (const auto& folder : newestPatternPackages(products)) {
+        for (const auto& path : folder) {
+            try {
+                dbpf::Package package{path};
+                std::vector<const dbpf::IndexEntry*> sets;
+                for (const auto& e : package.entries()) {
+                    if (e.key.type == kGroundPaintProperties) {
+                        sets.push_back(&e);
+                    }
+                }
+                std::stable_sort(sets.begin(), sets.end(), [](const auto* a, const auto* b) { return a->offset < b->offset; });
+                for (const auto* e : sets) {
+                    if (const auto set = properties(package, *e)) {
+                        add(*set);
+                    }
+                }
+            } catch (const std::exception& ex) {
+                diag::warnOnce(std::string("terrain paints: a pattern package that can't be read is left out: ") + ex.what());
+            }
+        }
+    }
+    return out;
 }
 
 std::string coveringPictureName(std::uint32_t guid) {

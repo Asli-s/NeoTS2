@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "game_shared.hpp"
 
 #include "placement_errors.hpp"
 #include "wall_tool.hpp"
@@ -159,6 +160,12 @@ void Game::updateLevelTool(std::span<const std::uint8_t> shown, const std::optio
     levelLabels_.show(screen_, levelCost_, !lotLife_->canPay(levelCost_), levelSize_, lotMouseUi_[0], lotMouseUi_[1]);
 }
 
+std::string Game::cantAffordText() {
+    constexpr std::uint32_t kUiText = 0x7FA7DC7C;  // string id, leakcheck: ok
+    constexpr int kCantAfford = 0x16;
+    return app::placementErrorText([&](std::uint32_t table, std::uint32_t line) { return screen_.data().text(kUiText, table << 16 | line); }, kCantAfford, 0, 0);
+}
+
 void Game::levelButton(bool down) {
     if (!lotLife_ || !lotContent_) {
         return;
@@ -199,10 +206,7 @@ void Game::levelButton(bool down) {
     const PlatformCorner end = levelHover_.value_or(start);
     const std::int32_t cost = levelCost(start, end);
     if (!lotLife_->canPay(cost)) {
-        constexpr std::uint32_t kUiText = 0x7FA7DC7C;  // string id, leakcheck: ok
-        constexpr int kCantAfford = 0x16;
-        const std::string text = app::placementErrorText(
-            [&](std::uint32_t table, std::uint32_t line) { return screen_.data().text(kUiText, table << 16 | line); }, kCantAfford, 0, 0);
+        const std::string text = cantAffordText();
         if (!text.empty()) {
             showWorldTip(text, lotLife_->scenePointAt(static_cast<float>(end.x), static_cast<float>(end.y), end.level + 1, lot_));
         }
@@ -244,10 +248,14 @@ void Game::applyLevel(const PlatformCorner& from, const PlatformCorner& to, std:
             }
         }
     }
+    keepLevelled(std::move(changes), cost);
+}
+
+void Game::keepLevelled(ts2::content::TerrainChanges changes, std::int32_t cost) {
     if (changes.empty()) {
         return;
     }
-    levelled_.push_back(std::move(changes));
+    levelled_.push_back({std::move(changes), {}});
     buyHand_.recordTerrain(static_cast<std::uint32_t>(levelled_.size() - 1), cost);
     lotLife_->handPay(cost);
     if (cost != 0) {
@@ -256,12 +264,51 @@ void Game::applyLevel(const PlatformCorner& from, const PlatformCorner& to, std:
     terrainLevelled();
 }
 
+void Game::askFlattenLot() {
+    // String ids, leakcheck: ok
+    constexpr std::uint32_t kUiText = 0x7FA7DC7C, kAsk = 0x0099000C, kYes = 0x008E0003, kNo = 0x008E0004;  // leakcheck: ok
+    auto& data = screen_.data();
+    flattenAsk_.open(screen_, uiWidth_, uiHeight_, {}, data.text(kUiText, kAsk), {{kYesButton, data.text(kUiText, kYes)}, {kNoButton, data.text(kUiText, kNo)}},
+                     nullptr);
+}
+
+void Game::answerFlattenLot(bool yes) {
+    flattenAsk_.close(screen_);
+    if (!yes || !lotLife_ || !lotContent_) {
+        return;
+    }
+    ts2::content::TerrainChanges changes;
+    auto edit = levelEdit(changes);
+    const std::int32_t cost = buildFree() ? 0 : edit.flattenLotSteps() * lotUi_.levelPrice();
+    if (!lotLife_->canPay(cost)) {
+        // The message stands on the floor in the middle of the view.
+        const auto ray = screenRay(orbit_.camera(), width_, height_, static_cast<float>(width_) / 2, static_cast<float>(height_) / 2);
+        const auto floor = app::BuyHand::floorPoint(lot_, lotVisible_, lotPicker_, orbit_.camera().eye, ray, lot_.groundLevel, lotContent_.get(), true);
+        const std::string text = cantAffordText();
+        if (floor && !text.empty()) {
+            showWorldTip(text, floor->point);
+        }
+        return;
+    }
+    edit.flattenLot();
+    keepLevelled(std::move(changes), cost);
+    if (audio_) {
+        (void)audio_->playUi("ui_flatten_lot");
+    }
+}
+
 void Game::toggleLevelled(std::uint32_t id, bool) {
     if (!lotContent_ || id >= levelled_.size()) {
         return;
     }
     stopLevelTool();
-    levelled_[id].toggle(*lotContent_);
+    auto& change = levelled_[id];
+    if (!change.paints.empty()) {
+        change.paints.toggle(*lotContent_);
+        groundPainted();
+        return;
+    }
+    change.corners.toggle(*lotContent_);
     terrainLevelled();
 }
 

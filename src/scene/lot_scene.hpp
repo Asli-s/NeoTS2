@@ -76,6 +76,9 @@ void rebuildLotGround(SceneBuilder& builder, const content::Lot& lot, const Ligh
 // Moves the lot ground's points (see Scene::lotGround) to the lot's corner heights and returns the
 // meshes changed. With `runs`, also the moved vertices as (first, count) runs, the same in each mesh.
 std::vector<std::size_t> moveLotGround(Scene& scene, const content::Lot& lot, std::vector<std::pair<std::uint32_t, std::uint32_t>>* runs = nullptr);
+// Gives the lot's ground (see Scene::lotGround) the lot's paint strengths where it is drawn with whole
+// paints (see rebuildLotGround), and returns the changed vertices as (first, count) runs.
+std::vector<std::pair<std::uint32_t, std::uint32_t>> repaintLotGround(Scene& scene, const content::Lot& lot);
 // Lays the Buy and Build grid of the lot's ground (see Scene::lotGround) on the quarter tiles that
 // have no floor now, as the game does. Returns the grid mesh, or -1 when the lot has none.
 int regridLotGround(Scene& scene, const content::Lot& lot);

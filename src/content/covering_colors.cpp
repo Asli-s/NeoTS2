@@ -31,6 +31,10 @@ constexpr std::uint32_t kAnyGroup = 0xFFFFFFFF;  // the group every cached pictu
 constexpr std::uint32_t kPlatformThumbnail = 0x2C43CBD4;
 // A fence arch's picture, filed under its id in fencearches.txt.
 constexpr std::uint32_t kFenceArchThumbnail = 0x2C30E040;
+// A terrain paint's picture, filed under its texture's name.
+constexpr std::uint32_t kGroundPaintThumbnail = 0xEC3126C4;
+constexpr std::array kThumbnails{kFloorThumbnail,    kWallThumbnail,   kFenceThumbnail,    kRoofPatternThumbnail, kFireplaceThumbnail, kStaircaseThumbnail,
+                                 kAwningThumbnail,   kDormerThumbnail, kPlatformThumbnail, kFenceArchThumbnail,   kGroundPaintThumbnail};
 
 std::array<std::uint32_t, 256> table(std::uint32_t polynomial, int width) {
     std::array<std::uint32_t, 256> t{};
@@ -138,9 +142,7 @@ CoveringColors::CoveringColors(const std::filesystem::path& thumbnails) : file_(
         const auto& entries = package_.emplace(thumbnails).entries();
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& k = entries[i].key;
-            if (k.type == kFloorThumbnail || k.type == kWallThumbnail || k.type == kFenceThumbnail || k.type == kFireplaceThumbnail ||
-                k.type == kStaircaseThumbnail || k.type == kPlatformThumbnail || k.type == kFenceArchThumbnail ||
-                k.type == kRoofPatternThumbnail || k.type == kAwningThumbnail) {
+            if (std::ranges::find(kThumbnails, k.type) != kThumbnails.end()) {
                 index_.emplace(std::pair{k.type, (static_cast<std::uint64_t>(k.instanceHigh) << 32) | k.instance}, i);
             }
         }
@@ -218,6 +220,10 @@ std::optional<tga::Pixels> CoveringColors::platformPicture(std::int32_t key, std
     return cached(kPlatformThumbnail, static_cast<std::uint32_t>(key), maxSide);
 }
 
+std::optional<tga::Pixels> CoveringColors::groundPaintPicture(const std::string& texture, std::uint32_t maxSide) {
+    return texture.empty() ? std::nullopt : image(kGroundPaintThumbnail, texture, nameHash32(texture), maxSide);
+}
+
 std::optional<tga::Pixels> CoveringColors::cached(std::uint32_t type, std::uint64_t instance, std::uint32_t maxSide) {
     const auto found = index_.find({type, instance});
     if (found == index_.end() || !package_) {
@@ -251,6 +257,10 @@ bool CoveringColors::storeDormer(std::uint32_t style, const tga::Pixels& picture
 
 bool CoveringColors::storePlatform(std::int32_t key, const tga::Pixels& picture) {
     return append({kPlatformThumbnail, kAnyGroup, static_cast<std::uint32_t>(key), 0}, picture);
+}
+
+bool CoveringColors::storeGroundPaint(const std::string& texture, const tga::Pixels& picture) {
+    return !texture.empty() && append({kGroundPaintThumbnail, kAnyGroup, nameHash32(texture), nameHash24(texture)}, picture);
 }
 
 bool CoveringColors::append(const dbpf::ResourceKey& key, const tga::Pixels& picture) {

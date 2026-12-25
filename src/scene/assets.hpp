@@ -2,6 +2,7 @@
 
 #include "content/build_scripts.hpp"
 #include "content/cliff_paint.hpp"
+#include "content/paint_brush.hpp"
 #include "content/lighting.hpp"
 #include "content/seabed_paint.hpp"
 #include "content/user_props.hpp"
@@ -227,6 +228,8 @@ public:
     const content::SeabedRules& seabedRules() const { return seabedRules_; }
     // How steep ground is painted, from the same file.
     const content::CliffRules& cliffRules() const { return cliffRules_; }
+    // How the terrain paint brush works, from the same file.
+    const content::PaintBrushRules& paintBrushRules() const { return paintBrushRules_; }
 
     // Names of every material in the Sims3D packages (for finding doors' and windows' wall masks).
     const std::vector<std::string>& materialNames() const { return materialNames_; }
@@ -356,6 +359,7 @@ private:
     terrainwater::AlphaCurve waterAlphaCurve_;
     content::SeabedRules seabedRules_;
     content::CliffRules cliffRules_;
+    content::PaintBrushRules paintBrushRules_;
     std::map<std::uint32_t, std::string> patternsByGuid_;
     std::map<std::uint32_t, Fence> fences_;
     std::map<std::uint32_t, RoofPattern> roofPatterns_;

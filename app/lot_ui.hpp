@@ -79,6 +79,7 @@ public:
         coveringsAhead_ = {};
         fencesAhead_ = {};
         coveringImages_.clear();
+        groundPaintImages_.clear();
         fenceImages_.clear();
         coveringThumbnailsFile_ = userFolder / "Thumbnails" / "BuildModeThumbnails.package";
     }
@@ -86,6 +87,10 @@ public:
     // the catalog pictures that aren't cached.
     void setCoveringTextures(std::function<std::optional<ts2::tga::Pixels>(std::uint32_t guid, bool wall)> textures) {
         coveringTextures_ = std::move(textures);
+    }
+    // The same for a terrain paint's texture by its name.
+    void setGroundTextures(std::function<std::optional<ts2::tga::Pixels>(const std::string& texture)> textures) {
+        groundTextures_ = std::move(textures);
     }
     GraphicsOptionsPanel& graphicsOptions() { return graphicsOptions_; }
     AudioOptionsPanel& audioOptions() { return audioOptions_; }
@@ -269,7 +274,7 @@ public:
         }
         buying_ = buying;
     }
-    enum class Tool { Hand, Design, Eyedropper, Sledgehammer, Wall, Floor, WallPaint, Stairs, Platform, GardenPlot, Awning, Roof, RoofPattern, AutoRoof, RoofAngle, Level, Sculpt, ForSale };
+    enum class Tool { Hand, Design, Eyedropper, Sledgehammer, Wall, Floor, WallPaint, Stairs, Platform, GardenPlot, Awning, Roof, RoofPattern, AutoRoof, RoofAngle, Level, Sculpt, GroundPaint, ForSale };
     // The tool in use, whose button shows pressed.
     void setTool(Tool tool) { tool_ = tool; }
     // Build mode's wall tool category, or Miscellaneous on Fences: whether it is open, and whether the
@@ -335,6 +340,8 @@ public:
     std::optional<std::uint32_t> takeRoofPattern() { return std::exchange(roofPatternPicked_, std::nullopt); }
     // The Auto Roof button clicked, once.
     std::optional<BuildPanel::AutoRoofPick> takeAutoRoof() { return buildPanel_.takeAutoRoof(); }
+    // Terrain's Flatten Lot button clicked, once.
+    bool takeFlattenLot() { return buildPanel_.takeFlattenLot(); }
     // The angle the roof angle slider shows, in degrees.
     int roofAngle() const { return buildPanel_.roofAngle(); }
     struct RoofChoice {
@@ -363,6 +370,13 @@ public:
     // The first sculpt brush with `operation`, listed or not, as the Shift swap of raise and lower takes it.
     std::optional<ElevationChoice> sculptBrush(ts2::content::BuildScripts::SculptBrush::Operation operation) const;
     std::int32_t levelPrice() const;
+    // The terrain paints in Terrain's Grass catalog: whether it is open, a paint picked in it (once a
+    // call), which picks the paint tool, and the one chosen. Null when there are none.
+    bool groundPaintsOpen() const { return mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::GroundPaints; }
+    bool takeGroundPaintPicked() { return std::exchange(groundPaintPicked_, false); }
+    const ts2::content::CatalogGroundPaint* groundPaintChoice() const {
+        return groundPaintChosen_ < groundPaints_.size() ? &groundPaints_[groundPaintChosen_] : nullptr;
+    }
     // Terrain's brush size buttons: the size clicked (0 to 2, once a call), and the size shown pressed.
     std::optional<int> takeBrushSize() { return buildPanel_.takeBrushSize(); }
     void setBrushSize(int size) { buildPanel_.setBrushSize(size); }
@@ -602,6 +616,10 @@ private:
     // their catalog text, with their texts and pictures.
     void loadElevationTools(const ts2::content::BuildScripts& scripts);
     void showElevationCatalog(CatalogGrid& grid);
+    void loadGroundPaints();
+    void showGroundPaintCatalog(CatalogGrid& grid);
+    // A terrain paint's catalog picture `side` pixels square, made once. Null when it has no texture.
+    const ts2::tga::Pixels* groundPaintPicture(std::size_t paint, std::uint32_t side);
     // A covering's catalog picture `side` pixels square, made once. Null when none is cached.
     const ts2::tga::Pixels* coveringPicture(std::uint32_t guid, bool wall, std::uint32_t side);
     // An item's ratings as the Buy catalog's description shows them, a line each.
@@ -863,6 +881,11 @@ private:
     std::vector<ElevationChoice> sculptBrushes_;
     std::size_t elevationChosen_ = 0;
     bool elevationPicked_ = false;  // see takeElevationPicked
+    std::vector<ts2::content::CatalogGroundPaint> groundPaints_;  // listed under their index + 1
+    std::size_t groundPaintChosen_ = 0;
+    bool groundPaintPicked_ = false;  // see takeGroundPaintPicked
+    std::function<std::optional<ts2::tga::Pixels>(const std::string&)> groundTextures_;
+    std::map<std::pair<std::size_t, std::uint32_t>, std::optional<ts2::tga::Pixels>> groundPaintImages_;
     std::size_t wallToolChosen_ = 0;
     bool wallToolClicked_ = false;
     bool floorPicked_ = false;           // see takeFloorPicked

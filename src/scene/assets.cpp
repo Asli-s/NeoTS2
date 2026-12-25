@@ -88,6 +88,7 @@ Assets::Assets(const fs::path& install) : id_(nextAssetsId()), scripts_(content:
             waterAlphaCurve_ = terrainwater::readAlphaCurve(text);
             seabedRules_ = content::readSeabedRules(text);
             cliffRules_ = content::readCliffRules(text);
+            paintBrushRules_ = content::readPaintBrushRules(text);
         }
     }
     for (const auto& product : products) {

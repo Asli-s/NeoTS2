@@ -14,6 +14,7 @@
 #include "content/lot_build_save.hpp"
 #include "content/missing_walls.hpp"
 #include "content/cliff_paint.hpp"
+#include "content/paint_brush.hpp"
 #include "content/seabed_paint.hpp"
 #include "formats/terrain.hpp"
 #include "formats/roofs.hpp"
@@ -3204,6 +3205,19 @@ void wallsLevelTheGroundUnderThem() {
     refusals.clear();
     CHECK(!edit.flattenSection({2, 0, 3, 0, 0}, 0.5f, 1, refusals) && !refusals.empty() && refusals.front().code == 0x63);
     CHECK(edit.height({3, 0, 0}) == 0.75f);
+    CHECK(edit.flattenLotSteps() == 258);
+    TerrainChanges flat;
+    TerrainEdit flatten(lot, walls, scripts, {}, flat, std::nullopt);
+    flatten.flattenLot();
+    for (std::int32_t x = 0; x <= 8; ++x) {
+        for (std::int32_t y = 0; y <= 8; ++y) {
+            const bool edge = x == 0 || y == 0 || x == 8 || y == 8;
+            CHECK(flatten.height({x, y, 0}) == (edge ? 0.25f * static_cast<float>(x) : 0.0f));
+        }
+    }
+    CHECK(flatten.height({5, 5, 1}) == 3.0f && flatten.flattenLotSteps() == 0);
+    flat.toggle(lot);
+    CHECK(flatten.height({5, 5, 0}) == 1.25f && flatten.height({5, 5, 1}) == 4.25f && flatten.height({3, 2, 0}) == 0.5f);
 }
 
 void lightBlockersShareSectionsWithWalls() {
@@ -3410,6 +3424,99 @@ void steepGroundIsPaintedAsCliff() {
     ground(grid([](std::int32_t x, std::int32_t) { return x >= 3 ? 3e38f : -3e38f; }));
     (void)cliffs.follow(lot, rules);
     CHECK(paint(1, 10, 10) == 0);
+}
+
+// The terrain paint brush: what it lays, where it won't, what it takes away and what undo puts back.
+void paintBrushWorksAsTheGames() {
+    using namespace ts2::content;
+    constexpr std::uint32_t kSide = 4, kCorners = kSide + 1, kPoints = kSide * 4 + 1;
+    const auto grid = [](const auto& at) {
+        std::vector<std::uint8_t> out(std::size_t{kCorners} * kCorners * 4);
+        for (std::uint32_t y = 0; y < kCorners; ++y) {
+            for (std::uint32_t x = 0; x < kCorners; ++x) {
+                const float v = at(x, y);
+                std::memcpy(&out[(std::size_t{y} * kCorners + x) * 4], &v, 4);
+            }
+        }
+        return out;
+    };
+    Lot lot;
+    lot.worldBounds = WorldBounds{0, 0, 0, kSide - 1, kSide - 1, 0};
+    ts2::array3d::Array3D heights;
+    heights.width = heights.height = kCorners;
+    heights.levels = 1;
+    heights.elementSize = 4;
+    heights.elements = grid([](std::uint32_t, std::uint32_t) { return 0.0f; });
+    lot.grids[kFloorHeightGridInstance] = heights;
+    ts2::array3d::Array3D floors;
+    floors.width = floors.height = kSide;
+    floors.levels = 1;
+    floors.elementSize = 8;
+    floors.elements.assign(std::size_t{kSide} * kSide * 8, 0);
+    lot.grids[kFloorGridInstance] = floors;
+    lot.flatGrids[kWaterHeightGridInstance] = {1, kCorners, kCorners, 4, grid([](std::uint32_t x, std::uint32_t) { return x == 4 ? 1.0f : -1.0f; })};
+    lot.terrainTextures = ts2::terrain::LotTexture{7, kSide, kSide, "canvas", {"terrain-cliff", "grass", "sand", "rock"}};
+    lot.flatGrids[kByteListGridInstance] = {1, kPoints, kPoints, 3, std::vector<std::uint8_t>(std::size_t{kPoints} * kPoints * 3, 0xFF)};
+    for (std::uint32_t n = 0; n < 4; ++n) {
+        lot.flatGrids[kFirstPaintMapInstance + n] = {1, kPoints, kPoints, 1, std::vector<std::uint8_t>(std::size_t{kPoints} * kPoints)};
+    }
+    const auto strength = [&](std::uint32_t n, std::int32_t x, std::int32_t y) { return static_cast<int>(lot.flatGrids.at(kFirstPaintMapInstance + n).byte(x, y)); };
+    const auto listed = [&](std::int32_t x, std::int32_t y) {
+        const auto& e = lot.flatGrids.at(kByteListGridInstance).elements;
+        const std::size_t at = (static_cast<std::size_t>(y) * kPoints + static_cast<std::size_t>(x)) * 3;
+        return std::array<int, 3>{e[at], e[at + 1], e[at + 2]};
+    };
+    const BrushImage image{2, 2, {100, 100, 100, 100}};
+    PaintChanges changes;
+    int paid = 0;
+    const auto pay = [&] { return ++paid > 0; };
+    const auto dab = [&](const std::string& paint, std::int32_t x, std::int32_t y) { return dabPaint(lot, image, {paint, 0.5f, x, y, 1}, pay, changes); };
+
+    const Lot before = lot;
+    CHECK(dab("Grass", 5, 5).changed && strength(1, 5, 5) == 100 && paid > 0);
+    CHECK(lot.terrainTextures->paints.size() == 4);
+    CHECK(dab("sand", 5, 5).changed && strength(1, 5, 5) == 99 && strength(2, 5, 5) == 100);
+    dab("rock", 5, 5);
+    CHECK((listed(5, 5) == std::array<int, 3>{1, 2, 3}) && strength(1, 5, 5) == 98 && strength(2, 5, 5) == 99);
+    dab("moss", 5, 5);
+    CHECK(lot.terrainTextures->paints.size() == 5 && (listed(5, 5) == std::array<int, 3>{4, 2, 3}));
+    CHECK(strength(1, 5, 5) == 0 && strength(4, 5, 5) == 100 && strength(2, 5, 5) == 98);
+    dab("moss", 5, 5);
+    dab("moss", 5, 5);
+    CHECK(strength(4, 5, 5) == 255);
+
+    dab("terrain-cliff", 9, 9);
+    dab("grass", 9, 9);
+    CHECK(strength(0, 9, 9) == 99 && dab("", 9, 9).changed && strength(0, 9, 9) == 99 && strength(1, 9, 9) == 0);
+    CHECK((listed(9, 9) == std::array<int, 3>{0, 255, 255}));
+    paid = 0;
+    CHECK(!dab("", 2, 9).changed && paid == 0);
+
+    const auto after = lot;
+    changes.toggle(lot);
+    CHECK(lot.flatGrids.at(kByteListGridInstance).elements == before.flatGrids.at(kByteListGridInstance).elements);
+    CHECK(strength(0, 9, 9) == 0 && strength(2, 5, 5) == 0 && strength(4, 5, 5) == 0);
+    changes.toggle(lot);
+    CHECK(lot.flatGrids.at(kByteListGridInstance).elements == after.flatGrids.at(kByteListGridInstance).elements);
+    CHECK(strength(4, 5, 5) == 255 && strength(0, 9, 9) == 99);
+
+    // Under water, wholly under a floor and past the lot's last tile no paint goes on.
+    const auto wet = dab("grass", 15, 5);
+    CHECK(!wet.changed && wet.refused && wet.refused->first == 3 && wet.refused->second == 1);
+    auto& laid = lot.grids[kFloorGridInstance].elements;
+    laid[(2 * kSide + 1) * 8] = laid[(2 * kSide + 1) * 8 + 2] = laid[(2 * kSide + 1) * 8 + 4] = 1;
+    CHECK(dab("grass", 10, 6).changed);
+    laid[(2 * kSide + 1) * 8 + 6] = 1;
+    CHECK(!dab("grass", 10, 6).changed);
+    CHECK(!dab("grass", 5, 16).changed && !dab("grass", 5000, 5000).changed);
+    CHECK(!dabPaint(lot, image, {"grass", 0.5f, 5, 9, 1}, [] { return false; }, changes).affordable && strength(1, 5, 9) == 0);
+
+    lot.terrainTextures->paints.resize(kByteListGridInstance - kFirstPaintMapInstance, "full");
+    CHECK(!dab("one more", 5, 9).changed && lot.terrainTextures->paints.size() == kByteListGridInstance - kFirstPaintMapInstance);
+
+    const auto rules = readPaintBrushRules("[PaintBrushParameters]\nPaintBrushStrength=0.5\nPaintBrushApplicationInterval=25\n");
+    CHECK(rules.strength == 0.5f && rules.interval == 25 && readPaintBrushRules("").interval == 100);
+    CHECK(readPaintBrushRules("PaintBrushApplicationInterval=-1e30").interval == 0);
 }
 
 // A wall over a pool's water is refused, one along its edge is not.
@@ -4274,6 +4381,7 @@ std::vector<Test> contentTests() {
         {"light blockers share sections with walls", lightBlockersShareSectionsWithWalls},
         {"walls stay off pool water", wallsStayOffPoolWater},
         {"pools dig the ground and its water", poolsDigTheGroundAndItsWater},
+        {"paint brush works as the game's", paintBrushWorksAsTheGames},
         {"round pool corners keep their rules", roundPoolCornersKeepTheirRules},
         {"digs ponds and paints their beds", digsPondsAndPaintsTheirBeds},
         {"seabed rules come from the install's settings", seabedRulesComeFromTheInstallsSettings},
