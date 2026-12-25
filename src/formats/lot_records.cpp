@@ -526,6 +526,16 @@ std::vector<std::uint8_t> writeShortRecord(std::uint16_t value) {
     return w.take();
 }
 
+std::optional<std::int32_t> readGroupCounter(std::span<const std::uint8_t> data) {
+    return data.size() == 4 ? std::optional(BinaryReader(data).i32()) : std::nullopt;
+}
+
+std::vector<std::uint8_t> writeGroupCounter(std::int32_t value) {
+    BinaryWriter w;
+    w.i32(value);
+    return w.take();
+}
+
 std::optional<KeyedLists> readKeyedLists(std::span<const std::uint8_t> data) {
     return attempt(data, [](Reader& r) {
         r.expect(kKeyedListsType);

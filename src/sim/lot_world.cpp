@@ -958,6 +958,7 @@ std::shared_ptr<const SavedNeighborhood> savedNeighborhood(const content::Neighb
     saved->lotNames = hood.lotNames;
     saved->familyNames = hood.familyNames;
     saved->groupNames = hood.groupNames;
+    saved->nextGroupNumber = hood.nextGroupNumber;
     saved->lotOwners = hood.lotOwners;
     saved->businesses = hood.businesses;
     saved->lotHobbies = hood.lotHobbies;

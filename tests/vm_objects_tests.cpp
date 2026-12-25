@@ -5754,6 +5754,40 @@ void photosAndAlbumsAreOrdered() {
     CHECK(vm.resume(*w.controller).outcome == Outcome::True);
 }
 
+void groupsAreChangedAndPicked() {
+    constexpr std::uint32_t kText = 0x12D;
+    MemoryCodeSource code;
+    code.addStrings(kObjectGroup, kText, {"one", "%d Guests Maximum"});
+    auto manage = dialog(0x20, 0x00);
+    manage.operands[3] = 2;
+    code.add(kObjectGroup, 0x1000, bhav({manage}));
+    code.add(kObjectGroup, 0x1001, bhav({dialog(0x21, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    auto& temps = w.controller->thread.temps;
+    const auto start = [&](std::uint16_t tree) {
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = 3;
+        temps[0] = 11;
+        temps[5] = 6;
+        return vm.run(*w.controller, tree).outcome;
+    };
+    auto& arrays = w.world.find(3)->arrays;
+    arrays = {{1, 2}};
+    CHECK(start(0x1001) == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::False && arrays[0].size() == 2);
+    w.world.setAsksGroups(true);
+    CHECK(start(0x1000) == Outcome::Sleeping && w.world.groupsAsked() != nullptr);
+    CHECK(!w.world.groupsAsked()->picks && w.world.groupsAsked()->limit == 6 && w.world.groupsAsked()->most == "%d Guests Maximum");
+    w.world.answerGroups(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False);
+    CHECK(start(0x1001) == Outcome::Sleeping && w.world.groupsAsked()->picks);
+    w.world.answerGroups(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False && temps[0] == 11 && arrays[0].size() == 2);
+    CHECK(start(0x1001) == Outcome::Sleeping);
+    w.world.answerGroups(ts2::sim::World::PickedGroup{4, {9, 8, 7}});
+    CHECK((vm.resume(*w.controller).outcome == Outcome::True && temps[0] == 4 && arrays[0] == std::vector<std::int16_t>{9, 8, 7}));
+}
+
 void simCheatsChangeTheSelectedSim() {
     using ts2::sim::runCheat;
     constexpr std::uint32_t kReward = 0x51515160, kTile = 0x51515161, kChair = 0x51515162;
@@ -6478,6 +6512,68 @@ void petsAreAdopted() {
     start();
     w.world.answerAdoption(std::nullopt);
     CHECK(vm.resume(*w.controller).outcome == Outcome::False);
+}
+
+void partyGuestsArePicked() {
+    MemoryCodeSource code;
+    Instruction in = dialog(0x07, 0x00);
+    in.operands[3] = 1;
+    in.operands[4] = 2;
+    in.operands[6] = 3;
+    in.operands[10] = 0x14;
+    in.operands[13] = 4;
+    code.add(kObjectGroup, 0x1000, bhav({in}));
+    code.addStrings(kObjectGroup, 0x12D, {"%d Guests Maximum", "Party by $Me", "Neighbors", "Guests"});
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    w.world.find(3)->arrays = {{5, 9, 7}};
+    const auto start = [&] {
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = 3;
+        w.controller->thread.temps[5] = 8;
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(w.world.find(3)->arrays[0].size() == 3);
+    w.world.setAsksSimPicker(true);
+    CHECK(start() == Outcome::Sleeping && w.world.simPickerAsked() != nullptr);
+    const auto asked = *w.world.simPickerAsked();
+    CHECK(asked.title.starts_with("Party by ") && asked.title.find("$") == std::string::npos);
+    CHECK(asked.most == "%d Guests Maximum" && asked.available == "Neighbors" && asked.picked == "Guests" && asked.limit == 8);
+    CHECK((asked.neighbors == std::vector<std::int16_t>{5, 9, 7}));
+    w.world.answerSimPicker(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False && w.world.find(3)->arrays[0].size() == 3);
+    CHECK(start() == Outcome::Sleeping);
+    w.world.answerSimPicker(std::vector<std::int16_t>{7, 5});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK((w.world.find(3)->arrays[0] == std::vector<std::int16_t>{7, 5}));
+}
+
+void aSitterIsPicked() {
+    MemoryCodeSource code;
+    Instruction in = dialog(0x05, 0x00);
+    in.operands[6] = 1;
+    in.operands[13] = 2;
+    code.add(kObjectGroup, 0x1000, bhav({in}));
+    code.addStrings(kObjectGroup, 0x12D, {"Choose a Babysitter...", "Let %s babysit."});
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    w.world.setAsksTypePicker(true);
+    w.world.find(3)->arrays = {{4, 2, 999}};
+    const auto start = [&] {
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = 3;
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping && w.world.typePickerAsked() != nullptr && w.world.typePickerAsked()->sitters);
+    const auto sitters = *w.world.typePickerAsked()->sitters;
+    CHECK(sitters.title == "Choose a Babysitter..." && sitters.caption == "Let %s babysit.");
+    CHECK(sitters.choices.size() == 2 && sitters.choices[0].object == 4 && sitters.choices[1].object == 2);
+    w.world.answerTypePicker(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False && w.world.find(3)->arrays[0].size() == 3);
+    CHECK(start() == Outcome::Sleeping);
+    w.world.answerTypePicker(2u);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && w.world.find(3)->arrays[0] == std::vector<std::int16_t>{2});
 }
 
 // The object type picker (type 0x34, "Call Sim Options") lists the GUIDs array 0 holds in halves,
@@ -8124,6 +8220,7 @@ std::vector<Test> vmObjectTests() {
         {"snapshots ask for a picture", snapshotsAskForAPicture},
         {"camera photos are kept as files", cameraPhotosAreKeptAsFiles},
         {"photos and albums are ordered", photosAndAlbumsAreOrdered},
+        {"groups are changed and picked", groupsAreChangedAndPicked},
         {"cheats change the selected Sim", simCheatsChangeTheSelectedSim},
         {"cheats add choices to a Sim's menu", cheatsAddToASimsMenu},
         {"cheats ask the lot's view to build", buildCheatsAskTheLotsView},
@@ -8143,6 +8240,8 @@ std::vector<Test> vmObjectTests() {
         {"trips on vacation stay there", tripsOnVacationStayThere},
         {"graves move to any neighborhood", gravesMoveToAnyNeighborhood},
         {"object type picker waits for the pick", typePickerWaitsForThePick},
+        {"party guests are picked", partyGuestsArePicked},
+        {"a sitter is picked", aSitterIsPicked},
         {"change appearance waits for the answer", changeAppearanceWaitsForTheAnswer},
         {"failed surgery gives a botched face", failedSurgeryGivesABotchedFace},
         {"plan outfit waits for the answer", planOutfitWaitsForTheAnswer},

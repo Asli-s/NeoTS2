@@ -28,6 +28,7 @@
 #include "sim/route_goals.hpp"
 #include "sim/route_world.hpp"
 #include "sim/shop_prices.hpp"
+#include "sim/sim_groups.hpp"
 #include "sim/simulator_ids.hpp"
 #include "sim/linked_interactions.hpp"
 #include "sim/hood_save.hpp"
@@ -2622,6 +2623,79 @@ void aLotIsPackedAsTheGameDoes() {
         threw = true;
     }
     CHECK(threw && !std::filesystem::exists(target));
+}
+
+void groupsOfSimsAreKept() {
+    constexpr std::size_t kFamily = 0x3D, kSpecies = 0xBA, kGhost = 0x44;
+    const auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    const auto person = [&](std::int16_t id, std::uint32_t guid, std::int16_t family, std::int16_t age) {
+        auto& n = hood->neighbors[id];
+        n.guid = guid;
+        n.personData.assign(0xC8, 0);
+        n.personData[kFamily] = family;
+        n.personData[ts2::sim::kLifeStagePersonData] = age;
+    };
+    person(1, 0xED2FC2F1, 6, 0x13);
+    person(2, 0x4D2E591C, 32766, 0x10);
+    person(3, 0x6D469423, 6, 3);
+    person(4, 0x11111111, 6, 2);
+    person(5, 0x22222222, 6, 0x13);
+    person(6, 0x33333333, 6, 0x13);
+    hood->neighbors[5].personData[kSpecies] = 1;
+    hood->neighbors[6].personData[kGhost] = 1;
+    hood->groupNames = {"Teens", "", "Outing", "Gone"};
+    hood->nextGroupNumber = 4;
+    auto record = std::make_shared<ts2::ngbh::Neighborhood>();
+    const auto half = [](std::uint32_t v) { return static_cast<std::int16_t>(v); };
+    auto& tokens = record->global.singular;
+    tokens.push_back({ts2::sim::SimGroups::kToken, 0, 0, 0, 0,
+                      {14, 1, 3, 3, half(0xC2F1), half(0xED2F), half(0x591C), half(0x4D2E), half(0x1111), half(0x1111)}});
+    tokens.push_back({ts2::sim::SimGroups::kToken, 0, 0, 0, 0, {14, 2, 1, 500, half(0x9423), half(0x6D46)}});
+    tokens.push_back({ts2::sim::SimGroups::kToken, 0, 0, 0, 0, {14, 3, 4, 1, half(0x7777), half(0x7777)}});
+    tokens.push_back({0x1234, 0, 0, 0, 0, {1}});
+    hood->record = record;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    CHECK(ts2::sim::canJoinGroup(world, 1) && ts2::sim::canJoinGroup(world, 3) && !ts2::sim::canJoinGroup(world, 4));
+    CHECK(!ts2::sim::canJoinGroup(world, 5) && !ts2::sim::canJoinGroup(world, 6) && !ts2::sim::canJoinGroup(world, 7));
+    CHECK(ts2::sim::playableNeighbor(world, 1) && !ts2::sim::playableNeighbor(world, 2));
+
+    ts2::sim::SimGroups groups(world);
+    CHECK((groups.namesWith(0xED2FC2F1) == std::vector<std::string>{"Outing"}) && groups.number("Outing") == 1);
+    CHECK(groups.members("Outing")->size() == 2 && groups.members("Teens")->size() == 1 && groups.members("Gone") == nullptr);
+    CHECK(!groups.create("Outing", 0xED2FC2F1) && !groups.create("", 0xED2FC2F1) && groups.create("outing", 0xED2FC2F1));
+    groups.add("outing", 0x6D469423);
+    groups.add("outing", 0x4D2E591C);
+    groups.remove("Outing", 0x4D2E591C);
+    groups.erase("Teens");
+    CHECK((groups.namesWith(0xED2FC2F1) == std::vector<std::string>{"Outing", "outing"}) && groups.number("outing") == 4);
+    CHECK(world.inventory(ts2::sim::InventoryKind::Global, 0)->singular.size() == 4 && world.changedGroupNames().empty());
+
+    groups.store(world);
+    const auto& kept = world.inventory(ts2::sim::InventoryKind::Global, 0)->singular;
+    CHECK(kept.size() == 3 && kept[1]->guid == 0x1234);
+    CHECK((kept[0]->properties == std::vector<std::int16_t>{14, 1, 3, 1, half(0xC2F1), half(0xED2F)}));
+    CHECK((kept[2]->properties ==
+           std::vector<std::int16_t>{14, 4, 1, 3, half(0xC2F1), half(0xED2F), half(0x591C), half(0x4D2E), half(0x9423), half(0x6D46)}));
+    CHECK((world.savedNeighborhood()->groupNames == std::vector<std::string>{"outing", "", "Outing", ""}));
+
+    ts2::dbpf::PackageImage package;
+    const ts2::str::Record names{"Groups", {{1, "Teens", {}}, {1, "", {}}, {1, "Outing", {}}, {1, "Gone", {}}}};
+    package.resources.push_back(ts2::dbpf::storeResource({ts2::types::kStringTable, 0xFFFFFFFF, 0x1F4, 0}, ts2::str::writeRecord(names)));
+    package.dataOrder.push_back(0);
+    CHECK(ts2::sim::hoodsave::saveGroups(package, world) == 2 && package.resources.size() == 2);
+    const auto table = ts2::str::readRecord(ts2::sim::hoodsave::bodyOf(package.resources[0]));
+    CHECK(table && table->name == "Groups" && table->entries.size() == 4 && table->entries[0].value == "outing" && table->entries[2].value == "Outing" &&
+          table->entries[3].value.empty());
+    CHECK(package.resources[1].key.type == ts2::lotrecords::kGroupCounterType &&
+          ts2::lotrecords::readGroupCounter(ts2::sim::hoodsave::bodyOf(package.resources[1])) == 5);
+    CHECK(!ts2::lotrecords::readGroupCounter(std::vector<std::uint8_t>{1, 0}));
+
+    ts2::sim::World other;
+    ts2::sim::SimGroups none(other);
+    CHECK(none.create("Alone", 1));
+    none.store(other);
+    CHECK(other.changedGroupNames().empty());
 }
 
 // A lived-in lot's household is packed with the Sims its records need.
@@ -6146,6 +6220,7 @@ std::vector<Test> simulationTests() {
         {"an empty beach lot stands only at the sea", anEmptyBeachLotStandsOnlyAtTheSea},
         {"a moved beach lot takes the new shore", aMovedBeachLotTakesTheNewShore},
         {"a lot is packed as the game does", aLotIsPackedAsTheGameDoes},
+        {"groups of Sims are kept", groupsOfSimsAreKept},
         {"a household is packed with its relatives", aHouseholdIsPackedWithItsRelatives},
         {"a moved house leaves its Sims for the family trees", aMovedHouseLeavesItsSimsForTheFamilyTrees},
         {"decorations place by the game's rules", decorationsPlaceByTheGameRules},

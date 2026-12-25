@@ -766,6 +766,7 @@ struct SavedNeighborhood {
     std::map<std::uint32_t, std::int32_t> familyLots;  // each family's home lot (FAMI instance -> lot, 0 for none)
     std::map<std::uint32_t, std::string> familyNames;  // and its name
     std::vector<std::string> groupNames;               // the outing groups' names (see content::Neighborhood)
+    std::optional<std::int32_t> nextGroupNumber;       // and the number the next group gets
     std::map<std::int32_t, std::string> neighborhoodNames;  // each neighborhood's name by id
     std::map<std::uint32_t, std::int32_t> familyCurrentLots;   // and the two other lots its FAMI saves
     std::map<std::uint32_t, std::int32_t> familyVacationLots;
@@ -1037,6 +1038,8 @@ public:
     void setNeighborhood(std::shared_ptr<const SavedNeighborhood> hood) {
         hood_ = std::move(hood);
         ownHood_.reset();
+        changedGroupNames_.clear();
+        groupNumberChanged_ = false;
         nextNeighborId_ = !hood_                  ? std::int16_t{1}
                           : hood_->nextNeighborId ? *hood_->nextNeighborId
                           : !hood_->neighborIds.empty() ? static_cast<std::int16_t>(*hood_->neighborIds.rbegin() + 1)
@@ -2454,6 +2457,18 @@ public:
         // caption numbered from 1, 0 for none.
         std::uint32_t textGroup = 0;
         std::uint16_t title = 0, caption = 0;
+        // Someone to stay with the children instead (Dialog type 0x05), answered by their object's id.
+        struct Sitters {
+            struct Choice {
+                std::int16_t object = 0;
+                std::string name;
+                std::int16_t pictureNeighbor = 0;
+                std::uint32_t pictureType = 0;
+            };
+            std::string title, caption;
+            std::vector<Choice> choices;
+        };
+        std::optional<Sitters> sitters = std::nullopt;
     };
     void setAsksTypePicker(bool asks) { asksTypePicker_ = asks; }
     bool asksTypePicker() const { return asksTypePicker_; }
@@ -2468,9 +2483,9 @@ public:
     struct SimPickerRequest {
         std::int16_t asker = 0;
         std::vector<std::int16_t> neighbors;
-        // Texts are entries of string table 0x12D of this group, numbered from 1, 0 for none.
-        std::uint32_t textGroup = 0;
-        std::uint16_t title = 0, available = 0, picked = 0, most = 0;
+        // An empty text keeps the window's own. `most` is the line under the picked list, with %d for the
+        // limit, and is hidden when empty.
+        std::string title, available, picked, most;
         std::int16_t limit = 0;  // the most Sims that can be picked, none when 0 or less
         // A restaurant's menu instead (Dialog type 0x33): the dishes to put on it, answered by their
         // objects' ids.
@@ -2546,6 +2561,31 @@ public:
     const PhotoAlbumRequest* photoAlbumAsked() const { return photoAlbums_.shown(); }
     void answerPhotoAlbum() { photoAlbums_.answer(true); }
     std::optional<bool> takePhotoAlbumAnswer(std::int16_t asker) { return photoAlbums_.take(asker, true); }
+    // "Gather Sims Together in Groups!" (Dialog type 0x20) changes the neighborhood's groups, and
+    // "Group Phone Book" (type 0x21) picks one of the asker's (see SimGroups). OK gives the group
+    // picked, with its number 0 when there is none.
+    struct GroupRequest {
+        std::int16_t asker = 0;
+        bool picks = false;      // the phone book
+        std::int16_t limit = 0;  // the most Sims in a group
+        std::string most;        // the line that tells the limit, with a %d, empty for none
+    };
+    struct PickedGroup {
+        std::int16_t number = 0;
+        std::vector<std::int16_t> members;  // neighbor ids
+    };
+    void setAsksGroups(bool asks) { asksGroups_ = asks; }
+    bool asksGroups() const { return asksGroups_; }
+    void askGroups(GroupRequest request) { groupDialogs_.ask(std::move(request)); }
+    const GroupRequest* groupsAsked() const { return groupDialogs_.shown(); }
+    void answerGroups(std::optional<PickedGroup> picked) { groupDialogs_.answer(std::move(picked)); }
+    std::optional<std::optional<PickedGroup>> takeGroupsAnswer(std::int16_t asker) { return groupDialogs_.take(asker, std::nullopt); }
+    // Sets line `line` (from 1) of the neighborhood's group names, and the number the next group gets.
+    void setGroupName(int line, std::string name);
+    void setNextGroupNumber(std::int32_t number);
+    // The lines set since the neighborhood loaded, and whether the number was.
+    const std::set<int>& changedGroupNames() const { return changedGroupNames_; }
+    bool groupNumberChanged() const { return groupNumberChanged_; }
     // "Trip Planning" (Dialog type 0x45) and the newlyweds' box (0x4C), with the friends who can come.
     struct TripPlanRequest {
         std::int16_t asker = 0;
@@ -3401,6 +3441,10 @@ private:
     bool asksPhotoOrder_ = false;
     DialogQueue<PhotoAlbumRequest, bool> photoAlbums_;
     bool asksPhotoAlbum_ = false;
+    DialogQueue<GroupRequest, std::optional<PickedGroup>> groupDialogs_;
+    bool asksGroups_ = false;
+    std::set<int> changedGroupNames_;
+    bool groupNumberChanged_ = false;
     DialogQueue<NamingRequest, std::optional<NamingAnswer>> namings_;
     bool asksNaming_ = false;
     DialogQueue<NovelRequest, std::optional<NovelPlot>> novels_;

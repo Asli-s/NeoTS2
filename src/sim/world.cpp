@@ -1064,6 +1064,26 @@ SavedNeighborhood& World::ownNeighborhood() {
     return *ownHood_;
 }
 
+void World::setGroupName(int line, std::string name) {
+    if (!hood_ || line < 1) {
+        return;
+    }
+    auto& names = ownNeighborhood().groupNames;
+    const auto at = static_cast<std::size_t>(line - 1);
+    if (names.size() <= at) {
+        names.resize(at + 1);
+    }
+    names[at] = std::move(name);
+    changedGroupNames_.insert(line);
+}
+
+void World::setNextGroupNumber(std::int32_t number) {
+    if (hood_) {
+        ownNeighborhood().nextGroupNumber = number;
+        groupNumberChanged_ = true;
+    }
+}
+
 std::optional<std::int16_t> World::neighborData(std::int16_t neighborId, std::uint16_t field) const {
     const SavedNeighbor* n = neighbor(neighborId);
     if (n == nullptr) {

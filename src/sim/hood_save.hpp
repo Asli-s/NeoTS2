@@ -48,6 +48,7 @@ struct HoodSaveCounts {
     int familyMembers = 0;        // families whose member list changed
     bool familyTies = false;      // the family ties record rewritten
     bool neighborCounter = false; // the counter new neighbor ids start from rewritten
+    int groupNames = 0;           // outing group names written
     int inventories = 0;          // inventories written into the neighborhood record
     int wants = 0;                // wants records written
     int dataTables = 0;           // neighbors whose script data tables were written

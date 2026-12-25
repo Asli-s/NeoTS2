@@ -288,37 +288,12 @@ std::vector<std::uint8_t> iconBytes(const tga::Pixels& icon) {
 
 // Sets text `place` of the game's language. A language without texts starts as a copy of US English.
 std::vector<std::uint8_t> withText(const std::vector<std::uint8_t>* table, std::size_t place, const std::string& value) {
-    constexpr std::uint8_t kUsEnglish = 1;
     // Far more texts than a collection's table has.
     constexpr std::size_t kMaxPlace = 256;
     if (place > kMaxPlace) {
         throw std::runtime_error("the collection's name has no place in its table");
     }
-    std::map<int, std::vector<str::Entry>> languages;
-    str::Record record;
-    if (table != nullptr) {
-        const auto read = str::parse(*table);
-        record.name = read.name;
-        for (const auto& e : read.entries) {
-            languages[str::languageOrder(e.language)].push_back(e);
-        }
-    }
-    const std::uint8_t language = str::textLanguage();
-    auto& own = languages[str::languageOrder(language)];
-    if (own.empty() && language != kUsEnglish) {
-        own = languages[str::languageOrder(kUsEnglish)];
-        for (auto& e : own) {
-            e.language = language;
-        }
-    }
-    while (own.size() <= place) {
-        own.push_back({language, {}, {}});
-    }
-    own[place].value = value;
-    for (auto& [order, entries] : languages) {
-        record.entries.insert(record.entries.end(), std::make_move_iterator(entries.begin()), std::make_move_iterator(entries.end()));
-    }
-    return str::writeRecord(record);
+    return str::writeRecord(str::withText(table != nullptr ? str::parse(*table) : str::StringTable{}, str::textLanguage(), place, value));
 }
 
 dbpf::ResourceKey ownKey(const CollectionFile& file, std::uint32_t type, std::uint32_t instance, std::uint32_t instanceHigh) {

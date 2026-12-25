@@ -2225,14 +2225,14 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
     } else if (w.textImage >= 0 && !w.text.empty()) {
         const auto& t = textures_[static_cast<std::size_t>(w.textImage)];
         const float tw = static_cast<float>(t.width), th = static_cast<float>(t.height);
-        const float gx = static_cast<float>(w.gutters[0]), gy = static_cast<float>(w.gutters[1]);
+        const float gx = static_cast<float>(w.gutters[0]), gy = static_cast<float>(w.gutters[1]), right = x1 - static_cast<float>(w.gutters[2]);
         float tx = x0 + gx;
         if (w.kind == Kind::Button && w.radioCheck && w.image >= 0) {
             tx = x0 + gx + static_cast<float>(textures_[static_cast<std::size_t>(w.image)].width) / kRadioFrames;
         } else if (w.hAlign == HAlign::Centre) {
             tx = std::floor((x0 + x1 - tw) / 2);
         } else if (w.hAlign == HAlign::Right) {
-            tx = x1 - gx - tw;
+            tx = right - tw;
         }
         float ty = y0 + gy;
         if (w.vAlign == VAlign::Middle) {
@@ -2268,7 +2268,7 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
         tx += shift;
         ty += shift;
         // Other text is cut off inside the window's gutters.
-        const float cx0 = std::max(tx, x0 + gx + shift), cy0 = std::max(ty, top), cx1 = std::min(tx + tw, x1 - gx + shift), cy1 = std::min(ty + th, bottom);
+        const float cx0 = std::max(tx, x0 + gx + shift), cy0 = std::max(ty, top), cx1 = std::min(tx + tw, right + shift), cy1 = std::min(ty + th, bottom);
         if (cx1 > cx0 && cy1 > cy0) {
             const std::array<float, 4> color = w.state == ButtonState::Disabled && w.disabledTextColor ? *w.disabledTextColor
                                                : (w.state == ButtonState::Hover || w.state == ButtonState::Pressed) && w.hoverTextColor ? *w.hoverTextColor

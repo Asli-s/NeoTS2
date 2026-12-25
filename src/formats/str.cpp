@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <iterator>
+#include <map>
 #include <stdexcept>
 
 namespace ts2::str {
@@ -204,6 +206,32 @@ Record withLanguage(const StringTable& table, std::uint8_t language, std::span<c
                                  [&](const Entry& e) { return languageOrder(e.language) > languageOrder(language); });
     out.entries.insert(at, made.begin(), made.end());
     return out;
+}
+
+Record withText(const StringTable& table, std::uint8_t language, std::size_t place, const std::string& value) {
+    if (place >= 0xFFFF) {
+        fail("a text past the entries a table can have");
+    }
+    std::map<int, std::vector<Entry>> languages;
+    for (const Entry& e : table.entries) {
+        languages[languageOrder(e.language)].push_back(e);
+    }
+    auto& own = languages[languageOrder(language)];
+    if (own.empty() && language != kUsEnglish) {
+        own = languages[languageOrder(kUsEnglish)];
+        for (Entry& e : own) {
+            e.language = language;
+        }
+    }
+    while (own.size() <= place) {
+        own.push_back({language, {}, {}});
+    }
+    own[place].value = value;
+    Record record{table.name, {}};
+    for (auto& [order, entries] : languages) {
+        record.entries.insert(record.entries.end(), std::make_move_iterator(entries.begin()), std::make_move_iterator(entries.end()));
+    }
+    return record;
 }
 
 std::vector<std::uint8_t> writeRecord(const Record& record) {

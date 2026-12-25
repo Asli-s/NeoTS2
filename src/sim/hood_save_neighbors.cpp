@@ -7,6 +7,7 @@
 #include "formats/qfs.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/sdsc.hpp"
+#include "formats/str.hpp"
 #include "formats/swaf.hpp"
 #include "sim/hood_save.hpp"
 #include "sim/lot_save.hpp"
@@ -208,6 +209,50 @@ bool saveNeighborCounter(dbpf::StoredResource& resource, const World& world) {
     }
     resource = dbpf::storeResource(resource.key, lotrecords::writeShortRecord(now));
     return true;
+}
+
+namespace {
+
+// Replaces the package's resource of this type and instance, or adds it.
+void putHoodResource(dbpf::PackageImage& hood, std::uint32_t type, std::uint32_t instance, const std::vector<std::uint8_t>& body) {
+    for (dbpf::StoredResource& resource : hood.resources) {
+        if (resource.key.type == type && resource.key.instance == instance) {
+            resource = dbpf::storeResource(resource.key, body);
+            return;
+        }
+    }
+    hood.resources.push_back(dbpf::storeResource({type, 0xFFFFFFFF, instance, 0}, body));
+    hood.dataOrder.push_back(hood.resources.size() - 1);
+}
+
+} // namespace
+
+int saveGroups(dbpf::PackageImage& hood, const World& world) {
+    constexpr std::uint32_t kGroupNames = 0x1F4;
+    const SavedNeighborhood* saved = world.savedNeighborhood();
+    if (saved == nullptr) {
+        return 0;
+    }
+    const auto& lines = world.changedGroupNames();
+    if (!lines.empty()) {
+        std::vector<std::uint8_t> body;
+        for (const dbpf::StoredResource& resource : hood.resources) {
+            if (resource.key.type == types::kStringTable && resource.key.instance == kGroupNames) {
+                body = bodyOf(resource);
+            }
+        }
+        str::StringTable table = body.empty() ? str::StringTable{} : str::parse(body);
+        for (const int line : lines) {
+            const auto place = static_cast<std::size_t>(line - 1);
+            auto record = str::withText(table, str::textLanguage(), place, saved->groupNames.at(place));
+            table.entries = std::move(record.entries);
+        }
+        putHoodResource(hood, types::kStringTable, kGroupNames, str::writeRecord({table.name, table.entries}));
+    }
+    if (world.groupNumberChanged()) {
+        putHoodResource(hood, lotrecords::kGroupCounterType, 0, lotrecords::writeGroupCounter(saved->nextGroupNumber.value_or(1)));
+    }
+    return static_cast<int>(lines.size());
 }
 
 namespace {

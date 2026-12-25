@@ -15,6 +15,7 @@
 #include "bug_box_dialog.hpp"
 #include "naming_dialog.hpp"
 #include "adopt_pet_dialog.hpp"
+#include "group_dialog.hpp"
 #include "song_dialog.hpp"
 #include "spellbook_dialog.hpp"
 #include "novel_dialog.hpp"
@@ -394,6 +395,9 @@ private:
     void answerPhoneBook(std::optional<std::int16_t> picked);
     void closePhoneBook();
     void updateTypePicker();
+    bool openSitters(const ts2::sim::World::TypePickerRequest::Sitters& sitters);
+    // The picture beside the picked sitter, none while it loads.
+    std::optional<ts2::tga::Pixels> sitterPicture(const ts2::sim::World::TypePickerRequest::Sitters& sitters, std::uint32_t object);
     void answerTypePicker(std::optional<std::uint32_t> picked);
     void closeTypePicker();
     void updateDestination();
@@ -446,6 +450,11 @@ private:
     bool photoAlbumEvent(int x, int y);
     bool photoWindowKeys(const ts2::platform::Event& e);
     void closePhotoAlbum();
+    std::optional<GroupDialog::Setup> groupSetup(const ts2::sim::SimGroups& groups);
+    void updateGroups();
+    bool groupsEvent(const ts2::platform::Event& e, int x, int y);
+    bool groupsKeys(const ts2::platform::Event& e);
+    void closeGroups();
     void updateAdoption();
     bool adoptionEvent(const ts2::platform::Event& e, int x, int y);
     bool adoptionKeys(const ts2::platform::Event& e);
@@ -616,7 +625,7 @@ private:
     // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || deleteHoodAsk_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || adoption_.isOpen() || photoOrganizer_.isOpen() || photoAlbum_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || lotUi_.businessWindowOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || surgery_.window.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || adoption_.isOpen() || groupDialog_.isOpen() || photoOrganizer_.isOpen() || photoAlbum_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || lotUi_.businessWindowOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || surgery_.window.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.collectionWindowOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || moveHouseAsk_.isOpen() || movingHousePopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
@@ -1659,6 +1668,8 @@ private:
     std::vector<StoredPicture> leftoverPictures_;  // by dish
     app::NamingDialog naming_;
     std::optional<bool> pausedBeforeNaming_;
+    app::GroupDialog groupDialog_;
+    std::optional<bool> pausedBeforeGroups_;
     app::AdoptPetDialog adoption_;
     std::optional<bool> pausedBeforeAdoption_;
     app::PhotoOrganizerDialog photoOrganizer_;

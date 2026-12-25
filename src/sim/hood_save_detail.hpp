@@ -45,6 +45,10 @@ bool saveFamilyTies(dbpf::StoredResource& resource, const World& world, const st
 // Rewrites the counter new neighbor ids start from (0xCC2A6A34). False when it did not change.
 bool saveNeighborCounter(dbpf::StoredResource& resource, const World& world);
 
+// Writes the group names that changed (string table 0x1F4) and the number the next group gets
+// (0x0FDFB4F5), each made when the package has none. Returns how many names were written.
+int saveGroups(dbpf::PackageImage& hood, const World& world);
+
 // Rewrites the neighborhood record (NGBH) with every inventory scripts used since it loaded, as the
 // world holds it now (a birth takes the pregnancy token away). Each keyed list stays in ascending id
 // order as the game keeps it, a new inventory going in by its id. The inventories of the neighbors

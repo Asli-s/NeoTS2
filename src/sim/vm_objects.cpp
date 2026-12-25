@@ -891,7 +891,10 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (stocks && world().asksStock()) {
         return stockDialog(in, f);
     }
-    if (type == kSimPicker && world().asksSimPicker()) {
+    if (type == kSitterPicker && world().asksTypePicker()) {
+        return sitterDialog(in, f);
+    }
+    if ((type == kSimPicker || type == kSimList) && world().asksSimPicker()) {
         return simPickerDialog(in, f);
     }
     if (type == kGiveUpPet && world().asksSimPicker()) {
@@ -899,6 +902,9 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     }
     if (type == kAdoptPet && world().asksAdoption()) {
         return adoptPetDialog(f);
+    }
+    if ((type == kGroups || type == kPickGroup) && world().asksGroups()) {
+        return groupsDialog(in, f);
     }
     if (type == kPhotoOrganizer && world().asksPhotoOrder()) {
         return photoOrganizerDialog(f);
@@ -934,10 +940,10 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
         // planning a vacation books none. A price, a wage and a major stay as they are too, no food is bought,
         // stocked or taken from the fridge, and a menu keeps its dishes. No pet is adopted, given up, made or changed
         // either: true would go on with no pet picked, and the adoption call would ask again forever. No photo is
-        // ordered.
+        // ordered and no group is called.
         const bool vacation = type == kTripPlanner || type == kLodgingPicker || type == kHoneymoonPlanner;
         const bool picksPet = type == kGiveUpPet || type == kAdoptPet || type == kMakeShopPet || type == kChangeBreed;
-        return !declined && !vacation && !picksPet && type != kPhotoOrganizer && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
+        return !declined && !vacation && !picksPet && type != kPhotoOrganizer && type != kPickGroup && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
                type != kChangeMajor && type != kRestaurantMenu && type != kLeftovers && !stocks && !buysAmount;
     }
     if (type == kTutorialTasks) {
@@ -1082,9 +1088,18 @@ std::optional<bool> Execution::phoneBookDialog(const bhav::Instruction& in, Fram
     return std::nullopt;
 }
 
-// The Sim picker (type 0x46) lists the neighbors in object array 0. OK puts the picked ones there
-// in order and is true, Cancel is false. Temp 5 is the most that can be picked. Bytes 4, 6, 13-14 and 10 number the title,
-// the two lists' headings and the line under the picked list.
+std::string Execution::dialogText(const bhav::Instruction& in, Frame& f, std::uint32_t number) {
+    const std::uint8_t flags = in.operands[8];
+    const std::uint32_t group = (flags & 0x01) ? code_.semiGlobalGroup(f.codeOwner) : (flags & 0x40) ? kGlobalGroup : ownTexts(f);
+    auto found = number != 0 ? code_.string(group, 0x12D, number - 1) : std::nullopt;
+    TokenPicture picture;
+    return found ? expandTokens(std::move(*found), f, picture) : std::string();
+}
+
+// The Sim picker (types 0x07 and 0x46, the same window) lists the neighbors in object array 0: a party's
+// guests, a household's movers or a trip's Sims. OK puts the picked ones there in order and is true,
+// Cancel is false. Temp 5 is the most that can be picked. Bytes 4, 6, 13-14 and 3 number the title, the
+// two lists' headings and the line under the picked list.
 std::optional<bool> Execution::simPickerDialog(const bhav::Instruction& in, Frame& f) {
     SimObject* stack = world().find(stackObject());
     if (f.dialogOpen) {
@@ -1105,9 +1120,90 @@ std::optional<bool> Execution::simPickerDialog(const bhav::Instruction& in, Fram
         throw Stop{Outcome::Error, "bad object array", "Dialog picker"};
     }
     const auto& o = in.operands;
-    const std::uint32_t owner = f.codeOwner;
-    const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : ownTexts(f);
-    world().askSimPicker({me().id, stack->arrays[0], textGroup, o[4], o[6], static_cast<std::uint16_t>(o[13] | o[14] << 8), o[10], thread_.temps[5]});
+    World::SimPickerRequest request;
+    request.asker = me().id;
+    request.neighbors = stack->arrays[0];
+    request.title = dialogText(in, f, o[4]);
+    request.available = dialogText(in, f, o[6]);
+    request.picked = dialogText(in, f, static_cast<std::uint32_t>(o[13] | o[14] << 8));
+    request.most = dialogText(in, f, o[3]);
+    request.limit = thread_.temps[5];
+    world().askSimPicker(std::move(request));
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// "Choose a Babysitter..." (type 0x05) lists the objects in the stack object's array 0, the household's
+// Sims and a nanny, for the one who stays home. OK leaves only the picked one there and is true, Cancel
+// is false. Byte 6 numbers the title and bytes 13-14 the line with the picked one's name.
+std::optional<bool> Execution::sitterDialog(const bhav::Instruction& in, Frame& f) {
+    SimObject* stack = world().find(stackObject());
+    if (f.dialogOpen) {
+        const std::optional<std::uint32_t> answer = world().takeTypePickerAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (*answer != 0 && stack != nullptr && !stack->arrays.empty()) {
+            stack->arrays[0] = {static_cast<std::int16_t>(*answer)};
+        }
+        return *answer != 0;
+    }
+    if (stack == nullptr || stack->arrays.empty()) {
+        throw Stop{Outcome::Error, "bad object array", "Dialog picker"};
+    }
+    const auto& o = in.operands;
+    World::TypePickerRequest request;
+    request.asker = me().id;
+    auto& sitters = request.sitters.emplace();
+    sitters.title = dialogText(in, f, o[6]);
+    sitters.caption = dialogText(in, f, static_cast<std::uint32_t>(o[13] | o[14] << 8));
+    for (const std::int16_t id : stack->arrays[0]) {
+        if (const SimObject* sitter = world().find(id)) {
+            const TokenPicture picture = pictureOf(*sitter);
+            sitters.choices.push_back({id, objectName(*sitter), picture.neighbor, picture.objectType});
+        }
+    }
+    world().askTypePicker(std::move(request));
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// "Gather Sims Together in Groups!" (type 0x20) changes the asker's groups. Byte 3 is the line of text
+// table 0x12D that tells the most Sims a group can have, and temp 5 is that number. "Group Phone Book"
+// (type 0x21) picks a group: OK leaves its members in the stack object's array 0 and its number in
+// temp 0. OK is true and Cancel false.
+std::optional<bool> Execution::groupsDialog(const bhav::Instruction& in, Frame& f) {
+    constexpr std::uint16_t kDialogTexts = 0x12D;
+    const auto& o = in.operands;
+    const bool picks = o[5] == kPickGroup;
+    SimObject* stack = world().find(stackObject());
+    if (f.dialogOpen) {
+        auto answer = world().takeGroupsAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (*answer && picks) {
+            if (stack != nullptr && !stack->arrays.empty()) {
+                stack->arrays[0] = std::move((*answer)->members);
+            }
+            thread_.temps[0] = (*answer)->number;
+        }
+        return answer->has_value();
+    }
+    if (picks && (stack == nullptr || stack->arrays.empty())) {
+        throw Stop{Outcome::Error, "bad object array", "Dialog picker"};
+    }
+    World::GroupRequest request;
+    request.asker = me().id;
+    request.picks = picks;
+    request.limit = thread_.temps[5];
+    if (!picks && o[3] != 0) {
+        const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(f.codeOwner) : (o[8] & 0x40) ? kGlobalGroup : ownTexts(f);
+        request.most = code_.string(textGroup, kDialogTexts, o[3] - 1u).value_or(std::string{});
+    }
+    world().askGroups(std::move(request));
     f.dialogOpen = true;
     return std::nullopt;
 }
@@ -1400,13 +1496,7 @@ std::optional<bool> Execution::restaurantMenuDialog(const bhav::Instruction& in,
         return answer->has_value();
     }
     const auto& o = in.operands;
-    const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(f.codeOwner) : (o[8] & 0x40) ? kGlobalGroup : ownTexts(f);
-    const auto text = [&](std::uint32_t number) {
-        constexpr std::uint16_t kDialogTexts = 0x12D;
-        auto found = number != 0 ? code_.string(textGroup, kDialogTexts, number - 1) : std::nullopt;
-        TokenPicture picture;
-        return found ? expandTokens(std::move(*found), f, picture) : std::string();
-    };
+    const auto text = [&](std::uint32_t number) { return dialogText(in, f, number); };
     const bool showsMenu = thread_.temps[2] != 0, showsSkills = thread_.temps[3] != 0;
     World::SimPickerRequest request;
     request.asker = me().id;

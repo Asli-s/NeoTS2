@@ -361,6 +361,12 @@ Neighborhood loadNeighborhood(const fs::path& neighborhoodPackage) {
             if (addLot(hood, package, e)) {
                 mainLots.push_back(static_cast<std::int32_t>(e.key.instance));
             }
+        } else if (e.key.type == lotrecords::kGroupCounterType) {
+            try {
+                hood.nextGroupNumber = lotrecords::readGroupCounter(package.read(e));
+            } catch (const std::exception& ex) {
+                hood.problems.push_back(std::string("next group number: ") + ex.what());
+            }
         } else if (e.key.type == lotrecords::kShortRecordType) {
             try {
                 hood.nextNeighborId = lotrecords::readShortRecord(package.read(e));

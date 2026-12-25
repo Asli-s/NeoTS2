@@ -72,4 +72,9 @@ std::vector<std::uint8_t> writeRecord(const Record& record);
 // game writes. Throws std::runtime_error for a table without US English text, or for US English.
 Record withLanguage(const StringTable& table, std::uint8_t language, std::span<const std::optional<std::string>> texts);
 
+// The table with text `place` (from 0) of `language` set, as the game sets one. A language without
+// texts starts as a copy of US English, and places skipped are empty. Throws std::runtime_error for a
+// place past the entries a table can have.
+Record withText(const StringTable& table, std::uint8_t language, std::size_t place, const std::string& value);
+
 } // namespace ts2::str

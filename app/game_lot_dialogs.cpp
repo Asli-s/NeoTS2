@@ -11,6 +11,7 @@
 
 #include "content/trip_booking.hpp"
 #include "content/turn_ons.hpp"
+#include "content/ui_meters.hpp"
 #include "content/ui_text.hpp"
 #include "diag/log.hpp"
 #include "formats/lot_description.hpp"
@@ -286,6 +287,32 @@ void Game::closePhoneBook() {
 }
 
 // The object type picker (Dialog type 0x34), as in "Call Sim Options". Pauses the game.
+std::optional<ts2::tga::Pixels> Game::sitterPicture(const ts2::sim::World::TypePickerRequest::Sitters& sitters, std::uint32_t object) {
+    constexpr std::uint32_t kPictures = 0x499DB772, kShape = 0xA9590995;
+    const auto choice = std::ranges::find_if(sitters.choices, [&](const auto& c) { return static_cast<std::uint32_t>(c.object) == object; });
+    const auto shape = data_.image(kPictures, kShape);
+    if (choice == sitters.choices.end() || !shape) {
+        return std::nullopt;
+    }
+    const auto* found = choice->pictureNeighbor != 0 ? lotUi_.phoneBookPicture(*lotLife_, choice->pictureNeighbor)
+                                                     : lotUi_.objectPicture(*lotLife_, choice->pictureType, shape->width);
+    if (found == nullptr || found->width == 0) {
+        return std::nullopt;
+    }
+    return ts2::content::fadedToShape(ts2::content::scaled(*found, shape->width, shape->height), *shape);
+}
+
+bool Game::openSitters(const ts2::sim::World::TypePickerRequest::Sitters& sitters) {
+    constexpr std::uint32_t kPhoneTexts = 0x00AB0000, kTitle = 9, kCaption = 16;  // a string id, leakcheck: ok
+    std::vector<app::TypePickerDialog::Option> options;
+    for (const auto& choice : sitters.choices) {
+        const auto object = static_cast<std::uint32_t>(choice.object);
+        options.push_back({object, choice.name, sitterPicture(sitters, object)});
+    }
+    return typePicker_.open(screen_, uiWidth_, uiHeight_, sitters.title.empty() ? data_.text(kUiText, kPhoneTexts | kTitle) : sitters.title,
+                            sitters.caption.empty() ? data_.text(kUiText, kPhoneTexts | kCaption) : sitters.caption, std::move(options), false);
+}
+
 void Game::updateTypePicker() {
     constexpr std::uint16_t kDialogTexts = 0x12D;
     constexpr std::uint32_t kTypePicture = 1;  // the caption's icon, the picked type's picture 1 (UI-57)
@@ -295,6 +322,9 @@ void Game::updateTypePicker() {
     if (asked == nullptr) {
         closeTypePicker();
         return;
+    }
+    if (typePicker_.isOpen() && asked->sitters) {
+        typePicker_.updateIcons(screen_, [&](std::uint32_t object) { return sitterPicture(*asked->sitters, object); });
     }
     if (typePicker_.isOpen() || dialogOpen()) {
         return;
@@ -313,7 +343,8 @@ void Game::updateTypePicker() {
     auto text = [&](std::uint16_t number) {
         return number == 0 ? std::string{} : code.string(asked->textGroup, kDialogTexts, number - 1u).value_or(std::string{});
     };
-    if (typePicker_.open(screen_, uiWidth_, uiHeight_, text(asked->title), text(asked->caption), std::move(options))) {
+    if (asked->sitters ? openSitters(*asked->sitters)
+                       : typePicker_.open(screen_, uiWidth_, uiHeight_, text(asked->title), text(asked->caption), std::move(options))) {
         endCameraDrag();
         pausedBeforeTypePicker_ = lotLife_->paused();
         lotLife_->setPaused(true);
@@ -403,7 +434,7 @@ bool Game::openGiveUpPets(const ts2::sim::World::SimPickerRequest& asked) {
 }
 
 void Game::updateSimPicker() {
-    constexpr std::uint16_t kDialogTexts = 0x12D;
+    constexpr std::uint32_t kPhoneTexts = 0x00AB0000, kTitle = 1, kPicked = 2, kAvailable = 3;  // a string id, leakcheck: ok
     auto& world = lotLife_->simulation().world();
     const auto* asked = world.simPickerAsked();
     if (asked == nullptr) {
@@ -424,11 +455,8 @@ void Game::updateSimPicker() {
     if (dialogOpen()) {
         return;
     }
-    auto& code = lotLife_->simulation().code();
-    auto text = [&](std::uint16_t number) {
-        return number == 0 ? std::string{} : code.string(asked->textGroup, kDialogTexts, number - 1u).value_or(std::string{});
-    };
-    const app::SimPickerDialog::Texts texts{text(asked->title), text(asked->available), text(asked->picked), text(asked->most)};
+    const auto orUsual = [&](const std::string& own, std::uint32_t line) { return own.empty() ? data_.text(kUiText, kPhoneTexts | line) : own; };
+    const app::SimPickerDialog::Texts texts{orUsual(asked->title, kTitle), orUsual(asked->available, kAvailable), orUsual(asked->picked, kPicked), asked->most};
     if (asked->menu ? openMenu(*asked->menu) : asked->givesUpPets ? openGiveUpPets(*asked) : simPicker_.open(screen_, uiWidth_, uiHeight_, texts, asked->limit, simEntries(asked->asker, asked->neighbors))) {
         endCameraDrag();
         pausedBeforeSimPicker_ = lotLife_->paused();

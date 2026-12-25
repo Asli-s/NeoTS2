@@ -148,6 +148,11 @@ constexpr std::uint32_t kShortRecordType = 0xCC2A6A34;
 std::optional<std::uint16_t> readShortRecord(std::span<const std::uint8_t> data);
 std::vector<std::uint8_t> writeShortRecord(std::uint16_t value);
 
+// The number a neighborhood's next outing group gets, 4 bytes on their own.
+constexpr std::uint32_t kGroupCounterType = 0x0FDFB4F5;
+std::optional<std::int32_t> readGroupCounter(std::span<const std::uint8_t> data);
+std::vector<std::uint8_t> writeGroupCounter(std::int32_t value);
+
 // The neighborhood's TATT record (0x54415454, version 0x55): lists of 16-bit values, each under a
 // number, in the order of the game's own map.
 constexpr std::uint32_t kKeyedListsType = 0x54415454;

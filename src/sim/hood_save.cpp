@@ -308,6 +308,7 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
     for (const std::uint32_t family : world.removedFamilies()) {
         removeHousehold(hood, family);
     }
+    counts.groupNames = hoodsave::saveGroups(hood, world);
     counts.wants = hoodsave::saveWants(hood, world, leftOut);
     std::tie(counts.dataTables, counts.dataTablesRemoved) =
         hoodsave::saveNeighborDataTables(hood, world, leftOut);
