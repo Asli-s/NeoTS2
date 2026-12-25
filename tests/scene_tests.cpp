@@ -6750,17 +6750,14 @@ void sceneRaysMeetWhatIsDrawn() {
     CHECK(r.hits.size() == 2 && !r.objectMissing);
     CHECK(r.hits.size() == 2 && r.hits[0].kind == SceneRays::Hit::Kind::Wall && std::abs(r.hits[0].t - 1.0f / 3) < 1e-4f);
     CHECK(rays.trace({20, 0, 0}, SceneRays::Point{30, 0, 0}, pose, {}).hits.size() == 2);
-    // Look At finds no point yet for an object's routing or targeting slot. Ray Trace takes the middle, as it has so far.
     for (const int kind : {1, 2}) {
         bool slotMissing = false, objectMissing = false;
-        CHECK(!rays.locate({20, kind, 0}, pose, slotMissing, objectMissing, true) && slotMissing && !objectMissing);
-        slotMissing = false;
-        CHECK(rays.locate({20, kind, 0}, pose, slotMissing, objectMissing) && !slotMissing);
+        CHECK(!rays.locate({20, kind, 0}, pose, slotMissing, objectMissing) && slotMissing && !objectMissing);
+        CHECK(rays.trace({20, kind, 0}, std::nullopt, pose, {}).slotMissing);
     }
     bool slotMissing = false, objectMissing = false;
-    CHECK(rays.locate({20, 0, 0}, pose, slotMissing, objectMissing, true) && !slotMissing);
-    // A place Look At worked out in the object's model goes with the object.
-    const auto placedPoint = rays.locate({20, 1, 0, ts2::scene::Transform::at(0.5f, 0, 1, 0)}, pose, slotMissing, objectMissing, true);
+    CHECK(rays.locate({20, 0, 0}, pose, slotMissing, objectMissing) && !slotMissing);
+    const auto placedPoint = rays.locate({20, 1, 0, ts2::scene::Transform::at(0.5f, 0, 1, 0)}, pose, slotMissing, objectMissing);
     CHECK(placedPoint && !slotMissing && std::abs(placedPoint->m[3] - 4.5f) < 1e-4f && std::abs(placedPoint->m[11] - 1) < 1e-4f);
 }
 

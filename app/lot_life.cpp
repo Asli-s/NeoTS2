@@ -481,14 +481,11 @@ void LotLife::traceIn(ts2::scene::Scene& scene, const ts2::scene::ScenePose& pos
     sim_->world().setRayQuery([this, &scene, &pose, &shown](const ts2::sim::RayRequest& request) -> std::optional<ts2::sim::RayAnswer> {
         addCreatedObjects(scene);
         placeObjects(scene);
-        auto point = [](const ts2::sim::RayPoint& p) {
-            return ts2::scene::SceneRays::Point{static_cast<std::uint32_t>(p.object), p.kind, p.slot};
-        };
         std::optional<ts2::scene::SceneRays::Point> to;
         if (request.to) {
-            to = point(*request.to);
+            to = rayPoint(*request.to, scene);
         }
-        const auto traced = rays_->trace(point(request.from), to, pose, shown);
+        const auto traced = rays_->trace(rayPoint(request.from, scene), to, pose, shown);
         ts2::sim::RayAnswer answer;
         answer.slotMissing = traced.slotMissing;
         answer.objectMissing = traced.objectMissing;
@@ -573,11 +570,8 @@ void LotLife::setPaused(bool paused) {
     sim_->globals()[ts2::sim::global::kPaused] = paused ? 1 : 0;
 }
 
-// The game takes a multi-tile part's lead as the target of a look. An object's targeting slot
-// (kind 1) or routing slot (kind 2) is read from the lead's SLOT list, counting that kind's entries
-// from 0: a slot at a bone is that bone of the model, any other its offset (x, -y, z) in the model.
+// The game takes a multi-tile part's lead as the target of a look.
 LotLife::LookAim LotLife::lookAim(const ts2::sim::SimObject& sim, const ts2::scene::Scene& scene) {
-    constexpr std::uint16_t kModelBones = 0x90;
     LookAim aim;
     const int following = sim.look.following();
     const auto target = std::find_if(sim.lookTargets.begin(), sim.lookTargets.end(),
@@ -600,17 +594,26 @@ LotLife::LookAim LotLife::lookAim(const ts2::sim::SimObject& sim, const ts2::sce
     if ((target->pointKind != 1 && target->pointKind != 2) || object->isPerson()) {
         return aim;
     }
+    aimAtSlot(aim, *object, target->pointKind, target->slot, scene);
+    return aim;
+}
+
+// An object's slots are read from its SLOT list, counting the entries of that kind from 0. A slot at
+// a bone is that bone of the model, any other its offset (x, -y, z) in the model.
+void LotLife::aimAtSlot(LookAim& aim, const ts2::sim::SimObject& object, int kind, std::size_t slot, const ts2::scene::Scene& scene) {
+    constexpr std::uint16_t kModelBones = 0x90;
     aim.objectSlot = true;
     auto& code = sim_->code();
-    const auto* type = code.objectType(object->definition.guid());
-    const auto* slots = type == nullptr ? nullptr : target->pointKind == 1 ? &type->targetSlots : &type->routingSlots;
-    if (slots == nullptr || target->slot >= slots->size()) {
-        return aim;
+    const auto* type = code.objectType(object.definition.guid());
+    const auto* slots = type == nullptr ? nullptr : kind == 1 ? &type->targetSlots : &type->routingSlots;
+    if (slots == nullptr || slot >= slots->size()) {
+        return;
     }
-    const auto& entry = (*slots)[target->slot];
+    aim.slotFound = true;
+    const auto& entry = (*slots)[slot];
     if (!ts2::sim::isBoneSlot(entry)) {
         aim.local = ts2::scene::Transform::at(entry.x, -entry.y, entry.z, 0);
-        return aim;
+        return;
     }
     // The bone is the first joint its "Model - Bones" entry names, aimed at as drawn (see drawnJoint).
     const auto names = entry.bone >= 0 ? code.dataName(type->group, kModelBones, static_cast<std::size_t>(entry.bone)) : std::nullopt;
@@ -618,7 +621,7 @@ LotLife::LookAim LotLife::lookAim(const ts2::sim::SimObject& sim, const ts2::sce
     const auto placed = std::find_if(scene.placedObjects.begin(), scene.placedObjects.end(),
                                      [&](const ts2::scene::PlacedObject& p) { return p.object == static_cast<std::uint32_t>(aim.object); });
     if (joints.empty() || placed == scene.placedObjects.end() || placed->model.empty()) {
-        return aim;
+        return;
     }
     const auto rig = objectMaterials_.objectRig(placed->model, placed->savedJoints);
     const int node = rig ? rig->find(joints.front()) : -1;
@@ -631,7 +634,32 @@ LotLife::LookAim LotLife::lookAim(const ts2::sim::SimObject& sim, const ts2::sce
         aim.rig = rig;
         aim.node = node;
     }
-    return aim;
+}
+
+// Where in the scene a ray starts or ends. A slot at a bone the model or body lacks is where the
+// object is.
+ts2::scene::SceneRays::Point LotLife::rayPoint(const ts2::sim::RayPoint& point, const ts2::scene::Scene& scene) {
+    ts2::scene::SceneRays::Point placed{static_cast<std::uint32_t>(point.object), point.kind, point.slot};
+    const auto* object = sim_->world().find(point.object);
+    if (object == nullptr || (point.kind != 1 && point.kind != 2)) {
+        return placed;
+    }
+    // A Sim's targeting slots are bones of its own body, which the scene finds.
+    if (point.kind == 1 && object->isPerson()) {
+        const auto actor = std::find_if(scene.actors.begin(), scene.actors.end(),
+                                        [&](const ts2::scene::Actor& a) { return a.object == placed.object; });
+        if (actor != scene.actors.end() && point.slot < actor->targetNodes.size() && actor->targetNodes[point.slot] < 0) {
+            placed.local = ts2::scene::Transform{};
+        }
+        return placed;
+    }
+    LookAim aim;
+    aim.object = point.object;
+    aimAtSlot(aim, *object, point.kind, point.slot, scene);
+    if (aim.slotFound) {
+        placed.local = drawnJoint(aim, sim_->world().clockMs()).value_or(ts2::scene::Transform{});
+    }
+    return placed;
 }
 
 // Where a look's bone is as the object is drawn at `nowMs`, in its model's space: moved by the
@@ -709,7 +737,7 @@ void LotLife::lookHeads(ts2::scene::Scene& scene, double nowMs) {
                     bool slotMissing = false, objectMissing = false;
                     const ts2::scene::SceneRays::Point point{static_cast<std::uint32_t>(aim.object), target->pointKind, target->slot,
                                                              drawnJoint(aim, nowMs)};
-                    if (const auto place = rays_->locate(point, *pose_, slotMissing, objectMissing, true)) {
+                    if (const auto place = rays_->locate(point, *pose_, slotMissing, objectMissing)) {
                         at = std::array<float, 3>{place->m[3], place->m[7], place->m[11]};
                     }
                 }

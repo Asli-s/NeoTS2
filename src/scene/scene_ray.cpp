@@ -135,8 +135,7 @@ const SceneRays::Box& SceneRays::primitiveBox(std::size_t mesh, std::size_t prim
     return *box;
 }
 
-std::optional<Transform> SceneRays::locate(const Point& point, const ScenePose& pose, bool& slotMissing, bool& objectMissing,
-                                           bool targetingSlots) {
+std::optional<Transform> SceneRays::locate(const Point& point, const ScenePose& pose, bool& slotMissing, bool& objectMissing) {
     const auto placeOf = [&](std::size_t instance) {
         const auto it = std::find_if(pose.places.begin(), pose.places.end(), [&](const auto& p) { return p.first == instance; });
         return it != pose.places.end() ? it->second : scene_.instances[instance].transform;
@@ -161,7 +160,7 @@ std::optional<Transform> SceneRays::locate(const Point& point, const ScenePose& 
             } else {
                 slot = placed->slots[point.slot] ? base * *placed->slots[point.slot] : base;
             }
-        } else if (targetingSlots && point.kind != 0) {
+        } else if (point.kind != 0) {
             slotMissing = true;
         }
     } else if (const auto actor = std::find_if(scene_.actors.begin(), scene_.actors.end(),
@@ -171,7 +170,9 @@ std::optional<Transform> SceneRays::locate(const Point& point, const ScenePose& 
         if (!actor->skinned.empty() && actor->skinned.front().instance < scene_.instances.size()) {
             mesh = meshOf(actor->skinned.front().instance);
         }
-        if ((point.kind == 1 && targetingSlots) || point.kind == 3) {
+        if (point.local) {
+            slot = base * *point.local;
+        } else if (point.kind == 1 || point.kind == 3) {
             const auto& nodes = point.kind == 1 ? actor->targetNodes : actor->slotNodes;
             if (point.slot >= nodes.size() || (point.kind == 1 && nodes[point.slot] < 0)) {
                 slotMissing = true;
@@ -182,7 +183,7 @@ std::optional<Transform> SceneRays::locate(const Point& point, const ScenePose& 
                 const bool known = node >= 0 && posed != pose.nodes.end() && static_cast<std::size_t>(node) < posed->second.size();
                 slot = known ? actor->place * posed->second[static_cast<std::size_t>(node)] : actor->place;
             }
-        } else if (targetingSlots && point.kind != 0) {
+        } else if (point.kind != 0) {
             slotMissing = true;
         }
     } else {

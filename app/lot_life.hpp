@@ -1088,13 +1088,17 @@ private:
         int request = 0;  // the look it is for, 0 for none
         std::int16_t object = 0;  // the object looked at, the lead part for a multi-tile object
         bool objectSlot = false;  // an object's targeting or routing slot, placed by `local`
-        std::optional<ts2::scene::Transform> local;  // none when the object has no such slot
+        bool slotFound = false;
+        std::optional<ts2::scene::Transform> local;  // none when the object has no such slot or bone
         // A slot at a bone: the object's model, its rig and the bone's joint, placed as drawn.
         std::string model, joint;
         std::shared_ptr<const ts2::scene::Rig> rig;
         int node = -1;
     };
     LookAim lookAim(const ts2::sim::SimObject& sim, const ts2::scene::Scene& scene);
+    // Fills in `aim` with an object's targeting (kind 1) or routing slot (kind 2).
+    void aimAtSlot(LookAim& aim, const ts2::sim::SimObject& object, int kind, std::size_t slot, const ts2::scene::Scene& scene);
+    ts2::scene::SceneRays::Point rayPoint(const ts2::sim::RayPoint& point, const ts2::scene::Scene& scene);
     std::optional<ts2::scene::Transform> drawnJoint(const LookAim& aim, double nowMs);
     std::optional<ts2::scene::Transform> partSlot(std::int16_t part, std::size_t slot, const ts2::scene::Scene& scene);
     std::optional<ts2::scene::Transform> slotPlace(const ts2::scene::PlacedObject& placed, std::size_t slot, const ts2::scene::Scene& scene);

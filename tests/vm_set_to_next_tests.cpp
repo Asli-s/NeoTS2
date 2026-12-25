@@ -208,6 +208,11 @@ void setToNextFindsVehicles() {
     temps = {0, 0, 0, 0, 0};
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
     CHECK(temps[2] == 2 && temps[3] == car.id + bus.id && temps[4] == 0);
+    temps = {0, 0, 0, 0, bus.id};
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True && temps[2] == 0);
+    w.world.orderList({static_cast<std::uint32_t>(bus.id), static_cast<std::uint32_t>(car.id)});
+    temps = {0, 0, 0, 0, bus.id};
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True && temps[2] == 1 && temps[3] == car.id);
     temps = {0, 0, 0, 0, 3};  // the chair
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True && temps[2] == 0 && temps[4] == 0);
 }

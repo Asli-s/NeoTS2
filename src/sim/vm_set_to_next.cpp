@@ -732,14 +732,15 @@ bool Execution::nextObjectOwner(std::uint8_t targetOwner, std::uint16_t targetDa
 
 // Search 0x10: the game keeps a list of the objects of OBJD type 0x0D or 0x12 (vehicles). The next
 // one after the target (the first when the target is 0) that isn't removed. A target not in the
-// list, or running out, leaves 0 and is false. The search filters don't apply. The game's list is
-// in the order objects were added, taken as id order here.
+// list, or running out, leaves 0 and is false. The search filters don't apply. The list is in the
+// order the objects were added.
 bool Execution::nextVehicle(std::uint8_t targetOwner, std::uint16_t targetData, Frame& f) {
     constexpr std::uint16_t kVehicleType = 0x0D, kOtherVehicleType = 0x12;
-    const std::vector<std::int16_t> ids = world().idsIncludingRemoved([](const SimObject& s) {
+    std::vector<std::int16_t> ids = world().idsIncludingRemoved([](const SimObject& s) {
         const std::uint16_t type = s.definition.field(objd::field::kType);
         return type == kVehicleType || type == kOtherVehicleType;
     });
+    std::ranges::sort(ids, {}, [&](std::int16_t id) { return world().findIncludingRemoved(id)->addOrder; });
     const std::int16_t target = read(targetOwner, targetData, f);
     auto it = ids.begin();
     if (target != 0) {

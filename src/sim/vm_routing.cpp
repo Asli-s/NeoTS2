@@ -52,10 +52,7 @@ bool Execution::rayTrace(const bhav::Instruction& in, Frame& f) {
         return found;
     };
     auto point = [&](const SimObject& on, std::uint8_t kind, std::uint8_t slot) {
-        if (kind == 1 || kind == 2) {
-            throw Stop{Outcome::Unsupported, "RayTrace from a targeting or routing slot not implemented", ""};
-        }
-        return RayPoint{on.id, static_cast<std::uint8_t>(kind == 3 ? 3 : 0), slot};
+        return RayPoint{on.id, static_cast<std::uint8_t>(kind <= 3 ? kind : 0), slot};
     };
     const SimObject* source = object(o[1], o[2], o[3]);
     RayRequest request;

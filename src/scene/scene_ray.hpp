@@ -24,7 +24,7 @@ public:
         std::uint32_t object = 0;
         int kind = 0;
         std::size_t slot = 0;
-        // A place in a lot object's model, used in place of `kind` and `slot` when set.
+        // A place in an object's model, used in place of `kind` and `slot` when set.
         std::optional<Transform> local;
     };
     struct Hit {
@@ -39,12 +39,10 @@ public:
         bool objectMissing = false;  // a point's object isn't drawn
     };
     // Where a point is in the world, and the transform it faces by. Sets `slotMissing` when the
-    // object has no such slot and `objectMissing` when the object isn't drawn (nullopt then). Without
-    // `targetingSlots` a Sim's kind 1 point is taken as kind 0, as Ray Trace has it so far. With it
-    // (Look At), an object's kind 1 or 2 point without `local` is a missing slot. Look At finds those
-    // slots itself and passes them in as `local`.
-    std::optional<Transform> locate(const Point& point, const ScenePose& pose, bool& slotMissing, bool& objectMissing,
-                                    bool targetingSlots = false);
+    // object has no such slot and `objectMissing` when the object isn't drawn (nullopt then). The
+    // caller finds an object's targeting and routing slots (kinds 1 and 2) and passes them in as
+    // `local`. Without it they count as missing.
+    std::optional<Transform> locate(const Point& point, const ScenePose& pose, bool& slotMissing, bool& objectMissing);
     // From one point to another, or (no `to`) 128 tiles ahead of `from` (its facing's +y).
     // `visible` says which instances are shown (all when empty). `pose` places the Sims.
     Result trace(const Point& from, const std::optional<Point>& to, const ScenePose& pose,

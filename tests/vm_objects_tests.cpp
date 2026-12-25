@@ -4384,6 +4384,11 @@ void rayTraceAsksTheSceneAndWritesTemp0() {
     answer.slotMissing = true;
     CHECK(run() == Outcome::Error);
     answer.slotMissing = false;
+    in.operands[4] = 1;
+    in.operands[11] = 2;
+    in.operands[12] = 7;
+    code.add(kObjectGroup, 0x1000, bhav({in}));
+    CHECK(run() == Outcome::False && asked.from.kind == 1 && asked.to && asked.to->kind == 2 && asked.to->slot == 7);
     in.operands[9] = 99;  // no such target
     code.add(kObjectGroup, 0x1000, bhav({in}));
     CHECK(run() == Outcome::Error);
