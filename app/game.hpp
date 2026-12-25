@@ -78,6 +78,7 @@
 #include "orbit.hpp"
 #include "quit_box.hpp"
 #include "saving_popup.hpp"
+#include "script_window.hpp"
 #include "story_album_dialog.hpp"
 #include "ui/accelerators.hpp"
 #include "welcome_dialog.hpp"
@@ -435,6 +436,8 @@ private:
     void updateBugBox();
     bool bugBoxEvent(int x, int y);
     void closeBugBox();
+    bool changeProgressWindow(const ts2::sim::World::ProgressWindow& change);
+    void closeProgressWindow();
     // Asks for the name of a song composed on the synthesizer. Return accepts it too.
     void updateSong();
     bool songEvent(const ts2::platform::Event& e, int x, int y);
@@ -1620,6 +1623,8 @@ private:
     int viewfinder_ = -1;  // the window a snapshot is framed in
     app::BugBoxDialog bugBox_;
     std::optional<bool> pausedBeforeBugBox_;
+    app::ScriptWindow progressWindow_;  // a script's own window (nUI.OpenProgressDialog)
+    std::optional<bool> pausedBeforeProgress_;
     app::SongDialog song_;
     std::optional<bool> pausedBeforeSong_;
     app::SpellbookDialog spellbook_;

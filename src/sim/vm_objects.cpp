@@ -2518,6 +2518,7 @@ bool Execution::luaScript(const bhav::Instruction& in, Frame& f) {
         const SimObject* object = world().find(id);
         return object != nullptr ? archiveObject(*object, kind, owner, false, true) : std::nullopt;
     };
+    call.showText = [this, &f](ScriptCall::Text text) { scriptNotification(std::move(text), f); };
     call.treeTableChanged = [this](std::int16_t id) {
         if (SimObject* object = world().find(id)) {
             treeTableChanged(*object);
@@ -2552,7 +2553,7 @@ bool Execution::luaScript(const bhav::Instruction& in, Frame& f) {
     // The game logs a script that raised an object error and the tree goes on, the primitive false.
     if (call.errorCode != 0) {
         ++scripts->scriptErrors;
-        scripts->lastScriptError = *name + " " + hex(static_cast<std::uint16_t>(call.errorCode), 2);
+        scripts->lastScriptError = *name + " " + hex(static_cast<std::uint16_t>(call.errorCode), 2) + " " + call.errorText;
         return false;
     }
     // Most other script errors come from parts of the game's script API the engine lacks:

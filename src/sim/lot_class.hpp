@@ -38,6 +38,11 @@ std::uint32_t lotClass(std::uint8_t type, std::uint32_t standing, const LotClass
 // least as high, else down by it. Lots without a standing don't count, nor do apartment buildings.
 std::uint32_t movedByNeighbors(const World& world, std::int32_t lot, std::uint32_t standing, const LotClassTuning& tuning);
 
+// The class as the script function Neighborhood:updateLotClass works it out: from the standing the lot
+// has, always with a home's limits, and written to global 59 whichever lot it is. The game moves the
+// standing by its neighbors only for a neighborPercent of 100 or more, which isn't done here. False then.
+bool classFromScript(World& world, std::int32_t lot, const LotClassTuning& tuning, std::span<std::int16_t> globals);
+
 // Works out the class of the lot being played as it loads, from the standing it was saved with moved by
 // its neighbors. Only a community lot keeps the moved standing. A home's stays as it was saved, as the
 // game's next save counts it among the lots nearby.

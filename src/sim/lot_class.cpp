@@ -34,13 +34,18 @@ std::uint32_t objectsStanding(const World& world) {
     return sum;
 }
 
-void giveClass(World& world, std::int32_t lot, std::uint32_t standing, const LotClassTuning& tuning, std::span<std::int16_t> globals) {
-    const std::uint32_t flag = lotClass(world.placedLotType(lot).value_or(kHome), standing, tuning);
+void giveClassAs(World& world, std::int32_t lot, std::uint8_t type, std::uint32_t standing, const LotClassTuning& tuning,
+                 std::span<std::int16_t> globals) {
+    const std::uint32_t flag = lotClass(type, standing, tuning);
     world.setLotFlags(lot, kEveryClass, false);
     world.setLotFlags(lot, flag, true);
     if (kLotClassGlobal < globals.size()) {
         globals[kLotClassGlobal] = static_cast<std::int16_t>(flag);
     }
+}
+
+void giveClass(World& world, std::int32_t lot, std::uint32_t standing, const LotClassTuning& tuning, std::span<std::int16_t> globals) {
+    giveClassAs(world, lot, world.placedLotType(lot).value_or(kHome), standing, tuning, globals);
 }
 
 } // namespace
@@ -73,6 +78,17 @@ std::uint32_t lotClass(std::uint8_t type, std::uint32_t standing, const LotClass
     return standing < static_cast<std::uint32_t>(limits.middle) ? kLowClassLot
            : standing < static_cast<std::uint32_t>(limits.high) ? kMiddleClassLot
                                                                 : kHighClassLot;
+}
+
+bool classFromScript(World& world, std::int32_t lot, const LotClassTuning& tuning, std::span<std::int16_t> globals) {
+    // The game divides the percentage by 100 as whole numbers, so its own 30 comes to nothing.
+    if (tuning.neighborPercent / 100 != 0) {
+        return false;
+    }
+    const std::uint32_t standing = world.lotStanding(lot);
+    world.setLotStanding(lot, standing, false);
+    giveClassAs(world, lot, kHome, standing, tuning, globals);
+    return true;
 }
 
 std::uint32_t movedByNeighbors(const World& world, std::int32_t lot, std::uint32_t standing, const LotClassTuning& tuning) {

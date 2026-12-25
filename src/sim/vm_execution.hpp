@@ -950,6 +950,7 @@ public:
     };
     TokenPicture pictureOf(const SimObject& object);
     std::string expandTokens(std::string text, Frame& f, TokenPicture& picture);
+    void scriptNotification(ScriptCall::Text text, Frame& f);
     std::optional<std::string> expandToken(std::string_view token, int a, int b, Frame& f, TokenPicture& picture);
     // The text of a token that names a household, lot, neighborhood or outing group by the id in
     // `value`. None when there is no such one.

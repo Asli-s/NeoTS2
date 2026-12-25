@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <set>
 
 namespace ts2::sim::lua_detail {
 
@@ -134,22 +135,51 @@ int isLocked(lua_State* L) {
 
 namespace {
 
-// Where nWorld.MoveObjectToLocation and CanMoveObjectToLocation put an object: (x, y, level) and the
-// direction (object data 0x01). A fifth number is a direction as object data 0x01 counts them, which
-// the game turns into its placement direction and back, and without one the facing is `facing`.
-// None for a place too far away to test.
-std::optional<SnapTarget> scriptLocation(lua_State* L, std::int16_t facing) {
-    const double x = lua_tonumber(L, 2), y = lua_tonumber(L, 3);
-    const std::int32_t level = argInt(L, 4);
+// The facing (object data 0x01) of the game's placement direction 0.
+constexpr std::int16_t kPlacementDirectionZero = 2;
+
+// The facing a script asks for: a fifth number, counted as object data 0x01, which the game turns into
+// its placement direction and back. Without one it is `facing`.
+std::int16_t scriptFacing(lua_State* L, std::int16_t facing) {
     if (lua_gettop(L) == 5 && lua_type(L, 5) == LUA_TNUMBER) {
         const std::int32_t placement = (10 - static_cast<std::int32_t>(argShort(L, 5))) % 8;
-        facing = static_cast<std::int16_t>((10 - placement) % 8);
+        return static_cast<std::int16_t>((10 - placement) % 8);
     }
+    return facing;
+}
+
+// A place as scripts give it (level from 0). None for one too far away to test.
+std::optional<SnapTarget> spotFor(double x, double y, std::int32_t level, std::int16_t facing) {
     constexpr double kLimit = 1 << 14;  // far beyond any lot, and safe in 1/65536 tiles
     if (!(std::fabs(x) < kLimit) || !(std::fabs(y) < kLimit) || level < -kLimit || level > kLimit) {
         return std::nullopt;
     }
     return SnapTarget{static_cast<std::int32_t>(y * 65536.0), static_cast<std::int32_t>(x * 65536.0), level + 1, facing};
+}
+
+// Where nWorld.MoveObjectToLocation and CanMoveObjectToLocation put an object: (x, y, level) and the
+// direction.
+std::optional<SnapTarget> scriptLocation(lua_State* L, std::int16_t facing) {
+    return spotFor(lua_tonumber(L, 2), lua_tonumber(L, 3), argInt(L, 4), scriptFacing(L, facing));
+}
+
+// Puts the object at the spot when the placement test passes there, and says whether it did.
+bool moveIfItFits(lua_State* L, std::int16_t id, const SnapTarget& location) {
+    ScriptCall& c = call(L);
+    World& world = *c.world;
+    SimObject& o = *world.find(id);
+    if (!passesPlacementTest(world, o, location)) {
+        return false;
+    }
+    // The game puts the object at the spot, then turns it, each running its Placement.
+    if (c.putAndTurn) {
+        SnapTarget at = location;
+        at.facing.reset();
+        c.putAndTurn(id, at, location.facing.value_or(o.data[1]));
+    } else {
+        snapTo(world, o, location);
+    }
+    return true;
 }
 
 } // namespace
@@ -159,7 +189,6 @@ std::optional<SnapTarget> scriptLocation(lua_State* L, std::int16_t facing) {
 // game's placement direction 0), not the object's own.
 int canMoveObjectToLocation(lua_State* L) {
     SimObject& o = objectOrError(L, argShort(L, 1));
-    constexpr std::int16_t kPlacementDirectionZero = 2;
     const auto target = scriptLocation(L, kPlacementDirectionZero);
     lua_pushboolean(L, target && passesPlacementTest(*call(L).world, o, *target));
     return 1;
@@ -169,23 +198,9 @@ int canMoveObjectToLocation(lua_State* L) {
 // as GetObjectLocation gives them, level from 0) when the placement test passes there, and says
 // whether it moved. It keeps its facing unless a fifth number gives one (see scriptLocation).
 int moveObjectToLocation(lua_State* L) {
-    SimObject& o = objectOrError(L, argShort(L, 1));
+    const SimObject& o = objectOrError(L, argShort(L, 1));
     const auto location = scriptLocation(L, o.data[1]);
-    if (!location) {
-        lua_pushboolean(L, false);
-        return 1;
-    }
-    World& world = *call(L).world;
-    const bool fits = passesPlacementTest(world, o, *location);
-    // The game puts the object at the spot, then turns it, each running its Placement.
-    if (fits && call(L).putAndTurn) {
-        SnapTarget at = *location;
-        at.facing.reset();
-        call(L).putAndTurn(o.id, at, location->facing.value_or(o.data[1]));
-    } else if (fits) {
-        snapTo(world, o, *location);
-    }
-    lua_pushboolean(L, fits);
+    lua_pushboolean(L, location && moveIfItFits(L, o.id, *location));
     return 1;
 }
 
@@ -294,14 +309,72 @@ int findLocationForObject(lua_State* L) {
     return 1;
 }
 
-// nWorld.IsLoadWallBetweenPoints(x1, y1, level1, x2, y2, level2): whether a wall that holds up the
-// storey above crosses the line between the points. Walls count on the first point's level only.
-int isLoadWallBetweenPoints(lua_State* L) {
+namespace {
+
+// Whether one of `walls` crosses the line between a script's two points.
+int pushWallBetween(lua_State* L, const WallTiles& (*walls)(const World&)) {
     const ScriptCall& c = call(L);
     const auto x0 = singleOf(lua_tonumber(L, 1)), y0 = singleOf(lua_tonumber(L, 2));
     const auto x1 = singleOf(lua_tonumber(L, 4)), y1 = singleOf(lua_tonumber(L, 5));
     const bool onLot = std::ranges::all_of(std::array{x0, y0, x1, y1}, [](float v) { return std::fabs(v) < 1e6f; });
-    lua_pushboolean(L, onLot && c.world != nullptr && wallCrosses(c.world->loadWalls(), argInt(L, 3), y0, x0, y1, x1));
+    lua_pushboolean(L, onLot && c.world != nullptr && wallCrosses(walls(*c.world), argInt(L, 3), y0, x0, y1, x1));
+    return 1;
+}
+
+} // namespace
+
+// nWorld.IsLoadWallBetweenPoints(x1, y1, level1, x2, y2, level2): whether a wall that holds up the
+// storey above crosses the line between the points. Walls count on the first point's level only.
+// IsWallBetweenPoints asks for a full room wall, fences left out.
+int isLoadWallBetweenPoints(lua_State* L) {
+    return pushWallBetween(L, [](const World& world) -> const WallTiles& { return world.loadWalls(); });
+}
+int isWallBetweenPoints(lua_State* L) {
+    return pushWallBetween(L, [](const World& world) -> const WallTiles& { return world.roomWalls(); });
+}
+
+// nWorld.IsLoadBearing(x, y, level): whether the point is in a room of the walls that hold up the
+// storey above.
+int isLoadBearing(lua_State* L) {
+    const World* world = call(L).world;
+    const float x = singleOf(lua_tonumber(L, 1)), y = singleOf(lua_tonumber(L, 2));
+    lua_pushboolean(L, world != nullptr && world->weatherRegions().roomAt(argInt(L, 3), x, y) > 0);
+    return 1;
+}
+
+// nWorld.HasRoof(x, y): whether any roof of the lot covers the point, its overhang included.
+int hasRoof(lua_State* L) {
+    const World* world = call(L).world;
+    const float x = singleOf(lua_tonumber(L, 1)), y = singleOf(lua_tonumber(L, 2));
+    if (world == nullptr || !world->roofOver() || !world->tileBounds()) {
+        return stopUnsupported(L, "nWorld.HasRoof without the lot's roofs");
+    }
+    // The game counts the storeys from the ground, those below it too.
+    const std::int32_t top = world->tileBounds()->maxLevel - world->tileBounds()->minLevel;
+    lua_pushboolean(L, std::isfinite(x) && std::isfinite(y) && world->roofOver()(x, y, top));
+    return 1;
+}
+
+// nWorld.MoveObjectToWallLocation(id, index, side, unused, [direction]): moves the object to a third of
+// a tile from the middle of the tile on that side of a full room wall, toward the wall, when the
+// placement test passes there, and says whether it did. Without a direction (counted as in
+// MoveObjectToLocation) it faces direction 2, not its own.
+int moveObjectToWallLocation(lua_State* L) {
+    const SimObject& o = objectOrError(L, argShort(L, 1));
+    ScriptCall& c = call(L);
+    const std::int32_t index = argInt(L, 2);
+    if (!c.world->wallSections()) {
+        return stopUnsupported(L, "nWorld.MoveObjectToWallLocation without the lot's walls");
+    }
+    const auto& sections = *c.world->wallSections();
+    if (index < 0 || static_cast<std::size_t>(index) >= sections.size() || !sections[static_cast<std::size_t>(index)].placed) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
+    const auto& wall = sections[static_cast<std::size_t>(index)];
+    const auto at = argInt(L, 3) == 0 ? pointOnSideOfWall(wall.from, wall.to) : pointOnSideOfWall(wall.to, wall.from);
+    const auto target = at ? spotFor(at->x, at->y, wall.from.level, scriptFacing(L, kPlacementDirectionZero)) : std::nullopt;
+    lua_pushboolean(L, target && moveIfItFits(L, o.id, *target));
     return 1;
 }
 
@@ -444,10 +517,51 @@ int getMaxTileX(lua_State* L) {
 int getMaxTileY(lua_State* L) {
     return pushLotExtent(L, "nWorld.GetMaxTileY without the lot's bounds", [](const World::TileBounds& b) { return static_cast<double>(b.maxY); });
 }
+int getNumTilesX(lua_State* L) {
+    return pushLotExtent(L, "nWorld.GetNumTilesX without the lot's bounds", [](const World::TileBounds& b) { return maxX(b) - minX(b); });
+}
+int getNumTilesY(lua_State* L) {
+    return pushLotExtent(L, "nWorld.GetNumTilesY without the lot's bounds", [](const World::TileBounds& b) { return maxY(b) - minY(b); });
+}
+
+namespace {
+
+// The tiles the footprint of a one-part object covers on the lot's grid, in order of x, then y. The
+// game keeps them counted from the lot's first tile and lowest level, and one tile past the lot's far
+// edges still counts. Empty for an object off the lot, or on a fence post, which the game lists apart.
+std::set<std::array<std::int32_t, 3>> coveredTiles(const World& world, const SimObject& o) {
+    constexpr std::size_t kPlacementFlags = 0x2A;
+    constexpr std::uint16_t kOnFenceTop = 0x2000;
+    std::set<std::array<std::int32_t, 3>> tiles;
+    const auto& b = world.tileBounds();
+    const std::int32_t level = o.level - 1;
+    if (!b || o.x == kOffLot || level < b->minLevel || level > b->maxLevel ||
+        (static_cast<std::uint16_t>(o.data[kPlacementFlags]) & kOnFenceTop) != 0) {
+        return tiles;
+    }
+    // Clamped before it is made whole, so that a broken model's sizes stay in range.
+    const auto tile = [](float v, std::int32_t lowest, std::int32_t highest) {
+        return static_cast<std::int32_t>(std::clamp(std::floor(v), static_cast<float>(lowest), static_cast<float>(highest)));
+    };
+    for (const auto& [x0, y0, x1, y1] : world.objectFootprint()(o)) {
+        if (!std::isfinite(x0) || !std::isfinite(y0) || !std::isfinite(x1) || !std::isfinite(y1)) {
+            continue;
+        }
+        const std::int32_t lastX = tile(x1, b->minX - 1, b->maxX + 1), lastY = tile(y1, b->minY - 1, b->maxY + 1);
+        for (std::int32_t x = tile(x0, b->minX, b->maxX + 2); x <= lastX; ++x) {
+            for (std::int32_t y = tile(y0, b->minY, b->maxY + 2); y <= lastY; ++y) {
+                tiles.insert({x - b->minX, y - b->minY, level - b->minLevel});
+            }
+        }
+    }
+    return tiles;
+}
+
+} // namespace
 
 // nWorld.GetObjectTiles(id): the tiles an object takes, one for each part of a multi-tile object,
-// lead first, as a table from 1 of {x, y, level}. Not done yet: a one-part object that spans tiles (a
-// two-way door, or a type with object type field 0x4E), where the game lists every tile it touches.
+// lead first, as a table from 1 of {x, y, level}. A one-part object that spans tiles (a two-way door, or
+// a type with object type field 0x4E) lists every tile it covers (see coveredTiles).
 int getObjectTiles(lua_State* L) {
     const SimObject& o = objectOrError(L, argShort(L, 1));
     constexpr std::size_t kSpansTiles = 0x4E, kDoorFlags = 0x0D;
@@ -456,7 +570,23 @@ int getObjectTiles(lua_State* L) {
     if (o.definition.field(objd::field::kMultiTileMasterId) == 0 &&
         (o.definition.field(kSpansTiles) != 0 ||
          (o.definition.field(objd::field::kType) == kDoorType && (o.data[kDoorFlags] & kTwoWay) != 0))) {
-        return stopUnsupported(L, "nWorld.GetObjectTiles of an object that spans tiles");
+        if (!call(L).world->objectFootprint()) {
+            return stopUnsupported(L, "nWorld.GetObjectTiles of an object that spans tiles, without its model");
+        }
+        const auto tiles = coveredTiles(*call(L).world, o);
+        if (tiles.empty()) {
+            return scriptCheckError(L, "Could not find object tile references: %d", static_cast<int>(o.id));
+        }
+        lua_newtable(L);
+        int n = 0;
+        for (const auto& [x, y, level] : tiles) {
+            lua_newtable(L);
+            setEntry(L, 1, x);
+            setEntry(L, 2, y);
+            setEntry(L, 3, level);
+            lua_rawseti(L, -2, ++n);
+        }
+        return 1;
     }
     World& world = *call(L).world;
     constexpr std::size_t kLead = 0x13;

@@ -353,6 +353,61 @@ int inventoryCopyToken(lua_State* L) {
     return 1;
 }
 
+// copyCountedToken(index, [kind, [id]]): adds as many as the counted token at `index` (from 0) of the
+// inventory of that kind and id counts, this one without them. False when there is no such token. One
+// that counts none adds nothing and is still true.
+int inventoryCopyCountedToken(lua_State* L) {
+    Inventory& inventory = selfInventory(L);
+    const Inventory* from = &inventory;
+    const int index = argInt(L, 2), args = lua_gettop(L);
+    if (args >= 3) {
+        const int kind = argInt(L, 3), id = args >= 4 ? argInt(L, 4) : 0;
+        const bool known = kind >= 0 && kind <= static_cast<int>(InventoryKind::GameWide);
+        from = known ? call(L).world->inventory(static_cast<InventoryKind>(kind), id) : nullptr;
+        if (from == nullptr) {
+            return gameError(L, kErrorInventoryMissing);
+        }
+    }
+    const bool found = index >= 0 && static_cast<std::size_t>(index) < from->counted.size() && from->counted[static_cast<std::size_t>(index)];
+    if (found) {
+        const InventoryToken token = *from->counted[static_cast<std::size_t>(index)];
+        const auto property = [&](std::size_t i) { return i < token.properties.size() ? token.properties[i] : std::int16_t{0}; };
+        if (inventory.counted.size() >= kMaxScriptList) {
+            return scriptCheckError(L, "Too many tokens.");
+        }
+        addCountedToken(inventory.counted, token.guid, property(1), token.flags, property(0), token.category);
+    }
+    lua_pushboolean(L, found);
+    return 1;
+}
+
+// removeTokensOfGUID(guid, flagsValue, [flagsMask]): takes out the singular tokens of the GUID with
+// category 0 that aren't marked for deletion and whose flags match ((flags & mask) == (value & mask),
+// every bit without a mask), with the objects put away under them. Says whether there were any.
+int inventoryRemoveTokensOfGuid(lua_State* L) {
+    Inventory& inventory = selfInventory(L);
+    const auto* self = selfInstance(L);
+    World& world = *call(L).world;
+    const int args = lua_gettop(L) - 1;
+    const std::uint32_t guid = argUnsigned(L, 2);
+    const auto value = static_cast<std::uint16_t>(argInt(L, 3));
+    // The game reads the mask only from three or four arguments and never looks at the fourth.
+    const auto mask = static_cast<std::uint16_t>(args == 3 || args == 4 ? argInt(L, 4) : 0xFFFF);
+    const auto owner = static_cast<std::int16_t>(self->kind == static_cast<int>(InventoryKind::Neighbor) ? self->id : 0);
+    const auto removed = std::erase_if(inventory.singular, [&](const TokenRef& t) {
+        if (!t || t->guid != guid || (t->flags & kTokenMarkedForDeletion) != 0 || (value & mask) != (t->flags & mask) || t->category != 0) {
+            return false;
+        }
+        if (t->value2 != 0) {
+            world.deleteArchive(t->value2, owner);
+            world.takePendingArchive(t->value2, owner);
+        }
+        return true;
+    });
+    lua_pushboolean(L, removed != 0);
+    return 1;
+}
+
 // Inventory.new(kind, id): kTypeGlobal, kTypeLot (lot id), kTypeFamily (family id),
 // kTypeNeighbor (neighbor id) or kTypeGameWide. An unknown kind is error 0x59. An inventory the
 // neighborhood doesn't have is 0x57.

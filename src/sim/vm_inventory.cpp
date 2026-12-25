@@ -432,21 +432,7 @@ std::optional<std::uint32_t> Execution::archiveObject(const SimObject& object, i
 // has none. False for a count below 1.
 bool Execution::addCounted(TokenList& tokens, std::uint32_t guid, std::int16_t kind, std::uint16_t flags, std::int16_t count,
                            std::uint16_t category) {
-    if (count < 1) {
-        return false;
-    }
-    const auto held = std::ranges::find_if(tokens, [&](const auto& t) { return t->guid == guid && property(*t, 1) == kind; });
-    if (held != tokens.end()) {
-        setProperty(**held, 0, static_cast<std::int16_t>(std::min<std::int32_t>(property(**held, 0) + count, 0x7FFF)));
-        return true;
-    }
-    auto made = std::make_shared<InventoryToken>();
-    made->guid = guid;
-    made->flags = flags;
-    made->category = category;
-    made->properties = {count, kind};
-    tokens.push_back(std::move(made));
-    return true;
+    return addCountedToken(tokens, guid, kind, flags, count, category);
 }
 
 // Counted tokens are kept per GUID and kind (property 1, from byte 9). Property 0 is the count.

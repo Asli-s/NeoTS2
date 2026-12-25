@@ -159,11 +159,9 @@ constexpr Function kFunctions[] = {
     {"SetObjectArray", setObjectArray},
     {"KissingPointsUnlock", kissingPointsUnlock},
     {"KissingPointsNumLeft", kissingPointsNumLeft},
-};
-
-// Functions the game registers that the engine doesn't implement yet.
-constexpr const char* kNotYetImplemented[] = {
-    "ObjectError", "ObjectAssert", "GetMasterSelector",
+    {"ObjectError", objectError},
+    {"ObjectAssert", objectAssert},
+    {"GetMasterSelector", getMasterSelector},
 };
 
 // The world-facing parts of the API.
@@ -189,8 +187,9 @@ const ScriptClass kClasses[] = {
     {"nGameState", false, nullptr,
      {{"GetProperty", getProperty}, {"SetProperty", setProperty}, {"IsEPInstalled", isEpInstalled},
       {"GetInstalledEps", getInstalledEps}, {"GetLotTripInfo", getLotTripInfo},
-      {"GetTransitionsEnabled", getTransitionsEnabled}, {"GetSaveLotEnabled", getSaveLotEnabled}},
-     {"GetCurrentState"},
+      {"GetTransitionsEnabled", getTransitionsEnabled}, {"GetSaveLotEnabled", getSaveLotEnabled},
+      {"GetCurrentState", getCurrentState}},
+     {},
      {}},
     {"nBusiness", false, nullptr,
      {{"LotHasBusiness", lotHasBusiness}, {"CreateBusiness", createBusiness}, {"RemoveBusiness", removeBusiness}},
@@ -241,8 +240,10 @@ const ScriptClass kClasses[] = {
      {}},
     {"nUI", false, nullptr,
      {{"InvalidateSimThumbnail", invalidateSimThumbnail}, {"AddActionString", addActionString}, {"DebugTNS", debugNotificationType},
-      {"UpdateSimChooserUI", refreshScreens}, {"UpdateSkewerAndPortrait", refreshScreens}},
-     {"ShowTextNotification", "OpenProgressDialog", "CloseProgressDialog", "ShowProgressDialogControl"},
+      {"UpdateSimChooserUI", refreshScreens}, {"UpdateSkewerAndPortrait", refreshScreens},
+      {"ShowTextNotification", showTextNotification}, {"OpenProgressDialog", openProgressDialog},
+      {"CloseProgressDialog", closeProgressDialog}, {"ShowProgressDialogControl", showProgressDialogControl}},
+     {},
      {}},
     {"nMessaging", false, nullptr,
      {{"PostMessage", postMessage}, {"SubscribeMessage", subscribeMessage},
@@ -270,8 +271,9 @@ const ScriptClass kClasses[] = {
       {"getCountedTokens", inventoryCountedTokens}, {"getCountedTokensByGUID", inventoryCountedTokensByGuid},
       {"getCountedTokensByFlags", inventoryCountedTokensByFlags}, {"findToken", inventoryFindToken}, {"createObjectFromToken", inventoryCreateObjectFromToken},
       {"copyToken", inventoryCopyToken}, {"getTokenArchiveGUIDS", inventoryTokenArchiveGuids},
-      {"createTokenFromObject", inventoryCreateTokenFromObject}},
-     {"removeTokensOfGUID", "copyCountedToken"},
+      {"createTokenFromObject", inventoryCreateTokenFromObject},
+      {"removeTokensOfGUID", inventoryRemoveTokensOfGuid}, {"copyCountedToken", inventoryCopyCountedToken}},
+     {},
      {{"kTypeGlobal", 0}, {"kTypeLot", 1}, {"kTypeFamily", 2}, {"kTypeNeighbor", 3}, {"kTypeGameWide", 4}}},
     {"Neighborhood", true, newNeighborhood,
      {{"isRoommate", neighborhoodIsRoommate}, {"isValidLot", neighborhoodIsValidLot}, {"isApartmentDoor", neighborhoodIsApartmentDoor},
@@ -285,8 +287,9 @@ const ScriptClass kClasses[] = {
       {"setLotOwner", neighborhoodSetLotOwner}, {"getLotValue", neighborhoodGetLotValue},
       {"setAptControlRoom", neighborhoodSetAptControlRoom}, {"setRoommateId", neighborhoodSetRoommateId},
       {"setAptMaxRent", neighborhoodSetAptMaxRent}, {"setAptMinRent", neighborhoodSetAptMinRent},
-      {"setMaxApartments", neighborhoodSetMaxApartments}},
-     {"getLotIds", "updateLotClass"},
+      {"setMaxApartments", neighborhoodSetMaxApartments}, {"getLotIds", neighborhoodGetLotIds},
+      {"updateLotClass", neighborhoodUpdateLotClass}},
+     {},
      {}},
     {"BusinessInfo", true, newBusinessInfo, businessInfoMethods(), {}, {}},
     {"ProfitAndLossData", true, newProfitAndLossData, profitAndLossMethods(), {}, {}},
@@ -296,8 +299,9 @@ const ScriptClass kClasses[] = {
      {{"getPersonData", cachedNeighborGetData}, {"setPersonData", cachedNeighborSetData}, {"getGUID", cachedNeighborGuid},
       {"getOutfitProperty", cachedNeighborOutfitProperty}, {"getFullName", cachedNeighborFullName},
       {"getName", cachedNeighborName}, {"getSurname", cachedNeighborSurname}, {"setName", cachedNeighborSetName},
-      {"setSurname", cachedNeighborSetSurname}, {"setBio", cachedNeighborSetBio}},
-     {"getBio"},
+      {"setSurname", cachedNeighborSetSurname}, {"setBio", cachedNeighborSetBio},
+      {"getBio", cachedNeighborBio}},
+     {},
      {}},
     {"nWorld", false, nullptr,
      {{"GetObjectTile", getObjectTile}, {"GetObjectLocation", getObjectLocation}, {"IsOutsideForWeather", isOutsideForWeather}, {"GetLoadBearingRoomAtLocation", getLoadBearingRoomAtLocation}, {"GetRoomAtLocation", getRoomAtLocation}, {"CanMoveObjectToLocation", canMoveObjectToLocation},
@@ -317,8 +321,10 @@ const ScriptClass kClasses[] = {
       {"GetTileOnSideOfWall", getTileOnSideOfWall},
       {"GetOrientationAwayFromWallSide", getOrientationAwayFromWallSide},
       {"IsLoadWallBetweenPoints", isLoadWallBetweenPoints},
-      {"FindLocationForObject", findLocationForObject}, {"SetLotImposterDirty", refreshScreens}},
-     {"HasRoof", "IsLoadBearing", "GetNumTilesX", "GetNumTilesY", "IsWallBetweenPoints", "MoveObjectToWallLocation"},
+      {"FindLocationForObject", findLocationForObject}, {"SetLotImposterDirty", refreshScreens},
+      {"HasRoof", hasRoof}, {"IsLoadBearing", isLoadBearing}, {"GetNumTilesX", getNumTilesX}, {"GetNumTilesY", getNumTilesY},
+      {"IsWallBetweenPoints", isWallBetweenPoints}, {"MoveObjectToWallLocation", moveObjectToWallLocation}},
+     {},
      {}},
     {"NeighborhoodManager", true, newNeighborhoodManager,
      {{"isValidNeighborhood", neighborhoodManagerIsValid}, {"getNeighborhoodType", neighborhoodManagerType},
@@ -475,9 +481,6 @@ std::vector<ScriptFunctionInfo> scriptFunctions() {
     for (const auto& f : kFunctions) {
         out.push_back({f.name, true});
     }
-    for (const char* name : kNotYetImplemented) {
-        out.push_back({name, false});
-    }
     for (const auto& cls : kClasses) {
         const std::string prefix = std::string(cls.name) + (cls.isClass ? ":" : ".");
         for (const auto& f : cls.methods) {
@@ -513,12 +516,6 @@ LuaRuntime::LuaRuntime() : L_(lua_open()) {
     for (const auto& f : kFunctions) {
         lua_pushstring(L_, f.name);
         pushGuarded(L_, f.function);
-        lua_rawset(L_, LUA_GLOBALSINDEX);
-    }
-    for (const char* name : kNotYetImplemented) {
-        lua_pushstring(L_, name);
-        lua_pushstring(L_, name);
-        lua_pushcclosure(L_, unsupported, 1);
         lua_rawset(L_, LUA_GLOBALSINDEX);
     }
     // Classes: a global table of methods and constants, which is also the instances' __index.
@@ -687,8 +684,8 @@ bool LuaRuntime::runSource(const std::string& name, const std::string& source, S
 // Calls the function on top of the stack for the current call.
 bool LuaRuntime::callTop(ScriptCall& c) {
     if (const int status = lua_pcall(L_, 0, 0, 0); status != 0) {
-        if (c.unsupported.empty() && c.errorCode == 0) {
-            c.luaError = errorText(L_);
+        if (c.unsupported.empty()) {
+            (c.errorCode == 0 ? c.luaError : c.errorText) = errorText(L_);
         }
         lua_pop(L_, 1);
         if (status == LUA_ERRMEM) {

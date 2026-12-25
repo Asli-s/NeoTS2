@@ -40,6 +40,10 @@ float PlacementRoofs::floorHeight(float x, float y, std::int32_t level) const {
     return heights_->contains(g, cx, cy) ? heights_->f32(g, cx, cy, 0) : 0.0f;
 }
 
+bool PlacementRoofs::covers(float x, float y, std::int32_t topLevel) const {
+    return std::ranges::any_of(roofs_, [&](const Roof& r) { return r.level >= 0 && r.level <= topLevel && r.shape && r.shape->inGrid(x, y); });
+}
+
 bool PlacementRoofs::tooLow(float x, float y, std::int32_t level) const {
     constexpr float kClearance = 0.1f, kStorey = 3.0f, kType15Height = 0.2f;
     constexpr std::uint32_t kType15 = 15;

@@ -54,6 +54,29 @@ bool Game::bugBoxEvent(int x, int y) {
     return true;
 }
 
+// A script's progress window (nUI.OpenProgressDialog and the two beside it).
+bool Game::changeProgressWindow(const ts2::sim::World::ProgressWindow& change) {
+    using Do = ts2::sim::World::ProgressWindow::Do;
+    if (change.action == Do::ShowControl) {
+        return !progressWindow_.isOpen() || progressWindow_.showControl(screen_, change.id, change.flag);
+    }
+    if (change.action == Do::Close) {
+        closeProgressWindow();
+    } else if (progressWindow_.open(screen_, change.id, uiWidth_, uiHeight_) && change.flag && lotLife_) {
+        pausedBeforeProgress_ = lotLife_->paused();
+        lotLife_->setPaused(true);
+    }
+    return true;
+}
+
+void Game::closeProgressWindow() {
+    if (lotLife_ && pausedBeforeProgress_) {
+        lotLife_->setPaused(*pausedBeforeProgress_);
+    }
+    pausedBeforeProgress_.reset();
+    progressWindow_.close(screen_);
+}
+
 void Game::closeBugBox() {
     if (!bugBox_.isOpen()) {
         return;

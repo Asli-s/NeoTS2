@@ -71,6 +71,16 @@ struct ScriptCall {
     // Copies an object, which stays where it is, into an archive of an inventory and gives the
     // archive's id (see Execution::archiveObject).
     std::function<std::optional<std::uint32_t>(std::int16_t object, int kind, std::int16_t id)> copyToArchive;
+    // Shows a text notification (see Execution::scriptNotification). An object type of 0, or one the
+    // game doesn't have, leaves the picture the text names.
+    struct Text {
+        std::uint32_t style = 0;
+        std::string text;
+        std::uint32_t objectType = 0;
+        std::int16_t extra = 0;
+        std::uint8_t timeout = 0, priority = 0;
+    };
+    std::function<void(Text text)> showText;
 
     // Set by SetScriptReturnValue. A script that never calls it is true (PercentCalculate, which
     // every "Percentage" tree runs, is one).
@@ -83,6 +93,7 @@ struct ScriptCall {
     std::uint64_t instructions = 0;  // Lua instructions run so far, counted to stop endless loops
     // How the script ended when it didn't simply return.
     std::int16_t errorCode = 0;   // the game's error number for a bad index, 0 for none
+    std::string errorText;        // what that error says
     std::string unsupported;      // an API function the engine doesn't have yet
     std::string luaError;         // any other Lua error
 };

@@ -2,6 +2,7 @@
 
 #include "formats/ngbh.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -25,6 +26,32 @@ struct Inventory {
     std::vector<std::shared_ptr<InventoryToken>> counted;
     std::vector<std::shared_ptr<InventoryToken>> singular;
 };
+
+// Adds `count` counted tokens of `guid` and `kind` (their second property) to the ones held, 32767 at
+// most, or as a new token with these flags and category. False for a count below 1.
+inline bool addCountedToken(std::vector<std::shared_ptr<InventoryToken>>& tokens, std::uint32_t guid, std::int16_t kind,
+                            std::uint16_t flags, std::int16_t count, std::uint16_t category) {
+    if (count < 1) {
+        return false;
+    }
+    const auto property = [](const InventoryToken& t, std::size_t i) { return i < t.properties.size() ? t.properties[i] : std::int16_t{0}; };
+    for (const auto& t : tokens) {
+        if (t && t->guid == guid && property(*t, 1) == kind) {
+            if (t->properties.empty()) {
+                t->properties.push_back(0);
+            }
+            t->properties[0] = static_cast<std::int16_t>(std::min<std::int32_t>(t->properties[0] + count, 0x7FFF));
+            return true;
+        }
+    }
+    auto made = std::make_shared<InventoryToken>();
+    made->guid = guid;
+    made->flags = flags;
+    made->category = category;
+    made->properties = {count, kind};
+    tokens.push_back(std::move(made));
+    return true;
+}
 
 enum class InventoryKind { Global = 0, Lot = 1, Family = 2, Neighbor = 3, GameWide = 4 };
 

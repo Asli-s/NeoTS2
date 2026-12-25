@@ -281,6 +281,15 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     : index_(loadCode(install, neighborhoodPackage.empty() ? content::neighborhoodOfLot(lot) : neighborhoodPackage.parent_path())), code_(index_), vm_(code_, {kMaxStepsPerRun, 64}, &world_),
       installedPacks_(content::installedPacksMask(content::findProducts(install))), motiveUpdate_(code_, installedPacks_) {
     lotFile_ = lot;
+    world_.setLoadingLot(true);
+    world_.setRoofOver([this](float x, float y, std::int32_t topLevel) { return placementRoofs_ && placementRoofs_->covers(x, y, topLevel); });
+    world_.setObjectFootprint([this](const SimObject& object) {
+        std::vector<std::array<float, 4>> out;
+        for (const RouteRect& r : standingFootprint(object)) {
+            out.push_back({r.y0, r.x0, r.y1, r.x1});
+        }
+        return out;
+    });
     motiveUpdate_.setMemoryScore([this](SimObject& sim) { updateMemoryScore(sim); });
     vm_.onInteractionStart = [this](const SimObject& sim, const QueuedInteraction& started) { logInteractionStart(sim, started); };
     code_.setDefinitionPackages(definitionPackages(index_, install), definitionRanks(index_));
@@ -3158,6 +3167,7 @@ void LotSimulation::setMode(Mode mode) {
         runOnEveryObject(kStartLiveMode);
     }
     mode_ = mode;
+    world_.setLoadingLot(false);
     writeMode();
 }
 

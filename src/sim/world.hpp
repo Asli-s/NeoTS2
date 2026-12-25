@@ -1231,7 +1231,9 @@ public:
         bool placed = false;
     };
     const std::optional<std::vector<WallSection>>& wallSections() const { return wallSections_; }
-    void setWallSections(std::vector<WallSection> sections) { wallSections_ = std::move(sections); }
+    void setWallSections(std::vector<WallSection> sections);
+    // The same walls by tile, those the room graph has.
+    const WallTiles& roomWalls() const { return roomWalls_; }
     // A neighbor's saved description, null when unknown.
     const SavedNeighbor* neighbor(std::int16_t id) const {
         if (!hood_) {
@@ -2892,6 +2894,30 @@ public:
         const SimObject& placed, const SimObject& owner, const slot::Entry& slot, std::span<const std::optional<ModelBone>> joints)>;
     void setPlacementSpots(PlacementSpots f) { placementSpots_ = std::move(f); }
     const PlacementSpots& placementSpots() const { return placementSpots_; }
+    // Whether a roof saved on a storey from the ground's up to `topLevel` covers the point, its overhang
+    // included, with x and y as scripts count them.
+    using RoofOver = std::function<bool(float x, float y, std::int32_t topLevel)>;
+    void setRoofOver(RoofOver f) { roofOver_ = std::move(f); }
+    const RoofOver& roofOver() const { return roofOver_; }
+    // The rectangles {x0, y0, x1, y1} an object takes on the floor where it stands, x and y as scripts
+    // count them.
+    using ObjectFootprint = std::function<std::vector<std::array<float, 4>>(const SimObject& object)>;
+    void setObjectFootprint(ObjectFootprint f) { objectFootprint_ = std::move(f); }
+    const ObjectFootprint& objectFootprint() const { return objectFootprint_; }
+    // The window a script puts up while it works (nUI's progress dialog): opens it by its UI script id,
+    // with `flag` pausing the lot until it closes, closes it, or shows or hides (`flag`) the control
+    // `id` in it. ShowControl says false when an open window has no such control. Set by the app.
+    struct ProgressWindow {
+        enum class Do { Open, Close, ShowControl } action = Do::Open;
+        std::uint32_t id = 0;
+        bool flag = false;
+    };
+    using ProgressWindows = std::function<bool(const ProgressWindow& change)>;
+    void setProgressWindows(ProgressWindows f) { progressWindows_ = std::move(f); }
+    const ProgressWindows& progressWindows() const { return progressWindows_; }
+    // Whether the lot is still loading, before the player is on any of its screens.
+    bool loadingLot() const { return loadingLot_; }
+    void setLoadingLot(bool loading) { loadingLot_ = loading; }
     // Whether `placed` may stand at (x, y) in tiles on `level` facing `direction` (object data 1), by
     // the game's object placement test. Set by the simulation. Without it every spot passes.
     using ObjectFits = std::function<bool(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction)>;
@@ -3143,6 +3169,7 @@ private:
     LotShape lotShape_;
     std::optional<TileBounds> tileBounds_;
     std::optional<std::vector<WallSection>> wallSections_;
+    WallTiles roomWalls_;
     WallTiles sightWalls_;
     WallTiles snapWalls_;
     WallTiles nearWalls_;
@@ -3328,6 +3355,10 @@ private:
     SlotRouter slotRouter_;
     PlacementSpots placementSpots_;
     ObjectFits objectFits_;
+    RoofOver roofOver_;
+    ObjectFootprint objectFootprint_;
+    ProgressWindows progressWindows_;
+    bool loadingLot_ = false;
     ObjectInTheWay objectInTheWay_;
     CharacterLoad characterLoad_;
     AgeDataBuild ageDataBuild_;

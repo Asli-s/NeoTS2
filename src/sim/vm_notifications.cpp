@@ -483,6 +483,22 @@ bool Execution::textNotification(const bhav::Instruction& in, Frame& f, std::int
     return true;
 }
 
+// A script's text notification (nUI.ShowTextNotification). Its text names the picture unless the script
+// gives an object type. A style the game has no bubble for shows nothing.
+void Execution::scriptNotification(ScriptCall::Text text, Frame& f) {
+    TokenPicture picture;
+    std::string shown = expandTokens(std::move(text.text), f, picture);
+    if (text.style > kSystemDialogStyle) {
+        return;
+    }
+    if (code_.objectType(text.objectType) != nullptr) {
+        const std::int16_t neighbor = world().neighborIdWithGuid(text.objectType);
+        picture = neighbor != 0 ? TokenPicture{neighbor, 0} : TokenPicture{0, text.objectType};
+    }
+    world().showNotification({0, static_cast<std::uint8_t>(text.style), std::move(shown), picture.neighbor, picture.objectType, text.extra,
+                              text.priority, text.timeout, 0});
+}
+
 // UI Effect: does something to a window of the game's UI, for the tutorial and the game tips. Byte 0
 // is the effect: 0 presses the button, 1 disables it and 2 enables it, 5 puts it back as it was, 3
 // points a bouncing arrow at it (at no window: takes the arrow away), 4 runs the tree in bytes 8-9

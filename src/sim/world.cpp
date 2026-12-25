@@ -347,6 +347,17 @@ std::optional<std::uint32_t> World::copyArchive(std::uint32_t id, std::int16_t f
     return pendingArchives_.back().id;
 }
 
+void World::setWallSections(std::vector<WallSection> sections) {
+    roomWalls_ = {};
+    for (const WallSection& wall : sections) {
+        if (wall.placed && wall.from.level == wall.to.level) {
+            // Object positions run along the wall graph's axes the other way round.
+            roomWalls_.add(wall.from.level, wall.from.y, wall.from.x, wall.to.y, wall.to.x);
+        }
+    }
+    wallSections_ = std::move(sections);
+}
+
 bool World::copyToken(InventoryKind fromKind, std::int32_t fromId, std::int32_t index, InventoryKind toKind, std::int32_t toId) {
     constexpr std::size_t kMostTokens = 0x7FFF;  // past this a token has no 16-bit place
     const Inventory* from = inventory(fromKind, fromId);

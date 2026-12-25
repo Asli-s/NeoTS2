@@ -641,6 +641,8 @@ void Game::leaveLot() {
     closeSnapshot();
     pausedBeforeBugBox_.reset();
     closeBugBox();
+    pausedBeforeProgress_.reset();
+    closeProgressWindow();
     pausedBeforeSong_.reset();
     closeSong();
     pausedBeforeSpellbook_.reset();
@@ -737,6 +739,8 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksNovel(true);
         lotLife_->simulation().world().setAsksSnapshot(true);
         lotLife_->simulation().world().setAsksBugBox(true);
+        lotLife_->simulation().world().setProgressWindows(
+            [this](const ts2::sim::World::ProgressWindow& change) { return changeProgressWindow(change); });
         lotLife_->simulation().world().setAsksSong(true);
         lotLife_->simulation().world().setAsksSpellbook(true);
         lotLife_->simulation().world().setAsksBusinessInfo(true);

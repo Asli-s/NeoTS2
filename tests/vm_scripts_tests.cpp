@@ -386,7 +386,7 @@ void luaScriptPrimitiveRunsScripts() {
                   {compileScript("AddToTemp", "SetTemp(1, GetPrimitiveParameter(0) + Offset) "
                                               "SetScriptReturnValue(GetTemp(2) == 5)"),
                    compileScript("Bits", "SetTemp(0, BitwiseOr(SetBit(0, 3), 1)) SetTemp(1, RoundFloat(2.5))"),
-                   compileScript("NeedsObjects", "GetMasterSelector(1)"),
+                   compileScript("NeedsObjects", "nWorld.GetMinX()"),
                    compileScript("BadTemp", "SetTemp(9, 1)"),
                    compileScript("Properties", "nGameState.SetProperty('PetsFreeWill', true) "
                                                "nGameState.SetProperty('Count', 2.7) "
@@ -435,7 +435,7 @@ void luaScriptPrimitiveRunsScripts() {
     CHECK(vm.run(object, 0x1001).outcome == Outcome::True && object.thread.temps[0] == 5 &&
           object.thread.temps[1] == 2);
     const RunResult missing = vm.run(object, 0x1002);
-    CHECK(missing.outcome == Outcome::Unsupported && missing.reason == "script function not implemented: GetMasterSelector");
+    CHECK(missing.outcome == Outcome::Unsupported && missing.reason == "script function not implemented: nWorld.GetMinX without the lot's bounds");
     // A script that raises an object error makes the primitive false and the tree goes on.
     CHECK(scriptRaisesError(world, [&] { return vm.run(object, 0x1003); }));
     CHECK(scriptRaisesError(world, [&] { return vm.run(object, 0x1004); }));
@@ -602,7 +602,7 @@ void scriptsSubscribeToMessages() {
     const auto* season = subscriptions.subscribers(kSeasonChanged);
     CHECK(season != nullptr && season->at(fridge.id) == "CT - Update TVs");
     CHECK(scriptRaisesError(world, [&] { return vm.run(fridge, 0x1001); }));
-    CHECK(vm.run(fridge, 0x1002).outcome == Outcome::Unsupported);
+    CHECK(scriptRaisesError(world, [&] { return vm.run(fridge, 0x1002); }));
 
     world.remove(fridge);
     CHECK(subscriptions.size() == 2);
@@ -1740,6 +1740,357 @@ void objectTilesAndWallsBetween() {
     CHECK(t[2] == 2 && t[3] == 420 && t[4] == 520 && t[5] == 1011);
 }
 
+// Runs one script by itself in `world`, with `temps` and the code source it may ask.
+bool runScript(ts2::sim::LuaRuntime& runtime, const char* name, ts2::sim::ScriptCall& call, ts2::sim::World& world,
+               std::array<std::int16_t, 8>& temps, ts2::sim::CodeSource* code = nullptr) {
+    call.world = &world;
+    call.temps = &temps;
+    call.code = code;
+    return runtime.run(name, call);
+}
+
+// ObjectError stops the script with its values as the message, tabs between them. ObjectAssert does so
+// only when its first value isn't true. GetMasterSelector gives a part's master type.
+void scriptsRaiseTheirOwnErrors() {
+    ts2::sim::LuaRuntime runtime;
+    runtime.load({}, {compileScript("Error", "SetTemp(0, 1) ObjectError('No table', 5, nil, true) SetTemp(0, 2)"),
+                      compileScript("Empty", "ObjectError()"),
+                      compileScript("Passes", "ObjectAssert(1 == 1, 'fine') ObjectAssert(0) SetTemp(0, 3)"),
+                      compileScript("Fails", "ObjectAssert(nil, 'bad 100%', 7)"),
+                      compileScript("Master", "SetTemp(0, GetMasterSelector(11)) SetTemp(1, GetMasterSelector(12)) SetTemp(2, GetMasterSelector(13))"),
+                      compileScript("NoType", "GetMasterSelector(99)"),
+                      compileScript("NoMaster", "GetMasterSelector(14)")});
+    CHECK(runtime.problems.empty());
+    ts2::sim::World world;
+    std::array<std::int16_t, 8> temps{};
+    const auto failsWith = [&](const char* name, std::int16_t code, const std::string& message, ts2::sim::CodeSource* types = nullptr) {
+        ts2::sim::ScriptCall call;
+        return !runScript(runtime, name, call, world, temps, types) && call.errorCode == code &&
+               (message.empty() || call.errorText.find(message) != std::string::npos);
+    };
+    CHECK(failsWith("Error", 0x9B, "No table\t5\tnil\ttrue") && temps[0] == 1);
+    CHECK(failsWith("Empty", 0x9B, ""));
+    ts2::sim::ScriptCall passes;
+    CHECK(runScript(runtime, "Passes", passes, world, temps) && temps[0] == 3);
+    CHECK(failsWith("Fails", 0x9B, "bad 100%\t7"));
+
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(11));
+    for (const std::uint32_t part : {12u, 13u, 14u}) {
+        auto type = typed(part);
+        type.fields[ts2::objd::field::kMultiTileMasterId] = 7;
+        code.addObjectType(kObjectGroup, type);
+    }
+    code.setMultiTileMaster(12, 13);
+    code.setMultiTileMaster(13, 13);
+    ts2::sim::ScriptCall master;
+    CHECK(runScript(runtime, "Master", master, world, temps, &code) && temps[0] == 11 && temps[1] == 13 && temps[2] == 13);
+    CHECK(failsWith("NoType", 0x7A, "", &code) && failsWith("NoMaster", 0x7A, "", &code) && failsWith("NoType", 0x7A, ""));
+}
+
+// The lot's size in tiles, its roofs, the rooms of its load bearing walls and its full room walls. A
+// one-part object that spans tiles lists each tile it covers, counted from the lot's first tile.
+void scriptsAskAboutTheLotsShape() {
+    ts2::sim::LuaRuntime runtime;
+    runtime.load({}, {compileScript("Shape", R"(
+        SetTemp(0, nWorld.GetNumTilesX() * 100 + nWorld.GetNumTilesY())
+        SetTemp(1, (nWorld.HasRoof(3.5, 4.5) and 1 or 0) + (nWorld.HasRoof(9.5, 4.5) and 10 or 0))
+        SetTemp(2, (nWorld.IsLoadBearing(2.5, 2.5, 0) and 1 or 0) + (nWorld.IsLoadBearing(5.5, 2.5, 0) and 10 or 0) +
+                   (nWorld.IsLoadBearing(-1, 2.5, 0) and 100 or 0) + (nWorld.IsLoadBearing(0/0, 2.5, 0) and 1000 or 0))
+        SetTemp(3, (nWorld.IsWallBetweenPoints(2.5, 0.5, 0, 2.5, 1.5, 0) and 1 or 0) +
+                   (nWorld.IsWallBetweenPoints(0.5, 0.5, 0, 0.5, 1.5, 0) and 10 or 0) +
+                   (nWorld.IsWallBetweenPoints(2.5, 0.5, 1, 2.5, 1.5, 0) and 100 or 0) +
+                   (nWorld.IsWallBetweenPoints(1e30, 0.5, 0, 2.5, 1.5, 0) and 1000 or 0))
+    )"), compileScript("Tiles", R"(
+        local tiles = nWorld.GetObjectTiles(1)
+        SetTemp(0, table.getn(tiles))
+        SetTemp(1, tiles[1][1] * 100 + tiles[1][2] * 10 + tiles[1][3])
+        SetTemp(2, tiles[2][1] * 100 + tiles[2][2] * 10 + tiles[2][3])
+        SetTemp(3, tiles[4][1] * 100 + tiles[4][2] * 10 + tiles[4][3])
+    )")});
+    CHECK(runtime.problems.empty());
+    ts2::sim::World world;
+    std::array<std::int16_t, 8> temps{};
+    ts2::sim::ScriptCall without;
+    CHECK(!runScript(runtime, "Shape", without, world, temps) && !without.unsupported.empty());
+
+    const auto graph = squareRoom(false);
+    std::vector<ts2::sim::World::WallSection> sections;
+    for (const auto& wall : graph.walls) {
+        sections.push_back({*graph.point(wall.from), *graph.point(wall.to), true});
+    }
+    sections.push_back({});  // one the room graph doesn't have
+    world.setWallSections(std::move(sections));
+    world.setWeatherRegions(ts2::sim::RoomMap(graph));
+    ts2::sim::World::TileBounds bounds{};
+    bounds.minX = 1;
+    bounds.maxX = 20;
+    bounds.minY = 0;
+    bounds.maxY = 29;
+    bounds.minLevel = -1;
+    bounds.maxLevel = 2;
+    world.setTileBounds(bounds);
+    std::int32_t asked = 0;
+    world.setRoofOver([&](float x, float, std::int32_t top) {
+        asked = top;
+        return x < 9;
+    });
+    ts2::sim::ScriptCall shape;
+    CHECK(runScript(runtime, "Shape", shape, world, temps));
+    CHECK(temps[0] == 2030 && temps[1] == 1 && asked == 3 && temps[2] == 1 && temps[3] == 1);
+
+    auto type = typed(kFridgeGuid);
+    type.fields[0x4E] = 1;
+    auto& object = world.create(kObjectGroup, type);
+    object.x = 2 * 65536 + 32768;
+    object.y = 5 * 65536 + 32768;
+    object.level = 1;
+    ts2::sim::ScriptCall noModel;
+    CHECK(!runScript(runtime, "Tiles", noModel, world, temps) && !noModel.unsupported.empty());
+    std::array<float, 4> rect{5.1f, 2.1f, 6.9f, 3.2f};
+    world.setObjectFootprint([&](const ts2::sim::SimObject&) { return std::vector<std::array<float, 4>>{rect, {5.2f, 2.2f, 5.8f, 2.8f}}; });
+    ts2::sim::ScriptCall tiles;
+    CHECK(runScript(runtime, "Tiles", tiles, world, temps));
+    CHECK(temps[0] == 4 && temps[1] == 421 && temps[2] == 431 && temps[3] == 531);
+    rect = {-1e30f, 2.1f, 1e30f, 2.2f};
+    ts2::sim::ScriptCall huge;
+    CHECK(runScript(runtime, "Tiles", huge, world, temps) && temps[0] == 21);  // the lot's 20 and one past its end
+    object.data[0x2A] = 0x2000;  // on a fence post
+    ts2::sim::ScriptCall onPost;
+    CHECK(!runScript(runtime, "Tiles", onPost, world, temps) && onPost.errorCode == 0x9B);
+}
+
+// nWorld.MoveObjectToWallLocation puts an object beside a full room wall, on the side asked for.
+void scriptsMoveObjectsToWalls() {
+    ts2::sim::LuaRuntime runtime;
+    runtime.load({}, {compileScript("Move", R"(
+        SetTemp(0, (nWorld.MoveObjectToWallLocation(1, GetTemp(1), GetTemp(2), 0) and 1 or 0))
+    )"), compileScript("Turned", "SetTemp(0, (nWorld.MoveObjectToWallLocation(1, 0, 0, 0, 6) and 1 or 0))"),
+                      compileScript("Missing", "nWorld.MoveObjectToWallLocation(9, 0, 0, 0)")});
+    CHECK(runtime.problems.empty());
+    ts2::sim::World world;
+    std::array<std::int16_t, 8> temps{};
+    auto& object = world.create(kObjectGroup, typed(kFridgeGuid));
+    object.data[1] = 4;
+    ts2::sim::ScriptCall noWalls;
+    CHECK(!runScript(runtime, "Move", noWalls, world, temps) && !noWalls.unsupported.empty());
+    // Along x from (1, 1) to (3, 1) on the ground.
+    const auto graph = squareRoom(false);
+    world.setWallSections({{*graph.point(graph.walls[0].from), *graph.point(graph.walls[0].to), true}, {}});
+    const auto move = [&](std::int16_t index, std::int16_t side) {
+        temps = {5, index, side};
+        ts2::sim::ScriptCall call;
+        CHECK(runScript(runtime, "Move", call, world, temps));
+        return temps[0] == 1;
+    };
+    CHECK(!move(-1, 0) && !move(1, 0) && !move(2, 0) && object.data[1] == 4);
+    const auto near = [](std::int32_t at, double tiles) { return std::abs(at / 65536.0 - tiles) < 0.001; };
+    CHECK(move(0, 0) && near(object.y, 1.5) && near(object.x, 0.5 + 1.0 / 3) && object.level == 1 && object.data[1] == 2);
+    CHECK(move(0, 1) && near(object.x, 1.5 - 1.0 / 3));
+    ts2::sim::ScriptCall turned, missing;
+    CHECK(runScript(runtime, "Turned", turned, world, temps) && temps[0] == 1 && object.data[1] == 6);
+    CHECK(!runScript(runtime, "Missing", missing, world, temps) && missing.errorCode == 0x9B);
+}
+
+// Inventory:removeTokensOfGUID takes out unmarked tokens of category 0 by GUID and flags, with their
+// archives. copyCountedToken adds what a counted token counts, 32767 at most.
+void inventoriesRemoveByGuidAndCopyCounts() {
+    ts2::sim::LuaRuntime runtime;
+    runtime.load({}, {compileScript("Remove", R"(
+        local own = Inventory.new(Inventory.kTypeNeighbor, 8)
+        SetTemp(0, (own:removeTokensOfGUID(5, 1) and 1 or 0) + (own:removeTokensOfGUID(5, 1) and 10 or 0) +
+                   (own:removeTokensOfGUID(5, 0, 2) and 100 or 0))
+    )"), compileScript("Copy", R"(
+        local own, from = Inventory.new(Inventory.kTypeNeighbor, 8), Inventory.new(Inventory.kTypeNeighbor, 9)
+        SetTemp(0, (own:copyCountedToken(0, Inventory.kTypeNeighbor, 9) and 1 or 0) +
+                   (own:copyCountedToken(1, Inventory.kTypeNeighbor, 9) and 10 or 0) +
+                   (own:copyCountedToken(2, Inventory.kTypeNeighbor, 9) and 100 or 0) +
+                   (own:copyCountedToken(-1) and 1000 or 0) + (own:copyCountedToken(0) and 10000 or 0))
+    )"), compileScript("NoInventory", "Inventory.new(Inventory.kTypeNeighbor, 8):copyCountedToken(0, Inventory.kTypeLot, 77)"),
+                      compileScript("BadKind", "Inventory.new(Inventory.kTypeNeighbor, 8):copyCountedToken(0, 9)")});
+    CHECK(runtime.problems.empty());
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {8, 9};
+    hood->neighbors[8].guid = 0x1008;
+    hood->neighbors[9].guid = 0x1009;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    auto& own = *world.inventory(ts2::sim::InventoryKind::Neighbor, 8);
+    const auto token = [](std::uint32_t guid, std::uint16_t flags, std::uint16_t category, std::uint32_t archive, std::vector<std::int16_t> properties = {}) {
+        return std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{guid, flags, 0, archive, category, std::move(properties)});
+    };
+    own.singular = {token(5, 1, 0, 40), token(6, 1, 0, 0), token(5, 5, 0, 0), token(5, 1, 3, 0), token(5, 9, 0, 0)};
+    std::array<std::int16_t, 8> temps{};
+    ts2::sim::ScriptCall remove;
+    CHECK(runScript(runtime, "Remove", remove, world, temps) && temps[0] == 101);
+    CHECK(own.singular.size() == 3 && own.singular[0]->guid == 6 && own.singular[1]->flags == 5 && own.singular[2]->category == 3);
+    CHECK((world.deletedArchives() == std::vector<std::pair<std::uint32_t, std::int16_t>>{{40, 8}}));
+
+    auto& from = *world.inventory(ts2::sim::InventoryKind::Neighbor, 9);
+    from.counted = {token(5, 3, 2, 0, {20000, 4}), token(6, 0, 0, 0, {0, 0})};
+    own.counted = {token(5, 1, 0, 0, {7, 1})};
+    ts2::sim::ScriptCall copy;
+    CHECK(runScript(runtime, "Copy", copy, world, temps) && temps[0] == 10011);
+    CHECK((own.counted.size() == 2 && own.counted[0]->properties == std::vector<std::int16_t>{14, 1}));
+    CHECK((own.counted[1]->properties == std::vector<std::int16_t>{20000, 4} && own.counted[1]->flags == 3 && own.counted[1]->category == 2));
+    ts2::sim::ScriptCall again;
+    CHECK(runScript(runtime, "Copy", again, world, temps) && own.counted[1]->properties[0] == 0x7FFF);
+    for (const char* name : {"NoInventory", "BadKind"}) {
+        ts2::sim::ScriptCall bad;
+        CHECK(!runScript(runtime, name, bad, world, temps) && bad.errorCode == 0x57);
+    }
+}
+
+// Neighborhood:getLotIds lists only the lots of the neighborhood played in. updateLotClass gives a lot
+// its class by a home's limits and writes it to global 59.
+void neighborhoodListsItsLotsAndUpdatesClasses() {
+    ts2::sim::LuaRuntime runtime;
+    runtime.load({}, {compileScript("Lots", R"(
+        local ids = Neighborhood.new():getLotIds()
+        SetTemp(0, table.getn(ids))
+        SetTemp(1, ids[1] * 100 + ids[2])
+    )"), compileScript("Class", "SetTemp(0, Neighborhood.new():updateLotClass(10))"),
+                      compileScript("NoLot", "Neighborhood.new():updateLotClass(99)")});
+    CHECK(runtime.problems.empty());
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->id = 2;
+    hood->lotTypes = {{10, 1}, {29, 0}, {40, 0}};
+    hood->lotNeighborhoods = {{10, 2}, {29, 2}, {40, 7}};
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    std::array<std::int16_t, 8> temps{};
+    ts2::sim::ScriptCall lots;
+    CHECK(runScript(runtime, "Lots", lots, world, temps) && temps[0] == 2 && temps[1] == 1029);
+
+    constexpr std::uint32_t kCommunityLotController = 0x0CCA243B;
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(kCommunityLotController));
+    std::vector<std::int16_t> tuning(31, 0);
+    tuning[0] = tuning[1] = 1000;
+    tuning[3] = 1;  // the middle class from 1000
+    tuning[4] = 5;  // the high from 5000
+    tuning[6] = 30;
+    code.addConstants(kObjectGroup, 0x101B, tuning);
+    world.setLotStanding(10, 2000, false);
+    std::array<std::int16_t, 64> globals{};
+    const auto update = [&](const char* name) {
+        ts2::sim::ScriptCall call;
+        call.globals = globals.data();
+        call.globalCount = globals.size();
+        const bool ran = runScript(runtime, name, call, world, temps, &code);
+        return std::tuple{ran, call.errorCode, call.unsupported.empty()};
+    };
+    CHECK(update("Class") == std::tuple(true, std::int16_t{0}, true));
+    CHECK(temps[0] == 10 && globals[59] == 0x2000 && world.lotStanding(10) == 2000);
+    CHECK(update("NoLot") == std::tuple(false, std::int16_t{0x9B}, true));
+    tuning[6] = 100;
+    code.addConstants(kObjectGroup, 0x101B, tuning);
+    CHECK(update("Class") == std::tuple(false, std::int16_t{0}, false));
+}
+
+// CachedNeighbor:getBio gives the bio of the character file until a script changes it, and
+// nGameState.GetCurrentState the state of a lot that is loading or played.
+void scriptsReadBiosAndTheGameState() {
+    ts2::sim::LuaRuntime runtime;
+    runtime.load({}, {compileScript("Bio", R"(
+        SetScriptReturnValue(CachedNeighbor.new(8):getBio() == Expected)
+    )"), compileScript("NoBio", "SetScriptReturnValue(CachedNeighbor.new(9):getBio() == nil)"),
+                      compileScript("State", "SetScriptReturnValue(nGameState.GetCurrentState() == 199895234)"),
+                      compileScript("Was", "Expected = 'Was born.'"), compileScript("Now", "Expected = 'Moved.'")});
+    CHECK(runtime.problems.empty());
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {8, 9};
+    hood->neighbors[8].guid = 0x1008;
+    hood->neighbors[9].guid = 0x1009;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    MemoryCodeSource code;
+    auto type = typed(0x1008, ts2::sim::kPersonType);
+    type.fields[ts2::objd::field::kCatalogStringsId] = 0x2000;
+    code.addObjectType(kSimGroup, type);
+    code.addCatalogStrings(kSimGroup, 0x2000, {"Ann", "Was born.", "Smith"});
+    std::array<std::int16_t, 8> temps{};
+    const auto isTrue = [&](const char* name) {
+        ts2::sim::ScriptCall call;
+        return runScript(runtime, name, call, world, temps, &code) && call.returnValue;
+    };
+    CHECK(isTrue("Was") && isTrue("Bio") && isTrue("NoBio"));
+    world.setNeighborBio(8, "Moved.");
+    CHECK(isTrue("Now") && isTrue("Bio"));
+    CHECK(isTrue("State"));
+    world.setLoadingLot(true);
+    CHECK(!isTrue("State"));
+}
+
+// nUI.ShowTextNotification fills in the text's tokens and takes the picture from the text, or from the
+// object type it is given. It gives -1 back whatever it shows.
+void scriptsShowTextNotifications() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Show", R"(
+        SetTemp(0, nUI.ShowTextNotification(1, "Local $Local:0", 1817229926, 7, 300, 4))
+        nUI.ShowTextNotification(0, "Plain")
+        nUI.ShowTextNotification(9, "No such style")
+        SetTemp(1, nUI.ShowTextNotification(0))
+    )")});
+    CHECK(runtime->problems.empty());
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Show"});
+    code.add(kObjectGroup, 0x1000, bhav({luaScriptCall(1)}, 0, 1));
+    ts2::sim::World world;
+    world.setScripts(runtime);
+    auto& object = world.create(kObjectGroup, typed(kFridgeGuid));
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(object, 0x1000).outcome == Outcome::True);
+    CHECK(object.thread.temps[0] == -1 && object.thread.temps[1] == -1);
+    const auto& shown = world.notifications();
+    CHECK(shown.size() == 2);
+    if (shown.size() == 2) {
+        CHECK(shown[0].text == "Local 0" && shown[0].style == 1 && shown[0].objectType == kFridgeGuid && shown[0].extra == 7);
+        CHECK(shown[0].timeout == 255 && shown[0].priority == 4);
+        CHECK(shown[1].text == "Plain" && shown[1].objectType == 0 && shown[1].neighbor == 0 && shown[1].timeout == 0);
+    }
+}
+
+// nUI's progress dialog functions hand the window's id, whether it pauses and the control to show to
+// the app, and say true but for a control an open window doesn't have.
+void scriptsOpenProgressWindows() {
+    ts2::sim::LuaRuntime runtime;
+    runtime.load({}, {compileScript("Progress", R"(
+        SetTemp(0, (nUI.OpenProgressDialog(1224740949, true) and 1 or 0) + (nUI.OpenProgressDialog(5) and 10 or 0) +
+                   (nUI.ShowProgressDialogControl(7, false) and 100 or 0) + (nUI.CloseProgressDialog() and 1000 or 0))
+    )")});
+    CHECK(runtime.problems.empty());
+    ts2::sim::World world;
+    std::array<std::int16_t, 8> temps{};
+    ts2::sim::ScriptCall alone;
+    CHECK(runScript(runtime, "Progress", alone, world, temps) && temps[0] == 1111);
+    using Change = ts2::sim::World::ProgressWindow;
+    std::vector<Change> seen;
+    world.setProgressWindows([&](const Change& change) {
+        seen.push_back(change);
+        return false;
+    });
+    ts2::sim::ScriptCall shown;
+    CHECK(runScript(runtime, "Progress", shown, world, temps) && temps[0] == 1011);
+    CHECK(seen.size() == 4);
+    if (seen.size() == 4) {
+        CHECK(seen[0].action == Change::Do::Open && seen[0].id == 0x49001055 && seen[0].flag);
+        CHECK(seen[1].id == 5 && !seen[1].flag);
+        CHECK(seen[2].action == Change::Do::ShowControl && seen[2].id == 7 && !seen[2].flag);
+        CHECK(seen[3].action == Change::Do::Close);
+    }
+}
+
+// Every script function the game registers is there.
+void allScriptFunctionsAreThere() {
+    const auto functions = ts2::sim::scriptFunctions();
+    CHECK(functions.size() == 415);
+    for (const auto& f : functions) {
+        CHECK(f.implemented);
+    }
+}
+
 // nWorld.HasSolidFloor: whether the point's quarter of its tile (split along both diagonals) has a
 // floor pattern. Off the grid or without floors, no. HasSolidGround is the same above the ground
 // storey, which is always solid.
@@ -1902,7 +2253,7 @@ void cachedNeighborScriptsReadTheNeighbor() {
         SetTemp(0, n:getPersonData(5))
         SetTemp(1, n:getPersonData(-1) + n:getPersonData(231))
         SetTemp(2, n:getOutfitProperty(1, 0) * 100 + n:getOutfitProperty(1, 1) * 10 + n:getOutfitProperty(1, 2))
-        SetTemp(3, n:getOutfitProperty(1, 8) + n:getOutfitProperty(1, 12) + n:getOutfitProperty(1, 5) * 10)
+        SetTemp(3, n:getOutfitProperty(1, 8) + n:getOutfitProperty(1, 12) + n:getOutfitProperty(1, 5) * 10 + n:getOutfitProperty(1, 3))
         SetScriptReturnValue(n:getGUID() == -2147483640)
     )")});
     CHECK(runtime->problems.empty());
@@ -3573,6 +3924,15 @@ std::vector<Test> vmScriptTests() {
         {"nWorld's ground checks read water, pools and decks", groundChecksReadWaterPoolsAndDecks},
         {"nWorld gives a wall side's tile and direction", wallSidesGiveTheirTileAndDirection},
         {"nWorld lists an object's tiles and finds walls between points", objectTilesAndWallsBetween},
+        {"ObjectError and ObjectAssert stop a script with its own message", scriptsRaiseTheirOwnErrors},
+        {"nWorld knows the lot's size, roofs, walls and an object's tiles", scriptsAskAboutTheLotsShape},
+        {"nWorld moves objects to walls", scriptsMoveObjectsToWalls},
+        {"inventories remove tokens by GUID and copy counts", inventoriesRemoveByGuidAndCopyCounts},
+        {"neighborhood lists its own lots and updates classes", neighborhoodListsItsLotsAndUpdatesClasses},
+        {"scripts read bios and the game's state", scriptsReadBiosAndTheGameState},
+        {"scripts show text notifications", scriptsShowTextNotifications},
+        {"scripts open progress windows", scriptsOpenProgressWindows},
+        {"every script function the game registers is there", allScriptFunctionsAreThere},
         {"nWorld.HasSolidFloor reads the floor quarter", hasSolidFloorReadsTheFloorQuarter},
         {"nWorld.HasStage reads the platform region", hasStageReadsThePlatformRegion},
         {"A Sim stands higher on a stage", aSimStandsHigherOnAStage},

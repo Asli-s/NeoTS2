@@ -75,7 +75,8 @@ int subscribeMessage(lua_State* L) {
     const std::int32_t id = argInt(L, 1);
     const auto message = static_cast<std::uint32_t>(argInt(L, 2));
     if (lua_type(L, 3) != LUA_TSTRING) {
-        return stopUnsupported(L, "nMessaging.SubscribeMessage without a tree name");
+        // The original reads the missing name and crashes.
+        return scriptCheckError(L, "SubscribeMessage needs a tree name.");
     }
     const std::string_view tree(lua_tostring(L, 3), lua_strlen(L, 3));
     ScriptCall& c = call(L);
@@ -174,6 +175,58 @@ int getTransitionsEnabled(lua_State* L) {
 int getSaveLotEnabled(lua_State* L) {
     const World* world = call(L).world;
     lua_pushboolean(L, world != nullptr && world->saveLotEnabled());
+    return 1;
+}
+
+// nGameState.GetCurrentState(): the game's state as a number. Scripts only run on a lot, so it is the
+// one for a lot that is loading or the one for a lot being played.
+int getCurrentState(lua_State* L) {
+    constexpr std::int32_t kLoadingLot = 0x2C1805B0, kPlayingLot = 0x0BEA28C2;
+    const World* world = call(L).world;
+    lua_pushnumber(L, world != nullptr && world->loadingLot() ? kLoadingLot : kPlayingLot);
+    return 1;
+}
+
+// nUI.ShowTextNotification(style, text, [pictureGuid], [extra], [timeout], [priority]): shows a text
+// notification, tokens filled in as the Dialog primitive does. The picture is the one the text names
+// unless an object type is given. The game always gives -1 back, never the notification's id.
+int showTextNotification(lua_State* L) {
+    const ScriptCall& c = call(L);
+    const int args = lua_gettop(L);
+    if (const char* text = lua_tostring(L, 2); text != nullptr && c.showText) {
+        const auto smallNumber = [&](int i) { return static_cast<std::uint8_t>(args >= i ? std::clamp<std::int32_t>(argInt(L, i), 0, 255) : 0); };
+        c.showText({argUnsigned(L, 1), std::string(text, lua_strlen(L, 2)), args >= 3 ? argUnsigned(L, 3) : 0,
+                    args >= 4 ? argShort(L, 4) : std::int16_t{0}, smallNumber(5), smallNumber(6)});
+    }
+    lua_pushnumber(L, -1);
+    return 1;
+}
+
+// nUI.OpenProgressDialog(windowId, [pauses]), CloseProgressDialog() and
+// ShowProgressDialogControl(controlId, shown): the one window a script may put up while it works. The
+// game says true for the first two whatever happens, and for the last unless an open window has no such
+// control.
+int openProgressDialog(lua_State* L) {
+    const World* world = call(L).world;
+    if (world != nullptr && world->progressWindows()) {
+        world->progressWindows()({World::ProgressWindow::Do::Open, argUnsigned(L, 1), lua_toboolean(L, 2) != 0});
+    }
+    lua_pushboolean(L, true);
+    return 1;
+}
+int closeProgressDialog(lua_State* L) {
+    const World* world = call(L).world;
+    if (world != nullptr && world->progressWindows()) {
+        world->progressWindows()({World::ProgressWindow::Do::Close, 0, false});
+    }
+    lua_pushboolean(L, true);
+    return 1;
+}
+int showProgressDialogControl(lua_State* L) {
+    const World* world = call(L).world;
+    const bool found = world == nullptr || !world->progressWindows() ||
+                       world->progressWindows()({World::ProgressWindow::Do::ShowControl, argUnsigned(L, 1), lua_toboolean(L, 2) != 0});
+    lua_pushboolean(L, found);
     return 1;
 }
 

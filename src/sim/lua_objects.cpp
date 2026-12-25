@@ -1,6 +1,7 @@
 #include "sim/lua_internals.hpp"
 
 #include "content/ui_text.hpp"
+#include "sim/lot_class.hpp"
 #include "sim/vm_execution.hpp"
 
 #include <algorithm>
@@ -177,6 +178,54 @@ int pushDefinitionField(lua_State* L, std::uint32_t guid, int field) {
 // ObjectDefinition::scriptField numbers them.
 int getObjectDefinitionField(lua_State* L) {
     return pushDefinitionField(L, argUnsigned(L, 1), argInt(L, 2));
+}
+
+// GetMasterSelector(guid): the GUID of the type itself, or of the master type for a part of a
+// multi-tile object.
+int getMasterSelector(lua_State* L) {
+    CodeSource* code = call(L).code;
+    const ObjectType* type = code != nullptr ? code->objectType(argUnsigned(L, 1)) : nullptr;
+    if (type != nullptr && type->definition.field(objd::field::kMultiTileMasterId) != 0) {
+        type = code->multiTileMaster(*type);
+    }
+    if (type == nullptr) {
+        return gameError(L, kErrorBadGuid);
+    }
+    lua_pushnumber(L, static_cast<std::int32_t>(type->definition.guid()));
+    return 1;
+}
+
+namespace {
+
+// Stops the script with the arguments from `first` on as its message, as Lua's own print shows them.
+[[noreturn]] void stopWithArguments(lua_State* L, int first) {
+    std::string message;
+    const int last = lua_gettop(L);
+    for (int i = first; i <= last; ++i) {
+        lua_getglobal(L, "tostring");
+        lua_pushvalue(L, i);
+        lua_call(L, 1, 1);
+        const char* text = lua_tostring(L, -1);
+        message += i > first ? "\t" : "";
+        message += text != nullptr ? text : "<unknown>";
+        lua_pop(L, 1);
+    }
+    gameError(L, kErrorScriptCheck, message.c_str());
+}
+
+} // namespace
+
+// ObjectError(values...): stops the script with an object error that says these values.
+int objectError(lua_State* L) {
+    stopWithArguments(L, 1);
+}
+
+// ObjectAssert(condition, values...): the same, unless the condition is true.
+int objectAssert(lua_State* L) {
+    if (lua_toboolean(L, 1) == 0) {
+        stopWithArguments(L, 2);
+    }
+    return 0;
 }
 
 // SetObjectDefinitionField(guid, field, value): sets a field of an object type's definition, numbered
@@ -1020,6 +1069,41 @@ int neighborhoodGetLotIdsInAllNeighborhoods(lua_State* L) {
     return 1;
 }
 
+// Neighborhood:getLotIds(): the ids of the lots in the neighborhood that places the lot being played,
+// not those of its sub-neighborhoods, ascending, keyed 1, 2, 3 and on.
+int neighborhoodGetLotIds(lua_State* L) {
+    const ScriptCall& c = call(L);
+    lua_newtable(L);
+    if (c.world == nullptr) {
+        return 1;
+    }
+    int key = 0;
+    const auto open = c.world->openNeighborhood();
+    for (const std::int32_t id : c.world->placedLotIds()) {
+        if (c.world->placedLotNeighborhood(id) == open) {
+            lua_pushnumber(L, id);
+            lua_rawseti(L, -2, ++key);
+        }
+    }
+    return 1;
+}
+
+// Neighborhood:updateLotClass(lotId): works out the lot's class again (see classFromScript).
+int neighborhoodUpdateLotClass(lua_State* L) {
+    const ScriptCall& c = call(L);
+    const std::int32_t lot = argInt(L, 2);
+    if (c.world == nullptr || !c.world->placedLotType(lot)) {
+        return missingLot(L, lot);
+    }
+    const auto tuning = c.code != nullptr ? LotClassTuning::from(*c.code) : std::nullopt;
+    if (!tuning || !classFromScript(*c.world, lot, *tuning, {c.globals, c.globals != nullptr ? c.globalCount : 0})) {
+        return stopUnsupported(L, "Neighborhood:updateLotClass with changed tuning");
+    }
+    // The game leaves its argument as the answer.
+    lua_pushnumber(L, lot);
+    return 1;
+}
+
 // Neighborhood:getNeighborhoodIdFromLotId(lotId): the id of the neighborhood that places the lot.
 int neighborhoodGetNeighborhoodIdFromLotId(lua_State* L) {
     const ScriptCall& c = call(L);
@@ -1603,6 +1687,28 @@ int cachedNeighborSetBio(lua_State* L) {
     return 0;
 }
 
+// CachedNeighbor:getBio(): the neighbor's bio. Nothing without its character.
+int cachedNeighborBio(lua_State* L) {
+    constexpr std::size_t kBioLine = 1;
+    const auto* self = selfInstance(L);
+    const ScriptCall& c = call(L);
+    const auto id = static_cast<std::int16_t>(self != nullptr ? self->id : 0);
+    const SavedNeighbor* n = c.world != nullptr ? c.world->neighbor(id) : nullptr;
+    const ObjectType* type = n != nullptr && c.code != nullptr ? c.code->objectType(n->guid) : nullptr;
+    if (type == nullptr) {
+        return 0;
+    }
+    auto bio = c.world->neighborBio(id);
+    if (!bio) {
+        bio = c.code->catalogString(type->group, static_cast<std::uint16_t>(type->definition.field(objd::field::kCatalogStringsId)), kBioLine);
+    }
+    if (!bio) {
+        return 0;
+    }
+    lua_pushstring(L, bio->c_str());
+    return 1;
+}
+
 // CachedNeighbor:getOutfitProperty(category, property): a small number the game works out from the
 // neighbor's age data. Hair (0), skin (1) and eye colour (2) are 2-7 for the game's own colours and
 // 1 for any other. 8 and anything above 11 are 0. The others come from the neighbor's looks (the
@@ -1643,10 +1749,9 @@ int cachedNeighborOutfitProperty(lua_State* L) {
         return 1;
     }
     if (const auto& looks = c.world->outfitProperty()) {
-        if (const auto v = looks(static_cast<std::int16_t>(self->id), static_cast<std::uint16_t>(argInt(L, 2)), property)) {
-            lua_pushnumber(L, *v);
-            return 1;
-        }
+        // A neighbor whose looks can't be found has 0.
+        lua_pushnumber(L, looks(static_cast<std::int16_t>(self->id), static_cast<std::uint16_t>(argInt(L, 2)), property).value_or(0));
+        return 1;
     }
     c.unsupported = "CachedNeighbor:getOutfitProperty " + std::to_string(property);
     lua_pushstring(L, "unsupported script function");
