@@ -304,6 +304,7 @@ void World::removeOne(SimObject& object) {
         majors_.forget(object.id);
         purchases_.forget(object.id);
         leftovers_.forget(object.id);
+        stocks_.forget(object.id);
         tvLinks_.forget(object.id);
         if (object.walking) {
             dropEyeAttractor(*this, object.walking->eyeAttractor);

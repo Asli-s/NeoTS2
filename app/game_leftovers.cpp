@@ -30,7 +30,7 @@ void Game::updateLeftovers() {
             // One a frame, so the window opens without a hitch.
             if (!shown.tried && !drew) {
                 drew = shown.tried = true;
-                shown.picture = leftoverPicture(guid, archive, kPictureSide);
+                shown.picture = storedPicture(guid, archive, 0, kPictureSide);
             }
             if (shown.picture) {
                 return &*shown.picture;
@@ -53,11 +53,12 @@ void Game::updateLeftovers() {
     }
 }
 
-// A dish whose type has a picture of its own shows that, and any other is drawn with what is on it.
-std::optional<ts2::tga::Pixels> Game::leftoverPicture(std::uint32_t guid, std::uint32_t archive, std::uint32_t side) {
+// An object whose type has a picture of its own shows that, and any other is drawn as it was put away,
+// a dish with what is on it.
+std::optional<ts2::tga::Pixels> Game::storedPicture(std::uint32_t guid, std::uint32_t archive, std::int16_t owner, std::uint32_t side) {
     auto image = lotUi_.ownImage(*lotLife_, guid);
     if (!image) {
-        image = drawPicture(lotLife_->addStoredPicture(lot_, archive, 0));
+        image = drawPicture(lotLife_->addStoredPicture(lot_, archive, owner));
     }
     return image ? std::optional(ts2::ui::fitForWindow(*image, side, side, screen_.uiSize())) : std::nullopt;
 }

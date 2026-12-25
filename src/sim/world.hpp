@@ -2116,6 +2116,36 @@ public:
     // shows the next.
     void answerLeftovers(std::optional<std::int16_t> number) { leftovers_.answer(number); }
     std::optional<std::optional<std::int16_t>> takeLeftoversAnswer(std::int16_t asker) { return leftovers_.take(asker, std::nullopt); }
+    // Goods to move between a Sim's inventory and a fridge (Dialog type 0x3F) or a juicer (0x41).
+    // Asking and the order of requests work as for the phone book. With asking off the dialog waits a
+    // tick and is false, and nothing moves.
+    struct StockRequest {
+        enum class Kind { Fridge, Juicer, TakeOut };
+        struct Good {
+            std::uint32_t guid = 0;
+            std::int16_t number = 0;    // its place in the Sim's inventory, from 1, or the object's id for TakeOut
+            std::uint32_t archive = 0;  // the archive of the Sim's inventory that holds it, 0 for none
+        };
+        std::int16_t asker = 0, object = 0;
+        Kind kind = Kind::Fridge;
+        std::int16_t held = 0, most = 0;  // how many pieces a juicer holds, and the most
+        std::vector<Good> goods;
+    };
+    struct StockAnswer {
+        StockRequest::Kind kind = StockRequest::Kind::Fridge;
+        std::vector<std::int16_t> numbers;  // of the goods moved, in that order
+    };
+    void setAsksStock(bool asks) { asksStock_ = asks; }
+    bool asksStock() const { return asksStock_; }
+    void askStock(StockRequest request) { stocks_.ask(std::move(request)); }
+    const StockRequest* stockAsked() const { return stocks_.shown(); }
+    // Answers the shown request, nothing for Cancel, and shows the next.
+    void answerStock(std::optional<std::vector<std::int16_t>> numbers) {
+        if (const StockRequest* asked = stocks_.shown()) {
+            stocks_.answer(numbers ? std::optional(StockAnswer{asked->kind, std::move(*numbers)}) : std::nullopt);
+        }
+    }
+    std::optional<std::optional<StockAnswer>> takeStockAnswer(std::int16_t asker) { return stocks_.take(asker, std::nullopt); }
     // A Sim's college major (Dialog type 0x1A). Asking and the order of requests work as for the phone
     // book. With asking off the dialog waits a tick and is false, and the major stays.
     struct MajorRequest {
@@ -2981,6 +3011,8 @@ private:
     bool asksPurchase_ = false;
     DialogQueue<LeftoversRequest, std::optional<std::int16_t>> leftovers_;
     bool asksLeftovers_ = false;
+    DialogQueue<StockRequest, std::optional<StockAnswer>> stocks_;
+    bool asksStock_ = false;
     DialogQueue<SimPickerRequest, std::optional<std::vector<std::int16_t>>> simPickers_;  // answers: none for Cancel
     DialogQueue<ChangeAppearanceRequest, bool> changeAppearances_;  // answers: true for OK
     DialogQueue<PlanOutfitRequest, bool> planOutfits_;  // answers: true for OK

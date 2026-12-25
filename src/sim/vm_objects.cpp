@@ -749,6 +749,10 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kLeftovers && world().asksLeftovers()) {
         return leftoversDialog(f);
     }
+    const bool stocks = type == kStockFridge || type == kStockJuicer;
+    if (stocks && world().asksStock()) {
+        return stockDialog(in, f);
+    }
     if (type == kSimPicker && world().asksSimPicker()) {
         return simPickerDialog(in, f);
     }
@@ -777,11 +781,11 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
         f.dialogOpen = false;
         // A grave stays where it is when nobody can pick its lot. True would move it to whatever lot
         // temps 0 and 1 happen to name, and no lot is bought or sold either. Nobody picking clothes leaves the rack as it is, and nobody
-        // planning a vacation books none. A price, a wage and a major stay as they are too, no food is bought
-        // or taken from the fridge, and a menu keeps its dishes.
+        // planning a vacation books none. A price, a wage and a major stay as they are too, no food is bought,
+        // stocked or taken from the fridge, and a menu keeps its dishes.
         const bool vacation = type == kTripPlanner || type == kLodgingPicker || type == kHoneymoonPlanner;
         return !declined && !vacation && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
-               type != kChangeMajor && type != kRestaurantMenu && type != kLeftovers && !buysAmount;
+               type != kChangeMajor && type != kRestaurantMenu && type != kLeftovers && !stocks && !buysAmount;
     }
     if (type == kTutorialTasks) {
         return true;

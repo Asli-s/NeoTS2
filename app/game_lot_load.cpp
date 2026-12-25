@@ -582,6 +582,8 @@ void Game::leaveLot() {
     purchase_.close(screen_);
     pausedBeforeLeftovers_.reset();
     leftovers_.close(screen_);
+    pausedBeforeStock_.reset();
+    stock_.close(screen_);
     pausedBeforeChangeAppearance_.reset();
     changeAppearance_.close(screen_);
     pausedBeforePlanOutfit_.reset();
@@ -656,6 +658,7 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksMajor(true);
         lotLife_->simulation().world().setAsksPurchase(true);
         lotLife_->simulation().world().setAsksLeftovers(true);
+        lotLife_->simulation().world().setAsksStock(true);
         lotLife_->simulation().world().setAsksDestination(true);
         lotLife_->simulation().world().setAsksChangeAppearance(true);
         lotLife_->simulation().world().setAsksPlanOutfit(true);

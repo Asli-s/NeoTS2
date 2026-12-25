@@ -5160,6 +5160,92 @@ void puppiesMixTheirParentsCoats() {
     CHECK(read.size() == 2 && read.at(1024).dominant == "x" && read.at(1024).recessive == "y" && read.contains(6143));
 }
 
+void goodsMoveToTheFridgeAndTheJuicer() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x3F, 0x00)}));
+    code.add(kObjectGroup, 0x1001, bhav({dialog(0x41, 0x00)}));
+    constexpr std::uint32_t kTomato = 0x72253ADD, kTrout = 0xB22ED0C9, kBoot = 0xB22ED3DA, kSimGuid = 0x51515151;
+    const auto good = [&](std::uint32_t guid, std::uint16_t goods, std::uint16_t kind) {
+        auto type = typed(guid);
+        type.fields[0x4B] = goods;
+        type.fields[0x4C] = kind;
+        code.addObjectType(kLampGroup, type);
+    };
+    good(kTomato, 0x7C, 0);
+    good(kTrout, 0x7C, 5);
+    good(kBoot, 0xAA, 0);
+    code.addObjectType(kLampGroup, typed(kChairGuid));
+    auto points = bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 4, T, E)});
+    points.name = "CT - Get Fresh Food Points";
+    code.add(kLampGroup, 0x1005, points);
+    code.add(kSemiGroup, 0x2010, bhav({expr(owner::kMyAttribute, 0, 3, owner::kLiteral, 1, T, E)}, 1));
+    code.add(kSemiGroup, 0x2011, bhav({expr(owner::kMyAttribute, 0, 4, owner::kLiteral, 1, T, E)}, 1));
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighbors[9].guid = kSimGuid;
+    hood->lotNeighborhoods[5] = 1;
+    world.setNeighborhood(hood);
+    world.setLotNumber(5);
+    auto& container = world.create(kObjectGroup, typed(kFridgeGuid));
+    container.attributes.assign(8, 0);
+    auto& sim = world.create(kObjectGroup, typed(kSimGuid, ts2::sim::kPersonType));
+    sim.personData[0x1F] = 9;
+    auto& mine = world.inventory(ts2::sim::InventoryKind::Neighbor, 9)->singular;
+    const auto& lot = world.inventory(ts2::sim::InventoryKind::Lot, 5)->counted;
+    const auto put = [&](std::uint32_t guid, std::uint16_t flags = 1) {
+        mine.push_back(std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{guid, flags, 0, 0, 0, {0, 2}}));
+    };
+    Vm vm(code, {}, &world);
+    const auto start = [&](std::uint16_t tree, std::int16_t mode = 0) {
+        sim.thread = {};
+        sim.thread.stackObjectId = container.id;
+        sim.thread.temps = {};
+        sim.thread.temps[0] = mode;
+        sim.thread.temps[1] = 48;
+        sim.thread.temps[2] = 50;
+        return vm.run(sim, tree).outcome;
+    };
+    put(kChairGuid);
+    put(kTomato);
+    put(kTomato, 3);
+    put(kTrout);
+    put(kBoot);
+    put(kTomato);
+    CHECK(start(0x1000) == Outcome::Sleeping && vm.resume(sim).outcome == Outcome::False && mine.size() == 6);
+    world.setAsksStock(true);
+    const std::size_t objects = world.size();
+
+    CHECK(start(0x1000) == Outcome::Sleeping);
+    if (world.stockAsked() == nullptr || world.stockAsked()->goods.size() != 3) {
+        CHECK(!"the harvest is offered");
+        return;
+    }
+    CHECK(world.stockAsked()->goods[1].number == 4);
+    world.answerStock(std::nullopt);
+    CHECK(vm.resume(sim).outcome == Outcome::False && mine.size() == 6);
+    container.attributes[3] = 29998;
+    CHECK(start(0x1000) == Outcome::Sleeping);
+    world.answerStock(std::vector<std::int16_t>{4, 2, 2, 1, 99, 0, -3});
+    CHECK(vm.resume(sim).outcome == Outcome::True && mine.size() == 4 && world.size() == objects);
+    CHECK(container.attributes[3] == 30000 && container.attributes[0] == 0);
+    CHECK(lot.size() == 1 && lot[0]->guid == kTrout && lot[0]->flags == 1 && lot[0]->properties == std::vector<std::int16_t>({1, 2}));
+
+    CHECK(start(0x1001) == Outcome::Sleeping && world.stockAsked()->goods.size() == 2);
+    CHECK(world.stockAsked()->held == 48 && world.stockAsked()->most == 50);
+    world.answerStock(std::vector<std::int16_t>{3, 4});
+    CHECK(vm.resume(sim).outcome == Outcome::True && mine.size() == 2 && world.size() == objects && container.attributes[0] == 2);
+
+    const std::int16_t first = world.create(kLampGroup, typed(kTomato)).id, second = world.create(kLampGroup, typed(kTomato)).id;
+    container.arrays = {{first, second}};
+    CHECK(start(0x1001, 1) == Outcome::Sleeping && world.stockAsked()->goods.size() == 2);
+    world.answerStock(std::nullopt);
+    CHECK(vm.resume(sim).outcome == Outcome::False && mine.size() == 2 && container.attributes[0] == 2);
+    CHECK(start(0x1001, 1) == Outcome::Sleeping);
+    world.answerStock(std::vector<std::int16_t>{second, sim.id});
+    CHECK(vm.resume(sim).outcome == Outcome::True && mine.size() == 3 && mine[2]->guid == kTomato && mine[2]->value2 != 0);
+    CHECK(container.attributes[0] == 1 && world.find(second) == nullptr && world.find(first) != nullptr && world.find(sim.id) != nullptr);
+}
+
 void purchasesAskForAnAmount() {
     using namespace ts2::content;
     const PurchaseAmount fridge{40, 200, 40, 50, 50, -1};
@@ -6771,6 +6857,7 @@ std::vector<Test> vmObjectTests() {
         {"restaurant menus are picked", restaurantMenusArePicked},
         {"leftovers are picked", leftoversArePicked},
         {"puppies mix their parents' coats", puppiesMixTheirParentsCoats},
+        {"goods move to the fridge and the juicer", goodsMoveToTheFridgeAndTheJuicer},
         {"vacation benefits go to their Sims", vacationBenefitsGoToTheirSims},
         {"mementos fill the suitcase", mementosFillTheSuitcase},
         {"lots open with the household's funds", lotsOpenWithTheHouseholdsFunds},

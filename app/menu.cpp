@@ -1274,6 +1274,7 @@ void Game::updateLotRequests() {
     updateMajor();
     updatePurchase();
     updateLeftovers();
+    updateStock();
     updateDestination();
     updateChangeAppearance();
     updatePlanOutfit();
