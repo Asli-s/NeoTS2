@@ -67,6 +67,8 @@ void poseRigLayered(const Rig& rig, std::span<const LayeredClip> clips, std::vec
 // matched to the mesh (`meshIndex` in the scene) once per clip.
 void mixMorphWeights(const Mesh& mesh, std::span<const LayeredClip> clips, std::vector<float>& weights,
                      MorphBindings* bindings = nullptr, int meshIndex = -1);
+// Sets the shapes in `held` over `weights` (one a morph of `mesh`): the body a Sim keeps whatever it plays.
+void holdMorphs(const Mesh& mesh, std::span<const cobject::SavedBlend> held, std::vector<float>& weights);
 // The clips' eye values, mixed the same way into `eyes`: the eyes' direction (x, y) and the left and
 // right eye's stretch, from their eye channels. A value no clip drives keeps what it had.
 void mixEyes(std::span<const LayeredClip> clips, std::array<float, 4>& eyes);

@@ -1,14 +1,20 @@
 #include "game.hpp"
+#include "camera_flash.hpp"
 #include "lot_life.hpp"
+#include "portraits.hpp"
 
 #include "content/lot_pictures.hpp"
+#include "content/photo_album.hpp"
+#include "content/snapshot_files.hpp"
 #include "content/target_pictures.hpp"
 #include "content/ui_meters.hpp"
 #include "diag/log.hpp"
 #include "platform/platform.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <format>
 #include <random>
 
 namespace app {
@@ -48,6 +54,11 @@ ts2::tga::Pixels stretched(const ts2::scene::Image& image, float left, float top
 
 } // namespace
 
+// A new number for a snapshot or an album, the kind new GUIDs get.
+std::uint32_t Game::uniqueNumber() {
+    return (std::random_device{}() & 7u) << 29 | (ts2::sim::takeGuidCounts(1) & 0x1FFFFFFF);
+}
+
 void Game::updateSnapshot() {
     using Frame = ts2::sim::World::SnapshotRequest::Frame;
     auto& world = lotLife_->simulation().world();
@@ -56,14 +67,14 @@ void Game::updateSnapshot() {
         closeSnapshot();
         return;
     }
-    if (asked->portraitOf != 0) {
+    if (asked->portraitOf != 0 || asked->booth) {
         std::optional<ts2::sim::World::Snapshot> made;
         try {
-            if (const auto portrait = portraitOf(asked->portraitOf, asked->hateLetter)) {
-                made = makeSnapshot(asked->material, *portrait);
+            if (const auto picture = asked->booth ? photoBoothPicture(*asked->booth) : portraitOf(asked->portraitOf, asked->hateLetter)) {
+                made = makeSnapshot(asked->material, *picture);
             }
         } catch (const std::exception& ex) {
-            ts2::diag::warning(std::string("snapshot: a portrait can't be read: ") + ex.what());
+            ts2::diag::warning(std::string("snapshot: a picture can't be made: ") + ex.what());
         }
         world.answerSnapshot(std::move(made));
         return;
@@ -91,12 +102,18 @@ bool Game::snapshotKey(const pf::Event& e) {
     }
     auto& world = lotLife_->simulation().world();
     const auto* asked = world.snapshotAsked();
-    world.answerSnapshot(asked != nullptr && e.key == pf::Key::C ? takeSnapshot(asked->material) : std::nullopt);
+    std::optional<ts2::sim::World::Snapshot> taken;
+    if (asked != nullptr && e.key == pf::Key::C) {
+        if (const auto picture = framedView()) {
+            taken = asked->asFile ? keepPhoto(*picture) : makeSnapshot(asked->material, *picture);
+        }
+    }
+    world.answerSnapshot(std::move(taken));
     closeSnapshot();
     return true;
 }
 
-std::optional<ts2::sim::World::Snapshot> Game::takeSnapshot(const std::string& material) {
+std::optional<ts2::tga::Pixels> Game::framedView() {
     const int frame = screen_.find(viewfinder_, kFrame);
     if (frame < 0) {
         ts2::diag::warning("snapshot: the viewfinder has no frame");
@@ -117,7 +134,20 @@ std::optional<ts2::sim::World::Snapshot> Game::takeSnapshot(const std::string& m
     }
     const auto pixels = [this](int at) { return static_cast<float>(at) * uiScale_; };
     const auto corner = screen_.position(frame);
-    return makeSnapshot(material, stretched(*view, pixels(corner[0]), pixels(corner[1]), pixels(screen_.width(frame)), pixels(screen_.height(frame))));
+    return stretched(*view, pixels(corner[0]), pixels(corner[1]), pixels(screen_.width(frame)), pixels(screen_.height(frame)));
+}
+
+std::optional<ts2::sim::World::Snapshot> Game::keepPhoto(const ts2::tga::Pixels& picture) {
+    constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
+    constexpr int kQuality = 90;
+    const std::uint32_t album = snapshotAlbum(), number = uniqueNumber();
+    const auto& globals = lotLife_->simulation().vm().globals;
+    const int type = globals.size() > kNeighborhoodTypeGlobal ? globals[kNeighborhoodTypeGlobal] : 0;
+    if (album == 0 || !ts2::content::storeSnapshot(openPackage_.parent_path() / "Storytelling", album, number, picture, kQuality, ts2::content::photoPlace(type))) {
+        return std::nullopt;
+    }
+    ts2::diag::info(std::format("photo {:08x} taken for the album {:08x}", number, album));
+    return ts2::sim::World::Snapshot{number, {}};
 }
 
 // The picture of a Sim (its saved portrait, or one drawn now without it) or of an object type. A hate
@@ -139,6 +169,81 @@ std::optional<ts2::tga::Pixels> Game::portraitOf(std::uint32_t guid, bool hateLe
         return npc;
     }
     return portraitToSave(neighbor);
+}
+
+// Four pictures of the Sims in the clothes they wear, two by two, each in another of the mood's four
+// poses, in any order.
+std::optional<ts2::tga::Pixels> Game::photoBoothPicture(const ts2::sim::World::SnapshotRequest::Booth& booth) {
+    constexpr unsigned kSide = 256;
+    constexpr std::size_t kLifeStage = 0x3A, kPersonFlags = 0x54;
+    constexpr std::int16_t kTeen = 0x10, kVampire = 0x04;
+    const auto stage = lotLife_->photoBoothStage();
+    const auto backdrop = stage ? lotLife_->addPhotoBackdrop(lot_) : std::nullopt;
+    if (!backdrop) {
+        ts2::diag::warnOnce("snapshot: the photo booth's backdrop can't be read from the game's files");
+        return std::nullopt;
+    }
+    const auto& world = lotLife_->simulation().world();
+    std::vector<const ts2::sim::SimObject*> sims;
+    for (const std::int16_t id : booth.sims) {
+        if (const auto* sim = world.find(id); sim != nullptr && sim->isPerson()) {
+            sims.push_back(sim);
+        }
+    }
+    std::vector<FamilyPictureActor> actors;
+    std::vector<std::pair<int, const ts2::sim::SimObject*>> stands;
+    for (std::size_t i = 0; i < sims.size(); ++i) {
+        const int slot = sims.size() == 1 ? 3 : static_cast<int>(i) + 1;
+        const auto at = stage->slots.find(slot);
+        if (auto actor = lotLife_->addPhotoSim(lot_, sims[i]->id, at != stage->slots.end() ? at->second : ts2::scene::Transform{})) {
+            actors.push_back({std::move(*actor), {}});
+            stands.emplace_back(slot, sims[i]);
+        }
+    }
+    const auto send = [&] {
+        for (const std::size_t instance : backdrop->instances) {
+            renderer_.setInstance(lot_, instance);
+        }
+        for (const auto& a : actors) {
+            for (const auto& s : a.actor.skinned) {
+                renderer_.setInstance(lot_, s.instance);
+            }
+        }
+    };
+    ts2::tga::Pixels joined{kSide * 2, kSide * 2, std::vector<std::uint8_t>(std::size_t{kSide} * kSide * 16, 255)};
+    bool drawn = true;
+    try {
+        renderer_.addMaterials(lot_);
+        renderer_.addMeshes(lot_);
+        send();
+        std::array<int, 4> numbers{1, 2, 3, 4};
+        std::shuffle(numbers.begin(), numbers.end(), std::mt19937(std::random_device{}()));
+        for (unsigned shot = 0; shot < numbers.size() && drawn; ++shot) {
+            for (std::size_t i = 0; i < actors.size(); ++i) {
+                const auto& data = stands[i].second->personData;
+                actors[i].pose = ts2::scene::photoBoothPose(static_cast<ts2::scene::BoothMood>(booth.mood), numbers[shot], stands[i].first,
+                                                            data[kLifeStage] < kTeen, (data[kPersonFlags] & kVampire) != 0);
+            }
+            const auto picture = drawBoothPicture(lot_, renderer_, lotLife_->animations(), actors, backdrop->instances, stage->view, kSide);
+            drawn = picture && picture->width == kSide && picture->height == kSide;
+            for (unsigned y = 0; y < kSide && drawn; ++y) {
+                const auto row = picture->rgba.begin() + static_cast<std::ptrdiff_t>(std::size_t{y} * kSide * 4);
+                const std::size_t to = (std::size_t{shot / 2 * kSide + y} * kSide * 2 + shot % 2 * kSide) * 4;
+                std::copy(row, row + kSide * 4, joined.rgba.begin() + static_cast<std::ptrdiff_t>(to));
+            }
+        }
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::string("snapshot: a photo booth's picture can't be drawn: ") + ex.what());
+        drawn = false;
+    }
+    // The copies leave the lot at once, so they are never drawn there.
+    lotLife_->removeObjectPicture(lot_, *backdrop);
+    for (const auto& a : actors) {
+        lotLife_->removePictureSim(lot_, a.actor);
+    }
+    send();
+    renderer_.show(lotShown());
+    return drawn ? std::optional(std::move(joined)) : std::nullopt;
 }
 
 // `image` as a new picture of the lot, on a copy of `material`.
@@ -163,6 +268,76 @@ void Game::closeSnapshot() {
     if (viewfinder_ >= 0) {
         screen_.remove(viewfinder_);
         viewfinder_ = -1;
+    }
+}
+
+// The household's album, made at its first snapshot and saved with the lot, else the neighborhood's.
+// 0 when the neighborhood has no number.
+std::uint32_t Game::snapshotAlbum() {
+    if (inLot_ && lotLife_) {
+        auto& world = lotLife_->simulation().world();
+        if (const auto family = world.playedFamily()) {
+            std::uint32_t album = world.familyAlbum(*family);
+            if (album == 0) {
+                album = uniqueNumber();
+                world.setFamilyAlbum(*family, album);
+            }
+            return album;
+        }
+    }
+    return static_cast<std::uint32_t>(hood_.id.value_or(0));
+}
+
+void Game::takeAlbumSnapshot() {
+    if (options_.lock == nullptr || createSim_ || (inLot_ ? !lotLife_ : !inNeighborhood_)) {
+        return;
+    }
+    const std::uint32_t album = snapshotAlbum();
+    if (album == 0) {
+        return;
+    }
+    const auto& options = inLot_ ? lotUi_.cameraOptions() : hoodUi_.cameraOptions();
+    const auto [width, height] = ts2::content::snapshotSize(options.number("snapshotPictureSize", 2));
+    const auto view = renderer_.drawViewToImage(viewCamera(), width, height);
+    if (!view || view->width == 0 || view->height == 0) {
+        ts2::diag::warning("snapshot: the view can't be drawn into a picture");
+        return;
+    }
+    if (snapshotFlash_ >= 0) {
+        screen_.remove(snapshotFlash_);
+    }
+    snapshotFlash_ = addFlash(screen_, uiWidth_, uiHeight_);
+    snapshotFlashStart_ = std::chrono::steady_clock::now();
+    if (audio_) {
+        (void)audio_->playUi("ui_camera_photo");
+    }
+    showSnapshotHelp(album);
+    const std::uint32_t number = uniqueNumber();
+    if (ts2::content::storeSnapshot(openPackage_.parent_path() / "Storytelling", album, number, {view->width, view->height, view->rgba},
+                                    ts2::content::snapshotQuality(options.number("snapshotPictureQuality", 2)))) {
+        ts2::diag::info(std::format("snapshot {:08x} taken for the album {:08x}", number, album));
+    }
+}
+
+// Where snapshots go, said with an album's first one.
+void Game::showSnapshotHelp(std::uint32_t album) {
+    if (snapshotHelpSeen_ || ts2::content::snapshotHelpShown(options_.user, album)) {
+        return;
+    }
+    constexpr std::uint32_t kUiText = 0x7FA7DC7C, kOkText = 0x008E0001, kGameName = 0x00010012, kOk = 2;  // string ids, leakcheck: ok
+    constexpr std::uint32_t kFamilyHelp = 0x00A9002C, kHouseholdHelp = 0x00CB0001;                         // string ids, leakcheck: ok
+    constexpr std::int32_t kUniversity = 2;
+    constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
+    const std::int32_t type = inLot_ ? lotLife_->simulation().vm().globals[kNeighborhoodTypeGlobal] : hoodUi_.hoodType();
+    hoodMessage_.open(screen_, uiWidth_, uiHeight_, data_.text(kUiText, kGameName),
+                      data_.text(kUiText, type == kUniversity ? kHouseholdHelp : kFamilyHelp), {{kOk, data_.text(kUiText, kOkText)}}, nullptr);
+    ts2::content::rememberSnapshotHelp(options_.user, album);
+    snapshotHelpSeen_ = true;
+}
+
+void Game::updateSnapshotFlash() {
+    if (snapshotFlash_ >= 0 && !stepFlash(screen_, snapshotFlash_, snapshotFlashStart_)) {
+        snapshotFlash_ = -1;
     }
 }
 

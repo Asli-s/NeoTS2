@@ -19,6 +19,7 @@ constexpr std::uint32_t kSaveCamera = 0xACA2982A, kRestoreCamera = 0xCCA29895, k
 
 // Both the neighborhood's table and the lot's.
 constexpr std::uint32_t kCycleCameraController = 0x0CA8D3F3;
+constexpr std::uint32_t kTakeSnapshot = 0xCCBF5043;  // the Camera Snapshot button and C
 constexpr std::uint32_t kHandTool = 0x2CEDE590, kEyedropperTool = 0x0CEDE592;
 
 // The neighborhood's table.

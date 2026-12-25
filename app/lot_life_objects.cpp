@@ -1431,6 +1431,15 @@ std::optional<LotLife::ObjectPicture> LotLife::addObjectPicture(ts2::scene::Scen
     return name ? addModelPicture(scene, *name, {}) : std::nullopt;
 }
 
+std::optional<LotLife::ObjectPicture> LotLife::addPhotoBackdrop(ts2::scene::Scene& scene) {
+    const std::string model = ts2::scene::kBoothBackdrop;
+    const int mesh = objectMaterials_.model(model, {}, scene);
+    if (mesh < 0 || static_cast<std::size_t>(mesh) >= scene.meshes.size()) {
+        return std::nullopt;
+    }
+    return ObjectPicture{.instances = {addPictureInstance(scene, mesh, model, {})}};
+}
+
 std::optional<LotLife::ObjectPicture> LotLife::addModelPicture(ts2::scene::Scene& scene, const std::string& modelName,
                                                                const std::vector<ts2::scenegraph::MaterialOverride>& overrides) {
     const std::string model = ts2::sim::drawnModelName(modelName);

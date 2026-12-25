@@ -50,7 +50,7 @@ constexpr std::uint32_t kPetPanel = 0xFEED2000;
 constexpr std::uint32_t kLiveMode = 0x37D97B25, kBuyMode = 0x67D97B2A, kBuildMode = 0x77D97B28, kOptions = 0x67D97B2F, kFunds = 0x00003000;
 constexpr std::uint32_t kAlbum = 0x27D97B2D;
 constexpr std::uint32_t kBuyPanel = 0x49060004, kBuildPanel = 0x49060003, kHeldPanel = 0x49060007;
-constexpr std::uint32_t kFloorUp = 0x00002001, kFloorDown = 0x00002000, kToggleCeiling = 0x00007000;
+constexpr std::uint32_t kFloorUp = 0x00002001, kFloorDown = 0x00002000, kToggleCeiling = 0x00007000, kSnapshot = 0x00006000;
 // The camera buttons: rotate left and right, zoom in and out.
 constexpr std::uint32_t kCameraButtons[] = {0x00001001, 0x00001000, 0x00001002, 0x00001003};
 // One wall button per wall mode, in the same place. The one for the mode in use shows.
@@ -848,6 +848,9 @@ LotUi::Action LotUi::clicked(int window) {
         }
         if (id == kToggleCeiling) {
             return Action::ToggleCeiling;
+        }
+        if (id == kSnapshot) {
+            return Action::Snapshot;
         }
     }
     // Advanced Neighborhood Options opens and closes its strip. In the strip, Return goes back to the

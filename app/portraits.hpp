@@ -77,4 +77,11 @@ struct FamilyPictureActor {
                                                   ts2::scene::AnimationLibrary& animations, const std::vector<FamilyPictureActor>& actors,
                                                   const ts2::scene::FamilyPictureStage& stage);
 
+// One of a photo booth's pictures: each actor in its pose before the backdrop (its instances
+// `backdrop`), `size` pixels square, as drawn over black. Nullopt when it can't be drawn. The
+// renderer's shown instances are changed, and the caller shows the lot's again.
+[[nodiscard]] std::optional<ts2::tga::Pixels> drawBoothPicture(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
+                                                               ts2::scene::AnimationLibrary& animations, const std::vector<FamilyPictureActor>& actors,
+                                                               const std::vector<std::size_t>& backdrop, const ts2::scene::PictureView& view, unsigned size);
+
 } // namespace app

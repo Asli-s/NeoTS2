@@ -16,6 +16,12 @@ class CellList {
 public:
     enum class Place { TopLeft, Centred };
     void attach(ts2::ui::Screen& screen, int page, std::uint32_t cellScript, Place place);
+    // The margins between the cells and the rows of a page without a table of constants. With 0
+    // columns it gets as many as fit. The cells are centred.
+    struct Grid {
+        int marginX = 0, marginY = 0, rows = 1, columns = 0;
+    };
+    void attach(ts2::ui::Screen& screen, int page, std::uint32_t cellScript, const Grid& grid);
     // Fills a cell's window with item `index`.
     using Fill = std::function<void(int cell, std::size_t index)>;
     // Shows a list of `count` items from the page it is on.
@@ -34,6 +40,8 @@ public:
     bool clicked(int window);
 
 private:
+    void addCells(std::uint32_t cellScript, Grid grid, bool centred);
+
     ts2::ui::Screen* screen_ = nullptr;
     int page_ = -1;
     std::vector<int> cells_;

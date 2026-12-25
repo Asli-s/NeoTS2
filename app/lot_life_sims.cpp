@@ -2338,26 +2338,39 @@ std::optional<ts2::scene::Actor> LotLife::addSimViewSim(ts2::scene::Scene& scene
 }
 
 std::optional<ts2::scene::Actor> LotLife::addPieHeadSim(ts2::scene::Scene& scene, std::int16_t simId) {
+    // Pets' heads have two parts more.
+    constexpr std::uint32_t kPeople = ts2::scene::kHairPart | ts2::scene::kFacePart, kPets = kPeople | 0x280;
+    constexpr int kSpecies = 0xBA;
+    const auto* sim = sim_->world().find(simId);
+    return sim != nullptr ? copyDrawnSim(scene, simId, sim->personData[kSpecies] > 0 ? kPets : kPeople, {}) : std::nullopt;
+}
+
+std::optional<ts2::scene::Actor> LotLife::addPhotoSim(ts2::scene::Scene& scene, std::int16_t simId, const ts2::scene::Transform& place) {
+    constexpr std::uint32_t kPeopleParts = 0x3F;
+    return copyDrawnSim(scene, simId, kPeopleParts, place);
+}
+
+// The parts `parts` of a Sim as drawn now.
+std::optional<ts2::scene::Actor> LotLife::copyDrawnSim(ts2::scene::Scene& scene, std::int16_t simId, std::uint32_t parts,
+                                                       const ts2::scene::Transform& place) {
     const auto found = std::find_if(scene.actors.begin(), scene.actors.end(),
                                     [&](const ts2::scene::Actor& a) { return a.object == static_cast<std::uint32_t>(simId); });
     const auto* sim = sim_->world().find(simId);
     if (simId <= 0 || sim == nullptr || found == scene.actors.end() || !found->rig) {
         return std::nullopt;
     }
-    // Pets' heads have two parts more.
-    constexpr std::uint32_t kPeople = ts2::scene::kHairPart | ts2::scene::kFacePart, kPets = kPeople | 0x280;
-    constexpr int kSpecies = 0xBA;
-    const std::uint32_t shown = sim->personData[kSpecies] > 0 ? kPets : kPeople;
-    ts2::scene::Actor head;
-    head.rig = found->rig;
-    head.age = found->age;
-    head.gender = found->gender;
-    head.species = found->species;
-    head.lifeStates = found->lifeStates;
+    ts2::scene::Actor made;
+    made.rig = found->rig;
+    made.age = found->age;
+    made.gender = found->gender;
+    made.species = found->species;
+    made.lifeStates = found->lifeStates;
+    made.place = place;
+    made.heldMorphs = found->heldMorphs;
     const auto copy = [&](std::size_t from) {
         ts2::scene::Instance instance = scene.instances[from];
-        instance.name = "pie head";
-        instance.transform = ts2::scene::Transform{};
+        instance.name = "picture";
+        instance.transform = place;
         instance.object = 0;
         instance.hidden = true;
         if (!freeSimInstances_.empty() && freeSimInstances_.back() < scene.instances.size()) {
@@ -2370,11 +2383,11 @@ std::optional<ts2::scene::Actor> LotLife::addPieHeadSim(ts2::scene::Scene& scene
         return scene.instances.size() - 1;
     };
     for (const auto& s : found->skinned) {
-        if ((s.part & shown) != 0 && s.instance < scene.instances.size()) {
-            head.skinned.push_back({copy(s.instance), s.nodes, s.part});
+        if ((s.part & parts) != 0 && s.instance < scene.instances.size()) {
+            made.skinned.push_back({copy(s.instance), s.nodes, s.part});
         }
     }
-    return head.skinned.empty() ? std::nullopt : std::optional(std::move(head));
+    return made.skinned.empty() ? std::nullopt : std::optional(std::move(made));
 }
 
 // The view shows the outfit in the game's scratch outfit category 0x400, which the Sim never wears.

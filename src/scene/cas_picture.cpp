@@ -1,6 +1,7 @@
 #include "scene/cas_picture.hpp"
 
 #include "scene/assets.hpp"
+#include "scene/object_lights.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -313,23 +314,62 @@ std::optional<PictureView> fittedView(Assets& assets, std::array<float, 3> low, 
 
 } // namespace
 
-std::optional<FamilyPictureStage> familyPictureStage(Assets& assets, const std::string& camera) {
-    const std::string stageName = "casNeighborhoodPose";
+namespace {
+
+// The spot lights of stage `stage`, with the light files' settings over each light's own.
+std::vector<ObjectLighting::Light> stageSpots(const sg::ResourceNode& stage, const std::vector<sg::LightResource>& own, const content::Lighting& lighting) {
+    constexpr float kRadians = 3.14159265f / 180;
+    std::vector<objectlights::LampLight> lamps;
+    for (std::size_t i = 0; i < stage.nodes.size(); ++i) {
+        const auto& node = stage.nodes[i];
+        const auto light = std::ranges::find_if(own, [&](const auto& l) { return l.kind == "cSpotLight" && lowered(l.name) == lowered(node.name); });
+        if (node.kind != sg::SceneNode::Kind::LightRef || light == own.end()) {
+            continue;
+        }
+        const auto* set = lighting.light(node.name);
+        const Transform place = placeInModel(stage, i);
+        objectlights::LampLight lamp;
+        lamp.spot = true;
+        place.apply(lamp.position.data(), true);
+        place.apply(lamp.axis.data(), false);
+        const float intensity = set && set->intensity ? *set->intensity : light->intensity;
+        lamp.color = set && set->color ? *set->color : light->color;
+        for (float& c : lamp.color) {
+            c *= intensity;
+        }
+        lamp.falloff = set && set->falloffRate ? *set->falloffRate : light->falloffRate;
+        lamp.coneAngle = set && set->coneAngle ? *set->coneAngle * kRadians : light->coneAngle;
+        lamp.conePenumbra = set && set->conePenumbra ? *set->conePenumbra * kRadians : light->conePenumbra;
+        lamps.push_back(lamp);
+    }
+    std::vector<ObjectLighting::Light> out;
+    for (auto& p : objectlights::pointLights({}, lamps, lighting.number("lightRangeCutoff", 0.275f))) {
+        p.light.softReach = false;
+        out.push_back(p.light);
+    }
+    return out;
+}
+
+// Stage model `stageName` seen from camera model `camera`, its slots the nodes named `mark` and a number.
+std::optional<FamilyPictureStage> pictureStage(Assets& assets, const std::string& stageName, const std::string& camera, const std::string& mark, bool spots) {
     const auto stageData = assets.byName(kCres, stageName + "_cres");
-    const auto cameraData = assets.byName(kCres, stageName + "_camera_thumbnail_" + stageName + "_" + camera + "Shape_cres");
+    const auto cameraData = assets.byName(kCres, stageName + "_camera_thumbnail_" + camera + "Shape_cres");
     if (!stageData || !cameraData) {
         return std::nullopt;
     }
     try {
         const auto stage = sg::parseResourceNode(*stageData);
         const auto cameraNode = sg::parseResourceNode(*cameraData);
-        auto view = pictureView(cameraNode, stage, rigLights(assets, stage), assets.lighting());
+        const auto lights = rigLights(assets, stage);
+        auto view = pictureView(cameraNode, stage, lights, assets.lighting());
         if (!view) {
             return std::nullopt;
         }
         FamilyPictureStage out;
         out.view = *view;
-        const std::string mark = "simmark_";
+        if (spots) {
+            out.view.lighting.lights = stageSpots(stage, lights, assets.lighting());
+        }
         for (std::size_t i = 0; i < stage.nodes.size(); ++i) {
             const std::string name = lowered(stage.nodes[i].name);
             if (name.size() > mark.size() && name.compare(0, mark.size(), mark) == 0) {
@@ -343,6 +383,24 @@ std::optional<FamilyPictureStage> familyPictureStage(Assets& assets, const std::
     } catch (const std::exception&) {
         return std::nullopt;
     }
+}
+
+} // namespace
+
+std::optional<FamilyPictureStage> familyPictureStage(Assets& assets, const std::string& camera) {
+    return pictureStage(assets, "casNeighborhoodPose", "casNeighborhoodPose_" + camera, "simmark_", false);
+}
+
+std::optional<FamilyPictureStage> photoBoothStage(Assets& assets) {
+    return pictureStage(assets, kBoothBackdrop, kBoothBackdrop, "photoboothbackdrop_slot_", true);
+}
+
+std::string photoBoothPose(BoothMood mood, int number, int slot, bool child, bool vampire) {
+    const std::string age = child ? "c" : "a";
+    const bool alone = slot == 3;
+    const std::string who = alone ? age : age + "2" + age;
+    const std::string kind = mood == BoothMood::Romantic ? "romantic" : mood == BoothMood::Goofy ? "goofy" : alone && vampire ? "vampire" : "normal";
+    return who + "-photoBooth-pose-" + kind + "-0" + std::to_string(number) + (alone ? "" : slot == 1 ? "-simA" : "-simB");
 }
 
 std::optional<PictureView> objectPictureView(Assets& assets, std::array<float, 3> low, std::array<float, 3> high) {

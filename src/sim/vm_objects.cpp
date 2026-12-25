@@ -202,9 +202,9 @@ bool Execution::changeLight(const bhav::Instruction& in, Frame& f) {
 //               own material is looked up in the recolor first, see materialNames)
 //   byte 13     0x01 a TV channel: the object is tuned to the station the material names (see
 //               TvLinks). Without it the object leaves its station.
-//               0x02 a picture the player takes, its material a copy of entry 1 of the source object's
-//               string table 0x88. The viewfinder's frame is that of temp 2 (1 tall, 2 square, 3 wide,
-//               else tall). Then temp 2 is 1 and temps 4 and 5 hold the low and high
+//               0x02 a picture the player takes, its material a copy of the first entry of the source
+//               object's string table 0x88. The viewfinder's frame is that of temp 2 (1 tall, 2
+//               square, 3 wide, else tall). Then temp 2 is 1 and temps 4 and 5 hold the low and high
 //               half of the picture's number, or temp 2 is 0 and nothing changes when the player
 //               gives up.
 //               0x08 the picture whose number temps 4 and 5 hold.
@@ -212,19 +212,27 @@ bool Execution::changeLight(const bhav::Instruction& in, Frame& f) {
 //               1 isn't 0 (an object's gives its catalog picture). With temp 2 of 1 the Sim is drawn
 //               anew in a hate letter's pose. Temps 2, 4 and 5 are set as with 0x02. Without a picture
 //               nothing changes.
-//               0x10 a photo booth's picture and 0x20 a picture kept as a file are not done yet, nor
-//               are temp 3's camera effects with 0x02
+//               0x10 a photo booth's four pictures in one, of the Sims in temps 2 and 3 in the mood of
+//               temp 0 (0 normal, 1 romantic, 2 goofy, else no picture). Temps 2, 4 and 5 are set as
+//               with 0x02. Temp 1, 0 in the game's scripts, changes nothing in the picture.
+//               0x20 a picture the player takes as with 0x02, kept as a photo file of the household.
+//               Temp 2 is 1 or 0 then and no material changes.
+//               Temp 3's camera effects with 0x02 and 0x20 are not done yet.
 // A missing or empty mesh group name means the whole model. Always true.
 std::optional<bool> Execution::changeMaterial(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     const auto picture = static_cast<std::uint8_t>(o[13] & ~kMaterialIsTvChannel);
-    if (picture != 0 && picture != kMaterialSnapshot && picture != kMaterialPortrait && picture != kMaterialPainting) {
+    if (picture != 0 && picture != kMaterialSnapshot && picture != kMaterialPortrait && picture != kMaterialPainting &&
+        picture != kMaterialBooth && picture != kMaterialFile) {
         throw Stop{Outcome::Unsupported, "Change Material mode " + hex(o[13], 2) + " not implemented", ""};
     }
     const std::uint8_t flags = o[2];
     SimObject* target = world().find(read(o[5], static_cast<std::uint16_t>(o[6] | o[7] << 8), f));
     if (target == nullptr) {
         throw Stop{Outcome::Error, "could not find object reference", "Change Material"};
+    }
+    if (picture == kMaterialFile) {
+        return takeSnapshot({}, f) ? std::optional<bool>(true) : std::nullopt;
     }
     auto sourceGroup = [&](bool fromSource) {
         if (!fromSource) {
@@ -254,10 +262,11 @@ std::optional<bool> Execution::changeMaterial(const bhav::Instruction& in, Frame
                                                                       : static_cast<std::size_t>(o[0] | o[1] << 8);
     std::string material;
     const auto pictureNumber = [&] { return static_cast<std::uint32_t>(static_cast<std::uint16_t>(thread_.temps[5])) << 16 | static_cast<std::uint16_t>(thread_.temps[4]); };
+    const bool made = picture == kMaterialSnapshot || picture == kMaterialPortrait || picture == kMaterialBooth;
+    const std::string base = made ? name(sourceGroup(true), false, false, kMaterialNameTable, 0) : std::string();
     if (picture == kMaterialSnapshot) {
-        const std::string base = name(sourceGroup(true), false, false, kMaterialNameTable, 1);
         if (base.empty()) {
-            throw Stop{Outcome::Error, "Missing Material / Mesh Group Name", "1"};
+            throw Stop{Outcome::Error, "Missing Material / Mesh Group Name", "0"};
         }
         const auto taken = takeSnapshot(base, f);
         if (!taken || !*taken) {
@@ -265,8 +274,17 @@ std::optional<bool> Execution::changeMaterial(const bhav::Instruction& in, Frame
         }
     } else if (picture == kMaterialPortrait) {
         const std::uint32_t of = f.dialogOpen ? 0 : portraitWanted();
-        const auto taken = f.dialogOpen || of != 0 ? takePicture({.asker = me().id, .material = name(sourceGroup(true), false, false, kMaterialNameTable, 1), .portraitOf = of, .hateLetter = thread_.temps[2] == 1}, f)
+        const auto taken = f.dialogOpen || of != 0 ? takePicture({.asker = me().id, .material = base, .portraitOf = of, .hateLetter = thread_.temps[2] == 1}, f)
                                    : std::optional<bool>(false);
+        if (!taken || !*taken) {
+            return taken ? std::optional<bool>(true) : std::nullopt;
+        }
+    } else if (picture == kMaterialBooth) {
+        const auto& temps = thread_.temps;
+        const bool known = temps[0] >= 0 && temps[0] <= 2;
+        const auto taken = f.dialogOpen || known ? takePicture({.asker = me().id, .material = base,
+                                                                .booth = World::SnapshotRequest::Booth{temps[0], {temps[2], temps[3]}}}, f)
+                                                 : std::optional<bool>(false);
         if (!taken || !*taken) {
             return taken ? std::optional<bool>(true) : std::nullopt;
         }
@@ -302,11 +320,12 @@ std::optional<bool> Execution::changeMaterial(const bhav::Instruction& in, Frame
     return true;
 }
 
-// Whether the player took the picture, once the viewfinder has closed.
+// Whether the player took the picture, once the viewfinder has closed. Without a base material the
+// picture is kept as a file.
 std::optional<bool> Execution::takeSnapshot(const std::string& base, Frame& f) {
     using Frames = World::SnapshotRequest::Frame;
     auto& temps = thread_.temps;
-    const auto taken = takePicture({me().id, temps[2] == 2 ? Frames::Square : temps[2] == 3 ? Frames::Wide : Frames::Tall, base}, f);
+    const auto taken = takePicture({me().id, temps[2] == 2 ? Frames::Square : temps[2] == 3 ? Frames::Wide : Frames::Tall, base, base.empty()}, f);
     if (taken && !*taken) {
         temps[2] = 0;
     }
@@ -345,6 +364,9 @@ std::optional<bool> Execution::takePicture(World::SnapshotRequest request, Frame
         return false;
     }
     temps[2] = 1;
+    if ((*answer)->picture.name.empty()) {
+        return true;
+    }
     temps[4] = static_cast<std::int16_t>((*answer)->number & 0xFFFF);
     temps[5] = static_cast<std::int16_t>((*answer)->number >> 16);
     world().addLotPicture(std::move((*answer)->picture));
@@ -878,6 +900,12 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kAdoptPet && world().asksAdoption()) {
         return adoptPetDialog(f);
     }
+    if (type == kPhotoOrganizer && world().asksPhotoOrder()) {
+        return photoOrganizerDialog(f);
+    }
+    if (type == kPhotoAlbum && world().asksPhotoAlbum()) {
+        return photoAlbumDialog(f);
+    }
     if (type == kChangeAppearance && world().asksChangeAppearance()) {
         return changeAppearanceDialog(f);
     }
@@ -905,10 +933,11 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
         // temps 0 and 1 happen to name, and no lot is bought or sold either. Nobody picking clothes leaves the rack as it is, and nobody
         // planning a vacation books none. A price, a wage and a major stay as they are too, no food is bought,
         // stocked or taken from the fridge, and a menu keeps its dishes. No pet is adopted, given up, made or changed
-        // either: true would go on with no pet picked, and the adoption call would ask again forever.
+        // either: true would go on with no pet picked, and the adoption call would ask again forever. No photo is
+        // ordered.
         const bool vacation = type == kTripPlanner || type == kLodgingPicker || type == kHoneymoonPlanner;
         const bool picksPet = type == kGiveUpPet || type == kAdoptPet || type == kMakeShopPet || type == kChangeBreed;
-        return !declined && !vacation && !picksPet && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
+        return !declined && !vacation && !picksPet && type != kPhotoOrganizer && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
                type != kChangeMajor && type != kRestaurantMenu && type != kLeftovers && !stocks && !buysAmount;
     }
     if (type == kTutorialTasks) {
@@ -1149,6 +1178,61 @@ std::optional<bool> Execution::adoptPetDialog(Frame& f) {
     }
     thread_.temps = temps;
     world().askAdoption(std::move(request));
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// The photo organizer (type 0x48), with the new photo as the stack object. True for an order: an album
+// leaves 0 in temp 0 and the low and high half of its number in temps 1 and 2. A photo leaves 1 in temp
+// 0 and its picture's number in temps 4 and 5. False when it is closed without an order.
+std::optional<bool> Execution::photoOrganizerDialog(Frame& f) {
+    const auto low = [](std::uint32_t number) { return static_cast<std::int16_t>(number & 0xFFFF); };
+    const auto high = [](std::uint32_t number) { return static_cast<std::int16_t>(number >> 16); };
+    if (f.dialogOpen) {
+        auto answer = world().takePhotoOrderAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (!*answer) {
+            return false;
+        }
+        World::PhotoOrder& order = **answer;
+        auto& temps = thread_.temps;
+        temps[0] = order.print ? 1 : 0;
+        const std::size_t number = order.print ? 4 : 1;
+        temps[number] = low(order.number);
+        temps[number + 1] = high(order.number);
+        if (order.print) {
+            world().addLotPicture(std::move(*order.print));
+        }
+        return true;
+    }
+    constexpr std::uint32_t kAlbum = 0xB2DDEF6B, kPhoto = 0xB34F535F;
+    const auto price = [this](std::uint32_t guid) -> std::int32_t {
+        const ObjectType* type = code_.objectType(guid);
+        return type != nullptr ? type->definition.field(objd::field::kPrice) : 0;
+    };
+    World::PhotoOrderRequest request{.asker = me().id, .albumPrice = price(kAlbum), .printPrice = price(kPhoto), .material = {}};
+    if (const SimObject* photo = world().find(stackObject())) {
+        request.material = code_.dataName(code_.ownCodeGroup(photo->group), kMaterialNameTable, 0).value_or(std::string());
+    }
+    world().askPhotoOrder(std::move(request));
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// A photo album (type 0x49), its number's low half in temp 0 and its high half in temp 1. Always true.
+std::optional<bool> Execution::photoAlbumDialog(Frame& f) {
+    if (f.dialogOpen) {
+        if (!world().takePhotoAlbumAnswer(me().id)) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        return true;
+    }
+    const auto half = [this](std::size_t temp) { return std::uint32_t{static_cast<std::uint16_t>(thread_.temps[temp])}; };
+    world().askPhotoAlbum({me().id, half(1) << 16 | half(0)});
     f.dialogOpen = true;
     return std::nullopt;
 }

@@ -615,6 +615,16 @@ std::vector<MorphBindings::Binding> bindMorphs(const Mesh& mesh, const anim::Ani
 
 } // namespace
 
+void holdMorphs(const Mesh& mesh, std::span<const cobject::SavedBlend> held, std::vector<float>& weights) {
+    for (std::size_t m = 0; m < mesh.morphs.size() && m < weights.size(); ++m) {
+        for (const auto& b : held) {
+            if (b.group == mesh.morphs[m].group && b.name == mesh.morphs[m].name) {
+                weights[m] = b.weight;
+            }
+        }
+    }
+}
+
 void mixMorphWeights(const Mesh& mesh, std::span<const LayeredClip> clips, std::vector<float>& weights, MorphBindings* bindings,
                      int meshIndex) {
     weights.resize(mesh.morphs.size(), 0.0f);

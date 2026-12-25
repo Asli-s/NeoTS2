@@ -167,11 +167,13 @@ public:
     GraphicsOptionsPanel& graphicsOptions() { return graphicsOptions_; }
     AudioOptionsPanel& audioOptions() { return audioOptions_; }
     CameraOptionsPanel& cameraOptions() { return cameraOptions_; }
+    // The open neighborhood's type (1 a main neighborhood, 2 a university).
+    std::int32_t hoodType() const { return hoodType_; }
     GameTipsPanel& gameTips() { return gameTips_; }
     CreditsPanel& credits() { return credits_; }
     // The screen has a new size: what sits at its bottom edge moves with it.
     void setSize(int width, int height);
-    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, DayNight, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser, SeasonChooser, ReturnToMain, CreateFamily, SendToCollege, RenameLot, PackageLot, Story, JoinTenant, MoveTenant };
+    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, DayNight, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser, SeasonChooser, ReturnToMain, CreateFamily, SendToCollege, RenameLot, PackageLot, Story, Snapshot, JoinTenant, MoveTenant };
     // A button released: what the player asked for.
     Action clicked(int window);
     bool collegeOpen() const;

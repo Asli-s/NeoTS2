@@ -985,6 +985,9 @@ public:
         ts2::scene::PortraitShot posed;  // the joints and shapes of the instances that have any
     };
     std::optional<ObjectPicture> addObjectPicture(ts2::scene::Scene& scene, std::uint32_t guid, std::uint32_t named = 0);
+    // Puts a photo booth's backdrop into `scene` at the origin. Nullopt when it can't be built. Take
+    // it out with removeObjectPicture.
+    std::optional<ObjectPicture> addPhotoBackdrop(ts2::scene::Scene& scene);
     // The same for model `model` with material overrides `overrides`, as a colour choice's picture is drawn.
     std::optional<ObjectPicture> addModelPicture(ts2::scene::Scene& scene, const std::string& model,
                                                  const std::vector<ts2::scenegraph::MaterialOverride>& overrides);
@@ -1013,6 +1016,8 @@ public:
     // A copy of the Sim's hair and face (a pet's head parts) as drawn now, out of the lot's actors,
     // sharing its meshes. Nullopt when the Sim isn't drawn. Take it out with removePictureSim.
     std::optional<ts2::scene::Actor> addPieHeadSim(ts2::scene::Scene& scene, std::int16_t simId);
+    // The same of the whole Sim in what it wears now, standing at `place`, without what it holds.
+    std::optional<ts2::scene::Actor> addPhotoSim(ts2::scene::Scene& scene, std::int16_t simId, const ts2::scene::Transform& place);
     // Puts the Sim Plan Outfit's Sim view shows into `scene`: a copy of the Sim `sim` wearing the
     // outfit `planned` (by part, see ts2::scene::plannedOutfit), standing at the origin in its Sim
     // view pose, out of the lot's actors. Nullopt when it can't be built. Take it out again with
@@ -1063,6 +1068,7 @@ public:
     std::string overlayPictureName(std::uint32_t age, std::uint32_t gender, const std::string& family, const std::string& hairTone);
     // The family picture's stage seen from camera `camera`. Nullopt when the game's files can't give it.
     std::optional<ts2::scene::FamilyPictureStage> familyPictureStage(const std::string& camera);
+    std::optional<ts2::scene::FamilyPictureStage> photoBoothStage() { return ts2::scene::photoBoothStage(assets_); }
 
     // The instances that draw the plumbobs, which pictures leave out.
     std::vector<std::size_t> plumbobInstances(const ts2::scene::Scene& scene) const;
@@ -1192,6 +1198,7 @@ private:
     // whenever those change.
     void dressForSeason(ts2::scene::Scene& scene);
     // A Sim's scene instance draws nothing from now on and goes to the next Sim drawn.
+    std::optional<ts2::scene::Actor> copyDrawnSim(ts2::scene::Scene& scene, std::int16_t simId, std::uint32_t parts, const ts2::scene::Transform& place);
     std::size_t addPictureInstance(ts2::scene::Scene& scene, int mesh, const std::string& model, const ts2::scene::Transform& place);
     void freeSimInstance(ts2::scene::Scene& scene, std::size_t index);
     // Gives a Sim's figure the shape its body flags ask for. The game does so each time it dresses a

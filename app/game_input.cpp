@@ -225,6 +225,10 @@ void Game::lotAction(app::LotUi::Action action) {
         lotView_.setWallMode(lotUi_.pickedWallMode());
         return;
     }
+    if (action == Action::Snapshot) {
+        takeAlbumSnapshot();
+        return;
+    }
     if (action == Action::ToggleCeiling) {
         lotView_.view.ceilings = !lotView_.view.ceilings;
         ts2::diag::step(lotView_.view.ceilings ? "view: ceilings on" : "view: ceilings off");
@@ -701,6 +705,12 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
     }
     if (adoption_.isOpen()) {
         return adoptionEvent(e, ix, iy);
+    }
+    if (photoOrganizer_.isOpen()) {
+        return photoOrderEvent(e, ix, iy);
+    }
+    if (photoAlbum_.isOpen()) {
+        return photoAlbumEvent(ix, iy);
     }
     if (novel_.isOpen()) {
         return novelEvent(ix, iy);
@@ -1669,6 +1679,8 @@ bool Game::hoodKey(const pf::Event& e, const std::optional<ts2::ui::Accelerators
         toggleNight();
     } else if (press && command == app::command::kNeighborhoodStory && !dialogOpen()) {
         openStoryAlbum();
+    } else if (press && command == app::command::kTakeSnapshot && !dialogOpen()) {
+        takeAlbumSnapshot();
     } else if (!neighborhoodCovered() && binding && app::LotView::isTurnOrZoom(command) && !dialogOpen()) {
         if (!e.repeat || !app::LotView::isTurn(command)) {
             lotView_.command(*binding, orbit_, sims1Turn_);
@@ -1715,6 +1727,8 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
     } else if (!e.repeat && tools && wallKey(command)) {
     } else if (command == cmd::kHandTool && !e.repeat && tools && lotUi_.buyOrBuild()) {
         lotAction(app::LotUi::Action::HandTool);
+    } else if (command == cmd::kTakeSnapshot && !e.repeat && tools) {
+        takeAlbumSnapshot();
     } else if (command == cmd::kLotDayNight && !e.repeat && tools) {
         toggleDayNight();
     } else if ((command == cmd::kTopDownView || command == cmd::kCeilingView) && !e.repeat && tools &&
@@ -1788,7 +1802,7 @@ void Game::handleEvent(const pf::Event& e) {
         return;
     }
     // The order matters: the first to take the event keeps it from the rest.
-    if (giftCodesEvent(e) || priceKeys(e) || namingKeys(e) || adoptionKeys(e) || songKeys(e) || collectionKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
+    if (giftCodesEvent(e) || priceKeys(e) || namingKeys(e) || adoptionKeys(e) || photoWindowKeys(e) || songKeys(e) || collectionKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
         return;
     }
     if (familyTree_.isOpen() && e.type == pf::Event::Type::KeyDown && !e.repeat && e.key == pf::Key::Escape) {
@@ -2063,6 +2077,8 @@ void Game::windowClicked(int window) {
             openSeasonChooser();
         } else if (action == app::NeighborhoodUi::Action::Story) {
             openStoryAlbum();
+        } else if (action == app::NeighborhoodUi::Action::Snapshot) {
+            takeAlbumSnapshot();
         } else if (action == app::NeighborhoodUi::Action::CreateFamily && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() &&
                    !collegeMaking_.valid()) {
             enterCreateSim();

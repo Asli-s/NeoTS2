@@ -772,8 +772,10 @@ struct SavedNeighborhood {
     std::map<std::uint32_t, std::int32_t> familyFunds;       // and its funds (FAMI)
     std::map<std::uint32_t, std::int32_t> familySavedFunds;  // and its funds when its lot was last saved (FAMI)
     std::map<std::uint32_t, std::uint32_t> familyFlags;  // each family's saved flags (FAMI)
+    std::map<std::uint32_t, std::uint32_t> familyAlbums;  // and its story album's number, 0 for none (FAMI)
     // Each family's FAMI value4, which orders the game's families (highest first). Its meaning is not known yet.
     std::map<std::uint32_t, std::int32_t> familyRanks;
+    std::set<std::uint32_t> studentFamilies;  // the households of university students (FAMI)
     std::map<std::uint32_t, std::vector<std::uint32_t>> familyMembers;  // each family's members' GUIDs (FAMI)
     std::map<std::pair<std::int16_t, std::int16_t>, std::vector<std::int32_t>> relationships;
     std::map<std::int16_t, std::vector<famt::Tie>> familyTies;  // each neighbor's, in saved order
@@ -1489,6 +1491,21 @@ public:
         }
         return guestHousehold_ ? guestHousehold_ : familyAtHomeOn(*lotNumber_);
     }
+    // The household being played, whose snapshots and photo albums are made here: on a trip the one
+    // living on the trip's home lot, else the one whose home is this lot.
+    std::optional<std::uint32_t> playedFamily() const {
+        return lotTrip_.onTrip ? familyAtHomeOn(lotTrip_.homeLot) : lotNumber_ ? familyAtHomeOn(*lotNumber_) : std::nullopt;
+    }
+    // A family's saved name and a lot's, empty for one the neighborhood doesn't have.
+    std::string familyName(std::uint32_t family) const {
+        const auto it = hood_ ? hood_->familyNames.find(family) : decltype(hood_->familyNames.end()){};
+        return hood_ && it != hood_->familyNames.end() ? it->second : std::string();
+    }
+    std::string lotName(std::int32_t lot) const {
+        const auto it = hood_ ? hood_->lotNames.find(lot) : decltype(hood_->lotNames.end()){};
+        return hood_ && it != hood_->lotNames.end() ? it->second : std::string();
+    }
+    bool studentHousehold(std::uint32_t family) const { return hood_ && hood_->studentFamilies.contains(family); }
     // Picks the household of a lot that isn't its home, once as the lot opens: the trip's household on
     // a business lot it owns, else on a hotel (lot type 5) the first family staying there. It stays
     // picked when a script sends the family home, so the hotel's bill still comes from its funds.
@@ -1576,6 +1593,23 @@ public:
     }
     // A lot save gives the family living there these funds as its last saved funds.
     void setFamilyLastSavedFunds(std::uint32_t family, std::int32_t funds) { savedFunds_[family] = funds; }
+    // The number of a family's story album, 0 when it has none yet.
+    std::uint32_t familyAlbum(std::uint32_t family) const {
+        if (const auto made = familyAlbumSet(family)) {
+            return *made;
+        }
+        if (!hood_) {
+            return 0;
+        }
+        const auto it = hood_->familyAlbums.find(family);
+        return it != hood_->familyAlbums.end() ? it->second : 0;
+    }
+    // The number a family got this run, if any. The next save keeps it.
+    std::optional<std::uint32_t> familyAlbumSet(std::uint32_t family) const {
+        const auto it = familyAlbums_.find(family);
+        return it != familyAlbums_.end() ? std::optional(it->second) : std::nullopt;
+    }
+    void setFamilyAlbum(std::uint32_t family, std::uint32_t album) { familyAlbums_[family] = album; }
     // The GUIDs of a family's Sims in its FAMI's order, empty for an unknown family.
     std::span<const std::uint32_t> familyMemberGuids(std::uint32_t family) const {
         if (!hood_) {
@@ -2292,14 +2326,22 @@ public:
         std::int16_t asker = 0;
         Frame frame = Frame::Tall;
         std::string material;  // the one the picture's material is a copy of
+        bool asFile = false;   // kept as a photo of the household instead, with no material
         // Not 0: nobody frames anything, the picture is the portrait of the Sim with this GUID or the
         // catalog picture of the object type.
         std::uint32_t portraitOf = 0;
         bool hateLetter = false;  // the Sim poses for a hate letter
+        // Set: the four pictures of a photo booth in one, of up to two Sims (their object ids, 0 or a
+        // Sim that isn't there for none) in the mood of temp 0: 0 normal, 1 romantic, 2 goofy.
+        struct Booth {
+            int mood = 0;
+            std::array<std::int16_t, 2> sims{};
+        };
+        std::optional<Booth> booth;
     };
     struct Snapshot {
         std::uint32_t number = 0;  // the one in the picture's name
-        content::LotPicture picture;
+        content::LotPicture picture;  // empty when it is kept as a file
     };
     void setAsksSnapshot(bool asks) { asksSnapshot_ = asks; }
     bool asksSnapshot() const { return asksSnapshot_; }
@@ -2476,6 +2518,34 @@ public:
     const AdoptionRequest* adoptionAsked() const { return adoptions_.shown(); }
     void answerAdoption(std::optional<AdoptionAnswer> answer) { adoptions_.answer(std::move(answer)); }
     std::optional<std::optional<AdoptionAnswer>> takeAdoptionAnswer(std::int16_t asker) { return adoptions_.take(asker, std::nullopt); }
+    // The photo organizer (Dialog type 0x48), where a photo or an album of photos is ordered. Closing
+    // it without an order cancels. With asking off the dialog is cancelled.
+    struct PhotoOrderRequest {
+        std::int16_t asker = 0;
+        std::int32_t albumPrice = 0, printPrice = 0;
+        std::string material;  // the one an ordered photo's material is a copy of
+    };
+    struct PhotoOrder {
+        std::uint32_t number = 0;  // the album's, or the one in the photo's picture's name
+        std::optional<content::LotPicture> print;  // the photo ordered, nothing for an album
+    };
+    void setAsksPhotoOrder(bool asks) { asksPhotoOrder_ = asks; }
+    bool asksPhotoOrder() const { return asksPhotoOrder_; }
+    void askPhotoOrder(PhotoOrderRequest request) { photoOrders_.ask(std::move(request)); }
+    const PhotoOrderRequest* photoOrderAsked() const { return photoOrders_.shown(); }
+    void answerPhotoOrder(std::optional<PhotoOrder> order) { photoOrders_.answer(std::move(order)); }
+    std::optional<std::optional<PhotoOrder>> takePhotoOrderAnswer(std::int16_t asker) { return photoOrders_.take(asker, std::nullopt); }
+    // A photo album being looked at (Dialog type 0x49).
+    struct PhotoAlbumRequest {
+        std::int16_t asker = 0;
+        std::uint32_t album = 0;
+    };
+    void setAsksPhotoAlbum(bool asks) { asksPhotoAlbum_ = asks; }
+    bool asksPhotoAlbum() const { return asksPhotoAlbum_; }
+    void askPhotoAlbum(PhotoAlbumRequest request) { photoAlbums_.ask(request); }
+    const PhotoAlbumRequest* photoAlbumAsked() const { return photoAlbums_.shown(); }
+    void answerPhotoAlbum() { photoAlbums_.answer(true); }
+    std::optional<bool> takePhotoAlbumAnswer(std::int16_t asker) { return photoAlbums_.take(asker, true); }
     // "Trip Planning" (Dialog type 0x45) and the newlyweds' box (0x4C), with the friends who can come.
     struct TripPlanRequest {
         std::int16_t asker = 0;
@@ -3327,6 +3397,10 @@ private:
     bool asksRack_ = false;
     DialogQueue<AdoptionRequest, std::optional<AdoptionAnswer>> adoptions_;
     bool asksAdoption_ = false;
+    DialogQueue<PhotoOrderRequest, std::optional<PhotoOrder>> photoOrders_;
+    bool asksPhotoOrder_ = false;
+    DialogQueue<PhotoAlbumRequest, bool> photoAlbums_;
+    bool asksPhotoAlbum_ = false;
     DialogQueue<NamingRequest, std::optional<NamingAnswer>> namings_;
     bool asksNaming_ = false;
     DialogQueue<NovelRequest, std::optional<NovelPlot>> novels_;
@@ -3400,6 +3474,7 @@ private:
     LocoClips locoClips_;
     std::optional<WalkSet> petWalkLines_;
     std::map<std::uint32_t, std::int32_t> savedFunds_;  // last saved funds a save this run set
+    std::map<std::uint32_t, std::uint32_t> familyAlbums_;  // story albums made this run
     std::map<std::uint32_t, std::int32_t> familyFunds_;  // funds a script set this run
     std::set<std::uint32_t> removedFamilies_;
     SimScale simScale_;

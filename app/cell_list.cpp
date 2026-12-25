@@ -8,30 +8,48 @@ namespace {
 
 constexpr std::uint32_t kScripts = 0xA99D8A11;
 constexpr std::uint32_t kPrevious = 0x1004, kNext = 0x1005, kCells = 0x1006, kConstants = 0x3000;
-constexpr int kMostColumns = 8, kMostRows = 4;  // no more cells than this from a broken script
+constexpr int kMostColumns = 8, kMostRows = 5;  // no more cells than this from a broken script
 
 } // namespace
 
 void CellList::attach(ts2::ui::Screen& screen, int page, std::uint32_t cellScript, Place place) {
+    const auto constants = screen.childTexts(screen.find(page, kConstants));
+    const int columns = std::max(1, ts2::ui::Screen::constantOf(constants, "kCollapsedColumns", 1));
+    const int rows = ts2::ui::Screen::constantOf(constants, "kCollapsedRows", 1);
     screen_ = &screen;
     page_ = page;
+    addCells(cellScript, {0, 0, rows, columns}, place == Place::Centred);
+}
+
+void CellList::attach(ts2::ui::Screen& screen, int page, std::uint32_t cellScript, const Grid& grid) {
+    screen_ = &screen;
+    page_ = page;
+    addCells(cellScript, grid, true);
+}
+
+void CellList::addCells(std::uint32_t cellScript, Grid grid, bool centred) {
     cells_.clear();
     first_ = count_ = 0;
     turned_ = true;
-    const int area = screen.find(page, kCells);
-    const auto constants = screen.childTexts(screen.find(page, kConstants));
-    const int columns = std::clamp(ts2::ui::Screen::constantOf(constants, "kCollapsedColumns", 1), 1, kMostColumns);
-    const int rows = std::clamp(ts2::ui::Screen::constantOf(constants, "kCollapsedRows", 1), 1, kMostRows);
-    for (int i = 0; i < columns * rows && area >= 0; ++i) {
+    ts2::ui::Screen& screen = *screen_;
+    const int area = screen.find(page_, kCells);
+    if (area < 0) {
+        return;
+    }
+    const int rows = std::clamp(grid.rows, 1, kMostRows);
+    int columns = std::clamp(grid.columns, 1, kMostColumns);
+    for (int i = 0; i < columns * rows; ++i) {
         const int cell = screen.load(kScripts, cellScript, 0, 0, area);
         if (cell < 0) {
             break;
         }
-        const int width = screen.width(cell), height = screen.height(cell);
-        const bool centred = place == Place::Centred;
-        const int left = centred ? (screen.width(area) - columns * width) / 2 : 0;
-        const int top = centred ? (screen.height(area) - rows * height) / 2 : 0;
-        screen.move(cell, left + i % columns * width, top + i / columns * height);
+        const int stepX = screen.width(cell) + grid.marginX, stepY = screen.height(cell) + grid.marginY;
+        if (grid.columns == 0 && stepX > 0) {
+            columns = std::clamp(screen.width(area) / stepX, 1, kMostColumns);
+        }
+        const int left = centred ? (screen.width(area) - (columns * stepX - grid.marginX)) / 2 : 0;
+        const int top = centred ? (screen.height(area) - (rows * stepY - grid.marginY)) / 2 : 0;
+        screen.move(cell, left + i % columns * stepX, top + i / columns * stepY);
         screen.setVisible(cell, false);
         cells_.push_back(cell);
     }

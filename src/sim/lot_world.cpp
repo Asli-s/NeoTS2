@@ -980,7 +980,11 @@ std::shared_ptr<const SavedNeighborhood> savedNeighborhood(const content::Neighb
         saved->familyFunds[instance] = family.funds;
         saved->familySavedFunds[instance] = family.funds2;
         saved->familyFlags[instance] = family.flags;
+        saved->familyAlbums[instance] = family.id7;
         saved->familyRanks[instance] = family.value4;
+        if (family.value8 == 2) {
+            saved->studentFamilies.insert(instance);
+        }
         saved->familyMembers[instance] = family.members;
     }
     if (hood.record) {

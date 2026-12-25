@@ -1325,6 +1325,8 @@ void Game::updateLotRequests() {
     updateRack();
     updateNaming();
     updateAdoption();
+    updatePhotoOrder();
+    updatePhotoAlbum();
     updateNovel();
     updateBugBox();
     updateSong();
@@ -1767,6 +1769,7 @@ void Game::run() {
         reportFrame(now);
         tickPanels(now);
         updateAudio();
+        updateSnapshotFlash();
         if (inLot_) {
             if (createSim_) {
                 updateCreateSim(now);

@@ -964,9 +964,13 @@ void addToFamilyZeroJoinsTheLotsHousehold() {
 void lotsOpenWithTheHouseholdsFunds() {
     ts2::sim::World world;
     auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->familyAlbums = {{1, 0}, {6, 0x2d7b3372}};
     hood->familyLots = {{1, 4}, {3, 0}, {6, 10}};
     hood->familyFunds = {{1, 500}, {3, 77}, {6, 83947}};
     world.setNeighborhood(hood);
+    CHECK(world.familyAlbum(6) == 0x2d7b3372 && world.familyAlbum(1) == 0 && !world.familyAlbumSet(1));
+    world.setFamilyAlbum(1, 7);
+    CHECK(world.familyAlbum(1) == 7 && world.familyAlbumSet(1) == 7u);
     world.setLotNumber(10);
     CHECK(world.openingFunds() == 83947);
     world.setLotNumber(18);
@@ -4106,7 +4110,7 @@ void changeMaterialNamesAMaterialForAMeshGroup() {
     CHECK(run(changeMaterial(0, 0, 0, 99)) == Outcome::Error);              // no such target
     CHECK(run(changeMaterial(0, 0x08, 0, 3, 99)) == Outcome::Error);        // no such source
     Instruction snapshot = changeMaterial(0, 0, 0, 3);
-    snapshot.operands[13] = 0x10;
+    snapshot.operands[13] = 0x40;
     CHECK(run(snapshot) == Outcome::Unsupported);
     w.world.find(3)->materialNames = {"", "", "metal_recolor"};             // the target's recolor first
     CHECK(run(changeMaterial(1, 0, 0, 3)) == Outcome::True);
@@ -5640,7 +5644,7 @@ void snapshotsAskForAPicture() {
     w.world.setAsksSnapshot(true);
     using Frame = ts2::sim::World::SnapshotRequest::Frame;
     CHECK(start(3) == Outcome::Sleeping && w.world.snapshotAsked() != nullptr && w.world.snapshotAsked()->frame == Frame::Wide &&
-          w.world.snapshotAsked()->material == "paint2");
+          w.world.snapshotAsked()->material == "paint1");
     w.world.answerSnapshot(std::nullopt);
     CHECK(vm.resume(*w.controller).outcome == Outcome::True && temps[2] == 0 && changes.empty());
     CHECK(start(0) == Outcome::Sleeping && w.world.snapshotAsked()->frame == Frame::Tall);
@@ -5671,6 +5675,83 @@ void snapshotsAskForAPicture() {
     w.world.answerSnapshot(ts2::sim::World::Snapshot{0x00020001, {"painting_00020001", {1}, {2}}});
     CHECK(vm.resume(*w.controller).outcome == Outcome::True && temps[2] == 1 && temps[4] == 1 && temps[5] == 2 &&
           ts2::content::lotPictureName(changes.back().material) == "painting_00020001");
+    in.operands[13] = 0x10;
+    code.add(kObjectGroup, 0x1003, bhav({in}));
+    const auto booth = [&](std::int16_t mood) {
+        w.controller->thread = {};
+        temps[0] = mood;
+        temps[1] = 0;
+        temps[2] = 12;
+        temps[3] = 13;
+        return vm.run(*w.controller, 0x1003).outcome;
+    };
+    CHECK(booth(3) == Outcome::True && w.world.snapshotAsked() == nullptr && temps[2] == 12);
+    CHECK(booth(2) == Outcome::Sleeping && w.world.snapshotAsked()->booth && w.world.snapshotAsked()->booth->mood == 2 &&
+          w.world.snapshotAsked()->booth->sims == (std::array<std::int16_t, 2>{12, 13}) && w.world.snapshotAsked()->portraitOf == 0);
+    w.world.answerSnapshot(ts2::sim::World::Snapshot{0x00040003, {"painting_00040003", {1}, {2}}});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && temps[2] == 1 && temps[4] == 3 && temps[5] == 4 &&
+          ts2::content::lotPictureName(changes.back().material) == "painting_00040003");
+}
+
+void cameraPhotosAreKeptAsFiles() {
+    MemoryCodeSource code;
+    SmallWorld w;
+    auto in = changeMaterial(0, 0x01, 0, 3, 3);
+    in.operands[13] = 0x20;
+    code.add(kObjectGroup, 0x1000, bhav({in}));
+    Vm vm(code, {}, &w.world);
+    auto& temps = w.controller->thread.temps;
+    const auto start = [&](std::int16_t frame) {
+        w.controller->thread = {};
+        temps[2] = frame;
+        temps[4] = 7;
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    CHECK(start(2) == Outcome::True && temps[2] == 0);
+    w.world.setAsksSnapshot(true);
+    using Request = ts2::sim::World::SnapshotRequest;
+    CHECK(start(2) == Outcome::Sleeping && w.world.snapshotAsked()->asFile && w.world.snapshotAsked()->frame == Request::Frame::Square);
+    w.world.answerSnapshot(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && temps[2] == 0);
+    CHECK(start(1) == Outcome::Sleeping);
+    w.world.answerSnapshot(ts2::sim::World::Snapshot{0x00050006, {}});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && temps[2] == 1 && temps[4] == 7);
+    CHECK(w.world.lotPictures().empty() && w.world.find(3)->materialChanges.empty());
+}
+
+void photosAndAlbumsAreOrdered() {
+    MemoryCodeSource code;
+    code.addStrings(kObjectGroup, 0x88, {"photo"});
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x48, 0x00)}));
+    code.add(kObjectGroup, 0x1001, bhav({dialog(0x49, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    auto& temps = w.controller->thread.temps;
+    const auto start = [&] {
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = 3;
+        temps[0] = 11;
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::False);
+    w.world.setAsksPhotoOrder(true);
+    CHECK(start() == Outcome::Sleeping && w.world.photoOrderAsked() != nullptr && w.world.photoOrderAsked()->material == "photo");
+    w.world.answerPhotoOrder(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False && temps[0] == 11);
+    CHECK(start() == Outcome::Sleeping);
+    w.world.answerPhotoOrder(ts2::sim::World::PhotoOrder{0x8DFA0FCB, std::nullopt});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && temps[0] == 0 && temps[1] == 0x0FCB && temps[2] == static_cast<std::int16_t>(0x8DFA));
+    CHECK(start() == Outcome::Sleeping);
+    w.world.answerPhotoOrder(ts2::sim::World::PhotoOrder{0x00040003, ts2::content::LotPicture{"painting_00040003", {1}, {2}}});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && temps[0] == 1 && temps[4] == 3 && temps[5] == 4 && w.world.lotPictures().size() == 1);
+
+    w.world.setAsksPhotoAlbum(true);
+    w.controller->thread = {};
+    temps[0] = 0x0FCB;
+    temps[1] = static_cast<std::int16_t>(0x8DFA);
+    CHECK(vm.run(*w.controller, 0x1001).outcome == Outcome::Sleeping && w.world.photoAlbumAsked() != nullptr && w.world.photoAlbumAsked()->album == 0x8DFA0FCB);
+    w.world.answerPhotoAlbum();
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
 }
 
 void simCheatsChangeTheSelectedSim() {
@@ -5828,6 +5909,17 @@ void buildCheatsAskTheLotsView() {
     CHECK(run("stretchSkeleton 1.5").request->number == 1.5f && run("stretchSkeleton nan").request->number == 0.02f);
     CHECK(!runCheat(properties, nullptr, "stretchSkeleton 2").request);
     CHECK(run("AgeSimsCheat on").ok && properties.ageSims() && run("addNeighborToFamilyCheat on").ok && properties.addNeighborToFamily());
+}
+
+void tripsKeepTheirHousehold() {
+    SmallWorld w;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->familyLots = {{4, 18}, {5, 20}};
+    w.world.setNeighborhood(hood);
+    w.world.setLotNumber(20);
+    CHECK(w.world.playedFamily() == 5u);
+    w.world.setLotTrip({true, false, 1, 18});
+    CHECK(w.world.playedFamily() == 4u);
 }
 
 void contestsTakeTheBestDishes() {
@@ -8030,10 +8122,13 @@ std::vector<Test> vmObjectTests() {
         {"business info is shown", businessInfoIsShown},
         {"lot pictures are made and saved", lotPicturesAreMadeAndSaved},
         {"snapshots ask for a picture", snapshotsAskForAPicture},
+        {"camera photos are kept as files", cameraPhotosAreKeptAsFiles},
+        {"photos and albums are ordered", photosAndAlbumsAreOrdered},
         {"cheats change the selected Sim", simCheatsChangeTheSelectedSim},
         {"cheats add choices to a Sim's menu", cheatsAddToASimsMenu},
         {"cheats ask the lot's view to build", buildCheatsAskTheLotsView},
         {"cheats change the lot's type and class", lotCheatsChangeTypeAndClass},
+        {"trips keep their household", tripsKeepTheirHousehold},
         {"contests take the best dishes", contestsTakeTheBestDishes},
         {"spell books list what a witch knows", spellbooksListWhatAWitchKnows},
         {"novels get a plot and a cover", novelsGetAPlotAndACover},

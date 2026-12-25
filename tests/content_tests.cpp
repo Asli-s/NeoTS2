@@ -37,6 +37,8 @@
 #include "content/delete_neighborhood.hpp"
 #include "content/save_writer.hpp"
 #include "content/graphics_options.hpp"
+#include "content/photo_album.hpp"
+#include "content/snapshot_files.hpp"
 #include "content/story_album.hpp"
 #include "content/user_props.hpp"
 #include "content/wants.hpp"
@@ -2350,6 +2352,48 @@ void visitedNeighborhoodsAndStoryAlbumsAreReadAsTheGameWritesThem() {
     const std::vector<std::string> expected{"WebEntry_2D7B3372.xml", "snapshot_2d7b3372_4d7d86a8.jpg", "thumbnail_2d7b3372_4d7d86a8.jpg",
                                             "webentry_00000002.xml"};
     CHECK(found == expected);
+
+    const ts2::tga::Pixels view{200, 150, std::vector<std::uint8_t>(std::size_t{200} * 150 * 4, 200)};
+    CHECK(ts2::content::storeSnapshot(stories / "made", 0x2d7b3372, 0x4d7d86a9, view, 50));
+    CHECK(std::filesystem::file_size(stories / "made" / "snapshot_2d7b3372_4d7d86a9.jpg") > 100);
+    CHECK(std::filesystem::file_size(stories / "made" / "thumbnail_2d7b3372_4d7d86a9.jpg") > 100);
+    CHECK(!ts2::content::storeSnapshot(stories / "made", 0x2d7b3372, 0x4d7d86a9, view, 50));
+    CHECK(!ts2::content::storeSnapshot(stories / "made", 1, 2, {200, 150, {}}, 50) &&
+          !std::filesystem::exists(stories / "made" / "thumbnail_00000001_00000002.jpg"));
+    using ts2::content::AlbumPhoto;
+    const auto made = stories / "made";
+    CHECK(ts2::content::photoPlace(7) == 't' && ts2::content::photoPlace(1) == 'n');
+    CHECK(ts2::content::storeSnapshot(made, 0x2d7b3372, 1, view, 90, 'n') && ts2::content::storeSnapshot(made, 0x2d7b3372, 2, view, 90, 't') &&
+          ts2::content::storeSnapshot(made, 0x2d7b3373, 3, view, 90, 'n'));
+    CHECK(std::filesystem::exists(made / "tthumbnail_2d7b3372_00000002.jpg"));
+    std::filesystem::last_write_time(made / "nthumbnail_2d7b3372_00000001.jpg", std::filesystem::file_time_type::clock::now() + std::chrono::hours(1));
+    const auto photos = ts2::content::cameraPhotos(made, 0x2d7b3372);
+    CHECK(photos.size() == 2 && photos[0].number == 1 && photos[1].number == 2 && photos[1].place == 't');
+    const auto copy = ts2::content::copyPhoto(made, photos[1], 0x99);
+    CHECK(copy && copy->album == 0x99 && std::filesystem::exists(made / "tsnapshot_00000099_00000002.jpg"));
+    CHECK(!ts2::content::copyPhoto(made, AlbumPhoto{'n', 5, 6}, 0x99));
+    ts2::content::PhotoAlbum ordered;
+    ordered.number = 0x99;
+    ordered.title = "A ]]> B";
+    ordered.photos = {*copy, AlbumPhoto{'n', 0x99, 1}};
+    CHECK(ts2::content::writePhotoAlbum(made, ordered));
+    const auto back = ts2::content::readPhotoAlbum(made, 0x99);
+    CHECK(back.size() == 2 && back[0].place == 't' && back[0].number == 2 && back[1].album == 0x99 && back[1].number == 1);
+    CHECK(ts2::content::readPhotoAlbum(made, 0x98).empty());
+    ts2::content::removePhoto(made, *copy);
+    CHECK(!std::filesystem::exists(made / "tsnapshot_00000099_00000002.jpg") && !std::filesystem::exists(made / "tthumbnail_00000099_00000002.jpg"));
+    CHECK((ts2::content::snapshotSize(1) == std::array{200u, 150u} && ts2::content::snapshotSize(3) == std::array{600u, 450u}));
+    CHECK(!ts2::content::snapshotHelpShown(stories, 0x1b));
+    ts2::content::rememberSnapshotHelp(stories, 0x1b);
+    ts2::content::rememberSnapshotHelp(stories, 0x2d7b3372);
+    ts2::content::rememberSnapshotHelp(stories, 0x1b);
+    CHECK(ts2::content::snapshotHelpShown(stories, 0x1b) && ts2::content::snapshotHelpShown(stories, 0x2d7b3372) &&
+          !ts2::content::snapshotHelpShown(stories, 0x1c));
+    {
+        std::ifstream in(stories / "Storytelling" / "AlbumHelpHistory.inf", std::ios::binary);
+        const std::string history{std::istreambuf_iterator<char>(in), {}};
+        CHECK(history == "\r\n\r\n[0000001b]\r\nHelpHistory=1\r\n\r\n[2d7b3372]\r\nHelpHistory=1\r\n");
+    }
     std::error_code removed;
     std::filesystem::remove_all(stories, removed);
 }

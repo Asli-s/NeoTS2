@@ -22,6 +22,7 @@
 #include "stock_dialog.hpp"
 #include "secondary_aspiration_dialog.hpp"
 #include "family_tree_dialog.hpp"
+#include "photo_album_dialogs.hpp"
 #include "phone_book_dialog.hpp"
 #include "type_picker_dialog.hpp"
 #include "sim_picker_dialog.hpp"
@@ -435,6 +436,16 @@ private:
     bool namingEvent(const ts2::platform::Event& e, int x, int y);
     bool namingKeys(const ts2::platform::Event& e);
     void closeNaming();
+    void updatePhotoOrder();
+    bool photoOrderEvent(const ts2::platform::Event& e, int x, int y);
+    void answerPhotoOrder(app::PhotoOrganizerDialog::Answer answer);
+    std::optional<ts2::sim::World::PhotoOrder> orderPhotoAlbum();
+    std::optional<ts2::sim::World::PhotoOrder> orderPhotoPrint();
+    void closePhotoOrder();
+    void updatePhotoAlbum();
+    bool photoAlbumEvent(int x, int y);
+    bool photoWindowKeys(const ts2::platform::Event& e);
+    void closePhotoAlbum();
     void updateAdoption();
     bool adoptionEvent(const ts2::platform::Event& e, int x, int y);
     bool adoptionKeys(const ts2::platform::Event& e);
@@ -458,13 +469,26 @@ private:
     void updateSpellbook();
     bool spellbookEvent(int x, int y);
     void closeSpellbook();
-    // The Business Information window of a computer. The lot stays paused while it is open.
+    // The pictures a script asks for: one the player frames with a viewfinder, a portrait or a photo
+    // booth's.
     void updateSnapshot();
     bool snapshotKey(const ts2::platform::Event& e);
-    std::optional<ts2::sim::World::Snapshot> takeSnapshot(const std::string& material);
+    // The view inside the viewfinder's frame, without the plumbobs.
+    std::optional<ts2::tga::Pixels> framedView();
+    // Keeps a picture as a photo of the household's album, named after the kind of neighborhood.
+    std::optional<ts2::sim::World::Snapshot> keepPhoto(const ts2::tga::Pixels& picture);
     std::optional<ts2::sim::World::Snapshot> makeSnapshot(const std::string& material, const ts2::tga::Pixels& image);
     std::optional<ts2::tga::Pixels> portraitOf(std::uint32_t guid, bool hateLetter);
+    std::optional<ts2::tga::Pixels> photoBoothPicture(const ts2::sim::World::SnapshotRequest::Booth& booth);
     void closeSnapshot();
+    // The player's own snapshot of the view for the household's story album, or the neighborhood's
+    // where no household is played. The view flashes white meanwhile.
+    void takeAlbumSnapshot();
+    std::uint32_t snapshotAlbum();
+    static std::uint32_t uniqueNumber();
+    void showSnapshotHelp(std::uint32_t album);
+    void updateSnapshotFlash();
+    // The Business Information window of a computer. The lot stays paused while it is open.
     void updateBusinessInfo();
     bool businessInfoEvent(int x, int y);
     void closeBusinessInfo();
@@ -592,7 +616,7 @@ private:
     // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || deleteHoodAsk_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || adoption_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || lotUi_.businessWindowOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || surgery_.window.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || adoption_.isOpen() || photoOrganizer_.isOpen() || photoAlbum_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || lotUi_.businessWindowOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || surgery_.window.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.collectionWindowOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || moveHouseAsk_.isOpen() || movingHousePopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
@@ -1634,9 +1658,16 @@ private:
     std::optional<bool> pausedBeforeNaming_;
     app::AdoptPetDialog adoption_;
     std::optional<bool> pausedBeforeAdoption_;
+    app::PhotoOrganizerDialog photoOrganizer_;
+    std::optional<bool> pausedBeforePhotoOrder_;
+    app::PhotoAlbumDialog photoAlbum_;
+    std::optional<bool> pausedBeforePhotoAlbum_;
     app::NovelDialog novel_;
     std::optional<bool> pausedBeforeNovel_;
     int viewfinder_ = -1;  // the window a snapshot is framed in
+    int snapshotFlash_ = -1;  // the white window over the view
+    std::chrono::steady_clock::time_point snapshotFlashStart_;
+    bool snapshotHelpSeen_ = false;  // the message comes at most once a run
     app::BugBoxDialog bugBox_;
     std::optional<bool> pausedBeforeBugBox_;
     app::ScriptWindow progressWindow_;  // a script's own window (nUI.OpenProgressDialog)

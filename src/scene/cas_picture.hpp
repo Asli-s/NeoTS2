@@ -84,4 +84,14 @@ struct FamilyPictureStage {
 };
 std::optional<FamilyPictureStage> familyPictureStage(Assets& assets, const std::string& camera);
 
+// What a photo booth's four pictures are like.
+enum class BoothMood { Normal, Romantic, Goofy };
+constexpr const char* kBoothBackdrop = "photoBoothBackdrop";
+// Where they are taken, before the backdrop model lit by its spot lights: a Sim alone stands in slot
+// 3, two Sims in slots 1 and 2. Nullopt when the game's files can't give it.
+std::optional<FamilyPictureStage> photoBoothStage(Assets& assets);
+// The pose (an animation name without "_anim") of the Sim in slot `slot` in picture `number` (1 to 4).
+// A vampire alone has poses of its own for the normal mood.
+std::string photoBoothPose(BoothMood mood, int number, int slot, bool child, bool vampire);
+
 } // namespace ts2::scene

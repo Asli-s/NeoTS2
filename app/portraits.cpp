@@ -200,6 +200,48 @@ std::optional<ts2::tga::Pixels> drawPieHead(const ts2::scene::Scene& lot, ts2::r
     return drawShot(lot, renderer, shot, width, height);
 }
 
+std::optional<ts2::tga::Pixels> drawBoothPicture(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
+                                                 ts2::scene::AnimationLibrary& animations, const std::vector<FamilyPictureActor>& actors,
+                                                 const std::vector<std::size_t>& backdrop, const ts2::scene::PictureView& view, unsigned size) {
+    std::vector<std::uint8_t> visible(lot.instances.size(), 0);
+    for (const std::size_t instance : backdrop) {
+        visible[instance] = 1;
+    }
+    for (const auto& a : actors) {
+        const auto clip = animations.bound(a.actor.rig, a.pose);
+        ts2::scene::PortraitShot shot;
+        if (!ts2::scene::posedForPicture(lot, a.actor, clip.get(), shot)) {
+            continue;
+        }
+        for (const auto& [instance, joints] : shot.joints) {
+            visible[instance] = 1;
+            renderer.setJoints(instance, joints);
+        }
+        for (const auto& [instance, weights] : shot.morphs) {
+            renderer.setMorphWeights(instance, weights);
+        }
+        for (const auto& [instance, eyes] : shot.eyes) {
+            renderer.setEyes(instance, eyes);
+        }
+    }
+    renderer.show(std::move(visible));
+    ts2::render::Camera camera;
+    camera.eye = view.eye;
+    camera.target = view.target;
+    camera.up = view.up;
+    camera.fovY = view.fovY;
+    camera.nearPlane = view.nearPlane;
+    camera.farPlane = view.farPlane;
+    auto image = renderer.drawInstancesToImage(camera, size, size, view.lighting);
+    if (!image) {
+        return std::nullopt;
+    }
+    for (std::size_t i = 3; i < image->rgba.size(); i += 4) {
+        image->rgba[i] = 255;
+    }
+    return ts2::tga::Pixels{image->width, image->height, std::move(image->rgba)};
+}
+
 std::optional<ts2::tga::Pixels> drawFamilyPicture(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
                                                   ts2::scene::AnimationLibrary& animations, const std::vector<FamilyPictureActor>& actors,
                                                   const ts2::scene::FamilyPictureStage& stage) {

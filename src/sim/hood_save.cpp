@@ -249,6 +249,10 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
                 family.vacationLot = lots->vacation;
                 rewrite = true;
             }
+            if (const auto album = world.familyAlbumSet(resource.key.instance); album && *album != family.id7) {
+                family.id7 = *album;
+                rewrite = true;
+            }
             // A Sim born or made into the family joins its members, after those it had.
             std::vector<std::uint32_t> members;
             for (const std::uint32_t guid : world.familyMemberGuids(resource.key.instance)) {

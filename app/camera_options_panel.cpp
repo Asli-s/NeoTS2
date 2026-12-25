@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdlib>
 #include <string_view>
 
@@ -136,6 +137,13 @@ std::string CameraOptionsPanel::value(const std::string& key) const {
 bool CameraOptionsPanel::flag(const std::string& key, bool fallback) const {
     const std::string text = value(key);
     return text.empty() ? fallback : text == "true";
+}
+
+int CameraOptionsPanel::number(const std::string& key, int fallback) const {
+    const std::string text = value(key);
+    int out = fallback;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), out);
+    return error == std::errc() && end == text.data() + text.size() ? out : fallback;
 }
 
 void CameraOptionsPanel::showChoices() {

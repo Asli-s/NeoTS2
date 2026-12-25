@@ -31,6 +31,8 @@ public:
 
     // A saved true or false setting, else globalProps.xml's, else `fallback`.
     bool flag(const std::string& key, bool fallback) const;
+    // An option picked by number. `fallback` when it has no whole number.
+    int number(const std::string& key, int fallback) const;
     // Special Event Camera: whether cutscenes play.
     static constexpr const char* kEventCameras = "CameraSpecialEventEnabled";
     // Neighborhood Camera Drift: whether the neighborhood camera drifts while the mouse and keys rest.

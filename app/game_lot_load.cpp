@@ -637,6 +637,10 @@ void Game::leaveLot() {
     leftovers_.close(screen_);
     pausedBeforeNaming_.reset();
     pausedBeforeAdoption_.reset();
+    pausedBeforePhotoOrder_.reset();
+    closePhotoOrder();
+    pausedBeforePhotoAlbum_.reset();
+    closePhotoAlbum();
     pausedBeforeNovel_.reset();
     closeNovel();
     closeSnapshot();
@@ -739,6 +743,8 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksRack(true);
         lotLife_->simulation().world().setAsksNaming(true);
         lotLife_->simulation().world().setAsksAdoption(true);
+        lotLife_->simulation().world().setAsksPhotoOrder(true);
+        lotLife_->simulation().world().setAsksPhotoAlbum(true);
         lotLife_->simulation().world().setAsksNovel(true);
         lotLife_->simulation().world().setAsksSnapshot(true);
         lotLife_->simulation().world().setAsksBugBox(true);

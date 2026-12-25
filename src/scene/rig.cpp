@@ -745,13 +745,7 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
             }
         }
         mixMorphWeights(mesh, clips, weights, &out.morphBindings, meshIndex);
-        for (std::size_t m = 0; m < mesh.morphs.size() && !held.empty(); ++m) {
-            for (const auto& b : held) {
-                if (b.group == mesh.morphs[m].group && b.name == mesh.morphs[m].name) {
-                    weights[m] = b.weight;
-                }
-            }
-        }
+        holdMorphs(mesh, held, weights);
     };
     // A Sim's bones as last posed: this call's pose for a Sim posed before the one asking, else the
     // last call's, each at the place it was posed at. A lot object's bones as this call posed them, as

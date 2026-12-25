@@ -210,7 +210,9 @@ void poseInstances(const Scene& scene, const Actor& actor, const RigAnimation* p
         auto& joints = out.joints.emplace_back(s.instance, std::vector<Transform>{}).second;
         skinMatrices(model, s.nodes, *actor.rig, pose, world, joints);
         if (!model.morphs.empty()) {
-            mixMorphWeights(model, clips, out.morphs.emplace_back(s.instance, std::vector<float>{}).second);
+            auto& weights = out.morphs.emplace_back(s.instance, std::vector<float>{}).second;
+            mixMorphWeights(model, clips, weights);
+            holdMorphs(model, actor.heldMorphs, weights);
         }
         if (std::any_of(model.primitives.begin(), model.primitives.end(), [](const Primitive& p) { return !p.eyeUvs.empty(); })) {
             mixEyes(clips, out.eyes.emplace_back(s.instance, std::array<float, 4>{}).second);

@@ -8,6 +8,7 @@
 #include "test_support.hpp"
 
 #include "../app/object_materials.hpp"
+#include "scene/cas_picture.hpp"
 #include "scene/censor.hpp"
 #include "scene/composite_blocks.hpp"
 #include "scene/rig_layers.hpp"
@@ -5425,6 +5426,20 @@ void portraitsTakeTheirPosesFace() {
     CHECK(portraitShot(scene, actor, nullptr, shot));
     CHECK(shot.morphs.size() == 1 && shot.morphs[0].second == (std::vector<float>{0, 0}));
     CHECK(shot.eyes.size() == 1 && shot.eyes[0].second == (std::array<float, 4>{0, 0, 0, 0}));
+    scene.meshes[1].morphs = {{"topmorphs", "fattop"}, {"topmorphs", "pregtop"}};
+    actor.heldMorphs = {{"topmorphs", "fattop", 1.0f}, {"topmorphs", "pregtop", 0.5f}};
+    CHECK(posedForPicture(scene, actor, &pose, shot) && shot.morphs.size() == 2);
+    CHECK(std::abs(shot.morphs[0].second[0] - 0.933f) < 1e-6f && shot.morphs[1].second == (std::vector<float>{1.0f, 0.5f}));
+}
+
+void photoBoothPosesAreNamed() {
+    using ts2::scene::BoothMood;
+    using ts2::scene::photoBoothPose;
+    CHECK(photoBoothPose(BoothMood::Normal, 1, 3, false, false) == "a-photoBooth-pose-normal-01");
+    CHECK(photoBoothPose(BoothMood::Normal, 2, 3, false, true) == "a-photoBooth-pose-vampire-02");
+    CHECK(photoBoothPose(BoothMood::Goofy, 4, 3, false, true) == "a-photoBooth-pose-goofy-04");
+    CHECK(photoBoothPose(BoothMood::Normal, 3, 1, true, false) == "c2c-photoBooth-pose-normal-03-simA");
+    CHECK(photoBoothPose(BoothMood::Romantic, 4, 2, false, true) == "a2a-photoBooth-pose-romantic-04-simB");
 }
 
 void compositeLayersBlendAsTheGame() {
@@ -7022,6 +7037,7 @@ std::vector<Test> sceneTests() {
         {"picker box keeps every posed hit", pickerBoxKeepsEveryPosedHit},
         {"portrait pose and camera", portraitPoseAndCamera},
         {"portraits take their pose's face", portraitsTakeTheirPosesFace},
+        {"photo booth poses are named", photoBoothPosesAreNamed},
         {"animated rotation turns first", animatedRotationTurnsFirst},
         {"channel turns take the short way", channelTurnsTakeTheShortWay},
         {"object materials follow Change Material", objectMaterialsFollowChanges},
