@@ -259,6 +259,7 @@ private:
         std::size_t worker = 0;  // the house worker that built it
         bool failed = false;  // its imposter stays, and it isn't tried again
         std::string state;  // the lighting state it was lit in
+        ts2::scene::SeasonLook season;
         bool relight = false;  // built again only for its light maps (see relightNeighborHouse)
         bool interior = false;  // only the objects inside its house (see addHouseInterior)
         app::LotShadowBand band;  // its sun shadow around its lot
@@ -2225,6 +2226,9 @@ private:
         std::size_t first = 0, count = 0;
         ts2::scene::LotFootprint footprint;
         std::string state;  // the lighting state its light maps are lit in
+        // The seasons its two parts were first built in. They are built again in the same ones, as plants
+        // take other pictures in another season and the images would no longer line up.
+        ts2::scene::SeasonLook season, interiorSeason;
         app::LotShadowBand band;  // its sun shadow around its lot, in that state
         // Its light maps and incidence maps: their indexes in the house as built and in the lot's scene.
         std::vector<std::pair<std::size_t, std::size_t>> lightMaps;

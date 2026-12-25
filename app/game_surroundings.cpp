@@ -933,6 +933,7 @@ void Game::buildNextNeighborHouse(std::size_t w) {
     const ts2::scene::LotFootprint* next = nullptr;
     bool relight = false, interior = false;
     std::optional<std::vector<int>> imageAtBefore;
+    ts2::scene::SeasonLook season = lotSeason();
     if (const auto first = std::find_if_not(neighborsToBuild_.rbegin(), neighborsToBuild_.rend(), [&](const auto& f) { return building(f.id); });
         first != neighborsToBuild_.rend()) {
         next = &*first;
@@ -940,6 +941,7 @@ void Game::buildNextNeighborHouse(std::size_t w) {
         for (const NeighborHouse& house : neighborHouses_) {
             if (house.state != state && !building(house.id)) {
                 next = &house.footprint;
+                season = house.season;
                 relight = true;
                 break;
             }
@@ -949,6 +951,7 @@ void Game::buildNextNeighborHouse(std::size_t w) {
         if (NeighborHouse* house = interiorToBuild(building)) {
             if (house->interior == NeighborHouse::Interior::Freed) {
                 imageAtBefore = house->interiorPlace.imageAt;
+                season = house->interiorSeason;
             }
             house->interior = NeighborHouse::Interior::Building;
             next = &house->footprint;
@@ -966,7 +969,7 @@ void Game::buildNextNeighborHouse(std::size_t w) {
     const ts2::render::IRenderer* uploader = renderer_.capabilities().threadedPrepare && !relight ? &renderer_ : nullptr;
     worker.building = std::async(std::launch::async, [install = install_, assets = worker.assets, file, id, w, shared = sharedImages_, uploader,
                                                    poolStylePonds = realisticPonds_, hood = skirtSource_ && skirtSource_->hood && skirtSource_->hood->terrain ? &*skirtSource_->hood->terrain : nullptr, place = next->place,
-                                                   own = ts2::scene::groundBesideRoads(*next), beachSide = next->beachSide, taken = tilesTakenFrom(*next), state, relight, interior, season = lotSeason(), imageAtBefore, casters = lotCasters_,
+                                                   own = ts2::scene::groundBesideRoads(*next), beachSide = next->beachSide, taken = tilesTakenFrom(*next), state, relight, interior, season, imageAtBefore, casters = lotCasters_,
                                                    levelsLeftOut = skirtSource_ ? houseLevelsLeftOut(skirtSource_->footprint, *next) : 0,
                                                    // Keeps the terrain `hood` points into while a lot left meanwhile frees its own.
                                                    keepHood = skirtSource_]() mutable {
@@ -976,6 +979,7 @@ void Game::buildNextNeighborHouse(std::size_t w) {
         built.state = state;
         built.relight = relight;
         built.interior = interior;
+        built.season = season;
         try {
             ts2::diag::Timer whole("house: whole");
             if (!assets) {
@@ -1147,6 +1151,7 @@ void Game::addNeighborHouse(NeighborBuilt built) {
     const auto shared = std::count_if(at.imageAt.begin(), at.imageAt.end(), [](int i) { return i >= 0; });
     house.footprint = footprint;
     house.state = built.state;
+    house.season = built.season;
     house.band = std::move(built.band);
     const auto ground = ts2::scene::groundBesideRoads(footprint);
     house.ground = {ground[0], ground[2], ground[1], ground[3]};
@@ -1197,10 +1202,16 @@ void Game::relightNeighborHouse(NeighborBuilt built) {
     redrawStreetShadow();
     std::vector<int> changed;
     for (const auto& [own, inLot] : house->lightMaps) {
-        if (own < built.scene.images.size() && inLot < lot_.images.size()) {
-            lot_.images[inLot] = std::move(built.scene.images[own]);
-            changed.push_back(static_cast<int>(inLot));
+        if (own >= built.scene.images.size() || inLot >= lot_.images.size()) {
+            continue;
         }
+        const auto& fresh = built.scene.images[own];
+        if (fresh.width != lot_.images[inLot].width || fresh.height != lot_.images[inLot].height) {
+            ts2::diag::warning(std::format("lot view: lot {} came out differently and keeps some of its old light", house->id));
+            break;
+        }
+        lot_.images[inLot] = std::move(built.scene.images[own]);
+        changed.push_back(static_cast<int>(inLot));
     }
     renderer_.setImages(lot_, changed, true);
     for (const int i : changed) {
@@ -1260,6 +1271,7 @@ void Game::addHouseInterior(NeighborBuilt built) {
     if (house->interiorPlace.count > 0) {
         refillHouseInterior(*house, std::move(built));
     } else {
+        house->interiorSeason = built.season;
         house->interiorPlace = appendHousePart(built, house->footprint.place, false, nullptr);
     }
     if (house->interior == Interior::Failed) {
