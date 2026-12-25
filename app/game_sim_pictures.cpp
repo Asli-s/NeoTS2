@@ -88,12 +88,15 @@ void Game::updateChangeAppearance() {
         const auto offered = lotLife_->appearanceHairs(world.changeAppearanceAsked()->asker);
         auto shared = std::make_shared<const LotLife::AppearanceHairs>(offered);
         app::ChangeAppearanceDialog::HairSource source;
-        source.hairsOf = [this, shared](const std::string& tone, bool onlyTone) { return lotLife_->appearanceHairs(*shared, tone, onlyTone); };
+        source.hairsOf = [this, shared](const std::string& tone, bool onlyTone, std::uint32_t category) {
+            return lotLife_->appearanceHairs(*shared, tone, onlyTone, category);
+        };
         source.pictureOf = [this, age = offered.age, gender = offered.gender](const auto& hair) { return drawHairPicture(age, gender, hair); };
         source.toneOf = [this](const auto& hair) { return lotLife_->hairTone(hair); };
         source.outfitHair = [this, shared](const auto& hair, std::uint32_t category, const std::string& tone, bool customTones) {
             return lotLife_->outfitHair(*shared, hair, category, tone, customTones);
         };
+        source.hasOutfit = outfitsWithClothes(offered);
         source.simView = [this, shared](const ts2::scene::AppearanceLook& look, unsigned width, unsigned height, float turn) {
             return drawSimView(*shared, look, width, height, turn);
         };
@@ -405,7 +408,6 @@ app::OverlayRows::Source Game::overlaySource(std::shared_ptr<const LotLife::Appe
 }
 
 app::JewelryPage::Source Game::jewelrySource(std::shared_ptr<const LotLife::AppearanceHairs> sim) {
-    constexpr std::uint32_t kEveryday = 0x01, kTop = 0x04, kBody = 0x08, kBottom = 0x10;
     app::JewelryPage::Source source;
     source.piecesOf = [this, sim](const std::vector<std::uint32_t>& bins, std::uint32_t category) {
         std::vector<app::JewelryPage::Piece> pieces;
@@ -418,11 +420,18 @@ app::JewelryPage::Source Game::jewelrySource(std::shared_ptr<const LotLife::Appe
     source.familyOf = [this](const ts2::scenegraph::Link& piece) { return lotLife_->overlayFamily(piece); };
     source.wear = [this](ts2::scene::JewelryLists& lists, std::uint32_t outfits, std::uint32_t bin,
                          const std::optional<ts2::scenegraph::Link>& piece) { lotLife_->wearJewelry(lists, outfits, bin, piece); };
-    for (std::size_t i = 0; i < app::JewelryPage::kOutfitCount; ++i) {
-        const std::uint32_t category = app::JewelryPage::kOutfits[i];
-        source.hasOutfit[i] = !lotLife_->clothingPieces(*sim, category == kEveryday ? kTop | kBody | kBottom : kBody, category).empty();
-    }
+    source.hasOutfit = outfitsWithClothes(*sim);
     return source;
+}
+
+std::array<bool, app::JewelryPage::kOutfitCount> Game::outfitsWithClothes(const LotLife::AppearanceHairs& sim) {
+    constexpr std::uint32_t kEveryday = 0x01, kTop = 0x04, kBody = 0x08, kBottom = 0x10;
+    std::array<bool, app::JewelryPage::kOutfitCount> has{};
+    for (std::size_t i = 0; i < has.size(); ++i) {
+        const std::uint32_t category = app::JewelryPage::kOutfits[i];
+        has[i] = !lotLife_->clothingPieces(sim, category == kEveryday ? kTop | kBody | kBottom : kBody, category).empty();
+    }
+    return has;
 }
 
 // Cached pictures are read. The rest are drawn and added to the cache.

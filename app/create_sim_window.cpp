@@ -277,6 +277,9 @@ void CreateSimWindow::openTab(ts2::ui::Screen& screen, std::uint32_t tab) {
         screen.setVisible(hairPage_, true);
         hair_.open(screen);
     }
+    if (tab != kHairTab && screen.visible(hairPage_) && hair_.leave(screen)) {
+        outfitsLeft_ = true;
+    }
     if (tab == kHeadBinTab && !screen.visible(headBinPage_)) {
         screen.setVisible(headBinPage_, true);
         headBin_.open(screen);
@@ -425,9 +428,8 @@ void CreateSimWindow::showHousehold(ts2::ui::Screen& screen) {
     closeSkinBin(screen);
     showBiography(screen, false);
     openTab(screen, kFirstPageTab);
-    bar_.setVisible(screen, true);
     screen.setVisible(controls_, false);
-    screen.setVisible(screen.find(root_, kHousehold), true);
+    setOptionsShown(screen, false);
     enableTools(screen, false);
 }
 
@@ -555,10 +557,10 @@ CreateSimWindow::Click CreateSimWindow::clicked(ts2::ui::Screen& screen, int win
         if (id == kCancel) {
             return {Action::CancelHousehold, 0, {}};
         }
-        // Create Family and Create New Students close the options menu. What else a click on them
-        // does isn't known yet.
-        if ((id == kCreateFamily || id == kCreateStudents) && optionsShown_) {
-            return {Action::Options, 0, {}};
+        // Create Family and Create New Students close the options menu, and stay lit when clicked again.
+        if (id == kCreateFamily || id == kCreateStudents) {
+            screen.setChecked(window, true);
+            return {optionsShown_ ? Action::Options : Action::None, 0, {}};
         }
         if (id == kAccept) {
             return {Action::AcceptHousehold, 0, {}};

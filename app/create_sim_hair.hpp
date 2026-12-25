@@ -24,6 +24,10 @@ public:
     void open(ts2::ui::Screen& screen);
     // A released button. True when it changed the Sim or opened a face part.
     bool clicked(ts2::ui::Screen& screen, int window);
+    // Back to the everyday outfit, as another page is opened. True when another was open.
+    bool leave(ts2::ui::Screen& screen);
+    // The outfit category a click opened, once.
+    std::optional<std::uint32_t> takeOutfitShown() { return std::exchange(outfitShown_, std::nullopt); }
     // The shown face part's sliders and presets, null while the hair part is shown.
     FaceSliderComponent* faceSliders();
     FacePresetComponent* facePresets();
@@ -68,6 +72,7 @@ private:
     std::optional<std::string> presetPick_;
     std::optional<FaceSliderComponent::Change> faceChange_, faceDrag_, dragged_;
     std::optional<Waiting> waiting_;
+    std::optional<std::uint32_t> outfitShown_;
 };
 
 } // namespace app

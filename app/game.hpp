@@ -1360,6 +1360,8 @@ private:
     std::optional<ts2::tga::Pixels> drawSimView(const LotLife::AppearanceHairs& sim, const ts2::scene::AppearanceLook& look,
                                                 unsigned width, unsigned height, float turn);
     app::JewelryPage::Source jewelrySource(std::shared_ptr<const LotLife::AppearanceHairs> sim);
+    // Whether the catalog has clothes for the Sim in each of JewelryPage::kOutfits.
+    std::array<bool, app::JewelryPage::kOutfitCount> outfitsWithClothes(const LotLife::AppearanceHairs& sim);
     void sendLotChanges();
     // TV stations: the lot's are set up as it starts, and play each frame (game_tv.cpp).
     void startTvStations();

@@ -105,6 +105,7 @@ void CreateSimHair::detach() {
     presetPick_.reset();
     faceChange_.reset();
     waiting_.reset();
+    outfitShown_.reset();
 }
 
 void CreateSimHair::setHairs(ts2::ui::Screen& screen, const std::string& tone, const ts2::scene::HairSlots& slots,
@@ -146,6 +147,9 @@ bool CreateSimHair::clicked(ts2::ui::Screen& screen, int window) {
     const auto id = screen.id(window);
     if (id >= kFirstPartButton && id < kFirstPartButton + kPartWindows.size() && screen.find(page_, id) == window) {
         showPart(screen, id - kFirstPartButton);
+        if (part_ > 0 && leave(screen)) {
+            outfitShown_ = hair_.outfit();
+        }
         return part_ > 0;
     }
     if (part_ == kEyesPart) {
@@ -166,8 +170,20 @@ bool CreateSimHair::clicked(ts2::ui::Screen& screen, int window) {
         faceChange_ = sliders->clicked(screen, window);
         return faceChange_.has_value();
     }
+    const std::uint32_t outfit = hair_.outfit();
     const auto changed = hair_.clicked(screen, window);
+    if (hair_.outfit() != outfit) {
+        outfitShown_ = hair_.outfit();
+    }
     return changed && *changed;
+}
+
+bool CreateSimHair::leave(ts2::ui::Screen& screen) {
+    const bool other = page_ >= 0 && hair_.outfit() != JewelryPage::kOutfits[0];
+    if (other) {
+        hair_.openEveryday(screen);
+    }
+    return other;
 }
 
 } // namespace app

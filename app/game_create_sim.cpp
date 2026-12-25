@@ -450,6 +450,9 @@ void Game::createSimClicked(int window) {
         createSimOptions_.toggle();
         createSim_->window.setOptionsShown(screen_, createSimOptions_.shown());
     } else if (click.action == Action::Relationships) {
+        // Its button and Options are lit one at a time, so the options menu closes.
+        createSimOptions_.hide();
+        createSim_->window.setOptionsShown(screen_, false);
         openCreateSimFamilyTree();
     } else if (click.action == Action::CancelHousehold || click.action == Action::CancelSim) {
         askCreateSimCancel(click.action == Action::CancelSim);

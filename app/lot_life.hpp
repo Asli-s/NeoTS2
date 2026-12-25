@@ -822,7 +822,8 @@ public:
     AppearanceHairs appearanceHairs(std::int16_t simId);
     // The hairs offered a Sim like `sim` in hair colour `tone` instead. With `onlyTone`, hairs of no
     // colour of their own are left out.
-    std::vector<ts2::scenegraph::Link> appearanceHairs(const AppearanceHairs& sim, const std::string& tone, bool onlyTone);
+    std::vector<ts2::scenegraph::Link> appearanceHairs(const AppearanceHairs& sim, const std::string& tone, bool onlyTone,
+                                                       std::uint32_t category = 0x1);
     // Parts are 4 top, 8 body, 16 bottom.
     std::vector<ts2::scenegraph::Link> clothingPieces(const AppearanceHairs& sim, std::uint32_t part, std::uint32_t category);
     std::vector<ts2::scene::SimTemplate> headBinTemplates(std::uint32_t age, std::uint32_t gender, const std::string& skinTone);

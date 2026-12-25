@@ -179,11 +179,12 @@ void ChangeAppearanceDialog::showTab(ts2::ui::Screen& screen, Tab tab) {
 
 void ChangeAppearanceDialog::setHairs(ts2::ui::Screen& screen, const std::string& tone, const ts2::scene::HairSlots& slots, HairSource source) {
     simView_ = std::move(source.simView);
-    hair_.setHairs(screen, tone, slots, {std::move(source.hairsOf), std::move(source.pictureOf), std::move(source.toneOf), std::move(source.outfitHair)});
+    hair_.setHairs(screen, tone, slots, {std::move(source.hairsOf), std::move(source.pictureOf), std::move(source.toneOf), std::move(source.outfitHair),
+                                   {}, source.hasOutfit});
     showSimView(screen);
 }
 
-// The game builds the Sim view's Sim anew after every change. It wears the outfit the jewelry page shows.
+// The game builds the Sim view's Sim anew after every change. It wears the outfit the open page shows.
 void ChangeAppearanceDialog::showSimView(ts2::ui::Screen& screen) {
     const int view = root_ >= 0 ? screen.find(root_, kSimView) : -1;
     if (view < 0 || !simView_ || screen.width(view) <= 0 || screen.height(view) <= 0) {
@@ -191,7 +192,8 @@ void ChangeAppearanceDialog::showSimView(ts2::ui::Screen& screen) {
     }
     turned_ = false;
     const ts2::scene::AppearanceLook look{hair_.hairSlots(),       hair_.hairTone(),  overlayRows_.worn(),
-                                          overlayRows_.faceTone(), jewelry_.worn(), jewelry_.outfit()};
+                                          overlayRows_.faceTone(), jewelry_.worn(),
+                                          tab_ == Tab::Hair ? hair_.outfit() : jewelry_.outfit()};
     if (auto picture = simView_(look, static_cast<unsigned>(screen.width(view)), static_cast<unsigned>(screen.height(view)), turn_)) {
         screen.setImage(view, std::move(*picture));
     }
@@ -295,7 +297,12 @@ std::optional<bool> ChangeAppearanceDialog::clicked(ts2::ui::Screen& screen, int
     }
     for (std::size_t i = 0; i < kTabCount; ++i) {
         if (id == kTabs[i].first) {
+            const bool outfitLeft = hair_.outfit() != JewelryPage::kOutfits[0];
             showTab(screen, static_cast<Tab>(i));
+            if (outfitLeft && tab_ != Tab::Hair) {
+                hair_.openEveryday(screen);
+                showSimView(screen);
+            }
             return std::nullopt;
         }
     }

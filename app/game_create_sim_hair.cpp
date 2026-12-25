@@ -34,8 +34,8 @@ void Game::showCreateSimHair() {
     sim->data = look.look(lotLife_->outfitCatalog().get()).data;
     sim->slots = look.hairSlots();
     HairComponent::Source source;
-    source.hairsOf = [this, sim](const std::string& tone, bool onlyTone) {
-        return lotLife_ ? lotLife_->appearanceHairs(*sim, tone, onlyTone) : std::vector<ts2::scenegraph::Link>{};
+    source.hairsOf = [this, sim](const std::string& tone, bool onlyTone, std::uint32_t category) {
+        return lotLife_ ? lotLife_->appearanceHairs(*sim, tone, onlyTone, category) : std::vector<ts2::scenegraph::Link>{};
     };
     source.pictureOf = [this, age = sim->age, gender = sim->gender](const auto& hair) { return drawHairPicture(age, gender, hair); };
     source.toneOf = [this](const auto& hair) { return lotLife_ ? lotLife_->hairTone(hair) : std::string(); };
@@ -43,6 +43,7 @@ void Game::showCreateSimHair() {
     source.outfitHair = [this, sim](const auto& hair, std::uint32_t category, const std::string& tone, bool customTones) {
         return lotLife_ ? lotLife_->outfitHair(*sim, hair, category, tone, customTones) : std::nullopt;
     };
+    source.hasOutfit = outfitsWithClothes(*sim);
     createSim_->window.hair().setHairs(screen_, sim->tone, sim->slots, std::move(source));
 }
 
@@ -52,15 +53,23 @@ void Game::editCreateSimHair() {
     }
     auto& editing = *createSim_->editing;
     auto& page = createSim_->window.hair();
+    constexpr std::uint32_t kLookChanged = 1;
     // A new eye colour tells the scripts nothing.
     if (const auto eyes = page.takeEyeColour()) {
-        constexpr std::uint32_t kLookChanged = 1;
         chooseCreateSimGene(ts2::sim::kEyeGene, eyes->family);
         if (eyes->family != editing.now.look.eyeColour() && editing.now.look.setEyeColour(eyes->family, eyes->overlays)) {
             editing.history.push(editing.now, kLookChanged);
             redrawCreateSimSim(kLookChanged);
         }
         return;
+    }
+    // Another outfit's hair shows on the Sim wearing it, which is no undo step.
+    if (const auto outfit = page.takeOutfitShown()) {
+        lotLife_->setMadeCategory(editing.sim.neighbor, *outfit);
+        redrawCreateSimSim(kLookChanged);
+        if (page.faceSliders() == nullptr) {
+            return;
+        }
     }
     if (const auto preset = page.takePresetPick()) {
         pickCreateSimFacePreset(*preset);

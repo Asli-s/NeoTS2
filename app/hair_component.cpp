@@ -6,6 +6,7 @@
 #include "scene/outfit_catalog.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <iterator>
 #include <tuple>
 
@@ -23,6 +24,7 @@ constexpr std::pair<std::uint32_t, const char*> kSwatches[] = {{0x8800, "0000000
 constexpr std::uint32_t kCustomSwatch = 0x8804;
 constexpr std::uint32_t kDeleteButton = 0x2CFD6FDC;
 constexpr std::uint32_t kOutfitButtons[] = {0x921BFDA1, 0x921BFDA2, 0x921BFDA3, 0x921BFDA4, 0x921BFDA5, 0x921BFDA6, 0x921BFDB0};
+// The two share one place: the first shows while a hair goes to all outfits, the second otherwise.
 constexpr std::uint32_t kPerOutfit = 0x921BFDB2, kForAllOutfits = 0x921BFDB1;
 constexpr std::uint32_t kImages = 0x499DB772, kSwatchMask = 0xCA200870, kSwatchColour = 0x1;
 constexpr std::pair<std::uint32_t, std::uint32_t> kSwatchColours[] = {
@@ -43,11 +45,7 @@ void HairComponent::attach(ts2::ui::Screen& screen, int root, std::optional<std:
     if (component_ < 0) {
         return;
     }
-    for (const std::uint32_t id : kOutfitButtons) {
-        screen.setEnabled(screen.find(component_, id), false);
-    }
-    screen.setVisible(screen.find(component_, kPerOutfit), true);
-    screen.setVisible(screen.find(component_, kForAllOutfits), false);
+    showOutfits(screen);
     const auto constants = screen.childTexts(component_);
     std::tie(columns_, perPage_) = scriptGridSize(constants, "kHairGridNumColumns", "kHairGridNumPerPage", 2, 8);
     if (bar) {
@@ -78,7 +76,50 @@ void HairComponent::clear() {
     items_.clear();
     workingTone_.clear();
     slots_ = {};
+    allOutfits_ = true;
+    outfit_ = JewelryPage::kOutfits[0];
+    customShown_ = false;
     pictures_.clear();
+}
+
+void HairComponent::showOutfits(ts2::ui::Screen& screen) {
+    screen.setVisible(screen.find(component_, kPerOutfit), allOutfits_);
+    screen.setVisible(screen.find(component_, kForAllOutfits), !allOutfits_);
+    for (std::size_t i = 0; i < std::size(kOutfitButtons); ++i) {
+        const int button = screen.find(component_, kOutfitButtons[i]);
+        screen.setChecked(button, JewelryPage::kOutfits[i] == outfit_);
+        screen.setEnabled(button, !allOutfits_ && source_.hasOutfit && (*source_.hasOutfit)[i]);
+    }
+}
+
+// The open outfit's slot, by category bit number.
+std::optional<ts2::scenegraph::Link>& HairComponent::openSlot() {
+    return slots_[static_cast<std::size_t>(std::countr_zero(outfit_))];
+}
+
+void HairComponent::listHairs() {
+    customHairs_ = source_.hairsOf ? source_.hairsOf(kOtherTone, true, outfit_) : std::vector<ts2::scenegraph::Link>{};
+    hairs_ = customShown_ ? customHairs_ : source_.hairsOf ? source_.hairsOf(tone_, false, outfit_) : std::vector<ts2::scenegraph::Link>{};
+}
+
+// The page stays when the outfit has as many hairs as the one before.
+void HairComponent::openOutfit(ts2::ui::Screen& screen, std::uint32_t category) {
+    const bool other = outfit_ != category;
+    outfit_ = category;
+    if (component_ < 0) {
+        return;
+    }
+    showOutfits(screen);
+    if (other) {
+        const std::size_t before = hairs_.size();
+        listHairs();
+        first_ = hairs_.size() == before ? first_ : 0;
+        showPage(screen);
+    }
+}
+
+void HairComponent::openEveryday(ts2::ui::Screen& screen) {
+    openOutfit(screen, JewelryPage::kOutfits[0]);
 }
 
 // The Sim's colour picks its swatch, else the custom one.
@@ -87,11 +128,12 @@ void HairComponent::setHairs(ts2::ui::Screen& screen, const std::string& tone, c
     workingTone_ = tone;
     slots_ = slots;
     pictures_.clear();
-    customHairs_ = source_.hairsOf ? source_.hairsOf(kOtherTone, true) : std::vector<ts2::scenegraph::Link>{};
+    customHairs_ = source_.hairsOf ? source_.hairsOf(kOtherTone, true, outfit_) : std::vector<ts2::scenegraph::Link>{};
     if (component_ >= 0) {
         if (const int custom = screen.find(component_, kCustomSwatch); custom >= 0) {
             screen.setEnabled(custom, !customHairs_.empty());
         }
+        showOutfits(screen);
     }
     const auto own = ts2::scene::catalogGuid(tone);
     const bool swatched =
@@ -168,9 +210,9 @@ void HairComponent::tick(ts2::ui::Screen& screen) {
     }
 }
 
-// Only the everyday hair shows marked.
+// The open outfit's hair shows marked.
 void HairComponent::markChosen(ts2::ui::Screen& screen) {
-    const auto& chosen = slots_[0];
+    const auto& chosen = openSlot();
     for (std::size_t at = 0; at < items_.size(); ++at) {
         if (const int button = screen.find(items_[at], kItemButton); button >= 0) {
             const std::size_t i = first_ + at;
@@ -212,9 +254,17 @@ void HairComponent::pickHair(ts2::ui::Screen& screen, const ts2::scenegraph::Lin
         }
     }
     checkSwatch(screen, swatch);
-    for (auto& slot : slots_) {
-        if (slot) {
-            slot = hair;
+    if (openSlot() && sameHair(*openSlot(), hair)) {
+        markChosen(screen);
+        return;
+    }
+    for (std::size_t i = 0; i < slots_.size(); ++i) {
+        // An everyday hair is also the hair of the categories with no button of their own.
+        constexpr std::uint32_t kWithEveryday = 0x506;
+        const std::uint32_t category = 1u << i;
+        const bool wears = allOutfits_ || (outfit_ == JewelryPage::kOutfits[0] && (category & kWithEveryday) != 0);
+        if (category == outfit_ ? !allOutfits_ || slots_[i] : wears && slots_[i]) {
+            slots_[i] = hair;
         }
     }
     markChosen(screen);
@@ -222,7 +272,8 @@ void HairComponent::pickHair(ts2::ui::Screen& screen, const ts2::scenegraph::Lin
 
 void HairComponent::pickColour(ts2::ui::Screen& screen, const std::string& tone) {
     tone_ = tone;
-    hairs_ = source_.hairsOf ? source_.hairsOf(tone, false) : std::vector<ts2::scenegraph::Link>{};
+    customShown_ = false;
+    listHairs();
     first_ = 0;
     std::uint32_t swatch = 0;
     for (const auto& [id, swatchTone] : kSwatches) {
@@ -235,6 +286,7 @@ void HairComponent::pickColour(ts2::ui::Screen& screen, const std::string& tone)
 }
 
 void HairComponent::pickCustom(ts2::ui::Screen& screen) {
+    customShown_ = true;
     hairs_ = customHairs_;
     first_ = 0;
     checkSwatch(screen, kCustomSwatch);
@@ -260,7 +312,7 @@ std::optional<bool> HairComponent::clicked(ts2::ui::Screen& screen, int window) 
         return std::nullopt;
     }
     const std::uint32_t id = screen.id(window);
-    const auto before = std::make_pair(workingTone_, slots_);
+    const auto before = std::make_tuple(workingTone_, slots_, outfit_);
     if (id == kNextPage && hairs_.size() > first_ + perPage_) {
         first_ += perPage_;
         showPage(screen);
@@ -275,6 +327,11 @@ std::optional<bool> HairComponent::clicked(ts2::ui::Screen& screen, int window) 
         }
     } else if (id == kCustomSwatch && !customHairs_.empty()) {
         pickCustom(screen);
+    } else if ((id == kPerOutfit || id == kForAllOutfits) && source_.hasOutfit) {
+        allOutfits_ = !allOutfits_;
+        openOutfit(screen, allOutfits_ ? JewelryPage::kOutfits[0] : outfit_);
+    } else if (const auto button = std::ranges::find(kOutfitButtons, id); button != std::end(kOutfitButtons)) {
+        openOutfit(screen, JewelryPage::kOutfits[static_cast<std::size_t>(button - std::begin(kOutfitButtons))]);
     } else {
         for (const auto& [swatch, tone] : kSwatches) {
             if (id == swatch && (ts2::scene::catalogGuid(tone) != ts2::scene::catalogGuid(tone_) || !screen.checked(window))) {
@@ -285,7 +342,7 @@ std::optional<bool> HairComponent::clicked(ts2::ui::Screen& screen, int window) 
             }
         }
     }
-    return std::make_pair(workingTone_, slots_) != before;
+    return std::make_tuple(workingTone_, slots_, outfit_) != before;
 }
 
 } // namespace app

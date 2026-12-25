@@ -1688,7 +1688,8 @@ void LotLife::wearSkinChanges(ts2::scene::Scene& scene) {
     }
 }
 
-std::vector<ts2::scenegraph::Link> LotLife::appearanceHairs(const AppearanceHairs& sim, const std::string& tone, bool onlyTone) {
+std::vector<ts2::scenegraph::Link> LotLife::appearanceHairs(const AppearanceHairs& sim, const std::string& tone, bool onlyTone,
+                                                            std::uint32_t category) {
     if (!clothing_) {
         clothing_ = ts2::scene::binnedParts(catalogBins_.get(), outfitCatalog_.get(), ts2::scene::kClothingKind);
     }
@@ -1698,7 +1699,7 @@ std::vector<ts2::scenegraph::Link> LotLife::appearanceHairs(const AppearanceHair
     query.gender = sim.gender;
     query.species = sim.species;
     query.parts = kHairPart;
-    query.category = kEverydayOutfit;
+    query.category = category;
     query.leftOutFlags = sim.leftOutFlags;
     if (!tone.empty()) {
         query.hairTone = tone;

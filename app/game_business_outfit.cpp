@@ -55,7 +55,9 @@ void Game::updateBusinessOutfit() {
     source.clothes.pieces = [this, sim](std::uint32_t category, std::uint32_t part) { return lotLife_->clothingPieces(*sim, part, category); };
     source.clothes.pictureOf = clothingPictures(sim->age, sim->gender);
     source.clothes.downloaded = [this](const auto& piece) { return lotLife_->downloadedPart(piece); };
-    source.hairs.hairsOf = [this, sim](const std::string& tone, bool onlyTone) { return lotLife_->appearanceHairs(*sim, tone, onlyTone); };
+    source.hairs.hairsOf = [this, sim](const std::string& tone, bool onlyTone, std::uint32_t category) {
+        return lotLife_->appearanceHairs(*sim, tone, onlyTone, category);
+    };
     source.hairs.pictureOf = [this, sim](const auto& hair) { return drawHairPicture(sim->age, sim->gender, hair); };
     source.hairs.toneOf = [this](const auto& hair) { return lotLife_->hairTone(hair); };
     source.hairs.outfitHair = [this, sim](const auto& hair, std::uint32_t category, const std::string& tone, bool customTones) {
