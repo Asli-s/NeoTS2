@@ -1,10 +1,12 @@
 #pragma once
 
 #include "sim/code_source.hpp"
+#include "sim/vm.hpp"
 #include "sim/world.hpp"
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -50,5 +52,15 @@ std::vector<StairPortal> stairPortals(const World& world, CodeSource& code);
 // The ways through a door (OBJD type 8) whose lead part is `lead`, paired from its parts' slots as a
 // stair's are. A door's two ends stand either side of its wall.
 std::vector<StairPortal> doorPortals(const World& world, CodeSource& code, const SimObject& lead);
+
+// Whether an object is an apartment door: a door (object data 0x3B, its category, is 0x1A) whose
+// OBJD field 0x4B is 0xCC.
+bool isApartmentDoor(const SimObject& object);
+
+// Whether `sim` may cross a portal by `part`, as `check`, its Portal function's check tree in `group`,
+// says. The tree runs as the Sim with the part as stack object, and the Sim's temps are kept.
+// `params` are the rooms, levels, parts and routing slots of the way's two ends, and 0 for planning.
+bool portalLetsThrough(Vm& vm, SimObject& sim, const SimObject& part, std::uint32_t group, std::uint16_t check,
+                       std::span<const std::int16_t> params);
 
 } // namespace ts2::sim

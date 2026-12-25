@@ -40,6 +40,34 @@ bool hasPortalFunction(CodeSource& code, const ObjectType& type) {
 
 } // namespace
 
+bool isApartmentDoor(const SimObject& object) {
+    constexpr std::size_t kCategoryField = 0x3B, kApartmentDoorField = 0x4B;
+    constexpr std::int16_t kDoorCategory = 0x1A;
+    constexpr std::uint16_t kApartmentDoorValue = 0xCC;
+    return object.data[kCategoryField] == kDoorCategory && object.definition.field(kApartmentDoorField) == kApartmentDoorValue;
+}
+
+bool portalLetsThrough(Vm& vm, SimObject& sim, const SimObject& part, std::uint32_t group, std::uint16_t check,
+                       std::span<const std::int16_t> params) {
+    constexpr std::size_t kPersonTypePersonData = 0x20, kInteractionAutonomousPersonData = 0xA6;
+    constexpr std::int16_t kApartmentNeighbor = 8;
+    constexpr std::size_t kFromSlot = 6, kToSlot = 7;
+    // BUGFIX: an apartment door lets a neighbor out only for an interaction that isn't autonomous, or
+    // from the room just inside the door. The building sends a visiting neighbor home with an autonomous
+    // one, so from any other room it never got out and stood there with its needs running down. On
+    // the way out (from routing slot 1 to 0) the interaction doesn't count as autonomous here. Locks and
+    // the door's other rules still hold.
+    const bool leaving = sim.personData[kPersonTypePersonData] == kApartmentNeighbor && params.size() > kToSlot &&
+                         params[kFromSlot] == 1 && params[kToSlot] == 0 && isApartmentDoor(part);
+    const std::int16_t autonomous = sim.personData[kInteractionAutonomousPersonData];
+    if (leaving) {
+        sim.personData[kInteractionAutonomousPersonData] = 0;
+    }
+    const RunResult r = vm.runEvent(sim, group, check, part.id, params, true);
+    sim.personData[kInteractionAutonomousPersonData] = autonomous;
+    return r.outcome == Outcome::True;
+}
+
 std::string partnerSlotName(std::string_view name) {
     static constexpr std::pair<std::string_view, std::string_view> kSwaps[] = {
         {"_bottom", "_top"}, {"_top", "_bottom"}, {"_nw", "_se"}, {"_se", "_nw"}, {"_ne", "_sw"},

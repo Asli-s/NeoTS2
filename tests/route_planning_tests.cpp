@@ -997,6 +997,48 @@ void portalsLinkToOtherObjects() {
     CHECK(stairPortals(world, code).empty());
 }
 
+// An apartment door that refuses autonomous interactions lets a neighbor out, but not in, and no one
+// else. A lock it checks first still holds.
+void apartmentNeighborsGetOutOfADoor() {
+    using namespace ts2::sim;
+    constexpr std::uint8_t kEquals = 2, kSet = 5, kMyPersonData = 0x12, kStackObjectData = 0x04, kTemp = 8, kLiteral = 7;
+    constexpr std::uint16_t kCheck = 0x1001, kLockField = 0x20;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, kCheck, bhav({
+        expr(kStackObjectData, kLockField, kEquals, kLiteral, 0, 1, F),
+        expr(kTemp, 0, kSet, kLiteral, 99, 2, E),
+        expr(kMyPersonData, 0xA6, kEquals, kLiteral, 0, T, F),
+    }, 9));
+    World world;
+    SimObject& sim = world.create(kSimGroup, typed(0x51515151, kPersonType));
+    ts2::objd::ObjectDefinition apartment = typed(kChairGuid, 8);
+    apartment.fields[0x4B] = 0xCC;
+    SimObject& door = world.create(kObjectGroup, apartment);
+    door.data[0x3B] = 0x1A;
+    SimObject& plain = world.create(kObjectGroup, typed(kFridgeGuid, 8));
+    plain.data[0x3B] = 0x1A;
+    CHECK(isApartmentDoor(door) && !isApartmentDoor(plain));
+    Vm vm(code, {}, &world);
+    const auto passes = [&](const SimObject& part, std::int16_t from, std::int16_t to) {
+        const std::int16_t params[] = {3, 7, 2, 2, part.id, part.id, from, to, 0};
+        return portalLetsThrough(vm, sim, part, kObjectGroup, kCheck, params);
+    };
+    sim.personData[0x20] = 8;
+    sim.personData[0xA6] = 1;
+    sim.thread.temps[0] = 5;
+    CHECK(passes(door, 1, 0));
+    CHECK(sim.personData[0xA6] == 1 && sim.thread.temps[0] == 5);
+    CHECK(!passes(door, 0, 1));
+    CHECK(!passes(plain, 1, 0));
+    door.data[kLockField] = 1;
+    CHECK(!passes(door, 1, 0));
+    door.data[kLockField] = 0;
+    sim.personData[0x20] = 1;
+    CHECK(!passes(door, 1, 0));
+    sim.personData[0xA6] = 0;
+    CHECK(passes(door, 0, 1));
+}
+
 // An object Sims step over gets a portal object where it stands, which follows it and goes with it.
 void thingsSteppedOverHaveAPortal() {
     using namespace ts2::sim;
@@ -2439,6 +2481,7 @@ std::vector<Test> routePlanningTests() {
         {"stair routes are walked in stretches", stairRoutesAreWalkedInStretches},
         {"portals are asked when reached", portalsAreAskedWhenReached},
         {"portals link to other objects", portalsLinkToOtherObjects},
+        {"apartment neighbors get out of a door", apartmentNeighborsGetOutOfADoor},
         {"things stepped over have a portal", thingsSteppedOverHaveAPortal},
         {"route search goes through doors", routeSearchGoesThroughDoors},
         {"bone slot goals follow the joints", boneSlotGoalsFollowTheJoints},

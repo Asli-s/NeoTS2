@@ -1542,10 +1542,9 @@ std::int16_t LotSimulation::snapBlocker(const SimObject& sim, float x, float y, 
 }
 
 // Whether `sim` may not cross a stair, a door or another portal, as the route planner asks: the check
-// tree of the Portal function (OBJf entry 15) of the first of `parts` that has the function runs as
-// the Sim, with that part as stack object, and false refuses the way. A door's lets residents and
-// greeted visitors through its outside doors. The Sim's temps are kept, as the router keeps them
-// around a route. The tree gets `params` (see doorWayParams).
+// tree of the Portal function (OBJf entry 15) of the first of `parts` that has the function (see
+// portalLetsThrough). A door's lets residents and greeted visitors through its outside doors. The
+// tree gets `params` (see doorWayParams).
 bool LotSimulation::portalRefused(const SimObject& sim, std::initializer_list<std::int16_t> parts, std::span<const std::int16_t> params) {
     const SimObject* part = portalPart(world_, code_, parts);
     SimObject* me = world_.find(sim.id);
@@ -1557,10 +1556,7 @@ bool LotSimulation::portalRefused(const SimObject& sim, std::initializer_list<st
     if (check == 0) {
         return false;
     }
-    const auto temps = me->thread.temps;
-    const RunResult r = vm_.runEvent(*me, type->group, check, part->id, params);
-    me->thread.temps = temps;
-    return r.outcome != Outcome::True;
+    return !portalLetsThrough(vm_, *me, *part, type->group, check, params);
 }
 
 // Which objects with changing footprints let `sim` walk through them, as the game's route planner

@@ -2,6 +2,7 @@
 
 #include "content/ui_text.hpp"
 #include "sim/lot_class.hpp"
+#include "sim/route_portals.hpp"
 #include "sim/vm_execution.hpp"
 
 #include <algorithm>
@@ -785,19 +786,6 @@ int neighborhoodIsApartmentResident(lua_State* L) {
 }
 
 int missingLot(lua_State* L, std::int32_t id);
-
-namespace {
-
-// Whether an object is an apartment door: a door (object data 0x3B, its category, is 0x1A) whose
-// OBJD field 0x4B is 0xCC.
-bool isApartmentDoor(const SimObject& o) {
-    constexpr std::size_t kCategoryField = 0x3B, kApartmentDoorField = 0x4B;
-    constexpr std::int16_t kDoorCategory = 0x1A;
-    constexpr std::uint16_t kApartmentDoorValue = 0xCC;
-    return o.data[kCategoryField] == kDoorCategory && o.definition.field(kApartmentDoorField) == kApartmentDoorValue;
-}
-
-} // namespace
 
 // Neighborhood:isApartmentDoor(objectId): on an apartment building or one of its apartments (lot
 // types 8 and 9), whether the object is an apartment door. Objects queued for delete still count.
