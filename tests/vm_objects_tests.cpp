@@ -6387,6 +6387,103 @@ void goodsMoveToTheFridgeAndTheJuicer() {
     world.answerStock(std::vector<std::int16_t>{second, sim.id});
     CHECK(vm.resume(sim).outcome == Outcome::True && mine.size() == 3 && mine[2]->guid == kTomato && mine[2]->value2 != 0);
     CHECK(container.attributes[0] == 1 && world.find(second) == nullptr && world.find(first) != nullptr && world.find(sim.id) != nullptr);
+
+    put(kTomato);
+    mine.back()->value2 = 7777;
+    container.attributes[3] = 0;
+    CHECK(start(0x1000) == Outcome::Sleeping);
+    world.answerStock(std::vector<std::int16_t>{4});
+    CHECK(vm.resume(sim).outcome == Outcome::True && mine.size() == 4 && mine[3]->flags == 1 && mine[3]->value2 == 7777);
+    CHECK(container.attributes[3] == 0);
+}
+
+void giftsChangeHandsWhenTheyAreLiked() {
+    MemoryCodeSource code;
+    constexpr std::uint32_t kGiver = 0x51515151, kReceiver = 0x51515152, kVase = 0x61616161, kStuck = 0x61616162, kPalace = 0x61616163, kCastle = 0x61616164, kChairGroup = 0x7F000021;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x40, 0x00)}));
+    const auto priced = [&](std::uint32_t group, std::uint32_t guid, std::uint16_t price) {
+        auto type = typed(guid);
+        type.fields[0x12] = price;
+        code.addObjectType(group, type);
+    };
+    priced(kLampGroup, kVase, 60);
+    priced(kLampGroup, kPalace, 20000);
+    priced(kLampGroup, kCastle, 40000);
+    priced(kSemiGroup, kStuck, 5);
+    auto prevent = bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 9, T, T)});
+    prevent.name = "CT - Prevent Give As Gift";
+    code.add(kSemiGroup, 0x1011, prevent);
+    code.add(kChairGroup, 0x1004, bhav({
+        expr(owner::kMyAttribute, 2, op::kAssign, owner::kParam, 0, 1, E),
+        expr(owner::kParam, 0, op::kGreater, owner::kLiteral, 100, T, F),
+    }, 1));
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighbors[9].guid = kGiver;
+    hood->neighbors[8].guid = kReceiver;
+    world.setNeighborhood(hood);
+    const std::int16_t giverId = world.create(kObjectGroup, typed(kGiver, ts2::sim::kPersonType)).id;
+    const std::int16_t receiverId = world.create(kObjectGroup, typed(kReceiver, ts2::sim::kPersonType)).id;
+    const std::int16_t socialId = world.create(kChairGroup, typed(kChairGuid)).id;
+    auto& giver = *world.find(giverId);
+    auto& social = *world.find(socialId);
+    giver.personData[0x1F] = 9;
+    giver.personData[0x50] = socialId;
+    world.find(receiverId)->personData[0x1F] = 8;
+    social.attributes = {giverId, receiverId, 0};
+    auto& mine = world.inventory(ts2::sim::InventoryKind::Neighbor, 9)->singular;
+    auto& theirs = world.inventory(ts2::sim::InventoryKind::Neighbor, 8)->singular;
+    const auto put = [&](std::uint32_t guid, std::uint16_t flags = 1) {
+        mine.push_back(std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{guid, flags, 0, 0, 0, {7}}));
+    };
+    put(kVase);
+    put(kStuck);
+    put(kVase, 3);
+    put(kVase, 0);
+    put(kVase);
+    put(kPalace);
+    put(kPalace);
+    put(0x12345678);
+    Vm vm(code, {}, &world);
+    const auto start = [&] {
+        giver.thread = {};
+        giver.thread.stackObjectId = socialId;
+        giver.thread.temps[0] = 3;
+        return vm.run(giver, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping && vm.resume(giver).outcome == Outcome::False && mine.size() == 8);
+    world.setAsksGift(true);
+    CHECK(start() == Outcome::Sleeping && giver.thread.temps[0] == 3);
+    const auto* asked = world.giftAsked();
+    if (asked == nullptr || asked->gifts.size() != 4) {
+        CHECK(!"the things to give are offered");
+        return;
+    }
+    CHECK(asked->giver == 9 && asked->receiver == 8 && asked->gifts[0].number == 1 && asked->gifts[1].number == 5);
+    world.answerGift(std::nullopt);
+    CHECK(vm.resume(giver).outcome == Outcome::False && mine.size() == 8);
+    CHECK(start() == Outcome::Sleeping);
+    world.answerGift(std::vector<std::int16_t>{});
+    CHECK(vm.resume(giver).outcome == Outcome::False);
+
+    CHECK(start() == Outcome::Sleeping);
+    world.answerGift(std::vector<std::int16_t>{1});
+    CHECK(vm.resume(giver).outcome == Outcome::True && mine.size() == 8 && theirs.empty() && social.attributes[2] == 60);
+
+    CHECK(start() == Outcome::Sleeping);
+    world.answerGift(std::vector<std::int16_t>{5, 1, 3, 99, 0, -2});
+    CHECK(vm.resume(giver).outcome == Outcome::True && mine.size() == 6 && theirs.size() == 2 && social.attributes[2] == 120);
+    CHECK(theirs[0]->guid == kVase && theirs[0]->flags == 1 && theirs[0]->properties == std::vector<std::int16_t>({7}));
+
+    CHECK(start() == Outcome::Sleeping && world.giftAsked()->gifts.size() == 2);
+    world.answerGift(std::vector<std::int16_t>{4, 5});
+    CHECK(vm.resume(giver).outcome == Outcome::True && theirs.size() == 4 && social.attributes[2] == 32767);
+
+    put(kCastle);
+    social.attributes[2] = 0;
+    CHECK(start() == Outcome::Sleeping);
+    world.answerGift(std::vector<std::int16_t>{static_cast<std::int16_t>(mine.size())});
+    CHECK(vm.resume(giver).outcome == Outcome::True && theirs.size() == 5 && social.attributes[2] == 32767);
 }
 
 void purchasesAskForAnAmount() {
@@ -8522,6 +8619,7 @@ std::vector<Test> vmObjectTests() {
         {"aspirations are picked on growing up", aspirationsArePickedOnGrowingUp},
         {"prices and wages are set", pricesAndWagesAreSet},
         {"majors are picked", majorsArePicked},
+        {"gifts change hands when they are liked", giftsChangeHandsWhenTheyAreLiked},
         {"purchases ask for an amount", purchasesAskForAnAmount},
         {"restaurant menus are picked", restaurantMenusArePicked},
         {"leftovers are picked", leftoversArePicked},

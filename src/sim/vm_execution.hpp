@@ -258,13 +258,21 @@ constexpr std::uint8_t kTextNotification = 0x08, kStopNotification = 0x09, kModi
                        kHint = 0x39, kSetBabyName = 0x17, kPhoneInvite = 0x06, kDestinationPicker = 0x1E, kGraveDestinationPicker = 0x1D, kAnyLotPicker = 0x44,
                        kCommunityLotShop = 0x25, kVacationHomeShop = 0x43, kOwnLotPicker = 0x27, kLotTransfer = 0x26,
                        kObjectTypePicker = 0x34, kChangeAppearance = 0x15, kPlanOutfit = 0x11,
-                       kSimPicker = 0x46, kSimList = 0x07, kSitterPicker = 0x05, kTripPlanner = 0x45, kLodgingPicker = 0x47, kHoneymoonPlanner = 0x4C, kVacationBenefits = 0x4A, kChooseAspiration = 0x18, kChooseTurnOns = 0x22, kSetPrice = 0x28, kSetWage = 0x30, kChangeMajor = 0x1A, kBuyGroceries = 0x0E, kBuyShopFood = 0x2A, kPayReaper = 0x1B, kPayMatchmaker = 0x1F, kRestaurantMenu = 0x33, kLeftovers = 0x42, kMagazineRack = 0x0B, kVideoGameRack = 0x0D, kShopMagazineRack = 0x2B, kShopVideoGameRack = 0x2D, kNaming = 0x54, kProductNaming = 0x23, kNovel = 0x53, kBugBox = 0x51, kSong = 0x52, kSpellbook = 0x55, kFoodContest = 0x4F, kBusinessInfo = 0x2F, kStockFridge = 0x3F, kStockJuicer = 0x41, kBusinessOutfit = 0x29, kSuggestOutfit = 0x31, kBuyClothes = 0x10, kShopForClothes = 0x2E, kBuyJewelry = 0x0C, kShopForJewelry = 0x2C, kBuyCollar = 0x36, kSewClothes = 0x4D, kSewCustom = 0x4E, kTryOn = 0x14,
+                       kSimPicker = 0x46, kSimList = 0x07, kSitterPicker = 0x05, kTripPlanner = 0x45, kLodgingPicker = 0x47, kHoneymoonPlanner = 0x4C, kVacationBenefits = 0x4A, kChooseAspiration = 0x18, kChooseTurnOns = 0x22, kSetPrice = 0x28, kSetWage = 0x30, kChangeMajor = 0x1A, kBuyGroceries = 0x0E, kBuyShopFood = 0x2A, kPayReaper = 0x1B, kPayMatchmaker = 0x1F, kRestaurantMenu = 0x33, kLeftovers = 0x42, kMagazineRack = 0x0B, kVideoGameRack = 0x0D, kShopMagazineRack = 0x2B, kShopVideoGameRack = 0x2D, kNaming = 0x54, kProductNaming = 0x23, kNovel = 0x53, kBugBox = 0x51, kSong = 0x52, kSpellbook = 0x55, kFoodContest = 0x4F, kBusinessInfo = 0x2F, kStockFridge = 0x3F, kStockJuicer = 0x41, kGiveGift = 0x40, kBusinessOutfit = 0x29, kSuggestOutfit = 0x31, kBuyClothes = 0x10, kShopForClothes = 0x2E, kBuyJewelry = 0x0C, kShopForJewelry = 0x2C, kBuyCollar = 0x36, kSewClothes = 0x4D, kSewCustom = 0x4E, kTryOn = 0x14,
                        kGiveUpPet = 0x37, kAdoptPet = 0x38, kMakeShopPet = 0x3A, kChangeBreed = 0x3C, kPhotoOrganizer = 0x48, kPhotoAlbum = 0x49,
                        kGroups = 0x20, kPickGroup = 0x21, kFindRoommate = 0x56, kRegisterBreed = 0x3D, kPetLook = 0x3B, kCagePet = 0x3E,
                        kMessage = 0x00, kYesNo = 0x01, kYesNoCancel = 0x02, kMessageNoTimeout = 0x04;
 constexpr std::uint8_t kCloseBox = 0x80;  // byte 7: a close box in place of OK (not shown yet)
 // Pickers, which list the stack object's object arrays.
 constexpr std::uint8_t kPickerDialogs[] = {0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0F, 0x21, 0x33, 0x34, 0x46};
+// The flags of an inventory token.
+constexpr std::uint16_t kTokenShown = 0x1;
+constexpr std::uint16_t kTokenMemory = 0x2;
+constexpr std::uint16_t kTokenDeleted = 0x4;
+// Whether an inventory shows the token as an item, so it is no memory and isn't marked for deletion.
+inline bool isShownItem(const InventoryToken& token) {
+    return (token.flags & (kTokenShown | kTokenMemory | kTokenDeleted)) == kTokenShown;
+}
 constexpr std::size_t kContainerData = 2;    // object data: the object it is held by
 constexpr int kWindowObjectType = 9;          // OBJD type
 constexpr std::uint16_t kSoundNameTable = 0x4132;
@@ -967,6 +975,11 @@ public:
     std::optional<bool> stockDialog(const bhav::Instruction& in, Frame& f);
     void stockGoods(World::StockRequest::Kind kind, SimObject& container, Inventory& inventory, std::int16_t neighbor,
                     const std::vector<std::int16_t>& numbers);
+    std::optional<bool> giftDialog(Frame& f);
+    std::vector<World::StockRequest::Good> giftsOf(const Inventory& inventory);
+    void giveGifts(std::int16_t socialId, Inventory& inventory, std::int16_t from, std::int16_t to, const std::vector<std::int16_t>& numbers);
+    // Takes the singular tokens marked deleted (flag 4) out of a neighbor's inventory, with their archives.
+    void dropDeletedTokens(Inventory& inventory, std::int16_t neighbor);
     void takeOutGoods(SimObject& container, Inventory& inventory, std::int16_t neighbor, const std::vector<std::int16_t>& ids);
     std::optional<bool> changeAppearanceDialog(Frame& f);
     std::optional<bool> planOutfitDialog(Frame& f);

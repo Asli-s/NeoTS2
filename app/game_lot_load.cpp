@@ -668,6 +668,8 @@ void Game::leaveLot() {
     closeBusinessInfo();
     closeNaming();
     closeAdoption();
+    pausedBeforeGift_.reset();
+    closeGift();
     pausedBeforeRack_.reset();
     rack_.close(screen_);
     pausedBeforeStock_.reset();
@@ -752,6 +754,7 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksPrice(true);
         lotLife_->simulation().world().setAsksMajor(true);
         lotLife_->simulation().world().setAsksPurchase(true);
+        lotLife_->simulation().world().setAsksGift(true);
         lotLife_->simulation().world().setAsksLeftovers(true);
         lotLife_->simulation().world().setAsksRack(true);
         lotLife_->simulation().world().setAsksNaming(true);

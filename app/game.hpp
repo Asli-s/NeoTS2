@@ -11,6 +11,7 @@
 #include "price_dialog.hpp"
 #include "major_dialog.hpp"
 #include "purchase_dialog.hpp"
+#include "gift_dialog.hpp"
 #include "leftovers_dialog.hpp"
 #include "bug_box_dialog.hpp"
 #include "naming_dialog.hpp"
@@ -433,6 +434,10 @@ private:
     void updatePurchase();
     bool purchaseEvent(const ts2::platform::Event& e, int x, int y);
     void closePurchase();
+    // The "Give a Gift" window. The lot stays paused while it is open.
+    void updateGift();
+    bool giftEvent(const ts2::platform::Event& e, int x, int y);
+    void closeGift();
     // The leftovers window. The lot stays paused while it is open.
     void updateLeftovers();
     void leftoversClicked(int window);
@@ -658,7 +663,7 @@ private:
     // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || deleteHoodAsk_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || adoption_.isOpen() || groupDialog_.isOpen() || roommates_.isOpen() || customClothing_.isOpen() || petLook_.window.isOpen() || breedDialog_.isOpen() || cagePetDialog_.isOpen() || photoOrganizer_.isOpen() || photoAlbum_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || lotUi_.businessWindowOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || surgery_.window.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || buyClothes_.collars.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || gift_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || adoption_.isOpen() || groupDialog_.isOpen() || roommates_.isOpen() || customClothing_.isOpen() || petLook_.window.isOpen() || breedDialog_.isOpen() || cagePetDialog_.isOpen() || photoOrganizer_.isOpen() || photoAlbum_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || lotUi_.businessWindowOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || surgery_.window.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || buyClothes_.collars.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.collectionWindowOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || moveHouseAsk_.isOpen() || movingHousePopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
@@ -1700,6 +1705,9 @@ private:
         std::optional<ts2::tga::Pixels> picture;
     };
     std::vector<StoredPicture> leftoverPictures_;  // by dish
+    app::GiftDialog gift_;
+    std::optional<bool> pausedBeforeGift_;
+    std::vector<StoredPicture> giftPictures_;  // by thing
     app::NamingDialog naming_;
     std::optional<bool> pausedBeforeNaming_;
     app::GroupDialog groupDialog_;

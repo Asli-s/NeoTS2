@@ -712,6 +712,9 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
     if (purchase_.isOpen()) {
         return purchaseEvent(e, ix, iy);
     }
+    if (gift_.isOpen()) {
+        return giftEvent(e, ix, iy);
+    }
     if (stock_.isOpen()) {
         return stockEvent(e, ix, iy);
     }

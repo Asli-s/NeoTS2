@@ -15,7 +15,6 @@ namespace {
 
 using Request = World::StockRequest;
 
-constexpr std::uint16_t kShown = 0x1, kMemory = 0x2, kDeleted = 0x4;
 // OBJD field 0x4B is 0x7C on what a Sim harvests or fishes. Its field 0x4C is then 0 for produce and
 // the kind of fish otherwise. Field 0x4B is 0xAA on the old boot.
 constexpr std::size_t kGoods = 0x4B, kGoodsKind = 0x4C;
@@ -89,7 +88,7 @@ std::optional<bool> Execution::stockDialog(const bhav::Instruction& in, Frame& f
         const auto& tokens = inventory->singular;
         for (std::size_t i = 0; i < std::min(tokens.size(), kMostNumbers); ++i) {
             const InventoryToken& token = *tokens[i];
-            const ObjectType* type = (token.flags & (kShown | kMemory | kDeleted)) == kShown ? code_.objectType(token.guid) : nullptr;
+            const ObjectType* type = isShownItem(token) ? code_.objectType(token.guid) : nullptr;
             if (type != nullptr && accepts(request.kind, *type)) {
                 request.goods.push_back({token.guid, static_cast<std::int16_t>(i + 1), token.value2});
             }
@@ -109,7 +108,7 @@ void Execution::stockGoods(Request::Kind kind, SimObject& container, Inventory& 
     const TokenList tokens = inventory.singular;
     for (const std::int16_t number : numbers) {
         const std::size_t at = static_cast<std::size_t>(number) - 1;
-        if (number < 1 || at >= tokens.size() || (tokens[at]->flags & kDeleted) != 0) {
+        if (number < 1 || at >= tokens.size() || (tokens[at]->flags & kTokenDeleted) != 0) {
             continue;
         }
         InventoryToken& token = *tokens[at];
@@ -118,17 +117,23 @@ void Execution::stockGoods(Request::Kind kind, SimObject& container, Inventory& 
         if (type == nullptr || into == nullptr || !accepts(kind, *type)) {
             continue;
         }
-        token.flags |= kDeleted;
+        token.flags |= kTokenDeleted;
         if (kind == Request::Kind::Fridge && !isProduce(*type)) {
             const auto lot = world().lotNumber();
             if (Inventory* stock = lot ? world().inventory(InventoryKind::Lot, *lot) : nullptr) {
-                addCounted(stock->counted, token.guid, property(token, 1), static_cast<std::uint16_t>(token.flags & ~kDeleted), 1, 0);
+                addCounted(stock->counted, token.guid, property(token, 1), static_cast<std::uint16_t>(token.flags & ~kTokenDeleted), 1, 0);
             }
             continue;
         }
         const std::array<std::int16_t, 4> params{1, static_cast<std::int16_t>(InventoryKind::Neighbor), neighbor, static_cast<std::int16_t>(at)};
         const std::int16_t id = token.value2 != 0 ? restoreArchive(token.value2, params) : createOutOfWorld(token.guid);
-        SimObject* made = id != 0 ? world().find(id) : nullptr;
+        if (id == 0) {
+            // It can't be made, so it stays in the inventory.
+            token.flags = static_cast<std::uint16_t>(token.flags & ~kTokenDeleted);
+            diag::warnOnce("simulation: goods that can't be made from their archive or type stay in the Sim's inventory");
+            continue;
+        }
+        SimObject* made = world().find(id);
         if (made == nullptr) {
             continue;
         }
@@ -150,8 +155,12 @@ void Execution::stockGoods(Request::Kind kind, SimObject& container, Inventory& 
             takeAway(*left, true);
         }
     }
+    dropDeletedTokens(inventory, neighbor);
+}
+
+void Execution::dropDeletedTokens(Inventory& inventory, std::int16_t neighbor) {
     std::erase_if(inventory.singular, [&](const auto& token) {
-        if ((token->flags & kDeleted) == 0) {
+        if ((token->flags & kTokenDeleted) == 0) {
             return false;
         }
         if (token->value2 != 0) {
@@ -180,7 +189,7 @@ void Execution::takeOutGoods(SimObject& container, Inventory& inventory, std::in
         }
         auto token = std::make_shared<InventoryToken>();
         token->guid = object->definition.guid();
-        token->flags = kShown;
+        token->flags = kTokenShown;
         token->value2 = *archive;
         inventory.singular.push_back(std::move(token));
         const std::array<std::int16_t, 4> args{id, 0, 0, 0};
