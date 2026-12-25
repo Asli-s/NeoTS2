@@ -386,6 +386,8 @@ struct Draw {
 // murky water's blur and filtering, so nothing outside it is ever seen. The whole image when a
 // surface can't be bounded.
 std::array<float, 4> poolMirrorArea(const FrameView& f, std::span<const Draw> blended, unsigned width, unsigned height);
+// The same for the sea surfaces among `blended` and the sea's mirror image, none when no sea is in view.
+std::optional<std::array<float, 4>> seaMirrorArea(const FrameView& f, std::span<const Draw> blended, unsigned width, unsigned height);
 // `viewProjection` with that area stretched over the whole clip space, to cull what lies outside it.
 // Depth is unchanged, so blended surfaces sort as before.
 Mat4 narrowedTo(const Mat4& viewProjection, const std::array<float, 4>& area);

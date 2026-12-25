@@ -795,7 +795,9 @@ void SdlGpuRenderer::drawWaterMirrors(const Frame& f, const Draw* pool, const Dr
     seaFromWater_ = hoodSea && f.water && reflections_ && sea != nullptr && single_.sea != nullptr;
     seaReflected_ = seaFromWater_;
     if (!hoodSea && reflections_ && seaReflections_ && sea != nullptr && single_.sea != nullptr && mirrorReady(seaReflection_, f.width, f.height)) {
-        drawMirror(f, {0, 0, 1, -(sea->instance->transform.m[11] + sea->primitive->low[2])}, 0, seaReflection_, Mirrored::Sea, {-1, 1, -1, 1});
+        if (const auto area = seaMirrorArea(f, blended, f.width, f.height)) {
+            drawMirror(f, {0, 0, 1, -(sea->instance->transform.m[11] + sea->primitive->low[2])}, 0, seaReflection_, Mirrored::Sea, *area);
+        }
         seaReflected_ = true;
     }
 }

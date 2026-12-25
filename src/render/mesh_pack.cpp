@@ -49,6 +49,42 @@ std::optional<std::array<float, 4>> flatPlane(const scene::Primitive& p) {
     return std::array<float, 4>{static_cast<float>(normal[0]), static_cast<float>(normal[1]), static_cast<float>(normal[2]), static_cast<float>(offset)};
 }
 
+std::vector<GpuPrimitive::Patch> trianglePatches(const scene::Primitive& p, const std::array<float, 3>& low, const std::array<float, 3>& high) {
+    constexpr std::size_t kSquares = 32;
+    const bool faded = p.alphas.size() == p.positions.size() / 3;
+    std::vector<std::optional<GpuPrimitive::Patch>> squares(kSquares * kSquares);
+    const auto square = [&](const float* at, std::size_t axis) {
+        const float across = high[axis] - low[axis];
+        const float share = across > 0 ? std::clamp((at[axis] - low[axis]) / across, 0.0f, 1.0f) : 0.0f;
+        return std::min(static_cast<std::size_t>(share * static_cast<float>(kSquares)), kSquares - 1);
+    };
+    for (std::size_t t = 0; t + 3 <= p.indices.size(); t += 3) {
+        const std::uint32_t* corners = &p.indices[t];
+        if (faded && std::all_of(corners, corners + 3, [&](std::uint32_t k) { return p.alphas[k] <= 0; })) {
+            continue;
+        }
+        const float* first = &p.positions[std::size_t{corners[0]} * 3];
+        auto& patch = squares[square(first, 1) * kSquares + square(first, 0)];
+        if (!patch) {
+            patch = GpuPrimitive::Patch{{first[0], first[1], first[2]}, {first[0], first[1], first[2]}};
+        }
+        for (std::size_t c = 1; c < 3; ++c) {
+            const float* at = &p.positions[std::size_t{corners[c]} * 3];
+            for (std::size_t k = 0; k < 3; ++k) {
+                patch->low[k] = std::min(patch->low[k], at[k]);
+                patch->high[k] = std::max(patch->high[k], at[k]);
+            }
+        }
+    }
+    std::vector<GpuPrimitive::Patch> patches;
+    for (const auto& patch : squares) {
+        if (patch) {
+            patches.push_back(*patch);
+        }
+    }
+    return patches;
+}
+
 std::optional<int> onlyJoint(const scene::Primitive& p) {
     constexpr float kWhole = 0.999f;
     constexpr std::uint8_t kNoJoint = 255;
@@ -425,6 +461,9 @@ GpuMesh packMesh(const scene::Mesh& mesh, std::span<const scene::Material> mater
             }
         }
         g.cullable = !g.skinned && g.hasBox;
+        if (g.cullable && g.material >= 0 && materials[static_cast<std::size_t>(g.material)].skirtSea) {
+            g.patches = trianglePatches(p, g.low, g.high);
+        }
         if (g.cullable) {
             for (std::size_t k = 0; k < 3; ++k) {
                 gm.low[k] = gm.anyCullable ? std::min(gm.low[k], g.low[k]) : g.low[k];

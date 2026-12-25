@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <vector>
 
 namespace ts2::sim {
 
@@ -95,11 +97,27 @@ Offset onLine(int direction, std::int64_t n) {
     return {s.along * reach, s.across * reach};
 }
 
-bool holdsSomethingElse(const World& world, const SimObject& placed, const Tile& tile) {
-    return world.nextAfter(0, [&](const SimObject& s) {
-        return s.id != placed.id && standsOnTile(s, tile) && (s.data[kPlacementFlagsField] & kIgnoredByPreferEmpty) == 0;
-    }) != nullptr;
-}
+// The tiles of one level that hold an object other than the placed one. A search can look at every
+// tile of the lot, so the objects are gone through once and not again for each tile.
+class OccupiedTiles {
+public:
+    OccupiedTiles(const World& world, const SimObject& placed, std::uint8_t level) : held_(std::size_t{kLotLimit} * kLotLimit) {
+        world.nextAfter(0, [&](const SimObject& s) {
+            if (s.id != placed.id && s.tile && s.tile->level == level && standsOnTile(s, *s.tile) &&
+                (s.data[kPlacementFlagsField] & kIgnoredByPreferEmpty) == 0) {
+                held_[indexOf(*s.tile)] = true;
+            }
+            return false;
+        });
+    }
+    bool holds(const Tile& tile) const { return held_[indexOf(tile)]; }
+
+private:
+    static_assert(std::numeric_limits<decltype(Tile::x)>::max() < kLotLimit && std::numeric_limits<decltype(Tile::y)>::max() < kLotLimit);
+    static std::size_t indexOf(const Tile& tile) { return std::size_t{tile.y} * kLotLimit + tile.x; }
+
+    std::vector<bool> held_;
+};
 
 // The first facing tried from `firstTurn` on that the object may take and that passes `fits`.
 template <typename Fits>
@@ -149,6 +167,10 @@ std::optional<FoundLocation> findLocation(const World& world, const SimObject& p
         return rooms.roomAtPosition(search.level - 1, static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
     };
     const std::int32_t startRoom = roomOf(startX, startY);
+    std::optional<OccupiedTiles> occupied;
+    if (search.preferEmpty) {
+        occupied.emplace(world, placed, static_cast<std::uint8_t>(search.level));
+    }
 
     // The game gives up after 8 lot widths of tiles off the lot in a row. Every on-lot tile is seen
     // well before the walk's rings pass the lot.
@@ -178,7 +200,7 @@ std::optional<FoundLocation> findLocation(const World& world, const SimObject& p
         }
         offLotInARow = 0;
         const Tile tile{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y), static_cast<std::uint8_t>(search.level)};
-        if (search.preferEmpty && holdsSomethingElse(world, placed, tile)) {
+        if (occupied && occupied->holds(tile)) {
             continue;
         }
         if (search.sameRoom && roomOf(x, y) != startRoom) {

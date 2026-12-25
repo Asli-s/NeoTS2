@@ -291,6 +291,8 @@ constexpr float kPoolRepeatX = 5, kPoolRepeatY = 6, kPoolWaveHeight = 0.01f, kPo
 constexpr float kPoolRippleShift = 0.1f;
 // The most murky water's blur reaches, in texture units, at full murk.
 constexpr float kPoolMurkReach = 0.016f;
+// The most a sea's waves lift it (see sea.vert.hlsl).
+constexpr float kSeaWaveHeight = 0.002f;
 
 } // namespace
 
@@ -335,6 +337,58 @@ std::array<float, 4> poolMirrorArea(const FrameView& f, std::span<const Draw> bl
     const float margin = 2 * kPoolRippleShift / nearest + 2 * kPoolMurkReach * murk + 4.0f / static_cast<float>(std::min(width, height));
     // The mirror is flipped left to right.
     return {std::max(-1.0f, -x1 - margin), std::min(1.0f, -x0 + margin), std::max(-1.0f, y0 - margin), std::min(1.0f, y1 + margin)};
+}
+
+std::optional<std::array<float, 4>> seaMirrorArea(const FrameView& f, std::span<const Draw> blended, unsigned width, unsigned height) {
+    constexpr std::array<float, 4> kWhole{-1, 1, -1, 1};
+    if (width == 0 || height == 0) {
+        return kWhole;
+    }
+    std::optional<std::array<float, 4>> area;
+    for (const Draw& d : blended) {
+        if (!d.material || !d.material->skirtSea) {
+            continue;
+        }
+        if (!d.primitive->cullable) {
+            return kWhole;
+        }
+        Mat4 model;
+        std::copy_n(d.instance->transform.m.begin(), 12, model.m.begin());
+        const Mat4 clip = f.viewProjection * model;
+        const float* m = clip.m.data();
+        for (const auto& patch : d.primitive->patches) {
+            float x0 = std::numeric_limits<float>::max(), x1 = std::numeric_limits<float>::lowest(), y0 = x0, y1 = x1, nearest = x0, farthest = x1;
+            std::array<bool, 4> outside{true, true, true, true};
+            for (int c = 0; c < 8; ++c) {
+                const float x = c & 1 ? patch.high[0] : patch.low[0], y = c & 2 ? patch.high[1] : patch.low[1],
+                            z = c & 4 ? patch.high[2] + kSeaWaveHeight : patch.low[2] - kSeaWaveHeight;
+                const float cx = m[0] * x + m[1] * y + m[2] * z + m[3], cy = m[4] * x + m[5] * y + m[6] * z + m[7],
+                            w = m[12] * x + m[13] * y + m[14] * z + m[15];
+                outside = {outside[0] && cx < -w, outside[1] && cx > w, outside[2] && cy < -w, outside[3] && cy > w};
+                nearest = std::min(nearest, w);
+                farthest = std::max(farthest, w);
+                x0 = std::min(x0, cx / w);
+                x1 = std::max(x1, cx / w);
+                y0 = std::min(y0, cy / w);
+                y1 = std::max(y1, cy / w);
+            }
+            if (farthest < f.nearZ || std::ranges::any_of(outside, std::identity{})) {
+                continue;
+            }
+            // A corner near or behind the camera can land anywhere on the screen.
+            if (!(nearest >= f.nearZ)) {
+                return kWhole;
+            }
+            // Its ripples move what it reads by up to one texture unit times w, and clip space is twice
+            // texture units. Two pixels more cover filtering and rounding.
+            const float margin = 2 / nearest + 4.0f / static_cast<float>(std::min(width, height));
+            // The mirror is flipped left to right.
+            const std::array<float, 4> read{std::max(-1.0f, -std::min(x1, 1.0f) - margin), std::min(1.0f, -std::max(x0, -1.0f) + margin),
+                                            std::max(-1.0f, std::max(y0, -1.0f) - margin), std::min(1.0f, std::min(y1, 1.0f) + margin)};
+            area = !area ? read : std::array<float, 4>{std::min((*area)[0], read[0]), std::max((*area)[1], read[1]), std::min((*area)[2], read[2]), std::max((*area)[3], read[3])};
+        }
+    }
+    return area;
 }
 
 Mat4 narrowedTo(const Mat4& viewProjection, const std::array<float, 4>& area) {

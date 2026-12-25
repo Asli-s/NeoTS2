@@ -216,6 +216,49 @@ void aPoolMirrorIsDrawnOnlyWhereRead() {
     }
 }
 
+// The sea's mirror image is drawn only where a sea in view reads it, and not at all when none is in view.
+void aSeaMirrorIsDrawnOnlyWhereRead() {
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    CHECK(!seaMirrorArea(f, {}, 1280, 800));
+    scene::Primitive sea;
+    sea.positions = {-0.2f, 9.8f, -0.5f, 0.2f, 9.8f, -0.5f, 0.2f, 10.2f, -0.5f, -0.2f, 10.2f, -0.5f};
+    sea.indices = {0, 1, 2, 0, 2, 3};
+    const std::array<float, 3> low{-0.2f, 9.8f, -0.5f}, high{0.2f, 10.2f, -0.5f};
+    GpuPrimitive p;
+    p.patches = trianglePatches(sea, low, high);
+    p.cullable = true;
+    CHECK(p.patches.size() == 1);
+    CHECK((p.patches[0].low == low && p.patches[0].high == high));
+    scene::Material m;
+    m.skirtSea = true;
+    scene::Instance instance;
+    const Draw d{&p, &instance, &m, 0, 0, 1};
+    const auto area = seaMirrorArea(f, std::span(&d, 1), 1280, 800);
+    CHECK(area && (*area)[1] - (*area)[0] < 2 && (*area)[3] - (*area)[2] < 2);
+    for (std::size_t c = 0; area && c < 4; ++c) {
+        const float* at = &sea.positions[c * 3];
+        const float* v = f.viewProjection.m.data();
+        const float w = v[12] * at[0] + v[13] * at[1] + v[14] * at[2] + v[15];
+        const float sx = -(v[0] * at[0] + v[1] * at[1] + v[2] * at[2] + v[3]) / w, sy = (v[4] * at[0] + v[5] * at[1] + v[6] * at[2] + v[7]) / w;
+        CHECK(sx - 2 / w >= (*area)[0] && sx + 2 / w <= (*area)[1] && sy - 2 / w >= (*area)[2] && sy + 2 / w <= (*area)[3]);
+    }
+    instance.transform.m[7] = -100;
+    CHECK(!seaMirrorArea(f, std::span(&d, 1), 1280, 800));
+    instance.transform.m[5] = 100;
+    instance.transform.m[7] = -1000;
+    CHECK((seaMirrorArea(f, std::span(&d, 1), 1280, 800) == std::array<float, 4>{-1, 1, -1, 1}));
+    instance.transform = {};
+    sea.alphas = {0, -1, 0, 1};
+    p.patches = trianglePatches(sea, low, high);
+    CHECK(p.patches.size() == 1 && p.patches[0].low[0] == -0.2f && p.patches[0].high[0] == 0.2f);
+    sea.alphas = {0, -1, 0, 0};
+    p.patches = trianglePatches(sea, low, high);
+    CHECK(p.patches.empty() && !seaMirrorArea(f, std::span(&d, 1), 1280, 800));
+    p.cullable = false;
+    CHECK((seaMirrorArea(f, std::span(&d, 1), 1280, 800) == std::array<float, 4>{-1, 1, -1, 1}));
+}
+
 std::array<float, 4> clipOf(const Mat4& m, float x, float y, float z) {
     std::array<float, 4> r{};
     for (std::size_t i = 0; i < 4; ++i) {
@@ -1179,6 +1222,7 @@ std::vector<Test> renderPlanTests() {
         {"GPU vertices pack as they read", gpuVerticesPackAsTheyRead},
         {"A vertex's curvature is how far the normals turn per length", vertexCurvatureIsTheNormalsTurnPerLength},
         {"A pool's mirror image is drawn only where read", aPoolMirrorIsDrawnOnlyWhereRead},
+        {"A sea's mirror image is drawn only where read", aSeaMirrorIsDrawnOnlyWhereRead},
         {"A mirror's glass keeps its plane", aMirrorGlassKeepsItsPlane},
         {"A mirror reflects the view in its plane", aMirrorReflectsTheViewInItsPlane},
         {"A mirror's glass in view is found", aMirrorGlassInViewIsFound},

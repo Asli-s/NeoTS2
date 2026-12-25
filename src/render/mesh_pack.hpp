@@ -73,6 +73,12 @@ struct GpuPrimitive {
     std::array<float, 3> low{}, high{};
     bool hasBox = false;  // the box is finite
     bool cullable = false;
+    // For a sea's surface (see scene::Material::skirtSea): boxes around its triangles that aren't
+    // faded out whole, by square of ground, which tell where on the screen it is far closer than its one large box.
+    struct Patch {
+        std::array<float, 3> low, high;
+    };
+    std::vector<Patch> patches;
     // For a skinned primitive: the box its vertices stay in with morph weights from 0 to 1, and the
     // highest joint it reads. skinBounded means its joint weights are never negative and sum to at
     // most 1, so each posed vertex lies within the box's copies under its joints and the model origin.
@@ -119,6 +125,9 @@ std::vector<GpuPrimitive*> primitivesOf(std::vector<GpuMesh>& meshes, const std:
 // corners run counterclockwise seen from. None when they have no area or don't lie flat.
 std::optional<std::array<float, 4>> flatPlane(const scene::Primitive& p);
 std::optional<int> onlyJoint(const scene::Primitive& p);
+// See GpuPrimitive::patches. `low` and `high` are the primitive's finite box. Every index must be below
+// the number of vertices.
+std::vector<GpuPrimitive::Patch> trianglePatches(const scene::Primitive& p, const std::array<float, 3>& low, const std::array<float, 3>& high);
 
 // How sharply the surface bends at each vertex, in turns of the normal per metre: the mean over its
 // edges of how far the normals at their ends differ over the edge's length. Thin parts (ears, noses,

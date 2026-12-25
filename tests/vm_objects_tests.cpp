@@ -362,6 +362,20 @@ void findLocationForSkipsTheSimsTile() {
     CHECK(placed.x == 2 * 65536 + 32768 && placed.y == 4 * 65536 + 32768);
     CHECK(placed.tile && placed.tile->x == 2 && placed.tile->y == 4);
     CHECK(placed.data[1] >= 0 && placed.data[1] < 8);
+
+    ts2::sim::SimObject& other = *w.world.find(1);
+    const auto takesTileWith = [&](std::uint8_t level, std::int16_t placementFlags, std::int16_t surfaceFlags) {
+        other.tile = ts2::sim::Tile{2, 4, level};
+        other.data[8] = placementFlags;
+        other.data[0x2A] = surfaceFlags;
+        CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+        return placed.x >> 16 == 2 && placed.y >> 16 == 4;
+    };
+    CHECK(!takesTileWith(1, 0, 0));
+    CHECK(takesTileWith(2, 0, 0));
+    CHECK(takesTileWith(1, 0x02, 0));
+    CHECK(takesTileWith(1, 0x04, 0));
+    CHECK(takesTileWith(1, 0, 0x2000));
 }
 
 // Find Location For flag 0x40 (the flies around a reference) starts in front of the reference: the walk
