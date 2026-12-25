@@ -15,10 +15,11 @@ namespace ts2::sim {
 
 // A way between levels over stairs or another portal object (a pool ladder, a diving board), as the
 // game's route planner links its level grids. Each end is a bone routing slot of a part, named in the
-// type's "Model - Bones" string table: "<name>[,<target>]". A slot without the target flag (bit 21)
-// pairs with the slot whose name has the opposite suffix (_top and _bottom, _n and _s...). An object
-// can also link a slot to one of another object (elevators, sectional sofas). Crossing it runs the
-// part's Portal function (OBJf entry 15) on the Sim, which climbs and changes its level.
+// type's "Model - Bones" string table: "<name>[,<target>]". A stair's or door's slot without the
+// target flag (bit 21) pairs with the slot whose name has the opposite suffix (_top and _bottom, _n
+// and _s...). Any other object's slot without the flag leads nowhere. An object can also link a slot
+// to one of another object (elevators, sectional sofas). Crossing it runs the part's Portal function
+// (OBJf entry 15) on the Sim, which climbs and changes its level.
 struct StairPortal {
     struct End {
         float x = 0, y = 0;  // tiles
@@ -26,6 +27,7 @@ struct StairPortal {
         std::int16_t part = 0;
         std::int32_t slot = 0;  // the part's routing slot
         std::optional<std::int16_t> facing;  // the slot's: a Sim arriving to climb faces this way
+        std::uint32_t seat = 0;  // the container slot the end is in (see portalSeat), 0 for the floor
     };
     End from, to;
     bool twoWay = false;      // false: only from `from` to `to`
@@ -34,6 +36,16 @@ struct StairPortal {
     bool forward = false, backward = false;
     std::int16_t owner = 0;   // the stair's lead part
 };
+
+// The container slot (counted from 0) of an object as routes know it, never 0.
+constexpr std::uint32_t seatKey(std::int16_t object, std::int16_t slot) {
+    return static_cast<std::uint32_t>(static_cast<std::uint16_t>(object)) << 16 | static_cast<std::uint16_t>(slot + 1);
+}
+
+// The container slot of `part` that its routing slot `slot` stands for: the one at the same bone, for
+// a slot flagged so (bit 25, along with bit 21). A Sim gets there over a portal only, as onto a
+// sectional sofa or into a booth. 0 for any other slot.
+std::uint32_t portalSeat(CodeSource& code, const SimObject& part, const slot::Entry& slot);
 
 // The name a stair slot pairs with: its last suffix turned around (_n and _s, _e and _w, _ne and _sw,
 // _nw and _se, _top and _bottom), empty when it has none of them.

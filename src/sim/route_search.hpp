@@ -52,6 +52,7 @@ struct RouteStart {
     // The way the path leaves, in radians, and how strongly it keeps to it, 0 to 1.
     float facing = kNoFacing;
     float facingHold = 0;
+    std::uint32_t seat = 0;  // the seat it sets off from (see RoutePortal), 0 for the floor
 };
 struct RouteGoal {
     float x = 0, y = 0;
@@ -62,6 +63,7 @@ struct RouteGoal {
     std::int16_t token = -1;
     std::optional<int> facing;
     int level = 0;
+    std::uint32_t seat = 0;  // the seat it is in (see RoutePortal), 0 for the floor
 };
 
 // A door as one route finds it, by its lead's id: what crossing it costs on top of the floor, which
@@ -154,6 +156,9 @@ struct RoutePortal {
     std::function<bool(int from)> ask;
     std::optional<bool> answers[2];  // what `ask` said, by end
     std::function<float(int from)> costAfterAsk;  // as a door's (see RouteDoorState)
+    // An end in a seat (a container slot, by any number but 0) isn't joined to the floor under it. It
+    // meets the other ends, starts and goals in the same seat, and the footprint there doesn't count.
+    std::uint32_t seat[2] = {0, 0};
 };
 
 // More starts or goals than this are a sign of broken data. Such a request finds no path.

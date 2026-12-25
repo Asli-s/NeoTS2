@@ -1069,7 +1069,8 @@ bool Vm::RunState::followBranch(bool branch) {
                 me_->walking->frame == frames_.size() - 1) {
                 me_->walking->alongResult = returned;
             }
-            if (me_ != nullptr && me_->walking && me_->walking->climbing && !me_->walking->climbed) {
+            if (me_ != nullptr && me_->walking && me_->walking->climbing && !me_->walking->climbed &&
+                me_->walking->frame == frames_.size() - 1) {
                 me_->walking->climbed = returned;
             }
             if (me_ != nullptr && me_->walking && me_->walking->block.step != RouteBlock::Step::None && !me_->walking->block.returned &&

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sim/boxed.hpp"
 #include "sim/walk_path.hpp"
 #include "sim/walk_plan.hpp"
 
@@ -133,7 +134,8 @@ struct Walking {
     // What the Sim's pre-route tree returned (it runs before the walk starts), unset while it runs.
     std::optional<bool> preRoute;
     bool started = false;        // walking (after the pre-route tree)
-    bool nested = false;         // started inside a post-route tree: no post-route tree of its own
+    // Started inside a post-route or Portal tree: no post-route tree and no failure feedback of its own.
+    bool nested = false;
     bool turnOnly = false;       // already at the goal, only turning to its facing: no route trees
     bool feedback = true;        // a failure runs "CT - Route Failure Feedback" (route flag 0x4000)
     // The slot the first plan chose (owner id, number, global): a plan again after the pre-route
@@ -155,6 +157,9 @@ struct Walking {
     std::optional<std::int16_t> goalFacing;
     bool climbing = false;          // the stair's Portal tree runs on the Sim
     std::optional<bool> climbed;    // what it returned
+    // The route this one was started inside of: a Portal tree may walk the Sim itself, as an elevator's
+    // does to its doors, and the route that runs the tree goes on once it has returned.
+    Boxed<Walking> outer;
     // How far along this stretch each door's Portal tree runs (see doorsAlong), and how many have run.
     std::vector<float> doorsAt;
     std::size_t doorsRun = 0;

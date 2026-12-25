@@ -12,6 +12,10 @@ namespace {
 
 float tiles(std::int32_t fixed) { return static_cast<float>(fixed) / 65536.0f; }
 
+// True for a route whose first point is a portal, as one that starts in a seat is. There is nothing
+// to walk before the portal, so its Portal tree runs at once.
+bool beginsAtPortal(const Walking& walk) { return walk.ahead && walk.route.points.size() == 1; }
+
 // A stair's Portal tree sets my data 0x44 flag 0x40 to have the route planned again past it.
 constexpr std::size_t kRouteFlagsField = 0x44;
 constexpr std::int16_t kPlanAgain = 0x40;
@@ -117,12 +121,25 @@ Execution::WalkStep Execution::goToRoutingSlot(const bhav::Instruction& in, Fram
     }
     // A route started inside my post-route or failure feedback tree is nested in that route.
     const bool nested = sim.postRoute && !sim.postRoute->result && call.frame > sim.postRoute->frame;
-    if (sim.walking && !(sim.walking->frame == call.frame && sim.walking->group == f.group && sim.walking->tree == f.instance &&
-                         sim.walking->pc == f.pc)) {
+    const auto walksHere = [&](const Walking& w) {
+        return w.frame == call.frame && w.group == f.group && w.tree == f.instance && w.pc == f.pc;
+    };
+    // A route begun inside a Portal tree leaves the route that runs the tree waiting. Any other walk
+    // that isn't this instruction's was left some other way.
+    const auto runsMe = [&](const Walking& w) {
+        const auto& frames = thread_.frames;
+        return w.climbing && !w.climbed && w.frame < call.frame && w.frame < frames.size() && frames[w.frame].group == w.group &&
+               frames[w.frame].instance == w.tree && frames[w.frame].pc == w.pc;
+    };
+    while (sim.walking && !walksHere(*sim.walking) && !runsMe(*sim.walking)) {
         dropWalk(sim);
     }
-    if (!sim.walking) {
-        if (auto step = startSlotRoute(sim, call, nested)) {
+    if (!sim.walking || !walksHere(*sim.walking)) {
+        Boxed<Walking> outer = std::exchange(sim.walking, Boxed<Walking>());
+        const bool inPortal = outer.has_value();
+        auto step = startSlotRoute(sim, call, nested || inPortal, inPortal);
+        (sim.walking ? sim.walking->outer : sim.walking) = std::move(outer);
+        if (step) {
             return *step;
         }
     }
@@ -282,7 +299,7 @@ Execution::WalkStep Execution::slotRouteMissing(SimObject& sim, Walking& walk, c
 
 // Plans the route and starts it: my pre-route tree to run, a turn on the spot when I am already
 // there, or none when the walk can set off at once (nothing to wait for).
-std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, SlotRouteCall& call, bool nested) {
+std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, SlotRouteCall& call, bool nested, bool inPortal) {
     const Frame& f = call.f;
     // A route saved part way through its walk picks up again without the pre-route tree.
     const auto resumed = std::exchange(call.f.resumedRoute, std::nullopt);
@@ -349,7 +366,8 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
     // object, the slot as named and its number (-1 for a global slot), and the route's length
     // rounded to a tile. What the game passes as the third value (0 or 1) and why the fourth
     // is sometimes another object isn't known yet. 0 and the object are passed.
-    if (auto pre = resumes ? std::nullopt : routeTree(sim, kPreRouteEntry)) {
+    // One begun inside a Portal tree has the pre-route tree of the route around it behind it.
+    if (auto pre = resumes || inPortal ? std::nullopt : routeTree(sim, kPreRouteEntry)) {
         WalkStep step{WalkStep::Kind::PreRoute};
         step.group = pre->group;
         step.instance = pre->instance;
@@ -408,6 +426,10 @@ Execution::WalkStep Execution::setOffOnRoute(SimObject& sim, SlotRouteCall& call
     const double now = world().clockMs();
     walk.startMs = now;
     walk.started = true;
+    if (beginsAtPortal(walk)) {
+        walk.arrived = true;
+        return climbStair(sim, walk);
+    }
     sim.walkEntry = sim.newestWalkEntry();
     planWalkFor(sim, walk);
     const WalkStart start = startAfterLastWalk(sim, walk, now);
@@ -429,6 +451,10 @@ Execution::WalkStep Execution::setOffOnRoute(SimObject& sim, SlotRouteCall& call
 Execution::WalkStep Execution::setOffAgain(SimObject& sim, Walking& walk, double now) {
     walk.startMs = now;
     walk.checkedAt.reset();
+    if (beginsAtPortal(walk)) {
+        walk.arrived = true;
+        return climbStair(sim, walk);
+    }
     sim.walkEntry = sim.newestWalkEntry();
     planWalkFor(sim, walk);
     if (walk.turn && turnOnTheSpot(sim, walk, now)) {
@@ -504,6 +530,12 @@ std::optional<Execution::WalkStep> Execution::afterStair(SimObject& sim, Walking
     cutAtStair(walk);
     walk.fromX = tiles(sim.x);
     walk.fromY = tiles(sim.y);
+    // A portal that ends in a seat leaves me where the seat's object stands, not at the portal's end.
+    constexpr std::size_t kContainerField = 2;
+    if (sim.data[kContainerField] != 0 && !walk.route.points.empty()) {
+        walk.fromX = walk.route.points.front().first;
+        walk.fromY = walk.route.points.front().second;
+    }
     walk.arrived = false;
     walk.turn.reset();
     walk.turnAfter.reset();

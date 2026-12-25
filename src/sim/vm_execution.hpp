@@ -1183,7 +1183,7 @@ public:
     std::optional<WalkStep> postRouteReturned(SimObject& sim, const Frame& f, std::size_t frame);
     std::optional<SlotPlan> planSlotRoute(SimObject& sim, SlotRouteCall& call, const Walking* again);
     WalkStep slotRouteMissing(SimObject& sim, Walking& walk, const SlotRouteCall& call);
-    std::optional<WalkStep> startSlotRoute(SimObject& sim, SlotRouteCall& call, bool nested);
+    std::optional<WalkStep> startSlotRoute(SimObject& sim, SlotRouteCall& call, bool nested, bool inPortal);
     WalkStep setOffOnRoute(SimObject& sim, SlotRouteCall& call);
     WalkStep setOffAgain(SimObject& sim, Walking& walk, double now);
     WalkStep planRouteAgain(SimObject& sim, Walking& walk, SlotRouteCall& call, double now);
@@ -1209,8 +1209,8 @@ public:
     WalkStep nextAfterBlock(SimObject& sim, Walking& walk, SlotRouteCall& call, BlockedStep step, double now);
     BlockedStep routeFailed(SimObject& sim, Walking& walk, std::int16_t reason, std::int16_t object);
     // A route that ends while it waits on a Sim it asked to move cancels the interaction it gave
-    // that Sim, as the game's router does whenever it drops a route. dropWalk ends my walk and every
-    // route in it. endAside ends a step-aside, its route below going on.
+    // that Sim, as the game's router does whenever it drops a route. dropWalk ends my walk, and the
+    // route it was started inside of goes on. endAside ends a step-aside, its route below going on.
     void releaseWait(RouteBlock& block);
     void dropWalk(SimObject& sim);
     // Ends my walk or turn where I am, as when I start over. With `fades` the walk's clips fade out.

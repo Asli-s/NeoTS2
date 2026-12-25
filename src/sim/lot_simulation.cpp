@@ -1745,7 +1745,31 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
     GoalMisses misses;
     const SimObject base = slotGoalBase(world_, code_, owner);
     const bool swept = !isBoneSlot(slot) && !isPointSlot(slot);
-    const std::vector<RouteGoal> goals = isBoneSlot(slot)    ? boneSlotGoals(base, slot, joints, sim, goalWorld, random, &misses)
+    // A slot in a seat of the object is one goal, reached over the object's portals alone. A seat
+    // someone or something is in can't be gone to.
+    constexpr std::uint32_t kInContainerSlot = 1u << 25;
+    std::vector<RouteGoal> seatGoal;
+    if (!isPointSlot(slot) && (slot.routingFlags & kInContainerSlot) != 0) {
+        const std::uint32_t seat = portalSeat(code_, owner, slot);
+        const std::size_t place = (seat & 0xFFFF) - std::size_t{1};
+        if (seat == 0 || place >= owner.slots.size()) {
+            route.failure = kNoValidGoals;
+            return route;
+        }
+        if (owner.slots[place] != 0) {
+            route.failure = kDestinationOccupied;
+            route.blocker = owner.slots[place];
+            return route;
+        }
+        RouteGoal g;
+        g.x = static_cast<float>(owner.x) / 65536.0f;
+        g.y = static_cast<float>(owner.y) / 65536.0f;
+        g.score = 100;
+        g.seat = seat;
+        seatGoal.push_back(g);
+    }
+    const std::vector<RouteGoal> goals = !seatGoal.empty()   ? seatGoal
+                                         : isBoneSlot(slot)  ? boneSlotGoals(base, slot, joints, sim, goalWorld, random, &misses)
                                          : isPointSlot(slot) ? pointSlotGoal(base, slot, goalWorld, &misses)
                                                              : sweptSlotGoals(base, slot, sim, goalWorld, random, &seatTaken);
     // With no goal the route fails: a sweep says only whether a seat was taken, the other slot kinds
@@ -1839,6 +1863,12 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
     }
     if (start.empty()) {
         start.push_back({static_cast<float>(sim.x) / 65536.0f, static_cast<float>(sim.y) / 65536.0f, sim.level - 1 - lowest});
+        // From a sectional sofa, a booth or an elevator the way out is over its portals.
+        constexpr std::size_t kSlotField = 3, kLeadField = 0x13;
+        const std::int16_t lead = container == nullptr ? std::int16_t{0} : container->data[kLeadField] > 0 ? container->data[kLeadField] : container->id;
+        if (container != nullptr && std::ranges::any_of(stairs, [&](const StairPortal& p) { return p.owner == lead; })) {
+            start.back().seat = seatKey(container->id, sim.data[kSlotField]);
+        }
     }
     std::vector<RouteLevel> levels;
     std::vector<RoutePortal> portals;
@@ -1862,6 +1892,8 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
             r.x[1] = p.to.x;
             r.y[1] = p.to.y;
             r.level[1] = p.to.level - 1 - lowest;
+            r.seat[0] = p.from.seat;
+            r.seat[1] = p.to.seat;
             r.twoWay = p.twoWay;
             r.cost = portalCost(world_, code_, {p.from.part, p.to.part});
             r.ask = [this, &sim, &p](int from) {

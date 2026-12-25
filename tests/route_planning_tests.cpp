@@ -997,6 +997,85 @@ void portalsLinkToOtherObjects() {
     CHECK(stairPortals(world, code).empty());
 }
 
+// A seat inside a footprint is reached over the portals into it alone, joins one piece of a sofa to the
+// next, and is left the same way.
+void seatsAreReachedOverPortals() {
+    using namespace ts2::sim;
+    RouteGrid room(8, 8);
+    room.add({{0, 0, 8, 8}, 1, 0, RouteItemKind::Floor, true, 0});
+    room.add({{4, 2, 5, 4}, 1000, 9, RouteItemKind::Object, true, 7});
+    const RouteLinks links = RouteLinks::build(room);
+    const RouteLevel levels[] = {{&room, &links}};
+    const auto way = [](float fromX, float fromY, std::uint32_t fromSeat, float toX, float toY, std::uint32_t toSeat) {
+        RoutePortal p;
+        p.x[0] = fromX;
+        p.y[0] = fromY;
+        p.x[1] = toX;
+        p.y[1] = toY;
+        p.seat[0] = fromSeat;
+        p.seat[1] = toSeat;
+        return p;
+    };
+    const std::uint32_t first = seatKey(7, 0), second = seatKey(8, 0);
+    const RoutePortal in = way(3.5f, 2.5f, 0, 4.5f, 2.5f, first), out = way(4.5f, 2.5f, first, 3.5f, 2.5f, 0);
+    const RoutePortal along = way(4.5f, 2.5f, first, 4.5f, 3.5f, second);
+    const auto plan = [&](std::vector<RoutePortal> portals, RouteStart start, float x, float y, std::uint32_t seat) {
+        RouteRandom jitter(3), heuristic(4);
+        RouteGoal goal{x, y, 100};
+        goal.seat = seat;
+        return planRoute(levels, portals, {&start, 1}, {&goal, 1}, x, y, {}, jitter, heuristic);
+    };
+    const RouteStart floor{1.5f, 2.5f};
+    RouteStart seated{4.5f, 2.5f};
+    seated.seat = first;
+    CHECK(!plan({in}, floor, 4.5f, 2.5f, 0));
+    CHECK(!plan({}, floor, 4.5f, 2.5f, first));
+    CHECK(!plan({out}, floor, 4.5f, 2.5f, first));
+    CHECK(!plan({in}, floor, 4.5f, 3.5f, second));
+    const auto toSeat = plan({in, out}, floor, 4.5f, 2.5f, first);
+    CHECK(toSeat && toSeat->walk.size() >= 3 && toSeat->walk.front().kind == WaypointKind::Start &&
+          toSeat->walk[toSeat->walk.size() - 2].kind == WaypointKind::LevelEnd && toSeat->walk.back().kind == WaypointKind::LevelStart);
+    const auto toSecond = plan({in, along}, floor, 4.5f, 3.5f, second);
+    CHECK(toSecond && std::ranges::count(toSecond->walk, WaypointKind::LevelEnd, &RouteWaypoint::kind) == 2);
+    const auto away = plan({in, out}, seated, 1.5f, 6.5f, 0);
+    CHECK(away && away->walk.size() >= 3 && away->walk.front().kind == WaypointKind::LevelEnd && away->walk.front().portal == 1 &&
+          away->walk.back().kind == WaypointKind::Goal);
+    CHECK(!plan({in}, seated, 1.5f, 6.5f, 0));
+}
+
+// Slots that name no target pair by suffix on stairs and doors, on nothing else.
+void sofaSlotsNameTheirWays() {
+    using namespace ts2::sim;
+    constexpr std::uint32_t kGuid = 0x50FA0002, kGroup = 0x7F000012, kNamed = 1u << 21, kSeat = 1u << 25;
+    MemoryCodeSource code;
+    const auto slotAt = [](std::uint32_t flags, std::int32_t bone) {
+        ts2::slot::Entry s;
+        s.type = ts2::slot::kRoutingSlot;
+        s.objectFlags = 0x20000;
+        s.routingFlags = flags;
+        s.bone = bone;
+        return s;
+    };
+    ts2::slot::Entry seat;
+    seat.objectFlags = 0x20000;
+    seat.bone = 4;
+    code.addObjectType(kGroup, typed(kGuid, 4), {slotAt(0, 0), slotAt(0, 1), slotAt(kNamed | kSeat, 2), slotAt(kNamed, 3)}, {seat});
+    code.addStrings(kGroup, 0x90, {"route_n", "route_s", "slot_0,route_n", "route_n,slot_0", "slot_0"});
+    std::vector<ts2::objf::Function> functions(16);
+    functions[15] = {0x1002, 0x1001};
+    code.addFunctions(kGroup, functions);
+    World world;
+    world.setModelBones([](std::int16_t, const std::string&) { return std::optional(ModelBone{}); });
+    SimObject& sofa = world.create(kGroup, typed(kGuid, 4));
+    snapTo(world, sofa, SnapTarget{3 * 65536 + 32768, 5 * 65536 + 32768, 1, std::int16_t{2}});
+    const auto portals = stairPortals(world, code);
+    CHECK(portals.size() == 2);
+    if (portals.size() == 2) {
+        CHECK(portals[0].from.slot == 2 && portals[0].to.slot == 3 && portals[0].from.seat == seatKey(sofa.id, 0) && portals[0].to.seat == 0);
+        CHECK(portals[1].from.slot == 3 && portals[1].to.slot == 2 && portals[1].to.seat == seatKey(sofa.id, 0));
+    }
+}
+
 // An apartment door that refuses autonomous interactions lets a neighbor out, but not in, and no one
 // else. A lock it checks first still holds.
 void apartmentNeighborsGetOutOfADoor() {
@@ -1689,6 +1768,17 @@ void boneSlotWithABrokenTurnHasNoSpot() {
     CHECK(ts2::sim::routingSlotTarget(chair, slot, ts2::sim::ModelBone{0.5f, 0, 0}).has_value());
     CHECK(!ts2::sim::routingSlotTarget(chair, slot, ts2::sim::ModelBone{0.5f, 0, std::nanf("")}));
     CHECK(!ts2::sim::routingSlotTarget(chair, slot, ts2::sim::ModelBone{0.5f, 0, std::numeric_limits<float>::infinity()}));
+}
+
+void slotSpotsAreCutOffNotRounded() {
+    ts2::sim::SimObject chair;
+    chair.x = 11 * 65536 + 32768;
+    chair.y = 7 * 65536 + 32768;
+    chair.data[1] = 4;
+    ts2::slot::Entry slot;
+    slot.objectFlags = 0x20000;
+    const auto spot = ts2::sim::routingSlotTarget(chair, slot, ts2::sim::ModelBone{0.5f, 0.395f, 0});
+    CHECK(spot && spot->x == 11 * 65536 && spot->y == 517406);
 }
 
 void petsStandFurtherFromASlot() {
@@ -2481,6 +2571,8 @@ std::vector<Test> routePlanningTests() {
         {"stair routes are walked in stretches", stairRoutesAreWalkedInStretches},
         {"portals are asked when reached", portalsAreAskedWhenReached},
         {"portals link to other objects", portalsLinkToOtherObjects},
+        {"seats are reached over portals", seatsAreReachedOverPortals},
+        {"sofa slots name their ways", sofaSlotsNameTheirWays},
         {"apartment neighbors get out of a door", apartmentNeighborsGetOutOfADoor},
         {"things stepped over have a portal", thingsSteppedOverHaveAPortal},
         {"route search goes through doors", routeSearchGoesThroughDoors},
@@ -2498,6 +2590,7 @@ std::vector<Test> routePlanningTests() {
         {"update footprint marks every multi-tile part", updateFootprintMarksEveryMultiTilePart},
         {"snap puts me at a routing slot", snapPutsMeAtARoutingSlot},
         {"a bone slot with a broken turn has no spot", boneSlotWithABrokenTurnHasNoSpot},
+        {"slot spots are cut off, not rounded", slotSpotsAreCutOffNotRounded},
         {"pets stand further from a slot", petsStandFurtherFromASlot},
         {"a bone slot's facing turns with its bone", boneSlotFacingTurnsWithTheBone},
         {"snap into the stack object", snapIntoTheStackObject},

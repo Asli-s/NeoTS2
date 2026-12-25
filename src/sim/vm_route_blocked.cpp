@@ -128,8 +128,8 @@ Execution::BlockedStep Execution::routeBlocked(SimObject& sim, Walking& walk, st
     if (!other->isPerson()) {
         return routeFailed(sim, walk, kBlockedByObject, blocker);
     }
-    // A route started inside my post-route tree, and a step-aside, are not my only one. The game
-    // fails a route at once with more than two, which can't happen here.
+    // A route started inside my post-route or Portal tree, and a step-aside, are not my only one. The
+    // game fails a route at once with more than two, which isn't done here.
     const bool onlyRoute = !walk.nested && walk.aside == 0;
     const auto planned = std::ranges::find(b.simsAtPlan, blocker, &RouteBlock::SimAt::id);
     const bool known = planned != b.simsAtPlan.end();
@@ -320,15 +320,18 @@ void Execution::dropWalk(SimObject& sim) {
         dropEyeAttractor(world(), sim.walking->eyeAttractor);
         sim.personData[kRouteStartSlotPersonData] = -1;
         sim.personData[kRouteStartObjectPersonData] = 0;
+        auto outer = std::move(sim.walking->outer);
+        sim.walking = std::move(outer);
     }
-    sim.walking.reset();
 }
 
 void Execution::leaveRoute(SimObject& sim, bool fades) {
     if (fades && sim.walking && !sim.walking->plan.segments.empty()) {
         sim.walkTail = SimObject::WalkTail{sim.walking->plan, sim.walking->startMs, sim.walking->path, sim.level};
     }
-    dropWalk(sim);
+    while (sim.walking) {
+        dropWalk(sim);
+    }
     sim.turning.reset();
     sim.postRoute.reset();
     cleanUpDestinations(world(), sim, false);

@@ -168,7 +168,7 @@ public:
     std::optional<RoutePlan> run(std::span<const RouteStart> starts, std::span<const RouteGoal> goals);
 
 private:
-    enum class Kind : std::uint8_t { Cell, Start, Goal, Portal };
+    enum class Kind : std::uint8_t { Cell, Start, Goal, Portal, Seat };
     struct Node {
         Kind kind = Kind::Cell;
         float x = 0, y = 0;  // entry point
@@ -224,6 +224,7 @@ private:
         return leaf < 0 ? -1 : leaf + offsets_[static_cast<std::size_t>(level)];
     }
     void addPortals();
+    int seatNode(std::uint32_t seat, float x, float y, int level);
     bool startLike(int n) const { return !isCell(n); }
     bool reached(int cell) const { return buffers_.stamp[static_cast<std::size_t>(cell)] == generation_; }
     // A cell's node is set up afresh the first time each search asks for it.
@@ -285,6 +286,8 @@ private:
         return kept;
     }
     std::map<int, std::vector<int>> portalCells_;  // the cells each portal end links with
+    std::map<std::uint32_t, int> seats_;           // the node of each seat, in seatLinks_ what it links with
+    std::map<int, std::vector<int>> seatLinks_;
     float aimX_, aimY_;
     RouteRandom& jitter_;
     RouteRandom& heuristic_;
@@ -455,6 +458,9 @@ void Search::forEachLink(int n, auto&& f) const {
             }
         }
         RoutePortal& p = portals_[static_cast<std::size_t>(v.portal)];
+        if (const auto seat = seats_.find(p.seat[v.side]); seat != seats_.end() && (v.side == 1 || p.twoWay)) {
+            f(seat->second);
+        }
         if ((v.side == 0 || p.twoWay) && !p.refused) {
             std::optional<bool>& refused = p.answers[v.side];
             if (!refused) {
@@ -466,6 +472,10 @@ void Search::forEachLink(int n, auto&& f) const {
             if (!*refused || passing_.findBlocker) {
                 f(v.partner);
             }
+        }
+    } else if (const auto links = seatLinks_.find(n); links != seatLinks_.end()) {
+        for (const int m : links->second) {
+            f(m);
         }
     } else if (v.cell >= 0) {
         f(v.cell);
@@ -495,7 +505,8 @@ double Search::legCost(int n, int parent, float px, float py, float ex, float ey
     if (to.kind == Kind::Start) {
         return distance(ex, ey, px, py);
     }
-    if (to.kind == Kind::Goal && to.cell < 0) {
+    // Within a seat nothing costs.
+    if (to.kind == Kind::Seat || node(parent).kind == Kind::Seat || (to.kind == Kind::Goal && to.cell < 0)) {
         return 0;
     }
     if (to.kind == Kind::Portal) {
@@ -872,8 +883,18 @@ std::optional<RoutePlan> Search::run(std::span<const RouteStart> starts, std::sp
     const auto finite = [](float a, float b) { return std::isfinite(a) && std::isfinite(b); };
     // Starts: each linked with the cell it stands in, which is entered at the start point.
     std::vector<int> startNodes;
+    std::vector<std::pair<std::size_t, int>> seatGoals;  // the goals in seats and their nodes
     int blockedStarts = 0;
     for (const RouteStart& s : starts) {
+        if (s.seat != 0 && finite(s.x, s.y)) {
+            const int n = static_cast<int>(nodes_.size());
+            nodes_.push_back({Kind::Start, s.x, s.y});
+            node(n).level = s.level;
+            node(n).keep = true;
+            node(n).goal = static_cast<int>(&s - starts.data());
+            startNodes.push_back(n);
+            continue;
+        }
         const int cell = finite(s.x, s.y) ? leafAt(s.level, s.x, s.y) : -1;
         if (cell < 0) {
             continue;
@@ -901,6 +922,10 @@ std::optional<RoutePlan> Search::run(std::span<const RouteStart> starts, std::sp
         node(n).level = goal.level;
         node(n).goal = static_cast<int>(gi);
         node(n).score = goal.score;
+        if (goal.seat != 0 && finite(goal.x, goal.y)) {
+            seatGoals.emplace_back(gi, n);
+            continue;
+        }
         const int cell = finite(goal.x, goal.y) ? leafAt(goal.level, goal.x, goal.y) : -1;
         if (cell < 0) {
             continue;
@@ -938,6 +963,20 @@ std::optional<RoutePlan> Search::run(std::span<const RouteStart> starts, std::sp
         return std::nullopt;
     }
     addPortals();
+    const auto seatOf = [&](std::uint32_t seat) {
+        const auto found = seat != 0 ? seats_.find(seat) : seats_.end();
+        return found != seats_.end() ? found->second : -1;
+    };
+    for (const int n : startNodes) {
+        if (const int seat = seatOf(starts[static_cast<std::size_t>(node(n).goal)].seat); seat >= 0) {
+            seatLinks_[n].push_back(seat);
+        }
+    }
+    for (const auto& [gi, n] : seatGoals) {
+        if (const int seat = seatOf(goals[gi].seat); seat >= 0) {
+            seatLinks_[seat].push_back(n);
+        }
+    }
     // A Sim standing inside an obstacle: it may leave through cells of up to the obstacle's type.
     if (blockedStarts >= static_cast<int>(startNodes.size())) {
         const int cell = node(startNodes[0]).cell;
@@ -1022,6 +1061,12 @@ std::optional<RoutePlan> Search::run(std::span<const RouteStart> starts, std::sp
             add(v.x, v.y, entry ? WaypointKind::LevelEnd : WaypointKind::LevelStart);
             continue;
         }
+        // A seat gives no point, nor does a start or goal in one: a way from a seat begins at the portal.
+        const bool seated = (v.kind == Kind::Start && starts[static_cast<std::size_t>(v.goal)].seat != 0) ||
+                            (v.kind == Kind::Goal && goals[static_cast<std::size_t>(v.goal)].seat != 0);
+        if (v.kind == Kind::Seat || seated) {
+            continue;
+        }
         if (v.kind != Kind::Cell) {
             add(v.x, v.y, v.kind == Kind::Start ? WaypointKind::Start : WaypointKind::Goal);
             if (v.kind == Kind::Start) {
@@ -1083,8 +1128,22 @@ std::optional<RoutePlan> Search::run(std::span<const RouteStart> starts, std::sp
     return plan;
 }
 
+// The node all of a seat's portal ends, starts and goals meet in. It stands where its last end does.
+int Search::seatNode(std::uint32_t seat, float x, float y, int level) {
+    const auto [at, added] = seats_.emplace(seat, static_cast<int>(nodes_.size()));
+    if (added) {
+        nodes_.push_back({Kind::Seat});
+        node(at->second).keep = true;
+    }
+    Node& v = node(at->second);
+    v.x = x;
+    v.y = y;
+    v.level = level;
+    return at->second;
+}
+
 // Each portal's two ends, linked both ways with the leaves under their points and 0.0625 tiles
-// around them (up to five).
+// around them (up to five). An end in a seat is linked with the seat instead, the way the portal leads.
 void Search::addPortals() {
     constexpr float kAround = 0.0625f;
     constexpr float kOffsets[5][2] = {{0, 0}, {kAround, kAround}, {kAround, -kAround}, {-kAround, kAround}, {-kAround, -kAround}};
@@ -1105,6 +1164,13 @@ void Search::addPortals() {
         }
         for (int side = 0; side < 2; ++side) {
             const int n = first + side;
+            if (p.seat[side] != 0) {
+                const int seat = seatNode(p.seat[side], p.x[side], p.y[side], p.level[side]);
+                if (side == 0 || p.twoWay) {
+                    seatLinks_[seat].push_back(n);
+                }
+                continue;
+            }
             std::vector<int>& cells = portalCells_[n];
             for (const auto& [dx, dy] : kOffsets) {
                 const int cell = leafAt(p.level[side], p.x[side] + dx, p.y[side] + dy);

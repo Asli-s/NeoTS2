@@ -13,6 +13,7 @@ namespace {
 
 constexpr std::uint16_t kModelBones = 0x90;
 constexpr std::uint32_t kTargetNamed = 1u << 21;  // the slot's name entry names the slot it leads to
+constexpr std::uint32_t kInContainerSlot = 1u << 25;  // the slot stands for the container slot at its bone
 constexpr std::size_t kLeadField = 0x13;
 constexpr std::uint16_t kPortalFunction = 15;  // OBJf entry
 constexpr std::uint16_t kDoorType = 8, kFirstStairType = 10, kLastStairType = 12;
@@ -68,6 +69,25 @@ bool portalLetsThrough(Vm& vm, SimObject& sim, const SimObject& part, std::uint3
     return r.outcome == Outcome::True;
 }
 
+std::uint32_t portalSeat(CodeSource& code, const SimObject& part, const slot::Entry& slot) {
+    constexpr std::uint32_t kFlags = kTargetNamed | kInContainerSlot;
+    const ObjectType* type = code.objectType(part.definition.guid());
+    if (type == nullptr || (slot.routingFlags & kFlags) != kFlags || !isBoneSlot(slot)) {
+        return 0;
+    }
+    const auto nameOf = [&](std::int32_t bone) {
+        const auto text = bone >= 0 ? code.dataName(type->group, kModelBones, static_cast<std::size_t>(bone)) : std::nullopt;
+        return text ? slotJointNames(*text).front() : std::string();
+    };
+    const std::string name = nameOf(slot.bone);
+    for (std::size_t i = 0; !name.empty() && i < type->containerSlotEntries.size() && i < 0xFFFF; ++i) {
+        if (nameOf(type->containerSlotEntries[i].bone) == name) {
+            return seatKey(part.id, static_cast<std::int16_t>(i));
+        }
+    }
+    return 0;
+}
+
 std::string partnerSlotName(std::string_view name) {
     static constexpr std::pair<std::string_view, std::string_view> kSwaps[] = {
         {"_bottom", "_top"}, {"_top", "_bottom"}, {"_nw", "_se"}, {"_se", "_nw"}, {"_ne", "_sw"},
@@ -113,7 +133,8 @@ std::optional<StairPortal::End> slotEnd(const World& world, CodeSource& code, co
     if (!spot) {
         return std::nullopt;
     }
-    return StairPortal::End{static_cast<float>(spot->x) / 65536.0f, static_cast<float>(spot->y) / 65536.0f, part.level, part.id, index, spot->facing};
+    return StairPortal::End{static_cast<float>(spot->x) / 65536.0f, static_cast<float>(spot->y) / 65536.0f, part.level, part.id, index,
+                            spot->facing, portalSeat(code, part, slot)};
 }
 
 // A part can also lead to another object, as an elevator does to the next floor's and a sectional
@@ -158,6 +179,10 @@ void addPortals(const World& world, CodeSource& code, std::int16_t lead, std::ve
         if (type == nullptr) {
             continue;
         }
+        const std::uint16_t kind = type->definition.field(objd::field::kType);
+        // Only stairs and doors pair slots by their names' suffixes. Any other object counts the slots
+        // that name their target alone: a sectional sofa's check knows its ways by those.
+        const bool pairsBySuffix = isStair(kind) || kind == kDoorType;
         for (std::size_t i = 0; i < type->routingSlots.size(); ++i) {
             const slot::Entry& slot = type->routingSlots[i];
             if (!isBoneSlot(slot) || slot.bone < 0) {
@@ -170,17 +195,18 @@ void addPortals(const World& world, CodeSource& code, std::int16_t lead, std::ve
             const auto names = slotJointNames(*text);
             const std::string& own = names.front();
             const bool targetNamed = (slot.routingFlags & kTargetNamed) != 0;
-            if (own.empty() || (known(own) && !targetNamed)) {
+            if (own.empty() || (!targetNamed && (!pairsBySuffix || known(own)))) {
                 continue;
             }
             if (!known(own)) {
                 const auto joint = modelJoint(world, *part, own);
                 const auto spot = joint ? routingSlotTarget(*part, slot, joint) : std::nullopt;
-                if (!spot) {
+                const std::uint32_t seat = portalSeat(code, *part, slot);
+                if (!spot || (targetNamed && (slot.routingFlags & kInContainerSlot) != 0 && seat == 0)) {
                     continue;
                 }
                 entries.push_back({own, {static_cast<float>(spot->x) / 65536.0f, static_cast<float>(spot->y) / 65536.0f, part->level,
-                                         part->id, static_cast<std::int32_t>(i), spot->facing}});
+                                         part->id, static_cast<std::int32_t>(i), spot->facing, seat}});
             }
             if (targetNamed) {
                 if (names.size() > 1 && !names[1].empty()) {

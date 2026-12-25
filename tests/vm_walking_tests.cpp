@@ -435,6 +435,63 @@ void goalChecksCountTheRoutePastAStair() {
     CHECK(sim.personData[0xF0] == 399 || sim.personData[0xF0] == 400);  // 1 + 2 + 1 tiles, truncated
 }
 
+void portalsMayRouteTheSimThemselves() {
+    const auto goTo = [](std::uint8_t slot) {
+        Instruction go;
+        go.opcode = 0x002D;
+        go.trueTarget = T;
+        go.falseTarget = F;
+        go.operands[0] = slot;
+        go.operands[2] = 1;
+        return go;
+    };
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1100, bhav({goTo(0)}));
+    code.add(kObjectGroup, 0x1200, bhav({expr(owner::kMyPersonData, 0xF0, op::kAdd, owner::kLiteral, 1, T, E)}, 7));
+    code.add(kObjectGroup, 0x1400, bhav({goTo(1)}, 9));
+    std::vector<ts2::objf::Function> functions(0x30);
+    functions[15].action = 0x1400;
+    functions[0x25].action = 0x1200;
+    code.addFunctions(kObjectGroup, functions);
+    ts2::slot::Entry slot;
+    slot.type = ts2::slot::kRoutingSlot;
+    code.addObjectType(kObjectGroup, typed(kChairGuid), {slot, slot});
+    code.addObjectType(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    for (const bool innerFails : {false, true}) {
+        ts2::sim::World world;
+        auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+        auto& car = world.create(kObjectGroup, typed(kChairGuid));
+        sim.x = sim.y = car.x = car.y = 5 << 16;
+        sim.thread.stackObjectId = car.id;
+        int asked = 0;
+        world.setSlotRouter([&](const ts2::sim::SimObject&, const ts2::sim::SimObject&, const ts2::slot::Entry&,
+                                const std::vector<std::optional<ts2::sim::ModelBone>>&) {
+            ts2::sim::SlotRoute route;
+            if (++asked == 1) {
+                route.points = {{5.0f, 6.0f}, {5.0f, 7.0f}, {5.0f, 9.0f}};
+                ts2::sim::StairCrossing portal;
+                portal.entryPart = portal.exitPart = car.id;
+                route.stairs = {portal};
+            } else if (innerFails) {
+                route.failure = 2;
+            } else {
+                route.points = {{5.0f, 5.0f}, {5.0f, 7.0f}};
+            }
+            return route;
+        });
+        Vm vm(code, {}, &world);
+        auto result = vm.run(sim, kObjectGroup, 0x1100);
+        CHECK(asked == 2 && sim.personData[0xF0] == 1);
+        CHECK(innerFails || (sim.walking && sim.walking->outer && sim.walking->nested));
+        for (int i = 0; i < 400 && result.outcome == Outcome::Sleeping; ++i) {
+            world.advanceClock(50);
+            result = vm.resume(sim);
+        }
+        CHECK(result.outcome == (innerFails ? Outcome::False : Outcome::True) && !sim.walking);
+        CHECK(innerFails || (std::abs(sim.y - (9 << 16)) < 1 << 12 && sim.personData[0xF0] == 1));
+    }
+}
+
 // A pre-route tree that moves the Sim (a seated Sim stands up) has the route planned again from
 // where it stands. One that leaves it in place keeps the route.
 void walksAreReplannedWhenThePreRouteTreeMovesTheSim() {
@@ -1842,6 +1899,7 @@ std::vector<Test> vmWalkingTests() {
         {"walks run the Along Route tree", walksRunTheAlongRouteTree},
         {"eye attractors go as far as the Sim sees", eyeAttractorsGoAsFarAsTheSimSees},
         {"goal checks count the route past a stair", goalChecksCountTheRoutePastAStair},
+        {"portals may route the Sim themselves", portalsMayRouteTheSimThemselves},
         {"walks are planned again when the pre-route tree moves the Sim", walksAreReplannedWhenThePreRouteTreeMovesTheSim},
         {"walks planned again keep their slot", walksPlannedAgainKeepTheirSlot},
         {"walks end with the post-route tree", walksEndWithThePostRouteTree},

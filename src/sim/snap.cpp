@@ -97,8 +97,10 @@ std::optional<SnapTarget> routingSlotTarget(const SimObject& owner, const slot::
         return std::nullopt;
     }
     SnapTarget target;
-    target.x = static_cast<std::int32_t>(std::lround(x * kFixedPoint));
-    target.y = static_cast<std::int32_t>(std::lround(y * kFixedPoint));
+    // Cut off, not rounded. A chair's side then lies just within the 0.02 tiles by which a route may
+    // end in the margin of a deep desk.
+    target.x = static_cast<std::int32_t>(x * kFixedPoint);
+    target.y = static_cast<std::int32_t>(y * kFixedPoint);
     target.level = owner.level;
     if ((slot.routingFlags & kFaceSlot) != 0) {
         target.facing = atBone ? boneSlotFacing(owner, *bone) : static_cast<std::int16_t>((owner.data[1] + slotFacing(slot)) & 7);
