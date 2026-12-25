@@ -412,10 +412,11 @@ void followLotGround(std::vector<float>& vertices, std::vector<std::uint32_t>& i
 } // namespace
 
 bool addImposter(PaintedTerrain& out, const std::filesystem::path& lotPackage, const nhood::LotDescription& lot,
-                 float zOffset, std::vector<std::string>& warnings, float* top, const std::map<std::string, Image>* pictures,
+                 float zOffset, std::vector<std::string>& warnings, float* top, const DrawnImposter* drawn,
                  std::vector<ImposterObject>* objects) {
     dbpf::Package package{lotPackage};
-    const auto imposter = readImposter(package, warnings);
+    const bool laidOut = drawn != nullptr && drawn->layout;
+    const auto imposter = laidOut ? drawn->layout : readImposter(package, warnings);
     if (!imposter) {
         return false;
     }
@@ -423,9 +424,9 @@ bool addImposter(PaintedTerrain& out, const std::filesystem::path& lotPackage, c
     // A bake replaces every texture of the lot's imposter, as the game's deletes the old ones before
     // it writes its own, so a picture the bake didn't make is not taken from the package.
     const auto texture = [&](const std::string& name) -> std::optional<std::uint32_t> {
-        if (pictures != nullptr) {
-            const auto it = pictures->find(name);
-            return it != pictures->end() ? std::optional(res.add(out, "picture " + name, it->second)) : std::nullopt;
+        if (drawn != nullptr) {
+            const auto it = drawn->pictures.find(name);
+            return it != drawn->pictures.end() ? std::optional(res.add(out, "picture " + name, it->second)) : std::nullopt;
         }
         return res.texture(out, imposter->prefix + name + "_txtr");
     };
@@ -484,7 +485,8 @@ bool addImposter(PaintedTerrain& out, const std::filesystem::path& lotPackage, c
     if (objects != nullptr) {
         // The objects hang under the imposter's root, so they move with it.
         const Transform place = Transform::at(tx, ty, tz, angle);
-        for (auto& object : readImposterObjects(package, warnings)) {
+        auto carried = laidOut ? drawn->objects : readImposterObjects(package, warnings);
+        for (auto& object : carried) {
             object.place = place * object.place;
             objects->push_back(std::move(object));
         }

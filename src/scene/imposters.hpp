@@ -49,14 +49,22 @@ struct ImposterObject {
 // Reads the objects of a lot package's imposter. Empty when it has none. Problems go to `warnings`.
 std::vector<ImposterObject> readImposterObjects(dbpf::Package& package, std::vector<std::string>& warnings);
 
+// An imposter NeoTS2 drew: its pictures, named as in Part::texture. When it laid the imposter out from
+// the lot itself, also that layout and the lot's objects, which stand in for the package's own.
+struct DrawnImposter {
+    std::map<std::string, Image> pictures;
+    std::optional<LotImposter> layout;
+    std::vector<ImposterObject> objects;
+};
+
 // Adds a lot's imposter (the "imposter" model and textures in its lot package) to the terrain's
 // imposters, placed where the neighborhood has the lot and lifted by `zOffset` (the game's
 // ImposterZOffset). Returns false when the lot has no imposter. Problems go to `warnings`. `top` gets
-// the height of the imposter's highest point. With `pictures` (a bake, named as in Part::texture) the
+// the height of the imposter's highest point. With `drawn` the
 // package's own textures are not used at all. `objects` gets the imposter's objects, placed with it.
 bool addImposter(PaintedTerrain& terrain, const std::filesystem::path& lotPackage, const nhood::LotDescription& lot,
                  float zOffset, std::vector<std::string>& warnings, float* top = nullptr,
-                 const std::map<std::string, Image>* pictures = nullptr, std::vector<ImposterObject>* objects = nullptr);
+                 const DrawnImposter* drawn = nullptr, std::vector<ImposterObject>* objects = nullptr);
 
 // Leaves out beach lot imposters' ground well under the water, where the neighborhood's sea bed is
 // drawn. It would show as a pale bar along the lot's edge.

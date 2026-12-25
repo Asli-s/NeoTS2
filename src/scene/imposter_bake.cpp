@@ -137,6 +137,23 @@ ImposterShot topShot(ImposterShot::Layer layer, const std::string& texture) {
     return shot;
 }
 
+// Makes a shot from the top camera's height see only a floor cut's slab, which reaches half the way to
+// the cuts below and above it.
+void seeSlab(ImposterShot& shot, float height, const std::vector<float>& cuts) {
+    const auto at = std::min_element(cuts.begin(), cuts.end(), [&](float a, float b) { return std::abs(a - height) < std::abs(b - height); });
+    float below = kMostSlabReach, above = kMostSlabReach;
+    if (at != cuts.end()) {
+        if (at != cuts.begin()) {
+            below = std::min(kMostSlabReach, (*at - *(at - 1)) / 2);
+        }
+        if (at + 1 != cuts.end()) {
+            above = std::min(kMostSlabReach, (*(at + 1) - *at) / 2);
+        }
+    }
+    shot.nearPlane = kTopHeight - (height + above);
+    shot.farPlane = kTopHeight - (height - below);
+}
+
 } // namespace
 
 std::vector<float> imposterSliceHeights(const LotImposter& imposter) {
@@ -182,22 +199,19 @@ std::vector<ImposterShot> imposterShots(const LotImposter& imposter, const std::
             continue;
         }
         const float height = shot.target[2];
-        const auto at = std::min_element(sliceHeights.begin(), sliceHeights.end(),
-                                         [&](float a, float b) { return std::abs(a - height) < std::abs(b - height); });
-        float below = kMostSlabReach, above = kMostSlabReach;
-        if (at != sliceHeights.end()) {
-            if (at != sliceHeights.begin()) {
-                below = std::min(kMostSlabReach, (*at - *(at - 1)) / 2);
-            }
-            if (at + 1 != sliceHeights.end()) {
-                above = std::min(kMostSlabReach, (*(at + 1) - *at) / 2);
-            }
-        }
         shot.eye = {shot.target[0], shot.target[1], kTopHeight};
         shot.target[2] = 0;
-        shot.nearPlane = kTopHeight - (height + above);
-        shot.farPlane = kTopHeight - (height - below);
+        seeSlab(shot, height, sliceHeights);
         out.push_back(std::move(shot));
+    }
+    return out;
+}
+
+std::vector<ImposterShot> imposterCutShots(const std::vector<float>& cuts) {
+    std::vector<ImposterShot> out;
+    for (const float height : cuts) {
+        out.push_back(topShot(ImposterShot::Layer::Floors, {}));
+        seeSlab(out.back(), height, cuts);
     }
     return out;
 }

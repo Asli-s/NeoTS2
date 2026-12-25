@@ -582,6 +582,9 @@ std::string Game::saveLot(bool writeLot) {
                                     counts.archivesLeftOut, newClothes));
         // Nothing left to ask about on leaving.
         lotRan_ = false;
+        if (writeLot) {
+            noteLotImposter(buyHand_.changedLot());
+        }
         buyHand_.lotSaved();
         hoodSavedInLot_ = true;
         return {};

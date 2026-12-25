@@ -709,8 +709,8 @@ void Game::leaveLot() {
     if (audio_ && options_.shot.empty()) {
         audio_->enterMusic(ts2::audio::Music::Neighborhood);
     }
-    if (hoodHighImposters() != highImposters_) {
-        startImposterBaker(!highImposters_);
+    if (hoodHighImposters() != highImposters_ || imposterToRedraw_) {
+        startImposterBaker(hoodHighImposters());
     }
     if (hoodWaterStale()) {
         refreshNeighborhood();

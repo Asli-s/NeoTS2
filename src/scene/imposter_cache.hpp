@@ -1,7 +1,8 @@
-// High lot imposter pictures kept between runs, a file per lot in NeoTS2's cache folder (never in the
+// Lot imposters NeoTS2 drew itself, kept between runs, a file per lot in its cache folder (never in the
 // saves).
 #pragma once
 
+#include "scene/imposters.hpp"
 #include "scene/scene.hpp"
 
 #include <cstdint>
@@ -29,11 +30,20 @@ std::optional<ImposterCacheKey> imposterCacheKey(const std::filesystem::path& lo
 // The file a lot's pictures are kept in: <cache>/<lot package's name>.neoimposter.
 std::filesystem::path imposterCacheFile(const std::filesystem::path& cacheFolder, const std::filesystem::path& lotPackage);
 
-// Reads a lot's pictures (DXT5 blocks, by texture name), when the file holds them for `key`. Nullopt
-// when it is missing, made for something else, or broken.
-std::optional<std::map<std::string, Image>> readImposterCache(const std::filesystem::path& file, const ImposterCacheKey& key);
+// Reads a lot's imposter (its pictures as DXT5 blocks), when the file holds it for `key`. Nullopt when
+// it is missing, made for something else, or broken.
+std::optional<DrawnImposter> readImposterCache(const std::filesystem::path& file, const ImposterCacheKey& key);
 
-// Writes a lot's pictures, each with its DXT5 blocks, replacing the file whole. False when it can't.
-bool writeImposterCache(const std::filesystem::path& file, const ImposterCacheKey& key, const std::map<std::string, Image>& pictures);
+// Writes a lot's imposter, each picture with its DXT5 blocks, replacing the file whole. False when it
+// can't.
+bool writeImposterCache(const std::filesystem::path& file, const ImposterCacheKey& key, const DrawnImposter& drawn);
+
+// Notes in the cache folder that a lot was changed and saved, so the imposter its package holds shows it
+// as it was before. The note counts until the package gets another imposter, as when the original game
+// saves the lot.
+void noteImposterOutdated(const std::filesystem::path& cacheFolder, const std::filesystem::path& lotPackage);
+// Whether a lot's imposter has to be laid out from the lot itself: it is noted as outdated, or the
+// package holds none though the lot has been entered.
+bool imposterOutdated(const std::filesystem::path& cacheFolder, const std::filesystem::path& lotPackage);
 
 } // namespace ts2::scene

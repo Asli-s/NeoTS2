@@ -651,6 +651,29 @@ std::filesystem::path Game::imposterCache(const std::filesystem::path& hood, boo
     return poolStylePonds ? folder / "RealisticWater" : folder;
 }
 
+// The folder the imposters of lots saved with changes are kept in when the High option is off.
+std::filesystem::path Game::redrawnImposters(const std::filesystem::path& hood) const {
+    return imposterCache(hood, false) / "Redrawn";
+}
+
+// The lot being played was just saved. When it `changed`, or was never drawn, its imposter is drawn from
+// it once the neighborhood shows again.
+void Game::noteLotImposter(bool changed) {
+    const auto folder = redrawnImposters(openFolder_);
+    if (changed) {
+        ts2::scene::noteImposterOutdated(folder, lotFile_);
+    }
+    const auto& lots = hood_.stats.imposterLots;
+    const auto at = std::find_if(lots.begin(), lots.end(), [&](const auto& lot) { return lot.lot.id == enteredLot_; });
+    if (at == lots.end() || (!changed && at->redraw) || !ts2::scene::imposterOutdated(folder, lotFile_)) {
+        return;
+    }
+    auto& lot = hood_.stats.imposterLots[static_cast<std::size_t>(at - lots.begin())];
+    lot.redraw = true;
+    lot.drawn = false;
+    imposterToRedraw_ = true;
+}
+
 // Lets the imposters' baker go on a thread of its own, as it waits for its work in flight and its asset
 // reader takes a while to let go. Bakers let go earlier that are done are forgotten.
 void Game::freeImposterBaker() {
@@ -662,22 +685,80 @@ void Game::freeImposterBaker() {
 }
 
 // Starts drawing the open neighborhood's High lot imposters (or putting the game's own pictures back)
-// for the lots whose imposters aren't so yet, and makes `high` what they are becoming.
+// for the lots whose imposters aren't so yet, and those of lots changed since they were drawn. Makes
+// `high` what they are becoming.
 void Game::startImposterBaker(bool high) {
     freeImposterBaker();
     highImposters_ = high;
+    imposterToRedraw_ = false;
     std::vector<app::ImposterBaker::Lot> lots;
     for (const auto& lot : hood_.stats.imposterLots) {
-        if (lot.high != high) {
-            lots.push_back({lot.lot, lot.file});
+        if (lot.redraw ? !lot.drawn || lot.high != high : !lot.empty && lot.high != high) {
+            lots.push_back({lot.lot, lot.file, lot.redraw});
         }
     }
     if (!lots.empty()) {
         // As the neighborhood shown was built, which a change of Water builds again.
         const bool ponds = liveHoodPonds(hoodSea_, hoodPonds_);
-        imposterBaker_ = std::make_unique<app::ImposterBaker>(install_, renderer_, imposterCache(openFolder_, ponds), std::move(lots), hood_.stats.imposterZOffset,
-                                                              high, ponds, hood_.stats.season);
+        imposterBaker_ = std::make_unique<app::ImposterBaker>(install_, renderer_, ts2::scene::ImposterFolders{imposterCache(openFolder_, ponds), redrawnImposters(openFolder_)},
+                                                              std::move(lots), hood_.stats.imposterZOffset, high, ponds, hood_.stats.season);
     }
+}
+
+// A lot's new imposter shows: the models it carries, its highlight and its plumbob follow.
+void Game::showRedrawnLot(app::ImposterBaker::Baked& baked) {
+    auto& scene = hood_.scene;
+    const auto footprint = std::find_if(hood_.stats.lotFootprints.begin(), hood_.stats.lotFootprints.end(), [&](const auto& f) { return f.id == baked.lot; });
+    if (footprint == hood_.stats.lotFootprints.end() || !scene.terrain) {
+        return;
+    }
+    for (auto& instance : scene.instances) {
+        if (instance.imposterLot == baked.lot && instance.name != ts2::scene::kNeighborhoodPondsName) {
+            instance.hidden = true;
+        }
+    }
+    if (footprint->placeholder >= 0 && static_cast<std::size_t>(footprint->placeholder) < scene.instances.size()) {
+        scene.instances[static_cast<std::size_t>(footprint->placeholder)].hidden = true;
+        footprint->placeholder = -1;
+    }
+    const std::size_t first = scene.instances.size();
+    app::appendScene(scene, std::move(*baked.objects), ts2::scene::Transform{});
+    // Its plumbob floats as far over the new top.
+    const auto before = footprint->effectAnchor;
+    const float over = before[2] - footprint->top;
+    footprint->top = baked.top;
+    footprint->effectAnchor[2] = baked.top + over;
+    if (footprint->hasImposter) {
+        hood_.plumbobs.move(before, footprint->effectAnchor);
+    } else {
+        footprint->hasImposter = true;
+        ++hood_.stats.imposters;
+        if (hood_.effects) {
+            ts2::scene::SceneBuilder builder(*assets_.get());
+            ts2::scene::NeighborhoodPlumbobs plumbobs;
+            app::addLotPlumbobs(builder, *hood_.effects, *footprint, plumbobs);
+            const std::size_t at = scene.instances.size();
+            app::appendScene(scene, std::move(builder.scene()), ts2::scene::Transform{});
+            hood_.plumbobs.append(std::move(plumbobs), at);
+        }
+        app::showPlumbobs(openFolder_, hood_.stats, hood_.plumbobs);
+    }
+    renderer_.addMaterials(scene);
+    renderer_.addMeshes(scene);
+    for (std::size_t i = first; i < scene.instances.size(); ++i) {
+        renderer_.setInstance(scene, i);
+    }
+    if (footprint->highlight >= 0 && static_cast<std::size_t>(footprint->highlight) < scene.instances.size()) {
+        const auto mesh = static_cast<std::size_t>(scene.instances[static_cast<std::size_t>(footprint->highlight)].mesh);
+        if (mesh < scene.meshes.size() && !scene.meshes[mesh].primitives.empty()) {
+            auto highlight = ts2::scene::lotHighlightMesh(*scene.terrain, *footprint, scene.meshes[mesh].primitives.front().material, false);
+            if (!highlight.primitives.empty()) {
+                scene.meshes[mesh] = std::move(highlight);
+                renderer_.replaceMeshes(scene, {mesh});
+            }
+        }
+    }
+    showHoodInstances();
 }
 
 // Moves the imposters' baking on between neighborhood frames, showing each lot as it is done. It
@@ -692,9 +773,13 @@ void Game::stepImposterBaker() {
         // A lot's textures come uploaded ahead, so only its parts go up here.
         ts2::scene::replaceImposter(*hood_.scene.terrain, done.lot, std::move(done.imposter));
         renderer_.addImposters(hood_.scene, std::move(done.textures));
+        if (done.objects) {
+            showRedrawnLot(done);
+        }
         for (auto& lot : hood_.stats.imposterLots) {
             if (lot.lot.id == done.lot) {
                 lot.high = highImposters_;
+                lot.drawn = lot.redraw;
             }
         }
     }

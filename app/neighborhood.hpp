@@ -56,11 +56,11 @@ std::set<std::uint32_t> choosersWithoutPlus(const std::filesystem::path& folder)
 // Adds a neighborhood (its own package, see scene::addNeighborhood) to the scene with the install's paint
 // rules, lighting, road materials, imposter lift and object catalog, and its decorations' ground decals.
 // `variantSeed` fixes the ground's texture variants and decal picks. It is lit by day or night as saved,
-// and `times` gets both looks. Imposters take the High pictures kept in `highImposters` when given.
+// and `times` gets both looks. Lots take the imposters kept in the `imposters` folders.
 ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& builder, const std::filesystem::path& install,
                                                      const std::filesystem::path& hoodPackage, ts2::content::EffectsFiles& effects,
                                                      std::optional<std::uint32_t> variantSeed = std::nullopt,
-                                                     NeighborhoodTimes* times = nullptr, const std::filesystem::path& highImposters = {});
+                                                     NeighborhoodTimes* times = nullptr, const ts2::scene::ImposterFolders& imposters = {});
 
 // Not in the original game: how bright the pool-style sea is in the look shown now, by day 1 and less
 // at night, from how the light map lights flat ground (see scene::PaintedTerrain::seaLight).

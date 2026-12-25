@@ -5,6 +5,7 @@
 #include "formats/nhood_objects.hpp"
 #include "formats/nhood_paint_rules.hpp"
 #include "formats/nhood_terrain.hpp"
+#include "scene/imposters.hpp"
 #include "scene/neighborhood_lighting.hpp"
 #include "scene/neighborhood_paint.hpp"
 #include "scene/builder.hpp"
@@ -62,6 +63,14 @@ struct SlotEffect {
     std::vector<std::array<float, 3>> path;  // the points in the world a car's effect drives along, none for others
 };
 
+// Where the lot imposters NeoTS2 drew are kept. `high` is the High option's, empty when it is off.
+// `redrawn` keeps those of lots saved since their packages got an imposter, and the notes of which lots
+// these are.
+struct ImposterFolders {
+    std::filesystem::path high;
+    std::filesystem::path redrawn;
+};
+
 struct NeighborhoodSceneStats {
     std::uint32_t width = 0, height = 0;  // tiles
     float seaLevel = 0;
@@ -80,12 +89,14 @@ struct NeighborhoodSceneStats {
     std::vector<SlotEffect> slotEffects;  // filled by whoever plays them: the decorations' effects and the cars
     EffectModels effectModels;            // the instances those effects' models are drawn by
     std::vector<LotFootprint> lotFootprints;
-    // The lots shown as their imposters: their place, their lot package, and whether High pictures
-    // were found for them.
+    // The lots shown as their imposters, and those with a package that holds none.
     struct ImposterLot {
         nhood::LotDescription lot;
         std::filesystem::path file;
-        bool high = false;
+        bool high = false;    // shows High pictures
+        bool redraw = false;  // its imposter is laid out from the lot itself (see imposterOutdated)
+        bool drawn = false;   // and shown so already
+        bool empty = false;   // the package has none, as for a lot never entered
     };
     std::vector<ImposterLot> imposterLots;
     float imposterZOffset = 0;
@@ -105,13 +116,16 @@ std::array<float, 4> groundBesideRoads(const LotFootprint& lot);
 // A lot's footprint as addNeighborhood places it, before its imposter and highlights are added.
 LotFootprint lotFootprint(const nhood::LotDescription& lot);
 
+// Adds the models a lot's imposter carries, as addNeighborhood adds them.
+void placeImposterObjects(SceneBuilder& builder, const std::vector<ImposterObject>& objects, std::uint32_t lot);
+
 // A lot placed in an already built neighborhood scene, made as addNeighborhood makes each lot. Its
 // imposter's parts go into `parts` (for replaceImposter). The models its imposter carries and its
 // highlight, or a placeholder when it has no imposter, go into `builder`'s scene, and the footprint
 // numbers them there. `ground` is the neighborhood's ground with the lot placed.
 struct AddedLot {
     LotFootprint footprint;
-    std::optional<NeighborhoodSceneStats::ImposterLot> imposter;  // none when it shows no imposter
+    std::optional<NeighborhoodSceneStats::ImposterLot> imposter;  // none without a package of its own to show
 };
 AddedLot addPlacedLot(SceneBuilder& builder, PaintedTerrain& parts, const PaintedTerrain& ground, const std::filesystem::path& file,
                       const nhood::LotDescription& lot, float imposterZOffset, std::vector<std::string>& warnings);
@@ -120,14 +134,14 @@ AddedLot addPlacedLot(SceneBuilder& builder, PaintedTerrain& parts, const Painte
 // own package: <hood>_Neighborhood.package, or a sub-neighborhood's such as <hood>_University001.package.
 // Its lots' packages are in the Lots folder beside it. Lots show as imposters lifted by
 // `imposterZOffset` (Neighborhood.ini's ImposterZOffset), plants and decorations as the models the object catalog `objectTypes` names. The
-// ground's texture variants change on every load as in the game, unless `variantSeed` fixes them. With a
-// `highImposters` folder, imposters take the up-to-date High pictures kept there (see imposter_cache.hpp).
+// ground's texture variants change on every load as in the game, unless `variantSeed` fixes them. Lots
+// take the up-to-date imposters kept in the `imposters` folders (see imposter_cache.hpp).
 NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesystem::path& package,
                                        const nhood::PaintRules& rules, const NeighborhoodLight& light,
                                        const std::map<std::string, std::string>& roadTextures, float imposterZOffset,
                                        const std::map<std::uint32_t, content::NeighborhoodObjectType>& objectTypes,
                                        std::optional<std::uint32_t> variantSeed = std::nullopt,
-                                       const std::filesystem::path& highImposters = {});
+                                       const ImposterFolders& imposters = {});
 
 // A neighborhood's ground painted again after its heights or roads changed (a lot was moved), as
 // addNeighborhood paints it, to take the place of these parts of the PaintedTerrain it built.

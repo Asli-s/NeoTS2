@@ -32,6 +32,9 @@ struct ImposterShot {
 // Each slice is a slab reaching halfway to the next height below and above, at most half a tile, as
 // the game draws it.
 std::vector<ImposterShot> imposterShots(const LotImposter& imposter, const std::vector<float>& sliceHeights);
+// A shot straight down at each floor cut of a lot over the top camera's whole square, for finding where
+// the cut shows anything (see ImposterCut). `cuts` are all its cuts' heights, lowest first.
+std::vector<ImposterShot> imposterCutShots(const std::vector<float>& cuts);
 
 // The heights an imposter's floor slices lie at, lowest first. The game also cuts at heights that
 // hold no slice (each wall's bottom and top, and every tile up from the ground), which changes a

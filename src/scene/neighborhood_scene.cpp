@@ -326,7 +326,7 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
                                        const nhood::PaintRules& rules, const NeighborhoodLight& light,
                                        const std::map<std::string, std::string>& roadTextures, float imposterZOffset,
                                        const std::map<std::uint32_t, content::NeighborhoodObjectType>& objectTypes,
-                                       std::optional<std::uint32_t> variantSeed, const std::filesystem::path& highImposters) {
+                                       std::optional<std::uint32_t> variantSeed, const ImposterFolders& kept) {
     dbpf::Package package{hoodPackage};
     const std::filesystem::path neighborhood = hoodPackage.parent_path();
     std::optional<nhood::Terrain> terrain;
@@ -524,20 +524,26 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
         }
         try {
             float top = -std::numeric_limits<float>::infinity();
-            std::optional<std::map<std::string, Image>> pictures;
-            if (!highImposters.empty()) {
-                if (const auto key = imposterCacheKey(file, stats.season)) {
-                    pictures = readImposterCache(imposterCacheFile(highImposters, file), *key);
-                }
+            NeighborhoodSceneStats::ImposterLot shown{lot, file};
+            shown.redraw = !kept.redrawn.empty() && imposterOutdated(kept.redrawn, file);
+            const auto key = imposterCacheKey(file, stats.season);
+            const auto readFrom = [&](const std::filesystem::path& folder) -> std::optional<DrawnImposter> {
+                auto read = key && !folder.empty() ? readImposterCache(imposterCacheFile(folder, file), *key) : std::nullopt;
+                return read && read->layout.has_value() == shown.redraw ? std::move(read) : std::nullopt;
+            };
+            auto keptDrawing = readFrom(kept.high);
+            shown.high = keptDrawing.has_value();
+            if (!keptDrawing && shown.redraw) {
+                keptDrawing = readFrom(kept.redrawn);
             }
+            shown.drawn = keptDrawing && shown.redraw;
             std::vector<std::string> problems;
-            const bool added = addImposter(out, file, lot, imposterZOffset, problems, &top, pictures ? &*pictures : nullptr, &imposterObjects);
+            const bool added = addImposter(out, file, lot, imposterZOffset, problems, &top, keptDrawing ? &*keptDrawing : nullptr, &imposterObjects);
             for (auto& problem : problems) {
                 assets.warnings.push_back(std::move(problem));
             }
             if (added) {
                 ++stats.imposters;
-                stats.imposterLots.push_back({lot, file, pictures.has_value()});
                 stats.lotFootprints.back().hasImposter = true;
                 imposterObjectLots.resize(imposterObjects.size(), lot.id);
                 // An imposter with no usable vertex keeps the lot's own height.
@@ -548,7 +554,9 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
             } else {
                 stats.lotFootprints.back().placeholder =
                     addLotHighlight(builder, out, stats.lotFootprints.back(), placeholderMaterial(builder, placeholderMaterials, lot.type), 0);
+                shown.empty = true;
             }
+            stats.imposterLots.push_back(std::move(shown));
         } catch (const std::exception& ex) {
             assets.warnings.push_back(file.filename().string() + ": " + ex.what());
         }
@@ -751,6 +759,18 @@ LotFootprint lotFootprint(const nhood::LotDescription& lot) {
     return f;
 }
 
+void placeImposterObjects(SceneBuilder& builder, const std::vector<ImposterObject>& objects, std::uint32_t lot) {
+    for (const auto& object : objects) {
+        const std::string model = builder.seasonModel(object.model);
+        const int mesh = builder.model(model, builder.seasonMaterials(object.overrides));
+        if (Instance* placed = builder.place(mesh, model, object.place)) {
+            placed->litOutdoors = true;
+            placed->imposterLot = lot;
+            builder.markSeasonal(*placed, object.overrides);
+        }
+    }
+}
+
 AddedLot addPlacedLot(SceneBuilder& builder, PaintedTerrain& parts, const PaintedTerrain& ground, const std::filesystem::path& file,
                       const nhood::LotDescription& lot, float imposterZOffset, std::vector<std::string>& warnings) {
     AddedLot added{lotFootprint(lot), std::nullopt};
@@ -764,7 +784,6 @@ AddedLot addPlacedLot(SceneBuilder& builder, PaintedTerrain& parts, const Painte
             float top = -std::numeric_limits<float>::infinity();
             if (addImposter(parts, file, lot, imposterZOffset, warnings, &top, nullptr, &objects)) {
                 f.hasImposter = true;
-                added.imposter = NeighborhoodSceneStats::ImposterLot{lot, file, false};
                 if (std::isfinite(top)) {
                     f.top = top;
                     f.effectAnchor[2] = top + kEffectAboveLot;
@@ -772,6 +791,8 @@ AddedLot addPlacedLot(SceneBuilder& builder, PaintedTerrain& parts, const Painte
             } else {
                 f.placeholder = addLotHighlight(builder, ground, f, placeholderMaterial(builder, placeholderMaterials, lot.type), 0);
             }
+            added.imposter = NeighborhoodSceneStats::ImposterLot{lot, file};
+            added.imposter->empty = !f.hasImposter;
         } catch (const std::exception& ex) {
             warnings.push_back(file.filename().string() + ": " + ex.what());
         }
@@ -784,15 +805,7 @@ AddedLot addPlacedLot(SceneBuilder& builder, PaintedTerrain& parts, const Painte
     with.normals = ground.normals;
     with.imposters = parts.imposters;
     f.highlight = addLotHighlight(builder, with, f, highlightMaterial(builder, highlightMaterials, lot.type), kGroundHighlightLift);
-    for (const auto& object : objects) {
-        const std::string model = builder.seasonModel(object.model);
-        const int mesh = builder.model(model, builder.seasonMaterials(object.overrides));
-        if (Instance* placed = builder.place(mesh, model, object.place)) {
-            placed->litOutdoors = true;
-            placed->imposterLot = lot.id;
-            builder.markSeasonal(*placed, object.overrides);
-        }
-    }
+    placeImposterObjects(builder, objects, lot.id);
     return added;
 }
 

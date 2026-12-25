@@ -255,7 +255,11 @@ std::string Game::moveHouse(std::uint32_t lot) {
             writer.add(pictureFile, ts2::dbpf::writeImage(*pictures), ts2::content::SaveTarget::Replace);
         }
         writer.remove(file);
+        const bool outdated = ts2::scene::imposterOutdated(redrawnImposters(openFolder_), file);
         writer.commit();
+        if (outdated) {
+            ts2::scene::noteImposterOutdated(redrawnImposters(catalog), catalog / ts2::sim::catalogHouseName(number));
+        }
         if (moved) {
             forgetUnsavedFamilyPictures({moved->family});
         }

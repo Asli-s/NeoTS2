@@ -53,6 +53,7 @@
 #include "scene/instance_merge.hpp"
 #include "scene/imposter_bake.hpp"
 #include "scene/imposter_cache.hpp"
+#include "scene/imposter_layout.hpp"
 #include "scene/sim_subdivide.hpp"
 #include "scene/lit_ground.hpp"
 #include "scene/rig.hpp"
@@ -6315,22 +6316,41 @@ void imposterCacheKeepsPicturesForTheirPackage() {
         page.rgba[i] = 200;
         page.rgba[i + 3] = 255;
     }
-    auto pictures = compressedImposterPictures({{"walls_0", page}});
+    DrawnImposter drawn;
+    drawn.pictures = compressedImposterPictures({{"walls_0", page}});
+    const auto& pictures = drawn.pictures;
     CHECK(pictures.at("walls_0").blockFormat == 8 && pictures.at("walls_0").blockLevels.at(0).size() == 2 * 16 && pictures.at("walls_0").rgba.empty());
     const ImposterCacheKey key{1234, 5678, 35};
-    CHECK(writeImposterCache(file, key, pictures));
+    CHECK(writeImposterCache(file, key, drawn));
     const auto read = readImposterCache(file, key);
-    CHECK(read && read->size() == 1 && read->at("walls_0").width == 8 && read->at("walls_0").blockLevels == pictures.at("walls_0").blockLevels);
+    CHECK(read && !read->layout && read->pictures.size() == 1 && read->pictures.at("walls_0").width == 8 &&
+          read->pictures.at("walls_0").blockLevels == pictures.at("walls_0").blockLevels);
     // Made from another state of the package.
     CHECK(!readImposterCache(file, {1234, 5679}));
     // Cut short.
     fs::resize_file(file, fs::file_size(file) - 1);
     CHECK(!readImposterCache(file, key));
+    // With a layout of its own.
+    LotImposter::Part wall;
+    wall.texture = "walls_0";
+    wall.vertices.assign(21, 0.5f);
+    wall.indices = {0, 1, 2};
+    drawn.layout.emplace().parts = {wall};
+    drawn.objects = {{"stairsLOD90", {{"wood_brownLOD90", "woodLOD90"}}, Transform::at(3, 4, 5, 1)}};
+    CHECK(writeImposterCache(file, key, drawn));
+    const auto laidOut = readImposterCache(file, key);
+    CHECK(laidOut && laidOut->layout && laidOut->layout->parts.size() == 1 && laidOut->layout->parts[0].texture == "walls_0" &&
+          laidOut->layout->parts[0].vertices == wall.vertices && laidOut->layout->parts[0].indices == wall.indices);
+    CHECK(laidOut && laidOut->objects.size() == 1 && laidOut->objects[0].model == "stairsLOD90" && laidOut->objects[0].place.m == drawn.objects[0].place.m &&
+          laidOut->objects[0].overrides.size() == 1 && laidOut->objects[0].overrides[0].group == "woodLOD90");
+    // A corner that isn't there.
+    drawn.layout->parts[0].indices = {0, 1, 3};
+    CHECK(writeImposterCache(file, key, drawn) && !readImposterCache(file, key));
     // Asking for a huge picture.
     {
         std::ofstream out(file, std::ios::binary | std::ios::trunc);
         out.write("NEOIMPST", 8);
-        const std::uint32_t version = 4, count = 1;
+        const std::uint32_t version = 9, count = 1;
         out.write(reinterpret_cast<const char*>(&version), 4);
         out.write(reinterpret_cast<const char*>(&key.packageSize), 8);
         out.write(reinterpret_cast<const char*>(&key.packageTime), 8);
@@ -6347,6 +6367,43 @@ void imposterCacheKeepsPicturesForTheirPackage() {
     CHECK(!readImposterCache(file, key));
     std::error_code error;
     fs::remove_all(root, error);
+}
+
+void imposterTexturesArePackedLikeTheGames() {
+    using namespace ts2::scene;
+    RectPacker packer(128);
+    const auto first = packer.add(100, 20), second = packer.add(100, 20), third = packer.add(28, 128);
+    CHECK(first && second && *first == (std::array<int, 2>{0, 0}));
+    CHECK(second && ((*second)[1] == 20 || (*second)[0] == 100));
+    CHECK(!packer.add(129, 1) && !RectPacker(128).add(1, 129));
+    RectPacker full(16);
+    CHECK(full.add(16, 16) && !full.add(1, 1));
+    (void)third;
+}
+
+// A cut's picture gives a square of 4 by 4 tiles for each place it shows something, seen from both sides.
+void imposterSlicesCoverOnlyWhatShows() {
+    using namespace ts2::scene;
+    ImposterCut empty{1, {kImposterSide, kImposterSide, std::vector<std::uint8_t>(kImposterSide * kImposterSide * 4, 0)}};
+    CHECK(imposterSlices({empty}).empty());
+    ImposterCut cut = empty;
+    cut.height = 3;
+    // The bottom left tile, 2 texels a side.
+    cut.picture.rgba[(std::size_t{kImposterSide - 1} * kImposterSide) * 4 + 3] = 255;
+    const auto parts = imposterSlices({empty, cut});
+    CHECK(parts.size() == 1);
+    if (parts.size() != 1) {
+        return;
+    }
+    CHECK(parts[0].kind == PaintedTerrain::ImposterPart::Kind::Slice && parts[0].indices.size() == 12);
+    float most = 0;
+    for (std::size_t v = 0; v + 6 < parts[0].vertices.size(); v += 7) {
+        most = std::max({most, parts[0].vertices[v], parts[0].vertices[v + 1]});
+        CHECK(parts[0].vertices[v + 2] == 3);
+    }
+    CHECK(most == 4);
+    const auto shots = imposterCutShots({1, 3});
+    CHECK(shots.size() == 2 && shots[1].layer == ImposterShot::Layer::Floors && std::abs(shots[1].farPlane - (100 - 2.5f)) < 1e-3f);
 }
 
 // The imposter layers take the parts of a lot as the game tags them.
@@ -7098,6 +7155,8 @@ std::vector<Test> sceneTests() {
         {"imposter layers take the game's parts", imposterLayersTakeTheGamesParts},
         {"imposter pages finish as the game's do", imposterPagesFinishAsTheGamesDo},
         {"imposter cache keeps pictures for their package", imposterCacheKeepsPicturesForTheirPackage},
+        {"imposter textures are packed like the game's", imposterTexturesArePackedLikeTheGames},
+        {"imposter slices cover only what shows", imposterSlicesCoverOnlyWhatShows},
         {"neighborhood drift sways along its curve", hoodDriftSwaysAlongItsCurve},
         {"neighborhood drift wanders within its pulls", hoodDriftWandersWithinItsPulls},
         {"neighborhood drift refuses unusable effects", hoodDriftRefusesUnusableEffects},

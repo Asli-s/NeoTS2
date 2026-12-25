@@ -455,7 +455,8 @@ void Game::savePlacedLot(const std::string& name, std::uint8_t type) {
                                                  assets = assets_, imposterZOffset = hood_.stats.imposterZOffset, season = hood_.stats.season,
                                                  deepenSea = options_.smoothLotSkirts,
                                                  lock = options_.lock, hoodFolder = openFolder_, hoodFile = openPackage_,
-                                                 lotFile = lotFileOf(openFolder_, tool.id), data = moveLot_.data.get(), id = tool.id, spot = tool.spot,
+                                                 lotFile = lotFileOf(openFolder_, tool.id), redrawn = redrawnImposters(openFolder_),
+                                                 catalogRedrawn = redrawnImposters(options_.user / "LotCatalog"), data = moveLot_.data.get(), id = tool.id, spot = tool.spot,
                                                  size = tool.size, catalogLot = tool.catalogLot, household = tool.household,
                                                  objects = std::move(tool.householdObjects), name, type, hood = std::move(*tool.hood),
                                                  package = std::move(tool.package), install = install_, packTitles = firstLoadTexts().packTitles]() mutable {
@@ -534,7 +535,11 @@ void Game::savePlacedLot(const std::string& name, std::uint8_t type) {
             for (const auto& file : catalogFiles) {
                 writer.remove(file);
             }
+            const bool outdated = !size && ts2::scene::imposterOutdated(catalogRedrawn, catalogLot);
             writer.commit();
+            if (outdated) {
+                ts2::scene::noteImposterOutdated(redrawn, lotFile);
+            }
             // The placed lot is shown without building the neighborhood again.
             if (data->paints && built.columns > 0 && assets.valid()) {
                 if (deepenSea) {
@@ -558,6 +563,9 @@ void Game::savePlacedLot(const std::string& name, std::uint8_t type) {
                 std::vector<std::string> warnings;
                 auto& added = out.added.emplace();
                 added.lot = ts2::scene::addPlacedLot(builder, added.parts, ground, lotFile, description, imposterZOffset, warnings);
+                if (added.lot.imposter) {
+                    added.lot.imposter->redraw = outdated;
+                }
                 added.scene = std::move(builder.scene());
                 for (const auto& w : warnings) {
                     ts2::diag::warning(ts2::paths::utf8Text(lotFile.filename()) + ": " + w);
@@ -639,7 +647,7 @@ bool Game::showNewLot(app::MoveLotTool::Placed& placed) {
     }
     ++hood_.stats.lots;
     if (added.lot.imposter) {
-        ++hood_.stats.imposters;
+        hood_.stats.imposters += footprint.hasImposter ? 1 : 0;
         hood_.stats.imposterLots.push_back(std::move(*added.lot.imposter));
     }
     hood_.stats.lotFootprints.push_back(std::move(footprint));

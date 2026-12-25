@@ -1406,6 +1406,9 @@ private:
     // as the game does when a Lot View Option changes.
     void applyLotViewOptions();
     std::filesystem::path imposterCache(const std::filesystem::path& hood, bool poolStylePonds) const;
+    std::filesystem::path redrawnImposters(const std::filesystem::path& hood) const;
+    void noteLotImposter(bool changed);
+    void showRedrawnLot(app::ImposterBaker::Baked& baked);
     // Whether lots' ponds are drawn live over their imposters (see scene::addNeighborhoodPonds).
     static bool liveHoodPonds(bool sea, bool ponds) { return sea && ponds; }
     void startImposterBaker(bool high);
@@ -2184,6 +2187,7 @@ private:
     std::unique_ptr<app::ImposterBaker> imposterBaker_;
     std::vector<std::future<void>> imposterBakersFreeing_;
     bool highImposters_ = false;
+    bool imposterToRedraw_ = false;  // a lot was saved whose imposter isn't drawn yet
     // Whether the neighborhood view's imposters are High: with Lot Imposters High, or with Real
     // Houses, whose real neighbors would stand out among the game's own pictures.
     bool hoodHighImposters() {

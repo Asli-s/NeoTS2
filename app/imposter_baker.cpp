@@ -74,9 +74,9 @@ std::vector<std::uint8_t> wetTiles(const content::Lot& lot, int& side) {
 
 } // namespace
 
-ImposterBaker::ImposterBaker(std::filesystem::path install, render::IRenderer& renderer, std::filesystem::path cacheFolder, std::vector<Lot> lots,
+ImposterBaker::ImposterBaker(std::filesystem::path install, render::IRenderer& renderer, scene::ImposterFolders folders, std::vector<Lot> lots,
                              float zOffset, bool high, bool poolStylePonds, const scene::SeasonLook& season)
-    : install_(std::move(install)), renderer_(renderer), cacheFolder_(std::move(cacheFolder)), zOffset_(zOffset), high_(high), poolStylePonds_(poolStylePonds), season_(season) {
+    : install_(std::move(install)), renderer_(renderer), folders_(std::move(folders)), zOffset_(zOffset), high_(high), poolStylePonds_(poolStylePonds), season_(season) {
     if (renderer_.capabilities().threadedPrepare || !high_) {
         waiting_.assign(std::make_move_iterator(lots.begin()), std::make_move_iterator(lots.end()));
     }
@@ -96,8 +96,28 @@ bool ImposterBaker::done() const {
     return waiting_.empty() && !building_.valid() && !drawing_ && !finishing_.valid();
 }
 
+std::optional<ImposterBaker::Baked> ImposterBaker::placed(const Lot& lot, const scene::DrawnImposter* drawn) {
+    std::vector<std::string> warnings;
+    Baked baked{lot.lot.id, {}};
+    baked.top = lot.lot.elevation;
+    std::vector<scene::ImposterObject> objects;
+    if (!scene::addImposter(baked.imposter, lot.file, lot.lot, zOffset_, warnings, &baked.top, drawn, &objects)) {
+        return std::nullopt;
+    }
+    if (lot.redraw) {
+        if (!assets_) {
+            assets_ = std::make_unique<scene::Assets>(install_);
+        }
+        scene::SceneBuilder builder(*assets_);
+        builder.setSeason(season_);
+        scene::placeImposterObjects(builder, objects, lot.lot.id);
+        baked.objects = std::move(builder.scene());
+    }
+    return baked;
+}
+
 std::unique_ptr<ImposterBaker::Job> ImposterBaker::build(const Lot& lot) {
-    auto job = std::make_unique<Job>();
+    auto job = std::make_unique<Job>(high_ ? scene::kHighImposterSide : scene::kImposterSide);
     job->lot = lot;
     const auto key = scene::imposterCacheKey(lot.file, season_);
     if (!key) {
@@ -105,41 +125,41 @@ std::unique_ptr<ImposterBaker::Job> ImposterBaker::build(const Lot& lot) {
     }
     job->key = *key;
     std::vector<std::string> warnings;
-    if (!high_) {
-        Baked original{lot.lot.id, {}};
-        if (!scene::addImposter(original.imposter, lot.file, lot.lot, zOffset_, warnings)) {
-            return nullptr;
-        }
-        job->cached = std::move(original);
-        return job;
+    if (!high_ && !lot.redraw) {
+        job->cached = placed(lot, nullptr);
+        return job->cached ? std::move(job) : nullptr;
     }
     // Pictures already kept for the lot as it is now are used as they are.
-    if (auto kept = scene::readImposterCache(scene::imposterCacheFile(cacheFolder_, lot.file), *key)) {
-        Baked baked{lot.lot.id, {}};
-        if (!scene::addImposter(baked.imposter, lot.file, lot.lot, zOffset_, warnings, nullptr, &*kept)) {
+    if (const auto kept = scene::readImposterCache(scene::imposterCacheFile(folder(), lot.file), *key); kept && kept->layout.has_value() == lot.redraw) {
+        job->cached = placed(lot, &*kept);
+        return job->cached ? std::move(job) : nullptr;
+    }
+    std::optional<scene::LotImposter> imposter;
+    if (!lot.redraw) {
+        dbpf::Package package{lot.file};
+        imposter = scene::readImposter(package, warnings);
+        if (!imposter) {
             return nullptr;
         }
-        job->cached = std::move(baked);
-        return job;
-    }
-    dbpf::Package package{lot.file};
-    const auto imposter = scene::readImposter(package, warnings);
-    if (!imposter) {
-        return nullptr;
     }
     if (!assets_) {
         assets_ = std::make_unique<scene::Assets>(install_);
     }
     // Lit as the game lights a lot it draws an imposter from, walls up and every storey shown.
     scene::SceneBuilder builder(*assets_);
-    builder.setPoolStylePonds(poolStylePonds_);
+    // Pictures at the game's own size show the ponds as the game's do.
+    const bool poolStylePonds = high_ && poolStylePonds_;
+    builder.setPoolStylePonds(poolStylePonds);
     builder.setSeason(season_);
     auto saved = content::loadLot(lot.file);
     scene::useFallbackTypes(saved, *assets_);
     scene::addLot(builder, saved, lot.file);
     lightLot(*assets_, builder.scene(), saved, lot.file, kImposterLighting, false);
     scene::Scene& lotScene = builder.scene();
-    if (poolStylePonds_) {
+    if (lot.redraw) {
+        job->plan = scene::planImposter(*assets_, saved, lotScene, lot.lot.roadSides);
+    }
+    if (poolStylePonds) {
         job->wet = wetTiles(saved, job->wetSide);
         if (job->wetSide > 0) {
             scene::keepImposterCanvas(lotScene, [&job = *job](int x, int y) { return job.isWet(x, y); });
@@ -168,25 +188,36 @@ std::unique_ptr<ImposterBaker::Job> ImposterBaker::build(const Lot& lot) {
     }
     job->lotWidth = static_cast<int>(lotScene.lotSize[0]);
     job->lotDepth = static_cast<int>(lotScene.lotSize[1]);
-    job->shots = scene::imposterShots(*imposter, scene::imposterSliceHeights(*imposter));
+    if (job->plan) {
+        job->cutting = true;
+        job->shots = scene::imposterCutShots(job->plan->cuts);
+        for (const float height : job->plan->cuts) {
+            job->cuts.push_back({height, {}});
+        }
+    } else {
+        job->shots = scene::imposterShots(*imposter, scene::imposterSliceHeights(*imposter));
+    }
     job->gpu = renderer_.prepare(lotScene);
     return job;
 }
 
 ImposterBaker::Baked ImposterBaker::finish(std::unique_ptr<Job> job) {
-    Baked baked{job->lot.lot.id, {}};
     // Without a ground light map the bake has no terrain light map, as the game's drops it when the
     // lot's floor light map is missing.
     const scene::Image* groundLightMap = job->groundLightMap.width ? &job->groundLightMap : nullptr;
     if (job->wetSide > 0) {
         job->pages.makeTerrainOpaque([&job = *job](int x, int y) { return job.isWet(x, y); });
     }
-    auto pictures = scene::compressedImposterPictures(job->pages.finish(groundLightMap, job->lotWidth, job->lotDepth));
-    if (!scene::writeImposterCache(scene::imposterCacheFile(cacheFolder_, job->lot.file), job->key, pictures)) {
-        diag::warnOnce("High lot imposters: pictures could not be kept in " + diag::utf8(cacheFolder_));
+    scene::DrawnImposter drawn;
+    drawn.pictures = scene::compressedImposterPictures(job->pages.finish(groundLightMap, job->lotWidth, job->lotDepth));
+    if (job->plan) {
+        drawn.layout = std::move(job->plan->imposter);
+        drawn.objects = std::move(job->plan->objects);
     }
-    std::vector<std::string> warnings;
-    scene::addImposter(baked.imposter, job->lot.file, job->lot.lot, zOffset_, warnings, nullptr, &pictures);
+    if (!scene::writeImposterCache(scene::imposterCacheFile(folder(), job->lot.file), job->key, drawn)) {
+        diag::warnOnce("lot imposters: pictures could not be kept in " + diag::utf8(folder()));
+    }
+    auto baked = placed(job->lot, &drawn).value_or(Baked{job->lot.lot.id, {}});
     if (renderer_.capabilities().threadedPrepare) {
         baked.textures = renderer_.prepareImposterTextures(baked.imposter.imposterTextures);
     }
@@ -198,7 +229,7 @@ void ImposterBaker::takeFinished(std::vector<Baked>& out) {
         try {
             out.push_back(finishing_.get());
         } catch (const std::exception& ex) {
-            diag::warning(std::string("High lot imposters: a lot's pictures could not be finished: ") + ex.what());
+            diag::warning(std::string("lot imposters: a lot's pictures could not be finished: ") + ex.what());
         }
     }
 }
@@ -216,7 +247,7 @@ void ImposterBaker::takeBuilt(std::vector<Baked>& out) {
             }
         }
     } catch (const std::exception& ex) {
-        diag::warning(std::string("High lot imposters: a lot could not be built: ") + ex.what());
+        diag::warning(std::string("lot imposters: a lot could not be built: ") + ex.what());
     }
 }
 
@@ -247,8 +278,12 @@ void ImposterBaker::putDrawnShots(Job& job) {
     if (job.putting.valid()) {
         job.putting.get();
     }
-    job.putting = std::async(std::launch::async, [&job, drawn = std::move(drawn), pictures = std::move(pictures)] {
+    job.putting = std::async(std::launch::async, [&job, drawn = std::move(drawn), pictures = std::move(pictures)]() mutable {
         for (std::size_t i = 0; i < drawn.size(); ++i) {
+            if (job.cutting) {
+                job.cuts[drawn[i]].picture = std::move(pictures[i]);
+                continue;
+            }
             job.pages.put(job.shots[drawn[i]], pictures[i], scene::kImposterSupersample);
         }
     });
@@ -266,9 +301,10 @@ bool ImposterBaker::startShots(Job& job, std::chrono::steady_clock::time_point s
            (first || std::chrono::steady_clock::now() - started < budget)) {
         const std::size_t at = job.next++;
         const auto& shot = job.shots[at];
-        const auto rect = scene::texelRect(shot, job.pages.side());
-        const auto width = static_cast<unsigned>(std::max(0, rect.width())) * scene::kImposterSupersample;
-        const auto height = static_cast<unsigned>(std::max(0, rect.height())) * scene::kImposterSupersample;
+        const auto rect = scene::texelRect(shot, job.cutting ? scene::kImposterSide : job.pages.side());
+        const unsigned supersample = job.cutting ? 1 : scene::kImposterSupersample;
+        const auto width = static_cast<unsigned>(std::max(0, rect.width())) * supersample;
+        const auto height = static_cast<unsigned>(std::max(0, rect.height())) * supersample;
         if (width == 0 || height == 0) {
             continue;
         }
@@ -293,7 +329,7 @@ std::vector<ImposterBaker::Baked> ImposterBaker::step(std::chrono::nanoseconds b
         Job& job = *drawing_;
         putDrawnShots(job);
         if (!startShots(job, started, budget)) {
-            diag::warnOnce("High lot imposters: the renderer can't draw them");
+            diag::warnOnce("lot imposters: the renderer can't draw new ones");
             waiting_.clear();
             drawing_.reset();
             return out;
@@ -301,6 +337,17 @@ std::vector<ImposterBaker::Baked> ImposterBaker::step(std::chrono::nanoseconds b
         if (job.next >= job.shots.size() && job.pictures.empty() && !finishing_.valid() && (!job.putting.valid() || ready(job.putting))) {
             if (job.putting.valid()) {
                 job.putting.get();
+            }
+            if (job.cutting) {
+                // The slices are known now, so the real shots can start.
+                job.cutting = false;
+                job.next = 0;
+                auto& parts = job.plan->imposter.parts;
+                for (auto& part : scene::imposterSlices(job.cuts)) {
+                    parts.push_back(std::move(part));
+                }
+                job.shots = scene::imposterShots(job.plan->imposter, job.plan->cuts);
+                return out;
             }
             job.gpu = {};
             finishing_ = std::async(std::launch::async, [this, done = std::move(drawing_)]() mutable { return finish(std::move(done)); });

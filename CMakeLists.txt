@@ -559,6 +559,7 @@ add_library(ts2scene
     src/scene/round_roofs.cpp
     src/scene/imposters.cpp
     src/scene/imposter_bake.cpp
+    src/scene/imposter_layout.cpp
     src/scene/imposter_cache.cpp
     src/scene/lot_skirt.cpp
     src/scene/lot_snow.cpp

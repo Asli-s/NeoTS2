@@ -435,7 +435,7 @@ void addCars(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& effe
 ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& builder, const std::filesystem::path& install,
                                                      const std::filesystem::path& hoodPackage, ts2::content::EffectsFiles& effects,
                                                      std::optional<std::uint32_t> variantSeed, NeighborhoodTimes* times,
-                                                     const std::filesystem::path& highImposters) {
+                                                     const ts2::scene::ImposterFolders& imposters) {
     // The paint rules, from the newest product's NeighborhoodTerrain.ini.
     const auto ini = ts2::content::newestDataFile(ts2::content::findProducts(install), "Sys/NeighborhoodTerrain.ini");
     if (!ini) {
@@ -477,7 +477,7 @@ ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& b
     }
     auto stats = ts2::scene::addNeighborhood(builder, hoodPackage, ts2::nhood::parsePaintRules(text), light,
                                             ts2::content::neighborhoodRoadTextures(products), imposterZOffset,
-                                            ts2::content::neighborhoodObjectTypes(products), variantSeed, highImposters);
+                                            ts2::content::neighborhoodObjectTypes(products), variantSeed, imposters);
     addDecorationEffects(builder, effects, stats, variantSeed);
     addCars(builder, effects, hoodPackage, products, neighborhoodIni, stats, variantSeed);
     looks.day.sky = neighborhoodSky(builder, effects, false);
@@ -495,7 +495,7 @@ ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& b
         terrain->seaLight = seaLight(looks);
         // With pool-style ponds too, the lots' ponds are drawn live as the sea is, over their imposters.
         if (builder.poolStylePonds()) {
-            ts2::scene::addNeighborhoodPonds(builder, *terrain, stats.lotFootprints, hoodPackage.parent_path(), looks.atNight, !highImposters.empty());
+            ts2::scene::addNeighborhoodPonds(builder, *terrain, stats.lotFootprints, hoodPackage.parent_path(), looks.atNight, !imposters.high.empty());
         }
     }
     if (times != nullptr) {

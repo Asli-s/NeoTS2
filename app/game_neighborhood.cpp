@@ -142,12 +142,12 @@ app::FirstLoadTexts Game::firstLoadTexts() {
 
 std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::path& hoodPackage) {
     const std::filesystem::path folder = hoodPackage.parent_path();
-    const auto highImposters =
-        hoodHighImposters() ? imposterCache(folder, liveHoodPonds(realisticSea_, realisticPonds_)) : std::filesystem::path{};
+    const ts2::scene::ImposterFolders imposters{hoodHighImposters() ? imposterCache(folder, liveHoodPonds(realisticSea_, realisticPonds_)) : std::filesystem::path{},
+                                               redrawnImposters(folder)};
     std::set<std::uint32_t> drawnBefore = unsavedPictureFamilies(folder);
     return std::async(std::launch::async, [assets = assets_, install = install_, folder, hoodPackage, user = options_.user, seed = options_.seed,
                                                 lock = options_.lock, firstLoadTexts = firstLoadTexts(), drawnBefore = std::move(drawnBefore),
-                                                highImposters, poolStyleSea = realisticSea_, poolStylePonds = realisticPonds_, realisticSky = realisticSky_,
+                                                imposters, poolStyleSea = realisticSea_, poolStylePonds = realisticPonds_, realisticSky = realisticSky_,
                                                 smoothLotSkirts = options_.smoothLotSkirts,
                                                 &renderer = renderer_] {
         assets.get()->setRealisticSky(realisticSky);
@@ -167,7 +167,7 @@ std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::pat
         }
         b.effects = std::make_unique<ts2::content::EffectsFiles>(install);
         auto& effects = *b.effects;
-        b.stats = app::buildNeighborhood(builder, install, hoodPackage, effects, seed, &b.times, highImposters);
+        b.stats = app::buildNeighborhood(builder, install, hoodPackage, effects, seed, &b.times, imposters);
         app::addPlumbobs(builder, effects, folder, b.stats, b.plumbobs);
         b.scene = std::move(builder.scene());
         app::neighborhoodCamera(b.camera, install, b.stats);
