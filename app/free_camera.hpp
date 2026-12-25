@@ -212,20 +212,33 @@ public:
     // height above the pivot, at the point on the lot's floor that far along the view, facing the
     // same way. `toLot` and `fromLot` move points between the world and the lot's coordinates.
     void leave(Orbit& orbit, const std::function<Vec3(const Vec3&)>& toLot, const std::function<Vec3(const Vec3&)>& fromLot) const {
+        handOver(orbit, at_, rotate(turnNow_, {0, 1, 0}), pitch_, heading_, toLot, fromLot);
+    }
+    // The same for another view, from `from` along the unit vector `look`.
+    static void handOver(Orbit& orbit, const Vec3& from, const Vec3& look, const std::function<Vec3(const Vec3&)>& toLot,
+                         const std::function<Vec3(const Vec3&)>& fromLot) {
+        handOver(orbit, from, look, std::asin(std::clamp(look[2], -1.0f, 1.0f)), std::atan2(-look[0], look[1]), toLot, fromLot);
+    }
+
+    // The movement keys held: right, forward and up, each -1, 0 or 1.
+    Vec3 move{0, 0, 0};
+
+private:
+    static void handOver(Orbit& orbit, const Vec3& from, const Vec3& lookWorld, float pitch, float heading,
+                         const std::function<Vec3(const Vec3&)>& toLot, const std::function<Vec3(const Vec3&)>& fromLot) {
         if (!orbit.rig || orbit.rig->levels.empty()) {
             return;
         }
         constexpr float kDegrees = kPi / 180;
         const auto& closest = orbit.rig->levels.back();
-        const Vec3 eye = toLot(at_);
-        const float down = std::clamp(-pitch_ / kDegrees, closest.pitchMin, closest.pitchMax);
+        const Vec3 eye = toLot(from);
+        const float down = std::clamp(-pitch / kDegrees, closest.pitchMin, closest.pitchMax);
         const float sine = std::sin(down * kDegrees);
         const float distance = std::clamp(sine > 0 ? (eye[2] - orbit.pivotHeight) / sine : orbit.maxDistance, orbit.minDistance, orbit.maxDistance);
-        const Vec3 lookWorld = rotate(turnNow_, {0, 1, 0});
-        const Vec3 eyePlusLook = toLot({at_[0] + lookWorld[0], at_[1] + lookWorld[1], at_[2] + lookWorld[2]});
+        const Vec3 eyePlusLook = toLot({from[0] + lookWorld[0], from[1] + lookWorld[1], from[2] + lookWorld[2]});
         const Vec3 look = {eyePlusLook[0] - eye[0], eyePlusLook[1] - eye[1], eyePlusLook[2] - eye[2]};
         const Vec3 target = fromLot({eye[0] + look[0] * distance, eye[1] + look[1] * distance, 0});
-        const float yaw = wrapAngle(heading_ - kPi / 2);
+        const float yaw = wrapAngle(heading - kPi / 2);
         const float least = ts2::camera::pitchAt(*orbit.rig, distance, 0), most = ts2::camera::pitchAt(*orbit.rig, distance, 1);
         orbit.pitchBlend = orbit.pitchBlendGoal = most > least ? (std::clamp(down, least, most) - least) / (most - least) : 0;
         orbit.target = target;
@@ -237,10 +250,6 @@ public:
         orbit.previous.reset();
     }
 
-    // The movement keys held: right, forward and up, each -1, 0 or 1.
-    Vec3 move{0, 0, 0};
-
-private:
     struct Ease {
         float steps = 1, least = 0;
     };

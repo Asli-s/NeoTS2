@@ -16,6 +16,7 @@
 #include "formats/weather.hpp"
 #include "sim/animation.hpp"
 #include "sim/boxed.hpp"
+#include "sim/camera_command.hpp"
 #include "sim/cutscene.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/look_at.hpp"
@@ -2554,6 +2555,16 @@ public:
     void setCameraPoint(CameraPoint point) { cameraPoint_ = std::move(point); }
     const CameraPoint& cameraPoint() const { return cameraPoint_; }
 
+    // What scripts asked of the player's view, oldest first. The app takes them each frame.
+    void askCamera(CameraCommand command) {
+        constexpr std::size_t kMost = 16;  // with no app to take them, only the latest are kept
+        if (cameraCommands_.size() >= kMost) {
+            cameraCommands_.erase(cameraCommands_.begin());
+        }
+        cameraCommands_.push_back(command);
+    }
+    std::vector<CameraCommand> takeCameraCommands() { return std::exchange(cameraCommands_, {}); }
+
     // Where the game's cutscenes are read from. Without it the Cinematic primitive plays none.
     void setCutsceneScenes(CutsceneScenes scenes) { cutsceneScenes_ = std::move(scenes); }
     const CutsceneScenes& cutsceneScenes() const { return cutsceneScenes_; }
@@ -2986,6 +2997,7 @@ private:
     double clockMs_ = 0;
     std::uint64_t ticks_ = 0;
     std::optional<double> eventMs_;
+    std::vector<CameraCommand> cameraCommands_;
     CutsceneScenes cutsceneScenes_;
     std::optional<Cutscene> cutscene_;
     std::uint32_t cutscenes_ = 0;

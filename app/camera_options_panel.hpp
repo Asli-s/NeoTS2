@@ -35,6 +35,8 @@ public:
     static constexpr const char* kEventCameras = "CameraSpecialEventEnabled";
     // Neighborhood Camera Drift: whether the neighborhood camera drifts while the mouse and keys rest.
     static constexpr const char* kDrift = "CameraDriftCamEnabled";
+    // Picture In Picture: whether scripts may open the small window that shows a second view.
+    static constexpr const char* kLivePicture = "livePIP";
 
 private:
     void showChoices();

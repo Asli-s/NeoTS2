@@ -1634,17 +1634,21 @@ std::optional<bool> Execution::messageDialog(const bhav::Instruction& in, Frame&
     return std::nullopt;
 }
 
-// Camera Control: true at once while the camera is busy. Otherwise it marks the camera busy
-// (Camera Busy := bytes 4-5, or temp 0 with byte 8 bit 0x20) and waits a tick. Then, with the
-// stack object off the lot it is true, else it waits one more tick and is true. The camera
-// doesn't move yet.
+// Camera Control: true at once while Camera Busy counts down. Otherwise Camera Busy becomes bytes 0-1
+// (temp 0 with flag 0x20) and it waits a tick. Then the speed goes to normal, unless flag 0x40 is
+// set, and by the flags in byte 4 the view goes to the stack object (0x08), the picture-in-picture
+// window shows it (0x01) or that window closes (neither). A tick later it is true. Byte 3 is the zoom
+// the view takes, which the window alone doesn't change. With the stack object off the lot the window
+// closes and it is true at once.
 std::optional<bool> Execution::cameraControl(const bhav::Instruction& in, Frame& f) {
+    constexpr std::uint8_t kShow = 0x01, kGo = 0x08, kBusyFromTemp = 0x20, kKeepSpeed = 0x40;
     const auto& o = in.operands;
+    const std::uint8_t flags = o[4];
     if (f.cameraStep == 0) {
         if (globals_[global::kCameraBusy] != 0) {
             return true;
         }
-        globals_[global::kCameraBusy] = (o[8] & 0x20) ? thread_.temps[0] : static_cast<std::int16_t>(o[4] | o[5] << 8);
+        globals_[global::kCameraBusy] = (flags & kBusyFromTemp) ? thread_.temps[0] : static_cast<std::int16_t>(o[0] | o[1] << 8);
         globals_[global::kCameraStarted] = 1;
         f.cameraStep = 1;
         return std::nullopt;
@@ -1655,10 +1659,21 @@ std::optional<bool> Execution::cameraControl(const bhav::Instruction& in, Frame&
             f.cameraStep = 0;
             throw Stop{Outcome::Error, "stack object does not exist", std::to_string(stackObject())};
         }
+        if (!(flags & kKeepSpeed)) {
+            globals_[global::kSpeed] = static_cast<std::int16_t>(Speed::Normal);
+        }
+        CameraCommand command{CameraCommand::What::Hide, stack->id, std::nullopt};
         if (stack->x != kOffLot && stack->y != kOffLot) {
+            using Zoom = CameraCommand::Zoom;
+            command.what = (flags & kGo) ? CameraCommand::What::Go : (flags & kShow) ? CameraCommand::What::Show : CameraCommand::What::Hide;
+            if (command.what != CameraCommand::What::Show) {
+                command.zoom = o[3] == 1 ? Zoom::Far : o[3] == 2 ? Zoom::Middle : Zoom::Near;
+            }
             f.cameraStep = 2;
+            world().askCamera(command);
             return std::nullopt;
         }
+        world().askCamera(command);
     }
     f.cameraStep = 0;
     return true;

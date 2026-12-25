@@ -7,6 +7,7 @@
 #include "effect_sounds.hpp"
 #include "lifetime_benefits_dialog.hpp"
 #include "aspiration_dialog.hpp"
+#include "picture_window.hpp"
 #include "price_dialog.hpp"
 #include "major_dialog.hpp"
 #include "purchase_dialog.hpp"
@@ -967,6 +968,30 @@ private:
     std::vector<CutsceneView::Fade> crossFadesOf(const ts2::sim::Cutscene& cutscene);
     void startCrossFades(double nowMs);
     void showCrossFade(float realSeconds);
+    // The picture-in-picture window (game_picture.cpp). It looks along `look` at the object from
+    // `distance` tiles, or at `target` with no object.
+    struct Picture {
+        std::int16_t object = 0;
+        ts2::render::Vec3 target{0, 0, 0}, look{0, 1, 0};
+        float distance = 0, nearPlane = 0, farPlane = 0;
+    };
+    void updatePicture();
+    void followCameraCommand(const ts2::sim::CameraCommand& command);
+    // Opens the window on the object. It closes instead when the option is off, the object isn't on
+    // the lot or the player sees it already.
+    void openPicture(std::int16_t object);
+    void closePicture();
+    void drawPicture();
+    // The main view and the window's change places.
+    void swapPicture();
+    bool centreOnObject(std::int16_t id);
+    // Where the object stands on its storey's floor, or what holds it does. None off the lot.
+    std::optional<ts2::render::Vec3> pictureSpot(std::int16_t id) const;
+    bool inViewAlready(std::int16_t id) const;
+    std::optional<ts2::render::Camera> pictureCamera() const;
+    // True when the window took the mouse.
+    bool pictureMouse(const ts2::platform::Event& e, int x, int y);
+    bool pictureClicked(int window);
     void dropCrossFade();
     void seeCutsceneRooms(const ts2::sim::Cutscene& cutscene);
     void endCutsceneView();
@@ -2746,6 +2771,8 @@ private:
     // The free camera while it is on (Tab), and its settings.
     std::optional<app::FreeCamera> freeCam_;
     std::optional<CutsceneView> cutsceneView_;
+    app::PictureWindow pictureWindow_;
+    std::optional<Picture> picture_;
     // The fade showing, which goes on after its scene, with how far it is and the drawn clock it last saw.
     std::optional<ts2::effects::CrossFade> crossFade_;
     double crossFadeSeconds_ = 0, crossFadeClock_ = 0;

@@ -31,6 +31,9 @@ struct Camera {
     std::array<float, 4> orthographic{};
 };
 
+// The texture of a sprite that shows the scene's second view (see IRenderer::drawInset).
+constexpr int kInsetTexture = -2;
+
 // A textured rectangle drawn over the scene, in screen pixels from the top left. Texture -1 draws
 // the plain color.
 struct Sprite {

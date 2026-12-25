@@ -356,7 +356,10 @@ void GlRenderer::drawSprites(unsigned width, unsigned height) {
     std::vector<float>& v = scratch_;
     v.clear();
     v.reserve(sprites_.size() * 6 * kSpriteFloats);
-    for (const auto& s : sprites_) {
+    for (Sprite s : sprites_) {
+        if (s.texture == kInsetTexture) {
+            std::swap(s.v0, s.v1);  // its rows run from the bottom up
+        }
         const float corners[6][4] = {{s.x0, s.y0, s.u0, s.v0}, {s.x1, s.y0, s.u1, s.v0}, {s.x1, s.y1, s.u1, s.v1},
                                      {s.x0, s.y0, s.u0, s.v0}, {s.x1, s.y1, s.u1, s.v1}, {s.x0, s.y1, s.u0, s.v1}};
         for (const auto& c : corners) {
@@ -384,6 +387,16 @@ void GlRenderer::drawSprites(unsigned width, unsigned height) {
         std::size_t j = i;
         while (j < sprites_.size() && sprites_[j].texture == t && sprites_[j].moving == sprites_[i].moving) {
             ++j;
+        }
+        if (t == kInsetTexture) {
+            if (inset_.picture.id != 0) {
+                bindTexture(0, inset_.picture, GL_CLAMP_TO_EDGE);
+                const float picture[4] = {static_cast<float>(inset_.width), static_cast<float>(inset_.height), 1, -1};
+                gl_.Uniform4fv(ui_.fragment, 1, picture);
+                gl_.DrawArrays(GL_TRIANGLES, static_cast<GLint>(i * 6), static_cast<GLsizei>((j - i) * 6));
+            }
+            i = j;
+            continue;
         }
         const bool has = t >= 0 && static_cast<std::size_t>(t) < spriteTextures_.size() && spriteTextures_[static_cast<std::size_t>(t)].id != 0;
         if (!has && gpu_->white.id == 0) {

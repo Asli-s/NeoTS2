@@ -41,6 +41,8 @@ public:
     [[nodiscard]] Prepared swap(Prepared prepared) override;
     [[nodiscard]] bool uploaded() override { return true; }
     void setSprites(const std::vector<std::pair<int, const scene::Image*>>& images) override;
+    [[nodiscard]] bool drawInset(const Camera& camera, unsigned width, unsigned height) override;
+    void dropInset() override;
     [[nodiscard]] bool draw(const Camera& camera) override;
     [[nodiscard]] bool drawToFile(const Camera& camera, unsigned width, unsigned height, const std::filesystem::path& path) override;
     [[nodiscard]] std::optional<scene::Image> drawInstancesToImage(const Camera& camera, unsigned width, unsigned height,
@@ -290,6 +292,14 @@ private:
     // The off-screen target of drawOffscreen, remade when its size changes.
     GLuint targetFramebuffer_ = 0, targetColor_ = 0, targetDepth_ = 0;
     unsigned targetWidth_ = 0, targetHeight_ = 0;
+    // The second view's own (see drawInset). `picture` is its colour texture, 0 until it is drawn.
+    struct InsetTarget {
+        GLuint framebuffer = 0, depth = 0;
+        unsigned width = 0, height = 0;
+        Texture picture;
+    };
+    InsetTarget inset_;
+    void swapInsetTarget();
     // The water's reflection, the size of the target drawn to.
     GLuint reflectionFramebuffer_ = 0, reflectionDepth_ = 0;
     Texture reflection_;

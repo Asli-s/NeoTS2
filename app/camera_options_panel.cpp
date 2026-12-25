@@ -26,8 +26,8 @@ struct Choice {
     bool works;  // false while NeoTS2 has nothing the setting changes
 };
 constexpr std::array<Choice, 21> kChoices{{
-    {0x01, "livePIP", "true", true, false},
-    {0x02, "livePIP", "false", true, false},
+    {0x01, CameraOptionsPanel::kLivePicture, "true", true, true},
+    {0x02, CameraOptionsPanel::kLivePicture, "false", true, true},
     {0x11, CameraOptionsPanel::kEventCameras, "true", true, true},
     {0x12, CameraOptionsPanel::kEventCameras, "false", true, true},
     {0x31, CameraOptionsPanel::kDrift, "true", true, true},

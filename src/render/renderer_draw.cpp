@@ -1766,6 +1766,17 @@ void SdlGpuRenderer::drawSprites(const Frame& f) {
         while (j < sprites_.size() && sprites_[j].texture == t && sprites_[j].moving == sprites_[i].moving) {
             ++j;
         }
+        if (t == kInsetTexture) {
+            if (inset_.picture.texture != nullptr) {
+                const SDL_GPUTextureSamplerBinding view{inset_.picture.texture, spriteSampler_};
+                SDL_BindGPUFragmentSamplers(f.pass, 0, &view, 1);
+                const float picture[4] = {static_cast<float>(inset_.picture.width), static_cast<float>(inset_.picture.height), 1, -1};
+                SDL_PushGPUFragmentUniformData(f.cmd, 0, picture, sizeof(picture));
+                SDL_DrawGPUPrimitives(f.pass, static_cast<Uint32>((j - i) * 6), 1, static_cast<Uint32>(i * 6), 0);
+            }
+            i = j;
+            continue;
+        }
         const bool has = t >= 0 && static_cast<std::size_t>(t) < spriteTextures_.size() && spriteTextures_[static_cast<std::size_t>(t)];
         if (!has && !gpu_->white) {
             i = j;

@@ -224,6 +224,7 @@ void SdlGpuRenderer::setSmoothEdges(int samples) {
     if (wanted == smoothSamples_) {
         return;
     }
+    dropInset();  // its smooth-edge targets have the old number of samples
     releasePassPipelines(smooth_);
     for (DepthBuffer* buffer : {&smoothColor_, &smoothDepth_}) {
         if (buffer->texture) {

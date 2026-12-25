@@ -606,6 +606,8 @@ void Game::leaveLot() {
         lotUi_.hideForFreeCamera(false);
         pf::showCursor();
     }
+    closePicture();
+    pictureWindow_.close();
     lotUi_.close();
     shopFrom_.reset();
     pieMenu_.close();

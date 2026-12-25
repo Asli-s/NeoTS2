@@ -1132,6 +1132,12 @@ void Screen::setCovers(int window, bool covers) {
     }
 }
 
+void Screen::setSecondView(int window, bool on) {
+    if (window >= 0 && static_cast<std::size_t>(window) < windows_.size()) {
+        windows_[static_cast<std::size_t>(window)].secondView = on;
+    }
+}
+
 void Screen::setSeeThrough(int window, bool seeThrough) {
     if (window >= 0 && static_cast<std::size_t>(window) < windows_.size()) {
         windows_[static_cast<std::size_t>(window)].seeThrough = seeThrough;
@@ -2148,10 +2154,12 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
     }
     const std::size_t start = out.size();
     const std::size_t buffer = w.buffered ? start : bufferStart;
-    if (w.background && w.image < 0) {
+    if (w.secondView) {
+        out.push_back({x0, y0, x1, y1, 0, 0, 1, 1, kSecondViewTexture, {1, 1, 1, 1}});
+    } else if (w.background && w.image < 0) {
         out.push_back({x0, y0, x1, y1, 0, 0, 1, 1, -1, *w.background});
     }
-    if (w.image >= 0 && w.paint) {
+    if (w.image >= 0 && w.paint && !w.secondView) {
         const std::size_t first = out.size();
         const auto& img = textures_[static_cast<std::size_t>(w.image)];
         const float iw = static_cast<float>(img.width), ih = static_cast<float>(img.height);

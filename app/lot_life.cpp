@@ -20,6 +20,7 @@
 #include <format>
 #include <functional>
 #include <set>
+#include <limits>
 #include <string>
 
 namespace app {
@@ -770,7 +771,9 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
         const auto taken = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
         pacer_.frame(
             speed() == Speed::Ultra, [&] { sim_->tick(); },
-            [&] { return static_cast<std::int64_t>(std::floor(watchMs_ + taken())); }, taken);
+            [&] { return static_cast<std::int64_t>(std::floor(watchMs_ + taken())); },
+            // A camera move ends the frame's ticks, as running out of time does.
+            [&] { return sim_->cameraStarted() ? std::numeric_limits<double>::max() : taken(); });
         frameTicksMs_ = taken();
         watchMs_ += frameTicksMs_;
     }

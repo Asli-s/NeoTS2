@@ -68,6 +68,7 @@ GlRenderer::~GlRenderer() {
     window_->makeCurrent(context_.get());
     gpu_->release(*graveyard_);
     releaseSprites();
+    dropInset();
     releaseTarget();
     releaseReflection();
     release(censorScene_);
@@ -120,6 +121,38 @@ bool GlRenderer::draw(const Camera& camera) {
     const bool drawn = render(static_cast<unsigned>(width), static_cast<unsigned>(height), camera);
     window_->swapBuffers();
     return drawn;
+}
+
+// Swaps the off-screen target with the second view's.
+void GlRenderer::swapInsetTarget() {
+    std::swap(targetFramebuffer_, inset_.framebuffer);
+    std::swap(targetColor_, inset_.picture.id);
+    std::swap(targetDepth_, inset_.depth);
+    std::swap(targetWidth_, inset_.width);
+    std::swap(targetHeight_, inset_.height);
+}
+
+bool GlRenderer::drawInset(const Camera& camera, unsigned width, unsigned height) {
+    // The UI's sprites are left out, and everything is put back even if drawing throws.
+    struct Own {
+        GlRenderer& r;
+        std::vector<Sprite> sprites = std::exchange(r.sprites_, {});
+        explicit Own(GlRenderer& renderer) : r(renderer) { r.swapInsetTarget(); }
+        ~Own() {
+            r.swapInsetTarget();
+            r.sprites_ = std::move(sprites);
+            r.bindWindow();
+        }
+    } own(*this);
+    return renderToTarget(camera, width, height);
+}
+
+void GlRenderer::dropInset() {
+    swapInsetTarget();
+    releaseTarget();
+    swapInsetTarget();
+    inset_ = {};
+    bound_ = {};  // its picture's number may be given to another texture
 }
 
 void GlRenderer::releaseTarget() {

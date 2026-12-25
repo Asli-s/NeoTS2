@@ -102,6 +102,8 @@ public:
     const CameraOptionsPanel& cameraOptions() const { return cameraOptions_; }
     const GameTipsPanel& gameTips() const { return gameTips_; }
     CreditsPanel& credits() { return credits_; }
+    // The live panel's right edge and the top of the part that opens above it. None without the panel.
+    std::optional<std::array<int, 2>> livePanelCorner() const;
     // The screen has a new size: what sits at its bottom and right edges moves with them.
     void setSize(int width, int height);
     // The name of the neighborhood the lot is in, for the Advanced Neighborhood Options panel the

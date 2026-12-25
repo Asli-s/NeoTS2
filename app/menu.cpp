@@ -174,7 +174,7 @@ void sprites(const ts2::ui::Screen& screen, double seconds, float scale, std::ve
             snapSide(s.x0, s.x1, s.u0, s.u1, q.joined & 1, q.joined & 4);
             snapSide(s.y0, s.y1, s.v0, s.v1, q.joined & 2, q.joined & 8);
         }
-        s.texture = q.texture;
+        s.texture = q.texture == ts2::ui::kSecondViewTexture ? ts2::render::kInsetTexture : q.texture;
         s.moving = q.moving;
         for (int k = 0; k < 4; ++k) {
             s.color[k] = q.color[static_cast<std::size_t>(k)];
@@ -1348,6 +1348,7 @@ void Game::updateLot(std::uint64_t now) {
         followLotMode();
         showLotPanels(now);
         updateLotRequests();
+        updatePicture();
     }
     app::animateActors(lot_, lotLife_ ? lotLife_->seconds() : static_cast<double>(now - lotShown_) / 1e9, renderer_, lotPose_);
     updateLotEffects(dt);
@@ -1670,6 +1671,7 @@ void Game::drawFrame() {
         }
     } else {
         const ts2::render::Camera camera = inLot_ || inNeighborhood_ ? viewCamera() : ts2::render::Camera{};
+        drawPicture();
         const bool drawn = heldFrames_ ? renderer_.drawKept(camera) : renderer_.draw(camera);
         if (!windowShown_) {
             ts2::platform::showFirstWindow();

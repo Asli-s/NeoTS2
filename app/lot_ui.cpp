@@ -502,6 +502,15 @@ void LotUi::hideForFreeCamera(bool hide) {
     }
 }
 
+std::optional<std::array<int, 2>> LotUi::livePanelCorner() const {
+    constexpr std::uint32_t kOpenPart = 0xA94E97EA;
+    const int open = live_ >= 0 ? screen_.find(live_, kOpenPart) : -1;
+    if (open < 0) {
+        return std::nullopt;
+    }
+    return std::array<int, 2>{left(live_) + screen_.width(live_), top(open)};
+}
+
 int LotUi::left(int window) const {
     int x = 0;
     for (int w = window; w >= 0; w = screen_.parent(w)) {

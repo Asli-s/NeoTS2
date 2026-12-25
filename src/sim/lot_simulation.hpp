@@ -103,6 +103,8 @@ public:
     // Runs one tick: sleeping scripts wait out their ticks and the others run until they sleep, end
     // or stop. Then the Sim clock moves on. The world's clock (animation time) moves on a normal tick.
     void tick();
+    // Whether the last tick started a camera move, so the frame should be drawn before the next one.
+    bool cameraStarted() const { return cameraStarted_; }
     // Turns Live mode's tool on or off. While on it holds a Go Here destination made out of the world,
     // as the game's tool does from the moment it turns on. Turning it off deletes the destination. The
     // game turns the tool on as Live mode starts and off for Buy, Build and Options, so a save never
@@ -392,6 +394,7 @@ private:
     // that just moved in, or of students who arrive at college, and let the loading controller go.
     void startLotShownScripts();
     bool askedToShow_ = false;
+    bool cameraStarted_ = false;
     void runOnEveryObject(std::uint16_t entry);
     void writeMode();
     FunctionRunner functionRunner();

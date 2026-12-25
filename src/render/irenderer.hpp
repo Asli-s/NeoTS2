@@ -393,6 +393,15 @@ public:
     // How strongly the held view shows over the view and under the UI, from 0 to 1.
     virtual void setHeldView(float strength) { (void)strength; }
     virtual void dropHeldView() {}
+    // Draws the scene as `camera` sees it, without the UI, into the picture the sprites of texture
+    // kInsetTexture show. It keeps its textures until dropInset. False when it can't be drawn.
+    [[nodiscard]] virtual bool drawInset(const Camera& camera, unsigned width, unsigned height) {
+        (void)camera;
+        (void)width;
+        (void)height;
+        return false;
+    }
+    virtual void dropInset() {}
     // Not in the original game: how many tiles one picture of the neighborhood ground's paints covers,
     // fewer for sharper ground, or 0 for the ground's own (13). The ground on and around a lot gets
     // finer by as much and the thin snow on it by that twice over, and all of it hides how its pictures

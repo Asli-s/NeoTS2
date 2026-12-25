@@ -18,6 +18,9 @@
 
 namespace ts2::ui {
 
+// The texture of a quad that shows the scene's second view.
+constexpr int kSecondViewTexture = -2;
+
 // A textured rectangle to draw, in screen pixels from the top left. Texture -1 is a plain color.
 struct Quad {
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
@@ -105,6 +108,8 @@ public:
     // Inside a buffered window, the window takes the place of what was drawn under it before it,
     // instead of blending over it.
     void setCovers(int window, bool covers);
+    // The window shows the scene's second view in place of its picture.
+    void setSecondView(int window, bool on);
     // The mouse goes through the empty parts of the window's picture.
     void setSeeThrough(int window, bool seeThrough);
     // Multiplies the window's image by a colour (its alpha fades it).
@@ -278,6 +283,7 @@ private:
         bool buffered = false;
         bool inBuffer = false;  // it or a window it is in is buffered
         bool covers = false;    // see setCovers
+        bool secondView = false;  // see setSecondView
         bool blends = true;     // winflag_alphablend is not "no"
         bool toggle = false;             // a toggle button (style=toggle): pressed frame only while checked
         bool holdsChecked = false;       // toggle=on: a toggle button that looks pressed while held too

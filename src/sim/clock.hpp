@@ -17,7 +17,9 @@ constexpr std::size_t kMinute = 0x05;
 constexpr std::size_t kSecond = 0x06;
 constexpr std::size_t kMonth = 0x07;
 constexpr std::size_t kYear = 0x08;
-constexpr std::size_t kCameraStarted = 0x0B;  // named "Unused" in the game's list, and Camera Control sets it
+// Named "Unused" in the game's list. Camera Control sets it, and the tick that finds it set is the frame's last,
+// so the picture is drawn before the camera moves.
+constexpr std::size_t kCameraStarted = 0x0B;
 constexpr std::size_t kBudgetLow = 0x0D;   // funds % 10000
 constexpr std::size_t kBudgetHigh = 0x0E;  // funds / 10000
 constexpr std::size_t kSpeed = 0x10;
@@ -40,7 +42,7 @@ constexpr std::size_t kLotValueHigh = 0x2E;  // the land's value / 1000, the res
 constexpr std::size_t kLotValueLow = 0x2F;
 constexpr std::size_t kObjectsValueHigh = 0x30;  // the objects' value the same way
 constexpr std::size_t kObjectsValueLow = 0x31;
-constexpr std::size_t kCameraBusy = 0x34;
+constexpr std::size_t kCameraBusy = 0x34;  // the ticks until Camera Control works again, one less each tick
 } // namespace global
 
 // Game speeds as the Speed global holds them.

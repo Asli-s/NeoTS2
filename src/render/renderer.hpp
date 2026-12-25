@@ -72,6 +72,8 @@ public:
     [[nodiscard]] bool holdView(const Camera& camera) override;
     void setHeldView(float strength) override { heldStrength_ = strength; }
     void dropHeldView() override;
+    [[nodiscard]] bool drawInset(const Camera& camera, unsigned width, unsigned height) override;
+    void dropInset() override;
     [[nodiscard]] Prepared prepare(const scene::Scene& scene) const override;
     void upload(Prepared prepared) override;
     [[nodiscard]] Prepared swap(Prepared prepared) override;
@@ -492,17 +494,7 @@ private:
     // Ambient occlusion: its pipelines while it is on (depth by unskinned, skinned or repeated, then
     // two-sided, for surfaces with holes and then without), and its
     // targets at the size drawn at: the depth pass, how open each pixel is, and the same blurred.
-    struct Occlusion {
-        SDL_GPUGraphicsPipeline* depthPipelines[3][2] = {};
-        SDL_GPUGraphicsPipeline* solidPipelines[3][2] = {};
-        SDL_GPUGraphicsPipeline* occlusionPipeline = nullptr;
-        SDL_GPUGraphicsPipeline* blurPipeline = nullptr;
-        SDL_GPUGraphicsPipeline* upsamplePipeline = nullptr;
-        SDL_GPUGraphicsPipeline* halfDepthPipeline = nullptr;
-        // The objects' bounce light: traced into bounceLow at a quarter of the view's size, then
-        // brought up into bounceView with the openness (see bounce.frag and bounce_up.frag).
-        SDL_GPUGraphicsPipeline* bouncePipeline = nullptr;
-        SDL_GPUGraphicsPipeline* bounceUpPipeline = nullptr;
+    struct OcclusionTargets {
         SDL_GPUTexture* bounceLow = nullptr;
         SDL_GPUTexture* bounceView = nullptr;
         SDL_GPUTexture* depth = nullptr;
@@ -516,7 +508,31 @@ private:
         unsigned width = 0, height = 0;
         bool half = false;
     };
+    struct Occlusion : OcclusionTargets {
+        SDL_GPUGraphicsPipeline* depthPipelines[3][2] = {};
+        SDL_GPUGraphicsPipeline* solidPipelines[3][2] = {};
+        SDL_GPUGraphicsPipeline* occlusionPipeline = nullptr;
+        SDL_GPUGraphicsPipeline* blurPipeline = nullptr;
+        SDL_GPUGraphicsPipeline* upsamplePipeline = nullptr;
+        SDL_GPUGraphicsPipeline* halfDepthPipeline = nullptr;
+        // The objects' bounce light: traced into bounceLow at a quarter of the view's size, then
+        // brought up into bounceView with the openness (see bounce.frag and bounce_up.frag).
+        SDL_GPUGraphicsPipeline* bouncePipeline = nullptr;
+        SDL_GPUGraphicsPipeline* bounceUpPipeline = nullptr;
+    };
     Occlusion occlusion_;
+    // The second view's picture (see drawInset) and its own set of every target sized to the view.
+    // Sharing the main view's would remake them twice a frame.
+    struct InsetView {
+        DepthBuffer picture;
+        DepthBuffer depth, smoothColor, smoothDepth, censor;
+        MirrorTarget water, pool, sea;
+        std::array<MirrorTarget, kMirrorTargets> mirrors;
+        OcclusionTargets occlusion;
+    };
+    InsetView inset_;
+    // Swaps the main view's targets with the second view's.
+    void swapViewTargets();
     // The filming cheats' pipelines and textures, made when one is first used.
     struct Film {
         SDL_GPUGraphicsPipeline* blur = nullptr;

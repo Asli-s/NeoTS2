@@ -4420,8 +4420,14 @@ void cameraControlWaitsWhileTheCameraMoves() {
     w.world.find(3)->x = w.world.find(3)->y = 2 << 16;
     w.controller->thread.stackObjectId = 3;
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping);
-    CHECK(vm.globals[0x34] == 0x43 && vm.globals[0x0B] == 1);
+    CHECK(vm.globals[0x34] == 0x0A && vm.globals[0x0B] == 1);
+    vm.globals[0x10] = 4;
     CHECK(vm.resume(*w.controller).outcome == Outcome::Sleeping);
+    CHECK(vm.globals[0x10] == 4);
+    using What = ts2::sim::CameraCommand::What;
+    using Zoom = ts2::sim::CameraCommand::Zoom;
+    auto asked = w.world.takeCameraCommands();
+    CHECK(asked.size() == 1 && asked[0].what == What::Show && asked[0].object == 3 && !asked[0].zoom);
     CHECK(vm.resume(*w.controller).outcome == Outcome::True);
     w.controller->thread = {};
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);  // still busy
@@ -4430,6 +4436,26 @@ void cameraControlWaitsWhileTheCameraMoves() {
     w.controller->thread.stackObjectId = 999;
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping);
     CHECK(vm.resume(*w.controller).outcome == Outcome::Error);
+    const auto ask = [&](std::uint8_t zoom, std::uint8_t flags) {
+        camera.operands = {0, 0, 0, zoom, flags, 0};
+        code.add(kObjectGroup, 0x1000, bhav({camera}));
+        vm.globals[0x34] = 0;
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = 3;
+        vm.run(*w.controller, 0x1000);
+        vm.resume(*w.controller);
+        return w.world.takeCameraCommands();
+    };
+    asked = ask(1, 0x09);
+    CHECK(asked.size() == 1 && asked[0].what == What::Go && asked[0].zoom == Zoom::Far);
+    CHECK(vm.globals[0x10] == 2);
+    asked = ask(2, 0x40);
+    CHECK(asked.size() == 1 && asked[0].what == What::Hide && asked[0].zoom == Zoom::Middle);
+    asked = ask(0, 0x48);
+    CHECK(asked.size() == 1 && asked[0].zoom == Zoom::Near);
+    w.world.find(3)->x = ts2::sim::kOffLot;
+    asked = ask(1, 0x09);
+    CHECK(asked.size() == 1 && asked[0].what == What::Hide && !asked[0].zoom);
 }
 
 // Dialog: notifications get ids and can be stopped once. Tutorial popups go on. Other dialogs wait a

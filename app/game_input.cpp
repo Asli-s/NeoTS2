@@ -980,7 +980,7 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
     if (e.type == pf::Event::Type::MouseMotion || e.type == pf::Event::Type::MouseDown) {
         mouseShift_ = e.shift;
     }
-    if (lotDialogMouse(e, ix, iy) || pieMenuMouse(e, x, y)) {
+    if (lotDialogMouse(e, ix, iy) || pieMenuMouse(e, x, y) || pictureMouse(e, ix, iy)) {
         return;
     }
     const bool leftDown = e.type == pf::Event::Type::MouseDown && e.button == pf::MouseButton::Left;
@@ -1034,9 +1034,13 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
             hoverAt_ = {x, y};
         }
     } else {
-        cursors_.show(app::Cursors::kArrow);
+        const auto over = screen_.buttonAt(ix, iy);
+        cursors_.show(over && pictureWindow_.isHandle(*over) ? app::Cursors::kHandHolding : app::Cursors::kArrow);
     }
     if (const auto clicked = clickAt(ix, iy)) {
+        if (pictureClicked(*clicked)) {
+            return;
+        }
         if (chooserOpen()) {
             menuClicked(*clicked, screen_.id(*clicked));
         } else {
@@ -2099,6 +2103,8 @@ void Game::leftClickPanel(int cx, int cy) {
         }
         if (quitBox_.isOpen() || colleges_.isOpen() || inNeighborhood_) {
             windowClicked(*clicked);
+        } else if (pictureClicked(*clicked)) {
+            return;
         } else if (chooserOpen()) {
             menuClicked(*clicked, screen_.id(*clicked));
         } else {
