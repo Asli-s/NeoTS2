@@ -48,7 +48,17 @@ std::uint16_t objectAnimationList(std::int16_t species, std::int16_t age) {
     }
 }
 
-char socialAgeLetter(std::int16_t age) {
+namespace {
+
+char socialLetter(SocialActor actor) {
+    const std::int16_t age = actor.age;
+    const auto pet = [age](char elder, char adult, char young) { return age > 50 ? elder : age > 18 ? adult : young; };
+    switch (actor.species) {
+    case 1: return pet('i', 'd', 'w');
+    case 2: return pet('j', 'l', 'w');
+    case 3: return pet('g', 'f', 'k');
+    default: break;
+    }
     if (age > 50) {
         return 'e';
     }
@@ -64,8 +74,53 @@ char socialAgeLetter(std::int16_t age) {
     return age == 2 ? 'p' : 'b';
 }
 
-std::string socialPrefix(std::int16_t actorAge, std::int16_t partnerAge) {
-    return {socialAgeLetter(actorAge), '2', socialAgeLetter(partnerAge), '-'};
+// The letter tried in place of a pet partner's own. A big dog keeps its own.
+char otherPet(char letter) {
+    switch (letter) {
+    case 'g': return 'f';
+    case 'j': return 'l';
+    case 'i': return 'd';
+    case 'f': return 'l';
+    case 'l': return 'd';
+    case 'k': return 'w';
+    case 'w': return 'k';
+    default: return letter;
+    }
+}
+
+// The next pet to try after `letter`, which came after `before`: puppies go on as cats, kittens as small
+// dogs, and cats and small dogs as each other, then as big dogs. 0 after a big dog and for humans.
+char nextPet(char letter, char before) {
+    switch (letter) {
+    case 'k': return 'l';
+    case 'w': return 'f';
+    case 'l': return before == 'f' ? 'd' : 'f';
+    case 'f': return before == 'l' ? 'd' : 'l';
+    default: return 0;
+    }
+}
+
+} // namespace
+
+std::vector<std::string> socialPrefixes(SocialActor actor, SocialActor partner) {
+    const auto prefix = [](char me, char them) { return std::string{me, '2', them, '-'}; };
+    const char mine = socialLetter(actor), theirs = socialLetter(partner);
+    // An actor who is an elder pet plays as an adult of its kind.
+    const char mineOlder = actor.age <= 15 || (actor.species != 0 && actor.age <= 50) ? mine
+                           : actor.species == 0                                       ? 'a'
+                                                                                      : otherPet(mine);
+    const char theirsOlder = partner.species != 0                       ? otherPet(theirs)
+                             : actor.species != 0 || partner.age > 15 ? 'a'
+                                                                        : theirs;
+    std::vector<std::string> out{prefix(mine, theirs), prefix(mineOlder, theirs), prefix(mine, theirsOlder), prefix(mineOlder, theirsOlder)};
+    for (const char me : mine == mineOlder ? std::string{mine} : std::string{mine, mineOlder}) {
+        char before = theirs;
+        for (char them = theirsOlder; const char next = nextPet(them, before);) {
+            out.push_back(prefix(me, next));
+            before = std::exchange(them, next);
+        }
+    }
+    return out;
 }
 
 std::int16_t ageValue(std::uint32_t ageFlag) {

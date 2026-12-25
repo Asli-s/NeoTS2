@@ -370,8 +370,8 @@ std::int32_t testedFlags(const SimObject& sim, bool passed) {
 
 // The test the game gives a waiting interaction just before it starts: the checks of mayStartLine,
 // then the line's check tree, as me with the object as stack object. The tree's params are 1 or 0
-// for whether the Sim queued it as autonomy's pick, then 0, 0, 0 (the game's second one is a join
-// flag, not kept yet). My object data 0x32, 0x06, 0x65 and 0x68 start at 0 and keep what the tree
+// for whether the Sim queued it as autonomy's pick, 1 or 0 for whether it joins what another Sim does,
+// then 0, 0. My object data 0x32, 0x06, 0x65 and 0x68 start at 0 and keep what the tree
 // leaves, and the interaction takes its testedFlags. My temps are put back afterwards. A line no
 // longer in its table isn't tested.
 bool Execution::passesStartCheck(SimObject& sim, const SimObject& object, QueuedInteraction& waiting) {
@@ -395,7 +395,7 @@ bool Execution::passesStartCheck(SimObject& sim, const SimObject& object, Queued
         return true;
     }
     const auto temps = sim.thread.temps;
-    const std::array<std::int16_t, 4> args{static_cast<std::int16_t>(autonomy ? 1 : 0), 0, 0, 0};
+    const std::array<std::int16_t, 4> args{static_cast<std::int16_t>(autonomy ? 1 : 0), static_cast<std::int16_t>(waiting.joining ? 1 : 0), 0, 0};
     ttab::Interaction changed;
     const RunResult check = runCheck(sim, object.group, line->test, object.id, args, *line, changed, nullptr, nullptr);
     sim.thread.temps = temps;

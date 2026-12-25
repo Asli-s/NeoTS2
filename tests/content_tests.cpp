@@ -354,6 +354,24 @@ void animateSimUsesItsAgesList() {
     CHECK(ageAnimationList(0x81, 0) == 0x91 && ageAnimationList(0x81, 2) == 0x89 && ageAnimationList(0x81, 3) == 0x82 &&
           ageAnimationList(0x81, 15) == 0x82 && ageAnimationList(0x81, 18) == 0x8A && ageAnimationList(0x81, 50) == 0x81 &&
           ageAnimationList(0x81, 51) == 0x8B && ageAnimationList(0x86, 16) == 0x86);
+    const auto prefixes = [](std::int16_t mySpecies, std::int16_t myAge, std::int16_t species, std::int16_t age) {
+        std::string all;
+        for (const std::string& prefix : ts2::content::socialPrefixes({mySpecies, myAge}, {species, age})) {
+            if (const std::string entry = " " + prefix; all.find(entry) == std::string::npos) {
+                all += entry;
+            }
+        }
+        return all;
+    };
+    CHECK(prefixes(0, 30, 0, 3) == " a2c-");
+    CHECK(prefixes(0, 60, 0, 17) == " e2t- a2t- e2a- a2a-");
+    CHECK(prefixes(1, 30, 0, 3) == " d2c- d2a-");
+    CHECK(prefixes(0, 30, 1, 30) == " a2d-");
+    CHECK(prefixes(0, 30, 2, 30) == " a2l- a2d-");
+    CHECK(prefixes(0, 30, 3, 30) == " a2f- a2l- a2d-");
+    CHECK(prefixes(0, 3, 1, 3) == " c2w- c2k- c2l- c2f- c2d-");
+    CHECK(prefixes(0, 17, 3, 3) == " t2k- a2k- t2w- a2w- t2f- t2l- t2d- a2f- a2l- a2d-");
+    CHECK(prefixes(3, 60, 2, 60) == " g2j- f2j- g2l- f2l- g2f- g2d- f2f- f2d-");
     using ts2::content::objectAnimationList;
     CHECK(objectAnimationList(0, 30) == 0x86 && objectAnimationList(0, 51) == 0x190 && objectAnimationList(0, 16) == 0x191 &&
           objectAnimationList(0, 3) == 0x192 && objectAnimationList(0, 2) == 0x193 && objectAnimationList(0, 1) == 0x194);

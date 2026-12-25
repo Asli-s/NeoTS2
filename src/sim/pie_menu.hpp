@@ -13,6 +13,18 @@
 
 namespace ts2::sim {
 
+// What a join line is made from: the running interaction it joins.
+struct JoinedInteraction {
+    std::int16_t sim = 0;     // who joins
+    std::int16_t object = 0;  // the interaction's object, which need not be the one clicked
+    // The joining one is with the same Sim or object as the joined one (see QueuedInteraction::partner)
+    // and waits in the same queue.
+    std::int16_t partner = 0;
+    bool noIconObject = false;
+    bool nested = false;
+    std::uint32_t lineFlags = 0;
+};
+
 // One line of a pie menu.
 struct PieChoice {
     std::string name;  // '/' separates sub-menu levels
@@ -27,6 +39,7 @@ struct PieChoice {
     // The menu's icons for it: object data 0x65 as its check tree left it, one icon per bit the pie
     // menu script names (kIcon0, kIcon1...).
     std::uint16_t iconFlags = 0;
+    std::optional<JoinedInteraction> joined;  // set on a join line
 };
 
 struct PieMenuOptions {
@@ -42,8 +55,11 @@ struct PieMenu {
 
 // What `sim` may do with `object`, as the game's pie menu offers it: each line of the object's
 // interaction table that passes the game's checks and its check tree, highest order first. A debug
-// menu ends with the game's own "Force Error" line. The join lines, "Dump Happy Log" and the cheat
-// menus are not offered yet.
+// menu ends with the game's own "Force Error" line. "Dump Happy Log" and the cheat menus are not
+// offered yet.
+// On another Sim, two join lines can follow. When `sim` is doing something joinable (line flag 0x2),
+// the first has the other Sim join it. When the other Sim is, the second has `sim` join them. Each is
+// the line the running line's joining index names, on the running interaction's own object.
 PieMenu pieMenu(Vm& vm, CodeSource& code, SimObject& sim, SimObject& object, const PieMenuOptions& options = {});
 
 // The checks the game gives a waiting interaction's line just before it starts, before its check
@@ -78,7 +94,8 @@ bool overrideTreeTable(CodeSource& code, SimObject& object, std::uint8_t instanc
 [[nodiscard]] bool takesSubInteractions(CodeSource& code, const World& world, const SimObject& sim);
 
 // What a Sim queues for a choice of `object`'s menu, at the priority the game gives a menu choice.
-// It runs on the part World::interactionPart gives.
+// It runs on the part World::interactionPart gives. For a join line `object` is the one it names, and
+// the Sim it names queues it.
 [[nodiscard]] std::optional<QueuedInteraction> queuedChoice(CodeSource& code, const World& world, const SimObject& object,
                                                             const PieChoice& choice);
 

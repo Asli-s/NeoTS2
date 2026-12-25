@@ -3196,6 +3196,58 @@ void pieMenuOffersWhatChecksAllow() {
         CHECK(ts2::sim::runsAtOnce(code, chair, menu.choices[1]) && !ts2::sim::runsAtOnce(code, chair, menu.choices[0]));
     }
 
+    auto& other = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    other.personData[0x3A] = 30;
+    auto otherType = typed(kChairGuid);
+    otherType.fields[ts2::objd::field::kInteractionTableId] = 0x81;
+    auto& game = world.create(kObjectGroup, otherType);
+    ts2::ttab::InteractionTable games;
+    games.interactions.resize(2);
+    for (std::size_t i = 0; i < games.interactions.size(); ++i) {
+        games.interactions[i].action = static_cast<std::uint16_t>(0x1001 + i);
+        games.interactions[i].flags = 0x40;
+        games.interactions[i].stringIndex = static_cast<std::uint32_t>(i);
+    }
+    games.interactions[0].flags |= 0x2;
+    games.interactions[0].joiningIndex = 1;
+    games.interactions[1].test = 0x1014;
+    code.addInteractionTable(kObjectGroup, 0x81, games);
+    code.addInteractionStrings(kObjectGroup, 0x81, {"Play", "Join"});
+    code.add(kObjectGroup, 0x1014, bhav({expr(owner::kParam, 1, op::kEquals, owner::kLiteral, 1, 1, F),
+                                         expr(owner::kMyData, 0x68, op::kAssign, owner::kParam, 2, T, E)}, 4));
+    const auto personTable = [&](std::uint16_t id) {
+        auto type = typed(0x51515151, ts2::sim::kPersonType);
+        type.fields[ts2::objd::field::kInteractionTableId] = id;
+        return type;
+    };
+    auto& friendly = world.create(kObjectGroup, personTable(0x82));
+    friendly.personData[0x3A] = 30;
+    code.addInteractionTable(kObjectGroup, 0x82, ts2::ttab::InteractionTable{});
+    const auto play = [&](ts2::sim::SimObject& who) {
+        ts2::sim::QueuedInteraction playing;
+        playing.object = game.id;
+        playing.group = kObjectGroup;
+        playing.index = 0;
+        playing.action = 0x1001;
+        who.running = playing;
+    };
+    CHECK(ts2::sim::pieMenu(vm, code, sim, friendly).choices.empty());
+    play(friendly);
+    menu = ts2::sim::pieMenu(vm, code, sim, friendly);
+    CHECK(menu.choices.size() == 1 && menu.choices[0].name == "Join" && menu.choices[0].joined && menu.choices[0].order == friendly.id);
+    if (menu.choices.size() == 1 && menu.choices[0].joined) {
+        CHECK(menu.choices[0].joined->sim == sim.id && menu.choices[0].joined->object == game.id);
+        const auto joins = ts2::sim::queuedChoice(code, world, game, menu.choices[0]);
+        CHECK(joins && joins->joining && joins->object == game.id && joins->index == 1 && joins->action == 0x1002);
+    }
+    friendly.running.reset();
+    play(sim);
+    menu = ts2::sim::pieMenu(vm, code, sim, friendly);
+    CHECK(menu.choices.size() == 1 && menu.choices[0].joined && menu.choices[0].joined->sim == friendly.id && menu.choices[0].order == 0);
+    CHECK(ts2::sim::pieMenu(vm, code, friendly, friendly).choices.empty());
+    CHECK(ts2::sim::pieMenu(vm, code, sim, other).choices.empty());
+    sim.running.reset();
+
     // Children see the children's line. Nothing is offered by an object with its interactions off.
     sim.personData[0x3A] = 10;
     menu = ts2::sim::pieMenu(vm, code, sim, chair, {.firstOnly = true});

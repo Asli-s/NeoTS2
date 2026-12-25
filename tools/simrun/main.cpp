@@ -1953,6 +1953,10 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
         auto* object = world.find(static_cast<std::int16_t>(choice[1]));
         const auto menu = actor && object ? ts2::sim::pieMenu(sim.vm(), sim.code(), *actor, *object) : ts2::sim::PieMenu{};
         const auto at = static_cast<std::size_t>(choice[2]);
+        if (at < menu.choices.size() && menu.choices[at].joined) {
+            actor = world.find(menu.choices[at].joined->sim);
+            object = world.find(menu.choices[at].joined->object);
+        }
         if (at < menu.choices.size() && ts2::sim::runsAtOnce(sim.code(), *object, menu.choices[at])) {
             const auto r = ts2::sim::runAtOnce(sim.vm(), sim.code(), world, *actor, *object, menu.choices[at]);
             std::printf("light strength of %d now %.2f\n", object->id, object->lightStrength);

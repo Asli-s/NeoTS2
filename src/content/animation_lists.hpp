@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace ts2::content {
 
@@ -25,11 +26,19 @@ std::uint8_t ageAnimationList(std::uint8_t list, std::int16_t age);
 // person data 0xBA, `age` as above. Other species read 0x86 too.
 std::uint16_t objectAnimationList(std::int16_t species, std::int16_t age);
 
+// A person in a social animation: its species (person data 0xBA: 0 human, 1 big dog, 2 small dog,
+// 3 cat) and age.
+struct SocialActor {
+    std::int16_t species = 0;
+    std::int16_t age = 0;
+};
 // Social animations (list 0x83) are named for who plays them with whom: "<actor>2<partner>-" before
-// the entry, each a person's age letter (e elder, a adult, t teen, c child, p toddler, b baby), as in
-// "a2t-" for an adult with a teen.
-char socialAgeLetter(std::int16_t age);
-std::string socialPrefix(std::int16_t actorAge, std::int16_t partnerAge);
+// the entry, as in "a2t-" for an adult with a teen. Humans' letters are e elder, a adult, t teen,
+// c child, p toddler and b baby. Pets' are d big dog, l small dog, f cat, w puppy and k kitten, with
+// i, j and g for the elders.
+// Returns the prefixes to look for, in order: their own, then with a teen, an elder or a human with a
+// pet as an adult, then with the partner as another pet.
+std::vector<std::string> socialPrefixes(SocialActor actor, SocialActor partner);
 
 // The age value Sims of an age data age flag (SimLook::age) have in their person data.
 std::int16_t ageValue(std::uint32_t ageFlag);

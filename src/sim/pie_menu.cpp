@@ -17,6 +17,7 @@ constexpr std::uint16_t kForceErrorLine = 0xFFFE, kForceErrorTree = 0x02DA;
 constexpr std::uint32_t kOwnIcon = 0x00400000;  // a flag bit, leakcheck: ok
 constexpr std::uint32_t kNested = 0x8000;
 constexpr std::uint32_t kRunsAtOnce = 0x4;
+constexpr std::uint32_t kJoinable = 0x2;
 constexpr std::uint32_t kHiddenByParentalControl = 0x20000;
 // The flags naming who may use an interaction (see whoFlag).
 constexpr std::uint32_t kWhoFlags = 0x3F013E51;
@@ -223,6 +224,14 @@ std::optional<QueuedInteraction> queuedChoice(CodeSource& code, const World& wor
         queued.attenuationCode = line->attenuationCode;
         queued.lineAttenuation = line->attenuation;
     }
+    if (choice.joined) {
+        constexpr std::uint32_t kSubQueueFlags = kNested | kTakesSubInteractions;
+        queued.joining = true;
+        queued.partner = choice.joined->partner;
+        queued.noIconObject = choice.joined->noIconObject;
+        queued.nested = choice.joined->nested;
+        queued.lineFlags = (queued.lineFlags & ~kSubQueueFlags) | (choice.joined->lineFlags & kSubQueueFlags);
+    }
     queued.iconObject = choice.icon.object;
     queued.iconGuid = choice.icon.guid;
     queued.iconIndex = choice.icon.index;
@@ -282,10 +291,78 @@ std::string interactionName(CodeSource& code, const SimObject& object, std::uint
     return lineName(code, tableGroup, tableId, *line, object.group);
 }
 
+namespace {
+
+// Tests one line of a menu as `sim` and adds it, or the lines its check tree offers instead. `checked`
+// is the object its check tree looks at and `args` the tree's params.
+void offerLine(Vm& vm, CodeSource& code, SimObject& sim, const ObjectInteractions& found, const ttab::Interaction& line,
+               const SimObject& object, std::int16_t checked, const std::array<std::int16_t, 4>& args, const PieMenuOptions& options,
+               const std::optional<JoinedInteraction>& joined, PieMenu& menu) {
+    sim.data[kHideInteraction] = 0;
+    sim.data[kStopBaseInteraction] = 0;
+    sim.data[kMenuIcons] = 0;
+    sim.data[kMenuOrder] = 0;
+    if (objectOffersNothing(object) || !mayOffer(line, sim, vm, options)) {
+        return;
+    }
+    const bool nested = joined ? joined->nested : (line.flags & kNested) != 0;
+    std::vector<OfferedAction> offered;
+    bool passed = true;
+    // The line's queue icon: the object, or the object type it names with flag 0x400000, as
+    // its check tree leaves it (a line the tree offers keeps it as it was then).
+    InteractionIcon icon;
+    if (line.flags & kOwnIcon) {
+        icon.guid = line.iconGuid;
+        icon.index = line.iconIndex;
+    }
+    if (line.test != 0) {
+        const RunResult r = vm.runCheck(sim, object.group, line.test, checked, args, line, offered, &icon);
+        if (r.outcome != Outcome::True && r.outcome != Outcome::False) {
+            menu.problems.push_back("line " + std::to_string(line.stringIndex) + ": " + r.reason + " " + r.detail);
+        }
+        passed = r.outcome == Outcome::True;
+    }
+    if (options.allMenus) {
+        passed = true;
+        sim.data[kHideInteraction] = 0;
+    }
+    // A line the check tree offers choices from keeps no icons, as what the game gives them is not
+    // known yet.
+    const auto interaction = static_cast<std::uint16_t>(line.stringIndex);
+    for (auto& o : offered) {
+        menu.choices.push_back(PieChoice{std::move(o.name), interaction, o.params, o.disabled, 0, o.icon, 0, nested, 0, joined});
+    }
+    if (offered.empty() && passed && sim.data[kHideInteraction] == 0) {
+        menu.choices.push_back(PieChoice{lineName(code, found.group, found.instance, line, object.group), interaction, {},
+                                         OfferedAction::Disabled::No, sim.data[kMenuOrder], icon, 0, nested,
+                                         static_cast<std::uint16_t>(sim.data[kMenuIcons]), joined});
+    }
+}
+
+// The line for `sim` to join what `other` is doing (see pieMenu). Its check tree gets 1 in param 1 and
+// `asked` in param 2. A joined interaction needs no room in the queue to be offered.
+void offerJoin(Vm& vm, CodeSource& code, SimObject& sim, const SimObject& other, std::int16_t asked, PieMenuOptions options, PieMenu& menu) {
+    const auto& running = other.running;
+    const SimObject* object = running && !running->ownTree && vm.world() != nullptr ? vm.world()->find(running->object) : nullptr;
+    const auto found = object != nullptr ? interactionsOf(code, *object) : ObjectInteractions{};
+    const ttab::Interaction* doing = found.table ? ttab::find(*found.table, running->index) : nullptr;
+    // Ids above 0x7FFF can't be named by scripts or the queue.
+    if (doing == nullptr || (doing->flags & kJoinable) == 0 || doing->joiningIndex < 0 || doing->joiningIndex > 0x7FFF) {
+        return;
+    }
+    if (const ttab::Interaction* line = ttab::find(*found.table, static_cast<std::uint32_t>(doing->joiningIndex))) {
+        options.debug = object->shiftClicked && vm.world()->testingCheats;
+        offerLine(vm, code, sim, found, *line, *object, object->id, {0, 1, asked, 0}, options,
+                  JoinedInteraction{sim.id, object->id, running->partner, running->noIconObject, running->nested, running->lineFlags}, menu);
+    }
+}
+
+} // namespace
+
 PieMenu pieMenu(Vm& vm, CodeSource& code, SimObject& sim, SimObject& object, const PieMenuOptions& options) {
     PieMenu menu;
-    const auto [table, tableGroup, tableId] = interactionsOf(code, object);
-    if (table == nullptr || objectOffersNothing(object)) {
+    const auto found = interactionsOf(code, object);
+    if (found.table == nullptr) {
         return menu;
     }
 
@@ -294,63 +371,29 @@ PieMenu pieMenu(Vm& vm, CodeSource& code, SimObject& sim, SimObject& object, con
     // The checks look at the part the interactions run on (see World::interactionPart), so either
     // half of a two-tile stereo offers what its lead's state allows.
     const std::int16_t checked = vm.world() != nullptr ? vm.world()->interactionPart(object) : object.id;
-    for (std::size_t i = 0; i < table->interactions.size(); ++i) {
-        const ttab::Interaction& line = table->interactions[i];
+    for (const ttab::Interaction& line : found.table->interactions) {
         // Ids above 0x7FFF can't be named by scripts or the queue.
         if (line.stringIndex > 0x7FFF || !queueHasRoom(code, vm.world(), sim, line)) {
             continue;
         }
-        sim.data[kHideInteraction] = 0;
-        sim.data[kStopBaseInteraction] = 0;
-        sim.data[kMenuIcons] = 0;
-        sim.data[kMenuOrder] = 0;
-        if (!mayOffer(line, sim, vm, options)) {
-            continue;
-        }
-        std::vector<OfferedAction> offered;
-        bool passed = true;
-        // The line's queue icon: the object, or the object type it names with flag 0x400000, as
-        // its check tree leaves it (a line the tree offers keeps it as it was then).
-        InteractionIcon icon;
-        if (line.flags & kOwnIcon) {
-            icon.guid = line.iconGuid;
-            icon.index = line.iconIndex;
-        }
-        if (line.test != 0) {
-            const RunResult r = vm.runCheck(sim, object.group, line.test, checked, std::array<std::int16_t, 4>{}, line, offered, &icon);
-            if (r.outcome != Outcome::True && r.outcome != Outcome::False) {
-                menu.problems.push_back("line " + std::to_string(i) + ": " + r.reason + " " + r.detail);
-            }
-            passed = r.outcome == Outcome::True;
-        }
-        if (options.allMenus) {
-            passed = true;
-            sim.data[kHideInteraction] = 0;
-        }
-        // A line the check tree offers choices from keeps no icons, as what the game gives them is not
-        // known yet.
-        for (auto& o : offered) {
-            menu.choices.push_back(PieChoice{std::move(o.name), static_cast<std::uint16_t>(line.stringIndex), o.params, o.disabled, 0, o.icon});
-            menu.choices.back().nested = (line.flags & kNested) != 0;
-        }
-        if (offered.empty() && passed && sim.data[kHideInteraction] == 0) {
-            const std::string name = lineName(code, tableGroup, tableId, line, object.group);
-            menu.choices.push_back(PieChoice{name, static_cast<std::uint16_t>(line.stringIndex), {}, OfferedAction::Disabled::No,
-                                             sim.data[kMenuOrder], icon});
-            menu.choices.back().nested = (line.flags & kNested) != 0;
-            menu.choices.back().iconFlags = static_cast<std::uint16_t>(sim.data[kMenuIcons]);
-        }
+        offerLine(vm, code, sim, found, line, object, checked, {}, options, std::nullopt, menu);
         if (options.firstOnly && !menu.choices.empty()) {
             break;
         }
     }
-    sim.thread.temps = temps;
     // A debug menu also offers "Force Error" (global tree "Interaction - Object Error"), which runs
     // "CT - Object Error" on the object to make it fail at a Break Point. It has no check and no line
     // of its own.
     if (options.debug && !(options.firstOnly && !menu.choices.empty())) {
         menu.choices.push_back(PieChoice{"Force Error", kForceErrorLine, {}, OfferedAction::Disabled::No, 0, {}, kForceErrorTree});
     }
+    if (object.isPerson() && object.id != sim.id && !(options.firstOnly && !menu.choices.empty())) {
+        const auto otherTemps = object.thread.temps;
+        offerJoin(vm, code, object, sim, 0, options, menu);
+        offerJoin(vm, code, sim, object, object.id, options, menu);
+        object.thread.temps = otherTemps;
+    }
+    sim.thread.temps = temps;
     std::stable_sort(menu.choices.begin(), menu.choices.end(), [](const PieChoice& a, const PieChoice& b) { return a.order > b.order; });
     return menu;
 }

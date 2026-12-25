@@ -116,8 +116,8 @@ LotLife::GroundMenu LotLife::groundPieMenu(const std::array<float, 3>& scenePoin
 }
 
 void LotLife::choose(std::uint32_t object, const ts2::sim::PieChoice& choice) {
-    auto* found = lotObject(object);
-    auto* actor = sim_->world().find(selected());
+    auto* found = choice.joined ? sim_->world().find(choice.joined->object) : lotObject(object);
+    auto* actor = sim_->world().find(choice.joined ? choice.joined->sim : selected());
     if (found == nullptr || actor == nullptr) {
         return;
     }

@@ -72,9 +72,8 @@ std::optional<std::string> Execution::animationEntry(const Frame& f, std::uint16
 }
 
 // A social animation: entry [entry] of list 0x83 from the code owner, its template or its semi-global code,
-// named for me and the Sim my interaction is with ("a2t-" + entry). A teen or elder plays the
-// adult's animation when the game has none of its own: tried in turn as me, then the partner,
-// then both. Pets are not done yet. nullopt for an empty entry.
+// named for me and the Sim or pet my interaction is with ("a2t-" + entry, see
+// content::socialPrefixes). nullopt for an empty entry.
 std::optional<std::string> Execution::socialAnimation(const Frame& f, const SimObject& sim, std::uint16_t entry) {
     std::optional<std::string> text;
     for (const auto group : {f.codeOwner, code_.ownCodeGroup(f.codeOwner), code_.semiGlobalGroup(f.codeOwner)}) {
@@ -90,21 +89,19 @@ std::optional<std::string> Execution::socialAnimation(const Frame& f, const SimO
     if (partner == nullptr || !partner->isPerson()) {
         throw Stop{Outcome::Error, "Trying to perform an animation from the Social Interaction list against a non person.", ""};
     }
-    if (sim.personData[kSpeciesPersonData] != 0 || partner->personData[kSpeciesPersonData] != 0) {
-        throw Stop{Outcome::Unsupported, "social animations with pets not implemented", ""};
-    }
-    auto asAdult = [](std::int16_t age) { return age > 15 ? std::int16_t{19} : age; };  // teens and elders
-    const std::int16_t mine = sim.personData[kLifeStagePersonData], theirs = partner->personData[kLifeStagePersonData];
+    const auto actor = [](const SimObject& person) {
+        return content::SocialActor{person.personData[kSpeciesPersonData], person.personData[kLifeStagePersonData]};
+    };
     const std::string clip = content::animationName(*text);
     const auto& lengths = world().animationLengths();
-    for (const auto& [actor, other] : {std::pair{mine, theirs}, {asAdult(mine), theirs}, {mine, asAdult(theirs)},
-                                       {asAdult(mine), asAdult(theirs)}}) {
-        std::string name = content::socialPrefix(actor, other) + clip;
+    const auto prefixes = content::socialPrefixes(actor(sim), actor(*partner));
+    for (const std::string& prefix : prefixes) {
+        std::string name = prefix + clip;
         if (!lengths || lengths(name)) {
             return name;
         }
     }
-    throw Stop{Outcome::Error, "Invalid animation type specified in animation string", content::socialPrefix(mine, theirs) + clip};
+    throw Stop{Outcome::Error, "Invalid animation type specified in animation string", prefixes.front() + clip};
 }
 
 // Animate Sim (operands: see AnimateOperands). Starts the animation on me and waits, a tick at a

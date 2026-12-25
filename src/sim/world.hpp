@@ -230,6 +230,8 @@ struct QueuedInteraction {
     // Push Interaction byte 14 bit 4, the game's flag 0x4000. While an interaction with it waits in
     // the Sim's interrupted place, Idle for Input starts no continuation. That place is not kept yet.
     bool holdsContinuations = false;
+    // It joins what another Sim does, from a pie menu's join line.
+    bool joining = false;
     // The object whose script pushed it, which the game saves with it. -1 for one the player or
     // autonomy picked.
     std::int16_t pushedBy = -1;
