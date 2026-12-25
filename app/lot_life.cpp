@@ -860,6 +860,7 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
         }
     }
     placeObjects(scene);
+    cutHoles(scene);
     stretchPosts(scene);
     hideModels(scene);
     heldInstances(scene, heldNow_);

@@ -26,6 +26,7 @@
 #include "sim/footsteps.hpp"
 #include "sim/sound_words.hpp"
 #include "sim/route_goals.hpp"
+#include "sim/recolour_rows.hpp"
 #include "sim/route_world.hpp"
 #include "sim/shop_prices.hpp"
 #include "sim/sim_groups.hpp"
@@ -4985,6 +4986,15 @@ void aNewObjectGetsTheGamesSceneRecord() {
     const auto cut = ts2::sim::lot_save_detail::sceneRecord(loaded, book, world, 1000, nullptr, nullptr);
     CHECK(cut.object.materials[0].subsets.size() == 1 &&
           cut.object.materials[0].subsets[0].first == "book_cover_reference-cutout-sinkcountervalue-mask");
+
+    ts2::sim::cutHole(book, {"Cover", "book_cover_reference-cutout-other-mask"});
+    ts2::sim::cutHole(book, {"cover", "book_cover_reference-cutout-0"});
+    ts2::sim::cutHole(book, {"back", "book_back-cutout-other-mask"});
+    CHECK(book.holes.size() == 2);
+    const auto closed = ts2::sim::lot_save_detail::sceneRecord(loaded, book, world, 1000, nullptr, nullptr);
+    CHECK(closed.object.materials[0].subsets.size() == 2 &&
+          closed.object.materials[0].subsets[0].first == "book_cover_reference-cutout-0" &&
+          closed.object.materials[0].subsets[1].first == "book_back-cutout-other-mask" && closed.object.materials[0].subsets[1].second == "back");
     CHECK(record.object.place[6] == word(1.0f) && record.object.place[0] == 0);
     CHECK(record.animatable.scale == word(1.0f) && record.animatable.settings == another.settings);
     CHECK(record.animatable.places && (*record.animatable.places)[7] == hand[0] && record.animatable.place == hand);

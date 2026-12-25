@@ -133,6 +133,12 @@ void putMaterial(World& world, SimObject& object, MaterialChange change, bool al
     }
 }
 
+void cutHole(SimObject& object, MaterialChange hole) {
+    std::erase_if(object.holes, [&](const MaterialChange& h) { return lower(h.group) == lower(hole.group); });
+    object.holes.push_back(std::move(hole));
+    ++object.materialVersion;
+}
+
 void applyChosenRecolours(const content::Lot& lot, CodeSource& code, World& world, const content::RecolourCatalog& catalog) {
     for (const auto& saved : lot.objects) {
         const auto& tail = saved.state.tail;

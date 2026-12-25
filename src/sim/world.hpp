@@ -343,6 +343,10 @@ struct SimObject {
     // before it. `materialVersion` goes up whenever they change. Not saved yet.
     std::vector<MaterialChange> materialChanges;
     std::uint32_t materialVersion = 0;
+    // The mesh groups cut as an object went into or left one of its slots, each with the material it
+    // showed then, named "<material>-cutout-<mask>": the hole a sink makes in a counter's top. The
+    // mask "0" is no hole.
+    std::vector<MaterialChange> holes;
     // The shapes it had when it was put away, for one made from an archive (an eaten cake slice).
     std::vector<cobject::SavedBlend> storedShapes;
     // Its per-subset recolour list: the save's, or the colours Buy mode gave it when it was bought.

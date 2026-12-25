@@ -269,6 +269,18 @@ void putScriptMaterials(cobject::ObjectPart& part, const SimObject& object) {
         std::erase_if(node->subsets, [&](const auto& s) { return sameName(s.second, change.group); });
         node->subsets.emplace_back(std::move(material), change.group);
     }
+    for (const MaterialChange& hole : object.holes) {
+        if (node == part.materials.end()) {
+            part.materials.push_back({part.model, kModelNode, {}});
+            node = part.materials.end() - 1;
+        }
+        const auto shown = std::ranges::find_if(node->subsets, [&](const auto& s) { return sameName(s.second, hole.group); });
+        if (shown == node->subsets.end()) {
+            node->subsets.emplace_back(hole.material, hole.group);
+        } else if (const auto cut = cutAt(hole.material); cut != std::string::npos) {
+            shown->first = shown->first.substr(0, cutAt(shown->first)) + hole.material.substr(cut);
+        }
+    }
 }
 
 // The handle of a clip a save writes (see ClipHandles). A Sim clip carried on from the entry of the

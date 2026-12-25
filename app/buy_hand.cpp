@@ -680,7 +680,7 @@ bool BuyHand::undoChange(LotLife& lot, const Change& change) {
         // An object no longer on the lot, as one put in a Sim's inventory since, can't be moved back.
         done = lot.handSpotOf(change.object).has_value();
         if (done) {
-            lot.handMove(change.object, change.from);
+            lot.handPut(change.object, change.from);
         }
         break;
     case Change::Kind::TakeOut:
@@ -781,7 +781,7 @@ bool BuyHand::redoChange(LotLife& lot, const Change& change) {
     case Change::Kind::Move:
         done = lot.handSpotOf(change.object).has_value();
         if (done) {
-            lot.handMove(change.object, change.to);
+            lot.handPut(change.object, change.to);
         }
         break;
     case Change::Kind::TakeOut:

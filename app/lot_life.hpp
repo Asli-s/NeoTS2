@@ -1146,6 +1146,15 @@ private:
     // in `movedContainers`, placed in the pass before. `placedNow` gets the ones it places.
     void placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uint32_t>& movedContainers, bool firstPass,
                           std::set<std::uint32_t>& placedNow);
+    // Cuts and closes the holes that objects in slots make, such as a sink's in a counter's top.
+    void cutHoles(ts2::scene::Scene& scene);
+    void cutHole(const ts2::scene::Scene& scene, std::int16_t container, const std::string& group, const std::string& mask);
+    // What a model's resource node says about holes: the mask it cuts what it stands in with, and the
+    // mesh group that others cut in it. Either may be empty.
+    struct HoleNames {
+        std::string mask, group;
+    };
+    const HoleNames& holeNames(const std::string& model);
     void hideModels(ts2::scene::Scene& scene);
     bool waitsBelow(const ts2::sim::SimObject& object);
     void followClips(ts2::scene::Scene& scene);
@@ -1558,6 +1567,11 @@ private:
     // hold. None when the Sim may not put it away.
     std::optional<std::vector<ts2::sim::World::PendingObject>> inventoryObjects(std::int16_t sim, std::uint32_t object);
     std::map<std::uint32_t, std::uint32_t> stairTesters_;  // see stairPieceBlocked
+    std::map<std::string, HoleNames> holeNames_;  // by model
+    // Each object that cuts a hole: its container and the group it cuts. A counter changes its model as
+    // its sink goes, and the new one may name no group.
+    std::map<std::int16_t, std::pair<std::int16_t, std::string>> cutting_;
+    bool holesDue_ = true;  // an object moved or was drawn again since cutHoles last looked
     std::set<std::int16_t> handSold_;  // sold objects Buy mode's undo could still bring back
     std::map<std::int16_t, std::vector<std::int16_t>> handKeptWith_;  // what each put aside object took with it
     std::uint32_t handMarked_ = 0;   // see setHandMarker

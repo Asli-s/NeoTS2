@@ -57,6 +57,19 @@ std::vector<int> ObjectMaterials::materialsOf(const ts2::sim::SimObject& object,
             }
         }
     }
+    for (const auto& hole : object.holes) {
+        const std::string group = ts2::scene::lower(hole.group);
+        const std::vector<ts2::scenegraph::MaterialOverride> mask{ts2::scenegraph::MaterialOverride{hole.material, group}};
+        for (std::size_t i = 0; i < mesh.primitives.size(); ++i) {
+            if (mesh.primitives[i].group != group || out[i] < 0 || static_cast<std::size_t>(out[i]) >= scene.materials.size()) {
+                continue;
+            }
+            const std::string shown = scene.materials[static_cast<std::size_t>(out[i])].name;
+            if (const int cut = material(ts2::scene::withSavedCutout(shown, group, mask), scene); cut >= 0) {
+                out[i] = cut;
+            }
+        }
+    }
     return out;
 }
 

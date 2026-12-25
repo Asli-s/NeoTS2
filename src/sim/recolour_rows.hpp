@@ -36,4 +36,7 @@ bool applyRecolour(CodeSource& code, SimObject& object, const content::RecolourC
 // passes true. What the Design tool and the Buy catalog pass is not known yet.
 void putMaterial(World& world, SimObject& object, MaterialChange change, bool always);
 
+// Cuts a hole in a mesh group (see SimObject::holes), in place of the group's hole before.
+void cutHole(SimObject& object, MaterialChange hole);
+
 } // namespace ts2::sim

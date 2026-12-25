@@ -11,6 +11,7 @@
 #include "scene/object_shadow_picture.hpp"
 #include "scene/portrait.hpp"
 #include "sim/object_model.hpp"
+#include "sim/recolour_rows.hpp"
 #include "sim/stored_objects.hpp"
 
 #include <algorithm>
@@ -172,6 +173,7 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
         KnownPlace& last = objectPlaces_[placed.object];
         const bool containerMoved = !now.gone && now.container > 0 && movedContainers.contains(static_cast<std::uint32_t>(now.container));
         const bool selfMoved = firstPass && last.known && (last.again || !(last.place == now));
+        holesDue_ = holesDue_ || selfMoved || !last.known;
         if (!selfMoved && !containerMoved) {
             if (firstPass) {
                 last = {now, true};
@@ -270,6 +272,98 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
             layWallShadows(scene, placed.instance, placed.lotFrame.rigidInverse() * place);
         }
     }
+}
+
+const LotLife::HoleNames& LotLife::holeNames(const std::string& model) {
+    constexpr std::uint32_t kResourceNode = 0xE519C933;
+    auto [found, added] = holeNames_.try_emplace(model);
+    if (!added) {
+        return found->second;
+    }
+    try {
+        if (const auto node = assets_.byName(kResourceNode, model + "_cres")) {
+            for (const auto& list : ts2::scenegraph::parseDataLists(*node)) {
+                // The value is the name of the list's first item.
+                if (list.items.empty()) {
+                    continue;
+                }
+                if (list.name == "objectCutout") {
+                    found->second.mask = list.items.front().name;
+                } else if (list.name == "cutoutSubset") {
+                    found->second.group = list.items.front().name;
+                }
+            }
+        }
+    } catch (const std::exception&) {
+        found->second = {};  // a broken model cuts nothing
+    }
+    return found->second;
+}
+
+void LotLife::cutHoles(ts2::scene::Scene& scene) {
+    if (!std::exchange(holesDue_, false)) {
+        return;
+    }
+    decltype(cutting_) cutting;
+    for (const auto& placed : scene.placedObjects) {
+        const auto* object = placed.object <= static_cast<std::uint32_t>(INT16_MAX) ? sim_->world().find(static_cast<std::int16_t>(placed.object)) : nullptr;
+        if (object == nullptr || object->removed || object->isPerson() || handSold_.contains(object->id) || object->data[kContainerField] <= 0) {
+            continue;
+        }
+        const std::string& mask = holeNames(placed.model).mask;
+        const std::int16_t container = object->data[kContainerField];
+        const auto in = mask.empty() ? scene.placedObjects.end()
+                                     : std::ranges::find(scene.placedObjects, static_cast<std::uint32_t>(container), &ts2::scene::PlacedObject::object);
+        if (in == scene.placedObjects.end()) {
+            continue;
+        }
+        if (const std::string& group = holeNames(in->model).group; !group.empty()) {
+            cutting[object->id] = {container, group};
+            cutHole(scene, container, group, mask);
+        }
+    }
+    for (const auto& [object, cut] : cutting_) {
+        if (std::ranges::none_of(cutting, [&cut](const auto& now) { return now.second.first == cut.first; })) {
+            cutHole(scene, cut.first, cut.second, "0");
+        }
+    }
+    cutting_ = std::move(cutting);
+}
+
+void LotLife::cutHole(const ts2::scene::Scene& scene, std::int16_t container, const std::string& groupName, const std::string& mask) {
+    using ts2::scene::lower;
+    auto* object = sim_->world().find(container);
+    const auto placed = std::ranges::find(scene.placedObjects, static_cast<std::uint32_t>(container), &ts2::scene::PlacedObject::object);
+    if (object == nullptr || object->removed || placed == scene.placedObjects.end() || placed->instance >= scene.instances.size()) {
+        return;
+    }
+    const std::string group = lower(groupName);
+    const int mesh = scene.instances[placed->instance].mesh;
+    if (mesh < 0 || static_cast<std::size_t>(mesh) >= scene.meshes.size()) {
+        return;
+    }
+    std::string shown;
+    for (const auto& p : scene.meshes[static_cast<std::size_t>(mesh)].primitives) {
+        if (p.group == group && p.material >= 0 && static_cast<std::size_t>(p.material) < scene.materials.size()) {
+            shown = scene.materials[static_cast<std::size_t>(p.material)].name;
+            break;
+        }
+    }
+    if (shown.empty()) {
+        return;
+    }
+    const std::string ending = "-cutout-" + lower(mask);
+    const auto cut = std::ranges::find_if(object->holes, [&](const auto& h) { return lower(h.group) == group; });
+    if (lower(cut != object->holes.end() ? cut->material : shown).ends_with(ending)) {
+        return;
+    }
+    for (const auto& change : object->materialChanges) {
+        if ((change.group.empty() || lower(change.group) == group) && lower(change.material).find("_null") == std::string::npos) {
+            shown = change.material;
+        }
+    }
+    shown.resize(std::min(shown.size(), lower(shown).find("-cutout-")));
+    ts2::sim::cutHole(*object, {groupName, shown + ending});
 }
 
 // Finds which of an object's wall shadow groups have a wall behind them where it stands now.
@@ -1188,6 +1282,7 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene) {
         if (static_cast<std::size_t>(id) < objectPlaces_.size()) {
             objectPlaces_[static_cast<std::size_t>(id)] = {};
         }
+        holesDue_ = true;
         drawnTypes_.erase(id);
         drawnModels_.erase(id);
         groupsCheckedAt_.erase(id);
