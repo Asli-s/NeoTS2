@@ -1007,9 +1007,9 @@ FaceOverlayTexture overlayOf(const std::optional<std::vector<std::uint8_t>>& mat
 
 } // namespace
 
-std::optional<std::vector<std::uint8_t>> baseFaceMaterial(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone) {
-    const auto partsKept = faceParts(assets);
-    const auto& parts = *partsKept;
+namespace {
+
+const FacePart* pickFacePart(const std::vector<FacePart>& parts, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone) {
     const FacePart* pick = nullptr;
     for (const auto& part : parts) {
         if (!(partAges(part.properties) & ageFlag) || !(number(part.properties, "gender") & genderFlag)) {
@@ -1023,7 +1023,21 @@ std::optional<std::vector<std::uint8_t>> baseFaceMaterial(Assets& assets, std::u
             break;
         }
     }
+    return pick;
+}
+
+} // namespace
+
+std::optional<std::vector<std::uint8_t>> baseFaceMaterial(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone) {
+    const auto parts = faceParts(assets);
+    const FacePart* pick = pickFacePart(*parts, ageFlag, genderFlag, skinTone);
     return pick != nullptr ? partMaterial(assets, pick->key, pick->properties, "override0resourcekeyidx") : std::nullopt;
+}
+
+std::optional<sg::Link> baseFacePart(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone) {
+    const auto parts = faceParts(assets);
+    const FacePart* pick = pickFacePart(*parts, ageFlag, genderFlag, skinTone);
+    return pick != nullptr ? std::optional(pick->key) : std::nullopt;
 }
 
 std::optional<FaceMaterialParts> newbornFaceMaterialParts(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone,

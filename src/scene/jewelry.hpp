@@ -1,5 +1,6 @@
 #pragma once
 
+#include "formats/face_shape.hpp"
 #include "formats/scenegraph.hpp"
 #include "scene/age_data.hpp"
 #include "scene/outfit_catalog.hpp"
@@ -7,6 +8,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -57,6 +59,7 @@ struct AppearanceLook {
     std::string faceTone;                   // colours eyebrows and facial hair
     JewelryLists jewelry;
     std::uint32_t outfit = 1;  // the category the Sim view shows
+    std::shared_ptr<const faceshape::FaceShape> faceShape = nullptr;  // plastic surgery's face, null for the Sim's own
 
     bool operator==(const AppearanceLook&) const = default;
 };

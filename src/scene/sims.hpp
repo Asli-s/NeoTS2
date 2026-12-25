@@ -231,9 +231,18 @@ std::optional<std::vector<FittedFaceOverlay>> fittedFaceOverlays(Assets& assets,
 // The look's mesh overlays replaced by those among `families`: the face parts after its first (the
 // overlays its character file holds fitted) go, and each its outfit keeps on is fitted to its face
 // and put on, as the save writes them. `jewelry` goes on after them, each in its own outfits. Uses
-// the character file in use.
+// the character file in use. After wearFaceShape its `shape` is the face they are fitted to.
 void wearMeshOverlays(Assets& assets, const OutfitCatalog& catalog, SimLook& look, const std::vector<std::string>& families,
-                      const std::string& hairTone, const std::vector<WornJewelry>& jewelry = {});
+                      const std::string& hairTone, const std::vector<WornJewelry>& jewelry = {}, const faceshape::FaceShape* shape = nullptr);
+
+// The mesh overlays (glasses, mesh beards, jewelry) among `families` for a Sim of that age, gender and species.
+std::vector<const CatalogPart*> meshOverlayParts(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, std::uint32_t species,
+                                                 const std::vector<std::string>& families, const std::string& hairTone);
+
+// Gives the look a face of another shape, as plastic surgery does: the catalog's bare face of its age,
+// gender and skin tone, moved to `shape`. `name` tells one shape from another. The overlays go on after.
+// False, with the look unchanged, when it has no face or the shape none of its age.
+bool wearFaceShape(Assets& assets, SimLook& look, const faceshape::FaceShape& shape, const std::string& name);
 
 // The name the game files a face overlay's Create-A-Sim picture under, whose CRC (hash::crc32) is the
 // picture's instance: "<age><gender>_<family>_<hair tone>", such as "adultmale_<GUID>_<GUID>". The

@@ -168,8 +168,12 @@ std::optional<ts2::tga::Pixels> drawViewShot(const ts2::scene::Scene& lot, ts2::
 
 std::optional<ts2::tga::Pixels> drawSimView(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
                                             ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
-                                            const std::string& pose, unsigned width, unsigned height, float turn, ts2::scene::ViewHair& hair) {
-    return drawViewShot(lot, renderer, animations, actor, pose, width, height, turn, hair, ts2::scene::simViewShot);
+                                            const std::string& pose, unsigned width, unsigned height, float turn, ts2::scene::ViewHair& hair,
+                                            float away) {
+    const auto shoot = [away](const auto& scene, const auto& sim, const auto* posed, unsigned w, unsigned h, float turned, auto& swing, auto& shot) {
+        return ts2::scene::simViewShot(scene, sim, posed, w, h, turned, swing, shot, away);
+    };
+    return drawViewShot(lot, renderer, animations, actor, pose, width, height, turn, hair, shoot);
 }
 
 std::optional<ts2::tga::Pixels> drawOutfitView(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,

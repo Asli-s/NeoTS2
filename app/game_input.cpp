@@ -780,6 +780,15 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         }
         return true;
     }
+    if (auto& window = surgery_.window; window.isOpen()) {
+        if (window.mouseEvent(screen_, e, ix, iy)) {
+            return true;
+        }
+        if (const auto ok = simViewMouse(window, e, ix, iy)) {
+            answerSurgery(*ok);
+        }
+        return true;
+    }
     if (planOutfit_.isOpen()) {
         if (const auto ok = simViewMouse(planOutfit_, e, ix, iy)) {
             answerPlanOutfit(*ok);
@@ -2105,6 +2114,12 @@ void Game::leftClickPanel(int cx, int cy) {
         lotUi_.mouseButton(cx, cy, true, *lotLife_);
     }
     if (const auto clicked = screen_.click(cx, cy)) {
+        if (surgery_.window.isOpen()) {
+            if (const auto ok = surgery_.window.clicked(screen_, *clicked)) {
+                answerSurgery(*ok);
+            }
+            return;
+        }
         if (changeAppearance_.isOpen()) {
             if (const auto ok = changeAppearance_.clicked(screen_, *clicked)) {
                 answerChangeAppearance(*ok);

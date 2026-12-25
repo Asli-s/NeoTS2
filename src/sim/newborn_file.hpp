@@ -63,6 +63,8 @@ struct MadeLookParts {
     std::string faceFamily, browFamily;
     // A head bin template's face shape, written in place of the one the face template makes.
     std::shared_ptr<const faceshape::FaceShape> faceShape;
+    // The hair tone of its eyebrows and facial hair, empty for its hair colour. An elder's is always grey.
+    std::string faceHairTone;
     // Its facial hair and makeup families' GUIDs.
     std::vector<std::string> facialHairFamilies;
     // Its mesh overlays (a mesh beard, glasses, jewelry), after the facial hair: each catalog part, its
@@ -103,5 +105,14 @@ std::vector<std::uint32_t> agesFrom(std::uint32_t ageFlag);
 dbpf::PackageImage madeCharacterPackage(scene::Assets& assets, const scene::OutfitCatalog& catalog,
                                         std::span<const TemplateResource> templ, const NewCharacter& character,
                                         std::span<const std::uint8_t> installedPacks, const MadeLookParts& parts);
+
+// A Sim's character file with the face plastic surgery gave it (`parts.faceShape`), as the game's
+// face build leaves it: every old face record goes (see clearFaceRecords), the new shape is instance 2
+// and the shape the Sim was born with stays instance 1. The Sim's own age gets its face records as a
+// made Sim's does, and the ages ahead too with `parts.laterAges` or when the file held them all. The
+// age data must name the new face and its mesh overlays already. Portraits are left out.
+// Throws std::runtime_error as madeCharacterPackage does, and without a face shape.
+std::vector<std::uint8_t> reshapedCharacterFile(scene::Assets& assets, const scene::OutfitCatalog& catalog,
+                                                std::span<const std::uint8_t> characterFile, const MadeLookParts& parts);
 
 } // namespace ts2::sim

@@ -64,13 +64,17 @@ struct MadeAgeLook {
 // skin part of its own (instance 2 on). Each later age then gets parts of its own, numbered on.
 void addMadeLookRecords(dbpf::PackageImage& package, const MadeAgeLook& look);
 
+// Adds the parts (GZPS) and resource lists of the look's own faces and their mesh overlays, as
+// addMadeLookRecords numbers them, but for the first part's list, which the age data shares.
+void addFacePartRecords(dbpf::PackageImage& package, const MadeAgeLook& look);
+
 // Puts the age data and its resource list over the template's copies, for a made Sim that wears the
 // face parts its outfit brought. `references` is the template's list for its age data, extended as needed.
 void putOutfitFaceLookRecords(dbpf::PackageImage& package, const MadeAgeLook& look, std::vector<dbpf::ResourceKey> references);
 
-// Adds a Sim's face shape record (LxNR, as faceshape::write makes it) to its character file, as
-// instance 1 of the file's own group.
-void addFaceShapeRecord(dbpf::PackageImage& package, std::span<const std::uint8_t> record);
+// Adds a Sim's face shape record (LxNR, as faceshape::write makes it) to its character file: instance 1
+// is the face it was born with, 2 the one plastic surgery gave it. One already there is replaced.
+void addFaceShapeRecord(dbpf::PackageImage& package, std::span<const std::uint8_t> record, std::uint32_t instance = 1);
 
 // The model (CRES) of a new Sim's face at age number `age` (0 toddler to 5 baby, 7 young adult),
 // "age<number>_0_cres" in the character file's own group, or of its mesh overlay `part` (from 1).
@@ -117,6 +121,12 @@ std::vector<std::uint8_t> withPortrait(std::span<const std::uint8_t> characterFi
 // can't be read, holds records whose rebuild is not known yet, or it has no face of that age.
 std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFile, const FaceOverlays& face, std::uint32_t counter,
                                       const std::set<std::uint64_t>& takenMaterials);
+
+// Leaves of a character file what a face build keeps (see rebuildFace): its age data with that data's
+// resource list, whose first two entries become the face model `model` and an empty key. Returns
+// whether the parts it held cover the Sim's age and every age ahead, which are then all built anew.
+// Throws std::runtime_error when the age data or its list is missing.
+bool clearFaceRecords(dbpf::PackageImage& package, std::span<const std::uint8_t> characterFile, const dbpf::ResourceKey& model);
 
 // The keys of the materials in a folder's character files, in their own group.
 std::set<std::uint64_t> characterMaterials(const std::filesystem::path& folder);

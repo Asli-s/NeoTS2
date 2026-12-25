@@ -376,6 +376,7 @@ constexpr std::uint8_t kExitLotGenericCall = 0x00;
 // pieces temp 1 and temp 2 (none for -1) of the jewelry found on a beach (see World::beachJewelry).
 // Always false.
 constexpr std::uint8_t kGiveBeachJewelryGenericCall = 0x51;
+constexpr std::uint8_t kFailedSurgeryGenericCall = 0x3B;
 // Generic call 0x43 asks the Sim of the neighbor in temp 0 to pause along its route (see
 // Execution::pauseOnRoute). True only while that Sim is walking a route.
 constexpr std::uint8_t kPauseAlongRouteGenericCall = 0x43;
@@ -838,6 +839,7 @@ public:
     // The Generic Sims Calls of vm_generic_calls.cpp, none for a call it doesn't know.
     std::optional<bool> familyAndClothesCall(std::uint8_t call);
     void giveBeachJewelry();
+    bool failedSurgery();
     bool takeBoughtClothes();
     std::uint32_t familyOfNeighbor(std::int16_t neighbor);
     scenegraph::Link outfitInTemps() const;

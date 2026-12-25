@@ -654,6 +654,12 @@ void Game::leaveLot() {
     stock_.close(screen_);
     pausedBeforeChangeAppearance_.reset();
     changeAppearance_.close(screen_);
+    surgery_.shown.reset();
+    surgery_.shownFace.reset();
+    surgery_.drag.reset();
+    surgery_.pausedBefore.reset();
+    surgery_.sim.reset();
+    surgery_.window.close(screen_);
     pausedBeforePlanOutfit_.reset();
     planOutfitSim_.reset();
     planOutfitShown_.reset();

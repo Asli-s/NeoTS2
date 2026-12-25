@@ -56,6 +56,24 @@ void Execution::giveBeachJewelry() {
     }
 }
 
+// Generic Sims Call 0x3B: a plastic surgery that went wrong gives me one of the game's botched faces. A
+// Sim without a character file of its own keeps its face, and the call is true. A pet's is false.
+bool Execution::failedSurgery() {
+    constexpr std::size_t kSpecies = 0xBA;
+    const SimObject& self = me();
+    if (!self.isPerson()) {
+        return false;
+    }
+    if (const auto& hasFile = world().hasCharacterFile(); hasFile && !hasFile(world().neighborIdOf(self))) {
+        return true;
+    }
+    if (self.personData[kSpecies] != 0) {
+        return false;
+    }
+    const auto& surgery = world().failedSurgery();
+    return !surgery || surgery(self);
+}
+
 std::optional<bool> Execution::familyAndClothesCall(std::uint8_t call) {
     auto& temps = thread_.temps;
     switch (call) {

@@ -4010,6 +4010,59 @@ void madeLookRecordsListEachPartOnce() {
     CHECK(ts2::sim::agesFrom(0x02) == std::vector<std::uint32_t>({0x02, 0x04, 0x40, 0x08, 0x10}) && ts2::sim::agesFrom(0x20).empty());
 }
 
+void newFaceShapeClearsTheOldFace() {
+    ts2::sim::MadeAgeLook look;
+    look.ageFlag = 8;
+    look.gender = 1;
+    look.ageNumber = 3;
+    look.skinTone = "00000001-0000-0000-0000-000000000000";
+    look.hairTone = "00000002-0000-0000-0000-000000000000";
+    look.eyeColour = "32dee745-b6ce-419f-9e86-ae93802d2682";
+    look.skeleton = {0xE519C933, 0x1C0532FA, 0xFF6B8A91, 0x3CC1ADAA};
+    look.lists = {{0x10001, {{0xEBCF3E27, 0x2C17B74A, 0x2F920455, 0}}}};
+    look.laterAges = {{0x10, 4, {}}};
+    constexpr std::uint32_t kPart = 0xEBCF3E27, kMaterial = 0x49596978, kMesh = 0xAC4F8687, kList = 0xAC506764, kShape = 0xCCCEF852;
+    const ts2::dbpf::ResourceKey model{0xE519C933, 0xFFFFFFFF, 0x1234, 0x5678};
+    const std::vector<std::uint8_t> own{1}, surgery{2}, again{3};
+    const auto cleared = [&](bool youngAdult) {
+        ts2::sim::MadeAgeLook made = look;
+        if (youngAdult) {
+            made.laterAges.push_back({0x40, 7, {}});
+        }
+        ts2::dbpf::PackageImage package;
+        ts2::sim::addMadeLookRecords(package, made);
+        for (const std::uint32_t type : {kMaterial, kMesh}) {
+            package.resources.push_back(ts2::dbpf::storeResource({type, 0xFFFFFFFF, 9, 0}, own));
+            package.dataOrder.push_back(package.resources.size() - 1);
+        }
+        ts2::sim::addFaceShapeRecord(package, own);
+        const auto file = ts2::dbpf::writeImage(package);
+        auto image = ts2::dbpf::readImage(file);
+        CHECK(ts2::sim::clearFaceRecords(image, file, model) == youngAdult);
+        return image;
+    };
+    cleared(true);
+    auto image = cleared(false);
+    const auto count = [&](std::uint32_t type) {
+        return std::ranges::count_if(image.resources, [&](const auto& r) { return r.key.type == type; });
+    };
+    CHECK(count(kPart) == 0 && count(kMaterial) == 0 && count(kMesh) == 1 && count(kList) == 1 && count(kShape) == 1);
+    ts2::sim::addFaceShapeRecord(image, surgery, 2);
+    ts2::sim::addFaceShapeRecord(image, again, 2);
+    const auto file = ts2::dbpf::writeImage(image);
+    ts2::dbpf::Package package(file);
+    std::map<std::uint32_t, std::vector<std::uint8_t>> shapes;
+    for (const auto& entry : package.entries()) {
+        if (entry.key.type == kShape) {
+            shapes[entry.key.instance] = package.read(entry);
+        } else if (entry.key.type == kList) {
+            const auto links = ts2::reflist::parse(package.read(entry));
+            CHECK(links.size() == 5 && links[0].instance == 0x1234 && links[1].type == 0 && links[2].instance == 0xFF6B8A91);
+        }
+    }
+    CHECK(shapes == (std::map<std::uint32_t, std::vector<std::uint8_t>>{{1, own}, {2, again}}));
+}
+
 // Glasses fitted to a face: a vertex on the mask at a base face vertex takes that vertex's place on
 // the Sim's face, one on the mask elsewhere moves by the average move of its 3 nearest face
 // vertices, and one off the mask by the average move of its nearest vertices on the mask. A mask
@@ -6013,6 +6066,7 @@ std::vector<Test> simulationTests() {
         {"household combine refusals", householdCombineRefusals},
         {"family numbers follow the member lists", familyNumbersFollowTheMemberLists},
         {"made look records list each part once", madeLookRecordsListEachPartOnce},
+        {"a new face shape clears the old face", newFaceShapeClearsTheOldFace},
         {"newborn look records cover every age", newbornLookRecordsCoverEveryAge},
         {"a changed look rewrites the age data and its list", aChangedLookRewritesTheAgeDataAndItsList},
         {"a changed look keeps the skeleton", aChangedLookKeepsTheSkeleton},

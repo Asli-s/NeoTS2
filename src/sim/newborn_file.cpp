@@ -14,6 +14,8 @@
 #include <cstdlib>
 #include <functional>
 #include <stdexcept>
+#include <unordered_set>
+#include <utility>
 
 namespace ts2::sim {
 
@@ -72,6 +74,8 @@ struct AgeFace {
     bool browFirst = false;
     std::uint32_t group = 0;
     const std::set<std::uint64_t>* takenMaterials = nullptr;
+    // A living Sim can wear makeup the catalog hasn't for every age. It is listed there but not drawn.
+    bool overlaysCanMiss = false;
     // By face shape age and gender (0 male, 1 female) and level of detail.
     std::function<std::optional<scene::NewbornFaceVertices>(std::uint8_t, std::uint8_t, bool)> vertices;
     // By age number and skeleton model name.
@@ -151,7 +155,7 @@ void addAge(dbpf::PackageImage& package, scene::Assets& assets, const AgeFace& l
     material.eye = copy(catalog->eye);
     material.brow = copy(catalog->brow);
     for (const auto& t : catalog->others) {
-        if (t.texture.empty()) {
+        if (t.texture.empty() && !look.overlaysCanMiss) {
             missing("facial hair overlay", age);
         }
         material.facialHair.push_back(copy(t));
@@ -314,9 +318,10 @@ dbpf::PackageImage withOutfitFace(dbpf::PackageImage package, std::span<const Te
 
 } // namespace
 
-dbpf::PackageImage madeCharacterPackage(scene::Assets& assets, const scene::OutfitCatalog& catalog,
-                                        std::span<const TemplateResource> templ, const NewCharacter& character,
-                                        std::span<const std::uint8_t> installedPacks, const MadeLookParts& parts) {
+namespace {
+
+// The look's records as the parts give them, but for the later ages.
+MadeAgeLook lookOf(const MadeLookParts& parts) {
     const auto& p = parts.data.properties;
     const auto field = [&](const char* name) {
         const auto it = p.find(name);
@@ -343,39 +348,37 @@ dbpf::PackageImage madeCharacterPackage(scene::Assets& assets, const scene::Outf
             out.push_back({l.type, l.group, l.instance, l.instanceHigh});
         }
     }
+    return look;
+}
 
-    dbpf::PackageImage package = newCharacterPackage(templ, character, installedPacks);
-    if (parts.outfitFaceGroup) {
-        return withOutfitFace(std::move(package), templ, look, *parts.outfitFaceGroup);
-    }
+using AgeOverlays = std::vector<std::vector<MadeLookParts::MeshOverlay>>;
+
+// The look's mesh overlays, and with `laterAges` the ages ahead with theirs, which are returned.
+AgeOverlays addOverlays(MadeAgeLook& look, const scene::OutfitCatalog& catalog, const MadeLookParts& parts, bool laterAges) {
     for (const auto& overlay : parts.meshOverlays) {
         look.overlayCategories.push_back(overlay.category);
     }
-    std::vector<std::vector<MadeLookParts::MeshOverlay>> laterOverlays;
-    if (parts.laterAges) {
-        const std::vector<std::uint32_t> ages = agesFrom(look.ageFlag);
-        for (std::size_t i = 1; i < ages.size(); ++i) {
-            laterOverlays.push_back(overlaysAt(catalog, parts.meshOverlays, ages[i], look.gender));
-            MadeAgeLook::LaterAge& later = look.laterAges.emplace_back();
-            later.ageFlag = ages[i];
-            later.ageNumber = ageNumber(ages[i]);
-            for (const auto& overlay : laterOverlays.back()) {
-                later.overlayCategories.push_back(overlay.category);
-            }
+    AgeOverlays laterOverlays;
+    const std::vector<std::uint32_t> ages = laterAges ? agesFrom(look.ageFlag) : std::vector<std::uint32_t>{};
+    for (std::size_t i = 1; i < ages.size(); ++i) {
+        laterOverlays.push_back(overlaysAt(catalog, parts.meshOverlays, ages[i], look.gender));
+        MadeAgeLook::LaterAge& later = look.laterAges.emplace_back();
+        later.ageFlag = ages[i];
+        later.ageNumber = ageNumber(ages[i]);
+        for (const auto& overlay : laterOverlays.back()) {
+            later.overlayCategories.push_back(overlay.category);
         }
     }
-    addMadeLookRecords(package, look);
-    const auto shape = parts.faceShape ? std::optional<faceshape::FaceShape>(*parts.faceShape)
-                                       : scene::madeFaceShape(assets, catalog.faceTemplates, parts.faceFamily, look.skinTone);
-    if (!shape) {
-        throw std::runtime_error("made character file: its face shape can't be made");
-    }
-    addFaceShapeRecord(package, faceshape::write(*shape));
+    return laterOverlays;
+}
 
+void addFaces(dbpf::PackageImage& package, scene::Assets& assets, const scene::OutfitCatalog& catalog, const MadeLookParts& parts,
+              const MadeAgeLook& look, const AgeOverlays& laterOverlays, bool overlaysCanMiss) {
     AgeFace face;
+    face.overlaysCanMiss = overlaysCanMiss;
     face.gender = look.gender;
     face.skinTone = look.skinTone;
-    face.hairTone = look.hairTone;
+    face.hairTone = parts.faceHairTone.empty() ? look.hairTone : dashedGuid(parts.faceHairTone);
     face.eyeColour = look.eyeColour;
     face.browFamily = parts.browFamily;
     face.facialHairFamilies = parts.facialHairFamilies;
@@ -399,7 +402,55 @@ dbpf::PackageImage madeCharacterPackage(scene::Assets& assets, const scene::Outf
         face.meshOverlays = laterOverlays[i];
         addAge(package, assets, face, look.laterAges[i].ageNumber, counter);
     }
+}
+
+} // namespace
+
+dbpf::PackageImage madeCharacterPackage(scene::Assets& assets, const scene::OutfitCatalog& catalog,
+                                        std::span<const TemplateResource> templ, const NewCharacter& character,
+                                        std::span<const std::uint8_t> installedPacks, const MadeLookParts& parts) {
+    MadeAgeLook look = lookOf(parts);
+    dbpf::PackageImage package = newCharacterPackage(templ, character, installedPacks);
+    if (parts.outfitFaceGroup) {
+        return withOutfitFace(std::move(package), templ, look, *parts.outfitFaceGroup);
+    }
+    const AgeOverlays laterOverlays = addOverlays(look, catalog, parts, parts.laterAges);
+    addMadeLookRecords(package, look);
+    const auto shape = parts.faceShape ? std::optional<faceshape::FaceShape>(*parts.faceShape)
+                                       : scene::madeFaceShape(assets, catalog.faceTemplates, parts.faceFamily, look.skinTone);
+    if (!shape) {
+        throw std::runtime_error("made character file: its face shape can't be made");
+    }
+    addFaceShapeRecord(package, faceshape::write(*shape));
+    addFaces(package, assets, catalog, parts, look, laterOverlays, false);
     return package;
+}
+
+std::vector<std::uint8_t> reshapedCharacterFile(scene::Assets& assets, const scene::OutfitCatalog& catalog,
+                                                std::span<const std::uint8_t> characterFile, const MadeLookParts& parts) {
+    constexpr std::uint32_t kSurgeryShape = 2;
+    if (!parts.faceShape) {
+        throw std::runtime_error("reshaped character file: no face shape");
+    }
+    MadeAgeLook look = lookOf(parts);
+    dbpf::PackageImage package = dbpf::readImage(characterFile);
+    const bool everyAge = clearFaceRecords(package, characterFile, newFaceModelKey(look.ageNumber));
+    const AgeOverlays laterOverlays = addOverlays(look, catalog, parts, parts.laterAges || everyAge);
+    dbpf::PackageImage made;
+    addFacePartRecords(made, look);
+    addFaceShapeRecord(made, faceshape::write(*parts.faceShape), kSurgeryShape);
+    addFaces(made, assets, catalog, parts, look, laterOverlays, true);
+    // The old meshes stay but for those of the same names.
+    std::unordered_set<dbpf::ResourceKey, dbpf::ResourceKeyHash> replaced;
+    for (const auto& resource : made.resources) {
+        replaced.insert(resource.key);
+    }
+    dbpf::removeResources(package, [&](const dbpf::ResourceKey& key) { return replaced.contains(key); });
+    for (auto& resource : made.resources) {
+        package.resources.push_back(std::move(resource));
+        package.dataOrder.push_back(package.resources.size() - 1);
+    }
+    return dbpf::writeImage(package);
 }
 
 } // namespace ts2::sim

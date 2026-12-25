@@ -138,7 +138,9 @@ std::vector<std::string> faceOverlays(TemplateFiles& files, const sg::Link& face
 
 namespace {
 
-std::vector<SimTemplate> binTemplates(const CatalogBins& bins, std::uint32_t age, std::uint32_t gender, const std::string* skinTone) {
+// With `collection`, only the templates of the first collection of that name.
+std::vector<SimTemplate> binTemplates(const CatalogBins& bins, std::uint32_t age, std::uint32_t gender, const std::string* skinTone,
+                                      const std::string* collection = nullptr) {
     std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, const SimTemplate*> templates;
     for (const auto& t : bins.templates) {
         templates.emplace(std::tuple(t.ageData.group, t.ageData.instance, t.ageData.instanceHigh), &t);
@@ -150,7 +152,11 @@ std::vector<SimTemplate> binTemplates(const CatalogBins& bins, std::uint32_t age
     const auto primary = std::find_if(ranked.begin(), ranked.end(), [](const CatalogCollection& c) { return c.kind == kGameSimKind; });
     for (std::size_t i = 0; i < ranked.size(); ++i) {
         const bool passedOver = ranked.begin() + static_cast<std::ptrdiff_t>(i) != primary && (ranked[i].flags & 3) != 0;
-        if (ranked[i].kind == kGameSimKind && !passedOver) {
+        if (collection != nullptr) {
+            if (rank.empty() && ranked[i].name == *collection) {
+                rank.emplace(std::pair(ranked[i].key.group, ranked[i].key.instance), i);
+            }
+        } else if (ranked[i].kind == kGameSimKind && !passedOver) {
             rank.emplace(std::pair(ranked[i].key.group, ranked[i].key.instance), i);
         }
     }
@@ -164,8 +170,8 @@ std::vector<SimTemplate> binTemplates(const CatalogBins& bins, std::uint32_t age
     const std::string tone = skinTone != nullptr ? guidText(*skinTone) : std::string();
     for (const auto& package : bins.packages) {
         for (const auto& e : package) {
-            const auto collection = rank.find({e.bin.group, e.bin.instance});
-            if (e.object.type != kAgeData || collection == rank.end()) {
+            const auto filed = rank.find({e.bin.group, e.bin.instance});
+            if (e.object.type != kAgeData || filed == rank.end()) {
                 continue;
             }
             const auto key = std::tuple(e.object.group, e.object.instance, e.object.instanceHigh);
@@ -176,7 +182,7 @@ std::vector<SimTemplate> binTemplates(const CatalogBins& bins, std::uint32_t age
             const SimTemplate& sim = *t->second;
             const std::uint32_t species = sim.species == 0 ? 1 : sim.species;
             if ((sim.age & age) && (sim.gender & gender) && (species & 1) && (skinTone == nullptr || guidText(sim.skinTone) == tone)) {
-                found.push_back({collection->second, e.sortIndex, &sim});
+                found.push_back({filed->second, e.sortIndex, &sim});
             }
         }
     }
@@ -199,6 +205,24 @@ std::vector<SimTemplate> headBinTemplates(const CatalogBins& bins, std::uint32_t
 
 std::vector<SimTemplate> simBinTemplates(const CatalogBins& bins, std::uint32_t age, std::uint32_t gender) {
     return binTemplates(bins, age, gender, nullptr);
+}
+
+std::vector<SimTemplate> collectionTemplates(const CatalogBins& bins, const std::string& collection, std::uint32_t age, std::uint32_t gender) {
+    return binTemplates(bins, age, gender, nullptr, &collection);
+}
+
+std::shared_ptr<const faceshape::FaceShape> templateFaceShape(const SimTemplate& sim) {
+    try {
+        TemplateFiles files(sim.package, sim.ageData.group);
+        for (const std::uint32_t instance : {2u, 1u}) {
+            if (const auto shape = files.read({faceshape::kType, sim.ageData.group, instance, 0})) {
+                return std::make_shared<const faceshape::FaceShape>(faceshape::parse(*shape));
+            }
+        }
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("a Sim template's face shape can't be read: ") + ex.what());
+    }
+    return nullptr;
 }
 
 std::optional<SimHead> readSimHead(const SimTemplate& sim) {

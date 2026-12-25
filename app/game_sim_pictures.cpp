@@ -69,6 +69,9 @@ private:
 // The appearance editor (Dialog type 0x15). Pauses the game.
 void Game::updateChangeAppearance() {
     auto& world = lotLife_->simulation().world();
+    if (updateSurgery()) {
+        return;
+    }
     if (world.changeAppearanceAsked() == nullptr) {
         closeChangeAppearance();
         return;

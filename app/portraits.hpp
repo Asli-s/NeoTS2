@@ -42,13 +42,13 @@ namespace app {
                                                 const std::string& pose, const ts2::scene::PictureView& view);
 
 // Draws the appearance editor's Sim view: the Sim view's Sim (see LotLife::addSimViewSim) alone in
-// `pose`, turned `turn` radians, with the Sim view camera and the portrait's lights, over a
+// `pose`, turned `turn` radians, with the Sim view camera `away` times as far off and the portrait's lights, over a
 // transparent background, `width` x `height` pixels. Its hair is moved on to `hair`'s clock. Nullopt when
 // it can't be drawn. The renderer's shown instances are changed, and the caller shows the lot's again.
 [[nodiscard]] std::optional<ts2::tga::Pixels> drawSimView(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
                                             ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
                                             const std::string& pose, unsigned width, unsigned height, float turn,
-                                            ts2::scene::ViewHair& hair);
+                                            ts2::scene::ViewHair& hair, float away = 1);
 
 // The same for Plan Outfit's Sim view (see LotLife::addPlanOutfitSim), framed by the outfit view
 // camera (see ts2::scene::outfitViewCamera) and lit as the appearance editor's.

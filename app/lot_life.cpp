@@ -447,6 +447,7 @@ LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
     sim_->world().setOutfitBuild([this](const ts2::sim::SimObject& sim, const ts2::sim::World::OutfitBuildRequest& request) {
         return buildOutfit(sim, request);
     });
+    sim_->world().setFailedSurgery([this](const ts2::sim::SimObject& sim) { return failSurgery(sim); });
     sim_->world().setNeighborOutfitCheck([this](std::int16_t neighbor) { checkNeighborOutfits(neighbor); });
     sim_->world().setHasOutfit([this](const ts2::sim::SimObject& object, std::uint32_t category) -> std::optional<bool> {
         const std::int16_t neighbor = sim_->world().neighborIdOf(object);

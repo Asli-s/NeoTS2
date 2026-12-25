@@ -38,6 +38,8 @@
 #include "new_neighborhood_dialogs.hpp"
 #include "first_load.hpp"
 #include "change_appearance_dialog.hpp"
+#include "face_edit.hpp"
+#include "surgery_dialog.hpp"
 #include "plan_outfit_dialog.hpp"
 #include "business_outfit_dialog.hpp"
 #include "buy_clothes_dialog.hpp"
@@ -469,6 +471,14 @@ private:
     void updateChangeAppearance();
     void answerChangeAppearance(bool ok);
     void closeChangeAppearance();
+    // The same for the Home Plastic Surgery Kit's window (game_surgery.cpp).
+    bool updateSurgery();
+    void answerSurgery(bool ok);
+    void closeSurgery();
+    void dropSurgerySim();
+    void dragSurgeryFace(const LotLife::AppearanceHairs& sim, const ts2::faceshape::FaceShape& start, const app::SurgeryDialog::Steps& steps);
+    std::optional<ts2::tga::Pixels> drawSurgeryView(const LotLife::AppearanceHairs& sim, const app::SurgeryDialog::Shape& face, unsigned width,
+                                                    unsigned height, float turn, float away);
     // Shows the outfit planner when a dresser's script asks, and closes it when answered.
     void updatePlanOutfit();
     void answerPlanOutfit(bool ok);
@@ -568,7 +578,7 @@ private:
     // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || lotUi_.businessWindowOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || lotUi_.businessWindowOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || surgery_.window.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.collectionWindowOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || moveHouseAsk_.isOpen() || movingHousePopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
@@ -1768,6 +1778,15 @@ private:
         ViewSim sim;
     };
     std::optional<AppearanceShown> appearanceShown_;
+    struct Surgery {
+        app::SurgeryDialog window;
+        std::optional<std::int16_t> sim;  // the Sim it is open for
+        std::optional<bool> pausedBefore;
+        std::optional<ViewSim> shown;
+        app::SurgeryDialog::Shape shownFace;  // the face `shown` was built with
+        std::optional<app::FaceDrag> drag;    // while a slider is dragged
+    };
+    Surgery surgery_;
     // The head in the open pie menu, built anew for each ring and page it shows.
     struct PieHead {
         ViewSim sim;
@@ -1862,16 +1881,7 @@ private:
         int turning = 0;         // the turn button held, as CreateSimWindow::turning tells it
         std::optional<float> dragX;  // where the mouse last turned the Sim
         std::pair<float, float> dragFrom{};  // where the turning drag began, in window pixels
-        // The drawn face as a slider drag began. `match` holds the made face's vertex for each drawn
-        // vertex, -1 for none, and `face` the made face's vertices then.
-        struct FaceDrag {
-            std::size_t mesh = 0;
-            std::vector<std::vector<float>> positions, normals;
-            std::vector<std::vector<int>> match;
-            std::vector<std::shared_ptr<const ts2::scene::SmoothFollow>> follow;
-            std::vector<float> face;
-        };
-        std::optional<FaceDrag> faceDrag;
+        std::optional<app::FaceDrag> faceDrag;  // while a slider is dragged
         bool dragged = false;        // the scripts haven't heard of the mouse's last turn
         std::optional<std::chrono::steady_clock::time_point> saving;
         int flash = -1;  // the flash's white window, -1 for none

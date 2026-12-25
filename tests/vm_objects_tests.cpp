@@ -6065,6 +6065,45 @@ void changeAppearanceWaitsForTheAnswer() {
     w.world.answerChangeAppearance(true);
     CHECK(vm.resume(*w.controller).outcome == Outcome::True);
     CHECK(w.world.changeAppearanceAsked() == nullptr);
+    CHECK(start() == Outcome::Sleeping && !w.world.changeAppearanceAsked()->surgery);
+    w.world.answerChangeAppearance(true);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    for (const std::int16_t flag : {std::int16_t{1}, std::int16_t{2}}) {
+        w.controller->thread = {};
+        w.controller->thread.temps[0] = flag;
+        CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping);
+        CHECK(w.world.changeAppearanceAsked()->surgery == (flag == 1));
+        w.world.answerChangeAppearance(true);
+        CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    }
+}
+
+void failedSurgeryGivesABotchedFace() {
+    constexpr std::size_t kSpecies = 0xBA;
+    MemoryCodeSource code;
+    addGenericCallTree(code, 0x1000, 0x3B, {});
+    ts2::sim::World world;
+    ts2::sim::SimObject& sim = world.create(kObjectGroup, typed(0x0BADF00D, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    const auto call = [&] {
+        sim.thread = {};
+        return vm.run(sim, 0x1000).outcome;
+    };
+    CHECK(call() == Outcome::True);
+    int asked = 0;
+    bool given = true, hasFile = true;
+    world.setFailedSurgery([&](const ts2::sim::SimObject& o) {
+        ++asked;
+        return o.id == sim.id && given;
+    });
+    CHECK(call() == Outcome::True && asked == 1);
+    given = false;
+    CHECK(call() == Outcome::False && asked == 2);
+    world.setHasCharacterFile([&](std::int16_t) { return hasFile; });
+    sim.personData[kSpecies] = 1;
+    CHECK(call() == Outcome::False && asked == 2);
+    hasFile = false;
+    CHECK(call() == Outcome::True && asked == 2);
 }
 
 // Plan Outfit (type 0x11) opens the outfit planner on the Sim running it, for the category temp 0
@@ -7611,6 +7650,7 @@ std::vector<Test> vmObjectTests() {
         {"graves move to any neighborhood", gravesMoveToAnyNeighborhood},
         {"object type picker waits for the pick", typePickerWaitsForThePick},
         {"change appearance waits for the answer", changeAppearanceWaitsForTheAnswer},
+        {"failed surgery gives a botched face", failedSurgeryGivesABotchedFace},
         {"plan outfit waits for the answer", planOutfitWaitsForTheAnswer},
         {"suggested outfit is kept until paid", suggestedOutfitIsKeptUntilPaid},
         {"a shop's clothes cart is kept until paid", shopClothesCartIsKept},

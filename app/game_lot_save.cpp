@@ -236,8 +236,8 @@ bool Game::addChangedLooks(CharacterEdits& edits, std::map<std::int16_t, std::st
             ts2::diag::warning("save: the changed look of " + ts2::paths::utf8Text(changed.file.filename()) + " is left out: " + ex.what());
             continue;
         }
-        // A makeup change builds the face anew. A face that fails stays as saved.
-        if (changed.face) {
+        // A makeup change or plastic surgery builds the face anew. A face that fails stays as saved.
+        if (changed.face || changed.reshaped) {
             if (!takenMaterials) {
                 takenMaterials = ts2::sim::characterMaterials(changed.file.parent_path());
             }
@@ -247,7 +247,15 @@ bool Game::addChangedLooks(CharacterEdits& edits, std::map<std::int16_t, std::st
                 for (const auto& [key, keys] : changed.faceLists) {
                     withFace.lists[key] = keys;
                 }
-                bytes = ts2::sim::rebuildFace(ts2::sim::rewriteOutfitLook(character, withFace), *changed.face, changed.guid, *takenMaterials);
+                const auto dressed = ts2::sim::rewriteOutfitLook(character, withFace);
+                if (changed.reshaped) {
+                    ts2::sim::MadeLookParts parts = *changed.reshaped;
+                    parts.materialCounter = changed.guid;
+                    parts.takenMaterials = *takenMaterials;
+                    bytes = lotLife_->reshapedCharacterFile(dressed, parts);
+                } else {
+                    bytes = ts2::sim::rebuildFace(dressed, *changed.face, changed.guid, *takenMaterials);
+                }
                 edits.faces.push_back(changed.neighbor);
             } catch (const std::exception& ex) {
                 ts2::diag::warning("save: the new face of " + ts2::paths::utf8Text(changed.file.filename()) + " is left out: " + ex.what());

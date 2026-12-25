@@ -132,18 +132,33 @@ MeshEdit newbornFaceEdit(Assets& assets, std::shared_ptr<NewbornFaceData> data, 
     return {std::move(key), [&assets, from](sg::Mesh& mesh) { blend(assets, mesh, *from); }};
 }
 
-std::optional<faceshape::FaceShape> faceShapeOf(const std::filesystem::path& characterFile) {
+namespace {
+
+constexpr std::uint32_t kOwnShape = 1, kSurgeryShape = 2;
+
+std::optional<faceshape::FaceShape> readFaceShape(const std::filesystem::path& characterFile, std::uint32_t instance) {
     try {
         dbpf::Package package{characterFile};
         for (const auto& e : package.entries()) {
-            if (e.key.type == faceshape::kType && e.key.instance == 1) {
+            if (e.key.type == faceshape::kType && e.key.instance == instance) {
                 return faceshape::parse(package.read(e));
             }
         }
     } catch (const std::exception& ex) {
-        diag::warnOnce(std::string("newborn face: a parent's face shape can't be read: ") + ex.what());
+        diag::warnOnce(std::string("a Sim's face shape can't be read: ") + ex.what());
     }
     return std::nullopt;
+}
+
+} // namespace
+
+std::optional<faceshape::FaceShape> faceShapeOf(const std::filesystem::path& characterFile) {
+    return readFaceShape(characterFile, kOwnShape);
+}
+
+std::optional<faceshape::FaceShape> wornFaceShapeOf(const std::filesystem::path& characterFile) {
+    auto shape = readFaceShape(characterFile, kSurgeryShape);
+    return shape ? std::move(shape) : readFaceShape(characterFile, kOwnShape);
 }
 
 } // namespace ts2::scene

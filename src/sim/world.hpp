@@ -2444,6 +2444,7 @@ public:
     // dialog waits a tick and is true, as OK on an unchanged look would be.
     struct ChangeAppearanceRequest {
         std::int16_t asker = 0;  // the Sim whose look it edits
+        bool surgery = false;    // the Home Plastic Surgery Kit's, which reshapes the face
     };
     void setAsksChangeAppearance(bool asks) { asksChangeAppearance_ = asks; }
     bool asksChangeAppearance() const { return asksChangeAppearance_; }
@@ -2930,6 +2931,11 @@ public:
     using OutfitBuild = std::function<std::optional<BuiltOutfit>(const SimObject& sim, const OutfitBuildRequest& request)>;
     void setOutfitBuild(OutfitBuild f) { outfitBuild_ = std::move(f); }
     const OutfitBuild& outfitBuild() const { return outfitBuild_; }
+    // Gives a Sim a face at random from the failed plastic surgeries, for Generic Sims Call 0x3B. False
+    // when it can't. Set by the app. Without it the call leaves the face as it is.
+    using FailedSurgery = std::function<bool(const SimObject& sim)>;
+    void setFailedSurgery(FailedSurgery f) { failedSurgery_ = std::move(f); }
+    const FailedSurgery& failedSurgery() const { return failedSurgery_; }
     // Checks the outfits in the age data of neighbor `neighbor` as Create New Object Instance makes
     // its Sim, as the game's Sim builder does for humans other than servos (see checkNeighborOutfits).
     // Set by the app. Without it the outfits stay as they are.
@@ -3327,6 +3333,7 @@ private:
     AgeDataBuild ageDataBuild_;
     OutfitBuild outfitBuild_;
     NeighborOutfitCheck neighborOutfitCheck_;
+    FailedSurgery failedSurgery_;
     StepBlocker stepBlocker_;
     SnapBlocker snapBlocker_;
     std::size_t removedCount_ = 0;

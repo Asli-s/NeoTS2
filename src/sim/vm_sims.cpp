@@ -257,6 +257,9 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
         giveBeachJewelry();
         return false;
     }
+    if (call == kFailedSurgeryGenericCall) {
+        return failedSurgery();
+    }
     if (const auto result = familyAndClothesCall(call)) {
         return *result;
     }

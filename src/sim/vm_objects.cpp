@@ -1702,7 +1702,8 @@ std::optional<bool> Execution::typePickerDialog(const bhav::Instruction& in, Fra
 }
 
 // Change Appearance (type 0x15) opens the appearance editor on me and waits: true for OK, false
-// for Cancel. The mirror's script registers the new look only on true.
+// for Cancel. The mirror's script registers the new look only on true. Temp 0 of 1 opens it as
+// Perform Plastic Surgery.
 std::optional<bool> Execution::changeAppearanceDialog(Frame& f) {
     if (f.dialogOpen) {
         const std::optional<bool> answer = world().takeChangeAppearanceAnswer(me().id);
@@ -1711,7 +1712,7 @@ std::optional<bool> Execution::changeAppearanceDialog(Frame& f) {
         }
         return answer;
     }
-    world().askChangeAppearance({me().id});
+    world().askChangeAppearance({me().id, thread_.temps[0] == 1});
     f.dialogOpen = true;
     return std::nullopt;
 }

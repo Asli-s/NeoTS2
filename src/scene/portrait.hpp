@@ -94,9 +94,9 @@ struct ViewHair {
 };
 
 // The same pose for the appearance editor's Sim view, with its camera (see simViewCamera) and the
-// portrait's lights. False when the actor has no rig, no head joint or nothing skinned.
+// portrait's lights, `away` as there. False when the actor has no rig, no head joint or nothing skinned.
 [[nodiscard]] bool simViewShot(const Scene& scene, const Actor& actor, const RigAnimation* pose, unsigned width, unsigned height,
-                               float turn, ViewHair& hair, PortraitShot& out);
+                               float turn, ViewHair& hair, PortraitShot& out, float away = 1);
 
 // The same for Plan Outfit's Sim view (see outfitViewCamera), aimed at the centre of the posed Sim's
 // box as the family picture's shadow bounds it. False when the actor has no rig or nothing skinned.

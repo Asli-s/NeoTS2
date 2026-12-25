@@ -274,7 +274,7 @@ bool portraitShot(const Scene& scene, const Actor& actor, const RigAnimation* po
 }
 
 bool simViewShot(const Scene& scene, const Actor& actor, const RigAnimation* pose, unsigned width, unsigned height, float turn,
-                 ViewHair& hair, PortraitShot& out) {
+                 ViewHair& hair, PortraitShot& out, float away) {
     out.joints.clear();
     out.morphs.clear();
     out.eyes.clear();
@@ -288,7 +288,7 @@ bool simViewShot(const Scene& scene, const Actor& actor, const RigAnimation* pos
         return false;
     }
     const auto& m = world[static_cast<std::size_t>(head)].m;
-    out.camera = simViewCamera({m[3], m[7], m[11]}, width, height, turn);
+    out.camera = simViewCamera({m[3], m[7], m[11]}, width, height, turn, away);
     out.lighting = portraitLighting(out.camera);
     swingViewHair(*actor.rig, turn, hair, world);
     poseInstances(scene, actor, pose, world, out);

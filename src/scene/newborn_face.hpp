@@ -43,5 +43,8 @@ FaceMasks faceRegionMasks(Assets& assets, std::uint32_t age);
 
 // A Sim's face shape, from its character file. None when it has none or it can't be read.
 std::optional<faceshape::FaceShape> faceShapeOf(const std::filesystem::path& characterFile);
+// The face shape the Sim wears now: the one plastic surgery gave it (instance 2), else its own. A
+// child takes after its parents' own ones.
+std::optional<faceshape::FaceShape> wornFaceShapeOf(const std::filesystem::path& characterFile);
 
 } // namespace ts2::scene

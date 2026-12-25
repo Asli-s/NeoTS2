@@ -32,6 +32,7 @@
 #include "formats/tga.hpp"
 #include "sim/lot_businesses.hpp"
 #include "sim/lot_simulation.hpp"
+#include "sim/newborn_file.hpp"
 #include "sim/newborn_save.hpp"
 #include "sim/pie_menu.hpp"
 #include "sim/shop_prices.hpp"
@@ -838,6 +839,16 @@ public:
                                                                const std::vector<std::pair<std::string, bool>>& picks, const std::string& skin);
     std::optional<ts2::scene::NewbornFaceVertices> editedFaceVertices(const ts2::scene::EditedSim& sim,
                                                                      const std::vector<ts2::scene::FaceStep>& steps);
+    // Plastic surgery. The face shape the Sim wears, null when its character file has none. The face
+    // `start` after `steps`, whole or only the drawn age's vertices, null when it can't be made.
+    std::shared_ptr<const ts2::faceshape::FaceShape> wornFaceShape(const AppearanceHairs& sim);
+    std::shared_ptr<const ts2::faceshape::FaceShape> reshapedFace(const AppearanceHairs& sim, const ts2::faceshape::FaceShape& start,
+                                                                  const std::vector<ts2::scene::FaceStep>& steps);
+    std::optional<ts2::scene::NewbornFaceVertices> reshapedFaceVertices(const AppearanceHairs& sim, const ts2::faceshape::FaceShape& start,
+                                                                        const std::vector<ts2::scene::FaceStep>& steps);
+    // Gives the Sim a face of this shape under the overlays it wears. With `everyAge` a save builds its
+    // faces of the ages ahead anew too. False when it can't.
+    bool wearReshapedFace(std::int16_t simId, std::shared_ptr<const ts2::faceshape::FaceShape> shape, bool everyAge);
     // Which of the appearance editor's tabs a Sim like `sim` is offered, in the dialog's tab order
     // (app::ChangeAppearanceDialog::Tab): a face overlay tab when the cosmetics bins hold one of its
     // kinds for the Sim, and jewelry when the family's wardrobe owns a piece.
@@ -858,6 +869,8 @@ public:
     // The overlay families the Sim's everyday face wears (the face picked since the lot was saved, else
     // its character file's), as the catalog keeps GUIDs. Jewelry is left out.
     std::vector<std::string> appearanceWornOverlays(const AppearanceHairs& sim);
+    // The hair tone of the face a Sim like `sim` wears now.
+    std::string wornFaceTone(const AppearanceHairs& sim);
     // The jewelry of any of `bins` the Sim's household owns that fits it in an outfit category, one
     // piece a family where it first comes.
     struct AppearanceJewelry {
@@ -938,11 +951,17 @@ public:
         std::filesystem::path file;
         ts2::sim::OutfitLook look;
         std::optional<ts2::sim::FaceOverlays> face;
-        // The face lists as they are once `face` is written, which names its mesh overlays as parts.
+        // Plastic surgery's face, saved in place of `face`.
+        std::optional<ts2::sim::MadeLookParts> reshaped;
+        // The face lists as they are once the face is written, which names its mesh overlays as parts.
         std::map<std::uint32_t, std::vector<ts2::dbpf::ResourceKey>> faceLists;
         std::uint32_t guid = 0;
     };
     std::vector<ChangedLook> changedLooks();
+    // See ts2::sim::reshapedCharacterFile.
+    std::vector<std::uint8_t> reshapedCharacterFile(std::span<const std::uint8_t> characterFile, const ts2::sim::MadeLookParts& parts) {
+        return ts2::sim::reshapedCharacterFile(assets_, outfitCatalog_.get(), characterFile, parts);
+    }
     // A save wrote the Sim's picked face into its character file, which now draws it.
     void faceSaved(std::int16_t neighbor) { pickedFaces_.erase(neighbor); }
     // Puts the Sim a hair's picture is drawn on (see hairPictureLook) into `scene`, standing at the
@@ -1355,6 +1374,10 @@ private:
         std::vector<std::string> families;
         std::string hairTone;
         std::vector<ts2::scene::WornJewelry> jewelry;
+        // Plastic surgery's face with a name of its own, null for the face the Sim had.
+        std::shared_ptr<const ts2::faceshape::FaceShape> shape = nullptr;
+        std::string shapeName = {};
+        bool everyAge = false;  // see wearReshapedFace
     };
     std::map<std::int16_t, PickedFace> pickedFaces_;
     // Draws `look`'s face anew over the skin of `face`'s material.
@@ -1363,9 +1386,11 @@ private:
     static void wearFaceOn(ts2::scene::Assets& assets, const ts2::scene::OutfitCatalog& catalog, ts2::scene::SimLook& look,
                            const PickedFace& face);
     void wearPickedFace(std::int16_t neighbor, ts2::scene::SimLook& look);
-    // The hair tone of the face a Sim like `sim` wears now.
-    std::string wornFaceTone(const AppearanceHairs& sim);
     std::optional<ts2::sim::FaceOverlays> savedFace(const ts2::scene::AgeData& data, const PickedFace& face);
+    ts2::sim::MadeLookParts reshapedParts(const ts2::scene::AgeData& data, const PickedFace& face);
+    // A face at random from the game's failed plastic surgeries, for the Sim's age and gender.
+    bool failSurgery(const ts2::sim::SimObject& sim);
+    std::uint64_t shapesNamed_ = 0;
     const std::vector<const ts2::scene::CatalogPart*>& cosmetics();
     // The jewelry among `from` for such a Sim's category and bins, one piece a family. Only what its
     // household owns when `owned`.

@@ -130,6 +130,9 @@ struct FaceMaterialParts {
 // part. None when the catalog has none.
 std::optional<std::vector<std::uint8_t>> baseFaceMaterial(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone);
 
+// The skin face part itself.
+std::optional<scenegraph::Link> baseFacePart(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone);
+
 // None when the catalog has no base face part or material for the age, gender and tone.
 std::optional<FaceMaterialParts> newbornFaceMaterialParts(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone,
                                                           const std::string& eyeColour, const std::string& hairTone, const std::string& browFamily,

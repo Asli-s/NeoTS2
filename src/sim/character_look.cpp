@@ -78,8 +78,10 @@ void add(dbpf::PackageImage& package, const dbpf::ResourceKey& key, std::span<co
 
 } // namespace
 
-void addFaceShapeRecord(dbpf::PackageImage& package, std::span<const std::uint8_t> record) {
-    add(package, {kFaceShapeType, kOwnGroup, 1, 0}, record);
+void addFaceShapeRecord(dbpf::PackageImage& package, std::span<const std::uint8_t> record, std::uint32_t instance) {
+    const dbpf::ResourceKey key{kFaceShapeType, kOwnGroup, instance, 0};
+    dbpf::removeResources(package, [&](const dbpf::ResourceKey& k) { return k == key; });
+    add(package, key, record);
 }
 
 namespace {
@@ -583,6 +585,66 @@ std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFil
     return dbpf::writeImage(package);
 }
 
+bool clearFaceRecords(dbpf::PackageImage& package, std::span<const std::uint8_t> characterFile, const dbpf::ResourceKey& model) {
+    constexpr dbpf::ResourceKey kAgeData{kAgeDataType, kOwnGroup, 1, 0}, kAgeDataList{kResourceListType, kOwnGroup, 1, 0};
+    constexpr std::uint32_t kGrownAges = 0x5F;  // every age flag but the baby's
+    dbpf::Package reader(characterFile);
+    std::optional<std::vector<propset::Property>> data;
+    std::optional<std::vector<dbpf::ResourceKey>> keys;
+    std::uint32_t covered = 0;
+    for (const auto& entry : reader.entries()) {
+        if (entry.key.type == kUnknownA || entry.key.type == kUnknownB) {
+            throw std::runtime_error("the character file holds records whose rebuild is not known yet");
+        }
+        if (entry.key == kAgeData) {
+            data = propset::readBinary(reader.read(entry));
+        } else if (entry.key == kAgeDataList) {
+            keys.emplace();
+            for (const auto& l : reflist::parse(reader.read(entry))) {
+                keys->push_back({l.type, l.group, l.instance, l.instanceHigh});
+            }
+        } else if (entry.key.type == kPartType && entry.key.group == kOwnGroup) {
+            covered |= propset::number(propset::parse(reader.read(entry)), "age");
+        }
+    }
+    if (!data || !keys) {
+        throw std::runtime_error("the character file has no age data with a resource list");
+    }
+    // The face part finds its model by its place in the list, so entries the age data uses move back.
+    const auto isIndex = [](const propset::Property& p) {
+        return p.name == "skeletonkeyidx" || (p.name.starts_with("le") && isListProperty(p.name));
+    };
+    const bool used = keys->size() < 2 || std::ranges::any_of(*data, [&](const auto& p) { return isIndex(p) && p.word < 2; });
+    if (used) {
+        for (auto& p : *data) {
+            if (isIndex(p)) {
+                p.word += 2;
+            }
+        }
+        keys->insert(keys->begin(), 2, dbpf::ResourceKey{});
+    }
+    (*keys)[0] = model;
+    (*keys)[1] = {};
+    std::uint32_t age = 0;
+    for (const auto& p : *data) {
+        if (p.name == "age") {
+            age = p.word;
+        }
+    }
+    dbpf::removeResources(package, [&](const dbpf::ResourceKey& key) {
+        return std::find(kRebuiltTypes.begin(), kRebuiltTypes.end(), key.type) != kRebuiltTypes.end() && key != kAgeData && key != kAgeDataList;
+    });
+    for (auto& resource : package.resources) {
+        if (resource.key == kAgeData) {
+            resource = dbpf::storeResource(kAgeData, propset::writeBinary(*data));
+        } else if (resource.key == kAgeDataList) {
+            resource = dbpf::storeResource(kAgeDataList, resourceList(*keys));
+        }
+    }
+    const std::uint32_t wanted = age != 0 ? (~(2 * age - 1) & kGrownAges) | age : 0;
+    return wanted != 0 && (wanted & ~covered) == 0;
+}
+
 std::set<std::uint64_t> characterMaterials(const std::filesystem::path& folder) {
     std::set<std::uint64_t> out;
     std::error_code ec;
@@ -700,13 +762,18 @@ void addMadeLookRecords(dbpf::PackageImage& package, const MadeAgeLook& look) {
     }
     add(package, {kAgeDataType, kOwnGroup, 1, 0}, madeAgeData(look, lists));
     add(package, {kResourceListType, kOwnGroup, 1, 0}, resourceList(used));
-    add(package, ownFace, ownFacePart(look.ageFlag, look.gender, look.skinTone, look.hairTone));
-    for (std::size_t k = 0; k < ownOverlays.size(); ++k) {
-        add(package, ownOverlays[k], ownFacePart(look.ageFlag, look.gender, look.skinTone, look.hairTone, look.overlayCategories[k]));
-        add(package, {kResourceListType, kOwnGroup, ownOverlays[k].instance, 0},
-            resourceList({newFaceModelKey(look.ageNumber, static_cast<int>(k + 1)), {}}));
+    addFacePartRecords(package, look);
+}
+
+void addFacePartRecords(dbpf::PackageImage& package, const MadeAgeLook& look) {
+    add(package, {kPartType, kOwnGroup, 1, 0}, ownFacePart(look.ageFlag, look.gender, look.skinTone, look.hairTone));
+    std::uint32_t instance = 2;
+    for (std::size_t k = 0; k < look.overlayCategories.size(); ++k) {
+        add(package, {kPartType, kOwnGroup, instance, 0},
+            ownFacePart(look.ageFlag, look.gender, look.skinTone, look.hairTone, look.overlayCategories[k]));
+        add(package, {kResourceListType, kOwnGroup, instance, 0}, resourceList({newFaceModelKey(look.ageNumber, static_cast<int>(k + 1)), {}}));
+        ++instance;
     }
-    auto instance = static_cast<std::uint32_t>(ownOverlays.size() + 2);
     for (const MadeAgeLook::LaterAge& later : look.laterAges) {
         add(package, {kPartType, kOwnGroup, instance, 0}, ownFacePart(later.ageFlag, look.gender, look.skinTone, look.hairTone));
         add(package, {kResourceListType, kOwnGroup, instance, 0}, resourceList({newFaceModelKey(later.ageNumber), {}}));
