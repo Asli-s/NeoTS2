@@ -202,9 +202,9 @@ struct Orbit {
     float keyPeriod = 1, keyMinChange = 0.001f, keySpeed = 50;
     // Keeps a scrolled goal where the camera may go (the lot camera: near the lot).
     std::function<void(Vec3&)> limitGoal;
-    // The neighborhood camera's hill rule: true when the camera, looking at a goal from its farthest
-    // zoom level, would come too near the ground. Other cameras have none.
-    std::function<bool(const Orbit&, const Vec3&)> tooNearGround;
+    // The neighborhood camera's hill rule: true when the camera, looking at a goal from a zoom level
+    // (0 is the farthest), would come too near the ground. Other cameras have none.
+    std::function<bool(const Orbit&, const Vec3&, std::size_t)> tooNearGround;
     // A camera with a goal moves in steps 120 times a second, as the game's camera steps, so it
     // moves at the same speed at any frame rate. It is drawn between the step before (`previous`)
     // and the last one, `between` (0 to 1) of the way. `stepTime` is the time not yet stepped.
@@ -370,6 +370,22 @@ inline void followSubject(Orbit& orbit, int width, int height) {
     }
 }
 
+// The closest the camera may zoom where it is heading: the closest zoom level that is not too near the
+// ground. Without a hill rule it is the camera's least distance.
+inline float closestZoom(const Orbit& orbit) {
+    if (!orbit.tooNearGround || !orbit.goal || !orbit.rig || orbit.rig->levels.empty()) {
+        return orbit.minDistance;
+    }
+    const auto& levels = orbit.rig->levels;
+    std::size_t level = levels.size() - 1;
+    // BUGFIX: where every level is too near, the original reads in front of its list of levels. Here it
+    // is the farthest.
+    while (level > 0 && orbit.tooNearGround(orbit, *orbit.goal, level)) {
+        --level;
+    }
+    return std::clamp(levels[level].distance, orbit.minDistance, orbit.maxDistance);
+}
+
 // Turns, pans and zooms the camera for a mouse event: middle-drag turns, right-drag pans (a camera
 // with a goal scrolls by its drag speed instead), the wheel zooms. Returns whether the event was used.
 inline bool orbitEvent(Orbit& orbit, const ts2::platform::Event& e) {
@@ -397,7 +413,7 @@ inline bool orbitEvent(Orbit& orbit, const ts2::platform::Event& e) {
         // As the game's lot camera: each notch moves the zoom goal by a tenth of the distance plus
         // 10 (the camera file's wheel scaling, 5, times 0.02), within the zoom levels.
         const float z = orbit.distanceGoal;
-        orbit.distanceGoal = std::clamp(z - (z + 10) * e.wheel * 5 * 0.02f, orbit.minDistance, orbit.maxDistance);
+        orbit.distanceGoal = std::clamp(z - (z + 10) * e.wheel * 5 * 0.02f, closestZoom(orbit), orbit.maxDistance);
         orbit.freeZoom = true;
         return true;
     } else if (e.type == Event::Type::MouseWheel) {
@@ -450,11 +466,11 @@ inline void orbitGameStep(Orbit& orbit, float ms, int width, int height) {
         // What the main row's = does in the game, and the keypad's + and - over the neighborhood,
         // are not known yet. These move the goal the eased zoom follows.
         orbit.distanceGoal = std::clamp(orbit.distanceGoal * std::exp(static_cast<float>(zoom) * 1.5f * ms / 1000),
-                                        orbit.minDistance, orbit.maxDistance);
+                                        closestZoom(orbit), orbit.maxDistance);
     }
     if (const float held = static_cast<float>(orbit.puckZoom) + (padOn ? orbit.padZoom : 0.0f); held != 0) {
         const float z = orbit.distanceGoal;
-        orbit.distanceGoal = std::clamp(z + held * orbit.puckZoomShare * (z + 10), orbit.minDistance, orbit.maxDistance);
+        orbit.distanceGoal = std::clamp(z + held * orbit.puckZoomShare * (z + 10), closestZoom(orbit), orbit.maxDistance);
         orbit.freeZoom = true;
     }
     if (orbit.levelKeys) {
@@ -496,17 +512,12 @@ inline void orbitGameStep(Orbit& orbit, float ms, int width, int height) {
             orbit.pitchBlendGoal = std::clamp(orbit.pitchBlend - dy * 0.005f, 0.0f, 1.0f);
         }
     }
-    easeAngleToward(orbit.yaw, orbit.yawGoal, ms, 8, orbit.minChange);
-    easeToward(orbit.pitchBlend, orbit.pitchBlendGoal, ms, 7, orbit.minChange);
-    float distance = orbit.distance;
-    easeToward(distance, orbit.distanceGoal, ms, 5, orbit.minChange);
-    orbit.zoomTo(distance);
     if (std::hypot(orbit.dragSpeed[0], orbit.dragSpeed[1]) > 0.001f) {
         Vec3 goal{orbit.target[0] + orbit.dragSpeed[0] * 5, orbit.target[1] + orbit.dragSpeed[1] * 5, (*orbit.goal)[2]};
         if (orbit.tooNearGround) {
             // A scroll that would bring the camera too near a hill is cut back a fifth at a time.
             // After five tries the camera stays where it is.
-            for (int tries = 0; tries < 5 && orbit.tooNearGround(orbit, goal); ++tries) {
+            for (int tries = 0; tries < 5 && orbit.tooNearGround(orbit, goal, 0); ++tries) {
                 goal[0] -= orbit.dragSpeed[0];
                 goal[1] -= orbit.dragSpeed[1];
             }
@@ -517,6 +528,16 @@ inline void orbitGameStep(Orbit& orbit, float ms, int width, int height) {
             orbit.limitGoal(*orbit.goal);
         }
     }
+    // The limit is not kept in the goal, so a zoom level comes back once the camera has left the hill.
+    const float distanceGoal = std::max(orbit.distanceGoal, closestZoom(orbit));
+    if (orbit.yaw != orbit.yawGoal && orbit.tooNearGround && orbit.tooNearGround(orbit, *orbit.goal, 0)) {
+        orbit.yawGoal = orbit.yaw;  // a turn into a hill stops
+    }
+    easeAngleToward(orbit.yaw, orbit.yawGoal, ms, 8, orbit.minChange);
+    easeToward(orbit.pitchBlend, orbit.pitchBlendGoal, ms, 7, orbit.minChange);
+    float distance = orbit.distance;
+    easeToward(distance, distanceGoal, ms, 5, orbit.minChange);
+    orbit.zoomTo(distance);
     if (orbit.subject) {
         followSubject(orbit, width, height);
     }
