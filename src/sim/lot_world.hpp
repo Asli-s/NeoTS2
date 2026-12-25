@@ -41,8 +41,17 @@ RoomMap lotRooms(const content::Lot& lot);
 // (each frame with its own stack object).
 LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& world);
 
-// Links each loaded Sim to the neighbor with its GUID, as the game does when a Sim loads: the Sim
-// takes the neighbor's id (person data 0x1F) and a set list of the neighbor's person data. This is
+// Makes a neighbor for the Sim type `guid`, an adult with nothing else set, which isn't saved. Returns
+// its id, or nothing without a neighborhood.
+constexpr std::int16_t kTypeNeighborLifeStage = 19;
+std::optional<std::int16_t> addTypeNeighbor(World& world, std::uint32_t guid);
+
+// Gives a Sim the id of its neighbor (person data 0x1F) and a set list of the neighbor's person data,
+// as the game does when a Sim is made, loaded or started over. What only counts on a lot isn't on the
+// list, such as Selection Flags (0x9E), so a new Sim can't be selected until a script allows it.
+void takeNeighborPersonData(SimObject& sim, std::int16_t id, std::span<const std::int16_t> data);
+
+// Links each loaded Sim to the neighbor with its GUID (see takeNeighborPersonData). This is
 // what gives the Sims of a lot placed with its household their neighborhood ids. A Sim with no
 // neighbor keeps what it was saved with.
 void linkSimsToNeighbors(World& world);

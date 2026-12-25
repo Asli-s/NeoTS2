@@ -442,8 +442,8 @@ void Execution::queueSkipped(const SimObject& sim, SimObject& object) {
     case Outcome::MissingCode:
         throw Stop{r.outcome, "queue skipped: " + r.reason, r.detail};
     default:
-        object.failedRun = (r.outcome == Outcome::Sleeping ? "a queue skipped tree waited" : r.reason + " " + r.detail) + " in " +
-                           hex(r.group, 8) + " " + hex(r.instance, 4) + " at " + std::to_string(r.pc);
+        object.failedRun = FailedRun{(r.outcome == Outcome::Sleeping ? "a queue skipped tree waited" : r.reason + " " + r.detail) + " in " +
+                                     hex(r.group, 8) + " " + hex(r.instance, 4) + " at " + std::to_string(r.pc)};
         return;
     }
 }
@@ -698,8 +698,8 @@ void Execution::runPushedAtOnce(SimObject& sim, const SimObject& object, const Q
     case Outcome::MissingCode:
         throw Stop{r.outcome, "interaction run at once: " + r.reason, r.detail};
     default:
-        sim.failedRun = (r.outcome == Outcome::Sleeping ? "an interaction run at once waited" : r.reason + " " + r.detail) + " in " +
-                        hex(r.group, 8) + " " + hex(r.instance, 4) + " at " + std::to_string(r.pc);
+        sim.failedRun = FailedRun{(r.outcome == Outcome::Sleeping ? "an interaction run at once waited" : r.reason + " " + r.detail) + " in " +
+                                  hex(r.group, 8) + " " + hex(r.instance, 4) + " at " + std::to_string(r.pc)};
         return;
     }
 }

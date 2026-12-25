@@ -811,6 +811,7 @@ public:
     float* motiveDestination(std::uint8_t owner, std::uint16_t data);
     bool motiveExpression(const bhav::ExpressionOperands& x, float& level, std::int16_t value);
     void showGraphic(SimObject& object);
+    bool handOver(SimObject& sim, const Reaching& reach);
     void playHandOffClip(const Reaching& reach);
     void runHandOffTrees(const Reaching& reach, bool moved);
     void resetObjectPose(SimObject& object);
@@ -1206,6 +1207,8 @@ public:
     // route in it. endAside ends a step-aside, its route below going on.
     void releaseWait(RouteBlock& block);
     void dropWalk(SimObject& sim);
+    // Ends my walk or turn where I am, as when I start over. With `fades` the walk's clips fade out.
+    void leaveRoute(SimObject& sim, bool fades);
     void endAside(Walking& walk);
     bool stepAside(SimObject& sim, Walking& walk, const SimObject& other);
     bool askedToMove(SimObject& sim, Walking& walk, SimObject& other);
@@ -1283,7 +1286,8 @@ private:
                                                    std::uint32_t codeOwner);
 
     // Each frame has its own stack object. Operands read the current frame's.
-    std::int16_t& stackObject() { return thread_.frames.back().stackObjectId; }
+    // An object without a Main that started itself over has no frames left as its primitive ends.
+    std::int16_t& stackObject() { return thread_.frames.empty() ? thread_.stackObjectId : thread_.frames.back().stackObjectId; }
 
     SimObject& me() {
         if (me_ == nullptr) {

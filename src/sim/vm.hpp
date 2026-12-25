@@ -18,6 +18,10 @@ namespace ts2::sim {
 
 constexpr std::size_t kGlobalCount = 256;
 
+namespace vm_detail {
+class Execution;
+}
+
 // Where an instruction's operand reads or writes its value (its data owner). "My" is the object
 // running the tree. The stack object is the object the tree works on: each frame keeps its own, and a
 // called tree starts with its caller's. Temps are the thread's own values, shared by all its trees.
@@ -200,8 +204,13 @@ public:
     // Runs tree `tree` of `codeGroup` for `me` on a thread of its own until it ends, leaving `me`'s
     // own thread alone: how the game runs an object's Load and Init functions while a lot loads.
     RunResult runOnce(SimObject& me, std::uint32_t codeGroup, std::uint16_t tree, std::span<const std::int16_t> args = {});
-    // Whether `object`'s thread, or a tree run for it, is running right now. Its frames must stay then.
+    // Whether `object`'s thread, or a tree run for it, is running right now.
     bool isRunning(const SimObject& object) const;
+    // Whether a tree run at once for `object`, on top of its own thread, is running right now.
+    bool inNestedRun(const SimObject& object) const;
+    // Drops what `object`'s thread runs, for a reset. A run of it in progress goes on with what the
+    // reset puts there instead.
+    void dropFrames(SimObject& object);
 
     // Runs tree `tree` of `codeGroup` to its end at once as `who`, on top of its own thread and on
     // its temps, as a message handler runs: how the wants manager runs a want's checkTree on the
@@ -210,6 +219,9 @@ public:
                              std::span<const std::int16_t> args) {
         return runOnTop(who.thread, &who, codeGroup, tree, stackObject, args);
     }
+    // Moves the objects of a Sim's reaches that lost their script (see SimObject::leftReaches) once
+    // the reach clip gets there. True unless a tree it ran stopped.
+    RunResult finishLeftReaches(SimObject& sim);
     // Whether tree `tree` exists for code of `codeGroup` (global, the group's own or its semi-global).
     bool hasTree(std::uint32_t codeGroup, std::uint16_t tree);
 
@@ -260,7 +272,8 @@ public:
     // Called when a Sim takes an interaction from its queue and starts it, or starts autonomy's pick.
     std::function<void(const SimObject& sim, const QueuedInteraction& interaction)> onInteractionStart;
     // Resets a Sim that has to drop everything because an object it is using goes away (see
-    // forgetObject). Without it, a call that needs such a reset stops as unsupported.
+    // forgetObject), or an object whose reset waited for a tree run at once to return. Without it, a
+    // call that needs such a reset stops as unsupported.
     std::function<void(SimObject& sim)> resetSim;
     // Seeded from the lot's saved state when it has one. What the game starts from without one is not
     // known yet.
@@ -271,8 +284,12 @@ private:
     RunResult execute(ThreadState& thread, std::uint32_t objectGroup, SimObject* me,
                       const std::uint16_t* entry, std::span<const std::int16_t> args,
                       std::optional<std::uint32_t> entryGroup = std::nullopt);
+    RunResult runThread(ThreadState& thread, std::uint32_t objectGroup, SimObject* me, const std::uint16_t* entry,
+                        std::span<const std::int16_t> args, std::optional<std::uint32_t> entryGroup);
     // Starts an object made by Create New Object Instance, before the primitive returns.
     void startCreated(SimObject& created, const ObjectType& type);
+    // Sets the person data of a Sim just made or started over.
+    void resetPersonData(SimObject& sim, const ObjectType& type);
     void markVisitor(SimObject& created);
     bool inLotHousehold(const SimObject& sim) const;
     // Starts the parts of a multi-tile object made the same way, lead first.
@@ -282,11 +299,20 @@ private:
     void resetCreatedParts(std::span<SimObject* const> parts);
     // Starts an object over where it stands (Generic Sims Call 0x4F): the reset and Init of a new
     // object, its attributes cleared, Main from its next turn. A multi-tile lead takes its parts along
-    // and another part is reset alone without Init. Not done yet for a Sim, and an object whose code
-    // runs right now stops as unsupported.
+    // and another part is reset alone without Init. A Sim takes its person data from its neighbor
+    // again, and its running interaction ends while its queue, clothes, needs and animations stay. It
+    // stops walking or turning where it is, and an object it reaches for still changes hands. An
+    // object whose own code runs right now goes on in its new Main at once.
     void startOver(std::int16_t object);
-    // Every Sim but `object` forgets it at once (Generic Sims Call 0x0D). Resetting a Sim whose code
-    // is running right now is not supported, so needing that stops.
+    void endRunningInteraction(SimObject& sim);
+    // Ends the walk or turn of a Sim started over or reset.
+    void leaveRoute(SimObject& sim);
+    // Whether only one run of `object` is in progress.
+    bool inOutermostRun(const SimObject& object) const;
+    // Sets what a primitive needs from the VM to run trees and start objects.
+    void connect(vm_detail::Execution& ex, ThreadState& thread, SimObject* me);
+    // Every Sim but `object` forgets it at once (Generic Sims Call 0x0D). A Sim reset by this whose own
+    // code runs right now goes on in its new Main.
     void tellSimsObjectGoes(std::int16_t object);
     // A check tree run by a primitive, as Vm::runCheck runs it, with the step limit to itself. The line
     // it tests is put back afterwards. `offered` (if set) receives the lines it offers.
@@ -325,6 +351,9 @@ private:
     std::optional<ttab::Interaction> testedLine_{std::in_place};
     // The thread and the object of each run in progress.
     std::vector<std::pair<const ThreadState*, const SimObject*>> running_;
+    // The frames of objects started over or reset while their own code ran. Primitives still working
+    // on them refer to them, so they stay until no run is in progress.
+    std::vector<std::vector<Frame>> replacedFrames_;
     std::optional<AutonomyTunings> autonomyTunings_;  // read from the game's tunings on first use
     CheckTreeKinds checkTreeKinds_{code_};
 

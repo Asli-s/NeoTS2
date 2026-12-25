@@ -242,14 +242,18 @@ void resetSim(World& world, SimObject& sim, const ObjectType& type, CodeSource& 
     sim.resumedClip.reset();
     sim.ending.reset();
     sim.overlays.clear();
-    sim.turning.reset();
-    if (sim.walking) {
-        dropEyeAttractor(world, sim.walking->eyeAttractor);
+    // A primitive may still be working on the route, which then goes once it returns.
+    if (sim.thread.routeEnd == ThreadState::RouteEnd::None) {
+        sim.turning.reset();
+        if (sim.walking) {
+            dropEyeAttractor(world, sim.walking->eyeAttractor);
+        }
+        sim.walking.reset();
+        sim.postRoute.reset();
     }
-    sim.walking.reset();
     sim.walkTail.reset();
-    sim.postRoute.reset();
     sim.reaching.reset();
+    sim.leftReaches.clear();
     sim.data[kResetClearedField] = 0;
     for (const std::size_t index : {kSittingPersonData, kSocialMenuObjectPersonData}) {
         if (index < sim.personData.size()) {

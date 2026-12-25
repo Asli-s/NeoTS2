@@ -1384,8 +1384,39 @@ void anObjectStartsOver() {
     CHECK(vm.run(runner, 0x1000).outcome == Outcome::True);
     CHECK(fridge.attributes == std::vector<std::int16_t>(8, 0) && fridge.semiAttributes[0] == 0);
     CHECK(fridge.data[0x08] == 0 && fridge.data[0x01] == 2 && fridge.x == 12 << 16);
-    CHECK(vm.run(runner, 0x1001).outcome == Outcome::Unsupported);  // its own code runs
     CHECK(vm.run(runner, 0x1002).outcome == Outcome::True);
+    // Its own code: the object has no Main here, so its run is over, and what follows never runs.
+    runner.attributes.assign(8, 5);
+    CHECK(vm.run(runner, 0x1001).outcome == Outcome::True);
+    CHECK(runner.attributes == std::vector<std::int16_t>(8, 0) && runner.thread.frames.empty());
+}
+
+// An object that starts itself over goes straight on in its new Main, from a called tree too. From a
+// tree run at once, Main runs in that tree's place, which may not wait.
+void anObjectStartsItselfOver() {
+    MemoryCodeSource code;
+    addGenericCallTree(code, 0x1000, 0x4F, {1, 0, 0, 0, 0});
+    // 0x1001 calls 0x1000 and would then mark data 0x31.
+    Instruction call;
+    call.opcode = 0x1000;
+    call.trueTarget = call.falseTarget = 1;
+    code.add(kObjectGroup, 0x1001, bhav({call, expr(owner::kMyData, 0x31, op::kAssign, owner::kLiteral, 7, T, F)}));
+    // Main counts in the global 0x20, which outlasts the reset, and sleeps.
+    code.add(kObjectGroup, 0x1002, bhav({expr(owner::kGlobal, 0x20, op::kAdd, owner::kLiteral, 1, 1, F),
+                                         expr(owner::kParam, 0, op::kAssign, owner::kLiteral, 5, 2, F), primitiveCall(0x0000, T, F)}));
+    std::vector<ts2::objf::Function> functions(0x30);
+    functions[1].action = 0x1002;
+    code.addFunctions(kObjectGroup, functions);
+    code.addObjectType(kObjectGroup, typed(0x51515152));
+    ts2::sim::World world;
+    ts2::sim::SimObject& object = world.create(kObjectGroup, typed(0x51515152));
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(object, 0x1001).outcome == Outcome::Sleeping);
+    CHECK(vm.globals[0x20] == 1 && object.data[0x31] == 0 && !object.failedRun);
+    CHECK(object.thread.frames.size() == 1 && object.thread.frames[0].instance == 0x1002);
+
+    const RunResult nested = vm.runOnObjectNow(object, kObjectGroup, 0x1001, object.id, {});
+    CHECK(nested.outcome == Outcome::False && object.failedRun && vm.globals[0x20] == 2 && object.data[0x31] == 0);
 }
 
 // The land part of a lot's value counts the lot's tiles less a row along each road side, and halves
@@ -3558,10 +3589,9 @@ void createdSimsAreTheirNeighbor() {
     CHECK(npc->personData[0x20] == 644);  // Init saw the id
 }
 
-// A neighbor saved as selectable (Selection Flags, person data 0x9E) and made on another household's
-// lot, as a school friend is, starts with no Selection Flags. One of the lot's household keeps its
-// saved flags.
-void madeGuestsAreNotSelectable() {
+// A neighbor saved as selectable (Selection Flags, person data 0x9E) starts with no Selection Flags
+// when it is made on a lot, a guest and one of the lot's household alike.
+void madeSimsStartWithoutSelectionFlags() {
     constexpr std::uint32_t kGuest = 0x0E0E0E0E, kResident = 0x0F0F0F0F, kFamily = 7;
     constexpr std::size_t kSelectionFlags = 0x9E;
     MemoryCodeSource code;
@@ -3583,7 +3613,251 @@ void madeGuestsAreNotSelectable() {
     const ts2::sim::SimObject* resident = vm.create(kResident);
     CHECK(guest != nullptr && guest->personData[0x1F] == 20 && guest->personData[kSelectionFlags] == 0);
     CHECK(!ts2::sim::isSelectable(*guest));
-    CHECK(resident != nullptr && resident->personData[kSelectionFlags] == 1);
+    CHECK(resident != nullptr && resident->personData[0x1F] == 21 && resident->personData[kSelectionFlags] == 0);
+}
+
+// Generic Sims Call 0x4F on a Sim: person data comes from its neighbor again, but what only counts on
+// a lot goes back to 0 and Person Type and Greet Status stay. The running interaction ends and the
+// queue and the clothes stay. A Sim that walks stops as unsupported.
+void aSimStartsOver() {
+    constexpr std::uint32_t kGuid = 0x745B11D1;
+    constexpr std::size_t kPersonType = 0x20, kGreetStatus = 0x22, kLifeStage = 0x3A, kFamily = 0x3D, kSelectionFlags = 0x9E,
+                          kLinkedDeleted = 0x6E;
+    MemoryCodeSource code;
+    addGenericCallTree(code, 0x1000, 0x4F, {2, 0, 0, 0, 0});
+    code.addObjectType(kObjectGroup, typed(0x51515152));
+    code.addObjectType(kObjectGroup, typed(kGuid, ts2::sim::kPersonType));
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {20};
+    hood->neighbors[20] = {kGuid, std::vector<std::int16_t>(ts2::sim::kNeighborPersonDataCount, 0)};
+    hood->neighbors[20].personData[kLifeStage] = 19;
+    hood->neighbors[20].personData[kSelectionFlags] = 1;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    Vm vm(code, {}, &world);
+    ts2::sim::SimObject& runner = world.create(kObjectGroup, typed(0x51515152));
+    ts2::sim::SimObject* sim = vm.create(kGuid);
+    CHECK(sim != nullptr && sim->id == 2);
+    ts2::sim::SimObject& other = world.create(kObjectGroup, typed(0x51515153, ts2::sim::kPersonType));
+    sim->attributes.assign(8, 5);
+    sim->personData[kPersonType] = 2;
+    sim->personData[kGreetStatus] = 1;
+    sim->personData[kLifeStage] = 3;
+    sim->personData[kFamily] = 7;
+    sim->personData[kSelectionFlags] = 1;
+    sim->wornOutfit = std::int16_t{4};
+    ts2::sim::QueuedInteraction running;
+    running.id = 1;
+    running.linkId = 11;
+    running.linkedId = 12;
+    sim->running = running;
+    ts2::sim::QueuedInteraction partner;
+    partner.id = 1;
+    partner.linkId = 12;
+    partner.linkedId = 11;
+    other.running = partner;
+    ts2::sim::QueuedInteraction waiting;
+    waiting.id = 2;
+    sim->queue = {waiting};
+    CHECK(vm.run(runner, 0x1000).outcome == Outcome::True);
+    CHECK(sim->attributes == std::vector<std::int16_t>(8, 0));
+    CHECK(sim->personData[0x1F] == 20 && sim->personData[kLifeStage] == 19 && sim->personData[kFamily] == 0);
+    CHECK(sim->personData[kSelectionFlags] == 0 && sim->personData[kPersonType] == 2 && sim->personData[kGreetStatus] == 1);
+    CHECK(sim->personData[0x2B] == 9900);
+    CHECK(!sim->running && sim->queue.size() == 1 && sim->wornOutfit == 4);
+    CHECK(other.personData[kLinkedDeleted] == 1);
+    // A walk, a turn and the wait for a post-route tree end where the Sim is.
+    sim->x = 5 << 16;
+    sim->data[1] = 3;
+    sim->turning = ts2::sim::Turning{};
+    sim->walking = ts2::sim::Walking{};
+    sim->postRoute = ts2::sim::PostRouteWait{};
+    CHECK(vm.run(runner, 0x1000).outcome == Outcome::True);
+    CHECK(!sim->turning && !sim->walking && !sim->postRoute && sim->x == 5 << 16 && sim->data[1] == 3);
+}
+
+// A Sim whose own code starts it over ends its walk too, once that code has let go of it.
+void aWalkingSimStartsItselfOver() {
+    constexpr std::uint32_t kGuid = 0x745B11D1;
+    MemoryCodeSource code;
+    addGenericCallTree(code, 0x1000, 0x4F, {1, 0, 0, 0, 0});
+    code.addObjectType(kObjectGroup, typed(kGuid, ts2::sim::kPersonType));
+    ts2::sim::World world;
+    ts2::sim::SimObject& sim = world.create(kObjectGroup, typed(kGuid, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    sim.walking = ts2::sim::Walking{};
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    CHECK(!sim.walking && sim.thread.routeEnd == ts2::sim::ThreadState::RouteEnd::None && sim.thread.frames.empty());
+}
+
+// A Sim without a neighbor becomes a new one, an adult with the usual motive decay.
+void aSimWithoutANeighborStartsOver() {
+    constexpr std::uint32_t kGuid = 0x745B11D1;
+    MemoryCodeSource code;
+    addGenericCallTree(code, 0x1000, 0x4F, {1, 0, 0, 0, 0});
+    code.addObjectType(kObjectGroup, typed(kGuid, ts2::sim::kPersonType));
+    ts2::sim::World world;
+    world.setNeighborhood(std::make_shared<ts2::sim::SavedNeighborhood>());
+    ts2::sim::SimObject& sim = world.create(kObjectGroup, typed(kGuid, ts2::sim::kPersonType));
+    ts2::sim::SimObject& runner = world.create(kObjectGroup, typed(kGuid, ts2::sim::kPersonType));
+    sim.personData[0x58] = 6;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(runner, 0x1000).outcome == Outcome::True);
+    const std::int16_t id = world.neighborIdWithGuid(kGuid);
+    CHECK(id != 0 && sim.personData[0x1F] == id && sim.personData[0x3A] == 19);
+    CHECK(sim.personData[0x5D] == -400 && sim.personData[0x6A] == -30 && sim.personData[0x58] == 6);
+}
+
+// A Sim whose own code makes it forget the object it uses is reset under that code (Generic Sims Call
+// 0x0D). It goes straight on in its new Main and its walk is gone.
+void aSimIsResetByItsOwnCode() {
+    using namespace ts2::sim;
+    constexpr std::uint32_t kGuid = 0x745B11D1;
+    MemoryCodeSource code;
+    Instruction forget = primitiveCall(0x0001, 1, F);
+    forget.operands[0] = 0x0D;
+    code.add(kObjectGroup, 0x1000, bhav({forget, expr(owner::kGlobal, 0x21, op::kAdd, owner::kLiteral, 1, T, F)}));
+    code.add(kObjectGroup, 0x1002, bhav({expr(owner::kGlobal, 0x20, op::kAdd, owner::kLiteral, 1, 1, F),
+                                         expr(owner::kParam, 0, op::kAssign, owner::kLiteral, 5, 2, F), primitiveCall(0x0000, T, F)}));
+    std::vector<ts2::objf::Function> functions(0x30);
+    functions[1].action = 0x1002;
+    code.addFunctions(kObjectGroup, functions);
+    code.addObjectType(kObjectGroup, typed(kGuid, kPersonType));
+    World world;
+    SimObject& sim = world.create(kObjectGroup, typed(kGuid, kPersonType));
+    SimObject& lamp = world.create(kLampGroup, typed(kLampGuid));
+    Vm vm(code, {}, &world);
+    const ObjectType* type = code.objectType(kGuid);
+    vm.resetSim = [&](SimObject& who) {
+        vm.dropFrames(who);
+        if (vm.isRunning(who)) {
+            who.thread.routeEnd = ThreadState::RouteEnd::AtOnce;
+        }
+        resetSim(world, who, *type, code, vm.rng);
+    };
+    sim.personData[0x50] = lamp.id;
+    sim.walking = Walking{};
+    sim.queue.resize(2);
+    sim.thread.stackObjectId = lamp.id;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::Sleeping);
+    CHECK(vm.globals[0x20] == 1 && vm.globals[0x21] == 0 && !sim.failedRun);
+    CHECK(sim.thread.frames.size() == 1 && sim.thread.frames[0].instance == 0x1002);
+    CHECK(!sim.walking && !sim.walkTail && sim.queue.empty() && sim.personData[0x50] == 0);
+
+    // From a tree run at once, the new Main may not wait there, so the Sim is left with an error.
+    sim.personData[0x50] = lamp.id;
+    CHECK(vm.runOnObjectNow(sim, kObjectGroup, 0x1000, lamp.id, {}).outcome == Outcome::False);
+    CHECK(vm.globals[0x20] == 2 && vm.globals[0x21] == 0 && sim.failedRun);
+}
+
+void aSimStartedOverAsItsInteractionEndsRunsItsNewMainOnce() {
+    using namespace ts2::sim;
+    constexpr std::uint32_t kGuid = 0x745B11D1, kOtherGuid = 0x745B11D2;
+    MemoryCodeSource code;
+    World world;
+    world.setNeighborhood(std::make_shared<SavedNeighborhood>());
+    SimObject& sim = world.create(kObjectGroup, typed(kGuid, kPersonType));
+    SimObject& other = world.create(kObjectGroup, typed(kOtherGuid, kPersonType));
+    SimObject& lamp = world.create(kLampGroup, typed(kLampGuid));
+    Instruction startOver = primitiveCall(0x0001, T, F);
+    startOver.operands[0] = 0x4F;
+    code.add(kLampGroup, 0x1003, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, static_cast<std::uint16_t>(sim.id), 1, E), startOver}));
+    std::vector<ts2::objf::Function> skips(0x30);
+    skips[4].action = 0x1003;
+    code.addFunctions(kLampGroup, skips);
+    code.addObjectType(kLampGroup, typed(kLampGuid));
+    code.add(kObjectGroup, 0x1000, bhav({sleepFor(0, T)}, 1));
+    code.add(kObjectGroup, 0x1002, bhav({expr(owner::kGlobal, 0x20, op::kAdd, owner::kLiteral, 1, 1, F),
+                                         expr(owner::kParam, 0, op::kAssign, owner::kLiteral, 5, 2, F), sleepFor(0, T)}));
+    std::vector<ts2::objf::Function> functions(0x30);
+    functions[1].action = 0x1002;
+    code.addFunctions(kObjectGroup, functions);
+    code.addObjectType(kObjectGroup, typed(kGuid, kPersonType));
+
+    Vm vm(code, {}, &world);
+    const std::array<std::int16_t, 1> ticks{5};
+    CHECK(vm.run(sim, kObjectGroup, 0x1000, ticks).outcome == Outcome::Sleeping);
+    QueuedInteraction running, waiting;
+    running.id = 1;
+    waiting.id = 2;
+    running.object = waiting.object = lamp.id;
+    running.linkId = waiting.linkedId = 5;
+    running.linkedId = waiting.linkId = 6;
+    sim.running = running;
+    sim.thread.frames[0].runsInteraction = true;
+    sim.thread.frames[0].interactionId = 1;
+    other.queue.push_back(waiting);
+    CHECK(vm.resume(sim).outcome == Outcome::Sleeping);
+    CHECK(vm.globals[0x20] == 1 && other.queue.empty() && !sim.running && !sim.failedRun);
+    CHECK(sim.thread.frames.size() == 1 && sim.thread.frames[0].instance == 0x1002 && sim.thread.frames[0].pc == 2);
+}
+
+// An object a Sim was using is reset only once the tree run at once for the object has returned.
+void aResetWaitsForATreeRunAtOnce() {
+    using namespace ts2::sim;
+    MemoryCodeSource code;
+    Instruction forget = primitiveCall(0x0001, 1, F);
+    forget.operands[0] = 0x0D;
+    code.add(kLampGroup, 0x1000, bhav({forget, expr(owner::kGlobal, 0x21, op::kAdd, owner::kLiteral, 1, T, F)}));
+    World world;
+    SimObject& lamp = world.create(kLampGroup, typed(kLampGuid));
+    SimObject& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType));
+    Vm vm(code, {}, &world);
+    std::vector<std::pair<std::int16_t, std::int16_t>> resets;  // who, and the global as it was reset
+    vm.resetSim = [&](SimObject& who) {
+        resets.emplace_back(who.id, vm.globals[0x21]);
+        if (who.id == sim.id) {
+            CHECK(vm.inNestedRun(lamp));
+            lamp.thread.resetWaits = true;
+        }
+    };
+    sim.personData[0x50] = lamp.id;
+    CHECK(vm.runOnObjectNow(lamp, kLampGroup, 0x1000, lamp.id, {}).outcome == Outcome::True);
+    CHECK((resets == std::vector<std::pair<std::int16_t, std::int16_t>>{{sim.id, std::int16_t{0}}, {lamp.id, std::int16_t{1}}}));
+    CHECK(!lamp.thread.resetWaits);
+}
+
+// An object a Sim reaches for as it starts over changes hands when the reach clip gets there, unless
+// Animate Stop ends the clip or the object is gone first.
+void aReachOutlastsAStartOver() {
+    using namespace ts2::sim;
+    MemoryCodeSource code;
+    addGenericCallTree(code, 0x1000, 0x4F, {1, 0, 0, 0, 0});
+    Instruction stop = primitiveCall(0x006C, T, F);
+    stop.operands[2] = 0x40;
+    stop.operands[3] = owner::kStackObjectId;
+    stop.operands[7] = 3;
+    code.add(kObjectGroup, 0x1001, bhav({stop}));
+    code.addObjectType(kObjectGroup, typed(0x51515151, kPersonType));
+    code.addObjectType(kLampGroup, typed(kLampGuid));
+    World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType), 2);
+    auto& runner = world.create(kObjectGroup, typed(0x51515152), 2);
+    auto& cup = world.create(kLampGroup, typed(kLampGuid));
+    Vm vm(code, {}, &world);
+    const auto startOverMidReach = [&] {
+        Reaching reach;
+        reach.object = cup.id;
+        reach.clip = "a2o-floor-get";
+        reach.transferMs = world.clockMs() + 400;
+        reach.endMs = world.clockMs() + 1000;
+        sim.reaching = reach;
+        CHECK(vm.run(runner, 0x1000).outcome == Outcome::True && !sim.reaching && sim.leftReaches.size() == 1);
+    };
+    startOverMidReach();
+    CHECK(vm.finishLeftReaches(sim).outcome == Outcome::True && sim.slots[0] == 0);
+    runner.thread.stackObjectId = sim.id;
+    CHECK(vm.run(runner, 0x1001).outcome == Outcome::True && sim.leftReaches.empty());
+
+    startOverMidReach();
+    static_cast<void>(forgetObject(sim, cup.id));
+    world.advanceClock(450);
+    CHECK(vm.finishLeftReaches(sim).outcome == Outcome::True && sim.leftReaches.empty() && sim.slots[0] == 0);
+
+    startOverMidReach();
+    world.advanceClock(450);
+    CHECK(vm.finishLeftReaches(sim).outcome == Outcome::True && sim.leftReaches.empty());
+    CHECK(sim.slots[0] == cup.id && cup.data[2] == sim.id);
 }
 
 // With flag 0x02, A and B are neighbor ids and the variables are A's saved list towards B.
@@ -7621,7 +7895,15 @@ std::vector<Test> vmObjectTests() {
         {"Relationship with flag 0x08 needs only A", relationshipWithFlag8NeedsOnlyA},
         {"Relationship with neighbor ids uses the neighborhood", relationshipWithNeighborIdsUsesTheNeighborhood},
         {"created Sims are their neighbor", createdSimsAreTheirNeighbor},
-        {"made guests are not selectable", madeGuestsAreNotSelectable},
+        {"made sims start without selection flags", madeSimsStartWithoutSelectionFlags},
+        {"a Sim starts over", aSimStartsOver},
+        {"an object starts itself over", anObjectStartsItselfOver},
+        {"a walking Sim starts itself over", aWalkingSimStartsItselfOver},
+        {"a Sim without a neighbor starts over", aSimWithoutANeighborStartsOver},
+        {"a Sim is reset by its own code", aSimIsResetByItsOwnCode},
+        {"a Sim started over as its interaction ends runs its new Main once", aSimStartedOverAsItsInteractionEndsRunsItsNewMainOnce},
+        {"a reset waits for a tree run at once", aResetWaitsForATreeRunAtOnce},
+        {"a reach outlasts a start over", aReachOutlastsAStartOver},
         {"Change Outfit asks the Sim", changeOutfitAsksTheSim},
         {"Age sets the life stage", ageSetsTheLifeStage},
         {"Relationship between Sims uses their neighbors", relationshipBetweenSimsUsesTheirNeighbors},

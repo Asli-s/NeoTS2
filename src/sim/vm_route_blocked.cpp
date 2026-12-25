@@ -324,6 +324,16 @@ void Execution::dropWalk(SimObject& sim) {
     sim.walking.reset();
 }
 
+void Execution::leaveRoute(SimObject& sim, bool fades) {
+    if (fades && sim.walking && !sim.walking->plan.segments.empty()) {
+        sim.walkTail = SimObject::WalkTail{sim.walking->plan, sim.walking->startMs, sim.walking->path, sim.level};
+    }
+    dropWalk(sim);
+    sim.turning.reset();
+    sim.postRoute.reset();
+    cleanUpDestinations(world(), sim, false);
+}
+
 void Execution::endAside(Walking& walk) {
     releaseWait(walk.block);
     endStepAside(walk);

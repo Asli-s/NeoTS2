@@ -782,7 +782,7 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
 
 namespace {
 
-// The person data a Sim takes from its neighbor as it loads, by index.
+// The person data a Sim takes from its neighbor, by index.
 constexpr std::array<std::uint8_t, 169> kNeighborPersonData = {
     2,   3,   4,   5,   6,   7,   70,  9,   10,  11,  12,  13,  14,  15,  16,  17,  18,  58,  60,  61,
     56,  57,  63,  65,  67,  68,  69,  74,  81,  82,  83,  84,  85,  86,  87,  88,  89,  90,  91,  93,
@@ -797,7 +797,6 @@ constexpr std::array<std::uint8_t, 169> kNeighborPersonData = {
 } // namespace
 
 void addTypeNeighbors(World& world, CodeSource& code) {
-    constexpr std::int16_t kTypeNeighborLifeStage = 19;
     const std::set<std::int16_t>* ids = world.neighbors();
     if (ids == nullptr) {
         return;
@@ -813,19 +812,32 @@ void addTypeNeighbors(World& world, CodeSource& code) {
         if (type == nullptr || type->definition.field(objd::field::kType) != kPersonType || !withNeighbor.insert(guid).second) {
             continue;
         }
-        SavedNeighbor made;
-        made.guid = guid;
-        made.personData.assign(kNeighborPersonDataCount, 0);
-        made.personData[kLifeStagePersonData] = kTypeNeighborLifeStage;
-        made.forType = true;
-        if (!world.addNeighbor(std::move(made))) {
+        if (!addTypeNeighbor(world, guid)) {
             return;
         }
     }
 }
 
-void linkSimsToNeighbors(World& world) {
+std::optional<std::int16_t> addTypeNeighbor(World& world, std::uint32_t guid) {
+    SavedNeighbor made;
+    made.guid = guid;
+    made.personData.assign(kNeighborPersonDataCount, 0);
+    made.personData[kLifeStagePersonData] = kTypeNeighborLifeStage;
+    made.forType = true;
+    return world.addNeighbor(std::move(made));
+}
+
+void takeNeighborPersonData(SimObject& sim, std::int16_t id, std::span<const std::int16_t> data) {
     constexpr std::size_t kNeighborIdPersonData = 0x1F;
+    sim.personData[kNeighborIdPersonData] = id;
+    for (const std::uint8_t index : kNeighborPersonData) {
+        if (index < data.size()) {
+            sim.personData[index] = data[index];
+        }
+    }
+}
+
+void linkSimsToNeighbors(World& world) {
     for (SimObject* sim = world.nextAfter(0, [](const SimObject& o) { return o.isPerson(); }); sim != nullptr;
          sim = world.nextAfter(sim->id, [](const SimObject& o) { return o.isPerson(); })) {
         const std::int16_t id = world.neighborIdWithGuid(sim->definition.guid());
@@ -833,12 +845,7 @@ void linkSimsToNeighbors(World& world) {
         if (data == nullptr) {
             continue;
         }
-        sim->personData[kNeighborIdPersonData] = id;
-        for (const std::uint8_t index : kNeighborPersonData) {
-            if (index < data->size()) {
-                sim->personData[index] = (*data)[index];
-            }
-        }
+        takeNeighborPersonData(*sim, id, *data);
     }
 }
 

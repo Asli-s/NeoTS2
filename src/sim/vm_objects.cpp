@@ -2593,8 +2593,8 @@ int Execution::scriptRunTree(const std::string& name, std::int16_t stackObject, 
     case Outcome::MissingCode:
         throw Stop{r.outcome, "RunTree " + name + ": " + r.reason, r.detail};
     default:
-        self.failedRun = (r.outcome == Outcome::Sleeping ? kCheckTreeBlocked : r.reason + " " + r.detail) + " in " +
-                         hex(r.group, 8) + " " + hex(r.instance, 4) + " at " + std::to_string(r.pc);
+        self.failedRun = FailedRun{(r.outcome == Outcome::Sleeping ? kCheckTreeBlocked : r.reason + " " + r.detail) + " in " +
+                                   hex(r.group, 8) + " " + hex(r.instance, 4) + " at " + std::to_string(r.pc)};
         return 0;
     }
 }
@@ -2633,8 +2633,8 @@ bool Execution::message(const bhav::Instruction& in, Frame& f) {
             throw Stop{r.outcome, r.reason, r.detail};
         default:
             // As for any tree run at once: a handler that waits or fails is an error on my stack.
-            me().failedRun = (r.outcome == Outcome::Sleeping ? "a message handler waited" : r.reason + " " + r.detail) + " in " +
-                             hex(r.group, 8) + " " + hex(r.instance, 4) + " at " + std::to_string(r.pc);
+            me().failedRun = FailedRun{(r.outcome == Outcome::Sleeping ? "a message handler waited" : r.reason + " " + r.detail) + " in " +
+                                       hex(r.group, 8) + " " + hex(r.instance, 4) + " at " + std::to_string(r.pc)};
             return;
         }
     };

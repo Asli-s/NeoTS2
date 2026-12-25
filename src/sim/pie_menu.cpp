@@ -278,8 +278,8 @@ RunResult runAtOnce(Vm& vm, CodeSource& code, World& world, SimObject& sim, SimO
         sim.running->markedAutonomous = running->markedAutonomous;
     }
     if (r.outcome != Outcome::True && r.outcome != Outcome::False && r.outcome != Outcome::Unsupported && r.outcome != Outcome::MissingCode) {
-        sim.failedRun = (r.outcome == Outcome::Sleeping ? "an interaction run at once waited" : r.reason + " " + r.detail) + " in " +
-                        vm_detail::hex(r.group, 8) + " " + vm_detail::hex(r.instance, 4) + " at " + std::to_string(r.pc);
+        sim.failedRun = FailedRun{(r.outcome == Outcome::Sleeping ? "an interaction run at once waited" : r.reason + " " + r.detail) + " in " +
+                                  vm_detail::hex(r.group, 8) + " " + vm_detail::hex(r.instance, 4) + " at " + std::to_string(r.pc)};
     }
     return r;
 }

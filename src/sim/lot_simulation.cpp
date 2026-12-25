@@ -2519,10 +2519,13 @@ void LotSimulation::restartSim(SimObject& sim, const ObjectType& type) {
     const ObjectType* holderType = holder != nullptr && !holder->removed ? code_.objectType(holder->definition.guid()) : nullptr;
     if (holderType != nullptr) {
         const bool first = resettingSims_.insert(sim.id).second;
-        resetAfterFailure(*holder, *holderType);
+        resetLetGo(*holder, *holderType);
         if (first) {
             resettingSims_.erase(sim.id);
         }
+    }
+    if (vm_.isRunning(sim)) {
+        sim.thread.routeEnd = ThreadState::RouteEnd::AtOnce;
     }
     resetSim(world_, sim, type, code_, vm_.rng);
     ++resets_;
@@ -2592,19 +2595,18 @@ bool LotSimulation::settleFailedRun(std::int16_t id) {
     RunResult failed;
     failed.outcome = Outcome::Error;
     failed.reason = "a tree run on it from another object failed";
-    failed.detail = *object->failedRun;
-    const auto at = std::exchange(object->failedRunAt, {});
-    failed.group = at.group;
-    failed.instance = at.instance;
-    failed.pc = at.line;
-    note(failed, id);
+    const FailedRun run = std::move(*object->failedRun);
     object->failedRun.reset();
+    failed.detail = run.why;
+    failed.group = run.group;
+    failed.instance = run.instance;
+    failed.pc = run.line;
+    note(failed, id);
     // The dialog names the error of the tree that failed on it.
     RunResult inner = failed;
     inner.reason = failed.detail;
     inner.detail.clear();
-    const bool gap = std::exchange(object->failedRunGap, false);
-    if (!gap && holdForDialog(*object, inner)) {
+    if (!run.gap && holdForDialog(*object, inner)) {
         return true;
     }
     if (const ObjectType* type = code_.objectType(object->definition.guid())) {
@@ -2855,6 +2857,14 @@ void LotSimulation::answerObjectError(ErrorAnswer answer) {
     }
 }
 
+void LotSimulation::resetLetGo(SimObject& object, const ObjectType& type) {
+    if (vm_.inNestedRun(object)) {
+        object.thread.resetWaits = true;
+        return;
+    }
+    resetAfterFailure(object, type);
+}
+
 void LotSimulation::letGoOfUsed(SimObject& sim, std::span<const std::int16_t> inUse, bool resetUsed) {
     std::vector<std::int16_t> used(inUse.begin(), inUse.end());
     for (auto f = sim.thread.frames.rbegin(); f != sim.thread.frames.rend(); ++f) {
@@ -2862,9 +2872,7 @@ void LotSimulation::letGoOfUsed(SimObject& sim, std::span<const std::int16_t> in
             used.push_back(f->runningOnId);
         }
     }
-    world_.releaseUses(sim.thread.frames);
-    sim.thread.frames.clear();
-    sim.runDepths.clear();
+    vm_.dropFrames(sim);
     if (!resetUsed) {
         return;
     }
@@ -2889,7 +2897,7 @@ void LotSimulation::letGoOfUsed(SimObject& sim, std::span<const std::int16_t> in
             }
         }
         if (SimObject* again = world_.find(id); again != nullptr && !again->removed) {
-            resetAfterFailure(*again, *type);
+            resetLetGo(*again, *type);
         }
     }
 }
@@ -2909,9 +2917,7 @@ void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type,
         resettingSims_.erase(object.id);
         return;
     }
-    world_.releaseUses(object.thread.frames);
-    object.thread.frames.clear();
-    object.runDepths.clear();
+    vm_.dropFrames(object);
     ++resets_;
     const std::int16_t id = object.id;
     auto treeOf = [&](const ObjectType& t, std::uint16_t entry) -> std::uint16_t {
@@ -2925,7 +2931,7 @@ void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type,
         const RunResult r = vm_.runOnce(on, t.group, entryTree);
         if (r.outcome == Outcome::Sleeping) {
             if (SimObject* me = world_.find(onId); me != nullptr && !me->removed && !me->failedRun) {
-                me->failedRun = kCheckTreeBlocked;
+                me->failedRun = FailedRun{kCheckTreeBlocked};
             }
             return;
         }
@@ -2951,11 +2957,7 @@ void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type,
         ids.clear();
         for (SimObject* part : multiTileParts(world_, code_, object)) {
             if (part->id != id) {
-                if (vm_.isRunning(*part)) {
-                    continue;
-                }
-                world_.releaseUses(part->thread.frames);
-                part->runDepths.clear();
+                vm_.dropFrames(*part);
             }
             ids.push_back(part->id);
         }
@@ -3048,6 +3050,9 @@ void LotSimulation::tick() {
     for (const std::int16_t id : ids) {
         tellOverlayEvents(world_, vm_, id, [&](const RunResult& r) { note(r, id); }, world_.clockMs());
         tellAnimateSimEvents(world_, vm_, id, [&](const RunResult& r) { note(r, id); }, world_.clockMs());
+        if (SimObject* o = world_.find(id); o != nullptr && !o->leftReaches.empty()) {
+            note(vm_.finishLeftReaches(*o), id);
+        }
         // Nothing hurries a cutscene's actors, so they keep up with its camera.
         if (SimObject* o = world_.find(id); o != nullptr && !(world_.cutscene() && world_.cutscene()->has(id))) {
             hurryAnimations(*o, world_.clockMs());

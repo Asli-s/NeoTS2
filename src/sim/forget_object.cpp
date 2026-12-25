@@ -39,14 +39,17 @@ void forgetInAnimations(SimObject& sim, std::int16_t removed) {
         forgetStackObject(look.stackObject, look.eventTree, removed);
     }
     // A reach needs what it moves until its end, and where that goes or comes from until the hand-off.
-    if (sim.reaching) {
-        Reaching& reach = *sim.reaching;
+    const auto forgetInReach = [removed](Reaching& reach) {
         const bool needsContainer = !reach.transferred && (reach.container == removed || reach.source == removed);
         reach.lost = reach.lost || reach.object == removed || needsContainer;
         if (reach.stackObject == removed) {
             reach.stackObject = 0;
         }
+    };
+    if (sim.reaching) {
+        forgetInReach(*sim.reaching);
     }
+    std::ranges::for_each(sim.leftReaches, forgetInReach);
 }
 
 } // namespace

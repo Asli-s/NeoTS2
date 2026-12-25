@@ -156,6 +156,15 @@ struct ThreadState {
     // The step count as this thread raised the step limit. Lowering it puts the count back to this,
     // so steps run under the raised limit don't count (see Limits::maxRaisedSteps).
     std::size_t stepsAtRaise = 0;
+    // How often the object was started over or reset while its own code ran. A run in progress sees by
+    // it that its frames were replaced.
+    std::uint32_t restarts = 0;
+    // The Sim's route ends once the primitive that is still working on it returns. The walk's clips
+    // fade out when the Sim starts over, and are gone at once when it is reset.
+    enum class RouteEnd : std::uint8_t { None, Fading, AtOnce };
+    RouteEnd routeEnd = RouteEnd::None;
+    // The object is to be reset once the tree run at once for it has returned.
+    bool resetWaits = false;
 
     bool isRunning() const { return !frames.empty(); }
 };
@@ -312,6 +321,16 @@ inline std::size_t attributeCount(const objd::ObjectDefinition& definition) {
     constexpr std::size_t kLeast = 8;
     return std::max<std::size_t>(definition.field(objd::field::kNumAttributes), kLeast);
 }
+
+// Why a tree another object ran on an object at once failed.
+struct FailedRun {
+    std::string why;
+    // It was a primitive the engine doesn't run yet, which never asks the player.
+    bool gap = false;
+    // The tree that failed and its line, for the log. All zero when not known.
+    std::uint32_t group = 0;
+    std::uint16_t instance = 0, line = 0;
+};
 
 struct SimObject {
     std::int16_t id = 0;
@@ -584,6 +603,9 @@ struct SimObject {
     std::vector<std::int16_t> destinations;
     Boxed<PostRouteWait> postRoute;
     Boxed<Reaching> reaching;
+    // Reaches whose script is gone because the Sim started over. Their objects still change hands
+    // when the clip gets there. They aren't saved.
+    std::vector<Reaching> leftReaches;
     // The object my last animation was aimed at or played on, 0 for none. Some of its sounds are named after it.
     std::int16_t handling = 0;
     // Timers On Timer set on it, in the order they were set.
@@ -599,15 +621,8 @@ struct SimObject {
     };
     std::vector<SavedEffect> savedEffects;
     std::uint32_t simResets = 0;
-    // Why a tree another object ran on it at once failed. The simulation resets it on its next turn.
-    std::optional<std::string> failedRun;
-    // Whether that was a primitive the engine doesn't run yet, which never asks the player.
-    bool failedRunGap = false;
-    // The tree that failed and its line, for the log. All zero when not known.
-    struct FailedPlace {
-        std::uint32_t group = 0;
-        std::uint16_t instance = 0, line = 0;
-    } failedRunAt;
+    // Set when a tree another object ran on it at once failed. The simulation resets it on its next turn.
+    std::optional<FailedRun> failedRun;
     // Whether its scripts run on while the game is paused (the plumbob, which follows the selected
     // Sim). It is object data 0x3C as the object was last loaded or reset, so a script setting that
     // field later changes nothing until the next reset.
@@ -718,8 +733,8 @@ struct SavedNeighbor {
         std::uint32_t outfit = 0;
     };
     std::optional<MadeAs> madeAs;
-    // Made at load for a person type without a neighbor (an NPC such as Rod Humble). Its look comes
-    // with the type, so it has no character file.
+    // Made for a person type without a neighbor (an NPC such as Rod Humble), at load or as such a Sim
+    // is made or starts over. Its look comes with the type, so it has no character file.
     bool forType = false;
     // The neighbors its description lists relationships towards, in the order the game's table
     // holds them after loading it (see relationship_table.hpp).

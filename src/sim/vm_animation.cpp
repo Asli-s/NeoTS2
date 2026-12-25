@@ -514,6 +514,9 @@ bool Execution::animateObject(const bhav::Instruction& in, Frame& f) {
     return true;
 }
 
+// The layer a reach clip plays on, that of a Sim animation of medium priority.
+constexpr int kReachLayer = 2;
+
 // Animate Stop. Operands:
 //   bytes 0-1  animation entry (byte 2 bit 0x04: the param it names), for stopping by name
 //   byte 2     flags: 0x01 flipped, 0x02 blend out (233 ms), 0x20 short blend out (70 ms),
@@ -617,6 +620,12 @@ bool Execution::animateStop(const bhav::Instruction& in, Frame& f) {
         matches(target->ending->name, target->ending->flipped, target->ending->layer, target->ending->category)) {
         target->ending.reset();
     }
+    if (kind == 0 || kind == 2 || kind == 3 || kind >= kFirstCategoryKind) {
+        // A reach whose clip has stopped before its event 0 moves nothing.
+        std::erase_if(target->leftReaches, [&](const Reaching& reach) {
+            return reach.transferMs > now + blendMs && matches(reach.clip, reach.flipped, kReachLayer, PlayingAnimation{}.category);
+        });
+    }
     for (const PlayingOverlay& overlay : killed) {
         tellKilled(targetId, overlay, now);
     }
@@ -676,13 +685,10 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
         if (!reach.transferred && now >= reach.transferMs) {
             reach.transferred = true;
             const Reaching handOff = reach;
-            const bool moved = reachTransfer(sim, handOff);
-            runHandOffTrees(handOff, moved);
-            if (!moved) {
+            if (!handOver(sim, handOff)) {
                 sim.reaching.reset();
                 return ReachStep{ReachStep::Kind::Done, false};
             }
-            playHandOffClip(handOff);
             if (!sim.reaching) {
                 return ReachStep{ReachStep::Kind::Done, true};
             }
@@ -772,6 +778,8 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
     }
     reach.transferMs = now + *event;
     reach.endMs = now + *length;
+    reach.clip = *clip;
+    reach.flipped = hand != 0;
     // The object's clip is named now and played at the hand-off: a tray set down drops its carry pose.
     constexpr std::uint8_t kResetClipFlag = 0x10;
     if (const SimObject* moved = world().find(reach.object); moved != nullptr) {
@@ -782,7 +790,6 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
     // It plays as a Sim animation of medium priority, fading in and out over the blend time each, or
     // over half its length each when it is shorter than both.
     constexpr float kReachFadeMs = kAnimateFadeMs;
-    constexpr int kReachLayer = 2;
     PlayingAnimation play;
     play.name = *clip;
     play.startMs = now;
@@ -821,6 +828,16 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
         playReachStages(sim, *named, mode == Reaching::Mode::Grab, hand != 0, static_cast<std::uint16_t>(o[11] | o[12] << 8), *length, *event, now);
     }
     return ReachStep{ReachStep::Kind::Wait};
+}
+
+// What happens at the reach clip's event 0. False when the object could not change hands.
+bool Execution::handOver(SimObject& sim, const Reaching& reach) {
+    const bool moved = reachTransfer(sim, reach);
+    runHandOffTrees(reach, moved);
+    if (moved) {
+        playHandOffClip(reach);
+    }
+    return moved;
 }
 
 // Right after the hand-off at the reach clip's event 0, worked or not, the game runs two trees by

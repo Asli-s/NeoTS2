@@ -401,8 +401,10 @@ void abortInteractionsTellsEverySim() {
     CHECK(vm.runEvent(*w.controller, kObjectGroup, 0x1000, 2, {}).outcome == Outcome::True);
     CHECK(queuer.queue.size() == 1 && queuer.queue[0].object == 4 && queuer.data[0x5A] == 0);
     CHECK((reset == std::vector<std::int16_t>{7}));
-    // A Sim that would need a reset while its own code runs stops instead.
-    CHECK(vm.runEvent(user, kObjectGroup, 0x1000, 2, {}).outcome == Outcome::Unsupported);
+    // A Sim is reset while its own code runs too.
+    user.personData[0x50] = 2;
+    CHECK(vm.runEvent(user, kObjectGroup, 0x1000, 2, {}).outcome == Outcome::True);
+    CHECK((reset == std::vector<std::int16_t>{7, 7}));
     CHECK(vm.runEvent(*w.controller, kObjectGroup, 0x1000, 99, {}).outcome == Outcome::Error);
 }
 
@@ -2067,7 +2069,7 @@ void runTreeByNameInMyStackRunsAtOnce() {
     Vm vm(s.code, {}, &s.world);
     CHECK(vm.run(*s.sim, 0x1000).outcome == Outcome::False);
     CHECK(s.sim->thread.temps[1] == 5 && s.sim->failedRun.has_value());
-    CHECK(s.sim->failedRunAt.instance == 0x1006 && s.sim->failedRunAt.line == 0);
+    CHECK(s.sim->failedRun && s.sim->failedRun->instance == 0x1006 && s.sim->failedRun->line == 0);
     CHECK(!s.fridge->failedRun.has_value());
     // Until I am reset, another run at once as me runs nothing and is false.
     s.code.add(kSimGroup, 0x1001, named("Restocker", {runTreeByName(0, 0x00, 0x00, T, F)}));

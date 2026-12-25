@@ -2,6 +2,8 @@
 #include "sim/vm_execution.hpp"
 #include "sim/forget_object.hpp"
 #include "sim/linked_interactions.hpp"
+#include "sim/look_at.hpp"
+#include "sim/lot_world.hpp"
 #include "sim/simulator_ids.hpp"
 #include "sim/want_refill.hpp"
 
@@ -362,9 +364,7 @@ namespace {
 // Keeps a run's failure as the object's own.
 void noteFailure(SimObject& object, const RunResult& r) {
     if (r.outcome != Outcome::True && r.outcome != Outcome::False && r.outcome != Outcome::Sleeping && !object.failedRun) {
-        object.failedRun = r.detail.empty() ? r.reason : r.reason + " " + r.detail;
-        object.failedRunGap = r.outcome == Outcome::Unsupported;
-        object.failedRunAt = {r.group, r.instance, r.pc};
+        object.failedRun = FailedRun{r.detail.empty() ? r.reason : r.reason + " " + r.detail, r.outcome == Outcome::Unsupported, r.group, r.instance, r.pc};
     }
 }
 
@@ -381,23 +381,8 @@ void Vm::startCreated(SimObject& created, const ObjectType& type) {
     }
     const NestedRun counted(nestedRuns_);
 
-    // A new Sim is the neighbor of its GUID: it gets that neighbor's person data and id (person data
-    // 0x1F) before Init runs, which reads them. A neighbor saved as selectable (Selection Flags,
-    // person data 0x9E) is not selectable on another household's lot, so a Sim outside the lot's
-    // household starts with no Selection Flags. A school friend or a visitor from a played household
-    // stays a guest.
     if (created.isPerson() && world_ != nullptr) {
-        constexpr std::size_t kNeighborIdPersonData = 0x1F, kSelectionFlagsPersonData = 0x9E;
-        if (const std::int16_t neighborId = world_->neighborIdWithGuid(type.definition.guid()); neighborId != 0) {
-            if (const auto* data = world_->livePersonData(neighborId)) {
-                std::copy_n(data->begin(), std::min(data->size(), created.personData.size()), created.personData.begin());
-            }
-            created.personData[kNeighborIdPersonData] = neighborId;
-            if (!inLotHousehold(created)) {
-                created.personData[kSelectionFlagsPersonData] = 0;
-            }
-            loadSimWants({*world_, code_, *this, gameEdition(globals)}, created);
-        }
+        resetPersonData(created, type);
     }
     resetCreated(created, type);
     markVisitor(created);
@@ -405,6 +390,45 @@ void Vm::startCreated(SimObject& created, const ObjectType& type) {
         const OwnStepCount own(stepsUsed_);
         noteFailure(created, resume(created));
     }
+}
+
+// A new Sim is the neighbor of its GUID. It gets that neighbor's person data and id before Init
+// runs, which reads them.
+void Vm::resetPersonData(SimObject& sim, const ObjectType& type) {
+    // Greet Status (0x22), Person Type (0x20), and 0x23 and 0x58, not known yet, outlast a Sim started over.
+    constexpr std::array<std::size_t, 4> kKept{0x20, 0x22, 0x23, 0x58};
+    for (std::size_t i = 0; i < kNeighborPersonDataCount; ++i) {
+        if (std::ranges::find(kKept, i) == kKept.end()) {
+            sim.personData[i] = 0;
+        }
+    }
+    sim.personData[kLookStatePersonData] = static_cast<std::int16_t>(kLookNone);
+    // How fast its motives fall, which only a Sim without a neighbor keeps.
+    struct Decay {
+        std::size_t field;
+        std::int16_t rate;
+    };
+    constexpr std::array<Decay, 10> kDecay{{{0x5D, -400}, {0x5E, -30}, {0x5F, -200}, {0x60, -200}, {0x61, -100},
+                                            {0x62, -50}, {0x63, -100}, {0x64, -30}, {0x65, -100}, {0x6A, -30}}};
+    for (const auto& [field, rate] : kDecay) {
+        sim.personData[field] = rate;
+    }
+    const std::int16_t neighbor = world_->neighborIdWithGuid(type.definition.guid());
+    if (neighbor == 0) {
+        // It becomes a new neighbor, an adult, and takes nothing else from it.
+        constexpr std::size_t kNeighborIdPersonData = 0x1F;
+        if (const auto made = addTypeNeighbor(*world_, type.definition.guid())) {
+            sim.personData[kLifeStagePersonData] = kTypeNeighborLifeStage;
+            sim.personData[kNeighborIdPersonData] = *made;
+        }
+        return;
+    }
+    const auto* data = world_->livePersonData(neighbor);
+    if (data == nullptr) {
+        return;
+    }
+    takeNeighborPersonData(sim, neighbor, *data);
+    loadSimWants({*world_, code_, *this, gameEdition(globals)}, sim);
 }
 
 void Vm::resetCreated(SimObject& created, const ObjectType& type) {
@@ -418,7 +442,7 @@ void Vm::resetCreated(SimObject& created, const ObjectType& type) {
             // 0x451), which it shows or is reset for on its next turn.
             const RunResult init = runOnce(created, type.group, (*functions)[kInit].action);
             if (init.outcome == Outcome::Sleeping && !created.failedRun) {
-                created.failedRun = kCheckTreeBlocked;
+                created.failedRun = FailedRun{kCheckTreeBlocked};
             }
             noteFailure(created, init);
         }
@@ -506,9 +530,6 @@ void Vm::tellSimsObjectGoes(std::int16_t object) {
         if (sim == nullptr || !forgetObject(*sim, object)) {
             continue;
         }
-        if (isRunning(*sim)) {
-            throw Stop{Outcome::Unsupported, "a Sim reset while its own code runs", std::to_string(id)};
-        }
         if (!resetSim) {
             throw Stop{Outcome::Unsupported, "a Sim reset needs the lot simulation", std::to_string(id)};
         }
@@ -520,14 +541,30 @@ bool Vm::isRunning(const SimObject& object) const {
     return std::ranges::any_of(running_, [&](const auto& run) { return run.first == &object.thread || run.second == &object; });
 }
 
+bool Vm::inNestedRun(const SimObject& object) const {
+    return std::ranges::any_of(running_, [&](const auto& run) { return run.second == &object && run.first != &object.thread; });
+}
+
+void Vm::dropFrames(SimObject& object) {
+    if (world_ != nullptr) {
+        world_->releaseUses(object.thread.frames);
+    }
+    if (isRunning(object)) {
+        replacedFrames_.push_back(std::exchange(object.thread.frames, {}));
+        ++object.thread.restarts;
+        // An error met in the frames dropped goes with them.
+        object.failedRun.reset();
+    } else {
+        object.thread.frames.clear();
+    }
+    object.runDepths.clear();
+}
+
 void Vm::startOver(std::int16_t id) {
     SimObject* object = world_ != nullptr ? world_->find(id) : nullptr;
     const ObjectType* type = object != nullptr ? code_.objectType(object->definition.guid()) : nullptr;
     if (type == nullptr) {
         return;
-    }
-    if (object->isPerson()) {
-        throw Stop{Outcome::Unsupported, "a Sim started over", std::to_string(id)};
     }
     std::vector<SimObject*> parts{object};
     const bool part = isMultiTilePart(*type), lead = part && object->data[kLeadTileField] == id;
@@ -539,27 +576,92 @@ void Vm::startOver(std::int16_t id) {
             return false;
         });
     }
-    for (SimObject* each : parts) {
-        if (isRunning(*each)) {
-            throw Stop{Outcome::Unsupported, "an object started over while its own code runs", std::to_string(each->id)};
-        }
-    }
     if (nestedRuns_ >= kMaxNestedRuns) {
         throw Stop{Outcome::DepthLimit, "too many nested runs", "starting an object over"};
     }
     const NestedRun counted(nestedRuns_);
     for (SimObject* each : parts) {
-        world_->releaseUses(each->thread.frames);
+        dropFrames(*each);
         std::ranges::fill(each->attributes, std::int16_t{0});
         each->semiAttributes.fill(0);
         each->failedRun.reset();
-        each->failedRunAt = {};
+    }
+    if (object->isPerson()) {
+        endRunningInteraction(*object);
+        // The hand-off comes with the reach clip, not with the script.
+        constexpr std::size_t kMostLeftReaches = 8;
+        if (object->reaching && !object->reaching->transferred && object->leftReaches.size() < kMostLeftReaches) {
+            object->leftReaches.push_back(*object->reaching);
+        }
+        object->reaching.reset();
+        if (isRunning(*object)) {
+            object->thread.routeEnd = ThreadState::RouteEnd::Fading;
+        } else {
+            leaveRoute(*object);
+        }
+        resetPersonData(*object, *type);
     }
     if (lead) {
         resetCreatedParts(parts);
     } else {
         resetCreated(*object, *type);
     }
+}
+
+void Vm::leaveRoute(SimObject& sim) {
+    const bool fades = std::exchange(sim.thread.routeEnd, ThreadState::RouteEnd::None) != ThreadState::RouteEnd::AtOnce;
+    // The person data that tells where a route started is the new start's by now.
+    constexpr std::size_t kSlot = vm_detail::kRouteStartSlotPersonData, kObject = vm_detail::kRouteStartObjectPersonData;
+    const std::int16_t slot = sim.personData[kSlot], object = sim.personData[kObject];
+    Execution ex(code_, globals, sim.thread, world_, &sim, rng);
+    connect(ex, sim.thread, &sim);
+    ex.leaveRoute(sim, fades);
+    sim.personData[kSlot] = slot;
+    sim.personData[kObject] = object;
+}
+
+bool Vm::inOutermostRun(const SimObject& object) const {
+    return std::ranges::count(running_, &object, [](const auto& run) { return run.second; }) == 1;
+}
+
+RunResult Vm::finishLeftReaches(SimObject& sim) {
+    RunResult result;
+    result.outcome = Outcome::True;
+    // A tree run at a hand-off can change the list, so it is looked through again after each.
+    for (std::size_t left = sim.leftReaches.size(); left > 0; --left) {
+        const auto due = std::ranges::find_if(sim.leftReaches, [now = world_->clockMs()](const Reaching& r) { return now >= r.transferMs; });
+        if (due == sim.leftReaches.end()) {
+            break;
+        }
+        const Reaching reach = std::move(*due);
+        sim.leftReaches.erase(due);
+        if (reach.lost) {
+            continue;
+        }
+        Execution ex(code_, globals, sim.thread, world_, &sim, rng);
+        connect(ex, sim.thread, &sim);
+        try {
+            ex.handOver(sim, reach);
+        } catch (const Stop& stop) {
+            result.outcome = stop.outcome;
+            result.reason = stop.reason;
+            result.detail = stop.detail;
+        }
+    }
+    return result;
+}
+
+// The interactions still waiting in the queue stay there.
+void Vm::endRunningInteraction(SimObject& sim) {
+    if (sim.runningSub) {
+        dropLinkedInteractions(*world_, *sim.runningSub, &sim, {});
+        sim.runningSub.reset();
+    }
+    if (sim.running) {
+        dropLinkedInteractions(*world_, *sim.running, &sim, {});
+        sim.running.reset();
+    }
+    sim.currentInteraction = SimObject::CurrentInteraction::Blank;
 }
 
 SimObject* Vm::create(std::uint32_t guid, bool inNoRoom) {
@@ -770,6 +872,10 @@ public:
     // Runs the current instruction.
     void countStep();
     Next step();
+    // Whether my object was started over or reset by what just ran, so that this run's frames are gone.
+    bool startedOver() const { return me_ != nullptr && me_->thread.restarts != restarts_; }
+    // Goes on after that. My own thread runs the new Main at once.
+    Next goOnStartedOver(Next next);
 
 private:
     void checkDepth();
@@ -784,7 +890,12 @@ private:
     bool followBranch(bool branch);
     bool runAtOnce(const Execution::NamedCall& call);
 
-    Next branch(bool result) { return followBranch(result) ? Next::Ended : Next::Continue; }
+    Next branch(bool result) {
+        if (startedOver()) {
+            return Next::Continue;
+        }
+        return followBranch(result) ? Next::Ended : Next::Continue;
+    }
     // Waits a tick: the same instruction runs again when the thread resumes.
     Next waitTick() {
         thread_.sleepTicks = 1;
@@ -810,6 +921,7 @@ private:
     SimObject* me_;
     Execution& ex_;
     RunResult& result_;
+    std::uint32_t restarts_ = me_ != nullptr ? me_->thread.restarts : 0;
 };
 
 void Vm::RunState::checkDepth() {
@@ -918,6 +1030,9 @@ bool Vm::RunState::followBranch(bool branch) {
                 noteCurrentInteraction(*me_, 0, 0);
                 if (me_->running && me_->running->id == ended) {
                     ex_.dropLinked(*me_->running, me_);
+                    if (startedOver()) {
+                        return false;
+                    }
                     me_->running.reset();
                     notePriority(*me_, nullptr);
                 }
@@ -1027,8 +1142,7 @@ bool Vm::RunState::runAtOnce(const Execution::NamedCall& call) {
     case Outcome::MissingCode:
         throw Stop{r.outcome, r.reason, r.detail};
     default:
-        target->failedRun = r.outcome == Outcome::Sleeping ? kCheckTreeBlocked : r.reason;
-        target->failedRunAt = {r.group, r.instance, r.pc};
+        target->failedRun = FailedRun{r.outcome == Outcome::Sleeping ? kCheckTreeBlocked : r.reason, false, r.group, r.instance, r.pc};
         return false;
     }
 }
@@ -1148,6 +1262,9 @@ Vm::RunState::Next Vm::RunState::step() {
 
 Vm::RunState::Next Vm::RunState::runTreeByName(const bhav::Instruction& in, Frame& f) {
     auto call = ex_.namedTree(in, f);
+    if (startedOver()) {
+        return Next::Continue;
+    }
     if (!call) {
         return branch(false);
     }
@@ -1174,6 +1291,9 @@ Vm::RunState::Next Vm::RunState::gosubFoundAction(const bhav::Instruction& in) {
         return waitTick();
     }
     auto call = ex_.foundAction(in);
+    if (startedOver()) {
+        return Next::Continue;
+    }
     if (!call) {
         return branch(false);
     }
@@ -1200,6 +1320,9 @@ Vm::RunState::Next Vm::RunState::gosubFoundAction(const bhav::Instruction& in) {
 
 Vm::RunState::Next Vm::RunState::runFunctionalTree(const bhav::Instruction& in, Frame& f) {
     auto call = ex_.functionalTree(in, f);
+    if (startedOver()) {
+        return Next::Continue;
+    }
     if (!call) {
         return branch(false);
     }
@@ -1220,6 +1343,9 @@ Vm::RunState::Next Vm::RunState::idleForInput(const bhav::Instruction& in, Frame
     const auto idle = ex_.idleForInput(in, f);
     if (idle.kind == Execution::IdleResult::Kind::Wait) {
         return waitTick();
+    }
+    if (startedOver()) {
+        return Next::Continue;
     }
     if (idle.kind == Execution::IdleResult::Kind::True) {
         f.idleStarted = false;
@@ -1242,6 +1368,9 @@ Vm::RunState::Next Vm::RunState::idleForInput(const bhav::Instruction& in, Frame
             // One still running before it drops its links, on this Sim too.
             if (me_->runningSub) {
                 ex_.dropLinked(*me_->runningSub, nullptr);
+                if (startedOver()) {
+                    return Next::Continue;
+                }
             }
             me_->runningSub = started;
             me_->personData[kHoldInterruptsPersonData] = 0;
@@ -1283,6 +1412,9 @@ Vm::RunState::Next Vm::RunState::walk(const bhav::Instruction& in, Frame& f) {
     if (walk.kind == Execution::WalkStep::Kind::Wait) {
         return waitTick();
     }
+    if (startedOver()) {
+        return Next::Continue;
+    }
     if (walk.kind == Execution::WalkStep::Kind::PreRoute || walk.kind == Execution::WalkStep::Kind::PostRoute) {
         checkDepth();
         push(walk.group, std::move(walk.code), walk.instance, walk.args, me_->group);
@@ -1311,6 +1443,9 @@ Vm::RunState::Next Vm::RunState::turn(const bhav::Instruction& in, Frame& f) {
     auto step = ex_.turnBodyTowards(in, f);
     if (step.kind == Execution::TurnStep::Kind::Wait) {
         return waitTick();
+    }
+    if (startedOver()) {
+        return Next::Continue;
     }
     if (step.kind == Execution::TurnStep::Kind::PreRoute || step.kind == Execution::TurnStep::Kind::PostRoute) {
         // What the game passes a turn's pre- and post-route trees. The instruction runs again after them.
@@ -1342,22 +1477,37 @@ Vm::RunState::Next Vm::RunState::sleep(const bhav::Instruction& in, Frame& f) {
     return Next::Sleep;
 }
 
-RunResult Vm::execute(ThreadState& thread, std::uint32_t objectGroup, SimObject* me,
-                      const std::uint16_t* entry, std::span<const std::int16_t> args,
-                      std::optional<std::uint32_t> entryGroup) {
-    if (activeRuns_++ == 0) {
-        stepsUsed_ = 0;
+// A tree run at once shares the object's own stack in the game, so the new Main runs in its place. Such
+// a run may not wait, so the object is left with an error and is reset on its next turn.
+Vm::RunState::Next Vm::RunState::goOnStartedOver(Next next) {
+    restarts_ = me_->thread.restarts;
+    if (me_->thread.routeEnd != ThreadState::RouteEnd::None && vm_.inOutermostRun(*me_)) {
+        vm_.leaveRoute(*me_);
     }
-    running_.emplace_back(&thread, me);
-    struct EndRun {
-        int& runs;
-        std::vector<std::pair<const ThreadState*, const SimObject*>>& running;
-        ~EndRun() {
-            --runs;
-            running.pop_back();
+    if (&thread_ == &me_->thread) {
+        if (next == Next::Continue && frames_.empty()) {
+            result_.outcome = Outcome::True;
+            return Next::Ended;
         }
-    } endRun{activeRuns_, running_};
-    Execution ex(code_, globals, thread, world_, me, rng);
+        return next == Next::Continue && me_->failedRun ? waitTick() : next;
+    }
+    vm_.releaseWaiting(thread_);
+    thread_.pendingResult.reset();
+    thread_.sleepTicks = 0;
+    if (!me_->failedRun) {
+        if (me_->thread.isRunning()) {
+            noteFailure(*me_, vm_.resume(*me_));
+        }
+        if (!me_->failedRun) {
+            me_->failedRun = FailedRun{kCheckTreeBlocked};
+        }
+    }
+    thread_.temps = me_->thread.temps;  // the caller hands them back to the object
+    result_.outcome = Outcome::False;
+    return Next::Ended;
+}
+
+void Vm::connect(Execution& ex, ThreadState& thread, SimObject* me) {
     ex.vm = this;
     ex.offered = offered_;
     ex.candidateIcon = candidateIcon_;
@@ -1376,6 +1526,41 @@ RunResult Vm::execute(ThreadState& thread, std::uint32_t objectGroup, SimObject*
     ex.runNow = std::bind_front(&Vm::runNow, this);
     ex.runOnObject = [this](SimObject& who, std::uint32_t codeGroup, std::uint16_t tree, std::int16_t stackObject,
                             std::span<const std::int16_t> args) { return runOnTop(who.thread, &who, codeGroup, tree, stackObject, args); };
+}
+
+RunResult Vm::execute(ThreadState& thread, std::uint32_t objectGroup, SimObject* me,
+                      const std::uint16_t* entry, std::span<const std::int16_t> args,
+                      std::optional<std::uint32_t> entryGroup) {
+    const RunResult result = runThread(thread, objectGroup, me, entry, args, entryGroup);
+    if (me != nullptr && me->thread.resetWaits && !inNestedRun(*me)) {
+        me->thread.resetWaits = false;
+        if (resetSim && !me->removed) {
+            resetSim(*me);
+            thread.temps = me->thread.temps;  // the caller hands them back to the object
+        }
+    }
+    return result;
+}
+
+RunResult Vm::runThread(ThreadState& thread, std::uint32_t objectGroup, SimObject* me, const std::uint16_t* entry,
+                        std::span<const std::int16_t> args, std::optional<std::uint32_t> entryGroup) {
+    if (activeRuns_++ == 0) {
+        stepsUsed_ = 0;
+    }
+    running_.emplace_back(&thread, me);
+    struct EndRun {
+        int& runs;
+        std::vector<std::pair<const ThreadState*, const SimObject*>>& running;
+        std::vector<std::vector<Frame>>& replaced;
+        ~EndRun() {
+            running.pop_back();
+            if (--runs == 0) {
+                replaced.clear();
+            }
+        }
+    } endRun{activeRuns_, running_, replacedFrames_};
+    Execution ex(code_, globals, thread, world_, me, rng);
+    connect(ex, thread, me);
 
     std::vector<Frame>& frames = thread.frames;
     if (frames.capacity() == 0) {
@@ -1395,9 +1580,10 @@ RunResult Vm::execute(ThreadState& thread, std::uint32_t objectGroup, SimObject*
     RunResult result;
     RunState run(*this, thread, me, ex, result);
     try {
-        RunState::Next next = run.start(entry, args, objectGroup, entryGroup);
+        const auto checked = [&run](RunState::Next next) { return run.startedOver() ? run.goOnStartedOver(next) : next; };
+        RunState::Next next = checked(run.start(entry, args, objectGroup, entryGroup));
         while (next == RunState::Next::Continue) {
-            next = run.step();
+            next = checked(run.step());
         }
         if (next == RunState::Next::Ended) {
             return result;
@@ -1410,6 +1596,9 @@ RunResult Vm::execute(ThreadState& thread, std::uint32_t objectGroup, SimObject*
         result.outcome = Outcome::Error;
         result.reason = "exception";
         result.detail = ex2.what();
+    }
+    if (me != nullptr && me->thread.routeEnd != ThreadState::RouteEnd::None && inOutermostRun(*me)) {
+        leaveRoute(*me);
     }
 
     if (!frames.empty()) {

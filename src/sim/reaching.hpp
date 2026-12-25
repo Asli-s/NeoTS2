@@ -25,6 +25,9 @@ struct Reaching {
     bool lost = false;           // an object it needs was deleted, so Reach/Put is false at once
     // The clip the object plays once as it changes hands (Reach/Put bytes 13-14). Empty for none.
     std::string objectClip;
+    // The reach clip, and whether it plays mirrored (the left hand).
+    std::string clip;
+    bool flipped = false;
 };
 
 } // namespace ts2::sim
