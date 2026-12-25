@@ -237,13 +237,28 @@ void Game::lotAction(app::LotUi::Action action) {
     if (!lotLife_) {
         return;
     }
+    const auto setSpeed = [this](ts2::sim::Speed speed) {
+        lotLife_->setSpeed(speed);
+        if (!lotUi_.liveMode()) {
+            pausedBeforeOptions_ = false;
+            lotLife_->setPaused(true);
+        }
+    };
     switch (action) {
-    case Action::Pause: lotLife_->setPaused(!lotLife_->paused()); break;
+    // Buy, Build and the options menu keep the game paused. The pause and speed keys only end the
+    // player's own pause there, so the game goes on once live mode is back.
+    case Action::Pause:
+        if (lotUi_.liveMode()) {
+            lotLife_->setPaused(!lotLife_->paused());
+        } else {
+            pausedBeforeOptions_ = false;
+        }
+        break;
     // The pause sign resumes without a sound.
     case Action::Resume: lotLife_->setPaused(false); break;
-    case Action::Normal: lotLife_->setSpeed(ts2::sim::Speed::Normal); break;
-    case Action::High: lotLife_->setSpeed(ts2::sim::Speed::High); break;
-    case Action::Ultra: lotLife_->setSpeed(ts2::sim::Speed::Ultra); break;
+    case Action::Normal: setSpeed(ts2::sim::Speed::Normal); break;
+    case Action::High: setSpeed(ts2::sim::Speed::High); break;
+    case Action::Ultra: setSpeed(ts2::sim::Speed::Ultra); break;
     case Action::LeftLiveMode:
         pausedBeforeOptions_ = lotLife_->paused();
         lotLife_->setPaused(true);

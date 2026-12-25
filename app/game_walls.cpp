@@ -581,6 +581,7 @@ void Game::moveGround() {
     for (const auto m : meshes) {
         renderer_.updateMeshVertices(lot_, m, runs);
     }
+    cameraHeight_.surfacesChanged();
 }
 
 void Game::pondsChanged(const std::vector<std::array<std::int32_t, 2>>& tiles) {
@@ -1484,6 +1485,28 @@ void Game::wallsChanged(bool roofsToo) {
     redrawLotWalls(roofsToo);
 }
 
+namespace {
+
+// The tiles a standing object covers, as offsets from its lead tile (see ts2::scene::objectTiles).
+std::vector<ts2::scene::WallMask> tilesOf(const ts2::sim::World& world, const ts2::sim::SimObject& lead) {
+    constexpr std::size_t kFacingField = 1, kLeadField = 0x13;
+    constexpr float kFixed = 65536.0f;
+    // An object's x runs along the scene's y.
+    const auto spot = [](const ts2::sim::SimObject& o) {
+        return ts2::scene::TileSpot{static_cast<float>(o.y) / kFixed, static_cast<float>(o.x) / kFixed, o.level};
+    };
+    std::vector<ts2::scene::TileSpot> parts;
+    world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const ts2::sim::SimObject& o) {
+        if (!o.removed && o.id != lead.id && o.data[kLeadField] == lead.id) {
+            parts.push_back(spot(o));
+        }
+        return false;
+    });
+    return ts2::scene::objectTiles(spot(lead), lead.data[kFacingField], parts);
+}
+
+} // namespace
+
 void Game::recutWalls() {
     if (!lotLife_ || !lot_.lotWalls) {
         return;
@@ -1524,24 +1547,15 @@ void Game::recutWalls() {
         it = cutsOf_.erase(it);
         changed = true;
     }
-    std::optional<std::map<std::uint32_t, std::vector<const ts2::content::LotObject*>>> parts;
+    const auto& world = lotLife_->simulation().world();
     for (const auto& placed : lot_.placedObjects) {
         auto masks = wallMasks_->find(ts2::scene::lower(placed.model));
         // Custom content lists no material names, so its masks are found by name, once per model.
-        if (masks == wallMasks_->end() && placed.instance < lot_.instances.size() && lotContent_ &&
-            !noNamedMasks_.contains(ts2::scene::lower(placed.model))) {
-            const auto lead = std::find_if(lotContent_->objects.begin(), lotContent_->objects.end(),
-                                           [&](const auto& o) { return o.id == placed.object; });
-            if (lead != lotContent_->objects.end()) {
-                if (!parts) {
-                    parts = ts2::scene::partsByLead(*assets_.get(), *lotContent_);
-                }
-                static const std::vector<const ts2::content::LotObject*> kNoParts;
-                const auto more = parts->find(placed.object);
-                auto named = ts2::scene::wallMasksByName(
-                    *assets_.get(), placed.model,
-                    ts2::scene::objectTiles(*lotContent_, *lead, more != parts->end() ? more->second : kNoParts,
-                                            placed.lotFrame.rigidInverse() * lot_.instances[placed.instance].transform));
+        if (masks == wallMasks_->end() && !noNamedMasks_.contains(ts2::scene::lower(placed.model))) {
+            // One not yet on the lot has all its tiles in one spot, so it waits until it is.
+            const auto* lead = world.find(static_cast<std::int16_t>(placed.object));
+            if (lead != nullptr && lead->x != ts2::sim::kOffLot && lead->y != ts2::sim::kOffLot) {
+                auto named = ts2::scene::wallMasksByName(*assets_.get(), placed.model, tilesOf(world, *lead));
                 if (named.empty()) {
                     noNamedMasks_.insert(ts2::scene::lower(placed.model));
                 } else {
@@ -1626,6 +1640,7 @@ void Game::uploadParts(app::WallUploads up) {
         renderer_.setInstance(lot_, i);
         lotPicker_.update(lot_, i);
     }
+    cameraHeight_.surfacesChanged();
     if (!up.images.empty()) {
         renderer_.setImages(lot_, up.images);
     }

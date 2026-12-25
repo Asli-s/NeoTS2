@@ -7,6 +7,7 @@
 #include "formats/dxt_mips.hpp"
 #include "test_support.hpp"
 
+#include "../app/camera_height.hpp"
 #include "../app/object_materials.hpp"
 #include "scene/cas_picture.hpp"
 #include "scene/censor.hpp"
@@ -2556,6 +2557,16 @@ void wallMaskNamesAreBuiltAsTheGameBuildsThem() {
     const auto door = masks.find("door");
     CHECK(door != masks.end() && door->second.size() == 1 && door->second[0].east == -2 && door->second[0].south == 1 &&
           door->second[0].face == "nw");
+}
+
+void aBoughtDoorsTilesFollowItsFacing() {
+    const std::vector<ts2::scene::TileSpot> parts{{10.5f, 19.5f, 2}};
+    const auto front = ts2::scene::objectTiles({10.5f, 20.5f, 2}, 2, parts);
+    const auto back = ts2::scene::objectTiles({10.5f, 20.5f, 2}, 6, parts);
+    CHECK(front.size() == 2 && front[0].east == 0 && front[0].south == 0 && front[1].east == 0 && front[1].level == 0);
+    CHECK(back.size() == 2 && std::abs(front[1].south) == 1 && back[1].south == -front[1].south);
+    const auto side = ts2::scene::objectTiles({10.5f, 20.5f, 1}, 4, parts);
+    CHECK(side.size() == 2 && std::abs(side[1].east) == 1 && side[1].south == 0 && side[1].level == 1);
 }
 
 // A gable wall on G001 lot 39 has its own top at 9.75 and the roof's underside rising from 9.58 to
@@ -6709,6 +6720,35 @@ void unusedPointsAreDropped() {
     CHECK(!ts2::scene::dropUnusedPoints(skinned));
 }
 
+void cameraFindsRaisedGround() {
+    ts2::scene::Scene scene;
+    ts2::scene::Primitive ground;
+    ground.positions = {0, 0, 1, 20, 0, 1, 20, 20, 1, 0, 20, 1};
+    ground.indices = {0, 1, 2, 0, 2, 3};
+    ts2::scene::Mesh mesh;
+    mesh.primitives.push_back(ground);
+    scene.meshes.push_back(mesh);
+    ts2::scene::Instance placed;
+    placed.name = "terrain";
+    placed.mesh = 0;
+    scene.instances.push_back(placed);
+
+    app::CameraHeight height;
+    const auto at = [&](float x, float y) {
+        std::array<float, 4> corners{-200, -200, -200, -200};
+        unsigned counter = 0;
+        return height.groundBelow(scene, {}, {}, x, y, corners, counter, 0.5f, 0.5f);
+    };
+    CHECK(std::abs(at(3.2f, 15.7f) - 1) < 0.001f);
+    CHECK(std::abs(at(15.7f, 3.2f) - 1) < 0.001f);
+    for (std::size_t v = 2; v < 12; v += 3) {
+        scene.meshes[0].primitives[0].positions[v] = 5;
+    }
+    height.surfacesChanged();
+    CHECK(std::abs(at(3.2f, 15.7f) - 5) < 0.001f);
+    CHECK(std::abs(at(15.7f, 3.2f) - 5) < 0.001f);
+}
+
 // A scene's images used by its instances, through their materials or as light maps, and no others.
 void usedImagesAreFound() {
     ts2::scene::Scene scene;
@@ -6962,6 +7002,7 @@ std::vector<Test> sceneTests() {
         {"objects keep their saved height", objectsKeepTheirSavedHeight},
         {"gable walls split where the roof crosses their top", gableWallsSplitWhereTheRoofCrossesTheirTop},
         {"wall mask names are built as the game builds them", wallMaskNamesAreBuiltAsTheGameBuildsThem},
+        {"a bought door's tiles follow its facing", aBoughtDoorsTilesFollowItsFacing},
         {"scene views show storeys, walls and roofs", sceneViewsShowStoreysWallsAndRoofs},
         {"floor undersides show from below with Toggle Ceiling", floorUndersidesShowFromBelowWithToggleCeiling},
         {"a saved cutout stays on its mesh group", savedCutoutStaysOnItsGroup},
@@ -7076,5 +7117,6 @@ std::vector<Test> sceneTests() {
         {"pet overlays follow their part", petOverlaysFollowTheirPart},
         {"pet overlays join where they meet", petOverlaysJoinWhereTheyMeet},
         {"a scene finds the images its instances draw with", usedImagesAreFound},
+        {"the lot camera finds ground raised in Build mode", cameraFindsRaisedGround},
     };
 }

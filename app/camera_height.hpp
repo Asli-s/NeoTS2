@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <vector>
@@ -76,6 +77,10 @@ public:
         }
         goal[2] = toWorldZ(goal[0], goal[1], z);
     }
+
+    // Call when Build mode has changed the scene's ground or roofs. They are collected again the next
+    // time a height is asked for.
+    void surfacesChanged() { surfacesOf_ = nullptr; }
 
     // The free camera's ground at the world position (x, y), as a world height: the highest of the
     // ground or roof straight down and `ratio` times each of four corners `offset` away, one of which
@@ -148,20 +153,24 @@ private:
     }
 
     // The ground (the lot's and the skirt's) and roof triangles in lot coordinates, sorted into the
-    // 1 x 1 cells they cover, so a ray straight down only tests the few in its cell. Built once for a scene.
+    // 1 x 1 cells they cover, so a ray straight down only tests the few in its cell. Kept until
+    // surfacesChanged or another scene.
     struct Triangle {
         std::array<float, 9> corners{};
         std::size_t instance = 0;
     };
     const ts2::scene::Scene* surfacesOf_ = nullptr;
     std::vector<Triangle> triangles_;
-    std::vector<std::vector<std::uint32_t>> cells_;
+    // The triangles of every cell in one list, and where each cell's begin in it, with the list's
+    // end last.
+    std::vector<std::uint32_t> cellTriangles_, cellStarts_;
     int cellX_ = 0, cellY_ = 0, cellsWide_ = 0, cellsHigh_ = 0;
 
     void collectSurfaces(const ts2::scene::Scene& scene, const ts2::scene::Transform& lotPlace) {
         surfacesOf_ = &scene;
         triangles_.clear();
-        cells_.clear();
+        cellTriangles_.clear();
+        cellStarts_.clear();
         const auto toLot = lotPlace.rigidInverse();
         float low[2] = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
         float high[2] = {std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()};
@@ -216,18 +225,27 @@ private:
             triangles_.clear();
             return;
         }
-        cells_.resize(static_cast<std::size_t>(cellsWide_ * cellsHigh_));
-        for (std::uint32_t t = 0; t < triangles_.size(); ++t) {
-            const auto& c = triangles_[t].corners;
+        const auto eachCell = [&](const Triangle& triangle, const auto& visit) {
+            const auto& c = triangle.corners;
             const int x0 = static_cast<int>(std::floor(std::min({c[0], c[3], c[6]}))) - cellX_;
             const int x1 = static_cast<int>(std::floor(std::max({c[0], c[3], c[6]}))) - cellX_;
             const int y0 = static_cast<int>(std::floor(std::min({c[1], c[4], c[7]}))) - cellY_;
             const int y1 = static_cast<int>(std::floor(std::max({c[1], c[4], c[7]}))) - cellY_;
             for (int x = x0; x <= x1; ++x) {
                 for (int y = y0; y <= y1; ++y) {
-                    cells_[static_cast<std::size_t>(y * cellsWide_ + x)].push_back(t);
+                    visit(static_cast<std::size_t>(y * cellsWide_ + x));
                 }
             }
+        };
+        // Counted first, then filled from the back, which leaves each start at its cell's first.
+        cellStarts_.resize(static_cast<std::size_t>(cellsWide_ * cellsHigh_) + 1);
+        for (const auto& triangle : triangles_) {
+            eachCell(triangle, [&](std::size_t cell) { ++cellStarts_[cell]; });
+        }
+        std::partial_sum(cellStarts_.begin(), cellStarts_.end(), cellStarts_.begin());
+        cellTriangles_.resize(cellStarts_.back());
+        for (std::uint32_t t = 0; t < triangles_.size(); ++t) {
+            eachCell(triangles_[t], [&](std::size_t cell) { cellTriangles_[--cellStarts_[cell]] = t; });
         }
     }
 
@@ -240,12 +258,13 @@ private:
             collectSurfaces(scene, lotPlace);
         }
         const int cx = static_cast<int>(std::floor(x)) - cellX_, cy = static_cast<int>(std::floor(y)) - cellY_;
-        if (cells_.empty() || cx < 0 || cy < 0 || cx >= cellsWide_ || cy >= cellsHigh_) {
+        if (cellStarts_.empty() || cx < 0 || cy < 0 || cx >= cellsWide_ || cy >= cellsHigh_) {
             return std::nullopt;
         }
         std::optional<float> best;
-        for (const std::uint32_t t : cells_[static_cast<std::size_t>(cy * cellsWide_ + cx)]) {
-            const auto& tri = triangles_[t];
+        const auto cell = static_cast<std::size_t>(cy * cellsWide_ + cx);
+        for (std::uint32_t k = cellStarts_[cell]; k < cellStarts_[cell + 1]; ++k) {
+            const auto& tri = triangles_[cellTriangles_[k]];
             if (tri.instance < shown.size() && !shown[tri.instance]) {
                 continue;
             }

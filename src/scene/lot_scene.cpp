@@ -224,23 +224,38 @@ std::map<std::uint32_t, std::vector<const content::LotObject*>> partsByLead(Asse
     return parts;
 }
 
-std::vector<WallMask> objectTiles(const content::Lot& lot, const content::LotObject& lead,
-                                  const std::vector<const content::LotObject*>& parts, const Transform& place) {
+namespace {
+
+std::vector<WallMask> tilesFrom(const Transform& place, int leadLevel, const std::vector<TileSpot>& parts) {
     std::vector<WallMask> tiles{{}};
     const Transform toObject = place.rigidInverse();
-    const int leadLevel = content::gridLevel(lot, lead.state.header.value1);
-    for (const auto* part : parts) {
-        float at[3] = {part->state.header.location[1], part->state.header.location[0], 0};
+    for (const TileSpot& part : parts) {
+        float at[3] = {part.x, part.y, 0};
         toObject.apply(at, true);
         // A part saved far off its lead (a broken file) names no tile of it.
         if (!std::isfinite(at[0]) || !std::isfinite(at[1]) || std::fabs(at[0]) > 64 || std::fabs(at[1]) > 64) {
             continue;
         }
         // The object's front is +y, and a mask name counts tiles south as positive.
-        tiles.push_back({static_cast<int>(std::lround(at[0])), static_cast<int>(-std::lround(at[1])),
-                         content::gridLevel(lot, part->state.header.value1) - leadLevel, {}, {}});
+        tiles.push_back({static_cast<int>(std::lround(at[0])), static_cast<int>(-std::lround(at[1])), part.level - leadLevel, {}, {}});
     }
     return tiles;
+}
+
+} // namespace
+
+std::vector<WallMask> objectTiles(const content::Lot& lot, const content::LotObject& lead,
+                                  const std::vector<const content::LotObject*>& parts, const Transform& place) {
+    std::vector<TileSpot> spots;
+    for (const auto* part : parts) {
+        const auto& header = part->state.header;
+        spots.push_back({header.location[1], header.location[0], content::gridLevel(lot, header.value1)});
+    }
+    return tilesFrom(place, content::gridLevel(lot, lead.state.header.value1), spots);
+}
+
+std::vector<WallMask> objectTiles(const TileSpot& lead, std::int32_t direction, const std::vector<TileSpot>& parts) {
+    return tilesFrom(Transform::at(lead.x, lead.y, 0, lotscene::facingAngle(direction)), lead.level, parts);
 }
 
 std::vector<WallMask> wallMasksByName(Assets& assets, const std::string& model, const std::vector<WallMask>& tiles) {

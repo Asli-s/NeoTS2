@@ -384,6 +384,16 @@ std::map<std::uint32_t, std::vector<const content::LotObject*>> partsByLead(Asse
 std::vector<WallMask> objectTiles(const content::Lot& lot, const content::LotObject& lead,
                                   const std::vector<const content::LotObject*>& parts, const Transform& place);
 
+// Where an object's tile stands on the lot, in tiles.
+struct TileSpot {
+    float x = 0, y = 0;
+    int level = 0;
+};
+
+// The same for an object of the running simulation, whose lead tile stands at `lead` and faces
+// `direction` (object data 1). Objects bought since the lot opened are only there.
+std::vector<WallMask> objectTiles(const TileSpot& lead, std::int32_t direction, const std::vector<TileSpot>& parts);
+
 // A door or window's wall masks found by name, each of `tiles` tried with every face. Empty when its
 // model has none.
 std::vector<WallMask> wallMasksByName(Assets& assets, const std::string& model, const std::vector<WallMask>& tiles);
