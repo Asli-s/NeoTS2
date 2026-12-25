@@ -18,6 +18,7 @@
 #include "scene/roof_plan.hpp"
 #include "neighborhood.hpp"
 #include "sim/lot_businesses.hpp"
+#include "sim/pet_learning.hpp"
 #include "sim/want_refill.hpp"
 #include "sim/selection.hpp"
 #include "ui/edge_upscale.hpp"
@@ -4117,16 +4118,59 @@ void LotUi::showPetPanel(LotLife& life, std::int16_t sim) {
         petPanel_.setRelationships(panelRelationships(life, sim), species);
     }
     if (petPanel_.sub() == PetPanel::Sub::Job) {
-        // A pet has a job when person data 0x39 is set and its career (GUID person data 0x5A, 0x59)
-        // exists.
-        constexpr std::size_t kJob = 0x39, kCareerLow = 0x59, kCareerHigh = 0x5A;
-        const auto guid = static_cast<std::uint32_t>(static_cast<std::uint16_t>(person(kCareerHigh))) << 16 |
-                          static_cast<std::uint16_t>(person(kCareerLow));
-        petPanel_.setJob(personData, person(kJob) != 0 && life.simulation().code().objectType(guid) != nullptr);
+        petPanel_.setJob(personData, life.simulation().globals(), life.simulation().code(), petFirstName(life, sim), petCommands(life, sim));
     } else if (petPanel_.sub() == PetPanel::Sub::Petology) {
         petPanel_.setPetology(personData);
+        if (petPanel_.showsBehaviors()) {
+            petPanel_.setBehaviors(petBehaviors(life, sim), petFirstName(life, sim),
+                                   [&](std::uint32_t type, std::uint32_t side) { return objectPicture(life, type, side, side); });
+        } else if (petPanel_.showsMemories()) {
+            petPanel_.setMemories(panelMemories(life, sim));
+        }
     }
 }
+
+std::string LotUi::petFirstName(LotLife& life, std::int16_t sim) {
+    const auto name = life.neighborName(life.neighborId(sim));
+    return name ? name->first : std::string();
+}
+
+PetJobPage::Commands LotUi::petCommands(LotLife& life, std::int16_t sim) {
+    namespace learning = ts2::sim::pet_learning;
+    constexpr std::size_t kJobLevel = 0x39, kCareerLow = 0x59, kCareerHigh = 0x5A;
+    auto& code = life.simulation().code();
+    if (petCommandTypes_.empty()) {
+        petCommandTypes_ = learning::commandTypes(code);
+    }
+    const auto learned = learning::learnedCommands(life.simulation().world(), code, life.neighborId(sim));
+    PetJobPage::Commands out;
+    for (const auto& item : learned) {
+        out.learned.push_back(learning::texts(code, item.type).name);
+    }
+    const auto data = life.personData(sim);
+    const auto person = [&](std::size_t index) -> std::int16_t { return index < data.size() ? data[index] : 0; };
+    const auto guid = static_cast<std::uint32_t>(static_cast<std::uint16_t>(person(kCareerHigh))) << 16 | static_cast<std::uint16_t>(person(kCareerLow));
+    if (const auto* career = code.objectType(guid); career != nullptr) {
+        for (const std::uint32_t type : learning::commandsForPromotion(code, *career, person(kJobLevel), petCommandTypes_, learned)) {
+            out.needed.push_back(learning::texts(code, type).name);
+        }
+    }
+    return out;
+}
+
+std::vector<BehaviorPage::Behavior> LotUi::petBehaviors(LotLife& life, std::int16_t sim) {
+    namespace learning = ts2::sim::pet_learning;
+    auto& code = life.simulation().code();
+    std::vector<BehaviorPage::Behavior> out;
+    for (const auto& item : learning::items(life.simulation().world(), code, life.neighborId(sim), learning::Kind::Behavior)) {
+        auto [name, description] = learning::texts(code, item.type);
+        auto [opposite, oppositeDescription] = learning::oppositeTexts(code, item.type);
+        out.push_back({item.type, item.value, std::move(name), std::move(description), std::move(opposite), std::move(oppositeDescription)});
+    }
+    return out;
+}
+
+bool LotUi::wheel(int x, int y, int delta) { return petShown_ && petPanel_.wheel(x, y, delta); }
 
 // The college timer of a young adult with a major, or none for any other Sim.
 std::optional<AgeMeter::College> LotUi::collegeTimer(LotLife& life, std::int16_t sim) {

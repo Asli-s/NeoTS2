@@ -1024,6 +1024,9 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
         return;
     }
     lotUi_.mouseMoved(ix, iy);
+    if (lotLife_ && e.type == pf::Event::Type::MouseWheel && e.wheel != 0 && lotUi_.wheel(ix, iy, e.wheel < 0 ? -1 : 1)) {
+        return;
+    }
     if (e.type != pf::Event::Type::MouseMotion && e.button == pf::MouseButton::Left && lotLife_) {
         lotUi_.mouseButton(ix, iy, e.type == pf::Event::Type::MouseDown, *lotLife_);
     }

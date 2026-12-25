@@ -81,6 +81,7 @@
 #include "sim/turn.hpp"
 #include "sim/walk_path.hpp"
 #include "sim/business_perks.hpp"
+#include "sim/pet_learning.hpp"
 #include "sim/lifetime_benefits.hpp"
 #include "sim/lua_runtime.hpp"
 #include "sim/talent_badges.hpp"
@@ -3140,6 +3141,56 @@ void businessPerksAreBoughtLikeTheGame() {
     CHECK(after.points == 2 && after.owned == bought);
 }
 
+void petsLearnCommandsAndBehaviors() {
+    namespace learning = ts2::sim::pet_learning;
+    using ts2::sim::DataValue;
+    using Guids = std::vector<std::uint32_t>;
+    constexpr std::uint32_t kStay = 0x1001, kSpeak = 0x1004, kHousebroken = 0x1065, kChair = 0x2000, kCareer = 0x3000;
+    constexpr std::int16_t kPet = 12;
+    class Code : public MemoryCodeSource {
+    public:
+        Guids guids{kStay, kSpeak, kHousebroken, kChair, kCareer};
+        const Guids& objectTypeGuids() override { return guids; }
+    } code;
+    for (const std::uint32_t guid : code.guids) {
+        code.addObjectType(0x7F000000 | guid, typed(guid));
+    }
+    code.setDefinitionField(kStay, 0x4B, 0x95);
+    code.setDefinitionField(kStay, 0x4C, 1);
+    code.setDefinitionField(kSpeak, 0x4B, 0x95);
+    code.setDefinitionField(kSpeak, 0x4C, 4);
+    code.setDefinitionField(kHousebroken, 0x4B, 0x96);
+    code.setDefinitionField(kHousebroken, 0x4C, 101);
+    code.addConstants(0x7F000000 | kCareer, 0x1004, {4, 2, 9, 2, 1, 3, 4});
+    code.addStrings(0x7F000000 | kHousebroken, 0x12D, {"Yardbroken", "Indoors"});
+
+    ts2::sim::World world;
+    CHECK(learning::items(world, code, kPet, learning::Kind::Command).empty());
+    auto& values = world.neighborDataTables(kPet)[learning::kDataTable].values;
+    values[DataValue::ofInt(kStay)] = DataValue::ofInt(1000);
+    values[DataValue::ofInt(kSpeak)] = DataValue::ofInt(999);
+    values[DataValue::ofInt(kHousebroken)] = DataValue::ofInt(-250);
+    values[DataValue::ofInt(kChair)] = DataValue::ofInt(1000);
+    values[DataValue::ofInt(0x7777)] = DataValue::ofInt(1000);
+    values[DataValue::ofString("Stay")] = DataValue::ofInt(1000);
+    const std::vector<learning::Item> behaviors{{kHousebroken, -250}}, commands{{kStay, 1000}};
+    CHECK(learning::items(world, code, kPet, learning::Kind::Behavior) == behaviors);
+    CHECK(learning::items(world, code, kPet, learning::Kind::Command).size() == 2);
+    const auto learned = learning::learnedCommands(world, code, kPet);
+    CHECK(learned == commands);
+
+    const auto types = learning::commandTypes(code);
+    const std::map<std::int16_t, std::uint32_t> expected{{std::int16_t{1}, kStay}, {std::int16_t{4}, kSpeak}};
+    CHECK(types == expected);
+    const auto& career = *code.objectType(kCareer);
+    CHECK(learning::commandsForPromotion(code, career, 0, types, {}).empty());
+    CHECK(learning::commandsForPromotion(code, career, 1, types, learned) == Guids{kSpeak});
+    CHECK((learning::commandsForPromotion(code, career, 2, types, {}) == Guids{kSpeak, kStay}));
+    CHECK(learning::commandsForPromotion(code, career, 2, types, learned) == Guids{kSpeak});
+    CHECK(learning::commandsForPromotion(code, *code.objectType(kChair), 2, types, learned).empty());
+    CHECK(learning::oppositeTexts(code, kHousebroken).name == "Yardbroken" && learning::texts(code, 0x7777).name.empty());
+}
+
 void shopPricesFollowTheGame() {
     namespace shop = ts2::sim::shop;
     using ts2::sim::DataValue;
@@ -6006,6 +6057,7 @@ std::vector<Test> simulationTests() {
         {"lifetime benefit costs follow the game", lifetimeBenefitCostsFollowTheGame},
         {"talent badges follow their tokens", talentBadgesFollowTheirTokens},
         {"business perks are bought like the game", businessPerksAreBoughtLikeTheGame},
+        {"pets learn commands and behaviors", petsLearnCommandsAndBehaviors},
         {"shop prices follow the game", shopPricesFollowTheGame},
         {"script text lists are read", scriptTextListsAreRead},
         {"household wardrobes read as the game", householdWardrobesReadAsTheGame},

@@ -1,6 +1,6 @@
 #include "pet_panel.hpp"
 
-#include "content/ui_meters.hpp"
+#include "platform/platform.hpp"
 
 namespace app {
 
@@ -22,12 +22,7 @@ constexpr std::uint32_t kEndCap = 0xD152176B, kNoSubPiece = 0x4906480B;
 // The age pictures: puppy, grown dog and elder dog, then kitten, grown cat and elder cat.
 constexpr std::uint32_t kAgeWindows[] = {0xBD8A9F0B, 0xBD8A9F0E, 0xBD8A9F0F, 0xAD8A9F0B, 0xAD8A9F0E, 0xAD8A9F0F};
 
-constexpr std::size_t kLifeStage = 0x3A, kJob = 0x39, kZodiac = 0x46, kPension = 0x7B, kSpecies = 0xBA, kPersonality = 0xC7;
-// The job's groups: puppies and kittens, a career, retired and no job, with the no job texts for
-// grown pets and for elders, and the performance bar and the Learned Commands.
-constexpr std::uint32_t kJobYoung = 0xA1, kJobCareer = 0xA4, kJobRetired = 0xA9, kJobNone = 0xA5;
-constexpr std::uint32_t kNoJobText = 0x71ECC381, kTooOldText = 0x71ECC38B, kSpectralText = 0x71ECC38C;
-constexpr std::uint32_t kPerformance = 0xA7, kLearnedCommands = 0xD002;
+constexpr std::size_t kZodiac = 0x46, kPersonality = 0xC7;
 // Petology's tab buttons and their pages: personality, interests, learned behaviors and memories.
 constexpr std::uint32_t kTabButtons[] = {0xB1, 0xB2, 0xB3, 0xB4};
 constexpr std::uint32_t kTabPages[] = {0x10000000, 0x20000000, 0x30000000, 0x40000000};
@@ -55,6 +50,9 @@ void PetPanel::attach(ts2::ui::Screen& screen, int panel) {
     }
     needs_.attach(screen, contents_[0], true);
     relationships_.attach(screen, contents_[1]);
+    job_.attach(screen, contents_[2]);
+    behaviors_.attach(screen, contents_[3]);
+    memories_.attach(screen, screen.find(contents_[3], kTabPages[3]));
     mood_.attach(screen, panel);
     age_.attach(screen, panel, kAgeWindows);
     screen.setVisible(screen.find(panel, kButtonHolder), true);
@@ -86,7 +84,7 @@ bool PetPanel::clicked(int window) {
         }
     }
     if (picked == Sub::None) {
-        return relationships_.clicked(window);
+        return relationships_.clicked(window) || behaviors_.clicked(window) || memories_.clicked(window);
     }
     // A button opens its sub-panel, or closes it when it is open.
     sub_ = sub_ == picked ? Sub::None : picked;
@@ -94,38 +92,16 @@ bool PetPanel::clicked(int window) {
     return true;
 }
 
+std::uint64_t PetPanel::milliseconds() { return ts2::platform::ticksNs() / 1'000'000; }
+
 void PetPanel::selectTab(int tab) {
+    tab_ = tab;
     auto& s = *screen_;
     for (std::size_t i = 0; i < std::size(kTabButtons); ++i) {
         const bool shown = static_cast<int>(i) + 1 == tab;
         s.setChecked(s.find(contents_[3], kTabButtons[i]), shown);
         s.setVisible(s.find(contents_[3], kTabPages[i]), shown);
     }
-}
-
-void PetPanel::setJob(std::span<const std::int16_t> personData, bool hasJob) {
-    if (screen_ == nullptr) {
-        return;
-    }
-    auto& s = *screen_;
-    const int job = contents_[2];
-    auto show = [&](std::uint32_t id, bool visible) { s.setVisible(s.find(job, id), visible); };
-    // Only dogs and cats have an age group here.
-    const std::int16_t species = at(personData, kSpecies);
-    const int group = species >= 1 && species <= 3 ? ts2::content::petAgeGroup(at(personData, kLifeStage)) : -1;
-    const bool young = group == 0, adult = group == 1, elder = group == 2;
-    const bool pension = at(personData, kPension) > 0;
-    const bool career = adult || (elder && !pension);
-    show(kJobYoung, young);
-    show(kJobRetired, elder && pension);
-    show(kJobCareer, career && hasJob);
-    show(kJobNone, career && !hasJob);
-    show(kPerformance, career && hasJob);
-    // Spectral cats have their own text, not shown yet as telling them apart isn't known.
-    show(kNoJobText, adult);
-    show(kTooOldText, elder);
-    show(kSpectralText, false);
-    show(kLearnedCommands, !young);
 }
 
 void PetPanel::setPetology(std::span<const std::int16_t> personData) {

@@ -1,9 +1,12 @@
 #pragma once
 
 #include "age_meter.hpp"
+#include "behavior_page.hpp"
+#include "memories_page.hpp"
 #include "mood_meter.hpp"
 #include "mood_popup.hpp"
 #include "needs_panel.hpp"
+#include "pet_job_page.hpp"
 #include "popup_fade.hpp"
 #include "relationships_panel.hpp"
 #include "ui/screen.hpp"
@@ -11,6 +14,8 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -31,12 +36,18 @@ public:
         moodPopup_.update();
         moodPopup_.tick();
         relationships_.tick();
+        memories_.tickPopup();
+        job_.list().tick(milliseconds());
     }
     // The mouse is at (x, y) in screen pixels.
     void mouseMoved(int x, int y) {
         moodPopup_.mouseAt(x, y);
         relationships_.mouseAt(x, y);
         needs_.mouseMoved(x, y);
+        job_.list().mouseMove(x, y);
+        if (showsMemories()) {
+            memories_.mouseAt(x, y);
+        }
     }
     // A left press (`down`) or release at (x, y). A release reaches the needs and relationships even
     // while hidden, which ends their drags.
@@ -47,7 +58,18 @@ public:
         if (sub_ == Sub::Needs || !down) {
             needs_.mouseButton(x, y, down);
         }
+        if (sub_ == Sub::Petology || !down) {
+            memories_.mouseButton(x, y, down);
+        }
+        if (!down) {
+            job_.list().mouseUp(x, y);
+        } else if (sub_ == Sub::Job) {
+            job_.list().mouseDown(x, y, milliseconds());
+        }
     }
+    // A wheel turn at (x, y), down for a `delta` below 0. Returns whether it was over the learned
+    // commands' list.
+    bool wheel(int x, int y, int delta) { return sub_ == Sub::Job && job_.list().wheel(x, y, delta); }
     void setNeedsDrag(bool on) { needs_.setDrag(on); }
     std::vector<NeedsPanel::Edit> takeNeedEdits() { return needs_.takeEdits(); }
     void setRelationshipMeterDrag(bool on) { relationships_.setMeterDrag(on); }
@@ -66,11 +88,20 @@ public:
     void setAge(std::int16_t species, std::int16_t lifeStage, int lived, int length, const ts2::content::AgeTip& tip) {
         age_.showStage(ts2::content::petAgeWindow(species, lifeStage), lived, length, tip);
     }
-    // Shows the pet's job: the group for its age, with or without a job (`hasJob`: person data 0x39
-    // names a career that exists), and the Learned Commands for grown pets.
-    void setJob(std::span<const std::int16_t> personData, bool hasJob);
+    // Shows the pet's job and commands (see PetJobPage).
+    void setJob(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code,
+                const std::string& petName, const PetJobPage::Commands& commands) {
+        job_.show(personData, globals, code, petName, commands);
+    }
     // Shows the pet's Petology: its personality (person data 0xC7) and zodiac sign (0x46).
     void setPetology(std::span<const std::int16_t> personData);
+    void setBehaviors(const std::vector<BehaviorPage::Behavior>& behaviors, const std::string& petName, const BehaviorPage::Picture& picture) {
+        behaviors_.show(behaviors, petName, picture);
+    }
+    void setMemories(std::vector<MemoriesPage::Memory> memories) { memories_.show(std::move(memories)); }
+    // Whether Petology is open on its learned behaviors or its memories.
+    bool showsBehaviors() const { return sub_ == Sub::Petology && tab_ == 3; }
+    bool showsMemories() const { return sub_ == Sub::Petology && tab_ == 4; }
     Sub sub() const { return sub_; }
     // Whether the relationships are open (their list is worth making).
     bool showsRelationships() const { return sub_ == Sub::Relationships; }
@@ -83,6 +114,7 @@ public:
 private:
     void layout();
     void selectTab(int tab);
+    static std::uint64_t milliseconds();
 
     ts2::ui::Screen* screen_ = nullptr;
     int panel_ = -1;
@@ -92,11 +124,15 @@ private:
     // The sub-panels' contents, by Sub after None.
     std::array<int, 4> contents_{-1, -1, -1, -1};
     Sub sub_ = Sub::None;
+    int tab_ = 1;      // Petology's: 1 personality, 2 interests, 3 learned behaviors, 4 memories
     int zodiac_ = -1;  // the sign Petology shows
     NeedsPanel needs_;
     MoodMeter mood_;
     AgeMeter age_;
     RelationshipsPanel relationships_;
+    PetJobPage job_;
+    BehaviorPage behaviors_;
+    MemoriesPage memories_;
 };
 
 } // namespace app

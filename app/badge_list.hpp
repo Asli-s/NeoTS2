@@ -1,10 +1,10 @@
 #pragma once
 
+#include "cell_list.hpp"
 #include "formats/tga.hpp"
 #include "sim/talent_badges.hpp"
 #include "ui/screen.hpp"
 
-#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -23,15 +23,12 @@ public:
     // Shows a Sim's badges. Call it every frame while the list can be seen: a page turned shows then.
     void show(const std::vector<ts2::sim::TalentBadge>& badges, const Picture& picture);
     // Turns the page when `window` is one of the list's page buttons. Returns whether it was one.
-    bool clicked(int window);
+    bool clicked(int window) { return cells_.clicked(window); }
 
 private:
     ts2::ui::Screen* screen_ = nullptr;
-    int page_ = -1;
-    std::vector<int> cells_;
+    CellList cells_;
     std::vector<ts2::sim::TalentBadge> badges_;
-    std::size_t first_ = 0;  // the first badge shown
-    bool stale_ = true;      // the cells don't show the badges of this page yet
     ts2::tga::Pixels shape_;  // the shape the pictures are cut to
 };
 

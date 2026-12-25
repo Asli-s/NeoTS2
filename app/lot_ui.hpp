@@ -198,6 +198,8 @@ public:
     // A left button press or release: releasing it on the queue icon it was pressed on cancels
     // that interaction of the selected Sim.
     void mouseButton(int x, int y, bool down, LotLife& life);
+    // A wheel turn at (x, y), down for a `delta` below 0. Returns whether a list of the panels took it.
+    bool wheel(int x, int y, int delta);
     // Simology's bio text box while its popup shows, for the mouse and the keyboard.
     DescriptionBox* textBox() { return panel_.textBox(); }
     // The roof angle's, with its panel (see BuildPanel::angleTyped).
@@ -695,6 +697,12 @@ private:
     std::string catalogRatings(const ts2::objd::ObjectDefinition& definition);
     // The selected Sim's memories as the memories page shows them.
     std::vector<MemoriesPage::Memory> panelMemories(LotLife& life, std::int16_t sim);
+    std::string petFirstName(LotLife& life, std::int16_t sim);
+    // The commands a pet has learned and those its next promotion needs.
+    PetJobPage::Commands petCommands(LotLife& life, std::int16_t sim);
+    std::vector<BehaviorPage::Behavior> petBehaviors(LotLife& life, std::int16_t sim);
+    // The pets' commands by number, read once (see pet_learning::commandTypes).
+    std::map<std::int16_t, std::uint32_t> petCommandTypes_;
     // The selected Sim's relationships as the relationships panel lists them.
     std::vector<RelationshipsPanel::Person> panelRelationships(LotLife& life, std::int16_t sim);
     void showSeasons(LotLife& life);
