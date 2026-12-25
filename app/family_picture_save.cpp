@@ -780,7 +780,8 @@ std::optional<ts2::tga::Pixels> Game::drawFamilyPicture() {
 }
 
 std::optional<std::pair<std::filesystem::path, std::vector<std::uint8_t>>> Game::familyPictureFile() {
-    const auto family = lotLife_->simulation().world().lotHousehold();
+    const auto& world = lotLife_->simulation().world();
+    const auto family = world.lotNumber() ? world.familyAtHomeOn(*world.lotNumber()) : std::nullopt;
     if (!family) {
         return std::nullopt;
     }

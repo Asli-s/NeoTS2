@@ -723,6 +723,7 @@ struct SavedNeighborhood {
     // The businesses by lot, empty for a record that can't be read.
     std::map<std::int32_t, std::optional<business::Business>> businesses;
     std::map<std::int32_t, std::uint32_t> lotHobbies;  // and its hobby flags, bit 0 the first hobby
+    std::map<std::int32_t, std::pair<std::uint32_t, bool>> lotStandings;  // and its standing (see content::Neighborhood)
     std::map<std::int32_t, std::int32_t> lotBuildings;  // each apartment's building
     // Each building's apartments lived in: lot, family, control room and roommate (see content::Neighborhood).
     std::map<std::int32_t, std::vector<std::array<std::uint32_t, 4>>> apartments;
@@ -1157,6 +1158,13 @@ public:
     bool setTenantValue(std::int32_t lot, std::uint32_t family, std::uint32_t value, TenantValue which);
     // Sets or clears flags of a lot's own description.
     void setLotFlags(std::int32_t lot, std::uint32_t flags, bool set);
+    // The standing a placed lot's class comes from (see sim/lot_class.hpp). One marked as kept is only
+    // replaced by another marked so. An apartment building has none.
+    std::uint32_t lotStanding(std::int32_t lot) const;
+    bool lotStandingKept(std::int32_t lot) const;
+    void setLotStanding(std::int32_t lot, std::uint32_t standing, bool kept);
+    // A placed lot's corner in neighborhood tiles.
+    std::optional<std::array<std::int32_t, 2>> placedLotCorner(std::int32_t lot) const;
     const std::map<std::int32_t, LotChanges>& lotChanges() const { return lotChanges_; }
     // A neighborhood of the Neighborhoods folder by id, or null, and the id of the one the lot is in.
     const nhoodid::NeighborhoodId* neighborhoodById(std::int32_t id) const {
@@ -1425,9 +1433,24 @@ public:
     // What was given so since the neighborhood loaded, by family id and in key order, for a save to file.
     const std::map<std::uint32_t, std::vector<scenegraph::Link>>& addedToWardrobes() const { return addedToWardrobes_; }
     // The household of the lot being played: of the families whose home is this lot, the one the
-    // game lists first.
+    // game lists first. On a hotel or its own business lot it is the household picked as it opened.
     std::optional<std::uint32_t> lotHousehold() const {
-        return hood_ && lotNumber_ ? firstFamilyAt(hood_->familyLots, *lotNumber_) : std::nullopt;
+        if (!lotNumber_) {
+            return std::nullopt;
+        }
+        return guestHousehold_ ? guestHousehold_ : familyAtHomeOn(*lotNumber_);
+    }
+    // Picks the household of a lot that isn't its home, once as the lot opens: the trip's household on
+    // a business lot it owns, else on a hotel (lot type 5) the first family staying there. It stays
+    // picked when a script sends the family home, so the hotel's bill still comes from its funds.
+    void pickGuestHousehold() {
+        constexpr std::uint8_t kHotel = 5;
+        guestHousehold_.reset();
+        if (lotTrip_.ownsLot) {
+            guestHousehold_ = familyAtHomeOn(lotTrip_.homeLot);
+        } else if (lotNumber_ && lotType_ == kHotel) {
+            guestHousehold_ = familyStayingAt(*lotNumber_);
+        }
     }
     // Of the families staying on a lot now, by their current lot, the one the game lists first.
     std::optional<std::uint32_t> familyStayingAt(std::int32_t lot) const {
@@ -1438,7 +1461,7 @@ public:
         return hood_ ? firstFamilyAt(hood_->familyLots, lot) : std::nullopt;
     }
     // Whether a family lives on the lot being played or a Sim owns it. Such a lot keeps its own weather.
-    bool lotIsHome() const { return lotNumber_ && (lotHousehold() || placedLotOwner(*lotNumber_) != 0); }
+    bool lotIsHome() const { return lotNumber_ && (familyAtHomeOn(*lotNumber_) || placedLotOwner(*lotNumber_) != 0); }
     // The funds a lot opens with, whatever the lot itself saved: its household's, or on a trip those of
     // the household living on the trip's home lot. 0 on a lot opened with neither.
     std::int32_t openingFunds() const {
@@ -3024,6 +3047,7 @@ private:
     DialogQueue<MessageRequest, std::uint8_t> messages_;         // answers: the button, from 0
     std::optional<std::uint16_t> exitLot_;
     LotTrip lotTrip_;
+    std::optional<std::uint32_t> guestHousehold_;  // see pickGuestHousehold
     bool tripEnded_ = false;
     std::int32_t transitionsCount_ = 1, saveCount_ = 1;
     std::optional<TravelRequest> travel_;

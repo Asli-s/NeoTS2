@@ -31,6 +31,9 @@ struct LotDescription {
     // An apartment lot's (from version 9): how many apartments it has and the rent range.
     std::uint8_t apartments = 0;
     std::uint32_t lowestRent = 0, highestRent = 0;
+    // The standing the lot's class comes from (see sim/lot_class.hpp), and whether a save keeps it.
+    std::uint32_t standing = 0;
+    bool standingKept = false;
     // The apartments lived in, in the neighborhood's order: each one's own lot, the family there and
     // two values the apartment scripts read as its control room and roommate (from the
     // neighborhood's version 0x12).

@@ -82,10 +82,10 @@ LotDescription parseLotDescription(std::span<const std::uint8_t> data) {
         out.lowestRent = r.u32();
     }
     if (own >= 10) {
-        r.u32();
+        out.standing = r.u32();
     }
     if (own >= 11) {
-        r.u8();
+        out.standingKept = r.u8() != 0;
     }
     // Where the neighborhood has it.
     if (out.version < 10) {

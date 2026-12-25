@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <utility>
 
 namespace ts2::sim {
 
@@ -17,6 +18,7 @@ struct LotChanges {
     // An apartment building's tenants, by family.
     std::map<std::uint32_t, std::uint32_t> controlRooms, roommates;
     std::uint32_t flagsSet = 0, flagsCleared = 0;
+    std::optional<std::pair<std::uint32_t, bool>> standing;  // see World::setLotStanding
 };
 
 // The lot's own description, as its package keeps it.

@@ -2372,7 +2372,7 @@ std::optional<ts2::scene::Actor> LotLife::addFamilyPictureSim(ts2::scene::Scene&
 
 std::optional<ts2::sim::FamilyPicture> LotLife::familyPicture() const {
     const auto& world = sim_->world();
-    const auto family = world.lotHousehold();
+    const auto family = world.lotNumber() ? world.familyAtHomeOn(*world.lotNumber()) : std::nullopt;
     if (!family) {
         return std::nullopt;
     }

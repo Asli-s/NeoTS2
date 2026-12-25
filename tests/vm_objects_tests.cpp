@@ -955,6 +955,18 @@ void lotsOpenWithTheHouseholdsFunds() {
     world.setLotTrip({true, false, 2, 5});
     world.setLotNumber(18);
     CHECK(world.openingFunds() == 0);
+    hood->familyCurrentLots = {{1, 4}, {6, 14}};
+    world.setLotTrip({});
+    world.setLotNumber(14);
+    CHECK(world.openingFunds() == 0 && !world.lotHousehold());
+    world.setLotType(5);
+    world.pickGuestHousehold();
+    CHECK(world.openingFunds() == 83900 && world.lotHousehold() == 6u && !world.lotIsHome());
+    hood->familyCurrentLots = {{1, 4}, {6, 18}};
+    CHECK(world.lotHousehold() == 6u);
+    world.setLotType(1);
+    world.pickGuestHousehold();
+    CHECK(!world.lotHousehold());
 }
 
 void addToFamilyLeavesTheOldFamily() {

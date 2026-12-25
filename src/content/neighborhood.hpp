@@ -97,6 +97,8 @@ struct Neighborhood {
     std::map<std::int32_t, std::int32_t> lotOwners;
     // And its hobby flags (see nhood::LotDescription::hobbies).
     std::map<std::int32_t, std::uint32_t> lotHobbies;
+    // And its standing, with whether a save keeps it (see nhood::LotDescription::standing).
+    std::map<std::int32_t, std::pair<std::uint32_t, bool>> lotStandings;
     // Each apartment's building (an apartment's own lot, type 9), and each building's apartments lived
     // in: each one's lot, family, control room and roommate, in the description's order.
     std::map<std::int32_t, std::int32_t> lotBuildings;

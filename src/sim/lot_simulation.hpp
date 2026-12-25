@@ -176,6 +176,8 @@ public:
     // enters Live mode. `lot` is the lot as it stands. The value stays as saved without the lot's
     // neighborhood, as the roads beside the lot are not known, and when the prices or walls can't be read.
     void enterLiveMode(const content::Lot& lot);
+    // Works out the lot's class for a save (see classSavedLot). A lot whose value isn't known keeps its own.
+    void classLotForSave();
     // How bright the floor is where a Sim stands, 0 to 1, for the room's score (see RoomScores). Without
     // it, or where it has no answer, the floor counts as well lit.
     void setFloorLight(std::function<std::optional<float>(const SimObject&)> light) { floorLight_ = std::move(light); }

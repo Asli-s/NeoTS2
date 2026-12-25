@@ -23,8 +23,9 @@ void putNumber(std::array<std::uint8_t, 22>& bytes, std::size_t at, std::uint32_
 } // namespace
 
 void applyLotChanges(nhood::LotInfoRecord& info, const LotChanges& changes) {
-    // Places in the record's last fields: how many apartments, then the highest and lowest rent.
-    constexpr std::size_t kApartments = 8, kHighestRent = 9, kLowestRent = 13;
+    // Places in the record's last fields: how many apartments, then the highest and lowest rent,
+    // then the standing its class comes from and whether it is kept.
+    constexpr std::size_t kApartments = 8, kHighestRent = 9, kLowestRent = 13, kStanding = 17, kStandingKept = 21;
     info.flags = (info.flags & ~changes.flagsCleared) | changes.flagsSet;
     if (changes.apartments) {
         info.rest[kApartments] = *changes.apartments;
@@ -34,6 +35,10 @@ void applyLotChanges(nhood::LotInfoRecord& info, const LotChanges& changes) {
     }
     if (changes.lowestRent) {
         putNumber(info.rest, kLowestRent, *changes.lowestRent);
+    }
+    if (changes.standing) {
+        putNumber(info.rest, kStanding, changes.standing->first);
+        info.rest[kStandingKept] = changes.standing->second ? 1 : 0;
     }
 }
 
@@ -86,6 +91,43 @@ void World::setLotFlags(std::int32_t lot, std::uint32_t flags, bool set) {
     LotChanges& changes = lotChanges_[lot];
     changes.flagsSet = set ? changes.flagsSet | flags : changes.flagsSet & ~flags;
     changes.flagsCleared = set ? changes.flagsCleared & ~flags : changes.flagsCleared | flags;
+}
+
+std::uint32_t World::lotStanding(std::int32_t lot) const {
+    if (!hood_) {
+        return 0;
+    }
+    const auto it = hood_->lotStandings.find(lot);
+    return it != hood_->lotStandings.end() ? it->second.first : 0;
+}
+
+bool World::lotStandingKept(std::int32_t lot) const {
+    if (!hood_) {
+        return false;
+    }
+    const auto it = hood_->lotStandings.find(lot);
+    return it != hood_->lotStandings.end() && it->second.second;
+}
+
+void World::setLotStanding(std::int32_t lot, std::uint32_t standing, bool kept) {
+    const auto type = placedLotType(lot);
+    if (!type || type == kBuilding) {
+        return;
+    }
+    auto& now = ownNeighborhood().lotStandings[lot];
+    if (now.second && !kept) {
+        return;
+    }
+    now = {standing, kept};
+    lotChanges_[lot].standing = now;
+}
+
+std::optional<std::array<std::int32_t, 2>> World::placedLotCorner(std::int32_t lot) const {
+    if (!hood_) {
+        return std::nullopt;
+    }
+    const auto it = hood_->lotRects.find(lot);
+    return it != hood_->lotRects.end() ? std::optional(std::array{it->second[0], it->second[1]}) : std::nullopt;
 }
 
 // A lot that isn't 0 also becomes the family's current lot, and the lot being played is marked as a

@@ -440,6 +440,7 @@ add_library(ts2sim
     src/sim/rooms.cpp
     src/sim/room_access.cpp
     src/sim/lot_changes.cpp
+    src/sim/lot_class.cpp
     src/sim/build_limits.cpp
     src/sim/lot_clearing.cpp
     src/sim/destinations.cpp

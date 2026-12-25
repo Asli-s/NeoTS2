@@ -10,6 +10,7 @@
 #include "sim/hood_save.hpp"
 #include "sim/index_code_source.hpp"
 #include "sim/lot_businesses.hpp"
+#include "sim/lot_class.hpp"
 #include "sim/lot_simulation.hpp"
 #include "sim/room_access.hpp"
 #include "sim/stored_objects.hpp"
@@ -2352,6 +2353,84 @@ void lotChangesOfScriptsAreSaved() {
     CHECK(world.lotChanges().at(5).flagsCleared == 0x40);
 }
 
+void lotsHaveAClass() {
+    MemoryCodeSource code;
+    auto controller = typed(0x0CCA243B);
+    code.addObjectType(kObjectGroup, controller);
+    const auto run = [&](std::int32_t lot, std::shared_ptr<ts2::sim::SavedNeighborhood> hood, auto step) {
+        ts2::sim::World world;
+        world.setNeighborhood(hood);
+        world.setLotNumber(lot);
+        std::vector<std::int16_t> globals(60, 0);
+        step(world, globals);
+        return std::tuple(world.lotStanding(lot), static_cast<int>(globals[59]), world.lotChanges());
+    };
+    const auto load = [&](ts2::sim::World& world, std::vector<std::int16_t>& globals) { ts2::sim::classLoadedLot(world, code, globals); };
+    const auto place = [](ts2::sim::SavedNeighborhood& hood, std::int32_t lot, std::uint8_t type, std::int32_t x, std::uint32_t standing) {
+        hood.lotTypes[lot] = type;
+        hood.lotRects[lot] = {x, 40, x + 3, 43};
+        hood.lotNeighborhoods[lot] = 1;
+        hood.lotStandings[lot] = {standing, false};
+    };
+    auto shops = std::make_shared<ts2::sim::SavedNeighborhood>();
+    place(*shops, 10, 1, 20, 0);
+    place(*shops, 11, 1, 28, 5);
+    CHECK(std::get<1>(run(10, shops, load)) == 0);
+    code.addConstants(kObjectGroup, 0x101B, {50, 100, 0, 1000, 1000, 0, 30, 60, 1000, 0, 20, 2000, 75, 0, 0, 150, 300, 0, 1000, 1000, 0,
+                                             21, 22, 23, 24, 45, 75, 0, 1000, 1000, 0});
+
+    const auto [standing, flag, changes] = run(10, shops, load);
+    CHECK(standing == 78000 && flag == 0x4000);
+    CHECK(changes.at(10).flagsSet == 0x4000 && changes.at(10).flagsCleared == 0x3000 && changes.at(10).standing == std::pair(78000u, true));
+    ts2::nhood::LotInfoRecord info;
+    info.flags = 0x2023;
+    ts2::sim::applyLotChanges(info, changes.at(10));
+    CHECK(info.flags == 0x4023 && info.rest[17] == 0xB0 && info.rest[18] == 0x30 && info.rest[19] == 1 && info.rest[21] == 1);
+
+    auto far = std::make_shared<ts2::sim::SavedNeighborhood>(*shops);
+    place(*far, 11, 1, 29, 0);
+    CHECK(std::get<0>(run(10, far, load)) == 60000 && std::get<1>(run(10, far, load)) == 0x2000);
+    auto mixed = std::make_shared<ts2::sim::SavedNeighborhood>(*shops);
+    place(*mixed, 11, 0, 22, 30000);
+    place(*mixed, 12, 0, 23, 0);
+    place(*mixed, 13, 8, 23, 900000);
+    CHECK(std::get<0>(run(10, mixed, load)) == 51000);
+    mixed->lotNeighborhoods[11] = 2;
+    CHECK(std::get<0>(run(10, mixed, load)) == 60000);
+
+    auto home = std::make_shared<ts2::sim::SavedNeighborhood>();
+    place(*home, 5, 0, 20, 0);
+    home->familyLots[4] = 5;
+    home->familyMembers[4] = {1, 2};
+    const auto save = [&](ts2::sim::World& world, std::vector<std::int16_t>& globals) {
+        ts2::sim::classSavedLot(world, code, globals, 30, 140000);
+    };
+    CHECK(std::get<0>(run(5, home, save)) == 136600 && std::get<1>(run(5, home, save)) == 0x4000);
+    home->lotStandings[5] = {40000, true};
+    CHECK(std::get<0>(run(5, home, save)) == 40000 && std::get<1>(run(5, home, save)) == 0x1000);
+
+    auto street = std::make_shared<ts2::sim::SavedNeighborhood>();
+    place(*street, 36, 0, 20, 37518);
+    place(*street, 47, 1, 24, 0);
+    place(*street, 73, 1, 16, 0);
+    street->familyLots[3] = 36;
+    street->familyMembers[3] = {1, 2, 3};
+    CHECK(std::get<0>(run(36, street, load)) == 37518 && std::get<1>(run(36, street, load)) == 0x2000);
+    const auto loadAndSave = [&](ts2::sim::World& world, std::vector<std::int16_t>& globals) {
+        ts2::sim::classLoadedLot(world, code, globals);
+        ts2::sim::classSavedLot(world, code, globals, 30, 21777);
+    };
+    CHECK(std::get<0>(run(36, street, loadAndSave)) == 37548 && std::get<1>(run(36, street, loadAndSave)) == 0x1000);
+
+    auto flats = std::make_shared<ts2::sim::SavedNeighborhood>();
+    place(*flats, 76, 8, 20, 0);
+    place(*flats, 149, 9, 20, 0);
+    flats->lotBuildings = {{149, 76}};
+    flats->apartments[76] = {{150, 10, 2, 0}, {149, 9, 3, 0}};
+    flats->familyLots = {{9, 149}, {10, 150}};
+    CHECK(std::get<0>(run(149, flats, save)) == 66600 && std::get<1>(run(149, flats, save)) == 0x1000);
+}
+
 // Scripts make, read, change and remove a lot's business, and a save writes it into the package that
 // places the lot.
 void scriptsKeepBusinesses() {
@@ -2489,6 +2568,8 @@ void businessBooksTheDay() {
     trip.ownsLot = true;
     world.setLotTrip(trip);
     CHECK(ts2::sim::currentBusiness(world, globals) == world.business(5) && world.saveLotEnabled());
+    world.pickGuestHousehold();
+    CHECK(world.lotHousehold() == world.familyAtHomeOn(12) && world.lotHousehold());
     trip.homeLot = 13;
     CHECK(!world.tripOwnsLot(trip));
     CHECK(!world.tripOwnsLot({false, false, 1, 12}));
@@ -3490,6 +3571,7 @@ std::vector<Test> vmScriptTests() {
         {"Neighborhood lists an apartment lot's linked apartments", neighborhoodListsLinkedApartments},
         {"lot changes of scripts are saved", lotChangesOfScriptsAreSaved},
         {"scripts keep businesses", scriptsKeepBusinesses},
+        {"lots have a class", lotsHaveAClass},
         {"a business books the day", businessBooksTheDay},
         {"scripts rename Sims", scriptsRenameSims},
         {"inventory scripts copy tokens and objects", inventoryScriptsCopyTokensAndObjects},

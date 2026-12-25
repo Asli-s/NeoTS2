@@ -31,7 +31,8 @@ std::optional<slot::Entry> makeWaySlot(int mode, const SimObject& mover, const S
     entry.routingInts = {1, 0, 0};
     if (mode == 1 || mode == 2) {
         // Directions 1, 2, 6 and 7, flags 13, 15, 18 and 20. Mode 2 adds flag 11 (Snap skips the room
-        // check), 19 (no wall sides) and 24, which isn't known yet, and reaches 6 tiles.
+        // check), 19 (no wall sides) and 24 (a spot with no floor falls to the storey below, not done
+        // here yet), and reaches 6 tiles.
         constexpr std::uint32_t kAround = 0x0014A0C6, kSnapAdds = 1u << 11 | 1u << 19 | 1u << 24;
         entry.routingFlags = mode == 1 ? kAround : kAround | kSnapAdds;
         entry.minDistance = 1.0f;

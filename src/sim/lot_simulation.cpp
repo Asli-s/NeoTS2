@@ -10,6 +10,7 @@
 #include "sim/linked_interactions.hpp"
 #include "sim/lot_clearing.hpp"
 #include "sim/lot_businesses.hpp"
+#include "sim/lot_class.hpp"
 #include "sim/object_model.hpp"
 
 #include "content/build_scripts.hpp"
@@ -453,11 +454,10 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         }
         // Global 9, Current Family, is the lot's household (see World::lotHousehold), or 0, whatever
         // the lot saved. The lot's scripts make that family's missing Sims as it loads, so a stale value
-        // from a shipped college lot would bring another family to the mailbox. Which family a lot of
-        // type 5 takes is not known yet, so it keeps the saved value.
+        // from a shipped college lot would bring another family to the mailbox.
         constexpr std::size_t kCurrentFamilyGlobal = 0x09;
-        constexpr std::uint32_t kLotTypeKeptFamily = 5;
-        if (number && (!loaded.lotTypes.contains(*number) || loaded.lotTypes.at(*number) != kLotTypeKeptFamily)) {
+        if (number) {
+            world_.pickGuestHousehold();
             vm_.globals[kCurrentFamilyGlobal] = static_cast<std::int16_t>(world_.lotHousehold().value_or(0));
         }
         if (number && loaded.lotShapes.contains(*number)) {
@@ -465,6 +465,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             world_.setLotShape({shape.beachSide});
             lotDescription_ = shape;
         }
+        classLoadedLot(world_, code_, vm_.globals);
         if (number) {
             world_.weather() = content::lotWeather(lot, current ? current->seasons : nhoodid::NeighborhoodId{}.seasons, world_.lotIsHome());
         } else {
@@ -624,6 +625,18 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         return false;
     });
     enterLiveMode(saved);
+}
+
+void LotSimulation::classLotForSave() {
+    constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
+    const auto lot = world_.lotNumber();
+    if (!lot || !lotDescription_) {
+        return;
+    }
+    const auto worth = lotWorth(world_, code_, vm_.globals.at(kNeighborhoodTypeGlobal), *lot, true);
+    if (worth) {
+        classSavedLot(world_, code_, vm_.globals, static_cast<std::int32_t>(lotDescription_->width) * 10, *worth);
+    }
 }
 
 // The railings of the stair pieces `pieces`, each piece asked for its model type.
@@ -2277,6 +2290,10 @@ void LotSimulation::enterLot(const World::LotTrip& trip) {
     World::LotTrip here = trip;
     here.ownsLot = world_.tripOwnsLot(trip);
     world_.setLotTrip(here);
+    world_.pickGuestHousehold();
+    if (constexpr std::size_t kCurrentFamilyGlobal = 0x09; here.ownsLot && kCurrentFamilyGlobal < vm_.globals.size()) {
+        vm_.globals[kCurrentFamilyGlobal] = static_cast<std::int16_t>(world_.lotHousehold().value_or(0));
+    }
     if (trip.onTrip && kLotEntryMethodGlobal < vm_.globals.size()) {
         vm_.globals[kLotEntryMethodGlobal] = 1;
     }

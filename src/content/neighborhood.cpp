@@ -222,6 +222,7 @@ bool addLot(Neighborhood& hood, dbpf::Package& package, const dbpf::IndexEntry& 
         hood.lotNames[id] = description.name;
         hood.lotOwners[id] = description.owner;
         hood.lotHobbies[id] = description.hobbies;
+        hood.lotStandings[id] = {description.standing, description.standingKept};
         if (description.building != 0) {
             hood.lotBuildings[id] = static_cast<std::int32_t>(description.building);
         }
