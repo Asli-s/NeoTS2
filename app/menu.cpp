@@ -1307,6 +1307,9 @@ void Game::updateLotRequests() {
     updatePurchase();
     updateLeftovers();
     updateRack();
+    updateNaming();
+    updateNovel();
+    updateSong();
     updateStock();
     updateDestination();
     updateChangeAppearance();

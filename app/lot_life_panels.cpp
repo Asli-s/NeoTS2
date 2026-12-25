@@ -12,6 +12,7 @@
 #include "sim/chemistry.hpp"
 #include "sim/ground_click.hpp"
 #include "sim/motives.hpp"
+#include "sim/own_texts.hpp"
 #include "sim/pie_menu.hpp"
 #include "sim/selection.hpp"
 #include "sim/want_refill.hpp"
@@ -328,7 +329,9 @@ std::string LotLife::shownObjectText(std::uint32_t object, std::uint16_t line,
     const auto set = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
     auto text = [&](std::uint16_t at) { return code.catalogString(type->group, set, at).value_or(""); };
     if (type->definition.field(ts2::objd::field::kNamedAfterSim) != 1) {
-        return text(line);
+        const std::string own = line == 0 ? ts2::sim::ownName(*o) : line == 1 ? ts2::sim::ownDescription(*o) : std::string();
+        const std::string note = line == 1 ? ts2::sim::descriptionNote(*o) : std::string();
+        return (own.empty() ? text(line) : own) + (note.empty() ? "" : "\n" + note);
     }
     const std::int16_t id = kSimAttribute < o->attributes.size() ? o->attributes[kSimAttribute] : std::int16_t{0};
     const auto name = neighborName(id);

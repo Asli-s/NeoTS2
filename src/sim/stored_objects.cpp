@@ -1,6 +1,7 @@
 #include "sim/stored_objects.hpp"
 
 #include "sim/code_source.hpp"
+#include "sim/lot_save.hpp"
 #include "sim/object_model.hpp"
 
 #include <algorithm>
@@ -34,7 +35,73 @@ StoredObject fromObject(const SimObject& object, CodeSource& code) {
     return out;
 }
 
+archive::Value storedValue(const datatables::Value& v) {
+    using Type = datatables::Value::Type;
+    archive::Value out;
+    out.type = static_cast<std::uint8_t>(v.type);
+    switch (v.type) {
+    case Type::Float: out.word = std::bit_cast<std::uint32_t>(v.f); break;
+    case Type::Int: out.word = static_cast<std::uint32_t>(v.i); break;
+    case Type::Unsigned: out.word = v.u; break;
+    case Type::Bool: out.word = v.b ? 1 : 0; break;
+    case Type::String: out.text = v.s; break;
+    case Type::Table:
+        for (const auto& [key, value] : v.table) {
+            out.pairs.push_back(storedValue(key));
+            out.pairs.push_back(storedValue(value));
+        }
+        break;
+    }
+    return out;
+}
+
+DataValue valueOf(const archive::Value& v) {
+    using Type = datatables::Value::Type;
+    DataValue out;
+    switch (static_cast<Type>(v.type)) {
+    case Type::Float: return DataValue::ofFloat(std::bit_cast<float>(v.word));
+    case Type::Int: return DataValue::ofInt(static_cast<std::int32_t>(v.word));
+    case Type::Unsigned: out.kind = DataValue::Kind::Unsigned; out.u = v.word; return out;
+    case Type::Bool: return DataValue::ofBool(v.word != 0);
+    case Type::String: return DataValue::ofString(v.text);
+    case Type::Table: {
+        DataValue::Table table;
+        for (std::size_t i = 0; i + 1 < v.pairs.size(); i += 2) {
+            table[valueOf(v.pairs[i])] = valueOf(v.pairs[i + 1]);
+        }
+        return DataValue::ofTable(std::move(table));
+    }
+    }
+    return out;
+}
+
 } // namespace
+
+std::vector<archive::NamedValues> storedTables(const DataTables& tables) {
+    std::vector<archive::NamedValues> out;
+    for (const datatables::Table& table : savedDataTables(tables).tables) {
+        archive::NamedValues& stored = out.emplace_back();
+        stored.key = static_cast<std::int32_t>(table.id);
+        stored.name = table.name;
+        for (const auto& [key, value] : table.values) {
+            stored.pairs.push_back(storedValue(key));
+            stored.pairs.push_back(storedValue(value));
+        }
+    }
+    return out;
+}
+
+DataTables tablesOf(const std::vector<archive::NamedValues>& stored) {
+    DataTables tables;
+    for (const archive::NamedValues& from : stored) {
+        DataTable& table = tables[static_cast<std::uint32_t>(from.key)];
+        table.name = from.name;
+        for (std::size_t i = 0; i + 1 < from.pairs.size(); i += 2) {
+            table.values[valueOf(from.pairs[i])] = valueOf(from.pairs[i + 1]);
+        }
+    }
+    return tables;
+}
 
 std::vector<MaterialChange> storedMaterials(const archive::Object& archived) {
     std::vector<MaterialChange> out;

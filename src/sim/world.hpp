@@ -2166,6 +2166,55 @@ public:
     // Answers the shown request with the objects picked, or nothing for Cancel, and shows the next.
     void answerRack(std::optional<std::vector<std::int16_t>> objects) { racks_.answer(std::move(objects)); }
     std::optional<std::optional<std::vector<std::int16_t>>> takeRackAnswer(std::int16_t asker) { return racks_.take(asker, std::nullopt); }
+    // The name and description for something a Sim made (Dialog type 0x54), or for a product made to
+    // sell (type 0x23), which gets its colours in the same window. Asking and the order of
+    // requests work as for the phone book. With asking off the dialog waits a tick and is true,
+    // leaving the object its catalog texts.
+    struct NamingRequest {
+        std::int16_t asker = 0;
+        std::int16_t object = 0;
+        std::string title, name, description;
+        bool product = false;
+    };
+    struct NamingAnswer {
+        std::string name, description;
+    };
+    void setAsksNaming(bool asks) { asksNaming_ = asks; }
+    bool asksNaming() const { return asksNaming_; }
+    void askNaming(NamingRequest request) { namings_.ask(std::move(request)); }
+    const NamingRequest* namingAsked() const { return namings_.shown(); }
+    // Answers the shown request with the texts, or nothing for Cancel, and shows the next.
+    void answerNaming(std::optional<NamingAnswer> texts) { namings_.answer(std::move(texts)); }
+    std::optional<std::optional<NamingAnswer>> takeNamingAnswer(std::int16_t asker) { return namings_.take(asker, std::nullopt); }
+    // The plot and cover of a novel a Sim starts (Dialog type 0x53). Asking and the order of requests
+    // work as for the phone book. With asking off the dialog waits a tick and is true, leaving the
+    // temps as they are.
+    struct NovelRequest {
+        std::int16_t asker = 0;
+    };
+    struct NovelPlot {
+        std::vector<std::int16_t> plot;  // five picture numbers
+        std::int16_t cover = 0;
+    };
+    void setAsksNovel(bool asks) { asksNovel_ = asks; }
+    bool asksNovel() const { return asksNovel_; }
+    void askNovel(NovelRequest request) { novels_.ask(std::move(request)); }
+    const NovelRequest* novelAsked() const { return novels_.shown(); }
+    // Answers the shown request with the plot, or nothing for Cancel, and shows the next.
+    void answerNovel(std::optional<NovelPlot> plot) { novels_.answer(std::move(plot)); }
+    std::optional<std::optional<NovelPlot>> takeNovelAnswer(std::int16_t asker) { return novels_.take(asker, std::nullopt); }
+    // The name for a song composed on the synthesizer (Dialog type 0x52), nothing when cancelled.
+    // Asking and the order of requests work as for the phone book. With asking off the dialog waits a
+    // tick and is true.
+    struct SongRequest {
+        std::int16_t asker = 0;
+    };
+    void setAsksSong(bool asks) { asksSong_ = asks; }
+    bool asksSong() const { return asksSong_; }
+    void askSong(SongRequest request) { songs_.ask(request); }
+    const SongRequest* songAsked() const { return songs_.shown(); }
+    void answerSong(std::optional<std::string> name) { songs_.answer(std::move(name)); }
+    std::optional<std::optional<std::string>> takeSongAnswer(std::int16_t asker) { return songs_.take(asker, std::nullopt); }
     // Goods to move between a Sim's inventory and a fridge (Dialog type 0x3F) or a juicer (0x41).
     // Asking and the order of requests work as for the phone book. With asking off the dialog waits a
     // tick and is false, and nothing moves.
@@ -3074,6 +3123,12 @@ private:
     bool asksLeftovers_ = false;
     DialogQueue<RackRequest, std::optional<std::vector<std::int16_t>>> racks_;
     bool asksRack_ = false;
+    DialogQueue<NamingRequest, std::optional<NamingAnswer>> namings_;
+    bool asksNaming_ = false;
+    DialogQueue<NovelRequest, std::optional<NovelPlot>> novels_;
+    bool asksNovel_ = false;
+    DialogQueue<SongRequest, std::optional<std::string>> songs_;
+    bool asksSong_ = false;
     DialogQueue<StockRequest, std::optional<StockAnswer>> stocks_;
     bool asksStock_ = false;
     DialogQueue<SimPickerRequest, std::optional<std::vector<std::int16_t>>> simPickers_;  // answers: none for Cancel

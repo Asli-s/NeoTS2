@@ -1857,6 +1857,7 @@ void LotUi::showCatalogs(LotLife& life) {
     if (coloursDrawn_ && designDialog_.isOpen()) {
         designDialog_.showPictures(designSwatches(life));
     }
+    newColours_ |= coloursDrawn_;
     coloursDrawn_ = false;
     drawnNow_.clear();
 }
@@ -2933,9 +2934,16 @@ bool LotUi::openDesign(LotLife& life, std::uint32_t object, int x, int y, std::i
     return designDialog_.open(screen_, x, y, life.objectName(sale->guid), line, strips);
 }
 
-std::vector<ts2::content::RecolourChoice> LotUi::designedColours(bool replaced) const {
+std::vector<SwatchStrip::Choices> LotUi::productColours(LotLife& life, std::uint32_t object) {
+    designStrips_ = life.designStrips(object);
+    designObject_ = object;
+    return designSwatches(life);
+}
+
+std::vector<ts2::content::RecolourChoice> LotUi::designedColours(bool replaced) const { return designedColours(designDialog_.chosen(), replaced); }
+
+std::vector<ts2::content::RecolourChoice> LotUi::designedColours(const std::vector<std::size_t>& chosen, bool replaced) const {
     std::vector<ts2::content::RecolourChoice> out;
-    const auto chosen = designDialog_.chosen();
     for (std::size_t k = 0; k < designStrips_.size() && k < chosen.size(); ++k) {
         const auto& strip = designStrips_[k];
         if (chosen[k] != strip.chosen && chosen[k] < strip.choices.size() && strip.chosen < strip.choices.size()) {

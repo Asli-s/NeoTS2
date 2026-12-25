@@ -19,6 +19,10 @@ class CodeSource;
 [[nodiscard]] std::vector<MaterialChange> storedMaterials(const archive::Object& archived);
 [[nodiscard]] std::vector<cobject::SavedBlend> storedShapes(const cobject::ObjectPart& scene);
 
+// The script data tables an archive keeps of an object, such as its own name and price.
+[[nodiscard]] std::vector<archive::NamedValues> storedTables(const DataTables& tables);
+[[nodiscard]] DataTables tablesOf(const std::vector<archive::NamedValues>& stored);
+
 // How an object put away in an inventory looks: what its archive keeps of its model.
 struct StoredObject {
     std::uint32_t guid = 0;

@@ -3,10 +3,12 @@
 #include "sim/lifetime_benefits.hpp"
 #include "sim/lot_businesses.hpp"
 #include "sim/lot_value.hpp"
+#include "sim/own_texts.hpp"
 #include "sim/recolour_rows.hpp"
 #include "sim/shop_prices.hpp"
 #include "sim/sim_kinds.hpp"
 #include "sim/simulator_ids.hpp"
+#include "sim/synth_songs.hpp"
 #include "sim/tile_objects.hpp"
 #include "sim/vm_execution.hpp"
 
@@ -757,6 +759,15 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (rack && world().asksRack()) {
         return rackDialog(in, f);
     }
+    if ((type == kNaming || type == kProductNaming) && world().asksNaming()) {
+        return namingDialog(in, f);
+    }
+    if (type == kNovel && world().asksNovel()) {
+        return novelDialog(f);
+    }
+    if (type == kSong && world().asksSong()) {
+        return songDialog(f);
+    }
     const bool stocks = type == kStockFridge || type == kStockJuicer;
     if (stocks && world().asksStock()) {
         return stockDialog(in, f);
@@ -1191,6 +1202,95 @@ std::optional<bool> Execution::leftoversDialog(Frame& f) {
     world().askLeftovers(std::move(request));
     f.dialogOpen = true;
     return std::nullopt;
+}
+
+// Names what the stack object is, a novel or sewn clothes just finished. The title is byte 6's entry of
+// string table 0x12D. The entry of bytes 13-14 (" by" and the maker's name) goes behind the name that
+// was typed. Accept keeps the texts on the object and is true. Cancel is false. A product made to sell
+// (type 0x23) uses neither text.
+std::optional<bool> Execution::namingDialog(const bhav::Instruction& in, Frame& f) {
+    const auto& o = in.operands;
+    const bool product = o[5] == kProductNaming;
+    const auto text = [&](std::uint32_t number) {
+        constexpr std::uint16_t kDialogTexts = 0x12D;
+        const std::uint32_t group = (o[8] & 0x01) ? code_.semiGlobalGroup(f.codeOwner) : (o[8] & 0x40) ? kGlobalGroup : ownTexts(f);
+        auto found = number != 0 && !product ? code_.string(group, kDialogTexts, number - 1) : std::nullopt;
+        TokenPicture picture;
+        return found ? expandTokens(std::move(*found), f, picture) : std::string();
+    };
+    SimObject* named = world().find(stackObject());
+    if (!f.dialogOpen) {
+        if (named == nullptr) {
+            return false;
+        }
+        std::string description = ownDescription(*named);
+        if (description.empty()) {
+            description = catalogDescription(named->definition.guid());
+        }
+        world().askNaming({me().id, named->id, text(o[6]), objectName(*named), std::move(description), product});
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    auto answer = world().takeNamingAnswer(me().id);
+    if (!answer) {
+        return std::nullopt;
+    }
+    f.dialogOpen = false;
+    if (!*answer) {
+        return false;
+    }
+    if (named != nullptr) {
+        setOwnTexts(*named, (*answer)->name + text(static_cast<std::uint32_t>(o[13] | o[14] << 8)), std::move((*answer)->description));
+    }
+    return true;
+}
+
+// "Novel Writing": Accept puts the five plot pictures in temps 0 to 4 and the cover in temp 5, and is
+// true. Cancel is false.
+std::optional<bool> Execution::novelDialog(Frame& f) {
+    constexpr std::size_t kPlotLength = 5;
+    if (!f.dialogOpen) {
+        world().askNovel({me().id});
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    const auto answer = world().takeNovelAnswer(me().id);
+    if (!answer) {
+        return std::nullopt;
+    }
+    f.dialogOpen = false;
+    if (!*answer) {
+        return false;
+    }
+    const auto& plot = (*answer)->plot;
+    for (std::size_t i = 0; i < kPlotLength; ++i) {
+        thread_.temps[i] = i < plot.size() ? plot[i] : std::int16_t{0};
+    }
+    thread_.temps[kPlotLength] = (*answer)->cover;
+    return true;
+}
+
+// Names and keeps the song this Sim composed: its tracks are in temps 1 to 3 and its style in temp 11.
+// Accept is true even when they have no room for another song. Cancel is false.
+std::optional<bool> Execution::songDialog(Frame& f) {
+    if (!f.dialogOpen) {
+        world().askSong({me().id});
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    const auto answer = world().takeSongAnswer(me().id);
+    if (!answer) {
+        return std::nullopt;
+    }
+    f.dialogOpen = false;
+    if (!*answer) {
+        return false;
+    }
+    if (const std::int16_t neighbor = world().neighborIdOf(me()); neighbor != 0) {
+        const auto& temps = thread_.temps;
+        synth_songs::save(world(), neighbor, {**answer, {temps[1], temps[2], temps[3]}, temps[11]});
+    }
+    return true;
 }
 
 // What an object costs in a player's shop: with object data 0x6A set, the price its owner gave it (data

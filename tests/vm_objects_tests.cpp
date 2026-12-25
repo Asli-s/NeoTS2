@@ -19,6 +19,9 @@
 #include "sim/recolour_rows.hpp"
 #include "sim/selection.hpp"
 #include "sim/snap.hpp"
+#include "sim/own_texts.hpp"
+#include "sim/stored_objects.hpp"
+#include "sim/synth_songs.hpp"
 #include "test_support.hpp"
 
 namespace {
@@ -5102,6 +5105,115 @@ void restaurantMenusArePicked() {
     CHECK(vm.resume(holder).outcome == Outcome::False && holder.arrays[0].size() == 1);
 }
 
+void madeObjectsAreNamed() {
+    MemoryCodeSource code;
+    Instruction in = dialog(0x54, 0x00);
+    in.operands[6] = 1;
+    in.operands[13] = 2;
+    code.add(kObjectGroup, 0x1000, bhav({in}));
+    code.addStrings(kObjectGroup, 0x12D, {"Customize Novel", " by $Object"});
+    in.operands[5] = 0x23;
+    code.add(kObjectGroup, 0x1001, bhav({in}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    const auto start = [&] {
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = 3;
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    const auto novel = [&]() -> ts2::sim::SimObject& { return *w.world.find(3); };
+    CHECK(start() == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(novel().dataTables.empty());
+    w.world.setAsksNaming(true);
+    CHECK(start() == Outcome::Sleeping && w.world.namingAsked() != nullptr);
+    CHECK(w.world.namingAsked()->title == "Customize Novel");
+    w.world.answerNaming(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False && novel().dataTables.empty());
+    ts2::sim::setOwnTexts(novel(), "Draft", "");
+    CHECK(start() == Outcome::Sleeping && w.world.namingAsked()->name == "Draft");
+    w.world.answerNaming(ts2::sim::World::NamingAnswer{"Dune", "Sand."});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(ts2::sim::ownName(novel()) == "Dune by Draft" && ts2::sim::ownDescription(novel()) == "Sand.");
+    w.controller->thread = {};
+    w.controller->thread.stackObjectId = 3;
+    CHECK(vm.run(*w.controller, 0x1001).outcome == Outcome::Sleeping && w.world.namingAsked()->product);
+    CHECK(w.world.namingAsked()->title.empty() && w.world.namingAsked()->object == 3);
+    w.world.answerNaming(ts2::sim::World::NamingAnswer{"Kite", ""});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && ts2::sim::ownName(novel()) == "Kite");
+    CHECK(novel().dataTablesChanged && novel().dataTables.find(1)->second.name == "Sales Info");
+}
+
+void novelsGetAPlotAndACover() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x53, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    const auto start = [&] {
+        w.controller->thread = {};
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping && w.world.novelAsked() == nullptr);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    w.world.setAsksNovel(true);
+    CHECK(start() == Outcome::Sleeping && w.world.novelAsked() != nullptr);
+    w.world.answerNovel(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False && w.world.novelAsked() == nullptr);
+    CHECK(start() == Outcome::Sleeping);
+    w.world.answerNovel(ts2::sim::World::NovelPlot{{3, 44, 3, 1, 17}, 6});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    const auto& temps = w.controller->thread.temps;
+    CHECK(temps[0] == 3 && temps[1] == 44 && temps[2] == 3 && temps[3] == 1 && temps[4] == 17 && temps[5] == 6);
+}
+
+void synthesizerSongsAreKept() {
+    SmallWorld w;
+    CHECK(ts2::sim::synth_songs::save(w.world, 5, {"Kite", {3, 4, 5}, 2}));
+    auto& table = w.world.neighborDataTables(5)[6];
+    const auto at = [&](int key) { return table.values[ts2::sim::DataValue::ofInt(key)]; };
+    CHECK(table.name == "ModularSynthSong" && at(0).i == 1 && at(1).s == "Kite" && at(2).i == 3 && at(4).i == 5 && at(5).i == 2);
+    for (int i = 1; i < 22; ++i) {
+        CHECK(ts2::sim::synth_songs::save(w.world, 5, {"More", {}, 1}));
+    }
+    CHECK(!ts2::sim::synth_songs::save(w.world, 5, {"Too many", {}, 1}));
+    CHECK(at(0).i == 22 && at(106).s == "More" && w.world.neighborDataTablesChanged(5));
+}
+
+void songNamesAreAsked() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x52, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    w.world.setAsksSong(true);
+    w.controller->thread = {};
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping && w.world.songAsked() != nullptr);
+    w.world.answerSong(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False);
+    w.controller->thread = {};
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping);
+    w.world.answerSong("Kite");
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && w.world.songAsked() == nullptr);
+}
+
+void storedObjectsKeepTheirTables() {
+    using ts2::sim::DataValue;
+    ts2::sim::DataTables tables;
+    tables[1].name = "Sales Info";
+    tables[1].values[DataValue::ofInt(1)] = DataValue::ofFloat(12.5f);
+    tables[1].values[DataValue::ofInt(3)] = DataValue::ofString("Dune");
+    DataValue::Table inner;
+    inner[DataValue::ofString("sold")] = DataValue::ofBool(true);
+    tables[7].values[DataValue::ofInt(2)] = DataValue::ofTable(inner);
+    const auto stored = ts2::sim::storedTables(tables);
+    CHECK(stored.size() == 2);
+    const auto back = ts2::sim::tablesOf(stored);
+    CHECK(back.size() == 2 && back.at(1).name == "Sales Info");
+    CHECK(back.at(1).values.at(DataValue::ofInt(1)).f == 12.5f && back.at(1).values.at(DataValue::ofInt(3)).s == "Dune");
+    const auto& nested = back.at(7).values.at(DataValue::ofInt(2));
+    CHECK(nested.table && nested.table->at(DataValue::ofString("sold")).b);
+    ts2::sim::DataTables odd = ts2::sim::tablesOf({{1, "x", {ts2::archive::Value{}}}});
+    CHECK(odd.at(1).values.empty());
+}
+
 void racksSellWhatIsPicked() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({dialog(0x0D, 0x00)}));
@@ -6997,6 +7109,11 @@ std::vector<Test> vmObjectTests() {
         {"restaurant menus are picked", restaurantMenusArePicked},
         {"leftovers are picked", leftoversArePicked},
         {"racks sell what is picked", racksSellWhatIsPicked},
+        {"made objects are named", madeObjectsAreNamed},
+        {"stored objects keep their tables", storedObjectsKeepTheirTables},
+        {"synthesizer songs are kept", synthesizerSongsAreKept},
+        {"song names are asked", songNamesAreAsked},
+        {"novels get a plot and a cover", novelsGetAPlotAndACover},
         {"puppies mix their parents' coats", puppiesMixTheirParentsCoats},
         {"goods move to the fridge and the juicer", goodsMoveToTheFridgeAndTheJuicer},
         {"vacation benefits go to their Sims", vacationBenefitsGoToTheirSims},

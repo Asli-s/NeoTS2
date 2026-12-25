@@ -1,6 +1,7 @@
 #include "content/ui_text.hpp"
 #include "diag/log.hpp"
 #include "sim/lua_runtime.hpp"
+#include "sim/own_texts.hpp"
 #include "sim/vm_execution.hpp"
 
 #include <algorithm>
@@ -173,7 +174,8 @@ std::string Execution::objectName(const SimObject& object) {
             return *given;
         }
     }
-    return catalogName(object.definition.guid());
+    auto own = ownName(object);
+    return own.empty() ? catalogName(object.definition.guid()) : own;
 }
 
 std::optional<std::array<std::string, 2>> neighborNames(const World& world, CodeSource& code, std::int16_t id) {

@@ -21,6 +21,8 @@ void takeArchivedState(SimObject& made, const SimObject& archived) {
     made.attributes = archived.attributes;
     made.semiAttributes = archived.semiAttributes;
     made.data = archived.data;
+    made.dataTables = archived.dataTables;
+    made.dataTablesChanged = !made.dataTables.empty();
     made.drawnHeight = archived.drawnHeight;
     made.thread.temps = archived.thread.temps;
     made.token = archived.token;
@@ -136,6 +138,8 @@ std::int16_t Execution::restoreArchive(std::uint32_t archiveId, std::span<const 
             for (const std::string& problem : applySavedState(*parts[i], archived.parts[i].state, code_, partType ? *partType : *type)) {
                 diag::warnOnce("simulation: an archived object: " + problem);
             }
+            parts[i]->dataTables = tablesOf(archived.parts[i].values);
+            parts[i]->dataTablesChanged = !parts[i]->dataTables.empty();
             newIds[archived.parts[i].state.data[kObjectIdField]] = parts[i]->id;
         }
         // The lead's model looks as it did when it was put away: burnt food stays burnt.

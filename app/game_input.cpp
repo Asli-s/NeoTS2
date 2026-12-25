@@ -687,6 +687,15 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
     if (stock_.isOpen()) {
         return stockEvent(e, ix, iy);
     }
+    if (naming_.isOpen()) {
+        return namingEvent(e, ix, iy);
+    }
+    if (novel_.isOpen()) {
+        return novelEvent(ix, iy);
+    }
+    if (song_.isOpen()) {
+        return songEvent(e, ix, iy);
+    }
     if (rack_.isOpen()) {
         return rackEvent(e, ix, iy);
     }
@@ -1740,7 +1749,7 @@ void Game::handleEvent(const pf::Event& e) {
         return;
     }
     // The order matters: the first to take the event keeps it from the rest.
-    if (giftCodesEvent(e) || priceKeys(e) || collectionKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
+    if (giftCodesEvent(e) || priceKeys(e) || namingKeys(e) || songKeys(e) || collectionKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
         return;
     }
     if (familyTree_.isOpen() && e.type == pf::Event::Type::KeyDown && !e.repeat && e.key == pf::Key::Escape) {

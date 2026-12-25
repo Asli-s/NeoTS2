@@ -1,4 +1,5 @@
 #include "sim/lot_save_detail.hpp"
+#include "sim/stored_objects.hpp"
 #include "formats/lot_records.hpp"
 #include "formats/hash.hpp"
 #include "formats/object_archive.hpp"
@@ -682,6 +683,7 @@ void buildPendingArchives(SaveState& save) {
         }
         archive::Part part;
         part.state = objectRecord(*base, object, save.owners, &save.counters);
+        part.values = storedTables(object.dataTables);
         if (part.state.tail) {
             if (auto frames = stackOf(*base, object, save.owners, true)) {
                 part.state.tail->stack = std::move(*frames);

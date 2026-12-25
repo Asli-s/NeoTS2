@@ -459,6 +459,13 @@ public:
     // The colours picked in the Design tool's dialog that differ from the object's own, and the
     // object's own colours they replace.
     std::vector<ts2::content::RecolourChoice> designedColours(bool replaced = false) const;
+    // The same for the window of a product just made, opened with `productColours` and showing `chosen`.
+    std::vector<ts2::content::RecolourChoice> designedColours(const std::vector<std::size_t>& chosen, bool replaced = false) const;
+    // The strips of colours for the product `object`, and again with the pictures drawn by now.
+    std::vector<SwatchStrip::Choices> productColours(LotLife& life, std::uint32_t object);
+    std::vector<SwatchStrip::Choices> productPictures(LotLife& life) { return designSwatches(life); }
+    // Whether colour pictures were drawn since this was last asked.
+    bool takeColoursDrawn() { return std::exchange(newColours_, false); }
     // The colours picked in the Buy catalog item's strips that differ from the item's default ones.
     std::vector<ts2::content::RecolourChoice> boughtColours();
     // Whether a colour of the Buy catalog item was just picked, once.
@@ -749,6 +756,7 @@ private:
     CatalogGrid* previewGrid_ = nullptr;
     std::optional<ts2::tga::Pixels> previewPicture_;
     std::uint32_t designObject_ = 0;                          // the object the dialog recolours
+    bool newColours_ = false;
     // The swatches of the Design dialog's strips, with the pictures drawn so far.
     std::vector<SwatchStrip::Choices> designSwatches(LotLife& life);
     Mode mode_ = Mode::Live;
