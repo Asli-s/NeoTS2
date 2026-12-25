@@ -11,7 +11,11 @@ namespace {
 
 constexpr std::uint32_t kClothingToken = 0x1085F757;
 constexpr std::uint16_t kShoppingFlags = 0x01 | 0x08;  // visible, shopping
-constexpr std::int16_t kInCart = 1, kSuggested = 2;  // a token's state
+constexpr std::int16_t kInCart = 1, kSuggested = 2, kCollarsInCart = 3;  // a token's state
+
+std::int16_t cartState(const ClothingChoice& choice) {
+    return choice.collar ? kCollarsInCart : kInCart;
+}
 
 // The token's values. The totals are for all its pieces, in ten thousands and the rest. From kPieces
 // each piece has eight: its key's type, group and two instance halves, low 16 bits first.
@@ -86,16 +90,16 @@ int storeSuggestedClothes(Inventory& lot, const ClothingChoice& choice, std::spa
 }
 
 std::vector<scenegraph::Link> clothesCart(const Inventory& lot, const ClothingChoice& choice) {
-    const auto cart = findClothes(lot, choice, kInCart);
+    const auto cart = findClothes(lot, choice, cartState(choice));
     const auto purchase = cart != lot.singular.end() ? readClothingToken(**cart) : std::nullopt;
     return purchase ? purchase->pieces : std::vector<scenegraph::Link>{};
 }
 
 int storeClothesCart(Inventory& lot, const ClothingChoice& choice, std::span<const scenegraph::Link> pieces) {
     if (!pieces.empty()) {
-        return storeClothes(lot, choice, kInCart, pieces);
+        return storeClothes(lot, choice, cartState(choice), pieces);
     }
-    const auto cart = findClothes(lot, choice, kInCart);
+    const auto cart = findClothes(lot, choice, cartState(choice));
     if (cart == lot.singular.end()) {
         return 0;
     }
@@ -110,7 +114,7 @@ std::optional<ClothingPurchase> readClothingToken(const InventoryToken& token) {
     }
     const auto& v = token.properties;
     ClothingPurchase purchase;
-    purchase.choice = {v[kBuyer], v[kOutfit], static_cast<std::uint16_t>(v[kCategory]), v[kPiecePrice], v[kPieceValue]};
+    purchase.choice = {v[kBuyer], v[kOutfit], static_cast<std::uint16_t>(v[kCategory]), v[kPiecePrice], v[kPieceValue], v[kState] == kCollarsInCart};
     for (std::size_t at = kPieces; at < v.size(); at += kPieceSize) {
         const auto joined = [&](std::size_t i) {
             return static_cast<std::uint32_t>(static_cast<std::uint16_t>(v[at + i])) |

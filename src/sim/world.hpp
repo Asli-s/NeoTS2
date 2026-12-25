@@ -1290,6 +1290,9 @@ public:
             }
         }
     }
+    // Puts a pet's new look in its genes, all of the kinds `genes` holds, and has its saved DNA written again.
+    void changePetGenes(std::int16_t id, const Genome& genes);
+    const std::set<std::int16_t>& changedGenes() const { return changedGenes_; }
     // The game's eleven "neighbor data" values of a neighbor (0 for an unknown neighbor): 0 the
     // neighbor's Sim on this lot, 1 whether it belongs to the lot's family, 2 age, 3 and 4 always 0,
     // 5 its mutual friends, 6-10 from its family (see neighborData in world.cpp).
@@ -2548,6 +2551,19 @@ public:
     void answerBreed(bool registered) { breeds_.answer(registered); }
     std::optional<bool> takeBreedAnswer(std::int16_t asker) { return breeds_.take(asker, false); }
 
+    // "Change Your Pet's Appearance" (Dialog type 0x3B) at a mirror, for the pet with this neighbor id.
+    // The answer is whether OK was clicked. With asking off the dialog is cancelled.
+    struct PetLookRequest {
+        std::int16_t asker = 0;
+        std::int16_t pet = 0;
+    };
+    void setAsksPetLook(bool asks) { asksPetLook_ = asks; }
+    bool asksPetLook() const { return asksPetLook_; }
+    void askPetLook(PetLookRequest request) { petLooks_.ask(std::move(request)); }
+    const PetLookRequest* petLookAsked() const { return petLooks_.shown(); }
+    void answerPetLook(bool changed) { petLooks_.answer(changed); }
+    std::optional<bool> takePetLookAnswer(std::int16_t asker) { return petLooks_.take(asker, false); }
+
     // "Choose a Pet" (Dialog type 0x3E) for the bird or womrat object just bought for a cage. The
     // answer is its name, or nothing for Cancel. With asking off the pet keeps its look and name.
     struct CagePetRequest {
@@ -2686,16 +2702,17 @@ public:
     std::optional<std::optional<std::vector<scenegraph::Link>>> takeSuggestOutfitAnswer(std::int16_t asker) {
         return suggestOutfits_.take(asker, std::nullopt);
     }
-    // Buy Clothing at a clothing rack (Dialog types 0x10 and 0x2E), or Buy Jewelry at a jewelry counter
-    // (0x0C and 0x2C), for the Sim that runs it. The answer is the pieces left in the cart, or none for
-    // Cancel. With asking off the dialog waits a tick and is false.
+    // Buy Clothing at a clothing rack (Dialog types 0x10 and 0x2E), Buy Jewelry at a jewelry counter
+    // (0x0C and 0x2C) or Buy Collar at a pet collar rack (0x36), for the Sim that runs it. The answer is
+    // the pieces left in the cart, or none for Cancel. With asking off the dialog waits a tick and is
+    // false.
     struct BuyClothesRequest {
         std::int16_t asker = 0;
         ClothingChoice choice;
         // A player's shop: the pieces are paid for at the register, and the rack has a stock. False on
         // other community lots, where OK pays for them.
         bool shop = false;
-        bool jewelry = false;
+        bool jewelry = false, collars = false;
         std::int32_t stock = 0, mostStock = 0;  // pieces on the rack, and when full
         std::vector<scenegraph::Link> cart;     // what the Sim already took from this rack and hasn't paid for
     };
@@ -3478,6 +3495,9 @@ private:
     bool asksAdoption_ = false;
     DialogQueue<BreedRequest, bool> breeds_;
     bool asksBreed_ = false;
+    DialogQueue<PetLookRequest, bool> petLooks_;
+    std::set<std::int16_t> changedGenes_;  // neighbors whose saved DNA no longer holds their genes
+    bool asksPetLook_ = false;
     DialogQueue<CagePetRequest, std::optional<std::string>> cagePets_;
     bool asksCagePet_ = false;
     DialogQueue<PhotoOrderRequest, std::optional<PhotoOrder>> photoOrders_;

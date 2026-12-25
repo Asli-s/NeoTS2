@@ -13,21 +13,19 @@ namespace app {
 namespace {
 
 constexpr std::uint32_t kScripts = 0xA99D8A11;
-constexpr std::uint32_t kOk = 0x6CC7318B, kCancel = 0x6CC73195, kSimView = 0x2CC7315A;
-constexpr std::uint32_t kRackTab = 0x8CCD0000, kCartTab = 0x8CCD0001, kCartPage = 0x2CCDF792;
+constexpr std::uint32_t kRackTab = 0x8CCD0000, kCartTab = 0x8CCD0001;
 constexpr std::uint32_t kAdd = 0xECCDF663, kRemove = 0x6CCDF7D7;
 constexpr std::uint32_t kItemsText = 0xCCCDF42D, kTotalText = 0xACCDF819;
 constexpr std::uint32_t kStock = 0x507F4B5F, kStockText = 0x507F4B5E, kStockBar = 0x3;
 constexpr std::uint32_t kList = 0x1006, kPrevious = 0x1004, kNext = 0x1005, kBar = 0x1008;
-constexpr std::uint32_t kConstantsTable = 0x0CC73D96;
 // The age buttons with their age flags, and the gender buttons.
 constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 6> kAges{{{0x200, 1}, {0x201, 2}, {0x202, 4}, {0x203, 8}, {0x204, 0x10}, {0x205, 0x40}}};
 constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 2> kGenders{{{0x400, 1}, {0x401, 2}}};
-constexpr std::uint32_t kItemButton = 0x5, kItemPicture = 0x6, kInCartMark = 0x7, kOwnedMark = 0x8, kDownloadedMark = 0x100, kPackLogo = 0x102;
+constexpr std::uint32_t kInCartMark = 0x7, kOwnedMark = 0x8, kDownloadedMark = 0x100, kPackLogo = 0x102;
 constexpr std::uint32_t kImages = 0x499DB772, kBarTrack = 0xCF091020, kBarThumb = 0xCF091010, kPackLogos = 0xABBB0000;
 constexpr std::uint32_t kStockFill = 0x8E900040, kStockGradient = 0x8E900055;
 // Capped so a broken script can't load an unbounded page of items.
-constexpr int kMaxRows = 16, kMaxColumns = 16;
+constexpr int kMaxRows = 16, kMaxColumns = 16, kMaxGap = 256;
 
 auto keyOf(const ts2::scenegraph::Link& k) {
     return std::tie(k.type, k.group, k.instance, k.instanceHigh);
@@ -43,6 +41,23 @@ std::vector<ts2::scenegraph::Link> inKeyOrder(std::vector<ts2::scenegraph::Link>
 }
 
 } // namespace
+
+const ShopDialog::Controls& ShopDialog::controls() const {
+    static constexpr Controls kControls{};
+    return kControls;
+}
+
+int ShopDialog::listWindow(const ts2::ui::Screen& screen, bool cart) const {
+    return screen.find(root_, cart ? controls().cartList : rackList());
+}
+
+std::optional<ShopDialog::Piece> ShopDialog::firstMarked() const {
+    if (!cartTab_) {
+        return rackPick_;
+    }
+    const auto it = std::ranges::find_if(cart_, [&](const Piece& piece) { return holds(cartPicks_, piece); });
+    return it != cart_.end() ? std::optional(*it) : std::nullopt;
+}
 
 // Leaves the lists and the figure to the window itself, which fills its rack first.
 bool ShopDialog::openWindow(ts2::ui::Screen& screen, int width, int height, std::uint32_t script, Goods goods) {
@@ -71,7 +86,7 @@ bool ShopDialog::openWindow(ts2::ui::Screen& screen, int width, int height, std:
     screen.raise(root_);
     screen.setModal(root_);
     for (std::size_t i = 0; i < bars_.size(); ++i) {
-        bars_[i].attach(screen, screen.find(screen.find(root_, i == 0 ? rackList() : kCartPage), kBar), kImages, kBarTrack, kBarThumb, true);
+        bars_[i].attach(screen, screen.find(listWindow(screen, i == 1), kBar), kImages, kBarTrack, kBarThumb, true);
     }
     return true;
 }
@@ -122,10 +137,12 @@ void ShopDialog::startList(ts2::ui::Screen& screen) {
 
 // How many pieces a page of the open list holds.
 void ShopDialog::setPageSize(const ts2::ui::Screen& screen) {
-    const auto constants = screen.childTexts(screen.find(root_, kConstantsTable));
+    const auto constants = screen.childTexts(screen.find(controls().ownConstants ? listWindow(screen, cartTab_) : root_, controls().constants));
     const Layout layout = cartTab_ ? cartLayout() : rackLayout();
     rows_ = static_cast<std::size_t>(std::clamp(ts2::ui::Screen::constantOf(constants, layout.rows, 2), 1, kMaxRows));
     columns_ = static_cast<std::size_t>(std::clamp(ts2::ui::Screen::constantOf(constants, layout.columns, 3), 1, kMaxColumns));
+    gapX_ = std::clamp(ts2::ui::Screen::constantOf(constants, layout.gapX, 0), 0, kMaxGap);
+    gapY_ = std::clamp(ts2::ui::Screen::constantOf(constants, layout.gapY, 0), 0, kMaxGap);
 }
 
 void ShopDialog::openList(ts2::ui::Screen& screen) {
@@ -141,8 +158,8 @@ void ShopDialog::showAll(ts2::ui::Screen& screen) {
     showSimView(screen);
 }
 
-// The items touch, the page's columns centred across the list and its rows down it. The arrows hide when
-// there is no page that way.
+// The page's columns are centred across the list and its rows down it. The arrows hide when there is no
+// page that way.
 void ShopDialog::showList(ts2::ui::Screen& screen) {
     for (const int item : items_) {
         screen.remove(item);
@@ -150,7 +167,7 @@ void ShopDialog::showList(ts2::ui::Screen& screen) {
     items_.clear();
     setPageSize(screen);
     const Layout layout = cartTab_ ? cartLayout() : rackLayout();
-    const int pageWindow = screen.find(root_, cartTab_ ? kCartPage : rackList());
+    const int pageWindow = listWindow(screen, cartTab_);
     const int window = screen.find(pageWindow, kList);
     const auto& list = shown();
     const std::size_t page = rows_ * columns_;
@@ -165,7 +182,8 @@ void ShopDialog::showList(ts2::ui::Screen& screen) {
         }
         const int w = screen.width(item), h = screen.height(item);
         const auto at = static_cast<int>(i - begin), columns = static_cast<int>(columns_), rows = static_cast<int>(rows_);
-        screen.move(item, (screen.width(window) - columns * w) / 2 + at % columns * w, (screen.height(window) - rows * h) / 2 + at / columns * h);
+        const int left = (screen.width(window) - columns * (w + gapX_) + gapX_) / 2, top = (screen.height(window) - rows * (h + gapY_) + gapY_) / 2;
+        screen.move(item, left + at % columns * (w + gapX_), top + at / columns * (h + gapY_));
         items_.push_back(item);
         showItem(screen, item, list[i], layout.shape);
     }
@@ -181,7 +199,7 @@ void ShopDialog::showItem(ts2::ui::Screen& screen, int item, const Piece& piece,
     }
     if (kept->second) {
         const auto cut = screen.data().image(kImages, shape);
-        if (const int picture = screen.find(item, kItemPicture); picture >= 0) {
+        if (const int picture = screen.find(item, controls().itemPicture); picture >= 0) {
             screen.setImage(picture, cut ? framedClothingPicture(*kept->second, *cut) : *kept->second);
         }
     }
@@ -197,7 +215,7 @@ void ShopDialog::showItem(ts2::ui::Screen& screen, int item, const Piece& piece,
     const std::uint32_t product = goods_.product ? goods_.product(piece) : kNoPack;
     const int logo = screen.find(item, kPackLogo);
     mark(kPackLogo, logo >= 0 && product > kBaseGame && product != kNoPack && screen.setImage(logo, kImages, kPackLogos + product - 1));
-    if (const int button = screen.find(item, kItemButton); button >= 0) {
+    if (const int button = screen.find(item, controls().itemButton); button >= 0) {
         screen.setChecked(button, cartTab_ ? holds(cartPicks_, piece) : rackPick_ == piece);
     }
 }
@@ -223,12 +241,12 @@ void ShopDialog::showButtons(ts2::ui::Screen& screen) {
         }
     };
     showRackButtons(screen);
-    for (const auto& [tab, page, cart] : {std::tuple{kRackTab, kRackPage, false}, std::tuple{kCartTab, kCartPage, true}}) {
+    for (const auto& [tab, page, cart] : {std::tuple{kRackTab, controls().rackPage, false}, std::tuple{kCartTab, controls().cartPage, true}}) {
         screen.setChecked(screen.find(root_, tab), cart == cartTab_);
         screen.setVisible(screen.find(root_, page), cart == cartTab_);
     }
     // The game lets nobody spend their last simoleon here.
-    enable(kOk, total() < goods_.funds && changed());
+    enable(controls().ok, total() < goods_.funds && changed());
     enable(kAdd, canAdd());
     enable(kRemove, !cartPicks_.empty());
     const auto write = [&](std::uint32_t id, const std::string& pattern, const std::string& value) {
@@ -259,7 +277,7 @@ void ShopDialog::showStock(ts2::ui::Screen& screen) {
 }
 
 void ShopDialog::showSimView(ts2::ui::Screen& screen) {
-    const int view = root_ >= 0 ? screen.find(root_, kSimView) : -1;
+    const int view = root_ >= 0 && controls().simView ? screen.find(root_, *controls().simView) : -1;
     if (view < 0 || screen.width(view) <= 0 || screen.height(view) <= 0) {
         return;
     }
@@ -332,9 +350,20 @@ std::optional<bool> ShopDialog::clicked(ts2::ui::Screen& screen, int window) {
     }
     const std::uint32_t id = screen.id(window);
     const std::size_t page = rows_ * columns_;
+    if (id == controls().ok) {
+        return accept(screen) ? std::optional(true) : std::nullopt;
+    }
+    if (id == controls().cancel) {
+        return true;
+    }
+    if (id == controls().itemButton) {
+        if (itemClicked(screen, window)) {
+            showList(screen);
+            showButtons(screen);
+        }
+        return std::nullopt;
+    }
     switch (id) {
-    case kOk: return accept(screen) ? std::optional(true) : std::nullopt;
-    case kCancel: return true;
     case kAdd: addToCart(screen); return std::nullopt;
     case kRemove: removeFromCart(screen); return std::nullopt;
     case kRackTab:
@@ -352,12 +381,6 @@ std::optional<bool> ShopDialog::clicked(ts2::ui::Screen& screen, int window) {
         first() = first() > page ? first() - page : 0;
         showList(screen);
         return std::nullopt;
-    case kItemButton:
-        if (itemClicked(screen, window)) {
-            showList(screen);
-            showButtons(screen);
-        }
-        return std::nullopt;
     default: break;
     }
     if (rackButton(screen, id)) {
@@ -372,7 +395,7 @@ std::optional<bool> ShopDialog::clicked(ts2::ui::Screen& screen, int window) {
 }
 
 bool ShopDialog::overSimView(const ts2::ui::Screen& screen, int x, int y) const {
-    const int view = root_ >= 0 && !asking() ? screen.find(root_, kSimView) : -1;
+    const int view = root_ >= 0 && !asking() && controls().simView ? screen.find(root_, *controls().simView) : -1;
     if (view < 0) {
         return false;
     }
@@ -391,7 +414,7 @@ void ShopDialog::turnTo(int x) {
 
 std::array<int, 2> ShopDialog::endTurn(const ts2::ui::Screen& screen) {
     turnFrom_.reset();
-    const int view = root_ >= 0 ? screen.find(root_, kSimView) : -1;
+    const int view = root_ >= 0 && controls().simView ? screen.find(root_, *controls().simView) : -1;
     if (view < 0) {
         return {0, 0};
     }

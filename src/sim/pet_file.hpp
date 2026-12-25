@@ -51,6 +51,10 @@ std::vector<propset::Property> petAgeData(std::span<const propset::Property> sav
 // grown and elder parts too. `species` is a flag as above.
 PetLook bornPetLook(scene::Assets& assets, const Genome& genes, std::uint32_t gender, std::uint32_t species);
 
+// The look of the pet a collar's picture is drawn on: a grown one with the plain coat of its species,
+// wearing overlay family `collar`. `gender` and `species` are flags.
+PetLook collarPictureLook(scene::Assets& assets, std::uint32_t gender, std::uint32_t species, const std::string& collar);
+
 struct PetLookParts {
     PetLook look;
     // The number in the file's own names (see ownGroupName), and the first number to try in the
@@ -66,6 +70,9 @@ struct PetLookParts {
 // when the look names something the catalog lacks.
 dbpf::PackageImage petCharacterPackage(scene::Assets& assets, std::span<const TemplateResource> templ, const NewCharacter& character,
                                        std::span<const std::uint8_t> installedPacks, const PetLookParts& parts);
+
+// Adds the pet's age data and its parts at each life stage of its look to a character file without any.
+void addPetLook(dbpf::PackageImage& package, scene::Assets& assets, const PetLookParts& parts);
 
 // Only what the pet is drawn from: its age data and its parts at its own age, as its character file
 // has them. Throws as petCharacterPackage does.

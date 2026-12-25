@@ -67,6 +67,8 @@ public:
     // For another Sim, whose pictures differ.
     void forgetPictures() { pictures_.clear(); }
     void setFaceTone(std::string tone);
+    // The rows keep their choices and pages. They show it once filled again.
+    void setWorn(std::vector<std::string> worn) { worn_ = std::move(worn); }
     void setKinds(std::size_t row, std::vector<std::uint32_t> subtypes, std::vector<std::uint32_t> bins);
     const std::vector<std::uint32_t>& bins(std::size_t row) const { return rows_[row].bins; }
     void fill(ts2::ui::Screen& screen, std::size_t row);

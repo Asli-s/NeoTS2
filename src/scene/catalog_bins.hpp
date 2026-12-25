@@ -38,6 +38,9 @@ struct CatalogBinEntry {
     // The picture the catalog shows for the object, such as a makeup's swatch (a UI image), when it
     // names one.
     std::optional<scenegraph::Link> icon;
+    // Its name: a string table, and the place in it counted from 1. Place 0 for none.
+    scenegraph::Link names{};
+    std::uint32_t nameAt = 0;
 };
 
 struct SimTemplate {
@@ -58,6 +61,8 @@ struct CatalogBins {
     std::map<std::string, std::vector<std::string>, std::less<>> nameLists;
     // Each name list's group, which is the group of the collection it names.
     std::map<std::string, std::uint32_t, std::less<>> nameListGroups;
+    // Every string table of the bins by group and instance, in the language the game is shown in.
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<std::string>> texts;
 };
 
 // "gamesim". NPC templates are "gamenpcsim".
@@ -99,6 +104,7 @@ std::vector<const CatalogPart*> binnedParts(const CatalogBins& bins, const Outfi
 struct BinnedPart {
     const CatalogPart* part = nullptr;
     std::optional<scenegraph::Link> icon;
+    std::string name;  // in the language the game is shown in
 };
 std::vector<BinnedPart> binnedEntries(const CatalogBins& bins, const OutfitCatalog& catalog, std::uint32_t kind);
 

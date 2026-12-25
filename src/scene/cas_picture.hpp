@@ -44,6 +44,12 @@ std::optional<PictureView> hairPictureView(Assets& assets, PictureAge age);
 // The same for one of Create-A-Sim's picture shots, the camera named after the age and `shot`
 // ("face_hair_square" for hairs, "face_fullFace_cropH" for a whole face, "face_brow_square" for eyebrows).
 std::optional<PictureView> casPictureView(Assets& assets, PictureAge age, const std::string& shot);
+// The same for a pet's picture, whose cameras are named after its species (a flag, 2 large dog, 4 small
+// dog, 8 cat), and the pose the pet stands in.
+std::optional<PictureView> petPictureView(Assets& assets, std::uint32_t species, const std::string& shot);
+std::string petPicturePose(std::uint32_t species);
+// The pose of a whole pet's picture, which stands.
+std::string petStandPose(std::uint32_t species);
 
 // The shot and pose a clothing piece's picture is drawn with, from the piece's part flags (`parts`):
 // a top alone "clothes_tops_square", a bottom alone "clothes_bottoms_cropH" in the lower body pose,

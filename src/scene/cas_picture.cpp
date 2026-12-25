@@ -172,10 +172,11 @@ std::optional<PictureView> hairPictureView(Assets& assets, PictureAge age) {
     return casPictureView(assets, age, "face_hair_square");
 }
 
-std::optional<PictureView> casPictureView(Assets& assets, PictureAge age, const std::string& shot) {
-    static constexpr const char* kAgeWords[] = {"toddler", "child", "teen", "adult"};
+namespace {
+
+std::optional<PictureView> pictureViewOf(Assets& assets, const std::string& who, const std::string& shot) {
     const std::string rigName = "casThumbnailCameras2";
-    const std::string camera = rigName + "_camera_thumbnail_" + kAgeWords[static_cast<int>(age)] + "_" + shot + "Shape_cres";
+    const std::string camera = rigName + "_camera_thumbnail_" + who + "_" + shot + "Shape_cres";
     const auto cameraData = assets.byName(kCres, camera);
     const auto rigData = assets.byName(kCres, rigName + "_cres");
     if (!cameraData || !rigData) {
@@ -201,6 +202,27 @@ std::optional<PictureView> casPictureView(Assets& assets, PictureAge age, const 
     } catch (const std::exception&) {
         return std::nullopt;
     }
+}
+
+constexpr std::uint32_t kSmallDog = 4, kCat = 8;
+
+} // namespace
+
+std::optional<PictureView> casPictureView(Assets& assets, PictureAge age, const std::string& shot) {
+    static constexpr const char* kAgeWords[] = {"toddler", "child", "teen", "adult"};
+    return pictureViewOf(assets, kAgeWords[static_cast<int>(age)], shot);
+}
+
+std::optional<PictureView> petPictureView(Assets& assets, std::uint32_t species, const std::string& shot) {
+    return pictureViewOf(assets, species == kCat ? "cat" : species == kSmallDog ? "smalldog" : "dog", shot);
+}
+
+std::string petStandPose(std::uint32_t species) {
+    return species == kCat ? "f-neutral-pose-stand" : species == kSmallDog ? "l-idle-stand-pose" : "d-pose-neutral-stand";
+}
+
+std::string petPicturePose(std::uint32_t species) {
+    return species == kCat ? "f-neutral-pose-stand" : species == kSmallDog ? "l-idle-stand-pose" : "d-pose-neutral-stand";
 }
 
 namespace {

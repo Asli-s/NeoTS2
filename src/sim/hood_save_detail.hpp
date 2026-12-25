@@ -36,6 +36,10 @@ int addNewDescriptions(dbpf::PackageImage& hood, const World& world, const std::
 // record, and lists it in the DNA index (0x2C310F46). Those in `leftOut` get none. Returns how many.
 int addNewDna(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut);
 
+// Writes the DNA record of each neighbor whose genes changed since it was saved (changePetGenes) again.
+// Returns how many.
+int saveChangedDna(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut);
+
 // Rewrites the family ties record (FAMT) with the ties the neighbors hold now: each listed Sim's
 // ties, and a new entry, with the value 1 every game entry has, for a Sim that gained its first.
 // The Sims in `leftOut` and every tie to them are left out. False when nothing changed or the

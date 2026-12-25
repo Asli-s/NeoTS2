@@ -16,6 +16,7 @@
 #include "naming_dialog.hpp"
 #include "adopt_pet_dialog.hpp"
 #include "cage_pet_dialog.hpp"
+#include "pet_look_dialog.hpp"
 #include "register_breed_dialog.hpp"
 #include "roommate_dialog.hpp"
 #include "group_dialog.hpp"
@@ -49,6 +50,7 @@
 #include "plan_outfit_dialog.hpp"
 #include "business_outfit_dialog.hpp"
 #include "buy_clothes_dialog.hpp"
+#include "buy_collar_dialog.hpp"
 #include "buy_jewelry_dialog.hpp"
 #include "description_box.hpp"
 #include "cheat_console.hpp"
@@ -458,6 +460,12 @@ private:
     bool groupsEvent(const ts2::platform::Event& e, int x, int y);
     bool groupsKeys(const ts2::platform::Event& e);
     void closeGroups();
+    void updatePetLook();
+    std::optional<PetLookDialog::Source> petLookSource(std::int16_t pet);
+    std::optional<ts2::tga::Pixels> drawPetLookView(const ts2::sim::PetLook& look, unsigned width, unsigned height, float turn, float zoom);
+    void answerPetLook(bool ok);
+    void dropPetLookSim();
+    void closePetLook();
     void updateBreed();
     bool breedEvent(const ts2::platform::Event& e, int x, int y);
     bool breedKeys(const ts2::platform::Event& e);
@@ -554,10 +562,11 @@ private:
     void updateBuyClothes();
     void answerBuyClothes(bool ok);
     void closeBuyClothes();
-    app::ShopDialog& shopWindow();  // the open one of the two, closed when neither is open
+    app::ShopDialog& shopWindow();  // the open one of the three, closed when none is open
     app::ShopDialog::Goods shopGoods(const ts2::sim::World::BuyClothesRequest& asked, const LotLife::AppearanceHairs& buyer);
     app::BuyClothesDialog::Source buyClothesSource(const ts2::sim::World::BuyClothesRequest& asked);
     app::BuyJewelryDialog::Source buyJewelrySource(const ts2::sim::World::BuyClothesRequest& asked);
+    app::BuyCollarDialog::Source buyCollarSource(const ts2::sim::World::BuyClothesRequest& asked);
     // A clothing piece's picture for the outfit planner, drawn as the game draws it on its Create-A-Sim
     // mannequin of the age and gender, over a clear background. Nullopt when it can't be drawn.
     std::optional<ts2::tga::Pixels> drawClothingPicture(std::uint32_t age, std::uint32_t gender, const ts2::scenegraph::Link& piece);
@@ -613,9 +622,13 @@ private:
                                                                                                                               std::uint32_t gender);
     app::OverlayRows::Source overlaySource(std::shared_ptr<const LotLife::AppearanceHairs> sim);
     // Draws a picture Sim (put in the lot by LotLife) with `view` and takes it out of the lot again.
-    // `pose` is the picture's pose, the age's usual one when empty.
+    // `pose` is the picture's pose, the age's usual one when empty. The picture is `side` pixels square.
     std::optional<ts2::tga::Pixels> drawCasPicture(std::uint32_t age, const ts2::scene::Actor& actor, const ts2::scene::PictureView& view,
-                                                   const std::string& pose = {});
+                                                   const std::string& pose = {}, unsigned side = ts2::scene::PictureView::kSize);
+    // A pet collar's picture, on a plain pet of the collar's species.
+    std::optional<ts2::tga::Pixels> drawCollarPicture(const ts2::scenegraph::Link& collar, unsigned side);
+    std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)> collarPictures();
+    std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)> markingPictures();
     // The catalog picture the game draws of object type `guid` when it has none of its own.
     std::optional<ts2::tga::Pixels> drawObjectPicture(std::uint32_t guid, std::uint32_t named = 0);
     // The picture of a dish in the fridge with its food, `side` pixels wide and high at 100% UI Size.
@@ -641,7 +654,7 @@ private:
     // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || deleteHoodAsk_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || adoption_.isOpen() || groupDialog_.isOpen() || roommates_.isOpen() || breedDialog_.isOpen() || cagePetDialog_.isOpen() || photoOrganizer_.isOpen() || photoAlbum_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || lotUi_.businessWindowOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || surgery_.window.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || adoption_.isOpen() || groupDialog_.isOpen() || roommates_.isOpen() || petLook_.window.isOpen() || breedDialog_.isOpen() || cagePetDialog_.isOpen() || photoOrganizer_.isOpen() || photoAlbum_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || lotUi_.businessWindowOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || surgery_.window.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || buyClothes_.collars.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.collectionWindowOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || moveHouseAsk_.isOpen() || movingHousePopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
@@ -1687,6 +1700,17 @@ private:
     std::optional<bool> pausedBeforeNaming_;
     app::GroupDialog groupDialog_;
     std::optional<bool> pausedBeforeGroups_;
+    struct PetLookShown {
+        std::vector<ts2::propset::Property> look;
+        ViewSim sim;
+        std::string pose;
+    };
+    struct PetLook {
+        app::PetLookDialog window;
+        std::optional<bool> pausedBefore;
+        std::optional<PetLookShown> shown;
+    };
+    PetLook petLook_;
     app::RegisterBreedDialog breedDialog_;
     std::optional<bool> pausedBeforeBreed_;
     app::CagePetDialog cagePetDialog_;
@@ -1860,6 +1884,7 @@ private:
     struct BuyClothes {
         app::BuyClothesDialog window;
         app::BuyJewelryDialog jewelry;
+        app::BuyCollarDialog collars;
         std::optional<std::int16_t> sim;  // the Sim the open one is for
         std::optional<bool> pausedBefore;
         std::optional<BuyClothesShown> shown;

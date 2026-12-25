@@ -18,9 +18,20 @@ constexpr std::uint32_t kOverlayIcon = 0xADA5FB3D, kOverlayItem = 0xCB980E93, kC
 constexpr std::uint32_t kNoneSlash = 0x3, kOverlayButton = 0x5, kOverlayPicture = 0x6, kOverlayShape = 0xCB002255;
 constexpr std::uint32_t kDrawnPicture = 0x6, kDrawnShape = 0xCF090965, kCasItem = 0xCB980E53, kCasShape = 0xCA200705;
 constexpr std::uint32_t kEyeItem = 0xCB980E65, kEyeShape = 0xCA200870;
+constexpr std::uint32_t kCoatColourItem = 0xFEEDCACE;
+constexpr std::uint32_t kMarkingItem = 0xFEEDBAA2, kMarkingShape = 0xFEEE9190, kCollarItem = 0xFEEDCACF, kCollarShape = 0xFEEDCC94;
 constexpr std::uint32_t kUiImageType = 0x856DDBAC;
 constexpr int kOverlayColumns = 4, kOverlaysPerPage = 4;
 constexpr int kMaxPerPage = 64;
+
+std::uint32_t pictureShape(std::uint32_t itemScript) {
+    switch (itemScript) {
+    case kCasItem: return kCasShape;
+    case kMarkingItem: return kMarkingShape;
+    case kCollarItem: return kCollarShape;
+    default: return kDrawnShape;
+    }
+}
 
 } // namespace
 
@@ -164,13 +175,13 @@ void OverlayRows::show(ts2::ui::Screen& screen, Row& row) {
             if (const int button = screen.find(item, kOverlayButton); button >= 0) {
                 screen.setChecked(button, choice.family.empty() ? !wornAny : wears(choice.family));
             }
-            // The makeup and eye colour rows show catalog icons, the others pictures of the face wearing them.
-            const bool icons = row.itemScript == kOverlayItem || row.itemScript == kEyeItem;
+            // The makeup, eye colour and coat colour rows show catalog icons, the others pictures of the face wearing them.
+            const bool icons = row.itemScript == kOverlayItem || row.itemScript == kEyeItem || row.itemScript == kCoatColourItem;
             if (!choice.family.empty() && !icons) {
                 auto [kept, drawn] = pictures_.try_emplace({choice.family, faceTone_});
                 if (drawn) {
                     if (auto picture = source_.pictureOf ? source_.pictureOf(choice, faceTone_) : std::nullopt) {
-                        const auto shape = screen.data().image(kImages, row.itemScript == kCasItem ? kCasShape : kDrawnShape);
+                        const auto shape = screen.data().image(kImages, pictureShape(row.itemScript));
                         kept->second = shape ? framedClothingPicture(std::move(*picture), *shape) : std::move(*picture);
                     }
                 }

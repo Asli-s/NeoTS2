@@ -148,6 +148,25 @@ int addNewDna(dbpf::PackageImage& hood, const World& world, const std::set<std::
     return static_cast<int>(made.size());
 }
 
+int saveChangedDna(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut) {
+    int saved = 0;
+    for (const std::int16_t id : world.changedGenes()) {
+        const SavedNeighbor* neighbor = world.neighbor(id);
+        const dbpf::ResourceKey key{types::kSimDna, 0xFFFFFFFF, static_cast<std::uint32_t>(static_cast<std::uint16_t>(id)), 0};
+        const auto record = std::ranges::find(hood.resources, key, &dbpf::StoredResource::key);
+        if (neighbor == nullptr || leftOut.contains(id) || record == hood.resources.end()) {
+            continue;
+        }
+        if (const auto properties = dnaProperties(neighbor->genes, neighbor->genes.contains(kSkinGene))) {
+            *record = dbpf::storeResource(key, propset::writeXml(*properties));
+            ++saved;
+        } else {
+            diag::warning("save: a pet's changed DNA holds a gene that isn't known and is left as it was");
+        }
+    }
+    return saved;
+}
+
 bool saveFamilyTies(dbpf::StoredResource& resource, const World& world, const std::set<std::int16_t>& leftOut) {
     const std::map<std::int16_t, std::vector<famt::Tie>>* now = world.allFamilyTies();
     if (now == nullptr) {

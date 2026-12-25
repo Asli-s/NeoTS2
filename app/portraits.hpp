@@ -39,7 +39,8 @@ namespace app {
 // the lot's again.
 [[nodiscard]] std::optional<ts2::tga::Pixels> drawPartPicture(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
                                                 ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
-                                                const std::string& pose, const ts2::scene::PictureView& view);
+                                                const std::string& pose, const ts2::scene::PictureView& view,
+                                                unsigned side = ts2::scene::PictureView::kSize);
 
 // Draws the appearance editor's Sim view: the Sim view's Sim (see LotLife::addSimViewSim) alone in
 // `pose`, turned `turn` radians, with the Sim view camera `away` times as far off and the portrait's lights, over a
@@ -55,7 +56,8 @@ namespace app {
 [[nodiscard]] std::optional<ts2::tga::Pixels> drawOutfitView(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
                                                              ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
                                                              const std::string& pose, unsigned width, unsigned height, float turn,
-                                                             ts2::scene::ViewHair& hair, std::optional<float> zoom = std::nullopt);
+                                                             ts2::scene::ViewHair& hair, std::optional<float> zoom = std::nullopt,
+                                                             const ts2::scene::ViewLens& lens = {});
 
 // The head in the middle of the pie menu, the Sim standing in `pose`.
 [[nodiscard]] std::optional<ts2::tga::Pixels> drawPieHead(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,

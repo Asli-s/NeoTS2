@@ -21,6 +21,7 @@ struct ClothingChoice {
     std::uint32_t category = 1;    // and its flag, as age data keys its lists
     std::int32_t price = 0;        // of one piece
     std::int32_t value = 0;        // what one piece cost the shop
+    bool collar = false;           // pet collars, whose cart is a token apart from the clothes'
 };
 
 struct ClothingPurchase {

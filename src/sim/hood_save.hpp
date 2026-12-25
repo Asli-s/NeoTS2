@@ -45,6 +45,7 @@ struct HoodSaveCounts {
     int relationships = 0;        // relationship records rewritten or added
     int newNeighbors = 0;         // descriptions added for Sims made this run
     int newDna = 0;               // DNA records added for them
+    int changedDna = 0;           // DNA records of pets whose look changed
     int familyMembers = 0;        // families whose member list changed
     bool familyTies = false;      // the family ties record rewritten
     bool neighborCounter = false; // the counter new neighbor ids start from rewritten

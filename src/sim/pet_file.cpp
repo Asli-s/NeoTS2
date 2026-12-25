@@ -6,6 +6,7 @@
 #include "formats/reference_list.hpp"
 #include "formats/scenegraph.hpp"
 #include "parse_float.hpp"
+#include "scene/age_data.hpp"
 #include "scene/assets.hpp"
 #include "scene/pet_build.hpp"
 #include "scene/pet_coat.hpp"
@@ -404,7 +405,8 @@ void addAgeData(dbpf::PackageImage& package, const PetLook& look,
                                               {},
                                               {look.skeleton.type, look.skeleton.group, look.skeleton.instance, look.skeleton.instanceHigh}};
     std::vector<propset::Property> made = look.ageData;
-    std::erase_if(made, [](const propset::Property& p) { return p.name == "creatorid" || p.name == "numpacc"; });
+    const bool wearsCollar = std::ranges::any_of(made, [](const propset::Property& p) { return p.name == "numpacc" && p.word != 0; });
+    std::erase_if(made, [&](const propset::Property& p) { return p.name == "creatorid" || (p.name == "numpacc" && !wearsCollar); });
     const std::vector<propset::Property> out = petAgeData(made, {}, lists, references[2], references);
     add(package, {kAgeDataType, kOwnGroup, 1, 0}, propset::writeBinary(out));
     add(package, {kResourceListType, kOwnGroup, 1, 0}, resourceList(references));
@@ -687,11 +689,25 @@ PetLook bornPetLook(scene::Assets& assets, const Genome& genes, std::uint32_t ge
     return look;
 }
 
+PetLook collarPictureLook(scene::Assets& assets, std::uint32_t gender, std::uint32_t species, const std::string& collar) {
+    PetLook look = bornPetLook(assets, {{kMeshOverlaysGene, {"1", "1"}}, {kMeshOverlayGenes, {collar, collar}}}, gender, species);
+    std::ranges::replace_if(look.ageData, [](const propset::Property& p) { return p.name == "age"; }, number("age", kAdultFlag));
+    const hash::ScenegraphKey skeleton = hash::scenegraphKey(scene::skeletonOf(kAdultFlag, species) + "_cres");
+    look.skeleton.instance = skeleton.instance;
+    look.skeleton.instanceHigh = skeleton.instanceHigh;
+    look.stages = {kAdultFlag};
+    return look;
+}
+
 dbpf::PackageImage petCharacterPackage(scene::Assets& assets, std::span<const TemplateResource> templ, const NewCharacter& character,
                                        std::span<const std::uint8_t> installedPacks, const PetLookParts& parts) {
     dbpf::PackageImage package = newCharacterPackage(templ, character, installedPacks);
-    addLook(package, assets, parts, ageDataOf(parts.look), parts.look.stages);
+    addPetLook(package, assets, parts);
     return package;
+}
+
+void addPetLook(dbpf::PackageImage& package, scene::Assets& assets, const PetLookParts& parts) {
+    addLook(package, assets, parts, ageDataOf(parts.look), parts.look.stages);
 }
 
 dbpf::PackageImage petLookPackage(scene::Assets& assets, const PetLookParts& parts) {

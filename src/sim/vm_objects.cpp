@@ -912,6 +912,9 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kRegisterBreed && world().asksBreed()) {
         return registerBreedDialog(f);
     }
+    if (type == kPetLook && world().asksPetLook()) {
+        return petLookDialog(f);
+    }
     if (type == kCagePet && world().asksCagePet()) {
         return cagePetDialog(f);
     }
@@ -930,7 +933,7 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kSuggestOutfit && world().asksSuggestOutfit()) {
         return suggestOutfitDialog(in, f);
     }
-    const bool buysClothes = type == kBuyClothes || type == kShopForClothes || type == kBuyJewelry || type == kShopForJewelry;
+    const bool buysClothes = type == kBuyClothes || type == kShopForClothes || type == kBuyJewelry || type == kShopForJewelry || type == kBuyCollar;
     if (buysClothes && world().asksBuyClothes()) {
         return buyClothesDialog(in, f);
     }
@@ -949,10 +952,11 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
         // planning a vacation books none. A price, a wage and a major stay as they are too, no food is bought,
         // stocked or taken from the fridge, and a menu keeps its dishes. No pet is adopted, given up, made or changed
         // either: true would go on with no pet picked, and the adoption call would ask again forever. No photo is
-        // ordered, no group is called, no roommate moves in and no breed is registered or paid for.
+        // ordered, no group is called, no roommate moves in, no pet's look
+        // changes and no breed is registered or paid for.
         const bool vacation = type == kTripPlanner || type == kLodgingPicker || type == kHoneymoonPlanner;
         const bool picksPet = type == kGiveUpPet || type == kAdoptPet || type == kMakeShopPet || type == kChangeBreed;
-        return !declined && !vacation && !picksPet && type != kPhotoOrganizer && type != kPickGroup && type != kFindRoommate && type != kRegisterBreed && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
+        return !declined && !vacation && !picksPet && type != kPhotoOrganizer && type != kPickGroup && type != kFindRoommate && type != kRegisterBreed && type != kPetLook && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes && !dealsInLots && type != kSetPrice && type != kSetWage &&
                type != kChangeMajor && type != kRestaurantMenu && type != kLeftovers && !stocks && !buysAmount;
     }
     if (type == kTutorialTasks) {
@@ -1213,6 +1217,20 @@ std::optional<bool> Execution::groupsDialog(const bhav::Instruction& in, Frame& 
         request.most = code_.string(textGroup, kDialogTexts, o[3] - 1u).value_or(std::string{});
     }
     world().askGroups(std::move(request));
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// "Change Your Pet's Appearance" (type 0x3B): temp 0 is the pet's neighbor id. True for OK.
+std::optional<bool> Execution::petLookDialog(Frame& f) {
+    if (f.dialogOpen) {
+        const auto answer = world().takePetLookAnswer(me().id);
+        if (answer) {
+            f.dialogOpen = false;
+        }
+        return answer;
+    }
+    world().askPetLook({me().id, thread_.temps[0]});
     f.dialogOpen = true;
     return std::nullopt;
 }
@@ -2118,21 +2136,25 @@ ClothingChoice Execution::rackChoice(const bhav::Instruction& in, const Frame& f
     return choice;
 }
 
-// Whether a Dialog type is for a rack in a player's shop, where pieces are paid for at the register.
-static bool inPlayersShop(const bhav::Instruction& in) {
-    return in.operands[5] == kShopForClothes || in.operands[5] == kShopForJewelry;
+// Whether a Dialog is for a rack in a player's shop, where pieces are paid for at the register. Buy
+// Collar has one type for both, and its first local says so.
+bool Execution::inPlayersShop(const bhav::Instruction& in, const Frame& f) {
+    const std::uint8_t type = in.operands[5];
+    return type == kShopForClothes || type == kShopForJewelry || (type == kBuyCollar && rackLocal(in, f, 0) != 0);
 }
 
-// Buy Clothing (types 0x10 and 0x2E) or Buy Jewelry (0x0C and 0x2C) opens on me and waits: true for
-// OK, false for Cancel. On community lots no player owns, the outfit's number and a piece's price come
-// from temps 0 and 1, and OK pays for the cart, which joins the household's wardrobe. In a player's
-// shop the settings are seven locals from the one byte 11 numbers. OK keeps the cart on a shopping
-// token and puts how many pieces were added in temp 0, below 0 when some were put back.
+// Buy Clothing (types 0x10 and 0x2E), Buy Jewelry (0x0C and 0x2C) or Buy Collar (0x36) opens on me and
+// waits: true for OK, false for Cancel. On community lots no player owns, the outfit's number and a
+// piece's price come from temps 0 and 1, and OK pays for the cart, which joins the household's
+// wardrobe. In a player's shop the settings are seven locals from the one byte 11 numbers. OK keeps the
+// cart on a shopping token and puts how many pieces were added in temp 0, below 0 when some were put
+// back. Buy Collar takes a piece's price from its locals and sets temp 0 in both kinds of shop.
 std::optional<bool> Execution::buyClothesDialog(const bhav::Instruction& in, Frame& f) {
-    const bool shop = inPlayersShop(in);
+    const bool shop = inPlayersShop(in, f);
+    const bool collars = in.operands[5] == kBuyCollar;
     if (!f.dialogOpen) {
         auto request = buyClothesRequest(in, f);
-        if (shop) {
+        if (shop && !collars) {
             thread_.temps[0] = 0;
         }
         world().askBuyClothes(std::move(request));
@@ -2156,6 +2178,9 @@ std::optional<bool> Execution::buyClothesDialog(const bhav::Instruction& in, Fra
         }
         return true;
     }
+    if (collars) {
+        thread_.temps[0] = static_cast<std::int16_t>(cart.size());
+    }
     if (cart.empty()) {
         return true;
     }
@@ -2172,9 +2197,18 @@ std::optional<bool> Execution::buyClothesDialog(const bhav::Instruction& in, Fra
 World::BuyClothesRequest Execution::buyClothesRequest(const bhav::Instruction& in, const Frame& f) {
     World::BuyClothesRequest request;
     request.asker = me().id;
-    request.shop = inPlayersShop(in);
+    request.shop = inPlayersShop(in, f);
     request.jewelry = in.operands[5] == kBuyJewelry || in.operands[5] == kShopForJewelry;
-    if (!request.shop) {
+    request.collars = in.operands[5] == kBuyCollar;
+    if (request.collars) {
+        request.choice = rackChoice(in, f, kShopTenThousands);
+        request.choice.outfit = 0;
+        request.choice.category = 1;
+        request.choice.collar = true;
+        if (!request.shop) {
+            return request;
+        }
+    } else if (!request.shop) {
         request.choice.buyer = world().neighborIdOf(me());
         request.choice.outfit = outfitNumber(thread_.temps[0]);
         request.choice.category = SimObject::OutfitChange{request.choice.outfit, std::nullopt}.categoryFlag();
@@ -2182,7 +2216,9 @@ World::BuyClothesRequest Execution::buyClothesRequest(const bhav::Instruction& i
         return request;
     }
     constexpr std::size_t kStock = 3, kMostStock = 4;
-    request.choice = rackChoice(in, f, kShopTenThousands);
+    if (!request.collars) {
+        request.choice = rackChoice(in, f, kShopTenThousands);
+    }
     request.stock = rackLocal(in, f, kStock);
     request.mostStock = rackLocal(in, f, kMostStock);
     const auto lot = world().lotNumber();

@@ -98,6 +98,7 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
     if (sims) {
         counts.newNeighbors = hoodsave::addNewDescriptions(hood, world, leftOut);
         counts.newDna = hoodsave::addNewDna(hood, world, leftOut);
+        counts.changedDna = hoodsave::saveChangedDna(hood, world, leftOut);
     }
     std::map<std::uint32_t, std::size_t> relationshipRecords;
     for (std::size_t i = 0; i < hood.resources.size(); ++i) {

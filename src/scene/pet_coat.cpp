@@ -178,9 +178,11 @@ Coat loadCoat(Assets& assets, const Props& ageData, const Wearer& wearer) {
             listed.push_back({"815e9f4a-2c5f-42eb-950d-5060cbd2567d", "cd25693b-5934-4b17-93b1-18e919861cac"});
         }
     }
-    for (std::uint32_t i = 0; i < std::min(number(ageData, "numpbd"), kMaxListed); ++i) {
-        const std::string entry = text(ageData, "pbd" + std::to_string(i));
-        out.overlays.push_back(entry.substr(0, entry.find(':')));
+    for (const auto& [count, stem] : {std::pair{"numpbd", "pbd"}, std::pair{"numpacc", "pacc"}}) {
+        for (std::uint32_t i = 0; i < std::min(number(ageData, count), kMaxListed); ++i) {
+            const std::string entry = text(ageData, stem + std::to_string(i));
+            out.overlays.push_back(entry.substr(0, entry.find(':')));
+        }
     }
     const std::string eye = text(ageData, "eyecolor");
     // A pet bred in play stores both eyes. The second counts only when its colour differs.

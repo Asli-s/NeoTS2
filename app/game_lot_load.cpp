@@ -641,6 +641,8 @@ void Game::leaveLot() {
     closeGroups();
     pausedBeforeRoommates_.reset();
     closeRoommates();
+    petLook_.pausedBefore.reset();
+    closePetLook();
     pausedBeforeBreed_.reset();
     closeBreed();
     pausedBeforeCagePet_.reset();
@@ -753,6 +755,7 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksAdoption(true);
         lotLife_->simulation().world().setAsksGroups(true);
         lotLife_->simulation().world().setAsksRoommate(true);
+        lotLife_->simulation().world().setAsksPetLook(true);
         lotLife_->simulation().world().setAsksBreed(true);
         lotLife_->simulation().world().setAsksCagePet(true);
         lotLife_->simulation().world().setAsksPhotoOrder(true);

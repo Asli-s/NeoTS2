@@ -463,8 +463,43 @@ std::optional<ts2::tga::Pixels> Game::drawOverlayPicture(std::uint32_t age, std:
     return actor ? drawCasPicture(age, *actor, *view) : std::nullopt;
 }
 
+std::optional<ts2::tga::Pixels> Game::drawCollarPicture(const ts2::scenegraph::Link& collar, unsigned side) {
+    if (!lotLife_) {
+        return std::nullopt;
+    }
+    const auto pet = lotLife_->addCollarPicturePet(lot_, collar);
+    return pet ? drawCasPicture(pet->actor.age, pet->actor, pet->view, pet->pose, side) : std::nullopt;
+}
+
+// Cached pictures are read. The rest are drawn and added to the cache.
+std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)> Game::collarPictures() {
+    auto cache = std::make_shared<CasPictureCache>(openFolder_.parent_path().parent_path() / "Thumbnails" / "CASThumbnails.package");
+    return [this, cache](const ts2::scenegraph::Link& collar) {
+        const std::string name = lotLife_->collarPictureName(collar);
+        if (!name.empty()) {
+            if (auto cached = cache->picture(ts2::hash::crc32(name), ts2::hash::crc24(name))) {
+                return cached;
+            }
+        }
+        auto picture = drawCollarPicture(collar, ts2::scene::PictureView::kSize);
+        if (picture && !name.empty()) {
+            cache->add(ts2::hash::crc32(name), *picture, ts2::hash::crc24(name));
+        }
+        return picture;
+    };
+}
+
+// The game ships a picture of each of its pet markings. A custom one has none.
+std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)> Game::markingPictures() {
+    auto cache = std::make_shared<CasPictureCache>(openFolder_.parent_path().parent_path() / "Thumbnails" / "CASThumbnails.package");
+    return [this, cache](const ts2::scenegraph::Link& marking) -> std::optional<ts2::tga::Pixels> {
+        const std::string name = lotLife_->collarPictureName(marking);
+        return name.empty() ? std::nullopt : cache->picture(ts2::hash::crc32(name), ts2::hash::crc24(name));
+    };
+}
+
 std::optional<ts2::tga::Pixels> Game::drawCasPicture(std::uint32_t age, const ts2::scene::Actor& actor, const ts2::scene::PictureView& view,
-                                                     const std::string& pose) {
+                                                     const std::string& pose, unsigned side) {
     const auto send = [&] {
         for (const auto& s : actor.skinned) {
             renderer_.setInstance(lot_, s.instance);
@@ -477,7 +512,7 @@ std::optional<ts2::tga::Pixels> Game::drawCasPicture(std::uint32_t age, const ts
     renderer_.addMeshes(lot_);
     send();
     auto picture = app::drawPartPicture(lot_, renderer_, lotLife_->animations(), actor,
-                                        pose.empty() ? ts2::scene::picturePose(ts2::scene::pictureAge(age)) : pose, view);
+                                        pose.empty() ? ts2::scene::picturePose(ts2::scene::pictureAge(age)) : pose, view, side);
     // Taken out at once, so it never shows on the lot.
     lotLife_->removePictureSim(lot_, actor);
     send();

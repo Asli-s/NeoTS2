@@ -166,6 +166,22 @@ void World::linkBefore(std::int16_t id, std::int16_t before) {
     listPrev_[static_cast<std::size_t>(before)] = id;
 }
 
+void World::changePetGenes(std::int16_t id, const Genome& genes) {
+    if (!hood_ || !hood_->neighbors.contains(id)) {
+        return;
+    }
+    auto& own = ownNeighborhood().neighbors.at(id).genes;
+    std::erase_if(own, [](const auto& gene) {
+        return gene.first == kEyeGene || (gene.first >= kTailGene && gene.first <= kMeshOverlaysGene) || gene.first >= kCoatColourGenes;
+    });
+    for (const auto& [number, gene] : genes) {
+        own[number] = gene;
+    }
+    if (!addedNeighbors_.contains(id)) {
+        changedGenes_.insert(id);
+    }
+}
+
 void World::unlink(std::int16_t id) {
     const auto at = static_cast<std::size_t>(id);
     listNext_[static_cast<std::size_t>(listPrev_[at])] = listNext_[at];

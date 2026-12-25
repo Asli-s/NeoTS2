@@ -324,9 +324,11 @@ LoadedShapes loadShapes(Assets& assets, const Sculpt& sculpt, std::uint32_t part
 std::vector<Overlay> loadOverlays(Assets& assets, const Props& ageData, const Wearer& wearer, Detail detail) {
     constexpr std::size_t kMaxOverlays = 256;  // a broken file could claim any number
     std::vector<std::string> families;
-    for (std::size_t i = 0; i < std::min<std::size_t>(number(ageData, "numpbd"), kMaxOverlays); ++i) {
-        const std::string entry = text(ageData, ("pbd" + std::to_string(i)).c_str());
-        families.push_back(entry.substr(0, entry.find(':')));
+    for (const auto& [count, stem] : {std::pair{"numpbd", "pbd"}, std::pair{"numpacc", "pacc"}}) {
+        for (std::size_t i = 0; i < std::min<std::size_t>(number(ageData, count), kMaxOverlays); ++i) {
+            const std::string entry = text(ageData, (stem + std::to_string(i)).c_str());
+            families.push_back(entry.substr(0, entry.find(':')));
+        }
     }
     if (families.empty()) {
         return {};

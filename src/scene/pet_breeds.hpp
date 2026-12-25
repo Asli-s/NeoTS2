@@ -21,6 +21,10 @@ struct Breed {
 // file that can't be read is passed over.
 std::vector<Breed> readBreeds(const std::filesystem::path& folder, const Wearer& wearer);
 
+// The coats of the user folder's PetCoats folder for a pet of this age, gender and species, as the coat
+// bin sorts them. Only the ones in the game's own coat collection count.
+std::vector<Breed> readCoats(const std::filesystem::path& folder, const Wearer& wearer);
+
 // The collection the breeds are listed in.
 inline constexpr scenegraph::Link kBreedCollection{0x6C4F359D, 0xFF89B128, 0x2000, 0};
 

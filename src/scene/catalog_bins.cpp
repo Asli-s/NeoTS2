@@ -109,6 +109,12 @@ std::optional<CatalogBinEntry> binaryIndexEntry(const std::map<std::string, std:
     }
     const auto icon = [](const scenegraph::Link& key) { return key.type != 0 ? std::optional(key) : std::nullopt; };
     CatalogBinEntry entry{keys->object, keys->collection, sortIndexOf(p), std::nullopt};
+    if (p.contains("stringsetidx") && p.contains("stringindex")) {
+        if (const std::uint32_t at = propset::number(p, "stringsetidx"); at < links.size() && links[at].type == kNameList) {
+            entry.names = links[at];
+            entry.nameAt = propset::number(p, "stringindex");
+        }
+    }
     if (p.contains("objectidx") && p.contains("binidx")) {
         if (p.contains("iconidx")) {
             if (const std::uint32_t at = propset::number(p, "iconidx"); at < links.size()) {
@@ -156,6 +162,11 @@ void readBins(content::ResourceIndex& index, CatalogBins& bins, bool downloaded)
             if (key.type == kNameList) {
                 // The list's first US English text is its name.
                 const auto table = str::parse(index.read(r));
+                if (const auto [kept, isNew] = bins.texts.try_emplace({key.group, key.instance}); isNew) {
+                    for (const auto* text : table.inLanguage(str::textLanguage())) {
+                        kept->second.push_back(text->value);
+                    }
+                }
                 const auto texts = table.forLanguage(1);
                 if (!texts.empty() && !bins.nameLists.contains(texts[0]->value)) {
                     bins.nameListGroups[texts[0]->value] = key.group;
@@ -256,7 +267,7 @@ std::vector<BinnedPart> listedParts(const CatalogBins& bins, const OutfitCatalog
         const CatalogPart* part;
         std::size_t rank;
         std::int32_t sortIndex;
-        std::optional<scenegraph::Link> icon;
+        const CatalogBinEntry* entry;
     };
     std::vector<Item> items;
     std::set<scenegraph::Link, KeyLess> seen;
@@ -274,7 +285,7 @@ std::vector<BinnedPart> listedParts(const CatalogBins& bins, const OutfitCatalog
                     continue;
                 }
                 if (const auto* part = findPart(catalog, e.object)) {
-                    items.push_back({part, i, e.sortIndex, e.icon});
+                    items.push_back({part, i, e.sortIndex, &e});
                 }
             }
         }
@@ -298,7 +309,9 @@ std::vector<BinnedPart> listedParts(const CatalogBins& bins, const OutfitCatalog
     std::vector<BinnedPart> parts;
     parts.reserve(items.size());
     for (const auto& item : items) {
-        parts.push_back({item.part, item.icon});
+        const auto texts = bins.texts.find({item.entry->names.group, item.entry->names.instance});
+        const std::uint32_t at = item.entry->nameAt;
+        parts.push_back({item.part, item.entry->icon, at != 0 && texts != bins.texts.end() && at <= texts->second.size() ? texts->second[at - 1] : std::string()});
     }
     return parts;
 }

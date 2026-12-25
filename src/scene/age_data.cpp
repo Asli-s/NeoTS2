@@ -1096,11 +1096,11 @@ AgeData workingCopy(AgeData data) {
     return data;
 }
 
-std::vector<CatalogPart> characterParts(const std::filesystem::path& characterFile) {
+namespace {
+
+std::vector<CatalogPart> partsOf(content::ResourceIndex& file) {
     constexpr std::uint32_t kPartProperties = 0xEBCF3E27;
-    content::ResourceIndex file;
     std::vector<CatalogPart> parts;
-    file.addPackage(characterFile);
     for (const auto& r : file.resources()) {
         const auto& k = r.entry.key;
         if (k.type == kPartProperties) {
@@ -1108,6 +1108,20 @@ std::vector<CatalogPart> characterParts(const std::filesystem::path& characterFi
         }
     }
     return parts;
+}
+
+} // namespace
+
+std::vector<CatalogPart> characterParts(const std::filesystem::path& characterFile) {
+    content::ResourceIndex file;
+    file.addPackage(characterFile);
+    return partsOf(file);
+}
+
+std::vector<CatalogPart> characterParts(std::span<const std::uint8_t> characterFile) {
+    content::ResourceIndex file;
+    file.addPackage("character", characterFile, 0xFFFFFFFF);
+    return partsOf(file);
 }
 
 std::uint32_t OutfitRandom::below(std::uint32_t n) {

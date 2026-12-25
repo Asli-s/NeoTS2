@@ -17,7 +17,7 @@
 
 namespace app {
 
-// What the game's Buy Clothing and Buy Jewelry windows share: a figure trying the pieces on beside two
+// What the game's Buy Clothing, Buy Jewelry and Buy Collar windows share: a figure trying the pieces on beside two
 // tabs, the rack, with buttons for the age and gender to shop for, and the cart with its total. A
 // player's shop shows the rack's stock too. Dragging the figure turns it.
 class ShopDialog {
@@ -69,10 +69,23 @@ protected:
         const char* rows = "";
         const char* columns = "";
         std::uint32_t item = 0, shape = 0;
+        const char* gapX = "";  // the constants for the space between items, none when they touch
+        const char* gapY = "";
+    };
+    // The windows of the script whose ids differ between the shops.
+    struct Controls {
+        std::uint32_t ok = 0x6CC7318B, cancel = 0x6CC73195;
+        std::optional<std::uint32_t> simView = 0x2CC7315A;  // none in a window without a figure
+        std::uint32_t rackPage = kRackPage, cartPage = 0x2CCDF792;
+        std::uint32_t cartList = 0x2CCDF792;  // the window that holds the cart's list and arrows
+        std::uint32_t constants = 0x0CC73D96;
+        bool ownConstants = false;  // whether each list has constants of its own
+        std::uint32_t itemButton = 0x5, itemPicture = 0x6;
     };
     static constexpr std::uint32_t kRackPage = 0xECCDF759;
     static constexpr std::uint32_t kSquareItem = 0x8C159252, kSquareShape = 0xA9B30285, kTallShape = 0xA9B30295;
 
+    virtual const Controls& controls() const;
     virtual const std::vector<Piece>& offered() const = 0;  // what the rack shows now
     virtual Layout rackLayout() const = 0;
     virtual Layout cartLayout() const = 0;
@@ -101,6 +114,8 @@ protected:
     void showAges(ts2::ui::Screen& screen);
     void showSimView(ts2::ui::Screen& screen);
     std::vector<Piece> sortedCart() const;
+    // The first piece marked in the open list, in the list's order.
+    std::optional<Piece> firstMarked() const;
 
     int root_ = -1;
     int width_ = 0, height_ = 0;
@@ -111,6 +126,7 @@ protected:
     std::optional<Piece> rackPick_;  // the rack piece marked
     std::vector<Piece> cart_;
     std::size_t rackFirst_ = 0, cartFirst_ = 0, rows_ = 2, columns_ = 3;
+    int gapX_ = 0, gapY_ = 0;
 
 private:
     const std::vector<Piece>& shown() const { return cartTab_ ? cart_ : offered(); }
@@ -119,6 +135,7 @@ private:
     bool canAdd() const;
     bool changed() const;
     std::int64_t total() const;
+    int listWindow(const ts2::ui::Screen& screen, bool cart) const;
     void setPageSize(const ts2::ui::Screen& screen);
     void turnPage(ts2::ui::Screen& screen);
     void showItem(ts2::ui::Screen& screen, int item, const Piece& piece, std::uint32_t shape);

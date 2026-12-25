@@ -34,6 +34,7 @@
 #include "sim/lot_simulation.hpp"
 #include "sim/newborn_file.hpp"
 #include "sim/newborn_save.hpp"
+#include "sim/pet_look_edit.hpp"
 #include "sim/pie_menu.hpp"
 #include "sim/shop_prices.hpp"
 #include "sim/snap.hpp"
@@ -937,6 +938,13 @@ public:
         std::string family;
     };
     std::vector<ShopJewelry> shopJewelry(std::int16_t neighborhoodType);
+    // Every pet collar a rack sells, in the catalog's order. Those a gift code still locks are among them.
+    struct ShopCollar {
+        ts2::scenegraph::Link piece;
+        std::uint32_t species = 0;  // flags
+        std::string family;         // as 32 hex digits
+    };
+    std::vector<ShopCollar> shopCollars();
     // What Buy Jewelry's figure of an age and gender wears in outfit `category`: the buyer's own clothes
     // when they are the buyer's, else the first starting outfit of the catalog.
     std::vector<ts2::scenegraph::Link> shopViewOutfit(const AppearanceHairs& buyer, std::uint32_t age, std::uint32_t gender, std::uint32_t category);
@@ -976,6 +984,34 @@ public:
     // family `family` in hair tone `hairTone`.
     std::optional<ts2::scene::Actor> addOverlayPictureSim(ts2::scene::Scene& scene, std::uint32_t age, std::uint32_t gender,
                                                           const std::string& family, const std::string& hairTone);
+    // The same for a pet collar's picture, with the view and pose it is drawn in.
+    struct CollarPicturePet {
+        ts2::scene::Actor actor;
+        ts2::scene::PictureView view;
+        std::string pose;
+    };
+    std::optional<CollarPicturePet> addCollarPicturePet(ts2::scene::Scene& scene, const ts2::scenegraph::Link& collar);
+    // The same for a whole pet standing in a look of its own.
+    std::optional<CollarPicturePet> addPetLookSim(ts2::scene::Scene& scene, const ts2::sim::PetLook& look);
+    // A pet's look as it is now, as its character file or the lot has it.
+    std::optional<ts2::sim::PetLook> petLook(std::int16_t neighbor);
+    // Gives a pet a new look: its body on the lot, its genes and, once the lot is saved, its character
+    // file. False when it can't be made.
+    bool changePetLook(std::int16_t neighbor, const ts2::sim::PetLook& look);
+    // The pet's changed character file, none once a save wrote it.
+    const std::vector<std::uint8_t>* changedCharacter(std::int16_t neighbor) const;
+    void petLookSaved(std::int16_t neighbor);
+    // The catalog's coat colours (subtype 10), markings (12) and collars (5, those the household owns) for a pet.
+    struct PetOverlay {
+        const ts2::scene::CatalogPart* part = nullptr;
+        std::optional<ts2::scenegraph::Link> icon;
+    };
+    std::vector<PetOverlay> petOverlays(const ts2::scene::pet::Wearer& pet, std::uint32_t household, const std::vector<std::uint32_t>& subtypes,
+                                        const std::vector<std::uint32_t>& bins);
+    std::string petOverlayName(const std::string& family);
+    std::optional<ts2::scenegraph::Link> petOverlayPart(const std::string& family);
+    // The name a collar's or marking's picture has in the game's picture cache, empty for one the catalog lacks.
+    std::string collarPictureName(const ts2::scenegraph::Link& collar);
     // Puts the model of object type `guid` (its list 0x85 entry `named`, else its own) into `scene`
     // at the origin without shadows, for its catalog picture. Nullopt when it has no model or the
     // light rig can't be read. Take it out with removeObjectPicture.
@@ -1379,6 +1415,7 @@ private:
     std::optional<std::vector<const ts2::scene::CatalogPart*>> clothing_;  // the clothing bins' parts in the game's order, made when first asked
     std::optional<std::vector<const ts2::scene::CatalogPart*>> cosmetics_;  // the cosmetics bins' overlays, made when first asked
     std::optional<std::vector<const ts2::scene::CatalogPart*>> collectionJewelry_;  // what a Sim being made is offered, made when first asked
+    std::map<const ts2::scene::CatalogPart*, std::string> cosmeticNames_;
     std::map<const ts2::scene::CatalogPart*, ts2::scenegraph::Link> cosmeticIcons_;  // their binary indexes' icons
     // A Sim's face as the appearance editor left it, by neighbor: its face material, the overlay
     // families drawn over its skin, the hair tone that colours its eyebrows and facial hair, and the
@@ -1413,6 +1450,17 @@ private:
     std::map<std::int16_t, ts2::scene::MadeLook> madeLooks_;      // by neighbor (see madeLook)
     std::map<std::int16_t, std::uint32_t> madeCategories_;        // by neighbor
     std::map<std::uint32_t, std::shared_ptr<const SimLoader::MadePet>> madePets_;  // by the pet's own GUID
+    // Pets whose look changed here: the name the new character file is kept under in assets_, and its
+    // bytes until a save writes them. A pet without a character file has no bytes.
+    struct ChangedPet {
+        std::filesystem::path name;
+        std::vector<std::uint8_t> bytes;
+    };
+    std::map<std::int16_t, ChangedPet> changedPets_;  // by neighbor
+    std::uint64_t petLooksMade_ = 0;
+    // The file a neighbor is drawn from.
+    std::optional<std::filesystem::path> lookFile(std::int16_t neighbor) const;
+    std::set<std::filesystem::path> collarPicturePets_;  // the picture pets already made, kept in assets_
     std::filesystem::path petBreeds_;
     struct PreparedSim {
         std::uint64_t job = 0;

@@ -25,8 +25,9 @@ void Game::updateBuyClothes() {
     }
     closeBuyClothes();
     const std::int16_t asker = asked->asker;
-    const bool opened = asked->jewelry ? buyClothes_.jewelry.open(screen_, uiWidth_, uiHeight_, buyJewelrySource(*asked))
-                                       : buyClothes_.window.open(screen_, uiWidth_, uiHeight_, buyClothesSource(*asked));
+    const bool opened = asked->collars   ? buyClothes_.collars.open(screen_, uiWidth_, uiHeight_, buyCollarSource(*asked))
+                        : asked->jewelry ? buyClothes_.jewelry.open(screen_, uiWidth_, uiHeight_, buyJewelrySource(*asked))
+                                         : buyClothes_.window.open(screen_, uiWidth_, uiHeight_, buyClothesSource(*asked));
     if (!opened) {
         ts2::diag::warnOnce("A shop window's UI script is missing, nothing is bought");
         world.answerBuyClothes(std::nullopt);
@@ -52,10 +53,13 @@ ShopDialog& Game::shopWindow() {
     if (buyClothes_.jewelry.isOpen()) {
         return buyClothes_.jewelry;
     }
+    if (buyClothes_.collars.isOpen()) {
+        return buyClothes_.collars;
+    }
     return buyClothes_.window;
 }
 
-// What both windows are told. The pictures are set apart.
+// What all three windows are told. The pictures are set apart.
 ShopDialog::Goods Game::shopGoods(const ts2::sim::World::BuyClothesRequest& asked, const LotLife::AppearanceHairs& buyer) {
     ShopDialog::Goods goods;
     goods.age = buyer.age;
@@ -113,6 +117,29 @@ BuyJewelryDialog::Source Game::buyJewelrySource(const ts2::sim::World::BuyClothe
         }
         return drawShopView({age, gender, lotLife_->shopViewOutfit(*buyer, age, gender, category), hair, families}, width, height, turn);
     };
+    return source;
+}
+
+// Collars a gift code still locks aren't for sale.
+BuyCollarDialog::Source Game::buyCollarSource(const ts2::sim::World::BuyClothesRequest& asked) {
+    using Piece = ShopDialog::Piece;
+    BuyCollarDialog::Source source;
+    source.goods = shopGoods(asked, lotLife_->appearanceHairs(asked.asker));
+    const auto locked = [&](const LotLife::ShopCollar& collar) {
+        return std::ranges::any_of(giftRewards().states(), [&](const auto& state) {
+            return !state.unlocked && (std::ranges::find(state.reward.families, collar.family) != state.reward.families.end() ||
+                                       std::ranges::any_of(state.reward.parts, [&](const ts2::dbpf::ResourceKey& k) {
+                                           return Piece{k.type, k.group, k.instance, k.instanceHigh} == collar.piece;
+                                       }));
+        });
+    };
+    for (const auto& collar : lotLife_->shopCollars()) {
+        if (!locked(collar)) {
+            source.collars.push_back({collar.piece, collar.species});
+        }
+    }
+    source.goods.pictureOf = collarPictures();
+    source.bigPicture = [this](const Piece& piece, unsigned side) { return drawCollarPicture(piece, side); };
     return source;
 }
 

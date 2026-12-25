@@ -64,7 +64,7 @@ struct LoadedShapes {
 };
 LoadedShapes loadShapes(Assets& assets, const Sculpt& sculpt, std::uint32_t part, const Wearer& wearer, Detail detail = Detail::Full);
 
-// A mesh overlay the pet's age data lists (pbdN), such as fur cards, a beard or a poodle's puffs.
+// A mesh overlay the pet's age data lists: fur cards, a beard or a poodle's puffs (pbdN), or a collar (paccN).
 struct Overlay {
     scenegraph::Link record;
     std::uint32_t parts = 0;

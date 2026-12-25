@@ -80,7 +80,7 @@ bool showsSim(const ts2::tga::Pixels& portrait) {
 
 std::optional<ts2::tga::Pixels> drawPartPicture(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
                                                 ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
-                                                const std::string& pose, const ts2::scene::PictureView& view) {
+                                                const std::string& pose, const ts2::scene::PictureView& view, unsigned side) {
     using namespace ts2::scene;
     if (!actor.rig) {
         return std::nullopt;
@@ -109,7 +109,7 @@ std::optional<ts2::tga::Pixels> drawPartPicture(const ts2::scene::Scene& lot, ts
     camera.fovY = view.fovY;
     camera.nearPlane = view.nearPlane;
     camera.farPlane = view.farPlane;
-    auto image = renderer.drawInstancesToImage(camera, PictureView::kSize, PictureView::kSize, view.lighting);
+    auto image = renderer.drawInstancesToImage(camera, side, side, view.lighting);
     if (!image) {
         return std::nullopt;
     }
@@ -179,9 +179,9 @@ std::optional<ts2::tga::Pixels> drawSimView(const ts2::scene::Scene& lot, ts2::r
 std::optional<ts2::tga::Pixels> drawOutfitView(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
                                                ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
                                                const std::string& pose, unsigned width, unsigned height, float turn, ts2::scene::ViewHair& hair,
-                                               std::optional<float> zoom) {
-    const auto shoot = [zoom](const auto& scene, const auto& sim, const auto* posed, unsigned w, unsigned h, float turned, auto& swing, auto& shot) {
-        return ts2::scene::outfitViewShot(scene, sim, posed, w, h, turned, swing, shot, zoom);
+                                               std::optional<float> zoom, const ts2::scene::ViewLens& lens) {
+    const auto shoot = [zoom, lens](const auto& scene, const auto& sim, const auto* posed, unsigned w, unsigned h, float turned, auto& swing, auto& shot) {
+        return ts2::scene::outfitViewShot(scene, sim, posed, w, h, turned, swing, shot, zoom, lens);
     };
     return drawViewShot(lot, renderer, animations, actor, pose, width, height, turn, hair, shoot);
 }

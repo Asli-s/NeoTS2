@@ -34,6 +34,7 @@
 #include "sim/hood_save.hpp"
 #include "sim/new_breed.hpp"
 #include "sim/pet_file.hpp"
+#include "sim/pet_look_edit.hpp"
 #include "sim/hood_save_detail.hpp"
 #include "sim/household_combine.hpp"
 #include "sim/lot_bulldoze.hpp"
@@ -4018,6 +4019,111 @@ void strayPetsTakeABreedsLook() {
     CHECK(refused);
 }
 
+void petLooksAreEdited() {
+    using ts2::propset::Property;
+    using ts2::sim::CoatMark;
+    const auto number = [](const char* name, std::uint32_t value) { return Property{ts2::propset::kUintType, name, value, {}, {}}; };
+    const auto text = [](const char* name, const char* value) { return Property{ts2::propset::kStringType, name, 0, value, {}}; };
+    const std::vector<Property> aged{number("age", 8), text("eyecolor", "brown"), text("alteyecolor", "brown"), number("coatlayers", 2),
+                                     text("coattex0", "red"), text("coatmask0", ""), number("coatmaskamt0", 255), text("coattex1", "white"),
+                                     text("coatmask1", "belly"), number("coatmaskamt1", 90), number("numpsd", 0), number("numpbd", 1),
+                                     text("pbd0", "cards"), number("coatflags", 1), text("coatshapemod", "short")};
+    ts2::sim::PetLook look{aged, {}, {8}};
+    const auto names = [&] {
+        std::vector<std::string> out;
+        for (const auto& p : look.ageData) {
+            out.push_back(p.name);
+        }
+        return out;
+    };
+    const auto before = names();
+    auto marks = ts2::sim::coatMarks(look);
+    CHECK((marks == std::vector<CoatMark>{{"red", "", 255}, {"white", "belly", 90}}));
+    ts2::sim::setCoatMarks(look, marks);
+    CHECK(names() == before);
+    marks.push_back({"black", "tail", 300});
+    ts2::sim::setCoatMarks(look, marks);
+    CHECK(names().size() == before.size() + 3 && names()[3] == "coatlayers" && names()[12] == "coatmaskamt2" && names()[13] == "numpsd");
+    CHECK((ts2::sim::coatMarks(look)[2] == CoatMark{"black", "tail", 255}));
+    ts2::sim::setCoatMarks(look, {});
+    CHECK(ts2::sim::coatMarks(look).size() == 3);
+    ts2::sim::setFurKind(look, 8);
+    CHECK(ts2::sim::furKind(look) == 8 && ts2::sim::collars(look).empty());
+    ts2::sim::setCollars(look, {"studs"});
+    CHECK((ts2::sim::collars(look) == std::vector<std::string>{"studs"}));
+    const auto withCollar = names();
+    const auto at = std::ranges::find(withCollar, "pbd0") - withCollar.begin();
+    CHECK(withCollar[at + 1] == "numpacc" && withCollar[at + 2] == "pacc0" && withCollar[at + 3] == "coatflags");
+    ts2::sim::setCollars(look, {});
+    CHECK(ts2::sim::collars(look).empty() && names().size() == withCollar.size() - 1);
+    ts2::sim::takeCoat(look, {text("eyecolor", "blue"), text("alteyecolor", "green"), number("coatlayers", 1), text("coattex0", "grey"),
+                              text("coatmask0", ""), number("coatmaskamt0", 255), number("coatflags", 2)});
+    const auto props = ts2::propset::parse(ts2::propset::writeBinary(look.ageData));
+    CHECK((ts2::sim::coatMarks(look) == std::vector<CoatMark>{{"grey", "", 255}}));
+    CHECK(props.at("eyecolor") == "blue" && props.at("alteyecolor") == "green" && ts2::sim::furKind(look) == 8 && props.at("pbd0") == "cards");
+}
+
+void aChangedPetsDnaIsSaved() {
+    namespace s = ts2::sim;
+    s::World world;
+    auto hood = std::make_shared<s::SavedNeighborhood>();
+    hood->neighborIds = {7, 8};
+    hood->neighbors[7].genes = {{s::kSkinGene, {"skin", "skin"}},     {s::kEyeGene, {"brown", "brown"}}, {s::kCoatLayersGene, {"2", "2"}},
+                                {s::kCoatColourGenes, {"red", "red"}}, {s::kCoatColourGenes + 1, {"white", "white"}},
+                                {s::kMeshOverlaysGene, {"0", "0"}}};
+    hood->neighbors[8].genes = hood->neighbors[7].genes;
+    world.setNeighborhood(hood);
+    const s::Genome changed{{s::kEyeGene, {"blue", "blue"}}, {s::kCoatLayersGene, {"1", "1"}}, {s::kCoatColourGenes, {"grey", "grey"}}};
+    world.changePetGenes(7, changed);
+    world.changePetGenes(9, changed);
+    ts2::dbpf::PackageImage package;
+    for (const std::uint32_t id : {7u, 8u}) {
+        package.dataOrder.push_back(package.resources.size());
+        package.resources.push_back(ts2::dbpf::storeResource({ts2::types::kSimDna, 0xFFFFFFFF, id, 0}, std::vector<std::uint8_t>{1, 2}));
+    }
+    CHECK(s::hoodsave::saveChangedDna(package, world, {7}) == 0 && package.resources[0].bytes.size() == 2);
+    CHECK(s::hoodsave::saveChangedDna(package, world, {}) == 1 && package.resources[1].bytes.size() == 2);
+    const auto genes = s::genomeFromProperties(ts2::propset::parse(s::hoodsave::bodyOf(package.resources[0])));
+    CHECK(genes == world.neighbor(7)->genes);
+    CHECK(genes.at(s::kEyeGene).dominant == "blue" && genes.at(s::kSkinGene).dominant == "skin" && !genes.contains(s::kCoatColourGenes + 1) &&
+          !genes.contains(s::kMeshOverlaysGene));
+}
+
+void coatsAreReadInBinOrder() {
+    namespace pet = ts2::scene::pet;
+    using ts2::propset::Property;
+    constexpr std::uint32_t kList = 0xAC506764, kAged = 0xAC598EAC, kEntry = 0x0C560F39, kCollection = 0x6C4F359D;
+    const auto number = [](const char* name, std::uint32_t value) { return Property{ts2::propset::kUintType, name, value, {}, {}}; };
+    const auto folder = std::filesystem::temp_directory_path() / ("neots2-coats-test-" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(folder);
+    const auto writeCoat = [&](const char* name, std::uint32_t product, std::uint32_t place, std::uint32_t collection) {
+        const auto aged = ts2::propset::writeBinary({number("product", product), number("age", 24), number("gender", 3), number("species", 8),
+                                                     number("skeletonkeyidx", 0), number("coatflags", place)});
+        const auto entry = ts2::propset::writeBinary({number("binidx", 1), number("objectidx", 2), number("sortindex", place)});
+        const auto links = ts2::reflist::write(std::vector<ts2::scenegraph::Link>{
+            {0xE519C933, 0x1C0532FA, 5, 6}, {kCollection, collection, collection == 0xFF89B156 ? 0x0FFE4000u : 0x2000u, 0}, {kAged, 0xFFFFFFFF, 9, 0}});
+        ts2::dbpf::PackageImage image;
+        for (const auto& [type, body] : {std::pair{kAged, &aged}, std::pair{kEntry, &entry}, std::pair{kList, &links}}) {
+            image.dataOrder.push_back(image.resources.size());
+            image.resources.push_back(ts2::dbpf::storeResource({type, 0xFFFFFFFF, 9, 0}, *body));
+        }
+        const auto bytes = ts2::dbpf::writeImage(image);
+        std::ofstream(folder / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    writeCoat("a.package", 7, 36, 0xFF89B156);
+    writeCoat("b.package", 7, 4, 0xFF89B156);
+    writeCoat("c.package", 0, 1, 0xFF89B156);
+    writeCoat("d.package", 0, 2, 0xFF89B156);
+    writeCoat("breed.package", 7, 1, 0xFF89B128);
+    std::vector<std::uint32_t> order;
+    for (const auto& coat : pet::readCoats(folder, {8, 1, 8})) {
+        order.push_back(ts2::sim::furKind({coat.ageData, coat.skeleton, {}}));
+    }
+    CHECK((order == std::vector<std::uint32_t>{2, 1, 4, 36}));
+    CHECK(pet::readCoats(folder, {8, 1, 2}).empty());
+    std::filesystem::remove_all(folder);
+}
+
 void aPetsNameTextKeepsTheTemplatesLines() {
     std::vector<std::uint8_t> definition(64 + 2 * 0x6C, 0);
     definition[64] = 140;
@@ -6287,6 +6393,9 @@ std::vector<Test> simulationTests() {
         {"a made Sim's face overlays come in any order", aMadeSimsFaceOverlaysComeInAnyOrder},
         {"a pet's genes are written in order", aPetsGenesAreWrittenInOrder},
         {"stray pets take a breed's look", strayPetsTakeABreedsLook},
+        {"a pet's look is edited", petLooksAreEdited},
+        {"coats are read in the bin's order", coatsAreReadInBinOrder},
+        {"a changed pet's DNA is saved", aChangedPetsDnaIsSaved},
         {"a breed is registered", breedsAreRegistered},
         {"a pet's name text keeps the template's lines", aPetsNameTextKeepsTheTemplatesLines},
         {"a made Sim's name text holds every language", aMadeSimsNameTextHoldsEveryLanguage},

@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,7 @@ bool isYoungPet(std::uint32_t age);
 
 // The part property sets in a character file (the Sim's own faces and parts), in the file's order.
 std::vector<CatalogPart> characterParts(const std::filesystem::path& characterFile);
+std::vector<CatalogPart> characterParts(std::span<const std::uint8_t> characterFile);
 
 // The game's generator for an aging Sim's new clothes. It is seeded once a run, from the time
 // since the run started, so its picks can't be repeated from a save.

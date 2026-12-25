@@ -2,6 +2,7 @@
 #include "lot_life.hpp"
 
 #include "diag/log.hpp"
+#include "formats/hash.hpp"
 #include "formats/propset.hpp"
 #include "formats/reference_list.hpp"
 #include "scene/cas_picture.hpp"
@@ -120,7 +121,8 @@ bool LotLife::registerBreed(std::int16_t pet, const std::string& name) {
     try {
         std::optional<ts2::scene::pet::Breed> breed;
         if (const auto file = sim_->characterFile(pet)) {
-            ts2::dbpf::Package package(*file);
+            const auto* changed = changedCharacter(pet);
+            auto package = changed != nullptr ? ts2::dbpf::Package(std::span<const std::uint8_t>(*changed)) : ts2::dbpf::Package(*file);
             breed = ts2::sim::breedOf(package);
             // A pet that grew up since the save has another skeleton and age data than its file.
             if (const auto aged = agedData_.find(pet); breed && aged != agedData_.end() && aged->second.skeleton) {
@@ -287,7 +289,7 @@ const ts2::scene::MadeLook* LotLife::madeLook(std::int16_t neighbor, const ts2::
 bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject& sim) {
     constexpr std::int16_t kBabyLifeStage = 1;
     const std::int16_t neighbor = sim_->world().neighborIdOf(sim);
-    const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+    const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
     if (!scene.floorHeight) {
         return false;
     }
@@ -295,7 +297,8 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
     // one whose age data changed since its file was read (see checkNeighborOutfits).
     const auto changed = file ? agedData_.find(neighbor) : agedData_.end();
     const auto pet = madePet(neighbor);
-    if (auto built = simLoader_ && (file || pet) ? simLoader_->take(neighbor, file ? *file : pet->name) : std::nullopt) {
+    const auto loaded = pet ? std::optional(pet->name) : sim_->characterFile(neighbor);
+    if (auto built = simLoader_ && loaded ? simLoader_->take(neighbor, *loaded) : std::nullopt) {
         if (built->drawn && changed == agedData_.end()) {
             return addLoadedSim(scene, sim, std::move(*built));
         }
@@ -330,7 +333,7 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
         baby.eyeColour = gene(ts2::sim::kEyeGene);
         baby.browDraw = made->browDraw;
         const auto shape = [&](std::int16_t parent) -> std::optional<ts2::faceshape::FaceShape> {
-            if (const auto parentFile = parent != 0 ? sim_->characterFile(parent) : std::nullopt) {
+            if (const auto parentFile = parent != 0 ? lookFile(parent) : std::nullopt) {
                 return ts2::scene::faceShapeOf(*parentFile);
             }
             // A Sim with no character file (an NPC such as the alien) keeps its face shape with its object.
@@ -412,7 +415,7 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
 // old resource list kept as the game keeps it.
 void LotLife::checkNeighborOutfits(std::int16_t neighbor) {
     constexpr std::uint32_t kMaternityOutfits = 0x6DD1D04B;  // Outfit_Maternity
-    const auto file = sim_->characterFile(neighbor);
+    const auto file = lookFile(neighbor);
     const auto guid = sim_->world().neighborGuid(neighbor);
     if (!file || !guid) {
         return;
@@ -445,7 +448,7 @@ void LotLife::checkNeighborOutfits(std::int16_t neighbor) {
 // Sim's later outfit changes. Gives the keys of its part lists that hold a part.
 std::optional<std::set<std::uint32_t>> LotLife::buildAgeData(const ts2::sim::SimObject& sim, std::uint32_t age) {
     const std::int16_t neighbor = sim_->world().neighborIdOf(sim);
-    const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+    const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
     if (!file) {
         ts2::diag::warnOnce("Age: a Sim without a character file keeps its body");
         return std::nullopt;
@@ -457,7 +460,10 @@ std::optional<std::set<std::uint32_t>> LotLife::buildAgeData(const ts2::sim::Sim
         if (!old) {
             return std::nullopt;
         }
-        auto made = ts2::scene::ageUp(*old, age, ts2::scene::characterParts(*file), outfitCatalog_.get(), lookRandom());
+        const auto* changed = changedCharacter(neighbor);
+        const auto own = changed != nullptr ? ts2::scene::characterParts(*changed)
+                                            : ts2::scene::characterParts(sim_->characterFile(neighbor).value_or(*file));
+        auto made = ts2::scene::ageUp(*old, age, own, outfitCatalog_.get(), lookRandom());
         if (!made) {
             ts2::diag::warnOnce("Age: a baby's or a new young adult's body, or a pet's without parts of its new age, isn't built yet (PR-62)");
             return std::nullopt;
@@ -513,7 +519,7 @@ std::vector<ts2::scene::AgeData> LotLife::outfitAgeData(std::uint32_t guid) {
 std::optional<ts2::sim::World::BuiltOutfit> LotLife::buildOutfit(const ts2::sim::SimObject& sim,
                                                                  const ts2::sim::World::OutfitBuildRequest& request) {
     const std::int16_t neighbor = sim_->world().neighborIdOf(sim);
-    const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+    const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
     const auto made = !file ? madeLooks_.find(neighbor) : madeLooks_.end();
     const bool isMade = made != madeLooks_.end();
     if (!file && !isMade) {
@@ -762,7 +768,7 @@ void LotLife::buildNewAges(ts2::scene::Scene& scene) {
         }
         sim->newAge.reset();
         const std::int16_t neighbor = world.neighborIdOf(*sim);
-        const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+        const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
         const auto made = agedData_.find(neighbor);
         if (!file || !actor.rig || made == agedData_.end()) {
             continue;
@@ -836,7 +842,7 @@ void LotLife::wearChangedOutfits(ts2::scene::Scene& scene) {
         sim->wornOutfit = sim->outfitChange->category;
         sim->outfitChange.reset();
         const std::int16_t neighbor = world.neighborIdOf(*sim);
-        const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+        const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
         if (!file && actor.rig && madeLooks_.contains(neighbor)) {
             dressMadeSim(scene, actor, *sim);
             continue;
@@ -971,7 +977,7 @@ void LotLife::wearDressed(ts2::scene::Scene& scene, ObjectMaterials::DressedSim&
 LotLife::AppearanceHairs LotLife::appearanceHairs(std::int16_t simId) {
     const ts2::sim::SimObject* sim = sim_->world().find(simId);
     const std::int16_t neighbor = sim != nullptr ? sim_->world().neighborIdOf(*sim) : 0;
-    const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+    const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
     if (!file) {
         return {};
     }
@@ -1029,7 +1035,7 @@ void LotLife::wearAppearanceHairs(std::int16_t simId, const ts2::scene::HairSlot
     constexpr std::size_t kCurrentOutfit = 0x08;
     ts2::sim::SimObject* sim = sim_->world().find(simId);
     const std::int16_t neighbor = sim != nullptr ? sim_->world().neighborIdOf(*sim) : 0;
-    const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+    const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
     if (!file) {
         return;
     }
@@ -1147,6 +1153,17 @@ std::vector<LotLife::ShopJewelry> LotLife::shopJewelry(std::int16_t neighborhood
     return jewelry;
 }
 
+std::vector<LotLife::ShopCollar> LotLife::shopCollars() {
+    constexpr std::uint32_t kMeshOverlay = 0x0C1FE246, kCollar = 5, kPets = 0xE, kHidden = 1;
+    std::vector<ShopCollar> collars;
+    for (const auto& o : outfitCatalog_.get().faceOverlays) {
+        if (o.key.type == kMeshOverlay && o.subtype == kCollar && (o.species & kPets) != 0 && (o.flags & kHidden) == 0) {
+            collars.push_back({o.key, o.species, o.family});
+        }
+    }
+    return collars;
+}
+
 std::vector<ts2::scenegraph::Link> LotLife::shopViewOutfit(const AppearanceHairs& buyer, std::uint32_t age, std::uint32_t gender,
                                                            std::uint32_t category) {
     constexpr std::uint32_t kTop = 0x04, kBody = 0x08, kBottom = 0x10, kHuman = 1, kStarting = 4, kLeftOut = 9;
@@ -1203,7 +1220,7 @@ bool LotLife::wearPlannedOutfit(std::int16_t simId, std::uint32_t category,
 
 bool LotLife::changeAgeData(const ts2::sim::SimObject& sim, const std::function<bool(ts2::scene::AgeData&)>& change) {
     const std::int16_t neighbor = sim_->world().neighborIdOf(sim);
-    const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+    const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
     if (!file) {
         return false;
     }
@@ -1272,7 +1289,7 @@ void LotLife::wearAppearanceFace(std::int16_t simId, const std::vector<std::stri
     constexpr std::uint32_t kEverydayFace = 0x00010002;
     ts2::sim::SimObject* sim = sim_->world().find(simId);
     const std::int16_t neighbor = sim != nullptr ? sim_->world().neighborIdOf(*sim) : 0;
-    const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+    const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
     if (!file) {
         return;
     }
@@ -1384,7 +1401,7 @@ void LotLife::wearLookToggles(ts2::scene::Scene& scene) {
         const auto toggles = std::move(sim->lookToggles);
         sim->lookToggles.clear();
         const std::int16_t neighbor = world.neighborIdOf(*sim);
-        const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+        const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
         if (!file) {
             ts2::diag::warnOnce("a special outfit look isn't put on a Sim without a character file");
             continue;
@@ -1489,7 +1506,7 @@ void LotLife::wearHairOverrides(ts2::scene::Scene& scene) {
         const auto overrides = std::move(sim->hairOverrides);
         sim->hairOverrides.clear();
         const std::int16_t neighbor = world.neighborIdOf(*sim);
-        const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+        const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
         if (!file) {
             continue;  // only a character file has the age data an override needs
         }
@@ -1578,7 +1595,7 @@ void LotLife::wearFaceOverrides(ts2::scene::Scene& scene) {
         const auto overrides = std::move(sim->faceOverrides);
         sim->faceOverrides.clear();
         const std::int16_t neighbor = world.neighborIdOf(*sim);
-        const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+        const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
         if (!file || sim->personData.size() <= kSpecies || sim->personData[kSpecies] != 0) {
             continue;  // only a human's face takes overlays, and only a character file has one
         }
@@ -1660,7 +1677,7 @@ void LotLife::wearSkinChanges(ts2::scene::Scene& scene) {
         const auto skins = std::move(sim->skinChanges);
         sim->skinChanges.clear();
         const std::int16_t neighbor = world.neighborIdOf(*sim);
-        const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+        const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
         if (!file) {
             continue;
         }
@@ -1890,6 +1907,9 @@ const std::vector<const ts2::scene::CatalogPart*>& LotLife::cosmetics() {
             if (e.icon) {
                 cosmeticIcons_.emplace(e.part, *e.icon);
             }
+            if (!e.name.empty()) {
+                cosmeticNames_.emplace(e.part, e.name);
+            }
         }
     }
     return *cosmetics_;
@@ -2100,6 +2120,68 @@ std::optional<ts2::scene::Actor> LotLife::addOverlayPictureSim(ts2::scene::Scene
         ts2::diag::warnOnce(std::string("Change Appearance: an overlay picture can't be drawn: ") + ex.what());
         return std::nullopt;
     }
+}
+
+namespace {
+
+// The first gender and species a collar's record is for.
+struct CollarWearer {
+    std::uint32_t gender = 0, species = 0;
+};
+
+CollarWearer collarWearer(const ts2::scene::CatalogPart& collar) {
+    constexpr std::uint32_t kFemale = 1, kMale = 2, kLargeDog = 2, kSmallDog = 4, kCat = 8;
+    return {(collar.gender & kFemale) != 0 ? kFemale : kMale,
+            (collar.species & kLargeDog) != 0   ? kLargeDog
+            : (collar.species & kSmallDog) != 0 ? kSmallDog
+                                                : kCat};
+}
+
+} // namespace
+
+std::optional<LotLife::CollarPicturePet> LotLife::addCollarPicturePet(ts2::scene::Scene& scene, const ts2::scenegraph::Link& collar) {
+    const auto* part = ts2::scene::findPart(outfitCatalog_.get(), collar);
+    if (part == nullptr) {
+        return std::nullopt;
+    }
+    const auto [gender, species] = collarWearer(*part);
+    const auto view = ts2::scene::petPictureView(assets_, species, "face");
+    if (!view) {
+        return std::nullopt;
+    }
+    try {
+        const std::filesystem::path file = std::format("collar picture {} {}.package", species, part->family);
+        if (collarPicturePets_.insert(file).second) {
+            ts2::sim::PetLookParts parts;
+            parts.look = ts2::sim::collarPictureLook(assets_, gender, species, ts2::scene::dashedGuid(part->family));
+            parts.materialCounter = ts2::hash::crc32(file.string());  // so no two of these pets share a material's name
+            assets_.addCharacterPackage(file, ts2::dbpf::writeImage(ts2::sim::petLookPackage(assets_, parts)));
+        }
+        const ts2::scene::Assets::CharacterInUse inUse(assets_, file);
+        const ts2::scene::SimLook look = ts2::scene::simLook(assets_, file);
+        for (const auto& problem : look.problems) {
+            ts2::diag::warnOnce("Buy Collar: a collar picture's pet: " + problem);
+        }
+        if (look.parts.empty()) {
+            return std::nullopt;
+        }
+        const std::string pose = ts2::scene::petPicturePose(species);
+        return CollarPicturePet{objectMaterials_.sim(look, "picture", ts2::scene::Transform{}, scene.groundLevel, pose, scene, freeSimInstances_),
+                                *view, pose};
+    } catch (const std::exception& ex) {
+        ts2::diag::warnOnce(std::string("Buy Collar: a collar's picture can't be drawn: ") + ex.what());
+        return std::nullopt;
+    }
+}
+
+std::string LotLife::collarPictureName(const ts2::scenegraph::Link& collar) {
+    constexpr std::uint32_t kAdult = 8;
+    const auto* part = ts2::scene::findPart(outfitCatalog_.get(), collar);
+    if (part == nullptr) {
+        return {};
+    }
+    const auto [gender, species] = collarWearer(*part);
+    return ts2::scene::overlayPictureName(outfitCatalog_.get(), kAdult, gender, part->family, part->hairTone, species);
 }
 
 std::optional<ts2::scene::Actor> LotLife::addHeadPictureSim(ts2::scene::Scene& scene, std::uint32_t age, const ts2::scene::MadeLook& made) {
@@ -2519,7 +2601,7 @@ std::optional<ts2::scene::Actor> LotLife::addEverydaySim(ts2::scene::Scene& scen
     const bool everyday = ts2::sim::SimObject::OutfitChange{sim->personData[kCurrentOutfit], std::nullopt}.categoryFlag() == kEveryday &&
                           sim->personData[kSourceGuidLow] == 0 && sim->personData[kSourceGuidHigh] == 0;
     const std::int16_t neighbor = sim_->world().neighborIdOf(*sim);
-    const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+    const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
     // Only a Sim with a character file changes outfits, so any other wears its everyday one.
     if ((everyday && !fromData) || !file) {
         return std::nullopt;
@@ -2552,7 +2634,7 @@ bool LotLife::isMadeHuman(std::int16_t neighbor) const {
 
 std::optional<ts2::scene::Actor> LotLife::addFamilyPictureSim(ts2::scene::Scene& scene, std::int16_t neighbor, const ts2::scene::Transform& place) {
     constexpr std::uint32_t kEveryday = 0x01;
-    const auto file = sim_->characterFile(neighbor);
+    const auto file = lookFile(neighbor);
     const bool made = isMadeHuman(neighbor);
     if (!file && !made) {
         return std::nullopt;

@@ -1581,24 +1581,26 @@ std::vector<const CatalogPart*> meshOverlayParts(const OutfitCatalog& catalog, s
     return out;
 }
 
+std::string dashedGuid(const std::string& guid) {
+    const std::string g = catalogGuid(guid);
+    return g.size() != 32 ? g : g.substr(0, 8) + "-" + g.substr(8, 4) + "-" + g.substr(12, 4) + "-" + g.substr(16, 4) + "-" + g.substr(20);
+}
+
 std::string overlayPictureName(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const std::string& family,
-                               const std::string& hairTone) {
-    constexpr std::uint32_t kHuman = 1;
-    const CatalogPart* part = overlayOfTone(catalog, kTextureOverlayType, family, age, gender, kHuman, hairTone);
+                               const std::string& hairTone, std::uint32_t species) {
+    constexpr std::uint32_t kLargeDog = 2, kSmallDog = 4, kCat = 8;
+    const CatalogPart* part = overlayOfTone(catalog, kTextureOverlayType, family, age, gender, species, hairTone);
     if (part == nullptr) {
-        part = overlayOfTone(catalog, kMeshOverlayType, family, age, gender, kHuman, hairTone);
+        part = overlayOfTone(catalog, kMeshOverlayType, family, age, gender, species, hairTone);
     }
+    const char* speciesWord = species == kLargeDog ? "dog" : species == kSmallDog ? "smalldog" : species == kCat ? "cat" : "";
     const char* ageWord = age == kToddlerAge ? "toddler" : age == kChildAge ? "child" : age == kTeenAge ? "teen" : age == kAdultAge ? "adult"
                         : age == kElderAge ? "elder" : age == kYoungAdultAge ? "youngadult" : nullptr;
     const char* genderWord = gender == 1 ? "female" : gender == 2 ? "male" : nullptr;
     if (part == nullptr || ageWord == nullptr || genderWord == nullptr) {
         return {};
     }
-    const auto dashed = [](const std::string& guid) {
-        const std::string g = catalogGuid(guid);
-        return g.size() != 32 ? g : g.substr(0, 8) + "-" + g.substr(8, 4) + "-" + g.substr(12, 4) + "-" + g.substr(16, 4) + "-" + g.substr(20);
-    };
-    return std::string(ageWord) + genderWord + "_" + dashed(part->family) + "_" + dashed(part->hairTone);
+    return std::string(ageWord) + genderWord + speciesWord + "_" + dashedGuid(part->family) + "_" + dashedGuid(part->hairTone);
 }
 
 std::string clothingPictureName(std::uint32_t age, std::uint32_t gender, const CatalogPart& piece) {

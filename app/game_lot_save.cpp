@@ -123,7 +123,7 @@ std::optional<std::vector<ts2::cobject::PosedJoint>> Game::drawnSimJoints(std::i
 
 struct Game::CharacterEdits {
     std::map<std::filesystem::path, std::vector<std::uint8_t>> files;  // each rewritten file's bytes
-    std::vector<std::int16_t> faces;
+    std::vector<std::int16_t> faces, petLooks;
     int bios = 0;
 };
 
@@ -226,7 +226,8 @@ std::optional<std::vector<std::uint8_t>> Game::withBio(std::span<const std::uint
 bool Game::addChangedLooks(CharacterEdits& edits, std::map<std::int16_t, std::string>& bios) {
     std::optional<std::set<std::uint64_t>> takenMaterials;  // read once, when a face is saved
     for (const auto& changed : lotLife_->changedLooks()) {
-        const std::vector<std::uint8_t> character = readFile(changed.file);
+        const auto* petLook = lotLife_->changedCharacter(changed.neighbor);
+        const std::vector<std::uint8_t> character = petLook != nullptr ? *petLook : readFile(changed.file);
         if (character.empty()) {
             return false;
         }
@@ -283,6 +284,9 @@ bool Game::addChangedLooks(CharacterEdits& edits, std::map<std::int16_t, std::st
             bios.erase(bio);
         }
         edits.files[changed.file] = std::move(bytes);
+        if (petLook != nullptr) {
+            edits.petLooks.push_back(changed.neighbor);
+        }
     }
     return true;
 }
@@ -600,6 +604,9 @@ std::string Game::saveLot(bool writeLot) {
         readCharactersAgain(rewritten);
         for (const std::int16_t neighbor : edits.faces) {
             lotLife_->faceSaved(neighbor);
+        }
+        for (const std::int16_t neighbor : edits.petLooks) {
+            lotLife_->petLookSaved(neighbor);
         }
         ts2::diag::info(std::format("saved the lot: {} objects, {} of them new, {} left out, {} build records, {} Sim descriptions, {} new character "
                                     "files, {} rewritten character files, {} faces, {} bios, {} inventory archives ({} left out), {} clothes",

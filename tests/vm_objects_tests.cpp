@@ -5808,6 +5808,26 @@ void breedsAreAskedFor() {
     }
 }
 
+void petLooksAreAskedFor() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x3B, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    const auto start = [&] {
+        w.controller->thread = {};
+        w.controller->thread.temps[0] = 41;
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::False);
+    w.world.setAsksPetLook(true);
+    for (const bool changed : {false, true}) {
+        CHECK(start() == Outcome::Sleeping && w.world.petLookAsked() != nullptr && w.world.petLookAsked()->pet == 41);
+        CHECK(vm.resume(*w.controller).outcome == Outcome::Sleeping);
+        w.world.answerPetLook(changed);
+        CHECK(vm.resume(*w.controller).outcome == (changed ? Outcome::True : Outcome::False) && w.world.petLookAsked() == nullptr);
+    }
+}
+
 void cagePetsAreChosen() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({dialog(0x3E, 0x00)}));
@@ -6935,6 +6955,53 @@ void jewelryIsBoughtLikeClothes() {
     const auto* lot = world.inventory(ts2::sim::InventoryKind::Lot, 10);
     CHECK(vm.resume(shopper).outcome == Outcome::True && shopper.thread.temps[0] == 1 && lot->singular.size() == 1);
     CHECK(ts2::sim::readClothingToken(*lot->singular.front())->pieces == std::vector{ring} && ts2::sim::funds(vm.globals) == 951);
+}
+
+// Buy Collar (type 0x36), with its price in the locals. The first local says whether a player owns the shop.
+void collarsAreBoughtAtRack() {
+    const ts2::scenegraph::Link collar{0x0C1FE246, 0x1C050000, 0x77, 0}, other{0x0C1FE246, 0x1C050000, 0x78, 0};
+    MemoryCodeSource code;
+    const Instruction rack = dialog(0x36, 0x00);
+    for (const std::int16_t shop : {0, 1}) {
+        code.add(kObjectGroup, static_cast<std::uint16_t>(0x1000 + shop),
+                 bhav({expr(owner::kLocal, 0, op::kAssign, owner::kLiteral, shop, 1, E), expr(owner::kLocal, 1, op::kAssign, owner::kLiteral, 40, 2, E), rack}, 0, 8));
+    }
+    ts2::sim::World world;
+    const auto hood = twoFamilies();
+    hood->lotNeighborhoods[10] = {};
+    world.setNeighborhood(hood);
+    world.setLotNumber(10);
+    ts2::sim::SimObject& shopper = world.create(kObjectGroup, typed(0x0D000008, ts2::sim::kPersonType));
+    constexpr std::size_t kFamily = 0x3D;
+    shopper.personData[kFamily] = 6;
+    Vm vm(code, {}, &world);
+    ts2::sim::setFunds(vm.globals, 1000);
+    const auto& t = shopper.thread.temps;
+    const auto start = [&](std::uint16_t tree) {
+        shopper.thread = {};
+        shopper.thread.temps[0] = 77;
+        return vm.run(shopper, tree).outcome;
+    };
+    CHECK(start(0x1000) == Outcome::Sleeping);
+    CHECK(vm.resume(shopper).outcome == Outcome::False);
+    world.setAsksBuyClothes(true);
+
+    CHECK(start(0x1000) == Outcome::Sleeping);
+    const auto* asked = world.buyClothesAsked();
+    CHECK(asked != nullptr && asked->collars && !asked->jewelry && !asked->shop && asked->choice.price == 40);
+    world.answerBuyClothes(std::vector{collar, other});
+    CHECK(vm.resume(shopper).outcome == Outcome::True && t[0] == 2 && ts2::sim::funds(vm.globals) == 920);
+    CHECK(world.familyWardrobeHas(6, collar) && world.familyWardrobeHas(6, other));
+
+    CHECK(start(0x1001) == Outcome::Sleeping);
+    asked = world.buyClothesAsked();
+    CHECK(asked != nullptr && asked->collars && asked->shop && asked->choice.price == 40);
+    world.answerBuyClothes(std::vector{collar});
+    const auto* lot = world.inventory(ts2::sim::InventoryKind::Lot, 10);
+    CHECK(vm.resume(shopper).outcome == Outcome::True && t[0] == 1 && lot->singular.size() == 1 && ts2::sim::funds(vm.globals) == 920);
+    CHECK(lot->singular.front()->properties[5] == 3);
+    const auto token = ts2::sim::readClothingToken(*lot->singular.front());
+    CHECK(token->pieces == std::vector{collar} && token->choice.collar);
 }
 
 // Suggest an Outfit (type 0x31) for a shopper, then Generic Sims Call 0x46 at the register. The locals
@@ -8324,6 +8391,7 @@ std::vector<Test> vmObjectTests() {
         {"cheats ask the lot's view to build", buildCheatsAskTheLotsView},
         {"cheats change the lot's type and class", lotCheatsChangeTypeAndClass},
         {"a breed is asked for", breedsAreAskedFor},
+        {"a pet's look is asked for", petLooksAreAskedFor},
         {"a cage pet gets a name", cagePetsAreChosen},
         {"trips keep their household", tripsKeepTheirHousehold},
         {"contests take the best dishes", contestsTakeTheBestDishes},
@@ -8349,6 +8417,7 @@ std::vector<Test> vmObjectTests() {
         {"a shop's clothes cart is kept until paid", shopClothesCartIsKept},
         {"clothes bought on a community lot are paid at once", boughtClothesArePaidAtOnce},
         {"jewelry is bought as clothes are", jewelryIsBoughtLikeClothes},
+        {"collars are bought at a rack", collarsAreBoughtAtRack},
         {"business outfit waits for the answer", businessOutfitWaitsForTheAnswer},
         {"message box waits for a button", messageBoxWaitsForAButton},
         {"texts name households, lots and groups", textsNameHouseholdsLotsAndGroups},

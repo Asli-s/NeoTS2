@@ -244,12 +244,16 @@ std::vector<const CatalogPart*> meshOverlayParts(const OutfitCatalog& catalog, s
 // False, with the look unchanged, when it has no face or the shape none of its age.
 bool wearFaceShape(Assets& assets, SimLook& look, const faceshape::FaceShape& shape, const std::string& name);
 
+// A catalog GUID, kept as 32 hex digits, as files write it: "8-4-4-4-12".
+std::string dashedGuid(const std::string& guid);
+
 // The name the game files a face overlay's Create-A-Sim picture under, whose CRC (hash::crc32) is the
 // picture's instance: "<age><gender>_<family>_<hair tone>", such as "adultmale_<GUID>_<GUID>". The
 // hair tone is that of the family's overlay picked for `hairTone` (zero for overlays of no tone).
+// A pet's name has its species after the gender, such as "adultfemalesmalldog". `species` is a flag.
 // Empty when the catalog has no such overlay.
 std::string overlayPictureName(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const std::string& family,
-                               const std::string& hairTone);
+                               const std::string& hairTone, std::uint32_t species = 1);
 
 // The name a clothing piece's picture has in the game's picture cache for a Sim of `age` and `gender`:
 // the age and gender words, then the piece's group, type and instance as signed decimals, then its

@@ -50,6 +50,13 @@ PortraitCamera portraitCamera(const Transform& place, const std::array<float, 3>
 // `away` moves the camera that many times as far off.
 PortraitCamera simViewCamera(const std::array<float, 3>& head, unsigned width, unsigned height, float turn = 0, float away = 1);
 
+// How a dialog's script sets its Sim view: the view across in radians (twice its kFOV) and whether the
+// eye rises as it comes nearer (its kVerticalOffset).
+struct ViewLens {
+    float across = 0.34906585f;
+    bool rises = true;
+};
+
 // Plan Outfit's Sim view camera for a `width` x `height` view of a Sim at the origin (facing +y) whose
 // posed box has its centre at `centre`. As simViewCamera, it fits a box 1 wide and 2 deep, whatever
 // the Sim's size, from 0.9 of the distance that fits it, and looks level at the centre. The Sim starts
@@ -58,7 +65,7 @@ PortraitCamera simViewCamera(const std::array<float, 3>& head, unsigned width, u
 // With `zoom`, as Plan Business Outfit's camera buttons set it, the eye stands at that part of the
 // distance and rises as it comes nearer, so it ends near the Sim's head.
 PortraitCamera outfitViewCamera(const std::array<float, 3>& centre, unsigned width, unsigned height, float turn = 0,
-                                std::optional<float> zoom = std::nullopt);
+                                std::optional<float> zoom = std::nullopt, const ViewLens& lens = {});
 
 // The pose the Sim view shows a Sim of this age (its look's age flag) in, without "_anim".
 std::string simViewPose(std::uint32_t age);
@@ -101,6 +108,7 @@ struct ViewHair {
 // The same for Plan Outfit's Sim view (see outfitViewCamera), aimed at the centre of the posed Sim's
 // box as the family picture's shadow bounds it. False when the actor has no rig or nothing skinned.
 [[nodiscard]] bool outfitViewShot(const Scene& scene, const Actor& actor, const RigAnimation* pose, unsigned width, unsigned height,
-                                  float turn, ViewHair& hair, PortraitShot& out, std::optional<float> zoom = std::nullopt);
+                                  float turn, ViewHair& hair, PortraitShot& out, std::optional<float> zoom = std::nullopt,
+                                  const ViewLens& lens = {});
 
 } // namespace ts2::scene
