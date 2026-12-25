@@ -5212,6 +5212,24 @@ void songNamesAreAsked() {
     CHECK(vm.resume(*w.controller).outcome == Outcome::True && w.world.songAsked() == nullptr);
 }
 
+void businessInfoIsShown() {
+    MemoryCodeSource code;
+    Instruction ask = dialog(0x2F, 0x00);
+    ask.operands[11] = 1;
+    code.add(kObjectGroup, 0x1000, bhav({expr(owner::kLocal, 1, op::kAssign, owner::kLiteral, 42, 1, 1), ask}, 0, 2));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    const auto start = [&] {
+        w.controller->thread = {};
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping && w.world.businessInfoAsked() == nullptr && vm.resume(*w.controller).outcome == Outcome::True);
+    w.world.setAsksBusinessInfo(true);
+    CHECK(start() == Outcome::Sleeping && w.world.businessInfoAsked() != nullptr && w.world.businessInfoAsked()->lot == 42);
+    w.world.answerBusinessInfo(true);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && w.world.businessInfoAsked() == nullptr);
+}
+
 void contestsTakeTheBestDishes() {
     constexpr std::uint32_t kPlatter = 0x0C1EA2D1, kBowl = 0x4C32DFE0, kInstantMeal = 0xAFD872A2;
     MemoryCodeSource code;
@@ -7256,6 +7274,7 @@ std::vector<Test> vmObjectTests() {
         {"bug boxes show a collection", bugBoxesShowACollection},
         {"synthesizer songs are kept", synthesizerSongsAreKept},
         {"song names are asked", songNamesAreAsked},
+        {"business info is shown", businessInfoIsShown},
         {"contests take the best dishes", contestsTakeTheBestDishes},
         {"spell books list what a witch knows", spellbooksListWhatAWitchKnows},
         {"novels get a plot and a cover", novelsGetAPlotAndACover},

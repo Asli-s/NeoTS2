@@ -775,6 +775,9 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kSpellbook && world().asksSpellbook()) {
         return spellbookDialog(f);
     }
+    if (type == kBusinessInfo && world().asksBusinessInfo()) {
+        return businessInfoDialog(in, f);
+    }
     const bool stocks = type == kStockFridge || type == kStockJuicer;
     if (stocks && world().asksStock()) {
         return stockDialog(in, f);
@@ -1320,6 +1323,21 @@ std::optional<bool> Execution::songDialog(Frame& f) {
         synth_songs::save(world(), neighbor, {**answer, {temps[1], temps[2], temps[3]}, temps[11]});
     }
     return true;
+}
+
+// The business on the lot whose number is in the local that byte 11 names.
+std::optional<bool> Execution::businessInfoDialog(const bhav::Instruction& in, Frame& f) {
+    if (!f.dialogOpen) {
+        const std::size_t local = in.operands[11];
+        world().askBusinessInfo({me().id, local < f.locals.size() ? f.locals[local] : 0});
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    const auto answer = world().takeBusinessInfoAnswer(me().id);
+    if (answer) {
+        f.dialogOpen = false;
+    }
+    return answer;
 }
 
 // The spell book of the neighbor in temp 0.

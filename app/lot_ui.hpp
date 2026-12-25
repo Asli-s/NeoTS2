@@ -205,6 +205,16 @@ public:
     // The roof angle's, with its panel (see BuildPanel::angleTyped).
     BuildPanel& buildPanel() { return buildPanel_; }
     BusinessPanel& businessPanel() { return businessPanel_; }
+    // "Business Information" from a computer: the business panel's pages in a window of their own. False
+    // when the UI script is missing.
+    bool openBusinessWindow();
+    bool businessWindowOpen() const { return businessWindow_ >= 0; }
+    // Shows the business on `lot`. Call it every frame.
+    void updateBusinessWindow(LotLife& life, std::int32_t lot);
+    // Handles a click in the window. True when it closes it.
+    bool businessWindowClicked(int window);
+    void businessWindowMouseAt(int x, int y) { businessPages_.mouseAt(x, y); }
+    void closeBusinessWindow();
     BusinessPerksDialog& businessPerks() { return businessPerks_; }
     const BusinessPerksDialog& businessPerks() const { return businessPerks_; }
     // Gives the business's owner the perks chosen in the open dialog when `accepted`, and closes it.
@@ -557,7 +567,14 @@ private:
     void showBusiness(LotLife& life);
     void placeBusinessPanel();
     void openBusinessPerks(LotLife& life, std::int16_t owner);
-    BusinessPanel::Info businessInfo(LotLife& life, const ts2::business::Business& business, std::int32_t value) const;
+    BusinessPanel::Info businessInfo(LotLife& life, const ts2::business::Business& business, std::int32_t value, std::int32_t lot) const;
+    // The business the information was last worked out from, as that runs a script.
+    struct SeenBusiness {
+        std::optional<ts2::business::Business> business;
+        std::int32_t lot = 0;
+    };
+    // Fills the page of `panel` that is open for the business on `lot`.
+    void fillBusinessPanel(BusinessPanel& panel, SeenBusiness& seen, LotLife& life, const ts2::business::Business& business, std::int32_t lot);
     BusinessPanel::Employee businessEmployee(LotLife& life, const ts2::business::Business& business, std::int16_t neighbor) const;
     // A neighbor's talent badges. Its Sim needn't be on the lot.
     static std::vector<ts2::sim::TalentBadge> talentBadges(LotLife& life, std::int16_t neighbor);
@@ -799,9 +816,9 @@ private:
     BusinessPanel businessPanel_;
     BusinessPerksDialog businessPerks_;
     std::map<int, std::optional<ts2::tga::Pixels>> perkPictures_;  // by perk number
-    // The business the panel's information was last worked out from, as that runs a script.
-    std::optional<ts2::business::Business> businessSeen_;
-    std::int32_t businessLot_ = 0;
+    SeenBusiness businessSeen_, businessPagesSeen_;
+    BusinessPanel businessPages_;  // in the Business Information window
+    int businessWindow_ = -1, modalBeforeBusiness_ = -1;
     QueuePanel queue_;
     std::optional<std::uint32_t> queuePressed_;  // the queue icon the left button went down on
     // The pause button blinks while paused: whether it shows pressed, and since when.

@@ -702,6 +702,9 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
     if (spellbook_.isOpen()) {
         return spellbookEvent(ix, iy);
     }
+    if (lotUi_.businessWindowOpen()) {
+        return businessInfoEvent(ix, iy);
+    }
     if (rack_.isOpen()) {
         return rackEvent(e, ix, iy);
     }

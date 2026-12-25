@@ -1312,6 +1312,7 @@ void Game::updateLotRequests() {
     updateBugBox();
     updateSong();
     updateSpellbook();
+    updateBusinessInfo();
     updateStock();
     updateDestination();
     updateChangeAppearance();

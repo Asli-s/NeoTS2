@@ -94,6 +94,30 @@ void BusinessPanel::attach(ts2::ui::Screen& screen) {
         return;
     }
     screen.setVisible(panel_, false);
+    setUp();
+}
+
+void BusinessPanel::attachIn(ts2::ui::Screen& screen, int window) {
+    screen_ = &screen;
+    panel_ = window;
+    if (panel_ < 0) {
+        return;
+    }
+    inWindow_ = true;
+    page_ = Page::Info;
+    screen.setVisible(panel_, false);
+    setUp();
+}
+
+void BusinessPanel::detach() {
+    if (popup_ >= 0) {
+        screen_->remove(popup_);
+        popup_ = -1;
+    }
+}
+
+void BusinessPanel::setUp() {
+    auto& screen = *screen_;
     for (std::uint32_t i = 0; i < kSummaries; ++i) {
         summaryFormats_[i] = screen.text(screen.find(part(kSummary), kFirstSummary + i));
     }
@@ -188,7 +212,7 @@ void BusinessPanel::tabKey(int tab) {
         return;
     }
     const auto page = static_cast<Page>(tab);
-    page_ = page_ == page ? Page::None : page;
+    page_ = page_ == page && !inWindow_ ? Page::None : page;
     showPage();
 }
 
@@ -262,11 +286,11 @@ bool BusinessPanel::clicked(int window) {
         return false;
     }
     auto& s = *screen_;
-    int top = window;
-    while (s.parent(top) >= 0) {
-        top = s.parent(top);
+    int over = window;
+    while (over >= 0 && over != panel_) {
+        over = s.parent(over);
     }
-    if (top != panel_) {
+    if (over < 0) {
         return false;
     }
     const std::uint32_t id = s.id(window);

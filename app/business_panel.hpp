@@ -28,6 +28,11 @@ public:
 
     // Loads the panel, hidden. Without Open for Business there is no panel, and nothing here does anything.
     void attach(ts2::ui::Screen& screen);
+    // Uses the panel in another window, `window` of its script, which has no strip to collapse and no build
+    // tools. It opens on the information page, and a page always is open.
+    void attachIn(ts2::ui::Screen& screen, int window);
+    // Takes away what is outside the panel. Call it before its window is removed.
+    void detach();
     int window() const { return panel_; }
     void show(bool visible);
     bool shown() const { return shown_; }
@@ -111,6 +116,7 @@ public:
     void forgetSims();
 
 private:
+    void setUp();
     // A page of cards at a time, laid out in the columns and rows its script gives.
     struct Grid {
         int window = -1;
@@ -138,6 +144,7 @@ private:
     ts2::ui::Screen* screen_ = nullptr;
     int panel_ = -1;
     bool shown_ = false, expanded_ = true;
+    bool inWindow_ = false;  // see attachIn
     Page page_ = Page::None;
     std::size_t summary_ = 0;  // 0 rank, 1 value, 2 profit
     // The panel's texts as its script has them, with a %s for what they show.

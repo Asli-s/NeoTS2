@@ -3532,7 +3532,7 @@ const ts2::tga::Pixels* LotUi::badgePicture(LotLife& life, const ts2::sim::Talen
     return objectPicture(life, badge.token, kSide, kSide, static_cast<std::uint32_t>(badge.level));
 }
 
-BusinessPanel::Info LotUi::businessInfo(LotLife& life, const ts2::business::Business& business, std::int32_t value) const {
+BusinessPanel::Info LotUi::businessInfo(LotLife& life, const ts2::business::Business& business, std::int32_t value, std::int32_t lot) const {
     constexpr std::uint32_t kGlobalGroup = 0x7FD46CD0;
     constexpr std::uint16_t kShopConstants = 0x157;
     constexpr std::size_t kHighestRank = 18;
@@ -3545,8 +3545,8 @@ BusinessPanel::Info LotUi::businessInfo(LotLife& life, const ts2::business::Busi
         info.highestRank = (*constants)[kHighestRank];
     }
     // The script leaves the stars still needed in temp 0 and those the customers have in temp 1.
-    const std::array<std::int16_t, 4> lot{static_cast<std::int16_t>(sim.world().lotNumber().value_or(0)), 0, 0, 0};
-    if (const auto temps = sim.askGlobalTree("CT - Shop Rank Values", lot)) {
+    const std::array<std::int16_t, 4> args{static_cast<std::int16_t>(lot), 0, 0, 0};
+    if (const auto temps = sim.askGlobalTree("CT - Shop Rank Values", args)) {
         info.stars = {(*temps)[1], (*temps)[0]};
     }
     return info;
@@ -3644,53 +3644,7 @@ void LotUi::showBusiness(LotLife& life) {
         businessPanel_.showBuildTools(tool_ == Tool::ForSale && buyOrBuild(),
                                       ts2::sim::shop::percentOverCost(life.shopPrices(), businessPanel_.priceLevel(), business->wholesaleMultiplier));
     }
-    if (page == Page::CashFlow) {
-        businessPanel_.showCashFlow(*business);
-    }
-    if (page == Page::Info && (businessSeen_ != *business || businessLot_ != world.lotNumber())) {
-        // The script could change the business, so what it was asked about is kept.
-        businessSeen_ = *business;
-        businessLot_ = *world.lotNumber();
-        businessPanel_.showInfo(businessInfo(life, *businessSeen_, value));
-    }
-    if (page != Page::Customers && page != Page::Employees) {
-        return;
-    }
-    const auto onLot = [&](std::int16_t neighbor) {
-        const auto* person = world.find(world.neighborData(neighbor, 0).value_or(0));
-        return person != nullptr && person->tile.has_value();
-    };
-    const bool customers = page == Page::Customers;
-    std::vector<std::int16_t> neighbors;
-    if (customers) {
-        for (const auto& [neighbor, customer] : business->customers) {
-            neighbors.push_back(neighbor);
-        }
-    } else {
-        for (const auto& [neighbor, employee] : business->employees) {
-            neighbors.push_back(neighbor);
-        }
-    }
-    std::vector<BusinessPanel::Card> cards;
-    for (const std::int16_t neighbor : ts2::business::panelOrder(std::move(neighbors), onLot)) {
-        const std::int32_t stars = customers ? business->customers.at(neighbor).loyaltyStars : 0;
-        cards.push_back({neighbor, onLot(neighbor), tracked_ != 0 && world.neighborData(neighbor, 0) == tracked_, stars});
-    }
-    BusinessPanel::Looks looks;
-    looks.name = [&](std::int16_t neighbor) {
-        const auto name = life.neighborName(neighbor);
-        return name ? app::fullName(name->first, name->last) : std::string();
-    };
-    looks.picture = [&](std::int16_t neighbor) { return targetPicture(customers ? customerPictures_ : employeePictures_, life, neighbor); };
-    if (customers) {
-        businessPanel_.showCustomers(std::move(cards), looks);
-        return;
-    }
-    businessPanel_.showEmployees(std::move(cards), looks);
-    if (const auto employee = businessPanel_.employee()) {
-        businessPanel_.showEmployee(businessEmployee(life, *business, *employee),
-                                    [&](const ts2::sim::TalentBadge& badge) { return badgePicture(life, badge); });
-    }
+    fillBusinessPanel(businessPanel_, businessSeen_, life, *business, world.lotNumber().value_or(0));
 }
 
 // The family friends a job's promotion counts. Those the Sim has are its family friends and its
@@ -3938,7 +3892,7 @@ void LotUi::showHousehold(std::vector<Skewer::Member> members) {
     relationshipPictures_.clear();
     customerPictures_.clear();
     employeePictures_.clear();
-    businessSeen_.reset();
+    businessSeen_ = {};
     businessPanel_.forgetSims();
     phoneBookPortraits_.clear();
     memoryPortraits_.clear();

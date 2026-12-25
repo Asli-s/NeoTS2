@@ -2231,6 +2231,18 @@ public:
     const SongRequest* songAsked() const { return songs_.shown(); }
     void answerSong(std::optional<std::string> name) { songs_.answer(std::move(name)); }
     std::optional<std::optional<std::string>> takeSongAnswer(std::int16_t asker) { return songs_.take(asker, std::nullopt); }
+    // The business on a lot (Dialog type 0x2F). Asking and the order of requests work as for the phone
+    // book. With asking off the dialog waits a tick and is true.
+    struct BusinessInfoRequest {
+        std::int16_t asker = 0;
+        std::int32_t lot = 0;
+    };
+    void setAsksBusinessInfo(bool asks) { asksBusinessInfo_ = asks; }
+    bool asksBusinessInfo() const { return asksBusinessInfo_; }
+    void askBusinessInfo(BusinessInfoRequest request) { businessInfos_.ask(request); }
+    const BusinessInfoRequest* businessInfoAsked() const { return businessInfos_.shown(); }
+    void answerBusinessInfo(bool accepted) { businessInfos_.answer(accepted); }
+    std::optional<bool> takeBusinessInfoAnswer(std::int16_t asker) { return businessInfos_.take(asker, false); }
     // A witch's spell book (Dialog type 0x55). Asking and the order of requests work as for the phone
     // book. With asking off the dialog waits a tick and is true.
     struct SpellbookRequest {
@@ -3165,6 +3177,8 @@ private:
     bool asksSong_ = false;
     DialogQueue<SpellbookRequest, bool> spellbooks_;
     bool asksSpellbook_ = false;
+    DialogQueue<BusinessInfoRequest, bool> businessInfos_;
+    bool asksBusinessInfo_ = false;
     DialogQueue<StockRequest, std::optional<StockAnswer>> stocks_;
     bool asksStock_ = false;
     DialogQueue<SimPickerRequest, std::optional<std::vector<std::int16_t>>> simPickers_;  // answers: none for Cancel
