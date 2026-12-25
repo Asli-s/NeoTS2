@@ -443,6 +443,12 @@ private:
     bool spellbookEvent(int x, int y);
     void closeSpellbook();
     // The Business Information window of a computer. The lot stays paused while it is open.
+    void updateSnapshot();
+    bool snapshotKey(const ts2::platform::Event& e);
+    std::optional<ts2::sim::World::Snapshot> takeSnapshot(const std::string& material);
+    std::optional<ts2::sim::World::Snapshot> makeSnapshot(const std::string& material, const ts2::tga::Pixels& image);
+    std::optional<ts2::tga::Pixels> portraitOf(std::uint32_t guid);
+    void closeSnapshot();
     void updateBusinessInfo();
     bool businessInfoEvent(int x, int y);
     void closeBusinessInfo();
@@ -1584,6 +1590,7 @@ private:
     std::optional<bool> pausedBeforeNaming_;
     app::NovelDialog novel_;
     std::optional<bool> pausedBeforeNovel_;
+    int viewfinder_ = -1;  // the window a snapshot is framed in
     app::BugBoxDialog bugBox_;
     std::optional<bool> pausedBeforeBugBox_;
     app::SongDialog song_;

@@ -278,7 +278,8 @@ constexpr std::uint8_t kMaterialIndexInTemp0 = 0x10;
 constexpr std::uint8_t kMeshGroupIndexInTemp1 = 0x20;
 constexpr std::uint8_t kMeshGroupGlobal = 0x40;
 constexpr std::uint8_t kMeshGroupSemiGlobal = 0x80;
-constexpr std::uint8_t kMaterialIsTvChannel = 0x01;  // byte 13
+// Byte 13.
+constexpr std::uint8_t kMaterialIsTvChannel = 0x01, kMaterialSnapshot = 0x02, kMaterialPortrait = 0x04, kMaterialPainting = 0x08;
 // The motives Find 5 Worst Motives sorts, whatever its search type: energy, comfort, hunger, hygiene,
 // bladder, environment, social, fun.
 constexpr std::array<std::uint8_t, 8> kWorstMotiveCandidates{5, 6, 7, 8, 9, 0x0D, 0x0E, 0x0F};
@@ -900,7 +901,10 @@ public:
     std::int32_t sleepTicks(const bhav::Instruction& in, Frame& f);
     bool removeObject(const bhav::Instruction& in);
     bool changeLight(const bhav::Instruction& in, Frame& f);
-    bool changeMaterial(const bhav::Instruction& in, Frame& f);
+    std::optional<bool> changeMaterial(const bhav::Instruction& in, Frame& f);
+    std::optional<bool> takeSnapshot(const std::string& base, Frame& f);
+    std::optional<bool> takePicture(World::SnapshotRequest request, Frame& f);
+    std::uint32_t portraitWanted();
     bool soundEvent(const bhav::Instruction& in, Frame& f);
     std::optional<bool> dialog(const bhav::Instruction& in, Frame& f);
     std::optional<bool> babyNameDialog(Frame& f);

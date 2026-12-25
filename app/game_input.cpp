@@ -1525,7 +1525,7 @@ bool Game::questionKey(const pf::Event& e) {
 
 void Game::keyPressed(const pf::Event& e, const std::optional<ts2::ui::Accelerators::Binding>& binding) {
     const std::uint32_t command = binding ? binding->command : 0;
-    if (questionKey(e)) {
+    if (questionKey(e) || snapshotKey(e)) {
         return;
     }
     if (inNeighborhood_ && !e.repeat && command == app::command::kCancel &&

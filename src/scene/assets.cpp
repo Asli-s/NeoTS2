@@ -194,8 +194,33 @@ void Assets::addDownloads() {
     }
 }
 
+void Assets::addLotPicture(const content::LotPicture& picture) {
+    constexpr std::size_t kMost = 256;
+    const std::lock_guard lock(mutex_);
+    std::erase_if(lotPictures_, [&](const content::LotPicture& p) { return p.name == picture.name; });
+    if (lotPictures_.size() >= kMost) {
+        lotPictures_.erase(lotPictures_.begin());
+    }
+    lotPictures_.push_back(picture);
+}
+
+bool Assets::hasLotPicture(const std::string& name) const {
+    const std::lock_guard lock(mutex_);
+    return std::ranges::any_of(lotPictures_, [&](const content::LotPicture& p) { return p.name == name; });
+}
+
 std::optional<std::vector<std::uint8_t>> Assets::byName(std::uint32_t type, const std::string& name) {
     const std::lock_guard lock(mutex_);
+    // A lot's own picture, whose material names its texture without a group.
+    if (!lotPictures_.empty() && (type == kTxmt || type == kTxtr)) {
+        const std::string_view ofLot = content::lotPictureName(name);
+        const std::string_view own = ofLot.empty() ? std::string_view(name) : ofLot;
+        for (const content::LotPicture& p : lotPictures_) {
+            if (own.size() == p.name.size() + 5 && own.starts_with(p.name)) {
+                return type == kTxmt ? p.material : p.texture;
+            }
+        }
+    }
     // A group named as "#0x...!" or "##0x...!", the form most custom content uses. What follows the
     // first '!' is the name, even when it names another group itself.
     const std::size_t digits = name.starts_with("##0x") ? 4 : name.starts_with("#0x") ? 3 : 0;

@@ -200,12 +200,22 @@ bool Execution::changeLight(const bhav::Instruction& in, Frame& f) {
 //   byte 8, 9-10 the source object whose tables flags 0x01 and 0x08 read, else the tree owner's (an
 //               own material is looked up in the recolor first, see materialNames)
 //   byte 13     0x01 a TV channel: the object is tuned to the station the material names (see
-//               TvLinks). Without it the object leaves its station. 0x02-0x20 snapshot,
-//               portrait and painting modes, not done yet
+//               TvLinks). Without it the object leaves its station.
+//               0x02 a picture the player takes, its material a copy of entry 1 of the source object's
+//               string table 0x88. The viewfinder's frame is that of temp 2 (1 tall, 2 square, 3 wide,
+//               else tall). Then temp 2 is 1 and temps 4 and 5 hold the low and high half of the
+//               picture's number, or temp 2 is 0 and nothing changes when the player gives up.
+//               0x08 the picture whose number temps 4 and 5 hold.
+//               0x04 the portrait of the neighbor in temp 0, or of the GUID in temps 0 and 1 when temp
+//               1 isn't 0 (an object's gives its catalog picture). Temps 2, 4 and 5 are set as with
+//               0x02. Without a picture nothing changes.
+//               0x10 a photo booth's picture and 0x20 a picture kept as a file are not done yet, nor
+//               are temp 3's camera effects with 0x02 and a newly posed portrait (0x04 with temp 2 of 1)
 // A missing or empty mesh group name means the whole model. Always true.
-bool Execution::changeMaterial(const bhav::Instruction& in, Frame& f) {
+std::optional<bool> Execution::changeMaterial(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
-    if (o[13] & ~kMaterialIsTvChannel) {
+    const auto picture = static_cast<std::uint8_t>(o[13] & ~kMaterialIsTvChannel);
+    if (picture != 0 && picture != kMaterialSnapshot && picture != kMaterialPortrait && picture != kMaterialPainting) {
         throw Stop{Outcome::Unsupported, "Change Material mode " + hex(o[13], 2) + " not implemented", ""};
     }
     const std::uint8_t flags = o[2];
@@ -240,7 +250,27 @@ bool Execution::changeMaterial(const bhav::Instruction& in, Frame& f) {
     const std::size_t materialIndex = (flags & kMaterialIndexInTemp0) ? static_cast<std::uint16_t>(thread_.temps[0])
                                                                       : static_cast<std::size_t>(o[0] | o[1] << 8);
     std::string material;
-    if (!(flags & (kMaterialGlobal | kMaterialSemiGlobal))) {
+    const auto pictureNumber = [&] { return static_cast<std::uint32_t>(static_cast<std::uint16_t>(thread_.temps[5])) << 16 | static_cast<std::uint16_t>(thread_.temps[4]); };
+    if (picture == kMaterialSnapshot) {
+        const std::string base = name(sourceGroup(true), false, false, kMaterialNameTable, 1);
+        if (base.empty()) {
+            throw Stop{Outcome::Error, "Missing Material / Mesh Group Name", "1"};
+        }
+        const auto taken = takeSnapshot(base, f);
+        if (!taken || !*taken) {
+            return taken ? std::optional<bool>(true) : std::nullopt;
+        }
+    } else if (picture == kMaterialPortrait) {
+        const std::uint32_t of = f.dialogOpen ? 0 : portraitWanted();
+        const auto taken = f.dialogOpen || of != 0 ? takePicture({.asker = me().id, .material = name(sourceGroup(true), false, false, kMaterialNameTable, 1), .portraitOf = of}, f)
+                                   : std::optional<bool>(false);
+        if (!taken || !*taken) {
+            return taken ? std::optional<bool>(true) : std::nullopt;
+        }
+    }
+    if (picture != 0) {
+        material = content::lotPictureMaterial(content::paintingName(pictureNumber()));
+    } else if (!(flags & (kMaterialGlobal | kMaterialSemiGlobal))) {
         const SimObject* recolored = (flags & kMaterialFromSource)
                                          ? world().find(read(o[8], static_cast<std::uint16_t>(o[9] | o[10] << 8), f))
                                          : target;
@@ -266,6 +296,58 @@ bool Execution::changeMaterial(const bhav::Instruction& in, Frame& f) {
         world().tvLinks().leave(*target);
     }
     setMaterial(*target, {meshGroup, material});
+    return true;
+}
+
+// Whether the player took the picture, once the viewfinder has closed.
+std::optional<bool> Execution::takeSnapshot(const std::string& base, Frame& f) {
+    using Frames = World::SnapshotRequest::Frame;
+    auto& temps = thread_.temps;
+    const auto taken = takePicture({me().id, temps[2] == 2 ? Frames::Square : temps[2] == 3 ? Frames::Wide : Frames::Tall, base}, f);
+    if (taken && !*taken) {
+        temps[2] = 0;
+    }
+    return taken;
+}
+
+// The GUID whose portrait a Change Material shows: the neighbor's in temp 0, or the one temps 0 and
+// 1 hold when temp 1 isn't 0. Nothing (0) for one that isn't known here. Another object's has to be
+// on the lot.
+std::uint32_t Execution::portraitWanted() {
+    const auto& temps = thread_.temps;
+    const std::uint32_t guid = temps[1] == 0 ? world().neighborGuid(temps[0]).value_or(0)
+                                             : static_cast<std::uint32_t>(static_cast<std::uint16_t>(temps[1])) << 16 | static_cast<std::uint16_t>(temps[0]);
+    const bool neighbor = guid != 0 && world().neighborIdWithGuid(guid) != 0;
+    if (neighbor && temps[2] == 1) {
+        throw Stop{Outcome::Unsupported, "Change Material's newly posed portrait is not implemented", ""};
+    }
+    return neighbor || (guid != 0 && world().firstWithGuid(guid, false) != 0) ? guid : 0;
+}
+
+// Asks for the picture and waits. Once there it is kept with the lot, with its number in temps 4 and
+// 5 and temp 2 set to 1. False without one.
+std::optional<bool> Execution::takePicture(World::SnapshotRequest request, Frame& f) {
+    auto& temps = thread_.temps;
+    if (!f.dialogOpen) {
+        if (!world().asksSnapshot()) {
+            return false;
+        }
+        world().askSnapshot(std::move(request));
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    auto answer = world().takeSnapshotAnswer(me().id);
+    if (!answer) {
+        return std::nullopt;
+    }
+    f.dialogOpen = false;
+    if (!*answer) {
+        return false;
+    }
+    temps[2] = 1;
+    temps[4] = static_cast<std::int16_t>((*answer)->number & 0xFFFF);
+    temps[5] = static_cast<std::int16_t>((*answer)->number >> 16);
+    world().addLotPicture(std::move((*answer)->picture));
     return true;
 }
 

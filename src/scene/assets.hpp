@@ -4,6 +4,7 @@
 #include "content/cliff_paint.hpp"
 #include "content/paint_brush.hpp"
 #include "content/lighting.hpp"
+#include "content/lot_pictures.hpp"
 #include "content/seabed_paint.hpp"
 #include "content/user_props.hpp"
 #include "scene/terrain_water.hpp"
@@ -127,6 +128,11 @@ public:
     // looked up again in the game's group 0x1C0532FA, so custom content may name a texture a
     // replacement holds there under its own group.
     [[nodiscard]] std::optional<std::vector<std::uint8_t>> textureByName(const std::string& name);
+
+    // Keeps a picture made on a lot, whose material and texture byName then finds. Past a limit the
+    // oldest go, as what shows them has its own copy by then.
+    void addLotPicture(const content::LotPicture& picture);
+    [[nodiscard]] bool hasLotPicture(const std::string& name) const;
 
     // Makes a Sim's character file (Neighborhoods/<hood>/Characters/*.package) the one in use. Its
     // resources are indexed under the file's own group on first use. An empty path stops using one.
@@ -323,6 +329,7 @@ private:
     void readBundleMaterialNames(const std::filesystem::path& path);
     void readCatalog();
 
+    std::vector<content::LotPicture> lotPictures_;
     content::ResourceIndex models_;    // Res/Sims3D and Res/3D packages
     content::ResourceIndex objects_;   // objects packages
     content::ResourceIndex catalog_;   // Catalog/Patterns packages

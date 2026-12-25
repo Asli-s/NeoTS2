@@ -82,6 +82,7 @@ public:
     [[nodiscard]] bool draw(const Camera& camera) override;
     [[nodiscard]] bool deviceLost() const override { return deviceLost_; }
     [[nodiscard]] bool drawToFile(const Camera& camera, unsigned width, unsigned height, const std::filesystem::path& path) override;
+    [[nodiscard]] std::optional<scene::Image> drawViewToImage(const Camera& camera, unsigned width, unsigned height) override;
     [[nodiscard]] std::optional<scene::Image> drawInstancesToImage(const Camera& camera, unsigned width, unsigned height,
                                                                    std::optional<scene::ObjectLighting> lighting, bool gameAlpha = false) override;
     [[nodiscard]] bool makePreparedLevels(Prepared& scene, std::size_t textures) override;

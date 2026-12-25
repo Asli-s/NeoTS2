@@ -142,7 +142,6 @@ bool Execution::primitive(const bhav::Instruction& in, Frame& f) {
     case kFindWorstMotivesOpcode: return findWorstMotives(in);
     case kTestSimInteractingWithOpcode: return testSimInteractingWith();
     case kFollowSimOpcode:        return followSim();
-    case kChangeMaterialOpcode:   return changeMaterial(in, f);
     case kSoundEventOpcode:       return soundEvent(in, f);
     case kRayTraceOpcode:         return rayTrace(in, f);
     case kUiEffectOpcode:         return uiEffect(in, f);
@@ -1121,6 +1120,8 @@ Vm::RunState::Next Vm::RunState::step() {
         return branchOrWait(ex_.dialog(in, f));
     case kCameraControlOpcode:
         return branchOrWait(ex_.cameraControl(in, f));
+    case kChangeMaterialOpcode:
+        return branchOrWait(ex_.changeMaterial(in, f));
     case kAnimateSimOpcode:
         return branchOrWait(ex_.animateSim(in, f));
     case kMakeNewCharacterOpcode:

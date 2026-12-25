@@ -1313,6 +1313,7 @@ void Game::updateLotRequests() {
     updateSong();
     updateSpellbook();
     updateBusinessInfo();
+    updateSnapshot();
     updateStock();
     updateDestination();
     updateChangeAppearance();

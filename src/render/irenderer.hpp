@@ -141,6 +141,8 @@ public:
 
     // Draws one frame off-screen and saves it as a PNG.
     [[nodiscard]] virtual bool drawToFile(const Camera& camera, unsigned width, unsigned height, const std::filesystem::path& path) = 0;
+    // The same frame without the UI, as a picture (rows from the top). Nullopt when it can't be drawn.
+    [[nodiscard]] virtual std::optional<scene::Image> drawViewToImage(const Camera& camera, unsigned width, unsigned height) = 0;
     // Draws only the shown instances off-screen over a clear (transparent) background, without the
     // sky, ground, water or sprites, and returns the picture (rows from the top). Everything is lit
     // by `lighting` (Sim portraits), or without it as the scene is (lot imposter pictures). With

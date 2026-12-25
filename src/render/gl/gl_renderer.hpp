@@ -45,6 +45,7 @@ public:
     void dropInset() override;
     [[nodiscard]] bool draw(const Camera& camera) override;
     [[nodiscard]] bool drawToFile(const Camera& camera, unsigned width, unsigned height, const std::filesystem::path& path) override;
+    [[nodiscard]] std::optional<scene::Image> drawViewToImage(const Camera& camera, unsigned width, unsigned height) override;
     [[nodiscard]] std::optional<scene::Image> drawInstancesToImage(const Camera& camera, unsigned width, unsigned height,
                                                                    std::optional<scene::ObjectLighting> lighting, bool gameAlpha = false) override;
     std::string backend() const override { return "opengl"; }

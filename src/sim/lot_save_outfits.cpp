@@ -1,3 +1,4 @@
+#include "formats/hash.hpp"
 #include "formats/propset.hpp"
 #include "formats/reference_list.hpp"
 #include "sim/lot_save_detail.hpp"
@@ -95,6 +96,18 @@ std::vector<propset::Property> outfitProperties(const content::LotOutfit& outfit
         }
     }
     return out;
+}
+
+void writeLotPictures(SaveState& save) {
+    constexpr std::uint32_t kMaterial = 0x49596978, kTexture = 0x1C4A276C;
+    const auto putNamed = [&](std::uint32_t type, const std::string& name, const std::vector<std::uint8_t>& body) {
+        const hash::ScenegraphKey key = hash::scenegraphKey(name);
+        put(save, {type, kGroup, key.instance, key.instanceHigh}, body);
+    };
+    for (const content::LotPicture& picture : save.world.lotPictures()) {
+        putNamed(kTexture, picture.name + "_txtr", picture.texture);
+        putNamed(kMaterial, picture.name + "_txmt", picture.material);
+    }
 }
 
 void writeLotOutfits(SaveState& save) {

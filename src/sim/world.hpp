@@ -1,6 +1,7 @@
 #pragma once
 
 #include "content/lot_outfits.hpp"
+#include "content/lot_pictures.hpp"
 #include "content/price_levels.hpp"
 #include "content/purchase_amount.hpp"
 #include "content/wants.hpp"
@@ -2243,6 +2244,30 @@ public:
     const BusinessInfoRequest* businessInfoAsked() const { return businessInfos_.shown(); }
     void answerBusinessInfo(bool accepted) { businessInfos_.answer(accepted); }
     std::optional<bool> takeBusinessInfoAnswer(std::int16_t asker) { return businessInfos_.take(asker, false); }
+    // The viewfinder a picture is framed in (Change Material's snapshot mode). Asking and the order of
+    // requests work as for the phone book. With asking off it counts as cancelled.
+    struct SnapshotRequest {
+        enum class Frame { Tall, Square, Wide };
+        std::int16_t asker = 0;
+        Frame frame = Frame::Tall;
+        std::string material;  // the one the picture's material is a copy of
+        // Not 0: nobody frames anything, the picture is the portrait of the Sim with this GUID or the
+        // catalog picture of the object type.
+        std::uint32_t portraitOf = 0;
+    };
+    struct Snapshot {
+        std::uint32_t number = 0;  // the one in the picture's name
+        content::LotPicture picture;
+    };
+    void setAsksSnapshot(bool asks) { asksSnapshot_ = asks; }
+    bool asksSnapshot() const { return asksSnapshot_; }
+    void askSnapshot(SnapshotRequest request) { snapshots_.ask(std::move(request)); }
+    const SnapshotRequest* snapshotAsked() const { return snapshots_.shown(); }
+    void answerSnapshot(std::optional<Snapshot> taken) { snapshots_.answer(std::move(taken)); }
+    std::optional<std::optional<Snapshot>> takeSnapshotAnswer(std::int16_t asker) { return snapshots_.take(asker, std::nullopt); }
+    // The pictures made on the lot since it loaded, which its next save adds to its package.
+    void addLotPicture(content::LotPicture picture) { lotPictures_.push_back(std::move(picture)); }
+    const std::vector<content::LotPicture>& lotPictures() const { return lotPictures_; }
     // A witch's spell book (Dialog type 0x55). Asking and the order of requests work as for the phone
     // book. With asking off the dialog waits a tick and is true.
     struct SpellbookRequest {
@@ -3175,6 +3200,9 @@ private:
     bool asksBugBox_ = false;
     DialogQueue<SongRequest, std::optional<std::string>> songs_;
     bool asksSong_ = false;
+    DialogQueue<SnapshotRequest, std::optional<Snapshot>> snapshots_;
+    bool asksSnapshot_ = false;
+    std::vector<content::LotPicture> lotPictures_;
     DialogQueue<SpellbookRequest, bool> spellbooks_;
     bool asksSpellbook_ = false;
     DialogQueue<BusinessInfoRequest, bool> businessInfos_;

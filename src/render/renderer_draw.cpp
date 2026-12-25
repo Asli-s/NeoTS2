@@ -259,6 +259,17 @@ bool SdlGpuRenderer::drawToFile(const Camera& camera, unsigned width, unsigned h
     return saved;
 }
 
+std::optional<scene::Image> SdlGpuRenderer::drawViewToImage(const Camera& camera, unsigned width, unsigned height) {
+    struct WithoutSprites {
+        std::vector<Sprite>& sprites;
+        std::vector<Sprite> kept = std::exchange(sprites, {});
+        ~WithoutSprites() { sprites = std::move(kept); }
+    } without{sprites_};
+    scene::Image image;
+    const bool drawn = drawOffscreen(camera, width, height, image);
+    return drawn ? std::optional<scene::Image>(std::move(image)) : std::nullopt;
+}
+
 std::optional<scene::Image> SdlGpuRenderer::drawInstancesToImage(const Camera& camera, unsigned width, unsigned height,
                                                            std::optional<scene::ObjectLighting> lighting, bool gameAlpha) {
     // Back to the scene's own drawing afterwards, even if drawing throws.

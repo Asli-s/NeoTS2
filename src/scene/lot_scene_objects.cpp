@@ -2,9 +2,11 @@
 // their Sims' hands.
 #include "scene/lot_scene_builder.hpp"
 
+#include "content/lot_pictures.hpp"
 #include "content/neighborhood.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
+#include "formats/hash.hpp"
 #include "formats/objd.hpp"
 #include "formats/resource_types.hpp"
 #include "scene/object_lights.hpp"
@@ -48,12 +50,38 @@ std::string defaultModel(Assets& assets, const content::LotObject& object) {
 
 void LotSceneBuilder::placeObjects() {
     dbpf::Package package{path_};
+    constexpr std::uint32_t kMaterial = 0x49596978, kTexture = 0x1C4A276C;
     std::map<std::uint32_t, const dbpf::IndexEntry*> sceneRecords;
+    std::map<std::array<std::uint32_t, 3>, const dbpf::IndexEntry*> pictureParts;
     for (const auto& e : package.entries()) {
         if (e.key.type == types::kSceneObject) {
             sceneRecords[e.key.instance] = &e;
+        } else if (e.key.type == kMaterial || e.key.type == kTexture) {
+            pictureParts[{e.key.type, e.key.instance, e.key.instanceHigh}] = &e;
         }
     }
+    // The pictures made on the lot (paintings, photos) that `overrides` show.
+    const auto readPictures = [&](const std::vector<scenegraph::MaterialOverride>& overrides) {
+        for (const auto& o : overrides) {
+            const std::string name(content::lotPictureName(o.material));
+            if (name.empty() || assets_.hasLotPicture(name)) {
+                continue;
+            }
+            const auto part = [&](std::uint32_t type, const char* ending) {
+                const auto key = hash::scenegraphKey(name + ending);
+                const auto found = pictureParts.find({type, key.instance, key.instanceHigh});
+                return found != pictureParts.end() ? package.read(*found->second) : std::vector<std::uint8_t>{};
+            };
+            try {
+                content::LotPicture picture{name, part(kMaterial, "_txmt"), part(kTexture, "_txtr")};
+                if (!picture.material.empty() && !picture.texture.empty()) {
+                    assets_.addLotPicture(picture);
+                }
+            } catch (const std::exception& ex) {
+                diag::warnOnce(std::string("lot: a picture that can't be read is left out: ") + ex.what());
+            }
+        }
+    };
     std::map<std::uint32_t, std::size_t> byId;
     // A multi-tile object's other parts, which draw nothing, by id.
     std::map<std::uint32_t, const content::LotObject*> parts;
@@ -106,7 +134,6 @@ void LotSceneBuilder::placeObjects() {
         // scene record's, as the game sets it again when the lot loads. A counter top's hole mask
         // from the scene record goes with it. A sink saved dirty in its scene record but cleaned
         // since shows clean.
-        constexpr std::uint32_t kMaterial = 0x49596978;
         std::vector<scenegraph::MaterialOverride> chosen;
         if (object.state.tail) {
             for (const auto& m : object.state.tail->materials) {
@@ -117,6 +144,7 @@ void LotSceneBuilder::placeObjects() {
             }
         }
         so.overrides.insert(so.overrides.end(), chosen.begin(), chosen.end());
+        readPictures(so.overrides);
         // The lot may have been saved in another season.
         const bool sheltered = reach && !reach->unsheltered(h.value1 - 1, x, y);
         so.model = b_.seasonModel(so.model, sheltered);

@@ -1036,6 +1036,9 @@ public:
     // The family picture's stage seen from camera `camera`. Nullopt when the game's files can't give it.
     std::optional<ts2::scene::FamilyPictureStage> familyPictureStage(const std::string& camera);
 
+    // The instances that draw the plumbobs, which pictures leave out.
+    std::vector<std::size_t> plumbobInstances(const ts2::scene::Scene& scene) const;
+
 private:
     // Adds `change` to the funds for something bought or sold back, unless in free build.
     void changeFunds(std::int64_t change) {

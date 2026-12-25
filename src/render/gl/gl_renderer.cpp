@@ -240,6 +240,17 @@ bool GlRenderer::drawToFile(const Camera& camera, unsigned width, unsigned heigh
     return platform::savePng(path, image.rgba.data(), width, height);
 }
 
+std::optional<scene::Image> GlRenderer::drawViewToImage(const Camera& camera, unsigned width, unsigned height) {
+    struct WithoutSprites {
+        std::vector<Sprite>& sprites;
+        std::vector<Sprite> kept = std::exchange(sprites, {});
+        ~WithoutSprites() { sprites = std::move(kept); }
+    } without{sprites_};
+    scene::Image image;
+    const bool drawn = drawOffscreen(camera, width, height, image);
+    return drawn ? std::optional<scene::Image>(std::move(image)) : std::nullopt;
+}
+
 std::optional<scene::Image> GlRenderer::drawInstancesToImage(const Camera& camera, unsigned width, unsigned height,
                                                              std::optional<scene::ObjectLighting> lighting, bool gameAlpha) {
     // Back to the scene's own drawing afterwards, even if drawing throws.

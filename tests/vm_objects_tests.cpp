@@ -1,9 +1,13 @@
 // Primitives that find, make, compare and remove objects, neighbors and relationships.
 #include "content/building_value.hpp"
+#include "content/lot_pictures.hpp"
 #include "content/trip_booking.hpp"
 #include "content/vacation_mementos.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/hash.hpp"
 #include "formats/qfs.hpp"
+#include "formats/rcol.hpp"
+#include "formats/scenegraph.hpp"
 #include "sim/lot_clearing.hpp"
 #include "sim/forget_object.hpp"
 #include "sim/global_objects.hpp"
@@ -3783,7 +3787,7 @@ void changeMaterialNamesAMaterialForAMeshGroup() {
     CHECK(run(changeMaterial(0, 0, 0, 99)) == Outcome::Error);              // no such target
     CHECK(run(changeMaterial(0, 0x08, 0, 3, 99)) == Outcome::Error);        // no such source
     Instruction snapshot = changeMaterial(0, 0, 0, 3);
-    snapshot.operands[13] = 0x02;
+    snapshot.operands[13] = 0x10;
     CHECK(run(snapshot) == Outcome::Unsupported);
     w.world.find(3)->materialNames = {"", "", "metal_recolor"};             // the target's recolor first
     CHECK(run(changeMaterial(1, 0, 0, 3)) == Outcome::True);
@@ -5228,6 +5232,109 @@ void businessInfoIsShown() {
     CHECK(start() == Outcome::Sleeping && w.world.businessInfoAsked() != nullptr && w.world.businessInfoAsked()->lot == 42);
     w.world.answerBusinessInfo(true);
     CHECK(vm.resume(*w.controller).outcome == Outcome::True && w.world.businessInfoAsked() == nullptr);
+}
+
+std::vector<std::uint8_t> easelMaterial() {
+    ts2::rcol::Material material;
+    material.header = {"cMaterialDefinition", 0x49596978, 11};
+    material.name.header = {"cSGResource", 0, 2};
+    material.name.name = "##0x1c050000!easel_02_txmt";
+    material.description = "easel_02";
+    material.type = "StandardMaterial";
+    material.properties = {{"stdMatDiffCoef", "0.8,0.8,0.8"}, {"stdMatBaseTextureName", "canvas"}};
+    ts2::rcol::Resource r;
+    r.blocks = {material};
+    r.blockTypes = {0x49596978};
+    return ts2::rcol::write(r);
+}
+
+void lotPicturesAreMadeAndSaved() {
+    using namespace ts2::content;
+    CHECK(lotPictureName("#0x6f00427b!painting_edf4e80b") == "painting_edf4e80b" && lotPictureName("##0x6F00427b!a") == "a");
+    CHECK(lotPictureName("##0x1c050000!easel").empty() && lotPictureName("easel").empty() && lotPictureName("#0x6!x").empty() && lotPictureName("").empty());
+    CHECK(paintingName(0xF7A1A1A) == "painting_0f7a1a1a" && lotPictureName(lotPictureMaterial("painting_1")) == "painting_1");
+    ts2::tga::Pixels image{2, 1, {1, 2, 3, 255, 4, 5, 6, 255}};
+    const auto throws = [](const auto& make) {
+        try {
+            make();
+            return false;
+        } catch (const std::exception&) {
+            return true;
+        }
+    };
+    const LotPicture made = makeLotPicture("painting_0f7a1a1a", easelMaterial(), image);
+    const auto material = ts2::scenegraph::parseMaterial(made.material);
+    CHECK(material.properties.at("stdMatBaseTextureName") == made.name && material.properties.at("stdMatDiffCoef") == "0.8,0.8,0.8" &&
+          material.properties.at("kRemoveFromSegmentWhenUnused") == "true" && material.description == made.name);
+    const auto texture = ts2::scenegraph::parseImage(made.texture);
+    CHECK(texture.width == 2 && texture.height == 1 && texture.format == 1 && texture.version == 9 && texture.mips.size() == 1 &&
+          texture.mips[0].data == std::vector<std::uint8_t>({3, 2, 1, 255, 6, 5, 4, 255}));
+    CHECK(throws([&] { (void)makeLotPicture("p", easelMaterial(), {}); }) && throws([&] { (void)makeLotPicture("p", {}, image); }));
+
+    ts2::dbpf::PackageImage package;
+    ts2::sim::World world;
+    world.addLotPicture(made);
+    ts2::sim::TypeOwners owners;
+    ts2::sim::lot_save_detail::SaveState save{package, world, owners};
+    ts2::sim::lot_save_detail::writeLotPictures(save);
+    ts2::sim::lot_save_detail::writeLotPictures(save);
+    const auto key = ts2::hash::scenegraphKey("painting_0f7a1a1a_txtr");
+    CHECK(package.resources.size() == 2 && package.resources[0].key.type == 0x1C4A276C && package.resources[0].key.group == 0xFFFFFFFF &&
+          package.resources[0].key.instance == key.instance && package.resources[0].key.instanceHigh == key.instanceHigh);
+    CHECK(!ts2::dbpf::writeImage(package).empty());
+}
+
+void snapshotsAskForAPicture() {
+    MemoryCodeSource code;
+    code.addStrings(kObjectGroup, 0x88, {"paint1", "paint2"});
+    code.addStrings(kObjectGroup, 0x87, {"canvas"});
+    SmallWorld w;
+    auto in = changeMaterial(0, 0x01, 0, 3, 3);
+    in.operands[13] = 0x02;
+    code.add(kObjectGroup, 0x1000, bhav({in}));
+    Vm vm(code, {}, &w.world);
+    auto& temps = w.controller->thread.temps;
+    const auto start = [&](std::int16_t frame) {
+        w.controller->thread = {};
+        temps[2] = frame;
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    const auto& changes = w.world.find(3)->materialChanges;
+    CHECK(start(1) == Outcome::True && temps[2] == 0 && changes.empty());
+    w.world.setAsksSnapshot(true);
+    using Frame = ts2::sim::World::SnapshotRequest::Frame;
+    CHECK(start(3) == Outcome::Sleeping && w.world.snapshotAsked() != nullptr && w.world.snapshotAsked()->frame == Frame::Wide &&
+          w.world.snapshotAsked()->material == "paint2");
+    w.world.answerSnapshot(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && temps[2] == 0 && changes.empty());
+    CHECK(start(0) == Outcome::Sleeping && w.world.snapshotAsked()->frame == Frame::Tall);
+    w.world.answerSnapshot(ts2::sim::World::Snapshot{0x8DFA0FCB, {"painting_8dfa0fcb", {1}, {2}}});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && temps[2] == 1 && temps[4] == 0x0FCB &&
+          temps[5] == static_cast<std::int16_t>(0x8DFA) && w.world.lotPictures().size() == 1);
+    CHECK(changes.size() == 1 && changes[0].group == "canvas" && ts2::content::lotPictureName(changes[0].material) == "painting_8dfa0fcb");
+    in.operands[13] = 0x08;
+    code.add(kObjectGroup, 0x1001, bhav({in}));
+    w.controller->thread = {};
+    temps[4] = 0x1234;
+    temps[5] = 0x0056;
+    CHECK(vm.run(*w.controller, 0x1001).outcome == Outcome::True && ts2::content::lotPictureName(changes.back().material) == "painting_00561234");
+    in.operands[13] = 0x04;
+    code.add(kObjectGroup, 0x1002, bhav({in}));
+    const auto portrait = [&](std::uint32_t guid) {
+        w.controller->thread = {};
+        temps[0] = static_cast<std::int16_t>(guid & 0xFFFF);
+        temps[1] = static_cast<std::int16_t>(guid >> 16);
+        return vm.run(*w.controller, 0x1002).outcome;
+    };
+    CHECK(portrait(0x7A7A0001) == Outcome::True && w.world.snapshotAsked() == nullptr && changes.size() == 1);
+    CHECK(portrait(kChairGuid) == Outcome::Sleeping && w.world.snapshotAsked()->portraitOf == kChairGuid);
+    w.world.answerSnapshot(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && temps[2] == 0 &&
+          ts2::content::lotPictureName(changes.back().material) == "painting_00561234");
+    CHECK(portrait(kChairGuid) == Outcome::Sleeping);
+    w.world.answerSnapshot(ts2::sim::World::Snapshot{0x00020001, {"painting_00020001", {1}, {2}}});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && temps[2] == 1 && temps[4] == 1 && temps[5] == 2 &&
+          ts2::content::lotPictureName(changes.back().material) == "painting_00020001");
 }
 
 void contestsTakeTheBestDishes() {
@@ -7275,6 +7382,8 @@ std::vector<Test> vmObjectTests() {
         {"synthesizer songs are kept", synthesizerSongsAreKept},
         {"song names are asked", songNamesAreAsked},
         {"business info is shown", businessInfoIsShown},
+        {"lot pictures are made and saved", lotPicturesAreMadeAndSaved},
+        {"snapshots ask for a picture", snapshotsAskForAPicture},
         {"contests take the best dishes", contestsTakeTheBestDishes},
         {"spell books list what a witch knows", spellbooksListWhatAWitchKnows},
         {"novels get a plot and a cover", novelsGetAPlotAndACover},

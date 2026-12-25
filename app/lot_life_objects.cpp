@@ -967,6 +967,18 @@ void LotLife::leaveOutOfReflections(ts2::scene::Scene& scene) {
     }
 }
 
+std::vector<std::size_t> LotLife::plumbobInstances(const ts2::scene::Scene& scene) const {
+    constexpr std::uint32_t kPlumbob = 0xF37E5AE0;
+    std::vector<std::size_t> out;
+    for (const auto& placed : scene.placedObjects) {
+        const auto type = placed.object <= static_cast<std::uint32_t>(INT16_MAX) ? drawnTypes_.find(static_cast<std::int16_t>(placed.object)) : drawnTypes_.end();
+        if (type != drawnTypes_.end() && type->second == kPlumbob) {
+            out.push_back(placed.instance);
+        }
+    }
+    return out;
+}
+
 void LotLife::relightAll(ts2::scene::Scene& scene) {
     for (const auto& placed : scene.placedObjects) {
         if (placed.instance >= scene.instances.size()) {

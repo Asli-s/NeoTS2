@@ -597,6 +597,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
         writeTypeTable(save);
     }
     writeLotOutfits(save);
+    writeLotPictures(save);
     writeWeather(package, world.weather());
     if (const auto changes = world.lotNumber() ? world.lotChanges().find(*world.lotNumber()) : world.lotChanges().end();
         changes != world.lotChanges().end()) {
