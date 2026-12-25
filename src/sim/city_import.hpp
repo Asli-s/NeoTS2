@@ -18,8 +18,7 @@ constexpr std::uint32_t kFourWayCrossing = 0x32;
 
 struct CityImport {
     std::string terrainType;  // "Temperate", "Desert", "Dirt" or "Concrete"
-    // One seed for the whole import, so every group of trees spreads the same way, as in the game.
-    std::uint32_t treeSeed = 0;
+    std::uint32_t treeSeed = 0;  // spreads the trees
     std::function<std::uint32_t()> plant;  // the catalog guid of the next tree
     // The ground a plant or sign of the given guid covers at a place, turned by an angle in degrees.
     std::function<std::array<float, 4>(std::uint32_t type, const std::array<float, 3>& position, float angle)> bounds;

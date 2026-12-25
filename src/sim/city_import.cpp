@@ -241,29 +241,21 @@ void addTrees(CityNeighborhood& out, const city::City& city, const CityImport& h
     constexpr float kEdge = 2.0f;  // no tree stands closer to the map's edge
     constexpr std::array<std::array<float, 2>, 9> kCells{
         {{-kStep, kStep}, {0, kStep}, {kStep, kStep}, {-kStep, 0}, {0, 0}, {kStep, 0}, {-kStep, -kStep}, {0, -kStep}, {kStep, -kStep}}};
-    constexpr std::array<int, 5> kCounts{1, 3, 5, 7, 9};
     const float right = static_cast<float>(out.terrain.width) * kTile - kEdge, top = static_cast<float>(out.terrain.height) * kTile - kEdge;
+    // BUGFIX: the original plants up to nine trees at each spot, more than five thousand in Briney Fjord,
+    // where the game's own neighborhoods mostly have a thousand or fewer. Here one stands at each spot.
+    TreeRandom random(how.treeSeed);
     for (const city::TreeGroup& group : city.trees) {
-        TreeRandom random(how.treeSeed);
-        std::array<bool, kCells.size()> taken{};
-        // Kinds 0 and 1 wrap around to the largest groups.
-        const std::uint32_t size = std::min((group.kind & 0xF) - 2u, static_cast<std::uint32_t>(kCounts.size() - 1));
-        for (int left = kCounts[size]; left > 0; --left) {
-            std::size_t cell = random.below(static_cast<std::uint32_t>(kCells.size()));
-            while (taken[cell]) {
-                cell = (cell + 1) % kCells.size();
-            }
-            taken[cell] = true;
-            const double dx = random.between(-kJitter, kJitter), dy = random.between(-kJitter, kJitter);
-            nhood::PlacedRecord tree;
-            tree.angle = static_cast<float>(random.between(0, kMostTurn));
-            tree.position[0] = std::clamp(group.position[0] + static_cast<float>(kCells[cell][0] + dx), kEdge, right);
-            tree.position[1] = std::clamp(group.position[1] + static_cast<float>(kCells[cell][1] + dy), kEdge, top);
-            tree.position[2] = groundHeight(out.terrain, tree.position[0], tree.position[1]);
-            tree.type = how.plant();
-            tree.bounds = how.bounds(tree.type, tree.position, tree.angle);
-            out.objects.flora.push_back(tree);
-        }
+        const std::size_t cell = random.below(static_cast<std::uint32_t>(kCells.size()));
+        const double dx = random.between(-kJitter, kJitter), dy = random.between(-kJitter, kJitter);
+        nhood::PlacedRecord tree;
+        tree.angle = static_cast<float>(random.between(0, kMostTurn));
+        tree.position[0] = std::clamp(group.position[0] + static_cast<float>(kCells[cell][0] + dx), kEdge, right);
+        tree.position[1] = std::clamp(group.position[1] + static_cast<float>(kCells[cell][1] + dy), kEdge, top);
+        tree.position[2] = groundHeight(out.terrain, tree.position[0], tree.position[1]);
+        tree.type = how.plant();
+        tree.bounds = how.bounds(tree.type, tree.position, tree.angle);
+        out.objects.flora.push_back(tree);
     }
 }
 

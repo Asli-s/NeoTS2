@@ -181,14 +181,11 @@ void cityBecomesANeighborhood() {
     CHECK(land.objects.bridges.size() == 1);
     CHECK(land.objects.bridges[0].road.corners[1][1] == 410 && land.objects.bridges[0].road.corners[2][1] == 410);
 
-    constexpr std::array<std::array<float, 3>, 9> kTrees{{{-3.03f, -5.52f, 249.771f}, {3.17f, 2.50f, 36.775f}, {-7.84f, 6.58f, 352.459f}, {-2.25f, -3.26f, 131.757f},
-                                                          {6.23f, 5.87f, 333.532f}, {6.67f, -4.43f, 94.303f}, {0.16f, -1.87f, 106.173f},
-                                                          {2.27f, 5.21f, 327.107f}, {-5.45f, 2.42f, 334.981f}}};
-    CHECK(land.objects.flora.size() == kTrees.size());
-    for (std::size_t i = 0; i < std::min(land.objects.flora.size(), kTrees.size()); ++i) {
-        const auto& tree = land.objects.flora[i];
-        CHECK(std::abs(tree.position[0] - 500 - kTrees[i][0]) < 0.02f && std::abs(tree.position[1] - 500 - kTrees[i][1]) < 0.02f);
-        CHECK(std::abs(tree.angle - kTrees[i][2]) < 0.01f && tree.type == 0x55);
+    CHECK(land.objects.flora.size() == 1);
+    if (!land.objects.flora.empty()) {
+        const auto& tree = land.objects.flora[0];
+        CHECK(std::abs(tree.position[0] - 496.97f) < 0.02f && std::abs(tree.position[1] - 494.48f) < 0.02f);
+        CHECK(std::abs(tree.angle - 249.771f) < 0.01f && tree.type == 0x55);
     }
 
     city::City wrong = std::get<city::City>(read);
