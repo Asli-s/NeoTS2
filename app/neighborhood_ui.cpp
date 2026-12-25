@@ -1193,7 +1193,7 @@ std::map<std::uint32_t, PortraitSim> NeighborhoodUi::simsWithoutPortraits() cons
     const auto add = [&](const std::vector<CardSim>& sims) {
         for (const CardSim& sim : sims) {
             if (sim.portrait.width == 0 && !sim.file.empty()) {
-                out.emplace(sim.guid, PortraitSim{sim.file, sim.lifeStage, sim.bodyFlags});
+                out.emplace(sim.guid, PortraitSim{sim.file, sim.lifeStage, sim.bodyFlags, sim.lifeStates});
             }
         }
     };

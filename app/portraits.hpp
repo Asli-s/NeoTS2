@@ -24,10 +24,11 @@ namespace app {
                                              ts2::scene::AnimationLibrary& animations, std::uint32_t sim, std::mt19937& random);
 // False for an empty portrait, as one drawn before its Sim's models reached the graphics card is.
 [[nodiscard]] bool showsSim(const ts2::tga::Pixels& portrait);
-// The same for an actor kept out of the lot's actors, such as a Sim's copy in its everyday outfit.
+// The same for an actor kept out of the lot's actors, such as a Sim's copy in its everyday outfit. With
+// `hateLetter` in one of a hate letter's poses.
 [[nodiscard]] std::optional<ts2::tga::Pixels> drawPortrait(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
                                              ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
-                                             std::mt19937& random);
+                                             std::mt19937& random, bool hateLetter = false);
 // The same in the pose given, bound to the actor's rig, which another thread may have read.
 [[nodiscard]] std::optional<ts2::tga::Pixels> drawPortrait(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
                                              const ts2::scene::Actor& actor, const ts2::scene::RigAnimation* pose);

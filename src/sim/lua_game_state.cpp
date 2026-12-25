@@ -55,11 +55,14 @@ int addActionString(lua_State* L) {
     return 1;
 }
 
-// nUI.InvalidateSimThumbnail(GUID): the game drops a Sim's pictures from the neighborhood's thumbnail
-// cache so they are made again, and returns true when it did. The engine keeps no such cache, so it
-// returns false. The trees that call it go on the same way either way.
+// nUI.InvalidateSimThumbnail(GUID): a Sim's pictures are made again, as when it turns into a vampire.
+// The game returns true when it dropped the ones the neighborhood keeps. The engine keeps none there,
+// so it returns false. The trees that call it go on the same way either way.
 int invalidateSimThumbnail(lua_State* L) {
-    argInt(L, 1);
+    const auto guid = static_cast<std::uint32_t>(argInt(L, 1));
+    if (World* world = call(L).world; world != nullptr && guid != 0) {
+        world->askNewPicture(guid);
+    }
     lua_pushboolean(L, 0);
     return 1;
 }

@@ -23,13 +23,16 @@ std::optional<ts2::tga::Pixels> drawPortrait(const ts2::scene::Scene& lot, ts2::
 }
 
 std::optional<ts2::tga::Pixels> drawPortrait(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
-                                             ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor, std::mt19937& random) {
+                                             ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor, std::mt19937& random,
+                                             bool hateLetter) {
     using namespace ts2::scene;
     if (!actor.rig) {
         return std::nullopt;
     }
-    std::uniform_int_distribution<int> pick(1, portraitPoseCount(actor.age));
-    return drawPortrait(lot, renderer, actor, animations.bound(actor.rig, portraitPose(actor.age, actor.gender, pick(random))).get());
+    const PortraitKind kind = portraitKind(actor);
+    std::uniform_int_distribution<int> pick(1, hateLetter ? kHateLetterPoses : portraitPoseCount(kind));
+    const std::string pose = hateLetter ? hateLetterPose(pick(random)) : portraitPose(kind, pick(random));
+    return drawPortrait(lot, renderer, actor, animations.bound(actor.rig, pose).get());
 }
 
 std::optional<ts2::tga::Pixels> drawPortrait(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer, const ts2::scene::Actor& actor,

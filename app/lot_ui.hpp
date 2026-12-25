@@ -507,6 +507,8 @@ public:
     // The neighbors outside the household whose pictures are wanted but whose characters hold none,
     // and whose Sims are on the lot to be drawn, as the game draws a portrait then.
     const std::vector<std::int16_t>& portraitsWanted() const { return portraitsWanted_; }
+    // Wants a neighbor's portrait drawn again, as its look changed. The new one goes before its file's.
+    void askPortrait(std::int16_t neighbor);
     // That neighbor's drawn portrait, or nullopt when it couldn't be drawn.
     void setDrawnPortrait(std::int16_t neighbor, std::optional<ts2::tga::Pixels> portrait);
     // A Sim's name as its tips show it: first and last name with a space between, either alone when

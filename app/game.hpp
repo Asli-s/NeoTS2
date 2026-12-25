@@ -447,7 +447,7 @@ private:
     bool snapshotKey(const ts2::platform::Event& e);
     std::optional<ts2::sim::World::Snapshot> takeSnapshot(const std::string& material);
     std::optional<ts2::sim::World::Snapshot> makeSnapshot(const std::string& material, const ts2::tga::Pixels& image);
-    std::optional<ts2::tga::Pixels> portraitOf(std::uint32_t guid);
+    std::optional<ts2::tga::Pixels> portraitOf(std::uint32_t guid, bool hateLetter);
     void closeSnapshot();
     void updateBusinessInfo();
     bool businessInfoEvent(int x, int y);
@@ -1268,10 +1268,10 @@ private:
     void drawNeighborPortrait(std::uint64_t now);
     std::optional<ts2::tga::Pixels> drawSimPortrait(std::int16_t sim, std::mt19937& random, bool fromData = false);
     // Draws the portrait of a picture Sim put on the lot, then takes it out again.
-    std::optional<ts2::tga::Pixels> drawPictureSimPortrait(const ts2::scene::Actor& actor, std::mt19937& random);
+    std::optional<ts2::tga::Pixels> drawPictureSimPortrait(const ts2::scene::Actor& actor, std::mt19937& random, bool hateLetter = false);
     // A neighbor's portrait as a save writes it, drawn from a copy in its everyday outfit. Nullopt
-    // when it can't be drawn.
-    std::optional<ts2::tga::Pixels> portraitToSave(std::int16_t neighbor);
+    // when it can't be drawn. With `hateLetter` in one of a hate letter's poses.
+    std::optional<ts2::tga::Pixels> portraitToSave(std::int16_t neighbor, bool hateLetter = false);
     // The household's family picture, drawn as the game draws it at a save. Nullopt, with the reason
     // logged, when it can't be drawn.
     std::optional<ts2::tga::Pixels> drawFamilyPicture();

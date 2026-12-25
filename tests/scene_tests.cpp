@@ -5315,13 +5315,25 @@ void pickerBoxKeepsEveryPosedHit() {
 // five Sims: 1.4506 ahead and 0.05 above the head joint, 20 degrees, looking straight back).
 void portraitPoseAndCamera() {
     using namespace ts2::scene;
-    CHECK(portraitPose(8, 2, 3) == "a-UIpose-M03");
-    CHECK(portraitPose(4, 1, 8) == "a-UIpose-F08");
-    CHECK(portraitPose(2, 1, 1) == "c-UIpose-F01");
-    CHECK(portraitPose(1, 2, 5) == "p-UIpose-m05");
-    CHECK(portraitPose(0x20, 1, 9) == "b-UIpose-04");  // babies have four, and out of range is clamped
-    CHECK(portraitPose(8, 2, 0) == "a-UIpose-M01");
-    CHECK(portraitPoseCount(0x20) == 4 && portraitPoseCount(8) == 8);
+    CHECK(portraitPose({.age = 8, .gender = 2}, 3) == "a-UIPose-M03");
+    CHECK(portraitPose({.age = 4, .gender = 1}, 8) == "a-UIPose-F08");
+    CHECK(portraitPose({.age = 2, .gender = 1}, 1) == "c-UIPose-F01");
+    CHECK(portraitPose({.age = 1, .gender = 2}, 5) == "p-UIPose-M05");
+    CHECK(portraitPose({.age = 0x20, .gender = 1}, 9) == "p-UIPose-F08");
+    CHECK(portraitPose({.age = 8, .gender = 2}, 0) == "a-UIPose-M01");
+    CHECK(portraitPose({.age = 8, .gender = 1, .lifeStates = 0x04}, 7) == "a-UIPose-FVampire05");
+    CHECK(portraitPose({.age = 8, .gender = 2, .lifeStates = 0x01}, 7) == "a-UIPose-Mzombie03");
+    CHECK(portraitPose({.age = 16, .gender = 2, .lifeStates = 0x40}, 2) == "a-UIPose-MWerewolf02");
+    CHECK(portraitPose({.age = 8, .species = kDogSpecies}, 9) == "d-UIPose-pose4");
+    CHECK(portraitPose({.age = 8, .species = kSmallDogSpecies}, 9) == "l-UIPose-pose3");
+    CHECK(portraitPose({.age = 16, .species = kCatSpecies}, 9) == "f-UIPose-pose5");
+    CHECK(portraitPose({.age = 0x20, .species = kDogSpecies}, 9) == "w-UIPose-pose1");
+    CHECK(portraitPose({.age = 0x20, .species = kCatSpecies}, 9) == "k-UIPose-pose1");
+    CHECK(hateLetterPose(1) == "a-hateLetterPose-01" && hateLetterPose(3) == "a-hateLetterPose-02");
+    const auto dog = portraitCamera(Transform{}, {0, 0.3f, 0.6f}, {.age = 8, .species = kDogSpecies});
+    CHECK(std::abs(dog.eye[1] - 2.0106f) < 1e-3f && dog.eye[2] == 0.6f && std::abs(dog.nearPlane - 0.8565f) < 1e-3f);
+    const auto kitten = portraitCamera(Transform{}, {0, 0, 0}, {.age = 0x20, .species = kCatSpecies});
+    CHECK(std::abs(kitten.eye[1] - 0.9424f) < 1e-3f);
     const auto c = portraitCamera(Transform{}, {-0.0088f, 0.0132f, 1.6752f});
     CHECK(std::abs(c.eye[0] + 0.0088f) < 1e-5f && std::abs(c.eye[1] - 1.4638f) < 1e-4f && std::abs(c.eye[2] - 1.7252f) < 1e-4f);
     CHECK(std::abs(c.target[1] - 0.4638f) < 1e-4f && std::abs(c.target[2] - c.eye[2]) < 1e-6f);

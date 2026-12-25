@@ -1021,7 +1021,7 @@ void Game::updatePortraits(std::uint64_t now) {
         redrawPortrait(now);
     }
     if (householdShown_ && !portraitRedraw_) {
-        portraitRedraw_ = lotLife_->takeAgedSim();
+        portraitRedraw_ = lotLife_->takeStalePortrait();
     }
     if (householdShown_ && !lotUi_.portraitsWanted().empty()) {
         drawNeighborPortrait(now);

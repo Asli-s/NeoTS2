@@ -486,6 +486,7 @@ void objectScriptsReadAndWriteValues() {
         SetTemp(7, GetNeighborData(8, -1) + 5)  -- a negative field has no value, not an error
         nMessaging.PostMessage(3, true, 2, "changed")
         SetSimulatorGlobal(5, 77)
+        nUI.InvalidateSimThumbnail(FridgeGuid)
         if nUI.InvalidateSimThumbnail(FridgeGuid) then SetSimulatorGlobal(5, 0) end  -- no picture cache here
         local x, y, level = nWorld.GetObjectTile(fridge)
         SetTemp(5, x * 100 + y * 10 + level)
@@ -545,6 +546,7 @@ void objectScriptsReadAndWriteValues() {
     CHECK(fridge.attributes[3] == 15 && fridge.semiAttributes[1] == 9);
     CHECK((*world.neighborPersonData(8))[3] == 7);
     CHECK(vm.globals[5] == 77);
+    CHECK(world.takeNewPictures() == std::vector<std::uint32_t>{kFridgeGuid} && world.takeNewPictures().empty());
     CHECK(code.objectType(kFridgeGuid)->definition.field(18) == 250 && fridge.definition.field(18) == 250);
     // Both changes are kept, in order, for other copies of the definitions to follow.
     const auto& changes = world.definitionFieldChanges();

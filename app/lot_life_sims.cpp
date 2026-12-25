@@ -43,13 +43,14 @@ void LotLife::freeSimInstance(ts2::scene::Scene& scene, std::size_t index) {
 
 namespace {
 
-constexpr std::size_t kAgePersonData = 0x3A, kBodyFlagsPersonData = 0x51;
+constexpr std::size_t kAgePersonData = 0x3A, kBodyFlagsPersonData = 0x51, kLifeStatesPersonData = 0x54;
 
 }
 
 void LotLife::shapeBody(ts2::scene::Actor& actor, const ts2::sim::SimObject& sim) {
-    if (sim.personData.size() > kBodyFlagsPersonData) {
+    if (sim.personData.size() > kLifeStatesPersonData) {
         actor.heldMorphs = ts2::scene::bodyShapes(sim.personData[kAgePersonData], sim.personData[kBodyFlagsPersonData]);
+        actor.lifeStates = static_cast<std::uint16_t>(sim.personData[kLifeStatesPersonData]);
     }
 }
 
@@ -70,6 +71,7 @@ void LotLife::shapeNeighbor(ts2::scene::Actor& actor, std::int16_t neighbor) con
     }
     actor.heldMorphs = ts2::scene::bodyShapes(world.neighborPersonValue(neighbor, kAgePersonData),
                                               world.neighborPersonValue(neighbor, kBodyFlagsPersonData));
+    actor.lifeStates = static_cast<std::uint16_t>(world.neighborPersonValue(neighbor, kLifeStatesPersonData));
 }
 
 void LotLife::keepSimParts(std::int16_t id, const ts2::scene::Actor& actor, bool drawnNow) {
@@ -601,6 +603,7 @@ void LotLife::wearNewBody(ts2::scene::Scene& scene, ts2::scene::Actor& actor, ts
     }
     actor.age = built.age;
     actor.gender = built.gender;
+    actor.species = built.species;
     actor.shoe = built.shoe;
     if (const auto* sim = sim_->world().find(static_cast<std::int16_t>(actor.object)); sim != nullptr && sim->isPerson()) {
         shapeBody(actor, *sim);
@@ -769,7 +772,18 @@ void LotLife::buildNewAges(ts2::scene::Scene& scene) {
     }
 }
 
-std::optional<std::int16_t> LotLife::takeAgedSim() {
+bool LotLife::lookPending(const ts2::sim::SimObject& sim) const {
+    return sim.outfitChange || !sim.lookToggles.empty() || !sim.skinChanges.empty() || redressing(sim.id);
+}
+
+std::optional<std::int16_t> LotLife::takeStalePortrait() {
+    auto& world = sim_->world();
+    for (const std::uint32_t guid : world.takeNewPictures()) {
+        const auto* sim = world.nextAfter(0, [&](const ts2::sim::SimObject& o) { return o.isPerson() && o.definition.guid() == guid; });
+        if (sim != nullptr && std::ranges::find(agedSims_, sim->id) == agedSims_.end()) {
+            agedSims_.push_back(sim->id);
+        }
+    }
     if (agedSims_.empty()) {
         return std::nullopt;
     }
@@ -894,6 +908,7 @@ void LotLife::wearDressed(ts2::scene::Scene& scene, ObjectMaterials::DressedSim&
     if (fits) {
         actor->age = dressed.actor.age;
         actor->gender = dressed.actor.gender;
+        actor->species = dressed.actor.species;
         actor->shoe = dressed.actor.shoe;
         shapeBody(*actor, *sim);
     }
@@ -2188,6 +2203,8 @@ std::optional<ts2::scene::Actor> LotLife::addPieHeadSim(ts2::scene::Scene& scene
     head.rig = found->rig;
     head.age = found->age;
     head.gender = found->gender;
+    head.species = found->species;
+    head.lifeStates = found->lifeStates;
     const auto copy = [&](std::size_t from) {
         ts2::scene::Instance instance = scene.instances[from];
         instance.name = "pie head";

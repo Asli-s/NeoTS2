@@ -4,6 +4,7 @@
 #include "scene/family_picture_shadow.hpp"
 #include "scene/hair_swing.hpp"
 #include "scene/rig_layers.hpp"
+#include "scene/sims.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,11 +15,33 @@ namespace ts2::scene {
 namespace {
 
 constexpr std::uint32_t kToddler = 1, kChild = 2, kBaby = 0x20;
+// Person data 0x54.
+constexpr std::uint16_t kZombieState = 0x01, kVampireState = 0x04, kWerewolfState = 0x40;
 
-// Where the camera sits from the head joint, in the Sim's model (it faces +y).
-constexpr float kAhead = 1.4506f, kAbove = 0.05f;
 // 20 degrees from top to bottom.
-constexpr float kFovY = 0.34906585f, kNear = 0.6805574f, kFar = 1.7408469f;
+constexpr float kFovY = 0.34906585f;
+
+// The box round the head joint a portrait frames, in the Sim's model (it faces +y).
+struct HeadBox {
+    float width = 0.3f, depth = 0.3f, height = 0.3f;
+    float raise = 0.05f;  // its centre above the joint
+    float margin = 1;     // the part of the view's angle it fills
+};
+
+HeadBox headBox(const PortraitKind& kind) {
+    constexpr float kPetMargin = 0.666f;
+    const bool young = kind.age == kBaby;
+    switch (kind.species) {
+    case kDogSpecies:
+    case kSmallDogSpecies:
+        return young                         ? HeadBox{0.17f, 0.17f, 0.17f, 0, kPetMargin}
+               : kind.species == kDogSpecies ? HeadBox{0.22f, 0.32f, 0.25f, 0, kPetMargin}
+                                             : HeadBox{0.13f, 0.16f, 0.14f, 0, kPetMargin};
+    case kCatSpecies: return young ? HeadBox{0.15f, 0.15f, 0.15f, 0, kPetMargin} : HeadBox{0.17f, 0.17f, 0.17f, 0, kPetMargin};
+    default:          return {};
+    }
+}
+
 // Half the Sim material lighting scale (0.8): the thumbnail material lights at half and doubles.
 constexpr float kThumbnailScale = 0.4f;
 
@@ -61,25 +84,44 @@ ObjectLighting portraitLighting(const PortraitCamera& camera) {
     return l;
 }
 
-int portraitPoseCount(std::uint32_t age) { return age == kBaby ? 4 : 8; }
+PortraitKind portraitKind(const Actor& actor) { return {actor.age, actor.gender, actor.species, actor.lifeStates}; }
 
-std::string portraitPose(std::uint32_t age, std::uint32_t gender, int pick) {
-    const int count = portraitPoseCount(age);
-    pick = pick < 1 ? 1 : pick > count ? count : pick;
-    const std::string number = "0" + std::to_string(pick);
-    if (age == kBaby) {
-        return "b-UIpose-" + number;
+int portraitPoseCount(const PortraitKind& kind) {
+    constexpr int kPoses = 8, kVampirePoses = 5, kZombiePoses = 3, kWerewolfPoses = 3;
+    const bool young = kind.age == kBaby;
+    switch (kind.species) {
+    case kDogSpecies:      return young ? 1 : 4;
+    case kSmallDogSpecies: return young ? 1 : 3;
+    case kCatSpecies:      return young ? 1 : 5;
+    default:               break;
     }
-    const bool female = gender == 1;
-    if (age == kToddler) {
-        return std::string("p-UIpose-") + (female ? "F" : "m") + number;
-    }
-    return std::string(age == kChild ? "c" : "a") + "-UIpose-" + (female ? "F" : "M") + number;
+    return kind.lifeStates & kWerewolfState ? kWerewolfPoses
+           : kind.lifeStates & kZombieState ? kZombiePoses
+           : kind.lifeStates & kVampireState ? kVampirePoses
+                                             : kPoses;
 }
 
-PortraitCamera portraitCamera(const Transform& place, const std::array<float, 3>& head) {
+std::string portraitPose(const PortraitKind& kind, int pick) {
+    pick = std::clamp(pick, 1, portraitPoseCount(kind));
+    if (const std::string pet = petPrefix(kind.age, kind.species); !pet.empty()) {
+        return pet + "UIPose-pose" + std::to_string(pick);
+    }
+    const char* age = kind.age == kChild ? "c" : kind.age == kToddler || kind.age == kBaby ? "p" : "a";
+    const char* state = kind.lifeStates & kWerewolfState  ? "Werewolf"
+                        : kind.lifeStates & kZombieState  ? "zombie"
+                        : kind.lifeStates & kVampireState ? "Vampire"
+                                                          : "";
+    return std::string(age) + "-UIPose-" + (kind.gender == 1 ? "F" : "M") + state + "0" + std::to_string(pick);
+}
+
+std::string hateLetterPose(int pick) { return "a-hateLetterPose-0" + std::to_string(std::clamp(pick, 1, kHateLetterPoses)); }
+
+PortraitCamera portraitCamera(const Transform& place, const std::array<float, 3>& head, const PortraitKind& kind) {
+    const HeadBox box = headBox(kind);
+    const float fit = std::max(box.width, box.height) / (2 * std::tan(box.margin * kFovY / 2));
+    const float ahead = 2 * box.depth + fit;
     PortraitCamera c;
-    float eye[3] = {head[0], head[1] + kAhead, head[2] + kAbove};
+    float eye[3] = {head[0], head[1] + ahead, head[2] + box.raise};
     float back[3] = {0, -1, 0};
     float up[3] = {0, 0, 1};
     place.apply(eye, true);
@@ -89,8 +131,8 @@ PortraitCamera portraitCamera(const Transform& place, const std::array<float, 3>
     c.target = {eye[0] + back[0], eye[1] + back[1], eye[2] + back[2]};
     c.up = normalized({up[0], up[1], up[2]});
     c.fovY = kFovY;
-    c.nearPlane = kNear;
-    c.farPlane = kFar;
+    c.nearPlane = 0.8f * fit;
+    c.farPlane = 1.2f * ahead;
     return c;
 }
 
@@ -225,7 +267,7 @@ bool portraitShot(const Scene& scene, const Actor& actor, const RigAnimation* po
         return false;
     }
     const auto& m = world[static_cast<std::size_t>(head)].m;
-    out.camera = portraitCamera(actor.place, {m[3], m[7], m[11]});
+    out.camera = portraitCamera(actor.place, {m[3], m[7], m[11]}, portraitKind(actor));
     out.lighting = portraitLighting(out.camera);
     poseInstances(scene, actor, pose, world, out);
     return !out.joints.empty();

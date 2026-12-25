@@ -266,6 +266,9 @@ std::vector<std::string> npcSlotBones(Assets& assets, std::uint32_t guid, bool t
 // species' idle controller. Empty when unknown.
 std::string standingIdle(Assets& assets, std::uint32_t age, std::uint32_t species = kHumanSpecies);
 
+// A pet's animation prefix: d- large dog, l- small dog, f- cat, w- puppy, k- kitten. Empty for a human.
+std::string petPrefix(std::uint32_t age, std::uint32_t species);
+
 // The pose the game keeps under everything a Sim of this age plays (<age>-pose-neutral-stand, a
 // toddler's p-sitPose-slotRigged, adults' when its age has none). A pet's is the same with its
 // species' prefix (d- large dog, l- small dog, f- cat, w- puppy, k- kitten). Empty when unknown.

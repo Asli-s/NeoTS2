@@ -2254,6 +2254,7 @@ public:
         // Not 0: nobody frames anything, the picture is the portrait of the Sim with this GUID or the
         // catalog picture of the object type.
         std::uint32_t portraitOf = 0;
+        bool hateLetter = false;  // the Sim poses for a hate letter
     };
     struct Snapshot {
         std::uint32_t number = 0;  // the one in the picture's name
@@ -2702,6 +2703,16 @@ public:
     }
     std::vector<CameraCommand> takeCameraCommands() { return std::exchange(cameraCommands_, {}); }
 
+    // Sims, by GUID, whose picture a script asked to have made again, as its look changed. Each is kept
+    // once, and the app takes them each frame.
+    void askNewPicture(std::uint32_t guid) {
+        constexpr std::size_t kMost = 64;  // with no app to take them
+        if (newPictures_.size() < kMost && std::ranges::find(newPictures_, guid) == newPictures_.end()) {
+            newPictures_.push_back(guid);
+        }
+    }
+    std::vector<std::uint32_t> takeNewPictures() { return std::exchange(newPictures_, {}); }
+
     // Where the game's cutscenes are read from. Without it the Cinematic primitive plays none.
     void setCutsceneScenes(CutsceneScenes scenes) { cutsceneScenes_ = std::move(scenes); }
     const CutsceneScenes& cutsceneScenes() const { return cutsceneScenes_; }
@@ -3140,6 +3151,7 @@ private:
     std::uint64_t ticks_ = 0;
     std::optional<double> eventMs_;
     std::vector<CameraCommand> cameraCommands_;
+    std::vector<std::uint32_t> newPictures_;
     CutsceneScenes cutsceneScenes_;
     std::optional<Cutscene> cutscene_;
     std::uint32_t cutscenes_ = 0;

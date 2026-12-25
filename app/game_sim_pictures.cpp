@@ -624,13 +624,14 @@ void Game::drawHousehold(std::uint64_t now) {
 // Draws a Sim's portrait again once its new look is worn and on the GPU.
 void Game::redrawPortrait(std::uint64_t now) {
     const auto* sim = lotLife_->simulation().world().find(*portraitRedraw_);
-    if (sim != nullptr && (sim->outfitChange || lotLife_->redressing(sim->id))) {
+    if (sim != nullptr && lotLife_->lookPending(*sim)) {
         return;
     }
     const std::int16_t id = *portraitRedraw_;
     const bool fromData = std::exchange(portraitFromData_, false);
     portraitRedraw_.reset();
     if (std::ranges::find(householdDrawn_, id) == householdDrawn_.end()) {
+        lotUi_.askPortrait(lotLife_->neighborId(id));
         return;
     }
     std::mt19937 poseRandom(static_cast<unsigned>(now));
@@ -640,11 +641,11 @@ void Game::redrawPortrait(std::uint64_t now) {
     renderer_.show(lotShown());
 }
 
-std::optional<ts2::tga::Pixels> Game::portraitToSave(std::int16_t neighbor) {
+std::optional<ts2::tga::Pixels> Game::portraitToSave(std::int16_t neighbor, bool hateLetter) {
     std::mt19937 poseRandom(static_cast<unsigned>(ts2::platform::ticksNs()));
     std::optional<ts2::tga::Pixels> portrait;
     if (const auto actor = lotLife_->addFamilyPictureSim(lot_, neighbor, ts2::scene::Transform{})) {
-        portrait = drawPictureSimPortrait(*actor, poseRandom);
+        portrait = drawPictureSimPortrait(*actor, poseRandom, hateLetter);
     }
     renderer_.show(lotShown());
     return portrait && app::showsSim(*portrait) ? portrait : std::nullopt;
@@ -666,7 +667,7 @@ std::optional<ts2::tga::Pixels> Game::drawSimPortrait(std::int16_t sim, std::mt1
     return portrait;
 }
 
-std::optional<ts2::tga::Pixels> Game::drawPictureSimPortrait(const ts2::scene::Actor& actor, std::mt19937& random) {
+std::optional<ts2::tga::Pixels> Game::drawPictureSimPortrait(const ts2::scene::Actor& actor, std::mt19937& random, bool hateLetter) {
     const auto send = [&] {
         for (const auto& s : actor.skinned) {
             renderer_.setInstance(lot_, s.instance);
@@ -681,7 +682,7 @@ std::optional<ts2::tga::Pixels> Game::drawPictureSimPortrait(const ts2::scene::A
         renderer_.addMaterials(lot_);
         renderer_.addMeshes(lot_);
         send();
-        portrait = app::drawPortrait(lot_, renderer_, lotLife_->animations(), actor, random);
+        portrait = app::drawPortrait(lot_, renderer_, lotLife_->animations(), actor, random, hateLetter);
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("a Sim's portrait can't be drawn: ") + ex.what());
     }

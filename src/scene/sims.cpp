@@ -65,7 +65,8 @@ std::optional<std::pair<std::uint32_t, std::uint16_t>> petIdleList(std::uint32_t
     }
 }
 
-// A pet's animation prefix: d large dog, l small dog, f cat, w puppy, k kitten. Empty for a human.
+} // namespace
+
 std::string petPrefix(std::uint32_t age, std::uint32_t species) {
     switch (species) {
     case kDogSpecies:
@@ -74,6 +75,8 @@ std::string petPrefix(std::uint32_t age, std::uint32_t species) {
     default:               return {};
     }
 }
+
+namespace {
 
 // How much a Sim's bones are stretched ("stretch", 1 when missing or not a sane number).
 float stretchOf(const std::map<std::string, std::string>& p) {

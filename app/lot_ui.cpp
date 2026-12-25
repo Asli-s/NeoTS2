@@ -1082,6 +1082,8 @@ const ts2::tga::Pixels* LotUi::targetPicture(ts2::content::TargetPictures& pictu
         const auto drawn = std::find_if(portraits_.begin(), portraits_.end(), [&](const auto& p) { return life.neighborId(p.first) == neighbor; });
         if (drawn != portraits_.end()) {
             pictures.make(neighbor, drawn->second);
+        } else if (const auto remade = drawnPortraits_.find(neighbor); remade != drawnPortraits_.end() && remade->second) {
+            pictures.make(neighbor, *remade->second);
         } else if (const auto file = life.neighborPortrait(neighbor)) {
             pictures.load(neighbor, file->file, file->instance);
         } else if (const auto npc = life.npcPortrait(neighbor)) {
@@ -1093,10 +1095,7 @@ const ts2::tga::Pixels* LotUi::targetPicture(ts2::content::TargetPictures& pictu
         } else if (life.simulation().world().nextAfter(0, [&](const ts2::sim::SimObject& o) {
                        return o.isPerson() && life.simulation().world().neighborIdOf(o) == neighbor;
                    }) != nullptr || life.simulation().characterFile(neighbor)) {
-            // Asked for again once it is drawn.
-            if (std::ranges::find(portraitsWanted_, neighbor) == portraitsWanted_.end()) {
-                portraitsWanted_.push_back(neighbor);
-            }
+            askPortrait(neighbor);  // looked for again once it is drawn
         } else {
             pictures.make(neighbor, {});
         }
@@ -3931,6 +3930,15 @@ void LotUi::setDrawnPortrait(std::int16_t neighbor, std::optional<ts2::tga::Pixe
         portrait.reset();
     }
     drawnPortraits_[neighbor] = std::move(portrait);
+    queuePortraits_.clear();
+    notificationPortraits_.clear();
+    notificationSmallPortraits_.clear();
+}
+
+void LotUi::askPortrait(std::int16_t neighbor) {
+    if (neighbor > 0 && std::ranges::find(portraitsWanted_, neighbor) == portraitsWanted_.end()) {
+        portraitsWanted_.push_back(neighbor);
+    }
 }
 
 void LotUi::setPortrait(std::int16_t sim, const ts2::tga::Pixels& portrait) {

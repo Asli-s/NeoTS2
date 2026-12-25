@@ -12,14 +12,24 @@
 
 namespace ts2::scene {
 
-// How many UI poses a Sim of this age (its look's age: 1 toddler, 2 child, 0x20 baby...) can be
-// drawn in for its portrait.
-int portraitPoseCount(std::uint32_t age);
+// What a portrait's pose and framing depend on.
+struct PortraitKind {
+    std::uint32_t age = 0, gender = 0, species = 1;  // as its look has them (see SimLook)
+    std::uint16_t lifeStates = 0;                    // person data 0x54
+};
+PortraitKind portraitKind(const Actor& actor);
 
-// The animation (without "_anim") of UI pose `pick` (1 to portraitPoseCount) for a Sim's age and
-// gender (1 female, 2 male): "a-UIpose-M03" for an adult man, "c-..." for children, "p-..." for
-// toddlers, "b-UIpose-02" for babies. Teens and elders use the adults' poses.
-std::string portraitPose(std::uint32_t age, std::uint32_t gender, int pick);
+// How many UI poses a Sim can be drawn in for its portrait.
+int portraitPoseCount(const PortraitKind& kind);
+
+// The animation (without "_anim") of UI pose `pick` (1 to portraitPoseCount): "a-UIPose-M03" for an
+// adult man, "a-UIPose-FVampire03" for a vampire woman, "c-..." for children, "p-..." for toddlers and
+// babies, "d-UIPose-pose2" for a big dog. Teens and elders use the adults' poses.
+std::string portraitPose(const PortraitKind& kind, int pick);
+
+// The poses of the Sim on a hate letter.
+constexpr int kHateLetterPoses = 2;
+std::string hateLetterPose(int pick);
 
 // The camera a portrait is drawn with: in front of the Sim's head, looking straight back at it.
 struct PortraitCamera {
@@ -29,8 +39,9 @@ struct PortraitCamera {
     static constexpr unsigned kSize = 256;  // the picture is this many pixels square
 };
 
-// The portrait camera for a Sim standing at `place` whose head joint is at `head` in its model.
-PortraitCamera portraitCamera(const Transform& place, const std::array<float, 3>& head);
+// The portrait camera for a Sim standing at `place` whose head joint is at `head` in its model. A pet's
+// head is framed by a box for its species, a young one's by a smaller box.
+PortraitCamera portraitCamera(const Transform& place, const std::array<float, 3>& head, const PortraitKind& kind = {});
 
 // The appearance editor's Sim view camera for a `width` x `height` view of a Sim at the origin
 // (facing +y) whose head joint is at `head`: it frames a box round the head (0.3 wide and deep,

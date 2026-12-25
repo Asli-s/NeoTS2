@@ -203,14 +203,16 @@ bool Execution::changeLight(const bhav::Instruction& in, Frame& f) {
 //               TvLinks). Without it the object leaves its station.
 //               0x02 a picture the player takes, its material a copy of entry 1 of the source object's
 //               string table 0x88. The viewfinder's frame is that of temp 2 (1 tall, 2 square, 3 wide,
-//               else tall). Then temp 2 is 1 and temps 4 and 5 hold the low and high half of the
-//               picture's number, or temp 2 is 0 and nothing changes when the player gives up.
+//               else tall). Then temp 2 is 1 and temps 4 and 5 hold the low and high
+//               half of the picture's number, or temp 2 is 0 and nothing changes when the player
+//               gives up.
 //               0x08 the picture whose number temps 4 and 5 hold.
 //               0x04 the portrait of the neighbor in temp 0, or of the GUID in temps 0 and 1 when temp
-//               1 isn't 0 (an object's gives its catalog picture). Temps 2, 4 and 5 are set as with
-//               0x02. Without a picture nothing changes.
+//               1 isn't 0 (an object's gives its catalog picture). With temp 2 of 1 the Sim is drawn
+//               anew in a hate letter's pose. Temps 2, 4 and 5 are set as with 0x02. Without a picture
+//               nothing changes.
 //               0x10 a photo booth's picture and 0x20 a picture kept as a file are not done yet, nor
-//               are temp 3's camera effects with 0x02 and a newly posed portrait (0x04 with temp 2 of 1)
+//               are temp 3's camera effects with 0x02
 // A missing or empty mesh group name means the whole model. Always true.
 std::optional<bool> Execution::changeMaterial(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
@@ -262,7 +264,7 @@ std::optional<bool> Execution::changeMaterial(const bhav::Instruction& in, Frame
         }
     } else if (picture == kMaterialPortrait) {
         const std::uint32_t of = f.dialogOpen ? 0 : portraitWanted();
-        const auto taken = f.dialogOpen || of != 0 ? takePicture({.asker = me().id, .material = name(sourceGroup(true), false, false, kMaterialNameTable, 1), .portraitOf = of}, f)
+        const auto taken = f.dialogOpen || of != 0 ? takePicture({.asker = me().id, .material = name(sourceGroup(true), false, false, kMaterialNameTable, 1), .portraitOf = of, .hateLetter = thread_.temps[2] == 1}, f)
                                    : std::optional<bool>(false);
         if (!taken || !*taken) {
             return taken ? std::optional<bool>(true) : std::nullopt;
@@ -318,9 +320,6 @@ std::uint32_t Execution::portraitWanted() {
     const std::uint32_t guid = temps[1] == 0 ? world().neighborGuid(temps[0]).value_or(0)
                                              : static_cast<std::uint32_t>(static_cast<std::uint16_t>(temps[1])) << 16 | static_cast<std::uint16_t>(temps[0]);
     const bool neighbor = guid != 0 && world().neighborIdWithGuid(guid) != 0;
-    if (neighbor && temps[2] == 1) {
-        throw Stop{Outcome::Unsupported, "Change Material's newly posed portrait is not implemented", ""};
-    }
     return neighbor || (guid != 0 && world().firstWithGuid(guid, false) != 0) ? guid : 0;
 }
 

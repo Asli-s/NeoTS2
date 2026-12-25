@@ -152,9 +152,11 @@ public:
     // ancestor in a premade neighborhood's story: the one life stage portrait its file holds.
     // Nothing when it has none, or more than one (which the game shows then is not known yet).
     [[nodiscard]] std::optional<ts2::tga::Pixels> characterObjectPortrait(std::uint32_t guid);
-    // A Sim that got its new age's body since last asked, to draw its portrait again, as the game
-    // keeps a portrait for each life stage. Nullopt when there is none.
-    std::optional<std::int16_t> takeAgedSim();
+    // A Sim whose portrait is out of date, to draw it again: it got its new age's body, as the game
+    // keeps a portrait for each life stage, or a script asked for it. Nullopt when there is none.
+    std::optional<std::int16_t> takeStalePortrait();
+    // Whether a Sim's look is still to change: a script asked for it, or its new clothes are being made.
+    [[nodiscard]] bool lookPending(const ts2::sim::SimObject& sim) const;
     // Turns Create a Sim's podium (an object) and what stands on it by `radians`, on top of earlier turns.
     void turnPlatform(std::int16_t object, float radians) { platformTurns_[static_cast<std::uint32_t>(object)].add(radians, drawnMs()); }
     // Builds a body for a Sim still to be made in the background, so that it can appear at once. Only
@@ -1210,7 +1212,7 @@ private:
     std::map<std::filesystem::path, FilePictures> filePictures_;
     std::map<std::int16_t, std::optional<ts2::tga::Pixels>> npcPortraits_;  // by neighbor, once read
     std::map<std::uint32_t, std::optional<ts2::tga::Pixels>> characterObjectPortraits_;  // by object type, once read
-    std::vector<std::int16_t> agedSims_;  // see takeAgedSim
+    std::vector<std::int16_t> agedSims_;  // see takeStalePortrait
     std::vector<std::int16_t> remadeSims_;
     std::map<std::uint32_t, ts2::scene::PlatformTurn> platformTurns_;  // by object
     std::optional<std::array<float, 3>> cameraEye_;

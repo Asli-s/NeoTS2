@@ -59,7 +59,7 @@ void Game::updateSnapshot() {
     if (asked->portraitOf != 0) {
         std::optional<ts2::sim::World::Snapshot> made;
         try {
-            if (const auto portrait = portraitOf(asked->portraitOf)) {
+            if (const auto portrait = portraitOf(asked->portraitOf, asked->hateLetter)) {
                 made = makeSnapshot(asked->material, *portrait);
             }
         } catch (const std::exception& ex) {
@@ -120,11 +120,15 @@ std::optional<ts2::sim::World::Snapshot> Game::takeSnapshot(const std::string& m
     return makeSnapshot(material, stretched(*view, pixels(corner[0]), pixels(corner[1]), pixels(screen_.width(frame)), pixels(screen_.height(frame))));
 }
 
-// The picture of a Sim (its saved portrait, or one drawn now without it) or of an object type.
-std::optional<ts2::tga::Pixels> Game::portraitOf(std::uint32_t guid) {
+// The picture of a Sim (its saved portrait, or one drawn now without it) or of an object type. A hate
+// letter's is always drawn now.
+std::optional<ts2::tga::Pixels> Game::portraitOf(std::uint32_t guid, bool hateLetter) {
     const std::int16_t neighbor = lotLife_->simulation().world().neighborIdWithGuid(guid);
     if (neighbor == 0) {
         return drawObjectPicture(guid);
+    }
+    if (hateLetter) {
+        return portraitToSave(neighbor, true);
     }
     if (const auto saved = lotLife_->neighborPortrait(neighbor)) {
         if (const auto portrait = ts2::content::readCharacterPortrait(saved->file, saved->instance)) {

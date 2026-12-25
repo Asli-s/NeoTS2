@@ -101,8 +101,10 @@ struct Game::TenantPortraits {
                 sim.actor = materials.sim(look, "portrait", ts2::scene::Transform{}, kHoodGroundLevel,
                                           ts2::scene::standingIdle(*assets, look.age, look.species), sim.scene, reuse);
                 sim.actor.heldMorphs = ts2::scene::bodyShapes(from.age, from.bodyFlags);
-                std::uniform_int_distribution<int> pick(1, ts2::scene::portraitPoseCount(sim.actor.age));
-                sim.pose = animations.bound(sim.actor.rig, ts2::scene::portraitPose(sim.actor.age, sim.actor.gender, pick(poseRandom)));
+                sim.actor.lifeStates = static_cast<std::uint16_t>(from.lifeStates);
+                const ts2::scene::PortraitKind kind = ts2::scene::portraitKind(sim.actor);
+                std::uniform_int_distribution<int> pick(1, ts2::scene::portraitPoseCount(kind));
+                sim.pose = animations.bound(sim.actor.rig, ts2::scene::portraitPose(kind, pick(poseRandom)));
                 const std::lock_guard lock(mutex);
                 ready.push_back(std::move(sim));
             } catch (const std::exception& ex) {

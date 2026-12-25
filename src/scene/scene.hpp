@@ -723,7 +723,8 @@ struct Actor {
     std::uint32_t object = 0;  // the lot object it shows (its id), 0 for none
     // A lot object's own instance, which a Sim's hand places when the Sim holds it. -1 for none.
     std::size_t instance = static_cast<std::size_t>(-1);
-    std::uint32_t age = 0, gender = 0;  // as its look has them (see SimLook)
+    std::uint32_t age = 0, gender = 0, species = 1;  // as its look has them (see SimLook)
+    std::uint16_t lifeStates = 0;                    // person data 0x54: zombie 0x01, vampire 0x04, werewolf 0x40...
     std::uint32_t shoe = 0;             // the shoes of its bottom, else of its full outfit (see SimPart)
     std::uint32_t simType = 0;  // a Sim's type (GUID), which tells it from the next Sim given its object id
     std::shared_ptr<const Rig> rig;
