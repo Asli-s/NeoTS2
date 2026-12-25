@@ -13,6 +13,7 @@
 #include "content/storeys.hpp"
 #include "content/stair_plan.hpp"
 #include "content/lot_build_save.hpp"
+#include "content/lot_content.hpp"
 #include "content/missing_walls.hpp"
 #include "content/cliff_paint.hpp"
 #include "content/paint_brush.hpp"
@@ -30,8 +31,10 @@
 #include "content/terrain_edit.hpp"
 #include "content/wall_manager.hpp"
 #include "content/material_scripts.hpp"
+#include "content/custom_sets.hpp"
 #include "content/downloads.hpp"
 #include "content/nhood_catalog.hpp"
+#include "content/recolour_catalog.hpp"
 #include "content/resource_index.hpp"
 #include "content/round_pool_corner.hpp"
 #include "content/save_folder.hpp"
@@ -724,6 +727,92 @@ void censorBlocksFollowTheirMaterial() {
     CHECK(drawsCensorBlocks("#<\ndefine CensorCompositingMaterial()\n#>\ndefine Other()\nenddef") == std::nullopt);
     CHECK(drawsCensorBlocks("define CensorCompositingMaterial()\n#<\n texture \"CensorTexture\"\n#>") == false);
     CHECK(drawsCensorBlocks("") == std::nullopt);
+}
+
+void customContentInUseOnALot() {
+    ts2::content::Lot lot;
+    lot.floorPatterns[1] = {"000004d2", 1};
+    lot.wallPatterns[1] = {"0000162e", 1};
+    lot.savedWallCoverings.push_back({});
+    lot.savedWallCoverings.back().type = 77;
+    CHECK(ts2::content::usesCovering(lot, false, 1234) && ts2::content::usesCovering(lot, true, 5678));
+    CHECK(!ts2::content::usesCovering(lot, true, 1234) && !ts2::content::usesCovering(lot, false, 5678));
+    CHECK(ts2::content::usesFence(lot, 77) && !ts2::content::usesFence(lot, 78));
+
+    ts2::terrain::LotTexture texture;
+    texture.paints = {"Gravel", "Clover"};
+    lot.terrainTextures = texture;
+    ts2::terrain::Array2D bare, laid;
+    bare.elements = {0, 0};
+    laid.elements = {0, 9};
+    lot.flatGrids[ts2::content::kFirstPaintMapInstance] = bare;
+    lot.flatGrids[ts2::content::kFirstPaintMapInstance + 1] = laid;
+    CHECK(!ts2::content::hasGroundPaint(lot, "gravel") && ts2::content::hasGroundPaint(lot, "clover"));
+}
+
+void downloadedColoursListAndDelete() {
+    constexpr std::uint32_t kMaterialOverride = 0x4C697E5A;
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-delete-test-" + std::to_string(std::random_device{}()));
+    fs::create_directories(root);
+    constexpr std::uint32_t kGroup = 0x1C050000;
+    const auto save = [&](const char* name, const std::vector<std::uint8_t>& bytes) {
+        std::ofstream(root / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        return root / name;
+    };
+    const auto colour = [](const std::string& name) {
+        const std::string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<cGZPropertySetString>\n"
+                                "  <AnyString key=\"modelName\" type=\"0x0b8bea18\">chair_cres</AnyString>\n"
+                                "  <AnyString key=\"subsetName\" type=\"0x0b8bea18\">seat</AnyString>\n"
+                                "  <AnyString key=\"name\" type=\"0x0b8bea18\">" + name + "</AnyString>\n"
+                                "  <AnyString key=\"family\" type=\"0x0b8bea18\">" + name + "-family</AnyString>\n</cGZPropertySetString>\n";
+        return std::vector<std::uint8_t>(xml.begin(), xml.end());
+    };
+    const fs::path red = save("red.package", testres::package({{{kMaterialOverride, kGroup, 1, 0}, colour("red")}}));
+    const fs::path blue = save("blue.package", testres::package({{{kMaterialOverride, kGroup, 2, 0}, colour("blue")}}));
+    const fs::path shipped = save("shipped.package", testres::package({{{kMaterialOverride, kGroup, 2, 0}, colour("old")}}));
+    const fs::path other = save("other.package", testres::package({{{kMaterialOverride, kGroup, 3, 0}, colour("other")}}));
+    ts2::content::useDownloads({blue, red});
+
+    ts2::content::ResourceIndex index;
+    index.addPackage(shipped);
+    CHECK(ts2::content::addDownloads(index) == 2);
+    CHECK(index.customPackage({kMaterialOverride, kGroup, 1, 0}) == red);
+    CHECK(!index.customPackage({kMaterialOverride, kGroup, 2, 0}));
+    CHECK(!index.customPackage({kMaterialOverride, kGroup, 9, 0}));
+
+    CHECK(ts2::content::customSets(kMaterialOverride).size() == 2);
+    auto colours = ts2::content::loadRecolourCatalog({});
+    const auto* found = colours.find("chair", "seat", "red");
+    CHECK(found != nullptr && found->custom == red);
+
+    CHECK(!ts2::content::deleteDownload(other) && fs::exists(other));
+    CHECK(!ts2::content::deleteDownload(shipped) && fs::exists(shipped));
+    CHECK(ts2::content::deleteDownload(red) && !fs::exists(red) && fs::exists(blue));
+    CHECK(ts2::content::downloadDeleted(red) && !ts2::content::downloadDeleted(blue));
+    CHECK(!ts2::content::deleteDownload(red));
+    const auto* held = index.find({kMaterialOverride, kGroup, 1, 0});
+    CHECK(held != nullptr && index.read(*held) == colour("red"));
+
+    std::vector<std::future<std::size_t>> taken;
+    for (int i = 0; i < 8; ++i) {
+        taken.push_back(std::async(std::launch::async, [] {
+            ts2::content::ResourceIndex own;
+            return ts2::content::addDownloads(own);
+        }));
+    }
+    for (auto& count : taken) {
+        CHECK(count.get() == 1);
+    }
+    ts2::content::ResourceIndex after;
+    CHECK(ts2::content::addDownloads(after) == 1);
+    CHECK(ts2::content::customSets(kMaterialOverride).size() == 1);
+    colours.removeCustom(red);
+    CHECK(colours.find("chair", "seat", "red") == nullptr && colours.find("chair", "seat", "blue") != nullptr);
+
+    ts2::content::useDownloads({});
+    std::error_code ec;
+    fs::remove_all(root, ec);
 }
 
 // A save folder's Downloads load as the game loads them: by name, files and folders together, the
@@ -4562,6 +4651,8 @@ std::vector<Test> contentTests() {
         {"Installed packs are found", installedPacksAreFound},
         {"Catalog bundles win over object packages", catalogBundlesWinOverObjectPackages},
         {"Downloads load in the game's order", downloadsLoadInTheGamesOrder},
+        {"custom content in use on a lot is found", customContentInUseOnALot},
+        {"downloaded colours are listed and can be deleted", downloadedColoursListAndDelete},
         {"Censor blocks follow their material", censorBlocksFollowTheirMaterial},
         {"Downloads on long paths load", downloadsOnLongPathsLoad},
         {"Downloads add neighborhood decorations", downloadsAddNeighborhoodDecorations},

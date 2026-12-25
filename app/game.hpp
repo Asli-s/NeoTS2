@@ -671,7 +671,7 @@ private:
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || deleteHoodAsk_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
                aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || gift_.isOpen() || hire_.isOpen() || jobOffer_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || naming_.isOpen() || adoption_.isOpen() || groupDialog_.isOpen() || roommates_.isOpen() || customClothing_.isOpen() || petLook_.window.isOpen() || breedDialog_.isOpen() || cagePetDialog_.isOpen() || photoOrganizer_.isOpen() || photoAlbum_.isOpen() || novel_.isOpen() || bugBox_.isOpen() || song_.isOpen() || spellbook_.isOpen() || lotUi_.businessWindowOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || surgery_.window.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || buyClothes_.collars.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
-               lotUi_.designDialog().isOpen() || lotUi_.collectionWindowOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
+               lotUi_.designDialog().isOpen() || lotUi_.collectionWindowOpen() || lotUi_.customQuestionOpen() || decorationDeleteAsk_.isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || moveHouseAsk_.isOpen() || movingHousePopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
                createSimMessage_.isOpen() || (createSim_ && createSim_->turnOns.isOpen());
@@ -906,6 +906,10 @@ private:
     void createSimEvent(const ts2::platform::Event& e);
     void createSimClicked(int window);
     void answerCreateSimAsk(bool yes);
+    bool askCreateSimItemDelete(int window);  // true when `window` is a delete button
+    void deleteCreateSimItem();
+    void dropCreateSimParts(const std::vector<ts2::scene::CatalogPart>& gone);
+    void relistCreateSimPages(const std::filesystem::path& deleted);
     void askCreateSimCancel(bool sim);
     void openCreateSimFamilyTree();
     void closeCreateSimFamilyTree(bool accept);
@@ -949,6 +953,7 @@ private:
     bool createSimMakeChildMouse(const ts2::platform::Event& e, int x, int y, float windowX, float windowY);
     void closeCreateSimMakeChild();
     void chooseCreateSimGene(std::uint32_t gene, const std::string& colour);
+    void chooseCreateSimGene(std::int16_t neighbor, std::uint32_t gene, const std::string& colour);
     void showCreateSimMembers();
     void editCreateSimMember(std::size_t index);
     void revertCreateSimMember();
@@ -1802,6 +1807,8 @@ private:
     app::SavingPopup bulldozingPopup_{app::SavingPopup::kBulldozingLot};  // shown while a lot is bulldozed
     std::uint32_t bulldozeLot_ = 0;  // the lot the open box or the shown bulldoze is for
     app::DialogBox moveOutAsk_;
+    app::DialogBox decorationDeleteAsk_;
+    std::filesystem::path decorationToDelete_;  // the package the question is about
     app::SavingPopup movingOutPopup_{app::SavingPopup::kEvictingHousehold};
     std::optional<app::NeighborhoodUi::Resident> movingOut_;
     int moveOutFrames_ = 0;  // frames until the shown move runs, 0 for none
@@ -2017,8 +2024,9 @@ private:
         app::CreateSimFamilyTree familyTree;
         std::size_t turnOnSlot = 0;  // the slot it chooses for
         ts2::sim::MadeSimProblem problem = ts2::sim::MadeSimProblem::None;  // what the open message asks to put right
-        enum class Asking { CancelHousehold, CancelSim, DeleteSim } asking = Asking::CancelHousehold;
+        enum class Asking { CancelHousehold, CancelSim, DeleteSim, DeleteItem } asking = Asking::CancelHousehold;
         std::size_t deleting = 0;
+        std::filesystem::path itemToDelete;  // the package of Downloads asked about
         int turning = 0;         // the turn button held, as CreateSimWindow::turning tells it
         std::optional<float> dragX;  // where the mouse last turned the Sim
         std::pair<float, float> dragFrom{};  // where the turning drag began, in window pixels
@@ -2854,6 +2862,14 @@ private:
     // the cliff wears off. The stroke is paid and kept in the history on release.
     void updateGroundPaintTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray);
     void groundPaintButton(bool down);
+    // Asks about deleting custom content when its button was clicked, and takes the answer.
+    void askCustomDelete();
+    bool customDeleteMouse(int x, int y);
+    bool customDeleteKeys(const ts2::platform::Event& e);
+    void customDeleteAnswered(bool coloursChanged);
+    // The same for a custom decoration of the neighborhood, which is always allowed.
+    void askDecorationDelete();
+    void answerDecorationDelete(bool yes);
     void groundPaintDab();
     void stopGroundPaintTool();
     // The ground's paints changed: they are drawn again and steps sound by them.

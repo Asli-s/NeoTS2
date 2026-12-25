@@ -28,6 +28,7 @@ public:
         ts2::tga::Pixels picture;  // empty until it has one
         std::uint32_t pictureGroup = 0, pictureInstance = 0;  // the entry's own UI image, 0 for none
         bool asked = false;  // its picture was asked to be drawn
+        std::filesystem::path custom;  // the Downloads package it came from, empty for the game's own
     };
     // The decorations of the install and Downloads in the catalog's order, with their pictures from
     // the thumbnail caches. Effects take no picture from the caches. Reading takes a while, so it is
@@ -58,6 +59,12 @@ public:
     // The E (`eyedropper`) or H key: picks that tool as its button does, while the bin is shown.
     // Returns whether it did.
     bool toolKey(bool eyedropper);
+    // The Downloads package of the custom decoration whose delete button was just clicked, once. Empty
+    // for none.
+    std::filesystem::path takeDelete();
+    // Takes a deleted package's decorations out of the bin, and picks the one now in the deleted
+    // one's place, to place it. With none left in the list it picks the Hand Tool.
+    void removeCustom(const std::filesystem::path& package);
     // Decoration `guid`'s name as the bin shows it, empty for one it doesn't list.
     std::string name(std::uint32_t guid) const;
     // Enables the Undo and Redo buttons, each when there is a step to take.
@@ -74,6 +81,7 @@ public:
 private:
     // Picks a sort (-1 for none, which hides the catalog strip) and presses its button.
     void chooseSort(int sort);
+    void indexItems();
     // Presses the button of the tool picked, the Hand Tool or the Eyedropper.
     void pickTool(std::uint32_t button);
     void showDescription(std::uint32_t guid);
@@ -89,6 +97,7 @@ private:
     int sort_ = -1;
     std::optional<Choice> choice_;
     std::vector<std::uint32_t> toDraw_;
+    std::uint32_t deleting_ = 0;  // the decoration whose delete button was clicked
 };
 
 } // namespace app

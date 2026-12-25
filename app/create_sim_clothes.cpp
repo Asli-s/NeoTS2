@@ -12,6 +12,7 @@ namespace {
 
 constexpr std::uint32_t kScripts = 0xA99D8A11, kImages = 0x499DB772;
 constexpr std::uint32_t kGrid = 0x0BD73DA0, kPrevious = 0x121, kNext = 0x120, kBar = 0xEC8D06FF, kConstantsTable = 0x0BD726B1;
+constexpr std::uint32_t kDeleteButton = 0x2CFD6FDC;
 constexpr std::uint32_t kBarTrack = 0xCA200405, kBarThumb = 0xCA200400;
 constexpr std::uint32_t kTop = 0x04, kBody = 0x08, kBottom = 0x10;
 constexpr std::uint32_t kTopsButton = 0x01000000, kBottomsButton = 0x01000001, kBodiesButton = 0x01000002;  // window ids, leakcheck: ok
@@ -166,12 +167,33 @@ void CreateSimClothes::showPage(ts2::ui::Screen& screen) {
         }
     }
     // The delete button shows only while the Sim wears a piece from Downloads.
-    constexpr std::uint32_t kDeleteButton = 0x2CFD6FDC;
-    const bool deletable = source_.downloaded && std::any_of(worn.begin(), worn.end(), [&](const auto& piece) { return source_.downloaded(piece); });
+    const bool deletable = source_.deletable && std::any_of(worn.begin(), worn.end(), source_.deletable);
     screen.setVisible(screen.find(page_, kDeleteButton), deletable);
     screen.setVisible(screen.find(page_, kNext), list_.size() > first_ + perPage_);
     screen.setVisible(screen.find(page_, kPrevious), first_ != 0);
     bar_.set(screen, static_cast<int>((list_.size() + perPage_ - 1) / perPage_), 1, static_cast<int>(first_ / perPage_));
+}
+
+std::optional<ts2::scenegraph::Link> CreateSimClothes::toDelete(const ts2::ui::Screen& screen, int window) const {
+    if (page_ < 0 || !screen.visible(page_) || screen.find(page_, kDeleteButton) != window || !source_.worn || !source_.deletable) {
+        return std::nullopt;
+    }
+    const auto worn = source_.worn(category_, part_);
+    const auto piece = std::find_if(worn.begin(), worn.end(), source_.deletable);
+    return piece != worn.end() ? std::optional(*piece) : std::nullopt;
+}
+
+void CreateSimClothes::relist(ts2::ui::Screen& screen) {
+    if (page_ < 0 || !screen.visible(page_)) {
+        return;
+    }
+    const std::size_t first = first_;
+    partsOffered_ = offersEachPart(category_);
+    fill(screen);
+    if (first > 0 && !list_.empty()) {
+        first_ = std::min(first, (list_.size() - 1) / perPage_ * perPage_);
+        showPage(screen);
+    }
 }
 
 bool CreateSimClothes::mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y) {

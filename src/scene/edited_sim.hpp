@@ -77,8 +77,10 @@ public:
     // Parts are 4 top, 8 body, 16 bottom.
     const std::vector<scenegraph::Link>& clothes(std::uint32_t category, std::uint32_t part) const;
     // A body takes the place of the category's top and bottom, and a top or bottom of its body. A top
-    // or bottom with nothing for the other half also gets the catalog's first piece for it.
-    bool wearClothing(const scenegraph::Link& piece, std::uint32_t category, std::uint32_t part, const OutfitCatalog& catalog);
+    // or bottom with nothing for the other half also gets the first piece the clothing bins (`binned`)
+    // offer for it.
+    bool wearClothing(const scenegraph::Link& piece, std::uint32_t category, std::uint32_t part,
+                      const std::vector<const CatalogPart*>& binned);
 
     // The jewelry of each outfit category at its age and gender.
     JewelryLists jewelry() const;
@@ -91,6 +93,12 @@ public:
     std::uint32_t fitness() const { return fitness_; }
     bool setFitness(std::uint32_t fitness);
 
+    // Takes off what was deleted with a package of Downloads. `gone` is no longer in the catalog. The skin
+    // becomes the game's medium one, the eyes light blue, and clothes the first piece offered of their kind.
+    // A Sim whose hair is gone gets black hair. Other face overlays only come off. True when the Sim
+    // wore any of it.
+    bool dropParts(const std::vector<CatalogPart>& gone, const OutfitCatalog& catalog, const std::vector<const CatalogPart*>& binned);
+
     MadeLook look(const OutfitCatalog& catalog) const;
 
 private:
@@ -102,6 +110,9 @@ private:
     void fitHairs(const OutfitCatalog& catalog);
     void putOnJewelry(std::uint32_t category, std::uint32_t bin, const std::optional<scenegraph::Link>& piece, const OutfitCatalog& catalog);
     void fitJewelry(const OutfitCatalog& catalog);
+    bool dropFace(const std::vector<CatalogPart>& gone, const OutfitCatalog& catalog);
+    bool dropHairs(const std::vector<CatalogPart>& gone, const OutfitCatalog& catalog);
+    bool dropClothes(const std::vector<CatalogPart>& gone, const std::vector<const CatalogPart*>& binned);
 
     std::string firstName_, lastName_;
     std::uint32_t age_ = 8, gender_ = 2;

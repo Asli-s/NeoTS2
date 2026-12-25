@@ -41,6 +41,7 @@ struct DecorationEntry {
     std::string name, description;
     std::string model;  // the model its picture is drawn from when the cache has none
     std::uint32_t pictureGroup = 0, picture = 0;
+    std::filesystem::path custom;  // the Downloads package it came from, empty for the game's own
 };
 
 // The decorations the bin lists, in the game's catalog order: the newest product first, each

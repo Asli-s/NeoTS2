@@ -59,6 +59,22 @@ std::set<std::uint32_t> patternGuids(const std::map<std::uint16_t, stringmap::En
     return out;
 }
 
+// The texture names of the terrain paints that show on the lot, lowercase. A lot keeps the paints it
+// once used, so only those with any strength left count.
+std::set<std::string> laidGroundPaints(const Lot& lot) {
+    std::set<std::string> paints;
+    if (lot.terrainTextures) {
+        for (std::size_t i = 0; i < lot.terrainTextures->paints.size(); ++i) {
+            const auto strength = lot.flatGrids.find(kFirstPaintMapInstance + static_cast<std::uint32_t>(i));
+            if (strength != lot.flatGrids.end() &&
+                std::any_of(strength->second.elements.begin(), strength->second.elements.end(), [](std::uint8_t v) { return v != 0; })) {
+                paints.insert(lower(lot.terrainTextures->paints[i]));
+            }
+        }
+    }
+    return paints;
+}
+
 bool isProperties(std::uint32_t type) {
     return type == kPatternProperties || type == kFenceProperties || type == kRoofProperties || type == kTerrainPaintProperties || type == kMaterialOverride;
 }
@@ -124,6 +140,18 @@ void checkStop(const std::atomic<bool>& stop) {
 
 } // namespace
 
+bool usesCovering(const Lot& lot, bool wall, std::uint32_t guid) {
+    return patternGuids(wall ? lot.wallPatterns : lot.floorPatterns).contains(guid) || (wall && patternGuids(lot.stageWallPatterns).contains(guid));
+}
+
+bool usesFence(const Lot& lot, std::uint32_t guid) {
+    return std::ranges::any_of(lot.savedWallCoverings, [&](const auto& wall) { return wall.type == guid; });
+}
+
+bool hasGroundPaint(const Lot& lot, const std::string& texture) {
+    return laidGroundPaints(lot).contains(lower(texture));
+}
+
 sims2pack::PackedFile packedDownload(const ResourceIndex& downloads, std::size_t package, const std::string& type) {
     sims2pack::PackedFile file;
     file.source = downloads.packagePath(package);
@@ -138,22 +166,12 @@ sims2pack::PackedFile packedDownload(const ResourceIndex& downloads, std::size_t
 std::vector<sims2pack::PackedFile> lotContent(const Lot& lot, const ResourceIndex& downloads, const std::atomic<bool>& stop) {
     const std::set<std::uint32_t> walls = patternGuids(lot.wallPatterns), floors = patternGuids(lot.floorPatterns);
     std::set<std::uint32_t> roofs, fences;
-    std::set<std::string> paints;
+    const std::set<std::string> paints = laidGroundPaints(lot);
     for (const auto& roof : lot.roofs) {
         roofs.insert(roof.pattern);
     }
     for (const auto& wall : lot.savedWallCoverings) {
         fences.insert(wall.type);
-    }
-    if (lot.terrainTextures) {
-        // A lot keeps the paints it once used, so only those with any strength left count.
-        for (std::size_t i = 0; i < lot.terrainTextures->paints.size(); ++i) {
-            const auto strength = lot.flatGrids.find(kFirstPaintMapInstance + static_cast<std::uint32_t>(i));
-            if (strength != lot.flatGrids.end() &&
-                std::any_of(strength->second.elements.begin(), strength->second.elements.end(), [](std::uint8_t v) { return v != 0; })) {
-                paints.insert(lower(lot.terrainTextures->paints[i]));
-            }
-        }
     }
 
     std::vector<std::pair<std::size_t, Kind>> found;  // package numbers

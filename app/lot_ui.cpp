@@ -1646,7 +1646,7 @@ void LotUi::showCatalogs(LotLife& life) {
         std::vector<BuyPanel::Entry> entries;
         for (const std::uint32_t guid : code.objectTypeGuids()) {
             const auto* type = code.objectType(guid);
-            if (type == nullptr || isPart(*type)) {
+            if (type == nullptr || isPart(*type) || deletedTypes_.contains(guid)) {
                 continue;
             }
             const auto& d = type->definition;
@@ -1667,7 +1667,7 @@ void LotUi::showCatalogs(LotLife& life) {
         std::vector<std::pair<int, BuildPanel::Entry>> priced;
         for (const std::uint32_t guid : code.objectTypeGuids()) {
             const auto* type = code.objectType(guid);
-            if (type == nullptr || isPart(*type)) {
+            if (type == nullptr || isPart(*type) || deletedTypes_.contains(guid)) {
                 continue;
             }
             const auto& d = type->definition;
@@ -1721,11 +1721,7 @@ void LotUi::showCatalogs(LotLife& life) {
                 return out;
             });
         }
-        std::vector<BuildPanel::CoveringEntry> entries;
-        for (const auto& c : coverings_) {
-            entries.push_back({c.guid, c.kind == ts2::content::CoveringKind::Wall, c.subsort});
-        }
-        buildPanel_.setCoverings(std::move(entries));
+        buildPanel_.setCoverings(coveringEntries());
     }
     if (mode_ == Mode::Build && !halfWallsLoaded_ && !install_.empty()) {
         halfWallsLoaded_ = true;
@@ -2254,6 +2250,10 @@ void LotUi::showElevationCatalog(CatalogGrid& grid) {
 void LotUi::loadGroundPaints() {
     groundPaints_ = ts2::content::loadGroundPaints(products_);
     groundPaintChosen_ = 0;
+    listGroundPaints();
+}
+
+void LotUi::listGroundPaints() {
     std::vector<std::uint32_t> ids;
     for (std::size_t i = 0; i < groundPaints_.size(); ++i) {
         ids.push_back(static_cast<std::uint32_t>(i + 1));
@@ -2545,6 +2545,14 @@ void LotUi::showWallToolCatalog(CatalogGrid& grid) {
     grid.showPictures([&](std::uint32_t id) -> const ts2::tga::Pixels* {
         return id >= 1 && id <= wallTools_.size() && wallTools_[id - 1].picture ? &*wallTools_[id - 1].picture : nullptr;
     });
+}
+
+std::vector<BuildPanel::CoveringEntry> LotUi::coveringEntries() const {
+    std::vector<BuildPanel::CoveringEntry> entries;
+    for (const auto& c : coverings_) {
+        entries.push_back({c.guid, c.kind == ts2::content::CoveringKind::Wall, c.subsort});
+    }
+    return entries;
 }
 
 void LotUi::takeCoverings(std::vector<ts2::content::Covering> coverings) {
@@ -2946,7 +2954,11 @@ bool LotUi::openDesign(LotLife& life, std::uint32_t object, int x, int y, std::i
     if (const auto at = line.find("%s"); at != std::string::npos) {
         line.replace(at, 2, fundsText(cost));
     }
-    return designDialog_.open(screen_, x, y, life.objectName(sale->guid), line, strips);
+    if (!designDialog_.open(screen_, x, y, life.objectName(sale->guid), line, strips)) {
+        return false;
+    }
+    checkDesignColours(life);
+    return true;
 }
 
 std::vector<SwatchStrip::Choices> LotUi::productColours(LotLife& life, std::uint32_t object, std::uint32_t side) {
@@ -3989,6 +4001,9 @@ void LotUi::showLife(LotLife& life) {
     buyPanel_.collectionPage().tick();
     buildPanel_.tick();
     wallMenuFade_.tick();
+    for (const bool building : {false, true}) {
+        (building ? buildPanel_.grid() : buyPanel_.grid()).setDeletable([this, &life, building](std::uint32_t item) { return !customFile(life, building, item).empty(); });
+    }
     showCatalogs(life);
     showCollectionWindows(life);
     showHeld(life);

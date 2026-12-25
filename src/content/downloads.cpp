@@ -10,8 +10,10 @@
 #include <chrono>
 #include <exception>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -52,6 +54,30 @@ std::shared_ptr<const ResourceIndex::SharedPackages>& sharedPackages() {
 std::mutex& sharedLock() {
     static std::mutex lock;
     return lock;
+}
+
+// What the player chose, and what deleteDownload did to it since. `readAgain` chooses the same
+// again, as a deleted package may have overridden resources the shared packages no longer know.
+struct Choice {
+    std::mutex lock;
+    std::uint64_t number = 1;
+    std::function<void()> readAgain;
+    std::set<fs::path> deleted;
+    bool outOfDate = false;
+};
+Choice& choice() {
+    static Choice current;
+    return current;
+}
+
+void chooseWith(std::function<void()> read) {
+    {
+        const std::lock_guard lock(choice().lock);
+        ++choice().number;
+        choice().readAgain = read;
+        choice().outOfDate = false;
+    }
+    read();
 }
 
 void choose(std::vector<IndexedPackage> packages) {
@@ -208,7 +234,9 @@ std::uint32_t packageNameGroup(const fs::path& package) {
     return hash::groupId(name.substr(0, name.find('.')));
 }
 
-void useDownloads(const std::vector<fs::path>& packages) {
+namespace {
+
+void readPackages(const std::vector<fs::path>& packages) {
     std::vector<IndexedPackage> list(packages.size());
     std::vector<IndexedPackage*> toRead;
     for (std::size_t i = 0; i < packages.size(); ++i) {
@@ -221,7 +249,7 @@ void useDownloads(const std::vector<fs::path>& packages) {
     choose(std::move(list));
 }
 
-void loadDownloads(const fs::path& saveFolder, const fs::path& indexFile) {
+void readFolder(const fs::path& saveFolder, const fs::path& indexFile) {
     const auto start = std::chrono::steady_clock::now();
     std::vector<IndexedPackage> list;
     walk(saveFolder, 0, list);
@@ -262,6 +290,53 @@ void loadDownloads(const fs::path& saveFolder, const fs::path& indexFile) {
     choose(std::move(list));
 }
 
+} // namespace
+
+void useDownloads(const std::vector<fs::path>& packages) {
+    chooseWith([packages] {
+        std::vector<fs::path> left = packages;
+        std::erase_if(left, downloadDeleted);
+        readPackages(left);
+    });
+}
+
+void loadDownloads(const fs::path& saveFolder, const fs::path& indexFile) {
+    chooseWith([saveFolder, indexFile] { readFolder(saveFolder, indexFile); });
+}
+
+bool deleteDownload(const fs::path& package) {
+    {
+        const std::lock_guard lock(sharedLock());
+        if (std::ranges::find(chosen(), package, &IndexedPackage::path) == chosen().end()) {
+            return false;
+        }
+    }
+    try {
+        dbpf::Package::keepBytes(package);
+        if (!fs::remove(files::longPath(package))) {
+            return false;
+        }
+    } catch (const std::exception& ex) {
+        diag::warning("downloads: " + diag::utf8(package.filename()) + " can't be deleted: " + ex.what());
+        return false;
+    }
+    diag::info("downloads: deleted " + diag::utf8(package.filename()));
+    const std::lock_guard lock(choice().lock);
+    choice().deleted.insert(package);
+    choice().outOfDate = true;
+    return true;
+}
+
+bool downloadDeleted(const fs::path& package) {
+    const std::lock_guard lock(choice().lock);
+    return choice().deleted.contains(package);
+}
+
+std::uint64_t downloadsChoice() {
+    const std::lock_guard lock(choice().lock);
+    return choice().number;
+}
+
 void addWrittenDownload(const fs::path& package) {
     const std::lock_guard lock(sharedLock());
     if (std::ranges::find(written(), package) == written().end()) {
@@ -270,6 +345,22 @@ void addWrittenDownload(const fs::path& package) {
 }
 
 std::size_t addDownloads(ResourceIndex& index) {
+    {
+        // One thread reads again after a deletion. The others wait for it, as the shared packages still
+        // hold the deleted one until then.
+        static std::mutex reading;
+        const std::lock_guard oneReader(reading);
+        std::function<void()> readAgain;
+        {
+            const std::lock_guard lock(choice().lock);
+            if (std::exchange(choice().outOfDate, false)) {
+                readAgain = choice().readAgain;
+            }
+        }
+        if (readAgain) {
+            readAgain();
+        }
+    }
     std::vector<fs::path> changed;
     std::shared_ptr<const ResourceIndex::SharedPackages> packages;
     {
@@ -288,7 +379,7 @@ std::size_t addDownloads(ResourceIndex& index) {
         changed = written();
     }
     const std::size_t added = packages->packageCount();
-    if (added > 0) {
+    if (added > 0 || !changed.empty()) {
         index.addShared(std::move(packages));
     }
     for (const fs::path& package : changed) {

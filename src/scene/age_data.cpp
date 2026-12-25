@@ -3,6 +3,7 @@
 #include "content/resource_index.hpp"
 #include "formats/hash.hpp"
 #include "formats/propset.hpp"
+#include "scene/catalog_bins.hpp"
 #include "scene/outfit_hair.hpp"
 
 #include <algorithm>
@@ -1325,7 +1326,7 @@ std::vector<std::string> putOn(AgeData& data, const AgeData& outfit, const Outfi
 }
 
 bool wearPiece(std::map<std::uint32_t, std::vector<sg::Link>>& lists, const sg::Link& piece, std::uint32_t category, std::uint32_t part,
-               std::uint32_t age, std::uint32_t gender, const OutfitCatalog& catalog) {
+               std::uint32_t age, std::uint32_t gender, const std::vector<const CatalogPart*>& binned) {
     if (part != kTop && part != kBottom && part != kBody) {
         return false;
     }
@@ -1338,14 +1339,8 @@ bool wearPiece(std::map<std::uint32_t, std::vector<sg::Link>>& lists, const sg::
         const std::uint32_t other = part == kTop ? kBottom : kTop;
         const auto worn = lists.find(listKey(category, other));
         if (worn == lists.end() || worn->second.empty()) {
-            PartQuery query;
-            query.age = age == kYoungAdult ? kAdult : age;
-            query.gender = gender;
-            query.species = kHuman;
-            query.part = other;
-            query.category = category;
-            if (const auto found = findParts(catalog, query); !found.empty()) {
-                lists[listKey(category, other)] = {found.front()->key};
+            if (const auto* found = firstClothing(binned, age, gender, other, category)) {
+                lists[listKey(category, other)] = {found->key};
             }
         }
     }

@@ -26,6 +26,7 @@ namespace app {
 namespace {
 
 constexpr std::uint32_t kEverydayOutfit = 1;
+constexpr const char* kSewnOutfits = "SewnOutfits.package";
 
 // The rig's node for each of `bones` by name, -1 for an empty name or one the rig doesn't have.
 std::vector<int> boneNodes(const ts2::scene::Rig* rig, const std::vector<std::string>& bones) {
@@ -161,7 +162,7 @@ std::optional<ts2::scenegraph::Link> LotLife::sewClothes(const ts2::sim::SewnClo
             throw std::runtime_error("the pattern can't be read");
         }
         const auto outfit = ts2::sim::sewnOutfit({std::move(*read), ts2::reflist::parse(*links)}, clothes);
-        const auto file = downloads_ / "SewnOutfits.package";
+        const auto file = downloads_ / kSewnOutfits;
         const auto sewn = ts2::sim::storeSewnOutfit(file, key, clothes, outfit,
                                                     [&](const ts2::scenegraph::Link& k) { return ts2::scene::findPart(catalog, k) != nullptr; });
         ts2::content::addWrittenDownload(file);
@@ -1064,6 +1065,64 @@ bool LotLife::downloadedPart(const ts2::scenegraph::Link& part) {
     return found != nullptr && found->downloaded;
 }
 
+namespace {
+
+std::filesystem::path deletableFile(const ts2::scene::OutfitCatalog& catalog, const ts2::scene::CatalogPart& part) {
+    if (part.download == 0 || part.download > catalog.downloads.size()) {
+        return {};
+    }
+    const auto& file = catalog.downloads[part.download - 1];
+    return file.filename() == kSewnOutfits ? std::filesystem::path{} : file;
+}
+
+std::filesystem::path deletableFamily(const ts2::scene::OutfitCatalog& catalog, const std::vector<ts2::scene::CatalogPart>& parts,
+                                      const std::string& family) {
+    for (const auto& p : parts) {
+        if (p.family == family) {
+            if (auto file = deletableFile(catalog, p); !file.empty()) {
+                return file;
+            }
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+std::filesystem::path LotLife::deletablePackage(const ts2::scenegraph::Link& part) {
+    const auto& catalog = outfitCatalog_.get();
+    const auto* found = ts2::scene::findPart(catalog, part);
+    return found != nullptr ? deletableFile(catalog, *found) : std::filesystem::path{};
+}
+
+std::filesystem::path LotLife::deletableOverlay(const std::string& family) {
+    return deletableFamily(outfitCatalog_.get(), outfitCatalog_.get().faceOverlays, family);
+}
+
+std::filesystem::path LotLife::deletableSkin(const std::string& family) {
+    return deletableFamily(outfitCatalog_.get(), outfitCatalog_.get().skinTones, family);
+}
+
+std::vector<ts2::scene::CatalogPart> LotLife::dropDownload(const std::filesystem::path& package) {
+    ts2::scene::OutfitCatalog without = outfitCatalog_.get();
+    auto dropped = ts2::scene::dropDownload(without, package);
+    if (dropped.empty()) {
+        return dropped;
+    }
+    // Every list kept from the catalog points into it.
+    clothing_.reset();
+    cosmetics_.reset();
+    collectionJewelry_.reset();
+    cosmeticNames_.clear();
+    cosmeticIcons_.clear();
+    hairFamilies_.found.clear();
+    olderCatalogs_.clear();
+    std::promise<ts2::scene::OutfitCatalog> ready;
+    ready.set_value(std::move(without));
+    outfitCatalog_ = ready.get_future().share();
+    return dropped;
+}
+
 std::optional<ts2::scenegraph::Link> LotLife::outfitHair(const AppearanceHairs& sim, const ts2::scenegraph::Link& hair, std::uint32_t category,
                                                          const std::string& tone, bool customTones) {
     return ts2::scene::outfitHair(outfitCatalog_.get(), sim.data, hair, category, tone, customTones);
@@ -1784,9 +1843,6 @@ void LotLife::wearSkinChanges(ts2::scene::Scene& scene) {
 
 std::vector<ts2::scenegraph::Link> LotLife::appearanceHairs(const AppearanceHairs& sim, const std::string& tone, bool onlyTone,
                                                             std::uint32_t category) {
-    if (!clothing_) {
-        clothing_ = ts2::scene::binnedParts(catalogBins_.get(), outfitCatalog_.get(), ts2::scene::kClothingKind);
-    }
     constexpr std::uint32_t kHairPart = 1;
     ts2::scene::BuilderQuery query;
     query.age = sim.age;
@@ -1800,7 +1856,7 @@ std::vector<ts2::scenegraph::Link> LotLife::appearanceHairs(const AppearanceHair
     }
     const std::string own = ts2::scene::catalogGuid(tone);
     std::vector<ts2::scenegraph::Link> hairs;
-    for (const auto* part : ts2::scene::builderParts(*clothing_, query)) {
+    for (const auto* part : ts2::scene::builderParts(clothing(), query)) {
         if (!onlyTone || part->hairTone == own) {
             hairs.push_back(part->key);
         }
@@ -1808,8 +1864,17 @@ std::vector<ts2::scenegraph::Link> LotLife::appearanceHairs(const AppearanceHair
     return hairs;
 }
 
+namespace {
+
+std::vector<ts2::scene::SimTemplate> withoutDeleted(std::vector<ts2::scene::SimTemplate> sims) {
+    std::erase_if(sims, [](const auto& sim) { return sim.downloaded && ts2::content::downloadDeleted(sim.package); });
+    return sims;
+}
+
+} // namespace
+
 std::vector<ts2::scene::SimTemplate> LotLife::simBinTemplates(std::uint32_t age, std::uint32_t gender) {
-    return ts2::scene::simBinTemplates(catalogBins_.get(), age, gender);
+    return withoutDeleted(ts2::scene::simBinTemplates(catalogBins_.get(), age, gender));
 }
 
 std::optional<ts2::scene::PictureView> LotLife::wholeSimPictureView(std::uint32_t age) {
@@ -1817,7 +1882,7 @@ std::optional<ts2::scene::PictureView> LotLife::wholeSimPictureView(std::uint32_
 }
 
 std::vector<ts2::scene::SimTemplate> LotLife::headBinTemplates(std::uint32_t age, std::uint32_t gender, const std::string& skinTone) {
-    return ts2::scene::headBinTemplates(catalogBins_.get(), age, gender, skinTone);
+    return withoutDeleted(ts2::scene::headBinTemplates(catalogBins_.get(), age, gender, skinTone));
 }
 
 // A part's sliders are those of the bins' name list named "modifiers_" and the part's number.
@@ -1935,10 +2000,14 @@ std::optional<ts2::scene::NewbornFaceVertices> LotLife::reshapedFaceVertices(con
                : std::nullopt;
 }
 
-std::vector<ts2::scenegraph::Link> LotLife::clothingPieces(const AppearanceHairs& sim, std::uint32_t part, std::uint32_t category) {
+const std::vector<const ts2::scene::CatalogPart*>& LotLife::clothing() {
     if (!clothing_) {
         clothing_ = ts2::scene::binnedParts(catalogBins_.get(), outfitCatalog_.get(), ts2::scene::kClothingKind);
     }
+    return *clothing_;
+}
+
+std::vector<ts2::scenegraph::Link> LotLife::clothingPieces(const AppearanceHairs& sim, std::uint32_t part, std::uint32_t category) {
     ts2::scene::BuilderQuery query;
     query.age = sim.age;
     query.gender = sim.gender;
@@ -1947,7 +2016,7 @@ std::vector<ts2::scenegraph::Link> LotLife::clothingPieces(const AppearanceHairs
     query.category = category;
     query.leftOutFlags = sim.leftOutFlags;
     std::vector<ts2::scenegraph::Link> pieces;
-    for (const auto* found : ts2::scene::builderParts(*clothing_, query)) {
+    for (const auto* found : ts2::scene::builderParts(clothing(), query)) {
         pieces.push_back(found->key);
     }
     return pieces;
@@ -2030,7 +2099,7 @@ std::vector<LotLife::AppearanceOverlay> LotLife::appearanceOverlays(const Appear
         if (kind && seen.insert(o->family).second) {
             const auto icon = cosmeticIcons_.find(o);
             out.push_back({o->family, o->product, icon != cosmeticIcons_.end() ? std::optional(icon->second) : std::nullopt, o->subtype, o->bin,
-                           o->key.type == kMeshOverlay, o->downloaded});
+                           o->key.type == kMeshOverlay, o->download != 0});
         }
     }
     return out;

@@ -220,8 +220,13 @@ void HairComponent::markChosen(ts2::ui::Screen& screen) {
         }
     }
     if (const int remove = component_ >= 0 ? screen.find(component_, kDeleteButton) : -1; remove >= 0) {
-        screen.setVisible(remove, chosen && source_.downloaded && source_.downloaded(*chosen));
+        screen.setVisible(remove, chosen && source_.deletable && source_.deletable(*chosen));
     }
+}
+
+std::optional<ts2::scenegraph::Link> HairComponent::toDelete(const ts2::ui::Screen& screen, int window) const {
+    return component_ >= 0 && screen.find(component_, kDeleteButton) == window ? slots_[static_cast<std::size_t>(std::countr_zero(outfit_))]
+                                                                              : std::nullopt;
 }
 
 // Only the game's own colours are kept. The everyday hair's version in the new colour goes to the

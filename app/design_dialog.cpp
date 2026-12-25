@@ -14,8 +14,7 @@ constexpr std::uint32_t kScripts = 0xA99D8A11, kScript = 0x3C605F85;
 // the cost line and the buttons.
 constexpr std::uint32_t kTwoRows = 0xA1000, kOneRow = 0xA2000, kName = 0xA3000, kStrips[] = {0xA4000, 0xA5000};
 constexpr std::uint32_t kPanel = 0xA6000, kCost = 0xA6001, kAccept = 0xA6002, kCancel = 0xA6003;
-// Each strip's button that deletes a custom colour. When the game shows it is not known yet. For
-// the game's own colours it stays hidden.
+// Each strip's button that deletes a custom colour, hidden for the game's own.
 constexpr std::uint32_t kDeleteCustom = 0x000A;
 constexpr int kSwatchesShown = 5;
 
@@ -76,6 +75,10 @@ bool DesignDialog::clicked(ts2::ui::Screen& screen, int window, bool& accepted) 
         return true;
     }
     for (std::size_t k = 0; k < stripCount_; ++k) {
+        if (window == screen.find(screen.find(root_, kStrips[k]), kDeleteCustom)) {
+            delete_ = k;
+            break;
+        }
         bool handled = false;
         if (strips_[k].clicked(window, handled)) {
             picked_ = true;
@@ -85,6 +88,19 @@ bool DesignDialog::clicked(ts2::ui::Screen& screen, int window, bool& accepted) 
         }
     }
     return false;
+}
+
+void DesignDialog::showDelete(ts2::ui::Screen& screen, std::size_t strip, bool show) {
+    if (root_ >= 0 && strip < stripCount_) {
+        screen.setVisible(screen.find(screen.find(root_, kStrips[strip]), kDeleteCustom), show);
+    }
+}
+
+void DesignDialog::showChoices(std::vector<SwatchStrip::Choices> strips, const std::vector<std::size_t>& chosen) {
+    for (std::size_t k = 0; k < stripCount_ && k < strips.size() && k < chosen.size(); ++k) {
+        strips[k].chosen = chosen[k];
+        strips_[k].set(&strips[k]);
+    }
 }
 
 std::vector<std::size_t> DesignDialog::chosen() const {

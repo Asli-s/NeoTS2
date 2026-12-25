@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <initializer_list>
+#include <iterator>
 #include <system_error>
 #include <tuple>
 #include <unordered_map>
@@ -298,6 +299,7 @@ OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packag
         default: return nullptr;
         }
     };
+    std::unordered_map<std::size_t, std::uint32_t> downloadOf;
     for (const auto& r : index.resources()) {
         if (r.entry.key.type == kFaceSlider) {
             try {
@@ -316,6 +318,13 @@ OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packag
             const scenegraph::Link key{r.entry.key.type, r.entry.key.group, r.entry.key.instance, r.entry.key.instanceHigh};
             list->push_back(catalogPart(key, propset::parse(index.read(r))));
             list->back().downloaded = r.package >= installed;
+            if (list->back().downloaded && index.customPackage(r.entry.key)) {
+                const auto [at, isNew] = downloadOf.try_emplace(r.package, static_cast<std::uint32_t>(catalog.downloads.size() + 1));
+                if (isNew) {
+                    catalog.downloads.push_back(index.packagePath(r.package));
+                }
+                list->back().download = at->second;
+            }
         } catch (const std::exception& ex) {
             diag::warnOnce(std::string("skin catalog: a part that can't be read is left out: ") + ex.what());
         }
@@ -341,6 +350,21 @@ void addPart(OutfitCatalog& catalog, CatalogPart part) {
     } else {
         catalog.parts.insert(at, std::move(part));
     }
+}
+
+std::vector<CatalogPart> dropDownload(OutfitCatalog& catalog, const std::filesystem::path& package) {
+    std::vector<CatalogPart> dropped;
+    const auto at = std::find(catalog.downloads.begin(), catalog.downloads.end(), package);
+    if (at == catalog.downloads.end()) {
+        return dropped;
+    }
+    const auto download = static_cast<std::uint32_t>(at - catalog.downloads.begin() + 1);
+    for (auto* list : {&catalog.parts, &catalog.skinTones, &catalog.hairTones, &catalog.faceOverlays, &catalog.faceTemplates}) {
+        const auto gone = std::stable_partition(list->begin(), list->end(), [&](const CatalogPart& p) { return p.download != download; });
+        dropped.insert(dropped.end(), std::make_move_iterator(gone), std::make_move_iterator(list->end()));
+        list->erase(gone, list->end());
+    }
+    return dropped;
 }
 
 const CatalogPart* findPart(const OutfitCatalog& catalog, const scenegraph::Link& key) {

@@ -39,7 +39,7 @@ void Game::showCreateSimHair() {
     };
     source.pictureOf = [this, age = sim->age, gender = sim->gender](const auto& hair) { return drawHairPicture(age, gender, hair); };
     source.toneOf = [this](const auto& hair) { return lotLife_ ? lotLife_->hairTone(hair) : std::string(); };
-    source.downloaded = [this](const auto& hair) { return lotLife_ && lotLife_->downloadedPart(hair); };
+    source.deletable = [this](const auto& hair) { return lotLife_ && !lotLife_->deletablePackage(hair).empty(); };
     source.outfitHair = [this, sim](const auto& hair, std::uint32_t category, const std::string& tone, bool customTones) {
         return lotLife_ ? lotLife_->outfitHair(*sim, hair, category, tone, customTones) : std::nullopt;
     };

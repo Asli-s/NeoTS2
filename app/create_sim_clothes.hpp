@@ -25,7 +25,7 @@ public:
         std::function<std::vector<ts2::scenegraph::Link>(std::uint32_t category, std::uint32_t part)> pieces;
         std::function<std::vector<ts2::scenegraph::Link>(std::uint32_t category, std::uint32_t part)> worn;
         std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link& piece)> pictureOf;
-        std::function<bool(const ts2::scenegraph::Link& piece)> downloaded;
+        std::function<bool(const ts2::scenegraph::Link& piece)> deletable;
     };
     struct Click {
         enum class Kind { None, Wear, Category } kind = Kind::None;
@@ -39,6 +39,10 @@ public:
     // Opens on everyday tops, or full outfits when everyday has no tops.
     void open(ts2::ui::Screen& screen);
     Click clicked(ts2::ui::Screen& screen, int window);
+    // The worn piece the delete button is for, when `window` is that button.
+    std::optional<ts2::scenegraph::Link> toDelete(const ts2::ui::Screen& screen, int window) const;
+    // Lists the open part again, on the page it shows.
+    void relist(ts2::ui::Screen& screen);
     // True when the page bar took the event.
     bool mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
     void tick(ts2::ui::Screen& screen);

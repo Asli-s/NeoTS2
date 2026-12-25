@@ -23,6 +23,8 @@ constexpr std::uint32_t kBarImages = 0x499DB772, kBarTrack = 0xA9200330, kBarThu
 // The Organize Items and Remove from Collection buttons, shown only for a collection, and the text
 // in the place of an empty one's items.
 constexpr std::uint32_t kOrganize = 0x3001, kRemove = 0x000A;
+// The Delete Custom Content button, in the same box.
+constexpr std::uint32_t kDeleteCustom = 0x8003;
 constexpr std::uint32_t kUiText = 0x7FA7DC7C, kEmptyCollection = 0x00AA000C;  // string ids, leakcheck: ok
 // The plain strip shown in place of the collapsed catalog's rounded left end when joined.
 constexpr std::uint32_t kJoinedLeft = 0x00B7;
@@ -131,6 +133,38 @@ void CatalogGrid::showCollectionButtons() {
         s.setVisible(remove, collectionShown_);
         s.setEnabled(remove, chosen_.has_value());
     }
+    deleteChecked_.reset();
+    showDeleteButton();
+}
+
+void CatalogGrid::showDeleteButton() {
+    const std::uint32_t item = chosen_.value_or(0);
+    if (screen_ == nullptr || catalog_ < 0 || deleteChecked_ == item) {
+        return;
+    }
+    deleteChecked_ = item;
+    deleteShown_ = !collectionShown_ && item != 0 && deletable_ && std::ranges::find(items_, item) != items_.end() && deletable_(item);
+    for (int h = 0; h < kHalfCount; ++h) {
+        const int button = screen_->find(screen_->find(halves_[h], kHalves[h] + kRemoveBox), kDeleteCustom);
+        screen_->setVisible(button, deleteShown_);
+        screen_->setEnabled(button, deleteShown_);
+    }
+}
+
+std::size_t CatalogGrid::placeOf(std::uint32_t guid) const {
+    return static_cast<std::size_t>(std::ranges::find(items_, guid) - items_.begin());
+}
+
+void CatalogGrid::showPlace(std::size_t place, int page) {
+    closeDescription();
+    page_ = page;
+    if (!items_.empty()) {
+        chosen_ = firstPicked_ = items_[std::min(place, items_.size() - 1)];
+    }
+    if (screen_ != nullptr && catalog_ >= 0) {
+        showPage();
+        showCollectionButtons();
+    }
 }
 
 void CatalogGrid::setJoined(bool joined) {
@@ -147,6 +181,7 @@ void CatalogGrid::setJoined(bool joined) {
 void CatalogGrid::setItems(std::vector<std::uint32_t> items, std::uint64_t list) {
     items_ = std::move(items);
     list_ = list;
+    deleteChecked_.reset();
     expanded_ = expandedLists_.contains(list);
     page_ = 0;
     closeDescription();
@@ -235,6 +270,11 @@ bool CatalogGrid::clicked(int window) {
         }
     }
     const std::uint32_t here = kHalves[shownHalf()];
+    if (id == kDeleteCustom && s.id(parent) == here + kRemoveBox) {
+        deleteClick_ = chosen_;
+        closeDescription();
+        return true;
+    }
     if (id == kOrganize) {
         collectionClick_ = CollectionClick{CollectionButton::Organize};
         return true;
@@ -278,6 +318,7 @@ void CatalogGrid::choose(std::uint32_t guid) {
     if (screen_ == nullptr) {
         return;
     }
+    showDeleteButton();
     const auto& slots = slots_[shownHalf()];
     for (std::size_t i = 0; i < slots.size() && i < shown_.size(); ++i) {
         screen_->setChecked(screen_->find(slots[i], kCellButton), shown_[i].guid != 0 && shown_[i].guid == guid);
@@ -320,6 +361,7 @@ void CatalogGrid::showPage() {
         }
         s.setChecked(s.find(slots[i], kCellButton), shown && chosen_ == shown_[i].guid);
     }
+    showDeleteButton();
     s.setVisible(s.find(halves_[h], kHalves[h] + kPrevious), page_ != 0);
     s.setVisible(s.find(halves_[h], kHalves[h] + kNext), first + pageSize < items_.size());
     const int pages = static_cast<int>((items_.size() + pageSize - 1) / pageSize);

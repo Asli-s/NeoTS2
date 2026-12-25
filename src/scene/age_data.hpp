@@ -127,9 +127,10 @@ std::vector<std::string> putOn(AgeData& data, const AgeData& outfit, const Outfi
 // Puts a piece of clothing in an outfit's lists (keyed as AgeData::lists) for a human of these age
 // and gender flags. `part` is 4 top, 8 body or 0x10 bottom. A body takes the place of the top and
 // bottom, and a top or bottom that of the body. A top or bottom with nothing for the other half also
-// gets the catalog's first piece for it. False when nothing changed.
+// gets the first piece offered for it (firstClothing, from the clothing bins' parts `binned`). False
+// when nothing changed.
 bool wearPiece(std::map<std::uint32_t, std::vector<scenegraph::Link>>& lists, const scenegraph::Link& piece, std::uint32_t category,
-               std::uint32_t part, std::uint32_t age, std::uint32_t gender, const OutfitCatalog& catalog);
+               std::uint32_t part, std::uint32_t age, std::uint32_t gender, const std::vector<const CatalogPart*>& binned);
 
 // Picks the bare skin outfit (category 0x80) anew for the Sim's skin tone, as the game does after a
 // skin change: per part, the catalog's first that matches the Sim's fitness, else the last of fitness

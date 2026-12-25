@@ -216,6 +216,7 @@ std::vector<DecorationEntry> decorationCatalog(const std::vector<Product>& produ
             }
             try {
                 if (auto entry = decorationEntry(downloads.read(r), listed, strings)) {
+                    entry->custom = downloads.packagePath(r.package);
                     out.push_back(std::move(*entry));
                 }
             } catch (const std::exception& ex) {

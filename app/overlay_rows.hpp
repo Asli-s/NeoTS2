@@ -41,7 +41,7 @@ public:
         std::optional<ts2::scenegraph::Link> icon;
         std::uint32_t subtype = 0, bin = 0;
         bool mesh = false;
-        bool downloaded = false;
+        bool deletable = false;  // its package can be deleted from Downloads
     };
     // `bins` filters only when it names any. pictureOf's nullopt keeps the item's own picture.
     struct Source {
@@ -78,6 +78,10 @@ public:
     bool mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
     void tick(ts2::ui::Screen& screen);
     bool offers(const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins) const;
+    // The worn family a row's delete button is for, when `window` is one.
+    std::optional<std::string> toDelete(const ts2::ui::Screen& screen, int window);
+    // The rows list anew once filled, each on the page it shows.
+    void relist();
 
     const std::vector<std::string>& worn() const { return worn_; }
     // The family the last pick put on, empty for none.
@@ -90,6 +94,7 @@ private:
         std::vector<std::uint32_t> subtypes, bins;
         bool none = true;
         bool built = false;
+        bool keepsPage = false;  // when it lists anew
         bool swap = false;
         std::vector<Choice> choices;  // the none button's has no family
         std::size_t first = 0;

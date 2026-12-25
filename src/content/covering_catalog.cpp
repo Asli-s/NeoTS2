@@ -1,8 +1,7 @@
 #include "content/covering_catalog.hpp"
 
 #include "content/catalog_sort.hpp"
-#include "content/downloads.hpp"
-#include "content/resource_index.hpp"
+#include "content/custom_sets.hpp"
 
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
@@ -20,6 +19,8 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <unordered_set>
+#include <utility>
 
 namespace ts2::content {
 
@@ -97,23 +98,11 @@ std::string lowered(std::string s) {
     return s;
 }
 
-// Gives `use` each terrain paint set in the Downloads.
-template <class Use>
-void eachCustomGroundPaint(const Use& use) {
-    ResourceIndex downloads;
-    addDownloads(downloads);
-    for (const auto& r : downloads.resources()) {
-        if (r.entry.key.type != kGroundPaintProperties || r.entry.size > kMostPropertyBytes) {
-            continue;
-        }
-        try {
-            if (const auto data = downloads.read(r); data.size() <= kMostPropertyBytes) {
-                use(propset::parse(data));
-            }
-        } catch (const std::exception& ex) {
-            diag::warnOnce(std::string("terrain paints: a custom one that can't be read is left out: ") + ex.what());
-        }
-    }
+// The keys of the game's own property sets. One a mod's package holds too stays the game's.
+using GameSets = std::unordered_set<dbpf::ResourceKey, dbpf::ResourceKeyHash>;
+
+std::filesystem::path customFile(const CustomSet& set, const GameSets& game) {
+    return game.contains(set.key) ? std::filesystem::path{} : set.package;
 }
 
 } // namespace
@@ -140,43 +129,50 @@ void addGroundSounds(const std::vector<Product>& products, std::map<std::string,
             }
         }
     }
-    eachCustomGroundPaint(add);
+    for (const auto& set : customSets(kGroundPaintProperties)) {
+        add(set->values);
+    }
 }
 
 std::vector<Covering> loadCoverings(const std::vector<Product>& products, bool hidden) {
     std::map<std::uint32_t, Covering> byGuid;
+    GameSets game;
+    const auto add = [&](const std::map<std::string, std::string>& p, std::filesystem::path custom) {
+        const std::string type = text(p, "type");
+        const long long guid = number(p, "guid", -1);
+        if (byGuid.size() >= kMostCoverings || (type != "wall" && type != "floor") || guid < 0 || guid > 0xFFFFFFFFll) {
+            return;
+        }
+        const auto id = static_cast<std::uint32_t>(guid);
+        if (!hidden && (number(p, "showincatalog", 1) == 0 || number(p, "deprecated", 0) != 0)) {
+            byGuid.erase(id);
+            return;
+        }
+        byGuid[id] = {type == "wall" ? CoveringKind::Wall : CoveringKind::Floor, id, text(p, "subsort"), text(p, "name"),
+                      text(p, "description"), text(p, "filename"), static_cast<int>(number(p, "cost", 0)),
+                      decimal(p, "nicenessmultiplier", 1), decimal(p, "crapscore", 0),
+                      decimal(p, "routingcost", 1), text(p, "surfacetype"), std::move(custom)};
+    };
     for (const auto& packages : patternPackages(products)) {
         for (const auto& path : packages) {
             try {
                 dbpf::Package package{path};
                 for (const auto& e : package.entries()) {
-                    if (e.key.type != kPatternProperties || byGuid.size() >= kMostCoverings) {
+                    if (e.key.type != kPatternProperties) {
                         continue;
                     }
-                    const auto found = properties(package, e);
-                    if (!found) {
-                        continue;
+                    game.insert(e.key);
+                    if (const auto found = properties(package, e)) {
+                        add(*found, {});
                     }
-                    const auto& p = *found;
-                    const std::string type = text(p, "type");
-                    const long long guid = number(p, "guid", -1);
-                    if ((type != "wall" && type != "floor") || guid < 0 || guid > 0xFFFFFFFFll) {
-                        continue;
-                    }
-                    const auto id = static_cast<std::uint32_t>(guid);
-                    if (!hidden && (number(p, "showincatalog", 1) == 0 || number(p, "deprecated", 0) != 0)) {
-                        byGuid.erase(id);
-                        continue;
-                    }
-                    byGuid[id] = {type == "wall" ? CoveringKind::Wall : CoveringKind::Floor, id, text(p, "subsort"), text(p, "name"),
-                                  text(p, "description"), text(p, "filename"), static_cast<int>(number(p, "cost", 0)),
-                                  decimal(p, "nicenessmultiplier", 1), decimal(p, "crapscore", 0),
-                                  decimal(p, "routingcost", 1), text(p, "surfacetype")};
                 }
             } catch (const std::exception& ex) {
                 diag::warnOnce(std::string("build catalog: a pattern package that can't be read is left out: ") + ex.what());
             }
         }
+    }
+    for (const auto& set : customSets(kPatternProperties)) {
+        add(set->values, customFile(*set, game));
     }
     // Each file name is lowered once, not at every comparison.
     std::vector<std::pair<std::string, Covering>> keyed;
@@ -198,16 +194,25 @@ namespace {
 
 constexpr std::uint32_t kFenceProperties = 0x2CB230B8, kRoofProperties = 0xACA8EA06;
 
-// The property sets of type `kind` that `wanted` takes from the pattern packages of each folder in
-// `folders`, within a package in the order their data lies in the file. With `unique`, a GUID listed
-// already is passed over. `listed` tells which of them the catalog shows.
+// The property sets of type `kind` that `wanted` takes: the Downloads', then those of the pattern
+// packages of each folder in `folders`, within a package in the order their data lies in the file.
+// With `unique`, a GUID listed already is passed over. `listed` tells which of them the catalog shows.
 std::vector<CatalogFence> loadFenceSets(std::uint32_t kind, const std::vector<std::vector<std::filesystem::path>>& folders,
                                         bool (*wanted)(const std::map<std::string, std::string>&), bool unique,
                                         bool (*listed)(const std::map<std::string, std::string>&)) {
     // The game ships 191 fence sets. Far more is a broken install, and the rest are left out.
     constexpr std::size_t kMostFences = 10000;
     std::vector<CatalogFence> out;
-    std::set<std::uint32_t> seen;
+    GameSets game;
+    const auto add = [&](const std::map<std::string, std::string>& p, std::vector<std::string> texts, std::filesystem::path custom) {
+        const long long guid = number(p, "guid", -1);
+        if (out.size() >= kMostFences || !wanted(p) || guid < 0 || guid > 0xFFFFFFFFll) {
+            return;
+        }
+        texts.resize(std::max<std::size_t>(texts.size(), 3));
+        out.push_back({static_cast<std::uint32_t>(guid), std::move(texts[0]), std::move(texts[1]),
+                       static_cast<int>(std::strtol(texts[2].c_str(), nullptr, 10)), listed(p), std::move(custom)});
+    };
     for (const auto& folder : folders) {
         for (const auto& path : folder) {
             try {
@@ -217,50 +222,43 @@ std::vector<CatalogFence> loadFenceSets(std::uint32_t kind, const std::vector<st
                 for (const auto& e : package.entries()) {
                     if (e.key.type == kind) {
                         sets.push_back(&e);
+                        game.insert(e.key);
                     } else if (e.key.type == types::kStringTable) {
                         tables.try_emplace({e.key.group, e.key.instance}, &e);
                     }
                 }
                 std::stable_sort(sets.begin(), sets.end(), [](const auto* a, const auto* b) { return a->offset < b->offset; });
                 for (const auto* e : sets) {
-                    if (out.size() >= kMostFences) {
-                        break;
-                    }
                     const auto found = properties(package, *e);
                     if (!found) {
                         continue;
                     }
-                    const auto& p = *found;
-                    const long long guid = number(p, "guid", -1);
-                    if (!wanted(p) || guid < 0 || guid > 0xFFFFFFFFll || (unique && !seen.insert(static_cast<std::uint32_t>(guid)).second)) {
-                        continue;
-                    }
-                    CatalogFence wall;
-                    wall.guid = static_cast<std::uint32_t>(guid);
-                    wall.listed = listed(p);
-                    const long long group = number(p, "stringsetgroupid", -1), instance = number(p, "stringsetid", -1);
+                    const long long group = number(*found, "stringsetgroupid", -1), instance = number(*found, "stringsetid", -1);
                     const auto s = group >= 0 && group <= 0xFFFFFFFFll && instance >= 0 && instance <= 0xFFFFFFFFll
                                        ? tables.find({static_cast<std::uint32_t>(group), static_cast<std::uint32_t>(instance)})
                                        : tables.end();
+                    std::vector<std::string> texts;
                     if (s != tables.end()) {
                         const auto table = str::parse(package.read(*s->second));
-                        const auto texts = table.inLanguage(str::textLanguage());
-                        if (!texts.empty()) {
-                            wall.name = texts[0]->value;
-                        }
-                        if (texts.size() > 1) {
-                            wall.description = texts[1]->value;
-                        }
-                        if (texts.size() > 2) {
-                            wall.price = static_cast<int>(std::strtol(texts[2]->value.c_str(), nullptr, 10));
+                        for (const auto* line : table.inLanguage(str::textLanguage())) {
+                            texts.push_back(line->value);
                         }
                     }
-                    out.push_back(std::move(wall));
+                    add(*found, std::move(texts), {});
                 }
             } catch (const std::exception& ex) {
                 diag::warnOnce(std::string("build catalog: a fence package that can't be read is left out: ") + ex.what());
             }
         }
+    }
+    const auto ofGame = static_cast<std::ptrdiff_t>(out.size());
+    for (const auto& set : customSets(kind)) {
+        add(set->values, set->texts, customFile(*set, game));
+    }
+    std::rotate(out.begin(), out.begin() + ofGame, out.end());
+    if (unique) {
+        std::unordered_set<std::uint32_t> seen;
+        std::erase_if(out, [&](const CatalogFence& f) { return !seen.insert(f.guid).second; });
     }
     return out;
 }
@@ -318,14 +316,14 @@ std::vector<CatalogGroundPaint> loadGroundPaints(const std::vector<Product>& pro
     // The game ships 37. Far more is a broken install, and the rest are left out.
     constexpr std::size_t kMostPaints = 10000;
     std::vector<CatalogGroundPaint> out;
-    const auto add = [&](const std::map<std::string, std::string>& set) {
+    GameSets game;
+    const auto add = [&](const std::map<std::string, std::string>& set, std::filesystem::path custom) {
         CatalogGroundPaint paint{text(set, "name"), text(set, "description"), text(set, "texturetname"),
-                                 static_cast<int>(std::clamp(number(set, "cost", 0), 0ll, 1'000'000ll))};
+                                 static_cast<int>(std::clamp(number(set, "cost", 0), 0ll, 1'000'000ll)), std::move(custom)};
         if (!paint.texture.empty() && number(set, "showincatalog", 1) != 0 && number(set, "deprecated", 0) == 0 && out.size() < kMostPaints) {
             out.push_back(std::move(paint));
         }
     };
-    eachCustomGroundPaint(add);
     for (const auto& folder : newestPatternPackages(products)) {
         for (const auto& path : folder) {
             try {
@@ -333,13 +331,14 @@ std::vector<CatalogGroundPaint> loadGroundPaints(const std::vector<Product>& pro
                 std::vector<const dbpf::IndexEntry*> sets;
                 for (const auto& e : package.entries()) {
                     if (e.key.type == kGroundPaintProperties) {
+                        game.insert(e.key);
                         sets.push_back(&e);
                     }
                 }
                 std::stable_sort(sets.begin(), sets.end(), [](const auto* a, const auto* b) { return a->offset < b->offset; });
                 for (const auto* e : sets) {
                     if (const auto set = properties(package, *e)) {
-                        add(*set);
+                        add(*set, {});
                     }
                 }
             } catch (const std::exception& ex) {
@@ -347,6 +346,11 @@ std::vector<CatalogGroundPaint> loadGroundPaints(const std::vector<Product>& pro
             }
         }
     }
+    const auto ofGame = static_cast<std::ptrdiff_t>(out.size());
+    for (const auto& set : customSets(kGroundPaintProperties)) {
+        add(set->values, customFile(*set, game));
+    }
+    std::rotate(out.begin(), out.begin() + ofGame, out.end());
     return out;
 }
 

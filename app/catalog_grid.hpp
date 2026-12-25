@@ -82,6 +82,16 @@ public:
     // Whether the items are a collection's. Its catalog has buttons to put them in order and to take
     // one out, and tells how to fill it while it is empty.
     void setCollectionShown(bool shown);
+    // Tells whether item `guid` can be deleted for good. The strip's Delete Custom Content button shows
+    // while such an item is chosen, outside a collection.
+    void setDeletable(std::function<bool(std::uint32_t guid)> deletable) { deletable_ = std::move(deletable); }
+    // The item whose delete button was just clicked, once.
+    std::optional<std::uint32_t> takeDelete() { return std::exchange(deleteClick_, std::nullopt); }
+    // Item `guid`'s place in the list, and the page shown.
+    std::size_t placeOf(std::uint32_t guid) const;
+    int page() const { return page_; }
+    // Picks the item now at `place`, or the last one, as pickFirst does, on `page` or the last page there is.
+    void showPlace(std::size_t place, int page);
     // A button of the open collection, or of a description to add its item to one, with that item.
     enum class CollectionButton { Organize, Remove, Add };
     struct CollectionClick {
@@ -161,6 +171,12 @@ private:
     bool colourPicked_ = false;
     bool collectionShown_ = false;  // see setCollectionShown
     std::optional<CollectionClick> collectionClick_;
+    std::function<bool(std::uint32_t)> deletable_;
+    std::optional<std::uint32_t> deleteClick_;
+    // The item the delete button was last set for, and whether it shows.
+    std::optional<std::uint32_t> deleteChecked_;
+    bool deleteShown_ = false;
+    void showDeleteButton();
     bool previewPicked_ = false;
     std::optional<std::uint32_t> chosen_, chosenNow_, firstPicked_;
 };

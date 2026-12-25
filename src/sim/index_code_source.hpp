@@ -28,6 +28,7 @@ public:
     std::vector<const ObjectType*> multiTileParts(const ObjectType& master) override;
     const ObjectType* addMadeObjectType(ObjectType type) override;
     bool setDefinitionField(std::uint32_t guid, std::size_t field, std::uint32_t value) override;
+    std::optional<std::filesystem::path> customPackage(std::uint32_t guid) override;
     const std::vector<std::uint32_t>& objectTypeGuids() override;
     // Only the definitions read from packages `listed` accepts (numbered as packagePath counts them) are
     // in objectDefinitionGuids. Without it every type is. The list goes by `rank` (lowest first, all 0

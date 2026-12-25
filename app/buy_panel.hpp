@@ -36,6 +36,8 @@ public:
     // use or by room. A lot of the first kind starts with the function sort.
     void setCatalog(std::vector<Entry> entries, bool byCommunity);
     bool hasCatalog() const { return !entries_.empty(); }
+    // Takes these items out of the catalog.
+    void removeItems(const std::set<std::uint32_t>& guids);
     // A collection and the GUIDs of what it lists, in order. A floor or wall covering among them is
     // told by its GUID, which no object has.
     struct Collection {

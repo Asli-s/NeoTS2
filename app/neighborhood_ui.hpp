@@ -195,6 +195,9 @@ public:
     std::optional<PlaceChoice> takePlaceChoice() { return std::exchange(placeChoice_, std::nullopt); }
     // The decoration a click in the decorations bin chose to place, 0 for its Hand Tool. Taken once.
     std::optional<DecorationBin::Choice> takeDecorationChoice() { return std::exchange(decorationChoice_, std::nullopt); }
+    // See DecorationBin::takeDelete and DecorationBin::removeCustom.
+    std::filesystem::path takeDecorationDelete() { return decorations_.takeDelete(); }
+    void removeCustomDecorations(const std::filesystem::path& package);
     void setDecorationHistory(bool undo, bool redo) { decorations_.setHistory(undo, redo); }
     // The puck's story button looks pressed while the story album is open. The album closes the open
     // bin or options menu, which open again when it closes.

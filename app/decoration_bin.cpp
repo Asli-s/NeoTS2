@@ -1,5 +1,6 @@
 #include "decoration_bin.hpp"
 
+#include "content/downloads.hpp"
 #include "content/install.hpp"
 #include "content/nhood_catalog.hpp"
 #include "diag/log.hpp"
@@ -27,8 +28,6 @@ constexpr std::uint32_t kCatalog = 0x2d51756d, kTileArt = 0x000000b4, kEndCap = 
 // The sort buttons, Flora to Misc, in the catalog's sort order.
 constexpr std::uint32_t kSortFrame = 0x0000a000, kFirstSort = 0x0000a100, kSortStep = 0x100;
 constexpr int kSorts = 5;
-// The strip's Delete Custom Content buttons, in its one-row and two-row halves.
-constexpr std::uint32_t kRemoveBoxes[] = {0x100a, 0x200a}, kDeleteCustom = 0x8003;
 // A decoration with no description of its own shows the neighborhood's default help line.
 constexpr std::uint32_t kNeighborhoodText = 0x7F3A262A, kDefaultHelp = 0x00860030;  // a string id, leakcheck: ok
 // The thumbnail cache of decorations, filed by guid.
@@ -81,7 +80,7 @@ std::vector<DecorationBin::Item> DecorationBin::read(const fs::path& user, const
             wanted.emplace(entry.guid, items.size());
         }
         items.push_back({entry.guid, entry.sort, std::move(entry.name), std::move(entry.description), std::move(entry.model), {},
-                         entry.pictureGroup, entry.picture});
+                         entry.pictureGroup, entry.picture, false, std::move(entry.custom)});
     }
     for (const auto& file : thumbnailFiles(user, products)) {
         std::error_code ec;
@@ -116,10 +115,10 @@ int DecorationBin::load(ts2::ui::Screen& screen, ts2::content::UiData& data, std
     screen_ = &screen;
     data_ = &data;
     items_ = std::move(items);
-    byGuid_.clear();
-    for (std::size_t i = 0; i < items_.size(); ++i) {
-        Item& item = items_[i];
-        byGuid_.emplace(item.guid, i);
+    // The list may have been read before one of its packages was deleted.
+    std::erase_if(items_, [](const Item& item) { return !item.custom.empty() && ts2::content::downloadDeleted(item.custom); });
+    indexItems();
+    for (Item& item : items_) {
         if (item.sort == kEffects && item.pictureInstance != 0) {
             if (auto picture = data.image(item.pictureGroup, item.pictureInstance)) {
                 item.picture = std::move(*picture);
@@ -132,13 +131,49 @@ int DecorationBin::load(ts2::ui::Screen& screen, ts2::content::UiData& data, std
     }
     const int catalog = screen.find(root_, kCatalog);
     grid_.attach(screen, catalog);
-    for (const std::uint32_t box : kRemoveBoxes) {
-        screen.setVisible(screen.find(screen.find(catalog, box), kDeleteCustom), false);
-    }
+    // A decoration can be deleted whether or not one stands in the neighborhood.
+    grid_.setDeletable([this](std::uint32_t guid) {
+        const auto found = byGuid_.find(guid);
+        return found != byGuid_.end() && !items_[found->second].custom.empty();
+    });
     sort_ = -1;
     chooseSort(-1);
     screen.setVisible(root_, false);
     return root_;
+}
+
+void DecorationBin::indexItems() {
+    byGuid_.clear();
+    for (std::size_t i = 0; i < items_.size(); ++i) {
+        byGuid_.emplace(items_[i].guid, i);
+    }
+}
+
+std::filesystem::path DecorationBin::takeDelete() {
+    if (const auto guid = grid_.takeDelete()) {
+        deleting_ = *guid;
+        if (const auto found = byGuid_.find(*guid); found != byGuid_.end()) {
+            return items_[found->second].custom;
+        }
+    }
+    return {};
+}
+
+void DecorationBin::removeCustom(const std::filesystem::path& package) {
+    const std::size_t place = grid_.placeOf(deleting_);
+    const int page = grid_.page();
+    std::erase_if(items_, [&](const Item& item) { return item.custom == package; });
+    indexItems();
+    if (screen_ == nullptr || root_ < 0) {
+        return;
+    }
+    chooseSort(sort_);
+    if (sort_ >= 0) {
+        grid_.showPlace(place, page);
+    }
+    const auto next = grid_.takeFirstPicked();
+    pickTool(next ? 0 : kHandTool);
+    choice_ = next ? Choice{Choice::Kind::Place, *next} : Choice{};
 }
 
 void DecorationBin::remove() {

@@ -124,6 +124,12 @@ public:
     const Resource* find(const dbpf::ResourceKey& key) const;
     std::vector<std::uint8_t> read(const Resource& resource);
     std::vector<std::uint8_t> readRaw(const Resource& resource);
+    // A package of its own to read the resources of number `package` with, for another thread. Throws
+    // when the file can't be opened.
+    std::unique_ptr<dbpf::Package> openPackage(std::size_t package) const;
+    // The Downloads package that holds `key`, none when a package added before the Downloads holds it
+    // too, or none does. So a mod that changes something of the game's isn't taken for its owner.
+    std::optional<std::filesystem::path> customPackage(const dbpf::ResourceKey& key) const;
 
     std::size_t packageCount() const { return packages_.size() + (shared_ ? shared_->packageCount() : 0); }
     const std::filesystem::path& packagePath(std::size_t package) const;

@@ -49,6 +49,17 @@ public:
         return done_.back();
     }
 
+    // Changes every kept state, so that no undo or redo brings back what is gone.
+    template <class Change>
+    void changeAll(Change change) {
+        for (auto& step : done_) {
+            change(step.state);
+        }
+        for (auto& step : undone_) {
+            change(step.state);
+        }
+    }
+
 private:
     std::deque<Step> done_;
     std::vector<Step> undone_;

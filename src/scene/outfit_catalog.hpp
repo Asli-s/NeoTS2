@@ -30,6 +30,9 @@ struct CatalogPart {
     std::string creator;  // empty or all zeros for the game's own parts
     std::string name;
     bool downloaded = false;
+    // The Downloads package it came from, as a place in OutfitCatalog::downloads counted from 1. 0 for the
+    // game's own parts and those that only replace one of them.
+    std::uint32_t download = 0;
 };
 
 // One age band of a face slider (face modifier). The records of one family are one slider.
@@ -63,6 +66,7 @@ std::uint32_t partProduct(const std::vector<PartCopy>& copies);
 struct OutfitCatalog {
     std::vector<CatalogPart> parts, skinTones, hairTones, faceOverlays, faceTemplates;
     std::vector<FaceSlider> faceSliders;
+    std::vector<std::filesystem::path> downloads;
 };
 
 // A part property set's outfit categories as the game reads them. Outerwear (0x1000) came later, so
@@ -86,6 +90,9 @@ CatalogPart catalogPart(const scenegraph::Link& key, const std::map<std::string,
 
 // Adds a part made during play, or puts it in the place of the one with its key.
 void addPart(OutfitCatalog& catalog, CatalogPart part);
+
+// Takes out everything that came from this package of Downloads, except face sliders, and returns it.
+std::vector<CatalogPart> dropDownload(OutfitCatalog& catalog, const std::filesystem::path& package);
 
 // The catalog's part or face overlay with this key, or null.
 const CatalogPart* findPart(const OutfitCatalog& catalog, const scenegraph::Link& key);

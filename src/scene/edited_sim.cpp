@@ -1,6 +1,7 @@
 #include "scene/edited_sim.hpp"
 
 #include "formats/propset.hpp"
+#include "scene/catalog_bins.hpp"
 #include "scene/sims.hpp"
 
 #include <algorithm>
@@ -34,6 +35,15 @@ const std::string& property(const AgeData& data, const char* name) {
     static const std::string none;
     const auto it = data.properties.find(name);
     return it != data.properties.end() ? it->second : none;
+}
+
+const CatalogPart* goneWith(const std::vector<CatalogPart>& gone, const scenegraph::Link& key) {
+    const auto it = std::find_if(gone.begin(), gone.end(), [&](const CatalogPart& p) { return p.key == key; });
+    return it != gone.end() ? &*it : nullptr;
+}
+
+bool hasFamily(const std::vector<CatalogPart>& parts, const std::string& family) {
+    return std::any_of(parts.begin(), parts.end(), [&](const CatalogPart& p) { return p.family == family; });
 }
 
 } // namespace
@@ -311,8 +321,9 @@ const std::vector<scenegraph::Link>& EditedSim::clothes(std::uint32_t category, 
     return list != wardrobe->second.end() ? list->second : none;
 }
 
-bool EditedSim::wearClothing(const scenegraph::Link& piece, std::uint32_t category, std::uint32_t part, const OutfitCatalog& catalog) {
-    return wearPiece(wardrobes_[{age_, gender_}], piece, category, part, age_, gender_, catalog);
+bool EditedSim::wearClothing(const scenegraph::Link& piece, std::uint32_t category, std::uint32_t part,
+                             const std::vector<const CatalogPart*>& binned) {
+    return wearPiece(wardrobes_[{age_, gender_}], piece, category, part, age_, gender_, binned);
 }
 
 JewelryLists EditedSim::jewelry() const {
@@ -376,6 +387,106 @@ void EditedSim::setEditedFace(std::vector<FaceStep> steps, std::shared_ptr<const
     faceSteps_ = std::move(steps);
     editedFace_ = std::move(face);
     editedFaceId_ = ++lastId;
+}
+
+bool EditedSim::dropFace(const std::vector<CatalogPart>& gone, const OutfitCatalog& catalog) {
+    constexpr std::uint32_t kSkinTone = 0x4C158081, kMeshOverlay = 0x0C1FE246, kTextureOverlay = 0x2C1FD8A1, kEyes = 3;
+    constexpr const char* kMediumSkin = "00000002-0000-0000-0000-000000000000";
+    constexpr const char* kLightBlueEyes = "e43f3360-3a08-4755-8b83-a0d37a6c424b";
+    bool changed = false;
+    for (const CatalogPart& p : gone) {
+        if (p.key.type == kSkinTone && p.family == catalogGuid(skin_) && !hasFamily(catalog.skinTones, p.family)) {
+            skin_ = kMediumSkin;
+            changed = true;
+        }
+        if ((p.key.type != kMeshOverlay && p.key.type != kTextureOverlay) || hasFamily(catalog.faceOverlays, p.family)) {
+            continue;
+        }
+        const auto isGone = [&](const std::string& family) { return catalogGuid(family) == p.family; };
+        if (p.subtype == kEyes) {
+            const std::string lightBlue = catalogGuid(kLightBlueEyes);
+            std::replace_if(faceOverlays_.begin(), faceOverlays_.end(), isGone, lightBlue);
+            if (isGone(eyes_)) {
+                eyes_ = lightBlue;
+                changed = true;
+            }
+        } else {
+            changed |= std::erase_if(faceOverlays_, isGone) > 0;
+        }
+    }
+    return changed;
+}
+
+// BUGFIX: the original goes by the deleted hair's colour, so every Sim of that colour loses its hair,
+// whether it wears the deleted one or not.
+bool EditedSim::dropHairs(const std::vector<CatalogPart>& gone, const OutfitCatalog& catalog) {
+    constexpr const char* kBlackHair = "00000001-0000-0000-0000-000000000000";
+    // The bald scalp and the PlantSim's skin.
+    constexpr std::size_t kScalp = 7, kPlantSim = 11;
+    bool changed = false;
+    for (const std::uint32_t gender : {gender_, 3 - gender_}) {
+        HairSlots& hairs = hairs_[genderIndex(gender)];
+        const CatalogPart* lost = nullptr;
+        for (const auto& hair : hairs) {
+            lost = lost == nullptr && hair ? goneWith(gone, *hair) : lost;
+        }
+        if (lost == nullptr) {
+            continue;
+        }
+        if (gender == gender_) {
+            hairColour_ = kBlackHair;
+        }
+        AgeData data = wardrobeData(age_, gender, catalog);
+        data.properties["age"] = std::to_string(lost->age);
+        const auto hair = hairInstead(catalog, data, *lost, hairColour_);
+        for (std::size_t i = 0; i < hairs.size(); ++i) {
+            if (hairs[i] && i != kScalp && i != kPlantSim) {
+                hairs[i] = hair;
+            } else if (hairs[i] && goneWith(gone, *hairs[i]) != nullptr) {
+                hairs[i].reset();
+            }
+        }
+        changed = true;
+    }
+    return changed;
+}
+
+// BUGFIX: the original puts a piece on only at an age and gender that are all the deleted one was made
+// for, so a piece for more than one of them stays worn after its file is gone.
+bool EditedSim::dropClothes(const std::vector<CatalogPart>& gone, const std::vector<const CatalogPart*>& binned) {
+    bool changed = false;
+    for (auto& [who, lists] : wardrobes_) {
+        for (auto list = lists.begin(); list != lists.end();) {
+            const CatalogPart* lost = nullptr;
+            std::erase_if(list->second, [&](const scenegraph::Link& key) {
+                const CatalogPart* p = goneWith(gone, key);
+                lost = p != nullptr ? p : lost;
+                return p != nullptr;
+            });
+            const std::uint32_t part = list->first & 0xFFFF;
+            if (lost != nullptr && (part == kTopPart || part == kBodyPart || part == kBottomPart)) {
+                if (const auto* found = firstClothing(binned, who.first, who.second, part, lost->category)) {
+                    list->second.push_back(found->key);
+                }
+            }
+            changed |= lost != nullptr;
+            list = lost != nullptr && list->second.empty() ? lists.erase(list) : std::next(list);
+        }
+    }
+    for (auto& picked : pickedJewelry_) {
+        std::erase_if(picked, [&](const auto& piece) { return goneWith(gone, piece.second) != nullptr; });
+    }
+    return changed;
+}
+
+bool EditedSim::dropParts(const std::vector<CatalogPart>& gone, const OutfitCatalog& catalog, const std::vector<const CatalogPart*>& binned) {
+    const bool face = dropFace(gone, catalog), hairs = dropHairs(gone, catalog), clothes = dropClothes(gone, binned);
+    if (!face && !hairs && !clothes) {
+        return false;
+    }
+    fitHairs(catalog, {0, 1, 2, 3, 4, 5, 6, 8, 9, 12});
+    fitJewelry(catalog);
+    return true;
 }
 
 MadeLook EditedSim::look(const OutfitCatalog& catalog) const {

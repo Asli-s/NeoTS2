@@ -378,6 +378,18 @@ std::vector<const CatalogPart*> builderParts(const std::vector<const CatalogPart
     return out;
 }
 
+const CatalogPart* firstClothing(const std::vector<const CatalogPart*>& binned, std::uint32_t age, std::uint32_t gender,
+                                 std::uint32_t part, std::uint32_t category) {
+    BuilderQuery query;
+    query.age = age;
+    query.gender = gender;
+    query.parts = part;
+    query.category = category;
+    query.leftOutFlags = ~4u;
+    const auto found = builderParts(binned, query);
+    return found.empty() ? nullptr : found.front();
+}
+
 std::vector<const CatalogPart*> builderOverlays(const std::vector<const CatalogPart*>& binned, const OverlayQuery& query) {
     const auto tone = query.hairTone ? std::optional(catalogGuid(*query.hairTone)) : std::nullopt;
     std::vector<const CatalogPart*> out;

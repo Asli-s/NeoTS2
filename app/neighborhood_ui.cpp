@@ -3247,4 +3247,9 @@ void NeighborhoodUi::setStoryOpen(bool open) {
     }
 }
 
+void NeighborhoodUi::removeCustomDecorations(const std::filesystem::path& package) {
+    decorations_.removeCustom(package);
+    decorationChoice_ = decorations_.takeChoice();
+}
+
 } // namespace app

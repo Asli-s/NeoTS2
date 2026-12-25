@@ -477,6 +477,24 @@ public:
     // Whether one of them asks a yes or no question, and its answer.
     bool collectionQuestionOpen() const { return collectionWindows_.ask.isOpen(); }
     void answerCollectionQuestion(bool yes, LotLife& life);
+    // A click on the Delete Custom Content button of Buy or Build mode's (`building`) catalog, once.
+    struct CustomClick {
+        bool building = false;
+        std::uint32_t item = 0;
+    };
+    std::optional<CustomClick> takeCustomClick();
+    // Asks whether to delete the item for good, or tells that it is in use on the lot.
+    void askDeleteCustom(LotLife& life, const CustomClick& click);
+    // The same for the colour picked in a strip of the Design tool's dialog.
+    void askDeleteColour(std::size_t strip);
+    // Shows each strip's delete button for the colour picked in it, and notes whether an object on the
+    // lot has that colour. Called before the object being recoloured shows it.
+    void checkDesignColours(LotLife& life);
+    bool customQuestionOpen() const { return customDelete_.ask.isOpen(); }
+    // A click on the question, or the answer the keyboard gave. A yes deletes the file. True when the
+    // Design tool's colours changed, so the object needs to show the one now picked.
+    bool customQuestionClicked(int window, LotLife& life);
+    bool answerCustomQuestion(bool yes, LotLife& life);
     // The colours picked in the Design tool's dialog that differ from the object's own, and the
     // object's own colours they replace.
     std::vector<ts2::content::RecolourChoice> designedColours(bool replaced = false) const;
@@ -730,6 +748,27 @@ private:
     void loadElevationTools(const ts2::content::BuildScripts& scripts);
     void showElevationCatalog(CatalogGrid& grid);
     void loadGroundPaints();
+    void listGroundPaints();
+    std::vector<BuildPanel::CoveringEntry> coveringEntries() const;
+    // The question about deleting custom content.
+    struct CustomDelete {
+        DialogBox ask;
+        bool allowed = false;
+        std::filesystem::path file;  // the package it asks about
+        CustomClick asked;
+        std::optional<std::size_t> strip;  // the Design tool's strip it was asked for, none for a catalog
+        std::vector<bool> coloursUsed;     // by strip, whether the lot has the colour picked in it
+    };
+    // The Downloads package a catalog's item came from, empty for the game's own.
+    std::filesystem::path customFile(LotLife& life, bool building, std::uint32_t item) const;
+    bool usedOnLot(LotLife& life, bool building, std::uint32_t item) const;
+    void openCustomQuestion(bool allowed);
+    // Puts a roof covering on all of the lot's roofs, as a click on it does.
+    void pickRoofPattern(std::uint32_t guid);
+    // Takes everything a deleted package holds out of the catalogs and the Design tool's strips.
+    void unlistCustom(LotLife& life, const std::filesystem::path& file);
+    // The colour picked in a strip of the Design tool's dialog, null for none.
+    const ts2::content::RecolourChoice* designChoice(std::size_t strip) const;
     void showGroundPaintCatalog(CatalogGrid& grid);
     // A terrain paint's catalog picture `side` pixels square, made once. Null when it has no texture.
     const ts2::tga::Pixels* groundPaintPicture(std::size_t paint, std::uint32_t side);
@@ -782,6 +821,9 @@ private:
     Tool tool_ = Tool::Hand;               // see setTool
     bool topDownView_ = false, ceilingView_ = false;  // see setViews
     DesignDialog designDialog_;
+    CustomDelete customDelete_;
+    std::set<std::uint32_t> deletedTypes_;      // the object types of deleted packages
+    std::vector<std::size_t> chosenStrips_;     // the colour now picked in each strip after a delete
     std::vector<ts2::content::RecolourStrip> designStrips_;  // the strips the dialog opened with
     // A catalog item's colour strips as last shown, with each subset's own model, for the picture of
     // the colours picked in all of them.

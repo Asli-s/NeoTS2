@@ -669,6 +669,9 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         }
         return true;
     }
+    if (customDeleteMouse(ix, iy)) {
+        return true;
+    }
     if (lotUi_.collectionWindowOpen()) {
         cursors_.show(app::Cursors::kArrow);
         lotUi_.collectionWindowEvent(e, ix, iy);
@@ -682,7 +685,12 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         bool accepted = false;
         if (const auto clicked = clickAt(ix, iy); clicked && lotUi_.designDialog().clicked(screen_, *clicked, accepted)) {
             answerDesign(accepted);
+        } else if (const auto strip = lotUi_.designDialog().takeDelete()) {
+            lotUi_.askDeleteColour(*strip);
         } else if (lotUi_.designDialog().takePicked()) {
+            if (lotLife_) {
+                lotUi_.checkDesignColours(*lotLife_);
+            }
             previewDesign();
         }
         return true;
@@ -1543,6 +1551,9 @@ bool Game::babyNamesEvent(const pf::Event& e) {
 // The collections' windows keep the keyboard to themselves.
 bool Game::collectionKeys(const pf::Event& e) {
     using Type = pf::Event::Type;
+    if (customDeleteKeys(e)) {
+        return true;
+    }
     if (!lotUi_.collectionWindowOpen() || quitBox_.isOpen() || (e.type != Type::Text && e.type != Type::KeyDown)) {
         return false;
     }
@@ -1566,6 +1577,10 @@ bool Game::questionKey(const pf::Event& e) {
     if (quitBox_.isOpen()) {
         if (fresh && e.key == pf::Key::Escape) {
             closeQuitBox();
+        }
+    } else if (inNeighborhood_ && decorationDeleteAsk_.isOpen()) {
+        if (answers) {
+            answerDecorationDelete(yes);
         }
     } else if (inNeighborhood_ && bulldozeAsk_.isOpen()) {
         if (answers) {
@@ -2004,6 +2019,10 @@ void Game::windowClicked(int window) {
     }
     if (packageLotDialog_.isOpen()) {
         answerPackageLot(packageLotDialog_.clicked(screen_, window));
+        return;
+    }
+    if (const auto button = decorationDeleteAsk_.clicked(screen_, window)) {
+        answerDecorationDelete(*button == kYesButton);
         return;
     }
     if (const auto button = bulldozeAsk_.clicked(screen_, window)) {

@@ -45,6 +45,10 @@ public:
     // The eye colours (texture overlays of subtype 3), and the face's overlays, which hold the worn one.
     void setEyes(ts2::ui::Screen& screen, OverlayRows::Source source, std::vector<std::string> worn, std::string faceTone, bool rebuild);
     const std::vector<std::string>& eyeWorn() const { return eyes_.worn(); }
+    // The worn eye colour's family, or the open outfit's hair, when `window` is its delete button.
+    std::optional<std::string> eyeToDelete(const ts2::ui::Screen& screen, int window);
+    std::optional<ts2::scenegraph::Link> hairToDelete(const ts2::ui::Screen& screen, int window) const;
+    void relist() { eyes_.relist(); }
     // A picked eye colour, with the face's overlays wearing it in the old one's place.
     struct EyeColour {
         std::string family;

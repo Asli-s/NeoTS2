@@ -132,6 +132,14 @@ void CreateSimHair::setEyes(ts2::ui::Screen& screen, OverlayRows::Source source,
     eyes_.fill(screen, 0);
 }
 
+std::optional<std::string> CreateSimHair::eyeToDelete(const ts2::ui::Screen& screen, int window) {
+    return page_ >= 0 && screen.visible(page_) && part_ == kEyesPart ? eyes_.toDelete(screen, window) : std::nullopt;
+}
+
+std::optional<ts2::scenegraph::Link> CreateSimHair::hairToDelete(const ts2::ui::Screen& screen, int window) const {
+    return page_ >= 0 && screen.visible(page_) && part_ == 0 ? hair_.toDelete(screen, window) : std::nullopt;
+}
+
 void CreateSimHair::open(ts2::ui::Screen& screen) {
     if (page_ >= 0 && waiting_) {
         auto waiting = std::move(*waiting_);

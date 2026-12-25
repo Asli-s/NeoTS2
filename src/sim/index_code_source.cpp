@@ -154,6 +154,11 @@ const std::vector<std::uint32_t>& IndexCodeSource::objectTypeGuids() {
     return objectTypeGuids_;
 }
 
+std::optional<std::filesystem::path> IndexCodeSource::customPackage(std::uint32_t guid) {
+    const ObjectType* type = objectType(guid);
+    return type != nullptr ? index_.customPackage({types::kObjectDefinition, type->group, type->instance, 0}) : std::nullopt;
+}
+
 std::vector<std::uint32_t> IndexCodeSource::objectDefinitionGuids() {
     objectType(0);  // reads the object types the first time
     std::vector<DefinitionSource> listed;

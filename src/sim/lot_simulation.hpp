@@ -243,8 +243,10 @@ public:
     // Objects reset when the lot loaded because their type changed since the save.
     std::size_t resets() const { return resets_; }
 
-    // Every product's recolour materials (Res/Catalog/Materials).
+    // Every product's recolour materials (Res/Catalog/Materials) and the Downloads'.
     const content::RecolourCatalog& recolours() const { return recolours_; }
+    // Takes out those of a deleted Downloads package.
+    void removeCustomRecolours(const std::filesystem::path& package) { recolours_.removeCustom(package); }
 
     using PlaceRefusal = PlacementError;
     // The game's placement test for `placed` at (x, y) on `level` facing `direction`, the whole object

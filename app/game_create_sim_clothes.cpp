@@ -34,7 +34,7 @@ void Game::showCreateSimClothes() {
                                                      : std::vector<ts2::scenegraph::Link>{};
         };
         source.pictureOf = clothingPictures(age, gender);
-        source.downloaded = [this](const auto& piece) { return lotLife_ && lotLife_->downloadedPart(piece); };
+        source.deletable = [this](const auto& piece) { return lotLife_ && !lotLife_->deletablePackage(piece).empty(); };
     }
     createSim_->window.clothes().setSim(screen_, std::move(source), listsChanged);
 }
@@ -47,7 +47,7 @@ void Game::editCreateSimClothes(const app::CreateSimClothes::Click& click) {
     auto& editing = *createSim_->editing;
     switch (click.kind) {
     case CreateSimClothes::Click::Kind::Wear:
-        if (editing.now.look.wearClothing(click.piece, click.category, click.part, lotLife_->outfitCatalog().get())) {
+        if (editing.now.look.wearClothing(click.piece, click.category, click.part, lotLife_->clothing())) {
             editing.history.push(editing.now, kLookChanged);
             redrawCreateSimSim(kLookChanged);
         }

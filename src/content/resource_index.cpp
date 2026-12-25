@@ -337,6 +337,23 @@ std::vector<std::uint8_t> ResourceIndex::readRaw(const Resource& resource) {
     return use(resource.package).readRaw(resource.entry);
 }
 
+std::unique_ptr<dbpf::Package> ResourceIndex::openPackage(std::size_t package) const {
+    if ((package & kSharedPackage) != 0) {
+        const std::size_t at = package & ~kSharedPackage;
+        return std::make_unique<dbpf::Package>(shared_->paths_[at], shared_->sizes_[at]);
+    }
+    return std::make_unique<dbpf::Package>(paths_.at(package));
+}
+
+std::optional<std::filesystem::path> ResourceIndex::customPackage(const dbpf::ResourceKey& key) const {
+    const std::size_t own = byKey_.find(key, resources_);
+    if (!shared_ || (own != KeyTable::kNone && own < sharedAt_)) {
+        return std::nullopt;
+    }
+    const Resource* found = find(key);
+    return found != nullptr ? std::optional(packagePath(found->package)) : std::nullopt;
+}
+
 const std::filesystem::path& ResourceIndex::packagePath(std::size_t package) const {
     if ((package & kSharedPackage) != 0) {
         return shared_->paths_[package & ~kSharedPackage];

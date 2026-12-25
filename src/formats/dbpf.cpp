@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <map>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -71,6 +73,16 @@ std::unique_ptr<std::istream> openShared(const std::filesystem::path& path) {
 }
 #endif
 
+// The bytes of files deleted during play (Package::keepBytes).
+struct KeptFiles {
+    std::mutex lock;
+    std::map<std::filesystem::path, std::string> bytes;
+};
+KeptFiles& keptFiles() {
+    static KeptFiles files;
+    return files;
+}
+
 } // namespace
 
 Package::Package(const std::filesystem::path& path) : path_(path) {
@@ -101,20 +113,33 @@ void Package::close() {
     }
 }
 
+void Package::keepBytes(const std::filesystem::path& path) {
+    const std::ifstream file(files::longPath(path), std::ios::binary);
+    std::ostringstream bytes;
+    if (!file || !(bytes << file.rdbuf())) {
+        fail("cannot read " + path.string());
+    }
+    KeptFiles& kept = keptFiles();
+    const std::lock_guard lock(kept.lock);
+    kept.bytes.insert_or_assign(path, std::move(bytes).str());
+}
+
 std::unique_ptr<std::istream> Package::openFile() const {
 #ifdef _WIN32
-    auto file = openShared(path_);
-    if (!file) {
-        fail("cannot open " + path_.string());
+    if (auto file = openShared(path_)) {
+        return file;
     }
-    return file;
 #else
-    auto file = std::make_unique<std::ifstream>(path_, std::ios::binary);
-    if (!*file) {
-        fail("cannot open " + path_.string());
+    if (auto file = std::make_unique<std::ifstream>(path_, std::ios::binary); *file) {
+        return file;
     }
-    return file;
 #endif
+    KeptFiles& kept = keptFiles();
+    const std::lock_guard lock(kept.lock);
+    if (const auto it = kept.bytes.find(path_); it != kept.bytes.end()) {
+        return std::make_unique<std::istringstream>(it->second, std::ios::binary);
+    }
+    fail("cannot open " + path_.string());
 }
 
 void Package::load() {

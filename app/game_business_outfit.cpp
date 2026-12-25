@@ -54,7 +54,7 @@ void Game::updateBusinessOutfit() {
     source.start = ts2::scene::businessOutfitStart(sim->data, wearing, worn ? &*worn : nullptr);
     source.clothes.pieces = [this, sim](std::uint32_t category, std::uint32_t part) { return lotLife_->clothingPieces(*sim, part, category); };
     source.clothes.pictureOf = clothingPictures(sim->age, sim->gender);
-    source.clothes.downloaded = [this](const auto& piece) { return lotLife_->downloadedPart(piece); };
+    source.clothes.deletable = [this](const auto& piece) { return lotLife_->downloadedPart(piece); };
     source.hairs.hairsOf = [this, sim](const std::string& tone, bool onlyTone, std::uint32_t category) {
         return lotLife_->appearanceHairs(*sim, tone, onlyTone, category);
     };
@@ -63,12 +63,12 @@ void Game::updateBusinessOutfit() {
     source.hairs.outfitHair = [this, sim](const auto& hair, std::uint32_t category, const std::string& tone, bool customTones) {
         return lotLife_->outfitHair(*sim, hair, category, tone, customTones);
     };
-    source.hairs.downloaded = source.clothes.downloaded;
+    source.hairs.deletable = source.clothes.deletable;
     source.wearHairs = [this](ts2::scene::AgeData& data, const ts2::scene::HairSlots& slots, const std::string& tone) {
         ts2::scene::wearHairs(data, lotLife_->outfitCatalog().get(), slots, tone);
     };
     source.wearPiece = [this, sim](ts2::scene::AgeData& data, const auto& piece, std::uint32_t category, std::uint32_t part) {
-        ts2::scene::wearPiece(data.lists, piece, category, part, sim->age, sim->gender, lotLife_->outfitCatalog().get());
+        ts2::scene::wearPiece(data.lists, piece, category, part, sim->age, sim->gender, lotLife_->clothing());
     };
     source.saved = [this, sim, readOutfit] {
         std::vector<app::BusinessOutfitDialog::Saved> saved;

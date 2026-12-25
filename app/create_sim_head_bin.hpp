@@ -42,6 +42,9 @@ public:
     void open(ts2::ui::Screen& screen);
     // The head clicked, by its place in the list, unless it is the one the Sim has.
     std::optional<std::size_t> clicked(ts2::ui::Screen& screen, int window);
+    // The head the Sim has, when `window` is the delete button.
+    std::optional<std::size_t> toDelete(const ts2::ui::Screen& screen, int window) const;
+    void remove(ts2::ui::Screen& screen, std::size_t head);
 
 private:
     void showPage(ts2::ui::Screen& screen);

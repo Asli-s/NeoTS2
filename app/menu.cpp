@@ -1236,6 +1236,7 @@ void Game::updateCatalogPicks() {
         pickBuyTool(app::LotUi::Tool::RoofPattern);
         setRoofPattern(*pattern);
     }
+    askCustomDelete();
     if (const auto roofs = lotUi_.takeAutoRoof()) {
         pickBuyTool(app::LotUi::Tool::AutoRoof);
         buildAutoRoof(roofs->kind, roofs->keep);
@@ -1675,6 +1676,7 @@ void Game::updateNeighborhood(std::uint64_t now) {
     if (const auto choice = sceneFree ? hoodUi_.takePlaceChoice() : std::nullopt) {
         startPlacingLot(*choice);
     }
+    askDecorationDelete();
     if (const auto choice = sceneFree ? hoodUi_.takeDecorationChoice() : std::nullopt) {
         using Kind = app::DecorationBin::Choice::Kind;
         if (choice->kind == Kind::Undo || choice->kind == Kind::Redo) {

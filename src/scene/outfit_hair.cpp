@@ -67,6 +67,57 @@ std::vector<const CatalogPart*> hairsOfTone(const OutfitCatalog& catalog, const 
     return findParts(catalog, query);
 }
 
+// See outfitHair, for a hair that doesn't fit the outfit itself.
+std::optional<scenegraph::Link> relatedHair(const OutfitCatalog& catalog, const Sim& sim, const std::string& family, std::uint32_t category,
+                                            const std::string& tone, HairFamilies* families) {
+    const auto keep = [&](const CatalogPart* p) {
+        if (families != nullptr) {
+            families->found[family].insert(p);
+        }
+        return p->key;
+    };
+    const auto list = hairsOfTone(catalog, sim, category, tone);
+    const CatalogPart* lastOfFamily = nullptr;
+    for (const auto* p : list) {
+        if (catalogGuid(p->family) == family) {
+            if (unflagged(*p)) {
+                return keep(p);
+            }
+            lastOfFamily = p;
+        }
+    }
+    if (lastOfFamily != nullptr) {
+        return keep(lastOfFamily);
+    }
+    const CatalogPart* lastShown = nullptr;
+    for (const auto* p : list) {
+        if (unflagged(*p)) {
+            if (sameTone(p->hairTone, tone)) {
+                return p->key;
+            }
+            lastShown = p;
+        }
+    }
+    if (lastShown != nullptr) {
+        return lastShown->key;
+    }
+    // Every colour made for the Sim's age and gender, each by its own GUID, in key order.
+    for (const auto& colour : catalog.hairTones) {
+        if (!(colour.age & sim.age) || !(colour.gender & sim.gender)) {
+            continue;
+        }
+        for (const auto* p : hairsOfTone(catalog, sim, category, colour.family)) {
+            if (catalogGuid(p->family) == family) {
+                return keep(p);
+            }
+            if (unflagged(*p)) {
+                lastShown = p;
+            }
+        }
+    }
+    return lastShown != nullptr ? std::optional(lastShown->key) : std::nullopt;
+}
+
 } // namespace
 
 HairSlots hairSlots(const AgeData& data) {
@@ -116,52 +167,12 @@ std::optional<scenegraph::Link> outfitHair(const OutfitCatalog& catalog, const A
             }
         }
     }
-    const auto keep = [&](const CatalogPart* p) {
-        if (families != nullptr) {
-            families->found[family].insert(p);
-        }
-        return p->key;
-    };
-    const auto list = hairsOfTone(catalog, sim, category, tone);
-    const CatalogPart* lastOfFamily = nullptr;
-    for (const auto* p : list) {
-        if (catalogGuid(p->family) == family) {
-            if (unflagged(*p)) {
-                return keep(p);
-            }
-            lastOfFamily = p;
-        }
-    }
-    if (lastOfFamily != nullptr) {
-        return keep(lastOfFamily);
-    }
-    const CatalogPart* lastShown = nullptr;
-    for (const auto* p : list) {
-        if (unflagged(*p)) {
-            if (sameTone(p->hairTone, tone)) {
-                return p->key;
-            }
-            lastShown = p;
-        }
-    }
-    if (lastShown != nullptr) {
-        return lastShown->key;
-    }
-    // Every colour made for the Sim's age and gender, each by its own GUID, in key order.
-    for (const auto& colour : catalog.hairTones) {
-        if (!(colour.age & sim.age) || !(colour.gender & sim.gender)) {
-            continue;
-        }
-        for (const auto* p : hairsOfTone(catalog, sim, category, colour.family)) {
-            if (catalogGuid(p->family) == family) {
-                return keep(p);
-            }
-            if (unflagged(*p)) {
-                lastShown = p;
-            }
-        }
-    }
-    return lastShown != nullptr ? std::optional(lastShown->key) : std::nullopt;
+    return relatedHair(catalog, sim, family, category, tone, families);
+}
+
+std::optional<scenegraph::Link> hairInstead(const OutfitCatalog& catalog, const AgeData& data, const CatalogPart& hair,
+                                            const std::string& tone) {
+    return relatedHair(catalog, simOf(data), catalogGuid(hair.family), hair.category, tone, nullptr);
 }
 
 void wearHairs(AgeData& data, const OutfitCatalog& catalog, const HairSlots& slots, const std::string& tone, HairFamilies* families) {

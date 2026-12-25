@@ -34,7 +34,7 @@ public:
         std::function<std::optional<ts2::scenegraph::Link>(const ts2::scenegraph::Link& hair, std::uint32_t category,
                                                            const std::string& tone, bool customTones)>
             outfitHair;
-        std::function<bool(const ts2::scenegraph::Link&)> downloaded;
+        std::function<bool(const ts2::scenegraph::Link&)> deletable;
         // Whether the catalog has clothes for the Sim in each of JewelryPage::kOutfits. Without it every
         // hair goes to all outfits.
         std::optional<std::array<bool, JewelryPage::kOutfitCount>> hasOutfit;
@@ -50,6 +50,9 @@ public:
     // Nullopt when the button isn't the component's, else whether the hair colour, the hairs or the
     // outfit shown changed.
     std::optional<bool> clicked(ts2::ui::Screen& screen, int window);
+
+    // The open outfit's hair, when `window` is the delete button.
+    std::optional<ts2::scenegraph::Link> toDelete(const ts2::ui::Screen& screen, int window) const;
 
     // Back to the everyday outfit, as the page is left.
     void openEveryday(ts2::ui::Screen& screen);

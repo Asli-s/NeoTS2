@@ -342,6 +342,13 @@ void BuildPanel::setCoverings(std::vector<CoveringEntry> coverings) {
     }
 }
 
+void BuildPanel::removeItems(const std::set<std::uint32_t>& guids) {
+    std::erase_if(entries_, [&](const Entry& e) { return guids.contains(e.guid); });
+    if (screen_ != nullptr && root_ >= 0) {
+        layout();
+    }
+}
+
 void BuildPanel::open() {
     if (screen_ != nullptr && root_ >= 0) {
         category_ = -1;

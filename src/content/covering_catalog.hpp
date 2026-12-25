@@ -26,6 +26,7 @@ struct Covering {
     // What walking a tile of a floor costs a route, and what it sounds like underfoot.
     float routingCost = 1;
     std::string surfaceType;
+    std::filesystem::path custom;  // the Downloads package that holds it, empty for the game's own
 };
 
 // The coverings the catalog shows, in its order: by file name, ignoring case. A later product's
@@ -44,6 +45,7 @@ struct CatalogGroundPaint {
     std::string name, description;
     std::string texture;  // the name the lot keeps it by
     int price = 0;
+    std::filesystem::path custom;  // the Downloads package that holds it, empty for the game's own
 };
 // The terrain paints the catalog shows: custom ones first, then the newest product's first, and within
 // a package in the order their data lies in the file. Those with showincatalog 0 or deprecated set are
@@ -61,6 +63,7 @@ struct CatalogFence {
     std::string name, description;
     int price = 0;
     bool listed = true;  // whether the catalog shows it
+    std::filesystem::path custom;  // the Downloads package that holds it, empty for the game's own
 };
 
 // The half walls the catalog shows (the sets with ishalfwall), in its order: the newest product's

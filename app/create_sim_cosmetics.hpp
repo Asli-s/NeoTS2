@@ -47,6 +47,11 @@ public:
         }
     }
     const std::vector<std::string>& worn() const { return rows_.worn(); }
+    // The worn overlay family a delete button of the page is for, when `window` is one.
+    std::optional<std::string> toDelete(const ts2::ui::Screen& screen, int window) {
+        return page_ >= 0 && screen.visible(page_) && part_ != Part::Jewelry ? rows_.toDelete(screen, window) : std::nullopt;
+    }
+    void relist() { rows_.relist(); }
     // The outfit category the jewelry part is on.
     std::uint32_t outfit() const { return jewelry_.outfit(); }
 

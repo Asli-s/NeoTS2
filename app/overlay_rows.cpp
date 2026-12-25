@@ -15,6 +15,7 @@ namespace {
 constexpr std::uint32_t kImages = 0x499DB772;
 constexpr std::uint32_t kOverlayGrid = 0x4011, kOverlayPrevious = 0x4008, kOverlayNext = 0x4009, kOverlayBar = 0xEC8D06FF;
 constexpr std::uint32_t kOverlayIcon = 0xADA5FB3D, kOverlayItem = 0xCB980E93, kConstantsTable = 0xACA52919;
+constexpr std::uint32_t kDeleteButton = 0x2CFD6FDC;
 constexpr std::uint32_t kNoneSlash = 0x3, kOverlayButton = 0x5, kOverlayPicture = 0x6, kOverlayShape = 0xCB002255;
 constexpr std::uint32_t kDrawnPicture = 0x6, kDrawnShape = 0xCF090965, kCasItem = 0xCB980E53, kCasShape = 0xCA200705;
 constexpr std::uint32_t kEyeItem = 0xCB980E65, kEyeShape = 0xCA200870;
@@ -128,7 +129,7 @@ void OverlayRows::fill(ts2::ui::Screen& screen, std::size_t index) {
     auto& row = rows_[index];
     if (!row.built) {
         row.built = true;
-        row.first = 0;
+        const std::size_t first = std::exchange(row.keepsPage, false) ? row.first : 0;
         row.choices.clear();
         if (row.none) {
             row.choices.push_back({});
@@ -140,6 +141,7 @@ void OverlayRows::fill(ts2::ui::Screen& screen, std::size_t index) {
         if (row.none && row.choices.size() == 1) {
             row.choices.clear();
         }
+        row.first = row.choices.empty() ? 0 : std::min(first, (row.choices.size() - 1) / row.perPage * row.perPage);
     }
     show(screen, row);
 }
@@ -205,10 +207,9 @@ void OverlayRows::show(ts2::ui::Screen& screen, Row& row) {
         }
     }
     // The delete button shows only while the Sim wears a choice from Downloads.
-    constexpr std::uint32_t kDeleteButton = 0x2CFD6FDC;
     if (const int remove = screen.find(component, kDeleteButton); remove >= 0) {
         screen.setVisible(remove, std::any_of(row.choices.begin(), row.choices.end(),
-                                              [&](const Choice& c) { return c.downloaded && !c.family.empty() && wears(c.family); }));
+                                              [&](const Choice& c) { return c.deletable && wears(c.family); }));
     }
     if (const int next = screen.find(component, kOverlayNext); next >= 0) {
         screen.setVisible(next, row.choices.size() > row.first + row.perPage);
@@ -255,6 +256,26 @@ void OverlayRows::pick(ts2::ui::Screen& screen, Row& row, const Choice& choice) 
         }
     }
     show(screen, row);
+}
+
+std::optional<std::string> OverlayRows::toDelete(const ts2::ui::Screen& screen, int window) {
+    const Row* row = root_ >= 0 && window >= 0 && screen.id(window) == kDeleteButton ? rowOf(screen, window) : nullptr;
+    if (row == nullptr) {
+        return std::nullopt;
+    }
+    for (const auto& choice : row->choices) {
+        if (choice.deletable && std::find(worn_.begin(), worn_.end(), choice.family) != worn_.end()) {
+            return choice.family;
+        }
+    }
+    return std::nullopt;
+}
+
+void OverlayRows::relist() {
+    for (auto& row : rows_) {
+        row.built = false;
+        row.keepsPage = true;
+    }
 }
 
 OverlayRows::Row* OverlayRows::rowOf(const ts2::ui::Screen& screen, int window) {

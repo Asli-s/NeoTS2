@@ -103,6 +103,8 @@ public:
     // set) first, then the others in the order the types were read. Empty when there is no lead.
     virtual std::vector<const ObjectType*> multiTileParts(const ObjectType&) { return {}; }
     // Every object type's GUID, once each, in the order they were read (Set to Next 0x26 walks them).
+    // The Downloads package that holds this object type, none for the game's own.
+    virtual std::optional<std::filesystem::path> customPackage(std::uint32_t) { return std::nullopt; }
     virtual const std::vector<std::uint32_t>& objectTypeGuids() {
         static const std::vector<std::uint32_t> none;
         return none;

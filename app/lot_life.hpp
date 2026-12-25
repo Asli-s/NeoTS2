@@ -353,6 +353,7 @@ public:
     void setSummerLooks(bool on) { summerLooks_ = on; }
     // The lot as it is built now.
     void setLot(std::shared_ptr<const ts2::content::Lot> lot) { lot_ = std::move(lot); }
+    const ts2::content::Lot* lot() const { return lot_.get(); }
     void setTestingCheats(bool on) { sim_->world().testingCheats = on; }
     void setMoveObjects(bool on) { moveObjects_ = on; }
     void setSlowMotion(std::int64_t stepMs) { pacer_.setMaxStep(stepMs); }
@@ -829,6 +830,8 @@ public:
     std::vector<ts2::scenegraph::Link> appearanceHairs(const AppearanceHairs& sim, const std::string& tone, bool onlyTone,
                                                        std::uint32_t category = 0x1);
     // Parts are 4 top, 8 body, 16 bottom.
+    // The clothing bins' parts in the game's order.
+    const std::vector<const ts2::scene::CatalogPart*>& clothing();
     std::vector<ts2::scenegraph::Link> clothingPieces(const AppearanceHairs& sim, std::uint32_t part, std::uint32_t category);
     std::vector<ts2::scene::SimTemplate> headBinTemplates(std::uint32_t age, std::uint32_t gender, const std::string& skinTone);
     std::vector<ts2::scene::SimTemplate> simBinTemplates(std::uint32_t age, std::uint32_t gender);
@@ -869,7 +872,7 @@ public:
         std::optional<ts2::scenegraph::Link> icon;  // its first overlay's catalog icon, a UI image
         std::uint32_t subtype = 0, bin = 0;  // its first overlay's kind and bin
         bool mesh = false;                   // its first overlay is a mesh overlay (glasses, mesh beards)
-        bool downloaded = false;
+        bool downloaded = false;             // not one of the game's, nor a mod's version of one
     };
     std::vector<AppearanceOverlay> appearanceOverlays(const AppearanceHairs& sim, const std::string& hairTone,
                                                       const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins);
@@ -901,6 +904,13 @@ public:
     // A hair's own colour (a hair tone GUID), empty when it has none or isn't in the catalog.
     std::string hairTone(const ts2::scenegraph::Link& hair);
     bool downloadedPart(const ts2::scenegraph::Link& part);
+    // The package of Downloads that deleting a part, or a face overlay of this family, deletes. Empty for
+    // the game's own, for a mod's version of one, and for sewn outfits, which all share one package.
+    std::filesystem::path deletablePackage(const ts2::scenegraph::Link& part);
+    std::filesystem::path deletableOverlay(const std::string& family);
+    std::filesystem::path deletableSkin(const std::string& family);
+    // Forgets the parts of a package that was deleted, and returns them.
+    std::vector<ts2::scene::CatalogPart> dropDownload(const std::filesystem::path& package);
     // The version of `hair` a Sim like `sim` wears in outfit `category` with hair colour `tone` (see
     // ts2::scene::outfitHair).
     std::optional<ts2::scenegraph::Link> outfitHair(const AppearanceHairs& sim, const ts2::scenegraph::Link& hair, std::uint32_t category,
@@ -1421,7 +1431,7 @@ private:
     std::shared_ptr<const ts2::faceshape::FaceShape> faceStart_;
     std::shared_ptr<const ts2::faceshape::FaceShape> faceStart(const ts2::scene::EditedSim& sim);
     std::shared_future<ts2::scene::CatalogBins> catalogBins_;      // the catalog bins, for the parts the game offers
-    std::optional<std::vector<const ts2::scene::CatalogPart*>> clothing_;  // the clothing bins' parts in the game's order, made when first asked
+    std::optional<std::vector<const ts2::scene::CatalogPart*>> clothing_;  // clothing(), made when first asked
     std::optional<std::vector<const ts2::scene::CatalogPart*>> cosmetics_;  // the cosmetics bins' overlays, made when first asked
     std::optional<std::vector<const ts2::scene::CatalogPart*>> collectionJewelry_;  // what a Sim being made is offered, made when first asked
     std::map<const ts2::scene::CatalogPart*, std::string> cosmeticNames_;

@@ -169,11 +169,16 @@ void Game::makeCreateSimChild() {
 
 // Choosing a colour makes both alleles of its gene that colour at once.
 void Game::chooseCreateSimGene(std::uint32_t gene, const std::string& colour) {
-    if (!lotLife_ || !createSim_ || !createSim_->editing || colour.empty()) {
+    if (createSim_ && createSim_->editing) {
+        chooseCreateSimGene(createSim_->editing->sim.neighbor, gene, colour);
+    }
+}
+
+void Game::chooseCreateSimGene(std::int16_t neighbor, std::uint32_t gene, const std::string& colour) {
+    if (!lotLife_ || colour.empty()) {
         return;
     }
     auto& world = lotLife_->simulation().world();
-    const std::int16_t neighbor = createSim_->editing->sim.neighbor;
     const auto* saved = world.neighbor(neighbor);
     if (saved == nullptr) {
         return;

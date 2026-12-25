@@ -38,6 +38,11 @@ std::optional<scenegraph::Link> outfitHair(const OutfitCatalog& catalog, const A
                                            std::uint32_t category, const std::string& tone, bool customTones,
                                            HairFamilies* families = nullptr);
 
+// What a Sim wears instead of `hair`, which is no longer in the catalog: a hair of the same family, else
+// another of the colour `tone`, for the outfits the lost hair was made for.
+std::optional<scenegraph::Link> hairInstead(const OutfitCatalog& catalog, const AgeData& data, const CatalogPart& hair,
+                                            const std::string& tone);
+
 // The appearance editor's OK: the Sim takes the hair colour `tone`, then every outfit with a hair
 // slot wears its version of that slot's hair. The bald scalp (0x80) and the PlantSim skin (0x800)
 // stay as they are.

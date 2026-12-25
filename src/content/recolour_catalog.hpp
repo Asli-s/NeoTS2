@@ -3,6 +3,7 @@
 #include "content/install.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -22,12 +23,14 @@ struct RecolourMaterial {
     std::uint32_t stateFlags = 0;  // materialStateFlags: 0 for the object's usual state, else lit or dirty ones
     bool isDefault = false;        // defaultMaterial: the colour a new object has
     std::uint32_t objectGuid = 0;  // objectGUID: the catalog item it was made for
+    std::filesystem::path custom;  // the Downloads package that holds it, empty for the game's own
 };
 
 // One colour choice of a catalog item's strip: the recolour family and the material that stands
 // for it (the one of the usual state).
 struct RecolourChoice {
     std::string model, subset, material, family;
+    std::filesystem::path custom;  // see RecolourMaterial::custom
 };
 // A strip of colour choices for one subset (a recolourable part of the model), in resource order,
 // and the choice a new object starts with.
@@ -37,11 +40,13 @@ struct RecolourStrip {
     std::size_t chosen = 0;
 };
 
-// The recolours of every product's material catalogs (Res/Catalog/Materials), each listed once for
-// each catalog item it was made for, the first product read first.
+// The recolours of every product's material catalogs (Res/Catalog/Materials) and then of the
+// Downloads, each listed once for each catalog item it was made for, the first product read first.
 class RecolourCatalog {
 public:
     void add(RecolourMaterial material);
+    // Takes out the materials of a Downloads package.
+    void removeCustom(const std::filesystem::path& package);
     // The recolour material for this model, subset and material (names in any case), or null.
     [[nodiscard]] const RecolourMaterial* find(const std::string& model, const std::string& subset, const std::string& name) const;
     // Every material of `family` (any case) for `model` (any case).

@@ -1699,25 +1699,88 @@ void editedSimsWearJewelry() {
     CHECK(before.jewelry().size() == 10);
 }
 
-// A top takes the body's place, with the catalog's first bottom when none is worn, and a body both.
+// A top takes the body's place, with the first bottom offered when none is worn, and a body both.
 void editedSimsWearClothesAsTheClothesPage() {
     using namespace ts2::scene;
     const auto key = [](std::uint32_t instance) { return sg::Link{0xEBCF3E27, 0x2C17B74A, instance, 0}; };
-    const auto gzps = [&](std::uint32_t instance, const char* outfit) {
-        return catalogPart(key(instance), {{"age", "8"}, {"gender", "3"}, {"outfit", outfit}, {"category", "1"}});
+    const auto gzps = [&](std::uint32_t instance, const char* outfit, const char* flags = "0") {
+        return catalogPart(key(instance), {{"age", "8"}, {"gender", "3"}, {"species", "1"}, {"outfit", outfit}, {"category", "1"}, {"flags", flags}});
     };
     OutfitCatalog catalog;
-    catalog.parts = {gzps(3, "8"), gzps(10, "4"), gzps(11, "16"), gzps(12, "16")};
+    catalog.parts = {gzps(1, "16"), gzps(3, "8"), gzps(10, "4"), gzps(11, "16", "8"), gzps(12, "16"), gzps(13, "16")};
+    const std::vector<const CatalogPart*> binned{&catalog.parts[1], &catalog.parts[2], &catalog.parts[3], &catalog.parts[5], &catalog.parts[4]};
     OutfitRandom random(1);
     auto sim = EditedSim::made(8, 2, {8}, catalog, random);
-    sim.wearClothing(key(3), 1, 8, catalog);
+    sim.wearClothing(key(3), 1, 8, binned);
     CHECK(sim.clothes(1, 8) == std::vector<sg::Link>{key(3)} && sim.clothes(1, 4).empty() && sim.clothes(1, 16).empty());
-    CHECK(sim.wearClothing(key(10), 1, 4, catalog) && !sim.wearClothing(key(10), 1, 4, catalog));
-    CHECK(sim.clothes(1, 4) == std::vector<sg::Link>{key(10)} && sim.clothes(1, 16) == std::vector<sg::Link>{key(11)} &&
+    CHECK(sim.wearClothing(key(10), 1, 4, binned) && !sim.wearClothing(key(10), 1, 4, binned));
+    CHECK(sim.clothes(1, 4) == std::vector<sg::Link>{key(10)} && sim.clothes(1, 16) == std::vector<sg::Link>{key(13)} &&
           sim.clothes(1, 8).empty());
-    CHECK(sim.wearClothing(key(12), 1, 16, catalog) && sim.clothes(1, 4) == std::vector<sg::Link>{key(10)});
-    CHECK(sim.wearClothing(key(3), 1, 8, catalog) && sim.clothes(1, 4).empty() && sim.clothes(1, 16).empty());
-    CHECK(!sim.wearClothing(key(3), 1, 2, catalog));
+    CHECK(sim.wearClothing(key(12), 1, 16, binned) && sim.clothes(1, 4) == std::vector<sg::Link>{key(10)});
+    CHECK(sim.wearClothing(key(3), 1, 8, binned) && sim.clothes(1, 4).empty() && sim.clothes(1, 16).empty());
+    CHECK(!sim.wearClothing(key(3), 1, 2, binned));
+}
+
+void editedSimsLoseDeletedParts() {
+    using namespace ts2::scene;
+    constexpr std::uint32_t kEyes = 3, kLipstick = 2;
+    const auto key = [](std::uint32_t type, std::uint32_t instance) { return sg::Link{type, 0x2C17B74A, instance, 0}; };
+    const std::string black = "00000001-0000-0000-0000-000000000000", brown = "00000002-0000-0000-0000-000000000000";
+    const std::string custom = "12345678-0000-0000-0000-000000000000";
+    const auto gzps = [&](std::uint32_t instance, const char* age, const char* outfit, const std::string& tone = {}, std::uint32_t download = 0) {
+        std::map<std::string, std::string> p{{"age", age}, {"gender", "3"}, {"outfit", outfit}, {"category", "0"}, {"species", "1"}};
+        if (!tone.empty()) {
+            p["hairtone"] = tone;
+        }
+        auto part = catalogPart(key(0xEBCF3E27, instance), p);
+        part.download = download;
+        return part;
+    };
+    const auto overlay = [&](std::uint32_t instance, std::uint32_t subtype, const std::string& family, std::uint32_t download) {
+        auto part = catalogPart(key(0x2C1FD8A1, instance), {{"age", "127"}, {"gender", "3"}, {"family", family}});
+        part.subtype = subtype;
+        part.download = download;
+        return part;
+    };
+    OutfitCatalog catalog;
+    catalog.downloads = {"hair.package", "clothes.package", "face.package"};
+    catalog.parts = {gzps(1, "24", "1", black), gzps(2, "24", "1", brown), gzps(3, "24", "1", brown, 1), gzps(4, "24", "8"), gzps(5, "24", "8", {}, 2)};
+    auto skin = catalogPart(key(0x4C158081, 1), {{"age", "127"}, {"gender", "3"}, {"family", custom}});
+    skin.download = 3;
+    catalog.skinTones = {skin};
+    catalog.faceOverlays = {overlay(1, kEyes, "aaaa", 3), overlay(2, kLipstick, "bbbb", 3), overlay(3, kLipstick, "cccc", 0)};
+    const auto binned = [&] {
+        std::vector<const CatalogPart*> parts;
+        for (const auto& p : catalog.parts) {
+            parts.push_back(&p);
+        }
+        return parts;
+    };
+    OutfitRandom random(1);
+    auto sim = EditedSim::made(8, 2, {8, 0x10}, catalog, random);
+    HairSlots hairs;
+    hairs.fill(key(0xEBCF3E27, 3));
+    sim.setHairs(brown, hairs, catalog);
+    sim.wearClothing(key(0xEBCF3E27, 5), 1, 8, binned());
+    sim.setSkin(custom, catalog);
+    sim.setEyeColour(catalogGuid("aaaa"), {catalogGuid("aaaa"), catalogGuid("bbbb"), catalogGuid("cccc")});
+    auto other = sim;
+    hairs.fill(key(0xEBCF3E27, 2));
+    other.setHairs(brown, hairs, catalog);
+
+    auto gone = dropDownload(catalog, "hair.package");
+    CHECK(gone.size() == 1 && catalog.parts.size() == 4 && dropDownload(catalog, "none.package").empty());
+    CHECK(!other.dropParts(gone, catalog, binned()) && other.hairColour() == brown);
+    CHECK(sim.dropParts(gone, catalog, binned()) && sim.hairColour() == black && sim.hairSlots()[0] == key(0xEBCF3E27, 1));
+    CHECK(sim.look(catalog).data.lists.at(0x10001) == std::vector{key(0xEBCF3E27, 1)});
+
+    gone = dropDownload(catalog, "clothes.package");
+    CHECK(sim.dropParts(gone, catalog, binned()) && sim.clothes(1, 8) == std::vector{key(0xEBCF3E27, 4)} && !sim.dropParts(gone, catalog, binned()));
+
+    gone = dropDownload(catalog, "face.package");
+    CHECK(gone.size() == 3 && sim.dropParts(gone, catalog, binned()));
+    CHECK(catalogGuid(sim.skin()) == catalogGuid(brown) && sim.eyeColour() == "e43f33603a0847558b83a0d37a6c424b");
+    CHECK((sim.faceOverlays() == std::vector{sim.eyeColour(), catalogGuid("cccc")}));
 }
 
 // The head bin lists "gamesim" templates of the Sim's age, gender and tone, by collection, then sort
@@ -3909,6 +3972,7 @@ std::vector<Test> assetTests() {
         {"edited Sims wear clothes as the clothes page", editedSimsWearClothesAsTheClothesPage},
         {"the head bin lists fitting templates", headBinListsFittingTemplates},
         {"edited Sims take a head", editedSimsTakeAHead},
+        {"edited Sims lose deleted parts", editedSimsLoseDeletedParts},
         {"working copies drop a body beside separates", workingCopiesDropABodyBesideSeparates},
         {"made Sims wear their uniform", madeSimsWearTheirUniform},
         {"made Sims take their outfit's hair", madeSimsTakeTheirOutfitsHair},

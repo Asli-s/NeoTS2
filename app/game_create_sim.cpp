@@ -434,6 +434,9 @@ void Game::createSimClicked(int window) {
         return;
     }
     keepCreateSimNames();
+    if (askCreateSimItemDelete(window)) {
+        return;
+    }
     bool handled = false;
     if (const auto result = createSimOptions_.clicked(window, handled); handled) {
         if (result == app::CreateSimOptions::Result::Quit) {
@@ -483,6 +486,7 @@ void Game::answerCreateSimAsk(bool yes) {
     switch (createSim_->asking) {
     case CreateSim::Asking::CancelSim: cancelCreateSimSim(); break;
     case CreateSim::Asking::DeleteSim: deleteCreateSimMember(); break;
+    case CreateSim::Asking::DeleteItem: deleteCreateSimItem(); break;
     case CreateSim::Asking::CancelHousehold: leaveFor(std::nullopt); break;
     }
 }

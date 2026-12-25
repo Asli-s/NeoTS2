@@ -163,6 +163,13 @@ std::optional<std::uint64_t> BuyPanel::openCollection() const {
     return place ? std::optional(collections_[*place].shown.id) : std::nullopt;
 }
 
+void BuyPanel::removeItems(const std::set<std::uint32_t>& guids) {
+    std::erase_if(entries_, [&](const Entry& e) { return guids.contains(e.guid); });
+    if (screen_ != nullptr && root_ >= 0) {
+        layout();
+    }
+}
+
 void BuyPanel::open() {
     if (screen_ == nullptr || root_ < 0) {
         return;

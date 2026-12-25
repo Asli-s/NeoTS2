@@ -43,6 +43,8 @@ public:
     // The items the catalogs can list, in the order they list them.
     void setCatalog(std::vector<Entry> entries);
     bool hasCatalog() const { return !entries_.empty(); }
+    // Takes these items out of the catalog.
+    void removeItems(const std::set<std::uint32_t>& guids);
     // The wall and floor coverings the catalogs can list, in the order they list them.
     void setCoverings(std::vector<CoveringEntry> coverings);
     bool hasCoverings() const { return !coverings_.empty(); }

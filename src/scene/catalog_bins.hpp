@@ -132,6 +132,11 @@ struct BuilderQuery {
 
 std::vector<const CatalogPart*> builderParts(const std::vector<const CatalogPart*>& binned, const BuilderQuery& query);
 
+// The piece of clothing a human gets when nothing was picked, such as the bottom that goes with a first
+// top: the first of the clothing bins' parts (`binned`) with no flag but 4. Null when there is none.
+const CatalogPart* firstClothing(const std::vector<const CatalogPart*>& binned, std::uint32_t age, std::uint32_t gender,
+                                 std::uint32_t part, std::uint32_t category);
+
 // What the Sim builder's face overlay search asks of a cosmetics part. Age and gender need a bit in
 // common. A part with flag 0x1 is left out. A hair tone given asks for overlays of that tone or of
 // none, so eyebrows and beards follow the Sim's hair colour.
