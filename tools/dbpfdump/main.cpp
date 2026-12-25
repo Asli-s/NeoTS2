@@ -476,8 +476,8 @@ void printArchiveDetail(const ts2::archive::Record& record) {
                     std::printf(" material \"%s\" \"%s\" \"%s\"\n", m.resource.c_str(), m.subset.c_str(), m.material.c_str());
                 }
                 for (const auto& tm : t.timers) {
-                    std::printf(" timer %u %u %u %u %d %d%s\n", tm.value1, tm.value2, tm.value3, tm.value4, tm.value5, tm.value6,
-                                words(tm.values).c_str());
+                    std::printf(" timer %u %u %u %u %d %d%s\n", tm.id, tm.tree, tm.setter, tm.flags, tm.interval, tm.countdown,
+                                words(tm.args).c_str());
                 }
                 std::printf(" materialBlock %zu bytes\n", t.materialBlock.size());
             }

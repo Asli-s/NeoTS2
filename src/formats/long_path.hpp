@@ -7,8 +7,8 @@
 namespace ts2::files {
 
 // A path Windows opens past its old limit of 260 characters, which the game keeps (its Downloads
-// packages on longer paths are left out). A path this long becomes a full path with the \\?\
-// prefix, which the wide file calls take on every Windows version without a setting. Shorter
+// packages on longer paths are left out). A path this long becomes a full path with the
+// \\?\ prefix, which the wide file calls take on every Windows version without a setting. Shorter
 // paths, and every path elsewhere, are returned as they are.
 inline std::filesystem::path longPath(const std::filesystem::path& path) {
 #ifdef _WIN32
