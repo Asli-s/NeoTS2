@@ -19,7 +19,8 @@ constexpr std::uint32_t kNothingToWearText = 0x00CA0007, kYesText = 0x008E0003, 
 constexpr std::uint32_t kYes = 1, kNo = 2;
 
 bool holds(const std::vector<ts2::scenegraph::Link>& list, const ts2::scenegraph::Link& piece) {
-    return std::ranges::find(list, piece) != list.end();
+    // A search for the key itself doesn't build with Clang on Microsoft's newest library.
+    return std::ranges::any_of(list, [&](const auto& k) { return k == piece; });
 }
 
 } // namespace

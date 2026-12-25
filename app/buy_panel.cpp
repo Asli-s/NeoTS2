@@ -279,7 +279,7 @@ bool BuyPanel::showItem(std::uint32_t guid) {
     const auto& sorts = entry->sorts;
     if (byCommunity_ && !wholesale_) {
         // An item with several community uses opens the first of these.
-        constexpr int kOrder[] = {0x01, 0x04, 0x02, 0x08, 0x80};
+        static constexpr int kOrder[] = {0x01, 0x04, 0x02, 0x08, 0x80};
         const auto use = std::ranges::find_if(kOrder, [&](int flag) { return (sorts.communities & flag) != 0; });
         if (use == std::end(kOrder) || sorts.functions == 0) {
             return false;

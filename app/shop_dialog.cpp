@@ -32,7 +32,8 @@ auto keyOf(const ts2::scenegraph::Link& k) {
 }
 
 bool holds(const std::vector<ts2::scenegraph::Link>& list, const ts2::scenegraph::Link& piece) {
-    return std::ranges::find(list, piece) != list.end();
+    // A search for the key itself doesn't build with Clang on Microsoft's newest library.
+    return std::ranges::any_of(list, [&](const auto& k) { return k == piece; });
 }
 
 std::vector<ts2::scenegraph::Link> inKeyOrder(std::vector<ts2::scenegraph::Link> list) {

@@ -396,7 +396,7 @@ void Vm::startCreated(SimObject& created, const ObjectType& type) {
 // runs, which reads them.
 void Vm::resetPersonData(SimObject& sim, const ObjectType& type) {
     // Greet Status (0x22), Person Type (0x20), and 0x23 and 0x58, not known yet, outlast a Sim started over.
-    constexpr std::array<std::size_t, 4> kKept{0x20, 0x22, 0x23, 0x58};
+    static constexpr std::array<std::size_t, 4> kKept{0x20, 0x22, 0x23, 0x58};
     for (std::size_t i = 0; i < kNeighborPersonDataCount; ++i) {
         if (std::ranges::find(kKept, i) == kKept.end()) {
             sim.personData[i] = 0;

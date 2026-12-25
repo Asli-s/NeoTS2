@@ -68,7 +68,7 @@ void addAspirationPoints(CheatLot& lot, std::string_view word) {
 // The levels by name or number: 0 failure, 1 bad, 2 neutral, 3 green, 4 gold and 5 platinum. The Sim gets
 // the score halfway through the level.
 void setAspirationLevel(CheatLot& lot, std::string_view word) {
-    constexpr std::string_view kNames[] = {"failure", "bad", "neutral", "green", "gold", "platinum"};
+    static constexpr std::string_view kNames[] = {"failure", "bad", "neutral", "green", "gold", "platinum"};
     constexpr std::size_t kLifeStage = 0x3A;
     SimObject* sim = selectedSim(lot);
     const auto* wants = lot.world.wantDefinitions();
@@ -125,9 +125,9 @@ CheatResult changeLotZoning(CheatLot* lot, std::span<const std::string_view> arg
         std::uint8_t type;
     };
     // The help also names apartmentsublot, which the original doesn't take.
-    constexpr Type kTypes[] = {{"residential", 0},       {"community", 1}, {"dorm", 2},           {"greek", 3},
-                               {"secretsociety", 4},     {"hotel", 5},     {"secretvacationlot", 6}, {"secrethobbylot", 7},
-                               {"apartmentbase", kApartmentBuilding}, {"secretwitchlot", 10}};
+    static constexpr Type kTypes[] = {{"residential", 0},       {"community", 1}, {"dorm", 2},           {"greek", 3},
+                                      {"secretsociety", 4},     {"hotel", 5},     {"secretvacationlot", 6}, {"secrethobbylot", 7},
+                                      {"apartmentbase", kApartmentBuilding}, {"secretwitchlot", 10}};
     if (args.size() != 2) {
         return done();
     }

@@ -161,7 +161,7 @@ void CreateSimClothes::showPage(ts2::ui::Screen& screen) {
                 screen.setImage(window, *kept->second);
             }
             if (const int button = screen.find(item, kItemButton); button >= 0) {
-                screen.setChecked(button, std::find(worn.begin(), worn.end(), piece) != worn.end());
+                screen.setChecked(button, std::ranges::any_of(worn, [&](const auto& k) { return k == piece; }));
             }
         }
     }

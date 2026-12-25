@@ -57,7 +57,9 @@ CurvedPoolCorner addCurvedPool(Lot& lot, CurvedPoolCorner corner) {
     return corner;
 }
 
-void removeCurvedPool(Lot& lot, const CurvedPoolCorner& corner) { std::erase(lot.curvedPools, corner); }
+void removeCurvedPool(Lot& lot, const CurvedPoolCorner& corner) {
+    std::erase_if(lot.curvedPools, [&](const CurvedPoolCorner& c) { return c == corner; });
+}
 
 std::optional<TerrainRefusal> TerrainEdit::roundCornerRefusal(const CurvedPoolCorner& corner, float rim) const {
     // Placement errors. The last is refused without a message.

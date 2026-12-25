@@ -50,11 +50,11 @@ std::optional<CheatResult> runBuildCheat(std::span<const std::string_view> args,
         std::string_view command;
         What what;
     };
-    constexpr Delete kDeletes[] = {{"deleteAllWalls", What::DeleteWalls},
-                                   {"deleteAllFences", What::DeleteFences},
-                                   {"deleteAllHalfwalls", What::DeleteHalfWalls},
-                                   {"deleteAllAwnings", What::DeleteAwnings},
-                                   {"deleteAllObjects", What::DeleteObjects}};
+    static constexpr Delete kDeletes[] = {{"deleteAllWalls", What::DeleteWalls},
+                                          {"deleteAllFences", What::DeleteFences},
+                                          {"deleteAllHalfwalls", What::DeleteHalfWalls},
+                                          {"deleteAllAwnings", What::DeleteAwnings},
+                                          {"deleteAllObjects", What::DeleteObjects}};
     const auto found = std::ranges::find_if(kDeletes, [&](const Delete& d) { return sameNoCase(d.command, args[0]); });
     if (found == std::end(kDeletes)) {
         return std::nullopt;
