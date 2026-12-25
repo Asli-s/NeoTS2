@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <format>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <random>
 #include <set>
@@ -154,6 +155,12 @@ propset::Property number(const char* name, std::uint32_t value) {
 
 propset::Property text(const char* name, const std::string& value) {
     return {propset::kStringType, name, 0, value, {}};
+}
+
+// The sort index `step` places on. One at the end of its range, as a broken file may hold, stays there.
+std::int32_t movedIndex(std::int32_t index, int step) {
+    using Range = std::numeric_limits<std::int32_t>;
+    return static_cast<std::int32_t>(std::clamp<std::int64_t>(std::int64_t{index} + step, Range::min(), Range::max()));
 }
 
 propset::Property sortIndexProperty(std::int32_t value) {
@@ -388,7 +395,7 @@ std::int32_t nextSortIndex(const std::vector<BuyCollection>& collections, const 
     }
     std::int32_t next = 0;
     for (const auto& c : rankedCollections(every)) {
-        next = (c.kind & kind) != 0 ? c.sortIndex + 1 : next;
+        next = (c.kind & kind) != 0 ? movedIndex(c.sortIndex, 1) : next;
     }
     return next;
 }
@@ -447,7 +454,7 @@ void addCollectionItem(BuyCollection& collection, CollectionItem::Kind kind, std
     }
     CollectionFile file(collection.package);
     const auto key = collectionKey(file, collection);
-    CollectionItem item{kind, id, 1, collection.items.empty() ? 0 : collection.items.back().sortIndex + 1, {}};
+    CollectionItem item{kind, id, 1, collection.items.empty() ? 0 : movedIndex(collection.items.back().sortIndex, 1), {}};
     while (file.find(content::kBinaryIndexType, item.record) || file.find(reflist::kType, item.record)) {
         ++item.record;
     }
@@ -486,28 +493,30 @@ std::size_t moveCollectionItem(BuyCollection& collection, std::size_t place, Col
     switch (move) {
     case CollectionMove::Earlier:
         to = place - 1;
-        items[place].sortIndex = items[to].sortIndex++;
+        items[place].sortIndex = items[to].sortIndex;
+        items[to].sortIndex = movedIndex(items[to].sortIndex, 1);
         std::swap(items[place], items[to]);
         break;
     case CollectionMove::Later:
         to = place + 1;
-        items[place].sortIndex = items[to].sortIndex--;
+        items[place].sortIndex = items[to].sortIndex;
+        items[to].sortIndex = movedIndex(items[to].sortIndex, -1);
         std::swap(items[place], items[to]);
         break;
     case CollectionMove::ToFront:
         to = 0;
-        items[place].sortIndex = items.front().sortIndex - 1;
+        items[place].sortIndex = movedIndex(items.front().sortIndex, -1);
         std::rotate(first, first + at, first + at + 1);
         break;
     case CollectionMove::ToBack:
         to = count - 1;
-        items[place].sortIndex = items.back().sortIndex + 1;
+        items[place].sortIndex = movedIndex(items.back().sortIndex, 1);
         std::rotate(first + at, first + at + 1, items.end());
         break;
     }
     // Items that share a sort index would not keep this order, so each is put after the one before it.
     for (std::size_t i = 1; i < count; ++i) {
-        items[i].sortIndex = std::max(items[i].sortIndex, items[i - 1].sortIndex + 1);
+        items[i].sortIndex = std::max(items[i].sortIndex, movedIndex(items[i - 1].sortIndex, 1));
     }
     setSortIndexes(collection, std::move(items));
     return to;
@@ -523,7 +532,7 @@ std::vector<std::size_t> organizedCollections(std::vector<BuyCollection>& collec
         if (!order.empty()) {
             const std::int32_t before = collections[order.back()].collection.sortIndex;
             if (c.collection.sortIndex <= before) {
-                changeCollection(c, {{}, {}, {}, before + 1});
+                changeCollection(c, {{}, {}, {}, movedIndex(before, 1)});
             }
         }
         order.push_back(place);
@@ -541,7 +550,7 @@ std::size_t moveCollection(std::vector<BuyCollection>& collections, std::vector<
     const std::int32_t own = moved.collection.sortIndex;
     if (move == CollectionMove::ToFront || move == CollectionMove::ToBack) {
         const auto& end = collections[earlier ? order.front() : order.back()].collection;
-        changeCollection(moved, {{}, {}, {}, end.sortIndex + (earlier ? -1 : 1)});
+        changeCollection(moved, {{}, {}, {}, movedIndex(end.sortIndex, earlier ? -1 : 1)});
         const auto first = order.begin();
         const auto at = static_cast<std::ptrdiff_t>(place);
         if (earlier) {
@@ -571,6 +580,7 @@ std::vector<tga::Pixels> playerCollectionIcons(const fs::path& folder) {
     constexpr std::size_t kMostFiles = 1000;
     constexpr std::uintmax_t kMostBytes = 1u << 20;
     constexpr std::uint32_t kMostSide = 512;
+    constexpr std::size_t kMostKeptBytes = 64u << 20;
     std::vector<fs::path> files;
     std::error_code error;
     for (fs::directory_iterator it(folder, error), end; !error && it != end && files.size() < kMostFiles; it.increment(error)) {
@@ -583,6 +593,7 @@ std::vector<tga::Pixels> playerCollectionIcons(const fs::path& folder) {
     }
     std::ranges::sort(files);
     std::vector<tga::Pixels> icons;
+    std::size_t kept = 0;
     for (const auto& file : files) {
         const std::uintmax_t size = fs::file_size(file, error);
         if (error || size > kMostBytes) {
@@ -594,6 +605,10 @@ std::vector<tga::Pixels> playerCollectionIcons(const fs::path& folder) {
             continue;
         }
         if (auto picture = image::decode(bytes, kMostSide)) {
+            kept += picture->rgba.size();
+            if (kept > kMostKeptBytes) {
+                break;
+            }
             icons.push_back(std::move(*picture));
         }
     }

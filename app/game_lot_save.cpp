@@ -10,6 +10,7 @@
 #include "formats/dbpf_writer.hpp"
 #include "formats/propset.hpp"
 #include "paths/names.hpp"
+#include "scene/imposter_cache.hpp"
 #include "sim/character_file.hpp"
 #include "sim/create_sim_save.hpp"
 #include "sim/hood_save.hpp"
@@ -592,6 +593,7 @@ std::string Game::saveLot(bool writeLot) {
             writer.add(path, std::move(bytes), ts2::content::SaveTarget::Replace);
             rewritten.push_back(path);
         }
+        const bool outdated = writeLot && ts2::scene::imposterOutdated(redrawnImposters(openFolder_), lotFile_);
         writer.commit();
         unsavedNewLot_.reset();
         dropSavedArchives(archives);
@@ -616,6 +618,11 @@ std::string Game::saveLot(bool writeLot) {
         // Nothing left to ask about on leaving.
         lotRan_ = false;
         if (writeLot) {
+            // The note counts only while the package keeps its pictures, and this save may have added a painting
+            // or photo.
+            if (outdated && !buyHand_.changedLot()) {
+                ts2::scene::noteImposterOutdated(redrawnImposters(openFolder_), lotFile_);
+            }
             noteLotImposter(buyHand_.changedLot());
         }
         buyHand_.lotSaved();

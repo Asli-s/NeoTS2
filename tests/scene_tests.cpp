@@ -2756,6 +2756,19 @@ void autoRoofsFollowTheGame() {
     CHECK(autoRoofType(AutoRoof::TallShortMix, wide) == 3u && autoRoofType(AutoRoof::Floor, wide) == 0u);
 }
 
+void imposterPanelsSkipWallsWithoutLength() {
+    using namespace ts2::scene;
+    ts2::content::Lot lot;
+    auto& graph = lot.wallLayers[ts2::content::kWallGraphInstance];
+    graph.points = {{1, 5, 5, 0}, {2, 5, 5, 0}, {3, 6, 5, 0}};
+    graph.walls = {{1, 1, 0, 3, 0}, {2, 1, 0, 2, 0}};
+    const ts2::content::PagodaTuning pagodas;
+    const RoofHeights roofs(lot, pagodas);
+    const ImposterWallStyles styles = [](std::uint32_t) { return std::optional<ImposterWallStyle>(ImposterWallStyle{}); };
+    const auto panels = imposterPanels(lot, roofs, styles);
+    CHECK(panels.size() == 2 && panels[0].from == panels[1].to && panels[0].to == panels[1].from);
+}
+
 // What the Roof tool builds: the saved type, the edges that need attic walls and the roofs at a point.
 void roofPlansFollowTheGame() {
     using namespace ts2::scene;
@@ -7047,6 +7060,7 @@ std::vector<Test> sceneTests() {
         {"scene greenhouse roof pieces match the game", sceneGreenhouseRoofPiecesMatchTheGame},
         {"roof plans follow the game", roofPlansFollowTheGame},
         {"roof plans follow the game", autoRoofsFollowTheGame},
+        {"imposter panels skip walls without length", imposterPanelsSkipWallsWithoutLength},
         {"scene grid roofs match the game", sceneGridRoofsMatchTheGame},
         {"scene cutaway cuts walls in front of rooms", sceneCutawayCutsWallsInFrontOfRooms},
         {"scene cutaway slopes up to standing walls", sceneCutawaySlopesUpToStandingWalls},

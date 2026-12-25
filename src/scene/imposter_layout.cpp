@@ -57,8 +57,9 @@ struct Sections {
             const auto* a = point(wall.from);
             const auto* b = point(wall.to);
             if (a == nullptr || b == nullptr || a->level != b->level || ways.size() / 2 >= kMostWalls || !content::usableCoordinate(a->x) ||
-                !content::usableCoordinate(a->y) || !content::usableCoordinate(b->x) || !content::usableCoordinate(b->y)) {
-                continue;
+                !content::usableCoordinate(a->y) || !content::usableCoordinate(b->x) || !content::usableCoordinate(b->y) ||
+                (a->x == b->x && a->y == b->y)) {
+                continue;  // a broken file's section, or one without length, whose two ways would be the same
             }
             const content::WallSegment segment{a->x, a->y, b->x, b->y, a->level};
             if (!at.try_emplace({a->level, a->x, a->y, b->x, b->y}, static_cast<int>(ways.size())).second ||
