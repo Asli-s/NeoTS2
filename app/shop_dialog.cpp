@@ -299,7 +299,7 @@ bool ShopDialog::itemClicked(ts2::ui::Screen& screen, int window) {
         rackPick_ = piece;
         picked();
         showSimView(screen);
-    } else if (std::erase(cartPicks_, piece) == 0) {
+    } else if (std::erase_if(cartPicks_, [&](const auto& k) { return k == piece; }) == 0) {
         cartPicks_.push_back(piece);
     }
     return true;

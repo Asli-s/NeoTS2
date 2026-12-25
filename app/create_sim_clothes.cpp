@@ -226,7 +226,7 @@ CreateSimClothes::Click CreateSimClothes::clicked(ts2::ui::Screen& screen, int w
             return {};
         }
         const auto worn = source_.worn ? source_.worn(category_, part_) : std::vector<ts2::scenegraph::Link>{};
-        if (std::find(worn.begin(), worn.end(), list_[i]) != worn.end()) {
+        if (std::ranges::any_of(worn, [&](const auto& k) { return k == list_[i]; })) {
             showPage(screen);
             return {};
         }

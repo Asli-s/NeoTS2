@@ -86,7 +86,7 @@ void BuyClothesDialog::pickStart() {
     if (const auto worn = worn_.find(part_); worn != worn_.end()) {
         const std::size_t marked = source_.sewing || source_.tryOn ? list.size() : std::min(list.size(), rows_ * columns_);
         const auto end = list.begin() + static_cast<std::ptrdiff_t>(marked);
-        if (std::find(list.begin(), end, worn->second) != end) {
+        if (std::any_of(list.begin(), end, [&](const auto& k) { return k == worn->second; })) {
             rackPick_ = worn->second;
         }
     }
