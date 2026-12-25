@@ -222,6 +222,7 @@ public:
     std::uint32_t namesVersion() const { return sim_->world().namesVersion(); }
     // An object's catalog name (its catalog strings' first line). Empty when unknown.
     std::string objectName(std::uint32_t guid);
+    std::string objectDescription(std::uint32_t guid);
     // Line `line` of an object's catalog texts (0 its name, 1 its description) as shown for this very
     // object. An urnstone's or an apartment door's "%s" takes the Sim it is for, the name their full
     // name and the description their first name, and without that Sim both are line 2. `title` puts a

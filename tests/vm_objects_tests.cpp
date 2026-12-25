@@ -5102,6 +5102,52 @@ void restaurantMenusArePicked() {
     CHECK(vm.resume(holder).outcome == Outcome::False && holder.arrays[0].size() == 1);
 }
 
+void racksSellWhatIsPicked() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x0D, 0x00)}));
+    code.add(kObjectGroup, 0x1001, bhav({dialog(0x2D, 0x00)}));
+    SmallWorld w;
+    constexpr std::uint32_t kGame = 0x53D08989;
+    auto type = typed(kGame);
+    type.fields[0x12] = 35;
+    code.addObjectType(kObjectGroup, type);
+    std::vector<std::int16_t> ids;
+    for (int i = 0; i < 3; ++i) {
+        auto& game = w.world.create(kObjectGroup, type);
+        game.data[0x29] = 0;
+        ids.push_back(game.id);
+    }
+    constexpr std::int16_t rackId = 3;
+    w.world.find(rackId)->arrays = {ids};
+    auto& own = *w.world.find(ids[1]);
+    own.data[0x29] = 20;
+    auto& priced = *w.world.find(ids[2]);
+    priced.data[0x6A] = 1;
+    priced.dataTables[1].values[ts2::sim::DataValue::ofInt(1)] = ts2::sim::DataValue::ofInt(50);
+    Vm vm(code, {}, &w.world);
+    const auto start = [&](std::uint16_t tree) {
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = rackId;
+        w.controller->thread.temps = {1, 0, 4, 9};
+        return vm.run(*w.controller, tree).outcome;
+    };
+    CHECK(start(0x1000) == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(w.world.find(rackId)->arrays[0] == ids);
+    w.world.setAsksRack(true);
+    CHECK(start(0x1000) == Outcome::Sleeping && w.world.rackAsked() != nullptr);
+    CHECK(w.world.rackAsked()->items.size() == 3 && w.world.rackAsked()->items[1].price == 35 && !w.world.rackAsked()->shop);
+    CHECK(w.world.rackAsked()->showsPrices && !w.world.rackAsked()->several);
+    w.world.answerRack(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False && w.world.find(rackId)->arrays[0] == ids);
+    CHECK(start(0x1001) == Outcome::Sleeping);
+    const auto shop = *w.world.rackAsked();
+    CHECK(shop.shop && shop.stock == 4 && shop.mostStock == 9);
+    CHECK(shop.items[1].price == 20 && shop.items[2].price == 50);
+    w.world.answerRack(std::vector<std::int16_t>{ids[1]});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(w.world.find(rackId)->arrays[0] == (std::vector<std::int16_t>{-1, ids[1], -1}));
+}
+
 void leftoversArePicked() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({dialog(0x42, 0x00)}));
@@ -6950,6 +6996,7 @@ std::vector<Test> vmObjectTests() {
         {"purchases ask for an amount", purchasesAskForAnAmount},
         {"restaurant menus are picked", restaurantMenusArePicked},
         {"leftovers are picked", leftoversArePicked},
+        {"racks sell what is picked", racksSellWhatIsPicked},
         {"puppies mix their parents' coats", puppiesMixTheirParentsCoats},
         {"goods move to the fridge and the juicer", goodsMoveToTheFridgeAndTheJuicer},
         {"vacation benefits go to their Sims", vacationBenefitsGoToTheirSims},

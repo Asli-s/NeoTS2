@@ -687,6 +687,9 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
     if (stock_.isOpen()) {
         return stockEvent(e, ix, iy);
     }
+    if (rack_.isOpen()) {
+        return rackEvent(e, ix, iy);
+    }
     if (leftovers_.isOpen()) {
         cursors_.show(app::Cursors::kArrow);
         if (const auto clicked = clickAt(ix, iy)) {

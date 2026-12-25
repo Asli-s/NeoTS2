@@ -12,6 +12,7 @@
 #include "major_dialog.hpp"
 #include "purchase_dialog.hpp"
 #include "leftovers_dialog.hpp"
+#include "rack_dialog.hpp"
 #include "stock_dialog.hpp"
 #include "secondary_aspiration_dialog.hpp"
 #include "family_tree_dialog.hpp"
@@ -410,6 +411,10 @@ private:
     void updateLeftovers();
     void leftoversClicked(int window);
     void closeLeftovers();
+    // The window of a magazine or video game rack. The lot stays paused while it is open.
+    void updateRack();
+    bool rackEvent(const ts2::platform::Event& e, int x, int y);
+    void closeRack();
     // The "Stock Food" window. The lot stays paused while it is open.
     void updateStock();
     bool stockEvent(const ts2::platform::Event& e, int x, int y);
@@ -525,7 +530,7 @@ private:
     // lot's naming or the move-in questions. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               aspiration_.isOpen() || price_.isOpen() || major_.isOpen() || purchase_.isOpen() || leftovers_.isOpen() || rack_.isOpen() || stock_.isOpen() || simPicker_.isOpen() || tripPlanner_.isOpen() || vacationBenefits_.isOpen() || vacationMementos_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.collectionWindowOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || giftCodes_.isOpen() ||
                sendToCollege_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || moveOutAsk_.isOpen() || movingOutPopup_.isOpen() || moveHouseAsk_.isOpen() || movingHousePopup_.isOpen() || apartmentChoice_.isOpen() || createSimAsk_.isOpen() ||
@@ -1543,6 +1548,8 @@ private:
         std::optional<ts2::tga::Pixels> picture;
     };
     std::vector<StoredPicture> leftoverPictures_;  // by dish
+    app::RackDialog rack_;
+    std::optional<bool> pausedBeforeRack_;
     app::StockDialog stock_;
     std::optional<bool> pausedBeforeStock_;
     std::vector<StoredPicture> stockPictures_;  // by good

@@ -2,7 +2,9 @@
 #include "content/turn_ons.hpp"
 #include "sim/lifetime_benefits.hpp"
 #include "sim/lot_businesses.hpp"
+#include "sim/lot_value.hpp"
 #include "sim/recolour_rows.hpp"
+#include "sim/shop_prices.hpp"
 #include "sim/sim_kinds.hpp"
 #include "sim/simulator_ids.hpp"
 #include "sim/tile_objects.hpp"
@@ -751,6 +753,10 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kLeftovers && world().asksLeftovers()) {
         return leftoversDialog(f);
     }
+    const bool rack = type == kMagazineRack || type == kVideoGameRack || type == kShopMagazineRack || type == kShopVideoGameRack;
+    if (rack && world().asksRack()) {
+        return rackDialog(in, f);
+    }
     const bool stocks = type == kStockFridge || type == kStockJuicer;
     if (stocks && world().asksStock()) {
         return stockDialog(in, f);
@@ -1183,6 +1189,68 @@ std::optional<bool> Execution::leftoversDialog(Frame& f) {
         }
     }
     world().askLeftovers(std::move(request));
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// What an object costs in a player's shop: with object data 0x6A set, the price its owner gave it (data
+// table 1, value 1) or else its catalog price. Without it, what the object sells for.
+static std::int32_t shopPrice(const SimObject& object, const ObjectType* type) {
+    constexpr std::uint32_t kPriceTable = 1;
+    if (object.data[shop::kFlagsField] == 0) {
+        return saleValue(object);
+    }
+    if ((object.data[shop::kFlagsField] & shop::kForSale) != 0) {
+        if (const auto table = object.dataTables.find(kPriceTable); table != object.dataTables.end()) {
+            if (const auto price = table->second.values.find(DataValue::ofInt(1)); price != table->second.values.end()) {
+                return wholeNumber(price->second);
+            }
+        }
+    }
+    return type != nullptr ? type->definition.field(objd::field::kPrice) : 0;
+}
+
+// Lists what the stack object's object array 0 holds, for a rack's customer to pick from. Temp 0 of 1
+// shows the prices and temp 1 of 1 allows several picks. A shop has its stock in temp 2 and the most
+// it holds in temp 3. OK leaves the picks in the array and puts -1 in place of the rest.
+std::optional<bool> Execution::rackDialog(const bhav::Instruction& in, Frame& f) {
+    SimObject* stack = world().find(stackObject());
+    if (f.dialogOpen) {
+        const auto answer = world().takeRackAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (!*answer) {
+            return false;
+        }
+        if (stack != nullptr && !stack->arrays.empty()) {
+            for (std::int16_t& object : stack->arrays[0]) {
+                if (std::find((*answer)->begin(), (*answer)->end(), object) == (*answer)->end()) {
+                    object = -1;
+                }
+            }
+        }
+        return true;
+    }
+    if (stack == nullptr || stack->arrays.empty()) {
+        throw Stop{Outcome::Error, "bad object array", "Dialog picker"};
+    }
+    World::RackRequest request;
+    request.asker = me().id;
+    request.showsPrices = thread_.temps[0] == 1;
+    request.several = thread_.temps[1] == 1;
+    request.shop = in.operands[5] == kShopMagazineRack || in.operands[5] == kShopVideoGameRack;
+    request.stock = thread_.temps[2];
+    request.mostStock = thread_.temps[3];
+    for (const std::int16_t id : stack->arrays[0]) {
+        if (const SimObject* object = world().find(id)) {
+            const ObjectType* type = code_.objectType(object->definition.guid());
+            const std::int32_t price = request.shop ? shopPrice(*object, type) : type != nullptr ? type->definition.field(objd::field::kPrice) : 0;
+            request.items.push_back({id, object->definition.guid(), price});
+        }
+    }
+    world().askRack(std::move(request));
     f.dialogOpen = true;
     return std::nullopt;
 }

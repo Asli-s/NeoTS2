@@ -2144,6 +2144,28 @@ public:
     // shows the next.
     void answerLeftovers(std::optional<std::int16_t> number) { leftovers_.answer(number); }
     std::optional<std::optional<std::int16_t>> takeLeftoversAnswer(std::int16_t asker) { return leftovers_.take(asker, std::nullopt); }
+    // What a rack sells (Dialog types 0x0B, 0x0D, 0x2B and 0x2D): the objects of the stack object's
+    // object array 0. Asking and the order of requests work as for the phone book. With asking off
+    // the dialog waits a tick and is true, leaving the array as it was.
+    struct RackRequest {
+        struct Item {
+            std::int16_t object = 0;
+            std::uint32_t guid = 0;
+            std::int32_t price = 0;
+        };
+        std::int16_t asker = 0;
+        std::vector<Item> items;
+        bool showsPrices = false, several = false;
+        bool shop = false;  // a player's shop, with its own prices and a stock
+        std::int16_t stock = 0, mostStock = 0;
+    };
+    void setAsksRack(bool asks) { asksRack_ = asks; }
+    bool asksRack() const { return asksRack_; }
+    void askRack(RackRequest request) { racks_.ask(std::move(request)); }
+    const RackRequest* rackAsked() const { return racks_.shown(); }
+    // Answers the shown request with the objects picked, or nothing for Cancel, and shows the next.
+    void answerRack(std::optional<std::vector<std::int16_t>> objects) { racks_.answer(std::move(objects)); }
+    std::optional<std::optional<std::vector<std::int16_t>>> takeRackAnswer(std::int16_t asker) { return racks_.take(asker, std::nullopt); }
     // Goods to move between a Sim's inventory and a fridge (Dialog type 0x3F) or a juicer (0x41).
     // Asking and the order of requests work as for the phone book. With asking off the dialog waits a
     // tick and is false, and nothing moves.
@@ -3050,6 +3072,8 @@ private:
     bool asksPurchase_ = false;
     DialogQueue<LeftoversRequest, std::optional<std::int16_t>> leftovers_;
     bool asksLeftovers_ = false;
+    DialogQueue<RackRequest, std::optional<std::vector<std::int16_t>>> racks_;
+    bool asksRack_ = false;
     DialogQueue<StockRequest, std::optional<StockAnswer>> stocks_;
     bool asksStock_ = false;
     DialogQueue<SimPickerRequest, std::optional<std::vector<std::int16_t>>> simPickers_;  // answers: none for Cancel

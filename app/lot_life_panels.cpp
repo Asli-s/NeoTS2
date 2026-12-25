@@ -295,6 +295,16 @@ std::string LotLife::bio(std::int16_t sim) {
     return sim_->code().catalogString(type->group, set, kBioLine).value_or("");
 }
 
+std::string LotLife::objectDescription(std::uint32_t guid) {
+    auto& code = sim_->code();
+    const auto* type = code.objectType(guid);
+    if (type == nullptr) {
+        return {};
+    }
+    const auto set = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
+    return code.catalogString(type->group, set, 1).value_or("");
+}
+
 std::string LotLife::objectName(std::uint32_t guid) {
     auto& code = sim_->code();
     const auto* type = code.objectType(guid);
