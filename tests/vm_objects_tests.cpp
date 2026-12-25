@@ -5030,6 +5030,13 @@ void phoneInviteWaitsForThePick() {
     CHECK(start() == Outcome::Sleeping && w.world.phoneBookAsked()->asker == 3);  // waits its turn
     w.world.remove(*w.world.find(3));
     CHECK(w.world.phoneBookAsked() != nullptr && w.world.phoneBookAsked()->asker == w.controller->id);
+    ts2::sim::World::SnapshotRequest picture;
+    picture.asker = w.controller->id;
+    w.world.askSnapshot(picture);
+    w.world.askNovel({w.controller->id});
+    CHECK(w.world.snapshotAsked() != nullptr && w.world.novelAsked() != nullptr);
+    w.world.remove(*w.controller);
+    CHECK(w.world.phoneBookAsked() == nullptr && w.world.snapshotAsked() == nullptr && w.world.novelAsked() == nullptr);
 }
 
 // "Where would you like to go?" (type 0x1E) asks once someone shows it, for the current

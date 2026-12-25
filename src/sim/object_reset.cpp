@@ -245,9 +245,7 @@ void resetSim(World& world, SimObject& sim, const ObjectType& type, CodeSource& 
     // A primitive may still be working on the route, which then goes once it returns.
     if (sim.thread.routeEnd == ThreadState::RouteEnd::None) {
         sim.turning.reset();
-        for (Walking* w = sim.walking ? &*sim.walking : nullptr; w != nullptr; w = w->outer ? &*w->outer : nullptr) {
-            dropEyeAttractor(world, w->eyeAttractor);
-        }
+        dropEyeAttractors(world, sim);
         sim.walking.reset();
         sim.postRoute.reset();
     }

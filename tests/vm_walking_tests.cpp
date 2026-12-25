@@ -372,6 +372,20 @@ void walksRunTheAlongRouteTree() {
     }
 }
 
+void aDeletedSimTakesTheEyeAttractorsOfAllItsRoutes() {
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    const std::int16_t inner = world.create(kObjectGroup, typed(ts2::sim::kEyeAttractorGuid)).id;
+    const std::int16_t outer = world.create(kObjectGroup, typed(ts2::sim::kEyeAttractorGuid)).id;
+    ts2::sim::Walking route, inPortal;
+    route.eyeAttractor = outer;
+    inPortal.eyeAttractor = inner;
+    inPortal.outer = route;
+    sim.walking = inPortal;
+    world.remove(sim);
+    CHECK(world.find(inner) == nullptr && world.find(outer) == nullptr);
+}
+
 // The eye attractor goes to the farthest point ahead in plain sight, half a tile at a time from 2 tiles
 // on, and a first point behind a wall is taken anyway.
 void eyeAttractorsGoAsFarAsTheSimSees() {
@@ -1898,6 +1912,7 @@ std::vector<Test> vmWalkingTests() {
         {"walks run the goal check before setting off", walksRunTheGoalCheckBeforeSettingOff},
         {"walks run the Along Route tree", walksRunTheAlongRouteTree},
         {"eye attractors go as far as the Sim sees", eyeAttractorsGoAsFarAsTheSimSees},
+        {"a deleted Sim takes the eye attractors of all its routes", aDeletedSimTakesTheEyeAttractorsOfAllItsRoutes},
         {"goal checks count the route past a stair", goalChecksCountTheRoutePastAStair},
         {"portals may route the Sim themselves", portalsMayRouteTheSimThemselves},
         {"walks are planned again when the pre-route tree moves the Sim", walksAreReplannedWhenThePreRouteTreeMovesTheSim},

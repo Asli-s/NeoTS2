@@ -3600,6 +3600,15 @@ private:
     DialogQueue<BuyClothesRequest, std::optional<std::vector<scenegraph::Link>>> buyClothes_;
     DialogQueue<BusinessOutfitRequest, bool> businessOutfits_;  // answers: true for OK
     DialogQueue<MessageRequest, std::uint8_t> messages_;         // answers: the button, from 0
+    // Drops the requests of an object that leaves the lot. Every dialog queue belongs in this list.
+    void forgetDialogs(std::int16_t asker) {
+        const auto forget = [asker](auto&... queues) { (queues.forget(asker), ...); };
+        forget(phoneBooks_, destinations_, typePickers_, tripPlans_, vacationBenefits_, aspirations_, prices_, majors_,
+               purchases_, leftovers_, racks_, adoptions_, breeds_, petLooks_, customClothing_, cagePets_, photoOrders_,
+               photoAlbums_, groupDialogs_, roommates_, namings_, novels_, bugBoxes_, songs_, snapshots_, spellbooks_,
+               businessInfos_, stocks_, gifts_, hires_, simPickers_, changeAppearances_, planOutfits_, suggestOutfits_,
+               buyClothes_, businessOutfits_, messages_);
+    }
     std::optional<std::uint16_t> exitLot_;
     LotTrip lotTrip_;
     std::optional<std::uint32_t> guestHousehold_;  // see pickGuestHousehold

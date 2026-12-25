@@ -302,36 +302,9 @@ void World::removeOne(SimObject& object) {
         // Its namings are cancelled and no names change.
         std::erase_if(nameRequests_, [&](const NameRequest& r) { return r.asker == object.id; });
         showNextNames();
-        // So are its phone book, destination box, pickers, appearance editor and message box.
-        phoneBooks_.forget(object.id);
-        destinations_.forget(object.id);
-        typePickers_.forget(object.id);
-        simPickers_.forget(object.id);
-        tripPlans_.forget(object.id);
-        changeAppearances_.forget(object.id);
-        planOutfits_.forget(object.id);
-        suggestOutfits_.forget(object.id);
-        buyClothes_.forget(object.id);
-        businessOutfits_.forget(object.id);
-        messages_.forget(object.id);
-        vacationBenefits_.forget(object.id);
-        aspirations_.forget(object.id);
-        prices_.forget(object.id);
-        majors_.forget(object.id);
-        purchases_.forget(object.id);
-        leftovers_.forget(object.id);
-        racks_.forget(object.id);
-        namings_.forget(object.id);
-        adoptions_.forget(object.id);
-        photoOrders_.forget(object.id);
-        photoAlbums_.forget(object.id);
-        stocks_.forget(object.id);
-        gifts_.forget(object.id);
-        hires_.forget(object.id);
+        forgetDialogs(object.id);
         tvLinks_.forget(object.id);
-        if (object.walking) {
-            dropEyeAttractor(*this, object.walking->eyeAttractor);
-        }
+        dropEyeAttractors(*this, object);
         objectsChanged();
         footprintChanged(object.id);
         // An object put away in a Sim's inventory since the last save is kept for its archive, which

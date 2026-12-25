@@ -48,4 +48,7 @@ std::int16_t savedEyeAttractor(const World& world, std::int16_t id);
 // Removes the eye attractor `id` and sets it to 0.
 void dropEyeAttractor(World& world, std::int16_t& id);
 
+// Removes the eye attractors of the Sim's walk and of the routes waiting behind it.
+void dropEyeAttractors(World& world, SimObject& sim);
+
 } // namespace ts2::sim

@@ -123,4 +123,10 @@ void dropEyeAttractor(World& world, std::int16_t& id) {
     }
 }
 
+void dropEyeAttractors(World& world, SimObject& sim) {
+    for (Walking* walk = sim.walking ? &*sim.walking : nullptr; walk != nullptr; walk = walk->outer ? &*walk->outer : nullptr) {
+        dropEyeAttractor(world, walk->eyeAttractor);
+    }
+}
+
 } // namespace ts2::sim
