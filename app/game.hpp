@@ -122,6 +122,7 @@
 #include "scene/portrait.hpp"
 #include "scene/prop_fade.hpp"
 #include "scene/roof_plan.hpp"
+#include "scene/season_dress.hpp"
 #include "ui/fonts.hpp"
 #include "ui/screen.hpp"
 
@@ -272,6 +273,8 @@ private:
         // The lot's own images by what they were made from (see SceneBuilder::imageKeys), from firstImage on.
         std::vector<std::string> imageKeys;
         std::size_t firstImage = 0;
+        ts2::scene::SeasonLook season;       // what the lot and the land around it wear
+        ts2::scene::SeasonDresses dresses;  // the plants' around it, when the neighborhood wears another
         // With Real Houses: the streets' shadow image and where it lies.
         int streetShadow = -1;
         app::StreetShadowArea streetArea;
@@ -1856,10 +1859,29 @@ private:
         bool pondsFrozen = false;   // as shown, with this many parts around the lot
         std::size_t pondParts = 0;
         std::optional<ts2::scene::SnowImages> images;
-        int thinMaterial = -1, deepMaterial = -1, roofMaterial = -1;
+        int thinMaterial = -1, deepMaterial = -1, byCursorMaterial = -1, roofMaterial = -1;
+        std::optional<std::size_t> byCursor;  // the place in `instances` of deep snow's see-through part
     } snow_;
     void updateLotSnow();
+    // The plants around the lot in the lot's season (see dressForSeason). A look worn before is kept, as
+    // snow comes and goes, and a new one is built on another thread.
+    struct DressesBuilt {
+        ts2::scene::SeasonLook look;
+        ts2::scene::Scene scene;
+        ts2::scene::SeasonDresses dresses;
+        ts2::render::IRenderer::Addition gpu;
+    };
+    struct AroundDressed {
+        ts2::scene::SeasonLook look;
+        std::size_t parts = 0;  // the parts of the land around it, as LotSnowShown::skirtParts counts them
+        std::map<std::int32_t, ts2::scene::SeasonDresses> known;  // by seasonNumber
+        std::future<DressesBuilt> building;
+    } aroundDressed_;
+    ts2::scene::SeasonLook lotSeason() const;
+    void dressAroundLot();
     void layLotSnow(const ts2::scene::SnowState& state);
+    void clearSnowByCursor(std::optional<std::array<float, 3>> ground);
+    std::optional<std::array<float, 3>> openGround(const std::vector<std::uint8_t>& shown, const std::array<float, 3>& ray) const;
     void layRoofSnow(const ts2::scene::SnowState& state);
     void updateObjectSnow(bool lies);
     void updatePondIce(bool frozen);

@@ -1437,6 +1437,8 @@ public:
     std::optional<std::uint32_t> familyAtHomeOn(std::int32_t lot) const {
         return hood_ ? firstFamilyAt(hood_->familyLots, lot) : std::nullopt;
     }
+    // Whether a family lives on the lot being played or a Sim owns it. Such a lot keeps its own weather.
+    bool lotIsHome() const { return lotNumber_ && (lotHousehold() || placedLotOwner(*lotNumber_) != 0); }
     // The funds a lot opens with, whatever the lot itself saved: its household's, or on a trip those of
     // the household living on the trip's home lot. 0 on a lot opened with neither.
     std::int32_t openingFunds() const {

@@ -1,15 +1,20 @@
 #include "game.hpp"
 
+#include "game_shared.hpp"
+
 #include "content/lighting_state.hpp"
 #include "content/lot.hpp"
 #include "diag/timing.hpp"
 #include "formats/weather.hpp"
 #include "lot_snow_places.hpp"
+#include "lot_view.hpp"
 #include "lot_wall_rebuild.hpp"
+#include "scene/builder.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/lot_skirt.hpp"
 #include "scene/lot_snow.hpp"
 #include "scene/roof_snow.hpp"
+#include "scene/season_dress.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -22,6 +27,7 @@ namespace {
 
 // What the weather says lies on the ground.
 constexpr std::int32_t kSnowLies = 1, kHailLies = 3;
+constexpr const char* kLotSnow = "lot snow";  // the name of the instances that draw it
 
 } // namespace
 
@@ -46,12 +52,76 @@ const ts2::scene::SnowImages& Game::snowImages() {
     return *snow_.images;
 }
 
+ts2::scene::SeasonLook Game::lotSeason() const {
+    return lotLife_ ? ts2::scene::seasonLook(lotLife_->simulation().world().weather()) : hood_.stats.season;
+}
+
+// The plants follow the season and the snow in every mode, unlike the lot's own.
+void Game::dressAroundLot() {
+    bool tried = false;
+    if (aroundDressed_.building.valid() && !loading(aroundDressed_.building)) {
+        tried = true;
+        if (auto built = finished(aroundDressed_.building, "plants around the lot")) {
+            renderer_.addMaterials(lot_);
+            renderer_.addMeshes(lot_);
+            const std::size_t firstImage = lot_.images.size();
+            ts2::scene::renumber(built->dresses, lot_.meshes.size());
+            app::appendScene(lot_, std::move(built->scene), ts2::scene::Transform{});
+            renderer_.addPrepared(lot_, std::move(built->gpu));
+            for (std::size_t i = firstImage; i < lot_.images.size(); ++i) {
+                lot_.images[i].rgba = {};
+                lot_.images[i].smallerLevels = {};
+                lot_.images[i].blockLevels = {};
+            }
+            tried = built->look == lotSeason();
+            aroundDressed_.known[ts2::scene::seasonNumber(built->look)].merge(built->dresses);
+        }
+    }
+    const ts2::scene::SeasonLook look = lotSeason();
+    const std::size_t parts = surroundings_.size() + neighborHouses_.size();
+    if ((look == aroundDressed_.look && parts == aroundDressed_.parts) || aroundDressed_.building.valid()) {
+        return;
+    }
+    const auto& known = aroundDressed_.known[ts2::scene::seasonNumber(look)];
+    if (auto wanted = ts2::scene::undressedFor(lot_, look, known); !wanted.empty() && !tried) {
+        const ts2::render::IRenderer* uploader = renderer_.capabilities().threadedPrepare ? &renderer_ : nullptr;
+        aroundDressed_.building = std::async(std::launch::async, [assets = assets_, look, wanted = std::move(wanted), uploader] {
+            ts2::diag::Timer timer("lot: plants around it in another season");
+            DressesBuilt built;
+            built.look = look;
+            ts2::scene::SceneBuilder builder(*assets.get());
+            builder.setDrawShadows(true);
+            builder.setSeason(look);
+            built.dresses = ts2::scene::makeDresses(builder, wanted);
+            built.scene = std::move(builder.scene());
+            built.scene.instances.clear();
+            for (auto& m : built.scene.materials) {
+                m.partlyUnderwater = false;
+            }
+            if (uploader != nullptr) {
+                ts2::scene::makeBlockLevels(built.scene);
+                built.gpu = uploader->prepareAddition(built.scene, std::vector<int>(built.scene.images.size(), -1), false);
+            }
+            return built;
+        });
+        return;
+    }
+    for (const std::size_t i : ts2::scene::dressForSeason(lot_, look, known)) {
+        renderer_.setInstance(lot_, i);
+        lotPicker_.update(lot_, i);
+    }
+    aroundDressed_.look = look;
+    aroundDressed_.parts = parts;
+    snow_.skirtParts = 0;  // snow lies only on plants without a look of their own for it
+}
+
 // The land around the lot shows what lies on it at all times. The lot's own goes while Buy or Build
 // mode is open, and with the Snow on Ground option off, as in the original. The option leaves the roofs'
 // snow, and Buy and Build mode only take it away where it is deep. Objects and fences show snow of any
 // depth, whatever the option, but not in Buy and Build mode.
 void Game::updateLotSnow() {
     using ts2::weather::Weather;
+    dressAroundLot();
     const auto& weather = lotLife_->simulation().world().weather().values;
     updatePondIce(weather[Weather::kPondFrozenState] == 1);
     const std::int32_t type = weather[Weather::kAccumulationType];
@@ -230,23 +300,28 @@ void Game::layRoofSnow(const ts2::scene::SnowState& state) {
 void Game::layLotSnow(const ts2::scene::SnowState& state) {
     using ts2::scene::SnowCover;
     std::vector<SnowPiece> pieces;
+    snow_.byCursor.reset();
     if (state.level > 0 && lotContent_) {
         ts2::diag::Timer timer("snow: lay on the lot");
         const auto& images = snowImages();
         const auto& world = lotLife_->simulation().world();
         const auto places = lotSnowPlaces(lotContent_, world, realisticPonds_);
         if (snow_.thinMaterial < 0) {
-            // Over the ground and its paints, under rugs and everything else laid on it.
             ts2::scene::Material thin;
             thin.name = "lot snow";
             thin.alpha = ts2::scene::AlphaMode::Blend;
-            thin.layer = -15;
+            thin.layer = ts2::scene::kThinSnowLayer;
             ts2::scene::Material deep;
             deep.name = "lot deep snow";
+            ts2::scene::Material byCursor;
+            byCursor.name = "lot deep snow by the cursor";
+            byCursor.alpha = ts2::scene::AlphaMode::Blend;
             snow_.thinMaterial = static_cast<int>(lot_.materials.size());
             snow_.deepMaterial = snow_.thinMaterial + 1;
+            snow_.byCursorMaterial = snow_.thinMaterial + 2;
             lot_.materials.push_back(std::move(thin));
             lot_.materials.push_back(std::move(deep));
+            lot_.materials.push_back(std::move(byCursor));
             renderer_.addMaterials(lot_);
         }
         const std::array<int, 2> thinImages = state.hail ? std::array{images.hail, images.hail} : std::array{images.second, images.first};
@@ -268,12 +343,53 @@ void Game::layLotSnow(const ts2::scene::SnowState& state) {
                 on.transform = lotPlace_;
                 on.snow = {SnowCover::Kind::Deep, state.night, {images.bump, images.bump}};
                 on.snow.landLight = true;
+                on.snow.byCursor = SnowCover::ByCursor::Solid;
                 surface.material = snow_.deepMaterial;
+                pieces.push_back({surface, on});
+                surface.material = snow_.byCursorMaterial;
+                on.snow.byCursor = SnowCover::ByCursor::SeeThrough;
+                snow_.byCursor = pieces.size();
                 pieces.push_back({std::move(surface), std::move(on)});
             }
         }
     }
-    showSnow(std::move(pieces), snow_.instances, "lot snow", ts2::scene::Part::Floor);
+    showSnow(std::move(pieces), snow_.instances, kLotSnow, ts2::scene::Part::Floor);
+    clearSnowByCursor(std::nullopt);
+}
+
+// Deep snow gives way round the cursor, so the ground under it can be seen.
+void Game::clearSnowByCursor(std::optional<std::array<float, 3>> ground) {
+    if (!snow_.byCursor) {
+        ground.reset();
+    }
+    renderer_.setSnowCursor(ground);
+    if (!snow_.byCursor) {
+        return;
+    }
+    const std::size_t at = snow_.instances[*snow_.byCursor];
+    if (lot_.instances[at].hidden == ground.has_value()) {
+        lot_.instances[at].hidden = !ground;
+        renderer_.setInstance(lot_, at);
+        renderer_.show(lotShown());
+    }
+}
+
+// Where the mouse's ray meets the ground or floor outdoors, looking through the snow on it. None when
+// something else is in front.
+std::optional<std::array<float, 3>> Game::openGround(const std::vector<std::uint8_t>& shown, const std::array<float, 3>& ray) const {
+    const auto& eye = orbit_.camera().eye;
+    const auto hit = lotPicker_.pickAmong(lot_, shown, eye, ray, [](const ts2::scene::Instance& i) { return i.name != kLotSnow; });
+    if (!hit || hit->object != 0 || !lot_.roomAt) {
+        return std::nullopt;
+    }
+    const auto& under = lot_.instances[hit->instance];
+    if (under.name != "terrain" && under.part != ts2::scene::Part::Floor) {
+        return std::nullopt;
+    }
+    const std::array<float, 3> ground{eye[0] + ray[0] * hit->distance, eye[1] + ray[1] * hit->distance, eye[2] + ray[2] * hit->distance};
+    float at[3] = {ground[0], ground[1], ground[2]};
+    lotPlace_.rigidInverse().apply(at, true);
+    return lot_.roomAt(under.level - lot_.groundLevel, at[0], at[1]) == 0 ? std::optional(ground) : std::nullopt;
 }
 
 // The pieces laid before are used again, and those left over draw nothing.

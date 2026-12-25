@@ -611,6 +611,7 @@ add_library(ts2scene
     src/scene/lighter_mesh.cpp
     src/scene/tree_detail.cpp
     src/scene/season_look.cpp
+    src/scene/season_dress.cpp
     src/scene/tree_shape.cpp
     src/scene/friend_arc.cpp
     src/scene/ground_decal.cpp

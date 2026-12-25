@@ -587,7 +587,7 @@ int getRoomAtLocation(lua_State* L) {
     return 1;
 }
 
-// WeatherInfo: the neighborhood's weather and season. Getters return a value, setters change it
+// WeatherInfo: the lot's weather and season. Getters return a value, setters change it
 // for the rest of the visit, and isCameraIndoors is false until the camera says otherwise.
 int newWeatherInfo(lua_State* L) { return pushInstance(L, "WeatherInfo", 0); }
 

@@ -47,7 +47,7 @@ bool joinable(const Instance& i, const std::vector<Mesh>& meshes) {
     const bool placed = std::all_of(i.transform.m.begin(), i.transform.m.end(), [](float v) { return std::isfinite(v); }) &&
                         std::abs(i.transform.m[3]) < kFarthestJoined && std::abs(i.transform.m[7]) < kFarthestJoined;
     return placed && i.mesh >= 0 && static_cast<std::size_t>(i.mesh) < meshes.size() && !i.hidden && i.walls.empty() && !i.cut &&
-           i.part != Part::Object && !i.poolWater && i.shadowMesh < 0 && i.detailMesh < 0 && meshes[static_cast<std::size_t>(i.mesh)].skin.empty();
+           i.part != Part::Object && !i.poolWater && i.shadowMesh < 0 && i.detailMesh < 0 && !i.seasonal && meshes[static_cast<std::size_t>(i.mesh)].skin.empty();
 }
 
 // Everything about an instance that changes how its primitives are drawn, besides its mesh and place.

@@ -465,10 +465,15 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             world_.setLotShape({shape.beachSide});
             lotDescription_ = shape;
         }
-        world_.weather() = loaded.weather.value_or(weather::Weather{});
-        if (placing) {
-            if (const auto it = loaded.subNeighborhoodWeather.find(*placing); it != loaded.subNeighborhoodWeather.end()) {
-                world_.weather() = it->second;
+        if (number) {
+            world_.weather() = content::lotWeather(lot, current ? current->seasons : nhoodid::NeighborhoodId{}.seasons, world_.lotIsHome());
+        } else {
+            world_.weather() = loaded.weather.value_or(weather::Weather{});
+        }
+        constexpr std::uint32_t kSeasonsPack = 1u << 7;
+        if ((installedPacks_ & kSeasonsPack) == 0) {
+            for (const auto value : {weather::Weather::kAccumulationLevel, weather::Weather::kAccumulationType, weather::Weather::kPrecipitationType}) {
+                world_.weather().values[value] = 0;
             }
         }
         findCharacterFiles();

@@ -406,8 +406,17 @@ struct SnowCover {
     std::array<float, 2> tiles{1, 1};
     bool firstOnly = false;  // only the first picture shows
     bool landLight = false;  // on a lot, lit as on the land around it
+    // A lot's deep snow is drawn twice, solid and see-through near the cursor (see IRenderer::setSnowCursor).
+    enum class ByCursor : std::uint8_t { Whole, Solid, SeeThrough } byCursor = ByCursor::Whole;
     bool neighborhood = false;  // on an object in the neighborhood view, which is lighter at night
     bool operator==(const SnowCover&) const = default;
+};
+
+// What a model with a look for each season needs to change it: its materials, and whether it stands under a
+// roof, where it wears no snow.
+struct SeasonalModel {
+    std::vector<scenegraph::MaterialOverride> colours;
+    bool sheltered = false;
 };
 
 struct Instance {
@@ -537,6 +546,10 @@ struct Instance {
     // Neighborhood plants and lots' trees seen from outside: the mesh drawn in place of `mesh` with
     // Tree Detail at High (see detailedPlant, plantLooks, detailedLotTree and IRenderer::setDetailedTrees), or -1.
     int detailMesh = -1;
+    // Around the played lot: set for a model that changes with the lot's season and snow (see
+    // dressForSeason), and the look it now wears as a seasonNumber.
+    std::shared_ptr<const SeasonalModel> seasonal;
+    std::int32_t seasonWorn = 0;
 };
 
 // A wall as views need it: where it runs, whether it is indoors on each side by the game's room

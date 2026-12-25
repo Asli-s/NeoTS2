@@ -77,7 +77,7 @@ cbuffer Material : register(b0, space3) {
     float4 streetShadow[2];     // rows giving a lot skirt's coordinates in the neighbors' house shadow (skirtLamps[2].y 1 when there is one)
     float4 cel;                 // a cel-shaded material, x: 1 for its colour, 2 for its outline, y: 1 with a rim, 2 inverted, z: 1 with a highlight, w: 1 for the ramp's row from the vertices' alpha
     float4 snow;                // x: the kind of snow, 1 over the surface, 2 deep, 3 over a road, 4 alone, 5 over a roof, 6 deep on a roof, 7 on an object (0: none), y: 1 at night, z: how much of the second picture shows, w: 1 for a lot's lit as on the land around it
-    float4 snowRepeat;          // xy: how often each of its pictures repeats in a tile, z: 1 to hide how they repeat (not under OpenGL 2)
+    float4 snowRepeat;          // xy: how often each of its pictures repeats in a tile, z: 1 to hide how they repeat (not under OpenGL 2). Deep snow, xyz: the ground under the cursor, w: 1 for its solid part, 2 for the see-through part (0: whole)
     float4 snowAmbient;         // rgb: the ambient light on deep snow, roofs and objects, w: the red of an object's first light
     float4 snowTint;            // rgb: the colour of the sun on deep snow and objects, or the light added to a roof's thin snow, w: the least sun a roof's deep snow shows on its dark side
     float4 shimmer;             // xyz: the direction to the light the snow's glints catch, w: how strong they are (0: none, and none under OpenGL 2)
@@ -764,6 +764,15 @@ float4 withSnow(Input input, float4 under) {
         return float4(lerp(under.rgb, saturate(thin.rgb * light + snowTint.rgb), thin.a), under.a);
     }
     if (snow.x > 1.5 && snow.x < 2.5) {
+        if (snowRepeat.w > 0.5) {
+            // As see-through as the square of the distance to the ground under the cursor, in tiles.
+            const float3 away = input.world - snowRepeat.xyz;
+            const float seen = dot(away, away);
+            if (snowRepeat.w > 1.5 ? seen >= 1 || seen <= 5.0 / 255 : seen < 1) {
+                discard;
+            }
+            under.a *= saturate(seen);
+        }
         const float3 bump = normalTexture.Sample(normalSampler, input.world.xy).xyz + normalTexture.Sample(normalSampler, input.world.xy * 0.4).xyz - 1;
         const float3 n = normalize(input.normal);
         const float3 across = normalize(cross(n, float3(1, 0, 0)));

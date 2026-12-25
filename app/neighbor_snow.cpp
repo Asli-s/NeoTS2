@@ -2,6 +2,7 @@
 
 #include "lot_snow_places.hpp"
 #include "scene/lot_parts.hpp"
+#include "scene/lot_scene.hpp"
 #include "scene/lot_snow.hpp"
 #include "scene/roof_snow.hpp"
 #include "sim/lot_world.hpp"
@@ -59,7 +60,7 @@ NeighborSnowPieces markNeighborSnow(ts2::scene::Scene& scene, const std::shared_
         m.name = material;
         if (kind == NeighborSnow::Thin) {
             m.alpha = ts2::scene::AlphaMode::Blend;
-            m.layer = -15;  // as the played lot's
+            m.layer = ts2::scene::kThinSnowLayer;
         } else if (kind == NeighborSnow::DeepRoof) {
             m.unlit = true;  // its shade has a light of its own
             m.doubleSided = true;
@@ -93,7 +94,12 @@ NeighborSnowPieces markNeighborSnow(ts2::scene::Scene& scene, const std::shared_
             const auto [it, added] = lies.try_emplace(instance.object, false);
             if (added) {
                 const auto* object = world.find(static_cast<std::int16_t>(instance.object));
-                it->second = object != nullptr && reach.liesOn(world, *object);
+                if (object != nullptr && instance.objectType == ts2::scene::kRugType) {
+                    // The thin layer lies over rugs, but not on the street.
+                    it->second = object->tile && world.lockedTile() && world.lockedTile()(object->level - 1, object->tile->y, object->tile->x).value_or(false);
+                } else {
+                    it->second = object != nullptr && reach.liesOn(world, *object);
+                }
             }
             if (it->second) {
                 instance.neighborSnow = NeighborSnow::Object;

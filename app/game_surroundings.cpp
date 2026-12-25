@@ -450,6 +450,13 @@ ts2::scene::Scene neighborHouse(ts2::scene::Assets& assets, const std::filesyste
         const float x = i.transform.m[3], y = i.transform.m[7];
         return box[3] > box[0] && x > box[0] - kTiles && x < box[3] + kTiles && y > box[1] - kTiles && y < box[4] + kTiles;
     };
+    for (const auto& placed : scene.placedObjects) {
+        if (placed.instance < scene.instances.size() && placed.savedJoints.empty() && !placed.model.empty()) {
+            Instance& instance = scene.instances[placed.instance];
+            instance.name = placed.model;
+            builder.markSeasonal(instance, placed.overrides, instance.neighborSnow != NeighborSnow::Object);
+        }
+    }
     // Its Sims aren't drawn, so what they carry would hang in the air.
     const auto carried = carriedBySims(lot);
     std::vector<Instance> kept;
@@ -839,7 +846,7 @@ void Game::buildNextNeighborHouse(std::size_t w) {
     const ts2::render::IRenderer* uploader = renderer_.capabilities().threadedPrepare && !relight ? &renderer_ : nullptr;
     worker.building = std::async(std::launch::async, [install = install_, assets = worker.assets, file, id, w, shared = sharedImages_, uploader,
                                                    poolStylePonds = realisticPonds_, hood = skirtSource_ && skirtSource_->hood && skirtSource_->hood->terrain ? &*skirtSource_->hood->terrain : nullptr, place = next->place,
-                                                   own = ts2::scene::groundBesideRoads(*next), beachSide = next->beachSide, taken = tilesTakenFrom(*next), state, relight, interior, season = hood_.stats.season, imageAtBefore, casters = lotCasters_,
+                                                   own = ts2::scene::groundBesideRoads(*next), beachSide = next->beachSide, taken = tilesTakenFrom(*next), state, relight, interior, season = lotSeason(), imageAtBefore, casters = lotCasters_,
                                                    levelsLeftOut = skirtSource_ ? houseLevelsLeftOut(skirtSource_->footprint, *next) : 0,
                                                    // Keeps the terrain `hood` points into while a lot left meanwhile frees its own.
                                                    keepHood = skirtSource_]() mutable {

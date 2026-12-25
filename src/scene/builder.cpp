@@ -249,6 +249,21 @@ std::string SceneBuilder::seasonModel(const std::string& name, bool sheltered) {
     return known->second;
 }
 
+void SceneBuilder::markSeasonal(Instance& instance, const std::vector<sg::MaterialOverride>& colours, bool sheltered) {
+    auto [known, added] = hasSeasons_.try_emplace(lower(withoutSeason(instance.name)));
+    if (added) {
+        constexpr int kWinter = 3;
+        const auto exists = [&](const std::string& n) { return assets_.byName(kCres, n + "_cres").has_value(); };
+        for (const SeasonLook& look : {SeasonLook{0}, SeasonLook{1}, SeasonLook{2}, SeasonLook{kWinter}, SeasonLook{kWinter, true, 1}, SeasonLook{kWinter, true, 2}}) {
+            known->second = known->second || lower(seasonModelName(known->first, look, exists)) != known->first;
+        }
+    }
+    if (known->second) {
+        instance.seasonal = std::make_shared<const SeasonalModel>(SeasonalModel{colours, sheltered});
+        instance.seasonWorn = seasonNumber(season_);
+    }
+}
+
 std::string SceneBuilder::seasonMaterial(const std::string& name, bool sheltered) {
     auto [known, added] = seasonMaterials_.try_emplace(seasonKey(name, sheltered));
     if (added) {

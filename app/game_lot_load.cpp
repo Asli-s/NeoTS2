@@ -25,6 +25,7 @@
 #include "scene/lot_skirt.hpp"
 #include "scene/object_lights.hpp"
 #include "scene/pool_water.hpp"
+#include "scene/season_dress.hpp"
 
 #include <algorithm>
 #include <array>
@@ -60,6 +61,26 @@ std::optional<ts2::savedcamera::Record> savedLotCamera(const std::filesystem::pa
         ts2::diag::warning(std::string("lot camera: the saved view can't be read: ") + ex.what());
     }
     return std::nullopt;
+}
+
+// The season and snow a lot starts with (see lotWeather). `lived` says a household lives there.
+ts2::scene::SeasonLook startingSeason(const std::filesystem::path& neighborhood, const std::filesystem::path& lot, std::uint32_t id, bool lived) {
+    std::array<std::int32_t, 4> seasons = ts2::nhoodid::NeighborhoodId{}.seasons;
+    bool home = lived;
+    try {
+        if (const auto identity = ts2::content::neighborhoodIdentity(neighborhood)) {
+            seasons = identity->seasons;
+        }
+        ts2::dbpf::Package package(neighborhood);
+        for (const auto& e : package.entries()) {
+            if (e.key.type == ts2::nhood::kLotDescriptionType && e.key.instance == id) {
+                home = home || ts2::nhood::parseLotDescription(package.read(e)).owner != 0;
+            }
+        }
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::string("lot: its season can't be told before it runs: ") + ex.what());
+    }
+    return ts2::scene::seasonLook(ts2::content::lotWeather(lot, seasons, home));
 }
 
 } // namespace
@@ -130,13 +151,16 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
         }
         lotCasters_ = std::make_shared<app::LotCasters>(std::move(lots));
     }
+    const bool lived = moveIn || std::ranges::find(hoodUi_.occupiedLots(), id) != hoodUi_.occupiedLots().end();
     lotBuilding_ = std::async(std::launch::async, [assets = assets_, file, install = install_, footprint, hoodScene, terrainType, &renderer = renderer_,
                                                  lotViewOptions, casters = lotCasters_, createSim = createSim_.has_value(),
                                                  poolStylePonds = realisticPonds_, poolStyleSea = realisticSea_,
                                                  smoothLotSkirts = options_.smoothLotSkirts, realisticSky = realisticSky_,
-                                                 season = hood_.stats.season] {
+                                                 hoodSeason = hood_.stats.season, neighborhood = openPackage_, id, lived] {
         assets.get()->setRealisticSky(realisticSky);
         LotBuilt built;
+        const ts2::scene::SeasonLook season = createSim ? hoodSeason : startingSeason(neighborhood, file, id, lived);
+        built.season = season;
         // The skirt meets these at the lot's edges.
         std::shared_ptr<const ts2::scene::Heights> lotHeights;
         int groundLevel = 0;
@@ -220,6 +244,17 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
             }
             built.lot = app::lotInNeighborhood(*hoodScene, std::move(built.lot), std::move(skirt), *footprint, area, &built.decorations,
                                                &built.surroundings, &built.firstImage);
+            if (const auto wanted = ts2::scene::undressedFor(built.lot, season, {}); !wanted.empty()) {
+                ts2::diag::Timer timer("lot: plants around it in its season");
+                ts2::scene::SceneBuilder plants(*assets.get());
+                plants.setDrawShadows(true);
+                plants.setSeason(season);
+                built.dresses = ts2::scene::makeDresses(plants, wanted);
+                ts2::scene::renumber(built.dresses, built.lot.meshes.size());
+                plants.scene().instances.clear();
+                app::appendScene(built.lot, std::move(plants.scene()), ts2::scene::Transform{});
+                ts2::scene::dressForSeason(built.lot, season, built.dresses);
+            }
             if (built.lot.terrain) {
                 ts2::scene::markSeaCover(*built.lot.terrain, *footprint, worldBounds ? &*worldBounds : nullptr);
             }
@@ -386,6 +421,9 @@ void Game::takeLotView(LotBuilt& built) {
     cameraHeight_ = {};
     lotPlace_ = built.place;
     snow_ = {};
+    aroundDressed_ = {};
+    aroundDressed_.look = built.season;
+    aroundDressed_.known.emplace(ts2::scene::seasonNumber(built.season), std::move(built.dresses));
     lotAngles_ = {};
     lotFreeAngles_ = {};
     liveAnglesNew_ = {};
@@ -499,6 +537,8 @@ void Game::leaveLot() {
     // Running builds finish on the freeing thread, so leaving doesn't wait.
     std::future<SurroundingsBuilt> surroundingsBuilding = std::move(surroundingsBuilding_);
     surroundingsBuilding_ = {};
+    std::future<DressesBuilt> dressesBuilding = std::move(aroundDressed_.building);
+    aroundDressed_ = {};
     neighborsToBuild_.clear();
     std::vector<std::shared_ptr<ts2::scene::Assets>> houseAssets;
     std::vector<std::future<std::shared_ptr<ts2::scene::Assets>>> houseAssetsOpening;
@@ -528,9 +568,12 @@ void Game::leaveLot() {
     stopLotEffects();
     lotFreeing_ = std::async(std::launch::async, [scene = std::move(lot_), life = std::move(lotLife_), daylight = std::move(lotDaylight_), houseAssets = std::move(houseAssets),
                                                  houseAssetsOpening = std::move(houseAssetsOpening), tv = std::move(tvStations_),
-                                                 surroundingsBuilding = std::move(surroundingsBuilding), housesBuilding = std::move(housesBuilding)]() mutable {
+                                                 surroundingsBuilding = std::move(surroundingsBuilding), dressesBuilding = std::move(dressesBuilding), housesBuilding = std::move(housesBuilding)]() mutable {
         if (surroundingsBuilding.valid()) {
             surroundingsBuilding.wait();
+        }
+        if (dressesBuilding.valid()) {
+            dressesBuilding.wait();
         }
         for (auto& house : housesBuilding) {
             house.wait();

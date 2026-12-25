@@ -654,6 +654,41 @@ void terrainDetailMakesThinSnowFiner() {
     }
 }
 
+// Near the cursor a lot's deep snow is drawn by its see-through part, and a neighbor's stays whole.
+void deepSnowOpensByCursor() {
+    using ByCursor = scene::SnowCover::ByCursor;
+    scene::Scene s;
+    s.materials = {scene::Material{}};
+    s.meshes = {quad(0)};
+    for (const auto part : {ByCursor::Whole, ByCursor::Solid, ByCursor::SeeThrough}) {
+        s.instances.push_back(at(0, static_cast<float>(s.instances.size()), 0, 0));
+        s.instances.back().snow = {scene::SnowCover::Kind::Deep, false, {0, 0}};
+        s.instances.back().snow.byCursor = part;
+    }
+    StateOnly r;
+    r.images = 1;
+    r.load(s);
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    std::vector<Draw> draws, layers, blended;
+    FramePlan::collectDraws(r, r, f, draws, layers, blended);
+    CHECK(draws.size() == 3);
+    const auto parts = [&] {
+        std::array<float, 3> out{};
+        for (const Draw& d : draws) {
+            const FragmentUniforms u = FramePlan::uniformsFor(r, r, f, d, 0).fragment;
+            out[static_cast<std::size_t>(d.instance->transform.m[3])] = u.snowRepeat[3];
+            CHECK(u.snowRepeat[3] == 0 || (u.snowRepeat[0] == 3 && u.snowRepeat[1] == 4 && u.snowRepeat[2] == 5));
+        }
+        return out;
+    };
+    CHECK((parts() == std::array<float, 3>{0, 0, 0}));
+    r.setSnowCursor(std::array<float, 3>{3, 4, 5});
+    CHECK((parts() == std::array<float, 3>{0, 1, 2}));
+    r.setSnowCursor(std::nullopt);
+    CHECK((parts() == std::array<float, 3>{0, 0, 0}));
+}
+
 // Snow glints only with the option on and a light to catch, and hail never does.
 void snowShimmers() {
     using Kind = scene::SnowCover::Kind;
@@ -1160,6 +1195,7 @@ std::vector<Test> renderPlanTests() {
         {"Tiled textures step through their frames", tiledTexturesStepThroughTheirFrames},
         {"Terrain Detail changes only the ground", terrainDetailChangesOnlyTheGround},
         {"pond water takes the moonlight", pondWaterTakesTheMoonlight},
+        {"deep snow opens by the cursor", deepSnowOpensByCursor},
         {"snow shimmers", snowShimmers},
         {"Terrain Detail makes thin snow finer", terrainDetailMakesThinSnowFiner},
         {"plants are drawn in detail", plantsAreDrawnInDetail},

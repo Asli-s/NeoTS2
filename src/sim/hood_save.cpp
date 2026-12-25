@@ -141,10 +141,10 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
             }
         }
     }
-    // The neighborhood's weather and season take what the lot's scripts left. A record the game would
+    // The neighborhood's weather and season take those of the home last played. A record the game would
     // not write back the same way (an older version, or extra bytes) keeps its bytes.
     for (dbpf::StoredResource& resource : hood.resources) {
-        if (resource.key.type != weather::kType || !place) {
+        if (resource.key.type != weather::kType || !place || !world.lotIsHome()) {
             continue;
         }
         const std::vector<std::uint8_t> body = bodyOf(resource);

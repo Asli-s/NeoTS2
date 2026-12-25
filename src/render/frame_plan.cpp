@@ -1167,6 +1167,10 @@ void FramePlan::setSnow(const RendererState& s, const ResourceQuery& q, DrawUnif
         fu.snowRepeat[i] = step * step / std::max(snow.tiles[i], 0.01f);
     }
     fu.snowRepeat[2] = finer ? 1.0f : 0.0f;
+    if (snow.kind == Kind::Deep && snow.byCursor != scene::SnowCover::ByCursor::Whole && s.snowCursor_) {
+        std::ranges::copy(*s.snowCursor_, fu.snowRepeat);
+        fu.snowRepeat[3] = snow.byCursor == scene::SnowCover::ByCursor::SeeThrough ? 2.0f : 1.0f;
+    }
     // An object's snow counts it as night when its own ambient light is low.
     constexpr float kNightAmbient = 0.3f;
     const bool night = snow.kind == Kind::Object ? u.vertex.frame.ambient[0] < kNightAmbient : snow.night;

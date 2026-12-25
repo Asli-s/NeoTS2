@@ -1663,9 +1663,10 @@ void savingALotGivesNewObjectsARecord() {
     const std::array<std::int16_t, ts2::simi::kGlobalCount> globals{};
     const ts2::sim::LotSaveCounts counts = ts2::sim::fillLotPackage(package, world, globals, 0, {}, nullptr);
     CHECK(counts.objects == 1 && counts.objectsAdded == 1 && counts.objectsUnnamed == 0);
-    CHECK(package.resources.size() == 4 && package.dataOrder.size() == 4);
-    const auto& added = package.resources.back();
+    CHECK(package.resources.size() == 5 && package.dataOrder.size() == 5);
+    const auto& added = package.resources[3];
     CHECK(added.key.type == ts2::types::kSavedObject && added.key.instance == static_cast<std::uint32_t>(madeId));
+    CHECK(package.resources[4].key.type == ts2::weather::kType);
     const auto body = added.compressed ? ts2::qfs::decompress(added.bytes) : added.bytes;
     const auto read = ts2::xobj::parse(body, ts2::xobj::kWrittenVersion, ts2::xobj::RecordKind::Object);
     // It takes the state of the object it is for, its 8 attributes included (a type without a count
@@ -1714,7 +1715,7 @@ void savingALotWritesItsBusinessOutfits() {
         }
         return std::nullopt;
     };
-    CHECK(package.resources.size() == 9);  // the new outfit's 3, the kept one's 4, the collection's 2
+    CHECK(package.resources.size() == 10);  // the new outfit's 3, the kept one's 4, the collection's 2, the weather
     CHECK(find(0xAC598EAC, 2) == old && find(0x0C7E9A76, 2) == old);
     CHECK(!find(0xAC598EAC, 3) && !find(0xAC506764, 3) && !find(0x0C560F39, 3) && !find(0x0C7E9A76, 3) && !find(0x0C7E9A76, 1));
     const auto data = find(0xAC598EAC, 1), refs = find(0xAC506764, 1), entry = find(0x0C560F39, 1);
@@ -1735,7 +1736,7 @@ void savingALotWritesItsBusinessOutfits() {
 
     // Saved again, nothing doubles.
     ts2::sim::fillLotPackage(package, world, globals, 0, {}, nullptr);
-    CHECK(package.resources.size() == 9 && package.dataOrder.size() == 9);
+    CHECK(package.resources.size() == 10 && package.dataOrder.size() == 10);
 }
 
 // A save writes the effects each object plays now in its record, in the list's second version as
@@ -2253,7 +2254,7 @@ void savingALotWritesTheSimsDescriptions() {
 }
 
 // A save writes the weather and season the lot's scripts left into the neighborhood's weather
-// record, keeping its name. A record of an older version keeps its bytes.
+// record when the lot is a home, keeping its name. A record of an older version keeps its bytes.
 void savingALotWritesTheWeather() {
     ts2::weather::Weather saved;
     saved.version = ts2::weather::kWrittenVersion;
@@ -2261,7 +2262,11 @@ void savingALotWritesTheWeather() {
     saved.values[ts2::weather::Weather::kTemperature] = 20;
     const std::vector<std::uint8_t> old = {2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                                            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->lotOwners = {{1, 5}};
     ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.setLotNumber(1);
     world.weather() = saved;
     world.weather().values[ts2::weather::Weather::kSeason] = 2;
     world.weather().values[ts2::weather::Weather::kPrecipitationType] = 2;
@@ -2276,6 +2281,9 @@ void savingALotWritesTheWeather() {
     };
     const auto written = ts2::weather::parse(body(0));
     CHECK(counts.weather && written.name == saved.name && written.values == world.weather().values && body(1) == old);
+
+    world.setLotNumber(2);
+    CHECK(!ts2::sim::fillNeighborhoodPackage(neighborhood, {}, 2, world, {}).weather);
 }
 
 // A save writes the inventories scripts changed into the neighborhood record: the token a birth
@@ -2451,8 +2459,10 @@ void savingACollegeLotSplitsItsRecords() {
     const std::vector<std::uint8_t> bytes = ts2::ngbh::writeRecord(saved);
     auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
     hood->record = std::make_shared<ts2::ngbh::Neighborhood>(ts2::ngbh::parse(bytes));
+    hood->lotOwners = {{34, 645}};
     ts2::sim::World world;
     world.setNeighborhood(hood);
+    world.setLotNumber(34);
     const auto token = std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{0x8D0C081F, 0, 0, 0, 0, {1}});
     world.inventory(ts2::sim::InventoryKind::Lot, 34)->singular.push_back(token);
     world.inventory(ts2::sim::InventoryKind::Neighbor, 645)->singular.push_back(token);
@@ -5266,7 +5276,7 @@ void savingALotAddsNewTypes() {
     // never runs its script after a load.
     CHECK(written && written->waits.size() >= static_cast<std::size_t>(madeId) && (written->waits[madeId - 1] & 0x10000) != 0 &&
           (written->waits[madeId - 1] & 0xFFFF) == 0xFFFF);
-    CHECK(package.resources.size() == 4 && package.resources[3].key.instance == static_cast<std::uint32_t>(madeId));
+    CHECK(package.resources.size() == 5 && package.resources[3].key.instance == static_cast<std::uint32_t>(madeId));
     const auto fresh = ts2::xobj::parse(body(package.resources[3]), ts2::xobj::kWrittenVersion, ts2::xobj::RecordKind::Object);
     CHECK(fresh.header.value2 == 1 && fresh.header.value4 == -1 && fresh.attributes.size() == 8 &&
           fresh.semiAttributes.size() == 3);

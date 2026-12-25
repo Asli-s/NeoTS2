@@ -2647,6 +2647,7 @@ void snowLiesOnLots() {
     places.groundLevel = 1;
     // A house over tiles 0 to 1 along x, a road tile at (5, 0) and a pool at (4, 4).
     places.open = [](std::int32_t storey, float x, float) { return storey == 0 && x >= 2; };
+    places.openToDeep = [](float x, float) { return x >= 2; };
     places.noRoom = [](float x, float) { return x >= 2; };
     places.locked = [](std::int32_t, std::int32_t x, std::int32_t y) { return x == 5 && y == 0; };
     places.beach = [](float, float) { return false; };
@@ -2833,6 +2834,12 @@ void snowLiesOnLots() {
     snowOnNeighbors(houses, {2, true, false}, all);
     CHECK((kinds() == std::vector{Kind::None, Kind::None, Kind::None, Kind::Over, Kind::Alone, Kind::None, Kind::None}));
     CHECK(snowOnNeighbors(houses, {}, all).size() == 2 && houses.instances[4].hidden);
+    Scene street;
+    street.instances.resize(1);
+    street.instances[0].neighborSnow = NeighborSnow::Object;
+    street.instances[0].objectType = kRugType;
+    snowOnNeighbors(street, {2, false, false}, all);
+    CHECK(street.instances[0].snow.kind == Kind::Over && street.instances[0].snow.firstOnly);
 
     // Snow lies on the plants and decorations around the lot, but not on a model made for snow or in hail.
     Scene props;

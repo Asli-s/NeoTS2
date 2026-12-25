@@ -46,6 +46,12 @@ std::size_t addCharacters(ResourceIndex& index, const std::filesystem::path& nei
 // The weather and season a neighborhood's or sub-neighborhood's package holds. Nullopt without one.
 std::optional<weather::Weather> neighborhoodWeather(const std::filesystem::path& package);
 
+// The weather a lot starts with. Every lot keeps its own days, temperature and snow, but its season is
+// always the one picked for its quadrant of the year. `seasons` are the neighborhood's four. A lot that
+// isn't a `home` (nobody lives on it or owns it) starts in summer, and the scripts then give it the
+// visiting Sim's weather. A lot without a record gets a new one.
+weather::Weather lotWeather(const std::filesystem::path& lotPackage, const std::array<std::int32_t, 4>& seasons, bool home);
+
 // The neighborhood's own package: Neighborhoods/<hood>/<hood>_Neighborhood.package.
 std::filesystem::path neighborhoodPackage(const std::filesystem::path& neighborhood);
 
@@ -138,8 +144,6 @@ struct Neighborhood {
     std::optional<std::uint16_t> nextNeighborId;
     // Its weather and season (Seasons), nullopt when not saved.
     std::optional<weather::Weather> weather;
-    // Each sub-neighborhood's own weather and season, by its id. Its lots play and save with it.
-    std::map<std::int32_t, weather::Weather> subNeighborhoodWeather;
     std::vector<std::string> problems;
 };
 

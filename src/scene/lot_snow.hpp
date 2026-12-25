@@ -37,6 +37,7 @@ struct SnowPlaces {
     std::int32_t width = 0, height = 0;  // tiles
     std::int32_t groundLevel = 0;        // the ground storey's level in the scene
     std::function<bool(std::int32_t storey, float x, float y)> open;       // the quarter tile is open to the sky
+    std::function<bool(float x, float y)> openToDeep;                      // and no driveway or other object keeps deep snow off the ground storey's tile
     std::function<bool(float x, float y)> noRoom;                          // in no room of the ground storey and under no roof's region
     std::function<bool(std::int32_t storey, std::int32_t x, std::int32_t y)> locked;  // a road or sidewalk tile
     std::function<bool(float x, float y)> beach;
@@ -49,6 +50,9 @@ struct SnowPlaces {
     std::vector<content::CurvedPoolCorner> curvedPools;
     std::vector<std::array<float, 4>> walls;                               // the ground storey's walls and fences, x0, y0, x1, y1
 };
+
+// The thin layer's draw layer, just after rugs and driveways, so it lies over them too.
+inline constexpr int kThinSnowLayer = -1;
 
 // A piece of the thin layer, lying exactly on the ground or floor instance `on`.
 struct ThinSnow {

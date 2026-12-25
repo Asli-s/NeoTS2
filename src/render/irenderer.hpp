@@ -434,6 +434,9 @@ public:
     // Not in the original game: tiny glints in the snow that catch the sun or the moon from some
     // directions only, so they twinkle as the camera moves, and an icy sheen on deep snow. Off by default, and not under OpenGL 2.
     virtual void setSnowShimmer(bool on) = 0;
+    // The ground under the cursor. A lot's deep snow within a tile of it gets more see-through towards it.
+    // Instances with SnowCover::ByCursor::SeeThrough draw that part, and those with Solid the rest. None by default.
+    virtual void setSnowCursor(std::optional<std::array<float, 3>> ground) = 0;
     // Not in the original game: the picture the lot skirt takes the neighbors' houses' shadow from.
     // `image`'s alpha is how much sun gets through, and `rows` map a scene point to its coordinates.
     // -1 for none, the default.

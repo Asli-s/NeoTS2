@@ -3,6 +3,7 @@
 #include "content/lighting_state.hpp"
 #include "diag/log.hpp"
 #include "scene/curved_pool.hpp"
+#include "scene/lot_scene.hpp"
 #include "scene/lot_skirt.hpp"
 #include "scene/season_look.hpp"
 
@@ -95,7 +96,7 @@ public:
 
 private:
     std::size_t index(int x, int y) const { return static_cast<std::size_t>(y) * columns_ + static_cast<std::size_t>(x); }
-    bool open(float x, float y) const { return places_.open(0, x, y); }
+    bool open(float x, float y) const { return places_.openToDeep(x, y); }
     float floorAt(const Point3& p) const { return places_.floorHeight(p[0], p[1]); }
 
     void heap() {
@@ -605,6 +606,11 @@ std::vector<std::size_t> snowOnNeighbors(Scene& scene, const SnowState& state, c
         thin.kind = SnowCover::Kind::Alone;
         thin.landLight = ground.landLight = true;
     }
+    // A rug on the street, whose own snow is under it.
+    SnowCover rug = thinCover(state, images);
+    if (rug.kind != SnowCover::Kind::None) {
+        rug.firstOnly = rug.landLight = true;
+    }
     SnowCover deep, deepRoof;
     if (liesDeep(state, images)) {
         deep = {SnowCover::Kind::Deep, state.night, {images.bump, images.bump}};
@@ -620,7 +626,7 @@ std::vector<std::size_t> snowOnNeighbors(Scene& scene, const SnowState& state, c
         if (kind == NeighborSnow::None) {
             continue;
         }
-        const SnowCover& cover = kind == NeighborSnow::Object ? object
+        const SnowCover& cover = kind == NeighborSnow::Object ? (instance.objectType == kRugType ? rug : object)
                                  : kind == NeighborSnow::Roof ? roof
                                  : kind == NeighborSnow::Ground ? ground
                                  : kind == NeighborSnow::Thin ? thin

@@ -101,6 +101,24 @@ std::optional<weather::Weather> neighborhoodWeather(const fs::path& path) {
     return std::nullopt;
 }
 
+weather::Weather lotWeather(const fs::path& lotPackage, const std::array<std::int32_t, 4>& seasons, bool home) {
+    using weather::Weather;
+    constexpr std::int32_t kSummer = 1, kSeasonLength = 5, kFirstDaysInSummer = 1;
+    const auto seasonOf = [&](std::int32_t quadrant) {
+        const bool known = quadrant >= 0 && static_cast<std::size_t>(quadrant) < seasons.size();
+        const std::int32_t season = known ? seasons[static_cast<std::size_t>(quadrant)] : kSummer;
+        return season >= 0 && static_cast<std::size_t>(season) < seasons.size() ? season : kSummer;
+    };
+    std::optional<Weather> saved = neighborhoodWeather(lotPackage);
+    if (!saved || saved->version == 0) {
+        saved.emplace();
+        saved->values.fill(0);
+        saved->values[Weather::kSeasonDaysStandard] = seasonOf(0) == kSummer ? kFirstDaysInSummer : kSeasonLength;
+    }
+    saved->values[Weather::kSeason] = home ? seasonOf(saved->values[Weather::kSeasonQuadrant]) : kSummer;
+    return *saved;
+}
+
 fs::path neighborhoodOfLot(const fs::path& lotPackage) {
     return lotPackage.parent_path().parent_path();
 }
@@ -244,20 +262,15 @@ void addSubNeighborhoodLots(Neighborhood& hood, const fs::path& mainPackage, con
             std::vector<std::int32_t> lots;
             std::optional<std::int32_t> id;
             std::optional<ngbh::Neighborhood> record;
-            std::optional<weather::Weather> weather;
             for (const auto& e : package.entries()) {
                 if (e.key.type == nhood::kLotDescriptionType && addLot(hood, package, e)) {
                     lots.push_back(static_cast<std::int32_t>(e.key.instance));
                 } else if (e.key.type == nhoodid::kType) {
                     id = nhoodid::parse(package.read(e)).id;
-                } else if (e.key.type == types::kNeighborhoodRecord || e.key.type == weather::kType) {
+                } else if (e.key.type == types::kNeighborhoodRecord) {
                     // A broken record is left out alone, the package's lots still read.
                     try {
-                        if (e.key.type == weather::kType) {
-                            weather = weather::parse(package.read(e));
-                        } else {
-                            record = ngbh::parse(package.read(e));
-                        }
+                        record = ngbh::parse(package.read(e));
                     } catch (const std::exception& ex) {
                         hood.problems.push_back(diag::utf8(path.filename()) + ": " + ex.what());
                     }
@@ -277,9 +290,6 @@ void addSubNeighborhoodLots(Neighborhood& hood, const fs::path& mainPackage, con
                         hood.record->lots[lot] = it->second;
                     }
                 }
-            }
-            if (id && weather) {
-                hood.subNeighborhoodWeather[*id] = std::move(*weather);
             }
         } catch (const std::exception& ex) {
             hood.problems.push_back(diag::utf8(path.filename()) + ": " + ex.what());

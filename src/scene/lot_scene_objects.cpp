@@ -597,6 +597,7 @@ bool layRug(Scene& scene, Instance& instance, int texinfo, int texture, int own,
         m.unlit = ownColor;
         m.neverWritesDepth = true;
         m.takesTextureLight = false;
+        m.takesSnow = false;  // the ground's thin snow lies over it
         m.layer = -2;
         scene.materials.push_back(std::move(m));
         p.material = static_cast<int>(scene.materials.size()) - 1;

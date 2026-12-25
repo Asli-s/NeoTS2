@@ -83,7 +83,7 @@ struct FragmentUniforms {
     // an inverted rim, z 1 with a highlight, w 1 when the ramp's row is the vertices' alpha.
     float cel[4];
     float snow[4];         // x: the kind of snow (see scene::SnowCover::Kind), y: 1 at night, z: how much of the second picture shows, w: 1 for a lot's lit as on the land around it
-    float snowRepeat[4];   // xy: how often each of its pictures repeats in a tile, z: 1 to hide how they repeat
+    float snowRepeat[4];   // xy: how often each of its pictures repeats in a tile, z: 1 to hide how they repeat. Deep snow, xyz: the ground under the cursor, w: 1 for its solid part, 2 for the see-through part (0: whole)
     float snowAmbient[4];  // rgb: the ambient light on deep snow, roofs and objects, w: the red of an object's first light
     float snowTint[4];     // rgb: see scene::snowTint, w: see scene::snowLeastSun
     float shimmer[4];      // xyz: the direction to the light the snow's glints catch, w: how strong they are (see IRenderer::setSnowShimmer)

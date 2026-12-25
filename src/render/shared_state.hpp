@@ -64,6 +64,7 @@ public:
     void setFloorAndWallNormalMapping(bool on) override { floorAndWallNormalMapping_ = on; }
     void setSoftSkinLight(bool on) override { softSkinLight_ = on; }
     void setSnowShimmer(bool on) override { snowShimmer_ = on; }
+    void setSnowCursor(std::optional<std::array<float, 3>> ground) override { snowCursor_ = ground; }
     void setStreetShadow(int image, const std::array<std::array<float, 4>, 2>& rows) override {
         streetShadow_ = image;
         streetShadowRows_ = rows;
@@ -198,6 +199,7 @@ protected:
     bool floorAndWallNormalMapping_ = true;
     bool softSkinLight_ = false;
     bool snowShimmer_ = false;
+    std::optional<std::array<float, 3>> snowCursor_;
     int streetShadow_ = -1;
     std::array<std::array<float, 4>, 2> streetShadowRows_{};
     std::uint32_t highlightObject_ = 0;

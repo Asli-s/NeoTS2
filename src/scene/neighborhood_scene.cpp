@@ -577,6 +577,7 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
                 known->second = detailedLotTree(builder, object.model, mesh, object.overrides);
             }
             placed->detailMesh = known->second;
+            builder.markSeasonal(*placed, object.overrides);
             ++stats.imposterObjectsShown;
         }
     }
@@ -620,6 +621,7 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
                     known->second = plantLooks(builder, model, mesh, detailedPlant(builder, model, mesh), softened);
                 }
                 placed->detailMesh = known->second[plantLookAt(item.position, known->second.size())];
+                builder.markSeasonal(*placed, {});
                 ++shown;
             }
         }
@@ -788,6 +790,7 @@ AddedLot addPlacedLot(SceneBuilder& builder, PaintedTerrain& parts, const Painte
         if (Instance* placed = builder.place(mesh, model, object.place)) {
             placed->litOutdoors = true;
             placed->imposterLot = lot.id;
+            builder.markSeasonal(*placed, object.overrides);
         }
     }
     return added;

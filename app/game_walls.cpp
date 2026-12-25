@@ -586,7 +586,7 @@ void Game::pondsChanged(const std::vector<std::array<std::int32_t, 2>>& tiles) {
             groundBuilder_ = std::make_unique<ts2::scene::SceneBuilder>(*assets_.get());
             groundBuilder_->setPoolStylePonds(realisticPonds_);
             groundBuilder_->setSmoothLotSkirts(options_.smoothLotSkirts);
-            groundBuilder_->setSeason(hood_.stats.season);
+            groundBuilder_->setSeason(lotSeason());
             groundBuilder_->setLotSea(lot_.lotGround->sea);
         }
         auto& built = groundBuilder_->scene();

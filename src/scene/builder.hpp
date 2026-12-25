@@ -287,6 +287,8 @@ public:
     std::string seasonModel(const std::string& name, bool sheltered = false);
     std::string seasonMaterial(const std::string& name, bool sheltered = false);
     std::vector<scenegraph::MaterialOverride> seasonMaterials(std::vector<scenegraph::MaterialOverride> overrides, bool sheltered = false);
+    // Lets an instance placed in the builder's season change with it later, when its model has looks for the seasons.
+    void markSeasonal(Instance& instance, const std::vector<scenegraph::MaterialOverride>& colours, bool sheltered = false);
     // The model much snow draws over this one (see seasonExtraName), empty for none, and the model's
     // `mesh` with it.
     std::string snowModel(const std::string& name, bool sheltered = false);
@@ -359,6 +361,7 @@ private:
     bool smoothLotSkirts_ = false;
     SeasonLook season_;
     std::map<std::string, std::string> seasonModels_, seasonMaterials_, snowModels_;  // by seasonKey
+    std::map<std::string, bool> hasSeasons_;  // by plain name
     std::map<int, int> snowed_;                                                         // a mesh and the same under snow
     std::map<int, FenceParts> fenceParts_;  // by the whole fence's mesh
     FloorAllowed floorAllowed_;

@@ -935,6 +935,7 @@ void Game::updateBuildTools(const std::vector<std::uint8_t>& shown) {
 
 void Game::updateHover(const std::vector<std::uint8_t>& shown, std::uint64_t now) {
     if (!lotUi_.liveMode() || lotUi_.inventoryHand()) {
+        clearSnowByCursor(std::nullopt);
         hovered_ = 0;
         hoveredSim_ = false;
         liveCursor_ = buyDragCursor_          ? *buyDragCursor_
@@ -966,6 +967,7 @@ void Game::updateHover(const std::vector<std::uint8_t>& shown, std::uint64_t now
         hoveredSim_ = hovered_ != 0 && lotLife_->isSim(hovered_);
         liveCursor_ = liveCursor(hit ? &lot_.instances[hit->instance] : nullptr, hovered_ != 0, hoveredSim_);
         cursors_.show(liveCursor_);
+        clearSnowByCursor(snow_.byCursor && hit && hit->object == 0 ? openGround(shown, ray) : std::nullopt);
         // A Sim's name shows at once and stays until the mouse leaves it.
         if (object != spotTipObject_) {
             spotTipObject_ = object;

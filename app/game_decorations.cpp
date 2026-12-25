@@ -97,6 +97,7 @@ const DecorationTool::Model* Game::decorationModel(std::uint32_t guid, const std
     std::map<int, int> softened;
     std::vector<int> looks = ts2::scene::plantLooks(builder, dressed, mesh, placed->detailMesh, softened);
     placed->detailMesh = looks.front();
+    builder.markSeasonal(*placed, {});
     std::array<float, 4> e{FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX};
     for (const auto& p : builder.scene().meshes[static_cast<std::size_t>(mesh)].primitives) {
         for (std::size_t i = 0; i + 2 < p.positions.size(); i += 3) {

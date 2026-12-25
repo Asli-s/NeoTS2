@@ -526,6 +526,33 @@ std::vector<std::uint32_t> savedRelationships(const World& world, const SimObjec
     return ids;
 }
 
+// The lot's own weather and season, which it goes on with when it is next played.
+static void writeWeather(dbpf::PackageImage& package, const weather::Weather& now) {
+    weather::Weather record = now;
+    for (dbpf::StoredResource& resource : package.resources) {
+        if (resource.key.type != weather::kType) {
+            continue;
+        }
+        try {
+            record.name = weather::parse(bodyOf(resource)).name;
+        } catch (const std::runtime_error&) {
+            continue;
+        }
+        resource = dbpf::storeResource(resource.key, weather::write(record));
+        return;
+    }
+    record.name = "WeatherInfo for lot ";
+    for (const dbpf::StoredResource& resource : package.resources) {
+        if (const auto info = resource.key.type == nhood::kLotInfoType ? nhood::readLotInfo(bodyOf(resource)) : std::nullopt) {
+            record.name += info->name;
+            break;
+        }
+    }
+    constexpr std::uint32_t kLocalGroup = 0xFFFFFFFF, kInstance = 1, kInstanceHigh = 2;
+    package.resources.push_back(dbpf::storeResource({weather::kType, kLocalGroup, kInstance, kInstanceHigh}, weather::write(record)));
+    package.dataOrder.push_back(package.resources.size() - 1);
+}
+
 LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, std::span<const std::int16_t> globals,
                              std::uint32_t tickRandomState, const TypeOwners& owners, const LotCameraView* view) {
     refuseNewSims(world, owners.writtenNewSims);
@@ -570,6 +597,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
         writeTypeTable(save);
     }
     writeLotOutfits(save);
+    writeWeather(package, world.weather());
     if (const auto changes = world.lotNumber() ? world.lotChanges().find(*world.lotNumber()) : world.lotChanges().end();
         changes != world.lotChanges().end()) {
         for (dbpf::StoredResource& resource : package.resources) {

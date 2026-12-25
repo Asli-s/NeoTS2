@@ -3,6 +3,7 @@
 #include "scene/lot_parts.hpp"
 #include "scene/pool_water.hpp"
 #include "scene/terrain_water.hpp"
+#include "sim/object_snow.hpp"
 #include "sim/outside_grid.hpp"
 
 #include <algorithm>
@@ -38,13 +39,12 @@ std::set<std::pair<std::int32_t, std::int32_t>> clearedTiles(const ts2::sim::Wor
 
 // Everything that decides where snow lies on the lot, as it is built now.
 struct LotSnowGround {
-    explicit LotSnowGround(std::shared_ptr<const Lot> given) : lot(std::move(given)), heights(*lot) {
+    LotSnowGround(std::shared_ptr<const Lot> given, const ts2::sim::World& world) : lot(std::move(given)), heights(*lot), reach(*lot, world) {
         for (std::size_t layer = 0; layer < 2; ++layer) {
             if (const auto graph = lot->layerGraphs.find(ts2::content::kLayerGraphInstances[layer]); graph != lot->layerGraphs.end()) {
                 regions[layer] = ts2::sim::RoomMap(graph->second);
             }
         }
-        outside = ts2::sim::OutsideGrid(*lot, regions[1]);
         for (const auto& q : ts2::scene::poolwater::waterQuarters(*lot)) {
             pools.insert(std::array{q.x, q.y, q.quarter});
         }
@@ -56,7 +56,7 @@ struct LotSnowGround {
     std::shared_ptr<const Lot> lot;
     ts2::scene::Heights heights;
     std::array<ts2::sim::RoomMap, 2> regions;
-    ts2::sim::OutsideGrid outside;
+    ts2::sim::SnowReach reach;
     std::set<std::array<int, 3>> pools;  // tile and quarter
     const ts2::terrain::Array2D* water = nullptr;
     std::set<std::pair<std::int32_t, std::int32_t>> cleared;
@@ -65,7 +65,7 @@ struct LotSnowGround {
 } // namespace
 
 ts2::scene::SnowPlaces lotSnowPlaces(std::shared_ptr<const Lot> lot, const ts2::sim::World& world, bool poolStylePonds) {
-    const auto on = std::make_shared<LotSnowGround>(std::move(lot));
+    const auto on = std::make_shared<LotSnowGround>(std::move(lot), world);
     on->cleared = clearedTiles(world);
     ts2::scene::SnowPlaces p;
     const auto* grid = on->heights.grid();
@@ -75,7 +75,8 @@ ts2::scene::SnowPlaces lotSnowPlaces(std::shared_ptr<const Lot> lot, const ts2::
     p.width = static_cast<std::int32_t>(grid->width) - 1;
     p.height = static_cast<std::int32_t>(grid->height) - 1;
     p.groundLevel = ts2::content::groundGridLevel(*on->lot);
-    p.open = [on](std::int32_t storey, float x, float y) { return on->outside.open(storey, x, y).value_or(false); };
+    p.open = [on](std::int32_t storey, float x, float y) { return on->reach.open(storey, x, y); };
+    p.openToDeep = [on](float x, float y) { return on->reach.unsheltered(0, x, y); };
     p.noRoom = [on](float x, float y) { return on->regions[0].roomAt(0, x, y) <= 0 && on->regions[1].roomAt(0, x, y) <= 0; };
     p.locked = [locked = world.lockedTile()](std::int32_t storey, std::int32_t x, std::int32_t y) { return locked && locked(storey, x, y).value_or(false); };
     p.beach = [on, side = world.lotShape().beachSide](float x, float y) {
