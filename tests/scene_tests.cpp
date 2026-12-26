@@ -6603,6 +6603,9 @@ void rugsLieOnTheFloorLight() {
     CHECK(rug.mesh == 2 && scene.meshes.size() == 3 && scene.materials.size() == materials);
     CHECK(std::abs(moved.positions[2] - (1.5f + 2 * kFloorLift + kStageHeight)) < 1e-5f);
     CHECK(std::abs(moved.lightUvs[0] - 0.3f) < 1e-6f);
+    Instance held = rug;
+    liftRug(held, 1);
+    CHECK(held.mesh == 1 && held.lightMap == -1 && held.incidenceMap == -1 && !held.lightMapOnly && held.lightMapGain == Instance{}.lightMapGain);
     // A rug in its own colour takes no light from the room.
     Instance dance;
     dance.mesh = 1;

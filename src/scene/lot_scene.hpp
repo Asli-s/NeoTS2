@@ -99,6 +99,8 @@ bool showsOwnColor(const objd::ObjectDefinition& definition);
 // times the instance's shape colour, with no light on it. False, changing nothing, when there is no floor light map for the instance's level.
 bool layRug(Scene& scene, Instance& instance, int texinfo, int texture, int own, const Transform& inLot, bool replace,
             bool ownColor = false);
+// Draws a laid rug as its own flat model (mesh `own`) again, in the light objects take.
+void liftRug(Instance& instance, int own);
 
 // How the game lights objects outdoors in a lighting state: the skylight as the ambient, then the
 // sun, fill and sky lights, each as strength * (colour - skylight) per channel. Sims also get the

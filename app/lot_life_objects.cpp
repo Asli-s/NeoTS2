@@ -476,7 +476,7 @@ void LotLife::layObjectShadows(ts2::scene::Scene& scene) {
 }
 
 // Lays a placed or moved rug again on the floor and in the light where it stands (see scene::layRug).
-// The first laying adds a mesh of its own, later ones write over it.
+// The first laying adds a mesh of its own, later ones write over it. One in the hand isn't laid.
 void LotLife::relayRug(ts2::scene::Scene& scene, const ts2::scene::PlacedObject& placed, const ts2::sim::SimObject& object,
                        const ts2::scene::Transform& inLot) {
     if (object.definition.field(ts2::objd::field::kType) != ts2::scene::kRugType || placed.model.empty() ||
@@ -498,8 +498,21 @@ void LotLife::relayRug(ts2::scene::Scene& scene, const ts2::scene::PlacedObject&
     }
     auto& instance = scene.instances[placed.instance];
     // A laid rug's own mesh is its texinfo model's name plus " rug". The own model's mesh is shared.
-    const bool laid = instance.mesh >= 0 && static_cast<std::size_t>(instance.mesh) < scene.meshes.size() &&
-                      instance.mesh != parts.own && scene.meshes[static_cast<std::size_t>(instance.mesh)].name.ends_with(" rug");
+    if (instance.mesh >= 0 && static_cast<std::size_t>(instance.mesh) < scene.meshes.size() && instance.mesh != parts.own &&
+        scene.meshes[static_cast<std::size_t>(instance.mesh)].name.ends_with(" rug")) {
+        parts.laid = instance.mesh;
+    }
+    if (handHeldParts_.contains(object.id) && parts.own >= 0) {
+        if (instance.mesh != parts.own) {
+            ts2::scene::liftRug(instance, parts.own);
+            changedInstances_.push_back(placed.instance);
+        }
+        return;
+    }
+    const bool laid = parts.laid >= 0;
+    if (laid) {
+        instance.mesh = parts.laid;
+    }
     if (!ts2::scene::layRug(scene, instance, parts.texinfo, parts.texture, parts.own, inLot, laid, ts2::scene::showsOwnColor(object.definition))) {
         return;
     }

@@ -739,10 +739,7 @@ public:
     void setHandRefused(std::uint32_t object);
     // Shows the hand's footprint marker under `object` and each of its other parts (0 for none): the
     // game's objectPlacementIconGood model, or objectPlacementIconBad where the object can't stand.
-    void setHandMarker(std::uint32_t object, bool good) {
-        handMarked_ = object;
-        handMarkerGood_ = good;
-    }
+    void setHandMarker(std::uint32_t object, bool good);
 
     // An object's model morphs with the weights they are drawn at in `pose`, in the order the game's
     // scene record lists them, for a save. None for an object not drawn skinned (its weights are as
@@ -1625,6 +1622,7 @@ private:
     std::set<std::int16_t> handSold_;  // sold objects Buy mode's undo could still bring back
     std::map<std::int16_t, std::vector<std::int16_t>> handKeptWith_;  // what each put aside object took with it
     std::uint32_t handMarked_ = 0;   // see setHandMarker
+    std::set<std::int16_t> handHeldParts_;  // it and its other parts
     bool handMarkerGood_ = true;
     std::array<std::vector<std::size_t>, 2> handMarkers_;  // the good and bad marker instances made so far
     void placeHandMarker(ts2::scene::Scene& scene);
@@ -1652,6 +1650,7 @@ private:
         std::uint32_t object = 0;
         std::string model;
         int texinfo = -1, texture = -1, own = -1;
+        int laid = -1;  // the mesh made for it when it was first laid
     };
     std::map<std::size_t, RugParts> rugParts_;
 };

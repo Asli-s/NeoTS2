@@ -231,6 +231,25 @@ void LotLife::setHandRefused(std::uint32_t object) {
     }
 }
 
+void LotLife::setHandMarker(std::uint32_t object, bool good) {
+    handMarkerGood_ = good;
+    if (object == handMarked_) {
+        return;
+    }
+    // A rug is drawn another way once it is in the hand, and again once it is put down.
+    for (const std::uint32_t changed : {std::exchange(handMarked_, object), object}) {
+        for (const std::int16_t id : handGroup(changed)) {
+            if (static_cast<std::size_t>(id) < objectPlaces_.size()) {
+                objectPlaces_[static_cast<std::size_t>(id)].again = true;
+            }
+        }
+    }
+    handHeldParts_.clear();
+    for (const std::int16_t id : handGroup(object)) {
+        handHeldParts_.insert(id);
+    }
+}
+
 std::optional<LotLife::HandSpot> LotLife::handSpotOf(std::uint32_t object) {
     const auto* o = lotObject(object);
     if (o == nullptr || o->x == ts2::sim::kOffLot) {

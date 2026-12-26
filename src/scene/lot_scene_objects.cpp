@@ -657,4 +657,13 @@ bool layRug(Scene& scene, Instance& instance, int texinfo, int texture, int own,
     return true;
 }
 
+void liftRug(Instance& instance, int own) {
+    const Instance unlaid;
+    instance.mesh = own;
+    instance.lightMap = unlaid.lightMap;
+    instance.incidenceMap = unlaid.incidenceMap;
+    instance.lightMapGain = unlaid.lightMapGain;
+    instance.lightMapOnly = unlaid.lightMapOnly;
+}
+
 } // namespace ts2::scene
