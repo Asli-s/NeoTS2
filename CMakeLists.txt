@@ -967,6 +967,7 @@ else()
             set(metal_define -DNEOTS2_METAL=1)
         endif()
         if(sdlgpu_enabled)
+        set(metal_numbers ${CMAKE_CURRENT_SOURCE_DIR}/cmake/metal_numbers.cmake)
         foreach(shader ao_depth.frag ao_solid.frag ao.frag ao_blur.frag ao_halfdepth.frag ao_upsample.frag bounce.frag bounce_up.frag scene.vert scene_repeated.vert skinned.vert scene.frag ui.vert ui.frag particle.vert particle.frag terrain.vert terrain.frag sky.vert sky.frag water.vert water.frag pool.vert pool.frag sea.vert sea.frag pond.vert pond.frag mirror.vert mirror.frag caustics.frag pool_shadow.frag sun_caster.frag road.vert road.frag imposter.vert imposter.frag shadow_caster.frag shadow_blur.frag object_blur.frag film_blur.frag film_bloom.frag film_view.frag)
             if(shader MATCHES "vert$")
                 set(profile vs_6_0)
@@ -990,9 +991,10 @@ else()
                     set(stage frag)
                 endif()
                 add_custom_command(OUTPUT ${output}
+                    COMMAND ${CMAKE_COMMAND} -DSOURCE=${source} -P ${metal_numbers}
                     COMMAND ${CMAKE_COMMAND} -E make_directory ${shader_dir}
                     COMMAND ${NEOTS2_SHADER_COMPILER} -x hlsl -DNEOTS2_SPIRV=1 ${metal_define} -fshader-stage=${stage} -fentry-point=main --target-env=vulkan1.1 -o ${output} ${source}
-                    DEPENDS ${source} ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/object_light.hlsli
+                    DEPENDS ${source} ${metal_numbers} ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/object_light.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/scene.vert.hlsl
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/sdl_gpu.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/pool_sea.hlsli
@@ -1000,10 +1002,11 @@ else()
                     COMMENT "Compiling ${shader}.hlsl")
             else()
                 add_custom_command(OUTPUT ${output}
+                    COMMAND ${CMAKE_COMMAND} -DSOURCE=${source} -P ${metal_numbers}
                     COMMAND ${CMAKE_COMMAND} -E make_directory ${shader_dir}
                     COMMAND ${NEOTS2_SHADER_COMPILER} -nologo ${shader_target} ${metal_define} -T ${profile} -E main -Fo ${output} ${source}
                     ${shader_check}
-                    DEPENDS ${source} ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/object_light.hlsli
+                    DEPENDS ${source} ${metal_numbers} ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/object_light.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/scene.vert.hlsl
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/sdl_gpu.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/pool_sea.hlsli
