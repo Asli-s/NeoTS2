@@ -17,7 +17,7 @@ enum class Kind : std::uint8_t {
     Model,  // no shadow of its own: the model's shadow groups are drawn as the model has them
     Quad,   // the model's shadow groups
     Sun,    // a picture of the model drawn from the sun, laid on the ground under it
-    Live,   // a picture redrawn every frame, as Sims get (not drawn by the engine yet)
+    Live,
     None,   // nothing, and the model's shadow groups are hidden
 };
 

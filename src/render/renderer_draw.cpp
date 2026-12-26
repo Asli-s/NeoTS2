@@ -1612,12 +1612,7 @@ void SdlGpuRenderer::drawParticles(const Frame& f, const ParticleBatch& batch) {
     SDL_DrawGPUPrimitives(f.pass, batch.vertices, 1, batch.firstVertex, 0);
 }
 
-// The Sims' shadow pictures: each Sim drawn from the sun into its tile, then every tile blurred.
-// Returns how many Sims cast a shadow.
 std::size_t SdlGpuRenderer::drawShadows(const Frame& f) {
-    if (jointBuffer_ == nullptr) {
-        return 0;
-    }
     const auto casters = FramePlan::shadowCasters(*this, *this);
     if (casters.empty()) {
         return 0;
@@ -1629,23 +1624,37 @@ std::size_t SdlGpuRenderer::drawShadows(const Frame& f) {
     pictures.load_op = SDL_GPU_LOADOP_CLEAR;
     pictures.store_op = SDL_GPU_STOREOP_STORE;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(f.cmd, &pictures, 1, nullptr);
-    SDL_BindGPUGraphicsPipeline(pass, shadowCasterPipeline_);
-    SDL_BindGPUVertexStorageBuffers(pass, 0, &jointBuffer_, 1);
+    SDL_GPUGraphicsPipeline* bound = nullptr;
     for (std::size_t c = 0; c < casters.size(); ++c) {
         const SDL_GPUViewport tile{static_cast<float>(c % kShadowTilesAcross) * kSide, static_cast<float>(c / kShadowTilesAcross) * kSide, kSide, kSide, 0, 1};
         SDL_SetGPUViewport(pass, &tile);
         for (const auto& d : casters[c]) {
             const MeshBuffers& buffers = gpu_->meshBuffers[d.primitive->buffers];
-            if (buffers.vertices == nullptr || buffers.indices == nullptr || buffers.skin == nullptr) {
+            const bool skinned = d.primitive->skinned;
+            if (buffers.vertices == nullptr || buffers.indices == nullptr || (skinned && buffers.skin == nullptr)) {
                 continue;
             }
+            auto* wanted = skinned ? shadowCasterPipeline_ : objectCasterPipeline_;
+            if (bound != wanted) {
+                bound = wanted;
+                SDL_BindGPUGraphicsPipeline(pass, bound);
+                if (skinned) {
+                    SDL_BindGPUVertexStorageBuffers(pass, 0, &jointBuffer_, 1);
+                }
+            }
             const SkinnedUniforms u = FramePlan::shadowCasterUniforms(*this, d, c);
-            SDL_PushGPUVertexUniformData(f.cmd, 0, &u, sizeof(u));
+            if (skinned) {
+                SDL_PushGPUVertexUniformData(f.cmd, 0, &u, sizeof(u));
+            } else {
+                SDL_PushGPUVertexUniformData(f.cmd, 0, &u.frame, sizeof(u.frame));
+            }
             const SDL_GPUBufferBinding indices{buffers.indices, 0};
             SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
             const auto& p = *d.primitive;
-            bindVertices(pass, buffers, p, true);
-            bindSkinStorage(pass, buffers);
+            bindVertices(pass, buffers, p, skinned);
+            if (skinned) {
+                bindSkinStorage(pass, buffers);
+            }
             SDL_DrawGPUIndexedPrimitives(pass, p.count, 1, p.firstIndex, 0, 0);
         }
     }

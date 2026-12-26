@@ -39,6 +39,7 @@ bool isClip(const ts2::scene::Actor::Clip& clip, const std::string& name) {
 // Object data 1, 2 and 3: an object's facing, the object it is held by and its slot there. 0x0D is
 // its wall placement and 0x2A its placement flags.
 constexpr std::size_t kDirectionField = 1, kContainerField = 2, kSlotField = 3, kWallPlacementField = 0x0D, kPlacementField = 0x2A;
+constexpr std::size_t kShadowTypeField = 0x44;
 
 // What the game reads from an object to choose its shadow (see objectshadow), as the lot scene reads
 // it for the lot's own objects.
@@ -48,7 +49,7 @@ ts2::scene::objectshadow::Facts shadowFacts(const ts2::sim::SimObject& o, const 
     f.type = o.definition.field(ts2::objd::field::kType);
     f.data8 = o.data[8];
     f.data13 = o.data[0x0D];
-    f.data68 = o.data[0x44];
+    f.data68 = o.data[kShadowTypeField];
     f.data42 = o.data[0x2A];
     if (mesh >= 0 && static_cast<std::size_t>(mesh) < scene.meshes.size()) {
         const auto& primitives = scene.meshes[static_cast<std::size_t>(mesh)].primitives;
@@ -431,7 +432,7 @@ void LotLife::shadePlaced(ts2::scene::Scene& scene, std::size_t index, const ts2
     const int storey = objectlights::lightStorey(scene.floorHeight, inLot, instance.level - scene.groundLevel);
     const bool outdoors = scene.roomAt && scene.roomAt(storey, inLot.m[3], inLot.m[7]) == 0;
     instance.shadow = objectshadow::resolved(asked, outdoors, instance.shadowFacts);
-    if (asked == objectshadow::Kind::Sun) {
+    if (asked == objectshadow::Kind::Sun || asked == objectshadow::Kind::Live) {
         if (instance.shadowMesh < 0) {
             instance.shadowMesh = instance.mesh;
         }
@@ -440,6 +441,21 @@ void LotLife::shadePlaced(ts2::scene::Scene& scene, std::size_t index, const ts2
     // A shadow it had before a Sim took it gives way to this one.
     heldShadows_.erase(index);
     shaded_.push_back(index);
+}
+
+void LotLife::shadeChanged(ts2::scene::Scene& scene) {
+    for (const auto& placed : scene.placedObjects) {
+        if (placed.instance >= scene.instances.size() || placed.object > static_cast<std::uint32_t>(INT16_MAX) || heldNow_.contains(placed.instance)) {
+            continue;
+        }
+        const auto* object = sim_->world().find(static_cast<std::int16_t>(placed.object));
+        auto& instance = scene.instances[placed.instance];
+        if (object == nullptr || object->removed || object->data[kShadowTypeField] == instance.shadowFacts.data68) {
+            continue;
+        }
+        instance.shadowFacts.data68 = object->data[kShadowTypeField];
+        shadePlaced(scene, placed.instance, placed.lotFrame.rigidInverse() * instance.transform, object->data[kDirectionField]);
+    }
 }
 
 // Objects' sun pictures follow them as they move, show, hide or go, as in the original. A picture
@@ -848,8 +864,10 @@ void LotLife::hangInAnimated(ts2::scene::Scene& scene) {
     }
 }
 
-// An object a Sim holds draws no shadow of its own, whatever shadow type it asks for, and gets it
-// back when put down. Outdoors the game may give it a live picture, which isn't drawn yet.
+// An object in a Sim's hand draws a moving shadow outdoors in place of its own and none in a room,
+// where only the Sim's shows. One that asks for its model's shadow groups or for no shadow draws none.
+// Put down, it gets its own back. Whether what lies in a held object, as food on a plate, draws one is
+// not known yet, so it draws none.
 void LotLife::shadeHeld(ts2::scene::Scene& scene) {
     for (const auto& placed : scene.placedObjects) {
         if (placed.instance >= scene.instances.size()) {
@@ -868,9 +886,19 @@ void LotLife::shadeHeld(ts2::scene::Scene& scene) {
         if (was == heldShadows_.end()) {
             heldShadows_.emplace(placed.instance, instance.shadow);
         }
+        using ts2::scene::objectshadow::Kind;
+        const auto* object = placed.object <= static_cast<std::uint32_t>(INT16_MAX) ? sim_->world().find(static_cast<std::int16_t>(placed.object)) : nullptr;
+        const auto* holder = object != nullptr ? sim_->world().find(object->data[kContainerField]) : nullptr;
+        auto facts = instance.shadowFacts;
+        if (object != nullptr) {
+            facts.data68 = object->data[kShadowTypeField];
+        }
+        const Kind asked = ts2::scene::objectshadow::requested(facts);
+        const bool casts = holder != nullptr && holder->isPerson() && (asked == Kind::Sun || asked == Kind::Live);
+        const Kind wanted = casts ? Kind::Live : Kind::None;
         // Checked every frame, as relighting the lot gives every object its own shadow back.
-        if (instance.shadow != ts2::scene::objectshadow::Kind::None) {
-            instance.shadow = ts2::scene::objectshadow::Kind::None;
+        if (instance.shadow != wanted) {
+            instance.shadow = wanted;
             shaded_.push_back(placed.instance);
         }
     }

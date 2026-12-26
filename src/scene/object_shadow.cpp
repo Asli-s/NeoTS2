@@ -130,6 +130,9 @@ int quarterOf(float fx, float fy) {
 }
 
 Kind inForce(Kind kind, const Facts& facts, const Options& options) {
+    if (kind == Kind::Live && !options.objects) {
+        return Kind::None;
+    }
     if (kind == Kind::Sun && !options.objects) {
         kind = resolved(Kind::Quad, true, facts);
     }

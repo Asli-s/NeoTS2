@@ -73,9 +73,7 @@ public:
     }
     void setShadows(Shadows shadows) override {
         shadows_ = std::move(shadows);
-        if (!shadowOptions_.sims) {
-            shadows_.casters.clear();
-        }
+        std::erase_if(shadows_.casters, [&](const ShadowCaster& c) { return c.objectCamera ? !shadowOptions_.objects : !shadowOptions_.sims; });
         if (!shadowOptions_.objects) {
             shadows_.objects.reset();
         }

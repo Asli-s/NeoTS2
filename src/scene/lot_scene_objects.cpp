@@ -322,7 +322,7 @@ void LotSceneBuilder::placeObjects() {
             instance->shadowFacts = shadowFactsOf(*shown_[i].object, shown_[i].model, shown_[i].mesh);
             instance->objectType = static_cast<std::uint16_t>(instance->shadowFacts.type);
             instance->shadow = objectshadow::requested(instance->shadowFacts);
-            if (instance->shadow == objectshadow::Kind::Sun) {
+            if (instance->shadow == objectshadow::Kind::Sun || instance->shadow == objectshadow::Kind::Live) {
                 instance->shadowMesh = b_.model(shown_[i].model, {});
             }
             instance->shadowFacing = static_cast<std::uint8_t>((2 - shown_[i].object->state.data[kFacingData]) & 7);

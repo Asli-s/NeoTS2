@@ -449,8 +449,64 @@ inline ts2::scene::Scene lotInNeighborhood(const ts2::scene::Scene& hood, ts2::s
     return out;
 }
 
+inline std::array<float, 3> movedByClip(const ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose, std::uint32_t object,
+                                        const ts2::scene::Transform& at) {
+    using namespace ts2::scene;
+    const auto actor = std::ranges::find(scene.objectActors, object, &Actor::object);
+    const auto posed = pose.objectNodes.find(object);
+    if (actor == scene.objectActors.end() || !actor->rig || posed == pose.objectNodes.end()) {
+        return {};
+    }
+    int root = actor->rig->find("root_rot");
+    if (root < 0) {
+        root = actor->rig->find("root_trans");
+    }
+    std::vector<Transform> rest;
+    poseRig(*actor->rig, nullptr, 0, rest);
+    const auto node = static_cast<std::size_t>(root);
+    if (root < 0 || node >= posed->second.size() || node >= rest.size()) {
+        return {};
+    }
+    std::array<float, 3> moved{};
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            moved[row] += at.m[row * 4 + k] * (posed->second[node].m[k * 4 + 3] - rest[node].m[k * 4 + 3]);
+        }
+    }
+    return moved;
+}
+
+inline void addLiveShadows(const ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose, ts2::render::Shadows& out) {
+    using namespace ts2::scene;
+    for (const auto& placed : scene.placedObjects) {
+        if (placed.instance >= scene.instances.size()) {
+            continue;
+        }
+        const auto& instance = scene.instances[placed.instance];
+        const int mesh = instance.shadowMesh >= 0 ? instance.shadowMesh : instance.mesh;
+        if (instance.shadow != objectshadow::Kind::Live || instance.hidden || mesh < 0 || static_cast<std::size_t>(mesh) >= scene.meshes.size()) {
+            continue;
+        }
+        const auto posed = std::find_if(pose.places.rbegin(), pose.places.rend(), [&](const auto& p) { return p.first == placed.instance; });
+        const Transform at = posed != pose.places.rend() ? posed->second : instance.transform;
+        const Transform inLot = placed.lotFrame.rigidInverse() * at;
+        const int storey = objectlights::lightStorey(scene.floorHeight, inLot, instance.level - scene.groundLevel);
+        if (scene.roomAt(storey, inLot.m[3], inLot.m[7]) != 0) {
+            continue;
+        }
+        const auto moved = movedByClip(scene, pose, placed.object, at);
+        if (const auto camera = objectshadow::liveCamera(scene.meshes[static_cast<std::size_t>(mesh)], at, moved, inLot.m[11], scene.shadowLook->toSun)) {
+            auto& caster = out.casters.emplace_back();
+            caster.instances.push_back(placed.instance);
+            caster.level = storey + scene.groundLevel;
+            caster.objectCamera = camera;
+        }
+    }
+}
+
 // The projected shadows of a lot's Sims as just posed, centred on their root joint: outdoors cast
-// along the sun, indoors straight down onto a quad under them. None without the lot's shadow look.
+// along the sun, indoors straight down onto a quad under them. Objects with a Live shadow cast theirs
+// outdoors too. None without the lot's shadow look.
 inline ts2::render::Shadows simShadows(const ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose) {
     using namespace ts2::scene;
     ts2::render::Shadows out;
@@ -497,6 +553,7 @@ inline ts2::render::Shadows simShadows(const ts2::scene::Scene& scene, const ts2
             caster.forward = {actor.place.m[1], actor.place.m[5], actor.place.m[9]};
         }
     }
+    addLiveShadows(scene, pose, out);
     return out;
 }
 

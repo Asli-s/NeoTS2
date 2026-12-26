@@ -554,8 +554,6 @@ struct FramePlan {
     static void lampCasters(const RendererState& state, const ResourceQuery& resources, std::vector<LampCaster>& out);
     static SunCasterUniforms sunCasterUniforms(const RendererState& state, const ResourceQuery& resources, const Draw& d, bool holes = true);
 
-    // The Sims casting projected shadows this frame, at most kMaxShadowCasters (the rest cast none).
-    // Each one's skinned primitives that can be drawn, in its tile's order.
     static std::vector<std::vector<Draw>> shadowCasters(const RendererState& state, const ResourceQuery& resources);
     // What a caster's primitive is drawn into its shadow picture with.
     static SkinnedUniforms shadowCasterUniforms(const RendererState& state, const Draw& d, std::size_t caster);

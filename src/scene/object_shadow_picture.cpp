@@ -52,9 +52,7 @@ constexpr float kFarthest = 1e6f;
 constexpr int kMaxPictures = 256;   // more models and facings than any lot shows
 constexpr int kMaxPlaces = 1024;
 
-// The box around a mesh's vertices, as the box around that box turned by a facing (the same box
-// for quarter turns, a bigger one between them).
-bool turnedBox(const Mesh& mesh, int facing, Vec& low, Vec& high) {
+bool restBox(const Mesh& mesh, Vec& low, Vec& high) {
     Vec lo{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
     Vec hi{-lo[0], -lo[1], -lo[2]};
     bool any = false;
@@ -74,7 +72,14 @@ bool turnedBox(const Mesh& mesh, int facing, Vec& low, Vec& high) {
             any = true;
         }
     }
-    if (!any) {
+    low = lo;
+    high = hi;
+    return any;
+}
+
+bool turnedBox(const Mesh& mesh, int facing, Vec& low, Vec& high) {
+    Vec lo, hi;
+    if (!restBox(mesh, lo, hi)) {
         return false;
     }
     const double a = facing * 3.14159265358979323846 / 4;
@@ -156,13 +161,12 @@ Layout lay(const Scene& scene, const Vec& toSun, const Transform& place, const L
 
 } // namespace
 
-std::optional<std::array<float, 16>> boxCamera(Vec low, Vec high, const Vec& toSun) {
+std::optional<std::array<float, 16>> boxCamera(Vec low, Vec high, const Vec& toSun, float ground) {
     const auto axes = axesFor(toSun);
     if (!axes) {
         return std::nullopt;
     }
-    // The game's box never reaches below the ground.
-    low[2] = std::max(low[2], 0.0f);
+    low[2] = std::max(low[2], ground);
     const float extent = std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]});
     if (!(extent >= kSmallest) || !(extent <= kLargest)) {
         return std::nullopt;
@@ -212,6 +216,33 @@ std::optional<Picture> picture(const Mesh& mesh, int meshIndex, int facing, cons
     const float extent = std::max({high[0] - low[0], high[1] - low[1], high[2] - std::max(low[2], 0.0f)});
     p.size = extent < 0.5f ? 32 : extent < 1.5f ? 64 : 128;
     return p;
+}
+
+std::optional<std::array<float, 16>> liveCamera(const Mesh& mesh, const Transform& at, const Vec& moved, float height, const Vec& toSun) {
+    Vec lo, hi;
+    if (!restBox(mesh, lo, hi)) {
+        return std::nullopt;
+    }
+    Vec low, high;
+    for (std::size_t row = 0; row < 3; ++row) {
+        low[row] = high[row] = 0;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float a = at.m[row * 4 + k] * lo[k], b = at.m[row * 4 + k] * hi[k];
+            low[row] += std::min(a, b);
+            high[row] += std::max(a, b);
+        }
+    }
+    auto camera = boxCamera(low, high, toSun, -height);
+    if (!camera) {
+        return std::nullopt;
+    }
+    for (std::size_t row = 0; row < 12; row += 4) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            (*camera)[row + 3] -= (*camera)[row + k] * (at.m[k * 4 + 3] + moved[k]);
+        }
+    }
+    const bool near = std::ranges::all_of(*camera, [](float v) { return std::abs(v) <= kFarthest; });
+    return near ? camera : std::nullopt;
 }
 
 Layout layout(const Scene& scene, const Vec& toSun, const Transform& place) {

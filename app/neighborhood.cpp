@@ -353,10 +353,11 @@ void showPlumbobs(const std::filesystem::path& folder, const ts2::scene::Neighbo
 namespace {
 
 // The effects of the decorations from the catalog's effects section, as each one's model names
-// them at its slots, the game's state without snow: their ground decals laid here, and each slot's
-// effect kept in `stats` to play the rest.
-void addDecorationEffects(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& effects,
-                          ts2::scene::NeighborhoodSceneStats& stats, std::optional<std::uint32_t> seed) {
+// them at its slots: their ground decals laid here as the time and weather have them (flower beds and
+// fields lie under snow), and each slot's effect kept in `stats` to play the rest.
+void addDecorationEffects(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& effects, ts2::scene::NeighborhoodSceneStats& stats,
+                          bool night, std::optional<std::uint32_t> seed) {
+    const std::uint32_t state = neighborhoodEffectState(night, stats.weather);
     std::map<std::string, std::vector<ts2::scene::EffectSlot>> slots;
     std::mt19937 random{seed ? *seed : std::random_device{}()};
     for (const auto& decoration : stats.effectDecorations) {
@@ -374,7 +375,7 @@ void addDecorationEffects(ts2::scene::SceneBuilder& builder, ts2::content::Effec
             } else {
                 float at[3] = {slot.offset[0], slot.offset[1], slot.offset[2]};
                 place.apply(at, true);
-                ts2::scene::addGroundDecals(builder, *file, slot.effect, {at[0], at[1], at[2]}, turn, ts2::scene::kNoSnowState, random);
+                ts2::scene::addGroundDecals(builder, *file, slot.effect, {at[0], at[1], at[2]}, turn, state, random);
                 stats.slotEffects.push_back({slot.effect, {at[0], at[1], at[2]}, turn});
                 stats.effectModels.reserve(builder, *file, slot.effect);
             }
@@ -478,7 +479,7 @@ ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& b
     auto stats = ts2::scene::addNeighborhood(builder, hoodPackage, ts2::nhood::parsePaintRules(text), light,
                                             ts2::content::neighborhoodRoadTextures(products), imposterZOffset,
                                             ts2::content::neighborhoodObjectTypes(products), variantSeed, imposters);
-    addDecorationEffects(builder, effects, stats, variantSeed);
+    addDecorationEffects(builder, effects, stats, looks.atNight, variantSeed);
     addCars(builder, effects, hoodPackage, products, neighborhoodIni, stats, variantSeed);
     looks.day.sky = neighborhoodSky(builder, effects, false);
     if (looks.night) {

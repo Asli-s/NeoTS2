@@ -2249,6 +2249,30 @@ void familyPictureShadowFollowsTheGame() {
     CHECK(picture.rgba[4] == 50 && picture.rgba[7] == 192 && picture.rgba[11] == 128 && picture.rgba[8] == 0);
 }
 
+void movingShadowsFollowTheirObject() {
+    using namespace ts2::scene;
+    Mesh box;
+    Primitive part;
+    part.positions = {-0.5f, -0.5f, 0, 0.5f, 0.5f, 1};
+    box.primitives.push_back(part);
+    const std::array<float, 3> sun{1, 0, 1};
+    const auto here = objectshadow::liveCamera(box, Transform::at(4, 5, 0, 0), {}, 0, sun);
+    const auto there = objectshadow::liveCamera(box, Transform::at(6, 5, 2, 0), {1, 0, 0}, 2, sun);
+    CHECK(here && there);
+    const auto shown = [](const std::array<float, 16>& m, float x, float y, float z, std::size_t r) {
+        return m[r * 4] * x + m[r * 4 + 1] * y + m[r * 4 + 2] * z + m[r * 4 + 3];
+    };
+    for (std::size_t r = 0; r < 3; ++r) {
+        CHECK(std::abs(shown(*here, 4.25f, 5.5f, 1, r) - shown(*there, 7.25f, 5.5f, 3, r)) < 1e-4f);
+    }
+    CHECK(std::abs(shown(*here, 4, 5, 0.5f, 0)) < 1e-4f);
+    box.primitives[0].positions = {-0.1f, -0.1f, -2, 0.1f, 0.1f, 0};
+    const auto hanging = objectshadow::liveCamera(box, Transform::at(4, 5, 3, 0), {}, 3, sun);
+    CHECK(hanging && std::abs(shown(*hanging, 4, 5, 2, 0)) < 1e-4f && std::abs(shown(*hanging, 4, 5, 1, 1)) < 1);
+    CHECK(!objectshadow::liveCamera(Mesh{}, Transform::at(4, 5, 0, 0), {}, 0, sun));
+    CHECK(objectshadow::inForce(objectshadow::Kind::Live, {}, {true, false, true}) == objectshadow::Kind::None);
+}
+
 // Sims' projected shadows: the blur shares 255 between its taps, the colour is the game's by day and
 // at night, to the byte, and the picture frames the Sim as the game does.
 void simShadowsFollowTheGame() {
@@ -2390,6 +2414,7 @@ std::vector<Test> lightingTests() {
         {"objects get the window lights of their room", objectsGetTheWindowLightsOfTheirRoom},
         {"objects outdoors get the outdoor lamps and windows", objectsOutdoorsGetTheOutdoorLampsAndWindows},
         {"Sim shadows follow the game", simShadowsFollowTheGame},
+        {"moving shadows follow their object", movingShadowsFollowTheirObject},
         {"The family picture's shadow follows the game", familyPictureShadowFollowsTheGame},
         {"object shadows follow the game", objectShadowsFollowTheGame},
         {"ground normals use the lot's own triangles", groundNormalsUseTheLotsOwnTriangles},

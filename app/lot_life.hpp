@@ -1179,6 +1179,7 @@ private:
     void layWallShadows(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot);
     void shadePlaced(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, std::int16_t direction);
     void layObjectShadows(ts2::scene::Scene& scene);
+    void shadeChanged(ts2::scene::Scene& scene);
     void relayRug(ts2::scene::Scene& scene, const ts2::scene::PlacedObject& placed, const ts2::sim::SimObject& object,
                   const ts2::scene::Transform& inLot);
     void lookHeads(ts2::scene::Scene& scene, double nowMs);

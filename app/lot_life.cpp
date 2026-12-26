@@ -869,6 +869,7 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
     followClips(scene);
     animateObjects(scene);
     hangInAnimated(scene);
+    shadeChanged(scene);
     shadeHeld(scene);
     layObjectShadows(scene);
     shapeColors(scene);

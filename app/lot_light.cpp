@@ -565,8 +565,12 @@ std::shared_ptr<LotLightBase> makeBase(ts2::scene::Assets& assets, const ts2::sc
 std::string savedLightingState(const ts2::content::Lighting& lighting, const ts2::content::Lot& saved) {
     // A lot saved without a clock starts at 8 am, as the game's simulator does.
     const int hour = saved.globals.empty() ? 8 : saved.globals[ts2::sim::global::kHour];
-    return ts2::content::lotLightingState(lighting, static_cast<int>(ts2::sim::timeOfDay(hour)));
+    ts2::content::LightingConditions conditions;
+    conditions.portalLighting = portalLighting();
+    return ts2::content::lotLightingState(lighting, static_cast<int>(ts2::sim::timeOfDay(hour)), conditions);
 }
+
+bool portalLighting() { return gPortals; }
 
 void setLotLightOptions(const LotLightOptions& options) {
     gSunShadow = options.sunShadow;

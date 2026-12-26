@@ -21,10 +21,6 @@ struct EffectSlot {
 };
 std::vector<EffectSlot> effectSlots(Assets& assets, const std::string& model);
 
-// The game state bits effect components test, as the neighborhood has them without snow. Snow sets
-// 0x40000, with 0x10000 for light and 0x20000 for heavy snow.
-constexpr std::uint32_t kNoSnowState = 0;
-
 // Adds the ground decals effect `effect` of `file` plays at `at` turned by `turn` (radians about z),
 // as the game draws them: square textures laid on the terrain, each cut to its square. Components
 // play only when `state` matches theirs, and those naming another effect (type 0) play it. Returns

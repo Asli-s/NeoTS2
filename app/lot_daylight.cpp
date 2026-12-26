@@ -175,9 +175,11 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
     std::string wanted = state_;
     constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
     constexpr std::uint32_t kSeasonsPack = 0x80;
-    const auto conditions =
+    auto conditions =
         ts2::content::lightingConditions(world.weather(), (life.simulation().installedPacks() & kSeasonsPack) != 0,
                                          globals.size() > kNeighborhoodTypeGlobal ? globals[kNeighborhoodTypeGlobal] : 0);
+    conditions.portalLighting = portalLighting();
+    conditions_.portalLighting = conditions.portalLighting;
     if (followsClock_ && globals.size() > ts2::sim::global::kTimeOfDay &&
         (globals[ts2::sim::global::kTimeOfDay] != timeOfDay_ || conditions != conditions_)) {
         timeOfDay_ = globals[ts2::sim::global::kTimeOfDay];

@@ -1413,11 +1413,15 @@ std::vector<std::vector<Draw>> FramePlan::shadowCasters(const RendererState& s, 
                 continue;
             }
             const auto& instance = s.instances_[i];
-            if (instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= meshes.size() || i >= s.jointBase_.size() || s.jointBase_[i] < 0) {
+            if (instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= meshes.size()) {
                 continue;
             }
+            const bool jointed = i < s.jointBase_.size() && s.jointBase_[i] >= 0;
             for (const auto& p : meshes[static_cast<std::size_t>(instance.mesh)].primitives) {
-                if (!p.skinned || !q.skinReady(p.buffers)) {
+                if (p.skinned ? !jointed || !q.skinReady(p.buffers) : !caster.objectCamera) {
+                    continue;
+                }
+                if (p.shadowGroup) {
                     continue;
                 }
                 if (i < s.instanceMaterials_.size() && p.source < s.instanceMaterials_[i].size() &&
@@ -1431,16 +1435,28 @@ std::vector<std::vector<Draw>> FramePlan::shadowCasters(const RendererState& s, 
     return out;
 }
 
+namespace {
+
+std::array<float, 16> shadowCamera(const Shadows& shadows, const ShadowCaster& c) {
+    return c.objectCamera ? *c.objectCamera
+           : c.indoor     ? scene::simshadows::indoorCamera(c.root, c.forward)
+                          : scene::simshadows::camera(shadows.toSun, c.root);
+}
+
+} // namespace
+
 SkinnedUniforms FramePlan::shadowCasterUniforms(const RendererState& s, const Draw& d, std::size_t caster) {
     SkinnedUniforms u{};
     const auto& c = s.shadows_.casters[caster];
-    const auto camera = c.indoor ? scene::simshadows::indoorCamera(c.root, c.forward) : scene::simshadows::camera(s.shadows_.toSun, c.root);
+    const auto camera = shadowCamera(s.shadows_, c);
     std::copy(camera.begin(), camera.end(), u.frame.viewProjection);
     const auto& t = d.instance->transform.m;
     const float model[16] = {t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], t[11], 0, 0, 0, 1};
     std::copy(std::begin(model), std::end(model), u.frame.model);
-    u.jointBase = static_cast<std::uint32_t>(s.jointBase_[static_cast<std::size_t>(d.instance - s.instances_.data())]);
-    u.morphRow = s.morphRow(static_cast<std::size_t>(d.instance - s.instances_.data()));
+    if (d.primitive->skinned) {
+        u.jointBase = static_cast<std::uint32_t>(s.jointBase_[static_cast<std::size_t>(d.instance - s.instances_.data())]);
+        u.morphRow = s.morphRow(static_cast<std::size_t>(d.instance - s.instances_.data()));
+    }
     return u;
 }
 
@@ -1454,7 +1470,7 @@ ShadowUniforms FramePlan::shadowUniforms(const RendererState& s, std::size_t cas
     u.neighborGrounds[0] = static_cast<float>(grounds);
     for (std::size_t i = 0; i < casters; ++i) {
         const auto& caster = s.shadows_.casters[i];
-        const auto camera = caster.indoor ? scene::simshadows::indoorQuad(caster.root, caster.forward) : scene::simshadows::camera(s.shadows_.toSun, caster.root);
+        const auto camera = caster.indoor ? scene::simshadows::indoorQuad(caster.root, caster.forward) : shadowCamera(s.shadows_, caster);
         std::copy(camera.begin(), camera.end(), u.cameras[i]);
         u.casters[i][0] = static_cast<float>(i % kShadowTilesAcross) / kShadowTilesAcross;
         u.casters[i][1] = static_cast<float>(i / kShadowTilesAcross) / kShadowTilesAcross;
