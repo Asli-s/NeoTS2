@@ -1302,7 +1302,7 @@ void Game::refillHouseInterior(NeighborHouse& house, NeighborBuilt built) {
 }
 
 void Game::freeFarInteriors() {
-    if (!houseFocus_) {
+    if (!houseFocus_ || !renderer_.capabilities().refill) {
         return;
     }
     bool freed = false;

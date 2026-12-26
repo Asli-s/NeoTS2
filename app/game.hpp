@@ -1565,6 +1565,7 @@ private:
     // Whether the catalog has clothes for the Sim in each of JewelryPage::kOutfits.
     std::array<bool, app::JewelryPage::kOutfitCount> outfitsWithClothes(const LotLife::AppearanceHairs& sim);
     void sendLotChanges();
+    void release(const std::optional<app::ObjectMaterials::Freed>& freed);
     // TV stations: the lot's are set up as it starts, and play each frame (game_tv.cpp).
     void startTvStations();
     void updateTvStations();

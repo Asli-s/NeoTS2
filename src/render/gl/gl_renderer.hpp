@@ -55,6 +55,7 @@ public:
     void addMeshes(const scene::Scene& scene) override;
     std::size_t imagesUploaded() const override;
     void replaceMeshes(const scene::Scene& scene, const std::vector<std::size_t>& indexes) override;
+    bool releaseUploaded(const std::vector<std::size_t>& meshes, const std::vector<int>& images, const std::vector<int>& cubes) override;
     void setImages(const scene::Scene& scene, const std::vector<int>& indexes, bool fade = false) override;
     void setImagePixels(int index, const scene::Image& image) override;
     void setLightMapFade(float fade) override;
@@ -198,6 +199,8 @@ private:
     Texture uploadCube(const std::vector<scene::Image>& faces, bool mips = false);
     MeshBuffers uploadMeshBuffers(MeshData& data);
     void release(Texture& texture);
+    std::vector<bool> usedSets() const;
+    void releaseUnusedSets();
     void releaseBuffer(GLuint& buffer);
     void collectGarbage();
 

@@ -93,6 +93,7 @@ Capabilities GlRenderer::capabilities() const {
     c.threadedPrepare = !pool_.empty();
     c.offscreen = true;  // in a corner of the window when there are no framebuffer objects, which limits its size
     c.maxTextureSize = gl_.maxTextureSize;
+    c.refill = false;
     return c;
 }
 

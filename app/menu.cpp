@@ -1501,6 +1501,14 @@ void Game::sendLotChanges() {
             renderer_.setMaterials(instance, materials);
         }
     }
+    release(lotLife_->objectMaterials().freeUnusedPictures(lot_));
+    release(lotLife_->objectMaterials().freeUnusedOutfits(lot_));
+}
+
+void Game::release(const std::optional<app::ObjectMaterials::Freed>& freed) {
+    if (freed) {
+        renderer_.releaseUploaded(freed->meshes, freed->images, freed->cubes);
+    }
 }
 
 void Game::startFromOptions() {

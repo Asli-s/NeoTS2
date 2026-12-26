@@ -560,6 +560,7 @@ std::optional<ts2::tga::Pixels> Game::drawCasPicture(std::uint32_t age, const ts
     // Taken out at once, so it never shows on the lot.
     lotLife_->removePictureSim(lot_, actor);
     send();
+    release(lotLife_->objectMaterials().freeUnusedPictures(lot_));
     renderer_.show(lotShown());
     return picture;
 }

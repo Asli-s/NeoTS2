@@ -445,6 +445,18 @@ void GlRenderer::addMeshes(const scene::Scene& scene) {
     gpu_->meshes.insert(gpu_->meshes.end(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
 }
 
+std::vector<bool> GlRenderer::usedSets() const {
+    std::vector<bool> used(gpu_->meshBuffers.size(), false);
+    for (const auto& mesh : gpu_->meshes) {
+        for (const auto& p : mesh.primitives) {
+            if (p.buffers < used.size()) {
+                used[p.buffers] = true;
+            }
+        }
+    }
+    return used;
+}
+
 void GlRenderer::replaceMeshes(const scene::Scene& scene, const std::vector<std::size_t>& indexes) {
     std::vector<std::size_t> replaced;
     for (const std::size_t i : indexes) {
@@ -455,18 +467,6 @@ void GlRenderer::replaceMeshes(const scene::Scene& scene, const std::vector<std:
     if (replaced.empty()) {
         return;
     }
-    // Which buffer sets a mesh still draws from.
-    const auto usedSets = [&] {
-        std::vector<bool> used(gpu_->meshBuffers.size(), false);
-        for (const auto& mesh : gpu_->meshes) {
-            for (const auto& p : mesh.primitives) {
-                if (p.buffers < used.size()) {
-                    used[p.buffers] = true;
-                }
-            }
-        }
-        return used;
-    };
     // An emptied set is reused, so the list doesn't grow with every change.
     std::size_t slot = gpu_->meshBuffers.size();
     const std::vector<bool> taken = usedSets();
@@ -489,6 +489,10 @@ void GlRenderer::replaceMeshes(const scene::Scene& scene, const std::vector<std:
     for (std::size_t k = 0; k < replaced.size(); ++k) {
         gpu_->meshes[replaced[k]] = std::move(packed[k]);
     }
+    releaseUnusedSets();
+}
+
+void GlRenderer::releaseUnusedSets() {
     const std::vector<bool> used = usedSets();
     std::lock_guard lock(graveyard_->lock);
     for (std::size_t s = 0; s < gpu_->meshBuffers.size(); ++s) {
@@ -502,10 +506,33 @@ void GlRenderer::replaceMeshes(const scene::Scene& scene, const std::vector<std:
                 *id = 0;
             }
         }
-        b.cpuVertices.clear();
-        b.cpuSkin.clear();
-        b.cpuMorphs.clear();
+        b = MeshBuffers{};
     }
+}
+
+bool GlRenderer::releaseUploaded(const std::vector<std::size_t>& meshes, const std::vector<int>& images, const std::vector<int>& cubes) {
+    if (!gpu_) {
+        return false;
+    }
+    for (const std::size_t m : meshes) {
+        if (m < gpu_->meshes.size()) {
+            gpu_->meshes[m] = GpuMesh{};
+        }
+    }
+    releaseUnusedSets();
+    const auto releaseAt = [&](std::vector<Texture>& textures, int i) {
+        if (i >= 0 && static_cast<std::size_t>(i) < textures.size()) {
+            release(textures[static_cast<std::size_t>(i)]);
+        }
+    };
+    for (const int i : images) {
+        releaseAt(gpu_->textures, i);
+    }
+    for (const int i : cubes) {
+        releaseAt(gpu_->envCubes, i);
+    }
+    forgetBindings();
+    return true;
 }
 
 void GlRenderer::setImages(const scene::Scene& scene, const std::vector<int>& indexes, bool fade) {

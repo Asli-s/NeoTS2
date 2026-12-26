@@ -35,7 +35,7 @@ float clipMs(const ts2::sim::PlayingAnimation& playing, double length, double no
 // Also brings in the models of objects scripts create.
 class ObjectMaterials {
 public:
-    explicit ObjectMaterials(ts2::scene::Assets& assets) : assets_(assets), builder_(assets), simRigs_(assets) { builder_.setDrawShadows(true); }
+    explicit ObjectMaterials(ts2::scene::Assets& assets) : assets_(assets), builder_(assets), simRigs_(assets), pictures_(assets) { builder_.setDrawShadows(true); }
     ObjectMaterials(const ObjectMaterials&) = delete;
     ObjectMaterials& operator=(const ObjectMaterials&) = delete;
     ~ObjectMaterials();
@@ -68,6 +68,17 @@ public:
     // (instances drawing nothing, left by removed Sims).
     ts2::scene::Actor sim(const ts2::scene::SimLook& look, const std::string& name, const ts2::scene::Transform& at, int level,
                           const std::string& animation, ts2::scene::Scene& scene, std::vector<std::size_t>& reuse);
+    // For a Sim shown only in a picture or a window.
+    ts2::scene::Actor pictureSim(const ts2::scene::SimLook& look, const std::string& name, const ts2::scene::Transform& at, int level,
+                                 const std::string& animation, ts2::scene::Scene& scene, std::vector<std::size_t>& reuse);
+    struct Freed {
+        std::vector<std::size_t> meshes;
+        std::vector<int> images, cubes;
+    };
+    // Empty what these brought into the scene and no instance draws any more, once it is a lot. The
+    // renderer must have every changed instance first, and then frees what is returned.
+    std::optional<Freed> freeUnusedPictures(ts2::scene::Scene& scene) { return freeUnused(pictures_, scene); }
+    std::optional<Freed> freeUnusedOutfits(ts2::scene::Scene& scene);
     // A Sim's new outfit to make on the worker: `look` is made there and the Sim built in it at `at`
     // on `level`. `id` tells it from the Sim's other outfits asked for. `characterFile` holds its head
     // and face, so it stays in use until the Sim is built. Empty for a Sim without one.
@@ -154,6 +165,10 @@ private:
     std::vector<int> materialsOf(const ts2::sim::SimObject& object, const ts2::scene::Mesh& mesh,
                                  const std::vector<ts2::scenegraph::MaterialOverride>& saved, ts2::scene::Scene& scene);
     int stationMaterial(const std::string& name, ts2::scene::Scene& scene);
+    struct Brought {
+        std::vector<int> meshes, materials, images, cubes;
+        std::size_t bytes = 0;  // since the last freeUnused
+    };
     // A builder whose contents move into the scene, with maps from its indexes to the scene's.
     struct Transfer {
         ts2::scene::SceneBuilder* builder;
@@ -161,8 +176,19 @@ private:
         std::map<int, int>* envCubes;
         std::map<int, int>* materials;
         std::map<int, int>* meshes;
+        Brought* brought = nullptr;  // null for what stays as long as the lot
     };
     Transfer mainTransfer() { return {&builder_, &images_, &envCubes_, &builderMaterials_, &simMeshes_}; }
+    // A builder for Sims whose parts can be freed before the lot is left.
+    struct Workshop {
+        explicit Workshop(ts2::scene::Assets& assets) : builder(std::make_unique<ts2::scene::SceneBuilder>(assets)), rigs(assets) {}
+        std::unique_ptr<ts2::scene::SceneBuilder> builder;
+        ts2::scene::RigLibrary rigs;
+        std::map<int, int> images, envCubes, materials, meshes;
+        Brought brought;
+        Transfer transfer() { return {builder.get(), &images, &envCubes, &materials, &meshes, &brought}; }
+    };
+    std::optional<Freed> freeUnused(Workshop& shop, ts2::scene::Scene& scene);
     int image(Transfer& into, int builderImage, ts2::scene::Scene& scene);
     int envCube(Transfer& into, int builderCube, ts2::scene::Scene& scene);
     int builderMaterial(Transfer& into, int index, ts2::scene::Scene& scene);
@@ -176,6 +202,7 @@ private:
     ts2::scene::SceneBuilder builder_;
     std::unordered_map<std::string, std::vector<ts2::scenegraph::Mesh::Morph>> morphNames_;  // by lowercase model
     ts2::scene::RigLibrary simRigs_;
+    Workshop pictures_;
     std::map<int, int> simMeshes_;                   // builder mesh -> scene mesh, for Sims
     std::vector<std::uint32_t> versions_;            // by object id, the materialVersion shown
     std::map<std::string, int> materials_;           // lower-case name -> scene material
@@ -197,14 +224,13 @@ private:
         std::string error;
     };
     struct Dresser {
-        explicit Dresser(ts2::scene::Assets& assets) : builder(assets), rigs(assets) {}
-        ts2::scene::SceneBuilder builder;
-        ts2::scene::RigLibrary rigs;
-        std::map<int, int> images, envCubes, materials, meshes;
+        explicit Dresser(ts2::scene::Assets& assets) : shop(assets) {}
+        Workshop shop;
         std::mutex mutex;
         std::condition_variable wake;
         std::vector<OutfitJob> jobs;
         std::optional<Dressed> done;
+        bool busy = false;
         bool stop = false;
         std::thread thread;
     };

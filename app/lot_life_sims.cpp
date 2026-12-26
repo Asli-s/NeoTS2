@@ -2003,7 +2003,7 @@ std::optional<ts2::scene::Actor> LotLife::addPresetPictureSim(ts2::scene::Scene&
         if (look.parts.empty()) {
             return std::nullopt;
         }
-        return objectMaterials_.sim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
+        return objectMaterials_.pictureSim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
                                     ts2::scene::picturePose(ts2::scene::pictureAge(age)), scene, freeSimInstances_);
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("Create a Sim: a face preset picture can't be drawn: ") + ex.what());
@@ -2338,7 +2338,7 @@ std::optional<ts2::scene::Actor> LotLife::addOverlayPictureSim(ts2::scene::Scene
         }
         look.faceOverlays = ts2::scene::faceOverlayTextures(assets_, outfitCatalog_.get(), look.age, look.gender, look.species, {family}, hairTone);
         ts2::scene::wearMeshOverlays(assets_, outfitCatalog_.get(), look, {family}, hairTone);
-        return objectMaterials_.sim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
+        return objectMaterials_.pictureSim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
                                     ts2::scene::picturePose(ts2::scene::pictureAge(age)), scene, freeSimInstances_);
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("Change Appearance: an overlay picture can't be drawn: ") + ex.what());
@@ -2390,7 +2390,7 @@ std::optional<LotLife::CollarPicturePet> LotLife::addCollarPicturePet(ts2::scene
             return std::nullopt;
         }
         const std::string pose = ts2::scene::petPicturePose(species);
-        return CollarPicturePet{objectMaterials_.sim(look, "picture", ts2::scene::Transform{}, scene.groundLevel, pose, scene, freeSimInstances_),
+        return CollarPicturePet{objectMaterials_.pictureSim(look, "picture", ts2::scene::Transform{}, scene.groundLevel, pose, scene, freeSimInstances_),
                                 *view, pose};
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("Buy Collar: a collar's picture can't be drawn: ") + ex.what());
@@ -2417,7 +2417,7 @@ std::optional<ts2::scene::Actor> LotLife::addHeadPictureSim(ts2::scene::Scene& s
         if (look.parts.empty()) {
             return std::nullopt;
         }
-        return objectMaterials_.sim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
+        return objectMaterials_.pictureSim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
                                     ts2::scene::picturePose(ts2::scene::pictureAge(age)), scene, freeSimInstances_);
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("Create a Sim: a head picture can't be drawn: ") + ex.what());
@@ -2435,7 +2435,7 @@ std::optional<ts2::scene::Actor> LotLife::addHairPictureSim(ts2::scene::Scene& s
         if (look.parts.empty()) {
             return std::nullopt;
         }
-        return objectMaterials_.sim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
+        return objectMaterials_.pictureSim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
                                     ts2::scene::picturePose(ts2::scene::pictureAge(age)), scene, freeSimInstances_);
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("Change Appearance: a hair picture can't be drawn: ") + ex.what());
@@ -2680,7 +2680,7 @@ std::optional<ts2::scene::Actor> LotLife::addSimViewSim(ts2::scene::Scene& scene
         if (look.parts.empty()) {
             return std::nullopt;
         }
-        auto actor = objectMaterials_.sim(look, "view", ts2::scene::Transform{}, scene.groundLevel, ts2::scene::simViewPose(look.age), scene,
+        auto actor = objectMaterials_.pictureSim(look, "view", ts2::scene::Transform{}, scene.groundLevel, ts2::scene::simViewPose(look.age), scene,
                                           freeSimInstances_);
         shapeNeighbor(actor, sim.neighbor);
         return actor;
@@ -2761,7 +2761,7 @@ std::optional<ts2::scene::Actor> LotLife::addPlanOutfitSim(ts2::scene::Scene& sc
         if (look.parts.empty()) {
             return std::nullopt;
         }
-        auto actor = objectMaterials_.sim(look, "view", ts2::scene::Transform{}, scene.groundLevel, ts2::scene::simViewPose(look.age), scene,
+        auto actor = objectMaterials_.pictureSim(look, "view", ts2::scene::Transform{}, scene.groundLevel, ts2::scene::simViewPose(look.age), scene,
                                           freeSimInstances_);
         shapeNeighbor(actor, sim.neighbor);
         return actor;
@@ -2782,7 +2782,7 @@ std::optional<ts2::scene::Actor> LotLife::addClothingPictureSim(ts2::scene::Scen
             return std::nullopt;
         }
         const auto pictureAge = ts2::scene::pictureAge(age);
-        return objectMaterials_.sim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
+        return objectMaterials_.pictureSim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
                                     ts2::scene::clothingPicturePose(pictureAge, pieceParts(piece)), scene, freeSimInstances_);
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("Plan Outfit: a clothing picture can't be drawn: ") + ex.what());
@@ -2802,7 +2802,7 @@ std::optional<ts2::scene::Actor> LotLife::addShopViewSim(ts2::scene::Scene& scen
         if (look.parts.empty()) {
             return std::nullopt;
         }
-        return objectMaterials_.sim(look, "view", ts2::scene::Transform{}, scene.groundLevel, ts2::scene::simViewPose(look.age), scene,
+        return objectMaterials_.pictureSim(look, "view", ts2::scene::Transform{}, scene.groundLevel, ts2::scene::simViewPose(look.age), scene,
                                     freeSimInstances_);
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("A shop window: the figure trying clothes or jewelry on can't be built: ") + ex.what());
@@ -2870,7 +2870,7 @@ std::optional<ts2::scene::Actor> LotLife::addEverydaySim(ts2::scene::Scene& scen
         if (look.parts.empty()) {
             return std::nullopt;
         }
-        auto actor = objectMaterials_.sim(look, "portrait", ts2::scene::Transform{}, scene.groundLevel,
+        auto actor = objectMaterials_.pictureSim(look, "portrait", ts2::scene::Transform{}, scene.groundLevel,
                                           ts2::scene::standingIdle(assets_, look.age, look.species), scene, freeSimInstances_);
         shapeBody(actor, *sim);
         return actor;
@@ -2907,7 +2907,7 @@ std::optional<ts2::scene::Actor> LotLife::addFamilyPictureSim(ts2::scene::Scene&
         if (look.parts.empty()) {
             return std::nullopt;
         }
-        auto actor = objectMaterials_.sim(look, "familyPicture", place, scene.groundLevel, ts2::scene::standingIdle(assets_, look.age, look.species),
+        auto actor = objectMaterials_.pictureSim(look, "familyPicture", place, scene.groundLevel, ts2::scene::standingIdle(assets_, look.age, look.species),
                                           scene, freeSimInstances_);
         shapeNeighbor(actor, neighbor);
         return actor;

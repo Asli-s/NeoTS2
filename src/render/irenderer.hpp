@@ -52,6 +52,7 @@ struct Capabilities {
     int maxTextureSize = 8192;
     int mostSmoothEdgeSamples = 1;         // what setSmoothEdges can do on this card, 1 for nothing
     bool keptFrames = false;               // frames can be drawn first and shown later (drawKept)
+    bool refill = true;                    // refillPrepared can put back what releaseUploaded freed
 };
 
 struct FilmCover {
@@ -276,9 +277,8 @@ public:
         addMaterials(scene);
         addMeshes(scene);
     }
-    // Frees the GPU copies of these meshes, images and cubes, which must come from removable additions
-    // and be drawn by nothing shown. Their places stay empty for refillPrepared. False when the
-    // renderer can't free them.
+    // Frees the GPU copies of these meshes, images and cubes, which nothing shown may draw. Their
+    // places stay empty for refillPrepared. False when the renderer can't free them.
     virtual bool releaseUploaded(const std::vector<std::size_t>& meshes, const std::vector<int>& images, const std::vector<int>& cubes) {
         (void)meshes;
         (void)images;

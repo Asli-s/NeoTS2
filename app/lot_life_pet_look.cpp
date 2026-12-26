@@ -466,7 +466,7 @@ std::optional<LotLife::CollarPicturePet> LotLife::addPetLookSim(ts2::scene::Scen
             return std::nullopt;
         }
         const std::string pose = shot == "entiresim" || shot == "tail" ? ts2::scene::petStandPose(species) : ts2::scene::petPicturePose(species);
-        return CollarPicturePet{objectMaterials_.sim(worn, "picture", ts2::scene::Transform{}, scene.groundLevel, pose, scene, freeSimInstances_),
+        return CollarPicturePet{objectMaterials_.pictureSim(worn, "picture", ts2::scene::Transform{}, scene.groundLevel, pose, scene, freeSimInstances_),
                                 *view, pose};
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("Change Your Pet's Appearance: a pet can't be drawn: ") + ex.what());
