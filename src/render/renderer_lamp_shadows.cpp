@@ -261,7 +261,9 @@ bool SdlGpuRenderer::drawLampMap(const Frame& f, LampUniforms& values) {
         values.lampCones[i][3] = lit;
     }
     thread_local std::vector<ShadowSims::Sim> sims;
+    thread_local std::vector<std::pair<Vec3, Vec3>> wholes;
     sims.clear();
+    wholes.clear();
     shadowSimKeys_.assign(instances_.size(), 0);
     const scene::Instance* last = nullptr;
     float smallest = 0;
@@ -281,23 +283,33 @@ bool SdlGpuRenderer::drawLampMap(const Frame& f, LampUniforms& values) {
         const float across = dot(size, size);
         if (!samePlace) {
             sims.push_back({static_cast<std::uint32_t>(i + 1), box->low, box->high, instance.lightSet, false});
-        } else if (across < smallest) {
-            sims.back().low = box->low;
-            sims.back().high = box->high;
+            wholes.emplace_back(box->low, box->high);
+        } else {
+            for (std::size_t k = 0; k < 3; ++k) {
+                wholes.back().first[k] = std::min(wholes.back().first[k], box->low[k]);
+                wholes.back().second[k] = std::max(wholes.back().second[k], box->high[k]);
+            }
+            if (across < smallest) {
+                sims.back().low = box->low;
+                sims.back().high = box->high;
+            }
         }
         smallest = samePlace ? std::min(smallest, across) : across;
         ShadowSims::Sim& sim = sims.back();
         sim.lightSet = sim.lightSet < 0 ? instance.lightSet : sim.lightSet;
         shadowSimKeys_[i] = sim.key;
     }
-    // Room for longer hair and the shoulders.
-    constexpr float kAroundHead = 0.12f, kMostAcross = 1;
-    for (auto& sim : sims) {
-        const Vec3 middle = scale(add(sim.low, sim.high), 0.5f);
+    // Room for longer hair and the shoulders, and for the chest, which the head's shadow falls on.
+    constexpr float kAroundHead = 0.12f, kMostAcross = 1, kToChest = 0.35f;
+    for (std::size_t s = 0; s < sims.size(); ++s) {
+        ShadowSims::Sim& sim = sims[s];
+        const Vec3 middle = scale(add(sim.low, sim.high), 0.5f), body = sub(scale(add(wholes[s].first, wholes[s].second), 0.5f), middle);
+        const float along = std::sqrt(dot(body, body));
         for (std::size_t k = 0; k < 3; ++k) {
             const float half = std::min((sim.high[k] - sim.low[k]) / 2 + kAroundHead, kMostAcross / 2);
-            sim.low[k] = middle[k] - half;
-            sim.high[k] = middle[k] + half;
+            const float chest = along > 0 ? body[k] * std::min(kToChest / along, 1.0f) : 0;
+            sim.low[k] = middle[k] - half + std::min(chest, 0.0f);
+            sim.high[k] = middle[k] + half + std::max(chest, 0.0f);
         }
     }
     const auto& m = f.viewProjection.m;

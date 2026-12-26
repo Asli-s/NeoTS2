@@ -422,8 +422,14 @@ float3 lampBlocked(int i, float3 world, float3 normal, float3 toLamp, float away
         return float3(0, 0, open);
     }
 
+    // The ordinary views are too coarse for a face, so a lamp past those with a view of the Sim only knows the building.
+    const bool onSim = wallMask.w > 1.5;
+    if (onSim && own < 0) {
+        return float3(0, window, open);
+    }
     float2 corner0 = (tile + float2(6, 0)) * size;
     float side = size, least = 1;
+    float2 tilt = float2(0, 0);  // how the surface's own depth changes a texel on
     [branch] if (own >= 0) {
         const float3 right = simViews[own * 3].xyz, up = simViews[own * 3 + 1].xyz, ahead = simViews[own * 3 + 2].xyz;
         const float fine = 2 * away / (length(right) * simMap.x);
@@ -436,36 +442,42 @@ float3 lampBlocked(int i, float3 world, float3 normal, float3 toLamp, float away
             corner0 = float2(fmod(own, 24), floor(own / 24.0)) * side + float2(0, simMap.y);
             w = depth;
             texel = fine;
-            most = 10;
-            least = 1.5;
+            most = 12;
+            least = 2.5;
+            const float square = max(dot(right, right), 1e-6), steep = max(facing, 0) / (facing * facing + 0.02);
+            tilt = slope * kNear * 2 / (side * square * away) * steep * float2(dot(normal, right), -dot(normal, up));
         }
     }
     const float at = slope * (1 - kNear / w);
     float blockers = 0, sum = 0;
-    const float wide = min(most, 1.5 * kLampSize / texel);
-    [unroll] for (k = 0; k < 4; ++k) {
-        const float2 tap = clamp(inTile + lampTap(k, 4) * wide + 0.5, 1, side - 1);
+    // On a Sim the few looks of a floor's soft edge would show as teeth.
+    const int searches = onSim ? 8 : 4, taps = onSim ? 16 : 5;
+    // Skin spreads the light, so shadows on it are softer.
+    const float lampSize = onSim ? 0.3 : kLampSize;
+    const float wide = min(most, 1.5 * lampSize / texel);
+    [loop] for (k = 0; k < searches; ++k) {
+        const float2 tap = clamp(inTile + lampTap(k, searches) * wide + 0.5, 1, side - 1);
         const float4 held = poolShadowTexture.GatherRed(poolShadowSampler, (corner0 + tap) / atlas);
-        const float4 blocks = step(held, at - 2e-5);
+        const float4 blocks = step(held, at - 2e-5 + dot(tilt, tap - inTile - 0.5));
         blockers += dot(blocks, float4(1, 1, 1, 1));
         sum += dot(blocks, kNear / max(1 - held / slope, 1e-4));
     }
     if (blockers < 0.5) {
         return float3(0, window, open);
     }
-    if (blockers > 15.5) {
+    if (blockers > 15.5 && !onSim) {
         return float3(open, 0, open);
     }
     const float blocker = sum / blockers;
-    const float soft = clamp(kLampSize * max(w - blocker, 0) / max(blocker, kNear) / texel, least, most);
+    const float soft = clamp(lampSize * max(w - blocker, 0) / max(blocker, kNear) / texel, least, most);
     float shaded = 0;
-    [unroll] for (k = 0; k < 5; ++k) {
-        const float2 tap = clamp(inTile + lampTap(k, 5) * soft, 0.5, side - 1.5);
+    [loop] for (k = 0; k < taps; ++k) {
+        const float2 tap = clamp(inTile + lampTap(k, taps) * soft, 0.5, side - 1.5);
         const float2 first = floor(tap), rest = tap - first;
-        const float4 blocks = step(poolShadowTexture.GatherRed(poolShadowSampler, (corner0 + first + 1) / atlas), at - 2e-5);
+        const float4 blocks = step(poolShadowTexture.GatherRed(poolShadowSampler, (corner0 + first + 1) / atlas), at - 2e-5 + dot(tilt, tap - inTile));
         shaded += lerp(lerp(blocks.w, blocks.z, rest.x), lerp(blocks.x, blocks.y, rest.x), rest.y);
     }
-    shaded /= 5;
+    shaded /= taps;
     return float3(open * shaded, window * (1 - shaded), open);
 }
 
@@ -473,10 +485,11 @@ float3 lampBlocked(int i, float3 world, float3 normal, float3 toLamp, float away
 // the light it has, `mapped` the lamps' part of its light map. `added` is what comes through windows, for a
 // light map the brightest of them in its units, and `beams` what spot lights fill of the rest. A light map's
 // lamps light floors and walls farther than things, and more evenly.
-float3 lampsHeldBack(float3 world, float3 normal, float3 given, float3 mapped, bool inLightMap, bool outdoors, out float3 all, out float3 added, out float3 beams) {
+float3 lampsHeldBack(float3 world, float3 normal, float3 given, float3 mapped, bool inLightMap, bool outdoors, out float3 all, out float3 added, out float3 beams, out float deepened) {
     all = float3(0, 0, 0);
     added = float3(0, 0, 0);
     beams = float3(0, 0, 0);
+    deepened = 0;
     float3 lost = float3(0, 0, 0);
     const float3 n = normalize(normal);
     [loop] for (int i = 0; i < 48; ++i) {
@@ -501,8 +514,11 @@ float3 lampsHeldBack(float3 world, float3 normal, float3 given, float3 mapped, b
         const float3 lit = passedDown ? float3(v.xy, lampPlaces[i].z - lampPlaces[i].w - 1) : v;
         const float square = max(dot(lit, lit), 1e-6);
         float reach = saturate(dot(n, lit) / sqrt(square) * (inLightMap ? 2.5 : 1)) / (1 + lampColors[i].w * (inLightMap ? 0.35 : 1) * square);
+        float around = wallMask.w > 1.5 ? smoothstep(-0.6, 0.1, facing) * 0.5 / (1 + lampColors[i].w * square) : 0;
         if (fmod(lampCones[i].y, 2) > 0.5) {
-            reach *= saturate((dot(toLamp, lampAxes[i].xyz) - lampAxes[i].w) * lampCones[i].x);
+            const float cone = saturate((dot(toLamp, lampAxes[i].xyz) - lampAxes[i].w) * lampCones[i].x);
+            reach *= cone;
+            around *= cone;
         }
         // Through a window or arch a floor is lit as the light map lights the one the lamp stands on, so the two meet,
         // and the frame around it like the wall it stands in.
@@ -521,7 +537,7 @@ float3 lampsHeldBack(float3 world, float3 normal, float3 given, float3 mapped, b
             thrown = max(thrown, 0) * (!inLightMap ? saturate(facing * 2.5) : abs(n.z) < 0.5 ? 0.5 * saturate(facing * 2.5) : 1);
             windows = facing > 0 && any(thrown > (fmod(lampCones[i].y, 2) > 0.5 ? 0.01 : max(mapped * 0.2, 0.01)));
         }
-        if (reach <= 0.002 && !(asMapped && windows)) {
+        if (max(reach, around) <= 0.002 && !(asMapped && windows)) {
             continue;
         }
         int own = -1;
@@ -532,7 +548,7 @@ float3 lampsHeldBack(float3 world, float3 normal, float3 given, float3 mapped, b
             }
         }
         // Shadows fade before they end, and where the lamp gives little of the light.
-        const float share = dot(lampColors[i].rgb, float3(1, 1, 1)) * reach / max(dot(given, float3(1, 1, 1)), 0.01);
+        const float share = dot(lampColors[i].rgb, float3(1, 1, 1)) * max(reach, around) / max(dot(given, float3(1, 1, 1)), 0.01);
         // They reach down a foundation but not to the storey below, except on walls outdoors.
         const float down = passedDown ? 1 : saturate(world.z - lampPlaces[i].w + 2.5);
         const float fade = lampCones[i].z * saturate((1 - away / lampMap.y) * 4);
@@ -549,6 +565,7 @@ float3 lampsHeldBack(float3 world, float3 normal, float3 given, float3 mapped, b
         }
         all += lampColors[i].rgb * (reach * shown * blocked.z);
         lost += lampColors[i].rgb * (reach * shown * blocked.x);
+        deepened = max(deepened, saturate(dot(lampColors[i].rgb, float3(1, 1, 1)) * around * 2 / max(dot(given, float3(1, 1, 1)), 0.01)) * shown * blocked.x);
         thrown *= fade * blocked.y;
         if (!asMapped) {
             added += lampColors[i].rgb * (reach * fade * blocked.y);
@@ -1184,8 +1201,9 @@ float4 shade(Input input) {
             const float kMostHeld = 0.45;
             const float mapped = incidenceTexture.Sample(incidenceSampler, input.lightUv).a;
             float3 lamps, thrown, beams;
+            float deepened;
             startLampBlock(input.position.xy);
-            float3 lost = lampsHeldBack(input.world, input.front ? input.normal : -input.normal, lit * lightMap.x, map.rgb * mapped, true, sunSplit.w > 0.5 && map.a > 0.002, lamps, thrown, beams);
+            float3 lost = lampsHeldBack(input.world, input.front ? input.normal : -input.normal, lit * lightMap.x, map.rgb * mapped, true, sunSplit.w > 0.5 && map.a > 0.002, lamps, thrown, beams, deepened);
             beams = acrossBlock(beams, input.position.xy);
             lost = acrossBlock(lost, input.position.xy);
             thrown = acrossBlock(thrown, input.position.xy);
@@ -1245,17 +1263,22 @@ float4 shade(Input input) {
     if (input.light.w > 0.5) {
         float3 pixel = pixelLightCount > 0.5 ? normalMappedLight(input) : float3(0, 0, 0);
 #ifndef GL2
+        float lampShade = 1;
         if (wallMask.w > 0.5) {
             float3 lamps, thrown, beams;
+            float deepened;
             startLampBlock(input.position.xy);
-            float3 lost = lampsHeldBack(input.world, input.front ? input.normal : -input.normal, input.light.rgb + pixel, float3(0, 0, 0), false, false, lamps, thrown, beams);
+            float3 lost = lampsHeldBack(input.world, input.front ? input.normal : -input.normal, input.light.rgb + pixel, float3(0, 0, 0), false, false, lamps, thrown, beams, deepened);
             lost = acrossBlock(lost, input.position.xy);
             thrown = acrossBlock(thrown, input.position.xy);
-            // Most of a Sim's light comes from no lamp in particular, so the shadows are deepened to show on faces.
-            const float deepened = wallMask.w > 1.5 ? 2 : 1, most = wallMask.w > 1.5 ? 0.65 : 1;
-            const float3 through = 1 - min(saturate(deepened * lost / max(max(input.light.rgb + pixel, lamps), 1.0 / 255)), most);
+            // Most of a Sim's light comes from no lamp in particular, so the shadows are deepened to show on faces, as
+            // much on skin turned away from the lamp, or a line shows where the two meet.
+            deepened = acrossBlock(deepened, input.position.xy).x;
+            const float3 through = (1 - saturate(lost / max(max(input.light.rgb + pixel, lamps), 1.0 / 255))) * (1 - 0.2 * saturate(deepened));
             input.light.rgb = input.light.rgb * through + thrown;
+            input.skinWrap.rgb *= through;
             pixel *= through;
+            lampShade = max(dot(through, float3(1, 1, 1)) / 3, 0.3);
         }
 #endif
         // A Sim: the vertex light times the diffuse scaled by 0.8, the per-pixel light times 0.8
@@ -1276,6 +1299,9 @@ float4 shade(Input input) {
                 lit += added * (1 - smoothstep(0.6, 1.0, lit));
             }
             lit = max(lit + groundBounce(input.world, input.front ? input.normal : -input.normal, input.position.xy), 0);
+            // Lamp shadows on a Sim take a richer colour of what they fall on, as light goes round inside skin.
+            const float3 hue = base / max(max(base.r, max(base.g, base.b)), 1e-3);
+            lit *= pow(lampShade, 0.75 * (dot(hue, float3(1, 1, 1)) / 3 - hue));
 #endif
             return float4(base * lit, albedo.a);
         }
