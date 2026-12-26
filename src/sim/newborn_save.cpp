@@ -341,11 +341,28 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
                   madeCharacterPackage(assets, outfits, start.templ, start.character, folder.installedPacks, parts));
 }
 
+std::vector<std::uint8_t> underNameOf(std::span<const std::uint8_t> made, std::span<const std::uint8_t> grown) {
+    constexpr std::uint32_t kDefinitionType = 0x4F424A44;
+    dbpf::Package reader(made);
+    dbpf::PackageImage package = dbpf::readImage(grown);
+    for (const auto& entry : reader.entries()) {
+        if (entry.key.type != kDefinitionType) {
+            continue;
+        }
+        for (auto& resource : package.resources) {
+            if (resource.key == entry.key) {
+                resource = dbpf::storeResource(entry.key, reader.read(entry));
+            }
+        }
+    }
+    return dbpf::writeImage(package);
+}
+
 } // namespace
 
 NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& assets, const scene::BabyCatalog& catalog,
                                     const std::filesystem::path& hoodFolder, const scene::OutfitCatalog* outfits, const MadeLookOf& madeLook,
-                                    bool laterAges, const PetLookOf& petLook) {
+                                    bool laterAges, const PetLookOf& petLook, const GrownFileOf& grown, std::optional<std::int16_t> only) {
     NewCharacterFiles out;
     const std::set<std::int16_t>& made = simulation.world().addedNeighbors();
     if (made.empty()) {
@@ -370,6 +387,9 @@ NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& as
         // The game numbers each package it opens in a run from 0x6F000000.
         std::uint32_t group = 0x6F000000;
         for (const std::int16_t id : made) {
+            if (only && id != *only) {
+                continue;
+            }
             if (simulation.characterFile(id)) {
                 out.neighbors.insert(id);
                 continue;
@@ -378,6 +398,7 @@ NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& as
                 continue;
             }
             try {
+                const auto grownBytes = grown ? grown(id) : std::nullopt;
                 const SavedNeighbor* neighbor = simulation.world().neighbor(id);
                 if (neighbor != nullptr && isMadePet(*neighbor)) {
                     out.files.push_back(petFile(simulation, assets, hoodFolder, folder, id, *neighbor, ++group, petLook ? petLook(id) : nullptr));
@@ -389,6 +410,9 @@ NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& as
                     out.files.push_back(madeFile(simulation, assets, *outfits, *look, hoodFolder, folder, id, ++group, laterAges));
                 } else {
                     out.files.push_back(newbornFile(simulation, assets, catalog, hoodFolder, folder, id, ++group));
+                }
+                if (grownBytes) {
+                    out.files.back().bytes = underNameOf(out.files.back().bytes, *grownBytes);
                 }
                 out.neighbors.insert(id);
             } catch (const std::exception& ex) {

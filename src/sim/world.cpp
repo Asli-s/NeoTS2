@@ -134,6 +134,7 @@ bool World::requestTravel(std::int32_t lot, std::int32_t neighborhood, std::int1
                 }
             }
         }
+        endLotVisit(lot == lotTrip_.homeLot);
         if (lot == lotTrip_.homeLot) {
             tripEnded_ = true;
         }

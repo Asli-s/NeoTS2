@@ -154,11 +154,16 @@ std::array<std::int32_t, UsedList::kSize> UsedList::newestFirst() const {
 
 void Business::startPeriod() {
     periods.emplace_back();
-    while (periods.size() > kMostPeriods) {
-        ++mergedPeriods;
-        periods[1].merge(periods[0]);
-        periods.erase(periods.begin());
+    if (periods.size() <= kMostPeriods) {
+        return;
     }
+    // A broken file can hold very many periods, so they are merged in one pass.
+    const std::size_t surplus = periods.size() - kMostPeriods;
+    for (std::size_t i = 0; i < surplus; ++i) {
+        periods[i + 1].merge(periods[i]);
+    }
+    periods.erase(periods.begin(), periods.begin() + static_cast<std::ptrdiff_t>(surplus));
+    mergedPeriods += static_cast<decltype(mergedPeriods)>(surplus);
 }
 
 std::int32_t Business::total(ProfitAndLoss::Total which) const {

@@ -69,7 +69,7 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
                const std::optional<ts2::sim::PlayingAnimation>& previous, float frameHeading, ts2::scene::AnimationLibrary& animations,
                const std::vector<ts2::sim::WalkPose>* walk, float walkFade, float walkStartHeading,
                const std::vector<ts2::sim::WalkPose>* endedWalk, float endedHeading, const StartedAt& startedAt,
-               const std::optional<ts2::scene::Transform>& endedPlace) {
+               const std::optional<ts2::scene::Transform>& endedPlace, double walkMs, double endedWalkMs) {
     actor.clips.clear();
     const int rootJoint = actor.rig ? actor.rig->find("root_trans") : -1;
     const auto placeFrom = [&](ts2::scene::Actor::Clip& clip, const std::string& name, double startMs) {
@@ -157,7 +157,7 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
             }
         }
         for (const auto& pose : *walk) {
-            if (auto* clip = add(pose.clip->name, 0, pose.clip->lengthMs, 1, pose.mirrored)) {
+            if (auto* clip = add(pose.clip->name, walkMs, pose.clip->lengthMs, 1, pose.mirrored)) {
                 clip->weight = pose.weight;
                 clip->atMs = pose.phase * pose.clip->lengthMs;
                 clip->turn = pose.turn;
@@ -199,7 +199,7 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
     // body's joints, their limb controls turned to the heading the walk ended on.
     if (endedWalk) {
         for (const auto& pose : *endedWalk) {
-            if (auto* clip = add(pose.clip->name, 0, pose.clip->lengthMs, 1, pose.mirrored)) {
+            if (auto* clip = add(pose.clip->name, endedWalkMs, pose.clip->lengthMs, 1, pose.mirrored)) {
                 clip->weight = pose.weight;
                 clip->atMs = pose.phase * pose.clip->lengthMs;
                 clip->fadeIn = clip->fadeOut = false;

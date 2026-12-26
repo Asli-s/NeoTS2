@@ -291,9 +291,6 @@ public:
         if (was_.species != kHuman) {
             return growPet();
         }
-        if (was_.age == kBaby) {
-            return std::nullopt;
-        }
         copy();
         n_.properties["age"] = std::to_string(age_);
         if (age_ == kElder) {
@@ -392,8 +389,7 @@ private:
     }
 
     // Faces of exactly the new age and gender among the Sim's own parts, worn in every outfit.
-    // False when there are none for a young adult: the game then makes young adult copies of the
-    // adult faces, which isn't done here yet.
+    // False when there are none for a young adult, whose parts are made before this.
     bool faces() {
         const std::uint32_t gender = propset::number(n_.properties, "gender");
         std::vector<sg::Link> found;
@@ -576,8 +572,29 @@ private:
         return first(q);
     }
 
+    // A baby has no hair of its own but on its bare skin, so it grows up with one drawn from those of the
+    // new age, the same in every outfit that takes a hair.
+    const CatalogPart* firstHair() {
+        PartFilter q;
+        q.parts = kHair;
+        q.species = was_.species;
+        q.age = age_;
+        q.gender = was_.gender;
+        if (!none(was_.skin)) {
+            q.skinTone = was_.skin;
+        }
+        if (!none(was_.hair)) {
+            q.hairTone = was_.hair;
+        }
+        q.category = kHairCopyCategories;
+        q.excludedFlags = 0xB;
+        const auto found = filterParts(catalog_, q, SIZE_MAX);
+        return found.empty() ? nullptr : found[random_.below(static_cast<std::uint32_t>(found.size()))];
+    }
+
     // Every outfit but the bare skin gets the new age's version of each of its old hairs.
     void hairs() {
+        const CatalogPart* drawn = was_.age == kBaby ? firstHair() : nullptr;
         for (int i = 0; i < kCategories; ++i) {
             const std::uint32_t category = 1u << i;
             if (category == kSkinCategory) {
@@ -585,7 +602,10 @@ private:
             }
             n_.lists.erase(listKey(category, kHair));
             const auto old = a_.lists.find(listKey(category, kHair));
-            if (old == a_.lists.end()) {
+            if (old == a_.lists.end() || old->second.empty()) {
+                if (drawn != nullptr && (category & kHairCopyCategories) != 0) {
+                    n_.lists[listKey(category, kHair)] = {drawn->key};
+                }
                 continue;
             }
             for (const auto& hair : old->second) {

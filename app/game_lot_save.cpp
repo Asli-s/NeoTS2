@@ -245,20 +245,7 @@ bool Game::addChangedLooks(CharacterEdits& edits, std::map<std::int16_t, std::st
                 takenMaterials = ts2::sim::characterMaterials(changed.file.parent_path());
             }
             try {
-                // The lists name the new face only once it is written.
-                ts2::sim::OutfitLook withFace = changed.look;
-                for (const auto& [key, keys] : changed.faceLists) {
-                    withFace.lists[key] = keys;
-                }
-                const auto dressed = ts2::sim::rewriteOutfitLook(character, withFace);
-                if (changed.reshaped) {
-                    ts2::sim::MadeLookParts parts = *changed.reshaped;
-                    parts.materialCounter = changed.guid;
-                    parts.takenMaterials = *takenMaterials;
-                    bytes = lotLife_->reshapedCharacterFile(dressed, parts);
-                } else {
-                    bytes = ts2::sim::rebuildFace(dressed, *changed.face, changed.guid, *takenMaterials);
-                }
+                bytes = lotLife_->withNewFace(character, changed, *takenMaterials);
                 edits.faces.push_back(changed.neighbor);
             } catch (const std::exception& ex) {
                 ts2::diag::warning("save: the new face of " + ts2::paths::utf8Text(changed.file.filename()) + " is left out: " + ex.what());
@@ -574,14 +561,24 @@ std::string Game::saveLot(bool writeLot) {
                 ts2::diag::warning(std::string("save: a changed lot's neighborhood can't be read, so the change is left out: ") + ex.what());
             }
         }
+        std::map<std::int16_t, std::vector<std::uint8_t>> redrawn;
+        CharacterEdits edits;
+        auto bios = lotLife_->simulation().world().neighborBios();
         for (ts2::sim::NewCharacterFile& newFile : made.files) {
+            if (const auto bio = bios.find(newFile.neighbor); bio != bios.end()) {
+                if (auto with = withBio(newFile.bytes, bio->second, edits)) {
+                    newFile.bytes = std::move(*with);
+                }
+                bios.erase(bio);
+            }
+            if (lotLife_->changedCharacter(newFile.neighbor) != nullptr) {
+                redrawn.try_emplace(newFile.neighbor, newFile.bytes);
+            }
             writer.add(newFile.path, std::move(newFile.bytes), ts2::content::SaveTarget::Create);
         }
         if (auto picture = familyPictureFile()) {
             writer.add(picture->first, std::move(picture->second), ts2::content::SaveTarget::Replace);
         }
-        CharacterEdits edits;
-        auto bios = lotLife_->simulation().world().neighborBios();
         if (!addChangedLooks(edits, bios)) {
             return "a character file could not be read";
         }
@@ -589,6 +586,14 @@ std::string Game::saveLot(bool writeLot) {
         addNames(edits, made);
         addInventories(edits, counts, archives);
         addUnlinkedSims(edits);
+        for (const auto& changed : {std::cref(edits.faces), std::cref(edits.petLooks)}) {
+            for (const std::int16_t neighbor : changed.get()) {
+                const auto path = lotLife_->simulation().characterFile(neighbor);
+                if (const auto at = path ? edits.files.find(*path) : edits.files.end(); at != edits.files.end()) {
+                    redrawn.try_emplace(neighbor, at->second);
+                }
+            }
+        }
         std::vector<std::filesystem::path> rewritten;
         for (auto& [path, bytes] : edits.files) {
             writer.add(path, std::move(bytes), ts2::content::SaveTarget::Replace);
@@ -605,11 +610,8 @@ std::string Game::saveLot(bool writeLot) {
             lotLife_->simulation().addCharacterFile(newFile.neighbor, newFile.path);
         }
         readCharactersAgain(rewritten);
-        for (const std::int16_t neighbor : edits.faces) {
-            lotLife_->faceSaved(neighbor);
-        }
-        for (const std::int16_t neighbor : edits.petLooks) {
-            lotLife_->petLookSaved(neighbor);
+        for (const auto& [neighbor, bytes] : redrawn) {
+            lotLife_->characterSaved(neighbor, bytes);
         }
         ts2::diag::info(std::format("saved the lot: {} objects, {} of them new, {} left out, {} build records, {} Sim descriptions, {} new character "
                                     "files, {} rewritten character files, {} faces, {} bios, {} inventory archives ({} left out), {} clothes",

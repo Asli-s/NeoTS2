@@ -1584,6 +1584,7 @@ public:
     }
     // CachedFamily:setVacationLotId: the lot a family is on vacation at, 0 when it is back.
     void setFamilyVacationLot(std::uint32_t family, std::int32_t lot);
+    void endLotVisit(bool goingHome);
     // A family's funds when its lot was last saved, as CachedFamily:getLastSavedFunds reads them: what
     // a save this run gave it, else its FAMI's. Spending doesn't change them. A family added during this
     // run has 0. Nothing for a family the neighborhood doesn't have.

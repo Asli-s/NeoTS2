@@ -745,14 +745,17 @@ public:
     // made this run. A made Sim's file holds the look it is drawn in, and with `laterAges` a face for
     // every age ahead.
     ts2::sim::NewCharacterFiles newCharacterFiles(const std::filesystem::path& hoodFolder, bool laterAges = false) {
-        return ts2::sim::newCharacterFiles(*sim_, assets_, babyCatalog_.get(), hoodFolder, &outfitCatalog_.get(), [this](std::int16_t id) {
+        auto made = ts2::sim::newCharacterFiles(*sim_, assets_, babyCatalog_.get(), hoodFolder, &outfitCatalog_.get(), [this](std::int16_t id) {
             const auto* neighbor = sim_->world().neighbor(id);
             return neighbor != nullptr && neighbor->madeAs ? madeLook(id, *neighbor->madeAs) : nullptr;
         }, laterAges, [this](std::int16_t id) {
             const auto pet = madePet(id);
             return pet ? &pet->parts.look : nullptr;
-        });
+        }, [this](std::int16_t id) { return grownFile(id); });
+        savedMaterials_.clear();
+        return made;
     }
+    void setNeighborhoodFolder(std::filesystem::path folder) { hoodFolder_ = std::move(folder); }
     ts2::scene::AnimationLibrary& animations() { return animations_; }
 
     // The lot objects the last update moved because a script did (scene instance, where it is drawn
@@ -988,11 +991,11 @@ public:
         std::uint32_t guid = 0;
     };
     std::vector<ChangedLook> changedLooks();
+    std::vector<std::uint8_t> withNewFace(std::span<const std::uint8_t> characterFile, const ChangedLook& changed,
+                                          const std::set<std::uint64_t>& takenMaterials);
     std::vector<std::uint8_t> reshapedCharacterFile(std::span<const std::uint8_t> characterFile, const ts2::sim::MadeLookParts& parts) {
         return ts2::sim::reshapedCharacterFile(assets_, outfitCatalog_.get(), characterFile, parts);
     }
-    // A save wrote the Sim's picked face into its character file, which now draws it.
-    void faceSaved(std::int16_t neighbor) { pickedFaces_.erase(neighbor); }
     // Puts the Sim a hair's picture is drawn on (see hairPictureLook) into `scene`, standing at the
     // origin in its picture pose, out of the lot's actors. Its instances are new or reused ones that
     // drew nothing. Nullopt when it can't be built. Take it out again with removePictureSim.
@@ -1015,9 +1018,8 @@ public:
     // Gives a pet a new look: its body on the lot, its genes and, once the lot is saved, its character
     // file. False when it can't be made.
     bool changePetLook(std::int16_t neighbor, const ts2::sim::PetLook& look);
-    // The pet's changed character file, none once a save wrote it.
     const std::vector<std::uint8_t>* changedCharacter(std::int16_t neighbor) const;
-    void petLookSaved(std::int16_t neighbor);
+    void characterSaved(std::int16_t neighbor, const std::vector<std::uint8_t>& written);
     // The catalog's coat colours (subtype 10), markings (12) and collars (5, those the household owns) for a pet.
     struct PetOverlay {
         const ts2::scene::CatalogPart* part = nullptr;
@@ -1479,17 +1481,29 @@ private:
     std::map<std::int16_t, ts2::scene::MadeLook> madeLooks_;      // by neighbor (see madeLook)
     std::map<std::int16_t, std::uint32_t> madeCategories_;        // by neighbor
     std::map<std::uint32_t, std::shared_ptr<const SimLoader::MadePet>> madePets_;  // by the pet's own GUID
-    // Pets whose look changed here: the name the new character file is kept under in assets_, and its
-    // bytes until a save writes them. A pet without a character file has no bytes.
-    struct ChangedPet {
+    struct ChangedFile {
         std::filesystem::path name;
         std::vector<std::uint8_t> bytes;
     };
-    std::map<std::int16_t, ChangedPet> changedPets_;  // by neighbor
-    std::uint64_t petLooksMade_ = 0;
+    std::map<std::int16_t, ChangedFile> changedFiles_;
+    std::set<std::uint64_t> madeMaterials_;
+    std::map<std::filesystem::path, std::set<std::uint64_t>> savedMaterials_;
+    void noteMaterials(std::span<const std::uint8_t> characterFile);
+    std::set<std::uint64_t> materialsToSkip(const std::filesystem::path& folder);
     std::optional<std::filesystem::path> lookFile(std::int16_t neighbor) const;
+    std::optional<ts2::faceshape::FaceShape> savedFaceShape(std::int16_t neighbor, ts2::scene::SavedShape which) const;
+    std::vector<ts2::scene::CatalogPart> ownParts(std::int16_t neighbor, const std::filesystem::path& file) const;
+    std::filesystem::path hoodFolder_;
+    enum class NewParts { None, Copied, Rebuilt };
+    bool makeFileToGrow(std::int16_t neighbor);
+    std::optional<std::vector<std::uint8_t>> grownFile(std::int16_t neighbor);
+    ChangedLook changedLook(std::int16_t neighbor, const ts2::scene::AgeData& data, const std::filesystem::path& file);
+    ts2::sim::OutfitLook lookToSave(std::int16_t neighbor, const ts2::scene::AgeData& data) const;
+    NewParts addPartsOfAge(std::int16_t neighbor, std::uint32_t age, const ts2::scene::AgeData& old);
+    std::optional<PickedFace> wornFace(std::int16_t neighbor, const ts2::scene::AgeData& data);
     std::set<std::filesystem::path> collarPicturePets_;  // the picture pets already made, kept in assets_
     std::filesystem::path petBreeds_, downloads_;
+    std::future<void> installedBreeds_;
     // The catalogs from before each outfit was sewn. Lists made from them still point into them.
     std::vector<std::shared_future<ts2::scene::OutfitCatalog>> olderCatalogs_;
     struct PreparedSim {

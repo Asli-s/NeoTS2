@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,10 +42,8 @@ std::optional<scenegraph::Mesh> shapeMesh(Assets& assets, const scenegraph::Link
 // of each name. Faces of every age share the "hairneck" and "normals" masks.
 FaceMasks faceRegionMasks(Assets& assets, std::uint32_t age);
 
-// A Sim's face shape, from its character file. None when it has none or it can't be read.
-std::optional<faceshape::FaceShape> faceShapeOf(const std::filesystem::path& characterFile);
-// The face shape the Sim wears now: the one plastic surgery gave it (instance 2), else its own. A
-// child takes after its parents' own ones.
-std::optional<faceshape::FaceShape> wornFaceShapeOf(const std::filesystem::path& characterFile);
+enum class SavedShape { Born, Worn };
+std::optional<faceshape::FaceShape> faceShapeOf(const std::filesystem::path& characterFile, SavedShape which = SavedShape::Born);
+std::optional<faceshape::FaceShape> faceShapeOf(std::span<const std::uint8_t> characterFile, SavedShape which = SavedShape::Born);
 
 } // namespace ts2::scene

@@ -1059,6 +1059,7 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
         }
     }
     const auto* tailPoses = own.tail ? &tailPoses_ : nullptr;
+    const double tailMs = own.tail ? std::min(own.tail->startMs, nowMs) : 0;
     const float drawn = ts2::sim::drawnHeading(frame.heading);
     if (walking) {
         // The walk's clips weigh by the walk's own fades, half as it starts (see walkWeight).
@@ -1072,10 +1073,10 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
         own.endedHeading = frame.heading;
         const double fade = std::clamp((nowMs - object.walking->startMs) / ts2::sim::kWalkFadeMs, 0.0, 1.0);
         playClips(actor, object, std::nullopt, own.previous, drawn, animations_, &walkPoses_, static_cast<float>(fade), object.walking->startHeading,
-                  tailPoses, own.tailHeading, startedAt, tailPlace);
+                  tailPoses, own.tailHeading, startedAt, tailPlace, std::min(object.walking->startMs, nowMs), tailMs);
     } else {
         playClips(actor, object, own.current, own.previous, drawn, animations_, nullptr, 1, 0, tailPoses, own.tailHeading,
-                  startedAt, tailPlace);
+                  startedAt, tailPlace, 0, tailMs);
         // Frames are drawn a little ahead of the simulation, which starts the next clip only once it
         // reaches this one's fade-out start (or end, without a fade out). Until then this clip doesn't
         // fade, as the game starts the next one in the frame the fade out begins. Otherwise a reader's

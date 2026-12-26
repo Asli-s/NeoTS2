@@ -170,4 +170,17 @@ void World::setFamilyVacationLot(std::uint32_t family, std::int32_t lot) {
     hood.familyCurrentLots[family] = lot != 0 ? lot : lots->home;
 }
 
+void World::endLotVisit(bool goingHome) {
+    const auto family = hood_ && lotTrip_.homeLot != 0 ? firstFamilyAt(hood_->familyLots, lotTrip_.homeLot) : std::nullopt;
+    const auto lots = family ? familyLotIds(*family) : std::nullopt;
+    if (!lots || !lotNumber_) {
+        return;
+    }
+    const std::int32_t staysAt = lots->vacation != 0 ? lots->vacation : lots->home;
+    if (staysAt != *lotNumber_ || goingHome) {
+        setLotFlags(*lotNumber_, kVacationStay, false);
+    }
+    ownNeighborhood().familyCurrentLots[*family] = staysAt;
+}
+
 } // namespace ts2::sim

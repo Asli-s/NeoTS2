@@ -452,11 +452,13 @@ dbpf::PackageImage madeCharacterPackage(scene::Assets& assets, const scene::Outf
     return package;
 }
 
-std::vector<std::uint8_t> reshapedCharacterFile(scene::Assets& assets, const scene::OutfitCatalog& catalog,
-                                                std::span<const std::uint8_t> characterFile, const MadeLookParts& parts) {
+namespace {
+
+std::vector<std::uint8_t> withNewFaces(scene::Assets& assets, const scene::OutfitCatalog& catalog, std::span<const std::uint8_t> characterFile,
+                                       const MadeLookParts& parts, bool surgery) {
     constexpr std::uint32_t kSurgeryShape = 2;
     if (!parts.faceShape) {
-        throw std::runtime_error("reshaped character file: no face shape");
+        throw std::runtime_error("a character file's new faces: no face shape");
     }
     MadeAgeLook look = lookOf(parts);
     dbpf::PackageImage package = dbpf::readImage(characterFile);
@@ -464,7 +466,9 @@ std::vector<std::uint8_t> reshapedCharacterFile(scene::Assets& assets, const sce
     const AgeOverlays laterOverlays = addOverlays(look, catalog, parts, parts.laterAges || everyAge);
     dbpf::PackageImage made;
     addFacePartRecords(made, look);
-    addFaceShapeRecord(made, faceshape::write(*parts.faceShape), kSurgeryShape);
+    if (surgery) {
+        addFaceShapeRecord(made, faceshape::write(*parts.faceShape), kSurgeryShape);
+    }
     addFaces(made, assets, catalog, parts, look, laterOverlays, true);
     // The old meshes stay but for those of the same names.
     std::unordered_set<dbpf::ResourceKey, dbpf::ResourceKeyHash> replaced;
@@ -477,6 +481,18 @@ std::vector<std::uint8_t> reshapedCharacterFile(scene::Assets& assets, const sce
         package.dataOrder.push_back(package.resources.size() - 1);
     }
     return dbpf::writeImage(package);
+}
+
+} // namespace
+
+std::vector<std::uint8_t> reshapedCharacterFile(scene::Assets& assets, const scene::OutfitCatalog& catalog,
+                                                std::span<const std::uint8_t> characterFile, const MadeLookParts& parts) {
+    return withNewFaces(assets, catalog, characterFile, parts, true);
+}
+
+std::vector<std::uint8_t> agedCharacterFile(scene::Assets& assets, const scene::OutfitCatalog& catalog,
+                                            std::span<const std::uint8_t> characterFile, const MadeLookParts& parts) {
+    return withNewFaces(assets, catalog, characterFile, parts, false);
 }
 
 } // namespace ts2::sim

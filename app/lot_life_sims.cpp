@@ -374,8 +374,8 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
         baby.eyeColour = gene(ts2::sim::kEyeGene);
         baby.browDraw = made->browDraw;
         const auto shape = [&](std::int16_t parent) -> std::optional<ts2::faceshape::FaceShape> {
-            if (const auto parentFile = parent != 0 ? lookFile(parent) : std::nullopt) {
-                return ts2::scene::faceShapeOf(*parentFile);
+            if (parent != 0 && sim_->characterFile(parent)) {
+                return savedFaceShape(parent, ts2::scene::SavedShape::Born);
             }
             // A Sim with no character file (an NPC such as the alien) keeps its face shape with its object.
             const auto* saved = sim_->world().neighbor(parent);
@@ -489,7 +489,10 @@ void LotLife::checkNeighborOutfits(std::int16_t neighbor) {
 // Sim's later outfit changes. Gives the keys of its part lists that hold a part.
 std::optional<std::set<std::uint32_t>> LotLife::buildAgeData(const ts2::sim::SimObject& sim, std::uint32_t age) {
     const std::int16_t neighbor = sim_->world().neighborIdOf(sim);
-    const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
+    auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
+    if (!file && neighbor != 0 && makeFileToGrow(neighbor)) {
+        file = lookFile(neighbor);
+    }
     if (!file) {
         ts2::diag::warnOnce("Age: a Sim without a character file keeps its body");
         return std::nullopt;
@@ -501,13 +504,43 @@ std::optional<std::set<std::uint32_t>> LotLife::buildAgeData(const ts2::sim::Sim
         if (!old) {
             return std::nullopt;
         }
-        const auto* changed = changedCharacter(neighbor);
-        const auto own = changed != nullptr ? ts2::scene::characterParts(*changed)
-                                            : ts2::scene::characterParts(sim_->characterFile(neighbor).value_or(*file));
-        auto made = ts2::scene::ageUp(*old, age, own, outfitCatalog_.get(), lookRandom());
+        auto own = ownParts(neighbor, *file);
+        const auto hasAge = [&] { return std::ranges::any_of(own, [&](const auto& part) { return part.age == age; }); };
+        NewParts added = NewParts::None;
+        if (!hasAge()) {
+            try {
+                added = addPartsOfAge(neighbor, age, *old);
+            } catch (const std::exception& ex) {
+                ts2::diag::warning(std::format("Age: Sim {} gets no parts of its new age: {}", sim.id, ex.what()));
+            }
+        }
+        if (added != NewParts::None) {
+            own = ownParts(neighbor, *file);
+        }
+        constexpr std::uint32_t kHuman = 1;
+        const bool pet = ts2::propset::number(old->properties, "species") > kHuman;
+        std::optional<ts2::scene::AgeData> made;
+        if (pet && added == NewParts::Rebuilt) {
+            const auto grown = lookFile(neighbor).value_or(*file);
+            const ts2::scene::Assets::CharacterInUse grownInUse(assets_, grown);
+            made = ts2::scene::characterAgeData(assets_, grown);
+        } else {
+            made = ts2::scene::ageUp(*old, age, own, outfitCatalog_.get(), lookRandom());
+        }
+        if (made && !pet && added == NewParts::Rebuilt) {
+            // The game lists a rebuilt face in all outfits but these, and empties two it doesn't use.
+            constexpr std::uint32_t kFacePart = 2, kNoFace = 0xC80, kUnused = 0x6;
+            std::erase_if(made->lists, [](const auto& list) {
+                const std::uint32_t category = list.first >> 16;
+                return (category & kUnused) != 0 || ((list.first & 0xFFFF) == kFacePart && (category & kNoFace) != 0);
+            });
+        }
         if (!made) {
-            ts2::diag::warnOnce("Age: a baby's or a new young adult's body, or a pet's without parts of its new age, isn't built yet (PR-62)");
+            ts2::diag::warnOnce(std::format("Age: Sim {} keeps its body, as its file has no parts to grow up with", sim.id));
             return std::nullopt;
+        }
+        if (!hasAge()) {
+            ts2::diag::warnOnce(std::format("Age: Sim {} keeps its old face, as its file has none of its new age and none could be built", sim.id));
         }
         std::set<std::uint32_t> filled;
         for (const auto& [key, parts] : made->lists) {
@@ -1440,7 +1473,7 @@ std::shared_ptr<const ts2::faceshape::FaceShape> LotLife::wornFaceShape(const Ap
     if (const auto picked = pickedFaces_.find(sim.neighbor); picked != pickedFaces_.end() && picked->second.shape) {
         return picked->second.shape;
     }
-    auto shape = sim.characterFile.empty() ? std::nullopt : ts2::scene::wornFaceShapeOf(sim.characterFile);
+    auto shape = savedFaceShape(sim.neighbor, ts2::scene::SavedShape::Worn);
     return shape ? std::make_shared<const ts2::faceshape::FaceShape>(std::move(*shape)) : nullptr;
 }
 
@@ -2344,6 +2377,22 @@ std::optional<ts2::scene::Actor> LotLife::addHairPictureSim(ts2::scene::Scene& s
     }
 }
 
+ts2::sim::OutfitLook LotLife::lookToSave(std::int16_t neighbor, const ts2::scene::AgeData& data) const {
+    ts2::sim::OutfitLook look;
+    look.properties = data.properties;
+    look.keepsResourceList = !looksRebuilt_.contains(neighbor);
+    if (const auto& s = data.skeleton) {
+        look.skeleton = ts2::dbpf::ResourceKey{s->type, s->group, s->instance, s->instanceHigh};
+    }
+    for (const auto& [key, parts] : data.lists) {
+        auto& keys = look.lists[key];
+        for (const auto& p : parts) {
+            keys.push_back({p.type, p.group, p.instance, p.instanceHigh});
+        }
+    }
+    return look;
+}
+
 std::vector<LotLife::ChangedLook> LotLife::changedLooks() {
     std::vector<ChangedLook> out;
     for (const std::int16_t neighbor : looksChanged_) {
@@ -2352,51 +2401,59 @@ std::vector<LotLife::ChangedLook> LotLife::changedLooks() {
         if (!file || aged == agedData_.end()) {
             continue;
         }
-        ChangedLook changed;
-        changed.neighbor = neighbor;
-        changed.file = *file;
-        changed.look.properties = aged->second.properties;
-        changed.look.keepsResourceList = !looksRebuilt_.contains(neighbor);
-        if (const auto& s = aged->second.skeleton) {
-            changed.look.skeleton = ts2::dbpf::ResourceKey{s->type, s->group, s->instance, s->instanceHigh};
+        out.push_back(changedLook(neighbor, aged->second, *file));
+    }
+    return out;
+}
+
+LotLife::ChangedLook LotLife::changedLook(std::int16_t neighbor, const ts2::scene::AgeData& data, const std::filesystem::path& file) {
+    ChangedLook changed;
+    changed.neighbor = neighbor;
+    changed.file = file;
+    changed.look = lookToSave(neighbor, data);
+    if (const auto picked = pickedFaces_.find(neighbor); picked != pickedFaces_.end()) {
+        const ts2::scene::Assets::CharacterInUse inUse(assets_, lookFile(neighbor).value_or(file));
+        if (picked->second.shape) {
+            changed.reshaped = reshapedParts(data, picked->second);
+        } else {
+            changed.face = savedFace(data, picked->second);
         }
-        for (const auto& [key, parts] : aged->second.lists) {
-            auto& keys = changed.look.lists[key];
-            for (const auto& p : parts) {
-                keys.push_back({p.type, p.group, p.instance, p.instanceHigh});
-            }
+        const std::size_t meshOverlays = changed.reshaped ? changed.reshaped->meshOverlays.size()
+                                         : changed.face   ? changed.face->meshOverlays.size()
+                                                          : 0;
+        if (const auto* saved = sim_->world().neighbor(neighbor)) {
+            changed.guid = saved->guid;
         }
-        if (const auto picked = pickedFaces_.find(neighbor); picked != pickedFaces_.end()) {
-            const ts2::scene::Assets::CharacterInUse inUse(assets_, *file);
-            if (picked->second.shape) {
-                changed.reshaped = reshapedParts(aged->second, picked->second);
-            } else {
-                changed.face = savedFace(aged->second, picked->second);
-            }
-            const std::size_t meshOverlays = changed.reshaped ? changed.reshaped->meshOverlays.size()
-                                             : changed.face   ? changed.face->meshOverlays.size()
-                                                              : 0;
-            if (const auto* saved = sim_->world().neighbor(neighbor)) {
-                changed.guid = saved->guid;
-            }
-            // Each face list that starts with one of the file's own faces names the new one, the file's
-            // first part, and the face's mesh overlays after it.
-            constexpr std::uint32_t kFacePart = 2, kPartProperties = 0xEBCF3E27, kOwnGroup = 0xFFFFFFFF;
-            const ts2::dbpf::ResourceKey ownFace{kPartProperties, kOwnGroup, 1, 0};
-            for (const auto& [key, keys] : changed.look.lists) {
-                if ((changed.face || changed.reshaped) && (key & 0xFFFF) == kFacePart && !keys.empty() && keys.front().type == kPartProperties &&
-                    keys.front().group == kOwnGroup) {
-                    auto& listed = changed.faceLists[key];
-                    listed.assign(1, ownFace);
-                    for (std::size_t k = 0; k < meshOverlays; ++k) {
-                        listed.push_back({kPartProperties, kOwnGroup, static_cast<std::uint32_t>(k + 2), 0});
-                    }
+        constexpr std::uint32_t kFacePart = 2, kPartProperties = 0xEBCF3E27, kOwnGroup = 0xFFFFFFFF;
+        const ts2::dbpf::ResourceKey ownFace{kPartProperties, kOwnGroup, 1, 0};
+        for (const auto& [key, keys] : changed.look.lists) {
+            if ((changed.face || changed.reshaped) && (key & 0xFFFF) == kFacePart && !keys.empty() && keys.front().type == kPartProperties &&
+                keys.front().group == kOwnGroup) {
+                auto& listed = changed.faceLists[key];
+                listed.assign(1, ownFace);
+                for (std::size_t k = 0; k < meshOverlays; ++k) {
+                    listed.push_back({kPartProperties, kOwnGroup, static_cast<std::uint32_t>(k + 2), 0});
                 }
             }
         }
-        out.push_back(std::move(changed));
     }
-    return out;
+    return changed;
+}
+
+std::vector<std::uint8_t> LotLife::withNewFace(std::span<const std::uint8_t> characterFile, const ChangedLook& changed,
+                                               const std::set<std::uint64_t>& takenMaterials) {
+    ts2::sim::OutfitLook withFace = changed.look;
+    for (const auto& [key, keys] : changed.faceLists) {
+        withFace.lists[key] = keys;
+    }
+    const auto dressed = ts2::sim::rewriteOutfitLook(characterFile, withFace);
+    if (!changed.reshaped) {
+        return ts2::sim::rebuildFace(dressed, *changed.face, changed.guid, takenMaterials);
+    }
+    ts2::sim::MadeLookParts parts = *changed.reshaped;
+    parts.materialCounter = changed.guid;
+    parts.takenMaterials = takenMaterials;
+    return reshapedCharacterFile(dressed, parts);
 }
 
 // What plastic surgery's face is saved from: the shape, with the overlays the Sim wears sorted by kind.

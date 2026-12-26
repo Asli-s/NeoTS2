@@ -1583,6 +1583,32 @@ void teensAgeIntoAdults() {
           elder->lists.at(0x10001).front().instance == 5);
 }
 
+void babiesGrowHair() {
+    using namespace ts2::scene;
+    namespace sg = ts2::scenegraph;
+    const auto key = [](std::uint32_t instance) { return sg::Link{0xEBCF3E27, 0x2C17B74A, instance, 0}; };
+    const auto hair = [&](std::uint32_t instance, const char* tone, const char* flags) {
+        return catalogPart(key(instance), {{"age", "1"}, {"gender", "3"}, {"outfit", "1"}, {"category", "9"}, {"hairtone", tone}, {"flags", flags}});
+    };
+    OutfitCatalog catalog;
+    catalog.parts = {hair(1, "3", "2"), hair(2, "4", "0"), hair(3, "3", "0")};
+    const std::vector<CatalogPart> own = {catalogPart({0xEBCF3E27, 0xFFFFFFFF, 2, 0}, {{"age", "1"}, {"gender", "2"}, {"outfit", "2"}})};
+    AgeData baby;
+    baby.properties = {{"age", "32"}, {"gender", "2"}, {"species", "1"}, {"haircolor", "3"}};
+    baby.lists[0x800001] = {key(9)};
+    OutfitRandom random(1);
+    const auto toddler = ageUp(baby, 1, own, catalog, random);
+    CHECK(toddler.has_value());
+    if (!toddler) {
+        return;
+    }
+    for (const std::uint32_t category : {0x1u, 0x8u, 0x40u, 0x1000u}) {
+        const auto worn = toddler->lists.find(category << 16 | 1);
+        CHECK(worn != toddler->lists.end() && worn->second.size() == 1 && worn->second.front().instance == 3);
+    }
+    CHECK(!toddler->lists.contains(0x20001) && toddler->lists.at(0x10002).front().instance == 2 && toddler->properties.at("age") == "1");
+}
+
 void puppiesGrowUp() {
     using namespace ts2::scene;
     const auto own = [](std::uint32_t instance) { return sg::Link{0xEBCF3E27, 0xFFFFFFFF, instance, 0}; };
@@ -3971,6 +3997,7 @@ std::vector<Test> assetTests() {
         {"Bare bottoms follow the fitness", bareBottomsFollowTheFitness},
         {"special outfit collections fit the Sim", specialOutfitCollectionsFitTheSim},
         {"teens age into adults", teensAgeIntoAdults},
+        {"babies grow hair", babiesGrowHair},
         {"puppies grow up", puppiesGrowUp},
         {"edited Sims keep clothes for every age", editedSimsKeepClothesForEveryAge},
         {"edited Sims wear clothes as the clothes page", editedSimsWearClothesAsTheClothesPage},

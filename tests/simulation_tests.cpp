@@ -4594,6 +4594,64 @@ void newFaceModelsBuildOnTheSkeleton() {
     CHECK(placed.tree.graph.name == "root_trans" && placed.translation == jaw.translation && placed.rotation == jaw.rotation);
 }
 
+void teensGrowIntoYoungAdults() {
+    namespace rc = ts2::rcol;
+    using ts2::propset::Property;
+    constexpr std::uint32_t kPart = 0xEBCF3E27, kList = 0xAC506764, kModel = 0xE519C933, kShape = 0xFC6EB1F7, kMaterial = 0x49596978, kOwn = 0xFFFFFFFF;
+    ts2::dbpf::PackageImage made;
+    const auto put = [&](const ts2::dbpf::ResourceKey& key, const std::vector<std::uint8_t>& body) {
+        made.dataOrder.push_back(made.resources.size());
+        made.resources.push_back(ts2::dbpf::storeResource(key, body));
+    };
+    const auto number = [](const char* name, std::uint32_t value) { return Property{ts2::propset::kUintType, name, value, {}, {}}; };
+    const auto face = [&](std::uint32_t instance, std::uint32_t age, const std::string& material) {
+        rc::Resource model;
+        rc::ResourceNode root;
+        root.header = {"cResourceNode", 0xE519C933, 7};
+        root.name = {{"cSGResource", 0, 2}, "model"};
+        root.tree.header = {"cCompositionTreeNode", 0, 11};
+        root.tree.graph.header = {"cObjectGraphNode", 0, 4};
+        model.blocks = {root};
+        model.blockTypes = {kModel};
+        model.links = {{kShape, kOwn, instance, 7}};
+        put({kModel, kOwn, instance, 7}, rc::write(model));
+        put({kShape, kOwn, instance, 7}, ts2::sim::newFaceShape(3, 0x6F000001, material));
+        const auto named = ts2::hash::scenegraphKey(material + "_txmt");
+        put({kMaterial, kOwn, named.instance, named.instanceHigh}, {1});
+        put({kPart, kOwn, instance, 0}, ts2::propset::writeBinary({number("age", age), number("gender", 1), number("resourcekeyidx", 0), number("numoverrides", 0)}));
+        const std::vector<ts2::scenegraph::Link> links{{kModel, kOwn, instance, 7}};
+        put({kList, kOwn, instance, 0}, ts2::reflist::write(links));
+    };
+    face(1, 4, "teen");
+    face(2, 8, "adult");
+    put({kPart, kOwn, 3, 0}, ts2::propset::writeBinary({number("age", 8), number("gender", 1), number("resourcekeyidx", 0)}));
+    put({kList, kOwn, 3, 0}, ts2::reflist::write(std::vector<ts2::scenegraph::Link>{{kModel, 5, 6, 7}}));
+    const auto file = ts2::dbpf::writeImage(made);
+    CHECK(!ts2::sim::withYoungAdultParts(file, 2));
+    const auto grown = ts2::sim::withYoungAdultParts(file, 1);
+    CHECK(grown.has_value());
+    if (!grown) {
+        return;
+    }
+    ts2::dbpf::Package package{std::span<const std::uint8_t>(*grown)};
+    const auto body = [&](std::uint32_t type, std::uint32_t instance) {
+        for (const auto& entry : package.entries()) {
+            if (entry.key.type == type && entry.key.instance == instance) {
+                return package.read(entry);
+            }
+        }
+        return std::vector<std::uint8_t>{};
+    };
+    CHECK(package.entries().size() >= made.resources.size() + 4 && !body(kPart, 4).empty() && !body(kPart, 5).empty());
+    const auto worn = ts2::propset::parse(body(kPart, 4));
+    const auto links = ts2::reflist::parse(body(kList, 4));
+    const auto teen = ts2::hash::scenegraphKey("teen_txmt");
+    CHECK(worn.at("age") == "64" && worn.at("numoverrides") == "1" && worn.at("override0subset") == "face" && worn.at("override0resourcekeyidx") == "1");
+    CHECK(links.size() == 2 && links[0].instance == 2 && links[1].type == kMaterial && links[1].instance == teen.instance);
+    const auto other = ts2::propset::parse(body(kPart, 5));
+    CHECK(other.at("age") == "64" && !other.contains("numoverrides") && ts2::reflist::parse(body(kList, 5)).front().instance == 6);
+}
+
 // A new face mesh is the catalog mesh renamed, with its face's positions and normals replaced and
 // everything else kept. Vertices that don't fit are refused.
 void newFaceMeshesReplaceTheFace() {

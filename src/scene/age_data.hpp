@@ -60,10 +60,10 @@ private:
 // The age data a Sim gets on reaching `age` (age flag: 1 toddler, 2 child, 4 teen, 8 adult, 0x10 elder,
 // 0x40 young adult), as the game makes it: the old data copied, faces of exactly the new age from the
 // Sim's own parts (`ownParts`, its character file's part property sets), default skin outfits, each hair
-// turned into the new age's of its family (elders go grey), clothes at random and PlantSim parts kept or
-// swapped. A pet's outfits take each kind of part its file holds for the new age and keep the others.
-// Nullopt for what isn't known yet: a baby, a pet whose file has no part of the new age, or a teen
-// becoming a young adult with no young adult face of its own.
+// turned into the new age's of its family (elders go grey, and a baby gets one drawn from the catalog),
+// clothes at random and PlantSim parts kept or swapped. A pet's outfits take each kind of part its file holds for the new age and keep the others.
+// Nullopt for a pet with no part of the new age among them, or a teen becoming a young adult with no
+// young adult face. The parts of an age a file lacks are made first (see sim/young_adult_file.hpp).
 std::optional<AgeData> ageUp(const AgeData& old, std::uint32_t age, const std::vector<CatalogPart>& ownParts,
                              const OutfitCatalog& catalog, OutfitRandom& random);
 

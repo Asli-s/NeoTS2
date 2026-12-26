@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -39,6 +40,9 @@ struct NewCharacterFile {
 //
 // A Sim whose file can't be made is left out and the others are kept. A made Sim whose look or names in every
 // language aren't known can't be made.
+//
+// `grown` gives the bytes of a file made earlier for a Sim who has grown up since, which are then
+// written under the new file's name. With `only`, no other neighbor's file is made.
 struct NewCharacterFiles {
     std::vector<NewCharacterFile> files;
     // Every neighbor made this run that has a character file once the save is written: those in
@@ -50,10 +54,12 @@ struct NewCharacterFiles {
 };
 using MadeLookOf = std::function<const scene::MadeLook*(std::int16_t)>;
 using PetLookOf = std::function<const PetLook*(std::int16_t)>;
+using GrownFileOf = std::function<std::optional<std::vector<std::uint8_t>>(std::int16_t)>;
 NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& assets, const scene::BabyCatalog& catalog,
                                     const std::filesystem::path& hoodFolder, const scene::OutfitCatalog* outfits = nullptr,
                                     const MadeLookOf& madeLook = {}, bool laterAges = false,
-                                    const PetLookOf& petLook = {});
+                                    const PetLookOf& petLook = {}, const GrownFileOf& grown = {},
+                                    std::optional<std::int16_t> only = std::nullopt);
 
 bool isPet(const SavedNeighbor& neighbor);
 // A pet made or born this run.

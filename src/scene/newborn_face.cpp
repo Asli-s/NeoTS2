@@ -134,16 +134,21 @@ MeshEdit newbornFaceEdit(Assets& assets, std::shared_ptr<NewbornFaceData> data, 
 
 namespace {
 
-constexpr std::uint32_t kOwnShape = 1, kSurgeryShape = 2;
-
-std::optional<faceshape::FaceShape> readFaceShape(const std::filesystem::path& characterFile, std::uint32_t instance) {
+template <typename File>
+std::optional<faceshape::FaceShape> readFaceShape(const File& characterFile, SavedShape which) {
+    constexpr std::uint32_t kOwnShape = 1, kSurgeryShape = 2;
     try {
         dbpf::Package package{characterFile};
-        for (const auto& e : package.entries()) {
-            if (e.key.type == faceshape::kType && e.key.instance == instance) {
-                return faceshape::parse(package.read(e));
+        const auto read = [&](std::uint32_t instance) -> std::optional<faceshape::FaceShape> {
+            for (const auto& e : package.entries()) {
+                if (e.key.type == faceshape::kType && e.key.instance == instance) {
+                    return faceshape::parse(package.read(e));
+                }
             }
-        }
+            return std::nullopt;
+        };
+        auto shape = which == SavedShape::Worn ? read(kSurgeryShape) : std::nullopt;
+        return shape ? std::move(shape) : read(kOwnShape);
     } catch (const std::exception& ex) {
         diag::warnOnce(std::string("a Sim's face shape can't be read: ") + ex.what());
     }
@@ -152,13 +157,12 @@ std::optional<faceshape::FaceShape> readFaceShape(const std::filesystem::path& c
 
 } // namespace
 
-std::optional<faceshape::FaceShape> faceShapeOf(const std::filesystem::path& characterFile) {
-    return readFaceShape(characterFile, kOwnShape);
+std::optional<faceshape::FaceShape> faceShapeOf(const std::filesystem::path& characterFile, SavedShape which) {
+    return readFaceShape(characterFile, which);
 }
 
-std::optional<faceshape::FaceShape> wornFaceShapeOf(const std::filesystem::path& characterFile) {
-    auto shape = readFaceShape(characterFile, kSurgeryShape);
-    return shape ? std::move(shape) : readFaceShape(characterFile, kOwnShape);
+std::optional<faceshape::FaceShape> faceShapeOf(std::span<const std::uint8_t> characterFile, SavedShape which) {
+    return readFaceShape(characterFile, which);
 }
 
 } // namespace ts2::scene

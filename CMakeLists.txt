@@ -406,6 +406,7 @@ add_library(ts2sim
     src/sim/new_breed.cpp
     src/sim/pet_look_edit.cpp
     src/sim/sewn_outfit.cpp
+    src/sim/young_adult_file.cpp
     src/sim/pet_file.cpp
     src/sim/newborn_save.cpp
     src/sim/hood_save.cpp

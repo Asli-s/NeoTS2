@@ -127,4 +127,7 @@ dbpf::PackageImage madeCharacterPackage(scene::Assets& assets, const scene::Outf
 std::vector<std::uint8_t> reshapedCharacterFile(scene::Assets& assets, const scene::OutfitCatalog& catalog,
                                                 std::span<const std::uint8_t> characterFile, const MadeLookParts& parts);
 
+std::vector<std::uint8_t> agedCharacterFile(scene::Assets& assets, const scene::OutfitCatalog& catalog,
+                                            std::span<const std::uint8_t> characterFile, const MadeLookParts& parts);
+
 } // namespace ts2::sim

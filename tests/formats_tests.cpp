@@ -1369,6 +1369,13 @@ void businessPanelNumbers() {
     b.startPeriod();
     CHECK(b.periods.size() == 7 && b.mergedPeriods == 1 && ts2::business::panelProfitRange(b, 10) == 1000);
     CHECK(b.range(ts2::business::ProfitAndLoss::Total::Profit, 7).highest == std::numeric_limits<std::int32_t>::min());
+    ts2::business::Business crowded;
+    crowded.periods.resize(9);
+    for (auto& period : crowded.periods) {
+        period.add(1, 10);
+    }
+    crowded.startPeriod();
+    CHECK(crowded.periods.size() == 7 && crowded.mergedPeriods == 3 && crowded.periods.front().amount(1) == 40 && crowded.periods[1].amount(1) == 10);
     b.current().ranges[2] = {std::numeric_limits<std::int32_t>::min(), 0};  // a broken file
     CHECK(ts2::business::panelProfitRange(b, 10) == std::numeric_limits<std::int32_t>::max());
 

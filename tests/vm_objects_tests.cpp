@@ -5251,6 +5251,25 @@ void tripsOnVacationStayThere() {
     CHECK((placesFrom(40, query, true) == Places{{4, {41, 42}}}));
 }
 
+void householdsEndTheirVisitAsTheyLeave() {
+    const auto leaves = [](std::int32_t vacation, std::int32_t lot, std::int32_t to, bool marked, std::int32_t current) {
+        auto hood = hoodWithPlaces();
+        hood->familyVacationLots[6] = vacation;
+        hood->familyCurrentLots[6] = lot;
+        ts2::sim::World world;
+        world.setNeighborhood(hood);
+        world.setLotNumber(lot);
+        world.setLotFlags(lot, 0x40, true);
+        world.setLotTrip({true, true, 1, 10});
+        world.requestTravel(to, 1, 1, 0);
+        return ((world.lotChanges().at(lot).flagsSet & 0x40) != 0) == marked && world.familyLotIds(6)->current == current;
+    };
+    CHECK(leaves(0, 12, 10, false, 10));
+    CHECK(leaves(0, 12, 11, false, 10));
+    CHECK(leaves(40, 40, 41, true, 40));
+    CHECK(leaves(40, 40, 10, false, 40));
+}
+
 void gravesMoveToAnyNeighborhood() {
     ts2::sim::World::DestinationQuery query;
     query.family = 6;

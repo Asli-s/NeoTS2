@@ -31,7 +31,7 @@ void LotUi::fillBusinessPanel(BusinessPanel& panel, SeenBusiness& seen, LotLife&
     }
     const auto onLot = [&](std::int16_t neighbor) {
         const auto* person = world.find(world.neighborData(neighbor, 0).value_or(0));
-        return person != nullptr && person->tile.has_value();
+        return person != nullptr && !person->removed && person->x != ts2::sim::kOffLot && person->y != ts2::sim::kOffLot;
     };
     const bool customers = page == Page::Customers;
     std::vector<std::int16_t> neighbors;

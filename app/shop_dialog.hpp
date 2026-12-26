@@ -30,8 +30,7 @@ public:
         std::int32_t stock = 0, mostStock = 0;
         std::vector<Piece> cart;  // what the cart holds at first
         std::function<bool(const Piece&)> owned;
-        std::function<bool(const Piece&)> downloaded;
-        std::function<std::uint32_t(const Piece&)> product;  // the pack it came with, 1 the base game
+        std::function<std::uint32_t(const Piece&)> product;
         std::function<std::optional<ts2::tga::Pixels>(const Piece&)> pictureOf;
     };
     // The buyer's answer: what stays in the cart, or nothing at all for Cancel.

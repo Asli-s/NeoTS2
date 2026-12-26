@@ -398,10 +398,9 @@ void addFaceMeshOverlays(dbpf::PackageImage& package, const Bodies& bodies, std:
 
 using Bodies = std::unordered_map<dbpf::ResourceKey, std::vector<std::uint8_t>, dbpf::ResourceKeyHash>;
 
-// Makes the face part of `age` the file's first part, as it is the only one the rewrite keeps. Part 1
-// shares its resource list with the age data, so the list's first entries become that face's.
-void putFaceFirst(dbpf::PackageImage& package, Bodies& bodies, std::uint32_t age) {
-    constexpr dbpf::ResourceKey kFirstPart{kPartType, kOwnGroup, 1, 0}, kFirstList{kResourceListType, kOwnGroup, 1, 0};
+constexpr dbpf::ResourceKey kFirstPart{kPartType, kOwnGroup, 1, 0}, kFirstList{kResourceListType, kOwnGroup, 1, 0};
+
+dbpf::ResourceKey facePart(const Bodies& bodies, std::uint32_t age) {
     constexpr std::uint32_t kFaceParts = 2;
     const auto isFace = [&](const dbpf::ResourceKey& key) {
         const auto it = bodies.find(key);
@@ -413,7 +412,7 @@ void putFaceFirst(dbpf::PackageImage& package, Bodies& bodies, std::uint32_t age
         return propset::number(part, "age") == age && (!part.contains("parts") || propset::number(part, "parts") == kFaceParts);
     };
     if (isFace(kFirstPart)) {
-        return;
+        return kFirstPart;
     }
     std::optional<dbpf::ResourceKey> face;
     for (const auto& [key, bytes] : bodies) {
@@ -421,17 +420,29 @@ void putFaceFirst(dbpf::PackageImage& package, Bodies& bodies, std::uint32_t age
             face = key;
         }
     }
-    const auto first = bodies.find(kFirstPart), sharedList = bodies.find(kFirstList);
-    const auto faceList = face ? bodies.find({kResourceListType, kOwnGroup, face->instance, 0}) : bodies.end();
-    if (first == bodies.end() || sharedList == bodies.end() || faceList == bodies.end()) {
+    if (!face) {
         throw std::runtime_error("the character file has no face of the Sim's age");
+    }
+    return *face;
+}
+
+// Makes `face` the file's first part, as it is the only one the rewrite keeps. Part 1 shares its
+// resource list with the age data, so the list's first entries become that face's.
+void putFaceFirst(dbpf::PackageImage& package, Bodies& bodies, const dbpf::ResourceKey& face) {
+    if (face == kFirstPart) {
+        return;
+    }
+    const auto first = bodies.find(kFirstPart), sharedList = bodies.find(kFirstList);
+    const auto faceList = bodies.find({kResourceListType, kOwnGroup, face.instance, 0});
+    if (first == bodies.end() || sharedList == bodies.end() || faceList == bodies.end()) {
+        throw std::runtime_error("the character file's face has no resource list");
     }
     std::vector<dbpf::ResourceKey> keys;
     for (const auto& l : reflist::parse(sharedList->second)) {
         keys.push_back({l.type, l.group, l.instance, l.instanceHigh});
     }
     const auto links = reflist::parse(faceList->second);
-    const auto was = propset::parse(first->second), now = propset::parse(bodies.at(*face));
+    const auto was = propset::parse(first->second), now = propset::parse(bodies.at(face));
     for (const char* index : {"resourcekeyidx", "shapekeyidx"}) {
         const std::uint32_t at = propset::number(now, index);
         if (propset::number(was, index) != at || at >= links.size() || at >= keys.size()) {
@@ -439,11 +450,51 @@ void putFaceFirst(dbpf::PackageImage& package, Bodies& bodies, std::uint32_t age
         }
         keys[at] = {links[at].type, links[at].group, links[at].instance, links[at].instanceHigh};
     }
-    first->second = bodies.at(*face);
+    first->second = bodies.at(face);
     sharedList->second = resourceList(keys);
     for (auto& resource : package.resources) {
         if (resource.key == kFirstPart || resource.key == kFirstList) {
             resource = dbpf::storeResource(resource.key, bodies.at(resource.key));
+        }
+    }
+}
+
+std::optional<dbpf::ResourceKey> faceOverride(const Bodies& bodies, const dbpf::ResourceKey& face) {
+    const auto list = bodies.find({kResourceListType, kOwnGroup, face.instance, 0});
+    if (list == bodies.end()) {
+        return std::nullopt;
+    }
+    const auto part = propset::parse(bodies.at(face));
+    const auto links = reflist::parse(list->second);
+    const std::size_t overrides = std::min<std::size_t>(propset::number(part, "numoverrides"), part.size());
+    for (std::size_t i = 0; i < overrides; ++i) {
+        const std::string name = "override" + std::to_string(i);
+        const auto subset = part.find(name + "subset");
+        const std::uint32_t at = propset::number(part, name + "resourcekeyidx");
+        if (subset != part.end() && subset->second == "face" && at < links.size()) {
+            const dbpf::ResourceKey material{kMaterialType, kOwnGroup, links[at].instance, links[at].instanceHigh};
+            return bodies.contains(material) ? std::optional(material) : std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
+void dropOverrides(dbpf::PackageImage& package, Bodies& bodies) {
+    auto& part = bodies.at(kFirstPart);
+    auto properties = propset::readBinary(part);
+    if (!properties) {
+        throw std::runtime_error("the character file's face part isn't in binary form");
+    }
+    std::erase_if(*properties, [](const propset::Property& p) { return p.name.starts_with("override"); });
+    for (auto& p : *properties) {
+        if (p.name == "numoverrides") {
+            p.word = 0;
+        }
+    }
+    part = propset::writeBinary(*properties);
+    for (auto& resource : package.resources) {
+        if (resource.key == kFirstPart) {
+            resource = dbpf::storeResource(kFirstPart, part);
         }
     }
 }
@@ -474,7 +525,12 @@ std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFil
     }
     const std::uint32_t age = propset::number(propset::parse(*aged), "age");
     // Only the face part of the Sim's age stays. Its mesh overlays are written again after it.
-    putFaceFirst(package, bodies, age);
+    const dbpf::ResourceKey ownFace = facePart(bodies, age);
+    const auto override = faceOverride(bodies, ownFace);
+    putFaceFirst(package, bodies, ownFace);
+    if (override) {
+        dropOverrides(package, bodies);
+    }
     const std::vector<std::uint32_t> kept{1};
     // What the kept parts lead to stays too: their resource lists' models, the models' shapes, the
     // shapes' geometry nodes and materials, and the materials' textures the file holds.
@@ -529,7 +585,8 @@ std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFil
     if (!faceShape) {
         throw std::runtime_error("the character file's face has no face material");
     }
-    const dbpf::ResourceKey oldMaterialKey = ownKey(kMaterialType, faceMaterial + "_txmt");
+    const dbpf::ResourceKey modelMaterialKey = ownKey(kMaterialType, faceMaterial + "_txmt");
+    const dbpf::ResourceKey oldMaterialKey = override.value_or(modelMaterialKey);
     const scenegraph::Material oldMaterial = scenegraph::parseMaterial(*body(oldMaterialKey));
     const auto param = [&](const char* name) {
         const auto it = oldMaterial.properties.find(name);
@@ -576,6 +633,7 @@ std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFil
         }
     }
     keep.erase(oldMaterialKey);
+    keep.erase(modelMaterialKey);
     keep.insert(materialKey);
     dbpf::removeResources(package, [&](const dbpf::ResourceKey& key) {
         return std::find(kRebuiltTypes.begin(), kRebuiltTypes.end(), key.type) != kRebuiltTypes.end() && !keep.contains(key);

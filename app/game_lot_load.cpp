@@ -749,6 +749,7 @@ void Game::startLotLife() {
         stepTaken_ = true;
         lotLife_ = std::make_unique<app::LotLife>(std::move(*loaded), *assets_.get(), lotRouteModels_);
         lotLife_->loadSimsInBackground(install_, openFolder_.parent_path().parent_path() / "PetBreeds");
+        lotLife_->setNeighborhoodFolder(openFolder_);
         lotLife_->setDownloads(openFolder_.parent_path().parent_path() / "Downloads");
         ts2::sim::setLimitsForLot(cheats_, lotLife_->simulation().world().lotType());
         lotUi_.setFreeWill(lotLife_->simulation().globals()[ts2::sim::global::kFreeWill] != 0);

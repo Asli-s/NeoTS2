@@ -36,11 +36,12 @@ using StartedAt = std::function<std::optional<ts2::scene::Transform>(const std::
 // from 0 to 1 from the walk's start. A locomotion clip turns from `frameHeading` to its base heading.
 // Any other clip with a root joint plays where the Sim stood as it started (`startedAt`), as the game
 // places clips. A walk that has handed back (`endedWalk`) plays out under what follows at `endedPlace`.
+// `walkMs` and `endedWalkMs` are when the two walks started, which orders clips of one layer.
 void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, const std::optional<ts2::sim::PlayingAnimation>& own,
                const std::optional<ts2::sim::PlayingAnimation>& previous, float frameHeading, ts2::scene::AnimationLibrary& animations,
                const std::vector<ts2::sim::WalkPose>* walk = nullptr, float walkFade = 1, float walkStartHeading = 0,
                const std::vector<ts2::sim::WalkPose>* endedWalk = nullptr, float endedHeading = 0, const StartedAt& startedAt = {},
-               const std::optional<ts2::scene::Transform>& endedPlace = std::nullopt);
+               const std::optional<ts2::scene::Transform>& endedPlace = std::nullopt, double walkMs = 0, double endedWalkMs = 0);
 
 // A stopped walk that settled at `settledMs` (see SimObject::walkSettledMs): the pose the Sim
 // was in fades out, held where it stood then (`at`), while the walk pose fades in and out. `lines`

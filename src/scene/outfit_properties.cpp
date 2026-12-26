@@ -100,8 +100,26 @@ std::optional<std::pair<Properties, std::vector<sg::Link>>> part(Assets& assets,
     }
 }
 
-// The material of the "face" mesh group of a part's model. Empty when it has none.
 std::string faceMaterial(Assets& assets, const Properties& props, const std::vector<sg::Link>& links) {
+    const std::size_t overrides = std::min<std::size_t>(number(props, "numoverrides"), props.size());
+    for (std::size_t i = 0; i < overrides; ++i) {
+        const std::string name = "override" + std::to_string(i);
+        const auto subset = props.find(name + "subset");
+        const std::uint32_t at = number(props, name + "resourcekeyidx");
+        const auto own = subset != props.end() && subset->second == "face" && at < links.size() ? assets.byKey(links[at]) : std::nullopt;
+        if (!own) {
+            continue;
+        }
+        try {
+            std::string material = sg::parseMaterial(*own).name;
+            if (material.ends_with("_txmt")) {
+                material.resize(material.size() - 5);
+            }
+            return material;
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("outfits: a face part's own material that can't be read is passed over: ") + ex.what());
+        }
+    }
     const std::uint32_t resource = number(props, "resourcekeyidx");
     const auto cres = resource < links.size() ? assets.byKey(links[resource]) : std::nullopt;
     if (!cres) {

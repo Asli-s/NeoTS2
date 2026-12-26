@@ -73,8 +73,7 @@ ShopDialog::Goods Game::shopGoods(const ts2::sim::World::BuyClothesRequest& aske
     goods.owned = [this, family = buyer.family](const ShopDialog::Piece& piece) {
         return lotLife_->simulation().world().familyWardrobeHas(family, piece);
     };
-    goods.downloaded = [this](const ShopDialog::Piece& piece) { return lotLife_->downloadedPart(piece); };
-    goods.product = [this](const ShopDialog::Piece& piece) { return lotLife_->pieceProduct(piece); };
+    goods.product = [this](const ShopDialog::Piece& piece) { return lotLife_->pieceMark(piece); };
     return goods;
 }
 
