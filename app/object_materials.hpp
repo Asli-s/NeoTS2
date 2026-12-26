@@ -155,6 +155,9 @@ public:
     // The scene's material of that name, added from the game's files on first use. -1 when the
     // game has no such material.
     int material(const std::string& name, ts2::scene::Scene& scene);
+    // The material `object` shows now on the first part of its scene mesh, -1 for a mesh with no parts.
+    int firstMaterial(const ts2::sim::SimObject& object, int mesh, const std::vector<ts2::scenegraph::MaterialOverride>& saved,
+                      ts2::scene::Scene& scene);
 
 private:
     std::optional<ts2::sim::SnowReach> snowReach_;

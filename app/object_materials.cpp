@@ -55,11 +55,20 @@ void ObjectMaterials::update(ts2::sim::World& world, ts2::scene::Scene& scene) {
         }
         versions_[placed.object] = object->materialVersion;
         const int mesh = scene.instances[placed.instance].mesh;
-        if (mesh < 0 || static_cast<std::size_t>(mesh) >= scene.meshes.size()) {
+        // A laid rug is laid again in its new colour instead (see LotLife::relayRug).
+        if (mesh < 0 || static_cast<std::size_t>(mesh) >= scene.meshes.size() || scene.meshes[static_cast<std::size_t>(mesh)].name.ends_with(" rug")) {
             continue;
         }
         changed_.emplace_back(placed.instance, materialsOf(*object, scene.meshes[static_cast<std::size_t>(mesh)], placed.overrides, scene));
     }
+}
+
+int ObjectMaterials::firstMaterial(const ts2::sim::SimObject& object, int mesh, const std::vector<ts2::scenegraph::MaterialOverride>& saved,
+                                   ts2::scene::Scene& scene) {
+    if (mesh < 0 || static_cast<std::size_t>(mesh) >= scene.meshes.size() || scene.meshes[static_cast<std::size_t>(mesh)].primitives.empty()) {
+        return -1;
+    }
+    return materialsOf(object, scene.meshes[static_cast<std::size_t>(mesh)], saved, scene).front();
 }
 
 // The mesh's own materials, then each change in order on the primitives of its mesh group (all of

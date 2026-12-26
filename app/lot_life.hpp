@@ -1413,6 +1413,7 @@ private:
         ObjectPlace place;
         bool known = false;
         bool again = false;  // placed again though it hasn't moved, as the water under it did
+        std::uint32_t materials = 0;  // its materialVersion then
     };
     std::vector<KnownPlace> objectPlaces_;
     // The world's objects version when the created objects were last looked for (see addCreatedObjects).
@@ -1644,12 +1645,12 @@ private:
     bool toolTilesChanged_ = false;
     void placeToolTiles(ts2::scene::Scene& scene);
     std::vector<std::size_t> changedMeshes_;
-    // Each rug instance's meshes (see relayRug): its texinfo model (-1 for none), its texture's
-    // material and its own model, found once for the object and model it draws.
+    // Each rug instance's meshes (see relayRug): its texinfo model (-1 for none) and
+    // its own model, found once for the object and model it draws.
     struct RugParts {
         std::uint32_t object = 0;
         std::string model;
-        int texinfo = -1, texture = -1, own = -1;
+        int texinfo = -1, own = -1;
         int laid = -1;  // the mesh made for it when it was first laid
     };
     std::map<std::size_t, RugParts> rugParts_;

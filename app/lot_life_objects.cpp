@@ -173,16 +173,19 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
         }
         KnownPlace& last = objectPlaces_[placed.object];
         const bool containerMoved = !now.gone && now.container > 0 && movedContainers.contains(static_cast<std::uint32_t>(now.container));
-        const bool selfMoved = firstPass && last.known && (last.again || !(last.place == now));
+        const std::uint32_t materials = object != nullptr ? object->materialVersion : 0;
+        const bool rugRecoloured = last.materials != materials && object != nullptr && object->definition.field(ts2::objd::field::kType) == ts2::scene::kRugType;
+        const bool selfMoved = firstPass && last.known && (last.again || rugRecoloured || !(last.place == now));
         holesDue_ = holesDue_ || selfMoved || !last.known;
         if (!selfMoved && !containerMoved) {
             if (firstPass) {
-                last = {now, true};
+                last = {now, true, false, materials};
             }
             continue;
         }
         last.place = now;
         last.again = false;
+        last.materials = materials;
         placedNow.insert(placed.object);
         for (auto& actor : scene.actors) {
             std::erase_if(actor.held, [&](const ts2::scene::Actor::Held& h) { return h.instance == placed.instance; });
@@ -485,13 +488,9 @@ void LotLife::relayRug(ts2::scene::Scene& scene, const ts2::scene::PlacedObject&
     }
     auto& parts = rugParts_[placed.instance];
     if (parts.object != placed.object || parts.model != placed.model) {
-        parts = {placed.object, placed.model, -1, -1, -1};
+        parts = {placed.object, placed.model};
         parts.own = objectMaterials_.model(placed.model, placed.overrides, scene);
         parts.texinfo = objectMaterials_.model(placed.model + "texinfo", placed.overrides, scene);
-        if (parts.own >= 0 && static_cast<std::size_t>(parts.own) < scene.meshes.size() &&
-            !scene.meshes[static_cast<std::size_t>(parts.own)].primitives.empty()) {
-            parts.texture = scene.meshes[static_cast<std::size_t>(parts.own)].primitives.front().material;
-        }
     }
     if (parts.texinfo < 0) {
         return;
@@ -505,6 +504,7 @@ void LotLife::relayRug(ts2::scene::Scene& scene, const ts2::scene::PlacedObject&
     if (handHeldParts_.contains(object.id) && parts.own >= 0) {
         if (instance.mesh != parts.own) {
             ts2::scene::liftRug(instance, parts.own);
+            objectMaterials_.showAgain(object.id);
             changedInstances_.push_back(placed.instance);
         }
         return;
@@ -513,7 +513,8 @@ void LotLife::relayRug(ts2::scene::Scene& scene, const ts2::scene::PlacedObject&
     if (laid) {
         instance.mesh = parts.laid;
     }
-    if (!ts2::scene::layRug(scene, instance, parts.texinfo, parts.texture, parts.own, inLot, laid, ts2::scene::showsOwnColor(object.definition))) {
+    const int texture = objectMaterials_.firstMaterial(object, parts.own, placed.overrides, scene);
+    if (!ts2::scene::layRug(scene, instance, parts.texinfo, texture, parts.own, inLot, laid, ts2::scene::showsOwnColor(object.definition))) {
         return;
     }
     if (laid) {
