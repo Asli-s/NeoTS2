@@ -79,6 +79,7 @@
 #include "sim/lot_simulation.hpp"
 #include "sim/lot_value.hpp"
 #include "sim/lot_world.hpp"
+#include "sim/move_in_rules.hpp"
 #include "sim/pie_menu.hpp"
 #include "sim/type_signature.hpp"
 #include "sim/vm.hpp"
@@ -2085,6 +2086,13 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
         }
         if (const auto travel = world.takeTravel()) {
             std::printf("tick %zu: travel to lot %d of neighborhood %d, flags 0x%X\n", tick, travel->lot, travel->neighborhood, travel->flags);
+            if (saveFolder) {
+                constexpr std::uint32_t kSavesFlag = 0x800;
+                if ((travel->flags & kSavesFlag) != 0) {
+                    sim.tellSaving(travel->flags, 0);
+                }
+                break;
+            }
         }
         if (const auto* asked = world.messageAsked()) {
             std::printf("tick %zu: message box for %d (picture: neighbor %d, type 0x%08X): [%s] %s", tick, asked->asker, asked->pictureNeighbor,
@@ -4414,6 +4422,41 @@ int checkMoveLot(const char* installPath, const char* before, const char* after,
     }
     std::printf("lot %d moved: %d resources the same, %d differ\n", lot, same, differ);
     return differ == 0 ? 0 : 1;
+}
+
+// Gives `family` an apartment of its own in `building` as moving in there does. Changes the
+// neighborhood package and writes the apartment's lot package.
+int makeApartment(const char* hoodPackage, std::int32_t building, std::int32_t lot, std::uint32_t family, const char* buildingPackage,
+                  const char* lotPackage) {
+    const auto read = [](const char* path) {
+        std::ifstream in(std::filesystem::path(path), std::ios::binary);
+        return ts2::dbpf::readImage(std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()));
+    };
+    const auto write = [](const char* path, const ts2::dbpf::PackageImage& image) {
+        const auto bytes = ts2::dbpf::writeImage(image);
+        std::ofstream(std::filesystem::path(path), std::ios::binary)
+            .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    ts2::dbpf::PackageImage package = read(hoodPackage);
+    std::string why;
+    auto hood = ts2::sim::readMoveHood(package, why);
+    std::optional<std::int32_t> replaced;
+    if (hood) {
+        why = ts2::sim::addApartment(*hood, building, lot, family, replaced);
+    }
+    if (why.empty()) {
+        ts2::sim::writeMoveHood(*hood, package);
+        why = ts2::sim::writeNewLots(*hood, package);
+    }
+    if (!why.empty() || replaced) {
+        std::fprintf(stderr, "the apartment can't be made: %s\n", replaced ? "the family left one behind" : why.c_str());
+        return 1;
+    }
+    ts2::dbpf::PackageImage own = read(buildingPackage);
+    ts2::sim::describeApartment(own, hood->lots.at(lot).own);
+    write(hoodPackage, package);
+    write(lotPackage, own);
+    return 0;
 }
 
 // Builds a never-entered lot from its template as the game does on first entry and compares the
@@ -6959,6 +7002,10 @@ int main(int argc, char** argv) {
         if (mode == "--check-bulldoze" && argc >= 6) {
             // simrun <install> --check-bulldoze <neighborhood package before> <the game's after> <lot id>
             return checkBulldoze(argv[3], argv[4], static_cast<std::int16_t>(std::stoi(argv[5], nullptr, 0)));
+        }
+        if (mode == "--make-apartment" && argc >= 9) {
+            // simrun <install> --make-apartment <neighborhood package> <building> <new lot id> <family> <building's package> <new package>
+            return makeApartment(argv[3], std::stoi(argv[4]), std::stoi(argv[5]), static_cast<std::uint32_t>(std::stoul(argv[6])), argv[7], argv[8]);
         }
         if (mode == "--check-move-lot" && argc >= 9) {
             // simrun <install> --check-move-lot <neighborhood package before> <the game's after> <lot id> <x> <y> <facing> [dump file]

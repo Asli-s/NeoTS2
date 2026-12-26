@@ -1,5 +1,7 @@
 #include "sim/move_in_rules.hpp"
 
+#include "formats/qfs.hpp"
+
 #include <algorithm>
 #include <format>
 #include <utility>
@@ -8,7 +10,7 @@ namespace ts2::sim {
 
 namespace {
 
-constexpr std::uint32_t kFlagApartment = 0x10, kFlagChanged = 0x20;
+constexpr std::uint32_t kFlagChanged = 0x20;
 
 MoveInRefusal joinRefusal(const LivingThere& there, const HouseholdCount& moving, const HouseholdLimits& limits) {
     switch (combineRefusal(there.count, moving, there.away, limits)) {
@@ -74,6 +76,23 @@ MoveInRefusal moveInRefusal(const MoveInLot& lot, const HouseholdCount& moving, 
     return *lot.value > funds ? MoveInRefusal::CannotAfford : MoveInRefusal::None;
 }
 
+void describeApartment(dbpf::PackageImage& lot, const nhood::LotInfoRecord& own) {
+    for (dbpf::StoredResource& resource : lot.resources) {
+        if (resource.key.type != nhood::kLotInfoType) {
+            continue;
+        }
+        if (auto info = nhood::readLotInfo(resource.compressed ? qfs::decompress(resource.bytes) : resource.bytes)) {
+            info->type = own.type;
+            info->flags = own.flags;
+            info->name = own.name;
+            info->description = own.description;
+            resource = dbpf::storeResource(resource.key, nhood::writeLotInfo(*info));
+        }
+    }
+}
+
+std::string apartmentName(const std::string& building, std::uint32_t family) { return std::format("{} {}", building, family); }
+
 std::string addApartment(MoveHood& hood, std::int32_t building, std::int32_t id, std::uint32_t family, std::optional<std::int32_t>& replaced) {
     replaced.reset();
     const auto found = hood.lots.find(building);
@@ -84,11 +103,11 @@ std::string addApartment(MoveHood& hood, std::int32_t building, std::int32_t id,
         return "the new apartment has no free lot id";
     }
     nhood::LotDescriptionRecord apartment = found->second;
-    apartment.own.name = std::format("{} {}", found->second.own.name, family);
+    apartment.own.name = apartmentName(found->second.own.name, family);
     // The text the original gives every apartment.
     apartment.own.description = "Does this string actually show up anywhere???";
     apartment.own.type = lot_type::kApartment;
-    apartment.own.flags |= kFlagApartment | kFlagChanged;
+    apartment.own.flags |= nhood::kApartmentFlag | kFlagChanged;
     apartment.id = id;
     apartment.value1 = building;
     apartment.entries.clear();

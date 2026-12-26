@@ -207,9 +207,10 @@ std::uint32_t Game::makeApartment(std::uint32_t building, std::uint32_t family) 
         if (why = ts2::sim::writeNewLots(*hood, package); !why.empty()) {
             throw std::runtime_error(why);
         }
+        ts2::dbpf::PackageImage lot = readPackage(lotFileOf(openFolder_, static_cast<std::int32_t>(building)));
+        ts2::sim::describeApartment(lot, hood->lots.at(*id).own);
         ts2::content::SaveWriter writer(*options_.lock);
-        writer.add(lotFileOf(openFolder_, *id), ts2::dbpf::writeImage(readPackage(lotFileOf(openFolder_, static_cast<std::int32_t>(building)))),
-                   ts2::content::SaveTarget::Create);
+        writer.add(lotFileOf(openFolder_, *id), ts2::dbpf::writeImage(lot), ts2::content::SaveTarget::Create);
         writer.add(openPackage_, ts2::dbpf::writeImage(package), ts2::content::SaveTarget::Replace);
         if (replaced && std::filesystem::exists(lotFileOf(openFolder_, *replaced))) {
             writer.remove(lotFileOf(openFolder_, *replaced));

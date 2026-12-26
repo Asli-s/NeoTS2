@@ -67,4 +67,8 @@ ApartmentChoice apartmentChoice(const MoveInLot& lot, const HouseholdCount& movi
 // unchanged.
 std::string addApartment(MoveHood& hood, std::int32_t building, std::int32_t id, std::uint32_t family, std::optional<std::int32_t>& replaced);
 
+std::string apartmentName(const std::string& building, std::uint32_t family);
+
+void describeApartment(dbpf::PackageImage& lot, const nhood::LotInfoRecord& own);
+
 } // namespace ts2::sim

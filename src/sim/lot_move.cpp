@@ -21,9 +21,6 @@ using movedetail::Vertex;
 namespace {
 
 constexpr float kTile = 10.0f;
-// The flag of an apartment's own lot standing in its building, left out of the neighborhood's lot
-// lookups.
-constexpr std::uint32_t kTenantLot = 0x10;
 // What the drop sets on a moved lot (0x100, which brings 0x20 with it) and clears (1).
 constexpr std::uint32_t kMovedFlags = 0x120, kClearedFlags = 0x1;
 // Heights closer than this count as the same.
@@ -193,7 +190,7 @@ TileRect Ground::lotRect(std::int32_t lot) const {
 
 std::int32_t Ground::lotAt(const TileRect& rect) const {
     for (const auto& [id, d] : hood_.lots) {
-        if (id != 0 && (d.own.flags & kTenantLot) == 0 && overlaps(lotRect(id), rect)) {
+        if (id != 0 && (d.own.flags & nhood::kApartmentFlag) == 0 && overlaps(lotRect(id), rect)) {
             return id;
         }
     }
@@ -203,7 +200,7 @@ std::int32_t Ground::lotAt(const TileRect& rect) const {
 std::vector<std::int32_t> Ground::lotsIn(const TileRect& rect) const {
     std::vector<std::int32_t> out;
     for (const auto& [id, d] : hood_.lots) {
-        if (id != 0 && (d.own.flags & kTenantLot) == 0 && overlaps(lotRect(id), rect)) {
+        if (id != 0 && (d.own.flags & nhood::kApartmentFlag) == 0 && overlaps(lotRect(id), rect)) {
             out.push_back(id);
         }
     }
@@ -310,6 +307,7 @@ std::optional<MoveHood> readMoveHood(const dbpf::PackageImage& hood, std::string
                 why = "a lot's description is of a version NeoTS2 can't write";
                 return std::nullopt;
             }
+            nhood::correctApartment(read->value1 != 0, read->own.type, read->own.flags);
             out.lots[read->id] = std::move(*read);
         }
     }

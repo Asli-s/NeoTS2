@@ -58,6 +58,11 @@ struct LotDescription {
 };
 
 constexpr std::uint32_t kLotDescriptionType = 0x0BF999E7;
+constexpr std::uint32_t kApartmentFlag = 0x10;
+
+// Only an apartment names a building. Versions up to 0.4.5 saved the apartments they made as
+// buildings themselves, which lost the household its lease.
+void correctApartment(bool namesBuilding, std::uint8_t& type, std::uint32_t& flags);
 
 LotDescription parseLotDescription(std::span<const std::uint8_t> data);
 

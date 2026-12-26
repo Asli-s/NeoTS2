@@ -467,6 +467,13 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         if (number && loaded.lotTypes.contains(*number)) {
             world_.setLotType(loaded.lotTypes.at(*number));
             vm_.globals[kLotTypeGlobal] = static_cast<std::int16_t>(loaded.lotTypes.at(*number));
+            // Versions up to 0.4.5 left the building's type in an apartment's own package. The next save
+            // corrects it.
+            constexpr std::uint8_t kApartment = 9;
+            if (world_.lotType() == kApartment) {
+                world_.changeLotType(*number, kApartment);
+                world_.setLotFlags(*number, nhood::kApartmentFlag, true);
+            }
         }
         // Global 9, Current Family, is the lot's household (see World::lotHousehold), or 0, whatever
         // the lot saved. The lot's scripts make that family's missing Sims as it loads, so a stale value

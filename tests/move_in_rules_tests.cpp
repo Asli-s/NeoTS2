@@ -1,5 +1,6 @@
 #include "test_support.hpp"
 
+#include "formats/qfs.hpp"
 #include "sim/move_in_rules.hpp"
 
 namespace {
@@ -94,6 +95,20 @@ void apartmentsAreMadeFromTheirBuilding() {
     CHECK(made.id == 160 && made.value1 == 44 && made.entries.empty());
     CHECK(made.own.type == 9 && made.own.flags == 0x1133 && made.own.name == "Main Street Mobile Homes 5");
     CHECK(hood.lots.at(44).own.flags == 0x1123);
+    ts2::dbpf::PackageImage lot;
+    ts2::nhood::LotInfoRecord copied = hood.lots.at(44).own;
+    copied.header[0] = 'x';
+    lot.resources.push_back(ts2::dbpf::storeResource({ts2::nhood::kLotInfoType, 0xFFFFFFFF, 0, 0}, ts2::nhood::writeLotInfo(copied)));
+    describeApartment(lot, made.own);
+    const auto& stored = lot.resources[0];
+    const auto info = ts2::nhood::readLotInfo(stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes);
+    CHECK(info && info->type == 9 && info->flags == 0x1133 && info->name == made.own.name && info->header[0] == 'x');
+    ts2::nhood::LotDescriptionRecord wrong = made;
+    wrong.own.type = 8;
+    wrong.own.flags = 0x1123;
+    const auto corrected = ts2::nhood::parseLotDescription(ts2::nhood::writeLotDescriptionRecord(wrong));
+    CHECK(corrected.type == 9 && corrected.flags == 0x1133);
+    CHECK(ts2::nhood::parseLotDescription(ts2::nhood::writeLotDescriptionRecord(hood.lots.at(44))).type == 8);
     CHECK(hood.lots.at(44).entries.size() == 2 && hood.lots.at(44).entries[1] == (std::array<std::uint32_t, 4>{160, 5, 0, 0}));
     CHECK(hood.newLots == std::set<std::int32_t>{160} && hood.changedLots == std::set<std::int32_t>{44});
     CHECK(addApartment(hood, 44, 161, 7, replaced).empty());

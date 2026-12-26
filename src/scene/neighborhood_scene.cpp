@@ -516,10 +516,8 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     for (const auto& lot : lots) {
         stats.lotFootprints.push_back(lotFootprint(lot));
         lotTypes.push_back(lot.type);
-        // An apartment's own lot (description flag 0x10) shows no imposter: its building's stands there.
-        constexpr std::uint32_t kApartmentFlag = 0x10;
         const auto file = neighborhood / "Lots" / (hood + "_Lot" + std::to_string(lot.id) + ".package");
-        if ((lot.flags & kApartmentFlag) != 0 || !std::filesystem::is_regular_file(file)) {
+        if ((lot.flags & nhood::kApartmentFlag) != 0 || !std::filesystem::is_regular_file(file)) {
             continue;
         }
         try {
@@ -777,9 +775,8 @@ AddedLot addPlacedLot(SceneBuilder& builder, PaintedTerrain& parts, const Painte
     auto& f = added.footprint;
     std::vector<ImposterObject> objects;
     // An apartment's own lot shows no imposter, as in addNeighborhood.
-    constexpr std::uint32_t kApartmentFlag = 0x10;
     std::map<std::uint8_t, int> placeholderMaterials, highlightMaterials;
-    if ((lot.flags & kApartmentFlag) == 0 && std::filesystem::is_regular_file(file)) {
+    if ((lot.flags & nhood::kApartmentFlag) == 0 && std::filesystem::is_regular_file(file)) {
         try {
             float top = -std::numeric_limits<float>::infinity();
             if (addImposter(parts, file, lot, imposterZOffset, warnings, &top, nullptr, &objects)) {

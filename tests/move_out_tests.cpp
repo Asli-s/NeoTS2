@@ -35,12 +35,13 @@ void putHousehold(dbpf::PackageImage& hood, std::uint32_t id, std::int32_t home,
     put(hood, fami::kType, id, fami::write(family));
 }
 
-void putLot(dbpf::PackageImage& hood, std::int32_t id, std::uint8_t type, std::vector<std::array<std::uint32_t, 4>> tenants = {}) {
+void putLot(dbpf::PackageImage& hood, std::int32_t id, std::uint8_t type, std::vector<std::array<std::uint32_t, 4>> tenants = {}, std::int32_t building = 0) {
     nhood::LotDescriptionRecord lot;
     lot.id = id;
     lot.own.type = type;
     lot.own.name = "Lot";
     lot.owner = 11;
+    lot.value1 = building;
     lot.entries = std::move(tenants);
     put(hood, nhood::kLotDescriptionType, static_cast<std::uint32_t>(id), nhood::writeLotDescriptionRecord(lot));
 }
@@ -95,6 +96,12 @@ void anApartmentGivesItsDepositBack() {
     CHECK(fami::parse(body(hood, fami::kType, 3)).funds == 11250);
     const auto building = lotOf(hood, 8);
     CHECK(building.entries.size() == 1 && building.entries[0][0] == 10 && (building.own.flags & 0x20) != 0);
+
+    putHousehold(hood, 5, 12, 1000);
+    putLot(hood, 12, 8, {}, 8);
+    CHECK(sim::emptyHome(hood, {5, 12, 9, 0, 8}));
+    const auto left = lotOf(hood, 12);
+    CHECK(left.own.type == 9 && (left.own.flags & 0x10) != 0 && left.own.name == "Lot 5");
 }
 
 void aGreekHouseLosesItsMembers() {

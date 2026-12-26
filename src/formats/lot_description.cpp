@@ -49,6 +49,14 @@ std::map<std::int16_t, std::int16_t> roomLightPercents(std::span<const std::uint
 
 } // namespace
 
+void correctApartment(bool namesBuilding, std::uint8_t& type, std::uint32_t& flags) {
+    constexpr std::uint8_t kBuilding = 8, kApartment = 9;
+    if (namesBuilding && type == kBuilding) {
+        type = kApartment;
+        flags |= kApartmentFlag;
+    }
+}
+
 LotDescription parseLotDescription(std::span<const std::uint8_t> data) {
     BinaryReader r(data);
     LotDescription out;
@@ -128,6 +136,7 @@ LotDescription parseLotDescription(std::span<const std::uint8_t> data) {
             out.building = 0;
             out.tenants.clear();
         }
+        correctApartment(out.building != 0, out.type, out.flags);
         out.roomLightPercents = roomLightPercents(data);
     }
     return out;

@@ -127,10 +127,20 @@ bool emptyHome(dbpf::PackageImage& hood, const MoveOut& out) {
     if (marked && out.lotType == lot_type::kGreekHouse) {
         edit(out.home, [](nhood::LotDescriptionRecord& lot) { lot.own.type = 0; });
     }
+    std::string buildingName;
     const bool building = edit(out.building, [&](nhood::LotDescriptionRecord& lot) {
+        buildingName = lot.own.name;
         std::erase_if(lot.entries, [&](const auto& tenant) { return tenant[0] == static_cast<std::uint32_t>(out.home); });
         lot.own.flags |= kChanged;
     });
+    if (building && marked) {
+        edit(out.home, [&](nhood::LotDescriptionRecord& lot) {
+            nhood::correctApartment(lot.value1 != 0, lot.own.type, lot.own.flags);
+            if (lot.own.type == lot_type::kApartment && lot.own.name == buildingName) {
+                lot.own.name = apartmentName(buildingName, out.family);
+            }
+        });
+    }
     return marked || building;
 }
 
