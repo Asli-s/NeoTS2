@@ -9,6 +9,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ts2::scene {
@@ -35,6 +36,10 @@ struct CatalogPart {
     std::uint32_t download = 0;
 };
 
+bool madeByPlayer(std::string_view creator);
+
+std::uint32_t markedProduct(const CatalogPart& part);
+
 // One age band of a face slider (face modifier). The records of one family are one slider.
 struct FaceSlider {
     scenegraph::Link key;
@@ -44,6 +49,8 @@ struct FaceSlider {
     // The value's range, and how far a value of 1 moves the face on each side of 0.
     float negativeLimit = -1.5f, positiveLimit = 1.5f, negativeScale = 1.0f, positiveScale = 1.0f;
     std::array<std::uint32_t, 2> images{};
+    int validRange = 3;
+    std::uint32_t parts = 0;
     // The age and gender flags of the face its offsets were made from, 0 for the Sim's own.
     std::uint32_t compareAge = 0, compareGender = 0;
 };

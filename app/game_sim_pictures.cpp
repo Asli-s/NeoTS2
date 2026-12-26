@@ -91,19 +91,22 @@ void Game::updateChangeAppearance() {
         source.hairsOf = [this, shared](const std::string& tone, bool onlyTone, std::uint32_t category) {
             return lotLife_->appearanceHairs(*shared, tone, onlyTone, category);
         };
+        source.product = [this](const auto& hair) { return lotLife_->pieceMark(hair); };
         source.pictureOf = [this, age = offered.age, gender = offered.gender](const auto& hair) { return drawHairPicture(age, gender, hair); };
         source.toneOf = [this](const auto& hair) { return lotLife_->hairTone(hair); };
         source.outfitHair = [this, shared](const auto& hair, std::uint32_t category, const std::string& tone, bool customTones) {
             return lotLife_->outfitHair(*shared, hair, category, tone, customTones);
         };
         source.hasOutfit = outfitsWithClothes(offered);
+        constexpr std::uint32_t kElder = 0x10;
+        const bool elder = (offered.age & kElder) != 0;
+        source.elder = elder;
         source.simView = [this, shared](const ts2::scene::AppearanceLook& look, unsigned width, unsigned height, float turn) {
             return drawSimView(*shared, look, width, height, turn);
         };
         app::OverlayRows::Source overlays = overlaySource(shared);
-        constexpr std::uint32_t kElder = 0x10;
         changeAppearance_.setOverlays(screen_, std::move(overlays), lotLife_->appearanceWornOverlays(offered),
-                                      LotLife::facialHairTone(offered), (offered.age & kElder) != 0);
+                                      LotLife::facialHairTone(offered), elder);
         changeAppearance_.setJewelry(jewelrySource(shared), ts2::scene::jewelryLists(offered.data));
         changeAppearance_.setHairs(screen_, offered.tone, offered.slots, std::move(source));
         changeAppearance_.setTabs(screen_, lotLife_->appearanceTabs(offered));
@@ -310,7 +313,7 @@ void Game::updatePieHead() {
 }
 
 std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link& piece)> Game::clothingPictures(std::uint32_t age, std::uint32_t gender) {
-    auto casPictures = std::make_shared<CasPictureCache>(openFolder_.parent_path().parent_path() / "Thumbnails" / "CASThumbnails.package");
+    auto casPictures = casPictureCache(openFolder_);
     return [this, age, gender, casPictures](const ts2::scenegraph::Link& piece) -> std::optional<ts2::tga::Pixels> {
         if (!lotLife_) {
             return std::nullopt;

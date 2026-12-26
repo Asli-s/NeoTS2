@@ -1805,6 +1805,10 @@ void headBinListsFittingTemplates() {
     CHECK(headBinTemplates(bins, 8, 2, "00000004000000000000000000000000").size() == 3);
     bins.collections[2].flags = 13;
     CHECK(headBinTemplates(bins, 8, 2, tone).size() == 2);
+    bins.templates[2].skinTone.clear();
+    CHECK(headBinTemplates(bins, 8, 2, tone).size() == 3 && headBinTemplates(bins, 0x40, 2, tone).empty());
+    bins.templates[0].age = 0x40;
+    CHECK(headBinTemplates(bins, 0x40, 2, tone).size() == 1);
 }
 
 // An elder keeps its own hair colour when the head's is grey, and a random face drops the face shape.

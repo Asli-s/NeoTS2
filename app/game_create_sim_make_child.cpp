@@ -20,7 +20,7 @@ using ts2::sim::CreateSimEvent;
 using View = CreateSimMakeChild::View;
 
 constexpr std::uint32_t kAdult = 0x08, kFemale = 1, kMale = 2;
-constexpr std::uint32_t kAgeChanged = 2, kGenderChanged = 4, kEverythingChanged = ~0u;
+constexpr std::uint32_t kAgeChanged = 2, kGenderChanged = 4;
 constexpr std::size_t kMixedData = 0xC7;
 
 } // namespace
@@ -162,7 +162,7 @@ void Game::makeCreateSimChild() {
         (*data)[kMixedData] = mixed;
     }
     ts2::sim::CreateSimLot(lotLife_->simulation(), create.college).setPerson(editing.sim, person);
-    redrawCreateSimSim(kEverythingChanged);
+    redrawCreateSimSim(ts2::sim::CreateSimEvent::Age);
     showCreateSimMakeChild();
     drawCreateSimChildView(View::Child, true);
 }

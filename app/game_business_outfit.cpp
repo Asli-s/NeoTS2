@@ -54,15 +54,21 @@ void Game::updateBusinessOutfit() {
     source.start = ts2::scene::businessOutfitStart(sim->data, wearing, worn ? &*worn : nullptr);
     source.clothes.pieces = [this, sim](std::uint32_t category, std::uint32_t part) { return lotLife_->clothingPieces(*sim, part, category); };
     source.clothes.pictureOf = clothingPictures(sim->age, sim->gender);
+    source.clothes.product = [this](const auto& piece) { return lotLife_->pieceMark(piece); };
+    constexpr std::uint32_t kSeasons = 0x80;
+    source.clothes.seasons = (installedPacks_ & kSeasons) != 0;
     source.clothes.deletable = [this](const auto& piece) { return lotLife_->downloadedPart(piece); };
     source.hairs.hairsOf = [this, sim](const std::string& tone, bool onlyTone, std::uint32_t category) {
         return lotLife_->appearanceHairs(*sim, tone, onlyTone, category);
     };
     source.hairs.pictureOf = [this, sim](const auto& hair) { return drawHairPicture(sim->age, sim->gender, hair); };
+    source.hairs.product = source.clothes.product;
     source.hairs.toneOf = [this](const auto& hair) { return lotLife_->hairTone(hair); };
     source.hairs.outfitHair = [this, sim](const auto& hair, std::uint32_t category, const std::string& tone, bool customTones) {
         return lotLife_->outfitHair(*sim, hair, category, tone, customTones);
     };
+    constexpr std::uint32_t kElder = 0x10;
+    source.hairs.elder = (sim->age & kElder) != 0;
     source.hairs.deletable = source.clothes.deletable;
     source.wearHairs = [this](ts2::scene::AgeData& data, const ts2::scene::HairSlots& slots, const std::string& tone) {
         ts2::scene::wearHairs(data, lotLife_->outfitCatalog().get(), slots, tone);

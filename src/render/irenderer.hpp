@@ -2,6 +2,7 @@
 // renderer both implement it, so the game doesn't know which one draws.
 #pragma once
 
+#include "formats/tga.hpp"
 #include "render/types.hpp"
 #include "scene/censor.hpp"
 #include "scene/scene.hpp"

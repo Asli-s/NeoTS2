@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <initializer_list>
 #include <iterator>
+#include <string_view>
 #include <system_error>
 #include <tuple>
 #include <unordered_map>
@@ -144,6 +145,14 @@ CatalogPart catalogPart(const scenegraph::Link& key, const std::map<std::string,
         part.name = name->second;
     }
     return part;
+}
+
+bool madeByPlayer(std::string_view creator) {
+    return creator.find_first_not_of("0-") != std::string_view::npos;
+}
+
+std::uint32_t markedProduct(const CatalogPart& part) {
+    return madeByPlayer(part.creator) ? 0 : part.product;
 }
 
 std::string catalogGuid(const std::string& text) {

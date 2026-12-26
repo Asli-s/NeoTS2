@@ -180,7 +180,7 @@ void ChangeAppearanceDialog::showTab(ts2::ui::Screen& screen, Tab tab) {
 void ChangeAppearanceDialog::setHairs(ts2::ui::Screen& screen, const std::string& tone, const ts2::scene::HairSlots& slots, HairSource source) {
     simView_ = std::move(source.simView);
     hair_.setHairs(screen, tone, slots, {std::move(source.hairsOf), std::move(source.pictureOf), std::move(source.toneOf), std::move(source.outfitHair),
-                                   {}, source.hasOutfit});
+                                   {}, std::move(source.product), source.elder, source.hasOutfit});
     showSimView(screen);
 }
 

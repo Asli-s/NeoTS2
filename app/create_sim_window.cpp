@@ -218,6 +218,7 @@ void CreateSimWindow::loadSkinBin(ts2::ui::Screen& screen) {
 
 void CreateSimWindow::closeSkinBin(ts2::ui::Screen& screen) {
     screen.setVisible(skinBinPage_, false);
+    screen.setTakesMouse(controls_, true);
 }
 
 void CreateSimWindow::setCustomSkins(ts2::ui::Screen& screen, bool any) {
@@ -226,6 +227,7 @@ void CreateSimWindow::setCustomSkins(ts2::ui::Screen& screen, bool any) {
 
 void CreateSimWindow::closeSimBin(ts2::ui::Screen& screen) {
     screen.setVisible(simBinPage_, false);
+    screen.setTakesMouse(controls_, true);
 }
 
 // -1 when the page or its marker is missing.
@@ -595,6 +597,8 @@ CreateSimWindow::Click CreateSimWindow::clicked(ts2::ui::Screen& screen, int win
         const bool opening = !screen.visible(skinBinPage_);
         if (opening) {
             screen.setVisible(skinBinPage_, true);
+            screen.setTakesMouse(controls_, false);
+            leaveNames(screen);
             skinBin_.open(screen);
         }
         return {Action::SkinBin, opening ? 1u : 0u, {}};
@@ -614,6 +618,9 @@ CreateSimWindow::Click CreateSimWindow::clicked(ts2::ui::Screen& screen, int win
         if (!screen.visible(simBinPage_)) {
             screen.setEnabled(screen.find(simBinPage_, kSimBinAccept), false);
             screen.setVisible(simBinPage_, true);
+            screen.setTakesMouse(controls_, false);
+            leaveNames(screen);
+            strip(StripPage::Sims).showAll(screen);
             simBin_.open(screen);
         }
         return {Action::SimBin, 0, {}};

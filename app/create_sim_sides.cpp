@@ -116,6 +116,8 @@ void CreateSimSides::move(ts2::ui::Screen& screen, int shift) {
 }
 
 void CreateSimSides::showJoint(ts2::ui::Screen& screen, bool joined) {
+    // Apart, the see-through left half of the tabs' picture can lie over the bar's end and would erase it.
+    screen.setCovers(column_, joined);
     if (joined) {
         screen.setImage(bar_, kImages, kBarPicture);
         screen.setImage(column_, kImages, kColumnPicture);

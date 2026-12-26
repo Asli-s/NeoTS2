@@ -6179,6 +6179,9 @@ void editsUndoAndRedo() {
     CHECK(step && step->state == 2 && step->changed == 2 && history.canRedo());
     history.push(9, 8);
     CHECK(!history.canRedo() && history.undo()->state == 2);
+    history.push(9, 8);
+    step = history.takeBack();
+    CHECK(step && step->state == 2 && step->changed == 8 && !history.canRedo());
     for (int i = 0; i < 300; ++i) {
         history.push(i, 1);
     }

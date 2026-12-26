@@ -1,6 +1,7 @@
 #include "overlay_rows.hpp"
 
 #include "content/ui_meters.hpp"
+#include "pack_marks.hpp"
 #include "plan_outfit_dialog.hpp"
 
 #include <algorithm>
@@ -170,6 +171,7 @@ void OverlayRows::show(ts2::ui::Screen& screen, Row& row) {
             screen.move(item, static_cast<int>(at % row.columns) * screen.width(item), static_cast<int>(at / row.columns) * screen.height(item));
             row.items.push_back(item);
             const auto& choice = row.choices[i];
+            showPackMarks(screen, item, choice.family.empty() ? kNoPackMark : choice.product);
             if (const int slash = screen.find(item, kNoneSlash); slash >= 0) {
                 screen.setVisible(slash, choice.family.empty());
             }

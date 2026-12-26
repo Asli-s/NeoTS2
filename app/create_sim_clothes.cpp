@@ -1,6 +1,7 @@
 #include "create_sim_clothes.hpp"
 
 #include "overlay_rows.hpp"
+#include "pack_marks.hpp"
 #include "plan_outfit_dialog.hpp"
 
 #include <algorithm>
@@ -21,7 +22,8 @@ struct CategoryButton {
 };
 constexpr std::array<CategoryButton, 7> kCategoryButtons{
     {{0, 0x01}, {3, 0x08}, {4, 0x10}, {5, 0x20}, {6, 0x40}, {8, 0x200}, {9, 0x1000}}};
-constexpr std::uint32_t kEveryday = 0x01;
+constexpr std::uint32_t kEveryday = 0x01, kOuterwear = 0x1000;
+constexpr std::uint32_t kUiText = 0x7F3A262A, kNeedsSeasons = 0xDD << 16 | 0x19;
 constexpr std::uint32_t kItemPicture = 0x6, kItemButton = 0x5;
 constexpr std::uint32_t kTopShape = 0xCA200706, kOtherShape = 0xCA200705;
 constexpr std::uint32_t kTopItem = 0xCB980E62, kBottomItem = 0xCB980E63, kBodyItem = 0xCB980E64;
@@ -108,7 +110,11 @@ void CreateSimClothes::open(ts2::ui::Screen& screen) {
 void CreateSimClothes::showButtons(ts2::ui::Screen& screen) {
     for (const auto& button : kCategoryButtons) {
         const int window = screen.find(page_, kFirstCategoryButton + button.number);
-        screen.setEnabled(window, offers(button.category, button.category == kEveryday ? kTop | kBody | kBottom : kBody));
+        const bool noSeasons = button.category == kOuterwear && !source_.seasons;
+        screen.setEnabled(window, !noSeasons && offers(button.category, button.category == kEveryday ? kTop | kBody | kBottom : kBody));
+        if (noSeasons) {
+            screen.setTip(window, screen.data().text(kUiText, kNeedsSeasons));
+        }
         screen.setChecked(window, button.category == category_);
         screen.setVisible(screen.find(page_, kFirstTitle + button.number), button.category == category_);
     }
@@ -160,6 +166,7 @@ void CreateSimClothes::showPage(ts2::ui::Screen& screen) {
             if (const int window = screen.find(item, kItemPicture); window >= 0 && kept->second) {
                 screen.setImage(window, *kept->second);
             }
+            showPackMarks(screen, item, source_.product ? source_.product(piece) : kNoPackMark);
             if (const int button = screen.find(item, kItemButton); button >= 0) {
                 screen.setChecked(button, std::ranges::any_of(worn, [&](const auto& k) { return k == piece; }));
             }

@@ -3,6 +3,7 @@
 #include "content/ui_meters.hpp"
 #include "content/ui_text.hpp"
 #include "dialog_fills.hpp"
+#include "pack_marks.hpp"
 #include "plan_outfit_dialog.hpp"
 
 #include <algorithm>
@@ -21,8 +22,8 @@ constexpr std::uint32_t kList = 0x1006, kPrevious = 0x1004, kNext = 0x1005, kBar
 // The age buttons with their age flags, and the gender buttons.
 constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 6> kAges{{{0x200, 1}, {0x201, 2}, {0x202, 4}, {0x203, 8}, {0x204, 0x10}, {0x205, 0x40}}};
 constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 2> kGenders{{{0x400, 1}, {0x401, 2}}};
-constexpr std::uint32_t kInCartMark = 0x7, kOwnedMark = 0x8, kDownloadedMark = 0x100, kPackLogo = 0x102;
-constexpr std::uint32_t kImages = 0x499DB772, kBarTrack = 0xCF091020, kBarThumb = 0xCF091010, kPackLogos = 0xABBB0000;
+constexpr std::uint32_t kInCartMark = 0x7, kOwnedMark = 0x8;
+constexpr std::uint32_t kImages = 0x499DB772, kBarTrack = 0xCF091020, kBarThumb = 0xCF091010;
 constexpr std::uint32_t kStockFill = 0x8E900040, kStockGradient = 0x8E900055;
 // Capped so a broken script can't load an unbounded page of items.
 constexpr int kMaxRows = 16, kMaxColumns = 16, kMaxGap = 256;
@@ -211,11 +212,7 @@ void ShopDialog::showItem(ts2::ui::Screen& screen, int item, const Piece& piece,
     };
     mark(kInCartMark, inCart(piece));
     mark(kOwnedMark, goods_.owned && goods_.owned(piece));
-    mark(kDownloadedMark, goods_.downloaded && goods_.downloaded(piece));
-    constexpr std::uint32_t kBaseGame = 1, kNoPack = 0xFFFF;
-    const std::uint32_t product = goods_.product ? goods_.product(piece) : kNoPack;
-    const int logo = screen.find(item, kPackLogo);
-    mark(kPackLogo, logo >= 0 && product > kBaseGame && product != kNoPack && screen.setImage(logo, kImages, kPackLogos + product - 1));
+    showPackMarks(screen, item, goods_.product ? goods_.product(piece) : kNoPackMark);
     if (const int button = screen.find(item, controls().itemButton); button >= 0) {
         screen.setChecked(button, cartTab_ ? holds(cartPicks_, piece) : rackPick_ == piece);
     }

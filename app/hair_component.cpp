@@ -2,6 +2,7 @@
 
 #include "content/ui_meters.hpp"
 #include "overlay_rows.hpp"
+#include "pack_marks.hpp"
 #include "plan_outfit_dialog.hpp"
 #include "scene/outfit_catalog.hpp"
 
@@ -16,18 +17,19 @@ namespace {
 
 constexpr std::uint32_t kScripts = 0xA99D8A11, kComponent = 0x2CED6A8D;
 constexpr std::uint32_t kGrid = 0x8CB8C2B9, kNextPage = 0xACB8C2CF, kPreviousPage = 0x8CB8C2C3, kPageBar = 0xACB8C2E2;
-// The colour swatches and their hair tones (Black, Brown, Blond, Red), then the custom colour's.
+constexpr std::uint32_t kGreySwatch = 0x8805;
 constexpr std::pair<std::uint32_t, const char*> kSwatches[] = {{0x8800, "00000001-0000-0000-0000-000000000000"},
                                                              {0x8801, "00000002-0000-0000-0000-000000000000"},
                                                              {0x8802, "00000003-0000-0000-0000-000000000000"},
-                                                             {0x8803, "00000004-0000-0000-0000-000000000000"}};
+                                                             {0x8803, "00000004-0000-0000-0000-000000000000"},
+                                                             {kGreySwatch, "00000005-0000-0000-0000-000000000000"}};
 constexpr std::uint32_t kCustomSwatch = 0x8804;
 constexpr std::uint32_t kOutfitButtons[] = {0x921BFDA1, 0x921BFDA2, 0x921BFDA3, 0x921BFDA4, 0x921BFDA5, 0x921BFDA6, 0x921BFDB0};
 // The two share one place: the first shows while a hair goes to all outfits, the second otherwise.
 constexpr std::uint32_t kPerOutfit = 0x921BFDB2, kForAllOutfits = 0x921BFDB1;
 constexpr std::uint32_t kImages = 0x499DB772, kSwatchMask = 0xCA200870, kSwatchColour = 0x1;
 constexpr std::pair<std::uint32_t, std::uint32_t> kSwatchColours[] = {
-    {0x8800, 0xCA2A0015}, {0x8801, 0xCA2A0010}, {0x8802, 0xCA2A0000}, {0x8803, 0xCA2A0005}, {0x8805, 0xCA2A0017}};
+    {0x8800, 0xCA2A0015}, {0x8801, 0xCA2A0010}, {0x8802, 0xCA2A0000}, {0x8803, 0xCA2A0005}, {kGreySwatch, 0xCA2A0017}};
 constexpr const char* kOtherTone = "00000006-0000-0000-0000-000000000000";
 constexpr std::uint32_t kMirrorItem = 0x8C159283, kItemPicture = 0x6, kItemButton = 0x5;
 constexpr std::uint32_t kItemShape = 0xCF090965, kCasItem = 0xCB980E53, kCasShape = 0xCA200705;
@@ -51,6 +53,7 @@ void HairComponent::attach(ts2::ui::Screen& screen, int root, std::optional<std:
         bar_.attach(screen, screen.find(component_, kPageBar), kImages, (*bar)[0], (*bar)[1], true);
     }
     itemScript_ = tableNumber(constants, "kHairTemplateScript", kMirrorItem);
+    greyShown_ = std::ranges::find(constants, "kShowGrayHairTab=true") != constants.end() && screen.find(component_, kGreySwatch) >= 0;
     const auto mask = screen.data().image(kImages, kSwatchMask);
     if (!mask) {
         return;
@@ -77,8 +80,14 @@ void HairComponent::clear() {
     slots_ = {};
     allOutfits_ = true;
     outfit_ = JewelryPage::kOutfits[0];
-    customShown_ = false;
+    customShown_ = greyShown_ = false;
     pictures_.clear();
+}
+
+std::uint32_t HairComponent::swatchOf(const ts2::ui::Screen& screen, const std::string& tone) const {
+    const auto own = ts2::scene::catalogGuid(tone);
+    const auto swatch = std::ranges::find_if(kSwatches, [&](const auto& s) { return ts2::scene::catalogGuid(s.second) == own; });
+    return swatch != std::end(kSwatches) && component_ >= 0 && screen.find(component_, swatch->first) >= 0 ? swatch->first : 0;
 }
 
 void HairComponent::showOutfits(ts2::ui::Screen& screen) {
@@ -143,9 +152,6 @@ void HairComponent::setHairs(ts2::ui::Screen& screen, const std::string& tone, c
         showOutfits(screen);
         showSwatches(screen);
     }
-    const auto own = ts2::scene::catalogGuid(tone);
-    const bool swatched =
-        std::any_of(std::begin(kSwatches), std::end(kSwatches), [&](const auto& s) { return ts2::scene::catalogGuid(s.second) == own; });
     pickColour(screen, tone);
     const bool swatches = component_ >= 0 && std::ranges::any_of(kSwatches, [&](const auto& s) { return screen.find(component_, s.first) >= 0; });
     if (swatches && swatchOf(screen, tone) == 0 && !customHairs_.empty()) {
@@ -188,6 +194,7 @@ void HairComponent::showPage(ts2::ui::Screen& screen) {
             if (const int window = screen.find(item, kItemPicture); window >= 0 && kept->second) {
                 screen.setImage(window, *kept->second);
             }
+            showPackMarks(screen, item, source_.product ? source_.product(hair) : kNoPackMark);
         }
     }
     markChosen(screen);
@@ -259,13 +266,9 @@ void HairComponent::pickHair(ts2::ui::Screen& screen, const ts2::scenegraph::Lin
     if (own.find_first_not_of('0') != std::string::npos && own != ts2::scene::catalogGuid(workingTone_)) {
         setWorkingTone(tone);
     }
-    std::uint32_t swatch = kCustomSwatch;
-    for (const auto& [id, swatchTone] : kSwatches) {
-        if (ts2::scene::catalogGuid(swatchTone) == ts2::scene::catalogGuid(workingTone_)) {
-            swatch = id;
-        }
-    }
-    checkSwatch(screen, swatch);
+    showSwatches(screen);
+    const std::uint32_t swatch = swatchOf(screen, workingTone_);
+    checkSwatch(screen, swatch != 0 ? swatch : kCustomSwatch);
     if (openSlot() && sameHair(*openSlot(), hair)) {
         markChosen(screen);
         return;
@@ -287,13 +290,7 @@ void HairComponent::pickColour(ts2::ui::Screen& screen, const std::string& tone)
     customShown_ = false;
     listHairs();
     first_ = 0;
-    std::uint32_t swatch = 0;
-    for (const auto& [id, swatchTone] : kSwatches) {
-        if (ts2::scene::catalogGuid(swatchTone) == ts2::scene::catalogGuid(tone)) {
-            swatch = id;
-        }
-    }
-    checkSwatch(screen, swatch);
+    checkSwatch(screen, swatchOf(screen, tone));
     showPage(screen);
 }
 
@@ -303,6 +300,21 @@ void HairComponent::pickCustom(ts2::ui::Screen& screen) {
     first_ = 0;
     checkSwatch(screen, kCustomSwatch);
     showPage(screen);
+}
+
+void HairComponent::showSwatches(ts2::ui::Screen& screen) {
+    if (component_ < 0 || !greyShown_) {
+        return;
+    }
+    const std::uint32_t own = swatchOf(screen, workingTone_);
+    for (const auto& [id, tone] : kSwatches) {
+        const int frame = screen.parent(screen.find(component_, id));
+        if (id == own) {
+            screen.setVisible(frame, true);
+        } else if (source_.elder) {
+            screen.setVisible(frame, id == kGreySwatch);
+        }
+    }
 }
 
 void HairComponent::checkSwatch(ts2::ui::Screen& screen, std::uint32_t swatch) {

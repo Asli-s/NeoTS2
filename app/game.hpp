@@ -994,6 +994,7 @@ private:
     void editCreateSimHead(std::size_t head);
     void editCreateSimClothes(const app::CreateSimClothes::Click& click);
     void redrawCreateSimSim(std::uint32_t changed);
+    void redrawCreateSimSim(std::optional<ts2::sim::CreateSimEvent> event);
     void cancelCreateSimSim();
     void acceptCreateSimSim();
     void stopEditingCreateSim();
@@ -2052,6 +2053,7 @@ private:
             ts2::scene::EditedSim look;
             ts2::sim::MadePerson person;
             bool fromParents = false;  // made by Make a Child
+            std::optional<ts2::sim::MadePet> pet;
         };
         // The Sims accepted so far, as they were accepted.
         struct Member {
@@ -2065,7 +2067,7 @@ private:
         struct Rebuilding {
             ts2::sim::CreateSimLot::Made sim;
             int age = 0, gender = 0;
-            std::uint32_t changed = 0;
+            std::vector<ts2::sim::CreateSimEvent> events;
         };
         std::vector<Rebuilding> rebuilding;
 
@@ -2076,6 +2078,7 @@ private:
             ts2::scene::EditHistory<SimState> history;
             std::optional<std::size_t> member;  // its place in the household, none for a new Sim
             bool traitsMoved = false;           // a slider changed it since it was last let go
+            bool resized = false;
         };
         std::optional<Editing> editing;
         app::CreateSimMakeChild makeChild;

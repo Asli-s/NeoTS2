@@ -2100,7 +2100,7 @@ std::vector<LotLife::AppearanceOverlay> LotLife::appearanceOverlays(const Appear
                           (bins.empty() || std::find(bins.begin(), bins.end(), o->bin) != bins.end());
         if (kind && seen.insert(o->family).second) {
             const auto icon = cosmeticIcons_.find(o);
-            out.push_back({o->family, o->product, icon != cosmeticIcons_.end() ? std::optional(icon->second) : std::nullopt, o->subtype, o->bin,
+            out.push_back({o->family, ts2::scene::markedProduct(*o), icon != cosmeticIcons_.end() ? std::optional(icon->second) : std::nullopt, o->subtype, o->bin,
                            o->key.type == kMeshOverlay, o->download != 0});
         }
     }
@@ -2122,7 +2122,7 @@ std::vector<LotLife::AppearanceJewelry> LotLife::fittingJewelry(const std::vecto
         if (o->key.type == kMeshOverlay && o->subtype == kJewelry && (o->category == 0 || (o->category & category) != 0) &&
             std::find(bins.begin(), bins.end(), o->bin) != bins.end() && (!owned || world.familyWardrobeHas(sim.family, o->key)) &&
             seen.insert(o->family).second) {
-            out.push_back({{o->family, o->product, std::nullopt, o->subtype, o->bin, true, o->downloaded}, o->key});
+            out.push_back({{o->family, ts2::scene::markedProduct(*o), std::nullopt, o->subtype, o->bin, true, o->downloaded}, o->key});
         }
     }
     return out;
@@ -2713,6 +2713,12 @@ std::uint32_t LotLife::pieceProduct(const ts2::scenegraph::Link& piece) {
     constexpr std::uint32_t kNoPack = 0xFFFF;
     const auto* part = ts2::scene::findPart(outfitCatalog_.get(), piece);
     return part != nullptr ? part->product : kNoPack;
+}
+
+std::uint32_t LotLife::pieceMark(const ts2::scenegraph::Link& piece) {
+    constexpr std::uint32_t kNoPack = 0xFFFF;
+    const auto* part = ts2::scene::findPart(outfitCatalog_.get(), piece);
+    return part != nullptr ? ts2::scene::markedProduct(*part) : kNoPack;
 }
 
 std::optional<ts2::scene::Actor> LotLife::addEverydaySim(ts2::scene::Scene& scene, std::int16_t simId, bool fromData) {

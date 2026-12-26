@@ -16,6 +16,9 @@ enum class CreateSimEvent : std::int16_t {
     Age = 5,
     Gender = 6,
     Hair = 7,
+    Top = 8,
+    Bottom = 9,
+    FullOutfit = 10,
     RelationshipsChanged = 11,
     SaveFamily = 12,
     RotateClockwise = 13,
@@ -29,7 +32,35 @@ enum class CreateSimEvent : std::int16_t {
     SimDeleted = 21,
     SimRotated = 22,
     Zodiac = 23,
+    PetCamera = 100,
 };
+
+constexpr std::optional<CreateSimEvent> lookEvent(std::uint32_t changed, std::uint32_t clothing = 0) {
+    constexpr std::uint32_t kAge = 2, kGender = 4, kHairColour = 8, kHair = 0x20;
+    if (changed == 0 || changed == ~0u) {
+        return std::nullopt;
+    }
+    if ((changed & kAge) != 0) {
+        return CreateSimEvent::Age;
+    }
+    if ((changed & kGender) != 0) {
+        return CreateSimEvent::Gender;
+    }
+    if ((changed & ~(kHairColour | kHair)) == 0) {
+        return CreateSimEvent::Hair;
+    }
+    switch (clothing) {
+    case 4: return CreateSimEvent::Top;
+    case 8: return CreateSimEvent::FullOutfit;
+    case 16: return CreateSimEvent::Bottom;
+    default: return std::nullopt;
+    }
+}
+
+constexpr bool petPersonalityChanged(std::uint32_t changed) {
+    constexpr std::uint32_t kPersonData = 0x80, kPersonality = 0x400;
+    return (changed & kPersonality) != 0 && (changed & ~(kPersonData | kPersonality)) == 0;
+}
 
 // Some events take the place of ones still waiting, as their scripts do the older one's work too.
 class CreateSimEvents {

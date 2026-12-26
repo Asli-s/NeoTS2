@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "pack_marks.hpp"
 
 #include <utility>
 
@@ -8,6 +9,7 @@ namespace {
 
 constexpr std::uint32_t kLookChanged = 1;
 constexpr std::uint32_t kHuman = 1;
+constexpr std::uint32_t kSeasons = 0x80;
 
 } // namespace
 
@@ -34,6 +36,8 @@ void Game::showCreateSimClothes() {
                                                      : std::vector<ts2::scenegraph::Link>{};
         };
         source.pictureOf = clothingPictures(age, gender);
+        source.product = [this](const auto& piece) { return lotLife_ ? lotLife_->pieceMark(piece) : kNoPackMark; };
+        source.seasons = (installedPacks_ & kSeasons) != 0;
         source.deletable = [this](const auto& piece) { return lotLife_ && !lotLife_->deletablePackage(piece).empty(); };
     }
     createSim_->window.clothes().setSim(screen_, std::move(source), listsChanged);
@@ -49,7 +53,7 @@ void Game::editCreateSimClothes(const app::CreateSimClothes::Click& click) {
     case CreateSimClothes::Click::Kind::Wear:
         if (editing.now.look.wearClothing(click.piece, click.category, click.part, lotLife_->clothing())) {
             editing.history.push(editing.now, kLookChanged);
-            redrawCreateSimSim(kLookChanged);
+            redrawCreateSimSim(ts2::sim::lookEvent(kLookChanged, click.part));
         }
         return;
     case CreateSimClothes::Click::Kind::Category:

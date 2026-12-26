@@ -40,6 +40,14 @@ public:
         return Step{done_.back().state, changed};
     }
 
+    std::optional<Step> takeBack() {
+        auto step = undo();
+        if (step) {
+            undone_.pop_back();
+        }
+        return step;
+    }
+
     std::optional<Step> redo() {
         if (!canRedo()) {
             return std::nullopt;

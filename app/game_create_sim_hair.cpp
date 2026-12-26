@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "pack_marks.hpp"
 
 #include "sim/genetics.hpp"
 
@@ -38,6 +39,7 @@ void Game::showCreateSimHair() {
         return lotLife_ ? lotLife_->appearanceHairs(*sim, tone, onlyTone, category) : std::vector<ts2::scenegraph::Link>{};
     };
     source.pictureOf = [this, age = sim->age, gender = sim->gender](const auto& hair) { return drawHairPicture(age, gender, hair); };
+    source.product = [this](const auto& hair) { return lotLife_ ? lotLife_->pieceMark(hair) : kNoPackMark; };
     source.toneOf = [this](const auto& hair) { return lotLife_ ? lotLife_->hairTone(hair) : std::string(); };
     source.deletable = [this](const auto& hair) { return lotLife_ && !lotLife_->deletablePackage(hair).empty(); };
     source.outfitHair = [this, sim](const auto& hair, std::uint32_t category, const std::string& tone, bool customTones) {

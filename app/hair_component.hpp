@@ -35,6 +35,8 @@ public:
                                                            const std::string& tone, bool customTones)>
             outfitHair;
         std::function<bool(const ts2::scenegraph::Link&)> deletable;
+        std::function<std::uint32_t(const ts2::scenegraph::Link&)> product;
+        bool elder = false;
         // Whether the catalog has clothes for the Sim in each of JewelryPage::kOutfits. Without it every
         // hair goes to all outfits.
         std::optional<std::array<bool, JewelryPage::kOutfitCount>> hasOutfit;
@@ -66,6 +68,8 @@ private:
     void showPage(ts2::ui::Screen& screen);
     void pickColour(ts2::ui::Screen& screen, const std::string& tone);
     void pickCustom(ts2::ui::Screen& screen);
+    std::uint32_t swatchOf(const ts2::ui::Screen& screen, const std::string& tone) const;
+    void showSwatches(ts2::ui::Screen& screen);
     void checkSwatch(ts2::ui::Screen& screen, std::uint32_t swatch);
     void markChosen(ts2::ui::Screen& screen);
     void setWorkingTone(const std::string& tone);

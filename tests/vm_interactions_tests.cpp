@@ -4868,6 +4868,9 @@ void createSimFamilyTreeTies() {
 // An age event replaces one still waiting, and a new Sim clears all that wait.
 void createSimEventsReplaceWaitingOnes() {
     using ts2::sim::CreateSimEvent;
+    using ts2::sim::lookEvent;
+    CHECK(!lookEvent(~0u, 4) && lookEvent(6) == CreateSimEvent::Age && lookEvent(4) == CreateSimEvent::Gender && lookEvent(0x28) == CreateSimEvent::Hair);
+    CHECK(!lookEvent(9) && !lookEvent(1) && lookEvent(1, 4) == CreateSimEvent::Top && lookEvent(1, 16) == CreateSimEvent::Bottom);
     ts2::sim::CreateSimEvents events;
     events.raise(CreateSimEvent::Age, 5);
     events.raise(CreateSimEvent::Gender, 5);

@@ -56,9 +56,11 @@ public:
         HairsOf hairsOf;
         PictureOf pictureOf;
         std::function<std::string(const ts2::scenegraph::Link&)> toneOf;
+        std::function<std::uint32_t(const ts2::scenegraph::Link&)> product;
         std::function<std::optional<ts2::scenegraph::Link>(const ts2::scenegraph::Link& hair, std::uint32_t category,
                                                            const std::string& tone, bool customTones)>
             outfitHair;
+        bool elder = false;
         std::optional<std::array<bool, JewelryPage::kOutfitCount>> hasOutfit;  // see HairComponent::Source
         // The Sim view's picture, `width` x `height` pixels, the Sim turned `turn` radians.
         std::function<std::optional<ts2::tga::Pixels>(const ts2::scene::AppearanceLook& look, unsigned width, unsigned height, float turn)>

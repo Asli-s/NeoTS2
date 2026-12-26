@@ -15,7 +15,6 @@ namespace app {
 namespace {
 
 constexpr std::uint32_t kLookChanged = 1, kHairChanged = 8;
-constexpr std::uint32_t kAdult = 0x08, kYoungAdult = 0x40;
 
 } // namespace
 
@@ -106,27 +105,31 @@ void Game::editCreateSimFromBin(std::size_t i) {
     auto& editing = *createSim_->editing;
     if (editing.now.look.useSim(*head, lotLife_->outfitCatalog().get())) {
         constexpr std::uint32_t kSkinChanged = 0x10;
-        editing.history.push(editing.now, kLookChanged | kHairChanged | kSkinChanged);
         redrawCreateSimSim(kLookChanged | kHairChanged | kSkinChanged);
         createSim_->simBinPicked = true;
         createSim_->events.raise(ts2::sim::CreateSimEvent::UsedSimBin, editing.sim.object);
     }
 }
 
-// Cancel undoes one step, the last pick.
 void Game::closeCreateSimSimBin(bool accept) {
     if (!createSim_ || !createSim_->editing) {
         return;
     }
     auto& editing = *createSim_->editing;
-    if (!accept && std::exchange(createSim_->simBinPicked, false)) {
-        if (auto step = editing.history.undo()) {
-            editing.now = std::move(step->state);
-            showCreateSimPerson();
-            redrawCreateSimSim(step->changed);
-        }
+    if (!std::exchange(createSim_->simBinPicked, false)) {
+        return;
     }
-    createSim_->simBinPicked = false;
+    constexpr std::uint32_t kSimTaken = 0xBB9, kEverythingChanged = ~0u;
+    editing.history.push(editing.now, accept ? kSimTaken : kEverythingChanged);
+    if (accept) {
+        showCreateSimSim();
+        return;
+    }
+    if (auto step = editing.history.takeBack()) {
+        editing.now = std::move(step->state);
+        showCreateSimPerson();
+        redrawCreateSimSim(step->changed);
+    }
 }
 
 void Game::editCreateSimHead(std::size_t i) {
@@ -208,6 +211,7 @@ void Game::closeCreateSimSkinBin(bool accept) {
     const bool changed = ts2::scene::catalogGuid(editing.now.look.skin()) != createSim_->skinBinStart;
     if (changed && accept) {
         editing.history.push(editing.now, kSkinChanged);
+        showCreateSimSim();
     } else if (changed && editing.now.look.setSkin(createSim_->skinBinStart, lotLife_->outfitCatalog().get())) {
         redrawCreateSimSim(kSkinChanged);
     }

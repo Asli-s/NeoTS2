@@ -79,10 +79,8 @@ void Game::updateCreateSimSim() {
         if (!create.editing || create.editing->sim.object != *remade) {
             continue;
         }
-        if (rebuilt.changed & kAgeChanged) {
-            create.events.raise(CreateSimEvent::Age, *remade);
-        } else if (rebuilt.changed & kGenderChanged) {
-            create.events.raise(CreateSimEvent::Gender, *remade);
+        for (const CreateSimEvent event : rebuilt.events) {
+            create.events.raise(event, *remade);
         }
     }
     drawCreateSimPortrait();
@@ -167,7 +165,7 @@ void Game::redrawCreateSimSim(std::uint32_t changed) {
     auto& rebuilding = createSim_->rebuilding;
     auto at = std::ranges::find_if(rebuilding, [&](const auto& r) { return r.sim.object == editing.sim.object; });
     if (at == rebuilding.end()) {
-        at = rebuilding.insert(at, {editing.sim, 0, 0, 0});
+        at = rebuilding.insert(at, {editing.sim, 0, 0, {}});
     }
     at->age = static_cast<int>(editing.now.look.age());
     at->gender = static_cast<int>(editing.now.look.gender());
@@ -223,8 +221,9 @@ void Game::editCreateSimSim(const app::CreateSimWindow::Click& click) {
     }
     case Action::Random:
         editing.now.look.randomize(EditedSim::kEverything, catalog, lookRandom_);
-        changed = kEverythingChanged;
-        break;
+        editing.history.push(editing.now, kEverythingChanged);
+        redrawCreateSimSim(CreateSimEvent::Age);
+        return;
     case Action::Undo:
     case Action::Redo:
         if (auto step = click.action == Action::Undo ? editing.history.undo() : editing.history.redo()) {
@@ -248,7 +247,6 @@ void Game::editCreateSimSim(const app::CreateSimWindow::Click& click) {
     case Action::Hair: editCreateSimHair(); return;
     case Action::Head: editCreateSimHead(click.flag); return;
     case Action::SimBin:
-        createSim_->simBinPicked = false;
         showCreateSimSimBin();
         return;
     case Action::SimBinPick: editCreateSimFromBin(click.flag); return;

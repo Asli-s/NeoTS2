@@ -872,7 +872,7 @@ public:
     // when it names any, one choice per family where it first comes.
     struct AppearanceOverlay {
         std::string family;            // the family's GUID, as the catalog keeps it
-        std::uint32_t product = 0xFFFF;  // its first overlay's product
+        std::uint32_t product = 0xFFFF;
         std::optional<ts2::scenegraph::Link> icon;  // its first overlay's catalog icon, a UI image
         std::uint32_t subtype = 0, bin = 0;  // its first overlay's kind and bin
         bool mesh = false;                   // its first overlay is a mesh overlay (glasses, mesh beards)
@@ -1096,6 +1096,7 @@ public:
     std::optional<std::pair<std::uint32_t, std::uint32_t>> shopPictureSim(const ts2::scenegraph::Link& piece);
     // The pack the piece came with (see ts2::scene::CatalogPart), 0xFFFF for none.
     std::uint32_t pieceProduct(const ts2::scenegraph::Link& piece);
+    std::uint32_t pieceMark(const ts2::scenegraph::Link& piece);
     // A copy of the Sim `simId` in its everyday outfit, standing at the origin out of the lot's
     // actors, while it wears another outfit (its pajamas, a towel), as the game's portraits always
     // show the everyday one. Nullopt when it wears that already (unless `fromData`, for an outfit
