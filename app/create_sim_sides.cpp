@@ -36,7 +36,7 @@ void copyPixel(const Pixels& from, std::uint32_t fromX, std::uint32_t fromY, Pix
 Pixels withoutLinks(const Pixels& column) {
     constexpr std::uint32_t kPlainRow = 205, kCornerTop = 6, kCornerRows = 17;
     // Left of kEdgeEnd no row has a button's seat, and up to kCornerEnd the corner's outer rows have none.
-    constexpr std::uint32_t kEdgeEnd = 62, kCornerEnd = 70, kOuterRows = 9;
+    constexpr std::uint32_t kEdgeEnd = 62, kCornerEnd = 75, kOuterRows = 9;
     Pixels out = column;
     for (std::uint32_t y = kPlainRow + 1; y < column.height; ++y) {
         const std::uint32_t up = column.height - 1 - y;
@@ -124,9 +124,12 @@ void CreateSimSides::showJoint(ts2::ui::Screen& screen, bool joined) {
         return;
     }
     const auto bar = screen.data().image(kImages, kBarPicture), column = screen.data().image(kImages, kColumnPicture);
-    if (sized(bar, kBarSize) && sized(column, kColumnSize)) {
+    if (!sized(column, kColumnSize)) {
+        return;
+    }
+    screen.setImage(column_, withoutLinks(*column));
+    if (sized(bar, kBarSize)) {
         screen.setImage(bar_, withSeat(*bar, *column));
-        screen.setImage(column_, withoutLinks(*column));
     }
 }
 
