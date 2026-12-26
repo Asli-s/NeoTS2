@@ -45,9 +45,15 @@ void LotUi::fillBusinessPanel(BusinessPanel& panel, SeenBusiness& seen, LotLife&
         }
     }
     std::vector<BusinessPanel::Card> cards;
+    trackedCardLeft_ = false;
     for (const std::int16_t neighbor : ts2::business::panelOrder(std::move(neighbors), onLot)) {
         const std::int32_t stars = customers ? business.customers.at(neighbor).loyaltyStars : 0;
-        cards.push_back({neighbor, onLot(neighbor), tracked_ != 0 && world.neighborData(neighbor, 0) == tracked_, stars});
+        const bool here = onLot(neighbor), tracked = tracked_ != 0 && world.neighborData(neighbor, 0) == tracked_;
+        if (here && tracked) {
+            trackedCard_ = neighbor;
+        }
+        trackedCardLeft_ = trackedCardLeft_ || (!here && neighbor == trackedCard_);
+        cards.push_back({neighbor, here, here && tracked, stars});
     }
     BusinessPanel::Looks looks;
     looks.name = [&](std::int16_t neighbor) {

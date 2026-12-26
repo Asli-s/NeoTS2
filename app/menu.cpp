@@ -771,6 +771,9 @@ void Game::moveLotCamera(float dt) {
         app::orbitStep(orbit_, dt, width_, height_, [&] { cameraHeight_.apply(orbit_, lot_, lotVisible_, lotPlace_, lotView_.view.level); });
         lotView_.view.facing = orbit_.facing();
     }
+    if (lotUi_.trackedCardLeft()) {
+        orbit_.subject = nullptr;
+    }
     lotUi_.showTracked(orbit_.subject ? trackedSim_ : 0);
     const auto camera = viewCamera();
     const auto eye = camera.eye;

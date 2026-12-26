@@ -458,14 +458,18 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
             throw std::runtime_error("first load: no free sub-neighborhood file name left");
         }
         hoodFiles.push_back(subName);
+        std::optional<dbpf::PackageImage> made;
+        std::size_t madeAt = 0;
         const fs::path subPicture = in.hoodFolder / (subName.substr(0, subName.size() - 8) + ".png");
         if (in.custom) {
-            const NewNeighborhood made{mainId,        place.number,   in.custom->name, in.custom->description, t.type,
+            const NewNeighborhood named{mainId,        place.number,   in.custom->name, in.custom->description, t.type,
                                        in.dialogPack, in.newestPack, typeAttributes,  in.installedPacks};
-            out.newFiles.emplace_back(in.hoodFolder / subName, newNeighborhoodPackage(made, in.custom->land));
+            out.newFiles.emplace_back(in.hoodFolder / subName, newNeighborhoodPackage(named, in.custom->land));
             out.otherFiles.emplace_back(subPicture, in.custom->picture);
         } else {
-            out.newFiles.emplace_back(in.hoodFolder / subName, dbpf::writeImage(makeSubNeighborhood(tmpl, place)));
+            made = makeSubNeighborhood(tmpl, place);
+            madeAt = out.newFiles.size();
+            out.newFiles.emplace_back(in.hoodFolder / subName, std::vector<std::uint8_t>{});
             copyStorytelling(t.folder / "Storytelling", in.hoodFolder / "Storytelling", place.number, out.otherFiles);
         }
         // Create a College also gives the college the template's picture beside its file. The game
@@ -577,6 +581,11 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
                     sims.ids[d.neighborId] = own->second;
                 }
             }
+        }
+
+        if (made) {
+            moveLotOwners(*made, place.lotIds, sims.ids);
+            out.newFiles.at(madeAt).second = dbpf::writeImage(*made);
         }
 
         sims.families = mergeTemplateHouseholds(hood, tmpl, households);

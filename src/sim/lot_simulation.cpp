@@ -419,6 +419,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         std::map<std::int32_t, std::string> names;
         const auto records = content::neighborhoodRecords(hoodFolder.parent_path(), &names);
         world_.setNeighborhood(savedNeighborhood(loaded, code_, records, world_.wantDefinitions(), std::move(names)));
+        dropForeignArchives(world_, code_, loaded.subPackages);
         try {
             dbpf::Package package{hood};
             world_.setFamilyWardrobes(content::readHouseholdWardrobes(package));
@@ -457,6 +458,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         constexpr std::size_t kCurrentHouseGlobal = 0x0A, kLotTypeGlobal = 0x29;
         if (number) {
             world_.setLotNumber(*number);
+            world_.dropUnknownFromBusiness(*number);
             vm_.globals[kCurrentHouseGlobal] = static_cast<std::int16_t>(*number);
         } else if (!neighborhoodPackage.empty()) {
             // Create a Sim's backdrop runs only on house 0, its own lot.
@@ -2355,6 +2357,7 @@ void LotSimulation::enterLot(const World::LotTrip& trip) {
     World::LotTrip here = trip;
     here.ownsLot = world_.tripOwnsLot(trip);
     world_.setLotTrip(here);
+    world_.startBusinessDay(here);
     world_.pickGuestHousehold();
     if (constexpr std::size_t kCurrentFamilyGlobal = 0x09; here.ownsLot && kCurrentFamilyGlobal < vm_.globals.size()) {
         vm_.globals[kCurrentFamilyGlobal] = static_cast<std::int16_t>(world_.lotHousehold().value_or(0));

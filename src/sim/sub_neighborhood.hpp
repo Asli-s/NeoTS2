@@ -41,6 +41,9 @@ struct SubNeighborhoodPlace {
 // std::runtime_error for a template whose records can't be read.
 dbpf::PackageImage makeSubNeighborhood(const dbpf::PackageImage& tmpl, const SubNeighborhoodPlace& place);
 
+void moveLotOwners(dbpf::PackageImage& made, const std::map<std::int32_t, std::int32_t>& lotIds,
+                   const std::map<std::int16_t, std::int16_t>& neighborIds);
+
 // How one of a template's Sims joins the neighborhood.
 struct TemplateSimCopy {
     std::string fileName;    // its character file's new name, without ".package" ("N001_User00171")

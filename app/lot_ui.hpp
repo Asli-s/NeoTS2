@@ -196,6 +196,7 @@ public:
     // Marks the Sim the camera tracks (0: none) with a star on its thumbnail, and on the live
     // panel's portrait while it is the selected Sim.
     void showTracked(std::int16_t sim);
+    bool trackedCardLeft() const { return trackedCardLeft_; }
     // The Sim whose thumbnail was clicked (for SelectSim and TrackSim).
     std::int16_t clickedSim() const { return clickedSim_; }
     // Shows Buy or Build mode again from its start, with its wholesale look while the business panel buys
@@ -930,6 +931,8 @@ private:
     int portraitShown_ = -1;
     PortraitWindows portraitWindows_;
     std::int16_t tracked_ = 0;
+    std::int16_t trackedCard_ = 0;
+    bool trackedCardLeft_ = false;
     std::optional<bool> starShown_;  // whether the live panel's star shows, none until it is set
     // What the names shown were made from (see showNames), and the same for this frame.
     std::vector<std::int32_t> namesShown_, namesScratch_;

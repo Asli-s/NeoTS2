@@ -71,6 +71,29 @@ bool World::removeBusiness(std::int32_t lot) {
     return true;
 }
 
+void World::dropUnknownFromBusiness(std::int32_t lot) {
+    const business::Business* now = business(lot);
+    if (now == nullptr || !hood_) {
+        return;
+    }
+    const auto unknown = [&](const auto& entry) { return !hood_->neighborIds.contains(entry.first); };
+    if (std::ranges::none_of(now->customers, unknown) && std::ranges::none_of(now->employees, unknown)) {
+        return;
+    }
+    business::Business* changed = changeBusiness(lot);
+    std::erase_if(changed->customers, unknown);
+    std::erase_if(changed->employees, unknown);
+}
+
+void World::startBusinessDay(const LotTrip& trip) {
+    if (!trip.onTrip || !lotNumber_ || (trip.ownsLot && hood_ && hood_->visitedLots.contains(*lotNumber_))) {
+        return;
+    }
+    if (business::Business* business = changeBusiness(*lotNumber_)) {
+        business->startPeriod();
+    }
+}
+
 bool World::tripOwnsLot(const LotTrip& trip) const {
     constexpr std::size_t kFamily = 0x3D;  // person data: the Sim's family
     if (!trip.onTrip || trip.homeLot == 0 || !lotNumber_ || lotType_ != kCommunity) {

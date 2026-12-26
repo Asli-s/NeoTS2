@@ -95,6 +95,7 @@ struct Neighborhood {
     std::map<std::int32_t, std::optional<business::Business>> businesses;
     // Each placed lot's owner (a neighbor id, 0 for none).
     std::map<std::int32_t, std::int32_t> lotOwners;
+    std::set<std::int32_t> visitedLots;
     // And its hobby flags (see nhood::LotDescription::hobbies).
     std::map<std::int32_t, std::uint32_t> lotHobbies;
     // And its standing, with whether a save keeps it (see nhood::LotDescription::standing).

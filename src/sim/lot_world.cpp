@@ -1010,6 +1010,7 @@ std::shared_ptr<const SavedNeighborhood> savedNeighborhood(const content::Neighb
     saved->groupNames = hood.groupNames;
     saved->nextGroupNumber = hood.nextGroupNumber;
     saved->lotOwners = hood.lotOwners;
+    saved->visitedLots = hood.visitedLots;
     saved->businesses = hood.businesses;
     saved->lotHobbies = hood.lotHobbies;
     saved->lotStandings = hood.lotStandings;

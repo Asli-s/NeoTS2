@@ -1,5 +1,6 @@
 #include "sim/sub_neighborhood.hpp"
 
+#include "formats/business.hpp"
 #include "formats/lot_description.hpp"
 #include "formats/lot_records.hpp"
 #include "formats/nhood_terrain.hpp"
@@ -407,6 +408,45 @@ dbpf::PackageImage makeSubNeighborhood(const dbpf::PackageImage& tmpl, const Sub
         rewrite(*packs, place.installedPacks);
     }
     return out;
+}
+
+void moveLotOwners(dbpf::PackageImage& made, const std::map<std::int32_t, std::int32_t>& lotIds,
+                   const std::map<std::int16_t, std::int16_t>& neighborIds) {
+    const auto newId = [&](std::int32_t neighbor) -> std::int16_t {
+        const auto to = neighbor > 0 && neighbor <= std::numeric_limits<std::int16_t>::max() ? neighborIds.find(static_cast<std::int16_t>(neighbor))
+                                                                                             : neighborIds.end();
+        return to == neighborIds.end() ? std::int16_t{0} : to->second;
+    };
+    const auto moved = [&](const auto& people) {
+        std::remove_cvref_t<decltype(people)> out;
+        for (const auto& [neighbor, person] : people) {
+            if (const std::int16_t to = newId(neighbor); to != 0) {
+                out[to] = person;
+            }
+        }
+        return out;
+    };
+    const auto newLot = [&](std::uint32_t lot) { return lotIds.find(static_cast<std::int32_t>(lot)); };
+    dbpf::removeResources(made, [&](const dbpf::ResourceKey& key) { return key.type == business::kType && newLot(key.instance) == lotIds.end(); });
+    for (dbpf::StoredResource& resource : made.resources) {
+        if (resource.key.type == nhood::kLotDescriptionType) {
+            auto lot = nhood::readLotDescriptionRecord(bodyOf(resource));
+            if (!lot) {
+                throw std::runtime_error("sub-neighborhood: a lot description can't be read");
+            }
+            if (lot->owner != 0) {
+                lot->owner = newId(lot->owner);
+                rewrite(resource, nhood::writeLotDescriptionRecord(*lot));
+            }
+        } else if (resource.key.type == business::kType) {
+            business::Business business = business::parse(bodyOf(resource));
+            business.customers = moved(business.customers);
+            business.employees = moved(business.employees);
+            dbpf::ResourceKey key = resource.key;
+            key.instance = static_cast<std::uint32_t>(newLot(key.instance)->second);
+            resource = dbpf::storeResource(key, business::write(business));
+        }
+    }
 }
 
 bool getsRandomName(const dbpf::PackageImage& file) {

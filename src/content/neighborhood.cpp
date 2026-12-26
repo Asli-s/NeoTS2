@@ -221,13 +221,16 @@ fs::path neighborhoodPackage(const fs::path& neighborhood) {
 
 // Reads a lot description into the neighborhood's lot tables. False when it can't be read.
 bool addLot(Neighborhood& hood, dbpf::Package& package, const dbpf::IndexEntry& e) {
-    constexpr std::uint32_t kBeachLot = 0x80, kMovedOutOf = 8;
+    constexpr std::uint32_t kBeachLot = 0x80, kMovedOutOf = 8, kVisited = 0x40;
     try {
         const auto description = nhood::parseLotDescription(package.read(e));
         const auto id = static_cast<std::int32_t>(e.key.instance);
         hood.lotTypes[id] = description.type;
         hood.lotNames[id] = description.name;
         hood.lotOwners[id] = description.owner;
+        if ((description.flags & kVisited) != 0) {
+            hood.visitedLots.insert(id);
+        }
         hood.lotHobbies[id] = description.hobbies;
         hood.lotStandings[id] = {description.standing, description.standingKept};
         if (description.building != 0) {

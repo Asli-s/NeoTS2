@@ -991,6 +991,10 @@ LotUi::Action LotUi::clicked(int window) {
 }
 
 void LotUi::showTracked(std::int16_t sim) {
+    if (sim != tracked_) {
+        trackedCard_ = 0;
+        trackedCardLeft_ = false;
+    }
     tracked_ = sim;
     skewer_.setTracked(sim);
     // The live panel's portrait has the star too, while its Sim is the one tracked.
@@ -1016,6 +1020,12 @@ LotUi::Action LotUi::rightClicked(int window, LotLife& life, bool ctrl) {
     if (const auto sim = skewer_.clicked(window)) {
         clickedSim_ = *sim;
         return Action::TrackSim;
+    }
+    if (const auto neighbor = businessPanel_.cardSim(window)) {
+        if (const auto sim = life.simulation().world().neighborData(*neighbor, 0)) {
+            clickedSim_ = *sim;
+            return Action::TrackSim;
+        }
     }
     return Action::None;
 }

@@ -48,12 +48,15 @@
 #include "formats/sdsc.hpp"
 #include "formats/fami.hpp"
 #include "formats/famt.hpp"
+#include "formats/lot_description.hpp"
 #include "formats/lot_records.hpp"
 #include "formats/simi.hpp"
 #include "formats/srel.hpp"
 #include "formats/weather.hpp"
 #include "sim/clock.hpp"
 #include "sim/relationship_table.hpp"
+#include "sim/sub_neighborhood.hpp"
+#include "sim/young_adult_file.hpp"
 #include "sim/character_file.hpp"
 #include "sim/character_look.hpp"
 #include "formats/hash.hpp"
@@ -2510,6 +2513,58 @@ void bulldozingAnUnopenedLotFindsItsGraves() {
     CHECK(ts2::sim::moveGraves(package, hood, 4, &saved) == std::size_t{1});
     now = graves(package);
     CHECK(now.size() == 2 && now[1].properties[1] == 13);
+}
+
+void aTripToAShopStartsANewDay() {
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {8, 9};
+    hood->businesses[12] = ts2::business::Business{.customers = {{8, {}}, {30, {}}}, .employees = {{31, {}}}};
+    const auto days = [&](const ts2::sim::World::LotTrip& trip) {
+        ts2::sim::World world;
+        world.setNeighborhood(hood);
+        world.setLotNumber(12);
+        world.startBusinessDay(trip);
+        return world.business(12)->periods.size();
+    };
+    CHECK(days({}) == 1 && days({.onTrip = true}) == 2 && days({.onTrip = true, .ownsLot = true}) == 2);
+    hood->visitedLots = {12};
+    CHECK(days({.onTrip = true}) == 2 && days({.onTrip = true, .ownsLot = true}) == 1);
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.dropUnknownFromBusiness(12);
+    CHECK(world.business(12)->customers.size() == 1 && world.business(12)->customers.contains(8) && world.business(12)->employees.empty());
+}
+
+void aTemplatesShopsFindTheirOwners() {
+    ts2::nhood::LotDescriptionRecord owned, sold;
+    owned.id = 307;
+    owned.owner = 26;
+    sold.id = 308;
+    sold.owner = 27;
+    ts2::business::Business shop;
+    shop.rank = 3;
+    shop.customers = {{63, {.loyalty = 5}}, {64, {}}};
+    shop.employees = {{65, {}}};
+    ts2::dbpf::PackageImage made;
+    made.resources = {ts2::dbpf::storeResource({ts2::nhood::kLotDescriptionType, 0xFFFFFFFF, 307, 0}, ts2::nhood::writeLotDescriptionRecord(owned)),
+                      ts2::dbpf::storeResource({ts2::nhood::kLotDescriptionType, 0xFFFFFFFF, 308, 0}, ts2::nhood::writeLotDescriptionRecord(sold)),
+                      ts2::dbpf::storeResource({ts2::business::kType, 0xFFFFFFFF, 3, 0}, ts2::business::write(shop)),
+                      ts2::dbpf::storeResource({ts2::business::kType, 0xFFFFFFFF, 9, 0}, ts2::business::write(shop))};
+    made.dataOrder = {0, 1, 2, 3};
+    std::map<std::int16_t, std::int16_t> neighbors;
+    neighbors[26] = 1844;
+    neighbors[63] = 1850;
+    neighbors[65] = 1884;
+    ts2::sim::moveLotOwners(made, {{3, 307}, {4, 308}}, neighbors);
+    CHECK(made.resources.size() == 3);
+    const auto body = [&](std::size_t i) {
+        const auto& r = made.resources[i];
+        return r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes;
+    };
+    CHECK(ts2::nhood::readLotDescriptionRecord(body(0))->owner == 1844 && ts2::nhood::readLotDescriptionRecord(body(1))->owner == 0);
+    const auto moved = ts2::business::parse(body(2));
+    CHECK(made.resources[2].key.instance == 307 && moved.rank == 3 && moved.customers.size() == 1 && moved.customers.at(1850).loyalty == 5);
+    CHECK(moved.employees.size() == 1 && moved.employees.contains(1884));
 }
 
 // A college lot's save splits its records between two packages: the main neighborhood takes the
@@ -6435,6 +6490,12 @@ std::vector<Test> simulationTests() {
         {"saving a lot writes the changed inventories", savingALotWritesTheChangedInventories},
         {"saving a lot drops a deleted family", savingALotDropsADeletedFamily},
         {"saving a college lot splits its records", savingACollegeLotSplitsItsRecords},
+        {"stored items lose the archive of another", storedItemsLoseTheArchiveOfAnother},
+        {"an apartment saved as a building gets its name back", anApartmentSavedAsABuildingGetsItsNameBack},
+        {"an apartment saved as a building is read as one", anApartmentSavedAsABuildingIsReadAsOne},
+        {"teens grow into young adults", teensGrowIntoYoungAdults},
+        {"a trip to a shop starts a new day", aTripToAShopStartsANewDay},
+        {"a template's shops find their owners", aTemplatesShopsFindTheirOwners},
         {"saving a lot writes the weather", savingALotWritesTheWeather},
         {"saving a lot writes the family funds and relationships", savingALotWritesTheFamilyFundsAndRelationships},
         {"relationship lists take the game's table order", relationshipListsTakeTheGamesTableOrder},

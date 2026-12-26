@@ -1697,6 +1697,9 @@ public:
     bool createBusiness(std::int32_t lot);
     // Whether there was one to remove.
     bool removeBusiness(std::int32_t lot);
+    // Takes the customers and employees the neighborhood has no record of out of a lot's business. A
+    // dead Sim with a record stays, as in the game.
+    void dropUnknownFromBusiness(std::int32_t lot);
     // The businesses changed since the neighborhood loaded by lot, empty for a removed one.
     const std::map<std::int32_t, std::optional<business::Business>>& changedBusinesses() const { return changedBusinesses_; }
 
@@ -2853,6 +2856,9 @@ public:
     void setLotTrip(const LotTrip& trip) { lotTrip_ = trip; }
     // Whether this is a community lot whose owner's family lives on the trip's home lot.
     bool tripOwnsLot(const LotTrip& trip) const;
+    // A trip to a lot with a business starts a new day in its books, unless the owner's own visit goes on
+    // from a save.
+    void startBusinessDay(const LotTrip& trip);
     // Set when a travel request goes back to the trip's home lot. The app clears the trip before it
     // opens the next lot, as the game does.
     bool tripEnded() const { return tripEnded_; }
