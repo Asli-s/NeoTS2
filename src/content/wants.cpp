@@ -354,6 +354,7 @@ std::vector<want_trees::Tree> loadWantTrees(const fs::path& treesPackage, std::s
         diag::warnOnce(std::string("wants: the want trees can't be read and are left out: ") + ex.what());
         trees.clear();
     }
+    std::ranges::stable_sort(trees, {}, &want_trees::Tree::id);
     return trees;
 }
 

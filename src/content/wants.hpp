@@ -140,8 +140,9 @@ std::optional<TuningCurve> parseInfluenceCurve(std::string_view tuning);
 // The newest WantTrees.package of the install (cumulative like Wants.package), if any.
 [[nodiscard]] std::optional<std::filesystem::path> wantTreesPackage(const std::filesystem::path& installRoot);
 
-// Every want tree of a WantTrees package, in the package's order, with `mods` taken as for the
-// definitions. Trees without a root are left out, and a package that can't be read gives none.
+// Every want tree of a WantTrees package, with `mods` taken as for the definitions. They come by
+// rising id, as the game walks them, which decides between wants of the same score. Trees without a
+// root are left out, and a package that can't be read gives none.
 std::vector<want_trees::Tree> loadWantTrees(const std::filesystem::path& treesPackage, std::span<const WantResource> mods = {});
 
 // Reads the aspiration score levels of a WantTuning text (`<levels>` with an `<age name=...>` per

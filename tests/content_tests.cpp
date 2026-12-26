@@ -2131,6 +2131,32 @@ void wantDefinitionsAreRead() {
     std::filesystem::remove(path, removed);
 }
 
+void wantTreesComeByTheirId() {
+    const auto tree = [](std::string_view id) {
+        const std::string text = "<tree><cGZPropertySetString><AnyUint32 key=\"id\">" + std::string(id) +
+                                 "</AnyUint32></cGZPropertySetString><wantNode key=\"root\"><cGZPropertySetString>"
+                                 "<AnyUint32 key=\"wantId\">1</AnyUint32></cGZPropertySetString></wantNode></tree>";
+        return std::vector<std::uint8_t>(text.begin(), text.end());
+    };
+    const auto key = [](std::uint32_t instance) { return ts2::dbpf::ResourceKey{ts2::types::kWantTree, 1, instance, 0}; };
+    ts2::dbpf::PackageImage image;
+    image.resources.push_back(ts2::dbpf::storeResource(key(1), tree("0xF0000001")));
+    image.resources.push_back(ts2::dbpf::storeResource(key(2), tree("0x20")));
+    image.resources.push_back(ts2::dbpf::storeResource(key(3), tree("0x30")));
+    image.dataOrder = {0, 1, 2};
+    const auto written = ts2::dbpf::writeImage(image);
+    const auto path = std::filesystem::temp_directory_path() / "neots2_want_trees_test.package";
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(written.data()), static_cast<std::streamsize>(written.size()));
+    const std::vector<ts2::content::WantResource> mods{{key(4), tree("0x10")}};
+    std::vector<std::uint32_t> ids;
+    for (const auto& t : ts2::content::loadWantTrees(path, mods)) {
+        ids.push_back(t.id);
+    }
+    CHECK((ids == std::vector<std::uint32_t>{0x10, 0x20, 0x30, 0xF0000001}));
+    std::error_code removed;
+    std::filesystem::remove(path, removed);
+}
+
 void wantNamesTakeTheirObject() {
     using ts2::content::nameWithObject;
     CHECK(nameWithObject("Buy $ObjectType", "a Painting", "Paintings", "") == "Buy a Painting");
@@ -4806,6 +4832,7 @@ std::vector<Test> contentTests() {
         {"want names take their object", wantNamesTakeTheirObject},
         {"want badges show the level", wantBadgesShowTheLevel},
         {"want definitions are read", wantDefinitionsAreRead},
+        {"want trees come by their id", wantTreesComeByTheirId},
         {"influence curve is read and inverted", influenceCurveIsReadAndInverted},
         {"want icon is placed on its picture", wantIconIsPlacedOnItsPicture},
         {"thumbnail pictures are scaled and masked", thumbnailPicturesAreScaledAndMasked},
