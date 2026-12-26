@@ -26,8 +26,8 @@ char photoPlace(int neighborhoodType);
 std::filesystem::path photoPicture(const std::filesystem::path& storytelling, const AlbumPhoto& photo);
 std::filesystem::path photoThumbnail(const std::filesystem::path& storytelling, const AlbumPhoto& photo);
 
-// A photo's picture, nothing when it can't be read or its file is larger than any photo is.
-std::optional<tga::Pixels> readPhoto(const std::filesystem::path& file);
+tga::Pixels albumPart(tga::Pixels picture);
+std::optional<tga::Pixels> readPhoto(const std::filesystem::path& file, bool likeGame = false);
 
 // The photos Sims' cameras took for this album, the newest first. Each has its thumbnail, but maybe
 // no picture.

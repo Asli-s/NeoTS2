@@ -75,7 +75,7 @@ std::size_t pngRawBytes(std::span<const std::uint8_t> data) {
 
 } // namespace
 
-std::optional<tga::Pixels> decode(std::span<const std::uint8_t> data, std::uint32_t maxSide) {
+std::optional<tga::Pixels> decode(std::span<const std::uint8_t> data, std::uint32_t maxSide, bool likeGame) {
     const bool other = data.size() >= 4 && ((data[0] == 0x89 && data[1] == 'P') || (data[0] == 0xFF && data[1] == 0xD8) ||
                                             (data[0] == 'B' && data[1] == 'M'));
     if (!other) {
@@ -84,9 +84,10 @@ std::optional<tga::Pixels> decode(std::span<const std::uint8_t> data, std::uint3
     if (data.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         return std::nullopt;
     }
-    // JPEGs decode as the game's JPEG library decodes them when it can read them, and with stb otherwise.
+    // JPEGs decode as the game's JPEG library decodes them when it can read them, and with stb, which is
+    // several times faster, otherwise.
     tga::Pixels out;
-    if (auto exact = data[0] == 0xFF ? jpeg::decode(data, maxSide) : std::nullopt) {
+    if (auto exact = likeGame && data[0] == 0xFF ? jpeg::decode(data, maxSide) : std::nullopt) {
         out = std::move(*exact);
     } else {
         int w = 0, h = 0, n = 0;

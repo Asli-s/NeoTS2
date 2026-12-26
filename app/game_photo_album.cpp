@@ -33,6 +33,7 @@ void Game::updatePhotoOrder() {
     if (dialogOpen()) {
         return;
     }
+    finishSnapshot();
     const auto family = world.playedFamily();
     PhotoOrganizerDialog::Setup setup;
     setup.storytelling = openPackage_.parent_path() / "Storytelling";
@@ -107,7 +108,7 @@ std::optional<ts2::sim::World::PhotoOrder> Game::orderPhotoAlbum() {
 std::optional<ts2::sim::World::PhotoOrder> Game::orderPhotoPrint() {
     const auto* asked = lotLife_->simulation().world().photoOrderAsked();
     const auto photo = photoOrganizer_.picked();
-    const auto picture = photo ? ts2::content::readPhoto(ts2::content::photoPicture(openPackage_.parent_path() / "Storytelling", *photo)) : std::nullopt;
+    const auto picture = photo ? ts2::content::readPhoto(ts2::content::photoPicture(openPackage_.parent_path() / "Storytelling", *photo), true) : std::nullopt;
     if (asked == nullptr || !picture) {
         ts2::diag::warning("photo organizer: the photo can't be read, nothing is ordered");
         return std::nullopt;
@@ -140,6 +141,7 @@ void Game::updatePhotoAlbum() {
     if (photoAlbum_.isOpen() || dialogOpen()) {
         return;
     }
+    finishSnapshot();
     const auto storytelling = openPackage_.parent_path() / "Storytelling";
     if (photoAlbum_.open(screen_, uiWidth_, uiHeight_, storytelling, ts2::content::readPhotoAlbum(storytelling, asked->album))) {
         endCameraDrag();

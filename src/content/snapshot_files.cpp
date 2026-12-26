@@ -62,9 +62,9 @@ std::filesystem::path historyFile(const std::filesystem::path& userFolder) {
 
 std::array<unsigned, 2> snapshotSize(int option) {
     switch (option) {
-    case 1: return {200, 150};
-    case 2: return {400, 300};
-    default: return {600, 450};
+    case 1: return {1280, 720};
+    case 2: return {1920, 1080};
+    default: return {3840, 2160};
     }
 }
 
@@ -83,7 +83,7 @@ bool storeSnapshot(const std::filesystem::path& storytelling, std::uint32_t albu
         return false;
     }
     const auto large = jpeg::encode(picture, quality);
-    const auto small = jpeg::encode(shrunk(picture, kThumbnailWidth, kThumbnailHeight), kThumbnailQuality);
+    const auto small = jpeg::encode(shrunk(albumPart(picture), kThumbnailWidth, kThumbnailHeight), kThumbnailQuality);
     if (large.empty() || small.empty()) {
         return false;
     }

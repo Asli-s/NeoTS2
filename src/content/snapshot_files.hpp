@@ -10,7 +10,7 @@
 namespace ts2::content {
 
 // The width and height of a snapshot for the Snapshot Size option (1 to 3). Other values give the
-// largest.
+// largest. The original game's are 200x150, 400x300 and 600x450.
 std::array<unsigned, 2> snapshotSize(int option);
 // Its JPEG quality, up to 100, for the Snapshot Quality option (1 to 3). Other values give the best.
 int snapshotQuality(int option);

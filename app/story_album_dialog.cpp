@@ -1,7 +1,8 @@
 #include "story_album_dialog.hpp"
 
+#include "content/photo_album.hpp"
 #include "content/ui_data.hpp"
-#include "formats/image.hpp"
+#include "ui/edge_upscale.hpp"
 
 #include <cmath>
 
@@ -15,9 +16,9 @@ constexpr std::uint32_t kTitle = 0x2d0a8e57, kPicture = 0x4d0a8d83, kText = 0xcd
 // The title's and the page label's texts, as their captionres name them.
 constexpr std::uint32_t kNeighborhoodText = 0x7F3A262A, kTitleText = 0x0084000F, kPageText = 0x0084000E;  // string ids, leakcheck: ok
 constexpr std::uint32_t kUiText = 0x7FA7DC7C;  // the table a page's text resource is in, leakcheck: ok
+constexpr std::uint32_t kPictureList = 0x499DB772, kNoPicture = 0xA96D0603;
 // A page's text is shown whole, as the box's maxtext is -1. This only keeps a broken album small.
 constexpr std::size_t kTextCharacters = 1 << 16;
-constexpr std::uintmax_t kMaxPictureBytes = 1 << 20;
 
 // The first `marker` in `text` replaced by `value`.
 std::string fill(std::string text, std::string_view marker, const std::string& value) {
@@ -25,17 +26,6 @@ std::string fill(std::string text, std::string_view marker, const std::string& v
         text.replace(at, marker.size(), value);
     }
     return text;
-}
-
-std::optional<ts2::tga::Pixels> readPicture(const std::filesystem::path& path) {
-    std::error_code error;
-    const std::uintmax_t size = std::filesystem::file_size(path, error);
-    if (error || size == 0 || size > kMaxPictureBytes) {
-        return std::nullopt;
-    }
-    std::ifstream in(path, std::ios::binary);
-    const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    return ts2::image::decode(bytes);
 }
 
 } // namespace

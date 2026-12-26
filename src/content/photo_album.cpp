@@ -84,8 +84,25 @@ std::filesystem::path photoThumbnail(const std::filesystem::path& storytelling, 
     return storytelling / fileName(photo, kThumbnail);
 }
 
-std::optional<tga::Pixels> readPhoto(const std::filesystem::path& file) {
+tga::Pixels albumPart(tga::Pixels picture) {
+    const std::uint32_t width = static_cast<std::uint32_t>(std::uint64_t{picture.height} * 4 / 3);
+    const std::size_t row = std::size_t{picture.width} * 4, partRow = std::size_t{width} * 4;
+    if (width == 0 || width >= picture.width || picture.rgba.size() < row * picture.height) {
+        return picture;
+    }
+    tga::Pixels part{width, picture.height, {}};
+    part.rgba.reserve(partRow * picture.height);
+    const std::size_t left = std::size_t{(picture.width - width) / 2} * 4;
+    for (std::size_t y = 0; y < picture.height; ++y) {
+        const auto from = picture.rgba.begin() + static_cast<std::ptrdiff_t>(y * row + left);
+        part.rgba.insert(part.rgba.end(), from, from + static_cast<std::ptrdiff_t>(partRow));
+    }
+    return part;
+}
+
+std::optional<tga::Pixels> readPhoto(const std::filesystem::path& file, bool likeGame) {
     constexpr std::uintmax_t kMaxBytes = 1 << 24;
+    constexpr std::uint32_t kMaxSide = 8192;
     std::error_code error;
     const std::uintmax_t size = std::filesystem::file_size(file, error);
     if (error || size == 0 || size > kMaxBytes) {
@@ -93,7 +110,8 @@ std::optional<tga::Pixels> readPhoto(const std::filesystem::path& file) {
     }
     std::ifstream in(file, std::ios::binary);
     const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    return image::decode(bytes);
+    auto picture = image::decode(bytes, kMaxSide, likeGame);
+    return picture ? std::optional(albumPart(std::move(*picture))) : std::nullopt;
 }
 
 namespace {

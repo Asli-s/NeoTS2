@@ -16,7 +16,10 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <future>
 #include <random>
+#include <string>
+#include <utility>
 
 namespace app {
 
@@ -52,6 +55,17 @@ ts2::tga::Pixels stretched(const ts2::scene::Image& image, float left, float top
         }
     }
     return out;
+}
+
+void finishStoring(std::future<void>& storing) {
+    if (!storing.valid()) {
+        return;
+    }
+    try {
+        storing.get();
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::string("snapshot: can't be stored: ") + ex.what());
+    }
 }
 
 } // namespace
@@ -256,9 +270,7 @@ std::optional<ts2::sim::World::Snapshot> Game::makeSnapshot(const std::string& m
     }
     const std::uint32_t number = std::random_device{}();
     try {
-        ts2::sim::World::Snapshot out{number, ts2::content::makeLotPicture(ts2::content::paintingName(number), *base, image)};
-        assets_.get()->addLotPicture(out.picture);
-        return out;
+        return ts2::sim::World::Snapshot{number, ts2::content::makeLotPicture(ts2::content::paintingName(number), *base, image)};
     } catch (const std::exception& ex) {
         ts2::diag::warning(std::string("snapshot: ") + ex.what());
         return std::nullopt;
@@ -298,8 +310,15 @@ void Game::takeAlbumSnapshot() {
         return;
     }
     const auto& options = inLot_ ? lotUi_.cameraOptions() : hoodUi_.cameraOptions();
-    const auto [width, height] = ts2::content::snapshotSize(options.number("snapshotPictureSize", 2));
-    const auto view = renderer_.drawViewToImage(viewCamera(), width, height);
+    auto [width, height] = ts2::content::snapshotSize(options.number("snapshotPictureSize", 2));
+    auto view = renderer_.drawViewToImage(viewCamera(), width, height);
+    // Some old graphics cards can't draw a picture larger than the window.
+    constexpr unsigned kLeastWidth = 400;
+    while (!view && width > kLeastWidth) {
+        width /= 2;
+        height /= 2;
+        view = renderer_.drawViewToImage(viewCamera(), width, height);
+    }
     if (!view || view->width == 0 || view->height == 0) {
         ts2::diag::warning("snapshot: the view can't be drawn into a picture");
         return;
@@ -313,11 +332,19 @@ void Game::takeAlbumSnapshot() {
         (void)audio_->playUi("ui_camera_photo");
     }
     showSnapshotHelp(album);
-    const std::uint32_t number = uniqueNumber();
-    if (ts2::content::storeSnapshot(openPackage_.parent_path() / "Storytelling", album, number, {view->width, view->height, view->rgba},
-                                    ts2::content::snapshotQuality(options.number("snapshotPictureQuality", 2)))) {
-        ts2::diag::info(std::format("snapshot {:08x} taken for the album {:08x}", number, album));
-    }
+    const int quality = ts2::content::snapshotQuality(options.number("snapshotPictureQuality", 2));
+    snapshotStoring_ = std::async(std::launch::async, [previous = std::move(snapshotStoring_), folder = openPackage_.parent_path() / "Storytelling", album,
+                                                       number = uniqueNumber(), quality,
+                                                       picture = ts2::tga::Pixels{view->width, view->height, std::move(view->rgba)}]() mutable {
+        finishStoring(previous);
+        if (ts2::content::storeSnapshot(folder, album, number, picture, quality)) {
+            ts2::diag::info(std::format("snapshot {:08x} taken for the album {:08x}", number, album));
+        }
+    });
+}
+
+void Game::finishSnapshot() {
+    finishStoring(snapshotStoring_);
 }
 
 void Game::showSnapshotHelp(std::uint32_t album) {

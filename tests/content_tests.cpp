@@ -2514,8 +2514,32 @@ void visitedNeighborhoodsAndStoryAlbumsAreReadAsTheGameWritesThem() {
     CHECK(std::filesystem::file_size(stories / "made" / "snapshot_2d7b3372_4d7d86a9.jpg") > 100);
     CHECK(std::filesystem::file_size(stories / "made" / "thumbnail_2d7b3372_4d7d86a9.jpg") > 100);
     CHECK(!ts2::content::storeSnapshot(stories / "made", 0x2d7b3372, 0x4d7d86a9, view, 50));
+    for (const bool likeGame : {false, true}) {
+        const auto read = ts2::content::readPhoto(stories / "made" / "snapshot_2d7b3372_4d7d86a9.jpg", likeGame);
+        CHECK(read && read->width == 200 && read->height == 150 && read->rgba.size() == view.rgba.size() && std::abs(read->rgba[0] - 200) < 4);
+    }
     CHECK(!ts2::content::storeSnapshot(stories / "made", 1, 2, {200, 150, {}}, 50) &&
           !std::filesystem::exists(stories / "made" / "thumbnail_00000001_00000002.jpg"));
+    ts2::tga::Pixels wide{160, 90, std::vector<std::uint8_t>(std::size_t{160} * 90 * 4, 200)};
+    for (std::size_t y = 0; y < 90; ++y) {
+        for (std::size_t x = 0; x < 20; ++x) {
+            std::fill_n(wide.rgba.begin() + static_cast<std::ptrdiff_t>((y * 160 + x) * 4), 4, std::uint8_t{0});
+            std::fill_n(wide.rgba.begin() + static_cast<std::ptrdiff_t>((y * 160 + 159 - x) * 4), 4, std::uint8_t{0});
+        }
+    }
+    const auto part = ts2::content::albumPart(wide);
+    CHECK(part.width == 120 && part.height == 90 && part.rgba == std::vector<std::uint8_t>(std::size_t{120} * 90 * 4, 200));
+    CHECK(ts2::content::albumPart(view).rgba == view.rgba && ts2::content::albumPart({160, 90, {}}).width == 160);
+    CHECK(ts2::content::storeSnapshot(stories / "wide", 1, 2, wide, 90));
+    const auto wideRead = ts2::content::readPhoto(stories / "wide" / "snapshot_00000001_00000002.jpg");
+    CHECK(wideRead && wideRead->width == 120 && wideRead->height == 90);
+    const auto small = ts2::content::readPhoto(stories / "wide" / "thumbnail_00000001_00000002.jpg");
+    CHECK(small && small->width == 128 && small->height == 96 && small->rgba[0] > 180);
+    for (const std::uint32_t side : {8192u, 8200u}) {
+        const ts2::tga::Pixels strip{side, 1, std::vector<std::uint8_t>(std::size_t{side} * 4, 200)};
+        CHECK(ts2::content::storeSnapshot(stories / "long", 1, side, strip, 90));
+        CHECK(ts2::content::readPhoto(ts2::content::photoPicture(stories / "long", {0, 1, side})).has_value() == (side == 8192));
+    }
     using ts2::content::AlbumPhoto;
     const auto made = stories / "made";
     CHECK(ts2::content::photoPlace(7) == 't' && ts2::content::photoPlace(1) == 'n');
@@ -2584,7 +2608,8 @@ void visitedNeighborhoodsAndStoryAlbumsAreReadAsTheGameWritesThem() {
     CHECK(taken && ts2::content::isPhotoCopy(made, *taken) && !ts2::content::isPhotoCopy(made, {0, 0x77, 9}));
     ts2::content::removePhoto(made, *copy);
     CHECK(!std::filesystem::exists(made / "tsnapshot_00000099_00000002.jpg") && !std::filesystem::exists(made / "tthumbnail_00000099_00000002.jpg"));
-    CHECK((ts2::content::snapshotSize(1) == std::array{200u, 150u} && ts2::content::snapshotSize(3) == std::array{600u, 450u}));
+    CHECK((ts2::content::snapshotSize(1) == std::array{1280u, 720u} && ts2::content::snapshotSize(2) == std::array{1920u, 1080u} &&
+           ts2::content::snapshotSize(7) == std::array{3840u, 2160u}));
     CHECK(!ts2::content::snapshotHelpShown(stories, 0x1b));
     ts2::content::rememberSnapshotHelp(stories, 0x1b);
     ts2::content::rememberSnapshotHelp(stories, 0x2d7b3372);

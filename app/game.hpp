@@ -535,6 +535,7 @@ private:
     // The player's own snapshot of the view for the household's story album, or the neighborhood's
     // where no household is played. The view flashes white meanwhile.
     void takeAlbumSnapshot();
+    void finishSnapshot();
     std::uint32_t snapshotAlbum();
     static std::uint32_t uniqueNumber();
     void showSnapshotHelp(std::uint32_t album);
@@ -1878,6 +1879,7 @@ private:
     int snapshotFlash_ = -1;
     std::chrono::steady_clock::time_point snapshotFlashStart_;
     bool snapshotHelpSeen_ = false;  // the message comes at most once a run
+    std::future<void> snapshotStoring_;
     app::BugBoxDialog bugBox_;
     std::optional<bool> pausedBeforeBugBox_;
     app::ScriptWindow progressWindow_;

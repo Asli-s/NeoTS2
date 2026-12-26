@@ -1094,6 +1094,7 @@ void Game::openStoryAlbum() {
     if (!inNeighborhood_ || storyAlbum_.isOpen() || !hood_.id) {
         return;
     }
+    finishSnapshot();
     storyAlbum_.open(screen_, uiWidth_, uiHeight_, openName_, ts2::content::readStoryAlbum(openPackage_.parent_path(), *hood_.id));
     hoodUi_.setStoryOpen(true);
 }
