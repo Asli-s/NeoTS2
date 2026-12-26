@@ -65,6 +65,7 @@
 #include "create_sim_family_tree.hpp"
 #include "create_sim_make_child.hpp"
 #include "create_sim_options.hpp"
+#include "create_sim_collections.hpp"
 #include "create_sim_window.hpp"
 #include "turn_on_dialog.hpp"
 #include "cursors.hpp"
@@ -2144,7 +2145,8 @@ private:
         app::CreateSimFamilyTree familyTree;
         std::size_t turnOnSlot = 0;  // the slot it chooses for
         ts2::sim::MadeSimProblem problem = ts2::sim::MadeSimProblem::None;  // what the open message asks to put right
-        enum class Asking { CancelHousehold, CancelSim, DeleteSim, DeleteItem } asking = Asking::CancelHousehold;
+        bool petNameAsked = false;
+        enum class Asking { CancelHousehold, CancelSim, DeleteSim, DeleteItem, DeletePetLook, DeleteCollection, TakeFromCollection } asking = Asking::CancelHousehold;
         std::size_t deleting = 0;
         std::filesystem::path itemToDelete;
         int turning = 0;         // the turn button held, as CreateSimWindow::turning tells it

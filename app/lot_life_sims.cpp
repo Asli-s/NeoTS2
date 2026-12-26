@@ -1951,6 +1951,11 @@ std::vector<ts2::scene::SimTemplate> LotLife::simBinTemplates(std::uint32_t age,
     return withoutDeleted(ts2::scene::simBinTemplates(catalogBins_.get(), age, gender));
 }
 
+std::vector<ts2::scene::SimTemplate> LotLife::collectionTemplates(const ts2::scene::BuyCollection& collection, std::uint32_t age, std::uint32_t gender,
+                                                                  const std::string* skinTone) {
+    return withoutDeleted(ts2::scene::collectionTemplates(catalogBins_.get(), collection, age, gender, skinTone));
+}
+
 std::optional<ts2::scene::PictureView> LotLife::wholeSimPictureView(std::uint32_t age) {
     return ts2::scene::casPictureView(assets_, ts2::scene::pictureAge(age), "entireSim_cropH");
 }
@@ -2081,7 +2086,10 @@ const std::vector<const ts2::scene::CatalogPart*>& LotLife::clothing() {
     return *clothing_;
 }
 
-std::vector<ts2::scenegraph::Link> LotLife::clothingPieces(const AppearanceHairs& sim, std::uint32_t part, std::uint32_t category) {
+namespace {
+
+std::vector<ts2::scenegraph::Link> fittingPieces(const std::vector<const ts2::scene::CatalogPart*>& clothing, const LotLife::AppearanceHairs& sim,
+                                                 std::uint32_t part, std::uint32_t category) {
     ts2::scene::BuilderQuery query;
     query.age = sim.age;
     query.gender = sim.gender;
@@ -2090,10 +2098,21 @@ std::vector<ts2::scenegraph::Link> LotLife::clothingPieces(const AppearanceHairs
     query.category = category;
     query.leftOutFlags = sim.leftOutFlags;
     std::vector<ts2::scenegraph::Link> pieces;
-    for (const auto* found : ts2::scene::builderParts(clothing(), query)) {
+    for (const auto* found : ts2::scene::builderParts(clothing, query)) {
         pieces.push_back(found->key);
     }
     return pieces;
+}
+
+} // namespace
+
+std::vector<ts2::scenegraph::Link> LotLife::clothingPieces(const AppearanceHairs& sim, std::uint32_t part, std::uint32_t category) {
+    return fittingPieces(clothing(), sim, part, category);
+}
+
+std::vector<ts2::scenegraph::Link> LotLife::clothingPieces(const ts2::scene::BuyCollection& collection, const AppearanceHairs& sim, std::uint32_t part,
+                                                           std::uint32_t category) {
+    return fittingPieces(ts2::scene::collectionClothes(outfitCatalog_.get(), collection), sim, part, category);
 }
 
 const std::vector<const ts2::scene::CatalogPart*>& LotLife::cosmetics() {

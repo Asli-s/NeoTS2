@@ -18,7 +18,15 @@ constexpr std::uint32_t kLookChanged = 1, kHairChanged = 8;
 
 } // namespace
 
-// A young adult is offered the adults' heads, as the catalog offers it the adults' parts.
+void Game::nameCreateSimTemplates(const std::vector<ts2::scene::SimTemplate>& templates, CreateSimHeadBin::Source& source) {
+    for (const auto& t : templates) {
+        char name[16];
+        std::snprintf(name, sizeof name, "%08x", static_cast<unsigned>(t.ageData.group));
+        source.heads.push_back(name);
+        source.downloaded.push_back(t.downloaded);
+    }
+}
+
 void Game::showCreateSimHeadBin() {
     if (!lotLife_ || !createSim_ || !createSim_->editing) {
         return;
@@ -29,13 +37,8 @@ void Game::showCreateSimHeadBin() {
     CreateSimHeadBin::Source source;
     if (listsChanged) {
         createSim_->headsFor = std::move(key);
-        createSim_->heads = lotLife_->headBinTemplates(look.age() == kYoungAdult ? kAdult : look.age(), look.gender(), look.skin());
-        for (const auto& t : createSim_->heads) {
-            char name[16];
-            std::snprintf(name, sizeof name, "%08x", static_cast<unsigned>(t.ageData.group));
-            source.heads.push_back(name);
-            source.downloaded.push_back(t.downloaded);
-        }
+        createSim_->heads = createSimTemplates(CreateSimWindow::StripPage::Heads);
+        nameCreateSimTemplates(createSim_->heads, source);
         source.pictureOf = [this](std::size_t i) -> std::optional<ts2::tga::Pixels> {
             if (!lotLife_ || !createSim_ || !createSim_->editing || i >= createSim_->heads.size()) {
                 return std::nullopt;
@@ -67,13 +70,8 @@ void Game::showCreateSimSimBin() {
     CreateSimHeadBin::Source source;
     if (listsChanged) {
         createSim_->simBinFor = key;
-        createSim_->simBinSims = lotLife_->simBinTemplates(look.age(), look.gender());
-        for (const auto& t : createSim_->simBinSims) {
-            char name[16];
-            std::snprintf(name, sizeof name, "%08x", static_cast<unsigned>(t.ageData.group));
-            source.heads.push_back(name);
-            source.downloaded.push_back(t.downloaded);
-        }
+        createSim_->simBinSims = createSimTemplates(CreateSimWindow::StripPage::Sims);
+        nameCreateSimTemplates(createSim_->simBinSims, source);
         source.pictureOf = [this](std::size_t i) -> std::optional<ts2::tga::Pixels> {
             if (!lotLife_ || !createSim_ || !createSim_->editing || i >= createSim_->simBinSims.size()) {
                 return std::nullopt;

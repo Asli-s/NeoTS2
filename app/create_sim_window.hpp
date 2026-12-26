@@ -5,6 +5,7 @@
 #include "create_sim_bar.hpp"
 #include "create_sim_clothes.hpp"
 #include "create_sim_head_bin.hpp"
+#include "create_sim_strip.hpp"
 #include "create_sim_cosmetics.hpp"
 #include "create_sim_hair.hpp"
 #include "create_sim_personality.hpp"
@@ -90,6 +91,9 @@ public:
     CreateSimHeadBin& headBin() { return headBin_; }
     CreateSimHeadBin& simBin() { return simBin_; }
     CreateSimHeadBin& skinBin() { return skinBin_; }
+    enum class StripPage { Clothes, Heads, Sims, Breeds };
+    CreateSimStrip& strip(StripPage page) { return page == StripPage::Breeds ? pet_.strip() : strips_[static_cast<std::size_t>(page)]; }
+    std::optional<StripPage> openStripPage(const ts2::ui::Screen& screen) const;
     void closeSimBin(ts2::ui::Screen& screen);
     void closeSkinBin(ts2::ui::Screen& screen);
     void setCustomSkins(ts2::ui::Screen& screen, bool any);
@@ -150,6 +154,7 @@ private:
     CreateSimHeadBin headBin_;
     CreateSimHeadBin simBin_;
     CreateSimHeadBin skinBin_;
+    std::array<CreateSimStrip, 3> strips_;
     CreateSimSides sides_;
     CreatePetPages pet_;
     PageWidening widening_;

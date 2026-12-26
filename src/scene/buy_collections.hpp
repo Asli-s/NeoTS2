@@ -12,21 +12,20 @@
 
 namespace ts2::scene {
 
-// The kinds of collection Buy mode shows, by their "type" text: collection for homes, and
+// The kinds of collection Buy mode shows (see collectionKind), by their "type" text: collection for homes, and
 // communitylotcollection for community lots and hotels. A lotcollection is both.
 inline constexpr std::uint32_t kHomeCollection = 0x100, kCommunityCollection = 0x400;
 
-// An object by its GUID, or a floor or wall covering by its coveringHash.
 struct CollectionItem {
-    enum class Kind : std::uint8_t { Object, Floor, Wall };
+    enum class Kind : std::uint8_t { Object, Floor, Wall, Resource };
     Kind kind = Kind::Object;
     std::uint32_t id = 0;
     std::uint32_t record = 0;  // the instance of its record
     std::int32_t sortIndex = 0;
-    std::filesystem::path elsewhere;  // the package its record is in, empty for the collection's own
+    std::filesystem::path elsewhere{};
+    scenegraph::Link resource{};
 };
 
-// A collection of Buy mode's catalog: a package of the player's Collections folder.
 struct BuyCollection {
     std::filesystem::path package;
     CatalogCollection collection;
@@ -48,5 +47,7 @@ std::vector<std::size_t> rankedPlaces(const std::vector<BuyCollection>& collecti
 // The places in `collections` of those a lot shows, in the order it shows them. The game orders them
 // among every collection it knows, those of the catalog's `bins` too.
 std::vector<std::size_t> shownCollections(const std::vector<BuyCollection>& collections, const CatalogBins& bins, bool communityLot);
+
+std::vector<std::size_t> shownCollectionsOf(std::uint32_t kind, const std::vector<BuyCollection>& collections, const CatalogBins& bins);
 
 } // namespace ts2::scene

@@ -263,7 +263,10 @@ const char* typeOf(std::uint32_t kind) {
     case kHomeCollection: return "collection";
     case kCommunityCollection: return "communitylotcollection";
     case kHomeCollection | kCommunityCollection: return "lotcollection";
-    default: throw std::runtime_error("a collection is for homes, community lots or both");
+    case kGameSimKind: return "gamesim";
+    case kClothingKind: return "clothing";
+    case kBreedCollectionKind: return "breedcollection";
+    default: throw std::runtime_error("the player can't make a collection of this kind");
     }
 }
 
@@ -312,17 +315,36 @@ dbpf::ResourceKey collectionKey(const CollectionFile& file, const BuyCollection&
     return ownKey(file, content::kCollectionType, c.collection.key.instance, c.collection.key.instanceHigh);
 }
 
-Link objectKey(CollectionItem::Kind kind, std::uint32_t id) {
+Link objectKey(const CollectionItem& item) {
     constexpr std::uint32_t kObject = 0x69DA3F9F, kCovering = 0xE9DA450E, kFloorGroup = 1, kWallGroup = 2;
-    switch (kind) {
-    case CollectionItem::Kind::Floor: return {kCovering, kFloorGroup, id, 0};
-    case CollectionItem::Kind::Wall: return {kCovering, kWallGroup, id, 0};
-    default: return {kObject, 0, id, 0};
+    switch (item.kind) {
+    case CollectionItem::Kind::Floor: return {kCovering, kFloorGroup, item.id, 0};
+    case CollectionItem::Kind::Wall: return {kCovering, kWallGroup, item.id, 0};
+    case CollectionItem::Kind::Resource: return item.resource;
+    case CollectionItem::Kind::Object: break;
     }
+    return {kObject, 0, item.id, 0};
 }
 
 const fs::path& packageOf(const BuyCollection& collection, const CollectionItem& item) {
     return item.elsewhere.empty() ? collection.package : item.elsewhere;
+}
+
+void addItem(BuyCollection& collection, CollectionItem item) {
+    CollectionFile file(collection.package);
+    const auto key = collectionKey(file, collection);
+    item.sortIndex = collection.items.empty() ? 0 : movedIndex(collection.items.back().sortIndex, 1);
+    item.record = 1;
+    while (file.find(content::kBinaryIndexType, item.record) || file.find(reflist::kType, item.record)) {
+        ++item.record;
+    }
+    ItemRecord record;
+    record.collection = {key.type, key.group, key.instance, key.instanceHigh};
+    record.object = objectKey(item);
+    record.sortIndex = item.sortIndex;
+    putItem(file, {content::kBinaryIndexType, key.group, item.record, 0}, record);
+    file.write(collection.package);
+    collection.items.push_back(std::move(item));
 }
 
 // Writes the sort indexes that differ from the items' own, and takes them over.
@@ -446,26 +468,26 @@ bool holds(const BuyCollection& collection, CollectionItem::Kind kind, std::uint
 }
 
 void addCollectionItem(BuyCollection& collection, CollectionItem::Kind kind, std::uint32_t id) {
-    if (holds(collection, kind, id)) {
-        return;
+    if (!holds(collection, kind, id)) {
+        addItem(collection, {.kind = kind, .id = id});
     }
-    CollectionFile file(collection.package);
-    const auto key = collectionKey(file, collection);
-    CollectionItem item{kind, id, 1, collection.items.empty() ? 0 : movedIndex(collection.items.back().sortIndex, 1), {}};
-    while (file.find(content::kBinaryIndexType, item.record) || file.find(reflist::kType, item.record)) {
-        ++item.record;
+}
+
+bool holds(const BuyCollection& collection, const Link& resource) {
+    return std::ranges::any_of(collection.items, [&](const CollectionItem& item) {
+        return item.kind == CollectionItem::Kind::Resource && item.resource == resource;
+    });
+}
+
+void addCollectionItem(BuyCollection& collection, const Link& resource) {
+    if (!holds(collection, resource)) {
+        addItem(collection, {.kind = CollectionItem::Kind::Resource, .resource = resource});
     }
-    ItemRecord record;
-    record.collection = {key.type, key.group, key.instance, key.instanceHigh};
-    record.object = objectKey(kind, id);
-    record.sortIndex = item.sortIndex;
-    putItem(file, {content::kBinaryIndexType, key.group, item.record, 0}, record);
-    file.write(collection.package);
-    collection.items.push_back(item);
 }
 
 void removeCollectionItem(BuyCollection& collection, std::size_t place) {
-    if (place >= collection.items.size()) {
+    constexpr std::uint32_t kKeepsItems = 0x20;
+    if (place >= collection.items.size() || (collection.collection.flags & kKeepsItems) != 0) {
         return;
     }
     const auto& item = collection.items[place];

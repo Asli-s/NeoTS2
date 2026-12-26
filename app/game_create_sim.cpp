@@ -189,6 +189,8 @@ void Game::updateCreateSim(std::uint64_t now) {
     }
     createSimOptions_.fit(width_, height_, uiWidth_, uiHeight_);
     createSim_->window.tick(screen_);
+    updateCreateSimCollections();
+    createSim_->packageBreed.tick();
     createSim_->turnOns.tick(screen_);
     if (createSimOptions_.tick(ts2::platform::ticksNs() / 1'000'000) == app::CreateSimOptions::Result::GraphicsChanged) {
         createSimOptionChanged(app::CreateSimOptions::Result::GraphicsChanged);
@@ -438,7 +440,7 @@ void Game::createSimClicked(int window) {
         return;
     }
     keepCreateSimNames();
-    if (askCreateSimItemDelete(window)) {
+    if (askCreateSimItemDelete(window) || createSimStripClicked(window)) {
         return;
     }
     bool handled = false;
@@ -497,6 +499,9 @@ void Game::answerCreateSimAsk(bool yes) {
     case CreateSim::Asking::CancelSim: cancelCreateSimSim(); break;
     case CreateSim::Asking::DeleteSim: deleteCreateSimMember(); break;
     case CreateSim::Asking::DeleteItem: deleteCreateSimItem(); break;
+    case CreateSim::Asking::DeleteCollection: deleteCreateSimCollection(); break;
+    case CreateSim::Asking::TakeFromCollection: takeFromCreateSimCollection(); break;
+    case CreateSim::Asking::DeletePetLook: deleteCreateSimPetLook(); break;
     case CreateSim::Asking::CancelHousehold: leaveFor(std::nullopt); break;
     }
 }
@@ -512,6 +517,8 @@ void Game::closeCreateSim() {
     }
     createSim_->turnOns.close(screen_);
     createSim_->familyTree.close(screen_);
+    createSim_->collections.close();
+    createSim_->packageBreed.close();
     closeCreateSimMakeChild();
     createSimOptions_.remove();
     createSim_->window.close(screen_);

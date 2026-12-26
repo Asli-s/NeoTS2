@@ -21,6 +21,7 @@ namespace ts2::scene {
 namespace {
 
 constexpr std::uint32_t kObjectItem = 0x69DA3F9F, kCoveringItem = 0xE9DA450E;
+constexpr std::uint32_t kPartItem = 0xEBCF3E27, kAgeDataItem = 0xAC598EAC;
 constexpr std::uint32_t kFloorGroup = 1, kWallGroup = 2;
 constexpr std::uint32_t kImage = 0x856DDBAC, kStringTable = 0x53545223;
 // Far more than a collection's icon (28 x 22 pixels) or the shipped collections' number need, so that
@@ -85,6 +86,9 @@ std::optional<CollectionItem> itemOf(const scenegraph::Link& object, std::uint32
     if (object.type == kCoveringItem && (object.group == kFloorGroup || object.group == kWallGroup)) {
         return CollectionItem{object.group == kWallGroup ? CollectionItem::Kind::Wall : CollectionItem::Kind::Floor, object.instance, record, sortIndex,
                               package};
+    }
+    if (object.type == kPartItem || object.type == kAgeDataItem) {
+        return CollectionItem{CollectionItem::Kind::Resource, 0, record, sortIndex, package, object};
     }
     return std::nullopt;
 }
@@ -175,12 +179,15 @@ std::vector<std::size_t> rankedPlaces(const std::vector<BuyCollection>& collecti
 }
 
 std::vector<std::size_t> shownCollections(const std::vector<BuyCollection>& collections, const CatalogBins& bins, bool communityLot) {
-    // A collection with one of the first is never shown, and one for community lots needs the second.
+    return shownCollectionsOf(communityLot ? kCommunityCollection : kHomeCollection, collections, bins);
+}
+
+std::vector<std::size_t> shownCollectionsOf(std::uint32_t kind, const std::vector<BuyCollection>& collections, const CatalogBins& bins) {
     constexpr std::uint32_t kHiddenFlags = 0x1 | 0x4, kShownFlag = 0x2;
     auto shown = rankedPlaces(collections, bins);
     std::erase_if(shown, [&](std::size_t place) {
         const auto& c = collections[place].collection;
-        return (c.kind & (communityLot ? kCommunityCollection : kHomeCollection)) == 0 || (c.flags & kHiddenFlags) != 0 ||
+        return (c.kind & kind) == 0 || (c.flags & kHiddenFlags) != 0 ||
                ((c.flags & kShownFlag) == 0 && c.kind != kHomeCollection);
     });
     return shown;

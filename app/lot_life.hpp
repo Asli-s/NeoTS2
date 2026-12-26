@@ -846,6 +846,10 @@ public:
     const std::vector<const ts2::scene::CatalogPart*>& clothing();
     // Parts are 4 top, 8 body, 16 bottom.
     std::vector<ts2::scenegraph::Link> clothingPieces(const AppearanceHairs& sim, std::uint32_t part, std::uint32_t category);
+    std::vector<ts2::scenegraph::Link> clothingPieces(const ts2::scene::BuyCollection& collection, const AppearanceHairs& sim, std::uint32_t part,
+                                                      std::uint32_t category);
+    std::vector<ts2::scene::SimTemplate> collectionTemplates(const ts2::scene::BuyCollection& collection, std::uint32_t age, std::uint32_t gender,
+                                                             const std::string* skinTone);
     std::vector<ts2::scene::SimTemplate> headBinTemplates(std::uint32_t age, std::uint32_t gender, const std::string& skinTone);
     std::vector<ts2::scene::SimTemplate> simBinTemplates(std::uint32_t age, std::uint32_t gender);
     // `part` runs from 0 (face) to 5 (chin). Empty while the catalogs are still being read.

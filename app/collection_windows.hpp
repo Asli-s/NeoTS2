@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -16,6 +17,13 @@
 #include <vector>
 
 namespace app {
+
+std::uint64_t collectionId(const ts2::scene::BuyCollection& collection);
+CollectionPage::Entry collectionEntry(const ts2::scene::BuyCollection& collection);
+
+bool changeCollections(const char* what, const std::function<void()>& change);
+
+std::vector<ts2::tga::Pixels> collectionIcons(ts2::ui::Screen& screen, const std::filesystem::path& folder);
 
 // The part the windows below share: a script shown in the middle of the screen that keeps the mouse
 // from everything under it.
@@ -38,16 +46,13 @@ private:
     int modalBefore_ = -1;
 };
 
-// The window that makes a collection or changes one (UI script 0xFEED3000): its name, its icon and
-// whether homes, community lots or both show it. Accept needs a name and an icon.
 class MakeCollectionWindow : public CollectionWindow {
 public:
     struct Answer {
         std::string name;
         std::optional<std::size_t> icon;  // the place among the icons offered, none when it keeps its own
-        std::uint32_t kind = 0;           // see ts2::scene::kHomeCollection
+        std::uint32_t kind = 0;
     };
-    // An empty name starts a new collection. False when the script is missing.
     bool open(ts2::ui::Screen& screen, const std::string& name, std::uint32_t kind, const std::vector<ts2::tga::Pixels>& icons);
     void close();
     // True when the click answers the window. `answer` is empty for Cancel.
@@ -88,8 +93,6 @@ private:
     std::optional<ts2::scene::CollectionMove> move_;
 };
 
-// The window that asks which collection an item goes in (UI script 0x8CABEAEC). Those that have it
-// already can't be chosen.
 class ChooseCollectionWindow : public CollectionWindow {
 public:
     bool open(ts2::ui::Screen& screen);

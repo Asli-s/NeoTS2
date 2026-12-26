@@ -30,7 +30,7 @@ struct CreateSimHeadBinDefaults {
 };
 
 // Create a Sim's head bin (UI script 0xCB980E88, "Change Head"), Sim bin (0xCB980E86) and custom
-// skins panel (0xCB980E92). The collections along the bottom are not done yet.
+// skins panel (0xCB980E92). See CreateSimStrip for the collections.
 class CreateSimHeadBin {
 public:
     using Defaults = CreateSimHeadBinDefaults;
@@ -46,11 +46,12 @@ public:
     void attach(ts2::ui::Screen& screen, int page, Defaults defaults = {});
     void detach();
     void setSim(ts2::ui::Screen& screen, Source source, bool listsChanged);
+    void setHeads(ts2::ui::Screen& screen, std::vector<std::string> heads, std::vector<bool> downloaded);
     void open(ts2::ui::Screen& screen);
     void tick(ts2::ui::Screen& screen);
     bool mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
     std::optional<std::size_t> clicked(ts2::ui::Screen& screen, int window);
-    // The head the Sim has, when `window` is the delete button.
+    std::optional<std::size_t> picked() const;
     std::optional<std::size_t> toDelete(const ts2::ui::Screen& screen, int window) const;
     void remove(ts2::ui::Screen& screen, std::size_t head);
     std::vector<NameBox*> nameBoxes();

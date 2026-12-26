@@ -1,5 +1,7 @@
 #include "scene/pet_breeds.hpp"
 
+#include "content/downloads.hpp"
+#include "diag/log.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/reference_list.hpp"
 #include "formats/str.hpp"
@@ -141,6 +143,7 @@ std::vector<Breed> readListed(std::span<const std::filesystem::path> files, cons
             continue;
         }
     }
+    sortBreeds(breeds);
     return breeds;
 }
 

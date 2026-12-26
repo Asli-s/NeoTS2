@@ -1,6 +1,7 @@
 #pragma once
 
 #include "formats/face_shape.hpp"
+#include "scene/buy_collections.hpp"
 #include "scene/catalog_bins.hpp"
 #include "scene/outfit_hair.hpp"
 
@@ -14,12 +15,16 @@
 namespace ts2::scene {
 
 // The Sim templates "gamesim" collections file whose age, gender and species share a bit with the
-// Sim's and whose skin tone is the Sim's, by collection, then sort index. A template comes once.
+// Sim's and whose skin tone is the Sim's, in a catalog list's order. A template comes once.
 std::vector<SimTemplate> headBinTemplates(const CatalogBins& bins, std::uint32_t age, std::uint32_t gender, const std::string& skinTone);
 std::vector<SimTemplate> simBinTemplates(const CatalogBins& bins, std::uint32_t age, std::uint32_t gender);
 
 // The templates of the collection named `collection`, whatever its flags, of any skin tone.
 std::vector<SimTemplate> collectionTemplates(const CatalogBins& bins, const std::string& collection, std::uint32_t age, std::uint32_t gender);
+
+std::vector<SimTemplate> collectionTemplates(const CatalogBins& bins, const BuyCollection& collection, std::uint32_t age, std::uint32_t gender,
+                                             const std::string* skinTone);
+std::vector<const CatalogPart*> collectionClothes(const OutfitCatalog& catalog, const BuyCollection& collection);
 
 // The face shape a template wears: the one plastic surgery gave it (instance 2), else its own. Null when it has none.
 std::shared_ptr<const faceshape::FaceShape> templateFaceShape(const SimTemplate& sim);

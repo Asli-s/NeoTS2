@@ -680,7 +680,7 @@ private:
         ChooseCollectionWindow choose;
         DialogBox ask;
         std::optional<std::uint64_t> changing;  // the collection `make` changes, none for a new one
-        std::vector<ts2::tga::Pixels> packageIcons, icons;
+        std::vector<ts2::tga::Pixels> icons;
         std::optional<std::uint64_t> organizing;  // the collection whose items are put in order, none for the collections
         std::vector<std::size_t> order;           // the places of the collections `organize` lists
         std::vector<CollectionGood> goods;        // the items it lists

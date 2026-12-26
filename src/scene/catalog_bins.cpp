@@ -61,6 +61,13 @@ std::int32_t sortIndexOf(const std::map<std::string, std::string>& p) {
     return error == std::errc{} ? static_cast<std::int32_t>(value) : 0;
 }
 
+std::optional<std::uint32_t> ageDataProduct(const std::map<std::string, std::string>& ageData) {
+    if (const auto creator = ageData.find("creatorid"); creator != ageData.end() && madeByPlayer(creator->second)) {
+        return 0;
+    }
+    return ageData.contains("product") ? std::optional(propset::number(ageData, "product")) : std::nullopt;
+}
+
 std::uint32_t collectionKind(std::string_view type) {
     // The game's own list. "lotcollection" sets two bits, as written.
     static constexpr std::pair<std::string_view, std::uint32_t> kKinds[] = {
@@ -77,6 +84,20 @@ std::uint32_t collectionKind(std::string_view type) {
         }
     }
     return 0;
+}
+
+bool comesBefore(const CatalogPlace& a, const CatalogPlace& b) {
+    constexpr std::uint32_t kLast = 0xFFFF;
+    if (a.product != b.product) {
+        if (a.product == 0 || b.product == 0) {
+            return a.product == 0;
+        }
+        return b.product == kLast || (a.product != kLast && b.product < a.product);
+    }
+    if (a.collection != b.collection) {
+        return a.collection < b.collection;
+    }
+    return a.product == 0 ? a.sortIndex > b.sortIndex : a.sortIndex < b.sortIndex;
 }
 
 std::vector<std::filesystem::path> catalogBinPackages(const std::vector<content::Product>& products) {
@@ -152,6 +173,7 @@ std::string collectionName(content::ResourceIndex& index, const dbpf::ResourceKe
 }
 
 void readBins(content::ResourceIndex& index, CatalogBins& bins, bool downloaded) {
+    constexpr std::uint32_t kBaseGame = 1, kUnknownProduct = 0xFFFF;
     auto& entries = bins.packages.emplace_back();
     for (const auto& r : index.resources()) {
         const auto& key = r.entry.key;
@@ -185,7 +207,8 @@ void readBins(content::ResourceIndex& index, CatalogBins& bins, bool downloaded)
                                           propset::number(p, "gender"),
                                           propset::number(p, "species"),
                                           skin != p.end() ? skin->second : std::string(),
-                                          index.packagePath(r.package), downloaded});
+                                          index.packagePath(r.package), downloaded,
+                                          ageDataProduct(p).value_or(downloaded ? kUnknownProduct : kBaseGame)});
                 continue;
             }
             if (key.type == kCollection) {
@@ -265,8 +288,7 @@ std::vector<BinnedPart> listedParts(const CatalogBins& bins, const OutfitCatalog
                                     const std::vector<CatalogCollection>& ranked, const std::function<bool(std::size_t)>& included) {
     struct Item {
         const CatalogPart* part;
-        std::size_t rank;
-        std::int32_t sortIndex;
+        CatalogPlace place;
         const CatalogBinEntry* entry;
     };
     std::vector<Item> items;
@@ -285,27 +307,12 @@ std::vector<BinnedPart> listedParts(const CatalogBins& bins, const OutfitCatalog
                     continue;
                 }
                 if (const auto* part = findPart(catalog, e.object)) {
-                    items.push_back({part, i, e.sortIndex, &e});
+                    items.push_back({part, {markedProduct(*part), i, e.sortIndex}, &e});
                 }
             }
         }
     }
-    std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
-        const std::uint32_t pa = a.part->product, pb = b.part->product;
-        if (pa != pb) {
-            if (pa == 0) {
-                return true;
-            }
-            if (pa == 0xFFFF || pb == 0) {
-                return false;
-            }
-            return pb == 0xFFFF || pb < pa;
-        }
-        if (a.rank != b.rank) {
-            return a.rank < b.rank;
-        }
-        return pa == 0 ? a.sortIndex > b.sortIndex : a.sortIndex < b.sortIndex;
-    });
+    std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return comesBefore(a.place, b.place); });
     std::vector<BinnedPart> parts;
     parts.reserve(items.size());
     for (const auto& item : items) {

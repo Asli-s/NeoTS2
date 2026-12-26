@@ -8,11 +8,12 @@
 #include <string>
 #include <vector>
 
-// Making and changing Buy mode's collections. Each change is written to the collection's package at once.
+// Making and changing the collections of Buy mode and Create a Sim. Each change is written to the collection's package at once.
 // All of them throw std::runtime_error when a file can't be read or written, and then nothing has changed.
 namespace ts2::scene {
 
-// A new package in `folder` for a collection of `kind` (home, community or both) with no items.
+// A new package in `folder` for a collection of `kind` with no items. Buy mode's are for homes, community
+// lots or both, and Create a Sim's are of clothes, Sims (gamesim) or breeds.
 // `sortIndex` is its place among the others (see nextSortIndex).
 [[nodiscard]] BuyCollection makeCollection(const std::filesystem::path& folder, const std::string& name, const tga::Pixels& icon, std::uint32_t kind,
                                            std::int32_t sortIndex);
@@ -31,9 +32,11 @@ void changeCollection(BuyCollection& collection, const CollectionChange& change)
 void deleteCollection(const BuyCollection& collection);
 
 [[nodiscard]] bool holds(const BuyCollection& collection, CollectionItem::Kind kind, std::uint32_t id);
+[[nodiscard]] bool holds(const BuyCollection& collection, const scenegraph::Link& resource);
 
 // Adds an item after the last one. Nothing happens when the collection already has it.
 void addCollectionItem(BuyCollection& collection, CollectionItem::Kind kind, std::uint32_t id);
+void addCollectionItem(BuyCollection& collection, const scenegraph::Link& resource);
 
 void removeCollectionItem(BuyCollection& collection, std::size_t place);
 

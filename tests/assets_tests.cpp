@@ -23,6 +23,7 @@
 #include "scene/face_blend.hpp"
 #include "scene/game_sort.hpp"
 #include "scene/imposters.hpp"
+#include "scene/model_detail.hpp"
 #include "scene/beach_sea_bed.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/lot_scene.hpp"
@@ -34,6 +35,7 @@
 #include "scene/lot_snow.hpp"
 #include "scene/roof_snow.hpp"
 #include "scene/season_look.hpp"
+#include "scene/pet_breeds.hpp"
 #include "scene/sim_heads.hpp"
 #include "scene/sims.hpp"
 #include "scene/lighter_mesh.hpp"
@@ -1486,6 +1488,85 @@ void collectionsAreMadeAndChanged() {
     std::filesystem::remove_all(root);
 }
 
+void createSimCollectionsListWhatTheyHold() {
+    using namespace ts2::scene;
+    using ts2::scenegraph::Link;
+    constexpr std::uint32_t kPart = 0xEBCF3E27, kAgeData = 0xAC598EAC;
+    const auto root = std::filesystem::temp_directory_path() / "neots2-cas-collection-test";
+    std::filesystem::remove_all(root);
+    const ts2::tga::Pixels icon{1, 1, {9, 8, 7, 255}};
+
+    CHECK(comesBefore({0, 5, 1}, {18, 0, 0}) && !comesBefore({18, 0, 0}, {0, 5, 1}));
+    CHECK(comesBefore({18, 5, 1}, {1, 0, 0}) && comesBefore({1, 5, 1}, {0xFFFF, 0, 0}) && !comesBefore({0xFFFF, 0, 0}, {1, 5, 1}));
+    CHECK(comesBefore({1, 0, 9}, {1, 1, 0}) && comesBefore({1, 0, 1}, {1, 0, 2}) && comesBefore({0, 0, 2}, {0, 0, 1}));
+
+    OutfitCatalog catalog;
+    for (std::uint32_t i = 1; i <= 4; ++i) {
+        catalog.parts.push_back(catalogPart({kPart, 0x2C000000 + i, i, 0}, {}));
+        catalog.parts.back().product = i == 1 ? 1 : i == 2 ? 18 : 0;
+    }
+    auto clothes = makeCollection(root, "Clothes", icon, kClothingKind, 0);
+    for (std::uint32_t i = 1; i <= 4; ++i) {
+        addCollectionItem(clothes, Link{kPart, 0x2C000000 + i, i, 0});
+    }
+    addCollectionItem(clothes, Link{kPart, 0x2C000001, 1, 0});
+    addCollectionItem(clothes, Link{kPart, 5, 5, 0});
+    CHECK(clothes.items.size() == 5 && holds(clothes, Link{kPart, 0x2C000003, 3, 0}) && !holds(clothes, Link{kPart, 0x2C000001, 3, 0}));
+    CHECK(!holds(clothes, CollectionItem::Kind::Object, 0));
+
+    CatalogBins bins;
+    bins.templates.push_back({{kAgeData, 7, 1, 0}, 8, 2, 1, "00000002-0000-0000-0000-000000000000", {}, false, 1});
+    bins.templates.push_back({{kAgeData, 8, 1, 0}, 8, 3, 1, "", {}, true, 0});
+    bins.templates.push_back({{kAgeData, 9, 1, 0}, 16, 2, 1, "", {}, false, 1});
+    auto sims = makeCollection(root, "Sims", icon, kGameSimKind, 4);
+    for (const auto& t : bins.templates) {
+        addCollectionItem(sims, t.ageData);
+    }
+    auto pets = makeCollection(root, "Pets", icon, kBreedCollectionKind, 0);
+    std::vector<ts2::scene::pet::Breed> breeds(3);
+    for (std::uint32_t i = 0; i < 3; ++i) {
+        breeds[i].group = 0x7F000001;
+        breeds[i].id = i;
+        breeds[i].product = i == 0 ? 5 : 0;
+    }
+    addCollectionItem(pets, ts2::scene::pet::breedKey(breeds[0]));
+    addCollectionItem(pets, ts2::scene::pet::breedKey(breeds[2]));
+
+    const auto read = readBuyCollections(root);
+    CHECK(read.size() == 3);
+    const auto only = [&](std::uint32_t kind) {
+        const auto places = shownCollectionsOf(kind, read, {});
+        return places.size() == 1 ? read[places[0]] : BuyCollection{};
+    };
+    CHECK(shownCollections(read, {}, false).empty() && nextSortIndex(read, {}, kGameSimKind) == 5);
+    const auto clothesOrder = [&] {
+        std::string order;
+        for (const auto* part : collectionClothes(catalog, only(kClothingKind))) {
+            order += std::to_string(part->key.instance);
+        }
+        return order;
+    };
+    CHECK(clothesOrder() == "4321");
+    catalog.parts[0].creator = "0000aaaa000000000000000000000001";
+    CHECK(clothesOrder() == "4312");
+    const std::string player = "0000aaaa-0000-0000-0000-000000000001", nobody = "00000000-0000-0000-0000-000000000000";
+    CHECK(ageDataProduct({{"creatorid", player}, {"product", "7"}}) == 0u && ageDataProduct({{"creatorid", player}, {"age", "8"}}) == 0u);
+    CHECK(ageDataProduct({{"creatorid", nobody}, {"product", "7"}}) == 7u && !ageDataProduct({{"creatorid", nobody}, {"age", "8"}}));
+    const std::string tone = "00000001-0000-0000-0000-000000000000";
+    const auto every = collectionTemplates(bins, only(kGameSimKind), 8, 2, nullptr);
+    CHECK(every.size() == 2 && every[0].ageData.group == 8);
+    CHECK(collectionTemplates(bins, only(kGameSimKind), 8, 2, &tone).size() == 1 && collectionTemplates(bins, only(kGameSimKind), 8, 1, nullptr).size() == 1);
+    const auto held = ts2::scene::pet::collectionBreeds(breeds, only(kBreedCollectionKind));
+    CHECK(held.size() == 2 && held[0].id == 2 && held[1].id == 0);
+
+    removeCollectionItem(clothes, 0);
+    CHECK(clothes.items.size() == 4);
+    clothes.collection.flags |= 0x20;
+    removeCollectionItem(clothes, 0);
+    CHECK(clothes.items.size() == 4);
+    std::filesystem::remove_all(root);
+}
+
 // The cosmetics bins list face overlays, and the overlay search keeps those of the Sim's age and
 // gender, not hidden, of its hair colour or of none.
 void cosmeticsBinsListFaceOverlays() {
@@ -2766,6 +2847,54 @@ void jointHullsAreClickedWhereTheirJointsRest() {
     std::filesystem::remove_all(root);
 }
 
+void aLevelWithoutAClickShapeTakesTheFirstItems() {
+    testres::MeshSkin skin{0, 1, {0, 0, 1}, {-0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0, 0.5f, 0}};
+    auto resources = testres::squareModel("chair");
+    const auto distant = testres::squareModel("far");
+    resources.push_back(distant[2]);
+    resources.push_back(distant[3]);
+    resources[0].data = testres::jointedResourceNode("chair_cres", "chair_shpe", "Slot_Seat");
+    resources[3].data = testres::mesh("chair_tslocator_gmdc", "square", {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}, {0, 1, 1, 1, 1, 0, 0, 0},
+                                      {0, 1, 2, 0, 2, 3}, nullptr, &skin);
+    testres::Bytes shape;
+    testres::container(shape, {}, {testres::kShpe});
+    testres::blockHeader(shape, "cShape", 8);
+    testres::sgResource(shape, "chair_shpe");
+    testres::blockHeader(shape, "cReferentNode", 1);
+    testres::blockHeader(shape, "cObjectGraphNode", 4);
+    shape.u32(0);
+    shape.text("chair_shpe");
+    shape.u32(0);
+    shape.u32(2);
+    for (const auto& [level, node] : {std::pair{15u, "chair_tslocator_gmnd"}, std::pair{90u, "far_tslocator_gmnd"}}) {
+        shape.u32(level);
+        shape.u8(1);
+        shape.text(node);
+    }
+    shape.u32(1);
+    shape.text("square");
+    shape.text("chair_material");
+    shape.u8(0);
+    shape.u32(0);
+    shape.u32(0);
+    resources[1].data = shape.out;
+    const auto root = testres::gameFolder("neots2-builder-first-item-test", resources);
+    const auto detail = ts2::scene::modelDetail();
+    for (const std::uint32_t level : {0u, 90u}) {
+        ts2::scene::setModelDetail({level, false});
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        const int model = builder.model("chair", {});
+        CHECK(model >= 0);
+        if (model >= 0) {
+            const auto& mesh = builder.scene().meshes[static_cast<std::size_t>(model)];
+            CHECK(mesh.primitives.size() == 1 && mesh.pickRead && mesh.pick.size() == 1);
+        }
+    }
+    ts2::scene::setModelDetail(detail);
+    std::filesystem::remove_all(root);
+}
+
 // A part whose material is missing draws nothing, and neither does a model whose mesh is missing.
 void modelsWithMissingPartsAreHandled() {
     auto resources = testres::squareModel("square");
@@ -4021,9 +4150,11 @@ std::vector<Test> assetTests() {
         {"saved joints move the model", savedJointsMoveTheModel},
         {"saved joints move skinned groups", savedJointsMoveSkinnedGroups},
         {"joint hulls are clicked where their joints rest", jointHullsAreClickedWhereTheirJointsRest},
+        {"a level without a click shape takes the first item's", aLevelWithoutAClickShapeTakesTheFirstItems},
         {"null materials draw nothing", nullMaterialsDrawNothing},
         {"collections list their items", collectionsListTheirItems},
         {"collections are made and changed", collectionsAreMadeAndChanged},
+        {"create a sim collections list what they hold", createSimCollectionsListWhatTheyHold},
         {"shapes sit where their node puts them", shapesSitWhereTheirNodePutsThem},
         {"imposter objects come from its resource node", imposterObjectsComeFromItsResourceNode},
         {"a camera node keeps the nodes after it", aCameraNodeKeepsTheNodesAfterIt},

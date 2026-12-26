@@ -22,33 +22,11 @@ namespace scene = ts2::scene;
 using Kind = scene::CollectionItem::Kind;
 
 constexpr std::uint32_t kGoodsPicture = 40;
-constexpr std::uint32_t kIcons = 0x0DBE5391;  // the images a collection can have for its icon
 // String ids.
 constexpr std::uint32_t kUiText = 0x7FA7DC7C;
 constexpr std::uint32_t kDeleteTitle = 0x00AA0008, kDeleteAsk = 0x00AA000B, kRemoveTitle = 0x00AA0001;  // leakcheck: ok
 constexpr std::uint32_t kRemoveAsk = 0x00AA000A, kYesText = 0x008E0003, kNoText = 0x008E0004;  // leakcheck: ok
 constexpr std::uint32_t kYes = 1, kNo = 2;
-
-std::uint64_t idOf(const scene::BuyCollection& collection) {
-    const auto& key = collection.collection.key;
-    return static_cast<std::uint64_t>(key.group) << 32 | key.instance;
-}
-
-CollectionPage::Entry entryOf(const scene::BuyCollection& c) {
-    return {idOf(c), c.collection.kind, c.name, c.icon, true};
-}
-
-// Runs a change to a collection's file. A failed one is logged and leaves things as they were.
-template <typename Change>
-bool changed(const char* what, Change&& change) {
-    try {
-        change();
-        return true;
-    } catch (const std::exception& e) {
-        ts2::diag::warning(std::format("collections: {}: {}", what, e.what()));
-        return false;
-    }
-}
 
 } // namespace
 
@@ -74,7 +52,7 @@ void LotUi::listCollections(LotLife& life) {
     std::vector<BuyPanel::Collection> listed;
     for (const std::size_t place : scene::shownCollections(*collections_, *bins, ts2::sim::sortsByCommunity(lotType))) {
         const auto& c = (*collections_)[place];
-        BuyPanel::Collection shown{entryOf(c), {}};
+        BuyPanel::Collection shown{collectionEntry(c), {}};
         for (const auto& good : collectionGoods(life, c)) {
             shown.items.push_back(good.guid);
         }
@@ -100,6 +78,8 @@ std::vector<LotUi::CollectionGood> LotUi::collectionGoods(LotLife& life, const s
             if (code.objectType(item.id) != nullptr && !deletedTypes_.contains(item.id)) {
                 goods.push_back({item.id, place});
             }
+        } else if (item.kind == Kind::Resource) {
+            continue;
         } else if (const auto it = coveringByHash_.find({item.kind == Kind::Wall, item.id}); it != coveringByHash_.end()) {
             const std::uint32_t guid = coverings_[it->second].guid;
             goods.push_back({guid, place});
@@ -129,7 +109,7 @@ scene::BuyCollection* LotUi::collectionBy(std::optional<std::uint64_t> id) {
     if (!collections_ || !id) {
         return nullptr;
     }
-    const auto it = std::ranges::find_if(*collections_, [&](const auto& c) { return idOf(c) == *id; });
+    const auto it = std::ranges::find_if(*collections_, [&](const auto& c) { return collectionId(c) == *id; });
     return it != collections_->end() ? &*it : nullptr;
 }
 
@@ -157,19 +137,12 @@ void LotUi::relistCollections(LotLife& life, std::optional<std::uint64_t> open) 
 
 void LotUi::openMakeCollection(LotLife& life, std::optional<std::uint64_t> changing) {
     auto& w = collectionWindows_;
-    if (w.packageIcons.empty()) {
-        w.packageIcons = screen_.data().sharedImages(kIcons);
-    }
-    // The player's own icons are read each time, so that one just added shows.
-    w.icons = w.packageIcons;
-    std::ranges::move(scene::playerCollectionIcons(collectionsFolder_ / "Icons"), std::back_inserter(w.icons));
+    w.icons = collectionIcons(screen_, collectionsFolder_);
     const auto* collection = collectionBy(changing);
     w.changing = collection != nullptr ? changing : std::nullopt;
     const bool community = ts2::sim::sortsByCommunity(life.simulation().world().lotType());
     const std::uint32_t kind = collection != nullptr ? collection->collection.kind : community ? scene::kCommunityCollection : scene::kHomeCollection;
-    if (!w.make.open(screen_, collection != nullptr ? collection->name : std::string(), kind, w.icons)) {
-        ts2::diag::warnOnce("collections: the window that makes one is missing");
-    }
+    w.make.open(screen_, collection != nullptr ? collection->name : std::string(), kind, w.icons);
 }
 
 void LotUi::makeOrChangeCollection(LotLife& life, const MakeCollectionWindow::Answer& answer) {
@@ -188,7 +161,7 @@ void LotUi::makeOrChangeCollection(LotLife& life, const MakeCollectionWindow::An
             change.kind = answer.kind;
         }
         if (change.name || change.icon || change.kind) {
-            changed("changing one", [&] { scene::changeCollection(*collection, change); });
+            changeCollections("changing one", [&] { scene::changeCollection(*collection, change); });
         }
         relistCollections(life, w.changing);
         return;
@@ -197,9 +170,9 @@ void LotUi::makeOrChangeCollection(LotLife& life, const MakeCollectionWindow::An
         return;
     }
     std::optional<std::uint64_t> made;
-    changed("making one", [&] {
+    changeCollections("making one", [&] {
         collections_->push_back(scene::makeCollection(collectionsFolder_, answer.name, *icon, answer.kind, scene::nextSortIndex(*collections_, *bins, answer.kind)));
-        made = idOf(collections_->back());
+        made = collectionId(collections_->back());
     });
     relistCollections(life, made);
     showCollectionChoice(life, made);
@@ -228,14 +201,14 @@ void LotUi::answerCollectionQuestion(bool yes, LotLife& life) {
         return;
     }
     if (w.question == CollectionWindows::Question::Delete) {
-        if (changed("deleting one", [&] { scene::deleteCollection(*collection); })) {
+        if (changeCollections("deleting one", [&] { scene::deleteCollection(*collection); })) {
             collections_->erase(collections_->begin() + (collection - collections_->data()));
         }
     } else {
         const auto goods = collectionGoods(life, *collection);
         const auto it = std::ranges::find(goods, w.askedGood, &CollectionGood::guid);
         if (it != goods.end()) {
-            changed("removing an item", [&] { scene::removeCollectionItem(*collection, it->place); });
+            changeCollections("removing an item", [&] { scene::removeCollectionItem(*collection, it->place); });
         }
     }
     relistCollections(life, buyPanel_.openCollection());
@@ -252,10 +225,10 @@ void LotUi::showCollectionChoice(LotLife& life, std::optional<std::uint64_t> cho
     std::optional<std::size_t> place;
     for (const std::size_t at : scene::shownCollections(*collections_, *bins, ts2::sim::sortsByCommunity(life.simulation().world().lotType()))) {
         const auto& c = (*collections_)[at];
-        if (idOf(c) == chosen) {
+        if (collectionId(c) == chosen) {
             place = entries.size();
         }
-        entries.push_back(entryOf(c));
+        entries.push_back(collectionEntry(c));
         entries.back().enabled = !scene::holds(c, w.adding->kind, w.adding->id);
     }
     w.choose.setEntries(std::move(entries), place);
@@ -272,7 +245,7 @@ void LotUi::showOrganized(LotLife& life, std::optional<std::size_t> chosen) {
         }
     } else {
         for (const std::size_t at : w.order) {
-            entries.push_back(entryOf((*collections_)[at]));
+            entries.push_back(collectionEntry((*collections_)[at]));
         }
     }
     w.organize.setEntries(std::move(entries), chosen);
@@ -288,11 +261,11 @@ void LotUi::openOrganize(LotLife& life, std::optional<std::uint64_t> collection)
     std::optional<std::size_t> chosen;
     if (!collection) {
         w.order.clear();
-        if (!changed("numbering them", [&] { w.order = scene::organizedCollections(*collections_, *bins); })) {
+        if (!changeCollections("numbering them", [&] { w.order = scene::organizedCollections(*collections_, *bins); })) {
             return;
         }
         const auto open = buyPanel_.openCollection();
-        const auto it = std::ranges::find_if(w.order, [&](std::size_t at) { return idOf((*collections_)[at]) == open; });
+        const auto it = std::ranges::find_if(w.order, [&](std::size_t at) { return collectionId((*collections_)[at]) == open; });
         if (open && it != w.order.end()) {
             chosen = static_cast<std::size_t>(it - w.order.begin());
         }
@@ -316,13 +289,13 @@ void LotUi::moveOrganized(LotLife& life, scene::CollectionMove move) {
             return;
         }
         std::size_t place = w.goods[*chosen].place;
-        changed("moving an item", [&] { place = scene::moveCollectionItem(*collection, place, move); });
+        changeCollections("moving an item", [&] { place = scene::moveCollectionItem(*collection, place, move); });
         // The item can pass one that isn't installed, which the list leaves out.
         const auto goods = collectionGoods(life, *collection);
         const auto it = std::ranges::find(goods, place, &CollectionGood::place);
         moved = it != goods.end() ? std::optional(static_cast<std::size_t>(it - goods.begin())) : std::nullopt;
     } else {
-        changed("moving one", [&] { moved = scene::moveCollection(*collections_, w.order, *chosen, move); });
+        changeCollections("moving one", [&] { moved = scene::moveCollection(*collections_, w.order, *chosen, move); });
     }
     showOrganized(life, moved);
 }
@@ -360,7 +333,7 @@ void LotUi::collectionWindowClicked(int window, LotLife& life) {
         } else if (click == Click::Accept || click == Click::Cancel) {
             w.choose.close();
             if (auto* collection = collectionBy(chosen); click == Click::Accept && collection != nullptr && w.adding) {
-                changed("adding an item", [&] { scene::addCollectionItem(*collection, w.adding->kind, w.adding->id); });
+                changeCollections("adding an item", [&] { scene::addCollectionItem(*collection, w.adding->kind, w.adding->id); });
                 relistCollections(life, buyPanel_.openCollection());
             }
             w.adding.reset();
@@ -456,8 +429,6 @@ void LotUi::collectionButtonClicked(LotLife& life, const CatalogGrid::Collection
     }
     if (w.choose.open(screen_)) {
         showCollectionChoice(life, std::nullopt);
-    } else {
-        ts2::diag::warnOnce("collections: the window that chooses one is missing");
     }
 }
 

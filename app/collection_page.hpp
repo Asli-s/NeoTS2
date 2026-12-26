@@ -21,6 +21,7 @@ public:
         int columns = 3, rows = 2;
         bool goods = false;                    // the catalog's cells in place of icons
         std::uint32_t barTrack = 0xE9261550;   // the scroll bar's picture
+        int gapX = 2, gapY = 6;
     };
     struct Entry {
         std::uint64_t id = 0;    // tells it from the others

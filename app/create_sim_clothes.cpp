@@ -126,7 +126,8 @@ void CreateSimClothes::showButtons(ts2::ui::Screen& screen) {
 }
 
 void CreateSimClothes::fill(ts2::ui::Screen& screen) {
-    list_ = source_.pieces ? source_.pieces(category_, part_) : std::vector<ts2::scenegraph::Link>{};
+    const auto& listed = source_.listed ? source_.listed : source_.pieces;
+    list_ = listed ? listed(category_, part_) : std::vector<ts2::scenegraph::Link>{};
     first_ = 0;
     const auto constants = screen.childTexts(screen.find(page_, kConstantsTable));
     const char* columns = part_ == kTop ? "kClothingBinNumTopColumns" : part_ == kBottom ? "kClothingBinNumBottomColumns" : "kClothingBinNumBodyColumns";
@@ -187,6 +188,18 @@ std::optional<ts2::scenegraph::Link> CreateSimClothes::toDelete(const ts2::ui::S
     const auto worn = source_.worn(category_, part_);
     const auto piece = std::find_if(worn.begin(), worn.end(), source_.deletable);
     return piece != worn.end() ? std::optional(*piece) : std::nullopt;
+}
+
+std::optional<ts2::scenegraph::Link> CreateSimClothes::picked() const {
+    const auto worn = source_.worn ? source_.worn(category_, part_) : std::vector<ts2::scenegraph::Link>{};
+    const auto piece = std::ranges::find_if(list_, [&](const auto& key) { return std::ranges::any_of(worn, [&](const auto& other) { return other == key; }); });
+    return piece != list_.end() ? std::optional(*piece) : std::nullopt;
+}
+
+void CreateSimClothes::refill(ts2::ui::Screen& screen) {
+    if (page_ >= 0 && screen.visible(page_)) {
+        fill(screen);
+    }
 }
 
 void CreateSimClothes::relist(ts2::ui::Screen& screen) {

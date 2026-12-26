@@ -2,6 +2,7 @@
 
 #include "content/resource_index.hpp"
 #include "diag/log.hpp"
+#include "formats/dbpf.hpp"
 #include "formats/hash.hpp"
 #include "formats/propset.hpp"
 #include "formats/reference_list.hpp"
@@ -15,6 +16,7 @@
 #include <map>
 #include <set>
 #include <tuple>
+#include <unordered_map>
 
 namespace ts2::scene {
 
@@ -138,6 +140,34 @@ std::vector<std::string> faceOverlays(TemplateFiles& files, const sg::Link& face
 
 namespace {
 
+bool fits(const SimTemplate& sim, std::uint32_t age, std::uint32_t gender, const std::string* skinTone) {
+    const std::uint32_t species = sim.species == 0 ? 1 : sim.species;
+    if (!(sim.age & age) || !(sim.gender & gender) || !(species & 1)) {
+        return false;
+    }
+    const std::string own = guidText(sim.skinTone);
+    return skinTone == nullptr || own == guidText(*skinTone) || own.find_first_not_of('0') == std::string::npos;
+}
+
+dbpf::ResourceKey resourceKey(const sg::Link& key) {
+    return {key.type, key.group, key.instance, key.instanceHigh};
+}
+
+struct FoundTemplate {
+    CatalogPlace place;
+    const SimTemplate* sim;
+};
+
+std::vector<SimTemplate> inOrder(std::vector<FoundTemplate> found) {
+    std::ranges::stable_sort(found, [](const auto& a, const auto& b) { return comesBefore(a.place, b.place); });
+    std::vector<SimTemplate> out;
+    out.reserve(found.size());
+    for (const auto& f : found) {
+        out.push_back(*f.sim);
+    }
+    return out;
+}
+
 // With `collection`, only the templates of the first collection of that name.
 std::vector<SimTemplate> binTemplates(const CatalogBins& bins, std::uint32_t age, std::uint32_t gender, const std::string* skinTone,
                                       const std::string* collection = nullptr) {
@@ -160,14 +190,8 @@ std::vector<SimTemplate> binTemplates(const CatalogBins& bins, std::uint32_t age
             rank.emplace(std::pair(ranked[i].key.group, ranked[i].key.instance), i);
         }
     }
-    struct Found {
-        std::size_t collection;
-        std::int32_t sortIndex;
-        const SimTemplate* sim;
-    };
-    std::vector<Found> found;
+    std::vector<FoundTemplate> found;
     std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> seen;
-    const std::string tone = skinTone != nullptr ? guidText(*skinTone) : std::string();
     for (const auto& package : bins.packages) {
         for (const auto& e : package) {
             const auto filed = rank.find({e.bin.group, e.bin.instance});
@@ -180,21 +204,12 @@ std::vector<SimTemplate> binTemplates(const CatalogBins& bins, std::uint32_t age
                 continue;
             }
             const SimTemplate& sim = *t->second;
-            const std::uint32_t species = sim.species == 0 ? 1 : sim.species;
-            if ((sim.age & age) && (sim.gender & gender) && (species & 1) && (skinTone == nullptr || guidText(sim.skinTone) == tone)) {
-                found.push_back({filed->second, e.sortIndex, &sim});
+            if (fits(sim, age, gender, skinTone)) {
+                found.push_back({{sim.product, filed->second, e.sortIndex}, &sim});
             }
         }
     }
-    std::stable_sort(found.begin(), found.end(), [](const Found& a, const Found& b) {
-        return std::tie(a.collection, a.sortIndex) < std::tie(b.collection, b.sortIndex);
-    });
-    std::vector<SimTemplate> out;
-    out.reserve(found.size());
-    for (const auto& f : found) {
-        out.push_back(*f.sim);
-    }
-    return out;
+    return inOrder(std::move(found));
 }
 
 } // namespace
@@ -209,6 +224,38 @@ std::vector<SimTemplate> simBinTemplates(const CatalogBins& bins, std::uint32_t 
 
 std::vector<SimTemplate> collectionTemplates(const CatalogBins& bins, const std::string& collection, std::uint32_t age, std::uint32_t gender) {
     return binTemplates(bins, age, gender, nullptr, &collection);
+}
+
+std::vector<SimTemplate> collectionTemplates(const CatalogBins& bins, const BuyCollection& collection, std::uint32_t age, std::uint32_t gender,
+                                             const std::string* skinTone) {
+    std::unordered_map<dbpf::ResourceKey, const SimTemplate*, dbpf::ResourceKeyHash> templates;
+    for (const auto& t : bins.templates) {
+        templates.try_emplace(resourceKey(t.ageData), &t);
+    }
+    std::vector<FoundTemplate> found;
+    for (const auto& item : collection.items) {
+        const auto t = item.kind == CollectionItem::Kind::Resource ? templates.find(resourceKey(item.resource)) : templates.end();
+        if (t != templates.end() && fits(*t->second, age, gender, skinTone)) {
+            found.push_back({{t->second->product, 0, item.sortIndex}, t->second});
+        }
+    }
+    return inOrder(std::move(found));
+}
+
+std::vector<const CatalogPart*> collectionClothes(const OutfitCatalog& catalog, const BuyCollection& collection) {
+    std::vector<std::pair<CatalogPlace, const CatalogPart*>> found;
+    for (const auto& item : collection.items) {
+        const auto* part = item.kind == CollectionItem::Kind::Resource ? findPart(catalog, item.resource) : nullptr;
+        if (part != nullptr) {
+            found.emplace_back(CatalogPlace{markedProduct(*part), 0, item.sortIndex}, part);
+        }
+    }
+    std::ranges::stable_sort(found, [](const auto& a, const auto& b) { return comesBefore(a.first, b.first); });
+    std::vector<const CatalogPart*> parts;
+    for (const auto& [place, part] : found) {
+        parts.push_back(part);
+    }
+    return parts;
 }
 
 std::shared_ptr<const faceshape::FaceShape> templateFaceShape(const SimTemplate& sim) {

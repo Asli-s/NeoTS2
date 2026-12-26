@@ -1,7 +1,12 @@
 #include "collection_windows.hpp"
 
+#include "diag/log.hpp"
 #include "scene/buy_collections.hpp"
 
+#include <algorithm>
+#include <exception>
+#include <format>
+#include <iterator>
 #include <utility>
 
 namespace app {
@@ -11,7 +16,7 @@ namespace {
 namespace pf = ts2::platform;
 using ts2::scene::CollectionMove;
 
-constexpr std::uint32_t kScripts = 0xA99D8A11, kMakeScript = 0xFEED3000, kOrganizeScript = 0xFEED3001, kChooseScript = 0x8CABEAEC;
+constexpr std::uint32_t kScripts = 0xA99D8A11, kMakeScript = 0xFEED3000, kMakeCreateSimScript = 0x8CABEAEF, kOrganizeScript = 0xFEED3001, kChooseScript = 0x8CABEAEC;
 constexpr std::uint32_t kPage = 0xA3, kCancel = 0xA1, kAccept = 0xA2;
 
 constexpr std::uint32_t kNameEdit = 1, kHomes = 0xB1, kCommunity = 0xB2;
@@ -44,6 +49,32 @@ void pageMouse(CollectionPage& page, const pf::Event& e, int x, int y) {
 }
 
 } // namespace
+
+std::uint64_t collectionId(const ts2::scene::BuyCollection& collection) {
+    const auto& key = collection.collection.key;
+    return static_cast<std::uint64_t>(key.group) << 32 | key.instance;
+}
+
+CollectionPage::Entry collectionEntry(const ts2::scene::BuyCollection& c) {
+    return {collectionId(c), c.collection.kind, c.name, c.icon, true};
+}
+
+bool changeCollections(const char* what, const std::function<void()>& change) {
+    try {
+        change();
+        return true;
+    } catch (const std::exception& e) {
+        ts2::diag::warning(std::format("collections: {}: {}", what, e.what()));
+        return false;
+    }
+}
+
+std::vector<ts2::tga::Pixels> collectionIcons(ts2::ui::Screen& screen, const std::filesystem::path& folder) {
+    constexpr std::uint32_t kIcons = 0x0DBE5391;
+    auto icons = screen.data().sharedImages(kIcons);
+    std::ranges::move(ts2::scene::playerCollectionIcons(folder / "Icons"), std::back_inserter(icons));
+    return icons;
+}
 
 bool CollectionWindow::openScript(ts2::ui::Screen& screen, std::uint32_t script) {
     closeScript();
@@ -84,7 +115,9 @@ std::uint32_t CollectionWindow::ownId(int window) const {
 
 bool MakeCollectionWindow::open(ts2::ui::Screen& screen, const std::string& name, std::uint32_t kind, const std::vector<ts2::tga::Pixels>& icons) {
     close();
-    if (!openScript(screen, kMakeScript)) {
+    const bool buyMode = (kind & (ts2::scene::kHomeCollection | ts2::scene::kCommunityCollection)) != 0;
+    if (!openScript(screen, buyMode ? kMakeScript : kMakeCreateSimScript)) {
+        ts2::diag::warnOnce("collections: the window that makes one is missing");
         return false;
     }
     hasIcon_ = !name.empty();
@@ -124,7 +157,8 @@ void MakeCollectionWindow::showKind() {
 }
 
 void MakeCollectionWindow::showAccept() {
-    screen_->setEnabled(own(kAccept), !name_.name().empty() && (hasIcon_ || icons_.chosen()));
+    const bool named = name_.name().find_first_not_of(' ') != std::string::npos;
+    screen_->setEnabled(own(kAccept), named && (hasIcon_ || icons_.chosen()));
 }
 
 bool MakeCollectionWindow::clicked(int window, std::optional<Answer>& answer) {
@@ -257,6 +291,7 @@ void OrganizeWindow::event(const pf::Event& e, int x, int y) {
 bool ChooseCollectionWindow::open(ts2::ui::Screen& screen) {
     close();
     if (!openScript(screen, kChooseScript)) {
+        ts2::diag::warnOnce("collections: the window that chooses one is missing");
         return false;
     }
     page_.attach(screen, own(kPage), {.columns = 5, .rows = 3});

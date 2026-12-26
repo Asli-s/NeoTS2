@@ -145,7 +145,6 @@ int tableValue(const ts2::ui::Screen& screen, int table, const std::string& pref
 
 } // namespace
 
-// The collections strip is not done yet, so its constants are left alone.
 void PageWidening::addColumns(ts2::ui::Screen& screen, int window, int by, const std::set<int>& widened) {
     for (const int child : screen.children(window)) {
         addColumns(screen, child, by, widened);

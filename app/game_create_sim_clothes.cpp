@@ -31,6 +31,17 @@ void Game::showCreateSimClothes() {
         source.pieces = [this, sim](std::uint32_t category, std::uint32_t part) {
             return lotLife_ ? lotLife_->clothingPieces(sim, part, category) : std::vector<ts2::scenegraph::Link>{};
         };
+        source.listed = [this, sim](std::uint32_t category, std::uint32_t part) {
+            if (!lotLife_ || !createSim_) {
+                return std::vector<ts2::scenegraph::Link>{};
+            }
+            constexpr auto kPage = CreateSimWindow::StripPage::Clothes;
+            if (!createSim_->window.strip(kPage).collecting()) {
+                return lotLife_->clothingPieces(sim, part, category);
+            }
+            const auto* collection = createSimCollection(kPage);
+            return collection != nullptr ? lotLife_->clothingPieces(*collection, sim, part, category) : std::vector<ts2::scenegraph::Link>{};
+        };
         source.worn = [this](std::uint32_t category, std::uint32_t part) {
             return createSim_ && createSim_->editing ? createSim_->editing->now.look.clothes(category, part)
                                                      : std::vector<ts2::scenegraph::Link>{};

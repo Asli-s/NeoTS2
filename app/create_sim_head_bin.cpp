@@ -62,6 +62,14 @@ void CreateSimHeadBin::setSim(ts2::ui::Screen& screen, Source source, bool lists
     }
 }
 
+void CreateSimHeadBin::setHeads(ts2::ui::Screen& screen, std::vector<std::string> heads, std::vector<bool> downloaded) {
+    source_.heads = std::move(heads);
+    source_.downloaded = std::move(downloaded);
+    if (page_ >= 0 && screen.visible(page_)) {
+        open(screen);
+    }
+}
+
 void CreateSimHeadBin::open(ts2::ui::Screen& screen) {
     if (page_ < 0) {
         return;
@@ -180,7 +188,14 @@ void CreateSimHeadBin::tick(ts2::ui::Screen& screen) {
 }
 
 std::optional<std::size_t> CreateSimHeadBin::toDelete(const ts2::ui::Screen& screen, int window) const {
-    if (page_ < 0 || !screen.visible(page_) || screen.find(page_, kDeleteCustomButton) != window || !source_.worn) {
+    if (page_ < 0 || !screen.visible(page_) || screen.find(page_, kDeleteCustomButton) != window) {
+        return std::nullopt;
+    }
+    return picked();
+}
+
+std::optional<std::size_t> CreateSimHeadBin::picked() const {
+    if (!source_.worn) {
         return std::nullopt;
     }
     const auto at = std::find(source_.heads.begin(), source_.heads.end(), source_.worn());

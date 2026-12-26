@@ -20,8 +20,6 @@ constexpr std::uint32_t kButtons[] = {kBothButton, kHomeButton, kCommunityButton
 // The catalog's cell: its background, which holds four 44 pixel frames, its picture and button.
 constexpr std::uint32_t kGoodsCell = 0x49063002, kGoodsBackground = 0x01, kGoodsPicture = 0x02, kGoodsButton = 0x03;
 constexpr int kGoodsSide = 44;
-// The gaps between cells, the scripts' kCollapsedThumbMargin constants.
-constexpr int kGapX = 2, kGapY = 6;
 
 std::uint32_t buttonOf(std::uint32_t kind) {
     return kind == ts2::scene::kHomeCollection ? kHomeButton : kind == ts2::scene::kCommunityCollection ? kCommunityButton : kBothButton;
@@ -64,7 +62,7 @@ void CollectionPage::layCells() {
         }
         cells_.push_back(first);
     }
-    const int stepX = s.width(cells_[0]) + kGapX, stepY = s.height(cells_[0]) + kGapY;
+    const int stepX = s.width(cells_[0]) + look_.gapX, stepY = s.height(cells_[0]) + look_.gapY;
     const int fitting = std::max(1, s.width(area) / std::max(1, stepX));
     const auto rows = static_cast<std::size_t>(look_.rows);
     const auto needed = std::min((entries_.size() + rows - 1) / rows, static_cast<std::size_t>(fitting));
@@ -78,7 +76,7 @@ void CollectionPage::layCells() {
         cells_.push_back(load());
     }
     pictured_.assign(count, false);
-    const int left = (s.width(area) - (columns * stepX - kGapX)) / 2, top = (s.height(area) - (look_.rows * stepY - kGapY)) / 2;
+    const int left = (s.width(area) - (columns * stepX - look_.gapX)) / 2, top = (s.height(area) - (look_.rows * stepY - look_.gapY)) / 2;
     for (int i = 0; i < static_cast<int>(count); ++i) {
         s.move(cells_[static_cast<std::size_t>(i)], left + (i % columns) * stepX, top + (i / columns) * stepY);
     }

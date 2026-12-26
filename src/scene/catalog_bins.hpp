@@ -49,7 +49,10 @@ struct SimTemplate {
     std::string skinTone;
     std::filesystem::path package;
     bool downloaded = false;
+    std::uint32_t product = 0xFFFF;
 };
+
+std::optional<std::uint32_t> ageDataProduct(const std::map<std::string, std::string>& ageData);
 
 // The bins as read, each package's binary indexes in that package's own order.
 struct CatalogBins {
@@ -67,6 +70,14 @@ struct CatalogBins {
 
 // "gamesim". NPC templates are "gamenpcsim".
 inline constexpr std::uint32_t kGameSimKind = 0x1;
+inline constexpr std::uint32_t kBreedCollectionKind = 0x10000;
+
+struct CatalogPlace {
+    std::uint32_t product = 0xFFFF;
+    std::size_t collection = 0;
+    std::int32_t sortIndex = 0;
+};
+bool comesBefore(const CatalogPlace& a, const CatalogPlace& b);
 
 std::uint32_t collectionKind(std::string_view type);
 

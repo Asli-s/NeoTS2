@@ -1,6 +1,7 @@
 #include "create_sim_window.hpp"
 
 #include "names.hpp"
+#include "scene/catalog_bins.hpp"
 #include "scene/outfit_catalog.hpp"
 
 #include <algorithm>
@@ -47,14 +48,6 @@ constexpr std::array<SkinButton, 4> kSkinButtons{{{0x2CB70000, "00000001-0000-00
                                                   {0x2CB70002, "00000003-0000-0000-0000-000000000000"},
                                                   {0x2CB70003, "00000004-0000-0000-0000-000000000000"}}};
 constexpr int kScriptHeight = 768;
-
-// Collections are not done yet, so adding to one and taking out of one stay greyed.
-void greyCollections(ts2::ui::Screen& screen, int page) {
-    constexpr std::uint32_t kAddToCollection = 0xECFD6F92, kRemoveFromCollection = 0xCDEBBAEC;
-    for (const std::uint32_t id : {kAddToCollection, kRemoveFromCollection}) {
-        screen.setEnabled(screen.find(page, id), false);
-    }
-}
 
 void showVersion(ts2::ui::Screen& screen, int parent, std::uint32_t id, int index) {
     int n = 0;
@@ -177,6 +170,9 @@ void CreateSimWindow::widenPages(ts2::ui::Screen& screen, int width) {
     hair_.attach(screen, hairPage_);
     headBin_.attach(screen, headBinPage_);
     simBin_.attach(screen, simBinPage_, {4, 8, 0xCB980E54, 0xCA2B0260});
+    strip(StripPage::Clothes).attach(screen, clothesPage_, ts2::scene::kClothingKind);
+    strip(StripPage::Heads).attach(screen, headBinPage_, ts2::scene::kGameSimKind);
+    strip(StripPage::Sims).attach(screen, simBinPage_, ts2::scene::kGameSimKind);
     for (std::size_t i = 0; i < pages.size(); ++i) {
         screen.setVisible(*pages[i], shown[i]);
     }
@@ -199,7 +195,6 @@ void CreateSimWindow::loadSimBin(ts2::ui::Screen& screen) {
         const auto from = screen.position(marker), to = screen.position(anchor);
         screen.move(simBinPage_, to[0] - from[0], to[1] - from[1]);
     }
-    greyCollections(screen, simBinPage_);
     screen.setVisible(simBinPage_, false);
 }
 
@@ -227,6 +222,16 @@ void CreateSimWindow::setCustomSkins(ts2::ui::Screen& screen, bool any) {
     screen.setEnabled(screen.find(page_, kCustomSkins), any);
 }
 
+std::optional<CreateSimWindow::StripPage> CreateSimWindow::openStripPage(const ts2::ui::Screen& screen) const {
+    const int breeds = pet_.breedPage(screen);
+    for (const auto& [page, window] : {std::pair{StripPage::Sims, simBinPage_}, {StripPage::Heads, headBinPage_}, {StripPage::Clothes, clothesPage_}, {StripPage::Breeds, breeds}}) {
+        if (screen.visible(window)) {
+            return page;
+        }
+    }
+    return std::nullopt;
+}
+
 void CreateSimWindow::closeSimBin(ts2::ui::Screen& screen) {
     screen.setVisible(simBinPage_, false);
     screen.setTakesMouse(controls_, true);
@@ -240,7 +245,6 @@ int CreateSimWindow::loadPage(ts2::ui::Screen& screen, std::uint32_t script) {
         const auto from = screen.position(marker), to = screen.position(anchor);
         screen.move(page, to[0] - from[0], to[1] + screen.height(anchor) - from[1] - screen.height(marker));
     }
-    greyCollections(screen, page);
     return page;
 }
 
@@ -286,6 +290,7 @@ void CreateSimWindow::openTab(ts2::ui::Screen& screen, std::uint32_t tab) {
     }
     if (tab == kHeadBinTab && !screen.visible(headBinPage_)) {
         screen.setVisible(headBinPage_, true);
+        strip(StripPage::Heads).showAll(screen);
         headBin_.open(screen);
     }
     if (tab != kClothesTab && screen.visible(clothesPage_)) {
@@ -297,6 +302,7 @@ void CreateSimWindow::openTab(ts2::ui::Screen& screen, std::uint32_t tab) {
     }
     if (tab == kClothesTab && !screen.visible(clothesPage_)) {
         screen.setVisible(clothesPage_, true);
+        strip(StripPage::Clothes).showAll(screen);
         clothes_.open(screen);
     }
     screen.setVisible(page_, tab == kFirstPageTab);
