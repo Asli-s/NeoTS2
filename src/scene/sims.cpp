@@ -1819,10 +1819,9 @@ std::string standingIdle(Assets& assets, std::uint32_t age, std::uint32_t specie
 
 std::string standingPose(Assets& assets, std::uint32_t age, std::uint32_t species) {
     if (const std::string prefix = petPrefix(age, species); !prefix.empty()) {
-        // An elder pet's own pose (i-, j- or g-) isn't shipped and what the game uses instead is
-        // not known yet, so it gets none.
-        const std::string name = age == kElderAge ? std::string() : prefix + "pose-neutral-stand";
-        return !name.empty() && assets.byName(anim::kType, name + "_anim") ? name : std::string();
+        // An elder pet's own pose isn't shipped, so the game gives it an adult's.
+        const std::string name = prefix + "pose-neutral-stand";
+        return assets.byName(anim::kType, name + "_anim") ? name : std::string();
     }
     const char* own = age == kToddlerAge     ? "p-sitPose-slotRigged"
                       : age == kChildAge     ? "c-pose-neutral-stand"

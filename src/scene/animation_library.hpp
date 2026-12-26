@@ -31,6 +31,7 @@ public:
     [[nodiscard]] std::optional<float> length(const std::string& name);
     // When an animation's SimAntics event `id` comes, in milliseconds. Nullopt when it has none.
     [[nodiscard]] std::optional<float> eventTime(const std::string& name, int id);
+    [[nodiscard]] std::optional<float> gripHeight(const std::string& name);
     // An animation's SimAntics events as (time in milliseconds, number), earliest first.
     [[nodiscard]] std::vector<std::pair<float, int>> simAnticsEvents(const std::string& name);
     // An animation's sound marks as (time in milliseconds, name), earliest first.

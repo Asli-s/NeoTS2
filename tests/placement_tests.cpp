@@ -104,6 +104,27 @@ void groundRulesRunInOrder() {
     CHECK(empty.codes(anywhere, {0.5f, 0.5f, 0}, {}) == std::vector<std::int16_t>{2});
 }
 
+void roundPoolCornersRefuseWhatNeedsTheEdge() {
+    ts2::content::Lot lot = flatLot();
+    auto& regions = lot.grids[ts2::content::kPlatformRegionGridInstance];
+    regions = lot.grids[ts2::content::kFloorGridInstance];
+    regions.elementSize = 16;
+    regions.elements.assign(regions.elements.size() * 2, 0);
+    for (int q = 0; q < 4; ++q) {
+        const std::int32_t pool = 3;
+        std::memcpy(cell(regions, 0, 2, 2) + q * 4, &pool, sizeof pool);
+    }
+    lot.curvedPools = {{2, 2, 0, 1}};
+    const auto codes = [&](bool needsEdge) {
+        ts2::sim::PlacedFlags object{0, 0x803, 0, 0};
+        object.needsPoolEdge = needsEdge;
+        return ts2::sim::PlacementGround(lot).codes(object, {2.5f, 2.5f, 0}, {});
+    };
+    CHECK(std::ranges::count(codes(true), std::int16_t{0x90}) == 1 && std::ranges::count(codes(false), std::int16_t{0x90}) == 0);
+    lot.curvedPools = {{4, 4, 0, 1}};
+    CHECK(std::ranges::count(codes(true), std::int16_t{0x90}) == 0);
+}
+
 void everyBrokenGroundRuleIsNamed() {
     using ts2::sim::GameRect;
     using ts2::sim::PlacedFlags;
@@ -493,6 +514,7 @@ std::vector<Test> placementTests() {
         {"apartment buildings keep their parts", apartmentBuildingsKeepTheirParts},
         {"placement ground rules run in order", groundRulesRunInOrder},
         {"every broken ground rule is named", everyBrokenGroundRuleIsNamed},
+        {"round pool corners refuse what needs the edge", roundPoolCornersRefuseWhatNeedsTheEdge},
         {"the lowest placement error is shown", lowestPlacementErrorIsShown},
         {"arch ends stop footprints", archEndsStopFootprints},
         {"placement walls through footprints", wallsThroughFootprints},

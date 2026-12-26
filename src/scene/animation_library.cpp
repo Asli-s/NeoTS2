@@ -87,6 +87,20 @@ std::optional<float> AnimationLibrary::eventTime(const std::string& name, int id
     return std::nullopt;
 }
 
+std::optional<float> AnimationLibrary::gripHeight(const std::string& name) {
+    const auto animation = find(name);
+    if (!animation) {
+        return std::nullopt;
+    }
+    for (const auto& channel : animation->channels) {
+        if (channel.kind() == anim::ChannelKind::Translation && channel.components.size() == 3 && lower(channel.name) == "r_handcontrol1") {
+            const auto& heights = channel.components[2].keys;
+            return !heights.empty() && std::isfinite(heights.front().value) ? std::optional(heights.front().value) : std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
 std::vector<std::pair<float, int>> AnimationLibrary::simAnticsEvents(const std::string& name) {
     std::vector<std::pair<float, int>> out;
     if (const auto animation = find(name)) {

@@ -3088,6 +3088,9 @@ public:
     using AnimationEventTime = std::function<std::optional<float>(const std::string& name, int id)>;
     void setAnimationEventTime(AnimationEventTime time) { animationEventTime_ = std::move(time); }
     const AnimationEventTime& animationEventTime() const { return animationEventTime_; }
+    using GripHeight = std::function<std::optional<float>(const std::string& name)>;
+    void setGripHeight(GripHeight height) { gripHeight_ = std::move(height); }
+    const GripHeight& gripHeight() const { return gripHeight_; }
     // An animation's SimAntics events in the order they come, empty when it has none.
     // The list stays valid while the world does, as it is read for every playing clip each tick.
     using AnimationEvents = std::function<const std::vector<AnimationEvent>&(const std::string& name)>;
@@ -3705,6 +3708,7 @@ private:
     SimScale simScale_;
     std::vector<DefinitionFieldChange> definitionChanges_;
     AnimationEventTime animationEventTime_;
+    GripHeight gripHeight_;
     AnimationEvents animationEvents_;
     AnimationSound animationSound_;
     SlotRouter slotRouter_;

@@ -825,7 +825,8 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
     sim.reaching = reach;
     const SimObject* named = mode == Reaching::Mode::Grab ? target : world().find(reach.object);
     if (named != nullptr) {
-        playReachStages(sim, *named, mode == Reaching::Mode::Grab, hand != 0, static_cast<std::uint16_t>(o[11] | o[12] << 8), *length, *event, now);
+        playReachStages(sim, *named, mode == Reaching::Mode::Grab, hand != 0, static_cast<std::uint16_t>(o[11] | o[12] << 8), *length, *event,
+                        (flags & 0x08) != 0, now);
     }
     return ReachStep{ReachStep::Kind::Wait};
 }
@@ -943,9 +944,12 @@ std::string Execution::childClip(const SimObject& sim, const std::string& clip) 
 // event, then crossfades it into the carry pose, which stays until Animate Stop or a put. A put plays
 // the grasp around the event and fades out that hand's carry poses, and the grasp's hand target holds
 // the object level until the grasp fades. The second hand is mirrored.
-// Not yet: the grasp's "-iktransjig" clip, whose timing hangs on a value not known yet.
+//
+// The grasp's "-iktransjig" clip leads the hand from the reach clip's general spot over the object to
+// where the hand grips it, and back out after the event. The higher the grip, the sooner it starts,
+// unless the script names the reach clip itself (`namedClip`), which starts as late as for a low one.
 void Execution::playReachStages(SimObject& sim, const SimObject& object, bool grab, bool flipped, std::uint16_t entry, float length,
-                     float event, double now) {
+                     float event, bool namedClip, double now) {
     constexpr std::uint8_t kStageList = 0x81;
     constexpr float kBlendMs = kAnimateFadeMs;
     namespace cat = content::animation_category;
@@ -974,7 +978,7 @@ void Execution::playReachStages(SimObject& sim, const SimObject& object, bool gr
     const auto& lengths = world().animationLengths();
     // The game hands every stage the reach's target. Here the grasps take it, so the hand holds to
     // the object grabbed or to where the held one goes (a plate stays level as it is set down). A
-    // carry's target, which the game keeps beside the Sim, is not ported yet.
+    // carry pose has no target.
     const auto reachObject = sim.animation ? sim.animation->ikObject : std::nullopt;
     const auto lay = [&](const std::string& entryText, std::uint8_t category, std::uint8_t priority, float startMs, float inMs,
                          float outMs, std::optional<float> envelopeMs, bool onTarget) {
@@ -998,6 +1002,18 @@ void Execution::playReachStages(SimObject& sim, const SimObject& object, bool gr
         }
         layOverlay(sim, std::move(overlay));
     };
+    const std::string grip = std::string(content::animationName(first)) + "-iktransjig";
+    // Without an object to reach for, the hand would go to the Sim's own feet.
+    if (reachObject && world().gripHeight()) {
+        constexpr float kUsualHeight = 0.125f, kMostExtra = 0.2f;    // tiles
+        constexpr float kLeastShare = 0.17f, kSharePerTile = 1.65f;  // of the time to and from the event
+        constexpr float kHoldMs = 25.0f;                             // held in full this long before and after the event
+        const float over = world().gripHeight()(childClip(sim, grip)).value_or(0.0f) - kUsualHeight;
+        const float share = kLeastShare + kSharePerTile * (namedClip ? 0.0f : std::clamp(over, 0.0f, kMostExtra));
+        // Only a mod's clip is short enough for these to be under 0.
+        const float in = std::max(0.0f, share * event - kHoldMs), out = std::max(0.0f, share * (length - event) - kHoldMs);
+        lay(grip, cat::kNormal, 1, (1.0f - share) * event, in, out, in + out + 2 * kHoldMs, true);
+    }
     const std::uint8_t graspCategory = content::animationCategory(first);
     if (grab) {
         // The grasp from 0.6 of the way to the event until the carry has taken over.

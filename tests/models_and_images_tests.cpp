@@ -575,6 +575,49 @@ void limbIkReachesChannelTargets() {
         CHECK(std::fabs(world.back().m[11] - 0.05f) < 1e-4f);
     }
 
+    {
+        Rig rig;
+        rig.nodes.push_back({"skel", -1, {0, 0, 0}, {0, 0, 0, 1}});
+        for (int i = 0; i < 3; ++i) rig.nodes.push_back({"a" + std::to_string(i), i, {0, i == 0 ? 1.0f : 0.25f, 0}, {0, 0, 0, 1}});
+        const auto reaching = [&](float z, float weight) {
+            auto animation = std::make_shared<Animation>();
+            animation->channels.push_back(channel("ctr", ts2::anim::ChannelKind::Translation, {0.2f, 1.3f, z}));
+            animation->channels.push_back(channel("w", ts2::anim::ChannelKind::Scalar, {weight}));
+            animation->channels.push_back(channel("pole", ts2::anim::ChannelKind::Translation, {0, 1.4f, 1}));
+            ts2::anim::IkChain chain;
+            chain.strategy = ts2::anim::kLimbStrategy;
+            chain.begin = h("a0");
+            chain.end = h("a2");
+            chain.pole = h("pole");
+            chain.extra = h("w");
+            ts2::anim::IkTarget target;
+            target.position = h("ctr");
+            target.weight = h("w");
+            chain.targets.push_back(target);
+            animation->chains.push_back(chain);
+            return ts2::scene::bindAnimation(rig, animation);
+        };
+        const auto top = reaching(0.1f, 0.5f), under = reaching(-0.1f, 1.0f);
+        std::vector<ts2::scene::Transform> world;
+        ts2::scene::poseRigLayered(rig, std::vector<ts2::scene::LayeredClip>{{&top, 0, 1, 1, 0}, {&under, 0, 1, 0, 0}}, world);
+        CHECK(std::fabs(world.back().m[11] + 0.1f / 3) < 1e-3f);
+    }
+
+    {
+        Rig rig;
+        rig.nodes.push_back({"spine", -1, {0, 0, 0}, {0, 0, 0, 1}});
+        const auto turned = [&](float degrees) {
+            auto animation = std::make_shared<Animation>();
+            animation->duration = 1000;
+            animation->channels.push_back(channel("spine", ts2::anim::ChannelKind::Rotation, {0, 0, degrees}));
+            return ts2::scene::bindAnimation(rig, animation);
+        };
+        const auto still = turned(0), far = turned(120);
+        std::vector<ts2::scene::Transform> world;
+        ts2::scene::poseRigLayered(rig, std::vector<ts2::scene::LayeredClip>{{&still, 0, 0.75f, 0, 0}, {&far, 0, 0.25f, 0, 1}}, world);
+        CHECK(std::fabs(angle(world[0]) - 30 * 0.0174532925f) < 1e-3f);
+    }
+
     // A clip whose root move is left out (the climb under a walk fading in) still moves the body, but
     // the root goes where the other clip has it.
     {
@@ -760,6 +803,18 @@ void limbIkReachesChannelTargets() {
         const auto put = clipReaching("arm0", "arm2", "handctr", -0.1f);
         ts2::scene::poseRigLayered(rig, std::vector<ts2::scene::LayeredClip>{{&put, 0, 1, 2, 0}, {&grasp, 0, 1, 3, 1}}, world);
         CHECK(std::fabs(world[6].m[3] - 0.2f) < 1e-4f && std::fabs(world[6].m[7] - 1.3f) < 1e-4f && std::fabs(world[6].m[11] + 0.1f) < 1e-4f);
+
+        auto spot = std::make_shared<Animation>(*hold);
+        spot->channels = {channel("gripctr", ts2::anim::ChannelKind::Translation, {0.25f, 1.35f, 0})};
+        spot->chains[0].targets[0] = {};
+        spot->chains[0].targets[0].position = h("gripctr");
+        const auto grip = ts2::scene::bindAnimation(rig, spot);
+        ts2::scene::poseRigLayered(rig, std::vector<ts2::scene::LayeredClip>{{&put, 0, 1, 2, 0}, {&grip, 0, 1, 3, 1}}, world);
+        CHECK(std::fabs(world[6].m[3] - 0.25f) < 1e-4f && std::fabs(world[6].m[7] - 1.35f) < 1e-4f && std::fabs(world[6].m[11]) < 1e-4f);
+        std::vector<ts2::scene::Transform> untouched;
+        ts2::scene::poseRigLayered(rig, std::vector<ts2::scene::LayeredClip>{}, untouched);
+        ts2::scene::poseRigLayered(rig, std::vector<ts2::scene::LayeredClip>{{&grip, 0, 1, 3, 1}}, world);
+        CHECK(std::fabs(world[6].m[3] - untouched[6].m[3]) < 1e-4f && std::fabs(world[6].m[7] - untouched[6].m[7]) < 1e-4f);
     }
 }
 

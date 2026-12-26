@@ -191,7 +191,8 @@ namespace {
 
 // One clip's target position, pole or orientation for a limb: its layer and start, its weight (the
 // clip's fade times the limb weight times the target's own) and the cover it puts on the layers below
-// (the part of the clip's fade the limb weight leaves to the clip's turns of the joints).
+// (the part of the clip's fade the limb weight leaves to the clip's turns of the joints, times the
+// target's own weight).
 struct OutletEntry {
     int layer = 0;
     double start = 0;
@@ -489,9 +490,9 @@ std::vector<LimbChain> bindLimbs(const Rig& rig, const anim::Animation& animatio
         limb.poleTurnAxis = turnAxis(limb.pole, poleFrame != 0 ? node(poleFrame) : -1);
         limb.poleFrame = poleFrame != 0 ? node(poleFrame) : root;
         limb.weight = channel(scalars, chain.extra);
-        // A pole only bends a limb placed by a position, so a limb only turned needs none.
-        const bool places = std::any_of(limb.targets.begin(), limb.targets.end(), [](const LimbTarget& t) { return t.position >= 0; });
-        if (!limb.targets.empty() && (limb.pole >= 0 || !places)) {
+        // A clip can place a limb without naming a pole, as the clips that say where a hand grips an
+        // object do. The limb then bends towards the pole of the other clips playing on it.
+        if (!limb.targets.empty()) {
             limbs.push_back(std::move(limb));
         }
     }
@@ -552,12 +553,13 @@ void solveLimbs(const Rig& rig, std::span<const LimbSource> sources, std::vector
                     if (t.objectBone != 0 && !(s.objectBone && s.objectBone(t.objectBone))) {
                         continue;
                     }
-                    const float w = follow * weightAt(a, t.weight, s.ms);
+                    const float weight = weightAt(a, t.weight, s.ms);
+                    const float w = follow * weight;
                     if (t.position >= 0) {
-                        positions.push_back({s.layer, s.start, w, cover, si, k, ti});
+                        positions.push_back({s.layer, s.start, w, cover * weight, si, k, ti});
                     }
                     if (t.rotation >= 0) {
-                        rotations.push_back({s.layer, s.start, w, cover, si, k, ti});
+                        rotations.push_back({s.layer, s.start, w, cover * weight, si, k, ti});
                     }
                 }
             }

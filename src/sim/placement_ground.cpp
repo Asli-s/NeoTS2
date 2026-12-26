@@ -35,6 +35,7 @@ PlacementGround::PlacementGround(const content::Lot& lot) : bounds_(lot.worldBou
     if (const auto w = lot.flatGrids.find(content::kWaterHeightGridInstance); w != lot.flatGrids.end()) {
         water_ = w->second;
     }
+    roundCorners_ = lot.curvedPools;
 }
 
 bool PlacementGround::validTile(const Tile& t) const {
@@ -259,6 +260,12 @@ std::vector<std::int16_t> PlacementGround::codes(const PlacedFlags& object, cons
         if (!(p & kInPool) && pool) {
             codes.push_back(0x90);
         }
+    }
+    const auto inRoundCorner = [&](const content::CurvedPoolCorner& c) {
+        return std::fabs(spot.x - static_cast<float>(c.x)) <= 1 && std::fabs(spot.y - static_cast<float>(c.y)) <= 1;
+    };
+    if (pool && (p & kInPool) && object.needsPoolEdge && std::ranges::any_of(roundCorners_, inRoundCorner)) {
+        codes.push_back(0x90);
     }
     if (!(p & kOnSlope) && (!flat(tile) || !footprintFlat(spot))) {
         codes.push_back(0x12);

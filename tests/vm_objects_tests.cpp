@@ -2565,6 +2565,41 @@ void reachPutWithTheLeftHandPlaysMirrored() {
     CHECK(vm.run(sim, 0x1000).outcome == Outcome::Sleeping && sim.animation && !sim.animation->flipped);
 }
 
+void theHandGoesToAnObjectsGrip() {
+    using namespace ts2::sim;
+    const auto grip = [](float height, bool namedClip) {
+        MemoryCodeSource code;
+        Instruction grab = primitiveCall(0x0074, T, F);
+        grab.operands[3] = owner::kStackObjectId;
+        grab.operands[9] = namedClip ? 0x08 : 0;
+        code.add(kObjectGroup, 0x1000, bhav({grab}));
+        std::vector<std::string> clips(16);
+        clips[0] = "a2o-floor-get";
+        code.addStrings(0x7FD46CD0, 0x92, clips);
+        code.addStrings(kLampGroup, 0x81, {"a2o-cup-grasp (carry),a2o-cup-carry"});
+        code.addObjectType(kLampGroup, typed(kLampGuid));
+        World world;
+        world.setAnimationLengths([](const std::string& name) { return std::optional(name == "a2o-floor-get" ? 1000.0f : 0.0f); });
+        world.setAnimationEventTime([](const std::string&, int) { return std::optional(400.0f); });
+        world.setGripHeight([&](const std::string&) { return std::optional(height); });
+        auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType), 2);
+        auto& cup = world.create(kLampGroup, typed(kLampGuid));
+        sim.x = sim.y = cup.x = 5 << 16;
+        cup.y = (5 << 16) + 0x8000;
+        sim.thread.stackObjectId = cup.id;
+        Vm vm(code, {}, &world);
+        CHECK(vm.run(sim, 0x1000).outcome == Outcome::Sleeping && sim.overlays.size() == 3);
+        return std::pair(world.clockMs(), sim.overlays.front());
+    };
+    const auto [now, low] = grip(0.044f, false);
+    CHECK(low.name == "a2o-cup-grasp-iktransjig" && low.ikObject && std::abs(low.startMs - (now + 332)) < 0.01);
+    CHECK(std::abs(*low.blendInMs - 43) < 0.01f && std::abs(*low.blendOutMs - 77) < 0.01f && std::abs(low.lengthMs - 170) < 0.01f);
+    const auto [then, high] = grip(0.6f, false);
+    CHECK(std::abs(high.startMs - (then + 200)) < 0.01);
+    const auto [again, named] = grip(0.6f, true);
+    CHECK(std::abs(named.startMs - (again + 332)) < 0.01);
+}
+
 // A glass on a tray on a bar is reached for at the height the bar's bone slot holds the tray, so a
 // standing Sim takes the counter reach. The clip comes from the list of what holds the glass, then
 // the global list, never the glass's own (a book's own a2o-counter-book-get has no event 0). Byte 9
@@ -8437,7 +8472,7 @@ void aLoadedOverlayRunsItsEventsInTheTypeItsGuidNames() {
         a.eventObjectGuid = guid;
         return a;
     };
-    lot.savedAnimations[1] = {overlay("c2o-chair-idle-a", 0x1000), overlay("c2o-chair-idle-b", 0)};
+    lot.savedAnimations[1] = {overlay("c2o-chair-idle-a", 0x1000), overlay("c2o-chair-idle-b", 0), overlay("a2o-plate-grasp-ikTransJig", 0)};
     ts2::sim::World world;
     ts2::sim::buildWorld(lot, code, world);
     const auto* object = world.find(1);
@@ -8767,6 +8802,9 @@ std::vector<Test> vmObjectTests() {
         {"lot deals wait for the pick", lotDealsWaitForThePick},
         {"trips lead to other neighborhoods", tripsLeadToOtherNeighborhoods},
         {"trips on vacation stay there", tripsOnVacationStayThere},
+        {"tokens take their numbers and colons", tokensTakeTheirNumbersAndColons},
+        {"the hand goes to an object's grip", theHandGoesToAnObjectsGrip},
+        {"households end their visit as they leave", householdsEndTheirVisitAsTheyLeave},
         {"graves move to any neighborhood", gravesMoveToAnyNeighborhood},
         {"object type picker waits for the pick", typePickerWaitsForThePick},
         {"party guests are picked", partyGuestsArePicked},

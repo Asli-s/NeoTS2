@@ -386,6 +386,7 @@ LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
         return a ? std::optional<ts2::sim::LocoClip>({name, a->duration, a->travel, a->loopPhase, a->match, a->speed, a->rootTurn, a->category}) : std::nullopt;
     });
     sim_->world().setAnimationEventTime([this](const std::string& name, int id) { return animations_.eventTime(name, id); });
+    sim_->world().setGripHeight([this](const std::string& name) { return animations_.gripHeight(name); });
     sim_->world().setAnimationEvents([this](const std::string& name) -> const std::vector<ts2::sim::AnimationEvent>& {
         if (const auto it = animationEvents_.find(name); it != animationEvents_.end()) {
             return it->second;

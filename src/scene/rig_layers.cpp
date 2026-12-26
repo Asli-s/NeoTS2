@@ -49,12 +49,33 @@ float ownWeight(const Contribution& part) { return part.weight * part.share; }
 // taken by the layers above: what is left, shared by the clips' own weights when they take it all.
 float layerScale(float sum, float left) { return sum >= 1 ? left / sum : left; }
 
-// The weighted average of the contributions, from the top layer down. A layer's clips count by
-// their weights and leave 1 less their sum to the layers below. False when none counts.
+void order(std::vector<Contribution>& parts) {
+    std::stable_sort(parts.begin(), parts.end(), [](const Contribution& a, const Contribution& b) {
+        return a.layer != b.layer ? a.layer > b.layer : a.start > b.start;
+    });
+}
+
+// Turns mixed as the game does, each taking the ones before it part of the way to its own. With more
+// than two the order counts.
+class TurnMix {
+public:
+    void add(const std::array<float, 4>& turn, float weight) {
+        turn_ = total_ > 0 ? turnToward(turn_, turn, weight / (total_ + weight)) : turn;
+        total_ += weight;
+    }
+    float total() const { return total_; }
+    const std::array<float, 4>& turn() const { return turn_; }
+
+private:
+    std::array<float, 4> turn_{0, 0, 0, 1};
+    float total_ = 0;
+};
+
 template <std::size_t N>
 bool mix(std::vector<Contribution>& parts, std::array<float, N>& out) {
-    std::sort(parts.begin(), parts.end(), [](const Contribution& a, const Contribution& b) { return a.layer > b.layer; });
+    order(parts);
     std::array<float, N> sum{};
+    TurnMix turns;
     float total = 0;
     float left = 1;
     for (std::size_t i = 0; i < parts.size() && left > 0;) {
@@ -68,18 +89,12 @@ bool mix(std::vector<Contribution>& parts, std::array<float, N>& out) {
         for (; i < end; ++i) {
             const float w = scale * ownWeight(parts[i]);
             if (w > kLeastWeight) {
-                // A rotation and its negation are the same turn: take each the short way from the
-                // first counted, as the game's slerping mixer does.
-                float sign = 1;
                 if constexpr (N == 4) {
-                    float d = 0;
+                    turns.add(parts[i].value, w);
+                } else {
                     for (std::size_t k = 0; k < N; ++k) {
-                        d += sum[k] * parts[i].value[k];
+                        sum[k] += w * parts[i].value[k];
                     }
-                    sign = d < 0 ? -1.0f : 1.0f;
-                }
-                for (std::size_t k = 0; k < N; ++k) {
-                    sum[k] += sign * w * parts[i].value[k];
                 }
                 total += w;
             }
@@ -89,8 +104,12 @@ bool mix(std::vector<Contribution>& parts, std::array<float, N>& out) {
     if (total <= 0) {
         return false;
     }
-    for (std::size_t k = 0; k < N; ++k) {
-        out[k] = sum[k] / total;
+    if constexpr (N == 4) {
+        out = turns.turn();
+    } else {
+        for (std::size_t k = 0; k < N; ++k) {
+            out[k] = sum[k] / total;
+        }
     }
     return true;
 }
@@ -99,7 +118,7 @@ bool mix(std::vector<Contribution>& parts, std::array<float, N>& out) {
 // joint (weighLimbJoint). Sets `solved` to the solved turn's share in the joint (solvedShare). False
 // when no clip turn counts.
 bool mixLimbJoint(std::vector<Contribution>& parts, std::array<float, 4>& out, float& solved) {
-    std::sort(parts.begin(), parts.end(), [](const Contribution& a, const Contribution& b) { return a.layer > b.layer; });
+    order(parts);
     // The layers, top first, each part's weight and layer noted. The lists are kept between calls,
     // as every limb joint of every Sim is mixed each frame.
     thread_local std::vector<LimbJointLayer> layers;
@@ -119,30 +138,17 @@ bool mixLimbJoint(std::vector<Contribution>& parts, std::array<float, 4>& out, f
     }
     scales.assign(layers.size(), 0.0f);
     const float ik = weighLimbJoint(layers, scales);
-    std::array<float, 4> sum{};
-    float total = 0;
+    TurnMix turns;
     for (std::size_t i = 0; i < parts.size(); ++i) {
-        const float w = weights[i].first * scales[weights[i].second];
-        if (w <= kLeastWeight) {
-            continue;
+        if (const float w = weights[i].first * scales[weights[i].second]; w > kLeastWeight) {
+            turns.add(parts[i].value, w);
         }
-        float d = 0;
-        for (std::size_t k = 0; k < 4; ++k) {
-            d += sum[k] * parts[i].value[k];
-        }
-        const float sign = d < 0 ? -1.0f : 1.0f;
-        for (std::size_t k = 0; k < 4; ++k) {
-            sum[k] += sign * w * parts[i].value[k];
-        }
-        total += w;
     }
-    solved = solvedShare(ik, total);
-    if (total <= 0) {
+    solved = solvedShare(ik, turns.total());
+    if (turns.total() <= 0) {
         return false;
     }
-    for (std::size_t k = 0; k < 4; ++k) {
-        out[k] = sum[k] / total;
-    }
+    out = turns.turn();
     return true;
 }
 

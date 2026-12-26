@@ -1259,7 +1259,7 @@ public:
     ReachStep reachPut(const bhav::Instruction& in, Frame& f);
     std::string childClip(const SimObject& sim, const std::string& clip);
     void playReachStages(SimObject& sim, const SimObject& object, bool grab, bool flipped, std::uint16_t entry, float length,
-                         float event, double now);
+                         float event, bool namedClip, double now);
     static FloorSpot floorSpot(const SimObject& sim, const SimObject& object);
     bool reachTransfer(SimObject& sim, const Reaching& reach);
 

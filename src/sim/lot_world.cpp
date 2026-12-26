@@ -344,6 +344,12 @@ void restoreOverlays(const content::Lot& lot, std::uint32_t id, SimObject& objec
             a.type.size() != 3 || a.type[0] != 'o' || a.type == "obj") {
             continue;
         }
+        // The save doesn't say where a hand's grip clip reaches, and the reach starts over with its own.
+        std::string name = a.name;
+        std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (name.ends_with("-iktransjig")) {
+            continue;
+        }
         PlayingOverlay o;
         o.name = a.name;
         o.flipped = a.flipped;

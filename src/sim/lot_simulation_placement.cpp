@@ -89,6 +89,8 @@ void LotSimulation::oneTileErrors(PlacementErrors& errors, const SimObject& plac
 
     PlacedFlags flags{static_cast<std::uint16_t>(d[kFlagsField]), static_cast<std::uint16_t>(d[kPlacementFlagsField]),
                       static_cast<std::uint16_t>(d[kFlags3Field]), objectType};
+    static constexpr std::int16_t kPoolCategories[] = {0x4B, 0x4D};
+    flags.needsPoolEdge = d[kWallFlagsField] != 0 || std::ranges::find(kPoolCategories, d[kCategoryField]) != std::end(kPoolCategories);
     if (postTrans_) {
         const std::string model = modelOf(placed);
         flags.postTrans = !model.empty() && postTrans_(model);

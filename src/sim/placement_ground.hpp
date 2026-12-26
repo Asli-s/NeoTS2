@@ -21,6 +21,7 @@ struct PlacedFlags {
     std::uint16_t flags3 = 0;
     int type = 0;  // OBJD field 9, the object type
     bool postTrans = false;  // its model has a node named "post_trans", as a deck's support column does
+    bool needsPoolEdge = false;
 };
 
 // Whether an object that stands in for a floor (object data 0x62 bit 0) is on tile (x, y) of `level`,
@@ -46,8 +47,7 @@ struct GroundSpot {
 // as the object allows. Positions are in tiles on the game's axes (the lot's x is a position's y),
 // levels count from 0 for the ground storey.
 //
-// Not run yet: the second pool rule for pool objects and the objects the low ceiling rule lets
-// through (a list the game looks up by the object's resource, not known yet). The roof rule is
+// Not run yet: the objects the low ceiling rule lets through (a list the game looks up by the object's resource, not known yet). The roof rule is
 // PlacementRoofs.
 class PlacementGround {
 public:
@@ -96,6 +96,7 @@ private:
     std::int32_t firstLevel_ = 0;  // the level of grid level 0
     std::optional<array3d::Array3D> floors_, surfaces_, heights_, regions_;
     std::optional<terrain::Array2D> water_;
+    std::vector<content::CurvedPoolCorner> roundCorners_;
 };
 
 } // namespace ts2::sim

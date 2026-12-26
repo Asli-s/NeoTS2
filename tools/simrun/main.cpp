@@ -1875,6 +1875,7 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
         return a ? std::optional<ts2::sim::LocoClip>({name, a->duration, a->travel, a->loopPhase, a->match, a->speed, a->rootTurn, a->category}) : std::nullopt;
     });
     world.setAnimationEventTime([&](const std::string& name, int id) { return animations.eventTime(name, id); });
+    world.setGripHeight([&](const std::string& name) { return animations.gripHeight(name); });
     // The world reads each clip's events in place, so they are kept for the whole run.
     std::map<std::string, std::vector<ts2::sim::AnimationEvent>, std::less<>> animationEvents;
     world.setAnimationEvents([&](const std::string& name) -> const std::vector<ts2::sim::AnimationEvent>& {
