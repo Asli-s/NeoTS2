@@ -33,9 +33,10 @@ bool playsAtAnyRange(Group group) {
     return isAny(group, {Group::Cinematic, Group::Television});
 }
 
-// Speed changes the pitch and volume of these groups only.
+// Speed changes the pitch and volume of these groups only. In the original TVs stay as they are, because
+// their movies run in real time at every speed. Here movies run faster and their sound goes with them.
 bool followsSpeed(Group group) {
-    return group == Group::Sfx || group == Group::Voice;
+    return isAny(group, {Group::Sfx, Group::Voice, Group::Television});
 }
 
 float length(const Vec3& v) {
@@ -407,9 +408,8 @@ Manager::Output Manager::output(Instance& instance, double elapsedMs) {
         volume *= tuning_.speedVolume[speed];
         out.pitch *= tuning_.speedPitch[speed];
     }
-    // Movies run faster at fast speeds here, unlike in the original, so their sound rests there.
     if (instance.request.group == Group::Television && speed > 2) {
-        volume = 0;
+        out.tempo = static_cast<float>(kAnimationSpeeds[speed]);
     }
     out.advancing = instance.fade > 0 || target > 0;
     out.mono = channelGains(azimuthRadians, 1)[0];

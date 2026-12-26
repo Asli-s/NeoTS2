@@ -64,6 +64,7 @@ public:
         EarGains mono;                       // for a one-channel sample
         std::array<EarGains, 2> stereo{};    // for a two-channel sample, by source channel
         float pitch = 1;
+        float tempo = 0;  // how many times faster the sound goes by, 0 when its pitch says that
         bool advancing = true;  // false while paused and faded out
     };
 

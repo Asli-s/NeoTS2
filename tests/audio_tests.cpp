@@ -17,6 +17,7 @@
 #include "audio/names.hpp"
 #include "audio/spx.hpp"
 #include "audio/stitcher.hpp"
+#include "audio/time_stretch.hpp"
 #include "audio/track.hpp"
 #include "audio/xa.hpp"
 #include "formats/anim.hpp"
@@ -415,7 +416,7 @@ void cinematicDippingFadesAndComesBack() {
     CHECK(out.size() == 2 && near(out[0].mono.left, centre * 0.1f) && near(out[1].mono.left, centre));
 }
 
-void tvSoundIsSilentPastItsRangeAndAtFastSpeeds() {
+void tvSoundIsSilentPastItsRangeAndFollowsSpeed() {
     const std::vector<SampleKey> samples{{0, 0}};
     TrackSettings settings = oneShot();
     settings.positional = true;
@@ -426,6 +427,10 @@ void tvSoundIsSilentPastItsRangeAndAtFastSpeeds() {
     Request effect = request(2, 6);
     effect.position = Vec3{2, 0, 0};
     Manager manager;
+    Tuning tuning;
+    tuning.speedPitch = {0, 0, 1, 1.1f, 1.25f};
+    tuning.speedVolume = {0, 0, 1, 0.9f, 0.66f};
+    manager.setTuning(tuning);
     const auto id = manager.start(tv, settings, samples, 0);
     CHECK(id && manager.start(effect, settings, samples, 0));
     manager.moveObject(6, {100, 0, 0});
@@ -434,13 +439,97 @@ void tvSoundIsSilentPastItsRangeAndAtFastSpeeds() {
     CHECK(out.size() == 1 && out[0].id == *id && out[0].mono.left == 0 && out[0].advancing);
     manager.moveObject(5, {2, 0, 0});
     out = manager.update(100);
-    CHECK(out.size() == 1 && out[0].mono.left + out[0].mono.right > 0);
+    CHECK(out.size() == 1 && out[0].mono.left + out[0].mono.right > 0 && out[0].tempo == 0);
+    const float normal = out[0].mono.left;
     manager.setSpeedIndex(3);
     out = manager.update(100);
-    CHECK(out.size() == 1 && out[0].mono.left + out[0].mono.right == 0 && out[0].advancing);
+    CHECK(out.size() == 1 && near(out[0].mono.left, normal * 0.9f) && near(out[0].pitch, 1.1f) && out[0].tempo == 3 && out[0].advancing);
+    manager.setSpeedIndex(4);
+    out = manager.update(100);
+    CHECK(out.size() == 1 && near(out[0].mono.left, normal * 0.66f) && near(out[0].pitch, 1.25f) && out[0].tempo == 21);
     manager.setSpeedIndex(2);
     out = manager.update(100);
-    CHECK(out.size() == 1 && out[0].mono.left + out[0].mono.right > 0);
+    CHECK(out.size() == 1 && near(out[0].mono.left, normal) && out[0].pitch == 1 && out[0].tempo == 0);
+}
+
+Pcm tone(double hertz, double seconds, std::uint16_t channels) {
+    Pcm pcm;
+    pcm.sampleRate = 22050;
+    pcm.channels = channels;
+    const auto frames = static_cast<std::size_t>(seconds * pcm.sampleRate);
+    for (std::size_t i = 0; i < frames; ++i) {
+        const double wave = std::sin(2 * std::numbers::pi * hertz * static_cast<double>(i) / pcm.sampleRate);
+        for (std::uint16_t c = 0; c < channels; ++c) {
+            pcm.samples.push_back(static_cast<std::int16_t>(wave * 10000 / (c + 1)));
+        }
+    }
+    return pcm;
+}
+
+void stretchedSoundKeepsItsPitch() {
+    const Pcm pcm = tone(441, 30, 2);
+    const double plain = 22050.0 / 48000;
+    for (const double tempo : {3.0, 21.0}) {
+        TimeStretch stretch;
+        double position = 0;
+        int rises = 0;
+        float last = 0, loudest = 0, jump = 0;
+        for (int i = 0; i < 48000; ++i) {
+            const auto now = stretch.next(pcm, position, plain, true);
+            rises += last < 0 && now[0] >= 0 ? 1 : 0;
+            jump = std::max(jump, std::abs(now[0] - last));
+            last = now[0];
+            if (i >= 24000) {
+                loudest = std::max(loudest, std::abs(now[0]));
+            }
+            CHECK(near(now[1], now[0] / 2, 2.0f));
+            position += plain * tempo;
+        }
+        CHECK(rises > 430 && rises < 452);
+        CHECK(loudest > 9000 && loudest < 10100);
+        CHECK(jump < 700);
+    }
+}
+
+void stretchedSoundReturnsToThePlainOne() {
+    const Pcm pcm = tone(441, 10, 1);
+    const double plain = 22050.0 / 48000;
+    TimeStretch stretch;
+    double position = 1000;
+    for (int i = 0; i < 10000; ++i) {
+        (void)stretch.next(pcm, position, plain, true);
+        position += plain * 3;
+    }
+    CHECK(stretch.active());
+    int left = 0;
+    float jump = 0, last = 0, now = 0;
+    while (stretch.active() && left < 10000) {
+        now = stretch.next(pcm, position, plain, false)[0];
+        jump = left > 0 ? std::max(jump, std::abs(now - last)) : 0;
+        last = now;
+        position += plain;
+        ++left;
+    }
+    CHECK(left <= static_cast<int>(2 * TimeStretch::kHalfPiece) + 1);
+    CHECK(now == soundAt(pcm, position - plain)[0]);
+    CHECK(jump < 700);
+}
+
+void stretchingStaysInsideTheSound() {
+    for (const std::size_t frames : {std::size_t{0}, std::size_t{1}, std::size_t{700}, std::size_t{3000}}) {
+        Pcm pcm = tone(441, 1, 1);
+        pcm.samples.resize(frames);
+        for (const double rate : {0.0, 0.5, 3.7}) {
+            TimeStretch stretch;
+            double position = 0;
+            for (int i = 0; i < 6000; ++i) {
+                CHECK(std::isfinite(stretch.next(pcm, position, rate, true)[0]));
+                position += 9.6;
+            }
+        }
+    }
+    const auto past = soundAt(tone(441, 1, 1), 1e12);
+    CHECK(past[0] == 0 && past[1] == 0);
 }
 
 void musicTuningReadsItsValues() {
@@ -1443,7 +1532,10 @@ std::vector<Test> audioTests() {
         {"pause drops one-shots and holds loops", pauseDropsOneShotsAndHoldsLoops},
         {"group volumes, mutes and dipping scale the mix", groupVolumesMutesAndDippingScaleTheMix},
         {"cinematic dipping fades and comes back", cinematicDippingFadesAndComesBack},
-        {"tv sound is silent past its range and at fast speeds", tvSoundIsSilentPastItsRangeAndAtFastSpeeds},
+        {"tv sound is silent past its range and follows speed", tvSoundIsSilentPastItsRangeAndFollowsSpeed},
+        {"stretched sound goes faster and keeps its pitch", stretchedSoundKeepsItsPitch},
+        {"stretched sound returns to the plain one", stretchedSoundReturnsToThePlainOne},
+        {"stretching stays inside the sound", stretchingStaysInsideTheSound},
         {"dipping tuning reads its values", dippingTuningReadsItsValues},
         {"biquad filters pass their band", biquadFiltersPassTheirBand},
         {"music tuning reads its values", musicTuningReadsItsValues},

@@ -42,7 +42,7 @@ public:
         ts2::audio::System* system = nullptr;
         std::function<std::optional<ts2::audio::Vec3>(std::int16_t object)> placeOf;
         float volume = 1;
-        bool normalSpeed = true;  // the sound rests at faster ones
+        bool normalSpeed = true;  // at faster ones the sound keeps to the picture
     };
     // Moves every station on by `elapsedMs` and shows each new picture on its screen's image.
     void update(ts2::sim::World& world, double elapsedMs, ObjectMaterials& materials, ts2::render::IRenderer& renderer, const Sound& sound);
@@ -61,6 +61,8 @@ private:
     static constexpr long kMaxDecodesPerUpdate = 32;
     // The picture waits for or catches up with a sound this close. Further off, the sound moves.
     static constexpr double kMaxSoundDriftMs = 1000;
+    // At fast speeds the sound moves to the picture instead, which its short pieces hide.
+    static constexpr double kMaxFastDriftMs = 100;
     struct Loaded {
         std::vector<std::uint8_t> file;
         ts2::movie::Movie movie;

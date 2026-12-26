@@ -115,7 +115,14 @@ void TvStations::playSound(Playing& playing, const std::string& name, const ts2:
         }
         return true;
     });
-    if (moving && sound.normalSpeed) {
+    if (moving && !sound.normalSpeed) {
+        for (const auto& [tv, voice] : playing.voices) {
+            const auto at = sound.system->movieTime(voice);
+            if (at && std::abs(*at - playing.clockMs) > kMaxFastDriftMs) {
+                sound.system->seekMovie(voice, playing.clockMs);
+            }
+        }
+    } else if (moving) {
         std::optional<double> heard;
         for (const auto& [tv, voice] : playing.voices) {
             const auto at = sound.system->movieTime(voice);

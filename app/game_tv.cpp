@@ -31,8 +31,7 @@ void Game::startTvStations() {
 }
 
 // Movies run on the speed clock, so they hold at pause and run faster at fast and ultra speed, and a
-// console game lasts the same Sim time at every speed. The game plays them in real time. The sound can't
-// follow, so it rests at fast and ultra speed.
+// console game lasts the same Sim time at every speed. The game plays them in real time.
 void Game::updateTvStations() {
     if (tvStations_ && lotLife_) {
         const std::int64_t now = lotLife_->speedClockMs();

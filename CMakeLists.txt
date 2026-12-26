@@ -373,6 +373,7 @@ add_library(ts2content
     src/audio/song_titles.cpp
     src/audio/bank.cpp
     src/audio/names.cpp
+    src/audio/time_stretch.cpp
     src/audio/track.cpp
     src/audio/mix.cpp
     src/audio/audio_config.cpp

@@ -9,6 +9,7 @@
 #include "audio/song_settings.hpp"
 #include "audio/spx.hpp"
 #include "audio/stitcher.hpp"
+#include "audio/time_stretch.hpp"
 #include "audio/xa.hpp"
 #include "diag/log.hpp"
 #include "formats/str.hpp"
@@ -103,7 +104,10 @@ struct MixVoice {
     std::unique_ptr<Stream> stream;  // for a kept MP3
     std::uint32_t id = 0;
     double position = 0;  // in sample frames
-    double step = 1;
+    double step = 1;      // sample frames gone by per output frame
+    double rate = 1;      // the same for what is heard, less than `step` while stretched
+    bool stretched = false;
+    TimeStretch stretch;  // for sounds that go by faster than their pitch rises
     std::uint32_t after = 0;    // the voice whose end starts this one, 0 once it plays
     std::size_t endedAt = 0;    // the frame of the pass its end fell on
     bool loop = false;
@@ -145,6 +149,13 @@ void frameAt(MixVoice& v, std::uint64_t frame, float* out) {
     }
 }
 
+void setVoiceSpeed(MixVoice& v, const Manager::Output& output) {
+    const double plain = static_cast<double>(v.pcm->sampleRate) / kOutputRate;
+    v.rate = plain * output.pitch;
+    v.stretched = output.tempo > 0 && !v.stream;
+    v.step = v.stretched ? plain * output.tempo : v.rate;
+}
+
 // Mixes `frames` of one voice into `out` (interleaved left, right). Marks it ended at its end.
 void mixVoice(MixVoice& v, float* out, std::size_t frames) {
     const Pcm& pcm = *v.pcm;
@@ -168,8 +179,14 @@ void mixVoice(MixVoice& v, float* out, std::size_t frames) {
         const auto t = static_cast<float>(v.position - static_cast<double>(a));
         const float ramp = static_cast<float>(i) / static_cast<float>(frames);
         float fa[2] = {}, fb[2] = {};
-        frameAt(v, a, fa);
-        frameAt(v, b, fb);
+        if (!v.stream && (v.stretched || v.stretch.active())) {
+            const auto now = v.stretch.next(pcm, v.position, v.rate, v.stretched);
+            fa[0] = fb[0] = now[0];
+            fa[1] = fb[1] = now[1];
+        } else {
+            frameAt(v, a, fa);
+            frameAt(v, b, fb);
+        }
         if (channels == 1) {
             float s = fa[0] + (fb[0] - fa[0]) * t;
             if (v.filtered) {
@@ -552,7 +569,7 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
             const Manager::Output& output = *it->second;
             voice.gains = {output.mono, output.stereo[0], output.stereo[1]};
             voice.advancing = output.advancing;
-            voice.step = static_cast<double>(voice.pcm->sampleRate) / kOutputRate * output.pitch;
+            setVoiceSpeed(voice, output);
             const Manager::Instance* instance = manager.find(output.id);
             if (instance != nullptr && instance->request.lopass != voice.lopass) {
                 voice.filtered = instance->request.lopass > 0 || instance->request.hipass > 0;
@@ -608,7 +625,7 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
             }
             voice.gains = voice.lastGains = {output.mono, output.stereo[0], output.stereo[1]};
             voice.advancing = output.advancing;
-            voice.step = static_cast<double>(voice.pcm->sampleRate) / kOutputRate * output.pitch;
+            setVoiceSpeed(voice, output);
             slotOf.emplace(output.id, slot);
         }
     }
