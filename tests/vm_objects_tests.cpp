@@ -4882,6 +4882,61 @@ void objectTokensNameSimsByTheirGivenName() {
     CHECK(w.world.notifications().size() == 1 && w.world.notifications()[0].text == "Feed Bottle To Anna");
 }
 
+void tokensTakeTheirNumbersAndColons() {
+    MemoryCodeSource code;
+    code.addStrings(kObjectGroup, 0x12D, {"$Local:0: left", "Hi $Me:2", "$PrivateString:0:0", "$FullNameLocal:99", "$Local::"});
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    const auto shown = [&](std::uint8_t line) {
+        Instruction in = dialog(0x08, 0x30);
+        in.operands[9] = 3;
+        in.operands[13] = line;
+        code.add(kObjectGroup, 0x1000, bhav({in}, 0, 2));
+        w.controller->thread = {};
+        CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+        return w.world.notifications().back().text;
+    };
+    CHECK(shown(1) == "0 left");
+    CHECK(shown(2).ends_with(":2"));
+    CHECK(shown(3) == "$PrivateString:0:0");
+    CHECK(shown(4) == "$FullNameLocal:99");
+    CHECK(shown(5) == "$Local::");
+}
+
+void textsNameWantsAndFears() {
+    MemoryCodeSource code;
+    code.addStrings(kObjectGroup, 0x12D, {"I want $WantDescriptionLocal:0:1", "$FearHelpTextLocal:0:1!", "$WantDescriptionLocal:1:0"});
+    SmallWorld w;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {9};
+    hood->neighbors[9].personData.assign(0xE7, 0);
+    hood->neighbors[9].guid = 0x51515151;
+    w.world.setNeighborhood(hood);
+    w.world.neighborWants(9).resize(2);
+    w.world.neighborWants(9)[1].guid = 7;
+    w.world.neighborFears(9).resize(2);
+    w.world.neighborFears(9)[1].guid = 8;
+    Vm vm(code, {}, &w.world);
+    const auto shown = [&](std::uint16_t line, std::uint16_t place) {
+        Instruction in = dialog(0x08, 0x30);
+        in.operands[13] = static_cast<std::uint8_t>(line);
+        code.add(kObjectGroup, 0x1000, bhav({expr(owner::kLocal, 0, op::kAssign, owner::kLiteral, 5, 1, E),
+                                             expr(owner::kLocal, 1, op::kAssign, owner::kLiteral, place, 2, E), in}, 0, 2));
+        w.controller->thread = {};
+        CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+        return w.world.notifications().back().text;
+    };
+    CHECK(shown(1, 1) == "I want $WantDescriptionLocal:0:1");
+    w.world.setWantTexts([](const ts2::swaf::Want& want) {
+        return want.guid == 0 ? ts2::sim::WantText{} : ts2::sim::WantText{"want " + std::to_string(want.guid), "help " + std::to_string(want.guid)};
+    });
+    CHECK(shown(1, 1) == "I want want 7");
+    CHECK(shown(1, 0) == "I want ");
+    CHECK(shown(1, 2) == "I want $WantDescriptionLocal:0:1");
+    CHECK(shown(2, 1) == "help 8!");
+    CHECK(shown(3, 1) == "$WantDescriptionLocal:1:0");
+}
+
 // A text notification's text is string table 0x12D's line bytes 13-14 with its tokens filled in,
 // found without regard to case. $Neighbor and $FullName also make the neighbor its picture. Tokens
 // the engine can't fill stay as written. Append adds to the shown text, and a style the game has
@@ -8534,6 +8589,7 @@ std::vector<Test> vmObjectTests() {
         {"a social saved in progress keeps its partner", aSocialSavedInProgressKeepsItsPartner},
         {"room fields are read through temp 0", roomFieldsAreReadThroughTempZero},
         {"text notifications fill their tokens", textNotificationsFillTheirTokens},
+        {"texts name wants and fears", textsNameWantsAndFears},
         {"object tokens name Sims by their given name", objectTokensNameSimsByTheirGivenName},
         {"outside is region 0 in layer 0", outsideIsRegionZeroInLayerZero},
         {"Find Location For centres a Sim on its tile", findLocationForCentresASimOnItsTile},

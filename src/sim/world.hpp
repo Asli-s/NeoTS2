@@ -813,6 +813,10 @@ std::int64_t secondsSince1997();
 // the whole run. Safe to call from any thread.
 std::uint32_t takeGuidCounts(std::uint32_t counts);
 
+struct WantText {
+    std::string name, help;
+};
+
 class World {
 public:
     // A new object under the lowest free id, as the game gives them. A removed object keeps its id until
@@ -3028,6 +3032,9 @@ public:
         return press;
     }
 
+    void setWantTexts(std::function<WantText(const swaf::Want&)> texts) { wantTexts_ = std::move(texts); }
+    const std::function<WantText(const swaf::Want&)>& wantTexts() const { return wantTexts_; }
+
     // Where the game's cutscenes are read from. Without it the Cinematic primitive plays none.
     void setCutsceneScenes(CutsceneScenes scenes) { cutsceneScenes_ = std::move(scenes); }
     const CutsceneScenes& cutsceneScenes() const { return cutsceneScenes_; }
@@ -3506,6 +3513,7 @@ private:
     std::vector<ButtonPress> buttonPresses_;
     std::vector<std::uint32_t> newPictures_;
     CutsceneScenes cutsceneScenes_;
+    std::function<WantText(const swaf::Want&)> wantTexts_;
     std::optional<Cutscene> cutscene_;
     std::uint32_t cutscenes_ = 0;
     AnimationLengths animationLengths_;

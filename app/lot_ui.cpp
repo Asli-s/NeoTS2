@@ -6,6 +6,7 @@
 #include "content/build_scripts.hpp"
 #include "content/catalog_sort.hpp"
 #include "content/college_marks.hpp"
+#include "content/text_tokens.hpp"
 #include "content/ui_meters.hpp"
 #include "content/ui_queue.hpp"
 #include "content/ui_text.hpp"
@@ -1168,12 +1169,11 @@ std::vector<WantsPanel::Want> LotUi::panelWants(LotLife& life, const std::vector
     return out;
 }
 
-// A want popup's texts, as the game's want text builder makes them: the name from the want's string
+// A want's name, as the game's want text builder makes it: from the want's string
 // set (row 1, or 2 for a female Sim, with the target, $Value and $Money put in, a skill want's skill and
 // level, a career want's track, job title and level, and row 3 when there is no target, nothing to put in
-// or a token not put in yet). A badge want is named by the badge itself. The name is followed by
-// its aspiration and influence values, then the description (row 4).
-void LotUi::wantPopupTexts(LotLife& life, const ts2::swaf::Want& w, const ts2::content::WantDefinition& d, WantsPanel::Want& p) {
+// or a token not put in yet). A badge want is named by the badge itself.
+std::string LotUi::wantName(LotLife& life, const ts2::swaf::Want& w, const ts2::content::WantDefinition& d) {
     using ts2::content::WantArgument;
     const std::uint32_t texts = ts2::hash::groupId("Wants");
     auto row = [&](std::uint32_t n) { return screen_.data().text(texts, d.stringSet << 16 | n); };
@@ -1183,12 +1183,7 @@ void LotUi::wantPopupTexts(LotLife& life, const ts2::swaf::Want& w, const ts2::c
         auto typeName = [&](std::uint32_t n) { return category != 0 ? screen_.data().text(texts, category << 16 | n) : std::string(); };
         return ts2::content::nameWithObject(row(1), typeName(1), typeName(2), object);
     };
-    auto replaceAll = [](std::string text, std::string_view token, const std::string& value) {
-        for (auto at = text.find(token); at != std::string::npos; at = text.find(token, at + value.size())) {
-            text.replace(at, token.size(), value);
-        }
-        return text;
-    };
+    using ts2::content::replaceToken;
     constexpr std::uint32_t kLiveText = 0x7F96C284;
     std::string name;
     const auto kind = static_cast<WantArgument>(w.type);
@@ -1196,13 +1191,13 @@ void LotUi::wantPopupTexts(LotLife& life, const ts2::swaf::Want& w, const ts2::c
     const std::string valueText = ts2::content::groupedNumber(std::int64_t{w.value} * d.integerMultiplier);
     // $Money is the same as an amount of simoleons.
     auto withValue = [&](std::string text) {
-        return replaceAll(replaceAll(std::move(text), "$Value", valueText), "$Money", ts2::content::moneyText(std::int64_t{w.value} * d.integerMultiplier));
+        return replaceToken(replaceToken(std::move(text), "$Value", valueText), "$Money", ts2::content::moneyText(std::int64_t{w.value} * d.integerMultiplier));
     };
     if (kind == WantArgument::Sim && w.argument >= 1 && w.argument <= INT16_MAX) {
         if (const auto neighbor = life.neighborName(static_cast<std::int16_t>(w.argument))) {
             name = row(neighbor->female ? 2 : 1);
             name = name.empty() ? row(1) : name;
-            name = withValue(replaceAll(name, "$Neighbor", neighbor->first));
+            name = withValue(replaceToken(name, "$Neighbor", neighbor->first));
         }
     } else if (kind == WantArgument::Object) {
         const auto guid = static_cast<std::uint32_t>(w.argument);
@@ -1223,8 +1218,8 @@ void LotUi::wantPopupTexts(LotLife& life, const ts2::swaf::Want& w, const ts2::c
             const bool female = simulation.world().neighborPersonValue(static_cast<std::int16_t>(w.id), ts2::sim::kGenderPersonData) != 0;
             const int line = w.value * 2 + (female ? kFemaleTitles : 0);
             const std::string title = line >= 1 ? simulation.code().string(career->group, kJobTitles, static_cast<std::size_t>(line - 1)).value_or("") : "";
-            name = replaceAll(row(1), "$CareerTrack", life.objectName(static_cast<std::uint32_t>(w.argument)));
-            name = replaceAll(replaceAll(name, "$JobTitle", title), "$Level", ts2::content::groupedNumber(w.value));
+            name = replaceToken(row(1), "$CareerTrack", life.objectName(static_cast<std::uint32_t>(w.argument)));
+            name = replaceToken(replaceToken(name, "$JobTitle", title), "$Level", ts2::content::groupedNumber(w.value));
         }
     } else if (kind == WantArgument::Skill) {
         // An argument that is no skill leaves row 3.
@@ -1232,7 +1227,7 @@ void LotUi::wantPopupTexts(LotLife& life, const ts2::swaf::Want& w, const ts2::c
         const std::uint32_t line = ts2::content::skillNameLine(w.argument);
         const std::string skill = line != 0 ? screen_.data().text(kLiveText, kSkillNames << 16 | line) : std::string();
         if (!skill.empty()) {
-            name = replaceAll(replaceAll(row(1), "$Skill", skill), "$Level", ts2::content::groupedNumber(w.value));
+            name = replaceToken(replaceToken(row(1), "$Skill", skill), "$Level", ts2::content::groupedNumber(w.value));
         }
     } else if (kind == WantArgument::Badge) {
         // The badge object's catalog text has a line for each level.
@@ -1251,6 +1246,20 @@ void LotUi::wantPopupTexts(LotLife& life, const ts2::swaf::Want& w, const ts2::c
         name = row(3);
         name = name.empty() ? row(1) : name;
     }
+    return name;
+}
+
+ts2::sim::WantText LotUi::wantText(LotLife& life, const ts2::swaf::Want& want) {
+    const auto* definition = life.wantDefinition(want.guid);
+    if (definition == nullptr) {
+        return {};
+    }
+    return {wantName(life, want, *definition), screen_.data().text(ts2::hash::groupId("Wants"), definition->stringSet << 16 | 4)};
+}
+
+void LotUi::wantPopupTexts(LotLife& life, const ts2::swaf::Want& w, const ts2::content::WantDefinition& d, WantsPanel::Want& p) {
+    constexpr std::uint32_t kLiveText = 0x7F96C284;
+    auto [name, description] = wantText(life, w);
     // The values: entries 0xB "Aspiration Value" and 8 "Influence Value" of Live text table 0x9F.
     constexpr std::uint32_t kValues = 0x9F;
     auto value = [&](std::uint32_t label, std::int32_t v) {
@@ -1268,8 +1277,8 @@ void LotUi::wantPopupTexts(LotLife& life, const ts2::swaf::Want& w, const ts2::c
     if (influence != 0) {
         name += value(0x9, influence);
     }
-    p.popupName = name;
-    p.description = row(4);
+    p.popupName = std::move(name);
+    p.description = std::move(description);
 }
 
 std::optional<ts2::tga::Pixels> LotUi::ownImage(LotLife& life, std::uint32_t guid) {
@@ -4107,6 +4116,9 @@ void LotUi::showLife(LotLife& life) {
     panel_.updateMajorPopup([&] { return majorPopupContent(life, sim); });
     panel_.tickPopups();
     petPanel_.tick();
+    if (auto edit = petPanel_.takeBioEdit()) {
+        life.simulation().world().setNeighborBio(edit->first, std::move(edit->second));
+    }
     if (petShown_) {
         showPetPanel(life, sim);
     } else {
@@ -4168,7 +4180,7 @@ void LotUi::showPetPanel(LotLife& life, std::int16_t sim) {
     if (petPanel_.sub() == PetPanel::Sub::Job) {
         petPanel_.setJob(personData, life.simulation().globals(), life.simulation().code(), petFirstName(life, sim), petCommands(life, sim));
     } else if (petPanel_.sub() == PetPanel::Sub::Petology) {
-        petPanel_.setPetology(personData);
+        petPanel_.setPetology(personData, {life.neighborId(sim), petFirstName(life, sim), life.bio(sim), true});
         if (petPanel_.showsBehaviors()) {
             petPanel_.setBehaviors(petBehaviors(life, life.neighborId(sim)), petFirstName(life, sim),
                                    [&](std::uint32_t type, std::uint32_t side) { return objectPicture(life, type, side, side); });

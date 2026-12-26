@@ -3,6 +3,7 @@
 #include "lot_life.hpp"
 
 #include "content/neighborhood.hpp"
+#include "content/text_tokens.hpp"
 #include "content/ui_text.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
@@ -812,12 +813,13 @@ std::vector<LotLife::Memory> LotLife::memories(std::int16_t sim) {
         std::string text = female ? code.catalogString(type.group, static_cast<std::uint16_t>(set + 1), line).value_or("") : "";
         return text.empty() ? code.catalogString(type.group, set, line).value_or("") : text;
     };
-    auto putSubject = [](std::string text, const std::string& subject) {
-        constexpr std::string_view kSubject = "$Subject";
-        for (std::size_t at = text.find(kSubject); at != std::string::npos; at = text.find(kSubject, at + subject.size())) {
-            text.replace(at, kSubject.size(), subject);
-        }
-        return text;
+    auto filled = [&](std::uint32_t group, std::string text, const std::string& subject) {
+        const auto constant = [&](int id, int index) -> std::optional<std::int16_t> {
+            const auto* table = id >= 0 && id <= UINT16_MAX ? code.constants(group, static_cast<std::uint16_t>(id)) : nullptr;
+            const bool known = table != nullptr && index >= 0 && static_cast<std::size_t>(index) < table->size();
+            return known ? std::optional((*table)[static_cast<std::size_t>(index)]) : std::nullopt;
+        };
+        return ts2::content::putConstants(ts2::content::replaceToken(std::move(text), "$Subject", subject), constant);
     };
     std::vector<Memory> out;
     for (auto it = inventory->singular.rbegin(); it != inventory->singular.rend(); ++it) {
@@ -834,7 +836,6 @@ std::vector<LotLife::Memory> LotLife::memories(std::int16_t sim) {
         m.subject = static_cast<std::uint32_t>(static_cast<std::uint16_t>(token.properties[6])) << 16 | static_cast<std::uint16_t>(token.properties[5]);
         m.good = token.properties[0] < 4 || token.properties[0] > 6;
         m.pictureGroup = type->group;
-        // The text follows the subject's gender. "$Subject" becomes the subject's name.
         const auto* subject = m.subject ? code.objectType(m.subject) : nullptr;
         bool female = false;
         if (subject != nullptr && subject->definition.field(ts2::objd::field::kType) == ts2::sim::kPersonType) {
@@ -847,8 +848,8 @@ std::vector<LotLife::Memory> LotLife::memories(std::int16_t sim) {
             m.subjectNeighbor = world.neighborIdWithGuid(m.subject);
         }
         const std::string subjectName = subject ? catalog(*subject, 0, false) : "";
-        m.name = putSubject(catalog(*type, 0, female), subjectName);
-        m.description = putSubject(catalog(*type, 1, female), subjectName);
+        m.name = filled(type->group, catalog(*type, 0, female), subjectName);
+        m.description = filled(type->group, catalog(*type, 1, female), subjectName);
         out.push_back(std::move(m));
     }
     return out;

@@ -344,6 +344,7 @@ add_library(ts2content
     src/content/gift_codes.cpp
     src/content/genetics_catalog.cpp
     src/content/recolour_catalog.cpp
+    src/content/text_tokens.cpp
     src/content/wants.cpp
     src/content/broadcasts.cpp
     src/content/scripts.cpp

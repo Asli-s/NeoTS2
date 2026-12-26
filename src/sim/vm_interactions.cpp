@@ -7,12 +7,13 @@ namespace ts2::sim::vm_detail {
 
 // In a candidate's check tree the text becomes a line of its own, with the stack object as its
 // param 0, temp 0 as param 1, temp 4 as param 2 (flag 0x400) and temp 5 as param 3 (flag 0x800).
+// Param 1 stays 0 for a text that names a neighbor ($Neighbor or $FullName).
 // Flags 0x100 and 0x200 show it disabled.
-void Execution::offerAction(const std::string& name, std::uint16_t flags, const Frame& f) {
+void Execution::offerAction(const std::string& name, std::uint16_t flags, const Frame& f, bool namesNeighbor) {
     OfferedAction line;
     line.name = name;
     line.params[0] = f.stackObjectId;
-    line.params[1] = thread_.temps[0];
+    line.params[1] = namesNeighbor ? std::int16_t{0} : thread_.temps[0];
     line.params[2] = (flags & 0x400) ? thread_.temps[4] : std::int16_t{0};
     line.params[3] = (flags & 0x800) ? thread_.temps[5] : std::int16_t{0};
     line.disabled = (flags & 0x100)   ? OfferedAction::Disabled::Propagating
@@ -71,10 +72,10 @@ bool Execution::actionString(const bhav::Instruction& in, Frame& f) {
         for (const auto group : groups) {
             const auto found = index > 0 ? code_.string(group, kActionStringTable, index - 1u) : std::nullopt;
             if (found && !found->empty()) {
-                TokenPicture unused;
-                const std::string text = expandTokens(*found, f, unused);
+                TokenPicture named;
+                const std::string text = expandTokens(*found, f, named);
                 if (offered != nullptr) {
-                    offerAction(text, flags, f);
+                    offerAction(text, flags, f, named.named);
                 } else if (self.isPerson() && (flags & 0x1000) && self.runningSub) {
                     self.runningSub->name = text;
                 } else if (self.isPerson() && self.running) {

@@ -211,8 +211,8 @@ public:
     void mouseButton(int x, int y, bool down, LotLife& life);
     // A wheel turn at (x, y), down for a `delta` below 0. Returns whether a list of the panels took it.
     bool wheel(int x, int y, int delta);
-    // Simology's bio text box while its popup shows, for the mouse and the keyboard.
-    DescriptionBox* textBox() { return panel_.textBox(); }
+    ts2::sim::WantText wantText(LotLife& life, const ts2::swaf::Want& want);
+    DescriptionBox* textBox() { return petShown_ ? petPanel_.textBox() : panel_.textBox(); }
     // The roof angle's, with its panel (see BuildPanel::angleTyped).
     BuildPanel& buildPanel() { return buildPanel_; }
     BusinessPanel& businessPanel() { return businessPanel_; }
@@ -632,6 +632,7 @@ private:
     void openWallMenu();
     void closeWallMenu();
     std::vector<WantsPanel::Want> panelWants(LotLife& life, const std::vector<ts2::swaf::Want>& saved);
+    std::string wantName(LotLife& life, const ts2::swaf::Want& want, const ts2::content::WantDefinition& definition);
     void wantPopupTexts(LotLife& life, const ts2::swaf::Want& want, const ts2::content::WantDefinition& definition, WantsPanel::Want& out);
     void showQueue(LotLife& life, std::int16_t sim);
     // The portrait of a Sim known only by its object (see LotLife::characterObjectPortrait) at

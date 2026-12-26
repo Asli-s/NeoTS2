@@ -26,6 +26,7 @@ constexpr std::size_t kZodiac = 0x46, kPersonality = 0xC7;
 // Petology's tab buttons and their pages: personality, interests, learned behaviors and memories.
 constexpr std::uint32_t kTabButtons[] = {0xB1, 0xB2, 0xB3, 0xB4};
 constexpr std::uint32_t kTabPages[] = {0x10000000, 0x20000000, 0x30000000, 0x40000000};
+constexpr std::uint32_t kBioButton = 0x100D;
 // The personality bars, a pip each side and one in the middle. Bar k shows person data 0xC7 bit
 // 2k on the left (Genius, Hyper, Independent, Aggressive, Pigpen) and bit 2k + 1 on the right, and
 // the middle pip when neither is set.
@@ -53,6 +54,7 @@ void PetPanel::attach(ts2::ui::Screen& screen, int panel) {
     job_.attach(screen, contents_[2]);
     behaviors_.attach(screen, contents_[3]);
     memories_.attach(screen, screen.find(contents_[3], kTabPages[3]));
+    bio_.attach(screen, screen.find(contents_[3], kTabPages[0]));
     mood_.attach(screen, panel);
     age_.attach(screen, panel, kAgeWindows);
     screen.setVisible(screen.find(panel, kButtonHolder), true);
@@ -82,6 +84,10 @@ bool PetPanel::clicked(int window) {
             selectTab(static_cast<int>(i) + 1);
             return true;
         }
+    }
+    if (id == kBioButton && screen_->parent(window) == screen_->find(contents_[3], kTabPages[0])) {
+        bio_.show(window, bioContent_);
+        return true;
     }
     if (picked == Sub::None) {
         return relationships_.clicked(window) || behaviors_.clicked(window) || memories_.clicked(window);
@@ -115,7 +121,8 @@ void PetPanel::showPersonality(ts2::ui::Screen& screen, int window, std::int16_t
     }
 }
 
-void PetPanel::setPetology(std::span<const std::int16_t> personData) {
+void PetPanel::setPetology(std::span<const std::int16_t> personData, BioPopup::Content bio) {
+    bioContent_ = std::move(bio);
     if (screen_ == nullptr) {
         return;
     }

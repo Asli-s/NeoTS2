@@ -1,5 +1,7 @@
 #include "content/wants.hpp"
 
+#include "content/text_tokens.hpp"
+
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/propset.hpp"
@@ -134,9 +136,7 @@ std::map<std::uint32_t, WantCategory> parseWantCategories(std::string_view tunin
 std::string nameWithObject(std::string name, const std::string& type, const std::string& typePlural, const std::string& object) {
     // The longest token goes first, as the shorter ones are how it starts.
     for (const auto& [token, value] : {std::pair<std::string_view, const std::string&>{"$ObjectTypePlural", typePlural}, {"$ObjectType", type}, {"$Object", object}}) {
-        for (auto at = name.find(token); at != std::string::npos; at = name.find(token, at + value.size())) {
-            name.replace(at, token.size(), value);
-        }
+        name = replaceToken(std::move(name), token, value);
     }
     return name;
 }

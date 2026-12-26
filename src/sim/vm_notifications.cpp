@@ -1,3 +1,4 @@
+#include "content/text_tokens.hpp"
 #include "content/ui_text.hpp"
 #include "diag/log.hpp"
 #include "sim/lua_runtime.hpp"
@@ -5,7 +6,6 @@
 #include "sim/vm_execution.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <cstdlib>
 #include <format>
 #include <string>
@@ -23,60 +23,41 @@ constexpr std::uint8_t kSystemDialogStyle = 2, kExtraInTempStyle = 4, kNeighborI
 constexpr std::size_t kMostTextBytes = 4096;
 constexpr int kMostTokenHits = 256;
 
-std::string lowered(std::string_view text) {
-    std::string out(text);
-    std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return out;
-}
-
 // The tokens in the order the game expands them. Each is looked for through the whole text before
 // the next, so a token one leaves in place can still match a shorter one later, as in the game.
 // Tokens the engine can't fill yet are kept as they are.
 struct TokenRule {
     std::string_view name;
     bool filled;
+    bool numbered = true;
 };
 constexpr TokenRule kTokens[] = {
     {"$TokenPersonalCountedLocalName", false}, {"$TokenPersonalSingularLocalName", false},
     {"$TokenFamilyCountedLocalName", false},   {"$TokenFamilySingularLocalName", false},
     {"$TokenPersonalCountedLocalDesc", false}, {"$TokenPersonalSingularLocalDesc", false},
     {"$TokenFamilyCountedLocalDesc", false},   {"$TokenFamilySingularLocalDesc", false},
-    {"$FamilyAssets", true},                  {"$Family", true},
-    {"$LastName", true},                       {"$NeighborLocal", true},
-    {"$NeighborhoodLocal", true},             {"$PrimaryNeighborhood", true},
-    {"$Neighbor", true},                       {"$Me", true},
-    {"$Object", true},                         {"$Local", true},
+    {"$FamilyAssets", true},                  {"$Family", true, false},
+    {"$LastName", true, false},                       {"$NeighborLocal", true},
+    {"$NeighborhoodLocal", true},             {"$PrimaryNeighborhood", true, false},
+    {"$Neighbor", true, false},                       {"$Me", true, false},
+    {"$Object", true, false},                         {"$Local", true},
     {"$Money", true},                          {"$Cash", true},
     {"$TimeLocal", true},                      {"$Attrib", true},
     {"$NameAttrib", true},                     {"$NameLocal", true},
     {"$NameParam", true},                      {"$FullNameLocal", true},
-    {"$FullName", true},                       {"$TokenNameLocal", false},
+    {"$FullName", true, false},                       {"$TokenNameLocal", false},
     {"$LotNameLocalByLotId", true},           {"$LotNameLocal", true},
     {"$CatalogLocal", true},                  {"$DayLocal", true},
     {"$DayFlags", true},                       {"$JobTitle", true},
     {"$PrivateString", true},                  {"$BehaviorString", true},
     {"$AspirationString", true},               {"$SemiGlobalString", true},
     {"$GlobalString", true},                   {"$SkillName", true},
-    {"$WordPoints", true},                     {"$WantDescriptionLocal", false},
-    {"$FearDescriptionLocal", false},          {"$WantHelpTextLocal", false},
-    {"$FearHelpTextLocal", false},             {"$GroupName", true},
+    {"$WordPoints", true},                     {"$WantDescriptionLocal", true},
+    {"$FearDescriptionLocal", true},          {"$WantHelpTextLocal", true},
+    {"$FearHelpTextLocal", true},             {"$GroupName", true},
     {"$PropertyPrivateString", false},         {"$PropertySemiGlobalString", false},
     {"$PropertyGlobalString", true},          {"$GUIDCatalogNameLocal", true},
 };
-
-// Reads ":n" at `at`, moving past it. -1 when there is no number.
-int readNumber(const std::string& text, std::size_t& at) {
-    if (at + 1 >= text.size() || text[at] != ':' || !std::isdigit(static_cast<unsigned char>(text[at + 1]))) {
-        return -1;
-    }
-    ++at;
-    int v = 0;
-    while (at < text.size() && std::isdigit(static_cast<unsigned char>(text[at]))) {
-        v = std::min(v * 10 + (text[at] - '0'), 99999);
-        ++at;
-    }
-    return v;
-}
 
 } // namespace
 
@@ -264,23 +245,28 @@ std::optional<std::string> Execution::expandToken(std::string_view token, int a,
         if (!n) {
             return std::nullopt;
         }
-        picture = {stack, 0};
+        picture = {stack, 0, true};
         return token == "$Neighbor" ? (*n)[0] : fullName(*n);
     }
     if (token == "$FullNameLocal") {
         const auto id = local(a);
-        auto n = id ? neighborNames(*id) : std::nullopt;
+        if (!id) {
+            return std::nullopt;
+        }
+        auto n = neighborNames(*id);
         n = n ? n : neighborNames(stack);
         return n ? std::optional(fullName(*n)) : std::nullopt;
     }
     if (token == "$Me") {
-        return objectName(me());
+        return me().isPerson() ? objectName(me()) : catalogName(me().definition.guid());
     }
     if (token == "$Object") {
         if (stackObj == nullptr) {
             return std::nullopt;
         }
+        const bool named = picture.named;
         picture = pictureOf(*stackObj);
+        picture.named = named;
         return objectName(*stackObj);
     }
     if (token == "$Local") {
@@ -345,7 +331,7 @@ std::optional<std::string> Execution::expandToken(std::string_view token, int a,
     }
     if (token == "$PrivateString" || token == "$SemiGlobalString") {
         if (stackObj == nullptr) {
-            return std::string();
+            return std::nullopt;
         }
         const std::uint32_t group = token == "$PrivateString" ? stackObj->group : code_.semiGlobalGroup(stackObj->group);
         return group == 0 ? std::optional(std::string()) : line(group, local(a), local(b));
@@ -362,6 +348,19 @@ std::optional<std::string> Execution::expandToken(std::string_view token, int a,
     if (token == "$SkillName") {
         const auto v = local(a);
         return v && *v > 0 ? line(kAspirationGroup, kSkillTexts, *v) : std::nullopt;
+    }
+    if (const bool help = token.ends_with("HelpTextLocal"); help || token == "$WantDescriptionLocal" || token == "$FearDescriptionLocal") {
+        const auto object = local(a), index = local(b);
+        const SimObject* sim = object && index ? world_->find(*object) : nullptr;
+        if (sim == nullptr || !sim->isPerson() || !world_->wantTexts()) {
+            return std::nullopt;
+        }
+        const auto wants = world_->wantsNow(world_->neighborIdOf(*sim), token.starts_with("$Fear"));
+        if (*index < 0 || static_cast<std::size_t>(*index) >= wants.size()) {
+            return std::nullopt;
+        }
+        const WantText text = world_->wantTexts()(wants[static_cast<std::size_t>(*index)]);
+        return help ? text.help : text.name;
     }
     if (token == "$WordPoints") {
         // Line 1 for one point, 3 for five or more, else 2.
@@ -398,29 +397,36 @@ Execution::TokenPicture Execution::pictureOf(const SimObject& object) {
 // rest), found without regard to case. Each match resumes the search one letter on, so a token's
 // own text is searched again.
 std::string Execution::expandTokens(std::string text, Frame& f, TokenPicture& picture) {
+    if (text.find('$') == std::string::npos) {
+        return text;
+    }
     // Tokens the engine can't fill are hidden behind a marker while the others are expanded, so a
     // shorter token can't match inside them. The game would have filled them.
     constexpr char kHidden = '\x01';
     std::vector<std::string> hidden;
+    std::string search = content::lowered(text);
     int hits = 0;
     for (const TokenRule& rule : kTokens) {
-        const std::string name = lowered(rule.name);
-        for (std::size_t at = lowered(text).find(name); at != std::string::npos && hits < kMostTokenHits; at = lowered(text).find(name, at + 1)) {
+        const std::string name = content::lowered(rule.name);
+        for (std::size_t at = search.find(name); at != std::string::npos && hits < kMostTokenHits; at = search.find(name, at + 1)) {
             ++hits;
             std::size_t end = at + name.size();
-            const int a = readNumber(text, end);
-            const int b = a >= 0 ? readNumber(text, end) : -1;
+            const int a = rule.numbered ? content::readTokenNumber(text, end) : -1;
+            const int b = rule.numbered ? content::readTokenNumber(text, end) : -1;
             if (!rule.filled) {
                 ts2::diag::warnOnce(std::format("text notification: the {} token isn't filled in yet", rule.name));
                 hidden.push_back(text.substr(at, end - at));
                 text.replace(at, end - at, std::string(1, kHidden));
+                search.replace(at, end - at, std::string(1, kHidden));
                 continue;
             }
             if (const auto value = expandToken(rule.name, a, b, f, picture)) {
                 text.replace(at, end - at, *value);
+                search.replace(at, end - at, content::lowered(*value));
                 if (text.size() > kMostTextBytes) {
                     ts2::diag::warnOnce("text notification: a text grew past 4 KB and was cut there");
                     text.resize(kMostTextBytes);
+                    search.resize(kMostTextBytes);
                 }
             }
         }

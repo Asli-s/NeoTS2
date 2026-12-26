@@ -29,6 +29,7 @@
 #include "formats/array3d.hpp"
 #include "content/terrain_brush.hpp"
 #include "content/terrain_edit.hpp"
+#include "content/text_tokens.hpp"
 #include "content/wall_manager.hpp"
 #include "content/material_scripts.hpp"
 #include "content/custom_sets.hpp"
@@ -2125,6 +2126,11 @@ void wantNamesTakeTheirObject() {
     CHECK(nameWithObject("Own 3 $ObjectTypePlural", "a Painting", "Paintings", "") == "Own 3 Paintings");
     CHECK(nameWithObject("$Object, $ObjectType", "a Stereo", "Stereos", "Boom Box") == "Boom Box, a Stereo");
     CHECK(nameWithObject("Buy This", "a", "b", "c") == "Buy This");
+    CHECK(nameWithObject("Own $objecttypeplural", "a", "Paintings", "c") == "Own Paintings");
+    CHECK(ts2::content::replaceToken("Level $value, $Value", "$Value", "$value5") == "Level $value5, $value5");
+    const auto constant = [](int id, int index) { return id == 4097 && index == 7 ? std::optional(std::int16_t{20}) : std::nullopt; };
+    CHECK(ts2::content::putConstants("Had $Constant:4097:7 First Dates", constant) == "Had 20 First Dates");
+    CHECK(ts2::content::putConstants("$constant:4097:8 $constant", constant) == "$constant:4097:8 $constant");
 }
 
 void wantBadgesShowTheLevel() {

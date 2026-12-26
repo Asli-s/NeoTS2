@@ -2,6 +2,7 @@
 
 #include "age_meter.hpp"
 #include "behavior_page.hpp"
+#include "bio_popup.hpp"
 #include "memories_page.hpp"
 #include "mood_meter.hpp"
 #include "mood_popup.hpp"
@@ -13,6 +14,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -38,6 +40,7 @@ public:
         moodPopup_.tick();
         relationships_.tick();
         memories_.tickPopup();
+        bio_.tick();
         job_.list().tick(milliseconds());
     }
     // The mouse is at (x, y) in screen pixels.
@@ -45,6 +48,7 @@ public:
         moodPopup_.mouseAt(x, y);
         relationships_.mouseAt(x, y);
         needs_.mouseMoved(x, y);
+        bio_.mouseAt(x, y);
         job_.list().mouseMove(x, y);
         if (showsMemories()) {
             memories_.mouseAt(x, y);
@@ -95,8 +99,10 @@ public:
     // Shows the five trait bars in `window` for person data 0xC7: two bits a trait, the left end's
     // first, and the middle with neither.
     static void showPersonality(ts2::ui::Screen& screen, int window, std::int16_t personality);
-    // Shows the pet's Petology: its personality (person data 0xC7) and zodiac sign (0x46).
-    void setPetology(std::span<const std::int16_t> personData);
+    void setPetology(std::span<const std::int16_t> personData, BioPopup::Content bio);
+    void closeBio() { bio_.close(); }
+    DescriptionBox* textBox() { return bio_.textBox(); }
+    std::optional<std::pair<std::int16_t, std::string>> takeBioEdit() { return bio_.takeEdit(); }
     void setBehaviors(const std::vector<BehaviorPage::Behavior>& behaviors, const std::string& petName, const BehaviorPage::Picture& picture) {
         behaviors_.show(behaviors, petName, picture);
     }
@@ -134,6 +140,8 @@ private:
     PetJobPage job_;
     BehaviorPage behaviors_;
     MemoriesPage memories_;
+    BioPopup bio_;
+    BioPopup::Content bioContent_;
 };
 
 } // namespace app

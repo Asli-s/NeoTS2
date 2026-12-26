@@ -815,6 +815,7 @@ void Game::startLotLife() {
             return ts2::scene::objectlights::floorBrightness(lot_, sim.level - 1, tiles(sim.y), tiles(sim.x)).value_or(0.0f);
         });
         giveCutscenes();
+        lotLife_->simulation().world().setWantTexts([this](const ts2::swaf::Want& want) { return lotUi_.wantText(*lotLife_, want); });
         giveGiftRewards();
         lotLife_->simulation().world().setDeclinesGameTips(options_.noGameTips);
         lotLife_->simulation().world().setCreateSimLot(createSim_.has_value());

@@ -1364,7 +1364,7 @@ public:
 
     // Interactions: action strings, Find Best Object/Interaction, Idle for Input, Push Interaction
     // (vm_interactions.cpp).
-    void offerAction(const std::string& name, std::uint16_t flags, const Frame& f);
+    void offerAction(const std::string& name, std::uint16_t flags, const Frame& f, bool namesNeighbor);
     void offerAction(const std::string& name, const std::array<std::int16_t, 4>& params);
     void pushOffered(OfferedAction line);
     bool actionString(const bhav::Instruction& in, Frame& f);
