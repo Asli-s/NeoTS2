@@ -445,9 +445,24 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
                         light.conePenumbra = std::clamp(std::max(light.conePenumbra, light.coneAngle * 0.5f), 0.0f,
                                                         std::max(kWidest - light.coneAngle, 0.0f));
                     }
+                    // In the original some beams light only things, such as the second one of a garden
+                    // light, which leaves a window bright on a dark wall. With lights by type the wall
+                    // around it takes the beam as well.
+                    const bool wallOnly = queries.beams && !source;
+                    if (wallOnly) {
+                        source = out.lamps.size();
+                        LightSource& wall = out.lamps.emplace_back();
+                        wall.color = light.color;
+                        wall.level = lamplights::levelAt(lamps, p[0], p[1], p[2]);
+                        wall.room = room;
+                        wall.x0 = wall.x1 = p[0];
+                        wall.y0 = wall.y1 = p[1];
+                        wall.falloff = light.falloff;
+                        wall.floorIntensity = 0;
+                    }
                     // Things take the beam as strongly as the floor does, up to two and a half times,
                     // so Sims under a ceiling spot aren't left dim beside the lit floor.
-                    if (queries.beams && std::isfinite(light.falloff)) {
+                    if (queries.beams && !wallOnly && std::isfinite(light.falloff)) {
                         const float above = std::clamp(std::isfinite(floorUnder) ? p[2] - floorUnder : 0.0f, 0.0f, 4.5f);
                         const float gain = std::min(1 + std::max(light.falloff, 0.0f) * above * above, 2.5f);
                         for (auto& c : light.color) {
@@ -471,11 +486,11 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
                         lamp.beam.falloff = light.falloff;
                         // At most a storey and a half above the floor, against odd places.
                         const float above = std::clamp(lamp.beam.position[2], 0.0f, 4.5f);
-                        lamp.beam.gain = std::isfinite(light.falloff) ? 1 + std::max(light.falloff, 0.0f) * above * above : 1.0f;
+                        lamp.beam.gain = !wallOnly && std::isfinite(light.falloff) ? 1 + std::max(light.falloff, 0.0f) * above * above : 1.0f;
                         lamp.spot = length > 0;
                         // A lamp that shines up also lights the floor, in a cone that starts at the lamp and opens
                         // the way it points, or all around under one that points straight up.
-                        if (lamp.spot && lamp.beam.direction[2] > 0) {
+                        if (lamp.spot && !wallOnly && lamp.beam.direction[2] > 0) {
                             LightSource ground = lamp;
                             ground.wallIntensity = 0;
                             const float x = lamp.beam.direction[0], y = lamp.beam.direction[1], across = std::sqrt(x * x + y * y);
