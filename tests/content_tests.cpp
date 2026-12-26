@@ -830,6 +830,32 @@ void downloadedColoursListAndDelete() {
     fs::remove_all(root, ec);
 }
 
+void coloursAreListedOnceWhateverTheirFamily() {
+    constexpr std::uint32_t kMaterialOverride = 0x4C697E5A, kGroup = 0x1C050000;
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-colours-test-" + std::to_string(std::random_device{}()));
+    fs::create_directories(root);
+    const auto colour = [](const std::string& model, const std::string& name, const std::string& family) {
+        const std::string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<cGZPropertySetString>\n"
+                                "  <AnyString key=\"modelName\" type=\"0x0b8bea18\">" + model + "</AnyString>\n"
+                                "  <AnyString key=\"subsetName\" type=\"0x0b8bea18\">base</AnyString>\n"
+                                "  <AnyString key=\"name\" type=\"0x0b8bea18\">" + name + "</AnyString>\n"
+                                "  <AnyString key=\"family\" type=\"0x0b8bea18\">" + family + "</AnyString>\n</cGZPropertySetString>\n";
+        return std::vector<std::uint8_t>(xml.begin(), xml.end());
+    };
+    const auto bytes = testres::package({{{kMaterialOverride, kGroup, 1, 0}, colour("drive_cres", "red", "first")},
+                                         {{kMaterialOverride, kGroup, 2, 0}, colour("drive_cres", "yellow", "second")},
+                                         {{kMaterialOverride, kGroup, 3, 0}, colour("Drive", "Red", "third")},
+                                         {{kMaterialOverride, kGroup, 4, 0}, colour("drive_cres", "yellow", "fourth")}});
+    std::ofstream(root / "drive.package", std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    ts2::content::useDownloads({root / "drive.package"});
+    const auto listed = ts2::content::loadRecolourCatalog({}).materials("drive").size();
+    ts2::content::useDownloads({});
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    CHECK(listed == 2);
+}
+
 // A save folder's Downloads load as the game loads them: by name, files and folders together, the
 // last one winning, with their own resources filed under the group of their file name.
 void downloadsLoadInTheGamesOrder() {
@@ -4793,6 +4819,7 @@ std::vector<Test> contentTests() {
         {"Downloads load in the game's order", downloadsLoadInTheGamesOrder},
         {"custom content in use on a lot is found", customContentInUseOnALot},
         {"downloaded colours are listed and can be deleted", downloadedColoursListAndDelete},
+        {"a colour is listed once whatever its family", coloursAreListedOnceWhateverTheirFamily},
         {"Censor blocks follow their material", censorBlocksFollowTheirMaterial},
         {"Downloads on long paths load", downloadsOnLongPathsLoad},
         {"Downloads add neighborhood decorations", downloadsAddNeighborhoodDecorations},

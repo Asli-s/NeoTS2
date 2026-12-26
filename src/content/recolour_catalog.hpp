@@ -42,6 +42,7 @@ struct RecolourStrip {
 
 // The recolours of every product's material catalogs (Res/Catalog/Materials) and then of the
 // Downloads, each listed once for each catalog item it was made for, the first product read first.
+// Later products ship some colours again under another family, so the family doesn't tell them apart.
 class RecolourCatalog {
 public:
     void add(RecolourMaterial material);

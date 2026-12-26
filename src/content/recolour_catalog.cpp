@@ -200,10 +200,10 @@ std::shared_ptr<const std::vector<CustomMaterial>> customMaterials() {
 
 RecolourCatalog loadRecolourCatalog(const std::vector<Product>& products) {
     RecolourCatalog catalog;
-    std::set<std::tuple<std::string, std::string, std::string, std::string, std::uint32_t>> seen;
+    std::set<std::tuple<std::string, std::string, std::string, std::uint32_t>> seen;
     const auto add = [&](RecolourMaterial m) {
         if (!m.model.empty() && !m.name.empty() && !m.family.empty() &&
-            seen.emplace(lower(m.model), lower(m.subset), lower(m.name), m.family, m.objectGuid).second) {
+            seen.emplace(bareModel(m.model), lower(m.subset), lower(m.name), m.objectGuid).second) {
             catalog.add(std::move(m));
         }
     };
