@@ -258,6 +258,8 @@ public:
     std::optional<RewardsPanel::Picked> takeRewardPicked() { return panel_.takeRewardPicked(); }
     bool rewardsInventoryTab() const { return panel_.rewardsInventoryTab(); }
     void setInventoryHolding(bool holding) { panel_.setInventoryHolding(holding); }
+    void inventoryItemPutDown() { panel_.inventoryItemPutDown(); }
+    void inventoryItemSold() { panel_.inventoryItemSold(); }
     bool takeInventoryHandClicked() { return panel_.takeInventoryHandClicked(); }
     bool takeInventoryDeleteClicked() { return panel_.takeInventoryDeleteClicked(); }
     bool takeLifetimeTreeClicked() { return panel_.takeLifetimeTreeClicked(); }
@@ -276,10 +278,8 @@ public:
     void offerToInventory(LotLife& life, std::uint32_t guid);
     // An object's name (line 0) or description (line 1) as shown for it (see LotLife::shownObjectText).
     std::string objectText(LotLife& life, std::uint32_t object, std::uint16_t line) const;
-    // Opens the item popup for `object`, made from the clicked thumbnail `slot` of the inventory or
-    // rewards: its catalog name with its worth unless it is an aspiration reward, its catalog
-    // description, the first name of the Sim who gave it (object data 0x63) and its picture.
-    void showInventoryItem(LotLife& life, std::uint32_t object, int slot);
+    void showReward(LotLife& life, const RewardsPanel::Picked& picked);
+    void showInventoryItem(LotLife& life, std::uint32_t object, const RewardsPanel::Picked& picked);
     void withdrawInventoryOffer() {
         panel_.rewards().hideAdd();
         offered_ = 0;

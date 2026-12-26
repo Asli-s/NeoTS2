@@ -301,7 +301,8 @@ public:
     // the last shown token of `guid`, out of the world, for the hand. Its archive's objects when the
     // token names one, else a new object of the type. A token made into an object before, since the
     // panel last tidied up, gives that object again. None when nothing could be made.
-    std::optional<std::uint32_t> inventoryTake(std::int16_t sim, std::uint32_t guid);
+    // `place` picks another of the shown tokens of `guid` than the last, from 0.
+    std::optional<std::uint32_t> inventoryTake(std::int16_t sim, std::uint32_t guid, std::optional<std::size_t> place = std::nullopt);
     // The hand put down an object inventoryTake() made: its token is marked for deletion (flag 4).
     // Returns whether it was such an object.
     bool inventoryPlaced(std::uint32_t object);

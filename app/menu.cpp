@@ -1113,13 +1113,12 @@ void Game::updateInventoryHand() {
         cursors_.show(buyHand_.carrying() ? app::Cursors::kHandHolding : app::Cursors::kArrow);
     } else if (picked && lotUi_.inventoryHand()) {
         const bool fromInventory = picked->from == app::RewardsPanel::From::Inventory;
-        const auto made = fromInventory ? lotLife_->inventoryTake(lotLife_->selected(), picked->guid) : lotLife_->handCreate(picked->guid);
+        const auto made = fromInventory ? lotLife_->inventoryTake(lotLife_->selected(), picked->guid, picked->stackPlace) : lotLife_->handCreate(picked->guid);
         if (made) {
             buyHand_.takeOut(*lotLife_, *made, !fromInventory, lotLife_->selected());
             cursors_.show(app::Cursors::kHandHolding);
-            // A stack's count popup is not done yet.
-            if (picked->count < 2) {
-                lotUi_.showInventoryItem(*lotLife_, *made, picked->slot);
+            if (fromInventory && (!picked->handedOver || picked->count > 1)) {
+                lotUi_.showInventoryItem(*lotLife_, *made, *picked);
             }
         }
     }

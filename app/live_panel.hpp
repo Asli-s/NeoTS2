@@ -90,6 +90,8 @@ public:
     std::optional<RewardsPanel::Picked> takeRewardPicked() { return rewards_.takePicked(); }
     bool rewardsInventoryTab() const { return rewards_.inventoryTab(); }
     void setInventoryHolding(bool holding) { rewards_.setHolding(holding); }
+    void inventoryItemPutDown() { rewards_.itemPutDown(); }
+    void inventoryItemSold() { rewards_.itemSold(); }
     bool takeInventoryHandClicked() { return rewards_.takeHandClicked(); }
     bool takeInventoryDeleteClicked() { return rewards_.takeDeleteClicked(); }
     bool takeLifetimeTreeClicked() { return rewards_.takeTreeClicked(); }

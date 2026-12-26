@@ -8,6 +8,7 @@
 #include "ui/screen.hpp"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -59,12 +60,17 @@ public:
         std::uint32_t guid = 0;
         int slot = -1;  // the thumbnail's window
         int count = 1;  // how many are stacked in it
+        bool canHave = true;
+        bool handedOver = false;
+        std::optional<std::size_t> stackPlace;
     };
     std::optional<Picked> takePicked() { return std::exchange(picked_, std::nullopt); }
     // Whether the hand holds the object made from the picked thumbnail. While it does, the thumbnail
     // shows selected and the hand button is released. Once it doesn't, the hand button is pressed
     // again and no thumbnail is selected, as the game does when its hand empties.
     void setHolding(bool holding);
+    void itemPutDown() { next_ = selectedList_ == &inventory_ ? selected_ : -1; }
+    void itemSold() { next_ = -1; }
     // The hand button was clicked, taken once. It gives back the empty hand, as Escape does.
     bool takeHandClicked() { return std::exchange(handClicked_, false); }
     // The inventory list's Delete button was clicked with an item selected, taken once. It does what
@@ -93,6 +99,10 @@ public:
     // the game does after a click on an item. It hides when the mouse leaves the list or
     // the list hides.
     void startItemPopup(ItemPopup item, int slot);
+    void startRewardPopup(RewardPopup::Item item, int slot);
+    void startStackPopup(StackPopup::Item item, std::uint32_t guid, std::size_t count, std::size_t place, int slot);
+    void showStackItem(const StackPopup::Item& item, std::size_t place) { stack_.showItem(item, place); }
+    void refillStackPopup(StackPopup::Item item, std::uint32_t guid, std::size_t count);
     void hideItemPopup();
     void mouseAt(int x, int y);
     // Moves the popup on. Call it every frame.
@@ -119,6 +129,7 @@ private:
                   std::uint32_t disabledMask);
     bool listClicked(List& list, int window);
     void fillItemPopup();
+    std::optional<StackPopup::Anchor> popupAnchor() const;
     bool listShown() const;
     void selectTab(int tab);
     bool available(int tab) const;
@@ -149,6 +160,12 @@ private:
     PopupMeasures itemMeasures_;
     int itemLeastHeight_ = 0;
     PopupFade itemFade_;
+    RewardPopup reward_;
+    std::optional<RewardPopup::Item> rewardItem_;
+    StackPopup stack_;
+    StackPopup::Item stackItem_;
+    std::size_t stackCount_ = 0, stackPlace_ = 0;
+    std::uint32_t stackGuid_ = 0;
     int mouseX_ = 0, mouseY_ = 0;
 };
 

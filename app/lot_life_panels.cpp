@@ -491,9 +491,8 @@ std::vector<LotLife::InventoryObject> LotLife::inventoryObjects(std::int16_t sim
     if (inventory == nullptr) {
         return out;
     }
-    constexpr std::uint16_t kShown = 0x1, kMemory = 0x2, kDeleted = 0x4;
     for (const auto& token : inventory->singular) {
-        if ((token->flags & (kShown | kMemory | kDeleted)) != kShown) {
+        if ((token->flags & (token_flag::kShown | token_flag::kMemory | token_flag::kDeleted)) != token_flag::kShown) {
             continue;
         }
         const auto same = std::find_if(out.begin(), out.end(), [&](const InventoryObject& o) { return o.guid == token->guid; });
@@ -506,17 +505,27 @@ std::vector<LotLife::InventoryObject> LotLife::inventoryObjects(std::int16_t sim
     return out;
 }
 
-std::optional<std::uint32_t> LotLife::inventoryTake(std::int16_t sim, std::uint32_t guid) {
+std::optional<std::uint32_t> LotLife::inventoryTake(std::int16_t sim, std::uint32_t guid, std::optional<std::size_t> place) {
     const std::int16_t neighbor = neighborId(sim);
     auto* inventory = neighbor ? sim_->world().inventory(ts2::sim::InventoryKind::Neighbor, neighbor) : nullptr;
     if (inventory == nullptr) {
         return std::nullopt;
     }
-    constexpr std::uint16_t kShown = 0x1, kMemory = 0x2, kDeleted = 0x4;
     const auto& tokens = inventory->singular;
+    const auto stacked = [&](const auto& token) {
+        return token && token->guid == guid && (token->flags & (token_flag::kShown | token_flag::kMemory | token_flag::kDeleted)) == token_flag::kShown;
+    };
+    std::size_t later = 0;
+    if (place) {
+        const auto count = static_cast<std::size_t>(std::ranges::count_if(tokens, stacked));
+        if (*place >= count) {
+            return std::nullopt;
+        }
+        later = count - 1 - *place;
+    }
     for (std::size_t i = tokens.size(); i-- > 0;) {
         const auto& token = tokens[i];
-        if (!token || token->guid != guid || (token->flags & (kShown | kMemory | kDeleted)) != kShown) {
+        if (!stacked(token) || later-- > 0) {
             continue;
         }
         for (const auto& made : madeFromTokens_) {
@@ -539,11 +548,10 @@ std::optional<std::uint32_t> LotLife::inventoryTake(std::int16_t sim, std::uint3
 }
 
 bool LotLife::inventoryPlaced(std::uint32_t object) {
-    constexpr std::uint16_t kDeleted = 0x4;
     for (const auto& made : madeFromTokens_) {
         if (made.object == object) {
             if (const auto token = made.token.lock()) {
-                token->flags |= kDeleted;
+                token->flags |= token_flag::kDeleted;
             }
             return true;
         }
@@ -552,11 +560,10 @@ bool LotLife::inventoryPlaced(std::uint32_t object) {
 }
 
 void LotLife::inventoryUnplaced(std::uint32_t object) {
-    constexpr std::uint16_t kShown = 0x1, kDeleted = 0x4;
     for (const auto& made : madeFromTokens_) {
         if (made.object == object) {
             if (const auto token = made.token.lock()) {
-                token->flags = static_cast<std::uint16_t>((token->flags & ~kDeleted) | kShown);
+                token->flags = static_cast<std::uint16_t>((token->flags & ~token_flag::kDeleted) | token_flag::kShown);
             }
             return;
         }

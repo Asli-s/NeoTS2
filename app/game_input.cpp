@@ -143,6 +143,7 @@ void Game::deleteInInventoryHand() {
     constexpr int kNoDeleteHere = 0x93;
     if (lotUi_.rewardsInventoryTab()) {
         sellHeld();
+        lotUi_.inventoryItemSold();
     } else if (buyHand_.takingOut()) {
         buyHand_.cancel(*lotLife_);
         cursors_.show(app::Cursors::kArrow);

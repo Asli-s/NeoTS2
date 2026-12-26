@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <utility>
 
 namespace app {
 
@@ -121,6 +122,15 @@ void RewardsPanel::makeList(List& list, std::uint32_t group, bool expands, std::
 bool RewardsPanel::clicked(int window) {
     if (screen_ == nullptr || content_ < 0) {
         return false;
+    }
+    if (stack_.clicked(window)) {
+        if (const auto place = stack_.takePicked()) {
+            picked_ = Picked{From::Inventory, stackGuid_, -1, static_cast<int>(stackCount_), sim_.canBuild, false, *place};
+            selectStack();
+            cannotHave_ = !sim_.canBuild;
+            layout();
+        }
+        return true;
     }
     auto& s = *screen_;
     bool inside = false;
@@ -291,6 +301,8 @@ void RewardsPanel::startItemPopup(ItemPopup item, int slot) {
 void RewardsPanel::hideItemPopup() {
     itemWaiting_ = false;
     itemFade_.show(false);
+    stack_.hide();
+    reward_.hide();
 }
 
 bool RewardsPanel::listShown() const {
@@ -329,13 +341,21 @@ void RewardsPanel::tick() {
         }
         return false;
     };
-    if (!listShown() || !inside(itemList_->group)) {
+    if (!listShown() || (!inside(itemList_->group) && !(stack_.shown() && inside(stack_.window())))) {
         hideItemPopup();
         return;
     }
     if (itemWaiting_ && std::chrono::steady_clock::now() - itemSince_ >= kItemDelay) {
         itemWaiting_ = false;
-        if (inside(itemSlot_)) {
+        if (inside(itemSlot_) && stackCount_ > 1) {
+            if (const auto anchor = popupAnchor()) {
+                stack_.show(s, stackItem_, stackCount_, stackPlace_, *anchor);
+            }
+        } else if (inside(itemSlot_) && rewardItem_) {
+            if (const auto anchor = popupAnchor()) {
+                reward_.show(s, *rewardItem_, anchor->left, anchor->bottom, anchor->width);
+            }
+        } else if (inside(itemSlot_)) {
             fillItemPopup();
         }
     }
@@ -384,12 +404,22 @@ void RewardsPanel::fillItemPopup() {
     }
     const int frame = part(kItemFrame);
     s.move(frame, s.x(frame), (height - itemMeasures_.pointerHeight - s.height(frame)) / 2 + 2);
-    // Over the thumbnails, its pointer on the marker of the half shown.
+    const auto anchor = popupAnchor();
+    if (!anchor) {
+        return;
+    }
+    placePopup(s, itemPopup_, itemMeasures_, height, itemMeasures_.pointerHeight, anchor->left, anchor->bottom, anchor->width);
+    itemFade_.show(true);
+    s.raise(itemPopup_);
+}
+
+std::optional<StackPopup::Anchor> RewardsPanel::popupAnchor() const {
+    const auto& s = *screen_;
     const List& list = *itemList_;
     const int h = list.expanded && list.halves[1] >= 0 ? 1 : 0;
     const int area = s.find(list.halves[h], kAreas[h]), marker = s.find(list.halves[h], kPopupMarkers[h]);
     if (area < 0 || marker < 0) {
-        return;
+        return std::nullopt;
     }
     const auto screenAt = [&](int window) {
         std::array<int, 2> at{0, 0};
@@ -400,9 +430,7 @@ void RewardsPanel::fillItemPopup() {
         return at;
     };
     const auto areaAt = screenAt(area), markerAt = screenAt(marker);
-    placePopup(s, itemPopup_, itemMeasures_, height, itemMeasures_.pointerHeight, areaAt[0], markerAt[1] + s.height(marker), s.width(area));
-    itemFade_.show(true);
-    s.raise(itemPopup_);
+    return StackPopup::Anchor{areaAt[0], markerAt[1] + s.height(marker), s.width(area)};
 }
 
 void RewardsPanel::showAdd(const std::string& name, const ts2::tga::Pixels* picture) {

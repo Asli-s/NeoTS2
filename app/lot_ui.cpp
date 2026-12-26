@@ -3326,6 +3326,21 @@ void LotUi::showInventoryItem(LotLife& life, std::uint32_t object, const Rewards
     if (type == nullptr) {
         return;
     }
+    if (picked.count > 1) {
+        StackPopup::Item one{objectText(life, object, 0), objectText(life, object, 1), std::nullopt};
+        if (const auto* picture = objectPicture(life, o->definition.guid(), kItemPictureSide)) {
+            one.picture = *picture;
+        }
+        const auto count = static_cast<std::size_t>(picked.count);
+        if (picked.handedOver) {
+            panel_.rewards().refillStackPopup(std::move(one), o->definition.guid(), count);
+        } else if (picked.stackPlace) {
+            panel_.rewards().showStackItem(one, *picked.stackPlace);
+        } else {
+            panel_.rewards().startStackPopup(std::move(one), o->definition.guid(), count, count - 1, picked.slot);
+        }
+        return;
+    }
     RewardsPanel::ItemPopup item;
     item.name = objectText(life, object, 0);
     if (const auto worth = life.saleValue(object); worth && *worth > 0 && !life.isAspirationReward(object)) {
