@@ -478,6 +478,35 @@ void aHairPartDrawsItsStrandsAsSimHair() {
     std::filesystem::remove_all(root);
 }
 
+// A pet's collar and fur are blended with hair's flag. Both write depth, so the fur behind the collar can't cover it.
+void aCollarAndFurAreDrawnAsHair() {
+    const auto root = testres::gameFolder(
+        "neots2-collar-material-test",
+        {{testres::keyOf(testres::kTxmt, "collar_txmt"),
+          testres::material("collar_txmt", "SimStandardMaterial", {{"simHairFlag", "true"}, {"stdMatAlphaBlendMode", "blend"}})},
+         {testres::keyOf(testres::kTxmt, "fur_txmt"), testres::material("fur_txmt", "SimSkin", {{"simHairFlag", "true"}, {"stdMatAlphaBlendMode", "blend"}})},
+         {testres::keyOf(testres::kTxmt, "solid_txmt"), testres::material("solid_txmt", "SimSkin", {{"simHairFlag", "true"}, {"stdMatAlphaBlendMode", "none"}})},
+         {testres::keyOf(testres::kTxmt, "table_txmt"),
+          testres::material("table_txmt", "StandardMaterial", {{"simHairFlag", "true"}, {"stdMatAlphaBlendMode", "blend"}})}});
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        const auto drawn = [&](const char* name, int layer, bool asHair) {
+            const int m = builder.material(name);
+            if (m < 0) {
+                return false;
+            }
+            const auto& made = builder.scene().materials[static_cast<std::size_t>(m)];
+            return made.layer == layer && made.blendedHair == asHair;
+        };
+        CHECK(drawn("collar", 3, true));
+        CHECK(drawn("fur", 3, true));
+        CHECK(drawn("solid", 0, false));
+        CHECK(drawn("table", 17, false));
+    }
+    std::filesystem::remove_all(root);
+}
+
 // A wall cut by a door's mask keeps its covering's texture as it is (shared with the uncut wall) and
 // takes the mask as its own texture, as the game's walls do. A mask whose material has
 // tsMirrorWallMask 1 runs the other way across the face, as the Rutherfords' diagonal door's se masks.
@@ -4106,6 +4135,7 @@ std::vector<Test> assetTests() {
         {"a part set draws a group its shape leaves out", aPartSetDrawsAGroupItsShapeLeavesOut},
         {"a null group is built with a script material", aNullGroupIsBuiltWithAScriptMaterial},
         {"a hair part draws its strands as SimHair", aHairPartDrawsItsStrandsAsSimHair},
+        {"a collar and fur are drawn as hair", aCollarAndFurAreDrawnAsHair},
         {"character files find their session group names", characterFilesFindTheirSessionGroupNames},
         {"a resource without high instance is found", aResourceWithoutHighInstanceIsFound},
         {"own models of two files stay apart", ownModelsOfTwoFilesStayApart},

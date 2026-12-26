@@ -131,7 +131,7 @@ struct Material {
     // Lot terrain: the canvas, or a paint of a lot texture (named "lottexture", but beach and cliff),
     // which the game leaves out of lot imposters' terrain (its "GroundCanvas" layer).
     bool terrainCanvas = false;
-    // A Sim's hair in blend mode: blended, but it writes depth and drops alpha of 60 out of 255 and
+    // A Sim's hair or a pet's fur or collar in blend mode: blended, but it writes depth and drops alpha of 60 out of 255 and
     // below, as the game's hair state does. Strands drawn first hide the ones behind them.
     bool blendedHair = false;
     // Blended, yet it writes depth, as the Build mode previews do (enableDepthWrite true).

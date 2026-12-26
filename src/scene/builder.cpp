@@ -552,15 +552,22 @@ void readUnlit(const sg::Material& m, const std::string& name, Material& out) {
                             name.find("lighting") == std::string::npos;
 }
 
+// Whether a Sim's material is drawn as hair: typed so, or marked with simHairFlag, as the game marks a
+// pet's fur and collar and a Sim's mesh beard.
+bool isDrawnAsHair(const sg::Material& m) {
+    return m.type == "SimHair" || ((m.type == "SimSkin" || m.type == "SimStandardMaterial") && property(m, "simHairFlag") == "true");
+}
+
 // Which faces show and the layer the material is drawn on. As the game's material scripts number
 // it, a Sim's hair blends 3 above its opaque layer instead of 17, so it is drawn before other
 // blended surfaces of the same stdMatLayer. Every blend mode counts, adding ones too.
 void readLayer(const sg::Material& m, Material& out) {
     const int stdLayer = intProperty(m, "stdMatLayer");
     out.doubleSided = property(m, "stdMatCullMode") == "none";
-    out.blendedHair = m.type == "SimHair" && property(m, "stdMatAlphaBlendMode") == "blend";
+    const bool hair = isDrawnAsHair(m);
+    out.blendedHair = hair && property(m, "stdMatAlphaBlendMode") == "blend";
     const bool blends = out.alpha == AlphaMode::Blend || out.alpha == AlphaMode::Add || out.alpha == AlphaMode::Sum;
-    if (m.type == "SimHair") {
+    if (hair) {
         out.layer = stdLayer * 18 + (blends ? 3 : 0);
     } else {
         out.layer = stdLayer * 18 + intProperty(m, "stdMatAddLayer") + (blends ? 17 : 0);
