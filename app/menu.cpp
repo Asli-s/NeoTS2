@@ -1645,6 +1645,7 @@ void Game::tickPanels(std::uint64_t now) {
     }
     newNeighborhood_.tick(screen_, now / 1'000'000);
     updateGiftCodes(now / 1'000'000);
+    updateStoryEditor(now / 1'000'000);
     updateSendToCollege(now / 1'000'000);
     if (clickedTile_ && now - tileClickedAt_ > kDoubleClickNs) {
         chosen_ = *clickedTile_;
@@ -1834,6 +1835,7 @@ void Game::run() {
     if (collegeMaking_.valid()) {
         collegeMaking_.wait();
     }
+    closeStoryEditor();
     restoreUnsavedNewLot();
     gameWide_->save(options_.lock);
 }

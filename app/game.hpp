@@ -31,6 +31,7 @@
 #include "secondary_aspiration_dialog.hpp"
 #include "family_tree_dialog.hpp"
 #include "photo_album_dialogs.hpp"
+#include "story_editor_dialog.hpp"
 #include "phone_book_dialog.hpp"
 #include "type_picker_dialog.hpp"
 #include "sim_picker_dialog.hpp"
@@ -716,6 +717,7 @@ private:
                lotUi_.businessPerks().isOpen() ||
                welcome_.isOpen() ||
                giftCodes_.isOpen() ||
+               storyEditor_.isOpen() ||
                sendToCollege_.isOpen() ||
                storyAlbum_.isOpen() ||
                colleges_.isOpen() ||
@@ -1606,6 +1608,11 @@ private:
     bool previewEvent(const ts2::platform::Event& e);
     bool newNeighborhoodEvent(const ts2::platform::Event& e);
     bool giftCodesEvent(const ts2::platform::Event& e);
+    void openStoryEditor();
+    void closeStoryEditor();
+    void saveAndCloseStoryEditor();
+    void updateStoryEditor(std::uint64_t ms);
+    bool storyEditorEvent(const ts2::platform::Event& e);
     void openSendToCollege();
     void updateSendToCollege(std::uint64_t ms);
     bool sendToCollegeEvent(const ts2::platform::Event& e);
@@ -1679,6 +1686,7 @@ private:
     // uiWidth_ x uiHeight_ of them (see MenuOptions::uiScale).
     float uiScale_;
     int uiPercent_ = 100;  // the UI Size asked for, which uiScale_ may lower to fit the window
+    bool objectHiding_ = false;
     // Realistic ponds and sea, both from the Graphics options' Water (or --pool-style-ponds and
     // --pool-style-sea), read by the next lot or neighborhood built.
     bool realisticPonds_ = false, realisticSea_ = false, realisticSky_ = false, realisticShadows_ = false, lampShadows_ = false;
@@ -1704,6 +1712,8 @@ private:
     app::SubHoodChooser subHoods_;          // the chooser the preview's College button opens
     app::NewNeighborhoodDialogs newNeighborhood_;
     app::GiftCodesDialog giftCodes_;
+    app::StoryEditorDialog storyEditor_;
+    std::optional<bool> pausedBeforeStoryEditor_;
     struct CollegeTeens {
         std::filesystem::path neighborhood;  // the package they were read from
         std::vector<ts2::sim::CollegeBound> sims;

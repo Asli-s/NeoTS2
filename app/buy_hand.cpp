@@ -652,7 +652,16 @@ void BuyHand::groupSince(std::size_t count) {
     undo_.push_back(std::move(group));
 }
 
+void BuyHand::letGoOfInventoryItem(LotLife& lot) {
+    if (takingOut() && !dropOnCancel_) {
+        cancel(lot);
+    }
+}
+
 bool BuyHand::undo(LotLife& lot) {
+    if (!undo_.empty()) {
+        letGoOfInventoryItem(lot);
+    }
     if ((carried_ != 0 && buying_ == 0) || undo_.empty()) {
         return false;
     }
@@ -758,6 +767,9 @@ bool BuyHand::undoChange(LotLife& lot, const Change& change) {
 }
 
 bool BuyHand::redo(LotLife& lot) {
+    if (!redo_.empty()) {
+        letGoOfInventoryItem(lot);
+    }
     if ((carried_ != 0 && buying_ == 0) || redo_.empty()) {
         return false;
     }

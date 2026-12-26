@@ -229,6 +229,10 @@ void Game::lotAction(app::LotUi::Action action) {
         takeAlbumSnapshot();
         return;
     }
+    if (action == Action::StoryEditor) {
+        openStoryEditor();
+        return;
+    }
     if (action == Action::ToggleCeiling) {
         lotView_.view.ceilings = !lotView_.view.ceilings;
         ts2::diag::step(lotView_.view.ceilings ? "view: ceilings on" : "view: ceilings off");
@@ -623,7 +627,7 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         }
         return true;
     }
-    if (quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || deleteHoodAsk_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen()) {
+    if (quitBox_.isOpen() || errorBox_.isOpen() || flattenAsk_.isOpen() || deleteHoodAsk_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || giftCodes_.isOpen() || storyEditor_.isOpen()) {
         cursors_.show(app::Cursors::kArrow);
         if (const auto clicked = clickAt(ix, iy)) {
             windowClicked(*clicked);
@@ -1787,6 +1791,8 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
         lotAction(app::LotUi::Action::HandTool);
     } else if (command == cmd::kTakeSnapshot && !e.repeat && tools) {
         takeAlbumSnapshot();
+    } else if (command == cmd::kStoryEditor && !e.repeat && tools) {
+        openStoryEditor();
     } else if (command == cmd::kLotDayNight && !e.repeat && tools) {
         toggleDayNight();
     } else if ((command == cmd::kTopDownView || command == cmd::kCeilingView) && !e.repeat && tools &&
@@ -1860,7 +1866,7 @@ void Game::handleEvent(const pf::Event& e) {
         return;
     }
     // The order matters: the first to take the event keeps it from the rest.
-    if (giftCodesEvent(e) || priceKeys(e) || namingKeys(e) || adoptionKeys(e) || roommatesWheel(e) || hiringWheel(e) || breedKeys(e) || cagePetKeys(e) || groupsKeys(e) || photoWindowKeys(e) || songKeys(e) || collectionKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
+    if (giftCodesEvent(e) || storyEditorEvent(e) || priceKeys(e) || namingKeys(e) || adoptionKeys(e) || roommatesWheel(e) || hiringWheel(e) || breedKeys(e) || cagePetKeys(e) || groupsKeys(e) || photoWindowKeys(e) || songKeys(e) || collectionKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
         return;
     }
     if (familyTree_.isOpen() && e.type == pf::Event::Type::KeyDown && !e.repeat && e.key == pf::Key::Escape) {
@@ -1993,8 +1999,14 @@ void Game::windowClicked(int window) {
         sendToCollegeClicked(window);
         return;
     }
-    if (giftCodes_.isOpen()) {
+    if (giftCodes_.isOpen() && !quitBox_.isOpen()) {
         giftCodes_.clicked(screen_, window);
+        return;
+    }
+    if (storyEditor_.isOpen() && !quitBox_.isOpen()) {
+        if (storyEditor_.clicked(screen_, window)) {
+            saveAndCloseStoryEditor();
+        }
         return;
     }
     if (welcome_.clicked(screen_, window)) {
@@ -2002,7 +2014,9 @@ void Game::windowClicked(int window) {
         return;
     }
     if (storyAlbum_.isOpen()) {
-        storyAlbum_.clicked(screen_, window);
+        if (storyAlbum_.clicked(screen_, window)) {
+            openStoryEditor();
+        }
         if (!storyAlbum_.isOpen()) {
             hoodUi_.setStoryOpen(false);
         }

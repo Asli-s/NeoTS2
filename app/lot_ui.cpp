@@ -862,6 +862,9 @@ LotUi::Action LotUi::clicked(int window) {
         if (id == kSnapshot) {
             return Action::Snapshot;
         }
+        if (id == kAlbum) {
+            return Action::StoryEditor;
+        }
     }
     // Advanced Neighborhood Options opens and closes its strip. In the strip, Return goes back to the
     // neighborhood, asking to save first as the Neighborhood button does, Main Menu opens the
@@ -3281,7 +3284,30 @@ void LotUi::offerToInventory(LotLife& life, std::uint32_t guid) {
     panel_.rewards().showAdd(isHeld ? objectText(life, heldObject_, 0) : life.objectName(guid), objectPicture(life, guid, kOfferPicture));
 }
 
-void LotUi::showInventoryItem(LotLife& life, std::uint32_t object, int slot) {
+void LotUi::showReward(LotLife& life, const RewardsPanel::Picked& picked) {
+    constexpr std::uint32_t kPictureSide = 117;
+    auto& code = life.simulation().code();
+    const auto* type = code.objectType(picked.guid);
+    if (type == nullptr) {
+        return;
+    }
+    const auto& d = type->definition;
+    const auto set = d.field(ts2::objd::field::kCatalogStringsId);
+    RewardPopup::Item item;
+    item.name = life.objectName(picked.guid);
+    item.text = code.catalogString(type->group, set, 1).value_or("");
+    item.ratings = catalogRatings(d);
+    if (picked.from == RewardsPanel::From::Aspiration) {
+        item.price = ts2::content::groupedNumber(d.field(ts2::objd::field::kPrice));
+    }
+    item.canHave = picked.canHave;
+    if (const auto* picture = objectPicture(life, picked.guid, kPictureSide)) {
+        item.picture = *picture;
+    }
+    panel_.rewards().startRewardPopup(std::move(item), picked.slot);
+}
+
+void LotUi::showInventoryItem(LotLife& life, std::uint32_t object, const RewardsPanel::Picked& picked) {
     constexpr std::size_t kGiver = 0x63;               // object data: the neighbor who gave it
     constexpr std::uint32_t kItemPictureSide = 117;    // the popup's picture window is this size
     constexpr const char* kWorthGap = "   ";            // the name and its worth are one line, three spaces apart
@@ -3312,6 +3338,7 @@ RewardsPanel::Sim LotUi::rewardsOf(LotLife& life, std::int16_t sim) {
     const auto data = life.personData(sim);
     const auto value = [&](std::size_t index) -> std::int16_t { return index < data.size() ? data[index] : 0; };
     RewardsPanel::Sim rewards;
+    rewards.id = sim;
     rewards.aspiration = life.aspiration();
     if (const auto token = life.inventoryValue(sim, kAspirationToken); token && *token > 0) {
         rewards.aspiration = static_cast<std::int16_t>(rewards.aspiration ^ *token);

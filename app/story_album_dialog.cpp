@@ -12,7 +12,7 @@ namespace {
 
 constexpr std::uint32_t kScripts = 0xA99D8A11, kAlbum = 0x49001030;
 constexpr std::uint32_t kTitle = 0x2d0a8e57, kPicture = 0x4d0a8d83, kText = 0xcd0a8ef7, kPageLabel = 0x2d0e41dc, kPrevious = 0x2d0a8f5a,
-                        kNext = 0x2d0a8f55, kNoStory = 0x4d7407b2, kOk = 0xcc800571;
+                        kNext = 0x2d0a8f55, kNoStory = 0x4d7407b2, kEdit = 0x0cb23b3c, kOk = 0xcc800571;
 // The title's and the page label's texts, as their captionres name them.
 constexpr std::uint32_t kNeighborhoodText = 0x7F3A262A, kTitleText = 0x0084000F, kPageText = 0x0084000E;  // string ids, leakcheck: ok
 constexpr std::uint32_t kUiText = 0x7FA7DC7C;  // the table a page's text resource is in, leakcheck: ok
@@ -67,20 +67,26 @@ void StoryAlbumDialog::showPage(ts2::ui::Screen& screen) {
     const std::size_t shown = count == 0 ? 0 : page_ + 1;
     const std::string label = fill(fill(screen.data().text(kNeighborhoodText, kPageText), "%ld", std::to_string(shown)), "%ld", std::to_string(count));
     screen.setText(screen.find(root_, kPageLabel), label);
+    const int picture = screen.find(root_, kPicture);
     if (count == 0) {
+        screen.setImage(picture, kPictureList, kNoPicture);
         text_.setText(screen, {});
         return;
     }
     const ts2::content::StoryPage& page = pages_[page_];
-    text_.setText(screen, !page.text.empty() || page.textResource == 0 ? page.text : screen.data().text(kUiText, page.textResource));
-    if (auto picture = readPicture(page.picture)) {
-        screen.setImage(screen.find(root_, kPicture), std::move(*picture));
+    text_.setText(screen, page.textResource != 0 ? screen.data().text(kUiText, page.textResource) : page.text);
+    const auto pixels = ts2::content::readPhoto(page.picture);
+    const auto shape = screen.data().image(kPictureList, kNoPicture);
+    if (pixels && shape) {
+        screen.setImage(picture, ts2::ui::cutToShape(*pixels, *shape, screen.uiSize()));
+    } else {
+        screen.setImage(picture, kPictureList, kNoPicture);
     }
 }
 
 void StoryAlbumDialog::clicked(ts2::ui::Screen& screen, int window) {
     if (root_ < 0 || window < 0 || screen.parent(window) != root_) {
-        return;
+        return false;
     }
     const std::uint32_t id = screen.id(window);
     if (id == kOk) {
@@ -92,6 +98,7 @@ void StoryAlbumDialog::clicked(ts2::ui::Screen& screen, int window) {
         ++page_;
         showPage(screen);
     }
+    return id == kEdit;
 }
 
 void StoryAlbumDialog::close(ts2::ui::Screen& screen) {

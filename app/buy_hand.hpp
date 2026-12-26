@@ -214,6 +214,7 @@ private:
     // Makes one group of the changes recorded since there were `count`.
     void groupSince(std::size_t count);
     // Takes one change back or makes it again. Returns false when it can't be.
+    void letGoOfInventoryItem(LotLife& lot);
     bool undoChange(LotLife& lot, const Change& change);
     bool redoChange(LotLife& lot, const Change& change);
     // Notes a change recorded by id (walls, floors, platforms, roofs, awnings, paint, stairs, terrain) for `cost`.

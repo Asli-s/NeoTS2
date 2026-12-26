@@ -152,6 +152,7 @@ bool RewardsPanel::clicked(int window) {
     } else if (id == kHand) {
         // It stays pressed: the hand it gives is empty.
         handClicked_ = true;
+        cannotHave_ = false;
         s.setChecked(window, true);
         return true;
     } else if (!listClicked(tab_ == kCareer ? career_ : tab_ == kAspiration ? aspiration_ : inventory_, window)) {
@@ -177,10 +178,14 @@ bool RewardsPanel::listClicked(List& list, int window) {
             picked_ = Picked{from, item.guid, *slot, item.count};
             selectedList_ = &list;
             selected_ = list.page * static_cast<int>(slots.size()) + static_cast<int>(slot - slots.begin());
-        } else if (from == From::Career) {
-            // A career reward that can't be had gives the empty hand, as the hand button does.
-            handClicked_ = true;
-            screen_->setChecked(screen_->find(content_, kHand), true);
+            if (from == From::Cart) {
+                picked_->stackPlace = static_cast<std::size_t>(selected_);
+            }
+            cannotHave_ = !picked_->canHave || from == From::Cart;
+            if (cannotHave_) {
+                handClicked_ = true;
+                screen_->setChecked(screen_->find(content_, kHand), true);
+            }
         }
         return true;
     }
@@ -206,10 +211,31 @@ void RewardsPanel::setMaximized(bool maximized) {
 }
 
 void RewardsPanel::show(const Sim& sim) {
-    if (sim == sim_) {
+    if (sim.id != sim_.id) {
+        hideItemPopup();
+        picked_.reset();
+        selectedList_ = nullptr;
+        selected_ = next_ = -1;
+        cannotHave_ = false;
+    }
+    const int next = std::exchange(next_, -1);
+    const bool follows = next >= 0 && static_cast<std::size_t>(next) < sim.inventory.size();
+    if (sim == sim_ && !follows) {
         return;
     }
     sim_ = sim;
+    const auto stack = std::ranges::find(sim_.inventory, stackGuid_, &Item::guid);
+    if (stackCount_ > 1 && (stack == sim_.inventory.end() || static_cast<std::size_t>(stack->count) != stackCount_)) {
+        hideItemPopup();
+    }
+    if (follows) {
+        const Item& item = sim_.inventory[static_cast<std::size_t>(next)];
+        picked_ = Picked{From::Inventory, item.guid, -1, item.count, true, true};
+        cannotHave_ = false;
+        selectedList_ = &inventory_;
+        selected_ = next;
+        hideItemPopup();
+    }
     if (screen_ != nullptr && content_ >= 0) {
         layout();
     }
@@ -232,11 +258,11 @@ void RewardsPanel::setHistory(bool undo, bool redo) {
 }
 
 void RewardsPanel::setHolding(bool holding) {
-    if (screen_ == nullptr || content_ < 0 || (holding == holding_ && (holding || selected_ < 0))) {
+    if (screen_ == nullptr || content_ < 0 || (holding == holding_ && (holding || selected_ < 0 || cannotHave_))) {
         return;
     }
     holding_ = holding;
-    if (!holding) {
+    if (!holding && !cannotHave_) {
         selectedList_ = nullptr;
         selected_ = -1;
     }
@@ -289,7 +315,9 @@ void RewardsPanel::tick() {
         return;
     }
     itemFade_.tick();
-    if (!itemWaiting_ && !itemFade_.shown()) {
+    stack_.tick();
+    reward_.tick();
+    if (!itemWaiting_ && !itemFade_.shown() && !stack_.shown() && !reward_.shown()) {
         return;
     }
     auto& s = *screen_;

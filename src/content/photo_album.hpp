@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content/story_album.hpp"
 #include "formats/tga.hpp"
 
 #include <cstdint>
@@ -31,6 +32,13 @@ std::optional<tga::Pixels> readPhoto(const std::filesystem::path& file);
 // The photos Sims' cameras took for this album, the newest first. Each has its thumbnail, but maybe
 // no picture.
 std::vector<AlbumPhoto> cameraPhotos(const std::filesystem::path& storytelling, std::uint32_t album);
+
+std::vector<AlbumPhoto> playerSnapshots(const std::filesystem::path& storytelling, std::uint32_t album);
+
+StoryEntry entryFor(const AlbumPhoto& photo);
+std::optional<AlbumPhoto> photoOf(const StoryEntry& entry);
+
+bool isPhotoCopy(const std::filesystem::path& storytelling, const AlbumPhoto& photo);
 
 // Copies a photo into another album under the same number, dated now. A copy already there stays.
 // Nothing when a file can't be copied.

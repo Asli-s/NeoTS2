@@ -3,6 +3,8 @@
 #include "formats/tga.hpp"
 #include "popup_fade.hpp"
 #include "popup_layout.hpp"
+#include "reward_popup.hpp"
+#include "stack_popup.hpp"
 #include "ui/screen.hpp"
 
 #include <chrono>
@@ -81,14 +83,14 @@ public:
     void hideAdd();
     bool adding() const { return adding_; }
     bool takeAddClicked() { return std::exchange(addClicked_, false); }
-    // The popup of an inventory item or a reward (UI script 0x49064817): its name with its worth, its
+    // The popup of an inventory item (UI script 0x49064817): its name with its worth, its
     // description, the name of the Sim who gave it (empty for none) and its picture.
     struct ItemPopup {
         std::string name, text, giver;
         std::optional<ts2::tga::Pixels> picture;  // a copy, as a drawn picture can replace the cached one
     };
     // Opens the popup over the shown list once the mouse has stayed 0.5 s on its thumbnail `slot`, as
-    // the game does after a click on an item or a reward. It hides when the mouse leaves the list or
+    // the game does after a click on an item. It hides when the mouse leaves the list or
     // the list hides.
     void startItemPopup(ItemPopup item, int slot);
     void hideItemPopup();

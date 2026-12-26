@@ -2,16 +2,49 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace ts2::content {
 
-// A page of a neighborhood's story album: its picture and its text. A shipped album's pages have no
-// text of their own but the UIText string `textResource` names (the table in its high 16 bits, the
-// string counted from 1 in its low 16), 0 for none. Which one the game shows when a page has both is
-// not known yet.
+// An entry of an album's file: a picture with its text. The entries of shipped albums name a UIText
+// string in `textResource` (the table in its high 16 bits, the string counted from 1 in its low 16),
+// 0 for none. The game shows that string and not the entry's own text when an entry has both.
+struct StoryEntry {
+    std::string title, thumbnail, snapshot;
+    std::string text;
+    std::uint32_t textResource = 0;
+    std::string timeStamp;
+
+    bool operator==(const StoryEntry&) const = default;
+};
+
+struct StoryAlbum {
+    std::uint32_t number = 0, family = 0, lot = 0;
+    std::string familyName, linkName, neighborhoodName, lotName, title;
+    bool blog = false;
+    std::vector<StoryEntry> entries;
+    std::vector<std::string> keywords;
+    std::string uploadDescription;
+    std::string clientEnvironment;
+    bool whole = true;
+
+    bool operator==(const StoryAlbum&) const = default;
+};
+
+// An album takes no more entries than this, which keeps a broken file from taking much memory. The
+// ones after them are left out.
+constexpr std::size_t kMostAlbumEntries = 4096;
+
+StoryAlbum parseAlbum(std::string_view xml);
+bool hasAlbum(const std::filesystem::path& storytelling, std::uint32_t number);
+std::optional<StoryAlbum> readAlbum(const std::filesystem::path& storytelling, std::uint32_t number);
+bool writeAlbum(const std::filesystem::path& storytelling, const StoryAlbum& album);
+bool keepAlbumCopy(const std::filesystem::path& storytelling, std::uint32_t number);
+std::string albumTimeStamp();
+
 struct StoryPage {
     std::filesystem::path picture;  // the snapshot, a 400 by 300 JPEG
     std::string text;

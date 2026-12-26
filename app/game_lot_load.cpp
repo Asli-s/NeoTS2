@@ -384,10 +384,15 @@ void Game::connectBuyHand() {
         }
         if (reward) {
             lotLife_->spendRewardPoints(owner, object, !placed);
-        } else if (placed) {
+            return;
+        }
+        if (placed) {
             lotLife_->inventoryPlaced(object);
         } else {
             lotLife_->inventoryUnplaced(object);
+        }
+        if (owner == lotLife_->selected()) {
+            lotUi_.inventoryItemPutDown();
         }
     });
 }
@@ -527,6 +532,7 @@ void Game::showLot(LotBuilt& built) {
 
 void Game::leaveLot() {
     ts2::diag::step("back to the neighborhood");
+    closeStoryEditor();
     closeCreateSim();
     restoreUnsavedNewLot();
     saveDecorations();

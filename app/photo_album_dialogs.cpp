@@ -47,26 +47,35 @@ void PhotoCells::close() {
     thumbnails_.clear();
 }
 
-const ts2::tga::Pixels& PhotoCells::thumbnail(const AlbumPhoto& photo) {
+const ts2::tga::Pixels& PhotoCells::thumbnail(ts2::ui::Screen& screen, const AlbumPhoto& photo) {
+    constexpr std::size_t kMostKept = 256;
     const auto file = ts2::content::photoThumbnail(storytelling_, photo);
-    const auto [it, isNew] = thumbnails_.try_emplace(file);
-    if (isNew) {
+    if (const auto known = thumbnails_.find(file); known != thumbnails_.end()) {
+        return known->second;
+    }
+    if (thumbnails_.size() >= kMostKept) {
+        thumbnails_.clear();
+    }
+    ts2::tga::Pixels cut;
+    if (shape_.width > 0) {
         auto picture = ts2::content::readPhoto(file);
         if (!picture) {
             picture = ts2::content::readPhoto(ts2::content::photoPicture(storytelling_, photo));
         }
-        it->second = std::move(picture).value_or(ts2::tga::Pixels{});
+        if (picture) {
+            cut = ts2::ui::cutToShape(*picture, shape_, screen.uiSize());
+        }
     }
-    return it->second;
+    return thumbnails_.emplace(file, std::move(cut)).first->second;
 }
 
 void PhotoCells::show(ts2::ui::Screen& screen, int cell, const AlbumPhoto& photo, bool picked, const std::string& tip) {
     const int picture = screen.find(cell, kCellPhoto), button = screen.find(cell, kCellButton);
-    const ts2::tga::Pixels& small = thumbnail(photo);
-    const bool readable = small.width > 0 && shape_.width > 0;
+    const ts2::tga::Pixels& small = thumbnail(screen, photo);
+    const bool readable = small.width > 0;
     screen.setVisible(picture, readable);
     if (readable) {
-        screen.setImage(picture, ts2::ui::cutToShape(small, shape_, screen.uiSize()));
+        screen.setImage(picture, small);
     }
     screen.setVisible(screen.find(cell, kCellMask), false);
     for (const auto& [sign, place] : kPlaceSigns) {

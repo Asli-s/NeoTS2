@@ -16,7 +16,7 @@
 namespace app {
 
 // The cells that show photos, cut to the cell's shape, with the sign of the kind of vacation they
-// were taken on. Thumbnails are read once and kept while the window is open.
+// were taken on. Thumbnails already read are kept, cut to the cell, while the window is open.
 class PhotoCells {
 public:
     void open(ts2::ui::Screen& screen, std::filesystem::path storytelling);
@@ -26,7 +26,7 @@ public:
     void close();
 
 private:
-    const ts2::tga::Pixels& thumbnail(const ts2::content::AlbumPhoto& photo);
+    const ts2::tga::Pixels& thumbnail(ts2::ui::Screen& screen, const ts2::content::AlbumPhoto& photo);
 
     std::filesystem::path storytelling_;
     ts2::tga::Pixels shape_;
