@@ -3778,9 +3778,19 @@ void aWalkingSimStartsItselfOver() {
     ts2::sim::World world;
     ts2::sim::SimObject& sim = world.create(kObjectGroup, typed(kGuid, ts2::sim::kPersonType));
     Vm vm(code, {}, &world);
-    sim.walking = ts2::sim::Walking{};
-    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
-    CHECK(!sim.walking && sim.thread.routeEnd == ts2::sim::ThreadState::RouteEnd::None && sim.thread.frames.empty());
+    for (const char* playing : {"walk", "wave"}) {
+        sim.walking = ts2::sim::Walking{};
+        ts2::sim::WalkSegment loop;
+        loop.kind = ts2::sim::WalkSegment::Kind::Loop;
+        loop.clips.clip.name = "walk";
+        sim.walking->plan.segments = {loop};
+        sim.animation = ts2::sim::PlayingAnimation{};
+        sim.animation->name = playing;
+        sim.animation->loops = true;
+        CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+        CHECK(!sim.walking && sim.thread.routeEnd == ts2::sim::ThreadState::RouteEnd::None && sim.thread.frames.empty());
+        CHECK(sim.animation.has_value() == (std::string_view(playing) == "wave"));
+    }
 }
 
 // A Sim without a neighbor becomes a new one, an adult with the usual motive decay.

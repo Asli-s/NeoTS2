@@ -372,6 +372,72 @@ void walksRunTheAlongRouteTree() {
     }
 }
 
+void walksRefusedOnTheWayStopFirst() {
+    for (const bool goalCheck : {true, false}) {
+        Instruction go;
+        go.opcode = 0x002D;
+        go.trueTarget = T;
+        go.falseTarget = F;
+        go.operands[2] = 1;
+        MemoryCodeSource code;
+        code.add(kObjectGroup, 0x1100, bhav({go}));
+        code.add(kObjectGroup, 0x1400, bhav({expr(owner::kMyPersonData, 0xF0, op::kEquals, owner::kLiteral, 0, T, F)}));
+        std::vector<ts2::objf::Function> functions(0x30);
+        functions[goalCheck ? 0x27 : 0x29].action = 0x1400;
+        code.addFunctions(kObjectGroup, functions);
+        ts2::slot::Entry slot;
+        slot.type = ts2::slot::kRoutingSlot;
+        code.addObjectType(kObjectGroup, typed(kChairGuid), {slot});
+        code.addObjectType(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+        ts2::sim::World world;
+        auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+        auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+        sim.x = sim.y = 5 << 16;
+        chair.x = 5 << 16;
+        chair.y = 16 << 16;
+        sim.thread.stackObjectId = chair.id;
+        sim.personData[0x3A] = 30;
+        sim.personData[0x41] = 1;
+        sim.data[1] = 4;
+        ts2::sim::SlotRoute planned;
+        planned.points = {{5.0f, 5.0f}, {5.0f, 15.0f}};
+        world.setSlotRouter([&](const ts2::sim::SimObject&, const ts2::sim::SimObject&, const ts2::slot::Entry&,
+                                const std::vector<std::optional<ts2::sim::ModelBone>>&) { return planned; });
+        const std::map<std::string, ts2::sim::LocoClip> clips{
+            {"a-female-walk-alt0-normal", {"a-female-walk-alt0-normal", 1000, 1.0f, 0, 0, 0.001f, 0}},
+            {"a-turnAndGo-alt-0", {"a-turnAndGo-alt-0", 750, 0.75f, 0.5f, 0, 0.001f, 0}},
+            {"a-turnAndStop-alt-0", {"a-turnAndStop-alt-0", 500, 0.25f, 0.5f, 0, 0.0005f, 0}}};
+        world.setAnimationLengths([&](const std::string& name) -> std::optional<float> {
+            const auto it = clips.find(name);
+            return it != clips.end() ? std::optional<float>(it->second.lengthMs) : std::nullopt;
+        });
+        world.setLocoClips([&](const std::string& name) -> std::optional<ts2::sim::LocoClip> {
+            const auto it = clips.find(name);
+            return it != clips.end() ? std::optional<ts2::sim::LocoClip>(it->second) : std::nullopt;
+        });
+        Vm vm(code, {}, &world);
+        auto outcome = vm.run(sim, kObjectGroup, 0x1100).outcome;
+        for (int tick = 0; tick < 80 && outcome == Outcome::Sleeping; ++tick) {
+            world.advanceClock(50);
+            outcome = vm.resume(sim).outcome;
+        }
+        CHECK(outcome == Outcome::Sleeping && sim.walking && sim.animation && sim.animation->loops);
+        sim.personData[0xF0] = 1;
+        const auto y = [&] { return static_cast<float>(sim.y) / 65536.0f; };
+        float refusedAt = 0;
+        for (int tick = 0; tick < 80 && outcome == Outcome::Sleeping; ++tick) {
+            world.advanceClock(50);
+            outcome = vm.resume(sim).outcome;
+            if (refusedAt == 0 && (outcome != Outcome::Sleeping || sim.walking->refused)) {
+                refusedAt = y();
+            }
+        }
+        CHECK(outcome == Outcome::False && !sim.walking && sim.personData[0x3E] == (goalCheck ? 13 : 0x10));
+        CHECK(!sim.animation && y() < 13.0f && sim.walkSettledMs);
+        CHECK(goalCheck ? y() == refusedAt : y() > refusedAt + 0.2f && y() < refusedAt + 0.8f);
+    }
+}
+
 void aDeletedSimTakesTheEyeAttractorsOfAllItsRoutes() {
     ts2::sim::World world;
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
@@ -1911,6 +1977,7 @@ std::vector<Test> vmWalkingTests() {
         {"walks run the pre-route tree first", walksRunThePreRouteTreeFirst},
         {"walks run the goal check before setting off", walksRunTheGoalCheckBeforeSettingOff},
         {"walks run the Along Route tree", walksRunTheAlongRouteTree},
+        {"walks refused on the way stop first", walksRefusedOnTheWayStopFirst},
         {"eye attractors go as far as the Sim sees", eyeAttractorsGoAsFarAsTheSimSees},
         {"a deleted Sim takes the eye attractors of all its routes", aDeletedSimTakesTheEyeAttractorsOfAllItsRoutes},
         {"goal checks count the route past a stair", goalChecksCountTheRoutePastAStair},

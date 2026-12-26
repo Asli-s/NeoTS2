@@ -131,6 +131,7 @@ struct Walking {
     // walk was cut short to stop soon (see stopSoon) and ends where that stop does.
     bool interrupted = false;
     bool stopsSoon = false;
+    bool refused = false;
     // What the Sim's pre-route tree returned (it runs before the walk starts), unset while it runs.
     std::optional<bool> preRoute;
     bool started = false;        // walking (after the pre-route tree)
@@ -201,6 +202,10 @@ struct Walking {
 // not arrived and not stopped by a block.
 inline bool alongPlan(const Walking& walk) {
     return walk.started && !walk.turn && !walk.arrived && !walk.stopped;
+}
+
+inline bool cutShort(const Walking& walk) {
+    return walk.interrupted || walk.refused;
 }
 
 inline void endStepAside(Walking& walk) {

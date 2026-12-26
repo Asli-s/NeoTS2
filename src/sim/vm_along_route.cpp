@@ -19,18 +19,26 @@ constexpr float kAttractorNear = 0.25f;  // tiles: an eye attractor this near it
 } // namespace
 
 // The checks run as I set off on a planned path, past every tile walked, and when I come into another
-// room or level. A false goal check fails the route with the goal not available, and a false Along Route
-// tree fails it as interrupted by the tree.
+// room or level. A false goal check ends the walk where I stand and fails the route with the goal not
+// available. A false Along Route tree tells the walk to stop soon, and the route fails as interrupted by
+// the tree once it has (see endCutShort).
 std::optional<Execution::WalkStep> Execution::routeChecks(SimObject& sim, Walking& walk, SlotRouteCall& call, double now) {
     const bool goalChecked = std::exchange(walk.checking, false);
     const bool alongDone = std::exchange(walk.alongRunning, false);
-    if (walk.interrupted) {
+    if (cutShort(walk)) {
         return std::nullopt;
     }
     if (alongDone && !walk.alongResult.value_or(true)) {
-        return nextAfterBlock(sim, walk, call, routeFailed(sim, walk, kInterruptedByTree, 0), now);
+        walk.refused = true;
+        if (walk.plan.segments.empty()) {
+            stopWalk(sim, walk, now);
+        } else {
+            stopWalkSoon(sim, walk, now);
+        }
+        return walk.stopped ? std::optional(endCutShort(sim, walk, call, now)) : std::nullopt;
     }
     if (goalChecked && !walk.goalCheck.value_or(true)) {
+        stopWalk(sim, walk, now);
         return nextAfterBlock(sim, walk, call, routeFailed(sim, walk, kGoalNotAvailable, 0), now);
     }
     if (walk.arrived) {

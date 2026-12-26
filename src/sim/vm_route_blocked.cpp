@@ -4,6 +4,8 @@
 #include "sim/route_destinations.hpp"
 #include "sim/vm_execution.hpp"
 
+#include <algorithm>
+
 namespace ts2::sim::vm_detail {
 
 namespace {
@@ -328,6 +330,13 @@ void Execution::dropWalk(SimObject& sim) {
 void Execution::leaveRoute(SimObject& sim, bool fades) {
     if (fades && sim.walking && !sim.walking->plan.segments.empty()) {
         sim.walkTail = SimObject::WalkTail{sim.walking->plan, sim.walking->startMs, sim.walking->path, sim.level};
+    }
+    // Code that has started over may have begun an animation of its own already, which stays.
+    const auto isPlaying = [&](const WalkSegment& s) {
+        return sim.animation->name == s.clips.clip.name || (s.clips.alt && sim.animation->name == s.clips.alt->name);
+    };
+    if (sim.walking && sim.animation && sim.animation->loops && std::ranges::any_of(sim.walking->plan.segments, isPlaying)) {
+        sim.animation.reset();
     }
     while (sim.walking) {
         dropWalk(sim);

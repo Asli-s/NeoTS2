@@ -1346,6 +1346,7 @@ public:
     void stopWalkSoon(SimObject& sim, Walking& walk, double now);
     WalkStep pauseOnRoute(SimObject& sim, Walking& walk);
     WalkStep routeInterrupted(SimObject& sim);
+    WalkStep endCutShort(SimObject& sim, Walking& walk, SlotRouteCall& call, double now);
     bool settleAfterStop(SimObject& sim, Walking& walk, double now);
     TurnStep turnBodyTowards(const bhav::Instruction& in, Frame& f);
     static void faceHeading(SimObject& sim, float heading);

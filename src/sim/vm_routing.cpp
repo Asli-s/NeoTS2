@@ -550,7 +550,7 @@ std::optional<Execution::WalkStep> Execution::afterStair(SimObject& sim, Walking
 std::optional<Execution::WalkStep> Execution::walkRouteStep(SimObject& sim, Walking& walk, SlotRouteCall& call, double now) {
     // Interrupted as I walk (see interruptPending), the walk stops soon (see interruptWalk) and the
     // route then ends interrupted, with no goal checks, look-ahead or post-route tree.
-    if (!walk.interrupted && interruptPending(sim)) {
+    if (!cutShort(walk) && interruptPending(sim)) {
         interruptWalk(sim, walk, now);
         if (walk.stopped) {
             return routeInterrupted(sim);
@@ -575,7 +575,7 @@ std::optional<Execution::WalkStep> Execution::walkRouteStep(SimObject& sim, Walk
         return step;
     }
     // A door's Portal tree runs as the walk nears the door (see doorsAlong), and the walk goes on.
-    if (!walk.arrived && !walk.interrupted && walk.doorsRun < walk.doorsAt.size() && walk.doorsRun < walk.route.doors.size()) {
+    if (!walk.arrived && !cutShort(walk) && walk.doorsRun < walk.doorsAt.size() && walk.doorsRun < walk.route.doors.size()) {
         const float walked = walkedAt(walk.plan, static_cast<float>(std::max(0.0, now - walk.startMs)));
         if (walked >= walk.doorsAt[walk.doorsRun]) {
             const StairCrossing door = walk.route.doors[walk.doorsRun++];
@@ -585,7 +585,7 @@ std::optional<Execution::WalkStep> Execution::walkRouteStep(SimObject& sim, Walk
         }
     }
     // The look-ahead for other Sims runs before the step (see sweepBlocker).
-    if (!walk.arrived && !walk.interrupted) {
+    if (!walk.arrived && !cutShort(walk)) {
         if (const std::int16_t ahead = sweepBlocker(sim, walk, now)) {
             stopWalk(sim, walk, now);
             return nextAfterBlock(sim, walk, call, routeBlocked(sim, walk, ahead), now);
@@ -593,11 +593,11 @@ std::optional<Execution::WalkStep> Execution::walkRouteStep(SimObject& sim, Walk
     }
     // A pause stops the walk soon, once, as an interruption does. It runs when the walk is over, or
     // at once when the Sim can't move.
-    if (walk.pause && !walk.interrupted && !walk.pause->stopAsked && alongPlan(walk)) {
+    if (walk.pause && !cutShort(walk) && !walk.pause->stopAsked && alongPlan(walk)) {
         walk.pause->stopAsked = true;
         stopWalkSoon(sim, walk, now);
     }
-    if (walk.pause && !walk.interrupted && walk.stopped) {
+    if (walk.pause && !cutShort(walk) && walk.stopped) {
         return pauseOnRoute(sim, walk);
     }
     if (!walk.arrived) {
@@ -605,17 +605,17 @@ std::optional<Execution::WalkStep> Execution::walkRouteStep(SimObject& sim, Walk
         const bool there = walkTo(sim, walk, now, blocker);
         if (blocker != 0) {
             stopWalk(sim, walk, now);
-            return walk.interrupted ? routeInterrupted(sim) : nextAfterBlock(sim, walk, call, routeBlocked(sim, walk, blocker), now);
+            return cutShort(walk) ? endCutShort(sim, walk, call, now) : nextAfterBlock(sim, walk, call, routeBlocked(sim, walk, blocker), now);
         }
         if (!there) {
             return WalkStep{WalkStep::Kind::Wait};
         }
     }
-    if (walk.interrupted) {
+    if (cutShort(walk)) {
         if (!settleAfterStop(sim, walk, now)) {
             return WalkStep{WalkStep::Kind::Wait};
         }
-        return routeInterrupted(sim);
+        return endCutShort(sim, walk, call, now);
     }
     if (walk.pause) {
         return pauseOnRoute(sim, walk);
@@ -1337,6 +1337,14 @@ bool Execution::settleAfterStop(SimObject& sim, Walking& walk, double now) {
     sim.walkSettledMs = now;
     sim.animation.reset();
     return true;
+}
+
+Execution::WalkStep Execution::endCutShort(SimObject& sim, Walking& walk, SlotRouteCall& call, double now) {
+    if (walk.interrupted) {
+        return routeInterrupted(sim);
+    }
+    walk.refused = false;
+    return nextAfterBlock(sim, walk, call, routeFailed(sim, walk, kInterruptedByTree, 0), now);
 }
 
 // My route ends interrupted (route result 3), with no failure feedback.
