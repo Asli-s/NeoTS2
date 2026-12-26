@@ -45,6 +45,11 @@ std::vector<IndexedPackage>& chosen() {
     return packages;
 }
 
+std::shared_ptr<const dbpf::PackageReader>& chosenReader() {
+    static std::shared_ptr<const dbpf::PackageReader> reader;
+    return reader;
+}
+
 // What the content indexes take of the chosen packages, made when the first one asks.
 std::shared_ptr<const ResourceIndex::SharedPackages>& sharedPackages() {
     static std::shared_ptr<const ResourceIndex::SharedPackages> packages;
@@ -81,10 +86,12 @@ void chooseWith(std::function<void()> read) {
     read();
 }
 
-void choose(std::vector<IndexedPackage> packages) {
+// `reader` was made before the packages were read, so what changes from then on is kept.
+void choose(std::vector<IndexedPackage> packages, std::shared_ptr<const dbpf::PackageReader> reader) {
     const std::lock_guard lock(sharedLock());
     chosen() = std::move(packages);
     sharedPackages().reset();
+    chosenReader() = std::move(reader);
 }
 
 // Only ASCII letters are folded. How the game orders other letters is not known yet.
@@ -238,6 +245,7 @@ std::uint32_t packageNameGroup(const fs::path& package) {
 namespace {
 
 void readPackages(const std::vector<fs::path>& packages) {
+    auto reader = std::make_shared<const dbpf::PackageReader>();
     std::vector<IndexedPackage> list(packages.size());
     std::vector<IndexedPackage*> toRead;
     for (std::size_t i = 0; i < packages.size(); ++i) {
@@ -247,11 +255,12 @@ void readPackages(const std::vector<fs::path>& packages) {
         toRead.push_back(&list[i]);
     }
     readAll(toRead);
-    choose(std::move(list));
+    choose(std::move(list), std::move(reader));
 }
 
 void readFolder(const fs::path& saveFolder, const fs::path& indexFile) {
     const auto start = std::chrono::steady_clock::now();
+    auto reader = std::make_shared<const dbpf::PackageReader>();
     std::vector<IndexedPackage> list;
     walk(saveFolder, 0, list);
 
@@ -288,7 +297,7 @@ void readFolder(const fs::path& saveFolder, const fs::path& indexFile) {
         diag::info("downloads: " + std::to_string(list.size()) + " packages, " + std::to_string(leftOut) + " left out, " + std::to_string(resources) + " resources, " +
                    std::to_string(toRead.size()) + " read anew, in " + std::to_string(took) + " ms");
     }
-    choose(std::move(list));
+    choose(std::move(list), std::move(reader));
 }
 
 } // namespace
@@ -360,6 +369,7 @@ namespace {
 std::shared_ptr<const ResourceIndex::SharedPackages> madeShared() {
     if (!sharedPackages()) {
         auto made = std::make_shared<ResourceIndex::SharedPackages>();
+        made->reader = chosenReader();
         for (IndexedPackage& package : chosen()) {
             if (package.usable) {
                 made->add(package.path, package.size, package.entries, packageNameGroup(package.path));

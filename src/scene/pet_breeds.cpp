@@ -226,6 +226,7 @@ struct Installed {
 struct InstalledPackages {
     std::mutex lock;
     std::map<std::filesystem::path, Installed> byFile;
+    std::uint64_t choice = 0;
 };
 InstalledPackages& installedPackages() {
     static InstalledPackages packages;
@@ -249,6 +250,10 @@ std::vector<std::filesystem::path> installedBreeds(const std::filesystem::path& 
     std::vector<std::filesystem::path> files;
     InstalledPackages& packages = installedPackages();
     const std::lock_guard lock(packages.lock);
+    if (const auto now = content::downloadsChoice(); packages.choice != now) {
+        packages.byFile.clear();
+        packages.choice = now;
+    }
     for (auto& file : content::downloadsWith(kAgeData)) {
         if (!installedWhereRead(user, file)) {
             continue;

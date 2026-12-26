@@ -88,6 +88,7 @@ public:
         void add(const std::filesystem::path& path, std::uintmax_t fileSize, std::span<const dbpf::IndexEntry> entries, std::uint32_t localGroup);
         std::size_t packageCount() const { return paths_.size(); }
         std::vector<std::filesystem::path> packagesWith(std::uint32_t type) const;
+        std::shared_ptr<const dbpf::PackageReader> reader;
 
     private:
         friend class ResourceIndex;

@@ -108,6 +108,7 @@ struct KeptFiles {
     struct Bytes {
         std::uint64_t number;
         std::shared_ptr<const std::string> bytes;
+        std::size_t readers;
     };
     struct File {
         std::vector<Bytes> copies;
@@ -116,25 +117,67 @@ struct KeptFiles {
     std::mutex lock;
     std::uint64_t count = 0;
     std::map<std::filesystem::path, File> files;
+    std::unordered_map<std::size_t, std::size_t> packages;  // how many are open, by path hash
+    std::size_t indexes = 0;
 };
 KeptFiles& keptFiles() {
-    static KeptFiles files;
+    static KeptFiles& files = *new KeptFiles;  // never destroyed, since packages in statics may go later
     return files;
 }
 
-std::uint64_t noteOpened(const std::filesystem::path& path) {
+void noteOpened(const std::filesystem::path& path) {
     KeptFiles& kept = keptFiles();
     const std::lock_guard lock(kept.lock);
     if (const auto file = kept.files.find(path); file != kept.files.end()) {
         file->second.openedSince = true;
     }
-    return kept.count;
 }
 
 } // namespace
 
-Package::Package(const std::filesystem::path& path) : path_(path) {
-    keptBefore_ = noteOpened(path);
+PackageReader::PackageReader() {
+    KeptFiles& kept = keptFiles();
+    const std::lock_guard lock(kept.lock);
+    since_ = kept.count;
+    ++kept.indexes;
+}
+
+PackageReader::PackageReader(const std::filesystem::path& path, bool indexKnown) : path_(std::filesystem::hash_value(path)) {
+    KeptFiles& kept = keptFiles();
+    const std::lock_guard lock(kept.lock);
+    since_ = indexKnown ? 0 : kept.count;
+    ++kept.packages[*path_];
+    for (auto& [file, keptFile] : kept.files) {
+        if (std::filesystem::hash_value(file) == *path_) {
+            for (auto& copy : keptFile.copies) {
+                copy.readers += copy.number > *since_ ? 1 : 0;
+            }
+        }
+    }
+}
+
+PackageReader::~PackageReader() {
+    if (!since_) {
+        return;
+    }
+    KeptFiles& kept = keptFiles();
+    const std::lock_guard lock(kept.lock);
+    if (!path_) {
+        --kept.indexes;
+    } else if (const auto open = kept.packages.find(*path_); --open->second == 0) {
+        kept.packages.erase(open);
+    }
+    std::erase_if(kept.files, [&](auto& file) {
+        if (!path_ || std::filesystem::hash_value(file.first) == *path_) {
+            std::erase_if(file.second.copies, [&](KeptFiles::Bytes& copy) { return copy.number > *since_ && --copy.readers == 0; });
+        }
+        return file.second.copies.empty();
+    });
+}
+
+Package::Package(const std::filesystem::path& path) : path_(path), reader_(std::in_place, path, false) {
+    noteOpened(path);
+    keptBefore_ = reader_->since();
     stream_ = openFile();
     fileSize_ = std::filesystem::file_size(files::longPath(path));
     load();
@@ -148,7 +191,7 @@ Package::Package(std::span<const std::uint8_t> bytes)
     load();
 }
 
-Package::Package(const std::filesystem::path& path, std::uintmax_t fileSize) : path_(path), fileSize_(fileSize) {
+Package::Package(const std::filesystem::path& path, std::uintmax_t fileSize) : path_(path), reader_(std::in_place, path, true), fileSize_(fileSize) {
     noteOpened(path);
 }
 
@@ -178,8 +221,13 @@ void Package::keepBytes(const std::filesystem::path& path) {
         fail("cannot read " + path.string());
     }
     const std::lock_guard lock(kept.lock);
+    const auto open = kept.packages.find(std::filesystem::hash_value(path));
+    const std::size_t readers = kept.indexes + (open != kept.packages.end() ? open->second : 0);
+    if (readers == 0) {
+        return;
+    }
     KeptFiles::File& keptFile = kept.files[path];
-    keptFile.copies.push_back({++kept.count, std::make_shared<const std::string>(std::move(bytes).str())});
+    keptFile.copies.push_back({++kept.count, std::make_shared<const std::string>(std::move(bytes).str()), readers});
     keptFile.openedSince = false;
 }
 

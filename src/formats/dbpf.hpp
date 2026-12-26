@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace ts2::dbpf {
@@ -52,6 +53,26 @@ struct IndexEntry {
     std::uint32_t uncompressedSize = 0;
 };
 
+// While one lives, Package::keepBytes keeps the bytes its packages had before they changed.
+class PackageReader {
+public:
+    PackageReader();  // for an index of packages opened later
+    // `indexKnown` for a package whose index was read at some earlier time.
+    PackageReader(const std::filesystem::path& path, bool indexKnown);
+    PackageReader(PackageReader&& other) noexcept : path_(other.path_), since_(std::exchange(other.since_, std::nullopt)) {}
+    PackageReader& operator=(PackageReader&& other) noexcept {
+        std::swap(path_, other.path_);
+        std::swap(since_, other.since_);
+        return *this;
+    }
+    ~PackageReader();
+    std::uint64_t since() const { return since_.value_or(0); }
+
+private:
+    std::optional<std::size_t> path_;     // its hash
+    std::optional<std::uint64_t> since_;  // number of the last copy it doesn't need, none once moved from
+};
+
 class Package {
 public:
     explicit Package(const std::filesystem::path& path);
@@ -86,6 +107,7 @@ private:
     std::unique_ptr<std::istream> openFile() const;
 
     std::filesystem::path path_;
+    std::optional<PackageReader> reader_;  // none for a package in memory
     std::unique_ptr<std::istream> stream_;
     std::uintmax_t fileSize_ = 0;
     std::optional<std::uint64_t> keptBefore_;
