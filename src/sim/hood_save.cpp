@@ -272,6 +272,10 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
                 family.id7 = *album;
                 rewrite = true;
             }
+            if (const auto home = world.familyHomeFlags(resource.key.instance); home && *home != (family.flags & World::kHomeFlags)) {
+                family.flags = (family.flags & ~World::kHomeFlags) | *home;
+                rewrite = true;
+            }
             // A Sim born or made into the family joins its members, after those it had.
             std::vector<std::uint32_t> members;
             for (const std::uint32_t guid : world.familyMemberGuids(resource.key.instance)) {

@@ -478,6 +478,10 @@ std::string Game::saveLot(bool writeLot) {
     lotLife_->inventoryCommit();
     if (writeLot) {
         ts2::sim::endCutscene(lotLife_->simulation().world());  // its props must not be saved
+        if (lotContent_) {
+            stopFloorTool();
+            lotLife_->simulation().valueBuilding(*lotContent_);
+        }
     }
     // The game saves from Options, where Live mode's tool is off.
     lotLife_->simulation().setLiveTool(false);

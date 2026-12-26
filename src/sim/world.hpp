@@ -1624,6 +1624,21 @@ public:
     }
     // A lot save gives the family living there these funds as its last saved funds.
     void setFamilyLastSavedFunds(std::uint32_t family, std::int32_t funds) { savedFunds_[family] = funds; }
+    static constexpr std::uint32_t kHasTelephone = 1, kHasBaby = 2, kHasComputer = 8, kHomeFlags = kHasTelephone | kHasBaby | kHasComputer;
+    std::uint32_t familyFlags(std::uint32_t family) const {
+        std::uint32_t flags = 0;
+        if (hood_) {
+            const auto it = hood_->familyFlags.find(family);
+            flags = it != hood_->familyFlags.end() ? it->second : 0;
+        }
+        const auto set = familyHomeFlags(family);
+        return set ? (flags & ~kHomeFlags) | *set : flags;
+    }
+    std::optional<std::uint32_t> familyHomeFlags(std::uint32_t family) const {
+        const auto it = familyHomeFlags_.find(family);
+        return it != familyHomeFlags_.end() ? std::optional(it->second) : std::nullopt;
+    }
+    void setFamilyHomeFlags(std::uint32_t family, std::uint32_t flags) { familyHomeFlags_[family] = flags & kHomeFlags; }
     // The number of a family's story album, 0 when it has none yet.
     std::uint32_t familyAlbum(std::uint32_t family) const {
         if (const auto made = familyAlbumSet(family)) {
@@ -1704,8 +1719,6 @@ public:
     // The businesses changed since the neighborhood loaded by lot, empty for a removed one.
     const std::map<std::int32_t, std::optional<business::Business>>& changedBusinesses() const { return changedBusinesses_; }
 
-    // The value parts of the lot being played as it last entered Live mode, none when they weren't
-    // worked out (a lot loaded without its neighborhood).
     const std::optional<LotValueParts>& lotValueParts() const { return lotValueParts_; }
     void setLotValueParts(std::optional<LotValueParts> parts) { lotValueParts_ = parts; }
 
@@ -3710,6 +3723,7 @@ private:
     std::optional<WalkSet> petWalkLines_;
     std::map<std::uint32_t, std::int32_t> savedFunds_;  // last saved funds a save this run set
     std::map<std::uint32_t, std::uint32_t> familyAlbums_;  // story albums made this run
+    std::map<std::uint32_t, std::uint32_t> familyHomeFlags_;
     std::map<std::uint32_t, std::int32_t> familyFunds_;  // funds a script set this run
     std::set<std::uint32_t> removedFamilies_;
     SimScale simScale_;

@@ -1488,6 +1488,25 @@ void objectsValueSplitsFurnishingsFromBuildObjects() {
     CHECK(ts2::sim::saleValue(sold) == 0);
 }
 
+void objectsValueFindsTelephoneBabyAndComputer() {
+    MemoryCodeSource code;
+    ts2::sim::World world;
+    auto& device = world.create(kObjectGroup, typed(0x0A000001));
+    auto& person = world.create(kObjectGroup, typed(0x0A000002, ts2::sim::kPersonType));
+    person.personData[0x3A] = 2;
+    const auto found = [&] {
+        const auto value = ts2::sim::objectsValue(world, code);
+        return std::array{value.telephone, value.baby, value.computer};
+    };
+    CHECK((found() == std::array{false, false, false}));
+    device.data[0x3B] = 1;
+    person.personData[0x3A] = 1;
+    CHECK((found() == std::array{true, true, false}));
+    device.data[0x3B] = 30;
+    person.personData[0xBA] = 1;
+    CHECK((found() == std::array{false, false, true}));
+}
+
 // On a 2 x 2 lot: a wall, a wall with no counted tile beside it, a half wall where a platform's side
 // can go, and floors on two tiles, one of them locked.
 void buildingValueSumsWallsCoveringsAndFloors() {
@@ -1769,6 +1788,10 @@ void neighborFieldsComeFromTheNeighbor() {
     CHECK(me.thread.temps[0] == 0 && me.thread.temps[1] == 0);
     CHECK(vm.run(me, 0x1002, onLot).outcome == Outcome::True);
     CHECK(me.thread.temps[4] == 1 && me.thread.temps[5] == 0 && me.thread.temps[6] == 1);
+    world.setFamilyHomeFlags(3, ts2::sim::World::kHasBaby);
+    CHECK(vm.run(me, 0x1002, onLot).outcome == Outcome::True);
+    CHECK(me.thread.temps[4] == 0 && me.thread.temps[5] == 1 && me.thread.temps[6] == 0);
+    CHECK(world.familyFlags(3) == 2 && world.familyFlags(4) == 0xB);
     CHECK(vm.run(me, 0x1002, elsewhere).outcome == Outcome::True);  // no lot: no flags
     CHECK(me.thread.temps[4] == 0 && me.thread.temps[5] == 0 && me.thread.temps[6] == 0);
     CHECK(vm.run(me, 0x1001, onLot).outcome == Outcome::True && me.thread.temps[0] == 1 && me.thread.temps[1] == 1);
@@ -8709,6 +8732,7 @@ std::vector<Test> vmObjectTests() {
         {"Generic Sims Call 0x32 shares out a neighbor's family funds", neighborFamilyShareReadsTheSavedFunds},
         {"Lot value land leaves out the road rows", landValueLeavesOutTheRoadRows},
         {"Lot value objects split furnishings from build objects", objectsValueSplitsFurnishingsFromBuildObjects},
+        {"Lot value objects find the telephone, baby and computer", objectsValueFindsTelephoneBabyAndComputer},
         {"A neighbor's house number is its family's lot", neighborHouseNumberIsTheFamilysLot},
         {"neighbor object definition reads", neighborObjectDefinitionReads},
         {"Get Distance To measures in tiles", getDistanceToMeasuresInTiles},

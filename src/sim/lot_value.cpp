@@ -121,12 +121,20 @@ ObjectsValue objectsValue(const World& world, CodeSource& code) {
     constexpr std::uint16_t kLeftOutType = 7, kRailingType = 11, kStairRailingType = 12;
     constexpr std::size_t kBuildType = 0x45, kCatalogFlags = 0x28, kLeadField = 0x13;
     constexpr std::uint16_t kLeftOutFlag = 0x400;
+    constexpr std::size_t kCategory = 0x3B, kSpeciesPersonData = 0xBA, kAgePersonData = 0x3A;
+    constexpr std::int16_t kTelephone = 1, kComputer = 30, kToddlerAge = 2;
     ObjectsValue out;
     const auto add = [](std::int32_t& sum, std::int32_t value) {
         sum = static_cast<std::int32_t>(static_cast<std::uint32_t>(sum) + static_cast<std::uint32_t>(value));
     };
     for (const SimObject* o = world.nextAfter(std::numeric_limits<std::int16_t>::min(), [](const SimObject&) { return true; });
          o != nullptr; o = world.nextAfter(o->id, [](const SimObject&) { return true; })) {
+        if (o->isPerson()) {
+            out.baby = out.baby || (o->personData[kSpeciesPersonData] == 0 && o->personData[kAgePersonData] < kToddlerAge);
+        } else {
+            out.telephone = out.telephone || o->data[kCategory] == kTelephone;
+            out.computer = out.computer || o->data[kCategory] == kComputer;
+        }
         const std::uint16_t type = o->definition.field(objd::field::kType);
         const ObjectType* own = code.objectType(o->definition.guid());
         const ObjectType* master = own != nullptr ? code.multiTileMaster(*own) : nullptr;

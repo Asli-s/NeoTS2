@@ -178,9 +178,12 @@ public:
     // Takes only the terrain paints again, which decide how steps on bare ground sound.
     void groundPainted(const content::Lot& lot) { paintsUnderfoot_ = content::PaintsUnderfoot(lot); }
     // Works out the lot's value and sets the globals it shows in, as the game does whenever it
-    // enters Live mode. `lot` is the lot as it stands. The value stays as saved without the lot's
-    // neighborhood, as the roads beside the lot are not known, and when the prices or walls can't be read.
+    // enters Live mode, at midnight and in a save. `lot` is the lot as it stands. The value stays as
+    // saved without the lot's neighborhood, as the roads beside the lot are not known, and when the
+    // prices or walls can't be read.
     void enterLiveMode(const content::Lot& lot);
+    void valueBuilding(const content::Lot& lot);
+    void valueObjects();
     // Works out the lot's class for a save (see classSavedLot). A lot whose value isn't known keeps its own.
     void classLotForSave();
     // How bright the floor is where a Sim stands, 0 to 1, for the room's score (see RoomScores). Without
@@ -361,6 +364,11 @@ private:
     // Snow that comes or goes changes what the ground costs a route.
     void routeThroughSnow();
     std::int32_t stairRailings(const std::vector<std::int16_t>& pieces);
+    struct ValuedBuilding {
+        std::int32_t land = 0, building = 0, stairRailing = 0;
+        bool stands = false;
+    };
+    std::optional<ValuedBuilding> valuedBuilding_;
     std::map<std::uint32_t, std::string> objectModels_;  // the lot's model name of each object id
     std::map<std::uint32_t, std::uint32_t> savedGuids_;  // the type (GUID) each id had when the lot was saved
     std::map<std::uint32_t, std::vector<cobject::SavedJoint>> savedJoints_;  // as the lot saved each object's model posed

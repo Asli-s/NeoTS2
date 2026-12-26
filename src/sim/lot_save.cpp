@@ -640,6 +640,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
         constexpr std::uint32_t kSavedOnce = 1, kResetBySave = 4 | 8;  // 8 says the household moved out
         simulation.world().setLotFlags(*lot, kSavedOnce, true);
         simulation.world().setLotFlags(*lot, kResetBySave, false);
+        simulation.valueObjects();
         simulation.classLotForSave();
     }
     TypeOwners owners;

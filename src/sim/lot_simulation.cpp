@@ -725,6 +725,11 @@ void LotSimulation::scoreBuilding(const content::Lot& lot) {
 
 void LotSimulation::enterLiveMode(const content::Lot& lot) {
     scoreBuilding(lot);
+    valueBuilding(lot);
+    valueObjects();
+}
+
+void LotSimulation::valueBuilding(const content::Lot& lot) {
     if (!lotDescription_) {
         return;
     }
@@ -735,13 +740,29 @@ void LotSimulation::enterLiveMode(const content::Lot& lot) {
         diag::warnOnce("lot value: the lot keeps its saved value, as its prices or walls can't be read");
         return;
     }
+    valuedBuilding_ = {landValue(static_cast<std::int32_t>(lotDescription_->width), static_cast<std::int32_t>(lotDescription_->depth), lotDescription_->roadSides),
+                       *building, prices->stairRailing, content::hasBuilding(lot, buildScripts_)};
+    if (lot.worldBounds) {
+        vm_.globals.at(global::kLotSize) =
+            static_cast<std::int16_t>(static_cast<std::uint32_t>(lot.worldBounds->maxX) - static_cast<std::uint32_t>(lot.worldBounds->minX) + 1u);
+    }
+}
+
+void LotSimulation::valueObjects() {
     const ObjectsValue objects = objectsValue(world_, code_);
+    if (const auto family = world_.playedFamily(); family && !world_.lotTrip().onTrip) {
+        world_.setFamilyHomeFlags(*family, (objects.telephone ? World::kHasTelephone : 0) | (objects.baby ? World::kHasBaby : 0) |
+                                               (objects.computer ? World::kHasComputer : 0));
+    }
+    if (!valuedBuilding_) {
+        return;
+    }
     LotValueParts parts;
-    parts.land = landValue(static_cast<std::int32_t>(lotDescription_->width), static_cast<std::int32_t>(lotDescription_->depth), lotDescription_->roadSides);
+    parts.land = valuedBuilding_->land;
     parts.furnishings = objects.furnishings;
     parts.buildObjects = static_cast<std::int32_t>(static_cast<std::uint32_t>(objects.buildObjects) +
-                                                   static_cast<std::uint32_t>(stairRailings(objects.stairPieces)) * static_cast<std::uint32_t>(prices->stairRailing));
-    parts.building = *building;
+                                                   static_cast<std::uint32_t>(stairRailings(objects.stairPieces)) * static_cast<std::uint32_t>(valuedBuilding_->stairRailing));
+    parts.building = valuedBuilding_->building;
     world_.setLotValueParts(parts);
 
     const auto set = [this](std::size_t high, std::size_t low, std::int32_t value) {
@@ -752,11 +773,7 @@ void LotSimulation::enterLiveMode(const content::Lot& lot) {
     set(global::kLotValueHigh, global::kLotValueLow, parts.land);
     set(global::kObjectsValueHigh, global::kObjectsValueLow,
         static_cast<std::int32_t>(static_cast<std::uint32_t>(parts.furnishings) + static_cast<std::uint32_t>(parts.buildObjects)));
-    vm_.globals.at(global::kLotHasHouse) = objects.house || content::hasBuilding(lot, buildScripts_) ? 1 : 0;
-    if (lot.worldBounds) {
-        vm_.globals.at(global::kLotSize) =
-            static_cast<std::int16_t>(static_cast<std::uint32_t>(lot.worldBounds->maxX) - static_cast<std::uint32_t>(lot.worldBounds->minX) + 1u);
-    }
+    vm_.globals.at(global::kLotHasHouse) = objects.house || valuedBuilding_->stands ? 1 : 0;
 }
 
 bool LotSimulation::replaceMissingWalls(content::Lot& lot) {
@@ -3159,6 +3176,9 @@ void LotSimulation::tick() {
     if (vm_.globals[global::kHour] != hour) {
         countCollegeHour();
         countBusinessHour(world_, vm_.globals, midnight);
+    }
+    if (midnight) {
+        valueObjects();
     }
     updateStepOvers();
     removeSlotContents(world_, vm_.resetSim);

@@ -12,7 +12,7 @@ class World;
 struct SimObject;
 
 // A lot's value parts in the order its SIMI saves them after the funds (see simi::LotValue). The
-// game works them out again whenever it enters Live mode, also as a lot loads.
+// game works them out again whenever it enters Live mode, also as a lot loads, at midnight and in a save.
 struct LotValueParts {
     std::int32_t land = 0;
     std::int32_t furnishings = 0;
@@ -24,8 +24,8 @@ struct LotValueParts {
 // building, its fraction dropped.
 std::int32_t lotValue(const LotValueParts& parts);
 
-// What a lot and the business on it are worth: for the lot being played (`played`) the value it had
-// as it last entered Live mode, else the one it was saved with. In a college (`neighborhoodType` 2)
+// What a lot and the business on it are worth: for the lot being played (`played`) the value it last
+// worked out (see LotSimulation::enterLiveMode), else the one it was saved with. In a college (`neighborhoodType` 2)
 // only part of it counts. None when it can't be read.
 std::optional<std::int32_t> lotWorth(const World& world, CodeSource& code, std::int16_t neighborhoodType, std::int32_t lot, bool played);
 
@@ -58,6 +58,7 @@ struct ObjectsValue {
     // Whether one of them makes the lot count as having a house: an object on a tile that isn't
     // locked whose own OBJD field 0x27, 0x28 or 0x45 isn't 0.
     bool house = false;
+    bool telephone = false, baby = false, computer = false;
 };
 ObjectsValue objectsValue(const World& world, CodeSource& code);
 // Whether an object counts among the furnishings, as above.

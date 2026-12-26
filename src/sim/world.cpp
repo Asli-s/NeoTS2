@@ -2,6 +2,7 @@
 
 #include "content/family_friends.hpp"
 
+#include "sim/code_source.hpp"
 #include "sim/motives.hpp"
 #include "sim/relationship_table.hpp"
 #include "sim/route_destinations.hpp"
@@ -796,6 +797,7 @@ void World::removeFamily(std::uint32_t family) {
     hood.familyMembers.erase(family);
     familyWardrobes_.erase(family);
     addedToWardrobes_.erase(family);
+    familyHomeFlags_.erase(family);
     removedFamilies_.insert(family);
 }
 
@@ -1125,7 +1127,7 @@ std::optional<std::int16_t> World::neighborData(std::int16_t neighborId, std::ui
     case 9:
     case 10: {
         // From the neighbor's family (person data 0x3D): 6 its lot ("house number"). 9 its friends.
-        // 7, 8 and 10 bits 0, 1 and 3 of its saved flags, only while it has a lot. 0 without a family.
+        // 7, 8 and 10 bits 0, 1 and 3 of its flags, only while it has a lot. 0 without a family.
         constexpr std::size_t kFamilyPersonData = 0x3D;
         const auto live = neighborPersonData_.find(neighborId);
         const std::vector<std::int16_t>& data = live != neighborPersonData_.end() ? live->second : n->personData;
@@ -1146,9 +1148,8 @@ std::optional<std::int16_t> World::neighborData(std::int16_t neighborId, std::ui
         if (familyId == 0 || lot->second == 0) {
             return std::int16_t{0};
         }
-        const auto flags = hood_->familyFlags.find(familyId);
         const int bit = field == 7 ? 0 : field == 8 ? 1 : 3;
-        return static_cast<std::int16_t>(flags != hood_->familyFlags.end() ? (flags->second >> bit) & 1 : 0);
+        return static_cast<std::int16_t>((familyFlags(familyId) >> bit) & 1);
     }
     default:
         return std::nullopt;

@@ -2422,6 +2422,23 @@ void savingALotDropsADeletedFamily() {
     CHECK(neighborhood.resources[1].key.type == ts2::fami::kType && neighborhood.resources[1].key.instance == 6);
 }
 
+void familyHomeFlagsAreSaved() {
+    ts2::fami::Family family;
+    family.flags = 0x15;
+    ts2::dbpf::PackageImage neighborhood;
+    neighborhood.resources.push_back(ts2::dbpf::storeResource({ts2::fami::kType, 0xFFFFFFFF, 6, 0}, ts2::fami::write(family)));
+    neighborhood.dataOrder = {0};
+    ts2::sim::World world;
+    world.setNeighborhood(std::make_shared<ts2::sim::SavedNeighborhood>());
+    const auto saved = [&] {
+        ts2::sim::fillNeighborhoodPackage(neighborhood, {}, 1, world, {});
+        return ts2::fami::parse(ts2::sim::hoodsave::bodyOf(neighborhood.resources[0])).flags;
+    };
+    CHECK(saved() == 0x15);
+    world.setFamilyHomeFlags(6, ts2::sim::World::kHasBaby | ts2::sim::World::kHasComputer);
+    CHECK(saved() == 0x1E);
+}
+
 // Bulldozing a lot gives its graves another: a living relative's house first, else a community lot
 // of the same neighborhood, else none. Graves of other lots and of another neighborhood's lot of the
 // same number stay.
@@ -7135,6 +7152,7 @@ std::vector<Test> simulationTests() {
         {"saved room grid is read by quarter", savedRoomGridIsReadByQuarter},
         {"score curves interpolate and clamp", scoreCurvesInterpolateAndClamp},
         {"selection passes to the next selectable Sim", selectionPassesToTheNextSelectableSim},
+        {"family home flags are saved", familyHomeFlagsAreSaved},
         {"bulldozing a lot moves its graves", bulldozingALotMovesItsGraves},
         {"a new lot has no business", aNewLotHasNoBusiness},
         {"bulldozing an unopened lot finds its graves", bulldozingAnUnopenedLotFindsItsGraves},
