@@ -79,6 +79,7 @@ void RewardsPanel::attach(ts2::ui::Screen& screen, int content) {
         return;
     }
     makeList(inventory_, kInventoryList, true, kInventoryThumbnail, kSmallEnabledMask, kSmallDisabledMask);
+    makeList(cart_, kCartList, true, kInventoryThumbnail, kSmallEnabledMask, kSmallDisabledMask);
     makeList(aspiration_, kAspirationList, false, kAspirationThumbnail, kSmallEnabledMask, kSmallDisabledMask);
     makeList(career_, kCareerList, false, kCareerThumbnail, kLargeEnabledMask, kLargeDisabledMask);
     setHistory(false, false);
@@ -165,11 +166,37 @@ bool RewardsPanel::clicked(int window) {
         cannotHave_ = false;
         s.setChecked(window, true);
         return true;
-    } else if (!listClicked(tab_ == kCareer ? career_ : tab_ == kAspiration ? aspiration_ : inventory_, window)) {
+    } else if (!listClicked(openList(), window)) {
         return false;
     }
     layout();
     return true;
+}
+
+void RewardsPanel::selectStack() {
+    const auto stack = std::ranges::find(sim_.inventory, stackGuid_, &Item::guid);
+    if (stack != sim_.inventory.end()) {
+        selectedList_ = &inventory_;
+        selected_ = static_cast<int>(stack - sim_.inventory.begin());
+        cannotHave_ = false;
+    }
+}
+
+RewardsPanel::List& RewardsPanel::openList() {
+    return tab_ == kCareer ? career_ : tab_ == kAspiration ? aspiration_ : tab_ == kCart ? cart_ : inventory_;
+}
+
+int RewardsPanel::deleteButton(const List& list, std::size_t half) const {
+    return screen_->find(list.halves[half], &list == &cart_ ? kDelete[0] : kDelete[half]);
+}
+
+void RewardsPanel::selectNone() {
+    selectedList_ = nullptr;
+    selected_ = -1;
+    cannotHave_ = false;
+    if (screen_ != nullptr && content_ >= 0) {
+        layout();
+    }
 }
 
 bool RewardsPanel::listClicked(List& list, int window) {
@@ -183,9 +210,9 @@ bool RewardsPanel::listClicked(List& list, int window) {
     }
     if (slot != slots.end()) {
         const Item& item = list.shown[h][static_cast<std::size_t>(slot - slots.begin())];
-        const From from = &list == &career_ ? From::Career : &list == &aspiration_ ? From::Aspiration : From::Inventory;
-        if (item.enabled && item.guid != 0) {
-            picked_ = Picked{from, item.guid, *slot, item.count};
+        const From from = &list == &career_ ? From::Career : &list == &aspiration_ ? From::Aspiration : &list == &cart_ ? From::Cart : From::Inventory;
+        if (item.guid != 0) {
+            picked_ = Picked{from, item.guid, *slot, item.count, item.enabled && sim_.canBuild};
             selectedList_ = &list;
             selected_ = list.page * static_cast<int>(slots.size()) + static_cast<int>(slot - slots.begin());
             if (from == From::Cart) {
@@ -205,8 +232,13 @@ bool RewardsPanel::listClicked(List& list, int window) {
         ++list.page;
     } else if ((id == kExpand || id == kCollapse) && list.halves[1] >= 0) {
         list.expanded = id == kExpand;
-    } else if ((id == kDelete[0] || id == kDelete[1]) && list.halves[1] >= 0) {
-        deleteClicked_ = selectedList_ == &list && selected_ >= 0;
+    } else if (list.halves[1] >= 0 && (window == deleteButton(list, 0) || window == deleteButton(list, 1))) {
+        const bool selected = selectedList_ == &list && selected_ >= 0;
+        if (selected && &list == &cart_) {
+            cartRemoved_ = static_cast<std::size_t>(selected_);
+        } else {
+            deleteClicked_ = selected;
+        }
     } else {
         return false;
     }
@@ -281,7 +313,8 @@ void RewardsPanel::setHolding(bool holding) {
 }
 
 void RewardsPanel::selectTab(int tab) {
-    tab_ = available(tab) ? tab : kInventory;
+    const int before = std::exchange(tab_, available(tab) ? tab : kInventory);
+    tabChanged_ = tabChanged_ || tab_ != before;
     adding_ = false;
     hideItemPopup();
 }
@@ -292,10 +325,50 @@ void RewardsPanel::startItemPopup(ItemPopup item, int slot) {
     }
     item_ = std::move(item);
     itemSlot_ = slot;
-    itemList_ = tab_ == kCareer ? &career_ : tab_ == kAspiration ? &aspiration_ : &inventory_;
+    itemList_ = &openList();
     itemWaiting_ = true;
     itemSince_ = std::chrono::steady_clock::now();
     itemFade_.show(false);
+    stack_.hide();
+    stackCount_ = 0;
+    reward_.hide();
+    rewardItem_.reset();
+}
+
+void RewardsPanel::startRewardPopup(RewardPopup::Item item, int slot) {
+    startItemPopup({}, slot);
+    rewardItem_ = std::move(item);
+}
+
+void RewardsPanel::startStackPopup(StackPopup::Item item, std::uint32_t guid, std::size_t count, std::size_t place, int slot) {
+    startItemPopup({}, slot);
+    stackItem_ = std::move(item);
+    stackCount_ = count;
+    stackPlace_ = place;
+    stackGuid_ = guid;
+}
+
+void RewardsPanel::refillStackPopup(StackPopup::Item item, std::uint32_t guid, std::size_t count) {
+    if (screen_ == nullptr || content_ < 0 || count == 0) {
+        return;
+    }
+    startStackPopup(std::move(item), guid, count, count - 1, -1);
+    itemWaiting_ = false;
+    if (const auto anchor = listShown() ? popupAnchor() : std::nullopt) {
+        stack_.show(*screen_, stackItem_, stackCount_, stackPlace_, *anchor);
+    }
+}
+
+void RewardsPanel::close() {
+    hideItemPopup();
+    itemFade_.jump();
+    stack_.close();
+    reward_.close();
+    sim_ = {};
+    picked_.reset();
+    selectedList_ = nullptr;
+    selected_ = next_ = -1;
+    cannotHave_ = false;
 }
 
 void RewardsPanel::hideItemPopup() {
@@ -465,7 +538,7 @@ void RewardsPanel::hideAdd() {
 void RewardsPanel::layout() {
     auto& s = *screen_;
     if (!available(tab_)) {
-        tab_ = kInventory;
+        selectTab(kInventory);
     }
     const int wide = maximized_ ? 1 : 0;
     const bool empty = sim_.inventory.empty();
@@ -473,7 +546,7 @@ void RewardsPanel::layout() {
     const std::uint32_t art = adding                ? kInventoryArt[wide]
                               : tab_ == kCareer     ? kCareerArt[wide]
                               : tab_ == kAspiration ? kAspirationArt[wide]
-                              : tab_ == kCart       ? (inventory_.expanded ? kCartExpandedArt[wide] : kCartArt[wide])
+                              : tab_ == kCart       ? (cart_.expanded ? kCartExpandedArt[wide] : kCartArt[wide])
                                                     : (inventory_.expanded && !empty ? kInventoryExpandedArt[wide] : kInventoryArt[wide]);
     for (const auto* set : {kCareerArt, kAspirationArt, kInventoryArt, kInventoryExpandedArt, kCartArt, kCartExpandedArt}) {
         for (int i = 0; i < 2; ++i) {
@@ -522,6 +595,7 @@ void RewardsPanel::layout() {
         s.setEnabled(button, sim_.careerTab);
         s.setChecked(button, tab_ == kCareer);
     }
+    s.setEnabled(s.find(content_, kHand), sim_.canBuild);
     s.setChecked(s.find(content_, kInventoryButton), tab_ == kInventory);
     s.setEnabled(s.find(content_, kCartButton), sim_.cartTab);
     s.setChecked(s.find(content_, kCartButton), tab_ == kCart);
@@ -538,6 +612,8 @@ void RewardsPanel::layout() {
         layoutList(aspiration_, sim_.aspirationRewards);
     } else if (tab_ == kCareer) {
         layoutList(career_, sim_.careerRewards);
+    } else if (tab_ == kCart) {
+        layoutList(cart_, sim_.cart);
     }
 }
 
@@ -573,7 +649,7 @@ void RewardsPanel::layoutList(List& list, const std::vector<Item>& items) {
     // half's button, so the expanded one always looked usable.
     if (list.halves[1] >= 0) {
         for (int half = 0; half < 2; ++half) {
-            s.setEnabled(s.find(list.halves[half], kDelete[half]), selectedList_ == &list && selected_ >= 0);
+            s.setEnabled(deleteButton(list, static_cast<std::size_t>(half)), selectedList_ == &list && selected_ >= 0);
         }
     }
     // The page buttons show only when they lead somewhere.

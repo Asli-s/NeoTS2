@@ -498,6 +498,7 @@ add_library(ts2sim
     src/sim/vm_notifications.cpp
     src/sim/vm_inventory.cpp
     src/sim/clothing_token.cpp
+    src/sim/shopping_cart.cpp
     src/sim/vm_set_to_next.cpp
     src/sim/vm_placement.cpp
     src/sim/vm_animation.cpp

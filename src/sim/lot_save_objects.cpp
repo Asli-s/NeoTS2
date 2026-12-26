@@ -1,4 +1,5 @@
 #include "sim/lot_save_detail.hpp"
+#include "diag/log.hpp"
 #include "sim/stored_objects.hpp"
 #include "formats/lot_records.hpp"
 #include "formats/hash.hpp"

@@ -27,6 +27,7 @@
 #include "content/wants.hpp"
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
+#include "formats/hash.hpp"
 #include "formats/propset.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/lot_description.hpp"
@@ -58,6 +59,7 @@
 #include <limits>
 #include <format>
 #include <future>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <set>
@@ -583,6 +585,24 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             return std::nullopt;
         });
     }
+    world_.setSavedLotPictureReader([this](const std::string& name) -> std::optional<content::LotPicture> {
+        content::LotPicture picture{name, {}, {}};
+        try {
+            dbpf::Package package(lotFile_);
+            const auto part = [&](std::uint32_t type, const char* ending) {
+                const auto named = hash::scenegraphKey(name + ending);
+                const auto at = std::ranges::find_if(package.entries(), [&](const auto& e) {
+                    return e.key.type == type && e.key.instance == named.instance && e.key.instanceHigh == named.instanceHigh;
+                });
+                return at != package.entries().end() ? package.read(*at) : std::vector<std::uint8_t>{};
+            };
+            picture.material = part(archive::kMaterialKey, "_txmt");
+            picture.texture = part(archive::kTextureKey, "_txtr");
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("simulation: a picture of the lot can't be read: ") + ex.what());
+        }
+        return picture.material.empty() || picture.texture.empty() ? std::nullopt : std::optional(std::move(picture));
+    });
     world_.setScripts(loadScripts(install, code_));
     world_.setWitchLotNames([install, names = std::optional<std::array<std::string, 2>>{}]() mutable {
         if (names) {

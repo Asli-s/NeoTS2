@@ -3,8 +3,7 @@
 #include "content/ui_data.hpp"
 #include "formats/image.hpp"
 
-#include <fstream>
-#include <iterator>
+#include <cmath>
 
 namespace app {
 
@@ -84,7 +83,46 @@ void StoryAlbumDialog::showPage(ts2::ui::Screen& screen) {
     }
 }
 
-void StoryAlbumDialog::clicked(ts2::ui::Screen& screen, int window) {
+void StoryAlbumDialog::setPages(ts2::ui::Screen& screen, std::vector<ts2::content::StoryPage> pages) {
+    if (root_ < 0) {
+        return;
+    }
+    pages_ = std::move(pages);
+    page_ = 0;
+    showPage(screen);
+}
+
+bool StoryAlbumDialog::event(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y, std::uint64_t ms) {
+    using Type = ts2::platform::Event::Type;
+    constexpr float kNotch = 120.0f;
+    const bool left = e.button == ts2::platform::MouseButton::Left;
+    if (root_ < 0) {
+        return false;
+    }
+    if (e.type == Type::MouseDown && left) {
+        return text_.barDown(screen, x, y, ms);
+    }
+    if (e.type == Type::MouseWheel) {
+        return text_.wheel(screen, x, y, static_cast<int>(std::lround(e.wheel * kNotch)));
+    }
+    const bool held = text_.holdsMouse();
+    if (e.type == Type::MouseMotion) {
+        text_.mouseMove(screen, x, y);
+    } else if (e.type == Type::MouseUp && left) {
+        text_.mouseUp(screen, x, y);
+    } else {
+        return false;
+    }
+    return held;
+}
+
+void StoryAlbumDialog::tick(ts2::ui::Screen& screen, std::uint64_t ms) {
+    if (root_ >= 0) {
+        text_.tick(screen, ms);
+    }
+}
+
+bool StoryAlbumDialog::clicked(ts2::ui::Screen& screen, int window) {
     if (root_ < 0 || window < 0 || screen.parent(window) != root_) {
         return false;
     }

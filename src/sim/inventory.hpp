@@ -10,6 +10,10 @@
 
 namespace ts2::sim {
 
+namespace token_flag {
+inline constexpr std::uint16_t kShown = 0x1, kMemory = 0x2, kDeleted = 0x4, kShopping = 0x8;
+}
+
 // A token in an inventory: an object type's GUID, flags (1 visible, 2 memory, 4 marked for
 // deletion, 8 shopping), a category and a list of values.
 struct InventoryToken {

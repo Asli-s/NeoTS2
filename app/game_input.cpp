@@ -1101,6 +1101,9 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
     if (heldTurnMouse(e, x, y) || buildToolMouse(e, x, y)) {
         return;
     }
+    if (leftDown && lotUi_.handOff() && !screen_.over(ix, iy)) {
+        return;
+    }
     if (lotLife_ && leftDown && lotUi_.handMode() && !screen_.over(ix, iy) && buyHand_.carrying()) {
         buyDragFrom_ = std::array<float, 2>{x, y};
         return;
@@ -1781,6 +1784,8 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
     } else if (command == cmd::kCancel && tools && buyHand_.carrying() && lotUi_.handMode()) {
         buyHand_.cancel(*lotLife_);
         cursors_.show(app::Cursors::kArrow);
+    } else if (command == cmd::kCancel && tools && lotUi_.inventoryHand()) {
+        lotUi_.selectNoReward();
     } else if (command == cmd::kDeleteObject && !e.repeat && tools && buyHand_.carrying() && lotUi_.buyOrBuild()) {
         sellHeld();
     } else if (command == cmd::kInsertInInventory && !e.repeat && tools && lotUi_.inventoryHand()) {

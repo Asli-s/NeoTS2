@@ -2372,6 +2372,16 @@ public:
     // The pictures made on the lot since it loaded, which its next save adds to its package.
     void addLotPicture(content::LotPicture picture) { lotPictures_.push_back(std::move(picture)); }
     const std::vector<content::LotPicture>& lotPictures() const { return lotPictures_; }
+    void showSavedLotPicture(const content::LotPicture& picture) const {
+        if (showLotPicture_) {
+            showLotPicture_(picture);
+        }
+    }
+    using SavedLotPictureReader = std::function<std::optional<content::LotPicture>(const std::string& name)>;
+    void setSavedLotPictureReader(SavedLotPictureReader f) { savedLotPictureReader_ = std::move(f); }
+    std::optional<content::LotPicture> savedLotPicture(const std::string& name) const {
+        return savedLotPictureReader_ ? savedLotPictureReader_(name) : std::nullopt;
+    }
     // A witch's spell book (Dialog type 0x55). With asking off the dialog is true.
     struct SpellbookRequest {
         std::int16_t asker = 0, neighbor = 0;

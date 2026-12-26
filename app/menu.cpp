@@ -830,9 +830,11 @@ void Game::updateHand(const std::vector<std::uint8_t>& shown) {
         buyDragCursor_.reset();
         buyDragLifted_ = false;
         settleHand(!lotUi_.liveMode(), lotUi_.mode() == app::LotUi::Mode::Options);
-        if (lotLife_) {
+        if (lotLife_ && !lotUi_.inventoryHand()) {
             lotLife_->inventoryCommit();
         }
+    } else if (lotUi_.cartTab()) {
+        buyHovered_ = 0;
     } else if (hoverAt_ && lotLife_ && !freeCam_) {
         hoverHand(shown);
     }
@@ -1107,8 +1109,33 @@ void Game::updateInventoryHand() {
     if (lotUi_.takeColourPicked() && buyHand_.buying()) {
         buyHand_.recolour(*lotLife_, lotUi_.boughtColours());
     }
+    if (lotUi_.takeRewardsTabChanged()) {
+        if (buyHand_.carrying() && (lotUi_.rewardsInventoryTab() || lotUi_.cartTab())) {
+            buyHand_.cancel(*lotLife_);
+            cursors_.show(app::Cursors::kArrow);
+        }
+        buyHand_.clearHistory(*lotLife_);
+    }
+    if (const auto item = lotUi_.takeCartRemoved()) {
+        lotLife_->cart().remove(*item);
+        lotUi_.selectNoReward();
+    }
     // A reward let go of before it is put down is deleted.
-    if (const auto picked = lotUi_.takeRewardPicked(); picked && lotUi_.inventoryHand() && picked->from == app::RewardsPanel::From::Career) {
+    const auto picked = lotUi_.takeRewardPicked();
+    if (picked && picked->from == app::RewardsPanel::From::Cart) {
+        lotUi_.showCartItem(*lotLife_, *picked);
+    } else if (picked && picked->from != app::RewardsPanel::From::Inventory) {
+        lotUi_.showReward(*lotLife_, *picked);
+    }
+    if (picked && !picked->canHave) {
+        if (picked->from == app::RewardsPanel::From::Inventory) {
+            if (const auto made = lotLife_->inventoryTake(lotLife_->selected(), picked->guid, picked->stackPlace)) {
+                lotUi_.showInventoryItem(*lotLife_, *made, *picked);
+                buyHand_.takeOut(*lotLife_, *made, false, lotLife_->selected());
+                buyHand_.cancel(*lotLife_);
+            }
+        }
+    } else if (picked && lotUi_.inventoryHand() && picked->from == app::RewardsPanel::From::Career) {
         buyHand_.buyCareer(*lotLife_, picked->guid, lotLife_->selected());
         cursors_.show(buyHand_.carrying() ? app::Cursors::kHandHolding : app::Cursors::kArrow);
     } else if (picked && lotUi_.inventoryHand()) {
@@ -1143,7 +1170,9 @@ void Game::updateInventoryHand() {
     if (const auto history = lotUi_.takeInventoryHistoryClicked()) {
         undoHand(*history);
     }
-    lotUi_.setInventoryHistory(buyHand_.canUndo(), buyHand_.canRedo());
+    const bool cart = lotUi_.cartTab();
+    lotUi_.setInventoryHistory(!buildBuyBlocked_ && (cart ? lotLife_->cart().canUndo() : buyHand_.canUndo()),
+                               !buildBuyBlocked_ && (cart ? lotLife_->cart().canRedo() : buyHand_.canRedo()));
     if (lotUi_.inventoryHand() && lotUi_.rewardsInventoryTab()) {
         const std::uint32_t held = buyHand_.carrying() && !buyHand_.takingOut() && !buyHand_.buying() ? buyHand_.carried() : 0;
         if (held != inventoryOffer_) {

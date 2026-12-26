@@ -124,13 +124,20 @@ bool DescriptionBox::inText(const ts2::ui::Screen& screen, int x, int y) const {
            scroll_.hit(screen, x, y) == GameScrollBar::Part::None;
 }
 
-bool DescriptionBox::mouseDown(ts2::ui::Screen& screen, int x, int y, std::uint64_t ms, bool shift) {
-    if (box_ < 0 || !screen.visible(box_)) {
+bool DescriptionBox::barDown(ts2::ui::Screen& screen, int x, int y, std::uint64_t ms) {
+    if (box_ < 0 || !screen.visible(box_) || !scroll_.mouseDown(screen, x, y, ms)) {
         return false;
     }
-    if (scroll_.mouseDown(screen, x, y, ms)) {
-        followBar(screen);
+    followBar(screen);
+    return true;
+}
+
+bool DescriptionBox::mouseDown(ts2::ui::Screen& screen, int x, int y, std::uint64_t ms, bool shift) {
+    if (barDown(screen, x, y, ms)) {
         return true;
+    }
+    if (box_ < 0 || !screen.visible(box_)) {
+        return false;
     }
     if (!inText(screen, x, y)) {
         return false;

@@ -42,6 +42,7 @@
 #include "route_sources.hpp"
 #include "sim_loader.hpp"
 #include "sim/sewn_outfit.hpp"
+#include "sim/shopping_cart.hpp"
 
 #include <array>
 #include <deque>
@@ -308,6 +309,9 @@ public:
     bool inventoryPlaced(std::uint32_t object);
     // Undo took such an object back: its token is shown again (flag 4 cleared, flag 1 set).
     void inventoryUnplaced(std::uint32_t object);
+    void openCart(std::int16_t sim);
+    ts2::sim::ShoppingCart& cart() { return cart_; }
+    bool carriesPurchases(std::int16_t sim);
     // Whether a Sim may put `object` into its own inventory, with what its slots hold: none is a Sim,
     // and each passes its own "CT - Can Be Put In Personal Inventory" when it has one, then the global
     // "CT - Can Be Put In Personal Inventory Global Check", given the Sim's neighbor id.
@@ -826,7 +830,7 @@ public:
     };
     AppearanceHairs appearanceHairs(std::int16_t simId);
     // The hairs offered a Sim like `sim` in hair colour `tone` instead. With `onlyTone`, hairs of no
-    // colour of their own are left out.
+    // colour of their own are left out. With it and no tone, all but grey ones are offered.
     std::vector<ts2::scenegraph::Link> appearanceHairs(const AppearanceHairs& sim, const std::string& tone, bool onlyTone,
                                                        std::uint32_t category = 0x1);
     // The clothing bins' parts in the game's order.
@@ -1561,6 +1565,11 @@ private:
     };
     std::vector<MadeFromToken> madeFromTokens_;
     std::vector<MadeFromToken> putIntoInventory_;  // those inventoryPutIn() gave a new token since then
+    ts2::sim::ShoppingCart cart_;
+    std::int16_t cartBuyer_ = 0;
+    void closeCart();
+    void tellTakenFromCart(const ts2::sim::InventoryToken& token, std::int16_t place);
+    ts2::sim::Inventory* lotInventory();
     // Deletes an object whose token stays in the inventory, as inventoryCommit() does.
     void deleteInventoried(const MadeFromToken& from);
     // The object the hand holds as an archive lists it: the GUID it is archived by and its parts. None

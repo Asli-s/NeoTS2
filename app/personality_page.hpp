@@ -40,6 +40,7 @@ public:
         reputation_.tick();
         bio_.tick();
     }
+    void closeBio() { bio_.close(); }
     DescriptionBox* textBox() { return bio_.textBox(); }
     std::optional<std::pair<std::int16_t, std::string>> takeBioEdit() { return bio_.takeEdit(); }
 

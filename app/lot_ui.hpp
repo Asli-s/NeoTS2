@@ -251,12 +251,18 @@ public:
     Mode mode() const { return mode_; }
     bool liveMode() const { return mode_ == Mode::Live; }
     // Whether live mode's inventory and rewards panel is open, which gives the lot Buy mode's hand.
-    bool inventoryHand() const { return liveMode() && panel_.sub() == LivePanel::Sub::Rewards; }
-    // Whether the lot has Buy mode's hand: in Buy and Build mode, and in live mode's inventory panel.
-    bool handMode() const { return buyOrBuild() || inventoryHand(); }
+    // Selecting a pet hides the panel.
+    bool inventoryHand() const { return liveMode() && !petShown_ && panel_.sub() == LivePanel::Sub::Rewards; }
+    bool handMode() const { return buyOrBuild() || (inventoryHand() && buildBuyAllowed_); }
+    bool handOff() const { return inventoryHand() && (!buildBuyAllowed_ || panel_.cartTab()); }
     // A thumbnail of the inventory panel that was clicked, taken once.
     std::optional<RewardsPanel::Picked> takeRewardPicked() { return panel_.takeRewardPicked(); }
     bool rewardsInventoryTab() const { return panel_.rewardsInventoryTab(); }
+    bool cartTab() const { return inventoryHand() && panel_.cartTab(); }
+    bool takeRewardsTabChanged() { return panel_.rewards().takeTabChanged(); }
+    std::optional<std::size_t> takeCartRemoved() { return panel_.rewards().takeCartRemoved(); }
+    void selectNoReward() { panel_.rewards().selectNone(); }
+    void showCartItem(LotLife& life, const RewardsPanel::Picked& picked);
     void setInventoryHolding(bool holding) { panel_.setInventoryHolding(holding); }
     void inventoryItemPutDown() { panel_.inventoryItemPutDown(); }
     void inventoryItemSold() { panel_.inventoryItemSold(); }

@@ -29,6 +29,8 @@
 
 namespace app {
 
+namespace token_flag = ts2::sim::token_flag;
+
 std::int16_t LotLife::aspiration() {
     constexpr std::size_t kAspiration = 46;
     const auto* sim = sim_->world().find(sim_->globals()[ts2::sim::global::kSelectedPerson]);
@@ -37,6 +39,7 @@ std::int16_t LotLife::aspiration() {
 
 namespace {
 constexpr std::size_t kAspirationScore = 0xA0, kAgeDaysLeft = 0x5B, kAgeDuration = 0x9C;  // person data
+constexpr const char* kHandleDelete = "CT - Handle Delete For Personal Inventory";
 } // namespace
 
 ts2::sim::SimObject* LotLife::lotObject(std::uint32_t id) {
@@ -612,8 +615,91 @@ bool LotLife::spendRewardPoints(std::int16_t sim, std::uint32_t object, bool ref
     return true;
 }
 
+ts2::sim::Inventory* LotLife::lotInventory() {
+    auto& world = sim_->world();
+    const auto lot = world.lotNumber();
+    return lot ? world.inventory(ts2::sim::InventoryKind::Lot, *lot) : nullptr;
+}
+
+bool LotLife::carriesPurchases(std::int16_t sim) {
+    const auto* inventory = lotInventory();
+    const std::int16_t buyer = neighborId(sim);
+    return inventory != nullptr && buyer != 0 && !ts2::sim::ShoppingCart::carriedBy(*inventory, buyer).empty();
+}
+
+void LotLife::openCart(std::int16_t sim) {
+    const std::int16_t buyer = sim != 0 ? neighborId(sim) : std::int16_t{0};
+    if (buyer != cartBuyer_) {
+        closeCart();
+        cartBuyer_ = buyer;
+    }
+    if (const auto* inventory = buyer != 0 ? lotInventory() : nullptr) {
+        cart_.update(*inventory, buyer);
+    }
+}
+
+void LotLife::closeCart() {
+    auto& world = sim_->world();
+    for (const auto& token : cart_.close()) {
+        auto* inventory = lotInventory();
+        if (inventory == nullptr) {
+            break;
+        }
+        const auto at = std::ranges::find(inventory->singular, token);
+        if (at == inventory->singular.end() || (token->flags & token_flag::kDeleted) == 0) {
+            continue;
+        }
+        tellTakenFromCart(*token, static_cast<std::int16_t>(at - inventory->singular.begin()));
+        std::erase(inventory->singular, token);
+        if (token->value2 != 0) {
+            const std::int16_t owner = world.archiveOwner(ts2::sim::InventoryKind::Lot, *world.lotNumber());
+            world.deleteArchive(token->value2, owner);
+            world.takePendingArchive(token->value2, owner);
+        }
+    }
+    cartBuyer_ = 0;
+}
+
+// Runs the trees the item's object has for being taken out of a cart, which gets the token's first 8
+// values, and for being deleted from a Sim's inventory. A delete tree that takes a place isn't run: the
+// place counts in the lot's inventory, but the tree would write there in the buyer's own.
+void LotLife::tellTakenFromCart(const ts2::sim::InventoryToken& token, std::int16_t place) {
+    const auto* type = sim_->code().objectType(token.guid);
+    constexpr std::uint16_t kFirstOwnTree = 0x1000, kFirstSemiTree = 0x2000;
+    const auto removed = type != nullptr ? sim_->code().treeNamed(type->group, "CT - User Removed Item From Shopping Cart") : std::nullopt;
+    auto deleted = type != nullptr ? sim_->code().treeNamed(type->group, kHandleDelete) : std::nullopt;
+    const std::uint32_t group = !deleted ? 0 : *deleted >= kFirstSemiTree ? sim_->code().semiGlobalGroup(type->group) : *deleted >= kFirstOwnTree ? type->group : ts2::sim::kGlobalGroup;
+    if (const auto tree = deleted ? sim_->code().behavior(group, *deleted) : nullptr; tree == nullptr || tree->argCount != 0) {
+        deleted.reset();
+    }
+    if (!removed && !deleted) {
+        return;
+    }
+    auto& world = sim_->world();
+    const std::array<std::int16_t, 4> load{1, static_cast<std::int16_t>(ts2::sim::InventoryKind::Lot),
+                                           static_cast<std::int16_t>(world.lotNumber().value_or(0)), place};
+    const std::int16_t id = sim_->vm().objectFromToken(token.guid, token.value2, load);
+    auto* object = id != 0 ? world.findIncludingRemoved(id) : nullptr;
+    if (object == nullptr) {
+        return;
+    }
+    if (removed) {
+        std::array<std::int16_t, 8> values{};
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            values[i] = ts2::sim::propertyOf(token, i);
+        }
+        sim_->vm().runOnObjectNow(*object, object->group, *removed, object->id, values);
+    }
+    if (deleted) {
+        sim_->vm().runOnObjectNow(*object, object->group, *deleted, object->id, {});
+    }
+    if (!object->removed) {
+        handDrop(static_cast<std::uint32_t>(id));
+    }
+}
+
 void LotLife::inventoryCommit() {
-    constexpr std::uint16_t kDeleted = 0x4;
+    closeCart();
     auto& world = sim_->world();
     std::set<std::int16_t> owners;
     std::vector<MadeFromToken> away;
@@ -622,7 +708,7 @@ void LotLife::inventoryCommit() {
         owners.insert(made.neighbor);
         const auto* object = lotObject(made.object);
         const auto token = made.token.lock();
-        if (object != nullptr && (!token || (token->flags & kDeleted) == 0)) {
+        if (object != nullptr && (!token || (token->flags & token_flag::kDeleted) == 0)) {
             away.push_back(made);
         }
     }
@@ -638,7 +724,7 @@ void LotLife::inventoryCommit() {
     for (const std::int16_t owner : owners) {
         if (auto* inventory = world.inventory(ts2::sim::InventoryKind::Neighbor, owner)) {
             std::erase_if(inventory->singular, [&](const auto& t) {
-                if (!t || (t->flags & kDeleted) == 0) {
+                if (!t || (t->flags & token_flag::kDeleted) == 0) {
                     return false;
                 }
                 if (t->value2 != 0) {
@@ -660,21 +746,14 @@ void LotLife::inventoryCommit() {
 // gets the neighbor and the token's place in the inventory, counted from 1. An urnstone's notes that
 // the grave is on no lot and deletes it in a way that keeps its Sim. A plain delete unlinks the Sim.
 void LotLife::deleteInventoried(const MadeFromToken& from) {
-    constexpr const char* kHandleDelete = "CT - Handle Delete For Personal Inventory";
     auto& world = sim_->world();
-    auto& code = sim_->code();
     const auto token = from.token.lock();
     auto* object = world.findIncludingRemoved(static_cast<std::int16_t>(from.object));
     const auto* inventory = world.inventory(ts2::sim::InventoryKind::Neighbor, from.neighbor);
     if (object == nullptr) {
         return;
     }
-    std::optional<std::uint16_t> tree;
-    for (const std::uint32_t group : {object->group, code.semiGlobalGroup(object->group), ts2::sim::kGlobalGroup}) {
-        if (group != 0 && !tree) {
-            tree = code.behaviorByName(group, kHandleDelete);
-        }
-    }
+    const auto tree = sim_->code().treeNamed(object->group, kHandleDelete);
     if (tree && token && inventory != nullptr) {
         const auto at = std::ranges::find(inventory->singular, token);
         const std::array<std::int16_t, 4> args{from.neighbor, static_cast<std::int16_t>(at - inventory->singular.begin() + 1), 0, 0};
@@ -737,7 +816,7 @@ bool LotLife::hasInventoryToken(std::int16_t sim, std::uint32_t guid) {
     }
     for (const auto* list : {&inventory->singular, &inventory->counted}) {
         for (const auto& token : *list) {
-            if (token->guid == guid && (token->flags & 0x04) == 0 && token->category == 0) {
+            if (token->guid == guid && (token->flags & token_flag::kDeleted) == 0 && token->category == 0) {
                 return true;
             }
         }

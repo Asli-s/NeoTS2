@@ -22,6 +22,10 @@ public:
     // `button` is the window that opened it.
     void show(int button, const std::function<void(int popup)>& fill);
     void hide() { fade_.show(false); }
+    void close() {
+        fade_.show(false);
+        fade_.jump();
+    }
     bool shown() const { return fade_.shown(); }
     // The popup's root window, -1 before it is first shown.
     int window() const { return popup_; }

@@ -210,7 +210,19 @@ void Game::undoHand(bool redo) {
     if (!lotLife_ || plotStart_ || groundPaint_.held || sculptHeld_) {
         return;
     }
-    if (redo ? buyHand_.redo(*lotLife_) : buyHand_.undo(*lotLife_)) {
+    if (lotUi_.cartTab()) {
+        if (!buildBuyBlocked_) {
+            redo ? lotLife_->cart().redo() : lotLife_->cart().undo();
+            lotUi_.selectNoReward();
+        }
+        return;
+    }
+    const bool takingOut = buyHand_.takingOut();
+    const bool done = redo ? buyHand_.redo(*lotLife_) : buyHand_.undo(*lotLife_);
+    if (takingOut && !buyHand_.carrying()) {
+        cursors_.show(app::Cursors::kArrow);
+    }
+    if (done) {
         recutPending_ = true;
         if (audio_) {
             (void)audio_->playUi(redo ? "ui_redo" : "ui_undo");

@@ -1856,8 +1856,10 @@ std::vector<ts2::scenegraph::Link> LotLife::appearanceHairs(const AppearanceHair
     }
     const std::string own = ts2::scene::catalogGuid(tone);
     std::vector<ts2::scenegraph::Link> hairs;
+    const std::string grey = ts2::scene::catalogGuid("00000005-0000-0000-0000-000000000000");
+    const auto coloured = [&](const std::string& of) { return of.find_first_not_of("0-") != std::string::npos && of != grey; };
     for (const auto* part : ts2::scene::builderParts(clothing(), query)) {
-        if (!onlyTone || part->hairTone == own) {
+        if (!onlyTone || (tone.empty() ? coloured(part->hairTone) : part->hairTone == own)) {
             hairs.push_back(part->key);
         }
     }

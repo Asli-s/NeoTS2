@@ -488,6 +488,7 @@ std::string Game::saveLot(bool writeLot) {
     }
     // What the hand holds must not be saved.
     settleHand();
+    lotLife_->inventoryCommit();
     if (writeLot) {
         ts2::sim::endCutscene(lotLife_->simulation().world());  // its props must not be saved
     }

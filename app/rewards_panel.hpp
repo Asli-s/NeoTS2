@@ -36,11 +36,13 @@ public:
     };
     // What the panel shows of the selected Sim.
     struct Sim {
+        std::int16_t id = 0;
         std::int16_t aspiration = 0;  // its aspiration flag (person data 0x2E, as the aspiration meter reads it)
         bool careerTab = false;       // teens, adults and elders
         bool aspirationTab = false;   // everyone but babies
-        bool cartTab = false;         // a shopping token for the lot it is on
-        std::vector<Item> inventory;
+        bool canBuild = true;
+        bool cartTab = false;
+        std::vector<Item> inventory, cart;
         int points = 0;               // aspiration reward points
         std::vector<Item> aspirationRewards, careerRewards;
         // With Free Time: whether the lifetime aspiration tree is shown, and whether it has levels to spend.
@@ -52,9 +54,7 @@ public:
     void attach(ts2::ui::Screen& screen, int content);
     // Handles a click on one of the panel's own windows. Returns whether it was one.
     bool clicked(int window);
-    // A thumbnail that can be had was clicked: the object type it shows, and whether it is in the
-    // inventory or an aspiration reward. Taken once.
-    enum class From { Inventory, Aspiration, Career };
+    enum class From { Inventory, Aspiration, Career, Cart };
     struct Picked {
         From from = From::Inventory;
         std::uint32_t guid = 0;
@@ -76,6 +76,8 @@ public:
     // The inventory list's Delete button was clicked with an item selected, taken once. It does what
     // the Delete key does to what the hand holds.
     bool takeDeleteClicked() { return std::exchange(deleteClicked_, false); }
+    std::optional<std::size_t> takeCartRemoved() { return std::exchange(cartRemoved_, std::nullopt); }
+    void selectNone();
     // The lifetime aspiration tree button was clicked, taken once.
     bool takeTreeClicked() { return std::exchange(treeClicked_, false); }
     // The undo (false) or redo (true) arrow was clicked, taken once.
@@ -83,6 +85,8 @@ public:
     // Whether the history has a change to undo and one to redo, for the arrows.
     void setHistory(bool undo, bool redo);
     bool inventoryTab() const { return tab_ == kInventory; }
+    bool cartTab() const { return tab_ == kCart; }
+    bool takeTabChanged() { return std::exchange(tabChanged_, false); }
     // The inventory tab's offer to take the object the hand holds, in place of the list: its name
     // over the line telling how, and its picture. Another tab hides it too.
     void showAdd(const std::string& name, const ts2::tga::Pixels* picture);
@@ -104,6 +108,8 @@ public:
     void showStackItem(const StackPopup::Item& item, std::size_t place) { stack_.showItem(item, place); }
     void refillStackPopup(StackPopup::Item item, std::uint32_t guid, std::size_t count);
     void hideItemPopup();
+    void close();
+    void selectStack();
     void mouseAt(int x, int y);
     // Moves the popup on. Call it every frame.
     void tick();
@@ -128,6 +134,8 @@ private:
     void makeList(List& list, std::uint32_t group, bool expands, std::uint32_t thumbnailScript, std::uint32_t enabledMask,
                   std::uint32_t disabledMask);
     bool listClicked(List& list, int window);
+    List& openList();
+    int deleteButton(const List& list, std::size_t half) const;
     void fillItemPopup();
     std::optional<StackPopup::Anchor> popupAnchor() const;
     bool listShown() const;
@@ -142,11 +150,15 @@ private:
     int tab_ = kInventory;
     bool maximized_ = false;
     Sim sim_;
-    List inventory_, aspiration_, career_;
+    List inventory_, aspiration_, career_, cart_;
+    bool tabChanged_ = false;
+    std::optional<std::size_t> cartRemoved_;
     std::optional<Picked> picked_;
     // The list and item index of the thumbnail picked into the hand, if any.
     const List* selectedList_ = nullptr;
     int selected_ = -1;
+    int next_ = -1;
+    bool cannotHave_ = false;
     bool holding_ = false, handClicked_ = false, deleteClicked_ = false, treeClicked_ = false;
     std::optional<bool> historyClicked_;
     bool adding_ = false, addClicked_ = false;

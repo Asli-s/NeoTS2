@@ -51,6 +51,7 @@ public:
         hobbies_.tickPopup();
         personality_.tickPopups();
     }
+    void closeBio() { personality_.closeBio(); }
     // The bio popup's text box while it shows, for the mouse and the keyboard.
     DescriptionBox* textBox() { return personality_.textBox(); }
     bool takeMementos() { return memories_.takeMementos(); }

@@ -416,6 +416,8 @@ void LotUi::close() {
     dateWants_ = {};
     // The next lot's Sims can have the same object ids.
     panel_.forgetBarsSim();
+    panel_.closePopups();
+    petPanel_.closeBio();
     showHoodPanel(false);
     closeCollectionWindows();
 }
@@ -3355,7 +3357,44 @@ void LotUi::showInventoryItem(LotLife& life, std::uint32_t object, const Rewards
     if (const auto* picture = objectPicture(life, o->definition.guid(), kItemPictureSide)) {
         item.picture = *picture;
     }
-    panel_.rewards().startItemPopup(std::move(item), slot);
+    panel_.rewards().startItemPopup(std::move(item), picked.slot);
+}
+
+void LotUi::showCartItem(LotLife& life, const RewardsPanel::Picked& picked) {
+    constexpr std::uint32_t kClothes = 0x1085F757, kFood = 0x708F26ED, kPictureSide = 117;
+    constexpr std::uint16_t kTexts = 2000;
+    constexpr std::size_t kPriceHigh = 1, kPriceLow = 2, kOutfit = 10, kFirstPiece = 13, kPieceValues = 8;
+    static constexpr std::array<std::pair<int, std::size_t>, 5> kOutfitLines{{{2, 5}, {3, 7}, {4, 3}, {5, 4}, {11, 6}}};
+    constexpr std::size_t kOtherClothes = 2, kGroceries = 2;
+    const auto& items = life.cart().items();
+    if (!picked.stackPlace || *picked.stackPlace >= items.size()) {
+        return;
+    }
+    const auto& token = *items[*picked.stackPlace];
+    auto& code = life.simulation().code();
+    const auto* type = code.objectType(token.guid);
+    if (type == nullptr) {
+        return;
+    }
+    const auto line = [&](std::size_t at) { return code.catalogString(type->group, kTexts, at).value_or(""); };
+    const std::string price = fundsText(ts2::sim::propertyOf(token, kPriceHigh) * 10000 + ts2::sim::propertyOf(token, kPriceLow));
+    RewardsPanel::ItemPopup item;
+    if (token.guid == kClothes) {
+        const auto found = std::ranges::find(kOutfitLines, ts2::sim::propertyOf(token, kOutfit), [](const auto& o) { return o.first; });
+        const std::size_t pieces = (std::max(token.properties.size(), kFirstPiece) - kFirstPiece) / kPieceValues;
+        item.name = ts2::content::formatted(line(found != kOutfitLines.end() ? found->second : kOtherClothes), {std::to_string(pieces), price});
+        item.text = line(1);
+    } else if (token.guid == kFood) {
+        item.name = ts2::content::formatted(line(kGroceries), {price});
+        item.text = line(1);
+    } else {
+        item.name = life.objectName(token.guid);
+        item.text = life.objectDescription(token.guid);
+    }
+    if (const auto* picture = objectPicture(life, token.guid, kPictureSide)) {
+        item.picture = *picture;
+    }
+    panel_.rewards().startItemPopup(std::move(item), picked.slot);
 }
 
 RewardsPanel::Sim LotUi::rewardsOf(LotLife& life, std::int16_t sim) {
@@ -3372,6 +3411,14 @@ RewardsPanel::Sim LotUi::rewardsOf(LotLife& life, std::int16_t sim) {
     for (const auto& object : life.inventoryObjects(sim)) {
         rewards.inventory.push_back({sharpObjectPicture(life, object.guid, kSmallRewardPicture), object.count, true, 0, nullptr, object.guid});
     }
+    life.openCart(panel_.cartTab() ? sim : std::int16_t{0});
+    for (const auto& token : life.cart().items()) {
+        rewards.cart.push_back({sharpObjectPicture(life, token->guid, kSmallRewardPicture), 1, true, 0, nullptr, token->guid});
+    }
+    rewards.canBuild = buildBuyAllowed_;
+    rewards.careerTab = rewards.careerTab && buildBuyAllowed_;
+    rewards.aspirationTab = rewards.aspirationTab && buildBuyAllowed_;
+    rewards.cartTab = life.carriesPurchases(sim) || life.cart().canUndo();
 
     // The reward objects are the catalog's with OBJD field 0x28 bit 0x400 (aspiration) or 0x800
     // (career), cheapest first. Parts of larger objects aren't in the catalog.

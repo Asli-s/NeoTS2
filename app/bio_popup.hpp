@@ -33,6 +33,7 @@ public:
     // The bio as edited since the last call, with whose it is, once the player has changed it.
     std::optional<std::pair<std::int16_t, std::string>> takeEdit();
 
+    void close();
     void mouseAt(int x, int y) { popup_.mouseAt(x, y); }
     // Hides the popup once the mouse leaves it and its button, moves the fade on and takes the prompt
     // away once the box has the keyboard. Call it every frame.

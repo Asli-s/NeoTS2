@@ -51,6 +51,7 @@ public:
     // A left press at screen (x, y) at time `ms`, `shift` when Shift is held: on the bar, or in the
     // box (which then takes the keyboard). True when it was either.
     bool mouseDown(ts2::ui::Screen& screen, int x, int y, std::uint64_t ms, bool shift = false);
+    bool barDown(ts2::ui::Screen& screen, int x, int y, std::uint64_t ms);
     bool holdsMouse() const { return scroll_.holdsMouse() || selecting_; }
     // Every mouse move: drags a held thumb or the selection, otherwise updates which part of the bar
     // is under the mouse.

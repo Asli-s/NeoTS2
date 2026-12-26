@@ -60,6 +60,16 @@ std::vector<SimObject*> makeArchived(World& world, CodeSource& code, const Objec
     return made;
 }
 
+void takePictures(World& world, const archive::Record& record, std::uint32_t archive, std::int16_t owner) {
+    for (StoredPicture& stored : storedPictures(world, record, archive, owner)) {
+        if (stored.ofLot) {
+            world.showSavedLotPicture(stored.picture);
+        } else {
+            world.addLotPicture(std::move(stored.picture));
+        }
+    }
+}
+
 } // namespace
 
 // Restores the objects of the object archive `archive`, as the game does when a token that names an
@@ -120,6 +130,7 @@ std::int16_t Execution::restoreArchive(std::uint32_t archiveId, std::span<const 
     if (!record || record->objects.empty()) {
         return 0;
     }
+    takePictures(world(), *record, archiveId, owner);
     std::vector<std::vector<SimObject*>> objects;  // each archived object's parts, lead first
     std::map<std::int16_t, std::int16_t> newIds;   // saved id -> new id
     for (const archive::Object& archived : record->objects) {

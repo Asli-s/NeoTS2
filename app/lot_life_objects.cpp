@@ -1564,6 +1564,11 @@ std::optional<LotLife::ObjectPicture> LotLife::addModelPicture(ts2::scene::Scene
 
 std::optional<LotLife::ObjectPicture> LotLife::addStoredPicture(ts2::scene::Scene& scene, std::uint32_t archive, std::int16_t owner) {
     const auto stored = ts2::sim::storedObjects(sim_->world(), sim_->code(), archive, owner);
+    for (std::size_t i = 0; !stored.empty() && i < stored.front().pictures.size(); ++i) {
+        if (const auto& picture = stored.front().pictures[i].picture; !assets_.hasLotPicture(picture.name)) {
+            assets_.addLotPicture(picture);
+        }
+    }
     // Where each object's model stands, none for one that hangs in nothing drawn.
     std::vector<std::optional<ts2::scene::Transform>> places(stored.size());
     std::array<float, 3> low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f};

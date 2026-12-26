@@ -42,6 +42,13 @@ void BioPopup::show(int button, const Content& content) {
     });
 }
 
+void BioPopup::close() {
+    popup_.close();
+    if (box_.focused()) {
+        box_.unfocus(*screen_);
+    }
+}
+
 void BioPopup::tick() {
     popup_.tick();
     if (popup_.shown()) {

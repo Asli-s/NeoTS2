@@ -14,6 +14,7 @@
 #include "sim/ground_click.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/lot_value.hpp"
+#include "sim/shopping_cart.hpp"
 #include "formats/propset.hpp"
 #include "formats/qfs.hpp"
 #include "formats/reference_list.hpp"
@@ -6275,6 +6276,41 @@ void newHouseholdsTakeTheFirstFreeId() {
     CHECK(refused);
 }
 
+void shoppingCartGivesThingsBack() {
+    using ts2::sim::ShoppingCart;
+    ts2::sim::Inventory lot;
+    const auto add = [&](std::uint32_t guid, std::uint16_t flags, std::vector<std::int16_t> values) {
+        auto token = std::make_shared<ts2::sim::InventoryToken>();
+        token->guid = guid;
+        token->flags = flags;
+        token->properties = std::move(values);
+        lot.singular.push_back(token);
+        return token;
+    };
+    const auto first = add(1, 9, {7});
+    add(2, 9, {8});
+    add(3, 1, {7});
+    add(4, 11, {7});
+    add(5, 9, {});
+    const auto last = add(6, 9, {7});
+    ShoppingCart cart;
+    cart.update(lot, 7);
+    CHECK((cart.items() == std::vector{first, last}) && !cart.canUndo());
+    cart.remove(0);
+    CHECK((cart.items() == std::vector{last}) && (first->flags & 4) != 0 && ShoppingCart::carriedBy(lot, 7).size() == 1);
+    cart.undo();
+    cart.update(lot, 7);
+    CHECK((cart.items() == std::vector{last, first}) && first->flags == 9 && cart.canRedo() && !cart.canUndo());
+    cart.redo();
+    cart.undo();
+    cart.remove(0);
+    CHECK((cart.items() == std::vector{first}) && !cart.canRedo());
+    std::erase(lot.singular, first);
+    cart.update(lot, 7);
+    CHECK(cart.items().empty());
+    CHECK((cart.close() == std::vector{last}) && !cart.canUndo());
+}
+
 // A household's wardrobe takes its Sims' clothes once each, without hair and bare skin.
 void newHouseholdsBringTheirClothes() {
     using ts2::scenegraph::Link;
@@ -6518,5 +6554,6 @@ std::vector<Test> simulationTests() {
         {"households are checked before they are made", householdsAreCheckedBeforeTheyAreMade},
         {"new households take the first free id", newHouseholdsTakeTheFirstFreeId},
         {"new households bring their clothes", newHouseholdsBringTheirClothes},
+        {"a shopping cart gives things back", shoppingCartGivesThingsBack},
     };
 }

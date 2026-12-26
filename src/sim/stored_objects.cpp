@@ -1,5 +1,6 @@
 #include "sim/stored_objects.hpp"
 
+#include "formats/hash.hpp"
 #include "sim/code_source.hpp"
 #include "sim/lot_save.hpp"
 #include "sim/object_model.hpp"
@@ -134,6 +135,47 @@ std::vector<cobject::SavedBlend> storedShapes(const cobject::ObjectPart& scene) 
     return out;
 }
 
+std::vector<StoredPicture> storedPictures(const World& world, const archive::Record& record, std::uint32_t archive, std::int16_t owner) {
+    std::vector<StoredPicture> out;
+    std::optional<std::vector<archive::PictureCopy>> copies;
+    const auto copyOf = [&](const std::string& name, std::uint32_t type, std::uint32_t copied) {
+        const auto named = hash::scenegraphKey(name);
+        for (std::size_t i = 0; i < record.keys.size(); ++i) {
+            const archive::Key& key = record.keys[i];
+            const auto copy = std::ranges::find_if(*copies, [&](const auto& c) { return c.type == copied && c.key == i + 1; });
+            if (key.type == type && key.instance == named.instance && key.instanceHigh == named.instanceHigh && copy != copies->end()) {
+                return copy->bytes;
+            }
+        }
+        return std::vector<std::uint8_t>{};
+    };
+    const auto take = [&](const std::string& name) {
+        const auto known = [&](const StoredPicture& p) { return p.picture.name == name; };
+        if (name.empty() || std::ranges::any_of(out, known) || std::ranges::find(world.lotPictures(), name, &content::LotPicture::name) != world.lotPictures().end()) {
+            return;
+        }
+        if (auto own = world.savedLotPicture(name)) {
+            out.push_back({std::move(*own), true});
+            return;
+        }
+        if (!copies) {
+            const World::PendingArchive* pending = world.findPendingArchive(archive, owner);
+            copies = pending != nullptr ? pending->pictures : world.archivePictures(archive, owner);
+        }
+        content::LotPicture picture{name, copyOf(name + "_txmt", archive::kMaterialKey, archive::kMaterialCopy),
+                                    copyOf(name + "_txtr", archive::kTextureKey, archive::kTextureCopy)};
+        if (!picture.material.empty() && !picture.texture.empty()) {
+            out.push_back({std::move(picture), false});
+        }
+    };
+    for (const archive::Object& object : record.objects) {
+        for (const MaterialChange& shown : storedMaterials(object)) {
+            take(std::string(content::lotPictureName(shown.material)));
+        }
+    }
+    return out;
+}
+
 std::vector<StoredObject> storedObjects(const World& world, CodeSource& code, std::uint32_t archive, std::int16_t owner) {
     std::vector<StoredObject> out;
     std::vector<std::int16_t> holders;
@@ -157,6 +199,9 @@ std::vector<StoredObject> storedObjects(const World& world, CodeSource& code, st
                 if (!object.parts.empty()) {
                     add(fromRecord(object), object.parts.front().state.data);
                 }
+            }
+            if (!out.empty()) {
+                out.front().pictures = storedPictures(world, *record, archive, owner);
             }
         }
     }

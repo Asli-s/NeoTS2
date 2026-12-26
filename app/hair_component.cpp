@@ -99,8 +99,12 @@ const std::optional<ts2::scenegraph::Link>& HairComponent::openSlot() const {
     return slots_[static_cast<std::size_t>(std::countr_zero(outfit_))];
 }
 
+std::vector<ts2::scenegraph::Link> HairComponent::customHairs() const {
+    return source_.hairsOf ? source_.hairsOf(source_.elder ? "" : kOtherTone, true, outfit_) : std::vector<ts2::scenegraph::Link>{};
+}
+
 void HairComponent::listHairs() {
-    customHairs_ = source_.hairsOf ? source_.hairsOf(kOtherTone, true, outfit_) : std::vector<ts2::scenegraph::Link>{};
+    customHairs_ = customHairs();
     hairs_ = customShown_ ? customHairs_ : source_.hairsOf ? source_.hairsOf(tone_, false, outfit_) : std::vector<ts2::scenegraph::Link>{};
 }
 
@@ -116,6 +120,7 @@ void HairComponent::openOutfit(ts2::ui::Screen& screen, std::uint32_t category) 
         const std::size_t before = hairs_.size();
         listHairs();
         first_ = hairs_.size() == before ? first_ : 0;
+        showSwatches(screen);
         showPage(screen);
     }
 }
@@ -130,18 +135,20 @@ void HairComponent::setHairs(ts2::ui::Screen& screen, const std::string& tone, c
     workingTone_ = tone;
     slots_ = slots;
     pictures_.clear();
-    customHairs_ = source_.hairsOf ? source_.hairsOf(kOtherTone, true, outfit_) : std::vector<ts2::scenegraph::Link>{};
+    customHairs_ = customHairs();
     if (component_ >= 0) {
         if (const int custom = screen.find(component_, kCustomSwatch); custom >= 0) {
             screen.setEnabled(custom, !customHairs_.empty());
         }
         showOutfits(screen);
+        showSwatches(screen);
     }
     const auto own = ts2::scene::catalogGuid(tone);
     const bool swatched =
         std::any_of(std::begin(kSwatches), std::end(kSwatches), [&](const auto& s) { return ts2::scene::catalogGuid(s.second) == own; });
     pickColour(screen, tone);
-    if (!swatched && !customHairs_.empty()) {
+    const bool swatches = component_ >= 0 && std::ranges::any_of(kSwatches, [&](const auto& s) { return screen.find(component_, s.first) >= 0; });
+    if (swatches && swatchOf(screen, tone) == 0 && !customHairs_.empty()) {
         pickCustom(screen);
     }
 }

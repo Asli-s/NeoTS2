@@ -58,6 +58,10 @@ public:
     void setAspirationBars(int sim, int aspirationScore, int lifetimeHappiness, int influence, int influenceLevel, std::uint64_t nowMs) {
         aspirationBars_.show(sim, aspirationScore, lifetimeHappiness, influence, influenceLevel, nowMs);
     }
+    void closePopups() {
+        rewards_.close();
+        simology_.closeBio();
+    }
     void forgetBarsSim() { aspirationBars_.forgetSim(); }
     // The sounds to play since the last call, empty for none.
     std::array<std::string, 2> takeSounds() { return {aspirationBars_.takeSound(), std::exchange(glowSound_, {})}; }
@@ -89,6 +93,7 @@ public:
     void setRewards(const RewardsPanel::Sim& sim) { rewards_.show(sim); }
     std::optional<RewardsPanel::Picked> takeRewardPicked() { return rewards_.takePicked(); }
     bool rewardsInventoryTab() const { return rewards_.inventoryTab(); }
+    bool cartTab() const { return sub_ == Sub::Rewards && rewards_.cartTab(); }
     void setInventoryHolding(bool holding) { rewards_.setHolding(holding); }
     void inventoryItemPutDown() { rewards_.itemPutDown(); }
     void inventoryItemSold() { rewards_.itemSold(); }
