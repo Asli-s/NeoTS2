@@ -4,6 +4,7 @@
 
 #include "diag/log.hpp"
 #include "formats/bcon.hpp"
+#include "formats/fwav.hpp"
 #include "formats/glob.hpp"
 #include "formats/hash.hpp"
 #include "formats/image.hpp"
@@ -537,6 +538,18 @@ std::optional<std::string> IndexCodeSource::dataName(std::uint32_t group, std::u
 std::optional<std::string> IndexCodeSource::stringDescription(std::uint32_t group, std::uint16_t instance, std::size_t index) {
     const auto& values = strings(types::kStringTable, group, instance, Texts::Descriptions);
     return index < values.size() ? std::optional<std::string>(values[index]) : std::nullopt;
+}
+
+std::optional<std::string> IndexCodeSource::soundFile(std::uint32_t group, std::uint16_t instance) {
+    const auto [it, isNew] = soundFiles_.try_emplace(groupInstance(group, instance));
+    if (const auto* r = isNew ? index_.find({types::kSoundName, group, instance, 0}) : nullptr) {
+        try {
+            it->second = fwav::soundName(index_.read(*r));
+        } catch (const std::exception& ex) {
+            diag::warning(std::format("sound name 0x{:08X} 0x{:04X} can't be read: {}", group, instance, ex.what()));
+        }
+    }
+    return it->second;
 }
 
 std::optional<std::string> IndexCodeSource::catalogString(std::uint32_t group, std::uint16_t instance, std::size_t index) {

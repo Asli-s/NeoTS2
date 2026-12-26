@@ -9,6 +9,7 @@
 #include "sim/shop_prices.hpp"
 #include "sim/sim_kinds.hpp"
 #include "sim/simulator_ids.hpp"
+#include "sim/sound_words.hpp"
 #include "sim/synth_songs.hpp"
 #include "sim/tile_objects.hpp"
 #include "sim/vm_execution.hpp"
@@ -377,9 +378,10 @@ std::optional<bool> Execution::takePicture(World::SnapshotRequest request, Frame
 // Operands:
 //   bytes 0-1   sound: entry of string table 0x4132, of my tree's own code (0-9999), the global
 //               code (10000-19999) or the semi-global code (20000 and up). Negative: the table is
-//               that of -id, the entry the variable in bytes 6, 7-8
+//               that of -id, the entry the variable in bytes 6, 7-8. An FWAV with the entry's number
+//               names the sound when the table has no such entry
 //   byte 4      flags: 0x02 the stack object is the source (unless the byte is 0xFF), 0x40 stop
-// Hidden objects (object data 0x22 bit 0x02) and Sims off the lot make no sound. Always true.
+// Muted objects (see soundMuted) and Sims off the lot make no sound. Always true.
 bool Execution::soundEvent(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     const auto id = static_cast<std::int16_t>(o[0] | o[1] << 8);
@@ -391,7 +393,10 @@ bool Execution::soundEvent(const bhav::Instruction& in, Frame& f) {
     if (!events || index < 0) {
         return true;
     }
-    const auto name = code_.dataName(group, kSoundNameTable, static_cast<std::size_t>(index));
+    auto name = code_.dataName(group, kSoundNameTable, static_cast<std::size_t>(index));
+    if (!name) {
+        name = code_.soundFile(group, static_cast<std::uint16_t>(index));
+    }
     if (!name || name->empty()) {
         return true;
     }
@@ -400,7 +405,7 @@ bool Execution::soundEvent(const bhav::Instruction& in, Frame& f) {
         source = me().id;
     }
     if (const SimObject* object = world().find(source)) {
-        if ((object->data[kHiddenFlags] & 0x02) || (object->isPerson() && object->x == kOffLot)) {
+        if (soundMuted(*object, *name) || (object->isPerson() && object->x == kOffLot)) {
             return true;
         }
     }

@@ -250,6 +250,11 @@ public:
     void addStrings(std::uint32_t group, std::uint16_t instance, std::vector<std::string> values) {
         strings_[{group, instance}] = std::move(values);
     }
+    std::map<std::pair<std::uint32_t, std::uint16_t>, std::string> soundFiles;
+    std::optional<std::string> soundFile(std::uint32_t group, std::uint16_t instance) override {
+        const auto it = soundFiles.find({group, instance});
+        return it != soundFiles.end() ? std::optional(it->second) : std::nullopt;
+    }
     void addStringDescriptions(std::uint32_t group, std::uint16_t instance, std::vector<std::string> values) {
         descriptions_[{group, instance}] = std::move(values);
     }

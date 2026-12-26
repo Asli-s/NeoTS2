@@ -30,6 +30,13 @@ std::optional<std::string> word(CodeSource& code, Giver from, std::size_t entry)
 
 } // namespace
 
+bool soundMuted(const SimObject& object, std::string_view sound) {
+    constexpr std::size_t kHiddenFlags = 0x22;
+    constexpr int kNoSounds = 0x02, kNoVoice = 0x10;
+    const int flags = object.data[kHiddenFlags];
+    return (flags & kNoSounds) != 0 || ((flags & kNoVoice) != 0 && sound.starts_with("vox"));
+}
+
 SoundWords soundWords(const World& world, CodeSource& code, const SimObject& object) {
     constexpr std::size_t kContainer = 2;
     SoundWords words;

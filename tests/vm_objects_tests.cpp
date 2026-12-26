@@ -4521,7 +4521,11 @@ void soundEventNamesTheSoundAndItsSource() {
     MemoryCodeSource code;
     code.addStrings(kObjectGroup, 0x4132, {"own_a", "own_b"});
     code.addStrings(ts2::sim::kGlobalGroup, 0x4132, {"", "global_b"});
-    code.addStrings(kSemiGroup, 0x4132, {"semi_a"});
+    code.addStrings(kSemiGroup, 0x4132, {"semi_a", "vox_semi"});
+    const auto addSoundFile = [&](std::uint32_t group, std::uint16_t instance, const char* name) { code.soundFiles[{group, instance}] = name; };
+    addSoundFile(kObjectGroup, 0, "file_a");
+    addSoundFile(kObjectGroup, 4, "file_e");
+    addSoundFile(ts2::sim::kGlobalGroup, 0, "file_blank");
     SmallWorld w;
     std::vector<ts2::sim::SoundEvent> heard;
     w.world.setSoundEvents([&](const ts2::sim::SoundEvent& e) { heard.push_back(e); });
@@ -4547,6 +4551,15 @@ void soundEventNamesTheSoundAndItsSource() {
     heard.clear();
     w.world.find(3)->data[0x22] = 0x02;                                    // hidden: silent
     CHECK(run(soundEvent(1, 0x02)) == Outcome::True && heard.empty());
+    w.world.find(3)->data[0x22] = 0x10;
+    CHECK(run(soundEvent(20001, 0x02)) == Outcome::True && heard.empty());
+    CHECK(run(soundEvent(20000, 0x02)) == Outcome::True && heard.size() == 1);
+    heard.clear();
+    w.world.find(3)->data[0x22] = 0;
+    CHECK(run(soundEvent(20001, 0x02)) == Outcome::True && heard.size() == 1);
+    CHECK(run(soundEvent(4, 0x02)) == Outcome::True && heard.size() == 2 && heard.back().name == "file_e");
+    CHECK(run(soundEvent(0, 0x02)) == Outcome::True && heard.size() == 3 && heard.back().name == "own_a");
+    heard.clear();
     w.controller->thread.stackObjectId = 5;                                // a Sim off the lot: silent
     CHECK(run(soundEvent(1, 0x02)) == Outcome::True && heard.empty());
 }

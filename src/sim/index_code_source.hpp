@@ -56,6 +56,7 @@ public:
                                       std::size_t index) override;
     [[nodiscard]] std::optional<std::string> dataName(std::uint32_t group, std::uint16_t instance, std::size_t index) override;
     [[nodiscard]] std::optional<std::string> stringDescription(std::uint32_t group, std::uint16_t instance, std::size_t index) override;
+    [[nodiscard]] std::optional<std::string> soundFile(std::uint32_t group, std::uint16_t instance) override;
     [[nodiscard]] std::optional<std::string> catalogString(std::uint32_t group, std::uint16_t instance, std::size_t index) override;
     [[nodiscard]] std::optional<tga::Pixels> image(std::uint32_t group, std::uint32_t instance, std::uint32_t maxSide) override;
     [[nodiscard]] std::optional<std::string> interactionString(std::uint32_t group, std::uint16_t instance,
@@ -127,6 +128,7 @@ private:
     const std::vector<std::string>& strings(std::uint32_t type, std::uint32_t group, std::uint16_t instance, Texts texts = Texts::Shown);
     // Each table's texts, by (type, group, instance, which texts).
     std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint16_t, Texts>, std::vector<std::string>> strings_;
+    std::map<std::uint64_t, std::optional<std::string>> soundFiles_;
     std::map<std::uint32_t, std::optional<std::map<std::string, std::string>>> ageData_;
     std::unordered_map<std::uint32_t, std::unordered_map<std::string, std::uint16_t>> behaviorNames_;
     bool behaviorNamesLoaded_ = false;

@@ -30,6 +30,7 @@
 #include "formats/binary_writer.hpp"
 #include "formats/sdsc.hpp"
 #include "formats/fami.hpp"
+#include "formats/fwav.hpp"
 #include "formats/famt.hpp"
 #include "formats/ngbh.hpp"
 #include "formats/swaf.hpp"
@@ -1187,6 +1188,18 @@ void constantTablesCountInFifteenBits() {
     }
     const auto c = ts2::bcon::parse(data);
     CHECK(c.values.size() == count && c.values[299] == 299 - 256 && c.flags == 0x80);
+}
+
+void soundFilesNameOneSound() {
+    std::vector<std::uint8_t> data(64, 0);
+    CHECK(ts2::fwav::soundName(data).empty());
+    for (const char c : std::string("bell")) data.push_back(static_cast<std::uint8_t>(c));
+    CHECK(ts2::fwav::soundName(data) == "bell");
+    data.push_back(0);
+    data.push_back('x');
+    CHECK(ts2::fwav::soundName(data) == "bell");
+    data.assign(5000, 'y');
+    CHECK(ts2::fwav::soundName(data).size() == 255);
 }
 
 // A tuning list (FCNS): named floats, each with a byte after it. Autonomy reads its values by name
@@ -2934,6 +2947,39 @@ void packageImagesWriteBackExactly() {
     CHECK(ts2::dbpf::Package{std::span<const std::uint8_t>(bytes)}.entries().size() == 1);
 }
 
+void keptPackageBytesServeEarlierReaders() {
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "neots2-kept-bytes-test.package";
+    const auto body = [](std::uint8_t length) { return std::vector<std::uint8_t>(length, length); };
+    const auto write = [&](std::uint8_t length) {
+        ts2::dbpf::PackageImage image;
+        image.resources.push_back(ts2::dbpf::storeResource({1, 2, 3, 0}, body(length)));
+        image.dataOrder = {0};
+        const auto bytes = ts2::dbpf::writeImage(image);
+        std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    const auto holds = [&](ts2::dbpf::Package& package, std::uint8_t length) { return package.read(package.entries().at(0)) == body(length); };
+    write(5);
+    ts2::dbpf::Package first{file};
+    ts2::dbpf::Package::keepBytes(file);
+    write(6);
+    ts2::dbpf::Package::keepBytes(file);
+    write(7);
+    ts2::dbpf::Package second{file};
+    CHECK(holds(first, 5) && holds(second, 7));
+    second.close();
+    ts2::dbpf::Package::keepBytes(file);
+    fs::remove(file);
+    CHECK(holds(first, 5) && holds(second, 7));
+    bool keptAgain = true;
+    try {
+        ts2::dbpf::Package::keepBytes(file);
+    } catch (const std::runtime_error&) {
+        keptAgain = false;
+    }
+    CHECK(keptAgain);
+}
+
 // Broken images are refused, and a written package that differs from its image fails the check.
 void packageImagesRefuseMistakes() {
     auto refused = [](auto&& action) {
@@ -4280,6 +4326,7 @@ std::vector<Test> formatTests() {
         {"QFS round-trips any data", qfsRoundTripsAnyData},
         {"resources are stored as the game stores them", resourcesAreStoredAsTheGameStoresThem},
         {"package images write back exactly", packageImagesWriteBackExactly},
+        {"kept package bytes serve earlier readers", keptPackageBytesServeEarlierReaders},
         {"package images refuse mistakes", packageImagesRefuseMistakes},
         {"a 3D array refuses element indexes past the element", array3dRefusesElementIndexesPastTheElement},
         {"effect detail follows zoom levels", effectDetailFollowsZoomLevels},
@@ -4345,6 +4392,7 @@ std::vector<Test> formatTests() {
         {"family ties are read per Sim", familyTiesAreReadPerSim},
         {"Constant tables count in fifteen bits", constantTablesCountInFifteenBits},
         {"cutscenes name their camera and actors", cutscenesNameTheirCameraAndActors},
+        {"an FWAV names one sound", soundFilesNameOneSound},
         {"tuning lists read named values", tuningListsReadNamedValues},
         {"saved object reads playing animations", savedObjectReadsPlayingAnimations},
         {"simulator state reads the random state", simulatorStateReadsTheRandomState},

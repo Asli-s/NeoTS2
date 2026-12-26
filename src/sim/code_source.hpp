@@ -63,6 +63,7 @@ public:
     }
     // The US English description of that entry, if any.
     [[nodiscard]] virtual std::optional<std::string> stringDescription(std::uint32_t, std::uint16_t, std::size_t) { return std::nullopt; }
+    [[nodiscard]] virtual std::optional<std::string> soundFile(std::uint32_t, std::uint16_t) { return std::nullopt; }
     // Picture `instance` (an image resource) in `group`, as the game's thumbnail service shows an
     // object (a career's icon is instance 1), nullopt when there is none or it can't be read. At most
     // `maxSide` pixels a side.

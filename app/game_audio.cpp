@@ -18,7 +18,6 @@ namespace app {
 
 namespace {
 
-constexpr std::size_t kHiddenFlags = 0x22;  // object data 0x22, bit 0x02 silences the object
 constexpr std::size_t kRoom = 0x1D;         // object data 0x1D, the room the object is in
 
 // What the name modifiers read from the event's object. `shoe` is the shoe a Sim wears, 0 for none.
@@ -151,7 +150,7 @@ void Game::onAnimationSound(std::int16_t object, const std::string& name) {
         return;
     }
     if (const ts2::sim::SimObject* found = lotLife_->simulation().world().find(object);
-        found != nullptr && (found->data[kHiddenFlags] & 0x02) != 0) {
+        found != nullptr && ts2::sim::soundMuted(*found, name)) {
         return;
     }
     onSoundEvent({name, object, false});

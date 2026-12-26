@@ -350,7 +350,6 @@ constexpr int kWindowObjectType = 9;          // OBJD type
 constexpr std::uint16_t kSoundNameTable = 0x4132;
 constexpr std::uint8_t kSoundFromStackObject = 0x02;  // byte 4
 constexpr std::uint8_t kSoundStop = 0x40;
-constexpr std::size_t kHiddenFlags = 0x22;            // object data, bit 0x02 silences the object (see modelHidden for its model)
 constexpr std::uint16_t kMaterialNameTable = 0x88;
 constexpr std::uint16_t kMeshGroupNameTable = 0x87;
 // Change Material flags (byte 2).
@@ -1073,6 +1072,7 @@ public:
     struct TokenPicture {
         std::int16_t neighbor = 0;
         std::uint32_t objectType = 0;
+        bool named = false;
     };
     TokenPicture pictureOf(const SimObject& object);
     std::string expandTokens(std::string text, Frame& f, TokenPicture& picture);
