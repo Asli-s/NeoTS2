@@ -2306,6 +2306,36 @@ void movedPartsFollow() {
     CHECK(lead.x == ts2::sim::kOffLot && lead.y == ts2::sim::kOffLot && corner.x == at(1.5f) && corner.y == at(0.5f));
 }
 
+void leavingTheLotTakesEveryPart() {
+    constexpr std::size_t kRoomField = 0x1D;
+    ts2::sim::World world;
+    auto part = [&](std::uint32_t guid, std::uint16_t subIndex) -> ts2::sim::SimObject& {
+        auto d = typed(guid);
+        d.fields[ts2::objd::field::kMultiTileMasterId] = 3;
+        d.fields[ts2::objd::field::kMultiTileSubIndex] = subIndex;
+        return world.create(kObjectGroup, d);
+    };
+    auto& lead = part(0x0B000001, 0);
+    auto& side = part(0x0B000002, 1);
+    auto& other = part(0x0B000003, 0);
+    auto& single = world.create(kObjectGroup, typed(0x0B000004));
+    lead.data[ts2::sim::kLeadTileField] = side.data[ts2::sim::kLeadTileField] = lead.id;
+    other.data[ts2::sim::kLeadTileField] = other.id;
+    constexpr std::int32_t kSpot = 5 * 65536 + 32768;
+    for (auto* o : {&lead, &other, &single}) {
+        ts2::sim::snapTo(world, *o, {kSpot, kSpot, 1, std::int16_t{2}});
+    }
+    for (auto* o : {&lead, &side, &other, &single}) {
+        o->data[kRoomField] = 4;
+    }
+    const auto away = [&](const ts2::sim::SimObject& o) { return o.x == ts2::sim::kOffLot && !o.tile && o.data[kRoomField] == -1; };
+    ts2::sim::leaveLot(world, lead);
+    CHECK(away(lead) && away(side) && lead.data[1] == 2);
+    CHECK(other.x == kSpot && other.data[kRoomField] == 4 && single.x == kSpot && single.data[kRoomField] == 4);
+    ts2::sim::leaveLot(world, single);
+    CHECK(away(single) && other.x == kSpot);
+}
+
 void snappedCarsTakeTheirPassengers() {
     ts2::sim::World world;
     auto& car = world.create(kObjectGroup, typed(0x0B000001), 2);
@@ -8780,6 +8810,7 @@ std::vector<Test> vmObjectTests() {
         {"Create Object makes a multi-tile object's parts", createObjectMakesAMultiTileObjectsParts},
         {"Create Object places a multi-tile object", createObjectPlacesAMultiTileObject},
         {"a moved multi-tile part takes the others with it", movedPartsFollow},
+        {"leaving the lot takes every part of an object", leavingTheLotTakesEveryPart},
         {"Snap tests every part of a multi-tile object at its spot", snapTestsEveryPartAtItsSpot},
         {"the placement test keeps the lot's far edge on the lot", placementTestKeepsTheFarEdgeOnTheLot},
         {"Snap stops only at covered walls crossed slantwise", snapStopsOnlyAtCoveredWallsCrossedSlantwise},

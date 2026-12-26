@@ -58,6 +58,9 @@ SnapRefusal snapRefusal(const World& world, const SimObject& object, const SnapT
 // Moves `object` to `target`. Its footprint is marked as changed. What sits in its slots and the
 // other parts of a multi-tile object move with it (see moveContents and moveParts).
 void snapTo(World& world, SimObject& object, const SnapTarget& target);
+// Takes `object` out of the world with its other parts and what sits in its slots. It is in no room
+// then (object data 0x1D -1).
+void leaveLot(World& world, SimObject& object);
 
 // Puts what sits in `container`'s slots, and what sits in theirs, at the container's place and
 // level, as the game keeps a passenger at its car's place while the car drives.

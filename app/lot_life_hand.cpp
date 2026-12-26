@@ -397,6 +397,14 @@ void LotLife::handMove(std::uint32_t object, const HandSpot& spot) {
     settleLeft();
 }
 
+void LotLife::handLeaveLot(std::uint32_t object) {
+    if (auto* o = lotObject(object)) {
+        const auto left = sim_->leavingSpot(handGroup(object));
+        ts2::sim::leaveLot(sim_->world(), *o);
+        sim_->cameToSpot({}, left);
+    }
+}
+
 void LotLife::handUserPlacement(std::uint32_t object) {
     constexpr std::uint16_t kUserPlacement = 11;  // OBJf entry
     if (lotObject(object) != nullptr) {

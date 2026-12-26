@@ -240,6 +240,20 @@ void snapTo(World& world, SimObject& object, const SnapTarget& target) {
     moveParts(world, object);
 }
 
+void leaveLot(World& world, SimObject& object) {
+    constexpr std::size_t kRoomField = 0x1D;
+    snapTo(world, object, SnapTarget{kOffLot, kOffLot, object.level, std::nullopt, false, false});
+    const std::int16_t lead = object.data[kLeadTileField];
+    const bool isPart = object.definition.field(objd::field::kMultiTileMasterId) != 0 && lead > 0;
+    world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](SimObject& o) {
+        if (o.id == object.id || (isPart && o.data[kLeadTileField] == lead && o.definition.field(objd::field::kMultiTileMasterId) != 0)) {
+            o.data[kRoomField] = -1;
+            world.updateRoom(o);
+        }
+        return false;
+    });
+}
+
 void moveContents(World& world, const SimObject& container, int depth) {
     constexpr int kDepthLimit = 8;  // slots inside slots, and a broken save can make a loop
     if (depth >= kDepthLimit) {

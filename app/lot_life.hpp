@@ -492,6 +492,8 @@ public:
     bool handDeletable(std::uint32_t object);
     // Moves `object` to `spot`, with what sits in its slots.
     void handMove(std::uint32_t object, const HandSpot& spot);
+    // Takes `object` out of the world, where the game keeps what the hand holds until a spot fits.
+    void handLeaveLot(std::uint32_t object);
     // Runs the User Placement function (OBJf entry 11) of `object`, or of its lead for a part of a
     // multi-tile object. Connecting columns join their neighbours there.
     void handUserPlacement(std::uint32_t object);

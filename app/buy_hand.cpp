@@ -238,6 +238,9 @@ void BuyHand::place(LotLife& lot, const LotLife::HandSpot& spot, const LotLife::
     }
     const bool whileCarried = lot.handUserPlacementWhileCarried(carried_);
     if (whileCarried) {
+        // A refused object is only drawn at its last spot. A garage door's script would judge that spot
+        // for its driveway instead of letting the new one be tried.
+        lot.handLeaveLot(carried_);
         lot.handUserPlacement(carried_);
     }
     auto refusal = lot.handPlaceRefusal(carried_, spot);
