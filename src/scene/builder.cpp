@@ -3,6 +3,7 @@
 #include "diag/log.hpp"
 #include "scene/composite_blocks.hpp"
 #include "scene/parallel.hpp"
+#include "scene/model_detail.hpp"
 #include "scene/sim_subdivide.hpp"
 #include "scene/texture_blend.hpp"
 
@@ -1812,6 +1813,7 @@ bool skinData(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group
     }
     p.joints.assign(vertices * 4, 255);
     p.weights.assign(vertices * 4, 0.0f);
+    const bool firstJointOnly = modelDetail().firstJointOnly;
     for (std::size_t v = 0; v < vertices; ++v) {
         float used = 0, left = 1;
         for (std::size_t k = 0; k < 4; ++k) {
@@ -1824,6 +1826,9 @@ bool skinData(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group
             p.joints[v * 4 + k] = static_cast<std::uint8_t>(entries[b]);
             p.weights[v * 4 + k] = w;
             used += w;
+            if (firstJointOnly) {
+                break;
+            }
         }
         if (used > 0) {
             for (std::size_t k = 0; k < 4; ++k) {
@@ -1872,23 +1877,12 @@ std::optional<std::pair<std::array<float, 3>, std::array<float, 3>>> SceneBuilde
     std::array<float, 3> low{kHuge, kHuge, kHuge}, high{-kHuge, -kHuge, -kHuge};
     for (const auto& placed : model->shapes) {
         const sg::Shape& shape = placed.shape;
-        std::uint32_t detail = UINT32_MAX;
-        for (std::size_t i = 0; i < shape.geometryNodes.size(); ++i) {
-            detail = std::min(detail, i < shape.detailLevels.size() ? shape.detailLevels[i] : 0u);
-        }
-        for (std::size_t item = 0; item < shape.geometryNodes.size(); ++item) {
-            if ((item < shape.detailLevels.size() ? shape.detailLevels[item] : 0u) != detail) {
-                continue;
-            }
-            const auto data = readShapeMesh(shape, item, name, nullptr);
-            if (!data) {
-                continue;
-            }
-            for (const auto& group : data->groups) {
-                if (group.link >= data->links.size()) {
+        for (const auto& [item, data] : drawnMeshes(shape, name, nullptr)) {
+            for (const auto& group : data.groups) {
+                if (group.link >= data.links.size()) {
                     continue;
                 }
-                const auto positions = sg::vertexFloats(*data, data->links[group.link], sg::kPositions);
+                const auto positions = sg::vertexFloats(data, data.links[group.link], sg::kPositions);
                 for (std::size_t v = 0; v + 2 < positions.size(); v += 3) {
                     float p[3] = {positions[v], positions[v + 1], positions[v + 2]};
                     placed.place.apply(p, true);
@@ -1921,34 +1915,27 @@ int SceneBuilder::buildModel(const std::string& name, const std::vector<sg::Mate
     for (const auto& placed : model->shapes) {
         bool picked = false;  // the game tests one mesh per shape, its first
         const sg::Shape& shape = placed.shape;
-        // With object detail on High the game draws level of detail 0, or the next one a shape has
-        // (LODConfig.txt, Graphics Rules "lodOverride 0").
-        std::uint32_t detail = UINT32_MAX;
-        for (std::size_t i = 0; i < shape.geometryNodes.size(); ++i) {
-            detail = std::min(detail, i < shape.detailLevels.size() ? shape.detailLevels[i] : 0u);
-        }
-        for (std::size_t item = 0; item < shape.geometryNodes.size(); ++item) {
-            if ((item < shape.detailLevels.size() ? shape.detailLevels[item] : 0u) != detail) {
-                continue;
-            }
+        for (const auto& [item, data] : drawnMeshes(shape, name, edit)) {
             // A mirror's bounding box only bounds its reflection and isn't drawn.
             if (lower(shape.geometryNodes[item]).find("boundingbox") != std::string::npos) {
                 continue;
             }
-            const auto data = readShapeMesh(shape, item, name, edit);
-            if (!data) {
-                continue;
-            }
-            for (const auto& group : data->groups) {
-                if (auto p = groupPrimitive(request, *model, placed, *data, group, mesh)) {
+            for (const auto& group : data.groups) {
+                if (auto p = groupPrimitive(request, *model, placed, data, group, mesh)) {
                     skinnedGroups = skinnedGroups || !group.bones.empty();
                     mesh.primitives.push_back(std::move(*p));
                 }
             }
             if (!picked) {
                 picked = true;
-                mesh.pickRead = mesh.pickRead && data->hullsRead;
-                addPickMeshes(request, *model, placed, *data, mesh);
+                std::optional<sg::Mesh> first;
+                if (item != 0 && data.bounds.indices.empty() && data.hulls.empty()) {
+                    first = readShapeMesh(shape, 0, name, nullptr);
+                }
+                const bool byFirst = first && (!first->bounds.indices.empty() || !first->hulls.empty());
+                const sg::Mesh& clicked = byFirst ? *first : data;
+                mesh.pickRead = mesh.pickRead && clicked.hullsRead;
+                addPickMeshes(request, *model, placed, clicked, mesh);
             }
         }
     }
@@ -2136,6 +2123,24 @@ std::vector<sg::Mesh::Morph> SceneBuilder::savedMorphNames(const std::string& na
                     }
                 }
             }
+        }
+    }
+    return out;
+}
+
+std::vector<std::pair<std::size_t, sg::Mesh>> SceneBuilder::drawnMeshes(const sg::Shape& shape, const std::string& name, const MeshEdit* edit) {
+    std::vector<std::pair<std::size_t, sg::Mesh>> out;
+    for (const std::uint32_t level : detailsToTry(shape, edit != nullptr ? 0 : modelDetail().level)) {
+        for (std::size_t item = 0; item < shape.geometryNodes.size(); ++item) {
+            if (detailOf(shape, item) != level) {
+                continue;
+            }
+            if (auto data = readShapeMesh(shape, item, name, edit)) {
+                out.emplace_back(item, std::move(*data));
+            }
+        }
+        if (!out.empty()) {
+            break;
         }
     }
     return out;

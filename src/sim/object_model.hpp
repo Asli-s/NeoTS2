@@ -8,6 +8,7 @@
 namespace ts2::sim {
 
 struct SimObject;
+class World;
 
 // A model name as the scene draws it: a trailing "_cres" left off, and empty for "nullModel" and
 // "noModel", which draw nothing.
@@ -28,5 +29,10 @@ struct SimObject;
 // Whether scripts have hidden the effects an object plays: bit 0x04 or 0x20 of the same flags, so an
 // emitter's bit 0x01 hides only its model. They play on unseen.
 [[nodiscard]] bool effectsHidden(const SimObject& object);
+
+// Whether the Object Hiding option leaves an object undrawn while storey `viewed` (0 the ground's)
+// is the highest one shown: it is in a room below that storey, with a floor or another room right
+// above. Sims, doors, windows, stairs, columns and things that stand in for a floor are always drawn.
+[[nodiscard]] bool hiddenUnderCover(const World& world, const SimObject& object, int viewed);
 
 } // namespace ts2::sim

@@ -619,6 +619,7 @@ add_library(ts2scene
     src/scene/sim_heads.cpp
     src/scene/texture_blend.cpp
     src/scene/composite_blocks.cpp
+    src/scene/model_detail.cpp
     src/scene/sim_subdivide.cpp
     src/scene/lit_ground.cpp
     src/scene/lit_objects.cpp

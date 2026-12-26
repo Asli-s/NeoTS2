@@ -13,6 +13,7 @@
 #include "sim/game_sort.hpp"
 #include "sim/hood_save_detail.hpp"
 #include "sim/lot_world.hpp"
+#include "sim/object_model.hpp"
 #include "sim/object_turn.hpp"
 #include "sorted_choices_data.hpp"
 #include "sorted_wants_data.hpp"
@@ -3085,6 +3086,50 @@ void messageCanGoIndoorsOrOutdoors() {
     CHECK(vm.run(sim, kObjectGroup, 0x1104).outcome == Outcome::True && sim.thread.temps[0] == outside.id);
 }
 
+void objectHidingLeavesOutWhatIsUnderCover() {
+    using namespace ts2::sim;
+    World world;
+    world.setWeatherRegions(RoomMap(squareRoom(false)));
+    auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+    const auto put = [](SimObject& object, int x, int y) {
+        object.x = x * 65536 + 32768;
+        object.y = y * 65536 + 32768;
+        object.level = 1;
+    };
+    put(chair, 2, 2);
+    CHECK(!hiddenUnderCover(world, chair, 1));
+    int quarter = 3;
+    int floorX = 2, floorY = 2;
+    world.setFloorPattern([&](int level, int x, int y, int q) {
+        return std::optional(static_cast<std::uint16_t>(level == 1 && x == floorX && y == floorY && q == quarter ? 5 : 0));
+    });
+    CHECK(hiddenUnderCover(world, chair, 1) && hiddenUnderCover(world, chair, 2));
+    CHECK(!hiddenUnderCover(world, chair, 0));
+    chair.data[0x3B] = 8;
+    CHECK(!hiddenUnderCover(world, chair, 1));
+    chair.data[0x3B] = 0;
+    for (const std::int16_t flags : {std::int16_t{1}, std::int16_t{2}}) {
+        chair.data[0x62] = flags;
+        CHECK(!hiddenUnderCover(world, chair, 1));
+    }
+    chair.data[0x62] = 4;
+    CHECK(hiddenUnderCover(world, chair, 1));
+    put(chair, 1, 2);
+    floorX = 1;
+    CHECK(!hiddenUnderCover(world, chair, 1));
+    floorX = 2;
+    floorY = 1;
+    CHECK(hiddenUnderCover(world, chair, 1));
+    floorY = 2;
+    put(chair, 4, 4);
+    CHECK(!hiddenUnderCover(world, chair, 1));
+    for (const std::uint16_t type : {std::uint16_t{2}, std::uint16_t{8}, std::uint16_t{9}, std::uint16_t{10}, std::uint16_t{11}, std::uint16_t{12}}) {
+        auto& kept = world.create(kObjectGroup, typed(kChairGuid, type));
+        put(kept, 2, 2);
+        CHECK(!hiddenUnderCover(world, kept, 1));
+    }
+}
+
 // Find Best Object for Function: of the objects serving the function (their OBJf entry), the one
 // whose rating, halved every 5 tiles away, is highest and whose check tree passes becomes the stack
 // object. The room flags narrow the search.
@@ -4948,6 +4993,7 @@ std::vector<Test> vmInteractionTests() {
         {"counts go down in an object's turn", countsGoDownInAnObjectsTurn},
         {"Message runs the receiver's handler on me", messageRunsTheReceiversHandlerOnMe},
         {"Message can go to objects indoors or outdoors", messageCanGoIndoorsOrOutdoors},
+        {"Object Hiding leaves out what is under cover", objectHidingLeavesOutWhatIsUnderCover},
         {"Find Best Object picks the best rated nearest", findBestObjectPicksTheBestRatedNearest},
         {"Run Functional Tree calls the object's tree", runFunctionalTreeCallsTheObjectsTree},
         {"Run Functional Tree puts the object in use", runFunctionalTreePutsTheObjectInUse},

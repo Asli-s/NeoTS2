@@ -766,6 +766,7 @@ public:
     ts2::scene::ObjectEffects::Where effectPlace(const ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose, std::int16_t object, const std::string& bone, int highestLevelShown);
     // Where the camera's eye is in the scene, for Sims that turn to face it.
     void setCamera(const std::array<float, 3>& eye) { cameraEye_ = eye; }
+    void setObjectHiding(std::optional<int> storey) { hidingUnder_ = storey; }
     // How objects fade near the camera, none for a camera whose file doesn't ask for it.
     void setObjectFade(const std::optional<ts2::scene::objectfade::View>& view) { objectFade_ = view; }
     // The same for a view that changed after the scene was brought up to date, as a cutscene's camera
@@ -1516,6 +1517,7 @@ private:
     std::map<int, int> loadedMeshes_, loadedMaterials_, loadedImages_, loadedCubes_;
     std::vector<std::size_t> changedInstances_;
     bool shownChanged_ = false;
+    std::optional<int> hidingUnder_;
     std::vector<std::size_t> relit_;
     std::vector<std::size_t> shapeColored_;
     std::vector<std::size_t> fadedNearCamera_;

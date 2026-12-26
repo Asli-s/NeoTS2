@@ -1,5 +1,6 @@
 // Pictures, movies, models and animation data.
 #include "test_support.hpp"
+#include "scene/model_detail.hpp"
 #include "formats/png_encode.hpp"
 #include "scene/ground_decal.hpp"
 #include "scene/normal_map.hpp"
@@ -103,6 +104,21 @@ void shapeSkipsPartExtraNames() {
     u32(0);
     const auto shape = ts2::scenegraph::parseShape(d);
     CHECK(shape.parts.size() == 2 && shape.parts[1].group == "cushion" && shape.parts[1].material == "cushion_txmt");
+}
+
+void shapesAreDrawnAtTheDetailAskedFor() {
+    ts2::scenegraph::Shape shape;
+    shape.geometryNodes = {"near", "far", "farToo", "distant"};
+    shape.detailLevels = {0, 15, 15, 90};
+    using Levels = std::vector<std::uint32_t>;
+    CHECK((ts2::scene::detailsToTry(shape, 0) == Levels{0}));
+    CHECK((ts2::scene::detailsToTry(shape, 35) == Levels{15, 0}));
+    CHECK((ts2::scene::detailsToTry(shape, 90) == Levels{90, 15, 0}));
+    shape.detailLevels = {90, 90, 90, 90};
+    CHECK((ts2::scene::detailsToTry(shape, 35) == Levels{90}));
+    shape.detailLevels.clear();
+    CHECK((ts2::scene::detailsToTry(shape, 35) == Levels{0}));
+    CHECK(ts2::scene::detailsToTry({}, 35).empty());
 }
 
 // Before version 8 a shape's items refer to their geometry node by link (two bytes and the index in
@@ -1607,6 +1623,7 @@ std::vector<Test> modelAndImageTests() {
         {"data list reads flags and two-float vectors", dataListReadsFlagsAndTwoFloatVectors},
         {"shape skips part extra names", shapeSkipsPartExtraNames},
         {"shape before version 8 links its geometry", shapeBeforeVersion8LinksItsGeometry},
+        {"Shapes are drawn at the detail asked for", shapesAreDrawnAtTheDetailAskedFor},
         {"old mesh versions parse", oldMeshVersionsParse},
         {"old texture versions parse", oldTextureVersionsParse},
         {"bump heights become the game's normals", bumpHeightsBecomeTheGamesNormals},

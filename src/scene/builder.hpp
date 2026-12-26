@@ -152,6 +152,7 @@ public:
     };
     std::optional<ModelShapes> readModelShapes(const std::string& name, const Pose* places, const std::string& boneKey,
                                                const scenegraph::Link* at);
+    std::vector<std::pair<std::size_t, scenegraph::Mesh>> drawnMeshes(const scenegraph::Shape& shape, const std::string& name, const MeshEdit* edit);
     std::optional<scenegraph::Mesh> readShapeMesh(const scenegraph::Shape& shape, std::size_t item, const std::string& name, const MeshEdit* edit);
     std::optional<Primitive> groupPrimitive(const ModelRequest& request, const ModelShapes& model, const ModelShape& placed,
                                             const scenegraph::Mesh& data, const scenegraph::Group& group, Mesh& mesh);

@@ -132,6 +132,7 @@
 #include "formats/reia.hpp"
 #include "scene/assets.hpp"
 #include "scene/builder.hpp"
+#include "scene/model_detail.hpp"
 #include "scene/sim_subdivide.hpp"
 #include "scene/create_sim_camera.hpp"
 #include "scene/edit_history.hpp"

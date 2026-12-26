@@ -4,7 +4,9 @@
 #include "sim/world.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cmath>
 
 namespace ts2::sim {
 
@@ -43,6 +45,30 @@ constexpr std::size_t kHiddenFlags = 0x22;  // object data
 bool modelHidden(const SimObject& object) {
     constexpr std::int16_t kHidesModel = 0x21;
     return (object.data[kHiddenFlags] & kHidesModel) != 0;
+}
+
+bool hiddenUnderCover(const World& world, const SimObject& object, int viewed) {
+    constexpr std::size_t kCategoryField = 0x3B, kFloorStandInField = 0x62;
+    constexpr std::int16_t kColumns = 8, kStandsIn = 0x03;
+    static constexpr std::array<std::uint16_t, 6> kAlwaysDrawn{kPersonType, 8, 9, 10, 11, 12};  // OBJD types: doors, windows and the kinds of stairs
+    static constexpr std::array<std::uint32_t, 2> kHelpers{0xF37E5AE0, 0xECBBDC6F};  // the plumbob and "Head Slots Holder"
+    const int storey = object.level - 1;
+    if (storey >= viewed || object.x == kOffLot || object.y == kOffLot ||
+        std::ranges::find(kAlwaysDrawn, object.definition.field(objd::field::kType)) != kAlwaysDrawn.end() || object.data[kCategoryField] == kColumns ||
+        (object.data[kFloorStandInField] & kStandsIn) != 0 || std::ranges::find(kHelpers, object.definition.guid()) != kHelpers.end()) {
+        return false;
+    }
+    constexpr float kFixed = 65536.0f;
+    const float x = static_cast<float>(object.x) / kFixed, y = static_cast<float>(object.y) / kFixed;
+    const auto indoors = [&](int at) {
+        const std::int32_t region = world.weatherRegions().roomAtPosition(at, x, y);
+        return region != 0 && region != RoomMap::kNoRoom;
+    };
+    const auto floorAbove = [&](int quarter) {
+        const auto pattern = world.floorPattern() ? world.floorPattern()(storey + 1, static_cast<int>(std::floor(y)), static_cast<int>(std::floor(x)), quarter) : std::nullopt;
+        return pattern.value_or(0) != 0;
+    };
+    return indoors(storey) && (std::ranges::any_of(std::array{0, 1, 2, 3}, floorAbove) || indoors(storey + 1));
 }
 
 bool effectsHidden(const SimObject& object) {

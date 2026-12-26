@@ -396,7 +396,8 @@ void LotLife::hideModels(ts2::scene::Scene& scene) {
     const auto& world = sim_->world();
     const auto hiddenId = [&](std::uint32_t id) {
         const auto* object = id <= static_cast<std::uint32_t>(INT16_MAX) ? world.find(static_cast<std::int16_t>(id)) : nullptr;
-        return object != nullptr && (ts2::sim::modelHidden(*object) || (world.cutscene() && world.cutscene()->hides(*object)) || waitsBelow(*object));
+        return object != nullptr && (ts2::sim::modelHidden(*object) || (world.cutscene() && world.cutscene()->hides(*object)) || waitsBelow(*object) ||
+                                     (hidingUnder_ && ts2::sim::hiddenUnderCover(world, *object, *hidingUnder_)));
     };
     const auto hide = [&](std::size_t index, bool hidden) {
         if (index < scene.instances.size() && scene.instances[index].hidden != hidden) {

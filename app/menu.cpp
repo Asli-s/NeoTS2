@@ -1071,6 +1071,8 @@ void Game::runLotLife(std::uint64_t now) {
     lotLife_->markOnScreen(simsInView(lot_, viewCamera(), width_, height_));
     lotLife_->setCamera(viewCamera().eye);
     lotLife_->setObjectFade(objectFade());
+    const bool wholeHouse = cutsceneView_ && lotLife_->simulation().world().cutscene() && lotLife_->simulation().world().cutscene()->wholeHouse;
+    lotLife_->setObjectHiding(objectHiding_ || wholeHouse ? std::optional{lotView_.view.level - lotView_.ground} : std::nullopt);
     lotLife_->simulation().setLiveTool(lotUi_.mode() == app::LotUi::Mode::Live);
     using SimMode = ts2::sim::LotSimulation::Mode;
     const auto mode = lotUi_.mode();

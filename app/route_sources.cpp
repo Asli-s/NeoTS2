@@ -3,6 +3,7 @@
 #include "content/lot.hpp"
 #include "diag/log.hpp"
 #include "formats/scenegraph.hpp"
+#include "scene/model_detail.hpp"
 #include "scene/scene.hpp"
 
 #include <algorithm>
@@ -39,8 +40,8 @@ std::optional<ts2::sim::RouteRect> modelExtent(ts2::scene::Assets& assets, const
             continue;
         }
         const auto shape = sg::parseShape(*data);
-        for (std::size_t i = 0; i < shape.geometryNodes.size() && i < shape.detailLevels.size(); ++i) {
-            if (shape.detailLevels[i] != 0) {
+        for (std::size_t i = 0; i < shape.geometryNodes.size(); ++i) {
+            if (ts2::scene::detailOf(shape, i) != 0) {
                 continue;
             }
             const auto gmnd = assets.byName(kGeometryNodeType, shape.geometryNodes[i]);
