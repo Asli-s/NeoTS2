@@ -1,5 +1,6 @@
 #pragma once
 
+#include "formats/object_archive.hpp"
 #include "formats/dbpf_writer.hpp"
 
 #include <cstddef>
@@ -82,11 +83,11 @@ std::vector<std::uint8_t> rewriteSurname(std::span<const std::uint8_t> character
 // A character file (or the neighborhood's package) with the object archives `deleted` taken out,
 // then `archives` (0x4F6FD33D, by id) put in over any of the same id, and its archive counter
 // (0x0F9F0C21) set to `lastId` when given, as the game keeps inventory objects. A deleted archive
-// takes its copies of the lot's materials (0xAF74F8CD and 0xAF74F8E0 with the archive's id) with
-// it. Throws std::runtime_error when the file can't be read.
+// or one put in anew takes its old copies of the lot's materials with it. Throws std::runtime_error when the file can't be read.
 struct ArchiveBytes {
     std::uint32_t id = 0;
     std::span<const std::uint8_t> bytes;
+    std::span<const archive::PictureCopy> pictures;
 };
 std::vector<std::uint8_t> withArchives(std::span<const std::uint8_t> characterFile, std::span<const std::uint32_t> deleted,
                                        std::span<const ArchiveBytes> archives, std::optional<std::uint32_t> lastId);

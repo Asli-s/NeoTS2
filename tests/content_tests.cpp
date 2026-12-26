@@ -2,6 +2,7 @@
 #include "test_support.hpp"
 #include "test_resources.hpp"
 
+#include "content/pencil_sketch.hpp"
 #include "content/awning_edit.hpp"
 #include "content/awnings.hpp"
 #include "content/catalog_sort.hpp"
@@ -2431,6 +2432,28 @@ void userOptionsAreSavedKeepingTheRestOfTheFile() {
     CHECK(!ts2::content::setUserString(xml, "SoundOutputMode", "<x>") && !ts2::content::setUserString(broken, "a", "b"));
 }
 
+void drawingsArePencilSketches() {
+    ts2::tga::Pixels picture;
+    picture.width = 40;
+    picture.height = 30;
+    for (unsigned y = 0; y < picture.height; ++y) {
+        for (unsigned x = 0; x < picture.width; ++x) {
+            const std::uint8_t tone = x < 20 ? 0 : 200;
+            picture.rgba.insert(picture.rgba.end(), {tone, tone, tone, 9});
+        }
+    }
+    const auto drawn = ts2::content::pencilSketch(picture);
+    const auto at = [&](unsigned x, unsigned y) { return drawn.rgba[(y * drawn.width + x) * 4]; };
+    CHECK(drawn.rgba.size() == picture.rgba.size() && drawn.rgba[3] == 255);
+    CHECK(at(0, 0) == 102 && at(39, 29) == 222 && at(12, 15) == 102 && at(30, 15) == 222);
+    int dark = 0;
+    for (unsigned x = 0; x < drawn.width; ++x) {
+        dark += at(x, 15) == 70 ? 1 : 0;
+    }
+    CHECK(dark >= 1 && dark <= 2 && (at(19, 15) == 70 || at(20, 15) == 70));
+    CHECK(ts2::content::pencilSketch({}).rgba.empty());
+}
+
 void visitedNeighborhoodsAndStoryAlbumsAreReadAsTheGameWritesThem() {
     std::string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<cGZPropertySetString>\r\n"
                       "  <AnyStringSet key=\"visitedNeighborhoods\" type=\"0xad9a861e\">\r\n    <Element>N001_Neighborhood</Element>\r\n  </AnyStringSet>\r\n"
@@ -4701,6 +4724,7 @@ std::vector<Test> contentTests() {
         {"graphics option buttons pick the game settings", graphicsOptionButtonsPickTheGamesSettings},
         {"NeoTS2 settings keep to their own file", neoTs2SettingsKeepToTheirOwnFile},
         {"user options are saved keeping the rest of the file", userOptionsAreSavedKeepingTheRestOfTheFile},
+        {"drawings are pencil sketches", drawingsArePencilSketches},
         {"visited neighborhoods and story albums are read as the game writes them", visitedNeighborhoodsAndStoryAlbumsAreReadAsTheGameWritesThem},
         {"Graphics Rules options give their settings' properties", graphicsRulesOptionsGiveTheirSettingsProps},
         {"Installed packs are found", installedPacksAreFound},

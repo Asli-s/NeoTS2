@@ -331,6 +331,7 @@ std::optional<std::uint32_t> World::copyArchive(std::uint32_t id, std::int16_t f
         copy = *pending;
     } else if (auto bytes = archive(id, from)) {
         copy.record = std::move(*bytes);
+        copy.pictures = archivePictures(id, from);
     } else {
         return std::nullopt;
     }

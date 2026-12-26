@@ -448,6 +448,7 @@ LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
     sim_->world().setOutfitExists([this](const ts2::scenegraph::Link& outfit) { return assets_.skinResource(outfit).has_value(); });
     sim_->world().setFailedSurgery([this](const ts2::sim::SimObject& sim) { return failSurgery(sim); });
     sim_->world().setNeighborOutfitCheck([this](std::int16_t neighbor) { checkNeighborOutfits(neighbor); });
+    sim_->world().setShowLotPicture([this](const ts2::content::LotPicture& picture) { assets_.addLotPicture(picture); });
     sim_->world().setHasOutfit([this](const ts2::sim::SimObject& object, std::uint32_t category) -> std::optional<bool> {
         const std::int16_t neighbor = sim_->world().neighborIdOf(object);
         if (const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt) {

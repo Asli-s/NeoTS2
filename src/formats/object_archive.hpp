@@ -20,11 +20,19 @@ constexpr std::uint32_t kCounterType = 0x0F9F0C21;
 
 // The keys an archive lists: materials (TXMT) and textures (TXTR).
 constexpr std::uint32_t kMaterialKey = 0x49596978, kTextureKey = 0x1C4A276C;
+constexpr std::uint32_t kMaterialCopy = 0xAF74F8CD, kTextureCopy = 0xAF74F8E0;
 
 struct Key {
     std::uint32_t type = 0;
     std::uint32_t instance = 0;
     std::uint32_t instanceHigh = 0;
+};
+
+struct PictureCopy {
+    std::uint32_t type = 0;
+    std::uint32_t key = 0;
+    std::vector<std::uint8_t> bytes;
+    bool operator==(const PictureCopy&) const = default;
 };
 
 // A typed value: 0 a float, 1 a signed number, 2 an unsigned number, 3 true or false, 4 a text,

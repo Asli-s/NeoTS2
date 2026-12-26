@@ -114,6 +114,9 @@ void Game::followCutscene(float realSeconds) {
         // The view's width, in radians across the screen.
         constexpr float kNarrowest = 0.01f, kWidest = 3.0f;
         camera.fovX = std::clamp(valueAt(*animation, "viewersGroup", "fov", clipMs, camera.fovX > 0 ? camera.fovX : camera.fovY), kNarrowest, kWidest);
+        constexpr float kNearest = 0.001f, kFarthest = 1000.0f;
+        camera.nearPlane = std::clamp(valueAt(*animation, "viewersGroup", "nearFarClip", clipMs, camera.nearPlane), kNearest, 1.0f);
+        camera.farPlane = std::clamp(valueAt(*animation, "viewersGroup", "nearFarClip", clipMs, camera.farPlane, 1), 10.0f, kFarthest);
         cutsceneFilm_ = filmAt(*animation, clipMs);
         cutsceneFilm_->covers = cutsceneCovers(*animation, clipMs);
     }

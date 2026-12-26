@@ -11,6 +11,7 @@
 #include "formats/famt.hpp"
 #include "formats/lot_records.hpp"
 #include "formats/neighborhood_id.hpp"
+#include "formats/object_archive.hpp"
 #include "formats/objd.hpp"
 #include "formats/scenegraph.hpp"
 #include "formats/swaf.hpp"
@@ -1798,6 +1799,7 @@ public:
         bool putAway = false;
         // A copy of an archive the files hold: its bytes, in place of `objects` and `state`.
         std::vector<std::uint8_t> record;
+        std::vector<archive::PictureCopy> pictures;
     };
     // The next archive id of a Sim's character file, or of the neighborhood's package for owner 0: one
     // past the last its counter (resource 0x0F9F0C21) gave, or 1000 for a file without one. Each id
@@ -2347,6 +2349,7 @@ public:
         Frame frame = Frame::Tall;
         std::string material;  // the one the picture's material is a copy of
         bool asFile = false;   // kept as a photo of the household instead, with no material
+        bool sketch = false;
         // Not 0: nobody frames anything, the picture is the portrait of the Sim with this GUID or the
         // catalog picture of the object type.
         std::uint32_t portraitOf = 0;
@@ -2369,8 +2372,14 @@ public:
     const SnapshotRequest* snapshotAsked() const { return snapshots_.shown(); }
     void answerSnapshot(std::optional<Snapshot> taken) { snapshots_.answer(std::move(taken)); }
     std::optional<std::optional<Snapshot>> takeSnapshotAnswer(std::int16_t asker) { return snapshots_.take(asker, std::nullopt); }
-    // The pictures made on the lot since it loaded, which its next save adds to its package.
-    void addLotPicture(content::LotPicture picture) { lotPictures_.push_back(std::move(picture)); }
+    void addLotPicture(content::LotPicture picture) {
+        if (showLotPicture_) {
+            showLotPicture_(picture);
+        }
+        std::erase_if(lotPictures_, [&](const content::LotPicture& p) { return p.name == picture.name; });
+        lotPictures_.push_back(std::move(picture));
+    }
+    void setShowLotPicture(std::function<void(const content::LotPicture&)> f) { showLotPicture_ = std::move(f); }
     const std::vector<content::LotPicture>& lotPictures() const { return lotPictures_; }
     void showSavedLotPicture(const content::LotPicture& picture) const {
         if (showLotPicture_) {
@@ -3145,6 +3154,11 @@ public:
     std::optional<std::vector<std::uint8_t>> archive(std::uint32_t id, std::int16_t owner = 0) const {
         return archiveReader_ ? archiveReader_(id, owner) : std::nullopt;
     }
+    using ArchivePictureReader = std::function<std::vector<archive::PictureCopy>(std::uint32_t archive, std::int16_t owner)>;
+    void setArchivePictureReader(ArchivePictureReader f) { archivePictureReader_ = std::move(f); }
+    std::vector<archive::PictureCopy> archivePictures(std::uint32_t id, std::int16_t owner) const {
+        return archivePictureReader_ ? archivePictureReader_(id, owner) : std::vector<archive::PictureCopy>{};
+    }
     // Whether an object's looks have a whole outfit in an outfit category (a flag: everyday 1,
     // see scene::OutfitProperties::hasOutfit), none when its looks aren't found. Without it,
     // scripts that ask stop as unsupported.
@@ -3607,6 +3621,9 @@ private:
     DialogQueue<SnapshotRequest, std::optional<Snapshot>> snapshots_;
     bool asksSnapshot_ = false;
     std::vector<content::LotPicture> lotPictures_;
+    std::function<void(const content::LotPicture&)> showLotPicture_;
+    SavedLotPictureReader savedLotPictureReader_;
+    ArchivePictureReader archivePictureReader_;
     DialogQueue<SpellbookRequest, bool> spellbooks_;
     bool asksSpellbook_ = false;
     DialogQueue<BusinessInfoRequest, bool> businessInfos_;

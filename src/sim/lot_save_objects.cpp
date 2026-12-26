@@ -652,6 +652,21 @@ void addNewObjects(SaveState& save) {
     });
 }
 
+static std::vector<std::uint8_t> lotPicturePart(const SaveState& save, const std::string& name, const archive::Key& key) {
+    const auto& made = save.world.lotPictures();
+    if (const auto it = std::ranges::find(made, name, &content::LotPicture::name); it != made.end()) {
+        return key.type == archive::kMaterialKey ? it->material : it->texture;
+    }
+    const dbpf::ResourceKey kept{key.type, 0xFFFFFFFF, key.instance, key.instanceHigh};
+    const auto it = std::ranges::find(save.package.resources, kept, &dbpf::StoredResource::key);
+    try {
+        return it != save.package.resources.end() ? bodyOf(*it) : std::vector<std::uint8_t>{};
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("save: a picture of an object put away can't be read: ") + ex.what());
+        return {};
+    }
+}
+
 void buildPendingArchives(SaveState& save) {
     if (!save.types) {
         return;
@@ -773,7 +788,7 @@ void buildPendingArchives(SaveState& save) {
     };
     for (const World::PendingArchive& pending : save.world.pendingArchives()) {
         if (!pending.record.empty()) {
-            save.counts.archives.push_back({pending.id, pending.owner, pending.record});
+            save.counts.archives.push_back({pending.id, pending.owner, pending.record, pending.pictures});
             continue;
         }
         archive::Record record;
@@ -787,8 +802,9 @@ void buildPendingArchives(SaveState& save) {
             record.objects.push_back(std::move(*made));
         }
         // Each material whose name starts with "#" ("#0x<group>!<name>") adds the keys of its TXMT and TXTR,
-        // named after the material, object by object and in the scene record's order. The game also
-        // copies the lot's own materials among them into the archive's file, which isn't done yet.
+        // named after the material, object by object and in the scene record's order. The lot's own
+        // materials among them are copied too, or a painting would lose its picture.
+        std::vector<archive::PictureCopy> pictures;
         for (const archive::Object& o : record.objects) {
             for (const cobject::NodeMaterials& node : o.scene.object.materials) {
                 for (const auto& [material, subset] : node.subsets) {
@@ -800,13 +816,17 @@ void buildPendingArchives(SaveState& save) {
                     for (const auto& [type, suffix] : {std::pair{archive::kMaterialKey, "_txmt"}, std::pair{archive::kTextureKey, "_txtr"}}) {
                         const hash::ScenegraphKey key = hash::scenegraphKey(name + suffix);
                         record.keys.push_back({type, key.instance, key.instanceHigh});
+                        if (auto own = lotPicturePart(save, name, record.keys.back()); !own.empty()) {
+                            pictures.push_back({type == archive::kMaterialKey ? archive::kMaterialCopy : archive::kTextureCopy,
+                                                static_cast<std::uint32_t>(record.keys.size()), std::move(own)});
+                        }
                     }
                 }
             }
         }
         try {
             if (whole) {
-                save.counts.archives.push_back({pending.id, pending.owner, archive::writeRecord(record)});
+                save.counts.archives.push_back({pending.id, pending.owner, archive::writeRecord(record), std::move(pictures)});
                 continue;
             }
         } catch (const std::exception&) {

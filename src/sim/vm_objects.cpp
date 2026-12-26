@@ -325,7 +325,9 @@ std::optional<bool> Execution::changeMaterial(const bhav::Instruction& in, Frame
 std::optional<bool> Execution::takeSnapshot(const std::string& base, Frame& f) {
     using Frames = World::SnapshotRequest::Frame;
     auto& temps = thread_.temps;
-    const auto taken = takePicture({me().id, temps[2] == 2 ? Frames::Square : temps[2] == 3 ? Frames::Wide : Frames::Tall, base, base.empty()}, f);
+    constexpr std::int16_t kSketch = 0x10;
+    const auto taken = takePicture({me().id, temps[2] == 2 ? Frames::Square : temps[2] == 3 ? Frames::Wide : Frames::Tall, base, base.empty(),
+                                    (temps[3] & kSketch) != 0}, f);
     if (taken && !*taken) {
         temps[2] = 0;
     }

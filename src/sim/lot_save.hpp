@@ -161,6 +161,7 @@ struct WrittenArchive {
     std::uint32_t id = 0;
     std::int16_t owner = 0;
     std::vector<std::uint8_t> bytes;
+    std::vector<archive::PictureCopy> pictures;
 };
 
 // What a save put into a lot's package, for the log and the tests.

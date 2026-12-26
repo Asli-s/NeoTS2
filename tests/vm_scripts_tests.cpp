@@ -3,9 +3,11 @@
 #include "content/resource_index.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "formats/fami.hpp"
+#include "formats/hash.hpp"
 #include "formats/lot_description.hpp"
 #include "formats/object_archive.hpp"
 #include "formats/qfs.hpp"
+#include "sim/character_file.hpp"
 #include "sim/clock.hpp"
 #include "sim/hood_save.hpp"
 #include "sim/index_code_source.hpp"
@@ -866,6 +868,65 @@ void storedObjectsKeepTheirLooks() {
     CHECK(stored[1].materials.size() == 1 && stored[1].materials[0].group == "state" && stored[1].materials[0].material == "food_burnt");
     CHECK(stored[1].shapes.size() == 1 && stored[1].shapes[0].name == "half" && stored[1].shapes[0].weight == 0.5f);
     CHECK(!stored[2].holder && stored[3].holder == 2u && stored[3].model.empty());
+}
+
+void paintingsKeepTheirPictureInAnInventory() {
+    const std::string name = "painting_0000002a", other = "painting_0000002b";
+    ts2::archive::Record record;
+    ts2::archive::Part part;
+    part.state.version = ts2::xobj::kWrittenVersion;
+    part.state.tail.emplace();
+    part.state.tail->relationshipVersion = 3;
+    ts2::archive::Object object;
+    object.guid = 0x11;
+    object.parts = {part};
+    object.scene.object.model = "canvas";
+    object.scene.object.materials = {{"canvas", 12, {{"#0x6f004466!" + name, "painting"}, {"#0x6f004466!" + other, "frame"}}}};
+    record.objects.push_back(object);
+    for (const std::string& shown : {name, other}) {
+        for (const auto& [type, ending] : {std::pair{ts2::archive::kMaterialKey, "_txmt"}, std::pair{ts2::archive::kTextureKey, "_txtr"}}) {
+            const auto key = ts2::hash::scenegraphKey(shown + ending);
+            record.keys.push_back({type, key.instance, key.instanceHigh});
+        }
+    }
+    const std::vector<ts2::archive::PictureCopy> copies{{ts2::archive::kMaterialCopy, 1, {1, 2}}, {ts2::archive::kTextureCopy, 2, {3, 4, 5}},
+                                                        {ts2::archive::kMaterialCopy, 3, {6}}};
+    const auto bytes = ts2::archive::writeRecord(record);
+    ts2::dbpf::PackageImage empty;
+    const std::vector<ts2::sim::ArchiveBytes> written{{1000, bytes, copies}};
+    const auto file = ts2::sim::withArchives(ts2::dbpf::writeImage(empty), {}, written, 1000);
+    const auto held = [](const std::vector<std::uint8_t>& in) { return ts2::dbpf::readImage(in).resources.size(); };
+    CHECK(held(file) == 5);
+    const std::vector<ts2::sim::ArchiveBytes> bare{{1000, bytes, {}}};
+    CHECK(held(ts2::sim::withArchives(file, {}, bare, 1000)) == 2);
+    CHECK(held(ts2::sim::withArchives(file, std::vector<std::uint32_t>{1000}, {}, 1000)) == 1);
+
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(0x11));
+    ts2::sim::World world;
+    Vm vm(code, {}, &world);
+    int shown = 0;
+    world.setShowLotPicture([&](const ts2::content::LotPicture&) { ++shown; });
+    world.setArchiveReader([&](std::uint32_t, std::int16_t) { return std::optional(bytes); });
+    world.setArchivePictureReader([&](std::uint32_t, std::int16_t owner) { return owner == 7 ? copies : std::vector<ts2::archive::PictureCopy>{}; });
+    const std::vector<std::int16_t> hoods{1, 1, 7, 0}, own{1, 3, 7, 0};
+    CHECK(vm.objectFromToken(0x11, 1000, hoods) != 0 && world.lotPictures().empty());
+    CHECK(vm.objectFromToken(0x11, 1000, own) != 0 && vm.objectFromToken(0x11, 1000, own) != 0);
+    CHECK(shown == 1 && world.lotPictures().size() == 1 && world.lotPictures()[0].name == name);
+    CHECK((world.lotPictures()[0].material == std::vector<std::uint8_t>{1, 2}) && (world.lotPictures()[0].texture == std::vector<std::uint8_t>{3, 4, 5}));
+    const auto copied = world.copyArchive(1000, 7, 0);
+    CHECK(copied && world.findPendingArchive(*copied, 0)->pictures == copies);
+
+    ts2::sim::World kept;
+    Vm later(code, {}, &kept);
+    kept.setArchiveReader([&](std::uint32_t, std::int16_t) { return std::optional(bytes); });
+    kept.setArchivePictureReader([&](std::uint32_t, std::int16_t) { return copies; });
+    const auto before = ts2::sim::storedObjects(kept, code, 1000, 7);
+    CHECK(before.size() == 1 && before[0].pictures.size() == 1 && !before[0].pictures[0].ofLot);
+    kept.setSavedLotPictureReader([&](const std::string& asked) {
+        return asked == name ? std::optional(ts2::content::LotPicture{asked, {9}, {9}}) : std::nullopt;
+    });
+    CHECK(later.objectFromToken(0x11, 1000, own) != 0 && kept.lotPictures().empty());
 }
 
 // The copy of an archive the files hold keeps its bytes, under an id of the new owner.
@@ -3999,6 +4060,7 @@ std::vector<Test> vmScriptTests() {
         {"Manage Inventory takes an object out", manageInventoryTakesAnObjectOut},
         {"Taking out what stays on the lot makes a copy", takingOutWhatStaysOnTheLotMakesACopy},
         {"Manage Inventory copies a token with its objects", manageInventoryCopiesATokenWithItsObjects},
+        {"paintings keep their picture in an inventory", paintingsKeepTheirPictureInAnInventory},
         {"saved object archives are copied as they are", savedArchivesAreCopiedAsTheyAre},
         {"stored objects keep their looks", storedObjectsKeepTheirLooks},
         {"Manage Inventory adds counts to another inventory", manageInventoryAddsCountsToAnotherInventory},

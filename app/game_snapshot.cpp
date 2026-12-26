@@ -4,6 +4,7 @@
 #include "portraits.hpp"
 
 #include "content/lot_pictures.hpp"
+#include "content/pencil_sketch.hpp"
 #include "content/photo_album.hpp"
 #include "content/snapshot_files.hpp"
 #include "content/target_pictures.hpp"
@@ -105,7 +106,10 @@ bool Game::snapshotKey(const pf::Event& e) {
     const auto* asked = world.snapshotAsked();
     std::optional<ts2::sim::World::Snapshot> taken;
     if (asked != nullptr && e.key == pf::Key::C) {
-        if (const auto picture = framedView()) {
+        if (auto picture = framedView()) {
+            if (asked->sketch) {
+                *picture = ts2::content::pencilSketch(*picture);
+            }
             taken = asked->asFile ? keepPhoto(*picture) : makeSnapshot(asked->material, *picture);
         }
     }

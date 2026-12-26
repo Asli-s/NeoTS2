@@ -411,7 +411,7 @@ void Game::addInventories(CharacterEdits& edits, const ts2::sim::LotSaveCounts& 
         const std::vector<std::uint8_t> base = kept != edits.files.end() ? kept->second : readFile(*path);
         std::vector<ts2::sim::ArchiveBytes> bytes;
         for (const auto* a : written) {
-            bytes.push_back({a->id, a->bytes});
+            bytes.push_back({a->id, a->bytes, a->pictures});
         }
         try {
             edits.files[*path] = ts2::sim::withArchives(base, deleted, bytes, lastId);

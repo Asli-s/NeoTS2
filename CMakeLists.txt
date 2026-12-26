@@ -337,6 +337,7 @@ add_library(ts2content
     src/content/stair_plan.cpp
     src/content/lot.cpp
     src/content/lot_pictures.cpp
+    src/content/pencil_sketch.cpp
     src/content/lot_build_save.cpp
     src/content/family_friends.cpp
     src/content/neighborhood.cpp

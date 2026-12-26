@@ -378,12 +378,12 @@ std::vector<std::uint8_t> rewriteSurname(std::span<const std::uint8_t> character
 
 std::vector<std::uint8_t> withArchives(std::span<const std::uint8_t> characterFile, std::span<const std::uint32_t> deleted,
                                        std::span<const ArchiveBytes> archives, std::optional<std::uint32_t> lastId) {
-    constexpr std::uint32_t kMaterialCopy = 0xAF74F8CD, kTextureCopy = 0xAF74F8E0;
     dbpf::PackageImage package = dbpf::readImage(characterFile);
     dbpf::removeResources(package, [&](const dbpf::ResourceKey& key) {
-        const bool archived = key.type == archive::kType || key.type == kMaterialCopy || key.type == kTextureCopy;
-        return archived && std::find(deleted.begin(), deleted.end(), key.instance) != deleted.end() &&
-               (key.type != archive::kType || key.instanceHigh == 0);
+        const bool gone = std::ranges::find(deleted, key.instance) != deleted.end();
+        const bool copy = key.type == archive::kMaterialCopy || key.type == archive::kTextureCopy;
+        return copy ? gone || std::ranges::find(archives, key.instance, &ArchiveBytes::id) != archives.end()
+                    : gone && key.type == archive::kType && key.instanceHigh == 0;
     });
     const auto put = [&](const dbpf::ResourceKey& key, std::span<const std::uint8_t> body) {
         for (auto& resource : package.resources) {
@@ -395,8 +395,11 @@ std::vector<std::uint8_t> withArchives(std::span<const std::uint8_t> characterFi
         package.resources.push_back(dbpf::storeResource(key, body));
         package.dataOrder.push_back(package.resources.size() - 1);
     };
-    for (const ArchiveBytes& archive : archives) {
-        put({archive::kType, 0xFFFFFFFF, archive.id, 0}, archive.bytes);
+    for (const ArchiveBytes& written : archives) {
+        put({archive::kType, 0xFFFFFFFF, written.id, 0}, written.bytes);
+        for (const archive::PictureCopy& picture : written.pictures) {
+            put({picture.type, 0xFFFFFFFF, written.id, picture.key}, picture.bytes);
+        }
     }
     if (lastId) {
         constexpr std::uint32_t kCounterVersion = 4;
