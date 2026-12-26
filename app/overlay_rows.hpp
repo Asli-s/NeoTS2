@@ -35,7 +35,7 @@ struct OverlayRowsBar {
 };
 
 // The face overlay rows ("overlays component" windows) of Create a Sim's makeup page and the
-// mirror's Change Appearance dialog.
+// mirror's Change Appearance dialog, and a pet's ears and tails ("body options component").
 class OverlayRows {
 public:
     struct Choice {
@@ -45,6 +45,7 @@ public:
         std::uint32_t subtype = 0, bin = 0;
         bool mesh = false;
         bool deletable = false;  // its package can be deleted from Downloads
+        bool disabled = false;
     };
     // `bins` filters only when it names any. pictureOf's nullopt keeps the item's own picture.
     struct Source {
@@ -83,8 +84,7 @@ public:
     bool offers(const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins) const;
     // The worn family to delete, when `window` is a row's delete button.
     std::optional<std::string> toDelete(const ts2::ui::Screen& screen, int window);
-    // The next fill lists each row anew and keeps its page.
-    void relist();
+    void relist(bool keepsPage = true);
 
     const std::vector<std::string>& worn() const { return worn_; }
     // The family the last pick put on, empty for none.

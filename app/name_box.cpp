@@ -105,7 +105,9 @@ void NameBox::type(ts2::ui::Screen& screen, const std::string& typed) {
 }
 
 void NameBox::key(ts2::ui::Screen& screen, ts2::platform::Key key, bool shift, bool ctrl) {
-    if (text_.focused()) {
+    if (endsOnReturn_ && key == ts2::platform::Key::Return) {
+        unfocus(screen);
+    } else if (text_.focused()) {
         takePromptAway(screen);
         text_.key(screen, key, shift, ctrl);
     }

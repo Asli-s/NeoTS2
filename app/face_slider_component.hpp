@@ -12,6 +12,11 @@
 
 namespace app {
 
+int addSliderPictures(ts2::ui::Screen& screen, int slider);
+void placeSliderThumb(ts2::ui::Screen& screen, int slider, int thumb, float share);
+float sliderShareAt(const ts2::ui::Screen& screen, int slider, int x);
+bool overWindow(const ts2::ui::Screen& screen, int window, int x, int y);
+
 // One face part's sliders in Create a Sim (the modifier component), each between two picture buttons
 // that step it.
 class FaceSliderComponent {
@@ -21,6 +26,7 @@ public:
         float negativeLimit = -1.5f, positiveLimit = 1.5f;
         std::array<std::uint32_t, 2> images{};
         float value = 0;
+        bool enabled = true;
     };
     struct Change {
         std::string family;
@@ -31,7 +37,7 @@ public:
     void clear();
     bool attached() const { return component_ >= 0; }
     // The face part its records name (kCAFModifiersValidGroup): 0 face, 1 brow, 2 eyes, 3 nose,
-    // 4 mouth, 5 chin.
+    // 4 mouth, 5 chin. A pet's pages have ts2::scene::pet::sliderChoices' numbers.
     int part() const { return part_; }
 
     // Keeps the page when the sliders are the same ones.
@@ -49,13 +55,16 @@ private:
         std::size_t index = 0;
     };
     void showPage(ts2::ui::Screen& screen);
+    int positionOf(const Item& item) const;
+    float valueAt(const Item& item, int position) const;
     void placeThumb(const Shown& shown);
-    int absoluteX(int window) const;
     void dragTo(int x);
 
     ts2::ui::Screen* screen_ = nullptr;
     int component_ = -1, part_ = -1;
-    std::size_t columns_ = 2, rows_ = 3, perPage_ = 6, first_ = 0;
+    std::uint32_t itemScript_ = 0;
+    bool reversed_ = false;
+    std::size_t columns_ = 2, perPage_ = 6, first_ = 0;
     std::vector<Item> items_;
     std::vector<Shown> shown_;
     std::optional<std::size_t> held_;  // index in shown_

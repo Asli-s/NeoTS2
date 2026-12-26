@@ -2,6 +2,7 @@
 #include "game.hpp"
 #include "game_shared.hpp"
 #include "sim/made_household.hpp"
+#include "sim/made_pet.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -39,9 +40,18 @@ FamilyMessage familyMessage(MadeFamilyProblem problem, bool college) {
 void Game::acceptCreateSimSim() {
     CreateSim& create = *createSim_;
     auto& editing = *create.editing;
+    if (auto& pet = editing.now.pet) {
+        ts2::sim::cleanPetSteps(pet->look);
+        if (const auto kept = lotLife_->petLook(editing.sim.neighbor); kept && !ts2::sim::samePetSteps(*kept, pet->look)) {
+            lotLife_->changePetLook(editing.sim.neighbor, pet->look);
+        }
+    }
     CreateSim::Member accepted{editing.sim, std::move(editing.now), std::nullopt, true};
     if (editing.member && *editing.member < create.members.size()) {
-        const std::uint32_t before = create.members[*editing.member].state.look.age(), after = accepted.state.look.age();
+        const auto ageOf = [](const CreateSim::SimState& state) {
+            return state.pet ? static_cast<std::uint32_t>(ts2::sim::petAgeFlag(state.pet->age)) : state.look.age();
+        };
+        const std::uint32_t before = ageOf(create.members[*editing.member].state), after = ageOf(accepted.state);
         create.members[*editing.member] = std::move(accepted);
         if (ts2::sim::castie::ageChangeCutsTies(before, after)) {
             cutCreateSimTies(editing.sim.neighbor);
@@ -62,9 +72,14 @@ void Game::stopEditingCreateSim() {
         ts2::platform::showCursor();
     }
     create.dragged = false;
+    create.breedPicked.clear();
+    create.coatPicked.clear();
+    create.coatTried = false;
+    create.simBinPicked = false;
     create.camera.zoom(0);
     showCreateSimMembers();
     create.window.showHousehold(screen_);
+    (void)create.window.takeFaceEvents();
 }
 
 // Only students have last names of their own.
@@ -72,12 +87,14 @@ void Game::showCreateSimMembers() {
     const CreateSim& create = *createSim_;
     std::vector<app::CreateSimBar::Member> shown;
     for (const auto& member : create.members) {
+        const auto& pet = member.state.pet;
         const std::string last = create.college ? member.state.look.lastName() : create.window.lastName();
-        const std::string& first = member.state.look.firstName();
+        const std::string& first = pet ? pet->name : member.state.look.firstName();
         constexpr std::uint32_t kAdult = 0x08, kFemale = 1, kMale = 2;
         const auto& look = member.state.look;
         shown.push_back({last.empty() ? first : first + " " + last, member.portrait ? &*member.portrait : nullptr,
-                         look.age() == kAdult && look.gender() == kMale, look.age() == kAdult && look.gender() == kFemale});
+                         !pet && look.age() == kAdult && look.gender() == kMale, !pet && look.age() == kAdult && look.gender() == kFemale,
+                         pet ? pet->species : 0});
     }
     createSim_->window.showMembers(screen_, shown);
 }
@@ -103,7 +120,10 @@ void Game::revertCreateSimMember() {
     CreateSim& create = *createSim_;
     auto& editing = *create.editing;
     const CreateSim::SimState& kept = create.members[*editing.member].state;
-    if (editing.history.canUndo()) {
+    if (kept.pet && kept.pet->species != editing.now.pet->species) {
+        // BUGFIX: the original draws a new sign for a dog that gets its old size back.
+        replaceCreateSimPet(*kept.pet, true);
+    } else if (editing.history.canUndo() || editing.resized) {
         editing.now = kept;
         showCreateSimPerson();
         redrawCreateSimSim(~0u);
@@ -117,13 +137,12 @@ void Game::askDeleteCreateSimMember(std::size_t index) {
     if (create.editing || create.making || create.leaving || index >= create.members.size()) {
         return;
     }
-    constexpr std::uint32_t kTexts = 0x7F549C7F, kUiText = 0x7FA7DC7C;
-    constexpr std::uint32_t kTitle = 0x0083000D, kQuestion = 0x0083000F, kYesText = 0x008E0003, kNoText = 0x008E0004;  // string ids, leakcheck: ok
-    create.asking = CreateSim::Asking::DeleteSim;
+    constexpr std::uint32_t kTexts = 0x7F549C7F;
+    constexpr std::uint32_t kPetTitle = 0x00960016, kPetQuestion = 0x0096000A;  // string ids, leakcheck: ok
+    const bool pet = create.members[index].state.pet.has_value();
+    constexpr std::uint32_t kTitle = 0x0083000D, kQuestion = 0x0083000F;  // string ids, leakcheck: ok
     create.deleting = index;
-    create.window.leaveNames(screen_);
-    createSimAsk_.open(screen_, uiWidth_, uiHeight_, data_.text(kTexts, kTitle), data_.text(kTexts, kQuestion),
-                       {{kYesButton, data_.text(kUiText, kYesText)}, {kNoButton, data_.text(kUiText, kNoText)}});
+    askCreateSim(CreateSim::Asking::DeleteSim, kTexts, pet ? kPetTitle : kTitle, pet ? kPetQuestion : kQuestion);
 }
 
 void Game::deleteCreateSimMember() {
@@ -165,10 +184,15 @@ bool Game::checkCreateSimFamily() {
     CreateSim& create = *createSim_;
     std::vector<ts2::sim::FamilySim> sims;
     for (const auto& member : create.members) {
-        sims.push_back({member.state.look.age(), member.state.fromParents});
+        const auto& pet = member.state.pet;
+        sims.push_back(pet ? ts2::sim::FamilySim{static_cast<std::uint32_t>(ts2::sim::petAgeFlag(pet->age)), false, true}
+                           : ts2::sim::FamilySim{member.state.look.age(), member.state.fromParents});
     }
     const auto problem = ts2::sim::madeFamilyProblem(sims, create.window.familyName());
     if (problem == MadeFamilyProblem::None) {
+        if (ts2::sim::onlyPets(sims) && create.window.familyName().empty()) {
+            create.window.setFamilyName(screen_, data_.text(0x7F3A262A, 0x00D7000B));  // a string id, leakcheck: ok
+        }
         return true;
     }
     constexpr std::uint32_t kUiText = 0x7FA7DC7C, kOkText = 0x008E0001, kOkButton = 2;  // a string id, leakcheck: ok
@@ -194,7 +218,11 @@ void Game::openCreateSimFamilyTree() {
         app::CreateSimFamilyTree::Sim sim;
         sim.neighbor = member.sim.neighbor;
         const std::string last = create.college ? member.state.look.lastName() : create.window.lastName();
-        const std::string& first = member.state.look.firstName();
+        const auto& pet = member.state.pet;
+        const std::string& first = pet ? pet->name : member.state.look.firstName();
+        if (pet) {
+            sim.member.species = 1u << pet->species;
+        }
         sim.name = last.empty() ? first : first + " " + last;
         sim.portrait = member.portrait ? &*member.portrait : nullptr;
         if (const auto* object = world.find(member.sim.object)) {

@@ -747,7 +747,11 @@ int SceneBuilder::composedFace(const sg::Material& m) {
             textures.push_back({std::move(t), property(m, ("baseMask" + n).c_str()), static_cast<std::uint8_t>(std::clamp(value, 0L, 255L))});
         }
     }
-    return layeredImage(textures);
+    CompositeAlpha alpha = CompositeAlpha::None;
+    if (!property(m, "outputDiffuseCompositeTextureAlpha").empty() && !textures.empty() && !textures.front().mask.empty()) {
+        alpha = lower(property(m, "diffuseCompositeTextureFormat")) == "rgba" ? CompositeAlpha::Rgba : CompositeAlpha::Dxt1;
+    }
+    return layeredImage(textures, 0, alpha);
 }
 
 // A material's normal map, glow, caustics, environment cube and highlights, by its type.
@@ -1343,7 +1347,7 @@ int SceneBuilder::layeredImage(const std::vector<std::string>& textures) {
     return layeredImage(layers);
 }
 
-int SceneBuilder::layeredImage(const std::vector<ImageLayer>& layers, std::size_t skinLayers) {
+int SceneBuilder::layeredImage(const std::vector<ImageLayer>& layers, std::size_t skinLayers, CompositeAlpha alpha) {
     std::string key = "layers";
     for (const auto& l : layers) {
         key += "|" + lower(l.texture);
@@ -1353,6 +1357,9 @@ int SceneBuilder::layeredImage(const std::vector<ImageLayer>& layers, std::size_
     }
     if (skinLayers > 0) {
         key += "#skin" + std::to_string(skinLayers);
+    }
+    if (alpha != CompositeAlpha::None) {
+        key += alpha == CompositeAlpha::Rgba ? "#alpha8" : "#alpha";
     }
     if (const auto it = images_.find(key); it != images_.end()) {
         return it->second;
@@ -1373,8 +1380,8 @@ int SceneBuilder::layeredImage(const std::vector<ImageLayer>& layers, std::size_
     }
     const auto sources = assets_.compositeSources(names, layers.size());
     const std::uint32_t width = sources.width, height = sources.height;
-    if (skinLayers == 0 && !skinInComposites()) {
-        if (auto blocks = blockComposite(layers, sources, maskOf)) {
+    if (skinLayers == 0 && (!skinInComposites() || alpha != CompositeAlpha::None)) {
+        if (auto blocks = blockComposite(layers, sources, maskOf, alpha)) {
             return images_[key] = addImage(std::move(*blocks));
         }
     }
@@ -1451,7 +1458,7 @@ int SceneBuilder::layeredImage(const std::vector<ImageLayer>& layers, std::size_
 }
 
 std::optional<Image> SceneBuilder::blockComposite(const std::vector<ImageLayer>& layers, const CompositeSources& sources,
-                                                  const std::vector<int>& maskOf) {
+                                                  const std::vector<int>& maskOf, CompositeAlpha alpha) {
     const std::uint32_t width = sources.width, height = sources.height;
     if (width == 0 || height == 0) {
         return std::nullopt;
@@ -1462,6 +1469,9 @@ std::optional<Image> SceneBuilder::blockComposite(const std::vector<ImageLayer>&
     forEachIndex(layers.size(), [&](std::size_t n) { stored[n] = layerStored(sources.layers[n], width, height); });
     std::vector<std::size_t> masks;
     bool under = false;
+    if (alpha != CompositeAlpha::None) {
+        masks.push_back(static_cast<std::size_t>(maskOf.front()));
+    }
     for (std::size_t n = 0; n < layers.size(); ++n) {
         if (stored[n] && under && maskOf[n] >= 0 && lower(layers[n].mask) != lower(layers[n].texture)) {
             masks.push_back(static_cast<std::size_t>(maskOf[n]));
@@ -1490,6 +1500,14 @@ std::optional<Image> SceneBuilder::blockComposite(const std::vector<ImageLayer>&
     }
     if (!started) {
         return std::nullopt;
+    }
+    if (alpha != CompositeAlpha::None) {
+        if (const auto& cut = stored[static_cast<std::size_t>(maskOf.front())]) {
+            composite.cutByAlpha(*cut);
+        }
+    }
+    if (alpha == CompositeAlpha::Rgba) {
+        return Image{width, height, composite.rgba()};
     }
     auto bytes = composite.dxt1();
     try {

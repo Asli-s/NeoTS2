@@ -38,6 +38,31 @@ void Game::updatePetLook() {
     lotLife_->setPaused(true);
 }
 
+OverlayRows::Source Game::petOverlaySource(const ts2::scene::pet::Wearer& wearer, std::optional<std::uint32_t> household) {
+    OverlayRows::Source overlays;
+    overlays.overlaysOf = [this, wearer, household](const auto& subtypes, const auto& bins, const auto&) {
+        constexpr std::uint32_t kMeshOverlay = 0x0C1FE246;
+        std::vector<OverlayRows::Choice> choices;
+        for (const auto& [part, icon, parts] : lotLife_->petOverlays(wearer, household, subtypes, bins)) {
+            choices.push_back({part->family, ts2::scene::markedProduct(*part), icon, part->subtype, part->bin, part->key.type == kMeshOverlay, part->downloaded});
+        }
+        return choices;
+    };
+    overlays.binOf = [this](const std::string& family) {
+        const auto* part = lotLife_ ? lotLife_->petOverlayOf(family) : nullptr;
+        return part != nullptr ? std::optional(part->bin) : std::nullopt;
+    };
+    overlays.pictureOf = [this, markings = markingPictures(), collars = collarPictures()](const OverlayRows::Choice& choice, const std::string&) -> PetLookDialog::Picture {
+        constexpr std::uint32_t kCollar = 5;
+        const auto* part = lotLife_->petOverlayOf(choice.family);
+        if (part == nullptr) {
+            return std::nullopt;
+        }
+        return choice.subtype == kCollar ? collars(part->key) : markings(part->key);
+    };
+    return overlays;
+}
+
 std::optional<PetLookDialog::Source> Game::petLookSource(std::int16_t pet) {
     auto look = lotLife_->petLook(pet);
     constexpr std::size_t kFamily = 0x3D;
@@ -51,24 +76,9 @@ std::optional<PetLookDialog::Source> Game::petLookSource(std::int16_t pet) {
     PetLookDialog::Source source;
     source.look = std::move(*look);
     source.species = wearer.species;
-    source.coats = ts2::scene::pet::readCoats(openFolder_.parent_path().parent_path() / "PetCoats", wearer);
-    source.overlays.overlaysOf = [this, wearer, household](const auto& subtypes, const auto& bins, const auto&) {
-        constexpr std::uint32_t kMeshOverlay = 0x0C1FE246;
-        std::vector<OverlayRows::Choice> choices;
-        for (const auto& [part, icon] : lotLife_->petOverlays(wearer, household, subtypes, bins)) {
-            choices.push_back({part->family, part->product, icon, part->subtype, part->bin, part->key.type == kMeshOverlay, part->downloaded});
-        }
-        return choices;
-    };
+    source.coats = ts2::scene::pet::keptCoats(openFolder_.parent_path().parent_path() / "PetCoats", wearer);
+    source.overlays = petOverlaySource(wearer, household);
     source.overlays.binOf = [](const std::string&) { return std::optional<std::uint32_t>(1); };
-    source.overlays.pictureOf = [this, markings = markingPictures(), collars = collarPictures()](const OverlayRows::Choice& choice, const std::string&) -> PetLookDialog::Picture {
-        constexpr std::uint32_t kCollar = 5;
-        const auto part = lotLife_->petOverlayPart(choice.family);
-        if (!part) {
-            return std::nullopt;
-        }
-        return choice.subtype == kCollar ? collars(*part) : markings(*part);
-    };
     source.nameOf = [this](const std::string& family) { return lotLife_->petOverlayName(family); };
     source.coatPicture = [this, wearer](const ts2::scene::pet::Breed& coat) -> PetLookDialog::Picture {
         constexpr std::uint32_t kGrown = 8, kElder = 0x10;

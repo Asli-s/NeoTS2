@@ -92,9 +92,56 @@ void LotLife::keepSimParts(std::int16_t id, const ts2::scene::Actor& actor, bool
     }
 }
 
-std::shared_ptr<const SimLoader::MadePet> LotLife::madePet(std::int16_t neighbor) {
+SimLoader::MadePet LotLife::madePetWith(std::int16_t neighbor, const ts2::sim::SavedNeighbor& saved, ts2::sim::PetLook look) const {
     constexpr std::size_t kTemplateGuid1 = 0x46, kTemplateGuid2 = 0x47;
     constexpr std::uint32_t kFirstFileNumber = 0x6F000000;
+    SimLoader::MadePet pet;
+    pet.name = std::format("made pet {:08X}.package", saved.guid);
+    pet.parts.look = std::move(look);
+    pet.parts.group = kFirstFileNumber + static_cast<std::uint32_t>(neighbor);
+    pet.parts.materialCounter = saved.guid;
+    if (const auto* type = sim_->code().objectType(saved.guid)) {
+        pet.templateGuid = static_cast<std::uint32_t>(type->definition.field(kTemplateGuid1)) |
+                           static_cast<std::uint32_t>(type->definition.field(kTemplateGuid2)) << 16;
+    }
+    return pet;
+}
+
+bool LotLife::setMadePetLook(std::int16_t neighbor, const ts2::sim::PetLook& look) {
+    const auto* saved = sim_->world().neighbor(neighbor);
+    if (saved == nullptr || !ts2::sim::isMadePet(*saved) || sim_->characterFile(neighbor)) {
+        return false;
+    }
+    try {
+        const auto genes = ts2::sim::petGenes(assets_, look);
+        madePets_[saved->guid] = std::make_shared<const SimLoader::MadePet>(madePetWith(neighbor, *saved, look));
+        sim_->world().changePetGenes(neighbor, genes);
+        return true;
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::format("pet {}: its look can't be made: {}", neighbor, ex.what()));
+        return false;
+    }
+}
+
+void LotLife::forgetLook(std::int16_t neighbor) {
+    changedFiles_.erase(neighbor);
+    agedData_.erase(neighbor);
+    outfitData_.erase(neighbor);
+    looksChanged_.erase(neighbor);
+    madeLooks_.erase(neighbor);
+}
+
+void LotLife::remakePet(const ts2::scene::Scene& scene, std::int16_t id, const ts2::sim::PetLook& look) {
+    const auto* sim = sim_->world().find(id);
+    const bool drawn = std::ranges::find(scene.actors, static_cast<std::uint32_t>(id), &ts2::scene::Actor::object) != scene.actors.end();
+    if (sim != nullptr && sim->isPerson() && changePetLook(sim_->world().neighborIdOf(*sim), look) && drawn) {
+        remakingPets_.insert(id);
+    } else {
+        remadeSims_.push_back(id);
+    }
+}
+
+std::shared_ptr<const SimLoader::MadePet> LotLife::madePet(std::int16_t neighbor) {
     const auto* saved = neighbor > 0 ? sim_->world().neighbor(neighbor) : nullptr;
     if (saved == nullptr || !ts2::sim::isMadePet(*saved) || sim_->characterFile(neighbor)) {
         return nullptr;
@@ -104,23 +151,15 @@ std::shared_ptr<const SimLoader::MadePet> LotLife::madePet(std::int16_t neighbor
         return kept->second;
     }
     try {
-        SimLoader::MadePet pet;
-        pet.name = std::format("made pet {:08X}.package", saved->guid);
-        pet.parts.look = ts2::sim::madePetLook(*sim_, assets_, petBreeds_, *saved);
-        pet.parts.group = kFirstFileNumber + static_cast<std::uint32_t>(neighbor);
-        pet.parts.materialCounter = saved->guid;
-        if (const auto* type = sim_->code().objectType(saved->guid)) {
-            pet.templateGuid = static_cast<std::uint32_t>(type->definition.field(kTemplateGuid1)) |
-                               static_cast<std::uint32_t>(type->definition.field(kTemplateGuid2)) << 16;
-        }
-        kept->second = std::make_shared<const SimLoader::MadePet>(std::move(pet));
+        kept->second = std::make_shared<const SimLoader::MadePet>(
+            madePetWith(neighbor, *saved, ts2::sim::madePetLook(*sim_, assets_, petBreeds_, *saved)));
     } catch (const std::exception& ex) {
         ts2::diag::warning(std::format("neighbor {}: a made pet's look can't be drawn: {}", neighbor, ex.what()));
     }
     return kept->second;
 }
 
-bool LotLife::registerBreed(std::int16_t pet, const std::string& name) {
+bool LotLife::registerBreed(std::int16_t pet, const std::string& name, const std::string& creator) {
     try {
         std::optional<ts2::scene::pet::Breed> breed;
         if (const auto file = sim_->characterFile(pet)) {
@@ -138,7 +177,7 @@ bool LotLife::registerBreed(std::int16_t pet, const std::string& name) {
             ts2::diag::warning(std::format("neighbor {}: no pet's look to register as a breed", pet));
             return false;
         }
-        ts2::sim::registerBreed(petBreeds_, *breed, name);
+        ts2::sim::registerBreed(petBreeds_, *breed, name, creator);
         return true;
     } catch (const std::exception& ex) {
         ts2::diag::warning(std::format("neighbor {}: its breed can't be registered: {}", pet, ex.what()));
@@ -431,7 +470,7 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
     actor.basePose = ts2::scene::standingPose(assets_, look.age, look.species);
     actor.lotFrame = lotFrame_;
     actor.floorHeight = scene.floorHeight;
-    if (file) {
+    if (file && !pet) {
         actor.slotNodes = boneNodes(actor.rig.get(), ts2::scene::simSlotBones(assets_, *file));
         actor.targetNodes = boneNodes(actor.rig.get(), ts2::scene::simSlotBones(assets_, *file, true));
     } else {
@@ -985,7 +1024,7 @@ void LotLife::wearDressed(ts2::scene::Scene& scene, ObjectMaterials::DressedSim&
         latestOutfit_.erase(latest);
     }
     const auto made = sim != nullptr ? madeLooks_.find(sim_->world().neighborIdOf(*sim)) : madeLooks_.end();
-    if (current && made != madeLooks_.end()) {
+    if (current && (made != madeLooks_.end() || remakingPets_.erase(dressed.sim) > 0)) {
         remadeSims_.push_back(dressed.sim);
     }
     if (!dressed.error.empty()) {

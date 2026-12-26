@@ -1,6 +1,7 @@
 #pragma once
 
 #include "content/wants.hpp"
+#include "create_pet_pages.hpp"
 #include "create_sim_bar.hpp"
 #include "create_sim_clothes.hpp"
 #include "create_sim_head_bin.hpp"
@@ -28,7 +29,7 @@ namespace app {
 class CreateSimWindow {
 public:
     enum class Action {
-        None, CancelHousehold, AcceptHousehold, Relationships, NewSim, MakeChild, EditMember, DeleteMember, AcceptSim, CancelSim, Random, Age, Gender, Skin, Fitness, SimBin, SimBinPick, SimBinDone, SkinBin, SkinBinPick, SkinBinDone, Options, Undo, Redo, Aspiration, Zodiac, TurnOnSlot, Face, Jewelry, Clothes, Hair, Head
+        None, CancelHousehold, AcceptHousehold, Relationships, NewSim, MakeChild, NewDog, NewCat, Pet, EditMember, DeleteMember, AcceptSim, CancelSim, Random, Age, Gender, Skin, Fitness, SimBin, SimBinPick, SimBinDone, SkinBin, SkinBinPick, SkinBinDone, Options, Undo, Redo, Aspiration, Zodiac, TurnOnSlot, Face, Jewelry, Clothes, Hair, Head
     };
     struct Click {
         Action action = Action::None;
@@ -36,6 +37,7 @@ public:
                                  // or for Jewelry 1 for a piece picked and 0 for another outfit shown
         std::string tone;        // a skin tone's GUID
         CreateSimClothes::Click clothes;
+        CreatePetPages::Click pet;
     };
     struct Sim {
         std::uint32_t age = 8, gender = 2;
@@ -66,6 +68,9 @@ public:
     // Checks Family Relationships while its page is open, else Create Family.
     void showRelationships(ts2::ui::Screen& screen, bool open);
     void showSim(ts2::ui::Screen& screen, const Sim& sim);
+    void showPet(ts2::ui::Screen& screen, const CreatePetPages::Shown& pet);
+    CreatePetPages& petPages() { return pet_; }
+    void openPetName(ts2::ui::Screen& screen) { pet_.openName(screen); }
 
     // A released button. Those that only change what the window shows are done here.
     Click clicked(ts2::ui::Screen& screen, int window);
@@ -76,6 +81,7 @@ public:
     std::string firstName() const { return firstName_.name(); }
     std::string lastName() const { return (college_ ? lastName_ : familyName_).name(); }
     std::string familyName() const { return familyName_.name(); }
+    void setFamilyName(ts2::ui::Screen& screen, const std::string& name) { familyName_.setName(screen, name); }
     std::string biography() const { return biography_.name(); }
     CreateSimPersonality& personality() { return personality_; }
     CreateSimCosmetics& cosmetics() { return cosmetics_; }
@@ -120,7 +126,11 @@ private:
     void showBiography(ts2::ui::Screen& screen, bool shown);
     void openNames(ts2::ui::Screen& screen);
     void showWholeName(ts2::ui::Screen& screen);
-    std::array<NameBox*, 4> names() { return {&firstName_, &lastName_, &familyName_, &biography_}; }
+    std::vector<NameBox*> names() {
+        auto all = pet_.boxes();
+        all.insert(all.begin(), {&firstName_, &lastName_, &familyName_, &biography_});
+        return all;
+    }
 
     int root_ = -1, puck_ = -1;
     int controls_ = -1;  // what surrounds the Sim's pages: their tabs, cancel, undo and redo
@@ -141,6 +151,7 @@ private:
     CreateSimHeadBin simBin_;
     CreateSimHeadBin skinBin_;
     CreateSimSides sides_;
+    CreatePetPages pet_;
     PageWidening widening_;
     std::array<int, 2> fitSize_{};
     CreateSimBar bar_;

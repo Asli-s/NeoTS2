@@ -15,6 +15,7 @@
 #include "scene/object_fade.hpp"
 #include "scene/outfit_hair.hpp"
 #include "scene/outfit_properties.hpp"
+#include "scene/pet_sliders.hpp"
 #include "scene/platform_turn.hpp"
 #include "scene/scene.hpp"
 #include "scene/newborn_face.hpp"
@@ -35,6 +36,7 @@
 #include "sim/newborn_file.hpp"
 #include "sim/newborn_save.hpp"
 #include "sim/pet_look_edit.hpp"
+#include "sim/pet_steps.hpp"
 #include "sim/pie_menu.hpp"
 #include "sim/shop_prices.hpp"
 #include "sim/snap.hpp"
@@ -186,6 +188,10 @@ public:
     // Sim wears it (or keeps its old body after trouble, which is logged).
     void remakeSim(const ts2::scene::Scene& scene, std::int16_t sim);
     std::optional<std::int16_t> takeRemadeSim();
+    bool setMadePetLook(std::int16_t neighbor, const ts2::sim::PetLook& look);
+    void remakePet(const ts2::scene::Scene& scene, std::int16_t sim, const ts2::sim::PetLook& look);
+    void forgetLook(std::int16_t neighbor);
+    const std::filesystem::path& petBreeds() const { return petBreeds_; }
     // Gives a drawn Sim the body shape of its age and fitness again, after its person data changed.
     void shapeDrawnSim(std::int16_t sim, ts2::scene::Scene& scene) const;
     // The skin catalog looks are picked from, read in the background.
@@ -845,6 +851,10 @@ public:
     // `part` runs from 0 (face) to 5 (chin). Empty while the catalogs are still being read.
     std::vector<const ts2::scene::FaceSlider*> faceSliders(int part, std::uint32_t age, std::uint32_t gender);
     std::vector<const ts2::scene::CatalogPart*> facePresets(const std::string& list, std::uint32_t age, std::uint32_t gender);
+    std::vector<ts2::scene::pet::SliderChoice> petSliders(std::uint32_t page, const ts2::scene::pet::Wearer& who, const ts2::sim::PetLook& look);
+    std::vector<std::string> petBaseShapes(const ts2::scene::pet::Wearer& who);
+    std::vector<const ts2::scene::pet::PetRecord*> petBodyOptions(const ts2::scene::pet::Wearer& who, std::uint32_t option);
+    std::uint32_t petParts(const ts2::sim::PetLook& look);
     // `region` is brow, eyes, nose, mouth, jaw, or empty for the whole face.
     std::optional<ts2::scene::Actor> addPresetPictureSim(ts2::scene::Scene& scene, std::uint32_t age, std::uint32_t gender, const std::string& family);
     std::optional<ts2::scene::PictureView> presetPictureView(std::uint32_t age, const std::string& region);
@@ -1013,7 +1023,9 @@ public:
     };
     std::optional<CollarPicturePet> addCollarPicturePet(ts2::scene::Scene& scene, const ts2::scenegraph::Link& collar);
     // A whole pet standing in `look`.
-    std::optional<CollarPicturePet> addPetLookSim(ts2::scene::Scene& scene, const ts2::sim::PetLook& look);
+    std::optional<CollarPicturePet> addPetLookSim(ts2::scene::Scene& scene, const ts2::sim::PetLook& look, const std::string& shot = "entiresim");
+    std::optional<CollarPicturePet> addPetOptionSim(ts2::scene::Scene& scene, std::uint32_t species, const std::string& family, std::uint32_t option);
+    std::optional<CollarPicturePet> addPetShapeSim(ts2::scene::Scene& scene, std::uint32_t species, const std::string& family, const std::string& region);
     std::optional<ts2::sim::PetLook> petLook(std::int16_t neighbor);
     // Gives a pet a new look: its body on the lot, its genes and, once the lot is saved, its character
     // file. False when it can't be made.
@@ -1024,11 +1036,12 @@ public:
     struct PetOverlay {
         const ts2::scene::CatalogPart* part = nullptr;
         std::optional<ts2::scenegraph::Link> icon;
+        std::uint32_t parts = 0;
     };
-    std::vector<PetOverlay> petOverlays(const ts2::scene::pet::Wearer& pet, std::uint32_t household, const std::vector<std::uint32_t>& subtypes,
+    std::vector<PetOverlay> petOverlays(const ts2::scene::pet::Wearer& pet, std::optional<std::uint32_t> household, const std::vector<std::uint32_t>& subtypes,
                                         const std::vector<std::uint32_t>& bins);
     std::string petOverlayName(const std::string& family);
-    std::optional<ts2::scenegraph::Link> petOverlayPart(const std::string& family);
+    const ts2::scene::CatalogPart* petOverlayOf(const std::string& family);
     // The name a collar's or marking's picture has in the game's picture cache, empty for one the catalog lacks.
     std::string petOverlayPictureName(const ts2::scenegraph::Link& overlay);
     // Puts the model of object type `guid` (its list 0x85 entry `named`, else its own) into `scene`
@@ -1110,7 +1123,7 @@ public:
     // it too. Nothing when it can't be read or written.
     std::optional<ts2::scenegraph::Link> sewClothes(const ts2::sim::SewnClothes& clothes);
     // False when it can't be read or written.
-    bool registerBreed(std::int16_t pet, const std::string& name);
+    bool registerBreed(std::int16_t pet, const std::string& name, const std::string& creator);
     // Whether this human was made in play and has no character file until the save.
     bool isMadeHuman(std::int16_t neighbor) const;
     // A copy of neighbor `neighbor` in its everyday outfit, built from its character file at `place`
@@ -1212,6 +1225,7 @@ private:
     // The pet made this run as `neighbor`, its look drawn once and kept. Null for any other neighbor,
     // one with a character file, and a pet no look is found for.
     std::shared_ptr<const SimLoader::MadePet> madePet(std::int16_t neighbor);
+    SimLoader::MadePet madePetWith(std::int16_t neighbor, const ts2::sim::SavedNeighbor& saved, ts2::sim::PetLook look) const;
     // Has the loader build `neighbor` when it is a pet made this run.
     void loadMadePet(std::int16_t neighbor);
     // Puts a Sim the loader built into the scene, with what it brought of meshes, materials and textures.
@@ -1324,6 +1338,7 @@ private:
     std::map<std::uint32_t, std::optional<ts2::tga::Pixels>> characterObjectPortraits_;  // by object type, once read
     std::vector<std::int16_t> stalePortraits_;
     std::vector<std::int16_t> remadeSims_;
+    std::set<std::int16_t> remakingPets_;
     std::map<std::uint32_t, ts2::scene::PlatformTurn> platformTurns_;  // by object
     std::optional<std::array<float, 3>> cameraEye_;
     std::optional<ts2::scene::objectfade::View> objectFade_;
@@ -1443,6 +1458,7 @@ private:
     std::pair<std::string, std::string> faceStartFor_;
     std::shared_ptr<const ts2::faceshape::FaceShape> faceStart_;
     std::shared_ptr<const ts2::faceshape::FaceShape> faceStart(const ts2::scene::EditedSim& sim);
+    bool petCatalogsRead() const;
     std::shared_future<ts2::scene::CatalogBins> catalogBins_;      // the catalog bins, for the parts the game offers
     std::optional<std::vector<const ts2::scene::CatalogPart*>> clothing_;  // clothing(), made when first asked
     std::optional<std::vector<const ts2::scene::CatalogPart*>> cosmetics_;  // the cosmetics bins' overlays, made when first asked

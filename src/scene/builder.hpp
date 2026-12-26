@@ -340,12 +340,14 @@ private:
     // The same with masks: a masked layer covers by its mask's green channel and its amount. A layer
     // whose mask is missing is left out. With `skinLayers`, the alpha is how much of those first
     // layers still shows, 255 where nothing covers them.
-    int layeredImage(const std::vector<ImageLayer>& layers, std::size_t skinLayers = 0);
+    // What a composite keeps of its first layer's mask: nothing, its alpha in DXT1 or in 8-bit colour.
+    enum class CompositeAlpha { None, Dxt1, Rgba };
+    int layeredImage(const std::vector<ImageLayer>& layers, std::size_t skinLayers = 0, CompositeAlpha alpha = CompositeAlpha::None);
     // The same made as the game makes it, a DXT1 picture (see BlockComposite). Empty when the game
     // wouldn't start one from the bottom layer, which is then drawn in 8-bit colour. `sources` holds
     // the layers' textures and then their masks, `maskOf` each layer's mask there (-1 for none).
     std::optional<Image> blockComposite(const std::vector<ImageLayer>& layers, const CompositeSources& sources,
-                                        const std::vector<int>& maskOf);
+                                        const std::vector<int>& maskOf, CompositeAlpha alpha);
     // A wall covering's material with `maskTexture` as its wall mask (see maskedMaterial). -1 when
     // either is missing.
     int cutMaterial(const std::string& name, const std::string& covering, const std::string& maskTexture, bool mirrored);

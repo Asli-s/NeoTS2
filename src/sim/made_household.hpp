@@ -26,17 +26,21 @@ struct HouseholdSim {
 };
 
 // A family's own amount covers one adult. A college household gets one amount per Sim and nothing else.
+// Without a human there is no money at all.
 std::int32_t startingFunds(CodeSource& code, std::span<const HouseholdSim> sims, bool college);
 
 enum class MadeFamilyProblem : std::uint8_t { None, NoSims, NoAdult, NoParent, NoName, NameLetters };
 
 struct FamilySim {
-    std::uint32_t age = 0;   // its age flag
+    std::uint32_t age = 0;
     bool hasParent = false;
+    bool pet = false;
 };
 
+bool onlyPets(std::span<const FamilySim> sims);
+
 // An adult or young adult is asked for only when something else is wrong too, so a teen whose
-// parent is an elder is let through.
+// parent is an elder is let through. A grown pet counts as an adult.
 MadeFamilyProblem madeFamilyProblem(std::span<const FamilySim> sims, const std::string& name);
 
 struct NewHousehold {

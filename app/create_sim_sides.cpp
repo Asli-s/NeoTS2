@@ -81,18 +81,18 @@ void shiftRight(ts2::ui::Screen& screen, int window, int by) {
 
 } // namespace
 
-void CreateSimSides::attach(ts2::ui::Screen& screen, int root, int controls) {
+void CreateSimSides::attach(ts2::ui::Screen& screen, int root, int controls, bool widensWindow) {
     *this = {};
     const int pane = controls >= 0 ? screen.find(controls, kPane) : -1;
     if (pane < 0 || screen.children(pane).size() < 2) {
         return;
     }
-    root_ = root;
+    root_ = widensWindow ? root : -1;
     controls_ = controls;
     pane_ = pane;
     pages_ = screen.find(controls, kPages);
     tabs_ = screen.find(controls, kTabs);
-    turnArea_ = screen.find(root, kTurnArea);
+    turnArea_ = widensWindow ? screen.find(root, kTurnArea) : -1;
     bar_ = screen.children(pane)[0];
     column_ = screen.children(pane)[1];
 }

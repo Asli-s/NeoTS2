@@ -1,11 +1,14 @@
 #pragma once
 
+#include "formats/scenegraph.hpp"
 #include "sim/pet_file.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ts2::dbpf {
@@ -13,6 +16,8 @@ class Package;
 }
 
 namespace ts2::sim {
+
+bool isNumbered(std::string_view name, std::string_view stem);
 
 // One layer of a pet's coat. The first is the base colour and has no marking.
 struct CoatMark {
@@ -33,11 +38,28 @@ void setFurKind(PetLook& look, std::uint32_t kind);
 std::vector<std::string> collars(const PetLook& look);
 void setCollars(PetLook& look, const std::vector<std::string>& families);
 
+struct PetEyes {
+    std::string right, left;
+    bool operator==(const PetEyes&) const = default;
+};
+PetEyes petEyes(const PetLook& look);
+void setPetEyes(PetLook& look, const PetEyes& eyes);
+
+std::string bodyOption(const PetLook& look, std::uint32_t option);
+void setBodyOption(PetLook& look, std::uint32_t option, const std::string& family);
+
+std::vector<std::string> furPieces(const PetLook& look);
+void setFurPieces(PetLook& look, const std::vector<std::string>& families);
+
 // Gives the pet a coat of the coat bin: its layers and eye colours. The fur, shape and collar stay.
 void takeCoat(PetLook& look, const std::vector<propset::Property>& coat);
 
+void takeBreed(PetLook& look, const scene::pet::Breed& breed);
+
 // The look a pet's character file holds. None when the file isn't a pet's.
 std::optional<PetLook> petLookOf(dbpf::Package& character);
+
+std::vector<scenegraph::Link> ageDataKeys(const std::filesystem::path& package);
 
 // A pet's character file with its age data and every part built anew for `parts`. Its portraits
 // stay. Throws std::runtime_error when the look names something the catalog lacks or the file

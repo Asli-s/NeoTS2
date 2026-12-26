@@ -128,6 +128,9 @@ std::string Game::saveCreateSimFamily() {
         return "no household id was free when Create a Sim opened";
     }
     try {
+        for (const auto& r : create.rebuilding) {
+            ts2::sim::CreateSimLot(lotLife_->simulation(), create.college).changeSim(r.sim, r.age, r.gender);
+        }
         const auto hoodFile = hoodPackage(openFolder_);
         const std::vector<std::uint8_t> hoodBytes = readWhole(hoodFile);
         if (hoodBytes.empty()) {
@@ -142,6 +145,13 @@ std::string Game::saveCreateSimFamily() {
         std::vector<ts2::sim::MadeFamilySim> sims;
         std::map<std::int16_t, std::string> bios;
         for (const auto& member : create.members) {
+            if (const auto& pet = member.state.pet) {
+                sims.push_back({member.sim, pet->name, familyName, nullptr, {}, {}, {}, false});
+                if (!pet->bio.empty()) {
+                    bios[member.sim.neighbor] = pet->bio;
+                }
+                continue;
+            }
             looks.push_back(member.state.look.look(catalog));
             lotLife_->setMadeLook(member.sim.neighbor, looks.back());
             const auto eyes = looks.back().data.properties.find("eyecolor");

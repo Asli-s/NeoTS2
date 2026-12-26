@@ -132,6 +132,29 @@ void petStepsComeFromTheAgeData() {
     CHECK(pet::readSculpt({{"numpsd", "99999999"}}).steps.empty());
 }
 
+void petStepsMayUseSemicolons() {
+    const auto steps = pet::readSculpt({{"numpsd", "3"}, {"psd0", "slider;2;-1.000000"}, {"psd1", "no separator"}, {"psd2", "body;snout;"}}).steps;
+    CHECK(steps.size() == 1);
+    CHECK(!steps.empty() && steps[0].kind == pet::Step::Kind::ModifierAway && steps[0].target == "slider" && steps[0].amount == -1);
+}
+
+void petStepsNamingEveryRegionMeanTheWholePart() {
+    const auto sculpt = pet::readSculpt({{"numpsd", "4"},
+                                         {"psd0", "m:4:1"},
+                                         {"psd1", "snout;:3:1"},
+                                         {"psd2", "body;brow;eyes;cranium;snout;:3:1"},
+                                         {"psd3", "a:1:1"}});
+    CHECK(sculpt.steps.size() == 4 && sculpt.steps[1].target == "snout;" && sculpt.steps[2].target.empty());
+    CHECK(pet::readSculpt({{"numpsd", "1"}, {"psd0", "brow;eyes;cranium;snout;neck;:3:1"}}).steps.at(0).target == "brow;eyes;cranium;snout;neck;");
+    const pet::Part base{petGroup({0, 0, 0}, {1})}, target{petGroup({1, 0, 0}, {1})}, moved{petGroup({0, 5, 0}, {1})};
+    pet::PartShapes shapes;
+    shapes.regionMasks["snout"] = nullptr;
+    shapes.regionMasks["body"] = nullptr;
+    shapes.baseShapes["a"].mesh = &target;
+    shapes.modifiers["m"] = {{3, 1, 1, {&moved, nullptr}}};
+    CHECK(pet::replaySteps(base, sculpt, shapes)[0].positions == target[0].positions);
+}
+
 void petCoatPicksLayersByGroupName() {
     CHECK(pet::coatKindOf("face", false) == pet::CoatKind::Head);
     CHECK(pet::coatKindOf("ears", false) == pet::CoatKind::Head);
@@ -5542,6 +5565,15 @@ void compositeBlocksFollowTheGame() {
     const auto pixels = ts2::scenegraph::decodeRgba(raw.dxt1(), 4, 4, 4);
     CHECK(pixels[0] == 255 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 255 && pixels[60] == 255);
     CHECK(!raw.start(StoredLevel{6, 4, 1, red}));
+    std::vector<std::uint8_t> half(64, 0x80);
+    half[3] = 0;
+    half[7] = 0xFF;
+    raw.start(StoredLevel{4, 4, 1, red});
+    raw.cutByAlpha(StoredLevel{4, 4, 1, half});
+    const auto cut = raw.rgba();
+    CHECK(cut.size() == 64 && cut[0] == 255 && cut[2] == 0 && cut[3] == 0 && cut[7] == 255 && cut[11] == 128);
+    raw.cutByAlpha(StoredLevel{4, 4, 8, dxt5});
+    CHECK(raw.rgba() == cut);
 }
 
 // A masked layer (a pet's coat patch) covers by its mask's green channel, scaled by its amount below
@@ -7211,6 +7243,8 @@ std::vector<Test> sceneTests() {
         {"a primitive drops the points it doesn't draw", unusedPointsAreDropped},
         {"friend arcs span the two homes", friendArcsSpanTheTwoHomes},
         {"pet steps come from the age data", petStepsComeFromTheAgeData},
+        {"pet steps may use semicolons", petStepsMayUseSemicolons},
+        {"pet steps naming every region mean the whole part", petStepsNamingEveryRegionMeanTheWholePart},
         {"pet base shapes pull by id within regions", petBaseShapesPullByIdWithinRegions},
         {"pet coat picks layers by group name", petCoatPicksLayersByGroupName},
         {"pet coat name lists its layers", petCoatNameListsItsLayers},

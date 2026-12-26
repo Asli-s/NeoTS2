@@ -372,6 +372,38 @@ void BlockComposite::drawThroughMask(const StoredLevel& layer, const StoredLevel
     }
 }
 
+void BlockComposite::cutByAlpha(const StoredLevel& mask) {
+    if (!fits(mask)) {
+        return;
+    }
+    for (std::size_t b = 0; b < blocks_.size(); ++b) {
+        open(b);
+        Pixels cut{};
+        fetch(mask, b % blocksX_, b / blocksX_, cut);
+        for (std::size_t i = 0; i < 16; ++i) {
+            std::uint32_t& p = pixels_[b][i];
+            const std::uint32_t alpha = ((p >> 24) * static_cast<std::uint32_t>(alphaWeight(cut[i])) + 0x80) >> 8;
+            p = (p & 0x00FFFFFFu) | alpha << 24;
+        }
+    }
+}
+
+std::vector<std::uint8_t> BlockComposite::rgba() const {
+    std::vector<std::uint8_t> out(blocks_.size() * 64);
+    for (std::size_t b = 0; b < blocks_.size(); ++b) {
+        const Pixels pixels = opened_[b] ? pixels_[b] : readDxt1(blocks_[b].data());
+        const std::size_t x = b % blocksX_ * 4, y = b / blocksX_ * 4;
+        for (std::size_t i = 0; i < 16; ++i) {
+            const std::size_t at = ((y + i / 4) * width() + x + i % 4) * 4;
+            for (int c = 0; c < 3; ++c) {
+                out[at + static_cast<std::size_t>(c)] = static_cast<std::uint8_t>(channel(pixels[i], 2 - c));
+            }
+            out[at + 3] = static_cast<std::uint8_t>(pixels[i] >> 24);
+        }
+    }
+    return out;
+}
+
 std::vector<std::uint8_t> BlockComposite::dxt1() const {
     constexpr float kOver255 = std::bit_cast<float>(0x3B808081u);
     std::vector<std::uint8_t> out(blocks_.size() * 8);

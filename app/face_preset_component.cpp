@@ -1,5 +1,6 @@
 #include "face_preset_component.hpp"
 
+#include "overlay_rows.hpp"
 #include "plan_outfit_dialog.hpp"
 
 #include <algorithm>
@@ -15,6 +16,7 @@ constexpr std::uint32_t kScripts = 0xA99D8A11, kImages = 0x499DB772;
 constexpr std::uint32_t kGrid = 0x4011, kNextPage = 0x4009, kPreviousPage = 0x4008, kPageBar = 0xEC8D06FF;
 constexpr std::uint32_t kBarTrack = 0xCA200405, kBarThumb = 0xCA200400;
 constexpr std::uint32_t kItemScript = 0xCB980E51, kSlider = 3, kButton = 4, kPicture = 6, kCard = 0xCA200705;
+constexpr std::uint32_t kPetItemScript = 0xFEEDCAC1, kPetCard = 0xFEEDCC94;
 struct RegionMask {
     std::string_view region;
     std::uint32_t window;
@@ -50,8 +52,12 @@ void FacePresetComponent::attach(ts2::ui::Screen& screen, int component) {
     columns_ = static_cast<std::size_t>(std::clamp(ts2::ui::Screen::constantOf(constants, "kCAFArchetypesGridNumColumns", 3), 1, kMostPerPage));
     rows_ = static_cast<std::size_t>(std::clamp(ts2::ui::Screen::constantOf(constants, "kCAFArchetypesGridNumRows", 2), 1, kMostPerPage));
     perPage_ = static_cast<std::size_t>(std::clamp(ts2::ui::Screen::constantOf(constants, "kCAFArchetypesGridNumPerPage", 6), 1, kMostPerPage));
+    itemScript_ = tableNumber(constants, "kArchetypeThumbnailScript", kItemScript);
+    if (itemScript_ == kPetItemScript) {
+        pictureRegion_ = constantText(constants, "kCAFArchetypeCameraRegion");
+    }
     for (const auto& mask : kRegionMasks) {
-        if (regions_.find(mask.region) != std::string::npos) {
+        if (itemScript_ != kPetItemScript && regions_.find(mask.region) != std::string::npos) {
             pictureRegion_ = mask.region;
             break;
         }
@@ -100,12 +106,12 @@ void FacePresetComponent::showPage(ts2::ui::Screen& screen) {
     }
     shown_.clear();
     const int grid = screen.find(component_, kGrid);
-    const auto card = screen.data().image(kImages, kCard);
+    const auto card = screen.data().image(kImages, itemScript_ == kPetItemScript ? kPetCard : kCard);
     if (grid >= 0) {
         const int cellWidth = screen.width(grid) / static_cast<int>(columns_), cellHeight = screen.height(grid) / static_cast<int>(rows_);
         const std::size_t last = std::min(items_.size(), first_ + perPage_);
         for (std::size_t i = first_; i < last; ++i) {
-            const int item = screen.load(kScripts, kItemScript, 0, 0, grid);
+            const int item = screen.load(kScripts, itemScript_, 0, 0, grid);
             if (item < 0) {
                 continue;
             }
@@ -114,7 +120,7 @@ void FacePresetComponent::showPage(ts2::ui::Screen& screen) {
                         static_cast<int>(at / columns_) * cellHeight + (cellHeight - screen.height(item)) / 2);
             screen.setVisible(screen.find(item, kSlider), false);
             for (const auto& mask : kRegionMasks) {
-                screen.setVisible(screen.find(item, mask.window), mask.region == pictureRegion_);
+                screen.setVisible(screen.find(item, mask.window), itemScript_ != kPetItemScript && mask.region == pictureRegion_);
             }
             auto [kept, asked] = pictures_.try_emplace(items_[i].family);
             if (asked && pictureOf_) {

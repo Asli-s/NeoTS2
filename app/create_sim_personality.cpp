@@ -3,6 +3,7 @@
 #include "content/turn_ons.hpp"
 #include "content/ui_meters.hpp"
 #include "lifetime_wants.hpp"
+#include "zodiac_wheel.hpp"
 
 #include <algorithm>
 
@@ -18,9 +19,6 @@ constexpr std::uint32_t kGrownAspirations = 0x2DA3D170, kYoungAspirations = 0x4D
 // The aspiration with flag 1 << (n - 1) has button kAspiration + n.
 constexpr std::uint32_t kAspiration = 0x0CDC0000, kPleasure = 0x0CDC0008;
 constexpr int kAspirationCount = 9, kGrowUp = 0x40;
-constexpr std::uint32_t kSignButton = 0xACDC0000, kSignPicture = 0x4CDC0000, kSignName = 0x2BE35D53;
-constexpr int kSignCount = 12;
-constexpr std::uint32_t kSignTexts = 0x7F549C7F, kSignNames = 0x8A;
 constexpr std::array<std::uint32_t, 5> kSliders{0x4BDEFF00, 0x4BDEFF01, 0x4BDEFF02, 0x4BDEFF03, 0x4BDEFF04};
 constexpr std::uint32_t kPointsLeft = 0x4BDEFF05, kFill = 3, kPointsPicture = 0xCA100110;
 constexpr std::array<std::uint32_t, 3> kSlots{0x8001, 0x9001, 0xA001};
@@ -87,7 +85,7 @@ void CreateSimPersonality::show(const MadePerson& person, bool grown) {
     screen_->setVisible(screen_->find(page_, kGrownAspirations), grown);
     screen_->setVisible(screen_->find(page_, kYoungAspirations), !grown);
     showAspiration(grown ? person.aspiration : kGrowUp);
-    showZodiac(person.sign);
+    showZodiacWheel(*screen_, page_, person.sign);
     const int left = std::max(0, person.pointsLeft());
     for (std::size_t i = 0; i < sliders_.size(); ++i) {
         sliders_[i].show(person.traits[i], person.traits[i] + left);
@@ -105,16 +103,6 @@ void CreateSimPersonality::showAspiration(int flag) {
             screen_->setChecked(button, n >= 1 && n <= static_cast<std::uint32_t>(kAspirationCount) && flag == 1 << (n - 1));
         }
     }
-}
-
-void CreateSimPersonality::showZodiac(std::int16_t sign) {
-    for (int i = 1; i <= kSignCount; ++i) {
-        screen_->setChecked(screen_->find(page_, kSignButton + static_cast<std::uint32_t>(i)), i == sign);
-        screen_->setVisible(screen_->find(page_, kSignPicture + static_cast<std::uint32_t>(i)), i == sign);
-    }
-    const bool known = sign >= 1 && sign <= kSignCount;
-    screen_->setText(screen_->find(page_, kSignName),
-                     known ? screen_->data().text(kSignTexts, kSignNames << 16 | static_cast<std::uint32_t>(sign)) : std::string());
 }
 
 void CreateSimPersonality::showSlot(std::size_t slot, int number) {
@@ -145,8 +133,8 @@ CreateSimPersonality::Click CreateSimPersonality::clicked(int window) {
         openAspirationPopup(flag);
         return {Action::Aspiration, flag};
     }
-    if (id > kSignButton && id <= kSignButton + static_cast<std::uint32_t>(kSignCount)) {
-        return {Action::Zodiac, static_cast<int>(id - kSignButton)};
+    if (const auto sign = zodiacWheelSign(id)) {
+        return {Action::Zodiac, *sign};
     }
     for (std::size_t i = 0; i < kSlots.size(); ++i) {
         if (id == kSlots[i] + kEmptyButton || id == kSlots[i] + kFilledButton) {

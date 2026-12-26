@@ -2,22 +2,34 @@
 
 #include "formats/dbpf.hpp"
 #include "formats/reference_list.hpp"
+#include "formats/str.hpp"
+#include "scene/age_data.hpp"
+#include "scene/buy_collections.hpp"
+#include "scene/catalog_bins.hpp"
+#include "scene/game_sort.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <limits>
+#include <map>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <unordered_map>
+#include <utility>
 
 namespace ts2::scene::pet {
 
 namespace {
 
-constexpr std::uint32_t kCollectionEntry = 0x0C560F39, kResourceList = 0xAC506764, kAgeData = 0xAC598EAC;
+constexpr std::uint32_t kCollectionEntry = 0x0C560F39, kResourceList = 0xAC506764, kAgeData = 0xAC598EAC, kNames = 0x53545223;
+constexpr std::uint32_t kThisPackage = 0xFFFFFFFF;
 constexpr std::size_t kMostFiles = 10000;
-constexpr scenegraph::Link kCoatCollection{0x6C4F359D, 0xFF89B156, 0x0FFE4000, 0};
 
 std::optional<std::vector<scenegraph::Link>> resourceList(dbpf::Package& package, std::uint32_t instance) {
     const auto& entries = package.entries();
@@ -55,25 +67,43 @@ void eachBreed(dbpf::Package& package, const scenegraph::Link& listedIn, Use use
     }
 }
 
-struct SortedBreed {
-    Breed breed;
-    std::int32_t place = 0;
-};
+const propset::Property* find(const std::vector<propset::Property>& properties, std::string_view name) {
+    const auto it = std::ranges::find(properties, name, &propset::Property::name);
+    return it != properties.end() ? &*it : nullptr;
+}
 
-std::optional<SortedBreed> readBreed(dbpf::Package& package, const Wearer& wearer, const scenegraph::Link& listedIn) {
-    std::optional<SortedBreed> breed;
-    eachBreed(package, listedIn, [&](const auto& entry, const dbpf::IndexEntry& data) {
-        const auto look = resourceList(package, data.key.instance);
-        if (!look) {
+bool fits(const std::vector<propset::Property>& ageData, const Wearer& wearer) {
+    const auto shares = [&](std::string_view name, std::uint32_t flags) {
+        const auto* p = find(ageData, name);
+        return p != nullptr && (p->word & flags) != 0;
+    };
+    return shares("age", wearer.age) && shares("gender", wearer.gender) && shares("species", wearer.species);
+}
+
+std::string breedName(dbpf::Package& package, const BreedResources& resources, const std::filesystem::path& file, std::uint32_t group) try {
+    const auto* entry = resources.names(file, group);
+    if (entry == nullptr) {
+        return {};
+    }
+    const str::StringTable table = str::parse(package.read(*entry));
+    const auto texts = table.inLanguage(str::textLanguage());
+    return texts.empty() ? std::string() : str::asUtf8(texts.front()->value);
+} catch (const std::exception&) {
+    return {};
+}
+
+std::vector<Breed> readBreedsOf(const std::filesystem::path& file, const Wearer& wearer, const scenegraph::Link& listedIn) {
+    dbpf::Package package{file};
+    const BreedResources resources(package);
+    std::vector<Breed> breeds;
+    eachBreed(package, resources, [&](const scenegraph::Link& collection, const auto& entry, const dbpf::IndexEntry& data) {
+        if (!sameCollection(collection, listedIn)) {
             return false;
         }
-        const auto bytes = package.read(data);
-        const auto props = propset::parse(bytes);
-        auto properties = propset::readBinary(bytes);
-        const std::uint32_t skeleton = propset::number(props, "skeletonkeyidx");
-        if (properties && skeleton < look->size() && (propset::number(props, "age") & wearer.age) != 0 &&
-            (propset::number(props, "gender") & wearer.gender) != 0 && (propset::number(props, "species") & wearer.species) != 0) {
-            breed = SortedBreed{{std::move(*properties), (*look)[skeleton]}, static_cast<std::int32_t>(propset::number(entry, "sortindex"))};
+        const auto look = resourceList(package, resources, data.key);
+        auto properties = propset::readBinary(package.read(data));
+        if (!look || !properties || !fits(*properties, wearer)) {
+            return false;
         }
         return breed.has_value();
     });
@@ -92,9 +122,16 @@ std::vector<std::filesystem::path> breedFiles(const std::filesystem::path& folde
     return files;
 }
 
-std::vector<SortedBreed> readListed(const std::filesystem::path& folder, const Wearer& wearer, const scenegraph::Link& listedIn) {
-    std::vector<SortedBreed> breeds;
-    for (const auto& file : breedFiles(folder)) {
+void sortBreeds(std::vector<Breed>& breeds) {
+    gameSort(breeds, [](const Breed& a, const Breed& b) {
+        return comesBefore(CatalogPlace{a.product, 0, a.sortIndex}, CatalogPlace{b.product, 0, b.sortIndex});
+    });
+}
+
+// The game's order of breeds that tie isn't known yet, so they are sorted from their files' order.
+std::vector<Breed> readListed(std::span<const std::filesystem::path> files, const Wearer& wearer, const scenegraph::Link& listedIn) {
+    std::vector<Breed> breeds;
+    for (const auto& file : files) {
         try {
             dbpf::Package package{file};
             if (auto breed = readBreed(package, wearer, listedIn)) {
@@ -118,35 +155,103 @@ std::vector<Breed> withoutPlaces(std::vector<SortedBreed> sorted) {
 } // namespace
 
 std::vector<Breed> readBreeds(const std::filesystem::path& folder, const Wearer& wearer) {
-    return withoutPlaces(readListed(folder, wearer, kBreedCollection));
+    return readListed(breedFiles(folder), wearer, kBreedCollection);
+}
+
+namespace {
+
+struct Kept {
+    std::filesystem::path folder;
+    std::filesystem::file_time_type changed;
+    std::vector<std::pair<std::filesystem::path, std::filesystem::file_time_type>> installed;
+    std::map<std::array<std::uint32_t, 3>, std::vector<Breed>> breeds;
+};
+
+const std::vector<Breed>& keptList(Kept& kept, const std::filesystem::path& folder, const Wearer& wearer,
+                                   const scenegraph::Link& listedIn) {
+    std::error_code error;
+    const auto changed = std::filesystem::last_write_time(folder, error);
+    std::vector<std::pair<std::filesystem::path, std::filesystem::file_time_type>> installed;
+    for (const auto& file : installedBreeds(folder.parent_path(), listedIn)) {
+        installed.emplace_back(file, std::filesystem::last_write_time(files::longPath(file), error));
+    }
+    if (kept.folder != folder || kept.changed != changed || kept.installed != installed) {
+        kept = {folder, changed, std::move(installed), {}};
+    }
+    const auto [at, isNew] = kept.breeds.try_emplace({wearer.age, wearer.gender, wearer.species});
+    if (isNew) {
+        auto files = breedFiles(folder);
+        for (const auto& [file, time] : kept.installed) {
+            files.push_back(file);
+        }
+        at->second = readListed(files, wearer, listedIn);
+    }
+    return at->second;
+}
+
+} // namespace
+
+const std::vector<Breed>& keptBreeds(const std::filesystem::path& folder, const Wearer& wearer) {
+    static Kept kept;
+    return keptList(kept, folder, wearer, kBreedCollection);
+}
+
+const std::vector<Breed>& keptCoats(const std::filesystem::path& folder, const Wearer& wearer) {
+    static Kept kept;
+    return keptList(kept, folder, wearer, kCoatCollection);
+}
+
+scenegraph::Link breedKey(const Breed& breed) {
+    return {kAgeData, breed.group, breed.id, 0};
+}
+
+std::string breedTag(const Breed& breed) {
+    return std::format("{:08x}-{:08x}", breed.group, breed.id);
+}
+
+void findInstalledBreeds(const std::filesystem::path& user) {
+    (void)installedBreeds(user, kBreedCollection);
+}
+
+const dbpf::IndexEntry* breedNameEntry(const dbpf::Package& package, const std::filesystem::path& file, std::uint32_t group) {
+    return BreedResources(package).names(file, group);
+}
+
+std::vector<Breed> collectionBreeds(std::span<const Breed> breeds, const BuyCollection& collection) {
+    std::vector<Breed> listed;
+    for (const auto& item : collection.items) {
+        const auto breed = std::ranges::find(breeds, item.resource, breedKey);
+        if (item.kind == CollectionItem::Kind::Resource && breed != breeds.end()) {
+            listed.push_back(*breed);
+            listed.back().sortIndex = item.sortIndex;
+        }
+    }
+    sortBreeds(listed);
+    return listed;
+}
+
+const Breed* randomBreed(std::span<const Breed> breeds, const Wearer& wearer, OutfitRandom& random) {
+    std::vector<const Breed*> fitting;
+    for (const Breed& breed : breeds) {
+        if (fits(breed.ageData, wearer)) {
+            fitting.push_back(&breed);
+        }
+    }
+    return fitting.empty() ? nullptr : fitting[random.below(static_cast<std::uint32_t>(fitting.size()))];
 }
 
 std::vector<Breed> readCoats(const std::filesystem::path& folder, const Wearer& wearer) {
-    auto coats = readListed(folder, wearer, kCoatCollection);
-    // As every catalog list: what players made comes first, newest first, then the newest pack's.
-    const auto product = [](const SortedBreed& s) {
-        const auto it = std::ranges::find(s.breed.ageData, "product", &propset::Property::name);
-        return it != s.breed.ageData.end() ? it->word : 0;
-    };
-    std::ranges::stable_sort(coats, [&](const SortedBreed& a, const SortedBreed& b) {
-        const std::uint32_t pa = product(a), pb = product(b);
-        if (pa != pb) {
-            return pa == 0 || (pb != 0 && pb < pa);
-        }
-        return pa == 0 ? a.place > b.place : a.place < b.place;
-    });
-    return withoutPlaces(std::move(coats));
+    return readListed(breedFiles(folder), wearer, kCoatCollection);
 }
 
-std::int32_t nextBreedSortIndex(const std::filesystem::path& folder) {
+std::int32_t nextBreedSortIndex(const std::filesystem::path& folder, const scenegraph::Link& collection) {
     std::int64_t next = 0;
     for (const auto& file : breedFiles(folder)) {
         try {
             dbpf::Package package{file};
-            eachBreed(package, kBreedCollection, [&](const auto& entry, const dbpf::IndexEntry& data) {
+            eachBreed(package, BreedResources(package), [&](const scenegraph::Link& in, const auto& entry, const dbpf::IndexEntry& data) {
                 // Product 0 is what players made. The game's own breeds have a pack's number.
-                const auto props = propset::parse(package.read(data));
-                if (props.contains("product") && propset::number(props, "product") == 0) {
+                if (sameCollection(in, collection) && ageDataProduct(propset::parse(package.read(data))) == 0u) {
                     const auto place = static_cast<std::int32_t>(propset::number(entry, "sortindex"));
                     next = std::max(next, std::int64_t{place} + 1);
                 }

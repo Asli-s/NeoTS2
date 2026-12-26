@@ -8,7 +8,7 @@ namespace app {
 // game.
 class CreateSimSides {
 public:
-    void attach(ts2::ui::Screen& screen, int root, int controls);
+    void attach(ts2::ui::Screen& screen, int root, int controls, bool widensWindow = true);
     // `shift` is from where the game has them.
     void move(ts2::ui::Screen& screen, int shift);
     int gameLeft(const ts2::ui::Screen& screen) const { return tabs_ >= 0 ? screen.position(tabs_)[0] - shift_ : 0; }

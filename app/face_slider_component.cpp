@@ -35,6 +35,39 @@ int addPicture(ts2::ui::Screen& screen, int parent, int w, int h, const std::arr
 
 } // namespace
 
+int addSliderPictures(ts2::ui::Screen& screen, int slider) {
+    if (slider < 0) {
+        return -1;
+    }
+    const int w = screen.width(slider), h = screen.height(slider);
+    addPicture(screen, slider, kCap, h, {0, 0, kCap, h});
+    const int middle = addPicture(screen, slider, w - 2 * kCap, h, {kCap, 0, kTrackWidth - kCap, h});
+    const int right = addPicture(screen, slider, kCap, h, {kTrackWidth - kCap, 0, kTrackWidth, h});
+    screen.move(middle, kCap, 0);
+    screen.move(right, w - kCap, 0);
+    return addPicture(screen, slider, kThumbWidth, h, {kTrackWidth, 0, kPictureWidth, h});
+}
+
+void placeSliderThumb(ts2::ui::Screen& screen, int slider, int thumb, float share) {
+    if (thumb >= 0) {
+        const int room = screen.width(slider) - kThumbWidth;
+        screen.move(thumb, static_cast<int>(share * static_cast<float>(room) + 0.001f), 0);
+    }
+}
+
+float sliderShareAt(const ts2::ui::Screen& screen, int slider, int x) {
+    const int room = std::max(1, screen.width(slider) - kThumbWidth);
+    return static_cast<float>(std::clamp(x - screen.position(slider)[0] - kThumbWidth / 2, 0, room)) / static_cast<float>(room);
+}
+
+bool overWindow(const ts2::ui::Screen& screen, int window, int x, int y) {
+    if (window < 0) {
+        return false;
+    }
+    const auto at = screen.position(window);
+    return x >= at[0] && x < at[0] + screen.width(window) && y >= at[1] && y < at[1] + screen.height(window);
+}
+
 void FaceSliderComponent::attach(ts2::ui::Screen& screen, int component) {
     clear();
     screen_ = &screen;
@@ -46,8 +79,9 @@ void FaceSliderComponent::attach(ts2::ui::Screen& screen, int component) {
     const auto constants = table >= 0 ? screen.childTexts(table) : std::vector<std::string>{};
     part_ = ts2::ui::Screen::constantOf(constants, "kCAFModifiersValidGroup", -1);
     columns_ = static_cast<std::size_t>(std::max(1, ts2::ui::Screen::constantOf(constants, "kCAFModifiersGridNumColumns", 2)));
-    rows_ = static_cast<std::size_t>(std::max(1, ts2::ui::Screen::constantOf(constants, "kCAFModifiersGridNumRows", 3)));
     perPage_ = static_cast<std::size_t>(std::max(1, ts2::ui::Screen::constantOf(constants, "kCAFModifiersGridNumPerPage", 6)));
+    itemScript_ = tableNumber(constants, "kModifierThumbnailScript", kItemScript);
+    reversed_ = std::ranges::find(constants, "kCAFModifiersReversed=true") != constants.end();
     screen.setVisible(screen.find(component_, kPageBar), false);
 }
 
@@ -87,17 +121,19 @@ void FaceSliderComponent::showPage(ts2::ui::Screen& screen) {
     held_.reset();
     const int grid = screen.find(component_, kGrid);
     if (grid >= 0) {
-        const int cellWidth = screen.width(grid) / static_cast<int>(columns_), cellHeight = screen.height(grid) / static_cast<int>(rows_);
+        const int cellWidth = screen.width(grid) / static_cast<int>(columns_);
         const std::size_t last = std::min(items_.size(), first_ + perPage_);
         for (std::size_t i = first_; i < last; ++i) {
-            const int item = screen.load(kScripts, kItemScript, 0, 0, grid);
+            const int item = screen.load(kScripts, itemScript_, 0, 0, grid);
             if (item < 0) {
                 continue;
             }
             const std::size_t at = i - first_;
             screen.move(item, static_cast<int>(at % columns_) * cellWidth + (cellWidth - screen.width(item)) / 2,
-                        static_cast<int>(at / columns_) * cellHeight + (cellHeight - screen.height(item)) / 2);
-            for (const auto [window, image] : {std::pair{kLeftPicture, items_[i].images[0]}, std::pair{kRightPicture, items_[i].images[1]}}) {
+                        static_cast<int>(at / columns_) * screen.height(item));
+            const std::size_t left = reversed_ ? 1 : 0;
+            for (const auto [window, image] : {std::pair{kLeftPicture, items_[i].images[left]}, std::pair{kRightPicture, items_[i].images[1 - left]}}) {
+                screen.setEnabled(screen.find(item, window), items_[i].enabled);
                 if (const auto picture = screen.data().image(kImages, image); picture) {
                     screen.setImage(screen.find(item, window), *picture);
                 }
@@ -105,16 +141,8 @@ void FaceSliderComponent::showPage(ts2::ui::Screen& screen) {
             // Where the game takes a slider's caption from is not known yet.
             screen.setVisible(screen.find(item, kCaption), false);
             Shown shown{item, screen.find(item, kSlider), -1, i};
-            if (shown.slider >= 0) {
-                const int w = screen.width(shown.slider), h = screen.height(shown.slider);
-                addPicture(screen, shown.slider, kCap, h, {0, 0, kCap, h});
-                const int middle = addPicture(screen, shown.slider, w - 2 * kCap, h, {kCap, 0, kTrackWidth - kCap, h});
-                const int right = addPicture(screen, shown.slider, kCap, h, {kTrackWidth - kCap, 0, kTrackWidth, h});
-                screen.move(middle, kCap, 0);
-                screen.move(right, w - kCap, 0);
-                shown.thumb = addPicture(screen, shown.slider, kThumbWidth, h, {kTrackWidth, 0, kPictureWidth, h});
-                placeThumb(shown);
-            }
+            shown.thumb = addSliderPictures(screen, shown.slider);
+            placeThumb(shown);
             shown_.push_back(shown);
         }
     }
@@ -122,14 +150,22 @@ void FaceSliderComponent::showPage(ts2::ui::Screen& screen) {
     screen.setVisible(screen.find(component_, kPreviousPage), first_ != 0);
 }
 
+int FaceSliderComponent::positionOf(const Item& item) const {
+    const int position = ts2::scene::sliderPosition(item.value, item.negativeLimit, item.positiveLimit);
+    return reversed_ ? -position : position;
+}
+
+float FaceSliderComponent::valueAt(const Item& item, int position) const {
+    return ts2::scene::sliderValue(reversed_ ? -position : position, item.negativeLimit, item.positiveLimit);
+}
+
 void FaceSliderComponent::placeThumb(const Shown& shown) {
     if (screen_ == nullptr || shown.thumb < 0) {
         return;
     }
     const auto& item = items_[shown.index];
-    const int position = ts2::scene::sliderPosition(item.value, item.negativeLimit, item.positiveLimit);
-    const int room = screen_->width(shown.slider) - kThumbWidth;
-    screen_->move(shown.thumb, (position + ts2::scene::kSliderEnd) * room / (2 * ts2::scene::kSliderEnd), 0);
+    placeSliderThumb(*screen_, shown.slider, shown.thumb,
+                     static_cast<float>(positionOf(item) + ts2::scene::kSliderEnd) / (2.0f * ts2::scene::kSliderEnd));
 }
 
 std::optional<FaceSliderComponent::Change> FaceSliderComponent::clicked(ts2::ui::Screen& screen, int window) {
@@ -148,12 +184,12 @@ std::optional<FaceSliderComponent::Change> FaceSliderComponent::clicked(ts2::ui:
         return std::nullopt;
     }
     for (const auto& s : shown_) {
-        if (screen.parent(window) != s.item || (id != kLeftPicture && id != kRightPicture)) {
+        if (screen.parent(window) != s.item || (id != kLeftPicture && id != kRightPicture) || !items_[s.index].enabled) {
             continue;
         }
         // A step lands on the slider's track, so the value is the one its position shows.
         auto& item = items_[s.index];
-        const float stepped = item.value + (id == kLeftPicture ? -ts2::scene::kPictureStep : ts2::scene::kPictureStep);
+        const float stepped = item.value + ((id == kLeftPicture) != reversed_ ? -ts2::scene::kPictureStep : ts2::scene::kPictureStep);
         const int position = ts2::scene::sliderPosition(stepped, item.negativeLimit, item.positiveLimit);
         item.value = ts2::scene::sliderValue(position, item.negativeLimit, item.positiveLimit);
         placeThumb(s);
@@ -162,22 +198,13 @@ std::optional<FaceSliderComponent::Change> FaceSliderComponent::clicked(ts2::ui:
     return std::nullopt;
 }
 
-int FaceSliderComponent::absoluteX(int window) const {
-    int x = 0;
-    for (int w = window; w >= 0; w = screen_->parent(w)) {
-        x += screen_->x(w);
-    }
-    return x;
-}
-
 // The thumb's middle follows the mouse, snapped to the middle near 0.
 void FaceSliderComponent::dragTo(int x) {
     const auto& s = shown_[*held_];
     auto& item = items_[s.index];
-    const int room = std::max(1, screen_->width(s.slider) - kThumbWidth);
-    const int along = std::clamp(x - absoluteX(s.slider) - kThumbWidth / 2, 0, room);
-    const int position = ts2::scene::snappedPosition(along * 2 * ts2::scene::kSliderEnd / room - ts2::scene::kSliderEnd);
-    const float value = ts2::scene::sliderValue(position, item.negativeLimit, item.positiveLimit);
+    const int position = ts2::scene::snappedPosition(static_cast<int>(sliderShareAt(*screen_, s.slider, x) * 2.0f * ts2::scene::kSliderEnd + 0.001f) -
+                                                     ts2::scene::kSliderEnd);
+    const float value = valueAt(item, position);
     if (value != item.value) {
         item.value = value;
         moved_ = Change{item.family, value};
@@ -194,15 +221,10 @@ bool FaceSliderComponent::mouseEvent(const ts2::platform::Event& e, int x, int y
     if (e.type == Type::MouseDown && left) {
         for (std::size_t i = 0; i < shown_.size(); ++i) {
             const int slider = shown_[i].slider;
-            if (slider < 0) {
+            if (slider < 0 || !items_[shown_[i].index].enabled) {
                 continue;
             }
-            int top = 0;
-            for (int w = slider; w >= 0; w = screen_->parent(w)) {
-                top += screen_->y(w);
-            }
-            const int sx = absoluteX(slider);
-            if (x >= sx && x < sx + screen_->width(slider) && y >= top && y < top + screen_->height(slider)) {
+            if (overWindow(*screen_, slider, x, y)) {
                 held_ = i;
                 dragTo(x);
                 return true;

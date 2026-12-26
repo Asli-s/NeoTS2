@@ -6,8 +6,22 @@
 
 namespace ts2::content {
 
-std::uint8_t ageAnimationList(std::uint8_t list, std::int16_t age) {
-    if (list != animation_list::kAdult) {
+std::uint8_t ageAnimationList(std::uint8_t list, std::int16_t age, std::int16_t species, bool grownUp) {
+    constexpr std::int16_t kLargeDog = 1, kSmallDog = 2, kCat = 3;
+    const bool anyPets = list == animation_list::kAdult || list == animation_list::kLargeDog;
+    if ((anyPets && species >= kLargeDog && species <= kCat) || (list == animation_list::kCat && species == kCat)) {
+        constexpr std::int16_t kOldestYoung = 18, kOldestAdult = 50;
+        if (age <= kOldestYoung) {
+            return species == kCat ? animation_list::kKitten : animation_list::kPuppy;
+        }
+        const bool elder = age > kOldestAdult && !grownUp;
+        switch (species) {
+        case kLargeDog: return elder ? animation_list::kElderLargeDog : animation_list::kLargeDog;
+        case kSmallDog: return elder ? animation_list::kElderSmallDog : animation_list::kSmallDog;
+        default:        return elder ? animation_list::kElderCat : animation_list::kCat;
+        }
+    }
+    if (list != animation_list::kAdult || species != 0 || grownUp) {
         return list;
     }
     if (age <= 1) {

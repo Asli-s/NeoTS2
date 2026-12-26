@@ -99,6 +99,7 @@ void CreateSimWindow::open(ts2::ui::Screen& screen, int width, int height, bool 
     for (const int c : screen.children(screen.find(controls_, kWizardPane))) {
         screen.setCovers(c, true);
     }
+    pet_.attach(screen, root_);
     page_ = loadPage(screen, kFirstPage);
     openFirstPage(screen);
     loadSkinBin(screen);
@@ -111,7 +112,7 @@ void CreateSimWindow::open(ts2::ui::Screen& screen, int width, int height, bool 
     }
     openTab(screen, kFirstPageTab);
     faceEvents_.clear();  // the pages were only loaded, not shown
-    bar_.attach(screen, root_, college);
+    bar_.attach(screen, root_, college, pets);
     openNames(screen);
     showHousehold(screen);
 }
@@ -129,6 +130,7 @@ bool CreateSimWindow::fit(ts2::ui::Screen& screen, int width, int height) {
         widenPages(screen, width - shift);
     }
     sides_.move(screen, shift);
+    pet_.fit(screen, shift);
     return rebuilt;
 }
 
@@ -361,6 +363,7 @@ void CreateSimWindow::openNames(ts2::ui::Screen& screen) {
 
 void CreateSimWindow::showWholeName(ts2::ui::Screen& screen) {
     screen.setText(screen.find(controls_, kWholeName), fullName(firstName(), lastName()));
+    pet_.showName(screen);
 }
 
 bool CreateSimWindow::nameEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y) {
@@ -423,6 +426,10 @@ void CreateSimWindow::tick(ts2::ui::Screen& screen) {
     clothes_.tick(screen);
     cosmetics_.tick(screen);
     hair_.tick(screen);
+    headBin_.tick(screen);
+    simBin_.tick(screen);
+    skinBin_.tick(screen);
+    pet_.tick(screen);
 }
 
 void CreateSimWindow::showHousehold(ts2::ui::Screen& screen) {
@@ -431,8 +438,17 @@ void CreateSimWindow::showHousehold(ts2::ui::Screen& screen) {
     showBiography(screen, false);
     openTab(screen, kFirstPageTab);
     screen.setVisible(controls_, false);
+    pet_.hide(screen);
     setOptionsShown(screen, false);
     enableTools(screen, false);
+}
+
+void CreateSimWindow::showPet(ts2::ui::Screen& screen, const CreatePetPages::Shown& pet) {
+    screen.setVisible(screen.find(root_, kHousehold), false);
+    bar_.setVisible(screen, false);
+    enableTools(screen, true);
+    familyName_.unfocus(screen);
+    pet_.show(screen, pet);
 }
 
 void CreateSimWindow::showSim(ts2::ui::Screen& screen, const Sim& sim) {
@@ -539,6 +555,7 @@ void CreateSimWindow::close(ts2::ui::Screen& screen) {
     widening_ = {};
     fitSize_ = {};
     sides_ = {};
+    pet_ = {};
     bar_ = {};
     puck_ = controls_ = page_ = personalityPage_ = cosmeticsPage_ = clothesPage_ = hairPage_ = headBinPage_ = simBinPage_ = skinBinPage_ = -1;
     if (const int root = std::exchange(root_, -1); root >= 0) {
@@ -578,9 +595,14 @@ CreateSimWindow::Click CreateSimWindow::clicked(ts2::ui::Screen& screen, int win
     switch (const auto member = static_cast<std::uint32_t>(bar.member); bar.kind) {
     case CreateSimBar::Click::Kind::NewSim: return {Action::NewSim, 0, {}};
     case CreateSimBar::Click::Kind::MakeChild: return {Action::MakeChild, 0, {}};
+    case CreateSimBar::Click::Kind::NewDog: return {Action::NewDog, 0, {}};
+    case CreateSimBar::Click::Kind::NewCat: return {Action::NewCat, 0, {}};
     case CreateSimBar::Click::Kind::Edit: return {Action::EditMember, member, {}};
     case CreateSimBar::Click::Kind::Delete: return {Action::DeleteMember, member, {}};
     case CreateSimBar::Click::Kind::None: break;
+    }
+    if (const auto pet = pet_.clicked(screen, window)) {
+        return {pet->action != CreatePetPages::Action::None ? Action::Pet : Action::None, 0, {}, {}, *pet};
     }
     switch (id) {
     case kAcceptSim: return {Action::AcceptSim, 0, {}};

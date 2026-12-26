@@ -6,6 +6,7 @@
 #include "ui/screen.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
@@ -30,11 +31,11 @@ public:
     // kCAFArchetypeBinName, and kCAFArchetypeRegionMask (empty for the whole face).
     const std::string& list() const { return list_; }
     const std::string& regions() const { return regions_; }
-    // The region its pictures show, empty for the whole face.
     const std::string& pictureRegion() const { return pictureRegion_; }
 
     // Keeps the page when the presets are the same ones. `pictureOf` is asked once per preset.
     void setItems(ts2::ui::Screen& screen, std::vector<Item> items, std::function<std::optional<ts2::tga::Pixels>(const std::string&)> pictureOf);
+    void forgetPictures() { pictures_.clear(); }
     // The family of a preset picked.
     std::optional<std::string> clicked(ts2::ui::Screen& screen, int window);
     // True when the page bar or a right click on a preset took the event.
@@ -52,6 +53,7 @@ private:
 
     int component_ = -1;
     std::string list_, regions_, pictureRegion_;
+    std::uint32_t itemScript_ = 0;
     std::size_t columns_ = 3, rows_ = 2, perPage_ = 6, first_ = 0;
     std::vector<Item> items_;
     std::vector<Shown> shown_;

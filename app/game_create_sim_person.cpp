@@ -35,7 +35,12 @@ Message messageOf(MadeSimProblem problem) {
 
 void Game::showCreateSimPerson() {
     const auto& editing = *createSim_->editing;
-    ts2::sim::CreateSimLot(lotLife_->simulation(), createSim_->college).setPerson(editing.sim, editing.now.person);
+    ts2::sim::CreateSimLot lot(lotLife_->simulation(), createSim_->college);
+    if (editing.now.pet) {
+        lot.setPet(editing.sim, *editing.now.pet);
+    } else {
+        lot.setPerson(editing.sim, editing.now.person);
+    }
     showCreateSimSim();
 }
 
@@ -85,7 +90,7 @@ void Game::pickCreateSimTurnOn(int number) {
 // The sliders set the Sim's traits as they move. Letting go makes the drag one change.
 void Game::followCreateSimSliders() {
     auto& sliders = createSim_->window.personality();
-    if (!createSim_->editing || !lotLife_) {
+    if (!createSim_->editing || createSim_->editing->now.pet || !lotLife_) {
         return;
     }
     auto& editing = *createSim_->editing;
@@ -123,6 +128,10 @@ bool Game::checkCreateSimSim() {
 
 void Game::closeCreateSimMessage() {
     createSimMessage_.close(screen_);
+    if (std::exchange(createSim_->petNameAsked, false)) {
+        createSim_->window.openPetName(screen_);
+        return;
+    }
     createSim_->window.showProblem(screen_, std::exchange(createSim_->problem, MadeSimProblem::None));
 }
 

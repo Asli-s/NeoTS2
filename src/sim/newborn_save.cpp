@@ -7,13 +7,13 @@
 #include "scene/age_data.hpp"
 #include "scene/assets.hpp"
 #include "scene/newborn_face.hpp"
+#include "scene/pet_breeds.hpp"
 #include "scene/sims.hpp"
 #include "sim/lot_simulation.hpp"
 #include "sim/newborn_file.hpp"
 #include "sim/pet_file.hpp"
 
 #include <algorithm>
-#include <array>
 #include <ctime>
 #include <filesystem>
 #include <format>
@@ -210,30 +210,6 @@ bool isMadePet(const SavedNeighbor& neighbor) {
     return isPet(neighbor) && (neighbor.madeAs || neighbor.parentA != 0);
 }
 
-namespace {
-
-// Reading the breeds opens every file of the folder, so the last read ones are kept until the folder changes.
-const std::vector<scene::pet::Breed>& breedsFor(const std::filesystem::path& petBreeds, const scene::pet::Wearer& who) {
-    struct Kept {
-        std::filesystem::path folder;
-        std::filesystem::file_time_type changed;
-        std::map<std::array<std::uint32_t, 3>, std::vector<scene::pet::Breed>> breeds;
-    };
-    static Kept kept;
-    std::error_code error;
-    const auto changed = std::filesystem::last_write_time(petBreeds, error);
-    if (kept.folder != petBreeds || kept.changed != changed) {
-        kept = {petBreeds, changed, {}};
-    }
-    const auto [at, isNew] = kept.breeds.try_emplace({who.age, who.gender, who.species});
-    if (isNew) {
-        at->second = scene::pet::readBreeds(petBreeds, who);
-    }
-    return at->second;
-}
-
-} // namespace
-
 PetLook madePetLook(LotSimulation& simulation, scene::Assets& assets, const std::filesystem::path& petBreeds, const SavedNeighbor& neighbor) {
     const auto species = std::clamp<std::int16_t>(neighbor.personData[kSpeciesPersonData], 1, 3);
     if (!neighbor.madeAs) {
@@ -251,11 +227,11 @@ PetLook madePetLook(LotSimulation& simulation, scene::Assets& assets, const std:
         }
     }
     static scene::OutfitRandom random(static_cast<std::uint32_t>(std::clock()));
-    const auto& breeds = breedsFor(petBreeds, who);
-    if (breeds.empty()) {
+    const auto* breed = scene::pet::randomBreed(scene::pet::keptBreeds(petBreeds, who), who, random);
+    if (breed == nullptr) {
         throw std::runtime_error("the PetBreeds folder has no breed for a pet made without an outfit");
     }
-    return breedPetLook(breeds[random.below(static_cast<std::uint32_t>(breeds.size()))], who, as.skin);
+    return breedPetLook(*breed, who, as.skin);
 }
 
 namespace {

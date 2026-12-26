@@ -24,7 +24,7 @@ constexpr std::uint32_t kAdult = 8, kYoungAdult = 0x40, kFemale = 1, kMale = 2;
 void Game::startCreateSimSim(bool child) {
     CreateSim& create = *createSim_;
     // One sent away just now still has to go.
-    if (create.editing || create.making || create.leaving || create.members.size() >= CreateSimBar::kMostSims) {
+    if (create.editing || create.making || create.leaving || create.members.size() >= ts2::sim::kMostMembers) {
         return;
     }
     const auto catalog = lotLife_->outfitCatalog();
@@ -93,6 +93,13 @@ void Game::updateCreateSimSim() {
                                           : CreateSimEvent::RotateStop,
                                 sim);
         }
+        if (create.editing->now.pet) {
+            updateCreateSimPetBody();
+            keepCreateSimBreedNames(false);
+        }
+        if (create.window.petPages().takeCoatChange() && create.editing->now.pet) {
+            editCreateSimPet({CreatePetPages::Action::Coat});
+        }
         // Leaving the clothes or makeup page puts the Sim back in everyday, with no undo step and no event.
         constexpr std::uint32_t kEveryday = 1;
         if (create.window.takeOutfitsLeft() && lotLife_) {
@@ -116,6 +123,7 @@ void Game::updateCreateSimSim() {
             ts2::diag::warnOnce("Create a Sim: its scripts missed an event: " + problem);
         }
         if (event->event == CreateSimEvent::SimDeleted && create.leaving) {
+            lotLife_->forgetLook(create.leaving->neighbor);
             lot.removeSim(*std::exchange(create.leaving, std::nullopt));
         }
     }
@@ -129,6 +137,10 @@ void Game::updateCreateSimSim() {
 }
 
 void Game::showCreateSimSim() {
+    if (createSim_->editing->now.pet) {
+        showCreateSimPet();
+        return;
+    }
     const auto& editing = *createSim_->editing;
     createSim_->window.showSim(screen_, {editing.now.look.age(), editing.now.look.gender(), editing.now.look.skin(), editing.now.look.firstName(),
                                          editing.now.look.lastName(), editing.now.person, editing.history.canUndo(), editing.history.canRedo(),
@@ -149,6 +161,10 @@ void Game::keepCreateSimNames() {
         showCreateSimMembers();  // the family name may have changed
         return;
     }
+    if (createSim_->editing->now.pet) {
+        keepCreateSimPetName();
+        return;
+    }
     auto& editing = *createSim_->editing;
     const std::string first = createSim_->window.firstName(), last = createSim_->college ? createSim_->window.lastName() : std::string();
     editing.now.person.bio = createSim_->window.biography();
@@ -161,17 +177,33 @@ void Game::keepCreateSimNames() {
 
 // The scripts hear of the change once the new body is worn.
 void Game::redrawCreateSimSim(std::uint32_t changed) {
+    constexpr std::uint32_t kPetLookChanged = 0x801;
+    if (createSim_->editing->now.pet && (changed & kPetLookChanged) != 0) {
+        createSim_->window.petPages().body().startEyesOver();
+    }
+    redrawCreateSimSim(ts2::sim::lookEvent(changed));
+}
+
+void Game::redrawCreateSimSim(std::optional<ts2::sim::CreateSimEvent> event) {
     auto& editing = *createSim_->editing;
     auto& rebuilding = createSim_->rebuilding;
     auto at = std::ranges::find_if(rebuilding, [&](const auto& r) { return r.sim.object == editing.sim.object; });
     if (at == rebuilding.end()) {
         at = rebuilding.insert(at, {editing.sim, 0, 0, {}});
     }
-    at->age = static_cast<int>(editing.now.look.age());
-    at->gender = static_cast<int>(editing.now.look.gender());
-    at->changed |= changed;
-    lotLife_->setMadeLook(editing.sim.neighbor, editing.now.look.look(lotLife_->outfitCatalog().get()));
-    lotLife_->remakeSim(lot_, editing.sim.object);
+    const auto& pet = editing.now.pet;
+    const auto wearer = pet ? ts2::sim::petWearer(*pet) : ts2::scene::pet::Wearer{editing.now.look.age(), editing.now.look.gender()};
+    at->age = static_cast<int>(wearer.age);
+    at->gender = static_cast<int>(wearer.gender);
+    if (event) {
+        at->events.push_back(*event);
+    }
+    if (pet) {
+        lotLife_->remakePet(lot_, editing.sim.object, pet->look);
+    } else {
+        lotLife_->setMadeLook(editing.sim.neighbor, editing.now.look.look(lotLife_->outfitCatalog().get()));
+        lotLife_->remakeSim(lot_, editing.sim.object);
+    }
     showCreateSimSim();
 }
 
@@ -188,6 +220,8 @@ void Game::editCreateSimSim(const app::CreateSimWindow::Click& click) {
         return;
     case Action::NewSim: startCreateSimSim(); return;
     case Action::MakeChild: startCreateSimSim(true); return;
+    case Action::NewDog: startCreateSimPet(1); return;
+    case Action::NewCat: startCreateSimPet(3); return;
     case Action::EditMember: editCreateSimMember(click.flag); return;
     case Action::DeleteMember: askDeleteCreateSimMember(click.flag); return;
     default: break;
@@ -196,6 +230,10 @@ void Game::editCreateSimSim(const app::CreateSimWindow::Click& click) {
         return;
     }
     auto& editing = *createSim_->editing;
+    if (editing.now.pet) {
+        editCreateSimPet(click.pet);
+        return;
+    }
     const auto& catalog = lotLife_->outfitCatalog().get();
     std::uint32_t changed = 0;
     switch (click.action) {
@@ -286,6 +324,7 @@ void Game::cancelCreateSimSim() {
         return;
     }
     create.events.raise(CreateSimEvent::SimDeleted, create.editing->sim.object);
+    cutCreateSimTies(create.editing->sim.neighbor);
     create.leaving = create.editing->sim;
     std::erase_if(create.rebuilding, [&](const auto& r) { return r.sim.object == create.leaving->object; });
     stopEditingCreateSim();

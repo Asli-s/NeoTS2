@@ -13,13 +13,16 @@ namespace ts2::content {
 // the game has, else the adult one.
 namespace animation_list {
 constexpr std::uint8_t kAdult = 0x81, kChild = 0x82, kSocial = 0x83, kObject = 0x86, kToddler = 0x89, kTeen = 0x8A,
-                       kElder = 0x8B, kBaby = 0x91;
+                       kElder = 0x8B, kBaby = 0x91, kCat = 0x8C, kLargeDog = 0x8D, kPuppy = 0x99, kKitten = 0x9A, kSmallDog = 0x9B,
+                       kElderLargeDog = 0x9C, kElderSmallDog = 0x9D, kElderCat = 0x9E;
 }
 
 // The list a Sim of this age (person data "age": 0 baby, 2 toddler, 3-15 child, 16-18 teen,
 // 19-50 adult, over 50 elder) reads for an animation from `list`: its age's list for the adult
-// list, any other list as it is.
-std::uint8_t ageAnimationList(std::uint8_t list, std::int16_t age);
+// list, any other list as it is. A pet (`species` is person data 0xBA) reads its species' list for
+// the adult list or the large dog's, and a cat for the cat's too. `grownUp` gives the list tried
+// next, when the first names no animation: the adult one, though a puppy or kitten keeps its own.
+std::uint8_t ageAnimationList(std::uint8_t list, std::int16_t age, std::int16_t species = 0, bool grownUp = false);
 
 // The list an object's animation is read from when it plays with a Sim (Animate Object byte 10 flag
 // 0x02): the object list 0x86 for an adult human, else one list per age and species. `species` is

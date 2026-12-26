@@ -295,7 +295,11 @@ void Game::createSimEvent(const pf::Event& e) {
         }
         const bool held = createSim_->window.personality().mouseEvent(e, ux, uy);
         followCreateSimSliders();
-        const bool faceHeld = createSim_->window.hair().mouseEvent(screen_, e, ux, uy) ||
+        const bool faceHeld = createSim_->window.petPages().mouseEvent(screen_, e, ux, uy) ||
+                              createSim_->window.headBin().mouseEvent(screen_, e, ux, uy) ||
+                              createSim_->window.simBin().mouseEvent(screen_, e, ux, uy) ||
+                              createSim_->window.skinBin().mouseEvent(screen_, e, ux, uy) ||
+                              createSim_->window.hair().mouseEvent(screen_, e, ux, uy) ||
                               createSim_->window.clothes().mouseEvent(screen_, e, ux, uy) ||
                               createSim_->window.cosmetics().mouseEvent(screen_, e, ux, uy);
         if (const auto drag = createSim_->window.hair().takeFaceDrag()) {
@@ -465,16 +469,22 @@ void Game::createSimClicked(int window) {
 }
 
 void Game::askCreateSimCancel(bool sim) {
-    constexpr std::uint32_t kFamilyTexts = 0x7F549C7F, kCollegeTexts = 0x7F2128D7, kUiText = 0x7FA7DC7C;
+    constexpr std::uint32_t kFamilyTexts = 0x7F549C7F, kCollegeTexts = 0x7F2128D7;
     constexpr std::uint32_t kFamilyTitle = 0x008C0014, kFamilyQuestion = 0x008C0013, kCollegeTitle = 0x00C80008, kCollegeQuestion = 0x00C80009;  // string ids, leakcheck: ok
     constexpr std::uint32_t kSimTitle = 0x00830002, kSimQuestion = 0x0083000E;  // string ids, leakcheck: ok
-    constexpr std::uint32_t kYesText = 0x008E0003, kNoText = 0x008E0004;  // string ids, leakcheck: ok
+    constexpr std::uint32_t kPetTitle = 0x00960016, kPetQuestion = 0x00960009;  // string ids, leakcheck: ok
+    const bool pet = sim && createSim_->editing && createSim_->editing->now.pet;
     const bool college = createSim_->college;
-    const std::uint32_t texts = college && !sim ? kCollegeTexts : kFamilyTexts;
-    createSim_->asking = sim ? CreateSim::Asking::CancelSim : CreateSim::Asking::CancelHousehold;
+    askCreateSim(sim ? CreateSim::Asking::CancelSim : CreateSim::Asking::CancelHousehold, college && !sim ? kCollegeTexts : kFamilyTexts,
+                 pet ? kPetTitle : sim ? kSimTitle : college ? kCollegeTitle : kFamilyTitle,
+                 pet ? kPetQuestion : sim ? kSimQuestion : college ? kCollegeQuestion : kFamilyQuestion);
+}
+
+void Game::askCreateSim(CreateSim::Asking asking, std::uint32_t texts, std::uint32_t title, std::uint32_t question) {
+    constexpr std::uint32_t kUiText = 0x7FA7DC7C, kYesText = 0x008E0003, kNoText = 0x008E0004;  // string ids, leakcheck: ok
+    createSim_->asking = asking;
     createSim_->window.leaveNames(screen_);
-    createSimAsk_.open(screen_, uiWidth_, uiHeight_, data_.text(texts, sim ? kSimTitle : college ? kCollegeTitle : kFamilyTitle),
-                       data_.text(texts, sim ? kSimQuestion : college ? kCollegeQuestion : kFamilyQuestion),
+    createSimAsk_.open(screen_, uiWidth_, uiHeight_, data_.text(texts, title), data_.text(texts, question),
                        {{kYesButton, data_.text(kUiText, kYesText)}, {kNoButton, data_.text(kUiText, kNoText)}});
 }
 

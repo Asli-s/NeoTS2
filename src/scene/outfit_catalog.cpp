@@ -279,6 +279,8 @@ FaceSlider faceSlider(const scenegraph::Link& key, const std::map<std::string, s
     s.negativeScale = decimal(p, "negativescale", s.negativeScale);
     s.positiveScale = decimal(p, "positivescale", s.positiveScale);
     s.images = {propset::number(p, "image0id"), propset::number(p, "image1id")};
+    s.validRange = p.contains("validrange") ? static_cast<int>(propset::number(p, "validrange")) : 3;
+    s.parts = propset::number(p, "parts");
     s.compareAge = propset::number(p, "compareage");
     s.compareGender = propset::number(p, "comparegender");
     return s;

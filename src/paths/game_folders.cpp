@@ -235,6 +235,10 @@ std::filesystem::path eaGamesFolder() {
 std::filesystem::path systemFontsFolder() {
     return {};
 }
+
+std::optional<std::string> recordedPlayer() {
+    return std::nullopt;
+}
 #endif
 
 } // namespace ts2::paths

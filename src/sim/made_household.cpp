@@ -92,11 +92,16 @@ std::int32_t nextHouseholdNumber(const dbpf::PackageImage& hood) {
     return highest + 1;
 }
 
+bool onlyPets(std::span<const FamilySim> sims) {
+    return !sims.empty() && std::ranges::all_of(sims, &FamilySim::pet);
+}
+
 MadeFamilyProblem madeFamilyProblem(std::span<const FamilySim> sims, const std::string& name) {
     constexpr std::uint32_t kAdult = 0x08, kElder = 0x10, kYoungAdult = 0x40;
     const auto grown = [](const FamilySim& sim) { return (sim.age & (kAdult | kElder | kYoungAdult)) != 0; };
     const bool parents = std::ranges::all_of(sims, [&](const FamilySim& sim) { return grown(sim) || sim.hasParent; });
-    if (!sims.empty() && parents && !name.empty() && !hasForbiddenLetter(name)) {
+    const bool named = !name.empty() || onlyPets(sims);
+    if (!sims.empty() && parents && named && !hasForbiddenLetter(name)) {
         return MadeFamilyProblem::None;
     }
     if (sims.empty()) {
@@ -109,10 +114,13 @@ MadeFamilyProblem madeFamilyProblem(std::span<const FamilySim> sims, const std::
     if (!parents) {
         return MadeFamilyProblem::NoParent;
     }
-    return name.empty() ? MadeFamilyProblem::NoName : MadeFamilyProblem::NameLetters;
+    return !named ? MadeFamilyProblem::NoName : MadeFamilyProblem::NameLetters;
 }
 
 std::int32_t startingFunds(CodeSource& code, std::span<const HouseholdSim> sims, bool college) {
+    if (std::ranges::none_of(sims, [](const HouseholdSim& sim) { return sim.species == 0; })) {
+        return 0;
+    }
     constexpr float kNewFamily = 20000.0f, kPerStudent = 2000.0f;  // the game's own values when the tuning lacks them
     const fcns::Tunings* tunings = code.familyTunings();
     const auto tuned = [&](const char* name, float missing) {

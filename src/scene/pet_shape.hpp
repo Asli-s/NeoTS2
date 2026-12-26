@@ -44,7 +44,7 @@ struct Shape {
 struct Step {
     enum class Kind { BaseShape = 1, ModifierAway = 2, Regions = 3, Modifier = 4 };
     Kind kind = Kind::Modifier;
-    std::string target;  // the base shape's or modifier's family, or the region names, each followed by a semicolon
+    std::string target;
     double amount = 0;
 };
 

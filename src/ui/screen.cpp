@@ -941,6 +941,12 @@ bool Screen::visible(int window) const {
     return window >= 0 && windows_[static_cast<std::size_t>(window)].visible;
 }
 
+void Screen::setTakesMouse(int window, bool takes) {
+    if (window >= 0) {
+        windows_[static_cast<std::size_t>(window)].mouseOff = !takes;
+    }
+}
+
 void Screen::setEnabled(int window, bool enabled) {
     if (window < 0) {
         return;
@@ -1954,7 +1960,7 @@ std::vector<int> Screen::drawOrder() const {
 bool Screen::takesMouse(int window) const {
     const Window& w = windows_[static_cast<std::size_t>(window)];
     const bool enabled = w.kind == Kind::Button ? w.state != ButtonState::Disabled : w.enabled;
-    return w.visible && enabled && !w.ignoresMouse && !w.passive;
+    return w.visible && enabled && !w.ignoresMouse && !w.passive && !w.mouseOff;
 }
 
 bool Screen::holds(int window, int x, int y) const {
@@ -2056,6 +2062,15 @@ std::optional<int> Screen::buttonAt(int x, int y) const {
     return window >= 0 && windows_[static_cast<std::size_t>(window)].kind == Kind::Button ? std::optional<int>(window) : std::nullopt;
 }
 
+bool Screen::mouseOff(int window) const {
+    for (int i = window; i >= 0; i = windows_[static_cast<std::size_t>(i)].parent) {
+        if (windows_[static_cast<std::size_t>(i)].mouseOff) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int Screen::tipWindowAt(int x, int y, int within) const {
     int over = -1;
     for (const int i : drawOrder()) {
@@ -2064,7 +2079,7 @@ int Screen::tipWindowAt(int x, int y, int within) const {
             continue;
         }
         const auto at = origin(i);
-        if (x >= at[0] && y >= at[1] && x < at[0] + w.w && y < at[1] + w.h && (!w.captionHit || overCaption(i, x, y))) {
+        if (x >= at[0] && y >= at[1] && x < at[0] + w.w && y < at[1] + w.h && (!w.captionHit || overCaption(i, x, y)) && !mouseOff(i)) {
             over = i;
         }
     }

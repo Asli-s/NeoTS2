@@ -2,6 +2,8 @@
 
 #include <cmath>
 #include <limits>
+#include <tuple>
+#include <utility>
 
 namespace ts2::sim::vm_detail {
 
@@ -29,6 +31,16 @@ void stopOverlay(PlayingOverlay& overlay, double now, float blendMs) {
     overlay.pace.fadesPast = 0;
 }
 
+// How long a clip Animate Stop ends has played. One that ended before keeps its own length. The length
+// is rounded down, so the clip never outlasts one that starts at once.
+float stoppedLength(const PlayingAnimation& a, double now) {
+    if (a.finished(now)) {
+        return a.lengthMs;
+    }
+    const auto played = static_cast<float>(std::max(0.0, now - a.startMs));
+    return a.startMs + played > now ? std::nextafter(played, 0.0f) : played;
+}
+
 // The start an Animate primitive's start bits give a clip: the end (`atEnd`) or the fade-out start
 // (`atHandOver`) of the running object's last Animate Sim clip (SimObject::keptTimes), when that is
 // within 140 ms of now, else `otherwise`. With both bits the fade-out start alone counts.
@@ -43,6 +55,14 @@ double keptStart(const SimObject& runner, bool atEnd, bool atHandOver, double no
         return kept && near(kept->endMs) ? kept->endMs : otherwise;
     }
     return otherwise;
+}
+
+std::pair<std::uint8_t, std::uint8_t> animationLists(const SimObject& sim, std::uint8_t list) {
+    const std::int16_t age = sim.personData[kLifeStagePersonData], species = sim.personData[kSpeciesPersonData];
+    if (list == content::animation_list::kLargeDog && species == 0) {
+        throw Stop{Outcome::Error, "a dog's animation played on a Sim that is no pet", ""};
+    }
+    return {content::ageAnimationList(list, age, species), content::ageAnimationList(list, age, species, true)};
 }
 
 } // namespace
@@ -107,7 +127,7 @@ std::optional<std::string> Execution::socialAnimation(const Frame& f, const SimO
 // Animate Sim (operands: see AnimateOperands). Starts the animation on me and waits, a tick at a
 // time, until it begins fading out (by the world's clock), then is true. The clip plays on to its
 // end as it fades, under whatever the script starts next. The animation is entry [entry]
-// of my age's string list for [list] (see content::ageAnimationList), else of [list] itself.
+// of my age's string list for [list], else of the grown-up one (see content::ageAnimationList).
 // List 0x80 names the clip as Animate Overlay does (specialAnimationName), list 0x83 by the social prefixes.
 // The clip's SimAntics events and its end run the event tree in bytes 4-5 (see tellAnimateSimEvents).
 // Byte 2 flag 0x80 turns its fade in off, 0x40 its fade out (see animateFades).
@@ -138,10 +158,10 @@ std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f)
     } else if (a.list == kSpecialAnimationList) {
         name = specialAnimationName(sim, static_cast<std::uint16_t>(entry), &category);
     } else {
-        const std::uint8_t ageList = content::ageAnimationList(a.list, sim.personData[kLifeStagePersonData]);
-        name = animationEntry(f, ageList, static_cast<std::uint16_t>(entry), ageList == a.list, &category);
-        if (!name && ageList != a.list) {
-            name = animationEntry(f, a.list, static_cast<std::uint16_t>(entry), true, &category);
+        const auto [ageList, grownUpList] = animationLists(sim, a.list);
+        name = animationEntry(f, ageList, static_cast<std::uint16_t>(entry), ageList == grownUpList, &category);
+        if (!name && ageList != grownUpList) {
+            name = animationEntry(f, grownUpList, static_cast<std::uint16_t>(entry), true, &category);
         }
     }
     if (!name) {
@@ -238,7 +258,7 @@ std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f)
 }
 
 // List 0x80: entry [entry] of my age's list of adult animations in the global group only, or of
-// the adult list itself when my age's clip doesn't exist. A person is needed (error 0x4A).
+// the grown-up one when my age's clip doesn't exist. A person is needed (error 0x4A).
 // An entry without a kind is a carry pose when its clip has a target of type 2, otherwise a
 // normal animation, as the game sorts it (AN-20).
 std::uint8_t Execution::entryCategory(const std::string& name, std::uint8_t category) {
@@ -253,7 +273,7 @@ std::optional<std::string> Execution::specialAnimationName(const SimObject& sim,
     if (!sim.isPerson()) {
         throw Stop{Outcome::Error, "not a person", "animation list 0x80"};
     }
-    const std::uint8_t ageList = content::ageAnimationList(content::animation_list::kAdult, sim.personData[kLifeStagePersonData]);
+    const auto [ageList, grownUpList] = animationLists(sim, content::animation_list::kAdult);
     auto named = [&](std::uint8_t list) -> std::optional<std::string> {
         const auto text = code_.dataName(kGlobalGroup, list, entry);
         if (!text || text->empty()) {
@@ -266,8 +286,8 @@ std::optional<std::string> Execution::specialAnimationName(const SimObject& sim,
     };
     const auto& lengths = world().animationLengths();
     std::optional<std::string> name = named(ageList);
-    if (ageList != content::animation_list::kAdult && (!name || (lengths && !lengths(*name)))) {
-        if (auto adult = named(content::animation_list::kAdult); adult && (!lengths || lengths(*adult))) {
+    if (ageList != grownUpList && (!name || (lengths && !lengths(*name)))) {
+        if (auto adult = named(grownUpList); adult && (!lengths || lengths(*adult))) {
             return adult;
         }
     }
@@ -277,8 +297,8 @@ std::optional<std::string> Execution::specialAnimationName(const SimObject& sim,
 // Animate Overlay (operands: see PlayingOverlay): lays the animation over the object the operands
 // name and goes on at once. The entry is looked up for me (the caller), not that object. A Sim
 // reads its age's list first, for the object list 0x86 the one Animate Object reads (see
-// content::objectAnimationList), and the given list when that entry names no animation. Which
-// Sim's age picks the list when it plays on another Sim is not known yet.
+// content::objectAnimationList), and the grown-up list when that entry names no animation. On
+// another Sim the lists are that Sim's.
 bool Execution::animateOverlay(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     SimObject& sim = me();
@@ -301,14 +321,15 @@ bool Execution::animateOverlay(const bhav::Instruction& in, Frame& f) {
         name = socialAnimation(f, named, static_cast<std::uint16_t>(index));
     } else {
         const std::int16_t age = named.personData[kLifeStagePersonData];
-        std::uint16_t ageList = list;
-        if (named.isPerson()) {
-            ageList = list == content::animation_list::kObject ? content::objectAnimationList(named.personData[kSpeciesPersonData], age)
-                                                               : content::ageAnimationList(list, age);
+        std::uint16_t ageList = list, grownUpList = list;
+        if (named.isPerson() && list == content::animation_list::kObject) {
+            ageList = content::objectAnimationList(named.personData[kSpeciesPersonData], age);
+        } else if (named.isPerson()) {
+            std::tie(ageList, grownUpList) = animationLists(named, list);
         }
-        name = animationEntry(f, ageList, static_cast<std::uint16_t>(index), ageList == list, &category);
-        if (!name && ageList != list) {
-            name = animationEntry(f, list, static_cast<std::uint16_t>(index), true, &category);
+        name = animationEntry(f, ageList, static_cast<std::uint16_t>(index), ageList == grownUpList, &category);
+        if (!name && ageList != grownUpList) {
+            name = animationEntry(f, grownUpList, static_cast<std::uint16_t>(index), true, &category);
         }
     }
     if (!name) {
@@ -556,13 +577,12 @@ bool Execution::animateStop(const bhav::Instruction& in, Frame& f) {
             // Named as the start names it, for the Sim whose clips stop and its interaction's partner.
             name = socialAnimation(f, *target, static_cast<std::uint16_t>(index));
         } else {
-            const std::uint8_t ageList =
-                target->isPerson() ? content::ageAnimationList(list, target->personData[kLifeStagePersonData]) : list;
+            const auto [ageList, grownUpList] = target->isPerson() ? animationLists(*target, list) : std::pair{list, list};
             // As for the start, an age's entry naming a clip the game doesn't have falls back to the
-            // adult list, so a teen stops the adult clip it was given.
-            name = animationEntry(f, ageList, static_cast<std::uint16_t>(index), ageList == list);
-            if (!name && ageList != list) {
-                name = animationEntry(f, list, static_cast<std::uint16_t>(index), true);
+            // grown-up list, so a teen stops the adult clip it was given.
+            name = animationEntry(f, ageList, static_cast<std::uint16_t>(index), ageList == grownUpList);
+            if (!name && ageList != grownUpList) {
+                name = animationEntry(f, grownUpList, static_cast<std::uint16_t>(index), true);
             }
         }
         if (!name) {
@@ -613,7 +633,7 @@ bool Execution::animateStop(const bhav::Instruction& in, Frame& f) {
     }
     if ((kind == 0 || kind == 2 || kind == 3 || kind >= kFirstCategoryKind) && target->animation &&
         matches(target->animation->name, target->animation->flipped, target->animation->layer, target->animation->category)) {
-        target->animation->lengthMs = static_cast<float>(std::max(0.0, now - target->animation->startMs));
+        target->animation->lengthMs = stoppedLength(*target->animation, now);
         target->animation->endEventsTold = 2;
     }
     if ((kind == 0 || kind == 2 || kind == 3 || kind >= kFirstCategoryKind) && blendMs <= 0 && target->ending &&
@@ -961,9 +981,9 @@ void Execution::playReachStages(SimObject& sim, const SimObject& object, bool gr
         }
     }
     std::optional<std::string> text;
-    const std::uint8_t ageList = content::ageAnimationList(kStageList, sim.personData[kLifeStagePersonData]);
-    for (const auto group : {object.group, code_.semiGlobalGroup(object.group)}) {
-        for (const auto list : {ageList, kStageList}) {
+    const std::uint8_t ageList = animationLists(sim, kStageList).first;
+    for (const auto list : {ageList, kStageList}) {
+        for (const auto group : {object.group, code_.semiGlobalGroup(object.group)}) {
             if (!text || text->empty()) {
                 text = code_.dataName(group, list, entry);
             }

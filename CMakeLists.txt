@@ -408,6 +408,7 @@ add_library(ts2sim
     src/sim/sewn_outfit.cpp
     src/sim/young_adult_file.cpp
     src/sim/pet_file.cpp
+    src/sim/pet_steps.cpp
     src/sim/newborn_save.cpp
     src/sim/hood_save.cpp
     src/sim/hood_save_made.cpp
@@ -431,7 +432,7 @@ add_library(ts2sim
     src/sim/sub_neighborhood.cpp
     src/sim/city_import.cpp
     src/sim/new_neighborhood.cpp
-    src/sim/made_household.cpp
+    src/sim/made_household.cpp src/sim/made_pet.cpp src/sim/pet_size.cpp
     src/sim/made_wardrobe.cpp
     src/sim/template_households.cpp
     src/sim/template_records.cpp
@@ -604,6 +605,7 @@ add_library(ts2scene
     src/scene/newborn_face_shape.cpp
     src/scene/pet_shape.cpp
     src/scene/pet_parts.cpp
+    src/scene/pet_sliders.cpp
     src/scene/pet_coat.cpp
     src/scene/pet_breeds.cpp
     src/scene/pet_build.cpp

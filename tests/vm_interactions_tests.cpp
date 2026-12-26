@@ -4887,6 +4887,29 @@ void createSimEventsReplaceWaitingOnes() {
     CHECK(rings && rings->event == CreateSimEvent::ViewJewelry && rings->place == 4);
 }
 
+void createPetEventsKeepTheirParameter() {
+    using ts2::sim::CreateSimEvent;
+    static_assert(static_cast<std::int16_t>(CreateSimEvent::PetCamera) == 100);
+    ts2::sim::CreateSimEvents events;
+    events.raise(CreateSimEvent::PetCamera, 5, 4);
+    events.raise(CreateSimEvent::PetCamera, 5, 4);
+    events.raise(CreateSimEvent::Personality, 5);
+    events.raise(CreateSimEvent::Personality, 5);
+    events.raise(CreateSimEvent::DoneEditSim, 5);
+    events.raise(CreateSimEvent::SimDeleted, 5, 1);
+    for (int i = 0; i < 2; ++i) {
+        const auto view = events.next();
+        CHECK(view && view->event == CreateSimEvent::PetCamera && view->sim == 5 && view->place == 4);
+    }
+    CHECK(events.next()->event == CreateSimEvent::Personality && events.next()->event == CreateSimEvent::Personality);
+    const auto deleted = events.next();
+    CHECK(deleted && deleted->event == CreateSimEvent::SimDeleted && deleted->place == 1 && events.empty());
+
+    using ts2::sim::petPersonalityChanged;
+    CHECK(petPersonalityChanged(0x400) && petPersonalityChanged(0x480));
+    CHECK(!petPersonalityChanged(0x80) && !petPersonalityChanged(0x402) && !petPersonalityChanged(~0u) && !petPersonalityChanged(0));
+}
+
 void motivesAreClampedAndNeedAPerson() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({
@@ -5040,6 +5063,7 @@ std::vector<Test> vmInteractionTests() {
         {"a tree table override replaces the interaction table", treeTableOverrideReplacesTheTable},
         {"other Generic Sims Calls report their id", otherGenericCallsReportTheirId},
         {"Create a Sim events replace waiting ones", createSimEventsReplaceWaitingOnes},
+        {"Create a Pet events keep their parameter", createPetEventsKeepTheirParameter},
         {"Create a Sim family tree ties follow the game", createSimFamilyTreeTies},
         {"Create a Sim family tree is laid out as the game does", createSimFamilyTreeLayout},
     };

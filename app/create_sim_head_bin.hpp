@@ -2,6 +2,8 @@
 
 #include "formats/tga.hpp"
 #include "game_scroll_bar.hpp"
+#include "name_box.hpp"
+#include "platform/platform.hpp"
 #include "ui/screen.hpp"
 
 #include <cstddef>
@@ -10,6 +12,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -20,6 +23,10 @@ struct CreateSimHeadBinDefaults {
     std::uint32_t itemScript = 0xCB980E53, itemShape = 0xCA200705;
     // Items from Downloads show the custom content mark, and items with no picture a stand-in.
     bool marksDownloaded = false;
+    std::uint32_t itemName = 0;
+    std::size_t nameLetters = 0;
+    bool takesAgain = false;
+    bool drawsLater = false;
 };
 
 // Create a Sim's head bin (UI script 0xCB980E88, "Change Head"), Sim bin (0xCB980E86) and custom
@@ -31,7 +38,7 @@ public:
     struct Source {
         std::vector<std::string> heads;
         std::vector<bool> downloaded;
-        std::vector<std::string> names;  // tooltips, may be shorter than heads
+        std::vector<std::string> names;
         std::function<std::optional<ts2::tga::Pixels>(std::size_t head)> pictureOf;
         std::function<std::string()> worn;  // empty for none
     };
@@ -40,21 +47,36 @@ public:
     void detach();
     void setSim(ts2::ui::Screen& screen, Source source, bool listsChanged);
     void open(ts2::ui::Screen& screen);
-    // The head clicked, by its place in the list, unless it is the one the Sim has.
+    void tick(ts2::ui::Screen& screen);
+    bool mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
     std::optional<std::size_t> clicked(ts2::ui::Screen& screen, int window);
     // The head the Sim has, when `window` is the delete button.
     std::optional<std::size_t> toDelete(const ts2::ui::Screen& screen, int window) const;
     void remove(ts2::ui::Screen& screen, std::size_t head);
+    std::vector<NameBox*> nameBoxes();
+    std::optional<std::pair<std::string, std::string>> takeRenamed(bool typing);
+    void setItemName(ts2::ui::Screen& screen, const std::string& head, const std::string& name);
+    void leaveNames(ts2::ui::Screen& screen);
 
 private:
     void showPage(ts2::ui::Screen& screen);
+    void drawPicture(ts2::ui::Screen& screen, std::size_t head);
+    void showPicture(ts2::ui::Screen& screen, std::size_t head);
+    void showBarPage(ts2::ui::Screen& screen);
+    void keepNames(bool typing);
 
     int page_ = -1;
     Source source_;
     std::size_t first_ = 0, columns_ = 3, perPage_ = 9;
-    std::uint32_t itemScript_ = 0, itemShape_ = 0;
-    bool marksDownloaded_ = false;
+    Defaults options_;
     std::vector<int> items_;
+    struct ItemName {
+        std::string head;
+        NameBox box;
+        std::string shown;
+    };
+    std::vector<ItemName> itemNames_;
+    std::vector<std::pair<std::string, std::string>> renamed_;
     std::map<std::string, std::optional<ts2::tga::Pixels>> pictures_;
     GameScrollBar bar_;
 };

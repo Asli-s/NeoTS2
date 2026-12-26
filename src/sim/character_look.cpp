@@ -703,6 +703,16 @@ bool clearFaceRecords(dbpf::PackageImage& package, std::span<const std::uint8_t>
     return wanted != 0 && (wanted & ~covered) == 0;
 }
 
+std::set<std::uint64_t> packageMaterials(const dbpf::Package& package) {
+    std::set<std::uint64_t> out;
+    for (const auto& e : package.entries()) {
+        if (e.key.type == kMaterialType && e.key.group == kOwnGroup) {
+            out.insert(static_cast<std::uint64_t>(e.key.instanceHigh) << 32 | e.key.instance);
+        }
+    }
+    return out;
+}
+
 std::set<std::uint64_t> characterMaterials(const std::filesystem::path& folder) {
     std::set<std::uint64_t> out;
     std::error_code ec;
@@ -711,12 +721,7 @@ std::set<std::uint64_t> characterMaterials(const std::filesystem::path& folder) 
             continue;
         }
         try {
-            dbpf::Package package{it->path()};
-            for (const auto& e : package.entries()) {
-                if (e.key.type == kMaterialType && e.key.group == kOwnGroup) {
-                    out.insert(static_cast<std::uint64_t>(e.key.instanceHigh) << 32 | e.key.instance);
-                }
-            }
+            out.merge(packageMaterials(dbpf::Package{it->path()}));
         } catch (const std::exception& ex) {
             diag::warnOnce(std::string("face materials: a character file that can't be read is passed over: ") + ex.what());
         }

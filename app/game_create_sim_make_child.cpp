@@ -34,6 +34,9 @@ void Game::openCreateSimMakeChild() {
     std::optional<std::size_t> father, mother;
     for (std::size_t i = 0; i < create.members.size(); ++i) {
         const auto& look = create.members[i].state.look;
+        if (create.members[i].state.pet) {
+            continue;
+        }
         if (look.age() == kAdult && look.gender() == kMale && !father) {
             father = i;
         } else if (look.age() == kAdult && look.gender() == kFemale && !mother) {
@@ -61,7 +64,7 @@ void Game::showCreateSimMakeChild() {
     for (std::size_t i = 0; i < create.members.size(); ++i) {
         const auto& member = create.members[i];
         const auto& look = member.state.look;
-        if (look.age() != kAdult) {
+        if (member.state.pet || look.age() != kAdult) {
             continue;
         }
         const std::string last = create.college ? look.lastName() : create.window.lastName();

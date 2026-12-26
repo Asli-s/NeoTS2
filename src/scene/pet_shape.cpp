@@ -9,6 +9,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace ts2::scene::pet {
 
@@ -357,6 +358,28 @@ double amountOf(const char* text) {
     return std::isfinite(amount) ? std::clamp(amount, -kMost, kMost) : 0;
 }
 
+// A psdN text, "family:kind:amount". One without any colon has semicolons in their place. None when it
+// can't be read.
+std::optional<Step> readStep(const std::string& text) {
+    const char separator = text.find(':') != std::string::npos ? ':' : ';';
+    const std::size_t b = text.rfind(separator);
+    const std::size_t a = b == std::string::npos || b == 0 ? std::string::npos : text.rfind(separator, b - 1);
+    if (a == std::string::npos) {
+        return std::nullopt;
+    }
+    const long kind = std::strtol(text.c_str() + a + 1, nullptr, 10);
+    if (kind < 1 || kind > 4) {
+        return std::nullopt;
+    }
+    Step step{static_cast<Step::Kind>(kind), text.substr(0, a), amountOf(text.c_str() + b + 1)};
+    // This exact list of regions stands for the whole part, so a full base shape after it drops the
+    // steps before it.
+    if (step.kind == Step::Kind::Regions && step.target == "body;brow;eyes;cranium;snout;") {
+        step.target.clear();
+    }
+    return step;
+}
+
 } // namespace
 
 Sculpt readSculpt(const std::map<std::string, std::string>& ageData) {
@@ -365,19 +388,9 @@ Sculpt readSculpt(const std::map<std::string, std::string>& ageData) {
     const std::size_t n = count ? std::min<std::size_t>(std::strtoul(count->c_str(), nullptr, 10), kMaxSteps) : 0;
     for (std::size_t i = 0; i < n; ++i) {
         const auto text = value(ageData, "psd" + std::to_string(i));
-        if (!text) {
-            continue;
+        if (auto step = text ? readStep(*text) : std::nullopt) {
+            out.steps.push_back(std::move(*step));
         }
-        const std::size_t b = text->rfind(':');
-        const std::size_t a = b == std::string::npos || b == 0 ? std::string::npos : text->rfind(':', b - 1);
-        if (a == std::string::npos) {
-            continue;
-        }
-        const long kind = std::strtol(text->c_str() + a + 1, nullptr, 10);
-        if (kind < 1 || kind > 4) {
-            continue;
-        }
-        out.steps.push_back({static_cast<Step::Kind>(kind), text->substr(0, a), amountOf(text->c_str() + b + 1)});
     }
     const auto coat = value(ageData, "coatshapemod");
     const auto coatAmount = value(ageData, "coatshapemodamt");

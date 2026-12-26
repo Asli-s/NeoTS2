@@ -58,6 +58,7 @@ public:
     void setVisible(int window, bool visible);
     void setPassive(int window);  // the mouse goes through the window and its children
     bool visible(int window) const;
+    void setTakesMouse(int window, bool takes);  // while it doesn't, neither do its children, and none shows a tip
     void setEnabled(int window, bool enabled);  // a disabled button shows its disabled frame and can't be pressed
     void setChecked(int window, bool checked);  // a checked button shows its pressed frame
     bool checked(int window) const;
@@ -265,6 +266,7 @@ private:
         bool grid = false;               // a script's grid (IGZWinGrid)
         bool tiled = false;              // the image repeats across the window from its top left (see setTiled)
         int edgeMargin = 0;              // the corners' size in pixels when set, a third of the image otherwise
+        bool mouseOff = false;
         bool passive = false;            // shown only: the mouse goes through it to what is under it
         // How the window takes the mouse. A disabled window or one with winflag_ignoremouse lets it
         // through, and buttons are enabled by their state instead. A container (winflag_container)
@@ -394,6 +396,7 @@ private:
     void emitTip(int x, int y, int w, int h, int image, int baseline, int baselineY, std::vector<Quad>& out) const;
     // The topmost shown window with a tip under the mouse, or -1 when none. With `within`, only
     // windows inside that one count.
+    bool mouseOff(int window) const;
     int tipWindowAt(int x, int y, int within = -1) const;
     // Every window in the order drawn, so the last one at a point is the one on top.
     std::vector<int> drawOrder() const;

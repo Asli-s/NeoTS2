@@ -46,7 +46,6 @@ public:
 
 private:
     void showAspiration(int flag);
-    void showZodiac(std::int16_t sign);
     void showSlot(std::size_t slot, int number);
     void openAspirationPopup(int flag);
     void fillAspirationPopup(int popup, int flag);

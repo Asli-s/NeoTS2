@@ -406,6 +406,13 @@ void addAgeData(dbpf::PackageImage& package, const PetLook& look,
                                               {look.skeleton.type, look.skeleton.group, look.skeleton.instance, look.skeleton.instanceHigh}};
     std::vector<propset::Property> made = look.ageData;
     const bool wearsCollar = std::ranges::any_of(made, [](const propset::Property& p) { return p.name == "numpacc" && p.word != 0; });
+    if (const auto allowed = std::ranges::find(made, "allowedparts", &propset::Property::name); allowed != made.end()) {
+        constexpr std::uint32_t kFurCards = 0x20;
+        allowed->word = kFurCards;
+        for (const auto& [bits, key] : worn) {
+            allowed->word |= bits;
+        }
+    }
     std::erase_if(made, [&](const propset::Property& p) { return p.name == "creatorid" || (p.name == "numpacc" && !wearsCollar); });
     const std::vector<propset::Property> out = petAgeData(made, {}, lists, references[2], references);
     add(package, {kAgeDataType, kOwnGroup, 1, 0}, propset::writeBinary(out));

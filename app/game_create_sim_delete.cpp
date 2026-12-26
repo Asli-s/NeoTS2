@@ -4,16 +4,19 @@
 
 #include "content/downloads.hpp"
 #include "sim/genetics.hpp"
+#include "sim/pet_look_edit.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <utility>
+#include <vector>
 
 namespace app {
 
 // Create a Sim's Delete Custom Content button, for what is picked on the open page. The pages show it
 // only while that comes from a package of Downloads.
 bool Game::askCreateSimItemDelete(int window) {
-    if (!lotLife_ || !createSim_ || !createSim_->editing || window < 0 || screen_.id(window) != kDeleteCustomButton) {
+    if (!lotLife_ || !createSim_ || !createSim_->editing || createSim_->editing->now.pet || window < 0 || screen_.id(window) != kDeleteCustomButton) {
         return false;
     }
     CreateSim& create = *createSim_;
@@ -37,13 +40,9 @@ bool Game::askCreateSimItemDelete(int window) {
     if (file.empty()) {
         return true;
     }
-    constexpr std::uint32_t kTexts = 0x7F549C7F, kUiText = 0x7FA7DC7C;
-    constexpr std::uint32_t kTitle = 0x008C0017, kQuestion = 0x008C0018, kYesText = 0x008E0003, kNoText = 0x008E0004;  // string ids, leakcheck: ok
-    create.asking = CreateSim::Asking::DeleteItem;
+    constexpr std::uint32_t kTexts = 0x7F549C7F, kTitle = 0x008C0017, kQuestion = 0x008C0018;  // string ids, leakcheck: ok
     create.itemToDelete = file;
-    pages.leaveNames(screen_);
-    createSimAsk_.open(screen_, uiWidth_, uiHeight_, data_.text(kTexts, kTitle), data_.text(kTexts, kQuestion),
-                       {{kYesButton, data_.text(kUiText, kYesText)}, {kNoButton, data_.text(kUiText, kNoText)}});
+    askCreateSim(CreateSim::Asking::DeleteItem, kTexts, kTitle, kQuestion);
     return true;
 }
 
@@ -51,9 +50,14 @@ bool Game::askCreateSimItemDelete(int window) {
 // the game's instead.
 void Game::deleteCreateSimItem() {
     const auto file = std::exchange(createSim_->itemToDelete, {});
-    if (!lotLife_ || !createSim_->editing || file.empty() || !ts2::content::deleteDownload(file)) {
+    if (!lotLife_ || !createSim_->editing || file.empty()) {
         return;
     }
+    const auto listed = ts2::sim::ageDataKeys(file);
+    if (!ts2::content::deleteDownload(file)) {
+        return;
+    }
+    createSim_->collections.takeOutOfAll(listed);
     const auto gone = lotLife_->dropDownload(file);
     if (!gone.empty()) {
         dropCreateSimParts(gone);
@@ -64,6 +68,9 @@ void Game::deleteCreateSimItem() {
 void Game::dropCreateSimParts(const std::vector<ts2::scene::CatalogPart>& gone) {
     constexpr std::uint32_t kLookChanged = 1, kHairChanged = 8, kSkinChanged = 0x10;
     CreateSim& create = *createSim_;
+    std::vector<ts2::scenegraph::Link> keys;
+    std::ranges::transform(gone, std::back_inserter(keys), &ts2::scene::CatalogPart::key);
+    create.collections.takeOutOfAll(keys);
     const auto& catalog = lotLife_->outfitCatalog().get();
     const auto& clothing = lotLife_->clothing();
     const auto drop = [&](const ts2::sim::CreateSimLot::Made& sim, ts2::scene::EditedSim& look) -> std::uint32_t {
@@ -88,7 +95,7 @@ void Game::dropCreateSimParts(const std::vector<ts2::scene::CatalogPart>& gone) 
     auto& editing = *create.editing;
     for (std::size_t i = 0; i < create.members.size(); ++i) {
         auto& member = create.members[i];
-        if (drop(member.sim, member.state.look) == 0 || editing.member == i) {
+        if (member.state.pet || drop(member.sim, member.state.look) == 0 || editing.member == i) {
             continue;
         }
         lotLife_->setMadeLook(member.sim.neighbor, member.state.look.look(catalog));

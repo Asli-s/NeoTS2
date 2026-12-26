@@ -64,6 +64,23 @@ private:
     std::vector<std::pair<ts2::dbpf::ResourceKey, ts2::tga::Pixels>> drawn_;
 };
 
+std::shared_ptr<CasPictureCache> casPictureCache(const std::filesystem::path& neighborhood) {
+    return std::make_shared<CasPictureCache>(neighborhood.parent_path().parent_path() / "Thumbnails" / "CASThumbnails.package");
+}
+
+template <typename Draw>
+std::optional<ts2::tga::Pixels> keptPicture(CasPictureCache& cache, const std::string& name, Draw draw) {
+    const std::uint32_t low = ts2::hash::crc32(name), high = ts2::hash::crc24(name);
+    if (auto kept = cache.picture(low, high)) {
+        return kept;
+    }
+    std::optional<ts2::tga::Pixels> picture = draw();
+    if (picture) {
+        cache.add(low, *picture, high);
+    }
+    return picture;
+}
+
 } // namespace
 
 // The appearance editor (Dialog type 0x15). Pauses the game.
@@ -440,7 +457,7 @@ std::array<bool, app::JewelryPage::kOutfitCount> Game::outfitsWithClothes(const 
 // Cached pictures are read. The rest are drawn and added to the cache.
 std::function<std::optional<ts2::tga::Pixels>(const app::OverlayRows::Choice&, const std::string&)> Game::overlayPictures(std::uint32_t age,
                                                                                                                   std::uint32_t gender) {
-    auto casPictures = std::make_shared<CasPictureCache>(openFolder_.parent_path().parent_path() / "Thumbnails" / "CASThumbnails.package");
+    auto casPictures = casPictureCache(openFolder_);
     return [this, casPictures, age, gender](const app::OverlayRows::Choice& choice, const std::string& hairTone) {
         const std::string name = lotLife_->overlayPictureName(age, gender, choice.family, hairTone);
         if (!name.empty()) {
@@ -471,11 +488,11 @@ std::optional<ts2::tga::Pixels> Game::drawCollarPicture(const ts2::scenegraph::L
         return std::nullopt;
     }
     const auto pet = lotLife_->addCollarPicturePet(lot_, collar);
-    return pet ? drawCasPicture(pet->actor.age, pet->actor, pet->view, pet->pose, side) : std::nullopt;
+    return drawPetPicture(pet, side);
 }
 
 std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)> Game::collarPictures() {
-    auto cache = std::make_shared<CasPictureCache>(openFolder_.parent_path().parent_path() / "Thumbnails" / "CASThumbnails.package");
+    auto cache = casPictureCache(openFolder_);
     return [this, cache](const ts2::scenegraph::Link& collar) {
         const std::string name = lotLife_->petOverlayPictureName(collar);
         if (!name.empty()) {
@@ -493,11 +510,36 @@ std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)> Gam
 
 // The game ships a picture of each of its pet markings. A custom one has none.
 std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)> Game::markingPictures() {
-    auto cache = std::make_shared<CasPictureCache>(openFolder_.parent_path().parent_path() / "Thumbnails" / "CASThumbnails.package");
+    auto cache = casPictureCache(openFolder_);
     return [this, cache](const ts2::scenegraph::Link& marking) -> std::optional<ts2::tga::Pixels> {
         const std::string name = lotLife_->petOverlayPictureName(marking);
         return name.empty() ? std::nullopt : cache->picture(ts2::hash::crc32(name), ts2::hash::crc24(name));
     };
+}
+
+std::function<std::optional<ts2::tga::Pixels>(const std::string&)> Game::petShapePictures(std::uint32_t species, std::string region) {
+    constexpr std::uint32_t kSmallDog = 4, kCat = 8;
+    auto cache = casPictureCache(openFolder_);
+    return [this, cache, species, region = std::move(region)](const std::string& family) -> std::optional<ts2::tga::Pixels> {
+        const char* kind = species == kCat ? "cat" : species == kSmallDog ? "smalldog" : "dog";
+        return keptPicture(*cache, std::string("adultfemale") + kind + ts2::scene::dashedGuid(family) + region,
+                          [&] { return lotLife_ ? drawPetPicture(lotLife_->addPetShapeSim(lot_, species, family, region)) : std::nullopt; });
+    };
+}
+
+std::function<std::optional<ts2::tga::Pixels>(const std::string&)> Game::petOptionPictures(std::uint32_t species, std::uint32_t option) {
+    constexpr std::uint32_t kLargeDog = 2, kCat = 8;
+    auto cache = casPictureCache(openFolder_);
+    return [this, cache, cat = species == kCat, option](const std::string& family) -> std::optional<ts2::tga::Pixels> {
+        const std::string name = std::string(cat ? "adultfemalecat" : "adultfemaledog") + ts2::scene::dashedGuid(family) + (option == 0 ? "ears" : "tail");
+        return keptPicture(*cache, name, [&] {
+            return lotLife_ ? drawPetPicture(lotLife_->addPetOptionSim(lot_, cat ? kCat : kLargeDog, family, option)) : std::nullopt;
+        });
+    };
+}
+
+std::optional<ts2::tga::Pixels> Game::drawPetPicture(const std::optional<LotLife::CollarPicturePet>& pet, unsigned side) {
+    return pet ? drawCasPicture(pet->actor.age, pet->actor, pet->view, pet->pose, side) : std::nullopt;
 }
 
 std::optional<ts2::tga::Pixels> Game::drawCasPicture(std::uint32_t age, const ts2::scene::Actor& actor, const ts2::scene::PictureView& view,

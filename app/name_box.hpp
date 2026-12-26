@@ -30,6 +30,7 @@ public:
     // Takes the keyboard, leaving the prompt until something is typed.
     void focus(ts2::ui::Screen& screen) { text_.focus(screen); }
     void unfocus(ts2::ui::Screen& screen);
+    void endOnReturn() { endsOnReturn_ = true; }
     bool wheel(ts2::ui::Screen& screen, int x, int y, int delta) { return text_.wheel(screen, x, y, delta); }
     void type(ts2::ui::Screen& screen, const std::string& typed);
     void key(ts2::ui::Screen& screen, ts2::platform::Key key, bool shift, bool ctrl);
@@ -44,6 +45,7 @@ private:
     DescriptionBox text_;
     bool prompting_ = true;
     bool biography_ = false;
+    bool endsOnReturn_ = false;
     std::uint64_t orangeMs_ = 0, plainMs_ = 0;
     std::uint64_t turnedAt_ = 0;  // ms, 0 before the first blink
 };

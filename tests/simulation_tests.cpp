@@ -37,6 +37,10 @@
 #include "sim/new_breed.hpp"
 #include "sim/pet_file.hpp"
 #include "sim/pet_look_edit.hpp"
+#include "sim/pet_steps.hpp"
+#include "scene/pet_sliders.hpp"
+#include "sim/pet_size.hpp"
+#include "sim/made_pet.hpp"
 #include "sim/hood_save_detail.hpp"
 #include "sim/household_combine.hpp"
 #include "sim/lot_bulldoze.hpp"
@@ -64,6 +68,7 @@
 #include "formats/cobject_record.hpp"
 #include "sim/character_models.hpp"
 #include "sim/newborn_file.hpp"
+#include "scene/age_data.hpp"
 #include "scene/assets.hpp"
 #include "scene/overlay_fit.hpp"
 #include "scene/sims.hpp"
@@ -4002,9 +4007,9 @@ void breedsAreRegistered() {
         return;
     }
     CHECK(pet::nextBreedSortIndex(folder) == 0);
-    ts2::sim::registerBreed(folder, *breed, "Alley Cat");
+    ts2::sim::registerBreed(folder, *breed, "Alley Cat", {});
     CHECK(pet::nextBreedSortIndex(folder) == 1);
-    ts2::sim::registerBreed(folder, *breed, "Barn Cat");
+    ts2::sim::registerBreed(folder, *breed, "Barn Cat", "0000aaaa-0000-0000-0000-000000000001");
     CHECK(pet::nextBreedSortIndex(folder) == 2);
     const auto made = pet::readBreeds(folder, pet::Wearer{16, 2, 8});
     CHECK(made.size() == 2 && pet::readBreeds(folder, pet::Wearer{8, 1, 2}).empty());
@@ -4022,9 +4027,186 @@ void breedsAreRegistered() {
     if (made.empty()) {
         return;
     }
+    CHECK(made.size() == 2 && made[0].name == "Barn Cat" && made[1].name == "Alley Cat" && made[0].custom);
     const auto props = ts2::propset::parse(ts2::propset::writeBinary(made[0].ageData));
     CHECK(made[0].skeleton == skeleton && props.at("petbodyoption0") == "a tail" && ts2::propset::number(props, "product") == 0);
     CHECK(ts2::propset::number(props, "listcntStd") == 0 && !props.contains("ls0"));
+}
+
+void petLooksAreSaved() {
+    namespace pet = ts2::scene::pet;
+    using ts2::propset::Property;
+    using ts2::sim::SavedLook;
+    const auto number = [](const char* name, std::uint32_t value) { return Property{ts2::propset::kUintType, name, value, {}, {}}; };
+    const auto text = [](const char* name, const char* value) { return Property{ts2::propset::kStringType, name, 0, value, {}}; };
+    const auto root = std::filesystem::temp_directory_path() / ("neots2-saved-look-test-" + std::to_string(std::random_device{}()));
+    const auto breeds = root / "PetBreeds", coats = root / "PetCoats";
+    const std::string player = "0000aaaa-0000-4000-8000-000000000001";
+    ts2::sim::PetLook look;
+    look.skeleton = {0xE519C933, 0x1C0532FA, 5, 6};
+    look.ageData = {number("product", 7), number("age", 8), number("gender", 1), number("species", 8), number("allowedparts", 0x12A), text("eyecolor", "blue"),
+                    number("skeletonkeyidx", 1), number("validparts", 0xFFFF), number("activecat", 1), number("listcntOverride", 0),
+                    text("petbodyoption0", "up"), text("petbodyoption1", "curled"), number("coatlayers", 1), text("coattex0", "red"),
+                    text("coatmask0", ""), number("coatmaskamt0", 255), number("numpsd", 1), text("psd0", "long"), number("numpbd", 1),
+                    text("pbd0", "beard"), number("coatflags", 4), text("coatshapemod", "poodle"), number("coatshapemodamt", 7),
+                    number("numpacc", 1), text("pacc0", "red collar")};
+    const auto breedFile = ts2::sim::saveLook(breeds, look, 0x6A, SavedLook::Breed, "Name me", player);
+    const auto coatFile = ts2::sim::saveLook(coats, look, 0x6A, SavedLook::Coat, {}, player);
+    (void)ts2::sim::saveLook(breeds, look, 0x6A, SavedLook::Breed, "Later", player);
+    const pet::Wearer cat{16, 2, 8};
+    auto listed = pet::readBreeds(breeds, cat);
+    const auto listedCoats = pet::readCoats(coats, cat);
+    CHECK(std::filesystem::exists(breeds / "petbreedbin.package") && std::filesystem::exists(coats / "petcoatbin.package"));
+    CHECK(listed.size() == 2 && listedCoats.size() == 1);
+    if (listed.size() == 2 && listedCoats.size() == 1) {
+        CHECK(listed[0].name == "Later" && listed[1].name == "Name me" && listed[1].custom && listed[1].creator == player);
+        const auto breed = ts2::propset::parse(ts2::propset::writeBinary(listed[1].ageData));
+        CHECK(breed.at("validparts") == "14336" && breed.at("allowedparts") == "106" && breed.at("numpacc") == "0" && !breed.contains("pacc0") && breed.at("psd0") == "long" &&
+              breed.at("pbd0") == "beard" && breed.at("petbodyoption1") == "curled" && breed.at("coatflags") == "4" &&
+              breed.at("age") == "24" && breed.at("gender") == "3" && breed.at("product") == "0" && breed.at("coatshapemod") == "poodle");
+        CHECK(listed[1].skeleton == look.skeleton);
+        const auto coat = ts2::propset::parse(ts2::propset::writeBinary(listedCoats[0].ageData));
+        CHECK(coat.at("validparts") == "4096" && coat.at("numpsd") == "0" && coat.at("numpbd") == "0" && !coat.contains("psd0") &&
+              !coat.contains("pbd0") && !coat.contains("petbodyoption0") && coat.at("coatflags") == "1" && coat.at("coatshapemod").empty() &&
+              coat.at("coattex0") == "red" && coat.at("eyecolor") == "blue");
+        CHECK(listedCoats[0].name.empty());
+    }
+    ts2::sim::nameBreed(breedFile, ts2::content::packageNameGroup(breedFile), "Moggy");
+    ts2::sim::nameBreed(coatFile, ts2::content::packageNameGroup(coatFile), "Tabby");
+    listed = pet::readBreeds(breeds, cat);
+    CHECK(listed.size() == 2 && listed.back().name == "Moggy" && listed.back().creator == player);
+    CHECK(pet::readCoats(coats, cat).at(0).name == "Tabby");
+
+    CHECK(!ts2::sim::deleteOwnBreed(coats, breedFile) && !ts2::sim::deleteOwnBreed(root, breedFile));
+    CHECK(!ts2::sim::deleteOwnBreed(breeds, breeds / "petbreedbin.package"));
+    pet::Breed shipped{look.ageData, look.skeleton};
+    auto bytes = ts2::sim::breedPackage(shipped, {.id = 9});
+    auto image = ts2::dbpf::readImage(bytes);
+    for (auto& r : image.resources) {
+        if (r.key.type == 0xAC598EAC) {
+            r = ts2::dbpf::storeResource(r.key, ts2::propset::writeBinary(look.ageData));
+        }
+    }
+    bytes = ts2::dbpf::writeImage(image);
+    std::ofstream(breeds / "shipped.package", std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    CHECK(!ts2::sim::deleteOwnBreed(breeds, breeds / "shipped.package") && std::filesystem::exists(breeds / "shipped.package"));
+
+    const auto packFolder = root / "PackagedSims", downloads = root / "Downloads" / "Pets";
+    const auto pack = ts2::sim::packBreed(breedFile, packFolder, "My cat", "Soft");
+    CHECK(pack == packFolder / "My cat.Sims2Pack" && ts2::sim::packBreed(breedFile, packFolder, "My cat", "").filename() == "My cat_1.Sims2Pack");
+    const auto wholeFile = [](const std::filesystem::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const std::string packed = wholeFile(pack), breedBytes = wholeFile(breedFile);
+    CHECK(packed.ends_with(breedBytes) && packed.find("<Type>sim</Type>") != std::string::npos && packed.find("<![CDATA[Soft]]>") != std::string::npos);
+    CHECK(packed.find("<Name>" + breedFile.filename().string() + "</Name>") != std::string::npos);
+
+    std::filesystem::create_directories(downloads);
+    std::filesystem::copy_file(breedFile, downloads / "installed.package");
+    std::filesystem::copy_file(breedFile, root / "elsewhere.package");
+    std::filesystem::copy_file(breeds / "shipped.package", downloads / "shipped.package");
+    ts2::content::useDownloads({downloads / "installed.package", downloads / "shipped.package", root / "elsewhere.package"});
+    const auto isInstalled = [&](const pet::Breed& breed) { return breed.file == downloads / "installed.package" && breed.custom && breed.name == "Moggy"; };
+    CHECK(std::ranges::count_if(pet::keptBreeds(breeds, cat), isInstalled) == 1);
+    CHECK(std::ranges::none_of(pet::keptBreeds(breeds, cat), [&](const auto& breed) { return breed.file == root / "elsewhere.package"; }));
+    CHECK(std::ranges::none_of(pet::keptCoats(coats, cat), isInstalled));
+    CHECK(ts2::sim::isOwnBreed(downloads / "installed.package") && ts2::content::deleteDownload(downloads / "installed.package"));
+    CHECK(std::ranges::none_of(pet::keptBreeds(breeds, cat), isInstalled));
+
+    const auto writeBytes = [](const std::filesystem::path& file, const std::vector<std::uint8_t>& data) {
+        std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+    };
+    auto own = shipped;
+    std::ranges::find(own.ageData, "product", &Property::name)->word = 0;
+    const auto mergedWith = [&](const char* secondName, const ts2::scenegraph::Link& secondCollection) {
+        ts2::dbpf::PackageImage merged;
+        for (const std::uint32_t group : {0x11u, 0x22u}) {
+            const bool first = group == 0x11;
+            auto one = ts2::dbpf::readImage(ts2::sim::breedPackage(own, {.id = 9,
+                                                                        .sortIndex = 40 + static_cast<std::int32_t>(group),
+                                                                        .collection = first ? pet::kBreedCollection : secondCollection,
+                                                                        .name = first ? "One" : secondName}));
+            for (auto& r : one.resources) {
+                r.key.group = group;
+                if (r.key.type == 0xAC506764) {
+                    auto links = ts2::reflist::parse(r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes);
+                    for (auto& link : links) {
+                        link.group = link.type == 0xAC598EAC ? group : link.group;
+                    }
+                    r = ts2::dbpf::storeResource(r.key, ts2::reflist::write(links));
+                }
+                merged.dataOrder.push_back(merged.resources.size());
+                merged.resources.push_back(std::move(r));
+            }
+        }
+        return ts2::dbpf::writeImage(merged);
+    };
+    const auto mergedFile = downloads / "merged.package";
+    writeBytes(mergedFile, mergedWith("Two", pet::kBreedCollection));
+    ts2::content::useDownloads({mergedFile});
+    const auto named = [&](const char* name) {
+        return std::ranges::count_if(pet::keptBreeds(breeds, cat), [&](const auto& b) { return b.file == mergedFile && b.name == name; });
+    };
+    CHECK(named("One") == 1 && named("Two") == 1);
+    CHECK(pet::nextBreedSortIndex(breeds) == 40 + 0x22 + 1);
+    const auto before = std::make_unique<ts2::content::ResourceIndex>();
+    ts2::content::addDownloads(*before);
+    const auto* last = before->find({0xAC598EAC, 0x22, 9, 0});
+    CHECK(last != nullptr);
+    if (last != nullptr) {
+        const auto was = before->read(*last);
+        ts2::dbpf::Package::keepBytes(mergedFile);
+        ts2::sim::nameBreed(mergedFile, 0x11, "A far longer name than it had");
+        std::filesystem::last_write_time(mergedFile, std::filesystem::last_write_time(mergedFile) + std::chrono::seconds(2));
+        CHECK(named("A far longer name than it had") == 1 && named("Two") == 1 && before->read(*last) == was);
+        CHECK(!std::filesystem::exists(mergedFile.string() + ".old"));
+    }
+    const auto bothKinds = downloads / "breed and coat.package";
+    writeBytes(bothKinds, mergedWith("", pet::kCoatCollection));
+    using ts2::scenegraph::Link;
+    const auto bothKeys = ts2::sim::ageDataKeys(bothKinds);
+    const auto has = [&](const Link& key) { return std::ranges::any_of(bothKeys, [&](const Link& k) { return k == key; }); };
+    CHECK(bothKeys.size() == 2 && has({0xAC598EAC, 0x11, 9, 0}) && has({0xAC598EAC, 0x22, 9, 0}));
+    CHECK(ts2::sim::ageDataKeys(breedFile) == std::vector<Link>{pet::breedKey(listed.back())});
+    CHECK(ts2::sim::ageDataKeys(root / "missing.package").empty());
+    ts2::content::useDownloads({bothKinds});
+    const auto from = [&](const std::vector<pet::Breed>& list, std::uint32_t group) {
+        return std::ranges::count_if(list, [&](const auto& b) { return b.file == bothKinds && b.group == group; });
+    };
+    CHECK(from(pet::keptBreeds(breeds, cat), 0x11) == 1 && from(pet::keptBreeds(breeds, cat), 0x22) == 0);
+    CHECK(from(pet::keptCoats(coats, cat), 0x22) == 1 && from(pet::keptCoats(coats, cat), 0x11) == 0);
+    ts2::content::useDownloads({});
+
+    const auto unnamed = root / "Unnamed";
+    std::filesystem::create_directories(unnamed);
+    writeBytes(unnamed / "merged.package", mergedWith("", pet::kBreedCollection));
+    const auto nameOf = [&](std::uint32_t group) {
+        const auto read = pet::readBreeds(unnamed, cat);
+        const auto found = std::ranges::find(read, group, &pet::Breed::group);
+        return found != read.end() ? found->name : std::string("missing");
+    };
+    CHECK(nameOf(0x11) == "One" && nameOf(0x22).empty());
+    ts2::sim::nameBreed(unnamed / "merged.package", 0x22, "Two");
+    CHECK(nameOf(0x11) == "One" && nameOf(0x22) == "Two");
+
+    const auto creators = root / "Creators";
+    std::filesystem::create_directories(creators);
+    auto marked = ts2::dbpf::readImage(ts2::sim::breedPackage(shipped, {.id = 9, .sortIndex = 3}));
+    for (auto& r : marked.resources) {
+        if (r.key.type == 0xAC598EAC) {
+            auto aged = look.ageData;
+            aged.push_back(text("creatorid", player.c_str()));
+            r = ts2::dbpf::storeResource(r.key, ts2::propset::writeBinary(aged));
+        }
+    }
+    writeBytes(creators / "marked.package", ts2::dbpf::writeImage(marked));
+    const auto byCreator = pet::readBreeds(creators, {8, 1, 8});
+    CHECK(byCreator.size() == 1 && byCreator[0].custom && byCreator[0].product == 0);
+    CHECK(ts2::sim::isOwnBreed(creators / "marked.package") && pet::nextBreedSortIndex(creators) == 4);
+
+    CHECK(ts2::sim::deleteOwnBreed(breeds, breedFile) && !std::filesystem::exists(breedFile) && !ts2::sim::deleteOwnBreed(breeds, breedFile));
+    std::filesystem::remove_all(root);
 }
 
 void strayPetsTakeABreedsLook() {
@@ -4178,7 +4360,221 @@ void coatsAreReadInBinOrder() {
     }
     CHECK((order == std::vector<std::uint32_t>{2, 1, 4, 36}));
     CHECK(pet::readCoats(folder, {8, 1, 2}).empty());
+    writeCoat("own_breed.package", 0, 1, 0xFF89B128);
+    writeCoat("a_breed.package", 7, 9, 0xFF89B128);
+    writeCoat("last_breed.package", 0xFFFF, 0, 0xFF89B128);
+    std::vector<std::string> files;
+    const auto breeds = pet::readBreeds(folder, {8, 1, 8});
+    for (const auto& breed : breeds) {
+        files.push_back(breed.file.filename().string());
+    }
+    CHECK((files == std::vector<std::string>{"own_breed.package", "breed.package", "a_breed.package", "last_breed.package"}));
+    CHECK(breeds.size() == 4 && breeds[0].custom && !breeds[1].custom && breeds[1].product == 7 && breeds[2].sortIndex == 9 && breeds[2].id == 9);
+    CHECK(!breeds.empty() && breeds[0].collection == pet::kBreedCollection && breeds[0].name.empty());
+    CHECK(pet::keptBreeds(folder, {8, 1, 8}).size() == 4 && pet::keptBreeds(folder, {8, 1, 2}).empty());
     std::filesystem::remove_all(folder);
+}
+
+void aRandomBreedFitsThePet() {
+    namespace pet = ts2::scene::pet;
+    using ts2::propset::Property;
+    const auto number = [](const char* name, std::uint32_t value) { return Property{ts2::propset::kUintType, name, value, {}, {}}; };
+    const auto breedFor = [&](std::uint32_t age, std::uint32_t gender, std::uint32_t species) {
+        pet::Breed breed;
+        breed.ageData = {number("age", age), number("gender", gender), number("species", species)};
+        return breed;
+    };
+    const std::vector<pet::Breed> breeds{breedFor(24, 3, 2), breedFor(16, 3, 8), breedFor(24, 1, 8), breedFor(8, 3, 8)};
+    ts2::scene::OutfitRandom random(1);
+    std::set<std::ptrdiff_t> drawn;
+    for (int i = 0; i < 200; ++i) {
+        const auto* breed = pet::randomBreed(breeds, {8, 1, 8}, random);
+        CHECK(breed != nullptr);
+        drawn.insert(breed != nullptr ? breed - breeds.data() : -1);
+    }
+    CHECK((drawn == std::set<std::ptrdiff_t>{2, 3}));
+    CHECK(pet::randomBreed(breeds, {8, 2, 8}, random) == &breeds[3]);
+    CHECK(pet::randomBreed(breeds, {8, 1, 4}, random) == nullptr);
+    CHECK(pet::randomBreed({}, {8, 1, 8}, random) == nullptr);
+}
+
+void aPetsShapeStepsMergeAndAreCleanedWhenSaved() {
+    using Kind = ts2::sim::PetStep::Kind;
+    const auto lines = [](const std::vector<ts2::sim::PetStep>& steps) {
+        std::string out;
+        for (const auto& s : steps) {
+            out += std::format("{}:{}:{:.2f} ", s.target, static_cast<int>(s.kind), s.amount);
+        }
+        return out;
+    };
+    std::vector<ts2::sim::PetStep> steps{{Kind::Modifier, "legs", 0.5}};
+    CHECK(ts2::sim::petSliderValue(steps, "LEGS") == 0.5f);
+    ts2::sim::addPetSlider(steps, "legs", 0.25f);
+    ts2::sim::addPetSlider(steps, "neck", 0.5f);
+    ts2::sim::addPetSlider(steps, "legs", -0.75f);
+    CHECK(lines(steps) == "legs:4:0.75 neck:4:0.50 legs:4:-0.75 ");
+    CHECK(ts2::sim::petSliderValue(steps, "legs") == 0.0f && ts2::sim::petSliderValue(steps, "neck") == 0.5f);
+
+    CHECK(ts2::sim::addBaseShape(steps, "wolf", "snout", 0.25f) && ts2::sim::addBaseShape(steps, "wolf", "snout"));
+    CHECK(!ts2::sim::addBaseShape(steps, "wolf", "snout") && ts2::sim::baseShapeWeight(steps, "wolf", "snout") == 1.0f);
+    CHECK(ts2::sim::baseShapeWeight(steps, "wolf", "") == 0.0f && ts2::sim::petSliderValue(steps, "neck") == 0.0f);
+    CHECK(lines(steps) == "legs:4:0.75 neck:4:0.50 legs:4:-0.75 snout;:3:1.00 wolf:1:1.00 ");
+    CHECK(ts2::sim::addBaseShape(steps, "hound", "snout"));
+    CHECK(lines(ts2::sim::savedPetSteps(steps)) == lines(steps));
+
+    ts2::sim::endRegions(steps);
+    ts2::sim::endRegions(steps);
+    CHECK(ts2::sim::addBaseShape(steps, "hound", ""));
+    ts2::sim::addPetSlider(steps, "legs", 0.5f);
+    ts2::sim::addPetSlider(steps, "legs", -0.5f);
+    CHECK(lines(steps) == "legs:4:0.75 neck:4:0.50 legs:4:-0.75 snout;:3:1.00 wolf:1:1.00 hound:1:1.00 :3:1.00 hound:1:1.00 legs:4:0.00 ");
+    CHECK(lines(ts2::sim::savedPetSteps(steps)) == "hound:1:1.00 ");
+
+    using ts2::propset::Property;
+    ts2::sim::PetLook look{{{ts2::propset::kUintType, "age", 8, {}, {}}, {ts2::propset::kUintType, "numpsd", 1, {}, {}},
+                            {ts2::propset::kStringType, "psd0", 0, "old:4:1", {}}, {ts2::propset::kUintType, "numpbd", 0, {}, {}}}, {}, {}};
+    ts2::sim::setPetSteps(look, steps);
+    CHECK(look.ageData.size() == 3 + steps.size() && look.ageData[1].word == steps.size() && look.ageData.back().name == "numpbd");
+    CHECK(look.ageData[2].text == "legs:4:0.750000" && lines(ts2::sim::petSteps(look)) == lines(steps));
+
+    auto kept = look;
+    CHECK(ts2::sim::samePetSteps(kept, look));
+    ts2::sim::cleanPetSteps(kept);
+    CHECK(lines(ts2::sim::petSteps(kept)) == "hound:1:1.00 " && !ts2::sim::samePetSteps(kept, look));
+    kept.ageData[2].text = "hound;1;1";
+    const auto cleaned = kept;
+    ts2::sim::cleanPetSteps(kept);
+    CHECK(kept.ageData[2].text == "hound;1;1" && ts2::sim::samePetSteps(kept, cleaned));
+
+    ts2::sim::setCoatShape(look, {"chow", 0.5f});
+    ts2::sim::setCoatShape(look, {"collie", 0.25f});
+    CHECK(ts2::sim::coatShape(look).family == "collie" && ts2::sim::coatShape(look).amount == 0.25f && look.ageData.size() == 5 + steps.size());
+}
+
+void aPetsStylesAreChanged() {
+    ts2::sim::PetLook look;
+    look.ageData = {{ts2::propset::kStringType, "eyecolor", 0, "11111111-0000-0000-0000-000000000000", {}},
+                    {ts2::propset::kStringType, "alteyecolor", 0, "00000000-0000-0000-0000-000000000000", {}},
+                    {ts2::propset::kUintType, "numpsd", 0, {}, {}},
+                    {ts2::propset::kUintType, "numpacc", 0, {}, {}}};
+    const std::string blue = "22222222-0000-0000-0000-000000000000";
+    CHECK(ts2::sim::petEyes(look).left.empty());
+    ts2::sim::setPetEyes(look, {ts2::sim::petEyes(look).right, blue});
+    CHECK((ts2::sim::petEyes(look) == ts2::sim::PetEyes{"11111111-0000-0000-0000-000000000000", blue}));
+    ts2::sim::setPetEyes(look, {blue, {}});
+    CHECK(look.ageData[1].text == "00000000-0000-0000-0000-000000000000");
+    ts2::sim::setPetEyes(look, {blue, blue});
+    ts2::sim::takeCoat(look, {{ts2::propset::kStringType, "eyecolor", 0, "brown", {}}});
+    CHECK((ts2::sim::petEyes(look) == ts2::sim::PetEyes{"brown", {}}));
+    ts2::sim::PetLook plain;
+    plain.ageData = {{ts2::propset::kStringType, "eyecolor", 0, "brown", {}}};
+    ts2::sim::setPetEyes(plain, {blue, {}});
+    CHECK(plain.ageData.size() == 1);
+    ts2::sim::takeCoat(plain, {{ts2::propset::kStringType, "eyecolor", 0, "green", {}}, {ts2::propset::kStringType, "alteyecolor", 0, blue, {}}});
+    CHECK((ts2::sim::petEyes(plain) == ts2::sim::PetEyes{"green", blue}));
+    CHECK(ts2::sim::bodyOption(look, 1).empty());
+    ts2::sim::setBodyOption(look, 1, blue);
+    CHECK(ts2::sim::bodyOption(look, 1) == blue && ts2::sim::bodyOption(look, 0).empty());
+    CHECK(look.ageData[2].name == "petbodyoption1");
+    ts2::sim::setFurPieces(look, {blue, "a"});
+    CHECK((ts2::sim::furPieces(look) == std::vector<std::string>{blue, "a"}));
+    ts2::sim::setFurPieces(look, {});
+    CHECK(ts2::sim::furPieces(look).empty() && look.ageData.back().name == "numpacc");
+    ts2::sim::setCoatShape(look, {blue, 0.5f});
+    CHECK(ts2::sim::coatShape(look).amount == 0.5f);
+    ts2::sim::setCoatShape(look, {});
+    CHECK(ts2::sim::coatShape(look).family.empty());
+}
+
+void aPetsPageListsTheSlidersThatFit() {
+    namespace pet = ts2::scene::pet;
+    ts2::scene::CatalogBins bins;
+    ts2::scene::OutfitCatalog catalog;
+    const ts2::scenegraph::Link sliders{1, 2, 3, 0}, shapes{1, 2, 4, 0};
+    bins.collections = {{sliders, 0, 0, 0, "PetModifiers"}, {shapes, 0, 0, 0, "PetFaceArchetypes"}};
+    bins.packages.emplace_back();
+    const auto addSlider = [&](std::uint32_t id, const char* family, std::uint32_t species, std::uint32_t page, int range, std::uint32_t parts, int sortIndex) {
+        ts2::scene::FaceSlider s;
+        s.key = {5, 6, id, 0};
+        s.family = family;
+        s.age = 24;
+        s.gender = 3;
+        s.species = species;
+        s.part = page;
+        s.validRange = range;
+        s.parts = parts;
+        s.images = {id, id + 100};
+        catalog.faceSliders.push_back(s);
+        bins.packages[0].push_back({s.key, sliders, sortIndex, std::nullopt});
+    };
+    addSlider(1, "high", 2, 5, 2, 0x80, 9);
+    addSlider(2, "high", 2, 5, 1, 0x80, 10);
+    addSlider(3, "flop", 2, 5, 3, 0x200, 1);
+    addSlider(4, "cat", 8, 5, 3, 0, 0);
+    addSlider(5, "face", 2, 0, 3, 0, 0);
+    bins.packages[0].push_back({{5, 6, 99, 0}, sliders, 0, std::nullopt});
+    const auto shown = pet::sliderChoices(bins, catalog, 5, {8, 1, 2}, pet::kUpEars);
+    CHECK(shown.size() == 2 && shown[0].family == "flop" && !shown[0].enabled && shown[1].family == "high" && shown[1].enabled);
+    CHECK(shown.size() == 2 && shown[1].images[0] == 2);
+    CHECK(pet::sliderChoices(bins, catalog, 5, {8, 1, 4}, pet::kUpEars).empty());
+    for (const auto& [id, family, part] : {std::tuple{7u, "wolf", 2u}, {8u, "wolf", 8u}, {9u, "hound", 2u}}) {
+        ts2::scene::CatalogPart p;
+        p.key = {7, 6, id, 0};
+        p.family = family;
+        p.parts = part;
+        p.age = 24;
+        p.gender = 3;
+        p.species = 2;
+        catalog.faceTemplates.push_back(p);
+        bins.packages[0].push_back({p.key, shapes, static_cast<std::int32_t>(id), std::nullopt});
+    }
+    CHECK((pet::baseShapeChoices(bins, catalog, {16, 2, 2}) == std::vector<std::string>{"wolf", "hound"}));
+    CHECK(pet::baseShapeChoices(bins, catalog, {16, 2, 8}).empty() && pet::baseShapeChoices({}, catalog, {16, 2, 2}).empty());
+}
+
+void bodyOptionsComeFromTheirCollections() {
+    namespace pet = ts2::scene::pet;
+    const ts2::scenegraph::Link options{1, 2, 3, 0}, others{1, 2, 4, 0};
+    ts2::scene::CatalogBins bins;
+    bins.collections = {{options, 0x8000, 0, 0}, {others, 0x80, 0, 0}, {others, 0x8000, 0, 0}};
+    std::vector<pet::PetRecord> records;
+    for (const char* family : {"1", "2", "3"}) {
+        const auto id = static_cast<std::uint32_t>(records.size());
+        records.push_back({{5, 6, id, 0}, {{"family", family}, {"subtype", "4"}, {"age", "24"}, {"gender", "3"}, {"species", "2"}}});
+    }
+    bins.packages = {{{records[1].key, options, 0, std::nullopt}, {records[2].key, others, 0, std::nullopt}, {records[0].key, options, 0, std::nullopt}}};
+    CHECK((pet::bodyOptionChoices(bins, records, 4, {8, 1, 2}) == std::vector<const pet::PetRecord*>{&records[0], &records[1]}));
+    CHECK(pet::bodyOptionChoices(bins, records, 5, {8, 1, 2}).empty());
+}
+
+void aPetTakesABreed() {
+    using ts2::propset::Property;
+    const auto number = [](const char* name, std::uint32_t value) { return Property{ts2::propset::kUintType, name, value, {}, {}}; };
+    const auto text = [](const char* name, const char* value) { return Property{ts2::propset::kStringType, name, 0, value, {}}; };
+    ts2::sim::PetLook look{{number("age", 8), number("gender", 2), text("eyecolor", "brown"), number("listcntOverride", 0),
+                            text("petbodyoption0", "floppy"), text("alteyecolor", "brown"), number("coatlayers", 1), text("coattex0", "red"),
+                            text("coatmask0", ""), number("coatmaskamt0", 255), number("numpsd", 2), text("psd0", "old:4:1"), text("psd1", "old:4:1"),
+                            number("numpbd", 0), number("numpacc", 1), text("pacc0", "studs"), number("coatflags", 1), text("coatshapemod", ""),
+                            {ts2::propset::kFloatType, "coatshapemodamt", 0, {}, {}}},
+                           {},
+                           {8, 16}};
+    ts2::scene::pet::Breed breed;
+    breed.ageData = {number("age", 24), number("gender", 3), text("eyecolor", "blue"), text("petbodyoption1", "curled"), text("alteyecolor", "green"),
+                     number("coatlayers", 1), text("coattex0", "grey"), text("coatmask0", ""), number("coatmaskamt0", 255), number("numpsd", 1),
+                     text("psd0", "new:1:1"), number("numpbd", 1), text("pbd0", "cards"), number("numpacc", 1), text("pacc0", "bow"),
+                     number("coatflags", 4), text("coatshapemod", "chow"), {ts2::propset::kFloatType, "coatshapemodamt", 0x3F800000, {}, {}}};
+    ts2::sim::takeBreed(look, breed);
+    std::string order;
+    for (const auto& p : look.ageData) {
+        order += p.name + " ";
+    }
+    CHECK(order == "age gender eyecolor listcntOverride petbodyoption1 alteyecolor coatlayers coattex0 coatmask0 coatmaskamt0 numpsd psd0 "
+                   "numpbd pbd0 numpacc pacc0 coatflags coatshapemod coatshapemodamt ");
+    const auto props = ts2::propset::parse(ts2::propset::writeBinary(look.ageData));
+    CHECK(props.at("age") == "8" && props.at("gender") == "2" && props.at("pacc0") == "studs" && ts2::sim::furKind(look) == 4);
+    CHECK(props.at("eyecolor") == "blue" && props.at("alteyecolor") == "green" && props.at("coattex0") == "grey" && props.at("petbodyoption1") == "curled");
+    CHECK(props.at("psd0") == "new:1:1" && props.at("pbd0") == "cards" && props.at("coatshapemod") == "chow");
+    CHECK(look.ageData.back().word == 0x3F800000);
 }
 
 void aPetsNameTextKeepsTheTemplatesLines() {
@@ -6334,6 +6730,8 @@ void newHouseholdsStartWithTheGamesMoney() {
     CHECK(funds({{kAdult, 0}, {kAdult, 0}, {kChild, 0}}) == 27000);
     CHECK(funds({{kElder, 0}, {kTeen, 0}, {kToddler, 0}, {kAdult, kDog}}) == 24500);
     CHECK(funds({{kAdult, 0}, {kAdult, 0}, {kAdult, 0}}, true) == 1500);
+    CHECK(funds({{kAdult, 0}, {kAdult, kDog}}) == 20500 && funds({{kAdult, 0}, {kChild, 0}, {kElder, 3}}) == 22500);
+    CHECK(funds({{kAdult, kDog}, {kElder, 3}}) == 0 && funds({{kAdult, kDog}}, true) == 0 && funds({}) == 0);
     MoneyTunings untuned(false);
     const Sim alone[] = {{kAdult, 0}};
     CHECK(ts2::sim::startingFunds(untuned, alone, false) == 20000 && ts2::sim::startingFunds(untuned, alone, true) == 2000);
@@ -6354,6 +6752,104 @@ void householdsAreCheckedBeforeTheyAreMade() {
     CHECK(madeFamilyProblem(Sims{{kElder}, {kTeen, true}}, "Lee") == Problem::None);
     CHECK(madeFamilyProblem(Sims{{kElder}, {kTeen, true}}, "") == Problem::NoAdult);
     CHECK(madeFamilyProblem(Sims{{kTeen}}, "Lee") == Problem::NoAdult);
+    const Sims pets{{kAdult, false, true}, {kElder, false, true}};
+    CHECK(ts2::sim::onlyPets(pets) && !ts2::sim::onlyPets(Sims{}) && !ts2::sim::onlyPets(Sims{{kAdult}, {kAdult, false, true}}));
+    CHECK(madeFamilyProblem(pets, "") == Problem::None && madeFamilyProblem(pets, "Lee") == Problem::None);
+    CHECK(madeFamilyProblem(pets, "Lee?") == Problem::NameLetters);
+    CHECK(madeFamilyProblem(Sims{{kAdult}, {kAdult, false, true}}, "") == Problem::NoName);
+    CHECK(madeFamilyProblem(Sims{{kAdult}, {kAdult, false, true}}, "Lee") == Problem::None);
+    CHECK(madeFamilyProblem(Sims{{kChild}, {kAdult, false, true}}, "Lee") == Problem::NoParent);
+    CHECK(madeFamilyProblem(Sims{{kChild}, {kElder, false, true}}, "Lee") == Problem::NoAdult);
+}
+
+void petTraitsAndSignsFollowEachOther() {
+    using ts2::sim::nearestPetSign;
+    using ts2::sim::PetTrait;
+    using ts2::sim::petTrait;
+    using ts2::sim::withPetTrait;
+    for (std::int16_t sign = 1; sign <= 12; ++sign) {
+        CHECK(nearestPetSign(ts2::sim::signPetValue(sign)) == sign);
+    }
+    CHECK(nearestPetSign(0) == 4);
+    CHECK(nearestPetSign(0x200) == 6 && nearestPetSign(0x41) == 1);
+    CHECK(petTrait(0x61, 0) == PetTrait::First && petTrait(0x61, 1) == PetTrait::Middle && petTrait(0x61, 2) == PetTrait::Second);
+    CHECK(petTrait(0x3, 0) == PetTrait::First && petTrait(0x61, -1) == PetTrait::Middle && petTrait(0x61, 5) == PetTrait::Middle);
+    CHECK(withPetTrait(0x61, 0, PetTrait::Second) == 0x62 && withPetTrait(0x61, 0, PetTrait::Middle) == 0x60);
+    CHECK(withPetTrait(0, 4, PetTrait::First) == 0x100 && withPetTrait(0, 4, PetTrait::Second) == 0x200);
+    CHECK(withPetTrait(0x3, 1, PetTrait::First) == 0x5 && withPetTrait(0x61, 5, PetTrait::First) == 0x61);
+
+    ts2::sim::MadePet pet;
+    pet.sign = 4;
+    pet.traits = 0x90;
+    CHECK(ts2::sim::setPetSign(pet, 2) && pet.sign == 2 && pet.traits == 0x21A);
+    CHECK(ts2::sim::setPetTraits(pet, 0x200) && pet.sign == 6 && pet.traits == 0x200);
+    CHECK(!ts2::sim::setPetTraits(pet, 0x200) && !ts2::sim::setPetSign(pet, 6) && pet.traits == 0x200);
+    CHECK(ts2::sim::setPetSign(pet, 13) && pet.sign == 1 && pet.traits == 0x61);
+}
+
+void aMadePetsAgeAndGenderReachItsLook() {
+    ts2::sim::MadePet pet;
+    pet.species = 3;
+    pet.look.ageData = {{ts2::propset::kUintType, "age", 8, {}, {}}, {ts2::propset::kUintType, "gender", 2, {}, {}}};
+    CHECK(!ts2::sim::setPetAge(pet, 3) && !ts2::sim::setPetGender(pet, 0));
+    CHECK(ts2::sim::setPetAge(pet, 4) && ts2::sim::setPetGender(pet, 1));
+    CHECK(pet.look.ageData[0].word == 0x10 && pet.look.ageData[1].word == 1);
+    CHECK((pet.look.stages == std::set<std::uint32_t>{0x10}));
+    CHECK(ts2::sim::setPetAge(pet, 3) && (pet.look.stages == std::set<std::uint32_t>{8, 0x10}));
+    const auto who = ts2::sim::petWearer(pet);
+    CHECK(who.age == 8 && who.gender == 1 && who.species == 8);
+}
+
+void aPetNeedsAName() {
+    using ts2::sim::petNameProblem;
+    using Problem = ts2::sim::PetNameProblem;
+    CHECK(petNameProblem("Rex") == Problem::None);
+    CHECK(petNameProblem("") == Problem::NoName);
+    CHECK(petNameProblem("Rex?") == Problem::NameLetters);
+}
+
+void aDogsLookIsMadeForTheOtherSize() {
+    using ts2::propset::Property;
+    using ts2::sim::resizedLook;
+    constexpr int kLarge = 1, kSmall = 2;
+    constexpr std::uint32_t kLargeFlag = 2, kSmallFlag = 4, kCatFlag = 8;
+    const auto number = [](const char* name, std::uint32_t value) { return Property{ts2::propset::kUintType, name, value, {}, {}}; };
+    const auto text = [](const std::string& name, const std::string& value) { return Property{ts2::propset::kStringType, name, 0, value, {}}; };
+    const auto dog = [&](std::uint32_t species, const Property& part) {
+        return ts2::sim::PetLook{{number("age", 8), number("species", species), text("coattex0", "red"), part}, {1, 2, 3, 4}, {8, 16}};
+    };
+    const auto resized = [&](int species, const Property& part) {
+        return resizedLook(dog(species == kSmall ? kLargeFlag : kSmallFlag, part), species).ageData[3].text;
+    };
+    const auto everyPair = [&](std::span<const ts2::sim::DogSizePair> pairs, const std::string& name, const std::string& rest) {
+        for (const auto& pair : pairs) {
+            const std::string largeText = std::string(pair.largeDog) + rest, smallText = std::string(pair.smallDog) + rest;
+            CHECK(resized(kSmall, text(name, largeText)) == smallText);
+            CHECK(resized(kLarge, text(name, smallText)) == largeText);
+        }
+    };
+    CHECK(ts2::sim::dogShapeStepPairs().size() == 10 && ts2::sim::dogCollarPairs().size() == 31 && ts2::sim::dogMeshOverlayPairs().size() == 8);
+    everyPair(ts2::sim::dogShapeStepPairs(), "psd0", ":4:0.250000");
+    everyPair(ts2::sim::dogShapeStepPairs(), "psd12", ":2:-0.500000");
+    everyPair(ts2::sim::dogCollarPairs(), "pacc0", "");
+    everyPair(ts2::sim::dogMeshOverlayPairs(), "pbd1", "");
+    const std::string wolf = "883814d0-ee7c-47de-9361-67e2c0ca4796", ears = "16738386-34dc-4569-bd9b-beb66390abd8";
+    CHECK(resized(kSmall, text("psd0", wolf + ":1:1.000000")) == wolf + ":1:1.000000");
+    CHECK(resized(kSmall, text("psd0", "body;tail;:3:1.000000")) == "body;tail;:3:1.000000");
+    CHECK(resized(kSmall, text("psd0", wolf + ";4;0.5")) == "d5159c21-a010-4d8f-9bc0-49b3f37f5b01:4:0.5");
+    CHECK(resized(kSmall, text("psd0", "unknown:4:0.5")) == "unknown:4:0.5" && resized(kSmall, text("psd0", wolf)) == wolf);
+    CHECK(resized(kSmall, text("pacc0", "studs")) == "studs" && resized(kSmall, text("coatshapemod", wolf)) == wolf);
+    CHECK(resized(kSmall, text("psd0", ears + ":4:1")) == ears + ":4:1");
+    CHECK(resized(kLarge, text("psd0", ears + ":4:1")) == "dcbaa3ba-79a5-4867-bcd9-20567d3a9db5:4:1");
+
+    const auto look = resizedLook(dog(kLargeFlag, number("numpsd", 0)), kSmall);
+    const auto skeleton = ts2::hash::scenegraphKey("luskel_cres");
+    CHECK(look.ageData[1].word == kSmallFlag && look.ageData[2].text == "red" && look.stages.size() == 2);
+    CHECK((look.skeleton == ts2::scenegraph::Link{1, 2, skeleton.instance, skeleton.instanceHigh}));
+    for (const auto& [flag, species] : {std::pair{kLargeFlag, kLarge}, std::pair{kCatFlag, kSmall}, std::pair{kSmallFlag, 3}}) {
+        const auto kept = resizedLook(dog(flag, text("psd0", wolf + ":4:1")), species);
+        CHECK(kept.ageData[1].word == flag && kept.ageData[3].text == wolf + ":4:1" && kept.skeleton.instance == 3);
+    }
 }
 
 // A new household takes the id of one without members, and the next running number.
@@ -6565,9 +7061,16 @@ std::vector<Test> simulationTests() {
         {"a pet's genes are written in order", aPetsGenesAreWrittenInOrder},
         {"stray pets take a breed's look", strayPetsTakeABreedsLook},
         {"a pet's look is edited", petLooksAreEdited},
-        {"coats are read in the bin's order", coatsAreReadInBinOrder},
+        {"coats and breeds are read in the bin's order", coatsAreReadInBinOrder},
+        {"a random breed fits the pet", aRandomBreedFitsThePet},
+        {"a pet takes a breed", aPetTakesABreed},
+        {"a pet's shape steps merge and are cleaned when saved", aPetsShapeStepsMergeAndAreCleanedWhenSaved},
+        {"a pet's eyes, ears, tail and fur are changed", aPetsStylesAreChanged},
+        {"a pet's page lists the sliders that fit", aPetsPageListsTheSlidersThatFit},
+        {"body options come from their collections", bodyOptionsComeFromTheirCollections},
         {"a changed pet's DNA is saved", aChangedPetsDnaIsSaved},
         {"a breed is registered", breedsAreRegistered},
+        {"the breeds and coats a player saves", petLooksAreSaved},
         {"a pet's name text keeps the template's lines", aPetsNameTextKeepsTheTemplatesLines},
         {"a made Sim's name text holds every language", aMadeSimsNameTextHoldsEveryLanguage},
         {"a kept name takes the template's name text", aKeptNameTakesTheTemplatesNameText},
@@ -6671,6 +7174,10 @@ std::vector<Test> simulationTests() {
         {"household wardrobes read as the game", householdWardrobesReadAsTheGame},
         {"new households start with the game's money", newHouseholdsStartWithTheGamesMoney},
         {"households are checked before they are made", householdsAreCheckedBeforeTheyAreMade},
+        {"a made pet's age and gender reach its look", aMadePetsAgeAndGenderReachItsLook},
+        {"pet traits and signs follow each other", petTraitsAndSignsFollowEachOther},
+        {"a pet needs a name", aPetNeedsAName},
+        {"a dog's look is made for the other size", aDogsLookIsMadeForTheOtherSize},
         {"new households take the first free id", newHouseholdsTakeTheFirstFreeId},
         {"new households bring their clothes", newHouseholdsBringTheirClothes},
         {"a shopping cart gives things back", shoppingCartGivesThingsBack},

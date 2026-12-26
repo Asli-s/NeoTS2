@@ -128,7 +128,7 @@ std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFil
 // Throws std::runtime_error when the age data or its list is missing.
 bool clearFaceRecords(dbpf::PackageImage& package, std::span<const std::uint8_t> characterFile, const dbpf::ResourceKey& model);
 
-// The keys of the materials in a folder's character files, in their own group.
 std::set<std::uint64_t> characterMaterials(const std::filesystem::path& folder);
+std::set<std::uint64_t> packageMaterials(const dbpf::Package& package);
 
 } // namespace ts2::sim

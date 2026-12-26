@@ -1,5 +1,6 @@
 #include "create_sim_bar.hpp"
 
+#include "sim/made_pet.hpp"
 #include "skewer.hpp"
 
 #include <algorithm>
@@ -14,8 +15,9 @@ namespace {
 constexpr std::uint32_t kScripts = 0xA99D8A11, kTile = 0xCB980E56, kImages = 0x499DB772, kPortraitShape = 0xA9300115;
 constexpr std::uint32_t kBar = 0x4BDEFFAB, kAnchor = 0x4BDEFFAC, kTop = 1, kMiddle = 2, kBottom = 3;
 constexpr std::uint32_t kPortrait = 0x1000, kSelect = 4, kAdd = 5;
-constexpr std::uint32_t kNewMenu = 0x2DE6B57C, kNewHuman = 0xCDE6B91F, kMakeChild = 0xEDE6B92F;
-constexpr std::uint32_t kSimMenu = 0xADE6B8F0, kEdit = 0xEDE6B942, kDelete = 0x0DE6B957;
+constexpr std::uint32_t kNewMenu = 0x2DE6B57C, kNewHuman = 0xCDE6B91F, kMakeChild = 0xEDE6B92F, kNewDog = 0xB101B6E6, kNewCat = 0xF101B722;
+constexpr std::uint32_t kNoDogs = 0xB21CEC7F, kNoCats = 0xD21CECB7;
+constexpr std::uint32_t kSimMenu = 0xADE6B8F0, kEdit = 0xEDE6B942, kEditDog = 0xEDE6B943, kEditCat = 0xEDE6B944, kDelete = 0x0DE6B957;
 constexpr std::uint32_t kTexts = 0x7F549C7F, kEditText = 0x00800010, kDeleteText = 0x00830010;  // string ids, leakcheck: ok
 
 std::string withName(std::string text, const std::string& name) {
@@ -32,9 +34,10 @@ int tileButton(const ts2::ui::Screen& screen, int tile, std::uint32_t id) {
 
 } // namespace
 
-void CreateSimBar::attach(ts2::ui::Screen& screen, int root, bool college) {
+void CreateSimBar::attach(ts2::ui::Screen& screen, int root, bool college, bool pets) {
     *this = {};
     college_ = college;
+    pets_ = pets && !college;
     bar_ = screen.find(root, kBar);
     anchor_ = screen.find(root, kAnchor);
     shape_ = screen.data().image(kImages, kPortraitShape);
@@ -45,8 +48,9 @@ void CreateSimBar::showMembers(ts2::ui::Screen& screen, const std::vector<Member
     if (bar_ < 0 || anchor_ < 0) {
         return;
     }
-    const std::size_t count = std::min(members.size(), kMostSims);
-    const bool room = count < kMostSims;
+    const std::size_t count = members.size();
+    const auto pets = static_cast<std::size_t>(std::ranges::count_if(members, [](const Member& m) { return m.species != 0; }));
+    const bool room = count < ts2::sim::kMostMembers;
     const std::size_t first = room ? 1 : 0;
     if (tiles_.size() != first + count || emptyTile_ != room) {
         for (const int tile : std::exchange(tiles_, {})) {
@@ -64,7 +68,12 @@ void CreateSimBar::showMembers(ts2::ui::Screen& screen, const std::vector<Member
     if (emptyTile_) {
         const bool man = std::ranges::any_of(members, [](const Member& m) { return m.man; });
         const bool woman = std::ranges::any_of(members, [](const Member& m) { return m.woman; });
-        screen.setEnabled(screen.find(tiles_.front(), kMakeChild), members.size() > 1 && man && woman);
+        const int menu = screen.find(tiles_.front(), kNewMenu);
+        screen.setEnabled(screen.find(menu, kNewHuman), true);
+        screen.setEnabled(screen.find(menu, kMakeChild), man && woman);
+        for (const std::uint32_t id : {kNewDog, kNewCat}) {
+            screen.setEnabled(screen.find(menu, id), pets < ts2::sim::kMostPets);
+        }
     }
 }
 
@@ -73,10 +82,12 @@ int CreateSimBar::addTile(ts2::ui::Screen& screen, bool empty) {
     screen.setVisible(tileButton(screen, tile, kSelect), !empty);
     screen.setVisible(tileButton(screen, tile, kAdd), empty);
     closeMenus(screen, tile);
-    for (const int c : screen.children(screen.find(tile, kNewMenu))) {
-        if (const std::uint32_t id = screen.id(c); id != 0 && id != kNewHuman && id != kMakeChild) {
-            screen.setEnabled(c, false);  // pets aren't done yet
-        }
+    for (const std::uint32_t id : {kNewDog, kNewCat}) {
+        screen.setVisible(screen.find(tile, id), pets_);
+    }
+    for (const std::uint32_t id : {kNoDogs, kNoCats}) {
+        screen.setVisible(screen.find(tile, id), !pets_);
+        screen.setEnabled(screen.find(tile, id), false);
     }
     return tile;
 }
@@ -84,7 +95,13 @@ int CreateSimBar::addTile(ts2::ui::Screen& screen, bool empty) {
 void CreateSimBar::fillTile(ts2::ui::Screen& screen, int tile, const Member& member) {
     const std::string edit = withName(screen.data().text(kTexts, kEditText), member.name);
     screen.setTip(tileButton(screen, tile, kSelect), edit);
-    screen.setTip(screen.find(tile, kEdit), edit);
+    constexpr int kCat = 3;
+    const std::uint32_t shown = member.species == 0 ? kEdit : member.species == kCat ? kEditCat : kEditDog;
+    for (const std::uint32_t id : {kEdit, kEditDog, kEditCat}) {
+        const int button = screen.find(tile, id);
+        screen.setVisible(button, id == shown);
+        screen.setTip(button, edit);
+    }
     screen.setTip(screen.find(tile, kDelete), withName(screen.data().text(kTexts, kDeleteText), member.name));
     if (member.portrait != nullptr && shape_) {
         showThumbnail(screen, screen.find(tile, kPortrait), *member.portrait, *shape_);
@@ -154,7 +171,11 @@ CreateSimBar::Click CreateSimBar::clicked(ts2::ui::Screen& screen, int window) {
         case kAdd:
         case kNewHuman: return {Click::Kind::NewSim, 0};
         case kMakeChild: return {Click::Kind::MakeChild, 0};
-        case kEdit: return {Click::Kind::Edit, member};
+        case kNewDog: return {Click::Kind::NewDog, 0};
+        case kNewCat: return {Click::Kind::NewCat, 0};
+        case kEdit:
+        case kEditDog:
+        case kEditCat: return {Click::Kind::Edit, member};
         case kDelete: return {Click::Kind::Delete, member};
         default: return {};
         }

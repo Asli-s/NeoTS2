@@ -10,6 +10,7 @@
 #include "formats/rcol.hpp"
 #include "formats/scenegraph.hpp"
 #include "sim/cheats.hpp"
+#include "sim/create_sim.hpp"
 #include "sim/lot_changes.hpp"
 #include "sim/lot_clearing.hpp"
 #include "sim/forget_object.hpp"
@@ -780,6 +781,20 @@ void madePersonKeepsItsPointsAndSign() {
     std::vector<std::int16_t> few(4, 0);
     person.toPersonData(few);
     CHECK(few[2] == 900 && ts2::sim::MadePerson::fromPersonData(few).turnOns == (std::array<int, 3>{}));
+}
+
+void madePetLeavesTheSimsTraitsAlone() {
+    ts2::sim::MadePet pet;
+    pet.sign = 6;
+    pet.traits = 0x211;
+    std::vector<std::int16_t> pd(231, 7);
+    ts2::sim::writePetPersonData(pet, pd);
+    CHECK(pd[0x46] == 6 && pd[0xC7] == 0x211 && pd[0x52] == 500 && pd[0x51] == 0 && pd[0x2E] == 0);
+    CHECK(std::count(pd.begin(), pd.end(), std::int16_t{7}) == 226);
+    std::vector<std::int16_t> few(0x47, 7);
+    ts2::sim::writePetPersonData(pet, few);
+    CHECK(few[0x46] == 6 && few[0x2E] == 0);
+    CHECK(ts2::sim::petAgeFlag(3) == 8 && ts2::sim::petAgeFlag(4) == 0x10);
 }
 
 void madeSimIsCheckedInTheGamesOrder() {
@@ -8869,6 +8884,7 @@ std::vector<Test> vmObjectTests() {
         {"loaded Placeholders and TemplatePersons are kept until unload", loadedPlaceholdersAreKeptUntilUnload},
         {"loaded objects keep their saved attributes", loadedObjectsKeepTheirSavedAttributes},
         {"a made person keeps its points and sign", madePersonKeepsItsPointsAndSign},
+        {"a made pet leaves the Sim's traits alone", madePetLeavesTheSimsTraitsAlone},
         {"a made Sim is checked in the game's order", madeSimIsCheckedInTheGamesOrder},
         {"a saved Idle for Input runs again after its interaction", savedIdleForInputRunsAgainAfterItsInteraction},
         {"removing me ends the run unless return immediately", removingMeEndsTheRunUnlessReturnImmediately},

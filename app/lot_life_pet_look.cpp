@@ -305,15 +305,19 @@ bool LotLife::changePetLook(std::int16_t neighbor, const ts2::sim::PetLook& look
             parts.look = look;
             parts.group = kFirstFileNumber + static_cast<std::uint16_t>(neighbor);
             parts.materialCounter = saved->guid;
-            parts.takenMaterials = ts2::sim::characterMaterials(file->parent_path());
+            parts.takenMaterials = materialsToSkip(file->parent_path());
             const auto* before = changedCharacter(neighbor);
             changed.bytes = ts2::sim::withPetLook(assets_, before != nullptr ? *before : readCharacter(*file), parts);
+            noteMaterials(changed.bytes);
             assets_.addCharacterPackage(changed.name, changed.bytes);
         } else if (const auto made = madePet(neighbor)) {
             SimLoader::MadePet pet = *made;
             pet.name = changed.name;
             pet.parts.look = look;
-            assets_.addCharacterPackage(changed.name, ts2::dbpf::writeImage(ts2::sim::petLookPackage(assets_, pet.parts)));
+            pet.parts.takenMaterials.insert(madeMaterials_.begin(), madeMaterials_.end());
+            const auto image = ts2::dbpf::writeImage(ts2::sim::petLookPackage(assets_, pet.parts));
+            noteMaterials(image);
+            assets_.addCharacterPackage(changed.name, image);
             newMade = std::make_shared<const SimLoader::MadePet>(std::move(pet));
         } else {
             throw std::runtime_error("it has no character file");
@@ -345,7 +349,7 @@ bool LotLife::changePetLook(std::int16_t neighbor, const ts2::sim::PetLook& look
     }
 }
 
-std::vector<LotLife::PetOverlay> LotLife::petOverlays(const ts2::scene::pet::Wearer& pet, std::uint32_t household,
+std::vector<LotLife::PetOverlay> LotLife::petOverlays(const ts2::scene::pet::Wearer& pet, std::optional<std::uint32_t> household,
                                                       const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins) {
     constexpr std::uint32_t kCollar = 5;
     ts2::scene::OverlayQuery query;
@@ -355,14 +359,45 @@ std::vector<LotLife::PetOverlay> LotLife::petOverlays(const ts2::scene::pet::Wea
     std::vector<PetOverlay> out;
     for (const auto* o : ts2::scene::builderOverlays(cosmetics(), query)) {
         if (std::ranges::find(subtypes, o->subtype) == subtypes.end() || (!bins.empty() && std::ranges::find(bins, o->bin) == bins.end()) ||
-            (o->subtype == kCollar && !sim_->world().familyWardrobeHas(household, o->key)) ||
-            std::ranges::any_of(out, [&](const PetOverlay& listed) { return listed.part->family == o->family; })) {
+            (household && o->subtype == kCollar && !sim_->world().familyWardrobeHas(*household, o->key))) {
+            continue;
+        }
+        if (const auto listed = std::ranges::find_if(out, [&](const PetOverlay& l) { return l.part->family == o->family; }); listed != out.end()) {
+            listed->parts |= o->parts;
             continue;
         }
         const auto icon = cosmeticIcons_.find(o);
-        out.push_back({o, icon != cosmeticIcons_.end() ? std::optional(icon->second) : std::nullopt});
+        out.push_back({o, icon != cosmeticIcons_.end() ? std::optional(icon->second) : std::nullopt, o->parts});
     }
     return out;
+}
+
+std::vector<ts2::scene::pet::SliderChoice> LotLife::petSliders(std::uint32_t page, const ts2::scene::pet::Wearer& who, const ts2::sim::PetLook& look) {
+    if (!petCatalogsRead()) {
+        return {};
+    }
+    return ts2::scene::pet::sliderChoices(catalogBins_.get(), outfitCatalog_.get(), page, who, petParts(look));
+}
+
+std::uint32_t LotLife::petParts(const ts2::sim::PetLook& look) {
+    constexpr std::uint32_t kFurCards = 0x20;
+    const auto ageData = ts2::propset::parse(ts2::propset::writeBinary(look.ageData));
+    return kFurCards | ts2::scene::pet::wornParts(ts2::scene::pet::bodyOptionBits(assets_, ageData), ts2::propset::number(ageData, "species"));
+}
+
+std::vector<const ts2::scene::pet::PetRecord*> LotLife::petBodyOptions(const ts2::scene::pet::Wearer& who, std::uint32_t option) {
+    constexpr std::uint32_t kBodyOption = 0xD1954460;
+    return petCatalogsRead() ? ts2::scene::pet::bodyOptionChoices(catalogBins_.get(), *ts2::scene::pet::petRecords(assets_, kBodyOption), option, who)
+                             : std::vector<const ts2::scene::pet::PetRecord*>{};
+}
+
+std::vector<std::string> LotLife::petBaseShapes(const ts2::scene::pet::Wearer& who) {
+    return petCatalogsRead() ? ts2::scene::pet::baseShapeChoices(catalogBins_.get(), outfitCatalog_.get(), who) : std::vector<std::string>{};
+}
+
+bool LotLife::petCatalogsRead() const {
+    const auto ready = [](const auto& future) { return future.wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
+    return ready(catalogBins_) && ready(outfitCatalog_);
 }
 
 std::string LotLife::petOverlayName(const std::string& family) {
@@ -376,14 +411,43 @@ std::string LotLife::petOverlayName(const std::string& family) {
     return {};
 }
 
-std::optional<ts2::scenegraph::Link> LotLife::petOverlayPart(const std::string& family) {
+const ts2::scene::CatalogPart* LotLife::petOverlayOf(const std::string& family) {
     const auto found = std::ranges::find(cosmetics(), family, &ts2::scene::CatalogPart::family);
-    return found != cosmetics().end() ? std::optional((*found)->key) : std::nullopt;
+    return found != cosmetics().end() ? *found : nullptr;
 }
 
-std::optional<LotLife::CollarPicturePet> LotLife::addPetLookSim(ts2::scene::Scene& scene, const ts2::sim::PetLook& look) {
+std::optional<LotLife::CollarPicturePet> LotLife::addPetOptionSim(ts2::scene::Scene& scene, std::uint32_t species, const std::string& family,
+                                                                     std::uint32_t option) {
+    constexpr std::uint32_t kFemale = 1;
+    try {
+        auto look = ts2::sim::collarPictureLook(assets_, kFemale, species, {});
+        ts2::sim::setCollars(look, {});
+        ts2::sim::setBodyOption(look, option, ts2::scene::dashedGuid(family));
+        return addPetLookSim(scene, look, option == 0 ? "ears" : "tail");
+    } catch (const std::exception& ex) {
+        ts2::diag::warnOnce(std::string("Create a Pet: the picture of an ear or tail can't be drawn: ") + ex.what());
+        return std::nullopt;
+    }
+}
+
+std::optional<LotLife::CollarPicturePet> LotLife::addPetShapeSim(ts2::scene::Scene& scene, std::uint32_t species, const std::string& family,
+                                                                    const std::string& region) {
+    constexpr std::uint32_t kFemale = 1;
+    try {
+        auto look = ts2::sim::collarPictureLook(assets_, kFemale, species, {});
+        ts2::sim::setCollars(look, {});
+        ts2::sim::setPetSteps(look, std::vector<ts2::sim::PetStep>{{ts2::sim::PetStep::Kind::BaseShape, family, 1}});
+        return addPetLookSim(scene, look, region == "body" ? "entiresim" : region == "brow" ? "cranium" : region);
+    } catch (const std::exception& ex) {
+        ts2::diag::warnOnce(std::string("Create a Pet: a base shape's picture can't be drawn: ") + ex.what());
+        return std::nullopt;
+    }
+}
+
+std::optional<LotLife::CollarPicturePet> LotLife::addPetLookSim(ts2::scene::Scene& scene, const ts2::sim::PetLook& look,
+                                                                   const std::string& shot) {
     const std::uint32_t species = ts2::propset::number(ts2::propset::parse(ts2::propset::writeBinary(look.ageData)), "species");
-    const auto view = ts2::scene::petPictureView(assets_, species, "entiresim");
+    const auto view = ts2::scene::petPictureView(assets_, species, shot);
     if (!view) {
         return std::nullopt;
     }
@@ -401,7 +465,7 @@ std::optional<LotLife::CollarPicturePet> LotLife::addPetLookSim(ts2::scene::Scen
         if (worn.parts.empty()) {
             return std::nullopt;
         }
-        const std::string pose = ts2::scene::petStandPose(species);
+        const std::string pose = shot == "entiresim" || shot == "tail" ? ts2::scene::petStandPose(species) : ts2::scene::petPicturePose(species);
         return CollarPicturePet{objectMaterials_.sim(worn, "picture", ts2::scene::Transform{}, scene.groundLevel, pose, scene, freeSimInstances_),
                                 *view, pose};
     } catch (const std::exception& ex) {

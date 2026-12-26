@@ -28,6 +28,10 @@ public:
     // Draws a layer through a mask's green channel, scaled by `amount` (0 to 255). Formats as for
     // start. Ignored when a size or format doesn't fit.
     void drawThroughMask(const StoredLevel& layer, const StoredLevel& mask, std::uint8_t amount);
+    // Makes the composite as see-through as the mask's alpha, for a pet's fur. Ignored when a size or
+    // format doesn't fit. As in the game, a DXT5 mask counts as solid.
+    void cutByAlpha(const StoredLevel& mask);
+    std::vector<std::uint8_t> rgba() const;
     // The finished composite as one DXT1 level. Opened blocks are compressed again.
     std::vector<std::uint8_t> dxt1() const;
 

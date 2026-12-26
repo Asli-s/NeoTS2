@@ -59,7 +59,7 @@ bool Game::breedEvent(const ts2::platform::Event& e, int x, int y) {
         }
         // The window stays open when the breed's file can't be written.
         const auto* asked = world.breedAsked();
-        if (asked != nullptr && !lotLife_->registerBreed(asked->pet, name)) {
+        if (asked != nullptr && !lotLife_->registerBreed(asked->pet, name, playerGuid())) {
             return true;
         }
     }

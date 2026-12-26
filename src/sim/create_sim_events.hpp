@@ -70,6 +70,9 @@ public:
         std::int16_t sim = 0;  // object id, 0 for none
         // For ViewJewelry: 1 earrings, 2 necklaces, 3 bracelets, 4 rings, 5 the rest. The scripts
         // turn the camera to the hands for 3 and 4 and to the face for the others.
+        // For PetCamera: 1 brows and eyes, 3 snout, 4 the whole pet, 5 face, 6 ears, 7 tail.
+        // For SimDeleted: 1 when the pet is made again in another size, so the scripts don't go back to
+        // the household's other Sims, else 0.
         std::int16_t place = 0;
     };
 

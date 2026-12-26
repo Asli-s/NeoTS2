@@ -1,8 +1,8 @@
 #pragma once
 
 #include "formats/tga.hpp"
-#include "game_scroll_bar.hpp"
 #include "overlay_rows.hpp"
+#include "pet_coat_layers.hpp"
 #include "platform/platform.hpp"
 #include "scene/pet_breeds.hpp"
 #include "sim/pet_look_edit.hpp"
@@ -61,15 +61,8 @@ private:
 
     void showPage(ts2::ui::Screen& screen, Page page);
     void showCoats(ts2::ui::Screen& screen);
-    void showLayers(ts2::ui::Screen& screen);
-    void showPicked(ts2::ui::Screen& screen);
-    void showFur(ts2::ui::Screen& screen);
-    void pickLayer(ts2::ui::Screen& screen, std::size_t layer);
-    void setLayers(ts2::ui::Screen& screen, std::vector<ts2::sim::CoatMark> layers, std::size_t picked);
-    bool clickedLayers(ts2::ui::Screen& screen, int window, std::uint32_t id);
     bool clickedCoats(ts2::ui::Screen& screen, int window, std::uint32_t id);
     void lookChanged();
-    std::size_t lastFirstLayer() const;
     void moveCamera(ts2::ui::Screen& screen);
     void showView(ts2::ui::Screen& screen);
 
@@ -83,11 +76,8 @@ private:
     std::map<std::size_t, Picture> coatPictures_;
     std::vector<int> coatTiles_;
 
-    std::vector<ts2::sim::CoatMark> layers_;  // bottom first, the base colour at 0
-    std::size_t picked_ = 0, firstLayer_ = 0;
-    std::vector<int> layerRows_;
-    GameScrollBar layerBar_, amountBar_;
-    OverlayRows colours_, markings_, collars_;
+    PetCoatLayers layers_;
+    OverlayRows collars_;
 
     float turn_ = 0, zoom_ = 1;
     std::optional<int> turnFrom_;

@@ -911,6 +911,10 @@ void animateObjectPlaysUntilStopped() {
     CHECK(bob.animation && !bob.animation->finished(world.clockMs()));
     CHECK(vm.run(bob, kObjectGroup, 0x1002).outcome == Outcome::True);
     CHECK(bob.animation && bob.animation->finished(world.clockMs()) && std::fabs(bob.animation->lengthMs - 5000.0f) < 1.0f);
+    const float stopped = bob.animation->lengthMs;
+    world.advanceClock(1000);
+    CHECK(vm.run(bob, kObjectGroup, 0x1002).outcome == Outcome::True);
+    CHECK(bob.animation && bob.animation->lengthMs == stopped);
     bob.thread.temps[1] = 3;
     CHECK(vm.run(bob, kObjectGroup, 0x1000).outcome == Outcome::True);
     CHECK(bob.animation && bob.animation->loops && std::fabs(bob.animation->lengthMs - 3 * 2316.0f) < 1.0f);

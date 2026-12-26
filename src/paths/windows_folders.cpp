@@ -248,6 +248,11 @@ std::optional<std::uint32_t> recordedLanguage() {
                               });
 }
 
+std::optional<std::string> recordedPlayer() {
+    const auto gameKey = ansiValue(HKEY_LOCAL_MACHINE, std::string(kAppPaths) + "Sims2.exe", "Game Registry");
+    return gameKey ? ansiValue(HKEY_LOCAL_MACHINE, *gameKey, "User") : std::nullopt;
+}
+
 std::vector<RegisteredPack> registeredPacks(const fs::path&) {
     return registryPacks();
 }

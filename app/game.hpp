@@ -479,6 +479,7 @@ private:
     void closeCustomClothing();
     void updatePetLook();
     std::optional<PetLookDialog::Source> petLookSource(std::int16_t pet);
+    OverlayRows::Source petOverlaySource(const ts2::scene::pet::Wearer& wearer, std::optional<std::uint32_t> household);
     std::optional<ts2::tga::Pixels> drawPetLookView(const ts2::sim::PetLook& look, unsigned width, unsigned height, float turn, float zoom);
     void answerPetLook(bool ok);
     void dropPetLookSim();
@@ -642,6 +643,9 @@ private:
     std::optional<ts2::tga::Pixels> drawCollarPicture(const ts2::scenegraph::Link& collar, unsigned side);
     std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)> collarPictures();
     std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)> markingPictures();
+    std::optional<ts2::tga::Pixels> drawPetPicture(const std::optional<LotLife::CollarPicturePet>& pet, unsigned side = ts2::scene::PictureView::kSize);
+    std::function<std::optional<ts2::tga::Pixels>(const std::string&)> petOptionPictures(std::uint32_t species, std::uint32_t option);
+    std::function<std::optional<ts2::tga::Pixels>(const std::string&)> petShapePictures(std::uint32_t species, std::string region);
     // The catalog picture the game draws of object type `guid` when it has none of its own.
     std::optional<ts2::tga::Pixels> drawObjectPicture(std::uint32_t guid, std::uint32_t named = 0);
     // The picture of an object in archive `archive` of neighbor `owner`'s inventory (0 for the neighborhood's),
@@ -977,6 +981,45 @@ private:
     // `child` makes the Sim for Make a Child, which opens once it is made.
     void startCreateSimSim(bool child = false);
     void finishCreateSimSim();
+    void startCreateSimPet(int species);
+    std::optional<ts2::sim::CreateSimLot::Made> makeCreateSimPet(ts2::sim::MadePet& pet);
+    void editCreateSimPet(const app::CreatePetPages::Click& click);
+    void resizeCreateSimPet(int species);
+    void replaceCreateSimPet(ts2::sim::MadePet pet, bool keepSign);
+    void showCreateSimPet();
+    void showCreateSimBreeds();
+    void saveCreateSimPetLook(bool coat);
+    void askDeleteCreateSimPetLook(bool coat);
+    void deleteCreateSimPetLook();
+    ts2::scene::pet::Breed* pickedOwnPetLook(bool coat);
+    void openCreateSimPackageBreed();
+    void answerCreateSimPackageBreed(app::PackageBreedDialog::Answer answer);
+    void keepCreateSimBreedNames(bool typing);
+    void relistCreateSimBreeds();
+    void updateCreateSimCollections();
+    void listCreateSimCollections();
+    void relistCreateSimCollection(app::CreateSimWindow::StripPage page);
+    const ts2::scene::BuyCollection* createSimCollection(app::CreateSimWindow::StripPage page);
+    std::vector<ts2::scene::SimTemplate> createSimTemplates(app::CreateSimWindow::StripPage page);
+    static void nameCreateSimTemplates(const std::vector<ts2::scene::SimTemplate>& templates, app::CreateSimHeadBin::Source& source);
+    std::optional<ts2::scenegraph::Link> createSimPicked(app::CreateSimWindow::StripPage page);
+    bool createSimStripClicked(int window);
+    void createSimCollectionWindowClicked(int window);
+    void askCreateSimCollection(bool deleting, std::uint64_t collection);
+    void deleteCreateSimCollection();
+    void takeFromCreateSimCollection();
+    void collectCreateSimBreed(const std::filesystem::path& file);
+    std::filesystem::path petLookFolder(bool coats) const;
+    const std::string& playerGuid();
+    void showCreateSimPetBody();
+    void updateCreateSimPetBody();
+    app::CreatePetBody::TileSources petTileSources(const ts2::scene::pet::Wearer& who);
+    void takeCreateSimPetTiles(app::CreatePetBody& body);
+    void changeCreateSimPetSteps(const std::vector<ts2::sim::PetStep>& steps);
+    app::CreateSimHeadBin::Source createSimPetBin(bool coats, const ts2::scene::pet::Wearer& who);
+    void keepCreateSimPetName();
+    bool checkCreateSimPet();
+    std::size_t createSimPets() const;
     void updateCreateSimSim();
     void editCreateSimSim(const app::CreateSimWindow::Click& click);
     void showCreateSimSim();
@@ -2103,7 +2146,7 @@ private:
         ts2::sim::MadeSimProblem problem = ts2::sim::MadeSimProblem::None;  // what the open message asks to put right
         enum class Asking { CancelHousehold, CancelSim, DeleteSim, DeleteItem } asking = Asking::CancelHousehold;
         std::size_t deleting = 0;
-        std::filesystem::path itemToDelete;  // the package of Downloads asked about
+        std::filesystem::path itemToDelete;
         int turning = 0;         // the turn button held, as CreateSimWindow::turning tells it
         std::optional<float> dragX;  // where the mouse last turned the Sim
         std::pair<float, float> dragFrom{};  // where the turning drag began, in window pixels
@@ -2118,6 +2161,14 @@ private:
         std::vector<ts2::scene::SimTemplate> heads;
         std::optional<std::pair<std::uint32_t, std::uint32_t>> simBinFor;  // the age and gender listed
         std::vector<ts2::scene::SimTemplate> simBinSims;
+        std::optional<std::array<std::uint32_t, 3>> breedsFor;
+        std::vector<ts2::scene::pet::Breed> breeds;
+        std::vector<ts2::scene::pet::Breed> coats;
+        std::string breedPicked, coatPicked;
+        std::map<std::pair<std::array<std::uint32_t, 4>, std::string>, std::optional<ts2::tga::Pixels>> petBinPictures;
+        std::map<std::pair<std::uint32_t, std::string>, std::function<std::optional<ts2::tga::Pixels>(const std::string&)>> shapePictures;
+        std::optional<ts2::sim::PetLook> coatBefore;
+        bool coatTried = false;
         bool simBinPicked = false;  // a pick since the bin opened, for Cancel to take back
         std::optional<std::pair<std::uint32_t, std::uint32_t>> skinBinFor;
         std::vector<ts2::scene::CatalogPart> skinBinTones;
@@ -2129,6 +2180,7 @@ private:
     app::DialogBox createSimMessage_;     // what is missing before a Sim can be accepted
     app::DialogBox createSimAsk_;         // "Cancel this family and return to the neighborhood?"
     app::CreateSimOptions createSimOptions_{screen_};
+    void askCreateSim(CreateSim::Asking asking, std::uint32_t texts, std::uint32_t title, std::uint32_t question);
     void loadCreateSimOptions();
     void createSimOptionChanged(app::CreateSimOptions::Result result);
     ts2::scene::Scene lot_;

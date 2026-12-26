@@ -364,6 +364,16 @@ void animateSimUsesItsAgesList() {
     CHECK(ageAnimationList(0x81, 0) == 0x91 && ageAnimationList(0x81, 2) == 0x89 && ageAnimationList(0x81, 3) == 0x82 &&
           ageAnimationList(0x81, 15) == 0x82 && ageAnimationList(0x81, 18) == 0x8A && ageAnimationList(0x81, 50) == 0x81 &&
           ageAnimationList(0x81, 51) == 0x8B && ageAnimationList(0x86, 16) == 0x86);
+    CHECK(ageAnimationList(0x81, 51, 0, true) == 0x81 && ageAnimationList(0x8D, 30) == 0x8D && ageAnimationList(0x8C, 30, 1) == 0x8C);
+    for (const int each : {0x81, 0x8D}) {
+        const auto list = static_cast<std::uint8_t>(each);
+        CHECK(ageAnimationList(list, 18, 1) == 0x99 && ageAnimationList(list, 30, 1) == 0x8D && ageAnimationList(list, 51, 1) == 0x9C);
+        CHECK(ageAnimationList(list, 18, 2) == 0x99 && ageAnimationList(list, 30, 2) == 0x9B && ageAnimationList(list, 51, 2) == 0x9D);
+        CHECK(ageAnimationList(list, 18, 3) == 0x9A && ageAnimationList(list, 30, 3) == 0x8C && ageAnimationList(list, 51, 3) == 0x9E);
+        CHECK(ageAnimationList(list, 51, 1, true) == 0x8D && ageAnimationList(list, 51, 2, true) == 0x9B);
+        CHECK(ageAnimationList(list, 51, 3, true) == 0x8C && ageAnimationList(list, 3, 3, true) == 0x9A);
+    }
+    CHECK(ageAnimationList(0x8C, 51, 3) == 0x9E && ageAnimationList(0x82, 30, 1) == 0x82);
     const auto prefixes = [](std::int16_t mySpecies, std::int16_t myAge, std::int16_t species, std::int16_t age) {
         std::string all;
         for (const std::string& prefix : ts2::content::socialPrefixes({mySpecies, myAge}, {species, age})) {
