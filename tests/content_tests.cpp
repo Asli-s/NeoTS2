@@ -61,6 +61,7 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <thread>
 #include <tuple>
 #ifdef _WIN32
 #include <fcntl.h>
@@ -753,7 +754,7 @@ void customContentInUseOnALot() {
 void downloadedColoursListAndDelete() {
     constexpr std::uint32_t kMaterialOverride = 0x4C697E5A;
     namespace fs = std::filesystem;
-    const fs::path root = fs::temp_directory_path() / ("neots2-delete-test-" + std::to_string(std::random_device{}()));
+    static const fs::path root = fs::temp_directory_path() / ("neots2-delete-test-" + std::to_string(std::random_device{}()));
     fs::create_directories(root);
     constexpr std::uint32_t kGroup = 0x1C050000;
     const auto save = [&](const char* name, const std::vector<std::uint8_t>& bytes) {
@@ -794,16 +795,18 @@ void downloadedColoursListAndDelete() {
     const auto* held = index.find({kMaterialOverride, kGroup, 1, 0});
     CHECK(held != nullptr && index.read(*held) == colour("red"));
 
-    std::vector<std::future<std::size_t>> taken;
-    for (int i = 0; i < 8; ++i) {
-        taken.push_back(std::async(std::launch::async, [] {
+    std::array<std::size_t, 8> taken{};
+    std::vector<std::thread> threads;
+    for (std::size_t& count : taken) {
+        threads.emplace_back([&count] {
             ts2::content::ResourceIndex own;
-            return ts2::content::addDownloads(own);
-        }));
+            count = ts2::content::addDownloads(own);
+        });
     }
-    for (auto& count : taken) {
-        CHECK(count.get() == 1);
+    for (std::thread& thread : threads) {
+        thread.join();
     }
+    CHECK(std::ranges::count(taken, std::size_t{1}) == 8);
     ts2::content::ResourceIndex after;
     CHECK(ts2::content::addDownloads(after) == 1);
     CHECK(ts2::content::customSets(kMaterialOverride).size() == 1);

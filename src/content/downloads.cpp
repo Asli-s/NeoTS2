@@ -75,6 +75,7 @@ void chooseWith(std::function<void()> read) {
         const std::lock_guard lock(choice().lock);
         ++choice().number;
         choice().readAgain = read;
+        choice().deleted.clear();
         choice().outOfDate = false;
     }
     read();
