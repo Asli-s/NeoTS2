@@ -443,6 +443,7 @@ private:
     void clearAfterMoveOut();
     void forgetRemoved();
     void purgeRemoved();
+    void freeRemoved();
     void forget(SimObject& sim, std::int16_t removed);
     void takeRooms(const content::Lot& lot);
     void stepObject(std::int16_t id);

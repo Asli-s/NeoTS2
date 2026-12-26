@@ -13,11 +13,13 @@
 #include "sim/hood_save_detail.hpp"
 #include "sim/household_combine.hpp"
 #include "sim/lot_businesses.hpp"
+#include "sim/move_in_rules.hpp"
 #include "sim/relationship_table.hpp"
 #include "sim/world.hpp"
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <tuple>
@@ -45,6 +47,23 @@ std::optional<nhood::LotDescriptionRecord> readDescription(const dbpf::StoredRes
     const auto body = bodyOf(resource);
     auto record = nhood::readLotDescriptionRecord(body);
     return record ? record : nhood::readOlderLotDescriptionRecord(body);
+}
+
+void renameFromBuilding(nhood::LotDescriptionRecord& apartment, const World& world) {
+    const SavedNeighborhood* hood = world.savedNeighborhood();
+    if (hood == nullptr || apartment.own.type != lot_type::kApartment) {
+        return;
+    }
+    const auto building = hood->lotNames.find(apartment.value1);
+    if (building == hood->lotNames.end() || building->second != apartment.own.name) {
+        return;
+    }
+    for (const auto& [lot, family, controlRoom, roommate] : world.lotApartments(apartment.value1)) {
+        if (lot == static_cast<std::uint32_t>(apartment.id)) {
+            apartment.own.name = apartmentName(building->second, family);
+            return;
+        }
+    }
 }
 
 } // namespace
@@ -295,7 +314,7 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
             counts.familyTies = hoodsave::saveFamilyTies(resource, world, leftOut);
         } else if (resource.key.type == ngbh::kType) {
             counts.inventories =
-                hoodsave::saveInventories(resource, world, leftOut, part, lotId);
+                hoodsave::saveInventories(resource, world, leftOut, part, lotId, world.archiveOwner(InventoryKind::Lot, static_cast<std::int32_t>(lotId)));
         } else if (resource.key.type == lotrecords::kShortRecordType && notWritten) {
             counts.neighborCounter = hoodsave::saveNeighborCounter(resource, world);
         } else if (resource.key.type == nhood::kLotDescriptionType) {
@@ -320,6 +339,9 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
             if (changes != world.lotChanges().end()) {
                 applyLotChanges(*record, changes->second);
                 ++counts.changedLots;
+            }
+            if (played) {
+                renameFromBuilding(*record, world);
             }
             resource = dbpf::storeResource(resource.key, nhood::writeLotDescriptionRecord(*record));
         }
@@ -346,9 +368,48 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
     return counts;
 }
 
-int saveLotChanges(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut) {
+std::set<std::int32_t> lotsWithChangedInventories(const World& world) {
+    const SavedNeighborhood* hood = world.savedNeighborhood();
+    const auto same = [](const std::vector<xobj::Token>& saved, const std::vector<std::shared_ptr<InventoryToken>>& now) {
+        auto at = saved.begin();
+        for (const auto& t : now) {
+            if (!t) {
+                continue;
+            }
+            if (at == saved.end() || std::tie(at->guid, at->flags, at->value1, at->value2, at->value3, at->properties) !=
+                                         std::tie(t->guid, t->flags, t->value1, t->value2, t->category, t->properties)) {
+                return false;
+            }
+            ++at;
+        }
+        return at == saved.end();
+    };
+    const ngbh::Neighborhood* record = hood != nullptr ? hood->record.get() : nullptr;
+    const ngbh::Inventory none{};
+    std::set<std::int32_t> lots;
+    for (const auto& [key, inventory] : world.usedInventories()) {
+        if (key.first != InventoryKind::Lot) {
+            continue;
+        }
+        const ngbh::Inventory* before = &none;
+        if (record != nullptr) {
+            const auto it = record->lots.find(key.second);
+            before = it != record->lots.end() ? &it->second : &none;
+        }
+        if (!same(before->counted, inventory.counted) || !same(before->singular, inventory.singular)) {
+            lots.insert(key.second);
+        }
+    }
+    return lots;
+}
+
+int saveLotChanges(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut, std::int16_t place) {
     int changed = 0;
     for (dbpf::StoredResource& resource : hood.resources) {
+        if (resource.key.type == ngbh::kType && place < 0) {
+            changed += hoodsave::saveInventories(resource, world, leftOut, HoodPart::Place, 0, place);
+            continue;
+        }
         if (resource.key.type != nhood::kLotDescriptionType) {
             continue;
         }

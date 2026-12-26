@@ -166,7 +166,7 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
             handSold_.contains(object->id)) {
             now.gone = true;
         } else {
-            now = {object->x, object->y, object->level, object->data[kDirectionField], object->data[kContainerField], object->data[kSlotField], false};
+            now = {object->x, object->y, object->level, object->data[kDirectionField], ts2::sim::slotHolder(sim_->world(), *object), object->data[kSlotField], false};
         }
         if (placed.object >= objectPlaces_.size()) {
             objectPlaces_.resize(std::size_t{placed.object} + 1);

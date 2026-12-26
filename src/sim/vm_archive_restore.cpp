@@ -84,10 +84,7 @@ void takePictures(World& world, const archive::Record& record, std::uint32_t arc
 // (OBJf entry 2) with `params`. The first object, outside any container, faces direction 2 last.
 // Returns its id, 0 when the archive is missing or its first object can't be made.
 std::int16_t Execution::restoreArchive(std::uint32_t archiveId, std::span<const std::int16_t> params) {
-    // The Load functions' second and third values are the inventory's kind and owner. A neighbor's
-    // own inventory (kind 3) keeps its archives in the Sim's character file.
-    constexpr std::int16_t kNeighborInventory = 3;
-    const std::int16_t owner = params.size() > 2 && params[1] == kNeighborInventory ? params[2] : 0;
+    const std::int16_t owner = params.size() > 2 ? world().archiveOwner(static_cast<InventoryKind>(params[1]), params[2]) : std::int16_t{0};
     // It stays waiting until the inventory's commit, which hides its objects again when they weren't
     // put down.
     const World::PendingArchive* pending = world().findPendingArchive(archiveId, owner);

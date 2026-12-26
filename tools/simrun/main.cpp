@@ -19,6 +19,7 @@
 #include "scene/outfit_properties.hpp"
 #include "scene/assets.hpp"
 #include "sim/lua_runtime.hpp"
+#include "sim/stored_objects.hpp"
 #include "sim/ground_click.hpp"
 #include "sim/route_portals.hpp"
 #include "content/resource_index.hpp"
@@ -981,6 +982,30 @@ int printWallList(const std::filesystem::path& lotPath) {
                 std::printf(" %g %g %d %g %g %d rooms %d %d", a->x, a->y, a->level, b->x, b->y, b->level, it->second->leftRoom,
                             it->second->rightRoom);
             }
+        }
+        std::printf("\n");
+    }
+    return 0;
+}
+
+int printStored(const std::filesystem::path& install, const std::filesystem::path& lot) {
+    ts2::sim::LotSimulation sim(install, lot);
+    auto& world = sim.world();
+    const auto name = [&](std::uint32_t guid) {
+        const auto* type = sim.code().objectType(guid);
+        return type != nullptr ? type->definition.name : std::string("unknown type");
+    };
+    const std::int32_t number = world.lotNumber().value_or(0);
+    const auto* inventory = number != 0 ? world.inventory(ts2::sim::InventoryKind::Lot, number) : nullptr;
+    const std::int16_t owner = world.archiveOwner(ts2::sim::InventoryKind::Lot, number);
+    std::printf("lot %d, file owner %d\n", number, owner);
+    for (const auto& token : inventory != nullptr ? inventory->singular : std::vector<std::shared_ptr<ts2::sim::InventoryToken>>{}) {
+        if (!token || token->value2 == 0) {
+            continue;
+        }
+        std::printf("%s (category %u, archive %u):", name(token->guid).c_str(), token->category, token->value2);
+        for (const auto& object : ts2::sim::storedObjects(world, sim.code(), token->value2, owner)) {
+            std::printf(" [%s]", name(object.guid).c_str());
         }
         std::printf("\n");
     }
@@ -6919,6 +6944,10 @@ int main(int argc, char** argv) {
         if (mode == "--lot-value-parts" && argc >= 4) {
             // simrun <install> --lot-value-parts <lot package> [objects | land | building]
             return printLotValueParts(argv[1], argv[3], argc >= 5 ? std::string_view(argv[4]) : std::string_view());
+        }
+        if (mode == "--stored" && argc >= 4) {
+            // simrun <install> --stored <lot package>
+            return printStored(argv[1], argv[3]);
         }
         if (mode == "--check-pet-shape" && argc >= 4) {
             return checkPetShape(argv[1], argv[3]);

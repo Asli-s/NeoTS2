@@ -78,8 +78,8 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
 // neighbor made this run must belong to the household.
 HoodSaveCounts fillMadeHouseholdPackage(dbpf::PackageImage& hood, const World& world);
 
-// Writes what scripts changed of lots (see LotChanges) and of the businesses on them into the package
-// of a neighborhood that has nothing else to save. Gives how many records it changed.
-int saveLotChanges(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut = {});
+std::set<std::int32_t> lotsWithChangedInventories(const World& world);
+
+int saveLotChanges(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut = {}, std::int16_t place = 0);
 
 } // namespace ts2::sim

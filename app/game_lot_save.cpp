@@ -181,30 +181,28 @@ void Game::putPacksRecord(ts2::dbpf::PackageImage& package) {
     }
 }
 
-// Inventory objects go into the neighborhood's package. Where a sub-neighborhood's go is
-// not known yet, so they wait.
 std::vector<std::uint8_t> Game::withHoodInventories(std::vector<std::uint8_t> hoodImage, const ts2::sim::LotSaveCounts& counts,
-                                                    SavedArchives& archives) const {
+                                                    SavedArchives& archives, std::int16_t place) const {
     const auto& world = lotLife_->simulation().world();
     std::vector<std::uint32_t> deleted;
     for (const auto& [id, owner] : world.deletedArchives()) {
-        if (owner == 0) {
+        if (owner == place) {
             deleted.push_back(id);
         }
     }
     std::vector<ts2::sim::ArchiveBytes> written;
     for (const ts2::sim::WrittenArchive& a : counts.archives) {
-        if (a.owner == 0) {
-            written.push_back({a.id, a.bytes});
+        if (a.owner == place) {
+            written.push_back({a.id, a.bytes, a.pictures});
         }
     }
     if (!deleted.empty() || !written.empty()) {
         try {
-            hoodImage = ts2::sim::withArchives(hoodImage, deleted, written, world.lastArchiveId(0));
+            hoodImage = ts2::sim::withArchives(hoodImage, deleted, written, world.lastArchiveId(place));
             for (const auto& a : written) {
-                archives.saved.emplace_back(a.id, std::int16_t{0});
+                archives.saved.emplace_back(a.id, place);
             }
-            archives.deleted.push_back(std::int16_t{0});
+            archives.deleted.push_back(place);
         } catch (const std::exception& ex) {
             ts2::diag::warning("save: objects put in or taken out of the neighborhood's inventories are left out: " + std::string(ex.what()));
         }
@@ -282,9 +280,9 @@ bool Game::addChangedLooks(CharacterEdits& edits, std::map<std::int16_t, std::st
 namespace {
 
 // The packages of the neighborhoods besides `open` that place a lot a script changed, such as a shop
-// in the shopping district bought from home.
-std::vector<std::filesystem::path> otherChangedNeighborhoods(const std::filesystem::path& folder, const std::set<std::filesystem::path>& open,
-                                                             const ts2::sim::World& world) {
+// in the shopping district bought from home. Each with its owner number (see World::archiveOwner).
+std::map<std::filesystem::path, std::int16_t> otherChangedNeighborhoods(const std::filesystem::path& folder, const std::set<std::filesystem::path>& open,
+                                                                        const ts2::sim::World& world) {
     std::set<std::int32_t> changed;
     const auto add = [&](std::int32_t lot) {
         if (const auto neighborhood = world.placedLotNeighborhood(lot)) {
@@ -296,6 +294,19 @@ std::vector<std::filesystem::path> otherChangedNeighborhoods(const std::filesyst
     }
     for (const auto& [lot, business] : world.changedBusinesses()) {
         add(lot);
+    }
+    for (const std::int32_t lot : ts2::sim::lotsWithChangedInventories(world)) {
+        if (world.archiveOwner(ts2::sim::InventoryKind::Lot, lot) < 0) {
+            add(lot);
+        }
+    }
+    for (const auto& [archive, owner] : world.deletedArchives()) {
+        if (owner < 0) {
+            changed.insert(-owner);
+        }
+    }
+    if (changed.empty()) {
+        return {};
     }
     const auto identityOf = [](const std::filesystem::path& package) -> std::optional<ts2::nhoodid::NeighborhoodId> {
         try {
@@ -309,14 +320,14 @@ std::vector<std::filesystem::path> otherChangedNeighborhoods(const std::filesyst
             changed.erase(id->id);
         }
     }
-    std::vector<std::filesystem::path> found;
+    std::map<std::filesystem::path, std::int16_t> found;
     std::error_code ec;
     for (std::filesystem::directory_iterator it(folder, ec), end; !changed.empty() && !ec && it != end; it.increment(ec)) {
         if (it->path().extension() != ".package" || open.contains(it->path())) {
             continue;
         }
         if (const auto id = identityOf(it->path()); id && changed.erase(id->id) > 0) {
-            found.push_back(it->path());
+            found.emplace(it->path(), static_cast<std::int16_t>(-id->id));
         }
     }
     if (!changed.empty()) {
@@ -539,11 +550,7 @@ std::string Game::saveLot(bool writeLot) {
             writer.add(lotFile_, ts2::dbpf::writeImage(package), ts2::content::SaveTarget::Replace);
         }
         SavedArchives archives;
-        std::vector<std::uint8_t> hoodImage = ts2::dbpf::writeImage(hood);
-        if (!subHood) {
-            hoodImage = withHoodInventories(std::move(hoodImage), counts, archives);
-        }
-        writer.add(hoodFile, std::move(hoodImage), ts2::content::SaveTarget::Replace);
+        writer.add(hoodFile, withHoodInventories(ts2::dbpf::writeImage(hood), counts, archives, 0), ts2::content::SaveTarget::Replace);
         if (subHood) {
             ts2::dbpf::PackageImage own = ts2::dbpf::readImage(subHoodBytes);
             const ts2::sim::HoodSaveCounts place = ts2::sim::fillNeighborhoodPackage(
@@ -552,14 +559,19 @@ std::string Game::saveLot(bool writeLot) {
             hoodCounts.lotDescription = place.lotDescription;
             hoodCounts.weather = place.weather;
             hoodCounts.inventories += place.inventories;
-            writer.add(openPackage_, ts2::dbpf::writeImage(own), ts2::content::SaveTarget::Replace);
+            const std::int16_t owner = lotLife_->simulation().world().archiveOwner(ts2::sim::InventoryKind::Lot, static_cast<std::int32_t>(enteredLot_));
+            writer.add(openPackage_, owner < 0 ? withHoodInventories(ts2::dbpf::writeImage(own), counts, archives, owner) : ts2::dbpf::writeImage(own),
+                       ts2::content::SaveTarget::Replace);
         }
-        for (const std::filesystem::path& other : otherChangedNeighborhoods(openFolder_, {hoodFile, openPackage_}, lotLife_->simulation().world())) {
+        for (const auto& [other, place] : otherChangedNeighborhoods(openFolder_, {hoodFile, openPackage_}, lotLife_->simulation().world())) {
             try {
                 const auto& world = lotLife_->simulation().world();
                 ts2::dbpf::PackageImage image = ts2::dbpf::readImage(readFile(other));
-                const int changed = ts2::sim::saveLotChanges(image, world, made.leftOut);
-                writer.add(other, ts2::dbpf::writeImage(image), ts2::content::SaveTarget::Replace);
+                const int changed = ts2::sim::saveLotChanges(image, world, made.leftOut, place);
+                SavedArchives here;
+                writer.add(other, withHoodInventories(ts2::dbpf::writeImage(image), counts, here, place), ts2::content::SaveTarget::Replace);
+                archives.saved.insert(archives.saved.end(), here.saved.begin(), here.saved.end());
+                archives.deleted.insert(archives.deleted.end(), here.deleted.begin(), here.deleted.end());
                 hoodCounts.changedLots += changed;
             } catch (const std::exception& ex) {  // the lot being played is still saved
                 ts2::diag::warning(std::string("save: a changed lot's neighborhood can't be read, so the change is left out: ") + ex.what());

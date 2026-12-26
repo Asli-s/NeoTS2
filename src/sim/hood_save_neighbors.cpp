@@ -299,10 +299,17 @@ void putInventory(std::vector<std::pair<std::int16_t, ngbh::Inventory>>& list, s
     at->second.singular = toSavedTokens(inventory.singular);
 }
 
+bool belongsIn(HoodPart part, bool playedLot, std::int16_t home, std::int16_t place) {
+    if (part == HoodPart::Place) {
+        return playedLot || (home < 0 && home == place);
+    }
+    return playedLot ? part != HoodPart::Sims : home >= 0;
+}
+
 } // namespace
 
 int saveInventories(dbpf::StoredResource& resource, const World& world, const std::set<std::int16_t>& leftOut,
-                    HoodPart part, std::uint32_t lotId) {
+                    HoodPart part, std::uint32_t lotId, std::int16_t place) {
     std::optional<ngbh::Record> record = ngbh::readRecord(bodyOf(resource));
     if (!record) {
         return 0;
@@ -311,7 +318,8 @@ int saveInventories(dbpf::StoredResource& resource, const World& world, const st
     for (const auto& [key, inventory] : world.usedInventories()) {
         const auto [kind, id] = key;
         const bool playedLot = kind == InventoryKind::Lot && static_cast<std::uint32_t>(id) == lotId;
-        if ((part == HoodPart::Place && !playedLot) || (part == HoodPart::Sims && playedLot)) {
+        const std::int16_t home = kind == InventoryKind::Lot ? world.archiveOwner(kind, id) : std::int16_t{0};
+        if (!belongsIn(part, playedLot, home, place)) {
             continue;
         }
         if (kind == InventoryKind::Global) {

@@ -86,7 +86,7 @@ HoodSaveCounts fillMadeHouseholdPackage(dbpf::PackageImage& hood, const World& w
         } else if (resource.key.type == famt::kType) {
             counts.familyTies = hoodsave::saveFamilyTies(resource, world, {});
         } else if (resource.key.type == ngbh::kType) {
-            counts.inventories = hoodsave::saveInventories(resource, world, others, HoodPart::Sims, 0);
+            counts.inventories = hoodsave::saveInventories(resource, world, others, HoodPart::Sims, 0, 0);
         } else if (resource.key.type == lotrecords::kShortRecordType) {
             counts.neighborCounter = hoodsave::saveNeighborCounter(resource, world);
         }

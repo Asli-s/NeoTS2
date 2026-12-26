@@ -67,6 +67,8 @@ void moveContents(World& world, const SimObject& container, int depth = 0);
 // the object, and the object's data 2 and 3 become 0 and -1. Its place stays.
 void takeOutOfSlot(World& world, SimObject& object);
 
+[[nodiscard]] std::int16_t slotHolder(const World& world, const SimObject& object);
+
 // Whether the game's locked-tile test refuses `object` at `target`: a tile the lot's locked-tile
 // grid marks (the street and sidewalk) refuses it, and one it doesn't mark refuses an object with
 // bit 0x400 of its data 0x28, which needs such a tile. Each part of a multi-tile object is tested at
@@ -90,7 +92,7 @@ void putInSlot(World& world, CodeSource& code, SimObject& object, SimObject& con
                                                                const SimObject& container, std::int16_t slot);
 
 // Removes what the slots of each removed object hold, and what theirs hold, as the game's delete
-// does. A Sim in the slot of an NPC template or a family-tree-only Sim (OBJD types 0x10 and 0x11)
+// does. One kept for an inventory loses what it holds too, as leftovers put in the fridge do. A Sim in the slot of an NPC template or a family-tree-only Sim (OBJD types 0x10 and 0x11)
 // is taken out and given to `resetSim` instead.
 void removeSlotContents(World& world, const std::function<void(SimObject&)>& resetSim);
 

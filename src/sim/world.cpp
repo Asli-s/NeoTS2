@@ -327,6 +327,75 @@ void World::removeOne(SimObject& object) {
     }
 }
 
+std::int16_t World::archiveOwner(InventoryKind kind, std::int32_t id) const {
+    if (kind == InventoryKind::Neighbor) {
+        return static_cast<std::int16_t>(id);
+    }
+    const auto placed = kind == InventoryKind::Lot ? placedLotNeighborhood(id) : std::nullopt;
+    const bool elsewhere = placed && hood_ && *placed != hood_->id && *placed > 0 && *placed <= std::numeric_limits<std::int16_t>::max();
+    return static_cast<std::int16_t>(elsewhere ? -*placed : 0);
+}
+
+// Versions up to 0.4.5 numbered what was put away on a sub-neighborhood's lot after the main
+// neighborhood's and never saved it, so its tokens can name ids its own file hasn't given yet.
+std::uint32_t World::savedLastArchiveId(std::int16_t owner) const {
+    const auto saved = archiveCounterReader_ ? archiveCounterReader_(owner) : std::nullopt;
+    std::uint32_t last = saved.value_or(kFirstArchiveId - 1);
+    if (owner < 0 && hood_ && hood_->record) {
+        for (const auto& [lot, inventory] : hood_->record->lots) {
+            if (archiveOwner(InventoryKind::Lot, lot) != owner) {
+                continue;
+            }
+            for (const xobj::Token& token : inventory.singular) {
+                if (token.value2 < static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
+                    last = std::max(last, token.value2);
+                }
+            }
+        }
+    }
+    return last;
+}
+
+void World::dropForeignArchives(CodeSource& code, const ArchivedGuid& archivedGuid) {
+    if (!hood_ || !hood_->record) {
+        return;
+    }
+    const auto storedAs = [&](std::uint32_t guid) -> std::optional<std::uint32_t> {
+        const ObjectType* type = code.objectType(guid);
+        const ObjectType* master = type != nullptr ? code.multiTileMaster(*type) : nullptr;
+        return master != nullptr ? std::optional(master->definition.guid()) : type != nullptr ? std::optional(guid) : std::nullopt;
+    };
+    const auto foreign = [&](std::uint32_t token, std::uint32_t archived) {
+        const auto own = storedAs(token), other = storedAs(archived);
+        return token != archived && own && other && *own != *other;
+    };
+    std::map<std::pair<std::int16_t, std::uint32_t>, std::optional<std::uint32_t>> archivedGuids;
+    std::shared_ptr<ngbh::Neighborhood> corrected;
+    for (const auto& [lot, inventory] : hood_->record->lots) {
+        const std::int16_t owner = archiveOwner(InventoryKind::Lot, lot);
+        for (std::size_t i = 0; owner < 0 && i < inventory.singular.size(); ++i) {
+            const xobj::Token& token = inventory.singular[i];
+            if (token.value2 == 0) {
+                continue;
+            }
+            const auto [archived, added] = archivedGuids.try_emplace({owner, token.value2});
+            if (added) {
+                archived->second = archivedGuid(token.value2, owner);
+            }
+            if (!archived->second || !foreign(token.guid, *archived->second)) {
+                continue;
+            }
+            if (!corrected) {
+                corrected = std::make_shared<ngbh::Neighborhood>(*hood_->record);
+            }
+            corrected->lots.at(lot).singular[i].value2 = 0;
+        }
+    }
+    if (corrected) {
+        ownNeighborhood().record = std::move(corrected);
+    }
+}
+
 std::optional<std::uint32_t> World::copyArchive(std::uint32_t id, std::int16_t from, std::int16_t to) {
     PendingArchive copy;
     if (const PendingArchive* pending = findPendingArchive(id, from)) {
@@ -365,12 +434,7 @@ bool World::copyToken(InventoryKind fromKind, std::int32_t fromId, std::int32_t 
     }
     auto token = std::make_shared<InventoryToken>(*from->singular[static_cast<std::size_t>(index)]);
     if (token->value2 != 0) {
-        // Where the game keeps a family inventory's archives is not known yet. They are with the
-        // neighborhood's here (owner 0), where taking an object out looks for them.
-        const auto owner = [](InventoryKind kind, std::int32_t id) {
-            return static_cast<std::int16_t>(kind == InventoryKind::Neighbor ? id : 0);
-        };
-        const auto copied = copyArchive(token->value2, owner(fromKind, fromId), owner(toKind, toId));
+        const auto copied = copyArchive(token->value2, archiveOwner(fromKind, fromId), archiveOwner(toKind, toId));
         if (!copied) {
             return false;
         }

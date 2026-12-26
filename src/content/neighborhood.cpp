@@ -291,6 +291,9 @@ void addSubNeighborhoodLots(Neighborhood& hood, const fs::path& mainPackage, con
             if (const auto it = listed.find(listedKey(path)); id && it != listed.end()) {
                 id = it->second;
             }
+            if (id) {
+                hood.subPackages.emplace(*id, path);
+            }
             if (id && record) {
                 hood.recordValues[*id] = firstValues(*record);
             }

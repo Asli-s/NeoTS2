@@ -341,6 +341,20 @@ void removedObjectsTakeWhatTheirSlotsHold() {
     w.world.remove(npcTemplate);
     ts2::sim::removeSlotContents(w.world, reset);
     CHECK(!other.removed && other.data[2] == 0 && other.data[3] == -1 && npcTemplate.slots[0] == 0 && resets == 1);
+
+    for (const bool takenOut : {false, true}) {
+        ts2::sim::SimObject& platter = w.world.create(kObjectGroup, typed(0x10101011));
+        ts2::sim::SimObject& food = w.world.create(kObjectGroup, typed(0x10101012));
+        put(food, platter, 0);
+        w.world.addPendingArchive({w.world.nextArchiveId(0), 0, {{platter.definition.guid(), {platter.id}}, {food.definition.guid(), {food.id}}}});
+        w.world.remove(platter);
+        if (takenOut) {
+            w.world.restoreKept(platter);
+        }
+        ts2::sim::removeSlotContents(w.world, reset);
+        CHECK(platter.keptForArchive != takenOut && food.keptForArchive != takenOut && food.removed != takenOut);
+        CHECK(ts2::sim::slotHolder(w.world, food) == platter.id);
+    }
 }
 
 // Johnny's drop: the stack object goes next to the Sim in local 0, whose own tile isn't empty.
@@ -8271,9 +8285,15 @@ void forgottenSlotsAreRefilledAtLoad() {
     add(6, 1, -1, {});
     add(7, 1, 1, {});
     add(8, 9, 0, {});
+    add(10, 0, -1, {0});
+    add(11, 10, 0, {});
+    lot.objects.back().state.header.location[0] = -1.0f;
     ts2::sim::World world;
     ts2::sim::buildWorld(lot, code, world);
     CHECK((world.find(1)->slots == std::vector<std::int16_t>{2, 7}));
+    CHECK(world.find(10)->slots[0] == 0);
+    CHECK(ts2::sim::slotHolder(world, *world.find(2)) == 1 && ts2::sim::slotHolder(world, *world.find(4)) == 0);
+    CHECK(ts2::sim::slotHolder(world, *world.find(8)) == 0 && ts2::sim::slotHolder(world, *world.find(11)) == 0);
 }
 
 void objectsLeftInUseAreFreedAtLoad() {

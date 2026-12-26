@@ -648,7 +648,9 @@ void refillForgottenSlots(World& world) {
     world.nextAfter(0, [&](SimObject& o) {
         SimObject* container = o.data[kContainerField] > 0 ? world.find(o.data[kContainerField]) : nullptr;
         const auto slot = static_cast<std::size_t>(o.data[kSlotField]);
-        if (container != nullptr && container != &o && slot < container->slots.size() && container->slots[slot] == 0) {
+        // One elsewhere is a leftover of another object that had the container's id.
+        const bool there = container != nullptr && container != &o && container->x == o.x && container->y == o.y;
+        if (there && slot < container->slots.size() && container->slots[slot] == 0) {
             container->slots[slot] = o.id;
         }
         return false;

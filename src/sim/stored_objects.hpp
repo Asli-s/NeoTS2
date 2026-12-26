@@ -43,11 +43,9 @@ struct StoredObject {
     std::vector<std::int16_t> semiAttributes;
     bool fromLot = false;  // put away since the last save, so `animation` can have changed `shapes`
     std::optional<PlayingAnimation> animation;
+    std::vector<StoredPicture> pictures;
 };
 
-// The objects in archive `archive` of the inventory of neighbor `owner` (0 for the neighborhood's
-// file), the one its token stands for first: a plate, then the food on it. A multi-tile object counts
-// once. Empty when the archive is missing or can't be read.
 [[nodiscard]] std::vector<StoredObject> storedObjects(const World& world, CodeSource& code, std::uint32_t archive, std::int16_t owner);
 
 } // namespace ts2::sim

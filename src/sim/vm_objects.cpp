@@ -1646,6 +1646,7 @@ std::optional<bool> Execution::leftoversDialog(Frame& f, bool contest) {
     const auto lot = world().lotNumber();
     if (contest) {
         request.contestant = world().neighborIdOf(me());
+        request.owner = request.contestant;
         const Inventory* mine = request.contestant > 0 ? world().inventory(InventoryKind::Neighbor, request.contestant) : nullptr;
         for (const std::size_t i : mine != nullptr ? contestDishes(world(), code_, *mine, request.contestant) : std::vector<std::size_t>{}) {
             if (i < kMostNumbers) {
@@ -1653,6 +1654,7 @@ std::optional<bool> Execution::leftoversDialog(Frame& f, bool contest) {
             }
         }
     } else if (const Inventory* inventory = lot ? world().inventory(InventoryKind::Lot, *lot) : nullptr) {
+        request.owner = world().archiveOwner(InventoryKind::Lot, *lot);
         const auto& tokens = inventory->singular;
         for (std::size_t i = 0; i < std::min(tokens.size(), kMostNumbers); ++i) {
             const InventoryToken& token = *tokens[i];

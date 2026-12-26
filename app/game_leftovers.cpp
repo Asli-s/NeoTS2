@@ -30,7 +30,7 @@ void Game::updateLeftovers() {
             // One a frame, so the window opens without a hitch.
             if (!shown.tried && !drew) {
                 drew = shown.tried = true;
-                shown.picture = storedPicture(guid, archive, asked->contestant, kPictureSide);
+                shown.picture = storedPicture(guid, archive, asked->owner, kPictureSide);
             }
             if (shown.picture) {
                 return &*shown.picture;

@@ -172,6 +172,7 @@ struct ThreadState {
 
 // The tile an object stands on, as the game keeps it: the whole parts of the saved x and y
 // and the level, one byte each.
+class CodeSource;
 class LuaRuntime;
 
 // A joint of an object's model at rest: its place in the model (model units are tiles), its turn
@@ -753,6 +754,7 @@ struct SavedNeighborhood {
     std::map<std::int32_t, std::uint8_t> lotTypes;    // each placed lot's type (its description)
     std::map<std::int32_t, std::string> lotNames;     // and its name
     std::map<std::int32_t, std::int32_t> lotOwners;   // and its owner, a neighbor id
+    std::set<std::int32_t> visitedLots;
     // The businesses by lot, empty for a record that can't be read.
     std::map<std::int32_t, std::optional<business::Business>> businesses;
     std::map<std::int32_t, std::uint32_t> lotHobbies;  // and its hobby flags, bit 0 the first hobby
@@ -1790,13 +1792,20 @@ public:
         return &inventories_.emplace(key, saved ? toInventory(*saved) : Inventory{}).first->second;
     }
 
-    // A new id for an object put away in an inventory (its archive). What the archive keeps of the
+    // Whose file keeps the objects put away in an inventory: the neighbor for a Sim's own (the
+    // character file), minus the id of the sub-neighborhood that places it for a lot's, and 0, the main
+    // neighborhood, for every other. Each file numbers its archives on its own.
+    std::int16_t archiveOwner(InventoryKind kind, std::int32_t id) const;
+
+    using ArchivedGuid = std::function<std::optional<std::uint32_t>(std::uint32_t archive, std::int16_t owner)>;
+    void dropForeignArchives(CodeSource& code, const ArchivedGuid& archivedGuid);
+
+    // A new id for an object put away in the game-wide inventory. What its archive would keep of the
     // object is not modelled yet.
     std::uint32_t nextArchiveId() { return ++lastArchiveId_; }
 
     // Objects put away in an inventory since the lot loaded. They are kept aside, as a Buy mode sale
-    // keeps an object, until a save writes their archive into the Sim's character file, or into the
-    // neighborhood's package for the global and lot inventories.
+    // keeps an object, until a save writes their archive into its owner's file (see archiveOwner).
     // The first object is the one put away, then what its slots hold.
     struct PendingObject {
         std::uint32_t guid = 0;            // a multi-tile object's master GUID, else its own
@@ -1804,7 +1813,7 @@ public:
     };
     struct PendingArchive {
         std::uint32_t id = 0;
-        std::int16_t owner = 0;  // the neighbor whose inventory holds it, 0 for the neighborhood
+        std::int16_t owner = 0;
         std::vector<PendingObject> objects;
         // Every part as it was when put away. The archive is written from these, as the game writes
         // it at that moment.
@@ -1818,22 +1827,18 @@ public:
         std::vector<std::uint8_t> record;
         std::vector<archive::PictureCopy> pictures;
     };
-    // The next archive id of a Sim's character file, or of the neighborhood's package for owner 0: one
-    // past the last its counter (resource 0x0F9F0C21) gave, or 1000 for a file without one. Each id
-    // is given once, as the game moves the counter on as soon as it gives one.
+    // The next archive id of an owner's file (see archiveOwner): one past the last its counter
+    // (resource 0x0F9F0C21) gave, or 1000 for a file without one. Each id is given once, as the game
+    // moves the counter on as soon as it gives one.
     std::uint32_t nextArchiveId(std::int16_t owner) {
         auto last = lastArchiveIds_.find(owner);
         if (last == lastArchiveIds_.end()) {
-            const auto saved = archiveCounterReader_ ? archiveCounterReader_(owner) : std::nullopt;
-            last = lastArchiveIds_.emplace(owner, saved.value_or(kFirstArchiveId - 1)).first;
+            last = lastArchiveIds_.emplace(owner, savedLastArchiveId(owner)).first;
         }
         return ++last->second;
     }
-    // The last id a Sim's character file counter gave (the neighborhood's for owner 0), none for a
-    // file without a counter. Without a reader every file has none.
     using ArchiveCounterReader = std::function<std::optional<std::uint32_t>(std::int16_t owner)>;
     void setArchiveCounterReader(ArchiveCounterReader f) { archiveCounterReader_ = std::move(f); }
-    // The last archive id given for a Sim's character file this session, none when none was.
     std::optional<std::uint32_t> lastArchiveId(std::int16_t owner) const {
         const auto last = lastArchiveIds_.find(owner);
         return last != lastArchiveIds_.end() ? std::optional(last->second) : std::nullopt;
@@ -2264,6 +2269,7 @@ public:
         std::int16_t asker = 0;
         std::vector<Dish> dishes;
         std::int16_t contestant = 0;  // the neighbor whose dishes these are, 0 for the fridge
+        std::int16_t owner = 0;
     };
     void setAsksLeftovers(bool asks) { asksLeftovers_ = asks; }
     bool asksLeftovers() const { return asksLeftovers_; }
@@ -3169,9 +3175,6 @@ public:
     using HasCharacterFile = std::function<bool(std::int16_t neighbor)>;
     void setHasCharacterFile(HasCharacterFile f) { hasCharacterFile_ = std::move(f); }
     const HasCharacterFile& hasCharacterFile() const { return hasCharacterFile_; }
-    // The bytes of the object archive (0x4F6FD33D) with an id, or none. An archive of a Sim's own
-    // inventory is kept in the Sim's character file, so with `owner` (a neighbor id) that file is
-    // looked in first, then the neighborhood. Without a reader there are none.
     using ArchiveReader = std::function<std::optional<std::vector<std::uint8_t>>(std::uint32_t archive, std::int16_t owner)>;
     void setArchiveReader(ArchiveReader f) { archiveReader_ = std::move(f); }
     std::optional<std::vector<std::uint8_t>> archive(std::uint32_t id, std::int16_t owner = 0) const {
@@ -3539,9 +3542,10 @@ private:
     std::map<std::int32_t, std::optional<business::Business>> changedBusinesses_;
     std::map<std::pair<InventoryKind, std::int32_t>, Inventory> inventories_;
     std::shared_ptr<Inventory> gameWide_;
+    std::uint32_t savedLastArchiveId(std::int16_t owner) const;
     std::uint32_t lastArchiveId_ = 0;
     static constexpr std::uint32_t kFirstArchiveId = 1000;
-    std::map<std::int16_t, std::uint32_t> lastArchiveIds_;  // by neighbor, see nextArchiveId(owner)
+    std::map<std::int16_t, std::uint32_t> lastArchiveIds_;
     ArchiveCounterReader archiveCounterReader_;
     SavedLotMoneyReader savedLotMoneyReader_;
     GiftRewardHooks giftRewards_;

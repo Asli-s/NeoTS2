@@ -91,6 +91,7 @@ struct Neighborhood {
     // The id of the neighborhood whose package places each lot: this one or one of its
     // sub-neighborhoods, whose lots are read with this one's.
     std::map<std::int32_t, std::int32_t> lotNeighborhoods;
+    std::map<std::int32_t, std::filesystem::path> subPackages;
     // By lot id. Empty for one whose record can't be read.
     std::map<std::int32_t, std::optional<business::Business>> businesses;
     // Each placed lot's owner (a neighbor id, 0 for none).

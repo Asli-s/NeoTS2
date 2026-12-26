@@ -118,6 +118,42 @@ std::vector<content::WantResource> modWantResources(content::ResourceIndex& inde
     return out;
 }
 
+class ArchivedObjects {
+public:
+    explicit ArchivedObjects(const std::filesystem::path& file) : package_(file) {
+        for (const auto& e : package_.entries()) {
+            if (e.key.type == archive::kType) {
+                entries_.try_emplace(e.key.instance, e);
+            }
+        }
+    }
+    std::optional<std::uint32_t> firstGuid(std::uint32_t id) {
+        const auto at = entries_.find(id);
+        const auto record = at != entries_.end() ? archive::readRecord(package_.read(at->second)) : std::nullopt;
+        return record && !record->objects.empty() ? std::optional(record->objects.front().guid) : std::nullopt;
+    }
+
+private:
+    dbpf::Package package_;
+    std::map<std::uint32_t, dbpf::IndexEntry> entries_;
+};
+
+void dropForeignArchives(World& world, CodeSource& code, const std::map<std::int32_t, std::filesystem::path>& places) {
+    std::map<std::int16_t, std::optional<ArchivedObjects>> opened;
+    world.dropForeignArchives(code, [&](std::uint32_t id, std::int16_t owner) -> std::optional<std::uint32_t> {
+        try {
+            const auto [archives, added] = opened.try_emplace(owner);
+            if (const auto place = places.find(-owner); added && place != places.end()) {
+                archives->second.emplace(place->second);
+            }
+            return archives->second ? archives->second->firstGuid(id) : std::nullopt;
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("simulation: object archives can't be read: ") + ex.what());
+            return std::nullopt;
+        }
+    });
+}
+
 // The GUIDs of the fences and half walls among the player's mods.
 std::set<std::uint32_t> modFences(content::ResourceIndex& index) {
     constexpr std::uint32_t kFenceProperties = 0x2CB230B8;
@@ -504,9 +540,16 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         }
         findCharacterFiles();
         world_.setHasCharacterFile([this](std::int16_t neighbor) { return characterFile(neighbor).has_value(); });
-        world_.setArchiveCounterReader([this, hood](std::int16_t owner) -> std::optional<std::uint32_t> {
+        const auto archiveFile = [this, hood, places = loaded.subPackages](std::int16_t owner) -> std::optional<std::filesystem::path> {
+            if (owner >= 0) {
+                return owner > 0 ? characterFile(owner) : std::optional(hood);
+            }
+            const auto place = places.find(-owner);
+            return place != places.end() ? std::optional(place->second) : std::nullopt;
+        };
+        world_.setArchiveCounterReader([archiveFile](std::int16_t owner) -> std::optional<std::uint32_t> {
             try {
-                if (const auto file = owner > 0 ? characterFile(owner) : std::optional(hood)) {
+                if (const auto file = archiveFile(owner)) {
                     dbpf::Package character(*file);
                     for (const auto& e : character.entries()) {
                         if (e.key.type == archive::kCounterType && e.key.instance == 0) {
@@ -570,28 +613,37 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             }
             return std::nullopt;
         });
-        world_.setArchiveReader([this, hood](std::uint32_t id, std::int16_t owner) -> std::optional<std::vector<std::uint8_t>> {
-            const auto find = [id](dbpf::Package& in) -> std::optional<std::vector<std::uint8_t>> {
-                for (const auto& e : in.entries()) {
-                    if (e.key.type == archive::kType && e.key.instance == id) {
-                        return in.read(e);
-                    }
-                }
-                return std::nullopt;
-            };
+        // Both open the file each time, as a save rewrites it.
+        world_.setArchiveReader([archiveFile](std::uint32_t id, std::int16_t owner) -> std::optional<std::vector<std::uint8_t>> {
             try {
-                if (const auto file = owner > 0 ? characterFile(owner) : std::nullopt) {
-                    if (dbpf::Package character(*file); auto bytes = find(character)) {
-                        return bytes;
+                if (const auto file = archiveFile(owner)) {
+                    dbpf::Package in(*file);
+                    for (const auto& e : in.entries()) {
+                        if (e.key.type == archive::kType && e.key.instance == id) {
+                            return in.read(e);
+                        }
                     }
                 }
-                // Opened each time, as a save rewrites the neighborhood's package.
-                dbpf::Package neighborhood(hood);
-                return find(neighborhood);
             } catch (const std::exception& ex) {
                 diag::warnOnce(std::string("simulation: object archives can't be read: ") + ex.what());
             }
             return std::nullopt;
+        });
+        world_.setArchivePictureReader([archiveFile](std::uint32_t id, std::int16_t owner) {
+            std::vector<archive::PictureCopy> pictures;
+            try {
+                if (const auto file = archiveFile(owner)) {
+                    dbpf::Package in(*file);
+                    for (const auto& e : in.entries()) {
+                        if ((e.key.type == archive::kMaterialCopy || e.key.type == archive::kTextureCopy) && e.key.instance == id) {
+                            pictures.push_back({e.key.type, e.key.instanceHigh, in.read(e)});
+                        }
+                    }
+                }
+            } catch (const std::exception& ex) {
+                diag::warnOnce(std::string("simulation: the pictures of put away objects can't be read: ") + ex.what());
+            }
+            return pictures;
         });
     }
     world_.setSavedLotPictureReader([this](const std::string& name) -> std::optional<content::LotPicture> {
@@ -661,8 +713,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     freeLeftInUse();
     // What the load deleted is gone before Live mode starts, so the ids of the lot's unknown objects
     // are free for its tool and the first tick.
-    forgetRemoved();
-    purgeRemoved();
+    freeRemoved();
     vm_.onStep = nullptr;
     world_.setEffectCommands({});
     world_.nextAfter(0, [&](const SimObject& o) {
@@ -2283,7 +2334,7 @@ void LotSimulation::startObjects() {
         ids.erase(ids.begin(), end);
     }
     updateStepOvers();
-    purgeRemoved();
+    freeRemoved();
 }
 
 void LotSimulation::countOutingMinute() {
@@ -2333,9 +2384,7 @@ void LotSimulation::clearAfterMoveOut() {
             vm_.removeObject(*object);
         }
     }
-    removeSlotContents(world_, vm_.resetSim);
-    forgetRemoved();
-    purgeRemoved();
+    freeRemoved();
     makeGlobalObjects(world_, code_, vm_);
     diag::info(std::format("lot {}: cleared after its household moved out, {} objects", *lot, left.size()));
 }
@@ -2373,7 +2422,7 @@ void LotSimulation::runTreeOnEveryObject(const std::string& name, std::array<std
             note(vm_.runEvent(*me, type->group, *tree, 0, args), id);
         }
     }
-    purgeRemoved();
+    freeRemoved();
 }
 
 void LotSimulation::enterLot(const World::LotTrip& trip) {
@@ -2816,6 +2865,9 @@ void LotSimulation::purgeRemoved() {
     constexpr int kMostRounds = 8;
     std::unordered_set<std::int16_t> done;
     for (int round = 0; round < kMostRounds; ++round) {
+        if (round > 0) {
+            removeSlotContents(world_, vm_.resetSim);
+        }
         std::vector<std::int16_t> going = world_.removedIds();
         std::erase_if(going, [&](std::int16_t id) { return done.contains(id); });
         if (going.empty()) {
@@ -2861,6 +2913,12 @@ void LotSimulation::purgeRemoved() {
         }
     }
     world_.purge();
+}
+
+void LotSimulation::freeRemoved() {
+    removeSlotContents(world_, vm_.resetSim);
+    forgetRemoved();
+    purgeRemoved();
 }
 
 // Before removed objects are freed, every Sim forgets each of them, as the game's delete tells them.
@@ -3181,9 +3239,7 @@ void LotSimulation::tick() {
         valueObjects();
     }
     updateStepOvers();
-    removeSlotContents(world_, vm_.resetSim);
-    forgetRemoved();
-    purgeRemoved();
+    freeRemoved();
     keepSelection(world_, code_, vm_.globals);
     markShownNames(world_, vm_.globals);
     if (world_.takeShowLot()) {
@@ -3326,9 +3382,7 @@ void LotSimulation::pausedPass() {
         }
     }
     updateStepOvers();
-    removeSlotContents(world_, vm_.resetSim);
-    forgetRemoved();
-    purgeRemoved();
+    freeRemoved();
 }
 
 void LotSimulation::tellAnimationEvents(double nowMs) {

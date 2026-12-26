@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <set>
 
@@ -271,6 +272,13 @@ void takeOutOfSlot(World& world, SimObject& object) {
     object.data[kSlotField] = -1;
 }
 
+std::int16_t slotHolder(const World& world, const SimObject& object) {
+    constexpr std::size_t kContainerField = 2, kSlotField = 3;
+    const SimObject* holder = world.findIncludingRemoved(object.data[kContainerField]);
+    const auto slot = static_cast<std::size_t>(object.data[kSlotField]);
+    return holder != nullptr && slot < holder->slots.size() && holder->slots[slot] == object.id ? holder->id : std::int16_t{0};
+}
+
 std::optional<std::int16_t> lockedTileRefusal(const World& world, const SimObject& object, const SnapTarget& target) {
     constexpr std::size_t kNeedsFlagsField = 0x28, kPlacementFlagsField = 0x2A;
     constexpr std::int16_t kNeedsLockedTile = 0x400, kAnywhere = 0x40;
@@ -368,6 +376,7 @@ void removeSlotContents(World& world, const std::function<void(SimObject&)>& res
     // Each pass takes the objects removed since the last one. A pass that removes nothing ends it.
     while (true) {
         std::vector<std::int16_t> removed = world.removedIds();
+        std::ranges::copy_if(world.newlyKept(), std::back_inserter(removed), [&](std::int16_t id) { return world.findIncludingRemoved(id) != nullptr && world.find(id) == nullptr; });
         std::erase_if(removed, [&](std::int16_t id) { return !done.insert(id).second; });
         if (removed.empty()) {
             return;

@@ -1094,7 +1094,7 @@ private:
     int putBuildWork(ts2::dbpf::PackageImage& package) const;
     void putPacksRecord(ts2::dbpf::PackageImage& package);
     std::vector<std::uint8_t> withHoodInventories(std::vector<std::uint8_t> hoodImage, const ts2::sim::LotSaveCounts& counts,
-                                                  SavedArchives& archives) const;
+                                                  SavedArchives& archives, std::int16_t place) const;
     static std::optional<std::vector<std::uint8_t>> withBio(std::span<const std::uint8_t> file, const std::string& text, CharacterEdits& edits);
     // False when a character file can't be read, which stops the save.
     bool addChangedLooks(CharacterEdits& edits, std::map<std::int16_t, std::string>& bios);

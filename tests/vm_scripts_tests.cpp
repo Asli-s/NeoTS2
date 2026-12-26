@@ -817,9 +817,10 @@ void manageInventoryCopiesATokenWithItsObjects() {
     const auto& from = world.inventory(InventoryKind::Neighbor, 8)->singular;
     const auto& to = world.inventory(InventoryKind::Lot, 10)->singular;
     CHECK(from.size() == 1 && to.size() == 1 && to[0]->guid == kFridgeGuid && to[0]->flags == from[0]->flags);
-    const auto* archive = world.findPendingArchive(to[0]->value2, 0);
-    CHECK(archive != nullptr && archive->copied && archive->state.size() == 1);
-    const auto stored = ts2::sim::storedObjects(world, code, to[0]->value2, 0);
+    const std::int16_t place = world.archiveOwner(InventoryKind::Lot, 10);
+    const auto* archive = world.findPendingArchive(to[0]->value2, place);
+    CHECK(place == -1 && archive != nullptr && archive->copied && archive->state.size() == 1);
+    const auto stored = ts2::sim::storedObjects(world, code, to[0]->value2, place);
     CHECK(stored.size() == 1 && stored[0].guid == kFridgeGuid && stored[0].id == fridgeId && stored[0].fromLot && !stored[0].holder);
 
     CHECK(vm.run(sim, kObjectGroup, 0x1003).outcome == Outcome::True);

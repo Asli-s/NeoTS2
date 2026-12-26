@@ -2596,7 +2596,7 @@ void aTemplatesShopsFindTheirOwners() {
 void savingACollegeLotSplitsItsRecords() {
     ts2::ngbh::Record saved;
     saved.global.version = ts2::ngbh::kInventoryVersion;
-    saved.lots = {{34, {ts2::ngbh::kInventoryVersion, {}, {}}}};
+    saved.lots = {{34, {ts2::ngbh::kInventoryVersion, {}, {}}}, {35, {ts2::ngbh::kInventoryVersion, {}, {{0x8D0C081F, 1, 0, 1040, 1, {}}}}}};
     saved.neighbors = {{645, {ts2::ngbh::kInventoryVersion, {}, {}}}};
     const std::vector<std::uint8_t> bytes = ts2::ngbh::writeRecord(saved);
     auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
@@ -2631,6 +2631,90 @@ void savingACollegeLotSplitsItsRecords() {
     CHECK(sims.inventories == 1 && !sims.weather && place.inventories == 1 && place.weather);
     CHECK(inMain && inMain->neighbors[0].second.singular.size() == 1 && inMain->lots[0].second.singular.empty());
     CHECK(inCollege && inCollege->neighbors[0].second.singular.empty() && inCollege->lots[0].second.singular.size() == 1);
+
+    using ts2::sim::InventoryKind;
+    hood->id = 1;
+    hood->lotNeighborhoods = {{34, 2}, {35, 3}, {36, 1}};
+    CHECK(world.archiveOwner(InventoryKind::Lot, 34) == -2 && world.archiveOwner(InventoryKind::Lot, 36) == 0);
+    CHECK(world.archiveOwner(InventoryKind::Family, 34) == 0 && world.archiveOwner(InventoryKind::Neighbor, 645) == 645);
+    world.setArchiveCounterReader([](std::int16_t owner) { return owner == -3 ? std::optional<std::uint32_t>(1002) : std::nullopt; });
+    CHECK(world.nextArchiveId(-3) == 1041 && world.nextArchiveId(-2) == 1000 && world.nextArchiveId(0) == 1000);
+    CHECK(world.inventory(InventoryKind::Lot, 35)->singular.size() == 1);
+    CHECK(ts2::sim::lotsWithChangedInventories(world) == std::set<std::int32_t>{34});
+    world.inventory(InventoryKind::Lot, 35)->singular.push_back(token);
+    CHECK(ts2::sim::lotsWithChangedInventories(world) == (std::set<std::int32_t>{34, 35}));
+    ts2::dbpf::PackageImage both = package(), downtown = package();
+    CHECK(ts2::sim::fillNeighborhoodPackage(both, {}, 36, world, {}).inventories == 1);
+    CHECK(ts2::sim::saveLotChanges(downtown, world, {}, -3) == 1);
+    const auto inBoth = record(both), inDowntown = record(downtown);
+    CHECK(inBoth && inBoth->lots[0].second.singular.empty() && inBoth->lots[1].second.singular.size() == 1);
+    CHECK(inDowntown && inDowntown->lots[0].second.singular.empty() && inDowntown->lots[1].second.singular.size() == 2);
+}
+
+void storedItemsLoseTheArchiveOfAnother() {
+    constexpr std::uint32_t kChair = 0x101, kLamp = 0x102, kBed = 0x103, kBedPart = 0x104, kUnknown = 0x105;
+    MemoryCodeSource code;
+    for (const std::uint32_t guid : {kChair, kLamp, kBed, kBedPart}) {
+        code.addObjectType(kObjectGroup, typed(guid));
+    }
+    code.setMultiTileMaster(kBedPart, kBed);
+    auto saved = std::make_shared<ts2::ngbh::Neighborhood>();
+    saved->lots[34].singular = {{kChair, 1, 0, 1005, 0, {}}, {kLamp, 1, 0, 1005, 0, {}},   {kBedPart, 1, 0, 1006, 0, {}},
+                                {kLamp, 1, 0, 1007, 0, {}},  {kUnknown, 1, 0, 1005, 0, {}}, {kLamp, 1, 0, 0, 0, {}}};
+    saved->lots[36].singular = {{kLamp, 1, 0, 1005, 0, {}}};
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->id = 1;
+    hood->lotNeighborhoods = {{34, 2}, {36, 1}};
+    hood->record = saved;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    std::vector<std::uint32_t> asked;
+    world.dropForeignArchives(code, [&](std::uint32_t archive, std::int16_t owner) -> std::optional<std::uint32_t> {
+        CHECK(owner == -2);
+        asked.push_back(archive);
+        return archive == 1005 ? std::optional(kChair) : archive == 1006 ? std::optional(kBed) : std::nullopt;
+    });
+    CHECK((asked == std::vector<std::uint32_t>{1005, 1006, 1007}));
+    std::vector<std::uint32_t> archives;
+    for (const auto& token : world.inventory(ts2::sim::InventoryKind::Lot, 34)->singular) {
+        archives.push_back(token->value2);
+    }
+    CHECK((archives == std::vector<std::uint32_t>{1005, 0, 1006, 1007, 1005, 0}));
+    CHECK(world.inventory(ts2::sim::InventoryKind::Lot, 36)->singular[0]->value2 == 1005 && saved->lots[34].singular[1].value2 == 1005);
+}
+
+void anApartmentSavedAsABuildingGetsItsNameBack() {
+    ts2::nhood::LotDescriptionRecord apartment;
+    apartment.id = 151;
+    apartment.value1 = 44;
+    apartment.own.type = 9;
+    apartment.own.name = "Old name";
+    ts2::nhood::LotInfoRecord info;
+    info.type = 9;
+    info.name = "Main Street";
+    const auto saved = [&](const std::string& building) {
+        auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+        hood->lotTypes[44] = 8;
+        hood->lotTypes[151] = 9;
+        hood->lotNames[44] = building;
+        hood->lotNames[151] = "Main Street";
+        hood->lotBuildings[151] = 44;
+        hood->apartments[44].push_back({150, 5, 0, 0});
+        hood->apartments[44].push_back({151, 7, 0, 0});
+        ts2::sim::World world;
+        world.setNeighborhood(hood);
+        world.setLotNumber(151);
+        ts2::dbpf::PackageImage lot, image;
+        lot.resources = {ts2::dbpf::storeResource({ts2::nhood::kLotInfoType, 0xFFFFFFFF, 0, 0}, ts2::nhood::writeLotInfo(info))};
+        image.resources = {ts2::dbpf::storeResource({ts2::nhood::kLotDescriptionType, 0xFFFFFFFF, 151, 0}, ts2::nhood::writeLotDescriptionRecord(apartment))};
+        lot.dataOrder = image.dataOrder = {0};
+        CHECK(ts2::sim::fillNeighborhoodPackage(image, lot, 151, world, {}).lotDescription);
+        const auto& stored = image.resources[0];
+        const auto record = ts2::nhood::readLotDescriptionRecord(stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes);
+        return record ? record->own.name : std::string();
+    };
+    CHECK(saved("Main Street") == "Main Street 7");
+    CHECK(saved("Side Street") == "Main Street");
 }
 
 // A 16 by 16 tile neighborhood, flat at 99.9375 (a multiple of 3/16, as lot elevations are), with a
@@ -2668,6 +2752,26 @@ ts2::sim::MoveHood smallMoveHood() {
     lot.elevation = std::bit_cast<std::uint32_t>(99.9375f);
     hood.lots[1] = lot;
     return hood;
+}
+
+void anApartmentSavedAsABuildingIsReadAsOne() {
+    ts2::sim::MoveHood hood = smallMoveHood();
+    hood.lots[1].own.type = 8;
+    hood.lots[2] = hood.lots[1];
+    hood.lots[2].id = 2;
+    hood.lots[2].value1 = 1;
+    hood.changedLots = {1, 2};
+    ts2::dbpf::PackageImage package;
+    package.resources = {ts2::dbpf::storeResource({ts2::nhood::kTerrainType, 0xFFFFFFFF, 0, 0}, {}),
+                         ts2::dbpf::storeResource({ts2::nhood::kObjectsType, 0xFFFFFFFF, 0, 0}, {}),
+                         ts2::dbpf::storeResource({ts2::nhood::kLotDescriptionType, 0xFFFFFFFF, 1, 0}, {}),
+                         ts2::dbpf::storeResource({ts2::nhood::kLotDescriptionType, 0xFFFFFFFF, 2, 0}, {})};
+    package.dataOrder = {0, 1, 2, 3};
+    ts2::sim::writeMoveHood(hood, package);
+    std::string why;
+    const auto read = ts2::sim::readMoveHood(package, why);
+    CHECK(read && read->lots.at(1).own.type == 8 && read->lots.at(1).own.flags == 3);
+    CHECK(read && read->lots.at(2).own.type == 9 && read->lots.at(2).own.flags == 0x13);
 }
 
 void aRenamedLotKeepsItsOtherTexts() {

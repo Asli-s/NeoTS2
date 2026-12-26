@@ -311,8 +311,7 @@ int inventoryTokenArchiveGuids(lua_State* L) {
     std::vector<std::uint32_t> guids;
     if (index >= 1 && static_cast<std::size_t>(index) <= inventory.singular.size()) {
         const TokenRef& token = inventory.singular[static_cast<std::size_t>(index) - 1];
-        const bool neighbor = self->kind == static_cast<int>(InventoryKind::Neighbor);
-        const auto owner = static_cast<std::int16_t>(neighbor ? self->id : 0);
+        const auto owner = world.archiveOwner(static_cast<InventoryKind>(self->kind), self->id);
         const std::uint32_t id = token ? token->value2 : 0;
         const World::PendingArchive* pending = id != 0 ? world.findPendingArchive(id, owner) : nullptr;
         const bool copied = pending != nullptr && !pending->record.empty();
@@ -392,7 +391,7 @@ int inventoryRemoveTokensOfGuid(lua_State* L) {
     const auto value = static_cast<std::uint16_t>(argInt(L, 3));
     // The game reads the mask only from three or four arguments and never looks at the fourth.
     const auto mask = static_cast<std::uint16_t>(args == 3 || args == 4 ? argInt(L, 4) : 0xFFFF);
-    const auto owner = static_cast<std::int16_t>(self->kind == static_cast<int>(InventoryKind::Neighbor) ? self->id : 0);
+    const auto owner = world.archiveOwner(static_cast<InventoryKind>(self->kind), self->id);
     const auto removed = std::erase_if(inventory.singular, [&](const TokenRef& t) {
         if (!t || t->guid != guid || (t->flags & kTokenMarkedForDeletion) != 0 || (value & mask) != (t->flags & mask) || t->category != 0) {
             return false;

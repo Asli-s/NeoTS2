@@ -408,19 +408,17 @@ std::optional<Execution::InventoryName> Execution::secondInventory(const std::ar
     return InventoryName{static_cast<InventoryKind>(kind), id};
 }
 
-// A Sim's own inventory keeps its archives in the Sim's character file, and the global and lot
-// inventories keep theirs in the neighborhood's package (owner 0). Where a family inventory's
-// archives go is not known yet, so its tokens get an id with no archive.
+// The game-wide inventory's tokens get an id with no archive. Where the game would keep it is not known
+// yet.
 std::optional<std::uint32_t> Execution::archiveObject(const SimObject& object, int kind, std::int16_t id, bool noSlotContents, bool copied) {
-    const bool neighbor = kind == static_cast<int>(InventoryKind::Neighbor);
-    if (!neighbor && kind != static_cast<int>(InventoryKind::Global) && kind != static_cast<int>(InventoryKind::Lot)) {
+    if (kind == static_cast<int>(InventoryKind::GameWide)) {
         return world().nextArchiveId();
     }
     World::PendingArchive archive;
     if (!addArchived(world(), code_, object, noSlotContents, archive.objects)) {
         return std::nullopt;
     }
-    archive.owner = neighbor ? id : std::int16_t{0};
+    archive.owner = world().archiveOwner(static_cast<InventoryKind>(kind), id);
     archive.id = world().nextArchiveId(archive.owner);
     archive.copied = copied;
     const std::uint32_t made = archive.id;

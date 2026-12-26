@@ -56,10 +56,11 @@ int saveGroups(dbpf::PackageImage& hood, const World& world);
 // Rewrites the neighborhood record (NGBH) with every inventory scripts used since it loaded, as the
 // world holds it now (a birth takes the pregnancy token away). Each keyed list stays in ascending id
 // order as the game keeps it, a new inventory going in by its id. The inventories of the neighbors
-// in `leftOut` are left out. `part` Place writes only lot `lotId`'s inventory and Sims all others.
+// in `leftOut` are left out. `part` Place writes only the inventories of lot `lotId` and of the lots
+// `place` (see World::archiveOwner) places. A sub-neighborhood's lots are left out of the others.
 // Returns how many inventories were written, 0 for a record of another version.
 int saveInventories(dbpf::StoredResource& resource, const World& world, const std::set<std::int16_t>& leftOut,
-                    HoodPart part, std::uint32_t lotId);
+                    HoodPart part, std::uint32_t lotId, std::int16_t place);
 
 // Writes the wants record (SWAF) of every Sim whose want history is in use, but those in
 // `leftOut`: its wants and fears without the empty places, its history in use, and the extra want
