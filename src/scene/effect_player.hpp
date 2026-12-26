@@ -19,7 +19,8 @@ namespace ts2::scene {
 // level of detail and the game's state allow, places them and ends the effect when they finish.
 // Played parts: particle systems, metaparticles, sequences, models, splashes, sounds, ground decals that don't change while
 // they play, and other effects by name. Other block types play without those parts and say so in the log, and so do
-// effects attached to the camera or the cursor, or kept to a size on the screen.
+// effects placed by the cursor or kept to a size on the screen. Screen layers of effects attached to the camera are
+// left to whoever started them.
 
 class EffectPlayer;
 struct EffectPart;

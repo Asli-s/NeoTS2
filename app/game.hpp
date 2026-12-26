@@ -1172,6 +1172,8 @@ private:
             ts2::effects::CrossFade fade;
         };
         std::vector<Fade> fades;
+        std::map<std::string, std::shared_ptr<ts2::scene::PlayingEffect>> effects{};
+        double effectsMs = -1;
     };
     // The game's cutscenes (game_cutscene.cpp).
     void giveCutscenes();
@@ -1179,6 +1181,7 @@ private:
     bool startCutsceneView(const ts2::sim::Cutscene& cutscene);
     std::vector<CutsceneView::Fade> crossFadesOf(const ts2::sim::Cutscene& cutscene);
     void startCrossFades(double nowMs);
+    void playCameraEffects(const ts2::sim::Cutscene& cutscene, double nowMs);
     void showCrossFade(float realSeconds);
     // The picture-in-picture window (game_picture.cpp). It looks along `look` at the object from
     // `distance` tiles, or at `target` with no object.
@@ -1210,6 +1213,7 @@ private:
     void seeCutsceneRooms(const ts2::sim::Cutscene& cutscene);
     void endCutsceneView();
     ts2::scene::objectfade::View cutsceneFade(const ts2::sim::Cutscene& cutscene) const;
+    std::vector<ts2::render::FilmCover> cutsceneCovers(const ts2::anim::Animation& clip, float ms);
     // Whether a cutscene has the screen: no panels, and no keys or mouse for the lot. A box the player
     // must answer still shows.
     bool watchingCutscene() const { return cutsceneView_ && !dialogOpen(); }
@@ -1656,6 +1660,7 @@ private:
     void moveHoodCamera(std::uint64_t now);
     void updateNeighborhood(std::uint64_t now);
     void drawFrame();
+    void showFilmEffects();
     template <typename T>
     std::optional<T> finished(std::future<T>& job, const char* what);
 
@@ -3091,7 +3096,10 @@ private:
     std::optional<ts2::effects::CrossFade> crossFade_;
     double crossFadeSeconds_ = 0, crossFadeClock_ = 0;
     std::optional<ts2::render::Camera> cutsceneCamera_;
-    std::optional<ts2::render::FilmEffects> cutsceneFilm_;  // the bars, vignette and bloom of its camera's animation
+    std::optional<ts2::render::FilmEffects> cutsceneFilm_;
+    std::map<std::string, std::shared_ptr<const ts2::tga::Pixels>> cutscenePictures_;
+    double filmSeconds_ = 0;
+    std::uint64_t filmClockNs_ = 0;
     std::shared_ptr<const ts2::scene::Rig> cutsceneRig_;
     std::map<std::string, std::shared_ptr<const ts2::cinematic::Scene>> cutsceneScenes_;  // null: none of that name
     std::optional<ts2::camera::Config> freeRig_;

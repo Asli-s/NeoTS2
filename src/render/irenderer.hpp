@@ -53,11 +53,21 @@ struct Capabilities {
     bool keptFrames = false;               // frames can be drawn first and shown later (drawKept)
 };
 
+struct FilmCover {
+    enum class Mode : std::uint8_t { Added, Blended, Tinted, Brightened };
+    Mode mode = Mode::Blended;
+    std::array<float, 4> color{1, 1, 1, 1};
+    std::shared_ptr<const tga::Pixels> picture;
+};
+
 // What the game's filming cheats do to the view, all from 0 to 1. As it starts out it changes nothing.
 struct FilmEffects {
     std::array<float, 4> bloom{0, 0, 0, 1};       // a blurred copy of the view tinted by the first three is added to the view times the last
     std::array<float, 3> vignette{0.5f, 0.5f, 0};  // where the view stays sharp (0, 0 the upper left), and how blurred it gets away from there
     float letterBox = 0;                          // the height of each black bar, as a share of the view's
+    float grain = 0;
+    float seconds = 0;
+    std::vector<FilmCover> covers;
 };
 
 class IRenderer {

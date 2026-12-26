@@ -2032,7 +2032,16 @@ void effectsFileReads() {
     const auto fade = levels.crossFade("Fade");
     CHECK(fade && !fade->realTime && std::abs(fade->at(0.5) - 1) < 1e-5f && std::abs(fade->at(2) - 0.25f) < 1e-5f && !fade->over(2.4) && fade->over(2.6));
     levels.cameras[0].flags = 0;
-    CHECK(!levels.crossFade("fade") && !levels.crossFade("bad"));
+    CHECK(!levels.crossFade("fade") && !levels.crossFade("bad") && levels.screenCovers("fade").empty());
+    levels.screens[0] = {ts2::effects::ScreenBlock::kAdded, 0, {{1, 0, 0}, {0, 0, 1}}, {{1, 0}}, 2, 0.5f, "grid"};
+    const auto covers = levels.screenCovers("Fade");
+    CHECK(covers.size() == 1 && covers[0].texture == "grid" && !covers[0].at(0.4) && !covers[0].at(2.6));
+    const auto half = covers[0].at(1.5);
+    CHECK(half && std::abs((*half)[0] - 0.5f) < 1e-5f && std::abs((*half)[2] - 0.5f) < 1e-5f && std::abs((*half)[3] - 0.5f) < 1e-5f);
+    levels.screens[0].flags = ts2::effects::ScreenBlock::kStays;
+    CHECK(levels.screenCovers("fade")[0].at(9).has_value());
+    levels.screens[0] = {ts2::effects::ScreenBlock::kBlended, 0, {{1, 1, 1}}, {{1}}, 0, 0, ""};
+    CHECK(levels.screenCovers("fade")[0].at(900).has_value());
     levels.effects[0].components.clear();
     // A later file replaces the same name and level, keeps other levels, and its components keep their blocks.
     ts2::effects::File later;

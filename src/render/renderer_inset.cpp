@@ -49,7 +49,7 @@ bool SdlGpuRenderer::drawInset(const Camera& camera, unsigned width, unsigned he
         ~Own() {
             r.swapViewTargets();
             r.sprites_ = std::move(sprites);
-            r.filmEffects_ = film;
+            r.filmEffects_ = std::move(film);
             r.heldStrength_ = held;
         }
     } own(*this);

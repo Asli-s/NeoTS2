@@ -322,6 +322,8 @@ private:
     [[nodiscard]] bool filmReady(unsigned width, unsigned height);
     void makeFilmPipelines();
     void releaseFilm();
+    bool makeFilmNoise();
+    SDL_GPUTexture* filmPicture(const std::shared_ptr<const tga::Pixels>& picture);
     void drawFilm(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target);
     // Ambient occlusion (renderer_occlusion.cpp).
     void makeOcclusionPipelines();
@@ -605,6 +607,10 @@ private:
         SDL_GPUTexture* bloomBlur = nullptr;
         SDL_GPUTexture* vignetteScratch = nullptr;
         SDL_GPUTexture* vignetteBlur = nullptr;
+        SDL_GPUTexture* noise = nullptr;
+        bool noiseTried = false;
+        std::array<SDL_GPUGraphicsPipeline*, 4> covers{};
+        std::vector<std::pair<std::shared_ptr<const tga::Pixels>, SDL_GPUTexture*>> pictures;
         unsigned width = 0, height = 0;
     };
     Film film_;

@@ -188,7 +188,7 @@ std::optional<ts2::render::FilmEffects> filmEffects(const ts2::sim::CheatPropert
     if (!cheats.postProcessing()) {
         return std::nullopt;
     }
-    return ts2::render::FilmEffects{cheats.film.bloom, cheats.film.vignette, cheats.film.letterBox};
+    return ts2::render::FilmEffects{cheats.film.bloom, cheats.film.vignette, cheats.film.letterBox, cheats.film.grain};
 }
 
 } // namespace
@@ -1716,8 +1716,21 @@ void Game::updateNeighborhood(std::uint64_t now) {
     moveWorldTip(now);
 }
 
+void Game::showFilmEffects() {
+    const std::uint64_t now = ts2::platform::ticksNs();
+    const std::uint64_t before = std::exchange(filmClockNs_, now);
+    if (!(inLot_ && lotLife_ && lotLife_->paused())) {
+        filmSeconds_ = std::fmod(filmSeconds_ + static_cast<double>(now - before) / 1e9, 1.0);
+    }
+    std::optional<ts2::render::FilmEffects> film = cutsceneFilm_ ? cutsceneFilm_ : filmEffects(cheats_);
+    if (film) {
+        film->seconds = static_cast<float>(filmSeconds_);
+    }
+    renderer_.setFilmEffects(film);
+}
+
 void Game::drawFrame() {
-    renderer_.setFilmEffects(cutsceneFilm_ ? cutsceneFilm_ : filmEffects(cheats_));
+    showFilmEffects();
     showSprites(static_cast<double>(ts2::platform::ticksNs()) / 1e9, inNeighborhood_ || inLot_);
     const bool panelsReady = options_.uiClicks.empty() || householdShown_;
     const bool runOver = runStarted_ && secondsSince(*runStarted_) >= options_.runSeconds;

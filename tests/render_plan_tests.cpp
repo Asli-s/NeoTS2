@@ -2,6 +2,7 @@
 // textures and numbers each draw is given. None of it needs a GPU.
 #include "test_support.hpp"
 #include "render/censor_cells.hpp"
+#include "render/film_grain.hpp"
 #include "render/frame_plan.hpp"
 #include "render/lamp_shadows.hpp"
 #include "render/mesh_pack.hpp"
@@ -1405,6 +1406,20 @@ void censorBlocksReadTheirMiddle() {
     CHECK(cells.size() == 8 * 8 * 6);
 }
 
+void filmGrainIsEvenAndMild() {
+    const auto noise = ts2::render::filmGrainNoise();
+    CHECK(noise.size() == std::size_t{ts2::render::kFilmGrainSide} * ts2::render::kFilmGrainSide);
+    double sum = 0, squares = 0;
+    for (const std::uint8_t v : noise) {
+        const double level = v / 127.5 - 1;
+        sum += level;
+        squares += level * level;
+    }
+    const double mean = sum / static_cast<double>(noise.size()), spread = std::sqrt(squares / static_cast<double>(noise.size()));
+    CHECK(std::abs(mean) < 0.05 && spread > 0.15 && spread < 0.4);
+    CHECK(noise[std::size_t{ts2::render::kFilmGrainSide} * (ts2::render::kFilmGrainSide - 1)] == 128);
+}
+
 } // namespace
 
 std::vector<Test> renderPlanTests() {
@@ -1458,5 +1473,6 @@ std::vector<Test> renderPlanTests() {
         {"a pool's surface draws last with the camera over the pool", poolSurfaceDrawsLastWithTheCameraOverThePool},
         {"Packed meshes share their buffers", packedMeshesAreLaidOutInTheSharedBuffers},
         {"Linux's graphics cards are read from their folders", systemCardsAreReadFromTheirFolders},
+        {"film grain is even and mild", filmGrainIsEvenAndMild},
     };
 }

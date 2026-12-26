@@ -769,7 +769,7 @@ void SdlGpuRenderer::makeFilmPipelines() {
     const Shader vertex = loadShader(device_, shaderFolder_, "sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
     const Shader blur = loadShader(device_, shaderFolder_, "film_blur.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
     const Shader bloom = loadShader(device_, shaderFolder_, "film_bloom.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
-    const Shader view = loadShader(device_, shaderFolder_, "film_view.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2);
+    const Shader view = loadShader(device_, shaderFolder_, "film_view.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3);
     SDL_GPUColorTargetDescription color{};
     color.format = kFilmBlurFormat;
     SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(vertex, blur, nullptr, 0, nullptr, 0, &color, SDL_GPU_SAMPLECOUNT_1);
@@ -785,7 +785,17 @@ void SdlGpuRenderer::makeFilmPipelines() {
     info.fragment_shader = bloom;
     color.blend_state = blendBy(SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDFACTOR_ONE);
     film_.bloom = SDL_CreateGPUGraphicsPipeline(device_, &info);
-    if (film_.blur == nullptr || film_.view == nullptr || film_.bloom == nullptr) {
+    const Shader cover = loadShader(device_, shaderFolder_, "film_cover.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
+    info.fragment_shader = cover;
+    constexpr std::array<std::pair<SDL_GPUBlendFactor, SDL_GPUBlendFactor>, 4> kModes{{{SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE},
+                                                                                       {SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA},
+                                                                                       {SDL_GPU_BLENDFACTOR_DST_COLOR, SDL_GPU_BLENDFACTOR_ZERO},
+                                                                                       {SDL_GPU_BLENDFACTOR_DST_COLOR, SDL_GPU_BLENDFACTOR_ONE}}};
+    for (std::size_t mode = 0; mode < kModes.size(); ++mode) {
+        color.blend_state = blendBy(kModes[mode].first, kModes[mode].second, SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDFACTOR_ONE);
+        film_.covers[mode] = SDL_CreateGPUGraphicsPipeline(device_, &info);
+    }
+    if (film_.blur == nullptr || film_.view == nullptr || film_.bloom == nullptr || std::ranges::count(film_.covers, nullptr) != 0) {
         throw sdlError("filming effects pipeline");
     }
 }

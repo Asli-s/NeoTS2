@@ -12,6 +12,7 @@
 #include <exception>
 #include <format>
 #include <string_view>
+#include <utility>
 
 namespace app {
 
@@ -44,6 +45,7 @@ ts2::render::FilmEffects filmAt(const ts2::anim::Animation& clip, float ms) {
         return std::clamp(valueAt(clip, "postprocessingmaterial", name, ms, fallback, component), 0.0f, 1.0f);
     };
     film.letterBox = value("cameraletterbox", film.letterBox, 0);
+    film.grain = value("camerafilmgrain", film.grain, 0);
     for (std::size_t k = 0; k < film.vignette.size(); ++k) {
         film.vignette[k] = value("cameraVignette", film.vignette[k], k);
     }
@@ -113,10 +115,90 @@ void Game::followCutscene(float realSeconds) {
         constexpr float kNarrowest = 0.01f, kWidest = 3.0f;
         camera.fovX = std::clamp(valueAt(*animation, "viewersGroup", "fov", clipMs, camera.fovX > 0 ? camera.fovX : camera.fovY), kNarrowest, kWidest);
         cutsceneFilm_ = filmAt(*animation, clipMs);
+        cutsceneFilm_->covers = cutsceneCovers(*animation, clipMs);
     }
     cutsceneCamera_ = camera;
+    playCameraEffects(*cutscene, nowMs);
     seeCutsceneRooms(*cutscene);
     lotLife_->fadeObjects(lot_, lotPose_, cutsceneFade(*cutscene));
+}
+
+std::vector<ts2::render::FilmCover> Game::cutsceneCovers(const ts2::anim::Animation& clip, float ms) {
+    using Block = ts2::effects::ScreenBlock;
+    static_assert(static_cast<int>(ts2::render::FilmCover::Mode::Added) == Block::kAdded && static_cast<int>(ts2::render::FilmCover::Mode::Blended) == Block::kBlended &&
+                  static_cast<int>(ts2::render::FilmCover::Mode::Tinted) == Block::kTinted && static_cast<int>(ts2::render::FilmCover::Mode::Brightened) == Block::kBrightened);
+    std::vector<ts2::render::FilmCover> covers;
+    const ts2::effects::File* effects = effectsFiles_ ? effectsFiles_->all() : nullptr;
+    if (effects == nullptr) {
+        return covers;
+    }
+    std::map<std::string, float> started;
+    for (const auto& event : clip.events) {
+        const auto named = event.timeMs <= ms ? ts2::anim::effectEvent(event) : std::nullopt;
+        if (named && (named->op == "softStart" || named->op == "hardStart")) {
+            started[named->effect] = event.timeMs;
+        } else if (named) {
+            started.erase(named->effect);
+        }
+    }
+    for (const auto& [effect, startMs] : started) {
+        for (const Block& block : effects->screenCovers(effect)) {
+            const auto color = block.at(static_cast<double>(ms - startMs) / 1000);
+            if (!color) {
+                continue;
+            }
+            ts2::render::FilmCover cover{static_cast<ts2::render::FilmCover::Mode>(block.mode), *color, nullptr};
+            if (!block.texture.empty()) {
+                auto [known, isNew] = cutscenePictures_.try_emplace(block.texture);
+                if (isNew) {
+                    if (auto image = assets_.get()->texture(block.texture)) {
+                        known->second = std::make_shared<const ts2::tga::Pixels>(ts2::tga::Pixels{image->width, image->height, std::move(image->rgba)});
+                    }
+                }
+                if (!known->second) {
+                    continue;
+                }
+                cover.picture = known->second;
+            }
+            covers.push_back(std::move(cover));
+        }
+    }
+    return covers;
+}
+
+void Game::playCameraEffects(const ts2::sim::Cutscene& cutscene, double nowMs) {
+    const ts2::effects::File* effects = effectsFiles_ ? effectsFiles_->all() : nullptr;
+    if (effects == nullptr || !lotEffectPlayer_) {
+        return;
+    }
+    const double from = std::exchange(cutsceneView_->effectsMs, nowMs);
+    for (const auto& clip : cutscene.camera) {
+        const auto animation = lotLife_->animations().find(clip.name);
+        if (!animation) {
+            continue;
+        }
+        for (const auto& event : animation->events) {
+            const double at = clip.startMs + event.timeMs;
+            const auto named = at > from && at <= nowMs ? ts2::anim::effectEvent(event) : std::nullopt;
+            if (!named) {
+                continue;
+            }
+            auto& playing = cutsceneView_->effects;
+            if (const auto known = playing.find(named->effect); known != playing.end()) {
+                known->second->stop(named->op == "hardStop");
+                playing.erase(known);
+            }
+            const auto* record = effects->find(named->effect, ts2::effects::kHighestLevel);
+            if ((named->op != "softStart" && named->op != "hardStart") || record == nullptr ||
+                (record->flags & ts2::effects::VisualEffect::kCameraAttached) == 0) {
+                continue;
+            }
+            if (auto effect = lotEffectPlayer_->create(named->effect)) {
+                effect->start(named->op == "hardStart");
+                playing.emplace(named->effect, std::move(effect));
+            }
+        }
+    }
 }
 
 // The fades the scene's camera animations ask for, by the world's clock, earliest first.
@@ -266,9 +348,13 @@ void Game::endCutsceneView() {
         return;
     }
     const CutsceneView before = *cutsceneView_;
+    for (const auto& [name, effect] : before.effects) {
+        effect->stop(true);
+    }
     cutsceneView_.reset();
     cutsceneCamera_.reset();
     cutsceneFilm_.reset();
+    cutscenePictures_.clear();
     lotView_.view.rooms.reset();
     lotView_.view.level = std::clamp(before.level, lotView_.ground, lotView_.top);
     lotView_.setWallMode(before.wallMode);

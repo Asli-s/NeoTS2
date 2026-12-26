@@ -745,8 +745,9 @@ void EffectPlayer::makePart(PlayingEffect& effect, const Component& c, bool forc
             part.modelColour = {effect.messageColour_[0], effect.messageColour_[1], effect.messageColour_[2], effect.messageAlpha_};
         }
     } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Screen) && c.index >= 0 && static_cast<std::size_t>(c.index) < file_.screens.size() &&
-               file_.screens[static_cast<std::size_t>(c.index)].mode == kSkyboxScreen) {
-        // The renderer draws the sky box behind the lot and the neighborhood itself.
+               (file_.screens[static_cast<std::size_t>(c.index)].mode == kSkyboxScreen || (effect.record_->flags & VisualEffect::kCameraAttached))) {
+        // The renderer draws the sky box behind the lot and the neighborhood itself. The layers of an effect that
+        // hangs on the camera are left to the cutscene that starts it.
         return;
     } else {
         diag::warnOnce("effects: a part of block type " + std::to_string(c.type) + " isn't played yet (" + effect.name_ + ")");

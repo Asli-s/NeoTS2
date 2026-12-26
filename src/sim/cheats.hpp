@@ -59,12 +59,13 @@ public:
     // enablePostProcessing: with it on, the view goes through the filming cheats' effects below.
     [[nodiscard]] bool postProcessing() const { return get(kPostProcessing); }
     static constexpr std::string_view kPostProcessing = "enablePostProcessing";
-    // What bloom, vignette and letterBox were last given. They take values only with enablePostProcessing
+    // What bloom, vignette, letterBox and filmGrain were last given. They take values only with enablePostProcessing
     // on, and turning it off puts them back.
     struct Film {
         std::array<float, 4> bloom{0, 0, 0, 1};
         std::array<float, 3> vignette{0.5f, 0.5f, 0};
         float letterBox = 0;
+        float grain = 0;
     };
     Film film;
     // slowMotion: the real ms the game's clock takes in each time it updates, 200 for normal speed.

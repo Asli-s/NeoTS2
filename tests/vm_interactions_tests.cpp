@@ -3432,6 +3432,7 @@ void cheatWindowRunsTheGamesCommands() {
         "TSCheatSystem: disablePuppyKittenAging: [on|off] - turns the disabling of puppy/kitten aging on or off",
         "TSCheatSystem: expand              : Expands or contracts the output portion of the cheat console.",
         "TSCheatSystem: familyFunds         : Use 'familyFunds [familyName][value]' to set the amount of funds.  Use 'familyFunds [familyName] [+/-][value]' to add/subtract from current funds.",
+        "TSCheatSystem: filmGrain           : [X] X is the film grain value [0,1]. Must use 'boolProp enablePostProcessing true' first.",
         "TSCheatSystem: forcetwins          : Force the selected pregnant sim to have twins.",
         "TSCheatSystem: help                : [wildcard] [-all]  Logs this help output.",
         "TSCheatSystem: individualRoofSlopeAngle: Slope Angle in Degrees [15 - 75] (45 is default)",
@@ -3531,9 +3532,10 @@ void filmingCheatsSetTheView() {
     CHECK(runCheat(properties, nullptr, "letterBox 3").ok && properties.film.letterBox == 0.4f);
     CHECK(runCheat(properties, nullptr, "letterBox 0.1 0.2").ok && properties.film.letterBox == 0.4f);
     CHECK(!runCheat(properties, nullptr, "letterBox wide").ok && properties.film.letterBox == 0.4f);
+    CHECK(runCheat(properties, nullptr, "filmGrain 2").ok && properties.film.grain == 1);
     CHECK(runCheat(properties, nullptr, "bloom 0.2 0.1 -1 0.8").ok && properties.film.bloom == (std::array<float, 4>{0.2f, 0.1f, 0, 0.8f}));
     CHECK(runCheat(properties, nullptr, "vignette 0.5 0.4 1").ok && properties.film.vignette == (std::array<float, 3>{0.5f, 0.4f, 1}));
-    CHECK(runCheat(properties, nullptr, "boolProp enablePostProcessing false").ok && properties.film.letterBox == 0 && properties.film.vignette[2] == 0);
+    CHECK(runCheat(properties, nullptr, "boolProp enablePostProcessing false").ok && properties.film.letterBox == 0 && properties.film.vignette[2] == 0 && properties.film.grain == 0);
 
     CHECK(runCheat(properties, nullptr, "slowMotion 1").ok && properties.slowMotionStepMs == 84);
     CHECK(runCheat(properties, nullptr, "slowMotion 99").ok && properties.slowMotionStepMs == 1);

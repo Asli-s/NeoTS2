@@ -623,6 +623,50 @@ std::optional<CrossFade> File::crossFade(std::string_view name) const {
     return holds ? fade : std::nullopt;
 }
 
+std::optional<std::array<float, 4>> ScreenBlock::at(double seconds) const {
+    double t = 0;
+    if (length > 0) {
+        t = (seconds - static_cast<double>(delay)) / static_cast<double>(length);
+        if (t > 1 && (flags & kLoops) != 0) {
+            t = std::fmod(t, 1.0);
+        } else if (t > 1 && (flags & kStays) != 0) {
+            t = 1;
+        }
+    }
+    if (!(t >= 0 && t <= 1)) {
+        return std::nullopt;
+    }
+    std::array<float, 4> out{1, 1, 1, std::clamp(strength.at(static_cast<float>(t)), 0.0f, 1.0f)};
+    for (std::size_t c = 0; c < 3 && !colours.empty(); ++c) {
+        const double x = t * static_cast<double>(colours.size() - 1);
+        const auto i = std::min(static_cast<std::size_t>(x), colours.size() - 1);
+        const auto next = std::min(i + 1, colours.size() - 1);
+        out[c] = std::clamp(std::lerp(colours[i][c], colours[next][c], static_cast<float>(x - static_cast<double>(i))), 0.0f, 1.0f);
+    }
+    return out;
+}
+
+std::vector<ScreenBlock> File::screenCovers(std::string_view name) const {
+    constexpr std::size_t kMost = 16;  // the game's have 4 at most
+    std::vector<ScreenBlock> covers;
+    const VisualEffect* effect = find(name);
+    if (effect == nullptr) {
+        return covers;
+    }
+    for (const Component& c : effect->components) {
+        if (c.type != static_cast<std::uint8_t>(BlockType::Screen) || c.index < 0 || static_cast<std::size_t>(c.index) >= screens.size() || !(c.timeScale > 0)) {
+            continue;
+        }
+        ScreenBlock cover = screens[static_cast<std::size_t>(c.index)];
+        if (cover.mode < ScreenBlock::kHeldView && covers.size() < kMost) {
+            cover.length /= c.timeScale;
+            cover.delay /= c.timeScale;
+            covers.push_back(std::move(cover));
+        }
+    }
+    return covers;
+}
+
 bool File::knows(std::string_view name) const {
     return names.contains(lower(name));
 }

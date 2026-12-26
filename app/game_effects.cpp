@@ -514,7 +514,7 @@ void Game::updateLotEffects(float realSeconds) {
     {
         const auto camera = viewCamera();
         const auto ahead = ts2::render::normalize(ts2::render::sub(camera.target, camera.eye));
-        const auto beside = ts2::render::normalize(ts2::render::cross(ahead, {0, 0, 1}));
+        const auto beside = ts2::render::normalize(ts2::render::cross(ahead, camera.up));
         const auto over = ts2::render::cross(beside, ahead);
         lotEffectPlayer_->setCamera({camera.eye[0], camera.eye[1], camera.eye[2]}, {ahead[0], ahead[1], ahead[2]}, {over[0], over[1], over[2]});
     }
@@ -533,7 +533,7 @@ void Game::updateLotEffects(float realSeconds) {
     const auto view = ts2::render::FrameView::make(camera, width_, height_);
     ts2::scene::ParticleView sprites;
     const auto towards = ts2::render::normalize(ts2::render::sub(camera.target, camera.eye));
-    const auto side = ts2::render::normalize(ts2::render::cross(towards, {0, 0, 1}));
+    const auto side = ts2::render::normalize(ts2::render::cross(towards, camera.up));
     sprites.forward = {towards[0], towards[1], towards[2]};
     sprites.right = {side[0], side[1], side[2]};
     const auto top = ts2::render::cross(side, towards);

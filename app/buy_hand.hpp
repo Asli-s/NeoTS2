@@ -130,8 +130,9 @@ public:
     };
     [[nodiscard]] static std::optional<DragTurn> dragTurn(int dx, int dy, const std::function<std::array<float, 2>(std::int16_t)>& front);
     // Ctrl+Z or the undo arrow takes back the last change, money included, and Ctrl+Y or the redo arrow
-    // does it again. Each returns whether it did anything. Neither works while the hand holds an object
-    // it lifted (what the game does then is not known yet).
+    // does it again. Each returns whether it did anything. An inventory item in the hand goes back into
+    // the inventory first. Neither works while the hand holds an object it lifted from the lot (what
+    // the game does then is not known yet).
     bool undo(LotLife& lot);
     // Notes a Design tool change to `object`, from colours `before` to `after`, for `cost`.
     void recordRecolour(std::uint32_t object, std::vector<ts2::content::RecolourChoice> before,

@@ -78,6 +78,7 @@ constexpr Command kCommands[] = {
     {"disablePuppyKittenAging", "[on|off] - turns the disabling of puppy/kitten aging on or off"},
     {"expand", "Expands or contracts the output portion of the cheat console."},
     {"familyFunds", "Use 'familyFunds [familyName][value]' to set the amount of funds.  Use 'familyFunds [familyName] [+/-][value]' to add/subtract from current funds."},
+    {"filmGrain", "[X] X is the film grain value [0,1]. Must use 'boolProp enablePostProcessing true' first."},
     {"forcetwins", "Force the selected pregnant sim to have twins."},
     {"help", "[wildcard] [-all]  Logs this help output."},
     {"hide", "*Hides the cheat window."},
@@ -135,7 +136,7 @@ std::optional<float> numberValue(std::string_view word) {
     return value;
 }
 
-// bloom, vignette and letterBox: a number for each of `values` after the name, each brought into 0 to
+// bloom, vignette, letterBox and filmGrain: a number for each of `values` after the name, each brought into 0 to
 // `most`. With another count of words the game does nothing, and the line still counts as done.
 bool setFilm(const CheatProperties& properties, const std::vector<std::string_view>& args, std::span<float> values, float most) {
     if (args.size() != values.size() + 1) {
@@ -301,6 +302,10 @@ CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_vie
     }
     if (sameNoCase(name, "letterBox")) {
         result.ok = setFilm(properties, args, {&properties.film.letterBox, 1}, 0.4f);
+        return result;
+    }
+    if (sameNoCase(name, "filmGrain")) {
+        result.ok = setFilm(properties, args, {&properties.film.grain, 1}, 1);
         return result;
     }
     if (sameNoCase(name, "slowMotion")) {

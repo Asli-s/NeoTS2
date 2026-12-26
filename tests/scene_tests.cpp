@@ -748,6 +748,33 @@ void effectsFaceTheCamera() {
     CHECK(near(t.rotation[0], -1) && near(t.rotation[4], -1) && near(t.rotation[8], 1));
 }
 
+void attachedEffectsTiltWithTheCamera() {
+    using namespace ts2;
+    effects::File file;
+    file.particles.push_back(stillParticles(effects::ParticleBlock::kHoldCount, 1));
+    file.screens.emplace_back();
+    effects::VisualEffect lamp;
+    effects::Component picture = particlePart(0);
+    picture.type = static_cast<std::uint8_t>(effects::BlockType::Screen);
+    lamp.components = {picture, particlePart(0)};
+    lamp.components[1].offset = {0.5f, 1, 0.2f};
+    lamp.flags = effects::VisualEffect::kCameraAttached | effects::VisualEffect::kRigid;
+    addEffect(file, "lamp", lamp);
+
+    scene::EffectPlayer player(file, 1);
+    player.setDetail(1);
+    player.setCamera({10, 20, 5}, {0, 1, 0}, {1, 0, 0});
+    auto effect = player.create("lamp");
+    effect->start(true);
+    player.update(0.1f, 0.1f);
+    player.update(0.1f, 0.1f);
+    CHECK(systemsPlaying(player) == 1);
+    player.forEachParticleSystem([&](const auto&, const auto&, const auto& p) {
+        CHECK(near(p.position[0], 10) && near(p.position[1], 20) && near(p.position[2], 5));
+        CHECK(near(p.rotation[0], 0) && near(p.rotation[6], -1) && near(p.rotation[2], 1) && near(p.rotation[4], 1));
+    });
+}
+
 void effectsPickTheirRecordByLevel() {
     using namespace ts2;
     effects::File file;
@@ -7112,6 +7139,7 @@ std::vector<Test> sceneTests() {
         {"metaparticles align along their flight", metaParticlesAlignAlongTheirFlight},
         {"metaparticles bob on their waves", metaParticlesBobOnTheirWaves},
         {"effects face the camera", effectsFaceTheCamera},
+        {"attached effects tilt with the camera", attachedEffectsTiltWithTheCamera},
         {"effects pick their record by level", effectsPickTheirRecordByLevel},
         {"effect parts follow detail and state", effectPartsFollowDetailAndState},
         {"effect groups play one of their parts", effectGroupsPlayOneOfTheirParts},

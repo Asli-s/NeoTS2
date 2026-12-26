@@ -351,14 +351,19 @@ struct DecalBlock {
 };
 
 // A full-screen layer (mode 0 additive, 1 blend, 2 tint, 3 brighten, 4 camera view, 5 skybox).
+// Lays its picture, or its colour without one, over the whole view.
 struct ScreenBlock {
+    static constexpr std::uint8_t kAdded = 0, kBlended = 1, kTinted = 2, kBrightened = 3;
     static constexpr std::uint8_t kHeldView = 4;  // shows the picture a camera block held
+    static constexpr std::uint32_t kLoops = 1, kStays = 2;
     std::uint8_t mode = 0;
     std::uint32_t flags = 0;
     std::vector<std::array<float, 3>> colours;
     Curve strength;
     float length = 0, delay = 0;
     std::string texture;
+
+    std::optional<std::array<float, 4>> at(double seconds) const;
 };
 
 // A splash in the water at the effect's place: a hot tub's or a pool's surface ripples from it.
@@ -469,6 +474,8 @@ struct File {
 
     // The cross fade the effect of this name makes. Nullopt for other effects.
     std::optional<CrossFade> crossFade(std::string_view name) const;
+
+    std::vector<ScreenBlock> screenCovers(std::string_view name) const;
 
     // True when the file has this name at any level.
     bool knows(std::string_view name) const;
