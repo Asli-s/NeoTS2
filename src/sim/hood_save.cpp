@@ -13,6 +13,7 @@
 #include "sim/hood_save_detail.hpp"
 #include "sim/household_combine.hpp"
 #include "sim/lot_businesses.hpp"
+#include "sim/made_household.hpp"
 #include "sim/move_in_rules.hpp"
 #include "sim/relationship_table.hpp"
 #include "sim/world.hpp"
@@ -63,6 +64,26 @@ void renameFromBuilding(nhood::LotDescriptionRecord& apartment, const World& wor
             apartment.own.name = apartmentName(building->second, family);
             return;
         }
+    }
+}
+
+// Writes the records of families made this run that the package doesn't have yet.
+void addMadeFamilies(dbpf::PackageImage& hood, const World& world, const std::set<std::uint32_t>& leftOutGuids) {
+    std::set<std::uint32_t> missing = world.madeFamilies();
+    for (const dbpf::StoredResource& resource : hood.resources) {
+        if (resource.key.type == fami::kType) {
+            missing.erase(resource.key.instance);
+        }
+    }
+    for (const std::uint32_t id : missing) {
+        NewHousehold family;
+        family.name = world.familyName(id);
+        std::ranges::copy_if(world.familyMemberGuids(id), std::back_inserter(family.members),
+                             [&](std::uint32_t guid) { return !leftOutGuids.contains(guid); });
+        family.funds = world.familyFunds(id).value_or(0);
+        family.album = world.familyAlbumSet(id).value_or(0);
+        family.college = world.studentHousehold(id);
+        addHousehold(hood, static_cast<std::int16_t>(id), family);
     }
 }
 
@@ -118,6 +139,7 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
         counts.newNeighbors = hoodsave::addNewDescriptions(hood, world, leftOut);
         counts.newDna = hoodsave::addNewDna(hood, world, leftOut);
         counts.changedDna = hoodsave::saveChangedDna(hood, world, leftOut);
+        addMadeFamilies(hood, world, leftOutGuids);
     }
     std::map<std::uint32_t, std::size_t> relationshipRecords;
     for (std::size_t i = 0; i < hood.resources.size(); ++i) {

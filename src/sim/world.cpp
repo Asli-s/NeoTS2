@@ -836,6 +836,33 @@ void World::addFamily(std::uint32_t family) {
     }
 }
 
+std::optional<std::uint32_t> World::makeFamily(std::string name, bool college, std::int32_t funds) {
+    constexpr std::uint32_t kFirstSpecialFamily = 32000;
+    if (!hood_) {
+        return std::nullopt;
+    }
+    // The next save still deletes the records of a family removed this run, so its number isn't free.
+    std::uint32_t family = 1;
+    while (hasFamily(family) || removedFamilies_.contains(family)) {
+        ++family;
+    }
+    if (family >= kFirstSpecialFamily) {
+        return std::nullopt;
+    }
+    SavedNeighborhood& hood = ownNeighborhood();
+    hood.familyLots[family] = 0;
+    hood.familyNames[family] = std::move(name);
+    hood.familyFunds[family] = funds;
+    hood.familySavedFunds[family] = funds;
+    if (college) {
+        hood.studentFamilies.insert(family);
+    } else {
+        hood.studentFamilies.erase(family);
+    }
+    madeFamilies_.insert(family);
+    return family;
+}
+
 void World::moveFamilyOut(std::uint32_t family) {
     constexpr std::uint32_t kFurnishingsLeftOut = 8;
     const auto lots = familyLotIds(family);
@@ -862,6 +889,7 @@ void World::removeFamily(std::uint32_t family) {
     familyWardrobes_.erase(family);
     addedToWardrobes_.erase(family);
     familyHomeFlags_.erase(family);
+    madeFamilies_.erase(family);
     removedFamilies_.insert(family);
 }
 

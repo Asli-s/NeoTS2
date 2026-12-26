@@ -61,6 +61,14 @@ std::optional<std::size_t> amountIndex(const HouseholdSim& sim) {
     }
 }
 
+std::int32_t tunedMoney(CodeSource& code, const char* name, float missing) {
+    const fcns::Tunings* tunings = code.familyTunings();
+    const float value = tunings != nullptr ? tunings->find(name).value_or(missing) : missing;
+    // A broken tuning file could hold anything, and a household adds up several.
+    constexpr float kMost = 1.0e7f;
+    return static_cast<std::int32_t>(value >= 0 && value <= kMost ? value : missing);
+}
+
 } // namespace
 
 std::int16_t freeHouseholdId(const dbpf::PackageImage& hood, const std::set<std::int16_t>& unloaded) {
@@ -117,20 +125,18 @@ MadeFamilyProblem madeFamilyProblem(std::span<const FamilySim> sims, const std::
     return !named ? MadeFamilyProblem::NoName : MadeFamilyProblem::NameLetters;
 }
 
+std::int32_t newFamilyMoney(CodeSource& code) {
+    constexpr float kNewFamily = 20000.0f;  // the game's own value when the tuning lacks it
+    return tunedMoney(code, "money for new family", kNewFamily);
+}
+
 std::int32_t startingFunds(CodeSource& code, std::span<const HouseholdSim> sims, bool college) {
     if (std::ranges::none_of(sims, [](const HouseholdSim& sim) { return sim.species == 0; })) {
         return 0;
     }
-    constexpr float kNewFamily = 20000.0f, kPerStudent = 2000.0f;  // the game's own values when the tuning lacks them
-    const fcns::Tunings* tunings = code.familyTunings();
-    const auto tuned = [&](const char* name, float missing) {
-        const float value = tunings != nullptr ? tunings->find(name).value_or(missing) : missing;
-        // A broken tuning file could hold anything, and a household adds up several.
-        constexpr float kMost = 1.0e7f;
-        return static_cast<std::int32_t>(value >= 0 && value <= kMost ? value : missing);
-    };
     if (college) {
-        return static_cast<std::int32_t>(sims.size()) * tuned("money per sim for college households", kPerStudent);
+        constexpr float kPerStudent = 2000.0f;  // the game's own value when the tuning lacks it
+        return static_cast<std::int32_t>(sims.size()) * tunedMoney(code, "money per sim for college households", kPerStudent);
     }
     constexpr std::uint32_t kInheritanceController = 0x8C9BEF69;
     constexpr std::uint16_t kAdditionalMoney = 0x1009;
@@ -139,7 +145,7 @@ std::int32_t startingFunds(CodeSource& code, std::span<const HouseholdSim> sims,
     const auto amount = [&](std::size_t index) {
         return amounts != nullptr && index < amounts->size() ? std::int32_t{(*amounts)[index]} : 0;
     };
-    std::int32_t funds = tuned("money for new family", kNewFamily) - amount(0);
+    std::int32_t funds = newFamilyMoney(code) - amount(0);
     for (const HouseholdSim& sim : sims) {
         if (const auto index = amountIndex(sim)) {
             funds += amount(*index);

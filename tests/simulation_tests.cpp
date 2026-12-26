@@ -2326,6 +2326,36 @@ void savingALotWritesTheSimsDescriptions() {
           written->personData[0x50] == 55 && written->personData[0x02] == 0);
 }
 
+void aSaveWritesFamiliesMadeInPlay() {
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {9, 10};
+    hood->neighbors[9].guid = 0x109;
+    hood->neighbors[10].guid = 0x10A;
+    world.setNeighborhood(hood);
+    const auto made = world.makeFamily("Rai", false, 20000);
+    CHECK(made == 1u);
+    world.addFamilyMember(1, 0x109);
+    world.addFamilyMember(1, 0x10A);
+    ts2::dbpf::PackageImage neighborhood;
+    ts2::sim::fillNeighborhoodPackage(neighborhood, {}, 1, world, {}, std::set<std::int16_t>{10});
+    ts2::sim::fillNeighborhoodPackage(neighborhood, {}, 1, world, {}, std::set<std::int16_t>{10});
+    std::vector<ts2::fami::Family> families;
+    for (const auto& r : neighborhood.resources) {
+        if (r.key.type == ts2::fami::kType) {
+            CHECK(r.key.instance == 1);
+            families.push_back(ts2::fami::parse(ts2::sim::hoodsave::bodyOf(r)));
+        }
+    }
+    CHECK(families.size() == 1);
+    if (families.size() == 1) {
+        CHECK(families[0].members == std::vector<std::uint32_t>{0x109} && families[0].funds == 20000 && families[0].funds2 == 20000);
+        CHECK(families[0].lot == 0 && families[0].value8 == 1);
+    }
+    world.removeFamily(1);
+    CHECK(world.madeFamilies().empty() && world.makeFamily("Rai", true, 0) == 2u && world.studentHousehold(2));
+}
+
 void aSaveLetsGoOfAnUnlinkedSim() {
     ts2::sim::World world;
     auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
@@ -7265,6 +7295,7 @@ std::vector<Test> simulationTests() {
         {"newborn look records cover every age", newbornLookRecordsCoverEveryAge},
         {"a changed look rewrites the age data and its list", aChangedLookRewritesTheAgeDataAndItsList},
         {"a changed look keeps the skeleton", aChangedLookKeepsTheSkeleton},
+        {"a save writes families made in play", aSaveWritesFamiliesMadeInPlay},
         {"a save lets go of an unlinked Sim", aSaveLetsGoOfAnUnlinkedSim},
         {"a grown pet keeps its coat in its file", aGrownPetKeepsItsCoat},
         {"a script-changed look keeps the old list", aScriptChangedLookKeepsTheOldList},

@@ -1485,6 +1485,10 @@ public:
     void setGuidClock(GuidClock clock) { guidClock_ = std::move(clock); }
     // Adds a family with no home lot unless the neighborhood has it. It lasts for this run only.
     void addFamily(std::uint32_t family);
+    // A new household in no lot, under the first free number. The next save writes its records. Empty
+    // without a neighborhood or when every number is taken.
+    std::optional<std::uint32_t> makeFamily(std::string name, bool college, std::int32_t funds);
+    const std::set<std::uint32_t>& madeFamilies() const { return madeFamilies_; }
     // A family moving into the lot being played: this lot becomes its home lot and its current lot.
     void moveFamilyIn(std::uint32_t family);
     // A family leaving its home for good: the lot loses its owner and its furnishings no longer count
@@ -3730,6 +3734,7 @@ private:
     std::map<std::uint32_t, std::uint32_t> familyHomeFlags_;
     std::map<std::uint32_t, std::int32_t> familyFunds_;  // funds a script set this run
     std::set<std::uint32_t> removedFamilies_;
+    std::set<std::uint32_t> madeFamilies_;
     SimScale simScale_;
     std::vector<DefinitionFieldChange> definitionChanges_;
     AnimationEventTime animationEventTime_;

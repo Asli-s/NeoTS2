@@ -1,6 +1,7 @@
 #include "sim/vm_execution.hpp"
 #include "sim/character_file.hpp"
 #include "sim/idle_spot.hpp"
+#include "sim/made_household.hpp"
 #include "sim/selection.hpp"
 #include "sim/sim_kinds.hpp"
 #include "sim/want_history.hpp"
@@ -383,16 +384,18 @@ bool Execution::fitsWhereItStands(SimObject& object) {
 }
 
 // "Add to family": the neighbor whose id is my stack object joins family temp 0, or with 0 the
-// household living on the lot, which is made when the neighborhood doesn't have it (32767 holds the
-// NPCs). Its person data "family" (0x3D) and 0x43 are set, also on its Sim when on the lot, its
-// GUID joins the family's members, and temp 0 becomes 0. False when it is already in that family. On a
-// lot with no household it waits for one, giving none until then.
+// household living on the lot. A number the neighborhood doesn't have makes a new family under the first
+// free one, or under that very number from 31999 up (32767 holds the NPCs). Its person data "family"
+// (0x3D) and 0x43 are set, also on its Sim when on the lot, its GUID joins the family's members, and
+// temp 0 becomes 0. False when it is already in that family. On a lot with no household it waits for
+// one, giving none until then.
 // A neighbor of another family leaves it first. The last one leaving also moves that family out of its
 // home, and the empty family is deleted.
 // BUGFIX: a Sim from another family brings the clothes it wears into the household's wardrobe. In the
 // game it brings none, so a dresser has nothing to plan its outfits from.
 std::optional<bool> Execution::addToFamily() {
     constexpr std::size_t kFamilyField = 0x3D, kClearedOnJoin = 0x43;
+    constexpr std::int16_t kFirstKeptNumber = 31999;
     const std::int16_t neighborId = stackObject();
     const SavedNeighbor* neighbor = world().neighbor(neighborId);
     std::vector<std::int16_t>* data = neighbor ? world().neighborPersonData(neighborId) : nullptr;
@@ -400,6 +403,7 @@ std::optional<bool> Execution::addToFamily() {
         throw Stop{Outcome::Error, "missing neighbor for data access", std::to_string(neighborId)};
     }
     std::int16_t family = thread_.temps[0];
+    const std::int16_t kind = thread_.temps[1];
     if (family == 0) {
         const std::optional<std::uint32_t> household = world().lotHousehold();
         if (!household) {
@@ -425,7 +429,15 @@ std::optional<bool> Execution::addToFamily() {
     } else {
         thread_.temps[0] = 0;
     }
-    world().addFamily(static_cast<std::uint16_t>(family));
+    if (family < kFirstKeptNumber && (family < 0 || !world().hasFamily(static_cast<std::uint16_t>(family)))) {
+        const std::optional<std::uint32_t> made = makeFamilyFor(neighborId, kind);
+        if (!made) {
+            return false;
+        }
+        family = static_cast<std::int16_t>(*made);
+    } else {
+        world().addFamily(static_cast<std::uint16_t>(family));
+    }
     (*data)[kFamilyField] = family;
     (*data)[kClearedOnJoin] = 0;
     world().addFamilyMember(static_cast<std::uint16_t>(family), guid);
@@ -440,6 +452,21 @@ std::optional<bool> Execution::addToFamily() {
         sim->personData[kClearedOnJoin] = 0;
     }
     return true;
+}
+
+// A new family with the Sim's last name, or the household's when the Sim has none. `kind` 2 puts it in
+// the college's family bin and 1 in the main neighborhood's. 0 goes by the neighborhood being played.
+std::optional<std::uint32_t> Execution::makeFamilyFor(std::int16_t neighbor, std::int16_t kind) {
+    constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
+    constexpr std::int16_t kCollege = 2;
+    if (kind == 0 && globals_.size() > kNeighborhoodTypeGlobal) {
+        kind = globals_[kNeighborhoodTypeGlobal];
+    }
+    std::string name = neighborSurname(neighbor);
+    if (const auto household = world().lotHousehold(); name.empty() && household) {
+        name = world().familyName(*household);
+    }
+    return world().makeFamily(std::move(name), kind == kCollege, newFamilyMoney(code_));
 }
 
 // Takes a Sim out of `family` for "add to family", with temp 0 as the call leaves it. False when the

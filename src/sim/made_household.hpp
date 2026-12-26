@@ -25,6 +25,9 @@ struct HouseholdSim {
     std::int16_t species = 0;  // person data 0xBA, 0 for a human
 };
 
+// The money a new family starts with, before anything its Sims bring.
+std::int32_t newFamilyMoney(CodeSource& code);
+
 // A family's own amount covers one adult. A college household gets one amount per Sim and nothing else.
 // Without a human there is no money at all.
 std::int32_t startingFunds(CodeSource& code, std::span<const HouseholdSim> sims, bool college);

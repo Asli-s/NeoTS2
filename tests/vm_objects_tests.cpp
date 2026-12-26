@@ -992,6 +992,44 @@ void addToFamilyZeroJoinsTheLotsHousehold() {
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping);  // waits for a household
 }
 
+void addToAnUnknownFamilyMakesANewOne() {
+    Instruction add = primitiveCall(0x0001, T, F);
+    add.operands[0] = 0x04;
+    MemoryCodeSource code;
+    for (std::int16_t kind = 0; kind < 3; ++kind) {
+        code.add(kObjectGroup, static_cast<std::uint16_t>(0x1000 + kind), bhav({
+            expr(owner::kStackObjectId, 0, op::kAssign, owner::kLiteral, 9, 1, E),
+            expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 0xFFFF, 2, E),
+            expr(owner::kTemp, 1, op::kAssign, owner::kLiteral, static_cast<std::uint16_t>(kind), 3, E),
+            add,
+        }));
+    }
+    for (std::int16_t kind = 0; kind < 3; ++kind) {
+        for (std::int16_t place = 1; place < 3; ++place) {
+            SmallWorld w;
+            auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+            hood->neighborIds = {9};
+            hood->neighbors[9].guid = 0x0D000009;
+            hood->neighbors[9].personData.assign(0xE7, 0);
+            hood->neighbors[9].personData[0x3D] = 2;
+            hood->familyLots = {{1, 4}, {2, 10}, {4, 0}};
+            hood->familyMembers[2] = {0x0D000009, 0x0D000001};
+            w.world.setNeighborhood(hood);
+            w.world.setLotNumber(10);
+            w.world.renameSurname(9, "Rai");
+            Vm vm(code, {}, &w.world);
+            vm.globals[0x36] = place;
+            CHECK(vm.run(*w.controller, static_cast<std::uint16_t>(0x1000 + kind)).outcome == Outcome::True);
+            CHECK(w.world.neighborPersonValue(9, 0x3D) == 3 && w.world.familyName(3) == "Rai");
+            CHECK(w.world.familyFunds(3) == 20000 && w.world.madeFamilies() == std::set<std::uint32_t>{3});
+            CHECK(w.world.studentHousehold(3) == ((kind == 0 ? place : kind) == 2));
+            const auto members = w.world.familyMemberGuids(3);
+            CHECK(members.size() == 1 && members[0] == 0x0D000009);
+            CHECK(w.world.familyMemberGuids(2).size() == 1);
+        }
+    }
+}
+
 void lotsOpenWithTheHouseholdsFunds() {
     ts2::sim::World world;
     auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
@@ -8778,6 +8816,7 @@ std::vector<Test> vmObjectTests() {
         {"make new character titles and kept names", makeNewCharacterTitlesAndKeptNames},
         {"make new character makes babies of two parents", makeNewCharacterMakesBabiesOfTwoParents},
         {"add to family 0 joins the lot's household", addToFamilyZeroJoinsTheLotsHousehold},
+        {"add to an unknown family makes a new one", addToAnUnknownFamilyMakesANewOne},
         {"add to family leaves the old family", addToFamilyLeavesTheOldFamily},
         {"a moved out lot loses its furnishings", aMovedOutLotLosesItsFurnishings},
         {"remove from family passes control", removeFromFamilyPassesControl},
