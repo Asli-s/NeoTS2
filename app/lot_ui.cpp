@@ -1015,7 +1015,11 @@ LotUi::Action LotUi::rightClicked(int window, LotLife& life, bool ctrl) {
         }
     }
     if (const auto want = panel_.wantAt(window)) {
-        life.toggleHold(life.selected(), want->index, want->fear);
+        life.toggleHold(life.neighborId(life.selected()), want->index, want->fear);
+    }
+    if (const auto want = dateMeter_.wantAt(window)) {
+        life.toggleHold(dateMeter_.partner(), want->index, want->fear);
+        return Action::None;
     }
     if (const auto sim = skewer_.clicked(window)) {
         clickedSim_ = *sim;

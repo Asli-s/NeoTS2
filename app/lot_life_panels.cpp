@@ -346,9 +346,8 @@ std::string LotLife::shownObjectText(std::uint32_t object, std::uint16_t line,
     return ts2::content::formatted(text(line), {line != 0 ? name->first : title(sim_->world().neighborPersonValue(id, kTitle), ts2::content::fullName(name->first, name->last))});
 }
 
-void LotLife::toggleHold(std::int16_t sim, std::size_t index, bool fear) {
+void LotLife::toggleHold(std::int16_t id, std::size_t index, bool fear) {
     constexpr std::uint8_t kHeld = 0x01;
-    const std::int16_t id = neighborId(sim);
     if (id == 0) {
         return;
     }
@@ -431,11 +430,9 @@ std::vector<LotLife::Relationship> LotLife::relationships(std::int16_t sim) {
     };
     const std::int16_t withNow = withWhom(object->running), withNested = withWhom(object->runningSub);
     const auto* tuning = sim_->code().constants(ts2::sim::kGlobalGroup, kAttractionTuning);
-    // The chemistry reads a Sim's age from the Sim on the lot when there is one.
-    const auto ageOf = [&](std::int16_t neighbor) {
+    const auto lotValue = [&](std::int16_t neighbor, std::size_t index) {
         const auto it = onLot.find(neighbor);
-        return it != onLot.end() ? it->second->personData[ts2::sim::kLifeStagePersonData]
-                                 : world.neighborPersonValue(neighbor, ts2::sim::kLifeStagePersonData);
+        return it != onLot.end() ? it->second->personData[index] : world.neighborPersonValue(neighbor, index);
     };
     std::vector<Relationship> out;
     for (const std::int16_t other : world.neighborRelationshipTargets(self)) {
@@ -466,10 +463,10 @@ std::vector<LotLife::Relationship> LotLife::relationships(std::int16_t sim) {
         const std::int16_t both[2]{self, other};
         for (std::size_t i = 0; i < 2; ++i) {
             pair.species[i] = world.neighborPersonValue(both[i], kSpecies);
-            pair.age[i] = ageOf(both[i]);
+            pair.age[i] = lotValue(both[i], ts2::sim::kLifeStagePersonData);
             pair.gender[i] = world.neighborPersonValue(both[i], ts2::sim::kGenderPersonData);
-            pair.likesMale[i] = world.neighborPersonValue(both[i], kLikesMale);
-            pair.likesFemale[i] = world.neighborPersonValue(both[i], kLikesFemale);
+            pair.likesMale[i] = lotValue(both[i], kLikesMale);
+            pair.likesFemale[i] = lotValue(both[i], kLikesFemale);
         }
         const auto chemistry = ts2::sim::chemistryOf(pair, tuning ? std::span<const std::int16_t>(*tuning) : std::span<const std::int16_t>{});
         r.chemistry = chemistry.level;
