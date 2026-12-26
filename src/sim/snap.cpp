@@ -415,6 +415,18 @@ void removeSlotContents(World& world, const std::function<void(SimObject&)>& res
     }
 }
 
+std::array<int, 2> partOffset(const SimObject& moved, const SimObject& part, std::int16_t facing) {
+    const auto subIndex = [](const SimObject& o) { return o.definition.field(objd::field::kMultiTileSubIndex); };
+    const int a = (subIndex(part) >> 8) - (subIndex(moved) >> 8);
+    const int b = (subIndex(part) & 0xFF) - (subIndex(moved) & 0xFF);
+    switch (facing) {
+    case 0: return {a, b};
+    case 2: return {-b, a};
+    case 4: return {-a, -b};
+    default: return {b, -a};
+    }
+}
+
 std::vector<PartSpot> partSpots(const World& world, const SimObject& moved, const SnapTarget& at) {
     constexpr std::size_t kPartLevelField = 0x38;  // OBJD
     const auto& own = moved.definition;
@@ -430,18 +442,13 @@ std::vector<PartSpot> partSpots(const World& world, const SimObject& moved, cons
     const auto parts = world.idsIncludingRemoved([&](const SimObject& o) {
         return o.id != moved.id && !o.removed && o.data[kLeadTileField] == lead && o.definition.field(objd::field::kMultiTileMasterId) != 0;
     });
-    const auto subIndex = [](const SimObject& o) { return o.definition.field(objd::field::kMultiTileSubIndex); };
     std::vector<PartSpot> spots;
     for (const std::int16_t id : parts) {
         const SimObject* part = world.find(id);
         if (part == nullptr) {
             continue;
         }
-        // The offset from `moved`, a quarter turn for each two steps of facing.
-        const int a = (subIndex(*part) >> 8) - (subIndex(moved) >> 8);
-        const int b = (subIndex(*part) & 0xFF) - (subIndex(moved) & 0xFF);
-        const int dx = facing == 0 ? a : facing == 2 ? -b : facing == 4 ? -a : b;
-        const int dy = facing == 0 ? b : facing == 2 ? a : facing == 4 ? -b : -a;
+        const auto [dx, dy] = partOffset(moved, *part, facing);
         PartSpot spot{id, kOffLot, kOffLot, at.level + part->definition.field(kPartLevelField) - own.field(kPartLevelField), facing};
         const float x = tiles(at.x) + static_cast<float>(dx), y = tiles(at.y) + static_cast<float>(dy);
         if (at.x != kOffLot && at.y != kOffLot && onLot(x, y)) {

@@ -17,6 +17,7 @@
 #include "scene/lot_shadow.hpp"
 #include "scene/pool_water.hpp"
 #include "sim/placement_walls.hpp"
+#include "sim/street_placement.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -284,6 +285,87 @@ float Game::fenceHeight(std::uint32_t style, const ts2::scene::Assets::Fence& fe
     return height;
 }
 
+bool Game::layWallPlan(const WallTool::Plan& plan, const WallTool::Corner& from, std::uint32_t style,
+                       std::vector<ts2::content::TerrainRefusal>& refusals) {
+    auto& lot = *lotContent_;
+    const auto& scripts = assets_.get()->buildScripts();
+    std::vector<ts2::content::WallSegment> wanted;
+    for (const auto& s : plan.sections) {
+        wanted.push_back(segmentOf(s));
+    }
+    // Both sides get the style's default pattern, and a half wall's is the blank one, as the game saves it.
+    const auto found = scripts.wallStyles.find(style);
+    const std::string pattern = isHalfWall(*assets_.get(), style)          ? std::string("blank")
+                                : found != scripts.wallStyles.end() ? found->second.defaultPattern
+                                                                    : std::string();
+    // Each section levels its corners to the ground at the drag's start before it goes in, and a
+    // refused corner fails the whole plan: its walls come out and the ground levelled so far stays.
+    ts2::content::TerrainEdit edit(lot, *wallManager_, scripts,
+                                   [this](std::int32_t x, std::int32_t y, std::int32_t level) { return terrainObjects(x, y, level); },
+                                   wallPlanGround_, lotLife_ ? lotLife_->simulation().world().lotShape().beachSide : std::nullopt);
+    // A quarter is held up from below as the floor tool finds it.
+    const auto support = app::floorSupport(lot, *assets_.get());
+    const auto bounds = lot.worldBounds.value_or(ts2::content::WorldBounds{});
+    edit.setHeldUp([&](const ts2::content::TileQuarter& q) {
+        return support.heldUp(ts2::content::gridIndex(lot, q.level), q.x - bounds.minX, q.y - bounds.minY, std::countr_zero(q.mask));
+    });
+    const ts2::content::TerrainCorner start{from.y, from.x, from.storey - 1};
+    const float h = edit.height(start);
+    // A fence, half wall or arch run gets its posts once its last section is in.
+    const bool fenceKind = assets_.get()->fence(style) != nullptr || scripts.fenceArches.contains(style);
+    const auto rules = wallRules(*assets_.get(), scripts, style);
+    for (std::size_t i = 0; i < wanted.size(); ++i) {
+        const auto& s = wanted[i];
+        // A section whose first refusal is a wall already on its edge is left out and the plan goes
+        // on. Any other refusal fails the plan. The checks for objects other than Sims in the way are
+        // not done yet.
+        constexpr int kSharesEdge = 0x41;
+        std::vector<ts2::content::TerrainRefusal> reasons;
+        const bool levelled = edit.flattenSection(s, h, style, reasons);
+        const bool passes = rules.kind != ts2::content::WallRules::Kind::FenceArch ? edit.checkWall(s, rules, reasons) && levelled : levelled;
+        if (!reasons.empty() && reasons.front().code != kSharesEdge) {
+            refusals = std::move(reasons);
+            takeOutPlannedWalls();
+            return false;
+        }
+        if (passes && !wallManager_->has(s) && wallManager_->add(style, pattern, pattern, s)) {
+            wallPlanned_.push_back({s, style, pattern, pattern});
+        }
+        if (!fenceKind) {
+            continue;
+        }
+        for (const auto& run : plan.runs) {
+            if (run.sections.empty() || *std::max_element(run.sections.begin(), run.sections.end()) != i) {
+                continue;
+            }
+            // Only the ends of this run's sections that went in get posts.
+            const auto built = [&](float x, float y) {
+                return std::any_of(wallPlanned_.begin(), wallPlanned_.end(), [&](const auto& w) {
+                    const auto& g = w.segment;
+                    const bool inRun = std::any_of(run.sections.begin(), run.sections.end(), [&](std::size_t k) {
+                        const auto& r = wanted[k];
+                        return r.ax == g.ax && r.ay == g.ay && r.bx == g.bx && r.by == g.by;
+                    });
+                    return inRun && ((g.ax == x && g.ay == y) || (g.bx == x && g.by == y));
+                });
+            };
+            const auto ends = segmentOf(WallTool::Section{run.from, run.to});
+            auto changes = wallManager_->addRunPosts(style, ends.ax, ends.ay, ends.bx, ends.by, ends.level, static_cast<int>(run.sections.size()), built);
+            wallPlanPosts_.insert(wallPlanPosts_.end(), changes.added.begin(), changes.added.end());
+            for (const auto& was : changes.replaced) {
+                wallPlanPostsChanged_.push_back({was, *wallManager_->postAt(was.x, was.y, was.level)});
+            }
+        }
+    }
+    if (plan.shape != WallTool::Plan::Shape::Rectangle && plan.shape != WallTool::Plan::Shape::Diamond) {
+        return true;
+    }
+    // A room's ground is levelled inside too.
+    const ts2::content::TerrainCorner end{plan.end.y, plan.end.x, plan.end.storey - 1};
+    return plan.shape == WallTool::Plan::Shape::Rectangle ? edit.flattenBox(start, end, h, style, refusals)
+                                                          : edit.flattenDiamond(start, end, h, style, refusals);
+}
+
 void Game::showPlannedWalls(const WallTool::Plan& plan) {
     std::vector<ts2::content::WallSegment> wanted;
     for (const auto& s : plan.sections) {
@@ -294,7 +376,6 @@ void Game::showPlannedWalls(const WallTool::Plan& plan) {
     }
     wallPlanWanted_ = wanted;
     auto& lot = *lotContent_;
-    const auto& scripts = assets_.get()->buildScripts();
     startWallManager();
     // The walls planned and their posts come out and the ground they levelled goes back, as the game
     // clears its plans.
@@ -306,80 +387,9 @@ void Game::showPlannedWalls(const WallTool::Plan& plan) {
     wallPlanOk_ = true;
     const auto choice = lotUi_.wallToolChoice();
     const std::uint32_t style = choice ? choice->style : 1;
-    // Both sides get the style's default pattern, and a half wall's is the blank one, as the game saves it.
-    const auto found = scripts.wallStyles.find(style);
-    const std::string pattern = isHalfWall(*assets_.get(), style)          ? std::string("blank")
-                                : found != scripts.wallStyles.end() ? found->second.defaultPattern
-                                                                    : std::string();
     std::vector<ts2::content::TerrainRefusal> refusals;
     if (!wanted.empty() && wallStart_) {
-        // Each section levels its corners to the ground at the drag's start before it goes in, and a
-        // refused corner fails the whole plan: its walls come out and the ground levelled so far stays.
-        ts2::content::TerrainEdit edit(lot, *wallManager_, scripts,
-                                       [this](std::int32_t x, std::int32_t y, std::int32_t level) { return terrainObjects(x, y, level); },
-                                       wallPlanGround_, lotLife_ ? lotLife_->simulation().world().lotShape().beachSide : std::nullopt);
-        // A quarter is held up from below as the floor tool finds it.
-        const auto support = app::floorSupport(lot, *assets_.get());
-        const auto bounds = lot.worldBounds.value_or(ts2::content::WorldBounds{});
-        edit.setHeldUp([&](const ts2::content::TileQuarter& q) {
-            return support.heldUp(ts2::content::gridIndex(lot, q.level), q.x - bounds.minX, q.y - bounds.minY, std::countr_zero(q.mask));
-        });
-        const ts2::content::TerrainCorner start{wallStart_->y, wallStart_->x, wallStart_->storey - 1};
-        const float h = edit.height(start);
-        // A fence, half wall or arch run gets its posts once its last section is in.
-        const bool fenceKind = assets_.get()->fence(style) != nullptr || scripts.fenceArches.contains(style);
-        const auto rules = wallRules(*assets_.get(), scripts, style);
-        for (std::size_t i = 0; i < wanted.size() && wallPlanOk_; ++i) {
-            const auto& s = wanted[i];
-            // A section whose first refusal is a wall already on its edge is left out and the plan goes
-            // on. Any other refusal fails the plan. The checks for objects other than Sims in the way are
-            // not done yet.
-            constexpr int kSharesEdge = 0x41;
-            std::vector<ts2::content::TerrainRefusal> reasons;
-            const bool levelled = edit.flattenSection(s, h, style, reasons);
-            const bool passes = rules.kind != ts2::content::WallRules::Kind::FenceArch ? edit.checkWall(s, rules, reasons) && levelled : levelled;
-            if (!reasons.empty() && reasons.front().code != kSharesEdge) {
-                refusals = std::move(reasons);
-                wallPlanOk_ = false;
-                break;
-            }
-            if (passes && !wallManager_->has(s) && wallManager_->add(style, pattern, pattern, s)) {
-                wallPlanned_.push_back({s, style, pattern, pattern});
-            }
-            if (!fenceKind) {
-                continue;
-            }
-            for (const auto& run : plan.runs) {
-                if (run.sections.empty() || *std::max_element(run.sections.begin(), run.sections.end()) != i) {
-                    continue;
-                }
-                // Only the ends of this run's sections that went in get posts.
-                const auto built = [&](float x, float y) {
-                    return std::any_of(wallPlanned_.begin(), wallPlanned_.end(), [&](const auto& w) {
-                        const auto& g = w.segment;
-                        const bool inRun = std::any_of(run.sections.begin(), run.sections.end(), [&](std::size_t k) {
-                            const auto& r = wanted[k];
-                            return r.ax == g.ax && r.ay == g.ay && r.bx == g.bx && r.by == g.by;
-                        });
-                        return inRun && ((g.ax == x && g.ay == y) || (g.bx == x && g.by == y));
-                    });
-                };
-                const auto ends = segmentOf(WallTool::Section{run.from, run.to});
-                auto changes = wallManager_->addRunPosts(style, ends.ax, ends.ay, ends.bx, ends.by, ends.level, static_cast<int>(run.sections.size()), built);
-                wallPlanPosts_.insert(wallPlanPosts_.end(), changes.added.begin(), changes.added.end());
-                for (const auto& was : changes.replaced) {
-                    wallPlanPostsChanged_.push_back({was, *wallManager_->postAt(was.x, was.y, was.level)});
-                }
-            }
-        }
-        if (!wallPlanOk_) {
-            takeOutPlannedWalls();
-        } else if (plan.shape == WallTool::Plan::Shape::Rectangle || plan.shape == WallTool::Plan::Shape::Diamond) {
-            // A room's ground is levelled inside too.
-            const ts2::content::TerrainCorner end{plan.end.y, plan.end.x, plan.end.storey - 1};
-            wallPlanOk_ = plan.shape == WallTool::Plan::Shape::Rectangle ? edit.flattenBox(start, end, h, style, refusals)
-                                                                         : edit.flattenDiamond(start, end, h, style, refusals);
-        }
+        wallPlanOk_ = layWallPlan(plan, *wallStart_, style, refusals);
     }
     // The game says why, at the place it names, for its first reason.
     if (!refusals.empty() && lotLife_) {
@@ -451,6 +461,7 @@ std::vector<ts2::content::TerrainObject> Game::terrainObjects(std::int32_t x, st
             t.buildSubsort = priced->field(kBuildSubsortField);
         }
         t.bought = priced->field(ts2::objd::field::kPrice) != 0;
+        t.levelsGround = ts2::sim::levelsGround(o);
         t.x = static_cast<float>(o.y / kUnit);
         t.y = static_cast<float>(o.x / kUnit);
         t.direction = (2 - o.data[kFacingField]) & 7;
@@ -1327,15 +1338,7 @@ void Game::placeWalls() {
     }
     // The walls stay and are paid for, and the undo history takes them as one change.
     const std::int32_t cost = buildFree() ? 0 : price * static_cast<std::int32_t>(wallPlanned_.size());
-    const auto id = static_cast<std::uint32_t>(wallsBuilt_.size());
-    wallsBuilt_.push_back({std::move(wallPlanned_), std::move(wallPlanGround_)});
-    wallsBuilt_.back().posts = std::move(wallPlanPosts_);
-    wallsBuilt_.back().postsChanged = std::move(wallPlanPostsChanged_);
-    wallPlanned_.clear();
-    wallPlanPosts_.clear();
-    wallPlanPostsChanged_.clear();
-    wallPlanGround_ = {};
-    wallPlanWanted_.clear();
+    const std::uint32_t id = keepWallPlan();
     lotLife_->handPay(cost);
     buyHand_.recordWalls(id, cost);
     supportChanged();
@@ -1457,6 +1460,19 @@ std::optional<std::uint32_t> Game::changeShaft(std::uint32_t object, bool stands
 
 bool Game::buildFree() {
     return lotLife_ && lotLife_->freeBuild();
+}
+
+std::uint32_t Game::keepWallPlan() {
+    const auto id = static_cast<std::uint32_t>(wallsBuilt_.size());
+    wallsBuilt_.push_back({std::move(wallPlanned_), std::move(wallPlanGround_)});
+    wallsBuilt_.back().posts = std::move(wallPlanPosts_);
+    wallsBuilt_.back().postsChanged = std::move(wallPlanPostsChanged_);
+    wallPlanned_.clear();
+    wallPlanPosts_.clear();
+    wallPlanPostsChanged_.clear();
+    wallPlanGround_ = {};
+    wallPlanWanted_.clear();
+    return id;
 }
 
 void Game::takeOutPlannedWalls() {

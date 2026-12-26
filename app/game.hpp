@@ -2545,6 +2545,18 @@ private:
     app::WallTool::Plan wallPlan(app::WallTool::Mode mode) const;
     // Puts the walls of a plan in place of the ones planned before, and draws the lot's walls again.
     void showPlannedWalls(const app::WallTool::Plan& plan);
+    // Puts in a plan's walls from the corner `from`, levelling the ground along them. False, with none
+    // put in, when one of them is refused.
+    bool layWallPlan(const app::WallTool::Plan& plan, const app::WallTool::Corner& from, std::uint32_t style,
+                     std::vector<ts2::content::TerrainRefusal>& refusals);
+    // Moves the planned walls and their ground to the undo history's list. Returns their id there.
+    std::uint32_t keepWallPlan();
+    // What the held driveway or garage door does to the lot (see BuyHand::LotPlan).
+    app::BuyHand::LotPlan handPlan();
+    bool planHand(std::uint32_t object, const app::LotLife::HandSpot& spot);
+    void refuseHandPlan();
+    void dropHandPlan();
+    void handPlanShown(bool walls, bool ground);
     // Makes the lot's wall manager on first use, told the build catalog's fences and the lot's fence posts.
     void startWallManager();
     // How tall a fence or half wall stands for its posts: the top of its post model, or of its rail

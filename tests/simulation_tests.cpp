@@ -9,6 +9,7 @@
 #include "sim/in_view.hpp"
 #include "sim/beach_shape.hpp"
 #include "sim/elevator_shaft.hpp"
+#include "sim/street_placement.hpp"
 #include "sim/lot_place.hpp"
 #include "sim/animation.hpp"
 #include "sim/ground_click.hpp"
@@ -1926,6 +1927,53 @@ void elevatorShaftsLineUp() {
     CHECK(std::count_if(tiles.begin(), tiles.end(), [](const auto& t) { return t.opens; }) == 1);
     world.find(car.front())->data[0x51] = second.front();
     CHECK(ts2::sim::elevatorStack(world, *world.find(second.front())).size() == 2);
+}
+
+void drivewaysAndGarageDoorsGoToTheRoad() {
+    using ts2::sim::SnapTarget;
+    ts2::sim::World world;
+    world.setTileBounds(ts2::sim::World::TileBounds{0, 0, 29, 19, 0, 1});
+    const auto street = [](std::int32_t x0, std::int32_t y0, std::int32_t x1, std::int32_t y1) {
+        return [=](std::int32_t x, std::int32_t y) { return (x == x0 && y == y0) || (x == x1 && y == y1); };
+    };
+    CHECK(ts2::sim::roadFacing(world, street(0, 0, 19, 0)) == 4);
+    CHECK(ts2::sim::roadFacing(world, street(0, 29, 19, 29)) == 0);
+    CHECK(ts2::sim::roadFacing(world, street(0, 0, 0, 29)) == 2);
+    CHECK(ts2::sim::roadFacing(world, street(19, 0, 19, 29)) == 6);
+
+    const auto pair = [&](std::uint32_t guid, std::uint16_t across) {
+        std::array<std::int16_t, 2> ids{};
+        for (std::size_t i = 0; i < 2; ++i) {
+            auto type = typed(guid);
+            type.fields[ts2::objd::field::kMultiTileMasterId] = 1;
+            type.fields[ts2::objd::field::kMultiTileSubIndex] = i == 0 ? std::uint16_t{0} : across;
+            auto& o = world.create(kObjectGroup, type);
+            ids[i] = static_cast<std::int16_t>(o.id);
+            o.data[ts2::sim::kLeadTileField] = ids[0];
+        }
+        return ids;
+    };
+    const auto spot = [](std::int32_t x, std::int32_t y, std::int16_t facing) { return SnapTarget{(x << 16) + 0x8000, (y << 16) + 0x8000, 1, facing}; };
+    const auto driveway = pair(0x3300, 1);
+    const auto* lead = world.find(driveway[0]);
+    const auto same = ts2::sim::pulledToRoad(world, *lead, spot(10, 14, 4));
+    CHECK(same.x == spot(10, 14, 4).x && same.y == spot(10, 14, 4).y);
+    world.find(driveway[1])->data[0x28] = 0x100;
+    CHECK(ts2::sim::pulledToRoad(world, *lead, spot(10, 14, 4)).y == (6 << 16) + 0x8000);
+    CHECK(ts2::sim::pulledToRoad(world, *lead, spot(10, 14, 0)).y == (23 << 16) + 0x8000);
+    CHECK(ts2::sim::pulledToRoad(world, *lead, spot(10, 14, 2)).x == (6 << 16) + 0x8000);
+    CHECK(ts2::sim::pulledToRoad(world, *lead, spot(10, 14, 6)).x == (13 << 16) + 0x8000);
+    CHECK(ts2::sim::pulledToRoad(world, *lead, spot(10, 14, 4)).x == spot(10, 14, 4).x);
+    CHECK(ts2::sim::tilesAt(world, *lead, spot(10, 14, 0)) == (std::vector<ts2::sim::Tile>{{10, 14, 1}, {10, 15, 1}}));
+    CHECK(!ts2::sim::broughtWall(world, *lead, spot(10, 14, 0)));
+
+    const auto door = pair(0x3301, 0x100);
+    for (const auto id : door) {
+        world.find(id)->data[0x3B] = 0x6B;
+        world.find(id)->data[0x45] = 4;
+    }
+    const auto wall = ts2::sim::broughtWall(world, *world.find(door[0]), spot(11, 14, 6));
+    CHECK(wall && wall->level == 0 && std::abs(wall->bx - wall->ax) + std::abs(wall->by - wall->ay) == 2);
 }
 
 void aNewMultiTileObjectIsSavedWithItsBlock() {
@@ -7166,6 +7214,7 @@ std::vector<Test> simulationTests() {
         {"saving a lot gives new objects a record", savingALotGivesNewObjectsARecord},
         {"saving a lot lists only new objects with a record", savingALotListsOnlyNewObjectsWithARecord},
         {"elevator shafts line up", elevatorShaftsLineUp},
+        {"driveways and garage doors go to the road", drivewaysAndGarageDoorsGoToTheRoad},
         {"a new multi-tile object is saved with its block", aNewMultiTileObjectIsSavedWithItsBlock},
         {"saving a lot adds new types", savingALotAddsNewTypes},
         {"saving a lot tells reused ids apart", savingALotTellsReusedIdsApart},

@@ -48,6 +48,7 @@ struct TerrainObject {
     // "post_trans" never stop the storey under them getting lower.
     bool belowExempt = false;
     bool bought = false;  // it has a catalog price, which helper objects don't
+    bool levelsGround = false;  // object data 0x28 bit 0x800, as driveways have
 };
 // The objects on a tile of the lot, in the wall graph's axes, on a level as walls count them.
 using TerrainObjects = std::function<std::vector<TerrainObject>(std::int32_t x, std::int32_t y, std::int32_t level)>;
@@ -145,6 +146,10 @@ public:
     static constexpr std::uint32_t kPoolUnderFlag = 0x200;
     // The flags for the terrain tools: the wall flags plus bit 6.
     static constexpr std::uint32_t kTerrainToolFlags = 0x2BF7;
+    // The flags for a driveway's ground: the terrain tools' plus bit 12, with which other driveways don't
+    // stop a corner.
+    static constexpr std::uint32_t kDrivewaysGiveWay = 0x1000;
+    static constexpr std::uint32_t kDrivewayFlags = kTerrainToolFlags | kDrivewaysGiveWay;
     // The flags for the water tool: the terrain tools' plus bit 10, which refuses a corner where a wall
     // stands that may not be in pond water (error 0x1E).
     // The last bit is this engine's own: see dryObjectsBad.
@@ -206,7 +211,7 @@ private:
     bool tileWet(const TerrainCorner& t) const;
     bool tilesBad(const TerrainCorner& c, std::vector<TerrainRefusal>* refusals) const;
     bool floorBad(const TerrainCorner& c, std::vector<TerrainRefusal>* refusals) const;
-    bool objectsBad(const TerrainCorner& c, float h, std::vector<TerrainRefusal>* refusals) const;
+    bool objectsBad(const TerrainCorner& c, float h, bool drivewaysGiveWay, std::vector<TerrainRefusal>* refusals) const;
     // Whether a bought object that may not stand in water is on a tile round the corner. The original refuses
     // only objects that need level ground, so a tree, which may stand on a slope, ended up in the pond.
     bool dryObjectsBad(const TerrainCorner& c, std::vector<TerrainRefusal>* refusals) const;

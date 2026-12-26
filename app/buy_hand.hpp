@@ -145,6 +145,19 @@ public:
     // Builds the invisible walls round an elevator's shaft as it is put down (`stands`) and takes them
     // out as it is lifted, sold or smashed. Gives the id to record them with, none when nothing changed.
     void setShaft(std::function<std::optional<std::uint32_t>(std::uint32_t object, bool stands)> shaft) { shaft_ = std::move(shaft); }
+    // What a held object does to the lot around its spot, as driveways and garage doors do.
+    struct LotPlan {
+        // The facing toward the road, for an object that always faces it.
+        std::function<std::optional<std::int16_t>(std::uint32_t object)> facing;
+        // Moves a spot to the road's side of the lot, for an object that belongs there.
+        std::function<void(std::uint32_t object, LotLife::HandSpot& spot)> pull;
+        // Changes the ground and walls for `spot`, in place of the last plan. False when there is nothing to change.
+        std::function<bool(std::uint32_t object, const LotLife::HandSpot& spot)> show;
+        std::function<void()> refused;  // the spot was refused, which leaves only the ground changed
+        std::function<void()> drop;
+        std::function<std::uint32_t()> keep;  // gives the id to record the walls and ground with
+    };
+    void setLotPlan(LotPlan plan) { lotPlan_ = std::move(plan); }
     // Notes floors laid or taken up for `cost` (negative for a refund), undone and redone as walls are.
     void recordFloors(std::uint32_t id, std::int32_t cost);
     void setFloors(std::function<void(std::uint32_t id, bool in)> floors) { floors_ = std::move(floors); }
@@ -205,6 +218,9 @@ private:
     // fits from `facing` on, as it does when carried onto a new tile and after each turn.
     void retest(LotLife& lot, std::int16_t facing, bool turnToWalls = false);
     LotLife::HandSnap snapping(LotLife& lot);
+    LotLife::HandSpot spotAt(LotLife& lot, const FloorPoint& at, std::int16_t facing, LotLife::HandSnap snap) const;
+    std::optional<std::int16_t> roadFacing() const;
+    void dropPlan();
     // The game's test of a spot for the held object: it leaves the spot it stood at, then is put at
     // `spot` when that fits, or else stands out of the world, drawn at `shown`.
     void place(LotLife& lot, const LotLife::HandSpot& spot, const LotLife::HandSpot& shown);
@@ -238,6 +254,7 @@ private:
     std::optional<FloorPoint> point_;  // where the mouse last was
     bool bad_ = false;
     bool inWorld_ = false;  // whether the held object stands at a spot, as after a put that fit
+    bool planned_ = false;  // whether the lot shows a plan of lotPlan_
     bool inBuild_ = false;
     bool takingOut_ = false;  // see takingOut
     bool dropOnCancel_ = false;  // a reward, see takeOut
@@ -250,6 +267,7 @@ private:
     std::vector<Change> undo_, redo_;
     std::function<void(std::uint32_t, bool)> walls_;
     std::function<std::optional<std::uint32_t>(std::uint32_t, bool)> shaft_;
+    LotPlan lotPlan_;
     std::optional<std::uint32_t> liftedShaft_;  // the shaft walls taken out as the held object was lifted
     std::function<void(std::uint32_t, bool)> floors_;
     std::function<void(std::uint32_t, bool)> platforms_;

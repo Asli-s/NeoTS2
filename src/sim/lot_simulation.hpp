@@ -175,6 +175,8 @@ public:
     std::optional<std::string> footstepShoe(const SimObject& sim, std::uint32_t shoe) const;
     // Takes the walls, floors and ground again from `lot` after Build mode changed them, routing too.
     void lotChanged(const content::Lot& lot);
+    // Takes only the walls and heights the placement test reads, for a plan that may go back again.
+    void lotPlanned(const content::Lot& lot) { takeLotShape(lot); }
     // Takes only the terrain paints again, which decide how steps on bare ground sound.
     void groundPainted(const content::Lot& lot) { paintsUnderfoot_ = content::PaintsUnderfoot(lot); }
     // Works out the lot's value and sets the globals it shows in, as the game does whenever it

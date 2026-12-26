@@ -405,7 +405,7 @@ float TerrainEdit::groundAt(const TerrainCorner& changed, float h, float x, floa
     return (hv(x0, y0) * (1 - fx) + hv(x0 + 1, y0) * fx) * (1 - fy) + (hv(x0, y0 + 1) * (1 - fx) + hv(x0 + 1, y0 + 1) * fx) * fy;
 }
 
-bool TerrainEdit::objectsBad(const TerrainCorner& c, float h, std::vector<TerrainRefusal>* refusals) const {
+bool TerrainEdit::objectsBad(const TerrainCorner& c, float h, bool drivewaysGiveWay, std::vector<TerrainRefusal>* refusals) const {
     constexpr std::uint16_t kOnUnevenGround = 0x100, kOnGround = 0x80;
     constexpr std::int32_t kPersonType = 2, kStairsType = 11, kStairsPortalType = 12;
     if (!objects_) {
@@ -419,8 +419,8 @@ bool TerrainEdit::objectsBad(const TerrainCorner& c, float h, std::vector<Terrai
             continue;
         }
         const auto here = objects_(t.x, t.y, t.level);
-        const bool blocked = std::any_of(here.begin(), here.end(), [](const TerrainObject& o) {
-            return o.sim || o.type == kPersonType || !(o.placement & kOnUnevenGround);
+        const bool blocked = std::any_of(here.begin(), here.end(), [&](const TerrainObject& o) {
+            return o.sim || o.type == kPersonType || (!(o.placement & kOnUnevenGround) && !(drivewaysGiveWay && o.levelsGround));
         });
         if (blocked) {
             if (refusals == nullptr) {
@@ -864,7 +864,7 @@ bool TerrainEdit::check(const TerrainCorner& c, float h, std::uint32_t flags, st
     if ((flags & 4) && failed(floorBad(c, refusals))) {
         return false;
     }
-    if ((flags & 0x80) && failed(objectsBad(c, h, refusals))) {
+    if ((flags & 0x80) && failed(objectsBad(c, h, (flags & kDrivewaysGiveWay) != 0, refusals))) {
         return false;
     }
     if ((flags & kKeepObjectsDry) && failed(dryObjectsBad(c, refusals))) {

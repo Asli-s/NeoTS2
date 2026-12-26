@@ -111,7 +111,27 @@ void BuyHand::setBad(LotLife& lot, std::optional<ts2::sim::LotSimulation::PlaceR
     lot.setHandMarker(carried_, !bad);
 }
 
+LotLife::HandSpot BuyHand::spotAt(LotLife& lot, const FloorPoint& at, std::int16_t facing, LotLife::HandSnap snap) const {
+    auto spot = lot.handSpotAt(at.point, at.storey, facing, snap);
+    spot.facing = facing;
+    if (lotPlan_.pull) {
+        lotPlan_.pull(carried_, spot);
+    }
+    return spot;
+}
+
+std::optional<std::int16_t> BuyHand::roadFacing() const {
+    return lotPlan_.facing ? lotPlan_.facing(carried_) : std::nullopt;
+}
+
+void BuyHand::dropPlan() {
+    if (std::exchange(planned_, false)) {
+        lotPlan_.drop();
+    }
+}
+
 void BuyHand::release(LotLife& lot) {
+    dropPlan();
     setBad(lot, std::nullopt);
     lot.setHandMarker(0, true);
     carried_ = 0;
@@ -129,8 +149,12 @@ void BuyHand::release(LotLife& lot) {
 }
 
 void BuyHand::retest(LotLife& lot, std::int16_t facing, bool turnToWalls) {
+    if (const auto road = roadFacing()) {
+        facing = *road;
+        turnToWalls = false;
+    }
     // A new catalog object stands off the lot until the mouse first moves over it.
-    auto spot = point_ ? std::optional{lot.handSpotAt(point_->point, point_->storey, facing, snapping(lot))} : lot.handSpotOf(carried_);
+    auto spot = point_ ? std::optional{spotAt(lot, *point_, facing, snapping(lot))} : lot.handSpotOf(carried_);
     if (!spot) {
         return;
     }
@@ -205,7 +229,7 @@ void BuyHand::retest(LotLife& lot, std::int16_t facing, bool turnToWalls) {
             facing = fit->facing;
         }
     }
-    place(lot, *spot, point_ ? lot.handSpotAt(point_->point, point_->storey, facing, LotLife::HandSnap::None) : *spot);
+    place(lot, *spot, point_ ? spotAt(lot, *point_, facing, LotLife::HandSnap::None) : *spot);
 }
 
 // The game runs this for every test: Pickup as the object leaves its spot, User Placement before the
@@ -217,10 +241,14 @@ void BuyHand::place(LotLife& lot, const LotLife::HandSpot& spot, const LotLife::
         inWorld_ = false;
     }
     if (lot.limitsRefuse(carried_, spot)) {
+        dropPlan();
         lot.handLeave(carried_, true);
         lot.handMove(carried_, shown);
         setBad(lot, ts2::sim::LotSimulation::PlaceRefusal{});
         return;
+    }
+    if (lotPlan_.show) {
+        planned_ = lotPlan_.show(carried_, spot);
     }
     // A fence post comes before a slot or the floor.
     if (const auto post = lot.handFencePostSpot(carried_, shown)) {
@@ -253,6 +281,9 @@ void BuyHand::place(LotLife& lot, const LotLife::HandSpot& spot, const LotLife::
         }
     }
     if (refusal) {
+        if (planned_) {
+            lotPlan_.refused();
+        }
         lot.handLeave(carried_, true);
         inWorld_ = false;
         lot.handMove(carried_, shown);
@@ -416,6 +447,7 @@ void BuyHand::cancel(LotLife& lot) {
         release(lot);
         return;
     }
+    dropPlan();
     unswap(lot);
     if (buying_ != 0 || (takingOut_ && dropOnCancel_)) {
         // The hand lets the item go, then the delete takes it from its spot, each running Placement
@@ -475,6 +507,7 @@ std::optional<std::int32_t> BuyHand::sell(LotLife& lot) {
         cancel(lot);
         return std::nullopt;
     }
+    dropPlan();
     unswap(lot);
     const auto to = lot.handSpotOf(carried_);
     if (from_) {
@@ -635,6 +668,9 @@ void BuyHand::recordHeld(const Change& change, bool stands) {
     if (liftedShaft_) {
         recordWalls(*liftedShaft_, 0);
         liftedShaft_.reset();
+    }
+    if (std::exchange(planned_, false)) {
+        recordWalls(lotPlan_.keep(), 0);
     }
     record(change);
     if (const auto built = stands && shaft_ ? shaft_(change.object, true) : std::nullopt) {
@@ -873,9 +909,10 @@ void BuyHand::moved(LotLife& lot, const FloorPoint& at) {
         return;
     }
     point_ = at;
-    const std::int16_t facing = lot.handFacing(carried_);
-    const LotLife::HandSpot spot = lot.handSpotAt(at.point, at.storey, facing, snapping(lot));
-    const LotLife::HandSpot raw = lot.handSpotAt(at.point, at.storey, facing, LotLife::HandSnap::None);
+    const auto road = roadFacing();
+    const std::int16_t facing = road.value_or(lot.handFacing(carried_));
+    const LotLife::HandSpot spot = spotAt(lot, at, facing, snapping(lot));
+    const LotLife::HandSpot raw = spotAt(lot, at, facing, LotLife::HandSnap::None);
     // The object is tested again only when its snapped spot changes. An object that stands on fence
     // posts snaps to the nearest tile corner.
     std::array<float, 3> key{spot.x, spot.y, static_cast<float>(spot.storey)};
@@ -883,7 +920,7 @@ void BuyHand::moved(LotLife& lot, const FloorPoint& at) {
         key = {std::floor(raw.x + 0.5f), std::floor(raw.y + 0.5f), static_cast<float>(raw.storey)};
     }
     const bool newSpot = lastSpot_ != key;
-    if (newSpot && lot.handTurnsToWalls(carried_)) {
+    if (newSpot && !road && lot.handTurnsToWalls(carried_)) {
         lastSpot_ = key;
         retest(lot, facing, true);
         return;
