@@ -73,19 +73,68 @@ std::unique_ptr<std::istream> openShared(const std::filesystem::path& path) {
 }
 #endif
 
-// The bytes of files deleted during play (Package::keepBytes).
+// Reads bytes several streams share, as those of a large package would fill the memory if each had its own.
+class SharedBytesStream : public std::istream {
+public:
+    explicit SharedBytesStream(std::shared_ptr<const std::string> bytes) : std::istream(nullptr), buffer_(std::move(bytes)) { rdbuf(&buffer_); }
+
+private:
+    class Buffer : public std::streambuf {
+    public:
+        explicit Buffer(std::shared_ptr<const std::string> bytes) : bytes_(std::move(bytes)) {
+            char* start = const_cast<char*>(bytes_->data());
+            setg(start, start, start + bytes_->size());
+        }
+
+    protected:
+        pos_type seekoff(off_type offset, std::ios_base::seekdir from, std::ios_base::openmode) override {
+            const off_type size = egptr() - eback();
+            const off_type to = offset + (from == std::ios_base::beg ? 0 : from == std::ios_base::cur ? gptr() - eback() : size);
+            if (to < 0 || to > size) {
+                return pos_type(off_type(-1));
+            }
+            setg(eback(), eback() + to, egptr());
+            return pos_type(to);
+        }
+        pos_type seekpos(pos_type to, std::ios_base::openmode mode) override { return seekoff(off_type(to), std::ios_base::beg, mode); }
+
+    private:
+        std::shared_ptr<const std::string> bytes_;
+    };
+    Buffer buffer_;
+};
+
 struct KeptFiles {
+    struct Bytes {
+        std::uint64_t number;
+        std::shared_ptr<const std::string> bytes;
+    };
+    struct File {
+        std::vector<Bytes> copies;
+        bool openedSince = false;
+    };
     std::mutex lock;
-    std::map<std::filesystem::path, std::string> bytes;
+    std::uint64_t count = 0;
+    std::map<std::filesystem::path, File> files;
 };
 KeptFiles& keptFiles() {
     static KeptFiles files;
     return files;
 }
 
+std::uint64_t noteOpened(const std::filesystem::path& path) {
+    KeptFiles& kept = keptFiles();
+    const std::lock_guard lock(kept.lock);
+    if (const auto file = kept.files.find(path); file != kept.files.end()) {
+        file->second.openedSince = true;
+    }
+    return kept.count;
+}
+
 } // namespace
 
 Package::Package(const std::filesystem::path& path) : path_(path) {
+    keptBefore_ = noteOpened(path);
     stream_ = openFile();
     fileSize_ = std::filesystem::file_size(files::longPath(path));
     load();
@@ -99,7 +148,9 @@ Package::Package(std::span<const std::uint8_t> bytes)
     load();
 }
 
-Package::Package(const std::filesystem::path& path, std::uintmax_t fileSize) : path_(path), fileSize_(fileSize) {}
+Package::Package(const std::filesystem::path& path, std::uintmax_t fileSize) : path_(path), fileSize_(fileSize) {
+    noteOpened(path);
+}
 
 Header Package::readHeaderOnly(const std::filesystem::path& path) {
     Package package(path, std::filesystem::file_size(files::longPath(path)));
@@ -114,17 +165,38 @@ void Package::close() {
 }
 
 void Package::keepBytes(const std::filesystem::path& path) {
+    KeptFiles& kept = keptFiles();
+    {
+        const std::lock_guard lock(kept.lock);
+        if (const auto file = kept.files.find(path); file != kept.files.end() && !file->second.openedSince) {
+            return;
+        }
+    }
     const std::ifstream file(files::longPath(path), std::ios::binary);
     std::ostringstream bytes;
     if (!file || !(bytes << file.rdbuf())) {
         fail("cannot read " + path.string());
     }
-    KeptFiles& kept = keptFiles();
     const std::lock_guard lock(kept.lock);
-    kept.bytes.insert_or_assign(path, std::move(bytes).str());
+    KeptFiles::File& keptFile = kept.files[path];
+    keptFile.copies.push_back({++kept.count, std::make_shared<const std::string>(std::move(bytes).str())});
+    keptFile.openedSince = false;
 }
 
 std::unique_ptr<std::istream> Package::openFile() const {
+    {
+        // A given index names no time, so its file is known by its size.
+        KeptFiles& kept = keptFiles();
+        const std::lock_guard lock(kept.lock);
+        if (const auto file = kept.files.find(path_); file != kept.files.end()) {
+            const auto was = std::ranges::find_if(file->second.copies, [&](const KeptFiles::Bytes& b) {
+                return keptBefore_ ? b.number > *keptBefore_ : b.bytes->size() == fileSize_;
+            });
+            if (was != file->second.copies.end()) {
+                return std::make_unique<SharedBytesStream>(was->bytes);
+            }
+        }
+    }
 #ifdef _WIN32
     if (auto file = openShared(path_)) {
         return file;
@@ -136,8 +208,8 @@ std::unique_ptr<std::istream> Package::openFile() const {
 #endif
     KeptFiles& kept = keptFiles();
     const std::lock_guard lock(kept.lock);
-    if (const auto it = kept.bytes.find(path_); it != kept.bytes.end()) {
-        return std::make_unique<std::istringstream>(it->second, std::ios::binary);
+    if (const auto file = kept.files.find(path_); file != kept.files.end()) {
+        return std::make_unique<SharedBytesStream>(file->second.copies.back().bytes);
     }
     fail("cannot open " + path_.string());
 }

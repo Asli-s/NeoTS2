@@ -2,6 +2,8 @@
 
 #include "formats/long_path.hpp"
 #include "formats/qfs.hpp"
+#include "formats/str.hpp"
+#include "paths/names.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -130,6 +132,31 @@ std::string escaped(std::string_view text) {
     return out;
 }
 
+std::string cdata(std::string_view text) {
+    std::string out;
+    for (const char c : text) {
+        if (static_cast<unsigned char>(c) < 0x20 && c != '\t' && c != '\n' && c != '\r') {
+            continue;
+        }
+        if (c == '>' && out.ends_with("]]")) {
+            out += "]]><![CDATA[";
+        }
+        out += c;
+    }
+    return out;
+}
+
+// CON, NUL, COM1 and so on, whatever follows the first dot.
+bool deviceName(std::string_view name) {
+    std::string base(name.substr(0, name.find('.')));
+    while (!base.empty() && base.back() == ' ') {
+        base.pop_back();
+    }
+    std::transform(base.begin(), base.end(), base.begin(), [](unsigned char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
+    const bool numbered = base.size() == 4 && (base.starts_with("com") || base.starts_with("lpt")) && base[3] >= '0' && base[3] <= '9';
+    return numbered || base == "con" || base == "prn" || base == "aux" || base == "nul";
+}
+
 } // namespace
 
 void Checksum::add(std::span<const std::uint8_t> bytes) {
@@ -175,24 +202,29 @@ Identity identify(const dbpf::PackageImage& package) {
     });
 }
 
-std::vector<std::uint8_t> header(std::span<const PackedFile> files) {
-    std::string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Sims2Package type=\"Lot\">\n  <ArchiveVersion>1</ArchiveVersion>\n  <GameVersion>";
-    for (std::size_t i = 0; i < kPacks.size(); ++i) {
-        xml += std::format("{}{}.{}.{}", i == 0 ? "" : ",", kPackNames, kPacks[i].first, kPacks[i].second);
+std::vector<std::uint8_t> header(std::span<const PackedFile> files, PackKind kind) {
+    std::string xml = std::format("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Sims2Package type=\"{}\">\n  <ArchiveVersion>1</ArchiveVersion>\n",
+                                  kind == PackKind::Lot ? "Lot" : "Sim");
+    if (kind == PackKind::Lot) {
+        xml += "  <GameVersion>";
+        for (std::size_t i = 0; i < kPacks.size(); ++i) {
+            xml += std::format("{}{}.{}.{}", i == 0 ? "" : ",", kPackNames, kPacks[i].first, kPacks[i].second);
+        }
+        xml += "</GameVersion>\n";
     }
-    xml += std::format("</GameVersion>\n  <CodeVersion>{}</CodeVersion>\n", kCodeVersion);
+    xml += std::format("  <CodeVersion>{}</CodeVersion>\n", kCodeVersion);
     std::uint64_t offset = 0;
     for (const PackedFile& file : files) {
         xml += std::format("  <PackagedFile>\n    <Name>{}</Name>\n    <Length>{}</Length>\n    <Type>{}</Type>\n    <Identifiers>\n"
                            "      <Crc>{}</Crc>\n      <Guid>{}</Guid>\n      <Version>{}</Version>\n    </Identifiers>\n"
-                           "    <Offset>{}</Offset>\n    <DisplayName><![CDATA[]]></DisplayName>\n    <Description><![CDATA[]]></Description>\n  </PackagedFile>\n",
-                           escaped(file.name), file.size, file.type, file.identity.checksum, file.identity.checksum, file.identity.version, offset);
+                           "    <Offset>{}</Offset>\n    <DisplayName><![CDATA[]]></DisplayName>\n    <Description><![CDATA[{}]]></Description>\n  </PackagedFile>\n",
+                           escaped(file.name), file.size, file.type, file.identity.checksum, file.identity.checksum, file.identity.version, offset, cdata(file.description));
         offset += file.size;
     }
     xml += "</Sims2Package>";
     const std::uint64_t start = kSignature.size() + 4 + xml.size();
     if (start + offset > 0xFFFFFFFFu) {
-        throw std::runtime_error("the lot and its content are over 4 GB");
+        throw std::runtime_error("the packages are over 4 GB");
     }
     std::vector<std::uint8_t> out(kSignature.begin(), kSignature.end());
     for (int i = 0; i < 4; ++i) {
@@ -202,7 +234,7 @@ std::vector<std::uint8_t> header(std::span<const PackedFile> files) {
     return out;
 }
 
-void write(const std::filesystem::path& target, std::span<const PackedFile> files) {
+void write(const std::filesystem::path& target, std::span<const PackedFile> files, PackKind kind) {
     const std::filesystem::path longTarget = files::longPath(target);
     if (std::filesystem::exists(longTarget)) {
         throw std::runtime_error("the file is there already");
@@ -215,7 +247,7 @@ void write(const std::filesystem::path& target, std::span<const PackedFile> file
                 throw std::runtime_error("the file can't be written");
             }
         };
-        put(header(files));
+        put(header(files, kind));
         std::vector<std::uint8_t> buffer(1 << 20);
         for (const PackedFile& file : files) {
             if (file.source.empty()) {
@@ -245,6 +277,24 @@ void write(const std::filesystem::path& target, std::span<const PackedFile> file
         std::filesystem::remove(longTarget, ignored);
         throw;
     }
+}
+
+std::filesystem::path newFile(const std::filesystem::path& folder, std::string name, const char* unnamed) {
+    for (char& c : name) {
+        if (static_cast<unsigned char>(c) < 0x20 || std::string_view("<>:\"/\\|?*").find(c) != std::string_view::npos) {
+            c = '_';
+        }
+    }
+    if (deviceName(name)) {
+        name.insert(0, "_");
+    }
+    const bool usable = !name.empty() && str::asUtf8(name) == name;
+    const std::filesystem::path stem = folder / (usable ? paths::pathFromUtf8(name).value_or(unnamed) : std::filesystem::path(unnamed));
+    auto target = std::filesystem::path(stem) += ".Sims2Pack";
+    for (int n = 1; std::filesystem::exists(files::longPath(target)); ++n) {
+        target = std::filesystem::path(stem) += std::format("_{}.Sims2Pack", n);
+    }
+    return target;
 }
 
 } // namespace ts2::sims2pack

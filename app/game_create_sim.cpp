@@ -272,7 +272,15 @@ void Game::createSimEvent(const pf::Event& e) {
     }
     const auto [ux, uy] = toUi(x, y);
     const bool turning = createSim_->dragX.has_value();
-    if (createSim_->familyTree.isOpen()) {
+    if (createSim_->packageBreed.isOpen()) {
+        if (!quitBox_.isOpen()) {
+            answerCreateSimPackageBreed(createSim_->packageBreed.event(e, ux, uy));
+        }
+    } else if (createSim_->collections.windowOpen()) {
+        if (!createSimAsk_.isOpen() && !quitBox_.isOpen()) {
+            createSim_->collections.event(e, ux, uy);
+        }
+    } else if (createSim_->familyTree.isOpen()) {
         if (createSim_->familyTree.mouseEvent(screen_, e, ux, uy)) {
             return;
         }
@@ -414,6 +422,14 @@ void Game::createSimClicked(int window) {
     }
     if (const auto button = createSimAsk_.clicked(screen_, window)) {
         answerCreateSimAsk(*button == kYesButton);
+        return;
+    }
+    if (createSim_->packageBreed.isOpen()) {
+        answerCreateSimPackageBreed(createSim_->packageBreed.clicked(window));
+        return;
+    }
+    if (createSim_->collections.windowOpen()) {
+        createSimCollectionWindowClicked(window);
         return;
     }
     if (createSimMessage_.isOpen()) {

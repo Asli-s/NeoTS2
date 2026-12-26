@@ -1,5 +1,6 @@
 // What the lot card's buttons do to its lot: Rename Lot and Package Lot.
 #include "game.hpp"
+#include "game_shared.hpp"
 
 #include "content/downloads.hpp"
 #include "content/neighborhood.hpp"
@@ -7,6 +8,7 @@
 #include "formats/dbpf_writer.hpp"
 #include "formats/image.hpp"
 #include "formats/png_encode.hpp"
+#include "formats/sims2pack.hpp"
 #include "diag/log.hpp"
 #include "formats/long_path.hpp"
 #include "formats/str.hpp"
@@ -27,43 +29,12 @@ namespace app {
 
 namespace {
 
-constexpr std::uint32_t kNeighborhoodText = 0x7F3A262A, kUiText = 0x7FA7DC7C;  // leakcheck: ok
+constexpr std::uint32_t kUiText = 0x7FA7DC7C;
 constexpr std::uint32_t kNameTakenText = 0x00820008, kNameTakenTitle = 0x00820009;  // string ids, leakcheck: ok
 constexpr std::uint32_t kOkText = 0x008E0001, kOkButton = 2;                        // a string id, leakcheck: ok
 // Neighborhood text 0x86: "...packaged into the file %s located in the %s directory." with the file's
 // name, then its folder.
 constexpr std::uint32_t kPackagedText = 0x0086003A, kNotPackagedText = 0x0086003B, kPackagedTitle = 0x00860039;  // leakcheck: ok
-
-// CON, NUL, COM1 and so on, whatever follows the first dot.
-bool deviceName(std::string_view name) {
-    std::string base(name.substr(0, name.find('.')));
-    while (!base.empty() && base.back() == ' ') {
-        base.pop_back();
-    }
-    std::transform(base.begin(), base.end(), base.begin(), [](unsigned char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
-    const bool numbered = base.size() == 4 && (base.starts_with("com") || base.starts_with("lpt")) && base[3] >= '0' && base[3] <= '9';
-    return numbered || base == "con" || base == "prn" || base == "aux" || base == "nul";
-}
-
-// The file a lot is packed to: its name, then name_1, name_2 and so on when a file there has it.
-// Characters Windows takes in no file name become "_", and a device name gets one in front. An empty
-// name or one that isn't UTF-8 becomes "Lot".
-std::filesystem::path packTarget(const std::filesystem::path& folder, std::string name) {
-    for (char& c : name) {
-        if (static_cast<unsigned char>(c) < 0x20 || std::string_view("<>:\"/\\|?*").find(c) != std::string_view::npos) {
-            c = '_';
-        }
-    }
-    if (deviceName(name)) {
-        name.insert(0, "_");
-    }
-    const std::filesystem::path stem = folder / (name.empty() ? std::filesystem::path("Lot") : ts2::paths::pathFromUtf8(name).value_or("Lot"));
-    auto target = std::filesystem::path(stem) += ".Sims2Pack";
-    for (int n = 1; std::filesystem::exists(ts2::files::longPath(target)); ++n) {
-        target = std::filesystem::path(stem) += std::format("_{}.Sims2Pack", n);
-    }
-    return target;
-}
 
 struct HouseholdParts {
     HouseholdParts(const std::filesystem::path& hoodFolder, const std::filesystem::path& install, std::uint32_t family)
@@ -224,7 +195,7 @@ void Game::answerPackageLot(app::PackageLotDialog::Answer answer) {
                 household.emplace(hoodFolder, install, family);
             }
             std::filesystem::create_directories(ts2::files::longPath(folder));
-            const auto target = packTarget(folder, hood.lots.at(id).own.name);
+            const auto target = ts2::sims2pack::newFile(folder, hood.lots.at(id).own.name, "Lot");
             const std::size_t packages =
                 ts2::sim::packageLot(lotFile, hood, package, id, language, downloads, household ? &household->source : nullptr, target, *stop);
             ts2::diag::info(std::format("packaged lot {} with {} packages of custom content", id, packages));
@@ -244,14 +215,7 @@ void Game::finishPackagingLot() {
     if (!done.problem.empty()) {
         ts2::diag::error("the lot could not be packaged: " + done.problem);
     } else {
-        std::size_t from = 0;
-        for (const auto& part : {done.file.filename(), done.file.parent_path()}) {
-            if (const auto at = message.find("%s", from); at != std::string::npos) {
-                const std::string text = ts2::paths::utf8Text(part);
-                message.replace(at, 2, text);
-                from = at + text.size();
-            }
-        }
+        message = packagedMessage(std::move(message), done.file);
     }
     hoodMessage_.open(screen_, uiWidth_, uiHeight_, data_.text(kNeighborhoodText, kPackagedTitle), message, {{kOkButton, data_.text(kUiText, kOkText)}}, nullptr);
 }

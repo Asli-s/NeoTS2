@@ -3,6 +3,7 @@
 #include "content/downloads.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
+#include "formats/long_path.hpp"
 #include "formats/reference_list.hpp"
 #include "formats/str.hpp"
 #include "scene/age_data.hpp"
@@ -15,6 +16,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <format>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -33,37 +36,72 @@ constexpr std::uint32_t kCollectionEntry = 0x0C560F39, kResourceList = 0xAC50676
 constexpr std::uint32_t kThisPackage = 0xFFFFFFFF;
 constexpr std::size_t kMostFiles = 10000;
 
-std::optional<std::vector<scenegraph::Link>> resourceList(dbpf::Package& package, std::uint32_t instance) {
-    const auto& entries = package.entries();
-    const auto it = std::find_if(entries.begin(), entries.end(),
-                                 [&](const dbpf::IndexEntry& e) { return e.key.type == kResourceList && e.key.instance == instance; });
-    return it != entries.end() ? std::optional(reflist::parse(package.read(*it))) : std::nullopt;
+class BreedResources {
+public:
+    explicit BreedResources(const dbpf::Package& package) {
+        for (const dbpf::IndexEntry& e : package.entries()) {
+            const bool isNames = e.key.type == kNames && e.key.instance == kBreedNameTable, isAgeData = e.key.type == kAgeData;
+            if (!isNames && !isAgeData && e.key.type != kResourceList) {
+                continue;
+            }
+            byGroup_.try_emplace(dbpf::ResourceKey{e.key.type, e.key.group, e.key.instance, 0}, &e);
+            anyGroup_.try_emplace(dbpf::ResourceKey{e.key.type, 0, e.key.instance, 0}, &e);
+            nameTables_ += isNames ? 1 : 0;
+            ageData_ += isAgeData ? 1 : 0;
+        }
+    }
+
+    // The resource with this type and instance. A merged package can have several, and the one in `group` wins.
+    const dbpf::IndexEntry* find(std::uint32_t type, std::uint32_t group, std::uint32_t instance) const {
+        const auto* own = in(byGroup_, type, group, instance);
+        return own != nullptr ? own : in(anyGroup_, type, 0, instance);
+    }
+
+    const dbpf::IndexEntry* names(const std::filesystem::path& file, std::uint32_t group) const {
+        const auto* own = in(byGroup_, kNames, group, kBreedNameTable);
+        if (own == nullptr && content::packageNameGroup(file) == group) {
+            own = in(byGroup_, kNames, kThisPackage, kBreedNameTable);
+        }
+        return own == nullptr && nameTables_ == 1 && ageData_ == 1 ? in(anyGroup_, kNames, 0, kBreedNameTable) : own;
+    }
+
+private:
+    using Entries = std::unordered_map<dbpf::ResourceKey, const dbpf::IndexEntry*, dbpf::ResourceKeyHash>;
+    static const dbpf::IndexEntry* in(const Entries& entries, std::uint32_t type, std::uint32_t group, std::uint32_t instance) {
+        const auto found = entries.find(dbpf::ResourceKey{type, group, instance, 0});
+        return found != entries.end() ? found->second : nullptr;
+    }
+
+    Entries byGroup_, anyGroup_;
+    std::size_t nameTables_ = 0, ageData_ = 0;
+};
+
+std::optional<std::vector<scenegraph::Link>> resourceList(dbpf::Package& package, const BreedResources& resources, const dbpf::ResourceKey& of) {
+    const auto* entry = resources.find(kResourceList, of.group, of.instance);
+    return entry != nullptr ? std::optional(reflist::parse(package.read(*entry))) : std::nullopt;
 }
 
-// Calls `use` with the collection entry of each breed or coat `listedIn` holds and the entry of its age
+bool sameCollection(const scenegraph::Link& a, const scenegraph::Link& b) {
+    return a.type == b.type && a.group == b.group && a.instance == b.instance;
+}
+
+// Calls `use` with the collection each breed or coat is in, its collection entry and the entry of its age
 // data, until it returns true.
 template <typename Use>
-void eachBreed(dbpf::Package& package, const scenegraph::Link& listedIn, Use use) {
-    const auto& entries = package.entries();
-    for (const dbpf::IndexEntry& e : entries) {
+void eachBreed(dbpf::Package& package, const BreedResources& resources, Use use) {
+    for (const dbpf::IndexEntry& e : package.entries()) {
         if (e.key.type != kCollectionEntry) {
             continue;
         }
-        const auto links = resourceList(package, e.key.instance);
+        const auto links = resourceList(package, resources, e.key);
         const auto entry = propset::parse(package.read(e));
         const std::uint32_t collection = propset::number(entry, "binidx"), object = propset::number(entry, "objectidx");
         if (!links || collection >= links->size() || object >= links->size()) {
             continue;
         }
-        const scenegraph::Link& in = (*links)[collection];
-        if (in.type != listedIn.type || in.group != listedIn.group || in.instance != listedIn.instance) {
-            continue;
-        }
         const scenegraph::Link& what = (*links)[object];
-        const auto data = std::find_if(entries.begin(), entries.end(), [&](const dbpf::IndexEntry& r) {
-            return r.key.type == kAgeData && what.type == kAgeData && r.key.instance == what.instance;
-        });
-        if (data != entries.end() && use(entry, *data)) {
+        const auto* data = what.type == kAgeData ? resources.find(kAgeData, what.group, what.instance) : nullptr;
+        if (data != nullptr && use((*links)[collection], entry, *data)) {
             return;
         }
     }
@@ -107,9 +145,28 @@ std::vector<Breed> readBreedsOf(const std::filesystem::path& file, const Wearer&
         if (!look || !properties || !fits(*properties, wearer)) {
             return false;
         }
-        return breed.has_value();
+        const auto* skeleton = find(*properties, "skeletonkeyidx");
+        const std::uint32_t at = skeleton != nullptr ? skeleton->word : 0;
+        if (at >= look->size()) {
+            return false;
+        }
+        const auto* product = find(*properties, "product");
+        const auto* creator = find(*properties, "creatorid");
+        Breed& breed = breeds.emplace_back();
+        breed.file = file;
+        breed.skeleton = (*look)[at];
+        breed.id = data.key.instance;
+        breed.group = data.key.group == kThisPackage ? content::packageNameGroup(file) : data.key.group;
+        breed.creator = creator != nullptr ? creator->text : std::string();
+        breed.product = product != nullptr && !madeByPlayer(breed.creator) ? product->word : 0;
+        breed.custom = madeByPlayer(breed.creator) || (product != nullptr && product->word == 0);
+        breed.name = breedName(package, resources, file, breed.group);
+        breed.sortIndex = sortIndexOf(entry);
+        breed.collection = listedIn;
+        breed.ageData = std::move(*properties);
+        return false;
     });
-    return breed;
+    return breeds;
 }
 
 std::vector<std::filesystem::path> breedFiles(const std::filesystem::path& folder) {
@@ -135,9 +192,12 @@ std::vector<Breed> readListed(std::span<const std::filesystem::path> files, cons
     std::vector<Breed> breeds;
     for (const auto& file : files) {
         try {
-            dbpf::Package package{file};
-            if (auto breed = readBreed(package, wearer, listedIn)) {
-                breeds.push_back(std::move(*breed));
+            for (Breed& breed : readBreedsOf(file, wearer, listedIn)) {
+                if (const auto same = std::ranges::find(breeds, breedKey(breed), breedKey); same != breeds.end()) {
+                    *same = std::move(breed);
+                } else {
+                    breeds.push_back(std::move(breed));
+                }
             }
         } catch (const std::exception&) {
             continue;
@@ -147,12 +207,61 @@ std::vector<Breed> readListed(std::span<const std::filesystem::path> files, cons
     return breeds;
 }
 
-std::vector<Breed> withoutPlaces(std::vector<SortedBreed> sorted) {
-    std::vector<Breed> out;
-    for (auto& s : sorted) {
-        out.push_back(std::move(s.breed));
+bool installedWhereRead(const std::filesystem::path& user, const std::filesystem::path& file) {
+    const auto inUser = file.lexically_relative(user);
+    if (inUser.empty()) {
+        return false;
     }
-    return out;
+    std::string first = diag::utf8(*inUser.begin());
+    std::ranges::transform(first, first.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+    return first == "downloads" || (first == "savedsims" && std::distance(inUser.begin(), inUser.end()) == 2);
+}
+
+struct Installed {
+    bool breeds = false, coats = false;
+};
+
+// What each installed package holds. Those of custom Sims have age data too, so each is opened once to tell
+// them apart.
+struct InstalledPackages {
+    std::mutex lock;
+    std::map<std::filesystem::path, Installed> byFile;
+};
+InstalledPackages& installedPackages() {
+    static InstalledPackages packages;
+    return packages;
+}
+
+Installed whatIsIn(const std::filesystem::path& file) try {
+    dbpf::Package package{file};
+    Installed holds;
+    eachBreed(package, BreedResources(package), [&](const scenegraph::Link& collection, const auto&, const dbpf::IndexEntry&) {
+        holds.breeds = holds.breeds || sameCollection(collection, kBreedCollection);
+        holds.coats = holds.coats || sameCollection(collection, kCoatCollection);
+        return holds.breeds && holds.coats;
+    });
+    return holds;
+} catch (const std::exception&) {
+    return {};
+}
+
+std::vector<std::filesystem::path> installedBreeds(const std::filesystem::path& user, const scenegraph::Link& listedIn) {
+    std::vector<std::filesystem::path> files;
+    InstalledPackages& packages = installedPackages();
+    const std::lock_guard lock(packages.lock);
+    for (auto& file : content::downloadsWith(kAgeData)) {
+        if (!installedWhereRead(user, file)) {
+            continue;
+        }
+        const auto [found, isNew] = packages.byFile.try_emplace(file);
+        if (isNew) {
+            found->second = whatIsIn(file);
+        }
+        if (listedIn.group == kCoatCollection.group ? found->second.coats : found->second.breeds) {
+            files.push_back(std::move(file));
+        }
+    }
+    return files;
 }
 
 } // namespace
@@ -249,7 +358,9 @@ std::vector<Breed> readCoats(const std::filesystem::path& folder, const Wearer& 
 
 std::int32_t nextBreedSortIndex(const std::filesystem::path& folder, const scenegraph::Link& collection) {
     std::int64_t next = 0;
-    for (const auto& file : breedFiles(folder)) {
+    auto files = breedFiles(folder);
+    std::ranges::move(installedBreeds(folder.parent_path(), collection), std::back_inserter(files));
+    for (const auto& file : files) {
         try {
             dbpf::Package package{file};
             eachBreed(package, BreedResources(package), [&](const scenegraph::Link& in, const auto& entry, const dbpf::IndexEntry& data) {

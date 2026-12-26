@@ -322,10 +322,19 @@ bool deleteDownload(const fs::path& package) {
         return false;
     }
     diag::info("downloads: deleted " + diag::utf8(package.filename()));
+    {
+        const std::lock_guard lock(sharedLock());
+        std::erase(written(), package);
+    }
     const std::lock_guard lock(choice().lock);
     choice().deleted.insert(package);
     choice().outOfDate = true;
     return true;
+}
+
+void downloadChanged() {
+    const std::lock_guard lock(choice().lock);
+    choice().outOfDate = true;
 }
 
 bool downloadDeleted(const fs::path& package) {
@@ -343,6 +352,36 @@ void addWrittenDownload(const fs::path& package) {
     if (std::ranges::find(written(), package) == written().end()) {
         written().push_back(package);
     }
+}
+
+namespace {
+
+// Call with sharedLock held.
+std::shared_ptr<const ResourceIndex::SharedPackages> madeShared() {
+    if (!sharedPackages()) {
+        auto made = std::make_shared<ResourceIndex::SharedPackages>();
+        for (IndexedPackage& package : chosen()) {
+            if (package.usable) {
+                made->add(package.path, package.size, package.entries, packageNameGroup(package.path));
+            }
+            std::vector<dbpf::IndexEntry>{}.swap(package.entries);
+        }
+        sharedPackages() = std::move(made);
+    }
+    return sharedPackages();
+}
+
+} // namespace
+
+std::vector<fs::path> downloadsWith(std::uint32_t type) {
+    std::shared_ptr<const ResourceIndex::SharedPackages> packages;
+    {
+        const std::lock_guard lock(sharedLock());
+        packages = madeShared();
+    }
+    std::vector<fs::path> found = packages->packagesWith(type);
+    std::erase_if(found, downloadDeleted);
+    return found;
 }
 
 std::size_t addDownloads(ResourceIndex& index) {
@@ -366,17 +405,7 @@ std::size_t addDownloads(ResourceIndex& index) {
     std::shared_ptr<const ResourceIndex::SharedPackages> packages;
     {
         const std::lock_guard lock(sharedLock());
-        if (!sharedPackages()) {
-            auto made = std::make_shared<ResourceIndex::SharedPackages>();
-            for (IndexedPackage& package : chosen()) {
-                if (package.usable) {
-                    made->add(package.path, package.size, package.entries, packageNameGroup(package.path));
-                }
-                std::vector<dbpf::IndexEntry>{}.swap(package.entries);
-            }
-            sharedPackages() = std::move(made);
-        }
-        packages = sharedPackages();
+        packages = madeShared();
         changed = written();
     }
     const std::size_t added = packages->packageCount();

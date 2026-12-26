@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <istream>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -58,8 +59,6 @@ public:
     // A package whose index is already known. It holds no entries, and touches the file only when
     // read with an entry from that index.
     Package(const std::filesystem::path& path, std::uintmax_t fileSize);
-    // Keeps the bytes of a file about to be deleted, for packages whose index is already known. Throws
-    // when it can't be read.
     static void keepBytes(const std::filesystem::path& path);
     // Only the header of the package at `path`, far quicker than reading its index. It throws as
     // opening the package would for a header that is broken.
@@ -89,6 +88,7 @@ private:
     std::filesystem::path path_;
     std::unique_ptr<std::istream> stream_;
     std::uintmax_t fileSize_ = 0;
+    std::optional<std::uint64_t> keptBefore_;
     Header header_;
     std::vector<IndexEntry> entries_;
     bool appleDouble_ = false;

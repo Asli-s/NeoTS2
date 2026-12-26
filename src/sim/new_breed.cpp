@@ -1,10 +1,15 @@
 #include "sim/new_breed.hpp"
 
+#include "content/downloads.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/long_path.hpp"
 #include "formats/propset.hpp"
 #include "formats/reference_list.hpp"
+#include "formats/sims2pack.hpp"
 #include "formats/str.hpp"
+#include "paths/names.hpp"
+#include "scene/catalog_bins.hpp"
 #include "sim/pet_file.hpp"
 
 #include <algorithm>

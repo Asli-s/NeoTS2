@@ -9,6 +9,7 @@
 #include "scene/portrait.hpp"
 #include "scene/newborn_face.hpp"
 #include "scene/newborn_face_shape.hpp"
+#include "scene/pet_breeds.hpp"
 #include "sim/new_breed.hpp"
 #include "content/downloads.hpp"
 
@@ -231,6 +232,13 @@ void LotLife::loadMadePet(std::int16_t neighbor) {
 
 void LotLife::loadSimsInBackground(const std::filesystem::path& install, const std::filesystem::path& petBreeds) {
     petBreeds_ = petBreeds;
+    installedBreeds_ = std::async(std::launch::async, [user = petBreeds.parent_path()] {
+        try {
+            ts2::scene::pet::findInstalledBreeds(user);
+        } catch (const std::exception& e) {
+            ts2::diag::warning(std::string("installed breeds can't be looked for: ") + e.what());
+        }
+    });
     simLoader_ = std::make_unique<SimLoader>(install);
     sim_->world().setCharacterLoad([this](std::int16_t neighbor) -> std::optional<bool> {
         const auto file = sim_->characterFile(neighbor);

@@ -87,12 +87,17 @@ public:
         // Later packages override earlier ones. Resources in group 0xFFFFFFFF are filed under `localGroup`.
         void add(const std::filesystem::path& path, std::uintmax_t fileSize, std::span<const dbpf::IndexEntry> entries, std::uint32_t localGroup);
         std::size_t packageCount() const { return paths_.size(); }
+        std::vector<std::filesystem::path> packagesWith(std::uint32_t type) const;
 
     private:
         friend class ResourceIndex;
         std::vector<std::filesystem::path> paths_;
         std::vector<std::uintmax_t> sizes_;
         std::vector<Resource> resources_;
+        struct Overridden {
+            std::uint32_t type = 0, package = 0;
+        };
+        std::vector<Overridden> overridden_;
         KeyTable byKey_;
         Stats stats_;
     };

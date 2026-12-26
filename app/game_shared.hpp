@@ -4,6 +4,7 @@
 #include "diag/log.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "formats/image.hpp"
+#include "paths/names.hpp"
 #include "platform/platform.hpp"
 
 #include <cmath>
@@ -50,6 +51,18 @@ inline ts2::dbpf::PackageImage readPackage(const std::filesystem::path& file) {
         throw std::runtime_error("a package could not be read");
     }
     return ts2::dbpf::readImage(bytes);
+}
+
+inline std::string packagedMessage(std::string text, const std::filesystem::path& file) {
+    std::size_t from = 0;
+    for (const auto& part : {file.filename(), file.parent_path()}) {
+        if (const auto at = text.find("%s", from); at != std::string::npos) {
+            const std::string name = ts2::paths::utf8Text(part);
+            text.replace(at, 2, name);
+            from = at + name.size();
+        }
+    }
+    return text;
 }
 
 inline ts2::render::Vec3 screenRay(const ts2::render::Camera& c, int width, int height, float mx, float my) {

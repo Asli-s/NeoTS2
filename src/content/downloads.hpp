@@ -31,6 +31,8 @@ void useDownloads(const std::vector<std::filesystem::path>& packages);
 // written or changed since they were read.
 void addWrittenDownload(const std::filesystem::path& package);
 
+void downloadChanged();
+
 // Deletes the file of a package of Downloads for good and leaves it out of every later addDownloads.
 // Indexes that hold it already go on reading its resources from memory, as something on the lot may
 // use them. False, with nothing changed, for a file that isn't one of the chosen packages or that
@@ -39,6 +41,8 @@ bool deleteDownload(const std::filesystem::path& package);
 
 // Whether deleteDownload deleted this package.
 [[nodiscard]] bool downloadDeleted(const std::filesystem::path& package);
+
+[[nodiscard]] std::vector<std::filesystem::path> downloadsWith(std::uint32_t type);
 
 // A number that changes whenever other packages are chosen, never 0.
 [[nodiscard]] std::uint64_t downloadsChoice();

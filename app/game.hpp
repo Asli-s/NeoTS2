@@ -114,6 +114,7 @@
 #include "imposter_baker.hpp"
 #include "decoration_tool.hpp"
 #include "move_lot_tool.hpp"
+#include "package_breed_dialog.hpp"
 #include "package_lot_dialog.hpp"
 #include "lot_wall_rebuild.hpp"
 #include "place_lot_dialog.hpp"
@@ -2143,6 +2144,9 @@ private:
         ts2::sim::CreateSimEvents events;
         app::TurnOnDialog turnOns;
         app::CreateSimFamilyTree familyTree;
+        app::CreateSimCollections collections;
+        app::PackageBreedDialog packageBreed;
+        std::filesystem::path breedToPackage;
         std::size_t turnOnSlot = 0;  // the slot it chooses for
         ts2::sim::MadeSimProblem problem = ts2::sim::MadeSimProblem::None;  // what the open message asks to put right
         bool petNameAsked = false;

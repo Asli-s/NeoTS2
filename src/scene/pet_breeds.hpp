@@ -1,5 +1,6 @@
 #pragma once
 
+#include "formats/dbpf.hpp"
 #include "formats/propset.hpp"
 #include "formats/scenegraph.hpp"
 #include "scene/pet_parts.hpp"
@@ -32,6 +33,21 @@ struct Breed {
 };
 
 std::vector<Breed> readBreeds(const std::filesystem::path& folder, const Wearer& wearer);
+
+// The same breeds with those installed in the user folder's Downloads and SavedSims, `folder` being the
+// user folder's own PetBreeds. They are kept until one of their files changes, as reading them opens every
+// file. The list lasts until the next call. Only for the main thread.
+const std::vector<Breed>& keptBreeds(const std::filesystem::path& folder, const Wearer& wearer);
+
+std::vector<Breed> collectionBreeds(std::span<const Breed> breeds, const BuyCollection& collection);
+
+scenegraph::Link breedKey(const Breed& breed);
+
+std::string breedTag(const Breed& breed);
+
+void findInstalledBreeds(const std::filesystem::path& user);
+
+const Breed* randomBreed(std::span<const Breed> breeds, const Wearer& wearer, OutfitRandom& random);
 
 // The coats of the user folder's PetCoats folder for a pet of this age, gender and species, as the coat
 // bin sorts them. Only the ones in the game's own coat collection count.

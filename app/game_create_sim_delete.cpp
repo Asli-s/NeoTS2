@@ -102,6 +102,9 @@ void Game::dropCreateSimParts(const std::vector<ts2::scene::CatalogPart>& gone) 
         lotLife_->remakeSim(lot_, member.sim.object);
         member.portraitDue = true;
     }
+    if (editing.now.pet) {
+        return;
+    }
     editing.history.changeAll([&](CreateSim::SimState& state) { state.look.dropParts(gone, catalog, clothing); });
     if (const std::uint32_t changed = drop(editing.sim, editing.now.look)) {
         redrawCreateSimSim(changed);

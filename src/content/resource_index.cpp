@@ -132,6 +132,7 @@ void ResourceIndex::SharedPackages::add(const std::filesystem::path& path, std::
         }
         ++stats_.entriesSeen;
         if (const std::size_t at = byKey_.find(entry.key, resources_); at != KeyTable::kNone) {
+            overridden_.push_back({entry.key.type, static_cast<std::uint32_t>(resources_[at].package & ~kSharedPackage)});
             resources_[at] = {entry, package};
             ++stats_.overridden;
         } else {
@@ -141,6 +142,28 @@ void ResourceIndex::SharedPackages::add(const std::filesystem::path& path, std::
     }
     paths_.push_back(path);
     sizes_.push_back(fileSize);
+}
+
+std::vector<std::filesystem::path> ResourceIndex::SharedPackages::packagesWith(std::uint32_t type) const {
+    std::vector<std::size_t> packages;
+    for (const Resource& resource : resources_) {
+        if (resource.entry.key.type == type) {
+            packages.push_back(resource.package & ~kSharedPackage);
+        }
+    }
+    for (const Overridden& resource : overridden_) {
+        if (resource.type == type) {
+            packages.push_back(resource.package);
+        }
+    }
+    std::ranges::sort(packages);
+    packages.erase(std::ranges::unique(packages).begin(), packages.end());
+    std::vector<std::filesystem::path> paths;
+    paths.reserve(packages.size());
+    for (const std::size_t package : packages) {
+        paths.push_back(paths_[package]);
+    }
+    return paths;
 }
 
 bool ResourceIndex::addPackage(const std::filesystem::path& path,

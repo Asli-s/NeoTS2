@@ -74,6 +74,8 @@
 #include "scene/sims.hpp"
 #include "formats/propset.hpp"
 #include "formats/reference_list.hpp"
+#include "content/downloads.hpp"
+#include "content/resource_index.hpp"
 #include "formats/sims2pack.hpp"
 #include "sim/lot_pack_household.hpp"
 #include "sim/house_move.hpp"
@@ -2743,6 +2745,16 @@ void aLotIsPackedAsTheGameDoes() {
         threw = true;
     }
     CHECK(threw && !std::filesystem::exists(target));
+
+    files.resize(1);
+    files[0].description = "a ]]> b\x01\nc";
+    const auto simHeader = pack::header(files, pack::PackKind::Sim);
+    const std::string sim(simHeader.begin(), simHeader.end());
+    CHECK(sim.find("<Sims2Package type=\"Sim\">") != std::string::npos && sim.find("GameVersion") == std::string::npos);
+    CHECK(sim.find("<![CDATA[a ]]]]><![CDATA[> b\nc]]>") != std::string::npos);
+    const auto name = [&](const char* typed) { return pack::newFile(target.parent_path(), typed, "temp").filename().string(); };
+    CHECK(name("..\\a/b:c?") == ".._a_b_c_.Sims2Pack" && name("") == "temp.Sims2Pack" && name("con.x") == "_con.x.Sims2Pack");
+    CHECK(name("\xFF") == "temp.Sims2Pack");
 }
 
 void groupsOfSimsAreKept() {

@@ -42,12 +42,19 @@ struct PackedFile {
     std::vector<std::uint8_t> bytes;  // empty when it is read from `source`
     std::filesystem::path source;
     std::uint64_t size = 0;
+    std::string description{};
 };
 
-// The file up to its first package. Throws when the packages don't fit in the 4 GB its offsets name.
-std::vector<std::uint8_t> header(std::span<const PackedFile> files);
+enum class PackKind { Lot, Sim };
 
-// Writes a Sims2Pack of type "Lot" to a new file. Throws when it can't, and then leaves no file.
-void write(const std::filesystem::path& target, std::span<const PackedFile> files);
+// The file up to its first package. Throws when the packages don't fit in the 4 GB its offsets name.
+std::vector<std::uint8_t> header(std::span<const PackedFile> files, PackKind kind = PackKind::Lot);
+
+void write(const std::filesystem::path& target, std::span<const PackedFile> files, PackKind kind = PackKind::Lot);
+
+// The file in `folder` for a pack of this name: the name, then name_1, name_2 and so on when a file there
+// has it. Characters Windows takes in no file name become "_", and a device name gets one in front. An
+// empty name or one that isn't UTF-8 becomes `unnamed`.
+std::filesystem::path newFile(const std::filesystem::path& folder, std::string name, const char* unnamed);
 
 } // namespace ts2::sims2pack
