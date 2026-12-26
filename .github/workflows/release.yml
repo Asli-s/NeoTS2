@@ -271,6 +271,14 @@ jobs:
           cmake -S . -B build-macos -DCMAKE_BUILD_TYPE=Release -DNEOTS2_RELEASE=ON \
               "-DSDL3_DIR=$RUNNER_TEMP/deps/sdl3/lib/cmake/SDL3" "-Dfreetype_DIR=$RUNNER_TEMP/deps/freetype/lib/cmake/freetype"
           cmake --build build-macos --target neots2 neots2-launcher vm_tests --parallel 3
+      # The game compiles these when it starts, so without this a mistake would only show on a player's Mac.
+      - name: Compile the Metal shaders
+        run: |
+          for shader in build-macos/shaders/*.msl; do
+              cp "$shader" "$RUNNER_TEMP/shader.metal"
+              echo "$shader"
+              xcrun -sdk macosx metal -std=macos-metal2.3 -c "$RUNNER_TEMP/shader.metal" -o "$RUNNER_TEMP/shader.air"
+          done
       - name: Test
         run: build-macos/vm_tests
       - name: Package
