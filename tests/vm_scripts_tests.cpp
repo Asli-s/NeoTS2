@@ -606,10 +606,11 @@ void scriptsSubscribeToMessages() {
     CHECK(scriptRaisesError(world, [&] { return vm.run(fridge, 0x1001); }));
     CHECK(scriptRaisesError(world, [&] { return vm.run(fridge, 0x1002); }));
 
+    const auto id = fridge.id;
     world.remove(fridge);
     CHECK(subscriptions.size() == 2);
     world.purge();
-    CHECK(subscriptions.size() == 0 && subscriptions.treeOf(kGameSaving, fridge.id) == nullptr);
+    CHECK(subscriptions.size() == 0 && subscriptions.treeOf(kGameSaving, id) == nullptr);
 }
 
 std::vector<std::int16_t> hearing(const ts2::sim::MessageSubscriptions& subscriptions, std::uint32_t message) {
