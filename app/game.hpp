@@ -1061,7 +1061,8 @@ private:
     std::function<std::vector<ts2::xobj::Effect>(std::int16_t)> runningEffectsOf();
     // Saves the lot with the game's "Saving Lot" box shown, then tells `after` why the save failed
     // (empty when it didn't). The save waits for a frame drawn with the box, so the box is seen.
-    void saveLotShown(std::function<void(const std::string& problem)> after);
+    // `leaving` says the lot is left after it, which the lot's objects are told.
+    void saveLotShown(std::function<void(const std::string& problem)> after, bool leaving = true);
     // Runs a save saveLotShown asked for once its box has been drawn.
     void runShownSave();
     // Where a Sim or an object is drawn on the lot, for its saved scene record (see TypeOwners::drawnPlace).

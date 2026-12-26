@@ -239,6 +239,8 @@ public:
     // nothing could be made, as when the archive is missing.
     std::int16_t objectFromToken(std::uint32_t guid, std::uint32_t archive, std::span<const std::int16_t> params);
 
+    void sendMessage(std::uint32_t message, const World::MessageValues& values);
+
     // Takes an object off the lot as Remove Object Instance does. It is deleted as the tick or load ends.
     void removeObject(SimObject& object);
 

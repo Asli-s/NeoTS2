@@ -597,17 +597,91 @@ void scriptsSubscribeToMessages() {
     CHECK(vm.run(fridge, 0x1000).outcome == Outcome::True);
     const auto& subscriptions = world.messageSubscriptions();
     CHECK(subscriptions.size() == 2);
-    const auto* saving = subscriptions.subscribers(kGameSaving);
-    CHECK(saving != nullptr && saving->size() == 1 && saving->at(fridge.id) == "CT - Run On Save");
-    const auto* season = subscriptions.subscribers(kSeasonChanged);
-    CHECK(season != nullptr && season->at(fridge.id) == "CT - Update TVs");
+    const auto* saving = subscriptions.treeOf(kGameSaving, fridge.id);
+    CHECK(saving != nullptr && *saving == "CT - Run On Save");
+    const auto* season = subscriptions.treeOf(kSeasonChanged, fridge.id);
+    CHECK(season != nullptr && *season == "CT - Update TVs");
     CHECK(scriptRaisesError(world, [&] { return vm.run(fridge, 0x1001); }));
     CHECK(scriptRaisesError(world, [&] { return vm.run(fridge, 0x1002); }));
 
     world.remove(fridge);
     CHECK(subscriptions.size() == 2);
     world.purge();
-    CHECK(subscriptions.size() == 0 && subscriptions.subscribers(kGameSaving) == nullptr);
+    CHECK(subscriptions.size() == 0 && subscriptions.treeOf(kGameSaving, fridge.id) == nullptr);
+}
+
+std::vector<std::int16_t> hearing(const ts2::sim::MessageSubscriptions& subscriptions, std::uint32_t message) {
+    std::vector<std::int16_t> ids;
+    for (auto at = subscriptions.next(message, std::nullopt); at; at = subscriptions.next(message, at)) {
+        ids.push_back(at->object);
+    }
+    return ids;
+}
+
+void messagesReachObjectsInTheGamesOrder() {
+    ts2::sim::MessageSubscriptions subscriptions;
+    for (const int id : {288, 823, 251, 453, 333, 661, 828, 665}) {
+        CHECK(subscriptions.subscribe(1, static_cast<std::int16_t>(id), "CT - Mode Changed"));
+    }
+    CHECK((hearing(subscriptions, 1) == std::vector<std::int16_t>{823, 828, 251, 453, 661, 665, 288, 333}));
+    for (const int id : {90, 476, 90}) {
+        CHECK(subscriptions.subscribe(2, static_cast<std::int16_t>(id), "CT - Mode Changed"));
+    }
+    CHECK((hearing(subscriptions, 2) == std::vector<std::int16_t>{476, 90}));
+    for (std::int16_t id = 1; id <= 193; ++id) {
+        CHECK(subscriptions.subscribe(3, id, "CT - Mode Changed"));
+    }
+    CHECK(hearing(subscriptions, 3).front() == 193);
+    CHECK(subscriptions.subscribe(3, 390, "CT - Mode Changed"));
+    const auto grown = hearing(subscriptions, 3);
+    CHECK(grown.size() == 194 && grown[0] == 390 && grown[1] == 1 && grown.back() == 193);
+}
+
+Behavior heardAs(const char* name, Behavior tree) {
+    tree.name = name;
+    return tree;
+}
+
+void messagesRunTheTreesOfTheirNames() {
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+    code.add(kObjectGroup, 0x1000, heardAs("CT - Hear", bhav({expr(owner::kTemp, 0, op::kAssign, owner::kParam, 0, 1, F),
+                                                             expr(owner::kTemp, 1, op::kAssign, owner::kParam, 1, T, F)}, 4)));
+    code.add(ts2::sim::kGlobalGroup, 0x0100, heardAs("CT - Hear All", bhav({expr(owner::kTemp, 2, op::kAssign, owner::kParam, 0, T, F)}, 4)));
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Post", "nMessaging.PostMessage(5, 70000, true, \"text\")")});
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Post"});
+    Instruction post;
+    post.opcode = 0x007E;
+    post.operands[0] = 0x30;
+    post.operands[1] = 0x01;
+    post.operands[2] = 1;
+    post.operands[4] = 0x01;
+    post.trueTarget = T;
+    post.falseTarget = F;
+    code.add(kObjectGroup, 0x1001, bhav({post}));
+
+    ts2::sim::World world;
+    world.setScripts(runtime);
+    auto& first = world.create(kObjectGroup, typed(kFridgeGuid));
+    auto& gone = world.create(kObjectGroup, typed(kFridgeGuid));
+    auto& last = world.create(kObjectGroup, typed(kFridgeGuid));
+    auto& messages = world.messageSubscriptions();
+    messages.subscribe(5, first.id, "CT - Hear");
+    messages.subscribe(5, gone.id, "CT - Hear");
+    messages.subscribe(5, last.id, "CT - Hear All");
+    messages.subscribe(6, first.id, "CT - No Such Tree");
+    world.remove(gone);
+    Vm vm(code, {}, &world);
+    vm.sendMessage(5, {3, 4, 0, 0});
+    CHECK(first.thread.temps[0] == 3 && first.thread.temps[1] == 4 && last.thread.temps[2] == 3);
+    vm.sendMessage(6, {9, 9, 0, 0});
+    CHECK(first.thread.temps[0] == 3 && !first.failedRun);
+
+    CHECK(vm.run(first, 0x1001).outcome == Outcome::True);
+    const auto posted = world.takePostedMessages();
+    CHECK((posted.size() == 1 && posted[0].first == 5 && posted[0].second == std::array<std::int16_t, 4>{4464, 1, 0, 0}));
+    CHECK(world.takePostedMessages().empty());
 }
 
 // The subscription limits: a full table takes no new subscriber, but still renames one, and a long
@@ -619,11 +693,30 @@ void messageSubscriptionsAreBounded() {
         CHECK(subscriptions.subscribe(static_cast<std::uint32_t>(i), 1, "CT - Tree"));
     }
     CHECK(!subscriptions.subscribe(0xFFFFFFFF, 1, "CT - Tree"));
-    CHECK(subscriptions.subscribers(0xFFFFFFFF) == nullptr);
+    CHECK(!subscriptions.next(0xFFFFFFFF, std::nullopt));
     CHECK(subscriptions.subscribe(0, 1, std::string(1000, 'x')));
-    CHECK(subscriptions.subscribers(0)->at(1).size() == MessageSubscriptions::kMaxNameLength);
+    CHECK(subscriptions.treeOf(0, 1)->size() == MessageSubscriptions::kMaxNameLength);
     subscriptions.dropObject(1);
     CHECK(subscriptions.size() == 0 && subscriptions.subscribe(0xFFFFFFFF, 1, "CT - Tree"));
+}
+
+void messagesOfOneGroupAreFoundAtOnce() {
+    ts2::sim::HashOrdered<int> map;
+    map.add(1, 10);
+    map.add(194, 20);
+    CHECK(map.find(1)->second.second == 10 && map.find(194)->second.second == 20 && map.entries().begin()->second.first == 194);
+    map.erase(map.find(194));
+    CHECK(map.find(194) == map.entries().end() && map.find(1)->second.second == 10);
+
+    constexpr std::uint32_t kGroups = 49157, kMessages = 60000;
+    ts2::sim::MessageSubscriptions subscriptions;
+    for (std::uint32_t i = 0; i < kMessages; ++i) {
+        CHECK(subscriptions.subscribe(i * kGroups, 1, "CT - Tree"));
+    }
+    CHECK(subscriptions.size() == kMessages && subscriptions.treeOf(0, 1) != nullptr);
+    CHECK(subscriptions.treeOf((kMessages - 1) * kGroups, 1) != nullptr && subscriptions.treeOf(kMessages * kGroups, 1) == nullptr);
+    subscriptions.dropObject(1);
+    CHECK(subscriptions.size() == 0 && subscriptions.treeOf(0, 1) == nullptr);
 }
 
 Instruction manageInventory(std::uint8_t inventory, std::uint8_t op, std::uint8_t byte9,
@@ -3982,6 +4075,9 @@ std::vector<Test> vmScriptTests() {
         {"definition fields as scripts number them", definitionFieldsAsScriptsNumberThem},
         {"scripts subscribe objects to messages", scriptsSubscribeToMessages},
         {"message subscriptions are bounded", messageSubscriptionsAreBounded},
+        {"messages of one group are found at once", messagesOfOneGroupAreFoundAtOnce},
+        {"messages reach objects in the game's order", messagesReachObjectsInTheGamesOrder},
+        {"messages run the trees of their names", messagesRunTheTreesOfTheirNames},
         {"inventory scripts use saved tokens", inventoryScriptsUseSavedTokens},
         {"Manage Inventory changes tokens", manageInventoryChangesTokens},
         {"Lua primitive runs descriptions", luaScriptPrimitiveRunsDescriptions},

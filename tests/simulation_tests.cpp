@@ -6124,7 +6124,11 @@ void objectMapRecordFollowsTheLotsObjects() {
     loaded.waits.assign(8, 0);
     loaded.waits[static_cast<std::size_t>(goneId) - 1] = 0x0009FFFE;
     loaded.waits[static_cast<std::size_t>(keptId) - 1] = 0x0002FFFE;  // kept, since it isn't sleeping
-    loaded.buildBuyBlockers = {7};
+    loaded.buildBuyBlockers = {goneId};
+    loaded.subscriptions = {{0xAA, {{goneId, "CT - Old"}}}};
+    world.messageSubscriptions().subscribe(0xAA, kept.id, "CT - Listen");
+    world.messageSubscriptions().subscribe(0xBB, gone.id, "CT - Old");
+    world.blockBuildBuy(kept.id);
     world.remove(gone);
     world.purge();
     const ts2::objm::MapRecord saved = ts2::sim::objectMapRecord(loaded, types, world);
@@ -6132,7 +6136,9 @@ void objectMapRecordFollowsTheLotsObjects() {
     CHECK(saved.waits[static_cast<std::size_t>(goneId) - 1] == 0);
     CHECK(saved.waits[static_cast<std::size_t>(keptId) - 1] == 0x0002FFFE);
     CHECK(saved.waits[static_cast<std::size_t>(sleeperId) - 1] == 0x00010003);
-    CHECK(saved.waitsWithObject == 2 && saved.buildBuyBlockers == std::vector<std::int32_t>{7});
+    CHECK(saved.waitsWithObject == 2 && saved.buildBuyBlockers == std::vector<std::int32_t>{keptId});
+    CHECK(saved.subscriptions.size() == 1 && saved.subscriptions[0].message == 0xAA && saved.subscriptions[0].subscribers.size() == 1);
+    CHECK(saved.subscriptions[0].subscribers[0].object == keptId && saved.subscriptions[0].subscribers[0].tree == "CT - Listen");
 
     // The table grows to an object past its end, and an object new at a reused id starts as a new
     // object, not from the entry the gone object left.

@@ -4062,12 +4062,18 @@ void objectMapRecordsWriteBack() {
     const ObjectMap parsed = parse(bytes);
     CHECK(parsed.version == kWrittenVersion && parsed.typeIndexByObject.at(1) == 2 && parsed.typeIndexByObject.at(7) == 1);
     CHECK(parsed.waitTicks.size() == 7 && parsed.waitTicks[0] == 5 && parsed.waitTicks[2] == 9);
+    CHECK(parsed.buildBuyBlockers == map.buildBuyBlockers && parsed.subscriptions.size() == 2);
+    CHECK(parsed.subscriptions[0].message == 0xACFD5984 && parsed.subscriptions[0].subscribers[0].object == 3);
+    const ObjectMap short_ = parse(std::span(bytes).first(bytes.size() - 6));
+    CHECK(short_.order.size() == 3 && short_.waitTicks.size() == 7 && short_.subscriptions.empty() && short_.buildBuyBlockers.empty());
 
     auto broken = bytes;
     broken[68] = 0xD2;  // an older version that saves subscriptions reads the same
     CHECK(readMapRecord(broken) && readMapRecord(broken)->version == 0xD2 && !readMapRecord(broken)->upgraded);
-    broken[68] = 0xC0;  // a version between those seen without subscriptions and those with them
-    CHECK(!readMapRecord(broken));
+    broken[68] = 0xC4;
+    CHECK(readMapRecord(broken) && readMapRecord(broken)->subscriptions.size() == 2);
+    broken[68] = 0xC3;
+    CHECK(!readMapRecord(broken) && parse(broken).subscriptions.empty());
     broken = bytes;
     broken[64] = 1;  // the first word the game writes as 0
     CHECK(!readMapRecord(broken));

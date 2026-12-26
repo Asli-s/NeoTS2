@@ -213,7 +213,7 @@ void Game::lotAction(app::LotUi::Action action) {
                 if (!problem.empty()) {
                     ts2::diag::error("the lot could not be saved: " + problem);
                 }
-            });
+            }, false);
         }
         return;
     }

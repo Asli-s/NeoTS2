@@ -46,6 +46,27 @@ void dropContentsOfLeftOut(const World& world, std::unordered_set<std::int32_t>&
     }
 }
 
+// Writes what the running lot's objects subscribed to and which of them keep build and buy mode
+// closed. Only an object the save lists counts, as the original crashes on a subscriber that isn't
+// there.
+void saveSubscriptions(objm::MapRecord& record, const World& world, const std::unordered_set<std::int32_t>& saved) {
+    record.subscriptions.clear();
+    for (const auto& [place, entry] : world.messageSubscriptions().all()) {
+        objm::Subscription out;
+        out.message = entry.first;
+        for (const auto& [subscriberPlace, subscriber] : entry.second.entries()) {
+            if (saved.contains(static_cast<std::int32_t>(subscriber.first))) {
+                out.subscribers.push_back({static_cast<std::int32_t>(subscriber.first), subscriber.second});
+            }
+        }
+        if (!out.subscribers.empty()) {
+            record.subscriptions.push_back(std::move(out));
+        }
+    }
+    record.buildBuyBlockers.clear();
+    std::ranges::copy_if(world.buildBuyBlockers(), std::back_inserter(record.buildBuyBlockers), [&](std::int16_t id) { return saved.contains(id); });
+}
+
 } // namespace
 
 objm::MapRecord objectMapRecord(const objm::MapRecord& loaded, const objt::ObjectTypeTable& types, const World& world,
@@ -126,26 +147,8 @@ objm::MapRecord objectMapRecord(const objm::MapRecord& loaded, const objt::Objec
     record.objects = std::move(added);
     record.waits = std::move(waits);
     record.waitsWithObject = waitsWithObject;
-    // A map read at the shipped version saved no subscriptions, so every one the lot holds now was
-    // made by its scripts since it loaded. Only an object the map lists keeps its subscriptions, as
-    // one left out of the save would leave a message naming an id with no object. The order the
-    // game lists them in is not known yet.
-    if (loaded.upgraded) {
-        record.subscriptions.clear();
-        for (const auto& [message, subscribers] : world.messageSubscriptions().all()) {
-            objm::Subscription out;
-            out.message = message;
-            for (const auto& [object, tree] : subscribers) {
-                if (saved.contains(object)) {
-                    out.subscribers.push_back({object, tree});
-                }
-            }
-            if (!out.subscribers.empty()) {
-                record.subscriptions.push_back(std::move(out));
-            }
-        }
-        record.upgraded = false;
-    }
+    saveSubscriptions(record, world, saved);
+    record.upgraded = false;
     return record;
 }
 

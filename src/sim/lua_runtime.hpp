@@ -52,6 +52,7 @@ struct ScriptCall {
     // type with GUID `codeGuid` (RunTreeWithGuid), or in its own for 0. 1 when it ends true, 0 when
     // false or not found, -1 when the engine can't run it and the script must stop.
     std::function<int(const std::string& name, std::int16_t stackObject, std::span<const std::int16_t> args, std::uint32_t codeGuid)> runTree;
+    std::function<void(std::uint32_t message, const std::array<std::int16_t, 4>& values)> sendMessage;
     // Restores the objects of the neighborhood's object archive with an id, running their Load
     // function with `params`, and gives the first one's id (0 for none).
     std::function<std::int16_t(std::uint32_t archive, std::span<const std::int16_t> params)> restoreArchive;

@@ -586,6 +586,24 @@ RoomMap lotRooms(const content::Lot& lot) {
 
 namespace {
 
+// The messages the objects wait for and the objects that keep build and buy mode closed. An id
+// without an object is left out: the original doesn't check a subscriber's and crashes on it.
+void restoreSubscriptions(const objm::ObjectMap& map, World& world) {
+    const auto objectOf = [&](std::int32_t id) { return id > 0 && id <= INT16_MAX ? world.find(static_cast<std::int16_t>(id)) : nullptr; };
+    for (const objm::Subscription& s : map.subscriptions) {
+        for (const objm::Subscriber& sub : s.subscribers) {
+            if (const SimObject* object = objectOf(sub.object)) {
+                world.messageSubscriptions().subscribe(s.message, object->id, sub.tree);
+            }
+        }
+    }
+    for (const std::int32_t id : map.buildBuyBlockers) {
+        if (const SimObject* object = objectOf(id)) {
+            world.blockBuildBuy(object->id);
+        }
+    }
+}
+
 // An object's use count (object data 0x3E) is how many of the Sims' saved runs are on it. A higher
 // count comes down to that, and one that comes down to 0 is noted for its reset.
 void freeUnusedObjects(const content::Lot& lot, World& world, LotWorldReport& report) {
@@ -717,6 +735,7 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
     refillForgottenSlots(world);
     freeUnusedObjects(lot, world, report);
     world.orderList(lot.objectMap.order);
+    restoreSubscriptions(lot.objectMap, world);
     // A step over portal whose id is now free or another type's is forgotten.
     world.nextAfter(0, [&](SimObject& o) {
         const SimObject* portal = o.stepOver != 0 ? world.find(o.stepOver) : nullptr;

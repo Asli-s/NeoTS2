@@ -862,6 +862,7 @@ public:
     void purge();
     // The removed objects purge() has yet to free, by id.
     std::vector<std::int16_t> removedIds() const;
+    const std::vector<std::int16_t>& newlyKept() const { return newlyKept_; }
     // The objects kept for their archive since the last call, whose delete runs On Delete now.
     std::vector<std::int16_t> takeNewlyKept() { return std::exchange(newlyKept_, {}); }
     // An object's use count (object data 0x3E) is how many Sims have it in their list of objects in
@@ -900,6 +901,7 @@ public:
         }
     }
     bool buildBuyBlocked() const { return !buildBuyBlockers_.empty(); }
+    const std::vector<std::int16_t>& buildBuyBlockers() const { return buildBuyBlockers_; }
 
     void askToShowLot() { showLotAsked_ = true; }
     bool takeShowLot() { return std::exchange(showLotAsked_, false); }
@@ -1038,6 +1040,18 @@ public:
     // The messages objects subscribed to. Deleted objects leave them when purge() frees them.
     MessageSubscriptions& messageSubscriptions() { return messageSubscriptions_; }
     const MessageSubscriptions& messageSubscriptions() const { return messageSubscriptions_; }
+    // A message for the objects that subscribed to it (see Vm::sendMessage), delivered as the next
+    // tick or paused pass starts. False when too many are waiting, which only a runaway script does.
+    using MessageValues = std::array<std::int16_t, 4>;
+    bool postMessage(std::uint32_t message, const MessageValues& values) {
+        constexpr std::size_t kMostWaiting = 4096;
+        if (postedMessages_.size() >= kMostWaiting) {
+            return false;
+        }
+        postedMessages_.emplace_back(message, values);
+        return true;
+    }
+    std::vector<std::pair<std::uint32_t, MessageValues>> takePostedMessages() { return std::exchange(postedMessages_, {}); }
 
     void setNeighborhood(std::shared_ptr<const SavedNeighborhood> hood) {
         hood_ = std::move(hood);
@@ -3432,6 +3446,7 @@ private:
     std::set<std::int16_t> addedNeighbors_;
     weather::Weather weather_;
     MessageSubscriptions messageSubscriptions_;
+    std::vector<std::pair<std::uint32_t, MessageValues>> postedMessages_;
     std::optional<std::int32_t> lotNumber_;
     std::optional<std::map<std::int16_t, std::int16_t>> roomLights_;  // set once a script changes one
     std::uint64_t roomLightsVersion_ = 0;

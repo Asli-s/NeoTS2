@@ -435,8 +435,15 @@ int getWeather(lua_State* L) {
 template <weather::Weather::Value V>
 int setWeather(lua_State* L) {
     const ScriptCall& c = call(L);
-    if (c.world) {
-        c.world->weather().values[V] = argInt(L, 2);
+    if (!c.world) {
+        return 0;
+    }
+    std::int32_t& value = c.world->weather().values[V];
+    const std::int32_t before = std::exchange(value, argInt(L, 2));
+    if constexpr (V == weather::Weather::kSeason) {
+        if (value != before && c.sendMessage) {
+            c.sendMessage(message::kSeasonChanged, {static_cast<std::int16_t>(value), static_cast<std::int16_t>(before), 0, 0});
+        }
     }
     return 0;
 }

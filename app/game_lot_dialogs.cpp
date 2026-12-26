@@ -1113,6 +1113,10 @@ void Game::updateTravel() {
     const auto choice = world.arrivalLots(to, static_cast<std::uint32_t>(static_cast<std::int32_t>(globals[kCurrentFamily])));
     const auto trip = world.tripEnded() ? std::nullopt : std::optional(world.lotTrip());
     ts2::diag::step(std::format("travel to lot {}", lot));
+    constexpr std::uint32_t kSavesFlag = 0x800;
+    if ((request->flags & kSavesFlag) != 0) {
+        lotLife_->simulation().tellSaving(request->flags, 0);
+    }
     if (const std::string problem = saveLot((request->flags & kSavedFlags) == kSavedFlags); !problem.empty()) {
         ts2::diag::error("the lot could not be saved: " + problem);
         return;

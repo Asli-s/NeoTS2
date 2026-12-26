@@ -11,7 +11,39 @@ namespace ts2::objm {
 
 namespace {
 constexpr std::uint32_t kMagic = 0x4F626A4D;
+constexpr std::uint32_t kFirstWithSubscriptions = 0xC4;
+
+std::vector<std::int32_t> readBlockers(BinaryReader& r) {
+    std::vector<std::int32_t> ids(r.u32Count(4));
+    for (std::int32_t& id : ids) {
+        id = r.i32();
+    }
+    return ids;
 }
+
+void readTail(BinaryReader& r, ObjectMap& map) {
+    if (r.remaining() == 0) {
+        return;
+    }
+    r.i32();
+    map.buildBuyBlockers = readBlockers(r);
+    r.u32();
+    r.varString();
+    if (map.version < kFirstWithSubscriptions) {
+        return;
+    }
+    // Each subscription takes at least its message and count, each subscriber 5 bytes.
+    map.subscriptions.resize(r.u32Count(8));
+    for (Subscription& s : map.subscriptions) {
+        s.message = r.u32();
+        s.subscribers.resize(r.u32Count(5));
+        for (Subscriber& sub : s.subscribers) {
+            sub.object = r.i32();
+            sub.tree = r.varString();
+        }
+    }
+}
+} // namespace
 
 ObjectMap parse(std::span<const std::uint8_t> data) {
     BinaryReader r(data);
@@ -42,6 +74,12 @@ ObjectMap parse(std::span<const std::uint8_t> data) {
         for (auto& ticks : map.waitTicks) {
             ticks = r.i16();
             r.u16();
+        }
+        try {
+            readTail(r, map);
+        } catch (const std::exception&) {
+            map.buildBuyBlockers.clear();
+            map.subscriptions.clear();
         }
     }
     return map;
@@ -120,13 +158,12 @@ std::optional<MapRecord> readMapRecord(std::span<const std::uint8_t> data) {
             return std::nullopt;
         }
         const std::uint32_t version = r.u32();
-        constexpr std::uint32_t kOldest = 0x94, kLastWithout = 0xBE, kFirstWith = 0xC5;
-        const bool known = version >= kOldest && version <= kWrittenVersion && (version <= kLastWithout || version >= kFirstWith);
-        if (!known || r.u32() != kMagic) {
+        constexpr std::uint32_t kOldest = 0x94;
+        if (version < kOldest || version > kWrittenVersion || r.u32() != kMagic) {
             return std::nullopt;
         }
         out.version = version;
-        out.upgraded = version <= kLastWithout;
+        out.upgraded = version < kFirstWithSubscriptions;
         out.objects.resize(r.u32Count(8));
         for (auto& [id, type] : out.objects) {
             id = r.i32();
@@ -137,10 +174,7 @@ std::optional<MapRecord> readMapRecord(std::span<const std::uint8_t> data) {
             wait = r.u32();
         }
         out.waitsWithObject = r.i32();
-        out.buildBuyBlockers.resize(r.u32Count(4));
-        for (std::int32_t& id : out.buildBuyBlockers) {
-            id = r.i32();
-        }
+        out.buildBuyBlockers = readBlockers(r);
         if (r.u32() != 0 || !readVarString(r, out.text)) {
             return std::nullopt;
         }

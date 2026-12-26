@@ -757,6 +757,7 @@ public:
     std::function<RunResult(SimObject& who, std::uint32_t codeGroup, std::uint16_t tree, std::int16_t stackObject,
                             std::span<const std::int16_t> args)>
         runOnObject;
+    std::function<void(std::uint32_t message, const World::MessageValues& values)> sendMessage;
     // Starts a newly created object (see Vm::startCreated). Set by the VM.
     std::function<void(SimObject& created, const ObjectType& type)> startCreated;
     // Starts the parts of a newly created multi-tile object (see Vm::startCreatedParts). Set by the VM.

@@ -116,6 +116,7 @@ public:
     // count their row again. Nothing runs when the mode stays the same.
     enum class Mode { Loading, Live, Buy, Build, Options, Rewards, CreateASim };
     void setMode(Mode mode);
+    void tellSaving(std::uint32_t flags, std::uint32_t screen);
     // Runs one pass while the game is paused, as the game does on each frame then: only objects that
     // run while paused (SimObject::runsWhilePaused) count their sleeps down or run, then their timers.
     // Neither clock moves.
@@ -402,8 +403,10 @@ private:
     void startLotShownScripts();
     bool askedToShow_ = false;
     bool cameraStarted_ = false;
+    std::optional<std::int32_t> loadedInSeason_;
     void runOnEveryObject(std::uint16_t entry);
     void writeMode();
+    void deliverPosted();
     FunctionRunner functionRunner();
     Mode mode_ = Mode::Loading;
     // As each game minute starts, every Sim's date or outing time left (person data 0xBD, in

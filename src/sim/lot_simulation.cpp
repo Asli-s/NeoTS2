@@ -479,7 +479,9 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         }
         classLoadedLot(world_, code_, vm_.globals);
         if (number) {
-            world_.weather() = content::lotWeather(lot, current ? current->seasons : nhoodid::NeighborhoodId{}.seasons, world_.lotIsHome());
+            const auto seasons = current ? current->seasons : nhoodid::NeighborhoodId{}.seasons;
+            world_.weather() = content::lotWeather(lot, seasons, world_.lotIsHome());
+            loadedInSeason_ = content::lotWeather(lot, seasons, true).values[weather::Weather::kSeason];
         } else {
             world_.weather() = loaded.weather.value_or(weather::Weather{});
         }
@@ -615,6 +617,10 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     }
     startObjects();
     clearAfterMoveOut();
+    const std::int32_t season = world_.weather().values[weather::Weather::kSeason];
+    if (loadedInSeason_ && *loadedInSeason_ != season) {
+        vm_.sendMessage(message::kSeasonChanged, {static_cast<std::int16_t>(season), static_cast<std::int16_t>(*loadedInSeason_), 0, 0});
+    }
     if (!saved.importSignatures.empty()) {
         imported_ = true;
         constexpr std::uint32_t kTemplateSignature = 2;
@@ -3065,6 +3071,7 @@ void LotSimulation::updateStepOvers() {
 
 void LotSimulation::tick() {
     diag::Timer timer("simulation tick");
+    deliverPosted();
     world_.advanceClock(kNormalTickMs);
     // Kept between ticks so it reuses its storage.
     thread_local std::vector<std::int16_t> ids;
@@ -3196,13 +3203,28 @@ void LotSimulation::setMode(Mode mode) {
     const auto live = [](Mode m) { return m == Mode::Live || m == Mode::CreateASim; };
     if (live(mode_)) {
         runOnEveryObject(kStopLiveMode);
+        vm_.sendMessage(message::kLiveModeChanged, {0, 0, 0, 0});
     }
     if (live(mode)) {
         runOnEveryObject(kStartLiveMode);
+        vm_.sendMessage(message::kLiveModeChanged, {1, 0, 0, 0});
     }
     mode_ = mode;
     world_.setLoadingLot(false);
     writeMode();
+    world_.postMessage(message::kScreenModeSet, {vm_.globals.at(global::kScreenMode), 0, 0, 0});
+}
+
+void LotSimulation::tellSaving(std::uint32_t flags, std::uint32_t screen) {
+    vm_.sendMessage(message::kGameSaving, {static_cast<std::int16_t>(flags), static_cast<std::int16_t>(screen), 0, 0});
+    freeRemoved();
+}
+
+// A message posted by one of the trees run here waits for the next time.
+void LotSimulation::deliverPosted() {
+    for (const auto& [message, values] : world_.takePostedMessages()) {
+        vm_.sendMessage(message, values);
+    }
 }
 
 void LotSimulation::writeMode() {
@@ -3235,6 +3257,7 @@ void LotSimulation::setLiveTool(bool on) {
 }
 
 void LotSimulation::pausedPass() {
+    deliverPosted();
     const std::int16_t last = world_.highestId();
     for (int i = 1; i <= last; ++i) {
         const auto id = static_cast<std::int16_t>(i);

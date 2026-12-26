@@ -647,7 +647,11 @@ std::function<std::vector<ts2::xobj::Effect>(std::int16_t)> Game::runningEffects
     };
 }
 
-void Game::saveLotShown(std::function<void(const std::string& problem)> after) {
+void Game::saveLotShown(std::function<void(const std::string& problem)> after, bool leaving) {
+    if (inLot_ && lotLife_) {
+        constexpr std::uint32_t kLeaveLotFlags = 0x3801, kLoadingScreen = 0x0CE5F8D7;
+        lotLife_->simulation().tellSaving(leaving ? kLeaveLotFlags : 0, leaving ? kLoadingScreen : 0);
+    }
     savingPopup_.open(screen_, uiWidth_, uiHeight_);
     afterShownSave_ = std::move(after);
     // This frame draws the box, the next one saves.

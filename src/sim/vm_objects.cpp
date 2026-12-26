@@ -2923,6 +2923,15 @@ bool Execution::luaScript(const bhav::Instruction& in, Frame& f) {
             return -1;
         }
     };
+    call.sendMessage = [this, &treeStop](std::uint32_t message, const std::array<std::int16_t, 4>& values) {
+        try {
+            if (sendMessage) {
+                sendMessage(message, values);
+            }
+        } catch (const Stop& stop) {
+            treeStop = stop;
+        }
+    };
     call.restoreArchive = [this, &treeStop](std::uint32_t archive, std::span<const std::int16_t> params) -> std::int16_t {
         try {
             return restoreArchive(archive, params);

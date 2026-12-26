@@ -24,19 +24,24 @@ int installedPacksOrStop(lua_State* L, std::uint32_t& mask) {
 
 // nMessaging.PostMessage(id, values...): the game builds a message from the id and up to four
 // booleans, numbers or one string (a second string is error 0x9B) and posts it to its message server.
-// Only the game's own (UI) listeners hear the messages scripts post, so here it has no effect.
+// The objects that subscribed to it hear it, and so do the game's own windows, which isn't done here.
 int postMessage(lua_State* L) {
-    argUnsigned(L, 1);
+    const std::uint32_t message = argUnsigned(L, 1);
+    World::MessageValues values{};
     constexpr int kMaxValues = 4;
     bool hasString = false;
     for (int i = 2; i <= std::min(lua_gettop(L), 1 + kMaxValues); ++i) {
         if (lua_type(L, i) != LUA_TSTRING) {
+            values[static_cast<std::size_t>(i - 2)] = lua_isboolean(L, i) ? static_cast<std::int16_t>(lua_toboolean(L, i)) : argShort(L, i);
             continue;
         }
         if (hasString) {
             return gameError(L, kErrorScriptCheck, "Trying to set more than one string value in message!");
         }
         hasString = true;
+    }
+    if (World* world = call(L).world; world != nullptr && !world->postMessage(message, values)) {
+        return scriptCheckError(L, "Too many messages.");
     }
     return 0;
 }
@@ -69,8 +74,7 @@ int invalidateSimThumbnail(lua_State* L) {
 
 // nMessaging.SubscribeMessage(object id, message id, tree name): the object's tree of that name is
 // to run when the message is posted. Subscribing again replaces the name. UnsubscribeMessage does
-// the same in the game, so a script that unsubscribes subscribes again. Nothing in the engine
-// delivers messages to subscribers yet.
+// the same in the game, so a script that unsubscribes subscribes again.
 int subscribeMessage(lua_State* L) {
     const std::int32_t id = argInt(L, 1);
     const auto message = static_cast<std::uint32_t>(argInt(L, 2));

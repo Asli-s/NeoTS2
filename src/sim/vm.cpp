@@ -722,6 +722,24 @@ std::int16_t newCharacterAge(int flag) {
     }
 }
 
+void Vm::sendMessage(std::uint32_t message, const World::MessageValues& values) {
+    if (world_ == nullptr) {
+        return;
+    }
+    const MessageSubscriptions& subscriptions = world_->messageSubscriptions();
+    for (auto at = subscriptions.next(message, std::nullopt); at; at = subscriptions.next(message, at)) {
+        SimObject* object = world_->find(at->object);
+        const auto tree = object != nullptr ? code_.treeNamed(object->group, at->tree) : std::nullopt;
+        if (!tree) {
+            continue;
+        }
+        const RunResult r = runOnObjectNow(*object, object->group, *tree, 0, values);
+        if ((object = world_->find(at->object)) != nullptr) {
+            noteFailure(*object, r);
+        }
+    }
+}
+
 void Vm::removeObject(SimObject& object) {
     if (world_ == nullptr || object.removed) {
         return;
@@ -1526,6 +1544,7 @@ void Vm::connect(Execution& ex, ThreadState& thread, SimObject* me) {
     ex.runNow = std::bind_front(&Vm::runNow, this);
     ex.runOnObject = [this](SimObject& who, std::uint32_t codeGroup, std::uint16_t tree, std::int16_t stackObject,
                             std::span<const std::int16_t> args) { return runOnTop(who.thread, &who, codeGroup, tree, stackObject, args); };
+    ex.sendMessage = std::bind_front(&Vm::sendMessage, this);
 }
 
 RunResult Vm::execute(ThreadState& thread, std::uint32_t objectGroup, SimObject* me,
