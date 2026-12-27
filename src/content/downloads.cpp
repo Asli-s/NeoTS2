@@ -88,6 +88,9 @@ void chooseWith(std::function<void()> read) {
 
 // `reader` was made before the packages were read, so what changes from then on is kept.
 void choose(std::vector<IndexedPackage> packages, std::shared_ptr<const dbpf::PackageReader> reader) {
+    if (packages.empty()) {
+        reader.reset();
+    }
     const std::lock_guard lock(sharedLock());
     chosen() = std::move(packages);
     sharedPackages().reset();
