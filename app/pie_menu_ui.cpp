@@ -140,6 +140,7 @@ void PieMenuUi::open(std::vector<ts2::sim::PieChoice> choices, int x, int y, int
     mouseY_ = y;
     levels_ = {Level{&top_, 0, x, y, nullptr, x, y}};
     show(levels_.back());
+    screen_.queueSound("ui_piemenu_primary");
 }
 
 void PieMenuUi::close() {
@@ -409,15 +410,25 @@ std::optional<ts2::sim::PieChoice> PieMenuUi::mouse(int x, int y, Mouse what) {
         const bool pressed = pressed_;
         pressed_ = false;
         if (pressed) {
+            const auto entry = item ? entryOf(*item) : std::nullopt;
+            if (dragged && !entry) {
+                break;
+            }
+            if (!overBack && !item) {
+                close();
+                break;
+            }
+            if (entry && (*levels_.back().nodes)[*entry].disabled) {
+                break;
+            }
+            screen_.queueSound("ui_piemenu_secondary");
             if (overBack) {
                 levels_.pop_back();
                 show(levels_.back());
-            } else if (!item) {
-                close();
-            } else if (const auto entry = entryOf(*item); !entry) {
+            } else if (!entry) {
                 levels_.back().first = page_.next;
                 show(levels_.back());
-            } else if (!(*levels_.back().nodes)[*entry].disabled) {
+            } else {
                 return choose(*item);
             }
         }
