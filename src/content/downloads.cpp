@@ -77,7 +77,10 @@ Choice& choice() {
     return current;
 }
 
+std::atomic<std::uint64_t> version = 1;
+
 void chooseWith(std::function<void()> read) {
+    ++version;
     {
         const std::lock_guard lock(choice().lock);
         ++choice().number;
@@ -347,12 +350,14 @@ bool deleteDownload(const fs::path& package) {
     const std::lock_guard lock(choice().lock);
     choice().deleted.insert(package);
     choice().outOfDate = true;
+    ++version;
     return true;
 }
 
 void downloadChanged() {
     const std::lock_guard lock(choice().lock);
     choice().outOfDate = true;
+    ++version;
 }
 
 bool downloadDeleted(const fs::path& package) {

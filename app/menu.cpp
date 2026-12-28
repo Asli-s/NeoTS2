@@ -1959,6 +1959,7 @@ void Game::run() {
     saveHoodCamera();
     waitForHoodCamera();
     gameWide_->save(options_.lock);
+    skinCatalogs_.stop();
 }
 
 void Game::takeWindowSize(bool force) {

@@ -662,7 +662,7 @@ std::string newbornBrowFamily(const BabyCatalog& catalog, const Newborn& baby) {
     return brow != nullptr ? text(brow->second, "family") : std::string();
 }
 
-BabyCatalog readBabyCatalog(const std::vector<std::filesystem::path>& skinPackages) {
+BabyCatalog readBabyCatalog(const std::vector<std::filesystem::path>& skinPackages, const std::atomic<bool>* stop) {
     BabyCatalog catalog;
     content::ResourceIndex index;
     for (const auto& path : skinPackages) {
@@ -675,7 +675,10 @@ BabyCatalog readBabyCatalog(const std::vector<std::filesystem::path>& skinPackag
     content::addDownloads(index);
     constexpr std::uint32_t kHairTone = 0x8C1580B5;
     for (const auto& r : index.resources()) {
-        if (r.entry.key.type != kPartProperties && r.entry.key.type != kTextureOverlay) {
+        if (stop != nullptr && *stop) {
+            break;
+        }
+        if (r.entry.key.type != kPartProperties && r.entry.key.type != kTextureOverlay && r.entry.key.type != kHairTone) {
             continue;
         }
         try {

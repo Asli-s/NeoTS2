@@ -956,7 +956,9 @@ void downloadedColoursListAndDelete() {
 
     CHECK(!ts2::content::deleteDownload(other) && fs::exists(other));
     CHECK(!ts2::content::deleteDownload(shipped) && fs::exists(shipped));
+    const auto version = ts2::content::downloadsVersion();
     CHECK(ts2::content::deleteDownload(red) && !fs::exists(red) && fs::exists(blue));
+    CHECK(ts2::content::downloadsVersion() != version);
     CHECK(ts2::content::downloadDeleted(red) && !ts2::content::downloadDeleted(blue));
     CHECK(!ts2::content::deleteDownload(red));
     const auto* held = index.find({kMaterialOverride, kGroup, 1, 0});

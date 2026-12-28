@@ -84,6 +84,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -664,6 +665,10 @@ int main(int argc, char** argv) {
                     loaded.sim->globals()[ts2::sim::global::kMinute] = static_cast<std::int16_t>(options.minute);
                     ts2::sim::updateTimeOfDay(loaded.sim->globals());
                 }
+                std::promise<std::shared_ptr<ts2::scene::Assets>> opened;
+                // Not freed here, as `assets` outlives every reader.
+                opened.set_value({std::shared_ptr<void>(), &assets});
+                loaded.catalogs = app::readSkinCatalogs(opened.get_future().share());
                 life = std::make_unique<app::LotLife>(std::move(loaded), assets);
             }
         }

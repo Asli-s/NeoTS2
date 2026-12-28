@@ -296,7 +296,8 @@ FaceSlider faceSlider(const scenegraph::Link& key, const std::map<std::string, s
 
 } // namespace
 
-OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packages, const std::vector<std::uint32_t>& packageProducts) {
+OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packages, const std::vector<std::uint32_t>& packageProducts,
+                                const std::atomic<bool>* stop) {
     content::ResourceIndex index;
     for (const auto& path : packages) {
         try {
@@ -320,6 +321,9 @@ OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packag
     };
     std::unordered_map<std::size_t, std::uint32_t> downloadOf;
     for (const auto& r : index.resources()) {
+        if (stop != nullptr && *stop) {
+            break;
+        }
         if (r.entry.key.type == kFaceSlider) {
             try {
                 catalog.faceSliders.push_back(faceSlider({r.entry.key.type, r.entry.key.group, r.entry.key.instance, r.entry.key.instanceHigh},

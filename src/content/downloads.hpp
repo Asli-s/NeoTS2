@@ -51,6 +51,13 @@ void allowCustomContent(bool allowed);
 // A number that changes whenever other packages are chosen, never 0.
 [[nodiscard]] std::uint64_t downloadsChoice();
 
+// Also changes when a package is written, changed or deleted, never 0.
+[[nodiscard]] std::uint64_t downloadsVersion();
+
+// Made from the names, sizes and times of the files. The neighborhoods' own packages, which every save changes,
+// aren't counted.
+[[nodiscard]] std::uint64_t downloadsStamp();
+
 // Adds the chosen packages after what `index` holds, so they override it. A package that can't be
 // read is left out, and logged when first read. Returns how many were added.
 std::size_t addDownloads(ResourceIndex& index);

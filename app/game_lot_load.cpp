@@ -145,8 +145,15 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
     }
     lotSimBuilding_ = std::async(std::launch::async, [install = install_, file, neighborhoodPackage, last = lastHoodId_, moveIn, trip = std::exchange(travelTrip_, std::nullopt),
                                                       stations = audio_ ? audio_->customStationNames() : std::vector<std::string>{},
-                                                      names = std::move(names), newLot = builtNewLot_]() mutable {
-        return app::loadSimulation(install, file, std::nullopt, last, moveIn, std::move(stations), trip, neighborhoodPackage, std::move(names), newLot);
+                                                      names = std::move(names), newLot = builtNewLot_, hoodSaved = hoodCameraSaved_,
+                                                      catalogs = skinCatalogs_.latest(assets_)]() mutable {
+        if (hoodSaved.valid()) {
+            hoodSaved.wait();
+        }
+        auto loaded = app::loadSimulation(install, file, std::nullopt, last, moveIn, std::move(stations), trip, neighborhoodPackage, std::move(names), newLot);
+        catalogs.wait();
+        loaded.catalogs = std::move(catalogs);
+        return loaded;
     });
     lotUi_.setObjectThumbnails(openFolder_.parent_path().parent_path() / "Thumbnails" / "ObjectThumbnails.package");
     const app::GameOptionsPanel::LotView lotViewOptions = lotUi_.gameOptions().lotView();
@@ -796,6 +803,7 @@ void Game::startLotLife() {
     }
     if (loaded && loaded->sim) {
         stepTaken_ = true;
+        ts2::diag::info(std::format("lot {}: its Sims are ready after {:.1f} s", enteredLot_, secondsSince(lotLoadStarted_)));
         lotLife_ = std::make_unique<app::LotLife>(std::move(*loaded), *assets_.get(), lotRouteModels_);
         lotLife_->loadSimsInBackground(install_, openFolder_.parent_path().parent_path() / "PetBreeds");
         lotLife_->setNeighborhoodFolder(openFolder_);

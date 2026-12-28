@@ -257,6 +257,7 @@ void Game::showNeighborhood(Built built) {
     highlightedLot_ = 0;
     renderer_.show(hoodShown());
     startHoodEffects();
+    skinCatalogs_.latest(assets_);
     hoodShownAt_ = ts2::platform::ticksNs();
     orbit_ = hood_.camera;
     hoodDrift_ = lotUi_.cameraOptions().flag(app::CameraOptionsPanel::kDrift, true) ? hood_.drift : std::nullopt;
@@ -269,7 +270,6 @@ void Game::showNeighborhood(Built built) {
     }
     hoodSea_ = hood_.realisticSea;
     hoodPonds_ = hood_.realisticPonds;
-    const std::int32_t hoodType = hood_.panel.hoodType;
     const bool subNeighborhood = openPackage_ != ts2::content::neighborhoodPackage(openFolder_);
     hoodUi_.open(openFolder_, openName_, std::move(hood_.panel), subNeighborhood && openHood_ < hoods_.size() ? hoods_[openHood_].name : std::string{});
     hoodUi_.cameraOptions().takeSettings(lotUi_.cameraOptions());

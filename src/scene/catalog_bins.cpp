@@ -166,10 +166,14 @@ std::string collectionName(content::ResourceIndex& index, const dbpf::ResourceKe
     return {};
 }
 
-void readBins(content::ResourceIndex& index, CatalogBins& bins, bool downloaded) {
+void readBins(content::ResourceIndex& index, const Places& places, CatalogBins& bins, bool downloaded, const std::function<bool(const dbpf::ResourceKey&)>& taken,
+              const std::atomic<bool>* stop) {
     constexpr std::uint32_t kBaseGame = 1, kUnknownProduct = 0xFFFF;
     auto& entries = bins.packages.emplace_back();
     for (const auto& r : index.resources()) {
+        if (stop != nullptr && *stop) {
+            break;
+        }
         const auto& key = r.entry.key;
         if (key.type != kCollection && key.type != kBinaryIndex && key.type != kAgeData && key.type != kNameList) {
             continue;
@@ -227,7 +231,7 @@ void readBins(content::ResourceIndex& index, CatalogBins& bins, bool downloaded)
 
 } // namespace
 
-CatalogBins readCatalogBins(const std::vector<std::filesystem::path>& packages) {
+CatalogBins readCatalogBins(const std::vector<std::filesystem::path>& packages, const std::atomic<bool>* stop) {
     CatalogBins bins;
     std::vector<std::filesystem::path> overriding;
     std::copy_if(packages.begin(), packages.end(), std::back_inserter(overriding),
@@ -247,12 +251,12 @@ CatalogBins readCatalogBins(const std::vector<std::filesystem::path>& packages) 
             diag::warnOnce(std::string("catalog bins: a package that can't be read is left out: ") + ex.what());
             continue;
         }
-        readBins(index, bins, false);
+        readBins(index, {&ofOverriding, &index, &all}, bins, false, [&](const dbpf::ResourceKey& key) { return last.isIn(place, path, key); }, stop);
     }
     // Custom content files its parts with binary indexes of its own, kept in its own packages.
     content::ResourceIndex downloads;
     if (content::addDownloads(downloads) > 0) {
-        readBins(downloads, bins, true);
+        readBins(downloads, {&downloads}, bins, true, [](const dbpf::ResourceKey&) { return true; }, stop);
     }
     return bins;
 }

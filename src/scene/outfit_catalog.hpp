@@ -4,6 +4,7 @@
 #include "formats/scenegraph.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -151,7 +152,7 @@ std::vector<std::uint32_t> skinCatalogProducts(const std::vector<content::Produc
 // Reads the catalog from those packages. With their product numbers, each part also gets its
 // product, else it is left at 0xFFFF. It can run on any thread. Setting `stop` ends it early.
 OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packages,
-                                const std::vector<std::uint32_t>& packageProducts = {});
+                                const std::vector<std::uint32_t>& packageProducts = {}, const std::atomic<bool>* stop = nullptr);
 
 // What the game asks the catalog for. Age, gender and species are flags, and a part needs a bit in
 // common with each (species 0 asks for any). A part with no category fits every category, and so

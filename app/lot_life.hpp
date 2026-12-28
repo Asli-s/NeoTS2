@@ -44,6 +44,7 @@
 #include "sim/stored_objects.hpp"
 #include "route_sources.hpp"
 #include "sim_loader.hpp"
+#include "skin_catalogs.hpp"
 #include "sim/sewn_outfit.hpp"
 #include "sim/shopping_cart.hpp"
 
@@ -1486,7 +1487,7 @@ private:
     std::vector<std::size_t> freeInstances_;       // instances of removed created objects, for reuse
     std::vector<std::size_t> freeSimInstances_;    // instances of removed Sims, for the next Sim drawn
     std::map<std::int16_t, std::vector<std::size_t>> createdSims_;  // Sims created during play: id -> instances
-    std::shared_future<ts2::scene::BabyCatalog> babyCatalog_;  // read in the background from the start
+    std::shared_future<ts2::scene::BabyCatalog> babyCatalog_;  // read in the background, before the lot opens
     std::shared_future<ts2::scene::OutfitCatalog> outfitCatalog_;  // the same, for aging Sims' new outfits and made Sims' looks
     // Kept for the face template and skin tone it was made for, as making it takes a while.
     std::pair<std::string, std::string> faceStartFor_;

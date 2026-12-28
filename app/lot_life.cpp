@@ -368,12 +368,9 @@ LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
         }
     });
     sim_->world().setLinkedGroups([this](const ts2::sim::SimObject& object, const std::string& group) { return linkedGroups(object, group); });
-    // A birth then finds the baby outfits read and doesn't stop the game to read them.
-    babyCatalog_ = std::async(std::launch::async, [packages = assets.skinPackages()] { return ts2::scene::readBabyCatalog(packages); }).share();
-    outfitCatalog_ = std::async(std::launch::async, [packages = assets.skinCatalog(), products = assets.skinCatalogProducts()] {
-        return ts2::scene::readOutfitCatalog(packages, products);
-    }).share();
-    catalogBins_ = std::async(std::launch::async, [packages = assets.catalogBins()] { return ts2::scene::readCatalogBins(packages); }).share();
+    babyCatalog_ = loaded.catalogs.babies;
+    outfitCatalog_ = loaded.catalogs.outfits;
+    catalogBins_ = loaded.catalogs.bins;
     try {
         sim_->routeWorld();
     } catch (const std::exception& ex) {

@@ -50,8 +50,9 @@ void Game::openSendToCollege() {
         return;
     }
     hoodUi_.hideCard();
+    collegeOutfits_ = skinCatalogs_.latest(assets_).outfits;
     collegeTeensReading_ = std::async(std::launch::async, [main = ts2::content::neighborhoodPackage(openFolder_), install = install_,
-                                                           characters = hoodUi_.characterFiles()] {
+                                                           characters = hoodUi_.characterFiles(), outfits = collegeOutfits_] {
         CollegeTeens out;
         out.neighborhood = main;
         const auto hood = ts2::content::loadNeighborhood(main);
@@ -77,6 +78,7 @@ void Game::openSendToCollege() {
             }
             out.teens.push_back(std::move(teen));
         }
+        outfits.wait();
         return out;
     });
 }
@@ -85,14 +87,7 @@ void Game::updateSendToCollege(std::uint64_t ms) {
     if (auto read = finished(collegeTeensReading_, "the teens for college"); read && inNeighborhood_ && !dialogOpen() && read->neighborhood == ts2::content::neighborhoodPackage(openFolder_)) {
         collegeSims_ = std::move(read->sims);
         endCameraDrag();
-        if (sendToCollege_.open(screen_, uiWidth_, uiHeight_, mainHoodName(), std::move(read->teens))) {
-            // Their clothes go with them, which takes the catalog.
-            if (!collegeOutfits_.valid()) {
-                collegeOutfits_ = std::async(std::launch::async, [assets = assets_] {
-                    return ts2::scene::readOutfitCatalog(assets.get()->skinCatalog(), assets.get()->skinCatalogProducts());
-                });
-            }
-        }
+        sendToCollege_.open(screen_, uiWidth_, uiHeight_, mainHoodName(), std::move(read->teens));
     }
     sendToCollege_.tick(screen_, ms);
 }
@@ -158,7 +153,7 @@ std::string Game::sendSimsToCollege(const std::vector<std::int16_t>& picked, con
         const auto numbers = guidCountDraws();
         ts2::sim::SentToCollege sent = ts2::sim::sendToCollege(main, name, sims, numbers(1));
 
-        const auto catalog = collegeOutfits_.get();
+        const auto& catalog = collegeOutfits_.get();
         const CharacterFiles& characters = hoodUi_.characterFiles().get();
         std::vector<ts2::scene::AgeData> outfits;
         for (const auto& sim : sims) {

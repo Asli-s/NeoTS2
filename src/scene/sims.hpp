@@ -10,6 +10,7 @@
 #include "scene/overlay_fit.hpp"
 #include "scene/rig.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -43,6 +44,7 @@ struct SimPart {
     std::shared_ptr<const MeshEdit> meshEdit;  // a change to its mesh first, or none
     std::vector<JointAdjust> jointAdjusts;     // the rest places its model gives the Sim's joints
     std::vector<HairJoint> hairJoints;
+    std::vector<TargetMorphs> targetMorphs;
     std::uint32_t shoe = 0;  // the shoes on it (1 bare feet, 2 leather, 3 heels...), 0 for none
 };
 
@@ -103,7 +105,7 @@ struct BabyCatalog {
     std::vector<std::pair<scenegraph::Link, std::map<std::string, std::string>>> parts, overlays;
     std::vector<CatalogPart> hairTones;
 };
-BabyCatalog readBabyCatalog(const std::vector<std::filesystem::path>& skinPackages);
+BabyCatalog readBabyCatalog(const std::vector<std::filesystem::path>& skinPackages, const std::atomic<bool>* stop = nullptr);
 
 // The catalog parts a newborn wears: its skin outfit's by part (kFacePart, kHairPart, kBodyPart), and its
 // everyday body (the diaper). A part the catalog has none of is missing.

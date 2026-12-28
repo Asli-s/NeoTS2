@@ -7,6 +7,7 @@
 #include "effect_sounds.hpp"
 #include "listeners.hpp"
 #include "lifetime_benefits_dialog.hpp"
+#include "skin_catalogs.hpp"
 #include "aspiration_dialog.hpp"
 #include "picture_window.hpp"
 #include "price_dialog.hpp"
@@ -1875,7 +1876,7 @@ private:
     app::SendToCollegeDialog sendToCollege_;
     std::future<CollegeTeens> collegeTeensReading_;
     std::vector<ts2::sim::CollegeBound> collegeSims_;
-    std::future<ts2::scene::OutfitCatalog> collegeOutfits_;
+    std::shared_future<ts2::scene::OutfitCatalog> collegeOutfits_;
     std::optional<ts2::content::GiftRewards> giftRewards_;
     std::future<app::MadeNeighborhood> hoodMaking_;
     std::future<void> hoodRemoving_;
@@ -1897,6 +1898,7 @@ private:
 
     // The game's 3D assets, read in the background from the start so a neighborhood opens quickly.
     std::shared_future<std::shared_ptr<ts2::scene::Assets>> assets_;
+    app::KeptSkinCatalogs skinCatalogs_;
     std::future<Built> building_;
     std::optional<Built> hoodShownNext_;  // shown when the loading video has ended
     bool inNeighborhood_ = false;
@@ -1909,6 +1911,7 @@ private:
     app::SavingPopup savingPopup_;  // the game's "Saving Lot" box
     std::function<void(const std::string&)> afterShownSave_;  // see saveLotShown
     int shownSaveFrames_ = 0;  // frames until the shown save runs, 0 for none
+    bool saveEndsLiveMode_ = false;
     app::BabyNameDialog babyNames_;  // the game's "Set Baby Name" dialog
     app::PhoneBookDialog phoneBook_;  // the game's Personal Phonebook
     app::LifetimeBenefitsDialog lifetimeBenefits_;

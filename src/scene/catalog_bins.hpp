@@ -4,6 +4,7 @@
 #include "formats/scenegraph.hpp"
 #include "scene/outfit_catalog.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -101,8 +102,9 @@ std::optional<CatalogBinEntry> binaryIndexEntry(const std::map<std::string, std:
 
 // Reads the bins from those packages, then from the save folder's Downloads (addDownloads), where
 // custom content keeps the binary indexes that file its parts. Entries whose reference list can't
-// name their object or bin are left out. It can run on any thread.
-CatalogBins readCatalogBins(const std::vector<std::filesystem::path>& packages);
+// name their object or bin are left out. It can run on any thread. Setting `stop` ends it early,
+// with only a part read.
+CatalogBins readCatalogBins(const std::vector<std::filesystem::path>& packages, const std::atomic<bool>* stop = nullptr);
 
 // The collections in the game's order: its eight built-in ones (0x0FFEFEFE:0x0FFE0001..0x0FFE0080,
 // one per kind from 1 to 0x80) with the bins' own, gathered by group then instance and sorted by sort
