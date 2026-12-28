@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <span>
 
 namespace ts2::content {
 
@@ -138,6 +139,11 @@ int barPixels(int value, int min, int max, int steps, int size);
 // Sim's saved sign (person data 0x46) is not 1..12: the sign whose traits are nearest to outgoing,
 // nice, playful, neat and active (person data 6, 2, 5, 7, 3, in hundredths). Of equals, the first.
 int nearestZodiacSign(int outgoing, int nice, int playful, int neat, int active);
+// None when it already has one.
+std::optional<std::int16_t> missingZodiacSign(std::span<const std::int16_t> personData);
+
+// 1 (unhappiest) to 11 for a satisfaction of -100 to 100, 0 for none.
+int satisfactionNeedle(int satisfaction);
 
 // A picture placed at (x, y) on a transparent one of `width` x `height` (the parts outside are cut).
 tga::Pixels placed(const tga::Pixels& picture, std::uint32_t width, std::uint32_t height, int x, int y);

@@ -570,6 +570,28 @@ void aNullGroupIsBuiltWithAScriptMaterial() {
     std::filesystem::remove_all(root);
 }
 
+void onlyTheNullTypeHidesAGroup() {
+    auto resources = testres::squareModel("lamp");
+    const auto add = [&](const std::string& name, const char* type) {
+        resources.push_back({testres::keyOf(testres::kTxmt, name + "_txmt"), testres::material(name + "_txmt", type, {{"stdMatDiffCoef", "0.4,0.4,0.4,0"}})});
+    };
+    add("solid_null", "StandardMaterial");
+    add("clear_null", "DiffuseAlphaMaterial");
+    add("off", "Null");
+    add("scalp_null", "SimSkin");
+    const auto root = testres::gameFolder("neots2-null-type-test", resources);
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        const auto drawn = [&](const char* material) { return builder.model("lamp", {{material, "square"}}) >= 0; };
+        CHECK(drawn("solid_null") && drawn("clear_null") && !drawn("off") && !drawn("scalp_null") && !drawn("missing_null"));
+        CHECK(!builder.drawsNothing("Solid_Null") && builder.drawsNothing("OFF") && builder.drawsNothing("missing_null") && !builder.drawsNothing("missing"));
+        const auto& clear = builder.scene().materials[static_cast<std::size_t>(builder.material("clear_null"))];
+        CHECK(clear.alpha == ts2::scene::AlphaMode::Blend && clear.color[3] == 0);
+    }
+    std::filesystem::remove_all(root);
+}
+
 // No hair's strands are typed SimHair in the files. The game draws a hair part's SimStandardMaterial
 // as SimHair: before other blended surfaces, writing depth. Its SimSkin scalp stays as it is.
 void aHairPartDrawsItsStrandsAsSimHair() {
@@ -1683,6 +1705,38 @@ void binnedPartsFollowTheGamesOrder() {
     CHECK((keys(builderParts(binned, q)) == std::vector<std::uint32_t>{5, 4, 3, 2, 1}));
 }
 
+void listsLeaveCustomContentOutWhenItIsOff() {
+    using namespace ts2::scene;
+    constexpr std::uint32_t kGzps = 0xEBCF3E27, kXtol = 0x2C1FD8A1;
+    const std::string maker = "12345678-0000-0000-0000-000000000000";
+    const auto part = [&](std::uint32_t type, std::uint32_t instance, const std::string& creator) {
+        return catalogPart({type, 1, instance, 0}, {{"age", "8"}, {"gender", "3"}, {"species", "1"}, {"outfit", "8"}, {"parts", "8"}, {"category", "1"}, {"product", "1"}, {"creator", creator}});
+    };
+    OutfitCatalog catalog;
+    catalog.parts = {part(kGzps, 1, ""), part(kGzps, 2, maker)};
+    catalog.faceOverlays = {part(kXtol, 3, ""), part(kXtol, 4, maker)};
+    const std::vector<const CatalogPart*> clothes{&catalog.parts[0], &catalog.parts[1]}, overlays{&catalog.faceOverlays[0], &catalog.faceOverlays[1]};
+    BuilderQuery clothing;
+    clothing.age = 8;
+    clothing.gender = 3;
+    clothing.parts = 8;
+    clothing.category = 1;
+    OverlayQuery makeup;
+    makeup.age = 8;
+    makeup.gender = 3;
+    const std::vector<sg::Link> wardrobe{catalog.parts[0].key, catalog.parts[1].key};
+    for (const bool allowed : {true, false}) {
+        ts2::content::allowCustomContent(allowed);
+        const std::size_t shown = allowed ? 2 : 1;
+        const auto found = builderParts(clothes, clothing);
+        const auto faces = builderOverlays(overlays, makeup);
+        CHECK(found.size() == shown && found[0] == clothes[0]);
+        CHECK(faces.size() == shown && faces[0] == overlays[0]);
+        CHECK(wardrobeOutfitCount(catalog, wardrobe, 8, 1, 1) == shown);
+    }
+    ts2::content::allowCustomContent(true);
+}
+
 // A special outfit collection gives the parts and face overlays filed under it that fit the Sim: age,
 // gender and species share a bit, parts share a bit with the allowed parts, and a named skin tone is
 // the Sim's. Hidden parts count, and any other kind of collection gives nothing.
@@ -2005,6 +2059,65 @@ void createSimCollectionsListWhatTheyHold() {
     std::filesystem::remove_all(root);
 }
 
+void removedItemsLeaveSharedReferenceLists() {
+    using namespace ts2::scene;
+    namespace ps = ts2::propset;
+    constexpr std::uint32_t kLocal = 0xFFFFFFFF, kColl = 0x6C4F359D, kIndex = 0x0C560F39, k3idr = 0xAC506764;
+    const auto number = [](const char* name, std::uint32_t v) { return ps::Property{ps::kUintType, name, v, {}, {}}; };
+    const auto links = [](std::uint32_t object) {
+        return ts2::reflist::write(std::vector<ts2::scenegraph::Link>{{0x69DA3F9F, 0, object, 0}, {kColl, kLocal, 9, 0}});
+    };
+    const auto entry = ps::writeBinary({number("objectidx", 0), number("binidx", 1)});
+    const auto root = std::filesystem::temp_directory_path() / "neots2-shared-list-test";
+    std::filesystem::remove_all(root);
+    const auto file = root / "Mine.package";
+    testres::writeFile(file, testres::package({{{kColl, kLocal, 9, 0}, ps::writeBinary({{ps::kStringType, "type", 0, "collection", {}}})},
+                                               {{kIndex, kLocal, 9, 0}, entry},
+                                               {{k3idr, kLocal, 9, 0}, links(1)},
+                                               {{kIndex, kLocal, 2, 0}, entry},
+                                               {{k3idr, kLocal, 2, 0}, links(2)}}));
+    auto read = readBuyCollections(root);
+    CHECK(read.size() == 1 && read[0].items.size() == 2);
+    if (read.size() == 1 && read[0].items.size() == 2) {
+        removeCollectionItem(read[0], 0);
+        removeCollectionItem(read[0], 0);
+        ts2::dbpf::Package package(file);
+        CHECK(package.entries().size() == 2);
+        CHECK(std::ranges::any_of(package.entries(), [](const auto& e) { return e.key.type == k3idr && e.key.instance == 9; }));
+    }
+    std::filesystem::remove_all(root);
+}
+
+void outfitPartsNameTheirKeysInFields() {
+    using namespace ts2::scene;
+    using Properties = std::map<std::string, std::string>;
+    constexpr std::uint32_t kGzps = 0xEBCF3E27, kLocal = 0xFFFFFFFF, kCres = 0xE519C933;
+    const auto root = testres::gameFolder("neots2-direct-keys-test", {});
+    {
+        Assets assets(root);
+        const sg::Link set{kGzps, 0x2C17B74A, 1, 0}, own{kGzps, kLocal, 1, 0};
+        const std::vector<sg::Link> links{{kCres, 1, 10, 0}, {kCres, 1, 11, 0}};
+        const auto is = [](const std::optional<sg::Link>& key, std::uint32_t group, std::uint32_t instance) {
+            return key && key->group == group && key->instance == instance;
+        };
+        const Properties listed{{"resourcekeyidx", "1"}, {"shapekeyidx", "2"}};
+        CHECK(is(partKey(assets, set, listed, links, "resource"), 1, 11));
+        CHECK(!partKey(assets, set, listed, links, "shape"));
+        const Properties fields{{"resourcerestypeid", "-451294925"}, {"resourcegroupid", "7"}, {"resourceid", "-2"}, {"resourcekeyidx", "1"},
+                                {"shaperestypeid", "5"}, {"shapegroupid", "4294967295"}, {"shapeid", "3"},
+                                {"override0resourcerestypeid", "5"}, {"override0resourcegroupid", "8"}, {"override0resourceid", "4"},
+                                {"override1resourcerestypeid", "5"}, {"override1resourcegroupid", "8"}, {"override1resourceid", "4"},
+                                {"override1resourcekeyidx", "0"}};
+        const auto model = partKey(assets, set, fields, links, "resource");
+        CHECK(is(model, 7, 0xFFFFFFFE) && model->type == kCres);
+        CHECK(is(partKey(assets, own, fields, {}, "shape"), kLocal, 3));
+        CHECK(is(partKey(assets, set, fields, links, "override0resource"), 8, 4));
+        CHECK(is(partKey(assets, set, fields, links, "override1resource"), 1, 10));
+        CHECK(is(partKey(assets, set, fields, {}, "override1resource"), 8, 4));
+    }
+    std::filesystem::remove_all(root);
+}
+
 // The cosmetics bins list face overlays, and the overlay search keeps those of the Sim's age and
 // gender, not hidden, of its hair colour or of none.
 void cosmeticsBinsListFaceOverlays() {
@@ -2031,6 +2144,8 @@ void cosmeticsBinsListFaceOverlays() {
                                       {});
     CHECK(old && old->object.type == kXtol && old->object.instance == 3 && old->bin.type == kColl && old->bin.group == 7 && old->sortIndex == -2);
     CHECK(old && !old->icon);
+    const auto ownBin = binaryIndexEntry({{"objectid", "3"}, {"binrestypeid", "1817130397"}, {"bingroupid", "4294967295"}, {"binid", "1"}}, {}, 42);
+    CHECK(ownBin && ownBin->bin.group == 42 && ownBin->object.group == 0);
     const auto indexed = binaryIndexEntry({{"objectidx", "1"}, {"binidx", "0"}, {"iconidx", "2"}}, {bin, {kXmol, 1, 2, 0}, {0x856DDBAC, 0x499DB772, 9, 0}});
     CHECK(indexed && indexed->object.instance == 2 && indexed->bin.instance == 1 && indexed->icon && indexed->icon->instance == 9);
     CHECK(!binaryIndexEntry({{"objectidx", "2"}, {"binidx", "0"}}, {bin}));
@@ -4557,6 +4672,8 @@ std::vector<Test> assetTests() {
         {"neighborhood building materials show by day or night", neighborhoodBuildingMaterialsShowByDayOrNight},
         {"a part set draws a group its shape leaves out", aPartSetDrawsAGroupItsShapeLeavesOut},
         {"a null group is built with a script material", aNullGroupIsBuiltWithAScriptMaterial},
+        {"only the Null type hides a group", onlyTheNullTypeHidesAGroup},
+        {"lists leave custom content out when it is off", listsLeaveCustomContentOutWhenItIsOff},
         {"a hair part draws its strands as SimHair", aHairPartDrawsItsStrandsAsSimHair},
         {"a collar and fur are drawn as hair", aCollarAndFurAreDrawnAsHair},
         {"character files find their session group names", characterFilesFindTheirSessionGroupNames},
@@ -4577,6 +4694,8 @@ std::vector<Test> assetTests() {
         {"part products come from their copies", partProductsComeFromTheirCopies},
         {"game sort leaves ties as the game", gameSortLeavesTiesAsTheGame},
         {"binned parts follow the game's order", binnedPartsFollowTheGamesOrder},
+        {"removed items leave shared reference lists", removedItemsLeaveSharedReferenceLists},
+        {"outfit parts name their keys in fields", outfitPartsNameTheirKeysInFields},
         {"cosmetics bins list face overlays", cosmeticsBinsListFaceOverlays},
         {"Bare bottoms follow the fitness", bareBottomsFollowTheFitness},
         {"special outfit collections fit the Sim", specialOutfitCollectionsFitTheSim},

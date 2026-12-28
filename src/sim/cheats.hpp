@@ -123,4 +123,16 @@ struct CheatResult {
 // `lot` is null outside a lot, and then the lot's commands do nothing.
 CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_view line);
 
+// The order the game goes through its commands in is not known yet.
+class CheatCompletion {
+public:
+    // The first call gathers the matches of `typed`, and later ones go on through them until clear.
+    std::optional<std::string_view> next(std::string_view typed, bool back, const CheatScript& script = {});
+    void clear() { matches_.clear(); }
+
+private:
+    std::vector<std::string> matches_;
+    std::size_t at_ = 0;
+};
+
 } // namespace ts2::sim

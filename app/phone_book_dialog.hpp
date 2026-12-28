@@ -28,6 +28,7 @@ public:
         int relationship = 0;
         // The chemistry sort's key, the one the relationships panel sorts by.
         int chemistry = 0;
+        std::string homeLot;
     };
     enum class Sort { Name, Relationship, Chemistry, LastName };
     // Below 0 when `a` comes first under `sort`.
@@ -53,11 +54,14 @@ public:
     std::int16_t picked() const;
     // The mouse and the wheel on the list view's scroll bar and rows (see ListBoxRows).
     ListBoxRows& list() { return list_; }
+    bool mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y, std::uint64_t ms);
+    void tick(ts2::ui::Screen& screen, std::uint64_t ms);
 
 private:
     void sortEntries(ts2::ui::Screen& screen, Sort sort);
     void showView(ts2::ui::Screen& screen, bool grid);
     void showPage(ts2::ui::Screen& screen);
+    void followBar(ts2::ui::Screen& screen);
     void showPicked(ts2::ui::Screen& screen);
     void showPicture(ts2::ui::Screen& screen, std::size_t entry);
     void makeCells(ts2::ui::Screen& screen);
@@ -68,6 +72,7 @@ private:
     std::vector<Entry> entries_;  // in the order shown
     std::vector<int> cells_, rows_;  // one per entry, in the order shown
     ListBoxRows list_;
+    GameScrollBar pageBar_;
     std::size_t picked_ = 0;
     std::size_t page_ = 0;
     Sort sort_ = Sort::Name;

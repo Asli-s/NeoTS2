@@ -24,6 +24,7 @@ constexpr std::uint32_t kOk = 0xAAAA, kCancel = 0xBBBB;
 // The list of names and the grid view with its page arrows, cell area and scroll bar.
 constexpr std::uint32_t kList = 0x8001, kGridView = 0x9000;
 constexpr std::uint32_t kPrevious = 0x1004, kNext = 0x1005, kCells = 0x1006, kScrollBar = 0x1008;
+constexpr std::uint32_t kPageBarTrack = 0xCF091020, kPageBarThumb = 0xA9600360;
 // A cell's portrait, its button and its marks.
 constexpr std::uint32_t kCellPortrait = 1, kCellButton = 2, kFriendMark = 3, kEnemyMark = 4, kLoveMark = 5, kCrushMark = 6;
 // The portrait shapes: the cells' and the picked Sim's.
@@ -100,10 +101,7 @@ bool PhoneBookDialog::open(ts2::ui::Screen& screen, int width, int height, const
     caption_ = caption;
     shape_ = screen.data().image(kImages, kCellShape).value_or(ts2::tga::Pixels{});
     screen.setText(screen.find(root_, kTitle), title);
-    // What the lot line under the caption holds is not known yet, and it is blank in the game's
-    // picture of a call.
-    screen.setText(screen.find(root_, kLotName), "");
-    screen.setVisible(screen.find(root_, kScrollBar), false);
+    pageBar_.attach(screen, screen.find(root_, kScrollBar), kImages, kPageBarTrack, kPageBarThumb, true);
     // The panel behind the views is a picture window with no picture, filled with its colour.
     paintFills(screen, root_, kScripts, kScript);
     std::stable_sort(entries_.begin(), entries_.end(), [](const Entry& a, const Entry& b) { return compareByName(a, b) < 0; });
@@ -277,6 +275,28 @@ void PhoneBookDialog::showPage(ts2::ui::Screen& screen) {
     // As on the game's thumbnail grids, the page arrows show only while they can turn a page.
     screen.setVisible(screen.find(root_, kPrevious), grid_ && page_ > 0);
     screen.setVisible(screen.find(root_, kNext), grid_ && (page_ + 1) * perPage < cells_.size());
+    pageBar_.set(screen, static_cast<int>((cells_.size() + perPage - 1) / perPage), 1, static_cast<int>(page_));
+}
+
+void PhoneBookDialog::followBar(ts2::ui::Screen& screen) {
+    page_ = static_cast<std::size_t>(std::max(0, pageBar_.value()));
+    showPage(screen);
+}
+
+bool PhoneBookDialog::mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y, std::uint64_t ms) {
+    using Type = ts2::platform::Event::Type;
+    const bool held = pageBar_.holdsMouse();
+    if (pageBar_.mouseEvent(screen, e, x, y, ms)) {
+        followBar(screen);
+    }
+    return (held && (e.type == Type::MouseMotion || e.type == Type::MouseUp)) || (!held && pageBar_.holdsMouse());
+}
+
+void PhoneBookDialog::tick(ts2::ui::Screen& screen, std::uint64_t ms) {
+    list_.tick(ms);
+    if (pageBar_.tick(screen, ms)) {
+        followBar(screen);
+    }
 }
 
 void PhoneBookDialog::showPicked(ts2::ui::Screen& screen) {

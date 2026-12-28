@@ -1050,7 +1050,33 @@ void Screen::setSelectionColors(int window, const std::array<float, 4>& highligh
 
 void Screen::setCaret(int window, std::optional<std::size_t> at) {
     if (window >= 0) {
-        windows_[static_cast<std::size_t>(window)].caret = at;
+        Window& w = windows_[static_cast<std::size_t>(window)];
+        w.caret = at;
+        if (!at) {
+            w.caretFlipMs = 0;
+        }
+    }
+}
+
+void Screen::blinkCaret(std::uint64_t ms) {
+    constexpr std::uint64_t kHalf = 500;
+    for (Window& w : windows_) {
+        if (!w.caret) {
+            continue;
+        }
+        if (w.caretFlipMs == 0) {
+            w.caretFlipMs = ms + kHalf;
+        } else if (ms >= w.caretFlipMs) {
+            const std::uint64_t flips = (ms - w.caretFlipMs) / kHalf + 1;
+            w.caretShown = w.caretShown != (flips % 2 == 1);
+            w.caretFlipMs += flips * kHalf;
+        }
+    }
+}
+
+void Screen::showCaret(int window) {
+    if (window >= 0) {
+        windows_[static_cast<std::size_t>(window)].caretShown = true;
     }
 }
 
@@ -1132,6 +1158,12 @@ std::size_t Screen::textIndexAt(int window, int x, int y) {
     std::size_t last = end;
     while (last > begin && (w.text[last - 1] == ' ' || w.text[last - 1] == '\n') && end != w.text.size()) {
         --last;
+    }
+    // A word cut in two has no space there, and the place after its last letter belongs to the next line.
+    if (last == end && end != w.text.size() && last > begin) {
+        do {
+            --last;
+        } while (last > begin && (static_cast<unsigned char>(w.text[last]) & 0xC0) == 0x80);
     }
     std::size_t best = begin;
     int bestDistance = std::abs(across);
@@ -1352,6 +1384,10 @@ int Screen::textWidth(int window) {
     }
     const Window& w = windows_[static_cast<std::size_t>(window)];
     return fonts_.width(fonts_.style(w.font), w.text);
+}
+
+int Screen::textWidth(int window, const std::string& text) {
+    return window < 0 ? 0 : fonts_.width(fonts_.style(windows_[static_cast<std::size_t>(window)].font), text);
 }
 
 namespace {
@@ -1970,6 +2006,7 @@ void Screen::showTip(int window) {
     }
     // The large tip ("L") isn't drawn yet and shows as the drawn box.
     const TipText tip = splitTip(windows_[static_cast<std::size_t>(window)].tip);
+    largeTip_ = tip.mode == TipText::Mode::Large;
     if (tip.mode == TipText::Mode::Popup) {
         tipPopup_ = loadTipPopup(tip);
         tipPopupOwner_ = window;
@@ -2212,6 +2249,12 @@ std::optional<int> Screen::mouse(int x, int y, bool down, double seconds) {
     return clicked;
 }
 
+namespace {
+
+float caretWidth(int lineHeight) { return lineHeight < 24 ? 1.0f : 2.0f; }
+
+} // namespace
+
 void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) const {
     const Window& w = windows_[static_cast<std::size_t>(index)];
     if (!w.visible) {
@@ -2227,6 +2270,7 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
     }
     const std::size_t start = out.size();
     const std::size_t buffer = w.buffered ? start : bufferStart;
+    const float caretWide = w.caret ? caretWidth(fonts_.boxLineHeight(fonts_.style(w.font))) : 1.0f;
     if (w.secondView) {
         out.push_back({x0, y0, x1, y1, 0, 0, 1, 1, kSecondViewTexture, {1, 1, 1, 1}});
     } else if (w.background && w.image < 0) {
@@ -2390,28 +2434,28 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
                 }
             }
         }
-        if (w.caret && !w.lineStarts.empty()) {
+        if (w.caret && w.caretShown && !w.lineStarts.empty()) {
             // On the line it is on, cut off with the text.
             const std::size_t caretAt = std::min(*w.caret, w.text.size());
             const auto after = std::upper_bound(w.lineStarts.begin(), w.lineStarts.end(), caretAt);
             const std::size_t line = static_cast<std::size_t>(after - w.lineStarts.begin()) - 1;
             const std::size_t begin = w.lineStarts[line];
             const float before = static_cast<float>(fonts_.width(fonts_.style(w.font), w.text.substr(begin, caretAt - begin)));
-            const float cx = std::min(tx + before, x1 - gx - 1);
+            const float cx = std::min(tx + before, x1 - gx - caretWide);
             const float lineTop = ty + static_cast<float>((static_cast<int>(line) - w.topLine) * w.lineHeight);
             const float c0 = std::max(lineTop, top), c1 = std::min(lineTop + static_cast<float>(w.lineHeight), bottom);
             const int shownLine = static_cast<int>(line) - w.topLine;
             if (c1 > c0 && shownLine >= 0 && shownLine < visibleLines(index)) {
-                out.push_back({cx, c0, cx + 1, c1, 0, 0, 1, 1, white_, w.caretColor});
+                out.push_back({cx, c0, cx + caretWide, c1, 0, 0, 1, 1, white_, w.caretColor});
             }
-        } else if (w.caret) {
+        } else if (w.caret && w.caretShown) {
             const float before = static_cast<float>(fonts_.width(fonts_.style(w.font), w.text.substr(0, std::min(*w.caret, w.text.size()))));
-            const float cx = std::min(tx + before, x1 - gx - 1);
-            out.push_back({cx, cy0, cx + 1, cy1, 0, 0, 1, 1, white_, w.caretColor});
+            const float cx = std::min(tx + before, x1 - gx - caretWide);
+            out.push_back({cx, cy0, cx + caretWide, cy1, 0, 0, 1, 1, white_, w.caretColor});
         }
-    } else if (w.caret) {
+    } else if (w.caret && w.caretShown) {
         const float gx = static_cast<float>(w.gutters[0]), gy = static_cast<float>(w.gutters[1]);
-        out.push_back({x0 + gx, y0 + gy, x0 + gx + 1, y1 - gy, 0, 0, 1, 1, white_, w.caretColor});
+        out.push_back({x0 + gx, y0 + gy, x0 + gx + caretWide, y1 - gy, 0, 0, 1, 1, white_, w.caretColor});
     }
     for (const int c : w.children) {
         emit(c, out, buffer);
@@ -2529,7 +2573,7 @@ void Screen::emitLines(const Window& w, float x0, float y0, std::vector<Quad>& o
                            w.textColor});
         }
         // A one-line text given a selection or a caret, as the cheat window's field is, shows them.
-        if (lines != 1 || cy1 <= cy0 || (w.selectionEnd <= w.selectionBegin && !w.caret)) {
+        if (lines != 1 || cy1 <= cy0 || (w.selectionEnd <= w.selectionBegin && !(w.caret && w.caretShown))) {
             continue;
         }
         const FontStyle& style = fonts_.style(w.font);
@@ -2544,9 +2588,9 @@ void Screen::emitLines(const Window& w, float x0, float y0, std::vector<Quad>& o
                                w.selectedTextColor});
             }
         }
-        if (w.caret) {
-            const float cx = std::min(at(*w.caret), x1 - 1);
-            out.push_back({cx, cy0, cx + 1, cy1, 0, 0, 1, 1, white_, w.caretColor});
+        if (w.caret && w.caretShown) {
+            const float wide = caretWidth(fonts_.boxLineHeight(style)), cx = std::min(at(*w.caret), x1 - wide);
+            out.push_back({cx, cy0, cx + wide, cy1, 0, 0, 1, 1, white_, w.caretColor});
         }
     }
 }
@@ -2614,7 +2658,7 @@ void Screen::quads(double seconds, std::vector<Quad>& out) const {
         return;
     }
     const Window& b = windows_[static_cast<std::size_t>(hover_)];
-    if (tipPopup_ >= 0 || b.tip.empty() || b.tipImage < 0 || (b.tipTimeout && seconds - hoverSince_ >= kTipTimeout)) {
+    if (tipPopup_ >= 0 || b.tip.empty() || b.tipImage < 0 || (b.tipTimeout && !largeTip_ && seconds - hoverSince_ >= kTipTimeout)) {
         return;
     }
     const auto at = origin(hover_);

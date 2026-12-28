@@ -2,6 +2,7 @@
 
 #include "age_meter.hpp"
 #include "aspiration_popup.hpp"
+#include "bitmap_glow.hpp"
 #include "influence_popup.hpp"
 #include "job_panel.hpp"
 #include "lta_popup.hpp"
@@ -13,13 +14,12 @@
 #include "popup_fade.hpp"
 #include "relationships_panel.hpp"
 #include "rewards_panel.hpp"
+#include "roommate_panel.hpp"
 #include "simology_panel.hpp"
 #include "wants_panel.hpp"
-#include "ui/animated_bitmap.hpp"
 #include "ui/screen.hpp"
 
 #include <array>
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -32,11 +32,11 @@ namespace app {
 
 // The live panel's two parts that open and close on their own: wants and fears (the aspiration
 // button) and the sub-panel the small buttons pick (needs, relationships, skills and career,
-// Simology, or inventory and rewards). The panel's frame
+// Simology, or inventory and rewards, which a roommate's satisfaction replaces). The panel's frame
 // (caps, tiles, button column, mood meter) is laid out the way the game lays it out for each state.
 class LivePanel {
 public:
-    enum class Sub { None, Needs, Relationships, Job, Simology, Rewards };
+    enum class Sub { None, Needs, Relationships, Job, Simology, Rewards, Roommate };
 
     // `panel` is the loaded live panel script's root window.
     void attach(ts2::ui::Screen& screen, int panel);
@@ -62,11 +62,17 @@ public:
         rewards_.close();
         simology_.closeBio();
     }
-    void forgetBarsSim() { aspirationBars_.forgetSim(); }
-    // The sounds to play since the last call, empty for none.
-    std::array<std::string, 2> takeSounds() { return {aspirationBars_.takeSound(), std::exchange(glowSound_, {})}; }
-    // Shows the selected Sim's life stage, how far through it the Sim is and the age tooltip.
-    void setAge(std::int16_t lifeStage, int lived, int length, const ts2::content::AgeTip& tip) { age_.show(lifeStage, lived, length, tip); }
+    // The next Sim counts as another one, even with the same object id.
+    void forgetSim() {
+        aspirationBars_.forgetSim();
+        inventorySim_ = 0;
+        growSim_ = -1;
+    }
+    std::string takeSound() { return aspirationBars_.takeSound(); }
+    void setAge(std::uint32_t window, const ts2::content::CollegeMarks& marks, int lived, int length, const ts2::content::AgeTip& tip) {
+        age_.showMarks(marks);
+        age_.showStage(window, lived, length, tip);
+    }
     // Shows a young adult with a major on the college timer instead.
     void setCollegeAge(const AgeMeter::College& college) { age_.showCollege(college); }
     // Shows the selected Sim's temperature (person data 0x14) on the thermometer. `thresholds` are the
@@ -110,6 +116,10 @@ public:
         sub_ = Sub::None;
         layout();
     }
+    // `flags9E` and `flags54` are the Sim's person data 0x9E and 0x54.
+    void setInventoryButton(std::int16_t sim, std::int16_t flags9E, std::int16_t flags54);
+    // The roommate's attribute 37.
+    void setSatisfaction(int satisfaction) { roommate_.show(satisfaction); }
     // Whether the relationships are open (their list is worth making).
     bool showsRelationships() const { return sub_ == Sub::Relationships; }
     // Shows the selected Sim's relationships. `species` is its person data 0xBA.
@@ -137,6 +147,7 @@ public:
         majorPopup_.tick();
         relationships_.tick();
         rewards_.tick();
+        roommate_.tick();
         wants_.tickPopup();
         simology_.tickPopup();
         wantsTileFade_.tick();
@@ -159,6 +170,7 @@ public:
         relationships_.mouseAt(x, y);
         needs_.mouseMoved(x, y);
         rewards_.mouseAt(x, y);
+        roommate_.mouseAt(x, y);
         majorPopup_.mouseAt(x, y);
     }
     bool takeMementos() { return simology_.takeMementos(); }
@@ -195,7 +207,8 @@ private:
     // The aspiration buttons' windows by Aspiration flag, shown or hidden each frame.
     std::array<int, 9> aspirationButtons_{};
     int wantsContent_ = -1, needsContent_ = -1, relationshipsContent_ = -1, jobContent_ = -1, simologyContent_ = -1,
-        rewardsContent_ = -1;
+        rewardsContent_ = -1, roommateContent_ = -1;
+    std::int16_t inventorySim_ = 0;
     // The first lot opens with the wants and the needs open, as in the game. Later lots keep the
     // panel as it was left.
     bool wantsOpen_ = true;
@@ -206,12 +219,10 @@ private:
     enum class Grow { Short, GlowIn, GlowOut, Tall };
     Grow grow_ = Grow::Short;
     std::int16_t growSim_ = -1;
-    std::optional<ts2::ui::AnimatedBitmap> glow_;
-    std::chrono::steady_clock::time_point glowStarted_;
+    BitmapGlow glow_;
     bool tallWants_ = false;
     void setGrow(Grow grow);
     bool playGlow(bool reverse);
-    void stopGlow();
     Sub sub_ = Sub::Needs;
     int thermometerShown_ = -1;  // the thermometer picture shown, -1 until set
     // The wants' background tile and the open front cap. Their script turns fade effects on, so they
@@ -220,7 +231,6 @@ private:
     NeedsPanel needs_;
     MoodMeter mood_;
     AspirationBars aspirationBars_;
-    std::string glowSound_;
     AspirationPopup aspirationPopup_;
     MoodPopup moodPopup_;
     LtaPopup ltaPopup_;
@@ -230,6 +240,7 @@ private:
     WantsPanel wants_;
     SimologyPanel simology_;
     RewardsPanel rewards_;
+    RoommatePanel roommate_;
     JobPanel job_;
     RelationshipsPanel relationships_;
 };

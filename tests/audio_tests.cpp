@@ -1239,6 +1239,12 @@ void xaRejectsWhatIsNotXa() {
     CHECK(threw);
 }
 
+void footstepsAreSilentAtTheLowestQuality() {
+    using ts2::audio::animationSoundPlays;
+    CHECK(!animationSoundPlays("footstep_walk", 0) && !animationSoundPlays("FOOT", 0));
+    CHECK(animationSoundPlays("footstep_walk", 1) && animationSoundPlays("foo", 0) && animationSoundPlays("sit_foot", 0));
+}
+
 void animationSoundMarksNameTheirSound() {
     const ts2::anim::Event sound{100, ts2::anim::kSoundEvent, "sound_name=toilet_flush; x=1"};
     CHECK(ts2::anim::soundEventName(sound) == std::optional<std::string>("toilet_flush"));
@@ -1296,7 +1302,7 @@ void ambientScoresReadTheirGrid() {
     CHECK(score->cell(2, 0).chance == 20);
 
     CHECK(!readAmbientScore(""));
-    CHECK(!readAmbientScore("version 6\n#\n\t1\t0\t1\t1\t1\t1\t60\t4\t1\t1\n"));
+    CHECK(!readAmbientScore("version 4\n#\n\t1\t0\t1\t1\t1\t1\t60\t4\t1\t1\n"));
     CHECK(!readAmbientScore("version 7\n#\n\t1\t0\t1\t1\t65\t1\t60\t4\t1\t1\n"));
     CHECK(!readAmbientScore("version 7\n#\n\t1\t0\t1\t1\t1\t1\t0\t4\t1\t1\n"));
     CHECK(!readAmbientScore("version 7\n#\n\t1\t0\t1\n"));
@@ -1369,6 +1375,36 @@ void ambientScoreChancesAreSharedByTheCells() {
     ScorePlayer never(*readAmbientScore(scoreText(1, 1, {scoreCell("a", 0), scoreCell("NONE", 20)})), 7);
     never.update(10000, none);
     CHECK(none.sounds.empty());
+}
+
+void ambientScoreGroupsPlayOneCellAtATime() {
+    const auto play = [](int firstGroup, int secondGroup) {
+        AmbientScore score = *readAmbientScore(scoreText(1, 2, {scoreCell("a", 20), scoreCell("b", 20)}));
+        score.cells[0].group = firstGroup;
+        score.cells[1].group = secondGroup;
+        ScoreVoiceLog log;
+        log.ends = false;
+        ScorePlayer player(std::move(score), 1);
+        for (int i = 0; i < 10; ++i) {
+            player.update(4000, log);
+        }
+        return log.sounds.size();
+    };
+    CHECK(play(0, 0) == 2);
+    CHECK(play(3, 4) == 2);
+    CHECK(play(3, 3) == 1);
+}
+
+void olderAmbientScoresAreRead() {
+    const std::string header = "#\n\t1024\t0\t1\t2\t1\t1\t60\t4\t3\t3\t2\t2\t5\t6\n#\n";
+    const std::string cell = "\t1024\t0\t512\t512\t1\t0\t0\t4\t1\t8\t0\t0\t9\t-1\t2\t0\t7";
+    for (const char* version : {"5", "6"}) {
+        const auto score = readAmbientScore("version " + std::string(version) + "\n" + header + cell + "\tfrog.xa\t(0,1)\n");
+        CHECK(score && score->moreByColumn == 5 && score->moreByRow == 6);
+        CHECK(score && score->cells[0].sound == "frog.xa" && score->cells[0].group == 7 && score->cells[0].silencedBy.size() == 1);
+    }
+    const auto newest = readAmbientScore("version 7\n" + header + cell + "\t1\tfrog.xa\n");
+    CHECK(newest && newest->cells[0].sound == "frog.xa" && newest->cells[0].group == 7);
 }
 
 void ambienceCurvesAreFlatAtTheirEnds() {
@@ -1812,6 +1848,8 @@ std::vector<Test> audioTests() {
         {"ambient scores keep their limit and silenced cells", ambientScoresKeepTheirLimitAndSilencedCells},
         {"ambient scores step the pitch both ways", ambientScoresStepThePitchBothWays},
         {"ambient score chances are shared by the cells", ambientScoreChancesAreSharedByTheCells},
+        {"ambient score groups play one cell at a time", ambientScoreGroupsPlayOneCellAtATime},
+        {"older ambient scores are read", olderAmbientScoresAreRead},
         {"ambience curves are flat at their ends", ambienceCurvesAreFlatAtTheirEnds},
         {"ambience layers read their words and curves", ambienceLayersReadTheirWordsAndCurves},
         {"ambience words follow weather and season", ambienceWordsFollowWeatherAndSeason},
@@ -1832,5 +1870,6 @@ std::vector<Test> audioTests() {
         {"XA trims to the header size", xaTrimsToTheHeaderSize},
         {"XA rejects what is not XA", xaRejectsWhatIsNotXa},
         {"animation sound marks name their sound", animationSoundMarksNameTheirSound},
+        {"footsteps are silent at the lowest quality", footstepsAreSilentAtTheLowestQuality},
     };
 }

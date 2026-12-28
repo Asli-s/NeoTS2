@@ -125,6 +125,7 @@ public:
     // A link into the character file in use (group 0xFFFFFFFF) with that file's own group, as two
     // files may hold resources of the same names. Other links are returned as given.
     [[nodiscard]] scenegraph::Link ownLink(const scenegraph::Link& link) const;
+    [[nodiscard]] std::uint32_t packageGroup(const scenegraph::Link& set);
     // A texture (TXTR) by name, without its "_txtr". As the game does, one its own group lacks is
     // looked up again in the game's group 0x1C0532FA, so custom content may name a texture a
     // replacement holds there under its own group.

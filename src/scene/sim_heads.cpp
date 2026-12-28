@@ -1,5 +1,6 @@
 #include "scene/sim_heads.hpp"
 
+#include "content/downloads.hpp"
 #include "content/resource_index.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
@@ -144,7 +145,7 @@ namespace {
 
 bool fits(const SimTemplate& sim, std::uint32_t age, std::uint32_t gender, const std::string* skinTone) {
     const std::uint32_t species = sim.species == 0 ? 1 : sim.species;
-    if (!(sim.age & age) || !(sim.gender & gender) || !(species & 1)) {
+    if (!(sim.age & age) || !(sim.gender & gender) || !(species & 1) || (sim.product == 0 && !content::customContentAllowed())) {
         return false;
     }
     const std::string own = guidText(sim.skinTone);

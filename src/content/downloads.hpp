@@ -44,6 +44,10 @@ bool deleteDownload(const std::filesystem::path& package);
 
 [[nodiscard]] std::vector<std::filesystem::path> downloadsWith(std::uint32_t type);
 
+// The packages load either way, so what is in use already stays. Only the catalogs leave custom content out.
+void allowCustomContent(bool allowed);
+[[nodiscard]] bool customContentAllowed();
+
 // A number that changes whenever other packages are chosen, never 0.
 [[nodiscard]] std::uint64_t downloadsChoice();
 

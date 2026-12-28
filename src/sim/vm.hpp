@@ -172,8 +172,6 @@ struct OfferedAction {
     std::optional<ttab::Interaction> line;
 };
 
-// Puts an interaction at the end of a Sim's queue (a pie menu choice), as Push Interaction does.
-void queueInteraction(SimObject& sim, const QueuedInteraction& interaction);
 // The player's click on a queue icon: a waiting interaction leaves the queue at once. The running
 // one is marked cancelled and the Sim's Priority (person data 0x21) drops to 0, which tells its
 // scripts to finish. Either way the interactions linked with it are dropped. False when the Sim
@@ -219,6 +217,7 @@ public:
                              std::span<const std::int16_t> args) {
         return runOnTop(who.thread, &who, codeGroup, tree, stackObject, args);
     }
+    void fulfilWant(std::int16_t neighbor, const swaf::Want& want);
     // Moves the objects of a Sim's reaches that lost their script (see SimObject::leftReaches) once
     // the reach clip gets there. True unless a tree it ran stopped.
     RunResult finishLeftReaches(SimObject& sim);

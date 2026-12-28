@@ -768,6 +768,42 @@ void Vm::sendMessage(std::uint32_t message, const World::MessageValues& values) 
     }
 }
 
+void Vm::fulfilWant(std::int16_t neighbor, const swaf::Want& want) {
+    const content::WantDefinition* def = world_ != nullptr && world_->neighbors() ? world_->wantDefinition(want.guid) : nullptr;
+    if (def == nullptr) {
+        return;
+    }
+    // The tree of a want about a Sim lists who has such a want, so it starts from that Sim.
+    const bool aboutSim = want.argument > 0 && want.argument <= INT16_MAX && world_->neighbor(static_cast<std::int16_t>(want.argument)) != nullptr;
+    const std::int16_t target = !def->simArrayTree.empty() && aboutSim ? static_cast<std::int16_t>(want.argument) : neighbor;
+    swaf::Want request;
+    request.guid = want.guid;
+    request.type = want.type;
+    request.argument = want.argument;
+    request.value = want.value;
+    ThreadState scratch;
+    Execution ex(code_, globals, scratch, world_, nullptr, rng);
+    connect(ex, scratch, nullptr);
+    try {
+        (void)ex.satisfyWants(*def, target, request, want.value);
+    } catch (const Stop&) {
+        // The points are given before the feedback tree that stopped.
+    }
+}
+
+void Vm::queueInteraction(SimObject& sim, const QueuedInteraction& interaction) {
+    ThreadState scratch;
+    Execution ex(code_, globals, scratch, world_, nullptr, rng);
+    ex.runOnObject = [this](SimObject& who, std::uint32_t codeGroup, std::uint16_t tree, std::int16_t stackObject,
+                            std::span<const std::int16_t> args) { return runOnTop(who.thread, &who, codeGroup, tree, stackObject, args); };
+    try {
+        ex.queueLast(sim, interaction);
+    } catch (const Stop& stop) {
+        diag::warnOnce("simulation: a waiting interaction was dropped without its Queue Skipped: " + stop.reason + " " + stop.detail);
+        ex.queueLast(sim, interaction);
+    }
+}
+
 void Vm::removeObject(SimObject& object) {
     if (world_ == nullptr || object.removed) {
         return;

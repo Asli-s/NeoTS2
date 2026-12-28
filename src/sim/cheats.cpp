@@ -520,4 +520,23 @@ CheatResult runCommand(CheatProperties& properties, CheatLot* lot, const CheatWo
     return result;
 }
 
+} // namespace
+
+std::optional<std::string_view> CheatCompletion::next(std::string_view typed, bool back, const CheatScript& script) {
+    if (matches_.empty()) {
+        for (const auto& command : shownCommands(script)) {
+            if (startsWithAnyCase(command.name, typed)) {
+                matches_.emplace_back(command.name);
+            }
+        }
+        if (matches_.empty()) {
+            return std::nullopt;
+        }
+        at_ = back ? matches_.size() - 1 : 0;
+    }
+    const std::string_view match = matches_[at_];
+    at_ = back ? (at_ + matches_.size() - 1) % matches_.size() : (at_ + 1) % matches_.size();
+    return match;
+}
+
 } // namespace ts2::sim

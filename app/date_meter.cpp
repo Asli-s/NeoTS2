@@ -266,6 +266,14 @@ void DateMeter::openWants(bool open) {
     }
 }
 
+bool DateMeter::isAspiration(int window) const {
+    if (root_ < 0 || window < 0 || kind_ != Kind::Date || screen_->parent(window) != part(kAspirations)) {
+        return false;
+    }
+    const std::uint32_t id = screen_->id(window);
+    return id > kAspirations && id <= kAspirations + std::size(kAspirationButtons);
+}
+
 bool DateMeter::clicked(int window) {
     if (root_ < 0 || window < 0) {
         return false;
@@ -277,8 +285,7 @@ bool DateMeter::clicked(int window) {
     if (!inside) {
         return false;
     }
-    const std::uint32_t id = screen_->id(window);
-    if (kind_ == Kind::Date && screen_->parent(window) == part(kAspirations) && id > kAspirations && id <= kAspirations + std::size(kAspirationButtons)) {
+    if (isAspiration(window)) {
         openWants(!wantsOpen_);
         wantsWished_ = wantsOpen_;
     } else if (wantsOpen_) {

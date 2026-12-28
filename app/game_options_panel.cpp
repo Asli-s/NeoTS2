@@ -1,5 +1,6 @@
 #include "game_options_panel.hpp"
 
+#include "content/downloads.hpp"
 #include "content/install.hpp"
 #include "content/user_props.hpp"
 #include "diag/log.hpp"
@@ -31,12 +32,15 @@ constexpr std::uint32_t kFreeWillFrame = 0xEDFA259B, kFreeWillGreyedFrame = 0xED
 constexpr std::uint32_t kFreeWillButtons[] = {0xCDFA287F, 0xCDFA2884};  // On, Off
 constexpr std::uint32_t kGreyedFreeWillButtons[] = {0x2DFA25D9, 0x0DFA25C6};
 
+const std::string kCustomContentKey = "allowCustomContent";
+
 // The settings NeoTS2 acts on. The rest are shown and saved but change nothing yet.
 // force12HrTime only changes the clock in languages written with a 24-hour clock, and NeoTS2's
 // clock is always in English, which the game writes with a 12-hour clock either way.
 bool worksInNeoTs2(const std::string& key) {
     return key == "rotateCameraSims1Mode" || key == "force12HrTime" || key == "simInBackground" || key == "LotSkirtSizeIncrease" ||
-           key == "EnableLotImpostersInLot" || key == "EnableNeighborhoodOccupantsInLot" || key == "neighborhoodPropFadeDistance";
+           key == "EnableLotImpostersInLot" || key == "EnableNeighborhoodOccupantsInLot" || key == "neighborhoodPropFadeDistance" ||
+           key == kCustomContentKey;
 }
 
 // The widest skirt the game's settings ask for is 36 tiles. A larger number in a broken file is cut
@@ -50,6 +54,7 @@ constexpr unsigned long kMaxFadeDistance = 65535;
 // the game's own imposters, sharper ones (greyed until they can be made) and real houses.
 constexpr std::uint32_t kNeighborsGroup = 0xA7, kOriginalRow = 1, kHighRow = 2, kRealHousesRow = 3;
 constexpr int kImposterX = 118, kImposterY = 76, kImposterWidth = 170, kImposterHeight = 68;
+constexpr int kSmallImposterX = 236, kSmallImposterY = 408, kSmallImposterWidth = 126;
 constexpr int kImposterRowTop = 18, kImposterRowStep = 16, kImposterRowWidth = 110, kImposterRowHeight = 15;
 const std::string kRealHousesKey = "lotRealHouses";
 const std::string kFadeDistanceKey = "neighborhoodPropFadeDistance";
@@ -75,6 +80,7 @@ void GameOptionsPanel::readSettings(const std::filesystem::path& install, const 
         defaults_ = ts2::content::readPropsFile(*file).values;
     }
     graphicsRules_ = ts2::content::readGraphicsRules(install);
+    ts2::content::allowCustomContent(flag(kCustomContentKey, true));
     // On until a lot is open, as globalProps.xml's freeWill says.
     freeWill_ = flag("freeWill", true);
 }
@@ -90,6 +96,7 @@ void GameOptionsPanel::takeSettings(const GameOptionsPanel& other) {
 
 void GameOptionsPanel::load(Place place) {
     remove();
+    place_ = place;
     panel_ = screen_.load(kScripts, kGameOptions, 0, 0, menu_.menu());
     if (panel_ < 0) {
         ts2::diag::warnOnce("game options: the panel's script is missing, so Game Options opens nothing");
@@ -98,16 +105,34 @@ void GameOptionsPanel::load(Place place) {
     screen_.setVisible(panel_, false);
     menu_.place(panel_);
     for (std::uint32_t id = kFirstGroup; id <= kLastGroup; ++id) {
-        const int group = screen_.find(panel_, id);
+        int group = screen_.find(panel_, id);
         if (group < 0) {
             continue;
         }
         auto control = ts2::content::parseOptionCaption(screen_.text(group));
+        // In the small layout the frame of the Lot View Options has the id of a group inside it.
+        if (!control) {
+            for (const int part : screen_.children(group)) {
+                if (screen_.id(part) == id) {
+                    group = part;
+                    control = ts2::content::parseOptionCaption(screen_.text(group));
+                    break;
+                }
+            }
+        }
         if (!control || control->values.size() > kMaxButtons) {
             continue;
         }
         groups_.push_back({group, std::move(*control)});
         const std::string& key = groups_.back().control.key;
+        // BUGFIX: the game's small layout starts this title 20 pixels to the right of its buttons.
+        if (key == "edgeScrolling" && menu_.isSmall(panel_)) {
+            for (const int part : screen_.children(group)) {
+                if (screen_.id(part) == 0) {
+                    screen_.move(part, 0, 0);
+                }
+            }
+        }
         for (std::size_t button = 1; !worksInNeoTs2(key) && button <= groups_.back().control.values.size(); ++button) {
             screen_.setTip(screen_.find(group, static_cast<std::uint32_t>(button)), kNotWorking);
         }
@@ -132,11 +157,13 @@ void GameOptionsPanel::addImposterGroup() {
     if (neighbors < 0) {
         return;
     }
-    const ts2::ui::Window group{{{"iid", "IGZWinGen"}, {"winflag_visible", "yes"}, {"area", std::format("({},{},{},{})", kImposterX, kImposterY, kImposterX + kImposterWidth, kImposterY + kImposterHeight)}}, {}};
-    imposterGroup_ = screen_.addWindows({group}, kImposterX, kImposterY, screen_.parent(neighbors));
+    const bool small = menu_.isSmall(panel_);
+    const int left = small ? kSmallImposterX : kImposterX, y = small ? kSmallImposterY : kImposterY, width = small ? kSmallImposterWidth : kImposterWidth;
+    const ts2::ui::Window group{{{"iid", "IGZWinGen"}, {"winflag_visible", "yes"}, {"area", std::format("({},{},{},{})", left, y, left + width, y + kImposterHeight)}}, {}};
+    imposterGroup_ = screen_.addWindows({group}, left, y, small ? panel_ : screen_.parent(neighbors));
     // Made like the panel's own titles and radio buttons in its script.
-    const ts2::ui::Window title{{{"iid", "IGZWinBtn"}, {"area", std::format("(0,0,{},20)", kImposterWidth)}, {"winflag_visible", "yes"}, {"winflag_ignoremouse", "yes"},
-                                 {"font", "OptionsText"}, {"colorfontnormal", "(5,6,113)"}, {"showcaption", "yes"}, {"gutters", "(2,0,0,0)"}, {"align", "left"}},
+    const ts2::ui::Window title{{{"iid", "IGZWinBtn"}, {"area", std::format("(0,0,{},20)", width)}, {"winflag_visible", "yes"}, {"winflag_ignoremouse", "yes"},
+                                 {"colorfontnormal", "(5,6,113)"}, {"showcaption", "yes"}, {"gutters", "(2,0,0,0)"}, {"align", "left"}},
                                 {}};
     screen_.setText(screen_.addWindows({title}, 0, 0, imposterGroup_), "Lot Imposters");
     const char* const rows[] = {"Original", "High", "Real Houses"};
@@ -145,7 +172,7 @@ void GameOptionsPanel::addImposterGroup() {
         const ts2::ui::Window row{{{"iid", "IGZWinBtn"}, {"id", std::format("0x{:08x}", id)},
                                    {"area", std::format("(0,{},{},{})", top, kImposterRowWidth, top + kImposterRowHeight)},
                                    {"winflag_visible", "yes"}, {"winflag_enabled", "yes"}, {"winflag_alphablend", "yes"}, {"image", "{499db772,ac76e165}"},
-                                   {"font", "OptionsText"}, {"colorfontnormal", "(5,6,113)"}, {"colorfontdisabled", "(84,85,105)"}, {"colorfonthilited", "(204,214,255)"}, {"showcaption", "yes"},
+                                   {"colorfontnormal", "(5,6,113)"}, {"colorfontdisabled", "(84,85,105)"}, {"colorfonthilited", "(204,214,255)"}, {"showcaption", "yes"},
                                    {"fill", "yes"}, {"style", "radiocheck"}, {"gutters", "(0,2,0,2)"}, {"align", "center"}, {"btnclicksnd", "{00000000,ff391ba9}"}},
                                   {}};
         screen_.setText(screen_.addWindows({row}, 0, top, imposterGroup_), rows[id - kOriginalRow]);
@@ -208,6 +235,10 @@ void GameOptionsPanel::remove() {
 void GameOptionsPanel::show(bool show) {
     if (panel_ < 0 || show == shown()) {
         return;
+    }
+    if (show && menu_.isOutdated(panel_)) {
+        menu_.close();
+        load(place_);
     }
     if (show) {
         showChoices();
@@ -280,6 +311,7 @@ bool GameOptionsPanel::clicked(int window) {
         if (saved_[key] != value) {
             saved_[key] = value;
             changed_ = true;
+            ts2::content::allowCustomContent(flag(kCustomContentKey, true));
             const bool isBool = g.control.kind == ts2::content::OptionControl::Kind::Radio && g.control.isBool;
             if (!ts2::content::saveUserProps(userFolder_, {{key, {value, isBool}}})) {
                 ts2::diag::warnOnce("game options: a choice could not be saved to userProps.xml");

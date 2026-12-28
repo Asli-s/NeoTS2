@@ -40,7 +40,7 @@ void LotUi::showDateMeter(LotLife& life, std::int16_t sim) {
     const auto data = life.personData(sim);
     const auto person = [&](std::size_t index) -> std::int16_t { return index < data.size() ? data[index] : std::int16_t{0}; };
     DateMeter::Shown shown;
-    if (!liveMode() || hidden_ || person(kMinutesLeft) < 1) {
+    if (!liveMode() || hidden_ || inventoryHand() || person(kMinutesLeft) < 1) {
         dateMeter_.show(screen_, shown, width_, 0, 0);
         return;
     }
@@ -99,7 +99,7 @@ void LotUi::showDateWants(LotLife& life, std::int16_t partner) {
         refill.pending = life.wantsRefilling(sim);
         refill.satisfied = &life.satisfiedWantPlaces(sim);
     }
-    dateMeter_.wants().show(seen.wantsShown, seen.fearsShown, slots.wants, slots.fears, refill);
+    dateMeter_.wants().show(seen.wantsShown, seen.fearsShown, slots.wants, slots.fears, refill, {});
 }
 
 } // namespace app

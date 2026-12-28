@@ -139,6 +139,7 @@ void BabyNameDialog::key(ts2::ui::Screen& screen, ts2::platform::Key key, bool c
         return;
     }
     Box& box = boxes_[focus_];
+    const std::pair before(box.anchor, box.caret);
     switch (key) {
     case Key::Backspace:
         if (!eraseSelection() && box.caret > 0) {

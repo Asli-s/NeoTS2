@@ -58,6 +58,7 @@ public:
 
     // The sound quality option's AudioPerformance (0 low, 1 medium, 2 high), which sets the voice limits.
     void setPerformanceLevel(int level);
+    [[nodiscard]] int performanceLevel() const;
     void setGroupVolume(Group group, float volume);
     void setGroupMuted(Group group, bool muted);
     // Silences everything; the levels still apply behind it.

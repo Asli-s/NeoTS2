@@ -220,6 +220,7 @@ public:
     // right click. A held one keeps its place until fulfilled (want flags bit 0x01). Past the Sim's
     // hold limit the oldest hold comes off.
     void toggleHold(std::int16_t neighbor, std::size_t index, bool fear);
+    void fulfilWant(std::int16_t neighbor, std::size_t index, bool fear);
     const ts2::content::WantDefinition* wantDefinition(std::uint32_t guid) const { return sim_->world().wantDefinition(guid); }
     // A neighbor's first and last name (its character's catalog strings, lines 0 and 2) and whether
     // she is female (person data 0x41 == 1). Nullopt for an unknown neighbor.

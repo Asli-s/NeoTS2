@@ -14,7 +14,7 @@ constexpr std::uint32_t kWantsScript = 0x49064900, kNeedsScript = 0x49064905, kR
 // The same two ids are used the other way round in each.
 constexpr std::uint32_t kNeedsBackgroundOpen = 0xA001, kNeedsBackgroundClosed = 0xA002;
 constexpr std::uint32_t kSimologyBackgroundClosed = 0xA001, kSimologyBackgroundOpen = 0xA002;
-constexpr std::uint32_t kJobScript = 0x49065003, kSimologyScript = 0x49064820, kRewardsScript = 0x49064800;
+constexpr std::uint32_t kJobScript = 0x49065003, kSimologyScript = 0x49064820, kRewardsScript = 0x49064800, kRoommateScript = 0xC11F0009;
 
 // The frame's pieces: each comes in a version for wants closed and one for wants open.
 constexpr std::uint32_t kFrontCapClosed = 0xA94E97F3, kFrontCapOpen = 0xA94E97F1;
@@ -22,8 +22,8 @@ constexpr std::uint32_t kEndCapClosed = 0xA94E97F2, kEndCapClosedSub = 0xA94E97E
 constexpr std::uint32_t kEndCapOpen = 0xA94E97E6, kEndCapOpenSub = 0xA94E97EC;
 constexpr std::uint32_t kWantsClosedOverlay = 0xA94E97F7, kWantsOpenOverlay = 0xA94E97F6, kWantsPopout = 0x2E9CAC56;
 constexpr std::uint32_t kWantsTile = 0xA94E97E5, kSubTile = 0xA94E97F5;
-// The glow over the wants as their frame grows, an alpha fade whose constants table is its parent's.
-constexpr std::uint32_t kWantsGlow = 0x0EB70B73, kConstantsTable = 0x8D9DF6D4;
+// The glow over the wants as their frame grows.
+constexpr std::uint32_t kWantsGlow = 0x0EB70B73;
 constexpr std::uint32_t kWantsHolder = 0xA94E97E7, kSubHolder = 0xA94E97EA;
 constexpr std::uint32_t kMoodClosed = 0x49064801, kMoodOpen = 0x49064802;
 constexpr std::uint32_t kButtonsClosed = 0xA94E97E8, kButtonsOpen = 0xA94E97F4;
@@ -78,20 +78,37 @@ void LivePanel::attach(ts2::ui::Screen& screen, int panel) {
     simology_.attach(screen, simologyContent_);
     rewardsContent_ = screen.load(kScripts, kRewardsScript, 0, 0, screen.find(panel, kSubHolder));
     rewards_.attach(screen, rewardsContent_);
+    roommateContent_ = screen.load(kScripts, kRoommateScript, 0, 0, screen.find(panel, kSubHolder));
+    roommate_.attach(screen, roommateContent_);
     job_.attach(screen, jobContent_);
     majorPopup_.attach(screen, jobContent_);
     relationships_.attach(screen, relationshipsContent_);
     screen.setVisible(screen.find(panel, kAspirations), true);
     wantsTileFade_.attach(screen, screen.find(panel, kWantsTile));
     frontCapOpenFade_.attach(screen, screen.find(panel, kFrontCapOpen));
-    // Only family Sims are selectable so far.
-    for (const std::uint32_t column : {kButtonsClosed, kButtonsOpen}) {
-        const int c = screen.find(panel, column);
-        screen.setVisible(screen.find(c, kInventoryButton), true);
-        screen.setVisible(screen.find(c, kRoommateButton), false);
-    }
+    inventorySim_ = 0;
     screen.setVisible(screen.find(panel, kThermometer), true);
     thermometerShown_ = -1;
+    layout();
+}
+
+void LivePanel::setInventoryButton(std::int16_t sim, std::int16_t flags9E, std::int16_t flags54) {
+    if (screen_ == nullptr || sim == inventorySim_) {
+        return;
+    }
+    inventorySim_ = sim;
+    const bool greyed = (flags9E & 0x8) != 0, roommate = !greyed && (flags54 & 0x800) != 0;
+    for (const std::uint32_t column : {kButtonsClosed, kButtonsOpen}) {
+        const int c = screen_->find(panel_, column);
+        screen_->setVisible(screen_->find(c, kRoommateButton), roommate);
+        screen_->setVisible(screen_->find(c, kInventoryButton), !roommate);
+        screen_->setEnabled(screen_->find(c, kInventoryButton), !greyed);
+    }
+    if (greyed) {
+        sub_ = sub_ == Sub::Rewards ? Sub::None : sub_;
+    } else if (sub_ == Sub::Rewards || sub_ == Sub::Roommate) {
+        sub_ = roommate ? Sub::Roommate : Sub::Rewards;
+    }
     layout();
 }
 
@@ -130,6 +147,8 @@ bool LivePanel::clicked(int window) {
         toggle(Sub::Simology);
     } else if (id == kInventoryButton) {
         toggle(Sub::Rewards);
+    } else if (id == kRoommateButton) {
+        toggle(Sub::Roommate);
     } else {
         return (wantsOpen_ && wants_.clicked(window)) || simology_.clicked(window) || job_.clicked(window) || relationships_.clicked(window) ||
                rewards_.clicked(window);
@@ -151,6 +170,9 @@ void LivePanel::setAspiration(std::int16_t aspiration) {
 
 void LivePanel::setWants(const std::vector<WantsPanel::Want>& wants, const std::vector<WantsPanel::Want>& fears, std::size_t wantSlots,
                          std::size_t fearSlots, const WantsPanel::Refill& refill) {
+    if (screen_ == nullptr) {
+        return;
+    }
     tallWants_ = wantSlots > 4;
     const bool sameSim = refill.sim == growSim_;
     growSim_ = refill.sim;
@@ -166,28 +188,16 @@ void LivePanel::setWants(const std::vector<WantsPanel::Want>& wants, const std::
     } else if (grow_ == Grow::Short) {
         setGrow(playGlow(false) ? Grow::GlowIn : Grow::Tall);
     }
-    if ((grow_ == Grow::GlowIn || grow_ == Grow::GlowOut) && glow_) {
-        auto& s = *screen_;
-        const int window = s.find(panel_, kWantsGlow);
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - glowStarted_).count();
-        const auto state = glow_->at(static_cast<std::uint32_t>(std::clamp<long long>(ms, 0, UINT32_MAX)));
-        const int frame = grow_ == Grow::GlowOut ? glow_->frames() - 1 - state.frame : state.frame;
-        s.setImageColor(window, {1, 1, 1, static_cast<float>(glow_->alpha(frame)) / 255.0f});
-        if (state.done) {
-            if (grow_ == Grow::GlowIn) {
-                setGrow(playGlow(true) ? Grow::GlowOut : Grow::Tall);
-            } else {
-                setGrow(Grow::Tall);
-            }
-        }
+    if ((grow_ == Grow::GlowIn || grow_ == Grow::GlowOut) && glow_.step(*screen_)) {
+        setGrow(grow_ == Grow::GlowIn && playGlow(true) ? Grow::GlowOut : Grow::Tall);
     }
     // The wants keep the old layout while the glow fades in.
-    wants_.show(wants, fears, grow_ == Grow::GlowIn ? std::min<std::size_t>(wantSlots, 4) : wantSlots, fearSlots, refill);
+    wants_.show(wants, fears, wantSlots, fearSlots, refill, {wantsOpen_ && sameSim, grow_ == Grow::GlowIn, grow_ == Grow::GlowOut});
 }
 
 void LivePanel::setGrow(Grow grow) {
     if (grow == Grow::Short || grow == Grow::Tall) {
-        stopGlow();
+        glow_.stop(*screen_);
     }
     const bool wasTall = grow_ == Grow::GlowOut || grow_ == Grow::Tall;
     grow_ = grow;
@@ -197,28 +207,7 @@ void LivePanel::setGrow(Grow grow) {
 }
 
 bool LivePanel::playGlow(bool reverse) {
-    auto& s = *screen_;
-    const int window = s.find(panel_, kWantsGlow);
-    if (window < 0) {
-        return false;
-    }
-    ts2::ui::AnimatedBitmap glow(s.childTexts(s.find(s.parent(window), kConstantsTable)), s.imageSize(window)[0], s.width(window));
-    if (glow.type() != ts2::ui::AnimatedBitmap::Type::AlphaFade || !glow.play(0)) {
-        return false;
-    }
-    glowSound_ = glow.startSound();
-    glow_ = std::move(glow);
-    glowStarted_ = std::chrono::steady_clock::now();
-    s.setImageColor(window, {1, 1, 1, static_cast<float>(glow_->alpha(reverse ? glow_->frames() - 1 : 0)) / 255.0f});
-    s.setVisible(window, true);
-    return true;
-}
-
-void LivePanel::stopGlow() {
-    glow_.reset();
-    if (screen_ != nullptr) {
-        screen_->setVisible(screen_->find(panel_, kWantsGlow), false);
-    }
+    return glow_.play(*screen_, screen_->find(panel_, kWantsGlow), reverse);
 }
 
 void LivePanel::layout() {
@@ -266,10 +255,13 @@ void LivePanel::layout() {
     case Sub::Job: content = jobContent_; break;
     case Sub::Simology: content = simologyContent_; break;
     case Sub::Rewards: content = rewardsContent_; break;
+    case Sub::Roommate: content = roommateContent_; break;
     }
     s.setVisible(needsContent_, sub_ == Sub::Needs);
     s.setVisible(simologyContent_, sub_ == Sub::Simology);
     s.setVisible(rewardsContent_, sub_ == Sub::Rewards);
+    s.setVisible(roommateContent_, sub_ == Sub::Roommate);
+    roommate_.setMaximized(wantsOpen_);
     s.setVisible(jobContent_, sub_ == Sub::Job);
     job_.setExpanded(wantsOpen_);
     s.setVisible(s.find(needsContent_, kNeedsBackgroundOpen), wantsOpen_);
@@ -310,6 +302,7 @@ void LivePanel::layout() {
         s.setChecked(s.find(c, kJobButton), sub_ == Sub::Job);
         s.setChecked(s.find(c, kSimologyButton), sub_ == Sub::Simology);
         s.setChecked(s.find(c, kInventoryButton), sub_ == Sub::Rewards);
+        s.setChecked(s.find(c, kRoommateButton), sub_ == Sub::Roommate);
     }
 }
 

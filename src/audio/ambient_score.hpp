@@ -22,6 +22,7 @@ struct ScoreCell {
     int chance = 0;           // 0 never to 20 always
     int pitchLow = 0;         // semitones, a random step from low to high
     int pitchHigh = 0;
+    int group = 0;  // only one cell of a group plays at a time, 0 for none
     // The cells (column, row) that keep this one silent while they play.
     std::vector<std::pair<int, int>> silencedBy;
 };
@@ -30,6 +31,9 @@ struct AmbientScore {
     float volume = 1;
     int least = 0;  // sounds at once: below the least a cell gets a second try
     int most = 0;
+    // Added to the least number of sounds.
+    int moreByColumn = 0;
+    int moreByRow = 0;
     int rows = 0;
     int columns = 0;
     int tempo = 0;  // beats a minute
@@ -44,7 +48,7 @@ struct AmbientScore {
     }
 };
 
-// Reads a score's text ("version 7"). Nothing for another version or a broken header.
+// Reads a score's text (versions 5 to 7). Nothing for another version or a broken header.
 // The columns the game doesn't play by are skipped.
 std::optional<AmbientScore> readAmbientScore(std::string_view text);
 
@@ -74,6 +78,7 @@ private:
     };
 
     [[nodiscard]] bool isPlaying(Place place) const;
+    [[nodiscard]] bool isGroupPlaying(int group) const;
     // 0 for a cell that stays silent, more for one that goes first.
     int rank(Place place);
     std::optional<Place> pick();

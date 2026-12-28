@@ -85,10 +85,10 @@ void MemoriesPage::makeThumbnails(int area, std::size_t rows, std::vector<Thumbn
     if (area < 0) {
         return;
     }
-    // The columns are centred in the area.
-    const int x0 = (s.width(area) - (static_cast<int>(kColumns) * (kThumbSize + kMarginX) - kMarginX)) >> 1;
-    for (std::size_t i = 0; i < kColumns * rows; ++i) {
-        const int x = x0 + static_cast<int>(i % kColumns) * (kThumbSize + kMarginX), y = static_cast<int>(i / kColumns) * kThumbSize;
+    const std::size_t columns = std::min(kColumns, static_cast<std::size_t>(std::max(1, s.width(area) / (kThumbSize + kMarginX))));
+    const int x0 = (s.width(area) - (static_cast<int>(columns) * (kThumbSize + kMarginX) - kMarginX)) >> 1;
+    for (std::size_t i = 0; i < columns * rows; ++i) {
+        const int x = x0 + static_cast<int>(i % columns) * (kThumbSize + kMarginX), y = static_cast<int>(i / columns) * kThumbSize;
         Thumbnail t;
         t.window = s.load(kScripts, kThumbnailScript, x, y, area);
         if (t.window < 0) {
@@ -290,7 +290,7 @@ void MemoriesPage::showPopup() {
             return;
         }
         s.setWrapped(s.find(popup_, kPopupDescription), true);
-        popupFade_.attach(s, popup_);
+        popupFade_.attachPopup(s, popup_);
         portraitShape_ = popupPortraitShape(s, kScripts, kPopupScript, kPopupPortraitFrame, kPopupPortrait);
     }
     const Memory& m = memories_[*selected_];

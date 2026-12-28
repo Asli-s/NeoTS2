@@ -19,6 +19,7 @@
 #include "names.hpp"
 #include "scene/roof_plan.hpp"
 #include "neighborhood.hpp"
+#include "sim/business_perks.hpp"
 #include "sim/lot_businesses.hpp"
 #include "sim/pet_learning.hpp"
 #include "sim/want_refill.hpp"
@@ -320,7 +321,7 @@ void LotUi::load() {
         }
         wallMenu_ = child(screen_, puck_, kWallMenu);
         wallMenuFade_.attach(screen_, wallMenu_);
-        optionsMenu_.setMenu(options_);
+        optionsMenu_.setMenu(options_, OptionsMenu::kNarrowLotButtons);
         gameOptions_.load(GameOptionsPanel::Place::Lot);
         graphicsOptions_.load(GraphicsOptionsPanel::Place::Lot);
         audioOptions_.load();
@@ -419,7 +420,7 @@ void LotUi::close() {
     dateMeter_.hide();
     dateWants_ = {};
     // The next lot's Sims can have the same object ids.
-    panel_.forgetBarsSim();
+    panel_.forgetSim();
     panel_.closePopups();
     petPanel_.closeBio();
     showHoodPanel(false);
@@ -598,7 +599,12 @@ void LotUi::allowBuildBuy(bool allowed) {
 
 void LotUi::allowSaving(bool save, bool hoodOptions) {
     screen_.setEnabled(screen_.find(options_, kSave), save);
-    screen_.setEnabled(screen_.find(hoodButtonHolder_, kHoodButton), hoodOptions);
+    // A small options panel lies over the neighborhood strip.
+    const bool covered = optionsMenu_.smallOpen();
+    if (covered && screen_.visible(hoodStrip_)) {
+        showHoodStrip(false);
+    }
+    screen_.setEnabled(screen_.find(hoodButtonHolder_, kHoodButton), hoodOptions && !covered);
 }
 
 void LotUi::setMode(Mode mode) {
@@ -979,6 +985,12 @@ LotUi::Action LotUi::clicked(int window) {
     }
     if (petShown_ && petPanel_.clicked(window)) {
         return Action::None;
+    }
+    if (testingCheats_ && !petShown_ && ts2::platform::ctrlHeld()) {
+        if (const auto want = panel_.wantAt(window)) {
+            clickedWant_ = *want;
+            return Action::FulfilWant;
+        }
     }
     const bool rewardsWereOpen = panel_.sub() == LivePanel::Sub::Rewards;
     if (!petShown_ && panel_.clicked(window)) {
@@ -3035,6 +3047,7 @@ bool LotUi::openDesign(LotLife& life, std::uint32_t object, int x, int y, std::i
     constexpr std::uint32_t kCostLine = 0x00930015;  // string id, leakcheck: ok
     const auto sale = life.handSale(object);
     designStrips_ = life.designStrips(object);
+    ts2::content::leaveOutCustomColours(designStrips_);
     if (!sale || designStrips_.empty()) {
         return false;
     }
@@ -3053,6 +3066,7 @@ bool LotUi::openDesign(LotLife& life, std::uint32_t object, int x, int y, std::i
 
 std::vector<SwatchStrip::Choices> LotUi::productColours(LotLife& life, std::uint32_t object, std::uint32_t side) {
     designStrips_ = life.designStrips(object);
+    ts2::content::leaveOutCustomColours(designStrips_);
     designObject_ = object;
     return designSwatches(life, side);
 }
@@ -3241,6 +3255,7 @@ std::vector<CatalogGrid::Strip> LotUi::colourStrips(LotLife& life, std::uint32_t
         drawn.emplace(bare(d.subset), d.model);
     }
     auto found = ts2::content::recolourStrips(life.simulation().recolours(), subsets);
+    ts2::content::leaveOutCustomColours(found);
     shownStrips_[guid] = {found, drawn};
     if (forBuying) {
         buyStrips_ = found;
@@ -3918,8 +3933,8 @@ JobPanel::Friends LotUi::jobFriends(LotLife& life, std::int16_t sim) {
 // The Influence Meter popup's texts. The level is person data 0xB0 kept to 0..4, named by Live text
 // table 0x9E (a male and a female line a level). Points are person data 0xB2. The friends still
 // needed are the global constants 0x143 entry for the next level, less the Sim's mutual friends,
-// kept at 0 or more, less its contacts that aren't friends, again kept at 0 or more. The Open for
-// Business perk that also lowers it is not known yet.
+// and less the friends the business perk Simply Influential counts for, kept at 0 or more, less its
+// contacts that aren't friends, again kept at 0 or more.
 InfluencePopup::Content LotUi::influencePopupContent(LotLife& life, std::int16_t sim) {
     constexpr std::uint32_t kLiveText = 0x7F96C284, kLevelNames = 0x9E, kValues = 0x9F;
     constexpr std::uint32_t kLevelLine = 4, kPointsLine = 0xB, kFriendsPlural = 6, kFriendsSingular = 7, kTopLevel = 10;
@@ -3943,7 +3958,14 @@ InfluencePopup::Content LotUi::influencePopupContent(LotLife& life, std::int16_t
     int needed = 0;
     const auto* tuning = life.simulation().code().constants(kInfluenceGroup, kInfluenceTuning);
     if (const auto next = static_cast<std::size_t>(std::max<int>(rawLevel, 0) + 1); tuning != nullptr && next < tuning->size()) {
-        needed = std::max(0, (*tuning)[next] - life.mutualFriends(sim));
+        namespace perks = ts2::sim::business_perks;
+        int friends = life.mutualFriends(sim);
+        const auto* perk = life.simulation().code().constants(kInfluenceGroup, perks::kTuning);
+        if (perk != nullptr && perk->size() > perks::kInfluenceFriends &&
+            perks::has(life.simulation().world(), life.neighborId(sim), "Simply Influential")) {
+            friends += (*perk)[perks::kInfluenceFriends];
+        }
+        needed = std::max(0, (*tuning)[next] - friends);
     }
     needed = std::max(needed - contactsNotFriends(life, sim), 0);
     content.friends = ts2::content::formatted(text(kValues, needed < 2 ? kFriendsSingular : kFriendsPlural), {first, std::to_string(needed)});
@@ -4218,7 +4240,7 @@ void LotUi::showLife(LotLife& life) {
     if (pet != petShown_ && petLive_ >= 0) {
         const bool shown = screen_.visible(live_) || screen_.visible(petLive_);
         petShown_ = pet;
-        panel_.forgetBarsSim();
+        panel_.forgetSim();
         showLivePanel(shown);
         portraitShown_ = -1;
     }
@@ -4476,10 +4498,28 @@ std::optional<AgeMeter::College> LotUi::collegeTimer(LotLife& life, std::int16_t
     return college;
 }
 
+void LotUi::showInventoryButton(LotLife& life, std::int16_t sim) {
+    constexpr std::size_t kFlags9E = 0x9E, kFlags54 = 0x54, kSatisfaction = 37;
+    const auto data = life.personData(sim);
+    const auto person = [&](std::size_t index) { return index < data.size() ? data[index] : std::int16_t{0}; };
+    const bool rewardsWereOpen = panel_.sub() == LivePanel::Sub::Rewards;
+    panel_.setInventoryButton(sim, person(kFlags9E), person(kFlags54));
+    const bool rewardsOpen = panel_.sub() == LivePanel::Sub::Rewards;
+    if (rewardsOpen != rewardsWereOpen) {
+        rewardsPaused_ = false;
+        rewardsSwitched_ = rewardsOpen ? Action::RewardsOpened : Action::RewardsClosed;
+    }
+    if (panel_.sub() == LivePanel::Sub::Roommate) {
+        const auto* object = life.simulation().world().find(sim);
+        panel_.setSatisfaction(object != nullptr && kSatisfaction < object->attributes.size() ? object->attributes[kSatisfaction] : 0);
+    }
+}
+
 // The Sims' live panel for the selected Sim: aspiration, needs, mood, age, the open sub-panel and
 // the wants.
 void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
     panel_.setAspiration(life.aspiration());
+    showInventoryButton(life, sim);
     if (panel_.sub() == LivePanel::Sub::Rewards) {
         panel_.setRewards(rewardsOf(life, sim));
     }
@@ -4535,6 +4575,10 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
         shown.neighbor = object != nullptr ? world.neighborIdOf(*object) : 0;
         shown.firstName = life.simName(sim).first;
         shown.bio = life.bio(sim);
+        constexpr std::size_t kZodiac = 0x46;
+        if (const auto sign = ts2::content::missingZodiacSign(life.personData(sim))) {
+            life.setPersonData(sim, kZodiac, *sign);
+        }
     }
     panel_.setSimology(life.lifeStage(sim), life.personData(sim), secretLots, shown);
     // Within 5 hours of the final exam the class line shows the college timer's text.

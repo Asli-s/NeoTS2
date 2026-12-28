@@ -380,6 +380,16 @@ std::optional<std::vector<std::uint8_t>> Assets::skinResource(const sg::Link& li
     return skins_.read(*r);
 }
 
+std::uint32_t Assets::packageGroup(const sg::Link& set) {
+    const std::lock_guard lock(mutex_);
+    if (set.group == kLocalGroup || set.group == character().characterGroup) {
+        return set.group;
+    }
+    readSkins();
+    const auto* r = skins_.find({set.type, set.group, set.instance, set.instanceHigh});
+    return r != nullptr ? content::packageNameGroup(skins_.packagePath(r->package)) : set.group;
+}
+
 std::optional<std::vector<std::uint8_t>> Assets::byKey(const sg::Link& link) {
     const std::lock_guard lock(mutex_);
     dbpf::ResourceKey key;

@@ -72,7 +72,7 @@ int ObjectMaterials::firstMaterial(const ts2::sim::SimObject& object, int mesh, 
 }
 
 // The mesh's own materials, then each change in order on the primitives of its mesh group (all of
-// them for the whole model). A "_null" material hides them, as it leaves groups out of a model.
+// them for the whole model). A Null material hides them, as it leaves groups out of a model.
 std::vector<int> ObjectMaterials::materialsOf(const ts2::sim::SimObject& object, const ts2::scene::Mesh& mesh,
                                               const std::vector<ts2::scenegraph::MaterialOverride>& saved, ts2::scene::Scene& scene) {
     std::vector<int> out;
@@ -82,8 +82,8 @@ std::vector<int> ObjectMaterials::materialsOf(const ts2::sim::SimObject& object,
     }
     for (const auto& change : object.materialChanges) {
         const std::string group = ts2::scene::lower(change.group);
-        const int m = ts2::scene::lower(change.material).find("_null") != std::string::npos ? ts2::scene::kHiddenMaterial
-                                                                                           : material(builder_.seasonMaterial(ts2::scene::withSavedCutout(change.material, group, saved), sheltered(object)), scene);
+        const int m = builder_.drawsNothing(change.material) ? ts2::scene::kHiddenMaterial
+                                                               : material(builder_.seasonMaterial(ts2::scene::withSavedCutout(change.material, group, saved), sheltered(object)), scene);
         if (m == -1) {
             continue;
         }

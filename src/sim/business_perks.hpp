@@ -20,6 +20,13 @@ constexpr std::uint32_t kGroup = 0x7FFD6D58;
 // The table of a neighbor's data tables that keeps its perks and points.
 constexpr std::uint32_t kDataTable = 1;
 
+// BCON 0x156 of the global group.
+constexpr std::uint16_t kTuning = 0x156;
+constexpr std::size_t kInfluenceFriends = 0;
+constexpr std::size_t kBoundlessFactor = 15;
+
+bool has(World& world, std::int16_t neighbor, const std::string& name);
+
 struct Tables {
     // Each track's perks by number, the cheapest level first (BCON 0x1000 names the tracks' own).
     std::vector<std::vector<std::int16_t>> tracks;

@@ -733,6 +733,23 @@ void warnMissingTexture(Assets& assets, const std::string& material, const std::
 
 } // namespace
 
+bool SceneBuilder::drawsNothing(const std::string& name) {
+    const std::string key = lower(name);
+    if (const auto it = drawsNothing_.find(key); it != drawsNothing_.end()) {
+        return it->second;
+    }
+    bool nothing = namedNull(name);
+    if (const auto scripted = fromScript(assets_.scriptMaterial(name))) {
+        nothing = isNullMaterial(*scripted, name);
+    } else if (const auto data = assets_.byName(kTxmt, name + "_txmt")) {
+        try {
+            nothing = isNullMaterial(sg::parseMaterial(*data), name);
+        } catch (const std::exception&) {
+        }
+    }
+    return drawsNothing_[key] = nothing;
+}
+
 int SceneBuilder::material(const std::string& name, bool hair, std::string_view asType) {
     const std::string key = lower(name) + (hair ? "|hair" : "") + (asType.empty() ? "" : "|" + lower(std::string(asType)));
     if (const auto it = materials_.find(key); it != materials_.end()) {
@@ -777,9 +794,7 @@ int SceneBuilder::material(const std::string& name, bool hair, std::string_view 
     if (hair && m.type != "SimStandardMaterial") {
         return material(name);
     }
-    if (m.type == "Null") {
-        nullMaterials_.insert(key);
-    }
+    drawsNothing_[lower(name)] = isNullMaterial(m, name);
     if (hair) {
         m.type = "SimHair";
     } else if (!asType.empty()) {

@@ -67,6 +67,7 @@ private:
     // The tab's windows, its stations and the songs of the station picked.
     void showTab();
     void showStations();
+    int stationRows() const;
     void placeStations();
     void showSongs();
     void pickStation(int index);

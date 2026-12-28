@@ -171,6 +171,7 @@ public:
     // game draws that part's SimStandardMaterial materials as SimHair. `asType` reads the material as
     // that type instead of its own.
     int material(const std::string& name, bool hair = false, std::string_view asType = {});
+    bool drawsNothing(const std::string& name);
 
     // A game material (by name) whose texture is drawn over other textures (`under`, bottom first),
     // as one image: a Sim's clothing over its skin. Known afterwards as `name`.

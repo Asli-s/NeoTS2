@@ -1,6 +1,9 @@
 #include "formats/reference_list.hpp"
 
 #include "formats/binary_reader.hpp"
+#include "formats/propset.hpp"
+
+#include <charconv>
 
 namespace ts2::reflist {
 
@@ -21,6 +24,27 @@ std::vector<scenegraph::Link> parse(std::span<const std::uint8_t> data) {
         links.push_back(l);
     }
     return links;
+}
+
+namespace {
+
+std::uint32_t keyField(const std::map<std::string, std::string>& properties, const std::string& name) {
+    const auto it = properties.find(name);
+    if (it == properties.end() || !it->second.starts_with('-')) {
+        return propset::number(properties, name);
+    }
+    std::int32_t value = 0;
+    const char* const text = it->second.data();
+    const auto [end, error] = std::from_chars(text, text + it->second.size(), value);
+    return error == std::errc{} ? static_cast<std::uint32_t>(value) : 0;
+}
+
+} // namespace
+
+scenegraph::Link keyInFields(const std::map<std::string, std::string>& properties, const std::string& name, std::uint32_t packageGroup) {
+    constexpr std::uint32_t kThisPackage = 0xFFFFFFFF;
+    const std::uint32_t group = keyField(properties, name + "groupid");
+    return {keyField(properties, name + "restypeid"), group == kThisPackage ? packageGroup : group, keyField(properties, name + "id"), 0};
 }
 
 std::vector<std::uint8_t> write(std::span<const scenegraph::Link> links) {

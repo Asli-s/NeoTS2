@@ -26,6 +26,12 @@ struct PackedSim {
 // records keep their object function records.
 enum class PackFor { File, Bin };
 
+// `owner` is a neighbor id.
+struct OwnedLot {
+    std::int32_t owner = 0;
+    std::int64_t value = 0;
+};
+
 struct PackedHousehold {
     dbpf::PackageImage family;
     std::vector<PackedSim> sims;  // the household's, then the others, each in neighbor id order
@@ -47,6 +53,6 @@ dbpf::PackageImage readCharacter(const std::filesystem::path& file);
 // character file.
 PackedHousehold packHousehold(const dbpf::PackageImage& hood, std::int32_t lot, std::uint8_t language,
                               std::span<const std::filesystem::path> characterFiles, std::span<const std::uint8_t> picture,
-                              const std::atomic<bool>& stop, PackFor packFor = PackFor::File);
+                              const std::atomic<bool>& stop, PackFor packFor = PackFor::File, std::span<const OwnedLot> ownedLots = {});
 
 } // namespace ts2::sim

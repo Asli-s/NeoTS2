@@ -524,7 +524,7 @@ void BusinessPanel::showPopup(bool shown) {
         if (popup_ < 0) {
             return;
         }
-        popupFade_.attach(s, popup_);
+        popupFade_.attachPopup(s, popup_);
         s.setPassive(popup_);
     }
     const int anchor = part(kPopupAnchor), top = s.find(popup_, kPopupTop);

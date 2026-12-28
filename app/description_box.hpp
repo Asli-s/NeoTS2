@@ -6,6 +6,7 @@
 #include "ui/screen.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace app {
@@ -24,9 +25,10 @@ struct DescriptionBoxBar {
 // A press on the text puts the caret there and takes the keyboard. Dragging selects up to the mouse,
 // Shift with a press keeps the selection's other end, and a second press within 500 ms selects the
 // word under it. Only spaces and line breaks end a word. Shift with a move key extends the
-// selection, Ctrl moves by word, or with Home and End to the text's ends. Typing, Backspace and
-// Delete replace the selection. The selection and caret show only while the box has the keyboard,
-// and the box keeps them when it loses it.
+// selection, Ctrl moves by word, or with Home and End to the text's ends. Alt with Left goes to the
+// line's start, and with Right to the place after its end. Typing, Backspace and Delete replace the
+// selection. The selection and caret show only while the box has the keyboard, and the box keeps them
+// when it loses it.
 class DescriptionBox {
 public:
     // Takes the text box and, for a box that isn't `singleLine`, the scroll bar inside it.
@@ -61,7 +63,7 @@ public:
     // A wheel turn at screen (x, y), `delta` 120 a notch (positive: away from the player). True
     // when it was over the text.
     bool wheel(ts2::ui::Screen& screen, int x, int y, int delta);
-    // Called each frame: repeats a held press on the track.
+    // Called each frame.
     void tick(ts2::ui::Screen& screen, std::uint64_t ms);
 
     void type(ts2::ui::Screen& screen, const std::string& typed);
@@ -70,6 +72,9 @@ public:
 private:
     void show(ts2::ui::Screen& screen);
     void showBar(ts2::ui::Screen& screen);
+    void showCaretLine(ts2::ui::Screen& screen);
+    void moveByLines(ts2::ui::Screen& screen, ts2::platform::Key key);
+    void scrollDrag(ts2::ui::Screen& screen);
     // The box shows the lines from the bar's value.
     void followBar(ts2::ui::Screen& screen);
     bool inText(const ts2::ui::Screen& screen, int x, int y) const;
@@ -93,6 +98,13 @@ private:
     bool overwrite_ = false;
     bool focused_ = false;
     bool selecting_ = false;  // a press on the text is held
+    struct Drag {
+        int x = 0, y = 0;
+        std::optional<std::uint64_t> scrolledAt;
+    };
+    std::optional<Drag> drag_;
+    // Where along its line the caret was when Up or Down first moved it, in pixels.
+    std::optional<int> aimX_;
     // When the last press on the text was, while a second one would select a word.
     std::uint64_t pressedAt_ = 0;
     bool timing_ = false;

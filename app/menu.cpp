@@ -15,6 +15,7 @@
 #include "orbit.hpp"
 #include "sims_in_view.hpp"
 
+#include "content/downloads.hpp"
 #include "content/install.hpp"
 #include "content/neighborhood.hpp"
 #include "content/ui_data.hpp"
@@ -1357,6 +1358,7 @@ void Game::showLotPanels(std::uint64_t now) {
     lotUi_.setHistory(buyHand_.canUndo(), buyHand_.canRedo());
     moneyText_.update(screen_, static_cast<double>(now - lastFrame_) / 1e9);
     lotUi_.showLife(*lotLife_);
+    lotAction(lotUi_.takeRewardsSwitched());
     if (const auto asked = lotUi_.pictureToDraw()) {
         auto colours = asked->also;
         colours.insert(colours.begin(), {asked->material, asked->subset});
@@ -1380,10 +1382,8 @@ void Game::showLotPanels(std::uint64_t now) {
             (void)audio_->playUi(sound);
         }
     }
-    for (const std::string& sound : lotUi_.takePanelSounds()) {
-        if (audio_ && !sound.empty()) {
-            (void)audio_->playUi(sound);
-        }
+    if (const std::string sound = lotUi_.takePanelSound(); audio_ && !sound.empty()) {
+        (void)audio_->playUi(sound);
     }
 }
 
@@ -1450,6 +1450,7 @@ void Game::updateLot(std::uint64_t now) {
     lotUi_.showCeilings(lotView_.view.ceilings);
     if (lotLife_) {
         lotLife_->setTestingCheats(cheats_.testingCheats());
+        lotUi_.setTestingCheats(cheats_.testingCheats());
         lotLife_->setMoveObjects(cheats_.moveObjects);
         lotLife_->setPetActionCancel(cheats_.petActionCancel());
         lotLife_->simulation().world().setShowsHeadlines(cheats_.showHeadlines());
@@ -1689,11 +1690,12 @@ void Game::tickPanels(std::uint64_t now) {
     cursors_.animate(static_cast<double>(now) / 1e9);
     cheatConsole_.tick(screen_, now / 1'000'000);
     tickGraphicsOptions(now / 1'000'000);
+    screen_.blinkCaret(now / 1'000'000);
     if (inNeighborhood_ && !inLot_) {
         hoodUi_.tick();
     }
     if (phoneBook_.isOpen()) {
-        phoneBook_.list().tick(now / 1'000'000);
+        phoneBook_.tick(screen_, now / 1'000'000);
     }
     if (typePicker_.isOpen()) {
         typePicker_.list().tick(now / 1'000'000);

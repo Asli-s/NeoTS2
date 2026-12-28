@@ -90,23 +90,27 @@ std::optional<std::pair<Properties, std::vector<sg::Link>>> part(Assets& assets,
     const auto& set = age.refs[index];
     const auto bytes = assets.skinResource(set);
     const auto links = assets.skinResource({reflist::kType, set.group, set.instance, set.instanceHigh});
-    if (!bytes || !links) {
+    if (!bytes) {
         return std::nullopt;
     }
     try {
-        return std::pair{propset::parse(*bytes), reflist::parse(*links)};
+        auto props = propset::parse(*bytes);
+        if (!links && !props.contains("resourcerestypeid")) {
+            return std::nullopt;
+        }
+        return std::pair{std::move(props), links ? reflist::parse(*links) : std::vector<sg::Link>{}};
     } catch (const std::exception&) {
         return std::nullopt;
     }
 }
 
-std::string faceMaterial(Assets& assets, const Properties& props, const std::vector<sg::Link>& links) {
+std::string faceMaterial(Assets& assets, const sg::Link& set, const Properties& props, const std::vector<sg::Link>& links) {
     const std::size_t overrides = std::min<std::size_t>(number(props, "numoverrides"), props.size());
     for (std::size_t i = 0; i < overrides; ++i) {
         const std::string name = "override" + std::to_string(i);
         const auto subset = props.find(name + "subset");
-        const std::uint32_t at = number(props, name + "resourcekeyidx");
-        const auto own = subset != props.end() && subset->second == "face" && at < links.size() ? assets.byKey(links[at]) : std::nullopt;
+        const auto key = subset != props.end() && subset->second == "face" ? partKey(assets, set, props, links, name + "resource") : std::nullopt;
+        const auto own = key ? assets.byKey(*key) : std::nullopt;
         if (!own) {
             continue;
         }
@@ -120,8 +124,8 @@ std::string faceMaterial(Assets& assets, const Properties& props, const std::vec
             diag::warnOnce(std::string("outfits: a face part's own material that can't be read is passed over: ") + ex.what());
         }
     }
-    const std::uint32_t resource = number(props, "resourcekeyidx");
-    const auto cres = resource < links.size() ? assets.byKey(links[resource]) : std::nullopt;
+    const auto model = partKey(assets, set, props, links, "resource");
+    const auto cres = model ? assets.byKey(*model) : std::nullopt;
     if (!cres) {
         return {};
     }
@@ -170,17 +174,33 @@ std::vector<std::string> overlayFamilies(Assets& assets, const std::string& mate
 
 } // namespace
 
+std::optional<sg::Link> partKey(Assets& assets, const sg::Link& set, const Properties& properties, const std::vector<sg::Link>& links,
+                                const std::string& name) {
+    const std::uint32_t at = number(properties, name + "keyidx");
+    const bool material = name.starts_with("override");
+    const bool inFields = material ? properties.contains(name + "restypeid") && (!properties.contains(name + "keyidx") || at >= links.size())
+                                   : properties.contains("resourcerestypeid");
+    if (inFields) {
+        auto key = reflist::keyInFields(properties, name, kLocalGroup);
+        if (key.group == kLocalGroup) {
+            key.group = assets.packageGroup(set);
+        }
+        return key;
+    }
+    return at < links.size() ? std::optional(links[at]) : std::nullopt;
+}
+
 std::string facePartMaterial(Assets& assets, const sg::Link& facePart) {
     if (facePart.type != kPartProperties) {
         return {};
     }
     const auto bytes = assets.skinResource(facePart);
     const auto links = assets.skinResource({reflist::kType, facePart.group, facePart.instance, facePart.instanceHigh});
-    if (!bytes || !links) {
+    if (!bytes) {
         return {};
     }
     try {
-        return faceMaterial(assets, propset::parse(*bytes), reflist::parse(*links));
+        return faceMaterial(assets, facePart, propset::parse(*bytes), links ? reflist::parse(*links) : std::vector<sg::Link>{});
     } catch (const std::exception& ex) {
         diag::warnOnce(std::string("outfits: a face part that can't be read names no material: ") + ex.what());
         return {};
@@ -327,7 +347,7 @@ std::int16_t OutfitProperties::answerFor(const std::string& sim, std::uint16_t c
         std::string material;
         for (const std::uint32_t entry : listEntries(age, kEverydayCategory << 16 | kFacePart, false)) {
             if (const auto p = part(*assets_, age, entry)) {
-                if (auto m = faceMaterial(*assets_, p->first, p->second); !m.empty()) {
+                if (auto m = faceMaterial(*assets_, age.refs[entry], p->first, p->second); !m.empty()) {
                     material = std::move(m);
                 }
             }

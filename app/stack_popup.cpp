@@ -23,7 +23,7 @@ bool StackPopup::load() {
     if (popup_ < 0) {
         return false;
     }
-    fade_.attach(s, popup_);
+    fade_.attachPopup(s, popup_);
     leastHeight_ = s.height(popup_);
     measures_ = measurePopup(s, popup_, kName);
     s.setWrapped(s.find(popup_, kText), true);

@@ -2,6 +2,7 @@
 #include "lot_life.hpp"
 #include "portraits.hpp"
 
+#include "content/downloads.hpp"
 #include "diag/log.hpp"
 #include "formats/propset.hpp"
 #include "sim/pet_file.hpp"
@@ -77,6 +78,9 @@ std::optional<PetLookDialog::Source> Game::petLookSource(std::int16_t pet) {
     source.look = std::move(*look);
     source.species = wearer.species;
     source.coats = ts2::scene::pet::keptCoats(openFolder_.parent_path().parent_path() / "PetCoats", wearer);
+    if (!ts2::content::customContentAllowed()) {
+        std::erase_if(source.coats, [](const auto& c) { return c.custom; });
+    }
     source.overlays = petOverlaySource(wearer, household);
     source.overlays.binOf = [](const std::string&) { return std::optional<std::uint32_t>(1); };
     source.nameOf = [this](const std::string& family) { return lotLife_->petOverlayName(family); };

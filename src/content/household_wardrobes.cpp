@@ -24,7 +24,8 @@ constexpr std::uint32_t kFirstFamily = 1, kLastFamily = 31999;
 
 } // namespace
 
-std::optional<BinaryIndexKeys> binaryIndexKeys(const std::map<std::string, std::string>& p, std::span<const scenegraph::Link> links) {
+std::optional<BinaryIndexKeys> binaryIndexKeys(const std::map<std::string, std::string>& p, std::span<const scenegraph::Link> links,
+                                               std::uint32_t packageGroup) {
     if (p.contains("objectidx") && p.contains("binidx")) {
         const std::uint32_t object = propset::number(p, "objectidx"), bin = propset::number(p, "binidx");
         if (object >= links.size() || bin >= links.size()) {
@@ -32,11 +33,8 @@ std::optional<BinaryIndexKeys> binaryIndexKeys(const std::map<std::string, std::
         }
         return BinaryIndexKeys{links[object], links[bin]};
     }
-    const auto key = [&](const char* type, const char* group, const char* instance) {
-        return scenegraph::Link{propset::number(p, type), propset::number(p, group), propset::number(p, instance), 0};
-    };
     if (p.contains("objectid") && p.contains("binid")) {
-        return BinaryIndexKeys{key("objectrestypeid", "objectgroupid", "objectid"), key("binrestypeid", "bingroupid", "binid")};
+        return BinaryIndexKeys{reflist::keyInFields(p, "object", packageGroup), reflist::keyInFields(p, "bin", packageGroup)};
     }
     return std::nullopt;
 }

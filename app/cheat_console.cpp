@@ -240,6 +240,7 @@ void CheatConsole::text(ts2::ui::Screen& screen, const std::string& typed) {
     if (!focused_) {
         return;
     }
+    completion_.clear();
     insert(typed);
     showLine(screen);
 }
@@ -292,6 +293,7 @@ void CheatConsole::key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim
     if (!focused_) {
         return;
     }
+    const std::pair before(anchor_, caret_);
     // The clipboard keys take Ctrl alone, so Ctrl+Shift+C still closes the window.
     const bool ctrlOnly = ctrl && !shift && !ts2::platform::altHeld();
     switch (key) {
@@ -328,6 +330,9 @@ void CheatConsole::key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim
         }
         if (!shift) {
             anchor_ = caret_;
+        }
+        if (before != std::pair(anchor_, caret_)) {
+            screen.showCaret(lineText_);
         }
         break;
     case Key::C:
@@ -370,17 +375,22 @@ void CheatConsole::key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim
     showLine(screen);
 }
 
-void CheatConsole::run(ts2::ui::Screen& screen, ts2::sim::CheatLot* lot) {
-    const bool wasExpanded = expanded_;
-    const std::string line = line_;
-    addOutput(">" + line);
-    const auto result = ts2::sim::runCheat(properties_, lot, line);
-    ts2::diag::step(std::format("cheat \"{}\": {}", line, result.ok ? "done" : "failed"));
-    familyFunds_ = result.familyFunds;
-    request_ = result.request;
-    for (const auto& text : result.output) {
-        addOutput(text);
+void CheatConsole::keyUp(ts2::ui::Screen& screen, ts2::platform::Key key, bool shift) {
+    if (!focused_) {
+        return;
     }
+    if (key != ts2::platform::Key::Tab) {
+        completion_.clear();
+        return;
+    }
+    if (const auto name = completion_.next(line_, shift, properties_.script)) {
+        setLine(std::string(*name));
+        showLine(screen);
+    }
+    historyAt_ = history_.size();
+}
+
+void CheatConsole::act(ts2::sim::CheatResult& result) {
     switch (result.window) {
     case ts2::sim::CheatResult::Window::Expand: expanded_ = !expanded_; break;
     case ts2::sim::CheatResult::Window::Clear:

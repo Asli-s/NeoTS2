@@ -423,6 +423,30 @@ void tiledImagesRepeat() {
     CHECK(quads[2].x0 == 42 && quads[2].x1 == 50 && std::abs(quads[2].u1 * 21 - 8) < 1e-4f && quads[2].v1 == 1);
 }
 
+void smallScreensTakeTheSmallLayouts() {
+    using ts2::content::UiData;
+    static_assert(UiData::isSmall(1023, 768) && UiData::isSmall(1024, 767) && !UiData::isSmall(1024, 768));
+    const auto script = [](const std::string& id) {
+        const std::string text = "<LEGACY clsid=GZWinGen iid=IGZWinGen id=" + id + " area=(0,0,9,9) >\n";
+        return std::vector<std::uint8_t>(text.begin(), text.end());
+    };
+    const fs::path root = testres::gameFolder("neots2_small_layout_tests", {});
+    testres::writeFile(root / "base" / "TSData" / "Res" / "UI" / "ui.package",
+                       testres::package({{{ts2::types::kUiScript, UiData::kScripts, 1, 0}, script("1")},
+                                         {{ts2::types::kUiScript, UiData::kScripts, 2, 0}, script("2")},
+                                         {{ts2::types::kUiScript, UiData::kSmallScripts, 1, 0}, script("3")}}));
+    UiData data(root);
+    const auto idOf = [&](std::uint32_t instance) {
+        const auto windows = data.script(UiData::kScripts, instance);
+        return windows && !windows->empty() ? windows->front().text("id") : std::string();
+    };
+    CHECK(idOf(1) == "1");
+    data.setScreenSize(800, 600);
+    CHECK(idOf(1) == "3" && idOf(2) == "2");
+    data.setScreenSize(1024, 768);
+    CHECK(idOf(1) == "1");
+}
+
 // A script's generic window repeats its picture, stretches it with the blttype "normal", and a
 // script's bitmap shows it once.
 void scriptPicturesFollowTheirBlttype() {
@@ -463,6 +487,35 @@ void scriptPicturesFollowTheirBlttype() {
     CHECK(!screen.uiImageOf(missing) && !screen.uiImageOf(-1) && !screen.uiImageOf(100000));
     screen.setImage(shown, ts2::tga::Pixels{1, 1, {1, 2, 3, 255}});
     CHECK(!screen.uiImageOf(shown));
+}
+
+void largeTipsStayWhileTheMouseDoes() {
+    Rig rig("HoverTipTitle = \"NeoTS2 Test\", \"20\", \"bold\"\n");
+    auto& screen = rig.screen;
+    const int window = screen.addWindows({{{{"iid", "IGZWinBtn"},
+                                            {"clsid", "GZWinBtn"},
+                                            {"winflag_visible", "yes"},
+                                            {"winflag_enabled", "yes"},
+                                            {"area", "(0,0,50,30)"}},
+                                           {}}},
+                                         0, 0);
+    const auto shownAt = [&](const std::string& tip, double seconds) {
+        (void)screen.mouse(500, 500, false, 0);
+        screen.setTip(window, tip);
+        const std::size_t bare = screen.quads(0).size();
+        (void)screen.mouse(10, 10, false, 0);
+        return screen.quads(seconds).size() > bare;
+    };
+    CHECK(shownAt("H", 1) && !shownAt("H", 4));
+    CHECK(shownAt("H||||L", 1) && shownAt("H||||L", 4));
+}
+
+void screensHandOverTheirSoundsOnce() {
+    Rig rig("");
+    auto& screen = rig.screen;
+    screen.queueSound("ui_softwindow_open");
+    screen.queueSound("");
+    CHECK((screen.takeSounds() == std::vector<std::string>{"ui_softwindow_open"}) && screen.takeSounds().empty());
 }
 
 void scriptButtonsFollowTheirPressRules() {
@@ -585,11 +638,38 @@ void linesBreakAsTheGame() {
     CHECK(ts2::ui::withoutTrailingSpaces("ab \xE2\x80\x8B ") == "ab" && ts2::ui::withoutTrailingSpaces("   ").empty());
 }
 
+void caretsBlink() {
+    Rig rig("Body = \"Test\", 12, \"\", 1\n");
+    Screen& s = rig.screen;
+    const int box = s.addWindows({window("IGZWinTextEdit", "(0,0,100,40)", "Body", "left", "ab")}, 0, 0);
+    const auto drawn = [&] { return s.quads(0).size(); };
+    const std::size_t without = drawn();
+    s.setCaret(box, 1);
+    s.blinkCaret(1000);
+    s.blinkCaret(1499);
+    CHECK(drawn() == without);
+    s.blinkCaret(1500);
+    CHECK(drawn() == without + 1);
+    s.blinkCaret(2499);
+    CHECK(drawn() == without);
+    s.showCaret(box);
+    CHECK(drawn() == without + 1);
+    s.setCaret(box, std::nullopt);
+    s.blinkCaret(2500);
+    CHECK(drawn() == without);
+    s.setCaret(box, 0);
+    s.blinkCaret(9000);
+    CHECK(drawn() == without + 1);
+    s.blinkCaret(9500);
+    CHECK(drawn() == without);
+}
+
 } // namespace
 
 std::vector<Test> textLayoutTests() {
     return {
         {"lines break as the game", linesBreakAsTheGame},
+        {"carets blink", caretsBlink},
         {"text lines sit on the game baseline", textLinesSitOnTheGameBaseline},
         {"text lines step and centre one by one", textLinesStepAndCentreOneByOne},
         {"text boxes keep their lines", textBoxesKeepTheirLines},
@@ -605,10 +685,13 @@ std::vector<Test> textLayoutTests() {
         {"detached windows keep their place", detachedWindowsKeepTheirPlace},
         {"margined images keep their corners", marginedImagesKeepTheirCorners},
         {"tiled images repeat", tiledImagesRepeat},
+        {"small screens take the small layouts", smallScreensTakeTheSmallLayouts},
         {"script pictures follow their blttype", scriptPicturesFollowTheirBlttype},
         {"windows keep the mouse as in the game", windowsKeepTheMouseAsInTheGame},
         {"see-through windows let the mouse through", seeThroughWindowsLetTheMouseThrough},
         {"edge enlarging keeps flat areas", edgeEnlargingKeepsFlatAreas},
+        {"large tips stay while the mouse does", largeTipsStayWhileTheMouseDoes},
+        {"screens hand over their sounds once", screensHandOverTheirSoundsOnce},
         {"script buttons follow their press rules", scriptButtonsFollowTheirPressRules},
         {"script constants give colors", scriptConstantsGiveColors},
     };

@@ -21,6 +21,10 @@ constexpr LayoutIds kLayouts[] = {
 // Slots: 0xA001 on for wants, 0xB001 on for fears.
 constexpr std::uint32_t kFirstWantSlot = 0xA001, kFirstFearSlot = 0xB001;
 
+constexpr std::uint32_t kWantSlots = 0xE000, kFearSlots = 0xF000;
+constexpr std::uint32_t kUpperThreeGlow = 0x6EB70AC7, kUpperFourGlow = 0x6EB70AC6, kLowerTwoGlow = 0x6EB70AC9,
+                        kLowerThreeGlow = 0x6EB70AC8, kFearGlow = 0x6EB70ACA;
+
 // A want's icon script and its windows.
 constexpr std::uint32_t kIconScript = 0x49064901;
 constexpr std::uint32_t kWantBackground = 0x2000, kFearBackground = 0x3000;
@@ -30,6 +34,8 @@ constexpr std::uint32_t kWantData = 0xA000;
 constexpr std::uint32_t kAchieve = 0x4000, kChange = 0x5000, kWantSpin = 0x6000, kFearSpin = 0x7000;
 constexpr std::uint32_t kAnimations[] = {kAchieve, kChange, kWantSpin, kFearSpin};
 constexpr std::uint32_t kConstantsTable = 0x8D9DF6D4;
+constexpr const char* kWantGlowSound = "ui_wf_want_glow";
+constexpr const char* kFearGlowSound = "ui_wf_fear_glow";
 constexpr std::uint32_t kBurst = 0xA, kPicture = 0xB, kBadge = 0xC, kLock = 0xD, kButton = 0xE, kInfluence = 0xF;
 // The icon sits 2 pixels in from the left of the 44 x 44 picture.
 constexpr std::uint32_t kPictureSize = 44;
@@ -78,10 +84,21 @@ void WantsPanel::attach(ts2::ui::Screen& screen, int content) {
 }
 
 void WantsPanel::show(const std::vector<Want>& wants, const std::vector<Want>& fears, std::size_t wantSlots, std::size_t fearSlots,
-                      const Refill& refill) {
+                      const Refill& refill, const Growth& growth) {
     if (screen_ == nullptr || layouts_.empty()) {
         return;
     }
+    const bool sameSim = shown_ >= 0 && refill.sim == sim_;
+    if (sameSim && growth.waitFrame) {
+        wantSlots = wantSlots_;
+        fearSlots = fearSlots_;
+    }
+    const bool moreWants = wantSlots > wantSlots_, moreFears = fearSlots > fearSlots_;
+    if (!sameSim || !growth.animated || wantSlots != wantSlots_ || fearSlots != fearSlots_) {
+        endSlotGlow();
+    }
+    wantSlots_ = wantSlots;
+    fearSlots_ = fearSlots;
     // The smallest layout with room for the Sim's slots (the largest when none has).
     int pick = static_cast<int>(layouts_.size()) - 1;
     for (std::size_t i = 0; i < layouts_.size(); ++i) {
@@ -97,6 +114,9 @@ void WantsPanel::show(const std::vector<Want>& wants, const std::vector<Want>& f
             screen_->setVisible(layouts_[i].group, static_cast<int>(i) == pick);
         }
         shown_ = pick;
+    }
+    if (sameSim && growth.animated && (moreWants || moreFears)) {
+        startSlotGlow(!moreWants);
     }
     sim_ = refill.sim;
     if (wants != wants_ || fears != fears_) {
@@ -145,7 +165,73 @@ void WantsPanel::show(const std::vector<Want>& wants, const std::vector<Want>& f
             animate(slot, fear);
         }
     }
+    moveSlotGlow(growth.frameGlows);
     highlight();
+}
+
+void WantsPanel::showSlots(bool visible) {
+    if (shown_ >= 0) {
+        const int group = layouts_[static_cast<std::size_t>(shown_)].group;
+        screen_->setVisible(screen_->find(group, glowsFears_ ? kFearSlots : kWantSlots), visible);
+    }
+}
+
+void WantsPanel::startSlotGlow(bool fears) {
+    glowsFears_ = fears;
+    slotGlow_ = SlotGlow::Waiting;
+    showSlots(false);
+}
+
+bool WantsPanel::playSlotGlow(bool reverse) {
+    std::array<std::uint32_t, 2> ids{};
+    if (glowsFears_) {
+        ids[0] = fearSlots_ == 4 ? kFearGlow : 0;
+    } else if (wantSlots_ == 5) {
+        ids = {kUpperThreeGlow, kLowerTwoGlow};
+    } else if (wantSlots_ == 6) {
+        ids = {kUpperThreeGlow, kLowerThreeGlow};
+    } else if (wantSlots_ == 7) {
+        ids = {kLowerThreeGlow, kUpperFourGlow};
+    }
+    bool plays = false;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        plays = (ids[i] != 0 && glows_[i].play(*screen_, screen_->find(content_, ids[i]), reverse)) || plays;
+    }
+    return plays;
+}
+
+void WantsPanel::moveSlotGlow(bool frameGlows) {
+    if (slotGlow_ == SlotGlow::None || (slotGlow_ == SlotGlow::Waiting && frameGlows)) {
+        return;
+    }
+    if (slotGlow_ == SlotGlow::Waiting && playSlotGlow(false)) {
+        slotGlow_ = SlotGlow::In;
+        return;
+    }
+    bool done = true;
+    for (BitmapGlow& glow : glows_) {
+        done = glow.step(*screen_) && done;
+    }
+    if (!done) {
+        return;
+    }
+    if (slotGlow_ == SlotGlow::In && playSlotGlow(true)) {
+        slotGlow_ = SlotGlow::Out;
+        showSlots(true);
+        return;
+    }
+    endSlotGlow();
+}
+
+void WantsPanel::endSlotGlow() {
+    if (slotGlow_ == SlotGlow::None) {
+        return;
+    }
+    slotGlow_ = SlotGlow::None;
+    for (BitmapGlow& glow : glows_) {
+        glow.stop(*screen_);
+    }
+    showSlots(true);
 }
 
 void WantsPanel::refresh() {
@@ -266,7 +352,7 @@ void WantsPanel::showPopup(const Want& want) {
             s.setWrapped(s.find(popup_, id), true);
         }
         showPopupArt();
-        popupFade_.attach(s, popup_);
+        popupFade_.attachPopup(s, popup_);
     }
     popupWant_ = want;
     auto part = [&](std::uint32_t id) { return s.find(popup_, id); };
@@ -379,6 +465,15 @@ void WantsPanel::fill(Slot& slot, const Want* want, bool fear) {
     }
 }
 
+bool WantsPanel::onScreen() const {
+    for (int w = content_; w >= 0; w = screen_->parent(w)) {
+        if (!screen_->visible(w)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void WantsPanel::give(Slot& slot, const Want* want, bool fear, std::uint32_t satisfied, bool pending) {
     if (want == nullptr) {
         // A satisfied want's place stays as it was until the Sim's new wants come.
@@ -407,6 +502,8 @@ void WantsPanel::give(Slot& slot, const Want* want, bool fear, std::uint32_t sat
     stopAnimations(slot);
     if (!had || !play(slot, achieved ? Slot::Phase::Achieve : Slot::Phase::Change, achieved ? kAchieve : kChange)) {
         fill(slot, want, fear);
+    } else if (achieved && onScreen()) {
+        screen_->queueSound(fear ? kFearGlowSound : kWantGlowSound);
     }
 }
 

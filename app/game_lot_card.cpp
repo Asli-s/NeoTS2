@@ -184,8 +184,15 @@ void Game::answerPackageLot(app::PackageLotDialog::Answer answer) {
                          (openFolder_.filename().u8string() + u8"_Lot" + std::filesystem::path(std::to_string(packagingLot_)).u8string() + u8".package");
     const auto* card = hoodUi_.card(packagingLot_);
     const std::uint32_t family = card != nullptr ? card->family : 0;
+    std::vector<ts2::sim::OwnedLot> ownedLots;
+    for (const auto& [id, lot] : hood->lots) {
+        const auto* owned = lot.owner != 0 ? hoodUi_.card(static_cast<std::uint32_t>(id)) : nullptr;
+        if (owned != nullptr && owned->ownedValue) {
+            ownedLots.push_back({lot.owner, *owned->ownedValue});
+        }
+    }
     packaging_ = std::async(std::launch::async, [lotFile, package = std::move(package), hood = std::move(*hood), id = static_cast<std::int32_t>(packagingLot_),
-                                                 family, hoodFolder = openFolder_, install = install_, stop = packagingStop_.flag,
+                                                 family, ownedLots = std::move(ownedLots), hoodFolder = openFolder_, install = install_, stop = packagingStop_.flag,
                                                  folder = options_.user / "PackagedLots", language = ts2::str::textLanguage()]() -> PackagedLot {
         try {
             ts2::content::ResourceIndex downloads;
@@ -193,6 +200,7 @@ void Game::answerPackageLot(app::PackageLotDialog::Answer answer) {
             std::optional<HouseholdParts> household;
             if (family != 0) {
                 household.emplace(hoodFolder, install, family);
+                household->source.ownedLots = ownedLots;
             }
             std::filesystem::create_directories(ts2::files::longPath(folder));
             const auto target = ts2::sims2pack::newFile(folder, hood.lots.at(id).own.name, "Lot");

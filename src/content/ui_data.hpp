@@ -33,7 +33,15 @@ class UiData {
 public:
     explicit UiData(const std::filesystem::path& install);
 
-    // A UI script's windows, empty when it is missing.
+    // Only some scripts have a smaller layout for 800 x 600.
+    static constexpr std::uint32_t kScripts = 0xA99D8A11, kSmallScripts = 0x08000600;
+    // The game counts a screen narrower than 1024 or lower than 768 as 800 x 600.
+    static constexpr bool isSmall(int width, int height) { return width < 1024 || height < 768; }
+    // In UI pixels. Counts for scripts loaded from now on.
+    void setScreenSize(int width, int height) { smallLayouts_ = isSmall(width, height); }
+    [[nodiscard]] bool smallLayouts() const { return smallLayouts_; }
+
+    // Empty when it is missing.
     [[nodiscard]] std::optional<std::vector<ui::Window>> script(std::uint32_t group, std::uint32_t instance);
     // An image a script names as {group, instance}, empty when it is missing or unreadable.
     [[nodiscard]] std::optional<tga::Pixels> image(std::uint32_t group, std::uint32_t instance);
@@ -60,6 +68,7 @@ public:
 
 private:
     ResourceIndex index_;
+    bool smallLayouts_ = false;
     std::unordered_map<std::uint64_t, str::StringTable> tables_;  // by group << 32 | instance
 };
 

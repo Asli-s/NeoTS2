@@ -37,15 +37,18 @@ public:
     // Reads the save folder's Config/Broadcast.ini (or, when it has none, the newest pack's copy
     // the game puts there) and every pack's Movies/Games/INI files. The first INI to name a station
     // wins. A station's movies are the .movie files in every pack's Movies folders whose own folder
-    // has the name of the station's folder's last part, so packs add to each other's stations.
+    // has the name of the station's folder's last part, so packs add to each other's stations. The .movie
+    // files of the same folder in the save folder play instead. NeoTS2 can't decode the .avi files the
+    // game also plays there.
     static Broadcasts load(const std::vector<Product>& products, const std::filesystem::path& saveFolder);
 
     // The station of that name (any case), or null.
     [[nodiscard]] const Station* find(std::string_view name) const;
     [[nodiscard]] std::size_t size() const { return stations_.size(); }
 
-    // For tests: stations from entries and a folder-name-to-movies table (keys in lower case).
-    static Broadcasts make(const std::vector<BroadcastEntry>& entries, const std::map<std::string, std::vector<std::filesystem::path>>& movies);
+    // For tests. The keys of `movies` are folder names in lower case, those of `own` whole folder settings.
+    static Broadcasts make(const std::vector<BroadcastEntry>& entries, const std::map<std::string, std::vector<std::filesystem::path>>& movies,
+                           const std::map<std::string, std::vector<std::filesystem::path>>& own = {});
 
 private:
     std::map<std::string, Station, std::less<>> stations_;

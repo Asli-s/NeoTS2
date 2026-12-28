@@ -43,17 +43,18 @@ std::vector<scenegraph::Link> referencesOf(content::ResourceIndex& index, const 
 }
 
 // The resource a collection names by its place in the reference list (`place`), or in older ones by
-// fields of its own (`type`, `group` and `instance`).
+// fields of its own that start with `name`, where group 0xFFFFFFFF is the package's `packageGroup`.
 const content::ResourceIndex::Resource* named(const content::ResourceIndex& index, const Properties& p, const std::vector<scenegraph::Link>& links,
-                                              const char* place, const char* type, const char* group, const char* instance) {
-    if (p.contains(place)) {
-        const std::uint32_t at = propset::number(p, place);
+                                              const std::string& name, std::uint32_t packageGroup) {
+    if (p.contains(name + "idx")) {
+        const std::uint32_t at = propset::number(p, name + "idx");
         return at < links.size() ? index.find({links[at].type, links[at].group, links[at].instance, links[at].instanceHigh}) : nullptr;
     }
-    return index.find({propset::number(p, type), propset::number(p, group), propset::number(p, instance), 0});
+    const auto key = reflist::keyInFields(p, name, packageGroup);
+    return index.find({key.type, key.group, key.instance, 0});
 }
 
-BuyCollection readCollection(content::ResourceIndex& index, const dbpf::ResourceKey& key, const Properties& p) {
+BuyCollection readCollection(content::ResourceIndex& index, const dbpf::ResourceKey& key, const Properties& p, std::uint32_t packageGroup) {
     const auto type = p.find("type");
     BuyCollection made;
     made.collection = {{key.type, key.group, key.instance, key.instanceHigh},
@@ -61,14 +62,14 @@ BuyCollection readCollection(content::ResourceIndex& index, const dbpf::Resource
     const auto links = referencesOf(index, key);
     // A collection whose name or icon can't be read is still shown.
     try {
-        const auto* list = named(index, p, links, "stringsetidx", "stringsetrestypeid", "stringsetgroupid", "stringsetid");
+        const auto* list = named(index, p, links, "stringset", packageGroup);
         if (list != nullptr && list->entry.key.type == kStringTable) {
             const auto table = str::parse(index.read(*list));
             const auto texts = table.inLanguage(str::textLanguage());
             const std::uint32_t at = propset::number(p, "stringindex");
             made.name = at < texts.size() && texts[at] != nullptr ? texts[at]->value : std::string();
         }
-        const auto* icon = named(index, p, links, "iconidx", "iconrestypeid", "icongroupid", "iconid");
+        const auto* icon = named(index, p, links, "icon", packageGroup);
         if (icon != nullptr && icon->entry.key.type == kImage) {
             made.icon = tga::decode(index.read(*icon), kMaxIconSide);
         }
@@ -129,10 +130,11 @@ std::vector<BuyCollection> readBuyCollections(const std::filesystem::path& folde
         }
         try {
             const auto p = propset::parse(index.read(r));
+            const std::uint32_t packageGroup = content::packageNameGroup(index.packagePath(r.package));
             if (key.type == content::kCollectionType) {
-                collections.push_back(readCollection(index, key, p));
+                collections.push_back(readCollection(index, key, p, packageGroup));
                 collections.back().package = index.packagePath(r.package);
-            } else if (const auto entry = binaryIndexEntry(p, referencesOf(index, key))) {
+            } else if (const auto entry = binaryIndexEntry(p, referencesOf(index, key), packageGroup)) {
                 if (const auto item = itemOf(entry->object, key.instance, entry->sortIndex, index.packagePath(r.package))) {
                     filed[{entry->bin.group, entry->bin.instance}].push_back(*item);
                 }

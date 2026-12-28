@@ -200,6 +200,7 @@ public:
     // See DecorationBin::takeDelete and DecorationBin::removeCustom.
     std::filesystem::path takeDecorationDelete() { return decorations_.takeDelete(); }
     void removeCustomDecorations(const std::filesystem::path& package);
+    void relistDecorations() { decorations_.relist(); }
     void setDecorationHistory(bool undo, bool redo) { decorations_.setHistory(undo, redo); }
     // The puck's story button looks pressed while the story album is open. The album closes the open
     // bin or options menu, which open again when it closes.

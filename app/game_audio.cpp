@@ -2,6 +2,7 @@
 // UI's buttons and the live-mode keys.
 #include "game.hpp"
 
+#include "audio/manager.hpp"
 #include "placement_errors.hpp"
 #include "scene/object_fade.hpp"
 #include "scene/storey_cover.hpp"
@@ -166,6 +167,9 @@ void Game::onAnimationSound(std::int16_t object, const std::string& name) {
     }
     if (const ts2::sim::SimObject* found = lotLife_->simulation().world().find(object);
         found != nullptr && ts2::sim::soundMuted(*found, name)) {
+        return;
+    }
+    if (audio_ && !ts2::audio::animationSoundPlays(name, audio_->performanceLevel())) {
         return;
     }
     onSoundEvent({name, object, false});

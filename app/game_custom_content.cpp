@@ -4,6 +4,7 @@
 #include "content/downloads.hpp"
 
 #include <optional>
+#include <utility>
 
 namespace app {
 
@@ -73,6 +74,32 @@ void Game::answerDecorationDelete(bool yes) {
         hoodUi_.removeCustomDecorations(decorationToDelete_);
     }
     decorationToDelete_.clear();
+}
+
+void Game::applyCustomContent() {
+    if (std::exchange(customContentListed_, ts2::content::customContentAllowed()) == ts2::content::customContentAllowed()) {
+        return;
+    }
+    lotUi_.relistCatalogs();
+    hoodUi_.relistDecorations();
+    if (!createSim_) {
+        return;
+    }
+    CreateSim& create = *createSim_;
+    create.headsFor.reset();
+    create.simBinFor.reset();
+    create.skinBinFor.reset();
+    create.breedsFor.reset();
+    create.hairShownFor.reset();
+    if (!create.editing) {
+        create.clothesListsFor.reset();
+        create.faceListsFor.reset();
+        return;
+    }
+    create.window.clothes().relist(screen_);
+    create.window.cosmetics().relist();
+    create.window.hair().relist();
+    showCreateSimSim();
 }
 
 } // namespace app

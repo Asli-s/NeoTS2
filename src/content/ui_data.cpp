@@ -106,7 +106,10 @@ UiData::UiData(const fs::path& install) {
 }
 
 std::optional<std::vector<ui::Window>> UiData::script(std::uint32_t group, std::uint32_t instance) {
-    const auto* r = index_.find({types::kUiScript, group, instance, 0});
+    const auto* r = smallLayouts_ && group == kScripts ? index_.find({types::kUiScript, kSmallScripts, instance, 0}) : nullptr;
+    if (!r) {
+        r = index_.find({types::kUiScript, group, instance, 0});
+    }
     if (!r) {
         return std::nullopt;
     }

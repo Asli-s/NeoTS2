@@ -2293,6 +2293,8 @@ private:
     void askCreateSim(CreateSim::Asking asking, std::uint32_t texts, std::uint32_t title, std::uint32_t question);
     void loadCreateSimOptions();
     void createSimOptionChanged(app::CreateSimOptions::Result result);
+    void applyCustomContent();
+    bool customContentListed_ = true;
     ts2::scene::Scene lot_;
     std::shared_ptr<const app::RouteModelTable> lotRouteModels_;
     bool inLot_ = false;

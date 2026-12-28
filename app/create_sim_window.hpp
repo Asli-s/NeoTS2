@@ -159,6 +159,7 @@ private:
     CreatePetPages pet_;
     PageWidening widening_;
     std::array<int, 2> fitSize_{};
+    std::array<int, 2> scriptSize_{1024, 768};
     CreateSimBar bar_;
     std::size_t members_ = 0;
     bool householdShown_ = false;

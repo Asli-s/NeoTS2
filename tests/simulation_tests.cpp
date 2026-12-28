@@ -3400,6 +3400,7 @@ void aHouseholdIsPackedWithItsRelatives() {
         ts2::sdsc::Record record;
         record.neighborId = id;
         record.guid = 0x100u * static_cast<std::uint32_t>(id);
+        record.personData[0x3D] = id == 1 ? 3 : 0;
         if (relationships.contains(id)) {
             record.relationships = relationships.at(id);
         }
@@ -3428,6 +3429,7 @@ void aHouseholdIsPackedWithItsRelatives() {
     family.magic = 0x46414D49;
     family.lot = family.currentLot = 10;
     family.funds = 2000;
+    family.funds2 = 1500;
     family.value6 = 4;
     family.members = {0x100};
     family.id7 = 99;
@@ -3455,6 +3457,22 @@ void aHouseholdIsPackedWithItsRelatives() {
     }
     const std::atomic<bool> stop{false};
     const auto packed = ts2::sim::packHousehold(hood, 10, 1, files, {}, stop);
+    const auto familyOf = [](const ts2::sim::PackedHousehold& household) {
+        for (const auto& r : household.family.resources) {
+            if (r.key.type == ts2::fami::kType) {
+                return ts2::fami::parse(r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes);
+            }
+        }
+        return ts2::fami::Family{};
+    };
+    const std::vector<ts2::sim::OwnedLot> owned{{1, 5000}, {2, 90}, {1, 700}, {0, 40}, {70000, 40}, {99, 40}};
+    const auto file = familyOf(ts2::sim::packHousehold(hood, 10, 1, files, {}, stop, ts2::sim::PackFor::File, owned));
+    CHECK(file.funds == 7700 && file.funds2 == 7700);
+    const auto bin = familyOf(ts2::sim::packHousehold(hood, 10, 1, files, {}, stop, ts2::sim::PackFor::Bin, owned));
+    CHECK(bin.funds == 2000 && bin.funds2 == 1500);
+    const std::vector<ts2::sim::OwnedLot> strangers{{2, 90}};
+    const auto none = familyOf(ts2::sim::packHousehold(hood, 10, 1, files, {}, stop, ts2::sim::PackFor::File, strangers));
+    CHECK(none.funds == 2000 && none.funds2 == 1500);
     std::filesystem::remove_all(folder);
 
     // The household first, then the others by neighbor id. Sim 5 is only a tie of a memory's subject.
@@ -3941,6 +3959,7 @@ void businessPerksAreBoughtLikeTheGame() {
     CHECK(given == expected && world.neighborDataTablesChanged(kOwner));
     const bp::State after = bp::load(world, tables, kOwner);
     CHECK(after.points == 2 && after.owned == bought);
+    CHECK(bp::has(world, kOwner, "Three") && !bp::has(world, kOwner, "Reward Points") && !bp::has(world, kOwner + 1, "Three"));
 }
 
 void memoriesFadeAndScore() {

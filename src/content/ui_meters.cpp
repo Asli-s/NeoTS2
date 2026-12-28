@@ -319,6 +319,22 @@ int nearestZodiacSign(int outgoing, int nice, int playful, int neat, int active)
     return best;
 }
 
+int satisfactionNeedle(int satisfaction) {
+    static constexpr int kHighest[] = {-81, -61, -41, -21, -6, 5, 20, 40, 60, 80, 100};
+    if (satisfaction < -100 || satisfaction > 100) {
+        return 0;
+    }
+    return 1 + static_cast<int>(std::ranges::lower_bound(kHighest, satisfaction) - std::begin(kHighest));
+}
+
+std::optional<std::int16_t> missingZodiacSign(std::span<const std::int16_t> personData) {
+    constexpr std::size_t kZodiac = 0x46;
+    if (personData.size() <= kZodiac || (personData[kZodiac] >= 1 && personData[kZodiac] <= 12)) {
+        return std::nullopt;
+    }
+    return static_cast<std::int16_t>(nearestZodiacSign(personData[6], personData[2], personData[5], personData[7], personData[3]));
+}
+
 tga::Pixels placed(const tga::Pixels& picture, std::uint32_t width, std::uint32_t height, int x, int y) {
     if (width > tga::kMaxSide || height > tga::kMaxSide) {
         return {};

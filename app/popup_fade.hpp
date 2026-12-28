@@ -11,9 +11,16 @@ namespace app {
 // fades back in from where it was.
 class PopupFade {
 public:
+    static constexpr const char* kOpenSound = "ui_softwindow_open";
+    static constexpr const char* kCloseSound = "ui_softwindow_close";
+
     // Takes over showing `window`, which starts hidden. A window can set its own fade time, as the
     // platinum thumbnail background's 1500 ms.
     void attach(ts2::ui::Screen& screen, int window, float fadeMs = 500);
+    void attachPopup(ts2::ui::Screen& screen, int window) {
+        attach(screen, window);
+        sounds_ = true;
+    }
     void show(bool show);
     // Ends a fade at once, where show last asked.
     void jump();
@@ -25,7 +32,7 @@ public:
 private:
     ts2::ui::Screen* screen_ = nullptr;
     int window_ = -1;
-    bool shown_ = false;
+    bool shown_ = false, sounds_ = false;
     float opacity_ = 0;
     float fadeMs_ = 500;
     std::chrono::steady_clock::time_point last_;

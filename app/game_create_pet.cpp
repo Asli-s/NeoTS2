@@ -1,6 +1,7 @@
 #include "game.hpp"
 #include "game_shared.hpp"
 
+#include "content/downloads.hpp"
 #include "diag/log.hpp"
 #include "scene/pet_breeds.hpp"
 #include "sim/pet_look_edit.hpp"
@@ -129,6 +130,10 @@ void Game::showCreateSimBreeds() {
             create.breeds = ts2::scene::pet::collectionBreeds(create.breeds, *collection);
         }
         create.coats = ts2::scene::pet::keptCoats(petLookFolder(true), who);
+        if (!ts2::content::customContentAllowed()) {
+            std::erase_if(create.breeds, [](const auto& b) { return b.custom; });
+            std::erase_if(create.coats, [](const auto& c) { return c.custom; });
+        }
         breeds = createSimPetBin(false, who);
         coats = createSimPetBin(true, who);
         pages.setOverlays(screen_, {petOverlaySource(who, std::nullopt), [this](const std::string& family) {

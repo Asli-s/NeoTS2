@@ -10,6 +10,7 @@
 #include "../app/saving_popup.hpp"
 
 #include "content/college_marks.hpp"
+#include "sim/cheats.hpp"
 #include "ui/accelerators.hpp"
 #include "ui/animated_bitmap.hpp"
 #include "ui/drag_arrow.hpp"

@@ -75,7 +75,7 @@ std::string modelName(ts2::scene::Assets& assets, const ts2::sim::SimObject& obj
 }
 
 // The groups scripts last gave a material that shows (Change Material), as overrides by group name.
-// A group whose last material is "_null" stays hidden. A model leaves out the groups its shape gives
+// A group whose last material is a Null one stays hidden. A model leaves out the groups its shape gives
 // a Null material, as nothing would draw them, so these overrides build them into it: a skill meter's
 // tube is all Null until its script sets the skill's materials. A material no file has shows no group.
 std::vector<ts2::scenegraph::MaterialOverride> shownGroups(const ts2::sim::SimObject& o, ObjectMaterials& materials, ts2::scene::Scene& scene) {
@@ -86,7 +86,7 @@ std::vector<ts2::scenegraph::MaterialOverride> shownGroups(const ts2::sim::SimOb
         }
         const std::string group = ts2::scene::lower(change.group);
         std::erase_if(out, [&](const ts2::scenegraph::MaterialOverride& m) { return m.group == group; });
-        if (ts2::scene::lower(change.material).find("_null") == std::string::npos && materials.material(change.material, scene) >= 0) {
+        if (!materials.drawsNothing(change.material) && materials.material(change.material, scene) >= 0) {
             out.push_back({change.material, group});
         }
     }
@@ -365,7 +365,7 @@ void LotLife::cutHole(const ts2::scene::Scene& scene, std::int16_t container, co
         return;
     }
     for (const auto& change : object->materialChanges) {
-        if ((change.group.empty() || lower(change.group) == group) && lower(change.material).find("_null") == std::string::npos) {
+        if ((change.group.empty() || lower(change.group) == group) && !objectMaterials().drawsNothing(change.material)) {
             shown = change.material;
         }
     }

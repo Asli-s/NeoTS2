@@ -415,6 +415,7 @@ void Game::createSimOptionChanged(app::CreateSimOptions::Result result) {
     } else if (result == Result::GameChanged) {
         lotUi_.gameOptions().takeSettings(createSimOptions_.gameOptions());
         hoodUi_.gameOptions().takeSettings(createSimOptions_.gameOptions());
+        applyCustomContent();
         sims1Turn_ = lotUi_.gameOptions().flag("rotateCameraSims1Mode", sims1Turn_);
     } else if (result == Result::CameraChanged) {
         lotUi_.cameraOptions().takeSettings(createSimOptions_.cameraOptions());

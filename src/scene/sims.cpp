@@ -18,6 +18,7 @@
 #include "scene/newborn_face.hpp"
 #include "scene/newborn_face_shape.hpp"
 #include "scene/outfit_catalog.hpp"
+#include "scene/outfit_properties.hpp"
 #include "scene/overlay_fit.hpp"
 #include "scene/rig.hpp"
 
@@ -148,11 +149,15 @@ std::optional<SimPart> readPart(Assets& assets, const sg::Link& set, std::uint32
     if (!setRefs) {
         setRefs = assets.byKey({reflist::kType, set.group, set.instance, set.instanceHigh});
     }
-    if (!bytes || !setRefs) {
+    if (!bytes) {
         problems.push_back("part property set not found");
         return std::nullopt;
     }
     const auto props = propset::parse(*bytes);
+    if (!setRefs && !props.contains("resourcerestypeid")) {
+        problems.push_back("part property set not found");
+        return std::nullopt;
+    }
     // A part worn in an outfit category its own "category" leaves out is not put on, as glasses are
     // taken off in the shower. A part with no categories fits all, and so does any outfit with 0x400.
     constexpr std::uint32_t kFitsAllCategory = 0x400;
@@ -160,12 +165,12 @@ std::optional<SimPart> readPart(Assets& assets, const sg::Link& set, std::uint32
     if (wornIn != 0 && categories != 0 && !(wornIn & kFitsAllCategory) && !(categories & wornIn)) {
         return std::nullopt;
     }
-    const auto links = reflist::parse(*setRefs);
-    const std::uint32_t resource = number(props, "resourcekeyidx");
-    if (resource >= links.size()) {
+    const auto links = setRefs ? reflist::parse(*setRefs) : std::vector<sg::Link>{};
+    const auto model = partKey(assets, set, props, links, "resource");
+    if (!model) {
         return std::nullopt;
     }
-    const auto cres = assets.byKey(links[resource]);
+    const auto cres = assets.byKey(*model);
     if (!cres) {
         problems.push_back("model of " + (props.count("name") ? props.at("name") : std::string("a part")) + " not found");
         return std::nullopt;
@@ -174,7 +179,7 @@ std::optional<SimPart> readPart(Assets& assets, const sg::Link& set, std::uint32
     part.part = kind;
     part.shoe = number(props, "shoe");
     // Two Sims' files can give their face models the same names, so the file's group names them.
-    if (const sg::Link own = assets.ownLink(links[resource]); own.group != kLocalGroup) {
+    if (const sg::Link own = assets.ownLink(*model); own.group != kLocalGroup) {
         part.modelKey = own;
     }
     try {
@@ -191,8 +196,8 @@ std::optional<SimPart> readPart(Assets& assets, const sg::Link& set, std::uint32
     const auto overrides = static_cast<std::uint32_t>(std::min<std::size_t>(number(props, "numoverrides"), props.size()));
     for (std::uint32_t k = 0; k < overrides; ++k) {
         const std::string n = "override" + std::to_string(k);
-        const std::uint32_t m = number(props, n + "resourcekeyidx");
-        const auto txmt = m < links.size() ? assets.byKey(links[m]) : std::nullopt;
+        const auto material = partKey(assets, set, props, links, n + "resource");
+        const auto txmt = material ? overrideMaterial(assets, set, *material) : std::nullopt;
         if (!txmt) {
             continue;
         }
@@ -215,26 +220,26 @@ bool listFound(Assets& assets, const std::vector<sg::Link>& list) {
         if (!refs) {
             refs = assets.byKey({reflist::kType, set.group, set.instance, set.instanceHigh});
         }
-        if (!bytes || !refs) {
+        if (!bytes) {
             return false;
         }
         try {
             const auto props = propset::parse(*bytes);
-            const auto links = reflist::parse(*refs);
+            const auto links = refs ? reflist::parse(*refs) : std::vector<sg::Link>{};
             const auto linked = [&](const std::string& name) {
-                const std::uint32_t i = number(props, name);
-                return i < links.size() && found(links[i]);
+                const auto key = partKey(assets, set, props, links, name);
+                return key && found(*key);
             };
-            if (!linked("resourcekeyidx")) {
+            if (!linked("resource")) {
                 return false;
             }
             // A part with no shape names a null key.
-            if (const std::uint32_t s = number(props, "shapekeyidx"); s < links.size() && links[s].type != 0 && !found(links[s])) {
+            if (const auto shape = partKey(assets, set, props, links, "shape"); shape && shape->type != 0 && !found(*shape)) {
                 return false;
             }
             const auto overrides = std::min<std::size_t>(number(props, "numoverrides"), props.size());
             for (std::size_t k = 0; k < overrides; ++k) {
-                if (!linked("override" + std::to_string(k) + "resourcekeyidx")) {
+                if (!linked("override" + std::to_string(k) + "resource")) {
                     return false;
                 }
             }

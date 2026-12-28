@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <optional>
 #include <set>
 #include <system_error>
 
@@ -85,6 +86,11 @@ std::vector<fs::path> resFolders(const std::vector<Product>& products) {
     return out;
 }
 
+// The order the game plays a folder in is not known yet. File name order stands in.
+void sortMovies(std::vector<fs::path>& list) {
+    std::sort(list.begin(), list.end(), [](const fs::path& a, const fs::path& b) { return lower(utf8(a.filename())) < lower(utf8(b.filename())); });
+}
+
 // Every .movie under each Movies folder, by the lower-case name of the folder holding it. A name
 // found in an older pack's folder stays, so each file is listed once.
 std::map<std::string, std::vector<fs::path>> moviesByFolder(const std::vector<fs::path>& res) {
@@ -113,7 +119,77 @@ std::map<std::string, std::vector<fs::path>> moviesByFolder(const std::vector<fs
         }
     }
     for (auto& [folder, list] : out) {
-        std::sort(list.begin(), list.end(), [](const fs::path& a, const fs::path& b) { return lower(utf8(a.filename())) < lower(utf8(b.filename())); });
+        sortMovies(list);
+    }
+    return out;
+}
+
+// None for a name that leads out of the Movies folder.
+std::optional<fs::path> ownFolder(const fs::path& movies, std::string_view setting) {
+    std::string text(setting);
+    std::replace(text.begin(), text.end(), '\\', '/');
+    const auto wanted = paths::pathFromUtf8(text);
+    if (!wanted || wanted->empty() || wanted->has_root_path() || text.find(':') != std::string::npos) {
+        return std::nullopt;
+    }
+    fs::path folder = movies;
+    int depth = 0;
+    for (const auto& part : *wanted) {
+        if (part.empty()) {
+            continue;
+        }
+        const std::string name = paths::foldedName(part);
+        if (name.empty() || ++depth > kMaxFolderDepth) {
+            return std::nullopt;  // "..", "." or nothing but dots and spaces
+        }
+        std::error_code ec;
+        fs::path found;
+        std::size_t seen = 0;
+        for (fs::directory_iterator it(folder, ec), end; !ec && it != end && seen < kMaxMoviesPerFolder; it.increment(ec), ++seen) {
+            std::error_code kindError;
+            if (paths::foldedName(it->path().filename()) == name && it->is_directory(kindError)) {
+                found = it->path();
+                break;
+            }
+        }
+        if (found.empty()) {
+            return std::nullopt;
+        }
+        folder = std::move(found);
+    }
+    return depth > 0 ? std::optional(folder) : std::nullopt;
+}
+
+// By the folder setting in lower case.
+std::map<std::string, std::vector<fs::path>> ownMovies(const std::vector<BroadcastEntry>& entries, const fs::path& movies) {
+    std::map<std::string, std::vector<fs::path>> out;
+    std::error_code ec;
+    if (!fs::is_directory(movies, ec)) {
+        return out;
+    }
+    std::set<std::string> looked;
+    for (const auto& e : entries) {
+        for (const std::string& setting : {e.folder, e.commercialFolder}) {
+            if (setting.empty() || !looked.insert(lower(setting)).second) {
+                continue;
+            }
+            const auto folder = ownFolder(movies, setting);
+            if (!folder) {
+                continue;
+            }
+            std::vector<fs::path> found;
+            std::size_t seen = 0;
+            for (fs::directory_iterator it(*folder, ec), end; !ec && it != end && seen < kMaxMoviesPerFolder; it.increment(ec), ++seen) {
+                std::error_code fileError;
+                if (it->is_regular_file(fileError) && paths::foldedName(it->path().extension()) == ".movie") {
+                    found.push_back(it->path());
+                }
+            }
+            if (!found.empty()) {
+                sortMovies(found);
+                out.emplace(lower(setting), std::move(found));
+            }
+        }
     }
     return out;
 }
@@ -174,11 +250,20 @@ std::vector<BroadcastEntry> parseBroadcastIni(std::string_view text) {
     return out;
 }
 
-Broadcasts Broadcasts::make(const std::vector<BroadcastEntry>& entries, const std::map<std::string, std::vector<fs::path>>& movies) {
+Broadcasts Broadcasts::make(const std::vector<BroadcastEntry>& entries, const std::map<std::string, std::vector<fs::path>>& movies,
+                            const std::map<std::string, std::vector<fs::path>>& own) {
     Broadcasts b;
-    auto folderMovies = [&](const std::string& folder) {
+    auto shippedMovies = [&](const std::string& folder) {
         const auto it = movies.find(lastPart(folder));
         return it == movies.end() ? std::vector<fs::path>{} : it->second;
+    };
+    auto ownMovies = [&](const std::string& folder) {
+        const auto it = own.find(lower(folder));
+        return it == own.end() ? std::vector<fs::path>{} : it->second;
+    };
+    auto folderMovies = [&](const std::string& folder) {
+        auto found = ownMovies(folder);
+        return found.empty() ? shippedMovies(folder) : found;
     };
     for (const auto& e : entries) {
         if (b.stations_.contains(e.name)) {
@@ -188,9 +273,10 @@ Broadcasts Broadcasts::make(const std::vector<BroadcastEntry>& entries, const st
         s.entry = e;
         if (e.isGames) {
             const std::string want = lower(e.file);
-            for (const auto& p : folderMovies(e.folder)) {
-                if (lower(utf8(p.filename())) == want) {
-                    s.shows.push_back(p);
+            for (const auto& list : {ownMovies(e.folder), shippedMovies(e.folder)}) {
+                const auto p = std::find_if(list.begin(), list.end(), [&](const fs::path& movie) { return lower(utf8(movie.filename())) == want; });
+                if (p != list.end()) {
+                    s.shows.push_back(*p);
                     break;
                 }
             }
@@ -237,7 +323,8 @@ Broadcasts Broadcasts::load(const std::vector<Product>& products, const fs::path
             add(ini);
         }
     }
-    Broadcasts b = make(entries, moviesByFolder(res));
+    const auto ownShows = saveFolder.empty() ? std::map<std::string, std::vector<fs::path>>{} : ownMovies(entries, saveFolder / "Movies");
+    Broadcasts b = make(entries, moviesByFolder(res), ownShows);
     diag::info("broadcasts: " + std::to_string(b.size()) + " stations");
     return b;
 }

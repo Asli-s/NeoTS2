@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ts2::ui {
@@ -57,6 +58,7 @@ public:
     int findShown(int root, std::uint32_t id) const;
     void setVisible(int window, bool visible);
     void setPassive(int window);  // the mouse goes through the window and its children
+    void takeMouse(int window);
     bool visible(int window) const;
     void setTakesMouse(int window, bool takes);  // while it doesn't, neither do its children, and none shows a tip
     void setEnabled(int window, bool enabled);  // a disabled button shows its disabled frame and can't be pressed
@@ -75,6 +77,9 @@ public:
     void setSelection(int window, std::size_t begin, std::size_t end);
     void setSelectionColors(int window, const std::array<float, 4>& highlight, const std::array<float, 4>& text);
     void setCaret(int window, std::optional<std::size_t> at);
+    // Once a frame. Only the box with the keyboard blinks.
+    void blinkCaret(std::uint64_t ms);
+    void showCaret(int window);
     // The place in a window's text (a byte index between characters) nearest to screen x.
     std::size_t textIndexAt(int window, int x);
     // A wrapped text box's lines: how many it has, the step between them in pixels, where each
@@ -136,6 +141,7 @@ public:
     void remove(int window);
     // How wide a window's text is in its font, in pixels.
     int textWidth(int window);
+    int textWidth(int window, const std::string& text);
     // Cuts the window's text to what fits its box and ends it with `ellipsis`. Text that fits, on one
     // line or wrapped into the box's lines, stays whole.
     void fitText(int window, const std::string& ellipsis);
@@ -244,7 +250,10 @@ public:
     const std::vector<int>& children(int window) const;
 
     // The screen's size, which tooltips stay inside (0: no limits).
-    void setSize(int width, int height) { size_ = {width, height}; }
+    void setSize(int width, int height) {
+        size_ = {width, height};
+        data_.setScreenSize(width, height);
+    }
     // How many window pixels a UI pixel takes when the UI is enlarged (UI Size). Text is then also
     // drawn that much sharper for the GPU, laid out as before, and the game's UI pictures are
     // enlarged by following their edges (see edgeUpscale2x) instead of shown as blocks of pixels.
@@ -358,6 +367,8 @@ private:
         // colorfonthilited, caretcolor).
         std::size_t selectionBegin = 0, selectionEnd = 0;
         std::optional<std::size_t> caret;
+        bool caretShown = false;
+        std::uint64_t caretFlipMs = 0;  // 0 before the first frame with the keyboard
         std::array<float, 4> highlightColor{0, 0, 1, 1}, selectedTextColor{1, 1, 1, 1}, caretColor{0, 0, 0, 1};
         // A wrapped text box: each line's first byte in its text, the step between its lines, and
         // the line shown at its top.

@@ -17,6 +17,7 @@ void System::addInstall(const std::filesystem::path&) {
 
 bool System::ready() const { return false; }
 void System::setPerformanceLevel(int) {}
+int System::performanceLevel() const { return 1; }
 void System::play(const Event&) {}
 void System::stopObject(std::int16_t) {}
 void System::stopAll() {}

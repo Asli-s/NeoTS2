@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
+#include <set>
 
 namespace ts2::audio {
 namespace {
@@ -14,6 +15,7 @@ constexpr int kMaxSide = 64;
 constexpr int kMaxTempo = 6000;
 constexpr int kMaxBeatsPerBar = 1024;
 constexpr int kMaxPitchStep = 12;
+constexpr int kMaxMoreSounds = 4096;
 constexpr std::size_t kMaxText = 1024 * 1024;
 constexpr std::size_t kMaxSilencedBy = 256;
 // The longest wait one update catches up with, so a stall can't run thousands of beats.
@@ -91,10 +93,11 @@ float volumeOf(int value) {
     return static_cast<float>(std::clamp(value, 0, 1024)) / 1024.0f;
 }
 
-ScoreCell readCell(std::string_view line) {
+// Version 7 has a last number, for stereo, that the older versions lack.
+ScoreCell readCell(std::string_view line, bool hasStereo) {
     ScoreCell cell;
-    const auto numbers = takeNumbers<18>(line);
-    if (!numbers) {
+    const auto numbers = takeNumbers<17>(line);
+    if (!numbers || (hasStereo && !number(takeWord(line)))) {
         return cell;
     }
     const std::string_view sound = takeWord(line);
@@ -107,6 +110,7 @@ ScoreCell readCell(std::string_view line) {
     cell.chance = std::clamp((*numbers)[12], 0, kAlways);
     cell.pitchLow = std::clamp((*numbers)[13], -kMaxPitchStep, kMaxPitchStep);
     cell.pitchHigh = std::clamp((*numbers)[14], -kMaxPitchStep, kMaxPitchStep);
+    cell.group = (*numbers)[16];
     while (cell.silencedBy.size() < kMaxSilencedBy) {
         const std::optional<std::pair<int, int>> place = readPlace(takeWord(line));
         if (!place) {
@@ -123,8 +127,12 @@ std::optional<AmbientScore> readAmbientScore(std::string_view text) {
     if (text.size() > kMaxText) {
         return std::nullopt;
     }
-    std::string_view version = takeLine(text);
-    if (takeWord(version) != "version" || takeWord(version) != "7") {
+    std::string_view versionLine = takeLine(text);
+    if (takeWord(versionLine) != "version") {
+        return std::nullopt;
+    }
+    const std::string_view version = takeWord(versionLine);
+    if (version != "7" && version != "6" && version != "5") {
         return std::nullopt;
     }
     takeLine(text);  // the column names
@@ -134,6 +142,11 @@ std::optional<AmbientScore> readAmbientScore(std::string_view text) {
         return std::nullopt;
     }
     AmbientScore score;
+    // The first two are numbers the game doesn't play by.
+    if (const auto more = takeNumbers<4>(header)) {
+        score.moreByColumn = std::clamp((*more)[2], -kMaxMoreSounds, kMaxMoreSounds);
+        score.moreByRow = std::clamp((*more)[3], -kMaxMoreSounds, kMaxMoreSounds);
+    }
     score.volume = volumeOf((*numbers)[0]);
     score.least = (*numbers)[2];
     score.most = (*numbers)[3];
@@ -150,21 +163,27 @@ std::optional<AmbientScore> readAmbientScore(std::string_view text) {
     takeLine(text);  // the column names
     score.cells.resize(static_cast<std::size_t>(score.rows) * static_cast<std::size_t>(score.columns));
     for (ScoreCell& cell : score.cells) {
-        cell = readCell(takeLine(text));
+        cell = readCell(takeLine(text), version == "7");
     }
     return score;
 }
 
 ScorePlayer::ScorePlayer(AmbientScore score, std::uint32_t seed) : score_(std::move(score)), random_(seed) {
+    int differentSounds = 0;
+    std::set<int> groups;
     for (int row = 0; row < score_.rows; ++row) {
         for (int column = 0; column < score_.columns; ++column) {
             if (std::abs(row - 1) <= score_.reachRows && std::abs(column - 1) <= score_.reachColumns &&
                 !score_.cell(row, column).sound.empty()) {
                 ++cellsInReach_;
+                const int group = score_.cell(row, column).group;
+                differentSounds += group == 0 || groups.insert(group).second ? 1 : 0;
             }
         }
     }
-    score_.least = std::min(score_.least, cellsInReach_);
+    // The score plays around column 1, row 1, so each weight counts twice over the grid's other cells.
+    const int more = 2 * score_.moreByColumn / std::max(score_.columns - 1, 1) + 2 * score_.moreByRow / std::max(score_.rows - 1, 1);
+    score_.least = std::min(std::clamp(score_.least, -kMaxMoreSounds, kMaxMoreSounds) + more, differentSounds);
     beatInBar_ = score_.beatsPerBar > 2 ? score_.beatsPerBar - 1 : score_.beatsPerBar;
 }
 
@@ -176,9 +195,15 @@ bool ScorePlayer::isPlaying(Place place) const {
     return std::any_of(voices_.begin(), voices_.end(), [&](const Voice& voice) { return voice.place == place; });
 }
 
+bool ScorePlayer::isGroupPlaying(int group) const {
+    return std::any_of(voices_.begin(), voices_.end(),
+                       [&](const Voice& voice) { return score_.cell(voice.place.row, voice.place.column).group == group; });
+}
+
 int ScorePlayer::rank(Place place) {
     const ScoreCell& cell = score_.cell(place.row, place.column);
-    if (cell.sound.empty() || cell.chance == 0 || place == last_ || isPlaying(place)) {
+    if (cell.sound.empty() || cell.chance == 0 || place == last_ || isPlaying(place) ||
+        (cell.group != 0 && isGroupPlaying(cell.group))) {
         return 0;
     }
     for (const auto& [column, row] : cell.silencedBy) {

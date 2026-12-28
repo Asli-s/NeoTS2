@@ -760,6 +760,10 @@ public:
               ThreadState& thread, World* world, SimObject* me, SimRandom& rng)
         : code_(code), globals_(globals), thread_(thread), world_(world), me_(me), rng_(rng) {}
 
+    // False for a want with a Sim list tree, whatever the listed Sims matched.
+    bool satisfyWants(const content::WantDefinition& def, std::int16_t neighbor, const swaf::Want& request, std::int16_t value);
+    bool satisfyWant(const content::WantDefinition& def, std::int16_t neighbor, swaf::Want request, std::int16_t value);
+
     // The VM this run belongs to.
     Vm* vm = nullptr;
     // Runs a tree to the end at once on a scratch thread, as `who` with the given stack object

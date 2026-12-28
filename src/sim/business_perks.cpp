@@ -23,6 +23,13 @@ const std::string* nameOf(const Tables& tables, int perk) {
 
 } // namespace
 
+bool has(World& world, std::int16_t neighbor, const std::string& name) {
+    const DataTables& kept = world.neighborDataTables(neighbor);
+    const auto table = kept.find(kDataTable);
+    const DataValue* value = table != kept.end() ? valueOf(table->second, name) : nullptr;
+    return value != nullptr && value->kind == DataValue::Kind::Bool && value->b;
+}
+
 std::optional<Tables> loadTables(CodeSource& code, LuaRuntime& scripts) {
     const auto* tracks = code.constants(kGroup, kTracks);
     Tables tables;
@@ -48,8 +55,7 @@ State load(World& world, const Tables& tables, std::int16_t neighbor) {
         for (std::size_t track = 0; track < tables.tracks.size(); ++track) {
             for (int level = static_cast<int>(tables.tracks[track].size()); level > 0 && state.owned[track] == 0; --level) {
                 const std::string* name = nameOf(tables, perkAt(tables, track, level - 1));
-                const DataValue* has = name != nullptr ? valueOf(table->second, *name) : nullptr;
-                if (has != nullptr && has->kind == DataValue::Kind::Bool && has->b) {
+                if (name != nullptr && has(world, neighbor, *name)) {
                     state.owned[track] = level;
                 }
             }

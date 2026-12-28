@@ -1384,6 +1384,10 @@ void System::setPerformanceLevel(int level) {
     impl_->manager.setPerformanceLevel(level);
 }
 
+int System::performanceLevel() const {
+    return impl_->performanceLevel;
+}
+
 void System::play(const Event& event) {
     if (!impl_->started || event.name.empty()) {
         return;

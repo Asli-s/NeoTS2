@@ -1,5 +1,7 @@
 #include "catalog_grid.hpp"
 
+#include "content/downloads.hpp"
+#include "content/ui_meters.hpp"
 #include "platform/platform.hpp"
 
 #include <algorithm>
@@ -72,7 +74,7 @@ void CatalogGrid::attach(ts2::ui::Screen& screen, int catalog) {
     }
     auto& s = screen;
     popup_ = s.load(kScripts, kPopup, 0, 0);
-    popupFade_.attach(s, popup_);
+    popupFade_.attachPopup(s, popup_);
     popupLeastHeight_ = s.height(popup_);
     const int button = s.find(popup_, kPopupButton);
     buttonMargin_ = popupLeastHeight_ - (s.y(button) + s.height(button));
@@ -182,6 +184,9 @@ void CatalogGrid::setJoined(bool joined) {
 
 void CatalogGrid::setItems(std::vector<std::uint32_t> items, std::uint64_t list) {
     items_ = std::move(items);
+    if (deletable_ && !ts2::content::customContentAllowed()) {
+        std::erase_if(items_, deletable_);
+    }
     list_ = list;
     deleteChecked_.reset();
     expanded_ = expandedLists_.contains(list);

@@ -392,6 +392,10 @@ void CreditsPanel::show(bool show) {
     if (panel_ < 0 || show == shown()) {
         return;
     }
+    if (show && menu_.isOutdated(panel_)) {
+        menu_.close();
+        load();
+    }
     if (show) {
         layOut();
         opening_ = true;

@@ -11,13 +11,17 @@ namespace app {
 // The options menu's panels, one open at a time, in a lot's menu or the neighborhood's. While a
 // panel is open the menu grows up to the panel's height and out to its right end, keeping its
 // bottom, and its own parts stay where they were on screen. The menu's right end hides under the
-// panel. Opening a panel closes the one that was open.
+// panel. Opening a panel closes the one that was open. A panel's small layout covers the menu's
+// panel buttons too, so they hide while it is open, and a Back button shows instead.
 class OptionsMenu {
 public:
     explicit OptionsMenu(ts2::ui::Screen& screen) : screen_(screen) {}
 
-    void setMenu(int menu) {
+    static constexpr int kNarrowButtons = 149, kNarrowLotButtons = 249;
+
+    void setMenu(int menu, int narrowButtons = kNarrowButtons) {
         menu_ = menu;
+        narrowButtons_ = narrowButtons;
         open_ = -1;
     }
     int menu() const { return menu_; }
@@ -34,6 +38,17 @@ public:
     }
 
     bool isOpen(int panel) const { return panel >= 0 && open_ == panel; }
+    bool isSmall(int panel) const { return panel >= 0 && screen_.id(panel) == kSmallPanel; }
+    bool smallOpen() const { return isSmall(open_); }
+    // Loaded for another screen size, as after a resize.
+    bool isOutdated(int panel) const { return isSmall(panel) != screen_.data().smallLayouts(); }
+    bool backClicked(int window) {
+        if (!smallOpen() || window < 0 || window != button(kBack)) {
+            return false;
+        }
+        close();
+        return true;
+    }
 
     void open(int panel, std::uint32_t buttonId) {
         close();
@@ -42,6 +57,9 @@ public:
         shiftParts(panel, menuShift_);
         screen_.resize(menu_, std::max(menuSize_[0], screen_.x(panel) + screen_.width(panel)), menuSize_[1] + menuShift_);
         screen_.setVisible(screen_.find(menu_, kMenuEnd), false);
+        if (isSmall(panel)) {
+            showPanelButtons(false);
+        }
         open_ = panel;
         openButton_ = buttonId;
         screen_.setChecked(button(buttonId), true);
@@ -56,6 +74,9 @@ public:
         shiftParts(open_, -menuShift_);
         screen_.resize(menu_, menuSize_[0], menuSize_[1]);
         screen_.setVisible(screen_.find(menu_, kMenuEnd), true);
+        if (smallOpen()) {
+            showPanelButtons(true);
+        }
         screen_.setChecked(button(openButton_), false);
         open_ = -1;
     }
@@ -63,6 +84,19 @@ public:
 private:
     // The menu's right end picture and the frame holding its buttons.
     static constexpr std::uint32_t kMenuEnd = 0x0000A100, kMenuButtons = 0x0000A200;
+    static constexpr std::uint32_t kPanelButtons = 0x0000A240, kBack = 0x0000A250;
+    static constexpr std::uint32_t kSmallPanel = 0x00800600;  // window id, leakcheck: ok
+
+    void showPanelButtons(bool show) {
+        screen_.setVisible(button(kPanelButtons), show);
+        screen_.setVisible(button(kBack), !show);
+        if (const int frame = button(kMenuButtons); frame >= 0) {
+            if (!show) {
+                buttonsWidth_ = screen_.width(frame);
+            }
+            screen_.resize(frame, show ? buttonsWidth_ : narrowButtons_, screen_.height(frame));
+        }
+    }
 
     void shiftParts(int panel, int shift) {
         for (const int part : screen_.children(menu_)) {
@@ -77,6 +111,7 @@ private:
     int menu_ = -1, open_ = -1;
     std::uint32_t openButton_ = 0;
     std::array<int, 2> menuSize_{};  // the menu's size with no panel open
+    int narrowButtons_ = kNarrowButtons, buttonsWidth_ = 0;
     int menuShift_ = 0;              // how far its parts moved down for the open panel
 };
 

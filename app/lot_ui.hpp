@@ -109,7 +109,7 @@ public:
     const CameraOptionsPanel& cameraOptions() const { return cameraOptions_; }
     const GameTipsPanel& gameTips() const { return gameTips_; }
     CreditsPanel& credits() { return credits_; }
-    std::array<std::string, 2> takePanelSounds() { return panel_.takeSounds(); }
+    std::string takePanelSound() { return panel_.takeSound(); }
     std::vector<std::string> takeDateSounds() { return dateMeter_.takeSounds(); }
     NotificationStack::Sounds takeNotificationSounds() { return notifications_.takeSounds(); }
     // The live panel's right edge and the top of the part that opens above it. None without the panel.
@@ -202,6 +202,7 @@ public:
     // Shows Buy or Build mode again from its start, with its wholesale look while the business panel buys
     // at wholesale.
     void reopenMode();
+    void relistCatalogs();
     // The wall mode picked (for WallMode): 0 walls down, 1 cutaway, 2 walls up, 3 roofs.
     int pickedWallMode() const { return pickedWallMode_; }
 
@@ -573,6 +574,9 @@ public:
     void showNotifications(LotLife& life, double realSeconds);
     // The neighbor whose notification picture was clicked (for CentreOnNeighbor).
     std::int16_t clickedNeighbor() const { return clickedNeighbor_; }
+    WantsPanel::SlotRef clickedWant() const { return clickedWant_; }
+    Action takeRewardsSwitched() { return std::exchange(rewardsSwitched_, Action::None); }
+    std::int16_t datePartner() const { return dateMeter_.partner(); }
     // The object of the notification picture that was clicked and its type (for CentreOnObject). The
     // object is 0 when the notification names none.
     std::pair<std::int16_t, std::uint32_t> clickedObject() const { return clickedObject_; }
@@ -629,6 +633,7 @@ private:
     void showNames(LotLife& life, std::int16_t sim);
     // The Sims' live panel and the pets' for the selected Sim and pet.
     void showSimPanel(LotLife& life, std::int16_t sim);
+    void showInventoryButton(LotLife& life, std::int16_t sim);
     void showPetPanel(LotLife& life, std::int16_t sim);
     // The live panel shown for the selected Sim, the pets' one for a pet.
     int shownPanel() const { return petShown_ ? petLive_ : live_; }
@@ -855,6 +860,7 @@ private:
     CatalogGrid* previewGrid_ = nullptr;
     std::optional<ts2::tga::Pixels> previewPicture_;
     std::uint32_t designObject_ = 0;                          // the object the dialog recolours
+    std::array<int, 2> designAt_{};
     bool newColours_ = false;
     // The swatches of the Design dialog's strips, with the pictures drawn so far.
     std::vector<SwatchStrip::Choices> designSwatches(LotLife& life, std::uint32_t side = kSwatchSide);
@@ -927,6 +933,8 @@ private:
     bool dormLimit_ = false;  // a dorm or hotel, which has no eyedropper and sledgehammer
     std::int16_t clickedSim_ = 0;
     std::int16_t clickedNeighbor_ = 0;
+    WantsPanel::SlotRef clickedWant_;
+    Action rewardsSwitched_ = Action::None;
     std::pair<std::int16_t, std::uint32_t> clickedObject_{};
     std::optional<std::int16_t> closedNotification_;
     NotificationStack notifications_;
@@ -1059,6 +1067,7 @@ private:
     };
     static void setItemPicture(ScriptedItemText& text, const ts2::tga::Pixels& image);
     std::map<std::uint32_t, ScriptedItemText> scriptedItems_;
+    std::string withBuildingTip(const std::string& description, int tip);
     // A catalog entry's price, name and description from its text, with its building tip (counted from
     // 1, 0 for none) and its picture. None without the text.
     std::optional<ScriptedItemText> scriptedText(const std::string& file, std::uint32_t table, int index, int tip, std::uint32_t pictureGroup,

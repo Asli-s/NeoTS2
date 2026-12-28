@@ -1,5 +1,6 @@
 #include "game.hpp"
 
+#include "content/downloads.hpp"
 #include "formats/image.hpp"
 #include "formats/resource_types.hpp"
 #include "sim/genetics.hpp"
@@ -165,7 +166,7 @@ void Game::showCreateSimSkinBin() {
         std::set<std::string> listed;
         for (const auto& tone : lotLife_->outfitCatalog().get().skinTones) {
             if (tone.creator.empty() || tone.creator == noMaker || tone.family.empty() || !(tone.species & kHuman) || !(tone.age & look.age()) ||
-                !(tone.gender & look.gender()) || !listed.insert(tone.family).second) {
+                !(tone.gender & look.gender()) || !ts2::content::customContentAllowed() || !listed.insert(tone.family).second) {
                 continue;
             }
             createSim_->skinBinTones.push_back(tone);

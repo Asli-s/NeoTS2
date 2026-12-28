@@ -190,7 +190,9 @@ RewardsPanel::List& RewardsPanel::openList() {
 }
 
 int RewardsPanel::deleteButton(const List& list, std::size_t half) const {
-    return screen_->find(list.halves[half], &list == &cart_ ? kDelete[0] : kDelete[half]);
+    // The cart, and every list of the panel for small screens, has the collapsed half's id in both halves.
+    const int own = screen_->find(list.halves[half], kDelete[half]);
+    return own >= 0 ? own : screen_->find(list.halves[half], kDelete[0]);
 }
 
 void RewardsPanel::selectNone() {
@@ -458,7 +460,7 @@ void RewardsPanel::fillItemPopup() {
         if (itemPopup_ < 0) {
             return;
         }
-        itemFade_.attach(s, itemPopup_);
+        itemFade_.attachPopup(s, itemPopup_);
         s.setPassive(itemPopup_);
         itemLeastHeight_ = s.height(itemPopup_);
         itemMeasures_ = measurePopup(s, itemPopup_, kItemName);

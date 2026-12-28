@@ -50,7 +50,8 @@ void InterestsPage::makeItems(int area, int rows, std::vector<Item>& out) {
     if (area < 0) {
         return;
     }
-    for (int i = 0; i < kColumns * rows; ++i) {
+    int columns = kColumns;
+    for (int i = 0; i < columns * rows; ++i) {
         Item item;
         item.window = s.load(kScripts, kItemScript, 0, 0, area);
         if (item.window < 0) {
@@ -58,8 +59,9 @@ void InterestsPage::makeItems(int area, int rows, std::vector<Item>& out) {
         }
         // The columns are centred in the area, the rows start at its top.
         const int w = s.width(item.window), h = s.height(item.window);
-        const int x0 = (s.width(area) - kColumns * w) >> 1;
-        s.move(item.window, x0 + (i % kColumns) * w, (i / kColumns) * h);
+        columns = std::clamp(s.width(area) / std::max(1, w), 1, kColumns);
+        const int x0 = (s.width(area) - columns * w) >> 1;
+        s.move(item.window, x0 + (i % columns) * w, (i / columns) * h);
         s.setVisible(item.window, false);
         const int bar = s.find(item.window, kBar);
         item.bar = MeterBar(s, bar >= 0 ? s.find(bar, kFill) : -1, kFillPicture, false);

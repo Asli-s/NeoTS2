@@ -74,6 +74,7 @@ public:
     std::optional<std::pair<std::uint32_t, std::string>> pictureToDraw();
     // The picture drawn for item `guid`, none when it couldn't be drawn.
     void setDrawnPicture(std::uint32_t guid, std::optional<ts2::tga::Pixels> picture);
+    void relist();
     void mouseAt(int x, int y);
     void mouseButton(int x, int y, bool down);
     void tick();

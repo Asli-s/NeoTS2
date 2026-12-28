@@ -75,10 +75,10 @@ constexpr int kGroupWidth = 163, kSmoothEdgesHeight = 86;
 // lowest groups move down below the tallest column.
 constexpr int kGroupGap = 4;
 // What sits lower than this in the panel's script moves down, and the lists' parts start at the list top.
-constexpr int kLowerGroupsTop = 300;
+constexpr int kLowerGroupsTop = 290;
 // The panel's picture, stretched only in a plain band of it, so its corners and title keep their shape.
-constexpr std::uint32_t kPictureWidth = 681, kPictureHeight = 430, kBandTop = 300, kBandBottom = 304;
-const std::string kPanelPicture = "{499db772,dafe9000}";
+constexpr int kPictureHeight = 430, kBandTop = 300, kBandBottom = 304;
+const std::string kPanelPicture = "{499db772,dafe9000}", kSmallPanelPicture = "{499db772,dafe9001}";
 constexpr std::uint32_t kOffText = 0x00800003;  // string id, leakcheck: ok
 constexpr std::uint32_t kMediumText = 0x00800005;  // string id, leakcheck: ok
 // UI Size, not in the original game, in the free room under the Frame Rate list.
@@ -209,6 +209,7 @@ void GraphicsOptionsPanel::takeSettings(const GraphicsOptionsPanel& other) {
 
 void GraphicsOptionsPanel::load(Place place) {
     remove();
+    place_ = place;
     panel_ = screen_.load(kScripts, kGraphicsOptions, 0, 0, menu_.menu());
     if (panel_ < 0) {
         ts2::diag::warnOnce("graphics options: the panel's script is missing, so Graphics opens nothing");
@@ -216,10 +217,16 @@ void GraphicsOptionsPanel::load(Place place) {
     }
     screen_.setVisible(panel_, false);
     menu_.place(panel_);
-    const bool shadows = place == Place::Lot;
+    // Whether the game greys Shadows in Create a Sim too is not known yet.
+    const bool shadows = place != Place::Neighborhood;
     screen_.setEnabled(screen_.find(panel_, kShadowsTitle), shadows);
-    for (const auto& choice : kGraphicsGroups[0].choices) {
-        screen_.setEnabled(screen_.find(screen_.find(panel_, kGraphicsGroups[0].window), choice.button), shadows);
+    for (const GraphicsGroup& group : kGraphicsGroups) {
+        const bool offInCreateSim = group.option == "ObjectDetail" || group.option == "ObjectHiding" || group.option == "SnowOnGround";
+        const bool enabled = group.option == "Shadows" ? shadows : place != Place::CreateSim || !offInCreateSim;
+        const int window = screen_.find(panel_, group.window);
+        for (int i = 0; i < group.count; ++i) {
+            screen_.setEnabled(screen_.find(window, group.choices[static_cast<std::size_t>(i)].button), enabled);
+        }
     }
     screen_.setText(screen_.find(panel_, kFrameRateTitle), "Frame Rate");
     const int fullscreen = screen_.find(panel_, kFullscreenGroup);
@@ -285,13 +292,14 @@ void GraphicsOptionsPanel::makeTaller(const std::vector<int>& lowest, int bottom
     screen_.resize(panel_, screen_.width(panel_), screen_.height(panel_) + extra);
     // The picture in three: the top as it is, the band stretched over the extra height, the bottom as
     // it is. Each lets the mouse through where it is clear, as the script's picture does.
-    const int width = static_cast<int>(kPictureWidth);
+    const std::string& image = menu_.isSmall(panel_) ? kSmallPanelPicture : kPanelPicture;
+    const int width = screen_.imageSize(picture)[0];
     const auto addPart = [&](int top, int height, int partTop, int partBottom) {
         const ts2::ui::Window window{{{"iid", "IGZWinBMP"}, {"area", std::format("(0,{},{},{})", top, width, top + height)}, {"winflag_visible", "yes"}, {"winflag_mousetrans", "yes"},
-                                      {"winflag_pbuff", "yes"}, {"winflag_pbufftrans", "yes"}, {"winflag_alphablend", "yes"}, {"image", kPanelPicture}},
+                                      {"winflag_pbuff", "yes"}, {"winflag_pbufftrans", "yes"}, {"winflag_alphablend", "yes"}, {"image", image}},
                                      {}};
         const int made = screen_.addWindows({window}, 0, top, panel_);
-        screen_.setImagePart(made, {0, partTop, static_cast<int>(kPictureWidth), partBottom});
+        screen_.setImagePart(made, {0, partTop, width, partBottom});
         screen_.placeUnder(made, above);
     };
     // The band is stretched from its middle rows only, as smoothing at its edges would blend in the
@@ -299,7 +307,7 @@ void GraphicsOptionsPanel::makeTaller(const std::vector<int>& lowest, int bottom
     addPart(kBandTop, kBandBottom - kBandTop + extra, kBandTop + 1, kBandBottom - 1);
     addPart(kBandBottom + extra, kPictureHeight - kBandBottom, kBandBottom, kPictureHeight);
     screen_.resize(picture, width, kBandTop);
-    screen_.setImagePart(picture, {0, 0, static_cast<int>(kPictureWidth), kBandTop});
+    screen_.setImagePart(picture, {0, 0, width, kBandTop});
 }
 
 void GraphicsOptionsPanel::addGroupTitle(int group, int top, const std::string& text) {
@@ -457,6 +465,10 @@ void GraphicsOptionsPanel::remove() {
 void GraphicsOptionsPanel::show(bool show) {
     if (panel_ < 0 || show == shown()) {
         return;
+    }
+    if (show && menu_.isOutdated(panel_)) {
+        menu_.close();
+        load(place_);
     }
     if (show) {
         showChoices();

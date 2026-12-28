@@ -13,6 +13,7 @@
 #include "content/neighborhood.hpp"
 #include "diag/log.hpp"
 #include "sim/sim_cheats.hpp"
+#include "sim/want_refill.hpp"
 #include "platform/platform.hpp"
 
 #include <algorithm>
@@ -297,6 +298,7 @@ void Game::lotAction(app::LotUi::Action action) {
     case Action::GameOptionChanged:
         sims1Turn_ = lotUi_.gameOptions().flag("rotateCameraSims1Mode", sims1Turn_);
         hoodUi_.gameOptions().takeSettings(lotUi_.gameOptions());
+        applyCustomContent();
         applyLotViewOptions();
         applyNeighborHouses();
         renderer_.show(lotShown());
@@ -347,6 +349,11 @@ void Game::lotAction(app::LotUi::Action action) {
             centreOnSim(*sim);
         }
         break;
+    case Action::FulfilWant:
+        lotLife_->fulfilWant(lotLife_->neighborId(lotLife_->selected()), lotUi_.clickedWant().index, lotUi_.clickedWant().fear);
+        break;
+    case Action::FulfilDateWant: lotLife_->fulfilWant(lotUi_.datePartner(), lotUi_.clickedWant().index, lotUi_.clickedWant().fear); break;
+    case Action::NewDateWants: ts2::sim::queueWantRefill(lotLife_->simulation().world(), lotUi_.datePartner(), 0); break;
     case Action::CentreOnObject:
         if (const auto [object, type] = lotUi_.clickedObject(); !centreOnObject(object)) {
             centreOnObject(lotLife_->simulation().world().firstWithGuid(type, false));
@@ -1254,6 +1261,12 @@ bool Game::openListEvent(const pf::Event& e) {
                                                                 : colleges_.list()) {
         lists.push_back(list);
     }
+    if (phoneBook_.isOpen()) {
+        const auto [ux, uy] = mouseOnUi();
+        if (phoneBook_.mouseEvent(screen_, e, ux, uy, ts2::platform::ticksNs() / 1'000'000)) {
+            return true;
+        }
+    }
     for (app::ListBoxRows* list : lists) {
         const auto [ux, uy] = mouseOnUi();
         if (e.type == pf::Event::Type::MouseMotion) {
@@ -1386,8 +1399,11 @@ bool Game::cheatConsoleEvent(const pf::Event& e) {
                 }
             }
             keepBabyNameTyping();
-        } else if (freeCam_) {
-            freeCam_->key(e.scancode, false);
+        } else {
+            cheatConsole_.keyUp(screen_, e.key, e.shift);
+            if (freeCam_) {
+                freeCam_->key(e.scancode, false);
+            }
         }
         return true;
     }
@@ -2227,6 +2243,7 @@ void Game::windowClicked(int window) {
             hoodDrift_ = lotUi_.cameraOptions().flag(app::CameraOptionsPanel::kDrift, true) ? hood_.drift : std::nullopt;
         } else if (action == app::NeighborhoodUi::Action::GameOptionChanged) {
             lotUi_.gameOptions().takeSettings(hoodUi_.gameOptions());
+            applyCustomContent();
             sims1Turn_ = lotUi_.gameOptions().flag("rotateCameraSims1Mode", sims1Turn_);
             if (hoodHighImposters() != highImposters_) {
                 startImposterBaker(!highImposters_);

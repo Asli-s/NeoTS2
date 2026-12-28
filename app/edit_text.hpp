@@ -1,7 +1,10 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string>
+#include <vector>
 
 // The game's text box rules for moving through UTF-8 text and for words, shared by the boxes that
 // take typing. Places are byte indexes between characters.
@@ -95,6 +98,42 @@ inline std::size_t wordRight(const std::string& text, std::size_t at) {
     at = wordEnd(text, at);
     while (at < text.size() && endsWord(text[at])) {
         ++at;
+    }
+    return at;
+}
+
+enum class LineKey { Up, Down, PageUp, PageDown };
+
+inline std::optional<std::size_t> lineAfter(LineKey key, std::size_t line, std::size_t lines, std::size_t visible) {
+    const bool up = key == LineKey::Up || key == LineKey::PageUp;
+    if (up ? line == 0 : line + 1 >= lines) {
+        return std::nullopt;
+    }
+    const std::size_t step = key == LineKey::PageUp || key == LineKey::PageDown ? visible : 1;
+    return up ? line - std::min(line, step) : std::min(line + step, lines - 1);
+}
+
+inline std::size_t lineOf(const std::vector<std::size_t>& starts, std::size_t at) {
+    const auto after = std::upper_bound(starts.begin(), starts.end(), at);
+    return after == starts.begin() ? 0 : static_cast<std::size_t>(after - starts.begin()) - 1;
+}
+
+// Before the character whose end reaches `x` pixels, or at the line's end. A line that isn't the last ends
+// before its break or space, as the place after that is on the next line.
+template <class Width>
+std::size_t placeOnLine(const std::string& text, const std::vector<std::size_t>& starts, std::size_t line, int x, Width width) {
+    if (line >= starts.size()) {
+        return text.size();
+    }
+    const std::size_t begin = std::min(starts[line], text.size());
+    const std::size_t end = line + 1 < starts.size() ? std::max(begin, previous(text, std::min(starts[line + 1], text.size()))) : text.size();
+    std::size_t at = begin;
+    while (at < end) {
+        const std::size_t after = next(text, at);
+        if (width(text.substr(begin, after - begin)) >= x) {
+            break;
+        }
+        at = after;
     }
     return at;
 }

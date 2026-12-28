@@ -17,12 +17,13 @@ constexpr std::uint32_t kCollectionType = 0x6C4F359D, kBinaryIndexType = 0x0C560
 
 // The object a binary index files and the collection it files it under. Newer indexes name them
 // through the reference list (objectidx, binidx), older ones in fields of their own. Nullopt when
-// they don't name both.
+// they don't name both. Group 0xFFFFFFFF in such a field becomes `packageGroup`.
 struct BinaryIndexKeys {
     scenegraph::Link object, collection;
 };
 std::optional<BinaryIndexKeys> binaryIndexKeys(const std::map<std::string, std::string>& properties,
-                                               std::span<const scenegraph::Link> links);
+                                               std::span<const scenegraph::Link> links,
+                                               std::uint32_t packageGroup = 0xFFFFFFFF);
 
 // Each household's wardrobe by family id: the outfits and mesh overlays (such as jewelry) it owns,
 // in key order. These are the objects the package's binary indexes file under the household's

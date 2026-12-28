@@ -101,13 +101,8 @@ void PersonalityPage::show(std::span<const std::int16_t> personData, const Sim& 
     screen_->setVisible(screen_->find(page_, kBottomIcon), (body & 0x01) != 0);
     screen_->setVisible(screen_->find(page_, kMiddleIcon), (body & 0x11) == 0);
 
-    // The game works the sign out from the traits when the saved one is not 1..12, and saves it.
-    // Here it is only shown.
-    int sign = at(personData, kZodiac);
-    if (sign < 1 || sign > 12) {
-        sign = ts2::content::nearestZodiacSign(at(personData, 6), at(personData, 2), at(personData, 5), at(personData, 7), at(personData, 3));
-    }
-    if (sign != zodiac_) {
+    const int sign = ts2::content::missingZodiacSign(personData).value_or(at(personData, kZodiac));
+    if (sign != zodiac_ && sign >= 1 && sign <= 12) {
         const int window = screen_->find(page_, kZodiacWindow);
         if (auto picture = screen_->data().image(kImages, kZodiacPictures[sign - 1])) {
             screen_->setImage(window, std::move(*picture));

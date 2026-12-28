@@ -3,6 +3,7 @@
 #include "content/resource_index.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "sim/lot_move.hpp"
+#include "sim/lot_pack_household.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -21,6 +22,7 @@ struct HouseholdSource {
     std::vector<std::filesystem::path> characterFiles;
     std::vector<std::uint8_t> picture;                       // a PNG, empty for none
     scene::Assets* assets = nullptr;
+    std::vector<OwnedLot> ownedLots;
 };
 
 // Packs a lot and its custom content into a new Sims2Pack at `target`, with its household when

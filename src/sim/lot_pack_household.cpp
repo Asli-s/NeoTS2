@@ -24,6 +24,7 @@
 #include <array>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -268,12 +269,29 @@ std::set<std::uint32_t> repeatedEntries(const dbpf::PackageImage& package, const
     return repeated;
 }
 
+// A packed household can't take its other lots along, so it gets their worth as money.
+void addOwnedLots(const Hood& hood, std::int16_t id, std::span<const OwnedLot> ownedLots, fami::Family& family) {
+    constexpr std::size_t kFamily = 0x3D;  // person data
+    for (const OwnedLot& lot : ownedLots) {
+        if (lot.owner <= 0 || lot.owner > std::numeric_limits<std::int16_t>::max()) {
+            continue;
+        }
+        const auto owner = hood.sims.find(static_cast<std::int16_t>(lot.owner));
+        if (owner == hood.sims.end() || owner->second.record.personData[kFamily] != id) {
+            continue;
+        }
+        family.funds = static_cast<std::int32_t>(std::clamp<std::int64_t>(family.funds + lot.value, 0, std::numeric_limits<std::int32_t>::max()));
+        family.funds2 = family.funds;
+    }
+}
+
 void addFamily(dbpf::PackageImage& out, const dbpf::PackageImage& package, const Hood& hood, std::int16_t id, fami::Family family, std::uint8_t language,
-               std::span<const std::uint8_t> picture, PackFor packFor) {
+               std::span<const std::uint8_t> picture, PackFor packFor, std::span<const OwnedLot> ownedLots) {
     const std::uint32_t instance = neighborInstance(id);
     if (packFor == PackFor::File) {
         family.value6 = 0;
         family.id7 = 0;  // its story album stays behind
+        addOwnedLots(hood, id, ownedLots, family);
     }
     add(out, fami::kType, instance, fami::write(family));
     if (const auto* stored = hood.find(types::kStringTable, instance)) {
@@ -368,7 +386,7 @@ std::optional<std::pair<std::int16_t, fami::Family>> householdOn(const dbpf::Pac
 
 PackedHousehold packHousehold(const dbpf::PackageImage& package, std::int32_t lot, std::uint8_t language,
                               std::span<const std::filesystem::path> characterFiles, std::span<const std::uint8_t> picture,
-                              const std::atomic<bool>& stop, PackFor packFor) {
+                              const std::atomic<bool>& stop, PackFor packFor, std::span<const OwnedLot> ownedLots) {
     const Hood hood = readHood(package);
     const auto family = householdOn(package, lot);
     if (!family) {
@@ -386,7 +404,7 @@ PackedHousehold packHousehold(const dbpf::PackageImage& package, std::int32_t lo
     PackedHousehold out;
     out.family = emptyPackage();
     addSims(out.family, hood, company);
-    addFamily(out.family, package, hood, family->first, family->second, language, picture, packFor);
+    addFamily(out.family, package, hood, family->first, family->second, language, picture, packFor, ownedLots);
 
     std::set<std::uint32_t> guids;
     for (const std::int16_t id : company.all()) {

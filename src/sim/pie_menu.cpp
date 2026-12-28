@@ -81,12 +81,19 @@ bool objectOffersNothing(const SimObject& object) {
            (object.data[kPlacementFlags2] & kPlacementNoInteractions) != 0;
 }
 
+bool hasIcon(const World& world, const QueuedInteraction& q) {
+    constexpr std::uint32_t kNone = 0xFFFFFFFF;
+    return (q.iconGuid != 0 && q.iconGuid != kNone) || world.find(q.icon()) != nullptr;
+}
+
 // Whether `sim` has room to queue `line`. A sub-interaction (flag 0x8000) needs a running interaction
 // that takes them and fewer than 5 waiting. Any other line needs fewer than 7 waiting in the main
-// queue, or one of those less urgent than a menu choice.
+// queue, not counting those without an icon, or one of those less urgent than a menu choice.
 bool queueHasRoom(CodeSource& code, const World* world, const SimObject& sim, const ttab::Interaction& line) {
     const bool nested = (line.flags & kNested) != 0;
-    const auto waiting = std::count_if(sim.queue.begin(), sim.queue.end(), [&](const QueuedInteraction& q) { return q.nested == nested; });
+    const auto waiting = std::count_if(sim.queue.begin(), sim.queue.end(), [&](const QueuedInteraction& q) {
+        return q.nested == nested && (nested || world == nullptr || hasIcon(*world, q));
+    });
     if (nested) {
         return world != nullptr && takesSubInteractions(code, *world, sim) && static_cast<std::size_t>(waiting) < kMaxQueuedSub;
     }
@@ -264,7 +271,6 @@ RunResult runAtOnce(Vm& vm, CodeSource& code, World& world, SimObject& sim, SimO
     sim.personData[vm_detail::kPriorityPersonData] = queued->priority;
     sim.personData[vm_detail::kInteractionAutonomousPersonData] = 0;
     if (sim.running) {
-        sim.running->autonomous = false;
         sim.running->markedAutonomous = false;
     }
     const RunResult r = vm.runEvent(sim, queued->group, queued->action, part->id, queued->args, true);
@@ -273,7 +279,6 @@ RunResult runAtOnce(Vm& vm, CodeSource& code, World& world, SimObject& sim, SimO
     // The tree can end the running interaction or start another, which keeps its own flag.
     if (running && sim.running && sim.running->object == running->object && sim.running->group == running->group &&
         sim.running->index == running->index && sim.running->action == running->action) {
-        sim.running->autonomous = running->autonomous;
         sim.running->markedAutonomous = running->markedAutonomous;
     }
     if (r.outcome != Outcome::True && r.outcome != Outcome::False && r.outcome != Outcome::Unsupported && r.outcome != Outcome::MissingCode) {

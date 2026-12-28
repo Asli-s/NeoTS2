@@ -14,7 +14,7 @@ namespace app {
 // The game's "Set Baby Name" dialog (UI script 0x2D91050A) for human babies: the baby or twins panel,
 // each baby's girl or boy icon and first-name box, and OK. Every box starts fully selected, and only
 // the box with the keyboard (the first at the start) shows its selection and caret. The script's other
-// panels (pets, robots, renaming an older Sim) and the caret's blink aren't done yet.
+// panels (pets, robots, renaming an older Sim) aren't done yet.
 class BabyNameDialog {
 public:
     struct Baby {

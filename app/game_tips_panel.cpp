@@ -15,8 +15,6 @@ constexpr std::uint32_t kMenuButton = 0x0000A247;
 // A pack's tab is button 0xE000 + its bit in the installed packs' mask. There is no base game tab.
 constexpr std::uint32_t kTabBase = 0xE000;
 constexpr std::uint16_t kLastProductBit = 17;
-// The page frame under the tabs and the line beside it both start at this height, where the tabs end.
-constexpr int kFrameTop = 83;
 constexpr std::uint32_t kPicture = 0xA9000003, kTitle = 0xA900000B, kText = 0xA9000004;
 constexpr std::uint32_t kPictureGroup = 0x499DB772;
 // The list on the left: one column of 18 rows, each made from row script 0xFEEDCAD5, whose button 3 is
@@ -56,9 +54,10 @@ void GameTipsPanel::load() {
     // The game draws the tabs over the page frame below them, so the frame's top edge is hidden under
     // each tab and the picked tab opens into the page. The script lists the frame after the tabs.
     if (const int firstTab = screen_.find(panel_, kTabBase + 1); firstTab >= 0) {
+        const int frameTop = screen_.y(firstTab) + screen_.height(firstTab) - 1;
         const std::vector<int> parts = screen_.children(panel_);
         for (const int part : parts) {
-            if (screen_.y(part) == kFrameTop && screen_.id(part) == 0) {
+            if (screen_.y(part) == frameTop && screen_.id(part) == 0) {
                 screen_.placeUnder(part, firstTab);
             }
         }
@@ -89,6 +88,10 @@ void GameTipsPanel::remove() {
 void GameTipsPanel::show(bool show) {
     if (panel_ < 0 || show == shown()) {
         return;
+    }
+    if (show && menu_.isOutdated(panel_)) {
+        menu_.close();
+        load();
     }
     if (show) {
         if (tab_ == 0) {

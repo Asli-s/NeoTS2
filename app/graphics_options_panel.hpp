@@ -29,8 +29,8 @@ public:
     void readSettings(ts2::content::UiData& data, const std::filesystem::path& install, const std::filesystem::path& userFolder);
     // The other panel's settings, read once and kept the same after a choice made there.
     void takeSettings(const GraphicsOptionsPanel& other);
-    // Loads the panel hidden, inside the options menu. In a neighborhood Shadows is greyed.
-    enum class Place { Lot, Neighborhood };
+    // Loads the panel hidden, inside the options menu.
+    enum class Place { Lot, Neighborhood, CreateSim };
     void load(Place place);
     void remove();
     // Opens or closes the panel in its menu. Radio buttons moved but not applied go back on opening.
@@ -151,6 +151,7 @@ private:
 
     ts2::ui::Screen& screen_;
     OptionsMenu& menu_;
+    Place place_ = Place::Lot;
     int panel_ = -1;
     std::filesystem::path userFolder_;
     std::string graphicsRules_;  // the install's Graphics Rules.sgr

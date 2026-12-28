@@ -150,6 +150,11 @@ bool LotUi::answerCustomQuestion(bool yes, LotLife& life) {
     return true;
 }
 
+void LotUi::relistCatalogs() {
+    buyPanel_.removeItems(deletedTypes_);
+    buildPanel_.removeItems(deletedTypes_);
+}
+
 void LotUi::unlistCustom(LotLife& life, const std::filesystem::path& file) {
     auto& code = life.simulation().code();
     std::vector<std::uint32_t> gone;

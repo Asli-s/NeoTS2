@@ -40,7 +40,7 @@ void ClickPopup::show(int button, const std::function<void(int popup)>& fill) {
         if (popup_ < 0) {
             return;
         }
-        fade_.attach(s, popup_);
+        fade_.attachPopup(s, popup_);
     }
     fill(popup_);
     place();

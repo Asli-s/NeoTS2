@@ -50,6 +50,7 @@ public:
                    const std::vector<ts2::cobject::SavedJoint>& joints, ts2::scene::Scene& scene);
     // The season the objects wear (see SceneBuilder::setSeason), and names as it shows them.
     void setSeason(const ts2::scene::SeasonLook& season) { builder_.setSeason(season); }
+    bool drawsNothing(const std::string& name) { return builder_.drawsNothing(name); }
     std::string seasonModel(const std::string& name, bool sheltered) { return builder_.seasonModel(name, sheltered); }
     std::string snowModel(const std::string& name, bool sheltered) { return builder_.snowModel(name, sheltered); }
     std::vector<ts2::scenegraph::MaterialOverride> seasonMaterials(std::vector<ts2::scenegraph::MaterialOverride> overrides, bool sheltered) {

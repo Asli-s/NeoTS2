@@ -47,7 +47,6 @@ constexpr std::array<SkinButton, 4> kSkinButtons{{{0x2CB70000, "00000001-0000-00
                                                   {0x2CB70001, "00000002-0000-0000-0000-000000000000"},
                                                   {0x2CB70002, "00000003-0000-0000-0000-000000000000"},
                                                   {0x2CB70003, "00000004-0000-0000-0000-000000000000"}}};
-constexpr int kScriptHeight = 768;
 
 void showVersion(ts2::ui::Screen& screen, int parent, std::uint32_t id, int index) {
     int n = 0;
@@ -63,10 +62,12 @@ void showVersion(ts2::ui::Screen& screen, int parent, std::uint32_t id, int inde
 void CreateSimWindow::open(ts2::ui::Screen& screen, int width, int height, bool college, bool pets, bool pleasure,
                            const ts2::content::WantDefinitions* wants) {
     close(screen);
-    root_ = screen.load(kScripts, kWindow, 0, height - kScriptHeight);
+    root_ = screen.load(kScripts, kWindow, 0, 0);
     if (root_ < 0) {
         return;
     }
+    scriptSize_ = {screen.width(root_), std::max(1, screen.height(root_))};
+    screen.move(root_, 0, height - scriptSize_[1]);
     college_ = college;
     const int puck = puck_ = screen.find(root_, kPuck);
     if (puck < 0) {
@@ -114,8 +115,13 @@ bool CreateSimWindow::fit(ts2::ui::Screen& screen, int width, int height) {
     if (root_ < 0) {
         return false;
     }
-    screen.move(root_, 0, height - kScriptHeight);
-    const int shift = std::max(0, sides_.gameLeft(screen) * (height - kScriptHeight) / kScriptHeight);
+    const auto [scriptWidth, scriptHeight] = scriptSize_;
+    screen.move(root_, 0, height - scriptHeight);
+    int shift = std::max(0, sides_.gameLeft(screen) * (height - scriptHeight) / scriptHeight);
+    // A small screen can be tall and narrow, where the pages must not leave it.
+    if (ts2::content::UiData::isSmall(scriptWidth, scriptHeight)) {
+        shift = std::min(shift, std::max(0, width - scriptWidth));
+    }
     const bool rebuilt = width != fitSize_[0] || height != fitSize_[1];
     if (rebuilt) {
         fitSize_ = {width, height};

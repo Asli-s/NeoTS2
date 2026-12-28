@@ -52,7 +52,8 @@ std::size_t packageLot(const std::filesystem::path& lotFile, const MoveHood& hoo
     std::move(content.begin(), content.end(), std::back_inserter(files));
 
     if (household != nullptr) {
-        const PackedHousehold packed = packHousehold(*household->mainHood, id, language, household->characterFiles, household->picture, stop);
+        const PackedHousehold packed = packHousehold(*household->mainHood, id, language, household->characterFiles, household->picture, stop, PackFor::File,
+                                                     household->ownedLots);
         files.push_back(segment("familySegmentForUpload.sims", "Family", packed.family));
         const auto overlays = scene::downloadOverlays(downloads);
         std::set<std::string> there;  // checksums: two Sims' same hair is packed once

@@ -83,7 +83,7 @@ private:
         std::int16_t shownSpecies = 0;
     };
 
-    void makeThumbnails(int area, std::size_t count, std::vector<Thumbnail>& out);
+    void makeThumbnails(int area, int rows, std::vector<Thumbnail>& out);
     void showThumbnail(Thumbnail& t, const Person& p, std::int16_t species);
     void showMeter(int fill, int value, int& shownRow, const ts2::tga::Pixels& fillPicture);
     void showFrame(int window, const ts2::tga::Pixels& strip, int frame, int frameWidth);

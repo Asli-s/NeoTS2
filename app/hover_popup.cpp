@@ -102,7 +102,7 @@ void HoverPopup::update(const std::function<int(int popup)>& fill) {
         if (popup_ < 0) {
             return;
         }
-        fade_.attach(s, popup_);
+        fade_.attachPopup(s, popup_);
         s.setPassive(popup_);
         measures_ = measurePopup(s, popup_, last_);
     }

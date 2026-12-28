@@ -77,5 +77,7 @@ struct DesignSubset {
 // that subset. A strip lists each family once, in the order of its first material's instance, and
 // starts at the default family.
 std::vector<RecolourStrip> recolourStrips(const RecolourCatalog& catalog, std::span<const DesignSubset> subsets);
+// A strip keeps the colour it starts at, so an object that wears a custom one isn't recoloured unasked.
+void leaveOutCustomColours(std::vector<RecolourStrip>& strips);
 
 } // namespace ts2::content

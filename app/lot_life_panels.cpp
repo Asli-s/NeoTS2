@@ -363,6 +363,18 @@ std::string LotLife::textNamedAfter(const ts2::sim::ObjectType& type, std::uint1
     return ts2::content::formatted(text(line), {line != 0 ? name->first : title(sim_->world().neighborPersonValue(id, kTitle), ts2::content::fullName(name->first, name->last))});
 }
 
+void LotLife::fulfilWant(std::int16_t id, std::size_t index, bool fear) {
+    auto& world = sim_->world();
+    if (id == 0 || !world.neighbors()) {
+        return;
+    }
+    const auto& list = fear ? world.neighborFears(id) : world.neighborWants(id);
+    if (index < list.size() && list[index].guid != 0) {
+        const ts2::swaf::Want want = list[index];
+        sim_->vm().fulfilWant(id, want);
+    }
+}
+
 void LotLife::toggleHold(std::int16_t id, std::size_t index, bool fear) {
     constexpr std::uint8_t kHeld = 0x01;
     if (id == 0) {

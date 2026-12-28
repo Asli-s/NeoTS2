@@ -4173,6 +4173,8 @@ void subInteractionsAreOfferedWhileTheRunningLineTakesThem() {
     CHECK(names() == (Names{"Relax", "Cuddle"}));
     sim.queue.push_back(waiting);
     CHECK(names() == Names{"Cuddle"});
+    sim.queue.back().noIconObject = true;
+    CHECK(names() == (Names{"Relax", "Cuddle"}));
 
     // A running line without flag 0x4000 takes none.
     sim.queue.clear();
@@ -4844,6 +4846,54 @@ void wantSatisfyMatchesCurrentWants() {
     CHECK(vm.run(sim, 0x1004).outcome == Outcome::False);  // no Wants - Controller on the lot: no Sims
 }
 
+void fulfilledWantsGoToTheListedSimsAndLeaveThePlaceEmpty() {
+    constexpr std::uint32_t kSkillWant = 0x2DCA4468, kListWant = 0x0EEEEEEE;
+    constexpr std::uint32_t kControllerGuid = 0x6D9E58F0, kCheckTreesGuid = 0x8D92DD2E, kCheckTreesGroup = 0x7F739728;
+    using ts2::content::WantArgument;
+    using ts2::content::WantOperator;
+    MemoryCodeSource code;
+    code.addObjectType(kCheckTreesGroup, typed(kCheckTreesGuid));
+    ts2::sim::World world;
+    auto& controller = world.create(kObjectGroup, typed(kControllerGuid));
+    auto& list = world.create(kObjectGroup, typed(0x0BADF00D));
+    list.arrays = {{27}};
+    Behavior tree = bhav({
+        expr(owner::kTemp, 1, op::kAssign, owner::kParam, 0, 1, E),
+        expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, static_cast<std::uint16_t>(list.id), T, E),
+    }, 1);
+    tree.name = "CT - nID Array - Family";
+    code.add(kCheckTreesGroup, 0x1096, tree);
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {27, 28};
+    hood->neighbors[27].guid = 0x51515151;
+    hood->neighbors[28].guid = 0x52525252;
+    const auto want = [](std::uint16_t id, std::uint32_t guid, std::uint8_t type, std::int32_t argument, std::int16_t value) {
+        ts2::swaf::Want w;
+        w.id = id;
+        w.guid = guid;
+        w.type = type;
+        w.argument = argument;
+        w.value = value;
+        return w;
+    };
+    hood->wants[27] = {want(27, kSkillWant, 4, 15, 8), want(27, kListWant, 1, 28, 0), want(27, kSkillWant, 4, 12, 8)};
+    hood->wants[28] = {want(28, kListWant, 1, 28, 0)};
+    world.setNeighborhood(hood);
+    auto defs = std::make_shared<ts2::content::WantDefinitions>();
+    defs->byGuid[kSkillWant] = {kSkillWant, "skill", WantArgument::Skill, WantOperator::None, 2500, ""};
+    defs->byGuid[kListWant] = {kListWant, "family", WantArgument::Sim, WantOperator::None, 500, "CT - nID Array - Family"};
+    world.setWantDefinitions(defs);
+    Vm vm(code, {}, &world);
+
+    vm.fulfilWant(27, world.neighborWants(27)[0]);
+    CHECK(world.neighborWants(27)[0].guid == 0 && world.neighborWants(27)[2].guid == kSkillWant && world.wantsState().queue.at(27) == 3);
+    vm.fulfilWant(27, world.neighborWants(27)[1]);
+    CHECK(controller.thread.temps[1] == 28);
+    CHECK(world.neighborWants(27)[1].guid == 0 && world.neighborWants(28)[0].guid == kListWant);
+    vm.fulfilWant(27, want(27, 0x0BADF00D, 0, 0, 0));
+    CHECK(world.neighborWants(27)[2].guid == kSkillWant);
+}
+
 // The age levels of the want tuning: an age with an unknown name goes on with the previous age's table, a threshold
 // with no known name is stored as the first one, a missing score is the lowest score, scores keep to the game's range
 // and every table ends strictly increasing.
@@ -5399,6 +5449,7 @@ std::vector<Test> vmInteractionTests() {
         {"check tree kinds find trees that change the line", checkTreeKindsFindTreesThatChangeTheLine},
         {"Find Best Interaction scores what check trees advertise", findBestInteractionScoresWhatCheckTreesAdvertise},
         {"Want Satisfy matches current wants", wantSatisfyMatchesCurrentWants},
+        {"fulfilled wants go to the listed Sims and leave their place empty", fulfilledWantsGoToTheListedSimsAndLeaveThePlaceEmpty},
         {"want refills use the saved lists", wantRefillUsesTheSavedLists},
         {"unused want records are dropped", unusedWantRecordsAreDropped},
         {"object wants met without an object are had", objectWantsMetWithoutAnObjectAreHad},

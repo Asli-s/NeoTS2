@@ -49,25 +49,11 @@ constexpr std::array<std::uint32_t, 2> kStationArrows{0x2AA, 0x2BB};
 // The Custom Radio Stations button: one at the stations' top left on the stereos' tab, the other at the
 // song list's top right on the other tabs, each shown only on its own tabs.
 constexpr std::array<std::uint32_t, 2> kCustomStations{0xD07, 0xD08};
-// The song list sits 107 px further left under the modes' smaller panel, as their overlay does.
-constexpr int kStereoListX = 277, kModeListX = 170;
-// The station buttons stand one button's height apart, as many as the box (215 high) holds.
-constexpr int kStationFirstY = 11, kStationPitch = 20, kStationRows = 10, kStationWidth = 116, kStationHeight = 20;
+constexpr std::uint32_t kListPlace = 0x999;
 constexpr std::uint32_t kFirstStationId = 0x00B00000;  // window id, leakcheck: ok
 constexpr std::string_view kStillStereo = "NeoTS2 plays in stereo for now. The choice is saved.";
 
-// A song's row, as the game builds it from its row script (UI script 0x49060F04, the one for every
-// screen size but 800 x 600): 19 high with 5 between rows, as many as fit, spread over the list's
-// height. The bar is the panel script's own (0x299), 9 past the list's right end and 15 below its
-// top, 241 high.
-constexpr std::uint32_t kSongRowScript = 0x49060F04;
-OptionsList::RowStyle songRows() {
-    OptionsList::RowStyle style;
-    style.layout = ListBoxRows::Layout{19, 5, 0, 0, std::array<int, 3>{286, 15, 241}};
-    style.scriptGroup = kScripts;
-    style.scriptInstance = kSongRowScript;
-    return style;
-}
+constexpr std::uint32_t kSongRowScript = 0x49060F04, kSmallSongRowScript = 0x49060F07;
 
 bool readBool(const std::string& text, bool& out) {
     if (text == "true") {
@@ -225,7 +211,8 @@ void AudioOptionsPanel::load() {
     }
     const int list = screen_.find(panel_, kSongList);
     if (list >= 0) {
-        songs_.attach(screen_, list, songRows());
+        const std::array<int, 3> bar{screen_.x(songBar_) - screen_.x(list), screen_.y(songBar_) - screen_.y(list), screen_.height(songBar_)};
+        songs_.attach(screen_, list, songRows(bar, menu_.isSmall(panel_)));
         songs_.setMulti(true);
     }
     tab_ = 0;
@@ -298,6 +285,10 @@ void AudioOptionsPanel::show(bool show) {
     if (panel_ < 0 || show == shown()) {
         return;
     }
+    if (show && menu_.isOutdated(panel_)) {
+        menu_.close();
+        load();
+    }
     if (show) {
         showValues();
         showTab();
@@ -336,7 +327,7 @@ bool AudioOptionsPanel::clicked(int window) {
     }
     for (std::size_t i = 0; i < stationArrows_.size(); ++i) {
         if (window == stationArrows_[i]) {
-            const int last = std::max(0, static_cast<int>(stations_.size()) - kStationRows);
+            const int last = std::max(0, static_cast<int>(stations_.size()) - stationRows());
             stationTop_ = std::clamp(stationTop_ + (i == 0 ? -1 : 1), 0, last);
             placeStations();
             return true;
@@ -513,8 +504,8 @@ void AudioOptionsPanel::showTab() {
             screen_.setVisible(window, !stereo);
         }
     }
-    if (songBox_ >= 0) {
-        screen_.move(songBox_, stereo ? kStereoListX : kModeListX, screen_.position(songBox_)[1] - screen_.position(panel_)[1]);
+    if (const int place = screen_.find(panel_, kListPlace); songBox_ >= 0 && place >= 0) {
+        screen_.move(songBox_, screen_.x(place) + (stereo ? screen_.width(place) - 1 : 0), screen_.position(songBox_)[1] - screen_.position(panel_)[1]);
     }
     const int before = station_ < static_cast<int>(stations_.size()) ? station_ : 0;
     const std::string kept = stations_.empty() ? std::string() : stations_[before];
@@ -526,7 +517,7 @@ void AudioOptionsPanel::showTab() {
             station_ = static_cast<int>(i);
         }
     }
-    stationTop_ = std::clamp(station_ - kStationRows + 1, 0, std::max(0, static_cast<int>(stations_.size()) - kStationRows));
+    stationTop_ = std::clamp(station_ - stationRows() + 1, 0, std::max(0, static_cast<int>(stations_.size()) - stationRows()));
     showStations();
     showSongs();
 }
@@ -541,7 +532,7 @@ void AudioOptionsPanel::showStations() {
     }
     for (std::size_t i = 0; i < stations_.size(); ++i) {
         ts2::ui::Window button{{{"iid", "IGZWinBtn"}, {"winflag_visible", "yes"}, {"id", std::format("0x{:08x}", kFirstStationId + i)},
-                                {"area", std::format("(0,0,{},{})", kStationWidth, kStationHeight)}, {"image", "{499db772,e9f50546}"},
+                                {"area", std::format("(0,0,{},{})", screen_.width(stationTemplate_), screen_.height(stationTemplate_))}, {"image", "{499db772,e9f50546}"},
                                 {"style", "toggle"}, {"showcaption", "yes"}, {"font", "OptionsText"}, {"colorfontnormal", "(5,6,113)"},
                                 {"colorfonthilited", "(204,214,255)"}, {"gutters", "(8,3,8,3)"}, {"align", "left"}},
                                {}};
@@ -567,12 +558,13 @@ int AudioOptionsPanel::stationRows() const {
 }
 
 void AudioOptionsPanel::placeStations() {
+    const int first = screen_.y(stationTemplate_), pitch = screen_.height(stationTemplate_);
     for (std::size_t i = 0; i < stationButtons_.size(); ++i) {
         const int row = static_cast<int>(i) - stationTop_;
-        const bool shown = row >= 0 && row < kStationRows;
+        const bool shown = row >= 0 && row < stationRows();
         screen_.setVisible(stationButtons_[i], shown);
         if (shown) {
-            screen_.move(stationButtons_[i], 0, kStationFirstY + row * kStationPitch);
+            screen_.move(stationButtons_[i], 0, first + row * pitch);
         }
         screen_.setChecked(stationButtons_[i], static_cast<int>(i) == station_);
     }

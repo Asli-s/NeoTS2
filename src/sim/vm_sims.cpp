@@ -1,4 +1,5 @@
 #include "sim/vm_execution.hpp"
+#include "sim/business_perks.hpp"
 #include "sim/character_file.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/made_household.hpp"
@@ -1759,6 +1760,69 @@ bool Execution::setMotiveChange(const bhav::Instruction& in, Frame& f) {
     return true;
 }
 
+bool Execution::satisfyWant(const content::WantDefinition& def, std::int16_t neighbor, swaf::Want request, std::int16_t value) {
+    // A pet (species not 0) has no wants.
+    if (world().neighbor(neighbor) == nullptr || world().neighborPersonValue(neighbor, kSpeciesPersonData) != 0) {
+        return false;
+    }
+    request.id = static_cast<std::uint16_t>(neighbor);
+    swaf::Want record = request;
+    record.version = 10;
+    record.tail = {0, 0, 0};
+    const bool queued = world().wantsState().queue.contains(neighbor);
+    auto& wants = world().neighborWants(neighbor);
+    auto& fears = world().neighborFears(neighbor);
+    bool satisfied = false, listsSaved = queued;
+    std::int64_t points = 0, influence = 0;
+    // The record keeps the numbers of the last want it met, and the Sim gets them all.
+    const auto meet = [&](const swaf::Want& met) {
+        record.tail[1] = met.tail.size() > 1 ? met.tail[1] : 0;
+        record.tail[2] = met.tail.size() > 2 ? met.tail[2] : 0;
+        points += record.tail[1];
+        influence += record.tail[2];
+    };
+    const swaf::Want* lifetime = world().lifetimeWant(neighbor);
+    const bool lifetimeMet = lifetime != nullptr && recordTime(*lifetime) == 0 && wantMatches(*lifetime, request, def.op);
+    if (lifetimeMet) {
+        meet(*lifetime);
+        satisfied = true;
+    }
+    auto& list = def.isFear ? fears : wants;
+    for (std::size_t at = 0; at < list.size(); ++at) {
+        swaf::Want& w = list[at];
+        if (w.guid == 0 || !wantMatches(w, request, def.op)) {
+            continue;
+        }
+        if (!std::exchange(listsSaved, true)) {
+            saveWantsForRefill(world(), neighbor);
+        }
+        meet(w);
+        w = {};
+        forgetWantPlace(world(), neighbor, at, def.isFear);
+        ++world().wantsState().satisfied[neighbor][at + (def.isFear ? 1000 : 0)];
+        satisfied = true;
+    }
+    const swaf::Want recorded = record;
+    addWantHistory(world(), neighbor, std::move(record));
+    if (lifetimeMet) {
+        swaf::Want met = *lifetime;
+        met.tail.resize(std::max<std::size_t>(met.tail.size(), 3));
+        met.tail[0] = wantHistory(world(), neighbor).time;
+        world().setLifetimeWant(neighbor, std::move(met));
+    }
+    // Far past any score, so that a broken save's numbers can't overflow the sums.
+    constexpr std::int64_t kMost = 1000000;
+    WantScore score{static_cast<std::int32_t>(std::clamp(points, -kMost, kMost)), static_cast<std::int32_t>(std::clamp(influence, -kMost, kMost))};
+    if (satisfied) {
+        giveWantPoints(neighbor, score);
+        queueWantRefill(world(), neighbor, 3);
+    } else {
+        score = {def.score, def.influence};
+    }
+    runWantFeedback(def, neighbor, recorded, satisfied, score, value);
+    return satisfied;
+}
+
 // Want Satisfy: satisfies the Sim's current wants that match. Operands:
 //   byte 0, 1-2  the Sim (owner, data): an object id, or a neighbor id with flag bit 0
 //   bytes 3-6    want GUID
@@ -1811,75 +1875,15 @@ bool Execution::wantSatisfy(const bhav::Instruction& in, Frame& f) {
         break;
     }
 
-    auto satisfyFor = [&](std::int16_t neighbor) {
-        // A pet (species not 0) has no wants, so nothing is recorded.
-        if (world().neighbor(neighbor) == nullptr || world().neighborPersonValue(neighbor, kSpeciesPersonData) != 0) {
-            return false;
-        }
-        request.id = static_cast<std::uint16_t>(neighbor);
-        swaf::Want record = request;
-        record.version = 10;
-        record.tail = {0, 0, 0};
-        const bool queued = world().wantsState().queue.contains(neighbor);
-        auto& wants = world().neighborWants(neighbor);
-        auto& fears = world().neighborFears(neighbor);
-        bool satisfied = false, listsSaved = queued;
-        std::int64_t points = 0, influence = 0;
-        // The record keeps the numbers of the last want it met, and the Sim gets them all.
-        const auto meet = [&](const swaf::Want& met) {
-            record.tail[1] = met.tail.size() > 1 ? met.tail[1] : 0;
-            record.tail[2] = met.tail.size() > 2 ? met.tail[2] : 0;
-            points += record.tail[1];
-            influence += record.tail[2];
-        };
-        const swaf::Want* lifetime = world().lifetimeWant(neighbor);
-        const bool lifetimeMet = lifetime != nullptr && recordTime(*lifetime) == 0 && wantMatches(*lifetime, request, def->op);
-        if (lifetimeMet) {
-            meet(*lifetime);
-            satisfied = true;
-        }
-        auto& list = def->isFear ? fears : wants;
-        for (std::size_t at = 0; at < list.size(); ++at) {
-            swaf::Want& w = list[at];
-            if (w.guid == 0 || !wantMatches(w, request, def->op)) {
-                continue;
-            }
-            if (!std::exchange(listsSaved, true)) {
-                saveWantsForRefill(world(), neighbor);
-            }
-            meet(w);
-            w = {};
-            forgetWantPlace(world(), neighbor, at, def->isFear);
-            ++world().wantsState().satisfied[neighbor][at + (def->isFear ? 1000 : 0)];
-            satisfied = true;
-        }
-        const swaf::Want recorded = record;
-        addWantHistory(world(), neighbor, std::move(record));
-        if (lifetimeMet) {
-            swaf::Want met = *lifetime;
-            met.tail.resize(std::max<std::size_t>(met.tail.size(), 3));
-            met.tail[0] = wantHistory(world(), neighbor).time;
-            world().setLifetimeWant(neighbor, std::move(met));
-        }
-        // Far past any score, so that a broken save's numbers can't overflow the sums.
-        constexpr std::int64_t kMost = 1000000;
-        WantScore score{static_cast<std::int32_t>(std::clamp(points, -kMost, kMost)), static_cast<std::int32_t>(std::clamp(influence, -kMost, kMost))};
-        if (satisfied) {
-            giveWantPoints(neighbor, score);
-            queueWantRefill(world(), neighbor, 3);
-        } else {
-            score = {def->score, def->influence};
-        }
-        runWantFeedback(*def, neighbor, recorded, satisfied, score, value);
-        return satisfied;
-    };
-    if (def->simArrayTree.empty()) {
-        return satisfyFor(sim);
+    return satisfyWants(*def, sim, request, value);
+}
+
+bool Execution::satisfyWants(const content::WantDefinition& def, std::int16_t neighbor, const swaf::Want& request, std::int16_t value) {
+    if (def.simArrayTree.empty()) {
+        return satisfyWant(def, neighbor, request, value);
     }
-    // A want with a Sim list tree is satisfied for every Sim the tree lists for this Sim, and the
-    // primitive is then false whatever they matched.
-    for (const std::int16_t listed : wantSimList(def->simArrayTree, sim)) {
-        satisfyFor(listed);
+    for (const std::int16_t listed : wantSimList(def.simArrayTree, neighbor)) {
+        satisfyWant(def, listed, request, value);
     }
     return false;
 }
@@ -1920,32 +1924,16 @@ std::vector<std::int16_t> Execution::wantSimList(const std::string& treeName, st
     return list->arrays[0];
 }
 
-// Whether a Sim bought the business perk Boundless Influence, kept in its data table of business
-// rewards.
-bool Execution::hasBoundlessInfluence(std::int16_t neighbor) {
-    constexpr std::uint32_t kBusinessRewards = 1;
-    const DataTables& tables = world().neighborDataTables(neighbor);
-    const auto rewards = tables.find(kBusinessRewards);
-    if (rewards == tables.end()) {
-        return false;
-    }
-    const auto& values = rewards->second.values;
-    const auto perk = values.find(DataValue::ofString("Boundless Influence"));
-    return perk != values.end() && perk->second.kind == DataValue::Kind::Bool && perk->second.b;
-}
-
 // Adds a satisfied want's influence to a Sim's person data. The points (person data
 // 0xB2) stay between the points kept (0xB1) and the most its influence level (0xB0, 0 to 4) holds.
 // The Boundless Influence perk multiplies what is gained by the Business Rewards Tuning's number.
 template <typename Values>
 void Execution::giveInfluence(Values& values, std::int16_t neighbor, std::int32_t influence) {
     constexpr std::size_t kLevel = 0xB0, kKept = 0xB1, kPoints = 0xB2;
-    constexpr std::uint16_t kBusinessRewardsTuning = 0x156;
-    constexpr std::size_t kBoundlessFactor = 15;
     std::int64_t gained = influence;
-    if (influence > 0 && hasBoundlessInfluence(neighbor)) {
-        const auto* tuning = code_.constants(kGlobalGroup, kBusinessRewardsTuning);
-        gained *= tuning != nullptr && tuning->size() > kBoundlessFactor ? (*tuning)[kBoundlessFactor] : 1;
+    if (influence > 0 && business_perks::has(world(), neighbor, "Boundless Influence")) {
+        const auto* tuning = code_.constants(kGlobalGroup, business_perks::kTuning);
+        gained *= tuning != nullptr && tuning->size() > business_perks::kBoundlessFactor ? (*tuning)[business_perks::kBoundlessFactor] : 1;
     }
     const int level = std::clamp<int>(values[kLevel], 0, 4);
     const content::TuningCurve* levels = world().influenceLevels();

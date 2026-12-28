@@ -143,6 +143,13 @@ int DecorationBin::load(ts2::ui::Screen& screen, ts2::content::UiData& data, std
     return root_;
 }
 
+void DecorationBin::relist() {
+    if (screen_ != nullptr && root_ >= 0) {
+        grid_.closeDescription();
+        chooseSort(sort_);
+    }
+}
+
 void DecorationBin::indexItems() {
     byGuid_.clear();
     for (std::size_t i = 0; i < items_.size(); ++i) {

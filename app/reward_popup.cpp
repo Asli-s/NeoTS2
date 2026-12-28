@@ -28,8 +28,7 @@ bool RewardPopup::load() {
     if (popup_ < 0) {
         return false;
     }
-    fade_.attach(s, popup_);
-    s.setPassive(popup_);
+    fade_.attachPopup(s, popup_);
     leastHeight_ = s.height(popup_);
     measures_ = measurePopup(s, popup_, kName);
     s.setVisible(s.find(popup_, kDebug), false);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bitmap_glow.hpp"
 #include "formats/tga.hpp"
 #include "popup_fade.hpp"
 #include "ui/animated_bitmap.hpp"
@@ -54,10 +55,15 @@ public:
         // How many times each place was satisfied (fears from 1000), null for none.
         const std::map<std::size_t, std::uint32_t>* satisfied = nullptr;
     };
+    struct Growth {
+        bool animated = false;
+        bool waitFrame = false;  // the frame isn't tall enough yet, so the old layout stays
+        bool frameGlows = false;
+    };
     // Shows the Sim's wants and fears in the layout for its want and fear slots, and moves the slots'
     // animations on. An emptied place keeps its want's icon while the Sim waits for new wants.
     void show(const std::vector<Want>& wants, const std::vector<Want>& fears, std::size_t wantSlots, std::size_t fearSlots,
-              const Refill& refill);
+              const Refill& refill, const Growth& growth);
     // Refills every slot on the next show and lets go of the pictures, which may be gone.
     void refresh();
     // The want (index, and whether it is a fear) whose icon `window` is part of, if any.
@@ -96,6 +102,12 @@ private:
         std::vector<Slot> wants, fears;
     };
 
+    void startSlotGlow(bool fears);
+    void moveSlotGlow(bool frameGlows);
+    bool playSlotGlow(bool reverse);
+    void endSlotGlow();
+    void showSlots(bool visible);
+    bool onScreen() const;
     void fill(Slot& slot, const Want* want, bool fear);
     // Gives the slot a want (null for none), animating the change when it had one.
     void give(Slot& slot, const Want* want, bool fear, std::uint32_t satisfied, bool pending);
@@ -119,6 +131,11 @@ private:
     std::vector<Want> wants_, fears_;  // as last shown
     std::vector<Layout> layouts_;
     int shown_ = -1;
+    std::size_t wantSlots_ = 0, fearSlots_ = 0;
+    // It fades in over the hidden slots and out over the new ones.
+    enum class SlotGlow { None, Waiting, In, Out } slotGlow_ = SlotGlow::None;
+    bool glowsFears_ = false;
+    std::array<BitmapGlow, 2> glows_;
     std::int16_t sim_ = 0;  // whose wants are shown
     std::minstd_rand random_;
     std::map<std::uint32_t, ts2::tga::Pixels> pictures_;  // UI pictures already read

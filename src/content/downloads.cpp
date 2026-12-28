@@ -4,6 +4,7 @@
 #include "diag/log.hpp"
 #include "formats/hash.hpp"
 #include "formats/long_path.hpp"
+#include "paths/names.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -11,6 +12,7 @@
 #include <exception>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -116,6 +118,7 @@ void walk(const fs::path& folder, int depth, std::vector<IndexedPackage>& out) {
     }
     struct Item {
         std::string name;
+        std::u16string order;
         fs::directory_entry entry;
         bool isFolder;
     };
@@ -125,10 +128,13 @@ void walk(const fs::path& folder, int depth, std::vector<IndexedPackage>& out) {
         std::error_code kindError;
         const bool isFolder = it->is_directory(kindError);
         if (!kindError) {
-            items.push_back({folded(it->path().filename()), *it, isFolder});
+            const fs::path name = it->path().filename();
+            items.push_back({folded(name), paths::listingKey(name), *it, isFolder});
         }
     }
-    std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.name < b.name; });
+    std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
+        return a.order != b.order ? a.order < b.order : a.entry.path() < b.entry.path();
+    });
     for (const Item& item : items) {
         if (item.isFolder) {
             const std::string extension = folded(item.entry.path().extension());
@@ -434,5 +440,13 @@ std::size_t addDownloads(ResourceIndex& index) {
     }
     return added;
 }
+
+namespace {
+std::atomic<bool> customAllowed = true;
+} // namespace
+
+void allowCustomContent(bool allowed) { customAllowed = allowed; }
+
+bool customContentAllowed() { return customAllowed; }
 
 } // namespace ts2::content

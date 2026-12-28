@@ -111,6 +111,19 @@ public:
         dbpf::removeResources(package_, [&](const dbpf::ResourceKey& k) { return k == key; });
     }
 
+    void dropRecord(const dbpf::ResourceKey& key) {
+        constexpr std::uint32_t kAgeData = 0xAC598EAC, kPartProperties = 0xEBCF3E27;
+        drop(key);
+        const bool shared = std::ranges::any_of(package_.resources, [&](const auto& r) {
+            const std::uint32_t type = r.key.type;
+            return r.key.group == key.group && r.key.instance == key.instance && r.key.instanceHigh == key.instanceHigh &&
+                   (type == content::kCollectionType || type == content::kBinaryIndexType || type == kAgeData || type == kPartProperties);
+        });
+        if (!shared) {
+            drop({reflist::kType, key.group, key.instance, key.instanceHigh});
+        }
+    }
+
     void write(const fs::path& file) const {
         const auto bytes = dbpf::writeImage(package_);
         dbpf::verifyImage(bytes, package_);
@@ -493,8 +506,7 @@ void removeCollectionItem(BuyCollection& collection, std::size_t place) {
     const auto& item = collection.items[place];
     CollectionFile file(packageOf(collection, item));
     const auto key = ownKey(file, content::kBinaryIndexType, item.record, 0);
-    file.drop(key);
-    file.drop({reflist::kType, key.group, key.instance, key.instanceHigh});
+    file.dropRecord(key);
     file.write(packageOf(collection, item));
     collection.items.erase(collection.items.begin() + static_cast<std::ptrdiff_t>(place));
 }

@@ -116,8 +116,9 @@ std::vector<std::filesystem::path> catalogBinPackages(const std::vector<content:
 
 // The icon is named through the reference list (iconidx), or in older binary indexes by fields of
 // its own, like the keys. An icon key of type 0 names none.
-std::optional<CatalogBinEntry> binaryIndexEntry(const std::map<std::string, std::string>& p, const std::vector<scenegraph::Link>& links) {
-    const auto keys = content::binaryIndexKeys(p, links);
+std::optional<CatalogBinEntry> binaryIndexEntry(const std::map<std::string, std::string>& p, const std::vector<scenegraph::Link>& links,
+                                                std::uint32_t packageGroup) {
+    const auto keys = content::binaryIndexKeys(p, links, packageGroup);
     if (!keys) {
         return std::nullopt;
     }
@@ -137,7 +138,7 @@ std::optional<CatalogBinEntry> binaryIndexEntry(const std::map<std::string, std:
         }
         return entry;
     }
-    entry.icon = icon({propset::number(p, "iconrestypeid"), propset::number(p, "icongroupid"), propset::number(p, "iconid"), 0});
+    entry.icon = icon(reflist::keyInFields(p, "icon", packageGroup));
     return entry;
 }
 
@@ -375,8 +376,9 @@ std::vector<const CatalogPart*> collectionOverlays(const CatalogBins& bins, cons
 std::vector<const CatalogPart*> builderParts(const std::vector<const CatalogPart*>& binned, const BuilderQuery& query) {
     const auto tone = query.hairTone ? std::optional(catalogGuid(*query.hairTone)) : std::nullopt;
     std::vector<const CatalogPart*> out;
+    const bool custom = content::customContentAllowed();
     for (const auto* p : binned) {
-        if (!(query.age & p->age) || !(query.gender & p->gender) || !(query.species & p->species) ||
+        if ((!custom && markedProduct(*p) == 0) || !(query.age & p->age) || !(query.gender & p->gender) || !(query.species & p->species) ||
             (p->parts != 0 && !(p->parts & query.parts)) || (p->category != 0 && !(p->category & query.category)) ||
             (p->flags & query.leftOutFlags) != 0 || (tone && !noTone(p->hairTone) && p->hairTone != *tone)) {
             continue;
@@ -401,9 +403,10 @@ const CatalogPart* firstClothing(const std::vector<const CatalogPart*>& binned, 
 std::vector<const CatalogPart*> builderOverlays(const std::vector<const CatalogPart*>& binned, const OverlayQuery& query) {
     const std::string skin = catalogGuid(query.skinTone.value_or("")), hair = catalogGuid(query.hairTone.value_or(""));
     std::vector<const CatalogPart*> out;
+    const bool custom = content::customContentAllowed();
     for (const auto* p : binned) {
-        if ((p->key.type == kTextureOverlay || p->key.type == kMeshOverlay) && (query.age & p->age) && (query.gender & p->gender) &&
-            (query.species & p->species) && !(p->flags & 1) && (!tone || noTone(p->hairTone) || p->hairTone == *tone)) {
+        if ((custom || markedProduct(*p) != 0) && (p->key.type == kTextureOverlay || p->key.type == kMeshOverlay) && (query.age & p->age) && (query.gender & p->gender) &&
+            (query.species & p->species) && !(p->flags & 1) && tonesGoTogether(p->skinTone, skin) && tonesGoTogether(p->hairTone, hair)) {
             out.push_back(p);
         }
     }

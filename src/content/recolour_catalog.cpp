@@ -164,6 +164,27 @@ std::vector<RecolourStrip> recolourStrips(const RecolourCatalog& catalog, std::s
     return strips;
 }
 
+void leaveOutCustomColours(std::vector<RecolourStrip>& strips) {
+    if (customContentAllowed()) {
+        return;
+    }
+    for (RecolourStrip& strip : strips) {
+        std::vector<RecolourChoice> kept;
+        std::optional<std::size_t> chosen;
+        for (std::size_t i = 0; i < strip.choices.size(); ++i) {
+            if (i == strip.chosen) {
+                chosen = kept.size();
+            } else if (!strip.choices[i].custom.empty()) {
+                continue;
+            }
+            kept.push_back(std::move(strip.choices[i]));
+        }
+        strip.choices = std::move(kept);
+        strip.chosen = chosen.value_or(strip.choices.size());
+    }
+    std::erase_if(strips, [](const RecolourStrip& s) { return s.choices.size() == 1 && s.choices[0].own && s.chosen == 0; });
+}
+
 namespace {
 
 struct CustomMaterial {

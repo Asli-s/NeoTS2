@@ -1,5 +1,6 @@
 #include "scene/age_data.hpp"
 
+#include "content/downloads.hpp"
 #include "content/resource_index.hpp"
 #include "formats/hash.hpp"
 #include "formats/propset.hpp"
@@ -1409,10 +1410,11 @@ OutfitRack outfitRack(const OutfitCatalog& catalog, const std::vector<sg::Link>&
 
 std::uint32_t wardrobeOutfitCount(const OutfitCatalog& catalog, const std::vector<sg::Link>& wardrobe, std::uint32_t age,
                                   std::uint32_t gender, std::uint32_t category) {
+    const bool custom = content::customContentAllowed();
     std::uint32_t tops = 0, bottoms = 0, bodies = 0;
     for (const auto& key : wardrobe) {
         const CatalogPart* part = findPart(catalog, key);
-        if (part == nullptr || (part->age & age) == 0 || (part->gender & gender) == 0 || (part->species & kHuman) == 0) {
+        if (part == nullptr || (part->age & age) == 0 || (part->gender & gender) == 0 || (part->species & kHuman) == 0 || (!custom && markedProduct(*part) == 0)) {
             continue;
         }
         if (part->category != 0 && (part->category & category) == 0) {

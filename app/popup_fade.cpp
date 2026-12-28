@@ -9,6 +9,7 @@ void PopupFade::attach(ts2::ui::Screen& screen, int window, float fadeMs) {
     window_ = window;
     fadeMs_ = fadeMs;
     shown_ = false;
+    sounds_ = false;
     opacity_ = 0;
     screen.setVisible(window, false);
     screen.setOpacity(window, 0);
@@ -23,6 +24,9 @@ void PopupFade::show(bool show) {
         last_ = std::chrono::steady_clock::now();
     }
     shown_ = show;
+    if (sounds_) {
+        screen_->queueSound(show ? kOpenSound : kCloseSound);
+    }
     if (show) {
         screen_->setVisible(window_, true);
         screen_->setOpacity(window_, opacity_);

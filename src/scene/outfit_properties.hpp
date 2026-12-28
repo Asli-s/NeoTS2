@@ -5,10 +5,16 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace ts2::scene {
+
+// `name` is "resource", "shape" or "override<k>resource". The key is a place in the set's reference list, or
+// fields of the set's own.
+std::optional<scenegraph::Link> partKey(Assets& assets, const scenegraph::Link& set, const std::map<std::string, std::string>& properties,
+                                        const std::vector<scenegraph::Link>& links, const std::string& name);
 
 // The material of a face part's "face" mesh group, empty when the part or its model can't be read.
 std::string facePartMaterial(Assets& assets, const scenegraph::Link& facePart);

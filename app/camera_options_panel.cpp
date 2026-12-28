@@ -117,6 +117,10 @@ void CameraOptionsPanel::show(bool show) {
     if (panel_ < 0 || show == shown()) {
         return;
     }
+    if (show && menu_.isOutdated(panel_)) {
+        menu_.close();
+        load();
+    }
     if (show) {
         showChoices();
         menu_.open(panel_, kMenuButton);

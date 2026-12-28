@@ -21,7 +21,7 @@ constexpr std::uint32_t kCollapsedArea = 0x1006, kExpandedArea = 0x2006;
 constexpr std::uint32_t kPrevious[] = {0x1004, 0x2004}, kNext[] = {0x1005, 0x2005};
 constexpr std::uint32_t kExpand = 0x1009, kCollapse = 0x2009, kFamilyTree = 0x0BA1677F;
 constexpr std::uint32_t kMaximizedArt[] = {0x10A1, 0x10A3, 0x20A1, 0x20A3}, kMinimizedArt[] = {0x1001, 0x1003, 0x2001, 0x2003};
-constexpr std::size_t kCollapsedPage = 6, kExpandedPage = 12, kColumns = 6;
+constexpr int kColumns = 6, kCollapsedRows = 1, kExpandedRows = 2;
 constexpr int kThumbWidth = 62, kThumbHeight = 108;
 // Filter buttons by filter (1 household, 2 family, 3 friends, 4 chemistry, 5 all).
 constexpr std::uint32_t kFilters[] = {0x0BA16776, 0x0BA16779, 0x0BA16778, 0x0BA16775, 0x0BA16777};
@@ -155,15 +155,16 @@ void RelationshipsPanel::attach(ts2::ui::Screen& screen, int content) {
     enemies_ = screen.data().image(kImages, kEnemyStrip).value_or(ts2::tga::Pixels{});
     contacts_ = screen.data().image(kImages, kContactStrip).value_or(ts2::tga::Pixels{});
     portraitShape_ = portraitShape(screen);
-    makeThumbnails(screen.find(screen.find(content, kCollapsed), kCollapsedArea), kCollapsedPage, collapsed_);
-    makeThumbnails(screen.find(screen.find(content, kExpanded), kExpandedArea), kExpandedPage, expandedThumbs_);
+    makeThumbnails(screen.find(screen.find(content, kCollapsed), kCollapsedArea), kCollapsedRows, collapsed_);
+    makeThumbnails(screen.find(screen.find(content, kExpanded), kExpandedArea), kExpandedRows, expandedThumbs_);
     layout();
 }
 
-void RelationshipsPanel::makeThumbnails(int area, std::size_t count, std::vector<Thumbnail>& out) {
+void RelationshipsPanel::makeThumbnails(int area, int rows, std::vector<Thumbnail>& out) {
     auto& s = *screen_;
-    for (std::size_t i = 0; i < count && area >= 0; ++i) {
-        const int x = static_cast<int>(i % kColumns) * kThumbWidth, y = static_cast<int>(i / kColumns) * kThumbHeight;
+    const int columns = std::min(kColumns, s.width(area) / kThumbWidth), left = (s.width(area) - columns * kThumbWidth) / 2;
+    for (int i = 0; i < columns * rows; ++i) {
+        const int x = left + i % columns * kThumbWidth, y = i / columns * kThumbHeight;
         Thumbnail t;
         t.window = s.load(kScripts, kThumbnailScript, x, y, area);
         if (t.window < 0) {
@@ -245,7 +246,7 @@ void RelationshipsPanel::select(std::int16_t neighbor) {
         if (popup_ < 0) {
             return;
         }
-        popupFade_.attach(s, popup_);
+        popupFade_.attachPopup(s, popup_);
         s.setPassive(popup_);
         popupLeastHeight_ = s.height(popup_);
         popupMeasures_ = measurePopup(s, popup_, kPopupType);

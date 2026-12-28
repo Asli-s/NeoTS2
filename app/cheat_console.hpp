@@ -21,10 +21,8 @@ namespace app {
 // The game's cheat window, toggled with Ctrl+Shift+C. Enter runs the line and writes it after a ">"
 // to the output part above the text field, which opens after an unknown command, bad arguments or
 // help. After any other line the window closes, unless the output was open already. Escape closes it,
-// Up and Down recall earlier lines, and a press elsewhere takes the keyboard until a press in its field.
-// The output uses Lucida Console when present, which has the width of the game's Lucida Sans Typewriter.
-// The field takes selection and the clipboard as the game's one-line text box does. Not done yet:
-// Ctrl+Z and Ctrl+Y, which undo and redo in the game.
+// Up and Down recall earlier lines, Tab completes a command's name, and a press elsewhere takes the
+// keyboard until a press in its field.
 class CheatConsole {
 public:
     explicit CheatConsole(ts2::sim::CheatProperties& properties) : properties_(properties) {}
@@ -57,6 +55,8 @@ public:
     // A file of cheats may ask several times.
     std::vector<ts2::sim::CheatResult> takeAsked() { return std::exchange(asked_, {}); }
     void key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim::CheatLot* lot, bool shift = false, bool ctrl = false);
+    // The game completes a name as Tab is let go, and any other key let go starts the matches over.
+    void keyUp(ts2::ui::Screen& screen, ts2::platform::Key key, bool shift);
 
 private:
     void build(ts2::ui::Screen& screen, int width);

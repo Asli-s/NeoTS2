@@ -78,6 +78,7 @@ private:
 
     ts2::ui::Screen& screen_;
     OptionsMenu& menu_;
+    Place place_ = Place::Lot;
     int panel_ = -1;
     std::vector<Group> groups_;
     std::filesystem::path userFolder_;

@@ -94,9 +94,10 @@ std::int32_t sortIndexOf(const std::map<std::string, std::string>& properties);
 std::vector<std::filesystem::path> catalogBinPackages(const std::vector<content::Product>& products);
 
 // A binary index's entry from its fields and reference list, or nullopt when they don't name its
-// object and bin.
+// object and bin. Group 0xFFFFFFFF in fields of its own becomes `packageGroup`.
 std::optional<CatalogBinEntry> binaryIndexEntry(const std::map<std::string, std::string>& properties,
-                                                const std::vector<scenegraph::Link>& links);
+                                                const std::vector<scenegraph::Link>& links,
+                                                std::uint32_t packageGroup = 0xFFFFFFFF);
 
 // Reads the bins from those packages, then from the save folder's Downloads (addDownloads), where
 // custom content keeps the binary indexes that file its parts. Entries whose reference list can't

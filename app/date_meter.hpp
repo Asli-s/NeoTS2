@@ -43,6 +43,7 @@ public:
     WantsPanel& wants() { return wants_; }
     std::int16_t partner() const { return partner_; }
     std::optional<WantsPanel::SlotRef> wantAt(int window) const { return wantsOpen() ? wants_.slotOf(window) : std::nullopt; }
+    bool isAspiration(int window) const;
     bool clicked(int window);
     void mouseAt(int x, int y);
     std::vector<std::string> takeSounds() { return std::exchange(sounds_, {}); }

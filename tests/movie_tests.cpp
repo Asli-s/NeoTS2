@@ -10,8 +10,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <random>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -266,6 +269,45 @@ void broadcastIniListsItsStations() {
     CHECK(b.find("missing") == nullptr);
 }
 
+void ownMoviesPlayInsteadOfTheShippedOnes() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-own-movies-test-" + std::to_string(std::random_device{}()));
+    const auto write = [&](const fs::path& file, std::string_view text = "x") {
+        fs::create_directories((root / file).parent_path());
+        std::ofstream(root / file, std::ios::binary) << text;
+    };
+    write("Config/Broadcast.ini",
+          "[Broadcasts]\r\n0=sbn\r\n1=game\r\n2=out\r\n3=drive\r\n4=none\r\n[sbn]\r\nFolder=Broadcast/TvSBN\r\nCommercialFolder=Broadcast\\Ads\r\n"
+          "[game]\r\nIsGames=1\r\nFolder=Games/ssx\r\nFile=play.movie\r\n[out]\r\nFolder=../Outside\r\n[drive]\r\nFolder=C:/Windows\r\n[none]\r\nFolder=None\r\n");
+    write("Movies/broadcast/TVSBN/B.MOVIE");
+    write("Movies/broadcast/TVSBN/a.movie");
+    write("Movies/broadcast/TVSBN/notes.txt");
+    write("Movies/broadcast/TVSBN/deep/c.movie");
+    write("Movies/broadcast/ADS/ad.movie");
+    write("Movies/Games/ssx/Play.movie");
+    write("Movies/Games/ssx/other.movie");
+    write("Outside/secret.movie");
+    const auto b = ts2::content::Broadcasts::load({}, root);
+    const auto* sbn = b.find("sbn");
+    CHECK(sbn != nullptr && sbn->shows.size() == 2 && sbn->shows[0].filename() == "a.movie" && sbn->commercials.size() == 1);
+    const auto* game = b.find("game");
+    CHECK(game != nullptr && game->shows.size() == 1 && game->shows[0].filename() == "Play.movie");
+    for (const char* name : {"out", "drive", "none"}) {
+        const auto* station = b.find(name);
+        CHECK(station == nullptr || station->shows.empty());
+    }
+    CHECK(!fs::exists(root / "Movies/None"));
+    std::error_code ec;
+    fs::remove_all(root, ec);
+
+    const auto entries = ts2::content::parseBroadcastIni("[Broadcasts]\n0=tv\n1=game\n[tv]\nFolder=Broadcast/Tv\nCommercialFolder=Broadcast/Ads\n[game]\nIsGames=1\nFolder=Games/G\nFile=g.movie\n");
+    const std::map<std::string, std::vector<fs::path>> shipped{{"tv", {"s/1.movie", "s/2.movie"}}, {"ads", {"s/ad.movie"}}, {"g", {"s/g.movie"}}};
+    const auto mixed = ts2::content::Broadcasts::make(entries, shipped, {{"broadcast/tv", {"own/3.movie"}}, {"games/g", {"own/other.movie"}}});
+    const auto* tv = mixed.find("tv");
+    CHECK((tv != nullptr && tv->shows == std::vector<fs::path>{"own/3.movie"} && tv->commercials == std::vector<fs::path>{"s/ad.movie"}));
+    CHECK((mixed.find("game") != nullptr && mixed.find("game")->shows == std::vector<fs::path>{"s/g.movie"}));
+}
+
 void tvLinksTellScriptsHowTheMovieGoes() {
     ts2::sim::TvLinks links;
     links.setLookup([](std::string_view name) -> std::optional<ts2::sim::TvLinks::Station> {
@@ -321,6 +363,7 @@ std::vector<Test> movieTests() {
         {"movie sound decodes and carries its history", movieSoundDecodesAndCarriesHistory},
         {"movie sound stops at a broken frame", movieSoundStopsAtABrokenFrame},
         {"broadcast INI lists its stations", broadcastIniListsItsStations},
+        {"the player's own movies play instead of the shipped ones", ownMoviesPlayInsteadOfTheShippedOnes},
         {"TV links tell scripts how the movie goes", tvLinksTellScriptsHowTheMovieGoes},
         {"video recordings take the first free number", videoRecordingsTakeTheFirstFreeNumber},
     };

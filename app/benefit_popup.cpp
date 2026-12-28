@@ -25,7 +25,7 @@ void BenefitPopup::attach(ts2::ui::Screen& screen) {
     const int body = screen.find(popup_, kBody);
     height_ = screen.height(popup_);
     bodyBottom_ = body >= 0 ? screen.y(body) + screen.height(body) : height_;
-    fade_.attach(screen, popup_);
+    fade_.attachPopup(screen, popup_);
 }
 
 void BenefitPopup::remove(ts2::ui::Screen& screen) {

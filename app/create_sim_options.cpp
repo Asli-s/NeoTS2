@@ -30,7 +30,7 @@ void CreateSimOptions::load(int root, int puck) {
     menu_.setMenu(window_);
     // Create a Sim shows the Game Options panel's greyed House-Specific frame, like a neighborhood.
     game_.load(GameOptionsPanel::Place::Neighborhood);
-    graphics_.load(GraphicsOptionsPanel::Place::Lot);
+    graphics_.load(GraphicsOptionsPanel::Place::CreateSim);
     audio_.load();
     camera_.load();
     tips_.load();
@@ -75,6 +75,9 @@ CreateSimOptions::Result CreateSimOptions::clicked(int window, bool& handled) {
     handled = true;
     if (window_ < 0) {
         handled = false;
+        return Result::None;
+    }
+    if (menu_.backClicked(window)) {
         return Result::None;
     }
     if (graphics_.clicked(window)) {

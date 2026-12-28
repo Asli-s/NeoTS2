@@ -2,6 +2,7 @@
 
 #include "first_load.hpp"
 #include "neighborhood.hpp"
+#include "popup_fade.hpp"
 
 #include "content/family_friends.hpp"
 #include "content/install.hpp"
@@ -716,6 +717,14 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
             card.tagIcons = std::move(cards[lot->first].tagIcons);
             cards[lot->first] = std::move(card);
             familyOnLot[lot->first] = id;
+        }
+        for (const auto& [id, lot] : lots) {
+            if (lot.owner == 0) {
+                continue;
+            }
+            if (const auto value = savedOf(id).value) {
+                cards[id].ownedValue = worth(*value, id, lot.type);
+            }
         }
         // An apartment lot lists its households, each the family whose home is the apartment. Lived
         // in, it has at most four apartments.
@@ -1635,6 +1644,9 @@ NeighborhoodUi::CameraButton NeighborhoodUi::heldCameraButton() const {
 bool NeighborhoodUi::collegeOpen() const { return hoodType_ == kUniversity; }
 
 NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
+    if (optionsMenu_.backClicked(window)) {
+        return Action::None;
+    }
     if (graphicsOptions_.clicked(window)) {
         return graphicsOptions_.takeChanged() ? Action::GraphicsOptionChanged : Action::None;
     }
@@ -3078,6 +3090,7 @@ void NeighborhoodUi::showPopup(bool show) {
         return;
     }
     popupShown_ = show;
+    screen_.queueSound(show ? PopupFade::kOpenSound : PopupFade::kCloseSound);
     if (!show && popupBox_ != nullptr) {
         popupBox_->unfocus(screen_);
     }

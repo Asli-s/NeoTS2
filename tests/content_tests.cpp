@@ -1011,6 +1011,41 @@ void coloursAreListedOnceWhateverTheirFamily() {
     CHECK(listed == 2);
 }
 
+void stripsLeaveCustomColoursOutWhenTheyAreOff() {
+    using ts2::content::RecolourStrip;
+    const std::vector<RecolourStrip> all{{"seat", {{"m", "seat", "a", "a", {}}, {"m", "seat", "b", "b", "mine.package"}, {"m", "seat", "c", "c", {}}}, 2},
+                                         {"legs", {{"m", "legs", "d", "d", "mine.package"}, {"m", "legs", "e", "e", "mine.package"}}, 1},
+                                         {"wood", {{"m", "wood", "f", {}, {}, true}, {"m", "wood", "g", "g", "mine.package"}}, 2, {}},
+                                         {"cloth", {{"m", "cloth", "h", {}, {}, true}, {"m", "cloth", "i", "i", "mine.package"}}, 0, {}}};
+    auto strips = all;
+    ts2::content::leaveOutCustomColours(strips);
+    CHECK(strips[0].choices.size() == 3 && strips[0].chosen == 2);
+    ts2::content::allowCustomContent(false);
+    ts2::content::leaveOutCustomColours(strips);
+    ts2::content::allowCustomContent(true);
+    CHECK(strips[0].choices.size() == 2 && strips[0].chosen == 1 && strips[0].choices[1].material == "c");
+    CHECK(strips[1].choices.size() == 1 && strips[1].chosen == 0 && strips[1].choices[0].material == "e");
+    CHECK(strips.size() == 3 && strips[2].choices.size() == 1 && strips[2].chosen == 1);
+}
+
+void downloadsComeInWindowsOrder() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-order-test-" + std::to_string(std::random_device{}()));
+    const std::vector<std::u8string> expected{u8"abC.package",    u8"abdc.package", u8"ab^c.package",  u8"ab_c.package",      u8"zzAmod.package",
+                                              u8"zz_mod.package", u8"[z].package",  u8"_late.package", u8"\u00c9a.package", u8"\u00e9b.package"};
+    for (auto name = expected.rbegin(); name != expected.rend(); ++name) {
+        testres::writeFile(root / fs::path(*name), testres::package({}));
+    }
+    std::vector<std::u8string> names;
+    for (const auto& path : ts2::content::downloadPackages(root)) {
+        names.push_back(path.filename().u8string());
+    }
+    CHECK(names == expected);
+    CHECK(ts2::paths::windowsCapital(u'\u00ff') == u'\u0178' && ts2::paths::windowsCapital(u'\u0451') == u'\u0401' && ts2::paths::windowsCapital(u'\u00f7') == u'\u00f7');
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 // A save folder's Downloads load as the game loads them: by name, files and folders together, the
 // last one winning, with their own resources filed under the group of their file name.
 void downloadsLoadInTheGamesOrder() {
@@ -2254,6 +2289,14 @@ void petAgeFollowsSpeciesAndStage() {
     CHECK(is(petAgeTip(0, 19, 20, 9, 0), 0, 0));
 }
 
+void satisfactionPicksItsNeedle() {
+    using ts2::content::satisfactionNeedle;
+    CHECK(satisfactionNeedle(-101) == 0 && satisfactionNeedle(-100) == 1 && satisfactionNeedle(-81) == 1 && satisfactionNeedle(-80) == 2);
+    CHECK(satisfactionNeedle(-20) == 5 && satisfactionNeedle(-6) == 5 && satisfactionNeedle(-5) == 6 && satisfactionNeedle(5) == 6);
+    CHECK(satisfactionNeedle(6) == 7 && satisfactionNeedle(20) == 7 && satisfactionNeedle(81) == 11 && satisfactionNeedle(100) == 11);
+    CHECK(satisfactionNeedle(101) == 0);
+}
+
 // Stepped bars: personality pips are 8 pixels each of 80 (a full bar draws 79), the fitness bar
 // moves a pixel at a time and stops one short of its 79.
 void steppedBarsFillAsTheGame() {
@@ -2267,6 +2310,16 @@ void steppedBarsFillAsTheGame() {
     CHECK(barPixels(5, 5, 5, 10, 80) == 0);
     CHECK(ts2::content::nearestZodiacSign(800, 300, 300, 500, 600) == 1);     // Aries exactly
     CHECK(ts2::content::nearestZodiacSign(300, 700, 300, 500, 700) == 12);
+    std::vector<std::int16_t> person(0x47);
+    person[6] = 800;
+    person[2] = person[5] = 300;
+    person[7] = 500;
+    person[3] = 600;
+    CHECK(ts2::content::missingZodiacSign(person) == std::int16_t{1});
+    person[0x46] = 13;
+    CHECK(ts2::content::missingZodiacSign(person) == std::int16_t{1});
+    person[0x46] = 12;
+    CHECK(!ts2::content::missingZodiacSign(person) && !ts2::content::missingZodiacSign({}));
     CHECK(ts2::content::nearestZodiacSign(0, 0, 0, 0, 0) == 4);      // ties with sign 11: the first wins
 }
 
@@ -5272,6 +5325,7 @@ std::vector<Test> contentTests() {
         {"lot bin goes by neighborhood type", lotBinGoesByNeighborhoodType},
         {"age picture follows stage, kind and college", agePictureFollowsStageKindAndCollege},
         {"pet age follows species and stage", petAgeFollowsSpeciesAndStage},
+        {"a roommate's satisfaction picks its needle", satisfactionPicksItsNeedle},
         {"stepped bars fill as the game", steppedBarsFillAsTheGame},
         {"live panel texts as the game", livePanelTextsAsTheGame},
         {"want categories are read", wantCategoriesAreRead},

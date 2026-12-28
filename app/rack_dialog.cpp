@@ -39,7 +39,7 @@ bool RackDialog::open(ts2::ui::Screen& screen, int width, int height, Goods good
     screen.move(root_, (width - screen.width(root_)) / 2, (height - screen.height(root_)) / 2);
     popup_ = screen.load(kScripts, kPopup, 0, 0);
     if (popup_ >= 0) {
-        popupFade_.attach(screen, popup_);
+        popupFade_.attachPopup(screen, popup_);
         popupLeastHeight_ = screen.height(popup_);
         for (const std::uint32_t id : kPopupHidden) {
             screen.setVisible(screen.find(popup_, id), false);
