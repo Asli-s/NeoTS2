@@ -62,13 +62,13 @@ char voiceLetter(const Speaker& s) {
         return 'a';
     }
     constexpr std::array<int, 5> kUpTo{1, 2, 15, 18, 50};
-    constexpr std::array<int, 6> kVoices{1, 1, 1, 1, 2, 1};
+    constexpr std::array<std::uint32_t, 6> kVoices{1, 1, 1, 1, 2, 1};
     std::size_t i = 0;
     while (i < kUpTo.size() && s.age > kUpTo[i]) {
         ++i;
     }
-    // The remainder keeps the voice's sign, as the game's does.
-    return static_cast<char>('a' + s.voice % kVoices[i]);
+    // Many Sims have a negative voice number, which the game divides as an unsigned one.
+    return static_cast<char>('a' + static_cast<std::uint32_t>(s.voice) % kVoices[i]);
 }
 
 // The sex letter for people, the species letter for pets.

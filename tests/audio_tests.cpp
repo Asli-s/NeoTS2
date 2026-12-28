@@ -87,6 +87,8 @@ void voxSuffixesFollowAgeSexAndVoice() {
     CHECK(voxSuffix({1, 0, 0, 0, 0, 0}) == "b");
     CHECK(voxSuffix({30, 1, 0, 1, 0, 0}) == "afb");  // adults have two voices
     CHECK(voxSuffix({30, 0, 0, 2, 0, 0}) == "ama");
+    CHECK(voxSuffix({19, 0, 0, -4321, 0, 0}) == "amb");
+    CHECK(voxSuffix({19, 1, 0, -4322, 0, 0}) == "afa");
     CHECK(voxSuffix({60, 0, 0, 1, 0, 0}) == "ema");  // elders have one
     CHECK(voxSuffix({30, 0, 1, 1, 0, 0}) == "amg");  // a ghost
     CHECK(voxSuffix({30, 0, 0, 1, 1, 0}) == "tma");  // person data 0xAF keeps an adult at teen age
