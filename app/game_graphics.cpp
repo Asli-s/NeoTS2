@@ -173,9 +173,20 @@ bool Game::showHeldFrame() {
 
 // The time a frame's motion is worked out for. A frame that waits for the screen stays up for whole
 // refreshes, so the time since the last frame is rounded to whole refreshes and motion stays even.
-// In the background the loop also wakes for events, so the clock is taken as it is. The time never
-// goes back, as a step back would read as a long frame.
-std::uint64_t Game::frameTime(std::uint64_t clock) const {
+// The clock is taken as it is in the background and while frames don't keep the screen's beat. The time
+// never goes back, as a step back would read as a long frame.
+std::uint64_t Game::frameTime(std::uint64_t clock) {
+    // A gap this long is a pause, not a frame.
+    constexpr std::uint64_t kLongestFrameNs = 250'000'000;
+    constexpr double kFramesAveraged = 64;
+    const std::uint64_t took = clock - std::min(clock, std::exchange(lastClock_, clock));
+    const double refresh = refreshRate_ > 0 ? 1e9 / refreshRate_ : 0;
+    if (took <= kLongestFrameNs && refresh > 0) {
+        const double shown = static_cast<double>(took) / refresh;
+        const double off = shown - std::round(shown);
+        beatDrift_ += (off - beatDrift_) / kFramesAveraged;
+        beatDistance_ += (std::abs(off) - beatDistance_) / kFramesAveraged;
+    }
     if (clock <= lastFrame_) {
         return lastFrame_;
     }
@@ -185,7 +196,11 @@ std::uint64_t Game::frameTime(std::uint64_t clock) const {
     if (!waitsForScreen || refreshRate_ <= 0 || clock - lastFrame_ > kLongestFrameNs) {
         return clock;
     }
-    const double refresh = 1e9 / refreshRate_;
+    // A frame limit just below the refresh rate is off to the same side each time. Uneven work averages out.
+    constexpr double kMostDrift = 0.02, kMostDistance = 0.25;
+    if (std::abs(beatDrift_) > kMostDrift || beatDistance_ > kMostDistance) {
+        return clock;
+    }
     const double refreshes = std::max(1.0, std::round(static_cast<double>(clock - lastFrame_) / refresh));
     return lastFrame_ + static_cast<std::uint64_t>(refreshes * refresh);
 }

@@ -1637,7 +1637,10 @@ private:
     app::AudioOptionsPanel& openAudioOptions() { return inLot_ ? lotUi_.audioOptions() : hoodUi_.audioOptions(); }
     void applyAudioOptions();
     bool showHeldFrame();
-    std::uint64_t frameTime(std::uint64_t clock) const;
+    std::uint64_t frameTime(std::uint64_t clock);
+    std::uint64_t lastClock_ = 0;
+    // How far frames end from whole refreshes on average, signed and unsigned, in refreshes.
+    double beatDrift_ = 0, beatDistance_ = 0;
     std::uint64_t frameDueNs_ = 0;  // when the next frame may start under a frame rate limit
     int frameLimit_ = 0;
     // Under a frame rate limit that divides the screen's refresh rate, how many refreshes each frame
