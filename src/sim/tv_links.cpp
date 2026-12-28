@@ -40,8 +40,8 @@ void TvLinks::tune(SimObject& tv, std::string_view station) {
     if (!found) {
         return;
     }
-    // The game writes the station's play state here, which is 1 while a games station plays its
-    // movie. For a TV station only its being neither 0 nor 2 is read.
+    // BUGFIX: 1 says that the station plays. The original writes 0 for the first TV tuned to a games
+    // station, whose scripts then take it as not playing.
     if (tv.attributes.size() > kMovieAttribute) {
         tv.attributes[kMovieAttribute] = 1;
     }

@@ -1,10 +1,12 @@
 #include "sim/selection.hpp"
 #include "sim/clock.hpp"
 #include "sim/code_source.hpp"
+#include "sim/motives.hpp"
 #include "sim/world.hpp"
 #include <algorithm>
 #include <cctype>
 #include <string>
+#include <utility>
 
 namespace ts2::sim {
 namespace {
@@ -102,6 +104,34 @@ void keepSelection(World& world, CodeSource& code, std::span<std::int16_t> globa
         return;
     }
     selected = nextSelected(world, code, globals);
+}
+
+bool keepsPlayGoing(const World& world) {
+    constexpr std::size_t kHiddenField = 0x22, kKeepsPlayGoingPersonData = 0x9F;
+    return world.nextAfter(INT16_MIN, [](const SimObject& o) {
+        return o.isPerson() && o.x != kOffLot && o.data[kHiddenField] == 0 && (o.personData[kKeepsPlayGoingPersonData] & 1) != 0;
+    }) != nullptr;
+}
+
+bool anyoneAwake(const World& world) {
+    constexpr std::size_t kSleepState = 11;
+    return world.nextAfter(INT16_MIN, [](const SimObject& o) {
+        return o.isPerson() && o.x != kOffLot && isSelectable(o) && !passedOver(o) && !(motiveValue(o, kSleepState) < 0);
+    }) != nullptr;
+}
+
+void speedThroughSleep(const World& world, std::span<std::int16_t> globals) {
+    if (globals.size() <= global::kHeldSpeed) {
+        return;
+    }
+    std::int16_t& held = globals[global::kHeldSpeed];
+    if (!anyoneAwake(world)) {
+        if (held < 0) {
+            held = std::exchange(globals[global::kSpeed], static_cast<std::int16_t>(Speed::Ultra));
+        }
+    } else if (held >= 0 && globals[global::kPaused] == 0) {
+        globals[global::kSpeed] = std::exchange(held, std::int16_t{-1});
+    }
 }
 
 bool queueShows(const World& world, std::int16_t object, std::uint32_t guid) {

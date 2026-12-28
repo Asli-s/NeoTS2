@@ -123,6 +123,7 @@ struct Walking {
     };
     std::optional<Turn> turn;
     std::optional<float> turnAfter;  // the facing to turn to once the walk is over
+    bool shortWalk = false;          // see routeShape
     bool arrived = false;            // the walk is over (a turn after it may still run)
     // A block ended the walk where I stand, as an arrival ends it. It shows no walk until it is
     // planned again.
@@ -137,7 +138,7 @@ struct Walking {
     bool started = false;        // walking (after the pre-route tree)
     // Started inside a post-route or Portal tree: no post-route tree and no failure feedback of its own.
     bool nested = false;
-    bool turnOnly = false;       // already at the goal, only turning to its facing: no route trees
+    bool turnOnly = false;       // already at the goal, only turning to its facing
     bool feedback = true;        // a failure runs "CT - Route Failure Feedback" (route flag 0x4000)
     // The slot the first plan chose (owner id, number, global): a plan again after the pre-route
     // tree routes to the same slot, whatever that tree did to the temps.
@@ -164,6 +165,7 @@ struct Walking {
     // How far along this stretch each door's Portal tree runs (see doorsAlong), and how many have run.
     std::vector<float> doorsAt;
     std::size_t doorsRun = 0;
+    bool leadInRun = false;
     // The goal check of the object the walking tree runs on: it runs before the Sim sets off and
     // again as it walks (see Execution::routeChecks), and false ends the walk.
     bool startChecked = false;

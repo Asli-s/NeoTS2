@@ -1,11 +1,14 @@
 #include "sim/vm.hpp"
 #include "sim/vm_execution.hpp"
+#include "diag/log.hpp"
 #include "sim/forget_object.hpp"
 #include "sim/linked_interactions.hpp"
 #include "sim/look_at.hpp"
 #include "sim/lot_world.hpp"
 #include "sim/simulator_ids.hpp"
 #include "sim/want_refill.hpp"
+
+#include <format>
 
 namespace ts2::sim {
 
@@ -23,6 +26,16 @@ const SimObject* Execution::apartmentResident(std::uint8_t owner, std::uint16_t 
     const SimObject* asked = world().find(stackObject());
     const SimObject* sim = world().find(f.params[0]);
     return asked != nullptr && !asked->isPerson() && sim != nullptr && sim->isPerson() ? sim : nullptr;
+}
+
+// BUGFIX: "Interaction - View" asks the art piece for its hobby and has a tree of its own, the arts, for
+// pieces that don't say. "Painting - Animated - Country Rapids" is made with the lamps' shared trees, so
+// the original finds neither and goes on with whatever number was left in temp 0. The view line's own
+// tree answers for it here.
+static bool asksArtForItsHobby(const Frame& f, std::string_view name) {
+    constexpr std::uint32_t kArtTrees = 0x7F18E0F0;
+    constexpr std::uint16_t kView = 0x2001;
+    return f.group == kArtTrees && f.instance == kView && name == "CT - View - Enthusiasm in T0";
 }
 
 // Run Tree by Name. Byte 4 is the name's entry in string table 0x12F, from 1 (plus 0x100 with flag
@@ -69,8 +82,8 @@ std::optional<Execution::NamedCall> Execution::namedTree(const bhav::Instruction
 
     NamedCall call;
     call.stackObject = frameStackObject;
-    const std::array<std::uint32_t, 3> groups{treeGroup, code_.semiGlobalGroup(treeGroup), kGlobalGroup};
-    const std::array<bool, 3> searched{true, (flags & 0x08) == 0, (flags & 0x04) == 0};
+    const std::array<std::uint32_t, 4> groups{treeGroup, code_.semiGlobalGroup(treeGroup), kGlobalGroup, f.group};
+    const std::array<bool, 4> searched{true, (flags & 0x08) == 0, (flags & 0x04) == 0, asksArtForItsHobby(f, *name)};
     for (std::size_t i = 0; i < groups.size(); ++i) {
         const std::uint32_t group = groups[i];
         if (!searched[i]) {
@@ -436,7 +449,8 @@ void Vm::resetCreated(SimObject& created, const ObjectType& type) {
     resetObject(created, type, code_);
     if (!isMultiTilePart(type)) {
         const auto* functions = code_.objectFunctions(type);
-        if (functions != nullptr && kInit < functions->size() && (*functions)[kInit].action != 0) {
+        if (functions != nullptr && kInit < functions->size() && (*functions)[kInit].action != 0 &&
+            hasTree(type.group, (*functions)[kInit].action)) {
             const OwnStepCount own(stepsUsed_);
             // Init runs to its end at once. One that waits is the new object's own error (the game's
             // 0x451), which it shows or is reset for on its next turn.
@@ -524,10 +538,11 @@ void Vm::tellSimsObjectGoes(std::int16_t object) {
         return;
     }
     // Sims queued for delete still hear it, as the game keeps them in its list of Sims until then.
-    const auto sims = world_->idsIncludingRemoved([&](const SimObject& o) { return o.isPerson() && o.id != object; });
+    // A copy, as a reset may add Sims.
+    const std::vector<std::int16_t> sims = world_->personList();
     for (const std::int16_t id : sims) {
-        SimObject* sim = world_->findIncludingRemoved(id);
-        if (sim == nullptr || !forgetObject(*sim, object)) {
+        SimObject* sim = id != object ? world_->findIncludingRemoved(id) : nullptr;
+        if (sim == nullptr || !sim->isPerson() || !forgetObject(*sim, object)) {
             continue;
         }
         if (!resetSim) {
@@ -893,6 +908,8 @@ public:
     bool startedOver() const { return me_ != nullptr && me_->thread.restarts != restarts_; }
     // My own thread goes on with the new Main at once.
     Next goOnStartedOver(Next next);
+    bool failedAtOnce() const { return me_ != nullptr && !failedBefore_ && me_->failedRun; }
+    Next stopAfterFailedRun(Next next);
 
 private:
     void checkDepth();
@@ -907,8 +924,9 @@ private:
     bool followBranch(bool branch);
     bool runAtOnce(const Execution::NamedCall& call);
 
+    // After a failed run no exit is followed, so an error exit is no second error.
     Next branch(bool result) {
-        if (startedOver()) {
+        if (startedOver() || failedAtOnce()) {
             return Next::Continue;
         }
         return followBranch(result) ? Next::Ended : Next::Continue;
@@ -939,6 +957,8 @@ private:
     Execution& ex_;
     RunResult& result_;
     std::uint32_t restarts_ = me_ != nullptr ? me_->thread.restarts : 0;
+    bool failedBefore_ = me_ != nullptr && me_->failedRun;
+    Next endNested();
 };
 
 void Vm::RunState::checkDepth() {
@@ -1012,6 +1032,7 @@ void Vm::RunState::noteFrameReturned() {
     }
     if (me_->currentInteraction == SimObject::CurrentInteraction::Blank) {
         me_->blankId = nextSimulatorId(vm_.globals);
+        me_->personData[kCurrentLinkPersonData] = static_cast<std::int16_t>(me_->blankId);
     } else {
         me_->currentInteraction = SimObject::CurrentInteraction::Blank;
     }
@@ -1113,7 +1134,8 @@ bool Vm::RunState::followBranch(bool branch) {
 // Run Tree by Name modes 0 and 1: the tree runs to its end at once, as me on my temps (mode 0) or as
 // the stack object on its temps with itself as stack object (mode 1), and its result is the
 // instruction's. A tree that waits, or fails, leaves the object it ran as to be reset (game error
-// 0x451 for waiting) and is false here. What the engine can't run yet stops the caller as before.
+// 0x451 for waiting) and is false here, which also ends my run when it ran as me. What the engine
+// can't run yet stops the caller as before.
 // A stack object removed this tick still runs it, as the game finds objects waiting to be deleted.
 bool Vm::RunState::runAtOnce(const Execution::NamedCall& call) {
     SimObject* target = me_;
@@ -1501,7 +1523,7 @@ Vm::RunState::Next Vm::RunState::sleep(const bhav::Instruction& in, Frame& f) {
 }
 
 // A tree run at once shares the object's own stack in the game, so the new Main runs in its place. Such
-// a run may not wait, so the object is left with an error and is reset on its next turn.
+// a run may not wait, so the object is left with an error and is reset.
 Vm::RunState::Next Vm::RunState::goOnStartedOver(Next next) {
     restarts_ = me_->thread.restarts;
     if (me_->thread.routeEnd != ThreadState::RouteEnd::None && vm_.inOutermostRun(*me_)) {
@@ -1514,9 +1536,7 @@ Vm::RunState::Next Vm::RunState::goOnStartedOver(Next next) {
         }
         return next == Next::Continue && me_->failedRun ? waitTick() : next;
     }
-    vm_.releaseWaiting(thread_);
-    thread_.pendingResult.reset();
-    thread_.sleepTicks = 0;
+    const Next ended = endNested();
     if (!me_->failedRun) {
         if (me_->thread.isRunning()) {
             noteFailure(*me_, vm_.resume(*me_));
@@ -1526,8 +1546,23 @@ Vm::RunState::Next Vm::RunState::goOnStartedOver(Next next) {
         }
     }
     thread_.temps = me_->thread.temps;  // the caller hands them back to the object
+    return ended;
+}
+
+Vm::RunState::Next Vm::RunState::endNested() {
+    vm_.releaseWaiting(thread_);
+    thread_.pendingResult.reset();
+    thread_.sleepTicks = 0;
     result_.outcome = Outcome::False;
     return Next::Ended;
+}
+
+// In the game the failed tree stays on top of my stack, so the script that ran it never goes on.
+Vm::RunState::Next Vm::RunState::stopAfterFailedRun(Next next) {
+    if (&thread_ != &me_->thread) {
+        return endNested();
+    }
+    return next == Next::Continue ? waitTick() : next;
 }
 
 void Vm::connect(Execution& ex, ThreadState& thread, SimObject* me) {
@@ -1604,7 +1639,9 @@ RunResult Vm::runThread(ThreadState& thread, std::uint32_t objectGroup, SimObjec
     RunResult result;
     RunState run(*this, thread, me, ex, result);
     try {
-        const auto checked = [&run](RunState::Next next) { return run.startedOver() ? run.goOnStartedOver(next) : next; };
+        const auto checked = [&run](RunState::Next next) {
+            return run.startedOver() ? run.goOnStartedOver(next) : run.failedAtOnce() ? run.stopAfterFailedRun(next) : next;
+        };
         RunState::Next next = checked(run.start(entry, args, objectGroup, entryGroup));
         while (next == RunState::Next::Continue) {
             next = checked(run.step());
@@ -1647,12 +1684,6 @@ RunResult Vm::runThread(ThreadState& thread, std::uint32_t objectGroup, SimObjec
         thread.sleepTicks = 0;
     }
     return result;
-}
-
-void queueInteraction(SimObject& sim, const QueuedInteraction& interaction) {
-    sim.queue.push_back(interaction);
-    sim.queue.back().id = ++sim.nextInteractionId;
-    noteNextQueued(sim);
 }
 
 bool cancelInteraction(World& world, SimObject& sim, std::uint32_t id) {

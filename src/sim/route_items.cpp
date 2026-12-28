@@ -41,7 +41,6 @@ constexpr float kPostPadding = 0.125f;
 
 // Floor costs.
 constexpr float kFloorCost = 1;
-constexpr float kGroundCost = 1.3f;  // bare ground, a little slower than floor
 constexpr float kLeastFloorCost = 0.5f, kMostFloorCost = 10;
 // How far apart in height a ground tile's corners are where it starts to cost more and where it blocks.
 constexpr float kSlopeStart = 0.5f, kSlopeLimit = 1.0f, kSlopeCost = 20;
@@ -50,10 +49,10 @@ constexpr float kEdgeWidth = 0.125f;
 constexpr int kEdgeType = 2;
 constexpr int kLowRoofType = 7, kLowRoofPaddingType = 6;
 // The foundation under a raised floor: the tile itself and a margin around it.
-constexpr int kFoundationType = 7, kFoundationPaddingType = 6;
+constexpr int kFoundationType = 7;
 constexpr float kFoundationMargin = 0.125f;
 // Ground under water: the tile and a margin around it, as wide as a foundation's.
-constexpr int kSteepType = 15, kSteepPaddingType = 14;  // water has them too
+constexpr int kSteepType = 15;  // water has them too
 // A floor above the ground is raised on a foundation where it stands less than a storey above it.
 constexpr float kStoreyHeight = 3.0f;
 constexpr float kHeightTolerance = 0.001f;
@@ -291,21 +290,130 @@ std::vector<RouteItem> lowRoofRouteItems(const std::vector<std::array<float, 2>>
     return items;
 }
 
-std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const array3d::Array3D* heights, const array3d::Array3D* surface,
-                                       const std::map<std::uint16_t, stringmap::Entry>& patterns, const std::map<std::string, float>& costs,
-                                       int level, int lowestLevel, int width, int height, const terrain::Array2D* water) {
-    // Floor grid cells are indexed by the wall graph's x and y. Route tile (x, y) is grid (y, x).
-    auto floored = [&](int floorLevel, int x, int y) {
-        const int index = floorLevel - lowestLevel;
-        if (!floors.contains(index, y, x)) {
-            return false;
-        }
-        for (std::size_t q = 0; q < 4; ++q) {
-            if (floors.i16(index, y, x, q) != 0) {
-                return true;
+namespace {
+
+// Low x, low y, high x, high y, with the bits of OutsideGrid::tile.
+constexpr std::array<std::uint8_t, 4> kSideQuarters{8, 1, 2, 4};
+constexpr std::uint8_t kWholeTile = 0x0F;
+
+// Corner i lies between side i and the next.
+struct FloorEdges {
+    std::array<bool, 4> sides{}, corners{};
+};
+
+struct QuarterGroups {
+    std::array<std::uint8_t, 4> masks{};  // 0: joined to an earlier one, or no floor
+    std::uint8_t joined = 0;
+};
+
+QuarterGroups groupQuarters(std::uint8_t present, const RouteRooms& rooms, int level, int x, int y) {
+    QuarterGroups groups;
+    if (present == kWholeTile && rooms.rooms == nullptr && rooms.regions == nullptr) {
+        groups.masks[0] = groups.joined = kWholeTile;
+        return groups;
+    }
+    // Room maps number the quarters the other way round.
+    const auto roomOf = [&](const RoomMap* map, int q) { return map != nullptr ? std::max(map->quarterRoom(level, y, x, 3 - q), 0) : 0; };
+    std::array<std::pair<std::int32_t, std::int32_t>, 4> room;
+    for (int q = 0; q < 4; ++q) {
+        const auto at = static_cast<std::size_t>(q);
+        groups.masks[at] = present & static_cast<std::uint8_t>(1u << q);
+        room[at] = {roomOf(rooms.rooms, q), roomOf(rooms.regions, q)};
+    }
+    for (std::size_t i = 0; i < 4; ++i) {
+        for (std::size_t j = i + 1; j < 4; ++j) {
+            if (groups.masks[i] != 0 && groups.masks[j] != 0 && room[i] == room[j]) {
+                groups.masks[i] |= groups.masks[j];
+                groups.masks[j] = 0;
+                groups.joined |= groups.masks[i];
             }
         }
-        return false;
+    }
+    return groups;
+}
+
+void addFloorRect(std::vector<RouteItem>& items, const RouteRect& r, float cost, int type, std::uint8_t quarters, const FloorEdges& edges) {
+    const auto add = [&](const RouteRect& rect, float itemCost, int itemType) {
+        RouteItem item{rect, itemCost, itemType, RouteItemKind::Floor, true, 0};
+        item.quarters = quarters;
+        items.push_back(item);
+    };
+    add(r, cost, type);
+    if (type > 1) {
+        const float m = kFoundationMargin;
+        add({r.x0 - m, r.y0 - m, r.x1 + m, r.y1 + m}, kFloorCost, type - 1);
+        return;
+    }
+    constexpr float s = kEdgeWidth;
+    const std::array<RouteRect, 4> sides{{{r.x0, r.y0, r.x0 + s, r.y1}, {r.x0, r.y0, r.x1, r.y0 + s}, {r.x1 - s, r.y0, r.x1, r.y1}, {r.x0, r.y1 - s, r.x1, r.y1}}};
+    const std::array<RouteRect, 4> corners{{{r.x0, r.y0, r.x0 + s, r.y0 + s}, {r.x1 - s, r.y0, r.x1, r.y0 + s}, {r.x1 - s, r.y1 - s, r.x1, r.y1}, {r.x0, r.y1 - s, r.x0 + s, r.y1}}};
+    for (std::size_t i = 0; i < 4; ++i) {
+        if (edges.sides[i]) {
+            add(sides[i], kFloorCost, kEdgeType);
+        }
+        if (edges.corners[i] && !edges.sides[i] && !edges.sides[(i + 1) % 4]) {
+            add(corners[i], kFloorCost, kEdgeType);
+        }
+    }
+}
+
+// A quarter is a triangle, made of four rectangles.
+void addQuarters(std::vector<RouteItem>& items, int x, int y, std::uint8_t quarters, std::uint8_t joined, float cost, int type, const FloorEdges& outer) {
+    const float fx = static_cast<float>(x), fy = static_cast<float>(y);
+    if (quarters == kWholeTile) {
+        addFloorRect(items, {fx, fy, fx + 1, fy + 1}, cost, type, quarters, outer);
+        return;
+    }
+    constexpr int kSteps = 4;
+    constexpr float kStep = 0.125f;
+    for (std::size_t side = 0; side < 4; ++side) {
+        if ((quarters & kSideQuarters[side]) == 0) {
+            continue;
+        }
+        const std::size_t next = (side + 1) % 4, opposite = (side + 2) % 4, before = (side + 3) % 4;
+        const auto alone = [&](std::size_t other) { return (joined & kSideQuarters[other]) == 0; };
+        for (int step = 0; step < kSteps; ++step) {
+            const float in = static_cast<float>(step) * kStep, out = 1 - in;
+            std::array<RouteRect, 4> rects{{{in, in, in + kStep, out}, {in, in, out, in + kStep}, {out - kStep, in, out, out}, {in, out - kStep, out, out}}};
+            RouteRect r = rects[side];
+            r = {fx + r.x0, fy + r.y0, fx + r.x1, fy + r.y1};
+            const bool atSide = step == 0;
+            FloorEdges edges;
+            edges.sides[side] = atSide && outer.sides[side];
+            edges.sides[next] = alone(next) || (atSide && outer.sides[next]);
+            edges.sides[before] = alone(before) || (atSide && outer.sides[before]);
+            edges.sides[opposite] = step == kSteps - 1 && alone(opposite);
+            edges.corners[side] = atSide && outer.corners[side];
+            edges.corners[before] = atSide && outer.corners[before];
+            addFloorRect(items, r, cost, type, quarters, edges);
+        }
+    }
+}
+
+} // namespace
+
+std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const array3d::Array3D* heights, const array3d::Array3D* surface,
+                                       const std::map<std::uint16_t, stringmap::Entry>& patterns, const std::map<std::string, float>& costs,
+                                       int level, int lowestLevel, int width, int height, const terrain::Array2D* water,
+                                       const RouteRooms& rooms, float groundCost) {
+    // Floor grid cells are indexed by the wall graph's x and y. Route tile (x, y) is grid (y, x).
+    auto flooredQuarters = [&](int floorLevel, int x, int y) {
+        const int index = floorLevel - lowestLevel;
+        unsigned mask = 0;
+        if (floors.contains(index, y, x)) {
+            for (unsigned q = 0; q < 4; ++q) {
+                mask |= floors.i16(index, y, x, q) != 0 ? 1u << q : 0u;
+            }
+        }
+        return static_cast<std::uint8_t>(mask);
+    };
+    auto surfaceQuarters = [&](int x, int y) {
+        const auto set = surface != nullptr && level >= lowestLevel ? surface->at(level - lowestLevel, y, x) : std::span<const std::uint8_t>{};
+        unsigned mask = set.size() == 4 ? 0u : kWholeTile;
+        for (unsigned q = 0; q < 4 && set.size() == 4; ++q) {
+            mask |= set[q] != 0 ? 1u << q : 0u;
+        }
+        return static_cast<std::uint8_t>(mask);
     };
     std::map<std::uint16_t, float> costById;
     for (const auto& [id, pattern] : patterns) {
@@ -315,30 +423,37 @@ std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const arr
             costById.emplace(id, std::clamp(cost->second, kLeastFloorCost, kMostFloorCost));
         }
     }
-    // A tile costs what its dearest quarter does.
-    auto costOf = [&](int x, int y) {
-        float most = 0;
-        for (std::size_t q = 0; q < 4; ++q) {
-            const auto id = static_cast<std::uint16_t>(floors.i16(level - lowestLevel, y, x, q));
-            if (id != 0) {
-                const auto cost = costById.find(id);
-                most = std::max(most, cost != costById.end() ? cost->second : kFloorCost);
+    // Quarters with different floors cost as much as bare ground.
+    auto costOf = [&](int x, int y, std::uint8_t quarters) {
+        std::optional<std::uint16_t> id;
+        for (std::size_t q = 0; q < 4 && floors.contains(level - lowestLevel, y, x); ++q) {
+            if ((quarters & (1u << q)) == 0) {
+                continue;
             }
+            const auto here = static_cast<std::uint16_t>(floors.i16(level - lowestLevel, y, x, q));
+            if (id && *id != here) {
+                return groundCost;
+            }
+            id = here;
         }
-        return most;
+        if (!id || *id == 0 || !patterns.contains(*id)) {
+            return groundCost;
+        }
+        const auto cost = costById.find(*id);
+        return cost != costById.end() ? cost->second : kFloorCost;
     };
 
-    // A ground tile is the foundation of the storey above when that storey has floor in all four
-    // quarters there, its surface flag set in each, and stands less than a storey above the ground at
+    // Quarters of a ground tile are the foundation of the storey above when that storey has floor in
+    // each of them, its surface flag set too, and stands less than a storey above the ground at
     // one of the tile's corners at least. A second storey over a ground floor room is a storey up.
-    auto raisedAbove = [&](int x, int y) {
+    auto raisedAbove = [&](int x, int y, std::uint8_t quarters) {
         const int ground = -lowestLevel, above = 1 - lowestLevel;
         const auto open = surface != nullptr ? surface->at(above, y, x) : std::span<const std::uint8_t>{};
         if (heights == nullptr || open.size() != 4 || !floors.contains(above, y, x)) {
             return false;
         }
         for (std::size_t q = 0; q < 4; ++q) {
-            if (floors.i16(above, y, x, q) == 0 || open[q] == 0) {
+            if ((quarters & (1u << q)) != 0 && (floors.i16(above, y, x, q) == 0 || open[q] == 0)) {
                 return false;
             }
         }
@@ -383,62 +498,71 @@ std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const arr
         return high > low ? high - low : 0.0f;
     };
 
-    // A ground tile open over a pool: no surface in any quarter and floor on the level below.
-    auto overPool = [&](int x, int y) {
-        const int ground = -lowestLevel;
-        const auto open = surface != nullptr && ground >= 1 ? surface->at(ground, y, x) : std::span<const std::uint8_t>{};
-        return open.size() == 4 && std::all_of(open.begin(), open.end(), [](std::uint8_t q) { return q == 0; }) && floored(-1, x, y);
+    struct TileQuarters {
+        std::uint8_t floor = 0, present = 0, standable = 0;
+    };
+    std::vector<TileQuarters> tiles(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+    const auto tileAt = [&](int x, int y) -> TileQuarters& { return tiles[static_cast<std::size_t>(x) * static_cast<std::size_t>(height) + static_cast<std::size_t>(y)]; };
+    for (int x = 0; x < width; ++x) {
+        for (int y = 0; y < height; ++y) {
+            TileQuarters& tile = tileAt(x, y);
+            const std::uint8_t surfaced = surfaceQuarters(x, y);
+            tile.floor = flooredQuarters(level, x, y);
+            tile.present = level == 0 ? surfaced : tile.floor & surfaced;
+            tile.standable = tile.present;
+            if (level == 0) {
+                tile.standable = surfaced == kWholeTile ? kWholeTile : kWholeTile & static_cast<std::uint8_t>(surfaced | ~flooredQuarters(-1, x, y));
+            }
+        }
+    }
+    // Above the ground one floored quarter is enough at a corner.
+    auto standable = [&](int x, int y, std::uint8_t quarters, bool corner) {
+        if (x < 0 || y < 0 || x >= width || y >= height) {
+            return false;
+        }
+        const TileQuarters& tile = tileAt(x, y);
+        return corner && level != 0 ? (tile.floor & quarters) != 0 : (tile.standable & quarters) == quarters;
+    };
+    // The game's quarters at the corners are not always the two that touch the corner.
+    auto edgesOf = [&](int x, int y) {
+        static constexpr std::array<std::array<int, 2>, 4> kSideSteps{{{-1, 0}, {0, -1}, {1, 0}, {0, 1}}}, kCornerSteps{{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}};
+        static constexpr std::array<std::uint8_t, 4> kCornerQuarters{6, 12, 5, 1};
+        FloorEdges edges;
+        for (std::size_t i = 0; i < 4; ++i) {
+            edges.sides[i] = !standable(x + kSideSteps[i][0], y + kSideSteps[i][1], kSideQuarters[(i + 2) % 4], false);
+        }
+        for (std::size_t i = 0; i < 4; ++i) {
+            edges.corners[i] = !edges.sides[i] && !edges.sides[(i + 1) % 4] &&
+                               !standable(x + kCornerSteps[i][0], y + kCornerSteps[i][1], kCornerQuarters[i], true);
+        }
+        return edges;
     };
 
-    // The tiles that have floor: on the ground, every lot tile but those over a pool and those under
-    // water or a raised floor, which block instead (water first).
-    std::set<std::pair<int, int>> tiles;
     std::vector<RouteItem> items;
     for (int x = 0; x < width; ++x) {
         for (int y = 0; y < height; ++y) {
-            if (level == 0 && overPool(x, y)) {
+            const std::uint8_t present = tileAt(x, y).present;
+            if (present == 0) {
                 continue;
             }
-            const bool hasFloor = floored(level, x, y);
             const bool wet = level == 0 && underWater(x, y);
             const float rise = level == 0 && !wet ? slope(x, y) : 0.0f;
-            const bool steep = rise >= kSlopeLimit;
-            const bool raised = level == 0 && !wet && !steep && raisedAbove(x, y);
-            const bool ground = level == 0 && !raised && !wet && !steep;
-            const float fx = static_cast<float>(x), fy = static_cast<float>(y);
-            if (raised || wet || steep) {
-                const float m = kFoundationMargin;
-                items.push_back({{fx, fy, fx + 1, fy + 1}, kBlockedCost, raised ? kFoundationType : kSteepType, RouteItemKind::Floor, true, 0});
-                items.push_back({{fx - m, fy - m, fx + 1 + m, fy + 1 + m}, kFloorCost, raised ? kFoundationPaddingType : kSteepPaddingType,
-                                 RouteItemKind::Floor, true, 0});
-            }
-            if (!hasFloor && !ground) {
-                continue;
-            }
-            tiles.insert({x, y});
-            const float slopeCost = (rise - kSlopeStart) * kSlopeCost;
-            const float cost = std::max(hasFloor ? costOf(x, y) : kGroundCost, slopeCost);
-            items.push_back({{fx, fy, fx + 1, fy + 1}, cost, 0, RouteItemKind::Floor, true, 0});
-        }
-    }
-    // A strip inside each tile along every edge without floor beyond it, and a small square in each
-    // inside corner. On the ground only the lot's border and pools count as edges.
-    const float s = kEdgeWidth;
-    auto strip = [&](RouteRect r) { items.push_back({r, kFloorCost, kEdgeType, RouteItemKind::Floor, true, 0}); };
-    for (const auto& [x, y] : tiles) {
-        const float fx = static_cast<float>(x), fy = static_cast<float>(y);
-        auto has = [&](int dx, int dy) {
-            const int nx = x + dx, ny = y + dy;
-            return level == 0 ? nx >= 0 && ny >= 0 && nx < width && ny < height && !overPool(nx, ny) : tiles.contains({nx, ny});
-        };
-        if (!has(-1, 0)) strip({fx, fy, fx + s, fy + 1});
-        if (!has(1, 0)) strip({fx + 1 - s, fy, fx + 1, fy + 1});
-        if (!has(0, -1)) strip({fx, fy, fx + 1, fy + s});
-        if (!has(0, 1)) strip({fx, fy + 1 - s, fx + 1, fy + 1});
-        for (const auto [dx, dy] : {std::pair{-1, -1}, {1, -1}, {-1, 1}, {1, 1}}) {
-            if (has(dx, 0) && has(0, dy) && !has(dx, dy)) {
-                const float cx = dx < 0 ? fx : fx + 1 - s, cy = dy < 0 ? fy : fy + 1 - s;
-                strip({cx, cy, cx + s, cy + s});
+            const FloorEdges outer = edgesOf(x, y);
+            const QuarterGroups groups = groupQuarters(present, rooms, level, x, y);
+            for (const std::uint8_t quarters : groups.masks) {
+                if (quarters == 0) {
+                    continue;
+                }
+                int type = 0;
+                float cost = kBlockedCost;
+                if (wet || rise >= kSlopeLimit) {
+                    type = kSteepType;
+                } else if (level == 0 && raisedAbove(x, y, quarters)) {
+                    type = kFoundationType;
+                } else {
+                    cost = std::max(costOf(x, y, quarters), (rise - kSlopeStart) * kSlopeCost);
+                }
+                addQuarters(items, x, y, quarters, groups.joined, cost, type, outer);
             }
         }
     }

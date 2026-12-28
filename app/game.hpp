@@ -1214,6 +1214,7 @@ private:
         ts2::scene::Transform origin;
         int level = 0, wallMode = 0;
         ts2::sim::Speed speed{};
+        std::int16_t heldSpeed = -1;
         bool paused = false;
         struct Fade {
             double atMs = 0;  // on the world's clock

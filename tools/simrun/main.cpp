@@ -1742,6 +1742,7 @@ void writeLot(ts2::sim::LotSimulation& sim, const std::filesystem::path& lotPath
         return;
     }
     const ts2::sim::LotSaveCounts counts = ts2::sim::fillLotPackage(package, sim, nullptr);
+    ts2::sim::putTileLists(package, sim.world());
     const std::vector<std::uint8_t> bytes = ts2::dbpf::writeImage(package);
     ts2::dbpf::verifyImage(bytes, package);
     if (!writeBytes(out, bytes)) {
@@ -1804,6 +1805,7 @@ void writeSaveFolder(ts2::sim::LotSimulation& sim, const std::filesystem::path& 
         return;
     }
     const ts2::sim::LotSaveCounts counts = ts2::sim::fillLotPackage(lot, sim, nullptr, made.neighbors);
+    ts2::sim::putTileLists(lot, sim.world());
     ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(readFile(hoodFolder / (hoodName + "_Neighborhood.package")));
     const ts2::sim::HoodSaveCounts hoodCounts =
         ts2::sim::fillNeighborhoodPackage(hood, lot, lotId, sim.world(), sim.globals(),
@@ -1993,7 +1995,7 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
         }
         const auto queued = at < menu.choices.size() ? ts2::sim::queuedChoice(sim.code(), world, *object, menu.choices[at]) : std::nullopt;
         if (queued) {
-            ts2::sim::queueInteraction(*actor, *queued);
+            sim.vm().queueInteraction(*actor, *queued);
             std::printf("queued %s for Sim %d\n", menu.choices[at].name.c_str(), actor->id);
         } else {
             std::printf("nothing to queue\n");
@@ -2038,7 +2040,7 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
                 const auto menu = made ? ts2::sim::pieMenu(sim.vm(), sim.code(), *actor, *made) : ts2::sim::PieMenu{};
                 const auto queued = !menu.choices.empty() ? ts2::sim::queuedChoice(sim.code(), world, *made, menu.choices.front()) : std::nullopt;
                 if (queued) {
-                    ts2::sim::queueInteraction(*actor, *queued);
+                    sim.vm().queueInteraction(*actor, *queued);
                 }
                 std::printf("tick %zu: %s\n", tick, queued ? "queued Go Here again" : "no second Go Here");
             }
@@ -2067,7 +2069,7 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
             const auto menu = made ? ts2::sim::pieMenu(sim.vm(), sim.code(), *actor, *made) : ts2::sim::PieMenu{};
             const auto queued = !menu.choices.empty() ? ts2::sim::queuedChoice(sim.code(), world, *made, menu.choices.front()) : std::nullopt;
             if (queued) {
-                ts2::sim::queueInteraction(*actor, *queued);
+                sim.vm().queueInteraction(*actor, *queued);
             }
             std::printf("tick %zu: %s for Sim %d\n", tick, queued ? "queued Go Here" : "no Go Here there", static_cast<int>(order[0]));
         }

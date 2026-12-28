@@ -58,6 +58,8 @@ double repeatedPlayMs(const World& world, const std::string& name, bool repeats)
 }
 } // namespace
 
+std::int16_t playsLeft(const World& world, const PlayingOverlay& overlay, double nowMs) { return clipPlaysLeft(world, overlay, nowMs); }
+
 void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::function<void(const RunResult&)>& onStop, double now, bool ends) {
     SimObject* object = world.find(id);
     if (object == nullptr) {
@@ -72,7 +74,7 @@ void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::functio
         if (who == nullptr) {
             return;
         }
-        const std::array<std::int16_t, 5> args{event, o.stackObject, percent, 1, 0};
+        const std::array<std::int16_t, 5> args{event, o.stackObject, percent, playsLeft(world, o, now), o.stopped ? std::int16_t{1} : std::int16_t{0}};
         world.setEventClock(std::min(atMs, now));
         const RunResult r = vm.runEvent(*who, o.codeOwner, o.eventTree, o.stackObject, args);
         world.setEventClock(std::nullopt);
@@ -205,7 +207,7 @@ void tellAnimateSimEvents(World& world, Vm& vm, std::int16_t id, const std::func
             bool replacedNext = false;
             std::string nextSound;
             double when = markTime(list, candidate->eventsTold, candidate->clipStartMs(), speed, playMs);
-            if (playMs > 0 && when > end) {
+            if ((playMs > 0 || candidate->interrupted) && when > end) {
                 when = kNever;
             } else if (std::isfinite(when)) {
                 const auto& mark = list[candidate->eventsTold % list.size()];
@@ -264,6 +266,8 @@ void tellAnimateSimEvents(World& world, Vm& vm, std::int16_t id, const std::func
         const std::uint32_t owner = a.eventCodeOwner;
         const std::uint16_t tree = a.eventTree;
         const std::int16_t stackObject = a.eventStackObject;
+        const std::int16_t left = clipPlaysLeft(world, a, now);
+        const std::int16_t endedEarly = a.replacedTold ? 1 : 0;
         if (tree == 0) {
             continue;
         }
@@ -274,7 +278,7 @@ void tellAnimateSimEvents(World& world, Vm& vm, std::int16_t id, const std::func
             if (sent == 0 || object == nullptr || (stackObject != 0 && world.find(stackObject) == nullptr)) {
                 break;
             }
-            const std::array<std::int16_t, 5> args{sent, stackObject, percent, 1, 0};
+            const std::array<std::int16_t, 5> args{sent, stackObject, percent, left, endedEarly};
             world.setEventClock(std::min(at, now));
             const RunResult r = vm.runEvent(*object, owner, tree, stackObject, args, true);
             world.setEventClock(std::nullopt);

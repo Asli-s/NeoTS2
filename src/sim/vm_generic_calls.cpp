@@ -243,7 +243,7 @@ bool Execution::addFamilyWorthToFunds() {
 bool Execution::setGameSpeed() {
     const std::int16_t asked = thread_.temps[0];
     if (asked >= static_cast<std::int16_t>(Speed::Normal)) {
-        globals_[global::kSpeed] = asked;
+        setSpeed(globals_, asked);
     } else {
         globals_[global::kPaused] = asked == 1 ? 0 : 1;
     }

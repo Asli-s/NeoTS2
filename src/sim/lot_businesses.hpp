@@ -21,7 +21,7 @@ business::Business* currentBusiness(World& world, std::span<const std::int16_t> 
 const business::Business* seenBusiness(const World& world, std::span<const std::int16_t> globals);
 
 // Takes `amount` from the lot's funds, or adds it when below 0, and books it under `category` in the
-// current business. Without a world only the funds change.
+// household's budget and the current business. Without a world only the funds change.
 void spendFunds(World* world, std::span<std::int16_t> globals, std::int32_t category, std::int64_t amount);
 
 // What an hour does to the current business: its day grows by an hour. `midnight` also starts a new day.

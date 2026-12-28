@@ -17,7 +17,10 @@
 #include "sim/lot_value.hpp"
 #include "sim/shopping_cart.hpp"
 #include "formats/propset.hpp"
+#include "formats/array3d.hpp"
+#include "formats/lot_grid.hpp"
 #include "formats/qfs.hpp"
+#include "formats/world_db.hpp"
 #include "formats/reference_list.hpp"
 #include "formats/resource_types.hpp"
 #include "sim/decoration_place.hpp"
@@ -1698,6 +1701,109 @@ void savingALotGivesNewObjectsARecord() {
     const auto weather = std::ranges::find_if(package.resources, isWeather);
     CHECK(std::ranges::count_if(package.resources, isWeather) == 1);
     CHECK(weather != package.resources.end() && ts2::weather::parse(ts2::sim::lot_save_detail::bodyOf(*weather)).name == "WeatherInfo for lot ");
+}
+
+struct TileListLot {
+    ts2::dbpf::PackageImage package;
+    std::vector<std::vector<std::uint32_t>> lists() const {
+        return ts2::array3d::parseLists(ts2::sim::lot_save_detail::bodyOf(package.resources[0])).cells;
+    }
+};
+
+TileListLot tileListLot(const std::vector<std::vector<std::uint32_t>>& lists, const std::vector<std::int32_t>& objects) {
+    std::vector<std::uint8_t> cells;
+    const auto add = [&](std::uint32_t v) {
+        for (int shift = 0; shift < 32; shift += 8) {
+            cells.push_back(static_cast<std::uint8_t>(v >> shift));
+        }
+    };
+    for (const auto& list : lists) {
+        add(static_cast<std::uint32_t>(list.size()));
+        std::ranges::for_each(list, add);
+    }
+    ts2::worlddb::Record database;
+    database.values = {0, 0, 0, 2, 1, 0};
+    ts2::objm::MapRecord map;
+    for (const std::int32_t id : objects) {
+        map.objects.emplace_back(id, 40);
+    }
+    TileListLot lot;
+    lot.package.resources = {
+        ts2::dbpf::storeResource({ts2::types::kArray3D, 0xFFFFFFFF, ts2::content::kListGridInstance, 0}, ts2::lotgrid::writeGrid({true, 3, 2, 1, cells})),
+        ts2::dbpf::storeResource({ts2::types::kWorldDatabase, 0xFFFFFFFF, 0, 0}, ts2::worlddb::writeRecord(database)),
+        ts2::dbpf::storeResource({ts2::types::kObjectMap, 0xFFFFFFFF, 1, 0}, ts2::objm::writeMapRecord(map)),
+    };
+    lot.package.dataOrder = {0, 1, 2};
+    return lot;
+}
+
+void aSaveWritesTheTileLists() {
+    using ts2::sim::Tile;
+    using Lists = std::vector<std::vector<std::uint32_t>>;
+    const auto under = [](std::int16_t id) { return 0U - static_cast<std::uint32_t>(id); };
+    ts2::sim::World world;
+    std::vector<std::int16_t> ids;
+    for (int i = 0; i < 5; ++i) {
+        ids.push_back(world.create(kObjectGroup, typed(0x1000)).id);
+    }
+    const auto [a, b, c, rug, made] = std::tuple(ids[0], ids[1], ids[2], ids[3], ids[4]);
+    const auto entry = [](std::int16_t id) { return static_cast<std::uint32_t>(id); };
+    std::array<float, 4> footprint{0.01f, 0.01f, 1.99f, 0.99f};
+    world.setSpanningFootprint([&](const ts2::sim::SimObject&) { return std::vector<std::array<float, 4>>{footprint, footprint}; });
+    world.find(rug)->definition.fields[0x4E] = 1;
+    for (const std::int16_t id : {b, a, rug, c}) {
+        world.putOnTile(*world.find(id), Tile{0, 0, 1});
+    }
+    world.tilesLoaded();
+    const Lists loaded{{entry(b), under(rug), entry(a), entry(c)}, {}, {under(rug)}, {}, {}, {}};
+    TileListLot lot = tileListLot(loaded, {a, b, c, rug, made});
+    CHECK(!ts2::sim::putTileLists(lot.package, world) && lot.lists() == loaded);
+
+    world.putOnTile(*world.find(made), Tile{0, 0, 1});
+    world.putOnTile(*world.find(b), Tile{1, 2, 1});
+    world.putOnTile(*world.find(rug), Tile{1, 0, 1});
+    footprint = {-5, 1.01f, 1.5f, 1.99f};
+    const Lists moved{{entry(a), entry(c), entry(made)}, {under(rug)}, {}, {under(rug)}, {}, {entry(b)}};
+    CHECK(ts2::sim::putTileLists(lot.package, world) && lot.lists() == moved);
+    CHECK(!ts2::sim::putTileLists(lot.package, world));
+
+    world.find(c)->data[2] = a;
+    world.find(made)->data[0x2A] = 0x2000;
+    world.find(rug)->tile.reset();
+    CHECK(ts2::sim::putTileLists(lot.package, world) && lot.lists() == (Lists{{entry(a)}, {}, {}, {}, {}, {entry(b)}}));
+
+    TileListLot without = tileListLot(moved, {a});
+    CHECK(ts2::sim::putTileLists(without.package, world) && without.lists() == (Lists{{entry(a)}, {}, {}, {}, {}, {}}));
+}
+
+void aSaveRepairsTheTileLists() {
+    using ts2::sim::Tile;
+    using Lists = std::vector<std::vector<std::uint32_t>>;
+    ts2::sim::World world;
+    std::vector<std::int16_t> ids;
+    for (int i = 0; i < 4; ++i) {
+        ids.push_back(world.create(kObjectGroup, typed(0x1000)).id);
+    }
+    const auto a = static_cast<std::uint32_t>(ids[0]), b = static_cast<std::uint32_t>(ids[1]), unlisted = static_cast<std::uint32_t>(ids[2]);
+    const std::uint32_t rug = static_cast<std::uint32_t>(ids[3]), under = 0U - rug;
+    world.setSpanningFootprint([](const ts2::sim::SimObject&) { return std::vector<std::array<float, 4>>{{2.01f, 0.01f, 2.99f, 0.99f}}; });
+    world.find(ids[3])->definition.fields[0x4E] = 1;
+    for (const std::int16_t id : ids) {
+        world.putOnTile(*world.find(id), Tile{1, 0, 1});
+    }
+    world.tilesLoaded();
+    TileListLot lot = tileListLot({{99, b, under}, {a}, {0xFFFFFF9D, 0x80000000, 70000}, {}, {under}, {b, 99}}, {ids[0], ids[1], ids[2], ids[3]});
+    CHECK(ts2::sim::putTileLists(lot.package, world));
+    CHECK((lot.lists() == Lists{{}, {a, unlisted, b}, {}, {}, {under}, {}}));
+
+    world.setSpanningFootprint({});
+    CHECK(!ts2::sim::putTileLists(lot.package, world));
+
+    TileListLot wrong = tileListLot({{99}, {}, {}, {}, {}, {}}, {ids[0]});
+    ts2::worlddb::Record database;
+    database.values = {0, 0, 0, 5, 5, 0};
+    wrong.package.resources[1] = ts2::dbpf::storeResource(wrong.package.resources[1].key, ts2::worlddb::writeRecord(database));
+    CHECK(!ts2::sim::putTileLists(wrong.package, world) && wrong.lists()[0].size() == 1);
 }
 
 // A save writes a business outfit made since the lot loaded with its catalog entry and collection,
@@ -3420,6 +3526,40 @@ void aNewLotHasNoBusiness() {
         return std::ranges::any_of(package.resources, [&](const auto& r) { return r.key.type == type && r.key.instance == instance; });
     };
     CHECK(!has(ts2::business::kType, 1) && has(ts2::business::kType, 2) && has(ts2::nhood::kLotDescriptionType, 1));
+}
+
+void timeSpeedsUpWhileEveryoneSleeps() {
+    namespace global = ts2::sim::global;
+    ts2::sim::World world;
+    auto person = [&](std::uint32_t guid) -> ts2::sim::SimObject& {
+        auto& s = world.create(kObjectGroup, typed(guid, ts2::sim::kPersonType));
+        s.x = s.y = 65536;
+        s.personData[0x9E] = 1;
+        return s;
+    };
+    const std::int16_t first = person(0x100).id, second = person(0x101).id, visitor = person(0x102).id;
+    world.find(visitor)->personData[0x9E] = 0;
+    std::vector<std::int16_t> globals(0x20, 0);
+    ts2::sim::checkHeldSpeed(globals);
+    globals[global::kSpeed] = 3;
+    const auto frame = [&] { ts2::sim::speedThroughSleep(world, globals); return std::pair{globals[global::kSpeed], globals[global::kHeldSpeed]}; };
+    using Speeds = std::pair<std::int16_t, std::int16_t>;
+    CHECK((frame() == Speeds{std::int16_t{3}, std::int16_t{-1}}));
+    world.find(first)->motives[11] = -50;
+    CHECK((frame() == Speeds{std::int16_t{3}, std::int16_t{-1}}));
+    world.find(second)->x = ts2::sim::kOffLot;
+    CHECK((frame() == Speeds{std::int16_t{4}, std::int16_t{3}}));
+    globals[global::kPaused] = 1;
+    world.find(first)->motives[11] = 0;
+    CHECK((frame() == Speeds{std::int16_t{4}, std::int16_t{3}}));
+    globals[global::kPaused] = 0;
+    CHECK((frame() == Speeds{std::int16_t{3}, std::int16_t{-1}}));
+    world.find(first)->motives[11] = -50;
+    (void)frame();
+    ts2::sim::setSpeed(globals, 2);
+    CHECK((frame() == Speeds{std::int16_t{2}, std::int16_t{2}}));
+    world.find(first)->motives[11] = 0;
+    CHECK((frame() == Speeds{std::int16_t{2}, std::int16_t{-1}}));
 }
 
 // A household's wardrobe is every binary index naming its collection, each object once in key
@@ -5480,6 +5620,84 @@ void newbornLookRecordsCoverEveryAge() {
         CHECK(p.at("hairtone") == (elder ? "00000005-0000-0000-0000-000000000000" : look.hairTone));
     }
     CHECK(parts == 7);
+
+    look.skinHair.reset();
+    ts2::dbpf::PackageImage bald;
+    ts2::sim::addBabyLookRecords(bald, look);
+    CHECK(bald.resources.size() < package.resources.size());
+    for (const auto& r : bald.resources) {
+        if (r.key.type == 0xAC598EAC && r.key.instance == 1) {
+            const auto p = ts2::propset::parse(r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes);
+            CHECK(ts2::propset::number(p, "listcnt") == 16);
+        }
+    }
+}
+
+void aSavedAnimateSimNamesItsClip() {
+    namespace detail = ts2::sim::lot_save_detail;
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    ts2::bhav::Instruction animate;
+    animate.opcode = 0x006A;
+    ts2::sim::Frame frame;
+    frame.group = frame.codeOwner = kObjectGroup;
+    frame.instance = 0x1000;
+    frame.code = std::make_shared<ts2::bhav::Behavior>(bhav({animate}));
+    sim.thread.frames = {frame};
+    ts2::sim::PlayingAnimation clip;
+    clip.name = "a2o-wave";
+    clip.lengthMs = 1000;
+    clip.layer = 2;
+    clip.flipped = true;
+    clip.group = kObjectGroup;
+    clip.tree = 0x1000;
+    sim.animation = clip;
+
+    ts2::sim::TypeOwners owners;
+    owners.indexByGroup[kObjectGroup] = 5;
+    owners.groupByIndex[5] = kObjectGroup;
+    const std::uint32_t id = static_cast<std::uint32_t>(sim.id);
+    ts2::xobj::SavedObject loaded;
+    loaded.version = ts2::xobj::kWrittenVersion;
+    loaded.tail.emplace();
+    loaded.tail->relationshipVersion = 3;
+    loaded.person.emplace();
+    loaded.person->version = 2;
+    loaded.person->personData.assign(ts2::xobj::kPersonDataCount, 0);
+    const auto saved = [&](bool withClip) {
+        ts2::dbpf::PackageImage package;
+        detail::SaveState save{package, world, owners};
+        save.done = {sim.id};
+        save.clipHandles.last = 12;
+        ts2::cobject::Record scene;
+        scene.chain = ts2::cobject::Chain::Person;
+        if (withClip) {
+            scene = detail::sceneRecord(scene, sim, world, 100, nullptr, &save.clipHandles);
+        }
+        package.resources = {
+            ts2::dbpf::storeResource({ts2::types::kSavedPerson, 0xFFFFFFFF, id, 0},
+                                     ts2::xobj::write(ts2::sim::objectRecord(loaded, sim, owners), ts2::xobj::RecordKind::Person)),
+            ts2::dbpf::storeResource({ts2::types::kSceneObject, 0xFFFFFFFF, id, 0}, ts2::cobject::writeRecord(scene)),
+        };
+        detail::nameAwaitedClips(save);
+        const auto written = ts2::xobj::parse(detail::bodyOf(package.resources[0]), ts2::xobj::kWrittenVersion, ts2::xobj::RecordKind::Person);
+        return written.tail && written.tail->stack.size() == 1 ? written.tail->stack[0].value3 : -1;
+    };
+    CHECK(saved(true) == 0x41A00001);
+    CHECK(saved(false) == 0);
+    sim.thread.frames[0].pc = 1;
+    CHECK(saved(true) == 0);
+    sim.thread.frames[0].pc = 0;
+
+    sim.animation.reset();
+    sim.resumedClip = ts2::sim::SimObject::ResumedClip{"a2o-wave"};
+    loaded.tail->stack.resize(1);
+    loaded.tail->stack[0].treeId = 0x1000;
+    loaded.tail->stack[0].codeOwner = 5;
+    loaded.tail->stack[0].value3 = 0x41A00000;
+    CHECK(saved(true) == 0x41A00000);
+    loaded.tail->stack[0].value3 = 0x42200000;
+    CHECK(saved(true) == 0);
 }
 
 // A Sim's animations hang from the slot bone of the seat it sat in, by the hash of the bone's lower-case
@@ -6743,6 +6961,10 @@ void simulatorRecordTakesTheSimulationsGlobalsAndTickState() {
     const ts2::simi::Record valued = ts2::sim::simulatorRecord(loaded, globals, 0x1234, ts2::sim::LotValueParts{6800, 34608, 19028, 28944});
     const auto parts = ts2::simi::readLotValue(ts2::simi::writeRecord(valued));
     CHECK(parts && parts->first == 6800 && parts->second == 34608 && parts->third == 19028 && parts->fourth == 28944 && valued.rest[3] == 9);
+    ts2::simi::Budget budget;
+    budget.add(4, 25);
+    const ts2::simi::Record budgeted = ts2::sim::simulatorRecord(loaded, globals, 0x1234, 8100, std::nullopt, budget);
+    CHECK(ts2::simi::budgetOf(budgeted) == budget && budgeted.rest[3] == 9);
 }
 
 // The object map a save writes: objects that are gone drop out, objects the record already lists
@@ -7300,6 +7522,7 @@ std::vector<Test> simulationTests() {
         {"a grown pet keeps its coat in its file", aGrownPetKeepsItsCoat},
         {"a script-changed look keeps the old list", aScriptChangedLookKeepsTheOldList},
         {"an aged look is saved with its new age", anAgedLookIsSavedWithItsNewAge},
+        {"a saved Animate Sim names its clip", aSavedAnimateSimNamesItsClip},
         {"animations hang from the seat they started in", animationsHangFromTheSeatTheyStartedIn},
         {"a clip built from an empty entry starts as the game makes one", aClipBuiltFromAnEmptyEntryStartsAsTheGameMakesOne},
         {"a stopped looping clip is not saved", aStoppedLoopingClipIsNotSaved},
@@ -7339,9 +7562,12 @@ std::vector<Test> simulationTests() {
         {"family home flags are saved", familyHomeFlagsAreSaved},
         {"bulldozing a lot moves its graves", bulldozingALotMovesItsGraves},
         {"a new lot has no business", aNewLotHasNoBusiness},
+        {"time speeds up while everyone sleeps", timeSpeedsUpWhileEveryoneSleeps},
         {"bulldozing an unopened lot finds its graves", bulldozingAnUnopenedLotFindsItsGraves},
         {"motives decay by their rates", motivesDecayByTheirRates},
         {"motive changes stop at their limits", motiveChangesStopAtTheirLimits},
+        {"a save writes the tile lists", aSaveWritesTheTileLists},
+        {"a save repairs the tile lists", aSaveRepairsTheTileLists},
         {"mood is the weighted average of the motives", moodIsTheWeightedAverageOfTheMotives},
         {"environment follows the room score", environmentFollowsTheRoomScore},
         {"footsteps and routes follow the ground", footstepsAndRoutesFollowTheGround},

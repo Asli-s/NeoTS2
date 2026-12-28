@@ -123,6 +123,7 @@ public:
     // The game speed and pause, kept in the simulator's globals (scripts change them too).
     ts2::sim::Speed speed();
     void setSpeed(ts2::sim::Speed speed);
+    void speedThroughSleep();
     bool paused();
     void setPaused(bool paused);
     // The speed clock's time in ms, which runs at the game speed and stops while paused.

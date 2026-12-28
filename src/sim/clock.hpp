@@ -24,6 +24,7 @@ constexpr std::size_t kBudgetLow = 0x0D;   // funds % 10000
 constexpr std::size_t kBudgetHigh = 0x0E;  // funds / 10000
 constexpr std::size_t kSpeed = 0x10;
 constexpr std::size_t kPaused = 0x11;
+constexpr std::size_t kHeldSpeed = 0x12;  // the speed to go back to once a playable Sim is awake, -1 for none
 // The mode as scripts test it (0 Live or Create a Sim, 1 Build, 2 Buy or the Rewards panel, 3 loading
 // or Options) and the game's own number for the screen it shows. The game sets both together (see
 // LotSimulation::setMode), and scripts can't write either.
@@ -50,6 +51,12 @@ constexpr std::size_t kCameraBusy = 0x34;  // the ticks until Camera Control wor
 
 // Game speeds as the Speed global holds them.
 enum class Speed : std::int16_t { Normal = 2, High = 3, Ultra = 4 };
+
+// A held speed changes with it.
+void setSpeed(std::span<std::int16_t> globals, std::int16_t speed);
+
+// A held value that is no speed, as in older saves, counts as none.
+void checkHeldSpeed(std::span<std::int16_t> globals);
 
 // Each tick moves the clock on two Sim seconds.
 constexpr int kSecondsPerTick = 2;

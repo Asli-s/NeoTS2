@@ -86,6 +86,7 @@ SimObject& World::create(std::uint32_t group, objd::ObjectDefinition definition,
     byId_[static_cast<std::size_t>(ref.id)] = &ref;
     highestId_ = std::max(highestId_, ref.id);
     linkBefore(ref.id, listNext_[0]);
+    joinTypeList(ref);
     objectsChanged();
     footprintChanged(ref.id);
     if (objectMade_) {
@@ -112,6 +113,7 @@ SimObject& World::restore(std::int16_t id, std::uint32_t group, objd::ObjectDefi
     byId_[static_cast<std::size_t>(id)] = &ref;
     highestId_ = std::max(highestId_, id);
     linkBefore(id, 0);
+    joinTypeList(ref);
     objectsChanged();
     footprintChanged(id);
     return ref;
@@ -191,13 +193,27 @@ void World::unlink(std::int16_t id) {
     listNext_[at] = listPrev_[at] = 0;
 }
 
+void World::joinTypeList(SimObject& object) {
+    object.addedGuid = object.definition.guid();
+    typeLists_[object.addedGuid].push_back(object.id);
+}
+
+void World::leaveTypeList(const SimObject& object) {
+    if (const auto list = typeLists_.find(object.addedGuid); list != typeLists_.end()) {
+        std::erase(list->second, object.id);
+    }
+}
+
 void World::orderList(const std::vector<std::uint32_t>& ids) {
     for (const std::uint32_t id : ids) {
         if (id > 0 && id <= 0x7FFF && findIncludingRemoved(static_cast<std::int16_t>(id)) != nullptr) {
             const auto object = static_cast<std::int16_t>(id);
             unlink(object);
             linkBefore(object, 0);
-            findIncludingRemoved(object)->addOrder = ++addCount_;
+            SimObject& listed = *findIncludingRemoved(object);
+            listed.addOrder = ++addCount_;
+            leaveTypeList(listed);
+            joinTypeList(listed);
         }
     }
 }
@@ -228,7 +244,7 @@ const std::vector<std::int16_t>& World::personList() {
         personListCount_ = addCount_;
         std::vector<const SimObject*> persons;
         for (const auto& [id, object] : objects_) {
-            if (object->isPerson() && !object->removed) {
+            if (object->isPerson()) {
                 persons.push_back(object.get());
             }
         }
@@ -644,6 +660,7 @@ void World::purge() {
             std::erase(buildBuyBlockers_, entry.first);
             byId_[static_cast<std::size_t>(entry.first)] = nullptr;
             unlink(entry.first);
+            leaveTypeList(*entry.second);
             return true;
         }
         return false;

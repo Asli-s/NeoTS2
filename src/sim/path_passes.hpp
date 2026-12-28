@@ -50,8 +50,8 @@ enum class HeadingEnd { Start, Goal, LevelEnd, LevelStart };
 
 // The routed Sim's say in how its path leaves a start and reaches a goal that set no facing. When
 // `active`, those ends hold the path to the way of its first (last) leg. With `snap` that way turns
-// to the nearest eighth of a turn, at a start counted from the Sim's own `facing`. The game sets it
-// up inactive for its Sims. What makes it active is not known yet (RT-3 in docs/open-questions.md).
+// to the nearest eighth of a turn, at a start counted from the Sim's own `facing`. Both are set for
+// pets only.
 struct RouteHeading {
     bool active = false;
     bool snap = false;

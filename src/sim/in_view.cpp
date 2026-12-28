@@ -2,6 +2,7 @@
 
 #include "formats/objd.hpp"
 #include "sim/idle_spot.hpp"
+#include "sim/tile_objects.hpp"
 #include "sim/world.hpp"
 
 #include <numbers>
@@ -85,7 +86,7 @@ std::vector<std::int16_t> objectsInView(const World& world, const SimObject& sim
     const auto tiles = tilesInView(sim, range);
     const float x = tileUnits(sim.x), y = tileUnits(sim.y);
     world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& s) {
-        const bool seen = s.tile && tiles.contains(*s.tile) && s.id != sim.id &&
+        const bool seen = s.tile && standsOnTile(s, *s.tile) && tiles.contains(*s.tile) && s.id != sim.id &&
                           std::find(sim.slots.begin(), sim.slots.end(), s.id) == sim.slots.end() &&
                           s.definition.field(objd::field::kType) != kSkippedObjectType &&
                           s.data[kRoomField] == sim.data[kRoomField] &&

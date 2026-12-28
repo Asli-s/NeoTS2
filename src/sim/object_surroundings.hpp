@@ -42,7 +42,7 @@ void updateWallAdjacency(World& world, CodeSource& code, std::int16_t id, const 
 // lot, facing a side of its tile.
 std::optional<TileSpot> tileSatAt(CodeSource& code, const SimObject& object);
 
-// Sets object data 8 bit 0x100 on everything standing on `spot` when a seat on one of the four tiles
+// Sets object data 8 bit 0x100 on everything on `spot`, in slots too, when a seat on one of the four tiles
 // beside it faces it, and clears it otherwise. An eating surface (OBJf 0x19) whose bit changed runs
 // Placement again.
 void updateSeatFacing(World& world, CodeSource& code, const TileSpot& spot, const FunctionRunner& run);

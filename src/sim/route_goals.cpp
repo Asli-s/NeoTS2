@@ -18,7 +18,7 @@ constexpr float kFixedPoint = 65536.0f;
 constexpr float kTan22_5 = 0.41421357f;
 constexpr float kPiQuarter = 0.78539816f;
 constexpr float kBaseScore = 100, kOpenSide = 25, kOwnSpot = 20, kNearWallCost = 10, kDoorCost = 5, kRandomRange = 20;
-constexpr float kSimInTheWayCost = 30;
+constexpr float kOpenSnowCost = 5, kSimInTheWayCost = 30, kThroughWallCost = 10, kLowerStoreyCost = 10;
 constexpr float kNearWall = 0.4f, kAgainstWall = 0.3f;
 constexpr std::uint32_t kRandomScore = 1u << 13;
 constexpr std::uint32_t kNoOwnSpot = 1u << 18;
@@ -88,9 +88,41 @@ std::uint8_t walledDirections(const WallTiles& walls, int level, int x, int y, i
     return widened;
 }
 
-// The game's straight test from the owner to a goal, its wall and door parts: the cost it adds, or
-// nothing when a wall is across the way or right against the goal, or a Sim can't stand there
-// (object coordinates). The walls are tested first, as the game does. `misses` notes what failed.
+bool wallInTheWay(const SlotGoalWorld& world, int level, float fromX, float fromY, float toX, float toY) {
+    const WallTiles& walls = world.coveredWalls != nullptr ? *world.coveredWalls : *world.walls;
+    return wallCrosses(walls, level, fromX, fromY, toX, toY, [&](int x, int y, WallTiles::Side side) {
+        return !world.doorInWall || !world.doorInWall(level, x, y, side);
+    });
+}
+
+std::optional<float> crossingCost(const SlotGoalWorld& world, int level, float fromX, float fromY, float toX, float toY, std::int16_t owner) {
+    if (world.onFence && world.onFence(owner, level, fromX, fromY)) {
+        // A little toward the goal, so the fence under the object isn't in the way.
+        constexpr float kStep = 0.001f;
+        fromX = (1 - kStep) * fromX + kStep * toX;
+        fromY = (1 - kStep) * fromY + kStep * toY;
+    }
+    const bool overWalls = world.throughWalls || (world.slotFlags & kNoWallSides) != 0;
+    const bool overStages = overWalls || (world.slotFlags & kOverStageSides) != 0;
+    float cost = 0;
+    if (wallInTheWay(world, level, fromX, fromY, toX, toY)) {
+        if (!overWalls) {
+            return std::nullopt;
+        }
+        cost += kThroughWallCost;
+    }
+    if (world.stageSides != nullptr && wallCrosses(*world.stageSides, level, fromX, fromY, toX, toY)) {
+        if (!overStages) {
+            return std::nullopt;
+        }
+        cost += kThroughWallCost;
+    }
+    return cost;
+}
+
+// The game's straight test from the owner to a goal: the cost it adds, or nothing when a wall is across
+// the way or right against the goal, the goal is in another room or at another height, or a Sim can't
+// stand there (object coordinates), in that order. `misses` notes what failed.
 // `owner` is kept from blocking the spot. `ownerSim` is the owner when another Sim on it doesn't count,
 // and `simTerm` false leaves Sims out.
 std::optional<float> straightTest(const SlotGoalWorld& world, int wallLevel, float fromX, float fromY, float toX, float toY, std::int16_t owner,
@@ -755,6 +787,23 @@ void seatGoals(const SimObject& owner, const SimObject& sim, const SlotGoalWorld
 }
 
 } // namespace
+
+std::optional<GoalAlreadyAt> goalAlreadyAt(std::span<const RouteGoal> goals, const SimObject& sim) {
+    constexpr float kFixed = 65536.0f, kSamePlace = 1e-4f, kNearlyBest = 1.0f;
+    const std::int16_t container = sim.data[kContainerField];
+    if (container > 0) {
+        const auto seat = std::ranges::find(goals, container, &RouteGoal::object);
+        return seat != goals.end() ? std::optional(GoalAlreadyAt{static_cast<std::size_t>(seat - goals.begin()), true}) : std::nullopt;
+    }
+    const float x = static_cast<float>(sim.x) / kFixed, y = static_cast<float>(sim.y) / kFixed;
+    const auto at = std::ranges::find_if(goals, [&](const RouteGoal& g) {
+        return g.object == 0 && g.seat == 0 && std::abs(g.x - x) < kSamePlace && std::abs(g.y - y) < kSamePlace;
+    });
+    if (at == goals.end() || at->score < std::ranges::max(goals, {}, &RouteGoal::score).score - kNearlyBest) {
+        return std::nullopt;
+    }
+    return GoalAlreadyAt{static_cast<std::size_t>(at - goals.begin()), false};
+}
 
 std::vector<SeatStart> seatStarts(std::span<const Seat> parts, const SlotGoalWorld& world) {
     std::vector<SeatStart> starts;

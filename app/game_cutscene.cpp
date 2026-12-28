@@ -281,7 +281,8 @@ bool Game::startCutsceneView(const ts2::sim::Cutscene& cutscene) {
         cutsceneRig_ = cameraRig();
     }
     ts2::diag::step("cutscene: " + cutscene.scene->name);
-    cutsceneView_ = CutsceneView{cutscene.number, *place, lotView_.view.level, lotView_.wallMode(), lotLife_->speed(), lotLife_->paused(), crossFadesOf(cutscene)};
+    cutsceneView_ = CutsceneView{cutscene.number, *place, lotView_.view.level, lotView_.wallMode(), lotLife_->speed(),
+                                  lotLife_->simulation().globals()[ts2::sim::global::kHeldSpeed], lotLife_->paused(), crossFadesOf(cutscene)};
     lotView_.view.level = std::clamp(cutscene.wholeHouse ? lotView_.top : lotView_.ground + object->level - 1, lotView_.ground, lotView_.top);
     lotView_.setWallMode(cutscene.wholeHouse ? kWholeHouse : kCutaway);
     lotLife_->setSpeed(ts2::sim::Speed::Normal);
@@ -363,6 +364,9 @@ void Game::endCutsceneView() {
     lotView_.setWallMode(before.wallMode);
     if (lotLife_) {
         lotLife_->setSpeed(before.speed);
+        // BUGFIX: in the original a scene that starts while everyone sleeps leaves the game at ultra speed,
+        // as setting the speed again also replaces the one to go back to.
+        lotLife_->simulation().globals()[ts2::sim::global::kHeldSpeed] = before.heldSpeed;
         lotLife_->setPaused(before.paused);
     }
     if (audio_) {

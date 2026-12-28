@@ -11,6 +11,7 @@
 #include "formats/lot_records.hpp"
 #include "formats/neighbor_remap.hpp"
 #include "formats/roofs.hpp"
+#include "formats/simi.hpp"
 #include "formats/terrain.hpp"
 #include "formats/walllayer.hpp"
 #include "formats/wallgraph.hpp"
@@ -136,6 +137,8 @@ struct Lot {
     std::map<std::pair<std::int16_t, std::int16_t>, std::vector<std::int32_t>> relationships;
     // The simulator's global variables as saved with the lot (SIMI), empty when it has none.
     std::vector<std::int16_t> globals;
+    std::int32_t simulatorTicks = 0;
+    std::optional<simi::Budget> householdBudget;
     // The random number state the simulator's ticks run on, as saved with the lot (SIMI), when it has one.
     std::optional<std::uint32_t> randomState;
     // The lot's neighbor id remap tables at instance 2, when it has them: those of a lot placed with
@@ -160,9 +163,10 @@ constexpr std::uint32_t kRoomGridInstance = 9;
 // (nWorld.IsLocked).
 constexpr std::uint32_t kLockedTileGridInstance = 3;
 constexpr std::uint32_t kFirstPaintMapInstance = 0x5CBC;
-// Grids saved with a variable size per tile: up to three bytes (c2DArray) and a list of u32s
-// (c3DArray). What they hold is not known yet.
+// A c2DArray grid of up to three bytes per point.
 constexpr std::uint32_t kByteListGridInstance = 0x5CEE;
+// A c3DArray grid of the ids of the objects on each tile, in the order they were put there. The id of an
+// object that spans tiles is negated.
 constexpr std::uint32_t kListGridInstance = 0x0C;
 // Wall graphs of room layers 0 and 1 (room fields 1 "outside" and 7 read them).
 constexpr std::uint32_t kLayerGraphInstances[2] = {7, 6};

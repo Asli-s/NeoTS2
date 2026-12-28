@@ -75,9 +75,23 @@ struct Record {
     std::array<std::uint8_t, 10> beforeRandomStates{};
     std::uint32_t tickRandomState = 0;   // the state the simulator's ticks draw from
     std::uint32_t otherRandomState = 0;  // the state draws outside the ticks use
-    // Five values, then six blocks of a version (2) and ten values.
+    // Five values, then the household's budget: six blocks of a version (2) and ten values.
     std::array<std::uint8_t, 284> rest{};
 };
+
+// Money spent (above 0) and earned (below 0) by category (see business::ProfitAndLoss), today first.
+struct Budget {
+    static constexpr std::size_t kDays = 6, kCategories = 10;
+    std::array<std::array<std::int32_t, kCategories>, kDays> amounts{};
+    bool operator==(const Budget&) const = default;
+
+    // A category outside the list is ignored. Sums wrap.
+    void add(std::int32_t category, std::int32_t amount);
+    void startDay();
+};
+
+Budget budgetOf(const Record& record);
+void setBudget(Record& record, const Budget& budget);
 
 // Reads a record of the version the game writes, or of an older one (from kOldestReadVersion)
 // upgraded to it as the game upgrades one: the globals an older version lacks are 0 until the

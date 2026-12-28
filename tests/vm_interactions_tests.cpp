@@ -404,6 +404,13 @@ void abortInteractionsTellsEverySim() {
     CHECK(vm.runEvent(*w.controller, kObjectGroup, 0x1000, 2, {}).outcome == Outcome::True);
     CHECK(queuer.queue.size() == 1 && queuer.queue[0].object == 4 && queuer.data[0x5A] == 0);
     CHECK((reset == std::vector<std::int16_t>{7}));
+    reset.clear();
+    w.world.orderList({7, 5});
+    user.personData[0x50] = queuer.personData[0x50] = 2;
+    CHECK(vm.runEvent(*w.controller, kObjectGroup, 0x1000, 2, {}).outcome == Outcome::True);
+    CHECK((reset == std::vector<std::int16_t>{7, 5}));
+    queuer.personData[0x50] = 0;
+    reset = {7};
     // A Sim is reset while its own code runs too.
     user.personData[0x50] = 2;
     CHECK(vm.runEvent(user, kObjectGroup, 0x1000, 2, {}).outcome == Outcome::True);
@@ -2021,6 +2028,19 @@ void runTreeByNameSkipsTheGroupsItsFlagsName() {
     CHECK(vm.run(*s.sim, 0x1003).outcome == Outcome::False && s.fridge->attributes[0] == 0);
 }
 
+void viewedArtWithoutAHobbyCountsAsArts() {
+    constexpr std::uint32_t kArtTrees = 0x7F18E0F0;
+    NamedTreeSetup s;
+    s.code.addStrings(kArtTrees, 0x12F, {"CT - View - Enthusiasm in T0"});
+    s.code.add(kArtTrees, 0x201E, named("CT - View - Enthusiasm in T0", {
+        expr(owner::kStackObjectAttribute, 0, op::kAssign, owner::kLiteral, 205, T, E)}));
+    s.code.add(kArtTrees, 0x2001, named("Interaction - View", {runTreeByName(0, 0x04, 0x00, T, F)}));
+    s.code.add(kArtTrees, 0x2002, named("Another line", {runTreeByName(0, 0x04, 0x00, T, F)}));
+    Vm vm(s.code, {}, &s.world);
+    CHECK(vm.run(*s.sim, kArtTrees, 0x2002).outcome == Outcome::False && s.fridge->attributes[0] != 205);
+    CHECK(vm.run(*s.sim, kArtTrees, 0x2001).outcome == Outcome::True && s.fridge->attributes[0] == 205);
+}
+
 // Mode 1 runs the stack object's tree at once as the stack object, its params from the stack object's
 // temps. A tree that waits leaves the stack object to be reset and is false.
 void runTreeByNameRunsOnTheStackObjectsStack() {
@@ -2059,7 +2079,6 @@ void runTreeByNameAtOnceCountsItsOwnSteps() {
 }
 
 // Mode 0 runs the tree at once as me, on my temps. A tree that waits leaves me to be reset and is
-// false, and the caller goes on.
 void runTreeByNameInMyStackRunsAtOnce() {
     NamedTreeSetup s;
     s.code.addStrings(kSimGroup, 0x12F, {"Restock", "Nap"});
@@ -2070,10 +2089,23 @@ void runTreeByNameInMyStackRunsAtOnce() {
     }));
     s.sim->thread.temps[0] = 4;
     Vm vm(s.code, {}, &s.world);
-    CHECK(vm.run(*s.sim, 0x1000).outcome == Outcome::False);
-    CHECK(s.sim->thread.temps[1] == 5 && s.sim->failedRun.has_value());
+    CHECK(vm.run(*s.sim, 0x1000).outcome == Outcome::Sleeping);
+    CHECK(s.sim->thread.temps[1] == 0 && s.sim->failedRun.has_value());
     CHECK(s.sim->failedRun && s.sim->failedRun->instance == 0x1006 && s.sim->failedRun->line == 0);
     CHECK(!s.fridge->failedRun.has_value());
+    s.code.add(kSimGroup, 0x1002, named("Stopper", {runTreeByName(1, 0x00, 0x00, T, E)}));
+    s.sim->failedRun.reset();
+    s.sim->thread = {};
+    s.sim->thread.stackObjectId = s.fridge->id;
+    s.sim->thread.temps[0] = 4;
+    CHECK(vm.run(*s.sim, 0x1002).outcome == Outcome::Sleeping);
+    CHECK(s.sim->failedRun.has_value() && s.sim->thread.frames.size() == 1);
+    s.sim->failedRun.reset();
+    s.sim->thread = {};
+    s.sim->thread.stackObjectId = s.fridge->id;
+    s.sim->thread.temps[0] = 4;
+    CHECK(vm.runOnObjectNow(*s.sim, kSimGroup, 0x1000, s.fridge->id, {}).outcome == Outcome::False);
+    CHECK(s.sim->thread.temps[1] == 0 && s.sim->failedRun.has_value());
     // Until I am reset, another run at once as me runs nothing and is false.
     s.code.add(kSimGroup, 0x1001, named("Restocker", {runTreeByName(0, 0x00, 0x00, T, F)}));
     s.sim->thread = {};
@@ -2201,6 +2233,12 @@ void pushInteractionQueuesForTheSim() {
     sim.queue.pop_back();
     const RunResult missing = vm.run(controller, kObjectGroup, 0x1103, onFridge);
     CHECK(missing.outcome == Outcome::Error && missing.reason == "reference to tree table entry that does not exist");
+    constexpr std::uint32_t kArtTrees = 0x7F18E0F0;
+    code.add(kArtTrees, 0x201D, bhav({pushInteraction(5, 0, 1, T, F)}, 1));
+    CHECK(vm.run(controller, kArtTrees, 0x201D, onFridge).outcome == Outcome::False);
+    const std::array<std::int16_t, 1> onController{controller.id};
+    CHECK(vm.run(controller, kArtTrees, 0x201D, onController).outcome == Outcome::False);
+    CHECK(vm.run(controller, kObjectGroup, 0x1100, onController).outcome == Outcome::Error);
     // Byte 1 names a param: one the tree doesn't have is an error.
     const RunResult noParam = vm.run(controller, kObjectGroup, 0x1105, onFridge);
     CHECK(noParam.outcome == Outcome::Error && noParam.reason == "param index out of range");
@@ -2588,6 +2626,7 @@ void linkedInteractionsDropEachOther() {
     carrier.personData[0x6E] = 1;
     CHECK(vm.run(carrier, kObjectGroup, 0x1102, noTicks).outcome == Outcome::True);
     CHECK(!carrier.running && carrier.queue.empty() && baby.queue.empty() && carrier.personData[0x6E] == 0);
+    CHECK(carrier.personData[0x6D] != 0);
 
     // The carrier's fails its start check (and Idle for Input waits a tick): the baby's leaves too.
     pushPair(0x1112);
@@ -2646,7 +2685,6 @@ void queuedInteractionsShowAndCancel() {
     controller.thread.temps[4] = 0x5678;
     controller.thread.temps[5] = 0x1234;
     Vm vm(code, {}, &world);
-    const std::array<std::int16_t, 1> twoTicks{2};
     const std::array<std::int16_t, 2> twoTicksOnFridge{2, fridge.id};
     sim.personData[0x3A] = 30;  // an adult
     // A nested line waits only while the Sim runs an interaction whose line has flag 0x4000.
@@ -2780,6 +2818,34 @@ void pushInteractionOrdersTheQueue() {
     CHECK(vm.run(controller, kObjectGroup, 0x1100, onFridge).outcome == Outcome::True && sim.queue.size() == 3);
     CHECK(vm.run(controller, kObjectGroup, 0x1101, onFridge).outcome == Outcome::True);
     CHECK(sim.queue.size() == 1 && sim.queue[0].priority == 50 && sim.personData[0x48] == 0);
+}
+
+void aPlayersPickDropsLessUrgentOnes() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1200, bhav({expr(owner::kMyAttribute, 0, op::kAdd, owner::kLiteral, 1, T, E)}));
+    std::vector<ts2::objf::Function> functions(5);
+    functions[4].action = 0x1200;
+    code.addFunctions(kObjectGroup, functions);
+    code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& fridge = world.create(kObjectGroup, typed(kFridgeGuid));
+    fridge.attributes.resize(1);
+    Vm vm(code, {}, &world);
+    ts2::sim::QueuedInteraction waiting;
+    waiting.object = fridge.id;
+    waiting.priority = 50;
+    vm.queueInteraction(sim, waiting);
+    waiting.priority = 20;
+    vm.queueInteraction(sim, waiting);
+    waiting.nested = true;
+    vm.queueInteraction(sim, waiting);
+    CHECK(sim.queue.size() == 3 && fridge.attributes[0] == 0);
+    waiting.nested = false;
+    waiting.priority = 50;
+    vm.queueInteraction(sim, waiting);
+    CHECK(sim.queue.size() == 3 && fridge.attributes[0] == 1);
+    CHECK(sim.queue[0].priority == 50 && sim.queue[1].nested && sim.queue[2].priority == 50 && sim.queue[2].id == 4);
 }
 
 void giveBirthIsQueuedOnce() {
@@ -3054,8 +3120,24 @@ void messageRunsTheReceiversHandlerOnMe() {
     CHECK(vm.run(sim, kObjectGroup, 0x1101).outcome == Outcome::True && sim.thread.temps[2] == near.id);
     sim.thread.temps = {};
     CHECK(vm.run(sim, kObjectGroup, 0x1102).outcome == Outcome::True && sim.thread.temps[2] == near.id);
+    far.data[0x1D] = 3;
+    CHECK(vm.run(sim, kObjectGroup, 0x1101).outcome == Outcome::True && sim.thread.temps[2] == near.id);
     sim.level = 3;  // no object on my level
     CHECK(vm.run(sim, kObjectGroup, 0x1102).outcome == Outcome::False);
+    Instruction toSims = toRoom;
+    toSims.operands[3] = 1;
+    code.add(kObjectGroup, 0x1103, bhav({toSims}));
+    code.addObjectType(kReceiverGroup, typed(0x51515153, kPersonType));
+    auto& first = world.create(kReceiverGroup, typed(0x51515153, kPersonType));
+    auto& second = world.create(kReceiverGroup, typed(0x51515153, kPersonType));
+    first.data[0x1D] = second.data[0x1D] = 3;
+    CHECK(vm.run(sim, kObjectGroup, 0x1103).outcome == Outcome::True && sim.thread.temps[2] == second.id);
+    world.orderList({static_cast<std::uint32_t>(second.id), static_cast<std::uint32_t>(first.id)});
+    CHECK(vm.run(sim, kObjectGroup, 0x1103).outcome == Outcome::True && sim.thread.temps[2] == first.id);
+    functions[0x24].action = 0x1FFF;
+    code.addFunctions(kReceiverGroup, functions);
+    sim.thread.temps = {};
+    CHECK(vm.run(sim, kObjectGroup, 0x1101).outcome == Outcome::True && sim.thread.temps[2] == 0 && !sim.failedRun);
 }
 
 // Message filters 3 and 4: the receivers indoors and the ones outdoors.
@@ -5012,6 +5094,7 @@ std::vector<Test> vmInteractionTests() {
         {"Idle for Input starts queued interactions", idleForInputStartsQueuedInteractions},
         {"Idle for Input tests what starts", idleForInputTestsWhatStarts},
         {"Push Interaction limits each queue", pushInteractionLimitsEachQueue},
+        {"a player's pick drops less urgent ones", aPlayersPickDropsLessUrgentOnes},
         {"Push Interaction orders the queue", pushInteractionOrdersTheQueue},
         {"Give Birth is queued once", giveBirthIsQueuedOnce},
         {"queued interactions show and cancel", queuedInteractionsShowAndCancel},
@@ -5050,6 +5133,7 @@ std::vector<Test> vmInteractionTests() {
         {"Run Tree by Name on myself passes my running temps", runTreeByNameOnMyselfPassesMyRunningTemps},
         {"Run Tree by Name reads the semi-global names", runTreeByNameReadsTheSemiGlobalNames},
         {"Run Tree by Name skips the groups its flags name", runTreeByNameSkipsTheGroupsItsFlagsName},
+        {"art without a hobby counts as arts when viewed", viewedArtWithoutAHobbyCountsAsArts},
         {"Run Tree by Name runs on the stack object's stack", runTreeByNameRunsOnTheStackObjectsStack},
         {"Run Tree by Name other modes report themselves", runTreeByNameOtherModesReportThemselves},
         {"Run Tree by Name at once counts its own steps", runTreeByNameAtOnceCountsItsOwnSteps},

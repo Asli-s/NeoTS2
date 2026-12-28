@@ -110,7 +110,10 @@ struct Mesh {
     };
     Hull bounds;
     std::vector<Hull> hulls;
-    bool hullsRead = false;  // false for older versions and a broken end, which are clicked by their groups
+    bool hullsRead = false;  // false for a mesh with a broken end, which is clicked by its groups
+
+    // In lower case.
+    std::vector<std::string> noShadow;
 
     // An element of the link with this identity, or null.
     const Element* find(const ElementLink& link, std::uint32_t identity) const;

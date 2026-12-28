@@ -169,18 +169,20 @@ constexpr std::size_t kMaxRouteGoals = 256;
 // then the cheapest. The search aims at `aim` (the game passes one point for all goals). `jitter`
 // adds the game's small random cost to each first step into a cell. `heuristic` drives the game's
 // random estimate. Doors not in `doors` cost 1 to cross and count no swing areas. Nothing when no
-// goal can be reached.
+// goal can be reached. A pet gives its own facing (radians, as a start's) in `petFacing`: its path
+// leaves and arrives along eighths of a turn where a start or goal sets no facing (see RouteHeading).
 std::optional<RoutePlan> planRoute(const RouteGrid& grid, const RouteLinks& links, std::span<const RouteStart> starts,
                                    std::span<const RouteGoal> goals, float aimX, float aimY, std::span<const RouteDoorState> doors,
                                    RouteRandom& jitter, RouteRandom& heuristic, const RouteIntersects& intersects = {},
-                                   const RoutePassing& passing = {});
+                                   const RoutePassing& passing = {}, std::optional<float> petFacing = std::nullopt);
 
 // The same over several levels (`levels` by level, a missing grid for a level without one) joined by
 // `portals`. Starts and goals name their level.
 std::optional<RoutePlan> planRoute(std::span<const RouteLevel> levels, std::span<const RoutePortal> portals,
                                    std::span<const RouteStart> starts, std::span<const RouteGoal> goals, float aimX, float aimY,
                                    std::span<const RouteDoorState> doors, RouteRandom& jitter, RouteRandom& heuristic,
-                                   const RouteIntersects& intersects = {}, const RoutePassing& passing = {});
+                                   const RouteIntersects& intersects = {}, const RoutePassing& passing = {},
+                                   std::optional<float> petFacing = std::nullopt);
 
 // The goals a route tries next, as indexes: those not tried yet within 1 of the best score, and after
 // two failed searches all that are left. Empty when none is close enough to the best, which counts as

@@ -31,8 +31,10 @@
 #include "sim/food_contest.hpp"
 #include "sim/sewn_outfit.hpp"
 #include "sim/spellbook.hpp"
+#include "sim/step_over.hpp"
 #include "sim/stored_objects.hpp"
 #include "sim/synth_songs.hpp"
+#include "sim/tile_objects.hpp"
 #include "test_support.hpp"
 
 namespace {
@@ -2502,6 +2504,38 @@ void snapStopsOnlyAtCoveredWallsCrossedSlantwise() {
     auto skip = target(2.666f, 3.188f);
     skip.checkWalls = false;
     CHECK(snapRefusal(world, me, skip) == SnapRefusal::None);
+}
+
+void snapCrossesAWallThroughItsDoor() {
+    using namespace ts2::sim;
+    World world;
+    auto& me = world.create(kObjectGroup, definition("Me", 0));
+    const auto at = [](float tiles) { return static_cast<std::int32_t>(tiles * 65536.0f); };
+    me.x = at(2.4f);
+    me.y = at(2.8f);
+    me.level = 1;
+    WallTiles walls;
+    walls.add(0, 2, 3, 4, 3);
+    world.setSnapWalls(walls);
+    auto target = [&](float x, float y) {
+        SnapTarget t{at(x), at(y), 1, std::nullopt};
+        t.checkRoom = false;
+        return t;
+    };
+    auto part = definition("Door", 0);
+    part.fields[ts2::objd::field::kMultiTileMasterId] = 1;
+    for (const std::uint16_t type : {std::uint16_t{8}, std::uint16_t{9}}) {
+        part.fields[ts2::objd::field::kType] = type;
+        auto& front = world.create(kObjectGroup, part);
+        auto& back = world.create(kObjectGroup, part);
+        front.tile = Tile{2, 3, 1};
+        back.tile = Tile{2, 2, 1};
+        back.data[0x13] = front.id;
+        CHECK(snapRefusal(world, me, target(2.6f, 3.2f)) == (type == 8 ? SnapRefusal::None : SnapRefusal::WallInTheWay));
+        CHECK(snapRefusal(world, me, target(3.8f, 3.2f)) == SnapRefusal::WallInTheWay);
+        world.remove(front);
+        world.remove(back);
+    }
 }
 
 // Snap keeps a Sim 0.3 tiles from the walls of its spot's tile, along a wall's whole line, or only
@@ -8154,6 +8188,17 @@ void seatsFacingATableAreCounted() {
     CHECK((table.data[8] & 0x100) != 0 && placements == 3);
     move(at(9, 9, 6));
     CHECK((table.data[8] & 0x100) == 0 && placements == 4);
+
+    auto& cloth = world.create(kTableGroup, typed(kTableGuid), 1);
+    auto& plate = world.create(kObjectGroup, typed(0x91A7E001));
+    table.slots.assign(1, 0);
+    ts2::sim::putInSlot(world, code, cloth, table, 0);
+    ts2::sim::putInSlot(world, code, plate, cloth, 0);
+    int clothPlacements = 0;
+    const ts2::sim::FunctionRunner counting{[](std::int16_t, std::uint16_t) {}, [&](std::int16_t id) { clothPlacements += id == cloth.id ? 1 : 0; }};
+    ts2::sim::snapTo(world, chair, at(5, 4, 4));
+    ts2::sim::settleSurroundings(world, code, {chair.id}, {}, counting);
+    CHECK((cloth.data[8] & 0x100) != 0 && (plate.data[8] & 0x100) != 0 && clothPlacements == 1);
 }
 
 // Object data 5 holds the walls around an object as it faces, its high byte kept, and Wall Adjacency
@@ -8884,6 +8929,7 @@ std::vector<Test> vmObjectTests() {
         {"Snap tests every part of a multi-tile object at its spot", snapTestsEveryPartAtItsSpot},
         {"the placement test keeps the lot's far edge on the lot", placementTestKeepsTheFarEdgeOnTheLot},
         {"Snap stops only at covered walls crossed slantwise", snapStopsOnlyAtCoveredWallsCrossedSlantwise},
+        {"Snap crosses a wall through its door", snapCrossesAWallThroughItsDoor},
         {"Snap keeps Sims off the walls of their tile", snapKeepsSimsOffTheWallsOfTheirTile},
         {"removing a part removes the whole multi-tile object", removingAPartRemovesTheWholeObject},
         {"snapped cars take their passengers", snappedCarsTakeTheirPassengers},

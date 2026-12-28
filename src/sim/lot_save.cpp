@@ -34,7 +34,7 @@ namespace ts2::sim {
 using namespace lot_save_detail;
 
 simi::Record simulatorRecord(const simi::Record& loaded, std::span<const std::int16_t> globals, std::uint32_t tickRandomState,
-                             const std::optional<LotValueParts>& value) {
+                             std::int64_t ticks, const std::optional<LotValueParts>& value, const std::optional<simi::Budget>& budget) {
     simi::Record record = loaded;
     std::copy_n(globals.begin(), std::min(globals.size(), record.globals.size()), record.globals.begin());
     record.tickRandomState = tickRandomState;
@@ -45,6 +45,9 @@ simi::Record simulatorRecord(const simi::Record& loaded, std::span<const std::in
                 record.rest.at(at++) = static_cast<std::uint8_t>(static_cast<std::uint32_t>(part) >> (8 * byte));
             }
         }
+    }
+    if (budget) {
+        simi::setBudget(record, *budget);
     }
     return record;
 }
@@ -301,7 +304,7 @@ void rewriteLoadedRecords(SaveState& save, std::span<const std::int16_t> globals
         std::optional<std::vector<std::uint8_t>> written;
         if (resource.key.type == simi::kType) {
             if (const auto loaded = simi::readRecord(bodyOf(resource))) {
-                written = simi::writeRecord(simulatorRecord(*loaded, globals, tickRandomState, save.lotValue));
+                written = simi::writeRecord(simulatorRecord(*loaded, globals, tickRandomState, save.lotTicks, save.lotValue, save.householdBudget));
                 ++save.counts.simulator;
             }
         } else if (isObjectMap(resource.key) && save.types) {
@@ -580,6 +583,8 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
     save.typeByObject = loadedTypeByObject(loadedMap);
     const std::optional<cobject::Animation> anyAnimation = anySimClip(package);
     save.lotValue = world.lotValueParts();
+    save.householdBudget = world.householdBudget;
+    save.lotTicks = world.lotTicks();
     save.anyAnimation = anyAnimation ? &*anyAnimation : nullptr;
     save.clipHandles = clipHandlesFrom(package, world);
     // Ids the save has to make go on from the simulator's id counter, without moving it, as the
@@ -592,6 +597,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
     rewriteLoadedRecords(save, globals, tickRandomState, view, anyAnimation ? &*anyAnimation : nullptr);
     if (save.types) {
         addNewObjects(save);
+        nameAwaitedClips(save);
         writeRoutingAggregates(save);
         buildPendingArchives(save);
         writeRelationships(save);

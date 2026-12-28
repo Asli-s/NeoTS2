@@ -2437,7 +2437,7 @@ std::optional<bool> Execution::cameraControl(const bhav::Instruction& in, Frame&
             throw Stop{Outcome::Error, "stack object does not exist", std::to_string(stackObject())};
         }
         if (!(flags & kKeepSpeed)) {
-            globals_[global::kSpeed] = static_cast<std::int16_t>(Speed::Normal);
+            setSpeed(globals_, static_cast<std::int16_t>(Speed::Normal));
         }
         CameraCommand command{CameraCommand::What::Hide, stack->id, std::nullopt};
         if (stack->x != kOffLot && stack->y != kOffLot) {
@@ -3087,7 +3087,8 @@ bool Execution::message(const bhav::Instruction& in, Frame& f) {
     const auto send = [&](SimObject& receiver) {
         const ObjectType* type = code_.objectType(receiver.definition.guid());
         const auto* functions = type ? code_.objectFunctions(*type) : nullptr;
-        if (functions == nullptr || kMessageHandlerEntry >= functions->size() || (*functions)[kMessageHandlerEntry].action == 0) {
+        if (functions == nullptr || kMessageHandlerEntry >= functions->size() || (*functions)[kMessageHandlerEntry].action == 0 ||
+            !hasTree(type->group, (*functions)[kMessageHandlerEntry].action)) {
             return;
         }
         const RunResult r = runOnMe(type->group, (*functions)[kMessageHandlerEntry].action, receiver.id, words);
@@ -3125,11 +3126,9 @@ bool Execution::message(const bhav::Instruction& in, Frame& f) {
     const std::int16_t room = flags & 0x01 ? read(o[5], data(6), f) : me().data[kRoomDataField];
     const std::int32_t level = me().level;
     // The receivers are chosen before any handler runs, which may add or remove objects.
+    // Sims hear it in the order they were added, objects in the order of the object list.
     std::vector<std::int16_t> receivers;
-    world().nextAfter(0, [&](const SimObject& s) {
-        if (s.removed) {
-            return false;
-        }
+    const auto consider = [&](const SimObject& s) {
         const bool person = s.isPerson();
         const std::int16_t kind = person ? s.personData[kSimKindPersonData] : 0;
         const bool chosen = who == 7 ? true
@@ -3147,7 +3146,16 @@ bool Execution::message(const bhav::Instruction& in, Frame& f) {
             receivers.push_back(s.id);
         }
         return false;
-    });
+    };
+    if (who == 6 || who == 7) {
+        world().nextInList(0, consider);
+    } else {
+        for (const std::int16_t id : world().personList()) {
+            if (const SimObject* sim = world().find(id)) {
+                consider(*sim);
+            }
+        }
+    }
     bool sent = false;
     for (const std::int16_t id : receivers) {
         if (SimObject* receiver = world().find(id); receiver != nullptr && !receiver->removed) {

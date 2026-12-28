@@ -14,6 +14,7 @@
 #include "formats/object_archive.hpp"
 #include "formats/objd.hpp"
 #include "formats/scenegraph.hpp"
+#include "formats/simi.hpp"
 #include "formats/swaf.hpp"
 #include "formats/weather.hpp"
 #include "sim/animation.hpp"
@@ -364,6 +365,8 @@ struct SimObject {
     std::string model;
     std::uint32_t group = 0;
     objd::ObjectDefinition definition;
+    // World lists it by this GUID, whatever a script writes to its definition later.
+    std::uint32_t addedGuid = 0;
     // As many as the type's definition gives a new object (attributeCount), or as many as the save
     // kept for a loaded one. A loaded object whose type changed since the save takes its type's count.
     std::vector<std::int16_t> attributes;
@@ -566,6 +569,8 @@ struct SimObject {
     std::optional<float> heading;
     Boxed<Turning> turning;
     Boxed<Walking> walking;
+    // Clock ms.
+    std::optional<double> routeEndedMs;
     // When my last walk started fading out and when it would have played to its end (clock ms), and
     // the foot its stop clip began on, if it had one. A walk begun soon after starts by them and on
     // that foot (see walkStart). The next route's start uses it up.
@@ -627,7 +632,7 @@ struct SimObject {
     };
     std::vector<SavedEffect> savedEffects;
     std::uint32_t simResets = 0;
-    // Set when a tree another object ran on it at once failed. The simulation resets it on its next turn.
+    // It is reset as its turn ends, or on its next turn when another object ran the tree.
     std::optional<FailedRun> failedRun;
     // Whether its scripts run on while the game is paused (the plumbob, which follows the selected
     // Sim). It is object data 0x3C as the object was last loaded or reset, so a script setting that
@@ -1037,6 +1042,8 @@ public:
     // The walls Snap won't move a Sim across: walls and fences with a covering.
     const WallTiles& snapWalls() const { return snapWalls_; }
     void setSnapWalls(WallTiles walls) { snapWalls_ = std::move(walls); }
+    const WallTiles& stageSides() const { return stageSides_; }
+    void setStageSides(WallTiles walls) { stageSides_ = std::move(walls); }
     // The walls a Sim may not snap close to (see snapRefusal): the pieces that stop Sims.
     const WallTiles& nearWalls() const { return nearWalls_; }
     // The walls that hold up the storey above: wall styles with bearsLoad, and greenhouse fences.
@@ -1728,6 +1735,9 @@ public:
     void dropUnknownFromBusiness(std::int32_t lot);
     // The businesses changed since the neighborhood loaded by lot, empty for a removed one.
     const std::map<std::int32_t, std::optional<business::Business>>& changedBusinesses() const { return changedBusinesses_; }
+
+    // None when the lot was saved without one.
+    std::optional<simi::Budget> householdBudget;
 
     const std::optional<LotValueParts>& lotValueParts() const { return lotValueParts_; }
     void setLotValueParts(std::optional<LotValueParts> parts) { lotValueParts_ = parts; }
@@ -3248,6 +3258,8 @@ public:
     using ObjectFootprint = std::function<std::vector<std::array<float, 4>>(const SimObject& object)>;
     void setObjectFootprint(ObjectFootprint f) { objectFootprint_ = std::move(f); }
     const ObjectFootprint& objectFootprint() const { return objectFootprint_; }
+    void setSpanningFootprint(ObjectFootprint f) { spanningFootprint_ = std::move(f); }
+    const ObjectFootprint& spanningFootprint() const { return spanningFootprint_; }
     // The window a script puts up while it works (nUI's progress dialog): opens it by its UI script id,
     // with `flag` pausing the lot until it closes, closes it, or shows or hides (`flag`) the control
     // `id` in it. ShowControl says false when an open window has no such control. Set by the app.
@@ -3434,7 +3446,29 @@ public:
         }
         return next;
     }
-    // The ids of the Sims in the order they were added. Some may be gone, so each needs looking up.
+    // From the front when `id` is 0. Null when `id` is not in the list.
+    template <typename Predicate>
+    SimObject* nextOfType(std::uint32_t guid, std::int16_t id, Predicate matches) {
+        const auto list = typeLists_.find(guid);
+        if (list == typeLists_.end()) {
+            return nullptr;
+        }
+        auto at = list->second.begin();
+        if (id != 0) {
+            at = std::ranges::find(list->second, id);
+            if (at == list->second.end()) {
+                return nullptr;
+            }
+            ++at;
+        }
+        for (; at != list->second.end(); ++at) {
+            if (SimObject* object = find(*at); object != nullptr && matches(*object)) {
+                return object;
+            }
+        }
+        return nullptr;
+    }
+    // In the order they were added, those waiting to be deleted too. Some may be gone.
     const std::vector<std::int16_t>& personList();
     // The lot's staircases (ObjM instance 2): each staircase number with its pieces' object ids, the
     // steps from the top down, then the top landing, the placeholders and the foot landing. A new
@@ -3449,8 +3483,7 @@ public:
     // The object ids in list order, removed ones too.
     std::vector<std::int16_t> listOrder() const;
 
-    // Like nextAround, but going down: the first match below `id`, then from the highest id down to
-    // `id` itself.
+    // Going down by id, wrapping round to `id` itself.
     template <typename Predicate>
     SimObject* previousAround(std::int16_t id, Predicate matches) {
         auto start = objects_.lower_bound(id);
@@ -3460,20 +3493,6 @@ public:
             }
         }
         for (auto it = objects_.rbegin(); it != objects_.rend() && it->first >= id; ++it) {
-            if (!it->second->removed && matches(*it->second)) {
-                return it->second.get();
-            }
-        }
-        return nullptr;
-    }
-
-    // Like nextAfter, but wraps around to the lowest id and ends with object `id` itself.
-    template <typename Predicate>
-    SimObject* nextAround(std::int16_t id, Predicate matches) {
-        if (SimObject* next = nextAfter(id, matches)) {
-            return next;
-        }
-        for (auto it = objects_.begin(); it != objects_.end() && it->first <= id; ++it) {
             if (!it->second->removed && matches(*it->second)) {
                 return it->second.get();
             }
@@ -3528,6 +3547,7 @@ private:
     WallTiles roomWalls_;
     WallTiles sightWalls_;
     WallTiles snapWalls_;
+    WallTiles stageSides_;
     WallTiles nearWalls_;
     WallTiles loadWalls_;
     RoomMap weatherRegions_;
@@ -3757,6 +3777,7 @@ private:
     ClearSpot clearSpot_;
     RoofOver roofOver_;
     ObjectFootprint objectFootprint_;
+    ObjectFootprint spanningFootprint_;
     ProgressWindows progressWindows_;
     bool loadingLot_ = false;
     ObjectInTheWay objectInTheWay_;
@@ -3784,6 +3805,10 @@ private:
     std::uint32_t addCount_ = 0;
     std::vector<std::int16_t> personList_;
     std::uint32_t personListCount_ = 0;  // addCount_ when personList_ was made
+    // By GUID, in the order they were added.
+    std::unordered_map<std::uint32_t, std::vector<std::int16_t>> typeLists_;
+    void joinTypeList(SimObject& object);
+    void leaveTypeList(const SimObject& object);
     // The game's object list, which Set to Next's general searches walk: each id's next and
     // previous id, with id 0 standing for the list's ends. A loaded object joins the back and a new
     // object the front, as in the game.

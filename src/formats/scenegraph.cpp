@@ -492,22 +492,23 @@ Mesh parseMesh(std::span<const std::uint8_t> data) {
         }
     }
     // The bounding mesh and the joints' hulls (see Mesh::bounds). Each stores its point count, and
-    // only when that isn't 0, its corner count, the points and the corners. A broken end leaves them
-    // unread rather than losing the mesh.
-    if (m.version == 4 && r.remaining() >= 4) {
+    // only when that isn't 0, its corner count, the points and the corners (u32s before version 4). A
+    // broken end leaves them unread rather than losing the mesh.
+    if (r.remaining() >= 4) {
+        const bool wideCorners = m.version < 4;
         auto hull = [&](Mesh::Hull& h) {
             const std::size_t points = count(r, 12);
             if (points == 0) {
                 return;
             }
-            const std::size_t corners = count(r, 2);
+            const std::size_t corners = count(r, wideCorners ? 4 : 2);
             h.points.resize(points * 3);
             for (auto& v : h.points) {
                 v = std::bit_cast<float>(r.u32());
             }
             h.indices.resize(corners);
             for (auto& i : h.indices) {
-                i = r.u16();
+                i = wideCorners ? static_cast<std::uint16_t>(r.u32()) : r.u16();
             }
         };
         try {

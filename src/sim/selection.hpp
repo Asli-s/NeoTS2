@@ -34,6 +34,16 @@ std::int16_t nextSelected(World& world, CodeSource& code, std::span<const std::i
 // selected, so this picks the first Sim of a new household.
 void keepSelection(World& world, CodeSource& code, std::span<std::int16_t> globals);
 
+// Bit 0 of person data 0x9F, on a Sim with object data 0x22 at 0.
+bool keepsPlayGoing(const World& world);
+
+// Motive 11, the sleep state, is not below 0.
+bool anyoneAwake(const World& world);
+
+// The speed before is kept in global 0x12. It speeds up only once, so a speed the player picks
+// meanwhile stays.
+void speedThroughSleep(const World& world, std::span<std::int16_t> globals);
+
 // Whether the queue shows an interaction with this picture: the object type `guid` when it is set,
 // else the object `object`. With neither it leaves the interaction out.
 bool queueShows(const World& world, std::int16_t object, std::uint32_t guid);

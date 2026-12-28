@@ -532,6 +532,7 @@ std::string Game::saveLot(bool writeLot) {
                     return rig && !rig->nodes.empty() ? std::optional(restJoints(*rig)) : std::nullopt;
                 });
         const int buildRecords = putBuildWork(package);
+        ts2::sim::putTileLists(package, lotLife_->simulation().world());
         if (lotContent_) {
             ts2::sim::putCornerHeights(package, *lotContent_);
         }

@@ -65,6 +65,21 @@ void objectFootprintsFollowTheModel() {
     const auto placed = placeFootprint(local, 3.5f, 4.5f, 2);
     CHECK(std::abs(placed[0].x0 - 3.01f) < 1e-4f && std::abs(placed[0].y0 - 4.01f) < 1e-4f && std::abs(placed[0].x1 - 3.115f) < 1e-4f);
 
+    auto wide = lists[0];
+    auto beside = wide.items[0].items[1];
+    beside.name = "(1,-2)";
+    wide.items[0].items.push_back(beside);
+    FootprintShape spanning;
+    spanning.masks = &wide;
+    CHECK(footprintRects(spanning).size() == 1);
+    spanning.allTiles = true;
+    const auto both = footprintRects(spanning);
+    CHECK(both.size() == 2 && std::abs(both[1].x0 - 0.51f) < 1e-4f && std::abs(both[1].y1 - 2.49f) < 1e-4f);
+    spanning.masks = nullptr;
+    spanning.modelBox = RouteRect{-0.9f, -0.7f, 0.9f, 1.2f};
+    const auto whole = footprintRects(spanning);
+    CHECK(whole.size() == 1 && whole[0].x0 == -0.9f && whole[0].y0 == -1.2f && whole[0].x1 == 0.9f && whole[0].y1 == 0.7f);
+
     // A stair piece: a square tile, inset half a tile on one side and a quarter on the other.
     FootprintShape stair;
     stair.square = true;
@@ -227,6 +242,82 @@ void floorRouteItemsFollowTheFloors() {
     const auto pool = floorRouteItems(floors, &heights, &surface, patterns, costs, 0, -1, 3, 2);
     CHECK(has(pool, {2, 1, 3, 2}, 0, 1));
     CHECK(!has(pool, {0, 0, 1, 1}, 0, 4));
+}
+
+void aTileCutByADiagonalWallHasTwoFloors() {
+    using namespace ts2::sim;
+    constexpr std::uint8_t kLow = 1 | 8, kHigh = 2 | 4;  // route low y and low x, high x and high y
+    ts2::array3d::Array3D floors, surface, saved;
+    floors.width = floors.height = saved.width = saved.height = 1;
+    surface.width = surface.height = 1;
+    floors.levels = surface.levels = saved.levels = 2;
+    floors.elementSize = saved.elementSize = 8;
+    surface.elementSize = 4;
+    floors.elements.assign(16, 0);
+    saved.elements.assign(16, 0);
+    surface.elements.assign(8, 1);
+    const auto set = [](ts2::array3d::Array3D& grid, int level, std::uint8_t quarters, std::uint8_t value) {
+        for (std::size_t q = 0; q < 4; ++q) {
+            if (quarters & (1u << q)) grid.elements[static_cast<std::size_t>(level) * 8 + q * 2] = value;
+        }
+    };
+    const std::map<std::uint16_t, ts2::stringmap::Entry> patterns{{1, {"road_asphalt", 1}}, {2, {"deck", 1}}};
+    const std::map<std::string, float> costs{{"road_asphalt", 4.0f}};
+    set(floors, 0, kLow, 1);
+    set(floors, 0, kHigh, 2);
+    const auto items = [&](int level, const RouteRooms& rooms, const ts2::array3d::Array3D* heights = nullptr) {
+        return floorRouteItems(floors, heights, &surface, patterns, costs, level, 0, 1, 1, nullptr, rooms);
+    };
+    const auto cellAt = [](const std::vector<RouteItem>& list, float x, float y) {
+        RouteGrid grid(1, 1);
+        for (const auto& item : list) grid.add(item);
+        return grid.passage(grid.cells()[static_cast<std::size_t>(grid.leafAt(x, y))]);
+    };
+    RoomMap none(saved, 0);
+    const auto whole = items(0, {&none, &none});
+    CHECK(whole.size() == 5 && whole.front().cost == kGroundCost && whole.front().quarters == 15);
+    auto paved = floors;
+    set(paved, 0, 15, 1);
+    CHECK(floorRouteItems(paved, nullptr, &surface, patterns, costs, 0, 0, 1, 1, nullptr, {&none, &none}).front().cost == 4);
+    set(paved, 0, kHigh, 0);
+    CHECK(floorRouteItems(paved, nullptr, &surface, patterns, costs, 0, 0, 1, 1, nullptr, {&none, &none}).front().cost == kGroundCost);
+
+    set(saved, 0, kHigh, 3);
+    const RoomMap halves(saved, 0);
+    for (const RouteRooms& rooms : {RouteRooms{&halves, &none}, RouteRooms{&none, &halves}}) {
+        const auto cut = items(0, rooms);
+        CHECK(std::count_if(cut.begin(), cut.end(), [](const RouteItem& i) { return i.type == 0; }) == 16);
+        CHECK(cellAt(cut, 0.2f, 0.4f).cost == 4 && cellAt(cut, 0.4f, 0.2f).cost == 4);
+        CHECK(cellAt(cut, 0.8f, 0.6f).cost == 1 && cellAt(cut, 0.6f, 0.8f).cost == 1);
+        const auto strips = std::count_if(cut.begin(), cut.end(), [](const RouteItem& i) { return i.type == 2; });
+        CHECK(strips == 12);
+    }
+
+    set(floors, 1, 8, 2);
+    const auto quarter = items(1, {&none, &none});
+    const auto has = [&](RouteRect r, int type) {
+        return std::any_of(quarter.begin(), quarter.end(), [&](const RouteItem& i) { return i.rect == r && i.type == type && i.quarters == 8; });
+    };
+    CHECK(quarter.size() == 4 + 3 + 2 + 2 + 3);
+    CHECK(has({0, 0, 0.125f, 1}, 0) && has({0.125f, 0.125f, 0.25f, 0.875f}, 0) && has({0.25f, 0.25f, 0.375f, 0.75f}, 0) &&
+          has({0.375f, 0.375f, 0.5f, 0.625f}, 0));
+    CHECK(has({0, 0, 0.125f, 0.125f}, 2) && has({0.25f, 0.625f, 0.375f, 0.75f}, 2));
+    set(floors, 1, 8, 0);
+
+    set(floors, 1, kHigh, 2);
+    ts2::array3d::Array3D heights;
+    heights.width = heights.height = heights.levels = 2;
+    heights.elementSize = 4;
+    heights.elements.assign(32, 0);
+    const float up = 1;
+    for (std::size_t corner = 4; corner < 8; ++corner) std::memcpy(&heights.elements[corner * 4], &up, 4);
+    const auto raised = items(0, {&halves, &none}, &heights);
+    CHECK(cellAt(raised, 0.8f, 0.6f).type == 7 && cellAt(raised, 0.6f, 0.8f).type == 7);
+    CHECK(cellAt(raised, 0.05f, 0.4f).type <= 2 && cellAt(raised, 0.4f, 0.05f).type <= 2);
+
+    surface.elements[0] = surface.elements[3] = 0;
+    const auto hole = items(0, {&halves, &none}, &heights);
+    CHECK(std::none_of(hole.begin(), hole.end(), [](const RouteItem& i) { return (i.quarters & kLow) != 0; }));
 }
 
 void objectRouteItemsFollowTheGameRules() {
@@ -853,6 +944,7 @@ void poolLevelsAreRouted() {
     floors.elementSize = 8;
     floors.elements = {1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0};  // a pool floor below, open ground above
     lot.grids.emplace(ts2::content::kFloorGridInstance, floors);
+    lot.floorPatterns[1] = {"pool", 1};
     const RouteWorld world(lot, [](std::uint32_t) { return false; }, [](std::uint32_t) { return std::nullopt; }, {});
     CHECK(world.lowest() == -1 && world.levels() == 2);
     const RouteGrid* pool = world.level(-1);
@@ -866,6 +958,9 @@ void poolLevelsAreRouted() {
     };
     CHECK(floorTile(pool, 1));
     CHECK(floorTile(ground, 1.3f));
+    lot.floorPatterns.clear();
+    const RouteWorld unnamed(lot, [](std::uint32_t) { return false; }, [](std::uint32_t) { return std::nullopt; }, {});
+    CHECK(floorTile(unnamed.level(-1), kGroundCost));
 
     // Without a level below, routing starts at the ground.
     lot.roomGraph->firstLevel = 0;
@@ -1073,6 +1168,40 @@ void sofaSlotsNameTheirWays() {
     if (portals.size() == 2) {
         CHECK(portals[0].from.slot == 2 && portals[0].to.slot == 3 && portals[0].from.seat == seatKey(sofa.id, 0) && portals[0].to.seat == 0);
         CHECK(portals[1].from.slot == 3 && portals[1].to.slot == 2 && portals[1].to.seat == seatKey(sofa.id, 0));
+    }
+}
+
+void doorEndsBelongToTheNearerPart() {
+    using namespace ts2::sim;
+    constexpr std::uint32_t kGuid = 0x50FA0003, kGroup = 0x7F000013;
+    MemoryCodeSource code;
+    std::vector<ts2::slot::Entry> slots(2);
+    for (std::int32_t bone = 0; bone < 2; ++bone) {
+        slots[static_cast<std::size_t>(bone)].type = ts2::slot::kRoutingSlot;
+        slots[static_cast<std::size_t>(bone)].objectFlags = 0x20000;
+        slots[static_cast<std::size_t>(bone)].bone = bone;
+    }
+    code.addObjectType(kGroup, typed(kGuid, 8), slots);
+    code.addStrings(kGroup, 0x90, {"route_door_0_n", "route_door_0_s"});
+    std::vector<ts2::objf::Function> functions(16);
+    functions[15] = {0x1002, 0x1001};
+    code.addFunctions(kGroup, functions);
+    World world;
+    SimObject& lead = world.create(kGroup, typed(kGuid, 8));
+    SimObject& across = world.create(kGroup, typed(kGuid, 8));
+    lead.data[0x13] = across.data[0x13] = lead.id;
+    snapTo(world, lead, SnapTarget{3 * 65536 + 32768, 5 * 65536 + 32768, 1, std::int16_t{2}});
+    snapTo(world, across, SnapTarget{3 * 65536 + 32768, 6 * 65536 + 32768, 1, std::int16_t{2}});
+    world.setModelBones([](std::int16_t, const std::string& name) {
+        ModelBone bone{};
+        bone.x = name == "route_door_0_s" ? 1.0f : 0.0f;
+        return std::optional(bone);
+    });
+    const auto ways = doorPortals(world, code, lead);
+    CHECK(ways.size() == 1);
+    if (ways.size() == 1) {
+        CHECK(ways[0].from.part == lead.id && ways[0].from.slot == 0 && ways[0].from.y == 5.5f);
+        CHECK(ways[0].to.part == across.id && ways[0].to.slot == 1 && ways[0].to.y == 6.5f);
     }
 }
 
@@ -1372,6 +1501,61 @@ void boneSlotGoalsFollowTheJoints() {
     CHECK(walled.size() == 1 && walled[0].score == 100);
 }
 
+void theWayToAGoalCrossesDoorsStagesAndSnow() {
+    using namespace ts2::sim;
+    ts2::slot::Entry slot;
+    slot.type = ts2::slot::kRoutingSlot;
+    slot.objectFlags = 0x20000;
+    slot.bone = 0;
+    SimObject owner;
+    owner.id = 9;
+    owner.x = owner.y = 360448;  // 5.5
+    owner.level = 1;
+    owner.data[1] = 2;
+    const std::optional<ModelBone> joints[] = {ModelBone{0, -1, 0}};
+    const SimObject sim;
+    WallTiles walls, covered, stage;
+    SlotGoalWorld world;
+    world.walls = &walls;
+    world.coveredWalls = &covered;
+    world.stageSides = &stage;
+    RouteRandom random(1);
+    const auto score = [&] {
+        const auto goals = boneSlotGoals(owner, slot, joints, sim, world, random);
+        return goals.empty() ? -1.0f : goals.front().score;
+    };
+    CHECK(score() == 125);
+    world.openSnow = [](int level, float x, float) { return level == 0 && x < 5; };
+    CHECK(score() == 120);
+    world.placing = true;
+    CHECK(score() == 120);
+    world.placing = false;
+    world.openSnow = nullptr;
+
+    stage.add(0, 5, 5, 5, 6);
+    CHECK(score() == -1);
+    world.slotFlags = 1u << 26;
+    CHECK(score() == 115);
+    covered = stage;
+    CHECK(score() == -1);
+    world.slotFlags = 1u << 19;
+    CHECK(score() == 105);
+    world.slotFlags = 0;
+    stage = {};
+    CHECK(score() == -1);
+    world.doorInWall = [](int, int x, int y, std::uint8_t) { return (x == 4 || x == 5) && y == 5; };
+    CHECK(score() == 125);
+
+    world.doorInWall = nullptr;
+    covered = {};
+    owner.x = 5 << 16;
+    covered.add(0, 5, 5, 5, 6);
+    const std::optional<ModelBone> across[] = {ModelBone{0, -1, 0}, ModelBone{0, 1, 0}};
+    CHECK(boneSlotGoals(owner, slot, across, sim, world, random).size() == 2);
+    world.onFence = [](std::int16_t id, int level, float x, float y) { return id == 9 && level == 0 && x == 5 && y == 5.5f; };
+    CHECK(boneSlotGoals(owner, slot, across, sim, world, random).size() == 2);
+}
+
 // A clicked spot closer than 0.45 tiles to a wall of its tile moves to just past 0.45 from it: along
 // an edge straight away from it, across the tile along the wall's direction. A spot clear of walls
 // and one off the lot stay where they are.
@@ -1491,8 +1675,119 @@ void idleSpotIgnoresSimsOnTheirWay() {
 
     other.thread.frames.clear();
     CHECK(!okToIdleHere(world, idle));
+    idle.thread.frames.push_back(routeFrame);
+    idle.walking = walk;
+    CHECK(okToIdleHere(world, idle));
+    idle.walking.reset();
+    idle.routeEndedMs = world.clockMs();
+    world.advanceClock(1400);
+    CHECK(okToIdleHere(world, idle));
+    world.advanceClock(200);
+    CHECK(!okToIdleHere(world, idle));
     other.x = 406323;  // 6.2, too far to count
     CHECK(okToIdleHere(world, idle));
+}
+
+void petsLeaveAndArriveAlongEighthsOfATurn() {
+    using namespace ts2::sim;
+    RouteGrid grid(12, 12);
+    grid.add({{0, 0, 12, 12}, 1, 0, RouteItemKind::Floor, true, 0});
+    const RouteLinks links = RouteLinks::build(grid);
+    const RouteStart start[] = {{2, 2}};
+    const RouteGoal goal[] = {{9, 4, 1}};
+    const auto plan = [&](std::optional<float> petFacing) {
+        RouteRandom jitter(5), heuristic(6);
+        return planRoute(grid, links, start, goal, 9, 4, {}, jitter, heuristic, {}, {}, petFacing);
+    };
+    const auto person = plan(std::nullopt), pet = plan(0.0f);
+    CHECK(person && pet && person->walk.size() > 2 && pet->walk.size() > 2);
+    if (!person || !pet || person->walk.size() < 3 || pet->walk.size() < 3) {
+        return;
+    }
+    const auto slope = [](const RouteWaypoint& a, const RouteWaypoint& b) { return std::atan2(b.y - a.y, b.x - a.x); };
+    const auto& p = person->walk;
+    const auto& q = pet->walk;
+    CHECK(slope(q[0], q[1]) < slope(p[0], p[1]) - 0.01f);
+    CHECK(slope(q[q.size() - 2], q.back()) < slope(p[p.size() - 2], p.back()) - 0.03f);
+    CHECK(q.front().x == 2 && q.front().y == 2 && q.back().x == 9 && q.back().y == 4);
+}
+
+void grownPetsNeedRoomBehindToIdle() {
+    using namespace ts2::sim;
+    World world;
+    SimObject& idle = world.create(kObjectGroup, typed(0x51515151, kPersonType));
+    idle.x = idle.y = 5 * 65536 + 32768;
+    idle.level = 1;
+    idle.data[1] = 6;  // facing -x
+    idle.personData[0x3A] = 32;
+    WallTiles walls;
+    walls.add(0, 7, 5, 7, 6);
+    world.setWalls(walls);
+    CHECK(okToIdleHere(world, idle) && okToIdleHere(world, idle, true));
+    idle.personData[0xBA] = 1;
+    CHECK(okToIdleHere(world, idle) && okToIdleHere(world, idle, true));
+    idle.x = 6 * 65536 + 19661;  // 6.3
+    CHECK(!okToIdleHere(world, idle) && !okToIdleHere(world, idle, true));
+    idle.data[1] = 2;
+    CHECK(okToIdleHere(world, idle));
+    idle.data[1] = 6;
+    idle.personData[0x3A] = 18;
+    CHECK(okToIdleHere(world, idle) && okToIdleHere(world, idle, true));
+    idle.personData[0x3A] = 32;
+    idle.personData[0xBA] = 3;
+    CHECK(okToIdleHere(world, idle) && !okToIdleHere(world, idle, true));
+    idle.x = 6 * 65536 + 6554;  // 6.1
+    CHECK(okToIdleHere(world, idle) && okToIdleHere(world, idle, true));
+    idle.x = 6 * 65536 + 52429;  // 6.8
+    idle.personData[0xBA] = 0;
+    CHECK(!okToIdleHere(world, idle) && okToIdleHere(world, idle, true));
+}
+
+void aTakenSpotIsNotOkToIdleAt() {
+    using namespace ts2::sim;
+    World world;
+    SimObject& idle = world.create(kObjectGroup, typed(0x51515151, kPersonType));
+    idle.x = idle.y = 5 * 65536 + 32768;
+    idle.level = 1;
+    bool taken = true;
+    world.setIdleSpotTaken([&](const SimObject& sim) { return taken && sim.id == idle.id; });
+    CHECK(!okToIdleHere(world, idle) && !okToIdleHere(world, idle, true));
+    taken = false;
+    CHECK(okToIdleHere(world, idle) && okToIdleHere(world, idle, true));
+    taken = true;
+    idle.routeEndedMs = world.clockMs();
+    CHECK(okToIdleHere(world, idle));
+
+    idle.data[1] = 2;
+    CHECK(!grownPetRear(idle));
+    idle.personData[0x3A] = 32;
+    idle.personData[0xBA] = 1;
+    const auto rear = grownPetRear(idle);
+    CHECK(rear && std::fabs((*rear)[0] - 5.0f) < 1e-4f && std::fabs((*rear)[1] - 5.5f) < 1e-4f);
+}
+
+void aSimAtAGoalHasNowhereToGo() {
+    using namespace ts2::sim;
+    SimObject sim;
+    sim.x = 3 << 16;
+    sim.y = (5 << 16) + 0x8000;
+    std::vector<RouteGoal> goals(3);
+    goals[0].score = 100;
+    goals[1].x = 3;
+    goals[1].y = 5.5f;
+    goals[1].score = 99.5f;
+    goals[2].score = 20;
+    goals[2].object = 77;
+    auto at = goalAlreadyAt(goals, sim);
+    CHECK(at && at->goal == 1 && !at->seated);
+    goals[1].score = 98;
+    CHECK(!goalAlreadyAt(goals, sim) && !goalAlreadyAt({}, sim));
+    sim.data[2] = 77;
+    at = goalAlreadyAt(goals, sim);
+    CHECK(at && at->goal == 2 && at->seated);
+    sim.data[2] = 78;
+    goals[1].score = 100;
+    CHECK(!goalAlreadyAt(goals, sim));
 }
 
 // A slot that isn't a bone slot is swept around its owner: one goal per allowed direction at the
@@ -2358,13 +2653,17 @@ void walksBegunSoonStartByTheLastWalk() {
     CHECK(s.ms == 10097 && s.carriesFoot);
     s = walkStart(10005, fadeOut, std::numeric_limits<double>::quiet_NaN(), false);
     CHECK(s.ms == 10005 && !s.carriesFoot);
-    // Short: some length, 0.75 at most, ending within 0.5 of the start.
     using P = std::vector<std::pair<float, float>>;
-    CHECK(ts2::sim::isShortWalk(P{{1.0f, 1.0f}, {1.4f, 1.0f}}, 1, 1));
-    CHECK(ts2::sim::isShortWalk(P{{1.0f, 1.0f}, {1.3f, 1.0f}, {1.3f, 1.3f}}, 1, 1));
-    CHECK(!ts2::sim::isShortWalk(P{{1.0f, 1.0f}, {1.6f, 1.0f}}, 1, 1));
-    CHECK(!ts2::sim::isShortWalk(P{{1.0f, 1.0f}, {1.4f, 1.0f}, {1.4f, 1.4f}}, 1, 1));
-    CHECK(!ts2::sim::isShortWalk(P{{1.0f, 1.0f}, {1.0f, 1.0f}}, 1, 1) && !ts2::sim::isShortWalk(P{{1.0f, 1.0f}}, 1, 1));
+    const auto isShort = [](const P& points, float endFacing = 0, bool hasSteps = true) {
+        return ts2::sim::routeShape(points, 0, endFacing, hasSteps).straight;
+    };
+    CHECK(isShort(P{{1.0f, 1.0f}, {1.4f, 1.0f}}));
+    CHECK(isShort(P{{1.0f, 1.0f}, {1.3f, 1.0f}, {1.3f, 1.3f}}));
+    CHECK(!isShort(P{{1.0f, 1.0f}, {1.6f, 1.0f}}));
+    CHECK(!isShort(P{{1.0f, 1.0f}, {1.4f, 1.0f}, {1.4f, 1.4f}}));
+    CHECK(!isShort(P{{1.0f, 1.0f}, {1.0f, 1.0f}}) && !isShort(P{{1.0f, 1.0f}}));
+    const P quarter{{1.0f, 1.0f}, {1.2f, 1.0f}};
+    CHECK(isShort(quarter) && !isShort(quarter, 0, false) && !isShort(quarter, 1.5707963f));
 }
 
 // A turning stop takes the clips turning that way on that foot, else the other foot's turning the
@@ -2673,6 +2972,7 @@ std::vector<Test> routePlanningTests() {
     return {
         {"the route grid splits along items and passes by their types", routeGridSplitsAndPasses},
         {"floor route items follow the floors", floorRouteItemsFollowTheFloors},
+        {"a tile cut by a diagonal wall has two floors", aTileCutByADiagonalWallHasTwoFloors},
         {"post route items use the post footprint", postRouteItemsUseThePostFootprint},
         {"object footprints follow the model", objectFootprintsFollowTheModel},
         {"object route items follow the game rules", objectRouteItemsFollowTheGameRules},
@@ -2701,16 +3001,22 @@ std::vector<Test> routePlanningTests() {
         {"portals link to other objects", portalsLinkToOtherObjects},
         {"seats are reached over portals", seatsAreReachedOverPortals},
         {"sofa slots name their ways", sofaSlotsNameTheirWays},
+        {"door ends belong to the nearer part", doorEndsBelongToTheNearerPart},
         {"apartment neighbors get out of a door", apartmentNeighborsGetOutOfADoor},
         {"things stepped over have a portal", thingsSteppedOverHaveAPortal},
         {"route search goes through doors", routeSearchGoesThroughDoors},
         {"bone slot goals follow the joints", boneSlotGoalsFollowTheJoints},
+        {"the way to a goal crosses doors, stages and snow", theWayToAGoalCrossesDoorsStagesAndSnow},
         {"ground clicks stay clear of walls", groundClicksStayClearOfWalls},
         {"clicks move out of footprints", clicksMoveOutOfFootprints},
         {"ground clicks are cleared and tested", groundClicksAreClearedAndTested},
         {"beach points follow the bands", beachPointsFollowTheBands},
         {"drawn height is taken when placed", drawnHeightIsTakenWhenPlaced},
         {"idle spot ignores Sims on their way", idleSpotIgnoresSimsOnTheirWay},
+        {"pets leave and arrive along eighths of a turn", petsLeaveAndArriveAlongEighthsOfATurn},
+        {"grown pets need room behind to idle", grownPetsNeedRoomBehindToIdle},
+        {"a taken spot is not ok to idle at", aTakenSpotIsNotOkToIdleAt},
+        {"a Sim at a goal has nowhere to go", aSimAtAGoalHasNowhereToGo},
         {"swept slot goals circle the owner", sweptSlotGoalsCircleTheOwner},
         {"swept slot goals offer seats", sweptSlotGoalsOfferSeats},
         {"slot goals measure from the container's slot", slotGoalsMeasureFromTheContainersSlot},

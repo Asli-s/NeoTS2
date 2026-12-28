@@ -47,6 +47,13 @@ struct Seat {
     std::vector<SeatSlot> slots;  // its routing slots, in order
 };
 
+// A seat goal counts whatever its score, a spot to stand on only within 1 of the best.
+struct GoalAlreadyAt {
+    std::size_t goal = 0;
+    bool seated = false;
+};
+std::optional<GoalAlreadyAt> goalAlreadyAt(std::span<const RouteGoal> goals, const SimObject& sim);
+
 // How a goal spot is kept clear of objects:
 // - Square: the Sim's 0.2-tile square, snapped as footprints are, overlaps no footprint (seat and
 //   bone-slot goals, and sweeps no wider than a quarter tile).
@@ -57,6 +64,13 @@ enum class GoalFit { Square, Clearance, Point };
 // What the goal score reads from around the slot's owner.
 struct SlotGoalWorld {
     const WallTiles* walls = nullptr;
+    // `walls` when null.
+    const WallTiles* coveredWalls = nullptr;
+    const WallTiles* stageSides = nullptr;
+    std::function<bool(int level, int x, int y, std::uint8_t side)> doorInWall;
+    // Whether `owner` is an object on a fence (data 0x2A bit 0x2000) at exactly (x, y).
+    std::function<bool(std::int16_t owner, int level, float x, float y)> onFence;
+    std::function<bool(int level, float x, float y)> openSnow;
     // Whether a door stands on tile (x, y) of `level` (object coordinates, 0 = the ground storey).
     std::function<bool(int level, int x, int y)> doorOnTile;
     // The route grid's floor cost under (x, y) on `level` (object coordinates): 1 indoors, more on the
@@ -83,7 +97,7 @@ struct SlotGoalWorld {
     // The slot's routing flags, which its seats' slots are tested by too.
     std::uint32_t slotFlags = 0;
     // Set when the goals are spots for placing an object (Find Location For): the game then skips the
-    // wall, near-wall, door and height tests, leaving only canStand.
+    // wall, near-wall, door and height tests, leaving the room, canStand and the snow.
     bool placing = false;
     // Person data 0x44 bit 0x04. A wall or a stage's side across the way then costs 10.
     bool throughWalls = false;

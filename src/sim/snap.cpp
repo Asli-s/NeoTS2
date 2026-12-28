@@ -132,10 +132,8 @@ bool inLot(const World& world, float x, float y, bool withFarEdge = false) {
     return onLot(x, y) && x < width && y < height;
 }
 
-// Whether a door stands in the wall piece on side `side` of tile (x, y) on `level` (1 = ground): a
-// part of a door (OBJD type 8) on that tile and a part of the same door on the tile across the
-// piece. Every door is a multi-tile object with a part on each side of its wall, so a diagonal
-// piece, whose two sides are the same tile, has none.
+} // namespace
+
 bool doorInPiece(const World& world, int x, int y, std::int32_t level, std::uint8_t side) {
     constexpr std::uint16_t kDoorType = 8;
     constexpr std::size_t kLeadField = 0x13;
@@ -155,6 +153,8 @@ bool doorInPiece(const World& world, int x, int y, std::int32_t level, std::uint
     });
     return door != nullptr;
 }
+
+namespace {
 
 // Whether the point (x, y) in tiles on `level` (1 = ground) is within Snap's 0.3 tiles of a wall
 // piece of its own tile (see snapRefusal).
@@ -210,10 +210,12 @@ SnapRefusal snapRefusal(const World& world, const SimObject& object, const SnapT
     }
     // The game tests walls only for a move that changes both x and y, so a straight move along a
     // tile row passes. Only walls and fences with a covering count, so a stage's edges don't stop
-    // a Sim stepping off its stairs.
+    // a Sim stepping off its stairs. A piece with a door in it lets the move through. Of several
+    // pieces crossed the game asks about one, and which is not known yet, so here all need a door.
     const bool slants = object.x != target.x && object.y != target.y;
     if (target.checkWalls && slants && object.level == target.level && onLot(fromX, fromY) &&
-        wallCrosses(world.snapWalls(), object.level - 1, fromX, fromY, toX, toY)) {
+        wallCrosses(world.snapWalls(), object.level - 1, fromX, fromY, toX, toY,
+                    [&](int x, int y, WallTiles::Side side) { return !doorInPiece(world, x, y, object.level, side); })) {
         return SnapRefusal::WallInTheWay;
     }
     return SnapRefusal::None;

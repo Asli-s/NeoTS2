@@ -313,17 +313,24 @@ void Execution::releaseWait(RouteBlock& block) {
     block.waitInteraction = 0;
 }
 
+void Execution::releaseWalk(Walking& walk) {
+    releaseWait(walk.block);
+    if (walk.outerBlock) {
+        releaseWait(*walk.outerBlock);
+    }
+    dropEyeAttractor(world(), walk.eyeAttractor);
+}
+
 void Execution::dropWalk(SimObject& sim) {
     if (sim.walking) {
-        releaseWait(sim.walking->block);
-        if (sim.walking->outerBlock) {
-            releaseWait(*sim.walking->outerBlock);
-        }
-        dropEyeAttractor(world(), sim.walking->eyeAttractor);
+        releaseWalk(*sim.walking);
         sim.personData[kRouteStartSlotPersonData] = -1;
         sim.personData[kRouteStartObjectPersonData] = 0;
         auto outer = std::move(sim.walking->outer);
         sim.walking = std::move(outer);
+        if (!sim.walking) {
+            sim.routeEndedMs = world().clockMs();
+        }
     }
 }
 
@@ -352,8 +359,9 @@ void Execution::endAside(Walking& walk) {
 }
 
 // My route fails with `reason` (person data 0x3E). On my only route "CT - Route Failure Feedback"
-// (global 0x018E) runs first, given the reason, the blocker or object and 1, 1, unless the route's
-// flags turn it off. A nested route's failure shows none. The walk is over either way: a route the
+// (global 0x018E) runs first with the object the route goes to as stack object, given the reason, the
+// blocker or object and 1, 1, unless the route's flags turn it off. A nested route's failure shows
+// none, and neither does one whose object is gone. The walk is over either way: a route the
 // feedback tree starts (it may walk me to a door that blocked me) is nested in this one.
 Execution::BlockedStep Execution::routeFailed(SimObject& sim, Walking& walk, std::int16_t reason, std::int16_t object) {
     // A step-aside is quiet: when it fails it shows no feedback and leaves my route result as it is,
@@ -363,9 +371,9 @@ Execution::BlockedStep Execution::routeFailed(SimObject& sim, Walking& walk, std
         return {true, {}};
     }
     sim.personData[kRouteResultPersonData] = reason;
-    if (!walk.nested && walk.feedback) {
+    if (!walk.nested && walk.feedback && world().find(walk.slotOwner) != nullptr) {
         const std::int16_t args[] = {reason, object, 1, 1};
-        if (auto step = blockedTree(walk, RouteBlock::Step::Feedback, kGlobalGroup, kFailureFeedbackTree, sim.id, args)) {
+        if (auto step = blockedTree(walk, RouteBlock::Step::Feedback, kGlobalGroup, kFailureFeedbackTree, walk.slotOwner, args)) {
             sim.postRoute = PostRouteWait{walk.frame, walk.group, walk.tree, walk.pc, std::nullopt, true};
             dropWalk(sim);
             return {false, std::move(*step)};
@@ -418,7 +426,7 @@ bool Execution::queueMove(SimObject& sim, SimObject& made, std::int16_t priority
     queued.lineFlags = move->flags;
     queued.attenuationCode = move->attenuationCode;
     queued.lineAttenuation = move->attenuation;
-    queueInteraction(sim, queued);
+    queueLast(sim, queued);
     return true;
 }
 

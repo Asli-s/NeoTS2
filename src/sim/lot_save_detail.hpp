@@ -150,6 +150,8 @@ struct SaveState {
     // An animation of one of the lot's Sims, for an object whose record holds none to build from.
     const cobject::Animation* anyAnimation = nullptr;
     std::optional<LotValueParts> lotValue;
+    std::optional<simi::Budget> householdBudget;
+    std::int64_t lotTicks = 0;
     ClipHandles clipHandles;
     LotSaveCounts counts;
 };
@@ -192,6 +194,10 @@ std::optional<std::vector<xobj::StackFrame>> stackOf(const xobj::SavedObject& lo
 // way to name it either. Needs `save.types`.
 void addNewObjects(SaveState& save);
 
+// Gives each Animate Sim that waits for its clip that clip's saved handle. The game would wait without end
+// for a handle no clip has, so the others get 0.
+void nameAwaitedClips(SaveState& save);
+
 // Writes each Sim's routing aggregate with its route in progress and pause as they are now, and the
 // other values as loaded. A Sim whose stack stays as loaded keeps its aggregate as loaded.
 void writeRoutingAggregates(SaveState& save);
@@ -207,8 +213,7 @@ void buildPendingArchives(SaveState& save);
 // takes the next number of the counter the game numbers interactions by, `counters.lastNumber`. One with
 // nothing running gets the blank interaction, and one with no sub-queue interaction running gets
 // none, as the game writes them. Nested ones waiting go to the sub-queue, the others to the queue.
-// The interrupted interaction, which the engine does not keep, stays only while the Sim still runs
-// the one it was loaded running, and is blank otherwise. A blank keeps the id the Sim gave it, and
+// Without an interrupted interaction a blank goes in its place. A blank keeps the id the Sim gave it, and
 // one the save makes takes the next of `counters.lastLinkId`.
 void saveQueue(xobj::PersonState& state, const SimObject& sim, SaveCounters& counters, const AutonomyTunings& tunings);
 

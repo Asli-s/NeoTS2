@@ -3,6 +3,7 @@
 #include "formats/binary_reader.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <utility>
 #include <stdexcept>
@@ -134,6 +135,8 @@ std::int32_t collegeLotValue(std::int32_t value, std::uint8_t lotType, const fcn
 namespace {
 
 constexpr std::uint32_t kMagic = 0x53494D49;  // "IMIS" in the file
+constexpr std::size_t kBudgetAt = 20;          // past the five values
+constexpr std::uint32_t kBudgetBlockVersion = 2;
 
 void putU32(std::vector<std::uint8_t>& out, std::uint32_t value) {
     for (int shift = 0; shift < 32; shift += 8) {
@@ -201,6 +204,44 @@ std::optional<Record> readRecord(std::span<const std::uint8_t> data) {
     } catch (const std::runtime_error&) {
         return std::nullopt;
     }
+}
+
+void Budget::add(std::int32_t category, std::int32_t amount) {
+    if (category >= 0 && static_cast<std::size_t>(category) < kCategories) {
+        std::int32_t& booked = amounts[0][static_cast<std::size_t>(category)];
+        booked = static_cast<std::int32_t>(static_cast<std::uint32_t>(booked) + static_cast<std::uint32_t>(amount));
+    }
+}
+
+// BUGFIX: the original loses the day that just ended and leaves the days before it all the same.
+void Budget::startDay() {
+    std::copy_backward(amounts.begin(), amounts.end() - 1, amounts.end());
+    amounts[0].fill(0);
+}
+
+Budget budgetOf(const Record& record) {
+    BinaryReader r(std::span<const std::uint8_t>(record.rest).subspan(kBudgetAt));
+    Budget budget;
+    for (auto& day : budget.amounts) {
+        r.u32();  // the block's version
+        for (std::int32_t& amount : day) {
+            amount = r.i32();
+        }
+    }
+    return budget;
+}
+
+void setBudget(Record& record, const Budget& budget) {
+    std::vector<std::uint8_t> out;
+    out.reserve(record.rest.size() - kBudgetAt);
+    for (const auto& day : budget.amounts) {
+        putU32(out, kBudgetBlockVersion);
+        for (const std::int32_t amount : day) {
+            putU32(out, static_cast<std::uint32_t>(amount));
+        }
+    }
+    static_assert(kBudgetAt + Budget::kDays * (1 + Budget::kCategories) * 4 == std::tuple_size_v<decltype(Record::rest)>);
+    std::copy(out.begin(), out.end(), record.rest.begin() + kBudgetAt);
 }
 
 std::vector<std::uint8_t> writeRecord(const Record& record) {

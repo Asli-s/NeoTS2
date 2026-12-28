@@ -3077,10 +3077,17 @@ void businessBooksTheDay() {
     ts2::sim::countBusinessHour(world, globals, false);
     CHECK(ts2::sim::funds(globals) == 850);
     const ts2::business::Business* home = world.business(12);
+    CHECK(!world.householdBudget);
     CHECK(home->periods.back().amount(3) == 100 && home->periods.back().amount(2) == -50 && home->periods.back().hours == 1);
     // The hour that ends at midnight belongs to the day it ends.
     ts2::sim::countBusinessHour(world, globals, true);
     CHECK(home->periods.size() == 2 && home->periods[0].hours == 2 && home->periods[1].hours == 0);
+    globals[ts2::sim::global::kGameEdition] = 0;
+    world.householdBudget.emplace();
+    ts2::sim::spendFunds(&world, globals, 3, 40);
+    ts2::sim::spendFunds(&world, globals, 3, -10);
+    CHECK(world.householdBudget->amounts[0][3] == 30 && home->periods.back().amount(3) == 0);
+    globals[ts2::sim::global::kGameEdition] = 8;
 
     // On the shop's lot, owned by the trip's household or by someone else.
     world.setLotNumber(5);

@@ -1088,6 +1088,7 @@ void Game::runLotLife(std::uint64_t now) {
                                                                        : SimMode::Live);
     lotLife_->setSummerLooks(lotUi_.buyOrBuild());
     lotLife_->setLot(lotContent_);
+    lotLife_->speedThroughSleep();
     lotLife_->update(std::min(100.0, static_cast<double>(now - lastFrame_) / 1e6), lot_);
     // A carried door or window already cuts the wall.
     const bool carrying = buyHand_.carrying();

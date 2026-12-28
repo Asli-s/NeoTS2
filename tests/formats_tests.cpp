@@ -3041,6 +3041,20 @@ void simulatorStateRecordsWriteBack() {
     if (!record) {
         return;
     }
+    ts2::simi::Budget budget = ts2::simi::budgetOf(*record);
+    auto kept = *record;
+    ts2::simi::setBudget(kept, budget);
+    CHECK(ts2::simi::writeRecord(kept) == bytes);
+    budget.amounts = {};
+    budget.amounts[0][3] = 7;
+    budget.amounts[5][3] = 1;
+    budget.startDay();
+    budget.add(9, -5);
+    budget.add(10, 5);
+    ts2::simi::setBudget(kept, budget);
+    const auto budgeted = ts2::simi::writeRecord(kept);
+    CHECK(budgeted.size() == bytes.size() && budgeted[0xEA] == 2 && budgeted[0xEE + 9 * 4] == 0xFB);
+    CHECK(budgeted[0xEA + 44 + 4 + 3 * 4] == 7 && ts2::simi::budgetOf(kept) == budget && budget.amounts[5][3] == 0);
     CHECK(record->tickRandomState == 0xBC598883 && record->otherRandomState == 0x4EE46106);
     const ts2::simi::SimulatorState state = ts2::simi::parse(bytes);
     CHECK(state.randomState == record->tickRandomState);

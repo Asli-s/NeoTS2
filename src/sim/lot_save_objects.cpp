@@ -1,6 +1,7 @@
 #include "sim/lot_save_detail.hpp"
 #include "diag/log.hpp"
 #include "sim/stored_objects.hpp"
+#include "sim/vm_execution.hpp"
 #include "formats/lot_records.hpp"
 #include "formats/hash.hpp"
 #include "formats/object_archive.hpp"
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -126,6 +128,40 @@ void putResource(dbpf::PackageImage& package, const dbpf::ResourceKey& key, std:
         package.resources.push_back(dbpf::storeResource(key, body));
         package.dataOrder.push_back(package.resources.size() - 1);
     }
+}
+
+bool isSimClipHandle(std::int32_t value) { return (static_cast<std::uint32_t>(value) & 0xE0000000) == 0x40000000; }
+
+std::optional<std::size_t> frameAwaitingClip(const SimObject& sim) {
+    if (!sim.animation || sim.animation->frame >= sim.thread.frames.size()) {
+        return std::nullopt;
+    }
+    const PlayingAnimation& clip = *sim.animation;
+    const Frame& frame = sim.thread.frames[clip.frame];
+    const bool waits = frame.group == clip.group && frame.instance == clip.tree && frame.pc == clip.pc && frame.code != nullptr &&
+                       frame.pc < frame.code->instructions.size() && frame.code->instructions[frame.pc].opcode == vm_detail::kAnimateSimOpcode;
+    return waits ? std::optional(clip.frame) : std::nullopt;
+}
+
+bool sameClip(const std::string& a, const std::string& b) {
+    return std::ranges::equal(a, b, [](char x, char y) {
+        return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+    });
+}
+
+std::int32_t savedClipHandle(const dbpf::StoredResource& scene, const std::string& name) {
+    const auto record = cobject::readRecord(bodyOf(scene));
+    if (!record) {
+        return 0;
+    }
+    for (const cobject::Animation& a : record->animatable.animations) {
+        const auto handle = static_cast<std::int32_t>(a.request.flags);
+        if (a.kind == cobject::Animation::Kind::Clip && a.instance.state == 1 && a.request.type.starts_with("si") && isSimClipHandle(handle) &&
+            sameClip(a.request.name, name)) {
+            return handle;
+        }
+    }
+    return 0;
 }
 
 std::optional<cobject::Record> otherLotSimScene(const std::vector<std::filesystem::path>& lots) {
@@ -448,6 +484,10 @@ std::optional<std::vector<xobj::StackFrame>> stackOf(const xobj::SavedObject& lo
         // The game's saves mark a routing primitive with a saved route as waiting.
         const bool routes = object.walking ? object.walking->frame == at && routeInProgress(object) : frame.resumedRoute.has_value();
         out.value3 = frame.idleStarted || routes ? 1 : 0;
+        // Until its script runs, a loaded Sim waits for the clip it was saved with.
+        if (continues && object.resumedClip && was[at].node == frame.pc && isSimClipHandle(was[at].value3)) {
+            out.value3 = was[at].value3;
+        }
         frames.push_back(std::move(out));
     }
     return frames;
@@ -832,6 +872,42 @@ void buildPendingArchives(SaveState& save) {
         } catch (const std::exception&) {
         }
         ++save.counts.archivesLeftOut;
+    }
+}
+
+void nameAwaitedClips(SaveState& save) {
+    std::unordered_map<std::uint32_t, const dbpf::StoredResource*> scenes;
+    for (const dbpf::StoredResource& resource : save.package.resources) {
+        if (resource.key.type == types::kSceneObject) {
+            scenes.emplace(resource.key.instance, &resource);
+        }
+    }
+    for (dbpf::StoredResource& resource : save.package.resources) {
+        const auto id = static_cast<std::int32_t>(resource.key.instance);
+        if (resource.key.type != types::kSavedPerson || !save.done.contains(id) || save.keptStacks.contains(id)) {
+            continue;
+        }
+        const SimObject* sim = save.world.find(static_cast<std::int16_t>(id));
+        const auto awaiting = sim != nullptr ? frameAwaitingClip(*sim) : std::nullopt;
+        if (sim == nullptr || (!awaiting && !sim->resumedClip)) {
+            continue;
+        }
+        const auto scene = scenes.find(resource.key.instance);
+        const std::int32_t handle = scene != scenes.end() ? savedClipHandle(*scene->second, awaiting ? sim->animation->name : sim->resumedClip->name) : 0;
+        xobj::SavedObject record = xobj::parse(bodyOf(resource), xobj::kWrittenVersion, xobj::RecordKind::Person);
+        if (!record.tail) {
+            continue;
+        }
+        for (std::size_t at = 0; at < record.tail->stack.size(); ++at) {
+            std::int32_t& value = record.tail->stack[at].value3;
+            if (awaiting == at) {
+                value = handle;
+            } else if (isSimClipHandle(value)) {
+                // The lowest bit only says whether the clip is mirrored.
+                value = ((value ^ handle) & ~1) == 0 ? handle : 0;
+            }
+        }
+        resource = dbpf::storeResource(resource.key, xobj::write(record, xobj::RecordKind::Person));
     }
 }
 

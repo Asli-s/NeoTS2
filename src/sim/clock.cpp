@@ -27,6 +27,26 @@ TimeOfDay timeOfDay(int hour) {
     return TimeOfDay::Night;
 }
 
+void setSpeed(std::span<std::int16_t> g, std::int16_t speed) {
+    if (g.size() <= global::kHeldSpeed) {
+        return;
+    }
+    g[global::kSpeed] = speed;
+    if (g[global::kHeldSpeed] >= 0) {
+        g[global::kHeldSpeed] = speed;
+    }
+}
+
+void checkHeldSpeed(std::span<std::int16_t> g) {
+    if (g.size() <= global::kHeldSpeed) {
+        return;
+    }
+    std::int16_t& held = g[global::kHeldSpeed];
+    if (held < static_cast<std::int16_t>(Speed::Normal) || held > static_cast<std::int16_t>(Speed::Ultra)) {
+        held = -1;
+    }
+}
+
 void setClock(std::span<std::int16_t> g, int hour, int minute, int dayOfWeek, int dayOfMonth, int month, int year) {
     if (g.size() <= global::kDayOfWeek) {
         return;

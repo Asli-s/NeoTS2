@@ -62,7 +62,8 @@ bool isStairOrPortal(CodeSource& code, const SimObject& object);
 std::vector<StairPortal> stairPortals(const World& world, CodeSource& code);
 
 // The ways through a door (OBJD type 8) whose lead part is `lead`, paired from its parts' slots as a
-// stair's are. A door's two ends stand either side of its wall.
+// stair's are, but each end belongs to the part nearest to its slot. A door's two ends stand either
+// side of its wall.
 std::vector<StairPortal> doorPortals(const World& world, CodeSource& code, const SimObject& lead);
 
 // Whether an object is an apartment door: a door (object data 0x3B, its category, is 0x1A) whose

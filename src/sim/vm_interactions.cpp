@@ -467,10 +467,28 @@ void Execution::dropLessUrgent(SimObject& sim, bool nested, std::int16_t priorit
         noteNextQueued(sim);
     }
     for (QueuedInteraction& removed : dropped) {
-        dropLinked(removed, &sim);
-        if (SimObject* object = world().find(removed.object)) {
-            queueSkipped(sim, *object);
+        try {
+            dropLinked(removed, &sim);
+            if (SimObject* object = world().find(removed.object)) {
+                queueSkipped(sim, *object);
+            }
+        } catch (const Stop& stop) {
+            stopped = stop;
         }
+    }
+    if (stopped) {
+        throw *stopped;
+    }
+}
+
+void Execution::queueLast(SimObject& sim, const QueuedInteraction& interaction) {
+    dropLessUrgent(sim, interaction.nested, interaction.priority);
+    sim.queue.push_back(interaction);
+    sim.queue.back().id = ++sim.nextInteractionId;
+    if (interaction.nested) {
+        noteSubQueue(sim);
+    } else {
+        noteNextQueued(sim);
     }
 }
 
@@ -685,7 +703,6 @@ void Execution::runPushedAtOnce(SimObject& sim, const SimObject& object, const Q
     sim.personData[kPriorityPersonData] = pushed.priority;
     sim.personData[kInteractionAutonomousPersonData] = pushed.autonomous ? 1 : 0;
     if (sim.running) {
-        sim.running->autonomous = pushed.autonomous;
         sim.running->markedAutonomous = pushed.markedAutonomous;
     }
     const RunResult r = onMe ? runOnMe(pushed.group, pushed.action, object.id, pushed.args)
@@ -710,6 +727,15 @@ static bool birthAlreadyWaiting(const SimObject& sim, const SimObject& object, s
     constexpr std::int16_t kGiveBirth = 4;
     return object.group == kPregnancyController && index == kGiveBirth &&
            std::any_of(sim.queue.begin(), sim.queue.end(), [&](const QueuedInteraction& q) { return q.object == object.id && q.index == kGiveBirth; });
+}
+
+// BUGFIX: "Interaction - Appreciate" sends a Sim on to the next art piece without looking whether the
+// piece has that line, as "Sculpture - Tree Rings" doesn't. In the original this is an error that
+// resets the Sim. Here the push is false and the Sim just stops.
+static bool sendsToNextArtPiece(const Frame& f) {
+    constexpr std::uint32_t kArtTrees = 0x7F18E0F0;
+    constexpr std::uint16_t kAppreciate = 0x201D;
+    return f.group == kArtTrees && f.instance == kAppreciate;
 }
 
 // Push Interaction: adds interaction N of an object's interaction table to the stack object's
@@ -759,10 +785,13 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
                                : fromAutonomy ? self.data[kTreeTableEntryField]
                                               : static_cast<std::int16_t>(o[0]);
     const auto table = interactionsOf(code_, *object).table;
+    const ttab::Interaction* found = table != nullptr && index >= 0 ? ttab::find(*table, static_cast<std::uint32_t>(index)) : nullptr;
+    if (found == nullptr && sendsToNextArtPiece(f)) {
+        return false;
+    }
     if (table == nullptr) {
         throw Stop{Outcome::Error, "tree table not found", hex(object->group, 8)};
     }
-    const ttab::Interaction* found = index >= 0 ? ttab::find(*table, static_cast<std::uint32_t>(index)) : nullptr;
     if (found == nullptr) {
         throw Stop{Outcome::Error, "reference to tree table entry that does not exist", std::to_string(index)};
     }
@@ -894,14 +923,11 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
     // A continuation goes first in its queue, so it starts before anything already waiting. Any
     // other push goes last, after it drops every interaction of its queue from the first one with a
     // lower priority on.
-    QueuedInteraction* added = nullptr;
-    if (queued.continuation) {
-        added = &*sim.queue.insert(sim.queue.begin(), queued);
-    } else {
-        dropLessUrgent(sim, queued.nested, queued.priority);
-        added = &sim.queue.emplace_back(queued);
+    if (!queued.continuation) {
+        queueLast(sim, queued);
+        return true;
     }
-    added->id = ++sim.nextInteractionId;
+    sim.queue.insert(sim.queue.begin(), queued)->id = ++sim.nextInteractionId;
     if (queued.nested) {
         noteSubQueue(sim);
     } else {

@@ -206,9 +206,106 @@ void walksRunThePreRouteTreeFirst() {
         if (agrees) {
             CHECK(outcome == Outcome::Sleeping && sim.walking && sim.walking->started);
         } else {
-            CHECK(outcome == Outcome::False && !sim.walking);
+            CHECK(outcome == Outcome::False && !sim.walking && sim.personData[0x3E] == 11);
         }
     }
+}
+
+void turnsAtTheGoalRunBothRouteTrees() {
+    Instruction go;
+    go.opcode = 0x002D;
+    go.trueTarget = T;
+    go.falseTarget = F;
+    go.operands[2] = 1;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1100, bhav({go}));
+    code.add(kObjectGroup, 0x1200, bhav({expr(owner::kMyPersonData, 0xF0, op::kAdd, owner::kLiteral, 1, T, E)}, 7));
+    code.add(kObjectGroup, 0x1201, bhav({expr(owner::kMyPersonData, 0xF1, op::kAdd, owner::kLiteral, 1, T, E)}, 7));
+    std::vector<ts2::objf::Function> functions(0x30);
+    functions[0x25].action = 0x1200;
+    functions[0x26].action = 0x1201;
+    code.addFunctions(kObjectGroup, functions);
+    ts2::slot::Entry slot;
+    slot.type = ts2::slot::kRoutingSlot;
+    code.addObjectType(kObjectGroup, typed(kChairGuid), {slot});
+    code.addObjectType(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+    sim.x = sim.y = 5 << 16;
+    chair.x = 5 << 16;
+    chair.y = 7 << 16;
+    sim.thread.stackObjectId = chair.id;
+    ts2::sim::SlotRoute planned;
+    planned.points = {{5.0f, 5.0f}};
+    planned.facing = std::int16_t{4};
+    world.setSlotRouter([&](const ts2::sim::SimObject&, const ts2::sim::SimObject&, const ts2::slot::Entry&,
+                            const std::vector<std::optional<ts2::sim::ModelBone>>&) { return planned; });
+    Vm vm(code, {}, &world);
+    sim.data[1] = 4;
+    CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::True && sim.personData[0xF0] == 0 && sim.personData[0xF1] == 0);
+    sim.data[1] = 2;
+    CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::Sleeping && sim.personData[0xF0] == 1 && sim.personData[0xF1] == 0);
+    world.advanceClock(50);
+    CHECK(vm.resume(sim).outcome == Outcome::True && sim.data[1] == 4 && !sim.walking);
+    CHECK(sim.personData[0xF0] == 1 && sim.personData[0xF1] == 1);
+}
+
+void preRouteTreesAreGivenWhereTheWalkEndsFirst() {
+    constexpr std::uint32_t kStairGuid = 0x57575757, kSofaGuid = 0x50505050;
+    constexpr std::uint16_t kStairType = 10, kFurniture = 4;
+    Instruction go;
+    go.opcode = 0x002D;
+    go.trueTarget = T;
+    go.falseTarget = F;
+    go.operands[2] = 1;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1100, bhav({go}));
+    code.add(kObjectGroup, 0x1200, bhav({expr(owner::kMyPersonData, 0xF0, op::kAssign, owner::kParam, 2, 1, E),
+                                         expr(owner::kMyPersonData, 0xF1, op::kAssign, owner::kParam, 3, 2, E),
+                                         expr(owner::kMyPersonData, 0xF2, op::kAssign, owner::kParam, 4, 3, E),
+                                         expr(owner::kMyPersonData, 0xF3, op::kAssign, owner::kParam, 6, F, E)}, 7));
+    std::vector<ts2::objf::Function> functions(0x30);
+    functions[0x25].action = 0x1200;
+    code.addFunctions(kObjectGroup, functions);
+    ts2::slot::Entry slot;
+    slot.type = ts2::slot::kRoutingSlot;
+    code.addObjectType(kObjectGroup, typed(kChairGuid), {slot});
+    code.addObjectType(kObjectGroup, typed(kStairGuid, kStairType));
+    code.addObjectType(kObjectGroup, typed(kSofaGuid, kFurniture));
+    code.addObjectType(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+    auto& stair = world.create(kObjectGroup, typed(kStairGuid, kStairType));
+    auto& sofa = world.create(kObjectGroup, typed(kSofaGuid, kFurniture));
+    sim.x = sim.y = 5 << 16;
+    chair.x = 5 << 16;
+    chair.y = 7 << 16;
+    sim.thread.stackObjectId = chair.id;
+    ts2::sim::SlotRoute planned;
+    world.setSlotRouter([&](const ts2::sim::SimObject&, const ts2::sim::SimObject&, const ts2::slot::Entry&,
+                            const std::vector<std::optional<ts2::sim::ModelBone>>&) { return planned; });
+    Vm vm(code, {}, &world);
+    const auto given = [&](std::optional<std::int16_t> portal, std::vector<std::pair<float, float>> points, std::size_t at) {
+        planned = {};
+        planned.points = std::move(points);
+        planned.goalToken = 4;
+        if (portal) {
+            ts2::sim::StairCrossing crossing;
+            crossing.at = at;
+            crossing.entryPart = crossing.exitPart = *portal;
+            crossing.entrySlot = 3;
+            planned.stairs = {crossing};
+        }
+        vm.run(sim, kObjectGroup, 0x1100);
+        return std::array{sim.personData[0xF0], sim.personData[0xF1], sim.personData[0xF2], sim.personData[0xF3]};
+    };
+    using Given = std::array<std::int16_t, 4>;
+    CHECK((given(std::nullopt, {{5.0f, 5.0f}, {5.0f, 7.3f}}, 0) == Given{4, chair.id, 0, 0}));
+    CHECK((given(stair.id, {{5.0f, 5.0f}, {5.0f, 6.0f}, {5.0f, 7.3f}}, 1) == Given{4, stair.id, 3, 0}));
+    CHECK((given(stair.id, {{5.0f, 5.0f}, {5.0f, 7.3f}}, 0) == Given{4, stair.id, 3, 0}));
+    CHECK((given(sofa.id, {{5.0f, 5.0f}, {5.0f, 7.3f}}, 0) == Given{4, sofa.id, 3, 1}));
 }
 
 // A walk saved part way through, its frame marked as the saved route's, picks up again on load
@@ -305,6 +402,77 @@ void walksRunTheGoalCheckBeforeSettingOff() {
             CHECK(sim.personData[0x3E] == 13 && sim.personData[0xE0] == 13 && sim.personData[0xE1] == 0);
         }
     }
+}
+
+void routesInFailureFeedbackIgnoreTheGoalCheck() {
+    Instruction go;
+    go.opcode = 0x002D;
+    go.trueTarget = go.falseTarget = T;
+    go.operands[2] = 1;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1100, bhav({go}));
+    code.add(kObjectGroup, 0x1300, bhav({expr(owner::kMyPersonData, 0xF0, op::kAdd, owner::kLiteral, 1, F, E)}, 4));
+    std::vector<ts2::objf::Function> functions(0x30);
+    functions[0x27].action = 0x1300;
+    code.addFunctions(kObjectGroup, functions);
+    code.add(ts2::sim::kGlobalGroup, 0x018E, bhav({expr(owner::kMyPersonData, 0xE0, op::kAssign, owner::kStackObjectId, 0, 1, E), go}, 4));
+    ts2::slot::Entry slot;
+    slot.type = ts2::slot::kRoutingSlot;
+    code.addObjectType(kObjectGroup, typed(kChairGuid), {slot});
+    code.addObjectType(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+    sim.x = sim.y = 5 << 16;
+    chair.x = 5 << 16;
+    chair.y = 7 << 16;
+    sim.thread.stackObjectId = chair.id;
+    ts2::sim::SlotRoute planned;
+    planned.points = {{5.0f, 5.0f}, {5.0f, 7.3f}};
+    world.setSlotRouter([&](const ts2::sim::SimObject&, const ts2::sim::SimObject&, const ts2::slot::Entry&,
+                            const std::vector<std::optional<ts2::sim::ModelBone>>&) { return planned; });
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::Sleeping);
+    CHECK(sim.personData[0xF0] == 2 && sim.personData[0xE0] == chair.id);
+    CHECK(sim.walking && sim.walking->nested && sim.walking->started);
+}
+
+void routesEndedInAGoalCheckLeaveTheWalk() {
+    Instruction go;
+    go.opcode = 0x002D;
+    go.trueTarget = T;
+    go.falseTarget = F;
+    go.operands[2] = 1;
+    Instruction there = go;
+    there.operands[0] = 1;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1100, bhav({go}));
+    code.add(kObjectGroup, 0x1300, bhav({expr(owner::kMyPersonData, 0xF0, op::kAdd, owner::kLiteral, 1, 1, E), there}, 4));
+    std::vector<ts2::objf::Function> functions(0x30);
+    functions[0x27].action = 0x1300;
+    code.addFunctions(kObjectGroup, functions);
+    ts2::slot::Entry slot;
+    slot.type = ts2::slot::kRoutingSlot;
+    ts2::slot::Entry near = slot;
+    near.maxDistance = 9;
+    code.addObjectType(kObjectGroup, typed(kChairGuid), {slot, near});
+    code.addObjectType(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+    sim.x = sim.y = 5 << 16;
+    chair.x = 5 << 16;
+    chair.y = 7 << 16;
+    sim.thread.stackObjectId = chair.id;
+    world.setSlotRouter([](const ts2::sim::SimObject&, const ts2::sim::SimObject&, const ts2::slot::Entry& to,
+                           const std::vector<std::optional<ts2::sim::ModelBone>>&) {
+        ts2::sim::SlotRoute route;
+        route.points = {{5.0f, 5.0f}, {5.0f, to.maxDistance == 9 ? 5.0f : 7.3f}};
+        return route;
+    });
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::Sleeping);
+    CHECK(sim.personData[0xF0] == 1 && sim.walking && sim.walking->started && !sim.walking->outer);
 }
 
 // As a Sim sets off, past every tile it walks and in another room, its Along Route tree (OBJf 0x29) runs
@@ -1201,6 +1369,24 @@ void pushedWalkSetsWalkWithTheirClips() {
     CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::Error && sim.walkSets.size() == 9);
 }
 
+void charactersPushTheirTemplatesWalkSets() {
+    constexpr std::uint32_t kTemplateGroup = 0x7F57A034;
+    struct Source : MemoryCodeSource {
+        std::uint32_t ownCodeGroup(std::uint32_t group) override { return group == kObjectGroup ? kTemplateGroup : group; }
+    } code;
+    Instruction push = primitiveCall(0x0072, T, F);
+    push.operands[0] = 2;
+    code.add(kObjectGroup, 0x1100, bhav({push}));
+    code.addStrings(kTemplateGroup, 0x84, {"template walk", "", "", "", "", ""});
+    code.addStrings(kObjectGroup, 0x84, {"old walk", "", "", "", "", ""});
+    code.addObjectType(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::True);
+    CHECK(sim.walkSets.size() == 1 && sim.walkSets[0].parts[0].lines[0] == "template walk");
+}
+
 void turnBodyTowardsTurnsWithItsClip() {
     constexpr float kPi = 3.14159265f;
     const auto left = ts2::sim::turnClip(0, kPi / 4, 30);
@@ -1274,6 +1460,28 @@ void turnBodyTowardsTurnsWithItsClip() {
     // Compass 0 from 4 is half a turn.
     CHECK(vm.run(sim, kObjectGroup, 0x1101).outcome == Outcome::Sleeping && sim.animation &&
           sim.animation->name == "a-TurnInPlace-180");
+}
+
+void turnBodyTowardsNeedsPersonData0ClearWithoutAPreRoute() {
+    Instruction turn;
+    turn.opcode = 0x0016;
+    turn.trueTarget = T;
+    turn.falseTarget = F;
+    turn.operands[0] = 4;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1100, bhav({turn}));
+    code.addObjectType(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    ts2::sim::World world;
+    world.setAnimationLengths([](const std::string&) -> std::optional<float> { return 1000.0f; });
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    sim.x = sim.y = 5 << 16;
+    sim.data[1] = 2;
+    sim.personData[0x3A] = 30;
+    sim.personData[0] = 1;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::True && !sim.animation && !sim.turning && sim.data[1] == 2);
+    sim.personData[0] = 0;
+    CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::Sleeping && sim.animation);
 }
 
 // Turn Body Towards modes 19-24 face a slot of an object, and every turn finds its target again once
@@ -1534,10 +1742,8 @@ void blockedRoutesAskAStandingSimToMove() {
         const std::uint64_t askedAt = w.world.ticks();
         const float d = std::hypot(w.a->x / 65536.0f - 5.0f, w.a->y / 65536.0f - 6.0f);
         CHECK(w.a->personData[0xF4] == w.b->id && w.step() == Step::AskToMove && w.a->personData[0xF0] == 0);
-        // The block ended the walk where a stands: it shows no walk while it waits. It had moved, so
-        // it settled into the walk pose then.
         CHECK(w.a->walking->stopped && !ts2::sim::alongPlan(*w.a->walking) && !w.a->lastWalkEnd);
-        CHECK(w.a->walkSettledMs && *w.a->walkSettledMs <= w.world.clockMs());
+        CHECK(!w.a->walkSettledMs);
         CHECK(w.a->personData[0xF5] == 1 && w.a->personData[0xF6] == std::max(1, static_cast<int>((1.25f - d) * 24.0f)));
         CHECK(w.b->queue.size() == 1 && w.b->destinations.size() == 1 && w.a->walking && w.a->walking->block.waitingOn == w.b->id);
         const ts2::sim::SimObject* made = w.world.find(w.b->destinations.front());
@@ -1568,6 +1774,22 @@ void blockedRoutesAskAStandingSimToMove() {
         CHECK(w.tickUntil([&] { return w.a->personData[0xE5] == 1; }, 500));
         CHECK(w.world.ticks() - askedAt == (end == End::LongTimeUp ? 420u : 126u) && w.a->personData[0xF3] == 1);
     }
+}
+
+void aWalkBlockedBeforeItMovesDoesNotSettle() {
+    BlockedWalk w;
+    w.a->personData[0x21] = 49;
+    w.b->y = (5 << 16) + 0x4000;
+    w.start();
+    CHECK(w.tickUntil([&] { return w.a->walking && w.a->walking->stopped; }));
+    CHECK(w.a->y == 5 << 16 && !w.a->walkSettledMs && !w.a->animation);
+
+    BlockedWalk farther;
+    farther.a->personData[0x21] = 49;
+    farther.b->y = 7 << 16;
+    farther.start();
+    CHECK(farther.tickUntil([&] { return farther.a->walking && farther.a->walking->stopped; }));
+    CHECK(farther.a->y > 5 << 16 && farther.a->walkSettledMs && *farther.a->walkSettledMs <= farther.world.clockMs());
 }
 
 // The blocker counts as moved when it stands elsewhere than when the route was planned: a Sim that
@@ -2035,7 +2257,11 @@ std::vector<Test> vmWalkingTests() {
         {"Go To Routing Slot walks the route", goToRoutingSlotWalksTheRoute},
         {"Go To Relative Position makes a slot", goToRelativePositionMakesASlot},
         {"walks run the pre-route tree first", walksRunThePreRouteTreeFirst},
+        {"pre-route trees are given where the walk ends first", preRouteTreesAreGivenWhereTheWalkEndsFirst},
+        {"turns at the goal run both route trees", turnsAtTheGoalRunBothRouteTrees},
         {"walks run the goal check before setting off", walksRunTheGoalCheckBeforeSettingOff},
+        {"routes in failure feedback ignore the goal check", routesInFailureFeedbackIgnoreTheGoalCheck},
+        {"routes ended in a goal check leave the walk", routesEndedInAGoalCheckLeaveTheWalk},
         {"walks run the Along Route tree", walksRunTheAlongRouteTree},
         {"walks refused on the way stop first", walksRefusedOnTheWayStopFirst},
         {"eye attractors go as far as the Sim sees", eyeAttractorsGoAsFarAsTheSimSees},
@@ -2053,9 +2279,12 @@ std::vector<Test> vmWalkingTests() {
         {"Sims are drawn at the nearest eighth", simsAreDrawnAtTheNearestEighth},
         {"Turn Body Towards turns with its clip", turnBodyTowardsTurnsWithItsClip},
         {"pushed walk sets walk with their clips", pushedWalkSetsWalkWithTheirClips},
+        {"characters push their templates' walk sets", charactersPushTheirTemplatesWalkSets},
         {"saved walk sets find their clips", savedWalkSetsFindTheirClips},
         {"pets walk with their species clips", petsWalkWithTheirSpeciesClips},
+        {"Turn Body Towards needs person data 0 clear without a pre-route", turnBodyTowardsNeedsPersonData0ClearWithoutAPreRoute},
         {"Turn Body Towards faces slots and finds its target after the pre-route", turnBodyTowardsSlotsAndTargetAfterPreRoute},
+        {"a walk blocked before it moves does not settle", aWalkBlockedBeforeItMovesDoesNotSettle},
         {"blocked routes ask a standing Sim to move", blockedRoutesAskAStandingSimToMove},
         {"blocked routes wait for a walking Sim, then fail", blockedRoutesWaitForAWalkingSimThenFail},
         {"blocked routes show feedback only for the only route", blockedRoutesShowFeedbackOnlyForTheOnlyRoute},

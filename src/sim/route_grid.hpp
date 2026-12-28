@@ -68,6 +68,7 @@ struct RouteItem {
     bool padding = false;  // the margin round an object's footprint, which only the path search keeps clear of
     // Object data 0x28 bit 0x4000: goal spots are tested against the footprint itself, not 0.3 tiles round it.
     bool exactFootprint = false;
+    std::uint8_t quarters = 0;  // of a floor's tile, bits as in OutsideGrid::tile
 
     bool operator==(const RouteItem&) const = default;
 };

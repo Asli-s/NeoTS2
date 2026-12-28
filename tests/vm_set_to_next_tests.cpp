@@ -158,7 +158,6 @@ void boughtObjectsLeaveAComeAndSee() {
 }
 
 // Search 0x20: ids toward whom the object in temp 0 holds relationship variable 1 of at least temp 1,
-// in id order, compared without sign. Running out leaves -1.
 void setToNextFindsOwnersOfAnObject() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({
@@ -177,11 +176,35 @@ void setToNextFindsOwnersOfAnObject() {
     temps = {2, 5, 0, 0, 0};
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
     CHECK(temps[2] == 2 && temps[3] == 100 && temps[4] == -1);
+    code.add(kObjectGroup, 0x1001, bhav({setToNext(0x20, owner::kTemp, 4, 0, T, F)}));
+    temps = {2, 5, 0, 0, 0};
+    CHECK(vm.run(*w.controller, 0x1001).outcome == Outcome::True && temps[4] == 60);
+    CHECK(vm.run(*w.controller, 0x1001).outcome == Outcome::True && temps[4] == 40);
     // A target the object has no record towards ends it. A missing object leaves the target alone.
     temps = {2, 5, 0, 0, 35};
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True && temps[2] == 0 && temps[4] == -1);
     temps = {999, 5, 0, 0, 35};
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True && temps[2] == 0 && temps[4] == 35);
+}
+
+void setToNextWalksATypeInItsOwnOrder() {
+    MemoryCodeSource code;
+    addSmallWorldTypes(code);
+    code.add(kObjectGroup, 0x1000, bhav({setToNext(0x04, owner::kTemp, 0, kFridgeGuid, T, F)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    const auto next = [&](std::int16_t from) {
+        w.controller->thread.temps[0] = from;
+        return vm.run(*w.controller, 0x1000).outcome == Outcome::True ? w.controller->thread.temps[0] : std::int16_t{-1};
+    };
+    CHECK(next(0) == 2 && next(2) == 4 && next(4) == 6 && next(6) == -1);
+    w.world.orderList({6, 2, 4});
+    CHECK(next(0) == 6 && next(6) == 2 && next(2) == 4 && next(4) == -1);
+    CHECK(next(3) == -1 && w.controller->thread.temps[0] == 0);  // a chair
+    w.world.remove(*w.world.find(2));
+    CHECK(next(6) == 4);
+    w.world.purge();
+    CHECK(next(6) == 4 && next(2) == -1);
 }
 
 // Search 0x10: objects of OBJD type 0x0D or 0x12, in id order, skipping removed ones. A target
@@ -657,6 +680,99 @@ void setToNextGoesAllRoundAnObject() {
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Error);
 }
 
+void tileSearchesFollowTheTilesOrder() {
+    using ts2::sim::Tile;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({setToNext(0x08, owner::kTemp, 0, 0, T, F)}));
+    int tree = 0x1001;
+    for (const int type : {0x09, 0x22}) {
+        Instruction search = setToNext(static_cast<std::uint8_t>(type), owner::kTemp, 0, 0, T, F);
+        search.operands[6] = 0;
+        code.add(kObjectGroup, static_cast<std::uint16_t>(tree++), bhav({expr(owner::kLocal, 0, op::kAssign, owner::kTemp, 1, 1, E), search}, 0, 1));
+    }
+    SmallWorld w;
+    for (const std::int16_t id : {std::int16_t{4}, std::int16_t{6}, std::int16_t{3}}) {
+        w.world.putOnTile(*w.world.find(id), Tile{11, 10, 1});
+    }
+    w.world.putOnTile(*w.world.find(2), Tile{10, 10, 1});
+    w.controller->thread.temps[1] = 2;
+    Vm vm(code, {}, &w.world);
+    const auto next = [&](std::uint16_t search, std::int16_t from) {
+        w.controller->thread.temps[0] = from;
+        return vm.run(*w.controller, search).outcome == Outcome::True ? w.controller->thread.temps[0] : std::int16_t{-1};
+    };
+    CHECK(next(0x1000, 4) == 6 && next(0x1000, 6) == 3 && next(0x1000, 3) == 4);
+    CHECK(next(0x1001, 0) == 3);
+    CHECK(next(0x1002, 0) == 4 && next(0x1002, 4) == 6 && next(0x1002, 6) == 3 && next(0x1002, 3) == -1);
+    w.world.putOnTile(*w.world.find(4), Tile{11, 10, 1});
+    CHECK(next(0x1001, 0) == 4 && next(0x1002, 0) == 6);
+    w.world.find(4)->definition.fields[0x4E] = 1;
+    CHECK(next(0x1000, 4) == -1 && next(0x1000, 3) == 6 && next(0x1001, 0) == 3);
+    w.world.find(3)->data[2] = 6;
+    w.world.find(6)->slots = {3};
+    CHECK(next(0x1001, 0) == 6 && next(0x1000, 6) == 3);
+    w.world.putOnTile(*w.world.find(6), Tile{11, 10, 1});
+    CHECK(next(0x1002, 0) == 6 && next(0x1002, 6) == 3 && next(0x1001, 0) == 6);
+}
+
+void tileSearchesGoThroughTheSlots() {
+    using ts2::sim::Tile;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({setToNext(0x08, owner::kTemp, 0, 0, T, F)}));
+    Instruction round = setToNext(0x22, owner::kTemp, 0, 0, T, F);
+    round.operands[6] = 0;
+    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kLocal, 0, op::kAssign, owner::kTemp, 1, 1, E), round}, 0, 1));
+    ts2::sim::World world;
+    auto& me = world.create(kObjectGroup, typed(kFridgeGuid));
+    std::vector<std::int16_t> ids;
+    for (int i = 0; i < 6; ++i) {
+        auto& o = world.create(kObjectGroup, typed(kFridgeGuid));
+        world.putOnTile(o, Tile{4, 4, 1});
+        ids.push_back(o.id);
+    }
+    const auto hold = [&](std::int16_t holder, const std::vector<std::int16_t>& held) {
+        world.find(holder)->slots = held;
+        for (const std::int16_t id : held) {
+            if (id != 0) {
+                world.find(id)->data[2] = holder;
+                world.find(id)->tile.reset();
+            }
+        }
+    };
+    const std::int16_t a = ids[0], a1 = ids[1], a2 = ids[2], b = ids[3], b1 = ids[4], c = ids[5];
+    hold(a, {0, a2, a1});
+    hold(b, {b1});
+    hold(b1, {c});
+    Vm vm(code, {}, &world);
+    const auto next = [&](std::uint16_t search, std::int16_t from) {
+        me.thread.temps[0] = from;
+        return vm.run(me, search).outcome == Outcome::True ? me.thread.temps[0] : std::int16_t{-1};
+    };
+    const auto round8 = [&](const std::vector<std::int16_t>& order) {
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            CHECK(next(0x1000, order[i]) == order[(i + 1) % order.size()]);
+        }
+    };
+    round8({a, b, b1, c, a2, a1});
+    me.thread.temps[1] = a;
+    world.putOnTile(me, Tile{9, 9, 1});
+    CHECK(next(0x1001, b) == b1 && next(0x1001, c) == a2 && next(0x1001, a1) == -1);
+    CHECK(next(0x1001, 0) == b);
+
+    world.find(a)->data[0x2A] = 0x2000;
+    round8({b, b1, c});
+    CHECK(next(0x1000, a1) == -1);
+    world.find(b1)->definition.fields[0x4E] = 1;
+    round8({b, b1, c});
+    world.find(b)->definition.fields[0x4E] = 1;
+    CHECK(next(0x1000, b) == -1 && next(0x1000, c) == -1);
+
+    world.find(b)->definition.fields[0x4E] = 0;
+    hold(c, {b1});
+    world.find(b1)->tile = world.find(c)->tile = Tile{4, 4, 1};
+    round8({b, b1, c});
+}
+
 // Search 0x1B: objects that use or make water or power.
 void setToNextFindsWaterAndPowerUsers() {
     MemoryCodeSource code;
@@ -697,6 +813,9 @@ void setToNextFindsObjectsInView() {
     place(world.create(kObjectGroup, typed(kChairGuid, 5)), 11, 10);  // object type 5
     const auto beside = place(world.create(kObjectGroup, typed(kFridgeGuid)), 10, 11);
     place(world.create(kObjectGroup, typed(kFridgeGuid)), 15, 10);  // too far
+    auto& postLamp = world.create(kObjectGroup, typed(kFridgeGuid));
+    place(postLamp, 12, 10);
+    postLamp.data[0x2A] = 0x2000;  // on a fence post
     place(world.create(kObjectGroup, typed(kFridgeGuid)), 12, 12);  // the line touches a wall's end
     ts2::sim::WallTiles walls;
     walls.add(0, 13, 9, 13, 12);
@@ -854,6 +973,7 @@ std::vector<Test> vmSetToNextTests() {
         {"Set to Next walks neighbors of a family", setToNextWalksNeighborsOfAFamily},
         {"Set to Next finds neighbors of a type", setToNextFindsNeighborsOfAType},
         {"Set to Next finds objects by category", setToNextFindsObjectsByCategory},
+        {"tile searches go through the slots", tileSearchesGoThroughTheSlots},
         {"Set to Next walks the object list in its saved order", setToNextWalksTheObjectListInItsSavedOrder},
         {"Person searches walk the Sim list in its saved order", personSearchesWalkTheSimListInItsSavedOrder},
         {"Set to Next finds objects in a room", setToNextFindsObjectsInARoom},
@@ -861,6 +981,7 @@ std::vector<Test> vmSetToNextTests() {
         {"Set to Next finds objects by want category", setToNextFindsObjectsByWantCategory},
         {"bought objects leave a Come And See", boughtObjectsLeaveAComeAndSee},
         {"Set to Next finds the owners of an object", setToNextFindsOwnersOfAnObject},
+        {"Set to Next walks a type in its own order", setToNextWalksATypeInItsOwnOrder},
         {"Set to Next finds vehicles", setToNextFindsVehicles},
         {"Set to Next finds objects on the same tile", setToNextFindsObjectsOnTheSameTile},
         {"Set to Next walks multi-tile parts", setToNextWalksMultiTileParts},

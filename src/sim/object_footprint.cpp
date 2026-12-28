@@ -148,7 +148,17 @@ std::vector<RouteRect> footprintRects(const FootprintShape& shape) {
     if (shape.square) {
         const float half = shape.squareSize / 2;
         auto inset = [&](int side) { return static_cast<float>((shape.insets >> (4 * side)) & 0xF) / 16; };
-        return {{-half + inset(1), -half + inset(0), half - inset(3), half - inset(2)}};
+        return {{-half + inset(3), -half + inset(0), half - inset(1), half - inset(2)}};
+    }
+    if (shape.masks != nullptr && shape.allTiles) {
+        std::vector<RouteRect> rects;
+        for (const auto& [x, y] : footprintMaskTiles(*shape.masks, shape.graphic)) {
+            const float dx = static_cast<float>(x - shape.tileX), dy = static_cast<float>(y - shape.tileY);
+            for (const RouteRect& r : footprintTile(*shape.masks, shape.graphic, x, y)) {
+                rects.push_back({r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy});
+            }
+        }
+        return rects;
     }
     if (shape.masks != nullptr) {
         return footprintTile(*shape.masks, shape.graphic, shape.tileX, shape.tileY);
@@ -157,6 +167,9 @@ std::vector<RouteRect> footprintRects(const FootprintShape& shape) {
         // The model's extent, mirrored into route coordinates, around this tile and cut to it.
         const RouteRect& b = *shape.modelBox;
         const float tx = static_cast<float>(shape.tileX), ty = static_cast<float>(shape.tileY);
+        if (shape.allTiles) {
+            return {{b.x0 - tx, -b.y1 - ty, b.x1 - tx, -b.y0 - ty}};
+        }
         return {{std::max(b.x0 - tx, -0.5f), std::max(-b.y1 - ty, -0.5f), std::min(b.x1 - tx, 0.5f), std::min(-b.y0 - ty, 0.5f)}};
     }
     return {};

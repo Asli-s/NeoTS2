@@ -36,16 +36,12 @@ TileSpot beside(const TileSpot& spot, int direction) {
     return {spot.x + dx, spot.y + dy, spot.level};
 }
 
-// What stands on the tile itself, not in a slot of something there.
-std::vector<std::int16_t> standingAt(const World& world, const TileSpot& spot) {
-    std::vector<std::int16_t> ids;
-    world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
-        if (o.data[kContainer] <= 0 && standingOn(o) == spot) {
-            ids.push_back(o.id);
-        }
-        return false;
-    });
-    return ids;
+std::optional<Tile> tileAt(const TileSpot& spot) {
+    const auto fits = [](int v) { return v >= 0 && v <= std::numeric_limits<std::uint8_t>::max(); };
+    if (!fits(spot.x) || !fits(spot.y) || !fits(spot.level)) {
+        return std::nullopt;
+    }
+    return Tile{static_cast<std::uint8_t>(spot.x), static_cast<std::uint8_t>(spot.y), static_cast<std::uint8_t>(spot.level)};
 }
 
 } // namespace
@@ -103,29 +99,29 @@ std::optional<TileSpot> tileSatAt(CodeSource& code, const SimObject& object) {
 
 void updateSeatFacing(World& world, CodeSource& code, const TileSpot& spot, const FunctionRunner& run) {
     constexpr std::int16_t kWalkedOver = 0x06;  // object data 8, such as a rug under the seat
+    const auto tile = tileAt(spot);
+    if (!tile) {
+        return;
+    }
     bool faced = false;
     for (int direction = 0; direction < 8 && !faced; direction += 2) {
-        const SimObject* last = nullptr;
-        for (const std::int16_t id : standingAt(world, beside(spot, direction))) {
-            if (const SimObject* o = world.find(id); (o->data[kFlags] & kWalkedOver) == 0) {
-                last = o;
-            }
-        }
+        const auto side = tileAt(beside(spot, direction));
+        const SimObject* last = side ? lastOnTile(world, *side, [](const SimObject& o) { return (o.data[kFlags] & kWalkedOver) == 0; }) : nullptr;
         faced = last != nullptr && tileSatAt(code, *last) == spot;
     }
     std::vector<std::int16_t> again;
-    for (const std::int16_t id : standingAt(world, spot)) {
-        SimObject& o = *world.find(id);
+    for (const SimObject* standing : tileWalk(world, *tile)) {
+        SimObject& o = *world.find(standing->id);
         const auto flags = static_cast<std::int16_t>(faced ? o.data[kFlags] | kSeatFacesTile : o.data[kFlags] & ~kSeatFacesTile);
         if (flags != o.data[kFlags]) {
             o.data[kFlags] = flags;
             if (hasFunction(code, o, kEatingSurface)) {
-                again.push_back(id);
+                again.push_back(o.id);
             }
         }
     }
     for (const std::int16_t id : again) {
-        if (const SimObject* o = world.find(id); o != nullptr && o->tile) {
+        if (const SimObject* o = world.find(id); o != nullptr && scriptTile(world, *o)) {
             run.placement(id);
         }
     }

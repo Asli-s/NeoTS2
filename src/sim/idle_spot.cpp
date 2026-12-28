@@ -24,14 +24,15 @@ float tileUnits(std::int32_t fixed) { return static_cast<float>(fixed) / kFixedP
 
 } // namespace
 
-WallTiles WallTiles::fromLot(const content::Lot& lot) {
+namespace {
+
+WallTiles everySegment(const std::optional<wallgraph::WallGraph>& graph) {
     WallTiles walls;
-    if (!lot.roomGraph) {
+    if (!graph) {
         return walls;
     }
-    const auto& graph = *lot.roomGraph;
-    const wallgraph::PointIndex pointById(graph);
-    for (const auto& w : graph.walls) {
+    const wallgraph::PointIndex pointById(*graph);
+    for (const auto& w : graph->walls) {
         const auto* a = pointById(w.from);
         const auto* b = pointById(w.to);
         if (a != nullptr && b != nullptr && a->level == b->level) {
@@ -40,6 +41,12 @@ WallTiles WallTiles::fromLot(const content::Lot& lot) {
     }
     return walls;
 }
+
+} // namespace
+
+WallTiles WallTiles::fromLot(const content::Lot& lot) { return everySegment(lot.roomGraph); }
+
+WallTiles WallTiles::stageSides(const content::Lot& lot) { return everySegment(lot.stageWalls); }
 
 namespace {
 
@@ -238,12 +245,12 @@ bool touches(Point a, Point b, Point c, Point d) {
 template <typename F>
 void tileWalls(std::uint8_t sides, int x, int y, F&& each) {
     const float x0 = static_cast<float>(x), y0 = static_cast<float>(y), x1 = x0 + 1, y1 = y0 + 1;
-    if (sides & WallTiles::kLowY) each(Point{x0, y0}, Point{x1, y0});
-    if (sides & WallTiles::kLowX) each(Point{x0, y0}, Point{x0, y1});
-    if (sides & WallTiles::kHighY) each(Point{x0, y1}, Point{x1, y1});
-    if (sides & WallTiles::kHighX) each(Point{x1, y0}, Point{x1, y1});
-    if (sides & WallTiles::kDiagonalFalling) each(Point{x0, y1}, Point{x1, y0});
-    if (sides & WallTiles::kDiagonalRising) each(Point{x0, y0}, Point{x1, y1});
+    if (sides & WallTiles::kLowY) each(Point{x0, y0}, Point{x1, y0}, WallTiles::kLowY);
+    if (sides & WallTiles::kLowX) each(Point{x0, y0}, Point{x0, y1}, WallTiles::kLowX);
+    if (sides & WallTiles::kHighY) each(Point{x0, y1}, Point{x1, y1}, WallTiles::kHighY);
+    if (sides & WallTiles::kHighX) each(Point{x1, y0}, Point{x1, y1}, WallTiles::kHighX);
+    if (sides & WallTiles::kDiagonalFalling) each(Point{x0, y1}, Point{x1, y0}, WallTiles::kDiagonalFalling);
+    if (sides & WallTiles::kDiagonalRising) each(Point{x0, y0}, Point{x1, y1}, WallTiles::kDiagonalRising);
 }
 
 } // namespace
@@ -263,7 +270,7 @@ std::optional<std::int32_t> wallInFront(const World& world, const SimObject& sim
     const int level = sim.level - 1;
     for (int x = static_cast<int>(std::floor(std::min(from.x, to.x))); x <= static_cast<int>(std::floor(std::max(from.x, to.x))); ++x) {
         for (int y = static_cast<int>(std::floor(std::min(from.y, to.y))); y <= static_cast<int>(std::floor(std::max(from.y, to.y))); ++y) {
-            tileWalls(world.walls().at(level, x, y), x, y, [&](Point a, Point b) {
+            tileWalls(world.walls().at(level, x, y), x, y, [&](Point a, Point b, WallTiles::Side) {
                 if (!crosses(from, to, a, b)) {
                     return;
                 }
@@ -293,9 +300,11 @@ std::optional<std::int32_t> wallInFront(const World& world, const SimObject& sim
 
 namespace {
 
+constexpr auto kAnyWall = [](int, int, WallTiles::Side) { return true; };
+
 // Whether `hits` takes a wall on one of the tiles the line from `from` to `to` passes or touches.
-template <typename Hits>
-bool wallAlongLine(const WallTiles& walls, int level, Point from, Point to, Hits&& hits) {
+template <typename Hits, typename Counts>
+bool wallAlongLine(const WallTiles& walls, int level, Point from, Point to, Hits&& hits, Counts&& counts) {
     // Only tiles on the lot can hold walls. This also keeps far-off points from making a long loop.
     static constexpr float kLotLimit = 256;
     // A little wider than the line, so rounding never misses a tile it touches.
@@ -314,7 +323,9 @@ bool wallAlongLine(const WallTiles& walls, int level, Point from, Point to, Hits
             y1 = from.y + slope * (std::clamp(static_cast<float>(x + 1) + kMargin, from.x, to.x) - from.x);
         }
         for (int y = tile(std::min(y0, y1) - kMargin); y <= tile(std::max(y0, y1) + kMargin) && !hit; ++y) {
-            tileWalls(walls.at(level, x, y), x, y, [&](Point a, Point b) { hit |= hits(from, to, a, b); });
+            tileWalls(walls.at(level, x, y), x, y, [&](Point a, Point b, WallTiles::Side side) {
+                hit = hit || (hits(from, to, a, b) && counts(x, y, side));
+            });
         }
     }
     return hit;
@@ -323,7 +334,7 @@ bool wallAlongLine(const WallTiles& walls, int level, Point from, Point to, Hits
 } // namespace
 
 bool wallTouches(const WallTiles& walls, int level, float x0, float y0, float x1, float y1) {
-    return wallAlongLine(walls, level, Point{x0, y0}, Point{x1, y1}, touches);
+    return wallAlongLine(walls, level, Point{x0, y0}, Point{x1, y1}, touches, kAnyWall);
 }
 
 bool wallBetween(const World& world, int level, float x0, float y0, float x1, float y1) {
@@ -331,7 +342,12 @@ bool wallBetween(const World& world, int level, float x0, float y0, float x1, fl
 }
 
 bool wallCrosses(const WallTiles& walls, int level, float x0, float y0, float x1, float y1) {
-    return wallAlongLine(walls, level, Point{x0, y0}, Point{x1, y1}, crosses);
+    return wallAlongLine(walls, level, Point{x0, y0}, Point{x1, y1}, crosses, kAnyWall);
+}
+
+bool wallCrosses(const WallTiles& walls, int level, float x0, float y0, float x1, float y1,
+                 const std::function<bool(int x, int y, WallTiles::Side side)>& counts) {
+    return wallAlongLine(walls, level, Point{x0, y0}, Point{x1, y1}, crosses, counts);
 }
 
 } // namespace ts2::sim

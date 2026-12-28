@@ -20,8 +20,8 @@ constexpr float kAttractorNear = 0.25f;  // tiles: an eye attractor this near it
 
 // The checks run as I set off on a planned path, past every tile walked, and when I come into another
 // room or level. A false goal check ends the walk where I stand and fails the route with the goal not
-// available. A false Along Route tree tells the walk to stop soon, and the route fails as interrupted by
-// the tree once it has (see endCutShort).
+// available (see goalRefused). A false Along Route tree tells the walk to stop soon, and the route fails
+// as interrupted by the tree once it has (see endCutShort).
 std::optional<Execution::WalkStep> Execution::routeChecks(SimObject& sim, Walking& walk, SlotRouteCall& call, double now) {
     const bool goalChecked = std::exchange(walk.checking, false);
     const bool alongDone = std::exchange(walk.alongRunning, false);
@@ -37,7 +37,7 @@ std::optional<Execution::WalkStep> Execution::routeChecks(SimObject& sim, Walkin
         }
         return walk.stopped ? std::optional(endCutShort(sim, walk, call, now)) : std::nullopt;
     }
-    if (goalChecked && !walk.goalCheck.value_or(true)) {
+    if (goalChecked && goalRefused(sim, walk)) {
         stopWalk(sim, walk, now);
         return nextAfterBlock(sim, walk, call, routeFailed(sim, walk, kGoalNotAvailable, 0), now);
     }
@@ -62,10 +62,8 @@ std::optional<Execution::WalkStep> Execution::routeChecks(SimObject& sim, Walkin
 }
 
 // My Along Route tree (OBJf entry 0x29), if I have one, with me as its stack object. It is given the
-// route's object, the slot's number (1000 up for a global slot), a value not known yet (0 or 4 in the
-// game, passed as 0), the object again with the slot's number (-1 for a global slot), my eye attractor,
-// and the path still to walk in hundredths of a tile. On a path that ends at a stair, the game may give
-// that stair in the object's second place, which isn't settled yet.
+// route's object, the slot's number (1000 up for a global slot), where the walk ends first (see
+// firstEnd), my eye attractor, and the path still to walk in hundredths of a tile.
 std::optional<Execution::WalkStep> Execution::alongRoute(SimObject& sim, Walking& walk, float walked) {
     auto tree = routeTree(sim, kAlongRouteEntry);
     if (!tree) {
@@ -82,8 +80,9 @@ std::optional<Execution::WalkStep> Execution::alongRoute(SimObject& sim, Walking
         remaining += distanceLeft(walk.ahead->points, 0, walk.route.points.back().first, walk.route.points.back().second);
     }
     const auto hundredths = static_cast<std::int16_t>(std::clamp(remaining * 100.0f, 0.0f, 32767.0f));
-    step.args = {walk.slotOwner, static_cast<std::int16_t>(walk.slotGlobal ? kFirstGlobalSlot + walk.slotNumber : walk.slotNumber), 0, walk.slotOwner,
-                 static_cast<std::int16_t>(walk.slotGlobal ? -1 : walk.slotNumber), walk.eyeAttractor, hundredths};
+    const auto [joint, endObject, endSlot] = firstEnd(walk);
+    step.args = {walk.slotOwner, static_cast<std::int16_t>(walk.slotGlobal ? kFirstGlobalSlot + walk.slotNumber : walk.slotNumber), joint, endObject,
+                 endSlot, walk.eyeAttractor, hundredths};
     walk.alongRunning = true;
     walk.alongResult.reset();
     return step;

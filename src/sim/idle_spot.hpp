@@ -39,6 +39,7 @@ public:
     // that a stage wall lies on (a stage's edges). Other segments with no covering don't count, as
     // the game leaves them out of the room graph when it loads a lot.
     static WallTiles stoppingWalls(const content::Lot& lot, const std::function<bool(std::uint32_t covering)>& stops);
+    static WallTiles stageSides(const content::Lot& lot);
 
     // A wall from (x0, y0) to (x1, y1) along the grid or diagonally across tiles.
     void add(int level, float x0, float y0, float x1, float y1);
@@ -69,6 +70,9 @@ bool wallBetween(const World& world, int level, float x0, float y0, float x1, fl
 
 // wallBetween on the given walls.
 bool wallCrosses(const WallTiles& walls, int level, float x0, float y0, float x1, float y1);
+// `counts` takes a wall piece by its tile and side. One between two tiles is asked about from both.
+bool wallCrosses(const WallTiles& walls, int level, float x0, float y0, float x1, float y1,
+                 const std::function<bool(int x, int y, WallTiles::Side side)>& counts);
 
 // How far (x, y) is from the nearest wall along its tile's sides or across it, in tiles, infinity
 // when the tile has none.

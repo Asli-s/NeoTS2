@@ -30,6 +30,8 @@ struct FootprintShape {
     // Which tile of the model this object is (multi-tile objects: one object per tile), counted from
     // the lead object's tile along route x and y before turning.
     int tileX = 0, tileY = 0;
+    // Every tile instead, for an object that spans tiles.
+    bool allTiles = false;
 };
 
 // The object's footprint around its tile's centre, before turning.

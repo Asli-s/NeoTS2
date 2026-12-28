@@ -420,9 +420,14 @@ Lot loadLot(const std::filesystem::path& path) {
             }
         } else if (e.key.type == simi::kType) {
             try {
-                auto state = simi::parse(package.read(e));
+                const auto bytes = package.read(e);
+                auto state = simi::parse(bytes);
                 lot.globals = std::move(state.globals);
                 lot.randomState = state.randomState;
+                lot.simulatorTicks = state.ticks;
+                if (const auto record = simi::readRecord(bytes)) {
+                    lot.householdBudget = simi::budgetOf(*record);
+                }
             } catch (const std::exception& ex) {
                 lot.problems.push_back({e.key.instance, std::string("simulator state: ") + ex.what()});
             }

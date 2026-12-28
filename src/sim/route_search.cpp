@@ -128,10 +128,11 @@ class Search {
 public:
     Search(std::span<const RouteLevel> levels, std::span<const RoutePortal> portals, float aimX, float aimY,
            std::span<const RouteDoorState> doors, RouteRandom& jitter, RouteRandom& heuristic, const RouteIntersects& intersects,
-           const RoutePassing& passing)
+           const RoutePassing& passing, std::optional<float> petFacing)
         : levels_(levels.begin(), levels.end()), portals_(portals.begin(), portals.end()), aimX_(aimX), aimY_(aimY), jitter_(jitter),
           heuristic_(heuristic), buffers_(buffers()), nodes_(buffers_.nodes), extra_(buffers_.extra), intersects_(intersects),
-          passing_(passing), base_(buffers_.base), cellLevel_(buffers_.cellLevel) {
+          passing_(passing), heading_{petFacing.has_value(), petFacing.has_value(), petFacing.value_or(0.0f)},
+          base_(buffers_.base), cellLevel_(buffers_.cellLevel) {
         // A search reaches only a few of a lot's tens of thousands of cells, so each cell's node is
         // set up when the search first comes to it (see node), in tables kept between searches.
         cellLevel_.clear();
@@ -303,6 +304,7 @@ private:
     std::map<std::uint32_t, RouteDoorState> doors_;
     const RouteIntersects& intersects_;
     const RoutePassing passing_;
+    const RouteHeading heading_;
     std::vector<std::optional<RouteGrid::Passage>>& base_;  // each cell's type and cost, taken once per search
     std::vector<int>& cellLevel_;
     int escape_ = 0;  // while 2 or more: the Sim stands in a blocked cell and may cross cells of up to this type
@@ -1117,7 +1119,7 @@ std::optional<RoutePlan> Search::run(std::span<const RouteStart> starts, std::sp
                 return LeafPassage{p.passable(), p.cost};
             },
             levels_[static_cast<std::size_t>(level)].links->whole);
-        smoothPath(stretch, lines);
+        smoothPath(stretch, lines, heading_);
         for (RouteWaypoint& w : stretch) {
             w.level = level;
             w.portal = w.kind == WaypointKind::LevelStart ? first : w.kind == WaypointKind::LevelEnd ? last : -1;
@@ -1223,7 +1225,7 @@ int RouteLinks::cellAt(const RouteGrid& grid, float x, float y) const {
 std::optional<RoutePlan> planRoute(const RouteGrid& grid, const RouteLinks& links, std::span<const RouteStart> starts,
                                    std::span<const RouteGoal> goals, float aimX, float aimY, std::span<const RouteDoorState> doors,
                                    RouteRandom& jitter, RouteRandom& heuristic, const RouteIntersects& intersects,
-                                   const RoutePassing& passing) {
+                                   const RoutePassing& passing, std::optional<float> petFacing) {
     const RouteLevel level[] = {{&grid, &links}};
     std::vector<RouteStart> onGrid(starts.begin(), starts.end());
     std::vector<RouteGoal> goalsOnGrid(goals.begin(), goals.end());
@@ -1233,14 +1235,14 @@ std::optional<RoutePlan> planRoute(const RouteGrid& grid, const RouteLinks& link
     for (RouteGoal& g : goalsOnGrid) {
         g.level = 0;
     }
-    return planRoute(level, {}, onGrid, goalsOnGrid, aimX, aimY, doors, jitter, heuristic, intersects, passing);
+    return planRoute(level, {}, onGrid, goalsOnGrid, aimX, aimY, doors, jitter, heuristic, intersects, passing, petFacing);
 }
 
 std::optional<RoutePlan> planRoute(std::span<const RouteLevel> levels, std::span<const RoutePortal> portals,
                                    std::span<const RouteStart> starts, std::span<const RouteGoal> goals, float aimX, float aimY,
                                    std::span<const RouteDoorState> doors, RouteRandom& jitter, RouteRandom& heuristic,
                                    const RouteIntersects& intersects,
-                                   const RoutePassing& passing) {
+                                   const RoutePassing& passing, std::optional<float> petFacing) {
     // More than this is a sign of broken data.
     constexpr std::size_t kMaxLevels = 64, kMaxPortals = 4096;
     if (starts.empty() || goals.empty() || starts.size() > kMaxRouteStarts || goals.size() > kMaxRouteGoals || levels.size() > kMaxLevels ||
@@ -1263,7 +1265,7 @@ std::optional<RoutePlan> planRoute(std::span<const RouteLevel> levels, std::span
             p.level[0] = p.level[1] = -1;
         }
     }
-    Search search(levels, usable, aimX, aimY, doors, jitter, heuristic, intersects, passing);
+    Search search(levels, usable, aimX, aimY, doors, jitter, heuristic, intersects, passing, petFacing);
     return search.run(starts, goals);
 }
 

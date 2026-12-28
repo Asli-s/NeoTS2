@@ -241,6 +241,9 @@ public:
 
     void sendMessage(std::uint32_t message, const World::MessageValues& values);
 
+    // The waiting interactions from the first less urgent one on are dropped.
+    void queueInteraction(SimObject& sim, const QueuedInteraction& interaction);
+
     // Takes an object off the lot as Remove Object Instance does. It is deleted as the tick or load ends.
     void removeObject(SimObject& object);
 

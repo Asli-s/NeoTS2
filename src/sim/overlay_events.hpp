@@ -9,6 +9,9 @@
 
 namespace ts2::sim {
 
+// The play it is in counts. -1 when it plays until stopped.
+std::int16_t playsLeft(const World& world, const PlayingOverlay& overlay, double nowMs);
+
 // Runs each overlay's event tree on the object with (event, the overlay's stack object, percent
 // played, 1, 0) for each "event=N" its clip passed, its blend-out start and its end, then drops
 // finished overlays. `onStop` hears of trees that end other than true or false. `nowMs` is on the
@@ -21,7 +24,7 @@ inline void tellOverlayEvents(World& world, Vm& vm, std::int16_t object, const s
     tellOverlayEvents(world, vm, object, onStop, world.clockMs());
 }
 
-// Runs the Animate Sim's event tree on the object with (N, its stack object, percent played, 1, 0)
+// Runs the Animate Sim's event tree on the object with (N, its stack object, percent played, its plays left, 0)
 // for each "event=N" its clip passed, in order, its temps put back after. A clip still fading out
 // (SimObject::ending) tells its last events too. An Animate Object clip also tells its blend-out
 // start and end, as an overlay does. `onStop` and `nowMs` as for tellOverlayEvents.

@@ -121,9 +121,13 @@ void spendFunds(World* world, std::span<std::int16_t> globals, std::int32_t cate
     if (world == nullptr) {
         return;
     }
+    constexpr std::int64_t kMost = std::numeric_limits<std::int32_t>::max();
+    const auto booked = static_cast<std::int32_t>(std::clamp(amount, -kMost, kMost));
+    if (world->householdBudget) {
+        world->householdBudget->add(category, booked);
+    }
     if (business::Business* business = currentBusiness(*world, globals)) {
-        constexpr std::int64_t kMost = std::numeric_limits<std::int32_t>::max();
-        business->current().add(category, static_cast<std::int32_t>(std::clamp(amount, -kMost, kMost)));
+        business->current().add(category, booked);
     }
 }
 

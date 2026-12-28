@@ -147,7 +147,7 @@ void LotLife::choose(std::uint32_t object, const ts2::sim::PieChoice& choice) {
     }
     if (const auto queued = ts2::sim::queuedChoice(sim_->code(), sim_->world(), *found, choice)) {
         ts2::diag::step(std::format("Sim {} is told to \"{}\" on {} {}", actor->id, choice.name, found->definition.name, found->id));
-        ts2::sim::queueInteraction(*actor, *queued);
+        sim_->vm().queueInteraction(*actor, *queued);
     }
 }
 

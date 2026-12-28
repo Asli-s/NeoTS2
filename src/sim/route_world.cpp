@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <tuple>
 #include <utility>
 
 namespace ts2::sim {
@@ -205,9 +206,11 @@ std::optional<ModelBone> posedModelBone(const RouteModel& model, const std::stri
 namespace {
 
 // The footprint's rectangles in the object's own frame, none for a part whose tile isn't found.
-std::optional<std::vector<RouteRect>> localFootprint(const SimObject& object, const SimObject& lead, const ObjectType& type, const RouteModel* model) {
+std::optional<std::vector<RouteRect>> localFootprint(const SimObject& object, const SimObject& lead, const ObjectType& type, const RouteModel* model,
+                                                     bool allTiles = false) {
     const auto& d = object.data;
     FootprintShape shape;
+    shape.allTiles = allTiles;
     shape.square = (d[8] & 0x80) != 0;
     const std::uint16_t size = type.definition.field(0x43);
     shape.squareSize = size != 0 ? static_cast<float>(size) / 16.0f : 1.0f;
@@ -235,6 +238,12 @@ std::vector<RouteRect> objectFootprintAt(const SimObject& object, const SimObjec
 std::vector<RouteRect> objectPlacementFootprintAt(const SimObject& object, const SimObject& lead, const ObjectType& type,
                                                   const RouteModel* model, float x, float y, std::int16_t direction) {
     const auto local = localFootprint(object, lead, type, model);
+    return local ? placeFootprintTurned(*local, x, y, direction) : std::vector<RouteRect>{};
+}
+
+std::vector<RouteRect> spanningFootprintAt(const SimObject& object, const ObjectType& type, const RouteModel* model, float x, float y,
+                                           std::int16_t direction) {
+    const auto local = localFootprint(object, object, type, model, true);
     return local ? placeFootprintTurned(*local, x, y, direction) : std::vector<RouteRect>{};
 }
 
@@ -443,7 +452,6 @@ std::vector<int> RouteWorld::updateObjects(World& world, CodeSource& code, const
 
 bool RouteWorld::setSnow(bool lies, const OutsideGrid& outside) {
     constexpr float kSnowCost = 10;
-    constexpr std::uint8_t kOpenQuarters = 0x0F;
     RouteGrid* const ground = grid(0);
     if (lies == snow_ || ground == nullptr) {
         return false;
@@ -451,7 +459,7 @@ bool RouteWorld::setSnow(bool lies, const OutsideGrid& outside) {
     snow_ = lies;
     ground->setCosts([&](const RouteItem& item) {
         // The walkable tiles alone. Route x and y run along the grid's y and x.
-        const std::pair at{static_cast<std::int32_t>(item.rect.y0), static_cast<std::int32_t>(item.rect.x0)};
+        const std::tuple at{static_cast<std::int32_t>(item.rect.y0), static_cast<std::int32_t>(item.rect.x0), item.quarters};
         if (item.kind != RouteItemKind::Floor || item.type != 0) {
             return item.cost;
         }
@@ -459,7 +467,7 @@ bool RouteWorld::setSnow(bool lies, const OutsideGrid& outside) {
             const auto dry = dryCosts_.find(at);
             return dry != dryCosts_.end() ? dry->second : item.cost;
         }
-        if ((outside.tile(0, at.first, at.second) & kOpenQuarters) == 0) {
+        if ((outside.tile(0, std::get<0>(at), std::get<1>(at)) & item.quarters) == 0) {
             return item.cost;
         }
         dryCosts_.insert_or_assign(at, item.cost);

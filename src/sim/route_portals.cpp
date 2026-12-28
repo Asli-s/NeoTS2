@@ -5,6 +5,7 @@
 #include "sim/snap.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 
 namespace ts2::sim {
@@ -155,6 +156,39 @@ void addObjectLink(const World& world, CodeSource& code, const SimObject& part, 
     }
 }
 
+// When all parts of a door name an end, the part nearest to its slot owns it, the first of equals.
+bool ownsDoorEnd(const World& world, CodeSource& code, const std::vector<const SimObject*>& group, const SimObject& part, std::size_t index) {
+    if (group.size() == 1) {
+        return true;
+    }
+    constexpr float kRounding = 1e-5f;
+    const SimObject* nearest = nullptr;
+    float least = 0;
+    for (const SimObject* other : group) {
+        const ObjectType* type = code.objectType(other->definition.guid());
+        if (type == nullptr || index >= type->routingSlots.size() || !hasPortalFunction(code, *type)) {
+            continue;
+        }
+        const slot::Entry& slot = type->routingSlots[index];
+        float x = slot.x, y = slot.y;
+        if (isBoneSlot(slot)) {
+            const auto text = slot.bone >= 0 ? code.dataName(type->group, kModelBones, static_cast<std::size_t>(slot.bone)) : std::nullopt;
+            const auto joint = text ? modelJoint(world, *other, slotJointNames(*text).front()) : std::nullopt;
+            if (!joint) {
+                continue;
+            }
+            x = joint->x;
+            y = joint->y;
+        }
+        const float distance = std::hypot(x, y);
+        if (nearest == nullptr || distance < least - kRounding) {
+            nearest = other;
+            least = distance;
+        }
+    }
+    return nearest == &part;
+}
+
 // The ways through one stair or door: the slot pairs of its parts (`group`, the same lead).
 void addPortals(const World& world, CodeSource& code, std::int16_t lead, std::vector<const SimObject*> group,
                 std::vector<StairPortal>& out) {
@@ -195,7 +229,18 @@ void addPortals(const World& world, CodeSource& code, std::int16_t lead, std::ve
             const auto names = slotJointNames(*text);
             const std::string& own = names.front();
             const bool targetNamed = (slot.routingFlags & kTargetNamed) != 0;
-            if (own.empty() || (!targetNamed && (!pairsBySuffix || known(own)))) {
+            if (own.empty() || (!targetNamed && !pairsBySuffix)) {
+                continue;
+            }
+            if (!targetNamed && known(own)) {
+                if (kind == kDoorType && ownsDoorEnd(world, code, group, *part, i)) {
+                    if (const auto end = slotEnd(world, code, *part, static_cast<std::int16_t>(i))) {
+                        StairPortal::End& taken = std::ranges::find(entries, own, &Entry::name)->end;
+                        const std::int32_t slotNumber = taken.slot;
+                        taken = *end;
+                        taken.slot = slotNumber;
+                    }
+                }
                 continue;
             }
             if (!known(own)) {

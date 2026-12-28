@@ -35,6 +35,13 @@ float clockRate(ts2::sim::Speed speed) {
     return speed == ts2::sim::Speed::Ultra ? 21.0f : speed == ts2::sim::Speed::High ? 3.0f : 1.0f;
 }
 
+bool lookLeftRoom(const ts2::sim::World& world, const ts2::sim::SimObject& sim, const ts2::sim::LookTarget& target) {
+    constexpr std::size_t kRoomField = 0x1D;
+    const auto* current = sim.look.current();
+    const auto* object = target.checksRoom && current != nullptr && current->id == target.request ? world.find(target.object) : nullptr;
+    return object != nullptr && object->data[kRoomField] != sim.data[kRoomField];
+}
+
 // How far ahead a walk's way is read where the Sim hasn't moved yet (route slivers shorter than this don't turn it).
 constexpr float kRouteAhead = 0.01f;
 
@@ -545,9 +552,17 @@ void LotLife::setSpeed(ts2::sim::Speed speed) {
     if (speed != this->speed()) {
         ts2::diag::step(std::string("speed: ") + (speed == ts2::sim::Speed::Ultra ? "ultra" : speed == ts2::sim::Speed::High ? "high" : "normal"));
     }
-    sim_->globals()[ts2::sim::global::kSpeed] = static_cast<std::int16_t>(speed);
+    ts2::sim::setSpeed(sim_->globals(), static_cast<std::int16_t>(speed));
     pacer_.setSpeed(clockRate(speed));
     setPaused(false);
+}
+
+void LotLife::speedThroughSleep() {
+    const ts2::sim::Speed before = speed();
+    ts2::sim::speedThroughSleep(sim_->world(), sim_->globals());
+    if (speed() != before) {
+        ts2::diag::step(speed() == ts2::sim::Speed::Ultra ? "speed: ultra while no playable Sim is awake" : "speed: back as a playable Sim is awake");
+    }
 }
 
 std::int16_t LotLife::selected() { return sim_->globals()[ts2::sim::global::kSelectedPerson]; }
@@ -733,15 +748,11 @@ void LotLife::lookHeads(ts2::scene::Scene& scene, double nowMs) {
                                               [&](const ts2::sim::LookTarget& t) { return t.request == following; });
             std::optional<std::array<float, 3>> at;
             if (target != sim->lookTargets.end()) {
-                if (target->object == -1) {
-                    at = cameraEye_;
-                } else if (aim.request == following && (!aim.objectSlot || aim.local) && sim_->world().find(aim.object) != nullptr) {
-                    bool slotMissing = false, objectMissing = false;
-                    const ts2::scene::SceneRays::Point point{static_cast<std::uint32_t>(aim.object), target->pointKind, target->slot,
-                                                             drawnJoint(aim, nowMs)};
-                    if (const auto place = rays_->locate(point, *pose_, slotMissing, objectMissing)) {
-                        at = std::array<float, 3>{place->m[3], place->m[7], place->m[11]};
-                    }
+                if (lookLeftRoom(sim_->world(), *sim, *target)) {
+                    sim->look.lose(nowMs);
+                }
+                if (target->object == -1 || aim.request == following) {
+                    at = lookPoint(*target, aim, nowMs);
                 }
             }
             if (at) {
@@ -938,8 +949,9 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
             // then keeps its last pose, which the simulation's animation holds when it has
             // played (a stop's last pose). A walk without a stop ends in a standing clip.
             own.walking = false;
+            // Of a walk stopped before it moved the Sim, only the clips under it are left.
+            own.current = object.walking && object.walking->stopped ? std::move(own.previous) : std::nullopt;
             own.previous.reset();
-            own.current.reset();
             own.held.reset();
             if (now && now->finished(sim_->world().clockMs())) {
                 own.held = now;
@@ -956,11 +968,11 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
         const auto same = [&](const std::optional<ts2::sim::PlayingAnimation>& a) {
             return a && a->startMs == now->startMs && a->name == now->name;
         };
-        // A clip drawn here follows the object's own as Hurry Speed changes it.
+        // A clip drawn here follows the object's own as its pace or its fade changes.
         for (auto* drawnClip : {&own.current, &own.previous}) {
             for (const auto* playing : {object.animation ? &*object.animation : nullptr, object.ending ? &*object.ending : nullptr}) {
                 if (*drawnClip && playing != nullptr && (*drawnClip)->startMs == playing->startMs && (*drawnClip)->name == playing->name &&
-                    (*drawnClip)->pace.hurryRate != playing->pace.hurryRate) {
+                    ((*drawnClip)->pace.hurryRate != playing->pace.hurryRate || (*drawnClip)->interrupted != playing->interrupted)) {
                     *drawnClip = *playing;
                 }
             }

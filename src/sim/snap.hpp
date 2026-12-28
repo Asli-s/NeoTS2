@@ -55,6 +55,9 @@ enum class SnapRefusal {
 // tiles of either end, so a Sim may stand in a doorway. Then come the room and wall-crossing checks.
 SnapRefusal snapRefusal(const World& world, const SimObject& object, const SnapTarget& target);
 
+// `level` 1 is the ground. A diagonal piece has no door, as its two sides are the same tile.
+bool doorInPiece(const World& world, int x, int y, std::int32_t level, std::uint8_t side);
+
 // Moves `object` to `target`. Its footprint is marked as changed. What sits in its slots and the
 // other parts of a multi-tile object move with it (see moveContents and moveParts).
 void snapTo(World& world, SimObject& object, const SnapTarget& target);

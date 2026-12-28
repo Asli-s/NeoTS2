@@ -55,7 +55,7 @@ bool Execution::jobObject(std::uint8_t targetOwner, std::uint16_t targetData, Fr
     if (code_.objectType(job) == nullptr) {
         return false;
     }
-    const SimObject* first = world().nextAfter(0, [job](const SimObject& s) { return s.definition.guid() == job; });
+    const SimObject* first = world().nextOfType(job, 0, [](const SimObject&) { return true; });
     write(targetOwner, targetData, f, first != nullptr ? first->id : std::int16_t{0});
     return true;
 }
@@ -78,7 +78,7 @@ bool Execution::neighborJobObject(std::uint8_t targetOwner, std::uint16_t target
     if (code_.objectType(job) == nullptr) {
         return false;
     }
-    const SimObject* first = world().nextAfter(0, [job](const SimObject& s) { return s.definition.guid() == job; });
+    const SimObject* first = world().nextOfType(job, 0, [](const SimObject& s) { return !s.deleting; });
     write(targetOwner, targetData, f, first != nullptr ? first->id : std::int16_t{0});
     return true;
 }
@@ -205,6 +205,7 @@ bool Execution::setToNext(const bhav::Instruction& in, Frame& f) {
         };
     };
     std::function<bool(const SimObject&)> matches;
+    std::optional<std::uint32_t> ofType;
     switch (searchType) {
     case kSearchObject:        matches = [](const SimObject&) { return true; }; break;
     case kSearchNonPerson:     matches = [](const SimObject& s) { return !s.isPerson(); }; break;
@@ -218,7 +219,7 @@ bool Execution::setToNext(const bhav::Instruction& in, Frame& f) {
         if (code_.objectType(type) == nullptr) {
             return false;
         }
-        matches = [type](const SimObject& s) { return s.definition.guid() == type; };
+        ofType = type;
         break;
     }
     case kSearchObjectInRoomInTemp0: {
@@ -265,25 +266,20 @@ bool Execution::setToNext(const bhav::Instruction& in, Frame& f) {
         throw Stop{Outcome::Error, "search type is invalid", hex(searchType, 2)};
     }
 
-    // These searches walk the game's object list, where a multi-tile object's parts stand before
+    // The other searches walk the game's object list, where a multi-tile object's parts stand before
     // its lead. So a loop that goes on from a part's lead, like "College - Dorm Room - Is Sim X's?",
     // ends. The person and species searches walk the game's list of Sims instead, so going on from
     // an object that isn't a Sim, as "CT - Idle Greet" does, finds nothing. The object type searches
-    // keep their own lists, whose order is not known yet.
-    const bool walksObjectList = searchType == kSearchObject || searchType == kSearchNonPerson ||
-                                 searchType == kSearchCategoryInParam0 || searchType == kSearchCategoryInTemp0 ||
-                                 searchType == kSearchObjectInRoomInTemp0 || searchType == kSearchHauntable ||
-                                 searchType == kSearchUsesWaterOrPower ||
-                                 searchType == kSearchWantCategoryInTemp0;
+    // walk the list of that type's objects in the same way.
     const bool walksPersonList = searchType == kSearchPerson || searchType == kSearchAnySpecies ||
                                  searchType == kSearchNonHuman || searchType == kSearchSpecies1Or2 ||
                                  searchType == kSearchSpecies1 || searchType == kSearchSpecies2 ||
                                  searchType == kSearchSpecies3;
-    const auto accepted = [&](const SimObject& s) { return !s.deleting && matches(s) && passesFilters(s); };
+    const auto accepted = [&](const SimObject& s) { return !s.deleting && (!matches || matches(s)) && passesFilters(s); };
     const std::int16_t from = read(targetOwner, targetData, f);
-    SimObject* next = walksObjectList ? world().nextInList(from, accepted)
+    SimObject* next = ofType ? world().nextOfType(*ofType, from, accepted)
                       : walksPersonList ? world().nextPerson(from, accepted)
-                                        : world().nextAfter(from, accepted);
+                                        : world().nextInList(from, accepted);
     if (next == nullptr) {
         write(targetOwner, targetData, f, 0);
         return false;
@@ -606,33 +602,43 @@ const SimObject& Execution::referenceInLocal(const std::array<std::uint8_t, 16>&
 
 // Next object on the eight tiles round the object in local [byte 6], then on its own tile. The rest of
 // the target's tile comes first, whatever its room. Of each later tile the first object counts, if it
-// is in the reference object's room. Running out is false and leaves the target as it is.
+// is in the reference object's room, and for the reference object itself the one after it. Running out
+// is false and leaves the target as it is.
 bool Execution::nextAllRound(const std::array<std::uint8_t, 16>& o, std::uint8_t targetOwner, std::uint16_t targetData, Frame& f) {
     const SimObject& reference = referenceInLocal(o, f);
-    if (!reference.tile) {
+    const auto referenceTile = scriptTile(world(), reference);
+    if (!referenceTile) {
         return false;
     }
-    const Tile origin = *reference.tile;
-    // The game keeps its own order per tile, which isn't saved. We use id order.
-    const auto onTile = [&](const Tile& tile, std::int16_t after) {
-        return world().nextAfter(after, [&](const SimObject& s) { return standsOnTile(s, tile) && s.id != reference.id && !s.deleting; });
+    const Tile origin = *referenceTile;
+    const auto after = [&](const std::vector<const SimObject*>& walk, std::int16_t id) -> const SimObject* {
+        auto at = std::ranges::find(walk, id, &SimObject::id);
+        if (at == walk.end()) {
+            return nullptr;
+        }
+        at = std::find_if(at + 1, walk.end(), [&](const SimObject* s) { return s->id != reference.id && !s->deleting; });
+        return at != walk.end() ? *at : nullptr;
     };
     static constexpr std::array<std::pair<int, int>, 9> kRound{{{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}, {0, 0}}};
     std::size_t step = 0;
-    if (const SimObject* current = world().find(read(targetOwner, targetData, f)); current != nullptr && current->tile) {
-        if (const SimObject* next = onTile(*current->tile, current->id)) {
+    const SimObject* current = world().find(read(targetOwner, targetData, f));
+    if (const auto tile = current != nullptr ? scriptTile(world(), *current) : std::nullopt) {
+        if (const SimObject* next = after(tileWalk(world(), *tile), current->id)) {
             write(targetOwner, targetData, f, next->id);
             return true;
         }
-        const std::pair offset{current->tile->x - origin.x, current->tile->y - origin.y};
+        const std::pair offset{tile->x - origin.x, tile->y - origin.y};
         step = static_cast<std::size_t>(std::ranges::find(kRound, offset) - kRound.begin()) + 1;
     }
     for (; step < kRound.size(); ++step) {
         const auto [dx, dy] = kRound[step];
         const Tile tile{static_cast<std::uint8_t>(origin.x + dx), static_cast<std::uint8_t>(origin.y + dy), origin.level};
-        const SimObject* first = onTile(tile, std::numeric_limits<std::int16_t>::min());
-        if (first != nullptr && first->data[kRoomDataField] == reference.data[kRoomDataField]) {
-            write(targetOwner, targetData, f, first->id);
+        const std::vector<const SimObject*> walk = tileWalk(world(), tile);
+        if (walk.empty() || walk.front()->data[kRoomDataField] != reference.data[kRoomDataField]) {
+            continue;
+        }
+        if (const SimObject* next = walk.front()->id != reference.id ? walk.front() : after(walk, reference.id)) {
+            write(targetOwner, targetData, f, next->id);
             return true;
         }
     }
@@ -708,26 +714,27 @@ bool Execution::nextMultiTilePart(std::uint8_t targetOwner, std::uint16_t target
 // target (from the first when the target is below 1), whose record has a variable 1 of at least
 // temp 1. The game compares them without sign. Running out, or a target the object has no record
 // towards, leaves -1 and is false. A missing object is false and leaves the target alone. The
-// game walks its records in its own hash order, taken as id order here.
+// walk is in the order of the object's relationship table.
 bool Execution::nextObjectOwner(std::uint8_t targetOwner, std::uint16_t targetData, Frame& f) {
     const SimObject* object = world().find(thread_.temps[0]);
     if (object == nullptr) {
         return false;
     }
-    const std::vector<std::int16_t> ids = world().relationshipTargets(object->id);
+    const std::vector<std::uint32_t>& ids = object->relationshipTable;
     const std::int16_t target = read(targetOwner, targetData, f);
     auto it = ids.begin();
     if (target >= 1) {
-        it = std::find(ids.begin(), ids.end(), target);
+        it = std::find(ids.begin(), ids.end(), static_cast<std::uint32_t>(target));
         if (it != ids.end()) {
             ++it;
         }
     }
     const auto threshold = static_cast<std::uint32_t>(static_cast<std::int32_t>(thread_.temps[1]));
     for (; it != ids.end(); ++it) {
-        const std::vector<std::int16_t>& values = world().relationship(object->id, *it);
-        if (values.size() > 1 && static_cast<std::uint32_t>(static_cast<std::int32_t>(values[1])) >= threshold) {
-            write(targetOwner, targetData, f, *it);
+        const auto id = static_cast<std::int16_t>(*it);
+        const std::vector<std::int16_t>* values = world().relationshipIfAny(object->id, id);
+        if (values != nullptr && values->size() > 1 && static_cast<std::uint32_t>(static_cast<std::int32_t>((*values)[1])) >= threshold) {
+            write(targetOwner, targetData, f, id);
             return true;
         }
     }
@@ -764,13 +771,13 @@ bool Execution::nextVehicle(std::uint8_t targetOwner, std::uint16_t targetData, 
     return false;
 }
 
-// Next object on the target's tile, wrapping around (the target itself when it is alone).
-// The game keeps its own order per tile, which isn't saved. We use id order.
+// Next object on the target's tile, in slots there too, wrapping round to the target itself.
 bool Execution::nextOnSameTile(const std::array<std::uint8_t, 16>& o, std::uint8_t targetOwner,
                     std::uint16_t targetData, Frame& f) {
     const std::int16_t targetId = read(targetOwner, targetData, f);
     const SimObject* target = targetId != 0 ? world().find(targetId) : nullptr;
-    if (target == nullptr || !target->tile || target->deleting) {
+    const auto tile = target != nullptr ? scriptTile(world(), *target) : std::nullopt;
+    if (!tile || target->deleting) {
         return false;
     }
     const std::uint8_t flags = o[8];
@@ -790,11 +797,16 @@ bool Execution::nextOnSameTile(const std::array<std::uint8_t, 16>& o, std::uint8
     if (target->data[kSameTileRefusedField] & kSameTileRefusedBit) {
         throw Stop{Outcome::Error, "could not find object reference", std::to_string(targetId)};
     }
-    const Tile tile = *target->tile;
-    const SimObject* next = world().nextAround(targetId, [&](const SimObject& s) {
-        return s.id == targetId || (standsOnTile(s, tile) && !s.deleting && passesFilters(s));
+    std::vector<const SimObject*> walk = tileWalk(world(), *tile);
+    const auto at = std::ranges::find(walk, target);
+    if (at == walk.end()) {
+        return false;
+    }
+    std::rotate(walk.begin(), at + 1, walk.end());
+    const auto next = std::ranges::find_if(walk, [&](const SimObject* s) {
+        return s == target || (!s->deleting && passesFilters(*s));
     });
-    write(targetOwner, targetData, f, next->id);
+    write(targetOwner, targetData, f, (*next)->id);
     return true;
 }
 

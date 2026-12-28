@@ -441,6 +441,7 @@ void restoreObjectClip(const content::Lot& lot, std::uint32_t id, SimObject& obj
         restorePace(a, play.pace, nowMs);
         play.flipped = a.flipped;
         play.loops = a.plays == -1;
+        play.plays = static_cast<std::int16_t>(a.plays);
         // Its saved kind. One without a kind is Normal, or Carry for a carry pose, as the game makes it.
         namespace cat = content::animation_category;
         if (a.category && *a.category >= 0 && *a.category <= cat::kReceptivity) {
@@ -655,6 +656,39 @@ void refillForgottenSlots(World& world) {
         }
         return false;
     });
+}
+
+// Objects listed on a wrong tile come after the others, and then those in no list, by id. Step over portals
+// the lists leave out stay out of them.
+void orderTiles(const content::Lot& lot, World& world) {
+    const auto lists = lot.listGrids.find(content::kListGridInstance);
+    const bool listed = lists != lot.listGrids.end() && lot.worldBounds;
+    if (listed) {
+        const array3d::ListGrid& grid = lists->second;
+        const std::size_t height = grid.height, tiles = std::size_t{grid.width} * height;
+        for (const bool onlyRight : {true, false}) {
+            for (std::size_t cell = 0; tiles != 0 && cell < grid.cells.size(); ++cell) {
+                // The lists are on the game's axes, whose x is a position's y.
+                const auto level = static_cast<std::int64_t>(cell / tiles) + lot.worldBounds->minLevel + 1;
+                const auto x = static_cast<std::int64_t>(cell % tiles % height) + lot.worldBounds->minY;
+                const auto y = static_cast<std::int64_t>(cell % tiles / height) + lot.worldBounds->minX;
+                for (const std::uint32_t id : grid.cells[cell]) {
+                    SimObject* o = id > 0 && id <= 0x7FFF ? world.find(static_cast<std::int16_t>(id)) : nullptr;
+                    if (o != nullptr && o->tileOrder == 0 && o->tile &&
+                        (!onlyRight || (o->tile->x == x && o->tile->y == y && o->tile->level == level))) {
+                        world.putOnTile(*o, *o->tile);
+                    }
+                }
+            }
+        }
+    }
+    world.nextAfter(0, [&](SimObject& o) {
+        if (o.tile && o.tileOrder == 0 && !(listed && o.definition.guid() == kStepOverGuid)) {
+            world.putOnTile(o, *o.tile);
+        }
+        return false;
+    });
+    world.tilesLoaded();
 }
 
 } // namespace

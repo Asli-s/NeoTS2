@@ -7,6 +7,7 @@
 #include "formats/terrain.hpp"
 #include "formats/walllayer.hpp"
 #include "formats/wallgraph.hpp"
+#include "sim/rooms.hpp"
 #include "sim/route_grid.hpp"
 
 #include <array>
@@ -42,9 +43,19 @@ using PostFootprint = std::function<std::optional<RouteRect>(std::uint32_t fence
 // The route items of one level's fence posts: the post's footprint and a padded copy around it.
 std::vector<RouteItem> postRouteItems(const std::vector<fencepostlayer::Post>& posts, int level, const PostFootprint& footprint);
 
+// `regions` is World::weatherRegions. Without both no tile is divided.
+struct RouteRooms {
+    const RoomMap* rooms = nullptr;
+    const RoomMap* regions = nullptr;
+};
+
+constexpr float kGroundCost = 1.3f;
+
 // The route items of one level's floors: a tile per floored tile (every lot tile on the ground, bare
-// ground costing a little more and floors by `costs`), and a strip along each floor edge keeping Sims
-// back. `costs` has the cost of each floor pattern by its name in lower case (1 where it has none),
+// ground costing `groundCost` and floors by `costs`), and a strip along each floor edge keeping Sims
+// back. The quarters of a tile that lie in different rooms, or that have no floor or surface, are apart:
+// each room's quarters are small rectangles with their own cost, that of bare ground where their floors
+// differ. `costs` has the cost of each floor pattern by its name in lower case (1 where it has none),
 // which counts as 0.5 at least and 10 at most.
 // `floors` holds pattern ids per quarter tile, `patterns` their names, and `level` counts from
 // the ground storey (0), the grid starting at `lowestLevel` (-1 with a basement). `heights` (corner
@@ -54,7 +65,8 @@ std::vector<RouteItem> postRouteItems(const std::vector<fencepostlayer::Post>& p
 // a whole tile on it blocks.
 std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const array3d::Array3D* heights, const array3d::Array3D* surface,
                                        const std::map<std::uint16_t, stringmap::Entry>& patterns, const std::map<std::string, float>& costs,
-                                       int level, int lowestLevel, int width, int height, const terrain::Array2D* water = nullptr);
+                                       int level, int lowestLevel, int width, int height, const terrain::Array2D* water = nullptr,
+                                       const RouteRooms& rooms = {}, float groundCost = kGroundCost);
 
 // The route items of one level's awning posts, given in the wall graph's axes: a small square and a
 // padded copy each.

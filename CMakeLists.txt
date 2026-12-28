@@ -401,6 +401,7 @@ add_library(ts2sim
     src/sim/lot_save_objects.cpp
     src/sim/lot_save_outfits.cpp
     src/sim/lot_save_scene.cpp
+    src/sim/lot_save_tiles.cpp
     src/sim/character_file.cpp
     src/sim/character_look.cpp
     src/sim/character_models.cpp

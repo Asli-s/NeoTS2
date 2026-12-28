@@ -541,6 +541,50 @@ void outsideGridCoversUnderFloorsAndRoofs() {
     CHECK(ts2::sim::OutsideGrid(lot, {}).tile(1, 0, 0) == 0xF);
 }
 
+void aDeepPondReachesTheStoreysAboveIt() {
+    ts2::content::Lot lot;
+    ts2::array3d::Array3D heights, surface, floors;
+    heights.width = 3;
+    heights.height = 2;
+    heights.levels = 3;
+    heights.elementSize = 4;
+    const auto put = [](std::vector<std::uint8_t>& out, float v) {
+        std::uint8_t bytes[4];
+        std::memcpy(bytes, &v, 4);
+        out.insert(out.end(), bytes, bytes + 4);
+    };
+    for (const float h : {0.0f, 3.0f, 6.0f}) {
+        for (int corner = 0; corner < 6; ++corner) {
+            put(heights.elements, h);
+        }
+    }
+    surface.width = floors.width = 2;
+    surface.height = floors.height = 1;
+    surface.levels = floors.levels = 3;
+    surface.elementSize = 4;
+    floors.elementSize = 8;
+    surface.elements.assign(2 * 3 * 4, std::uint8_t{1});
+    floors.elements.assign(2 * 3 * 8, std::uint8_t{0});
+    std::fill_n(floors.elements.begin() + 2 * 8, 8, std::uint8_t{1});  // storey 1, first tile
+    lot.grids.emplace(ts2::content::kFloorHeightGridInstance, heights);
+    lot.grids.emplace(ts2::content::kSurfaceGridInstance, surface);
+    lot.grids.emplace(ts2::content::kFloorGridInstance, floors);
+    const auto storeyOne = [&](float level) {
+        ts2::terrain::Array2D water;
+        water.width = 3;
+        water.height = 2;
+        water.elementSize = 4;
+        for (int corner = 0; corner < 6; ++corner) {
+            put(water.elements, level);
+        }
+        lot.flatGrids.insert_or_assign(ts2::content::kWaterHeightGridInstance, water);
+        const ts2::sim::OutsideGrid outside(lot, {});
+        return std::pair<int, int>{outside.tile(1, 0, 0), outside.tile(1, 1, 0)};
+    };
+    CHECK((storeyOne(1.0f) == std::pair<int, int>{0xF, 0xF}));
+    CHECK((storeyOne(3.5f) == std::pair<int, int>{0x10, 0xF}));
+}
+
 void lightFilesAreReadAsTheGame() {
     // Macros, overrides by light name in any case, conditions and state modifiers.
     const auto l = ts2::content::readLightingText(
@@ -4883,6 +4927,7 @@ std::vector<Test> contentTests() {
         {"portrait shadow is its blurred outline", portraitShadowIsItsBlurredOutline},
         {"cubic scale is the game's filter", cubicScaleIsTheGamesFilter},
         {"outside grid covers under floors and roofs", outsideGridCoversUnderFloorsAndRoofs},
+        {"a deep pond reaches the storeys above it", aDeepPondReachesTheStoreysAboveIt},
         {"new save folder is filled as the game", newSaveFolderIsFilledAsTheGame},
         {"save folders in use are left alone", saveFoldersInUseAreLeftAlone},
         {"stopped or broken fills leave the folder alone", stoppedOrBrokenFillsLeaveTheFolderAlone},

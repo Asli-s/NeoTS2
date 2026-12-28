@@ -1,3 +1,4 @@
+#include "sim/overlay_events.hpp"
 #include "sim/vm_execution.hpp"
 
 #include <cmath>
@@ -29,6 +30,14 @@ void stopOverlay(PlayingOverlay& overlay, double now, float blendMs) {
     overlay.lengthMs = static_cast<float>(played + blendMs);
     overlay.blendOutMs = blendMs;
     overlay.pace.fadesPast = 0;
+}
+
+// Like a clip Animate Stop ends, it tells no end events.
+void fadeOutNow(PlayingAnimation& clip, double now) {
+    clip.lengthMs = static_cast<float>(std::max(0.0, now - clip.startMs)) + kAnimateFadeMs;
+    clip.fadeOutMs = kAnimateFadeMs;
+    clip.fades = clip.blendsOut = clip.interrupted = true;
+    clip.endEventsTold = 2;
 }
 
 // How long a clip Animate Stop ends has played. One that ended before keeps its own length. The length
@@ -130,15 +139,24 @@ std::optional<std::string> Execution::socialAnimation(const Frame& f, const SimO
 // of my age's string list for [list], else of the grown-up one (see content::ageAnimationList).
 // List 0x80 names the clip as Animate Overlay does (specialAnimationName), list 0x83 by the social prefixes.
 // The clip's SimAntics events and its end run the event tree in bytes 4-5 (see tellAnimateSimEvents).
-// Byte 2 flag 0x80 turns its fade in off, 0x40 its fade out (see animateFades).
+// Byte 2 flag 0x80 turns its fade in off, 0x40 its fade out (see animateFades). With flag 0x08 it is
+// interruptible: something urgent waiting for me fades the clip out at once, and it is false. It is
+// false too when the clip had just begun its own fade.
 std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f) {
     SimObject& sim = me();
     const std::size_t frame = thread_.frames.size() - 1;
     const double now = world().clockMs();
     if (sim.animation && sim.animation->frame == frame && sim.animation->group == f.group && sim.animation->tree == f.instance &&
         sim.animation->pc == f.pc) {
+        const bool interrupted = (in.operands[2] & 0x08) != 0 && urgentWaiting(world(), sim);
         if (!sim.animation->fadingOut(now)) {
-            return std::nullopt;
+            if (!interrupted) {
+                return std::nullopt;
+            }
+            fadeOutNow(*sim.animation, now);
+            sim.ending = std::move(sim.animation);
+            sim.animation.reset();
+            return false;
         }
         const double endMs = sim.animation->startMs + sim.animation->lengthMs;
         sim.keptTimes = SimObject::KeptTimes{endMs - sim.animation->pace.fadesPast * sim.animation->fadeOutMs, endMs - sim.animation->fadeOutMs};
@@ -146,7 +164,7 @@ std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f)
             sim.ending = std::move(sim.animation);
         }
         sim.animation.reset();
-        return true;
+        return !interrupted;
     }
     sim.handling = 0;
     const AnimateOperands a = animateOperands(in.operands);
@@ -493,6 +511,7 @@ bool Execution::animateObject(const bhav::Instruction& in, Frame& f) {
     play.pace.hurryRate = (o[10] & kNotHurryable) ? 0.0f : 1.0f;
     play.flipped = (o[10] & kFlipFromTemp3) ? thread_.temps[3] != 0 : (o[2] & 0x01) != 0;
     play.loops = plays != 1;
+    play.plays = plays;
     play.blendsIn = (o[2] & 0x80) == 0;
     play.blendsOut = (o[2] & 0x40) == 0;
     // Counted plays end after the last one. One played until Animate Stop ends when that gives it the
@@ -659,7 +678,8 @@ void Execution::tellKilled(std::int16_t objectId, const PlayingOverlay& overlay,
         return;
     }
     const double played = overlay.lengthMs > 0 ? 100.0 * (now - overlay.startMs) / overlay.lengthMs : 100.0;
-    const std::array<std::int16_t, 5> args{kKilledEvent, overlay.stackObject, static_cast<std::int16_t>(std::clamp(played, 0.0, 100.0)), 1, 0};
+    const std::array<std::int16_t, 5> args{kKilledEvent, overlay.stackObject, static_cast<std::int16_t>(std::clamp(played, 0.0, 100.0)),
+                                           playsLeft(world(), overlay, now), 1};
     const RunResult r = object == me_ ? runOnMe(overlay.codeOwner, overlay.eventTree, overlay.stackObject, args)
                                       : runOnObject(*object, overlay.codeOwner, overlay.eventTree, overlay.stackObject, args);
     if (r.outcome == Outcome::Unsupported) {
@@ -1149,10 +1169,19 @@ bool Execution::lookAt(const bhav::Instruction& in, Frame& f) {
     if (!sim.isPerson()) {
         throw Stop{Outcome::Error, "not a person", "Look At"};
     }
-    const double now = world().clockMs();
     if (o.flags & 0x01) {
         sim.look.stop(now, away * kRadiansPerDegree);
         return true;
+    }
+    const bool checksRoom = (o.flags & 0x20) == 0;
+    const SimObject* seen = checksRoom && !camera ? world().find(target) : nullptr;
+    if (seen != nullptr && seen->data[kRoomDataField] != sim.data[kRoomDataField]) {
+        return false;
+    }
+    LookTarget aim{0, target, o.pointKind, o.slot, checksRoom, o.eventTree, f.codeOwner, f.stackObjectId, codeTypeAtHand(world(), sim, f)};
+    constexpr std::uint8_t kIgnoresCone = 0x40;
+    if (const auto& reach = world().lookReach(); reach && !(o.flags & kIgnoresCone) && !reach(sim, aim).value_or(true)) {
+        return false;
     }
     LookRequest r;
     r.id = ++sim.looksStarted;

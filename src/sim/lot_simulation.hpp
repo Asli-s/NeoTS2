@@ -277,6 +277,7 @@ public:
     // An object's footprint rectangles where it stands, on the simulation's axes, a part of a multi-tile
     // object taking its lead's model. Empty for an object of an unknown type.
     std::vector<RouteRect> standingFootprint(const SimObject& object);
+    std::vector<RouteRect> spanningFootprint(const SimObject& object);
     // Runs object function `entry` (an OBJf entry) of object `id` there and then, to its end within the
     // usual step limit. Nothing happens when the object is gone or the function or its tree is missing.
     void runObjectFunction(std::int16_t id, std::uint16_t entry);
@@ -363,6 +364,8 @@ private:
     // What each floor pattern costs a route, and what the catalog holds of its floors (null when it can't be read).
     const std::map<std::string, float>& floorCosts() const;
     const content::BuildingPrices* prices() const;
+    bool snowLies() const;
+    bool openSnowAt(int level, float x, float y) const;
     // Snow that comes or goes changes what the ground costs a route.
     void routeThroughSnow();
     std::int32_t stairRailings(const std::vector<std::int16_t>& pieces);
@@ -422,8 +425,8 @@ private:
     // As each game minute starts, every Sim's date or outing time left (person data 0xBD, in
     // minutes) goes down by 1 while above 0.
     void countOutingMinute();
-    // Runs every object's "import lot" tree at once, as the game does once a lot with an import
-    // signature has loaded: param 0 is 1 for a lot copied from a neighborhood template, else 0.
+    // The things in the Sims' inventories run it too. Param 0 is 1 for a lot copied from a neighborhood
+    // template, else 0.
     void runImportLot(bool fromTemplate);
     void startMoveIn(std::uint32_t family);
     // Runs every object's tree of this name at once (its own, its semi-global's or a global one), as

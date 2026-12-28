@@ -75,8 +75,7 @@ constexpr std::size_t kRouteOwnerPersonData = 0x28, kRouteSlotPersonData = 0x25,
 // Where a seated Sim's route starts: the number of the spot by the seat (-1 for none), which its Stand
 // tree tries first, and the part of the seat it belongs to (0 for none).
 constexpr std::size_t kRouteStartSlotPersonData = 0x37, kRouteStartObjectPersonData = 0xB3;
-// The route result when the post-route tree returns false.
-constexpr std::int16_t kPostRouteFailed = 12;
+constexpr std::int16_t kPreRouteFailed = 11, kPostRouteFailed = 12;
 // Route stretches shorter than this don't turn a walking Sim.
 constexpr float kWalkSliver = 0.01f;
 // Facings closer than this (radians) need no turn. Route points closer than this (tiles) are one.
@@ -122,6 +121,8 @@ constexpr std::size_t kInteractionAutonomousPersonData = 0xA6;
 // Holds back interruptions (see interruptPending). Starting an interaction clears it, and what
 // sets it is not known yet.
 constexpr std::size_t kHoldInterruptsPersonData = 0x47;
+// The running interaction's link number, or that of the blank one between two.
+constexpr std::size_t kCurrentLinkPersonData = 0x6D;
 // "Interactions Linked Deleted": 1 once an interaction linked with the running one has ended (see
 // dropLinkedInteractions), 0 again when an interaction starts.
 constexpr std::size_t kLinkedDeletedPersonData = 0x6E;
@@ -558,6 +559,22 @@ inline bool interruptPending(const SimObject& sim) {
     return next != nullptr && sim.personData[kPriorityPersonData] < next->priority;
 }
 
+// A Sim shares the urgency of the Sim its interaction is with.
+inline bool urgentWaiting(World& world, const SimObject& sim, bool asksPartner = true) {
+    constexpr std::int16_t kUsualPriority = 50;
+    if (!sim.running) {
+        return false;
+    }
+    if (asksPartner) {
+        const SimObject* partner = world.find(sim.running->icon());
+        if (partner != nullptr && partner != &sim && partner->isPerson() && urgentWaiting(world, *partner, false)) {
+            return true;
+        }
+    }
+    const QueuedInteraction* next = firstMainQueued(sim);
+    return next != nullptr ? next->priority > kUsualPriority && sim.running->priority <= kUsualPriority : sim.running->cancelled;
+}
+
 // Called when an interaction starts (its index and object) and when it ends (0, 0).
 inline void noteCurrentInteraction(SimObject& sim, std::int16_t index, std::int16_t object) {
     sim.personData[kCurrentIndexPersonData] = index;
@@ -587,6 +604,7 @@ inline void startRunning(SimObject& sim, const QueuedInteraction& interaction, s
         sim.running->linkId = nextSimulatorId(globals);
         sim.running->linkedId = sim.running->linkId;
     }
+    sim.personData[kCurrentLinkPersonData] = static_cast<std::int16_t>(sim.running->linkId);
     sim.personData[kHoldInterruptsPersonData] = 0;
     sim.personData[kLinkedDeletedPersonData] = 0;
     sim.actionString = interaction.name;
@@ -794,6 +812,8 @@ public:
         }
         return code_.semiGlobalGroup(codeOwner);
     }
+    // A missing tree run at once is no error in the game, only false.
+    bool hasTree(std::uint32_t codeOwner, std::uint16_t id) { return code_.behavior(groupFor(id, codeOwner), id) != nullptr; }
 
     struct NamedCall {
         std::uint32_t group = 0;
@@ -842,6 +862,9 @@ public:
         std::shared_ptr<const bhav::Behavior> code;
     };
 
+    // The goal's joint, then the object and slot the walk ends at first: a stair's entry on the way to one,
+    // else the route's object and the slot's number (-1 for a global slot).
+    static std::array<std::int16_t, 3> firstEnd(const Walking& walk);
     // My pre-route, post-route or along-route tree (OBJf entries 0x25, 0x26 and 0x29), if I have one,
     // and an object's goal check (entry 0x27).
     static constexpr std::size_t kPreRouteEntry = 0x25, kPostRouteEntry = 0x26, kGoalCheckEntry = 0x27, kAlongRouteEntry = 0x29;
@@ -1317,6 +1340,7 @@ public:
     // that Sim, as the game's router does whenever it drops a route. dropWalk ends my walk, and the
     // route it was started inside of goes on. endAside ends a step-aside, its route below going on.
     void releaseWait(RouteBlock& block);
+    void releaseWalk(Walking& walk);
     void dropWalk(SimObject& sim);
     // Ends my walk or turn where I am. With `fades` the walk's clips fade out.
     void leaveRoute(SimObject& sim, bool fades);
@@ -1358,6 +1382,11 @@ public:
     std::optional<float> slotTurnTarget(const bhav::Instruction& in, Frame& f, const SimObject& sim);
     std::optional<TurnStep> routeTree(const SimObject& sim, std::size_t entry);
     std::optional<WalkStep> goalCheck(SimObject& sim, const Frame& f, float remaining);
+    // A route started inside another one's failure feedback goes on whatever its goal check says.
+    static bool goalRefused(const SimObject& sim, const Walking& walk) {
+        const bool inFeedback = sim.postRoute && sim.postRoute->failed && !sim.postRoute->result;
+        return !inFeedback && !walk.goalCheck.value_or(true);
+    }
     // The goal check and my Along Route tree as I walk, and the object my eyes follow
     // (vm_along_route.cpp).
     std::optional<WalkStep> routeChecks(SimObject& sim, Walking& walk, SlotRouteCall& call, double now);
@@ -1385,6 +1414,7 @@ public:
     void dropLinked(QueuedInteraction& ended, const SimObject* skip);
     void noteOwnership(const SimObject& sim, const QueuedInteraction& started);
     void dropLessUrgent(SimObject& sim, bool nested, std::int16_t priority);
+    void queueLast(SimObject& sim, const QueuedInteraction& interaction);
     bool alterBudget(const bhav::Instruction& in, Frame& f);
     bool pushInteraction(const bhav::Instruction& in, Frame& f);
     // Runs a pushed interaction whose line has flag 0x4 to its end now.

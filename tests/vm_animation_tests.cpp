@@ -518,6 +518,60 @@ void overlayEventsReachTheirTree() {
     CHECK(sim.thread.temps[1] == 9997 + 9998 + 9999 && sim.thread.temps[2] == 280 && sim.thread.temps[0] == 3 && sim.overlays.empty() && stops == 0);
 }
 
+void eventTreesHearThePlaysLeft() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kParam, 3, T, E)}, 5));
+    code.add(kObjectGroup, 0x1002, bhav({expr(owner::kMyData, 0x20, op::kAssign, owner::kParam, 3, T, E)}, 5));
+    ts2::sim::World world;
+    world.setAnimationEvents([](const std::string&) -> const std::vector<ts2::sim::AnimationEvent>& {
+        static const std::vector<ts2::sim::AnimationEvent> marks{{200, 601}};
+        return marks;
+    });
+    world.setAnimationLengths([](const std::string&) -> std::optional<float> { return 1000.0f; });
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    ts2::sim::PlayingOverlay overlay;
+    overlay.name = "a-idle";
+    overlay.startMs = world.clockMs();
+    overlay.eventTree = 0x1001;
+    overlay.codeOwner = kObjectGroup;
+    overlay.plays = 3;
+    overlay.lengthMs = 3000;
+    sim.overlays.push_back(overlay);
+    const auto left = [&](double afterMs) {
+        world.advanceClock(afterMs);
+        ts2::sim::tellOverlayEvents(world, vm, sim.id, [](const ts2::sim::RunResult&) {});
+        return sim.thread.temps[0];
+    };
+    CHECK(left(300) == 3);
+    CHECK(left(1000) == 2);
+    CHECK(left(1000) == 1);
+    CHECK(left(1000) == 1 && sim.overlays.empty());
+    overlay.startMs = world.clockMs();
+    overlay.plays = -1;
+    sim.overlays.push_back(overlay);
+    CHECK(left(300) == -1);
+    CHECK(left(1000) == -1);
+    sim.overlays.clear();
+
+    ts2::sim::PlayingAnimation clip;
+    clip.name = "o-spin";
+    clip.startMs = world.clockMs();
+    clip.loops = clip.tellsEnd = true;
+    clip.plays = 2;
+    clip.lengthMs = 2000;
+    clip.eventTree = 0x1002;
+    clip.eventCodeOwner = kObjectGroup;
+    sim.animation = clip;
+    const auto clipLeft = [&](double afterMs) {
+        world.advanceClock(afterMs);
+        ts2::sim::tellAnimateSimEvents(world, vm, sim.id, [](const ts2::sim::RunResult&) {}, world.clockMs());
+        return sim.data[0x20];
+    };
+    CHECK(clipLeft(300) == 2);
+    CHECK(clipLeft(1000) == 1);
+}
+
 // An overlay tells its clip's own events as it plays past them, again each play, and one restored
 // from a save doesn't tell again what it told before the save.
 void overlaysTellTheirClipsEvents() {
@@ -742,8 +796,60 @@ void animateSimEndEventsFollowTheFade() {
     }
 }
 
+void urgentInteractionsEndInterruptibleAnimations() {
+    using ts2::sim::QueuedInteraction;
+    const auto withPriority = [](std::int16_t priority) {
+        QueuedInteraction q;
+        q.priority = priority;
+        return q;
+    };
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x81, {"a2o-book-get"});
+    for (const std::uint8_t flags : {std::uint8_t{0x00}, std::uint8_t{0x08}}) {
+        Instruction animate = primitiveCall(0x006A, T, F);
+        animate.operands[2] = flags;
+        animate.operands[3] = 32;
+        animate.operands[6] = 0x81;
+        code.add(kObjectGroup, static_cast<std::uint16_t>(0x1000 + flags), bhav({animate}));
+    }
+    ts2::sim::World world;
+    world.setAnimationLengths([](const std::string&) -> std::optional<float> { return 2000.0f; });
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& partner = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    const auto after = [&](std::uint16_t tree, int ms = 500) {
+        sim.animation.reset();
+        sim.ending.reset();
+        sim.thread = {};
+        CHECK(vm.run(sim, kObjectGroup, tree).outcome == Outcome::Sleeping);
+        world.advanceClock(ms);
+        return vm.resume(sim).outcome;
+    };
+    sim.running = withPriority(50);
+    CHECK(after(0x1008) == Outcome::Sleeping);
+    sim.queue.push_back(withPriority(50));
+    CHECK(after(0x1008) == Outcome::Sleeping);
+    sim.running->cancelled = true;
+    CHECK(after(0x1008) == Outcome::Sleeping);
+    sim.queue.front().priority = 51;
+    CHECK(after(0x1000) == Outcome::Sleeping);
+    CHECK(after(0x1008) == Outcome::False && !sim.animation && sim.ending && sim.ending->interrupted);
+    CHECK(sim.ending && std::fabs(sim.ending->lengthMs - 733.33f) < 0.1f && sim.ending->fadingOut(world.clockMs()));
+    CHECK(after(0x1008, 1900) == Outcome::False && sim.ending && !sim.ending->interrupted && sim.ending->lengthMs == 2000);
+    CHECK(after(0x1000, 1900) == Outcome::True);
+    sim.running->priority = 51;
+    CHECK(after(0x1008) == Outcome::Sleeping);
+    sim.queue.clear();
+    CHECK(after(0x1008) == Outcome::False);
+    sim.running->cancelled = false;
+    CHECK(after(0x1008) == Outcome::Sleeping);
+    sim.running->partner = partner.id;
+    partner.running = withPriority(50);
+    partner.running->cancelled = true;
+    CHECK(after(0x1008) == Outcome::False);
+}
+
 // Animate Stop: by kind (overlays) and priority (layers 2p-2, 2p-1) at once, telling the overlay's event
-// tree -1, or fading out without telling it.
 void animateStopEndsOverlaysByKindAndPriority() {
     auto stop = [](std::uint8_t flags, std::uint8_t kind, std::uint8_t priority) {
         Instruction in;
@@ -1401,12 +1507,17 @@ std::vector<Test> vmAnimationTests() {
         {"only a tick ends an overlay", onlyATickEndsAnOverlay},
         {"Animate Overlay flips from temp 3", animateOverlayFlipsFromTemp3},
         {"Look At starts and stops a head look", lookAtStartsAndStopsAHeadLook},
+        {"Look At refuses another room", lookAtRefusesAnotherRoom},
+        {"Look At refuses what the head can't reach", lookAtRefusesWhatTheHeadCannotReach},
+        {"Too many Look Ats at once are an error", tooManyLooksAtOnceAreAnError},
+        {"urgent interactions end interruptible animations", urgentInteractionsEndInterruptibleAnimations},
         {"Animate Overlay object list uses the age list", animateOverlayObjectListUsesTheAgeList},
         {"Animate Sim list 0x80 uses the global age lists", animateSimSpecialListUsesTheGlobalAgeLists},
         {"social animations are named for both Sims", socialAnimationsAreNamedForBothSims},
         {"Animate Sim waits for its animation", animateSimWaitsForItsAnimation},
         {"Animate Sim without a clip goes on", animateSimWithoutAClipGoesOn},
         {"Overlay events reach their tree", overlayEventsReachTheirTree},
+        {"event trees hear the plays left", eventTreesHearThePlaysLeft},
         {"Overlays tell their clips' events", overlaysTellTheirClipsEvents},
         {"Same overlays tell their own events", sameOverlaysTellTheirOwnEvents},
         {"Animate Sim events reach their tree", animateSimEventsReachTheirTree},

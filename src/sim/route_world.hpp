@@ -8,12 +8,14 @@
 #include "sim/world.hpp"
 
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
 #include <set>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -57,6 +59,8 @@ std::vector<RouteRect> objectFootprintAt(const SimObject& object, const SimObjec
 // moved into place (see placeFootprintTurned).
 std::vector<RouteRect> objectPlacementFootprintAt(const SimObject& object, const SimObject& lead, const ObjectType& type,
                                                   const RouteModel* model, float x, float y, std::int16_t direction);
+std::vector<RouteRect> spanningFootprintAt(const SimObject& object, const ObjectType& type, const RouteModel* model, float x, float y,
+                                           std::int16_t direction);
 
 // The route items of one object: each footprint rectangle as a blocking core with a padded copy, or
 // one walk-through rectangle. None for Sims, objects off the lot or held, windows, and walk-through
@@ -68,7 +72,7 @@ std::vector<RouteItem> objectRouteItems(const SimObject& object, const SimObject
 // A lot's route grids, one per level: walls, fences and their posts, floors, and the objects' footprints.
 class RouteWorld {
 public:
-    // The lot's walls, fences, posts and floors. `floorCosts` is as for floorRouteItems.
+    // `floorCosts`, `rooms` and `groundCost` are as for floorRouteItems.
     RouteWorld(const content::Lot& lot, const FenceBlocks& fenceBlocks, const PostFootprint& postFootprint,
                const std::map<std::string, float>& floorCosts);
 

@@ -148,7 +148,12 @@ public:
                 return {{px, py, floorHeight(level, px, py)}, level, false};
             }
         }
-        return {{px, py, floorHeight(0, px, py) - (poolBelow(0, x, y, q) ? kPoolDrop : 0.0f)}, 0, false};
+        return {{px, py, poolBelow(0, x, y, q) ? floorHeight(0, px, py) - kPoolDrop : floorOrPond(0, px, py, x, y)}, 0, false};
+    }
+
+    float floorOrPond(std::int32_t level, float px, float py, std::int32_t x, std::int32_t y) const {
+        const float floor = floorHeight(level, px, py);
+        return std::max(floor, pondHeight(px, py, x, y).value_or(floor));
     }
 
     // The water over the ground of a tile with a corner under it.
@@ -304,7 +309,8 @@ OutsideGrid::OutsideGrid(const content::Lot& lot, const RoomMap& regions) {
                         byte = 0x10;
                         continue;
                     }
-                    const float floor = b.floorHeight(level, px, py), top = b.topHeight(px, py, x, y, q);
+                    const float floor = b.floorOrPond(level, px, py, x, y);
+                    const float top = b.topHeight(px, py, x, y, q);
                     const bool ok = !b.solid(level, x, y, q) || sameHeight(floor, top);
                     const bool open = ((level == 0 || top <= floor + kAbove) && ok) || b.poolBelow(level, x, y, q);
                     // A covered quarter marks the whole tile covered, dropping the quarters before it.
@@ -373,9 +379,6 @@ LandingSpots landingSpots(const content::Lot& lot, const std::function<float(flo
             const auto tx = static_cast<std::int32_t>(x), ty = static_cast<std::int32_t>(y);
             const std::size_t q = quarterOf(x - static_cast<float>(tx), y - static_cast<float>(ty));
             spot = b.top(x, y, tx, ty, q);
-            if (!spot.roof && spot.level == 0 && !b.poolBelow(0, tx, ty, q)) {
-                spot.at[2] = std::max(spot.at[2], b.pondHeight(x, y, tx, ty).value_or(spot.at[2]));
-            }
         } else {
             spot.at[2] = around ? around(x, y) : -kFarDown;
         }

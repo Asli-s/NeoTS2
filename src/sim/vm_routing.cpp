@@ -4,6 +4,7 @@
 #include "sim/turn.hpp"
 
 #include <limits>
+#include <numbers>
 #include <utility>
 
 namespace ts2::sim::vm_detail {
@@ -15,16 +16,32 @@ float tiles(std::int32_t fixed) { return static_cast<float>(fixed) / 65536.0f; }
 // Whether the route starts at a portal, as from a seat. Its Portal tree then runs at once.
 bool beginsAtPortal(const Walking& walk) { return walk.ahead && walk.route.points.size() == 1; }
 
+// Such as from one seat of a sectional sofa to the next, or an elevator.
+bool startsOverSeatLink(CodeSource& code, const World& world, const Walking& walk) {
+    if (!beginsAtPortal(walk)) {
+        return false;
+    }
+    const SimObject* part = world.find(walk.route.stairs.front().entryPart);
+    const ObjectType* type = part != nullptr ? code.objectType(part->definition.guid()) : nullptr;
+    constexpr std::array<std::uint16_t, 4> kDoorWindowAndStairs{8, 9, 10, 12};
+    return type != nullptr && std::ranges::find(kDoorWindowAndStairs, type->definition.field(objd::field::kType)) == kDoorWindowAndStairs.end();
+}
+
 // A stair's Portal tree sets my data 0x44 flag 0x40 to have the route planned again past it.
 constexpr std::size_t kRouteFlagsField = 0x44;
 constexpr std::int16_t kPlanAgain = 0x40;
+
+bool hasMoved(const SimObject& sim, const Walking& walk) {
+    constexpr float kRounding = 1.0f / 16384;
+    return std::abs(tiles(sim.x) - walk.fromX) > kRounding || std::abs(tiles(sim.y) - walk.fromY) > kRounding;
+}
 
 // When my walk begun at `now` starts, by my last walk's end (see walkStart).
 WalkStart startAfterLastWalk(const SimObject& sim, const Walking& walk, double now) {
     if (!sim.lastWalkEnd) {
         return {now, false};
     }
-    return walkStart(now, sim.lastWalkEnd->fadeOutMs, sim.lastWalkEnd->playEndMs, isShortWalk(walk.route.points, walk.fromX, walk.fromY));
+    return walkStart(now, sim.lastWalkEnd->fadeOutMs, sim.lastWalkEnd->playEndMs, walk.shortWalk);
 }
 
 } // namespace
@@ -133,8 +150,33 @@ Execution::WalkStep Execution::goToRoutingSlot(const bhav::Instruction& in, Fram
         return w.climbing && !w.climbed && w.frame < call.frame && w.frame < frames.size() && frames[w.frame].group == w.group &&
                frames[w.frame].instance == w.tree && frames[w.frame].pc == w.pc;
     };
-    while (sim.walking && !walksHere(*sim.walking) && !runsMe(*sim.walking)) {
+    // A walk whose goal check starts this one waits too. Without that it would start over and check again
+    // without end.
+    const auto checks = [&](const Walking& w) { return w.checking && !w.goalCheck && w.frame < call.frame; };
+    while (sim.walking && !walksHere(*sim.walking) && !runsMe(*sim.walking) && !checks(*sim.walking)) {
         dropWalk(sim);
+    }
+    if (sim.walking && !walksHere(*sim.walking) && checks(*sim.walking)) {
+        Boxed<Walking> checked = std::exchange(sim.walking, Boxed<Walking>());
+        std::optional<WalkStep> step;
+        try {
+            step = startSlotRoute(sim, call, nested, false);
+        } catch (const Stop&) {
+            while (sim.walking) {
+                dropWalk(sim);
+            }
+            sim.walking = std::move(checked);
+            throw;
+        }
+        if (step && step->kind == WalkStep::Kind::Done && !sim.walking) {
+            sim.walking = std::move(checked);
+            return *step;
+        }
+        releaseWalk(*checked);
+        (sim.walking ? sim.walking->outer : sim.walking) = std::move(checked->outer);
+        if (step) {
+            return *step;
+        }
     }
     if (!sim.walking || !walksHere(*sim.walking)) {
         Boxed<Walking> outer = std::exchange(sim.walking, Boxed<Walking>());
@@ -299,6 +341,16 @@ Execution::WalkStep Execution::slotRouteMissing(SimObject& sim, Walking& walk, c
     return routeFailed(sim, walk, reason != 0 ? reason : kUnknownReason, call.blocker).step;
 }
 
+std::array<std::int16_t, 3> Execution::firstEnd(const Walking& walk) {
+    const SlotRoute& route = walk.ahead ? *walk.ahead : walk.route;
+    const std::int16_t joint = std::max<std::int16_t>(route.goalToken, 0);
+    if (walk.ahead && !walk.route.stairs.empty()) {
+        const StairCrossing& stair = walk.route.stairs.front();
+        return {joint, stair.entryPart, static_cast<std::int16_t>(stair.entrySlot)};
+    }
+    return {joint, walk.slotOwner, static_cast<std::int16_t>(walk.slotGlobal ? -1 : walk.slotNumber)};
+}
+
 // Plans the route and starts it: my pre-route tree to run, a turn on the spot when I am already
 // there, or none when the walk can set off at once (nothing to wait for).
 std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, SlotRouteCall& call, bool nested, bool inPortal) {
@@ -318,6 +370,7 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
         dropEyeAttractor(world(), attractor);
         Walking walk{call.frame, f.group, f.instance, f.pc, {}};
         walk.nested = nested;
+        walk.slotOwner = stackObject();
         return slotRouteMissing(sim, walk, call);
     }
     const SimObject* owner = world().find(planned->owner);
@@ -338,22 +391,17 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
     walk.fromY = fromSeat ? walk.route.points.front().second : tiles(sim.y);
     cutAtStair(walk);
     const float length = distanceLeft(walk.route.points, 1, walk.fromX, walk.fromY);
-    // Already there: the route ends at once, with no pre- or post-route tree and no walk. When
-    // the goal gives a facing I don't face yet, I first turn to it on the spot, as the game turns
-    // a Sim ordered back into the bed it just got out of. Whether the game runs the route trees
-    // around that turn is not known yet. None are run.
+    // Already there, the route has no trees and no walk. Half a compass step or more off the goal's facing,
+    // it only turns me, with both trees.
     if (!(length > 0) && !walk.ahead) {
         const float facing = sim.heading ? *sim.heading : compassHeading(sim.data[kDirectionField]);
-        dropEyeAttractor(world(), attractor);
-        if (!walk.route.facing || std::abs(wrapAngle(compassHeading(*walk.route.facing) - facing)) <= kSameHeading) {
+        constexpr float kNearlyFacing = std::numbers::pi_v<float> / 8;
+        if (!walk.route.facing || std::abs(wrapAngle(compassHeading(*walk.route.facing) - facing)) < kNearlyFacing) {
+            dropEyeAttractor(world(), attractor);
             return WalkStep{WalkStep::Kind::Done, true};
         }
         walk.turn = Walking::Turn{facing, compassHeading(*walk.route.facing)};
-        walk.turnOnly = walk.started = walk.arrived = walk.startChecked = true;
-        walk.preRoute = true;
-        walk.startMs = world().clockMs();
-        sim.walking = std::move(walk);
-        return WalkStep{WalkStep::Kind::Wait};
+        walk.turnOnly = walk.arrived = true;
     }
     if (resumedPause) {
         walk.pause = Walking::Pause{(*resumedPause)[0], {(*resumedPause)[1], (*resumedPause)[2], (*resumedPause)[3]}};
@@ -365,9 +413,8 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
     }
     sim.walking = std::move(walk);
     // My pre-route tree runs first (it stops my idles and decides whether I run), given the
-    // object, the slot as named and its number (-1 for a global slot), and the route's length
-    // rounded to a tile. What the game passes as the third value (0 or 1) and why the fourth
-    // is sometimes another object isn't known yet. 0 and the object are passed.
+    // object, the slot as named, where the walk ends first (see firstEnd), the route's length rounded
+    // to a tile, and 1 when I leave my seat over its link, where I must not stand up first.
     // A route begun inside a Portal tree runs no pre-route tree, as the route around it already did.
     if (auto pre = resumes || inPortal ? std::nullopt : routeTree(sim, kPreRouteEntry)) {
         WalkStep step{WalkStep::Kind::PreRoute};
@@ -375,7 +422,8 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
         step.instance = pre->instance;
         step.code = std::move(pre->code);
         const auto rounded = static_cast<std::int16_t>(std::clamp(std::lround(length), 0L, 32767L));
-        step.args = {owner->id, named, 0, owner->id, static_cast<std::int16_t>(global ? -1 : value), rounded, 0};
+        const auto [joint, endObject, endSlot] = firstEnd(*sim.walking);
+        step.args = {owner->id, named, joint, endObject, endSlot, rounded, static_cast<std::int16_t>(startsOverSeatLink(code_, world(), *sim.walking))};
         return step;
     }
     sim.walking->preRoute = true;
@@ -387,6 +435,7 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
 Execution::WalkStep Execution::setOffOnRoute(SimObject& sim, SlotRouteCall& call) {
     Walking& walk = *sim.walking;
     if (!walk.preRoute || !*walk.preRoute) {
+        sim.personData[kRouteResultPersonData] = kPreRouteFailed;
         dropWalk(sim);
         return WalkStep{WalkStep::Kind::Done, false};
     }
@@ -401,6 +450,8 @@ Execution::WalkStep Execution::setOffOnRoute(SimObject& sim, SlotRouteCall& call
             return slotRouteMissing(sim, walk, call);
         }
         walk.route = std::move(again->route);
+        walk.turnOnly = walk.arrived = false;
+        walk.turn.reset();
         rememberSims(walk);
         cutAtStair(walk);
         walk.fromX = x;
@@ -419,7 +470,7 @@ Execution::WalkStep Execution::setOffOnRoute(SimObject& sim, SlotRouteCall& call
     }
     if (walk.checking) {
         walk.checking = false;
-        if (!walk.goalCheck.value_or(true)) {
+        if (goalRefused(sim, walk)) {
             return routeFailed(sim, walk, kGoalNotAvailable, 0).step;
         }
     }
@@ -428,6 +479,9 @@ Execution::WalkStep Execution::setOffOnRoute(SimObject& sim, SlotRouteCall& call
     const double now = world().clockMs();
     walk.startMs = now;
     walk.started = true;
+    if (walk.turnOnly) {
+        return WalkStep{WalkStep::Kind::Wait};
+    }
     if (beginsAtPortal(walk)) {
         walk.arrived = true;
         return climbStair(sim, walk);
@@ -654,7 +708,7 @@ std::optional<Execution::WalkStep> Execution::walkRouteStep(SimObject& sim, Walk
 // My post-route tree then runs, after a walk my pre-route tree let start, given the seat reached
 // (which it sits me in) and the route's result.
 Execution::WalkStep Execution::arriveOnRoute(SimObject& sim, Walking& walk, const Frame& f, std::size_t frame) {
-    const bool nestedWalk = walk.nested || walk.turnOnly;
+    const bool nestedWalk = walk.nested;
     const std::int16_t seat = walk.route.goalObject;
     dropWalk(sim);
     if (auto post = nestedWalk ? std::nullopt : routeTree(sim, kPostRouteEntry)) {
@@ -964,7 +1018,7 @@ bool Execution::assignLocomotion(const bhav::Instruction& in, const Frame& f) {
     if (sim.walkSets.size() >= kMostPushedWalkSets) {
         throw Stop{Outcome::Error, "too many walk animations pushed", ""};
     }
-    const std::uint32_t group = (o[2] & kSemiGlobal) ? code_.semiGlobalGroup(f.codeOwner) : (o[2] & kGlobal) ? kGlobalGroup : f.codeOwner;
+    const std::uint32_t group = (o[2] & kSemiGlobal) ? code_.semiGlobalGroup(f.codeOwner) : (o[2] & kGlobal) ? kGlobalGroup : ownTexts(f);
     const std::size_t first = (mode - 2) * 2 * kLinesPerSet;
     PushedWalkSet set;
     set.staysInContainer = (o[2] & kStaysInContainer) != 0;
@@ -1125,6 +1179,7 @@ void Execution::planWalkFor(const SimObject& sim, Walking& walk) {
         walk.turn = Walking::Turn{facing, shape.turnTo};
     }
     walk.turnAfter = shape.turnAfter;
+    walk.shortWalk = shape.straight;
     const float facingThen = shape.walkFrom;
     walk.endHeading = shape.walkTo;
     walk.startHeading = facingThen;
@@ -1326,13 +1381,16 @@ void Execution::standAfterWalk(SimObject& sim, double now) {
 
 // A blocked step ends the walk where I stand at once, with no stop clip. A walk whose clips have
 // started settles there and then, as an interrupted one does once its stop has played (see
-// settleAfterStop). Before they start, while I still turn on the spot, what I was doing plays on.
+// settleAfterStop). One stopped before it moved me at all only drops its clip. Before the clips start,
+// while I still turn on the spot, what I was doing plays on.
 void Execution::stopWalk(SimObject& sim, Walking& walk, double now) {
     const bool walkClips = alongPlan(walk);
     walk.stopped = true;
     sim.lastWalkEnd.reset();
     if (walkClips) {
-        sim.walkSettledMs = now;
+        if (hasMoved(sim, walk)) {
+            sim.walkSettledMs = now;
+        }
         sim.animation.reset();
     }
 }
@@ -1450,6 +1508,10 @@ Execution::TurnStep Execution::turnBodyTowards(const bhav::Instruction& in, Fram
         sim.turning = Turning{frame, f.group, f.instance, f.pc, mode, direction, current, snapHeading(*target), failsFalse, std::nullopt};
         if (auto step = routeTree(sim, kPreRouteEntry)) {
             return std::move(*step);
+        }
+        // Without a pre-route tree I only turn while person data 0 is 0.
+        if (sim.personData[0] != 0) {
+            return done(false);
         }
         sim.turning->preRoute = true;
     }
