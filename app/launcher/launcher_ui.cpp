@@ -157,6 +157,7 @@ settings::LauncherSettings chosenSettings(const LauncherState& state) {
     out.softSkinLight = state.softSkinLight;
     out.snowShimmer = state.snowShimmer;
     out.smoothSims = state.smoothSims;
+    out.colourWheel = state.colourWheel;
     out.neighborhoodSun = state.neighborhoodSun;
     out.lightingImprovements = state.lightingImprovements;
     out.gamepad = state.gamepad;
@@ -850,6 +851,7 @@ void findInstalls(LauncherState& state, const settings::LauncherSettings& rememb
     state.softSkinLight = remembered.softSkinLight;
     state.snowShimmer = remembered.snowShimmer;
     state.smoothSims = remembered.smoothSims;
+    state.colourWheel = remembered.colourWheel;
     state.neighborhoodSun = remembered.neighborhoodSun;
     state.lightingImprovements = remembered.lightingImprovements;
     state.gamepad = remembered.gamepad;
@@ -974,6 +976,10 @@ void drawChanges(LauncherState& state, const LauncherFonts& fonts) {
     ImGui::Checkbox("Lighting improvements (experimental)", &state.lightingImprovements);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Lights only light where their beam falls. Nights and unlit rooms are darker. Moonlight is less blue.");
+    }
+    ImGui::Checkbox("Color wheel (experimental)", &state.colourWheel);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Allows creating new object recolors in Buy and Build mode with the Design tool.");
     }
     ImGui::Checkbox("Snow shimmer", &state.snowShimmer);
     ImGui::Checkbox("Controller support", &state.gamepad);

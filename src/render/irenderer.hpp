@@ -233,6 +233,7 @@ public:
     // Uploads the materials and images the drawn scene has gained since it was uploaded (both only
     // ever grow, in the scene's order).
     virtual void addMaterials(const scene::Scene& scene) = 0;
+    virtual void changeMaterials(const scene::Scene& scene, const std::vector<int>& indexes) = 0;
     // The same for its meshes (after their materials).
     virtual void addMeshes(const scene::Scene& scene) = 0;
     // How many of the drawn scene's images are uploaded, the first ones in its order. Their pixels
@@ -308,9 +309,9 @@ public:
     // scene dropped sets it no longer uses.
     virtual void replaceLightSets(const scene::Scene& scene) = 0;
     // Uploads the scene's images at these indexes again, in place of the uploaded ones, without
-    // smaller levels (as light maps are drawn). With `fade`, light maps are drawn fading from the
-    // ones they replace (see setLightMapFade).
-    virtual void setImages(const scene::Scene& scene, const std::vector<int>& indexes, bool fade = false) = 0;
+    // smaller levels (as light maps are drawn) unless `levels`. With `fade`, light maps are drawn
+    // fading from the ones they replace (see setLightMapFade).
+    virtual void setImages(const scene::Scene& scene, const std::vector<int>& indexes, bool fade = false, bool levels = false) = 0;
     // Puts new pixels in the scene's image at `index` from the next frame on, as a movie's frames
     // are shown: one level, no smaller ones. The first call makes the image a texture of its own,
     // later calls of the same size write into it and send only the pixels.

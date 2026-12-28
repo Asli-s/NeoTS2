@@ -257,6 +257,14 @@ public:
     const content::RecolourCatalog& recolours() const { return recolours_; }
     // Takes out those of a deleted Downloads package.
     void removeCustomRecolours(const std::filesystem::path& package) { recolours_.removeCustom(package); }
+    // Pointers into recolours() are no longer valid after.
+    void addCustomRecolours(const std::filesystem::path& package) {
+        for (content::RecolourMaterial& material : content::packageRecolours(package)) {
+            if (recolours_.find(material.model, material.subset, material.name) == nullptr) {
+                recolours_.add(std::move(material));
+            }
+        }
+    }
 
     using PlaceRefusal = PlacementError;
     // The game's placement test for `placed` at (x, y) on `level` facing `direction`, the whole object

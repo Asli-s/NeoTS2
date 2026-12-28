@@ -245,6 +245,8 @@ Game::Game(ts2::content::UiData& data, ts2::ui::Fonts& fonts, ts2::render::IRend
     }
     sims1Turn_ = ts2::content::readUserProps(options.user).flag("rotateCameraSims1Mode").value_or(false);
     lotUi_.setFolders(data, install, std::move(products), options.user);
+    lotUi_.designDialog().setBrushShown(options.colourWheel);
+    customContentListed_ = ts2::content::customContentAllowed();
     lotUi_.setCoveringTextures([this](std::uint32_t guid, bool wall) -> std::optional<ts2::tga::Pixels> {
         auto image = assets_.get()->patternTexture(ts2::content::coveringPictureName(guid), wall);
         if (!image) {
@@ -916,7 +918,7 @@ void Game::hoverTool(const std::vector<std::uint8_t>& shown, const std::array<fl
     // An apartment building keeps its walls, floors, fences and roofs.
     const bool built = !lotLife_->limits().apartments();
     const bool takes = object != 0 && (buyTool_ == app::LotUi::Tool::Design
-                                           ? lotLife_->designable(object)
+                                           ? canDesign(object)
                                            : stairPiece || lotLife_->toolTakes(object, buyTool_ == app::LotUi::Tool::Sledgehammer));
     lotLife_->setDesignHovered(takes ? object : 0);
     smashLit_.reset();
@@ -1544,6 +1546,7 @@ void Game::sendLotChanges() {
             renderer_.setMaterials(instance, materials);
         }
     }
+    updateRecolour();
     release(lotLife_->objectMaterials().freeUnusedPictures(lot_));
     release(lotLife_->objectMaterials().freeUnusedOutfits(lot_));
 }

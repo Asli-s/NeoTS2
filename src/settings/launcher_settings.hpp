@@ -33,6 +33,9 @@ struct LauncherSettings {
     // Sims' bodies and faces built smoother, each triangle split in four. Not in the original game,
     // so off unless the player turns it on.
     bool smoothSims = false;
+    // The Design tool's brush, which opens Create a Recolor. Not in the original game, so off unless
+    // the player turns it on.
+    bool colourWheel = false;
     // Every lot's shadows fall the same way in a neighborhood. The original game lights each lot by
     // its own front, so this is off by default.
     bool neighborhoodSun = false;

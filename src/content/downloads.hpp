@@ -9,9 +9,9 @@
 namespace ts2::content {
 
 // The .package files in a save folder in the game's load order. The game walks the whole folder, not
-// just Downloads, so Body Shop parts in SavedSims count too. Files and folders sort together by name,
-// ignoring case. Later packages override earlier ones and all override the install. Characters, Lots,
-// LotCatalog, Thumbnails, .files and .sgfiles folders are left out at any depth.
+// just Downloads, so Body Shop parts in SavedSims count too. Files and folders sort together by their
+// capital letters, so "a_b" comes after "abc". Later packages override earlier ones and all override the
+// install. Characters, Lots, LotCatalog, Thumbnails, .files and .sgfiles folders are left out at any depth.
 [[nodiscard]] std::vector<std::filesystem::path> downloadPackages(const std::filesystem::path& saveFolder);
 
 // The group of a package's own resources, those saved in group 0xFFFFFFFF: from its file name up
@@ -30,6 +30,8 @@ void useDownloads(const std::vector<std::filesystem::path>& packages);
 // Has every later addDownloads take in this package of Downloads again after the chosen ones, as it was
 // written or changed since they were read.
 void addWrittenDownload(const std::filesystem::path& package);
+
+[[nodiscard]] std::vector<std::filesystem::path> writtenDownloads();
 
 void downloadChanged();
 

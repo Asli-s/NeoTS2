@@ -732,7 +732,7 @@ bool SdlGpuRenderer::refillPrepared(Addition addition, std::size_t firstMesh, st
     return true;
 }
 
-void SdlGpuRenderer::setImages(const scene::Scene& scene, const std::vector<int>& indexes, bool fade) {
+void SdlGpuRenderer::setImages(const scene::Scene& scene, const std::vector<int>& indexes, bool fade, bool levels) {
     if (indexes.empty()) {
         return;
     }
@@ -746,10 +746,10 @@ void SdlGpuRenderer::setImages(const scene::Scene& scene, const std::vector<int>
         UploadPass pass(device_, cmd);
         for (const int i : indexes) {
             const auto at = static_cast<std::size_t>(i);
-            if (i < 0 || at >= scene.images.size() || at >= gpu_->textures.size() || !complete(scene.images[at])) {
+            if (i < 0 || at >= scene.images.size() || at >= gpu_->textures.size() || !uploadable(scene.images[at])) {
                 continue;
             }
-            made.push_back(uploadTexture(device_, pass, scene.images[at], false, withMips));
+            made.push_back(uploadTexture(device_, pass, scene.images[at], levels, withMips));
             madeFor.push_back(i);
         }
         pass.end();
@@ -774,6 +774,9 @@ void SdlGpuRenderer::setImages(const scene::Scene& scene, const std::vector<int>
         if (!fade) {
             gpu_->fadingFrom.erase(i);
         }
+    }
+    for (auto* t : withMips) {
+        SDL_GenerateMipmapsForGPUTexture(cmd, t);
     }
     submit(cmd);
 }

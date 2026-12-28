@@ -44,6 +44,7 @@ struct LauncherState {
     bool softSkinLight = false;       // see LauncherSettings::softSkinLight
     bool snowShimmer = false;         // see LauncherSettings::snowShimmer
     bool smoothSims = false;          // see LauncherSettings::smoothSims
+    bool colourWheel = false;         // see LauncherSettings::colourWheel
     bool neighborhoodSun = false;     // see LauncherSettings::neighborhoodSun
     bool lightingImprovements = false; // see LauncherSettings::lightingImprovements
     bool gamepad = false;             // see LauncherSettings::gamepad

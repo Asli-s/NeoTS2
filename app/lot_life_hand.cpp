@@ -2,6 +2,7 @@
 // moving it there.
 #include "lot_life.hpp"
 
+#include "content/downloads.hpp"
 #include "formats/objd.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/lot_scene.hpp"
@@ -843,6 +844,51 @@ void LotLife::giveModelColours(ts2::sim::SimObject& part) {
     }
 }
 
+std::vector<ts2::sim::World::LinkedGroup> LotLife::followingGroups(std::span<const std::string> models, const std::string& subset, const std::string& material) {
+    constexpr std::uint32_t kMaterial = 0x49596978;
+    std::vector<ts2::sim::World::LinkedGroup> out;
+    if (!material.starts_with("##")) {
+        return out;
+    }
+    for (const std::string& model : models) {
+        for (const auto& part : plainSubsetsOf(model)) {
+            if (part.changes || part.subset == ts2::scene::lower(subset) ||
+                std::ranges::find(out, part.subset, &ts2::sim::World::LinkedGroup::group) != out.end()) {
+                continue;
+            }
+            const std::string name = ts2::sim::linkedMaterial(material, part.subset);
+            const auto [known, isNew] = followingMaterials_.try_emplace(name, false);
+            if (isNew) {
+                known->second = !name.empty() && assets_.byName(kMaterial, name + "_txmt").has_value();
+            }
+            if (known->second) {
+                out.push_back({part.subset, part.material});
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> LotLife::modelsOf(const ts2::sim::SimObject& object) {
+    constexpr std::uint16_t kModelNames = 0x85;
+    constexpr std::size_t kMostModels = 8, kMostRows = 64;  // against a broken table
+    std::vector<std::string> out;
+    const auto add = [&](std::string model) {
+        if (!model.empty() && std::ranges::none_of(out, [&](const auto& had) { return modelKey(had) == modelKey(model); })) {
+            out.push_back(std::move(model));
+        }
+    };
+    add(definitionModel(sim_->code(), object));
+    for (std::size_t row = 0; row < kMostRows && out.size() < kMostModels; ++row) {
+        auto name = sim_->code().dataName(object.group, kModelNames, row);
+        if (!name) {
+            break;
+        }
+        add(std::move(*name));
+    }
+    return out;
+}
+
 std::vector<ts2::sim::World::LinkedGroup> LotLife::linkedGroups(const ts2::sim::SimObject& object, const std::string& group) {
     std::vector<ts2::sim::World::LinkedGroup> out;
     const std::string model = definitionModel(sim_->code(), object);
@@ -857,6 +903,21 @@ std::vector<ts2::sim::World::LinkedGroup> LotLife::linkedGroups(const ts2::sim::
     if (const auto links = it->second.find(ts2::scene::lower(group)); links != it->second.end()) {
         for (const auto& l : links->second) {
             out.push_back({l.subset, l.material});
+        }
+    }
+    std::vector<ts2::sim::World::LinkedGroup> following;
+    for (const auto& had : object.recolours) {
+        const bool own = ts2::scene::lower(had.subset) == ts2::scene::lower(group);
+        for (auto& follows : followingGroups(modelsOf(object), had.subset, had.material)) {
+            std::erase_if(following, [&](const auto& f) { return f.group == follows.group; });
+            if (own) {
+                following.push_back(std::move(follows));
+            }
+        }
+    }
+    for (auto& follows : following) {
+        if (std::ranges::find(out, follows.group, &ts2::sim::World::LinkedGroup::group) == out.end()) {
+            out.push_back(std::move(follows));
         }
     }
     return out;
@@ -931,26 +992,28 @@ void LotLife::handRecolour(std::uint32_t object, std::span<const ts2::content::R
                 if (model && sameSubset(had)) {
                     followed = followingGroups(models, had.subset, had.material);
                 }
-                if (!d.mesh.empty()) {
-                    return bare(d.mesh) == bare(choice.model);
-                }
-                const auto made = sim_->recolours().materialsOf(guid);
-                return std::any_of(made.begin(), made.end(), [&](const auto* m) {
-                    return bare(m->model) == bare(choice.model) && bare(m->subset) == bare(choice.subset) && bare(m->name) == bare(choice.material);
-                });
-            });
-        };
-        constexpr std::uint16_t kMaterialNames = 0x88;
-        // Against a broken table.
-        constexpr std::size_t kMostRows = 1024;
-        const auto shown = [&](std::size_t row) {
-            if (row + 1 < part->materialNames.size() && !part->materialNames[row + 1].empty()) {
-                return part->materialNames[row + 1];
             }
-            return code.dataName(part->group, kMaterialNames, row).value_or(std::string());
-        };
-        for (const auto& choice : choices) {
-            if (!takes(choice)) {
+            const auto leave = [&] {
+                for (const auto& group : followed) {
+                    std::string shown = group.material;
+                    for (const auto& had : part->recolours) {
+                        const auto others = sameSubset(had) ? std::vector<ts2::sim::World::LinkedGroup>() : followingGroups(models, had.subset, had.material);
+                        if (std::ranges::find(others, group.group, &ts2::sim::World::LinkedGroup::group) != others.end()) {
+                            shown = ts2::sim::linkedMaterial(had.material, group.group);
+                        }
+                    }
+                    ts2::sim::putMaterial(sim_->world(), *part, {group.group, std::move(shown)}, true);
+                    changed = true;
+                }
+            };
+            auto taken = takes(choice);
+            // A tile without the subset still takes the colour of its groups that follow it.
+            if (!taken && model && !choice.own && !followingGroups(models, choice.subset, choice.material).empty()) {
+                taken = choice.material;
+            }
+            if (!taken && !followed.empty()) {
+                std::erase_if(part->recolours, sameSubset);
+                leave();
                 continue;
             }
             if (!taken || (picked == nullptr && !choice.own && !choice.unlisted)) {
@@ -1023,10 +1086,129 @@ std::vector<ts2::content::DesignSubset> LotLife::designSubsetsOf(std::span<const
             it = designSubsetsByModel_.emplace(key, assets_.designSubsets(key)).first;
         }
         for (const auto& d : it->second) {
-            if (out.size() < kMostSubsets &&
-                std::none_of(out.begin(), out.end(), [&](const auto& had) { return lower(had.subset) == lower(d.subset); })) {
-                out.push_back({d.subset, d.mesh, model, guid});
+            add({d.subset, d.mesh, model, guid});
+        }
+    }
+    for (const auto& model : models) {
+        if (out.size() == kMostSubsets) {
+            break;
+        }
+        for (const auto& d : downloadedSubsets(model, guid)) {
+            add(d);
+        }
+    }
+    return out;
+}
+
+const std::vector<ts2::scene::Assets::PlainSubset>& LotLife::plainSubsetsOf(const std::string& model) {
+    const std::string key = modelKey(model);
+    auto it = plainSubsetsByModel_.find(key);
+    if (it == plainSubsetsByModel_.end()) {
+        it = plainSubsetsByModel_.emplace(key, assets_.plainSubsets(key)).first;
+    }
+    return it->second;
+}
+
+std::vector<ts2::content::DesignSubset> LotLife::plainSubsets(std::uint32_t object) {
+    std::vector<ts2::content::DesignSubset> out;
+    const auto sale = handSale(object);
+    std::vector<std::string> models, others;
+    for (const std::int16_t id : handGroup(object)) {
+        if (const auto* part = sim_->world().find(id)) {
+            auto own = modelsOf(*part);
+            if (!own.empty()) {
+                models.push_back(own.front());
+                others.insert(others.end(), own.begin() + 1, own.end());
             }
+        }
+    }
+    models.insert(models.end(), others.begin(), others.end());
+    for (const auto& model : models) {
+        for (const auto& part : plainSubsetsOf(model)) {
+            if (std::ranges::find(out, part.subset, &ts2::content::DesignSubset::subset) == out.end()) {
+                out.push_back({part.subset, {}, model, sale ? sale->guid : 0, part.material, {}, part.changes});
+            }
+        }
+    }
+    return out;
+}
+
+bool LotLife::designAllowed(std::uint32_t object) {
+    const auto* o = lotObject(object);
+    return o != nullptr && !isSim(object) && (o->id == limits_.door || inOwnRooms(standsAt(*o)));
+}
+
+bool LotLife::recolourable(std::uint32_t object) { return designAllowed(object) && !plainSubsets(object).empty(); }
+
+void LotLife::takeRecolour(const std::filesystem::path& package) {
+    ts2::content::addWrittenDownload(package);
+    assets_.takeRecolourPackage(package);
+    followingMaterials_.clear();
+    sim_->addCustomRecolours(package);
+}
+
+std::vector<LotLife::DrawnPart> LotLife::drawnParts(std::uint32_t object, const ts2::scene::Scene& scene) {
+    std::vector<DrawnPart> out;
+    for (const std::int16_t id : handGroup(object)) {
+        for (const auto& p : scene.placedObjects) {
+            if (p.object == static_cast<std::uint32_t>(id) && p.instance < scene.instances.size() && !p.model.empty() &&
+                scene.instances[p.instance].mesh >= 0 && static_cast<std::size_t>(scene.instances[p.instance].mesh) < scene.meshes.size()) {
+                out.push_back({p.object, p.instance, p.model, p.overrides});
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<int> LotLife::shownMaterials(const DrawnPart& part, ts2::scene::Scene& scene) {
+    const auto* o = lotObject(part.object);
+    const auto& mesh = scene.meshes[static_cast<std::size_t>(scene.instances[part.instance].mesh)];
+    // A laid rug has its colour in its own mesh.
+    if (o == nullptr || mesh.name.ends_with(" rug")) {
+        std::vector<int> out;
+        for (const auto& p : mesh.primitives) {
+            out.push_back(p.material);
+        }
+        return out;
+    }
+    return objectMaterials_.materialsOf(*o, mesh, part.overrides, scene);
+}
+
+int LotLife::shownMaterial(const DrawnPart& part, const std::string& group, ts2::scene::Scene& scene) {
+    const auto shown = shownMaterials(part, scene);
+    const auto& mesh = scene.meshes[static_cast<std::size_t>(scene.instances[part.instance].mesh)];
+    const bool rug = mesh.name.ends_with(" rug");
+    for (std::size_t i = 0; i < shown.size() && i < mesh.primitives.size(); ++i) {
+        if (shown[i] >= 0 && (rug || mesh.primitives[i].group == group)) {
+            return shown[i];
+        }
+    }
+    return -1;
+}
+
+const std::vector<ts2::content::DesignSubset>& LotLife::downloadedSubsets(const std::string& model, std::uint32_t guid) {
+    using ts2::scene::lower;
+    const auto& catalog = sim_->recolours();
+    if (std::exchange(recoloursSeen_, catalog.size()) != catalog.size()) {
+        downloadedSubsets_.clear();
+    }
+    const auto [kept, isNew] = downloadedSubsets_.try_emplace({modelKey(model), guid});
+    auto& out = kept->second;
+    if (!isNew || guid == 0) {
+        return out;
+    }
+    for (const auto& part : plainSubsetsOf(model)) {
+        ts2::content::DesignSubset subset{part.subset, {}, model, guid, part.material, {}};
+        for (const std::string& other : catalog.customModels(part.subset)) {
+            const auto& parts = plainSubsetsOf(other);
+            if (std::any_of(parts.begin(), parts.end(),
+                            [&](const auto& p) { return p.subset == part.subset && lower(p.material) == lower(part.material); })) {
+                subset.sources.push_back(other);
+            }
+        }
+        const auto materials = ts2::content::subsetMaterials(catalog, subset);
+        if (std::any_of(materials.begin(), materials.end(), [](const auto* m) { return !m->custom.empty(); })) {
+            out.push_back(std::move(subset));
         }
     }
     return out;
@@ -1038,7 +1220,60 @@ std::vector<ts2::content::DesignSubset> LotLife::designSubsets(std::uint32_t obj
         models.push_back(std::move(model));
     }
     const auto sale = handSale(object);
-    return designSubsetsOf(models, sale ? sale->guid : 0);
+    const std::uint32_t guid = sale ? sale->guid : 0;
+    auto out = designSubsetsOf(models, guid);
+    const auto unsaved = unsavedOn(object);
+    if (unsaved.empty()) {
+        return out;
+    }
+    constexpr std::size_t kMostSubsets = 2;
+    using ts2::scene::lower;
+    for (const auto* m : unsaved) {
+        auto subset = std::ranges::find_if(out, [&](const auto& s) { return lower(s.subset) == lower(m->subset); });
+        for (const auto& model : models) {
+            const auto& parts = plainSubsetsOf(model);
+            const auto part = std::ranges::find(parts, lower(m->subset), &ts2::scene::Assets::PlainSubset::subset);
+            if (subset == out.end() && part != parts.end() && out.size() < kMostSubsets) {
+                out.push_back({part->subset, {}, model, guid, part->material, {}});
+                subset = out.end() - 1;
+            }
+        }
+        if (subset != out.end()) {
+            subset->unsaved.push_back(m->name);
+        }
+    }
+    return out;
+}
+
+std::vector<const ts2::content::RecolourMaterial*> LotLife::unsavedOn(std::uint32_t object) {
+    std::vector<const ts2::content::RecolourMaterial*> out;
+    const auto& catalog = sim_->recolours();
+    const auto addFamily = [&](const ts2::content::RecolourMaterial* m) {
+        if (m == nullptr || !m->unsaved) {
+            return;
+        }
+        for (const auto* look : catalog.family(m->model, m->family)) {
+            if (std::ranges::find(out, look) == out.end()) {
+                out.push_back(look);
+            }
+        }
+    };
+    if (offeredUnsaved_.second != 0 && offeredUnsaved_.first == object) {
+        for (const auto* m : catalog.materialsOf(0)) {
+            if (m->unsaved && m->instance >= offeredUnsaved_.second) {
+                addFamily(m);
+            }
+        }
+        return out;
+    }
+    for (const std::int16_t id : handGroup(object)) {
+        if (const auto* part = sim_->world().find(id)) {
+            for (const auto& had : part->recolours) {
+                addFamily(catalog.find(had.model, had.subset, had.material));
+            }
+        }
+    }
+    return out;
 }
 
 std::vector<ts2::content::RecolourStrip> LotLife::designStrips(std::uint32_t object) {
@@ -1046,6 +1281,7 @@ std::vector<ts2::content::RecolourStrip> LotLife::designStrips(std::uint32_t obj
         std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return s;
     };
+    constexpr std::uint32_t kMaterial = 0x49596978;
     const auto& catalog = sim_->recolours();
     auto strips = ts2::content::recolourStrips(catalog, designSubsets(object));
     // Each strip starts at the family of the object's recolour of its subset, else at the default.
@@ -1068,7 +1304,11 @@ std::vector<ts2::content::RecolourStrip> LotLife::designStrips(std::uint32_t obj
                 if (material == nullptr) {
                     continue;
                 }
-                for (std::size_t i = 0; i < strip.choices.size(); ++i) {
+                if (material->unsaved) {
+                    strip.chosen = strip.choices.size();
+                    strip.unlisted = {had.model, had.subset, had.material, {}, {}, false, true, true};
+                }
+                for (std::size_t i = hasOwn ? 1 : 0; i < strip.choices.size(); ++i) {
                     if (lower(strip.choices[i].family) == lower(material->family)) {
                         strip.chosen = i;
                     }
@@ -1100,15 +1340,8 @@ void LotLife::designRestore() {
     }
 }
 
-// The game asks only whether the object has a subset to recolour, not whether it has recolours. In an
-// apartment it must be in the family's rooms or be the family's front door.
-bool LotLife::designable(std::uint32_t object) {
-    const auto* o = lotObject(object);
-    if (o == nullptr || isSim(object) || (o->id != limits_.door && !inOwnRooms(standsAt(*o)))) {
-        return false;
-    }
-    return !designSubsets(object).empty();
-}
+// The game asks only whether the object has a subset to recolour, not whether it has recolours.
+bool LotLife::designable(std::uint32_t object) { return designAllowed(object) && !designSubsets(object).empty(); }
 
 bool LotLife::handTurnsToWalls(std::uint32_t object) {
     constexpr std::size_t kWallPlacementField = 0x0D, kCategoryField = 0x3B;
@@ -1346,12 +1579,6 @@ std::int32_t LotLife::handPrice(std::uint32_t object) {
 std::int16_t LotLife::handFacing(std::uint32_t object) {
     const auto* o = lotObject(object);
     return o != nullptr ? o->data[kDirectionField] : 0;
-}
-
-bool LotLife::handAffords(std::uint32_t guid) {
-    const auto* type = sim_->code().objectType(guid);
-    const std::int32_t price = type != nullptr ? type->definition.field(ts2::objd::field::kPrice) : 0;
-    return canPay(catalogPrice(price));
 }
 
 std::optional<ts2::sim::World::PendingObject> LotLife::inventoryObject(std::uint32_t object) {

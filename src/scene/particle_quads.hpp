@@ -30,6 +30,6 @@ int particleDrawLayer(const effects::ParticleBlock& block);
 // Adds two triangles (six corners) for each living sprite of `emitter`, which plays `block`. `parent` is the
 // playing effect's place, which carries the particles with it.
 void appendParticleQuads(const effects::ParticleBlock& block, const ParticleEmitter& emitter, const EmitterPlace& parent, const ParticleView& view,
-                         std::vector<ParticleVertex>& out);
+                         std::vector<ParticleVertex>& out, bool wholeTexture = false);
 
 } // namespace ts2::scene

@@ -41,6 +41,7 @@ public:
     static constexpr std::uint32_t kNoMorphWeights = 0xFFFFFFFF;
     void setPlace(std::size_t instance, const scene::Transform& transform) override;
     void setMaterials(std::size_t instance, std::vector<int> materials) override;
+    void changeMaterials(const scene::Scene& scene, const std::vector<int>& indexes) override;
     void setInstance(const scene::Scene& scene, std::size_t index) override;
     void setLights(const scene::Scene& scene, std::size_t index) override;
     void replaceLightSets(const scene::Scene& scene) override;

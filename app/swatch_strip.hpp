@@ -22,11 +22,12 @@ public:
         std::size_t chosen = 0;
     };
 
-    // Makes `perPage` cells in the area of strip window `strip`.
-    void attach(ts2::ui::Screen& screen, int strip, int perPage);
+    // Makes `perPage` cells in the area of strip window `strip`, in rows of `columns` cells, 0 for a single row.
+    void attach(ts2::ui::Screen& screen, int strip, int perPage, int columns = 0, int rowStep = 0);
     int window() const { return strip_; }
     // The choices shown (none: no cells), on the page of the chosen one.
     void set(const Choices* choices);
+    void mark(std::size_t chosen);
     // New pictures for the choices shown, keeping the choice and the page. Nothing when the count differs.
     void setPictures(const Choices& pictures);
     const Choices* choices() const { return choices_ ? &*choices_ : nullptr; }

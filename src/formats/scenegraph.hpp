@@ -228,6 +228,8 @@ struct Material {
     std::vector<std::string> textures;
 };
 Material parseMaterial(std::span<const std::uint8_t> data);
+// `enabled` is stdMatBaseTextureEnabled, which the game's older types have fixed.
+[[nodiscard]] bool drawsBaseTexture(std::string_view type, std::string_view enabled);
 
 // Texture (TXTR, cImageData): mip levels from the smallest, each either inline or the name of a
 // large mip level resource (LIFO).
@@ -246,6 +248,7 @@ struct Image {
     // The first texture's float from version 8: a bump map's height scale when the game makes its
     // normal map (10 in the game's files). Unset before version 8.
     std::optional<float> bumpAmplitude;
+    std::uint32_t colour = 0;  // the first texture's, from version 6
 };
 Image parseImage(std::span<const std::uint8_t> data);
 

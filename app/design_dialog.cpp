@@ -1,9 +1,11 @@
 #include "design_dialog.hpp"
 
+#include "content/downloads.hpp"
 #include "dialog_fills.hpp"
 
 #include <algorithm>
 #include <cstdint>
+#include <format>
 
 namespace app {
 
@@ -17,6 +19,8 @@ constexpr std::uint32_t kPanel = 0xA6000, kCost = 0xA6001, kAccept = 0xA6002, kC
 // Each strip's button that deletes a custom colour, hidden for the game's own.
 constexpr std::uint32_t kDeleteCustom = 0x000A;
 constexpr int kSwatchesShown = 5;
+constexpr std::uint32_t kImages = 0x499DB772, kBrushArt = 0xBC800280, kClickSound = 0xFF33902E;
+constexpr int kBrushRight = 342, kBrushMiddle = 55;
 
 } // namespace
 
@@ -31,6 +35,9 @@ bool DesignDialog::open(ts2::ui::Screen& screen, int mouseX, int mouseY, const s
     paintFills(screen, root_, kScripts, kScript);
     screen.setText(screen.find(root_, kName), name);
     screen.setText(screen.find(root_, kCost), cost);
+    if (brushShown_ && ts2::content::customContentAllowed()) {
+        addBrush(screen);
+    }
     stripCount_ = std::min<std::size_t>(strips.size(), 2);
     for (std::size_t k = 0; k < 2; ++k) {
         const int strip = screen.find(root_, kStrips[k]);
@@ -55,6 +62,27 @@ bool DesignDialog::open(ts2::ui::Screen& screen, int mouseX, int mouseY, const s
     return true;
 }
 
+void DesignDialog::addBrush(ts2::ui::Screen& screen) {
+    const auto art = screen.data().image(kImages, kBrushArt);
+    if (!art || art->width < 4) {
+        return;
+    }
+    const int width = static_cast<int>(art->width / 4), height = static_cast<int>(art->height);
+    ts2::ui::Window made;
+    made.attributes = {{"iid", "IGZWinBtn"}, {"winflag_visible", "yes"}, {"area", std::format("(0,0,{},{})", width, height)}, {"image", std::format("{{{:08x},{:08x}}}", kImages, kBrushArt)}, {"showcaption", "no"}, {"tips", "yes"},
+                       {"tiptext", "Create a Recolor"}, {"btnclicksnd", std::format("{{00000000,{:08x}}}", kClickSound)}};
+    brushButton_ = screen.addWindows({made}, kBrushRight - width, kBrushMiddle - height / 2, root_);
+    const int name = screen.find(root_, kName);
+    screen.resize(name, kBrushRight - width - screen.x(name), screen.height(name));
+}
+
+void DesignDialog::refuseBrush(ts2::ui::Screen& screen, const std::string& reason) {
+    if (brushButton_ >= 0) {
+        screen.setEnabled(brushButton_, false);
+        screen.setTip(brushButton_, reason);
+    }
+}
+
 void DesignDialog::close(ts2::ui::Screen& screen) {
     if (root_ < 0) {
         return;
@@ -63,6 +91,8 @@ void DesignDialog::close(ts2::ui::Screen& screen) {
     screen.setModal(modalBefore_);
     root_ = -1;
     modalBefore_ = -1;
+    brushButton_ = -1;
+    brush_ = false;
     stripCount_ = 0;
 }
 
@@ -73,6 +103,10 @@ bool DesignDialog::clicked(ts2::ui::Screen& screen, int window, bool& accepted) 
     if (window == screen.find(root_, kAccept) || window == screen.find(root_, kCancel)) {
         accepted = window == screen.find(root_, kAccept);
         return true;
+    }
+    if (window >= 0 && window == brushButton_) {
+        brush_ = true;
+        return false;
     }
     for (std::size_t k = 0; k < stripCount_; ++k) {
         if (window == screen.find(screen.find(root_, kStrips[k]), kDeleteCustom)) {

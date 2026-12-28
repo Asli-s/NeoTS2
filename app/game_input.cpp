@@ -33,6 +33,7 @@ namespace app {
 namespace {
 
 constexpr std::uint32_t kUiScripts = 0xA99D8A11, kPressMark = 0xFFFF8000;
+constexpr std::uint32_t kUiText = 0x7FA7DC7C, kNotDesignable = 0x008D0010, kNoFunds = 0x008D000F;  // string ids, leakcheck: ok
 // The mark where a camera turn started. The neighborhood's has no tilt arrows.
 constexpr std::uint32_t kTurnMarkGroup = 0x499DB772, kTurnMark = 0xCF092010, kTurnMarkSides = 0xCF092011;
 
@@ -736,11 +737,16 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         }
         return true;
     }
-    if (lotUi_.designDialog().isOpen()) {
+    if (lotUi_.designDialog().isOpen() && !recolour_.window.isOpen()) {
         cursors_.show(app::Cursors::kArrow);
         bool accepted = false;
         if (const auto clicked = clickAt(ix, iy); clicked && lotUi_.designDialog().clicked(screen_, *clicked, accepted)) {
             answerDesign(accepted);
+        } else if (lotUi_.designDialog().takeBrush()) {
+            if (lotLife_ && !openRecolour(designObject_, false)) {
+                lotUi_.designDialog().refuseBrush(screen_, screen_.data().text(kUiText, kNotDesignable));
+                previewDesign();
+            }
         } else if (const auto strip = lotUi_.designDialog().takeDelete()) {
             lotUi_.askDeleteColour(*strip);
         } else if (lotUi_.designDialog().takePicked()) {
@@ -1046,6 +1052,12 @@ bool Game::buildToolMouse(const pf::Event& e, float x, float y) {
     }
 }
 
+void Game::tellNotDesigned(const ts2::scene::Picker::Hit& hit, const std::array<float, 3>& ray, bool noFunds) {
+    const auto& eye = orbit_.camera().eye;
+    showWorldTip(screen_.data().text(kUiText, noFunds ? kNoFunds : kNotDesignable),
+                 {eye[0] + ray[0] * hit.distance, eye[1] + ray[1] * hit.distance, eye[2] + ray[2] * hit.distance});
+}
+
 bool Game::designToolMouse(const pf::Event& e, float x, float y) {
     const auto [ix, iy] = toUi(x, y);
     const bool leftDown = e.type == pf::Event::Type::MouseDown && e.button == pf::MouseButton::Left;
@@ -1054,20 +1066,27 @@ bool Game::designToolMouse(const pf::Event& e, float x, float y) {
         e.type != pf::Event::Type::MouseMotion) {
         const auto ray = screenRay(orbit_.camera(), width_, height_, x, y);
         const auto hit = lotPicker_.pick(lot_, lotVisible_, orbit_.camera().eye, ray, &lotPose_);
-        const std::uint32_t object = hit && lotLife_->designable(hit->object) ? hit->object : 0;
+        const std::uint32_t object = hit && canDesign(hit->object) ? hit->object : 0;
+        const std::uint32_t pressed = std::exchange(designPressed_, 0);
         if (leftDown) {
+            recolour_.next = recolour_.next == object ? object : 0;
             designPressed_ = object != 0 && lotLife_->canPay(kDesignCost) ? object : 0;
             if (hit && designPressed_ == 0) {
-                constexpr std::uint32_t kUiText = 0x7FA7DC7C, kNotDesignable = 0x008D0010, kNoFunds = 0x008D000F;  // string ids, leakcheck: ok
-                const auto& eye = orbit_.camera().eye;
-                showWorldTip(screen_.data().text(kUiText, object != 0 ? kNoFunds : kNotDesignable),
-                             {eye[0] + ray[0] * hit->distance, eye[1] + ray[1] * hit->distance, eye[2] + ray[2] * hit->distance});
+                tellNotDesigned(*hit, ray, object != 0);
             }
-        } else if (object != 0 && object == designPressed_ && lotUi_.openDesign(*lotLife_, object, ix, iy, kDesignCost)) {
+        } else if (object != 0 && object == pressed && lotUi_.openDesign(*lotLife_, object, ix, iy, kDesignCost)) {
             designObject_ = object;
             lotLife_->designKeep(object);
             lotLife_->setDesignHovered(0);
             cursors_.show(app::Cursors::kArrow);
+            if (std::exchange(recolour_.next, 0) == object) {
+                openRecolour(object, false);
+            }
+        } else if (object != 0 && object == pressed) {
+            lotLife_->setDesignHovered(0);
+            if (!openRecolour(object, true)) {
+                tellNotDesigned(*hit, ray, false);
+            }
         }
         return true;
     }
@@ -1967,7 +1986,7 @@ void Game::handleEvent(const pf::Event& e) {
     if (command == app::command::kStopRotateLeft || command == app::command::kStopRotateRight || command == app::command::kRotateObjectStop) {
         orbit_.turnKey = 0;
     }
-    if (e.type == pf::Event::Type::KeyDown && !e.repeat && command == app::command::kToggleCheatWindow && (inLot_ || inNeighborhood_)) {
+    if (e.type == pf::Event::Type::KeyDown && !e.repeat && command == app::command::kToggleCheatWindow && (inLot_ || inNeighborhood_) && !recolour_.window.isOpen()) {
         cheatConsole_.toggle(screen_, uiWidth_);
         keepBabyNameTyping();
         return;

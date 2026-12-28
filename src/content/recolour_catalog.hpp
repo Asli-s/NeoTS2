@@ -12,6 +12,11 @@
 
 namespace ts2::content {
 
+// Not in the original game: the colours of single objects that weren't saved as a recolour. Their type isn't
+// the MMAT's, so that neither game lists them.
+inline constexpr const char* kUnsavedRecoloursFile = "NeoTS2 Unsaved Recolors.package";
+inline constexpr std::uint32_t kUnsavedMaterial = 0x5552324E;
+
 // One material of a recolour (an MMAT, "material override"): the model and subset it colours, the
 // material it gives them, and its family, the GUID every material of one colour choice shares.
 // Names are kept as written, the family lowercase.
@@ -25,6 +30,7 @@ struct RecolourMaterial {
     bool isDefault = false;        // defaultMaterial: the colour a new object has
     std::uint32_t objectGuid = 0;  // objectGUID: the catalog item it was made for
     std::filesystem::path custom;  // the Downloads package that holds it, empty for the game's own
+    bool unsaved = false;
 };
 
 // One colour choice of a catalog item's strip: the recolour family and the material that stands
@@ -73,6 +79,8 @@ private:
 };
 
 RecolourCatalog loadRecolourCatalog(const std::vector<Product>& products);
+
+[[nodiscard]] std::vector<RecolourMaterial> packageRecolours(const std::filesystem::path& package);
 
 // A subset the Design tool recolours: its name, the model its recolours are filed under (the
 // geometry node's tsMaterialsMeshName), the object's own model, which its swatches show, and the

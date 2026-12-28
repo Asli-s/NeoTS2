@@ -24,9 +24,17 @@ public:
               const std::vector<SwatchStrip::Choices>& strips);
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return root_ >= 0; }
+    void setHidden(ts2::ui::Screen& screen, bool hidden) const {
+        if (root_ >= 0) {
+            screen.setVisible(root_, !hidden);
+        }
+    }
     // A released button or a click on a strip. True when the dialog is answered: `accepted` then
     // tells Accept from Cancel. Accept is there however little was picked.
     bool clicked(ts2::ui::Screen& screen, int window, bool& accepted);
+    void setBrushShown(bool shown) { brushShown_ = shown; }
+    bool takeBrush() { return std::exchange(brush_, false); }
+    void refuseBrush(ts2::ui::Screen& screen, const std::string& reason);
     // Whether a colour was just picked, once.
     bool takePicked() { return std::exchange(picked_, false); }
     // The choice picked in each strip, in the order given.
@@ -39,11 +47,14 @@ public:
     void showPictures(const std::vector<SwatchStrip::Choices>& strips);
 
 private:
+    void addBrush(ts2::ui::Screen& screen);
+
     int root_ = -1;
     int modalBefore_ = -1;
+    int brushButton_ = -1;
     SwatchStrip strips_[2];
     std::size_t stripCount_ = 0;
-    bool picked_ = false;
+    bool picked_ = false, brush_ = false, brushShown_ = false;
     std::optional<std::size_t> delete_;
 };
 

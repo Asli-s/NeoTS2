@@ -55,6 +55,7 @@ struct MenuOptions {
     bool smoothLotSkirts = false; // lots joined to the ground around them without seams (see SceneBuilder::setSmoothLotSkirts)
     bool softSkinLight = false;   // Sims' skin lit softly (see IRenderer::setSoftSkinLight)
     bool snowShimmer = false;     // glints in the snow (see IRenderer::setSnowShimmer)
+    bool colourWheel = false;     // the Design tool's brush opens Create a Recolor
     // The UI drawn this much larger, in percent: one of content::kUiScales. The game has 100 only.
     // A window too small for it gets less, so the whole UI still fits.
     int uiScale = 100;

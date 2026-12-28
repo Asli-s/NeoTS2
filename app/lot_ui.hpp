@@ -189,6 +189,7 @@ public:
     // The puck's camera button held down under the mouse.
     enum class CameraButton { None, RotateLeft, RotateRight, ZoomIn, ZoomOut };
     CameraButton heldCameraButton() const;
+    bool changesView(int window) const;
     // A right click on one of the panels' buttons: on a want or fear it puts a hold on it or takes it
     // off, on a Sim's thumbnail it asks to track the Sim. With `ctrl` held on a catalog item, its
     // picture is drawn again.
@@ -477,6 +478,9 @@ public:
     // Opens the Design tool's dialog for `object` at UI point (x, y), its cost line showing `cost`.
     // False when the object has no colour choices or the script is missing.
     bool openDesign(LotLife& life, std::uint32_t object, int x, int y, std::int32_t cost);
+    // The object must wear its own colours.
+    void refreshDesign(LotLife& life, const std::filesystem::path& picked, std::int32_t cost);
+    std::vector<std::size_t> designOf(LotLife& life, std::uint32_t object, const std::filesystem::path& picked);
     DesignDialog& designDialog() { return designDialog_; }
     const DesignDialog& designDialog() const { return designDialog_; }
     // The windows that make, change, organize and choose Buy mode's collections, one of which may be
@@ -505,6 +509,16 @@ public:
     // Design tool's colours changed, so the object needs to show the one now picked.
     bool customQuestionClicked(int window, LotLife& life);
     bool answerCustomQuestion(bool yes, LotLife& life);
+    // `names` stay the same when the list changes.
+    struct DesignList {
+        std::vector<SwatchStrip::Choices> strips;
+        std::vector<std::vector<std::string>> names;
+    };
+    DesignList designList(LotLife& life);
+    std::vector<std::string> designPicks() const;
+    void pickDesign(LotLife& life, const std::vector<std::string>& names);
+    // The object must have its own colours.
+    void relistDesign(LotLife& life);
     // The colours picked in the Design tool's dialog that differ from the object's own, and the
     // object's own colours they replace.
     std::vector<ts2::content::RecolourChoice> designedColours(bool replaced = false) const;
@@ -848,6 +862,7 @@ private:
     CustomDelete customDelete_;
     std::set<std::uint32_t> deletedTypes_;      // the object types of deleted packages
     std::vector<std::size_t> chosenStrips_;     // the colour now picked in each strip after a delete
+    std::vector<std::size_t> pickedFrom(const std::filesystem::path& package) const;
     std::vector<ts2::content::RecolourStrip> designStrips_;  // the strips the dialog opened with
     // A catalog item's colour strips as last shown, with each subset's own model, for the picture of
     // the colours picked in all of them.
@@ -856,6 +871,7 @@ private:
         std::map<std::string, std::string> models;  // by lowercase subset
     };
     std::map<std::uint32_t, ShownStrips> shownStrips_;
+    std::uint32_t rewardDescribed_ = 0;
     std::optional<PictureToDraw> previewToDraw_;
     CatalogGrid* previewGrid_ = nullptr;
     std::optional<ts2::tga::Pixels> previewPicture_;

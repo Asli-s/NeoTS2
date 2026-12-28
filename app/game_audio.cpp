@@ -549,19 +549,24 @@ void Game::answerDesign(bool accepted) {
         lotLife_->designRestore();
     }
     if (accepted && lotLife_) {
-        if (!colours.empty()) {
-            lotLife_->handRecolour(designObject_, colours);
-            lotLife_->handPay(kDesignCost);
-            buyHand_.recordRecolour(designObject_, replaced, colours, kDesignCost);
-            if (audio_) {
-                (void)audio_->playUi("ui_object_buy");
-            }
-            moneyText_.show(screen_, kDesignCost, lotMouseUi_[0], lotMouseUi_[1]);
-        }
+        payDesign(designObject_, colours, replaced);
     }
     designObject_ = 0;
     designPressed_ = 0;
     cursors_.show(buyToolCursor());
+}
+
+void Game::payDesign(std::uint32_t object, const std::vector<ts2::content::RecolourChoice>& colours, const std::vector<ts2::content::RecolourChoice>& replaced) {
+    if (colours.empty()) {
+        return;
+    }
+    lotLife_->handRecolour(object, colours);
+    lotLife_->handPay(kDesignCost);
+    buyHand_.recordRecolour(object, replaced, colours, kDesignCost);
+    if (audio_) {
+        (void)audio_->playUi("ui_object_buy");
+    }
+    moneyText_.show(screen_, kDesignCost, lotMouseUi_[0], lotMouseUi_[1]);
 }
 
 void Game::previewDesign() {

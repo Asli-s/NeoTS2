@@ -101,6 +101,15 @@ void RendererState::setMaterials(std::size_t instance, std::vector<int> material
     instanceMaterials_[instance] = std::move(materials);
 }
 
+void RendererState::changeMaterials(const scene::Scene& scene, const std::vector<int>& indexes) {
+    for (const int index : indexes) {
+        const auto at = static_cast<std::size_t>(index);
+        if (index >= 0 && at < materials_.size() && at < scene.materials.size()) {
+            materials_[at] = scene.materials[at];
+        }
+    }
+}
+
 void RendererState::setInstance(const scene::Scene& scene, std::size_t index) {
     if (index >= scene.instances.size()) {
         return;

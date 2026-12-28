@@ -2020,9 +2020,13 @@ void Screen::showTip(int window) {
 void Screen::setModal(int window) {
     modal_ = window;
     if (modal_ >= 0 && hover_ >= 0 && !inside(hover_, modal_)) {
-        hover_ = -1;
-        showTip(-1);
+        hideTip();
     }
+}
+
+void Screen::hideTip() {
+    hover_ = -1;
+    showTip(-1);
 }
 
 bool Screen::over(int x, int y) const {

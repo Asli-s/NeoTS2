@@ -71,24 +71,25 @@ std::array<float, 3> diffuse(const sg::Material& m) {
 bool asStandardMaterial(sg::Material& m) {
     struct Old {
         const char* type;
-        bool texture, blend, test, unlit, additive, bump;
+        bool blend, test, unlit, additive, bump;
     };
     static constexpr Old kOld[] = {
-        {"Phong", false, false, false, false, false, false},
-        {"PhongAlpha", false, true, false, false, false, false},
-        {"PhongTexture", true, false, false, false, false, false},
-        {"PhongTextureMask", true, false, true, false, false, false},
-        {"PhongTextureAlpha", true, true, false, false, false, false},
-        {"PhongTextureSpec", true, false, false, false, false, false},
-        {"PhongTextureSpecMask", true, false, true, false, false, false},
-        {"UnlitTexture", true, false, false, true, false, false},
-        {"UnlitTextureAlpha", true, true, false, true, false, false},
-        {"AdditiveTextureBlend", true, false, false, true, true, false},
-        {"AdditiveTextureAlphaBlend", true, false, false, true, true, false},
-        {"PhongTextureBump", true, false, false, false, false, true},
-        {"PhongTextureMaskBump", true, false, true, false, false, true},
-        {"PhongTextureCubeMapReflection", true, false, false, false, false, false},
-        {"PhongAlphaCubeMapReflection", false, true, false, false, false, false},
+        {"Phong", false, false, false, false, false},
+        {"PhongAlpha", true, false, false, false, false},
+        {"DiffuseAlphaMaterial", true, false, false, false, false},
+        {"PhongTexture", false, false, false, false, false},
+        {"PhongTextureMask", false, true, false, false, false},
+        {"PhongTextureAlpha", true, false, false, false, false},
+        {"PhongTextureSpec", false, false, false, false, false},
+        {"PhongTextureSpecMask", false, true, false, false, false},
+        {"UnlitTexture", false, false, true, false, false},
+        {"UnlitTextureAlpha", true, false, true, false, false},
+        {"AdditiveTextureBlend", false, false, true, true, false},
+        {"AdditiveTextureAlphaBlend", false, false, true, true, false},
+        {"PhongTextureBump", false, false, false, false, true},
+        {"PhongTextureMaskBump", false, true, false, false, true},
+        {"PhongTextureCubeMapReflection", false, false, false, false, false},
+        {"PhongAlphaCubeMapReflection", true, false, false, false, false},
     };
     const auto old = std::find_if(std::begin(kOld), std::end(kOld), [&](const Old& o) { return m.type == o.type; });
     if (old == std::end(kOld)) {
@@ -99,7 +100,7 @@ bool asStandardMaterial(sg::Material& m) {
     diff.resize(4, 1.0f);
     const auto multiplier = parseFloats(property(m, "deprecatedStdMatInvDiffuseCoeffMultiplier"));
     const float scale = multiplier.empty() ? 1.0f : multiplier[0];
-    p["stdMatBaseTextureEnabled"] = old->texture ? "true" : "false";
+    p["stdMatBaseTextureEnabled"] = sg::drawsBaseTexture(m.type, {}) ? "true" : "false";
     p["stdMatNormalMapTextureEnabled"] = old->bump ? "true" : "false";
     if (old->additive) {
         p["stdMatAlphaBlendMode"] = "additive";
@@ -2185,6 +2186,7 @@ int SceneBuilder::buildModel(const std::string& name, const std::vector<sg::Mate
             for (const auto& group : data.groups) {
                 if (auto p = groupPrimitive(request, *model, placed, data, group, mesh)) {
                     skinnedGroups = skinnedGroups || !group.bones.empty();
+                    p->shape = static_cast<int>(&placed - model->shapes.data());
                     mesh.primitives.push_back(std::move(*p));
                 }
             }
@@ -2462,9 +2464,13 @@ std::optional<Primitive> SceneBuilder::groupPrimitive(const ModelRequest& reques
         return std::nullopt;
     }
     std::string materialName = named != overrides.rend() ? named->material : part->material;
-    // A Null material draws nothing: the game's Null shader has no passes. A fire's box is one.
-    const int found = material(materialName, request.hair);
-    if (nullMaterials_.contains(lower(materialName)) || nullMaterials_.contains(lower(materialName) + "|hair")) {
+    int found = material(materialName, request.hair);
+    // Not in the original game: an object whose recolour is gone from Downloads shows its usual colour.
+    if (found < 0 && named != overrides.rend() && part != shape.parts.end() && lower(materialName).starts_with("##0x1c050000!")) {
+        materialName = part->material;
+        found = material(materialName, request.hair);
+    }
+    if (drawsNothing(materialName)) {
         return std::nullopt;
     }
     // A shape part whose material no file has draws nothing. Materials from a part set or a saved

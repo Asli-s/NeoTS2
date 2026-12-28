@@ -707,6 +707,9 @@ void Game::leaveLot() {
     closeCustomClothing();
     petLook_.pausedBefore.reset();
     closePetLook();
+    closeRecolour();
+    recolour_.next = 0;
+    recolour_.slots.clear();
     pausedBeforeBreed_.reset();
     closeBreed();
     pausedBeforeCagePet_.reset();

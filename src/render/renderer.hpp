@@ -98,7 +98,7 @@ public:
     bool releaseUploaded(const std::vector<std::size_t>& meshes, const std::vector<int>& images, const std::vector<int>& cubes) override;
     bool refillPrepared(Addition addition, std::size_t firstMesh, std::size_t firstMaterial, const std::vector<int>& images,
                         std::size_t firstCube) override;
-    void setImages(const scene::Scene& scene, const std::vector<int>& indexes, bool fade = false) override;
+    void setImages(const scene::Scene& scene, const std::vector<int>& indexes, bool fade = false, bool levels = false) override;
     void setImagePixels(int index, const scene::Image& image) override;
     void setLightMapFade(float fade) override;
     void setLightMapFadeFrom(const std::map<int, scene::Image>& images) override;

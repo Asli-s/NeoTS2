@@ -308,14 +308,26 @@ sg::Link Assets::ownLink(const sg::Link& link) const {
     return own;
 }
 
+namespace {
+
+void takePackage(content::ResourceIndex& index, const fs::path& file) {
+    if (!index.refreshPackage(file)) {
+        index.addPackage(file, content::packageNameGroup(file));
+    }
+}
+
+} // namespace
+
 void Assets::takeSewnPackage(const fs::path& file) {
     const std::lock_guard lock(mutex_);
     readSkins();
-    for (content::ResourceIndex* index : {&models_, &skins_}) {
-        if (!index->refreshPackage(file)) {
-            index->addPackage(file, content::packageNameGroup(file));
-        }
-    }
+    takePackage(models_, file);
+    takePackage(skins_, file);
+}
+
+void Assets::takeRecolourPackage(const fs::path& file) {
+    const std::lock_guard lock(mutex_);
+    takePackage(models_, file);
 }
 
 void Assets::refreshCharacterFile(const fs::path& file) {

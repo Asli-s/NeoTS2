@@ -41,7 +41,7 @@ public:
     void addMaterials(const scene::Scene&) override {}
     void addMeshes(const scene::Scene&) override {}
     void replaceMeshes(const scene::Scene&, const std::vector<std::size_t>&) override {}
-    void setImages(const scene::Scene&, const std::vector<int>&, bool) override {}
+    void setImages(const scene::Scene&, const std::vector<int>&, bool, bool) override {}
     void setImagePixels(int, const scene::Image&) override {}
     void setLightMapFade(float) override {}
     void setLightMapFadeFrom(const std::map<int, scene::Image>&) override {}

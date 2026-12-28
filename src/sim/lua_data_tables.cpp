@@ -11,6 +11,8 @@ constexpr int kMaxTableDepth = 32;
 // it is reached (a limit of ours): a table holding the same table twice, 30 levels down, would
 // otherwise copy to billions of values outside the script memory limit.
 constexpr std::size_t kMaxCopiedValues = 1 << 20;
+// A table takes about 8 KB even when empty, so it counts as many values.
+constexpr std::size_t kValuesPerTable = 64;
 
 // Room on the Lua stack for one more level of a nested table, or the script stops.
 void needTableLevel(lua_State* L, int depth) {
@@ -37,6 +39,10 @@ DataValue toDataValue(lua_State* L, int index, bool whole, int depth, std::size_
         return DataValue::ofString(lua_tostring(L, index));
     case LUA_TTABLE: {
         needTableLevel(L, depth);
+        if (valuesLeft < kValuesPerTable) {
+            scriptCheckError(L, "Data table too large.");
+        }
+        valuesLeft -= kValuesPerTable;
         DataValue::Table table;
         lua_pushnil(L);
         while (lua_next(L, index) != 0) {

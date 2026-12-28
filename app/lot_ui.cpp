@@ -824,6 +824,19 @@ LotUi::CameraButton LotUi::heldCameraButton() const {
     return CameraButton::None;
 }
 
+bool LotUi::changesView(int window) const {
+    const int parent = screen_.parent(window);
+    if (std::ranges::find(cameraButtons_, window) != cameraButtons_.end() || (wallMenu_ >= 0 && parent == wallMenu_)) {
+        return true;
+    }
+    const std::uint32_t id = screen_.id(window);
+    if (parent == puck_) {
+        return (id >= kWallButtons && id < kWallButtons + kWallModes) || id == kFloorUp || id == kFloorDown || id == kToggleCeiling;
+    }
+    const SharedButtons* b = sharedButtons();
+    return b != nullptr && window == screen_.find(mode_ == Mode::Buy ? buy_ : build_, id) && (id == b->dayNight || id == b->topDown || id == b->ceiling);
+}
+
 int LotUi::scriptWindow(std::uint32_t top, std::uint32_t id) const {
     // The main window is the puck. The live panel's parts are top windows of their own in the game.
     constexpr std::uint32_t kMainWindow = 0x480E8304;
@@ -3057,6 +3070,7 @@ bool LotUi::openDesign(LotLife& life, std::uint32_t object, int x, int y, std::i
         return false;
     }
     designObject_ = object;
+    designAt_ = {x, y};
     const auto strips = designSwatches(life);
     std::string line = screen_.data().text(kUiText, kCostLine);
     if (const auto at = line.find("%s"); at != std::string::npos) {
@@ -3067,6 +3081,94 @@ bool LotUi::openDesign(LotLife& life, std::uint32_t object, int x, int y, std::i
     }
     checkDesignColours(life);
     return true;
+}
+
+void LotUi::refreshDesign(LotLife& life, const std::filesystem::path& picked, std::int32_t cost) {
+    std::vector<std::pair<std::string, ts2::content::RecolourChoice>> before;
+    for (std::size_t k = 0; k < designStrips_.size(); ++k) {
+        if (const auto* choice = designChoice(k)) {
+            before.emplace_back(designStrips_[k].subset, *choice);
+        }
+    }
+    designDialog_.close(screen_);
+    if (!openDesign(life, designObject_, designAt_[0], designAt_[1], cost)) {
+        return;
+    }
+    auto chosen = pickedFrom(picked);
+    for (std::size_t k = 0; k < designStrips_.size(); ++k) {
+        const auto& strip = designStrips_[k];
+        const auto had = std::ranges::find(before, strip.subset, [](const auto& b) { return b.first; });
+        if (had == before.end() || (chosen[k] < strip.choices.size() && !picked.empty() && strip.choices[chosen[k]].custom == picked)) {
+            continue;
+        }
+        const auto same = std::ranges::find_if(strip.choices, [&](const auto& c) { return c.material == had->second.material && c.own == had->second.own; });
+        if (same != strip.choices.end()) {
+            chosen[k] = static_cast<std::size_t>(same - strip.choices.begin());
+        }
+    }
+    designDialog_.showChoices(designSwatches(life), chosen);
+    checkDesignColours(life);
+}
+
+namespace {
+
+std::string choiceName(const ts2::content::RecolourChoice& choice) { return choice.material + (choice.own ? "*" : ""); }
+
+} // namespace
+
+LotUi::DesignList LotUi::designList(LotLife& life) {
+    DesignList out{designSwatches(life), {}};
+    for (const auto& strip : designStrips_) {
+        auto& names = out.names.emplace_back();
+        for (const auto& choice : strip.choices) {
+            names.push_back(choiceName(choice));
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> LotUi::designPicks() const {
+    std::vector<std::string> out;
+    for (std::size_t k = 0; k < designStrips_.size(); ++k) {
+        const auto* choice = designChoice(k);
+        out.push_back(choice != nullptr ? choiceName(*choice) : std::string());
+    }
+    return out;
+}
+
+void LotUi::pickDesign(LotLife& life, const std::vector<std::string>& names) {
+    std::vector<std::size_t> chosen;
+    for (std::size_t k = 0; k < designStrips_.size(); ++k) {
+        const auto& choices = designStrips_[k].choices;
+        const auto found = std::ranges::find_if(choices, [&](const auto& c) { return k < names.size() && choiceName(c) == names[k]; });
+        chosen.push_back(static_cast<std::size_t>(found - choices.begin()));
+    }
+    designDialog_.showChoices(designSwatches(life), chosen);
+}
+
+void LotUi::relistDesign(LotLife& life) {
+    const auto picks = designPicks();
+    auto strips = life.designStrips(designObject_);
+    ts2::content::leaveOutCustomColours(strips);
+    if (strips.size() == designStrips_.size()) {
+        designStrips_ = std::move(strips);
+        pickDesign(life, picks);
+    }
+}
+
+std::vector<std::size_t> LotUi::pickedFrom(const std::filesystem::path& package) const {
+    std::vector<std::size_t> out;
+    for (const auto& strip : designStrips_) {
+        const auto made = std::ranges::find_if(strip.choices, [&](const auto& c) { return !package.empty() && c.custom == package; });
+        out.push_back(made != strip.choices.end() ? static_cast<std::size_t>(made - strip.choices.begin()) : strip.chosen);
+    }
+    return out;
+}
+
+std::vector<std::size_t> LotUi::designOf(LotLife& life, std::uint32_t object, const std::filesystem::path& picked) {
+    designStrips_ = life.designStrips(object);
+    designObject_ = object;
+    return pickedFrom(picked);
 }
 
 std::vector<SwatchStrip::Choices> LotUi::productColours(LotLife& life, std::uint32_t object, std::uint32_t side) {

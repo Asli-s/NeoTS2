@@ -165,6 +165,7 @@ std::vector<RecolourStrip> recolourStrips(const RecolourCatalog& catalog, std::s
         if (all.empty()) {
             continue;
         }
+        const auto choiceOf = [](const RecolourMaterial& m) { return RecolourChoice{m.model, m.subset, m.name, m.family, m.custom, false, false, m.unsaved}; };
         std::stable_sort(all.begin(), all.end(), [](const auto* a, const auto* b) { return a->instance < b->instance; });
         RecolourStrip strip{subset, {}, 0};
         if (!s.own.empty()) {
@@ -173,13 +174,13 @@ std::vector<RecolourStrip> recolourStrips(const RecolourCatalog& catalog, std::s
         for (const RecolourMaterial* m : all) {
             auto choice = std::find_if(strip.choices.begin(), strip.choices.end(), [&](const auto& c) { return !c.own && c.family == m->family; });
             if (choice == strip.choices.end()) {
-                strip.choices.push_back({m->model, m->subset, m->name, m->family, m->custom});
+                strip.choices.push_back(choiceOf(*m));
                 choice = strip.choices.end() - 1;
             } else if (m->stateFlags == 0) {
                 // The family's material of the usual state stands for it.
                 const auto* first = catalog.find(choice->model, choice->subset, choice->material);
                 if (first == nullptr || first->stateFlags != 0) {
-                    *choice = {m->model, m->subset, m->name, m->family, m->custom};
+                    *choice = choiceOf(*m);
                 }
             }
             if (m->isDefault && s.own.empty()) {
@@ -224,6 +225,10 @@ RecolourMaterial readMaterial(const std::map<std::string, std::string>& set, std
             number(set, "materialStateFlags"), flag(set, "defaultMaterial"), number(set, "objectGUID"), std::move(custom)};
 }
 
+bool complete(const RecolourMaterial& m) {
+    return !m.model.empty() && !m.name.empty() && !m.family.empty();
+}
+
 // The Downloads' materials, read once and kept until other Downloads are chosen.
 std::shared_ptr<const std::vector<CustomMaterial>> customMaterials() {
     static std::mutex lock;
@@ -233,8 +238,11 @@ std::shared_ptr<const std::vector<CustomMaterial>> customMaterials() {
     if (const std::uint64_t now = downloadsChoice(); choice != now) {
         const auto start = std::chrono::steady_clock::now();
         auto materials = std::make_shared<std::vector<CustomMaterial>>();
-        for (CustomSet& set : readCustomSets(kMaterialOverride)) {
-            materials->push_back({set.key, readMaterial(set.values, set.key.instance, std::move(set.package))});
+        for (const std::uint32_t type : {kMaterialOverride, kUnsavedMaterial}) {
+            for (CustomSet& set : readCustomSets(type)) {
+                materials->push_back({set.key, readMaterial(set.values, set.key.instance, std::move(set.package))});
+                materials->back().material.unsaved = type == kUnsavedMaterial;
+            }
         }
         if (!materials->empty()) {
             const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
@@ -280,12 +288,33 @@ std::vector<fs::path> materialPackages(const std::vector<Product>& products) {
 
 } // namespace
 
+std::vector<RecolourMaterial> packageRecolours(const fs::path& package) {
+    // A material's properties take about 500 bytes. A larger one is broken and left out.
+    constexpr std::size_t kMostBytes = 64 * 1024;
+    std::vector<RecolourMaterial> out;
+    try {
+        dbpf::Package file{package};
+        for (const auto& e : file.entries()) {
+            if ((e.key.type != kMaterialOverride && e.key.type != kUnsavedMaterial) || e.size > kMostBytes) {
+                continue;
+            }
+            RecolourMaterial material = readMaterial(propset::parse(file.read(e)), e.key.instance, package);
+            material.unsaved = e.key.type == kUnsavedMaterial;
+            if (complete(material)) {
+                out.push_back(std::move(material));
+            }
+        }
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("recolours: a written recolour can't be read: ") + ex.what());
+    }
+    return out;
+}
+
 RecolourCatalog loadRecolourCatalog(const std::vector<Product>& products) {
     RecolourCatalog catalog;
     std::set<std::tuple<std::string, std::string, std::string, std::uint32_t>> seen;
     const auto add = [&](RecolourMaterial m) {
-        if (!m.model.empty() && !m.name.empty() && !m.family.empty() &&
-            seen.emplace(bareModel(m.model), lower(m.subset), lower(m.name), m.objectGuid).second) {
+        if (complete(m) && seen.emplace(bareModel(m.model), lower(m.subset), lower(m.name), m.objectGuid).second) {
             catalog.add(std::move(m));
         }
     };
@@ -335,6 +364,11 @@ RecolourCatalog loadRecolourCatalog(const std::vector<Product>& products) {
     for (const CustomMaterial& m : *customs) {
         if (!game.contains(m.key) && !downloadDeleted(m.material.custom)) {
             add(m.material);
+        }
+    }
+    for (const fs::path& package : writtenDownloads()) {
+        for (RecolourMaterial& m : packageRecolours(package)) {
+            add(std::move(m));
         }
     }
     return catalog;

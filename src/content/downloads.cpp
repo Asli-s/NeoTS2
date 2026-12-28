@@ -345,7 +345,8 @@ void loadDownloads(const fs::path& saveFolder, const fs::path& indexFile) {
 bool deleteDownload(const fs::path& package) {
     {
         const std::lock_guard lock(sharedLock());
-        if (std::ranges::find(chosen(), package, &IndexedPackage::path) == chosen().end()) {
+        if (std::ranges::find(chosen(), package, &IndexedPackage::path) == chosen().end() &&
+            std::ranges::find(written(), package) == written().end()) {
             return false;
         }
     }
@@ -425,6 +426,12 @@ void addWrittenDownload(const fs::path& package) {
     if (std::ranges::find(written(), package) == written().end()) {
         written().push_back(package);
     }
+    ++version;
+}
+
+std::vector<fs::path> writtenDownloads() {
+    const std::lock_guard lock(sharedLock());
+    return written();
 }
 
 namespace {

@@ -535,14 +535,18 @@ bool GlRenderer::releaseUploaded(const std::vector<std::size_t>& meshes, const s
     return true;
 }
 
-void GlRenderer::setImages(const scene::Scene& scene, const std::vector<int>& indexes, bool fade) {
+void GlRenderer::setImages(const scene::Scene& scene, const std::vector<int>& indexes, bool fade, bool levels) {
     for (const int i : indexes) {
         const auto at = static_cast<std::size_t>(i);
-        if (i < 0 || at >= scene.images.size() || at >= gpu_->textures.size() || !complete(scene.images[at])) {
+        if (i < 0 || at >= scene.images.size() || at >= gpu_->textures.size()) {
             continue;
         }
-        // Light maps are drawn as the game draws them: one level, no mipmaps.
-        Texture fresh = uploadTexture(scene.images[at], false);
+        scene::Image decoded;
+        const scene::Image& image = withPixels(scene.images[at], decoded);
+        if (!complete(image)) {
+            continue;
+        }
+        Texture fresh = uploadTexture(image, levels);
         Texture old = std::exchange(gpu_->textures[at], fresh);
         auto& from = gpu_->fadingFrom[i];
         if (fade && from.id == 0) {

@@ -14,13 +14,14 @@ constexpr int kSwatchStep = 50;
 
 } // namespace
 
-void SwatchStrip::attach(ts2::ui::Screen& screen, int strip, int perPage) {
+void SwatchStrip::attach(ts2::ui::Screen& screen, int strip, int perPage, int columns, int rowStep) {
     screen_ = &screen;
     strip_ = strip;
     cells_.clear();
     const int area = screen.find(strip, kArea);
+    const int across = columns > 0 ? columns : std::max(perPage, 1);
     for (int i = 0; i < perPage; ++i) {
-        const int cell = screen.load(kScripts, kSwatch, screen.x(area) + i * kSwatchStep, screen.y(area), strip);
+        const int cell = screen.load(kScripts, kSwatch, screen.x(area) + i % across * kSwatchStep, screen.y(area) + i / across * rowStep, strip);
         screen.setVisible(screen.find(cell, kSwatchIcon), false);
         screen.setVisible(cell, false);
         cells_.push_back(cell);
@@ -35,6 +36,13 @@ void SwatchStrip::set(const Choices* choices) {
     }
     page_ = choices_ && !cells_.empty() ? static_cast<int>((choices_->chosen < count() ? choices_->chosen : 0) / cells_.size()) : 0;
     show();
+}
+
+void SwatchStrip::mark(std::size_t chosen) {
+    if (choices_ && choices_->chosen != chosen) {
+        choices_->chosen = chosen;
+        show();
+    }
 }
 
 void SwatchStrip::setPictures(const Choices& pictures) {

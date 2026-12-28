@@ -11,7 +11,8 @@ constexpr std::uint32_t kScriptGroup = 0xA99D8A11, kRenameScript = 0x49001035, k
 constexpr std::uint32_t kResidential = 0x1, kCommunity = 0x2, kNameBox = 0x3, kOk = 0xA000, kCancel = 0xA001;
 // Both scripts' name boxes hold at most 30 characters (maxtext). Rename takes a longer name it
 // starts with.
-constexpr std::size_t kMaxCharacters = 30;
+constexpr std::size_t kMaxCharacters = 30, kMaxOfQuestion = 36;
+constexpr int kHouseWidth = 32;
 
 std::string_view trimmed(std::string_view s) {
     const auto first = s.find_first_not_of(' ');
@@ -37,18 +38,28 @@ bool renameAllowed(const std::string& name) { return !trimmed(name).empty() && !
 
 bool lotTypeNameAllowed(const std::string& name) { return !holdsAny(name, "\\/:*?<>|;"); }
 
-bool PlaceLotDialog::open(ts2::ui::Screen& screen, int width, int height, Kind kind, const std::string& text) {
+bool PlaceLotDialog::open(ts2::ui::Screen& screen, int width, int height, Kind kind, const std::string& text, const std::string& question) {
     close(screen);
     root_ = screen.load(kScriptGroup, kind == Kind::Rename ? kRenameScript : kLotTypeScript, 0, 0);
     if (root_ < 0) {
         return false;
+    }
+    if (!question.empty()) {
+        for (const int child : screen.children(root_)) {
+            const bool house = screen.width(child) == kHouseWidth && screen.text(child).empty();
+            if (screen.id(child) == 0 && house) {
+                screen.setVisible(child, false);
+            } else if (screen.id(child) == 0 && !screen.text(child).empty()) {
+                screen.setText(child, question);
+            }
+        }
     }
     kind_ = kind;
     modalBefore_ = screen.modal();
     community_ = false;
     screen.setChecked(screen.find(root_, kResidential), true);
     screen.setChecked(screen.find(root_, kCommunity), false);
-    box_.attach(screen, screen.find(root_, kNameBox), std::max(kMaxCharacters, characters(text)), true);
+    box_.attach(screen, screen.find(root_, kNameBox), std::max(question.empty() ? kMaxCharacters : kMaxOfQuestion, characters(text)), true);
     box_.setText(screen, text);
     box_.selectAll(screen);
     prompt_ = kind == Kind::ChooseLotType;

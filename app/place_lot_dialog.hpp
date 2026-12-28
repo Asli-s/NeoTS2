@@ -24,8 +24,8 @@ public:
     enum class Answer { None, Ok, Cancel };
 
     // Shows the dialog on a `width` x `height` screen with `text` in its name box. False when the
-    // script is missing.
-    bool open(ts2::ui::Screen& screen, int width, int height, Kind kind, const std::string& text);
+    // script is missing. `question` replaces the script's own, and the house beside it goes.
+    bool open(ts2::ui::Screen& screen, int width, int height, Kind kind, const std::string& text, const std::string& question = {});
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return root_ >= 0; }
     Kind kind() const { return kind_; }

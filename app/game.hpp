@@ -122,7 +122,9 @@
 #include "package_breed_dialog.hpp"
 #include "package_lot_dialog.hpp"
 #include "lot_wall_rebuild.hpp"
+#include "object_recolour.hpp"
 #include "place_lot_dialog.hpp"
+#include "recolour_window.hpp"
 #include "render/frame_plan.hpp"
 #include "scene/house_light.hpp"
 #include "scene/imposters.hpp"
@@ -741,7 +743,7 @@ private:
                messageBox_.isOpen() ||
                hoodMessage_.isOpen() ||
                savingPopup_.isOpen() ||
-               lotUi_.designDialog().isOpen() ||
+               (lotUi_.designDialog().isOpen() && !recolour_.window.isOpen()) ||
                lotUi_.collectionWindowOpen() ||
                lotUi_.customQuestionOpen() ||
                decorationDeleteAsk_.isOpen() ||
@@ -1356,6 +1358,7 @@ private:
     bool toolMouse(const ts2::platform::Event& e, float x, float y, std::optional<std::array<float, 2>>& mouse, bool held,
                    void (Game::*button)(bool down));
     bool designToolMouse(const ts2::platform::Event& e, float x, float y);
+    void tellNotDesigned(const ts2::scene::Picker::Hit& hit, const std::array<float, 3>& ray, bool noFunds);
     bool pickToolMouse(const ts2::platform::Event& e, float x, float y);
     void handClick(float x, float y);
     // The mouse in a dialog with a Sim to turn. Gives OK or Cancel once clicked.
@@ -1757,6 +1760,35 @@ private:
     bool previewEvent(const ts2::platform::Event& e);
     bool newNeighborhoodEvent(const ts2::platform::Event& e);
     bool giftCodesEvent(const ts2::platform::Event& e);
+    app::AudioOptionsPanel& shownAudioOptions();
+    void updateCustomStations(std::uint64_t ms);
+    void turnMusicOn();
+    bool customStationsEvent(const ts2::platform::Event& e);
+    // Objects with no choice of recolors count only with the color wheel turned on.
+    bool canDesign(std::uint32_t object);
+    bool openRecolour(std::uint32_t object, bool direct);
+    bool readRecolour(std::uint32_t object);
+    app::RecolourWindow::Source recolourSource();
+    app::RecolourWindow::Recolours recolourList();
+    void wearRecolour();
+    void updateRecolour();
+    void closeRecolour();
+    bool recolourEvent(const ts2::platform::Event& e);
+    enum class RecolourMouse { Window, Lot, Nobody };
+    RecolourMouse recolourMouse(const ts2::platform::Event& e, int x, int y);
+    RecolourMouse recolourPress(const ts2::platform::Event& e, int x, int y);
+    void recolourAskEvent(const ts2::platform::Event& e, int x, int y);
+    void leaveRecolour(bool keep);
+    void recolourNameEvent(const ts2::platform::Event& e, int x, int y);
+    void answerRecolourName(app::PlaceLotDialog::Answer answer);
+    void answerRecolour(bool accepted);
+    void sendRecolour(bool coloured);
+    std::optional<ts2::tga::Pixels> drawRecolour(unsigned width, unsigned height, float turn, float away);
+    std::string recolourName() const;
+    bool saveRecolour(const std::string& name);
+    std::filesystem::path keepUnsavedRecolour();
+    void showRecolourError(const std::exception& error, const std::string& text);
+    void payDesign(std::uint32_t object, const std::vector<ts2::content::RecolourChoice>& colours, const std::vector<ts2::content::RecolourChoice>& replaced);
     void openStoryEditor();
     void closeStoryEditor();
     void saveAndCloseStoryEditor();
@@ -1866,6 +1898,21 @@ private:
     app::SubHoodChooser subHoods_;          // the chooser the preview's College button opens
     app::NewNeighborhoodDialogs newNeighborhood_;
     app::GiftCodesDialog giftCodes_;
+    app::CustomStationsWindow customStations_;
+    struct Recolour {
+        app::RecolourWindow window;
+        app::PlaceLotDialog naming;
+        app::DialogBox ask;
+        std::optional<ts2::platform::Event> asked;
+        std::optional<ts2::platform::MouseButton> lotButton;
+        std::uint32_t next = 0;
+        std::optional<app::ObjectRecolour> shown;
+        std::vector<int> slots;
+        std::vector<std::filesystem::path> saved;
+        std::vector<std::string> before;
+        bool direct = false;
+    };
+    Recolour recolour_;
     app::StoryEditorDialog storyEditor_;
     std::optional<bool> pausedBeforeStoryEditor_;
     struct CollegeTeens {

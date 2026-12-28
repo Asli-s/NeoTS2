@@ -5,6 +5,29 @@
 
 #include <charconv>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+namespace {
+
+// A test that keeps asking for memory fails at this limit instead of using up the computer's.
+bool limitMemory() {
+    constexpr SIZE_T kMostBytes = SIZE_T{3} << 30;
+    const HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+    limits.ProcessMemoryLimit = kMostBytes;
+    return job != nullptr && SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits) != 0 &&
+           AssignProcessToJobObject(job, GetCurrentProcess()) != 0;
+}
+
+} // namespace
+#endif
+
 #if defined(_MSC_VER) && defined(_DEBUG)
 namespace {
 
@@ -31,6 +54,11 @@ void printDebugErrors() {
 #endif
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    if (!limitMemory()) {
+        std::printf("The tests run without a memory limit, as Windows refused it.\n");
+    }
+#endif
 #if defined(_MSC_VER) && defined(_DEBUG)
     printDebugErrors();
 #endif
@@ -82,6 +110,10 @@ int main(int argc, char** argv) {
     for (auto& t : movieTests()) tests.push_back(t);
     for (auto& t : newNeighborhoodTests()) tests.push_back(t);
     for (auto& t : giftCodesTests()) tests.push_back(t);
+    for (auto& t : meshPartsTests()) tests.push_back(t);
+    for (auto& t : partColourTests()) tests.push_back(t);
+    for (auto& t : recolourPackageTests()) tests.push_back(t);
+    for (auto& t : colourWheelTests()) tests.push_back(t);
     for (auto& t : moveInRulesTests()) tests.push_back(t);
     for (auto& t : sendToCollegeTests()) tests.push_back(t);
     for (auto& t : moveOutTests()) tests.push_back(t);

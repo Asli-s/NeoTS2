@@ -146,6 +146,7 @@ public:
     void addCharacterPackage(const std::filesystem::path& name, std::span<const std::uint8_t> bytes);
     // Takes in a package of outfits written to Downloads during play, over what it held before.
     void takeSewnPackage(const std::filesystem::path& file);
+    void takeRecolourPackage(const std::filesystem::path& file);
     // Reads again a character file a save has replaced, if it was in use before.
     void refreshCharacterFile(const std::filesystem::path& file);
     // Makes a group of the object packages the character in use, as a Sim without a character file

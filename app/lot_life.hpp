@@ -116,6 +116,9 @@ public:
     void loadSimsInBackground(const std::filesystem::path& install, const std::filesystem::path& petBreeds);
     // The save folder's Downloads, where sewn outfits go.
     void setDownloads(const std::filesystem::path& downloads) { downloads_ = downloads; }
+    const std::filesystem::path& downloads() const { return downloads_; }
+    void takeRecolour(const std::filesystem::path& package);
+    void offerUnsaved(std::uint32_t object, std::uint32_t instance) { offeredUnsaved_ = {object, instance}; }
 
     // Runs the simulation for `ms` of real time at its speed, then has each Sim's actor play what its
     // scripts animate. It runs whole ticks and the rest waits for the next call. Nothing runs while paused.
@@ -680,6 +683,23 @@ public:
     // each once (see Assets::designSubsets), and those of `object` and its other parts.
     std::vector<ts2::content::DesignSubset> designSubsetsOf(std::span<const std::string> models, std::uint32_t guid);
     std::vector<ts2::content::DesignSubset> designSubsets(std::uint32_t object);
+    std::vector<const ts2::content::RecolourMaterial*> unsavedOn(std::uint32_t object);
+    // Not in the original game: the subsets that only recolours in Downloads make recolourable.
+    const std::vector<ts2::content::DesignSubset>& downloadedSubsets(const std::string& model, std::uint32_t guid);
+    std::vector<ts2::content::DesignSubset> plainSubsets(std::uint32_t object);
+    bool recolourable(std::uint32_t object);
+    std::vector<std::string> modelsOf(const ts2::sim::SimObject& object);
+    std::vector<ts2::sim::World::LinkedGroup> followingGroups(std::span<const std::string> models, const std::string& subset, const std::string& material);
+    std::vector<ts2::sim::World::LinkedGroup> linkedGroups(const ts2::sim::SimObject& object, const std::string& group);
+    struct DrawnPart {
+        std::uint32_t object = 0;
+        std::size_t instance = 0;
+        std::string model;
+        std::vector<ts2::scenegraph::MaterialOverride> overrides;
+    };
+    std::vector<DrawnPart> drawnParts(std::uint32_t object, const ts2::scene::Scene& scene);
+    std::vector<int> shownMaterials(const DrawnPart& part, ts2::scene::Scene& scene);
+    int shownMaterial(const DrawnPart& part, const std::string& group, ts2::scene::Scene& scene);
     // The colour strips of `object` for the Design tool's dialog, each starting at the colour the
     // object has.
     std::vector<ts2::content::RecolourStrip> designStrips(std::uint32_t object);
@@ -689,6 +709,8 @@ public:
     void designRestore();
     // Whether the Design tool can recolour `object`: one of its models has a recolourable subset.
     bool designable(std::uint32_t object);
+    // In an apartment it must be in the family's rooms or be its front door.
+    bool designAllowed(std::uint32_t object);
     // The object the Design tool, eyedropper or sledgehammer would take (0 for none), drawn in the
     // refused look in grey.
     void setDesignHovered(std::uint32_t object) { designHovered_ = object; }
@@ -808,6 +830,7 @@ public:
     const std::vector<std::pair<std::size_t, std::vector<int>>>& changedMaterials() const { return objectMaterials_.changed(); }
     // The materials scripts put on objects, TV stations' screens among them.
     ObjectMaterials& objectMaterials() { return objectMaterials_; }
+    ts2::scene::Assets& assets() { return assets_; }
 
     // The lot instances the last update added or replaced for objects scripts created or removed, in
     // order, for the renderer (see Renderer::setInstance). Their meshes and materials are in the scene.
@@ -1328,6 +1351,12 @@ private:
     std::size_t definitionChangesFollowed_ = 0;
     ts2::scene::Assets& assets_;
     std::map<std::string, std::vector<ts2::scene::Assets::DesignSubset>> designSubsetsByModel_;  // by lowercase model
+    std::map<std::string, std::vector<ts2::scene::Assets::PlainSubset>> plainSubsetsByModel_;
+    std::pair<std::uint32_t, std::uint32_t> offeredUnsaved_{};
+    std::map<std::string, bool> followingMaterials_;
+    const std::vector<ts2::scene::Assets::PlainSubset>& plainSubsetsOf(const std::string& model);
+    std::map<std::pair<std::string, std::uint32_t>, std::vector<ts2::content::DesignSubset>> downloadedSubsets_;
+    std::size_t recoloursSeen_ = 0;
     std::map<std::string, std::map<std::string, std::vector<ts2::scene::Assets::LinkedSubset>>> linkedSubsetsByModel_;  // by lowercase model
     std::unique_ptr<ts2::sim::LotSimulation> sim_;
     ts2::scene::AnimationLibrary animations_;

@@ -13,6 +13,7 @@
 //          [--soft-skin-light (Sims' skin lit softly and warmly where light falls off, not in the original game)]
 //          [--snow-shimmer (tiny glints in the snow, not in the original game)]
 //          [--smooth-sims (Sims' bodies and faces built smoother, not in the original game)]
+//          [--color-wheel (the Design tool makes new recolors, not in the original game)]
 //          [--neighborhood-sun (every lot's shadows fall the same way in a neighborhood, not in the original game)]
 //          [--lights-by-type (a spot lamp lights the floor only inside its beam, not in the original game)]
 //          [--realistic-nights (dim grey night light and dark unlit rooms, not in the original game)]
@@ -497,6 +498,8 @@ int main(int argc, char** argv) {
                 ts2::scene::setSkinInComposites(true);
             } else if (arg == "--snow-shimmer") {
                 menu.snowShimmer = true;
+            } else if (arg == "--color-wheel") {
+                menu.colourWheel = true;
             } else if (arg == "--smooth-sims") {
                 ts2::scene::setSmoothSims(true);
             } else if (arg == "--neighborhood-sun") {

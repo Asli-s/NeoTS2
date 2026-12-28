@@ -48,6 +48,7 @@ public:
     // The same with some of its joints moved from rest, as a saved object keeps them.
     int posedModel(const std::string& name, const std::vector<ts2::scenegraph::MaterialOverride>& overrides,
                    const std::vector<ts2::cobject::SavedJoint>& joints, ts2::scene::Scene& scene);
+    int reflection(const std::string& texture, ts2::scene::Scene& scene) { return envCube(builder_.envCube(texture), scene); }
     // The season the objects wear (see SceneBuilder::setSeason), and names as it shows them.
     void setSeason(const ts2::scene::SeasonLook& season) { builder_.setSeason(season); }
     bool drawsNothing(const std::string& name) { return builder_.drawsNothing(name); }
@@ -159,6 +160,8 @@ public:
     // The material `object` shows now on the first part of its scene mesh, -1 for a mesh with no parts.
     int firstMaterial(const ts2::sim::SimObject& object, int mesh, const std::vector<ts2::scenegraph::MaterialOverride>& saved,
                       ts2::scene::Scene& scene);
+    std::vector<int> materialsOf(const ts2::sim::SimObject& object, const ts2::scene::Mesh& mesh,
+                                 const std::vector<ts2::scenegraph::MaterialOverride>& saved, ts2::scene::Scene& scene);
 
 private:
     std::optional<ts2::sim::SnowReach> snowReach_;
@@ -166,8 +169,6 @@ private:
     std::map<std::string, std::shared_ptr<const ts2::scene::Rig>> rigs_;  // by lower-case model name
     std::vector<ts2::scene::Transform> poseScratch_;
 
-    std::vector<int> materialsOf(const ts2::sim::SimObject& object, const ts2::scene::Mesh& mesh,
-                                 const std::vector<ts2::scenegraph::MaterialOverride>& saved, ts2::scene::Scene& scene);
     int stationMaterial(const std::string& name, ts2::scene::Scene& scene);
     struct Brought {
         std::vector<int> meshes, materials, images, cubes;

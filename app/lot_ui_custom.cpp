@@ -243,7 +243,7 @@ void LotUi::checkDesignColours(LotLife& life) {
     for (std::size_t k = 0; k < designStrips_.size(); ++k) {
         const auto* choice = designChoice(k);
         // A colour that came in the object's own file can't be deleted without it.
-        const bool deletable = choice != nullptr && !choice->custom.empty() && own != choice->custom;
+        const bool deletable = choice != nullptr && !choice->custom.empty() && !choice->unsaved && own != choice->custom;
         designDialog_.showDelete(screen_, k, deletable);
         customDelete_.coloursUsed.push_back(deletable && ts2::sim::recolourOnLot(life.simulation().world(), *choice));
     }
@@ -252,7 +252,7 @@ void LotUi::checkDesignColours(LotLife& life) {
 void LotUi::askDeleteColour(std::size_t strip) {
     auto& c = customDelete_;
     const auto* choice = designChoice(strip);
-    if (choice == nullptr || choice->custom.empty() || strip >= c.coloursUsed.size()) {
+    if (choice == nullptr || choice->custom.empty() || choice->unsaved || strip >= c.coloursUsed.size()) {
         return;
     }
     c.file = choice->custom;

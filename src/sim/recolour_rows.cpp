@@ -51,8 +51,6 @@ std::optional<std::size_t> recolourRow(std::span<const std::string> rows, const 
     return row;
 }
 
-namespace {
-
 // `material` with its group part swapped for `group`. The name is read as up to four parts split at
 // "_" (model, group, colour, state). What follows a fourth "_" is dropped and an empty part takes the
 // rest. A two-part name has no group part. Empty when the name has no first or third part.
@@ -88,6 +86,8 @@ std::string linkedMaterial(const std::string& material, const std::string& group
     }
     return out;
 }
+
+namespace {
 
 std::string lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });

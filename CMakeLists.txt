@@ -207,6 +207,7 @@ target_link_libraries(ts2settings PRIVATE project_warnings)
 
 add_library(ts2formats
     src/formats/movie.cpp
+    src/formats/texture_writer.cpp
     src/formats/array3d.cpp
     src/formats/terrain.cpp
     src/formats/fami.cpp
@@ -286,7 +287,7 @@ target_include_directories(ts2formats PUBLIC src)
 set_source_files_properties(src/formats/texture_float.cpp PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-frounding-math>")
 # stb_image (third-party, public domain / MIT) decodes the UI's PNG and bitmap images; jpeg.cpp
 # decodes JPEGs as the game does, stb taking the kinds it does not read. stb_dxt (the same) compresses
-# High lot imposter pictures.
+# High lot imposter pictures and the recolours players make.
 add_library(stb_image STATIC src/formats/image.cpp src/formats/jpeg.cpp src/formats/jpeg_encode.cpp src/formats/dxt_encode.cpp)
 target_include_directories(stb_image PRIVATE src third_party/stb)
 target_link_libraries(ts2formats PUBLIC stb_image)
@@ -348,6 +349,9 @@ add_library(ts2content
     src/content/gift_codes.cpp
     src/content/genetics_catalog.cpp
     src/content/recolour_catalog.cpp
+    src/content/material_shine.cpp
+    src/content/recolour_name.cpp
+    src/content/recolour_package.cpp
     src/content/text_tokens.cpp
     src/content/wants.cpp
     src/content/broadcasts.cpp
@@ -646,6 +650,12 @@ add_library(ts2scene
     src/scene/incidence_map.cpp
     src/scene/sim_builder.cpp
     src/scene/portrait.cpp
+    src/scene/mesh_parts.cpp
+    src/scene/part_colour.cpp
+    src/scene/part_looks.cpp
+    src/scene/part_patches.cpp
+    src/scene/part_shade.cpp
+    src/scene/part_pictures.cpp
     src/scene/censor.cpp
     src/scene/cas_picture.cpp
     src/scene/limb_ik.cpp
@@ -818,7 +828,7 @@ else()
         tests/vm_scripts_tests.cpp tests/simulation_tests.cpp tests/route_planning_tests.cpp tests/vm_walking_tests.cpp
         tests/vm_set_to_next_tests.cpp tests/vm_animation_tests.cpp tests/formats_tests.cpp
         tests/models_and_images_tests.cpp tests/scene_tests.cpp tests/assets_tests.cpp tests/lighting_tests.cpp tests/render_plan_tests.cpp tests/content_tests.cpp
-        tests/ui_and_diag_tests.cpp tests/paths_tests.cpp tests/placement_tests.cpp tests/fuzz_regressions_tests.cpp tests/audio_tests.cpp tests/movie_tests.cpp tests/new_neighborhood_tests.cpp tests/gift_codes_tests.cpp tests/move_in_rules_tests.cpp tests/send_to_college_tests.cpp tests/move_out_tests.cpp tests/effect_weather_tests.cpp tests/effect_motion_tests.cpp tests/gamepad_tests.cpp src/platform/gamepad.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/font_metrics.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp src/ui/accelerators.cpp app/object_materials.cpp app/placement_errors.cpp app/pad_controls.cpp)
+        tests/ui_and_diag_tests.cpp tests/paths_tests.cpp tests/placement_tests.cpp tests/fuzz_regressions_tests.cpp tests/audio_tests.cpp tests/movie_tests.cpp tests/new_neighborhood_tests.cpp tests/gift_codes_tests.cpp tests/mesh_parts_tests.cpp tests/part_colour_tests.cpp tests/recolour_package_tests.cpp tests/colour_wheel_tests.cpp tests/move_in_rules_tests.cpp tests/send_to_college_tests.cpp tests/move_out_tests.cpp tests/effect_weather_tests.cpp tests/effect_motion_tests.cpp tests/gamepad_tests.cpp src/platform/gamepad.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/font_metrics.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp src/ui/accelerators.cpp app/colour_wheel.cpp app/object_materials.cpp app/placement_errors.cpp app/pad_controls.cpp)
     target_link_libraries(vm_tests PRIVATE ts2renderplan ts2sim ts2scene ts2paths ts2settings lua50 project_warnings)
     # Every fuzz target's entry point under its own name, so the tests replay the inputs kept in
     # fuzz/regressions/<target> through the same code the fuzzer ran.

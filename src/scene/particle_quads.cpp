@@ -119,13 +119,14 @@ int particleDrawLayer(const Block& block) {
     return material > 0 ? material + 10 : material;
 }
 
-void appendParticleQuads(const Block& b, const ParticleEmitter& emitter, const EmitterPlace& parent, const ParticleView& view, std::vector<ParticleVertex>& out) {
+void appendParticleQuads(const Block& b, const ParticleEmitter& emitter, const EmitterPlace& parent, const ParticleView& view, std::vector<ParticleVertex>& out,
+                         bool wholeTexture) {
     Vec3 startRight{}, startUp{};
     lineUp(b, emitter.where(), parent, view, startRight, startUp);
     const bool fades = b.screenEdge[0] != 0 || b.screenEdge[2] != 0;
     const float alphaSlope = static_cast<float>(b.screenEdge[0]) * 16 / 255, alphaBase = static_cast<float>(b.screenEdge[1]) / 255;
     const float sizeSlope = static_cast<float>(b.screenEdge[2]) * 16 / 255, sizeBase = static_cast<float>(b.screenEdge[3]) / 255;
-    const bool atlas = b.atlasColumns > 1 || b.atlasRows > 1;
+    const bool atlas = !wholeTexture && (b.atlasColumns > 1 || b.atlasRows > 1);
     const float columns = b.atlasColumns, rows = b.atlasRows;
     int columnBits = 0;
     while (columnBits < 8 && (b.atlasColumns >> (columnBits + 1)) != 0) {

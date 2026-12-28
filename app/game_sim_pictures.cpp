@@ -10,6 +10,8 @@
 #include "platform/platform.hpp"
 #include "scene/hair_swing.hpp"
 #include "scene/portrait.hpp"
+#include "sim/recolour_rows.hpp"
+#include "sim/selection.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -18,8 +20,8 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -574,6 +576,9 @@ std::optional<ts2::tga::Pixels> Game::drawColourPicture(const std::string& model
     std::vector<ts2::scenegraph::MaterialOverride> overrides;
     for (const auto& [material, subset] : colours) {
         overrides.push_back({material, ts2::scene::lower(subset)});
+        for (const auto& follows : lotLife_->followingGroups(std::span(&model, 1), subset, material)) {
+            overrides.push_back({ts2::sim::linkedMaterial(material, follows.group), follows.group});
+        }
     }
     return drawPicture(lotLife_->addModelPicture(lot_, model, overrides));
 }

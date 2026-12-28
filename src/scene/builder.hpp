@@ -326,6 +326,10 @@ public:
     Assets& assets() { return assets_; }
     // The scene's image of a texture, added on first use. -1 when it is missing.
     int image(const std::string& texture);
+    // Null when it can't be read. It stays valid until another image is added.
+    const Image* imageWithPixels(int index);
+    // A cube texture's index in Scene::envCubes, loaded once per name. -1 when it is missing or broken.
+    int envCube(const std::string& texture);
 
 private:
     // `places`: joints' places relative to their parents that replace the model's own (see

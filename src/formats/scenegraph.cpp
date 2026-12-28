@@ -7,6 +7,7 @@
 #include <bit>
 #include <cctype>
 #include <cmath>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -632,6 +633,14 @@ Shape parseShape(std::span<const std::uint8_t> data) {
     return s;
 }
 
+bool drawsBaseTexture(std::string_view type, std::string_view enabled) {
+    static constexpr std::string_view kNever[] = {"Phong", "PhongAlpha", "DiffuseAlphaMaterial", "PhongAlphaCubeMapReflection"};
+    static constexpr std::string_view kAlways[] = {"PhongTexture", "UnlitTexture", "AdditiveTexture"};
+    const bool never = std::find(std::begin(kNever), std::end(kNever), type) != std::end(kNever);
+    const bool always = std::any_of(std::begin(kAlways), std::end(kAlways), [&](std::string_view start) { return type.starts_with(start); });
+    return !never && (always || enabled == "true");
+}
+
 Material parseMaterial(std::span<const std::uint8_t> data) {
     BinaryReader r(data);
     Material m;
@@ -752,7 +761,8 @@ Image parseImage(std::span<const std::uint8_t> data) {
         }
         img.faces.push_back(std::move(levels));
         if (img.version >= 6) {
-            r.u32();
+            const std::uint32_t colour = r.u32();
+            img.colour = t == 0 ? colour : img.colour;
         }
         if (img.version > 7) {
             const float amplitude = std::bit_cast<float>(r.u32());
