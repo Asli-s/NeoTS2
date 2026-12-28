@@ -1023,7 +1023,12 @@ bool Vm::RunState::followBranch(bool branch) {
     std::uint16_t target = branch ? done.trueTarget : done.falseTarget;
     while (true) {
         if (target == bhav::kTargetError) {
-            throw Stop{Outcome::Error, "reached an error exit", ""};
+            const bhav::Instruction& at = frames_.back().code->instructions[frames_.back().pc];
+            std::string line = "of " + hex(at.opcode, 4);
+            for (const std::uint8_t operand : at.operands) {
+                line += std::format(" {:02X}", operand);
+            }
+            throw Stop{Outcome::Error, "reached an error exit", line};
         }
         if (target != bhav::kTargetTrue && target != bhav::kTargetFalse) {
             frames_.back().pc = target;

@@ -77,9 +77,10 @@ endif()
 if(MSVC AND NOT NEOTS2_FUZZ AND NOT NEOTS2_ASAN AND NOT NEOTS2_COVERAGE)
     # /FS: several compilers (or builds) may write one .pdb at once.
     add_compile_options($<$<CONFIG:Release>:/Zi> $<$<CONFIG:Release>:/FS>)
-    # /PDBALTPATH keeps only the .pdb's file name in the exe, not the build folder's path.
+    # /PDBALTPATH keeps the build folder's path out of the exe. The linker's own %_PDB% gets extra percent signs
+    # from Visual Studio's project files.
     add_link_options($<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF>
-                     $<$<CONFIG:Release>:/PDBALTPATH:%_PDB%>)
+                     $<$<CONFIG:Release>:/PDBALTPATH:$<TARGET_PROPERTY:NAME>.pdb>)
 endif()
 
 # The larger source files have more sections than an object file allows by default, more so in

@@ -2141,12 +2141,14 @@ int runMenu(const std::filesystem::path& install, const std::filesystem::path& s
         // SDL 1.2 can make the window smaller than asked.
         MenuOptions sized = options;
         int actualWidth = 0, actualHeight = 0;
+        bool fullscreen = false;
         if (options.shot.empty()) {
             const auto saved = app::GraphicsOptionsPanel::savedDisplay(options.user);
             if (!options.uiScaleGiven) {
                 sized.uiScale = saved.uiScale;
             }
-            if (saved.fullscreen) {
+            fullscreen = saved.fullscreen;
+            if (fullscreen) {
                 ts2::platform::setFirstWindowFullscreen(true);
             } else if (saved.width > 0 && !options.sizeGiven && !options.fitScreen) {
                 ts2::platform::resizeFirstWindow(saved.width, saved.height);
@@ -2159,7 +2161,7 @@ int runMenu(const std::filesystem::path& install, const std::filesystem::path& s
         }
         renderer.setBumpMapping(options.bumpMapping);
         renderer.setFloorAndWallNormalMapping(options.wallBumps);
-        ts2::diag::info(std::format("drawing with {} in a {} x {} window", renderer.device(), sized.width, sized.height));
+        ts2::diag::info(std::format("drawing with {} in a {} x {} {}", renderer.device(), sized.width, sized.height, fullscreen ? "fullscreen window" : "window"));
         ts2::diag::setTimings(options.timings);
         renderer.setClearColor(1 / 255.f, 35 / 255.f, 62 / 255.f);
         {

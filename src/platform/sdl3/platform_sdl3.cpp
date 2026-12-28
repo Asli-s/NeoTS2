@@ -9,6 +9,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -79,16 +80,33 @@ bool coveredByAnother(HWND window) {
 }
 #endif
 
+struct Borders {
+    int top = 0, left = 0, bottom = 0, right = 0;
+};
+
+std::optional<Borders> bordersOf(SDL_Window* window) {
+    Borders b;
+    if (SDL_GetWindowBordersSize(window, &b.top, &b.left, &b.bottom, &b.right)) {
+        return b;
+    }
+#ifdef __APPLE__
+    // SDL can't say on a Mac. The title bar is 28 points high, and 32 since macOS 26.
+    return Borders{.top = 32};
+#else
+    return std::nullopt;
+#endif
+}
+
 // Sizes and places a window to fill its screen's free area, title bar and borders included. The
 // window is left as it is when the system can't say where that area is or how tall its title bar is.
 // Some systems only know a window's borders once it is shown, and report none before.
 void fitScreen(SDL_Window* window) {
     SDL_Rect usable{};
-    int top = 0, left = 0, bottom = 0, right = 0;
-    if (!SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &usable) ||
-        !SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right) || top <= 0) {
+    const auto borders = bordersOf(window);
+    if (!borders || borders->top <= 0 || !SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &usable)) {
         return;
     }
+    const auto [top, left, bottom, right] = *borders;
     const int width = usable.w - left - right, height = usable.h - top - bottom;
     if (width <= 0 || height <= 0) {
         return;
@@ -519,9 +537,9 @@ void resizeFirstWindow(int width, int height) {
     }
     SDL_Window* window = sdlWindow(*windows().front());
     SDL_Rect usable{};
-    int top = 0, left = 0, bottom = 0, right = 0;
-    if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &usable) && SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right) &&
-        (width > usable.w - left - right || height > usable.h - top - bottom)) {
+    const auto borders = bordersOf(window);
+    if (borders && SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &usable) &&
+        (width > usable.w - borders->left - borders->right || height > usable.h - borders->top - borders->bottom)) {
         fitScreen(window);
         return;
     }
