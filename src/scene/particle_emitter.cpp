@@ -85,8 +85,8 @@ std::int64_t wholeCount(float count) {
 } // namespace
 
 ParticleEmitter::ParticleEmitter(const Block& block, std::uint32_t seed)
-    : block_(block), playable_(playable(block)), randomState_(seed == 0 ? 1 : seed), firstFrame_(block.firstFrame) {
-    clockRate_ = 1.0 / std::max(block.interval, kShortestCycle);
+    : block_(&block), playable_(playable(block)), randomState_(seed == 0 ? 1 : seed) {
+    prepare();
     if (!playable_) {
         diag::warnOnce("effects: a particle system with values out of range makes no particles (" + block.texture + ")");
     }
@@ -96,6 +96,53 @@ ParticleEmitter::ParticleEmitter(const Block& block, std::uint32_t seed)
 }
 
 ParticleEmitter::~ParticleEmitter() = default;
+
+void ParticleEmitter::prepare() {
+    clockRate_ = 1.0 / std::max(block_->interval, kShortestCycle);
+    firstFrame_ = block_->firstFrame;
+}
+
+void ParticleEmitter::setBlock(const Block& block) {
+    if (&block == block_ || !playable(block)) {
+        return;
+    }
+    block_ = &block;
+    playable_ = true;
+    prepare();
+}
+
+void ParticleEmitter::setNext(const std::shared_ptr<ParticleEmitter>& next) {
+    if (playable_) {
+        next_ = next;
+        next->fed_ = true;
+    }
+}
+
+bool ParticleEmitter::passOn(const Particle& p) {
+    const auto next = next_.lock();
+    if (hardStopped_ || !next || !next->playable_ || next->particles_.size() >= kMostParticles || (p.age < p.life && !(block_->flags & Block::kCycleKill))) {
+        return false;
+    }
+    if (!next->running_) {
+        next->start(false);
+    }
+    const Block& stage = next->block();
+    if (stage.flags & Block::kRestartsPassedOn) {
+        next->particles_.push_back(next->makeParticle());
+        return true;
+    }
+    Particle passed = p;
+    passed.age = 0;
+    passed.life = random(stage.life[0], stage.life[1]);
+    next->particles_.push_back(passed);
+    return true;
+}
+
+void ParticleEmitter::stopNext(bool hard) {
+    if (const auto next = next_.lock()) {
+        next->stop(hard);
+    }
+}
 
 // A random number from low to high.
 float ParticleEmitter::random(float low, float high) {
@@ -107,7 +154,7 @@ float ParticleEmitter::random(float low, float high) {
 }
 
 void ParticleEmitter::start(bool prewarm) {
-    if (prewarm && block_.burstLimit != 0 && !(block_.flags & Block::kSustain)) {
+    if (prewarm && block_->burstLimit != 0 && !(block_->flags & Block::kSustain)) {
         return;
     }
     if (!running_ || stopping_) {
@@ -119,19 +166,19 @@ void ParticleEmitter::start(bool prewarm) {
     lastPosition_ = place_.position;
     cycle_ = 0;
     owed_ = 0;
-    acceleration_ = block_.gravity;
+    acceleration_ = block_->gravity;
     walkForce_ = {};
     hardStopped_ = false;
     prewarmNext_ = prewarm;
-    if (block_.flags & Block::kRandomWalk) {
+    if (block_->flags & Block::kRandomWalk) {
         walkTimer_ = 0;
         walkHeadings_ = {random(-0.5f, 0.5f), random(-0.5f, 0.5f)};
         walk(0);
     }
-    if (block_.delay[0] >= 0) {
-        wait_ = random(block_.delay[0], block_.delay[1]);
-    } else if (block_.gap[0] >= 0) {
-        wait_ = random(block_.gap[0], block_.gap[1]);
+    if (block_->delay[0] >= 0) {
+        wait_ = random(block_->delay[0], block_->delay[1]);
+    } else if (block_->gap[0] >= 0) {
+        wait_ = random(block_->gap[0], block_->gap[1]);
     } else {
         wait_ = 0;
     }
@@ -146,6 +193,9 @@ void ParticleEmitter::stop(bool hard) {
     if (hard) {
         running_ = false;
         removeAll();
+    }
+    if (particles_.empty()) {
+        stopNext(hard);
     }
 }
 
@@ -164,7 +214,7 @@ std::vector<EffectHit> ParticleEmitter::takeHits() {
 // A push that changes each time its timer runs out. Each change turns both headings, in full turns, by a random
 // amount of at least the block's least turn.
 void ParticleEmitter::walk(float seconds) {
-    const Block::Walk& w = block_.walk;
+    const Block::Walk& w = block_->walk;
     walkTimer_ -= seconds;
     // A retime of 0 or close to it could keep this loop going for good, so a change is the last one after many.
     for (int changes = 0; walkTimer_ <= 0; ++changes) {
@@ -182,21 +232,21 @@ void ParticleEmitter::walk(float seconds) {
 
 // A point in the spawn box, or the ball or torus that fills it. The ball and torus are picked by rejection in -1..1.
 std::array<float, 3> ParticleEmitter::randomSpawnPoint() {
-    const Vec3& low = block_.spawnLow;
-    const Vec3& high = block_.spawnHigh;
-    if (block_.ring < 0 && !(block_.flags & Block::kBall)) {
+    const Vec3& low = block_->spawnLow;
+    const Vec3& high = block_->spawnHigh;
+    if (block_->ring < 0 && !(block_->flags & Block::kBall)) {
         return {random(low[0], high[0]), random(low[1], high[1]), random(low[2], high[2])};
     }
     Vec3 unit{};
     // Rejection almost always ends in a few tries, and the last point is used if it never does.
     for (int tries = 0; tries < 1000; ++tries) {
         unit = {random(-1, 1), random(-1, 1), random(-1, 1)};
-        if (block_.ring >= 0) {
+        if (block_->ring >= 0) {
             const float flat = unit[0] * unit[0] + unit[1] * unit[1];
             const float off = std::sqrt(flat) - 0.5f;
             if (0.25f - off * off >= unit[2] * unit[2] && flat > 0) {
-                const float k = (1 - block_.ring) / std::sqrt(flat) + block_.ring;
-                unit = {unit[0] * k, unit[1] * k, unit[2] * block_.ring};
+                const float k = (1 - block_->ring) / std::sqrt(flat) + block_->ring;
+                unit = {unit[0] * k, unit[1] * k, unit[2] * block_->ring};
                 break;
             }
         } else if (lengthSquared(unit) < 1) {
@@ -211,12 +261,12 @@ std::array<float, 3> ParticleEmitter::randomSpawnPoint() {
 }
 
 const std::string& ParticleEmitter::texture() const {
-    return (block_.flags & Block::kAcceptsPicture) && !picture_.empty() ? picture_ : block_.texture;
+    return (block_->flags & Block::kAcceptsPicture) && !picture_.empty() ? picture_ : block_->texture;
 }
 
 // A new particle in the world: a position scaled and placed by the emitter, a velocity only turned by it.
 Particle ParticleEmitter::makeParticle() {
-    const Block& b = block_;
+    const Block& b = *block_;
     Particle p;
     p.life = random(b.life[0], b.life[1]);
     p.firstFrame = firstFrame_;
@@ -287,12 +337,12 @@ Particle ParticleEmitter::makeParticle() {
 
 // Moves a new particle ahead by half the length its sprite has when stretched across the view.
 void ParticleEmitter::headStart(Particle& p, float speed) const {
-    if (!hasCamera_ || speed == 0 || block_.stretch == 0) {
+    if (!hasCamera_ || speed == 0 || block_->stretch == 0) {
         return;
     }
     const auto along = [&](const Vec3& side) { return p.velocity[0] * side[0] + p.velocity[1] * side[1] + p.velocity[2] * side[2]; };
     const float across = std::hypot(along(cameraRight_), along(cameraUp_));
-    const float k = 0.5f * across / block_.stretch * block_.size.at(0) / speed;
+    const float k = 0.5f * across / block_->stretch * block_->size.at(0) / speed;
     for (std::size_t i = 0; i < 3; ++i) {
         p.position[i] += p.velocity[i] * k;
     }
@@ -302,9 +352,9 @@ void ParticleEmitter::headStart(Particle& p, float speed) const {
 // block's offset along the lot's axes.
 void ParticleEmitter::pin(Vec3& position) const {
     const EmitterPlace& lot = surfaces_->place;
-    const Vec3& offset = block_.pinOffset;
-    if (block_.pin != Block::Pin::Floor) {
-        const auto& next = block_.pin == Block::Pin::Tops ? surfaces_->nextTop : surfaces_->nextPool;
+    const Vec3& offset = block_->pinOffset;
+    if (block_->pin != Block::Pin::Floor) {
+        const auto& next = block_->pin == Block::Pin::Tops ? surfaces_->nextTop : surfaces_->nextPool;
         if (next) {
             const Vec3 spot = next();
             position = placedBack(placed({spot[0] + offset[0], spot[1] + offset[1], spot[2] + offset[2]}, lot), parent_);
@@ -319,24 +369,24 @@ void ParticleEmitter::pin(Vec3& position) const {
 // Meets the colliders with a particle that came from `from`. False when it dies of a hit.
 bool ParticleEmitter::meetColliders(Particle& p, const Vec3& from) {
     const float t = p.age / p.life;
-    const float aspect = block_.aspect.at(t);
-    const float size = block_.size.at(t) * liveSize_ * p.size * std::max(aspect, 1.0f) * (1 + std::abs(block_.aspectVary)) * parent_.scale;
-    return collide(block_.colliders, {place_, parent_, surfaces_, from, size}, [this] { return random(0, 1); }, p.position, p.velocity, hits_);
+    const float aspect = block_->aspect.at(t);
+    const float size = block_->size.at(t) * liveSize_ * p.size * std::max(aspect, 1.0f) * (1 + std::abs(block_->aspectVary)) * parent_.scale;
+    return collide(block_->colliders, {place_, parent_, surfaces_, from, size}, [this] { return random(0, 1); }, p.position, p.velocity, hits_);
 }
 
 // One small step's meeting with the terrain. False when the particle dies of it.
 bool ParticleEmitter::meetTerrain(Particle& p, float seconds) {
     constexpr std::uint64_t kAny = Block::kMeetsGround | Block::kAvoidsGround | Block::kDiesOffTerrain;
-    if (!terrain_ || !(block_.flags & kAny)) {
+    if (!terrain_ || !(block_->flags & kAny)) {
         return true;
     }
     Vec3 at = placed(p.position, parent_);
     if (!terrain_->holds(at[0], at[1])) {
-        return !(block_.flags & Block::kDiesOffTerrain);
+        return !(block_->flags & Block::kDiesOffTerrain);
     }
-    const auto& t = block_.terrain;
+    const auto& t = block_->terrain;
     const TerrainMeeting meeting{t[0], t[1], t[2], t[3], t[4], t[5], t[6]};
-    if (block_.flags & Block::kAvoidsGround) {
+    if (block_->flags & Block::kAvoidsGround) {
         Vec3 push{};
         if (!pushFromGround(*terrain_, meeting, placed(pointAhead(meeting, p.position, p.velocity), parent_), seconds, parent_.rotation, push)) {
             return false;
@@ -346,12 +396,12 @@ bool ParticleEmitter::meetTerrain(Particle& p, float seconds) {
         }
         return true;
     }
-    if (!(block_.flags & Block::kMeetsGround)) {
+    if (!(block_->flags & Block::kMeetsGround)) {
         return true;
     }
     const float ground = terrain_->height(at[0], at[1]);
     // A bouncing particle never lies on the ground.
-    if (!(at[2] < ground) && (!(block_.flags & Block::kLiesOnGround) || meeting.bounce != 0)) {
+    if (!(at[2] < ground) && (!(block_->flags & Block::kLiesOnGround) || meeting.bounce != 0)) {
         return true;
     }
     at[2] = ground;
@@ -363,7 +413,7 @@ bool ParticleEmitter::meetTerrain(Particle& p, float seconds) {
 // velocity now in `velocity`, which is 0 off the path's ends.
 void ParticleEmitter::joinPath(Particle& p, Vec3& velocity) const {
     effects::PathPoint at;
-    if (pathAt(block_, p.age, at)) {
+    if (pathAt(*block_, p.age, at)) {
         const Vec3 moved =
             pathVelocity({at.position[0] - p.pathPosition[0], at.position[1] - p.pathPosition[1], at.position[2] - p.pathPosition[2]}, place_);
         for (std::size_t i = 0; i < 3; ++i) {
@@ -377,12 +427,12 @@ void ParticleEmitter::joinPath(Particle& p, Vec3& velocity) const {
 
 // Puts a particle on its rigid path for its age.
 bool ParticleEmitter::followPath(Particle& p) const {
-    if (!(block_.flags & Block::kFromPathStart)) {
+    if (!(block_->flags & Block::kFromPathStart)) {
         joinPath(p, p.velocity);
         return true;
     }
     effects::PathPoint at;
-    if (pathAt(block_, p.age, at)) {
+    if (pathAt(*block_, p.age, at)) {
         p.position = placed(at.position, place_);
         p.velocity = pathVelocity(at.velocity, place_);
     }
@@ -395,12 +445,12 @@ bool ParticleEmitter::step(Particle& p, float seconds) {
     if (p.age >= p.life) {
         return false;
     }
-    if (block_.flags & Block::kRigidPath) {
+    if (block_->flags & Block::kRigidPath) {
         return followPath(p);
     }
     // A pulled particle keeps what forces add to its velocity apart from its path's.
-    const bool pulled = (block_.flags & Block::kPulledAlongPath) != 0;
-    const bool stepsAlong = pulled && (block_.flags & Block::kFromPathStart);
+    const bool pulled = (block_->flags & Block::kPulledAlongPath) != 0;
+    const bool stepsAlong = pulled && (block_->flags & Block::kFromPathStart);
     Vec3 alongPath{};
     if (pulled && !stepsAlong) {
         const Vec3 before = pathVelocity(p.pathVelocity, place_);
@@ -409,8 +459,8 @@ bool ParticleEmitter::step(Particle& p, float seconds) {
         }
         joinPath(p, alongPath);
     }
-    const float drag = block_.drag;
-    if (!pulled && !(block_.flags & kSmallStepFlags) && seconds * drag <= kOneStepDrag) {
+    const float drag = block_->drag;
+    if (!pulled && !(block_->flags & kSmallStepFlags) && seconds * drag <= kOneStepDrag) {
         const Vec3 before = p.velocity;
         const float keep = 1 - seconds * drag;
         for (std::size_t i = 0; i < 3; ++i) {
@@ -425,18 +475,18 @@ bool ParticleEmitter::step(Particle& p, float seconds) {
         const float keep = 1 - h * drag;
         const Vec3 from = p.position;
         if (stepsAlong) {
-            pullAlongPath(block_.path, place_, {h}, p.life, p.age, p.position, p.velocity);
+            pullAlongPath(block_->path, place_, {h}, p.life, p.age, p.position, p.velocity);
         } else {
             for (std::size_t i = 0; i < 3; ++i) {
                 p.position[i] += p.velocity[i] * h;
             }
         }
         Vec3 force{};
-        const bool alive = !(block_.flags & Block::kAttractor) || addPull(block_.attractors, attractorPoints_, p.position, force);
+        const bool alive = !(block_->flags & Block::kAttractor) || addPull(block_->attractors, attractorPoints_, p.position, force);
         for (std::size_t i = 0; i < 3; ++i) {
             p.velocity[i] = (p.velocity[i] + (acceleration_[i] + force[i]) * h) * keep;
         }
-        if (!alive || ((block_.flags & Block::kCollides) && !meetColliders(p, from)) || !meetTerrain(p, h)) {
+        if (!alive || ((block_->flags & Block::kCollides) && !meetColliders(p, from)) || !meetTerrain(p, h)) {
             return false;
         }
         seconds -= h;
@@ -448,7 +498,10 @@ bool ParticleEmitter::step(Particle& p, float seconds) {
 }
 
 void ParticleEmitter::finish(const Particle& p) {
-    if (!hardStopped_ && !block_.deathEffect.empty() && deaths_.size() < kMostParticles) {
+    if (passOn(p)) {
+        return;
+    }
+    if (!hardStopped_ && !block_->deathEffect.empty() && deaths_.size() < kMostParticles) {
         deaths_.push_back(p.position);
     }
 }
@@ -463,7 +516,7 @@ void ParticleEmitter::removeAll() {
 // Adds a new particle that started `seconds` ago, unless that is longer than its life.
 void ParticleEmitter::addAged(Particle p, float seconds) {
     if (particles_.size() >= kMostParticles) {
-        diag::warnOnce("effects: a particle system reached the most particles one may have (" + block_.texture + ")");
+        diag::warnOnce("effects: a particle system reached the most particles one may have (" + block_->texture + ")");
         return;
     }
     if (!step(p, seconds)) {
@@ -476,7 +529,7 @@ void ParticleEmitter::addAged(Particle p, float seconds) {
 // Keeps the count alive, replacing the dead. The density setting has no say.
 void ParticleEmitter::hold(float seconds) {
     clock_ += seconds * clockRate_;
-    std::int64_t missing = wholeCount(block_.count.at(0)) - static_cast<std::int64_t>(particles_.size());
+    std::int64_t missing = wholeCount(block_->count.at(0)) - static_cast<std::int64_t>(particles_.size());
     for (; missing > 0; --missing) {
         addAged(makeParticle(), seconds);
     }
@@ -488,26 +541,26 @@ void ParticleEmitter::burst(float seconds) {
     if (clock_ < cycle_) {
         return;
     }
-    const std::int64_t count = wholeCount(block_.count.at(0) * rate_);
+    const std::int64_t count = wholeCount(block_->count.at(0) * rate_);
     do {
-        if (block_.flags & Block::kCycleKill) {
+        if (block_->flags & Block::kCycleKill) {
             removeAll();
         }
-        const float late = static_cast<float>(clock_ - cycle_) * block_.interval;
-        if (late < block_.life[1]) {
+        const float late = static_cast<float>(clock_ - cycle_) * block_->interval;
+        if (late < block_->life[1]) {
             for (std::int64_t i = 0; i < count; ++i) {
                 addAged(makeParticle(), late);
             }
         }
         ++cycle_;
-        if (block_.burstLimit != 0 && std::uint32_t{block_.burstLimit} <= cycle_) {
+        if (block_->burstLimit != 0 && std::uint32_t{block_->burstLimit} <= cycle_) {
             stop(false);
             return;
         }
-        if (block_.gap[0] >= 0) {
-            clock_ -= static_cast<double>(random(block_.gap[0], block_.gap[1])) * clockRate_;
+        if (block_->gap[0] >= 0) {
+            clock_ -= static_cast<double>(random(block_->gap[0], block_->gap[1])) * clockRate_;
             if (clock_ < cycle_) {
-                wait_ = static_cast<float>(cycle_ - clock_) * block_.interval;
+                wait_ = static_cast<float>(cycle_ - clock_) * block_->interval;
                 clock_ = cycle_;
                 return;
             }
@@ -521,7 +574,7 @@ void ParticleEmitter::flow(float seconds) {
     if (seconds <= 0) {
         return;
     }
-    const Block& b = block_;
+    const Block& b = *block_;
     float rate = rate_;
     const float s = place_.scale;
     if (b.flags & Block::kScaleWithSize) {
@@ -590,7 +643,7 @@ void ParticleEmitter::flow(float seconds) {
 }
 
 void ParticleEmitter::emit(float seconds) {
-    if (stopping_) {
+    if (stopping_ || fed_) {
         return;
     }
     if (wait_ > 0) {
@@ -600,12 +653,12 @@ void ParticleEmitter::emit(float seconds) {
         }
         seconds = -wait_;
     }
-    if (block_.prewarm > 0) {
-        seconds = std::min(seconds, block_.prewarm - 0.01f);
+    if (block_->prewarm > 0) {
+        seconds = std::min(seconds, block_->prewarm - 0.01f);
     }
-    if (block_.flags & Block::kHoldCount) {
+    if (block_->flags & Block::kHoldCount) {
         hold(seconds);
-    } else if (block_.flags & Block::kBursts) {
+    } else if (block_->flags & Block::kBursts) {
         burst(seconds);
     } else {
         flow(seconds);
@@ -617,7 +670,7 @@ void ParticleEmitter::update(float seconds, const EffectConditions& conditions) 
         return;
     }
     if (prewarmNext_) {
-        seconds += block_.prewarm;
+        seconds += block_->prewarm;
         prewarmNext_ = false;
     }
     if (!(seconds > 0)) {
@@ -639,28 +692,28 @@ void ParticleEmitter::update(float seconds, const EffectConditions& conditions) 
     }
 
     rate_ = scales_.rate;
-    if (block_.flags & Block::kScaleExisting) {
+    if (block_->flags & Block::kScaleExisting) {
         liveSize_ = scales_.size;
         newSize_ = 1;
     } else {
         newSize_ = scales_.size;
         liveSize_ = 1;
     }
-    if (block_.flags & Block::kScaleParticles) {
+    if (block_->flags & Block::kScaleParticles) {
         newSize_ *= place_.scale;
     }
-    if ((block_.flags & Block::kBursts) && block_.count.at(0) <= kAlwaysFullBurst) {
+    if ((block_->flags & Block::kBursts) && block_->count.at(0) <= kAlwaysFullBurst) {
         rate_ = 1;
-    } else if ((block_.flags & Block::kBursts) || !(block_.flags & Block::kHoldCount)) {
+    } else if ((block_->flags & Block::kBursts) || !(block_->flags & Block::kHoldCount)) {
         newSize_ *= conditions.particleScale;
         rate_ *= conditions.density;
     }
     for (std::size_t i = 0; i < 3; ++i) {
-        acceleration_[i] = block_.gravity[i] + walkForce_[i] + conditions.wind[i] * block_.windShare;
+        acceleration_[i] = block_->gravity[i] + walkForce_[i] + conditions.wind[i] * block_->windShare;
     }
 
-    if (block_.flags & Block::kAttractor) {
-        placeAttractors(block_.attractors, place_, attractorPoints_);
+    if (block_->flags & Block::kAttractor) {
+        placeAttractors(block_->attractors, place_, attractorPoints_);
     }
     std::size_t kept = 0;
     for (std::size_t i = 0; i < particles_.size(); ++i) {
@@ -678,10 +731,11 @@ void ParticleEmitter::update(float seconds, const EffectConditions& conditions) 
     emit(seconds);
 
     if (particles_.empty() && stopping_) {
+        stopNext(false);
         running_ = false;
         return;
     }
-    if (block_.flags & Block::kRandomWalk) {
+    if (block_->flags & Block::kRandomWalk) {
         walk(seconds);
     }
     lastPosition_ = now;

@@ -311,9 +311,9 @@ struct Reader {
             auto& l = state->lights[w[1]];
             l.direction = triple(w[2]);
             l.color = triple(w[3]);
-            l.strength = finiteNumber(value(w[4]));
+            // A strength left out is 1.
+            l.strength = w.size() >= 5 ? finiteNumber(value(w[4])) : 1.0f;
         } else if (state && key == "skylight" && w.size() >= 2) {
-            // The strength may be left out.
             const auto color = triple(w[1]);
             const float strength = w.size() >= 3 ? finiteNumber(value(w[2])) : 1.0f;
             state->skylight = {color[0] * strength, color[1] * strength, color[2] * strength};
@@ -324,9 +324,9 @@ struct Reader {
             state->projectiveShadowStrength = finiteNumber(value(w[1]));
         } else if (state && key == "transitionTimes" && w.size() >= 3) {
             state->transitionTimes = std::array<float, 2>{finiteNumber(value(w[1])), finiteNumber(value(w[2]))};
-        } else if (state && key == "environment" && w.size() >= 3) {
+        } else if (state && key == "environment" && w.size() >= 2) {
             const auto color = triple(w[1]);
-            const float strength = finiteNumber(value(w[2]));
+            const float strength = w.size() >= 3 ? finiteNumber(value(w[2])) : 1.0f;
             state->environment = {color[0] * strength, color[1] * strength, color[2] * strength};
         } else if (state && key == "lightMap" && w.size() >= 2) {
             const auto id = static_cast<std::uint32_t>(std::strtoul(value(w[1]).c_str(), nullptr, 0));

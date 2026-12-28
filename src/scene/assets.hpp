@@ -5,6 +5,7 @@
 #include "content/paint_brush.hpp"
 #include "content/lighting.hpp"
 #include "content/lot_pictures.hpp"
+#include "content/material_scripts.hpp"
 #include "content/seabed_paint.hpp"
 #include "content/user_props.hpp"
 #include "scene/terrain_water.hpp"
@@ -128,6 +129,8 @@ public:
     // looked up again in the game's group 0x1C0532FA, so custom content may name a texture a
     // replacement holds there under its own group.
     [[nodiscard]] std::optional<std::vector<std::uint8_t>> textureByName(const std::string& name);
+
+    [[nodiscard]] const content::ScriptMaterial* scriptMaterial(const std::string& name) const;
 
     // Keeps a picture made on a lot, whose material and texture byName then finds. Past a limit the
     // oldest go, as what shows them has its own copy by then.
@@ -363,6 +366,7 @@ private:
     void addDownloads();
     content::BuildScripts scripts_;
     content::Lighting lighting_;
+    content::ScriptMaterials scriptMaterials_;
     content::PagodaTuning pagodaTuning_;
     terrainwater::AlphaCurve waterAlphaCurve_;
     content::SeabedRules seabedRules_;

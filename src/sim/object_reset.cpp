@@ -131,7 +131,7 @@ void changeSavedEffects(SimObject& object, const EffectCommand& command) {
         return;
     }
     // One with a picture is a balloon, which a script shows again once the lot runs.
-    if (command.what == Do::StartOnce || command.queued || !command.picture.empty() || command.pictureNumber || command.pictureWant) {
+    if (command.what == Do::StartOnce || command.what == Do::SetState || command.queued || !command.picture.empty() || command.pictureNumber || command.pictureWant) {
         return;
     }
     std::erase_if(object.savedEffects, [&](const SimObject::SavedEffect& e) {

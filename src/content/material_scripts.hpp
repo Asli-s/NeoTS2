@@ -20,6 +20,19 @@ std::map<std::string, std::string> neighborhoodRoadTextures(const std::vector<Pr
 // <texture>)", with materials named "lotSkirtRoad_<terrain type>_<piece, 8 hex digits>").
 std::map<std::string, std::string> lotSkirtRoadTextures(const std::vector<Product>& products);
 
+// Counts before a material file of the same name.
+struct ScriptMaterial {
+    std::string type;
+    std::map<std::string, std::string> properties;
+};
+
+// By name in lower case.
+using ScriptMaterials = std::map<std::string, ScriptMaterial>;
+
+void readScriptMaterials(std::string_view script, ScriptMaterials& out);
+
+ScriptMaterials scriptMaterials(const std::vector<Product>& products);
+
 // The resource type of a material script.
 inline constexpr std::uint32_t kMaterialScript = 0xCD7FE87A;
 

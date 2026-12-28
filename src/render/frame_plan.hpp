@@ -25,7 +25,7 @@ struct VertexUniforms {
     float model[16];
     float ambient[4];  // w: 1 when lit as the game lights objects (see scene::ObjectLighting), 3 as its lot skirt
     float lightDirections[kObjectLights][4];  // w: a point light's range squared (0: directional)
-    float lightColors[kObjectLights][4];
+    float lightColors[kObjectLights][4];      // w: 1 when the light adds highlights
     float lightPositions[kObjectLights][4];   // a point light's position and falloff
     float lightCones[kObjectLights][4];       // a spot light's edge cosine, 1 / (inner - edge) cosines, 1, the share of a soft reach it fades over
     float thumbnail[4];  // the material's diffuse and the thumbnail scale (see scene::ObjectLighting)
@@ -39,6 +39,7 @@ struct VertexUniforms {
     // xyz: the camera's right, forward and up added together (see celShadeLight in object_light.hlsli),
     // w: the material's depth offset in clip space (see scene::Material::depthOffset).
     float celHalf[4];
+    float swing[4];  // x: scene::Swing's kind plus 1 (0: none), y: its angle, z: its reach
 };
 
 struct SkinnedUniforms {
@@ -51,7 +52,7 @@ struct SkinnedUniforms {
 
 struct FragmentUniforms {
     float color[4];
-    float sunDirection[4];
+    float sunDirection[4];  // w: the scene::Material::TextureUse
     float hasTexture;
     float alphaCutoff;
     float unlit;
@@ -65,10 +66,11 @@ struct FragmentUniforms {
     float envCube[4];              // the environment cube's colour scale, w: 1 when on (see scene::Material)
     // The camera's right, up and forward, right's w 1 to look the cube up in the camera's space.
     float cameraRight[4];
+    // Their w: how much of v is added to u and of u to v, for a turning texture (see showTexture).
     float cameraUp[4];
     float cameraForward[4];
     float emissive[4];  // added to the light before the texture (see scene::Material), w: 1 when on
-    float uvTile[4];    // the texture coordinates times xy plus zw: one frame of a tiled texture
+    float uvTile[4];    // the texture coordinates times xy plus zw (see showTexture)
     float shadowReceiver[4];  // x: 1 when Sims' projected shadows fall on it, y: its level, z: 1 to fade them by the light map, w: 1 for a floor
     float caustics[4];        // x: 1 for a pool floor, 2 for a pool wall, 3 for the caustics alone over a pond's ground, 0 for none (see scene::Material), yzw: the texture light
     float neighborLight[4];   // w: 2 for the ground around the lot, which leaves out the neighbors' real houses' lots
@@ -95,7 +97,7 @@ struct FragmentUniforms {
 // The shaders' constant buffers pack in 16-byte rows, so these must match them field for field.
 static_assert(sizeof(VertexUniforms) % 16 == 0 && offsetof(VertexUniforms, eye) == 688 && offsetof(VertexUniforms, specular) == 704 &&
               offsetof(VertexUniforms, celHalf) == 752);
-static_assert(offsetof(SkinnedUniforms, jointBase) == 768 && sizeof(SkinnedUniforms) % 16 == 0);
+static_assert(offsetof(VertexUniforms, swing) == 768 && offsetof(SkinnedUniforms, jointBase) == 784 && sizeof(SkinnedUniforms) % 16 == 0);
 static_assert(sizeof(FragmentUniforms) % 16 == 0 && offsetof(FragmentUniforms, lightMap) == 48 &&
               offsetof(FragmentUniforms, envCube) == 128 && offsetof(FragmentUniforms, emissive) == 192 &&
               offsetof(FragmentUniforms, uvTile) == 208 && offsetof(FragmentUniforms, shadowReceiver) == 224 &&
@@ -308,8 +310,18 @@ std::optional<SunView> sunView(std::span<const Vec3> points, const Vec3& toSun, 
 struct SunCasterUniforms {
     float uvTile[4];
     float cut[4];   // x: the least alpha drawn (0 for all), y: 1 with a texture, z: the material's alpha, w: 1 to let light through see-through hair
-    float mask[4];  // x: 1 when a wall mask cuts it, y: 1 when the mask runs the other way along u
+    float mask[4];  // x: 1 when a wall mask cuts it, y: 1 when the mask runs the other way along u, zw: how much of v is added to u and of u to v
 };
+
+// u and v times `tile` xy, plus v and u times `cross`, plus `tile` zw.
+struct TextureCoordinates {
+    float tile[4] = {1, 1, 0, 0};
+    float cross[2] = {};
+};
+TextureCoordinates showTexture(const scene::Material* m, double seconds);
+
+// `seconds` is real time, which game speed doesn't change.
+std::array<float, 4> swingAt(const scene::Material* m, const std::optional<std::array<float, 4>>& shapeColor, double seconds);
 
 PoolLight poolLight(const std::array<float, 12>& lotPlace, const std::array<float, 6>& box, const Vec3& toSun);
 

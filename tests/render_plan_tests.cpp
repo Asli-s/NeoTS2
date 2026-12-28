@@ -576,6 +576,15 @@ void aFrameViewTakesItsFovAndNearPlane() {
     CHECK(std::fabs(f.nearZ - 0.5f) < 1e-6f);
     CHECK(std::fabs(f.fovY - 2 * std::atan(std::tan(0.5f) / 2.0f)) < 1e-6f);
     CHECK(std::fabs(f.sun[0] * f.sun[0] + f.sun[1] * f.sun[1] + f.sun[2] * f.sun[2] - 1) < 1e-5f);
+    camera.shiftX = 0.25f;
+    camera.shiftY = -0.5f;
+    f = FrameView::make(camera, 1000, 500);
+    const auto along = [&](int row) {
+        const std::size_t r = static_cast<std::size_t>(row) * 4;
+        return f.viewProjection.m[r] * camera.target[0] + f.viewProjection.m[r + 1] * camera.target[1] + f.viewProjection.m[r + 2] * camera.target[2] +
+               f.viewProjection.m[r + 3];
+    };
+    CHECK(std::fabs(along(0) / along(3) - 0.25f) < 1e-4f && std::fabs(along(1) / along(3) + 0.5f) < 1e-4f);
 }
 
 void drawsAreSortedAsTheGameSortsThem() {
@@ -672,6 +681,41 @@ void textureReferencesFollowWhatIsUploaded() {
     CHECK(u.fragment.hasTexture == 1);
     CHECK(u.fragment.color[0] == 0.5f && u.fragment.color[1] == 0.25f);
     CHECK(u.samplers[2].texture.kind == TextureRef::Kind::White && u.samplers[2].sampler == SamplerKind::Repeat);
+}
+
+void texturesSlideTurnAndGrow() {
+    using Wave = scene::TextureMotion::Wave;
+    const auto at = [](const scene::TextureMotion& motion, double seconds, float u, float v) {
+        scene::Material m;
+        m.textureMotion = motion;
+        const TextureCoordinates c = showTexture(&m, seconds);
+        return std::array{u * c.tile[0] + v * c.cross[0] + c.tile[2], v * c.tile[1] + u * c.cross[1] + c.tile[3]};
+    };
+    const auto is = [](const std::array<float, 2>& uv, float u, float v) { return std::abs(uv[0] - u) < 1e-4f && std::abs(uv[1] - v) < 1e-4f; };
+    scene::TextureMotion belt;
+    belt.slide = {2, Wave::Sawtooth, {0, 1}, {0, 0}};
+    CHECK(is(at(belt, 0, 0.25f, 0.5f), 0.25f, 1.5f) && is(at(belt, 0.125, 0.25f, 0.5f), 0.25f, 1.25f) && is(at(belt, 0.5, 0.25f, 0.5f), 0.25f, 1.5f));
+    belt.slide = {1, Wave::Triangle, {0, 0}, {1, 0}};
+    CHECK(is(at(belt, 0, 0, 0), 1, 0) && is(at(belt, 0.25, 0, 0), 0.5f, 0) && is(at(belt, 0.5, 0, 0), 0, 0));
+    belt.slide.wave = Wave::Sine;
+    CHECK(is(at(belt, 0, 0, 0), 0.5f, 0) && is(at(belt, 0.25, 0, 0), 1, 0) && is(at(belt, 0.75, 0, 0), 0, 0));
+
+    scene::TextureMotion rotor;
+    rotor.turn = {1, Wave::Sawtooth, {0, 0}, {1, 1}};
+    CHECK(is(at(rotor, 0.25, 1, 0.5f), 0.5f, 1) && is(at(rotor, 0.25, 0.5f, 1), 0, 0.5f) && is(at(rotor, 0.25, 0.5f, 0.5f), 0.5f, 0.5f));
+    scene::TextureMotion ripple;
+    ripple.scale = {1, Wave::Sawtooth, {1, 1}, {2, 2}};
+    CHECK(is(at(ripple, 0.5, 1, 0), 1.25f, -0.25f));
+    ripple.slide = {1, Wave::Sawtooth, {0, 0}, {1, 0}};
+    ripple.turn = {1, Wave::Sawtooth, {0, 0}, {1, 1}};
+    CHECK(is(at(ripple, 0.25, 0.5f, 0.5f), 0.5f, 0.8125f));
+
+    CHECK(is(at({}, 3, 0.25f, 0.5f), 0.25f, 0.5f));
+    scene::Material frames;
+    frames.tiles = 2;
+    frames.tileSpeed = 1;
+    const TextureCoordinates second = showTexture(&frames, 1);
+    CHECK(second.tile[0] == 0.5f && second.tile[2] == 0.5f && second.cross[0] == 0 && showTexture(nullptr, 1).tile[0] == 1);
 }
 
 void textureLightScalesOnlyTheMaterialsThatTakeIt() {
@@ -1503,6 +1547,43 @@ void filmGrainIsEvenAndMild() {
 
 } // namespace
 
+namespace {
+
+void modelsSwingByTheirMaterial() {
+    using Kind = scene::Swing::Kind;
+    const auto same = [](float a, double b) { return std::abs(std::sin(a) - std::sin(b)) < 1e-4 && std::abs(std::cos(a) - std::cos(b)) < 1e-4; };
+    CHECK((swingAt(nullptr, std::nullopt, 1) == std::array<float, 4>{}));
+    scene::Material m;
+    CHECK((swingAt(&m, std::nullopt, 1) == std::array<float, 4>{}));
+    m.swing = scene::Swing{Kind::PondFish, 0.05f, 1.5f, 6};
+    const auto fish = swingAt(&m, std::nullopt, 2);
+    CHECK(fish[0] == 3 && same(fish[1], 90) && fish[2] == 0.05f);
+    m.swing->kind = Kind::Banner;
+    CHECK(same(swingAt(&m, std::nullopt, 2)[1], -90) && swingAt(&m, std::nullopt, 2)[0] == 4);
+    m.swing = scene::Swing{};
+    const auto bird = swingAt(&m, std::array<float, 4>{0.5f, 0.6f, 0, 0.25f}, 2);
+    CHECK(bird[0] == 1 && same(bird[1], 60 + 1.57) && bird[2] == 0.6f);
+    CHECK(swingAt(&m, std::nullopt, 2)[2] == 0);
+
+    scene::Scene s;
+    m.swing = scene::Swing{Kind::Fish, 0.02f, 1, 0};
+    s.materials = {m};
+    s.meshes = {quad(0)};
+    s.instances = {at(0, 0, 0, 0)};
+    StateOnly r;
+    r.load(s);
+    r.setLotTime(21);
+    r.setTime(1);
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    std::vector<Draw> draws, layers, blended;
+    FramePlan::collectDraws(r, r, f, draws, layers, blended);
+    CHECK(draws.size() == 1);
+    CHECK(!draws.empty() && same(FramePlan::uniformsFor(r, r, f, draws[0], 0).vertex.frame.swing[1], 10));
+}
+
+} // namespace
+
 std::vector<Test> renderPlanTests() {
     return {
         {"Boxes are tested against the view", boxesAgainstTheView},
@@ -1533,6 +1614,7 @@ std::vector<Test> renderPlanTests() {
         {"A hidden material is not drawn", aMaterialSetToHiddenIsNotDrawn},
         {"Instances sent out of order are drawn", instancesSentOutOfOrderAreDrawn},
         {"Texture references follow what is uploaded", textureReferencesFollowWhatIsUploaded},
+        {"Textures slide, turn and grow", texturesSlideTurnAndGrow},
         {"The texture light scales only the materials that take it", textureLightScalesOnlyTheMaterialsThatTakeIt},
         {"A shape colour only changes the materials that take it", shapeColourOnlyChangesTheMaterialsThatTakeIt},
         {"A fading object sorts and writes depth as the game's", aFadingObjectSortsAndWritesDepthAsTheGames},
@@ -1547,6 +1629,7 @@ std::vector<Test> renderPlanTests() {
         {"plants are drawn in detail", plantsAreDrawnInDetail},
         {"small meshes are drawn lighter", smallMeshesAreDrawnLighter},
         {"repeated meshes are drawn as one", repeatedMeshesAreDrawnAsOne},
+        {"models swing by their material", modelsSwingByTheirMaterial},
         {"Blended hair drops low alpha", blendedHairDropsLowAlpha},
         {"Opaque draws group by material", opaqueDrawsGroupByMaterial},
         {"fading leaves keep more of their pixels", fadingLeavesKeepMoreOfTheirPixels},

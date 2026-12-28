@@ -434,7 +434,8 @@ bool Execution::soundEvent(const bhav::Instruction& in, Frame& f) {
 //                0x2000 a want of the Sim in bytes 12-14: its fears when temp 4 isn't 0, temp 5 which.
 //   byte 12, 13-14  the atlas frame, object or neighbor (owner, data)
 //   byte 15      the texture's entry of string table 0x95: the object's own, its semi-global's or the global one
-// A multi-tile part plays on the lead object's node, with its own slots' bones. Lists and states are not done yet.
+// A multi-tile part plays on the lead object's node, with its own slots' bones. Modes 10 to 13 switch all
+// of the object's effects to state 0 to 3 of their state lists. Lists are not done yet.
 bool Execution::effectStopStart(const bhav::Instruction& in, Frame& f) {
     constexpr std::uint16_t kEffectNames = 0x8F, kEffectTextures = 0x95;
     constexpr std::uint16_t kFlagObjectPicture = 0x4, kFlagNeighborPicture = 0x10, kFlagTextureAndFrame = 0x20, kFlagToken = 0x100, kFlagMemoryPicture = 0x200,
@@ -632,11 +633,12 @@ bool Execution::effectStopStart(const bhav::Instruction& in, Frame& f) {
         c.kind = 0;
         break;
     default:
-        // Lists and states.
-        if (setsState) {
-            diag::warnOnce("Effect Stop/Start: setting an effect's state isn't done yet");
+        if (!setsState) {
+            return true;  // a list
         }
-        return true;
+        c.what = Do::SetState;
+        c.state = mode - kStateFirst;
+        break;
     }
     commands(c);
     return true;

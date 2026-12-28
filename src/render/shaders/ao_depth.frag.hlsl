@@ -55,7 +55,7 @@ struct Input {
 
 // The drawn normal, as ao_solid.frag gives it, its alpha two thirds on a Sim (see bounce.frag).
 float4 main(Input input) : SV_Target {
-    const float2 uv = input.uv * uvTile.xy + uvTile.zw;
+    const float2 uv = input.uv * uvTile.xy + input.uv.yx * float2(cameraUp.w, cameraForward.w) + uvTile.zw;
     if (wallMask.x > 0.5 && maskTexture.Sample(maskSampler, float2(wallMask.y > 0.5 ? 1 - uv.x : uv.x, uv.y)).a < 0.5) {
         discard;
     }

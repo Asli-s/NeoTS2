@@ -12,6 +12,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <numbers>
 #include <optional>
 
 namespace ts2::render {
@@ -129,6 +130,7 @@ FrameView FrameView::make(const Camera& camera, unsigned width, unsigned height)
                                       : Mat4::perspective(f.fovY, f.aspect, f.nearZ, camera.farPlane);
     for (int i = 0; i < 4; ++i) {
         projection.m[i] += camera.shiftX * projection.m[12 + i];
+        projection.m[4 + i] += camera.shiftY * projection.m[12 + i];
     }
     f.viewProjection = projection * Mat4::lookAt(camera.eye, camera.target, camera.up);
     f.sun = normalize({0.4f, -0.5f, 0.75f});
@@ -425,7 +427,7 @@ std::array<float, 12> skyCamera(const FrameView& f, float up) {
     // A square-on view's rays all run the same way.
     const bool square = camera.orthographic[1] != camera.orthographic[0];
     const float ty = square ? 0 : std::tan(f.fovY / 2), tx = ty * f.aspect;
-    const Vec3 middle = sub(forward, scale(s, tx * camera.shiftX));
+    const Vec3 middle = sub(sub(forward, scale(s, tx * camera.shiftX)), scale(u, ty * camera.shiftY));
     return {s[0] * tx, s[1] * tx, s[2] * tx, 0, u[0] * ty, u[1] * ty, u[2] * ty, 0, middle[0], middle[1], middle[2], up};
 }
 
@@ -850,6 +852,86 @@ void FramePlan::repeatedDraws(std::span<const Draw> list, std::span<const DrawUn
     }
 }
 
+namespace {
+
+std::array<double, 2> reached(const scene::TextureMotion::Part& part, double seconds) {
+    using Wave = scene::TextureMotion::Wave;
+    const double cycles = seconds * part.speed, passed = cycles - std::floor(cycles);
+    const double at = part.wave == Wave::Sawtooth ? passed
+                      : part.wave == Wave::Sine   ? (std::sin(passed * 2 * std::numbers::pi) + 1) / 2
+                                                  : 2 * std::abs(passed - 0.5);
+    return {part.from[0] * (1 - at) + part.to[0] * at, part.from[1] * (1 - at) + part.to[1] * at};
+}
+
+TextureCoordinates moved(const scene::TextureMotion& motion, double seconds) {
+    double rows[2][3] = {{1, 0, 0}, {0, 1, 0}};
+    if (motion.slide.speed != 0) {
+        const auto by = reached(motion.slide, seconds);
+        rows[0][2] = by[0];
+        rows[1][2] = by[1];
+    }
+    if (motion.turn.speed != 0) {
+        const double angle = reached(motion.turn, seconds)[0] * 2 * std::numbers::pi, c = std::cos(angle), s = std::sin(angle);
+        const double u = rows[0][2] - motion.origin[0], v = rows[1][2] - motion.origin[1];
+        rows[0][0] = rows[1][1] = c;
+        rows[0][1] = -s;
+        rows[1][0] = s;
+        rows[0][2] = c * u - s * v + motion.origin[0];
+        rows[1][2] = s * u + c * v + motion.origin[1];
+    }
+    if (motion.scale.speed != 0) {
+        const double size = reached(motion.scale, seconds)[0];
+        for (std::size_t i = 0; i < 2; ++i) {
+            rows[i][0] *= size;
+            rows[i][1] *= size;
+            rows[i][2] = (rows[i][2] - motion.origin[i]) * size + motion.origin[i];
+        }
+    }
+    const auto number = [&](std::size_t row, std::size_t column) { return static_cast<float>(rows[row][column]); };
+    return {{number(0, 0), number(1, 1), number(0, 2), number(1, 2)}, {number(0, 1), number(1, 0)}};
+}
+
+} // namespace
+
+TextureCoordinates showTexture(const scene::Material* m, double seconds) {
+    if (m && m->textureMotion) {
+        return moved(*m->textureMotion, seconds);
+    }
+    TextureCoordinates shown;
+    if (!m || m->tiles < 1 || m->tileRows < 1) {
+        return shown;
+    }
+    auto& uvTile = shown.tile;
+    const double columns = m->tiles, count = columns * m->tileRows;
+    const double frames = std::floor(seconds * m->tileSpeed);
+    const double frame = frames - std::floor(frames / count) * count;
+    const double row = std::floor(frame / columns);
+    uvTile[0] = static_cast<float>(1 / columns);
+    uvTile[1] = static_cast<float>(1.0 / m->tileRows);
+    uvTile[2] = static_cast<float>((frame - row * columns) / columns);
+    uvTile[3] = static_cast<float>(row / m->tileRows);
+    return shown;
+}
+
+std::array<float, 4> swingAt(const scene::Material* m, const std::optional<std::array<float, 4>>& shapeColor, double seconds) {
+    if (!m || !m->swing) {
+        return {};
+    }
+    using Kind = scene::Swing::Kind;
+    const scene::Swing& swing = *m->swing;
+    // In the original a wing's beat moves on with each picture drawn. This is its speed at 60 pictures a second.
+    constexpr double kPicturesASecond = 60, kStartTurn = 6.28, kFishBeat = 10;
+    double angle = 0, reach = swing.reach;
+    if (swing.kind == Kind::Wings) {
+        const auto beat = shapeColor.value_or(std::array<float, 4>{});
+        angle = seconds * kPicturesASecond * beat[0] + beat[3] * kStartTurn;
+        reach *= beat[1];
+    } else {
+        angle = (seconds * swing.speed + swing.start) * (swing.kind == Kind::Banner ? -kFishBeat : kFishBeat);
+    }
+    return {static_cast<float>(static_cast<int>(swing.kind) + 1), static_cast<float>(std::fmod(angle, 2 * std::numbers::pi)), static_cast<float>(reach), 0};
+}
+
 DrawUniforms FramePlan::uniformsFor(const RendererState& s, const ResourceQuery& q, const FrameView& f, const Draw& d, int blend) {
     DrawUniforms u;
     SkinnedUniforms& vu = u.vertex;
@@ -858,6 +940,7 @@ DrawUniforms FramePlan::uniformsFor(const RendererState& s, const ResourceQuery&
     const float model[16] = {t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], t[11], 0, 0, 0, 1};
     std::copy(std::begin(model), std::end(model), vu.frame.model);
     std::copy(f.camera->eye.begin(), f.camera->eye.end(), vu.frame.eye);
+    std::ranges::copy(swingAt(d.material, d.instance->shapeColor, s.time_), vu.frame.swing);
     if (const scene::Material* lit = d.material; s.specularHighlights_ && lit && lit->specPower > 0 && !lit->simLighting) {
         std::copy(lit->specCoef.begin(), lit->specCoef.end(), vu.frame.specular);
         vu.frame.specular[3] = lit->specPower;
@@ -1046,6 +1129,11 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
     if (bare) {
         fu.color[0] = fu.color[1] = fu.color[2] = 1;
     }
+    if (m && m->nightBrightness != 1 && atNight(s)) {
+        for (std::size_t i = 0; i < 3; ++i) {
+            fu.color[i] *= m->nightBrightness;
+        }
+    }
     if (lighting && m && m->takesTextureLight) {
         for (std::size_t i = 0; i < 3; ++i) {
             fu.color[i] *= lighting->textureLight[i];
@@ -1065,6 +1153,7 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
     fu.sunDirection[0] = f.sun[0];
     fu.sunDirection[1] = f.sun[1];
     fu.sunDirection[2] = f.sun[2];
+    fu.sunDirection[3] = m ? static_cast<float>(static_cast<int>(m->textureUse)) : 0.0f;
     // A pool's floor or wall takes the outdoors' texture light for its caustics.
     if (m && m->caustics != 0 && s.poolCaustics_) {
         fu.caustics[0] = static_cast<float>(m->caustics);
@@ -1202,14 +1291,10 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
         std::copy(m->emissive.begin(), m->emissive.end(), fu.emissive);
         fu.emissive[3] = 1;
     }
-    // A tiled texture shows one frame at a time, left to right, then over again.
-    fu.uvTile[0] = fu.uvTile[1] = 1;
-    if (m && m->tiles > 1 && m->tileSpeed > 0) {
-        const double frames = std::floor(s.lotTime_ * m->tileSpeed);
-        const double frame = frames - std::floor(frames / m->tiles) * m->tiles;
-        fu.uvTile[0] = 1.0f / static_cast<float>(m->tiles);
-        fu.uvTile[2] = static_cast<float>(frame) * fu.uvTile[0];
-    }
+    const TextureCoordinates shown = showTexture(m, s.lotTime_);
+    std::copy(std::begin(shown.tile), std::end(shown.tile), fu.uvTile);
+    fu.cameraUp[3] = shown.cross[0];
+    fu.cameraForward[3] = shown.cross[1];
     // The ground on and around a lot changes with the neighborhood's (see setTerrainTiles), all of it
     // alike, so the lot meets the ground around it without a line.
     if (s.terrainTiles_ > 0 && d.instance &&
@@ -1217,6 +1302,10 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
          (d.instance->part == scene::Part::Skirt && !d.instance->skirtRoad && !(m && m->skirtSea)))) {
         fu.uvTile[0] = fu.uvTile[1] = scene::PaintedTerrain::kTextureRepeat / s.terrainTiles_;
         fu.terrainTexture[3] = 1;
+    }
+    if (m && m->textureUse == scene::Material::TextureUse::AlphaByFacing) {
+        const auto forward = cameraAxes(*f.camera).forward;
+        std::copy(forward.begin(), forward.end(), fu.cameraForward);
     }
     // The environment cube, black for materials without one so the binding rarely changes. A shape
     // colour turns reflections off, as the game's material scripts do.
@@ -1883,6 +1972,11 @@ SunCasterUniforms FramePlan::sunCasterUniforms(const RendererState& s, const Res
     if (holes && m->mask >= 0 && q.hasImage(m->mask)) {
         u.mask[0] = 1;
         u.mask[1] = m->maskMirrored ? 1.0f : 0.0f;
+    }
+    if (u.cut[0] > 0 || u.mask[0] > 0) {
+        const TextureCoordinates shown = showTexture(m, s.lotTime_);
+        std::copy(std::begin(shown.tile), std::end(shown.tile), u.uvTile);
+        std::copy(std::begin(shown.cross), std::end(shown.cross), u.mask + 2);
     }
     return u;
 }

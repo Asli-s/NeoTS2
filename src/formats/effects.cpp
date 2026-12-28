@@ -429,8 +429,9 @@ CameraBlock camera(Reader& r) {
     r.f32();
     b.curves[0] = r.curve();
     b.curves[1] = r.curve();
-    r.f32();
-    r.u8();
+    b.shakeAspect = r.f32();
+    const std::uint8_t shake = r.u8();
+    b.shake = shake == 0 ? CameraBlock::Shake::Random : shake == 1 ? CameraBlock::Shake::Sine : CameraBlock::Shake::Unknown;
     for (std::size_t k = 2; k < b.curves.size(); ++k) {
         b.curves[k] = r.curve();
     }

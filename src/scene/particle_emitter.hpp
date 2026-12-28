@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace ts2::scene {
@@ -115,6 +116,11 @@ public:
     void setFirstFrame(int frame) { firstFrame_ = static_cast<std::uint8_t>(frame); }
     std::uint8_t firstFrame() const { return firstFrame_; }
 
+    const effects::ParticleBlock& block() const { return *block_; }
+    // `block` must outlive the emitter.
+    void setBlock(const effects::ParticleBlock& block);
+    void setNext(const std::shared_ptr<ParticleEmitter>& next);
+
     // Moves the particles on by `seconds`, then makes new ones.
     void update(float seconds, const EffectConditions& conditions);
 
@@ -142,7 +148,10 @@ private:
     bool meetColliders(Particle& particle, const std::array<float, 3>& from);
     bool meetTerrain(Particle& particle, float seconds);
     void addAged(Particle particle, float seconds);
+    void prepare();
     void finish(const Particle& particle);
+    bool passOn(const Particle& particle);
+    void stopNext(bool hard);
     void removeAll();
     void hold(float seconds);
     void burst(float seconds);
@@ -153,7 +162,9 @@ private:
     void joinPath(Particle& particle, std::array<float, 3>& velocity) const;
     void headStart(Particle& particle, float speed) const;
 
-    const effects::ParticleBlock& block_;
+    const effects::ParticleBlock* block_;
+    std::weak_ptr<ParticleEmitter> next_;
+    bool fed_ = false;
     bool playable_ = false;
     std::uint32_t randomState_ = 0;
     std::vector<Particle> particles_;

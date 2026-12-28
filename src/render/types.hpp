@@ -24,6 +24,7 @@ struct Camera {
     float fovX = 0;  // radians across the screen, used instead of fovY when set
     // The picture moved sideways without turning the camera, in half screen widths (negative is left).
     float shiftX = 0;
+    float shiftY = 0;  // in half screen heights (negative is down)
     float farPlane = 500;  // nothing farther is drawn
     float nearPlane = 0;  // 0: a ten-thousandth of farPlane
     Vec3 up{0, 0, 1};

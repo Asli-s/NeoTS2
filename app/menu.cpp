@@ -1769,6 +1769,7 @@ void Game::updateNeighborhood(std::uint64_t now) {
         clickedLot_ = 0;
     }
     renderer_.setTime(static_cast<float>(static_cast<double>(now) / 1e9));
+    renderer_.setLotTime(static_cast<double>(now) / 1e9);
     placePlumbobs(now);
     updateHoodEffects(std::min(0.1f, static_cast<float>(now - lastFrame_) / 1e9f));
     stepImposterBaker();
@@ -1805,7 +1806,7 @@ void Game::drawFrame() {
             running_ = false;
         }
     } else {
-        const ts2::render::Camera camera = inLot_ || inNeighborhood_ ? viewCamera() : ts2::render::Camera{};
+        const ts2::render::Camera camera = inLot_ || inNeighborhood_ ? shakenCamera() : ts2::render::Camera{};
         drawPicture();
         const bool drawn = heldFrames_ ? renderer_.drawKept(camera) : renderer_.draw(camera);
         if (!windowShown_) {

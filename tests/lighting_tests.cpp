@@ -1517,6 +1517,9 @@ void lotLightingStateFollowsTheClock() {
     const auto& env = night.states.at("night").environment;
     CHECK(std::abs(env[0] - 0.35f) < 1e-6f && std::abs(env[1] - 0.35f) < 1e-6f && std::abs(env[2] - 0.7f) < 1e-6f);
     CHECK((night.states.at("day").environment == std::array<float, 3>{1, 1, 1}));
+    const auto plain = ts2::content::readLightingText("lightingState day\nlight sun (0, 0, -1) (1, 0.5, 0)\nenvironment (0.5, 0, 1)\nend\n").states.at("day");
+    CHECK(plain.lights.contains("sun") && plain.lights.at("sun").strength == 1 && plain.lights.at("sun").color[1] == 0.5f);
+    CHECK((plain.environment == std::array<float, 3>{0.5f, 0, 1}));
     // The lot skirt's ground and roads take the material's night colour scales, and back.
     ts2::scene::Scene scene;
     scene.instances.resize(3);

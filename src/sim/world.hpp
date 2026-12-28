@@ -742,6 +742,7 @@ struct EffectCommand {
     bool queued = false;
     int queuePriority = 0, queueWait = 0;
     bool clearsQueue = false;  // a stop that also forgets the object's queue
+    int state = 0;
 };
 
 // A text notification (Dialog type 8), the message bubble at the top right of live mode. Style 0

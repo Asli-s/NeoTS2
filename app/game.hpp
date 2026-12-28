@@ -1237,6 +1237,8 @@ private:
         }
         return cutsceneCamera_ ? *cutsceneCamera_ : playerCamera();
     }
+    // Moved by a playing effect's shake. Clicks and saved views use viewCamera.
+    ts2::render::Camera shakenCamera() const;
     ts2::render::Camera playerCamera() const { return freeCam_ ? freeCam_->camera() : orbit_.camera(); }
     // What a playing cutscene keeps: where its first Sim stood as it began, which its camera moves
     // around, the view and speed it took over from, and the fades it has still to start.

@@ -143,6 +143,7 @@ int ObjectMaterials::stationMaterial(const std::string& name, ts2::scene::Scene&
     m.tiles = 0;
     m.tileRows = 1;
     m.tileSpeed = 0;
+    m.textureMotion.reset();
     std::vector<std::uint8_t> black(std::size_t{kStartSide} * kStartSide * 4, 0);
     for (std::size_t i = 3; i < black.size(); i += 4) {
         black[i] = 255;

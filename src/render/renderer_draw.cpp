@@ -898,13 +898,17 @@ void SdlGpuRenderer::drawMainPass(Frame& f, SDL_GPUTexture* target, SDL_GPUTextu
         shadows.ambientOcclusion[0] = shadows.ambientOcclusion[1] = shadows.ambientOcclusion[2] = 0;
         pushShadows(f, shadows);
     }
+    std::size_t under = 0;
     if (f.water && !(gpu_ && gpu_->poolStyleSea)) {
+        under = FramePlan::endOfLayer(lists.blended, 0, -1);
+        drawList(f, std::span(lists.blended).first(under), 1);
         drawWater(f);
     }
+    const auto over = std::span<const Draw>(lists.blended).subspan(under);
     if (f.extras) {
-        drawBlended(f, lists.blended);
+        drawBlended(f, over);
     } else {
-        drawList(f, lists.blended, 1);
+        drawList(f, over, 1);
     }
     if (how.censored) {
         SDL_EndGPURenderPass(f.pass);
@@ -1584,8 +1588,7 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
 }
 
 // How a particle draws among the other blended surfaces of its layer is not known yet, so they go after them.
-void SdlGpuRenderer::drawBlended(const Frame& f, const std::vector<Draw>& blended) {
-    const std::span<const Draw> all(blended);
+void SdlGpuRenderer::drawBlended(const Frame& f, std::span<const Draw> all) {
     std::size_t done = 0;
     for (const ParticleBatch& batch : particleBatches_) {
         const std::size_t end = FramePlan::endOfLayer(all, done, batch.layer);

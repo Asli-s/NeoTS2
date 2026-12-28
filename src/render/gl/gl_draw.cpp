@@ -418,8 +418,7 @@ void GlRenderer::drawSprites(unsigned width, unsigned height) {
 }
 
 // How a particle draws among the other blended surfaces of its layer is not known yet, so they go after them.
-void GlRenderer::drawBlended(const FrameView& f, const std::vector<Draw>& blended) {
-    const std::span<const Draw> all(blended);
+void GlRenderer::drawBlended(const FrameView& f, std::span<const Draw> all) {
     std::size_t done = 0;
     for (const ParticleBatch& batch : particleBatches_) {
         const std::size_t end = FramePlan::endOfLayer(all, done, batch.layer);
@@ -545,13 +544,17 @@ bool GlRenderer::render(unsigned width, unsigned height, const Camera& camera) {
         drawImposters(f);
     }
     drawList(f, layers, 1);
+    std::size_t under = 0;
     if (water) {
+        under = FramePlan::endOfLayer(blended, 0, -1);
+        drawList(f, std::span(blended).first(under), 1);
         drawWater(f, width, height);
     }
+    const auto over = std::span<const Draw>(blended).subspan(under);
     if (extras) {
-        drawBlended(f, blended);
+        drawBlended(f, over);
     } else {
-        drawList(f, blended, 1);
+        drawList(f, over, 1);
     }
     if (extras && !censorBoxes_.empty()) {
         drawCensor(f, width, height);

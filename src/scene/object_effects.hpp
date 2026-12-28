@@ -2,12 +2,14 @@
 
 #include "render/types.hpp"
 #include "scene/effect_player.hpp"
+#include "scene/builder.hpp"
 #include "scene/particle_quads.hpp"
 
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -67,6 +69,8 @@ public:
     // forgets them.
     void stopAll(std::int16_t object, Kind kind, bool hard);
 
+    void setState(std::int16_t object, int state);
+
     // Effects follow their objects. Call before the player's update.
     void follow(const PlaceOf& placeOf);
 
@@ -112,10 +116,20 @@ private:
     std::map<std::int16_t, std::vector<Queued>> queues_;  // each a heap, the highest priority at the front
 };
 
+struct SpriteMaterial {
+    int image = -1;
+    std::array<float, 4> color{1, 1, 1, 1};
+    bool added = false;
+    int layer = 0;
+};
+using SpriteMaterialOf = std::function<std::optional<SpriteMaterial>(const std::string&)>;
+
+std::optional<SpriteMaterial> spriteMaterial(SceneBuilder& builder, const std::string& name, const std::function<int(Image)>& keep);
+
 // Adds the sprites of every playing particle system: their corners, and a batch for each that has an image, by layer.
 // `imageOf` gives the image of a block's texture, negative for none.
-void appendEffectSprites(const EffectPlayer& player, const ParticleView& view, const std::function<int(const std::string&)>& imageOf, std::vector<ParticleVertex>& vertices,
-                         std::vector<render::ParticleBatch>& batches);
+void appendEffectSprites(const EffectPlayer& player, const ParticleView& view, const std::function<int(const std::string&)>& imageOf,
+                         const SpriteMaterialOf& materialOf, std::vector<ParticleVertex>& vertices, std::vector<render::ParticleBatch>& batches);
 
 // Adds the ground decals playing effects show, such as the ring under a terrain brush, laid on the points of
 // `lot`'s ground as it is drawn. Call it after appendEffectSprites. The batches stay in layer order.

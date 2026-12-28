@@ -70,12 +70,18 @@ std::string lower(std::string s) {
     return s;
 }
 
+const content::ScriptMaterial* Assets::scriptMaterial(const std::string& name) const {
+    const auto it = scriptMaterials_.find(lower(name));
+    return it != scriptMaterials_.end() ? &it->second : nullptr;
+}
+
 Assets::Assets(const fs::path& install) : id_(nextAssetsId()), scripts_(content::loadBuildScripts(content::findProducts(install))) {
     const auto products = content::findProducts(install);
     skinCatalog_ = skinCatalogPackages(products);
     skinCatalogProducts_ = scene::skinCatalogProducts(products);
     catalogBins_ = catalogBinPackages(products);
     lighting_ = content::readLighting(products);
+    scriptMaterials_ = content::scriptMaterials(products);
     if (const auto props = content::newestDataFile(products, "Res/Config/globalProps.xml")) {
         pagodaTuning_ = content::pagodaTuning(content::readPropsFile(*props));
     }
@@ -98,7 +104,6 @@ Assets::Assets(const fs::path& install) : id_(nextAssetsId()), scripts_(content:
             readBundleMaterialNames(bundle);
         }
     }
-    std::set<fs::path> catalogFolders;
     // First, so that the few resources they share with the object packages stay those packages'.
     for (const auto& overrides : content::overridePackages(products)) {
         if (objects_.addPackage(overrides)) {
@@ -174,7 +179,9 @@ void Assets::addDownloads() {
         if (r.package >= firstMod && r.entry.key.type == content::kMaterialScript) {
             try {
                 const auto bytes = models_.read(r);
-                censorBlocks_ = content::drawsCensorBlocks({reinterpret_cast<const char*>(bytes.data()), bytes.size()}).value_or(censorBlocks_);
+                const std::string_view script(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+                censorBlocks_ = content::drawsCensorBlocks(script).value_or(censorBlocks_);
+                content::readScriptMaterials(script, scriptMaterials_);
             } catch (const std::exception& ex) {
                 diag::warnOnce(std::string("downloads: a material script that can't be read is left out: ") + ex.what());
             }

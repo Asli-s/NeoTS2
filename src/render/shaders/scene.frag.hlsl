@@ -45,7 +45,7 @@ COMBINED SamplerState objectFloorsSampler : register(s15, space2);
 
 cbuffer Material : register(b0, space3) {
     float4 color;
-    float4 sunDirection;  // toward the sun, xyz, w unused
+    float4 sunDirection;  // toward the sun, xyz, w: the scene::Material::TextureUse
     float hasTexture;
     float alphaCutoff;    // discard below this (0 for none)
     float unlit;          // 1: color and texture as they are, without light
@@ -60,6 +60,7 @@ cbuffer Material : register(b0, space3) {
     // The camera's right, up and forward, to look the cube up in the camera's space (cameraRight.w 1)
     // instead of the world's.
     float4 cameraRight;
+    // Their w: how much of v is added to u and of u to v, for a turning texture.
     float4 cameraUp;
     float4 cameraForward;
     float4 emissive;  // rgb added to the light before the texture multiplies it, w: 1 when on
@@ -1145,6 +1146,15 @@ float4 shade(Input input) {
     if (alphaReplicate > 0.5) {
         texel.rgb = texel.aaa;
     }
+    if (sunDirection.w > 2.5) {
+        texel.rgb *= saturate(1 - input.uv.x);
+    } else if (sunDirection.w > 0.5) {
+        texel.rgb = float3(1, 1, 1);
+        if (sunDirection.w > 1.5) {
+            const float facing = abs(dot(normalize(input.normal), cameraForward.xyz));
+            texel.a *= floor(clamp(285 * pow(facing, 5) - 30, 0, 255)) / 255;
+        }
+    }
     float4 albedo = color * texel;
     albedo.rgb *= input.color;
     albedo.a *= input.alpha;
@@ -1401,6 +1411,8 @@ float4 celShaded(Input input) {
     return float4(rgb, alpha);
 }
 
+float2 shownUv(float2 uv) { return uv * uvTile.xy + uv.yx * float2(cameraUp.w, cameraForward.w) + uvTile.zw; }
+
 // The specular, then the environment cube, are added over the lit colour, leaving its alpha. The
 // cube's colour scale already holds the texture light.
 float4 main(Input input) : SV_Target {
@@ -1411,7 +1423,7 @@ float4 main(Input input) : SV_Target {
         const float4 at = float4(input.world, 1);
         const float2 tile = float2(dot(highlightToTile[0], at), dot(highlightToTile[1], at));
         if (tile.x >= 0 && tile.x <= 1 && tile.y >= 0 && tile.y <= 1) {
-            input.uv = input.uv * uvTile.xy + uvTile.zw;
+            input.uv = shownUv(input.uv);
             return highlightedTile(input, tile);
         }
     }
@@ -1429,7 +1441,7 @@ float4 main(Input input) : SV_Target {
         }
     }
 #endif
-    input.uv = input.uv * uvTile.xy + uvTile.zw;
+    input.uv = shownUv(input.uv);
     float4 lit = shade(input);
     if (snow.x > 0.5) {
         lit = withSnow(input, lit);

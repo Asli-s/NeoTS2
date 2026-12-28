@@ -18,9 +18,9 @@ namespace ts2::scene {
 // Plays visual effects by name: it picks the record for the Graphic Effects level, makes the parts the
 // level of detail and the game's state allow, places them and ends the effect when they finish.
 // Played parts: particle systems, metaparticles, sequences, models, splashes, sounds, ground decals that don't change while
-// they play, and other effects by name. Other block types play without those parts and say so in the log, and so do
-// effects placed by the cursor or kept to a size on the screen. Screen layers of effects attached to the camera are
-// left to whoever started them.
+// they play, the shake of camera blocks, and other effects by name. Other block types play without those parts and say
+// so in the log, and so do effects placed by the cursor or kept to a size on the screen. Screen layers of effects
+// attached to the camera are left to whoever started them.
 
 class EffectPlayer;
 struct EffectPart;
@@ -61,6 +61,10 @@ public:
     // Parts made again keep them.
     void setPath(std::vector<std::array<float, 3>> points);
 
+    // Particles already alive stay. A part whose state list is shorter keeps what it plays. Starting the effect after
+    // it has ended goes back to state 0.
+    void setState(int state);
+
     // A hidden effect goes on playing, but nothing of it is drawn.
     void setHidden(bool hidden);
     bool hidden() const { return hidden_; }
@@ -75,6 +79,8 @@ private:
     PlayingEffect(EffectPlayer& player, std::string name, const effects::VisualEffect* record, int nesting);
 
     void update(float seconds);
+    void switchParts(int state);
+    void switchOwnParts(int state);
     bool finished();
 
     EffectPlayer* player_;
@@ -88,6 +94,8 @@ private:
     std::string picture_;
     int firstFrame_ = -1;  // below 0: its parts keep their own
     std::vector<std::array<float, 3>> path_;  // empty: its parts keep their own
+    int state_ = -1;
+    bool switched_ = false;
     float messageAlpha_ = 1;
     std::array<float, 3> messageColour_{1, 1, 1};
     bool nested_ = false;
@@ -133,8 +141,9 @@ private:
 // One made part of a playing effect.
 struct EffectPart {
     const effects::Component* component = nullptr;
-    std::unique_ptr<ParticleEmitter> emitter;
-    std::unique_ptr<MetaParticleEmitter> meta;
+    std::vector<const effects::Component*> states;
+    std::shared_ptr<ParticleEmitter> emitter;
+    std::shared_ptr<MetaParticleEmitter> meta;
     std::unique_ptr<EffectSequence> sequence;
     std::unique_ptr<EffectSound> sound;
     std::shared_ptr<PlayingEffect> child;
@@ -258,6 +267,7 @@ private:
     void makePart(PlayingEffect& effect, const effects::Component& component, bool force, bool prewarm);
     void rebuildAll();
     void setPartDetail(EffectPart& part) const;
+    void switchPart(EffectPart& part, std::size_t state) const;
     void updateSplash(EffectPart& part, float seconds);
     void updateParticles(EffectPart& part, float seconds, float alpha, const std::array<float, 3>& colour);
 };

@@ -2003,8 +2003,8 @@ void effectsFileReads() {
             f32(1);
             curve({0});
             curve({0});
-            f32(1);
-            u8(0);
+            f32(1.5f);
+            u8(1);
             for (int k = 0; k < 7; ++k) {
                 k == 3 ? curve({0, 10}) : curve({2});
             }
@@ -2065,6 +2065,7 @@ void effectsFileReads() {
     u32(0);
     const auto f = ts2::effects::parse(d);
     CHECK(f.cameras.size() == 1 && f.cameras[0].flags == 0x1860 && f.cameras[0].length == 600);
+    CHECK(f.cameras.size() == 1 && f.cameras[0].shake == ts2::effects::CameraBlock::Shake::Sine && f.cameras[0].shakeAspect == 1.5f);
     // Curves blend their samples linearly over 0..1 and give 0 past either end.
     const auto& yaw = f.cameras[0].curves[5];
     CHECK(yaw.at(0.5f) == 5 && yaw.at(1) == 10 && yaw.at(-1) == 0 && yaw.at(2) == 0 && f.cameras[0].curves[8].at(0.3f) == 2 && ts2::effects::Curve{}.at(0.5f) == 0);

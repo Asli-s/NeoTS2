@@ -100,7 +100,7 @@ void Game::updateHoodEffects(float realSeconds) {
             }
         }
         return known->second;
-    }, effectVertices_, effectBatches_);
+    }, {}, effectVertices_, effectBatches_);
     if (newImages) {
         renderer_.addMaterials(hood_.scene);
     }
@@ -296,6 +296,7 @@ void Game::doEffectCommand(const ts2::sim::EffectCommand& c) {
             lotEffects_->clearQueue(c.object);
         }
         break;
+    case Do::SetState: lotEffects_->setState(c.object, c.state); break;
     }
 }
 
@@ -354,6 +355,16 @@ bool Game::makeEffectPicture(const ts2::sim::EffectCommand& c) {
     return image >= 0;
 }
 
+ts2::render::Camera Game::shakenCamera() const {
+    ts2::render::Camera camera = viewCamera();
+    if (inLot_ && !createSim_ && !cutsceneCamera_ && lotEffectPlayer_ && width_ > 0 && height_ > 0) {
+        const auto& pixels = lotEffectPlayer_->viewShift();
+        camera.shiftX += 2 * pixels[0] / static_cast<float>(width_);
+        camera.shiftY -= 2 * pixels[1] / static_cast<float>(height_);
+    }
+    return camera;
+}
+
 void Game::stopLotEffects() {
     effectPortraits_.clear();
     effectVertices_.clear();
@@ -364,6 +375,7 @@ void Game::stopLotEffects() {
     lotSkyEffect_.reset();
     lotEffectPlayer_.reset();
     effectImages_.clear();
+    effectMaterials_.clear();
 }
 
 // The level of detail goes with the camera's zoom, and the state bits say the time of day (bits 0 and 1). Bit 11 is
@@ -565,7 +577,19 @@ void Game::updateLotEffects(float realSeconds) {
         }
         return known->second;
     };
-    ts2::scene::appendEffectSprites(*lotEffectPlayer_, sprites, imageOf, effectVertices_, effectBatches_);
+    const auto materialOf = [&](const std::string& name) {
+        const auto [known, isNew] = effectMaterials_.try_emplace(name);
+        if (isNew) {
+            ts2::scene::SceneBuilder builder(*assets_.get());
+            known->second = ts2::scene::spriteMaterial(builder, name, [&](ts2::scene::Image image) {
+                lot_.images.push_back(std::move(image));
+                newImages = true;
+                return static_cast<int>(lot_.images.size()) - 1;
+            });
+        }
+        return known->second;
+    };
+    ts2::scene::appendEffectSprites(*lotEffectPlayer_, sprites, imageOf, materialOf, effectVertices_, effectBatches_);
     ts2::scene::appendGroundDecals(*lotEffectPlayer_, lot_, imageOf, effectVertices_, effectBatches_);
     if (newImages) {
         renderer_.addMaterials(lot_);

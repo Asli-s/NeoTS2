@@ -380,13 +380,12 @@ public:
     // lot real time that stops while the lot is paused for its pools' water, as the game's runs at every speed.
     virtual void setTime(float seconds) = 0;
     // The lot's clock in seconds, which stops while the lot is paused: what animated textures
-    // (candle flames) play on.
+    // (candle flames) play on. Real time in the neighborhood.
     virtual void setLotTime(double seconds) = 0;
 
     // Which shadows draw from the next frame on (the game's Shadows option). All by default.
     virtual void setShadowOptions(const scene::objectshadow::Options& options) = 0;
-    // Whether the pools' and the neighborhood water's mirror images are drawn, and a beach sea's. Off,
-    // the water shows no reflection (the game's Reflections option). On by default.
+    // Whether mirrors and water show reflections (the game's reflectionWithExtraViewer). On by default.
     virtual void setReflections(bool on) = 0;
     // How many samples each pixel of the main view takes to smooth the edges of what is drawn: 1, 2, 4 or
     // 8. The next frame draws with it.

@@ -102,6 +102,32 @@ struct CelShade {
     std::array<float, 4> outlineColor{1, 0.3f, 0, 1};
 };
 
+// stdMatTextureCoordAnimMode transform. A part goes from `from` to `to` by its wave, `speed` times a second.
+struct TextureMotion {
+    enum class Wave : std::uint8_t { Triangle, Sawtooth, Sine };
+    struct Part {
+        float speed = 0;
+        Wave wave = Wave::Triangle;
+        std::array<float, 2> from{}, to{};
+    };
+    Part slide;
+    // Only the first number of `from` and `to` counts: whole turns for `turn`, the size for `scale`.
+    Part turn, scale;
+    std::array<float, 2> origin{0.5f, 0.5f};
+};
+
+struct Swing {
+    enum class Kind {
+        Wings,
+        Fish,
+        PondFish,  // its picture runs along the other axis
+        Banner,
+    };
+    Kind kind = Kind::Wings;
+    float reach = 1;
+    float speed = 1, start = 0;  // seconds * speed + start. Wings have theirs in the instance's shape colour
+};
+
 struct Material {
     std::string name;
     std::array<float, 4> color{1, 1, 1, 1};
@@ -169,6 +195,16 @@ struct Material {
     int tiles = 0;
     int tileRows = 1;
     float tileSpeed = 0;
+    std::optional<TextureMotion> textureMotion;
+    std::optional<Swing> swing;
+    float nightBrightness = 1;
+    enum class TextureUse {
+        Whole,
+        AlphaOnly,
+        AlphaByFacing,
+        DarkerAlongU,   // black where u is 1
+    };
+    TextureUse textureUse = TextureUse::Whole;
     bool unlit = false;  // shown as its color and texture, without light
     // A neighborhood building's material (NeighborhoodBuildingMaterial) shows only by day or only at
     // night, by its showOnDay, and at night as its bare texture without light.
@@ -217,8 +253,7 @@ struct Material {
     // Whether the cube is dimmed by the light set's texture light, as the standard material's is.
     // The lot skirt's sea keeps its colour by day and night.
     bool envCubeTakesLight = true;
-    // The standard material's specular: per vertex from each directional light, the reflected view
-    // against the light to the power specPower, times specCoef. A power of 0 is none.
+    // Per vertex, the reflected view against each light to the power specPower, times specCoef. A power of 0 is none.
     std::array<float, 3> specCoef{0, 0, 0};
     float specPower = 0;
     // A lit standard material's emissive coefficient: added to its light before the texture
@@ -289,6 +324,7 @@ constexpr int kHiddenMaterial = -2;
 
 struct Primitive {
     int material = -1;  // index into Scene::materials, -1 for none
+    int shape = -1;     // among its model's shapes, -1 for none
     std::string group;  // the model's mesh group it was made from (lower case), empty for others
     // The mesh group's number that orders an object's blended surfaces of one layer, the lowest
     // drawn first. A hair's outer strands have the highest.
@@ -297,6 +333,7 @@ struct Primitive {
     // alphaSort and depth, the game draws the later group first: a skill meter's liquid before its
     // shell. -1 for surfaces not made from a mesh group.
     int groupIndex = -1;
+    bool noShadow = false;
     std::vector<float> positions, normals, uvs, alphas;
     std::vector<float> tangents;  // x, y, z per vertex, for normal maps, empty for none
     std::vector<float> colors;  // rgb per vertex, multiplying the material's (white when empty)
@@ -539,8 +576,8 @@ struct Instance {
     // An object a lot's imposter carries as a model (see ImposterObject): its lot, which it shows and
     // hides with.
     std::optional<std::uint32_t> imposterLot;
-    // Shown in the neighborhood view only: lot highlights, friend arcs, move-in outlines and the lot
-    // being moved. They stand at the origin with their meshes in neighborhood coordinates.
+    // Shown in the neighborhood view only. They stand at the origin with their meshes in neighborhood
+    // coordinates, all but the decorations bin's marker cubes.
     bool neighborhoodOnly = false;
     // Lot objects: what decides their shadow, and the shadow drawn (the kind they ask for until the
     // lot's lighting knows which room they stand in).

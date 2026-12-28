@@ -57,4 +57,15 @@ private:
 Transform modelParticlePlace(const effects::ParticleBlock& block, const ParticleEmitter& emitter, const EmitterPlace& parent, const Particle& particle,
                              bool takesScale);
 
+std::optional<std::array<float, 4>> modelParticleColour(const effects::ParticleBlock& block, const ParticleEmitter& emitter, const Particle& particle);
+
+// The speed from the particle's size, the reach from its green and where the beat starts from its alpha.
+std::array<float, 4> wingBeat(const effects::ParticleBlock& block, const ParticleEmitter& emitter, const EmitterPlace& parent, const Particle& particle);
+
+std::optional<std::array<float, 4>> instanceColour(const ParticleLook& takes, const effects::ParticleBlock& block, const ParticleEmitter& emitter,
+                                                   const EmitterPlace& parent, const Particle& particle);
+
+// None when all four are 1 to within 32 steps of a float.
+std::optional<std::array<float, 4>> shapeColour(const std::array<float, 4>& colour);
+
 } // namespace ts2::scene

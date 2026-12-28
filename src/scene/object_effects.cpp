@@ -138,6 +138,16 @@ void ObjectEffects::stopAll(std::int16_t object, Kind kind, bool hard) {
     });
 }
 
+void ObjectEffects::setState(std::int16_t object, int state) {
+    const auto records = objects_.find(object);
+    if (records == objects_.end()) {
+        return;
+    }
+    for (const auto& [key, record] : records->second) {
+        record.effect->setState(state);
+    }
+}
+
 void ObjectEffects::follow(const PlaceOf& placeOf) {
     for (auto objectIt = objects_.begin(); objectIt != objects_.end();) {
         auto& records = objectIt->second;
@@ -194,11 +204,54 @@ std::size_t ObjectEffects::recordCount() const {
     return n;
 }
 
-void appendEffectSprites(const EffectPlayer& player, const ParticleView& view, const std::function<int(const std::string&)>& imageOf, std::vector<ParticleVertex>& vertices,
-                         std::vector<render::ParticleBatch>& batches) {
+std::optional<SpriteMaterial> spriteMaterial(SceneBuilder& builder, const std::string& name, const std::function<int(Image)>& keep) {
+    const int index = builder.material(name);
+    if (index < 0) {
+        return std::nullopt;
+    }
+    const Material& m = builder.scene().materials[static_cast<std::size_t>(index)];
+    if (m.image < 0 || builder.scene().images[static_cast<std::size_t>(m.image)].width == 0) {
+        return std::nullopt;
+    }
+    Image image = builder.scene().images[static_cast<std::size_t>(m.image)];
+    if (const bool ownColour = m.textureUse == Material::TextureUse::AlphaOnly; ownColour || m.alphaReplicate) {
+        for (std::size_t i = 0; i + 3 < image.rgba.size(); i += 4) {
+            image.rgba[i] = image.rgba[i + 1] = image.rgba[i + 2] = ownColour ? std::uint8_t{255} : image.rgba[i + 3];
+        }
+        image.blockLevels.clear();
+        image.blockFormat = 0;
+        image.smallerLevels.clear();
+    }
+    SpriteMaterial out{-1, m.color, m.alpha == AlphaMode::Add, m.layer};
+    out.image = keep(std::move(image));
+    return out;
+}
+
+void appendEffectSprites(const EffectPlayer& player, const ParticleView& view, const std::function<int(const std::string&)>& imageOf,
+                         const SpriteMaterialOf& materialOf, std::vector<ParticleVertex>& vertices, std::vector<render::ParticleBatch>& batches) {
     using Block = effects::ParticleBlock;
     player.forEachParticleSystem([&](const Block& block, const ParticleEmitter& emitter, const EmitterPlace& parent) {
         if (emitter.particles().empty() || (block.flags & Block::kModel)) {
+            return;
+        }
+        if (block.flags & Block::kMaterial) {
+            const auto material = materialOf ? materialOf(emitter.texture()) : std::nullopt;
+            if (!material) {
+                return;
+            }
+            render::ParticleBatch batch;
+            batch.image = material->image;
+            batch.draw = material->added ? Block::Additive : Block::Decal;
+            batch.layer = material->layer;
+            batch.firstVertex = static_cast<std::uint32_t>(vertices.size());
+            appendParticleQuads(block, emitter, parent, view, vertices, true);
+            for (std::size_t i = batch.firstVertex; i < vertices.size(); ++i) {
+                for (std::size_t c = 0; c < 4; ++c) {
+                    vertices[i].colour[c] = static_cast<std::uint8_t>(std::lround(std::clamp(material->color[c], 0.0f, 1.0f) * 255));
+                }
+            }
+            batch.vertices = static_cast<std::uint32_t>(vertices.size()) - batch.firstVertex;
+            batches.push_back(batch);
             return;
         }
         const int image = imageOf(emitter.texture());

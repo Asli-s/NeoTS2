@@ -113,10 +113,79 @@ Vec3 colourAt(const std::vector<Vec3>& list, float t) {
 } // namespace
 
 MetaParticleEmitter::MetaParticleEmitter(const Block& block, EffectPlayer& player, std::uint32_t seed, int nesting)
-    : block_(block), player_(player), nesting_(nesting), playable_(playable(block) && player.knows(block.effect)), randomState_(seed == 0 ? 1 : seed) {
+    : block_(&block), player_(player), nesting_(nesting), playable_(playable(block) && player.knows(block.effect)), randomState_(seed == 0 ? 1 : seed) {
     clockRate_ = 1.0 / std::max(block.interval, kShortestCycle);
     if ((block.flags & kNotPlayedFlags) || block.screenEdge[0] != 0 || block.screenEdge[2] != 0) {
         diag::warnOnce("effects: metaparticles use motion not played yet (" + block.effect + ")");
+    }
+    findTerrainEffect();
+}
+
+void MetaParticleEmitter::setBlock(const Block& block) {
+    if (&block == block_ || !playable(block) || !player_.knows(block.effect)) {
+        return;
+    }
+    block_ = &block;
+    playable_ = true;
+    clockRate_ = 1.0 / std::max(block.interval, kShortestCycle);
+    findTerrainEffect();
+}
+
+void MetaParticleEmitter::setNext(const std::shared_ptr<MetaParticleEmitter>& next) {
+    if (!playable_) {
+        return;
+    }
+    next_ = next;
+    next->fed_ = true;
+    next->playable_ = playable(*next->block_);
+}
+
+bool MetaParticleEmitter::passOn(Particle& p) {
+    const auto next = next_.lock();
+    if (hardStopped_ || !next || !next->playable_ || next->particles_.size() >= kMostParticles || p.age < p.life) {
+        return false;
+    }
+    if (!next->running_) {
+        next->start(false);
+    }
+    const Block& stage = *next->block_;
+    if (stage.flags & Block::kRestartsPassedOn) {
+        if (p.effect) {
+            p.effect->stop(false);
+        }
+        next->terrain_ = terrain_;
+        next->spawn(0);
+        return true;
+    }
+    p.age = 0;
+    p.life = random(stage.life[0], stage.life[1]);
+    if (!stage.effect.empty() && stage.effect != block_->effect) {
+        playNextEffect(p, stage.effect + "_slave");
+    }
+    next->particles_.push_back(std::move(p));
+    return true;
+}
+
+void MetaParticleEmitter::playNextEffect(Particle& p, const std::string& name) {
+    if (p.effect) {
+        p.effect->stop(false);
+        p.effect.reset();
+    }
+    p.effect = player_.knows(name) ? player_.createInside(name, nesting_ + 1) : nullptr;
+    if (!p.effect) {
+        return;
+    }
+    p.effect->setHidden(hidden_);
+    if (!picture_.empty()) {
+        p.effect->setPicture(picture_);
+    }
+    p.effect->placeIn(EmitterPlace::at(p.position), parent_);
+    p.effect->start(startedPrewarmed_);
+}
+
+void MetaParticleEmitter::stopNext(bool hard) {
+    if (const auto next = next_.lock()) {
+        next->stop(hard);
     }
 }
 
@@ -129,7 +198,7 @@ float MetaParticleEmitter::random(float low, float high) {
 }
 
 void MetaParticleEmitter::start(bool prewarm) {
-    if (!playable_ || (prewarm && block_.burstLimit != 0 && !(block_.flags & Block::kSustain))) {
+    if (!playable_ || (prewarm && block_->burstLimit != 0 && !(block_->flags & Block::kSustain))) {
         return;
     }
     clock_ = 0;
@@ -139,22 +208,23 @@ void MetaParticleEmitter::start(bool prewarm) {
     stopping_ = false;
     running_ = true;
     hardStopped_ = false;
-    acceleration_ = block_.gravity;
-    if (block_.flags & Block::kWanderAll) {
-        const Vec3 direction{random(block_.directionLow[0], block_.directionHigh[0]), random(block_.directionLow[1], block_.directionHigh[1]),
-                             random(block_.directionLow[2], block_.directionHigh[2])};
+    acceleration_ = block_->gravity;
+    if (block_->flags & Block::kWanderAll) {
+        const Vec3 direction{random(block_->directionLow[0], block_->directionHigh[0]), random(block_->directionLow[1], block_->directionHigh[1]),
+                             random(block_->directionLow[2], block_->directionHigh[2])};
         for (std::size_t k = 0; k < sharedPulls_.size(); ++k) {
-            startPull(sharedPulls_[k], block_.wander[k], direction);
+            startPull(sharedPulls_[k], block_->wander[k], direction);
         }
     }
-    if (block_.delay[0] >= 0) {
-        wait_ = random(block_.delay[0], block_.delay[1]);
-    } else if (block_.gap[0] >= 0) {
-        wait_ = random(block_.gap[0], block_.gap[1]);
+    if (block_->delay[0] >= 0) {
+        wait_ = random(block_->delay[0], block_->delay[1]);
+    } else if (block_->gap[0] >= 0) {
+        wait_ = random(block_->gap[0], block_->gap[1]);
     } else {
         wait_ = 0;
     }
     prewarmNext_ = prewarm;
+    startedPrewarmed_ = prewarm;
 }
 
 void MetaParticleEmitter::stop(bool hard) {
@@ -175,6 +245,9 @@ void MetaParticleEmitter::stop(bool hard) {
             }
         }
         dying_.clear();
+    }
+    if (particles_.empty()) {
+        stopNext(hard);
     }
 }
 
@@ -233,7 +306,7 @@ void MetaParticleEmitter::startPull(Pull& pull, const Block::Wander& w, const Ve
         pull.yaw = 0;
         pull.pitch = direction[2] < 0 ? -kHalfPi : kHalfPi;
     }
-    if (block_.flags & Block::kWanderAtOnce) {
+    if (block_->flags & Block::kWanderAtOnce) {
         pull.timer = random(w.retime[0], w.retime[1]);
         const float strength = random(w.speed[0], w.speed[1]);
         if (w.upward < 0.5f) {
@@ -271,15 +344,15 @@ void addForce(const Pull& pull, Vec3& force) {
 
 // A point in the spawn box, or the ball or torus that fills it. The ball and torus are picked by rejection in -1..1.
 Vec3 MetaParticleEmitter::randomSpawnPoint() {
-    const Vec3& low = block_.spawnLow;
-    const Vec3& high = block_.spawnHigh;
-    if (block_.ring < 0 && !(block_.flags & Block::kBall)) {
+    const Vec3& low = block_->spawnLow;
+    const Vec3& high = block_->spawnHigh;
+    if (block_->ring < 0 && !(block_->flags & Block::kBall)) {
         return {random(low[0], high[0]), random(low[1], high[1]), random(low[2], high[2])};
     }
     Vec3 unit{};
     for (int tries = 0; tries < 1000; ++tries) {
         unit = {random(-1, 1), random(-1, 1), random(-1, 1)};
-        if (block_.ring < 0) {
+        if (block_->ring < 0) {
             if (lengthSquared(unit) <= 1) {
                 break;
             }
@@ -288,8 +361,8 @@ Vec3 MetaParticleEmitter::randomSpawnPoint() {
         const float flat = unit[0] * unit[0] + unit[1] * unit[1];
         const float off = std::sqrt(flat) - 0.5f;
         if (0.25f - off * off >= unit[2] * unit[2] && flat > 0) {
-            const float k = (1 - block_.ring) / std::sqrt(flat) + block_.ring;
-            unit = {unit[0] * k, unit[1] * k, unit[2] * block_.ring};
+            const float k = (1 - block_->ring) / std::sqrt(flat) + block_->ring;
+            unit = {unit[0] * k, unit[1] * k, unit[2] * block_->ring};
             break;
         }
     }
@@ -325,7 +398,7 @@ Vec3 MetaParticleEmitter::turnFromWorld(const Vec3& direction) const {
 // Where a new particle starts by the terrain: false where it may not start (off the terrain, or at the wrong
 // depth). On the ground or the water, it is raised by a random height from the spawn box.
 bool MetaParticleEmitter::onTerrain(Particle& p) {
-    const Block& b = block_;
+    const Block& b = *block_;
     Vec3 w = toWorld(p.position);
     const auto from = terrain_->fromCorner(w[0], w[1]);
     if (!(from[0] >= 0 && from[1] >= 0 && from[0] < terrain_->width && from[1] < terrain_->depth)) {
@@ -352,10 +425,10 @@ bool MetaParticleEmitter::onTerrain(Particle& p) {
 // particle the terrain doesn't let start counts as made.
 bool MetaParticleEmitter::spawn(float agedBy) {
     if (particles_.size() >= kMostParticles) {
-        diag::warnOnce("effects: metaparticles reached the most particles one may have (" + block_.effect + ")");
+        diag::warnOnce("effects: metaparticles reached the most particles one may have (" + block_->effect + ")");
         return false;
     }
-    const Block& b = block_;
+    const Block& b = *block_;
     Particle p;
     p.life = random(b.life[0], b.life[1]);
     p.position = randomSpawnPoint();
@@ -448,8 +521,8 @@ bool MetaParticleEmitter::spawn(float agedBy) {
 // Meets the colliders with a particle that came from `from`. False when it dies of a hit.
 bool MetaParticleEmitter::meetColliders(Particle& p, const Vec3& from) {
     std::vector<EffectHit> hits;
-    const float size = block_.size.at(p.age / p.life) * p.size * parent_.scale;
-    const bool lives = collide(block_.colliders, {own_, parent_, surfaces_, from, size}, [this] { return random(0, 1); }, p.position, p.velocity, hits);
+    const float size = block_->size.at(p.age / p.life) * p.size * parent_.scale;
+    const bool lives = collide(block_->colliders, {own_, parent_, surfaces_, from, size}, [this] { return random(0, 1); }, p.position, p.velocity, hits);
     for (const EffectHit& hit : hits) {
         playAt(*hit.effect, hit.position);
     }
@@ -463,11 +536,11 @@ bool MetaParticleEmitter::step(Particle& p, float seconds) {
         p.age = p.life;
         return false;
     }
-    if (block_.flags & Block::kFollowsPath) {
+    if (block_->flags & Block::kFollowsPath) {
         return followPath(p);
     }
-    const float drag = block_.damping;
-    if (!(block_.flags & kSmallStepFlags) && seconds * drag <= kOneStepDrag) {
+    const float drag = block_->damping;
+    if (!(block_->flags & kSmallStepFlags) && seconds * drag <= kOneStepDrag) {
         const Vec3 before = p.velocity;
         const float keep = 1 - seconds * drag;
         for (std::size_t i = 0; i < 3; ++i) {
@@ -480,10 +553,10 @@ bool MetaParticleEmitter::step(Particle& p, float seconds) {
         // Out of steps, what time is left goes in one.
         const float h = --budget_ > 0 ? std::min(seconds, kLongestStep) : seconds;
         const Vec3 from = p.position;
-        if (block_.flags & Block::kPulledAlongPath) {
-            PathStep along{h, block_.pathSpeed};
+        if (block_->flags & Block::kPulledAlongPath) {
+            PathStep along{h, block_->pathSpeed};
             const float water = (terrain_ ? terrain_->waterLevel : 0) - parent_.position[2];
-            if (block_.flags & kStartOnWater) {
+            if (block_->flags & kStartOnWater) {
                 along.height = &water;
             }
             pullAlongPath(path(), own_, along, p.life, p.age, p.position, p.velocity);
@@ -495,12 +568,12 @@ bool MetaParticleEmitter::step(Particle& p, float seconds) {
         for (std::size_t i = 0; i < 3; ++i) {
             p.velocity[i] += acceleration_[i] * h;
         }
-        if (block_.flags & Block::kWanderEach) {
+        if (block_->flags & Block::kWanderEach) {
             Vec3 force{};
             for (std::size_t k = 0; k < p.pulls.size(); ++k) {
                 p.pulls[k].timer -= h;
                 if (p.pulls[k].timer < 0) {
-                    choosePull(p.pulls[k], block_.wander[k]);
+                    choosePull(p.pulls[k], block_->wander[k]);
                 }
                 addForce(p.pulls[k], force);
             }
@@ -508,9 +581,9 @@ bool MetaParticleEmitter::step(Particle& p, float seconds) {
                 p.velocity[i] += force[i] * h;
             }
         }
-        if (block_.flags & Block::kAttractor) {
+        if (block_->flags & Block::kAttractor) {
             Vec3 force{};
-            if (!addPull(block_.attractors, attractorPoints_, p.position, force)) {
+            if (!addPull(block_->attractors, attractorPoints_, p.position, force)) {
                 return false;
             }
             for (std::size_t i = 0; i < 3; ++i) {
@@ -521,10 +594,10 @@ bool MetaParticleEmitter::step(Particle& p, float seconds) {
         for (float& v : p.velocity) {
             v *= keep;
         }
-        if (!block_.colliders.empty() && !meetColliders(p, from)) {
+        if (!block_->colliders.empty() && !meetColliders(p, from)) {
             return false;
         }
-        if (terrain_ && (block_.flags & kTerrainFlags) && !meetTerrain(p, h)) {
+        if (terrain_ && (block_->flags & kTerrainFlags) && !meetTerrain(p, h)) {
             return false;
         }
         seconds -= h;
@@ -534,7 +607,7 @@ bool MetaParticleEmitter::step(Particle& p, float seconds) {
 
 // One small step's meeting with the terrain. False when the particle dies of it.
 bool MetaParticleEmitter::meetTerrain(Particle& p, float seconds) {
-    const Block& b = block_;
+    const Block& b = *block_;
     const auto& t = b.terrain;
     const TerrainMeeting meeting{t[0], t[1], t[2], t[3], t[4], t[5], t[6]};
     Vec3 w = toWorld(p.position);
@@ -565,6 +638,9 @@ bool MetaParticleEmitter::meetTerrain(Particle& p, float seconds) {
     }
     if (b.flags & (kStayAboveGround | kPinned)) {
         const float ground = terrain_->height(w[0], w[1]);
+        if (!terrainEffect_.empty() && meeting.bounce != 0 && w[2] < ground) {
+            playTerrainEffect({w[0], w[1], ground});
+        }
         const bool comesUp = (b.flags & kStayAboveGround) && (w[2] < ground || (b.flags & kOnGround));
         if (comesUp || (b.flags & kPinned)) {
             w[2] = ground;
@@ -579,7 +655,7 @@ bool MetaParticleEmitter::meetTerrain(Particle& p, float seconds) {
 
 void MetaParticleEmitter::setPath(std::span<const Vec3> points) {
     path_.clear();
-    const float speed = block_.speed[0];
+    const float speed = block_->speed[0];
     if (!(speed > 0) || !std::all_of(points.begin(), points.end(), [](const Vec3& p) { return finite(p); })) {
         return;
     }
@@ -627,8 +703,8 @@ bool MetaParticleEmitter::followPath(Particle& p) const {
         from = path[next - 1];
     } else {
         for (std::size_t i = 0; i < 3; ++i) {
-            from.position[i] = (block_.spawnLow[i] + block_.spawnHigh[i]) * 0.5f;
-            from.velocity[i] = (block_.directionLow[i] + block_.directionHigh[i]) * 0.5f * block_.speed[0];
+            from.position[i] = (block_->spawnLow[i] + block_->spawnHigh[i]) * 0.5f;
+            from.velocity[i] = (block_->directionLow[i] + block_->directionHigh[i]) * 0.5f * block_->speed[0];
         }
     }
     const float span = end - from.time;
@@ -644,6 +720,9 @@ bool MetaParticleEmitter::followPath(Particle& p) const {
 // Ends a dead particle's effect. The effect of a particle that died in a soft stop is watched until it ends, and the
 // block's effect with "_death" after its name plays where it died.
 void MetaParticleEmitter::finish(Particle& p) {
+    if (passOn(p)) {
+        return;
+    }
     if (p.effect) {
         p.effect->stop(hardStopped_);
         if (!hardStopped_ && p.effect->running()) {
@@ -654,7 +733,7 @@ void MetaParticleEmitter::finish(Particle& p) {
     if (hardStopped_) {
         return;
     }
-    playAt(block_.effect + "_death", p.position);
+    playAt(block_->effect + "_death", p.position);
 }
 
 // Plays an effect at a place, if there is one of that name, and watches it until it ends.
@@ -670,13 +749,30 @@ void MetaParticleEmitter::playAt(const std::string& name, const Vec3& position) 
     }
 }
 
+void MetaParticleEmitter::findTerrainEffect() {
+    terrainEffect_.clear();
+    if ((block_->flags & (kStayAboveGround | kAvoidShallows | kPinned)) == kStayAboveGround && player_.knows(block_->effect + "_terrain")) {
+        terrainEffect_ = block_->effect + "_terrain";
+    }
+}
+
+void MetaParticleEmitter::playTerrainEffect(const Vec3& ground) {
+    if (hidden_) {
+        return;
+    }
+    if (const auto effect = player_.createInside(terrainEffect_, nesting_ + 1)) {
+        effect->placeIn(EmitterPlace::at(fromWorld(ground)), parent_);
+        effect->start(false);
+    }
+}
+
 // Keeps the count alive, replacing the dead, with no aging and no say for the rate.
 void MetaParticleEmitter::hold(float seconds) {
     clock_ += seconds * clockRate_;
     if (clock_ < cycle_) {
         return;
     }
-    for (std::int64_t missing = wholeCount(block_.count.at(0)) - static_cast<std::int64_t>(particles_.size()); missing > 0; --missing) {
+    for (std::int64_t missing = wholeCount(block_->count.at(0)) - static_cast<std::int64_t>(particles_.size()); missing > 0; --missing) {
         if (!spawn(0)) {
             return;
         }
@@ -689,10 +785,10 @@ void MetaParticleEmitter::burst(float seconds) {
     if (clock_ < cycle_) {
         return;
     }
-    const std::int64_t count = wholeCount(block_.count.at(0) * rateByDetail_);
+    const std::int64_t count = wholeCount(block_->count.at(0) * rateByDetail_);
     do {
-        const float late = static_cast<float>(clock_ - cycle_) * block_.interval;
-        if (late < block_.life[1]) {
+        const float late = static_cast<float>(clock_ - cycle_) * block_->interval;
+        if (late < block_->life[1]) {
             for (std::int64_t i = 0; i < count; ++i) {
                 if (!spawn(late)) {
                     break;
@@ -700,14 +796,14 @@ void MetaParticleEmitter::burst(float seconds) {
             }
         }
         ++cycle_;
-        if (block_.burstLimit != 0 && block_.burstLimit <= cycle_) {
+        if (block_->burstLimit != 0 && block_->burstLimit <= cycle_) {
             stop(false);
             return;
         }
-        if (block_.gap[0] >= 0) {
-            clock_ -= static_cast<double>(random(block_.gap[0], block_.gap[1])) * clockRate_;
+        if (block_->gap[0] >= 0) {
+            clock_ -= static_cast<double>(random(block_->gap[0], block_->gap[1])) * clockRate_;
             if (clock_ < cycle_) {
-                wait_ = static_cast<float>(cycle_ - clock_) * block_.interval;
+                wait_ = static_cast<float>(cycle_ - clock_) * block_->interval;
                 clock_ = cycle_;
                 return;
             }
@@ -717,7 +813,7 @@ void MetaParticleEmitter::burst(float seconds) {
 
 // Makes particles at a rate that follows the count curve over a cycle, in steps of at most 1/15 second.
 void MetaParticleEmitter::flow(float seconds) {
-    const Block& b = block_;
+    const Block& b = *block_;
     float rate = rateByDetail_;
     const float s = own_.scale;
     if (b.flags & Block::kScaleWithSize) {
@@ -773,7 +869,7 @@ void MetaParticleEmitter::flow(float seconds) {
 }
 
 void MetaParticleEmitter::emit(float seconds) {
-    if (stopping_) {
+    if (stopping_ || fed_) {
         return;
     }
     if (wait_ > 0) {
@@ -783,12 +879,12 @@ void MetaParticleEmitter::emit(float seconds) {
         }
         seconds = -wait_;
     }
-    if (block_.prewarm > 0) {
-        seconds = std::min(seconds, block_.prewarm - 0.01f);
+    if (block_->prewarm > 0) {
+        seconds = std::min(seconds, block_->prewarm - 0.01f);
     }
-    if (block_.flags & Block::kHoldCount) {
+    if (block_->flags & Block::kHoldCount) {
         hold(seconds);
-    } else if (block_.flags & Block::kBursts) {
+    } else if (block_->flags & Block::kBursts) {
         burst(seconds);
     } else {
         flow(seconds);
@@ -802,7 +898,7 @@ std::array<float, 9> MetaParticleEmitter::rotationAlong(const Vec3& d) const {
     const auto columns = [](const Vec3& x, const Vec3& y, const Vec3& z) {
         return std::array<float, 9>{x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]};
     };
-    if (block_.alignment == kAlignZ) {
+    if (block_->alignment == kAlignZ) {
         const bool alongX = std::abs(d[1]) < std::abs(d[0]);
         const float level = alongX ? std::hypot(d[0], d[2]) : std::hypot(d[1], d[2]);
         if (level == 0) {
@@ -816,7 +912,7 @@ std::array<float, 9> MetaParticleEmitter::rotationAlong(const Vec3& d) const {
         return columns(cross(y, d), y, d);
     }
     const float flat = std::hypot(d[0], d[1]);
-    if (block_.alignment == kAlignX) {
+    if (block_->alignment == kAlignX) {
         if (flat == 0) {
             return columns(d, {1, 0, 0}, {0, 1, 0});
         }
@@ -838,7 +934,7 @@ void MetaParticleEmitter::alignAlongFlight(Particle& p, std::array<float, 9>& r)
         d = {d[0] / length, d[1] / length, d[2] / length};
     }
     r = rotationAlong(d);
-    if (!(block_.alignSmoothing > 0)) {
+    if (!(block_->alignSmoothing > 0)) {
         return;
     }
     const float toward = std::atan2(r[3], r[0]) / kTwoPi;
@@ -851,7 +947,7 @@ void MetaParticleEmitter::alignAlongFlight(Particle& p, std::array<float, 9>& r)
         } else if (toward - turn < -0.5f) {
             turn -= 1;
         }
-        turn += (toward - turn) / block_.alignSmoothing * kAlignEase;
+        turn += (toward - turn) / block_->alignSmoothing * kAlignEase;
         if (turn > 0.5f) {
             turn -= 1;
         } else if (turn < -0.5f) {
@@ -871,17 +967,17 @@ void MetaParticleEmitter::moveEffects() {
         const float t = p.age / p.life;
         EmitterPlace at;
         at.position = p.position;
-        addScrew(block_.screw, own_.position, at.position);
-        addWaves(block_.waves, static_cast<float>(block_.interval * played_), own_.position, at.position);
-        at.scale = block_.size.at(t) * p.size;
-        if (block_.alignment >= kAlignX && block_.alignment <= kAlignZ) {
+        addScrew(block_->screw, own_.position, at.position);
+        addWaves(block_->waves, static_cast<float>(block_->interval * played_), own_.position, at.position);
+        at.scale = block_->size.at(t) * p.size;
+        if (block_->alignment >= kAlignX && block_->alignment <= kAlignZ) {
             alignAlongFlight(p, at.rotation);
         } else {
             turnAboutVertical(at.rotation, kTwoPi * p.heading);
         }
-        turnAboutVertical(at.rotation, block_.rotation.at(t) * p.rotation * kTwoPi);
-        const Vec3 colour = colourAt(block_.colours, t);
-        p.effect->setMessages(block_.alpha.at(t) * alpha_ * p.alpha, {colour[0] * p.colour[0], colour[1] * p.colour[1], colour[2] * p.colour[2]});
+        turnAboutVertical(at.rotation, block_->rotation.at(t) * p.rotation * kTwoPi);
+        const Vec3 colour = colourAt(block_->colours, t);
+        p.effect->setMessages(block_->alpha.at(t) * alpha_ * p.alpha, {colour[0] * p.colour[0], colour[1] * p.colour[1], colour[2] * p.colour[2]});
         p.effect->placeIn(at, parent_);
     }
     // A dead particle's effect stays where the particle was, inside the emitter as it moves, as a
@@ -896,7 +992,7 @@ void MetaParticleEmitter::update(float seconds, const EffectConditions& conditio
         return;
     }
     if (prewarmNext_) {
-        seconds += block_.prewarm;
+        seconds += block_->prewarm;
         prewarmNext_ = false;
     }
     budget_ = kMostStepsAnUpdate;
@@ -904,12 +1000,12 @@ void MetaParticleEmitter::update(float seconds, const EffectConditions& conditio
     terrain_ = conditions.terrain;
     surfaces_ = conditions.surfaces;
     for (std::size_t i = 0; i < 3; ++i) {
-        acceleration_[i] = block_.gravity[i] + conditions.wind[i] * block_.windShare;
+        acceleration_[i] = block_->gravity[i] + conditions.wind[i] * block_->windShare;
     }
-    if (block_.flags & Block::kAttractor) {
-        placeAttractors(block_.attractors, own_, attractorPoints_);
+    if (block_->flags & Block::kAttractor) {
+        placeAttractors(block_->attractors, own_, attractorPoints_);
     }
-    if (block_.flags & Block::kWanderAll) {
+    if (block_->flags & Block::kWanderAll) {
         for (const Pull& pull : sharedPulls_) {
             addForce(pull, acceleration_);
         }
@@ -932,15 +1028,19 @@ void MetaParticleEmitter::update(float seconds, const EffectConditions& conditio
     }
     moveEffects();
     std::erase_if(dying_, [](const std::shared_ptr<PlayingEffect>& effect) { return !effect->running(); });
+    if (stopping_ && particles_.empty()) {
+        // BUGFIX: the original counts a particle passed on as still here, so the last one never stops the next part.
+        stopNext(false);
+    }
     if (stopping_ && particles_.empty() && dying_.empty()) {
         running_ = false;
         return;
     }
-    if (block_.flags & Block::kWanderAll) {
+    if (block_->flags & Block::kWanderAll) {
         for (std::size_t k = 0; k < sharedPulls_.size(); ++k) {
             sharedPulls_[k].timer -= seconds;
             for (int changes = 0; sharedPulls_[k].timer < 0 && changes < 1000; ++changes) {
-                choosePull(sharedPulls_[k], block_.wander[k]);
+                choosePull(sharedPulls_[k], block_->wander[k]);
             }
         }
     }

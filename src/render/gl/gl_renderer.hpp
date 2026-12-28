@@ -18,6 +18,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <thread>
 #include <utility>
@@ -213,7 +214,7 @@ private:
     // Frames (gl_draw.cpp).
     [[nodiscard]] bool render(unsigned width, unsigned height, const Camera& camera);
     void drawList(const FrameView& f, std::span<const Draw> list, int blend);
-    void drawBlended(const FrameView& f, const std::vector<Draw>& blended);
+    void drawBlended(const FrameView& f, std::span<const Draw> all);
     void drawParticles(const FrameView& f, const ParticleBatch& batch);
     void drawSprites(unsigned width, unsigned height);
     // The coarse blocks over naked Sims, from a copy of the picture drawn so far.

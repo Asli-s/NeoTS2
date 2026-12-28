@@ -517,6 +517,62 @@ void readTileAnimation(const sg::Material& m, Material& out) {
     if (tiles.size() < 2 || !counted(tiles[0]) || !counted(tiles[1])) {
         return;
     }
+    out.tiles = static_cast<int>(tiles[0]);
+    out.tileRows = static_cast<int>(tiles[1]);
+    out.tileSpeed = !speed.empty() && speed[0] > 0 && std::isfinite(speed[0]) ? speed[0] : 0.0f;
+}
+
+void readTextureMotion(const sg::Material& m, Material& out) {
+    if (property(m, "stdMatTextureCoordAnimMode") != "transform" || out.image < 0) {
+        return;
+    }
+    static constexpr float kMost = 1000;  // more is a broken file
+    const auto read = [&](const std::string& key, std::array<float, 2> value) {
+        const auto numbers = parseFloats(property(m, ("stdMatTextureCoordTfAnim" + key).c_str()));
+        for (std::size_t i = 0; i < 2 && i < numbers.size(); ++i) {
+            value[i] = std::isfinite(numbers[i]) ? std::clamp(numbers[i], -kMost, kMost) : value[i];
+        }
+        return value;
+    };
+    const auto part = [&](const std::string& name) {
+        TextureMotion::Part p;
+        p.speed = read(name + "Speed", {0, 0})[0];
+        const std::string wave = property(m, ("stdMatTextureCoordTfAnim" + name + "Waveform").c_str());
+        p.wave = wave == "sawtooth" ? TextureMotion::Wave::Sawtooth : wave == "sine" ? TextureMotion::Wave::Sine : TextureMotion::Wave::Triangle;
+        return p;
+    };
+    const auto ends = [&](TextureMotion::Part& p, const std::string& key, std::array<float, 2> usual) {
+        const auto both = read(key, usual);
+        p.from = {both[0], both[0]};
+        p.to = {both[1], both[1]};
+    };
+    TextureMotion motion;
+    motion.slide = part("Trans");
+    motion.slide.from = read("TransStart", {0, 0});
+    motion.slide.to = read("TransEnd", {0, 0});
+    motion.turn = part("Rot");
+    ends(motion.turn, "RotStartEnd", {0, 1});
+    motion.scale = part("Scale");
+    ends(motion.scale, "ScaleStartEnd", {1, 2});
+    // As in the game, a texture never starts at size 0. Its end may be 0.
+    if (motion.scale.from[0] == 0) {
+        motion.scale.from = {0.001f, 0.001f};
+    }
+    motion.origin = read("Origin", motion.origin);
+    if (motion.slide.speed != 0 || motion.turn.speed != 0 || motion.scale.speed != 0) {
+        out.textureMotion = motion;
+    }
+}
+
+// The game always blends the water of baths, sinks, hot tubs and fountains, before other blended surfaces.
+void readObjectWater(const sg::Material& m, Material& out) {
+    if (m.type != "WaterAnimatingTextures" && m.type != "WaterMorphAnimatingTextures") {
+        return;
+    }
+    constexpr int kWaterLayer = 5;
+    out.alpha = AlphaMode::Blend;
+    out.color[3] = 1;
+    out.layer = intProperty(m, "stdMatLayer") + kWaterLayer;
 }
 
 // The game's floor shader takes 0.125 to 64 tiles a repeat.
@@ -572,6 +628,109 @@ void readLayer(const sg::Material& m, Material& out) {
     }
 }
 
+bool namedNull(const std::string& name) { return lower(name).find("_null") != std::string::npos; }
+
+// How the game draws the few Sim materials named "_null" with another type than Null is not known yet, so
+// they stay hidden.
+bool isNullMaterial(const sg::Material& m, const std::string& name) {
+    return m.type == "Null" || (namedNull(name) && (m.type == "SimSkin" || m.type == "SimStandardMaterial"));
+}
+
+struct Swinging {
+    std::string_view type;
+    const char* texture;
+    Swing::Kind kind;
+    float reach;
+};
+
+const Swinging* swingOf(std::string_view type) {
+    static constexpr Swinging kSwinging[] = {
+        {"BirdWingFlapVertexShaderMaterial", "birdTexture", Swing::Kind::Wings, 1},
+        {"FishSwimVertexShaderMaterial", "fishTexture", Swing::Kind::Fish, 0.02f},
+        {"pondFishSwimVertexShaderMaterial", "pondFishTexture", Swing::Kind::PondFish, 0.05f},
+        {"koiFishSwimVertexShaderMaterial", "koiFishTexture", Swing::Kind::PondFish, 0.0125f},
+        {"BannerVertexShaderMaterial", "bannerTexture", Swing::Kind::Banner, 0.85f},
+    };
+    const auto found = std::find_if(std::begin(kSwinging), std::end(kSwinging), [&](const Swinging& s) { return s.type == type; });
+    return found != std::end(kSwinging) ? found : nullptr;
+}
+
+void readSwing(const sg::Material& m, const Swinging& swinging, Material& out) {
+    const auto number = [&](const char* key, float usual) {
+        const auto v = parseFloats(property(m, key));
+        return !v.empty() && std::isfinite(v[0]) ? std::clamp(v[0], -1000.0f, 1000.0f) : usual;
+    };
+    out.swing = Swing{swinging.kind, swinging.reach, number("timeScale", 1), number("timeOffset", 0)};
+    out.unlit = true;
+    out.takesShapeColor = false;
+    if (swinging.kind == Swing::Kind::Wings) {
+        return;
+    }
+    out.alpha = AlphaMode::Mask;
+    out.alphaReference = 0.5f / 255;
+    if (swinging.kind == Swing::Kind::Banner) {
+        out.color = {0.7f, 0.7f, 0.7f, 1};
+        out.nightBrightness = 0.3f / 0.7f;
+    } else {
+        out.textureUse = Material::TextureUse::DarkerAlongU;
+    }
+}
+
+void readFacingFade(const sg::Material& m, Material& out) {
+    out.textureUse = Material::TextureUse::AlphaByFacing;
+    out.unlit = true;
+    out.layer = intProperty(m, "stdMatLayer") * 18 + 17;
+    if (m.type == "CubeAlphaFalloffTexture") {
+        out.alpha = AlphaMode::Blend;
+        out.takesParticleColour = out.takesParticleScale = true;
+        return;
+    }
+    out.alpha = AlphaMode::Add;
+    out.takesShapeColor = false;
+    const auto colour = parseFloats(property(m, "stdMatDiffCoeff"));
+    for (std::size_t i = 0; i < 3 && i < colour.size(); ++i) {
+        out.color[i] = std::isfinite(colour[i]) ? std::clamp(colour[i], 0.0f, 1.0f) : 1.0f;
+    }
+    if (const auto alpha = parseFloats(property(m, "stdMatAlphaMultiplier")); !alpha.empty() && std::isfinite(alpha[0])) {
+        out.color[3] = std::clamp(alpha[0], 0.0f, 1.0f);
+    }
+}
+
+std::optional<sg::Material> fromScript(const content::ScriptMaterial* script) {
+    if (script == nullptr) {
+        return std::nullopt;
+    }
+    sg::Material m;
+    m.type = script->type;
+    m.properties = script->properties;
+    if (m.type == "PartiallyUnderWaterMaterial" || m.type == "GeneralReflectiveMaterial") {
+        m.type = "StandardMaterial";
+    }
+    static constexpr std::string_view kDrawn[] = {"StandardMaterial", "NeighborhoodBuildingMaterial", "NeighborhoodTreeGUOBMaterial", "TextureAlpha",
+                                                  "CubeAlphaFalloff", "CubeAlphaFalloffTexture"};
+    if (std::find(std::begin(kDrawn), std::end(kDrawn), m.type) == std::end(kDrawn) && !swingOf(m.type)) {
+        return std::nullopt;
+    }
+    return m;
+}
+
+// The original draws a part whose texture is missing with a white picture, here it is drawn untextured.
+void warnMissingTexture(Assets& assets, const std::string& material, const std::string& texture) {
+    if (assets.textureByName(texture)) {
+        return;
+    }
+    constexpr std::size_t kMostNames = 1000;
+    static std::mutex namesMutex;
+    static std::set<std::string> names;
+    {
+        const std::lock_guard lock(namesMutex);
+        if (names.size() >= kMostNames || !names.insert(lower(texture)).second) {
+            return;
+        }
+    }
+    diag::warning("texture " + texture + " of material " + material + " is missing");
+}
+
 } // namespace
 
 int SceneBuilder::material(const std::string& name, bool hair, std::string_view asType) {
@@ -579,13 +738,14 @@ int SceneBuilder::material(const std::string& name, bool hair, std::string_view 
     if (const auto it = materials_.find(key); it != materials_.end()) {
         return it->second;
     }
-    const auto data = assets_.byName(kTxmt, name + "_txmt");
+    auto scripted = hair || !asType.empty() ? std::nullopt : fromScript(assets_.scriptMaterial(name));
+    const auto data = scripted ? std::nullopt : assets_.byName(kTxmt, name + "_txmt");
     // Only a file's SimStandardMaterial differs on a hair part. Anything else, such as the scalp's
     // composited skin, is the material of that name.
     if (hair && !data) {
         return material(name);
     }
-    if (!data) {
+    if (!data && !scripted) {
         // A counter's top is named "<top>-cutout-<mask texture>" while something such as a sink sits
         // in it ("-cutout-0" for nothing): the top with the mask's hole cut out, made while playing.
         // The game copies the whole top material and only adds the mask, so the top keeps its shine.
@@ -608,7 +768,7 @@ int SceneBuilder::material(const std::string& name, bool hair, std::string_view 
     }
     sg::Material m;
     try {
-        m = sg::parseMaterial(*data);
+        m = scripted ? std::move(*scripted) : sg::parseMaterial(*data);
     } catch (const std::exception& ex) {
         assets_.warnings.push_back("material " + name + ": " + ex.what());
         ++missingMaterials;
@@ -638,6 +798,32 @@ int SceneBuilder::material(const std::string& name, bool hair, std::string_view 
         out.takesShapeColor = false;
         return addMaterial(key, std::move(out));
     }
+    if (m.type == "NeighborhoodTreeGUOBMaterial") {
+        constexpr const char* kRoundShadow = "genericroundsoftguob-alpha";
+        out.image = image(kRoundShadow);
+        baseTextures_[key] = kRoundShadow;
+        out.color = {1, 1, 1, 0.65f};
+        out.unlit = true;
+        out.alpha = AlphaMode::Blend;
+        out.takesShapeColor = false;
+        out.clamp = true;
+        out.layer = -2;
+        return addMaterial(key, std::move(out));
+    }
+    if (const Swinging* swinging = swingOf(m.type)) {
+        readSwing(m, *swinging, out);
+        const std::string texture = property(m, swinging->texture);
+        out.image = image(texture);
+        baseTextures_[key] = texture;
+        return addMaterial(key, std::move(out));
+    }
+    if (m.type == "CubeAlphaFalloff" || m.type == "CubeAlphaFalloffTexture") {
+        readFacingFade(m, out);
+        const std::string texture = property(m, "stdMatBaseTextureName");
+        out.image = image(texture);
+        baseTextures_[key] = texture;
+        return addMaterial(key, std::move(out));
+    }
     // Untextured and unlit, its color and see-through alpha are its vertices' (counters' shadows).
     if (m.type == "VertexAlpha") {
         out.vertexColor = true;
@@ -647,7 +833,7 @@ int SceneBuilder::material(const std::string& name, bool hair, std::string_view 
         out.doubleSided = property(m, "stdMatCullMode") == "none";
         return addMaterial(key, std::move(out));
     }
-    // Unlit and blended: its texture times the diffuse, alpha too (a fig tree's ground shadow).
+    // Unlit and blended: the diffuse, with the texture's alpha times its own (a fig tree's ground shadow).
     if (m.type == "TextureAlpha") {
         const auto d = parseFloats(property(m, "stdMatDiffCoef"));
         for (std::size_t i = 0; i < 4; ++i) {
@@ -657,6 +843,7 @@ int SceneBuilder::material(const std::string& name, bool hair, std::string_view 
             out.image = image(texture);
             baseTextures_[key] = texture;
         }
+        out.textureUse = Material::TextureUse::AlphaOnly;
         out.unlit = true;
         out.alpha = AlphaMode::Blend;
         out.layer = stdLayer * 18 + 17;
@@ -719,6 +906,7 @@ int SceneBuilder::material(const std::string& name, bool hair, std::string_view 
     }
     readAlpha(m, out);
     readTileAnimation(m, out);
+    readTextureMotion(m, out);
     readFloorTiles(m, out);
     readUnlit(m, name, out);
     readMaps(m, deprecated, out);
@@ -726,6 +914,7 @@ int SceneBuilder::material(const std::string& name, bool hair, std::string_view 
         readCelShade(m, out);
     }
     readLayer(m, out);
+    readObjectWater(m, out);
     // The game tells the other materials snow stays off by their names. The partly underwater ones have
     // a definition of their own that draws no snow, on lots too.
     const auto named = [&](const char* part) { return name.find(part) != std::string::npos; };

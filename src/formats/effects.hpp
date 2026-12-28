@@ -45,13 +45,19 @@ struct Curve {
     float at(float t) const;
 };
 
-// Moves the camera while it plays. `curves` are the block's nine curves in file order. Curve 5
-// is the yaw offset in degrees, curves 7 and 8 the near and far clip. The rest are not known yet.
+// Moves the camera while it plays. `curves` are the block's nine curves in file order, over its length:
+// 0 and 1 the amount and frequency of a shake, 2 to 4 its turns about z, y and x in full turns (flag 0x10),
+// 5 the yaw offset in degrees (0x40), 6 the field of view in full turns, 7 and 8 the near and far clip
+// (all three with 0x20). An empty curve leaves the view's own value.
 struct CameraBlock {
     static constexpr std::uint32_t kHoldsView = 0x10000;  // keeps a picture of the view as it starts, for a screen block to show
+    static constexpr std::uint32_t kHoldsLastView = 0x20000;  // keeps a picture of its last view as it stops
     std::uint32_t flags = 0;
     float length = 0;  // seconds
     std::array<Curve, 9> curves;
+    enum class Shake : std::uint8_t { Random, Sine, Unknown };
+    Shake shake = Shake::Random;
+    float shakeAspect = 1;  // divides the shake across the screen and multiplies the one up and down
     std::string name;
 };
 
@@ -117,6 +123,7 @@ struct ParticleBlock {
     static constexpr std::uint64_t kBursts = 0x1;     // emits `count` particles every `interval`
     static constexpr std::uint64_t kHoldCount = 0x2;  // keeps `count` particles alive, replacing the dead
     static constexpr std::uint64_t kModel = 0x400000;  // `texture` names a shape to draw instead of a sprite
+    static constexpr std::uint64_t kMaterial = 0x200000;  // `texture` names a material for the sprite instead of a texture
     static constexpr std::uint64_t kAcceptsPicture = 0x1000000;  // a script can give it another texture, as balloons do
     static constexpr std::uint64_t kSustain = 0x4;     // holds its last cycle after `burstLimit`, instead of stopping
     static constexpr std::uint64_t kHeadStart = 0x20;  // starts half its stretched length ahead, so its tail is at the emitter
@@ -134,6 +141,7 @@ struct ParticleBlock {
     static constexpr std::uint64_t kAttractor = 0x4000000;    // `attractors` pull on the particles
     static constexpr std::uint64_t kOldAttractorPoint = 0x8000000;  // in an old file, its one attractor has a point
     static constexpr std::uint64_t kScaleExisting = 0x10000000;  // size messages also reach live particles
+    static constexpr std::uint64_t kRestartsPassedOn = 0x20000000;  // particles a part passes on to this one are made anew
     static constexpr std::uint64_t kCycleKill = 0x40000000;   // each new cycle kills the live particles
     static constexpr std::uint64_t kDirectLayer = 0x80000000;  // `layer` is the material's layer as it stands
     static constexpr std::uint64_t kAspectAfterTurn = 0x100000000;  // the aspect narrows the turned sprite
@@ -273,6 +281,7 @@ struct MetaParticleBlock {
     static constexpr std::uint64_t kOldAttractorPoint = 0x10000000;  // in an old file, its one attractor has a point
     static constexpr std::uint64_t kPulledAlongPath = 0x20000000;  // particles are drawn along `path`, and forces still move them
     static constexpr std::uint64_t kFollowsPath = 0x40000000;    // particles fly along `path` instead of by speed and forces
+    static constexpr std::uint64_t kRestartsPassedOn = 0x100000000;  // particles a part passes on to this one are made anew
 
     // A pull that wanders a particle about: every `retime` seconds (picked from the range) it
     // picks a new strength from `speed` and turns its heading by up to `turn` of a full turn,
@@ -397,6 +406,9 @@ struct ModelBlock {
 // the game's state matches `state` under `stateMask`.
 struct Component {
     static constexpr std::uint32_t kIgnoreLength = 0x1;  // the effect can finish while this part still plays
+    // Particle systems with kStage in a row are the stages of one: at the end of its life a particle goes on to the next.
+    static constexpr std::uint32_t kStage = 0x2;
+    static constexpr std::uint32_t kLastStage = 0x4;     // with kStage, no part follows this one
     static constexpr std::uint32_t kStateList = 0x8;     // one of a run of blocks that one part switches between
     static constexpr std::uint32_t kEndsStateList = 0x10;
     static constexpr std::uint32_t kIgnoreParams = 0x20;  // the effect's alpha and colour don't reach this part
@@ -442,8 +454,7 @@ struct VisualEffect {
     std::vector<Component> components;
 };
 
-// A cutscene's fade from one view to the next: the view as it starts is held, and shows over the new
-// one by the strength's curve over its length.
+// The old view is held and shows over the new one by the strength's curve.
 struct CrossFade {
     Curve strength;
     float length = 0, delay = 0;  // seconds

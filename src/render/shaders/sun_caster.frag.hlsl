@@ -11,7 +11,7 @@ COMBINED SamplerState maskSampler : register(s1, space2);
 cbuffer Caster : register(b0, space3) {
     float4 uvTile;  // the texture coordinates times xy plus zw
     float4 cut;     // x: the least alpha drawn (0 for all), y: 1 with a texture, z: the material's alpha, w: 1 to let light through see-through hair
-    float4 mask;    // x: 1 when a wall mask cuts it, y: 1 when the mask runs the other way along u
+    float4 mask;    // x: 1 when a wall mask cuts it, y: 1 when the mask runs the other way along u, zw: how much of v is added to u and of u to v
 };
 
 struct Input {
@@ -23,7 +23,7 @@ struct Input {
 };
 
 void main(Input input) {
-    const float2 uv = input.uv * uvTile.xy + uvTile.zw;
+    const float2 uv = input.uv * uvTile.xy + input.uv.yx * mask.zw + uvTile.zw;
     if (mask.x > 0.5 && maskTexture.Sample(maskSampler, float2(mask.y > 0.5 ? 1 - uv.x : uv.x, uv.y)).a < 0.5) {
         discard;
     }

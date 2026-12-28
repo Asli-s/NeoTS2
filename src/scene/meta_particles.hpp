@@ -45,6 +45,10 @@ public:
     // the block's lowest speed. An empty list gives the block's own path back.
     void setPath(std::span<const std::array<float, 3>> points);
 
+    // Particles already alive keep their effects. `block` must outlive the emitter.
+    void setBlock(const effects::MetaParticleBlock& block);
+    void setNext(const std::shared_ptr<MetaParticleEmitter>& next);
+
     // Hides or shows the effects of its particles, those it makes later too.
     void setHidden(bool hidden);
 
@@ -83,10 +87,15 @@ private:
     std::array<float, 3> fromWorld(const std::array<float, 3>& at) const;
     std::array<float, 3> turnToWorld(const std::array<float, 3>& direction) const;
     std::array<float, 3> turnFromWorld(const std::array<float, 3>& direction) const;
-    const std::vector<effects::PathPoint>& path() const { return path_.empty() ? block_.path : path_; }
+    const std::vector<effects::PathPoint>& path() const { return path_.empty() ? block_->path : path_; }
     bool followPath(Particle& particle) const;
     void finish(Particle& particle);
+    bool passOn(Particle& particle);
+    void playNextEffect(Particle& particle, const std::string& name);
+    void stopNext(bool hard);
     void playAt(const std::string& effect, const std::array<float, 3>& position);
+    void findTerrainEffect();
+    void playTerrainEffect(const std::array<float, 3>& ground);
     void emit(float seconds);
     void hold(float seconds);
     void burst(float seconds);
@@ -95,7 +104,9 @@ private:
     void alignAlongFlight(Particle& particle, std::array<float, 9>& rotation) const;
     void moveEffects();
 
-    const effects::MetaParticleBlock& block_;
+    const effects::MetaParticleBlock* block_;
+    std::weak_ptr<MetaParticleEmitter> next_;
+    bool fed_ = false;
     EffectPlayer& player_;
     int nesting_;
     bool playable_ = false;
@@ -120,10 +131,12 @@ private:
     std::string picture_;
     int firstFrame_ = -1;
     std::vector<effects::PathPoint> path_;
+    std::string terrainEffect_;
     bool running_ = false;
     bool stopping_ = false;
     bool hardStopped_ = false;
     bool prewarmNext_ = false;
+    bool startedPrewarmed_ = false;
     bool hidden_ = false;
 };
 

@@ -279,7 +279,7 @@ private:
     void drawList(const Frame& f, std::span<const Draw> list, int blend, std::span<const DrawUniforms> ready = {}, bool overDepth = false,
                   std::span<const RepeatedDraw> repeated = {});
     // The blended surfaces and the particles together, by layer.
-    void drawBlended(const Frame& f, const std::vector<Draw>& blended);
+    void drawBlended(const Frame& f, std::span<const Draw> all);
     void drawParticles(const Frame& f, const ParticleBatch& batch);
     void uploadParticleVertices(SDL_GPUCommandBuffer* cmd);
     // A mirror image's colour and depth textures, the size of the screen as the game's are.

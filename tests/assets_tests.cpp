@@ -260,6 +260,41 @@ void neighborhoodBuildingMaterialsShowByDayOrNight() {
     std::filesystem::remove_all(root);
 }
 
+void movingTexturesAndObjectWaterAreRead() {
+    auto resources = testres::squareModel("plain");
+    const std::vector<std::uint8_t> pixels(16, 255);
+    resources.push_back({testres::keyOf(testres::kTxtr, "belt_txtr"), testres::texture("belt_txtr", 2, 2, pixels)});
+    const auto add = [&](const std::string& name, const std::string& type, std::vector<std::pair<std::string, std::string>> properties) {
+        properties.insert(properties.begin(), {{"stdMatBaseTextureName", "belt"}, {"stdMatBaseTextureEnabled", "true"}});
+        resources.push_back({testres::keyOf(testres::kTxmt, name + "_txmt"), testres::material(name + "_txmt", type, properties)});
+    };
+    const std::string tf = "stdMatTextureCoordTfAnim";
+    add("treads", "StandardMaterial",
+        {{"stdMatTextureCoordAnimMode", "transform"}, {tf + "TransSpeed", "12"}, {tf + "TransStart", "0,1"}, {tf + "TransEnd", "0,0"}, {tf + "TransWaveform", "sawtooth"},
+         {tf + "ScaleStartEnd", "0,3"}});
+    add("still", "StandardMaterial", {{"stdMatTextureCoordAnimMode", "transform"}, {tf + "TransSpeed", "0"}, {tf + "RotSpeed", "nan"}});
+    add("off", "StandardMaterial", {{tf + "TransSpeed", "12"}});
+    add("bath", "WaterAnimatingTextures", {{"stdMatAlphaBlendMode", "none"}, {"stdMatLayer", "1"}, {"stdMatAlphaMultiplier", "0.5"}});
+    const auto root = testres::gameFolder("neots2-moving-texture-test", resources);
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        const auto read = [&](const std::string& name) { return builder.scene().materials.at(static_cast<std::size_t>(builder.material(name))); };
+        const auto treads = read("treads").textureMotion;
+        using Wave = ts2::scene::TextureMotion::Wave;
+        CHECK(treads.has_value());
+        if (treads) {
+            CHECK(treads->slide.speed == 12 && treads->slide.wave == Wave::Sawtooth && treads->slide.from[1] == 1 && treads->slide.to[1] == 0);
+            CHECK(treads->turn.speed == 0 && treads->turn.wave == Wave::Triangle && treads->turn.to[0] == 1);
+            CHECK(treads->scale.from[0] == 0.001f && treads->scale.to[1] == 3 && treads->origin[0] == 0.5f);
+        }
+        CHECK(!read("still").textureMotion && !read("off").textureMotion);
+        const auto bath = read("bath");
+        CHECK(bath.alpha == ts2::scene::AlphaMode::Blend && bath.layer == 6 && bath.color[3] == 1);
+    }
+    std::filesystem::remove_all(root);
+}
+
 void wallsReadTheirLightFromTheFloorUp() {
     auto resources = testres::squareModel("mod");
     resources.push_back({testres::keyOf(testres::kTxmt, "brick_txmt"), testres::material("brick_txmt", "StandardMaterial", {})});
@@ -4491,6 +4526,7 @@ std::vector<Test> assetTests() {
         {"models are built from their resources", modelsAreBuiltFromTheirResources},
         {"models keep their morphs", modelsKeepTheirMorphs},
         {"diagonal walls follow the ground at their middle", diagonalWallsFollowTheGroundAtTheirMiddle},
+        {"moving textures and object water are read", movingTexturesAndObjectWaterAreRead},
         {"walls read their light from the floor up", wallsReadTheirLightFromTheFloorUp},
         {"models with missing parts are handled", modelsWithMissingPartsAreHandled},
         {"saved joints move the model", savedJointsMoveTheModel},

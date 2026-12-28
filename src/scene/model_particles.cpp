@@ -97,6 +97,10 @@ Quat ownTurn(const Block& b, const Particle& p, float t) {
     }
 }
 
+float particleSize(const effects::ParticleBlock& b, const ParticleEmitter& emitter, const EmitterPlace& parent, const Particle& p, float t) {
+    return std::clamp(b.size.at(t) * emitter.liveSize() * p.size * parent.scale, -1.0f, 1.0f);
+}
+
 } // namespace
 
 Transform modelParticlePlace(const effects::ParticleBlock& b, const ParticleEmitter& emitter, const EmitterPlace& parent, const Particle& p, bool takesScale) {
@@ -107,7 +111,7 @@ Transform modelParticlePlace(const effects::ParticleBlock& b, const ParticleEmit
         at[row] = (r[row * 3] * p.position[0] + r[row * 3 + 1] * p.position[1] + r[row * 3 + 2] * p.position[2]) * parent.scale + parent.position[row];
     }
     const Transform own = Transform::of({0, 0, 0}, ownTurn(b, p, t));
-    const float size = takesScale ? std::clamp(b.size.at(t) * emitter.liveSize() * p.size * parent.scale, -1.0f, 1.0f) : 1.0f;
+    const float size = takesScale ? particleSize(b, emitter, parent, p, t) : 1.0f;
     Transform place;
     for (std::size_t row = 0; row < 3; ++row) {
         for (std::size_t column = 0; column < 3; ++column) {

@@ -91,6 +91,34 @@ std::optional<fs::path> globalLot(const fs::path& installRoot, std::string_view 
     return std::nullopt;
 }
 
+std::optional<effects::File> joinEffects(ResourceIndex& index) {
+    struct Read {
+        std::uint32_t instance = 0;
+        effects::File file;
+    };
+    std::vector<Read> files;
+    for (const auto& resource : index.resources()) {
+        if (resource.entry.key.type != effects::kEffectsType) {
+            continue;
+        }
+        try {
+            files.push_back({resource.entry.key.instance, effects::parse(index.read(resource))});
+        } catch (const std::exception& ex) {
+            diag::warnOnce("effects: " + diag::utf8(index.packagePath(resource.package)) + " can't be read and is passed over: " + ex.what());
+        }
+    }
+    std::stable_sort(files.begin(), files.end(), [](const Read& a, const Read& b) { return a.instance < b.instance; });
+    std::optional<effects::File> joined;
+    for (auto& read : files) {
+        if (joined) {
+            effects::merge(*joined, std::move(read.file));
+        } else {
+            joined = std::move(read.file);
+        }
+    }
+    return joined;
+}
+
 EffectsFiles::EffectsFiles(const fs::path& installRoot) {
     const auto folders = resFolders(installRoot);
     for (auto res = folders.rbegin(); res != folders.rend(); ++res) {
@@ -106,11 +134,14 @@ const effects::File* EffectsFiles::all() {
     }
     read_ = true;
     const auto start = std::chrono::steady_clock::now();
-    struct Read {
-        std::uint32_t instance = 0;
-        effects::File file;
+    ResourceIndex index;
+    const auto add = [&](const fs::path& path, std::optional<std::uint32_t> localGroup) {
+        try {
+            index.addPackage(path, localGroup);
+        } catch (const std::exception& ex) {
+            diag::warnOnce("effects: " + diag::utf8(path) + " can't be read and is passed over: " + ex.what());
+        }
     };
-    std::vector<Read> files;
     for (const auto& path : paths_) {
         try {
             dbpf::Package package(path);
@@ -123,17 +154,14 @@ const effects::File* EffectsFiles::all() {
             diag::warnOnce("effects: " + path.string() + " can't be read and is passed over: " + ex.what());
         }
     }
-    std::stable_sort(files.begin(), files.end(), [](const Read& a, const Read& b) { return a.instance < b.instance; });
-    for (auto& read : files) {
-        if (joined_) {
-            effects::merge(*joined_, std::move(read.file));
-        } else {
-            joined_ = std::move(read.file);
-        }
+    const auto downloads = downloadsWith(effects::kEffectsType);
+    for (const auto& path : downloads) {
+        add(path, packageNameGroup(path));
     }
+    joined_ = joinEffects(index);
     if (joined_) {
-        diag::info(std::format("effects: {} files, {} names, read in {:.0f} ms", files.size(), joined_->names.size(),
-                               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()));
+        diag::info(std::format("effects: {} files, {} from Downloads, {} names, read in {:.0f} ms", paths_.size() + downloads.size(), downloads.size(),
+                               joined_->names.size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()));
     }
     return joined_ ? &*joined_ : nullptr;
 }

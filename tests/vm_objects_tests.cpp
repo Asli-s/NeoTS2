@@ -2392,6 +2392,7 @@ void scriptsChangeTheEffectsALoadingLotOpensWith() {
     ts2::sim::changeSavedEffects(sim, {.what = Do::Start, .name = "sparkle", .bone = "head", .number = 3});
     ts2::sim::changeSavedEffects(sim, {.what = Do::Start, .name = "sparkle", .bone = "head", .number = 3, .keep = true});
     ts2::sim::changeSavedEffects(sim, {.what = Do::StartOnce, .name = "puff"});
+    ts2::sim::changeSavedEffects(sim, {.what = Do::SetState, .state = 1});
     CHECK(names() == "glow thought sparkle " && sim.savedEffects.back().keep == 1 && sim.savedEffects.back().number == 3);
     ts2::sim::changeSavedEffects(sim, {.what = Do::StopAll, .kind = 0});
     CHECK(names() == "glow sparkle ");
@@ -4877,6 +4878,11 @@ void effectStopStartAsksForEffects() {
     CHECK(asked.size() == 3);
     CHECK(asked[0].what == Do::StopAll && asked[0].kind == 2 && !asked[0].hard && asked[1].kind == 5);
     CHECK(asked[2].what == Do::StopAll && asked[2].kind == 0 && asked[2].hard);
+
+    asked.clear();
+    CHECK(run(effectStopStart(10, -1)) == Outcome::True);
+    CHECK(run(effectStopStart(13, -1)) == Outcome::True);
+    CHECK(asked.size() == 2 && asked[0].what == Do::SetState && asked[0].state == 0 && asked[1].state == 3 && asked[1].object == me);
 
     // These are errors: no name where one is needed, a name that isn't there and a slot that isn't there.
     asked.clear();

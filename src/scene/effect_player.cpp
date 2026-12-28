@@ -81,6 +81,28 @@ bool allowed(const Component& c, int detail, std::uint32_t state) {
     return detail >= c.lowestDetail && detail < c.detailEnd && (state & c.stateMask) == c.state;
 }
 
+struct LastStage {
+    std::shared_ptr<ParticleEmitter> emitter;
+    std::shared_ptr<MetaParticleEmitter> meta;
+
+    void add(const EffectPart& part) {
+        const std::uint32_t flags = part.component->flags;
+        if (part.child) {
+            return;
+        }
+        if (flags & Component::kStage) {
+            if (emitter && part.emitter) {
+                emitter->setNext(part.emitter);
+            } else if (meta && part.meta) {
+                meta->setNext(part.meta);
+            }
+        }
+        const bool continues = (flags & Component::kStage) && !(flags & Component::kLastStage);
+        emitter = continues ? part.emitter : nullptr;
+        meta = continues ? part.meta : nullptr;
+    }
+};
+
 } // namespace
 
 PlayingEffect::PlayingEffect(EffectPlayer& player, std::string name, const effects::VisualEffect* record, int nesting)
@@ -94,6 +116,11 @@ void PlayingEffect::start(bool prewarm) {
     }
     for (EffectPart& part : parts_) {
         part.start(prewarm);
+    }
+    if (!running_ && switched_ && player_) {
+        switchOwnParts(0);
+        switched_ = false;
+        state_ = -1;
     }
     running_ = true;
     stopping_ = false;
@@ -286,6 +313,32 @@ void PlayingEffect::setPath(std::vector<std::array<float, 3>> points) {
     path_ = std::move(points);
     for (EffectPart& part : parts_) {
         part.setPath(path_);
+    }
+}
+
+void PlayingEffect::setState(int state) {
+    if (!record_ || !player_ || state < 0 || (record_->flags & VisualEffect::kIgnoreParams)) {
+        return;
+    }
+    state_ = state;
+    switchParts(state);
+}
+
+void PlayingEffect::switchParts(int state) {
+    for (EffectPart& part : parts_) {
+        if (part.child && !(part.component->flags & Component::kIgnoreParams)) {
+            part.child->setState(state);
+        }
+    }
+    switchOwnParts(state);
+}
+
+void PlayingEffect::switchOwnParts(int state) {
+    for (EffectPart& part : parts_) {
+        if (!part.child && static_cast<std::size_t>(state) < part.states.size()) {
+            player_->switchPart(part, static_cast<std::size_t>(state));
+            switched_ = switched_ || state > 0;
+        }
     }
 }
 
@@ -695,12 +748,12 @@ void EffectPlayer::makePart(PlayingEffect& effect, const Component& c, bool forc
         if (static_cast<std::size_t>(c.index) >= file_.particles.size()) {
             return;
         }
-        part.emitter = std::make_unique<ParticleEmitter>(file_.particles[static_cast<std::size_t>(c.index)], randomBits());
+        part.emitter = std::make_shared<ParticleEmitter>(file_.particles[static_cast<std::size_t>(c.index)], randomBits());
     } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::MetaParticles)) {
         if (static_cast<std::size_t>(c.index) >= file_.metaParticles.size()) {
             return;
         }
-        part.meta = std::make_unique<MetaParticleEmitter>(file_.metaParticles[static_cast<std::size_t>(c.index)], *this, randomBits(), effect.nesting_);
+        part.meta = std::make_shared<MetaParticleEmitter>(file_.metaParticles[static_cast<std::size_t>(c.index)], *this, randomBits(), effect.nesting_);
         part.meta->setHidden(effect.hidden_);
     } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Sequence)) {
         if (static_cast<std::size_t>(c.index) >= file_.sequences.size()) {
@@ -738,6 +791,18 @@ void EffectPlayer::makePart(PlayingEffect& effect, const Component& c, bool forc
             return;
         }
         part.water = &block;
+    } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Camera) && c.index >= 0 && static_cast<std::size_t>(c.index) < file_.cameras.size() &&
+               EffectShake::shakes(file_.cameras[static_cast<std::size_t>(c.index)])) {
+        const effects::CameraBlock& block = file_.cameras[static_cast<std::size_t>(c.index)];
+        if (block.flags & ~effects::CameraBlock::kNoStop) {
+            diag::warnOnce("effects: a camera block only plays its shake (" + effect.name_ + ")");
+        }
+        part.shake = std::make_unique<EffectShake>(block);
+    } else if (movesView_ && c.type == static_cast<std::uint8_t>(effects::BlockType::Camera) && c.index >= 0 &&
+               static_cast<std::size_t>(c.index) < file_.cameras.size() && EffectCamera::playable(file_.cameras[static_cast<std::size_t>(c.index)])) {
+        part.camera = std::make_unique<EffectCamera>(file_.cameras[static_cast<std::size_t>(c.index)], views_);
+    } else if (auto fade = movesView_ ? file_.crossFade(*effect.record_, c) : std::nullopt) {
+        part.fade = std::move(fade);
     } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Decal) && c.index >= 0 && static_cast<std::size_t>(c.index) < file_.decals.size() &&
                unchanging(file_.decals[static_cast<std::size_t>(c.index)])) {
         part.decal = &file_.decals[static_cast<std::size_t>(c.index)];
@@ -792,7 +857,7 @@ void EffectPlayer::rebuild(PlayingEffect& effect, bool force, std::uint32_t chan
     const bool prewarm = (changedState & kPrewarmedState) != 0;
 
     // Parts no longer allowed stop. With a prewarm they go at once, otherwise they finish first.
-    std::erase_if(effect.parts_, [&](EffectPart& part) {
+    const std::size_t removed = std::erase_if(effect.parts_, [&](EffectPart& part) {
         if (!allowed(*part.component, detail_, state_)) {
             part.stop(prewarm);
             if (prewarm || !part.running()) {
@@ -811,6 +876,9 @@ void EffectPlayer::rebuild(PlayingEffect& effect, bool force, std::uint32_t chan
     std::uint16_t group = 0;
     std::uint32_t roll = 0, total = 0;
     bool inStateList = false;
+    std::size_t made = 0;
+    bool lastMade = false;
+    LastStage lastStage;
     const auto& components = effect.record_->components;
     for (std::size_t i = 0; i < components.size(); ++i) {
         const Component& c = components[i];
@@ -837,11 +905,38 @@ void EffectPlayer::rebuild(PlayingEffect& effect, bool force, std::uint32_t chan
             continue;
         }
         if (!inStateList) {
+            const std::size_t count = effect.parts_.size();
             makePart(effect, c, force, prewarm);
+            lastMade = effect.parts_.size() > count;
+            if (lastMade) {
+                ++made;
+                lastStage.add(effect.parts_.back());
+            } else if (c.type != 0) {
+                lastStage = {};
+            }
         }
         if ((c.flags & Component::kStateList) && !effect.parts_.empty()) {
+            if (lastMade) {
+                effect.parts_.back().states.push_back(&c);
+            }
             inStateList = !(c.flags & Component::kEndsStateList);
         }
+    }
+    if (effect.state_ >= 0 && (removed > 0 || made > 0)) {
+        effect.switchParts(effect.state_);
+    }
+}
+
+void EffectPlayer::switchPart(EffectPart& part, std::size_t state) const {
+    const Component& c = *part.states[state];
+    if (c.type != part.component->type || c.index < 0) {
+        return;
+    }
+    const auto index = static_cast<std::size_t>(c.index);
+    if (part.emitter && index < file_.particles.size()) {
+        part.emitter->setBlock(file_.particles[index]);
+    } else if (part.meta && index < file_.metaParticles.size()) {
+        part.meta->setBlock(file_.metaParticles[index]);
     }
 }
 
@@ -873,7 +968,7 @@ void EffectPlayer::updateParticles(EffectPart& part, float seconds, float alpha,
     scales.colour = colour;
     emitter.setScales(scales);
     emitter.update(seconds, conditions_);
-    const std::string& deathEffect = file_.particles[static_cast<std::size_t>(part.component->index)].deathEffect;
+    const std::string& deathEffect = emitter.block().deathEffect;
     const EmitterPlace parent = part.parent;
     const auto play = [&](const std::string& name, const std::array<float, 3>& where) {
         if (const auto effect = file_.knows(name) ? make(name, 0) : nullptr) {
@@ -892,6 +987,9 @@ void EffectPlayer::updateParticles(EffectPart& part, float seconds, float alpha,
 
 void EffectPlayer::update(float gameSeconds, float realSeconds) {
     splashes_.clear();
+    // BUGFIX: the original leaves the picture where the last move put it when a shake ends.
+    viewShift_ = {};
+    heldStrength_ = 0;
     if (const std::uint32_t changed = state_ ^ nextState_) {
         stateBefore_ = state_;
         state_ = nextState_;
@@ -947,7 +1045,7 @@ void EffectPlayer::forEachParticleSystem(const ParticleVisitor& visit) const {
         }
         for (const EffectPart& part : effect->parts_) {
             if (part.emitter) {
-                visit(file_.particles[static_cast<std::size_t>(part.component->index)], *part.emitter, part.parent);
+                visit(part.emitter->block(), *part.emitter, part.parent);
             }
         }
     }

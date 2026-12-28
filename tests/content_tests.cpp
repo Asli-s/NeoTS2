@@ -5,6 +5,7 @@
 #include "content/pencil_sketch.hpp"
 #include "content/awning_edit.hpp"
 #include "content/awnings.hpp"
+#include "content/cameras.hpp"
 #include "content/catalog_sort.hpp"
 #include "content/date_meter.hpp"
 #include "content/download_index.hpp"
@@ -823,6 +824,21 @@ void censorBlocksFollowTheirMaterial() {
     CHECK(drawsCensorBlocks("") == std::nullopt);
 }
 
+void materialScriptsDefineMaterials() {
+    ts2::content::ScriptMaterials made;
+    ts2::content::readScriptMaterials("materialDefinition \"Rock\"\r\n#   setDefinition Other\r\n   setDefinition StandardMaterial # as before\r\n"
+                                      "   addParam stdMatDiffCoef (0.8, 0.7, .5)\r\nend\r\naddParam stray 1\n"
+                                      "#<\nmaterialDefinition Hidden\nend\n#>\nmaterialDefinition $made\n setDefinition Null\nend\n",
+                                      made);
+    CHECK(made.size() == 1 && made.contains("rock"));
+    CHECK(made["rock"].type == "StandardMaterial" && made["rock"].properties.size() == 1);
+    CHECK(made["rock"].properties["stdMatDiffCoef"] == "0.8,0.7,.5");
+    ts2::content::readScriptMaterials("materialDefinition ROCK\n setDefinition Null", made);
+    CHECK(made["rock"].type == "Null" && made["rock"].properties.empty());
+    ts2::content::readScriptMaterials("materialDefinition", made);
+    CHECK(made.size() == 1);
+}
+
 void customContentInUseOnALot() {
     ts2::content::Lot lot;
     lot.floorPatterns[1] = {"000004d2", 1};
@@ -842,6 +858,64 @@ void customContentInUseOnALot() {
     lot.flatGrids[ts2::content::kFirstPaintMapInstance] = bare;
     lot.flatGrids[ts2::content::kFirstPaintMapInstance + 1] = laid;
     CHECK(!ts2::content::hasGroundPaint(lot, "gravel") && ts2::content::hasGroundPaint(lot, "clover"));
+}
+
+std::vector<std::uint8_t> effectsFile(const std::string& name, std::uint32_t flags) {
+    std::vector<std::uint8_t> out;
+    const auto put = [&](std::uint32_t v, int bytes) {
+        for (int i = 0; i < bytes; ++i) {
+            out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        }
+    };
+    const auto text = [&](const std::string& s) {
+        put(static_cast<std::uint32_t>(s.size()), 4);
+        out.insert(out.end(), s.begin(), s.end());
+    };
+    put(0, 2);
+    for (int type = 0; type < ts2::effects::kBlockTypes; ++type) {
+        put(0, 4);
+    }
+    put(3, 2);
+    put(1, 4);
+    put(flags, 4);
+    put(1, 2);
+    for (int i = 0; i < 6; ++i) {
+        put(0, 4);
+    }
+    text(name);
+    put(0, 4);
+    text("end");
+    put(0xFFFFFFFF, 4);
+    return out;
+}
+
+void effectsJoinWithDownloads() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-effects-test-" + std::to_string(std::random_device{}()));
+    fs::create_directories(root);
+    const auto save = [&](const char* name, const std::vector<std::uint8_t>& bytes) {
+        std::ofstream(root / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        return root / name;
+    };
+    constexpr std::uint32_t kType = ts2::effects::kEffectsType, kGroup = 0xEA5118B1;
+    const fs::path high = save("a.package", testres::package({{{kType, kGroup, 9, 0}, effectsFile("glow", 9)}}));
+    const fs::path low = save("b.package", testres::package({{{kType, kGroup, 4, 0}, effectsFile("Glow", 4)}, {{kType, kGroup, 5, 0}, {1, 2, 3}}}));
+    const fs::path first = save("c.package", testres::package({{{kType, 7, 1, 0}, effectsFile("spark", 1)}}));
+    const fs::path replacing = save("d.package", testres::package({{{kType, 7, 1, 0}, effectsFile("smoke", 2)}}));
+    ts2::content::useDownloads({high, low, first, replacing});
+    ts2::content::EffectsFiles files(root);
+    const auto* joined = files.all();
+    CHECK(joined != nullptr);
+    if (joined != nullptr) {
+        const auto* glow = joined->find("glow");
+        CHECK(glow != nullptr && glow->flags == 9);
+        CHECK(!joined->knows("spark") && joined->knows("smoke"));
+    }
+    ts2::content::useDownloads({});
+    ts2::content::EffectsFiles none(root);
+    CHECK(none.all() == nullptr);
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
 }
 
 void downloadedColoursListAndDelete() {
@@ -5097,6 +5171,7 @@ std::vector<Test> contentTests() {
         {"Catalog bundles win over object packages", catalogBundlesWinOverObjectPackages},
         {"Downloads load in the game's order", downloadsLoadInTheGamesOrder},
         {"custom content in use on a lot is found", customContentInUseOnALot},
+        {"material scripts define materials", materialScriptsDefineMaterials},
         {"downloaded colours are listed and can be deleted", downloadedColoursListAndDelete},
         {"a colour is listed once whatever its family", coloursAreListedOnceWhateverTheirFamily},
         {"Censor blocks follow their material", censorBlocksFollowTheirMaterial},
@@ -5175,5 +5250,7 @@ std::vector<Test> contentTests() {
         {"a lot's pictures are taken from its front", aLotsPicturesAreTakenFromItsFront},
         {"camera files follow their includes", cameraFilesFollowTheirIncludes},
         {"a date's score fills its meter", aDatesScoreFillsItsMeter},
+        {"effects join with downloads", effectsJoinWithDownloads},
+        {"game files are found in any case", gameFilesAreFoundInAnyCase},
     };
 }

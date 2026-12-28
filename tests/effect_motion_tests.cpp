@@ -6,11 +6,15 @@
 #include "scene/effect_terrain.hpp"
 #include "scene/scene.hpp"
 #include "scene/model_particles.hpp"
+#include "scene/object_effects.hpp"
 #include "scene/particle_quads.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -527,6 +531,48 @@ void testEffectSounds() {
     CHECK(log.said.size() == 5 && log.said.back() == "cut 2");
 }
 
+void aMaterialDrawsTheSpritesThatNameIt() {
+    using Block = effects::ParticleBlock;
+    effects::File file;
+    Block block = oneFlying<Particles>(Block::kMaterial, {0, 0, 1}, 0);
+    block.texture = "smoke";
+    block.layer = 3;
+    block.atlasColumns = 4;
+    file.particles.push_back(block);
+    addEffect(file, "puff", effectOf(effects::BlockType::Particles));
+    scene::EffectPlayer player{file, 1};
+    player.setDetail(1);
+    auto effect = player.create("puff");
+    effect->start(false);
+    player.update(0.1f, 0.1f);
+    std::vector<scene::ParticleVertex> vertices;
+    std::vector<ts2::render::ParticleBatch> batches;
+    const auto imageOf = [](const std::string&) { return 5; };
+    scene::appendEffectSprites(player, {}, imageOf, {}, vertices, batches);
+    CHECK(batches.empty());
+    const auto smoke = [](const std::string& name) {
+        return name == "smoke" ? std::optional(scene::SpriteMaterial{7, {1, 0.6f, 0.4f, 0.1f}, true, 287}) : std::nullopt;
+    };
+    scene::appendEffectSprites(player, {}, imageOf, smoke, vertices, batches);
+    CHECK(batches.size() == 1 && batches[0].image == 7 && batches[0].draw == Block::Additive && batches[0].layer == 287);
+    CHECK(!vertices.empty() && (vertices[0].colour == std::array<std::uint8_t, 4>{255, 153, 102, 26}));
+    const auto wide = std::ranges::max_element(vertices, {}, [](const scene::ParticleVertex& v) { return v.uv[0]; });
+    CHECK(wide != vertices.end() && wide->uv[0] == 1);
+}
+
+void birdsParticlesBeatTheirWings() {
+    effects::ParticleBlock block = oneFlying<Particles>(Particles::kModel, {0, 0, 1}, 0);
+    block.size.values = {0.3f};
+    block.alpha.values = {0.5f};
+    block.colours = {{1, 0.7f, 1}};
+    scene::ParticleEmitter emitter(block, 1);
+    scene::Particle p;
+    p.life = 1;
+    const auto beat = scene::instanceColour({.scale = false, .colour = false, .wings = true}, block, emitter, {}, p);
+    CHECK(beat && std::abs((*beat)[0] - 0.3f) < 1e-5f && std::abs((*beat)[1] - 0.7f) < 1e-5f && std::abs((*beat)[3] - 0.5f) < 1e-5f);
+    CHECK(!scene::instanceColour({}, block, emitter, {}, p));
+}
+
 void testEffectSoundsWaitAndResume() {
     effects::File file;
     file.sounds.push_back({9, 0, 1.0f});
@@ -574,6 +620,407 @@ void testEffectSoundLength() {
     CHECK(silent.effectCount() == 0);
 }
 
+effects::VisualEffect partsOf(effects::BlockType type, const std::vector<std::uint32_t>& flags) {
+    effects::VisualEffect out;
+    for (const std::uint32_t f : flags) {
+        effects::Component part = effectOf(type).components.front();
+        part.index = static_cast<std::int32_t>(out.components.size());
+        part.flags = f;
+        out.components.push_back(part);
+    }
+    return out;
+}
+
+template <typename Block>
+Block stage(float life, float speed) {
+    Block b = oneFlying<Block>(0, {0, 0, 1}, speed);
+    b.flags = Block::kBursts;
+    b.burstLimit = 1;
+    b.life = {life, life};
+    return b;
+}
+
+using Component = effects::Component;
+
+struct Shown {
+    std::size_t emitters = 0;
+    std::vector<std::pair<const Particles*, scene::Particle>> particles;
+
+    explicit Shown(const scene::EffectPlayer& player) {
+        player.forEachParticleSystem([&](const Particles& block, const scene::ParticleEmitter& emitter, const scene::EmitterPlace&) {
+            ++emitters;
+            for (const auto& p : emitter.particles()) {
+                particles.emplace_back(&block, p);
+            }
+        });
+    }
+};
+
+void particlesGoOnInTheNextStage() {
+    effects::File file;
+    file.particles = {stage<Particles>(1, 2), stage<Particles>(3, 50), stage<Particles>(1, 50)};
+    addEffect(file, "stages", partsOf(effects::BlockType::Particles, {Component::kStage, Component::kStage, Component::kStage}));
+    scene::EffectPlayer player{file, 1};
+    player.setDetail(1);
+    const auto effect = player.create("stages");
+    effect->start(false);
+    player.update(0.5f, 0.5f);
+    CHECK(Shown(player).particles.size() == 1);
+    const float before = Shown(player).particles[0].second.position[2];
+    player.update(0.75f, 0.75f);
+    const Shown second(player);
+    CHECK(second.particles.size() == 1);
+    if (!second.particles.empty()) {
+        const auto& [block, p] = second.particles[0];
+        CHECK(block == &file.particles[1] && near(p.life, 3) && near(p.age, 0.75f));
+        CHECK(near(p.velocity[2], 2) && near(p.position[2], before + 1.5f));
+    }
+    for (int i = 0; i < 6; ++i) {
+        player.update(0.4f, 0.4f);
+    }
+    const Shown third(player);
+    CHECK(third.particles.size() == 1 && third.particles[0].first == &file.particles[2]);
+    player.update(0.1f, 0.1f);
+    CHECK(effect->running());
+    for (int i = 0; i < 4; ++i) {
+        player.update(1, 1);
+    }
+    CHECK(Shown(player).particles.empty() && !effect->running());
+}
+
+void aLastStageEndsTheRow() {
+    effects::File file;
+    file.particles = {stage<Particles>(10, 0), stage<Particles>(10, 0), stage<Particles>(10, 0)};
+    addEffect(file, "rows", partsOf(effects::BlockType::Particles, {Component::kStage, Component::kStage | Component::kLastStage, Component::kStage}));
+    addEffect(file, "apart", partsOf(effects::BlockType::Particles, {Component::kStage, 0, Component::kStage}));
+    scene::EffectPlayer player{file, 1};
+    player.setDetail(1);
+    auto rows = player.create("rows");
+    rows->start(false);
+    player.update(0.1f, 0.1f);
+    CHECK(Shown(player).particles.size() == 2);
+    rows->stop(true);
+    rows.reset();
+    player.update(0.1f, 0.1f);
+    player.create("apart")->start(false);
+    player.update(0.1f, 0.1f);
+    CHECK(Shown(player).particles.size() == 3);
+}
+
+void aNewCycleSendsParticlesOn() {
+    effects::File file;
+    Particles first = stage<Particles>(100, 0);
+    first.flags |= Particles::kCycleKill;
+    first.burstLimit = 0;
+    file.particles = {first, stage<Particles>(100, 0)};
+    file.particles[1].flags |= Particles::kRestartsPassedOn;
+    file.particles[1].spawnLow = file.particles[1].spawnHigh = {7, 0, 0};
+    addEffect(file, "cycles", partsOf(effects::BlockType::Particles, {Component::kStage, Component::kStage}));
+    scene::EffectPlayer player{file, 1};
+    player.setDetail(1);
+    player.create("cycles")->start(false);
+    player.update(0.5f, 0.5f);
+    player.update(1, 1);
+    const Shown shown(player);
+    CHECK(shown.particles.size() == 2 && near(shown.particles[1].second.position[0], 7) && near(shown.particles[0].second.position[0], 0));
+}
+
+void metaParticlesGoOnInTheNextStage() {
+    effects::File file;
+    file.models = {{"red", 1, {1, 1, 1}, 1}, {"green", 1, {1, 1, 1}, 1}, {"blue", 1, {1, 1, 1}, 1}};
+    const std::array<const char*, 3> names{"red", "green", "green_slave"};
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        effects::VisualEffect model = effectOf(effects::BlockType::Model);
+        model.components[0].index = static_cast<std::int32_t>(i);
+        addEffect(file, names[i], model);
+    }
+    file.metaParticles = {stage<Meta>(1, 1), stage<Meta>(1, 50), stage<Meta>(1, 50)};
+    file.metaParticles[0].effect = file.metaParticles[1].effect = "red";
+    file.metaParticles[2].effect = "green";
+    addEffect(file, "stages", partsOf(effects::BlockType::MetaParticles, {Component::kStage, Component::kStage, Component::kStage}));
+    scene::EffectPlayer player{file, 1};
+    player.setDetail(1);
+    const auto effect = player.create("stages");
+    effect->start(false);
+    const auto shown = [&] {
+        std::vector<std::pair<std::string, float>> out;
+        player.forEachModel([&](const effects::ModelBlock& m, const scene::EmitterPlace& p, const std::array<float, 4>&) { out.emplace_back(m.model, p.position[2]); });
+        return out;
+    };
+    player.update(0.5f, 0.5f);
+    CHECK(shown().size() == 1 && shown()[0].first == "red");
+    player.update(0.75f, 0.75f);
+    CHECK(shown().size() == 1 && shown()[0].first == "red" && near(shown()[0].second, 1.25f, 0.01f));
+    player.update(0.5f, 0.5f);
+    CHECK(shown().size() == 1 && shown()[0].first == "blue" && near(shown()[0].second, 1.75f, 0.01f));
+    CHECK(effect->running());
+    for (int i = 0; i < 4; ++i) {
+        player.update(1, 1);
+    }
+    CHECK(shown().empty() && !effect->running());
+}
+
+void aStoppedStageStopsTheNext() {
+    effects::File file;
+    Particles first = oneFlying<Particles>(0, {0, 0, 1}, 0);
+    first.life = {1, 1};
+    file.particles = {first, stage<Particles>(1, 0)};
+    addEffect(file, "held", partsOf(effects::BlockType::Particles, {Component::kStage, Component::kStage}));
+    scene::EffectPlayer player{file, 1};
+    player.setDetail(1);
+    const auto effect = player.create("held");
+    effect->start(false);
+    player.update(0.6f, 0.6f);
+    player.update(0.6f, 0.6f);
+    CHECK(Shown(player).particles.size() == 2);
+    effect->stop(false);
+    player.update(0.6f, 0.6f);
+    CHECK(effect->running() && Shown(player).particles.size() == 1);
+    for (int i = 0; i < 4; ++i) {
+        player.update(0.6f, 0.6f);
+    }
+    CHECK(!effect->running());
+}
+
+void effectsSwitchTheirState() {
+    effects::File file;
+    for (int i = 0; i < 4; ++i) {
+        file.particles.push_back(oneFlying<Particles>(0, {0, 0, 1}, 0));
+    }
+    effects::VisualEffect fish = partsOf(effects::BlockType::Particles, {Component::kStateList, Component::kStateList, Component::kStateList | Component::kEndsStateList, 0});
+    addEffect(file, "fish", fish);
+    effects::VisualEffect deaf = fish;
+    deaf.flags = effects::VisualEffect::kIgnoreParams;
+    addEffect(file, "deaf", deaf);
+    effects::VisualEffect tank = effectOf(effects::BlockType::Particles);
+    tank.components[0].type = 0;
+    tank.components[0].name = "fish";
+    addEffect(file, "tank", tank);
+
+    using scene::ObjectEffects;
+    ObjectEffects::Where where;
+    where.state = ObjectEffects::Where::State::Here;
+    const auto placeOf = [&](std::int16_t, const std::string&) { return where; };
+    for (const char* name : {"fish", "deaf", "tank"}) {
+        scene::EffectPlayer player{file, 1};
+        player.setDetail(1);
+        ObjectEffects objects(player);
+        objects.start(5, name, "", 0, ObjectEffects::Primitive, true, false, placeOf);
+        const auto plays = [&](std::size_t block) {
+            const Shown shown(player);
+            return shown.emitters == 2 && shown.particles.size() == 2 && shown.particles[0].first == &file.particles[block] && shown.particles[1].first == &file.particles[3];
+        };
+        const bool listens = std::string(name) != "deaf";
+        player.update(0.1f, 0.1f);
+        CHECK(plays(0));
+        objects.setState(6, 2);
+        CHECK(plays(0));
+        objects.setState(5, 2);
+        CHECK(plays(listens ? 2 : 0));
+        objects.setState(5, 3);
+        CHECK(plays(listens ? 2 : 0));
+        objects.setState(5, 1);
+        CHECK(plays(listens ? 1 : 0));
+        objects.setState(5, 0);
+        CHECK(plays(0));
+    }
+
+    scene::EffectPlayer player{file, 1};
+    player.setDetail(1);
+    const auto effect = player.create("fish");
+    effect->start(false);
+    effect->setState(1);
+    player.update(0.1f, 0.1f);
+    effect->start(false);
+    CHECK(Shown(player).particles[0].first == &file.particles[1]);
+    effect->stop(true);
+    effect->start(false);
+    player.update(0.1f, 0.1f);
+    CHECK(Shown(player).particles[0].first == &file.particles[0]);
+
+    file.particles[1].delay = {1, 1};
+    effect->setState(1);
+    effect->stop(true);
+    effect->start(false);
+    player.update(0.5f, 0.5f);
+    CHECK((Shown(player).particles.size() == 1));
+    player.update(0.6f, 0.6f);
+    CHECK((Shown(player).particles.size() == 2 && Shown(player).particles[0].first == &file.particles[0]));
+}
+
+void metaParticlesPlayWhereTheyMeetTheGround() {
+    const scene::EffectTerrain level = slope(0);
+    const auto splashes = [&](std::uint64_t flags, float bounce) {
+        effects::File file;
+        file.models = {{"boat_cres", 1, {1, 1, 1}, 1}, {"splash_cres", 1, {1, 1, 1}, 1}};
+        addEffect(file, "boat", effectOf(effects::BlockType::Model));
+        auto splash = effectOf(effects::BlockType::Model);
+        splash.components[0].index = 1;
+        addEffect(file, "boat_terrain", splash);
+        Meta b = oneFlying<Meta>(0x40 | flags, {0, 0, -1}, 4);
+        b.spawnLow = b.spawnHigh = {10, 10, 2};
+        b.terrain[0] = bounce;
+        b.effect = "boat";
+        file.metaParticles.push_back(b);
+        addEffect(file, "fleet", effectOf(effects::BlockType::MetaParticles));
+        scene::EffectPlayer player(file, 3);
+        scene::EffectConditions conditions;
+        conditions.terrain = &level;
+        player.setConditions(conditions);
+        player.setDetail(1);
+        const auto effect = player.create("fleet");
+        effect->start(false);
+        for (int i = 0; i < 30; ++i) {
+            player.update(1.0f / 30, 1.0f / 30);
+        }
+        int found = 0;
+        player.forEachModel([&](const effects::ModelBlock& m, const scene::EmitterPlace& at, const std::array<float, 4>&) {
+            if (m.model == "splash_cres") {
+                ++found;
+                CHECK(near(at.position, {10, 10, 0}));
+            }
+        });
+        return found;
+    };
+    CHECK(splashes(0, 0.5f) == 1);
+    CHECK(splashes(0, 0) == 0);
+    CHECK(splashes(0x400, 0.5f) == 0);
+}
+
+void cameraBlocksMoveTheView() {
+    using Block = effects::CameraBlock;
+    const auto constant = [](float value) { return effects::Curve{{value}}; };
+    effects::File file;
+    Block flying;
+    flying.length = 2;
+    flying.flags = Block::kMoves | Block::kTurns | Block::kLens | Block::kNoStop | Block::kHoldsView | Block::kHoldsLastView;
+    flying.curves[2] = constant(-0.1322f);
+    flying.curves[3] = constant(0.11f);
+    flying.curves[4] = constant(0);
+    flying.curves[6] = {{0.1756f, 0.1256f}};
+    flying.curves[7] = constant(20);
+    flying.curves[8] = constant(0);
+    Block next = flying;
+    next.length = 1;
+    next.flags = Block::kMoves | Block::kOwnTurn | Block::kHeadingOnly;
+    file.cameras = {flying, next};
+    file.screens.push_back({effects::ScreenBlock::kHeldView, 0, {{1, 1, 1}}, {{1, 0}}, 2, 0});
+    auto first = effectOf(effects::BlockType::Camera);
+    first.components.push_back(effectOf(effects::BlockType::Screen).components[0]);
+    addEffect(file, "first", first);
+    auto second = effectOf(effects::BlockType::Camera);
+    second.components[0].index = 1;
+    second.components[0].orientation = {0, -1, 0, 1, 0, 0, 0, 0, 1};
+    addEffect(file, "second", second);
+    file.sequences.push_back({{{{2, 2}, "first"}, {{1, 1}, "second"}}, 0});
+    addEffect(file, "flight", effectOf(effects::BlockType::Sequence));
+
+    scene::EffectPlayer player{file, 1};
+    player.setDetail(1);
+    player.letMoveView();
+    const auto flight = player.create("flight");
+    flight->place(scene::EmitterPlace::at({640, 640, 312}));
+    flight->start(false);
+    CHECK(player.view() == scene::EffectView{});
+    player.update(0.001f, 0.001f);
+    const auto held = player.takeHeldView();
+    CHECK(held && !held->eye && !held->fov && !player.takeHeldView());
+    const scene::EffectView seen = player.view();
+    CHECK(seen.eye && near(*seen.eye, {640, 640, 312}));
+    CHECK(seen.forward && near(*seen.forward, {0.51964f, -0.56892f, -0.63742f}));
+    CHECK(seen.up && near(*seen.up, {0.42988f, -0.47065f, 0.77051f}));
+    CHECK(seen.fov && std::abs(*seen.fov - 1.1033f) < 0.001f && seen.nearPlane == 20.0f && !seen.farPlane);
+    CHECK(player.heldViewStrength() > 0.99f);
+    const auto play = [&](int hundredths) {
+        for (int i = 0; i < hundredths; ++i) {
+            player.update(0.01f, 0.01f);
+        }
+    };
+    play(100);
+    CHECK(std::abs(player.heldViewStrength() - 0.5f) < 0.01f && std::abs(*player.view().fov - 0.9462f) < 0.001f);
+    play(101);
+    const auto last = player.takeHeldView();
+    CHECK(last && last->fov && std::abs(*last->fov - 0.7892f) < 0.004f && last->forward && near(*last->forward, *seen.forward));
+    CHECK(player.view().forward && near(*player.view().forward, {0, 1, 0}) && near(*player.view().up, {0, 0, 1}));
+    play(110);
+    CHECK(!flight->running() && player.heldViewStrength() == 0);
+
+    const auto stopped = player.create("flight");
+    stopped->start(false);
+    player.update(0.5f, 0.5f);
+    stopped->stop(true);
+    player.update(0.1f, 0.1f);
+    CHECK(!stopped->running() && player.heldViewStrength() == 0);
+
+    scene::EffectPlayer still{file, 1};
+    still.setDetail(1);
+    still.create("flight")->start(false);
+    still.update(0.5f, 0.5f);
+    CHECK((still.view() == scene::EffectView{} && still.heldViewStrength() == 0));
+
+    file.cameras[0].length = 0;
+    CHECK(!scene::EffectCamera::playable(file.cameras[0]));
+    file.cameras[1].curves[6].values.push_back(std::numeric_limits<float>::quiet_NaN());
+    CHECK(!scene::EffectCamera::playable(file.cameras[1]));
+
+    CHECK(scene::flightEffect("Riverblossom Hills") == "Riverblossom_Hills_flythroughfx" && scene::flightEffect("").empty());
+}
+
+void cameraBlocksShakeThePicture() {
+    effects::File file;
+    effects::CameraBlock block;
+    block.length = 1;
+    block.curves[0] = flat(0.25f);
+    block.curves[1] = flat(40);
+    block.shake = effects::CameraBlock::Shake::Sine;
+    block.shakeAspect = 2;
+    file.cameras.push_back(block);
+    addEffect(file, "buzz", effectOf(effects::BlockType::Camera));
+    scene::EffectPlayer player{file, 1};
+    player.setDetail(1);
+    const std::array<float, 2> still{};
+    const auto effect = player.create("buzz");
+    player.update(0.5f, 0.5f);
+    CHECK(player.viewShift() == still);
+    effect->start(false);
+    player.update(0.5f, 0.5f);
+    const auto moved = player.viewShift();
+    const float at = 20.0f / 64 * 63, part = at - std::floor(at);
+    const auto wave = [](float i) { return 10 * std::sin(i * 2 * std::numbers::pi_v<float> / 64); };
+    CHECK(moved[0] == 0 && near(moved[1], std::lerp(wave(19), wave(20), part) * 0.5f, 1e-3f));
+    player.update(0, 0);
+    CHECK(player.viewShift() == moved);
+    player.update(0.6f, 0.6f);
+    CHECK(player.viewShift() == still && !effect->running());
+
+    block.shake = effects::CameraBlock::Shake::Random;
+    block.shakeAspect = 1;
+    block.flags = effects::CameraBlock::kNoStop;
+    scene::EffectShake shake(block);
+    shake.start();
+    bool within = true, across = false;
+    for (int i = 0; i < 100; ++i) {
+        shake.update(1.0f / 30);
+        within = within && std::fabs(shake.shift()[0]) <= 2.5f && std::fabs(shake.shift()[1]) <= 2.5f;
+        across = across || shake.shift()[0] != 0;
+    }
+    CHECK(within && across && shake.running());
+    shake.stop();
+    CHECK(!shake.running());
+
+    CHECK(scene::EffectShake::shakes(block));
+    block.curves[0] = flat(0);
+    CHECK(!scene::EffectShake::shakes(block));
+    block.curves[0] = flat(1);
+    block.curves[1] = {};
+    CHECK(!scene::EffectShake::shakes(block));
+    block.curves[1] = flat(std::numeric_limits<float>::infinity());
+    CHECK(!scene::EffectShake::shakes(block));
+    block.curves[1] = flat(1);
+    block.shakeAspect = 0;
+    CHECK(!scene::EffectShake::shakes(block));
+}
+
 } // namespace
 
 std::vector<Test> effectMotionTests() {
@@ -598,5 +1045,16 @@ std::vector<Test> effectMotionTests() {
         {"effects play sounds", testEffectSounds},
         {"effect sounds wait and resume", testEffectSoundsWaitAndResume},
         {"effect sounds have a length", testEffectSoundLength},
+        {"particles go on in the next stage", particlesGoOnInTheNextStage},
+        {"a last stage ends the row", aLastStageEndsTheRow},
+        {"a new cycle sends particles on", aNewCycleSendsParticlesOn},
+        {"metaparticles go on in the next stage", metaParticlesGoOnInTheNextStage},
+        {"a stopped stage stops the next", aStoppedStageStopsTheNext},
+        {"effects switch their state", effectsSwitchTheirState},
+        {"a material draws the sprites that name it", aMaterialDrawsTheSpritesThatNameIt},
+        {"birds' particles beat their wings", birdsParticlesBeatTheirWings},
+        {"metaparticles play where they meet the ground", metaParticlesPlayWhereTheyMeetTheGround},
+        {"camera blocks move the view", cameraBlocksMoveTheView},
+        {"camera blocks shake the picture", cameraBlocksShakeThePicture},
     };
 }
