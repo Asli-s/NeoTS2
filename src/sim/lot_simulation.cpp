@@ -321,6 +321,8 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
       installedPacks_(content::installedPacksMask(content::findProducts(install))), motiveUpdate_(code_, installedPacks_) {
     lotFile_ = lot;
     world_.setLoadingLot(true);
+    const auto lotName = lot.stem();
+    world_.setCreateSimLot(lotName == "CAS!" || lotName == "YACAS!");
     world_.setRoofOver([this](float x, float y, std::int32_t topLevel) { return placementRoofs_ && placementRoofs_->covers(x, y, topLevel); });
     world_.setObjectFootprint([this](const SimObject& object) {
         std::vector<std::array<float, 4>> out;

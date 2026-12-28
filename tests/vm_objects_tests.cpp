@@ -2065,6 +2065,32 @@ void lotLoadMakesOneOfEachGlobalObject() {
     CHECK(made != nullptr && made->data[kRoomField] == -1);
 }
 
+void createSimLotsLeaveOutMarkedGlobalObjects() {
+    constexpr std::uint32_t kMade = 0x0A0A0A0A, kLeftOut = 0x0B0B0B0B, kSaved = 0x0C0C0C0C;
+    MemoryCodeSource code;
+    for (const std::uint32_t guid : {kMade, kLeftOut, kSaved}) {
+        auto definition = typed(guid, 7);
+        definition.fields[0x2A] = 1;
+        definition.fields[0x1A] = guid == kMade ? 0 : 1;
+        code.addObjectType(kObjectGroup, definition);
+        code.definitionGuids.push_back(guid);
+    }
+    for (const bool createSim : {true, false}) {
+        ts2::sim::World world;
+        world.setCreateSimLot(createSim);
+        const auto saved = static_cast<std::uint32_t>(world.create(kObjectGroup, typed(kSaved, 7)).id);
+        world.orderList({saved});
+        Vm vm(code, {}, &world);
+        ts2::sim::makeGlobalObjects(world, code, vm);
+        std::set<std::uint32_t> kinds;
+        world.nextAfter(0, [&](const ts2::sim::SimObject& o) {
+            kinds.insert(o.definition.guid());
+            return false;
+        });
+        CHECK(kinds == (createSim ? std::set{kMade} : std::set{kMade, kLeftOut, kSaved}));
+    }
+}
+
 // A Sim made during play is a visitor (person data 0x20 = 1) unless it belongs to the lot's
 // household. Any other Person Type it already has is kept.
 void madeSimsAreVisitorsUnlessHousehold() {
@@ -8842,6 +8868,7 @@ std::vector<Test> vmObjectTests() {
         {"Test Object Type compares the original GUID", testObjectTypeComparesTheOriginalGuid},
         {"made Sims have their original person's slots", madeSimsHaveTheirOriginalPersonsSlots},
         {"lot load makes one of each global object", lotLoadMakesOneOfEachGlobalObject},
+        {"Create a Sim lots leave out marked global objects", createSimLotsLeaveOutMarkedGlobalObjects},
         {"made Sims are visitors unless household", madeSimsAreVisitorsUnlessHousehold},
         {"Change Outfit dresses from the working copy", changeOutfitDressesFromTheWorkingCopy},
         {"slot owners read the held object", slotOwnersReadTheHeldObject},

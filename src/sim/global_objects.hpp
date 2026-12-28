@@ -11,7 +11,8 @@ class World;
 // others, out of the world. As a lot loads, after its saved objects and before their Load functions,
 // the game deletes all but the first of each type in its object list and makes those missing, in the
 // order of its object definitions. A save that lost some gets them back this way, and the Lot Load
-// controller among them makes the household's Sims that have no object on the lot yet.
+// controller among them makes the household's Sims that have no object on the lot yet. Create a Sim's
+// lots have none of the types whose OBJD field 0x1A isn't 0.
 void makeGlobalObjects(World& world, CodeSource& code, Vm& vm);
 
 } // namespace ts2::sim
