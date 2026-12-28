@@ -501,7 +501,6 @@ void findLocationForPlacesByAGlobalSlot() {
     CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
     CHECK(marker.x == 3 * 65536 + 16384 && marker.y == 2 * 65536 + 49152 && marker.data[1] == 0);
 
-    // A bone slot: its joints are handed over and the object faces as Snap faces the joint's spot.
     code.globals[0x37].objectFlags = 0x20000;
     code.globals[0x37].bone = 0;
     code.addStrings(ts2::sim::kGlobalGroup, 0x90, {"Seat_A"});
@@ -519,6 +518,12 @@ void findLocationForPlacesByAGlobalSlot() {
     marker.data[0x17] = 0;
     CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
     CHECK(jointsSeen == 1 && marker.x == joint->x && marker.y == joint->y && marker.data[1] == joint->facing);
+    code.globals[0x37].routingFlags = 0;
+    for (int again = 0; again < 8; ++again) {
+        marker.data[1] = static_cast<std::int16_t>(again);
+        CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && marker.data[1] == joint->facing);
+    }
+    code.globals[0x37].routingFlags = 0x41000;
 
     // A part of a multi-tile object other than its lead takes its joints from the lead's model, placed
     // where the lead stands.
@@ -639,7 +644,6 @@ void makeNewCharacterAddsANeighbor() {
     CHECK(make1(8, 1, 0).outcome == Outcome::Error);  // no object arrays
 
     // "Add to family" (Generic Sims Call 4): neighbor 9 (the stack object) joins family 32767, which
-    // is made. A second time it is already in it.
     Instruction add = primitiveCall(0x0001, T, F);
     add.operands[0] = 0x04;
     code.add(kObjectGroup, 0x1002, bhav({

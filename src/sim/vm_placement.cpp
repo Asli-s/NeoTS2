@@ -125,15 +125,14 @@ std::vector<std::optional<ModelBone>> Execution::slotJoints(const SimObject& own
     return sim::slotJoints(world(), code_, owner, entry, group);
 }
 
-// The facing Snap gives the joint of bone slot `entry` whose spot is (x, y), as routing faces a Sim
-// at the joint it reached.
+// It counts whether or not the slot has the face flag, which only Snap asks for.
 std::optional<int> Execution::jointFacing(const SimObject& owner, const slot::Entry& entry,
                                       const std::vector<std::optional<ModelBone>>& joints, float x, float y, float radius) {
     for (const auto& joint : joints) {
         const auto target = joint ? routingSlotTarget(owner, entry, joint, radius) : std::nullopt;
         if (target && std::fabs(static_cast<float>(target->x) / 65536.0f - x) < 1e-3f &&
             std::fabs(static_cast<float>(target->y) / 65536.0f - y) < 1e-3f) {
-            return target->facing;
+            return boneSlotFacing(owner, *joint);
         }
     }
     return std::nullopt;
