@@ -3,7 +3,9 @@
 #include "lot_life_clips.hpp"
 
 #include "diag/log.hpp"
+#include "scene/clock_hands.hpp"
 #include "scene/ground_holes.hpp"
+#include "scene/limb_ik.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/lot_scene.hpp"
 #include "scene/view.hpp"
@@ -166,7 +168,8 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
             handSold_.contains(object->id)) {
             now.gone = true;
         } else {
-            now = {object->x, object->y, object->level, object->data[kDirectionField], ts2::sim::slotHolder(sim_->world(), *object), object->data[kSlotField], false};
+            now = {object->x, object->y, object->level, object->data[kDirectionField], ts2::sim::slotHolder(sim_->world(), *object),
+                   object->data[kSlotField], false, object->drawnOffset, object->hangHeight};
         }
         if (placed.object >= objectPlaces_.size()) {
             objectPlaces_.resize(std::size_t{placed.object} + 1);
@@ -199,7 +202,7 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
             // no model (the head slots holder the plumbob sits in) or a slot with no bone adds nothing.
             constexpr int kMaxDepth = 8;
             std::int16_t holderId = now.container, holderSlot = now.slot;
-            ts2::scene::Transform offset;
+            ts2::scene::Transform offset = slotOffsetOf(now.offset);
             auto holder = scene.actors.end();
             for (int depth = 0; depth <= kMaxDepth; ++depth) {
                 holder = std::find_if(scene.actors.begin(), scene.actors.end(),
@@ -214,6 +217,7 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
                 if (drawn != scene.placedObjects.end() && holderSlot >= 0 && at < drawn->slots.size() && drawn->slots[at]) {
                     offset = *drawn->slots[at] * offset;
                 }
+                offset = slotOffsetOf(outer->drawnOffset) * offset;
                 holderSlot = outer->data[kSlotField];
                 holderId = outer->data[kContainerField];
             }
@@ -233,9 +237,9 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
                 if (!inSlot && now.slot >= 0) {
                     inSlot = partSlot(now.container, static_cast<std::size_t>(now.slot), scene);
                 }
-                place = inSlot.value_or(standingPlace(*container, scene));
+                place = inSlot.value_or(standingPlace(*container, scene)) * slotOffsetOf(now.offset);
             } else if (const auto onPart = now.slot >= 0 ? partSlot(now.container, static_cast<std::size_t>(now.slot), scene) : std::nullopt) {
-                place = *onPart;
+                place = *onPart * slotOffsetOf(now.offset);
             } else {
                 continue;
             }
@@ -248,7 +252,6 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
         } else {
             const float x = static_cast<float>(now.y) / 65536.0f;  // the lot's x and y are the position's y and x
             const float y = static_cast<float>(now.x) / 65536.0f;
-            // A stage's top is 0.75 above its storey's floor heights.
             const float z = object->staircase >= 0 ? object->stairHeight
                             : (scene.objectHeight ? scene.objectHeight(now.level, x, y, now.direction, object->data[kWallPlacementField], object->data[kPlacementField])
                                                   : scene.floorHeight(now.level, x, y)) +
@@ -592,6 +595,42 @@ std::optional<ts2::scene::Transform> LotLife::slotPlace(const ts2::scene::Placed
     return turned(base * *placed.slots[slot]);
 }
 
+// None for an object a Sim holds, which only the Sim's pose places.
+std::optional<ts2::sim::World::SlotBonePlace> LotLife::slotBonePlace(const ts2::sim::SimObject& container, std::int16_t slot,
+                                                                     ts2::scene::Scene& scene) {
+    if (slot < 0 || !scene.floorHeight) {
+        return std::nullopt;
+    }
+    placeObjects(scene);
+    const auto index = static_cast<std::size_t>(slot);
+    const auto placed = std::find_if(scene.placedObjects.begin(), scene.placedObjects.end(), [&](const ts2::scene::PlacedObject& p) {
+        return p.object == static_cast<std::uint32_t>(container.id);
+    });
+    const bool drawn = placed != scene.placedObjects.end() && placed->instance < scene.instances.size();
+    if (drawn && heldNow_.contains(placed->instance)) {
+        return std::nullopt;
+    }
+    auto bone = drawn ? slotPlace(*placed, index, scene) : std::nullopt;
+    if (!bone) {
+        bone = partSlot(container.id, index, scene);
+    }
+    // One out of the world is drawn with an empty place.
+    if (!bone || std::all_of(bone->m.begin(), bone->m.begin() + 3, [](float v) { return v == 0.0f; })) {
+        return std::nullopt;
+    }
+    const ts2::scene::Transform inLot = lotFrame_.rigidInverse() * *bone;
+    const float x = inLot.m[3], y = inLot.m[7];
+    if (!(x >= 0 && x <= 256 && y >= 0 && y <= 256 && std::isfinite(inLot.m[11]))) {
+        return std::nullopt;
+    }
+    ts2::sim::World::SlotBonePlace place;
+    place.x = y;  // the lot's x and y are the position's y and x
+    place.y = x;
+    place.height = inLot.m[11] - scene.floorHeight(container.level, x, y);
+    place.tilt = ts2::scene::turnOf(inLot * ts2::scene::Transform::at(0, 0, 0, -std::atan2(inLot.m[4], inLot.m[0])));
+    return place;
+}
+
 // In radians, 0 for any object but Create a Sim's podium.
 float LotLife::platformTurn(const ts2::sim::SimObject& object) {
     const auto& clip = object.animation;
@@ -809,6 +848,13 @@ void LotLife::animateObjects(ts2::scene::Scene& scene) {
                 }
             }
         }
+        // A clock's hands stand at the time of day, however long their clip has played.
+        for (auto& clip : actor->clips) {
+            if (clip.animation && clip.animation->animation && ts2::scene::isClockClip(clip.animation->animation->name)) {
+                const auto& globals = sim_->globals();
+                clip.atMs = ts2::scene::clockClipMs(globals[ts2::sim::global::kHour], globals[ts2::sim::global::kMinute]);
+            }
+        }
     }
 }
 
@@ -871,7 +917,7 @@ void LotLife::hangInAnimated(ts2::scene::Scene& scene) {
         if (container == scene.objectActors.end() || slot >= container->slotNodes.size() || container->slotNodes[slot] < 0) {
             continue;
         }
-        container->held.push_back({placed.instance, container->slotNodes[slot], {}});
+        container->held.push_back({placed.instance, container->slotNodes[slot], slotOffsetOf(at.offset)});
         for (auto& sim : scene.actors) {
             std::erase_if(sim.held, [&](const ts2::scene::Actor::Held& h) { return h.instance == placed.instance; });
         }

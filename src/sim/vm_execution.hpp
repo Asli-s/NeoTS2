@@ -981,7 +981,6 @@ public:
     struct WantScore {
         std::int32_t points = 0, influence = 0;
     };
-    bool hasBoundlessInfluence(std::int16_t neighbor);
     template <typename Values>
     void giveInfluence(Values& values, std::int16_t neighbor, std::int32_t influence);
     void giveWantPoints(std::int16_t neighbor, WantScore given);
@@ -1269,6 +1268,8 @@ public:
     std::optional<std::string> animationEntry(const Frame& f, std::uint16_t list, std::uint16_t entry, bool orMissing = false,
                                               std::uint8_t* category = nullptr);
     std::string objectAnimationText(std::uint32_t owner, const SimObject* sim, std::uint16_t entry);
+    const SimObject& personInTemp5();
+    std::string handOffClipText(std::uint32_t owner, const SimObject* sim, std::uint16_t entry);
     std::optional<std::string> socialAnimation(const Frame& f, const SimObject& sim, std::uint16_t entry);
     std::optional<bool> animateSim(const bhav::Instruction& in, Frame& f);
     std::uint8_t entryCategory(const std::string& name, std::uint8_t category);
@@ -1280,6 +1281,7 @@ public:
     bool animateObject(const bhav::Instruction& in, Frame& f);
     bool lookAt(const bhav::Instruction& in, Frame& f);
     bool assignLocomotion(const bhav::Instruction& in, const Frame& f);
+    std::optional<World::SlotBonePlace> slotBoneNow(const SimObject* container, std::int16_t slot);
     ReachStep reachPut(const bhav::Instruction& in, Frame& f);
     std::string childClip(const SimObject& sim, const std::string& clip);
     void playReachStages(SimObject& sim, const SimObject& object, bool grab, bool flipped, std::uint16_t entry, float length,
@@ -1361,6 +1363,7 @@ public:
     std::optional<LocoClip> locoClip(const std::string& name);
     const WalkSet* walkSetFor(const SimObject& sim);
     std::vector<LocoClip> pushedWalkSet(const SimObject& sim);
+    std::vector<LocoClip> ownStyleOverlays(const SimObject& sim);
     std::optional<TurnClip> turnClipFor(const SimObject& sim, float start, float end);
     std::string walkPoseFor(const SimObject& sim);
     std::optional<LocoPair> locoPair(const std::optional<WalkTurnClips>& names);

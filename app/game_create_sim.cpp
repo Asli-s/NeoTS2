@@ -197,7 +197,7 @@ void Game::updateCreateSim(std::uint64_t now) {
     }
     if (lotLife_) {
         updateCreateSimSim();
-        lotLife_->markOnScreen(simsInView(lot_, camera, width_, height_));
+        lotLife_->markOnScreen(simsInView(lot_, renderer_, camera, width_, height_));
     }
     float eye[3] = {camera.eye[0], camera.eye[1], camera.eye[2]};
     lotPlace_.rigidInverse().apply(eye, true);

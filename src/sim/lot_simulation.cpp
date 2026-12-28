@@ -768,7 +768,7 @@ void LotSimulation::scoreBuilding(const content::Lot& lot) {
     if (!prices) {
         return;
     }
-    roomScores_ = RoomScores(lot, world_.rooms(), buildScripts_, *prices);
+    roomScores_ = RoomScores(lot, world_.rooms(), buildScripts_, *prices, RoomScoreTunings::from(code_.tunings()));
     objectsScoredAt_.reset();
     motiveUpdate_.setRoomScore([this](const SimObject& sim) {
         if (objectsScoredAt_ != ticks_) {
@@ -1145,7 +1145,14 @@ const std::map<std::string, float>& LotSimulation::floorCosts() const {
     return catalog != nullptr ? catalog->floorRoutingCosts : buildScripts_.floorRoutingCosts;
 }
 
-void LotSimulation::routeThroughSnow() {
+float LotSimulation::groundCost() {
+    constexpr float kMissing = 2;  // the game's own value when the tuning lacks one
+    constexpr float kMost = 1.0e6f;
+    const float cost = fcns::finiteOr(code_.tunings(), "routing terrain tile penalty cost", kMissing);
+    return cost >= 0 && cost <= kMost ? cost : kMissing;  // a path search needs a cost that isn't negative
+}
+
+bool LotSimulation::snowLies() const {
     constexpr std::int32_t kSnow = 1;
     const auto& now = world_.weather().values;
     return now[weather::Weather::kAccumulationType] == kSnow && now[weather::Weather::kAccumulationLevel] != 0;
@@ -3484,11 +3491,11 @@ void LotSimulation::tellLookStates(std::int16_t id, std::span<const LookControll
 }
 
 void LotSimulation::markOnScreen(std::span<const std::int16_t> objects) {
-    constexpr std::size_t kOnScreenMinute = 102;
+    constexpr std::size_t kOnScreenMinute = 102, kDisableFlags = 0x38;
     const auto& g = vm_.globals;
     const auto minute = static_cast<std::int16_t>(g[global::kHour] * 60 + g[global::kMinute] + 1);
     for (const std::int16_t id : objects) {
-        if (SimObject* o = world_.find(id)) {
+        if (SimObject* o = world_.find(id); o != nullptr && o->isPerson() && o->data[kDisableFlags] == 0) {
             o->data[kOnScreenMinute] = minute;
         }
     }

@@ -1311,6 +1311,47 @@ void tuningListsReadNamedValues() {
     CHECK(threw);
 }
 
+void tuningListsSkipDescriptions() {
+    std::vector<std::uint8_t> d(64, 0);
+    const auto u32 = [&](std::uint32_t v) {
+        for (int b = 0; b < 4; ++b) d.push_back(static_cast<std::uint8_t>(v >> (8 * b)));
+    };
+    const auto text = [&](const std::string& s) {
+        if (s.size() > 127) {
+            d.push_back(static_cast<std::uint8_t>((s.size() & 0x7F) | 0x80));
+            d.push_back(static_cast<std::uint8_t>(s.size() >> 7));
+        } else {
+            d.push_back(static_cast<std::uint8_t>(s.size()));
+        }
+        d.insert(d.end(), s.begin(), s.end());
+    };
+    const std::vector<std::tuple<std::string, float, std::string>> values{
+        {"Dialog Timeout Default Milliseconds", 2000.0f, "how long it stays"},
+        {std::string(200, 'n'), 7.0f, std::string(300, 'd')},
+        {"dialog TimeOut Multipler Milliseconds", 10.0f, ""},
+        {"zero", 0.0f, ""},
+        {"broken", std::numeric_limits<float>::quiet_NaN(), ""},
+        {"ZERO", 5.0f, ""},
+    };
+    d.insert(d.end(), {'S', 'N', 'C', 'F'});
+    u32(0x55);
+    u32(0);
+    u32(static_cast<std::uint32_t>(values.size()));
+    for (const auto& [name, value, description] : values) {
+        text(name);
+        u32(std::bit_cast<std::uint32_t>(value));
+        text(description);
+    }
+    const auto t = ts2::fcns::parse(d);
+    CHECK(t.values.size() == values.size() && t.find(std::string(200, 'N')) == 7.0f && t.find("Zero") == 0.0f && !t.find("zer"));
+    CHECK(ts2::fcns::finiteOr(&t, "zero", 3) == 0 && ts2::fcns::positiveOr(&t, "zero", 3) == 3);
+    CHECK(ts2::fcns::finiteOr(&t, "broken", 3) == 3 && ts2::fcns::finiteOr(nullptr, "zero", 3) == 3);
+    ts2::fcns::Tunings endless;
+    endless.values = {{"dialog TimeOut Multipler Milliseconds", 1.0e9f}};
+    CHECK(ts2::fcns::messageBoxMs(&endless, 1'000'000) == 1'000'000'000'000u);
+    CHECK(ts2::fcns::messageBoxMs(&t, 12) == 2120 && ts2::fcns::messageBoxMs(nullptr, 12) == 4480);
+}
+
 void businessIsWorthItsRankAndWages() {
     std::vector<std::uint8_t> d;
     const auto put = [&](std::uint32_t v, int size) {
@@ -3404,6 +3445,16 @@ void smallLotRecordsWriteBack() {
     CHECK(infoBytes.size() == 44 && infoBytes[0] == 10 && infoBytes[4] == 4 && infoBytes[8] == 'E');
     const auto infoSeen = readNeighborhoodInfo(infoBytes);
     CHECK(infoSeen && infoSeen->id == "E001" && infoSeen->products == 0x11 && writeNeighborhoodInfo(*infoSeen) == infoBytes);
+    NeighborhoodInfo atNight = *infoSeen;
+    atNight.value3 = 1;
+    const std::vector<std::uint8_t> nightBytes = writeNeighborhoodInfo(atNight);
+    CHECK(ts2::nhoodid::parse(nightBytes).night == 1 && ts2::nhoodid::parse(infoBytes).night == 0);
+    CHECK(nightBytes.size() == infoBytes.size());
+    std::size_t changed = 0;
+    for (std::size_t i = 0; i < std::min(nightBytes.size(), infoBytes.size()); ++i) {
+        changed += nightBytes[i] != infoBytes[i] ? 1u : 0u;
+    }
+    CHECK(changed == 1);
     // Version 7, whose pack follows from its type.
     const std::vector<std::uint8_t> version7{7, 0, 0, 0, 4, 0, 0, 0, 'N', '0', '0', '6', 8, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0};
     const auto downtown = readNeighborhoodInfo(version7);
@@ -3881,7 +3932,9 @@ void sceneRecordsWriteBack() {
     attached.request.part.reset();
     attached.instance.curve.reset();
     attached.resource = "hand";
-    attached.attached[11] = 4;
+    attached.attached = {std::bit_cast<std::uint32_t>(2.0f), std::bit_cast<std::uint32_t>(3.0f), 4500, 9902, 0x7FFFFF00, 1, 1, 0,
+                         std::bit_cast<std::uint32_t>(0.5f), 0, 350, std::bit_cast<std::uint32_t>(700.0f)};
+    attached.request.words1[13] = 0x1003;
     record.animatable.animations.push_back(attached);
     record.locomotable.sets.push_back({3, {{"walk_anim", std::bit_cast<std::uint32_t>(0.5f)}}});
 
@@ -3894,6 +3947,10 @@ void sceneRecordsWriteBack() {
     CHECK(seen.animations[0].eventTree == 0x2000 && seen.animations[0].eventObjectGuid == 0x7F05CC2C);
     CHECK(seen.animations[0].fadeInMs == 200.0f && seen.animations[0].lengthMs == 800.0f && seen.animations[0].startedMsAgo == 250);
     CHECK(seen.animations[1].kind == SavedAnimation::Kind::Attached && !seen.animations[1].lengthMs);
+    const auto& look = seen.animations[1].look;
+    CHECK(look && look->towards == 2 && look->away == 3 && look->state == 9902 && look->holdLeftMs == SavedLook::kUntilStopped);
+    CHECK(look && look->noEarlyExit && look->angles[1] == 0.5f && look->leftMs == 700 && look->point == 0x1003 && !look->checksRoom);
+    CHECK(!seen.animations[0].look);
     CHECK(seen.walks && seen.walks->entry == 0 && seen.walks->sets.size() == 1 && seen.walks->sets[0].id == 3);
     CHECK(seen.walks && seen.walks->sets[0].clips.size() == 1 && seen.walks->sets[0].clips[0].first == "walk" &&
           seen.walks->sets[0].clips[0].second == 0.5f);
@@ -4408,6 +4465,7 @@ std::vector<Test> formatTests() {
         {"cutscenes name their camera and actors", cutscenesNameTheirCameraAndActors},
         {"an FWAV names one sound", soundFilesNameOneSound},
         {"tuning lists read named values", tuningListsReadNamedValues},
+        {"tuning lists skip descriptions", tuningListsSkipDescriptions},
         {"saved object reads playing animations", savedObjectReadsPlayingAnimations},
         {"simulator state reads the random state", simulatorStateReadsTheRandomState},
         {"lot value adds the game's parts", lotValueAddsTheGamesParts},

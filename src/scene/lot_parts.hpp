@@ -416,12 +416,12 @@ std::vector<WallCut> wallCuts(const std::vector<ThickWall>& walls, const std::ve
 // centre.
 std::vector<std::array<float, 2>> hidesWithWalls(std::int16_t flags, std::int16_t wallPlacement);
 
-// The tile edges a door or window stands in (object definition type 8 or 9, a fence gate is a door),
-// where the game leaves out a fence rail. These are the edges its wall placement (object data 0x0D)
-// names with bits 0x1, 0x2, 0x4 and 0x8, in the object's own frame as for hidesWithWalls. Other
-// objects stand in none. Whether the diagonal bits count is not known yet. Each edge is given by its
-// middle, in tiles from the object's centre.
-std::vector<std::array<float, 2>> doorwayEdges(int definitionType, std::int16_t wallPlacement);
+// The tile edges an object stands in, where the game leaves out a fence rail. Its wall cutout flags
+// (object data 0x45, set by the Init trees of doors, gates, windows and the like) name them: 0x1 or
+// 0x8 the edge in front, 0x2 to the left, 0x4 behind, 0x10 or 0x20 one diagonal and 0x40 or 0x80 the
+// other, in the object's own frame as for hidesWithWalls. Each edge is given once, by its middle in
+// tiles from the object's centre.
+std::vector<std::array<float, 2>> doorwayEdges(std::int16_t wallCutouts);
 
 // Joins the walls meeting at each wall graph point: going around the point, each wall's side line
 // ends where it meets the facing side line of the next wall (mitred corners, T and cross joins). Full

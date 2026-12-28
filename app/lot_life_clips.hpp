@@ -12,6 +12,8 @@
 
 namespace app {
 
+ts2::scene::Transform slotOffsetOf(const ts2::sim::SimObject::DrawnOffset& offset);
+
 // Whether `previous` is an Animate Sim clip still playing as `latest` starts. One that has played
 // out is gone, as the game drops each Animate Sim clip at its end.
 bool stillPlaying(const ts2::sim::PlayingAnimation& previous, const ts2::sim::PlayingAnimation& latest);

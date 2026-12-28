@@ -3,6 +3,7 @@
 #include "content/build_scripts.hpp"
 #include "content/building_value.hpp"
 #include "content/lot.hpp"
+#include "formats/fcns.hpp"
 #include "formats/objd.hpp"
 #include "sim/code_source.hpp"
 #include "sim/rooms.hpp"
@@ -22,12 +23,7 @@ namespace ts2::sim {
 namespace {
 
 constexpr float kMostPoints = 100.0f;
-constexpr float kFloorShare = 0.25f, kWallShare = 0.25f, kLightShare = 0.2f;
-// The worth of each covering, averaged over the room, that earns all of the points.
-constexpr float kBestFloor = 23.0f, kBestWall = 14.0f;
-constexpr float kDark = 0.55f, kBright = 0.9f;
-
-constexpr std::int32_t kCellTiles = 5, kMostCells = 256;
+constexpr std::int32_t kMostCells = 256;
 constexpr std::int32_t kFirstRoomKey = 0x10000;
 
 constexpr std::uint16_t kObjectCurve = 0x2BC;  // STR# "Environment Score Curves" of the global group
@@ -38,15 +34,15 @@ float within(float value, float low, float high) {
     return std::min(std::max(value, low), high);
 }
 
-std::int32_t cell(float position) {
-    return static_cast<std::int32_t>(within(position / static_cast<float>(kCellTiles), 0.0f, static_cast<float>(kMostCells - 1)));
+std::int32_t cell(float position, float cellTiles) {
+    return static_cast<std::int32_t>(within(position / cellTiles, 0.0f, static_cast<float>(kMostCells - 1)));
 }
 
-std::int32_t keyAt(std::int32_t room, float x, float y) {
+std::int32_t keyAt(std::int32_t room, float x, float y, float cellTiles) {
     if (room < 0 || room > std::numeric_limits<std::int16_t>::max()) {
         return RoomMap::kNoRoom;
     }
-    return room == 0 ? RoomScores::cellKey(cell(x), cell(y)) : RoomScores::roomKey(room);
+    return room == 0 ? RoomScores::cellKey(cell(x, cellTiles), cell(y, cellTiles)) : RoomScores::roomKey(room);
 }
 
 // What each pattern id of a lot is worth. A name neither the catalog nor the scripts have counts as
@@ -118,6 +114,20 @@ float reach(float cells) {
 
 } // namespace
 
+RoomScoreTunings RoomScoreTunings::from(const fcns::Tunings* tunings) {
+    RoomScoreTunings t;
+    const auto share = [&](const char* name, float missing) { return within(fcns::finiteOr(tunings, name, missing), 0.0f, 1.0f); };
+    t.bestWall = fcns::positiveOr(tunings, "envscore max wall segment niceness", t.bestWall);
+    t.bestFloor = fcns::positiveOr(tunings, "envscore max floor tile niceness", t.bestFloor);
+    t.floorShare = share("envscore floor fraction", t.floorShare);
+    t.wallShare = share("envscore wall fraction", t.wallShare);
+    t.lightShare = share("envscore lighting fraction", t.lightShare);
+    t.dark = fcns::finiteOr(tunings, "envscore minimum illumination level", t.dark);
+    t.bright = fcns::finiteOr(tunings, "envscore maximum illumination level", t.bright);
+    t.cellTiles = std::max(fcns::finiteOr(tunings, "envscore outside room partition size", t.cellTiles), 1.0f);
+    return t;
+}
+
 std::int32_t RoomScores::roomKey(std::int32_t room) {
     return kFirstRoomKey + room;
 }
@@ -126,7 +136,9 @@ std::int32_t RoomScores::cellKey(std::int32_t column, std::int32_t row) {
     return row * kMostCells + column;
 }
 
-RoomScores::RoomScores(const content::Lot& lot, const RoomMap& rooms, const content::BuildScripts& scripts, const content::BuildingPrices& prices) {
+RoomScores::RoomScores(const content::Lot& lot, const RoomMap& rooms, const content::BuildScripts& scripts, const content::BuildingPrices& prices,
+                       const RoomScoreTunings& tunings)
+    : tunings_(tunings) {
     const auto floorWorths = worths(lot.floorPatterns, prices.floorWorths, scripts.floorPatterns, scripts.floorCrapScores, scripts.defaultFloorPattern);
     const content::FloorQuarters floors(lot);
     for (std::int32_t level = 0; level < rooms.levelCount(); ++level) {
@@ -136,7 +148,8 @@ RoomScores::RoomScores(const content::Lot& lot, const RoomMap& rooms, const cont
                 // A tile split between rooms counts as a whole one in each.
                 std::map<std::int32_t, std::set<std::uint16_t>> coverings;
                 for (int quarter = 0; quarter < 4; ++quarter) {
-                    const auto key = keyAt(rooms.quarterRoom(level + rooms.firstLevel(), x, y, quarter), static_cast<float>(y), static_cast<float>(x));
+                    const auto key = keyAt(rooms.quarterRoom(level + rooms.firstLevel(), x, y, quarter), static_cast<float>(y), static_cast<float>(x),
+                                           tunings_.cellTiles);
                     if (key >= 0) {
                         // The grids keep a tile's quarters the other way round.
                         coverings[key].insert(floors.laid(floorLevel, x, y, static_cast<std::size_t>(3 - quarter)));
@@ -168,7 +181,7 @@ RoomScores::RoomScores(const content::Lot& lot, const RoomMap& rooms, const cont
     const auto add = [&](const wallgraph::Point& from, const wallgraph::Point& to, std::uint16_t pattern,
                          const std::map<std::uint16_t, content::CoveringWorth>& known) {
         const auto worth = known.find(pattern);
-        const auto key = keyAt(roomOnSideOfWall(rooms, from, to), (from.y + to.y) / 2, (from.x + to.x) / 2);
+        const auto key = keyAt(roomOnSideOfWall(rooms, from, to), (from.y + to.y) / 2, (from.x + to.x) / 2, tunings_.cellTiles);
         if (key < 0 || worth == known.end()) {
             return;
         }
@@ -210,7 +223,7 @@ void RoomScores::countObjects(const World& world, CodeSource& code) {
         if (!o.tile || o.isPerson() || type == kNotCountedType || part) {
             return false;
         }
-        const auto room = rooms_.find(keyAt(o.data[kRoom], static_cast<float>(o.tile->x), static_cast<float>(o.tile->y)));
+        const auto room = rooms_.find(keyAt(o.data[kRoom], static_cast<float>(o.tile->x), static_cast<float>(o.tile->y), tunings_.cellTiles));
         if (room == rooms_.end()) {
             return false;
         }
@@ -235,12 +248,12 @@ float RoomScores::value(std::int32_t key) const {
         const auto tiles = static_cast<float>(room.tiles);
         const float wanted = objectsWanted_ ? (*objectsWanted_)(std::sqrt(tiles)) : 0.0f;
         if (wanted > 0) {
-            points += within(room.objects / wanted, 0.0f, 1.0f) * (1.0f - kFloorShare - kWallShare) * kMostPoints;
+            points += within(room.objects / wanted, 0.0f, 1.0f) * (1.0f - tunings_.floorShare - tunings_.wallShare) * kMostPoints;
         }
-        points += within(room.floors / tiles / kBestFloor, 0.0f, 1.0f) * kFloorShare * kMostPoints;
+        points += within(room.floors / tiles / tunings_.bestFloor, 0.0f, 1.0f) * tunings_.floorShare * kMostPoints;
     }
     if (room.wallSides > 0) {
-        points += within(room.walls / static_cast<float>(room.wallSides) / kBestWall, 0.0f, 1.0f) * kWallShare * kMostPoints;
+        points += within(room.walls / static_cast<float>(room.wallSides) / tunings_.bestWall, 0.0f, 1.0f) * tunings_.wallShare * kMostPoints;
     }
     return within(points, -kMostPoints, kMostPoints) - (room.buildingCrap + room.objectCrap);
 }
@@ -255,7 +268,7 @@ float RoomScores::at(const SimObject& sim, std::optional<float> light) const {
         points = value(roomKey(room));
     } else {
         // Outdoors the points of the cells around the Sim blend, the nearer the more.
-        const auto place = [](std::int32_t position) { return static_cast<float>(position) / 65536.0f / static_cast<float>(kCellTiles) - 0.5f; };
+        const auto place = [this](std::int32_t position) { return static_cast<float>(position) / 65536.0f / tunings_.cellTiles - 0.5f; };
         const float x = place(sim.x), y = place(sim.y);
         const auto column = static_cast<std::int32_t>(std::floor(x)), row = static_cast<std::int32_t>(std::floor(y));
         for (std::int32_t r = std::max(row - 2, 0); r <= std::min(row + 2, kMostCells - 1); ++r) {
@@ -267,8 +280,10 @@ float RoomScores::at(const SimObject& sim, std::optional<float> light) const {
             }
         }
     }
-    const float lit = within((light.value_or(1.0f) - kDark) / (kBright - kDark), 0.0f, 1.0f);
-    return within(points + (lit - 1.0f) * kLightShare * kMostPoints, -kMostPoints, kMostPoints);
+    // With one level for dark and bright the game always takes half of what darkness can take.
+    const float span = tunings_.bright - tunings_.dark;
+    const float lit = span != 0 ? within((light.value_or(1.0f) - tunings_.dark) / span, 0.0f, 1.0f) : 0.5f;
+    return within(points + (lit - 1.0f) * tunings_.lightShare * kMostPoints, -kMostPoints, kMostPoints);
 }
 
 } // namespace ts2::sim

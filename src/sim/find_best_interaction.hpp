@@ -28,6 +28,11 @@ struct AutonomyTunings {
     int worstMotives = 3;         // random worst motive count
     int maxChecks = 200;          // max check tree in fba count
     float floorCost = 10;         // autonomy floor to floor distance cost
+    float halfValueDistance = 5;  // functional half value distance
+    // autonomy attenuation formula: when not 0, the share by distance is `attenuationTuning` times the
+    // usual one and at most 1. Lines a check tree offers keep the usual one.
+    bool attenuationFormula = false;
+    float attenuationTuning = 2;
     // Low, moderate and high attenuation, for residents and for visitors.
     std::array<float, 3> attenuation{0.002f, 0.02f, 0.1f};
     std::array<float, 3> visitorAttenuation{0.002f, 0.02f, 0.1f};

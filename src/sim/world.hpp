@@ -467,10 +467,16 @@ struct SimObject {
     std::int32_t x = kOffLot;
     std::int32_t y = kOffLot;
     std::int32_t level = 1;  // 1 = ground
-    // Object data 0x6E as of the last placing, in hundredths of a tile. Scripts set the field, then
-    // snap the object to show it.
-    static constexpr std::size_t kDrawnHeightField = 0x6E;
-    std::int16_t drawnHeight = 0;
+    // Object data 0x6C to 0x6F as of the last placing, in hundredths of a tile and degrees.
+    struct DrawnOffset {
+        std::int16_t x = 0, y = 0, height = 0, turn = 0;
+        bool operator==(const DrawnOffset&) const = default;
+    };
+    static constexpr std::size_t kDrawnOffsetField = 0x6C;
+    DrawnOffset drawnOffset;
+    void takeDrawnOffset() {
+        drawnOffset = {data[kDrawnOffsetField], data[kDrawnOffsetField + 1], data[kDrawnOffsetField + 2], data[kDrawnOffsetField + 3]};
+    }
     // A stair piece's staircase number (saved as its record's header value 4), -1 for other objects,
     // and the height its step stands at (header value 3), which needn't be its storey's floor.
     std::int32_t staircase = -1;
@@ -564,7 +570,16 @@ struct SimObject {
     // looks at, newest last, while the controller may still tell of it.
     LookController look;
     std::vector<LookTarget> lookTargets;
+    double lookCallsAtMs = -1;
+    int lookCalls = 0;
     int looksStarted = 0;
+    // `entry` is which of the Sim's attached animations it was.
+    struct RestoredLook {
+        int request = 0;
+        std::size_t entry = 0;
+        double atMs = 0;
+    };
+    std::optional<RestoredLook> restoredLook;
     // A Sim's facing once it has turned (see turn.hpp). Before that, its direction (data 1).
     std::optional<float> heading;
     Boxed<Turning> turning;
@@ -3235,6 +3250,19 @@ public:
     using ModelBoneLookup = std::function<std::optional<ModelBone>(std::int16_t object, const std::string& bone)>;
     void setModelBones(ModelBoneLookup f) { modelBones_ = std::move(f); }
     const ModelBoneLookup& modelBones() const { return modelBones_; }
+    // Route coordinates, tiles above its level's floor, and its turn on the scene's axes with the turn about
+    // the up axis taken out.
+    struct SlotBonePlace {
+        float x = 0, y = 0, height = 0;
+        std::array<float, 4> tilt{0, 0, 0, 1};
+    };
+    using SlotBoneLookup = std::function<std::optional<SlotBonePlace>(const SimObject& container, std::int16_t slot)>;
+    void setSlotBones(SlotBoneLookup f) { slotBones_ = std::move(f); }
+    const SlotBoneLookup& slotBones() const { return slotBones_; }
+    // None when the Sim or the target isn't drawn.
+    using LookReach = std::function<std::optional<bool>(const SimObject& sim, const LookTarget& target)>;
+    void setLookReach(LookReach f) { lookReach_ = std::move(f); }
+    const LookReach& lookReach() const { return lookReach_; }
     // Plans Go To Routing Slot: a Sim's route to `slot` of `owner` (`joints`: a bone slot's joints, in
     // its order). Set by the simulation, which keeps the route grids. Without it routing is unsupported.
     using SlotRouter = std::function<SlotRoute(const SimObject& sim, const SimObject& owner, const slot::Entry& slot,
@@ -3757,6 +3785,8 @@ private:
     std::map<std::uint16_t, LanguageLists> languageNameTables_;
     std::map<std::int16_t, std::vector<std::pair<std::string, std::string>>> languageNames_;
     ModelBoneLookup modelBones_;
+    SlotBoneLookup slotBones_;
+    LookReach lookReach_;
     LocoClips locoClips_;
     std::optional<WalkSet> petWalkLines_;
     std::map<std::uint32_t, std::int32_t> savedFunds_;  // last saved funds a save this run set

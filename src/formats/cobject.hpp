@@ -16,6 +16,23 @@ namespace ts2::cobject {
 // object's own outermost class, and each class's reader stops at a record that starts with another.
 constexpr std::uint32_t kPersonTag = 0xFA34F3EB;
 
+// A Sim's look at something. Speeds are in radians a second and times in milliseconds.
+struct SavedLook {
+    std::uint32_t point = 0;  // slot number, with the kind of point (see sim::LookTarget) from bit 12
+    bool checksRoom = true;
+    float towards = 0, away = 0;
+    std::int32_t state = 0;           // 9900 to 9906 (see sim::LookState)
+    std::int32_t holdLeftMs = 0;
+    bool noEarlyExit = false;
+    std::array<float, 3> angles{};
+    float leftMs = 0;                 // until the head is back
+    struct Fade {
+        float from = 0, to = 0, begin = 0, length = 0;
+    };
+    std::optional<Fade> fade;
+    static constexpr std::int32_t kUntilStopped = 0x7FFFFF00;
+};
+
 // One animation an object was playing.
 struct SavedAnimation {
     enum class Kind : std::uint32_t { Clip = 1, Attached = 2 };
@@ -44,6 +61,7 @@ struct SavedAnimation {
     // from (see AnimationAnchor). Both 0 for none.
     std::int32_t anchorObject = 0;
     std::uint32_t anchorName = 0;
+    std::optional<SavedLook> look;
 };
 
 // A joint of the object's model as it was posed: its place relative to its parent, which replaces

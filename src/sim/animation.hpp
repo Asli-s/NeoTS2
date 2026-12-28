@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -83,6 +84,7 @@ struct PlayingAnimation {
     float lengthMs = 0;   // at that speed, 0 when its length isn't known (it ends at once)
     bool flipped = false;
     bool loops = false;   // plays over and over (a walk) instead of holding its last pose
+    std::int16_t plays = 1;  // -1 until stopped
     // An Animate Sim clip fades out over its last fadeOutMs, unless byte 2 flag 0x40 says to drop it
     // at its end. Then it is gone, and the joints it drove keep their last pose.
     bool blendsOut = true;
@@ -105,6 +107,8 @@ struct PlayingAnimation {
         // The Sim's heading as the clip started. The targets face that way turned by the clip's root
         // turn (header), whichever way the object faces: a half turn for a counter, none for the floor.
         float heading = 0;
+        // Without its turn about the up axis.
+        std::array<float, 4> tilt{0, 0, 0, 1};
     };
     std::optional<IkObject> ikObject;
     // The object Animate Sim names as the clip's IK object, whose bones its targets can name (a
@@ -148,6 +152,7 @@ struct PlayingAnimation {
     // between.
     bool fades = false;
     float fadeInMs = 0, fadeOutMs = 0;
+    bool interrupted = false;
 
     ClipPace pace;
     double clipStartMs() const { return pace.fromMs.value_or(startMs); }
@@ -179,9 +184,10 @@ AnimateFades animateFades(float lengthMs, bool fadesIn, bool fadesOut);
 //   byte 10    weight, in hundredths (outside 0-100: whole)
 //   byte 11    priority 0-4 (low, medium, high, highest, under everything)
 //   byte 12    flag 0x01 not hurryable
-//   byte 15    flags: 0x01 flipped if temp 3 (in place of byte 2's flag), 0x08 the IK object is the
-//              one temp 6 names, 0x10 start where my last Animate Sim clip ends, 0x20 where that
-//              one began fading out (each when within 140 ms of now)
+//   byte 15    flags: 0x01 flipped if temp 3 (in place of byte 2's flag), 0x04 on an object the list is
+//              for the Sim in temp 5, 0x08 the IK object is the one temp 6 names, 0x10 start where
+//              my last Animate Sim clip ends, 0x20 where that one began fading out (each when within
+//              140 ms of now), 0x40 on an object the list is the running tree's, not the object's own
 struct PlayingOverlay {
     std::string name;
     double startMs = 0;   // on the world's clock
@@ -201,7 +207,7 @@ struct PlayingOverlay {
     std::size_t eventsTold = 0;      // its clip's own SimAntics events told so far
     std::optional<double> restoredAtMs;  // see PlayingAnimation::restoredAtMs
     std::uint8_t category = 1;       // see content::animationCategory
-    bool stopped = false;            // ended by Animate Stop: fades out without telling events
+    bool stopped = false;
     // Its share of its weight (0-1, by its fades) as Animate Stop ended it. It falls from there to none
     // over the stop's blend and doesn't go on fading in.
     std::optional<float> stoppedAt;

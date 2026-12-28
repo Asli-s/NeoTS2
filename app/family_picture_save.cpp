@@ -204,7 +204,7 @@ std::vector<FamilyPictureActor> buildPictureSims(const HoodRecords& h, ts2::scen
             auto actor = materials.sim(look, "familyPicture", slot->second, groundLevel, ts2::scene::standingIdle(assets, look.age, look.species),
                                        scene, reuse);
             if (const auto shapes = arranged.shapes.find(place.id); shapes != arranged.shapes.end()) {
-                actor.heldMorphs = shapes->second;
+                ts2::scene::shapeActor(actor, shapes->second);
             }
             actors.push_back({std::move(actor), poseName(place.animation)});
         } catch (const std::exception& ex) {

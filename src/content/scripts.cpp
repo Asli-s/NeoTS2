@@ -1,38 +1,17 @@
 #include "content/scripts.hpp"
 
+#include "content/install.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/resource_types.hpp"
 
-#include <cctype>
 #include <exception>
-#include <system_error>
 
 namespace ts2::content {
 
 namespace fs = std::filesystem;
 
 std::optional<fs::path> objectScriptsPackage(const fs::path& installRoot) {
-    std::optional<fs::path> best;
-    std::uintmax_t bestSize = 0;
-    std::error_code ec;
-    for (fs::recursive_directory_iterator it(installRoot, ec), end; it != end; it.increment(ec)) {
-        if (ec) {
-            break;
-        }
-        std::string name = it->path().filename().string();
-        for (char& c : name) {
-            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        }
-        if (!it->is_regular_file() || name != "objectscripts.package") {
-            continue;
-        }
-        const auto size = it->file_size(ec);
-        if (!ec && size > bestSize) {
-            bestSize = size;
-            best = it->path();
-        }
-    }
-    return best;
+    return newestDataFile(findProducts(installRoot), "Res/ObjectScripts/ObjectScripts.package");
 }
 
 ObjectScripts loadObjectScripts(const fs::path& path) {

@@ -271,12 +271,12 @@ std::vector<LocoClip>::const_iterator turnOf(const std::vector<LocoClip>& set, s
         if (c.category != category) {
             return false;
         }
-        if (std::abs(c.rootTurn + turn) < kSame) {
-            mirrored = steps > 0;
+        if (std::abs(c.rootTurn - turn) < kSame) {
+            mirrored = false;
             return true;
         }
-        if (std::abs(c.rootTurn - turn) < kSame) {
-            mirrored = steps < 0;
+        if (std::abs(c.rootTurn + turn) < kSame) {
+            mirrored = true;
             return true;
         }
         return false;

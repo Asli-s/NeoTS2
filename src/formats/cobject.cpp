@@ -110,7 +110,12 @@ void request(BinaryReader& r, SavedAnimation& a) {
     if (version >= 4) {
         skipFloats(r, kTransformFloats);
     }
-    r.skip(2 * 4);
+    const std::uint32_t point = r.u32();
+    const bool checksRoom = r.i32() != 0;
+    if (a.look) {
+        a.look->point = point;
+        a.look->checksRoom = checksRoom;
+    }
     if (version >= 2) {
         a.eventObjectGuid = r.u32();
     }
@@ -155,8 +160,11 @@ void instance(BinaryReader& r, SavedAnimation& a) {
         float total = 0;
         for (std::size_t k = r.i32Count(16); k > 0; --k) {
             const std::int32_t kind = r.i32();
-            skipFloats(r, 2);
+            const float from = r.f32(), to = r.f32();
             const float length = r.f32();
+            if (a.look && kind == 2) {
+                a.look->fade = SavedLook::Fade{from, to, total, length};
+            }
             total += length;
             if (std::isfinite(length) && length > 0) {
                 if (kind == 0) {
@@ -219,21 +227,32 @@ std::optional<SavedAnimation> entry(BinaryReader& r) {
         return std::nullopt;
     }
     SavedAnimation a;
+    if (kind == 2) {
+        a.kind = SavedAnimation::Kind::Attached;
+        a.look.emplace();
+    }
     request(r, a);
     if (kind == 1) {
         a.kind = SavedAnimation::Kind::Clip;
         clipInstance(r, a);
     } else if (kind == 2) {
-        a.kind = SavedAnimation::Kind::Attached;
         expect(r.u32(), kAttachedTag, "bad attached animation");
         r.u32();
         instance(r, a);
         r.varString();  // what it is attached to
-        r.skip(6 * 4);
-        r.u32();
-        skipFloats(r, 3);
-        r.i32();
-        r.f32();
+        SavedLook& look = *a.look;
+        look.towards = r.f32();
+        look.away = r.f32();
+        r.i32();  // how long it was to hold
+        look.state = r.i32();
+        look.holdLeftMs = r.i32();
+        look.noEarlyExit = r.i32() != 0;
+        r.i32();  // whether it tells its states, 1 in every save
+        for (float& angle : look.angles) {
+            angle = r.f32();
+        }
+        r.i32();  // the tick it was last updated
+        look.leftMs = r.f32();
     } else {
         fail("bad animation kind");
     }

@@ -98,8 +98,7 @@ RoomGraph roomGraph(const World& world, CodeSource& code, const std::vector<Wall
     return roomGraph(world, code, joining, portals);
 }
 
-std::optional<std::array<std::int16_t, 2>> portalRoomsChanged(World& world, CodeSource& code, const SimObject& object,
-                                                              bool* hasPortals) {
+std::optional<std::array<std::int16_t, 2>> roomsJoinedBy(const World& world, CodeSource& code, const SimObject& object, bool* hasPortals) {
     constexpr std::uint16_t kPortalFunction = 15;  // OBJf entry
     if (hasPortals != nullptr) {
         *hasPortals = false;
@@ -108,7 +107,7 @@ std::optional<std::array<std::int16_t, 2>> portalRoomsChanged(World& world, Code
         return std::nullopt;
     }
     const std::int16_t leadId = object.data[kLeadField] > 0 ? object.data[kLeadField] : object.id;
-    SimObject* lead = world.find(leadId);
+    const SimObject* lead = world.find(leadId);
     if (lead == nullptr) {
         return std::nullopt;
     }
@@ -152,11 +151,17 @@ std::optional<std::array<std::int16_t, 2>> portalRoomsChanged(World& world, Code
     }
     const std::int32_t a = found.front();
     const auto other = std::find_if(found.begin(), found.end(), [&](std::int32_t r) { return r != a; });
-    const std::array<std::int16_t, 2> pair{static_cast<std::int16_t>(a), static_cast<std::int16_t>(other != found.end() ? *other : a)};
-    if (pair == lead->portalRooms) {
+    return std::array<std::int16_t, 2>{static_cast<std::int16_t>(a), static_cast<std::int16_t>(other != found.end() ? *other : a)};
+}
+
+std::optional<std::array<std::int16_t, 2>> portalRoomsChanged(World& world, CodeSource& code, const SimObject& object,
+                                                              bool* hasPortals) {
+    const auto pair = roomsJoinedBy(world, code, object, hasPortals);
+    SimObject* lead = pair ? world.find(object.data[kLeadField] > 0 ? object.data[kLeadField] : object.id) : nullptr;
+    if (lead == nullptr || *pair == lead->portalRooms) {
         return std::nullopt;
     }
-    lead->portalRooms = pair;
+    lead->portalRooms = *pair;
     return pair;
 }
 

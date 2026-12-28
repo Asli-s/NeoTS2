@@ -647,6 +647,7 @@ add_library(ts2scene
     src/scene/scene_ray.cpp
     src/scene/rig_layers.cpp
     src/scene/animation_library.cpp
+    src/scene/clock_hands.cpp
     src/scene/platform_turn.cpp
     src/scene/neighborhood_scene.cpp
     src/scene/lighter_mesh.cpp

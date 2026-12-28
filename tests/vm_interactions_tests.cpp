@@ -1441,6 +1441,45 @@ void findBestInteractionSkipsObjectsOffTheLot(bool bounded) {
     CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.personData[0x35] == (bounded ? far.id : near.id));
 }
 
+void autonomyTakesTheOtherDistanceFormula() {
+    for (const auto& [formula, tuning, picks] : {std::tuple{0.0f, 0.0f, true}, std::tuple{1.0f, 0.0f, false}, std::tuple{1.0f, 2.0f, true}}) {
+        constexpr std::uint32_t kSnack = 0x0E0F0E16;
+        MemoryCodeSource code;
+        code.addStrings(ts2::sim::kGlobalGroup, 0x28B, std::vector<std::string>(16, "(-100;0) (100;2000)"));
+        ts2::fcns::Tunings tunings;
+        tunings.values.push_back({"autonomy attenuation formula", formula});
+        tunings.values.push_back({"autonomy attenuation tuning", tuning});
+        code.setTunings(tunings);
+        auto snackType = typed(kSnack);
+        snackType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+        code.addObjectType(kObjectGroup, snackType);
+        ts2::ttab::InteractionTable table;
+        ts2::ttab::Interaction line;
+        line.stringIndex = 5;
+        line.action = 0x1005;
+        line.flags = 0x40;
+        line.autonomy = 50;
+        line.attenuationCode = 4;
+        line.motives.assign(1, std::vector<ts2::ttab::MotiveEffect>(16));
+        line.motives[0][7] = {0, 1000, 0};
+        table.interactions.push_back(line);
+        code.addInteractionTable(kObjectGroup, 0x80, table);
+        code.add(kObjectGroup, 0x1100, bhav({primitiveCall(0x0003, T, F)}));
+        ts2::sim::World world;
+        auto& sim = world.create(kObjectGroup, typed(0x51515503, ts2::sim::kPersonType));
+        sim.personData[0x3A] = 27;
+        sim.personData[0x24] = 100;
+        sim.motives.fill(50);
+        sim.motives[7] = -50;
+        sim.x = sim.y = 10 << 16;
+        auto& snack = world.create(kObjectGroup, snackType);
+        snack.x = 11 << 16;
+        snack.y = 10 << 16;
+        Vm vm(code, {}, &world);
+        CHECK(vm.run(sim, 0x1100).outcome == (picks ? Outcome::True : Outcome::False));
+    }
+}
+
 // The relationships panel's chemistry level, with the shipped "Attraction Tuning".
 void chemistryLevelsFollowTheAttractionScores() {
     std::vector<std::int16_t> tuning(46, 0);
@@ -3264,6 +3303,11 @@ void findBestObjectPicksTheBestRatedNearest() {
     CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True && t.stackObjectId == nearPlain.id);
     CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::True && t.stackObjectId == farGood.id);
     CHECK(sim.data[0x42] == 100);  // the function score of the last object rated
+    ts2::fcns::Tunings slowFall;
+    slowFall.values.push_back({"functional half value distance", 50.0f});
+    code.setTunings(slowFall);
+    Vm tuned(code, {}, &world);
+    CHECK(tuned.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True && t.stackObjectId == farGood.id);
 
     // Nothing serves a function no object has.
     sits[kSit] = {};
@@ -5059,6 +5103,7 @@ std::vector<Test> vmInteractionTests() {
         {"Find Best Interaction joins the outing group", findBestInteractionJoinsTheGroup},
         {"chemistry levels follow the attraction scores", chemistryLevelsFollowTheAttractionScores},
         {"Find Best Interaction skips objects off the lot", [] { findBestInteractionSkipsObjectsOffTheLot(true); }},
+        {"Autonomy takes the other distance formula", autonomyTakesTheOtherDistanceFormula},
         {"Find Best Interaction takes the nearer object without lot bounds", [] { findBestInteractionSkipsObjectsOffTheLot(false); }},
         {"Find Best Interaction offers to join a Sim's interaction", findBestInteractionOffersToJoin},
         {"Find Best Interaction prefers what a Sim owns", [] { findBestInteractionWeighsOwnership(false); }},

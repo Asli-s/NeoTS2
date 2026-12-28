@@ -233,7 +233,6 @@ std::optional<Execution::NamedCall> Execution::foundAction(const bhav::Instructi
     found.index = static_cast<std::uint16_t>(id);
     found.action = line->action;
     found.priority = 20;
-    found.autonomous = true;
     found.markedAutonomous = true;
     found.source = QueuedInteraction::Source::Autonomy;
     found.lineFlags = line->flags;
@@ -277,7 +276,8 @@ bool Execution::findBestObject(const bhav::Instruction& in, Frame& f) {
                                         throw Stop{r.outcome, "function check tree " + hex(tree, 4) + " of object " + std::to_string(candidate.id) + ": " + r.reason, r.detail};
                                     }
                                     return r.outcome == Outcome::True;
-                                }};
+                                },
+                                autonomyTunings->halfValueDistance, autonomyTunings->floorCost};
     const auto best = findBestObjectForFunction(search);
     if (!best) {
         return false;
@@ -466,6 +466,7 @@ void Execution::dropLessUrgent(SimObject& sim, bool nested, std::int16_t priorit
     } else {
         noteNextQueued(sim);
     }
+    std::optional<Stop> stopped;
     for (QueuedInteraction& removed : dropped) {
         try {
             dropLinked(removed, &sim);

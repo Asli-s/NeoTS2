@@ -4,6 +4,7 @@
 #include "sim/genetics.hpp"
 
 #include <algorithm>
+#include <array>
 #include <numeric>
 
 namespace ts2::sim {
@@ -85,6 +86,17 @@ void MadePerson::setSign(std::int16_t newSign) {
         const auto it = own.find(kPersonalityTraits[i]);
         traits[i] = it != own.end() ? it->second : std::int16_t{0};
     }
+}
+
+std::string_view traitStepSound(int value) {
+    static constexpr std::array<std::string_view, 10> kSounds{"ui_cas_personalityone",   "ui_cas_personalitytwo",   "ui_cas_personalitythree",
+                                                              "ui_cas_personalityfour",  "ui_cas_personalityfive",  "ui_cas_personalitysix",
+                                                              "ui_cas_personalityseven", "ui_cas_personalityeight", "ui_cas_personalitynine",
+                                                              "ui_cas_personalityten"};
+    if (value <= 0 || value > MadePerson::kMostTrait || value % MadePerson::kTraitStep != 0) {
+        return {};
+    }
+    return kSounds[static_cast<std::size_t>(value / MadePerson::kTraitStep - 1)];
 }
 
 MadeSimProblem madeSimProblem(const MadePerson& person, int age, const std::string& firstName, const std::string& lastName, bool student) {

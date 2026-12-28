@@ -265,6 +265,12 @@ Transform Transform::at(float x, float y, float z, float angle) {
     return of({x, y, z}, {0, 0, std::sin(angle / 2), std::cos(angle / 2)});
 }
 
+Transform slotOffset(std::int16_t x, std::int16_t y, std::int16_t height, std::int16_t turn) {
+    constexpr float kHundredth = 0.01f, kRadians = 3.14159265f / 180.0f;
+    const auto tiles = [](std::int16_t hundredths) { return static_cast<float>(hundredths) * kHundredth; };
+    return Transform::at(tiles(x), tiles(y), tiles(height), static_cast<float>(turn) * kRadians);
+}
+
 std::array<float, 4> Transform::rotation() const {
     // From the largest of the diagonal terms, so the root taken stays well above 0.
     const float trace = m[0] + m[5] + m[10];

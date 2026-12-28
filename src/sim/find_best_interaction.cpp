@@ -347,10 +347,13 @@ private:
     }
 
     // Scores a candidate by `line`'s advertisements and keeps it when the score is high enough.
-    void score(const SimObject& object, std::uint16_t id, const ttab::Interaction& line, Candidate c) {
+    // `offered` lines come from a check tree.
+    void score(const SimObject& object, std::uint16_t id, const ttab::Interaction& line, Candidate c, bool offered = false) {
         const float after = happiness(*curves_, advertisedMotives(line, s_.me, motives_), human_);
         const float fall = attenuationOf(line, s_.tunings, visitor_) * distance(*origin_, object, s_.tunings.floorCost) + 1.0f;
-        const float value = (after - now_) / fall * remembered(object, id, line) * socialBias(object, line) * petBias(object) * ownership(object) * temperature(object);
+        const float gained = s_.tunings.attenuationFormula && !offered ? (after - now_) * std::min(1.0f, s_.tunings.attenuationTuning / fall)
+                                                                       : (after - now_) / fall;
+        const float value = gained * remembered(object, id, line) * socialBias(object, line) * petBias(object) * ownership(object) * temperature(object);
         const float minimum = visitor_ ? s_.tunings.visitorMinimum : s_.tunings.familyMinimum;
         if (value >= minimum && value >= kLowestScore) {
             c.interaction = id;
@@ -565,7 +568,7 @@ private:
         for (const Offered& o : offers_) {
             if (const SimObject* object = s_.world.find(o.object)) {
                 score(*object, o.interaction, o.offer.line,
-                      Candidate{o.object, o.interaction, 0, 0, true, o.offer.icon, o.offer.name, o.offer.params});
+                      Candidate{o.object, o.interaction, 0, 0, true, o.offer.icon, o.offer.name, o.offer.params}, true);
             }
         }
     }
@@ -770,6 +773,11 @@ AutonomyTunings AutonomyTunings::from(const fcns::Tunings* tunings) {
     read("autonomy group member join leader tuning", t.joinLeader);
     read("autonomy group member join member tuning", t.joinMember);
     read("autonomy floor to floor distance cost", t.floorCost);
+    t.halfValueDistance = fcns::positiveOr(tunings, "functional half value distance", t.halfValueDistance);
+    float formula = 0;
+    read("autonomy attenuation formula", formula);
+    t.attenuationFormula = std::trunc(formula) != 0;
+    read("autonomy attenuation tuning", t.attenuationTuning);
     read("low attenuation", t.attenuation[0]);
     read("moderate attenuation", t.attenuation[1]);
     read("high attenuation", t.attenuation[2]);

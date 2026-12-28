@@ -9,6 +9,8 @@
 
 namespace ts2::sim {
 
+class WalkPath;
+
 // A walk is a start clip, a walk loop and a stop clip laid along the path by distance, each mixing a
 // short and a long clip to fit its distance. Clip time follows distance walked, so feet never slide.
 // Speed runs: the start clip's own, a ramp to the walk's speed, a hold, a ramp down, the stop clip's.
@@ -36,6 +38,14 @@ struct LocoPair {
 // One style of the walk loop (the plain walk, a second plain walk, a happy walk...) and its share.
 struct LoopStyle {
     LocoPair clips;
+    float share = 1;
+    std::optional<LocoClip> overlay;
+    std::optional<LocoPair> curve;
+};
+
+// A style's posture, added to the start and stop clips by its share. The walk loop has none.
+struct StyleOverlay {
+    LocoClip clip;
     float share = 1;
 };
 
@@ -77,6 +87,8 @@ struct WalkSegment {
     // A loop of several styles (one part each, `weight` its share): their clips' travels and match
     // values added up by share, which every style's mix is fitted by.
     std::optional<LocoPair> styles;
+    // Loop only: mixed in where the path bends (large dogs have them).
+    std::optional<LocoPair> curve;
 };
 
 // A stretch of the speed curve: the speed goes linearly from `from` to `to` over `ms`.
@@ -88,6 +100,7 @@ struct WalkPlan {
     float length = 0;
     bool keepsFacing = false;  // a step: the Sim keeps its facing as it moves
     std::vector<WalkSegment> segments;
+    std::vector<StyleOverlay> overlays;
     std::vector<SpeedPart> speed;
 };
 
@@ -184,11 +197,14 @@ struct WalkPose {
     // A step clip: radians it plays turned off the Sim's facing, its own direction (none for the
     // step on the spot), so the body keeps facing forward.
     float turn = 0;
+    bool overlay = false;  // added on top of the others (see StyleOverlay), its weight no share of theirs
 };
 // The clips showing at `distance` (none before the walk starts). Each weighs its part's eased
 // weight times its share of the part, as the game weighs them, so at the walk's end, where the stop
 // eases out, they weigh half. With `scaleToOne` their weights are scaled to sum to 1, as a walk
 // fading in over what the Sim did before is drawn (the game's rule there is not ported yet).
-void walkPoses(const WalkPlan& plan, float distance, std::vector<WalkPose>& out, bool scaleToOne = true);
+// Overlays are never scaled. With the walk's `path`, a loop's turning clips take over from its
+// straight ones by how sharply the path bends there, fully at the turn they are made for.
+void walkPoses(const WalkPlan& plan, float distance, std::vector<WalkPose>& out, bool scaleToOne = true, const WalkPath* path = nullptr);
 
 } // namespace ts2::sim

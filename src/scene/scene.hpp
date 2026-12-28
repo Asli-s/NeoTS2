@@ -37,6 +37,9 @@ struct Transform {
     void apply(float* v, bool point) const;
 };
 
+// From object data 0x6C to 0x6F: hundredths of a tile along the slot's axes, then degrees about its upward one.
+Transform slotOffset(std::int16_t x, std::int16_t y, std::int16_t height, std::int16_t turn);
+
 // How far a lot's ground (and the ground around it in lot view) is drawn below its true height, so
 // that floors lying on it are drawn over it.
 constexpr float kGroundDrop = 0.01f;

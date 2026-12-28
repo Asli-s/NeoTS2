@@ -102,7 +102,8 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
         const auto& ik = *a.ikObject;
         const auto clip = animations.find(a.name);
         const float heading = ik.heading + (clip ? clip->rootTurn : 0.0f);
-        return actor.lotFrame * ts2::scene::Transform::at(ik.y, ik.x, actor.floorHeight(ik.level, ik.y, ik.x) + ik.height, heading);
+        return actor.lotFrame * ts2::scene::Transform::of({ik.y, ik.x, actor.floorHeight(ik.level, ik.y, ik.x) + ik.height}, ik.tilt) *
+               ts2::scene::Transform::at(0, 0, 0, heading);
     };
     const auto add = [&](const std::string& name, double startMs, double lengthMs, float speed, bool flipped,
                          std::optional<float> baseHeading = std::nullopt) -> ts2::scene::Actor::Clip* {

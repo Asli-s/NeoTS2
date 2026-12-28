@@ -1073,7 +1073,7 @@ std::optional<ts2::scene::objectfade::View> Game::objectFade() const {
 }
 
 void Game::runLotLife(std::uint64_t now) {
-    lotLife_->markOnScreen(simsInView(lot_, viewCamera(), width_, height_));
+    lotLife_->markOnScreen(simsInView(lot_, renderer_, viewCamera(), width_, height_));
     lotLife_->setCamera(viewCamera().eye);
     lotLife_->setObjectFade(objectFade());
     const bool wholeHouse = cutsceneView_ && lotLife_->simulation().world().cutscene() && lotLife_->simulation().world().cutscene()->wholeHouse;

@@ -803,6 +803,13 @@ void madePersonKeepsItsPointsAndSign() {
     CHECK(few[2] == 900 && ts2::sim::MadePerson::fromPersonData(few).turnOns == (std::array<int, 3>{}));
 }
 
+void eachPersonalityStepHasItsSound() {
+    using ts2::sim::traitStepSound;
+    CHECK(traitStepSound(0).empty() && traitStepSound(-100).empty() && traitStepSound(150).empty() && traitStepSound(1100).empty());
+    CHECK(traitStepSound(100) == "ui_cas_personalityone" && traitStepSound(700) == "ui_cas_personalityseven");
+    CHECK(traitStepSound(1000) == "ui_cas_personalityten");
+}
+
 void madePetLeavesTheSimsTraitsAlone() {
     ts2::sim::MadePet pet;
     pet.sign = 6;
@@ -2588,6 +2595,41 @@ void snapKeepsSimsOffTheWallsOfTheirTile() {
     CHECK(snapRefusal(world, me, target(2.5f, 3.1f)) == SnapRefusal::NearWall);
 }
 
+void aChildsReachPlaysTheChildClip() {
+    using namespace ts2::sim;
+    MemoryCodeSource code;
+    for (const std::uint8_t flags : {std::uint8_t{0}, std::uint8_t{0x04}}) {
+        Instruction grab = primitiveCall(0x0074, T, F);
+        grab.operands[3] = owner::kStackObjectId;
+        grab.operands[9] = flags;
+        grab.operands[13] = 1;
+        code.add(kObjectGroup, static_cast<std::uint16_t>(0x1000 + flags), bhav({grab}));
+    }
+    code.addStrings(0x7FD46CD0, 0x92, {"a2o-floor-get"});
+    code.addStrings(kLampGroup, 0x86, {"", "o2a-cup"});
+    code.addStrings(kLampGroup, 0x192, {"", "o2c-cup"});
+    code.addObjectType(kLampGroup, typed(kLampGuid));
+    code.addStrings(kSemiGroup, 0x86, {"", "o2a-book"});
+    code.addStrings(kSemiGroup, 0x192, {"", "o2c-book"});
+    code.addObjectType(kObjectGroup, typed(kChairGuid));
+    World world;
+    world.setAnimationLengths([](const std::string&) { return std::optional<float>(1000.0f); });
+    world.setAnimationEventTime([](const std::string&, int) { return std::optional<float>(400.0f); });
+    auto& cup = world.create(kLampGroup, typed(kLampGuid));
+    auto& book = world.create(kObjectGroup, typed(kChairGuid));
+    Vm vm(code, {}, &world);
+    const auto plays = [&](std::int16_t age, const SimObject& thing, std::uint8_t flags) {
+        auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType), 2);
+        sim.x = sim.y = cup.x = cup.y = book.x = book.y = 5 << 16;
+        sim.personData[0x3A] = age;
+        sim.thread.stackObjectId = thing.id;
+        vm.run(sim, static_cast<std::uint16_t>(0x1000 + flags));
+        return sim.reaching ? sim.reaching->objectClip : std::string();
+    };
+    CHECK(plays(5, cup, 0x04) == "o2c-cup" && plays(5, cup, 0) == "o2a-cup" && plays(30, cup, 0x04) == "o2a-cup");
+    CHECK(plays(5, book, 0x04) == "o2c-book" && plays(5, book, 0) == "o2a-book");
+}
+
 void reachPutMovesTheObjectAtTheClipsEvent() {
     using namespace ts2::sim;
     const auto reach = [](std::uint8_t mode) {
@@ -2856,6 +2898,61 @@ void reachPutMeasuresTheHeightThroughContainers() {
     // The glass is deleted as the Sim reaches for it: Reach/Put is false at once.
     CHECK(sim.reaching && !forgetObject(sim, glass.id));
     CHECK(vm.resume(sim).outcome == Outcome::False && !sim.reaching);
+}
+
+void reachPutAimsAtTheSlotsBoneAsDrawn() {
+    using namespace ts2::sim;
+    constexpr std::uint32_t kBarGroup = 0x7F000099, kBarGuid = 0x3C4D5E6F;
+    Instruction grab = primitiveCall(0x0074, T, F);
+    grab.operands[3] = owner::kStackObjectId;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({grab}));
+    std::vector<std::string> clips(16);
+    clips[0] = "a2o-floor-get";
+    clips[3] = "a2o-counter-get";
+    code.addStrings(0x7FD46CD0, 0x92, clips);
+    code.addObjectType(kLampGroup, typed(kLampGuid));
+    ts2::slot::Entry bone, fixed;
+    bone.objectFlags = 0x20000;
+    fixed.z = 0.95f;
+    code.addObjectType(kBarGroup, typed(kBarGuid), {}, {bone, fixed});
+    code.addStrings(kBarGroup, 0x90, {"slot_counter"});
+    World world;
+    world.setAnimationLengths([](const std::string&) -> std::optional<float> { return 1000.0f; });
+    world.setAnimationEventTime([](const std::string&, int id) -> std::optional<float> {
+        return id == 0 ? std::optional<float>(400.0f) : std::nullopt;
+    });
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType), 2);
+    auto& glass = world.create(kLampGroup, typed(kLampGuid));
+    auto& bar = world.create(kBarGroup, typed(kBarGuid), 2);
+    sim.x = bar.x = glass.x = 5 << 16;
+    sim.y = 5 << 16;
+    bar.y = glass.y = (5 << 16) + 0x4000;
+    glass.data[2] = bar.id;
+    int asked = 0;
+    const std::array<float, 4> tilt{0.6f, 0, 0, 0.8f};
+    world.setSlotBones([&](const SimObject& container, std::int16_t slot) -> std::optional<World::SlotBonePlace> {
+        ++asked;
+        CHECK(container.id == bar.id && slot == 0);
+        return World::SlotBonePlace{5.125f, 5.375f, 0.95f, tilt};
+    });
+    Vm vm(code, {}, &world);
+    const auto reach = [&](std::int16_t slot) {
+        bar.slots.assign(2, 0);
+        bar.slots[static_cast<std::size_t>(slot)] = glass.id;
+        glass.data[3] = slot;
+        sim.thread = {};
+        sim.reaching.reset();
+        sim.animation.reset();
+        sim.thread.stackObjectId = glass.id;
+        return vm.run(sim, 0x1000).outcome == Outcome::Sleeping && sim.animation && sim.animation->ikObject;
+    };
+    CHECK(reach(0) && asked == 1 && sim.animation->name == "a2o-counter-get");
+    const auto& atBone = *sim.animation->ikObject;
+    CHECK(atBone.x == 5.125f && atBone.y == 5.375f && std::abs(atBone.height - 0.95f) < 1e-6f && atBone.tilt == tilt);
+    CHECK(reach(1) && asked == 1);
+    const std::array<float, 4> level{0, 0, 0, 1};
+    CHECK(sim.animation->ikObject->x == 5.0f && sim.animation->ikObject->tilt == level);
 }
 
 // Container slots that take things of any height.
@@ -8726,6 +8823,67 @@ void aLoadedOverlayRunsItsEventsInTheTypeItsGuidNames() {
     }
 }
 
+void aSavedLookCarriesOn() {
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(0x1000, ts2::sim::kPersonType));
+    code.addObjectType(kLampGroup, typed(0xAC3FB057));
+    const auto lotWith = [](std::uint32_t targetGuid, std::int32_t state) {
+        ts2::content::Lot lot;
+        std::uint16_t index = 0;
+        for (const std::uint32_t guid : {0x1000U, targetGuid}) {
+            ts2::objt::Entry entry;
+            entry.guid = guid;
+            entry.index = ++index;
+            lot.types.entries.push_back(entry);
+            ts2::content::LotObject object;
+            object.id = index;
+            object.type = entry;
+            lot.objects.push_back(object);
+        }
+        ts2::cobject::SavedAnimation a;
+        a.kind = ts2::cobject::SavedAnimation::Kind::Attached;
+        a.type = "lat";
+        a.state = 2;
+        a.startedMsAgo = 1000;
+        a.ikObject = a.eventObject = 2;
+        a.eventTree = 0x2000;
+        a.eventObjectGuid = 0x1000;
+        auto& look = a.look.emplace();
+        look.point = 0x1003;
+        look.towards = look.away = 2;
+        look.state = state;
+        look.holdLeftMs = 3000;
+        look.angles = {0.1f, -0.2f, 0};
+        look.leftMs = 3500;
+        look.fade = ts2::cobject::SavedLook::Fade{0.001f, 1, 0, 100};
+        lot.savedAnimations[1] = {ts2::cobject::SavedAnimation{}, a};
+        return lot;
+    };
+    {
+        ts2::sim::World world;
+        ts2::sim::buildWorld(lotWith(0x1000, ts2::sim::kLookHolding), code, world);
+        const auto* sim = world.find(1);
+        CHECK(sim != nullptr && sim->isPerson() && sim->look.current() != nullptr && sim->lookTargets.size() == 1);
+        if (sim != nullptr && sim->look.current() != nullptr && sim->lookTargets.size() == 1) {
+            const auto& r = *sim->look.current();
+            CHECK(r.state == ts2::sim::kLookHolding && r.startMs == world.clockMs() - 1000 && r.remainingMs == 3000 && !r.untilStopped);
+            CHECK(r.towards == 2 && r.envelope && r.envelope->at(50) > 0.4f && r.weightAt(world.clockMs()) == 1);
+            const auto& t = sim->lookTargets[0];
+            CHECK(t.request == r.id && t.object == 2 && t.pointKind == 1 && t.slot == 3 && t.checksRoom);
+            CHECK(t.eventTree == 0x2000 && t.codeOwner == kObjectGroup && t.stackObject == 2);
+            CHECK(sim->look.leftMs() == 3500 && sim->look.angles()[1] == -0.2f && sim->restoredLook && sim->restoredLook->entry == 0);
+        }
+    }
+    const auto leftOut = [&](std::uint32_t targetGuid, std::int32_t state) {
+        ts2::sim::World world;
+        ts2::sim::buildWorld(lotWith(targetGuid, state), code, world);
+        const auto* sim = world.find(1);
+        return sim != nullptr && sim->look.current() == nullptr && sim->lookTargets.empty();
+    };
+    CHECK(leftOut(0x1000, ts2::sim::kLookDone));
+    CHECK(leftOut(0xAC3FB057, ts2::sim::kLookHolding));
+}
+
 // A Sim saved halfway through a social still knows the Sim it is with, so the social's animations
 // play on after the load. A waiting half of a social starts with its partner too.
 void aSocialSavedInProgressKeepsItsPartner() {
@@ -8864,6 +9022,7 @@ std::vector<Test> vmObjectTests() {
     return {
         {"a loaded object plays its latest clip", aLoadedObjectPlaysItsLatestClip},
         {"a loaded overlay runs its events in the type its GUID names", aLoadedOverlayRunsItsEventsInTheTypeItsGuidNames},
+        {"A saved look carries on", aSavedLookCarriesOn},
         {"a social saved in progress keeps its partner", aSocialSavedInProgressKeepsItsPartner},
         {"room fields are read through temp 0", roomFieldsAreReadThroughTempZero},
         {"text notifications fill their tokens", textNotificationsFillTheirTokens},
@@ -8951,9 +9110,11 @@ std::vector<Test> vmObjectTests() {
         {"Remove Object leaves what is already going", removeObjectLeavesWhatIsAlreadyGoing},
         {"Remove Object takes every part away", removeObjectTakesEveryPartAway},
         {"removing a Sim cleans up around it", removingASimCleansUpAroundIt},
+        {"a child's reach plays the child clip", aChildsReachPlaysTheChildClip},
         {"Reach/Put moves the object at the clip's event", reachPutMovesTheObjectAtTheClipsEvent},
         {"Reach/Put measures the height through containers", reachPutMeasuresTheHeightThroughContainers},
         {"Reach/Put with the left hand plays mirrored", reachPutWithTheLeftHandPlaysMirrored},
+        {"Reach/Put aims at the slot's bone as drawn", reachPutAimsAtTheSlotsBoneAsDrawn},
         {"Create Object starts its Main and passes temp 0", createObjectStartsItsMainAndPassesTemp0},
         {"Create Object with a waiting Init fails", createObjectWithAWaitingInitFails},
         {"created objects count their own steps", createdObjectsCountTheirOwnSteps},
@@ -9098,6 +9259,7 @@ std::vector<Test> vmObjectTests() {
         {"loaded Placeholders and TemplatePersons are kept until unload", loadedPlaceholdersAreKeptUntilUnload},
         {"loaded objects keep their saved attributes", loadedObjectsKeepTheirSavedAttributes},
         {"a made person keeps its points and sign", madePersonKeepsItsPointsAndSign},
+        {"each personality step has its sound", eachPersonalityStepHasItsSound},
         {"a made pet leaves the Sim's traits alone", madePetLeavesTheSimsTraitsAlone},
         {"a made Sim is checked in the game's order", madeSimIsCheckedInTheGamesOrder},
         {"a saved Idle for Input runs again after its interaction", savedIdleForInputRunsAgainAfterItsInteraction},

@@ -225,7 +225,7 @@ void snapTo(World& world, SimObject& object, const SnapTarget& target) {
     object.x = target.x;
     object.y = target.y;
     object.level = target.level;
-    object.drawnHeight = object.data[SimObject::kDrawnHeightField];
+    object.takeDrawnOffset();
     if (onLot(tiles(target.x), tiles(target.y))) {
         object.tile = Tile{static_cast<std::uint8_t>(target.x >> 16), static_cast<std::uint8_t>(target.y >> 16),
                            static_cast<std::uint8_t>(target.level)};
@@ -332,6 +332,7 @@ void putInSlot(World& world, CodeSource& code, SimObject& object, SimObject& con
     container.slots[static_cast<std::size_t>(slot)] = object.id;
     object.data[kContainerField] = container.id;
     object.data[kSlotField] = slot;
+    object.takeDrawnOffset();
     object.x = container.x;
     object.y = container.y;
     object.level = container.level;

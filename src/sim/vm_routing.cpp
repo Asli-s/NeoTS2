@@ -897,7 +897,7 @@ bool Execution::walkTo(SimObject& sim, Walking& walk, double now, std::int16_t& 
     }
     sim.x = static_cast<std::int32_t>(std::lround(at.x * 65536.0f));
     sim.y = static_cast<std::int32_t>(std::lround(at.y * 65536.0f));
-    sim.drawnHeight = sim.data[SimObject::kDrawnHeightField];
+    sim.takeDrawnOffset();
     if (at.x >= 0 && at.y >= 0 && at.x < 256 && at.y < 256) {
         sim.tile = Tile{static_cast<std::uint8_t>(at.x), static_cast<std::uint8_t>(at.y), static_cast<std::uint8_t>(sim.level)};
         world().updateRoom(sim);
@@ -1053,6 +1053,13 @@ std::vector<LocoClip> Execution::pushedWalkSet(const SimObject& sim) {
     }
     return walkSetClips(*set, sim.personData[kLifeStagePersonData], sim.personData[kGenderPersonData], world().locoClips(),
                         sim.personData[kSpeciesPersonData]);
+}
+
+std::vector<LocoClip> Execution::ownStyleOverlays(const SimObject& sim) {
+    constexpr std::uint16_t kWalkSetStrings = 0x84;
+    constexpr std::size_t kOverlayLine = 2;
+    const WalkSetLines lines{code_.dataName(kGlobalGroup, kWalkSetStrings, kOverlayLine).value_or(""), "", ""};
+    return walkSetClips(lines, sim.personData[kLifeStagePersonData], sim.personData[kGenderPersonData], world().locoClips());
 }
 
 // The turn-in-place clip for my turn, from my pushed walk set when I have one.
@@ -1242,6 +1249,7 @@ void Execution::planWalkFor(const SimObject& sim, Walking& walk) {
     // counts for nothing. The walk's speed is their long loops' together. In a pushed set a style's
     // loops are its clips of that style's category, the first the short one.
     const auto shares = walkStyleShares(sim);
+    const auto overlays = set.empty() ? ownStyleOverlays(sim) : set;
     float loopSpeed = 0, counted = 0;
     for (std::size_t style = 0; style < shares.size(); ++style) {
         if (style != 0 && !(shares[style] > 0)) {
@@ -1257,6 +1265,12 @@ void Execution::planWalkFor(const SimObject& sim, Walking& walk) {
         LoopStyle s{{shortOne ? *shortOne : *longOne, std::nullopt, false}, shares[style]};
         if (shortOne && longOne) {
             s.clips.alt = *longOne;
+        }
+        s.overlay = walkSetClip(overlays, static_cast<std::uint16_t>(kStyleOverlayCategory + style));
+        // A style turns with clips of its own only when the set has both a short and a long one.
+        const auto curve = static_cast<std::uint16_t>(kCurveCategory + style);
+        if (const auto longCurve = walkSetLongClip(set, curve)) {
+            s.curve = LocoPair{*walkSetClip(set, curve), *longCurve, false};
         }
         input.loops.push_back(s);
         loopSpeed += s.share * (longOne ? longOne->speed : shortOne->speed);
@@ -1343,7 +1357,7 @@ void Execution::endWalk(SimObject& sim, const Walking& walk, double now) {
     walkPoses(walk.plan, walk.plan.length, poses);
     const WalkPose* last = nullptr;
     for (const auto& p : poses) {
-        if (!last || p.weight > last->weight) {
+        if (!p.overlay && (!last || p.weight > last->weight)) {
             last = &p;
         }
     }

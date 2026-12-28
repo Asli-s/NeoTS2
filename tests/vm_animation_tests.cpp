@@ -311,7 +311,7 @@ void animateOverlayPlaysOnTheObjectItNames() {
     overlay.operands[6] = 0x0A;  // the stack object
     overlay.operands[9] = 0x81;
     MemoryCodeSource code;
-    code.addStrings(kObjectGroup, 0x81, {"o2a-dbl-bed-relax-loop-breathe"});
+    code.addStrings(kObjectGroup, 0x86, {"o2a-dbl-bed-relax-loop-breathe"});
     code.add(kObjectGroup, 0x1000, bhav({overlay}));
     code.add(kObjectGroup, 0x1001, bhav({expr(owner::kMyData, 0x20, op::kAssign, owner::kLiteral, 1, T, E)}));
     ts2::sim::World world;
@@ -392,6 +392,77 @@ void lookAtStartsAndStopsAHeadLook() {
     CHECK(vm.run(sim, kObjectGroup, 0x1004).outcome == Outcome::Error);
 }
 
+void lookAtRefusesWhatTheHeadCannotReach() {
+    Instruction look = primitiveCall(0x006E, T, F);
+    look.operands[1] = 0x0A;
+    look.operands[4] = look.operands[5] = 22;
+    look.operands[14] = 1;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({look}));
+    look.operands[0] = 0x40;
+    code.add(kObjectGroup, 0x1001, bhav({look}));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& other = world.create(kObjectGroup, typed(0x52525252, ts2::sim::kPersonType));
+    std::optional<bool> reaches = false;
+    ts2::sim::LookTarget asked;
+    world.setLookReach([&](const ts2::sim::SimObject&, const ts2::sim::LookTarget& target) {
+        asked = target;
+        return reaches;
+    });
+    Vm vm(code, {}, &world);
+    sim.thread.stackObjectId = other.id;
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::False);
+    CHECK(sim.lookTargets.empty() && sim.look.following() == 0 && sim.personData[0x29] == 0);
+    CHECK(asked.object == other.id && asked.pointKind == 1);
+    CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::True && sim.lookTargets.size() == 1);
+    reaches.reset();
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True);
+}
+
+void tooManyLooksAtOnceAreAnError() {
+    Instruction stop = primitiveCall(0x006E, T, F);
+    stop.operands[0] = 0x01;
+    stop.operands[4] = stop.operands[5] = 22;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({stop}));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    const auto calls = [&](int n) {
+        while (n-- > 1) {
+            CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True);
+        }
+        return vm.run(sim, kObjectGroup, 0x1000).outcome;
+    };
+    CHECK(calls(25) == Outcome::True);
+    world.advanceClock(33);
+    CHECK(calls(25) == Outcome::True);
+    CHECK(calls(1) == Outcome::Error);
+}
+
+void lookAtRefusesAnotherRoom() {
+    MemoryCodeSource code;
+    for (const std::uint8_t flags : {std::uint8_t{0}, std::uint8_t{0x20}}) {
+        Instruction look = primitiveCall(0x006E, T, F);
+        look.operands[0] = flags;
+        look.operands[1] = 0x0A;
+        look.operands[4] = look.operands[5] = 22;
+        code.add(kObjectGroup, static_cast<std::uint16_t>(0x1000 + flags), bhav({look}));
+    }
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& other = world.create(kObjectGroup, typed(0x52525252, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    sim.thread.stackObjectId = other.id;
+    sim.data[0x1D] = 2;
+    other.data[0x1D] = 3;
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::False && sim.look.following() == 0 && sim.lookTargets.empty());
+    CHECK(vm.run(sim, kObjectGroup, 0x1020).outcome == Outcome::True && sim.look.following() == 1 && !sim.lookTargets[0].checksRoom);
+    other.data[0x1D] = 2;
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True && sim.look.following() == 2);
+}
+
 // Animate Overlay byte 15 flag 0x01 flips the overlay by temp 3 in place of byte 2's flag, as a bed's
 // clip follows the side the Sim gets in on.
 void animateOverlayFlipsFromTemp3() {
@@ -451,6 +522,49 @@ void animateOverlayObjectListUsesTheAgeList() {
     CHECK(plays(5, 0) == "o2c-dbl-getin");
     CHECK(plays(5, 1) == "o2a-doublebed-sheets-getout-stop");
     CHECK(plays(30, 0) == "o2a-doublebed-sheets-getin");
+}
+
+void anOverlayOnAnObjectIsNamedForTheSimInTemp5() {
+    constexpr std::uint32_t kCallerGroup = 0x7F000B0B;
+    Instruction overlay;
+    overlay.opcode = 0x006B;
+    overlay.trueTarget = T;
+    overlay.falseTarget = E;
+    overlay.operands[2] = 0x04;  // entry from param 0
+    overlay.operands[3] = 32;
+    overlay.operands[6] = 0x0A;  // the stack object
+    MemoryCodeSource code;
+    code.addStrings(kObjectGroup, 0x86, {"o-adult", "", ""});
+    code.addStrings(kObjectGroup, 0x192, {"o-child", "", ""});
+    code.addStrings(kSemiGroup, 0x86, {"", "o-semi-adult", ""});
+    code.addStrings(kSemiGroup, 0x192, {"", "o-semi-child", ""});
+    code.addStrings(kCallerGroup, 0x86, {"o-caller", "", ""});
+    ts2::sim::World world;
+    world.setAnimationLengths([](const std::string&) -> std::optional<float> { return 1000.0f; });
+    auto& child = world.create(kCallerGroup, typed(0x51515151, ts2::sim::kPersonType));
+    child.personData[0x3A] = 5;
+    auto& bed = world.create(kObjectGroup, typed(kFridgeGuid));
+    const auto plays = [&](std::int16_t entry, std::uint8_t flags, std::int16_t forSim, std::uint8_t list = 0x86) {
+        overlay.operands[9] = list;
+        overlay.operands[15] = flags;
+        code.add(kCallerGroup, 0x1000, bhav({overlay}));
+        child.thread.stackObjectId = bed.id;
+        child.thread.temps[5] = forSim;
+        bed.overlays.clear();
+        const std::array<std::int16_t, 4> args{entry, 0, 0, 0};
+        const auto result = Vm(code, {}, &world).run(child, kCallerGroup, 0x1000, args);
+        return result.outcome != Outcome::True ? std::string("error") : bed.overlays.empty() ? std::string() : bed.overlays.back().name;
+    };
+    CHECK(plays(0, 0, child.id) == "o-adult");
+    CHECK(plays(0, 0x04, child.id) == "o-child");
+    CHECK(plays(0, 0x04, child.id, 0x81) == "o-child");
+    CHECK(plays(1, 0, 0) == "o-semi-adult");
+    CHECK(plays(1, 0x04, child.id) == "o-semi-child");
+    CHECK(plays(0, 0x40, 0) == "o-caller");
+    CHECK(plays(2, 0, 0) == "error");
+    CHECK(plays(0, 0x04, bed.id) == "error");
+    CHECK(plays(0, 0x04, 999) == "error");
+    CHECK(plays(0, 0, 0, 0x80) == "error");
 }
 
 // Animate Sim list 0x80 names the clip as Animate Overlay's: my age's list in the global group.
@@ -1512,6 +1626,7 @@ std::vector<Test> vmAnimationTests() {
         {"Too many Look Ats at once are an error", tooManyLooksAtOnceAreAnError},
         {"urgent interactions end interruptible animations", urgentInteractionsEndInterruptibleAnimations},
         {"Animate Overlay object list uses the age list", animateOverlayObjectListUsesTheAgeList},
+        {"an overlay on an object is named for the Sim in temp 5", anOverlayOnAnObjectIsNamedForTheSimInTemp5},
         {"Animate Sim list 0x80 uses the global age lists", animateSimSpecialListUsesTheGlobalAgeLists},
         {"social animations are named for both Sims", socialAnimationsAreNamedForBothSims},
         {"Animate Sim waits for its animation", animateSimWaitsForItsAnimation},

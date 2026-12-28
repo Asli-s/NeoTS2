@@ -52,6 +52,7 @@ struct Capabilities {
     int maxTextureSize = 8192;
     int mostSmoothEdgeSamples = 1;         // what setSmoothEdges can do on this card, 1 for nothing
     bool keptFrames = false;               // frames can be drawn first and shown later (drawKept)
+    bool blockTextures = false;            // DXT textures are drawn as stored
     bool refill = true;                    // refillPrepared can put back what releaseUploaded freed
 };
 
@@ -129,6 +130,7 @@ public:
 
     // Which uploaded instances to draw, one flag each. All of them when empty (as after upload).
     virtual void show(std::vector<std::uint8_t> visible) = 0;
+    virtual bool posedInView(std::size_t instance, const Camera& camera, unsigned width, unsigned height) const = 0;
 
     // Adds or replaces sprite images by index (a slot past the end grows the list).
     virtual void setSprites(const std::vector<std::pair<int, const scene::Image*>>& images) = 0;

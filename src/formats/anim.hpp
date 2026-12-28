@@ -110,7 +110,8 @@ struct Animation {
     float duration = 0;  // milliseconds, as the clip states it
     // What the walk planner takes the clip for, as the game loads it from the header: 1 a standing
     // pose, 6 a walk start, 7 a stop, 8 a turn in place, 9 a step, 10 a step in place, 100 a walk
-    // loop (101 and on for other walk styles' loops).
+    // loop (101 and on for other walk styles' loops), 200 and on the styles' postures for starts and
+    // stops, 300 and on their walk loops for bends.
     std::uint16_t category = 0;
     // The turn the clip plays at, off its Sim's frame (radians, the other way when mirrored), as its
     // header states: an entry into a seat from its side is authored a quarter turn round.
@@ -127,7 +128,8 @@ struct Animation {
     float match = 0;
     // For a walk loop, the speed it is made for, in tiles per millisecond.
     float speed = 0;
-    // How far the clip turns its Sim, in radians (negative: towards negative headings).
+    // How far the clip turns its Sim, in radians (negative: towards negative headings). For a walk loop
+    // made for bends, how far a tile.
     float rootTurn = 0;
     // The skeleton stretch the clip was made for, as its header states: 1 for adults, the teens'
     // 0.94 for teen clips.

@@ -14,13 +14,15 @@ constexpr float kDegree = kPi / 180;
 using Vec = std::array<float, 3>;
 
 Vec sub(const Vec& a, const Vec& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
-Vec scaled(const Vec& a, float s) { return {a[0] * s, a[1] * s, a[2] * s}; }
 float dot(const Vec& a, const Vec& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 Vec cross(const Vec& a, const Vec& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
 
 } // namespace
 
-LookAngles lookAngles(const Vec& v) {
+LookAngles lookAngles(const Vec& v, bool pet) {
+    if (pet) {
+        return {std::atan2(-v[2], std::sqrt(v[0] * v[0] + v[1] * v[1])), std::atan2(-v[0], v[1]), 0};
+    }
     return {std::atan2(-v[1], std::sqrt(v[0] * v[0] + v[2] * v[2])), std::atan2(v[0], v[2]), 0};
 }
 
@@ -70,14 +72,17 @@ Vec eulerOf(const Quat& q) {
     const float r21 = 2 * (y * z + x * w), r22 = 1 - 2 * (x * x + y * y);
     return {std::atan2(r21, r22), std::asin(std::clamp(-r20, -1.0f, 1.0f)), std::atan2(r10, r00)};
 }
-// A look as Euler angles from its angles: x the pitch, y the yaw, z the roll.
-Vec eulerOf(const LookAngles& a) { return {a.pitch, a.yaw, a.roll}; }
-LookAngles anglesOf(const Vec& e) { return {e[0], e[1], e[2]}; }
+// A look as Euler angles from its angles: x the pitch, y the yaw, z the roll. For a pet x is the
+// pitch the other way round, y the roll and z the yaw.
+Vec eulerOf(const LookAngles& a, bool pet) { return pet ? Vec{-a.pitch, a.roll, a.yaw} : Vec{a.pitch, a.yaw, a.roll}; }
+LookAngles anglesOf(const Vec& e, bool pet) { return pet ? LookAngles{-e[0], e[2], e[1]} : LookAngles{e[0], e[1], e[2]}; }
 
-// The angle between two looks' forward (+Z) directions, 0 when the cosine isn't strictly inside -1..1
+Vec aheadBy(float distance, bool pet) { return pet ? Vec{0, distance, 0} : Vec{0, 0, distance}; }
+
+// The angle between two looks' forward directions, 0 when the cosine isn't strictly inside -1..1
 // as the game takes it.
-float apart(const Quat& a, const Quat& b) {
-    const float c = dot(rotate(a, {0, 0, 1}), rotate(b, {0, 0, 1}));
+float apart(const Quat& a, const Quat& b, bool pet) {
+    const float c = dot(rotate(a, aheadBy(1, pet)), rotate(b, aheadBy(1, pet)));
     return c > -1 && c < 1 ? std::acos(c) : 0.0f;
 }
 
@@ -102,7 +107,8 @@ float easedSpeed(float& speed, float cruise, float total, float rem, float ramp,
             left -= steady;
         }
         if (left > 0) {
-            const float g = std::min(rem / slowAngle, 1.0f);
+            // A look carried on from a save has no slow part yet.
+            const float g = slowAngle > 0 ? std::min(rem / slowAngle, 1.0f) : 1.0f;
             speed = std::max((0.3f + 0.7f * g) * cruise - left * acc, 0.3f * cruise);
             mean = (mean + speed) / 2;
         }
@@ -112,6 +118,18 @@ float easedSpeed(float& speed, float cruise, float total, float rem, float ramp,
 
 constexpr float kThirtyDegrees = 30 * kDegree;
 constexpr float kTenDegrees = 10 * kDegree;
+
+// 10 degrees less than the look and at most 90. A Sim's look less than 10 degrees off turns the body up
+// to 10 degrees the other way, a pet's leaves it straight.
+float bodyYawFor(float yaw, bool pet) {
+    if (yaw >= 0) {
+        const float less = yaw - kTenDegrees;
+        return std::min(pet ? std::max(less, 0.0f) : less, kPi / 2);
+    }
+    const float less = yaw + kTenDegrees;
+    return std::max(pet ? std::min(less, 0.0f) : less, -kPi / 2);
+}
+
 constexpr float kNearestTarget = 0.3f;     // closer than this the look ends
 constexpr float kLeastLookWeight = 0.001f;
 
@@ -183,6 +201,17 @@ void LookController::begin(const LookRequest& request) {
     }
 }
 
+void LookController::resume(const LookRequest& request, const std::array<float, 3>& angles, float leftMs, double nowMs) {
+    *this = {};
+    request_ = request;
+    euler_ = angles;
+    look_ = fromEuler(angles);
+    estimate_ = leftMs;
+    insideCone_ = request.state > kLookTurningTo;
+    lastMs_ = nowMs;
+    updated_ = started_ = resumed_ = true;
+}
+
 void LookController::stop(double nowMs, float away) {
     if (!(away > 0) || !std::isfinite(away)) {
         return;
@@ -238,6 +267,10 @@ void LookController::update(double nowMs, const LookPose& pose, std::vector<Chan
         return;
     }
     LookRequest& r = *request_;
+    const bool pet = pose.pet;
+    if (std::exchange(resumed_, false)) {
+        rest_ = pose.headRest;
+    }
     const double dt = nowMs - (never ? r.startMs : std::max(r.startMs, last));
     float fromWeight = kLeastLookWeight;
     if (!started_) {
@@ -259,30 +292,30 @@ void LookController::update(double nowMs, const LookPose& pose, std::vector<Chan
     // The look's frame: the neck's turn with the head's rest turn, from the eye.
     const Quat frame = product(pose.neck, rest_);
     const Vec origin = added(pose.head, rotate(frame, pose.eye));
-    // The upper body turns toward where the head looks, 10 degrees less and at most 90, no faster
-    // than the head turns.
+    // The upper body turns toward where the head looks, no faster than the head turns.
     const float spineWas = spineYaw_;
     if (!first) {
-        const Vec ahead = sub(added(origin, rotate(frame, rotate(look_, {0, 0, 10}))), pose.root);
+        // For a pet only the direction counts, not where its head is.
+        const Vec along = rotate(frame, rotate(look_, aheadBy(10, pet)));
+        const Vec ahead = pet ? along : sub(added(origin, along), pose.root);
         const Vec v = rotate(inverse(pose.rootTurn), ahead);
         float yaw = 0;
         if (r.spine) {
-            yaw = std::atan2(-v[0], v[1]);
-            // A look less than 10 degrees off straight ahead turns the body up to 10 degrees the other
-            // way, not to straight ahead.
-            yaw = yaw >= 0 ? std::min(yaw - kTenDegrees, kPi / 2) : std::max(yaw + kTenDegrees, -kPi / 2);
+            yaw = bodyYawFor(std::atan2(-v[0], v[1]), pet);
         }
         const float most = std::max(static_cast<float>(dt) * speed_ * 0.001f, 0.0f);
         spineYaw_ = std::clamp(yaw, spineYaw_ - most, spineYaw_ + most);
     }
     const Vec toTarget = rotate(inverse(frame), sub(pose.target, origin));
     const float distance = std::sqrt(dot(toTarget, toTarget));
-    LookAngles wanted = lookAngles(toTarget);
-    // The head turns less by 0.6 of the body's turn this update brings.
-    wanted.yaw -= 0.6f * (spineYaw_ - spineWas);
+    LookAngles wanted = lookAngles(toTarget, pet);
+    // A Sim's head turns less by 0.6 of the body's turn this update brings.
+    if (!pet) {
+        wanted.yaw -= 0.6f * (spineYaw_ - spineWas);
+    }
     const bool clamped = clampLook(wanted);
-    const Quat desired = fromEuler(eulerOf(wanted));
-    if (LookAngles own = anglesOf(euler_); !clampLook(own)) {
+    const Quat desired = fromEuler(eulerOf(wanted, pet));
+    if (LookAngles own = anglesOf(euler_, pet); !clampLook(own)) {
         insideCone_ = true;
     }
     double t = dt;
@@ -303,7 +336,7 @@ void LookController::update(double nowMs, const LookPose& pose, std::vector<Chan
                 }
                 continue;
             }
-            const float rem = apart(look_, desired), total = apart(start_, desired);
+            const float rem = apart(look_, desired, pet), total = apart(start_, desired, pet);
             if (first) {
                 const float s = std::clamp(total / kThirtyDegrees, 0.3f, 1.0f);
                 cruiseTo = cruiseTo / scaleTo_ * s;
@@ -338,7 +371,7 @@ void LookController::update(double nowMs, const LookPose& pose, std::vector<Chan
                 break;
             }
             look_ = desired;
-            euler_ = eulerOf(wanted);
+            euler_ = eulerOf(wanted, pet);
             insideCone_ = true;
             if (r.state == kLookTurningTo) {
                 // The game carries on with the time it took to arrive, not the time left after.
@@ -358,7 +391,7 @@ void LookController::update(double nowMs, const LookPose& pose, std::vector<Chan
             break;
         }
         if (r.state == kLookTimeUp || r.state == kLookEndedEarly) {
-            const float rem = apart(look_, rest), total = apart(start_, rest);
+            const float rem = apart(look_, rest, pet), total = apart(start_, rest, pet);
             if (!r.envelope) {
                 const float s = std::clamp(total / kThirtyDegrees, 0.3f, 1.0f);
                 cruiseAway = cruiseAway / scaleAway_ * s;
@@ -374,7 +407,7 @@ void LookController::update(double nowMs, const LookPose& pose, std::vector<Chan
                 setState(r, r.state + 2, nowMs, changes);
             } else {
                 look_ = slerped(look_, rest, step / rem);
-                euler_ = eulerOf(lookAngles(rotate(look_, {0, 0, 1})));
+                euler_ = eulerOf(lookAngles(rotate(look_, aheadBy(1, pet)), pet), pet);
                 if (!r.envelope) {
                     // The head IK goes out over the time the turn back takes at cruising speed.
                     r.envelope = LookEnvelope{1, kLeastLookWeight, elapsed, total / cruiseAway * 1000};
@@ -390,8 +423,8 @@ void LookController::update(double nowMs, const LookPose& pose, std::vector<Chan
         break;
     }
     if (insideCone_) {
-        if (LookAngles own = anglesOf(euler_); clampLook(own)) {
-            euler_ = eulerOf(own);
+        if (LookAngles own = anglesOf(euler_, pet); clampLook(own)) {
+            euler_ = eulerOf(own, pet);
             look_ = fromEuler(euler_);
         }
     }
@@ -400,7 +433,7 @@ void LookController::update(double nowMs, const LookPose& pose, std::vector<Chan
         if (r.untilStopped) {
             estimate_ = 2147483392.0f;
         } else {
-            const float remRest = apart(look_, rest);
+            const float remRest = apart(look_, rest, pet);
             float estimate = r.remainingMs + (remTo > 0 ? remTo / cruiseTo * 1000 : 0.0f);
             estimate += r.envelope ? std::max(r.envelope->end() - elapsed, 0.0f) : remRest / cruiseAway * 1000;
             estimate_ = std::round(estimate);
@@ -411,10 +444,16 @@ void LookController::update(double nowMs, const LookPose& pose, std::vector<Chan
         }
     }
     if (r.state < kLookDone) {
-        const Vec ahead = rotate(look_, {0, 0, distance});
+        const Vec ahead = rotate(look_, aheadBy(distance, pet));
         target_ = added(origin, rotate(frame, ahead));
-        pole_ = added(origin, rotate(frame, {0, 1, 0}));
+        pole_ = added(origin, rotate(frame, pet ? Vec{0, 0, 1} : Vec{0, 1, 0}));
     }
+}
+
+bool insideLookCone(const LookPose& pose) {
+    const Quat frame = product(pose.neck, pose.headRest);
+    LookAngles angles = lookAngles(rotate(inverse(frame), sub(pose.target, pose.head)), pose.pet);
+    return !clampLook(angles);
 }
 
 bool clampLook(LookAngles& a) {

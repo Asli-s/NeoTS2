@@ -945,11 +945,13 @@ void Game::updateMessage() {
     messageBox_.open(screen_, uiWidth_, uiHeight_, asked->title, asked->message, buttons, picture ? &*picture : nullptr);
     messageAsker_ = asked->asker;
     messageText_ = asked->message;
-    // Every type but 4 times out: 13 s plus a quarter second a letter.
-    constexpr std::uint64_t kTimeoutNs = 13'000'000'000, kTimeoutPerLetterNs = 250'000'000;
+    // Every type but 4 times out.
+    constexpr std::uint64_t kNsPerMs = 1'000'000;
     constexpr std::uint8_t kMessageNoTimeout = 4;
-    const auto letters = static_cast<std::uint64_t>(std::ranges::count_if(asked->message, [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; }));
-    messageTimeoutNs_ = asked->type == kMessageNoTimeout ? 0 : ts2::platform::ticksNs() + kTimeoutNs + letters * kTimeoutPerLetterNs;
+    const auto* tunings = lotLife_->simulation().code().tunings();
+    messageTimeoutNs_ = asked->type == kMessageNoTimeout
+                            ? 0
+                            : ts2::platform::ticksNs() + ts2::fcns::messageBoxMs(tunings, asked->message.size()) * kNsPerMs;
     endCameraDrag();
     pausedBeforeMessage_ = lotLife_->paused();
     lotLife_->setPaused(true);

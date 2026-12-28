@@ -1,7 +1,9 @@
 #include "sim/lua_internals.hpp"
+#include "sim/room_access.hpp"
 #include "sim/snap.hpp"
 #include "sim/turn.hpp"
 
+#include <map>
 #include <set>
 
 namespace ts2::sim::lua_detail {
@@ -11,6 +13,22 @@ namespace {
 // ObjectManager methods (called as GlobalObjManager:method(...), so arguments start at 2).
 
 constexpr std::int16_t kErrorDataOutOfRange = 7;
+constexpr std::size_t kLeadTileObjectField = 0x13, kRoomField = 0x1D;
+
+// The leads of the objects with a Portal function (OBJf 15) on any part.
+std::set<std::int16_t> objectsWithPortals(const World& world, CodeSource& code) {
+    constexpr std::uint16_t kPortalFunction = 15;
+    std::set<std::int16_t> leads;
+    world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
+        const ObjectType* type = code.objectType(o.definition.guid());
+        const auto* functions = type != nullptr ? code.objectFunctions(*type) : nullptr;
+        if (functions != nullptr && kPortalFunction < functions->size() && (*functions)[kPortalFunction].action != 0) {
+            leads.insert(o.data[kLeadTileObjectField] > 0 ? o.data[kLeadTileObjectField] : o.id);
+        }
+        return false;
+    });
+    return leads;
+}
 
 bool searchable(const SimObject& o, bool includeSkipped) {
     return includeSkipped || (o.data[kSearchSkipFlagsField] & 0x05) == 0;
@@ -19,7 +37,6 @@ bool searchable(const SimObject& o, bool includeSkipped) {
 // The parts of the multi-tile object that object `id` belongs to (they share its lead's id in object
 // data 0x13), in falling id order as Set to Next walks them.
 int pushMultiTileParts(lua_State* L, std::int16_t id, bool includeSkipped) {
-    constexpr std::size_t kLeadTileObjectField = 0x13;
     ScriptCall& c = call(L);
     const SimObject* o = c.world != nullptr ? c.world->find(id) : nullptr;
     if (o == nullptr) {
@@ -210,7 +227,28 @@ int objectManagerGetObjectIds(lua_State* L) {
         }
         const auto field = static_cast<std::size_t>(values[0]);
         const auto value = static_cast<std::int16_t>(values[1]);
-        return pushObjectIds(L, [&](const SimObject& s) { return s.data[field] == value && searchable(s, includeSkipped); });
+        // By room (object data 0x1D), a door or window is found from both rooms it joins.
+        const ScriptCall& c = call(L);
+        const auto portals = field == kRoomField && c.world != nullptr && c.code != nullptr ? objectsWithPortals(*c.world, *c.code) : std::set<std::int16_t>{};
+        std::map<std::int16_t, std::optional<std::array<std::int16_t, 2>>> joined;  // by lead
+        return pushObjectIds(L, [&](const SimObject& s) {
+            if (!searchable(s, includeSkipped)) {
+                return false;
+            }
+            if (s.data[field] == value) {
+                return true;
+            }
+            const std::int16_t lead = s.data[kLeadTileObjectField] > 0 ? s.data[kLeadTileObjectField] : s.id;
+            if (!portals.contains(lead) || s.x == kOffLot || !s.tile) {
+                return false;
+            }
+            auto known = joined.find(lead);
+            if (known == joined.end()) {
+                known = joined.emplace(lead, roomsJoinedBy(*c.world, *c.code, s)).first;
+            }
+            const auto& rooms = known->second;
+            return rooms && ((*rooms)[0] == value || (*rooms)[1] == value);
+        });
     }
     case 4: {
         // The objects in the rooms the neighbor's Sim can reach from the room it stands in (see
@@ -220,7 +258,6 @@ int objectManagerGetObjectIds(lua_State* L) {
         if (c.world == nullptr || c.world->neighbor(neighbor) == nullptr) {
             return gameError(L, kErrorMissingNeighbor);
         }
-        constexpr std::size_t kRoomField = 0x1D;
         const std::int16_t simId = c.world->neighborData(neighbor, 0).value_or(0);
         const SimObject* sim = simId != 0 ? c.world->find(simId) : nullptr;
         std::set<std::int16_t> rooms;

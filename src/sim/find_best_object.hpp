@@ -19,7 +19,7 @@ namespace ts2::sim {
 //   byte 6     bit 0: only rooms in an array (object in temp 0, array in temp 1)
 // Candidates have the function's OBJf entry. The rating is the object data field the function names
 // (50 when none), written to the Sim's object data 0x42 ("function score"). No rating or a failed
-// check tree skips it. Score: rating / (distance in tiles / 5 + 1).
+// check tree skips it. Score: rating / (distance in tiles / `halfValueDistance` + 1).
 // Not yet: routability to the room, line of sight, lockouts, objects in use, and two per-Sim factors.
 struct FunctionSearch {
     World& world;
@@ -32,6 +32,9 @@ struct FunctionSearch {
     // Runs a candidate's check tree as me on my temps, with my temps as its params and the candidate
     // as stack object. True when it passes.
     std::function<bool(SimObject& candidate, std::uint16_t tree)> check;
+    // In tiles: how far away an object is worth half, and what a level counts as.
+    float halfValueDistance = 5;
+    float floorCost = 10;
 };
 
 // The id of the best object, nullopt when no object serves the function.

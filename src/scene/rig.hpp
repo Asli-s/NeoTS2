@@ -31,6 +31,18 @@ struct HairJoint {
     float arm = 0;  // how far along the joint the hair's weight sits, in tiles
 };
 
+struct TargetMorphs {
+    std::string joint;  // lowercase
+    int skinType = 0;   // 3 a body, 7 a top, 8 a bottom
+    std::array<float, 3> place{};
+    std::optional<std::array<float, 4>> turn;  // x, y, z, w
+    struct Delta {
+        std::string morph;  // "_fat" or "_pregnant"
+        std::array<float, 3> move{};
+    };
+    std::vector<Delta> deltas;
+};
+
 // A skeleton ready to be posed: its nodes parents first, each with its rest place relative to its
 // parent. Joints are the named transform and shape nodes (lowercase names).
 struct Rig {
@@ -59,6 +71,7 @@ struct Rig {
     float stretch = 1;  // how much longer its bones are than the skeleton's own (see stretched)
     std::vector<HairJoint> hair;
     int hairHead = -1;
+    std::vector<TargetMorphs> targetMorphs;
 
     // The first node with this (lowercase) name, -1 when there is none.
     int find(const std::string& name) const;
@@ -84,6 +97,13 @@ struct JointAdjust {
 // The model's bone_adjust entries, in file order. Entries without a joint name or with values that
 // aren't finite numbers are left out.
 std::vector<JointAdjust> jointAdjusts(const std::vector<scenegraph::DataValue>& dataLists);
+
+// The turns a delta can give aren't read, as the shipped bodies' are all none.
+std::vector<TargetMorphs> targetMorphs(const scenegraph::ResourceNode& model);
+
+void wearTargetMorphs(Rig& rig, std::uint32_t part, std::span<const TargetMorphs> morphs);
+
+void moveTargets(Rig& rig, std::span<const cobject::SavedBlend> shapes);
 
 // Sets each entry's values on the first joint of `rig` with its name. Entries naming no joint of
 // the rig change nothing. Later entries win, so parts are applied in the order the game attaches
@@ -129,8 +149,17 @@ struct RigAnimation {
     // Per IK chain of the animation (anim::Animation::chains), the scalar channel giving its limb
     // weight (IkChain::extra), -1 for none.
     std::vector<int> chainWeights;
+    // How a pet's head keeps its direction while the body turns under it.
+    struct Oriented {
+        int joint = -1;
+        int weight = -1;
+        int node = -1;
+    };
+    std::vector<Oriented> oriented;
     bool mirrored = false;
 };
+// A rotation channel "X_fk" turns joint X (a pet's "head_fk" its head), and scalar channel and node
+// "X_orient" direct it. A constant channel "X" is left out where the skeleton has a node "X_fk".
 RigAnimation bindAnimation(const Rig& rig, std::shared_ptr<const anim::Animation> animation, bool mirrored = false);
 // The fit of node `node`'s translation channel in `animation`, none when it has no fit for it.
 PlaceFit placeFitAt(const RigAnimation& animation, std::size_t node);
@@ -168,6 +197,10 @@ std::array<float, 4> animatedRotation(const Rig::Node& node, float x, float y, f
 std::array<float, 4> channelTurn(const anim::Channel& channel, float ms);
 // animatedRotation of a rotation channel at `ms`.
 std::array<float, 4> animatedRotation(const Rig::Node& node, const anim::Channel& channel, float ms);
+
+// `local` must have the nodes before it posed already.
+std::array<float, 4> channelTurnOf(const Rig& rig, const RigAnimation& animation, std::size_t node, int channel, float ms,
+                                   const std::vector<Transform>& local, bool added);
 
 // The places of all of the rig's nodes from their places relative to their parents.
 void placeRig(const Rig& rig, const std::vector<Transform>& local, std::vector<Transform>& world);

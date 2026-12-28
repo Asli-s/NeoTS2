@@ -40,13 +40,13 @@ RoomGraph roomGraph(const World& world, CodeSource& code, const std::vector<Wall
 RoomGraph roomGraph(const World& world, CodeSource& code, const std::vector<WallPiece>& joining,
                     const std::vector<StairPortal>& portals);
 
-// The two rooms `object`'s portals join, when they differ from the pair it found last time, as the
-// game checks after an object's Placement before it runs its Room Changed function (OBJf 7). Only an
-// object standing on the lot whose object (any part of it) has a Portal function (OBJf 15) and has
-// portals counts. The ends are looked up at their points, outdoors (room 0) included: the first room
-// found, then the first one unlike it, or the first again. Fewer than two ends with a room gives
-// none. The pair is kept on the object's lead. `hasPortals`, when given, is set to whether the
-// object counts at all.
+// The rooms at its portals' ends, outdoors (room 0) included: the first found, then the first unlike it, or
+// the first again. None with fewer than two, off the lot, or without a Portal function (OBJf 15) on any part.
+// `hasPortals` is set to whether the object counts at all.
+std::optional<std::array<std::int16_t, 2>> roomsJoinedBy(const World& world, CodeSource& code, const SimObject& object, bool* hasPortals = nullptr);
+
+// The same two rooms, when they differ from the pair kept on the object's lead, as the game checks after
+// Placement before it runs Room Changed (OBJf 7).
 std::optional<std::array<std::int16_t, 2>> portalRoomsChanged(World& world, CodeSource& code, const SimObject& object,
                                                               bool* hasPortals = nullptr);
 

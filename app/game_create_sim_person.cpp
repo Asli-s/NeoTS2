@@ -98,6 +98,9 @@ void Game::followCreateSimSliders() {
         keepCreateSimNames();
         editing.now.person.setTrait(moved->trait, moved->value);
         editing.traitsMoved = true;
+        if (const auto sound = ts2::sim::traitStepSound(moved->value); audio_ && !sound.empty()) {
+            (void)audio_->playUi(sound);
+        }
         showCreateSimPerson();
     }
     if (sliders.takeReleased()) {

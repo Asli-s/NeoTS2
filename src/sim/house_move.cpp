@@ -1,5 +1,6 @@
 #include "sim/house_move.hpp"
 
+#include "content/text_tokens.hpp"
 #include "formats/business.hpp"
 #include "formats/fami.hpp"
 #include "formats/lot_description.hpp"
@@ -105,18 +106,19 @@ std::map<std::int16_t, StoredSim> simsOf(dbpf::PackageImage& hood) {
 } // namespace
 
 std::uint32_t newCatalogNumber(std::span<const std::string> names) {
-    constexpr std::string_view kEnding = ".package";
-    std::uint32_t highest = 0;
-    for (const std::string& name : names) {
-        if (name.size() != kCatalogPrefix.size() + kNumberDigits + kEnding.size() || !name.starts_with(kCatalogPrefix) || !name.ends_with(kEnding)) {
-            continue;
-        }
-        const std::string_view digits = std::string_view(name).substr(kCatalogPrefix.size(), kNumberDigits);
-        if (std::ranges::all_of(digits, [](char c) { return c >= '0' && c <= '9'; })) {
-            highest = std::max(highest, static_cast<std::uint32_t>(std::stoul(std::string(digits))));
-        }
+    const auto taken = [&](std::uint32_t number) {
+        const std::string house = content::lowered(catalogHouseName(number)), sims = content::lowered(catalogSimName(number, 0));
+        const std::string_view simPrefix = std::string_view(sims).substr(0, sims.rfind('_') + 1);
+        return std::ranges::any_of(names, [&](const std::string& name) {
+            const std::string file = content::lowered(name);
+            return file == house || file.starts_with(simPrefix);
+        });
+    };
+    std::uint32_t number = 1;
+    while (taken(number)) {
+        ++number;
     }
-    return highest + 1;
+    return number;
 }
 
 std::string catalogHouseName(std::uint32_t number) {

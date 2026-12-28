@@ -568,36 +568,61 @@ void Game::stepDecorationHistory(bool back) {
     }
 }
 
+void Game::changeNeighborhoodInfo(const std::filesystem::path& file,
+                                  const std::function<void(ts2::lotrecords::NeighborhoodInfo&)>& change) {
+    if (options_.lock == nullptr) {
+        throw std::runtime_error("the save folder is not held by this game");
+    }
+    waitForHoodCamera();
+    if (moveLot_.writing.valid()) {
+        moveLot_.writing.wait();
+    }
+    ts2::dbpf::PackageImage package = ts2::dbpf::readImage(readWhole(file));
+    const auto record = std::ranges::find(package.resources, ts2::lotrecords::kNeighborhoodInfoType,
+                                          [](const ts2::dbpf::StoredResource& r) { return r.key.type; });
+    if (record == package.resources.end()) {
+        throw std::runtime_error("the neighborhood has no identity record");
+    }
+    auto info = ts2::lotrecords::readNeighborhoodInfo(record->compressed ? ts2::qfs::decompress(record->bytes) : record->bytes);
+    if (!info) {
+        throw std::runtime_error("its identity record can't be read");
+    }
+    change(*info);
+    // The record is written with the newest pack installed.
+    if (installedPacks_ != 0) {
+        info->products = 31u - static_cast<std::uint32_t>(std::countl_zero(installedPacks_));
+    }
+    *record = ts2::dbpf::storeResource(record->key, ts2::lotrecords::writeNeighborhoodInfo(*info));
+    ts2::content::SaveWriter writer(*options_.lock);
+    writer.add(file, ts2::dbpf::writeImage(package), ts2::content::SaveTarget::Replace);
+    writer.commit();
+}
+
+void Game::saveNight() {
+    // A lot being moved or placed writes the neighborhood it read before.
+    if (!unsavedNight_ || moveLot_.saved.valid() || placeLot_.saved.valid()) {
+        return;
+    }
+    const auto& [file, night] = *unsavedNight_;
+    try {
+        changeNeighborhoodInfo(file, [picked = night](ts2::lotrecords::NeighborhoodInfo& info) { info.value3 = picked ? 1u : 0u; });
+        unsavedNight_.reset();
+    } catch (const std::exception& ex) {
+        ts2::diag::error(std::string("the neighborhood's day or night could not be saved, it is tried again at the next save: ") + ex.what());
+    }
+}
+
 void Game::saveSeasons() {
-    if (!unsavedSeasons_) {
+    if (!unsavedSeasons_ || moveLot_.saved.valid() || placeLot_.saved.valid()) {
         return;
     }
     const auto& [file, seasons] = *unsavedSeasons_;
     try {
-        if (options_.lock == nullptr) {
-            throw std::runtime_error("the save folder is not held by this game");
-        }
-        ts2::dbpf::PackageImage package = ts2::dbpf::readImage(readWhole(file));
-        const auto record = std::ranges::find(package.resources, ts2::lotrecords::kNeighborhoodInfoType,
-                                              [](const ts2::dbpf::StoredResource& r) { return r.key.type; });
-        if (record == package.resources.end()) {
-            throw std::runtime_error("the neighborhood has no identity record");
-        }
-        auto info = ts2::lotrecords::readNeighborhoodInfo(record->compressed ? ts2::qfs::decompress(record->bytes) : record->bytes);
-        if (!info) {
-            throw std::runtime_error("its identity record can't be read");
-        }
-        for (std::size_t q = 0; q < seasons.size(); ++q) {
-            info->bytes[q] = static_cast<std::uint8_t>(seasons[q]);
-        }
-        // The record is written with the newest pack installed.
-        if (installedPacks_ != 0) {
-            info->products = 31u - static_cast<std::uint32_t>(std::countl_zero(installedPacks_));
-        }
-        *record = ts2::dbpf::storeResource(record->key, ts2::lotrecords::writeNeighborhoodInfo(*info));
-        ts2::content::SaveWriter writer(*options_.lock);
-        writer.add(file, ts2::dbpf::writeImage(package), ts2::content::SaveTarget::Replace);
-        writer.commit();
+        changeNeighborhoodInfo(file, [&picked = seasons](ts2::lotrecords::NeighborhoodInfo& info) {
+            for (std::size_t q = 0; q < picked.size(); ++q) {
+                info.bytes[q] = static_cast<std::uint8_t>(picked[q]);
+            }
+        });
         ts2::diag::info(std::format("saved the neighborhood's seasons {} {} {} {}", seasons[0], seasons[1], seasons[2], seasons[3]));
         unsavedSeasons_.reset();
     } catch (const std::exception& ex) {

@@ -4,6 +4,8 @@
 
 #include "sim/animation.hpp"
 #include "sim/ground_click.hpp"
+#include "sim/lot_save.hpp"
+#include "sim/lot_world.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/object_footprint.hpp"
 #include "sim/route_portals.hpp"
@@ -186,6 +188,7 @@ void floorRouteItemsFollowTheFloors() {
     };
     CHECK(has(ground, {0, 0, 1, 1}, 0, 4));          // the road
     CHECK(has(ground, {1, 0, 2, 1}, 0, 1.3f));       // bare ground
+    CHECK(has(floorRouteItems(floors, &heights, &surface, patterns, costs, 0, 0, 3, 2, nullptr, {}, 3), {1, 0, 2, 1}, 0, 3));
     auto crossing = floors;
     setFloor(crossing, 0, 0, 0, 3);
     CHECK(has(floorRouteItems(crossing, &heights, &surface, patterns, costs, 0, 0, 3, 2), {0, 0, 1, 1}, 0, 1));
@@ -1634,20 +1637,40 @@ void beachPointsFollowTheBands() {
     CHECK(!isBeachPoint(world, 30.5, 15.5, kSand) && !isBeachPoint(world, 56, 31, kSea));
 }
 
-// Object data 0x6E takes effect when the object is placed, not when set.
-void drawnHeightIsTakenWhenPlaced() {
+void drawnOffsetIsTakenWhenPlaced() {
     using namespace ts2::sim;
     World world;
     SimObject& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType));
     const SnapTarget here{360448, 360448, 1, std::nullopt};
-    sim.data[SimObject::kDrawnHeightField] = 300;
-    CHECK(sim.drawnHeight == 0);
+    sim.data[0x6E] = 300;
+    CHECK(sim.drawnOffset.height == 0);
     snapTo(world, sim, here);
-    CHECK(sim.drawnHeight == 300);
-    sim.data[SimObject::kDrawnHeightField] = 0;
-    CHECK(sim.drawnHeight == 300);
+    CHECK(sim.drawnOffset.height == 300);
+    sim.data[0x6E] = 0;
+    CHECK(sim.drawnOffset.height == 300);
     snapTo(world, sim, here);
-    CHECK(sim.drawnHeight == 0);
+    CHECK(sim.drawnOffset == SimObject::DrawnOffset{});
+
+    MemoryCodeSource code;
+    SimObject& sofa = world.create(kObjectGroup, typed(0x52525252), 1);
+    const SimObject::DrawnOffset cushion{20, 10, 50, 270};
+    sim.data[0x6C] = 20;
+    sim.data[0x6D] = 10;
+    sim.data[0x6E] = 50;
+    sim.data[0x6F] = 270;
+    putInSlot(world, code, sim, sofa, 0);
+    CHECK(sim.drawnOffset == cushion);
+    sim.data[0x6C] = 0;
+    CHECK(sim.drawnOffset == cushion);
+    const auto place = simScenePlace(sim, nullptr);
+    CHECK(std::bit_cast<float>(place[0]) == 20 * 0.01f && std::bit_cast<float>(place[1]) == 10 * 0.01f && std::bit_cast<float>(place[2]) == 0.5f);
+    CHECK(std::fabs(std::bit_cast<float>(place[5]) - 0.70710678f) < 1e-6f && std::fabs(std::bit_cast<float>(place[6]) + 0.70710678f) < 1e-6f);
+
+    ts2::xobj::SavedObject saved;
+    std::copy_n(sim.data.begin(), saved.data.size(), saved.data.begin());
+    SimObject& loaded = world.create(kObjectGroup, typed(0x51515151, kPersonType));
+    CHECK(applySavedState(loaded, saved, code, ObjectType{}).empty());
+    CHECK((loaded.drawnOffset == SimObject::DrawnOffset{0, 10, 50, 270}));
 }
 
 // Is It Ok to Idle Here: another Sim standing within 0.6 tiles makes a spot not ok, one partway
@@ -2930,6 +2953,102 @@ void walkPathsRoundCorners() {
     CHECK(ts2::sim::WalkPath(Points{}, 0, 0).length() == 0 && ts2::sim::WalkPath(Points{{1.0f, 1.0f}}, 0, 0).length() < 1e-5f);
 }
 
+void walkStylesPoseStartsAndStops() {
+    using ts2::sim::LocoClip;
+    const auto near = [](float a, float b) { return std::fabs(a - b) <= 1e-4f; };
+    const LocoClip start{"start", 750, 0.8f, 0.5f, 0, 0.001f, 0}, stop{"stop", 500, 0.4f, 0.5f, 0, 0.0007f, 0};
+    const LocoClip walk{"walk", 700, 1.4f, 0, 0, 0.002f, 0}, sad{"sad", 700, 1.2f, 0, 0, 0.0015f, 0};
+    const LocoClip posture{"posture", 0, 0, 0.5f, 0, 0, 0, 205};
+    ts2::sim::WalkPlanInput in;
+    in.length = 4;
+    in.start = ts2::sim::LocoPair{start, std::nullopt, true};
+    in.stop = in.stopOtherFoot = ts2::sim::LocoPair{stop, std::nullopt, false};
+    in.loops = {{{walk, std::nullopt, false}, 0.3f}, {{sad, std::nullopt, false}, 0.1f}};
+    in.loops[1].overlay = posture;
+    in.speed = in.topLoopSpeed = in.topStraightSpeed = 0.002f;
+    auto plan = ts2::sim::planWalk(in);
+    CHECK(plan.overlays.size() == 1 && near(plan.overlays[0].share, 0.25f));
+    std::vector<ts2::sim::WalkPose> poses;
+    const auto show = [&](float distance, bool scaled) {
+        float overlay = 0, others = 0;
+        ts2::sim::walkPoses(plan, distance, poses, scaled);
+        for (const auto& p : poses) {
+            CHECK(p.overlay == (p.clip->name == "posture") && !(p.overlay && p.mirrored));
+            (p.overlay ? overlay : others) += p.weight;
+        }
+        return std::pair{overlay, others};
+    };
+    const auto [atStart, startOthers] = show(0.4f, false);
+    CHECK(near(atStart, 0.25f) && near(startOthers, 1));
+    const auto [inLoop, loopOthers] = show(2, false);
+    CHECK(inLoop == 0 && near(loopOthers, 1));
+    const auto [atEnd, endOthers] = show(plan.length, false);
+    CHECK(near(atEnd, 0.125f) && near(endOthers, 0.5f));
+    const auto [scaledEnd, scaledOthers] = show(plan.length, true);
+    CHECK(near(scaledEnd, 0.125f) && near(scaledOthers, 1));
+    CHECK(ts2::sim::stopSoon(plan, 1000, in.stop, 1, in.topLoopSpeed) == ts2::sim::StopSoon::Soon);
+    CHECK(near(show(plan.length - 0.15f, false).first, 0.25f));
+}
+
+void turningClipsShowOnBends() {
+    using Points = std::vector<std::pair<float, float>>;
+    using ts2::sim::LocoClip;
+    constexpr float kHalfPi = 1.5707963f;
+    const ts2::sim::WalkPath right(Points{{30.0f, 30.0f}, {32.0f, 30.0f}, {32.0f, 32.0f}}, 0, -kHalfPi);
+    const ts2::sim::WalkPath left(Points{{30.0f, 30.0f}, {32.0f, 30.0f}, {32.0f, 28.0f}}, 0, kHalfPi);
+    const ts2::sim::WalkPath straight(Points{{30.0f, 30.0f}, {34.0f, 30.0f}}, 0, 0);
+    const auto turned = [](const ts2::sim::WalkPath& path) {
+        float sum = 0;
+        for (float d = 0; d < path.length(); d += 0.001f) {
+            sum += 0.001f * path.turnRate(d);
+        }
+        return sum;
+    };
+    CHECK(std::fabs(turned(right) + kHalfPi) < 0.02f && std::fabs(turned(left) - kHalfPi) < 0.02f);
+    CHECK(std::fabs(straight.turnRate(2)) < 1e-3f && right.turnRate(0) == 0 && right.turnRate(right.length()) == 0);
+    CHECK(right.turnRate(-1) == 0 && right.turnRate(std::numeric_limits<float>::quiet_NaN()) == 0 && ts2::sim::WalkPath().turnRate(1) == 0);
+
+    ts2::sim::WalkPlanInput in;
+    in.length = right.length();
+    in.loops = {{{LocoClip{"walkShort", 700, 0.7f, 0, 0, 0.001f, 0, 100}, LocoClip{"walk", 700, 1.4f, 0, 0, 0.002f, 0, 100}, false}, 1}};
+    in.loops[0].curve = ts2::sim::LocoPair{LocoClip{"curveShort", 700, 0.7f, 0, 0, 0.001f, -4, 300}, LocoClip{"curve", 700, 1.4f, 0, 0, 0.002f, -4, 300}, false};
+    in.speed = in.topLoopSpeed = in.topStraightSpeed = 0.002f;
+    const auto plan = ts2::sim::planWalk(in);
+    float bend = 0, sharpest = 0;
+    for (float d = 0; d < right.length(); d += 0.01f) {
+        if (std::fabs(right.turnRate(d)) > sharpest) {
+            sharpest = std::fabs(right.turnRate(d));
+            bend = d;
+        }
+    }
+    struct Shown {
+        float straight = 0, curve = 0, straightPhase = 0, curvePhase = 0;
+        bool mirrored = false;
+    };
+    const auto show = [&](const ts2::sim::WalkPath* path, float distance) {
+        std::vector<ts2::sim::WalkPose> poses;
+        ts2::sim::walkPoses(plan, distance, poses, false, path);
+        Shown out;
+        for (const auto& p : poses) {
+            const bool turns = p.clip->category == 300;
+            (turns ? out.curve : out.straight) += p.weight;
+            (turns ? out.curvePhase : out.straightPhase) = p.phase;
+            out.mirrored = out.mirrored || p.mirrored;
+        }
+        return out;
+    };
+    float mean = 0;
+    for (int spot = -6; spot <= 2; ++spot) {
+        mean += std::min(4.0f, std::fabs(right.turnRate(bend + static_cast<float>(spot) / 30))) / 9;
+    }
+    const auto toRight = show(&right, bend), toLeft = show(&left, bend);
+    CHECK(toRight.curve > 0.1f && std::fabs(toRight.curve - mean / 4) < 1e-3f && std::fabs(toRight.curve + toRight.straight - 1) < 1e-3f);
+    CHECK(!toRight.mirrored && std::fabs(toRight.curvePhase - toRight.straightPhase) < 1e-5f);
+    CHECK(toLeft.mirrored && std::fabs(toLeft.curve - toRight.curve) < 1e-3f);
+    CHECK(std::fabs(std::fabs(toLeft.curvePhase - toLeft.straightPhase) - 0.5f) < 1e-4f);
+    CHECK(show(&straight, bend).curve == 0 && show(nullptr, bend).curve == 0);
+}
+
 // A door's Portal tree runs where the walk's path comes closest to the door's entry point, found
 // from the last door on, so a path passing a spot twice finds the later pass.
 void walkPathsFindTheirNearestPoint() {
@@ -3011,7 +3130,7 @@ std::vector<Test> routePlanningTests() {
         {"clicks move out of footprints", clicksMoveOutOfFootprints},
         {"ground clicks are cleared and tested", groundClicksAreClearedAndTested},
         {"beach points follow the bands", beachPointsFollowTheBands},
-        {"drawn height is taken when placed", drawnHeightIsTakenWhenPlaced},
+        {"drawn offset is taken when placed", drawnOffsetIsTakenWhenPlaced},
         {"idle spot ignores Sims on their way", idleSpotIgnoresSimsOnTheirWay},
         {"pets leave and arrive along eighths of a turn", petsLeaveAndArriveAlongEighthsOfATurn},
         {"grown pets need room behind to idle", grownPetsNeedRoomBehindToIdle},
@@ -3041,6 +3160,8 @@ std::vector<Test> routePlanningTests() {
         {"sim rings are soft costs", simRingsAreSoftCosts},
         {"walk paths round corners", walkPathsRoundCorners},
         {"walk paths find their nearest point", walkPathsFindTheirNearestPoint},
+        {"walk styles pose starts and stops", walkStylesPoseStartsAndStops},
+        {"turning clips show on bends", turningClipsShowOnBends},
         {"short routes turn on the spot", shortRoutesTurnOnTheSpot},
     };
 }

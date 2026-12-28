@@ -142,17 +142,14 @@ std::vector<std::array<float, 2>> hidesWithWalls(std::int16_t flags, std::int16_
     return out;
 }
 
-std::vector<std::array<float, 2>> doorwayEdges(int definitionType, std::int16_t wallPlacement) {
-    constexpr int kDoorType = 8, kWindowType = 9;
-    std::vector<std::array<float, 2>> out;
-    if (definitionType != kDoorType && definitionType != kWindowType) {
-        return out;
-    }
+std::vector<std::array<float, 2>> doorwayEdges(std::int16_t wallCutouts) {
+    // Bit 0x8 names the edge in front again, as in the game.
     constexpr std::array<std::pair<std::int16_t, std::array<float, 2>>, 4> kEdges{{
-        {0x1, {0, 0.5f}}, {0x2, {-0.5f, 0}}, {0x4, {0, -0.5f}}, {0x8, {0.5f, 0}},
+        {0x1 | 0x8, {0, 0.5f}}, {0x2, {-0.5f, 0}}, {0x4, {0, -0.5f}}, {0x10 | 0x20 | 0x40 | 0x80, {0, 0}},
     }};
-    for (const auto& [bit, middle] : kEdges) {
-        if ((wallPlacement & bit) != 0) {
+    std::vector<std::array<float, 2>> out;
+    for (const auto& [bits, middle] : kEdges) {
+        if ((wallCutouts & bits) != 0) {
             out.push_back(middle);
         }
     }

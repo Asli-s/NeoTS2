@@ -134,13 +134,14 @@ float standHeight(const ts2::scene::Actor& actor, const ts2::sim::World& world, 
 // clips hold the body at the surface themselves, and clips along a route play without the lift.
 float drawnLift(const ts2::sim::SimObject& sim) {
     constexpr float kHundredth = 0.01f;
-    return sim.walking && sim.walking->started ? 0.0f : kHundredth * static_cast<float>(sim.drawnHeight);
+    return sim.walking && sim.walking->started ? 0.0f : kHundredth * static_cast<float>(sim.drawnOffset.height);
 }
 
 constexpr std::size_t kCensorFlags = 0x1E;  // person data, see ts2::scene::CensorFlag
 
 // Draws a Sim in an object's slot (a seat, a stair step) at the slot's bone and turned as it is, as the
-// game does, so a stair's slots stand a step higher each. `slotAt` places an object's slot (see
+// game does, so a stair's slots stand a step higher each. The Sim's drawn offset counts from that
+// bone, which puts a pet on a sofa's cushion. `slotAt` places an object's slot (see
 // LotLife::slotPlace) and `partSlot` one of a multi-tile part drawn by its lead (a double bed's far side).
 // A Sim carried in another Sim's slot hangs at that slot's bone once posed (see Actor::carrier), and
 // until then stands at its last pose (`pose`) while in the same slot, else at its carrier's place.
@@ -160,8 +161,9 @@ void placeSim(ts2::scene::Actor& actor, const ts2::sim::World& world, const ts2:
         return;
     }
     if (const std::int16_t holder = sim.data[kContainerField]; holder > 0 && sim.data[kSlotField] >= 0) {
-        // Where it was last posed counts only while it hangs in the slot it hung in then.
-        const auto lastPosed = [&]() -> const ts2::scene::Transform* {
+        actor.carrierOffset = slotOffsetOf(sim.drawnOffset);
+        // Where the bone was last posed counts only while the Sim hangs in the slot it hung in then.
+        const auto lastBone = [&]() -> const ts2::scene::Transform* {
             if (pose == nullptr || lastHold != std::pair{static_cast<std::uint32_t>(holder), static_cast<std::size_t>(sim.data[kSlotField])}) {
                 return nullptr;
             }
@@ -180,10 +182,10 @@ void placeSim(ts2::scene::Actor& actor, const ts2::sim::World& world, const ts2:
                 const auto index = static_cast<std::size_t>(carrier - scene.actors.begin());
                 const auto nodes = std::find_if(pose->nodes.begin(), pose->nodes.end(), [&](const auto& n) { return n.first == index; });
                 const int node = actor.carrierSlot < carrier->slotNodes.size() ? carrier->slotNodes[actor.carrierSlot] : -1;
-                if (const auto* last = lastPosed()) {
-                    actor.place = *last;
+                if (const auto* last = lastBone()) {
+                    actor.place = *last * actor.carrierOffset;
                 } else if (nodes != pose->nodes.end() && node >= 0 && static_cast<std::size_t>(node) < nodes->second.size()) {
-                    actor.place = carrier->place * nodes->second[static_cast<std::size_t>(node)];
+                    actor.place = carrier->place * nodes->second[static_cast<std::size_t>(node)] * actor.carrierOffset;
                 }
             }
             return;
@@ -198,19 +200,19 @@ void placeSim(ts2::scene::Actor& actor, const ts2::sim::World& world, const ts2:
         if (drawn != scene.objectActors.end() && slot < drawn->slotNodes.size() && drawn->slotNodes[slot] >= 0) {
             actor.carrier = drawn->object;
             actor.carrierSlot = slot;
-            if (const auto* last = lastPosed()) {
-                actor.place = *last;
+            if (const auto* last = lastBone()) {
+                actor.place = *last * actor.carrierOffset;
                 return;
             }
         }
         if (container != scene.placedObjects.end() && container->instance < scene.instances.size()) {
             if (const auto at = slotAt(*container, slot)) {
-                actor.place = *at;
+                actor.place = *at * actor.carrierOffset;
                 return;
             }
         }
         if (const auto at = partSlot(holder, slot)) {
-            actor.place = *at;
+            actor.place = *at * actor.carrierOffset;
             return;
         }
     }
@@ -248,8 +250,13 @@ std::optional<std::int16_t> outfitProperty(ts2::sim::LotSimulation& sim, ts2::sc
 
 } // namespace
 
+ts2::scene::Transform slotOffsetOf(const ts2::sim::SimObject::DrawnOffset& offset) {
+    return ts2::scene::slotOffset(offset.x, offset.y, offset.height, offset.turn);
+}
+
 void LotLife::OwnAnimations::noteStarts(const ts2::sim::SimObject& object, const ts2::scene::Transform& place, bool walks,
-                                        const std::optional<ts2::scene::Transform>& hung, bool snapped,
+                                        const std::optional<ts2::scene::Transform>& hung,
+                                        const std::optional<ts2::scene::Transform>& snapped,
                                         std::pair<std::int16_t, std::int16_t> holderSlot) {
     const auto drawn = [&](const Started& s) {
         const auto is = [&](const std::optional<ts2::sim::PlayingAnimation>& a) { return a && a->startMs == s.startMs && a->name == s.name; };
@@ -270,7 +277,7 @@ void LotLife::OwnAnimations::noteStarts(const ts2::sim::SimObject& object, const
                 s.fromCarrier = hung->rigidInverse() * place;
                 s.carrierSlot = holderSlot;
             } else if (snapped) {
-                s.fromCarrier = ts2::scene::Transform{};
+                s.fromCarrier = snapped;
                 s.carrierSlot = holderSlot;
             }
         }
@@ -506,6 +513,12 @@ void LotLife::traceIn(ts2::scene::Scene& scene, const ts2::scene::ScenePose& pos
         }
         return answer;
     });
+    sim_->world().setLookReach([this, &scene](const ts2::sim::SimObject& sim, const ts2::sim::LookTarget& target) {
+        return lookReaches(sim, target, scene);
+    });
+    sim_->world().setSlotBones([this, &scene](const ts2::sim::SimObject& container, std::int16_t slot) {
+        return slotBonePlace(container, slot, scene);
+    });
     for (auto& actor : scene.actors) {
         if (const auto* sim = actor.object <= static_cast<std::uint32_t>(INT16_MAX) ? sim_->world().find(static_cast<std::int16_t>(actor.object)) : nullptr;
             sim != nullptr && sim->isPerson()) {
@@ -588,18 +601,12 @@ void LotLife::setPaused(bool paused) {
 }
 
 // The game takes a multi-tile part's lead as the target of a look.
-LotLife::LookAim LotLife::lookAim(const ts2::sim::SimObject& sim, const ts2::scene::Scene& scene) {
+LotLife::LookAim LotLife::lookAim(const ts2::sim::LookTarget& target, const ts2::scene::Scene& scene) {
     LookAim aim;
-    const int following = sim.look.following();
-    const auto target = std::find_if(sim.lookTargets.begin(), sim.lookTargets.end(),
-                                      [&](const ts2::sim::LookTarget& t) { return t.request == following; });
-    if (target == sim.lookTargets.end()) {
-        return aim;
-    }
-    aim.request = following;
-    aim.object = target->object;
+    aim.request = target.request;
+    aim.object = target.object;
     const auto& world = sim_->world();
-    const ts2::sim::SimObject* object = target->object == -1 ? nullptr : world.find(target->object);
+    const ts2::sim::SimObject* object = target.object == -1 ? nullptr : world.find(target.object);
     if (object == nullptr) {
         return aim;
     }
@@ -608,11 +615,76 @@ LotLife::LookAim LotLife::lookAim(const ts2::sim::SimObject& sim, const ts2::sce
         aim.object = lead;
         object = world.find(lead);
     }
-    if ((target->pointKind != 1 && target->pointKind != 2) || object->isPerson()) {
+    if ((target.pointKind != 1 && target.pointKind != 2) || object->isPerson()) {
         return aim;
     }
-    aimAtSlot(aim, *object, target->pointKind, target->slot, scene);
+    aimAtSlot(aim, *object, target.pointKind, target.slot, scene);
     return aim;
+}
+
+std::optional<std::array<float, 3>> LotLife::lookBoxPoint(std::int16_t id) {
+    const auto& world = sim_->world();
+    const ts2::sim::SimObject* object = world.find(id);
+    if (object == nullptr || !rays_ || pose_ == nullptr) {
+        return std::nullopt;
+    }
+    const ts2::sim::SimObject* lead = world.find(object->data[ts2::sim::kLeadTileField]);
+    const auto drawn = static_cast<std::uint32_t>(lead != nullptr ? lead->id : id);
+    bool slotMissing = false, objectMissing = false;
+    const auto model = rays_->locate({drawn, 0, 0, ts2::scene::Transform{}}, *pose_, slotMissing, objectMissing);
+    const auto at = rays_->locate({drawn, 0, 0, std::nullopt}, *pose_, slotMissing, objectMissing);
+    if (!model || !at) {
+        return std::nullopt;
+    }
+    std::array<float, 3> point{at->m[3], at->m[7], at->m[11]};
+    model->rigidInverse().apply(point.data(), true);
+    return point;
+}
+
+LotLife::LookAim LotLife::lookAim(const ts2::sim::SimObject& sim, const ts2::scene::Scene& scene) {
+    const int following = sim.look.following();
+    const auto target = std::find_if(sim.lookTargets.begin(), sim.lookTargets.end(),
+                                      [&](const ts2::sim::LookTarget& t) { return t.request == following; });
+    return target != sim.lookTargets.end() ? lookAim(*target, scene) : LookAim{};
+}
+
+std::optional<std::array<float, 3>> LotLife::lookPoint(const ts2::sim::LookTarget& target, const LookAim& aim, double nowMs) {
+    if (target.object == -1) {
+        return cameraEye_;
+    }
+    if ((aim.objectSlot && !aim.local) || sim_->world().find(aim.object) == nullptr) {
+        return std::nullopt;
+    }
+    bool slotMissing = false, objectMissing = false;
+    const ts2::scene::SceneRays::Point point{static_cast<std::uint32_t>(aim.object), target.pointKind, target.slot, drawnJoint(aim, nowMs)};
+    const auto place = rays_->locate(point, *pose_, slotMissing, objectMissing);
+    return place ? std::optional(std::array<float, 3>{place->m[3], place->m[7], place->m[11]}) : std::nullopt;
+}
+
+std::optional<bool> LotLife::lookReaches(const ts2::sim::SimObject& sim, const ts2::sim::LookTarget& target, const ts2::scene::Scene& scene) {
+    const auto actor = std::find_if(scene.actors.begin(), scene.actors.end(),
+                                    [&](const ts2::scene::Actor& a) { return a.object == static_cast<std::uint32_t>(sim.id); });
+    if (actor == scene.actors.end() || !actor->rig || pose_ == nullptr || !rays_) {
+        return std::nullopt;
+    }
+    const auto index = static_cast<std::size_t>(actor - scene.actors.begin());
+    const auto posed = std::find_if(pose_->nodes.begin(), pose_->nodes.end(), [&](const auto& n) { return n.first == index; });
+    if (posed == pose_->nodes.end() || posed->second.size() != actor->rig->nodes.size()) {
+        return std::nullopt;
+    }
+    const auto head = ts2::scene::headPlace(*actor->rig, ts2::scene::headChain(*actor->rig), posed->second);
+    const auto at = head ? lookPoint(target, lookAim(target, scene), drawnMs()) : std::nullopt;
+    if (!at) {
+        return std::nullopt;
+    }
+    ts2::sim::LookPose look;
+    look.neck = head->neck;
+    look.head = head->head;
+    look.headRest = head->headRest;
+    look.pet = head->pet;
+    look.target = *at;
+    actor->place.rigidInverse().apply(look.target.data(), true);
+    return ts2::sim::insideLookCone(look);
 }
 
 // An object's slots are read from its SLOT list, counting the entries of that kind from 0. A slot at
@@ -742,6 +814,7 @@ void LotLife::lookHeads(ts2::scene::Scene& scene, double nowMs) {
             look.headRest = head.headRest;
             look.rootTurn = head.rootTurn;
             look.root = head.root;
+            look.pet = head.pet;
             // Where the target is, from the rig's space.
             const int following = sim->look.following();
             const auto target = std::find_if(sim->lookTargets.begin(), sim->lookTargets.end(),
@@ -1060,7 +1133,7 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
     if (own.tail) {
         const float sinceStart = static_cast<float>(nowMs - own.tail->startMs);
         const float walked = ts2::sim::walkedAt(own.tail->plan, sinceStart);
-        ts2::sim::walkPoses(own.tail->plan, walked, tailPoses_, false);
+        ts2::sim::walkPoses(own.tail->plan, walked, tailPoses_, false, &own.tail->path);
         const float weight = ts2::sim::walkWeight(own.tail->plan, sinceStart);
         for (auto& pose : tailPoses_) {
             pose.weight *= weight;
@@ -1077,7 +1150,7 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
     if (walking) {
         // The walk's clips weigh by the walk's own fades, half as it starts (see walkWeight).
         // Drawn at the nearest eighth, they turn by the rest of the walk's heading.
-        ts2::sim::walkPoses(object.walking->plan, frame.walked, walkPoses_, false);
+        ts2::sim::walkPoses(object.walking->plan, frame.walked, walkPoses_, false, &object.walking->path);
         const float weight = ts2::sim::walkWeight(object.walking->plan, static_cast<float>(nowMs - object.walking->startMs));
         for (auto& pose : walkPoses_) {
             pose.weight *= weight;
@@ -1120,7 +1193,7 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
     placeSim(
         actor, sim_->world(), object, frame, scene, [&](const ts2::scene::PlacedObject& p, std::size_t slot) { return slotPlace(p, slot, scene); },
         [&](std::int16_t part, std::size_t slot) { return partSlot(part, slot, scene); }, pose_);
-    own.noteStarts(object, actor.place, walking, hung, actor.carrier != 0, holderSlot);
+    own.noteStarts(object, actor.place, walking, hung, actor.carrier != 0 ? std::optional(actor.carrierOffset) : std::nullopt, holderSlot);
     setSimStorey(scene, actor, object.level);
     actor.censor = assets_.censorBlocks() ? static_cast<std::uint16_t>(object.personData[kCensorFlags]) : std::uint16_t{0};
     actor.censorFemale = object.personData[ts2::sim::kGenderPersonData] != 0;

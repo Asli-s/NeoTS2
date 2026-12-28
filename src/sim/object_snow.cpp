@@ -135,7 +135,9 @@ bool SnowReach::liesOnPortal(const SimObject& object, std::int32_t storey, float
     if (facing % 2 != 0) {
         return open(storey, x - kBeside, y) || open(storey, x + kBeside, y) || open(storey, x, y - kBeside) || open(storey, x, y + kBeside);
     }
-    const auto edges = scene::doorwayEdges(object.definition.field(objd::field::kType), object.data[kWallPlacementField]);
+    // Only the tile's edges, a diagonal one has no beside.
+    constexpr std::int16_t kWallObject = 0x400, kSides = 0xF;
+    const auto edges = scene::hidesWithWalls(kWallObject, static_cast<std::int16_t>(object.data[kWallPlacementField] & kSides));
     if (edges.empty()) {
         return false;
     }

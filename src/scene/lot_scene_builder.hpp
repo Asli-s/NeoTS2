@@ -52,9 +52,10 @@ struct Shown {
 };
 
 // Lot object data: 1 its facing, 2 the object it is held by, 3 its slot there, 8 its flags, 0x0D its
-// wall placement, 0x13 a multi-tile part's lead and 0x2A its placement flags.
+// wall placement, 0x13 a multi-tile part's lead, 0x2A its placement flags, 0x45 its wall cutout flags and
+// from 0x6C how far from its slot it is drawn.
 constexpr std::size_t kFacingData = 1, kContainerData = 2, kSlotData = 3, kFlagsData = 8, kWallPlacementData = 0x0D, kLeadTileData = 0x13,
-                      kPlacementData = 0x2A;
+                      kPlacementData = 0x2A, kWallCutoutsData = 0x45, kDrawnOffsetData = 0x6C;
 
 // The pool's edge (wall style 0x1D) lets light through by walls.txt but the game treats it as stopping it.
 constexpr std::uint32_t kPoolEdgeStyle = 0x1D;

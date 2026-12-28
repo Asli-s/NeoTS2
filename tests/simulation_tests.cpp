@@ -520,6 +520,18 @@ void environmentFollowsTheRoomScore() {
     sim.x = static_cast<std::int32_t>(2.5f * 65536.0f);
     CHECK(closeTo(scores.at(sim, 1.0f), -20.0f));
 
+    ts2::fcns::Tunings list;
+    list.values = {{"envscore max wall segment niceness", 28.0f}, {"envscore max floor tile niceness", 0.0f},
+                   {"envscore wall fraction", 0.5f},              {"envscore minimum illumination level", 0.9f},
+                   {"envscore outside room partition size", 0.0f}};
+    const auto tuned = RoomScoreTunings::from(&list);
+    CHECK(tuned.bestFloor == 23.0f && tuned.cellTiles == 1.0f && RoomScoreTunings::from(nullptr).bestWall == 14.0f);
+    lot.grids[ts2::content::kFloorGridInstance].at(0, 0, 0)[0] = 5;
+    const RoomScores other(lot, RoomMap(rooms, 0), scripts, prices, tuned);
+    CHECK(closeTo(other.value(RoomScores::roomKey(1)), 12.5f + 12.5f - 0.5f));
+    sim.data[0x1D] = 1;
+    CHECK(closeTo(other.at(sim, 0.2f), 14.5f) && closeTo(other.at(sim, 1.0f), 14.5f));
+
     MotiveUpdate update(code, 0);
     sim.motives[motive::kEnvironment] = 5;
     update.tick(sim, 60);
@@ -3261,8 +3273,8 @@ void aHouseholdIsPackedWithItsRelatives() {
 
 void aMovedHouseLeavesItsSimsForTheFamilyTrees() {
     using ts2::dbpf::storeResource;
-    const std::vector<std::string> names{"cx_00000009.package", "cx_00000062.package", "cx_0000009a.package", "cx_99.package", "cx_Character_cx_00000099_00000001.package"};
-    CHECK(ts2::sim::newCatalogNumber(names) == 63 && ts2::sim::newCatalogNumber({}) == 1);
+    const std::vector<std::string> names{"cx_00000001.package", "CX_00000002.package", "cx_00000005.package", "cx_3.package", "cx_Character_cx_00000003_00000001.package"};
+    CHECK(ts2::sim::newCatalogNumber(names) == 4 && ts2::sim::newCatalogNumber({}) == 1);
     CHECK(ts2::sim::catalogHouseName(64) == "cx_00000064.package");
     CHECK(ts2::sim::catalogSimName(64, 0xABC123) == "cx_Character_cx_00000064_00abc123.package");
 

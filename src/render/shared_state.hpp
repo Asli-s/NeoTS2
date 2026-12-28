@@ -18,6 +18,7 @@ namespace ts2::render {
 class RendererState : public IRenderer {
 public:
     void show(std::vector<std::uint8_t> visible) override;
+    bool posedInView(std::size_t instance, const Camera& camera, unsigned width, unsigned height) const override;
     void setClearColor(float r, float g, float b) override { clear_[0] = r; clear_[1] = g; clear_[2] = b; }
     void showSprites(std::vector<Sprite>& sprites, bool scene = true) override;
     void showParticles(std::vector<scene::ParticleVertex>& vertices, std::vector<ParticleBatch>& batches) override {

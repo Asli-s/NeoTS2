@@ -74,7 +74,7 @@ class RouteWorld {
 public:
     // `floorCosts`, `rooms` and `groundCost` are as for floorRouteItems.
     RouteWorld(const content::Lot& lot, const FenceBlocks& fenceBlocks, const PostFootprint& postFootprint,
-               const std::map<std::string, float>& floorCosts);
+               const std::map<std::string, float>& floorCosts, const RouteRooms& rooms = {}, float groundCost = kGroundCost);
 
     // Adds every object's footprint, from the objects' current data (their flags are set by their
     // scripts while the lot loads, so this comes after). `objectModels` is the lot's model name of each
@@ -122,7 +122,7 @@ private:
     int lowest_ = 0;
     std::vector<RouteGrid> grids_;
     bool snow_ = false;
-    std::map<std::pair<int, int>, float> dryCosts_;  // what the ground tiles under the snow cost without it
+    std::map<std::tuple<int, int, std::uint8_t>, float> dryCosts_;
     std::map<std::uint32_t, std::string> objectModels_;  // the lot's model name of each object id
     std::map<std::int16_t, SimRings> rings_;              // each ringed Sim's rings
 };

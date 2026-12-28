@@ -42,6 +42,8 @@ void wearPartJoints(Rig& rig, const SimLook& look);
 // so a Sim loses them again.
 std::vector<cobject::SavedBlend> bodyShapes(int age, int bodyFlags);
 
+void shapeActor(Actor& actor, std::vector<cobject::SavedBlend> shapes);
+
 // Puts a Sim into the scene in what it wears (`look`): each part skinned to the Sim's rig, a top and
 // a bottom sharing one texture over the skin as the game draws them, standing at `at` on `level`
 // and posed by `animation` at its start (at rest when it has none). Instances are named "<name>

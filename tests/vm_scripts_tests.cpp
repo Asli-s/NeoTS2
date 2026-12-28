@@ -2326,6 +2326,14 @@ void queuedInteractionAdvertisingIsSeen() {
     sim.thread.stackObjectId = sim.id;
     Vm vm(code, {}, &world);
     CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && sim.thread.temps[0] == 1);
+
+    constexpr std::int16_t kLargeDog = 1;
+    table.interactions[0].moreMotives.resize(8);
+    table.interactions[0].moreMotives[0].resize(16);
+    table.interactions[0].moreMotives[0][6].push_back({0, 5, 0});
+    code.addInteractionTable(kObjectGroup, 0x80, table);
+    sim.personData[0xBA] = kLargeDog;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && sim.thread.temps[0] == 10);
 }
 
 // CachedPerson:getQueuedInteractionObjectId and getQueuedInteractionId give the object and table index

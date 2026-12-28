@@ -9,13 +9,13 @@
 
 namespace ts2::sim {
 
-// A head's look in radians about the look frame, the head's own at rest (forward +Z, up +Y): pitch
-// (negative is up), yaw (positive toward +X) and roll.
+// A head's look in radians about the look frame, the head's own at rest: pitch (negative is up), yaw
+// and roll. A Sim's look frame has forward +Z and up +Y, and its yaw is positive toward +X. A pet's
+// has forward +Y and up +Z, and its yaw is positive toward -X.
 struct LookAngles {
     float pitch = 0, yaw = 0, roll = 0;
 };
-// A direction in the look frame as angles, as the game takes them for a Sim's head.
-LookAngles lookAngles(const std::array<float, 3>& direction);
+LookAngles lookAngles(const std::array<float, 3>& direction, bool pet = false);
 // Clamps the angles to the head's cone: pitch -51 to 36 degrees, yaw and roll 70 and 40 either way.
 // True when any had to be clamped.
 bool clampLook(LookAngles& angles);
@@ -47,6 +47,7 @@ struct LookRequest {
     bool forever = false;            // held until stopped, as asked
     bool untilStopped = false;       // its hold left is unending (set from `forever` when it begins)
     float remainingMs = 0;           // of its hold, counted down only while holding
+    float holdMs = 0;                // as asked, when not `forever`
     bool noEarlyExit = false;        // keeps looking at the cone's edge when the target is outside it
     bool spine = false;              // "including Spine"
     int state = kLookNone;           // kLookNone until the head first takes it
@@ -68,7 +69,11 @@ struct LookPose {
     // The skeleton's root, without the clips' root move. Its +Z is up and +Y ahead.
     std::array<float, 4> rootTurn{0, 0, 0, 1};
     std::array<float, 3> root{};
+    bool pet = false;  // a cat or dog (see LookAngles)
 };
+
+// A Look At starts only when this is true.
+bool insideLookCone(const LookPose& pose);
 
 // A Sim's head looking at things: turns its look toward the newest request's target at the request's
 // speed, easing in and out, holds it, and turns back to straight ahead. The head turn's target and
@@ -86,6 +91,8 @@ public:
     // Makes `request` the one the head follows from the next update. The one it follows now is
     // cancelled then. A request whose speeds aren't above 0 is left out (the primitive refuses them).
     void begin(const LookRequest& request);
+    // A save doesn't hold how fast the head was turning, so the look goes on without easing in.
+    void resume(const LookRequest& request, const std::array<float, 3>& angles, float leftMs, double nowMs);
     // The Look At primitive's STOP: the current look turns back at `away` radians a second.
     void stop(double nowMs, float away);
     // Advances to `nowMs`. Appends each state the current request (or a replaced one) takes.
@@ -103,8 +110,12 @@ public:
     // The head IK's target and pole, set by the last update while there is a current request.
     std::array<float, 3> target() const { return target_; }
     std::array<float, 3> pole() const { return pole_; }
-    // How far the look turns the upper body, in radians about the Sim's up axis (positive toward the
-    // look frame's +X), before the look's weight.
+    // As of updatedMs().
+    const std::array<float, 3>& angles() const { return euler_; }
+    float leftMs() const { return estimate_; }
+    double updatedMs() const { return lastMs_; }
+    // How far the look turns the upper body (a pet's neck), in radians about the up axis with the sign
+    // of the look's yaw, before the look's weight.
     float spineYaw() const { return spineYaw_; }
 
 private:
@@ -115,6 +126,7 @@ private:
     bool started_ = false;            // a request has been taken since the last look from idle
     double lastMs_ = 0;
     bool updated_ = false;
+    bool resumed_ = false;
     std::array<float, 4> look_{0, 0, 0, 1}, start_{0, 0, 0, 1}, rest_{0, 0, 0, 1};
     std::array<float, 3> euler_{};    // the look as Euler angles (x, y, z), x the pitch
     bool insideCone_ = false;
@@ -141,6 +153,7 @@ struct LookTarget {
     std::uint16_t eventTree = 0;     // 0: none
     std::uint32_t codeOwner = 0;
     std::int16_t stackObject = 0;
+    std::uint32_t codeGuid = 0;      // of `codeOwner`, 0 when not known
 };
 
 // The Look At primitive's operands:

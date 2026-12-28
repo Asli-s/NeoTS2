@@ -181,6 +181,7 @@ std::optional<SimPart> readPart(Assets& assets, const sg::Link& set, std::uint32
         part.model = tree.nodes.empty() ? std::string() : resourceName(tree.nodes[0].name, "_cres");
         part.jointAdjusts = jointAdjusts(sg::parseDataLists(*cres));
         part.hairJoints = hairJoints(tree);
+        part.targetMorphs = targetMorphs(tree);
     } catch (const std::exception& ex) {
         problems.push_back(ex.what());
         return std::nullopt;

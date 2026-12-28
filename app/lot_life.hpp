@@ -1214,13 +1214,17 @@ private:
         std::shared_ptr<const ts2::scene::Rig> rig;
         int node = -1;
     };
+    LookAim lookAim(const ts2::sim::LookTarget& target, const ts2::scene::Scene& scene);
     LookAim lookAim(const ts2::sim::SimObject& sim, const ts2::scene::Scene& scene);
+    std::optional<std::array<float, 3>> lookPoint(const ts2::sim::LookTarget& target, const LookAim& aim, double nowMs);
+    std::optional<bool> lookReaches(const ts2::sim::SimObject& sim, const ts2::sim::LookTarget& target, const ts2::scene::Scene& scene);
     // `kind` is 1 for targeting slots, 2 for routing slots.
     void aimAtSlot(LookAim& aim, const ts2::sim::SimObject& object, int kind, std::size_t slot, const ts2::scene::Scene& scene);
     ts2::scene::SceneRays::Point rayPoint(const ts2::sim::RayPoint& point, const ts2::scene::Scene& scene);
     std::optional<ts2::scene::Transform> drawnJoint(const LookAim& aim, double nowMs);
     std::optional<ts2::scene::Transform> partSlot(std::int16_t part, std::size_t slot, const ts2::scene::Scene& scene);
     std::optional<ts2::scene::Transform> slotPlace(const ts2::scene::PlacedObject& placed, std::size_t slot, const ts2::scene::Scene& scene);
+    std::optional<ts2::sim::World::SlotBonePlace> slotBonePlace(const ts2::sim::SimObject& container, std::int16_t slot, ts2::scene::Scene& scene);
     float platformTurn(const ts2::sim::SimObject& object);
     const ts2::scene::Transform& standingPlace(const ts2::scene::PlacedObject& placed, const ts2::scene::Scene& scene) const;
     void removeGoneSims(ts2::scene::Scene& scene);
@@ -1308,8 +1312,6 @@ private:
     ts2::scene::Assets& assets_;
     std::map<std::string, std::vector<ts2::scene::Assets::DesignSubset>> designSubsetsByModel_;  // by lowercase model
     std::map<std::string, std::map<std::string, std::vector<ts2::scene::Assets::LinkedSubset>>> linkedSubsetsByModel_;  // by lowercase model
-    // The groups of `object`'s model that follow `group` (see World::LinkedGroups).
-    std::vector<ts2::sim::World::LinkedGroup> linkedGroups(const ts2::sim::SimObject& object, const std::string& group);
     std::unique_ptr<ts2::sim::LotSimulation> sim_;
     ts2::scene::AnimationLibrary animations_;
     // Each animation's SimAntics events, made once as the animations are.
@@ -1377,11 +1379,12 @@ private:
         // own animation unless it walks, and its overlays), and forgets the clips no longer drawn. A
         // clip started in a slot hangs from the slot's bone as it is now (`hung`), so a driver whose
         // clip starts as the car drives in stays in the seat. One started as the Sim snaps into a
-        // carrier's slot (`snapped`, the bone not posed with it yet) plays right at that bone, as the
-        // game hangs a carried Sim. A newborn's clips start while the birth turns that bone fast. Out of
-        // the world nothing is kept yet.
+        // carrier's slot (the bone not posed with it yet) plays where the Sim hangs from that bone
+        // (`snapped`), as the game hangs a carried Sim. A newborn's clips start while the birth turns
+        // that bone fast. Out of the world nothing is kept yet.
         void noteStarts(const ts2::sim::SimObject& object, const ts2::scene::Transform& place, bool walks,
-                        const std::optional<ts2::scene::Transform>& hung, bool snapped, std::pair<std::int16_t, std::int16_t> holderSlot);
+                        const std::optional<ts2::scene::Transform>& hung, const std::optional<ts2::scene::Transform>& snapped,
+                        std::pair<std::int16_t, std::int16_t> holderSlot);
         // Where and on which storey its lights were last picked.
         std::array<float, 12> litPlace{};
         int litLevel = -1;
@@ -1404,11 +1407,14 @@ private:
     std::vector<ts2::sim::WalkPose> walkPoses_;
     std::vector<ts2::sim::WalkPose> tailPoses_;
     std::map<std::uint32_t, OwnAnimations> ownAnimations_;
-    // Per lot object: where the simulation had it when last drawn (place, facing, container, slot).
+    // Per lot object: where the simulation had it when last drawn (place, facing, container, slot and
+    // how far from it).
     struct ObjectPlace {
         std::int32_t x = 0, y = 0, level = 0;
         std::int16_t direction = 0, container = 0, slot = 0;
         bool gone = false;
+        ts2::sim::SimObject::DrawnOffset offset;
+        float hangHeight = 0;
         bool operator==(const ObjectPlace&) const = default;
     };
     // By object id, read for every object each frame. Ids stop at INT16_MAX, so this stays small.

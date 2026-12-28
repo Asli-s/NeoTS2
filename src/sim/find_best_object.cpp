@@ -43,8 +43,6 @@ constexpr std::size_t kAwarenessLockoutField = 0x19;
 // 0x19, unless the search ignores that), while its data 0x57 is positive, or with bit 0x04 of data 0x52.
 constexpr std::size_t kLockoutField = 0x19, kBusyField = 0x57, kHeldFlagsField = 0x52;
 constexpr std::int16_t kUnratedScore = 50;
-constexpr float kHalfScoreDistance = 5.0f;  // tiles
-constexpr float kLevelHeight = 10.0f;       // a level counts as this many tiles
 
 constexpr std::uint8_t kOutsideOnly = 0x01;
 constexpr std::uint8_t kInsideOnly = 0x02;
@@ -53,10 +51,10 @@ constexpr std::uint8_t kNotInRoomOnly = 0x20;
 constexpr std::uint8_t kRoomInTempOnly = 0x40;
 constexpr std::uint8_t kIgnoringLockout = 0x80;
 
-float distance(const SimObject& a, const SimObject& b) {
+float distance(const SimObject& a, const SimObject& b, float floorCost) {
     const float dx = static_cast<float>(a.x - b.x) / 65536.0f;
     const float dy = static_cast<float>(a.y - b.y) / 65536.0f;
-    const float dz = static_cast<float>(b.level - a.level) * kLevelHeight;
+    const float dz = static_cast<float>(b.level - a.level) * floorCost;
     return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
@@ -161,7 +159,7 @@ std::optional<std::int16_t> findBestObjectForFunction(const FunctionSearch& s) {
             continue;
         }
         const float value = static_cast<float>(s.me.data[kFunctionScoreField]) /
-                            (distance(s.origin, *candidate) / kHalfScoreDistance + 1.0f);
+                            (distance(s.origin, *candidate, s.floorCost) / s.halfValueDistance + 1.0f);
         if (value > bestScore) {
             bestScore = value;
             best = candidate->id;

@@ -43,16 +43,16 @@ LotSceneStats addLot(SceneBuilder& builder, const content::Lot& loaded, const st
 // Gives the lot's objects of types `assets` doesn't have their fallback types, and does the same for
 // its fences (see content::useFallbackTypes and content::replaceMissingWalls).
 void useFallbackTypes(content::Lot& lot, Assets& assets);
-// The middle of a tile edge a door or window stands in, on the lot's axes, its grid level and the
+// The middle of a tile edge or diagonal a door or window stands in, on the lot's axes, its grid level and the
 // object it belongs to (a multi-tile object's lead).
 struct Doorway {
     float x = 0, y = 0;
     int level = 0;
     std::uint32_t object = 0;
 };
-// The edges a door or window (OBJD type `type`, object data 0x0D `wallPlacement`) at (x, y) on storey
-// `storey` (1 for the ground) facing `direction` stands in, where a fence shows no rail.
-std::vector<Doorway> doorwaysOf(const content::Lot& lot, int type, std::int16_t wallPlacement, float x, float y, std::int32_t storey,
+// The edges an object with the wall cutout flags `wallCutouts` (object data 0x45, see doorwayEdges) at
+// (x, y) on storey `storey` (1 for the ground) facing `direction` stands in, where a fence shows no rail.
+std::vector<Doorway> doorwaysOf(const content::Lot& lot, std::int16_t wallCutouts, float x, float y, std::int32_t storey,
                                 std::int32_t direction, std::uint32_t object = 0);
 // Draws only a lot's walls, hubs and fence parts again, in the lot's own space. Walls standing where
 // `before` has them keep its door and window cuts and attic tops. With `doorways`, the fences leave

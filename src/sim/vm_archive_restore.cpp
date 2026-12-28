@@ -23,7 +23,7 @@ void takeArchivedState(SimObject& made, const SimObject& archived) {
     made.data = archived.data;
     made.dataTables = archived.dataTables;
     made.dataTablesChanged = !made.dataTables.empty();
-    made.drawnHeight = archived.drawnHeight;
+    made.drawnOffset = archived.drawnOffset;
     made.thread.temps = archived.thread.temps;
     made.token = archived.token;
     made.tokenSource = archived.tokenSource;

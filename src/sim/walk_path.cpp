@@ -213,6 +213,43 @@ std::array<float, 2> WalkPath::curve(std::size_t piece, float t) const {
     return out;
 }
 
+std::pair<std::size_t, float> WalkPath::pieceAt(float distance) const {
+    if (lengths_.size() < 2) {
+        return {0, 0.0f};
+    }
+    const float d = std::clamp(std::isfinite(distance) ? distance : 0.0f, 0.0f, length());
+    const std::size_t i = std::min<std::size_t>(std::upper_bound(lengths_.begin(), lengths_.end(), d) - lengths_.begin(), lengths_.size() - 1);
+    const std::size_t sample = i == 0 ? 0 : i - 1;
+    const float span = lengths_[sample + 1] - lengths_[sample];
+    const float within = span > 0 ? (d - lengths_[sample]) / span : 0.0f;
+    const std::size_t piece = std::min(sample / kSamplesPerPiece, lengths_.size() / kSamplesPerPiece - 1);
+    const float t = (static_cast<float>(sample - piece * kSamplesPerPiece) + within) / kSamplesPerPiece;
+    return {piece, std::clamp(t, 0.0f, 1.0f)};
+}
+
+float WalkPath::turnRate(float distance) const {
+    constexpr float kEnd = 0.0001f;
+    if (lengths_.size() < 2 || !(distance > kEnd && distance < length() - kEnd)) {
+        return 0;
+    }
+    const auto [piece, t] = pieceAt(distance);
+    // Seen from the piece's first point, a straight path's rate stays 0 far from the lot's corner.
+    const float t2 = t * t;
+    const float first[4] = {-(1 - t) * (1 - t) / 2, (3 * t2 - 4 * t) / 2, (-3 * t2 + 2 * t + 1) / 2, t2 / 2};
+    const float second[4] = {1 - t, 3 * t - 2, 1 - 3 * t, t};
+    std::array<float, 2> v{0, 0}, a{0, 0};
+    for (std::size_t i = 1; i < 4; ++i) {
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+            const float c = control_[piece + i][axis] - control_[piece][axis];
+            v[axis] += first[i] * c;
+            a[axis] += second[i] * c;
+        }
+    }
+    const float speed = std::hypot(v[0], v[1]);
+    const float rate = (v[1] * a[0] - v[0] * a[1]) / (speed * speed * speed);
+    return speed > 0 && std::isfinite(rate) ? rate : 0.0f;
+}
+
 WalkPath::Point WalkPath::at(float distance) const {
     if (control_.empty()) {
         return {};
@@ -222,14 +259,8 @@ WalkPath::Point WalkPath::at(float distance) const {
     }
     const float total = length();
     const auto place = [&](float d) {
-        d = std::clamp(std::isfinite(d) ? d : 0.0f, 0.0f, total);
-        const std::size_t i = std::min<std::size_t>(std::upper_bound(lengths_.begin(), lengths_.end(), d) - lengths_.begin(), lengths_.size() - 1);
-        const std::size_t sample = i == 0 ? 0 : i - 1;
-        const float span = lengths_[sample + 1] - lengths_[sample];
-        const float within = span > 0 ? (d - lengths_[sample]) / span : 0.0f;
-        const std::size_t piece = std::min(sample / kSamplesPerPiece, lengths_.size() / kSamplesPerPiece - 1);
-        const float t = (static_cast<float>(sample - piece * kSamplesPerPiece) + within) / kSamplesPerPiece;
-        return curve(piece, std::clamp(t, 0.0f, 1.0f));
+        const auto [piece, t] = pieceAt(d);
+        return curve(piece, t);
     };
     const auto here = place(distance);
     Point out{here[0], here[1], std::nullopt};

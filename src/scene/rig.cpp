@@ -7,10 +7,12 @@
 #include "scene/hair_swing.hpp"
 #include "scene/platform_turn.hpp"
 #include "scene/rig_layers.hpp"
+#include "scene/sims.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <string_view>
 #include <unordered_set>
 
 namespace sg = ts2::scenegraph;
@@ -207,6 +209,127 @@ std::vector<JointAdjust> jointAdjusts(const std::vector<scenegraph::DataValue>& 
     return out;
 }
 
+namespace {
+
+template <std::size_t count>
+std::optional<std::array<float, count>> finiteValue(const sg::DataValue& list, std::string_view name, sg::DataValue::Type type) {
+    const auto* value = list.find(name);
+    if (value == nullptr || value->type != type || value->floats.size() != count ||
+        !std::ranges::all_of(value->floats, [](float f) { return std::isfinite(f); })) {
+        return std::nullopt;
+    }
+    std::array<float, count> out{};
+    std::ranges::copy(value->floats, out.begin());
+    return out;
+}
+
+std::optional<TargetMorphs> targetMorphsOf(const sg::ResourceNode& model, const sg::SceneNode& node) {
+    using Type = sg::DataValue::Type;
+    constexpr std::size_t kMaxDeltas = 16;  // shipped joints have two, a broken file could name any number
+    TargetMorphs out;
+    bool placed = false;
+    for (const std::uint32_t e : node.extensions) {
+        const auto* list = e < model.nodes.size() ? model.nodes[e].dataList.get() : nullptr;
+        if (list == nullptr) {
+            continue;
+        }
+        const auto place = finiteValue<3>(*list, "IKTargetMorphBoneTranslation", Type::Vector);
+        if (list->name == "IKTargetMorphBase" && !placed) {
+            const auto* kind = list->find("IKTargetMorphSkinType");
+            if (!place || kind == nullptr || kind->type != Type::Int) {
+                return std::nullopt;
+            }
+            out.skinType = kind->integer;
+            out.place = *place;
+            out.turn = finiteValue<4>(*list, "IKTargetMorphBoneRotation", Type::Rotation);
+            placed = true;
+        } else if (list->name == "IKTargetMorphDelta" && place && out.deltas.size() < kMaxDeltas) {
+            const auto* morph = list->find("IKTargetMorphName");
+            if (morph != nullptr && morph->type == Type::String) {
+                out.deltas.push_back({morph->text, *place});
+            }
+        }
+    }
+    if (!placed || out.deltas.empty()) {
+        return std::nullopt;
+    }
+    out.joint = lower(node.name);
+    return out;
+}
+
+} // namespace
+
+std::vector<TargetMorphs> targetMorphs(const sg::ResourceNode& model) {
+    std::vector<TargetMorphs> out;
+    for (const auto& node : model.nodes) {
+        if (node.name.empty() || node.extensions.empty()) {
+            continue;
+        }
+        if (auto morphs = targetMorphsOf(model, node)) {
+            out.push_back(std::move(*morphs));
+        }
+    }
+    return out;
+}
+
+void wearTargetMorphs(Rig& rig, std::uint32_t part, std::span<const TargetMorphs> morphs) {
+    constexpr int kBodySkin = 3, kTopSkin = 7, kBottomSkin = 8;
+    const auto counts = [&](int skinType) {
+        switch (part) {
+        case kTopPart: return skinType == kTopSkin;
+        case kBottomPart: return skinType == kBottomSkin;
+        case kBodyPart: return skinType == kBodySkin || skinType == kTopSkin || skinType == kBottomSkin;
+        default: return false;
+        }
+    };
+    for (const auto& m : morphs) {
+        if (!counts(m.skinType) || rig.find(m.joint) < 0) {
+            continue;
+        }
+        const auto worn = std::ranges::find(rig.targetMorphs, m.joint, &TargetMorphs::joint);
+        if (worn != rig.targetMorphs.end()) {
+            *worn = m;
+        } else {
+            rig.targetMorphs.push_back(m);
+        }
+    }
+}
+
+void moveTargets(Rig& rig, std::span<const cobject::SavedBlend> shapes) {
+    const auto weightOf = [&](const std::string& morph) -> std::optional<float> {
+        const std::string_view shape = morph == "_fat" ? "fattop" : morph == "_pregnant" ? "pregtop" : "";
+        const auto found = std::ranges::find_if(shapes, [&](const auto& s) { return !shape.empty() && s.name == shape; });
+        return found != shapes.end() ? std::optional<float>(found->weight) : std::nullopt;
+    };
+    for (const auto& m : rig.targetMorphs) {
+        const int node = rig.find(m.joint);
+        std::array<float, 3> move{};
+        bool shaped = false;
+        for (const auto& delta : m.deltas) {
+            const auto weight = weightOf(delta.morph);
+            if (!weight) {
+                continue;
+            }
+            shaped = true;
+            for (std::size_t i = 0; i < move.size(); ++i) {
+                move[i] += delta.move[i] * *weight;
+            }
+        }
+        if (node < 0 || !shaped) {
+            continue;
+        }
+        Rig::Node& target = rig.nodes[static_cast<std::size_t>(node)];
+        target.translation = m.place;
+        if (m.turn) {
+            target.rotation = *m.turn;
+            Transform::of({0, 0, 0}, *m.turn).apply(move.data(), false);
+        }
+        for (std::size_t i = 0; i < move.size(); ++i) {
+            target.translation[i] += move[i];
+        }
+    }
+}
+
 void adjustJoints(Rig& rig, std::span<const JointAdjust> adjusts) {
     for (const auto& a : adjusts) {
         const auto it = std::find_if(rig.nodes.begin(), rig.nodes.end(), [&](const Rig::Node& n) { return n.name == a.joint; });
@@ -331,6 +454,86 @@ std::array<float, 3> turnedPlace(const std::array<float, 3>& t, int axis, float 
     return r;
 }
 
+namespace {
+
+constexpr std::string_view kForwardSuffix = "_fk", kOrientSuffix = "_orient";
+
+bool replacedByForward(const Rig& rig, const anim::Channel& channel, const std::string& joint) {
+    constexpr std::uint32_t kConstant = 0x10000;
+    return (channel.flags & kConstant) != 0 && !joint.ends_with(kOrientSuffix) && rig.find(joint + std::string(kForwardSuffix)) >= 0;
+}
+
+RigAnimation::Oriented orientedJoint(const Rig& rig, const anim::Animation& animation, const std::string& joint, int node) {
+    const std::string name = joint + std::string(kOrientSuffix);
+    RigAnimation::Oriented oriented{node, -1, rig.find(name)};
+    // A node further on has no place yet when the joint is posed.
+    if (oriented.node >= node) {
+        oriented.node = -1;
+    }
+    for (std::size_t c = 0; c < animation.channels.size(); ++c) {
+        const auto& channel = animation.channels[c];
+        if (channel.kind() == anim::ChannelKind::Scalar && channel.components.size() == 1 && lower(channel.name) == name) {
+            oriented.weight = static_cast<int>(c);
+            break;
+        }
+    }
+    return oriented;
+}
+
+void bindRotation(const Rig& rig, const anim::Animation& animation, int channel, std::string joint, RigAnimation& bound) {
+    const bool forward = joint.ends_with(kForwardSuffix);
+    if (forward) {
+        joint.resize(joint.size() - kForwardSuffix.size());
+    } else if (replacedByForward(rig, animation.channels[static_cast<std::size_t>(channel)], joint)) {
+        return;
+    }
+    const int node = rig.find(joint);
+    if (node < 0) {
+        return;
+    }
+    const auto known = std::ranges::find(bound.oriented, node, &RigAnimation::Oriented::joint);
+    if (!forward && known != bound.oriented.end()) {
+        return;
+    }
+    bound.rotation[static_cast<std::size_t>(node)] = channel;
+    if (forward && known == bound.oriented.end()) {
+        bound.oriented.push_back(orientedJoint(rig, animation, joint, node));
+    }
+}
+
+std::array<float, 4> worldTurn(const Rig& rig, const std::vector<Transform>& local, int node) {
+    std::array<float, 4> turn{0, 0, 0, 1};
+    // A parent comes before its child, which ends the walk in a broken file.
+    for (int below = static_cast<int>(rig.nodes.size()); node >= 0 && node < below; below = node, node = rig.nodes[static_cast<std::size_t>(node)].parent) {
+        turn = turnProduct(turnOf(local[static_cast<std::size_t>(node)]), turn);
+    }
+    return turn;
+}
+
+} // namespace
+
+std::array<float, 4> channelTurnOf(const Rig& rig, const RigAnimation& animation, std::size_t node, int channel, float ms,
+                                   const std::vector<Transform>& local, bool added) {
+    const auto& joint = rig.nodes[node];
+    const auto& sampled = animation.animation->channels[static_cast<std::size_t>(channel)];
+    const auto oriented = std::ranges::find(animation.oriented, static_cast<int>(node), &RigAnimation::Oriented::joint);
+    if (oriented == animation.oriented.end() || oriented->weight < 0) {
+        const auto turn = added ? channelTurn(sampled, ms) : animatedRotation(joint, sampled, ms);
+        return animation.mirrored ? mirroredTurn(turn, joint.mirrorAxis) : turn;
+    }
+    auto turn = channelTurn(sampled, ms);
+    if (animation.mirrored) {
+        turn = mirroredTurn(turn, joint.mirrorAxis);
+    }
+    const float weight = limbWeightAt(*animation.animation, oriented->weight, ms);
+    if (oriented->node >= 0 && weight > 0) {
+        const auto parent = worldTurn(rig, local, joint.parent);
+        const auto directed = turnToward(turnProduct(parent, turn), worldTurn(rig, local, oriented->node), weight);
+        turn = turnProduct({-parent[0], -parent[1], -parent[2], parent[3]}, directed);
+    }
+    return added ? turn : turnProduct(joint.animationTurn, turn);
+}
+
 RigAnimation bindAnimation(const Rig& rig, std::shared_ptr<const anim::Animation> animation, bool mirrored) {
     RigAnimation r;
     r.rotation.assign(rig.nodes.size(), -1);
@@ -342,13 +545,10 @@ RigAnimation bindAnimation(const Rig& rig, std::shared_ptr<const anim::Animation
             if (channel.components.size() != 3) {
                 continue;
             }
-            const int node = rig.find(lower(mirrored ? mirroredJointName(channel.name) : channel.name));
-            if (node < 0) {
-                continue;
-            }
+            const std::string joint = lower(mirrored ? mirroredJointName(channel.name) : channel.name);
             if (channel.kind() == anim::ChannelKind::Rotation) {
-                r.rotation[static_cast<std::size_t>(node)] = static_cast<int>(c);
-            } else if (channel.kind() == anim::ChannelKind::Translation) {
+                bindRotation(rig, *animation, static_cast<int>(c), joint, r);
+            } else if (const int node = rig.find(joint); node >= 0 && channel.kind() == anim::ChannelKind::Translation) {
                 r.translation[static_cast<std::size_t>(node)] = static_cast<int>(c);
                 r.placeFits[static_cast<std::size_t>(node)] = placeFitOf(rig, rig.nodes[static_cast<std::size_t>(node)], *animation);
             }
@@ -410,10 +610,7 @@ void poseRig(const Rig& rig, const RigAnimation* animation, float ms, std::vecto
             }
             if (const int c = animation->rotation[i]; c >= 0) {
                 if (const float share = channelShare(*animation, c, ms); share >= 0) {
-                    q = animatedRotation(node, (*channels)[static_cast<std::size_t>(c)], ms);
-                    if (animation->mirrored) {
-                        q = mirroredTurn(q, node.mirrorAxis);
-                    }
+                    q = channelTurnOf(rig, *animation, i, c, ms, local, false);
                     q = turnedTurn(q, node.turnAxis, frameTurn);
                     turns[i] = share;
                 }
@@ -926,8 +1123,9 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
             const int node = carrier->slotNodes[actor.carrierSlot];
             const auto* nodes = posedBones(*carrier);
             if (node >= 0 && nodes != nullptr && static_cast<std::size_t>(node) < nodes->size()) {
-                carriedNow[&actor] = placeOf(*carrier) * (*nodes)[static_cast<std::size_t>(node)];
-                carried[actor.object] = carriedNow[&actor];
+                const Transform bone = placeOf(*carrier) * (*nodes)[static_cast<std::size_t>(node)];
+                carriedNow[&actor] = bone * actor.carrierOffset;
+                carried[actor.object] = bone;
             }
         }
         const Transform place = placeOf(actor);

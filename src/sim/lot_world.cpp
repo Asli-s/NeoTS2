@@ -330,7 +330,7 @@ void restoreWalkSets(const content::Lot& lot, std::uint32_t id, SimObject& sim) 
 
 // The overlays an object was playing when the lot was saved, carrying on from where they were. Only
 // playing ("state 1") overlays come back. A Sim's Animate Sim clip comes back by restoreSimClip and
-// an object's Animate Object clip by restoreObjectClip. Attached animations are not restored yet.
+// an object's Animate Object clip by restoreObjectClip. A Sim's look comes back by restoreLook.
 void restoreOverlays(const content::Lot& lot, std::uint32_t id, SimObject& object, CodeSource& code, double nowMs) {
     const auto saved = lot.savedAnimations.find(id);
     if (saved == lot.savedAnimations.end()) {
@@ -389,6 +389,55 @@ void restoreOverlays(const content::Lot& lot, std::uint32_t id, SimObject& objec
         }
         o.blendingOut = o.plays >= 0 && played >= o.lengthMs - o.blendOutMs.value_or(kOverlayBlendMs);
         object.overlays.push_back(std::move(o));
+    }
+}
+
+// A walking Sim's look at the point ahead (the game's "Routing - Eye Attractor") is left out, as a walk
+// carried on here has no such point.
+void restoreLook(const content::Lot& lot, std::uint32_t id, SimObject& sim, CodeSource& code, double nowMs) {
+    constexpr std::uint32_t kEyeAttractorGuid = 0xAC3FB057;
+    constexpr float kMostTurn = 3.1416f;
+    const auto saved = lot.savedAnimations.find(id);
+    if (saved == lot.savedAnimations.end()) {
+        return;
+    }
+    std::size_t entry = 0;
+    for (const auto& a : saved->second) {
+        if (!a.look) {
+            continue;
+        }
+        const std::size_t at = entry++;
+        const cobject::SavedLook& look = *a.look;
+        const std::uint32_t kind = look.point >> 12, slot = look.point & 0xFFF;
+        const auto target = std::ranges::find_if(lot.objects, [&](const content::LotObject& o) { return static_cast<std::int16_t>(o.id) == a.ikObject; });
+        const bool usable = look.state >= kLookTurningTo && look.state < kLookDone && look.towards > 0 && look.away > 0 &&
+                            std::isfinite(look.towards) && std::isfinite(look.away) && std::isfinite(look.leftMs) && kind <= 3 && slot <= 0xFF &&
+                            std::ranges::all_of(look.angles, [&](float v) { return std::abs(v) <= kMostTurn; });
+        const bool there = a.ikObject == -1 || (target != lot.objects.end() && !(target->type && target->type->guid == kEyeAttractorGuid));
+        if (!usable || !there) {
+            continue;
+        }
+        LookRequest r;
+        r.id = ++sim.looksStarted;
+        r.startMs = nowMs - a.startedMsAgo;
+        r.towards = look.towards;
+        r.away = look.away;
+        r.untilStopped = r.forever = look.holdLeftMs == cobject::SavedLook::kUntilStopped;
+        r.remainingMs = r.forever ? -1.0f : static_cast<float>(std::max(look.holdLeftMs, 0));
+        r.noEarlyExit = look.noEarlyExit;
+        r.state = look.state;
+        r.weight = a.weight >= 0 && a.weight <= 1 ? a.weight : 1.0f;
+        r.hurryRate = savedHurryRate(a);
+        if (const auto& fade = look.fade; fade && fade->from >= 0 && fade->from <= 1 && fade->to >= 0 && fade->to <= 1 &&
+                                          std::isfinite(fade->begin) && std::isfinite(fade->length)) {
+            r.envelope = LookEnvelope{fade->from, fade->to, fade->begin, fade->length};
+        }
+        const ObjectType* owner = code.objectType(a.eventObjectGuid);
+        sim.look.resume(r, look.angles, look.leftMs, nowMs);
+        sim.lookTargets = {{r.id, a.ikObject, static_cast<std::uint8_t>(kind), static_cast<std::uint8_t>(slot), look.checksRoom,
+                            owner != nullptr ? a.eventTree : std::uint16_t{0}, owner != nullptr ? owner->group : 0, a.eventObject}};
+        sim.restoredLook = SimObject::RestoredLook{r.id, at, nowMs};
+        return;
     }
 }
 
@@ -519,7 +568,7 @@ std::vector<std::string> applySavedState(SimObject& object, const xobj::SavedObj
         problems.push_back("more saved semi-attributes than the engine keeps");
     }
     std::copy(state.data.begin(), state.data.end(), object.data.begin());
-    object.drawnHeight = object.data[SimObject::kDrawnHeightField];
+    object.takeDrawnOffset();
     notePausedRun(object);
     object.thread.temps = state.temps;
     const auto& s = state.tokenSource;
@@ -759,6 +808,7 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         }
         if (object.isPerson()) {
             restoreWalkSets(lot, saved.id, object);
+            restoreLook(lot, saved.id, object, code, world.clockMs());
         }
         restoreOverlays(lot, saved.id, object, code, world.clockMs());
         restoreSimClip(lot, saved.id, object);

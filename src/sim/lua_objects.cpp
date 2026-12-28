@@ -1,6 +1,8 @@
 #include "sim/lua_internals.hpp"
 
 #include "content/ui_text.hpp"
+#include "sim/advertisement.hpp"
+#include "sim/advertisers.hpp"
 #include "sim/lot_class.hpp"
 #include "sim/route_portals.hpp"
 #include "sim/vm_execution.hpp"
@@ -1328,20 +1330,15 @@ int cachedPersonGetData(lua_State* L) {
 }
 
 // CachedPerson:isQueuedObjAdvertisingForX(motive): whether an interaction in the Sim's queue
-// advertises the motive for the Sim's age group, tested as the game tests it: the interaction's line
-// has a minimum or a range for that motive. Motives 2 and 10-12, and any outside 0-15, never do.
+// advertises the motive to a Sim or pet of its age (see advertisesTo).
 int cachedPersonQueuedAdvertising(lua_State* L) {
-    constexpr int kMotives = 16;
     const auto* self = selfInstance(L);
     ScriptCall& c = call(L);
     const SimObject& sim = personOrError(L, self ? static_cast<std::int16_t>(self->id) : 0);
     const int motive = argInt(L, 2);
-    if (sim.personData.size() > kSpeciesPersonData && sim.personData[kSpeciesPersonData] != 0) {
-        return stopUnsupported(L, "CachedPerson:isQueuedObjAdvertisingForX for a pet");
-    }
     bool advertises = false;
-    if (motive >= 0 && motive < kMotives && motive != 2 && (motive < 10 || motive > 12) && c.code != nullptr && c.world != nullptr) {
-        const std::size_t group = advertisementGroup(sim);
+    if (motive >= 0 && c.code != nullptr && c.world != nullptr) {
+        const std::size_t kind = petKind(sim).value_or(advertisementGroup(sim));
         for (const QueuedInteraction& q : sim.queue) {
             if (q.nested) {
                 continue;  // only the main queue counts
@@ -1349,12 +1346,9 @@ int cachedPersonQueuedAdvertising(lua_State* L) {
             const SimObject* object = c.world->find(q.object);
             const auto table = object != nullptr ? interactionsOf(*c.code, *object).table : nullptr;
             const ttab::Interaction* line = table ? ttab::find(*table, q.index) : nullptr;
-            if (line != nullptr && group < line->motives.size() && static_cast<std::size_t>(motive) < line->motives[group].size()) {
-                const ttab::MotiveEffect& e = line->motives[group][static_cast<std::size_t>(motive)];
-                if (e.min != 0 || e.delta != 0) {
-                    advertises = true;
-                    break;
-                }
+            if (line != nullptr && advertisesTo(*line, kind, static_cast<std::size_t>(motive))) {
+                advertises = true;
+                break;
             }
         }
     }

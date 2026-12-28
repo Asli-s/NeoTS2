@@ -48,6 +48,7 @@ void wearPartJoints(Rig& rig, const SimLook& look) {
     std::stable_sort(order.begin(), order.end(), [](const SimPart* a, const SimPart* b) { return a->part < b->part; });
     for (const auto* part : order) {
         adjustJoints(rig, part->jointAdjusts);
+        wearTargetMorphs(rig, part->part, part->targetMorphs);
     }
     std::vector<HairJoint> hair;
     for (const auto* part : order) {
@@ -79,6 +80,19 @@ std::vector<cobject::SavedBlend> bodyShapes(int age, int bodyFlags) {
     return shapes;
 }
 
+void shapeActor(Actor& actor, std::vector<cobject::SavedBlend> shapes) {
+    actor.heldMorphs = std::move(shapes);
+    if (!actor.rig || actor.rig->targetMorphs.empty() || actor.heldMorphs.empty()) {
+        return;
+    }
+    auto shaped = std::make_shared<Rig>(*actor.rig);
+    moveTargets(*shaped, actor.heldMorphs);
+    const auto sameRest = [](const Rig::Node& a, const Rig::Node& b) { return a.translation == b.translation && a.rotation == b.rotation; };
+    if (!std::ranges::equal(shaped->nodes, actor.rig->nodes, sameRest)) {
+        actor.rig = std::move(shaped);
+    }
+}
+
 Actor buildSim(SceneBuilder& builder, RigLibrary& rigs, const SimLook& look, const Transform& at, int level,
                const std::string& name, const std::string& animation, std::vector<Transform>& world) {
     Actor actor;
@@ -93,17 +107,17 @@ Actor buildSim(SceneBuilder& builder, RigLibrary& rigs, const SimLook& look, con
             }
         }
     }
-    if (look.fat) {
-        actor.heldMorphs = bodyShapes(kAdultYears, kHeavyBody);
-    }
     // The game gives teen humans' upper arms the body stretch (age 4, species 1).
     const bool teenArms = look.age == kTeenAge && look.species == 1;
     actor.rig = rigs.rig(look.skeleton, look.stretch, teenArms);
     actor.animation = rigs.animation(look.skeleton, look.stretch, animation, teenArms);
-    if (actor.rig && std::any_of(look.parts.begin(), look.parts.end(), [](const SimPart& p) { return !p.jointAdjusts.empty() || !p.hairJoints.empty(); })) {
+    if (actor.rig && std::any_of(look.parts.begin(), look.parts.end(), [](const SimPart& p) { return !p.jointAdjusts.empty() || !p.hairJoints.empty() || !p.targetMorphs.empty(); })) {
         auto own = std::make_shared<Rig>(*actor.rig);
         wearPartJoints(*own, look);
         actor.rig = std::move(own);
+    }
+    if (look.fat) {
+        shapeActor(actor, bodyShapes(kAdultYears, kHeavyBody));
     }
     if (actor.rig) {
         poseRig(*actor.rig, actor.animation.get(), 0, world);

@@ -1614,7 +1614,7 @@ void Game::recutWalls() {
     // A door or gate standing in a fence leaves out its rail there, the hand's too where it can stand.
     std::vector<ts2::scene::Doorway> doorways;
     lotLife_->simulation().world().nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const ts2::sim::SimObject& o) {
-        constexpr std::size_t kFacingField = 1, kWallPlacementField = 0x0D;
+        constexpr std::size_t kFacingField = 1, kWallCutoutsField = 0x45;
         const bool refused = buyHand_.carrying() && buyHand_.badSpot() && static_cast<std::uint32_t>(o.id) == buyHand_.carried();
         if (o.removed || !o.tile || refused) {
             return false;
@@ -1622,9 +1622,8 @@ void Game::recutWalls() {
         constexpr float kFixed = 65536.0f;
         constexpr std::size_t kLeadField = 0x13;
         const auto group = static_cast<std::uint32_t>(o.data[kLeadField] > 0 ? o.data[kLeadField] : o.id);
-        for (const auto& d : ts2::scene::doorwaysOf(*lotContent_, o.definition.field(ts2::objd::field::kType), o.data[kWallPlacementField],
-                                                    static_cast<float>(o.y) / kFixed, static_cast<float>(o.x) / kFixed, o.level,
-                                                    o.data[kFacingField], group)) {
+        for (const auto& d : ts2::scene::doorwaysOf(*lotContent_, o.data[kWallCutoutsField], static_cast<float>(o.y) / kFixed,
+                                                    static_cast<float>(o.x) / kFixed, o.level, o.data[kFacingField], group)) {
             doorways.push_back(d);
         }
         return false;

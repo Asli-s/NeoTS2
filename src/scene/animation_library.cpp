@@ -1,5 +1,6 @@
 #include "scene/animation_library.hpp"
 
+#include "scene/clock_hands.hpp"
 #include "scene/platform_turn.hpp"
 #include "scene/sims.hpp"
 
@@ -20,6 +21,8 @@ std::shared_ptr<const anim::Animation> AnimationLibrary::find(const std::string&
         turning->name = name;
         turning->duration = kPlatformTurnLength;
         found = std::move(turning);
+    } else if (isClockClip(name)) {
+        found = makeClockClip(name);
     } else if (auto loaded = loadAnimation(assets_, name)) {
         found = std::make_shared<const anim::Animation>(std::move(*loaded));
     }

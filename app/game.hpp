@@ -110,6 +110,7 @@
 #include "sim/rooms.hpp"
 #include "formats/cobject_record.hpp"
 #include "formats/effects.hpp"
+#include "formats/lot_records.hpp"
 #include "ui/animated_bitmap.hpp"
 #include "imposter_baker.hpp"
 #include "decoration_tool.hpp"
@@ -814,6 +815,8 @@ private:
     // Writes the seasons the Season Chooser picked into their neighborhood's identity record. The
     // game keeps them in memory until it next writes the neighborhood, as leaving it does.
     void saveSeasons();
+    void changeNeighborhoodInfo(const std::filesystem::path& file, const std::function<void(ts2::lotrecords::NeighborhoodInfo&)>& change);
+    void saveNight();
     // Asks for sub-neighborhoods of type makingType_: made at once, or on a lot once the player has said
     // whether to save it.
     void askForColleges(const std::vector<std::string>& ids);

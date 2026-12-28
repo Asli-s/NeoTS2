@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace ts2::sim {
 
@@ -38,6 +39,9 @@ struct MadePerson {
     // Sets a sign and the personality that belongs to it.
     void setSign(std::int16_t newSign);
 };
+
+// Empty for 0 and between the ten steps.
+std::string_view traitStepSound(int value);
 
 // What keeps a Sim from being accepted, in the order the game asks for them.
 enum class MadeSimProblem : std::uint8_t { None, Aspiration, TurnOns, Points, FirstName, LastName, FirstNameLetters, LastNameLetters };

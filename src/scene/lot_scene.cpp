@@ -628,8 +628,8 @@ void LotSceneBuilder::collectWalls() {
             const auto& h = o.state.header;
             const std::int16_t lead = o.state.data[kLeadTileData];
             const auto object = static_cast<std::uint32_t>(lead > 0 ? lead : o.id);
-            for (const auto& d : doorwaysOf(lot_, definition->field(objd::field::kType), o.state.data[kWallPlacementData], h.location[1],
-                                            h.location[0], h.value1, o.state.data[kFacingData], object)) {
+            for (const auto& d : doorwaysOf(lot_, o.state.data[kWallCutoutsData], h.location[1], h.location[0], h.value1,
+                                            o.state.data[kFacingData], object)) {
                 doorways[edgeKey(d.x, d.y, d.x, d.y, d.level)].insert(d.object);
             }
         }
@@ -1368,7 +1368,7 @@ void useFallbackTypes(content::Lot& lot, Assets& assets) {
     });
 }
 
-std::vector<Doorway> doorwaysOf(const content::Lot& lot, int type, std::int16_t wallPlacement, float x, float y, std::int32_t storey,
+std::vector<Doorway> doorwaysOf(const content::Lot& lot, std::int16_t wallCutouts, float x, float y, std::int32_t storey,
                                 std::int32_t direction, std::uint32_t object) {
     std::vector<Doorway> out;
     // Off the lot, or not a number in a broken file.
@@ -1376,7 +1376,7 @@ std::vector<Doorway> doorwaysOf(const content::Lot& lot, int type, std::int16_t 
         return out;
     }
     const Transform at = Transform::at(x, y, 0, lotscene::facingAngle(direction));
-    for (const auto& middle : doorwayEdges(type, wallPlacement)) {
+    for (const auto& middle : doorwayEdges(wallCutouts)) {
         float p[3] = {middle[0], middle[1], 0};
         at.apply(p, true);
         out.push_back({p[0], p[1], content::gridLevel(lot, storey), object});

@@ -460,7 +460,12 @@ cobject::Place standingScenePlace(const SimObject& sim, float floorHeight) {
 cobject::Place simScenePlace(const SimObject& sim, const std::function<float(std::int32_t, float, float)>& floorHeight) {
     constexpr std::size_t kContainerField = 2;
     if (sim.data[kContainerField] > 0) {
-        return {0, 0, 0, 0, 0, 0, std::bit_cast<cobject::Word>(1.0f)};
+        constexpr float kHundredth = 0.01f, kRadians = 3.14159265f / 180.0f;
+        const auto word = [](float v) { return std::bit_cast<cobject::Word>(v); };
+        const auto tiles = [&](std::int16_t hundredths) { return word(static_cast<float>(hundredths) * kHundredth); };
+        const SimObject::DrawnOffset& off = sim.drawnOffset;
+        const float half = static_cast<float>(off.turn) * kRadians / 2;
+        return {tiles(off.x), tiles(off.y), tiles(off.height), 0, 0, word(std::sin(half)), word(std::cos(half))};
     }
     // A staircase piece stands at its step's height, not the floor's.
     if (sim.staircase >= 0) {
@@ -530,7 +535,12 @@ cobject::Record sceneRecord(const cobject::Record& loaded, const SimObject& obje
     }
     std::vector<cobject::Animation> out;
     for (const cobject::Animation& a : animations) {
-        if (a.kind == cobject::Animation::Kind::Attached) {
+        if (a.kind != cobject::Animation::Kind::Attached) {
+            continue;
+        }
+        const std::size_t at = entry++;
+        const auto& restored = object.restoredLook;
+        if (!object.isPerson()) {
             out.push_back(a);
         }
     }

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 
 namespace ts2::scene {
 
@@ -33,7 +34,8 @@ HeadChain headChain(const Rig& rig) {
     if (head < 0 || grip < 0 || rig.nodes[static_cast<std::size_t>(grip)].parent != head) {
         return {};
     }
-    return {head, grip};
+    // The game tells a pet's skeleton by its first neck joint.
+    return {head, grip, rig.find("neck0") >= 0};
 }
 
 SpineChain spineChain(const Rig& rig, const HeadChain& head) {
@@ -41,6 +43,7 @@ SpineChain spineChain(const Rig& rig, const HeadChain& head) {
     if (head.head < 0 || static_cast<std::size_t>(head.head) >= rig.nodes.size()) {
         return chain;
     }
+    const std::string_view first = head.pet ? "neck0" : "spine0";
     // A parent always comes before its child, which ends the walk in a broken file.
     std::array<int, 4> up{};
     std::size_t n = 0;
@@ -50,7 +53,7 @@ SpineChain spineChain(const Rig& rig, const HeadChain& head) {
             return chain;
         }
         up[n++] = i;
-        if (rig.nodes[static_cast<std::size_t>(i)].name == "spine0") {
+        if (rig.nodes[static_cast<std::size_t>(i)].name == first) {
             for (std::size_t k = 0; k < n; ++k) {
                 chain.joints[k] = up[n - 1 - k];
             }
@@ -75,8 +78,8 @@ bool aimHead(const Rig& rig, const HeadChain& chain, const Vec& target, const Ve
     const Vec t = intoRotation(frame, sub(target, origin));
     const Vec p = intoRotation(frame, sub(pole, origin));
     const float d2 = dot(t, t), d = std::sqrt(d2);
-    // Only the eye's offset along the head's Y counts.
-    const float eye = local[static_cast<std::size_t>(chain.grip)].m[7];
+    // Only the eye's offset along the head's Y counts, along its Z for a pet.
+    const float eye = local[static_cast<std::size_t>(chain.grip)].m[chain.pet ? 11 : 7];
     if (!(d2 - eye * eye > 0)) {
         return false;
     }
@@ -89,6 +92,15 @@ bool aimHead(const Rig& rig, const HeadChain& chain, const Vec& target, const Ve
     Vec u = cross(t, n);
     u = scaled(u, 1 / std::sqrt(dot(u, u)));
     const Vec forward = scaled(t, 1 / d);
+    auto& m = local[head].m;
+    if (chain.pet) {
+        // The head's Z leans toward the target by the eye's offset, so its Y runs from the eye through it.
+        const float lean = eye / d, across = std::sqrt(std::max(1 - lean * lean, 0.0f));
+        const Vec y{forward[0] * across - u[0] * lean, forward[1] * across - u[1] * lean, forward[2] * across - u[2] * lean};
+        const Vec z{u[0] * across + forward[0] * lean, u[1] * across + forward[1] * lean, u[2] * across + forward[2] * lean};
+        m = {-n[0], y[0], z[0], m[3], -n[1], y[1], z[1], m[7], -n[2], y[2], z[2], m[11]};
+        return true;
+    }
     // The head's Y makes the angle with the target whose cosine is eye / d, toward the pole, and its
     // Z then runs from the eye through the target.
     const float c = eye / d;
@@ -96,7 +108,6 @@ bool aimHead(const Rig& rig, const HeadChain& chain, const Vec& target, const Ve
     const float s = std::sin(angle), k = std::cos(angle);
     const Vec y{u[0] * s + forward[0] * k, u[1] * s + forward[1] * k, u[2] * s + forward[2] * k};
     const Vec z{forward[0] * s - u[0] * k, forward[1] * s - u[1] * k, forward[2] * s - u[2] * k};
-    auto& m = local[head].m;
     m = {n[0], y[0], z[0], m[3], n[1], y[1], z[1], m[7], n[2], y[2], z[2], m[11]};
     return true;
 }
@@ -112,6 +123,7 @@ std::optional<HeadPlace> headPlace(const Rig& rig, const HeadChain& chain, const
     }
     const Transform& n = world[static_cast<std::size_t>(neck)];
     HeadPlace p;
+    p.pet = chain.pet;
     p.neck = turnOf(n);
     p.head = {world[head].m[3], world[head].m[7], world[head].m[11]};
     p.eye = rig.nodes[static_cast<std::size_t>(chain.grip)].translation;

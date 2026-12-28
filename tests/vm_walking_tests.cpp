@@ -957,6 +957,79 @@ void walksStartAndStopWithTheirClips() {
     CHECK(sim.walkTail && sim.walkTail->plan.segments.size() == 3);
 }
 
+void walksReadTheirStylesPosturesAndTurningClips() {
+    Instruction go;
+    go.opcode = 0x002D;
+    go.trueTarget = T;
+    go.falseTarget = F;
+    go.operands[2] = 1;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1100, bhav({go}));
+    code.addStrings(0x7FD46CD0, 0x84, {"", "", "walk-alt0-normalBlend,walk-alt5-depressedBlend", "", "", "", "turnAndGo", "walkShort,walk,curveWalkShort,curveWalk", ""});
+    ts2::slot::Entry slot;
+    slot.type = ts2::slot::kRoutingSlot;
+    code.addObjectType(kObjectGroup, typed(kChairGuid), {slot});
+    code.addObjectType(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    ts2::sim::SlotRoute planned;
+    planned.points = {{5.0f, 5.0f}, {5.0f, 8.0f}};
+    std::map<std::string, ts2::sim::LocoClip> clips;
+    for (const ts2::sim::LocoClip& c : std::initializer_list<ts2::sim::LocoClip>{
+             {"a-female-walk-alt0-normal", 1000, 1.0f, 0, 0, 0.001f, 0, 100},
+             {"a-female-walk-alt5-depressed", 1000, 0.8f, 0, 0, 0.0008f, 0, 105},
+             {"a-female-walk-alt5-depressedBlend", 0, 0, 0.5f, 0, 0, 0, 205},
+             {"e-female-walk-alt0-normalBlend", 0, 0, 0.5f, 0, 0, 0, 200},
+             {"e-female-walk-alt5-depressedBlend", 0, 0, 0.5f, 0, 0, 0, 205},
+             {"d-walkShort", 700, 0.7f, 0, 0, 0.001f, 0, 100},
+             {"d-walk", 700, 1.4f, 0, 0, 0.002f, 0, 100},
+             {"d-curveWalkShort", 700, 0.7f, 0, 0, 0.001f, -4, 300},
+             {"d-curveWalk", 700, 1.4f, 0, 0, 0.002f, -4, 300},
+             {"f-walkShort", 700, 0.7f, 0, 0, 0.001f, 0, 100},
+             {"f-walk", 700, 1.4f, 0, 0, 0.002f, 0, 100},
+             {"f-curveWalk", 700, 0, 0, 0, 0, -4, 300}}) {
+        clips.emplace(c.name, c);
+    }
+    const auto plan = [&](std::int16_t age, std::int16_t species, std::int16_t mood) {
+        ts2::sim::World world;
+        auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+        auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+        sim.x = sim.y = chair.x = 5 << 16;
+        chair.y = 8 << 16;
+        sim.thread.stackObjectId = chair.id;
+        sim.data[1] = 4;
+        sim.personData[0x3A] = age;
+        sim.personData[0x41] = 1;
+        sim.personData[0x70] = 100;
+        sim.personData[0x74] = 5;
+        sim.personData[0x75] = mood;
+        sim.personData[0xBA] = species;
+        world.setSlotRouter([&](const ts2::sim::SimObject&, const ts2::sim::SimObject&, const ts2::slot::Entry&,
+                                const std::vector<std::optional<ts2::sim::ModelBone>>&) { return planned; });
+        world.setLocoClips([&](const std::string& name) -> std::optional<ts2::sim::LocoClip> {
+            const auto it = clips.find(name);
+            return it != clips.end() ? std::optional<ts2::sim::LocoClip>(it->second) : std::nullopt;
+        });
+        Vm vm(code, {}, &world);
+        CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::Sleeping && sim.walking);
+        return sim.walking ? sim.walking->plan : ts2::sim::WalkPlan{};
+    };
+    CHECK(plan(30, 0, 0).overlays.empty());
+    const auto sad = plan(30, 0, 40);
+    CHECK(sad.overlays.size() == 1);
+    if (sad.overlays.size() == 1) {
+        CHECK(sad.overlays[0].clip.name == "a-female-walk-alt5-depressedBlend" && std::fabs(sad.overlays[0].share - 0.4f) < 1e-5f);
+    }
+    const auto turns = [](const ts2::sim::WalkPlan& p) {
+        return std::any_of(p.segments.begin(), p.segments.end(), [](const ts2::sim::WalkSegment& s) { return s.curve && s.curve->alt; });
+    };
+    CHECK(turns(plan(30, 1, 0)) && !turns(plan(30, 3, 0)) && !turns(sad));
+    clips.emplace("e-female-walk-alt0-normal", ts2::sim::LocoClip{"e-female-walk-alt0-normal", 1000, 0.7f, 0, 0, 0.0007f, 0, 100});
+    const auto elder = plan(60, 0, 0);
+    CHECK(elder.overlays.size() == 1);
+    if (elder.overlays.size() == 1) {
+        CHECK(elder.overlays[0].clip.name == "e-female-walk-alt0-normalBlend" && elder.overlays[0].share == 1);
+    }
+}
+
 // A walk begun within 140 ms of the last one's end in its stop clip begins on the foot that stop
 // began on. A later one begins on foot 0.5 again. Here the first 2.4-tile walk's loop counts 3 half cycles, so
 // it ends on the straight stop mirrored (foot 0), and the next walk's straight start is mirrored too.
@@ -1319,6 +1392,8 @@ void pushedWalkSetsWalkWithTheirClips() {
                                              "a-swimSlowTurnAndStop-0", "a-female-swimSlowShort", "a-female-swimSlow", "a-swimPose"}));
     const auto turn = ts2::sim::walkSetTurn(elder, 0, kPi / 2);
     CHECK(turn && turn->name == "a-swim-TurnInPlace-90" && turn->mirrored);
+    const auto back = ts2::sim::walkSetTurn(elder, 0, -kPi / 2);
+    CHECK(back && back->name == "a-swim-TurnInPlace-90" && !back->mirrored && back->turn < 0);
     CHECK(!ts2::sim::walkSetTurn(elder, 0, kPi / 4));
     const auto start = ts2::sim::walkSetTurnClips(elder, ts2::sim::kStartCategory, 0, 0);
     CHECK(start && start->shortOne == "a-swimSlowTurnAndGoShort-0" && start->full == "a-swimSlowTurnAndGo-0" && !start->mirrored);
@@ -2276,6 +2351,7 @@ std::vector<Test> vmWalkingTests() {
         {"saved walks pick up without the pre-route tree", savedWalksPickUpWithoutThePreRouteTree},
         {"walks pause along their route", walksPauseAlongTheirRoute},
         {"walks begun right after one keep its foot", walksBegunRightAfterOneKeepItsFoot},
+        {"walks read their styles' postures and turning clips", walksReadTheirStylesPosturesAndTurningClips},
         {"Sims are drawn at the nearest eighth", simsAreDrawnAtTheNearestEighth},
         {"Turn Body Towards turns with its clip", turnBodyTowardsTurnsWithItsClip},
         {"pushed walk sets walk with their clips", pushedWalkSetsWalkWithTheirClips},

@@ -23,6 +23,7 @@
 #include "scene/object_fade.hpp"
 #include "scene/prop_fade.hpp"
 #include "scene/friend_arc.hpp"
+#include "scene/clock_hands.hpp"
 #include "scene/create_sim_camera.hpp"
 #include "scene/platform_turn.hpp"
 #include "scene/edit_history.hpp"
@@ -3365,20 +3366,17 @@ void objectsTreatedAsWindowsHideWithTheirWalls() {
     CHECK(hidesWithWalls(0x400, 0x1000 | 0x4).empty());
 }
 
-// The edges a door or window stands in, where a fence's rail is left out: the two parts of the
-// Smiths' picket gate (a door, wall placement 0x1001 and 0x1004) name the edge in front of one and
-// behind the other. A window's high bits (0xA1) and a 2 tile door part's 0x800 add no edge. A wall
-// lamp (type 4) with a wall behind it stands in none.
 void doorsAndWindowsStandInTheirWallEdges() {
     using ts2::scene::doorwayEdges;
     using Points = std::vector<std::array<float, 2>>;
-    CHECK((doorwayEdges(8, 0x1001) == Points{{0, 0.5f}}));
-    CHECK((doorwayEdges(8, 0x1004) == Points{{0, -0.5f}}));
-    CHECK((doorwayEdges(9, 0xA1) == Points{{0, 0.5f}}));
-    CHECK((doorwayEdges(8, 0x804) == Points{{0, -0.5f}}));
-    CHECK((doorwayEdges(8, 0x2 | 0x8) == Points{{-0.5f, 0}, {0.5f, 0}}));
-    CHECK(doorwayEdges(4, 0x4).empty());
-    CHECK(doorwayEdges(8, 0).empty());
+    CHECK((doorwayEdges(0x1) == Points{{0, 0.5f}}));
+    CHECK((doorwayEdges(0x4) == Points{{0, -0.5f}}));
+    CHECK((doorwayEdges(0x2 | 0x8) == Points{{0, 0.5f}, {-0.5f, 0}}));
+    CHECK((doorwayEdges(0x1 | 0x8) == Points{{0, 0.5f}}));
+    CHECK((doorwayEdges(0x30) == Points{{0, 0}}));
+    CHECK((doorwayEdges(0x80) == Points{{0, 0}}));
+    CHECK(doorwayEdges(0).empty());
+    CHECK(doorwayEdges(0x100).empty());
 }
 
 // Where an object's floor height is read, from the heights the game saved. The Rutherfords' arch
@@ -3755,6 +3753,86 @@ void partsAdjustJoints() {
     CHECK(rig.nodes[2].translation[0] == 0.107f && rig.nodes[1].translation[2] == 0.08f);
 }
 
+void bodyShapesMoveTheTargetsHandsRestOn() {
+    using ts2::scenegraph::DataValue;
+    using ts2::scenegraph::SceneNode;
+    const auto list = [](const char* name, const char* morph, int skinType, std::vector<float> place, std::vector<float> turn) {
+        DataValue out;
+        out.name = name;
+        out.type = DataValue::Type::List;
+        out.items.resize(4);
+        out.items[0].name = "IKTargetMorphName";
+        out.items[0].type = DataValue::Type::String;
+        out.items[0].text = morph;
+        out.items[1].name = "IKTargetMorphSkinType";
+        out.items[1].integer = skinType;
+        out.items[2].name = "IKTargetMorphBoneTranslation";
+        out.items[2].type = DataValue::Type::Vector;
+        out.items[2].floats = std::move(place);
+        out.items[3].name = "IKTargetMorphBoneRotation";
+        out.items[3].type = DataValue::Type::Rotation;
+        out.items[3].floats = std::move(turn);
+        return std::make_shared<const DataValue>(std::move(out));
+    };
+    const auto model = [&](float place) {
+        ts2::scenegraph::ResourceNode m;
+        m.nodes.resize(7);
+        m.nodes[0].name = "BellyTarget_surface";
+        m.nodes[0].extensions = {2, 3, 4, 99};
+        m.nodes[1].name = "l_hiptarget_surface";
+        m.nodes[1].extensions = {5, 6};
+        m.nodes[2].dataList = list("IKTargetMorphBase", "", 7, {0, place, 0}, {0, 0, 1, 0});
+        m.nodes[3].dataList = list("IKTargetMorphDelta", "_fat", 7, {0, 0.02f, 0.04f}, {0, 0, 0, 1});
+        m.nodes[4].dataList = list("IKTargetMorphDelta", "_pregnant", 7, {0, 0.04f, 0.08f}, {0, 0, 0, 1});
+        m.nodes[5].dataList = list("IKTargetMorphBase", "", 8, {place, 0, 0}, {0, 0, 0, 1});
+        m.nodes[6].dataList = list("IKTargetMorphDelta", "_fat", 8, {0.01f, 0, 0}, {0, 0, 0, 1});
+        return m;
+    };
+    const auto top = ts2::scene::targetMorphs(model(0.1f)), bottom = ts2::scene::targetMorphs(model(0.2f));
+    CHECK(top.size() == 2 && top[0].deltas.size() == 2 && top[0].skinType == 7 && top[1].skinType == 8);
+    auto broken = model(0.1f);
+    broken.nodes[2].dataList = list("IKTargetMorphBase", "", 7, {0, std::nanf(""), 0}, {0, 0, 1, 0});
+    CHECK(ts2::scene::targetMorphs(broken).size() == 1);
+
+    auto rig = std::make_shared<ts2::scene::Rig>();
+    rig->nodes.push_back({"pelvis", -1, {0, 0, 1}, {0, 0, 0, 1}});
+    rig->nodes.push_back({"bellytarget_surface", 0, {0, 0.5f, 0}, {0, 0, 0, 1}});
+    rig->nodes.push_back({"l_hiptarget_surface", 0, {0.5f, 0, 0}, {0, 0, 0, 1}});
+    ts2::scene::SimLook look;
+    look.parts.resize(3);
+    look.parts[0].part = ts2::scene::kBottomPart;
+    look.parts[0].targetMorphs = bottom;
+    look.parts[1].part = ts2::scene::kTopPart;
+    look.parts[1].targetMorphs = top;
+    look.parts[2].part = ts2::scene::kHairPart;
+    look.parts[2].targetMorphs = ts2::scene::targetMorphs(model(0.9f));
+    ts2::scene::wearPartJoints(*rig, look);
+    ts2::scene::Actor actor;
+    actor.rig = rig;
+    const auto belly = [&] { return actor.rig->nodes[1].translation; };
+    const auto near = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+        return std::fabs(a[0] - b[0]) < 1e-6f && std::fabs(a[1] - b[1]) < 1e-6f && std::fabs(a[2] - b[2]) < 1e-6f;
+    };
+    ts2::scene::shapeActor(actor, ts2::scene::bodyShapes(2, 1));
+    CHECK(actor.rig == rig && belly()[1] == 0.5f);
+    ts2::scene::shapeActor(actor, ts2::scene::bodyShapes(25, 0));
+    CHECK(near(belly(), {0, 0.1f, 0}) && actor.rig->nodes[1].rotation[2] == 1);
+    CHECK(near(actor.rig->nodes[2].translation, {0.2f, 0, 0}) && rig->nodes[1].translation[1] == 0.5f);
+    const auto slim = actor.rig;
+    ts2::scene::shapeActor(actor, ts2::scene::bodyShapes(25, 0));
+    CHECK(actor.rig == slim);
+    ts2::scene::shapeActor(actor, ts2::scene::bodyShapes(25, 2));
+    CHECK(near(belly(), {0, 0.06f, 0.08f}));
+    ts2::scene::shapeActor(actor, ts2::scene::bodyShapes(25, 1 | 4));
+    CHECK(near(belly(), {0, 0.06f, 0.08f}) && near(actor.rig->nodes[2].translation, {0.21f, 0, 0}));
+    ts2::scene::shapeActor(actor, ts2::scene::bodyShapes(60, 2));
+    CHECK(near(belly(), {0, 0.1f, 0}));
+
+    ts2::scene::wearTargetMorphs(*rig, ts2::scene::kBodyPart, ts2::scene::targetMorphs(model(0.3f)));
+    CHECK(rig->targetMorphs.size() == 2 && rig->targetMorphs[0].place[0] + rig->targetMorphs[0].place[1] == 0.3f &&
+          rig->targetMorphs[1].place[0] + rig->targetMorphs[1].place[1] == 0.3f);
+}
+
 // A joint's animation turn (its bone data rotation) comes before the angles an animation gives it.
 // Keys crossing 180 degrees: the turn goes the short way between frames (through 180, not 0).
 void channelTurnsTakeTheShortWay() {
@@ -3822,6 +3900,70 @@ void mirroredClipsPlayOnTheOtherSide() {
     CHECK(world[1].m[3] == 1.0f);
     ts2::scene::poseRigLayered(rig, std::vector<ts2::scene::LayeredClip>{{&mirrored, 0, 1, 0}}, world);
     CHECK(world[2].m[3] == -2.0f && world[2].m[7] == 3.0f);
+}
+
+void orientedHeadsKeepTheirDirection() {
+    using Turn = std::array<float, 4>;
+    ts2::scene::Rig rig;
+    rig.nodes.push_back({"root", -1, {0, 0, 0}, {0, 0, 0, 1}});
+    rig.nodes.push_back({"head_orient", 0, {0, 0, 0}, {0, 0, 0, 1}});
+    rig.nodes.push_back({"neck", 0, {0, 0, 1}, {0, 0, 0, 1}});
+    rig.nodes.push_back({"head_fk", 2, {0, 0, 1}, {0, 0, 0, 1}});
+    rig.nodes.push_back({"head", 2, {0, 0, 1}, {0, 0, 0, 1}});
+    const auto channel = [](const char* name, ts2::anim::ChannelKind kind, std::vector<float> values, std::uint32_t flags = 0) {
+        ts2::anim::Channel c;
+        c.name = name;
+        c.flags = static_cast<std::uint32_t>(kind) << 22 | 15u << 25 | 0x8000 | flags;
+        c.components.resize(values.size());
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            c.components[i].keys.push_back({0, values[i]});
+        }
+        return c;
+    };
+    using ts2::anim::ChannelKind;
+    const auto clip = [&](float weight, std::uint32_t headFlags) {
+        auto a = std::make_shared<ts2::anim::Animation>();
+        a->duration = 1000;
+        a->channels = {channel("head_orient", ChannelKind::Rotation, {0, 0, 70}), channel("head_orient", ChannelKind::Scalar, {weight}),
+                       channel("neck", ChannelKind::Rotation, {40, 0, 0}), channel("head_fk", ChannelKind::Rotation, {0, 25, 0}),
+                       channel("head", ChannelKind::Rotation, {0, 0, 5}, headFlags)};
+        return a;
+    };
+    const auto headTurn = [&](const ts2::scene::RigAnimation& bound, bool layered) {
+        std::vector<ts2::scene::Transform> world;
+        if (layered) {
+            ts2::scene::poseRigLayered(rig, std::vector<ts2::scene::LayeredClip>{{&bound, 0, 1, 0}}, world);
+        } else {
+            ts2::scene::poseRig(rig, &bound, 0, world);
+        }
+        return world[4].m;
+    };
+    const auto turned = [](const Turn& turn) { return ts2::scene::Transform::of({0, 0, 0}, turn).m; };
+    const auto sameTurn = [](const std::array<float, 12>& a, const std::array<float, 12>& b) {
+        for (const std::size_t i : {0u, 1u, 2u, 4u, 5u, 6u, 8u, 9u, 10u}) {
+            if (std::fabs(a[i] - b[i]) > 1e-4f) {
+                return false;
+            }
+        }
+        return true;
+    };
+    constexpr std::uint32_t kConstant = 0x10000;
+    const Turn neck = ts2::scene::eulerRotation(40, 0, 0), direction = ts2::scene::eulerRotation(0, 0, 70);
+    for (const std::uint32_t flags : {0u, kConstant}) {
+        const auto whole = ts2::scene::bindAnimation(rig, clip(1, flags));
+        const auto none = ts2::scene::bindAnimation(rig, clip(0, flags));
+        CHECK(whole.rotation[4] == 3 && whole.rotation[3] == -1);
+        for (const bool layered : {false, true}) {
+            CHECK(sameTurn(headTurn(whole, layered), turned(direction)));
+            CHECK(sameTurn(headTurn(none, layered), turned(ts2::scene::turnProduct(neck, ts2::scene::eulerRotation(0, 25, 0)))));
+        }
+    }
+
+    auto plain = std::make_shared<ts2::anim::Animation>();
+    plain->channels = {channel("head", ChannelKind::Rotation, {0, 0, 5}, kConstant)};
+    CHECK(ts2::scene::bindAnimation(rig, plain).rotation[4] == -1);
+    plain->channels[0].flags &= ~kConstant;
+    CHECK(ts2::scene::bindAnimation(rig, plain).rotation[4] == 0);
 }
 
 // A locomotion clip plays from its own heading: joints with a turn axis (the root and the limb
@@ -4571,6 +4713,41 @@ void headAimsItsEyeAtTheTarget() {
     CHECK(!ts2::scene::aimHead(rig, chain, {h[3], h[7] + 0.01f, h[11]}, pole, local, world));
 }
 
+void petHeadsAimTheirNose() {
+    using ts2::scene::Transform;
+    for (const float eye : {0.075f, -0.075f}) {
+        ts2::scene::Rig rig;
+        rig.nodes.push_back({"spine2", -1, {0, 0, 0.4f}, {0, 0, 0.70710678f, 0.70710678f}});
+        rig.nodes.push_back({"neck0", 0, {0, 0.1f, 0}, {0, 0, 0, 1}});
+        rig.nodes.push_back({"neck1", 1, {0, 0.1f, 0}, {0, 0, 0, 1}});
+        rig.nodes.push_back({"head", 2, {0, 0.1f, 0}, {0, 0, 0, 1}});
+        rig.nodes.push_back({"head_grip", 3, {0, 0.05f, eye}, {0, 0, 0, 1}});
+        const auto chain = ts2::scene::headChain(rig);
+        CHECK(chain.pet && chain.head == 3 && chain.grip == 4);
+        const auto neck = ts2::scene::spineChain(rig, chain);
+        CHECK(neck.count == 2 && neck.joints[0] == 1 && neck.joints[1] == 2);
+        rig.nodes[4].translation[1] = 0;
+        std::vector<Transform> local(5), world(5);
+        for (std::size_t i = 0; i < 5; ++i) {
+            local[i] = Transform::of(rig.nodes[i].translation, rig.nodes[i].rotation);
+        }
+        ts2::scene::placeRig(rig, local, world);
+        const std::array<float, 3> target{-1.5f, 0.6f, 0.9f}, pole{-0.3f, 0, 1.4f};
+        CHECK(ts2::scene::aimHead(rig, chain, target, pole, local, world));
+        ts2::scene::placeRig(rig, local, world);
+        const auto& h = world[3].m;
+        const auto& g = world[4].m;
+        const float to[3] = {target[0] - g[3], target[1] - g[7], target[2] - g[11]};
+        const float along = to[0] * h[1] + to[1] * h[5] + to[2] * h[9];
+        CHECK(along > 0);
+        CHECK(std::abs(to[0] - along * h[1]) < 1e-4f && std::abs(to[1] - along * h[5]) < 1e-4f && std::abs(to[2] - along * h[9]) < 1e-4f);
+        const float p[3] = {pole[0] - h[3], pole[1] - h[7], pole[2] - h[11]};
+        CHECK(p[0] * h[2] + p[1] * h[6] + p[2] * h[10] > 0);
+        const float across = h[0] * (h[5] * h[10] - h[6] * h[9]) - h[1] * (h[4] * h[10] - h[6] * h[8]) + h[2] * (h[4] * h[9] - h[5] * h[8]);
+        CHECK(std::abs(across - 1) < 1e-4f);
+    }
+}
+
 // A look's direction as angles, forward +Z and up +Y, clamped to the head's cone.
 void lookAnglesClampToTheCone() {
     constexpr float degree = 3.14159265f / 180;
@@ -4581,6 +4758,26 @@ void lookAnglesClampToTheCone() {
     CHECK(a.pitch > 36 * degree && ts2::sim::clampLook(a) && std::abs(a.pitch - 36 * degree) < 1e-6f);
     a = ts2::sim::lookAngles({-1, 1, -1});  // behind, up and to the other side
     CHECK(ts2::sim::clampLook(a) && std::abs(a.yaw + 70 * degree) < 1e-6f && a.pitch < 0);
+    a = ts2::sim::lookAngles({-1, 1, 0}, true);
+    CHECK(std::abs(a.yaw - 45 * degree) < 1e-5f && std::abs(a.pitch) < 1e-6f);
+    a = ts2::sim::lookAngles({0, 1, -1}, true);
+    CHECK(std::abs(a.pitch - 45 * degree) < 1e-5f && std::abs(a.yaw) < 1e-6f);
+}
+
+void aLookStartsOnlyInsideTheCone() {
+    constexpr float degree = 3.14159265f / 180;
+    ts2::sim::LookPose p;
+    p.head = {1, 2, 3};
+    const auto towards = [&](float yaw, float up) {
+        p.target = {1 + std::sin(yaw * degree), 2 + up, 3 + std::cos(yaw * degree)};
+        return ts2::sim::insideLookCone(p);
+    };
+    CHECK(towards(0, 0) && towards(69, 0) && towards(-69, 0) && !towards(71, 0) && !towards(180, 0));
+    CHECK(towards(0, 1) && !towards(0, 1.5f) && !towards(0, -1));
+    p.headRest = {0, std::sin(20 * degree), 0, std::cos(20 * degree)};
+    CHECK(towards(100, 0) && !towards(-40, 0));
+    p.neck = {0, std::sin(-20 * degree), 0, std::cos(-20 * degree)};
+    CHECK(towards(69, 0) && !towards(100, 0));
 }
 
 namespace look {
@@ -4689,6 +4886,34 @@ void looksIncludingTheSpineTurnTheBody() {
     plain.begin(r);
     settle(plain, 40, nullptr);
     CHECK(plain.spineYaw() == 0);
+}
+
+void petLooksTurnTheirNeck() {
+    using namespace look;
+    const auto held = [](float yawDegrees, float up, bool spine) {
+        auto r = request(1, 0, -1);
+        r.spine = spine;
+        LookController c;
+        c.begin(r);
+        std::vector<LookController::Change> changes;
+        ts2::sim::LookPose p;
+        p.pet = true;
+        p.target = {-std::sin(yawDegrees * degree), std::cos(yawDegrees * degree), up};
+        for (double now = 0; now <= 3000; now += 33) {
+            const float half = 0.5f * c.spineYaw() * (0.2f + 0.08f);
+            p.neck = {0, 0, std::sin(half), std::cos(half)};
+            c.update(now, p, changes);
+        }
+        CHECK(c.current() != nullptr && c.current()->state == ts2::sim::kLookHolding);
+        const auto t = c.target();
+        CHECK(std::abs(t[0] - p.target[0]) < 1e-3f && std::abs(t[1] - p.target[1]) < 1e-3f && std::abs(t[2] - p.target[2]) < 1e-3f);
+        CHECK(std::abs(c.pole()[2] - 1) < 1e-5f);
+        return c.spineYaw() / degree;
+    };
+    CHECK(std::abs(held(40, 0.3f, true) - 30) < 0.1f);
+    CHECK(std::abs(held(-40, -0.3f, true) + 30) < 0.1f);
+    CHECK(held(5, 0, true) == 0 && held(-5, 0, true) == 0);
+    CHECK(held(40, 0.3f, false) == 0);
 }
 
 void hurriedLooksTurnFasterAndHoldLonger() {
@@ -4929,6 +5154,12 @@ void carriedSimsHangAtTheCarriersSlotBone() {
     const Transform& at = pose.carried.at(2);
     CHECK(std::abs(at.m[3] - 5.25f) < 1e-5f && std::abs(at.m[7]) < 1e-5f && std::abs(at.m[11] - 1) < 1e-5f);
     CHECK(pose.drawnAt.at(2).m == at.m && pose.drawnAt.at(1).m == carrier.place.m);
+    scene.actors[0].carrierOffset = ts2::scene::slotOffset(20, 10, 50, 270);
+    ts2::scene::poseActors(scene, 0, pose);
+    CHECK(std::abs(pose.carried.at(2).m[3] - 5.25f) < 1e-5f);
+    const Transform& moved = pose.drawnAt.at(2);
+    CHECK(std::abs(moved.m[3] - 5.45f) < 1e-5f && std::abs(moved.m[7] - 0.1f) < 1e-5f && std::abs(moved.m[11] - 1.5f) < 1e-5f);
+    CHECK(std::abs(moved.m[1] - 1) < 1e-5f && std::abs(moved.m[4] + 1) < 1e-5f);
     scene.actors[1].carrier = 2;
     ts2::scene::poseActors(scene, 0, pose);
     CHECK(pose.nodes.size() == 2);
@@ -6087,6 +6318,33 @@ void createSimPlatformTurns() {
     CHECK(std::fabs(world[2].m[3] - 2) < 1e-5f);
 }
 
+void clockHandsShowTheTime() {
+    using ts2::scene::clockClipMs;
+    CHECK(ts2::scene::isClockClip("o-proceduralClockKeepTime") && !ts2::scene::isClockClip("o-proceduralclock"));
+    ts2::scene::Rig rig;
+    rig.nodes.push_back({"root", -1, {0, 0, 0}, {0, 0, 0, 1}});
+    rig.nodes.push_back({"hourhand_rot", 0, {0, 0, 0}, {0, 0, 0, 1}});
+    rig.nodes.push_back({"minute_rot", 0, {0, 0, 0}, {0, 0, 0, 1}});
+    const auto clip = ts2::scene::bindAnimation(rig, ts2::scene::makeClockClip("o-proceduralclockkeeptime"));
+    CHECK(clip.rotation[1] >= 0 && clip.rotation[2] >= 0);
+    const auto shows = [&](int hour, int minute, float hourDegrees, float minuteDegrees) {
+        std::vector<ts2::scene::Transform> world;
+        ts2::scene::poseRig(rig, &clip, clockClipMs(hour, minute), world);
+        const auto at = [&](std::size_t node, float degrees) {
+            const auto want = ts2::scene::Transform::of({0, 0, 0}, ts2::scene::eulerRotation(0, -degrees, 0)).m;
+            const auto& m = world[node].m;
+            return std::fabs(m[0] - want[0]) < 1e-3f && std::fabs(m[2] - want[2]) < 1e-3f && std::fabs(m[8] - want[8]) < 1e-3f;
+        };
+        return at(1, hourDegrees) && at(2, minuteDegrees);
+    };
+    CHECK(shows(9, 0, 0, 0));
+    CHECK(shows(3, 15, 180, 90));
+    CHECK(shows(8, 59, -30, 354));
+    CHECK(shows(0, 0, 90, 0));
+    CHECK(shows(23, 59, 60, 354));
+    CHECK(clockClipMs(-1, 75) == clockClipMs(0, 59) && clockClipMs(30, 0) == clockClipMs(23, 0));
+}
+
 void createSimCameraGoesFromViewToView() {
     const auto config = [](const char* name, const char* speed) {
         return ts2::camera::parse(std::string("camera \"") + name + "\" CreateASim\nfov 54\nclip 0.1 500\nsetparam interpolatespeedto " + speed +
@@ -7112,9 +7370,11 @@ std::vector<Test> sceneTests() {
         {"composite layers blend as the game", compositeLayersBlendAsTheGame},
         {"Stretched rig scales joint translations", stretchedRigScalesJointTranslations},
         {"Worn parts adjust joints", partsAdjustJoints},
+        {"body shapes move the targets hands rest on", bodyShapesMoveTheTargetsHandsRestOn},
         {"Clips weigh morphs", clipsWeighMorphs},
         {"Layered clips mix like the game", layeredClipsMixLikeTheGame},
         {"Mirrored clips play on the other side", mirroredClipsPlayOnTheOtherSide},
+        {"Oriented heads keep their direction", orientedHeadsKeepTheirDirection},
         {"Clips turn to their own heading", clipsTurnToTheirOwnHeading},
         {"Skin under clothes is named as the game names it", skinUnderClothesNames},
         {"Room samples are gathered as the game gathers them", roomSamplesAreGatheredAsTheGame},
@@ -7126,7 +7386,10 @@ std::vector<Test> sceneTests() {
         {"The pie menu head picks its pose and faces", pieHeadPicksItsPoseAndFaces},
         {"The pie menu head turns on its neck", pieHeadShotTurnsTheHead},
         {"A head aims its eye at the target", headAimsItsEyeAtTheTarget},
+        {"A pet's head aims its nose at the target", petHeadsAimTheirNose},
+        {"Pets' looks turn their neck", petLooksTurnTheirNeck},
         {"Look angles clamp to the head's cone", lookAnglesClampToTheCone},
+        {"A look starts only inside the cone", aLookStartsOnlyInsideTheCone},
         {"A look turns, holds and turns back", lookTurnsHoldsAndTurnsBack},
         {"Looks including the spine turn the body", looksIncludingTheSpineTurnTheBody},
         {"Looks turn the spine first among added turns", looksTurnTheSpineFirstAmongAddedTurns},
@@ -7247,6 +7510,7 @@ std::vector<Test> sceneTests() {
         {"Create a Sim camera zooms", createSimCameraZooms},
         {"face sliders follow the game", faceSlidersFollowTheGame},
         {"Create a Sim platform turns", createSimPlatformTurns},
+        {"Clock hands show the time", clockHandsShowTheTime},
         {"edits undo and redo", editsUndoAndRedo},
         {"an effect's camera name is its camera's own", effectCameraNameIsTheCamerasOwn},
         {"neighborhood drift starts after rest and wait", hoodDriftStartsAfterRestAndWait},

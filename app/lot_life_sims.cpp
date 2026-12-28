@@ -55,7 +55,7 @@ constexpr std::size_t kAgePersonData = 0x3A, kBodyFlagsPersonData = 0x51, kLifeS
 
 void LotLife::shapeBody(ts2::scene::Actor& actor, const ts2::sim::SimObject& sim) {
     if (sim.personData.size() > kLifeStatesPersonData) {
-        actor.heldMorphs = ts2::scene::bodyShapes(sim.personData[kAgePersonData], sim.personData[kBodyFlagsPersonData]);
+        ts2::scene::shapeActor(actor, ts2::scene::bodyShapes(sim.personData[kAgePersonData], sim.personData[kBodyFlagsPersonData]));
         actor.lifeStates = static_cast<std::uint16_t>(sim.personData[kLifeStatesPersonData]);
     }
 }
@@ -75,8 +75,8 @@ void LotLife::shapeNeighbor(ts2::scene::Actor& actor, std::int16_t neighbor) con
         shapeBody(actor, *sim);
         return;
     }
-    actor.heldMorphs = ts2::scene::bodyShapes(world.neighborPersonValue(neighbor, kAgePersonData),
-                                              world.neighborPersonValue(neighbor, kBodyFlagsPersonData));
+    ts2::scene::shapeActor(actor, ts2::scene::bodyShapes(world.neighborPersonValue(neighbor, kAgePersonData),
+                                                         world.neighborPersonValue(neighbor, kBodyFlagsPersonData)));
     actor.lifeStates = static_cast<std::uint16_t>(world.neighborPersonValue(neighbor, kLifeStatesPersonData));
 }
 
@@ -755,10 +755,10 @@ void LotLife::wearNewBody(ts2::scene::Scene& scene, ts2::scene::Actor& actor, ts
     actor.gender = built.gender;
     actor.species = built.species;
     actor.shoe = built.shoe;
+    actor.rig = built.rig;
     if (const auto* sim = sim_->world().find(static_cast<std::int16_t>(actor.object)); sim != nullptr && sim->isPerson()) {
         shapeBody(actor, *sim);
     }
-    actor.rig = built.rig;
     stretchedFrom_.erase(static_cast<std::int16_t>(actor.object));
     actor.animation = built.animation;
     actor.clips.clear();
@@ -1072,7 +1072,6 @@ void LotLife::wearDressed(ts2::scene::Scene& scene, ObjectMaterials::DressedSim&
         actor->gender = dressed.actor.gender;
         actor->species = dressed.actor.species;
         actor->shoe = dressed.actor.shoe;
-        shapeBody(*actor, *sim);
     }
     auto& gone = fits ? actor->skinned : dressed.actor.skinned;
     for (const auto& s : gone) {
@@ -1088,6 +1087,7 @@ void LotLife::wearDressed(ts2::scene::Scene& scene, ObjectMaterials::DressedSim&
     auto rig = std::make_shared<ts2::scene::Rig>(*actor->rig);
     ts2::scene::wearPartJoints(*rig, dressed.look);
     actor->rig = std::move(rig);
+    shapeBody(*actor, *sim);
     keepSimParts(dressed.sim, *actor, false);
     // The new parts are lit where the Sim stands as it is posed next.
     ownAnimations_[actor->object].litLevel = -1;

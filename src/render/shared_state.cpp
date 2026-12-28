@@ -1,5 +1,7 @@
 #include "render/shared_state.hpp"
 
+#include "render/frame_plan.hpp"
+
 #include <algorithm>
 #include <utility>
 
@@ -7,6 +9,15 @@ namespace ts2::render {
 
 void RendererState::show(std::vector<std::uint8_t> visible) {
     visible_ = std::move(visible);
+}
+
+bool RendererState::posedInView(std::size_t instance, const Camera& camera, unsigned width, unsigned height) const {
+    if (!drawScene_ || instance >= instances_.size() || instances_[instance].mesh < 0 || instance >= jointBase_.size() ||
+        jointBase_[instance] < 0 || (instance < visible_.size() && !visible_[instance])) {
+        return false;
+    }
+    return instance >= skinBoxes_.size() || !skinBoxes_[instance].valid ||
+           !boxOutside(FrameView::make(camera, width, height).viewProjection, skinBoxes_[instance].low, skinBoxes_[instance].high);
 }
 
 void RendererState::showSprites(std::vector<Sprite>& sprites, bool scene) {

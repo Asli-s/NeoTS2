@@ -337,19 +337,13 @@ void poseRigLayered(const Rig& rig, std::span<const LayeredClip> clips, std::vec
                     // An added turn is the channel's own value: the joint's animation turn and the
                     // turn to the clip's heading only go into averaged turns.
                     if (channel.additive()) {
-                        auto q = channelTurn(channel, clip.ms);
-                        if (clip.animation->mirrored) {
-                            q = mirroredTurn(q, rig.nodes[i].mirrorAxis);
-                        }
-                        addedRotations.push_back({clip.layer, clip.start, clip.weight * share, q});
+                        addedRotations.push_back({clip.layer, clip.start, clip.weight * share,
+                                                  channelTurnOf(rig, *clip.animation, i, c, clip.ms, local, true)});
                     } else {
-                        auto q = animatedRotation(rig.nodes[i], channel, clip.ms);
-                        if (clip.animation->mirrored) {
-                            q = mirroredTurn(q, rig.nodes[i].mirrorAxis);
-                        }
+                        auto q = channelTurnOf(rig, *clip.animation, i, c, clip.ms, local, false);
                         q = turnedTurn(q, rig.nodes[i].turnAxis, clip.turn);
-                        if (move != nullptr) {
-                            q = turnProduct(move->turn, q);
+                        if (rootMove && (root || rig.nodes[i].name.ends_with("_orient"))) {
+                            q = turnProduct(rootMove->turn, q);
                         }
                         rotations.push_back({clip.layer, clip.start, clip.weight, q, share, true, floor});
                         turns = true;
@@ -488,7 +482,9 @@ void poseRigLayered(const Rig& rig, std::span<const LayeredClip> clips, std::vec
                 const auto j = static_cast<std::size_t>(spine.joints[k]);
                 const float half = 0.5f * turn * kSpineShares[k];
                 spineTurns = spineAddedTurns[k];
-                spineTurns.insert(spineTurns.begin(), {0, 0, 1, {0, std::sin(half), 0, std::cos(half)}});
+                std::array<float, 4> added{0, 0, 0, std::cos(half)};
+                added[head.pet ? 2 : 1] = std::sin(half);
+                spineTurns.insert(spineTurns.begin(), {0, 0, 1, added});
                 std::array<float, 4> q = spineJoints[k].turn;
                 addTurns(spineTurns, q);
                 const float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);

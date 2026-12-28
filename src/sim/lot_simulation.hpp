@@ -363,6 +363,7 @@ private:
     std::map<std::uint16_t, std::string> floorNames_;  // the lot's floor patterns, names in lower case
     // What each floor pattern costs a route, and what the catalog holds of its floors (null when it can't be read).
     const std::map<std::string, float>& floorCosts() const;
+    float groundCost();
     const content::BuildingPrices* prices() const;
     bool snowLies() const;
     bool openSnowAt(int level, float x, float y) const;

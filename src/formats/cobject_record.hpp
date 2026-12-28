@@ -121,7 +121,12 @@ struct Animation {
     Instance instance;
     std::string resource;  // a clip's resource name, or what an attached one is attached to
     Word word = 0;         // a clip's, not known yet
-    std::array<Word, 12> attached{};  // an attached one's, not known yet
+    // An attached one's, a Sim's look: the turn speeds toward and away (floats, radians a second), how
+    // long it was to hold, its state (see sim::LookState), its hold left, whether it goes on with the
+    // target out of the head's reach, whether it tells its states, the head's three angles (floats), the
+    // tick of its last update and the time left until the head is back (a float). Times are in
+    // milliseconds, 0x7FFFFF00 for a look held until stopped.
+    std::array<Word, 12> attached{};
 };
 
 struct AnimatablePart {

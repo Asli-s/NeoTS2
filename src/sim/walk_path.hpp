@@ -46,11 +46,15 @@ public:
         std::optional<float> heading;
     };
     Point at(float distance) const;
+    // Radians of heading a tile, positive towards positive headings.
+    float turnRate(float distance) const;
     // How far along the path, from `from` on, it comes closest to (x, y).
     float nearest(float x, float y, float from) const;
 
 private:
     std::array<float, 2> curve(std::size_t piece, float t) const;
+    // The piece, and where on it (0-1).
+    std::pair<std::size_t, float> pieceAt(float distance) const;
     std::vector<std::array<float, 2>> control_;
     // The path sampled evenly in each piece's parameter, with the length walked to each sample.
     std::vector<float> lengths_;

@@ -46,6 +46,11 @@ std::string defaultModel(Assets& assets, const content::LotObject& object) {
     return row != 0 ? assets.objectString(*group, kModelNames, row).value_or(std::string{}) : std::string{};
 }
 
+Transform savedSlotOffset(const content::LotObject& object) {
+    const auto& data = object.state.data;
+    return slotOffset(data[kDrawnOffsetData], data[kDrawnOffsetData + 1], data[kDrawnOffsetData + 2], data[kDrawnOffsetData + 3]);
+}
+
 } // namespace
 
 void LotSceneBuilder::placeObjects() {
@@ -253,7 +258,7 @@ void LotSceneBuilder::placeObjects() {
         // the object on it: keep whole quarter turns of difference.
         const float slotYaw = std::atan2(slot.m[4], slot.m[0]);
         const float turn = std::round(std::remainder(s.yaw - slotYaw, 2 * kPi) / (kPi / 2)) * (kPi / 2);
-        s.world = slot * Transform::at(0, 0, 0, turn);
+        s.world = slot * savedSlotOffset(*s.object) * Transform::at(0, 0, 0, turn);
         ++stats_.inSlots;
     };
     // A chain of containers is followed without recursion (a broken lot could chain thousands)
@@ -487,10 +492,12 @@ void LotSceneBuilder::holdBySim(const content::LotObject& sim, const std::filesy
             continue;
         }
         if (const auto n = node(node, s.object->id, 0)) {
-            s.world = *n >= 0 && static_cast<std::size_t>(*n) < world.size() ? actor.place * world[static_cast<std::size_t>(*n)]
-                                                                               : actor.place;
+            const Transform offset = savedSlotOffset(*s.object);
+            s.world = (*n >= 0 && static_cast<std::size_t>(*n) < world.size() ? actor.place * world[static_cast<std::size_t>(*n)]
+                                                                               : actor.place) *
+                      offset;
             b_.scene().instances[s.instance].transform = s.world;
-            actor.held.push_back({s.instance, *n});
+            actor.held.push_back({s.instance, *n, offset});
         }
     }
 }

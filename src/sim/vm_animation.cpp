@@ -10,6 +10,8 @@ namespace ts2::sim::vm_detail {
 
 namespace {
 
+std::int32_t fixedTiles(float tiles) { return static_cast<std::int32_t>(std::lround(tiles * 65536.0f)); }
+
 // How far a fade of `fadeMs` has got `ms` in (0-1), whole when there is no fade.
 float fadeShare(double ms, float fadeMs) {
     return fadeMs > 0 ? static_cast<float>(std::clamp(ms / fadeMs, 0.0, 1.0)) : 1.0f;
@@ -313,10 +315,11 @@ std::optional<std::string> Execution::specialAnimationName(const SimObject& sim,
 }
 
 // Animate Overlay (operands: see PlayingOverlay): lays the animation over the object the operands
-// name and goes on at once. The entry is looked up for me (the caller), not that object. A Sim
-// reads its age's list first, for the object list 0x86 the one Animate Object reads (see
-// content::objectAnimationList), and the grown-up list when that entry names no animation. On
-// another Sim the lists are that Sim's.
+// name and goes on at once. On a Sim the entry is looked up in the running tree's code: that Sim's
+// age's list first, for the object list 0x86 the one Animate Object reads (see
+// content::objectAnimationList), and the grown-up list when that entry names no animation. On any
+// other object byte 9 is not read, except that list 0x80 is an error. The entry is that object's own,
+// for the Sim in temp 5 with byte 15 flag 0x04 (see handOffClipText).
 bool Execution::animateOverlay(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     SimObject& sim = me();
@@ -330,27 +333,29 @@ bool Execution::animateOverlay(const bhav::Instruction& in, Frame& f) {
     const std::uint8_t list = o[9];
     std::optional<std::string> name;
     std::uint8_t category = content::animation_category::kNoCategory;
-    // A clip laid on another Sim is named for that Sim: its age's list, and for social animations
-    // that Sim and the one its interaction is with.
-    const SimObject& named = target->isPerson() ? *target : sim;
+    constexpr std::uint8_t kForSimInTemp5 = 0x04, kRunningTreeCode = 0x40;
+    const SimObject* listSim = (o[15] & kForSimInTemp5) ? &personInTemp5() : nullptr;
     if (list == kSpecialAnimationList) {
-        name = specialAnimationName(sim, static_cast<std::uint16_t>(index), &category);
-    } else if (list == content::animation_list::kSocial && named.isPerson()) {
-        name = socialAnimation(f, named, static_cast<std::uint16_t>(index));
+        name = specialAnimationName(target->isPerson() ? sim : *target, static_cast<std::uint16_t>(index), &category);
+    } else if (!target->isPerson()) {
+        const std::string text = handOffClipText((o[15] & kRunningTreeCode) ? f.codeOwner : target->group, listSim, static_cast<std::uint16_t>(index));
+        category = content::animationCategory(text);
+        name = content::animationName(text);
+    } else if (list == content::animation_list::kSocial) {
+        name = socialAnimation(f, *target, static_cast<std::uint16_t>(index));
     } else {
-        const std::int16_t age = named.personData[kLifeStagePersonData];
         std::uint16_t ageList = list, grownUpList = list;
-        if (named.isPerson() && list == content::animation_list::kObject) {
-            ageList = content::objectAnimationList(named.personData[kSpeciesPersonData], age);
-        } else if (named.isPerson()) {
-            std::tie(ageList, grownUpList) = animationLists(named, list);
+        if (list == content::animation_list::kObject) {
+            ageList = content::objectAnimationList(target->personData[kSpeciesPersonData], target->personData[kLifeStagePersonData]);
+        } else {
+            std::tie(ageList, grownUpList) = animationLists(*target, list);
         }
         name = animationEntry(f, ageList, static_cast<std::uint16_t>(index), ageList == grownUpList, &category);
         if (!name && ageList != grownUpList) {
             name = animationEntry(f, grownUpList, static_cast<std::uint16_t>(index), true, &category);
         }
     }
-    if (!name) {
+    if (!name || name->empty()) {
         throw Stop{Outcome::Error, "Animation name is empty string.", hex(list, 2) + " " + std::to_string(index)};
     }
     const auto speed = static_cast<std::int8_t>(o[3]);
@@ -446,6 +451,34 @@ std::string Execution::objectAnimationText(std::uint32_t owner, const SimObject*
     return {};
 }
 
+const SimObject& Execution::personInTemp5() {
+    const std::int16_t id = thread_.temps[5];
+    const SimObject* sim = world().find(id);
+    if (sim == nullptr) {
+        throw Stop{Outcome::Error, "could not find object reference", std::to_string(id)};
+    }
+    if (!sim->isPerson()) {
+        throw Stop{Outcome::Error, "Object referred to must be a person.", std::to_string(id)};
+    }
+    return *sim;
+}
+
+// The object's own code, then its semi-global. The list for the Sim's age comes before list 0x86.
+std::string Execution::handOffClipText(std::uint32_t owner, const SimObject* sim, std::uint16_t entry) {
+    for (const std::uint32_t group : {owner, code_.semiGlobalGroup(owner)}) {
+        if (sim != nullptr) {
+            const auto list = content::objectAnimationList(sim->personData[kSpeciesPersonData], sim->personData[kLifeStagePersonData]);
+            if (auto text = code_.dataName(group, list, entry); text && !text->empty()) {
+                return *text;
+            }
+        }
+        if (auto text = code_.dataName(group, content::animation_list::kObject, entry); text && !text->empty()) {
+            return *text;
+        }
+    }
+    return {};
+}
+
 // Animate Object. Operands:
 //   bytes 0-1  animation entry (byte 2 bit 0x04: the param it names)
 //   byte 2     flags: 0x01 flipped, 0x02 speed from temp 2, 0x04 entry in a param, 0x20 play count
@@ -475,16 +508,7 @@ bool Execution::animateObject(const bhav::Instruction& in, Frame& f) {
     }
     const auto entry = static_cast<std::uint16_t>(o[0] | o[1] << 8);
     const std::int16_t index = (o[2] & 0x04) ? slotAt(f.params, entry, "param") : static_cast<std::int16_t>(entry);
-    const SimObject* sim = nullptr;
-    if (o[10] & kForSimInTemp5) {
-        sim = world().find(thread_.temps[5]);
-        if (sim == nullptr) {
-            throw Stop{Outcome::Error, "could not find object reference", std::to_string(thread_.temps[5])};
-        }
-        if (!sim->isPerson()) {
-            throw Stop{Outcome::Error, "Object referred to must be a person.", std::to_string(sim->id)};
-        }
-    }
+    const SimObject* sim = (o[10] & kForSimInTemp5) ? &personInTemp5() : nullptr;
     const std::string text = objectAnimationText((o[10] & kRunningTreeCode) ? f.codeOwner : target->group, sim,
                                                  static_cast<std::uint16_t>(index));
     if (content::animationCategory(text) == content::animation_category::kUnknownCategory) {
@@ -687,11 +711,21 @@ void Execution::tellKilled(std::int16_t objectId, const PlayingOverlay& overlay,
     }
 }
 
+std::optional<World::SlotBonePlace> Execution::slotBoneNow(const SimObject* container, std::int16_t slot) {
+    const ObjectType* type = container != nullptr && !container->isPerson() && world().slotBones() ? code_.objectType(container->definition.guid()) : nullptr;
+    if (type == nullptr || slot < 0 || static_cast<std::size_t>(slot) >= type->containerSlotEntries.size() ||
+        !isBoneSlot(type->containerSlotEntries[static_cast<std::size_t>(slot)])) {
+        return std::nullopt;
+    }
+    return world().slotBones()(*container, slot);
+}
+
 // Reach/Put (Sims only). Operands:
 //   byte 3, 4-5  the object (owner, data): what to grab, or a put's target
 //   byte 6       a put's target slot, or with flag bit 0 my temp 0
-//   byte 9       flags: bit 0 see above, bit 1 the hand from temp 3 (non-zero: hand 1), bit 0x08
-//                the reach clip's entry from byte 15, bit 0x10 the object's clip is
+//   byte 9       flags: bit 0 see above, bit 1 the hand from temp 3 (non-zero: hand 1), bit 0x04
+//                the object's clip is the one for my age (see handOffClipText), bit 0x08 the
+//                reach clip's entry from byte 15, bit 0x10 the object's clip is
 //                "o-generic-resetToZero-pose" instead of bytes 13-14
 //   byte 10      0 grab into my hand, 1 put what I hold into the target's slot, 2 put it on the floor
 //   bytes 13-14  the entry of the moved object's animation list (0x86) it plays as it changes hands
@@ -699,9 +733,8 @@ void Execution::tellKilled(std::int16_t objectId, const PlayingOverlay& overlay,
 // Grabbing what that hand holds is true at once, putting with an empty hand false. Otherwise I play
 // STR# 0x92's clip for the height (floor, coffee table, table, counter), reach (over 0.8 tiles) and
 // grab or put, the object changes hands at event 0 (see runHandOffTrees), and it is true when the
-// clip ends. It is false as soon as an object the reach needs is deleted. Bytes 11-12 name the grasp and carry poses laid over it (see playReachStages). Not yet:
-// byte 9 bit 0x04, which changes where the moved object's clip is looked up, and a floor put's
-// placement test (PR-29).
+// clip ends. It is false as soon as an object the reach needs is deleted. Bytes 11-12 name the grasp and carry poses laid over it (see playReachStages).
+// Not yet: a floor put's placement test (PR-29).
 Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) {
     constexpr std::size_t kContainerField = 2, kSlotField = 3;
     constexpr std::uint8_t kReachList = 0x92;
@@ -754,10 +787,12 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
     Reaching reach{frame, f.group, f.instance, f.pc, mode};
     reach.stackObject = f.stackObjectId;
     // The reach is measured from me to where the object is, or to the slot it goes in: a glass on a
-    // tray on a bar is as high as the bar's slot holds the tray. Where the game measures a floor put
-    // to is not known yet, so it is measured to my own place.
+    // tray on a bar is as high as the bar's slot holds the tray. A slot at a bone is measured to where
+    // the bone is drawn now. Where the game measures a floor put to is not known yet, so it is measured to
+    // my own place.
     const HeldPlace mine = heldPlace(world(), code_, sim);
     HeldPlace there = mine;
+    std::optional<World::SlotBonePlace> bone;
     if (mode == Reaching::Mode::Grab) {
         if (target->data[kContainerField] == sim.id && target->data[kSlotField] == hand) {
             return ReachStep{ReachStep::Kind::Done, true};
@@ -766,6 +801,7 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
         reach.slot = hand;
         reach.source = std::max<std::int16_t>(target->data[kContainerField], 0);
         there = heldPlace(world(), code_, *target);
+        bone = slotBoneNow(world().find(reach.source), target->data[kSlotField]);
     } else {
         reach.object = sim.slots[static_cast<std::size_t>(hand)];
         if (reach.object == 0 || world().find(reach.object) == nullptr) {
@@ -778,7 +814,11 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
                 throw Stop{Outcome::Error, "bad slot number", std::to_string(reach.slot)};
             }
             there = slotPlace(world(), code_, *target, reach.slot);
+            bone = slotBoneNow(target, reach.slot);
         }
+    }
+    if (bone) {
+        there = {fixedTiles(bone->x), fixedTiles(bone->y), bone->height};
     }
     const float height = there.height - mine.height;
     const float distance = std::hypot(static_cast<float>(there.x - mine.x) / 65536.0f, static_cast<float>(there.y - mine.y) / 65536.0f);
@@ -821,10 +861,11 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
     reach.clip = *clip;
     reach.flipped = hand != 0;
     // The object's clip is named now and played at the hand-off: a tray set down drops its carry pose.
-    constexpr std::uint8_t kResetClipFlag = 0x10;
+    constexpr std::uint8_t kForMyAgeFlag = 0x04, kResetClipFlag = 0x10;
     if (const SimObject* moved = world().find(reach.object); moved != nullptr) {
         const std::string text = (flags & kResetClipFlag) ? std::string("o-generic-resettozero-pose")
-                                                          : objectAnimationText(moved->group, nullptr, static_cast<std::uint16_t>(o[13] | o[14] << 8));
+                                                          : handOffClipText(moved->group, (flags & kForMyAgeFlag) ? &sim : nullptr,
+                                                                            static_cast<std::uint16_t>(o[13] | o[14] << 8));
         reach.objectClip = content::animationName(text);
     }
     // It plays as a Sim animation of medium priority, fading in and out over the blend time each, or
@@ -858,6 +899,9 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
         ik.x = static_cast<float>(there.x) / 65536.0f;
         ik.y = static_cast<float>(there.y) / 65536.0f;
         ik.level = static_cast<std::int16_t>(target->level);
+    }
+    if (bone) {
+        ik.tilt = bone->tilt;
     }
     play.ikObject = ik;
     sim.animation = std::move(play);
@@ -1139,15 +1183,23 @@ bool Execution::reachTransfer(SimObject& sim, const Reaching& reach) {
 }
 
 // Look At (0x6E) turns the Sim's head toward an object, a slot of it or the camera, or with STOP
-// turns it back. It carries on at once (see LookController). STOP never reads its target, so a
-// STOP may name a variable that doesn't exist, as the chessboard's Practice/Join does with local 3
-// in a tree of 2 locals.
+// turns it back. It carries on at once (see LookController). It is false and starts nothing when the
+// object is in another room, unless byte 0 flag 0x20 ignores rooms, and when the head can't turn all
+// the way to it, unless flag 0x40 ignores that. A 26th call at one moment is an error. STOP never reads
+// its target, so a STOP may name a variable that doesn't exist, as the chessboard's Practice/Join does
+// with local 3 in a tree of 2 locals.
 bool Execution::lookAt(const bhav::Instruction& in, Frame& f) {
     constexpr float kRadiansPerDegree = 3.14159265358979f / 180;
     // What the latest looks look at, enough for the ones the controller may still tell of.
     constexpr std::size_t kKeptLooks = 8;
+    constexpr int kMostCallsAtOnce = 25;
     const LookAtOperands o = lookAtOperands(in.operands);
     SimObject& sim = me();
+    const double now = world().clockMs();
+    sim.lookCalls = std::exchange(sim.lookCallsAtMs, now) == now ? sim.lookCalls + 1 : 1;
+    if (sim.lookCalls > kMostCallsAtOnce) {
+        throw Stop{Outcome::Error, "too many Look At calls at once", std::to_string(sim.lookCalls)};
+    }
     const bool camera = (o.flags & 0x80) != 0;
     std::int16_t target = -1;
     if (!camera && !(o.flags & 0x01)) {
@@ -1195,7 +1247,8 @@ bool Execution::lookAt(const bhav::Instruction& in, Frame& f) {
     r.spine = (o.flags & 0x04) != 0;
     r.hurryRate = (o.flags2 & 0x04) ? 0.0f : 1.0f;
     sim.look.begin(r);
-    sim.lookTargets.push_back({r.id, target, o.pointKind, o.slot, (o.flags & 0x20) == 0, o.eventTree, f.codeOwner, f.stackObjectId});
+    aim.request = r.id;
+    sim.lookTargets.push_back(aim);
     if (sim.lookTargets.size() > kKeptLooks) {
         sim.lookTargets.erase(sim.lookTargets.begin());
     }

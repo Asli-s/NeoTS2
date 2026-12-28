@@ -1,5 +1,7 @@
 #include "sim/walk_plan.hpp"
 
+#include "sim/walk_path.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -93,7 +95,8 @@ WalkPlanInput sane(const WalkPlanInput& raw) {
     float sum = 0;
     for (const auto& style : raw.loops) {
         if (in.loops.size() < kMaxLoopStyles) {
-            in.loops.push_back({*sized(sane(std::optional<LocoPair>(style.clips)), in.scale), within(style.share, 1)});
+            in.loops.push_back({*sized(sane(std::optional<LocoPair>(style.clips)), in.scale), within(style.share, 1),
+                                style.overlay ? std::optional<LocoClip>(sane(*style.overlay)) : std::nullopt, sane(style.curve)});
             sum += in.loops.back().share;
         }
     }
@@ -407,6 +410,11 @@ WalkPlan planWalk(const WalkPlanInput& raw) {
         blend = std::min(blend, kBlendShare * at.stop);
     }
     blend = std::max(0.0f, blend);
+    for (const auto& style : in.loops) {
+        if (style.overlay && style.share > 0) {
+            plan.overlays.push_back({*style.overlay, style.share});
+        }
+    }
     if (in.start) {
         WalkSegment s;
         s.kind = WalkSegment::Kind::Start;
@@ -458,6 +466,7 @@ WalkPlan planWalk(const WalkPlanInput& raw) {
             if (style.share > 0) {
                 s.clips = style.clips;
                 s.weight = style.share;
+                s.curve = style.clips.alt ? style.curve : std::nullopt;
                 plan.segments.push_back(s);
             }
         }
@@ -630,21 +639,6 @@ WalkStart walkStart(double nowMs, double lastFadeOutMs, double lastPlayEndMs, bo
         return {d < 0 ? lastPlayEndMs - window / 2 : nowMs, true};
     }
     return {nowMs, false};
-}
-
-bool isShortWalk(const std::vector<std::pair<float, float>>& points, float x, float y) {
-    constexpr float kShortLength = 0.75f, kMaxReach = 0.5f;
-    if (points.size() < 2) {
-        return false;
-    }
-    float length = 0, px = x, py = y;
-    for (std::size_t i = 1; i < points.size(); ++i) {
-        length += std::hypot(points[i].first - px, points[i].second - py);
-        px = points[i].first;
-        py = points[i].second;
-    }
-    const float reach = std::hypot(points.back().first - x, points.back().second - y);
-    return length > 0 && length <= kShortLength && reach <= kMaxReach;
 }
 
 float settleWalkPoseFadeMs() {
@@ -861,7 +855,35 @@ StopSoon stopSoon(WalkPlan& plan, float ms, const std::optional<LocoPair>& strai
     return StopSoon::Soon;
 }
 
-void walkPoses(const WalkPlan& plan, float distance, std::vector<WalkPose>& out, bool scaleToOne) {
+namespace {
+
+struct Bend {
+    float share = 0;
+    bool mirrored = false;
+};
+
+// The mean turn rate of 9 spots, from 0.2 tiles behind to a fifteenth ahead.
+Bend bendAt(const WalkSegment& s, const WalkPath* path, float distance) {
+    constexpr int kFirstSpot = -6, kLastSpot = 2;
+    constexpr float kSpotsPerTile = 30;
+    if (!s.curve || !s.curve->alt || path == nullptr) {
+        return {};
+    }
+    const float made = s.curve->alt->rootTurn, most = std::abs(made);
+    if (!(most > 0) || !std::isfinite(most)) {
+        return {};
+    }
+    float sum = 0;
+    for (int spot = kFirstSpot; spot <= kLastSpot; ++spot) {
+        sum += std::clamp(path->turnRate(distance + static_cast<float>(spot) / kSpotsPerTile), -most, most);
+    }
+    const float rate = sum / static_cast<float>(kLastSpot - kFirstSpot + 1);
+    return {std::min(1.0f, std::abs(rate) / most), rate * made < 0};
+}
+
+} // namespace
+
+void walkPoses(const WalkPlan& plan, float distance, std::vector<WalkPose>& out, bool scaleToOne, const WalkPath* path) {
     out.clear();
     const float d = finiteOr(distance, 0);
     for (const auto& s : plan.segments) {
@@ -885,15 +907,30 @@ void walkPoses(const WalkPlan& plan, float distance, std::vector<WalkPose>& out,
         }
         // The short and long clips mixed so that their travel is the stride.
         const float shortShare = shortShareOf(s.styles ? *s.styles : s.clips, stride);
+        if (s.kind == WalkSegment::Kind::Start || s.kind == WalkSegment::Kind::Stop) {
+            for (const auto& overlay : plan.overlays) {
+                if (w * overlay.share > kLeastWeight) {
+                    out.push_back({&overlay.clip, w * overlay.share, 0, false, 0, true});
+                }
+            }
+        }
         w *= s.weight;
         const auto turnOf = [&](const LocoClip& c) {
             return s.kind == WalkSegment::Kind::Step ? (s.clips.mirrored ? -c.rootTurn : c.rootTurn) : 0.0f;
         };
-        if (w * shortShare > kLeastWeight) {
-            out.push_back({&s.clips.clip, w * shortShare, phase, s.clips.mirrored, turnOf(s.clips.clip)});
-        }
-        if (s.clips.alt && w * (1 - shortShare) > kLeastWeight) {
-            out.push_back({&*s.clips.alt, w * (1 - shortShare), phase, s.clips.mirrored, turnOf(*s.clips.alt)});
+        const auto show = [&](const LocoPair& clips, float weight, float at, bool mirrored) {
+            if (weight * shortShare > kLeastWeight) {
+                out.push_back({&clips.clip, weight * shortShare, at, mirrored, turnOf(clips.clip)});
+            }
+            if (clips.alt && weight * (1 - shortShare) > kLeastWeight) {
+                out.push_back({&*clips.alt, weight * (1 - shortShare), at, mirrored, turnOf(*clips.alt)});
+            }
+        };
+        const Bend bend = bendAt(s, path, d);
+        show(s.clips, w * (1 - bend.share), phase, s.clips.mirrored);
+        if (bend.share > 0) {
+            // Mirrored, the clip steps on the other foot, so it plays half a cycle off.
+            show(*s.curve, w * bend.share, bend.mirrored ? fraction(phase + 0.5f) : phase, bend.mirrored);
         }
     }
     if (!scaleToOne) {
@@ -901,10 +938,12 @@ void walkPoses(const WalkPlan& plan, float distance, std::vector<WalkPose>& out,
     }
     float sum = 0;
     for (const auto& p : out) {
-        sum += p.weight;
+        sum += p.overlay ? 0.0f : p.weight;
     }
     for (auto& p : out) {
-        p.weight /= sum;
+        if (!p.overlay) {
+            p.weight /= sum;
+        }
     }
 }
 

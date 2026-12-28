@@ -155,6 +155,8 @@ constexpr std::uint16_t kPoseCategory = 1, kStartCategory = 6, kStopCategory = 7
                         kStepInPlaceCategory = 10, kLoopCategory = 100;
 // Each walk style's loops have their own category, 1 on from the style before (style 1's are 101).
 constexpr std::uint16_t kLoopStyleStep = 1;
+// The first walk style's. Each later style's is 1 higher.
+constexpr std::uint16_t kStyleOverlayCategory = 200, kCurveCategory = 300;
 
 // A Turn Body Towards in progress (which instruction runs it, and its first steps).
 struct Turning {

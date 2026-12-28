@@ -640,7 +640,7 @@ constexpr std::uint32_t kFloorProxyNumber = 1;
 // A lot's weather record is filed under instance 1, high word 2. The neighborhood's is under high
 // word 1.
 constexpr std::uint32_t kWeatherInstance = 1, kWeatherInstanceHigh = 2;
-constexpr std::int32_t kSeasonWithOneDay = 1, kSeasonOfFiveDays = 3, kSeasonLength = 5;
+constexpr std::int32_t kSeasonWithOneDay = 1, kSeasonLength = 5;
 
 // The records the game writes when it first saves a lot built from a template, as its lot holds
 // them from the start: every wall graph sized by the lot's corners, the stage walls' empty layers,
@@ -725,18 +725,11 @@ std::vector<std::uint8_t> floorProxies(const std::map<std::uint16_t, stringmap::
 }
 
 // A new lot's weather record, as the game makes it the first time the lot's weather is asked for:
-// season 1, quadrant 0, and its days 1 when the neighborhood's season of quadrant 0 is 1, else
-// that season's length from Controller - Climate's tuning, 5 for season 3. Which tuning table the
-// game reads is not known yet, so for seasons 0 and 2 none is made.
-std::optional<std::vector<std::uint8_t>> newLotWeather(const std::string& lotName, std::int32_t season) {
-    std::int32_t days = 0;
-    if (season == kSeasonWithOneDay) {
-        days = 1;
-    } else if (season == kSeasonOfFiveDays) {
-        days = kSeasonLength;
-    } else {
-        return std::nullopt;
-    }
+// season 1, quadrant 0, and its days 1 when the neighborhood's season of quadrant 0 is 1, else a
+// season's 5 days. The game takes those from Controller - Climate's season lengths (constants
+// 0x1016), so a mod that changes them has no say here yet.
+std::vector<std::uint8_t> newLotWeather(const std::string& lotName, std::int32_t season) {
+    const std::int32_t days = season == kSeasonWithOneDay ? 1 : kSeasonLength;
     weather::Weather w;
     w.values.fill(0);
     w.values[weather::Weather::kSeason] = 1;
@@ -895,9 +888,7 @@ std::optional<dbpf::PackageImage> firstEntryPackage(const dbpf::PackageImage& lo
             return std::nullopt;
         }
         if (firstSeason && !holds(package, weather::kType, kWeatherInstance)) {
-            if (const auto record = newLotWeather(desc.own.name, *firstSeason)) {
-                addResource(package, weather::kType, kWeatherInstance, *record, kWeatherInstanceHigh);
-            }
+            addResource(package, weather::kType, kWeatherInstance, newLotWeather(desc.own.name, *firstSeason), kWeatherInstanceHigh);
         }
     } catch (const std::exception& ex) {
         why = std::string("the template can't be built: ") + ex.what();
