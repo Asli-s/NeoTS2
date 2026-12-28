@@ -5868,6 +5868,28 @@ void litGroundHoldsTheLightSentUp() {
     CHECK(litground::build(Scene{}, in).levels == 0);
 }
 
+void smoothingKeepsTouchingSurfacesTogether() {
+    const auto pyramids = [](float apart) {
+        ts2::scene::Primitive p;
+        for (const float up : {-1.0f, 1.0f}) {
+            const auto first = static_cast<std::uint32_t>(p.positions.size() / 3);
+            p.positions.insert(p.positions.end(), {0, 0, up * apart / 2});
+            p.normals.insert(p.normals.end(), {0, 0, -up});
+            for (const auto& [x, y] : {std::pair{1.0f, 0.0f}, {0.0f, 1.0f}, {-1.0f, 0.0f}, {0.0f, -1.0f}}) {
+                p.positions.insert(p.positions.end(), {x * 0.1f, y * 0.1f, up * (apart / 2 + 0.05f)});
+                p.normals.insert(p.normals.end(), {0, 0, -up});
+            }
+            for (std::uint32_t i = 0; i < 4; ++i) {
+                p.indices.insert(p.indices.end(), {first, first + 1 + i, first + 1 + (i + 1) % 4});
+            }
+        }
+        ts2::scene::smoothSubdivide(p);
+        return p.positions[5 * 3 + 2] - p.positions[2];
+    };
+    CHECK(std::fabs(pyramids(0.002f) - 0.002f) < 1e-6f);
+    CHECK(pyramids(0.02f) > 0.03f);
+}
+
 void smoothingKeepsHardEdgesSharp() {
     ts2::scene::Primitive p;
     // Two faces of a box meeting at a right angle along x, each with its own copy of the shared edge.
@@ -7084,6 +7106,7 @@ std::vector<Test> sceneTests() {
         {"smoothing keeps flat surfaces and borders", smoothingKeepsFlatSurfacesAndBorders},
         {"smoothing follows moved vertices", smoothingFollowsMovedVertices},
         {"smoothing keeps hard edges sharp", smoothingKeepsHardEdgesSharp},
+        {"smoothing keeps touching surfaces together", smoothingKeepsTouchingSurfacesTogether},
         {"lit ground holds the light sent up", litGroundHoldsTheLightSentUp},
         {"composite blocks follow the game", compositeBlocksFollowTheGame},
         {"composite layers blend as the game", compositeLayersBlendAsTheGame},

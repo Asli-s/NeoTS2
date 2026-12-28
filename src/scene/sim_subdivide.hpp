@@ -13,7 +13,8 @@ bool smoothSims();
 // Splits each of `p`'s triangles in four and rounds the surface as Loop subdivision does, the
 // smoothing modelling tools use on triangle meshes. Points move only in or out along the surface,
 // so textures stay where they were, and half of Loop's inward pull is given back against the curved
-// surface the mesh's normals describe, so thin parts such as fingers keep their size. Borders stay
+// surface the mesh's normals describe, so thin parts such as fingers keep their size. Where surfaces
+// touch, such as closed lips, all of it is given back, so no gap opens. Borders stay
 // where they are, so the mesh still meets the ones beside it, and edges the mesh splits with
 // normals more than 30 degrees apart stay sharp. New vertices take their other data (texture
 // coordinates, colours, tangents, eye coordinates, joint weights, normals and their deltas) from

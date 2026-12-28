@@ -110,6 +110,9 @@ constexpr double kSmooth = 0.866;
 // and chins and opens the corners of the mouth, 1 keeps the original volume.
 constexpr double kKeptVolume = 0.5;
 
+// In metres. Closer surfaces facing each other touch, such as closed lips.
+constexpr double kTouching = 0.008;
+
 // A morph moving a smoothed vertex less than this (in model units) and turning its normal less than
 // kLeastTurn leaves it out, so the few streams a vertex has go to the morphs that show.
 constexpr double kLeastMove = 1e-6;
@@ -136,6 +139,7 @@ struct Topology {
     std::vector<std::uint32_t> weld;   // each original vertex's place
     std::uint32_t welded = 0;          // the places
     std::vector<bool> hard, border;    // by place
+    std::vector<double> kept;
     struct Edge {
         std::uint32_t a = 0, b = 0;    // places
         std::uint32_t across[2] = {0, 0};  // the third places of its two triangles
@@ -147,6 +151,52 @@ struct Topology {
     std::vector<std::pair<std::uint32_t, std::uint32_t>> ends;   // each new vertex's edge, by vertex
     std::vector<std::uint32_t> newEdge;                           // each new vertex's edge, into edges
 };
+
+void keepTouching(Topology& t, const std::vector<Vec>& places, const std::vector<Vec>& normals) {
+    t.kept.assign(t.welded, kKeptVolume);
+    std::vector<std::uint32_t> byHeight;
+    for (std::uint32_t i = 0; i < t.welded; ++i) {
+        if (std::isfinite(places[i][2])) {
+            byHeight.push_back(i);
+        }
+    }
+    std::sort(byHeight.begin(), byHeight.end(), [&](std::uint32_t a, std::uint32_t b) { return places[a][2] < places[b][2]; });
+    // A broken mesh can have every place at one height.
+    std::size_t pairsLeft = 8'000'000;
+    for (std::size_t i = 0; i < byHeight.size(); ++i) {
+        const std::uint32_t a = byHeight[i];
+        for (std::size_t j = i + 1; j < byHeight.size() && places[byHeight[j]][2] - places[a][2] < kTouching; ++j) {
+            if (pairsLeft-- == 0) {
+                return;
+            }
+            const std::uint32_t b = byHeight[j];
+            const Vec apart = sub(places[b], places[a]);
+            // Unlike the two sides of a thin part, each lies in front of the other.
+            constexpr double kFacing = -0.3, kPassed = 0.0015;
+            if (dot(apart, apart) < kTouching * kTouching && dot(normals[a], normals[b]) < kFacing &&
+                dot(apart, normals[a]) > -kPassed && dot(apart, normals[b]) < kPassed) {
+                t.kept[a] = t.kept[b] = 1;
+            }
+        }
+    }
+}
+
+std::pair<std::vector<Vec>, std::vector<Vec>> weldedSurface(const Topology& t, const std::vector<float>& positions, const std::vector<float>& normals) {
+    std::vector<Vec> places(t.welded), weldNormal(t.welded, Vec{0, 0, 0});
+    std::vector<bool> seen(t.welded, false);
+    for (std::uint32_t i = 0; i < t.n; ++i) {
+        const std::uint32_t w = t.weld[i];
+        if (!seen[w]) {
+            places[w] = at(positions, i);
+            seen[w] = true;
+        }
+        weldNormal[w] = add(weldNormal[w], at(normals, i));
+    }
+    for (auto& normal : weldNormal) {
+        normal = normalized(normal);
+    }
+    return {std::move(places), std::move(weldNormal)};
+}
 
 Topology joinUp(const std::vector<float>& positions, const std::vector<float>& normals, const std::vector<std::uint32_t>& triangles) {
     Topology t;
@@ -217,25 +267,15 @@ Topology joinUp(const std::vector<float>& positions, const std::vector<float>& n
         t.edgeIndex[key] = static_cast<std::uint32_t>(t.edges.size());
         t.edges.push_back(edge);
     }
+    const auto [places, weldNormal] = weldedSurface(t, positions, normals);
+    keepTouching(t, places, weldNormal);
     return t;
 }
 
 // Where every vertex of the split mesh lies, the original ones first, when the original vertices
 // lie at `positions` with unit `normals`.
 std::vector<Vec> placeAll(const Topology& t, const std::vector<float>& positions, const std::vector<float>& normals) {
-    std::vector<Vec> original(t.welded), weldNormal(t.welded, Vec{0, 0, 0});
-    std::vector<bool> seen(t.welded, false);
-    for (std::uint32_t i = 0; i < t.n; ++i) {
-        const std::uint32_t w = t.weld[i];
-        if (!seen[w]) {
-            original[w] = at(positions, i);
-            seen[w] = true;
-        }
-        weldNormal[w] = add(weldNormal[w], at(normals, i));
-    }
-    for (auto& normal : weldNormal) {
-        normal = normalized(normal);
-    }
+    const auto [original, weldNormal] = weldedSurface(t, positions, normals);
     std::vector<Vec> evenPlace = original;
     for (std::uint32_t v = 0; v < t.welded; ++v) {
         Vec smoothed = original[v];
@@ -258,7 +298,7 @@ std::vector<Vec> placeAll(const Topology& t, const std::vector<float>& positions
             smoothed = add(scale(original[v], 1 - k * beta), scale(sum, beta));
         }
         // Only in or out along the normal: sliding along the surface would drag the texture.
-        evenPlace[v] = add(original[v], scale(weldNormal[v], dot(sub(smoothed, original[v]), weldNormal[v]) * (1 - kKeptVolume)));
+        evenPlace[v] = add(original[v], scale(weldNormal[v], dot(sub(smoothed, original[v]), weldNormal[v]) * (1 - t.kept[v])));
     }
     std::vector<Vec> out(t.n + t.ends.size());
     for (std::uint32_t i = 0; i < t.n; ++i) {
@@ -271,12 +311,13 @@ std::vector<Vec> placeAll(const Topology& t, const std::vector<float>& positions
         oddPlace[e] = middle;
         if (!edge.sharp) {
             // Raised off the edge's middle as far as Loop and the curved edge say, mixed by
-            // kKeptVolume, and not moved along the surface.
+            // the volume kept, and not moved along the surface.
+            const double kept = std::max(t.kept[edge.a], t.kept[edge.b]);
             const Vec loop = add(scale(add(original[edge.a], original[edge.b]), 0.375),
                                  scale(add(original[edge.across[0]], original[edge.across[1]]), 0.125));
             const Vec curved = curvedMiddle(original[edge.a], weldNormal[edge.a], original[edge.b], weldNormal[edge.b]);
             const Vec up = normalized(add(weldNormal[edge.a], weldNormal[edge.b]));
-            oddPlace[e] = add(middle, scale(up, dot(sub(loop, middle), up) * (1 - kKeptVolume) + dot(sub(curved, middle), up) * kKeptVolume));
+            oddPlace[e] = add(middle, scale(up, dot(sub(loop, middle), up) * (1 - kept) + dot(sub(curved, middle), up) * kept));
         }
     }
     for (std::size_t j = 0; j < t.ends.size(); ++j) {
