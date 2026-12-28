@@ -564,6 +564,7 @@ target_link_libraries(ts2sim PUBLIC ts2content PRIVATE ts2scene lua50 project_wa
 add_library(ts2scene
     src/scene/scene.cpp
     src/scene/hood_drift.cpp
+    src/scene/hood_flight.cpp
     src/scene/create_sim_camera.cpp
     src/scene/assets.cpp
     src/scene/builder.cpp
@@ -669,6 +670,8 @@ add_library(ts2scene
     src/scene/neighborhood_decals.cpp
     src/scene/neighborhood_plumbobs.cpp
     src/scene/effect_player.cpp
+    src/scene/effect_camera.cpp
+    src/scene/effect_shake.cpp
     src/scene/meta_particles.cpp
     src/scene/object_effects.cpp
     src/scene/particle_emitter.cpp
@@ -720,7 +723,7 @@ if(NEOTS2_FUZZ)
     add_executable(spx_fuzz fuzz/spx_fuzz.cpp src/audio/spx.cpp)
     target_link_libraries(spx_fuzz PRIVATE ts2formats speex project_warnings)
     add_executable(sound_data_fuzz fuzz/sound_data_fuzz.cpp src/audio/audio_config.cpp src/audio/names.cpp src/audio/track.cpp)
-    target_link_libraries(sound_data_fuzz PRIVATE ts2formats project_warnings)
+    target_link_libraries(sound_data_fuzz PRIVATE ts2content ts2formats project_warnings)
     add_executable(ground_decal_fuzz fuzz/ground_decal_fuzz.cpp src/scene/ground_decal.cpp)
     target_link_libraries(ground_decal_fuzz PRIVATE ts2formats project_warnings)
     add_executable(download_index_fuzz fuzz/download_index_fuzz.cpp src/content/download_index.cpp)

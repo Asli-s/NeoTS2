@@ -154,6 +154,8 @@ struct LotCameraView {
     savedcamera::ViewState state;
     camera::Config rig;  // the camera file the view follows, for its zoom levels and orientations
     savedcamera::Angles angles;  // those saved to keys since the lot was opened
+    // Slot 0 is where the free camera is or was left, once it was used on the lot.
+    savedcamera::FreeViews free;
 };
 
 // Whether the lot holds the records a save writes, at the version the game writes or at the
@@ -208,13 +210,12 @@ struct LotSaveCounts {
 // is drawn at.
 cobject::Place standingScenePlace(const SimObject& sim, float floorHeight);
 
-// Where a Sim is in its scene record: at the origin while it is in an object's slot, whose bone
-// carries it, else where it stands (standingScenePlace) at the floor height `floorHeight` gives. A
-// staircase piece stands at its step's height instead.
+// Where a Sim is in its scene record: in a slot, how far from the slot's bone it is drawn, else where it
+// stands at `floorHeight`. A staircase piece stands at its step's height instead.
 cobject::Place simScenePlace(const SimObject& sim, const std::function<float(std::int32_t, float, float)>& floorHeight);
 
 // Puts into `package` the records NeoTS2 can build from the running lot: the simulator's state, the
-// object map, every object the lot was loaded with, and the live camera's view when one is given.
+// object map, every object the lot was loaded with, and the live and free cameras' views when given.
 // Every other resource stays as the lot was loaded with it, so saving a lot never loses what NeoTS2
 // does not fill yet. An object made since the lot loaded gets a record of its own, started from
 // one of its type (see addNewObjects).

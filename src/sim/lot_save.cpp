@@ -334,6 +334,37 @@ void rewriteLoadedRecords(SaveState& save, std::span<const std::int16_t> globals
     }
 }
 
+// Loading the lot takes the storey and walls from slot 0, even when the free camera wasn't used.
+void writeFreeCamera(SaveState& save, const LotCameraView& view) {
+    const std::uint32_t instance = savedcamera::instanceOf(savedcamera::kFreeCameraName);
+    for (dbpf::StoredResource& resource : save.package.resources) {
+        if (resource.key.type != savedcamera::kType || resource.key.instance != instance) {
+            continue;
+        }
+        if (const auto loaded = savedcamera::readRecord(bodyOf(resource)); loaded && loaded->kind == savedcamera::kFreeKind) {
+            auto filled = savedcamera::withFreeViews(*loaded, view.free);
+            if (filled.free[0]) {
+                filled.free[0]->storey = view.state.storey;
+                filled.free[0]->wallMode = view.state.wallMode;
+            }
+            if (auto bytes = savedcamera::writeRecord(filled); bytes != savedcamera::writeRecord(*loaded)) {
+                resource = dbpf::storeResource(resource.key, bytes);
+                ++save.counts.camera;
+            }
+        }
+        return;
+    }
+    if (!view.free[0]) {
+        return;
+    }
+    savedcamera::Record record;
+    record.kind = savedcamera::kFreeKind;
+    save.package.resources.push_back(dbpf::storeResource({savedcamera::kType, 0xFFFFFFFF, instance, 0},
+                                                         savedcamera::writeRecord(savedcamera::withFreeViews(record, view.free))));
+    save.package.dataOrder.push_back(save.package.resources.size() - 1);
+    ++save.counts.camera;
+}
+
 // Writes the object map, listing the objects that got a record. Needs `save.types`.
 void writeObjectMap(SaveState& save) {
     for (dbpf::StoredResource& resource : save.package.resources) {
@@ -597,6 +628,9 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
         save.templates = recordOfEachType(package, *save.types, save.typeByObject);
     }
     rewriteLoadedRecords(save, globals, tickRandomState, view, anyAnimation ? &*anyAnimation : nullptr);
+    if (view != nullptr) {
+        writeFreeCamera(save, *view);
+    }
     if (save.types) {
         addNewObjects(save);
         nameAwaitedClips(save);

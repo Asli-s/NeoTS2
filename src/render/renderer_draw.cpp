@@ -796,9 +796,9 @@ void SdlGpuRenderer::drawWaterMirrors(const Frame& f, const Draw* pool, const Dr
     seaReflected_ = false;
     // A neighborhood's pool-style sea (not in the original game) shows the water sheet's reflection.
     const bool hoodSea = gpu_ && gpu_->poolStyleSea;
-    seaFromWater_ = hoodSea && f.water && reflections_ && sea != nullptr && single_.sea != nullptr;
+    seaFromWater_ = hoodSea && f.water && openWaterReflects() && sea != nullptr && single_.sea != nullptr;
     seaReflected_ = seaFromWater_;
-    if (!hoodSea && reflections_ && seaReflections_ && sea != nullptr && single_.sea != nullptr && mirrorReady(seaReflection_, f.width, f.height)) {
+    if (!hoodSea && openWaterReflects() && seaReflections_ && sea != nullptr && single_.sea != nullptr && mirrorReady(seaReflection_, f.width, f.height)) {
         if (const auto area = seaMirrorArea(f, blended, f.width, f.height)) {
             drawMirror(f, {0, 0, 1, -(sea->instance->transform.m[11] + sea->primitive->low[2])}, 0, seaReflection_, Mirrored::Sea, *area);
         }
@@ -934,7 +934,7 @@ bool SdlGpuRenderer::reflectionReady(unsigned width, unsigned height) {
 // the sky.
 void SdlGpuRenderer::drawReflection(const Frame& f) {
     const MirrorTarget target{reflection_, reflectionDepth_, reflectionWidth_, reflectionHeight_};
-    if (reflections_) {
+    if (openWaterReflects()) {
         drawMirror(f, {0, 0, 1, -gpu_->waterLevel}, 0, target, Mirrored::Neighborhood, {-1, 1, -1, 1});
         return;
     }
@@ -1746,7 +1746,7 @@ void SdlGpuRenderer::drawWater(const Frame& f) {
     w.screen[1] = static_cast<float>(f.height);
     w.time = time_;
     // The game's water material without a reflection: the sky at this tint and strength, unrippled.
-    if (!reflections_) {
+    if (!openWaterReflects()) {
         w.tint[0] = 0.4f;
         w.tint[1] = 0.6f;
         w.tint[2] = 0.9f;

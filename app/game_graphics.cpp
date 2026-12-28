@@ -6,8 +6,36 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace app {
+
+namespace {
+
+constexpr std::string_view kReflections = "reflectionWithExtraViewer", kWaterReflections = "nhoodWaterReflection";
+constexpr std::string_view kWaitForScreen = "deviceVsynch", kSimInBackground = "simInBackground";
+
+} // namespace
+
+bool Game::sharedOption(std::string_view property, bool chosen) {
+    const auto [known, first] = panelChoices_.try_emplace(std::string(property), chosen);
+    if (first ? !cheats_.isSet(property) : known->second != chosen) {
+        known->second = chosen;
+        cheats_.set(property, chosen);
+    }
+    return cheats_.get(property);
+}
+
+void Game::applyTypedOptions() {
+    simInBackground_ = sharedOption(kSimInBackground, lotUi_.gameOptions().flag(std::string(kSimInBackground), false));
+    renderer_.setReflections(cheats_.get(kReflections));
+    renderer_.setWaterReflections(cheats_.get(kWaterReflections));
+    if (cheats_.get(kWaitForScreen) != waitForScreen_) {
+        applyFrameLimit();
+    }
+}
 
 // The keep-these-settings box counts down wherever it is open, and may put the settings back. A
 // held press on a list's scroll bar repeats.
@@ -106,7 +134,12 @@ void Game::applyFrameLimit() {
             refreshesPerFrame_ = static_cast<int>(whole);
         }
     }
-    renderer_.setWaitForScreen(frameLimit_ == Panel::kWaitForScreen || refreshesPerFrame_ > 0);
+    waitForScreen_ = sharedOption(kWaitForScreen, frameLimit_ == Panel::kWaitForScreen || refreshesPerFrame_ > 0);
+    if (!waitForScreen_ && refreshesPerFrame_ > 0) {
+        clockRate_ = std::max(1, static_cast<int>(std::lround(refreshRate_ / refreshesPerFrame_)));
+        refreshesPerFrame_ = 0;
+    }
+    renderer_.setWaitForScreen(waitForScreen_);
     // The system's count must be this screen's. It isn't on a second screen of another rate.
     const auto counted = ts2::platform::screenRefreshes();
     heldFrames_ = refreshesPerFrame_ > 1 && renderer_.capabilities().keptFrames && counted &&
@@ -190,9 +223,7 @@ std::uint64_t Game::frameTime(std::uint64_t clock) {
     if (clock <= lastFrame_) {
         return lastFrame_;
     }
-    const bool waitsForScreen = (frameLimit_ == app::GraphicsOptionsPanel::kWaitForScreen || refreshesPerFrame_ > 0) && backgroundDueNs_ == 0;
-    // A gap this long is a pause, not a frame.
-    constexpr std::uint64_t kLongestFrameNs = 250'000'000;
+    const bool waitsForScreen = waitForScreen_ && backgroundDueNs_ == 0;
     if (!waitsForScreen || refreshRate_ <= 0 || clock - lastFrame_ > kLongestFrameNs) {
         return clock;
     }
@@ -263,7 +294,8 @@ void Game::applyGraphicsOptions() {
     renderer_.setSoftSkinLight(options_.softSkinLight);
     renderer_.setSnowShimmer(options_.snowShimmer);
     renderer_.setShadowOptions({graphics.propOn("Shadows", "simShadows"), graphics.propOn("Shadows", "objectShadows"), graphics.propOn("Shadows", "guob")});
-    renderer_.setReflections(graphics.propOn("Reflection", "reflectionWithExtraViewer"));
+    renderer_.setReflections(sharedOption(kReflections, graphics.propOn("Reflection", kReflections)));
+    renderer_.setWaterReflections(sharedOption(kWaterReflections, graphics.propOn("Reflection", kWaterReflections)));
     const app::LotLightOptions light{graphics.propOn("Shadows", "heightMapShadows"), graphics.propOn("LightingQuality", "portalLighting"),
                                      realisticShadows_ && renderer_.capabilities().projectedShadows,
                                      lampShadows_ && renderer_.capabilities().projectedShadows && graphics.propOn("Shadows", "heightMapShadows")};

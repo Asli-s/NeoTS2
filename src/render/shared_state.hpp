@@ -84,6 +84,7 @@ public:
     }
     void setShadowOptions(const scene::objectshadow::Options& options) override { shadowOptions_ = options; }
     void setReflections(bool on) override { reflections_ = on; }
+    void setWaterReflections(bool on) override { waterReflections_ = on; }
     void setSeaReflections(bool on) override { seaReflections_ = on; }
     void setSpecularHighlights(bool on) override { specularHighlights_ = on; }
     void setHighlight(std::uint32_t object, float ambient) override {
@@ -225,6 +226,8 @@ protected:
     Shadows shadows_;
     scene::objectshadow::Options shadowOptions_;
     bool reflections_ = true;
+    bool waterReflections_ = true;
+    bool openWaterReflects() const { return reflections_ && waterReflections_; }
     bool seaReflections_ = true;
     bool specularHighlights_ = true;
     // This frame's pool caustics are drawn: its tile and shadow map are made (a renderer that draws

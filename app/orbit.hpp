@@ -639,7 +639,8 @@ inline void applyDrift(Orbit& orbit, const ts2::scene::HoodDrift::Step& step) {
 
 // The game's neighborhood camera, easing as the lot camera does with its own file's settings and
 // keeping its target inside the file's margins. It starts where the neighborhood was saved (or
-// over its middle at the rig's default zoom).
-void neighborhoodCamera(Orbit& orbit, const std::filesystem::path& install, const ts2::scene::NeighborhoodSceneStats& stats);
+// over its middle at the rig's default zoom). `user` is the save folder, whose camera files count too.
+void neighborhoodCamera(Orbit& orbit, const std::filesystem::path& install, const ts2::scene::NeighborhoodSceneStats& stats,
+                        const std::filesystem::path& user = {});
 
 } // namespace app

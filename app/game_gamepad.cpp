@@ -46,8 +46,11 @@ void Game::updateGamepad() {
     movePadPointer(focused ? padStick(pad.axis(pf::PadAxis::LeftX), pad.axis(pf::PadAxis::LeftY)) : std::array<float, 2>{}, seconds);
     orbit_.padScroll = focused ? padStick(pad.axis(pf::PadAxis::RightX), pad.axis(pf::PadAxis::RightY)) : std::array<float, 2>{};
     orbit_.padZoom = focused ? (padTrigger(pad.axis(pf::PadAxis::LeftTrigger)) - padTrigger(pad.axis(pf::PadAxis::RightTrigger))) * kPadZoomSpeed : 0;
-    if (inNeighborhood_ && hoodDrift_ && (orbit_.padScroll != std::array<float, 2>{} || orbit_.padZoom != 0)) {
-        hoodDrift_->interrupt();
+    if (inNeighborhood_ && (orbit_.padScroll != std::array<float, 2>{} || orbit_.padZoom != 0)) {
+        endHoodFlight();
+        if (hoodDrift_) {
+            hoodDrift_->interrupt();
+        }
     }
 }
 

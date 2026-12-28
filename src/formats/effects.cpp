@@ -610,18 +610,26 @@ std::optional<CrossFade> File::crossFade(std::string_view name) const {
         const auto index = static_cast<std::size_t>(c.index);
         if (c.type == static_cast<std::uint8_t>(BlockType::Camera) && index < cameras.size()) {
             holds = holds || (cameras[index].flags & CameraBlock::kHoldsView) != 0;
-        } else if (c.type == static_cast<std::uint8_t>(BlockType::Screen) && index < screens.size() && screens[index].mode == ScreenBlock::kHeldView &&
-                   c.timeScale > 0) {
-            // The game's last 4 seconds at most. A broken file's could cover the view for good.
-            constexpr float kLongest = 60;
-            const ScreenBlock& screen = screens[index];
-            const float length = screen.length / c.timeScale, delay = screen.delay / c.timeScale;
-            if (length > 0 && length <= kLongest && delay >= 0 && delay <= kLongest) {
-                fade = CrossFade{screen.strength, length, delay, (effect->flags & VisualEffect::kRealTime) != 0};
-            }
+        } else if (auto found = crossFade(*effect, c)) {
+            fade = std::move(found);
         }
     }
     return holds ? fade : std::nullopt;
+}
+
+std::optional<CrossFade> File::crossFade(const VisualEffect& effect, const Component& part) const {
+    if (part.type != static_cast<std::uint8_t>(BlockType::Screen) || part.index < 0 || static_cast<std::size_t>(part.index) >= screens.size() ||
+        screens[static_cast<std::size_t>(part.index)].mode != ScreenBlock::kHeldView || !(part.timeScale > 0)) {
+        return std::nullopt;
+    }
+    // The game's last 4 seconds at most. A broken file's could cover the view for good.
+    constexpr float kLongest = 60;
+    const ScreenBlock& screen = screens[static_cast<std::size_t>(part.index)];
+    const float length = screen.length / part.timeScale, delay = screen.delay / part.timeScale;
+    if (!(length > 0 && length <= kLongest && delay >= 0 && delay <= kLongest)) {
+        return std::nullopt;
+    }
+    return CrossFade{screen.strength, length, delay, (effect.flags & VisualEffect::kRealTime) != 0};
 }
 
 std::optional<std::array<float, 4>> ScreenBlock::at(double seconds) const {

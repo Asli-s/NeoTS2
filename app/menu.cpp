@@ -751,14 +751,16 @@ void Game::moveWorldTip(std::uint64_t now) {
 
 void Game::moveLotCamera(float dt) {
     if (freeCam_) {
-        freeCameraLook();
-        // The game's free camera checks its corners half a tile out, at half their height.
-        freeCam_->run(
-            dt,
-            [&](float x, float y, std::array<float, 4>& corners, unsigned& counter) {
-                return cameraHeight_.groundBelow(lot_, lotVisible_, lotPlace_, x, y, corners, counter, 0.5f, 0.5f);
-            },
-            keepNearLot(freeCam_->constraintWidth()));
+        if (!dialogHoldsFreeCamera()) {
+            freeCameraLook();
+            // The game's free camera checks its corners half a tile out, at half their height.
+            freeCam_->run(
+                dt,
+                [&](float x, float y, std::array<float, 4>& corners, unsigned& counter) {
+                    return cameraHeight_.groundBelow(lot_, lotVisible_, lotPlace_, x, y, corners, counter, 0.5f, 0.5f);
+                },
+                keepNearLot(freeCam_->constraintWidth()));
+        }
         lotView_.view.facing = freeCam_->facing();
     } else {
         puckCamera();
@@ -1596,9 +1598,11 @@ void Game::showLoadedNeighborhood() {
         updateFamilyScreen();
     } else if (loadingScreen_.isOpen() && !hoodShownNext_ && !createSim_ && !collegeMaking_.valid() && !hoodMaking_.valid() && collegesAfterLot_.empty()) {  // the build failed
         loadingScreen_.close(screen_);
+        hoodFromLot_ = false;
     }
-    // The lot still uses the neighborhood's scene, so this waits until the lot is freed.
-    if (!inLot_ && !loadingScene() && !loading(lotFreeing_)) {
+    // The lot still uses the neighborhood's scene, so this waits until the lot is freed. A flight over the
+    // neighborhood plays to its end first.
+    if (!inLot_ && !loadingScene() && !loading(lotFreeing_) && !hoodFlight_) {
         if (auto refreshed = finished(hoodRefreshing_, "neighborhood")) {
             showRefreshedNeighborhood(std::move(*refreshed));
         }
@@ -1719,9 +1723,14 @@ void Game::tickPanels(std::uint64_t now) {
 }
 
 void Game::moveHoodCamera(std::uint64_t now) {
+    if (hoodFlight_) {
+        return;
+    }
     if (freeCam_) {
-        freeCameraLook();
-        freeCam_->run(std::min(0.1f, static_cast<float>(now - lastFrame_) / 1e9f), hoodFreeGround(), hoodFreeBounds());
+        if (!dialogHoldsFreeCamera()) {
+            freeCameraLook();
+            freeCam_->run(std::min(0.1f, static_cast<float>(now - lastFrame_) / 1e9f), hoodFreeGround(), hoodFreeBounds());
+        }
     } else {
         // No drift, so pictures repeat.
         puckCamera();
@@ -1848,12 +1857,13 @@ void Game::run() {
             handleEvent(e);
         }
         updateGamepad();
+        applyTypedOptions();
         runShownSave();
         runShownBulldoze();
         finishCollege();
         finishNewNeighborhood();
         // A minimized game stops, unless Sim While Minimized is on.
-        if (running_ && pf::firstWindowMinimized() && !lotUi_.gameOptions().flag("simInBackground", false)) {
+        if (running_ && pf::firstWindowMinimized() && !simInBackground_) {
             pf::waitForEvent(kMinimizedWaitMs);
             continue;
         }

@@ -168,7 +168,7 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
         lotCasters_ = std::make_shared<app::LotCasters>(std::move(lots));
     }
     const bool lived = moveIn || std::ranges::find(hoodUi_.occupiedLots(), id) != hoodUi_.occupiedLots().end();
-    lotBuilding_ = std::async(std::launch::async, [assets = assets_, file, install = install_, footprint, hoodScene, terrainType, &renderer = renderer_,
+    lotBuilding_ = std::async(std::launch::async, [assets = assets_, file, install = install_, user = options_.user, footprint, hoodScene, terrainType, &renderer = renderer_,
                                                  lotViewOptions, casters = lotCasters_, createSim = createSim_.has_value(),
                                                  poolStylePonds = realisticPonds_, poolStyleSea = realisticSea_,
                                                  smoothLotSkirts = options_.smoothLotSkirts, realisticSky = realisticSky_,
@@ -229,8 +229,9 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
         if (auto rig = ts2::content::findCamera(install, "Live", user); rig && !rig->levels.empty()) {
             built.camera.maxDistance = rig->levels.front().distance;
             built.camera.minDistance = rig->levels.back().distance;
+            constexpr float kDefaultPivotHeight = 1.2f;
+            built.camera.pivotHeight = rig->param("pivotheightabovefloor", kDefaultPivotHeight);
             built.camera.rig = std::move(rig);
-            built.camera.pivotHeight = 1;  // LiveCamera.txt's pivotheightabovefloor
             built.camera.pitchBlend = built.camera.pitchBlendGoal = 0.15f;
             built.camera.zoomTo(built.camera.distance);
             built.camera.distanceGoal = built.camera.distance;
@@ -249,7 +250,17 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
                 built.view.view.level = built.view.top;
             }
         }
-        built.freeRig = ts2::content::findCamera(install, "CameraMan");
+        built.freeRig = ts2::content::findCamera(install, "CameraMan", user);
+        if (built.freeRig) {
+            if (const auto record = savedLotCamera(file, *built.freeRig)) {
+                // Slot 0 is only where the free camera was left.
+                for (std::size_t slot = 1; slot < ts2::savedcamera::kSlots; ++slot) {
+                    if (record->free[slot]) {
+                        built.savedFreeAngles[slot] = ts2::savedcamera::freeState(*record->free[slot]);
+                    }
+                }
+            }
+        }
         if (footprint) {
             ts2::scene::Scene skirt;
             ts2::scene::SkirtArea area;
@@ -462,10 +473,13 @@ void Game::takeLotView(LotBuilt& built) {
     aroundDressed_.known.emplace(ts2::scene::seasonNumber(built.season), std::move(built.dresses));
     lotAngles_ = {};
     lotFreeAngles_ = {};
-    liveAnglesNew_ = {};
+    liveAnglesNew_ = lotFreeAnglesNew_ = {};
     for (std::size_t slot = 1; slot < built.savedAngles.size(); ++slot) {
         if (built.savedAngles[slot]) {
             lotAngles_[static_cast<std::size_t>(LotCamera::Live)][slot] = app::loadedAngle(*built.savedAngles[slot], lotPlace_);
+        }
+        if (built.savedFreeAngles[slot]) {
+            lotFreeAngles_[slot] = app::loadedFreeAngle(*built.savedFreeAngles[slot], lotPlace_);
         }
     }
     streetShadow_ = built.streetShadow;
@@ -546,6 +560,7 @@ void Game::showLot(LotBuilt& built) {
     hoodUi_.hideAll(false);
     screen_.setVisible(hoodUi_.root(), false);
     hoodUi_.showOptions(false);
+    dropHoodFade();
     hoodUi_.showBin(app::NeighborhoodUi::Bin::None);
     hoodUi_.showTag(0, 0, 0);
     if (createSim_) {

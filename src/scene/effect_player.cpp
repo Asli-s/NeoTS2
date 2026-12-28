@@ -386,6 +386,20 @@ void PlayingEffect::update(float seconds) {
             player_->updateSplash(part, scaled);
         } else if (part.sound) {
             part.sound->update(scaled, part.parent.position);
+        } else if (part.shake) {
+            part.shake->update(scaled);
+            if (part.shake->running()) {
+                player_->viewShift_ = part.shake->shift();
+            }
+        } else if (part.camera) {
+            part.camera->update(scaled);
+        } else if (part.fade) {
+            // A fade's own length has the part's time scale in it already.
+            part.fadeSeconds += static_cast<double>(seconds);
+            part.fading = !part.fade->over(part.fadeSeconds);
+            if (part.fading) {
+                player_->heldStrength_ = std::max(player_->heldStrength_, part.fade->at(part.fadeSeconds));
+            }
         }
     }
 }
@@ -417,6 +431,13 @@ void EffectPart::start(bool prewarm) {
         sequence->start(prewarm);
     } else if (sound) {
         sound->start();
+    } else if (shake) {
+        shake->start();
+    } else if (camera) {
+        camera->start();
+    } else if (fade) {
+        fading = true;
+        fadeSeconds = 0;
     } else if (child) {
         child->start(prewarm);
     } else if (model) {
@@ -438,6 +459,12 @@ void EffectPart::stop(bool hard) {
         sequence->stop(hard);
     } else if (sound) {
         sound->stop(hard);
+    } else if (shake) {
+        shake->stop();
+    } else if (camera) {
+        camera->stop();
+    } else if (fade) {
+        fading = false;
     } else if (child) {
         child->stop(hard);
     } else if (model) {
@@ -463,6 +490,15 @@ bool EffectPart::running() const {
     if (sound) {
         return sound->running();
     }
+    if (shake) {
+        return shake->running();
+    }
+    if (camera) {
+        return camera->running();
+    }
+    if (fade) {
+        return fading;
+    }
     if (model) {
         return modelShown;
     }
@@ -483,6 +519,8 @@ void EffectPart::setPlace(const EmitterPlace& own, const EmitterPlace& parentPla
         meta->place(own, parentPlace);
     } else if (sequence) {
         sequence->place(own, parentPlace);
+    } else if (camera) {
+        camera->place(inside(parentPlace, own), parentPlace.rotation);
     } else if (child) {
         child->placeIn(own, parentPlace);
     } else if (model || decal || water || sound) {

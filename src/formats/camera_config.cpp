@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <sstream>
+#include <utility>
 
 namespace ts2::camera {
 
@@ -50,6 +51,8 @@ std::vector<Item> items(const std::string& line) {
     return out;
 }
 
+constexpr std::size_t kMostParams = 256;
+
 // Sets one field of every zoom level from a list, adding levels as needed.
 template <class F>
 void setLevels(Config& c, const std::vector<float>& values, F field) {
@@ -75,16 +78,23 @@ std::vector<Config> parse(std::string_view text) {
             continue;
         }
         const std::string& key = it[0].word;
-        if (key == "camera" && it.size() >= 3) {
+        // The type follows the name, or comes on a line of its own.
+        if (key == "camera" && it.size() >= 2) {
             Config& c = configs.emplace_back();
             c.name = it[1].word;
-            c.controller = it[2].word;
+            if (it.size() >= 3) {
+                c.controller = it[2].word;
+            }
             continue;
         }
         if (configs.empty()) {
             continue;
         }
         Config& c = configs.back();
+        if (key == "type" && it.size() >= 2) {
+            c.controller = it[1].word;
+            continue;
+        }
         // The lists after the key, in order.
         std::vector<const std::vector<float>*> lists;
         for (const auto& item : it) {
@@ -99,6 +109,7 @@ std::vector<Config> parse(std::string_view text) {
             if (lists.size() > 2) setLevels(c, *lists[2], [](ZoomLevel& l) -> float& { return l.nearClip; });
             if (lists.size() > 3) setLevels(c, *lists[3], [](ZoomLevel& l) -> float& { return l.farClip; });
             if (lists.size() > 4) setLevels(c, *lists[4], [](ZoomLevel& l) -> float& { return l.pitchMin; });
+            c.pitchStated = c.pitchStated || lists.size() > 4;
             if (lists.size() > 5) setLevels(c, *lists[5], [](ZoomLevel& l) -> float& { return l.pitchMax; });
         } else if (key == "fov" && !lists.empty()) {
             setLevels(c, *lists[0], [](ZoomLevel& l) -> float& { return l.fov; });
@@ -110,6 +121,7 @@ std::vector<Config> parse(std::string_view text) {
             setLevels(c, *lists[0], [](ZoomLevel& l) -> float& { return l.nearClip; });
             setLevels(c, *lists[1], [](ZoomLevel& l) -> float& { return l.farClip; });
         } else if (key == "pitch" && lists.size() >= 2) {
+            c.pitchStated = true;
             setLevels(c, *lists[0], [](ZoomLevel& l) -> float& { return l.pitchMin; });
             setLevels(c, *lists[1], [](ZoomLevel& l) -> float& { return l.pitchMax; });
         } else if (key == "setparam" && it.size() >= 3 && !it[1].isList && !it[2].isList) {
@@ -117,7 +129,6 @@ std::vector<Config> parse(std::string_view text) {
             std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
             const float value = std::strtof(it[2].word.c_str(), nullptr);
             // The files' values are small numbers. A wilder one, or more names than any camera has, is left out.
-            constexpr std::size_t kMostParams = 256;
             if (std::isfinite(value) && std::abs(value) <= 1e6f && (c.params.size() < kMostParams || c.params.contains(name))) {
                 c.params[name] = value;
             }
@@ -144,6 +155,100 @@ std::vector<Config> parse(std::string_view text) {
         }
     }
     return configs;
+}
+
+namespace {
+
+constexpr float kFarthest = 1e6f;
+
+bool usableFov(float fov) {
+    return fov > 0 && fov < 180;
+}
+
+bool usableClip(float nearClip, float farClip) {
+    return nearClip > 0 && farClip > nearClip && farClip <= kFarthest;
+}
+
+// 0 when the distances don't go from far to near.
+std::size_t zoomCount(const Config& c) {
+    constexpr std::size_t kMostLevels = 64;
+    std::size_t count = 0;
+    while (count < c.levels.size() && c.levels[count].distance > 0 && c.levels[count].distance <= kFarthest &&
+           (count == 0 || c.levels[count].distance <= c.levels[count - 1].distance)) {
+        ++count;
+    }
+    const bool broken = std::any_of(c.levels.begin() + static_cast<std::ptrdiff_t>(count), c.levels.end(), [](const ZoomLevel& l) { return l.distance != 0; });
+    return broken || count > kMostLevels ? 0 : count;
+}
+
+void mergeLevels(Config& camera, const Config& later) {
+    const auto all = [](const std::vector<ZoomLevel>& levels, auto usable) { return !levels.empty() && std::all_of(levels.begin(), levels.end(), usable); };
+    const auto fov = [](const ZoomLevel& l) { return usableFov(l.fov); };
+    const auto clip = [](const ZoomLevel& l) { return usableClip(l.nearClip, l.farClip); };
+    // Straight up or down, the view would have no way up.
+    const auto pitch = [](const ZoomLevel& l) { return std::abs(l.pitchMin) < 90 && std::abs(l.pitchMax) < 90; };
+    const std::size_t count = zoomCount(later);
+    if (count == 0) {
+        // The free camera lists fields of view without distances.
+        const auto noDistance = [](const ZoomLevel& l) { return l.distance == 0; };
+        if (all(camera.levels, noDistance) == !camera.levels.empty() && all(later.levels, noDistance) && all(later.levels, fov)) {
+            camera.levels = later.levels;
+        }
+        return;
+    }
+    std::vector<ZoomLevel> levels(later.levels.begin(), later.levels.begin() + static_cast<std::ptrdiff_t>(count));
+    const bool ownFov = all(levels, fov), ownClip = all(levels, clip), ownPitch = later.pitchStated && all(levels, pitch);
+    if (camera.levels.empty() && (!ownFov || !ownClip)) {
+        return;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        const ZoomLevel before = camera.levels.empty() ? ZoomLevel{} : camera.levels[std::min(i, camera.levels.size() - 1)];
+        ZoomLevel& level = levels[i];
+        if (!ownFov) {
+            level.fov = before.fov;
+        }
+        if (!ownClip) {
+            level.nearClip = before.nearClip;
+            level.farClip = before.farClip;
+        }
+        if (!ownPitch) {
+            level.pitchMin = before.pitchMin;
+            level.pitchMax = before.pitchMax;
+        }
+    }
+    camera.levels = std::move(levels);
+    camera.defaultZoom = later.defaultZoom;
+}
+
+} // namespace
+
+bool isNamed(const Config& config, std::string_view name) {
+    return std::equal(config.name.begin(), config.name.end(), name.begin(), name.end(),
+                      [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); });
+}
+
+void merge(Config& camera, const Config& later) {
+    mergeLevels(camera, later);
+    constexpr std::size_t kMostOrientations = 64;
+    if (!later.orientations.empty() && later.orientations.size() <= kMostOrientations &&
+        std::all_of(later.orientations.begin(), later.orientations.end(), [](float yaw) { return std::isfinite(yaw); })) {
+        camera.orientations = later.orientations;
+        camera.defaultOrientation = later.defaultOrientation;
+    }
+    if (later.clip && usableClip((*later.clip)[0], (*later.clip)[1])) {
+        camera.clip = later.clip;
+    }
+    if (later.fov && usableFov(*later.fov)) {
+        camera.fov = later.fov;
+    }
+    if (later.constrain) {
+        camera.constrain = later.constrain;
+    }
+    for (const auto& [name, value] : later.params) {
+        if (camera.params.size() < kMostParams || camera.params.contains(name)) {
+            camera.params[name] = value;
+        }
+    }
 }
 
 namespace {

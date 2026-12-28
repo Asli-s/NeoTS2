@@ -84,7 +84,7 @@ void Game::moveCreateSimCamera(float milliseconds) {
         if (where.state == State::Here) {
             auto known = create.cameras.find(create.asked->camera);
             if (known == create.cameras.end()) {
-                known = create.cameras.emplace(create.asked->camera, ts2::content::findCamera(install_, create.asked->camera)).first;
+                known = create.cameras.emplace(create.asked->camera, ts2::content::findCamera(install_, create.asked->camera, options_.user)).first;
             }
             if (!known->second || !create.camera.go(*known->second, where.place.position, where.place.rotation)) {
                 ts2::diag::warnOnce("Create a Sim: the camera " + create.asked->camera + " is missing or broken");

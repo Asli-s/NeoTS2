@@ -22,6 +22,7 @@ constexpr std::uint32_t kType = 0xEC44BDDC;
 constexpr std::size_t kSlots = 7;
 constexpr std::uint8_t kOrbitKind = 4;
 constexpr std::uint8_t kFreeKind = 1;
+constexpr std::string_view kFreeCameraName = "CameraMan";
 
 // The instance a camera's views are filed under: the low 16 bits of the hash of its name in lower
 // case, spelled as the camera files spell it ("Live", "Build", "Neighborhood").
@@ -57,10 +58,11 @@ struct OrbitView {
 // A view of the free camera, 40 bytes.
 struct FreeView {
     std::array<std::uint32_t, 3> position{};
-    std::array<std::uint32_t, 4> rotation{};  // a quaternion
-    std::uint32_t value = 0;  // not known yet
-    std::int32_t value1 = 0;  // not known yet
-    std::int32_t value2 = 0;  // not known yet
+    // A quaternion, x, y, z, w. The view looks along +y turned by it.
+    std::array<std::uint32_t, 4> rotation{};
+    std::uint32_t fovStep = 0;  // a float: which of the camera file's fields of view, from 0
+    std::int32_t storey = 0;
+    std::int32_t wallMode = 0;
 };
 
 struct Record {
@@ -111,5 +113,26 @@ std::optional<ViewState> savedView(const Record& record, const camera::Config& r
 // to the other, either way: the target's x and y trade places, and the yaw is mirrored to match,
 // kept from 0 to 2 pi.
 ViewState swappedAxes(ViewState state);
+
+// In the game's lot coordinates.
+struct FreeState {
+    std::array<float, 3> position{};
+    std::array<float, 4> turn{0, 0, 0, 1};
+    int fovStep = 0;
+    std::int32_t storey = -1, wallMode = -1;
+};
+
+FreeView freeView(const FreeState& state);
+
+// Empty for a view no camera could have.
+std::optional<FreeState> freeState(const FreeView& view);
+
+// From the game's lot coordinates to the lot scene's, or back.
+FreeState swappedAxes(const FreeState& state);
+
+using FreeViews = std::array<std::optional<FreeView>, kSlots>;
+
+// Slots empty in `views` keep the record's view.
+Record withFreeViews(const Record& record, const FreeViews& views);
 
 } // namespace ts2::savedcamera

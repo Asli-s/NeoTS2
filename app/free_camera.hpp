@@ -2,7 +2,9 @@
 
 #include "orbit.hpp"
 
+#include "formats/saved_camera.hpp"
 #include "platform/platform.hpp"
+#include "scene/scene.hpp"
 
 #include <algorithm>
 #include <array>
@@ -155,6 +157,16 @@ public:
         pitch_ = std::asin(std::clamp(f[2], -1.0f, 1.0f));
     }
 
+    void finishMove() {
+        move = {0, 0, 0};
+        mouseLeft_ = {0, 0};
+        at_ = goal_;
+        turnNow_ = turnGoal_;
+        previous_.reset();
+    }
+
+    bool held = false;
+
     // Runs `dt` seconds in steps 120 times a second, as the lot camera does. `ground` gives the world
     // height of the ground or roof under a world position, sampling the next corner (see
     // CameraHeight::groundBelow), and `keepInside` keeps a goal near the lot.
@@ -232,7 +244,9 @@ private:
         constexpr float kDegrees = kPi / 180;
         const auto& closest = orbit.rig->levels.back();
         const Vec3 eye = toLot(from);
-        const float down = std::clamp(-pitch / kDegrees, closest.pitchMin, closest.pitchMax);
+        // A player's camera file may give the two pitches the other way round.
+        const auto [lowest, highest] = std::minmax(closest.pitchMin, closest.pitchMax);
+        const float down = std::clamp(-pitch / kDegrees, lowest, highest);
         const float sine = std::sin(down * kDegrees);
         const float distance = std::clamp(sine > 0 ? (eye[2] - orbit.pivotHeight) / sine : orbit.maxDistance, orbit.minDistance, orbit.maxDistance);
         const Vec3 eyePlusLook = toLot({from[0] + lookWorld[0], from[1] + lookWorld[1], from[2] + lookWorld[2]});
@@ -387,5 +401,36 @@ private:
         goal_[2] = std::clamp(goal_[2], underGoal + minHeight_, underGoal + maxHeight_);
     }
 };
+
+// `angle` is in radians.
+inline Quat turnedAboutUp(const Quat& turn, float angle) {
+    const float c = std::cos(angle / 2), s = std::sin(angle / 2);
+    const auto [w, x, y, z] = turn;
+    return {c * w - s * z, c * x - s * y, c * y + s * x, c * z + s * w};
+}
+
+// In the game's lot coordinates. `place` is where the lot stands in its neighborhood.
+inline ts2::savedcamera::FreeState savedFreeAngle(const FreeCamera::Angle& angle, const ts2::scene::Transform& place) {
+    ts2::savedcamera::FreeState state;
+    state.position = {angle.at[0], angle.at[1], angle.at[2]};
+    place.rigidInverse().apply(state.position.data(), true);
+    const auto [w, x, y, z] = turnedAboutUp(angle.turn, -std::atan2(place.m[4], place.m[0]));
+    state.turn = {x, y, z, w};
+    state.fovStep = static_cast<int>(angle.fovIndex);
+    state.storey = angle.storey;
+    state.wallMode = angle.wallMode;
+    return ts2::savedcamera::swappedAxes(state);
+}
+
+inline FreeCamera::Angle loadedFreeAngle(const ts2::savedcamera::FreeState& saved, const ts2::scene::Transform& place) {
+    auto state = ts2::savedcamera::swappedAxes(saved);
+    place.apply(state.position.data(), true);
+    const auto [x, y, z, w] = state.turn;
+    return {{state.position[0], state.position[1], state.position[2]},
+            turnedAboutUp({w, x, y, z}, std::atan2(place.m[4], place.m[0])),
+            static_cast<std::size_t>(std::max(state.fovStep, 0)),
+            state.storey,
+            state.wallMode};
+}
 
 } // namespace app

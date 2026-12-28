@@ -119,9 +119,9 @@ std::optional<Record> readRecord(std::span<const std::uint8_t> data) {
                 FreeView v;
                 readAll(r, v.position);
                 readAll(r, v.rotation);
-                v.value = r.u32();
-                v.value1 = r.i32();
-                v.value2 = r.i32();
+                v.fovStep = r.u32();
+                v.storey = r.i32();
+                v.wallMode = r.i32();
                 record.free[slot] = v;
             }
         }
@@ -163,9 +163,9 @@ std::vector<std::uint8_t> writeRecord(const Record& record) {
             }
             putAll(out, view->position);
             putAll(out, view->rotation);
-            putU32(out, view->value);
-            putI32(out, view->value1);
-            putI32(out, view->value2);
+            putU32(out, view->fovStep);
+            putI32(out, view->storey);
+            putI32(out, view->wallMode);
         }
     }
     return out;
@@ -232,6 +232,74 @@ ViewState swappedAxes(ViewState state) {
     }
     state.yaw = yaw;
     return state;
+}
+
+FreeView freeView(const FreeState& state) {
+    FreeView view;
+    for (std::size_t k = 0; k < view.position.size(); ++k) {
+        view.position[k] = std::bit_cast<std::uint32_t>(state.position[k]);
+    }
+    for (std::size_t k = 0; k < view.rotation.size(); ++k) {
+        view.rotation[k] = std::bit_cast<std::uint32_t>(state.turn[k]);
+    }
+    view.fovStep = std::bit_cast<std::uint32_t>(static_cast<float>(state.fovStep));
+    view.storey = state.storey;
+    view.wallMode = state.wallMode;
+    return view;
+}
+
+std::optional<FreeState> freeState(const FreeView& view) {
+    constexpr float kFarthest = 10000, kMostSteps = 1000;
+    FreeState state;
+    for (std::size_t k = 0; k < state.position.size(); ++k) {
+        state.position[k] = std::bit_cast<float>(view.position[k]);
+        if (!(std::abs(state.position[k]) <= kFarthest)) {
+            return std::nullopt;
+        }
+    }
+    float length = 0;
+    for (std::size_t k = 0; k < state.turn.size(); ++k) {
+        state.turn[k] = std::bit_cast<float>(view.rotation[k]);
+        length += state.turn[k] * state.turn[k];
+    }
+    length = std::sqrt(length);
+    if (!std::isfinite(length) || length < 0.001f) {
+        return std::nullopt;
+    }
+    for (float& part : state.turn) {
+        part /= length;
+    }
+    const float step = std::bit_cast<float>(view.fovStep);
+    if (!(step >= 0 && step < kMostSteps)) {
+        return std::nullopt;
+    }
+    state.fovStep = static_cast<int>(step);
+    state.storey = view.storey;
+    state.wallMode = view.wallMode;
+    return state;
+}
+
+FreeState swappedAxes(const FreeState& state) {
+    FreeState swapped = state;
+    std::swap(swapped.position[0], swapped.position[1]);
+    // The turn mirrored left to right, then a quarter turn clockwise about the up axis.
+    constexpr float kHalf = std::numbers::sqrt2_v<float> / 2;
+    const auto [x, y, z, w] = state.turn;
+    swapped.turn = {kHalf * (x - y), -kHalf * (x + y), -kHalf * (z + w), kHalf * (w - z)};
+    return swapped;
+}
+
+Record withFreeViews(const Record& record, const FreeViews& views) {
+    if (record.kind != kFreeKind) {
+        return record;
+    }
+    Record filled = record;
+    for (std::size_t slot = 0; slot < kSlots; ++slot) {
+        if (views[slot]) {
+            filled.free[slot] = views[slot];
+        }
+    }
+    return filled;
 }
 
 } // namespace ts2::savedcamera

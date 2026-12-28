@@ -8,6 +8,7 @@
 #include "test_support.hpp"
 
 #include "../app/camera_height.hpp"
+#include "../app/free_camera.hpp"
 #include "../app/object_materials.hpp"
 #include "scene/cas_picture.hpp"
 #include "scene/censor.hpp"
@@ -7314,6 +7315,40 @@ void unusedPointsAreDropped() {
     CHECK(!ts2::scene::dropUnusedPoints(skinned));
 }
 
+void freeCameraFinishesItsMove() {
+    app::FreeCamera camera(ts2::camera::Config{});
+    app::FreeCamera::Angle angle;
+    angle.at = {10, 20, 30};
+    angle.turn = {0.8f, 0, 0, 0.6f};
+    camera.key(ts2::platform::Key::W, true);
+    camera.returnTo(angle);
+    CHECK(camera.angle().at != angle.at);
+    camera.finishMove();
+    CHECK(camera.angle().at == angle.at && camera.angle().turn == angle.turn);
+    CHECK(camera.move == (app::Vec3{0, 0, 0}) && camera.camera().eye == angle.at);
+}
+
+void freeCameraAnglesInLotCoordinates() {
+    const auto place = ts2::scene::Transform::at(100, 200, 5, 0.7f);
+    const auto quarter = app::turnedAboutUp({1, 0, 0, 0}, -std::numbers::pi_v<float> / 2);
+    float at[3] = {3, 4, 2};
+    place.apply(at, true);
+    app::FreeCamera::Angle angle{{at[0], at[1], at[2]}, app::turnedAboutUp(quarter, 0.7f), 5, 1, 2};
+    const auto saved = app::savedFreeAngle(angle, place);
+    CHECK(std::abs(saved.position[0] - 4) < 1e-4f && std::abs(saved.position[1] - 3) < 1e-4f && std::abs(saved.position[2] - 2) < 1e-4f);
+    CHECK(std::abs(std::abs(saved.turn[3]) - 1) < 1e-5f);
+    CHECK(saved.fovStep == 5 && saved.storey == 1 && saved.wallMode == 2);
+
+    angle.turn = app::turnedAboutUp({0.9f, -0.435889894f, 0, 0}, 2.1f);
+    const auto back = app::loadedFreeAngle(app::savedFreeAngle(angle, place), place);
+    float alike = 0;
+    for (std::size_t k = 0; k < 4; ++k) {
+        alike += back.turn[k] * angle.turn[k];
+    }
+    CHECK(std::abs(std::abs(alike) - 1) < 1e-5f);
+    CHECK(std::abs(back.at[0] - at[0]) < 1e-3f && std::abs(back.at[1] - at[1]) < 1e-3f && back.fovIndex == 5 && back.storey == 1);
+}
+
 void cameraFindsRaisedGround() {
     ts2::scene::Scene scene;
     ts2::scene::Primitive ground;
@@ -7341,6 +7376,10 @@ void cameraFindsRaisedGround() {
     height.surfacesChanged();
     CHECK(std::abs(at(3.2f, 15.7f) - 5) < 0.001f);
     CHECK(std::abs(at(15.7f, 3.2f) - 5) < 0.001f);
+    scene.meshes[0].primitives[0].positions = {-700, -700, 7, 700, -700, 7, 700, 700, 7, -700, 700, 7};
+    height.surfacesChanged();
+    CHECK(std::abs(at(3.2f, 15.7f) - 7) < 0.001f);
+    CHECK(std::abs(at(-650, 640) - 7) < 0.001f);
 }
 
 // A scene's images used by its instances, through their materials or as light maps, and no others.
@@ -7739,5 +7778,7 @@ std::vector<Test> sceneTests() {
         {"pet overlays join where they meet", petOverlaysJoinWhereTheyMeet},
         {"a scene finds the images its instances draw with", usedImagesAreFound},
         {"the lot camera finds ground raised in Build mode", cameraFindsRaisedGround},
+        {"the free camera finishes its move at once", freeCameraFinishesItsMove},
+        {"free camera angles are saved in the lot's coordinates", freeCameraAnglesInLotCoordinates},
     };
 }

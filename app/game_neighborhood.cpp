@@ -200,8 +200,8 @@ std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::pat
         b.stats = app::buildNeighborhood(builder, install, hoodPackage, effects, seed, &b.times, imposters);
         app::addPlumbobs(builder, effects, folder, b.stats, b.plumbobs);
         b.scene = std::move(builder.scene());
-        app::neighborhoodCamera(b.camera, install, b.stats);
-        b.freeRig = ts2::content::findCamera(install, "CameraManNH");
+        app::neighborhoodCamera(b.camera, install, b.stats, user);
+        b.freeRig = ts2::content::findCamera(install, "CameraManNH", user);
         b.realisticSea = poolStyleSea;
         b.realisticPonds = poolStylePonds;
         if (const auto* file = effects.all()) {
@@ -231,6 +231,8 @@ std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::pat
 
 void Game::showNeighborhood(Built built) {
     // The effects player reads the last neighborhood's effects file, so it goes first.
+    endHoodFlight();
+    dropHoodFade();
     hoodEffectPlayer_.reset();
     freeImposterBaker();
     forgetDecorating();
@@ -308,26 +310,6 @@ void Game::showNeighborhood(Built built) {
     screen_.setVisible(menu_, false);
     screen_.setVisible(preview_, false);
     screen_.setModal(-1);
-    // The Welcome dialog is modal, so it opens after the chooser lets go of the mouse. University's
-    // waits until a college is open, and Bon Voyage has none.
-    constexpr std::uint32_t kUniversityPack = 1, kBonVoyagePack = 10;
-    constexpr std::int32_t kCollegeType = 2;
-    if (hood_.welcomePack != 0) {
-        packJustInstalled_ = hood_.welcomePack;
-    }
-    std::uint32_t welcomePack = std::exchange(packJustInstalled_, 0);
-    if (welcomePack == kUniversityPack && hoodType != kCollegeType) {
-        packJustInstalled_ = welcomePack;
-        welcomePack = 0;
-    }
-    if (welcomePack == kBonVoyagePack) {
-        welcomePack = 0;
-    }
-    if (hood_.storyAlbum) {
-        storyAlbum_.open(screen_, uiWidth_, uiHeight_, openName_, std::move(*hood_.storyAlbum));
-        hoodUi_.setStoryOpen(true);
-    }
-    welcome_.open(screen_, uiWidth_, uiHeight_, welcomePack);
     dropVideos();
     if (options_.bin == "chooser") {
         showChooser();
@@ -341,6 +323,9 @@ void Game::showNeighborhood(Built built) {
         audio_->enterMusic(ts2::audio::Music::Neighborhood);
     }
     startImposterBaker(hoodHighImposters());
+    if (std::exchange(hoodFromLot_, false) || !startHoodFlight()) {
+        openFirstVisitWindows();
+    }
     if (options_.createSim) {
         enterCreateSim();
     } else if (options_.lot > 0) {
@@ -360,6 +345,39 @@ void Game::showNeighborhood(Built built) {
         } else if (hoodUi_.clickable(id)) {
             showLotCard(id);
         }
+    }
+}
+
+// University's Welcome dialog waits until a college is open, and Bon Voyage has none.
+void Game::openFirstVisitWindows() {
+    constexpr std::uint32_t kUniversityPack = 1, kBonVoyagePack = 10;
+    constexpr std::int32_t kCollegeType = 2;
+    if (hood_.welcomePack != 0) {
+        packJustInstalled_ = hood_.welcomePack;
+    }
+    std::uint32_t welcomePack = std::exchange(packJustInstalled_, 0);
+    if (welcomePack == kUniversityPack && hoodUi_.hoodType() != kCollegeType) {
+        packJustInstalled_ = welcomePack;
+        welcomePack = 0;
+    }
+    if (welcomePack == kBonVoyagePack) {
+        welcomePack = 0;
+    }
+    hoodUi_.hideAll(true);
+    welcome_.open(screen_, uiWidth_, uiHeight_, welcomePack);
+    if (!welcome_.isOpen()) {
+        openFirstStoryAlbum();
+    }
+}
+
+void Game::openFirstStoryAlbum() {
+    if (auto pages = std::exchange(hood_.storyAlbum, std::nullopt)) {
+        storyAlbum_.open(screen_, uiWidth_, uiHeight_, openName_, std::move(*pages));
+    }
+    if (storyAlbum_.isOpen()) {
+        hoodUi_.setStoryOpen(true);
+    } else if (!chooserOpen()) {
+        hoodUi_.hideAll(false);
     }
 }
 
@@ -1100,6 +1118,8 @@ void Game::showRefreshedNeighborhood(Built built) {
     movingOutPopup_.close(screen_);
     movingHousePopup_.close(screen_);
     moveHouseOver_ = {};
+    endHoodFlight();
+    dropHoodFade();
     hoodEffectPlayer_.reset();
     freeImposterBaker();
     const bool atNight = hood_.times.atNight;

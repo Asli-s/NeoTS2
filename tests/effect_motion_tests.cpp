@@ -3,6 +3,7 @@
 #include "scene/effect_collision.hpp"
 #include "scene/effect_motion.hpp"
 #include "scene/effect_player.hpp"
+#include "scene/hood_flight.hpp"
 #include "scene/effect_terrain.hpp"
 #include "scene/scene.hpp"
 #include "scene/model_particles.hpp"

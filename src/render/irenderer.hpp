@@ -387,6 +387,8 @@ public:
     virtual void setShadowOptions(const scene::objectshadow::Options& options) = 0;
     // Whether mirrors and water show reflections (the game's reflectionWithExtraViewer). On by default.
     virtual void setReflections(bool on) = 0;
+    // The same for the neighborhood water and a beach sea alone (nhoodWaterReflection). On by default.
+    virtual void setWaterReflections(bool on) = 0;
     // How many samples each pixel of the main view takes to smooth the edges of what is drawn: 1, 2, 4 or
     // 8. The next frame draws with it.
     virtual void setSmoothEdges(int samples) { (void)samples; }

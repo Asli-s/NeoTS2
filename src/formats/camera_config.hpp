@@ -33,6 +33,8 @@ struct Config {
     std::optional<std::array<float, 4>> constrain;
     // The camera's named settings (`setparam <name> <value>`), by name in lower case.
     std::map<std::string, float> params;
+    // As 0 is a pitch too.
+    bool pitchStated = false;
     // A named setting, or `otherwise` when the file doesn't set it.
     float param(const std::string& key, float otherwise) const {
         const auto it = params.find(key);
@@ -42,6 +44,11 @@ struct Config {
 
 // Reads the `camera` blocks of one camera file (the syntax is described in cameras.txt).
 std::vector<Config> parse(std::string_view text);
+
+// Ignores case, as the game does.
+bool isNamed(const Config& config, std::string_view name);
+// Only what `later` states changes, without values no camera could work with.
+void merge(Config& camera, const Config& later);
 
 // The pitch, in degrees, at a distance: the game blends the pitches of the two zoom levels around
 // it by distance, holding the end values beyond the first and last levels. `blend` (0 to 1) goes

@@ -7343,6 +7343,101 @@ void savingALotKeepsWhatItDoesNotFill() {
     CHECK(package.resources[3].bytes == other);
 }
 
+void savesWriteTheFreeCamera() {
+    namespace saved = ts2::savedcamera;
+    ts2::sim::World world;
+    const std::array<std::int16_t, ts2::simi::kGlobalCount> globals{};
+    const std::uint32_t instance = saved::instanceOf(saved::kFreeCameraName);
+    CHECK(instance == 0x5129);
+    const auto record = [&](const ts2::dbpf::PackageImage& package) -> std::optional<saved::Record> {
+        for (const auto& r : package.resources) {
+            if (r.key.type == saved::kType && r.key.instance == instance) {
+                return saved::readRecord(ts2::sim::lot_save_detail::bodyOf(r));
+            }
+        }
+        return std::nullopt;
+    };
+    saved::FreeState state;
+    state.position = {1, 2, 3};
+    ts2::sim::LotCameraView view;
+
+    ts2::dbpf::PackageImage bare;
+    ts2::sim::fillLotPackage(bare, world, globals, 0, {}, &view);
+    CHECK(!record(bare));
+
+    saved::Record loaded;
+    loaded.kind = saved::kFreeKind;
+    loaded.free[0] = loaded.free[2] = saved::freeView(state);
+    ts2::dbpf::PackageImage package;
+    package.resources = {ts2::dbpf::storeResource({saved::kType, 0xFFFFFFFF, instance, 0}, saved::writeRecord(loaded))};
+    package.dataOrder = {0};
+    const std::vector<std::uint8_t> bytes = package.resources[0].bytes;
+    ts2::sim::fillLotPackage(package, world, globals, 0, {}, &view);
+    CHECK(package.resources[0].bytes == bytes);
+    view.state.storey = 1;
+    view.state.wallMode = 2;
+    CHECK(ts2::sim::fillLotPackage(package, world, globals, 0, {}, &view).camera == 1);
+    const auto shown = record(package);
+    CHECK(shown && shown->free[0]->storey == 1 && shown->free[0]->wallMode == 2 && shown->free[0]->position == loaded.free[0]->position);
+    CHECK(shown && shown->free[2]->storey == -1);
+
+    state.position = {4, 5, 6};
+    view.free[0] = view.free[1] = saved::freeView(state);
+    CHECK(ts2::sim::fillLotPackage(package, world, globals, 0, {}, &view).camera == 1);
+    const auto written = record(package);
+    CHECK(written && written->free[0]->position == view.free[0]->position && written->free[1]);
+    CHECK(written && written->free[2] && written->free[2]->position == loaded.free[2]->position && !written->free[3]);
+
+    CHECK(ts2::sim::fillLotPackage(bare, world, globals, 0, {}, &view).camera == 1);
+    const auto added = record(bare);
+    CHECK(added && added->kind == saved::kFreeKind && added->free[1] && !added->free[2]);
+    CHECK(bare.dataOrder.size() == bare.resources.size());
+}
+
+void savesWriteHowTheLotIsLeft() {
+    using namespace ts2::lotrecords;
+    ts2::dbpf::PackageImage package;
+    const auto record = [&] { return readViewRecord(ts2::sim::lot_save_detail::bodyOf(package.resources.at(0))); };
+    const ViewRecord first{true, 1, 3}, second{false, -1, 0};
+    ts2::sim::putViewRecord(package, first);
+    CHECK(package.resources.size() == 1 && package.dataOrder.size() == 1 && record() == first);
+    CHECK((package.resources[0].key == ts2::dbpf::ResourceKey{kViewRecordType, 0xFFFFFFFF, 2, 0}));
+    ts2::sim::putViewRecord(package, second);
+    CHECK(package.resources.size() == 1 && package.dataOrder.size() == 1 && record() == second);
+}
+
+void savesWriteTheNeighborhoodCamera() {
+    namespace saved = ts2::savedcamera;
+    ts2::camera::Config rig;
+    rig.name = "Neighborhood";
+    rig.levels = {{800, 45, 1, 2000, 30, 30}, {400, 45, 1, 2000, 30, 30}};
+    saved::ViewState state;
+    state.target = {10, 20, 30};
+    state.distance = state.zoomingTo = 400;
+    state.yaw = 1.5f;
+    state.pitchBlend = 0.5f;
+    ts2::dbpf::PackageImage hood;
+    const auto bytes = [&] { return ts2::sim::lot_save_detail::bodyOf(hood.resources.at(0)); };
+    CHECK(ts2::sim::putNeighborhoodCamera(hood, rig, state));
+    CHECK(hood.resources.size() == 1 && hood.dataOrder.size() == 1 && hood.resources[0].key.instance == 0x262A);
+    const auto shown = ts2::nhood::parseSavedCamera(bytes());
+    CHECK(shown && shown->distance == 400 && shown->yaw == 1.5f && shown->pitchBlend == 0.5f && shown->target[1] == 20);
+    CHECK(!ts2::sim::putNeighborhoodCamera(hood, rig, state));
+
+    auto record = *saved::readRecord(bytes());
+    record.orbit[3] = record.orbit[0];
+    hood.resources[0] = ts2::dbpf::storeResource(hood.resources[0].key, saved::writeRecord(record));
+    state.distance = state.zoomingTo = 800;
+    CHECK(ts2::sim::putNeighborhoodCamera(hood, rig, state));
+    const auto after = saved::readRecord(bytes());
+    CHECK(after && after->orbit[3] && after->orbit[3]->distance == record.orbit[3]->distance);
+    CHECK(after && after->orbit[0]->distance == std::bit_cast<std::uint32_t>(800.0f) && after->orbit[0]->zoomStep == 0);
+
+    const std::vector<std::uint8_t> broken(20, 0);
+    hood.resources[0] = ts2::dbpf::storeResource(hood.resources[0].key, broken);
+    CHECK(!ts2::sim::putNeighborhoodCamera(hood, rig, state) && bytes() == broken);
+}
+
 // Runs `frames` frames of `frameMs` real ms each, whose ticks take no real time.
 int runFrames(ts2::sim::TickPacer& pacer, bool ultra, int frames, std::int64_t frameMs, std::int64_t& watch) {
     int ticks = 0;

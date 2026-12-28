@@ -1205,9 +1205,11 @@ void Game::leaveLotFor(std::optional<std::size_t> hood) {
     auto college = std::exchange(leaveToCollege_, std::nullopt);
     if (hood && college && *hood < hoods_.size()) {
         chosen_ = *hood;
+        hoodFromLot_ = true;
         openNeighborhood(std::move(college));
     } else if (hood && *hood < hoods_.size() && (*hood != openHood_ || openPackage_ != ts2::content::neighborhoodPackage(openFolder_))) {
         chosen_ = *hood;
+        hoodFromLot_ = true;
         openNeighborhood();
     }
 }

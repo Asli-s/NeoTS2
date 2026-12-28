@@ -1381,6 +1381,8 @@ void Game::addSurroundings(SurroundingsBuilt built) {
         renderer_.setInstance(lot_, i);
         lotPicker_.update(lot_, i);
     }
+    // Without the new ground the camera sinks far below the lot.
+    cameraHeight_.surfacesChanged();
     ts2::diag::info(std::format("lot view: the ground {} tiles around the lot built ({} instances)", built.margin / 2, around.count));
     surroundings_.emplace(built.margin, std::move(around));
     showMargin(lotViewOptions_.skirtMargin.value_or(skirtSource_->defaultMargin));

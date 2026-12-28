@@ -2169,6 +2169,29 @@ void effectsFileReads() {
     CHECK(throws([&] { ts2::effects::parse(huge); }));
 }
 
+void laterCamerasChangeWhatTheyState() {
+    const auto parsed = [](const std::string& text) { return ts2::camera::parse(text).at(0); };
+    const auto live = parsed("camera \"Live\" Live\nzoom 1 (70 40 3)\nfov (45 44 43)\nclip (1 0.5 0.1) (2000 2000 2000)\npitch (30 20 2) (40 50 65)\n"
+                             "orientation 1 (10 55)\nsetparam constraintwidth -10\nsetparam pivotheightabovefloor 1\n");
+    auto camera = live;
+    ts2::camera::merge(camera, parsed("camera \"LIVE\" Live\nzoom 0 (90 60 30 5)\npitch (0 0 0 0) (80 80 80 80)\nsetparam constraintwidth -25\n"));
+    CHECK(ts2::camera::isNamed(camera, "live") && !ts2::camera::isNamed(camera, "Liv"));
+    CHECK(camera.name == "Live" && camera.defaultZoom == 0 && camera.levels.size() == 4 && camera.levels[3].distance == 5);
+    CHECK(camera.levels[1].fov == 44 && camera.levels[3].fov == 43 && camera.levels[3].nearClip == 0.1f);
+    CHECK(camera.levels[0].pitchMin == 0 && camera.levels[0].pitchMax == 80 && camera.orientations.size() == 2);
+    CHECK(camera.param("constraintwidth", 0) == -25 && camera.param("pivotheightabovefloor", 0) == 1);
+    for (const char* broken : {"fov (60 60 60)", "zoom 0 (5 60)", "zoom 0 (-1)", "zoom 0 ()", "clip nan 5"}) {
+        camera = live;
+        ts2::camera::merge(camera, parsed(std::string("camera \"Live\" Live\n") + broken + "\n"));
+        CHECK(camera.levels.size() == 3 && camera.levels[0].distance == 70 && camera.levels[0].fov == 45 && !camera.clip);
+    }
+    auto free = parsed("camera \"CameraMan\" CameraMan\nfov (20 25)\nclip 0.15 2000\n");
+    ts2::camera::merge(free, parsed("camera \"CameraMan\" CameraMan\nfov (30 40 50)\n"));
+    CHECK((free.levels.size() == 3 && free.levels[2].fov == 50 && free.clip == std::array<float, 2>{0.15f, 2000}));
+    const auto block = ts2::camera::parse("camera \"A\" Live\nclip 1 2\ncamera \"B\"\n type Animated\n clip 0.1 1000\nend\n");
+    CHECK((block.size() == 2 && block[1].controller == "Animated" && block[0].clip == std::array<float, 2>{1, 2}));
+}
+
 void neighborhoodCameraReads() {
     const auto configs = ts2::camera::parse(
         "# comment\ncamera \"Neighborhood\" Neighborhood\n"
@@ -4118,9 +4141,9 @@ void savedCameraRecordsWriteBack() {
     FreeView f;
     f.position = {1, 2, 3};
     f.rotation = {4, 5, 6, 7};
-    f.value = 8;
-    f.value1 = 9;
-    f.value2 = 10;
+    f.fovStep = 8;
+    f.storey = 9;
+    f.wallMode = 10;
     free.free[1] = f;
     const std::vector<std::uint8_t> freeBytes = writeRecord(free);
     CHECK(freeBytes.size() == 64 + 2 + 41 + 6);
@@ -4254,6 +4277,56 @@ void savedCameraViewsComeBack() {
     CHECK(!savedView(record, rig));
     record.orbit[0].reset();
     CHECK(!savedView(record, rig));
+}
+
+void savedFreeCameraViewsComeBack() {
+    using namespace ts2::savedcamera;
+    FreeState state;
+    state.position = {3.75f, 60.5f, 16.5f};
+    state.turn = {0.0f, 0.0f, 0.6f, 0.8f};
+    state.fovStep = 5;
+    state.storey = 1;
+    state.wallMode = 2;
+    const FreeView view = freeView(state);
+    CHECK(std::bit_cast<float>(view.fovStep) == 5.0f && view.storey == 1 && view.wallMode == 2);
+    const auto back = freeState(view);
+    CHECK(back && back->position == state.position && back->fovStep == 5 && back->storey == 1 && back->wallMode == 2);
+    CHECK(back && std::abs(back->turn[2] - 0.6f) < 1e-6f && std::abs(back->turn[3] - 0.8f) < 1e-6f);
+
+    const FreeState ahead = swappedAxes(FreeState{});
+    const auto [x, y, z, w] = ahead.turn;
+    CHECK(std::abs(2 * (x * y - w * z) - 1) < 1e-6f && std::abs(1 - 2 * (x * x + z * z)) < 1e-6f);
+    const FreeState tilted{{1, 2, 3}, {0.5f, -0.1f, 0.7f, 0.5f}, 0, -1, -1};
+    const FreeState twice = swappedAxes(swappedAxes(tilted));
+    CHECK(swappedAxes(tilted).position[0] == 2.0f && twice.position == tilted.position);
+    for (std::size_t k = 0; k < 4; ++k) {
+        CHECK(std::abs(twice.turn[k] - tilted.turn[k]) < 1e-6f);
+    }
+
+    Record record;
+    record.kind = kFreeKind;
+    record.free[0] = view;
+    record.free[2] = view;
+    const std::vector<std::uint8_t> bytes = writeRecord(record);
+    CHECK(writeRecord(withFreeViews(record, {})) == bytes);
+    FreeViews views;
+    views[1] = view;
+    const Record filled = withFreeViews(record, views);
+    CHECK(filled.free[0] && filled.free[1] && filled.free[2] && !filled.free[3]);
+    CHECK(!withFreeViews(Record{}, views).free[1]);
+
+    FreeView broken = view;
+    broken.position[0] = std::bit_cast<std::uint32_t>(std::numeric_limits<float>::quiet_NaN());
+    CHECK(!freeState(broken));
+    broken = view;
+    broken.position[2] = std::bit_cast<std::uint32_t>(1e30f);
+    CHECK(!freeState(broken));
+    broken = view;
+    broken.rotation = {};
+    CHECK(!freeState(broken));
+    broken = view;
+    broken.fovStep = std::bit_cast<std::uint32_t>(-1.0f);
+    CHECK(!freeState(broken));
 }
 
 // The object map's two records write back as the game writes them, and the reader of saves finds
@@ -4461,6 +4534,7 @@ std::vector<Test> formatTests() {
         {"saved camera records write back", savedCameraRecordsWriteBack},
         {"saved camera views follow the camera", savedCameraViewsFollowTheCamera},
         {"saved camera views come back", savedCameraViewsComeBack},
+        {"saved free camera views come back", savedFreeCameraViewsComeBack},
         {"scene records write back", sceneRecordsWriteBack},
         {"relationship records write back", relationshipRecordsWriteBack},
         {"lot grids write back", lotGridsWriteBack},
@@ -4517,6 +4591,7 @@ std::vector<Test> formatTests() {
         {"effects file reads", effectsFileReads},
         {"particle block fields read", particleBlockFieldsRead},
         {"neighborhood camera reads", neighborhoodCameraReads},
+        {"later cameras change what they state", laterCamerasChangeWhatTheyState},
         {"neighborhood paint rules read", neighborhoodPaintRulesRead},
         {"neighborhood roads parse", neighborhoodRoadsParse},
         {"wall coverings follow the wall graph", wallCoveringsFollowTheWallGraph},

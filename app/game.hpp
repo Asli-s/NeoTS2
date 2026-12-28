@@ -1247,14 +1247,15 @@ private:
     void toggleFreeCamera();
     std::function<float(float, float, std::array<float, 4>&, unsigned&)> hoodFreeGround() const;
     std::function<void(app::Vec3&)> hoodFreeBounds() const;
-    void freeCameraMouse(const ts2::platform::Event& e);
+    void freeCameraMouse(const ts2::platform::Event& e, float x, float y);
     void freeCameraLook();
+    bool dialogHoldsFreeCamera();
     std::function<void(app::Vec3&)> keepNearLot(float inset) const;
     ts2::render::Camera viewCamera() const {
         if (const auto create = createSimView()) {
             return *create;
         }
-        return cutsceneCamera_ ? *cutsceneCamera_ : playerCamera();
+        return cutsceneCamera_ ? *cutsceneCamera_ : hoodFlightCamera_ ? *hoodFlightCamera_ : playerCamera();
     }
     // Moved by a playing effect's shake. Clicks and saved views use viewCamera.
     ts2::render::Camera shakenCamera() const;
@@ -1282,6 +1283,13 @@ private:
     bool startCutsceneView(const ts2::sim::Cutscene& cutscene);
     std::vector<CutsceneView::Fade> crossFadesOf(const ts2::sim::Cutscene& cutscene);
     void startCrossFades(double nowMs);
+    bool startHoodFlight();
+    void showHoodFlight();
+    void endHoodFlight();
+    void dropHoodFade();
+    bool hoodFlightEvent(const ts2::platform::Event& e);
+    void openFirstVisitWindows();
+    void openFirstStoryAlbum();
     void playCameraEffects(const ts2::sim::Cutscene& cutscene, double nowMs);
     void showCrossFade(float realSeconds);
     // The picture-in-picture window (game_picture.cpp). It looks along `look` at the object from
@@ -1526,8 +1534,9 @@ private:
     app::CameraAngles hoodAngles_;
     std::filesystem::path hoodAnglesOf_;  // the neighborhood package they were saved in
     std::array<std::optional<app::FreeCamera::Angle>, ts2::savedcamera::kSlots> lotFreeAngles_, hoodFreeAngles_;
-    // The Live camera's angles saved since the lot was opened, which its save writes.
-    std::array<bool, ts2::savedcamera::kSlots> liveAnglesNew_{};
+    // The angles saved since the lot was opened, which its save writes. Slot 0 of the free camera's is
+    // where it was last turned off.
+    std::array<bool, ts2::savedcamera::kSlots> liveAnglesNew_{}, lotFreeAnglesNew_{};
     // Does a key command that saves the camera's angle or goes back to a saved one. Returns whether it was one.
     bool cameraAngleKey(const ts2::ui::Accelerators::Binding& binding);
     void showAngleView(int storey, int wallMode);
@@ -1690,6 +1699,12 @@ private:
     void takeWindowSize(bool force = false);
     void paceFrame();
     void applyFrameLimit();
+    // The options panels and the boolProp cheat set the same properties, and the last change counts.
+    bool sharedOption(std::string_view property, bool chosen);
+    std::map<std::string, bool, std::less<>> panelChoices_;
+    void applyTypedOptions();
+    bool simInBackground_ = false;
+    bool waitForScreen_ = false;
     // Whether this pass draws nothing because the window isn't the one in use (In Background).
     // It then waits until the next frame is due, or the system has an event.
     bool restInBackground();
@@ -3256,6 +3271,12 @@ private:
     std::optional<ts2::effects::CrossFade> crossFade_;
     double crossFadeSeconds_ = 0, crossFadeClock_ = 0;
     std::optional<ts2::render::Camera> cutsceneCamera_;
+    std::shared_ptr<ts2::scene::PlayingEffect> hoodFlight_;
+    std::optional<ts2::render::Camera> hoodFlightCamera_;
+    std::optional<ts2::platform::MouseButton> flightClick_;
+    bool pointerInside_ = false;
+    bool hoodViewHeld_ = false;
+    bool hoodFromLot_ = false;
     std::optional<ts2::render::FilmEffects> cutsceneFilm_;
     std::map<std::string, std::shared_ptr<const ts2::tga::Pixels>> cutscenePictures_;
     double filmSeconds_ = 0;

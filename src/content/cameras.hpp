@@ -11,9 +11,14 @@
 
 namespace ts2::content {
 
-// A camera from the game's camera files (TSData/Res/UserData/Cameras), the newest product's copy
-// winning, e.g. "Neighborhood" for the neighborhood view.
-[[nodiscard]] std::optional<camera::Config> findCamera(const std::filesystem::path& installRoot, std::string_view name);
+// Each definition with this name changes what it states, in the order cameras.txt includes the files. Files it
+// doesn't include are never read.
+void readCamera(const std::filesystem::path& folder, std::string_view name, std::optional<camera::Config>& camera);
+
+// The newest product with the camera gives it, then the save folder's Cameras, where players put camera mods,
+// changes what its files state.
+[[nodiscard]] std::optional<camera::Config> findCamera(const std::filesystem::path& installRoot, std::string_view name,
+                                                       const std::filesystem::path& saveFolder = {});
 
 // By file name without the extension, from the newest product that has it.
 [[nodiscard]] std::optional<std::filesystem::path> globalLot(const std::filesystem::path& installRoot, std::string_view name);

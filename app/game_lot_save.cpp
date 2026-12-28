@@ -163,6 +163,21 @@ std::optional<ts2::sim::LotCameraView> Game::cameraToSave() const {
                 view->angles[slot] = app::savedAngle(*angles[slot], lotPlace_);
             }
         }
+        for (std::size_t slot = 0; slot < lotFreeAngles_.size(); ++slot) {
+            auto angle = lotFreeAnglesNew_[slot] ? lotFreeAngles_[slot] : std::nullopt;
+            if (slot == 0) {
+                if (freeCam_) {
+                    angle = freeCam_->angle();
+                }
+                if (angle) {
+                    angle->storey = state.storey;
+                    angle->wallMode = state.wallMode;
+                }
+            }
+            if (angle) {
+                view->free[slot] = ts2::savedcamera::freeView(app::savedFreeAngle(*angle, lotPlace_));
+            }
+        }
     }
     return view;
 }

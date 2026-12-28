@@ -5064,6 +5064,67 @@ void awningsTakeTheirShapesFromTheTilesAround() {
     CHECK(awnings.shapeAt({1, 2, 0}) == 7);
 }
 
+void aLotHasTwoPicturesAStoreyAndOneWithItsRoof() {
+    std::vector<std::uint32_t> made;
+    for (const auto& picture : ts2::content::lotSnapshots(3)) {
+        made.push_back(ts2::content::lotSnapshotInstance(picture));
+    }
+    CHECK((made == std::vector<std::uint32_t>{0x35CA0000, 0x35CA0001, 0x35CA0004, 0x35CA0005, 0x35CA0008, 0x35CA0009, 0x35CA000C, 0x35CA000D, 0x35CA0002}));
+    CHECK(ts2::content::lotSnapshots(0).size() == 3 && ts2::content::lotSnapshots(-1).empty() && ts2::content::lotSnapshots(1 << 20).empty());
+    CHECK((ts2::content::lotSnapshotInstance({.storey = 1, .wallsUp = true}, 2) == 0x35CA0205));
+}
+
+void cameraFilesFollowTheirIncludes() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-cameras-test-" + std::to_string(std::random_device{}()));
+    const fs::path shipped = root / "shipped", save = root / "save" / "Cameras";
+    fs::create_directories(shipped);
+    fs::create_directories(save);
+    const auto write = [](const fs::path& file, const std::string& text) { std::ofstream(file, std::ios::binary) << text; };
+    const auto live = [](const char* rest) { return std::string("camera \"Live\" Live\r\n") + rest + "\r\n"; };
+    write(shipped / "cameras.txt", "version 1\r\nsinclude \"userCameras.txt\"\r\ninclude \"LiveCamera.txt\" # the lot's\r\ninclude \"Missing.txt\"\r\n");
+    write(shipped / "LiveCamera.txt", live("zoom 0 (70 3)\r\nfov (45 45)\r\nclip (1 0.1) (2000 2000)\r\nsetparam constraintwidth -10"));
+    write(shipped / "LiveCamera_old.txt", live("setparam constraintwidth 5"));
+    write(shipped / "userCameras.txt", live("setparam constraintwidth 7\r\nsetparam pivotheightabovefloor 2"));
+    const auto read = [](const fs::path& folder, std::optional<ts2::camera::Config> camera = std::nullopt) {
+        ts2::content::readCamera(folder, "live", camera);
+        return camera;
+    };
+    const auto first = read(shipped);
+    CHECK(first && first->levels.size() == 2 && first->param("constraintwidth", 0) == -10 && first->param("pivotheightabovefloor", 0) == 2);
+
+    CHECK(!read(save) && read(save, first)->param("constraintwidth", 0) == -10);
+    write(root / "save" / "outside.txt", live("setparam constraintwidth 99"));
+    write(save / "cameras.txt", "include \"cameras.txt\"\ninclude \"../outside.txt\"\ninclude \"..\\outside.txt\"\ninclude \"" + (root / "save" / "outside.txt").generic_string() +
+                                    "\"\ninclude\ninclude \"mods\\mod.txt\"\n");
+    fs::create_directories(save / "mods");
+    write(save / "mods" / "mod.txt", live("zoom 0 (45 3)"));
+    const auto second = read(save, first);
+    CHECK(second && second->levels.size() == 2 && second->levels[0].distance == 45 && second->levels[0].fov == 45 && second->param("constraintwidth", 0) == -10);
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
+void aLotsPicturesAreTakenFromItsFront() {
+    const auto cameras = ts2::camera::parse(
+        "camera \"LotSnapshot_W_0\" SmoothSims1\nzoom 0 (50.0)\nfov (32.2)\nclip (6) (5000)\npitch (30) (40)\norientation 0 (180)\n"
+        "camera \"LotSnapshot_0\" SmoothSims1\nzoom 0 (50.0)\n");
+    const auto find = [&](const std::string& name) {
+        const auto at = std::ranges::find(cameras, name, &ts2::camera::Config::name);
+        return at == cameras.end() ? std::nullopt : std::optional(*at);
+    };
+    const auto west = ts2::content::lotSnapshotCamera(0, find), other = ts2::content::lotSnapshotCamera(3, find);
+    CHECK(west && west->name == "LotSnapshot_W_0" && other && other->name == "LotSnapshot_0");
+    CHECK(!ts2::content::lotSnapshotCamera(9, [](const std::string&) { return std::optional<ts2::camera::Config>(); }));
+    ts2::content::WorldBounds bounds;
+    bounds.maxX = 39;
+    bounds.maxY = 29;
+    CHECK(!ts2::content::lotSnapshotView(*other, bounds, 0));
+    const auto view = ts2::content::lotSnapshotView(*west, bounds, 2);
+    CHECK((view && view->target == std::array<float, 3>{20, 15, 2} && view->fov == 32.2f && view->nearClip == 6 && view->farClip == 5000));
+    CHECK(std::abs(view->eye[0] - (20 - 40.9576f)) < 0.01f && std::abs(view->eye[1] - 15) < 0.01f && std::abs(view->eye[2] - 30.6788f) < 0.01f);
+}
+
 // The awning tool's changes: the awnings beside a change take new shapes, another kind may not touch, and
 // each change can be taken back and done again.
 void awningsArePutAndTaken() {

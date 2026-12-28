@@ -519,6 +519,8 @@ void Game::toggleFreeCamera() {
             return app::Vec3{at[0], at[1], at[2]};
         };
         freeCam_->leave(orbit_, toLot, fromLot);
+        lotFreeAngles_[0] = freeCam_->angle();
+        lotFreeAnglesNew_[0] = true;
         freeCam_.reset();
         freeMouse_.reset();
         lotUi_.hideForFreeCamera(false);
@@ -566,10 +568,43 @@ std::function<void(app::Vec3&)> Game::hoodFreeBounds() const {
     };
 }
 
-void Game::freeCameraMouse(const pf::Event& e) {
-    if (e.type == pf::Event::Type::MouseMotion) {
-        freeMouse_ = std::array<float, 2>{e.x, e.y};
+void Game::freeCameraMouse(const pf::Event& e, float x, float y) {
+    if (e.type != pf::Event::Type::MouseMotion && e.button == pf::MouseButton::Left) {
+        down_ = e.type == pf::Event::Type::MouseDown;
     }
+    if (!dialogOpen()) {
+        if (e.type == pf::Event::Type::MouseMotion) {
+            freeMouse_ = std::array<float, 2>{e.x, e.y};
+        }
+        return;
+    }
+    const auto [ux, uy] = toUi(x, y);
+    if (inLot_) {
+        lotDialogMouse(e, ux, uy);
+    } else if (const auto clicked = clickAt(ux, uy)) {
+        windowClicked(*clicked);
+    }
+}
+
+bool Game::dialogHoldsFreeCamera() {
+    const bool open = dialogOpen();
+    if (open == freeCam_->held) {
+        return open;
+    }
+    freeCam_->held = open;
+    freeMouse_.reset();
+    if (open) {
+        pf::showCursor();
+        return true;
+    }
+    freeCam_->finishMove();
+    pf::hideCursor();
+    if (pf::Window* window = pf::mouseFocus()) {
+        int w = 0, h = 0;
+        window->size(w, h);
+        window->warpMouse(static_cast<float>(w / 2), static_cast<float>(h / 2));
+    }
+    return false;
 }
 
 void Game::freeCameraLook() {
@@ -886,6 +921,13 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         }
         if (const auto ok = simViewMouse(shopWindow(), e, ix, iy)) {
             answerBuyClothes(*ok);
+        }
+        return true;
+    }
+    if (hoodMessage_.isOpen()) {
+        cursors_.show(app::Cursors::kArrow);
+        if (const auto clicked = clickAt(ix, iy); clicked && hoodMessage_.clicked(screen_, *clicked)) {
+            hoodMessage_.close(screen_);
         }
         return true;
     }
@@ -1712,6 +1754,9 @@ bool Game::cameraAngleKey(const ts2::ui::Accelerators::Binding& binding) {
             kept = freeCam_->angle();
             kept->storey = storey;
             kept->wallMode = wallMode;
+            if (inLot_) {
+                lotFreeAnglesNew_[slot] = true;
+            }
         } else if (!snap && kept) {
             // The free camera has no snap.
             freeCam_->returnTo(*kept);
@@ -1884,6 +1929,9 @@ void Game::handleEvent(const pf::Event& e) {
     if (inNeighborhood_ && hoodDrift_ && input) {
         hoodDrift_->interrupt();
     }
+    if (hoodFlightEvent(e)) {
+        return;
+    }
     const auto binding = e.type == pf::Event::Type::KeyDown || e.type == pf::Event::Type::KeyUp ? keyBinding(e) : std::nullopt;
     const std::uint32_t command = binding ? binding->command : 0;
     // The turn keys must stop wherever the key went.
@@ -1918,7 +1966,7 @@ void Game::handleEvent(const pf::Event& e) {
                             (inLot_ || (inNeighborhood_ && !neighborhoodCovered() && (freeCam_ || !dialogOpen())));
     if (freeToggle) {
         toggleFreeCamera();
-    } else if (freeCam_ && (e.type == pf::Event::Type::KeyDown || e.type == pf::Event::Type::KeyUp) &&
+    } else if (freeCam_ && ((e.type == pf::Event::Type::KeyDown && !dialogOpen()) || e.type == pf::Event::Type::KeyUp) &&
                (e.repeat || freeCam_->key(e.scancode, e.type == pf::Event::Type::KeyDown))) {
     } else if (e.type == pf::Event::Type::KeyDown) {
         keyPressed(e, binding);
@@ -1939,6 +1987,15 @@ void Game::mouseEvent(const pf::Event& e) {
     if (scriptedMouse_) {
         x = e.x;
         y = e.y;
+    }
+    if (inNeighborhood_ && freeCam_) {
+        freeCameraMouse(e, x, y);
+        return;
+    }
+    if (inNeighborhood_ && cheats_.modifyNeighborhoodTerrain) {
+        const auto ray = screenRay(orbit_.camera(), width_, height_, x, y);
+        const auto [ux, uy] = toUi(x, y);
+        pickGroundMouse(e, {ray[0], ray[1], ray[2]}, lotAt(orbit_.camera(), width_, height_, x, y, hood_.stats.lotFootprints), screen_.over(ux, uy));
     }
     if (inNeighborhood_ && hoodUi_.tool() == app::NeighborhoodUi::Tool::MoveLot) {
         const auto ray = screenRay(orbit_.camera(), width_, height_, x, y);
@@ -1978,7 +2035,7 @@ void Game::mouseEvent(const pf::Event& e) {
         }
     }
     if (inLot_ && freeCam_) {
-        freeCameraMouse(e);
+        freeCameraMouse(e, x, y);
         return;
     }
     if (inLot_) {

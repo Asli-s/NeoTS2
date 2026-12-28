@@ -1,6 +1,8 @@
 #pragma once
 
 #include "formats/effects.hpp"
+#include "scene/effect_camera.hpp"
+#include "scene/effect_shake.hpp"
 #include "scene/effect_sound.hpp"
 #include "scene/meta_particles.hpp"
 #include "scene/particle_emitter.hpp"
@@ -9,8 +11,10 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ts2::scene {
@@ -146,6 +150,11 @@ struct EffectPart {
     std::shared_ptr<MetaParticleEmitter> meta;
     std::unique_ptr<EffectSequence> sequence;
     std::unique_ptr<EffectSound> sound;
+    std::unique_ptr<EffectShake> shake;
+    std::unique_ptr<EffectCamera> camera;
+    std::optional<effects::CrossFade> fade;
+    bool fading = false;
+    double fadeSeconds = 0;
     std::shared_ptr<PlayingEffect> child;
     const effects::ModelBlock* model = nullptr;
     bool modelShown = false;  // from its start until it is stopped
@@ -238,6 +247,16 @@ public:
 
     const std::vector<WaterSplash>& splashes() const { return splashes_; }
 
+    // In screen pixels to the right and down.
+    const std::array<float, 2>& viewShift() const { return viewShift_; }
+
+    // Without it, effects made later play without their camera blocks and fades.
+    void letMoveView() { movesView_ = true; }
+    const EffectView& view() const { return views_.now; }
+    void clearView() { views_ = {}; }
+    std::optional<EffectView> takeHeldView() { return std::exchange(views_.held, std::nullopt); }
+    float heldViewStrength() const { return heldStrength_; }
+
     std::size_t effectCount() const { return effects_.size(); }
 
 private:
@@ -246,6 +265,10 @@ private:
     const effects::File& file_;
     std::vector<std::shared_ptr<PlayingEffect>> effects_;
     std::vector<WaterSplash> splashes_;
+    std::array<float, 2> viewShift_{};
+    bool movesView_ = false;
+    EffectViews views_;
+    float heldStrength_ = 0;
     EffectConditions conditions_;
     EffectSoundOutput* soundOutput_ = nullptr;
     std::uint32_t particleTarget_ = 10000;

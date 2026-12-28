@@ -8,11 +8,16 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <exception>
 #include <format>
 #include <fstream>
+#include <iomanip>
 #include <set>
 #include <sstream>
+#include <string>
+#include <system_error>
+#include <utility>
 
 namespace ts2::content {
 
@@ -45,34 +50,109 @@ std::vector<fs::path> resFolders(const fs::path& installRoot) {
     return folders;
 }
 
+// The limits stop a broken file, such as one that includes itself, from holding up the start.
+class CameraFolder {
+public:
+    explicit CameraFolder(const fs::path& folder) { read(paths::anyCase(folder / "cameras.txt"), 0, true); }
+
+    const std::vector<camera::Config>& cameras() const { return cameras_; }
+
+private:
+    static constexpr int kMaxDepth = 8, kMaxFiles = 64;
+    static constexpr std::uintmax_t kMaxFileBytes = 1u << 20;
+
+    void read(const fs::path& file, int depth, bool mayMiss) {
+        if (depth > kMaxDepth || files_ >= kMaxFiles) {
+            diag::warnOnce("cameras: " + diag::utf8(file) + " is left out, the camera files include too many");
+            return;
+        }
+        ++files_;
+        std::error_code error;
+        const bool found = fs::is_regular_file(file, error);
+        const std::uintmax_t bytes = found ? fs::file_size(file, error) : 0;
+        if (!found || error || bytes > kMaxFileBytes) {
+            if (found || !mayMiss) {
+                diag::warnOnce("cameras: " + diag::utf8(file) + " is missing or can't be read");
+            }
+            return;
+        }
+        std::string text(static_cast<std::size_t>(bytes), '\0');
+        std::ifstream in(file, std::ios::binary);
+        in.read(text.data(), static_cast<std::streamsize>(text.size()));
+        text.resize(static_cast<std::size_t>(std::max<std::streamsize>(in.gcount(), 0)));
+        readText(text, file.parent_path(), depth);
+    }
+
+    void readText(const std::string& text, const fs::path& folder, int depth) {
+        std::istringstream in(text);
+        std::string own;
+        for (std::string line; std::getline(in, line);) {
+            std::istringstream words(line);
+            std::string command, name;
+            words >> command;
+            if (command != "include" && command != "sinclude") {
+                own += line + '\n';
+                continue;
+            }
+            take(own);
+            own.clear();
+            // A backslash in the name parts folders, so it escapes nothing.
+            if (const auto path = words >> std::quoted(name, '"', '\0') ? inFolder(name) : std::nullopt) {
+                read(paths::anyCase(folder / *path), depth + 1, command == "sinclude");
+            } else {
+                diag::warnOnce("cameras: an include without a file of the camera folder is left out");
+            }
+        }
+        take(own);
+    }
+
+    void take(const std::string& text) {
+        for (auto& camera : camera::parse(text)) {
+            cameras_.push_back(std::move(camera));
+        }
+    }
+
+    // None for a path that could leave the camera folder.
+    static std::optional<fs::path> inFolder(std::string name) {
+        std::replace(name.begin(), name.end(), '\\', '/');
+        const auto path = paths::pathFromUtf8(name);
+        if (!path || path->empty() || path->has_root_path()) {
+            return std::nullopt;
+        }
+        // Windows also takes ".. " and "..." as names of folders above.
+        const bool climbs = std::any_of(path->begin(), path->end(), [](const fs::path& part) { return paths::foldedName(part).empty(); });
+        return climbs ? std::nullopt : path;
+    }
+
+    std::vector<camera::Config> cameras_;
+    int files_ = 0;
+};
+
 } // namespace
 
-std::optional<camera::Config> findCamera(const fs::path& installRoot, std::string_view name) {
-    std::optional<camera::Config> found;
-    for (const auto& res : resFolders(installRoot)) {
-        const fs::path folder = res / "UserData" / "Cameras";
-        if (!fs::is_directory(folder)) {
+void readCamera(const fs::path& folder, std::string_view name, std::optional<camera::Config>& camera) {
+    const CameraFolder files(folder);
+    for (const auto& definition : files.cameras()) {
+        if (!camera::isNamed(definition, name)) {
             continue;
         }
-        // The shipped folders name each camera once. Which of two files naming the same camera the game
-        // takes is not known yet, so files are read in name order to give the same one on every system.
-        std::vector<fs::path> files;
-        for (const auto& item : fs::directory_iterator(folder)) {
-            if (lower(item.path().extension().string()) == ".txt") {
-                files.push_back(item.path());
-            }
+        if (!camera) {
+            camera.emplace();
+            camera->name = definition.name;
+            camera->controller = definition.controller;
         }
-        std::sort(files.begin(), files.end());
-        for (const auto& file : files) {
-            std::ifstream in(file, std::ios::binary);
-            std::stringstream text;
-            text << in.rdbuf();
-            for (auto& c : camera::parse(text.str())) {
-                if (c.name == name) {
-                    found = std::move(c);
-                }
-            }
-        }
+        camera::merge(*camera, definition);
+    }
+}
+
+std::optional<camera::Config> findCamera(const fs::path& installRoot, std::string_view name, const fs::path& saveFolder) {
+    std::optional<camera::Config> found;
+    const auto folders = resFolders(findProducts(installRoot));
+    for (auto res = folders.rbegin(); res != folders.rend() && !found; ++res) {
+        readCamera(paths::anyCase(*res / "UserData" / "Cameras"), name, found);
+    }
+    if (!saveFolder.empty()) {
+        readCamera(saveFolder / "Cameras", name, found);
     }
     return found;
 }

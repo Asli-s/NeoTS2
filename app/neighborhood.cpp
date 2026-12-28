@@ -510,8 +510,9 @@ float seaLight(const NeighborhoodTimes& times) {
     return brightness(day) > 0 ? std::clamp(brightness(now) / brightness(day), 0.0f, 1.0f) : 1.0f;
 }
 
-void neighborhoodCamera(Orbit& orbit, const std::filesystem::path& install, const ts2::scene::NeighborhoodSceneStats& stats) {
-    orbit.rig = ts2::content::findCamera(install, "Neighborhood");
+void neighborhoodCamera(Orbit& orbit, const std::filesystem::path& install, const ts2::scene::NeighborhoodSceneStats& stats,
+                        const std::filesystem::path& user) {
+    orbit.rig = ts2::content::findCamera(install, "Neighborhood", user);
     if (!orbit.rig || orbit.rig->levels.empty()) {
         throw std::runtime_error("the game's Neighborhood camera was not found");
     }

@@ -153,7 +153,7 @@ private:
     }
 
     // The ground (the lot's and the skirt's) and roof triangles in lot coordinates, sorted into the
-    // 1 x 1 cells they cover, so a ray straight down only tests the few in its cell. Kept until
+    // square cells they cover, so a ray straight down only tests the few in its cell. Kept until
     // surfacesChanged or another scene.
     struct Triangle {
         std::array<float, 9> corners{};
@@ -165,6 +165,9 @@ private:
     // end last.
     std::vector<std::uint32_t> cellTriangles_, cellStarts_;
     int cellX_ = 0, cellY_ = 0, cellsWide_ = 0, cellsHigh_ = 0;
+    float cellSize_ = 1.0f;
+
+    [[nodiscard]] int cellOf(float at) const { return static_cast<int>(std::floor(at / cellSize_)); }
 
     void collectSurfaces(const ts2::scene::Scene& scene, const ts2::scene::Transform& lotPlace) {
         surfacesOf_ = &scene;
@@ -211,26 +214,26 @@ private:
                 }
             }
         }
-        // A lot is at most a few hundred tiles across. A larger area is left without surfaces.
+        // A wide View Distance reaches over most of the neighborhood, so the cells grow with the area.
         constexpr int kMostCells = 1 << 20;
         if (triangles_.empty() || high[0] - low[0] > 4096 || high[1] - low[1] > 4096) {
             triangles_.clear();
             return;
         }
-        cellX_ = static_cast<int>(std::floor(low[0]));
-        cellY_ = static_cast<int>(std::floor(low[1]));
-        cellsWide_ = static_cast<int>(std::floor(high[0])) - cellX_ + 1;
-        cellsHigh_ = static_cast<int>(std::floor(high[1])) - cellY_ + 1;
-        if (cellsWide_ * cellsHigh_ > kMostCells) {
-            triangles_.clear();
-            return;
-        }
+        cellSize_ = 0.5f;
+        do {
+            cellSize_ *= 2;
+            cellX_ = cellOf(low[0]);
+            cellY_ = cellOf(low[1]);
+            cellsWide_ = cellOf(high[0]) - cellX_ + 1;
+            cellsHigh_ = cellOf(high[1]) - cellY_ + 1;
+        } while (cellsWide_ * cellsHigh_ > kMostCells);
         const auto eachCell = [&](const Triangle& triangle, const auto& visit) {
             const auto& c = triangle.corners;
-            const int x0 = static_cast<int>(std::floor(std::min({c[0], c[3], c[6]}))) - cellX_;
-            const int x1 = static_cast<int>(std::floor(std::max({c[0], c[3], c[6]}))) - cellX_;
-            const int y0 = static_cast<int>(std::floor(std::min({c[1], c[4], c[7]}))) - cellY_;
-            const int y1 = static_cast<int>(std::floor(std::max({c[1], c[4], c[7]}))) - cellY_;
+            const int x0 = cellOf(std::min({c[0], c[3], c[6]})) - cellX_;
+            const int x1 = cellOf(std::max({c[0], c[3], c[6]})) - cellX_;
+            const int y0 = cellOf(std::min({c[1], c[4], c[7]})) - cellY_;
+            const int y1 = cellOf(std::max({c[1], c[4], c[7]})) - cellY_;
             for (int x = x0; x <= x1; ++x) {
                 for (int y = y0; y <= y1; ++y) {
                     visit(static_cast<std::size_t>(y * cellsWide_ + x));
@@ -257,7 +260,7 @@ private:
         if (surfacesOf_ != &scene) {
             collectSurfaces(scene, lotPlace);
         }
-        const int cx = static_cast<int>(std::floor(x)) - cellX_, cy = static_cast<int>(std::floor(y)) - cellY_;
+        const int cx = cellOf(x) - cellX_, cy = cellOf(y) - cellY_;
         if (cellStarts_.empty() || cx < 0 || cy < 0 || cx >= cellsWide_ || cy >= cellsHigh_) {
             return std::nullopt;
         }

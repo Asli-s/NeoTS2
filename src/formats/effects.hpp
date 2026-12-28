@@ -50,6 +50,12 @@ struct Curve {
 // 5 the yaw offset in degrees (0x40), 6 the field of view in full turns, 7 and 8 the near and far clip
 // (all three with 0x20). An empty curve leaves the view's own value.
 struct CameraBlock {
+    static constexpr std::uint32_t kMoves = 0x2;        // the view goes where the block's effect is
+    static constexpr std::uint32_t kOwnTurn = 0x4;      // turned by its own turn too, not just its parent's
+    static constexpr std::uint32_t kHeadingOnly = 0x8;  // of that turn, only the one about the upright
+    static constexpr std::uint32_t kTurns = 0x10;
+    static constexpr std::uint32_t kLens = 0x20;
+    static constexpr std::uint32_t kNoStop = 0x8000;  // goes on until it is stopped
     static constexpr std::uint32_t kHoldsView = 0x10000;  // keeps a picture of the view as it starts, for a screen block to show
     static constexpr std::uint32_t kHoldsLastView = 0x20000;  // keeps a picture of its last view as it stops
     std::uint32_t flags = 0;
@@ -485,6 +491,7 @@ struct File {
 
     // The cross fade the effect of this name makes. Nullopt for other effects.
     std::optional<CrossFade> crossFade(std::string_view name) const;
+    std::optional<CrossFade> crossFade(const VisualEffect& effect, const Component& part) const;
 
     std::vector<ScreenBlock> screenCovers(std::string_view name) const;
 
