@@ -15,6 +15,8 @@
 
 namespace ts2::render {
 
+enum class ImposterLayer { Ground, Building };
+
 class RendererState : public IRenderer {
 public:
     void show(std::vector<std::uint8_t> visible) override;

@@ -651,6 +651,12 @@ private:
     std::shared_ptr<std::vector<Image>> images_;
 };
 
+// In world units.
+struct ShadowBox {
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    float height = 0;
+};
+
 // A neighborhood's painted terrain, drawn as the game draws it: each paint's texture times its
 // alpha map, added up. A vertex per tile corner, row by row. Its texture coordinates are its
 // column and row.
@@ -671,6 +677,8 @@ struct PaintedTerrain {
     // or above `litFrom` (the game's waterHeight). Sampled at grid / lightMapScale.
     Image lightMap;
     float lightMapScale = 128;
+    // As the neighborhood opened. Whether the game lights the ground again when a plant comes or goes is not known yet.
+    std::vector<ShadowBox> plantShades;
     float litFrom = 312.45f;
     // In snow (0 none, 1 some, 2 much) the ground above the water is lit brighter by this, and the lots
     // show it too: their own ground is left out, as their light map over the snow is enough, and a thin
@@ -761,6 +769,7 @@ struct HeadPlace {
     std::array<float, 4> headTurn{0, 0, 0, 1}, headRest{0, 0, 0, 1};
     std::array<float, 4> rootTurn{0, 0, 0, 1};
     std::array<float, 3> root{};
+    bool pet = false;
 };
 
 // Something animated in a scene (a Sim): a rig playing an animation, the skinned instances drawn
@@ -827,7 +836,7 @@ struct Actor {
         std::size_t instance = 0;
         int node = -1;  // the rig node it is held at
         // Where it sits from that node: the slots of the objects it is in, as a bowl in the hand
-        // holds its food. None when it is in the Sim's slot itself.
+        // holds its food, and the slotOffset of each.
         Transform offset;
     };
     // What a Sim holds, or what hangs in a lot object's slots from their bones as posed.
@@ -852,6 +861,7 @@ struct Actor {
     // that slot's bone as the carrier is posed, the way a held object does (see poseActors).
     std::uint32_t carrier = 0;
     std::size_t carrierSlot = 0;
+    Transform carrierOffset;
     // A Sim's: the rig node each of its targeting slots sits at (-1: unknown).
     std::vector<int> targetNodes;
     // A Sim's look (Look At): asked as the actor is posed, once its clips are mixed and before its head's
@@ -912,6 +922,7 @@ struct ObjectLighting {
         // coneInner, fading to nothing at coneOuter (cosines of the half-angles).
         bool spot = false;
         float coneInner = 1, coneOuter = 1;
+        bool highlights = true;
         bool operator==(const Light&) const = default;
     };
     std::vector<Light> lights;  // the renderer uses the first eight

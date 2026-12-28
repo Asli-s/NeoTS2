@@ -6,6 +6,7 @@
 #include "formats/nhood_paint_rules.hpp"
 #include "formats/nhood_terrain.hpp"
 #include "scene/imposters.hpp"
+#include "scene/neighborhood_decals.hpp"
 #include "scene/neighborhood_lighting.hpp"
 #include "scene/neighborhood_paint.hpp"
 #include "scene/builder.hpp"
@@ -46,21 +47,17 @@ struct LotFootprint {
     std::array<std::int64_t, 4> highlightTiles{};
 };
 
-// A decoration from the catalog's effects section: it shows the visual effects its model names
-// (see effectSlots), not the model.
 struct EffectDecoration {
     std::string model;
-    std::array<float, 3> position{};
-    float angle = 0;  // degrees, counter-clockwise
+    DecorationPose pose;
+    std::optional<std::size_t> instance;
+    std::vector<EffectSlot> slots;
+    std::vector<LaidDecal> decals;
 };
 
-// An effect a decoration's model names at one of its slots, and where it plays: the slot's place
-// in the world, turned with the decoration (radians, counter-clockwise).
-struct SlotEffect {
+struct CarEffect {
     std::string effect;
-    std::array<float, 3> position{};
-    float turn = 0;
-    std::vector<std::array<float, 3>> path;  // the points in the world a car's effect drives along, none for others
+    std::vector<std::array<float, 3>> path;
 };
 
 // Where the lot imposters NeoTS2 drew are kept. `high` is the High option's, empty when it is off.

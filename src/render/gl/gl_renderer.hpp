@@ -229,7 +229,7 @@ private:
     void releaseReflection();
     void bindFramebuffer(GLuint framebuffer);
     void drawRoads(const FrameView& f);
-    void drawImposters(const FrameView& f);
+    void drawImposters(const FrameView& f, ImposterLayer layer);
     // A draw's state: how it blends, whether it tests and writes depth (and how), and what it writes.
     struct State {
         // 0 none, 1 over, 2 add, 3 imposter light (multiply), 4 premultiplied over, 5 sum, 6 colour added,

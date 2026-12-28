@@ -39,7 +39,7 @@ constexpr float kTile = 10;
 struct GhostMaterial {
     const char* texture;
     float alpha;
-    bool arrow;  // unlit and drawn without a depth test
+    bool arrow;  // drawn without a depth test
 };
 constexpr GhostMaterial kGhostMaterials[5] = {
     {"lotselection-good", 0.15f, false},
@@ -351,7 +351,7 @@ void Game::showLotGhost(const ts2::sim::TileRect& rect, const std::array<bool, 4
                 material.color = {1, 1, 1, m.alpha};
                 material.image = static_cast<int>(scene.images.size());
                 material.alpha = ts2::scene::AlphaMode::Blend;
-                material.unlit = m.arrow;
+                material.unlit = true;
                 // The game draws the arrow without a depth test, so the road and the carried house never hide it.
                 material.overSurface = !m.arrow;
                 material.depthTestOff = m.arrow;
@@ -560,7 +560,7 @@ bool Game::showPlacedGround(app::MoveLotTool::Placed& placed) {
     // A decoration that plays effects would need them moved too, which only a new build does.
     for (const auto& plant : placed.plants) {
         for (const auto& d : hood_.stats.effectDecorations) {
-            if (d.position == plant.from) {
+            if (d.pose.position == plant.from) {
                 return false;
             }
         }
@@ -590,7 +590,7 @@ bool Game::showPlacedGround(app::MoveLotTool::Placed& placed) {
     ground.lightMap = placed.night == hood_.times.atNight
                           ? std::move(repaint.lightMap)
                           : ts2::scene::neighborhoodLightMap(ground.columns, ground.rows, ground.heights, ground.normals, ground.tileSize,
-                                                             hood_.times.now().terrain);
+                                                             hood_.times.now().terrain, ground.plantShades);
     renderer_.setTerrainGround(ground);
     for (const auto& [i, plant] : plants) {
         auto& instance = scene.instances[i];

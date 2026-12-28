@@ -56,6 +56,7 @@ public:
     void open();
     // Handles a click on one of the panel's own windows. Returns whether it was one.
     bool clicked(int window);
+    bool takeListOpened() { return std::exchange(listOpened_, false); }
     // Opens the category and subcategory listing item `guid` (its first function bit and subsort
     // bit), on the page it is on with its cell pressed, as the eyedropper's pick does. A lot that
     // sorts by community use opens the item's use instead, unless it buys at wholesale. False for
@@ -68,6 +69,7 @@ public:
 private:
     enum class Sort { Function, Room, Community, Collections };
 
+    bool clickedOwn(int window);
     void layout();
     // The windows of the sort shown: the buttons to choose from first, then those inside a choice.
     int showFunctionSort();
@@ -96,7 +98,7 @@ private:
     std::vector<Entry> entries_;
     std::vector<Collection> collections_;
     CollectionPage collectionPage_;
-    bool relisted_ = false;
+    bool relisted_ = false, listOpened_ = false;
     std::optional<PageButton> pageButton_;
     CatalogGrid grid_;
 };

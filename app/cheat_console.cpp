@@ -238,32 +238,36 @@ bool CheatConsole::eraseSelection() {
     if (caret_ == anchor_) {
         return false;
     }
-    const std::size_t begin = std::min(anchor_, caret_), end = std::max(anchor_, caret_);
-    line_.erase(begin, end - begin);
-    caret_ = anchor_ = begin;
+    replaceRange(std::min(anchor_, caret_), std::max(anchor_, caret_), {});
     return true;
 }
 
+// As in the game, pasted lines join into one, and text that starts with a line break puts in nothing.
 void CheatConsole::insert(const std::string& typed) {
     eraseSelection();
     for (std::size_t at = 0; at < typed.size();) {
-        // What the game does with a line break pasted into its one-line box is not known yet.
-        if (typed[at] == '\n' || typed[at] == '\r') {
-            break;
-        }
         const std::size_t bytes = edit_text::characterBytes(typed, at);
         if (bytes == 0 || static_cast<unsigned char>(typed[at]) < 0x20) {
             at += std::max<std::size_t>(bytes, 1);
             continue;
         }
-        if (line_.size() + bytes > kMaxLine) {
+        if (kept + inserted.size() + bytes > kMaxLine) {
             break;
         }
-        line_.insert(caret_, typed, at, bytes);
-        caret_ += bytes;
+        inserted.append(typed, at, bytes);
         at += bytes;
     }
-    anchor_ = caret_;
+    replaceRange(begin, end, inserted);
+}
+
+void CheatConsole::replaceRange(std::size_t begin, std::size_t end, const std::string& inserted) {
+    edits_.replace(line_, caret_, anchor_, begin, end, inserted);
+}
+
+void CheatConsole::setLine(std::string line) {
+    line_ = std::move(line);
+    edits_.clear();
+    caret_ = anchor_ = line_.size();
 }
 
 void CheatConsole::key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim::CheatLot* lot, bool shift, bool ctrl) {
@@ -278,14 +282,20 @@ void CheatConsole::key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim
     case Key::Escape: close(screen); return;
     case Key::Backspace:
         if (!eraseSelection() && caret_ > 0) {
-            const std::size_t from = previous(line_, caret_);
-            line_.erase(from, caret_ - from);
-            caret_ = anchor_ = from;
+            replaceRange(previous(line_, caret_), caret_, {});
         }
         break;
     case Key::Delete:
         if (!eraseSelection() && caret_ < line_.size()) {
-            line_.erase(caret_, next(line_, caret_) - caret_);
+            replaceRange(caret_, next(line_, caret_), {});
+        }
+        break;
+    case Key::Insert: overwrite_ = !overwrite_; return;
+    case Key::Z:
+    case Key::Y:
+        if (!ctrl || ts2::platform::altHeld() ||
+            !(key == Key::Z ? edits_.undo(line_, caret_, anchor_) : edits_.redo(line_, caret_, anchor_))) {
+            return;
         }
         break;
     case Key::Left:
@@ -317,26 +327,26 @@ void CheatConsole::key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim
         if (!ctrlOnly) {
             return;
         }
-        insert(ts2::platform::clipboardText());
+        if (const std::string pasted = ts2::platform::clipboardText(); !pasted.empty()) {
+            insert(pasted);
+        }
         break;
     // Up shows the line run before the one shown. Down the one after it, and past the last an empty line.
     case Key::Up:
         if (historyAt_ == 0) {
             return;
         }
-        line_ = history_[--historyAt_];
-        caret_ = anchor_ = line_.size();
+        setLine(history_[--historyAt_]);
         break;
     case Key::Down:
         if (historyAt_ + 1 < history_.size()) {
-            line_ = history_[++historyAt_];
+            setLine(history_[++historyAt_]);
         } else if (historyAt_ + 1 == history_.size()) {
             historyAt_ = history_.size();
-            line_.clear();
+            setLine({});
         } else {
             return;
         }
-        caret_ = anchor_ = line_.size();
         break;
     default: return;
     }
@@ -375,9 +385,8 @@ void CheatConsole::run(ts2::ui::Screen& screen, ts2::sim::CheatLot* lot) {
         history_.push_back(line);
     }
     historyAt_ = history_.size();
-    line_.clear();
-    caret_ = anchor_ = 0;
-    if (result.window == ts2::sim::CheatResult::Window::Hide || (!expanded_ && !wasExpanded)) {
+    setLine({});
+    if (hides || (!expanded_ && !wasExpanded)) {
         close(screen);
         return;
     }

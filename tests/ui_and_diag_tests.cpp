@@ -870,6 +870,12 @@ std::vector<Test> uiAndDiagTests() {
         {"log file stops at its limit", logFileStopsAtItsLimit},
         {"warn once writes once per line", warnOnceWritesOncePerLine},
         {"timers count while on", timersCountWhileOn},
+        {"line keys move as in the game", lineKeysMoveAsInTheGame},
+        {"typed text is cut to the box's room", typedTextIsCutToTheBoxsRoom},
+        {"neighborhoods have their loading icons", neighborhoodsHaveTheirLoadingIcons},
+        {"the bulldozing bar fills in ten steps", bulldozingBarFillsInTenSteps},
+        {"text box edits are undone and redone", textBoxEditsAreUndoneAndRedone},
+        {"tab completes cheat names", tabCompletesCheatNames},
         {"diagnostics keep to their own files", diagnosticsKeepToTheirOwnFiles},
     };
 }

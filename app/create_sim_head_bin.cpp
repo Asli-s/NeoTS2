@@ -1,6 +1,7 @@
 #include "create_sim_head_bin.hpp"
 
 #include "overlay_rows.hpp"
+#include "pack_marks.hpp"
 #include "plan_outfit_dialog.hpp"
 
 #include <algorithm>
@@ -62,9 +63,11 @@ void CreateSimHeadBin::setSim(ts2::ui::Screen& screen, Source source, bool lists
     }
 }
 
-void CreateSimHeadBin::setHeads(ts2::ui::Screen& screen, std::vector<std::string> heads, std::vector<bool> downloaded) {
+void CreateSimHeadBin::setHeads(ts2::ui::Screen& screen, std::vector<std::string> heads, std::vector<bool> downloaded,
+                                std::vector<std::uint32_t> products) {
     source_.heads = std::move(heads);
     source_.downloaded = std::move(downloaded);
+    source_.products = std::move(products);
     if (page_ >= 0 && screen.visible(page_)) {
         open(screen);
     }
@@ -115,6 +118,9 @@ void CreateSimHeadBin::showPage(ts2::ui::Screen& screen) {
                         screen.setTip(button, source_.names[i]);
                     }
                 }
+            }
+            if (i < source_.products.size()) {
+                showPackMarks(screen, item, source_.products[i]);
             }
             if (options_.marksDownloaded) {
                 constexpr std::uint32_t kCustomContentMark = 0x100, kStandInPicture = 0x3;
@@ -210,6 +216,9 @@ void CreateSimHeadBin::remove(ts2::ui::Screen& screen, std::size_t head) {
     source_.heads.erase(source_.heads.begin() + place);
     if (head < source_.downloaded.size()) {
         source_.downloaded.erase(source_.downloaded.begin() + place);
+    }
+    if (head < source_.products.size()) {
+        source_.products.erase(source_.products.begin() + place);
     }
     if (head < source_.names.size()) {
         source_.names.erase(source_.names.begin() + place);

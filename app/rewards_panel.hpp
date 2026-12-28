@@ -32,6 +32,7 @@ public:
         int price = 0;
         const ts2::tga::Pixels* icon = nullptr;
         std::uint32_t guid = 0;  // the object's type
+        std::string name;        // its hover text, unless it has a price
         bool operator==(const Item&) const = default;
     };
     // What the panel shows of the selected Sim.

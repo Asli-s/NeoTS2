@@ -1,6 +1,7 @@
 #include "scene/imposter_bake.hpp"
 
 #include "formats/dxt_encode.hpp"
+#include "scene/lot_scene.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -222,16 +223,20 @@ bool inImposterLayer(const Instance& instance, ImposterShot::Layer layer, int gr
     }
     const bool floor = instance.part == Part::Floor && instance.underside == Underside::None && !instance.poolWater;
     const bool groundFloor = floor && instance.level == groundLevel && !instance.onStage;
+    // In the game's own pictures floor tiles sometimes cover a rug on them. Here the rug is always on top, as
+    // on the lot.
+    const bool rug = instance.part == Part::Object && instance.objectType == kRugType;
+    const bool groundRug = rug && instance.level == groundLevel;
     switch (layer) {
     case ImposterShot::Layer::Ground:
-        return instance.part == Part::Other || groundFloor || instance.poolWater;
+        return instance.part == Part::Other || groundFloor || groundRug || instance.poolWater;
     case ImposterShot::Layer::Floors:
-        return floor && !groundFloor;
+        return (floor && !groundFloor) || (rug && !groundRug);
     case ImposterShot::Layer::Roof:
         return instance.part == Part::Roof;
     case ImposterShot::Layer::Walls:
         return instance.part == Part::Wall || instance.part == Part::WallHub ||
-               (instance.part == Part::Object && instance.lightGroup != LightGroup::Sims && (instance.objectType < 10 || instance.objectType > 12));
+               (instance.part == Part::Object && !rug && instance.lightGroup != LightGroup::Sims && (instance.objectType < 10 || instance.objectType > 12));
     }
     return false;
 }

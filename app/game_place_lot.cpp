@@ -443,14 +443,7 @@ void Game::savePlacedLot(const std::string& name, std::uint8_t type) {
 
     tool.placing = tool.id;
     // What the ground is repainted from, as for a moved lot.
-    ts2::scene::PaintedTerrain built;
-    if (const auto& ground = hood_.scene.terrain) {
-        built.columns = ground->columns;
-        built.rows = ground->rows;
-        built.alphaSize = ground->alphaSize;
-        built.paintIds = ground->paintIds;
-        built.roads = ground->roads;
-    }
+    ts2::scene::PaintedTerrain built = groundToRepaint();
     tool.saved = std::async(std::launch::async, [built = std::move(built), light = hood_.times.now().terrain, night = hood_.times.atNight,
                                                  assets = assets_, imposterZOffset = hood_.stats.imposterZOffset, season = hood_.stats.season,
                                                  deepenSea = options_.smoothLotSkirts,
@@ -744,6 +737,7 @@ void Game::restoreUnsavedNewLot() {
     if (!unsavedNewLot_ || options_.lock == nullptr) {
         return;
     }
+    waitForHoodCamera();
     try {
         ts2::content::SaveWriter writer(*options_.lock);
         writer.add(lotFile_, std::move(*unsavedNewLot_), ts2::content::SaveTarget::Replace);

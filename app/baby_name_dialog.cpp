@@ -1,7 +1,10 @@
 #include "baby_name_dialog.hpp"
 
+#include "edit_text.hpp"
+
 #include <algorithm>
 #include <array>
+#include <utility>
 
 namespace app {
 
@@ -18,29 +21,8 @@ constexpr std::size_t kMaxCharacters = 18;
 constexpr std::array<std::uint32_t, 13> kPanels{0xCDC2CAA4, 0xCDC2CAA5, 0xCDC2CAA6, 0xCDC2CAA7, 0xCDC2CAA8, 0xCDC2CAA9, 0xCDC2CAAA,
                                                 0xCDC2CAAB, 0xCDC2CAAC, 0xCDC2CAAD, 0xCDC2CAAE, 0xCDC2CAAF, 0xCDC2CAB0};
 
-bool continuation(char c) {
-    return (static_cast<unsigned char>(c) & 0xC0) == 0x80;
-}
-
-std::size_t characters(const std::string& text) {
-    return static_cast<std::size_t>(std::count_if(text.begin(), text.end(), [](char c) { return !continuation(c); }));
-}
-
-// The character boundary before or after byte `at`.
-std::size_t previous(const std::string& text, std::size_t at) {
-    while (at > 0 && continuation(text[--at])) {
-    }
-    return at;
-}
-
-std::size_t next(const std::string& text, std::size_t at) {
-    if (at >= text.size()) {
-        return text.size();
-    }
-    while (++at < text.size() && continuation(text[at])) {
-    }
-    return at;
-}
+using edit_text::next;
+using edit_text::previous;
 
 // A window's top left on the screen.
 std::array<int, 2> screenCorner(const ts2::ui::Screen& screen, int window) {
@@ -144,20 +126,14 @@ void BabyNameDialog::text(ts2::ui::Screen& screen, const std::string& typed) {
     if (focus_ >= boxes_.size() || boxes_[focus_].window < 0) {
         return;
     }
-    eraseSelection();
     Box& box = boxes_[focus_];
-    // Characters past the box's limit are left out.
-    for (std::size_t at = 0; at < typed.size() && characters(box.name) < kMaxCharacters;) {
-        const std::size_t end = next(typed, at);
-        box.name.insert(box.caret, typed, at, end - at);
-        box.caret += end - at;
-        at = end;
-    }
-    box.anchor = box.caret;
+    const std::size_t begin = std::min(box.anchor, box.caret);
+    const std::size_t end = box.caret == box.anchor && box.overwrite ? next(box.name, box.caret) : std::max(box.anchor, box.caret);
+    box.replace(begin, end, edit_text::typedPart(typed, edit_text::roomFor(box.name, begin, end, kMaxCharacters)));
     show(screen, focus_);
 }
 
-void BabyNameDialog::key(ts2::ui::Screen& screen, ts2::platform::Key key) {
+void BabyNameDialog::key(ts2::ui::Screen& screen, ts2::platform::Key key, bool ctrl) {
     using ts2::platform::Key;
     if (focus_ >= boxes_.size() || boxes_[focus_].window < 0) {
         return;
@@ -166,14 +142,20 @@ void BabyNameDialog::key(ts2::ui::Screen& screen, ts2::platform::Key key) {
     switch (key) {
     case Key::Backspace:
         if (!eraseSelection() && box.caret > 0) {
-            const std::size_t from = previous(box.name, box.caret);
-            box.name.erase(from, box.caret - from);
-            box.caret = box.anchor = from;
+            box.replace(previous(box.name, box.caret), box.caret, {});
         }
         break;
     case Key::Delete:
         if (!eraseSelection() && box.caret < box.name.size()) {
-            box.name.erase(box.caret, next(box.name, box.caret) - box.caret);
+            box.replace(box.caret, next(box.name, box.caret), {});
+        }
+        break;
+    case Key::Insert: box.overwrite = !box.overwrite; return;
+    case Key::Z:
+    case Key::Y:
+        if (!ctrl || ts2::platform::altHeld() ||
+            !(key == Key::Z ? box.edits.undo(box.name, box.caret, box.anchor) : box.edits.redo(box.name, box.caret, box.anchor))) {
+            return;
         }
         break;
     case Key::Left: box.caret = box.anchor = previous(box.name, box.caret); break;
@@ -181,6 +163,10 @@ void BabyNameDialog::key(ts2::ui::Screen& screen, ts2::platform::Key key) {
     case Key::Home: box.caret = box.anchor = 0; break;
     case Key::End: box.caret = box.anchor = box.name.size(); break;
     default: return;
+    }
+    const bool moves = key == Key::Left || key == Key::Right || key == Key::Home || key == Key::End;
+    if (moves && before != std::pair(box.anchor, box.caret)) {
+        screen.showCaret(box.window);
     }
     show(screen, focus_);
 }
@@ -191,8 +177,7 @@ bool BabyNameDialog::eraseSelection() {
     if (begin == end) {
         return false;
     }
-    box.name.erase(begin, end - begin);
-    box.caret = box.anchor = begin;
+    box.replace(begin, end, {});
     return true;
 }
 

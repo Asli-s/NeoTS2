@@ -375,6 +375,7 @@ private:
     };
     // Builds the chosen neighborhood, or `college` of it, in the background. It shows once built.
     void openNeighborhood(std::optional<CollegePick> college = std::nullopt);
+    void showNeighborhoodLoading();
     // A preview's sub-neighborhood button: the chooser of the chosen neighborhood's sub-neighborhoods
     // of `type` (2 colleges, 3 downtowns, 4 shopping districts, 5 vacation destinations).
     void openSubHoodChooser(std::uint32_t type);
@@ -398,10 +399,13 @@ private:
     bool chooserOpen() const { return (inNeighborhood_ || inLot_) && menu_ >= 0 && screen_.visible(menu_); }
     // A box or menu over the neighborhood that takes the mouse and keys: lots can't be clicked and
     // the camera only drifts behind it.
-    bool neighborhoodCovered() const { return chooserOpen() || quitBox_.isOpen(); }
-    // Whether the lot has something to save since it loaded or was saved: time has run unpaused, or
-    // Buy or Build mode changed it (bought, moved, sold or built, even when undone since).
-    bool lotChanged() const { return lotRan_ || buyHand_.changedLot(); }
+    bool neighborhoodCovered() const { return chooserOpen() || quitBox_.isOpen() || hoodFlight_; }
+    // Whether the lot has something to save since it loaded or was saved. Buy and Build mode changes count
+    // even when undone since.
+    bool lotChanged() const {
+        return lotRan_ || buyHand_.changedLot() || (lotLife_ && !createSim_ && shownView() != rememberedView_);
+    }
+    ts2::lotrecords::ViewRecord shownView() const { return {playerPaused_, lotView_.view.level - lotView_.ground, lotView_.wallMode()}; }
     void openQuitBox(bool askSave = false, bool leaving = false, bool newNeighborhood = false);
     void openQuitBoxWithoutSaving(std::uint32_t group, std::uint32_t text, bool leaving);
     void coverForQuitBox();
@@ -409,6 +413,8 @@ private:
     // its scripts have turned lot changes off, they warn that its changes will be lost.
     void askToQuitLot();
     void askToLeaveLot();
+    void returnToMainNeighborhood();
+    void askToCloseWindow();
     // Shows the baby naming dialog when the lot's scripts ask for names, and closes it when answered.
     void updateBabyNames();
     // Shows the game's "Object Error" dialog for the oldest script error the lot holds for it.
@@ -836,7 +842,7 @@ private:
     // Makes a sub-neighborhood of the open neighborhood from each template, in the create dialog of
     // makingType_. An empty id stands for customOrder_'s city.
     void makeColleges(const std::vector<std::string>& ids);
-    void showCollegeLoading(const std::string& name);
+    void showNeighborhoodMaking(const std::string& name, std::uint32_t type);
     // Once a sub-neighborhood is made, makes the next one Play asked for. After the last, the top bar's
     // buttons show them and the last one made opens, or the lot they were asked from.
     void finishCollege();
@@ -952,6 +958,19 @@ private:
     // neighborhood opening, so they are written then too. They are also written before a lot is
     // placed, moved or bulldozed, as those saves read and write the package.
     void saveDecorations();
+    void saveCardTexts();
+    // As in the original, it isn't saved on opening another neighborhood.
+    struct HoodCameraView {
+        ts2::camera::Config rig;
+        ts2::savedcamera::ViewState state;
+    };
+    std::optional<HoodCameraView> hoodCameraToSave() const;
+    void putHoodCamera(ts2::dbpf::PackageImage& hood) const;
+    // Runs on another thread, so what reads or writes the package next calls waitForHoodCamera first.
+    void saveHoodCamera();
+    void waitForHoodCamera() const;
+    std::shared_future<void> hoodCameraSaved_;
+    void dropCardTexts();
     // Forgets the decorations' models, the neighborhood read and its unsaved decorations, when the
     // neighborhood's scene is built again or another opens. Changes whose save failed are kept for
     // the same neighborhood's next save.
@@ -2129,6 +2148,8 @@ private:
     // (no lot running when it opened).
     std::optional<bool> pausedBeforeQuitBox_;
     bool lotRan_ = false;  // time has run unpaused on this lot
+    bool playerPaused_ = false;  // not by a dialog or Buy mode
+    ts2::lotrecords::ViewRecord rememberedView_;
     std::future<LotBuilt> lotBuilding_;
     struct CreateSim {
         bool college = false;
@@ -2211,7 +2232,7 @@ private:
         bool dragged = false;        // the scripts haven't heard of the mouse's last turn
         std::optional<std::chrono::steady_clock::time_point> saving;
         int flash = -1;  // the flash's white window, -1 for none
-        std::optional<std::tuple<std::uint32_t, std::uint32_t, std::string>> faceListsFor;
+        std::optional<std::tuple<std::uint32_t, std::uint32_t, std::string, std::string>> faceListsFor;
         std::optional<std::pair<std::uint32_t, std::uint32_t>> clothesListsFor;
         std::optional<std::tuple<std::uint32_t, std::uint32_t, std::string, ts2::scene::HairSlots>> hairShownFor;
         std::optional<std::tuple<std::uint32_t, std::uint32_t, std::string>> headsFor;
@@ -2261,6 +2282,13 @@ private:
     std::unique_ptr<ts2::content::EffectsFiles> effectsFiles_;
     std::unique_ptr<ts2::scene::EffectPlayer> lotEffectPlayer_;
     std::unique_ptr<ts2::scene::EffectPlayer> hoodEffectPlayer_;  // the neighborhood's decorations' effects
+    struct PlayingDecoration {
+        std::vector<std::shared_ptr<ts2::scene::PlayingEffect>> effects;
+        ts2::scene::Transform at;
+        bool shown = false;
+    };
+    std::vector<PlayingDecoration> playingDecorations_;
+    bool effectCubesShown_ = false;
     ts2::scene::EffectSurfaces lotEffectSurfaces_;                 // the floors and walls the lot's effects meet
     ts2::scene::EffectTerrain lotEffectTerrain_;
     std::optional<ts2::sim::LandingSpots> landingSpots_;  // where rain lands, picked with the first splash and again once the lot changed
@@ -2277,6 +2305,7 @@ private:
     std::unique_ptr<ts2::scene::ObjectEffects> lotEffects_;
     std::shared_ptr<ts2::scene::PlayingEffect> lotSkyEffect_;  // the sun, moon and stars over the lot, and its weather
     std::shared_ptr<ts2::scene::PlayingEffect> hoodWeatherEffect_;
+    std::map<std::string, std::optional<ts2::scene::SpriteMaterial>> effectMaterials_;
     std::map<std::string, int> effectImages_;  // the scene's image of each effect texture, negative for none
     // Pictures waiting for a Sim's portrait, and a want's badge to go on it.
     struct EffectPortrait {
@@ -2355,6 +2384,12 @@ private:
     void showSnow(std::vector<SnowPiece> pieces, std::vector<std::size_t>& instances, const char* name, ts2::scene::Part part);
     const ts2::scene::SnowImages& snowImages();
     void startHoodEffects();
+    void playHoodDecorations();
+    void startDecorationEffects(std::size_t decoration);
+    void addPlayingDecoration(std::size_t instance, const std::string& model);
+    void dropPlayingDecoration(std::size_t instance);
+    void followHoodDecorations();
+    void followEffectCubes();
     void updateHoodEffectState();
     void updateHoodEffects(float realSeconds);
     void placeEffectModels();

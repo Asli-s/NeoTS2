@@ -127,6 +127,7 @@ void Game::addFriendMaterials() {
     ts2::scene::Material highlight;
     highlight.name = kTexture;
     highlight.color = {1, 1, 1, 0.25f};
+    highlight.unlit = true;
     highlight.image = static_cast<int>(scene.images.size());
     highlight.alpha = ts2::scene::AlphaMode::Blend;
     highlight.overSurface = true;  // it lies on the ground of a lot without an imposter

@@ -698,7 +698,7 @@ void Game::toggleNight() {
     const auto& now = times.now();
     if (auto& terrain = hood_.scene.terrain; terrain && terrain->columns > 1 && terrain->rows > 1) {
         terrain->lightMap = ts2::scene::neighborhoodLightMap(terrain->columns, terrain->rows, terrain->heights, terrain->normals,
-                                                             terrain->tileSize, now.terrain);
+                                                             terrain->tileSize, now.terrain, terrain->plantShades);
         renderer_.setTerrainLightMap(terrain->lightMap);
         if (terrain->poolStyleSea) {
             terrain->seaLight = app::seaLight(times);
@@ -711,6 +711,7 @@ void Game::toggleNight() {
         renderer_.setNeighborhoodSky(now.sky);
     }
     updateHoodEffectState();
+    unsavedNight_ = {openPackage_, times.atNight};
 }
 
 // Sims 1 Style swaps the turn arrows.
@@ -1771,6 +1772,9 @@ void Game::updateNeighborhood(std::uint64_t now) {
     renderer_.setTime(static_cast<float>(static_cast<double>(now) / 1e9));
     renderer_.setLotTime(static_cast<double>(now) / 1e9);
     placePlumbobs(now);
+    if (renderer_.uploaded() && sceneFree) {
+        followEffectCubes();
+    }
     updateHoodEffects(std::min(0.1f, static_cast<float>(now - lastFrame_) / 1e9f));
     stepImposterBaker();
     if (sceneFree) {

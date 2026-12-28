@@ -14,6 +14,7 @@
 #include "scene/tree_detail.hpp"
 
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -90,6 +91,7 @@ int highlightMaterial(SceneBuilder& builder, std::map<std::uint8_t, int>& made, 
         Material m;
         m.name = texture;
         m.color = {1, 1, 1, kHighlightAlpha};
+        m.unlit = true;
         m.image = static_cast<int>(scene.images.size());
         m.alpha = AlphaMode::Blend;
         scene.images.push_back(std::move(*image));
@@ -134,6 +136,7 @@ int placeholderMaterial(SceneBuilder& builder, std::map<std::uint8_t, int>& made
         Material m;
         m.name = texture;
         m.color = {1, 1, 1, kPlaceholderAlpha};
+        m.unlit = true;
         m.image = static_cast<int>(scene.images.size());
         m.alpha = AlphaMode::Blend;
         // It lies on the ground it copies, so it is nudged over it.
@@ -240,6 +243,41 @@ int addLotHighlight(SceneBuilder& builder, const PaintedTerrain& ground, const L
     return static_cast<int>(builder.scene().instances.size() - 1);
 }
 
+void addWaterSides(SceneBuilder& builder, const PaintedTerrain& ground) {
+    constexpr float kRepeat = 250.0f;
+    if (ground.waterLevel <= 0 || std::ranges::find(ground.waterTiles, std::uint8_t{1}) == ground.waterTiles.end()) {
+        return;
+    }
+    const int material = builder.textureMaterial("neighborhood-sides-water");
+    Material& look = builder.scene().materials[static_cast<std::size_t>(material)];
+    if (look.image < 0) {
+        return;
+    }
+    look.unlit = true;
+    const float east = static_cast<float>(ground.columns - 1) * ground.tileSize, north = static_cast<float>(ground.rows - 1) * ground.tileSize;
+    const std::array<std::array<float, 2>, 4> corners{{{0, 0}, {0, north}, {east, north}, {east, 0}}};
+    Primitive p;
+    p.material = material;
+    for (std::uint32_t side = 0; side < 4; ++side) {
+        const bool alongX = side % 2 == 1;
+        const float inward = side < 2 ? 1.0f : -1.0f;
+        for (const auto& at : {corners[side], corners[(side + 1) % 4]}) {
+            for (const float z : {ground.waterLevel, 0.0f}) {
+                p.positions.insert(p.positions.end(), {at[0], at[1], z});
+                p.normals.insert(p.normals.end(), {alongX ? 0 : inward, alongX ? -inward : 0, 0});
+                p.uvs.insert(p.uvs.end(), {(alongX ? at[0] : at[1]) / kRepeat, z / kRepeat});
+            }
+        }
+        const std::uint32_t a = side * 4;
+        p.indices.insert(p.indices.end(), {a, a + 1, a + 3, a, a + 3, a + 2});
+    }
+    Surfaces surfaces;
+    surfaces.emplace(material, std::move(p));
+    if (Instance* placed = builder.place(builder.addMesh("water sides", std::move(surfaces)), "water sides", Transform{})) {
+        placed->neighborhoodOnly = true;
+    }
+}
+
 // The tiles under roads, which the paints keep their distance from: 1 under a road, row by row.
 std::vector<std::uint8_t> roadTilesOf(const nhood::Terrain& t, const std::vector<nhood::RoadTile>& roads) {
     const std::uint32_t tilesX = t.columns - 1, tilesY = t.rows - 1;
@@ -277,6 +315,18 @@ nhood::Terrain drawnTerrain(const nhood::Terrain& t, std::span<const BeachLot> b
     nhood::Terrain drawn = t;
     deepenAroundBeachLots(drawn.heights, drawn.columns, drawn.rows, drawn.seaLevel, beachLots);
     return drawn;
+}
+
+float heightOfMesh(const Mesh& mesh) {
+    constexpr float kUsual = 10;
+    float low = std::numeric_limits<float>::infinity(), high = -low;
+    for (const auto& part : mesh.primitives) {
+        for (std::size_t i = 2; i < part.positions.size(); i += 3) {
+            low = std::min(low, part.positions[i]);
+            high = std::max(high, part.positions[i]);
+        }
+    }
+    return high >= low ? high - low : kUsual;
 }
 
 // The tiles the water sheet covers: those with a corner under the sea level, row by row.
@@ -460,9 +510,6 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
             out.cellTextures[l * cellBytes.size() + c] = choices.empty() ? 0 : choices[cellBytes[c] % choices.size()];
         }
     }
-    // The light map (no trees or lots yet to shade it).
-    out.lightMap = neighborhoodLightMap(t.columns, t.rows, out.heights, out.normals, kTile, light);
-
     // The water: a tile gets the water sheet when a corner of it is under the water level.
     out.waterLevel = t.seaLevel;
     out.waterTiles = waterTilesOf(drawn);
@@ -560,6 +607,7 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
         }
     }
     dropSunkenGround(out);
+    addWaterSides(builder, out);
     // Each lot's highlight, hidden until the mouse is over it. It follows the lot's imposter, so it is
     // made once every imposter is in.
     for (std::size_t i = 0; i < stats.lotFootprints.size() && i < lotTypes.size(); ++i) {
@@ -595,6 +643,18 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     builder.setDrawShadows(true);
     std::map<int, std::vector<int>> looks;  // each plant's mesh and the looks of its kind
     std::map<int, int> softened;
+    std::map<int, float> heightOf;
+    const auto shade = [&](int mesh, const std::array<float, 4>& covers) {
+        const auto [known, added] = heightOf.try_emplace(mesh, 0.0f);
+        if (added) {
+            known->second = heightOfMesh(builder.scene().meshes[static_cast<std::size_t>(mesh)]);
+        }
+        if (const auto box = plantShade(covers, known->second)) {
+            builder.scene().terrain->plantShades.push_back(*box);
+        }
+    };
+    std::map<std::string, bool> withEffectsList;
+    std::vector<std::size_t> cubeAt;
     auto placeAll = [&](const std::vector<nhood::PlacedObject>& list, bool effects) {
         std::size_t shown = 0;
         for (const auto& item : list) {
@@ -606,18 +666,19 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
                 diag::warnOnce("neighborhood: a plant or decoration with a broken place is left out");
                 continue;
             }
-            if (type->second.sort == "effects") {
-                // Only decorations play their effects, not entries of the plants list. The model is
-                // drawn too: over water it shows as the small rock the game draws there.
-                if (effects) {
-                    stats.effectDecorations.push_back({type->second.model, item.position, item.angle});
-                }
-            }
             const std::string model = builder.seasonModel(type->second.model);
             const int mesh = builder.model(model, {});
             const float angle = item.angle * 3.14159265358979f / 180.0f;
+            // Over water the model shows as the small rock the game draws there.
+            const bool plays = effects && type->second.sort == "effects";
+            if (plays) {
+                stats.effectDecorations.push_back({type->second.model, {item.position, angle}, std::nullopt, {}, {}});
+            }
             if (Instance* placed = builder.place(mesh, model, Transform::at(item.position[0], item.position[1], item.position[2], angle))) {
                 placed->ground = item.bounds;
+                if (!effects) {
+                    shade(mesh, item.bounds);
+                }
                 // Lit by the lighting state's lights as outdoor objects on a lot are, and mirrored
                 // in the water as the game mirrors them.
                 placed->litOutdoors = true;
@@ -648,6 +709,8 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
         stats.plantPlaces.push_back(plant.position);
     }
     stats.plantsShown = placeAll(objects.flora, false);
+    auto& ground = *builder.scene().terrain;
+    ground.lightMap = neighborhoodLightMap(ground.columns, ground.rows, ground.heights, ground.normals, ground.tileSize, light, ground.plantShades);
     stats.decorations = objects.decorations.size();
     stats.decorationsShown = placeAll(objects.decorations, true);
     if (stats.season.snow && stats.season.accumulation > 0) {
@@ -731,7 +794,7 @@ std::optional<GroundRepaint> repaintGround(const PaintedTerrain& built, const nh
     nhood::Terrain drawn = drawnTerrain(t, built.beachLots);
     out.normals = built.beachLots.empty() ? painted.normals : terrainNormals(drawn, kTile);
     out.alphas = alphaMaps(t, painted, layerOf, built.alphaSize);
-    out.lightMap = neighborhoodLightMap(t.columns, t.rows, drawn.heights, out.normals, kTile, light);
+    out.lightMap = neighborhoodLightMap(t.columns, t.rows, drawn.heights, out.normals, kTile, light, built.plantShades);
     out.waterTiles = waterTilesOf(drawn);
     out.heights = std::move(drawn.heights);
     return out;

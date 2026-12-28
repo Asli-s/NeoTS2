@@ -538,10 +538,11 @@ bool GlRenderer::render(unsigned width, unsigned height, const Camera& camera) {
         if (gpu_->terrainIndexCount > 0) {
             drawTerrain(f, f.viewProjection, false);
         }
+        drawImposters(f, ImposterLayer::Ground);
         if (!gpu_->roadRuns.empty()) {
             drawRoads(f);
         }
-        drawImposters(f);
+        drawImposters(f, ImposterLayer::Building);
     }
     drawList(f, layers, 1);
     std::size_t under = 0;

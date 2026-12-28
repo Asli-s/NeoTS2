@@ -3,16 +3,10 @@
 #include "scene/scene.hpp"
 
 #include <array>
+#include <optional>
 #include <vector>
 
 namespace ts2::scene {
-
-// Something that raises the neighborhood's shadows (a tree, a lot): a box in world units and its
-// height.
-struct ShadowBox {
-    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    float height = 0;
-};
 
 // What the neighborhood light map is made from: the lighting state's sun (normalized, toward the
 // sun) and light map tint, the shadow strength (hmNHoodShadowStrength) and the light map image
@@ -32,6 +26,9 @@ struct NeighborhoodLight {
 Image neighborhoodLightMap(std::uint32_t columns, std::uint32_t rows, const std::vector<float>& heights,
                            const std::vector<float>& normals, float tileSize, const NeighborhoodLight& light,
                            const std::vector<ShadowBox>& boxes = {});
+
+// `covers`: x0, y0, x1, y1 in world units.
+std::optional<ShadowBox> plantShade(const std::array<float, 4>& covers, float height);
 
 // The light the neighborhood light map gives flat, unshaded ground, 0 to 1 a channel.
 std::array<float, 3> flatGroundLight(const NeighborhoodLight& light);

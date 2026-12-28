@@ -46,7 +46,7 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
                const std::optional<ts2::scene::Transform>& endedPlace = std::nullopt, double walkMs = 0, double endedWalkMs = 0);
 
 // A stopped walk that settled at `settledMs` (see SimObject::walkSettledMs): the pose the Sim
-// was in fades out, held where it stood then (`at`), while the walk pose fades in and out. `lines`
+// was in fades out while the walk pose fades in and out, both where the Sim stood then (`at`). `set`
 // is the walk set the Sim walks by (see World::walkSetOf), null for the fixed walk clips.
 void addSettleClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, double settledMs, const std::optional<ts2::scene::Transform>& at,
                     ts2::scene::AnimationLibrary& animations, const ts2::sim::LocoClipLookup& clips, const ts2::sim::WalkSet* set);

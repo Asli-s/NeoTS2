@@ -38,6 +38,7 @@ public:
     struct Source {
         std::vector<std::string> heads;
         std::vector<bool> downloaded;
+        std::vector<std::uint32_t> products;  // for the star and pack logo (see showPackMarks), empty to leave them alone
         std::vector<std::string> names;
         std::function<std::optional<ts2::tga::Pixels>(std::size_t head)> pictureOf;
         std::function<std::string()> worn;  // empty for none
@@ -46,7 +47,7 @@ public:
     void attach(ts2::ui::Screen& screen, int page, Defaults defaults = {});
     void detach();
     void setSim(ts2::ui::Screen& screen, Source source, bool listsChanged);
-    void setHeads(ts2::ui::Screen& screen, std::vector<std::string> heads, std::vector<bool> downloaded);
+    void setHeads(ts2::ui::Screen& screen, std::vector<std::string> heads, std::vector<bool> downloaded, std::vector<std::uint32_t> products);
     void open(ts2::ui::Screen& screen);
     void tick(ts2::ui::Screen& screen);
     bool mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);

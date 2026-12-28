@@ -113,11 +113,11 @@ private:
 // Plays one effect's ground decals into a scene, and the effects its components name.
 class DecalPlayer {
 public:
-    DecalPlayer(SceneBuilder& builder, const effects::File& file, std::uint32_t state, std::mt19937& random)
-        : builder_(builder), file_(file), state_(state), random_(random) {}
+    DecalPlayer(SceneBuilder& builder, const PaintedTerrain& ground, const effects::File& file, const DecorationPose& pose,
+                std::uint32_t state, std::mt19937& random, std::vector<LaidDecal>& laid)
+        : builder_(builder), ground_(ground), file_(file), pose_(pose), state_(state), random_(random), laid_(laid) {}
 
-    std::size_t play(const effects::VisualEffect& effect, const Placed& place, int depth) {
-        std::size_t added = 0;
+    void play(const effects::VisualEffect& effect, const Placed& place, int depth) {
         GroupPick pick(random_);
         for (const auto& c : effect.components) {
             if (budget_ == 0) {
@@ -135,31 +135,30 @@ public:
                 continue;
             }
             if (c.type == 0) {
-                added += playNamed(c.name, c.index, *child, depth);
+                playNamed(c.name, c.index, *child, depth);
             } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Decal) && c.index >= 0 &&
                        static_cast<std::size_t>(c.index) < file_.decals.size()) {
-                added += addDecal(file_.decals[static_cast<std::size_t>(c.index)], *child) ? 1 : 0;
+                addDecal(file_.decals[static_cast<std::size_t>(c.index)], *child);
             } else {
                 diag::warnOnce("neighborhood decals: an effect block of a kind not played yet is left out (" + c.name + ")");
             }
         }
-        return added;
     }
 
 private:
     // A type 0 component plays the effect its name names (its block index must still be valid).
-    std::size_t playNamed(const std::string& name, std::int32_t index, const Placed& place, int depth) {
+    void playNamed(const std::string& name, std::int32_t index, const Placed& place, int depth) {
         const effects::VisualEffect* named = index >= 0 ? file_.find(name) : nullptr;
         if (named == nullptr) {
             diag::warnOnce("neighborhood decals: effect " + name + " is missing");
-            return 0;
+            return;
         }
         if (depth >= kMaxDepth) {
             diag::warnOnce("neighborhood decals: effects naming effects deeper than " + std::to_string(kMaxDepth) +
                            " are left out (" + name + ")");
-            return 0;
+            return;
         }
-        return play(*named, place, depth + 1);
+        play(*named, place, depth + 1);
     }
 
     // A random factor in [1 - vary, 1 + vary], as the game varies a decal's size and alpha. The
@@ -168,13 +167,10 @@ private:
         return vary > 0 ? std::uniform_real_distribution<float>(1 - vary, 1 + vary)(random_) : 1.0f;
     }
 
-    bool addDecal(const effects::DecalBlock& d, const Placed& place) {
+    void addDecal(const effects::DecalBlock& d, const Placed& place) {
         if (!drawable(d)) {
             diag::warnOnce("neighborhood decals: a decal of a kind not drawn yet is left out (" + d.texture + ")");
-            return false;
-        }
-        if (!builder_.scene().terrain) {
-            return false;
+            return;
         }
         // The size and alpha vary by their factors, the turn by its curve times a random number in
         // [-vary, vary] (1 without one), added to the place's turn.
@@ -185,14 +181,14 @@ private:
         const float alpha = std::round(std::clamp(d.alpha.at(0) * varied(d.alphaVary), 0.0f, 1.0f) * 255) / 255;
         if (!(size >= kMinGroundDecalWidth) || size > kMaxGroundDecalWidth || !std::isfinite(turns)) {
             diag::warnOnce("neighborhood decals: a decal of a size that can't be drawn is left out (" + d.texture + ")");
-            return false;
+            return;
         }
         const auto& colour = d.colours.empty() ? std::array<float, 3>{1, 1, 1} : d.colours.front();
         // The overlay material: unlit, texture times colour, blended after the ground on layer 2.
         const int material = builder_.particleMaterial(d.texture, {colour[0], colour[1], colour[2], alpha}, false, 2);
         if (material < 0) {
             diag::warnOnce("neighborhood decals: " + d.texture + " is missing");
-            return false;
+            return;
         }
         // Its colour is times the lighting state's environment, a dim blue at night.
         builder_.scene().materials[static_cast<std::size_t>(material)].takesTextureLight = true;
@@ -206,9 +202,10 @@ private:
                 aspect *= static_cast<float>(picture.height) / static_cast<float>(picture.width);
             }
         }
-        Primitive p = groundDecal(*builder_.scene().terrain, {place.at[0], place.at[1]}, size, turns, material, aspect);
+        LaidDecal laid{0, material, {place.at[0], place.at[1]}, turns, size, aspect};
+        Primitive p = layDecal(ground_, laid, pose_);
         if (p.indices.empty()) {
-            return false;
+            return;
         }
         Surfaces s;
         s.emplace(material, std::move(p));
@@ -216,14 +213,18 @@ private:
         Instance* placed = builder_.place(builder_.addMesh("decal " + d.texture, std::move(s)), "decal", Transform{});
         if (placed != nullptr) {
             placed->seaReflected = true;
+            laid.instance = builder_.scene().instances.size() - 1;
+            laid_.push_back(laid);
         }
-        return placed != nullptr;
     }
 
     SceneBuilder& builder_;
+    const PaintedTerrain& ground_;
     const effects::File& file_;
+    const DecorationPose& pose_;
     std::uint32_t state_;
     std::mt19937& random_;
+    std::vector<LaidDecal>& laid_;
     std::size_t budget_ = kMaxComponents;
 };
 
@@ -266,7 +267,8 @@ std::vector<EffectSlot> effectSlots(Assets& assets, const std::string& model) {
                     continue;
                 }
                 const auto slot = std::find_if(tree.nodes.begin(), tree.nodes.end(), [&](const scenegraph::SceneNode& n) {
-                    return n.kind == scenegraph::SceneNode::Kind::Transform && n.name == item.name;
+                    return (n.kind == scenegraph::SceneNode::Kind::Transform || n.kind == scenegraph::SceneNode::Kind::ShapeRef) &&
+                           lower(n.name) == lower(item.name);
                 });
                 if (slot == tree.nodes.end()) {
                     diag::warnOnce("neighborhood decals: " + model + " has no slot " + item.name);
@@ -361,10 +363,9 @@ void addGroundDecals(SceneBuilder& builder, const PaintedTerrain& ground, const 
                      const std::array<float, 3>& offset, const DecorationPose& pose, std::uint32_t state, std::mt19937& random,
                      std::vector<LaidDecal>& laid) {
     const effects::VisualEffect* top = file.find(effect);
-    if (top == nullptr || !std::isfinite(turn)) {
-        return 0;
+    if (top != nullptr && std::isfinite(pose.turn)) {
+        DecalPlayer(builder, ground, file, pose, state, random, laid).play(*top, {offset, 0, 1}, 0);
     }
-    return DecalPlayer(builder, file, state, random).play(*top, {at, turn, 1}, 0);
 }
 
 } // namespace ts2::scene

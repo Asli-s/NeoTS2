@@ -1,5 +1,6 @@
 #pragma once
 
+#include "edit_history.hpp"
 #include "platform/platform.hpp"
 #include "sim/cheats.hpp"
 #include "ui/scroll_bar.hpp"
@@ -63,6 +64,8 @@ private:
     // Leaves out control characters and broken UTF-8, and stops at the line's limit.
     void insert(const std::string& typed);
     bool eraseSelection();
+    void replaceRange(std::size_t begin, std::size_t end, const std::string& inserted);
+    void setLine(std::string line);
 
     ts2::sim::CheatProperties& properties_;
     std::optional<ts2::sim::FundsChange> familyFunds_;
@@ -83,6 +86,8 @@ private:
     int width_ = 0;
     std::string line_;
     std::size_t caret_ = 0, anchor_ = 0;  // in bytes, the selection runs from the anchor to the caret
+    edit_text::History edits_;
+    bool overwrite_ = false;
     bool selecting_ = false;
     std::uint64_t pressedAt_ = 0;
     bool timing_ = false;

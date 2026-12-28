@@ -244,6 +244,7 @@ public:
     // community lot open its card. The decorations bin doesn't count.
     bool binOpen() const { return bin_ == Bin::Families || bin_ == Bin::Lots; }
     bool familyBinOpen() const { return bin_ == Bin::Families; }
+    bool decorationsBinOpen() const { return bin_ == Bin::Decorations; }
     // The household chosen in the family bin to move into a lot, with its name and funds. The game's
     // bin keeps it chosen until another tile, a tool or another bin is chosen. None while no family
     // tile is chosen.

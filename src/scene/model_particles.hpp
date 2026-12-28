@@ -13,6 +13,12 @@
 
 namespace ts2::scene {
 
+struct ParticleLook {
+    bool scale = false, colour = false;
+    bool wings = false;
+};
+ParticleLook particleLook(const Scene& scene, int mesh);
+
 // The models effects show on a lot: those of model particles (particle blocks with kModel, as the
 // memory icons over a Sim's head) and of model blocks (as the round pool corner tool's marker). Each
 // one shown gets an instance in the scene, kept and used again later.
@@ -42,7 +48,7 @@ private:
         std::optional<Instance> look;
         bool asked = false;
         std::vector<std::size_t> instances;
-        bool takesScale = false, takesColour = false;  // whether any of its materials take them
+        ParticleLook takes;
     };
     // Asks for the shape's look the first time.
     Shape& shapeOf(const std::string& name, const Scene& scene, const LookOf& lookOf);

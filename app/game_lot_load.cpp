@@ -64,6 +64,20 @@ std::optional<ts2::savedcamera::Record> savedLotCamera(const std::filesystem::pa
     return std::nullopt;
 }
 
+ts2::lotrecords::ViewRecord savedViewRecord(const std::filesystem::path& lot) {
+    try {
+        ts2::dbpf::Package package{lot};
+        for (const auto& e : package.entries()) {
+            if (e.key.type == ts2::lotrecords::kViewRecordType) {
+                return ts2::lotrecords::readViewRecord(package.read(e)).value_or(ts2::lotrecords::ViewRecord{});
+            }
+        }
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::string("lot: how it was left can't be read: ") + ex.what());
+    }
+    return {};
+}
+
 // The season and snow a lot starts with (see lotWeather). `lived` says a household lives there.
 ts2::scene::SeasonLook startingSeason(const std::filesystem::path& neighborhood, const std::filesystem::path& lot, std::uint32_t id, bool lived) {
     std::array<std::int32_t, 4> seasons = ts2::nhoodid::NeighborhoodId{}.seasons;
@@ -108,6 +122,7 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
     lotFile_ = file;
     // The lot reads its seasons from the neighborhood package, so picked ones are written first.
     saveSeasons();
+    saveHoodCamera();
     buildLot(id, file, moveIn, {});
 }
 
@@ -157,7 +172,10 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
                                                  lotViewOptions, casters = lotCasters_, createSim = createSim_.has_value(),
                                                  poolStylePonds = realisticPonds_, poolStyleSea = realisticSea_,
                                                  smoothLotSkirts = options_.smoothLotSkirts, realisticSky = realisticSky_,
-                                                 hoodSeason = hood_.stats.season, neighborhood = openPackage_, id, lived] {
+                                                 hoodSeason = hood_.stats.season, neighborhood = openPackage_, id, lived, hoodSaved = hoodCameraSaved_] {
+        if (hoodSaved.valid()) {
+            hoodSaved.wait();
+        }
         assets.get()->setRealisticSky(realisticSky);
         LotBuilt built;
         const ts2::scene::SeasonLook season = createSim ? hoodSeason : startingSeason(neighborhood, file, id, lived);
@@ -203,7 +221,12 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
         }
         built.routeModels = app::readRouteModels(*assets.get(), file);
         built.view.start(built.lot, built.camera);
-        if (auto rig = ts2::content::findCamera(install, "Live"); rig && !rig->levels.empty()) {
+        if (!createSim) {
+            const ts2::lotrecords::ViewRecord left = savedViewRecord(file);
+            built.view.view.level = built.view.ground + std::clamp(left.storey, 0, built.view.top - built.view.ground);
+            built.view.setWallMode(left.wallMode);
+        }
+        if (auto rig = ts2::content::findCamera(install, "Live", user); rig && !rig->levels.empty()) {
             built.camera.maxDistance = rig->levels.front().distance;
             built.camera.minDistance = rig->levels.back().distance;
             built.camera.rig = std::move(rig);
@@ -463,6 +486,8 @@ void Game::takeLotView(LotBuilt& built) {
     }
     freeCam_.reset();
     freeRig_ = std::move(built.freeRig);
+    playerPaused_ = false;
+    rememberedView_ = shownView();
 }
 
 void Game::openLotPanels() {
@@ -476,7 +501,7 @@ void Game::openLotPanels() {
     if (std::exchange(lotAfterColleges_, std::nullopt) == enteredLot_) {
         lotUi_.showOptions(true);
     }
-    lotUi_.setNeighborhood(openName_);
+    lotUi_.setNeighborhood(openName_, mainHoodName());
     lotUi_.setChoosersWithoutPlus(app::choosersWithoutPlus(openFolder_));
 }
 
@@ -518,6 +543,7 @@ void Game::showLot(LotBuilt& built) {
     if (hoodEffectPlayer_) {
         hoodEffectPlayer_->suspendSounds();
     }
+    hoodUi_.hideAll(false);
     screen_.setVisible(hoodUi_.root(), false);
     hoodUi_.showOptions(false);
     hoodUi_.showBin(app::NeighborhoodUi::Bin::None);
@@ -633,6 +659,9 @@ void Game::leaveLot() {
     vacationBenefitsAsk_.close(screen_);
     vacationBenefits_.close(screen_);
     vacationMementos_.close(screen_);
+    pausedBeforeLifetimeBenefits_.reset();
+    secondaryAspiration_.close(screen_);
+    lifetimeBenefits_.close(screen_);
     pausedBeforeAspiration_.reset();
     aspiration_.close(screen_);
     pausedBeforePrice_.reset();
@@ -821,7 +850,6 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setWantTexts([this](const ts2::swaf::Want& want) { return lotUi_.wantText(*lotLife_, want); });
         giveGiftRewards();
         lotLife_->simulation().world().setDeclinesGameTips(options_.noGameTips);
-        lotLife_->simulation().world().setCreateSimLot(createSim_.has_value());
         lotLife_->simulation().world().setGameWideInventory(gameWide_->inventory());
         ensureAudio();
         lotLife_->simulation().world().setSoundEvents([this](const ts2::sim::SoundEvent& event) { onSoundEvent(event); });
@@ -841,6 +869,7 @@ void Game::startLotLife() {
             startCreateSim();
             return;
         }
+        playerPaused_ = rememberedView_.paused = !options_.unpaused && !lotLife_->simulation().movedIn();
         // A lot just moved into or placed is saved before its first tick, so leaving can't undo it.
         if (lotLife_->simulation().savesAfterLoad()) {
             if (const std::string why = saveLot(); !why.empty()) {

@@ -3,6 +3,7 @@
 #include "scene/model_detail.hpp"
 #include "formats/png_encode.hpp"
 #include "scene/ground_decal.hpp"
+#include "scene/neighborhood_decals.hpp"
 #include "scene/normal_map.hpp"
 
 namespace {
@@ -1674,6 +1675,10 @@ void groundDecalsCoverTheTilesTheyReach() {
     CHECK(std::abs(lowU) < 1e-4f && std::abs(highU - 1) < 1e-4f && std::abs(lowV + 0.5f) < 1e-4f && std::abs(highV - 1.5f) < 1e-4f);
     CHECK(ts2::scene::groundDecal(t, {15, 15}, 10, 0, 0, 0).indices.empty());
     CHECK(ts2::scene::groundDecal(t, {15, 15}, 10, 0, 0, std::numeric_limits<float>::quiet_NaN()).indices.empty());
+    const auto pose = ts2::scene::DecorationPose::of(ts2::scene::Transform::at(20, 5, 0, 1.57079633f));
+    const auto carried = ts2::scene::layDecal(t, {0, 0, {10, 5}, -0.25f, 10, 0.5f}, pose);
+    CHECK(carried.positions == r.positions && carried.uvs.size() == r.uvs.size());
+    CHECK(std::ranges::equal(carried.uvs, r.uvs, [](float a, float b) { return std::abs(a - b) < 1e-3f; }));
     // Past the terrain's edge nothing is left, and broken values give nothing.
     CHECK(ts2::scene::groundDecal(t, {-50, -50}, 10, 0, 0).indices.empty());
     const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();

@@ -190,7 +190,7 @@ void Game::lotAction(app::LotUi::Action action) {
         return;
     }
     if (action == Action::ReturnToNeighborhood) {
-        askToLeave(std::nullopt);
+        returnToMainNeighborhood();
         return;
     }
     if (action == Action::MainMenu) {
@@ -244,6 +244,7 @@ void Game::lotAction(app::LotUi::Action action) {
     }
     const auto setSpeed = [this](ts2::sim::Speed speed) {
         lotLife_->setSpeed(speed);
+        playerPaused_ = false;
         if (!lotUi_.liveMode()) {
             pausedBeforeOptions_ = false;
             lotLife_->setPaused(true);
@@ -255,12 +256,16 @@ void Game::lotAction(app::LotUi::Action action) {
     case Action::Pause:
         if (lotUi_.liveMode()) {
             lotLife_->setPaused(!lotLife_->paused());
+            playerPaused_ = lotLife_->paused();
         } else {
-            pausedBeforeOptions_ = false;
+            pausedBeforeOptions_ = playerPaused_ = false;
         }
         break;
     // The pause sign resumes without a sound.
-    case Action::Resume: lotLife_->setPaused(false); break;
+    case Action::Resume:
+        lotLife_->setPaused(false);
+        playerPaused_ = false;
+        break;
     case Action::Normal: setSpeed(ts2::sim::Speed::Normal); break;
     case Action::High: setSpeed(ts2::sim::Speed::High); break;
     case Action::Ultra: setSpeed(ts2::sim::Speed::Ultra); break;
@@ -1560,7 +1565,7 @@ bool Game::babyNamesEvent(const pf::Event& e) {
         if (e.type == pf::Event::Type::Text) {
             babyNames_.text(screen_, e.text);
         } else if (e.type == pf::Event::Type::KeyDown) {
-            babyNames_.key(screen_, e.key);
+            babyNames_.key(screen_, e.key, e.ctrl);
         } else if (e.type == pf::Event::Type::KeyUp && freeCam_) {
             freeCam_->key(e.scancode, false);
         }
@@ -2031,6 +2036,7 @@ void Game::windowClicked(int window) {
     }
     if (welcome_.clicked(screen_, window)) {
         welcome_.close(screen_);
+        openFirstStoryAlbum();
         return;
     }
     if (storyAlbum_.isOpen()) {
@@ -2038,6 +2044,7 @@ void Game::windowClicked(int window) {
             openStoryEditor();
         }
         if (!storyAlbum_.isOpen()) {
+            hoodUi_.hideAll(false);
             hoodUi_.setStoryOpen(false);
         }
         return;

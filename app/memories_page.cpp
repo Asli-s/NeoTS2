@@ -192,11 +192,9 @@ void MemoriesPage::layout() {
         s.setVisible(s.find(t.window, kBad), !m.good);
         s.setVisible(s.find(t.window, kPicture), m.picture != nullptr);
         if (m.picture) {
-            // The picture keeps its own size, centred in the window (e.g. a 40 x 44 icon at 5, 3).
             const int window = s.find(t.window, kPicture);
-            const int w = s.width(window), h = s.height(window);
-            s.setImage(window, ts2::content::placed(*m.picture, static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h),
-                                                    (w - static_cast<int>(m.picture->width)) / 2, (h - static_cast<int>(m.picture->height)) / 2));
+            s.setImage(window, ts2::content::thumbnailFit(*m.picture, static_cast<std::uint32_t>(s.width(window)),
+                                                          static_cast<std::uint32_t>(s.height(window))));
         }
         s.setTip(s.find(t.window, kFrame), m.name);
     }

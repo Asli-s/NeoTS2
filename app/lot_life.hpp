@@ -41,6 +41,7 @@
 #include "sim/shop_prices.hpp"
 #include "sim/snap.hpp"
 #include "sim/speed_clock.hpp"
+#include "sim/stored_objects.hpp"
 #include "route_sources.hpp"
 #include "sim_loader.hpp"
 #include "sim/sewn_outfit.hpp"
@@ -283,15 +284,18 @@ public:
     };
     // A Sim's memories, the last one in its inventory first. Empty for a Sim that is gone.
     std::vector<Memory> memories(std::int16_t sim);
-    // An object type in a Sim's own inventory and how many of it there are.
+    // `name` is the last one's own.
     struct InventoryObject {
         std::uint32_t guid = 0;
         int count = 0;
+        std::string name;
     };
+    using TitledName = std::function<std::string(std::int16_t, const std::string&)>;
     // The objects in a Sim's own inventory as the inventory panel lists them: tokens that are shown
     // (flag 1) and are neither memories (flag 2) nor marked for deletion (flag 4), one entry per
-    // object type in the order each first appears.
-    std::vector<InventoryObject> inventoryObjects(std::int16_t sim);
+    // object type in the order each first appears. Each call reads at most one name from file, and the
+    // others are catalog names until then.
+    std::vector<InventoryObject> inventoryObjects(std::int16_t sim, const TitledName& title);
     // Value 0 of the token of `guid` in a Sim's own inventory. Nullopt when it has none.
     std::optional<std::int16_t> inventoryValue(std::int16_t sim, std::uint32_t guid);
     // All values of the token of `guid` in a Sim's own inventory. Empty when it has none.
@@ -725,8 +729,6 @@ public:
     void keepWholesaleCost(std::uint32_t object);
     // Puts an object just bought at wholesale up for sale, at no further cost.
     void stockWholesale(std::uint32_t object);
-    // Whether the household can afford catalog item `guid` (see canPay).
-    bool handAffords(std::uint32_t guid);
     // Whether the hand takes another of catalog item `guid` once one is bought (see the rule there).
     bool handRepeats(std::uint32_t object, std::uint32_t guid, bool always);
     // Whether `object` or another of its parts is a fireplace's mantle or hearth by its own code.
@@ -757,6 +759,8 @@ public:
     // the lot loaded them).
     std::optional<std::vector<ts2::cobject::NamedWeight>> drawnMorphs(const ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose,
                                                                       std::int16_t object);
+    // Three quarters up the object's box, in its lead part's model.
+    std::optional<std::array<float, 3>> lookBoxPoint(std::int16_t id);
     // The character files a save into neighborhood folder `hoodFolder` writes for the Sims born or
     // made this run. A made Sim's file holds the look it is drawn in, and with `laterAges` a face for
     // every age ahead.
@@ -839,6 +843,7 @@ public:
     struct AppearanceHairs {
         std::uint32_t age = 0, gender = 0, species = 1;
         std::string tone;  // its age data's "haircolor", a hair tone GUID
+        std::string skin;  // its "skincolor", a skin tone GUID
         std::vector<ts2::scenegraph::Link> hairs;
         ts2::scene::AgeData data;
         ts2::scene::HairSlots slots;
@@ -1624,6 +1629,11 @@ private:
         std::int16_t neighbor = 0;  // whose inventory it is in
         std::uint32_t object = 0;
     };
+    // By whose inventory (see archiveOwner) and archive id, which is given only once.
+    std::map<std::pair<std::int16_t, std::uint32_t>, ts2::sim::StoredName> storedNames_;
+    // A name on file is read only when `mayRead`, which it then clears.
+    std::string inventoryObjectName(const ts2::sim::InventoryToken& token, std::int16_t neighbor, const TitledName& title, bool& mayRead);
+    std::string textNamedAfter(const ts2::sim::ObjectType& type, std::uint16_t line, std::int16_t id, const TitledName& title);
     std::vector<MadeFromToken> madeFromTokens_;
     std::vector<MadeFromToken> putIntoInventory_;  // those inventoryPutIn() gave a new token since then
     ts2::sim::ShoppingCart cart_;

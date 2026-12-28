@@ -69,6 +69,31 @@ void neighborhoodLightMapLooksUpNormals() {
     CHECK(map.rgba[(0 * 4 + 3) * 4] != 90);
 }
 
+void largePlantsDarkenTheGroundUnderThem() {
+    using ts2::scene::plantShade;
+    const auto box = plantShade({10, 20, 30, 40}, 25);
+    CHECK(box && box->x0 == 13 && box->y0 == 23 && box->x1 == 27 && box->y1 == 37 && box->height == 25);
+    CHECK(!plantShade({10, 20, 22, 32}, 25) && plantShade({10, 20, 22, 40}, 25));
+    CHECK(!plantShade({30, 20, 10, 40}, 25) && !plantShade({0, 0, NAN, 40}, 25) && !plantShade({0, 0, 1e30f, 40}, 25));
+
+    ts2::scene::NeighborhoodLight light;
+    light.sun = {0.541f, 0.433f, 0.721f};
+    light.lookup.width = light.lookup.height = 64;
+    for (int i = 0; i < 64 * 64; ++i) {
+        const auto toSun = static_cast<std::uint8_t>(i % 64 * 4);
+        light.lookup.rgba.insert(light.lookup.rgba.end(), {toSun, toSun, toSun, 255});
+    }
+    const std::uint32_t side = 6;
+    const std::vector<float> heights(side * side, 100.0f);
+    std::vector<float> normals;
+    for (std::size_t i = 0; i < heights.size(); ++i) {
+        normals.insert(normals.end(), {0, 0, 1});
+    }
+    const auto map = ts2::scene::neighborhoodLightMap(side, side, heights, normals, 10, light, {*box});
+    const auto at = [&](std::size_t x, std::size_t y) { return map.rgba[(y * map.width + x) * 4]; };
+    CHECK(at(1, 2) < at(4, 4) && at(2, 3) < at(4, 4) && at(0, 2) == at(4, 4) && at(3, 2) == at(4, 4));
+}
+
 void blendsInBandsMatchWholeBlends() {
     // Blending a picture in bands, as composites are blended on several cores, gives the same
     // picture as blending it whole, for every blend and band edges that split no pixel evenly.
@@ -2474,6 +2499,7 @@ std::vector<Test> lightingTests() {
         {"Window light matches the game", windowLightMatchesTheGame},
         {"Indoor light stays safe on bad data", indoorLightStaysSafeOnBadData},
         {"neighborhood light map looks up normals", neighborhoodLightMapLooksUpNormals},
+        {"large plants darken the ground under them", largePlantsDarkenTheGroundUnderThem},
         {"lot view leaves out the neighborhood's own markers", lotViewLeavesOutTheNeighborhoodsOwnMarkers},
         {"wall shadow groups go by name", wallShadowGroupsGoByName},
         {"wall shadows show against walls", wallShadowsShowAgainstWalls},

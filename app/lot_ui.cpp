@@ -147,8 +147,7 @@ constexpr std::uint32_t kDescriptionPictureSide = 117;
 constexpr std::uint32_t kBuildingTips = 0x91;
 constexpr int kFenceTip = 6, kFloorTip = 14, kRoofPatternTip = 17, kGroundPaintTip = 21, kWallCoveringTip = 25, kFenceArchTip = 27, kGreenhouseWallTip = 36;
 
-// A picture in a window as the thumbnail service puts it: at its own size centred when it fits,
-// else scaled to the window.
+// A picture in a window: at its own size centred when it fits, else scaled to the window by area.
 ts2::tga::Pixels fitted(const ts2::tga::Pixels& image, std::uint32_t width, std::uint32_t height) {
     if (image.width <= width && image.height <= height) {
         return ts2::content::placed(image, width, height, static_cast<int>(width - image.width) / 2,
@@ -427,13 +426,13 @@ void LotUi::close() {
     closeCollectionWindows();
 }
 
-void LotUi::setNeighborhood(const std::string& name) {
+void LotUi::setNeighborhood(const std::string& name, const std::string& mainName) {
     if (hoodStrip_ < 0) {
         return;
     }
-    // Return to %s names the neighborhood.
+    // Return to %s names the main neighborhood.
     if (std::string tip = hoodReturnTip_; tip.find("%s") != std::string::npos) {
-        screen_.setTip(screen_.find(hoodStrip_, kHoodReturn), tip.replace(tip.find("%s"), 2, name));
+        screen_.setTip(screen_.find(hoodStrip_, kHoodReturn), tip.replace(tip.find("%s"), 2, mainName));
     }
     int picked = -1, smallest = -1;
     for (const std::uint32_t id : kHoodNames) {
@@ -926,7 +925,15 @@ LotUi::Action LotUi::clicked(int window) {
             return id == b->undo ? Action::Undo : Action::Redo;
         }
     }
-    if (buyPanel_.clicked(window) || buildPanel_.clicked(window)) {
+    if (buyPanel_.clicked(window)) {
+        // An object lifted by the bare hand stays.
+        const bool letsGo = buying_ || (tool_ != Tool::Hand && tool_ != Tool::ForSale);
+        return buyPanel_.takeListOpened() && letsGo ? Action::HandTool : Action::None;
+    }
+    if (buildPanel_.clicked(window)) {
+        return Action::None;
+    }
+    if (optionsMenu_.backClicked(window)) {
         return Action::None;
     }
     if (graphicsOptions_.clicked(window)) {
@@ -1515,7 +1522,7 @@ const ts2::tga::Pixels* LotUi::objectPicture(LotLife& life, std::uint32_t guid, 
     if (it == objectPictures_.end()) {
         std::optional<ts2::tga::Pixels> picture;
         if (const auto image = objectImage(life, guid, named)) {
-            picture = fitted(*image, width, height);
+            picture = ts2::content::thumbnailFit(*image, width, height);
             if (const auto sharp = ts2::ui::sharperFit(*image, width, height, screen_.uiSize())) {
                 objectPictures_.insert_or_assign(std::tuple{guid, key | kSharpKey, named}, sharp);
             }
@@ -3432,12 +3439,34 @@ void LotUi::showInventoryItem(LotLife& life, std::uint32_t object, const Rewards
     panel_.rewards().startItemPopup(std::move(item), picked.slot);
 }
 
-void LotUi::showCartItem(LotLife& life, const RewardsPanel::Picked& picked) {
-    constexpr std::uint32_t kClothes = 0x1085F757, kFood = 0x708F26ED, kPictureSide = 117;
-    constexpr std::uint16_t kTexts = 2000;
+namespace {
+
+constexpr std::uint32_t kCartClothes = 0x1085F757, kCartFood = 0x708F26ED;
+constexpr std::uint16_t kCartTexts = 2000;
+
+std::string cartItemName(LotLife& life, const ts2::sim::InventoryToken& token) {
     constexpr std::size_t kPriceHigh = 1, kPriceLow = 2, kOutfit = 10, kFirstPiece = 13, kPieceValues = 8;
     static constexpr std::array<std::pair<int, std::size_t>, 5> kOutfitLines{{{2, 5}, {3, 7}, {4, 3}, {5, 4}, {11, 6}}};
     constexpr std::size_t kOtherClothes = 2, kGroceries = 2;
+    auto& code = life.simulation().code();
+    const auto* type = code.objectType(token.guid);
+    if (type == nullptr) {
+        return {};
+    }
+    const auto line = [&](std::size_t at) { return code.catalogString(type->group, kCartTexts, at).value_or(""); };
+    const std::string price = fundsText(ts2::sim::propertyOf(token, kPriceHigh) * 10000 + ts2::sim::propertyOf(token, kPriceLow));
+    if (token.guid == kCartClothes) {
+        const auto found = std::ranges::find(kOutfitLines, ts2::sim::propertyOf(token, kOutfit), [](const auto& o) { return o.first; });
+        const std::size_t pieces = (std::max(token.properties.size(), kFirstPiece) - kFirstPiece) / kPieceValues;
+        return ts2::content::formatted(line(found != kOutfitLines.end() ? found->second : kOtherClothes), {std::to_string(pieces), price});
+    }
+    return token.guid == kCartFood ? ts2::content::formatted(line(kGroceries), {price}) : life.objectName(token.guid);
+}
+
+} // namespace
+
+void LotUi::showCartItem(LotLife& life, const RewardsPanel::Picked& picked) {
+    constexpr std::uint32_t kPictureSide = 117;
     const auto& items = life.cart().items();
     if (!picked.stackPlace || *picked.stackPlace >= items.size()) {
         return;
@@ -3448,21 +3477,10 @@ void LotUi::showCartItem(LotLife& life, const RewardsPanel::Picked& picked) {
     if (type == nullptr) {
         return;
     }
-    const auto line = [&](std::size_t at) { return code.catalogString(type->group, kTexts, at).value_or(""); };
-    const std::string price = fundsText(ts2::sim::propertyOf(token, kPriceHigh) * 10000 + ts2::sim::propertyOf(token, kPriceLow));
     RewardsPanel::ItemPopup item;
-    if (token.guid == kClothes) {
-        const auto found = std::ranges::find(kOutfitLines, ts2::sim::propertyOf(token, kOutfit), [](const auto& o) { return o.first; });
-        const std::size_t pieces = (std::max(token.properties.size(), kFirstPiece) - kFirstPiece) / kPieceValues;
-        item.name = ts2::content::formatted(line(found != kOutfitLines.end() ? found->second : kOtherClothes), {std::to_string(pieces), price});
-        item.text = line(1);
-    } else if (token.guid == kFood) {
-        item.name = ts2::content::formatted(line(kGroceries), {price});
-        item.text = line(1);
-    } else {
-        item.name = life.objectName(token.guid);
-        item.text = life.objectDescription(token.guid);
-    }
+    item.name = cartItemName(life, token);
+    item.text = token.guid == kCartClothes || token.guid == kCartFood ? code.catalogString(type->group, kCartTexts, 1).value_or("")
+                                                                      : life.objectDescription(token.guid);
     if (const auto* picture = objectPicture(life, token.guid, kPictureSide)) {
         item.picture = *picture;
     }
@@ -3480,12 +3498,15 @@ RewardsPanel::Sim LotUi::rewardsOf(LotLife& life, std::int16_t sim) {
     }
     rewards.careerTab = value(kAge) > 15 && value(kYoungAdult) == 0;
     rewards.aspirationTab = value(kAge) >= 2;
-    for (const auto& object : life.inventoryObjects(sim)) {
-        rewards.inventory.push_back({sharpObjectPicture(life, object.guid, kSmallRewardPicture), object.count, true, 0, nullptr, object.guid});
+    const auto titled = [this](std::int16_t title, const std::string& name) { return titledName(title, name); };
+    for (auto& object : life.inventoryObjects(sim, titled)) {
+        rewards.inventory.push_back(
+            {sharpObjectPicture(life, object.guid, kSmallRewardPicture), object.count, true, 0, nullptr, object.guid, std::move(object.name)});
     }
     life.openCart(panel_.cartTab() ? sim : std::int16_t{0});
     for (const auto& token : life.cart().items()) {
-        rewards.cart.push_back({sharpObjectPicture(life, token->guid, kSmallRewardPicture), 1, true, 0, nullptr, token->guid});
+        rewards.cart.push_back(
+            {sharpObjectPicture(life, token->guid, kSmallRewardPicture), 1, true, 0, nullptr, token->guid, cartItemName(life, *token)});
     }
     rewards.canBuild = buildBuyAllowed_;
     rewards.careerTab = rewards.careerTab && buildBuyAllowed_;
@@ -3526,11 +3547,12 @@ RewardsPanel::Sim LotUi::rewardsOf(LotLife& life, std::int16_t sim) {
     for (const std::uint32_t guid : rewardObjects_->first) {
         const auto* type = code.objectType(guid);
         const int price = type ? type->definition.field(ts2::objd::field::kPrice) : 0;
-        rewards.aspirationRewards.push_back({sharpObjectPicture(life, guid, kSmallRewardPicture), 1, price <= rewards.points, price, nullptr, guid});
+        rewards.aspirationRewards.push_back({sharpObjectPicture(life, guid, kSmallRewardPicture), 1, price <= rewards.points, price, nullptr, guid, {}});
     }
     for (const std::uint32_t guid : rewardObjects_->second) {
         rewards.careerRewards.push_back(
-            {sharpObjectPicture(life, guid, kLargeRewardWidth, kLargeRewardHeight), 1, life.hasCountedToken(sim, guid), 0, careerIcon(life, guid), guid});
+            {sharpObjectPicture(life, guid, kLargeRewardWidth, kLargeRewardHeight), 1, life.hasCountedToken(sim, guid), 0, careerIcon(life, guid), guid,
+             life.objectName(guid)});
     }
     // The lifetime aspiration tree comes with Free Time. It has levels to spend when person data
     // 0xD9 is above 0xDA.

@@ -2,6 +2,7 @@
 
 #include "ui/screen.hpp"
 
+#include <algorithm>
 #include <cstdint>
 
 namespace app {
@@ -24,6 +25,8 @@ public:
             return;
         }
         screen.move(root_, (width - screen.width(root_)) / 2, (height - screen.height(root_)) / 2);
+        step_ = 1;
+        showBar(screen, step_);
         modalBefore_ = screen.modal();
         screen.raise(root_);
         screen.setModal(root_);
@@ -40,6 +43,16 @@ public:
 
     bool isOpen() const { return root_ >= 0; }
 
+    static constexpr int kSteps = 10;
+    static constexpr int barWidth(int trackWidth, int step) { return trackWidth * std::clamp(step, 0, kSteps) / kSteps; }
+
+    // When the other boxes' bars move is not known yet.
+    void tick(ts2::ui::Screen& screen) {
+        if (root_ >= 0 && script_ == kBulldozingLot && step_ < kSteps) {
+            showBar(screen, ++step_);
+        }
+    }
+
 private:
     void showBar(ts2::ui::Screen& screen, int step) {
         constexpr std::uint32_t kTrack = 0x6D900059, kBar = 0x6D90005A;
@@ -51,6 +64,7 @@ private:
 
     static constexpr std::uint32_t kScripts = 0xA99D8A11;
     std::uint32_t script_;
+    int step_ = 1;
     int root_ = -1;
     int modalBefore_ = -1;
 };

@@ -34,6 +34,7 @@ struct DecorationTool {
         std::array<float, 4> extents{};
         // The box its shapes take, shadows included, which its catalog picture is fitted to.
         std::optional<std::pair<std::array<float, 3>, std::array<float, 3>>> box;
+        bool effectsList = false;
     };
     std::uint32_t guid = 0;  // the bin's decoration placed again after each, 0 for the Hand Tool
     bool eyedropper = false;

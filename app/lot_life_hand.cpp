@@ -952,7 +952,12 @@ void LotLife::handRecolour(std::uint32_t object, std::span<const ts2::content::R
                     }
                 }
             }
-            ts2::sim::putMaterial(sim_->world(), *part, {choice.subset, material}, false);
+            leave();
+            ts2::sim::putMaterial(sim_->world(), *part, {choice.subset, *taken}, false);
+            changed = true;
+        }
+        if (changed) {
+            sim_->updateAfterRecolour(id);
         }
     }
 }

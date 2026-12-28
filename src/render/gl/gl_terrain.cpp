@@ -300,7 +300,7 @@ void GlRenderer::drawRoads(const FrameView& f) {
     }
 }
 
-void GlRenderer::drawImposters(const FrameView& f) {
+void GlRenderer::drawImposters(const FrameView& f, ImposterLayer layer) {
     SceneGpu& g = *gpu_;
     if (g.imposterDraws.empty() || !impostersShown_) {
         return;
@@ -354,17 +354,19 @@ void GlRenderer::drawImposters(const FrameView& f) {
     snowOnSlices.cull = true;
     snowOnSlices.depthWrite = false;
     snowOnSlices.depthFunc = GL_EQUAL;  // only where they were drawn
-    // The terrain first (its shader layer comes before the others'): light map, then texture.
-    for (const auto& d : g.imposterDraws) {
-        if (d.kind != Kind::Terrain || imposterLeftOut(d.lot) || boxOutside(f.viewProjection, d.low, d.high)) {
-            continue;
+    if (layer == ImposterLayer::Ground) {
+        for (const auto& d : g.imposterDraws) {
+            if (d.kind != Kind::Terrain || imposterLeftOut(d.lot) || boxOutside(f.viewProjection, d.low, d.high)) {
+                continue;
+            }
+            if (d.lightMap >= 0) {
+                draw(light, d, g.imposterTextures[static_cast<std::size_t>(d.lightMap)], GL_REPEAT, false, 0, 0);
+            }
+            if (g.snow < 1) {  // in snow the neighborhood's shows instead (see PaintedTerrain::snow)
+                draw(terrain, d, g.imposterTextures[d.texture], GL_CLAMP_TO_EDGE, false, 0, 1);
+            }
         }
-        if (d.lightMap >= 0) {
-            draw(light, d, g.imposterTextures[static_cast<std::size_t>(d.lightMap)], GL_REPEAT, false, 0, 0);
-        }
-        if (g.snow < 1) {  // in snow the neighborhood's shows instead (see PaintedTerrain::snow)
-            draw(terrain, d, g.imposterTextures[d.texture], GL_CLAMP_TO_EDGE, false, 0, 1);
-        }
+        return;
     }
     // A fading imposter's walls, roofs and slices take its alpha, its terrain doesn't. Slices keep their
     // blend and depth writes, so their alpha test drops more of them as they fade.

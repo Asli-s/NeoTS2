@@ -209,6 +209,14 @@ bool BuyPanel::clickedGroupSort(std::uint32_t id) {
 }
 
 bool BuyPanel::clicked(int window) {
+    const bool before = std::exchange(relisted_, false);
+    const bool own = clickedOwn(window);
+    listOpened_ = relisted_;
+    relisted_ = relisted_ || before;
+    return own;
+}
+
+bool BuyPanel::clickedOwn(int window) {
     if (screen_ == nullptr || root_ < 0) {
         return false;
     }

@@ -10,6 +10,24 @@
 
 namespace app {
 
+// `type` and `pack` are the Neighborhood ID's. A suburb has its own icon only from Open for Business.
+constexpr std::uint32_t neighborhoodIcon(std::int32_t type, std::int32_t pack, bool making) {
+    constexpr std::int32_t kUniversity = 2, kDowntown = 3, kSuburb = 4, kFirstVacation = 5, kLastVacation = 7, kOpenForBusiness = 3;
+    if (type == kUniversity) {
+        return 0x8DA3ADF6;
+    }
+    if (type == kDowntown) {
+        return making ? 0x8DA3ADF7 : 0x8DA3ADF8;
+    }
+    if (type == kSuburb && pack == kOpenForBusiness) {
+        return making ? 0x8DA3ADFA : 0x8DA3ADF9;
+    }
+    if (type >= kFirstVacation && type <= kLastVacation) {
+        return making ? 0xACDC0022 : 0xACDC0021;
+    }
+    return 0x8DA3ADF3;
+}
+
 // The game's loading screen: a Reia video from the UI images' group, centred on a dark blue screen,
 // an icon tile over its middle, and a small line of text over a larger one. The game builds it in
 // code, not from a UI script. A screen taller than 600 pixels gets all of it scaled up until the

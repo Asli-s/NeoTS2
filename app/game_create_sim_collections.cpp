@@ -51,7 +51,8 @@ void Game::relistCreateSimCollection(CreateSimWindow::StripPage page) {
         list = createSimTemplates(page);
         CreateSimHeadBin::Source source;
         nameCreateSimTemplates(list, source);
-        (page == Page::Heads ? create.window.headBin() : create.window.simBin()).setHeads(screen_, std::move(source.heads), std::move(source.downloaded));
+        (page == Page::Heads ? create.window.headBin() : create.window.simBin())
+            .setHeads(screen_, std::move(source.heads), std::move(source.downloaded), std::move(source.products));
         break;
     }
     case Page::Breeds: relistCreateSimBreeds(); break;

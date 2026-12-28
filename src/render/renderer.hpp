@@ -348,7 +348,7 @@ private:
     // Draws one frame into a new texture and reads it back as RGBA.
     [[nodiscard]] bool drawOffscreen(const Camera& camera, unsigned width, unsigned height, scene::Image& out);
     static constexpr unsigned kMaxOffscreen = 8192;
-    void drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& viewProjection);
+    void drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& viewProjection, ImposterLayer layer);
 
     SDL_Window* window_ = nullptr;
 public:
@@ -535,6 +535,7 @@ private:
     SDL_GPUTexture* shadowBlurred_ = nullptr;
     SDL_GPUSampler* shadowSampler_ = nullptr;  // linear, clamped, no mip levels
     SDL_GPUSampler* shadowPoint_ = nullptr;    // nearest texel, clamped
+    SDL_GPUSampler *smoothNear_ = nullptr, *smoothFar_ = nullptr;
     // The lot objects' shadows from the sun: each picture drawn into a scratch picture, then blurred
     // into its tile of an atlas (see kObjectTilesAcross), and the places' list and the grid saying
     // which places reach each tile. All made again only when the layout changes.

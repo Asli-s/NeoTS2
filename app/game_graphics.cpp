@@ -256,7 +256,8 @@ void Game::applyGraphicsOptions() {
     const int level = graphics.propNumber("ObjectDetail", "lodOverride", 0);
     ts2::scene::setModelDetail({static_cast<std::uint32_t>(std::max(level, 0)), level > 0 && graphics.propOn("ObjectDetail", "reduceBoneWeights")});
     objectHiding_ = graphics.propNumber("ObjectHiding", "renderInsideVisibleObjects", 0) != 0;
-    renderer_.setBumpMapping(options_.bumpMapping && graphics.propOn("MaterialDetail", "bumpMapping"));
+    renderer_.setBumpMapping(options_.bumpMapping);
+    renderer_.setMaterialDetailBumps(graphics.propOn("MaterialDetail", "bumpMapping"));
     renderer_.setFloorAndWallNormalMapping(options_.wallBumps && graphics.propOn("LightingQuality", "floorAndWallNormalMapping"));
     renderer_.setSpecularHighlights(graphics.propOn("LightingQuality", "specHighlights"));
     renderer_.setSoftSkinLight(options_.softSkinLight);

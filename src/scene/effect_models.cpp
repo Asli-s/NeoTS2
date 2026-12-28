@@ -4,7 +4,6 @@
 #include "scene/assets.hpp"
 
 #include <algorithm>
-#include <cfloat>
 #include <cmath>
 
 namespace ts2::scene {
@@ -39,10 +38,10 @@ float most(const effects::Curve& c) {
     return out;
 }
 
-// The most particles a metaparticle block keeps alive at once: its count when it holds a count,
-// otherwise what its bursts or flow make over a particle's longest life.
-std::size_t mostParticles(const effects::MetaParticleBlock& b) {
-    using Block = effects::MetaParticleBlock;
+// The most particles a particle or metaparticle block keeps alive at once: its count when it holds a
+// count, otherwise what its bursts or flow make over a particle's longest life.
+template <class Block>
+std::size_t mostParticles(const Block& b) {
     const float count = std::ceil(most(b.count));
     const float life = std::isfinite(b.life[1]) ? std::max({b.life[0], b.life[1], 0.0f}) : 0.0f;
     float n = count;
@@ -74,6 +73,11 @@ Counts modelCounts(const effects::File& file, std::string_view name, int nesting
             addCounts(out, modelCounts(file, c.name, nesting + 1), 1);
         } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Model) && c.index >= 0 && index < file.models.size()) {
             addCounts(out, {{file.models[index].model, 1}}, 1);
+        } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Particles) && c.index >= 0 && index < file.particles.size()) {
+            const auto& particles = file.particles[index];
+            if (particles.flags & effects::ParticleBlock::kModel) {
+                addCounts(out, {{particles.texture, 1}}, mostParticles(particles));
+            }
         } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::MetaParticles) && c.index >= 0 && index < file.metaParticles.size()) {
             const auto& meta = file.metaParticles[index];
             addCounts(out, modelCounts(file, meta.effect, nesting + 1), mostParticles(meta));
@@ -100,7 +104,8 @@ std::size_t EffectModels::reserve(SceneBuilder& builder, const effects::File& fi
             diag::warnOnce("effects: model " + model + " is missing");
             continue;
         }
-        auto& kept = instances_[lower(model)];
+        auto& [kept, takes] = models_[lower(model)];
+        takes = particleLook(builder.scene(), mesh);
         if (kept.size() + count > kMostOfOneModel) {
             diag::warnOnce("effects: model " + model + " has more instances than the scene keeps");
         }
@@ -115,6 +120,35 @@ std::size_t EffectModels::reserve(SceneBuilder& builder, const effects::File& fi
         }
     }
     return added;
+}
+
+bool EffectModels::reserveCopies(Scene& scene, const effects::File& file, const std::string& effect) {
+    const Counts counts = modelCounts(file, effect, 0);
+    for (const auto& [model, count] : counts) {
+        const auto kept = models_.find(lower(model));
+        if (kept == models_.end() || kept->second.instances.empty() || kept->second.instances.front() >= scene.instances.size()) {
+            return false;
+        }
+    }
+    for (const auto& [model, count] : counts) {
+        auto& kept = models_.at(lower(model)).instances;
+        for (std::size_t i = 0; i < count && kept.size() < kMostOfOneModel; ++i) {
+            Instance copy = scene.instances[kept.front()];
+            scene.instances.push_back(std::move(copy));
+            kept.push_back(scene.instances.size() - 1);
+        }
+    }
+    return true;
+}
+
+void EffectModels::append(const EffectModels& added, std::size_t first) {
+    for (const auto& [model, from] : added.models_) {
+        auto& kept = models_[model];
+        kept.takes = from.takes;
+        for (const std::size_t i : from.instances) {
+            kept.instances.push_back(first + i);
+        }
+    }
 }
 
 std::string modelName(std::string name) {
@@ -158,37 +192,44 @@ std::array<float, 4> modelTurn(const EmitterPlace& place) {
 
 void EffectModels::place(const EffectPlayer* player, std::vector<Placed>& out) const {
     out.clear();
-    std::map<std::string, std::size_t> used;
+    std::map<const Kept*, std::size_t> used;
+    const auto show = [&](const std::string& model, const Kept& kept, const Transform& at, const std::optional<std::array<float, 4>>& colour) {
+        if (!std::all_of(at.m.begin(), at.m.end(), [](float v) { return std::isfinite(v); })) {
+            return;
+        }
+        std::size_t& n = used[&kept];
+        if (n >= kept.instances.size()) {
+            diag::warnOnce("effects: model " + model + " is shown more often than it has instances");
+            return;
+        }
+        out.push_back({kept.instances[n++], true, at, colour});
+    };
     if (player != nullptr) {
         player->forEachModel([&](const effects::ModelBlock& block, const EmitterPlace& where, const std::array<float, 4>& colour) {
-        const auto kept = instances_.find(lower(block.model));
-        if (kept == instances_.end()) {
-            return;
-        }
-        std::size_t& n = used[kept->first];
-        if (n >= kept->second.size()) {
-            diag::warnOnce("effects: model " + block.model + " is shown more often than it has instances");
-            return;
-        }
-        if (!std::all_of(where.position.begin(), where.position.end(), [](float v) { return std::isfinite(v); })) {
-            return;
-        }
-        Placed p;
-        p.instance = kept->second[n++];
-        p.shown = true;
-        p.transform = Transform::of(where.position, modelTurn(where));
-        // Drawn as it is when all four are 1 to within 32 steps of a float.
-        if (std::any_of(colour.begin(), colour.end(), [](float v) { return !(std::abs(v - 1) <= 32 * FLT_EPSILON); })) {
-            p.shapeColor = colour;
-        }
-        out.push_back(p);
-    });
+            if (const auto kept = models_.find(lower(block.model)); kept != models_.end()) {
+                show(block.model, kept->second, Transform::of(where.position, modelTurn(where)), shapeColour(colour));
+            }
+        });
+        player->forEachParticleSystem([&](const effects::ParticleBlock& block, const ParticleEmitter& emitter, const EmitterPlace& parent) {
+            if (!(block.flags & effects::ParticleBlock::kModel) || emitter.particles().empty()) {
+                return;
+            }
+            const auto kept = models_.find(lower(block.texture));
+            if (kept == models_.end()) {
+                return;
+            }
+            const auto& takes = kept->second.takes;
+            for (const Particle& p : emitter.particles()) {
+                show(block.texture, kept->second, modelParticlePlace(block, emitter, parent, p, takes.scale),
+                     instanceColour(takes, block, emitter, parent, p));
+            }
+        });
     }
-    for (const auto& [model, instances] : instances_) {
-        const auto u = used.find(model);
-        for (std::size_t i = u == used.end() ? 0 : u->second; i < instances.size(); ++i) {
+    for (const auto& [model, kept] : models_) {
+        const auto u = used.find(&kept);
+        for (std::size_t i = u == used.end() ? 0 : u->second; i < kept.instances.size(); ++i) {
             Placed p;
-            p.instance = instances[i];
+            p.instance = kept.instances[i];
             out.push_back(p);
         }
     }

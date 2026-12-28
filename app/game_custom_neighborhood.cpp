@@ -56,7 +56,7 @@ void Game::newNeighborhoodAnswer(const NewNeighborhoodDialogs::Answer& answer) {
     }
     // Over a lot the chooser stays until the neighborhood is made, as leaving the lot asks about saving.
     if (!inLot_) {
-        showCollegeLoading(order.name);
+        showNeighborhoodMaking(order.name, 1);
     }
     hoodMaking_ = std::async(std::launch::async, [assets = assets_, install = install_, lock = options_.lock, order, titles = firstLoadTexts().packTitles,
                                                   picture = data_.bytes(kPngType, kImages, kGenericPicture), seed = options_.seed] {

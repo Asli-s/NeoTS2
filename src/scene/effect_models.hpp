@@ -3,6 +3,7 @@
 #include "formats/effects.hpp"
 #include "scene/builder.hpp"
 #include "scene/effect_player.hpp"
+#include "scene/model_particles.hpp"
 #include "scene/scene.hpp"
 
 #include <array>
@@ -15,7 +16,8 @@
 
 namespace ts2::scene {
 
-// The models effects show (model blocks, as the neighborhood's sailboats and buoys), drawn by
+// The models effects show in the neighborhood: those of model blocks (as the sailboats and buoys) and of
+// model particles (particle blocks with kModel, as the carousel and a wind turbine's blades), drawn by
 // instances kept in the scene for them: as many of each model as the effects can show at once.
 class EffectModels {
 public:
@@ -23,6 +25,10 @@ public:
     // for each model in the scene. Returns how many it added. Instances are mirrored in the
     // neighborhood's water, as the game mirrors effects.
     std::size_t reserve(SceneBuilder& builder, const effects::File& file, const std::string& effect);
+
+    // False, adding nothing, when `scene` has no instance of one of the models to copy.
+    bool reserveCopies(Scene& scene, const effects::File& file, const std::string& effect);
+    void append(const EffectModels& added, std::size_t first);
 
     // One instance as it should be drawn now.
     struct Placed {
@@ -37,11 +43,14 @@ public:
     // that many times only.
     void place(const EffectPlayer* player, std::vector<Placed>& out) const;
 
-    bool empty() const { return instances_.empty(); }
+    bool empty() const { return models_.empty(); }
 
 private:
-    // Lower-case model name -> its instances.
-    std::map<std::string, std::vector<std::size_t>> instances_;
+    struct Kept {
+        std::vector<std::size_t> instances;
+        ParticleLook takes;
+    };
+    std::map<std::string, Kept> models_;
 };
 
 // The turn of `place` as the game gives a model: its rotation made a unit quaternion (x, y, z, w),

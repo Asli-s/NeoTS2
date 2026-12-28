@@ -24,6 +24,7 @@ void Game::nameCreateSimTemplates(const std::vector<ts2::scene::SimTemplate>& te
         std::snprintf(name, sizeof name, "%08x", static_cast<unsigned>(t.ageData.group));
         source.heads.push_back(name);
         source.downloaded.push_back(t.downloaded);
+        source.products.push_back(ts2::scene::markedProduct(t));
     }
 }
 

@@ -39,17 +39,11 @@ void Game::startHoodEffects() {
     if (hoodWeatherEffect_ = hoodEffectPlayer_->create("nhood_weather_effects_holder"); hoodWeatherEffect_) {
         hoodWeatherEffect_->start(false);
     }
-    for (const auto& slot : hood_.stats.slotEffects) {
-        if (auto effect = hoodEffectPlayer_->create(slot.effect)) {
-            const float c = std::cos(slot.turn), s = std::sin(slot.turn);
-            ts2::scene::EmitterPlace place;
-            place.rotation = {c, -s, 0, s, c, 0, 0, 0, 1};
-            place.position = slot.position;
-            effect->place(place);
-            if (!slot.path.empty()) {
-                effect->setPath(slot.path);
-            }
-            effect->start(slot.path.empty());
+    playHoodDecorations();
+    for (const auto& car : hood_.stats.carEffects) {
+        if (auto effect = hoodEffectPlayer_->create(car.effect)) {
+            effect->setPath(car.path);
+            effect->start(false);
         }
     }
 }
@@ -74,6 +68,7 @@ void Game::updateHoodEffects(float realSeconds) {
     const auto over = ts2::render::cross(beside, ahead);
     hoodEffectPlayer_->setCamera({camera.eye[0], camera.eye[1], camera.eye[2]}, {ahead[0], ahead[1], ahead[2]}, {over[0], over[1], over[2]});
     updateHoodEffectState();
+    followHoodDecorations();
     hoodEffectPlayer_->update(realSeconds, realSeconds);
 
     const auto view = ts2::render::FrameView::make(camera, width_, height_);
@@ -160,6 +155,9 @@ std::vector<std::uint8_t> Game::hoodShown() {
                 shown[i] = 0;
             }
         }
+    }
+    if (hoodUi_.decorationsBinOpen()) {
+        hood_.stats.effectCubes.show(shown);
     }
     return shown;
 }

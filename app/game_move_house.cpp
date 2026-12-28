@@ -237,6 +237,7 @@ std::string Game::moveHouse(std::uint32_t lot) {
         for (const auto& sim : packed.sims) {
             writer.add(catalog / ts2::sim::catalogSimName(number, sim.guid), ts2::dbpf::writeImage(sim.character), ts2::content::SaveTarget::Create);
         }
+        putHoodCamera(hood);
         for (const auto& path : changed) {
             writer.add(path, ts2::dbpf::writeImage(hoods.at(path)), ts2::content::SaveTarget::Replace);
         }

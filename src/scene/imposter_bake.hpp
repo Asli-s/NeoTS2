@@ -42,9 +42,9 @@ std::vector<ImposterShot> imposterCutShots(const std::vector<float>& cuts);
 std::vector<float> imposterSliceHeights(const LotImposter& imposter);
 
 // Whether the game's bake draws an instance of a lot's scene into a layer, as the game tags them:
-// the terrain, the ground storey's floors (but those on a stage) and the pool water are the ground,
-// every other floor is the floors, and walls with every object but stairs (object types 10 to 12) and
-// Sims are the walls. Ceilings and floor edges are in none.
+// the terrain, the ground storey's floors (but those on a stage), its rugs and the pool water are the
+// ground, every other floor and rug is the floors, and walls with every object but rugs, stairs (object
+// types 10 to 12) and Sims are the walls. Ceilings and floor edges are in none.
 bool inImposterLayer(const Instance& instance, ImposterShot::Layer layer, int groundLevel);
 
 // Makes a lot's scene ready for drawing its imposter: the terrain's canvas and lot texture paints

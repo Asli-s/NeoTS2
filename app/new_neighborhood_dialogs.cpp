@@ -7,12 +7,15 @@
 #include "sim/made_person.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <optional>
+#include <string_view>
 #include <system_error>
 
 namespace app {
@@ -84,9 +87,25 @@ std::string lower(std::string text) {
     return text;
 }
 
-fs::path pictureOf(const fs::path& city, std::size_t ground) {
+constexpr std::size_t kLush = 0, kDesert = 1;
+
+std::optional<std::size_t> usualGround(const fs::path& city) {
+    constexpr std::array<std::string_view, 5> kDesertCities{"aridia", "oasisvalley", "sedona", "strangetown", "vipercanyon"};
+    constexpr std::array<std::string_view, 8> kLushCities{"alpinloch", "arbordale", "brineyfjord", "crystalsprings",
+                                                          "driftwood", "islasegundo", "pleasantview", "veronaville"};
+    std::string name = city.stem().string();
+    std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (std::ranges::find(kDesertCities, name) != kDesertCities.end()) {
+        return kDesert;
+    }
+    return std::ranges::find(kLushCities, name) != kLushCities.end() ? std::optional(kLush) : std::nullopt;
+}
+
+fs::path pictureOf(const fs::path& city, std::optional<std::size_t> ground) {
     fs::path file = city.parent_path() / city.stem();
-    file += kGroundPictures[ground];
+    if (ground) {
+        file += kGroundPictures[*ground];
+    }
     file += ".png";
     std::error_code error;
     return fs::is_regular_file(file, error) ? file : fs::path{};
@@ -187,7 +206,7 @@ void NewNeighborhoodDialogs::pick(ts2::ui::Screen& screen, std::size_t row) {
         screen.setVisible(rowMarks_[i], i == row);
     }
     screen.setEnabled(screen.find(list_, kOk), true);
-    const fs::path file = pictureOf(cities_[row], 0);
+    const fs::path file = pictureOf(cities_[row], usualGround(cities_[row]));
     auto picture = file.empty() ? std::nullopt : readPicture(file);
     screen.setVisible(screen.find(list_, kGenericPicture), !picture);
     screen.setVisible(picture_, picture.has_value());
@@ -210,7 +229,7 @@ void NewNeighborhoodDialogs::openNaming(ts2::ui::Screen& screen) {
     name_.setText(screen, nameHint_);
     description_.attach(screen, screen.find(naming_, kDescription), kDescriptionCharacters);
     description_.setText(screen, descriptionHint_);
-    pickGround(screen, 0);
+    pickGround(screen, picked_ ? usualGround(cities_[*picked_]).value_or(kLush) : kLush);
     screen.raise(naming_);
     screen.setModal(naming_);
     name_.selectAll(screen);

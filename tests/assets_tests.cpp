@@ -10,6 +10,7 @@
 #include "formats/texture_float.hpp"
 #include "formats/objd.hpp"
 #include "formats/propset.hpp"
+#include "formats/rcol.hpp"
 #include "formats/reference_list.hpp"
 #include "formats/str.hpp"
 #include "paths/languages.hpp"
@@ -46,6 +47,7 @@
 #include "scene/sim_heads.hpp"
 #include "scene/sims.hpp"
 #include "scene/lighter_mesh.hpp"
+#include "scene/neighborhood_decals.hpp"
 #include "scene/tree_detail.hpp"
 #include "scene/tree_shape.hpp"
 
@@ -91,6 +93,78 @@ void handMadeResourcesReadBack() {
     CHECK(image.width == 2 && image.height == 2 && image.format == 1 && image.mips.size() == 1);
     const auto rgba = sg::decodeRgba(image.mips[0].data, 2, 2, image.format);
     CHECK(rgba.size() == 16 && rgba[0] == 255 && rgba[1] == 0 && rgba[5] == 255 && rgba[10] == 255 && rgba[12] == 255);
+}
+
+void effectsPlayAtAModelsShapeToo() {
+    ts2::rcol::ResourceNode top;
+    top.header = {"cResourceNode", 0xE519C933, 7};
+    top.root = 1;
+    top.name = {{"cSGResource", 0, 2}, "ride_cres"};
+    top.tree.header = {"cCompositionTreeNode", 0, 11};
+    top.tree.graph.header = {"cObjectGraphNode", 0, 4};
+    top.tree.graph.name = "ride_cres";
+    top.tree.children = {{1, 0, 1}};
+    ts2::rcol::ShapeRef shape;
+    shape.node.header = {"cShapeRefNode", 0x65245517, 21};
+    shape.node.renderable = {"cRenderableNode", 0, 5};
+    shape.node.bounded = {"cBoundedNode", 0, 5};
+    shape.node.transform.header = {"cTransformNode", 0, 7};
+    shape.node.transform.tree.header = {"cCompositionTreeNode", 0, 11};
+    shape.node.transform.tree.graph.header = {"cObjectGraphNode", 0, 4};
+    shape.node.transform.tree.graph.name = "ride";
+    shape.node.transform.translation = {1, 2, 3};
+    shape.node.groups = {"Practical"};
+    ts2::rcol::Resource model;
+    model.blocks = {top, shape};
+    model.blockTypes = {0xE519C933, 0x65245517};
+    ts2::rcol::DataList effects;
+    effects.header = {"cDataListExtension", 0x6A836D56, 1};
+    effects.extension = {"cExtension", 0, 3};
+    effects.value.type = 7;
+    effects.value.name = "EffectsList";
+    for (const char* slot : {"Ride", "not there"}) {
+        ts2::rcol::Value item;
+        item.type = 6;
+        item.name = slot;
+        item.text = "carousel";
+        effects.value.items.push_back(item);
+    }
+    model.blocks.push_back(effects);
+    model.blockTypes.push_back(0x6A836D56);
+    const auto root = testres::gameFolder("neots2-effect-slots-test", {{testres::keyOf(0xE519C933, "ride_cres"), ts2::rcol::write(model)}});
+    {
+        ts2::scene::Assets assets(root);
+        const auto slots = ts2::scene::effectSlots(assets, "ride");
+        CHECK(slots.size() == 1 && slots[0].effect == "carousel" && (slots[0].offset == std::array<float, 3>{1, 2, 3}));
+        CHECK(ts2::scene::hasEffectsList(assets, "ride") && !ts2::scene::hasEffectsList(assets, "other"));
+    }
+    std::filesystem::remove_all(root);
+}
+
+void effectCubesFollowTheirDecorations() {
+    using namespace ts2::scene;
+    Scene scene;
+    scene.instances.resize(2);
+    scene.instances[0].transform = Transform::at(1, 2, 3, 0);
+    EffectCubes cubes;
+    cubes.setMesh(-1);
+    CHECK(!cubes.mark(scene, 0, true) && scene.instances.size() == 2);
+    cubes.setMesh(5);
+    CHECK(!cubes.mark(scene, 1, false) && !cubes.mark(scene, 9, true));
+    CHECK(cubes.mark(scene, 0, true) == std::optional<std::size_t>(2));
+    CHECK(scene.instances.size() == 3 && scene.instances[2].mesh == 5 && scene.instances[2].transform.m == scene.instances[0].transform.m);
+    CHECK(scene.instances[2].hidden && scene.instances[2].neighborhoodOnly && !scene.instances[2].ground);
+    CHECK(cubes.follow(scene).empty());
+    scene.instances[0].transform = Transform::at(4, 5, 6, 1);
+    CHECK(cubes.follow(scene) == std::vector<std::size_t>{2} && scene.instances[2].transform.m == scene.instances[0].transform.m);
+    const auto shown = [&](std::uint8_t decoration) {
+        std::vector<std::uint8_t> all{decoration, 1, 0};
+        cubes.show(all);
+        return all[2];
+    };
+    CHECK(shown(1) == 1 && shown(0) == 0);
+    CHECK(!cubes.mark(scene, 0, false) && shown(1) == 0);
+    CHECK(!cubes.mark(scene, 0, true) && shown(1) == 1 && scene.instances.size() == 3);
 }
 
 void clipsFollowTheirOwnRig() {

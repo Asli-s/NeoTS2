@@ -126,6 +126,45 @@ Transform modelParticlePlace(const effects::ParticleBlock& b, const ParticleEmit
     return place;
 }
 
+std::optional<std::array<float, 4>> shapeColour(const std::array<float, 4>& colour) {
+    const bool plain = std::all_of(colour.begin(), colour.end(), [](float v) { return std::abs(v - 1) <= 32 * FLT_EPSILON; });
+    return plain ? std::nullopt : std::optional(colour);
+}
+
+std::optional<std::array<float, 4>> modelParticleColour(const effects::ParticleBlock& b, const ParticleEmitter& emitter, const Particle& p) {
+    const float t = p.life > 0 ? p.age / p.life : 0;
+    const auto& live = emitter.colour();
+    return shapeColour({sampled(b.colours, t, 0) * p.colour[0] * live[0], sampled(b.colours, t, 1) * p.colour[1] * live[1],
+                        sampled(b.colours, t, 2) * p.colour[2] * live[2], b.alpha.at(t) * emitter.alpha() * p.alpha});
+}
+
+std::array<float, 4> wingBeat(const effects::ParticleBlock& b, const ParticleEmitter& emitter, const EmitterPlace& parent, const Particle& p) {
+    const float t = p.life > 0 ? p.age / p.life : 0;
+    return {particleSize(b, emitter, parent, p, t), sampled(b.colours, t, 1) * p.colour[1] * emitter.colour()[1], 0,
+            b.alpha.at(t) * emitter.alpha() * p.alpha};
+}
+
+std::optional<std::array<float, 4>> instanceColour(const ParticleLook& takes, const effects::ParticleBlock& b, const ParticleEmitter& emitter,
+                                                   const EmitterPlace& parent, const Particle& p) {
+    return takes.wings ? std::optional(wingBeat(b, emitter, parent, p)) : takes.colour ? modelParticleColour(b, emitter, p) : std::nullopt;
+}
+
+ParticleLook particleLook(const Scene& scene, int mesh) {
+    ParticleLook look;
+    if (mesh < 0 || static_cast<std::size_t>(mesh) >= scene.meshes.size()) {
+        return look;
+    }
+    for (const auto& primitive : scene.meshes[static_cast<std::size_t>(mesh)].primitives) {
+        if (primitive.material >= 0 && static_cast<std::size_t>(primitive.material) < scene.materials.size()) {
+            const Material& m = scene.materials[static_cast<std::size_t>(primitive.material)];
+            look.scale = look.scale || m.takesParticleScale;
+            look.colour = look.colour || m.takesParticleColour;
+            look.wings = look.wings || (m.swing && m.swing->kind == Swing::Kind::Wings);
+        }
+    }
+    return look;
+}
+
 ModelParticles::Shape& ModelParticles::shapeOf(const std::string& name, const Scene& scene, const LookOf& lookOf) {
     Shape& shape = shapes_[lower(name)];
     if (shape.asked) {
@@ -135,14 +174,8 @@ ModelParticles::Shape& ModelParticles::shapeOf(const std::string& name, const Sc
     shape.look = lookOf(name);
     if (!shape.look) {
         diag::warnOnce("effects: shape " + name + " is missing");
-    } else if (shape.look->mesh >= 0 && static_cast<std::size_t>(shape.look->mesh) < scene.meshes.size()) {
-        for (const auto& primitive : scene.meshes[static_cast<std::size_t>(shape.look->mesh)].primitives) {
-            if (primitive.material >= 0 && static_cast<std::size_t>(primitive.material) < scene.materials.size()) {
-                const Material& m = scene.materials[static_cast<std::size_t>(primitive.material)];
-                shape.takesScale = shape.takesScale || m.takesParticleScale;
-                shape.takesColour = shape.takesColour || m.takesParticleColour;
-            }
-        }
+    } else {
+        shape.takes = particleLook(scene, shape.look->mesh);
     }
     return shape;
 }
@@ -164,12 +197,6 @@ void ModelParticles::place(const EffectPlayer& player, Scene& scene, const LookO
         }
         return shape.instances[n++];
     };
-    // Drawn as it is when all four are 1 to within 32 steps of a float.
-    const auto tint = [](Placed& placed, const std::array<float, 4>& colour) {
-        if (std::any_of(colour.begin(), colour.end(), [](float v) { return !(std::abs(v - 1) <= 32 * FLT_EPSILON); })) {
-            placed.shapeColor = colour;
-        }
-    };
     player.forEachParticleSystem([&](const effects::ParticleBlock& b, const ParticleEmitter& emitter, const EmitterPlace& parent) {
         if (!(b.flags & effects::ParticleBlock::kModel) || emitter.particles().empty()) {
             return;
@@ -186,14 +213,8 @@ void ModelParticles::place(const EffectPlayer& player, Scene& scene, const LookO
             Placed placed;
             placed.instance = *instance;
             placed.shown = true;
-            placed.transform = modelParticlePlace(b, emitter, parent, p, shape.takesScale);
-            // A shape whose materials don't take the particle's colour keeps its own colour and alpha.
-            if (shape.takesColour) {
-                const float t = p.life > 0 ? p.age / p.life : 0;
-                const auto& live = emitter.colour();
-                tint(placed, {sampled(b.colours, t, 0) * p.colour[0] * live[0], sampled(b.colours, t, 1) * p.colour[1] * live[1],
-                              sampled(b.colours, t, 2) * p.colour[2] * live[2], b.alpha.at(t) * emitter.alpha() * p.alpha});
-            }
+            placed.transform = modelParticlePlace(b, emitter, parent, p, shape.takes.scale);
+            placed.shapeColor = instanceColour(shape.takes, b, emitter, parent, p);
             out.push_back(placed);
         }
     });
@@ -213,7 +234,7 @@ void ModelParticles::place(const EffectPlayer& player, Scene& scene, const LookO
         placed.instance = *instance;
         placed.shown = true;
         placed.transform = Transform::of(where.position, modelTurn(where));
-        tint(placed, colour);
+        placed.shapeColor = shapeColour(colour);
         out.push_back(placed);
     });
     for (const auto& [key, shape] : shapes_) {

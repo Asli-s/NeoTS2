@@ -50,7 +50,8 @@ void Game::showCreateSimFace() {
     sim.gender = look.gender();
     sim.species = kHuman;
     sim.tone = look.hairColour();
-    const std::string faceTone = look.faceHairTone();
+    sim.skin = look.skin();
+    const std::string faceTone = look.faceHairTone(lotLife_->outfitCatalog().get());
     // The tabs are in the mirror dialog's order: hair, jewelry, makeup, glasses, costume makeup,
     // eyebrows, stubble, beards.
     const auto tabs = lotLife_->appearanceTabs(sim);
@@ -63,7 +64,7 @@ void Game::showCreateSimFace() {
     offered[static_cast<std::size_t>(Part::Stubble)] = tabs[6];
     offered[static_cast<std::size_t>(Part::FacialHair)] = tabs[7];
     offered[static_cast<std::size_t>(Part::Jewelry)] = !lotLife_->jewelryBins(sim).empty();
-    auto key = std::make_tuple(sim.age, sim.gender, faceTone);
+    auto key = std::make_tuple(sim.age, sim.gender, sim.skin, faceTone);
     const bool listsChanged = createSim_->faceListsFor != key;
     createSim_->faceListsFor = std::move(key);
     auto& page = createSim_->window.cosmetics();

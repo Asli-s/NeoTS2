@@ -18,7 +18,9 @@
 #include "content/user_props.hpp"
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
+#include "formats/dbpf.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/neighborhood_id.hpp"
 #include "platform/platform.hpp"
 #include "scene/builder.hpp"
 #include "sim/household_combine.hpp"
@@ -49,10 +51,24 @@ namespace {
 
 constexpr std::string_view kVisitedNeighborhoods = "visitedNeighborhoods";
 // The neighborhood loading screen. Its video's sweep starts at frame 101.
-constexpr std::uint32_t kLoadingText = 0x00840010, kHoodVideo = 0x8DA3ADEB, kHoodIcon = 0x8DA3ADF3;  // a string id, leakcheck: ok
+constexpr std::uint32_t kLoadingText = 0x00840010, kMakingText = 0x00CD0013, kHoodVideo = 0x8DA3ADEB;  // string ids, leakcheck: ok
 constexpr std::size_t kHoodVideoSweep = 101;
 constexpr std::uint32_t kUniversityType = 2, kVacationType = 5;
 constexpr std::uint32_t kPngType = 0x856DDBAC, kGenericPicture = 0xCCC30155;
+
+std::optional<ts2::nhoodid::NeighborhoodId> identityInFile(const std::filesystem::path& file) {
+    try {
+        ts2::dbpf::Package package{file};
+        for (const auto& e : package.entries()) {
+            if (e.key.type == ts2::nhoodid::kType) {
+                return ts2::nhoodid::parse(package.read(e));
+            }
+        }
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::string("neighborhood: its kind can't be read for the loading screen: ") + ex.what());
+    }
+    return std::nullopt;
+}
 
 } // namespace
 
@@ -77,8 +93,18 @@ void Game::openNeighborhood(std::optional<CollegePick> college) {
     ts2::diag::step("opening neighborhood " + ts2::diag::utf8(openPackage_.filename()));
     hoodLoadStarted_ = ts2::platform::ticksNs();
     building_ = startNeighborhoodBuild(openPackage_);
-    loadingScreen_.open(screen_, uiWidth_, uiHeight_,
-                        {kHoodVideo, kHoodIcon, data_.text(kNeighborhoodText, kLoadingText), openName_, kHoodVideoSweep}, hoodLoadStarted_);
+    showNeighborhoodLoading();
+}
+
+void Game::showNeighborhoodLoading() {
+    std::uint32_t icon = app::neighborhoodIcon(1, 0, false);
+    if (openPackage_ != ts2::content::neighborhoodPackage(openFolder_)) {
+        if (const auto identity = identityInFile(openPackage_)) {
+            icon = app::neighborhoodIcon(identity->type, identity->pack, false);
+        }
+    }
+    loadingScreen_.open(screen_, uiWidth_, uiHeight_, {kHoodVideo, icon, data_.text(kNeighborhoodText, kLoadingText), openName_, kHoodVideoSweep},
+                        hoodLoadStarted_);
 }
 
 void Game::openSubHoodChooser(std::uint32_t type) {
@@ -113,8 +139,7 @@ void Game::subHoodAnswer(const app::SubHoodChooser::Answer& answer) {
     }
 }
 
-// Opens a college. Its own loading picture is not done yet. What the game saves or asks here is not
-// known yet.
+// Opens a college. What the game saves or asks here is not known yet.
 void Game::openCollege(const std::filesystem::path& package, const std::string& name) {
     if (building_.valid() || hoodRefreshing_.valid() || inLot_ || !inNeighborhood_) {
         return;
@@ -129,8 +154,7 @@ void Game::openCollege(const std::filesystem::path& package, const std::string& 
     ts2::diag::step("opening college " + ts2::diag::utf8(package.filename()));
     hoodLoadStarted_ = ts2::platform::ticksNs();
     building_ = startNeighborhoodBuild(openPackage_);
-    loadingScreen_.open(screen_, uiWidth_, uiHeight_,
-                        {kHoodVideo, kHoodIcon, data_.text(kNeighborhoodText, kLoadingText), openName_, kHoodVideoSweep}, hoodLoadStarted_);
+    showNeighborhoodLoading();
 }
 
 app::FirstLoadTexts Game::firstLoadTexts() {
@@ -526,8 +550,7 @@ void Game::answerBulldoze(bool yes) {
         return;
     }
     bulldozingPopup_.open(screen_, uiWidth_, uiHeight_);
-    // This frame draws the box, the next one bulldozes.
-    bulldozeFrames_ = 2;
+    bulldozeFrames_ = app::SavingPopup::kSteps;
 }
 
 void Game::runShownCombine() {
@@ -735,8 +758,11 @@ void Game::makeColleges(const std::vector<std::string>& ids) {
     makeNextCollege();
 }
 
-void Game::showCollegeLoading(const std::string& name) {
-    loadingScreen_.open(screen_, uiWidth_, uiHeight_, {kHoodVideo, kHoodIcon, data_.text(kNeighborhoodText, kLoadingText), name, kHoodVideoSweep},
+void Game::showNeighborhoodMaking(const std::string& name, std::uint32_t type) {
+    constexpr std::uint32_t kSuburbType = 4;
+    constexpr std::int32_t kSuburbPack = 3;
+    const std::uint32_t icon = app::neighborhoodIcon(static_cast<std::int32_t>(type), type == kSuburbType ? kSuburbPack : 0, true);
+    loadingScreen_.open(screen_, uiWidth_, uiHeight_, {kHoodVideo, icon, data_.text(kNeighborhoodText, kMakingText), name, kHoodVideoSweep},
                         ts2::platform::ticksNs());
 }
 
@@ -747,7 +773,7 @@ void Game::makeNextCollege() {
     for (const auto& c : app::subNeighborhoods(openFolder_, makingType_)) {
         collegesBefore_.push_back(c.picture);
     }
-    showCollegeLoading(name);
+    showNeighborhoodMaking(name, makingType_);
     collegeMaking_ = std::async(std::launch::async, [assets = assets_, install = install_, user = options_.user, folder = openFolder_, lock = options_.lock,
                                                      texts = firstLoadTexts(), seed = options_.seed, type = makingType_, ids = std::vector<std::string>{id},
                                                      custom = id.empty() ? customOrder_ : std::nullopt,
@@ -821,6 +847,7 @@ void Game::runShownBulldoze() {
     runShownCombine();
     runShownMoveOut();
     runShownMoveHouse();
+    bulldozingPopup_.tick(screen_);
     if (bulldozeFrames_ == 0 || --bulldozeFrames_ > 0) {
         return;
     }
@@ -880,6 +907,7 @@ void Game::runShownBulldoze() {
         if (subHood && (mainChanged || *graves > 0)) {
             writer.add(mainFile, ts2::dbpf::writeImage(mainImage), ts2::content::SaveTarget::Replace);
         }
+        putHoodCamera(hood);
         writer.add(hoodFile, ts2::dbpf::writeImage(hood), ts2::content::SaveTarget::Replace);
         if (hasFile) {
             writer.remove(lotFile);

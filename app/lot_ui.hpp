@@ -117,8 +117,8 @@ public:
     // The screen has a new size: what sits at its bottom and right edges moves with them.
     void setSize(int width, int height);
     // The name of the neighborhood the lot is in, for the Advanced Neighborhood Options panel the
-    // options menu shows in the top left corner.
-    void setNeighborhood(const std::string& name);
+    // options menu shows in the top left corner. Its Return button names the main neighborhood, `mainName`.
+    void setNeighborhood(const std::string& name, const std::string& mainName);
     void setChoosersWithoutPlus(const std::set<std::uint32_t>& choosers);
     const GameOptionsPanel& gameOptions() const { return gameOptions_; }
     GameOptionsPanel& gameOptions() { return gameOptions_; }

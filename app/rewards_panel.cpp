@@ -689,9 +689,7 @@ void RewardsPanel::showItem(const List& list, int slot, const Item& item, Item& 
             s.setImage(icon, *item.icon);
         }
     }
-    if (item.price > 0) {
-        s.setTip(s.find(slot, kThumbOverlay), grouped(item.price));
-    }
+    s.setTip(s.find(slot, kThumbOverlay), item.price > 0 ? grouped(item.price) : item.name);
     const int count = s.find(slot, kThumbCount);
     s.setVisible(count, item.count >= 2);
     if (item.count >= 2) {

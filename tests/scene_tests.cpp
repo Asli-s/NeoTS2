@@ -6963,6 +6963,12 @@ void imposterLayersTakeTheGamesParts() {
     CHECK(inImposterLayer(pool, L::Ground, 1) && !inImposterLayer(pool, L::Floors, 1) && inImposterLayer(upstairs, L::Floors, 1));
     CHECK(!inImposterLayer(ceiling, L::Floors, 1) && !inImposterLayer(ceiling, L::Ground, 1));
     CHECK(inImposterLayer(door, L::Walls, 1) && !inImposterLayer(stairs, L::Walls, 1) && !inImposterLayer(sim, L::Walls, 1));
+    Instance driveway = door;
+    driveway.objectType = kRugType;
+    driveway.level = 1;
+    CHECK(inImposterLayer(driveway, L::Ground, 1) && !inImposterLayer(driveway, L::Floors, 1) && !inImposterLayer(driveway, L::Walls, 1));
+    driveway.level = 2;
+    CHECK(!inImposterLayer(driveway, L::Ground, 1) && inImposterLayer(driveway, L::Floors, 1) && !inImposterLayer(driveway, L::Walls, 1));
     door.hidden = true;
     CHECK(!inImposterLayer(door, L::Walls, 1));
 }

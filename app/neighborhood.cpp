@@ -352,33 +352,31 @@ void showPlumbobs(const std::filesystem::path& folder, const ts2::scene::Neighbo
 
 namespace {
 
-// The effects of the decorations from the catalog's effects section, as each one's model names
-// them at its slots: their ground decals laid here as the time and weather have them (flower beds and
-// fields lie under snow), and each slot's effect kept in `stats` to play the rest.
+// The effects of the decorations from the catalog's effects section, as each one's model names them at its
+// slots, with their ground decals as the time and weather have them (flower beds and fields lie under snow).
 void addDecorationEffects(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& effects, ts2::scene::NeighborhoodSceneStats& stats,
                           bool night, std::optional<std::uint32_t> seed) {
+    if (!builder.scene().terrain) {
+        return;
+    }
     const std::uint32_t state = neighborhoodEffectState(night, stats.weather);
     std::map<std::string, std::vector<ts2::scene::EffectSlot>> slots;
     std::mt19937 random{seed ? *seed : std::random_device{}()};
-    for (const auto& decoration : stats.effectDecorations) {
+    for (auto& decoration : stats.effectDecorations) {
         auto known = slots.find(decoration.model);
         if (known == slots.end()) {
             known = slots.emplace(decoration.model, ts2::scene::effectSlots(builder.assets(), decoration.model)).first;
         }
-        const float turn = decoration.angle * 3.14159265358979f / 180.0f;
-        const auto& p = decoration.position;
-        const auto place = ts2::scene::Transform::at(p[0], p[1], p[2], turn);
-        for (const auto& slot : known->second) {
+        decoration.slots = known->second;
+        for (const auto& slot : decoration.slots) {
             const auto* file = effects.with(slot.effect);
             if (file == nullptr) {
                 ts2::diag::warnOnce("neighborhood: no effects file has " + slot.effect);
-            } else {
-                float at[3] = {slot.offset[0], slot.offset[1], slot.offset[2]};
-                place.apply(at, true);
-                ts2::scene::addGroundDecals(builder, *file, slot.effect, {at[0], at[1], at[2]}, turn, state, random);
-                stats.slotEffects.push_back({slot.effect, {at[0], at[1], at[2]}, turn});
-                stats.effectModels.reserve(builder, *file, slot.effect);
+                continue;
             }
+            ts2::scene::addGroundDecals(builder, *builder.scene().terrain, *file, slot.effect, slot.offset, decoration.pose, state, random,
+                                        decoration.decals);
+            stats.effectModels.reserve(builder, *file, slot.effect);
         }
     }
 }
@@ -425,7 +423,7 @@ void addCars(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& effe
     const bool onRight = carsOnRight(products);
     const ts2::scene::CornerHeights ground{stats.cornerHeights, stats.width + 1};
     for (const auto& route : routes) {
-        stats.slotEffects.push_back({effect, {}, 0, ts2::scene::carPath(route, tracks, onRight, ground)});
+        stats.carEffects.push_back({effect, ts2::scene::carPath(route, tracks, onRight, ground)});
         stats.effectModels.reserve(builder, *file, effect);
     }
     ts2::diag::info("neighborhood: " + std::to_string(routes.size()) + " cars on its roads");
@@ -524,6 +522,7 @@ void neighborhoodCamera(Orbit& orbit, const std::filesystem::path& install, cons
         const auto& saved = *stats.camera;
         orbit.target = {saved.target[0], saved.target[1], saved.target[2]};
         orbit.yaw = orbit.yawGoal = saved.yaw;
+        orbit.pitchBlend = orbit.pitchBlendGoal = std::clamp(saved.pitchBlend, 0.0f, 1.0f);
         orbit.zoomTo(saved.distance);
     } else {
         orbit.target = {static_cast<float>(stats.width) * 5, static_cast<float>(stats.height) * 5, stats.seaLevel};

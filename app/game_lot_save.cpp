@@ -572,13 +572,16 @@ std::string Game::saveLot(bool writeLot) {
                 [this](const std::string& model) -> std::optional<std::vector<ts2::cobject::PosedJoint>> {
                     const auto rig = lotLife_->objectMaterials().objectRig(model, {});
                     return rig && !rig->nodes.empty() ? std::optional(restJoints(*rig)) : std::nullopt;
-                });
+                },
+                [this](std::int16_t object) { return lotLife_->lookBoxPoint(object); });
         const int buildRecords = putBuildWork(package);
         ts2::sim::putTileLists(package, lotLife_->simulation().world());
         if (lotContent_) {
             ts2::sim::putCornerHeights(package, *lotContent_);
         }
         putPacksRecord(package);
+        const ts2::lotrecords::ViewRecord shown = shownView();
+        ts2::sim::putViewRecord(package, shown);
         ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(hoodBytes);
         ts2::sim::HoodSaveCounts hoodCounts = ts2::sim::fillNeighborhoodPackage(
             hood, package, enteredLot_, lotLife_->simulation().world(), lotLife_->simulation().globals(), made.leftOut,
@@ -685,6 +688,7 @@ std::string Game::saveLot(bool writeLot) {
         // Nothing left to ask about on leaving.
         lotRan_ = false;
         if (writeLot) {
+            rememberedView_ = shown;
             // The note counts only while the package keeps its pictures, and this save may have added a painting
             // or photo.
             if (outdated && !buyHand_.changedLot()) {

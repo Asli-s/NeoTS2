@@ -522,7 +522,8 @@ void LotLife::checkNeighborOutfits(std::int16_t neighbor) {
         const std::uint32_t age = ts2::propset::number(checked.properties, "age");
         const std::uint32_t gender = ts2::propset::number(checked.properties, "gender");
         const auto* maternity = ts2::scene::pickOutfit(maternityOutfits, age, gender, *guid);
-        ts2::scene::checkNeighborOutfits(checked, outfitCatalog_.get(), lookRandom(), maternity, &hairFamilies_);
+        ts2::scene::checkNeighborOutfits(checked, outfitCatalog_.get(), lookRandom(), maternity, &hairFamilies_,
+                                         [this](const auto& list) { return ts2::scene::listFound(assets_, list); });
         if (checked.properties == old->properties && checked.lists == old->lists) {
             return;
         }
@@ -1127,6 +1128,9 @@ LotLife::AppearanceHairs LotLife::appearanceHairs(std::int16_t simId) {
     if (const auto it = p.find("haircolor"); it != p.end()) {
         out.tone = it->second;
     }
+    if (const auto it = p.find("skincolor"); it != p.end()) {
+        out.skin = it->second;
+    }
     out.hairs = appearanceHairs(out, out.tone, false);
     out.slots = ts2::scene::hairSlots(*data);
     out.data = std::move(*data);
@@ -1457,8 +1461,9 @@ void LotLife::wearFaceOn(ts2::scene::Assets& assets, const ts2::scene::OutfitCat
         return;
     }
     const bool reshaped = face.shape && ts2::scene::wearFaceShape(assets, look, *face.shape, face.shapeName);
-    look.faceOverlays = ts2::scene::faceOverlayTextures(assets, catalog, look.age, look.gender, look.species, face.families, face.hairTone);
-    ts2::scene::wearMeshOverlays(assets, catalog, look, face.families, face.hairTone, face.jewelry, reshaped ? face.shape.get() : nullptr);
+    const ts2::scene::FaceTones tones{look.skinTone, face.hairTone};
+    look.faceOverlays = ts2::scene::faceOverlayTextures(assets, catalog, look.age, look.gender, look.species, face.families, tones);
+    ts2::scene::wearMeshOverlays(assets, catalog, look, face.families, tones, face.jewelry, reshaped ? face.shape.get() : nullptr);
     for (auto& part : look.parts) {
         if (part.part == kFacePart && part.overrides.empty()) {
             part.overrides.push_back({face.material, "face"});
@@ -2157,15 +2162,14 @@ const std::vector<const ts2::scene::CatalogPart*>& LotLife::cosmetics() {
 
 // The game's tab check: a face overlay tab is offered when the Sim builder's overlay search finds an
 // overlay of one of its subtypes, and of one of its bins when it names any. The search asks for the
-// Sim's hair colour, grey for an elder. Jewelry is offered only when the family owns a piece that
-// fits the Sim.
+// Sim's skin and facial hair tones. Jewelry is offered only when the family owns a piece that fits the Sim.
 std::array<bool, 8> LotLife::appearanceTabs(const AppearanceHairs& sim) {
-    constexpr std::uint32_t kElder = 0x10;
     ts2::scene::OverlayQuery query;
     query.age = sim.age;
     query.gender = sim.gender;
     query.species = sim.species;
-    query.hairTone = sim.age == kElder ? "00000005-0000-0000-0000-000000000000" : sim.tone;
+    query.skinTone = sim.skin;
+    query.hairTone = facialHairTone(sim);
     const auto overlays = ts2::scene::builderOverlays(cosmetics(), query);
     struct Kinds {
         std::vector<std::uint32_t> subtypes, bins;
@@ -2176,9 +2180,10 @@ std::array<bool, 8> LotLife::appearanceTabs(const AppearanceHairs& sim) {
     std::array<bool, 8> offered{};
     offered[0] = true;
     // Jewelry: a jewelry bin's mesh overlay the family's wardrobe owns, from the same search with no
-    // hair colour asked.
+    // skin or hair colour asked.
     constexpr std::uint32_t kFirstJewelryBin = 0x32, kLastJewelryBin = 0x40, kMeshOverlay = 0x0C1FE246;
     ts2::scene::OverlayQuery anyTone = query;
+    anyTone.skinTone.reset();
     anyTone.hairTone.reset();
     const auto& world = sim_->world();
     for (const auto* o : ts2::scene::builderOverlays(cosmetics(), anyTone)) {
@@ -2205,6 +2210,7 @@ std::vector<LotLife::AppearanceOverlay> LotLife::appearanceOverlays(const Appear
     query.age = sim.age;
     query.gender = sim.gender;
     query.species = sim.species;
+    query.skinTone = sim.skin;
     if (ts2::scene::catalogGuid(hairTone).find_first_not_of('0') != std::string::npos) {
         query.hairTone = hairTone;
     }
@@ -2351,8 +2357,8 @@ std::optional<ts2::scene::Actor> LotLife::addOverlayPictureSim(ts2::scene::Scene
         if (look.parts.empty()) {
             return std::nullopt;
         }
-        look.faceOverlays = ts2::scene::faceOverlayTextures(assets_, outfitCatalog_.get(), look.age, look.gender, look.species, {family}, hairTone);
-        ts2::scene::wearMeshOverlays(assets_, outfitCatalog_.get(), look, {family}, hairTone);
+        look.faceOverlays = ts2::scene::faceOverlayTextures(assets_, outfitCatalog_.get(), look.age, look.gender, look.species, {family}, {{}, hairTone});
+        ts2::scene::wearMeshOverlays(assets_, outfitCatalog_.get(), look, {family}, {{}, hairTone});
         return objectMaterials_.pictureSim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
                                     ts2::scene::picturePose(ts2::scene::pictureAge(age)), scene, freeSimInstances_);
     } catch (const std::exception& ex) {
@@ -2570,12 +2576,13 @@ ts2::sim::MadeLookParts LotLife::reshapedParts(const ts2::scene::AgeData& data, 
             parts.overlayOrder.push_back(guid);
         }
     }
-    for (const auto* overlay : ts2::scene::meshOverlayParts(catalog, age, gender, species, picked.families, picked.hairTone)) {
+    const ts2::scene::FaceTones tones{skinToneOf(data), picked.hairTone};
+    for (const auto* overlay : ts2::scene::meshOverlayParts(catalog, age, gender, species, picked.families, tones)) {
         parts.meshOverlays.push_back({overlay->key, ts2::sim::dashedGuid(overlay->family), overlay->category});
     }
     // Jewelry is worn in the outfits that list it, whatever the catalog says of it.
     for (const auto& piece : picked.jewelry) {
-        for (const auto* overlay : ts2::scene::meshOverlayParts(catalog, age, gender, species, {piece.family}, picked.hairTone)) {
+        for (const auto* overlay : ts2::scene::meshOverlayParts(catalog, age, gender, species, {piece.family}, tones)) {
             parts.meshOverlays.push_back({overlay->key, ts2::sim::dashedGuid(piece.family), piece.outfits});
             parts.overlayOrder.push_back(ts2::sim::dashedGuid(piece.family));
         }
@@ -2590,9 +2597,8 @@ std::optional<ts2::sim::FaceOverlays> LotLife::savedFace(const ts2::scene::AgeDa
         const auto it = data.properties.find(name);
         return it != data.properties.end() ? static_cast<std::uint32_t>(std::strtoul(it->second.c_str(), nullptr, 10)) : 0u;
     };
-    const auto skin = data.properties.find("skincolor");
-    const auto base = ts2::scene::baseFaceMaterial(assets_, number("age"), number("gender"),
-                                                   skin != data.properties.end() ? skin->second : std::string());
+    const ts2::scene::FaceTones tones{skinToneOf(data), picked.hairTone};
+    const auto base = ts2::scene::baseFaceMaterial(assets_, number("age"), number("gender"), tones.skin);
     if (!base) {
         ts2::diag::warning("save: a Sim's new face is left out: the catalog has no skin face for it");
         return std::nullopt;
@@ -2608,7 +2614,7 @@ std::optional<ts2::sim::FaceOverlays> LotLife::savedFace(const ts2::scene::AgeDa
         face.baseMaterial.resize(face.baseMaterial.size() - 5);
     }
     for (auto& layer : ts2::scene::faceOverlayLayers(assets_, outfitCatalog_.get(), number("age"), number("gender"), number("species"),
-                                                     picked.families, picked.hairTone)) {
+                                                     picked.families, tones)) {
         face.layers.push_back({std::move(layer.texture), std::move(layer.material)});
     }
     auto families = picked.families;

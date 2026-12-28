@@ -344,11 +344,18 @@ std::string LotLife::shownObjectText(std::uint32_t object, std::uint16_t line,
         return {};
     }
     if (type->definition.field(ts2::objd::field::kNamedAfterSim) != 1) {
+        const auto set = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
         const std::string own = line == 0 ? ts2::sim::ownName(*o) : line == 1 ? ts2::sim::ownDescription(*o) : std::string();
         const std::string note = line == 1 ? ts2::sim::descriptionNote(*o) : std::string();
-        return (own.empty() ? text(line) : own) + (note.empty() ? "" : "\n" + note);
+        return (own.empty() ? code.catalogString(type->group, set, line).value_or("") : own) + (note.empty() ? "" : "\n" + note);
     }
-    const std::int16_t id = kSimAttribute < o->attributes.size() ? o->attributes[kSimAttribute] : std::int16_t{0};
+    return textNamedAfter(*type, line, kSimAttribute < o->attributes.size() ? o->attributes[kSimAttribute] : std::int16_t{0}, title);
+}
+
+std::string LotLife::textNamedAfter(const ts2::sim::ObjectType& type, std::uint16_t line, std::int16_t id, const TitledName& title) {
+    constexpr std::uint16_t kTitle = 0xE6, kNoSimLine = 2;
+    const auto set = static_cast<std::uint16_t>(type.definition.field(ts2::objd::field::kCatalogStringsId));
+    const auto text = [&](std::uint16_t at) { return sim_->code().catalogString(type.group, set, at).value_or(""); };
     const auto name = neighborName(id);
     if (!name) {
         return text(kNoSimLine);
@@ -495,12 +502,43 @@ void LotLife::setRelationshipValue(std::int16_t sim, std::int16_t neighbor, std:
     }
 }
 
-std::vector<LotLife::InventoryObject> LotLife::inventoryObjects(std::int16_t sim) {
+std::string LotLife::inventoryObjectName(const ts2::sim::InventoryToken& token, std::int16_t neighbor, const TitledName& title, bool& mayRead) {
+    for (const auto& made : madeFromTokens_) {
+        if (made.token.lock().get() == &token && lotObject(made.object) != nullptr) {
+            return shownObjectText(made.object, 0, title);
+        }
+    }
+    const auto* type = sim_->code().objectType(token.guid);
+    if (type == nullptr) {
+        return {};
+    }
+    ts2::sim::StoredName stored;
+    if (token.value2 != 0) {
+        const auto& world = sim_->world();
+        const std::int16_t owner = world.archiveOwner(ts2::sim::InventoryKind::Neighbor, neighbor);
+        auto known = storedNames_.find({owner, token.value2});
+        const bool onFile = world.findPendingArchive(token.value2, owner) == nullptr;
+        if (known == storedNames_.end() && (mayRead || !onFile)) {
+            mayRead = mayRead && !onFile;
+            known = storedNames_.emplace(std::pair(owner, token.value2), ts2::sim::storedName(world, token.value2, owner)).first;
+        }
+        if (known != storedNames_.end()) {
+            stored = known->second;
+        }
+    }
+    if (type->definition.field(ts2::objd::field::kNamedAfterSim) == 1) {
+        return textNamedAfter(*type, 0, stored.sim, title);
+    }
+    return stored.own.empty() ? objectName(token.guid) : stored.own;
+}
+
+std::vector<LotLife::InventoryObject> LotLife::inventoryObjects(std::int16_t sim, const TitledName& title) {
     const auto* inventory = ownInventory(sim);
     std::vector<InventoryObject> out;
     if (inventory == nullptr) {
         return out;
     }
+    std::vector<const ts2::sim::InventoryToken*> last;
     for (const auto& token : inventory->singular) {
         if ((token->flags & (token_flag::kShown | token_flag::kMemory | token_flag::kDeleted)) != token_flag::kShown) {
             continue;
@@ -508,9 +546,16 @@ std::vector<LotLife::InventoryObject> LotLife::inventoryObjects(std::int16_t sim
         const auto same = std::find_if(out.begin(), out.end(), [&](const InventoryObject& o) { return o.guid == token->guid; });
         if (same != out.end()) {
             ++same->count;
+            last[static_cast<std::size_t>(same - out.begin())] = token.get();
         } else {
-            out.push_back({token->guid, 1});
+            out.push_back({token->guid, 1, {}});
+            last.push_back(token.get());
         }
+    }
+    const std::int16_t neighbor = neighborId(sim);
+    bool mayRead = true;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        out[i].name = inventoryObjectName(*last[i], neighbor, title, mayRead);
     }
     return out;
 }

@@ -74,6 +74,25 @@ std::vector<float> sunShadow(const std::vector<float>& raised, std::uint32_t col
     return shadow;
 }
 
+std::optional<ShadowBox> plantShade(const std::array<float, 4>& covers, float height) {
+    constexpr float kCrown = 0.7f, kFarthest = 1e6f;
+    constexpr int kSmallest = 9;
+    if (!std::isfinite(height) || !std::all_of(covers.begin(), covers.end(), [](float v) { return std::abs(v) <= kFarthest; }) || covers[0] > covers[2] ||
+        covers[1] > covers[3]) {
+        return std::nullopt;
+    }
+    std::array<int, 4> box{};
+    for (std::size_t i = 0; i < 2; ++i) {
+        const float middle = (covers[i] + covers[i + 2]) * 0.5f, half = (covers[i + 2] - covers[i]) * 0.5f * kCrown;
+        box[i] = static_cast<int>(middle - half);
+        box[i + 2] = static_cast<int>(middle + half);
+    }
+    if (box[2] - box[0] <= kSmallest && box[3] - box[1] <= kSmallest) {
+        return std::nullopt;
+    }
+    return ShadowBox{box[0], box[1], box[2], box[3], height};
+}
+
 Image neighborhoodLightMap(std::uint32_t columns, std::uint32_t rows, const std::vector<float>& heights, const std::vector<float>& normals,
                            float tileSize, const NeighborhoodLight& light, const std::vector<ShadowBox>& boxes) {
     Image out;

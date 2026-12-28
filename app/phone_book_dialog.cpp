@@ -286,7 +286,9 @@ void PhoneBookDialog::showPicked(ts2::ui::Screen& screen) {
         }
         screen.setTextColor(rows_[i], i == picked_ ? kPickedRowColor : kRowColor);
     }
-    const int portrait = screen.find(root_, kPickedPortrait);
+    const int portrait = screen.find(root_, kPickedPortrait), lot = screen.find(root_, kLotName);
+    screen.setText(lot, picked_ < entries_.size() ? entries_[picked_].homeLot : std::string{});
+    screen.fitText(lot, "...");
     if (picked_ >= entries_.size()) {
         screen.setText(screen.find(root_, kCaption), "");
         screen.setVisible(portrait, false);

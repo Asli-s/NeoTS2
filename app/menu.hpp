@@ -59,7 +59,7 @@ struct MenuOptions {
     // A window too small for it gets less, so the whole UI still fits.
     int uiScale = 100;
     bool uiScaleGiven = false;   // --ui-scale was given, so the UI doesn't take the saved size
-    bool bumpMapping = true;     // the game's bump mapping (High Material Detail)
+    bool bumpMapping = true;     // normal maps on everything that has one
     bool wallBumps = true;       // and of floors and walls (High Lighting Quality)
     bool sizeGiven = false;      // --size was given, so the window doesn't take the saved one
     ts2::render::Backend backend = ts2::render::defaultBackend();  // what draws (--renderer)

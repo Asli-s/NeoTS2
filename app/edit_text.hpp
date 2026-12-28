@@ -31,6 +31,30 @@ inline std::size_t characterBytes(const std::string& text, std::size_t at) {
     return bytes;
 }
 
+inline std::size_t characters(const std::string& text) {
+    return static_cast<std::size_t>(std::count_if(text.begin(), text.end(), [](char c) { return !continuation(c); }));
+}
+
+inline std::size_t roomFor(const std::string& text, std::size_t begin, std::size_t end, std::size_t most) {
+    const std::size_t kept = characters(text) - characters(text.substr(begin, end - begin));
+    return most - std::min(kept, most);
+}
+
+inline std::string typedPart(const std::string& typed, std::size_t most) {
+    std::string out;
+    for (std::size_t at = 0; at < typed.size() && most > 0;) {
+        const std::size_t bytes = characterBytes(typed, at);
+        if (bytes == 0) {
+            ++at;
+            continue;
+        }
+        out.append(typed, at, bytes);
+        at += bytes;
+        --most;
+    }
+    return out;
+}
+
 inline std::size_t previous(const std::string& text, std::size_t at) {
     while (at > 0 && continuation(text[--at])) {
     }

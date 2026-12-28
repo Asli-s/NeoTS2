@@ -19,7 +19,7 @@ namespace ts2::render {
 
 using namespace render_detail;
 
-void SdlGpuRenderer::drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& viewProjection) {
+void SdlGpuRenderer::drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& viewProjection, ImposterLayer layer) {
     if (gpu_->imposterDraws.empty() || !impostersShown_) {
         return;
     }
@@ -47,17 +47,19 @@ void SdlGpuRenderer::drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass*
         SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
         SDL_DrawGPUIndexedPrimitives(pass, d.indexCount, 1, d.firstIndex, d.vertexOffset, 0);
     };
-    // The terrain first (its shader layer comes before the others'): light map, then texture.
-    for (const auto& d : gpu_->imposterDraws) {
-        if (d.kind != Kind::Terrain || imposterLeftOut(d.lot) || boxOutside(viewProjection, d.low, d.high)) {
-            continue;
+    if (layer == ImposterLayer::Ground) {
+        for (const auto& d : gpu_->imposterDraws) {
+            if (d.kind != Kind::Terrain || imposterLeftOut(d.lot) || boxOutside(viewProjection, d.low, d.high)) {
+                continue;
+            }
+            if (d.lightMap) {
+                draw(drawing_->imposterLight, d, d.lightMap, sampler_, 0, 0);
+            }
+            if (gpu_->snow < 1) {  // in snow the neighborhood's shows instead (see PaintedTerrain::snow)
+                draw(drawing_->imposterTerrain, d, d.texture, clampedMips_, 0, 1);
+            }
         }
-        if (d.lightMap) {
-            draw(drawing_->imposterLight, d, d.lightMap, sampler_, 0, 0);
-        }
-        if (gpu_->snow < 1) {  // in snow the neighborhood's shows instead (see PaintedTerrain::snow)
-            draw(drawing_->imposterTerrain, d, d.texture, clampedMips_, 0, 1);
-        }
+        return;
     }
     // A fading imposter's walls, roofs and slices take its alpha, its terrain doesn't. Slices keep their
     // blend and depth writes, so their alpha test drops more of them as they fade.
@@ -887,10 +889,11 @@ void SdlGpuRenderer::drawMainPass(Frame& f, SDL_GPUTexture* target, SDL_GPUTextu
         if (gpu_->terrainIndexCount > 0) {
             drawTerrain(f, f.pass, f.viewProjection, false);
         }
+        drawImposters(f.cmd, f.pass, f.viewProjection, ImposterLayer::Ground);
         if (gpu_->roadIndexCount > 0) {
             drawRoads(f);
         }
-        drawImposters(f.cmd, f.pass, f.viewProjection);
+        drawImposters(f.cmd, f.pass, f.viewProjection, ImposterLayer::Building);
     }
     drawList(f, lists.layers, 1);
     // What is blended over the surfaces wasn't in the occlusion's depth pass.

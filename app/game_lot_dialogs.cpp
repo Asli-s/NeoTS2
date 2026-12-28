@@ -127,6 +127,18 @@ void Game::askToLeaveLot() {
     }
 }
 
+// Does nothing while the lot's scripts have lot changes or saving turned off, as in the game.
+void Game::returnToMainNeighborhood() {
+    if (lotLife_) {
+        const auto& world = lotLife_->simulation().world();
+        if (!world.transitionsEnabled() || !world.saveLotEnabled()) {
+            return;
+        }
+    }
+    leaveToCollege_.reset();
+    askToLeave(openHood_);
+}
+
 // Asks for a newborn's name, paused. Only babies' panels show so far, others keep their names.
 void Game::updateBabyNames() {
     constexpr std::size_t kAge = 0x3A, kGender = 0x41, kSpecies = 0xBA;
@@ -263,6 +275,7 @@ void Game::updatePhoneBook() {
             e.first = name->first;
             e.last = name->last;
         }
+        e.homeLot = world.homeLotName(id);
         e.picture = pictureOf(id);
         if (const auto it = relationships.find(id); it != relationships.end()) {
             const int flags = it->second.flags;
@@ -1184,15 +1197,16 @@ void Game::leaveLotFor(std::optional<std::size_t> hood) {
         lotAfterColleges_ = enteredLot_;
         const auto templates = app::neighborhoodTemplates(install_, openFolder_, makingType_);
         const auto first = std::find_if(templates.begin(), templates.end(), [&](const auto& t) { return t.id == collegesAfterLot_.front(); });
-        showCollegeLoading(first != templates.end()                                    ? first->name
-                           : collegesAfterLot_.front().empty() && customOrder_ ? customOrder_->name
-                                                                               : std::string{});
+        const std::string name = first != templates.end()                                ? first->name
+                                 : collegesAfterLot_.front().empty() && customOrder_ ? customOrder_->name
+                                                                                     : std::string{};
+        showNeighborhoodMaking(name, makingType_);
     }
     auto college = std::exchange(leaveToCollege_, std::nullopt);
     if (hood && college && *hood < hoods_.size()) {
         chosen_ = *hood;
         openNeighborhood(std::move(college));
-    } else if (hood && *hood != openHood_ && *hood < hoods_.size()) {
+    } else if (hood && *hood < hoods_.size() && (*hood != openHood_ || openPackage_ != ts2::content::neighborhoodPackage(openFolder_))) {
         chosen_ = *hood;
         openNeighborhood();
     }
@@ -1209,7 +1223,7 @@ void Game::closeQuitBox() {
 
 void Game::openLifetimeBenefits() {
     namespace lb = ts2::sim::lifetime_benefits;
-    if (!lotLife_ || lotLife_->selected() == 0) {
+    if (!lotLife_ || lotLife_->selected() == 0 || lifetimeBenefits_.isOpen()) {
         return;
     }
     auto& code = lotLife_->simulation().code();
@@ -1254,7 +1268,12 @@ void Game::openLifetimeBenefits() {
         }
         return it->second ? &*it->second : nullptr;
     };
-    lifetimeBenefits_.open(screen_, uiWidth_, uiHeight_, *state, *tables, texts, pictureOf);
+    (void)lotLife_->simulation().askGlobalTree("CT - Tech Tree UI Opened", {});
+    if (lifetimeBenefits_.open(screen_, uiWidth_, uiHeight_, *state, *tables, texts, pictureOf)) {
+        endCameraDrag();
+        pausedBeforeLifetimeBenefits_ = lotLife_->paused();
+        lotLife_->setPaused(true);
+    }
 }
 
 void Game::answerLifetimeBenefits(bool accepted) {
@@ -1271,6 +1290,10 @@ void Game::answerLifetimeBenefits(bool accepted) {
     secondaryAspiration_.close(screen_);
     lifetimeBenefits_.close(screen_);
     lifetimePictures_.clear();
+    if (lotLife_ && pausedBeforeLifetimeBenefits_) {
+        lotLife_->setPaused(*pausedBeforeLifetimeBenefits_);
+    }
+    pausedBeforeLifetimeBenefits_.reset();
 }
 
 void Game::lifetimeBenefitsClicked(int window) {

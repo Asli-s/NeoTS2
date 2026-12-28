@@ -41,6 +41,14 @@ float animateSimWeight(const ts2::sim::PlayingAnimation& a, double ms) {
     return static_cast<float>(std::min(in, out));
 }
 
+bool drivesRoot(const ts2::scene::Actor& actor, const ts2::scene::RigAnimation& animation) {
+    const int root = actor.rig ? actor.rig->find("root_trans") : -1;
+    const auto has = [root](const std::vector<int>& channels) {
+        return root >= 0 && static_cast<std::size_t>(root) < channels.size() && channels[static_cast<std::size_t>(root)] >= 0;
+    };
+    return has(animation.translation) || has(animation.rotation);
+}
+
 } // namespace
 
 bool stillPlaying(const ts2::sim::PlayingAnimation& previous, const ts2::sim::PlayingAnimation& latest) {
@@ -71,12 +79,8 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
                const std::vector<ts2::sim::WalkPose>* endedWalk, float endedHeading, const StartedAt& startedAt,
                const std::optional<ts2::scene::Transform>& endedPlace, double walkMs, double endedWalkMs) {
     actor.clips.clear();
-    const int rootJoint = actor.rig ? actor.rig->find("root_trans") : -1;
     const auto placeFrom = [&](ts2::scene::Actor::Clip& clip, const std::string& name, double startMs) {
-        const auto has = [&](const std::vector<int>& channels) {
-            return rootJoint >= 0 && static_cast<std::size_t>(rootJoint) < channels.size() && channels[static_cast<std::size_t>(rootJoint)] >= 0;
-        };
-        if (startedAt && (has(clip.animation->translation) || has(clip.animation->rotation))) {
+        if (startedAt && drivesRoot(actor, *clip.animation)) {
             clip.playedAt = startedAt(name, startMs);
         }
     };
@@ -278,6 +282,9 @@ void addSettleClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object,
         pose.start = start;
         pose.end = start + ts2::sim::kSettleWalkPoseMs / 1000.0;
         pose.fadeInSeconds = pose.fadeOutSeconds = ts2::sim::settleWalkPoseFadeMs() / 1000.0f;
+        if (drivesRoot(actor, *pose.animation)) {
+            pose.playedAt = at;
+        }
     }
 }
 

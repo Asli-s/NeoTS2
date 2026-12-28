@@ -10,6 +10,8 @@
 #include "scene/cas_picture.hpp"
 #include "scene/tree_detail.hpp"
 #include "sim/decoration_place.hpp"
+#include "sim/hood_save.hpp"
+#include "sim/lot_place.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -17,10 +19,13 @@
 #include <cmath>
 #include <format>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace app {
 
@@ -122,6 +127,7 @@ const DecorationTool::Model* Game::decorationModel(std::uint32_t guid, const std
     model.box = builder.modelBox(dressed);
     model.look = scene.instances[first];
     model.looks = std::move(looks);
+    model.effectsList = ts2::scene::hasEffectsList(*assets_.get(), name);
     scene.instances.pop_back();
     return &tool.models.emplace(guid, std::move(model)).first->second;
 }
@@ -208,6 +214,14 @@ void Game::holdDecoration() {
     tool.cursor = app::Cursors::kHandHolding;
     renderer_.setInstance(scene, index);
     moveHeldDecoration();
+    if (tool.type.sort == "effects") {
+        addPlayingDecoration(index, tool.type.model);
+    } else {
+        dropPlayingDecoration(index);
+    }
+    if (const auto cube = hood_.stats.effectCubes.mark(scene, index, model->effectsList)) {
+        renderer_.setInstance(scene, *cube);
+    }
     showHoodInstances();
 }
 
@@ -763,6 +777,7 @@ void Game::saveDecorations() {
         return;
     }
     const std::size_t count = tool.unsaved.size();
+    waitForHoodCamera();
     try {
         if (options_.lock == nullptr) {
             throw std::runtime_error("the save folder is not held by this game");

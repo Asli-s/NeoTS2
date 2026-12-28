@@ -1,5 +1,6 @@
 #pragma once
 
+#include "edit_history.hpp"
 #include "platform/platform.hpp"
 #include "ui/screen.hpp"
 
@@ -36,7 +37,7 @@ public:
     void mouseUp() { dragging_ = false; }
     // Typing into the box that has the keyboard.
     void text(ts2::ui::Screen& screen, const std::string& typed);
-    void key(ts2::ui::Screen& screen, ts2::platform::Key key);
+    void key(ts2::ui::Screen& screen, ts2::platform::Key key, bool ctrl = false);
 
     // The names in the boxes, one per baby, in the babies' order.
     std::vector<std::string> names() const;
@@ -47,6 +48,10 @@ private:
         std::string name;
         std::size_t caret = 0;     // in bytes, between characters
         std::size_t anchor = 0;    // the selection runs from here to the caret
+        edit_text::History edits;
+        bool overwrite = false;
+
+        void replace(std::size_t begin, std::size_t end, const std::string& inserted) { edits.replace(name, caret, anchor, begin, end, inserted); }
     };
 
     void focus(ts2::ui::Screen& screen, std::size_t box);
