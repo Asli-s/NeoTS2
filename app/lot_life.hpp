@@ -370,6 +370,7 @@ public:
     const ts2::content::Lot* lot() const { return lot_.get(); }
     void setTestingCheats(bool on) { sim_->world().testingCheats = on; }
     void setMoveObjects(bool on) { moveObjects_ = on; }
+    void setPetActionCancel(bool on) { petActionCancel_ = on; }
     void setSlowMotion(std::int64_t stepMs) { pacer_.setMaxStep(stepMs); }
     bool moveObjects() const { return moveObjects_; }
     // What the lot's type keeps Buy and Build mode from changing, asked again as either opens.
@@ -402,6 +403,8 @@ public:
     // A Sim's interactions that have an icon: the one it runs and its sub-interaction, then those
     // waiting, in order.
     std::vector<QueuedAction> queue(std::int16_t sim);
+    // Pets and Sims without the player's full control need the petActionCancel cheat.
+    bool mayCancelActions(std::int16_t sim);
     // The player's click on a queue icon (see ts2::sim::cancelInteraction).
     bool cancelInteraction(std::int16_t sim, std::uint32_t id);
     // How far a Sim is through its life stage.
@@ -845,9 +848,8 @@ public:
         std::uint32_t leftOutFlags = 1;  // parts with one of these flags aren't offered (1 the hidden ones)
     };
     AppearanceHairs appearanceHairs(std::int16_t simId);
-    // The hairs offered a Sim like `sim` in hair colour `tone` instead. With `onlyTone`, hairs of no
-    // colour of their own are left out. With it and no tone, all but grey ones are offered.
-    std::vector<ts2::scenegraph::Link> appearanceHairs(const AppearanceHairs& sim, const std::string& tone, bool onlyTone,
+    // The hairs offered a Sim like `sim` in hair colour `tone`, or with `custom` the Custom hairs of any colour.
+    std::vector<ts2::scenegraph::Link> appearanceHairs(const AppearanceHairs& sim, const std::string& tone, bool custom,
                                                        std::uint32_t category = 0x1);
     // The clothing bins' parts in the game's order.
     const std::vector<const ts2::scene::CatalogPart*>& clothing();
@@ -861,6 +863,7 @@ public:
     std::vector<ts2::scene::SimTemplate> simBinTemplates(std::uint32_t age, std::uint32_t gender);
     // `part` runs from 0 (face) to 5 (chin). Empty while the catalogs are still being read.
     std::vector<const ts2::scene::FaceSlider*> faceSliders(int part, std::uint32_t age, std::uint32_t gender);
+    std::array<std::string, 2> faceSliderTips(int part, const ts2::scene::FaceSlider& slider);
     std::vector<const ts2::scene::CatalogPart*> facePresets(const std::string& list, std::uint32_t age, std::uint32_t gender);
     std::vector<ts2::scene::pet::SliderChoice> petSliders(std::uint32_t page, const ts2::scene::pet::Wearer& who, const ts2::sim::PetLook& look);
     std::vector<std::string> petBaseShapes(const ts2::scene::pet::Wearer& who);
@@ -926,9 +929,8 @@ public:
     // The bin of overlay family `family`'s first overlay for a Sim like `sim`, nullopt when the catalog
     // has none for it.
     std::optional<std::uint32_t> overlayBin(const AppearanceHairs& sim, const std::string& family);
-    // The colour the appearance editor's facial hair page opens on: grey for an elder, else the Sim's
-    // hair colour, as a hair tone GUID.
-    static std::string facialHairTone(const AppearanceHairs& sim);
+    // A hair tone GUID.
+    std::string facialHairTone(const AppearanceHairs& sim) const;
     // A hair's own colour (a hair tone GUID), empty when it has none or isn't in the catalog.
     std::string hairTone(const ts2::scenegraph::Link& hair);
     bool downloadedPart(const ts2::scenegraph::Link& part);
@@ -1606,6 +1608,7 @@ private:
     };
     HandSlotMemory handSlotMemory_;  // see handSlotAt
     bool moveObjects_ = false;
+    bool petActionCancel_ = false;
     ts2::sim::BuildLimits limits_;
     int wholesaleLevel_ = 0;  // see buyWholesale
     std::optional<ts2::sim::shop::Prices> shopPrices_;

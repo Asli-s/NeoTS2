@@ -1,5 +1,6 @@
 // File formats: packages, object data, lot and neighborhood resources.
 #include "test_support.hpp"
+#include "test_resources.hpp"
 
 #include "content/lot.hpp"
 #include "formats/business.hpp"
@@ -2414,6 +2415,27 @@ void faceShapesRead() {
     const auto* olderBaby = older.find(5, 0, 0);
     CHECK(olderBaby != nullptr && olderBaby->points.size() == 1 && olderBaby->points[0].offset[0] == 0.0f &&
           olderBaby->points[0].uv[1] == 0.2f && older.find(3, 0, 0)->points[0].offset[0] == 0.1f);
+    const auto oldest = ts2::faceshape::parse(make(2, 1));
+    const auto* oldestBaby = oldest.find(5, 0, 0);
+    CHECK(!oldest.hasCoordinates() && oldestBaby != nullptr && oldestBaby->points.size() == 2);
+    CHECK(oldestBaby != nullptr && oldestBaby->points[0].offset[0] == 0.0f && oldestBaby->points[1].uv[0] == 0.0f);
+    std::vector<std::uint8_t> first;
+    for (const std::uint32_t v : {1u, 1u, 3u, 0x6B657965u, 2u, 0u, 0u, 0u, 0u, 0u, 0u, 0x64617461u}) {
+        for (int i = 0; i < 4; ++i) {
+            first.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        }
+    }
+    const auto firstShape = ts2::faceshape::parse(first);
+    CHECK(!firstShape.hasCoordinates() && firstShape.meshes.size() == 1 && firstShape.find(3, 0, 0)->points.size() == 2);
+    for (const auto& refused : {make(1, 1), make(6, 1), make(2, 7)}) {
+        bool stopped = false;
+        try {
+            ts2::faceshape::parse(refused);
+        } catch (const std::exception&) {
+            stopped = true;
+        }
+        CHECK(stopped);
+    }
     bool threw = false;
     try {
         ts2::faceshape::parse(make(5, 7));
@@ -2438,6 +2460,35 @@ void faceShapesRead() {
         // The pool's first float sits after the version, the key count, two keys, the tag and the size.
         for (int i = 0; i < 4; ++i) bad[4 * 5 + 2 + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(nan >> (8 * i));
         ts2::faceshape::parse(bad);
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+void unusedFaceMeshesMoveNothing() {
+    const auto make = [](std::uint32_t version, std::uint32_t key, bool points) {
+        testres::Bytes b;
+        for (const std::uint32_t v : {version, 1u, key, 0x6B657965u}) b.u32(v);
+        b.u16(1);
+        for (int i = 0; i < 3; ++i) b.f32(0.25f);
+        b.u32(0x6D737472);
+        b.u16(points ? 2 : 0);
+        if (points) b.u32(0);
+        b.u32(0x64617461);
+        return ts2::faceshape::parse(b.out);
+    };
+    constexpr std::uint32_t kElderFar = 15u << 16 | 1u << 8 | 4u, kBaby = 5;
+    const auto unused = make(3, kElderFar, true);
+    const auto* elder = unused.find(4, 1, 15);
+    CHECK(elder != nullptr && elder->points.size() == 1 && elder->points[0].offset[0] == 0.0f && elder->points[0].uv[0] == 0.25f);
+    CHECK(make(4, kElderFar, true).find(4, 1, 15)->points[0].offset[0] == 0.25f);
+    CHECK(make(2, kElderFar, true).find(4, 1, 15)->points[0].offset[0] == 0.0f);
+    CHECK(make(3, kBaby, true).find(5, 0, 0)->points[0].offset[0] == 0.0f);
+    CHECK(make(5, kBaby, false).find(5, 0, 0) == nullptr);
+    bool threw = false;
+    try {
+        ts2::faceshape::write(make(2, kBaby, true));
     } catch (const std::exception&) {
         threw = true;
     }
@@ -4472,6 +4523,7 @@ std::vector<Test> formatTests() {
         {"beach locations lie in bands off the beach side", beachLocationsLieInBandsOffTheBeachSide},
         {"binary property sets and reference lists", binaryPropertySetsAndReferenceLists},
         {"face shapes read", faceShapesRead},
+        {"unused face meshes move nothing", unusedFaceMeshesMoveNothing},
         {"face shapes write", faceShapesWrite},
         {"scene records write as they read", sceneRecordsWrite},
         {"fence post layer reads posts", fencePostLayerReadsPosts},

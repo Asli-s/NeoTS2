@@ -443,7 +443,13 @@ void WantsPanel::animate(Slot& slot, bool fear) {
         s.setImagePart(slot.animation, {w * state.frame, 0, w * (state.frame + 1), s.imageSize(slot.animation)[1]});
     }
     if (!state.done) {
+        if (onScreen()) {
+            s.holdSound(slot.animation, slot.bitmap->animationSound());
+        }
         return;
+    }
+    if (onScreen()) {
+        s.queueSound(slot.bitmap->endSound());
     }
     // The glow or the wait ends in a spin with the want hidden, and the spin in the new want.
     const auto phase = slot.phase;

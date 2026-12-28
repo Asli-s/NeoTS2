@@ -8,6 +8,7 @@
 #include <cmath>
 #include <exception>
 #include <optional>
+#include <utility>
 
 namespace ts2::scene {
 
@@ -280,8 +281,85 @@ std::vector<EffectSlot> effectSlots(Assets& assets, const std::string& model) {
     return out;
 }
 
-std::size_t addGroundDecals(SceneBuilder& builder, const effects::File& file, const std::string& effect, const std::array<float, 3>& at,
-                            float turn, std::uint32_t state, std::mt19937& random) {
+bool hasEffectsList(Assets& assets, const std::string& model) {
+    const auto cres = assets.byName(kResourceNodeType, model + "_cres");
+    if (!cres) {
+        return false;
+    }
+    try {
+        const auto lists = scenegraph::parseDataLists(*cres);
+        return std::ranges::any_of(lists, [](const auto& list) { return list.name == "EffectsList"; });
+    } catch (const std::exception& ex) {
+        diag::warnOnce("neighborhood decals: " + model + " can't be read: " + ex.what());
+        return false;
+    }
+}
+
+void EffectCubes::setMesh(int mesh) {
+    look = {};
+    look.mesh = mesh;
+    look.name = kModel;
+    look.litOutdoors = true;
+    look.seaReflected = true;
+    look.hidden = true;
+    look.neighborhoodOnly = true;
+}
+
+std::optional<std::size_t> EffectCubes::mark(Scene& scene, std::size_t decoration, bool marked) {
+    if (const auto known = std::ranges::find(cubes, decoration, &Cube::decoration); known != cubes.end()) {
+        known->used = marked;
+        return std::nullopt;
+    }
+    if (!marked || look.mesh < 0 || decoration >= scene.instances.size()) {
+        return std::nullopt;
+    }
+    Instance cube = look;
+    cube.transform = scene.instances[decoration].transform;
+    cubes.push_back({decoration, scene.instances.size()});
+    scene.instances.push_back(std::move(cube));
+    return cubes.back().instance;
+}
+
+std::vector<std::size_t> EffectCubes::follow(Scene& scene) const {
+    std::vector<std::size_t> moved;
+    for (const Cube& cube : cubes) {
+        if (std::max(cube.decoration, cube.instance) >= scene.instances.size()) {
+            continue;
+        }
+        const Transform& at = scene.instances[cube.decoration].transform;
+        if (scene.instances[cube.instance].transform.m != at.m) {
+            scene.instances[cube.instance].transform = at;
+            moved.push_back(cube.instance);
+        }
+    }
+    return moved;
+}
+
+void EffectCubes::show(std::vector<std::uint8_t>& shown) const {
+    for (const Cube& cube : cubes) {
+        if (std::max(cube.decoration, cube.instance) < shown.size()) {
+            shown[cube.instance] = cube.used ? shown[cube.decoration] : 0;
+        }
+    }
+}
+
+DecorationPose DecorationPose::of(const Transform& place) {
+    return {{place.m[3], place.m[7], place.m[11]}, std::atan2(place.m[4], place.m[0])};
+}
+
+std::array<float, 3> DecorationPose::at(const std::array<float, 3>& offset) const {
+    const float c = std::cos(turn), s = std::sin(turn);
+    return {position[0] + c * offset[0] - s * offset[1], position[1] + s * offset[0] + c * offset[1], position[2] + offset[2]};
+}
+
+Primitive layDecal(const PaintedTerrain& ground, const LaidDecal& decal, const DecorationPose& pose) {
+    const auto middle = pose.at({decal.offset[0], decal.offset[1], 0});
+    return groundDecal(ground, {middle[0], middle[1]}, decal.width, decal.turns + pose.turn / kTwoPi, decal.material, decal.aspect);
+}
+
+void addGroundDecals(SceneBuilder& builder, const PaintedTerrain& ground, const effects::File& file, const std::string& effect,
+                     const std::array<float, 3>& offset, const DecorationPose& pose, std::uint32_t state, std::mt19937& random,
+                     std::vector<LaidDecal>& laid) {
     const effects::VisualEffect* top = file.find(effect);
     if (top == nullptr || !std::isfinite(turn)) {
         return 0;

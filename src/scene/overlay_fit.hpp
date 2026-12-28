@@ -34,6 +34,9 @@ constexpr std::size_t kMaxFitVertices = 16384;
 std::vector<float> fitMeshOverlay(std::span<const float> rest, std::span<const float> maskPositions, std::span<const std::uint8_t> maskColours,
                                   std::span<const float> baseFace, std::span<const float> face);
 
+// A mesh overlay's material that isn't found is looked up once more in group 0x1C0532FA, as in the game.
+std::optional<std::vector<std::uint8_t>> overrideMaterial(Assets& assets, const scenegraph::Link& part, const scenegraph::Link& material);
+
 // What a catalog mesh overlay part is drawn from, by its part's fields and reference list: its shape
 // ("shapekeyidx") with the shape's geometry node and mesh, its mask mesh ("maskshapekeyidx", empty
 // when it has none) and each mesh group (subset) with its material: the overrides in the part's

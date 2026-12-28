@@ -24,9 +24,8 @@ namespace app {
 class HairComponent {
 public:
     using PictureOf = std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)>;
-    // The hairs of a colour made for an outfit category. With `onlyTone`, hairs of no colour of their
-    // own are left out, and with no tone too all but the grey ones are meant.
-    using HairsOf = std::function<std::vector<ts2::scenegraph::Link>(const std::string& tone, bool onlyTone, std::uint32_t category)>;
+    // With `custom`, the Custom hairs of any colour, the dyed ones among them.
+    using HairsOf = std::function<std::vector<ts2::scenegraph::Link>(const std::string& tone, bool custom, std::uint32_t category)>;
     struct Source {
         HairsOf hairsOf;
         PictureOf pictureOf;
@@ -97,6 +96,7 @@ private:
     std::uint32_t outfit_ = JewelryPage::kOutfits[0];
     bool customShown_ = false;
     bool greyShown_ = false;
+    bool dyedShown_ = false;
     std::map<std::array<std::uint32_t, 4>, std::optional<ts2::tga::Pixels>> pictures_;
 };
 

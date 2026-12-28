@@ -132,13 +132,14 @@ void FaceSliderComponent::showPage(ts2::ui::Screen& screen) {
             screen.move(item, static_cast<int>(at % columns_) * cellWidth + (cellWidth - screen.width(item)) / 2,
                         static_cast<int>(at / columns_) * screen.height(item));
             const std::size_t left = reversed_ ? 1 : 0;
-            for (const auto [window, image] : {std::pair{kLeftPicture, items_[i].images[left]}, std::pair{kRightPicture, items_[i].images[1 - left]}}) {
+            for (const auto [window, side] : {std::pair{kLeftPicture, left}, std::pair{kRightPicture, 1 - left}}) {
                 screen.setEnabled(screen.find(item, window), items_[i].enabled);
-                if (const auto picture = screen.data().image(kImages, image); picture) {
+                screen.setTip(screen.find(item, window), items_[i].tips[side]);
+                if (const auto picture = screen.data().image(kImages, items_[i].images[side]); picture) {
                     screen.setImage(screen.find(item, window), *picture);
                 }
             }
-            // Where the game takes a slider's caption from is not known yet.
+            // The game gives sliders no caption, only the pictures' tooltips.
             screen.setVisible(screen.find(item, kCaption), false);
             Shown shown{item, screen.find(item, kSlider), -1, i};
             shown.thumb = addSliderPictures(screen, shown.slider);

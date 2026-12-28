@@ -7,6 +7,8 @@ namespace ts2::sim::pet_learning {
 namespace {
 
 constexpr std::size_t kKind = 0x4B, kNumber = 0x4C;
+constexpr std::uint32_t kMostRecentTable = 7;
+constexpr std::int32_t kMostRecentGuid = 1, kMostRecentTime = 2;
 
 bool isKind(const ObjectType& type, Kind kind) { return type.definition.field(kKind) == static_cast<std::uint16_t>(kind); }
 
@@ -80,6 +82,30 @@ Texts oppositeTexts(CodeSource& code, std::uint32_t type) {
         return {};
     }
     return {code.string(object->group, kDialogStrings, 0).value_or(""), code.string(object->group, kDialogStrings, 1).value_or("")};
+}
+
+std::int32_t trainingTimeLeft(const SimObject& pet) {
+    const auto table = pet.dataTables.find(kMostRecentTable);
+    if (table == pet.dataTables.end()) {
+        return 0;
+    }
+    const auto valueOf = [&](std::int32_t key) {
+        const auto value = table->second.values.find(DataValue::ofInt(key));
+        return value != table->second.values.end() ? wholeNumber(value->second) : 0;
+    };
+    return valueOf(kMostRecentGuid) != 0 ? std::max(valueOf(kMostRecentTime), 0) : 0;
+}
+
+void countTrainingTime(SimObject& pet) {
+    constexpr std::size_t kTraining = 0x18;
+    constexpr std::int16_t kPraisedOrScolded = 0x200;
+    if ((pet.semiAttributes[kTraining] & kPraisedOrScolded) != 0) {
+        return;
+    }
+    if (const std::int32_t left = trainingTimeLeft(pet); left > 0) {
+        pet.dataTables[kMostRecentTable].values[DataValue::ofInt(kMostRecentTime)] = DataValue::ofInt(left - 1);
+        pet.dataTablesChanged = true;
+    }
 }
 
 } // namespace ts2::sim::pet_learning

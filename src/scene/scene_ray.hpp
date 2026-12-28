@@ -12,7 +12,8 @@
 namespace ts2::scene {
 
 // Rays through a lot's scene as it is drawn, for the RayTrace primitive: what they meet among the
-// shown objects, Sims (as posed), walls (the version shown: cut walls are low) and floors.
+// shown objects, Sims (as posed), walls (the version shown: cut walls are low) and floors. Objects and
+// Sims are met where the mouse would pick them. Rays pass through water.
 class SceneRays {
 public:
     explicit SceneRays(const Scene& scene) : scene_(scene) {}
@@ -32,6 +33,8 @@ public:
         Kind kind = Kind::Object;
         std::uint32_t object = 0;
         float t = 0;  // along the ray, 0 to 1
+        int level = 0;  // of a floor
+        std::array<float, 3> point{};
     };
     struct Result {
         std::vector<Hit> hits;  // nearest first
@@ -52,10 +55,10 @@ private:
     struct Box {
         std::array<float, 3> low{}, high{};
     };
-    const Box& primitiveBox(std::size_t mesh, std::size_t primitive);
+    const Box& primitiveBox(std::size_t mesh, std::size_t primitive, bool drawn);
 
     const Scene& scene_;
-    std::vector<std::vector<std::optional<Box>>> boxes_;  // per mesh and primitive, made on first use
+    std::vector<std::vector<std::optional<Box>>> boxes_, drawnBoxes_;  // per mesh and primitive
 };
 
 } // namespace ts2::scene

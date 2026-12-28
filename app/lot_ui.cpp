@@ -4474,15 +4474,25 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
                              ts2::content::influenceMeterValue(life.influenceLevels(), person(kInfluencePoints)),
                              std::clamp<int>(person(kInfluenceLevel), 0, 4), ts2::platform::ticksNs() / 1000000);
     const auto age = life.ageProgress(sim);
-    const auto tip = needs.layout == ts2::content::NeedsLayout::Servo
-                         ? ts2::content::kServoAgeTip
-                         : ts2::content::ageTip(life.lifeStage(sim), (person(kPersonFlags) & kPlantSim) != 0, person(kAgeDuration),
+    const bool servo = needs.layout == ts2::content::NeedsLayout::Servo, plantSim = (person(kPersonFlags) & kPlantSim) != 0;
+    const auto tip = servo ? ts2::content::kServoAgeTip
+                         : ts2::content::ageTip(life.lifeStage(sim), plantSim, person(kAgeDuration),
                                                 person(kAgeDaysLeft), person(kDaysBeforeElder));
     const auto college = collegeTimer(life, sim);
     if (college) {
         panel_.setCollegeAge(*college);
     } else {
-        panel_.setAge(life.lifeStage(sim), age.lived, age.length, tip);
+        constexpr std::size_t kFinalGrade = 0x53, kCollegeFlags = 0xAD;
+        constexpr std::uint32_t kMajorGlobals = 0x7F17E3A4;
+        constexpr std::uint16_t kHonors = 0x2004;
+        using ts2::content::NeedsKind;
+        const auto window = ts2::content::ageWindow(life.lifeStage(sim), servo ? NeedsKind::Servo : plantSim ? NeedsKind::PlantSim : NeedsKind::Usual,
+                                                    person(kCollegeFlags));
+        const auto* honors = life.simulation().code().constants(kMajorGlobals, kHonors);
+        panel_.setAge(window,
+                      ts2::content::collegeMarks(person(kCollegeFlags), person(kFinalGrade),
+                                                 honors ? std::span<const std::int16_t>(*honors) : std::span<const std::int16_t>{}),
+                      age.lived, age.length, tip);
     }
     constexpr std::uint32_t kGlobalGroup = 0x7FD46CD0;
     constexpr std::uint16_t kTemperatureThresholds = 0x17F;
@@ -4582,9 +4592,10 @@ void LotUi::showNames(LotLife& life, std::int16_t sim) {
 // The queue's icons: an object type's picture, or a Sim's portrait.
 void LotUi::showQueue(LotLife& life, std::int16_t sim) {
     const std::uint32_t size = queue_.iconSize();
+    const bool greyed = !life.mayCancelActions(sim);
     std::vector<QueuePanel::Item> items;
     for (const auto& action : life.queue(sim)) {
-        QueuePanel::Item item{action.id, nullptr, action.running, action.cancelled, action.nested, action.name};
+        QueuePanel::Item item{action.id, nullptr, action.running, action.cancelled, action.nested, action.name, greyed};
         if (action.neighbor != 0) {
             item.picture = targetPicture(queuePortraits_, life, action.neighbor);
         } else if (action.guid != 0 && size > 0) {

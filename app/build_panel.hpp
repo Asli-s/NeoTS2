@@ -158,6 +158,7 @@ private:
     bool categoryAllowed(std::size_t category) const;
     bool buttonAllowed(std::uint32_t button) const;
     bool autoRoofClicked(int window);
+    void pickOpening();
     void attachRoofAngle();
     void showRoofAngle();
 

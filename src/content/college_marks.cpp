@@ -110,6 +110,15 @@ int honors(int grade, std::span<const std::int16_t> thresholds) {
     return 0;
 }
 
+CollegeMarks collegeMarks(std::int16_t collegeFlags, int grade, std::span<const std::int16_t> honorsThresholds) {
+    constexpr std::int16_t kDroppedOut = 0x1000, kExpelled = 0x2000;
+    CollegeMarks marks;
+    marks.expelled = (collegeFlags & kExpelled) != 0;
+    marks.droppedOut = (collegeFlags & kDroppedOut) != 0;
+    marks.honors = !marks.expelled && !marks.droppedOut && honors(grade, honorsThresholds) != 0;
+    return marks;
+}
+
 int gatesOpened(std::int16_t collegeFlags) {
     const auto bit = [&](int n) { return (collegeFlags >> n) & 1; };
     return 1 + bit(11) + 2 * bit(10) + 4 * bit(9) + 8 * bit(8);

@@ -53,6 +53,7 @@ void PetPanel::attach(ts2::ui::Screen& screen, int panel) {
     relationships_.attach(screen, contents_[1]);
     job_.attach(screen, contents_[2]);
     behaviors_.attach(screen, contents_[3]);
+    interests_.attach(screen, screen.find(contents_[3], kTabPages[1]), InterestsPage::Topics::Pets);
     memories_.attach(screen, screen.find(contents_[3], kTabPages[3]));
     bio_.attach(screen, screen.find(contents_[3], kTabPages[0]));
     mood_.attach(screen, panel);
@@ -90,7 +91,7 @@ bool PetPanel::clicked(int window) {
         return true;
     }
     if (picked == Sub::None) {
-        return relationships_.clicked(window) || behaviors_.clicked(window) || memories_.clicked(window);
+        return relationships_.clicked(window) || behaviors_.clicked(window) || interests_.clicked(window) || memories_.clicked(window);
     }
     // A button opens its sub-panel, or closes it when it is open.
     sub_ = sub_ == picked ? Sub::None : picked;
@@ -127,6 +128,7 @@ void PetPanel::setPetology(std::span<const std::int16_t> personData, BioPopup::C
         return;
     }
     auto& s = *screen_;
+    interests_.show(personData);
     const int petology = contents_[3];
     const auto traits = static_cast<std::uint16_t>(at(personData, kPersonality));
     for (std::uint32_t k = 0; k < 5; ++k) {

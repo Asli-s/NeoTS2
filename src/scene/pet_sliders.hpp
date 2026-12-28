@@ -16,6 +16,7 @@ struct SliderChoice {
     float negativeLimit = -1.5f, positiveLimit = 1.5f;
     std::array<std::uint32_t, 2> images{};
     bool enabled = true;
+    std::array<std::string, 2> tips{};
 };
 
 std::vector<SliderChoice> sliderChoices(const CatalogBins& bins, const OutfitCatalog& catalog, std::uint32_t page, const Wearer& wearer,

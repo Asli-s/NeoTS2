@@ -148,7 +148,15 @@ std::optional<faceshape::FaceShape> readFaceShape(const File& characterFile, Sav
             return std::nullopt;
         };
         auto shape = which == SavedShape::Worn ? read(kSurgeryShape) : std::nullopt;
-        return shape ? std::move(shape) : read(kOwnShape);
+        if (!shape) {
+            shape = read(kOwnShape);
+        }
+        // Such a shape doesn't show the face the Sim wears, but its child can still be made.
+        if (which == SavedShape::Worn && shape && !shape->hasCoordinates()) {
+            diag::warnOnce("a Sim's face shape is of version 1 or 2, so its face can't be changed");
+            return std::nullopt;
+        }
+        return shape;
     } catch (const std::exception& ex) {
         diag::warnOnce(std::string("a Sim's face shape can't be read: ") + ex.what());
     }

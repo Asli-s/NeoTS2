@@ -54,6 +54,9 @@ struct SimTemplate {
 
 std::optional<std::uint32_t> ageDataProduct(const std::map<std::string, std::string>& ageData);
 
+// A player's own package that names no product counts as custom content (0).
+std::uint32_t markedProduct(const SimTemplate& sim);
+
 // The bins as read, each package's binary indexes in that package's own order.
 struct CatalogBins {
     std::vector<CatalogCollection> collections;
@@ -67,6 +70,8 @@ struct CatalogBins {
     // Every string table of the bins by group and instance, in the language the game is shown in.
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<std::string>> texts;
 };
+
+std::string entryName(const CatalogBins& bins, const CatalogBinEntry& entry);
 
 // "gamesim". NPC templates are "gamenpcsim".
 inline constexpr std::uint32_t kGameSimKind = 0x1;
@@ -85,7 +90,7 @@ std::uint32_t collectionKind(std::string_view type);
 // around, as the game keeps the field in 32 bits.
 std::int32_t sortIndexOf(const std::map<std::string, std::string>& properties);
 
-// Every product's Catalog/Bins packages, in the game's product order.
+// Every product's Catalog/Bins packages, in the game's product order, then those of the game's language.
 std::vector<std::filesystem::path> catalogBinPackages(const std::vector<content::Product>& products);
 
 // A binary index's entry from its fields and reference list, or nullopt when they don't name its
@@ -149,11 +154,11 @@ const CatalogPart* firstClothing(const std::vector<const CatalogPart*>& binned, 
                                  std::uint32_t part, std::uint32_t category);
 
 // What the Sim builder's face overlay search asks of a cosmetics part. Age and gender need a bit in
-// common. A part with flag 0x1 is left out. A hair tone given asks for overlays of that tone or of
-// none, so eyebrows and beards follow the Sim's hair colour.
+// common. A part with flag 0x1 is left out. A skin or hair tone given asks for overlays of that tone or
+// of none, so eyebrows and beards follow the Sim's hair colour.
 struct OverlayQuery {
     std::uint32_t age = 0, gender = 0, species = 1;
-    std::optional<std::string> hairTone;
+    std::optional<std::string> skinTone, hairTone;
 };
 
 std::vector<const CatalogPart*> builderOverlays(const std::vector<const CatalogPart*>& binned, const OverlayQuery& query);

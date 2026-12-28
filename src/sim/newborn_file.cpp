@@ -280,7 +280,7 @@ dbpf::PackageImage newbornCharacterPackage(scene::Assets& assets, std::span<cons
     AgeFace face;
     face.gender = parts.look.gender;
     face.skinTone = parts.look.skinTone;
-    face.hairTone = parts.look.hairTone;
+    face.hairTone = parts.faceHairTone.empty() ? parts.look.hairTone : parts.faceHairTone;
     face.eyeColour = parts.look.eyeColour;
     face.browFamily = parts.browFamily;
     face.group = parts.group;
@@ -414,7 +414,8 @@ void addFaces(dbpf::PackageImage& package, scene::Assets& assets, const scene::O
     face.overlaysCanMiss = overlaysCanMiss;
     face.gender = look.gender;
     face.skinTone = look.skinTone;
-    face.hairTone = parts.faceHairTone.empty() ? look.hairTone : dashedGuid(parts.faceHairTone);
+    face.hairTone = scene::facialHairTone(catalog.hairTones, parts.faceHairTone.empty() ? look.hairTone : dashedGuid(parts.faceHairTone),
+                                          look.ageFlag);
     face.eyeColour = look.eyeColour;
     face.browFamily = parts.browFamily;
     face.facialHairFamilies = parts.facialHairFamilies;

@@ -307,8 +307,8 @@ bool EditedSim::setEyeColour(const std::string& family, std::vector<std::string>
     return true;
 }
 
-std::string EditedSim::faceHairTone() const {
-    return age_ == kElder ? std::string(kGreyHair) : hairColour_;
+std::string EditedSim::faceHairTone(const OutfitCatalog& catalog) const {
+    return facialHairTone(catalog.hairTones, hairColour_, age_);
 }
 
 const std::vector<scenegraph::Link>& EditedSim::clothes(std::uint32_t category, std::uint32_t part) const {
@@ -497,8 +497,7 @@ MadeLook EditedSim::look(const OutfitCatalog& catalog) const {
     look.fat = fitness_ == kFat;
     look.faceShape = editedFace_ ? editedFace_ : faceShape_;
     look.faceShapeName = editedFace_ ? faceShapeName_ + "|edited " + std::to_string(editedFaceId_) : faceShapeName_;
-    look.faceOverlays = faceOverlayKeys(catalog, faceOverlays_, catalogAge(age_), gender_, kHuman,
-                                        age_ == kElder ? std::string(kGreyHair) : hairColour_);
+    look.faceOverlays = faceOverlayKeys(catalog, faceOverlays_, catalogAge(age_), gender_, kHuman, {skin_, faceHairTone(catalog)});
     return look;
 }
 

@@ -115,7 +115,7 @@ std::string lower(std::string s) {
 }
 
 // The weight of a base shape step at each point: the listed regions' masks added, at most 1. A list
-// without a single region weighs the whole part.
+// without a single usable region weighs the whole part.
 std::vector<double> regionWeights(const std::string& regions, const PartShapes& shapes, const std::vector<std::uint32_t>& ids) {
     std::vector<double> out(ids.size(), 0.0);
     bool any = false;
@@ -125,34 +125,20 @@ std::vector<double> regionWeights(const std::string& regions, const PartShapes& 
         const std::string name = lower(regions.substr(start, end - start));
         start = end + 1;
         const auto it = shapes.regionMasks.find(name);
-        if (it == shapes.regionMasks.end() && name != "tail") {
+        const bool passedOver = it == shapes.regionMasks.end() ? name != "tail" : it->second != nullptr && it->second->empty();
+        if (passedOver) {
             continue;
         }
         any = true;
         std::vector<double> w(ids.size(), it == shapes.regionMasks.end() && shapes.isTail ? 1.0 : 0.0);
         if (it != shapes.regionMasks.end() && it->second != nullptr) {
-            w = it->second->empty() ? std::vector<double>(ids.size(), 1.0) : maskWeights(*it->second, ids);
+            w = maskWeights(*it->second, ids);
         }
         for (std::size_t v = 0; v < ids.size(); ++v) {
             out[v] = std::min(1.0, out[v] + w[v]);
         }
     }
     return any ? out : std::vector<double>(ids.size(), 1.0);
-}
-
-// The region a joint belongs to, empty for one in no region.
-std::string_view regionOf(std::string_view joint) {
-    static constexpr std::pair<std::string_view, std::string_view> kRegions[] = {
-        {"jaw_grip", "snout"},           {"mouthtarget_surface", "snout"},  {"nosetarget_surface", "snout"},     {"tonguebase_grip", "snout"},
-        {"behindears_surface", "cranium"}, {"headtarget_surface", "cranium"}, {"l_earbase_trans", "cranium"},      {"r_earbase_trans", "cranium"},
-        {"bellytarget_surface", "body"}, {"rumptarget_surface", "body"},    {"shouldertarget_surface", "body"},
-    };
-    for (const auto& [name, region] : kRegions) {
-        if (name == joint) {
-            return region;
-        }
-    }
-    return {};
 }
 
 using Turn = std::array<double, 4>;
@@ -205,7 +191,7 @@ void moveJoint(JointPlace& j, const Point& move, const Turn& target, double amou
 // Whether a base shape step within `regions` moves a joint. It does so wholly or not at all, and unlike
 // the masks the region's name must match in case.
 bool movesJoint(const std::string& regions, std::string_view joint) {
-    const std::string_view region = regionOf(joint);
+    const std::string_view region = jointRegion(joint);
     return regions.empty() || region.empty() || regions.find(region) != std::string::npos;
 }
 
@@ -291,8 +277,12 @@ Slider sliderOf(const Part& base, const std::vector<ModifierRecord>& records) {
     out.negativeScale = records.front().negativeScale;
     bool first = false, second = false;
     for (const ModifierRecord& r : records) {
-        if (r.shape.mesh == nullptr || (first && !(r.validRange & 2)) || (second && !(r.validRange & 1))) {
+        if ((first && !(r.validRange & 2)) || (second && !(r.validRange & 1))) {
             continue;
+        }
+        // A record without a mesh ends the reading.
+        if (r.shape.mesh == nullptr) {
+            return out;
         }
         auto moves = movesOf(base, *r.shape.mesh);
         if (!moves) {
@@ -381,6 +371,21 @@ std::optional<Step> readStep(const std::string& text) {
 }
 
 } // namespace
+
+std::string_view jointRegion(std::string_view joint) {
+    static constexpr std::pair<std::string_view, std::string_view> kRegions[] = {
+        {"jaw", "snout"},
+        {"jaw_grip", "snout"},           {"mouthtarget_surface", "snout"},  {"nosetarget_surface", "snout"},     {"tonguebase_grip", "snout"},
+        {"behindears_surface", "cranium"}, {"headtarget_surface", "cranium"}, {"l_earbase_trans", "cranium"},      {"r_earbase_trans", "cranium"},
+        {"bellytarget_surface", "body"}, {"rumptarget_surface", "body"},    {"shouldertarget_surface", "body"},
+    };
+    for (const auto& [name, region] : kRegions) {
+        if (name == joint) {
+            return region;
+        }
+    }
+    return {};
+}
 
 Sculpt readSculpt(const std::map<std::string, std::string>& ageData) {
     Sculpt out;
@@ -635,7 +640,96 @@ void remakeNormals(std::span<Part* const> parts) {
     setSeams(parts, &Group::normals, Per::Corner);
 }
 
-Part followPart(const Part& overlay, const Part& base, const Part& built) {
+namespace {
+
+// As in the game, the last one drops out even while there are fewer than `most`.
+template <class T>
+void keepNearest(std::vector<std::pair<double, T>>& nearest, double away, T value, std::size_t most) {
+    const auto at = std::find_if(nearest.begin(), nearest.end(), [&](const auto& n) { return away < n.first; });
+    if (at != nearest.end()) {
+        nearest.insert(at, {away, value});
+        nearest.pop_back();
+    } else if (nearest.size() < most) {
+        nearest.emplace_back(away, value);
+    }
+}
+
+std::size_t pointCount(const Part& part) {
+    return std::accumulate(part.begin(), part.end(), std::size_t{0}, [](std::size_t n, const Group& g) { return n + g.positions.size() / 3; });
+}
+
+std::vector<bool> tiedPoints(const Part& overlay, const Part& mask) {
+    constexpr double kSamePlace = 1e-4;
+    constexpr float kHalf = 0.5f;
+    // Every point is compared with every mask point, so a broken file's mask is left out.
+    constexpr std::size_t kMostPoints = 16384;
+    const std::size_t count = pointCount(overlay);
+    std::vector<Point> places;
+    if (count <= kMostPoints && pointCount(mask) <= kMostPoints) {
+        for (const Group& g : mask) {
+            for (std::size_t v = 0; v < std::min(g.alpha.size(), g.positions.size() / 3); ++v) {
+                if (g.alpha[v] > kHalf) {
+                    places.push_back(pointAt(g.positions, v));
+                }
+            }
+        }
+    }
+    if (places.empty()) {
+        return std::vector<bool>(count, true);
+    }
+    std::vector<bool> tied;
+    tied.reserve(count);
+    for (const Group& g : overlay) {
+        for (std::size_t v = 0; v < g.positions.size() / 3; ++v) {
+            const Point p = pointAt(g.positions, v);
+            tied.push_back(std::any_of(places.begin(), places.end(), [&](const Point& m) {
+                return std::abs(m[0] - p[0]) < kSamePlace && std::abs(m[1] - p[1]) < kSamePlace && std::abs(m[2] - p[2]) < kSamePlace;
+            }));
+        }
+    }
+    return tied;
+}
+
+void followTiedPoints(Part& out, const Part& overlay, const std::vector<bool>& tied) {
+    struct Tied {
+        Point from, move;
+    };
+    std::vector<Tied> moved;
+    std::size_t index = 0;
+    for (std::size_t gi = 0; gi < overlay.size(); ++gi) {
+        for (std::size_t v = 0; v < overlay[gi].positions.size() / 3; ++v) {
+            if (tied[index++]) {
+                const Point from = pointAt(overlay[gi].positions, v), to = pointAt(out[gi].positions, v);
+                moved.push_back({from, {to[0] - from[0], to[1] - from[1], to[2] - from[2]}});
+            }
+        }
+    }
+    index = 0;
+    for (Group& g : out) {
+        for (std::size_t v = 0; v < g.positions.size() / 3; ++v) {
+            if (tied[index++]) {
+                continue;
+            }
+            const Point p = pointAt(g.positions, v);
+            std::vector<std::pair<double, const Tied*>> nearest;
+            for (const Tied& t : moved) {
+                const Point d{t.from[0] - p[0], t.from[1] - p[1], t.from[2] - p[2]};
+                keepNearest(nearest, static_cast<float>(dot(d, d)), &t, 5);
+            }
+            for (std::size_t k = 0; k < 3 && !nearest.empty(); ++k) {
+                double sum = 0;
+                for (const auto& [away, t] : nearest) {
+                    sum += t->move[k];
+                }
+                g.positions[v * 3 + k] = static_cast<float>(p[k] + sum / static_cast<double>(nearest.size()));
+            }
+        }
+    }
+}
+
+} // namespace
+
+Part followPart(const Part& overlay, const Part& base, const Part& built, const Part& mask, bool takesNormals) {
     constexpr double kOnPart = 1e-6;  // squared distance
     constexpr double kSameWay = 0.8660254037844387;
     struct Corner {
@@ -655,14 +749,17 @@ Part followPart(const Part& overlay, const Part& base, const Part& built) {
             corners.push_back({pointAt(a.positions, v), pointAt(b.positions, v), pointAt(a.normals, v), pointAt(b.normals, v)});
         }
     }
+    const std::vector<bool> tied = tiedPoints(overlay, mask);
+    std::size_t index = 0;
     Part out = overlay;
     for (Group& g : out) {
         const std::size_t count = g.positions.size() / 3;
         for (std::size_t v = 0; v < count; ++v) {
+            if (!tied[index++]) {
+                continue;
+            }
             const Point p = pointAt(g.positions, v);
             const Corner* on = nullptr;
-            // The nearest three, kept the way the game does: a nearer corner pushes in and the last one
-            // drops out, even while there are fewer than three.
             std::vector<std::pair<double, const Corner*>> near;
             for (const Corner& c : corners) {
                 const Point d{c.from[0] - p[0], c.from[1] - p[1], c.from[2] - p[2]};
@@ -671,19 +768,13 @@ Part followPart(const Part& overlay, const Part& base, const Part& built) {
                     on = &c;
                     break;
                 }
-                const auto at = std::find_if(near.begin(), near.end(), [&](const auto& n) { return away < n.first; });
-                if (at != near.end()) {
-                    near.insert(at, {away, &c});
-                    near.pop_back();
-                } else if (near.size() < 3) {
-                    near.emplace_back(away, &c);
-                }
+                keepNearest(near, away, &c, 3);
             }
             if (on != nullptr) {
                 for (std::size_t k = 0; k < 3; ++k) {
                     g.positions[v * 3 + k] = static_cast<float>(on->to[k]);
                 }
-                if (g.normals.size() == g.positions.size() && dot(pointAt(g.normals, v), on->normalFrom) >= kSameWay) {
+                if (takesNormals && g.normals.size() == g.positions.size() && dot(pointAt(g.normals, v), on->normalFrom) >= kSameWay) {
                     for (std::size_t k = 0; k < 3; ++k) {
                         g.normals[v * 3 + k] = static_cast<float>(on->normalTo[k]);
                     }
@@ -699,6 +790,7 @@ Part followPart(const Part& overlay, const Part& base, const Part& built) {
             }
         }
     }
+    followTiedPoints(out, overlay, tied);
     return out;
 }
 

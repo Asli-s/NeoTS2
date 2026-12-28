@@ -141,6 +141,9 @@ CatalogPart catalogPart(const scenegraph::Link& key, const std::map<std::string,
     part.skinTone = text("skintone");
     part.hairTone = text("hairtone");
     part.family = text("family");
+    if (key.type == kHairTone && p.contains("proxy")) {
+        part.proxy = text("proxy");
+    }
     part.creator = text("creator");
     if (const auto name = p.find("name"); name != p.end()) {
         part.name = name->second;
@@ -164,6 +167,10 @@ std::string catalogGuid(const std::string& text) {
         }
     }
     return out.empty() ? std::string(32, '0') : out;
+}
+
+bool tonesGoTogether(const std::string& own, const std::string& asked) {
+    return noTone(own) || noTone(asked) || own == asked;
 }
 
 namespace {

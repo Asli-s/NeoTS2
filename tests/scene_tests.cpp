@@ -193,6 +193,9 @@ void petBaseShapesPullByIdWithinRegions() {
     const pet::Part noMesh;
     shapes.regionMasks["snout"] = &noMesh;
     CHECK(pet::replaySteps(base, {steps, {}, 0}, shapes)[0].positions == std::vector<float>({0, 0, 2, 1, 1, 0}));
+    shapes.regionMasks["brow"] = &masks;
+    const std::vector<pet::Step> both{{pet::Step::Kind::Regions, "snout;brow;", 0}, {pet::Step::Kind::BaseShape, "a", 0.5}};
+    CHECK(pet::replaySteps(base, {both, {}, 0}, shapes)[0].positions == std::vector<float>({0, 0, 2, 1, 0.5f, 0}));
     shapes.modifiers["fur"] = {{3, 1, 1, {&target, nullptr}}};
     CHECK(pet::replaySteps(base, {missing, "fur", 0.5}, shapes)[0].positions == std::vector<float>({0, 0, 6, 1, 3, 0}));
     shapes.baseShapes["a"].mesh = nullptr;
@@ -212,6 +215,21 @@ void petModifiersSplitTheirSlider() {
     CHECK(pet::replaySteps(base, {away, {}, 0}, shapes)[0].positions == std::vector<float>({0, 0, 0.5f, 1, 1, 1}));
     shapes.modifiers["m"][0].shape.mesh = &base;
     CHECK(pet::replaySteps(base, {away, {}, 0}, shapes)[0].positions == std::vector<float>({0, 0, -1, 1, 1, 1}));
+}
+
+void petSlidersStopAtARecordWithoutAMesh() {
+    const pet::Part base{petGroup({0, 0, 0}, {1})}, down{petGroup({0, 0, -1}, {1})}, up{petGroup({0, 0, 2}, {1})};
+    const auto moved = [&](const std::vector<pet::ModifierRecord>& records, double amount) {
+        pet::PartShapes shapes;
+        shapes.modifiers["m"] = records;
+        return pet::replaySteps(base, {{{pet::Step::Kind::Modifier, "m", amount}}, {}, 0}, shapes)[0].positions[2];
+    };
+    const pet::ModifierRecord negative{1, 1, 1, {&down, nullptr}}, positive{2, 1, 1, {&up, nullptr}}, broken{2, 1, 1, {}};
+    CHECK(moved({broken, positive}, 1) == 0);
+    CHECK(moved({positive}, 1) == -2);
+    CHECK(moved({positive, {1, 1, 1, {}}}, 1) == 0);
+    CHECK(moved({negative, broken, positive}, -1) == -1);
+    CHECK(moved({positive, broken, negative}, 1) == 2);
 }
 
 void petPartsMeetAtTheirSeams() {
@@ -242,6 +260,7 @@ void petJointsMoveWithTheirRegion() {
     joints = start;
     pet::replaySteps(base, {{{pet::Step::Kind::Regions, "Snout;", 0}, {pet::Step::Kind::BaseShape, "a", 0.5}}, {}, 0}, shapes, &joints);
     CHECK(joints["jaw_grip"].translation[0] == 0);
+    CHECK(pet::jointRegion("jaw") == "snout" && pet::jointRegion("l_earbase_trans") == "cranium" && pet::jointRegion("head_grip").empty());
 }
 
 void petNormalsAreMeansAtSeams() {
@@ -298,6 +317,23 @@ void petOverlaysFollowTheirPart() {
     const auto out = pet::followPart({cards}, baseWithTeeth, builtWithTeeth);
     CHECK(out[0].positions == std::vector<float>({0, 0, 1, 1, 0, 3, 0.4f, 0, 3}));
     CHECK(out[0].normals == std::vector<float>({1, 0, 0, 1, 0, 0, 0, 1, 0}));
+    CHECK(pet::followPart({cards}, baseWithTeeth, builtWithTeeth, {}, false)[0].normals == cards.normals);
+}
+
+void petOverlayMasksTieSomePoints() {
+    pet::Group g = petGroup({0, 0, 0, 1, 0, 0}, {1, 2});
+    g.normals = {0, 0, 1, 0, 0, 1};
+    const pet::Part base{g};
+    g.positions = {0, 0, 1, 1, 0, 3};
+    const pet::Part built{g};
+    const pet::Part collar{petGroup({0, 0, 0, 0.5f, 0, 0}, {}), petGroup({1, 0, 0}, {})};
+    pet::Group mask = petGroup({0, 0, 0, 0.5f, 0, 0}, {});
+    mask.alpha = {1.0f, 0.25f};
+    auto out = pet::followPart(collar, base, built, {mask});
+    CHECK(out[0].positions == std::vector<float>({0, 0, 1, 0.5f, 0, 1}) && out[1].positions == std::vector<float>({1, 0, 1}));
+    mask.alpha = {0.5f, 0.25f};
+    out = pet::followPart(collar, base, built, {mask});
+    CHECK(out[0].positions == pet::followPart(collar, base, built)[0].positions && out[1].positions == std::vector<float>({1, 0, 3}));
 }
 
 // A model part shows from its start until it is stopped, where its effect is, tinted by the effect's
@@ -4063,6 +4099,49 @@ void looksTurnTheSpineFirstAmongAddedTurns() {
     CHECK(near(held[2].rotation, ts2::scene::turnProduct(aboutY(0.5f * 0.08f), x)));
 }
 
+void looksKeepTheHeadsAddedTurns() {
+    ts2::scene::Rig rig;
+    rig.nodes.push_back({"auskel", -1, {0, 0, 0}, {0, 0, 0, 1}});
+    const char* names[] = {"spine0", "spine1", "spine2", "neck", "head"};
+    for (int i = 0; i < 5; ++i) {
+        rig.nodes.push_back({names[i], i, {0, 0.1f, 0}, {0, 0, 0, 1}});
+    }
+    rig.nodes.push_back({"head_grip", 5, {0, 0.1f, 0}, {0, 0, 0, 1}});
+    const auto turning = [&](float degrees, std::uint32_t mode) {
+        auto a = std::make_shared<ts2::anim::Animation>();
+        a->duration = 1000;
+        ts2::anim::Channel c;
+        c.name = "head";
+        c.flags = static_cast<std::uint32_t>(ts2::anim::ChannelKind::Rotation) << 22 | mode;
+        c.components.resize(3);
+        c.components[0].keys.push_back({0, degrees});
+        c.components[1].keys.push_back({0, 0});
+        c.components[2].keys.push_back({0, 0});
+        a->channels.push_back(c);
+        return ts2::scene::bindAnimation(rig, a);
+    };
+    const auto still = turning(0, 0x8000), adding = turning(30, 0);
+    const std::function<std::optional<ts2::scene::HeadLook>(const ts2::scene::HeadPlace&)> look =
+        [](const ts2::scene::HeadPlace&) { return ts2::scene::HeadLook{1, {0.5f, 0.6f, 1}, {0, 2, 0}, 0}; };
+    const auto headTurn = [&](const std::vector<ts2::scene::LayeredClip>& clips) {
+        std::vector<ts2::scene::Transform> world;
+        std::vector<ts2::scene::HeldJoint> held(rig.nodes.size());
+        ts2::scene::poseRigLayered(rig, clips, world, &held, &look);
+        return held[5].rotation;
+    };
+    const auto near = [](const std::array<float, 4>& a, const std::array<float, 4>& b) {
+        const float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+        return std::abs(std::abs(dot) - 1) < 1e-4f;
+    };
+    const float h = 15 * 3.14159265f / 180;
+    const std::array<float, 4> x{std::sin(h), 0, 0, std::cos(h)};
+    const auto alone = headTurn({});
+    CHECK(!near(alone, {0, 0, 0, 1}));
+    CHECK(near(headTurn({{&adding, 0, 1, 1}}), ts2::scene::turnProduct(alone, x)));
+    const auto mixed = headTurn({{&still, 0, 1, 0}});
+    CHECK(near(headTurn({{&still, 0, 1, 0}, {&adding, 0, 1, 1}}), ts2::scene::turnProduct(mixed, x)));
+}
+
 // Layered posing as the game mixes: per joint the highest layer moving it takes it, the layer below
 // gets what that leaves, clips of one layer are averaged by weight, and joints no clip moves rest.
 void layeredClipsMixLikeTheGame() {
@@ -6279,6 +6358,62 @@ void objectMaterialsFollowChanges() {
     std::filesystem::remove_all(empty);
 }
 
+void sceneRaysMeetPickMeshes() {
+    using ts2::scene::SceneRays;
+    using ts2::scene::Part;
+    auto upright = [](float height) {
+        ts2::scene::Primitive p;
+        p.positions = {0, -1, 0, 0, 1, 0, 0, 1, height, 0, -1, height};
+        p.indices = {0, 1, 2, 0, 2, 3};
+        return p;
+    };
+    ts2::scene::Mesh source, tall, low, sim;
+    source.primitives = {upright(1)};
+    source.pickRead = true;
+    tall.primitives = {upright(2)};
+    tall.pickRead = true;
+    tall.pick = {upright(0.2f)};
+    low.primitives = {upright(0.2f)};
+    low.pickRead = true;
+    low.pick = {upright(2)};
+    sim.primitives = {upright(0.2f)};
+    sim.pickRead = true;
+    sim.pick = {upright(2)};
+    sim.pick[0].joints.assign(16, 255);
+    sim.pick[0].weights.assign(16, 0.0f);
+    for (std::size_t v = 0; v < 4; ++v) {
+        sim.pick[0].joints[v * 4] = 0;
+        sim.pick[0].weights[v * 4] = 1;
+    }
+    ts2::scene::Scene scene;
+    scene.meshes = {source, tall, low, sim};
+    const std::pair<int, Part> placed[] = {{0, Part::Object}, {1, Part::Object}, {2, Part::Object}, {3, Part::Object}, {1, Part::Wall}, {0, Part::Object}};
+    for (std::size_t i = 0; i < std::size(placed); ++i) {
+        ts2::scene::Instance instance;
+        instance.mesh = placed[i].first;
+        instance.part = placed[i].second;
+        instance.object = instance.part == Part::Object ? static_cast<std::uint32_t>(10 + i) : 0;
+        instance.transform = ts2::scene::Transform::at(static_cast<float>(i), 0, 0, 0);
+        scene.instances.push_back(instance);
+        if (instance.object != 0) {
+            scene.placedObjects.push_back({.object = instance.object, .instance = i});
+        }
+    }
+    ts2::scene::ScenePose pose;
+    pose.joints.emplace_back(3, std::vector<ts2::scene::Transform>{ts2::scene::Transform{}});
+    SceneRays rays(scene);
+    const auto met = [&] {
+        std::vector<std::uint32_t> objects;
+        for (const auto& hit : rays.trace({10, 0, 0}, SceneRays::Point{15, 0, 0}, pose, {}).hits) {
+            objects.push_back(hit.object);
+        }
+        return objects;
+    };
+    CHECK((met() == std::vector<std::uint32_t>{12, 13, 0}));
+    pose.joints[0].second[0] = ts2::scene::Transform::at(0, 0, 5, 0);
+    CHECK((met() == std::vector<std::uint32_t>{12, 0}));
+}
+
 // Rays through a scene as drawn: from three quarters up one object's model to another's, meeting
 // the start's own model, a wall between (unless hidden) and the target, nearest first.
 // The game's neighborhood drift chain, as in effects.package: "nhoodcam" waits 3 s in its sequence,
@@ -6447,6 +6582,14 @@ void faceSlidersFollowTheGame() {
     const auto shown = partSliders(bins, catalog, "modifiers_1brow", 0x08, 2);
     CHECK(shown.size() == 2 && shown[0]->family == "f2" && shown[1] == &catalog.faceSliders[2]);
     CHECK(partSliders(bins, catalog, "modifiers_0face", 0x08, 2).empty());
+    catalog.faceSliders[3].key = {5, 6, 7, 0};
+    bins.nameListGroups["modifiers_1brow"] = 2;
+    bins.texts[{8, 9}] = {"Brow Thickness"};
+    bins.packages.push_back({{{5, 6, 7, 0}, {1, 3, 3, 0}, 0, std::nullopt, {0, 8, 9, 0}, 2}, {{5, 6, 7, 0}, {1, 2, 3, 0}, 0, std::nullopt, {0, 8, 9, 0}, 1}});
+    CHECK((partSliderTips(bins, "modifiers_1brow", catalog.faceSliders[3]) == std::array<std::string, 2>{"Brow Thickness", "Brow Thickness"}));
+    SliderTips oneSided;
+    oneSided.add(1, "Large");
+    CHECK((oneSided.tips() == std::array<std::string, 2>{"", "Large"}));
     const auto preset = [](std::uint32_t instance, const char* family, std::uint32_t gender) {
         CatalogPart p;
         p.key = {0x8C93E35C, 0x10, instance, 0};
@@ -7433,6 +7576,7 @@ std::vector<Test> sceneTests() {
         {"A look turns, holds and turns back", lookTurnsHoldsAndTurnsBack},
         {"Looks including the spine turn the body", looksIncludingTheSpineTurnTheBody},
         {"Looks turn the spine first among added turns", looksTurnTheSpineFirstAmongAddedTurns},
+        {"Looks keep the head's added turns", looksKeepTheHeadsAddedTurns},
         {"Hurried looks turn faster and hold longer", hurriedLooksTurnFasterAndHoldLonger},
         {"Looks are replaced, stopped and end at the cone", looksAreReplacedStoppedAndEndAtTheCone},
         {"A lot object's actor poses every joint from its own rig", objectActorsPoseEveryJointFromTheirRig},
@@ -7546,6 +7690,7 @@ std::vector<Test> sceneTests() {
         {"channel turns take the short way", channelTurnsTakeTheShortWay},
         {"object materials follow Change Material", objectMaterialsFollowChanges},
         {"scene rays meet what is drawn", sceneRaysMeetWhatIsDrawn},
+        {"scene rays meet pick meshes", sceneRaysMeetPickMeshes},
         {"Create a Sim camera goes from view to view", createSimCameraGoesFromViewToView},
         {"Create a Sim camera zooms", createSimCameraZooms},
         {"face sliders follow the game", faceSlidersFollowTheGame},
@@ -7583,6 +7728,8 @@ std::vector<Test> sceneTests() {
         {"pet joints move with their region", petJointsMoveWithTheirRegion},
         {"pet normals are means at seams", petNormalsAreMeansAtSeams},
         {"pet overlays follow their part", petOverlaysFollowTheirPart},
+        {"pet overlay masks tie some points", petOverlayMasksTieSomePoints},
+        {"pet sliders stop at a record without a mesh", petSlidersStopAtARecordWithoutAMesh},
         {"pet overlays join where they meet", petOverlaysJoinWhereTheyMeet},
         {"a scene finds the images its instances draw with", usedImagesAreFound},
         {"the lot camera finds ground raised in Build mode", cameraFindsRaisedGround},

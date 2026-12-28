@@ -31,6 +31,8 @@ struct NewbornLookParts {
     bool faceBlendLimits = true;
     // The family of the baby eyebrows the birth drew (scene::newbornBrowFamily).
     std::string browFamily;
+    // The hair tone of its eyebrows, empty for its own.
+    std::string faceHairTone;
     // The number the file's scenegraph names carry ("#0x<group>!"). The game gives the open file
     // 0x6F000000 and a count, and reads names without it, so any such number loads.
     std::uint32_t group = 0x6F000000;
@@ -47,7 +49,8 @@ struct NewbornLookParts {
 // parents, and for each of its seven ages (baby, toddler, child, teen, young adult, adult, elder) its
 // face's two geometry nodes and meshes (near and far away), shape, model and material. The
 // portraits are left out, as the game draws a Sim's missing portraits itself and saves them with
-// its file. Resources go in the order they are made, as the game reads them by key.
+// its file. Without a bald head for its skin it has no face as a baby. Resources go in the order they are
+// made, as the game reads them by key.
 //
 // Throws std::runtime_error when the catalog lacks a base face, skeleton or material the newborn
 // needs, or a parent's face doesn't fit its base face.

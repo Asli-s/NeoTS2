@@ -181,6 +181,7 @@ NewCharacterFile newbornFile(LotSimulation& simulation, scene::Assets& assets, c
     parts.picks = neighbor->facePicks;
     parts.faceBlendLimits = neighbor->faceBlendLimits;
     parts.browFamily = scene::newbornBrowFamily(catalog, baby);
+    parts.faceHairTone = scene::facialHairTone(catalog.hairTones, baby.hairTone, scene::kBabyAge);
     parts.group = group;
     parts.materialCounter = neighbor->guid;
     parts.takenMaterials = folder.materials;

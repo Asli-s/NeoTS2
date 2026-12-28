@@ -15,6 +15,8 @@
 #include <cstdio>
 #include <map>
 #include <set>
+#include <span>
+#include <stdexcept>
 #include <tuple>
 #include <unordered_map>
 
@@ -258,12 +260,25 @@ std::vector<const CatalogPart*> collectionClothes(const OutfitCatalog& catalog, 
     return parts;
 }
 
+namespace {
+
+// A made Sim's file stores its template's shape with texture coordinates, which version 2 lacks.
+faceshape::FaceShape parseTemplateShape(std::span<const std::uint8_t> bytes) {
+    faceshape::FaceShape shape = faceshape::parse(bytes);
+    if (!shape.hasCoordinates()) {
+        throw std::runtime_error("a template with a version 2 face shape");
+    }
+    return shape;
+}
+
+} // namespace
+
 std::shared_ptr<const faceshape::FaceShape> templateFaceShape(const SimTemplate& sim) {
     try {
         TemplateFiles files(sim.package, sim.ageData.group);
         for (const std::uint32_t instance : {2u, 1u}) {
             if (const auto shape = files.read({faceshape::kType, sim.ageData.group, instance, 0})) {
-                return std::make_shared<const faceshape::FaceShape>(faceshape::parse(*shape));
+                return std::make_shared<const faceshape::FaceShape>(parseTemplateShape(*shape));
             }
         }
     } catch (const std::exception& ex) {
@@ -287,7 +302,7 @@ std::optional<SimHead> readSimHead(const SimTemplate& sim) {
         char name[16];
         std::snprintf(name, sizeof name, "%08x", static_cast<unsigned>(sim.ageData.group));
         head.name = name;
-        head.faceShape = std::make_shared<const faceshape::FaceShape>(faceshape::parse(*shape));
+        head.faceShape = std::make_shared<const faceshape::FaceShape>(parseTemplateShape(*shape));
         const auto property = [&](const char* key) {
             const auto it = data.properties.find(key);
             return it != data.properties.end() ? it->second : std::string();

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -139,12 +140,14 @@ void defaultSkinOutfits(AgeData& data, const OutfitCatalog& catalog);
 
 struct HairFamilies;
 
-// Checks a neighbor's outfits before a script makes its Sim: a piece the catalog lacks or that doesn't
-// fit the Sim is replaced by one drawn at random. This is how a townie first gets an outerwear outfit.
-// The maternity outfit takes the body of `maternity` (see pickOutfit) when there is one. The files a
-// listed piece names aren't checked yet.
+using FilesFound = std::function<bool(const std::vector<scenegraph::Link>&)>;
+
+// Checks a neighbor's outfits before a script makes its Sim: a list with a piece that the catalog lacks,
+// that doesn't fit or whose files are missing gets a piece drawn at random, whose own files aren't checked.
+// This is how a townie first gets an outerwear outfit. The maternity outfit takes the body of `maternity`
+// (see pickOutfit) when there is one.
 void checkNeighborOutfits(AgeData& data, const OutfitCatalog& catalog, OutfitRandom& random, const AgeData* maternity,
-                          HairFamilies* families = nullptr);
+                          HairFamilies* families = nullptr, const FilesFound& filesFound = {});
 
 // Plan Outfit's rack for a Sim of age data `sim` planning outfit category `category`: the pieces of
 // its household's wardrobe (`wardrobe`, in key order) it may wear, in that order. A piece fits when

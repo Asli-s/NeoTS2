@@ -86,8 +86,9 @@ struct NeighborhoodSceneStats {
     std::size_t bridgesShown = 0;
     std::vector<RoadCell> roads;  // what cars drive on
     std::vector<EffectDecoration> effectDecorations;
-    std::vector<SlotEffect> slotEffects;  // filled by whoever plays them: the decorations' effects and the cars
-    EffectModels effectModels;            // the instances those effects' models are drawn by
+    EffectCubes effectCubes;
+    std::vector<CarEffect> carEffects;
+    EffectModels effectModels;
     std::vector<LotFootprint> lotFootprints;
     // The lots shown as their imposters, and those with a package that holds none.
     struct ImposterLot {

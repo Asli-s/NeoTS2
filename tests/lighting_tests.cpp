@@ -1539,6 +1539,62 @@ void lotLightingStateFollowsTheClock() {
     CHECK((ts2::scene::lightLotSkirt(scene, "day").size() == 2));
 }
 
+void floorsHideTheStoreysBelow() {
+    using namespace ts2::scene;
+    Scene lot;
+    lot.lotSize = {10, 10};
+    lot.groundLevel = 1;
+    lot.floorHeight = [](int storey, float, float) { return 3.0f * static_cast<float>(storey - 1); };
+    lot.hasFloor = [](int level, float x, float) { return level != 2 || x < 5; };
+    CHECK(floorBetween(lot, nullptr, {2, -10, 12}, {2, 5, 1}, 1, 2));
+    CHECK(!floorBetween(lot, nullptr, {7, -10, 12}, {7, 5, 1}, 1, 2));
+    CHECK(!floorBetween(lot, nullptr, {2, -10, 12}, {2, 5, 1}, 1, 1));
+    CHECK(floorBetween(lot, nullptr, {2, 5, 12}, {2, 5, 1}, 1, 2));
+    CHECK(!floorBetween(lot, nullptr, {2, -10, 3}, {2, 5, 1}, 1, 2));
+    CHECK(floorBetween(lot, nullptr, {7, 5, 12}, {7, 5, -2}, 0, 1));
+    ts2::array3d::Array3D surface;
+    surface.width = surface.height = 10;
+    surface.levels = 2;
+    surface.elementSize = 4;
+    surface.elements.assign(10 * 10 * 2 * 4, 0);
+    CHECK(!floorBetween(lot, &surface, {7, 5, 12}, {7, 5, -2}, 0, 1));
+    CHECK(!floorBetween(Scene{}, nullptr, {7, 5, 12}, {7, 5, -2}, 0, 1));
+}
+
+void drawnWallsAndRoofsAreInTheWay() {
+    using namespace ts2::scene;
+    Scene lot;
+    Primitive upright;
+    upright.positions = {0, -1, 0, 0, 1, 0, 0, 1, 2, 0, -1, 2};
+    upright.indices = {0, 1, 2, 0, 2, 3};
+    lot.meshes.emplace_back().primitives = {upright};
+    Instance wall;
+    wall.mesh = 0;
+    wall.part = Part::Wall;
+    wall.transform = Transform::at(5, 0, 0, 0);
+    lot.instances.push_back(wall);
+    Picker picker;
+    const std::array<float, 3> eye{0, 0, 1}, behind{10, 0, 1}, before{4, 0, 1}, over{10, 0, 5};
+    const auto between = [&](const std::array<float, 3>& to, std::uint8_t shown) {
+        picker.prepare(lot);
+        return wallOrRoofBetween(lot, picker, std::vector<std::uint8_t>{shown}, eye, to);
+    };
+    CHECK(between(behind, 1));
+    CHECK(!between(behind, 0));
+    CHECK(!between(before, 1));
+    CHECK(!between(over, 1));
+    lot.instances[0].part = Part::WallHub;
+    CHECK(between(behind, 1));
+    lot.instances[0].part = Part::Roof;
+    CHECK(between(behind, 1));
+    CHECK(wallOrRoofBetween(lot, picker, std::vector<std::uint8_t>{1}, behind, eye));
+    lot.instances[0].part = Part::Object;
+    CHECK(!between(behind, 1));
+    lot.instances[0].part = Part::Roof;
+    lot.instances[0].neighborHouse = true;
+    CHECK(!between(behind, 1));
+}
+
 void lotSunShadowIsCastAsTheGame() {
     using namespace ts2::scene;
     // A flat lot four tiles square with one wall along x = 2 (a storey high, to the floor above).

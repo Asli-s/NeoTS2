@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -20,6 +21,7 @@ struct EffectSlot {
     std::array<float, 3> offset{};
 };
 std::vector<EffectSlot> effectSlots(Assets& assets, const std::string& model);
+bool hasEffectsList(Assets& assets, const std::string& model);
 
 // Adds the ground decals effect `effect` of `file` plays at `at` turned by `turn` (radians about z),
 // as the game draws them: square textures laid on the terrain, each cut to its square. Components

@@ -30,6 +30,8 @@ struct CatalogPart {
     // which orders Create-A-Sim's lists newest first. 0xFFFF when not known.
     std::uint32_t product = 0xFFFF;
     std::string skinTone, hairTone, family;
+    // The tone its eyebrows and facial hair take, empty for its own.
+    std::string proxy;
     std::string creator;  // empty or all zeros for the game's own parts
     std::string name;
     bool downloaded = false;
@@ -124,12 +126,22 @@ std::vector<const CatalogPart*> filterParts(const OutfitCatalog& catalog, const 
 // Whether the catalog has the skin tone `tone` (its family) for a Sim of this species, age and gender.
 bool hasSkinTone(const OutfitCatalog& catalog, const std::string& tone, std::uint32_t species, std::uint32_t age, std::uint32_t gender);
 
+std::string dashedGuid(const std::string& guid);
+
+std::string hairToneProxy(const std::vector<CatalogPart>& hairTones, const std::string& tone);
+
+// For grey an adult gets a random tone.
+std::string adultHairTone(const std::vector<CatalogPart>& hairTones, const std::string& tone, std::uint32_t gender, OutfitRandom& random);
+
+std::string facialHairTone(const std::vector<CatalogPart>& hairTones, const std::string& tone, std::uint32_t age);
+
+bool isCustomHair(const std::vector<CatalogPart>& hairTones, const std::string& hairTone, std::uint32_t age);
+bool isDyedHair(const std::string& hairTone);
+
 // The family of the first eyebrows in catalog order, not hidden, that a human of `age` and `gender`
 // can wear with facial hair tone `tone`. Empty when there are none.
 std::string firstEyebrows(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const std::string& tone);
 
-// The packages the game reads its skin catalog from: every product's Skins.package, then every
-// product's Jewelry.package, each in the game's product order.
 std::vector<std::filesystem::path> skinCatalogPackages(const std::vector<content::Product>& products);
 
 // The product number of each of those packages, in the same order: 1 for the base game, then each
@@ -137,7 +149,7 @@ std::vector<std::filesystem::path> skinCatalogPackages(const std::vector<content
 std::vector<std::uint32_t> skinCatalogProducts(const std::vector<content::Product>& products);
 
 // Reads the catalog from those packages. With their product numbers, each part also gets its
-// product, else it is left at 0xFFFF. It takes a while, and can run on any thread.
+// product, else it is left at 0xFFFF. It can run on any thread. Setting `stop` ends it early.
 OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packages,
                                 const std::vector<std::uint32_t>& packageProducts = {});
 
@@ -155,5 +167,7 @@ std::vector<const CatalogPart*> findParts(const OutfitCatalog& catalog, const Pa
 
 // A GUID as the catalog compares it: its hex digits only, lowercase.
 std::string catalogGuid(const std::string& text);
+
+bool tonesGoTogether(const std::string& own, const std::string& asked);
 
 } // namespace ts2::scene

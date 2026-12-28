@@ -1171,8 +1171,8 @@ public:
 // The outfit check before a neighbor's Sim is made (see checkNeighborOutfits).
 class NeighborOutfitCheck : CatalogDraws {
 public:
-    NeighborOutfitCheck(const OutfitCatalog& catalog, OutfitRandom& random, std::uint32_t age, HairFamilies* families)
-        : CatalogDraws(catalog, random, age), families_(families) {}
+    NeighborOutfitCheck(const OutfitCatalog& catalog, OutfitRandom& random, std::uint32_t age, HairFamilies* families, const FilesFound& filesFound)
+        : CatalogDraws(catalog, random, age), families_(families), filesFound_(filesFound) {}
 
     void run(AgeData& d, const AgeData* maternity) {
         constexpr std::uint32_t kEveryday = 0x01, kMaternity = 0x100, kUnchecked = 0xC80;
@@ -1249,8 +1249,9 @@ private:
         d.properties["haircolor"] = drawAge_ == kElder ? kGreyHair : "00000001-0000-0000-0000-000000000000";
     }
 
-    // Whether the outfit's list for `part` had to be drawn anew: true when a piece listed there is
-    // missing or doesn't fit and one was drawn in its place. With nothing to draw the list is kept.
+    // Whether the outfit's list for `part` had to be drawn anew: true when a piece listed there or one of
+    // its files is missing or it doesn't fit, and one was drawn in its place. With nothing to draw the
+    // list is kept.
     bool refit(AgeData& d, std::uint32_t part, std::uint32_t category) {
         constexpr std::uint32_t kLeftOut = 0x01 | 0x08;
         const Looks now = looksOf(d);
@@ -1260,7 +1261,7 @@ private:
                 return p != nullptr && (p->age & now.age) && (p->gender & now.gender) && (p->category == 0 || (p->category & category)) &&
                        (p->parts & part);
             });
-            if (fits) {
+            if (fits && (!filesFound_ || filesFound_(list->second))) {
                 return false;
             }
         }
@@ -1286,6 +1287,7 @@ private:
     }
 
     HairFamilies* families_;
+    const FilesFound& filesFound_;
 };
 
 } // namespace
@@ -1300,9 +1302,9 @@ void defaultSkinOutfits(AgeData& data, const OutfitCatalog& catalog) {
 }
 
 void checkNeighborOutfits(AgeData& data, const OutfitCatalog& catalog, OutfitRandom& random, const AgeData* maternity,
-                          HairFamilies* families) {
+                          HairFamilies* families, const FilesFound& filesFound) {
     const std::uint32_t age = propset::number(data.properties, "age");
-    NeighborOutfitCheck(catalog, random, age, families).run(data, maternity);
+    NeighborOutfitCheck(catalog, random, age, families, filesFound).run(data, maternity);
 }
 
 MadeLook makeLook(const NewCharacter& who, const std::vector<AgeData>& outfits, const OutfitCatalog& catalog, OutfitRandom& random,

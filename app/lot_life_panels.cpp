@@ -202,9 +202,14 @@ std::vector<LotLife::QueuedAction> LotLife::queue(std::int16_t sim) {
     return out;
 }
 
+bool LotLife::mayCancelActions(std::int16_t sim) {
+    const auto* person = sim_->world().find(sim);
+    return person != nullptr && (petActionCancel_ || ts2::sim::obeysPlayer(*person));
+}
+
 bool LotLife::cancelInteraction(std::int16_t sim, std::uint32_t id) {
     auto* person = sim_->world().find(sim);
-    if (person == nullptr || !ts2::sim::cancelInteraction(sim_->world(), *person, id)) {
+    if (person == nullptr || !mayCancelActions(sim) || !ts2::sim::cancelInteraction(sim_->world(), *person, id)) {
         return false;
     }
     ts2::diag::step(std::format("Sim {} is told to stop interaction {}", sim, id));
@@ -332,15 +337,12 @@ std::string LotLife::objectName(std::uint32_t guid) {
 std::string LotLife::shownObjectText(std::uint32_t object, std::uint16_t line,
                                      const std::function<std::string(std::int16_t, const std::string&)>& title) {
     constexpr std::size_t kSimAttribute = 1;
-    constexpr std::uint16_t kTitle = 0xE6, kNoSimLine = 2;
     auto& code = sim_->code();
     const auto* o = lotObject(object);
     const auto* type = o != nullptr ? code.objectType(o->definition.guid()) : nullptr;
     if (type == nullptr) {
         return {};
     }
-    const auto set = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
-    auto text = [&](std::uint16_t at) { return code.catalogString(type->group, set, at).value_or(""); };
     if (type->definition.field(ts2::objd::field::kNamedAfterSim) != 1) {
         const std::string own = line == 0 ? ts2::sim::ownName(*o) : line == 1 ? ts2::sim::ownDescription(*o) : std::string();
         const std::string note = line == 1 ? ts2::sim::descriptionNote(*o) : std::string();
@@ -830,11 +832,13 @@ bool LotLife::hasInventoryToken(std::int16_t sim, std::uint32_t guid) {
 }
 
 std::int16_t LotLife::familyFriends(std::int16_t sim) {
+    // Families from 0x7D00 on are the game's own.
     constexpr std::size_t kFamily = 0x3D;
+    constexpr std::uint32_t kOwnFamilies = 0x7D00;
     const auto data = personData(sim);
     const auto family = static_cast<std::uint32_t>(static_cast<std::uint16_t>(kFamily < data.size() ? data[kFamily] : 0));
     auto& world = sim_->world();
-    return world.hasFamily(family) ? world.familyFriends(family) : mutualFriends(sim);
+    return family < kOwnFamilies && world.hasFamily(family) ? world.familyFriends(family) : mutualFriends(sim);
 }
 
 std::vector<std::vector<std::int16_t>> LotLife::inventoryTokenValues(std::int16_t sim, std::uint32_t guid, bool singularOnly) {

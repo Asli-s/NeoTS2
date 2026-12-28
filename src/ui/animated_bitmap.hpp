@@ -36,6 +36,8 @@ public:
     Type type() const { return type_; }
     // The UI sound played when it starts, empty without one.
     const std::string& startSound() const { return startSound_; }
+    const std::string& animationSound() const { return animationSound_; }
+    const std::string& endSound() const { return endSound_; }
     int frames() const { return frames_; }
     bool hideWhenDone() const { return hideWhenDone_; }
     // How long one loop takes, there and back for one played back and forth.
@@ -47,7 +49,7 @@ private:
     int pictureFrame(std::uint32_t step) const;
 
     Type type_ = Type::Strip;
-    std::string startSound_;
+    std::string startSound_, animationSound_, endSound_;
     std::uint32_t frameRate_ = 0, duration_ = 0, loops_ = 0, delay_ = 0, firstHold_ = 0, lastHold_ = 0, startOffset_ = 0;
     bool random_ = false, pingPong_ = false, hideWhenDone_ = false;
     int frames_ = 0;  // frames of the picture

@@ -1923,7 +1923,7 @@ void LotLife::wearSkinChanges(ts2::scene::Scene& scene) {
     }
 }
 
-std::vector<ts2::scenegraph::Link> LotLife::appearanceHairs(const AppearanceHairs& sim, const std::string& tone, bool onlyTone,
+std::vector<ts2::scenegraph::Link> LotLife::appearanceHairs(const AppearanceHairs& sim, const std::string& tone, bool custom,
                                                             std::uint32_t category) {
     constexpr std::uint32_t kHairPart = 1;
     ts2::scene::BuilderQuery query;
@@ -1933,15 +1933,12 @@ std::vector<ts2::scenegraph::Link> LotLife::appearanceHairs(const AppearanceHair
     query.parts = kHairPart;
     query.category = category;
     query.leftOutFlags = sim.leftOutFlags;
-    if (!tone.empty()) {
+    if (!custom && !tone.empty()) {
         query.hairTone = tone;
     }
-    const std::string own = ts2::scene::catalogGuid(tone);
     std::vector<ts2::scenegraph::Link> hairs;
-    const std::string grey = ts2::scene::catalogGuid("00000005-0000-0000-0000-000000000000");
-    const auto coloured = [&](const std::string& of) { return of.find_first_not_of("0-") != std::string::npos && of != grey; };
     for (const auto* part : ts2::scene::builderParts(clothing(), query)) {
-        if (!onlyTone || (tone.empty() ? coloured(part->hairTone) : part->hairTone == own)) {
+        if (!custom || ts2::scene::isCustomHair(outfitCatalog_.get().hairTones, part->hairTone, sim.age)) {
             hairs.push_back(part->key);
         }
     }
@@ -1974,17 +1971,33 @@ std::vector<ts2::scene::SimTemplate> LotLife::headBinTemplates(std::uint32_t age
     return withoutDeleted(ts2::scene::headBinTemplates(catalogBins_.get(), age, gender, skinTone));
 }
 
+namespace {
+
 // A part's sliders are those of the bins' name list named "modifiers_" and the part's number.
+std::string_view sliderList(const ts2::scene::CatalogBins& bins, int part) {
+    const std::string prefix = "modifiers_" + std::to_string(part);
+    const auto list = std::find_if(bins.nameLists.begin(), bins.nameLists.end(), [&](const auto& l) { return l.first.starts_with(prefix); });
+    return list != bins.nameLists.end() ? std::string_view(list->first) : std::string_view();
+}
+
+} // namespace
+
 std::vector<const ts2::scene::FaceSlider*> LotLife::faceSliders(int part, std::uint32_t age, std::uint32_t gender) {
     const auto ready = [](const auto& future) { return future.wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
     if (!ready(catalogBins_) || !ready(outfitCatalog_)) {
         return {};
     }
     const auto& bins = catalogBins_.get();
-    const std::string prefix = "modifiers_" + std::to_string(part);
-    const auto list = std::find_if(bins.nameLists.begin(), bins.nameLists.end(), [&](const auto& l) { return l.first.starts_with(prefix); });
-    return list != bins.nameLists.end() ? ts2::scene::partSliders(bins, outfitCatalog_.get(), list->first, age, gender)
-                                        : std::vector<const ts2::scene::FaceSlider*>{};
+    const auto list = sliderList(bins, part);
+    return !list.empty() ? ts2::scene::partSliders(bins, outfitCatalog_.get(), list, age, gender) : std::vector<const ts2::scene::FaceSlider*>{};
+}
+
+std::array<std::string, 2> LotLife::faceSliderTips(int part, const ts2::scene::FaceSlider& slider) {
+    if (catalogBins_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        return {};
+    }
+    const auto& bins = catalogBins_.get();
+    return ts2::scene::partSliderTips(bins, sliderList(bins, part), slider);
 }
 
 std::vector<const ts2::scene::CatalogPart*> LotLife::facePresets(const std::string& list, std::uint32_t age, std::uint32_t gender) {
@@ -2301,18 +2314,17 @@ std::optional<std::uint32_t> LotLife::overlayBin(const AppearanceHairs& sim, con
     return std::nullopt;
 }
 
-std::string LotLife::facialHairTone(const AppearanceHairs& sim) {
-    constexpr std::uint32_t kElder = 0x10;
-    return (sim.age & kElder) ? "00000005-0000-0000-0000-000000000000" : sim.tone;
+std::string LotLife::facialHairTone(const AppearanceHairs& sim) const {
+    return ts2::scene::facialHairTone(outfitCatalog_.get().hairTones, sim.tone, sim.age);
 }
 
 // The hair tone of the face picked since the lot was saved, else its character file's, else the
-// Sim's hair colour (grey for an elder).
+// one the Sim's hair colour gives.
 std::string LotLife::wornFaceTone(const AppearanceHairs& sim) {
     if (const auto picked = pickedFaces_.find(sim.neighbor); picked != pickedFaces_.end()) {
         return picked->second.hairTone;
     }
-    constexpr std::uint32_t kEverydayFace = 0x00010002, kElder = 0x10;
+    constexpr std::uint32_t kEverydayFace = 0x00010002;
     if (const auto list = sim.data.lists.find(kEverydayFace); list != sim.data.lists.end() && !list->second.empty() && !sim.characterFile.empty()) {
         try {
             const ts2::scene::Assets::CharacterInUse inUse(assets_, sim.characterFile);
@@ -2325,8 +2337,8 @@ std::string LotLife::wornFaceTone(const AppearanceHairs& sim) {
     }
     const auto& p = sim.data.properties;
     const auto hair = p.find("haircolor");
-    return (ts2::propset::number(p, "age") & kElder) ? "00000005-0000-0000-0000-000000000000"
-                                                      : (hair != p.end() ? hair->second : std::string());
+    return ts2::scene::facialHairTone(outfitCatalog_.get().hairTones, hair != p.end() ? hair->second : std::string(),
+                                      ts2::propset::number(p, "age"));
 }
 
 std::optional<ts2::scene::Actor> LotLife::addOverlayPictureSim(ts2::scene::Scene& scene, std::uint32_t age, std::uint32_t gender,

@@ -569,6 +569,7 @@ private:
     static bool atNight(const RendererState& state);
     // Whether a material shown only by day or only at night shows in the lighting drawn now.
     static bool shownNow(const RendererState& state, const scene::Material& m);
+    static bool bumpsShown(const RendererState& state, const Draw& d);
     // Whether the sun's view shades a surface. A neighbor's house keeps the shadows in its light maps.
     static bool sunShades(const RendererState& state, const Draw& d);
     // Every primitive of setSunCasters that blocks light, given to `take` with its instance's number.

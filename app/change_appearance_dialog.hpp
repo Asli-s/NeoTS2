@@ -47,8 +47,7 @@ public:
     // A hair's picture, asked for the first time its page is shown while the dialog is open. Nullopt
     // keeps the item's own picture.
     using PictureOf = HairComponent::PictureOf;
-    // The hairs offered in a hair colour (a hair tone GUID), in the order shown. With `onlyTone`,
-    // hairs of no colour of their own are left out.
+    // The hairs offered in a hair colour (a hair tone GUID), in the order shown.
     using HairsOf = HairComponent::HairsOf;
     // What the hair page asks of the Sim builder: the hairs and pictures above, a hair's own colour
     // (empty for none) and the version of a hair an outfit category wears in a colour.

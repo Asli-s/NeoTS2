@@ -180,6 +180,11 @@ void addTurns(const std::vector<Contribution>& parts, std::array<float, 4>& out)
     }
 }
 
+std::array<float, 4> normalised(const std::array<float, 4>& q, const std::array<float, 4>& otherwise) {
+    const float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    return length > 1e-6f ? std::array<float, 4>{q[0] / length, q[1] / length, q[2] / length, q[3] / length} : otherwise;
+}
+
 // How a clip that started where the Sim no longer stands moves its root joints (see
 // LayeredClip::placeMove): their places by the clip's move seen from root_trans's parent, their
 // turns by that move seen from root_trans's own axes, as the game does. Additive channels don't
@@ -519,16 +524,18 @@ void poseRigLayered(const Rig& rig, std::span<const LayeredClip> clips, std::vec
             float share = 1;
             if (mixLimbJoint(headTurns, q, share)) {
                 addTurns(headAddedTurns, q);
-                const float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-                q = length > 1e-6f ? std::array<float, 4>{q[0] / length, q[1] / length, q[2] / length, q[3] / length} : rig.nodes[h].rotation;
+                q = normalised(q, rig.nodes[h].rotation);
             }
             const auto& m = local[h].m;
             local[h] = Transform::of({m[3], m[7], m[11]}, q);
             placeRig(rig, local, world);
             if (aimHead(rig, head, aim->target, aim->pole, local, world)) {
-                if (share < 1) {
+                if (share < 1 || !headAddedTurns.empty()) {
                     const auto t = local[h];
-                    local[h] = Transform::of({t.m[3], t.m[7], t.m[11]}, turnToward(q, turnOf(t), share));
+                    std::array<float, 4> solved = turnOf(t);
+                    addTurns(headAddedTurns, solved);
+                    solved = normalised(solved, rig.nodes[h].rotation);
+                    local[h] = Transform::of({t.m[3], t.m[7], t.m[11]}, share < 1 ? turnToward(q, solved, share) : solved);
                 }
                 placeRig(rig, local, world);
             }

@@ -1,6 +1,7 @@
 #include "scene/pet_sliders.hpp"
 
 #include "formats/propset.hpp"
+#include "scene/face_sliders.hpp"
 #include "scene/game_sort.hpp"
 
 #include <algorithm>
@@ -22,7 +23,7 @@ bool sameKey(const scenegraph::Link& a, const scenegraph::Link& b) {
 template <typename Record>
 struct Listed {
     const Record* record = nullptr;
-    std::int32_t sortIndex = 0;
+    const CatalogBinEntry* entry = nullptr;
 };
 
 template <typename Record>
@@ -43,10 +44,10 @@ std::vector<Listed<Record>> filed(const CatalogBins& bins, std::string_view coll
                 std::ranges::any_of(out, [&](const Listed<Record>& l) { return l.record == &*record; })) {
                 continue;
             }
-            out.push_back({&*record, entry.sortIndex});
+            out.push_back({&*record, &entry});
         }
     }
-    gameSort(out, [](const Listed<Record>& a, const Listed<Record>& b) { return a.sortIndex < b.sortIndex; });
+    gameSort(out, [](const Listed<Record>& a, const Listed<Record>& b) { return a.entry->sortIndex < b.entry->sortIndex; });
     return out;
 }
 
@@ -58,32 +59,35 @@ std::vector<SliderChoice> sliderChoices(const CatalogBins& bins, const OutfitCat
     struct Family {
         const FaceSlider* shown = nullptr;
         std::uint32_t parts = 0;
+        SliderTips tips;
     };
     std::vector<Family> families;
-    for (const auto& [slider, sortIndex] : filed(bins, "PetModifiers", catalog.faceSliders, wearer)) {
+    for (const auto& [slider, entry] : filed(bins, "PetModifiers", catalog.faceSliders, wearer)) {
         if (slider->part != page) {
             continue;
         }
         auto family = std::ranges::find_if(families, [&](const Family& f) { return f.shown->family == slider->family; });
         if (family == families.end()) {
-            family = families.insert(families.end(), Family{slider});
+            family = families.insert(families.end(), Family{slider, 0, {}});
         } else if (family->shown->validRange == kHighEnd && slider->validRange != kHighEnd) {
             family->shown = slider;
         }
         family->parts |= slider->parts;
+        family->tips.add(slider->validRange, entryName(bins, *entry));
     }
     std::vector<SliderChoice> out;
     for (const Family& f : families) {
-        out.push_back({f.shown->family, f.shown->negativeLimit, f.shown->positiveLimit, f.shown->images, f.parts == 0 || (f.parts & worn) != 0});
+        out.push_back({dashedGuid(f.shown->family), f.shown->negativeLimit, f.shown->positiveLimit, f.shown->images, f.parts == 0 || (f.parts & worn) != 0,
+                       f.tips.tips()});
     }
     return out;
 }
 
 std::vector<std::string> baseShapeChoices(const CatalogBins& bins, const OutfitCatalog& catalog, const Wearer& wearer) {
     std::vector<std::string> out;
-    for (const auto& [shape, sortIndex] : filed(bins, "PetFaceArchetypes", catalog.faceTemplates, wearer)) {
-        if (std::ranges::find(out, shape->family) == out.end()) {
-            out.push_back(shape->family);
+    for (const auto& [shape, entry] : filed(bins, "PetFaceArchetypes", catalog.faceTemplates, wearer)) {
+        if (const std::string family = dashedGuid(shape->family); std::ranges::find(out, family) == out.end()) {
+            out.push_back(family);
         }
     }
     return out;

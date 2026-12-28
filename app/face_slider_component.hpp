@@ -27,6 +27,7 @@ public:
         std::array<std::uint32_t, 2> images{};
         float value = 0;
         bool enabled = true;
+        std::array<std::string, 2> tips{};
     };
     struct Change {
         std::string family;

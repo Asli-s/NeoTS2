@@ -205,8 +205,8 @@ std::optional<SimPart> readPart(Assets& assets, const sg::Link& set, std::uint32
     return part;
 }
 
-// Whether the game takes a worn list as it stands: every part set on it is found, with its model,
-// its shape when it names one, and each override's material. A deleted custom outfit fails this.
+} // namespace
+
 bool listFound(Assets& assets, const std::vector<sg::Link>& list) {
     const auto found = [&](const sg::Link& l) { return assets.byKey(l).has_value(); };
     for (const auto& set : list) {
@@ -244,6 +244,8 @@ bool listFound(Assets& assets, const std::vector<sg::Link>& list) {
     }
     return true;
 }
+
+namespace {
 
 // A list the game picks for a part of an outfit (see pickList).
 struct PickedList {
@@ -609,13 +611,13 @@ bool fitsNewborn(const std::map<std::string, std::string>& p, const Newborn& bab
            (noGuid(text(p, "skintone")) || sameGuid(text(p, "skintone"), baby.skinTone));
 }
 
-// The baby eyebrow overlay the newborn's draw picks from those of its hair tone, in catalog order.
 const std::pair<sg::Link, std::map<std::string, std::string>>* drawnBabyBrow(const BabyCatalog& catalog, const Newborn& baby) {
+    const std::string tone = facialHairTone(catalog.hairTones, baby.hairTone, kBabyAge);
     std::vector<const std::pair<sg::Link, std::map<std::string, std::string>>*> brows;
     for (const auto& overlay : catalog.overlays) {
         const auto& p = overlay.second;
         if (fitsNewborn(p, baby) && number(p, "subtype") == kEyebrowOverlay && !(number(p, "flags") & 1) &&
-            (noGuid(text(p, "hairtone")) || sameGuid(text(p, "hairtone"), baby.hairTone))) {
+            (noGuid(text(p, "hairtone")) || sameGuid(text(p, "hairtone"), tone))) {
             brows.push_back(&overlay);
         }
     }
@@ -666,14 +668,17 @@ BabyCatalog readBabyCatalog(const std::vector<std::filesystem::path>& skinPackag
         }
     }
     content::addDownloads(index);
+    constexpr std::uint32_t kHairTone = 0x8C1580B5;
     for (const auto& r : index.resources()) {
         if (r.entry.key.type != kPartProperties && r.entry.key.type != kTextureOverlay) {
             continue;
         }
         try {
             auto p = propset::parse(index.read(r));
-            if (number(p, "age") & kBabyAge) {
-                const sg::Link key{r.entry.key.type, r.entry.key.group, r.entry.key.instance, r.entry.key.instanceHigh};
+            const sg::Link key{r.entry.key.type, r.entry.key.group, r.entry.key.instance, r.entry.key.instanceHigh};
+            if (key.type == kHairTone) {
+                catalog.hairTones.push_back(catalogPart(key, p));
+            } else if (number(p, "age") & kBabyAge) {
                 (r.entry.key.type == kPartProperties ? catalog.parts : catalog.overlays).push_back({key, std::move(p)});
             }
         } catch (const std::exception& ex) {
@@ -1361,26 +1366,27 @@ namespace {
 
 // With none of the hair tone the game takes its proxy's, then the black one, or the grey one for an elder.
 const CatalogPart* overlayOfTone(const OutfitCatalog& catalog, std::uint32_t type, const std::string& family, std::uint32_t age,
-                                 std::uint32_t gender, std::uint32_t species, const std::string& hairTone) {
+                                 std::uint32_t gender, std::uint32_t species, const FaceTones& tones) {
     constexpr std::uint32_t kElder = 0x10;
-    const auto unset = [](const std::string& guid) { return guid.find_first_not_of('0') == std::string::npos; };
-    const std::string guid = catalogGuid(family);
-    const auto find = [&](const std::string& tone) -> const CatalogPart* {
+    const std::string guid = catalogGuid(family), skin = catalogGuid(tones.skin);
+    const auto find = [&](const std::string& hair) -> const CatalogPart* {
         const auto it = std::find_if(catalog.faceOverlays.begin(), catalog.faceOverlays.end(), [&](const CatalogPart& p) {
-            const std::string own = catalogGuid(p.hairTone);
             return p.key.type == type && p.family == guid && (p.age & age) && (p.gender & gender) && (p.species & species) &&
-                   (unset(own) || unset(tone) || own == tone);
+                   tonesGoTogether(catalogGuid(p.skinTone), skin) && tonesGoTogether(catalogGuid(p.hairTone), hair);
         });
         return it != catalog.faceOverlays.end() ? &*it : nullptr;
     };
-    const CatalogPart* part = find(catalogGuid(hairTone));
+    const CatalogPart* part = find(catalogGuid(tones.hair));
+    if (const std::string proxy = hairToneProxy(catalog.hairTones, tones.hair); part == nullptr && proxy != tones.hair) {
+        part = find(catalogGuid(proxy));
+    }
     return part != nullptr ? part : find(catalogGuid((age & kElder) ? "00000005-0000-0000-0000-000000000000" : "00000001-0000-0000-0000-000000000000"));
 }
 
 } // namespace
 
 std::vector<FaceOverlayLayer> faceOverlayLayers(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,
-                                                std::uint32_t species, const std::vector<std::string>& families, const std::string& hairTone) {
+                                                std::uint32_t species, const std::vector<std::string>& families, const FaceTones& tones) {
     struct Layer {
         std::uint32_t layer = 0;
         FaceOverlayLayer overlay;
@@ -1388,7 +1394,7 @@ std::vector<FaceOverlayLayer> faceOverlayLayers(Assets& assets, const OutfitCata
     std::vector<std::uint32_t> bins;  // in the order first met
     std::map<std::uint32_t, Layer> byBin;
     for (const auto& family : families) {
-        const CatalogPart* part = overlayOfTone(catalog, kTextureOverlayType, family, age, gender, species, hairTone);
+        const CatalogPart* part = overlayOfTone(catalog, kTextureOverlayType, family, age, gender, species, tones);
         if (part == nullptr) {
             continue;
         }
@@ -1422,11 +1428,11 @@ std::vector<FaceOverlayLayer> faceOverlayLayers(Assets& assets, const OutfitCata
 }
 
 std::vector<sg::Link> faceOverlayKeys(const OutfitCatalog& catalog, const std::vector<std::string>& families, std::uint32_t age,
-                                      std::uint32_t gender, std::uint32_t species, const std::string& hairTone) {
+                                      std::uint32_t gender, std::uint32_t species, const FaceTones& tones) {
     std::vector<sg::Link> keys;
     for (const auto& family : families) {
         for (const std::uint32_t type : {kTextureOverlayType, kMeshOverlayType}) {
-            if (const CatalogPart* part = overlayOfTone(catalog, type, family, age, gender, species, hairTone)) {
+            if (const CatalogPart* part = overlayOfTone(catalog, type, family, age, gender, species, tones)) {
                 keys.push_back(part->key);
                 break;
             }
@@ -1436,9 +1442,9 @@ std::vector<sg::Link> faceOverlayKeys(const OutfitCatalog& catalog, const std::v
 }
 
 std::vector<std::string> faceOverlayTextures(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,
-                                             std::uint32_t species, const std::vector<std::string>& families, const std::string& hairTone) {
+                                             std::uint32_t species, const std::vector<std::string>& families, const FaceTones& tones) {
     std::vector<std::string> textures;
-    for (auto& l : faceOverlayLayers(assets, catalog, age, gender, species, families, hairTone)) {
+    for (auto& l : faceOverlayLayers(assets, catalog, age, gender, species, families, tones)) {
         textures.push_back(std::move(l.texture));
     }
     return textures;
@@ -1502,7 +1508,7 @@ std::optional<std::vector<FittedFaceOverlay>> fittedFaceOverlays(Assets& assets,
     std::vector<FittedFaceOverlay> out;
     std::vector<float> face;
     for (const auto& family : families) {
-        const CatalogPart* overlay = overlayOfTone(catalog, kMeshOverlayType, family, age, gender, species, hairTone);
+        const CatalogPart* overlay = overlayOfTone(catalog, kMeshOverlayType, family, age, gender, species, {skinTone, hairTone});
         if (overlay == nullptr) {
             continue;
         }
@@ -1528,7 +1534,7 @@ std::optional<std::vector<FittedFaceOverlay>> fittedFaceOverlays(Assets& assets,
 }
 
 void wearMeshOverlays(Assets& assets, const OutfitCatalog& catalog, SimLook& look, const std::vector<std::string>& families,
-                      const std::string& hairTone, const std::vector<WornJewelry>& jewelry, const faceshape::FaceShape* shape) {
+                      const FaceTones& tones, const std::vector<WornJewelry>& jewelry, const faceshape::FaceShape* shape) {
     const auto first = std::find_if(look.parts.begin(), look.parts.end(), [](const SimPart& p) { return p.part == kFacePart; });
     if (first == look.parts.end()) {
         return;
@@ -1552,13 +1558,13 @@ void wearMeshOverlays(Assets& assets, const OutfitCatalog& catalog, SimLook& loo
     });
     std::vector<const CatalogPart*> worn;
     for (const auto& family : families) {
-        const CatalogPart* overlay = overlayOfTone(catalog, kMeshOverlayType, family, look.age, look.gender, look.species, hairTone);
+        const CatalogPart* overlay = overlayOfTone(catalog, kMeshOverlayType, family, look.age, look.gender, look.species, tones);
         if (overlay != nullptr && wornInOutfit(overlay->category, look.category)) {
             worn.push_back(overlay);
         }
     }
     for (const auto& piece : jewelry) {
-        const CatalogPart* overlay = overlayOfTone(catalog, kMeshOverlayType, piece.family, look.age, look.gender, look.species, hairTone);
+        const CatalogPart* overlay = overlayOfTone(catalog, kMeshOverlayType, piece.family, look.age, look.gender, look.species, tones);
         if (overlay != nullptr && wornInOutfit(piece.outfits, look.category)) {
             worn.push_back(overlay);
         }
@@ -1579,26 +1585,22 @@ void wearMeshOverlays(Assets& assets, const OutfitCatalog& catalog, SimLook& loo
 }
 
 std::vector<const CatalogPart*> meshOverlayParts(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, std::uint32_t species,
-                                                 const std::vector<std::string>& families, const std::string& hairTone) {
+                                                 const std::vector<std::string>& families, const FaceTones& tones) {
     std::vector<const CatalogPart*> out;
     for (const auto& family : families) {
-        if (const CatalogPart* overlay = overlayOfTone(catalog, kMeshOverlayType, family, age, gender, species, hairTone)) {
+        if (const CatalogPart* overlay = overlayOfTone(catalog, kMeshOverlayType, family, age, gender, species, tones)) {
             out.push_back(overlay);
         }
     }
     return out;
 }
 
-std::string dashedGuid(const std::string& guid) {
-    const std::string g = catalogGuid(guid);
-    return g.size() != 32 ? g : g.substr(0, 8) + "-" + g.substr(8, 4) + "-" + g.substr(12, 4) + "-" + g.substr(16, 4) + "-" + g.substr(20);
-}
-
 std::string overlayPictureName(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const std::string& family,
                                const std::string& hairTone, std::uint32_t species) {
-    const CatalogPart* part = overlayOfTone(catalog, kTextureOverlayType, family, age, gender, species, hairTone);
+    const FaceTones tones{{}, hairTone};
+    const CatalogPart* part = overlayOfTone(catalog, kTextureOverlayType, family, age, gender, species, tones);
     if (part == nullptr) {
-        part = overlayOfTone(catalog, kMeshOverlayType, family, age, gender, species, hairTone);
+        part = overlayOfTone(catalog, kMeshOverlayType, family, age, gender, species, tones);
     }
     const char* speciesWord = species == kDogSpecies ? "dog" : species == kSmallDogSpecies ? "smalldog" : species == kCatSpecies ? "cat" : "";
     const char* ageWord = age == kToddlerAge ? "toddler" : age == kChildAge ? "child" : age == kTeenAge ? "teen" : age == kAdultAge ? "adult"

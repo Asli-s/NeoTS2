@@ -13,6 +13,7 @@
 #include "content/ground_paints.hpp"
 #include "content/storeys.hpp"
 #include "content/stair_plan.hpp"
+#include "content/lot_bin.hpp"
 #include "content/lot_build_save.hpp"
 #include "content/lot_content.hpp"
 #include "content/missing_walls.hpp"
@@ -2129,6 +2130,37 @@ void ageTipFollowsTheStage() {
     CHECK(is(ageTip(19, false, -1, -1, 0), 0x2C, 0));  // 65536 days left wraps to 0 in 16 bits
 }
 
+void lotBinGoesByNeighborhoodType() {
+    using ts2::content::inLotBin;
+    using ts2::content::LotBinView;
+    const auto empty = [](std::int32_t hood, std::uint8_t type) { return inLotBin(LotBinView::All, hood, type, std::nullopt); };
+    for (const std::uint8_t type : std::initializer_list<std::uint8_t>{2, 3, 4, 6, 7, 10}) {
+        CHECK(!empty(1, type) && !empty(3, type) && !empty(6, type) && empty(2, type));
+    }
+    for (const std::uint8_t type : std::initializer_list<std::uint8_t>{8, 9}) {
+        CHECK(empty(1, type) && empty(4, type) && !empty(2, type) && !empty(5, type) && !empty(7, type));
+    }
+    CHECK(empty(1, 0) && empty(2, 1) && empty(6, 5));
+    CHECK(inLotBin(LotBinView::Unoccupied, 1, 0, std::nullopt) && !inLotBin(LotBinView::Occupied, 1, 0, std::nullopt));
+    CHECK(inLotBin(LotBinView::Occupied, 1, 0, 1u) && inLotBin(LotBinView::All, 1, 0, 1u) && !inLotBin(LotBinView::Unoccupied, 1, 0, 1u));
+    CHECK(!inLotBin(LotBinView::All, 1, 0, 2u) && !inLotBin(LotBinView::Occupied, 2, 0, 1u) && inLotBin(LotBinView::Occupied, 2, 0, 2u));
+    CHECK(!inLotBin(LotBinView::All, 5, 0, 1u) && inLotBin(LotBinView::Occupied, 5, 0, 1u));
+}
+
+void agePictureFollowsStageKindAndCollege() {
+    using ts2::content::ageWindow;
+    using ts2::content::NeedsKind;
+    CHECK(ageWindow(1, NeedsKind::Usual, 0) == 0 && ageWindow(2, NeedsKind::Usual, 0) == 0xAD8A9F0B);
+    CHECK(ageWindow(19, NeedsKind::Usual, 0x20) == 0xAD8A9F0E && ageWindow(51, NeedsKind::Usual, 0) == 0xAD8A9F0F);
+    for (const std::int16_t flags : std::initializer_list<std::int16_t>{0x40, 0x1000, 0x2000}) {
+        CHECK(ageWindow(19, NeedsKind::Usual, flags) == 0xAD8A9F1A && ageWindow(51, NeedsKind::Usual, flags) == 0xAD8A9F1B);
+        CHECK(ageWindow(16, NeedsKind::Usual, flags) == 0xAD8A9F0D);
+    }
+    CHECK(ageWindow(51, NeedsKind::Servo, 0x40) == 0xAD8A9F1C);
+    CHECK(ageWindow(2, NeedsKind::PlantSim, 0) == 0xAD8A9F1D && ageWindow(8, NeedsKind::PlantSim, 0) == 0);
+    CHECK(ageWindow(19, NeedsKind::PlantSim, 0x40) == 0xAD8A9F1E && ageWindow(51, NeedsKind::PlantSim, 0) == 0xAD8A9F1F);
+}
+
 // The pet panel's age picture goes by species and age group, and its tooltip has its own texts for
 // puppies, kittens, adults and elders.
 void petAgeFollowsSpeciesAndStage() {
@@ -2356,10 +2388,10 @@ void cubicScaleIsTheGamesFilter() {
         }
     }
     const std::vector<std::uint8_t> expected{
-        36, 4, 216, 255, 131, 13, 193, 255, 186, 33, 211, 255, 56, 65, 199, 208, 135, 110, 206, 59,
-        69, 13, 186, 255, 169, 22, 218, 255, 155, 42, 192, 255, 74, 74, 215, 208, 169, 119, 192, 59,
-        103, 22, 219, 255, 194, 31, 188, 255, 86, 51, 218, 255, 104, 83, 188, 208, 207, 128, 219, 59,
-        143, 31, 189, 255, 164, 40, 221, 255, 58, 60, 186, 255, 152, 92, 225, 208, 164, 137, 178, 59};
+        46, 7, 221, 255, 139, 15, 186, 255, 189, 36, 221, 255, 63, 68, 185, 208, 143, 112, 222, 60,
+        80, 16, 192, 255, 179, 24, 216, 255, 135, 45, 191, 255, 81, 77, 218, 208, 180, 121, 186, 60,
+        116, 25, 202, 255, 191, 33, 200, 255, 72, 54, 210, 255, 120, 86, 195, 208, 205, 130, 215, 60,
+        152, 33, 216, 255, 155, 41, 207, 255, 56, 62, 194, 255, 162, 94, 217, 208, 148, 138, 180, 60};
     const auto out = ts2::content::cubicScaled(picture, 5, 4);
     CHECK(out.width == 5 && out.height == 4 && out.rgba == expected);
     // A flat picture stays flat.
@@ -2367,6 +2399,29 @@ void cubicScaleIsTheGamesFilter() {
     CHECK(flat.rgba.size() == 36 * 36 * 4 && std::all_of(flat.rgba.begin(), flat.rgba.end(), [](std::uint8_t v) { return v >= 199 && v <= 201; }));
     CHECK(ts2::content::cubicScaled(ts2::tga::Pixels{4, 4, {1}}, 2, 2).rgba.empty());  // broken: nothing
     CHECK(ts2::content::cubicScaled(picture, 0, 4).rgba.empty());
+}
+
+void thumbnailsFitTheirWindow() {
+    const auto red = [](std::uint32_t width, std::uint32_t height) {
+        ts2::tga::Pixels p{width, height, {}};
+        for (std::uint32_t i = 0; i < width * height; ++i) {
+            p.rgba.insert(p.rgba.end(), {200, 0, 0, 255});
+        }
+        return p;
+    };
+    const auto small = ts2::content::thumbnailFit(red(40, 43), 50, 50);
+    CHECK(small.width == 50 && small.height == 50);
+    const auto alpha = [&](std::uint32_t x, std::uint32_t y) { return small.rgba[(y * 50 + x) * 4 + 3]; };
+    CHECK(alpha(5, 3) == 255 && alpha(4, 3) == 0 && alpha(5, 2) == 0 && alpha(44, 45) == 255 && alpha(45, 45) == 0);
+    const auto wide = ts2::content::thumbnailFit(red(100, 20), 50, 50);
+    CHECK(wide.width == 50 && wide.height == 50 && wide.rgba[3] == 255 && wide.rgba[(49 * 50 + 49) * 4 + 3] == 255);
+    ts2::tga::Pixels clear{64, 64, {}};
+    for (std::uint32_t i = 0; i < 64 * 64; ++i) {
+        clear.rgba.insert(clear.rgba.end(), {255, 255, 255, 0});
+    }
+    const auto none = ts2::content::thumbnailFit(clear, 50, 50);
+    CHECK(none.rgba.size() == 50 * 50 * 4 && std::all_of(none.rgba.begin(), none.rgba.end(), [](std::uint8_t v) { return v == 0; }));
+    CHECK(ts2::content::thumbnailFit(ts2::tga::Pixels{60, 60, {1}}, 50, 50).rgba.empty());
 }
 
 // Thumbnail pictures are scaled by area (colour weighted by alpha) and cut to the thumbnail's
@@ -5076,6 +5131,8 @@ std::vector<Test> contentTests() {
         {"mood meter picks a column", moodMeterPicksAColumn},
         {"age bar follows the stage", ageBarFollowsTheStage},
         {"age tip follows the stage", ageTipFollowsTheStage},
+        {"lot bin goes by neighborhood type", lotBinGoesByNeighborhoodType},
+        {"age picture follows stage, kind and college", agePictureFollowsStageKindAndCollege},
         {"pet age follows species and stage", petAgeFollowsSpeciesAndStage},
         {"stepped bars fill as the game", steppedBarsFillAsTheGame},
         {"live panel texts as the game", livePanelTextsAsTheGame},
@@ -5090,6 +5147,7 @@ std::vector<Test> contentTests() {
         {"queue icons are laid out as the game", queueIconsAreLaidOutAsTheGame},
         {"portrait shadow is its blurred outline", portraitShadowIsItsBlurredOutline},
         {"cubic scale is the game's filter", cubicScaleIsTheGamesFilter},
+        {"thumbnails fit their window", thumbnailsFitTheirWindow},
         {"outside grid covers under floors and roofs", outsideGridCoversUnderFloorsAndRoofs},
         {"a deep pond reaches the storeys above it", aDeepPondReachesTheStoreysAboveIt},
         {"new save folder is filled as the game", newSaveFolderIsFilledAsTheGame},

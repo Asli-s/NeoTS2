@@ -2,6 +2,9 @@
 #include "test_support.hpp"
 #include "test_resources.hpp"
 
+#include "content/downloads.hpp"
+#include "content/install.hpp"
+#include "diag/log.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/dxt_mips.hpp"
 #include "formats/texture_float.hpp"
@@ -9,6 +12,7 @@
 #include "formats/propset.hpp"
 #include "formats/reference_list.hpp"
 #include "formats/str.hpp"
+#include "paths/languages.hpp"
 #include "scene/animation_library.hpp"
 #include "scene/age_data.hpp"
 #include "scene/assets.hpp"
@@ -24,6 +28,7 @@
 #include "scene/game_sort.hpp"
 #include "scene/imposters.hpp"
 #include "scene/model_detail.hpp"
+#include "scene/newborn_face_shape.hpp"
 #include "scene/beach_sea_bed.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/lot_scene.hpp"
@@ -32,20 +37,24 @@
 #include "scene/outfit_catalog.hpp"
 #include "scene/outfit_hair.hpp"
 #include "scene/outfit_properties.hpp"
+#include "scene/overlay_fit.hpp"
 #include "scene/lot_snow.hpp"
 #include "scene/roof_snow.hpp"
 #include "scene/season_look.hpp"
 #include "scene/pet_breeds.hpp"
+#include "scene/pet_parts.hpp"
 #include "scene/sim_heads.hpp"
 #include "scene/sims.hpp"
 #include "scene/lighter_mesh.hpp"
 #include "scene/tree_detail.hpp"
 #include "scene/tree_shape.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <filesystem>
 #include <limits>
+#include <map>
 #include <memory>
 #include <numbers>
 
@@ -942,6 +951,164 @@ void outfitsFallBackToDefaultParts() {
     std::filesystem::remove_all(root);
 }
 
+void theLanguagesTexturesWin() {
+    const auto root = testres::gameFolder("neots2-language-textures", {});
+    const auto base = root / "base/TSData/Res", pack = root / "ep7/TSData/Res";
+    const auto colour = [](const std::string& name, std::uint8_t red) {
+        return testres::Resource{testres::keyOf(testres::kTxtr, name + "_txtr"), testres::texture(name + "_txtr", 1, 1, {red, 0, 0, 255})};
+    };
+    testres::writeFile(pack / "Objects/objects.package", testres::package({}));
+    testres::writeFile(base / "Sims3D/Textures.package", testres::package({colour("sign", 10), colour("label", 10), colour("other", 10)}));
+    testres::writeFile(pack / "3D/Objects.package", testres::package({colour("sign", 20)}));
+    testres::writeFile(base / "Locale/French/Sims3D/Objects.package", testres::package({colour("sign", 30), colour("label", 30)}));
+    testres::writeFile(base / "Locale/French/Sims3D/Deep/unread.package", testres::package({colour("other", 40)}));
+    testres::writeFile(base / "Locale/French/3D/unread.package", testres::package({colour("other", 40)}));
+    testres::writeFile(base / "Locale/German/Sims3D/unread.package", testres::package({colour("other", 40)}));
+    testres::writeFile(pack / "Locale/French/3D/Objects.package", testres::package({colour("label", 50)}));
+    testres::writeFile(pack / "Locale/French/3D/broken.package", {'x'});
+    const auto reds = [&] {
+        ts2::scene::Assets assets(root);
+        std::vector<int> out;
+        for (const char* name : {"sign", "label", "other"}) {
+            const auto image = assets.texture(name);
+            out.push_back(image && !image->rgba.empty() ? image->rgba[0] : -1);
+        }
+        return out;
+    };
+    const std::uint8_t before = ts2::str::textLanguage();
+    ts2::str::setTextLanguage(1);
+    const auto english = reds();
+    ts2::str::setTextLanguage(3);
+    const auto french = reds();
+    ts2::str::setTextLanguage(before);
+    CHECK((english == std::vector<int>{20, 10, 10}));
+    CHECK((french == std::vector<int>{30, 50, 10}));
+    std::filesystem::remove_all(root);
+}
+
+void theLanguagesFacesAreRead() {
+    constexpr std::uint32_t kAgeData = 0xAC598EAC;
+    const auto root = testres::gameFolder("neots2-language-faces", {});
+    const auto res = root / "base/TSData/Res";
+    const auto face = [](std::uint32_t group, int age) {
+        const std::string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<cGZPropertySetString>\n"
+                                "  <AnyUint32 key=\"age\" type=\"0xeb61e4f7\">" + std::to_string(age) + "</AnyUint32>\n</cGZPropertySetString>\n";
+        return testres::Resource{{kAgeData, group, 1, 0}, std::vector<std::uint8_t>(xml.begin(), xml.end())};
+    };
+    testres::writeFile(res / "Catalog/Bins/globalcatbin.bundle.package", testres::package({face(0x7F000001, 4), face(0x7F000002, 4)}));
+    testres::writeFile(res / "Locale/Japanese/Bins/Japanese Bin.bundle.package", testres::package({face(0x7F000002, 8), face(0x7F000003, 8)}));
+    const auto ages = [&] {
+        std::map<std::uint32_t, std::uint32_t> out;
+        const auto bins = ts2::scene::readCatalogBins(ts2::scene::catalogBinPackages(ts2::content::findProducts(root)));
+        for (const auto& t : bins.templates) {
+            CHECK(out.emplace(t.ageData.group, t.age).second);
+        }
+        return out;
+    };
+    const std::uint8_t before = ts2::str::textLanguage();
+    ts2::str::setTextLanguage(1);
+    const auto english = ages();
+    ts2::str::setTextLanguage(ts2::paths::languageNamed("Japanese"));
+    const auto japanese = ages();
+    ts2::str::setTextLanguage(before);
+    CHECK((english == std::map<std::uint32_t, std::uint32_t>{{0x7F000001, 4}, {0x7F000002, 4}}));
+    CHECK((japanese == std::map<std::uint32_t, std::uint32_t>{{0x7F000001, 4}, {0x7F000002, 8}, {0x7F000003, 8}}));
+    std::filesystem::remove_all(root);
+}
+
+void aMissingTextureIsLoggedOnce() {
+    const auto named = [](const std::string& name, const char* texture, const char* enabled) {
+        return testres::Resource{testres::keyOf(testres::kTxmt, name + "_txmt"),
+                                 testres::material(name + "_txmt", "StandardMaterial",
+                                                   {{"stdMatBaseTextureName", texture}, {"stdMatBaseTextureEnabled", enabled}})};
+    };
+    const auto root = testres::gameFolder("neots2-missing-texture", {named("first", "neots2-lost", "true"), named("second", "neots2-Lost", "true"),
+                                                                     named("off", "neots2-unused", "false"), named("bare", "", "true")});
+    const auto logged = [](const std::string& text) {
+        const auto lines = ts2::diag::recentLines();
+        return std::count_if(lines.begin(), lines.end(), [&](const std::string& line) { return line.find(text) != std::string::npos; });
+    };
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        const auto unnamed = logged("texture  of material");
+        for (const char* name : {"first", "second", "off", "bare"}) {
+            CHECK(builder.material(name) >= 0);
+        }
+        CHECK(logged("texture neots2-lost of material first is missing") == 1);
+        CHECK(logged("material second") == 0 && logged("neots2-unused") == 0 && logged("texture  of material") == unnamed);
+    }
+    std::filesystem::remove_all(root);
+}
+
+void aNewbornsFaceNeedsNotEveryParentMesh() {
+    using namespace ts2::scene;
+    namespace ps = ts2::propset;
+    constexpr std::uint32_t kGzps = 0xEBCF3E27, kNeutral = 0x6C93B566, k3idr = 0xAC506764, kFaceInfo = 0x46414345, kGroup = 0x2C17B74A;
+    const std::vector<float> plain{0, 0, 0, 1, 0, 0, 0, 1, 0}, custom{0, 0, 5, 1, 0, 5, 0, 1, 5};
+    std::vector<testres::Resource> models, skins;
+    const auto face = [&](const std::string& name, const std::vector<float>& positions) {
+        for (const std::string& level : {std::string(), std::string("LOD15")}) {
+            const std::string stem = name + level + "_untagged";
+            models.push_back({testres::keyOf(testres::kGmdc, stem + "_gmdc"), testres::mesh(stem + "_gmdc", "face", positions, {0, 0, 1, 0, 0, 1}, {0, 1, 2})});
+            models.push_back({testres::keyOf(testres::kGmnd, stem + "_gmnd"), testres::geometryNode(stem + "_gmdc")});
+            models.push_back({testres::keyOf(testres::kShpe, stem + "_shpe"), testres::shape(stem + "_shpe", stem + "_gmnd", "face", "skin")});
+        }
+    };
+    face("plain", plain);
+    face("custom", custom);
+    const auto record = [&](std::uint32_t type, std::uint32_t instance, const std::string& model, const std::string& tone, std::uint32_t flags) {
+        std::vector<ps::Property> props{{ps::kUintType, "age", 0x3F, {}, {}},    {ps::kUintType, "gender", 3, {}, {}},
+                                        {ps::kUintType, "species", 1, {}, {}},   {ps::kUintType, "outfit", 2, {}, {}},
+                                        {ps::kUintType, "category", 0x80, {}, {}}, {ps::kUintType, "flags", flags, {}, {}},
+                                        {ps::kUintType, "shapekeyidx", 0, {}, {}}};
+        if (!tone.empty()) {
+            props.push_back({ps::kStringType, "skintone", 0, tone, {}});
+        }
+        skins.push_back({{type, kGroup, instance, 0}, ps::writeBinary(props)});
+        const std::vector<sg::Link> refs{testres::keyOf(testres::kShpe, model + "_untagged_shpe")};
+        skins.push_back({{k3idr, kGroup, instance, 0}, ts2::reflist::write(refs)});
+    };
+    const auto tone = [](char digit) { return std::string("0000000") + digit + "-0000-0000-0000-000000000000"; };
+    record(kGzps, 1, "custom", tone('9'), 0);
+    record(kGzps, 2, "plain", tone('2'), 8);
+    record(kGzps, 3, "plain", tone('4'), 8);
+    record(kNeutral, 4, "plain", "", 0);
+    skins.push_back({{kFaceInfo, kGroup, 1, 0}, std::vector<std::uint8_t>(12, 0)});
+    const auto root = testres::gameFolder("neots2-newborn-face-test", models);
+    testres::writeFile(root / "base" / "TSData" / "Res" / "Catalog" / "Skins" / "Skins.package", testres::package(skins));
+    {
+        Assets assets(root);
+        const auto partFor = [&](char digit) {
+            const auto part = baseFacePart(assets, 8, 2, tone(digit));
+            return part ? part->instance : 0u;
+        };
+        CHECK(partFor('9') == 1 && partFor('4') == 2 && partFor('7') == 2);
+
+        const auto made = madeFaceShape(assets, {}, "", tone('9'));
+        CHECK(made && made->meshes.size() == 24);
+        if (made) {
+            auto lacking = *made;
+            std::erase_if(lacking.meshes, [](const auto& m) { return m.age == 5; });
+            const auto shape = newbornFaceShape(assets, *made, lacking, {}, tone('9'));
+            CHECK(shape && shape->meshes.size() == 24 && shape->find(5, 0, 0) != nullptr && shape->find(5, 0, 0)->points.size() == 3);
+            const auto vertices = newbornFaceVertices(assets, *made, lacking, {}, tone('9'), 5, 0, false);
+            CHECK(vertices && vertices->positions == plain);
+            auto turned = *made;
+            for (auto& m : turned.meshes) {
+                m.points[1].offset = {0.5f, 0, 0};
+                std::swap(m.points[0], m.points[1]);
+            }
+            const auto shaped = shapedFaceVertices(assets, turned, tone('9'), 3, 0, false);
+            CHECK(shaped && shaped->positions == std::vector<float>({0, 0, 0, 1.5f, 0, 0, 0, 1, 0}));
+            for (auto& m : turned.meshes) m.points.pop_back();
+            const auto shorter = shapedFaceVertices(assets, turned, tone('9'), 3, 0, false);
+            CHECK(shorter && shorter->positions == std::vector<float>({0, 0, 0, 1.5f, 0, 0, 0, 1, 0}));
+        }
+    }
+    std::filesystem::remove_all(root);
+}
+
 // In its work outfit a Sim with no face there keeps its everyday face, not the one the bare skin
 // outfit has, and in any other outfit it takes the bare skin outfit's.
 void aWorkOutfitKeepsTheSimsOwnFace() {
@@ -981,6 +1148,65 @@ void aWorkOutfitKeepsTheSimsOwnFace() {
         };
         CHECK(faceIn(kWorkOutfit) == testres::keyOf(0xE519C933, "ownface_cres").instance);
         CHECK(faceIn(kFormal) == testres::keyOf(0xE519C933, "plainface_cres").instance);
+    }
+    std::filesystem::remove_all(root);
+}
+
+void petOverlaysComeInTheCoatsColour() {
+    namespace ps = ts2::propset;
+    namespace pet = ts2::scene::pet;
+    constexpr std::uint32_t kMeshOverlay = 0x0C1FE246, kTextureOverlay = 0x2C1FD8A1, k3idr = 0xAC506764, kGroup = 0x2C17B74A;
+    const auto number = [](const char* name, std::uint32_t value) { return ps::Property{ps::kUintType, name, value, {}, {}}; };
+    const auto text = [](const char* name, const std::string& value) { return ps::Property{ps::kStringType, name, 0, value, {}}; };
+    auto models = testres::squareModel("puff");
+    models.push_back({testres::keyOf(testres::kTxmt, "dyed_txmt"), testres::material("dyed_txmt", "StandardMaterial", {})});
+    std::vector<testres::Resource> skins;
+    const auto coat = [&](std::uint32_t instance, const std::string& family, std::uint32_t colour) {
+        skins.push_back({{kTextureOverlay, kGroup, instance, 0},
+                         ps::writeBinary({number("species", 2), text("family", family), number("coatcolor", colour)})});
+    };
+    const auto puff = [&](std::uint32_t instance, const std::string& family, std::optional<std::uint32_t> colour, std::uint32_t subtype) {
+        std::vector<ps::Property> props{number("age", 24),        number("gender", 3),      number("species", 2),      number("parts", 8),
+                                        number("subtype", subtype), text("family", family), number("shapekeyidx", 0), number("numoverrides", 1),
+                                        number("override0resourcekeyidx", 1), text("override0subset", "square")};
+        if (colour) {
+            props.push_back(number("coatcolor", *colour));
+        }
+        auto dyed = testres::keyOf(testres::kTxmt, "dyed_txmt");
+        dyed.group = 0x5F000000;
+        const std::vector<sg::Link> refs{testres::keyOf(testres::kShpe, "puff_shpe"), dyed};
+        skins.push_back({{kMeshOverlay, kGroup, instance, 0}, ps::writeBinary(props)});
+        skins.push_back({{k3idr, kGroup, instance, 0}, ts2::reflist::write(refs)});
+    };
+    coat(1, "red", 5);
+    coat(2, "own", 77);
+    puff(10, "coloured", 9, 0);
+    puff(11, "coloured", 3, 0);
+    puff(12, "coloured", 5, 0);
+    puff(13, "mixed", std::nullopt, 5);
+    puff(14, "mixed", 5, 5);
+    const auto root = testres::gameFolder("neots2-pet-overlay-test", models);
+    testres::writeFile(root / "base" / "TSData" / "Res" / "Catalog" / "Skins" / "Skins.package", testres::package(skins));
+    {
+        ts2::scene::Assets assets(root);
+        const auto worn = [&](const std::string& family, const std::string& coatFamily) {
+            const auto found = pet::loadOverlays(assets, {{"numpbd", "1"}, {"pbd0", family}, {"coattex0", coatFamily}}, {8, 1, 2});
+            return found.size() == 1 ? found[0].record.instance : 0u;
+        };
+        CHECK(worn("coloured", "red") == 12 && worn("coloured", "own") == 11 && worn("coloured", "") == 11);
+        CHECK(worn("mixed", "red") == 14 && worn("mixed", "own") == 13 && worn("mixed", "") == 13);
+        const auto found = pet::loadOverlays(assets, {{"numpbd", "1"}, {"pbd0", "coloured"}, {"numpacc", "1"}, {"pacc0", "mixed"}}, {8, 1, 2});
+        CHECK(found.size() == 2);
+        if (found.size() == 2) {
+            CHECK(found[0].takesNormals && !found[1].takesNormals && found[0].mask.empty());
+            CHECK(!found[0].mesh.empty() && found[0].mesh[0].material == "dyed");
+        }
+        auto dyed = testres::keyOf(testres::kTxmt, "dyed_txmt");
+        dyed.group = 0x5F000000;
+        CHECK(ts2::scene::overrideMaterial(assets, {kMeshOverlay, kGroup, 10, 0}, dyed).has_value());
+        CHECK(!ts2::scene::overrideMaterial(assets, {0xEBCF3E27, kGroup, 10, 0}, dyed).has_value());
+        std::string problem;
+        CHECK(ts2::scene::meshOverlayCatalog(assets, {kMeshOverlay, kGroup, 10, 0}, problem).has_value());
     }
     std::filesystem::remove_all(root);
 }
@@ -1174,6 +1400,74 @@ void outfitsWearTheirVersionOfAPickedHair() {
     wearHairs(data, catalog, gone, brown);
     CHECK(data.lists.at((0x200 << 16) | 1).front().instance == 99);
     CHECK(isStockHairTone(brown) && !isStockHairTone(custom) && !isStockHairTone("00000006-0000-0000-0000-000000000000"));
+}
+
+void downloadedHairColoursColourTheFaceByTheirProxy() {
+    using namespace ts2::scene;
+    const std::string black = "00000001-0000-0000-0000-000000000000", blond = "00000003-0000-0000-0000-000000000000",
+                      grey = "00000005-0000-0000-0000-000000000000", dyed = "00000006-0000-0000-0000-000000000000",
+                      download = "6baf064a-85ad-4e37-8d81-a987e9f8da46", noProxy = "7baf064a-85ad-4e37-8d81-a987e9f8da46";
+    const auto tone = [](std::uint32_t instance, std::map<std::string, std::string> p) { return catalogPart({0x8C1580B5, 1, instance, 0}, p); };
+    OutfitCatalog catalog;
+    catalog.hairTones = {tone(1, {{"family", black}}), tone(2, {{"family", blond}}), tone(3, {{"family", download}, {"proxy", blond}}),
+                         tone(4, {{"family", noProxy}})};
+    const auto& tones = catalog.hairTones;
+    CHECK(facialHairTone(tones, black, kAdultAge) == black && facialHairTone(tones, dyed, kTeenAge) == dyed);
+    CHECK(facialHairTone(tones, download, kAdultAge) == blond && facialHairTone(tones, download, kBabyAge) == blond);
+    CHECK(facialHairTone(tones, noProxy, kAdultAge) == noProxy && facialHairTone(tones, "", kAdultAge).empty());
+    CHECK(facialHairTone(tones, download, kElderAge) == grey && facialHairTone(tones, black, kElderAge) == grey);
+
+    CHECK(isCustomHair(tones, download, kAdultAge) && !isCustomHair(tones, noProxy, kAdultAge) && !isCustomHair(tones, blond, kAdultAge));
+    CHECK(!isCustomHair(tones, grey, kAdultAge) && !isCustomHair(tones, grey, kElderAge) && isCustomHair(tones, blond, kElderAge));
+    CHECK(isCustomHair(tones, dyed, kAdultAge) && isDyedHair(dyed) && !isDyedHair(download));
+    CHECK(!isCustomHair(tones, "", kAdultAge) && !isCustomHair(tones, catalogGuid(""), kElderAge));
+
+    const auto brow = [](std::uint32_t instance, const char* family, const std::string& hairTone) {
+        return catalogPart({0x2C1FD8A1, 1, instance, 0}, {{"age", "8"}, {"gender", "3"}, {"subtype", "1"}, {"family", family}, {"hairtone", hairTone}});
+    };
+    catalog.faceOverlays = {brow(1, "aa", black), brow(2, "aa", blond), brow(3, "bb", black), brow(4, "bb", download)};
+    const auto worn = [&](const std::string& hairTone) {
+        const auto keys = faceOverlayKeys(catalog, {"aa", "bb"}, kAdultAge, 1, 1, {"", hairTone});
+        return keys.size() == 2 ? std::pair(keys[0].instance, keys[1].instance) : std::pair(0u, 0u);
+    };
+    CHECK(worn(black) == std::pair(1u, 3u) && worn(blond) == std::pair(2u, 3u));
+    CHECK(worn(download) == std::pair(2u, 4u) && worn(noProxy) == std::pair(1u, 3u));
+}
+
+void overlaysSuitTheSkinTone() {
+    using namespace ts2::scene;
+    const std::string light = "00000001-0000-0000-0000-000000000000", dark = "00000003-0000-0000-0000-000000000000",
+                      black = "00000001-0000-0000-0000-000000000000", red = "00000004-0000-0000-0000-000000000000";
+    const auto overlay = [](std::uint32_t instance, const char* family, const std::string& skin, const std::string& hair) {
+        return catalogPart({0x2C1FD8A1, 1, instance, 0}, {{"age", "8"}, {"gender", "3"}, {"family", family}, {"skintone", skin}, {"hairtone", hair}});
+    };
+    OutfitCatalog catalog;
+    catalog.faceOverlays = {overlay(1, "aa", light, ""), overlay(2, "aa", dark, ""), overlay(3, "bb", light, ""),
+                            overlay(4, "cc", light, black), overlay(5, "cc", dark, black), overlay(6, "dd", "", "")};
+    const auto worn = [&](const std::string& skin) {
+        std::vector<std::uint32_t> found;
+        for (const auto& key : faceOverlayKeys(catalog, {"aa", "bb", "cc", "dd"}, kAdultAge, 1, 1, {skin, red})) {
+            found.push_back(key.instance);
+        }
+        return found;
+    };
+    CHECK((worn(light) == std::vector<std::uint32_t>{1, 3, 4, 6}));
+    CHECK((worn(dark) == std::vector<std::uint32_t>{2, 5, 6}));
+    CHECK((worn("") == std::vector<std::uint32_t>{1, 3, 4, 6}));
+
+    std::vector<const CatalogPart*> binned;
+    for (const auto& part : catalog.faceOverlays) {
+        binned.push_back(&part);
+    }
+    OverlayQuery query;
+    query.age = kAdultAge;
+    query.gender = 1;
+    CHECK(builderOverlays(binned, query).size() == 6);
+    query.skinTone = dark;
+    const auto offered = builderOverlays(binned, query);
+    CHECK(offered.size() == 3 && offered[0]->key.instance == 2 && offered[1]->key.instance == 5 && offered[2]->key.instance == 6);
+    query.hairTone = red;
+    CHECK(builderOverlays(binned, query).size() == 2);
 }
 
 // Old everyday hairs and one-gender faces are worn with outerwear too, as the game reads them.
@@ -1581,6 +1875,12 @@ void createSimCollectionsListWhatTheyHold() {
     const std::string player = "0000aaaa-0000-0000-0000-000000000001", nobody = "00000000-0000-0000-0000-000000000000";
     CHECK(ageDataProduct({{"creatorid", player}, {"product", "7"}}) == 0u && ageDataProduct({{"creatorid", player}, {"age", "8"}}) == 0u);
     CHECK(ageDataProduct({{"creatorid", nobody}, {"product", "7"}}) == 7u && !ageDataProduct({{"creatorid", nobody}, {"age", "8"}}));
+    SimTemplate head;
+    CHECK(markedProduct(head) == 0xFFFF);
+    head.downloaded = true;
+    CHECK(markedProduct(head) == 0);
+    head.product = 7;
+    CHECK(markedProduct(head) == 7);
     const std::string tone = "00000001-0000-0000-0000-000000000000";
     const auto every = collectionTemplates(bins, only(kGameSimKind), 8, 2, nullptr);
     CHECK(every.size() == 2 && every[0].ageData.group == 8);
@@ -2147,6 +2447,20 @@ void neighborOutfitsAreChecked() {
     elder.properties = {{"age", "16"}, {"gender", "1"}, {"species", "1"}, {"haircolor", "00000009-0000-0000-0000-000000000000"}};
     checkNeighborOutfits(elder, catalog, random, nullptr);
     CHECK(elder.properties["haircolor"] == "00000005-0000-0000-0000-000000000000");
+
+    catalog.parts.push_back(piece(9, 0x04, 0x01, 1, 0x01));
+    catalog.parts.push_back(piece(10, 0x08, 0x08, 1, 0x01));
+    sim.lists[0x01 << 16 | 0x04] = {key(9), key(2)};
+    sim.lists[0x08 << 16 | 0x08] = {key(10)};
+    checkNeighborOutfits(sim, catalog, random, nullptr);
+    CHECK((list(0x01, 0x04) == std::vector{key(9), key(2)}) && (list(0x08, 0x08) == std::vector{key(10)}));
+    const auto withoutPiece9 = [](const std::vector<ts2::scenegraph::Link>& pieces) {
+        return std::none_of(pieces.begin(), pieces.end(), [](const auto& l) { return l.instance == 9; });
+    };
+    checkNeighborOutfits(sim, catalog, random, nullptr, nullptr, withoutPiece9);
+    CHECK((list(0x01, 0x04) == std::vector{key(2)}) && (list(0x01, 0x10) == std::vector{key(3)}) && (list(0x08, 0x08) == std::vector{key(10)}));
+    checkNeighborOutfits(sim, catalog, random, nullptr, nullptr, [](const auto&) { return false; });
+    CHECK((list(0x01, 0x04) == std::vector{key(2)}) && (list(0x08, 0x08) == std::vector{key(8)}));
 }
 
 // Plan Outfit's rack holds the household wardrobe's pieces that fit the Sim and the category, by
@@ -4147,6 +4461,8 @@ std::vector<Test> assetTests() {
         {"sims wear the last hair, top, bottom and body", simsWearTheLastHairTopBottomAndBody},
         {"catalog queries match as the game's", catalogQueriesMatchAsTheGames},
         {"outfits wear their version of a picked hair", outfitsWearTheirVersionOfAPickedHair},
+        {"downloaded hair colours colour the face by their proxy", downloadedHairColoursColourTheFaceByTheirProxy},
+        {"overlays suit the skin tone", overlaysSuitTheSkinTone},
         {"old everyday hairs and faces fit outerwear", oldEverydayHairsAndFacesFitOuterwear},
         {"first version parts know no young adults", firstVersionPartsKnowNoYoungAdults},
         {"part products come from their copies", partProductsComeFromTheirCopies},
@@ -4209,7 +4525,14 @@ std::vector<Test> assetTests() {
         {"neon greens get softer", neonGreensGetSofter},
         {"pines take the fir's boughs", pinesTakeTheFirsBoughs},
         {"carts need something to go with", cartsNeedSomethingToGoWith},
+        {"pet overlays come in the coat's colour", petOverlaysComeInTheCoatsColour},
         {"small meshes take fewer triangles", smallMeshesTakeFewerTriangles},
         {"the ground storey has no floor sides", theGroundStoreyHasNoFloorSides},
+        {"effects play at a model's shape too", effectsPlayAtAModelsShapeToo},
+        {"effect cubes follow their decorations", effectCubesFollowTheirDecorations},
+        {"a newborn's face needs not every parent mesh", aNewbornsFaceNeedsNotEveryParentMesh},
+        {"the language's textures win", theLanguagesTexturesWin},
+        {"the language's faces are read", theLanguagesFacesAreRead},
+        {"a missing texture is logged once", aMissingTextureIsLoggedOnce},
     };
 }

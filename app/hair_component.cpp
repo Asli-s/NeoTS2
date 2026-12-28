@@ -30,7 +30,6 @@ constexpr std::uint32_t kPerOutfit = 0x921BFDB2, kForAllOutfits = 0x921BFDB1;
 constexpr std::uint32_t kImages = 0x499DB772, kSwatchMask = 0xCA200870, kSwatchColour = 0x1;
 constexpr std::pair<std::uint32_t, std::uint32_t> kSwatchColours[] = {
     {0x8800, 0xCA2A0015}, {0x8801, 0xCA2A0010}, {0x8802, 0xCA2A0000}, {0x8803, 0xCA2A0005}, {kGreySwatch, 0xCA2A0017}};
-constexpr const char* kOtherTone = "00000006-0000-0000-0000-000000000000";
 constexpr std::uint32_t kMirrorItem = 0x8C159283, kItemPicture = 0x6, kItemButton = 0x5;
 constexpr std::uint32_t kItemShape = 0xCF090965, kCasItem = 0xCB980E53, kCasShape = 0xCA200705;
 
@@ -54,6 +53,7 @@ void HairComponent::attach(ts2::ui::Screen& screen, int root, std::optional<std:
     }
     itemScript_ = tableNumber(constants, "kHairTemplateScript", kMirrorItem);
     greyShown_ = std::ranges::find(constants, "kShowGrayHairTab=true") != constants.end() && screen.find(component_, kGreySwatch) >= 0;
+    dyedShown_ = std::ranges::find(constants, "kShowDyedHairStyles=true") != constants.end();
     const auto mask = screen.data().image(kImages, kSwatchMask);
     if (!mask) {
         return;
@@ -80,7 +80,7 @@ void HairComponent::clear() {
     slots_ = {};
     allOutfits_ = true;
     outfit_ = JewelryPage::kOutfits[0];
-    customShown_ = greyShown_ = false;
+    customShown_ = greyShown_ = dyedShown_ = false;
     pictures_.clear();
 }
 
@@ -109,7 +109,11 @@ const std::optional<ts2::scenegraph::Link>& HairComponent::openSlot() const {
 }
 
 std::vector<ts2::scenegraph::Link> HairComponent::customHairs() const {
-    return source_.hairsOf ? source_.hairsOf(source_.elder ? "" : kOtherTone, true, outfit_) : std::vector<ts2::scenegraph::Link>{};
+    auto hairs = source_.hairsOf ? source_.hairsOf({}, true, outfit_) : std::vector<ts2::scenegraph::Link>{};
+    if (!dyedShown_ && source_.toneOf) {
+        std::erase_if(hairs, [&](const auto& hair) { return ts2::scene::isDyedHair(source_.toneOf(hair)); });
+    }
+    return hairs;
 }
 
 void HairComponent::listHairs() {

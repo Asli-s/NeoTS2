@@ -46,8 +46,7 @@ public:
     bool setFaceOverlays(std::vector<std::string> families);
     // `overlays` wear the eye colour in the old colour's place.
     bool setEyeColour(const std::string& family, std::vector<std::string> overlays);
-    // The hair tone its eyebrows and facial hair show: grey for an elder.
-    std::string faceHairTone() const;
+    std::string faceHairTone(const OutfitCatalog& catalog) const;
 
     // Its names as typed. `last` is a student's own, and empty in a family.
     const std::string& firstName() const { return firstName_; }

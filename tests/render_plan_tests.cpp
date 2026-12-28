@@ -971,6 +971,45 @@ void deepSnowOpensByCursor() {
     CHECK((parts() == std::array<float, 3>{0, 0, 0}));
 }
 
+void objectsKeepTheirBumpsAtLowMaterialDetail() {
+    scene::Scene s;
+    scene::Material standard, sim;
+    standard.normalMap = 0;
+    sim.normalMap = 0;
+    sim.simLighting = true;
+    s.materials = {standard, sim};
+    s.meshes = {quad(0), quad(1)};
+    for (auto& mesh : s.meshes) {
+        mesh.primitives[0].tangents = {1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0};
+        mesh.primitives[0].uvs = {0, 0, 1, 0, 1, 1, 0, 1};
+    }
+    s.instances = {at(0, 0, 0, 0), at(1, 1, 0, 0), at(0, 2, 0, 0)};
+    s.instances[0].part = scene::Part::Object;
+    s.instances[1].part = scene::Part::Object;
+    s.instances[2].part = scene::Part::Wall;
+    StateOnly r;
+    r.images = 1;
+    r.load(s);
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    std::vector<Draw> draws, layers, blended;
+    FramePlan::collectDraws(r, r, f, draws, layers, blended);
+    CHECK(draws.size() == 3);
+    const auto bumps = [&] {
+        std::array<float, 3> out{};
+        for (const Draw& d : draws) {
+            out[static_cast<std::size_t>(d.instance->transform.m[3])] = FramePlan::uniformsFor(r, r, f, d, 0).fragment.normalMapped;
+        }
+        return out;
+    };
+    CHECK((bumps() == std::array<float, 3>{1, 1, 1}));
+    r.setMaterialDetailBumps(false);
+    CHECK((bumps() == std::array<float, 3>{1, 0, 0}));
+    r.setMaterialDetailBumps(true);
+    r.setBumpMapping(false);
+    CHECK((bumps() == std::array<float, 3>{0, 0, 0}));
+}
+
 // Snow glints only with the option on and a light to catch, and hail never does.
 void snowShimmers() {
     using Kind = scene::SnowCover::Kind;
@@ -1517,5 +1556,6 @@ std::vector<Test> renderPlanTests() {
         {"Packed meshes share their buffers", packedMeshesAreLaidOutInTheSharedBuffers},
         {"Linux's graphics cards are read from their folders", systemCardsAreReadFromTheirFolders},
         {"film grain is even and mild", filmGrainIsEvenAndMild},
+        {"objects keep their bumps at low Material Detail", objectsKeepTheirBumpsAtLowMaterialDetail},
     };
 }

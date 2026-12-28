@@ -70,9 +70,11 @@ struct Overlay {
     std::uint32_t parts = 0;
     Part mesh;
     MeshSource source;
+    Part mask;
+    bool takesNormals = false;  // collars keep their own
 };
 // The overlays of every listed family, each made for parts the pet has and in the colour of its coat's
-// first layer where the family comes in colours. At low detail only the ones whose shape lists a low mesh.
+// first layer, else its lowest. At low detail only the ones whose shape lists a low mesh.
 std::vector<Overlay> loadOverlays(Assets& assets, const std::map<std::string, std::string>& ageData, const Wearer& wearer,
                                   Detail detail = Detail::Full);
 

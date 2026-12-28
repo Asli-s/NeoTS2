@@ -886,8 +886,9 @@ DrawUniforms FramePlan::uniformsFor(const RendererState& s, const ResourceQuery&
     const bool roofEdge = d.instance->part == scene::Part::Roof && m && !m->roofLight && !m->unlit && s.objectLighting_;
     // As the game's standard and Sim materials: on lit surfaces with tangents, the first lights per
     // pixel, through the normal map. Sims' even without one.
-    const int normalMap = s.bumpMapping_ && d.primitive->tangents && m && m->normalMap >= 0 && q.hasImage(m->normalMap) ? m->normalMap : -1;
-    const bool bumped = s.bumpMapping_ && d.primitive->tangents && m && !m->unlit && (normalMap >= 0 || m->simLighting);
+    const bool bumps = bumpsShown(s, d);
+    const int normalMap = bumps && d.primitive->tangents && m && m->normalMap >= 0 && q.hasImage(m->normalMap) ? m->normalMap : -1;
+    const bool bumped = bumps && d.primitive->tangents && m && !m->unlit && (normalMap >= 0 || m->simLighting);
     if (roof || roofEdge || (d.instance->litOutdoors && s.objectLighting_)) {
         lighting = &*s.objectLighting_;
     }
@@ -902,6 +903,13 @@ DrawUniforms FramePlan::uniformsFor(const RendererState& s, const ResourceQuery&
     }
     setMaterial(s, q, u, f, d, blend, normalMap, lighting);
     return u;
+}
+
+bool FramePlan::bumpsShown(const RendererState& s, const Draw& d) {
+    const scene::Part part = d.instance->part;
+    const bool floorOrWall = part == scene::Part::Floor || part == scene::Part::Wall || part == scene::Part::WallHub;
+    const bool byDetail = floorOrWall || (d.material && d.material->simLighting);
+    return s.bumpMapping_ && (!byDetail || s.materialDetailBumps_);
 }
 
 bool FramePlan::sunShades(const RendererState& s, const Draw& d) {
@@ -1117,8 +1125,8 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
         }
         // A floor's or wall's normal map, against its light map's incidence map. A rug's isn't used.
         const int k = d.instance->object == 0 ? d.instance->incidenceMap : -1;
-        if (s.bumpMapping_ && s.floorAndWallNormalMapping_ && m && m->normalMap >= 0 && q.hasImage(m->normalMap) && k >= 0 && q.hasImage(k) &&
-            !d.instance->lightMapMultiply) {
+        const bool surfaceBumps = s.bumpMapping_ && s.materialDetailBumps_ && s.floorAndWallNormalMapping_;
+        if (surfaceBumps && m && m->normalMap >= 0 && q.hasImage(m->normalMap) && k >= 0 && q.hasImage(k) && !d.instance->lightMapMultiply) {
             normalMap = m->normalMap;
             incidence = {TextureRef::Kind::Image, k};
             fu.lightMap[3] = 1;

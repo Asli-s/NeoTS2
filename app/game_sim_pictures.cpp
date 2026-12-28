@@ -29,8 +29,6 @@ namespace app {
 
 namespace {
 
-constexpr std::size_t kLifeStage = 0x3A, kAgeDaysLeft = 0x5B;  // person data
-
 // The game's cache of Create-A-Sim pictures. New ones are written once, as the dialog closes.
 class CasPictureCache {
 public:
@@ -105,8 +103,8 @@ void Game::updateChangeAppearance() {
         const auto offered = lotLife_->appearanceHairs(world.changeAppearanceAsked()->asker);
         auto shared = std::make_shared<const LotLife::AppearanceHairs>(offered);
         app::ChangeAppearanceDialog::HairSource source;
-        source.hairsOf = [this, shared](const std::string& tone, bool onlyTone, std::uint32_t category) {
-            return lotLife_->appearanceHairs(*shared, tone, onlyTone, category);
+        source.hairsOf = [this, shared](const std::string& tone, bool custom, std::uint32_t category) {
+            return lotLife_->appearanceHairs(*shared, tone, custom, category);
         };
         source.product = [this](const auto& hair) { return lotLife_->pieceMark(hair); };
         source.pictureOf = [this, age = offered.age, gender = offered.gender](const auto& hair) { return drawHairPicture(age, gender, hair); };
@@ -123,7 +121,7 @@ void Game::updateChangeAppearance() {
         };
         app::OverlayRows::Source overlays = overlaySource(shared);
         changeAppearance_.setOverlays(screen_, std::move(overlays), lotLife_->appearanceWornOverlays(offered),
-                                      LotLife::facialHairTone(offered), elder);
+                                      lotLife_->facialHairTone(offered), elder);
         changeAppearance_.setJewelry(jewelrySource(shared), ts2::scene::jewelryLists(offered.data));
         changeAppearance_.setHairs(screen_, offered.tone, offered.slots, std::move(source));
         changeAppearance_.setTabs(screen_, lotLife_->appearanceTabs(offered));
@@ -685,8 +683,7 @@ void Game::closeChangeAppearance() {
     changeAppearance_.close(screen_);
 }
 
-// The household's thumbnails, drawn anew. The oldest come first: by life stage, then fewest days
-// left, then neighbor id. One that can't be drawn keeps its saved portrait.
+// One that can't be drawn keeps its saved portrait.
 void Game::drawHousehold(std::uint64_t now) {
     householdShown_ = true;
     householdDrawn_ = lotLife_->selectableSims();
@@ -701,13 +698,9 @@ void Game::drawHousehold(std::uint64_t now) {
         const bool branch = pet || (person(kSelectionFlags) & 8) != 0 || (person(kRoommateFlags) & 0x800) != 0;
         members.push_back({id, portrait ? std::move(portrait) : lotLife_->portrait(id), branch, pet});
     }
-    const auto age = [&](std::int16_t sim) {
-        const auto data = lotLife_->personData(sim);
-        const int stage = data.size() > kLifeStage ? data[kLifeStage] : 0;
-        const int daysLeft = data.size() > kAgeDaysLeft ? data[kAgeDaysLeft] : 0;
-        return std::tuple(-stage, daysLeft, lotLife_->neighborId(sim));
-    };
-    std::stable_sort(members.begin(), members.end(), [&](const auto& a, const auto& b) { return age(a.sim) < age(b.sim); });
+    const auto order = ts2::sim::selectionOrder(lotLife_->simulation().world(), lotLife_->simulation().code());
+    const auto place = [&](std::int16_t sim) { return std::ranges::find(order, sim) - order.begin(); };
+    std::stable_sort(members.begin(), members.end(), [&](const auto& a, const auto& b) { return place(a.sim) < place(b.sim); });
     renderer_.show(lotShown());
     lotUi_.showHousehold(std::move(members));
     ts2::diag::step("household portraits drawn");

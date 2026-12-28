@@ -58,8 +58,8 @@ void Game::updateBusinessOutfit() {
     constexpr std::uint32_t kSeasons = 0x80;
     source.clothes.seasons = (installedPacks_ & kSeasons) != 0;
     source.clothes.deletable = [this](const auto& piece) { return lotLife_->downloadedPart(piece); };
-    source.hairs.hairsOf = [this, sim](const std::string& tone, bool onlyTone, std::uint32_t category) {
-        return lotLife_->appearanceHairs(*sim, tone, onlyTone, category);
+    source.hairs.hairsOf = [this, sim](const std::string& tone, bool custom, std::uint32_t category) {
+        return lotLife_->appearanceHairs(*sim, tone, custom, category);
     };
     source.hairs.pictureOf = [this, sim](const auto& hair) { return drawHairPicture(sim->age, sim->gender, hair); };
     source.hairs.product = source.clothes.product;

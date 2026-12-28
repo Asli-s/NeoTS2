@@ -213,6 +213,30 @@ AgeTip ageTip(std::int16_t lifeStage, bool plantSim, std::int16_t ageDuration, s
 
 int petAgeGroup(std::int16_t lifeStage) { return lifeStage <= 18 ? 0 : lifeStage <= 50 ? 1 : 2; }
 
+namespace {
+constexpr std::uint32_t kAdultCollegeAge = 0xAD8A9F1A, kElderCollegeAge = 0xAD8A9F1B;
+} // namespace
+
+std::uint32_t ageWindow(std::int16_t lifeStage, NeedsKind kind, std::int16_t collegeFlags) {
+    constexpr std::int16_t kGraduated = 0x40, kDroppedOut = 0x1000, kExpelled = 0x2000;
+    // Toddler, child, teen, adult and elder.
+    constexpr std::uint32_t kUsual[] = {0xAD8A9F0B, 0xAD8A9F0C, 0xAD8A9F0D, 0xAD8A9F0E, 0xAD8A9F0F};
+    constexpr std::uint32_t kCollege[] = {0xAD8A9F0B, 0xAD8A9F0C, 0xAD8A9F0D, kAdultCollegeAge, kElderCollegeAge};
+    constexpr std::uint32_t kPlantSim[] = {0xAD8A9F1D, 0, 0, 0xAD8A9F1E, 0xAD8A9F1F};
+    constexpr std::uint32_t kServo = 0xAD8A9F1C;
+    if (kind == NeedsKind::Servo) {
+        return kServo;
+    }
+    const int stage = ageStage(lifeStage);
+    if (stage < 0) {
+        return 0;
+    }
+    const bool college = (collegeFlags & (kGraduated | kDroppedOut | kExpelled)) != 0;
+    return (kind == NeedsKind::PlantSim ? kPlantSim : college ? kCollege : kUsual)[stage];
+}
+
+bool isCollegeAgeWindow(std::uint32_t window) { return window == kAdultCollegeAge || window == kElderCollegeAge; }
+
 std::uint32_t petAgeWindow(std::int16_t species, std::int16_t lifeStage) {
     constexpr std::uint32_t kDogs[] = {0xBD8A9F0B, 0xBD8A9F0E, 0xBD8A9F0F}, kCats[] = {0xAD8A9F0B, 0xAD8A9F0E, 0xAD8A9F0F};
     const auto group = static_cast<std::size_t>(petAgeGroup(lifeStage));
@@ -373,48 +397,67 @@ tga::Pixels portraitSilhouette(const tga::Pixels& portrait) {
 
 namespace {
 
-double catmullRom(double x) {
+float catmullRom(float x) {
     x = std::abs(x);
     if (x < 1) {
-        return (1.5 * x - 2.5) * x * x + 1;
+        return (1.5f * x - 2.5f) * x * x + 1;
     }
     if (x < 2) {
-        return ((-0.5 * x + 2.5) * x - 4) * x + 2;
+        return ((-0.5f * x + 2.5f) * x - 4) * x + 2;
     }
     return 0;
 }
 
-// One output pixel's taps: the first source pixel and the weights, 1 << 14 in all.
-struct CubicTaps {
-    int first = 0;
+constexpr int kCubicPhases = 16;
+constexpr std::int32_t kCubicWeightSum = 1 << 14;
+
+// In 1/65536 of a source pixel. Each sixteenth of one has its own weights.
+struct CubicAxis {
+    int taps = 0;
+    std::int32_t step = 0, start = 0;
     std::vector<std::int32_t> weights;
 };
 
-std::vector<CubicTaps> cubicTaps(std::uint32_t from, std::uint32_t to) {
-    const double factor = static_cast<double>(from) / to, stretch = std::max(1.0, factor);
-    int count = static_cast<int>(std::lround(4 * stretch));
-    count += count & 1;
-    std::vector<CubicTaps> out(to);
-    for (std::uint32_t i = 0; i < to; ++i) {
-        const double centre = (i + 0.5) * factor - 0.5;
-        double base = std::floor(centre);
-        double phase = std::round((centre - base) * 16) / 16;
-        if (phase >= 1) {
-            base += 1;
-            phase -= 1;
-        }
-        out[i].first = static_cast<int>(base) - count / 2 + 1;
-        std::vector<double> w(static_cast<std::size_t>(count));
-        double sum = 0;
-        for (int k = 0; k < count; ++k) {
-            w[static_cast<std::size_t>(k)] = catmullRom((out[i].first + k - (base + phase)) / stretch);
-            sum += w[static_cast<std::size_t>(k)];
-        }
-        for (const double v : w) {
-            out[i].weights.push_back(static_cast<std::int32_t>(std::lround(v / sum * 16384)));
-        }
+// The game adds what the whole weights miss with the wrong sign. Kept, since its thumbnails show it.
+void addCubicWeights(const std::vector<float>& exact, std::vector<std::int32_t>& weights) {
+    const std::size_t first = weights.size();
+    std::int32_t rest = -kCubicWeightSum;
+    for (const float w : exact) {
+        weights.push_back(static_cast<std::int32_t>(w));
+        rest += weights.back();
     }
-    return out;
+    auto left = static_cast<std::int32_t>(exact.size());
+    for (std::size_t i = first; i < weights.size(); ++i, --left) {
+        const std::int32_t share = rest < 0 ? (rest - left + 1) / left : (rest + left - 1) / left;
+        weights[i] += share;
+        rest -= share;
+    }
+}
+
+// Sides over kMaxPortraitSide could overflow.
+CubicAxis cubicAxis(std::uint32_t from, std::uint32_t to) {
+    const float factor = static_cast<float>(from) / static_cast<float>(to), stretch = std::max(1.0f, factor);
+    CubicAxis axis;
+    axis.taps = (static_cast<int>(std::ceil(4 * stretch)) + 1) & ~1;
+    axis.step = static_cast<std::int32_t>(factor * 65536.0f);
+    axis.start = (axis.step >> 1) - ((axis.taps >> 1) << 16) + 0x8000;
+    const float apart = 1.0f / stretch;
+    float offset = -(static_cast<float>(axis.taps / 2 - 1) * apart);
+    std::vector<float> exact(static_cast<std::size_t>(axis.taps));
+    for (int phase = 0; phase < kCubicPhases; ++phase, offset -= apart / kCubicPhases) {
+        float x = offset, sum = 0;
+        for (float& w : exact) {
+            w = catmullRom(x);
+            sum += w;
+            x += apart;
+        }
+        const float whole = static_cast<float>(kCubicWeightSum) / sum;
+        for (float& w : exact) {
+            w *= whole;
+        }
+        addCubicWeights(exact, axis.weights);
+    }
+    return axis;
 }
 
 } // namespace
@@ -425,19 +468,25 @@ tga::Pixels cubicScaled(const tga::Pixels& picture, std::uint32_t width, std::ui
         picture.rgba.size() < std::size_t{picture.width} * picture.height * 4) {
         return {};
     }
-    const auto across = cubicTaps(picture.width, width), down = cubicTaps(picture.height, height);
-    auto filter = [](const CubicTaps& taps, int last, auto&& value) {
+    const CubicAxis across = cubicAxis(picture.width, width);
+    CubicAxis down = cubicAxis(picture.height, height);
+    // The game centres the rows by the tap count across.
+    down.start = (down.step >> 1) - ((across.taps >> 1) << 16) + 0x8000;
+    auto filter = [](const CubicAxis& axis, std::uint32_t pixel, int last, auto&& value) {
+        const std::int32_t at = axis.start + static_cast<std::int32_t>(pixel) * axis.step;
+        const std::int32_t first = at >> 16;
+        const std::int32_t* weights = axis.weights.data() + ((at >> 12) & (kCubicPhases - 1)) * axis.taps;
         std::int64_t sum = 0;
-        for (std::size_t k = 0; k < taps.weights.size(); ++k) {
-            sum += std::int64_t{value(std::clamp(taps.first + static_cast<int>(k), 0, last))} * taps.weights[k];
+        for (int k = 0; k < axis.taps; ++k) {
+            sum += std::int64_t{value(std::clamp(first + k, 0, last))} * weights[k];
         }
-        return static_cast<std::uint8_t>(std::clamp<std::int64_t>((sum + 8192) >> 14, 0, 255));
+        return static_cast<std::uint8_t>(std::clamp<std::int64_t>((sum + kCubicWeightSum / 2) >> 14, 0, 255));
     };
     std::vector<std::uint8_t> middle(std::size_t{width} * picture.height * 4);
     for (std::uint32_t y = 0; y < picture.height; ++y) {
         for (std::uint32_t x = 0; x < width; ++x) {
             for (std::size_t c = 0; c < 4; ++c) {
-                middle[(std::size_t{y} * width + x) * 4 + c] = filter(across[x], static_cast<int>(picture.width) - 1, [&](int sx) {
+                middle[(std::size_t{y} * width + x) * 4 + c] = filter(across, x, static_cast<int>(picture.width) - 1, [&](int sx) {
                     return picture.rgba[(std::size_t{y} * picture.width + static_cast<std::size_t>(sx)) * 4 + c];
                 });
             }
@@ -447,13 +496,29 @@ tga::Pixels cubicScaled(const tga::Pixels& picture, std::uint32_t width, std::ui
     for (std::uint32_t y = 0; y < height; ++y) {
         for (std::uint32_t x = 0; x < width; ++x) {
             for (std::size_t c = 0; c < 4; ++c) {
-                out.rgba[(std::size_t{y} * width + x) * 4 + c] = filter(down[y], static_cast<int>(picture.height) - 1, [&](int sy) {
+                out.rgba[(std::size_t{y} * width + x) * 4 + c] = filter(down, y, static_cast<int>(picture.height) - 1, [&](int sy) {
                     return middle[(static_cast<std::size_t>(sy) * width + x) * 4 + c];
                 });
             }
         }
     }
     return out;
+}
+
+tga::Pixels thumbnailFit(const tga::Pixels& picture, std::uint32_t width, std::uint32_t height) {
+    if (!complete(picture)) {
+        return {};
+    }
+    if (picture.width <= width && picture.height <= height) {
+        return placed(picture, width, height, static_cast<int>((width - picture.width) >> 1), static_cast<int>((height - picture.height) >> 1));
+    }
+    tga::Pixels cleared = picture;
+    for (std::size_t i = 0; i < cleared.rgba.size(); i += 4) {
+        if (cleared.rgba[i + 3] == 0) {
+            std::fill_n(cleared.rgba.begin() + static_cast<std::ptrdiff_t>(i), 3, std::uint8_t{0});
+        }
+    }
+    return cubicScaled(cleared, width, height);
 }
 
 tga::Pixels scaled(const tga::Pixels& picture, std::uint32_t width, std::uint32_t height) {

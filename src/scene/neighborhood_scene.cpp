@@ -628,6 +628,16 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
                 }
                 placed->detailMesh = known->second[plantLookAt(item.position, known->second.size())];
                 builder.markSeasonal(*placed, {});
+                if (plays) {
+                    stats.effectDecorations.back().instance = builder.scene().instances.size() - 1;
+                }
+                const auto [listed, isNew] = withEffectsList.try_emplace(type->second.model, false);
+                if (isNew) {
+                    listed->second = hasEffectsList(assets, type->second.model);
+                }
+                if (listed->second) {
+                    cubeAt.push_back(builder.scene().instances.size() - 1);
+                }
                 ++shown;
             }
         }
@@ -647,6 +657,10 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
         for (const std::size_t i : snowOnProps(scene, 0, scene.instances.size(), {stats.season.accumulation, false, false}, images)) {
             scene.instances[i].snow.neighborhood = true;
         }
+    }
+    stats.effectCubes.setMesh(builder.model(EffectCubes::kModel, {}));
+    for (const std::size_t i : cubeAt) {
+        stats.effectCubes.mark(builder.scene(), i, true);
     }
 
     // The bridges: each piece's model at its tile's centre, turned by its rotation.

@@ -97,10 +97,11 @@ struct Newborn {
 };
 
 // The outfit catalog's entries made for babies: part property sets and texture overlays, each with
-// its key, in the order the catalog is read. Reading them takes a while, so they are read once, and
-// on any thread: `skinPackages` are Assets::skinPackages().
+// its key, in the order the catalog is read, and all its hair tones. Reading them takes a while and can
+// run on any thread. Setting `stop` ends it early.
 struct BabyCatalog {
     std::vector<std::pair<scenegraph::Link, std::map<std::string, std::string>>> parts, overlays;
+    std::vector<CatalogPart> hairTones;
 };
 BabyCatalog readBabyCatalog(const std::vector<std::filesystem::path>& skinPackages);
 
@@ -148,6 +149,9 @@ SimLook clothingPictureLook(Assets& assets, const OutfitCatalog& catalog, std::u
 SimLook shopViewLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,
                      const std::vector<scenegraph::Link>& pieces, const std::optional<scenegraph::Link>& hair);
 
+// Whether the game takes a worn list as it stands. A deleted custom outfit fails this. Uses the character file in use.
+bool listFound(Assets& assets, const std::vector<scenegraph::Link>& list);
+
 // Whether a Sim wears only the last entry of an outfit's list of this part (kHairPart...). A Sim
 // wears one hair, top, bottom and body each, so the game takes the last of those (a PlantSim's
 // everyday hair list holds its old hair, then the leaf crown). Faces and accessories keep every entry,
@@ -189,14 +193,18 @@ std::vector<scenegraph::MaterialOverride> defaultSkinSet(Assets& assets, const O
 // no texture is left out as in clothesComposites. `material` when it isn't SimSkin or no layer has a texture.
 std::string hairOverScalp(SceneBuilder& builder, Assets& assets, const SimLook& look, const std::string& material);
 
+// An empty tone takes any.
+struct FaceTones {
+    std::string skin, hair;
+};
+
 // The textures a face draws over its skin for overlay `families` (its eyes, eyebrows, makeup and
 // facial hair, as the face lists them), bottom first, as the game builds a face: each family's first
-// texture overlay of the Sim's age, gender and species in the catalog, of the face's hair tone
-// `hairTone` (eyebrows and facial hair come in each hair colour), one per bin (a later family of the
-// same bin takes its place), ordered by layer with the list's order kept for equal layers. Mesh
-// overlays (glasses, mesh beards) draw no texture here.
+// texture overlay of the Sim's age, gender, species and tones in the catalog, one per bin (a later
+// family of the same bin takes its place), ordered by layer with the list's order kept for equal
+// layers. Mesh overlays (glasses, mesh beards) draw no texture here.
 std::vector<std::string> faceOverlayTextures(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,
-                                             std::uint32_t species, const std::vector<std::string>& families, const std::string& hairTone);
+                                             std::uint32_t species, const std::vector<std::string>& families, const FaceTones& tones);
 
 // A face overlay's texture and the name of its material (without "_txmt"), which a face material's
 // composite name is made of.
@@ -205,11 +213,11 @@ struct FaceOverlayLayer {
 };
 // The overlays faceOverlayTextures draws, in the same order, with their materials' names.
 std::vector<FaceOverlayLayer> faceOverlayLayers(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,
-                                                std::uint32_t species, const std::vector<std::string>& families, const std::string& hairTone);
+                                                std::uint32_t species, const std::vector<std::string>& families, const FaceTones& tones);
 
 // A family with none for the Sim, such as a beard on a child, is left out.
 std::vector<scenegraph::Link> faceOverlayKeys(const OutfitCatalog& catalog, const std::vector<std::string>& families, std::uint32_t age,
-                                              std::uint32_t gender, std::uint32_t species, const std::string& hairTone);
+                                              std::uint32_t gender, std::uint32_t species, const FaceTones& tones);
 
 // A face's mesh overlay (glasses, a mesh beard) fitted to a Sim's own face: its catalog part, the
 // pieces it's drawn from and its fitted positions (three floats per vertex).
@@ -225,9 +233,8 @@ struct FittedFaceOverlay {
 std::optional<FittedFaceOverlay> fitToFace(Assets& assets, const scenegraph::Link& key, std::uint32_t age, std::uint32_t gender,
                                            const std::string& skinTone, std::span<const float> face, std::string& problem);
 
-// The mesh overlays among a face's `families`, each family's picked by hair tone as
-// faceOverlayLayers picks a texture overlay, fitted to the face the age data's everyday face list
-// starts with. Uses the character file in use. None, with `problem` set, when one can't be fitted.
+// Fitted to the face the age data's everyday face list starts with. Uses the character file in use. None,
+// with `problem` set, when one can't be fitted.
 std::optional<std::vector<FittedFaceOverlay>> fittedFaceOverlays(Assets& assets, const OutfitCatalog& catalog, const AgeData& data,
                                                                  const std::vector<std::string>& families, const std::string& hairTone,
                                                                  std::string& problem);
@@ -237,19 +244,16 @@ std::optional<std::vector<FittedFaceOverlay>> fittedFaceOverlays(Assets& assets,
 // and put on, as the save writes them. `jewelry` goes on after them, each in its own outfits. Uses
 // the character file in use. After wearFaceShape its `shape` is the face they are fitted to.
 void wearMeshOverlays(Assets& assets, const OutfitCatalog& catalog, SimLook& look, const std::vector<std::string>& families,
-                      const std::string& hairTone, const std::vector<WornJewelry>& jewelry = {}, const faceshape::FaceShape* shape = nullptr);
+                      const FaceTones& tones, const std::vector<WornJewelry>& jewelry = {}, const faceshape::FaceShape* shape = nullptr);
 
 // The mesh overlays (glasses, mesh beards, jewelry) among `families` for a Sim of that age, gender and species.
 std::vector<const CatalogPart*> meshOverlayParts(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, std::uint32_t species,
-                                                 const std::vector<std::string>& families, const std::string& hairTone);
+                                                 const std::vector<std::string>& families, const FaceTones& tones);
 
 // Gives the look a face of another shape, as plastic surgery does: the catalog's bare face of its age,
 // gender and skin tone, moved to `shape`. `name` tells one shape from another. The overlays go on after.
 // False, with the look unchanged, when it has no face or the shape none of its age.
 bool wearFaceShape(Assets& assets, SimLook& look, const faceshape::FaceShape& shape, const std::string& name);
-
-// A catalog GUID, kept as 32 hex digits, as files write it: "8-4-4-4-12".
-std::string dashedGuid(const std::string& guid);
 
 // The name the game files a face overlay's Create-A-Sim picture under, whose CRC (hash::crc32) is the
 // picture's instance: "<age><gender>_<family>_<hair tone>", such as "adultmale_<GUID>_<GUID>". The

@@ -36,7 +36,7 @@ void Game::showCreateSimPetBody() {
     if (auto* sliders = body.sliders()) {
         std::vector<FaceSliderComponent::Item> items;
         for (const auto& s : lotLife_->petSliders(static_cast<std::uint32_t>(sliders->part()), who, pet.look)) {
-            items.push_back({s.family, s.negativeLimit, s.positiveLimit, s.images, ts2::sim::petSliderValue(steps, s.family), s.enabled});
+            items.push_back({s.family, s.negativeLimit, s.positiveLimit, s.images, ts2::sim::petSliderValue(steps, s.family), s.enabled, s.tips});
         }
         sliders->setItems(screen_, std::move(items));
     }

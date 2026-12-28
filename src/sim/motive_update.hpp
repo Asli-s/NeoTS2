@@ -34,12 +34,13 @@ void applyMotiveChanges(SimObject& sim);
 float weightedMood(const ScoreCurves& weights, const SimObject& sim);
 
 // Keeps a Sim's motives moving while it lives. Called for each tick the Sim's script runs on
-// (sleeping ticks too), it does three things in the game's order:
+// (sleeping ticks too), it does four things in the game's order:
 //  1. every 60 ticks, unless person data 0x1D is set: decay the motives, set Environment to the score
 //     of the room, keep a copy of the motives (motivesAtDecay), then work out the mood
 //     and the Memory Score.
 //  2. add one to the tick counter (person data 0x1B).
 //  3. while person data 0x1D is below 2: move the motives by their motive changes.
+//  4. count down the time to praise or scold a pet for what it last did.
 class MotiveUpdate {
 public:
     // `installedPacks` as nGameState.IsEPInstalled tests them. With bit 0x80 the temperature limits

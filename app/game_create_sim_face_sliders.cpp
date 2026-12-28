@@ -23,7 +23,8 @@ void Game::showCreateSimFaceSliders() {
     const auto& look = createSim_->editing->now.look;
     std::vector<FaceSliderComponent::Item> items;
     for (const auto* s : lotLife_->faceSliders(sliders->part(), look.age(), look.gender())) {
-        items.push_back({s->family, s->negativeLimit, s->positiveLimit, s->images, ts2::scene::sliderValueOf(look.faceSteps(), s->family)});
+        items.push_back({s->family, s->negativeLimit, s->positiveLimit, s->images, ts2::scene::sliderValueOf(look.faceSteps(), s->family), true,
+                         lotLife_->faceSliderTips(sliders->part(), *s)});
     }
     sliders->setItems(screen_, std::move(items));
     showCreateSimFacePresets();

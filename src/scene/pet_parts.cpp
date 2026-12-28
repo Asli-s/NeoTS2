@@ -1,6 +1,7 @@
 #include "scene/pet_parts.hpp"
 
 #include "scene/newborn_face.hpp"
+#include "scene/overlay_fit.hpp"
 #include "scene/rig.hpp"
 
 #include "diag/log.hpp"
@@ -120,7 +121,7 @@ void nameMaterials(Assets& assets, const sg::Link& key, const Props& p, Part& pa
     for (std::uint32_t i = 0; i < std::min(number(p, "numoverrides"), kMostOverrides); ++i) {
         const std::string name = "override" + std::to_string(i);
         const auto txmt = recordLink(assets, key, p, (name + "resourcekeyidx").c_str(), kTxmt);
-        const auto bytes = txmt ? assets.byKey(*txmt) : std::nullopt;
+        const auto bytes = txmt ? overrideMaterial(assets, key, *txmt) : std::nullopt;
         if (!bytes) {
             continue;
         }
@@ -138,6 +139,47 @@ void nameMaterials(Assets& assets, const sg::Link& key, const Props& p, Part& pa
 std::string lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return s;
+}
+
+bool ownJoint(std::uint32_t parts, std::string_view joint) {
+    const std::string_view region = jointRegion(joint);
+    return ((parts & kFacePart) != 0 && region == "snout") || ((parts & kEarParts) != 0 && region == "cranium") ||
+           ((parts & kBodyPart) != 0 && region == "body");
+}
+
+struct OverlayChoice {
+    const PetRecord* record = nullptr;
+    std::uint32_t parts = 0;
+    std::int32_t colour = 0;
+};
+
+// The lowest colour stands in for the coat's.
+void chooseOverlay(std::vector<OverlayChoice>& choices, const OverlayChoice& record, std::int32_t coatColour) {
+    const auto old = std::find_if(choices.begin(), choices.end(), [&](const OverlayChoice& c) { return c.parts == record.parts; });
+    if (old != choices.end()) {
+        if (old->colour == coatColour || (record.colour != coatColour && record.colour >= old->colour)) {
+            return;
+        }
+        choices.erase(old);
+    }
+    choices.push_back(record);
+}
+
+std::optional<Overlay> readOverlay(Assets& assets, const OverlayChoice& choice, Detail detail) {
+    constexpr std::uint32_t kFur = 0, kFurCards = 11;  // subtypes
+    const auto& [key, p] = *choice.record;
+    const std::size_t from = detail == Detail::Low ? 1 : 0;
+    const auto shape = recordLink(assets, key, p, "shapekeyidx", kShpe);
+    auto source = shape ? shapeMeshSource(assets, *shape, from) : std::nullopt;
+    if (!source) {
+        return std::nullopt;
+    }
+    const auto maskShape = recordLink(assets, key, p, "maskshapekeyidx", kShpe);
+    const auto mask = maskShape ? shapeMesh(assets, *maskShape, from) : std::nullopt;
+    const std::uint32_t subtype = number(p, "subtype");
+    Part mesh = partOf(sg::parseMesh(source->mesh));
+    nameMaterials(assets, key, p, mesh);
+    return Overlay{key, choice.parts, std::move(mesh), std::move(*source), mask ? partOf(*mask) : Part{}, subtype == kFur || subtype == kFurCards};
 }
 
 } // namespace
@@ -240,6 +282,7 @@ std::optional<BaseModel> baseModel(Assets& assets, std::uint32_t parts, const We
                 // The model record names no CRES, but the mesh's own model shares its name.
                 if (const auto cres = assets.byName(kCres, meshStem(mesh) + "_cres")) {
                     found->joints = jointsOf(*cres);
+                    std::erase_if(found->joints, [&](const auto& j) { return !ownJoint(parts, j.first); });
                     for (const JointAdjust& a : jointAdjusts(sg::parseDataLists(*cres))) {
                         if (found->joints.contains(a.joint)) {
                             found->jointOrder.push_back(a.joint);
@@ -293,10 +336,16 @@ LoadedShapes loadShapes(Assets& assets, const Sculpt& sculpt, std::uint32_t part
                         continue;
                     }
                     const Part*& mask = out.shapes.regionMasks[region];
-                    if (mask == nullptr && madeFor(p, part, wearer)) {
-                        const auto mesh = recordMesh(assets, key, p, detail);
-                        out.meshes.push_back(mesh ? partOf(*mesh) : Part{});
-                        mask = &out.meshes.back();
+                    if (!madeFor(p, part, wearer)) {
+                        continue;
+                    }
+                    if (mask == nullptr) {
+                        mask = &out.meshes.emplace_back();
+                    }
+                    if (mask->empty()) {
+                        if (const auto mesh = recordMesh(assets, key, p, detail)) {
+                            mask = &out.meshes.emplace_back(partOf(*mesh));
+                        }
                     }
                     continue;
                 }
@@ -342,32 +391,28 @@ std::vector<Overlay> loadOverlays(Assets& assets, const Props& ageData, const We
             colour = number(p, "coatcolor");
         }
     }
-    std::vector<std::vector<Overlay>> found(families.size());
+    std::vector<std::vector<OverlayChoice>> chosen(families.size());
     const auto records = petRecords(assets, kMeshOverlay);
-    for (const auto& [key, p] : *records) {
-        try {
-            const std::uint32_t parts = number(p, "parts"), own = number(p, "coatcolor");
-            for (std::size_t i = 0; i < families.size(); ++i) {
-                if (families[i].empty() || text(p, "family") != families[i] || !madeFor(p, ~0u, wearer) || (parts & ~worn) != 0 ||
-                    (own != 0 && own != colour) ||
-                    std::any_of(found[i].begin(), found[i].end(), [&](const Overlay& o) { return o.parts == parts; })) {
-                    continue;
-                }
-                const auto shape = recordLink(assets, key, p, "shapekeyidx", kShpe);
-                auto source = shape ? shapeMeshSource(assets, *shape, detail == Detail::Low ? 1 : 0) : std::nullopt;
-                if (source) {
-                    Part mesh = partOf(sg::parseMesh(source->mesh));
-                    nameMaterials(assets, key, p, mesh);
-                    found[i].push_back({key, parts, std::move(mesh), std::move(*source)});
-                }
+    for (const PetRecord& record : *records) {
+        const Props& p = record.properties;
+        const std::uint32_t parts = number(p, "parts");
+        for (std::size_t i = 0; i < families.size(); ++i) {
+            if (!families[i].empty() && text(p, "family") == families[i] && madeFor(p, ~0u, wearer) && (parts & ~worn) == 0) {
+                chooseOverlay(chosen[i], {&record, parts, static_cast<std::int32_t>(number(p, "coatcolor"))}, static_cast<std::int32_t>(colour));
             }
-        } catch (const std::exception& ex) {
-            diag::warnOnce(std::string("pet: an overlay record that can't be read is left out: ") + ex.what());
         }
     }
     std::vector<Overlay> out;
-    for (auto& family : found) {
-        std::move(family.begin(), family.end(), std::back_inserter(out));
+    for (const auto& family : chosen) {
+        for (const OverlayChoice& choice : family) {
+            try {
+                if (auto overlay = readOverlay(assets, choice, detail)) {
+                    out.push_back(std::move(*overlay));
+                }
+            } catch (const std::exception& ex) {
+                diag::warnOnce(std::string("pet: an overlay record that can't be read is left out: ") + ex.what());
+            }
+        }
     }
     return out;
 }

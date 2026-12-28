@@ -331,7 +331,7 @@ private:
     void readCatalog();
 
     std::vector<content::LotPicture> lotPictures_;
-    content::ResourceIndex models_;    // Res/Sims3D and Res/3D packages
+    content::ResourceIndex models_;    // Res/Sims3D and Res/3D packages, then the language's own
     content::ResourceIndex objects_;   // objects packages
     content::ResourceIndex catalog_;   // Catalog/Patterns packages
     content::ResourceIndex skins_;     // Catalog/Skins packages, read on first use

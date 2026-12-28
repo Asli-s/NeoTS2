@@ -269,6 +269,8 @@ void Game::editCreateSimSim(const app::CreateSimWindow::Click& click) {
             showCreateSimPerson();
             if ((step->changed & ~(kNameChanged | kPersonalityChanged)) != 0) {
                 redrawCreateSimSim(step->changed);
+            } else if ((step->changed & kPersonalityChanged) != 0) {
+                createSim_->events.raise(CreateSimEvent::Personality, editing.sim.object);
             }
         }
         return;

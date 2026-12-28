@@ -5,6 +5,8 @@
 
 #include "content/family_friends.hpp"
 #include "content/install.hpp"
+#include "content/lot_bin.hpp"
+#include "content/lot_snapshots.hpp"
 #include "content/neighborhood.hpp"
 #include "content/target_pictures.hpp"
 #include "content/ui_meters.hpp"
@@ -95,8 +97,7 @@ constexpr std::uint32_t kSpecialtyButton = 0x0000f100, kSpecialtyBackground = 0x
                         kFirstLotSize = 0x0000d001, kLotSizesEnd = 0x0000d015, kOccupiedLots = 0x0000c400,
                         kUnoccupiedLots = 0x0000c500, kLotStripHolder = 0x0000c300;
 // A lot's type in its lot info record (resource 0x6C589723), after its 64-byte name, version, width
-// and depth. In an ordinary neighborhood the bin leaves out dorms (2), types 3 and 4 (secret
-// societies), 6, 7 and 10.
+// and depth.
 constexpr std::size_t kLotInfoTypeOffset = 64 + 2 + 4 + 4;
 constexpr std::uint8_t kSecretSocietyLot = 4;
 // A strip of tiles: its row, the row's parts, and the tile each item shows in.
@@ -1127,7 +1128,7 @@ std::vector<NeighborhoodUi::BinItem> catalogLots(const fs::path& user) {
 // (TSData/Res/LotTemplates in each pack folder, which lies one or two folders below the install).
 // Lots of a type the neighborhood's kind leaves out aren't listed. A college lists its secret society
 // lots only while it has none placed (`secretSocietyPlaced`), so it never gets a second one.
-std::vector<NeighborhoodUi::BinItem> specialtyLots(const fs::path& install, bool college, bool secretSocietyPlaced) {
+std::vector<NeighborhoodUi::BinItem> specialtyLots(const fs::path& install, std::int32_t neighborhoodType, bool secretSocietyPlaced) {
     // A pack folder holds a few dozen entries. These caps guard against a wrong install folder.
     constexpr int kMaxFolders = 200, kMaxTemplates = 1000;
     std::vector<fs::path> folders;
@@ -1157,8 +1158,7 @@ std::vector<NeighborhoodUi::BinItem> specialtyLots(const fs::path& install, bool
     std::vector<std::pair<fs::path, NeighborhoodUi::BinItem>> kept;
     for (const auto& file : files) {
         auto item = readLotItem(file);
-        const std::span<const std::uint8_t> leftOut = college ? std::span<const std::uint8_t>(kCollegeLeftOutLotTypes) : kLeftOutLotTypes;
-        if (!item || std::find(leftOut.begin(), leftOut.end(), item->type) != leftOut.end() ||
+        if (!item || ts2::content::leftOutOfLotBin(neighborhoodType, item->type) ||
             (item->type == kSecretSocietyLot && secretSocietyPlaced)) {
             continue;
         }
@@ -1280,7 +1280,7 @@ NeighborhoodUi::Content NeighborhoodUi::read(const fs::path& hoodPackage, const 
     }
     const bool secretSocietyPlaced =
         std::ranges::any_of(cards, [](const auto& card) { return card.second.lotType == kSecretSocietyLot; });
-    return {std::move(families), catalogLots(user), specialtyLots(install, type == kUniversity, secretSocietyPlaced), livedInLots(folder),
+    return {std::move(families), catalogLots(user), specialtyLots(install, type, secretSocietyPlaced), livedInLots(folder),
             std::move(cards), type, DecorationBin::read(user, install), characters, user, install,
             ts2::content::readUserProps(user).flag(kHouseInfoKey).value_or(false), hood ? readHouseholdLimits(install) : ts2::sim::HouseholdLimits{}};
 }
@@ -3209,11 +3209,12 @@ void NeighborhoodUi::filterLots(LotFilter filter) {
         screen_.setChecked(screen_.find(view, kUnoccupiedLots), filter == LotFilter::Unoccupied);
         screen_.setChecked(screen_.find(view, kAllLots), filter == LotFilter::All);
     }
-    // Occupied keeps the lots that come with a family, Unoccupied the others. The page is kept, moved
-    // back if the list is now shorter.
+    // The page is kept, moved back if the list is now shorter.
+    using ts2::content::LotBinView;
+    const LotBinView view = filter == LotFilter::Occupied ? LotBinView::Occupied : filter == LotFilter::Unoccupied ? LotBinView::Unoccupied : LotBinView::All;
     lotStrip_.items.clear();
     for (const BinItem& lot : catalog_) {
-        if (filter == LotFilter::All || lot.family == (filter == LotFilter::Occupied)) {
+        if (ts2::content::inLotBin(view, hoodType_, lot.type, lot.family ? std::optional(lot.familyKind) : std::nullopt)) {
             lotStrip_.items.push_back(lot);
         }
     }

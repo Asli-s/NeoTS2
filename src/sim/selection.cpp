@@ -12,8 +12,8 @@ namespace ts2::sim {
 namespace {
 
 constexpr std::size_t kPersonTypeData = 0x20, kLifeStage = 0x3A, kAgeDaysLeft = 0x5B, kAgeDuration = 0x9C,
-                      kSelectionFlags = 0x9E, kSpecies = 0xBA;  // person data
-constexpr std::int16_t kSelectable = 0x01, kPassedOver = 0x02, kSelectableVisitor = 0x08;
+                      kSelectionFlags = 0x9E, kSpecies = 0xBA, kPersonFlags = 0x54;  // person data
+constexpr std::int16_t kSelectable = 0x01, kPassedOver = 0x02, kSelectableVisitor = 0x08, kRoommate = 0x800;
 
 // The game compares these as unsigned numbers, so a negative sum sorts as a large one.
 std::uint32_t ageKey(const SimObject& sim) {
@@ -36,6 +36,11 @@ int compareNames(const std::string& a, const std::string& b) {
 } // namespace
 
 bool passedOver(const SimObject& sim) { return (sim.personData[kSelectionFlags] & kPassedOver) != 0; }
+
+bool obeysPlayer(const SimObject& sim) {
+    return sim.personData[kSpecies] == 0 && (sim.personData[kSelectionFlags] & kSelectableVisitor) == 0 &&
+           (sim.personData[kPersonFlags] & kRoommate) == 0;
+}
 
 bool isSelectable(const SimObject& sim) {
     const std::int16_t flags = sim.personData[kSelectionFlags];

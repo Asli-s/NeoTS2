@@ -72,9 +72,8 @@ public:
     void choose(std::uint32_t guid);
     // Turns to the page item `guid` is on and shows its cell pressed, as choose does.
     void showItem(std::uint32_t guid);
-    // Picks the first item listed, shown pressed without its description popup, as opening a Build
-    // mode category or sub-category does. The pick is taken once.
-    void pickFirst();
+    // Picks the first item after the first `skipped`, without its description popup. The pick is taken once.
+    void pickFirst(std::size_t skipped = 0);
     std::optional<std::uint32_t> takeFirstPicked() { return std::exchange(firstPicked_, std::nullopt); }
     // The item takeChosen or takeFirstPicked would give, left there.
     std::optional<std::uint32_t> picked() const { return chosenNow_ ? chosenNow_ : firstPicked_; }

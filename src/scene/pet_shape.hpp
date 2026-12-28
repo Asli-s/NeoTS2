@@ -5,6 +5,7 @@
 #include <map>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // A made pet's parts (face, body, tail), shaped by its age data's sculpt steps.
@@ -72,12 +73,13 @@ struct PartShapes {
     // nothing. A family missing here has no record for the part, and pulls it toward its base.
     std::map<std::string, Shape> baseShapes;
     std::map<std::string, std::vector<ModifierRecord>> modifiers;
-    // By lower-case region name. A null mask is a region other parts have but this one doesn't, which
-    // weighs nothing here. An empty mask, of a region without a mesh, weighs 1 everywhere. A name
-    // missing here is no region at all and is passed over, except "tail", which is the whole tail.
+    // By lower-case region name. A null mask is a region of other parts, which weighs nothing here. An empty
+    // mask or a missing name is passed over, except "tail", which is the whole tail.
     std::map<std::string, const Part*> regionMasks;
     bool isTail = false;
 };
+
+std::string_view jointRegion(std::string_view joint);
 
 // The base part with every step applied. Each base shape step brings the coat's shape along with it, so
 // a pet without one has none. Groups without vertex ids stay as the base has them. `joints` start as the
@@ -94,9 +96,10 @@ void remakeNormals(std::span<Part* const> parts);
 
 // Moves an overlay such as fur cards or a beard with the part it lies on, from the part's base to
 // its built shape. Eyes, teeth and the tongue don't move it. A point on the part goes where that
-// point went, with its normal when the two were within 30 degrees. Any other point moves by the
-// mean of the nearest three.
-Part followPart(const Part& overlay, const Part& base, const Part& built);
+// point went, with its normal when `takesNormals` and the two were within 30 degrees. Any other point
+// moves by the mean of the nearest three. With a `mask`, only the points where its alpha is over half
+// are tied to the part that way, and the rest move by the mean of their five nearest tied points.
+Part followPart(const Part& overlay, const Part& base, const Part& built, const Part& mask = {}, bool takesNormals = true);
 
 // Joins overlays where they meet, such as a poodle's puffs: each point with a seam id takes the mean
 // place and normal of the points with that id over all of them.

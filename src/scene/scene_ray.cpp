@@ -119,18 +119,20 @@ void addCrossings(const Primitive& p, const std::vector<float>& positions, const
 
 } // namespace
 
-const SceneRays::Box& SceneRays::primitiveBox(std::size_t mesh, std::size_t primitive) {
-    if (boxes_.size() < scene_.meshes.size()) {
-        boxes_.resize(scene_.meshes.size());
+const SceneRays::Box& SceneRays::primitiveBox(std::size_t mesh, std::size_t primitive, bool drawn) {
+    auto& ofMeshes = drawn ? drawnBoxes_ : boxes_;
+    if (ofMeshes.size() < scene_.meshes.size()) {
+        ofMeshes.resize(scene_.meshes.size());
     }
-    auto& boxes = boxes_[mesh];
-    if (boxes.size() < scene_.meshes[mesh].primitives.size()) {
-        boxes.resize(scene_.meshes[mesh].primitives.size());
+    const auto& primitives = drawn ? scene_.meshes[mesh].primitives : pickPrimitives(scene_.meshes[mesh]);
+    auto& boxes = ofMeshes[mesh];
+    if (boxes.size() < primitives.size()) {
+        boxes.resize(primitives.size());
     }
     auto& box = boxes[primitive];
     if (!box) {
         Box b;
-        const auto& positions = scene_.meshes[mesh].primitives[primitive].positions;
+        const auto& positions = primitives[primitive].positions;
         for (std::size_t i = 0; i + 2 < positions.size(); i += 3) {
             for (std::size_t k = 0; k < 3; ++k) {
                 b.low[k] = i == 0 ? positions[k] : std::min(b.low[k], positions[i + k]);
@@ -310,8 +312,10 @@ SceneRays::Result SceneRays::trace(const Point& from, const std::optional<Point>
             continue;
         }
         const Vec o = applied(*back, origin, true), d = applied(*back, along, false);
-        for (std::size_t p = 0; p < mesh->primitives.size(); ++p) {
-            const Primitive& primitive = mesh->primitives[p];
+        const bool drawn = hit.kind != Hit::Kind::Object;
+        const auto& primitives = drawn ? mesh->primitives : pickPrimitives(*mesh);
+        for (std::size_t p = 0; p < primitives.size(); ++p) {
+            const Primitive& primitive = primitives[p];
             if (isSkinned(primitive)) {
                 if (posed != joints.end()) {
                     posedPositions(primitive, *posed->second, skinned);
@@ -319,7 +323,7 @@ SceneRays::Result SceneRays::trace(const Point& from, const std::optional<Point>
                 }
                 continue;
             }
-            const Box& box = primitiveBox(static_cast<std::size_t>(instance.mesh), p);
+            const Box& box = primitiveBox(static_cast<std::size_t>(instance.mesh), p, drawn);
             if (crossesBox(o, d, box.low, box.high)) {
                 addCrossings(primitive, primitive.positions, o, d, hit, result.hits);
             }

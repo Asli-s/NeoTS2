@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -713,6 +714,8 @@ int SceneBuilder::material(const std::string& name, bool hair, std::string_view 
     }
     if (const int face = composedFace(m); face >= 0) {
         out.image = face;
+    } else if (const auto base = baseTextures_.find(key); out.image < 0 && base != baseTextures_.end()) {
+        warnMissingTexture(assets_, name, base->second);
     }
     readAlpha(m, out);
     readTileAnimation(m, out);

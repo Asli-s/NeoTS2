@@ -2,6 +2,7 @@
 
 #include "sim/code_source.hpp"
 #include "sim/motives.hpp"
+#include "sim/pet_learning.hpp"
 
 #include <cmath>
 
@@ -164,6 +165,7 @@ void MotiveUpdate::tick(SimObject& sim, std::int64_t time) {
     if (sim.personData[kMotivesPaused] < 2) {
         applyMotiveChanges(sim);
     }
+    pet_learning::countTrainingTime(sim);
 }
 
 void MotiveUpdate::updateMood(SimObject& sim) {

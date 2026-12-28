@@ -630,6 +630,7 @@ void animatedBitmapsPlayAsTheGame() {
     ts2::ui::AnimatedBitmap b(spin, 800, 40);
     CHECK(b.play(27) && b.frames() == 20 && b.at(0).frame == 7 && b.at(33).frame == 8 && b.at(429).frame == 0);
     CHECK(!b.at(1499).done && b.at(1500).done && b.at(1500).frame == 12);
+    CHECK(b.animationSound() == "ui_wf_slotmachine_lp" && b.endSound() == "ui_wf_slotmachine_stop" && a.endSound().empty());
     const std::vector<std::string> sounding{"kStartSound=ui_wf_meterglow"};
     CHECK(ts2::ui::AnimatedBitmap(sounding, 80, 40).startSound() == "ui_wf_meterglow" && b.startSound().empty());
     ts2::ui::AnimatedBitmap still({}, 40, 40);
@@ -694,6 +695,11 @@ void collegeMarksAreReadAsTheGame() {
     CHECK(letterGrade(424, letters) == 4 && letterGradeText(4) == 0x0F);
     CHECK(letterGrade(174, letters) == 0 && letterGradeText(0) == 0x12);
     const std::int16_t honorValues[] = {925, 975, 1000, 1000};
+    using ts2::content::CollegeMarks, ts2::content::collegeMarks;
+    CHECK((collegeMarks(0x40, 925, honorValues) == CollegeMarks{true, false, false}));
+    CHECK((collegeMarks(0x40, 924, honorValues) == CollegeMarks{}));
+    CHECK((collegeMarks(0x2000, 925, honorValues) == CollegeMarks{false, true, false}));
+    CHECK((collegeMarks(0x1000, 925, honorValues) == CollegeMarks{false, false, true}));
     CHECK(honors(924, honorValues) == 0 && honors(925, honorValues) == 1 && honors(980, honorValues) == 2 && honors(1000, honorValues) == 3);
     CHECK(gatesOpened(0) == 1 && gatesOpened(0x0800) == 2 && gatesOpened(0x0100) == 9 && gatesOpened(0x0F00) == 16);
     const int early[] = {250, 500, 750, 1000, 0, 0, 0, 0, 0}, late[] = {300, 650, 1000, 0, 0, 0, 0, 0, 0}, none[] = {0, 0, 0, 0, 0, 0, 0, 0, 0};

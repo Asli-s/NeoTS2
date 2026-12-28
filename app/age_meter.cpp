@@ -16,12 +16,14 @@ constexpr std::uint32_t kAges = 0x2E9AF844;
 constexpr std::uint32_t kTooltip = 0xAD8A9F10;
 // The tooltip texts: Live text table 0x83.
 constexpr std::uint32_t kLiveText = 0x7F96C284;
-// Toddler, child, teen, adult and elder.
-constexpr std::uint32_t kStageWindows[] = {0xAD8A9F0B, 0xAD8A9F0C, 0xAD8A9F0D, 0xAD8A9F0E, 0xAD8A9F0F};
+// Toddler, child, teen, adult and elder, the adult and elder who left college, Servo, PlantSim toddler, adult and elder.
+constexpr std::uint32_t kStageWindows[] = {0xAD8A9F0B, 0xAD8A9F0C, 0xAD8A9F0D, 0xAD8A9F0E, 0xAD8A9F0F, 0xAD8A9F1A,
+                                           0xAD8A9F1B, 0xAD8A9F1C, 0xAD8A9F1D, 0xAD8A9F1E, 0xAD8A9F1F};
 constexpr std::uint32_t kProgressBar = 1, kFill = 3;
 // The stage figure's glow and the bar's, beside the bar (the bar's fill is also numbered 3).
 constexpr std::uint32_t kGlow = 2, kBarGlow = 3;
-constexpr std::uint32_t kFillPicture = 0x000B1180;
+constexpr std::uint32_t kFillPicture = 0x000B1180, kCollegeFillPicture = 0x000B1230;  // image ids, leakcheck: ok
+constexpr std::uint32_t kHonorsMark = 0xB, kExpelledMark = 0xC, kDroppedOutMark = 0xD;
 // The college timer: its container, the four years' windows and the one after graduation, and its
 // tooltip button. A year holds its first and second semesters' bars, normal and on probation.
 constexpr std::uint32_t kCollegeTimer = 0x2E9AF849, kFirstYear = 0xEE9AF901, kAfterGraduation = 0xEE9AF905, kCollegeTooltip = 0xEE9758C0;
@@ -55,11 +57,22 @@ void AgeMeter::attach(ts2::ui::Screen& screen, int panel, std::span<const std::u
         }
     }
     fill_ = screen.data().image(kImages, kFillPicture).value_or(ts2::tga::Pixels{});
+    collegeFill_ = screen.data().image(kImages, kCollegeFillPicture).value_or(ts2::tga::Pixels{});
+    marks_.reset();
 }
 
-void AgeMeter::show(std::int16_t lifeStage, int lived, int length, const ts2::content::AgeTip& tip) {
-    const int stage = ts2::content::ageStage(lifeStage);
-    showStage(stage >= 0 ? kStageWindows[stage] : 0, lived, length, tip);
+void AgeMeter::showMarks(const ts2::content::CollegeMarks& marks) {
+    if (screen_ == nullptr || marks_ == marks) {
+        return;
+    }
+    marks_ = marks;
+    for (const auto& [id, stage] : stages_) {
+        if (ts2::content::isCollegeAgeWindow(id) && stage.window >= 0) {
+            screen_->setVisible(screen_->find(stage.window, kHonorsMark), marks.honors);
+            screen_->setVisible(screen_->find(stage.window, kExpelledMark), marks.expelled);
+            screen_->setVisible(screen_->find(stage.window, kDroppedOutMark), marks.droppedOut);
+        }
+    }
 }
 
 void AgeMeter::showStage(std::uint32_t stageWindow, int lived, int length, const ts2::content::AgeTip& tip) {
@@ -72,7 +85,8 @@ void AgeMeter::showStage(std::uint32_t stageWindow, int lived, int length, const
         const std::string text = tip.entry != 0 ? screen_->data().text(kLiveText, static_cast<std::uint32_t>(tip.table) << 16 | tip.entry) : std::string();
         screen_->setTip(tooltip_, ts2::content::formatted(text, {std::to_string(tip.days)}));
     }
-    const std::uint32_t filled = ts2::content::barFill(lived, length, fill_.width);
+    const ts2::tga::Pixels& bar = ts2::content::isCollegeAgeWindow(stageWindow) ? collegeFill_ : fill_;
+    const std::uint32_t filled = ts2::content::barFill(lived, length, bar.width);
     if (stage_ == stageWindow && filled == filled_) {
         return;
     }
@@ -87,8 +101,8 @@ void AgeMeter::showStage(std::uint32_t stageWindow, int lived, int length, const
         // The bar's fill is cut at the filled width.
         screen_->setVisible(fill, filled > 0);
         if (filled > 0) {
-            screen_->setImage(fill, ts2::content::placed(fill_, filled, fill_.height, 0, 0));
-            screen_->resize(fill, static_cast<int>(filled), static_cast<int>(fill_.height));
+            screen_->setImage(fill, ts2::content::placed(bar, filled, bar.height, 0, 0));
+            screen_->resize(fill, static_cast<int>(filled), static_cast<int>(bar.height));
         }
     }
     stage_ = stageWindow;

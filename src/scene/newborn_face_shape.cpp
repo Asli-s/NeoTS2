@@ -26,7 +26,7 @@ namespace {
 
 namespace sg = scenegraph;
 
-constexpr std::uint32_t kFaceRegion = 0x8C93BF6C, kFaceInfo = 0x46414345, kSkinPart = 0xEBCF3E27;
+constexpr std::uint32_t kFaceRegion = 0x8C93BF6C, kFaceInfo = 0x46414345, kSkinPart = 0xEBCF3E27, kNeutralFace = 0x6C93B566;
 constexpr std::uint32_t kShpe = 0xFC6EB1F7, kGmnd = 0x7BA3838C, kGmdc = 0xAC4F8687;
 constexpr std::uint8_t kFarGroup = 15;
 // The face shape's ages (0 toddler to 5 baby) as catalog age flags.
@@ -97,9 +97,21 @@ std::vector<FacePart> readFaceParts(Assets& assets) {
     return parts;
 }
 
-// The same, kept in the Assets for its skin catalog.
-std::shared_ptr<const std::vector<FacePart>> faceParts(Assets& assets) {
-    std::string name = "newborn face parts";
+std::vector<FacePart> readNeutralFaces(Assets& assets) {
+    std::vector<FacePart> faces;
+    assets.forEachSkinResource(kNeutralFace, [&](const sg::Link& key, const std::vector<std::uint8_t>& bytes) {
+        try {
+            if (auto p = propset::parse(bytes); human(p)) {
+                faces.push_back({key, std::move(p)});
+            }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("newborn face shape: a plain face that can't be read is left out: ") + ex.what());
+        }
+    });
+    return faces;
+}
+
+std::shared_ptr<const std::vector<FacePart>> keptParts(Assets& assets, std::string name, std::vector<FacePart> (*read)(Assets&)) {
     for (const auto& package : assets.skinCatalog()) {
         name += "|" + package.string();
     }
@@ -107,24 +119,29 @@ std::shared_ptr<const std::vector<FacePart>> faceParts(Assets& assets) {
         return std::static_pointer_cast<const std::vector<FacePart>>(kept);
     }
     return std::static_pointer_cast<const std::vector<FacePart>>(
-        assets.keepDerived(name, std::make_shared<const std::vector<FacePart>>(readFaceParts(assets))));
+        assets.keepDerived(name, std::make_shared<const std::vector<FacePart>>(read(assets))));
 }
 
-// The base face's geometry node for an age and gender: the face part of skin tone `tone`, else the
-// first part for them. The far-away face is a shape of its own, named as the near one with LOD15
-// before "_untagged".
+std::shared_ptr<const std::vector<FacePart>> faceParts(Assets& assets) {
+    return keptParts(assets, "newborn face parts", readFaceParts);
+}
+
+// The far-away face is a shape of its own, named as the near one with LOD15 before "_untagged".
 std::optional<std::vector<std::uint8_t>> baseNode(Assets& assets, const std::vector<FacePart>& parts, std::uint32_t age, std::uint32_t gender,
                                                   bool far, const std::string& tone) {
-    const FacePart* pick = nullptr;
-    for (const auto& part : parts) {
-        if (!(partAges(part.properties) & age) || !(number(part.properties, "gender") & gender)) {
+    const auto fits = [&](const FacePart& part) { return (partAges(part.properties) & age) && (number(part.properties, "gender") & gender); };
+    const auto neutral = keptParts(assets, "newborn neutral faces", readNeutralFaces);
+    const auto plain = std::find_if(neutral->begin(), neutral->end(), fits);
+    const FacePart* pick = plain != neutral->end() ? &*plain : nullptr;
+    for (auto part = parts.begin(); plain == neutral->end() && part != parts.end(); ++part) {
+        if (!fits(*part)) {
             continue;
         }
         if (pick == nullptr) {
-            pick = &part;
+            pick = &*part;
         }
-        if (const auto it = part.properties.find("skintone"); it != part.properties.end() && it->second == tone) {
-            pick = &part;
+        if (const auto it = part->properties.find("skintone"); it != part->properties.end() && it->second == tone) {
+            pick = &*part;
             break;
         }
     }
@@ -260,13 +277,16 @@ public:
         return w;
     }
 
-    // A parent's face, vertex by vertex: the base plus the offset of the vertex's last corner.
     std::vector<float> parentFace(const faceshape::FaceShape::Mesh& shape) const {
         std::vector<float> face = base_;
-        for (std::size_t c = 0; c < corners_.size(); ++c) {
-            for (std::size_t k = 0; k < 3; ++k) {
-                face[corners_[c] * 3u + k] = base_[corners_[c] * 3u + k] + shape.points[c].offset[k];
-            }
+        const auto sameSign = [](float a, float b) { return (a < 0) == (b < 0) && (a > 0) == (b > 0); };
+        // From the last point to the first, so the first one stays.
+        for (auto p = shape.points.rbegin(); p != shape.points.rend(); ++p) {
+            forEachAt(p->uv[0], p->uv[1], [&](std::size_t v) {
+                for (std::size_t k = 0; k < 3 && sameSign(uv_[v * 2], p->uv[0]) && sameSign(uv_[v * 2 + 1], p->uv[1]); ++k) {
+                    face[v * 3 + k] = base_[v * 3 + k] + p->offset[k];
+                }
+            });
         }
         return face;
     }
@@ -401,10 +421,14 @@ std::vector<float> blendFace(const FaceMesh& mesh, const faceshape::FaceShape::M
     return face;
 }
 
-// One mesh of the newborn's shape: the blended face as offsets from the base at each corner.
-std::vector<faceshape::Point> blendMesh(const FaceMesh& mesh, const faceshape::FaceShape::Mesh& a, const faceshape::FaceShape::Mesh& b,
+std::vector<float> newbornFace(const FaceMesh& mesh, const faceshape::FaceShape::Mesh* a, const faceshape::FaceShape::Mesh* b,
+                               const MeshInputs& in) {
+    return a != nullptr && b != nullptr ? blendFace(mesh, *a, *b, in) : mesh.base();
+}
+
+std::vector<faceshape::Point> blendMesh(const FaceMesh& mesh, const faceshape::FaceShape::Mesh* a, const faceshape::FaceShape::Mesh* b,
                                         const MeshInputs& in) {
-    const std::vector<float> face = blendFace(mesh, a, b, in);
+    const std::vector<float> face = newbornFace(mesh, a, b, in);
     std::vector<faceshape::Point> points;
     points.reserve(mesh.corners().size());
     for (const std::uint16_t v : mesh.corners()) {
@@ -563,13 +587,11 @@ std::optional<faceshape::FaceShape> newbornFaceShape(Assets& assets, const faces
                 const auto mesh = base ? faceMesh(*base) : std::nullopt;
                 const auto* fromA = a.find(age, gender, group);
                 const auto* fromB = b.find(age, gender, group);
-                if (!mesh || fromA == nullptr || fromB == nullptr || fromA->points.size() != mesh->corners().size() ||
-                    fromB->points.size() != mesh->corners().size()) {
-                    diag::warnOnce(std::string("newborn face shape: ") + (!mesh ? "a base face is missing" : "a parent's face doesn't fit the base face") +
-                                   ", so no face shape is made");
+                if (!mesh) {
+                    diag::warnOnce("newborn face shape: a base face is missing, so no face shape is made");
                     return std::nullopt;
                 }
-                shape.meshes.push_back({age, gender, group, blendMesh(*mesh, *fromA, *fromB, {age, gender, *info, masks[far ? 1 : 0], picks})});
+                shape.meshes.push_back({age, gender, group, blendMesh(*mesh, fromA, fromB, {age, gender, *info, masks[far ? 1 : 0], picks, seamLimits})});
             }
         }
     }
@@ -764,13 +786,12 @@ std::vector<FaceGrip> faceGrips(Assets& assets, const faceshape::FaceShape& a, c
     const auto mesh = base ? faceMesh(*base) : std::nullopt;
     const auto* fromA = a.find(shapeAge, gender, 0);
     const auto* fromB = b.find(shapeAge, gender, 0);
-    if (!mesh || fromA == nullptr || fromB == nullptr || fromA->points.size() != mesh->corners().size() ||
-        fromB->points.size() != mesh->corners().size()) {
-        diag::warnOnce("newborn face grips: a base face or parent's face is missing or doesn't fit, so no grips are made");
+    if (!mesh) {
+        diag::warnOnce("newborn face grips: a base face is missing, so no grips are made");
         return {};
     }
     const FaceMasks masks = cornerMasks(assets, kAgeFlags[shapeAge], false);
-    const std::vector<float> blended = blendFace(*mesh, *fromA, *fromB, {shapeAge, gender, *info, masks, picks});
+    const std::vector<float> blended = newbornFace(*mesh, fromA, fromB, {shapeAge, gender, *info, masks, picks, seamLimits});
     return gripsOf<R>(assets, *mesh, masks, blended, age, genderFlag, skeletonName);
 }
 
@@ -802,7 +823,7 @@ std::vector<FaceGrip> shapedFaceGrips(Assets& assets, const faceshape::FaceShape
     }
     const FaceMasks masks = cornerMasks(assets, kAgeFlags[shapeAge], false);
     const auto* own = shape.find(shapeAge, genderFlag == 1 ? 1 : 0, 0);
-    const std::vector<float> face = own != nullptr && own->points.size() == mesh->corners().size() ? mesh->parentFace(*own) : mesh->base();
+    const std::vector<float> face = own != nullptr ? mesh->parentFace(*own) : mesh->base();
     return gripsOf<double>(assets, *mesh, masks, face, age, genderFlag, skeletonName);
 }
 
@@ -884,16 +905,16 @@ std::optional<NewbornFaceVertices> newbornFaceVertices(Assets& assets, const fac
     const std::uint8_t group = far ? kFarGroup : 0;
     const auto* fromA = a.find(age, gender, group);
     const auto* fromB = b.find(age, gender, group);
-    if (!mesh || fromA == nullptr || fromB == nullptr || fromA->points.size() != mesh->corners().size() ||
-        fromB->points.size() != mesh->corners().size()) {
+    if (!mesh) {
         return std::nullopt;
     }
     const FaceMasks masks = cornerMasks(assets, kAgeFlags[age], far);
     NewbornFaceVertices out;
-    out.positions = blendFace(*mesh, *fromA, *fromB, {age, gender, *info, masks, picks});
+    out.positions = newbornFace(*mesh, fromA, fromB, {age, gender, *info, masks, picks, seamLimits});
     const auto own = sg::vertexFloats(*base, base->links[faceGroup(*base)->link], sg::kNormals);
     const auto keep = masks.find("normals");
-    out.normals = own.size() == out.positions.size()
+    const bool blended = fromA != nullptr && fromB != nullptr;
+    out.normals = blended && own.size() == out.positions.size()
                       ? faceNormals(out.positions, mesh->corners(), own, keep != masks.end() ? mesh->weights(keep->second) : std::vector<float>(mesh->vertices(), 0.0f))
                       : own;
     return out;
@@ -936,7 +957,7 @@ std::optional<NewbornFaceVertices> shapedFaceVertices(Assets& assets, const face
     const auto* own = shape.find(age, gender, far ? kFarGroup : 0);
     const FaceMasks masks = cornerMasks(assets, kAgeFlags[age], far);
     NewbornFaceVertices out;
-    out.positions = own != nullptr && own->points.size() == mesh->corners().size() ? mesh->parentFace(*own) : mesh->base();
+    out.positions = own != nullptr ? mesh->parentFace(*own) : mesh->base();
     const auto normals = sg::vertexFloats(*base, base->links[faceGroup(*base)->link], sg::kNormals);
     const auto keep = masks.find("normals");
     out.normals = normals.size() == out.positions.size()
@@ -1010,21 +1031,22 @@ FaceOverlayTexture overlayOf(const std::optional<std::vector<std::uint8_t>>& mat
 
 namespace {
 
+const FacePart* findFacePart(const std::vector<FacePart>& parts, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone,
+                             std::uint32_t leftOut) {
+    const auto part = std::find_if(parts.begin(), parts.end(), [&](const FacePart& p) {
+        const std::string tone = textOf(p.properties, "skintone");
+        return (partAges(p.properties) & ageFlag) && (number(p.properties, "gender") & genderFlag) && !(number(p.properties, "flags") & leftOut) &&
+               (noGuid(skinTone) || noGuid(tone) || sameGuid(tone, skinTone));
+    });
+    return part != parts.end() ? &*part : nullptr;
+}
+
+// Flag 8: a part only taken where medium skin's stands in.
 const FacePart* pickFacePart(const std::vector<FacePart>& parts, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone) {
-    const FacePart* pick = nullptr;
-    for (const auto& part : parts) {
-        if (!(partAges(part.properties) & ageFlag) || !(number(part.properties, "gender") & genderFlag)) {
-            continue;
-        }
-        if (pick == nullptr) {
-            pick = &part;
-        }
-        if (sameGuid(textOf(part.properties, "skintone"), skinTone)) {
-            pick = &part;
-            break;
-        }
-    }
-    return pick;
+    constexpr std::uint32_t kNotForTone = 8;
+    constexpr const char* kMediumSkin = "00000002-0000-0000-0000-000000000000";
+    const FacePart* own = findFacePart(parts, ageFlag, genderFlag, skinTone, kNotForTone);
+    return own != nullptr ? own : findFacePart(parts, ageFlag, genderFlag, kMediumSkin, 0);
 }
 
 } // namespace
@@ -1046,7 +1068,11 @@ std::optional<FaceMaterialParts> newbornFaceMaterialParts(Assets& assets, std::u
                                                           std::span<const std::string> otherFamilies) {
     FaceMaterialParts out;
     out.others.resize(otherFamilies.size());
-    std::vector<bool> found(otherFamilies.size(), false);
+    // 2: of the hair tone or of none, 1: the black that stands in for it, or an elder's grey.
+    int browFit = 0;
+    std::vector<int> otherFits(otherFamilies.size(), 0);
+    constexpr std::uint32_t kElder = 0x10;
+    const std::string standIn = ageFlag == kElder ? "00000005-0000-0000-0000-000000000000" : "00000001-0000-0000-0000-000000000000";
     auto material = baseFaceMaterial(assets, ageFlag, genderFlag, skinTone);
     if (!material) {
         return std::nullopt;
@@ -1062,17 +1088,19 @@ std::optional<FaceMaterialParts> newbornFaceMaterialParts(Assets& assets, std::u
                 return;
             }
             const auto subtype = number(p, "subtype");
-            const bool hairFits = noGuid(textOf(p, "hairtone")) || sameGuid(textOf(p, "hairtone"), hairTone);
+            const std::string own = textOf(p, "hairtone");
+            const int fit = noGuid(own) || sameGuid(own, hairTone) ? 2 : sameGuid(own, standIn) ? 1 : 0;
             const auto texture = [&] { return overlayOf(partMaterial(assets, key, p), static_cast<std::uint32_t>(number(p, "layer"))); };
             if (subtype == kEyeOverlay && out.eye.texture.empty() && sameGuid(textOf(p, "family"), eyeColour)) {
                 out.eye = texture();
-            } else if (subtype == kEyebrowOverlay && out.brow.texture.empty() && sameGuid(textOf(p, "family"), browFamily) && hairFits) {
+            } else if (subtype == kEyebrowOverlay && fit > browFit && sameGuid(textOf(p, "family"), browFamily)) {
                 out.brow = texture();
-            } else if (hairFits) {
+                browFit = out.brow.texture.empty() ? browFit : fit;
+            } else if (fit > 0) {
                 for (std::size_t i = 0; i < otherFamilies.size(); ++i) {
-                    if (!found[i] && sameGuid(textOf(p, "family"), otherFamilies[i])) {
+                    if (fit > otherFits[i] && sameGuid(textOf(p, "family"), otherFamilies[i])) {
                         out.others[i] = texture();
-                        found[i] = true;
+                        otherFits[i] = fit;
                     }
                 }
             }
@@ -1178,16 +1206,17 @@ std::shared_ptr<const Floats> sliderMoves(Assets& assets, const EditBase& base, 
     return std::static_pointer_cast<const Floats>(assets.keepDerived(name, std::make_shared<const Floats>(std::move(moves))));
 }
 
-// The sum of the named regions' weights, at most 1, or 1 everywhere when no region is named.
 Floats regionShare(const EditBase& base, const std::string& regions) {
     if (regions.empty()) {
         return Floats(base.mesh.vertices(), 1.0f);
     }
     Floats share(base.mesh.vertices(), 0.0f);
+    bool any = false;
     std::size_t from = 0;
     while (from <= regions.size()) {
         const std::size_t to = std::min(regions.find(';', from), regions.size());
         if (const auto mask = base.masks.find(regions.substr(from, to - from)); mask != base.masks.end()) {
+            any = true;
             const auto w = base.mesh.weights(mask->second);
             for (std::size_t v = 0; v < share.size(); ++v) {
                 share[v] = std::min(1.0f, share[v] + w[v]);
@@ -1195,7 +1224,7 @@ Floats regionShare(const EditBase& base, const std::string& regions) {
         }
         from = to + 1;
     }
-    return share;
+    return any ? share : Floats(base.mesh.vertices(), 1.0f);
 }
 
 } // namespace
@@ -1216,7 +1245,7 @@ std::optional<std::pair<Floats, std::shared_ptr<const EditBase>>> editedFace(Ass
     }
     const FaceMesh& mesh = base->mesh;
     const auto* own = start.find(age, gender, group);
-    Floats face = own != nullptr && own->points.size() == mesh.corners().size() ? mesh.parentFace(*own) : mesh.base();
+    Floats face = own != nullptr ? mesh.parentFace(*own) : mesh.base();
     std::map<std::string, float> values;
     for (const auto& step : steps) {
         if (!step.slider) {

@@ -631,8 +631,26 @@ void Game::followMusic() {
                                                : Music::Live);
 }
 
-void Game::updateAudio() {
-    if (!audio_) {
+void Game::followHeldSounds() {
+    const auto held = screen_.takeHeldSounds();
+    std::erase_if(heldSounds_, [&](const auto& playing) {
+        const bool stops = std::ranges::find(held, playing.first, &ts2::ui::Screen::HeldSound::window) == held.end();
+        if (stops) {
+            audio_->stop(playing.second);
+        }
+        return stops;
+    });
+    for (const auto& sound : held) {
+        if (!heldSounds_.contains(sound.window)) {
+            heldSounds_[sound.window] = audio_->playUi(sound.name);
+        }
+    }
+}
+
+void Game::updateListeners() {
+    const bool onLot = inLot_ && lotLife_;
+    if (!onLot && !inNeighborhood_) {
+        listenersOf_.reset();
         return;
     }
     const std::uint64_t now = ts2::platform::ticksNs();

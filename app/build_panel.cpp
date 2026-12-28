@@ -30,6 +30,7 @@ constexpr std::uint32_t kFences = 0x0000BA50;
 constexpr std::uint32_t kAwnings = 0x0000BAA0;
 constexpr std::uint32_t kColumns = 0x0000BA20;
 constexpr std::uint32_t kGreenhouse = 0x0000B860;
+constexpr std::uint32_t kRoofTypes = 0x0000B920;
 // Terrain's Flatten Lot button. The roof angle's panel has the same id.
 constexpr std::uint32_t kFlattenLot = 0x000000AD;
 // Terrain's brush size buttons and the strip that holds them.
@@ -113,7 +114,7 @@ constexpr CatalogButton kCatalogButtons[] = {
     {kGreenhouse, 7, {{{4, 0x10}}}, 1, Kind::Greenhouse},
     {0xB850, 7, {{{4, 0}}}, 1},
     // Roofs. Auto Roof and the roof angle have a panel and no catalog.
-    {0xB920, 8, {}, 0, Kind::Roofs},
+    {kRoofTypes, 8, {}, 0, Kind::Roofs},
     {0xB930, 8, {}, 0, Kind::RoofPatterns},
     {0xB940, 8, {}, 0, Kind::Dormers},
     {0xB950, 8, {}, 0, Kind::AutoRoof},
@@ -478,7 +479,7 @@ bool BuildPanel::clicked(int window) {
             // The wall tool's category starts the wall tool at once, as Miscellaneous does on Fences.
             wallPicked_ = category_ == kWallCategory || fencesOpen();
             layout();
-            grid_.pickFirst();
+            pickOpening();
             roofOptionOpened_ = listing_ == Listing::RoofPatterns || listing_ == Listing::AutoRoof || listing_ == Listing::RoofAngle;
             return true;
         }
@@ -507,13 +508,19 @@ bool BuildPanel::clicked(int window) {
             wallPicked_ = id == kWallsAndRoomsButton || id == kHalfWalls || id == kFences;
         }
         layout();
-        // Opening a category or sub-category puts its catalog's first item in the hand.
         if (picked) {
-            grid_.pickFirst();
+            pickOpening();
             roofOptionOpened_ = listing_ == Listing::RoofPatterns || listing_ == Listing::AutoRoof || listing_ == Listing::RoofAngle;
         }
     }
     return true;
+}
+
+void BuildPanel::pickOpening() {
+    // The roof types open on their fifth, every other catalog on its first item.
+    constexpr std::size_t kBeforeFirstRoof = 4;
+    const bool roofs = category_ >= 0 && chosen_[static_cast<std::size_t>(category_)] == kRoofTypes;
+    grid_.pickFirst(roofs ? kBeforeFirstRoof : 0);
 }
 
 void BuildPanel::setBrushSize(int size) {

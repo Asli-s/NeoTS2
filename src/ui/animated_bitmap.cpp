@@ -35,6 +35,10 @@ AnimatedBitmap::AnimatedBitmap(std::span<const std::string> constants, int pictu
             type_ = value == "kAlphaFade" ? Type::AlphaFade : value == "kPixelStrip" ? Type::PixelStrip : Type::Strip;
         } else if (name == "kStartSound") {
             startSound_ = value;
+        } else if (name == "kAnimationSound") {
+            animationSound_ = value;
+        } else if (name == "kEndSound") {
+            endSound_ = value;
         } else if (name == "kRandomStartFrame") {
             random_ = on;
         } else if (name == "kPingPong") {

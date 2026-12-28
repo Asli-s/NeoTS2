@@ -143,6 +143,20 @@ void scoreCurvesInterpolateAndClamp() {
     CHECK(std::abs(ts2::sim::happiness(curves, levels) - 11) < 1e-5f);
 }
 
+void onlyFullyControlledHumansObeyThePlayer() {
+    ts2::sim::World world;
+    ts2::sim::SimObject& sim = world.create(kObjectGroup, typed(0x100, ts2::sim::kPersonType));
+    CHECK(ts2::sim::obeysPlayer(sim));
+    for (const auto& [field, value] : {std::pair{0xBA, 1}, std::pair{0x9E, 8}, std::pair{0x54, 0x800}}) {
+        auto& data = sim.personData[static_cast<std::size_t>(field)];
+        data = static_cast<std::int16_t>(value);
+        CHECK(!ts2::sim::obeysPlayer(sim));
+        data = 0;
+    }
+    sim.personData[0x9E] = 1;
+    CHECK(ts2::sim::obeysPlayer(sim));
+}
+
 // With no Sim selected, as in a household just moved in, control goes to the first selectable Sim:
 // humans before pets, then the oldest, then by catalog name. A selected Sim that can't be selected
 // any more passes control on to the next one after it.
@@ -169,6 +183,11 @@ void selectionPassesToTheNextSelectableSim() {
     SimObject& visitor = person(0x104, 64, 0, 1);
     visitor.personData[0x9E] = 0;
     CHECK((ts2::sim::selectionOrder(world, code) == std::vector<std::int16_t>{adam.id, zoe.id, child.id, dog.id}));
+    SimObject& older = *world.find(zoe.id);
+    older.personData[0x5B] = 5;
+    older.personData[0x9C] = 29;
+    CHECK(ts2::sim::selectionOrder(world, code).front() == zoe.id);
+    older.personData[0x5B] = older.personData[0x9C] = 0;
 
     std::vector<std::int16_t> globals(0x20, 0);
     ts2::sim::keepSelection(world, code, globals);
@@ -553,6 +572,32 @@ void environmentFollowsTheRoomScore() {
     update.setRoomScore([](const SimObject&) { return 30.0f; });
     update.tick(sim, 120);
     CHECK(sim.motives[motive::kEnvironment] == 30.0f && sim.motivesAtDecay[motive::kEnvironment] == 30.0f);
+}
+
+void petsAreTrainedForAWhile() {
+    using ts2::sim::DataValue;
+    MemoryCodeSource code;
+    ts2::sim::World world;
+    auto& pet = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    ts2::sim::MotiveUpdate update(code, 0);
+    update.tick(pet, 1);
+    CHECK(ts2::sim::pet_learning::trainingTimeLeft(pet) == 0 && !pet.dataTablesChanged && pet.dataTables.empty());
+    auto& values = pet.dataTables[7].values;
+    values[DataValue::ofInt(1)] = DataValue::ofInt(0x1234);
+    values[DataValue::ofInt(2)] = DataValue::ofInt(2);
+    pet.semiAttributes[0x18] = 0x200;
+    update.tick(pet, 2);
+    CHECK(ts2::sim::pet_learning::trainingTimeLeft(pet) == 2 && !pet.dataTablesChanged);
+    pet.semiAttributes[0x18] = 0;
+    pet.personData[0x1D] = 2;
+    update.tick(pet, 3);
+    CHECK(ts2::sim::pet_learning::trainingTimeLeft(pet) == 1 && pet.dataTablesChanged);
+    update.tick(pet, 4);
+    update.tick(pet, 5);
+    CHECK(ts2::sim::pet_learning::trainingTimeLeft(pet) == 0);
+    values[DataValue::ofInt(2)] = DataValue::ofInt(9);
+    values[DataValue::ofInt(1)] = DataValue::ofInt(0);
+    CHECK(ts2::sim::pet_learning::trainingTimeLeft(pet) == 0);
 }
 
 void advertisementsScaleByPersonality() {
@@ -5037,15 +5082,21 @@ void aPetsStylesAreChanged() {
 
 void aPetsPageListsTheSlidersThatFit() {
     namespace pet = ts2::scene::pet;
+    const auto undashed = [](std::string family) {
+        std::erase(family, '-');
+        return family;
+    };
+    const std::string high = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", flop = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", wolf = "cccccccc-cccc-cccc-cccc-cccccccccccc",
+                      hound = "dddddddd-dddd-dddd-dddd-dddddddddddd";
     ts2::scene::CatalogBins bins;
     ts2::scene::OutfitCatalog catalog;
     const ts2::scenegraph::Link sliders{1, 2, 3, 0}, shapes{1, 2, 4, 0};
     bins.collections = {{sliders, 0, 0, 0, "PetModifiers"}, {shapes, 0, 0, 0, "PetFaceArchetypes"}};
     bins.packages.emplace_back();
-    const auto addSlider = [&](std::uint32_t id, const char* family, std::uint32_t species, std::uint32_t page, int range, std::uint32_t parts, int sortIndex) {
+    const auto addSlider = [&](std::uint32_t id, const std::string& family, std::uint32_t species, std::uint32_t page, int range, std::uint32_t parts, int sortIndex) {
         ts2::scene::FaceSlider s;
         s.key = {5, 6, id, 0};
-        s.family = family;
+        s.family = undashed(family);
         s.age = 24;
         s.gender = 3;
         s.species = species;
@@ -5054,22 +5105,25 @@ void aPetsPageListsTheSlidersThatFit() {
         s.parts = parts;
         s.images = {id, id + 100};
         catalog.faceSliders.push_back(s);
-        bins.packages[0].push_back({s.key, sliders, sortIndex, std::nullopt});
+        bins.packages[0].push_back({s.key, sliders, sortIndex, std::nullopt, {0, 8, 9, 0}, id});
     };
-    addSlider(1, "high", 2, 5, 2, 0x80, 9);
-    addSlider(2, "high", 2, 5, 1, 0x80, 10);
-    addSlider(3, "flop", 2, 5, 3, 0x200, 1);
-    addSlider(4, "cat", 8, 5, 3, 0, 0);
-    addSlider(5, "face", 2, 0, 3, 0, 0);
+    bins.texts[{8, 9}] = {"Small", "Large", "Flop"};
+    addSlider(1, high, 2, 5, 2, 0x80, 9);
+    addSlider(2, high, 2, 5, 1, 0x80, 10);
+    addSlider(3, flop, 2, 5, 3, 0x200, 1);
+    addSlider(4, "e", 8, 5, 3, 0, 0);
+    addSlider(5, "f", 2, 0, 3, 0, 0);
     bins.packages[0].push_back({{5, 6, 99, 0}, sliders, 0, std::nullopt});
     const auto shown = pet::sliderChoices(bins, catalog, 5, {8, 1, 2}, pet::kUpEars);
-    CHECK(shown.size() == 2 && shown[0].family == "flop" && !shown[0].enabled && shown[1].family == "high" && shown[1].enabled);
+    CHECK(shown.size() == 2 && shown[0].family == flop && !shown[0].enabled && shown[1].family == high && shown[1].enabled);
     CHECK(shown.size() == 2 && shown[1].images[0] == 2);
+    CHECK((shown.size() == 2 && shown[0].tips == std::array<std::string, 2>{"Flop", "Flop"}));
+    CHECK((shown.size() == 2 && shown[1].tips == std::array<std::string, 2>{"Small", "Large"}));
     CHECK(pet::sliderChoices(bins, catalog, 5, {8, 1, 4}, pet::kUpEars).empty());
-    for (const auto& [id, family, part] : {std::tuple{7u, "wolf", 2u}, {8u, "wolf", 8u}, {9u, "hound", 2u}}) {
+    for (const auto& [id, family, part] : {std::tuple{7u, wolf, 2u}, {8u, wolf, 8u}, {9u, hound, 2u}}) {
         ts2::scene::CatalogPart p;
         p.key = {7, 6, id, 0};
-        p.family = family;
+        p.family = undashed(family);
         p.parts = part;
         p.age = 24;
         p.gender = 3;
@@ -5077,7 +5131,7 @@ void aPetsPageListsTheSlidersThatFit() {
         catalog.faceTemplates.push_back(p);
         bins.packages[0].push_back({p.key, shapes, static_cast<std::int32_t>(id), std::nullopt});
     }
-    CHECK((pet::baseShapeChoices(bins, catalog, {16, 2, 2}) == std::vector<std::string>{"wolf", "hound"}));
+    CHECK((pet::baseShapeChoices(bins, catalog, {16, 2, 2}) == std::vector<std::string>{wolf, hound}));
     CHECK(pet::baseShapeChoices(bins, catalog, {16, 2, 8}).empty() && pet::baseShapeChoices({}, catalog, {16, 2, 2}).empty());
 }
 
@@ -5806,6 +5860,13 @@ void newbornBrowFamilyFollowsTheDraw() {
     baby.browDraw = 0x80000000u;
     CHECK(ts2::scene::newbornBrowFamily(catalog, baby) == "second");
     CHECK(ts2::scene::newbornBrowFamily({}, baby).empty());
+    ts2::scene::CatalogPart download;
+    download.family = ts2::scene::catalogGuid("ab");
+    download.proxy = ts2::scene::catalogGuid("fb");
+    catalog.hairTones = {download};
+    brow("proxy", "1", "FB");
+    baby.hairTone = "AB";
+    CHECK(ts2::scene::newbornBrowFamily(catalog, baby) == "proxy");
 }
 
 // A newborn's file can't be made without the catalog's faces, and says so rather than writing a
@@ -8028,6 +8089,7 @@ std::vector<Test> simulationTests() {
         {"diagonal walls split tiles", diagonalWallsSplitTiles},
         {"saved room grid is read by quarter", savedRoomGridIsReadByQuarter},
         {"score curves interpolate and clamp", scoreCurvesInterpolateAndClamp},
+        {"only fully controlled humans obey the player", onlyFullyControlledHumansObeyThePlayer},
         {"selection passes to the next selectable Sim", selectionPassesToTheNextSelectableSim},
         {"family home flags are saved", familyHomeFlagsAreSaved},
         {"bulldozing a lot moves its graves", bulldozingALotMovesItsGraves},
@@ -8042,6 +8104,7 @@ std::vector<Test> simulationTests() {
         {"environment follows the room score", environmentFollowsTheRoomScore},
         {"footsteps and routes follow the ground", footstepsAndRoutesFollowTheGround},
         {"sounds are named after what they touch", soundsAreNamedAfterWhatTheyTouch},
+        {"pets are trained for a while", petsAreTrainedForAWhile},
         {"advertisements scale by personality", advertisementsScaleByPersonality},
         {"multiplied advertisements follow the game", multipliedAdvertisementsFollowTheGame},
         {"pets advertise by personality", petsAdvertiseByPersonality},

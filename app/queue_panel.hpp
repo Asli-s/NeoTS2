@@ -15,7 +15,7 @@ namespace app {
 
 // The live-mode queue at the top left of the screen: an icon for each interaction of the selected
 // Sim that has one, the running one first (lit) and then the waiting ones. A cancelled running
-// interaction is crossed out until it ends. Clicking an icon cancels its interaction.
+// interaction is crossed out until it ends. Clicking an icon that isn't grey cancels its interaction.
 class QueuePanel {
 public:
     // Reads the row's place and the icon script. No icons until show().
@@ -27,6 +27,7 @@ public:
         const ts2::tga::Pixels* picture = nullptr;
         bool running = false, cancelled = false, nested = false;
         std::string tip;
+        bool greyed = false;
     };
     // Shows these icons, in this order. Icons are kept by id, so an interaction keeps its icon as
     // the queue moves on.
@@ -49,6 +50,7 @@ private:
         bool pictureSet = false;
         bool shown = false;
         bool isNested = false;
+        bool isGreyed = false;
         // Where it is and where it slides to. A new interaction's icon starts at its place.
         bool placed = false;
         float x = 0, y = 0;

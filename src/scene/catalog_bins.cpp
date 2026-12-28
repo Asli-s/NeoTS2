@@ -68,6 +68,11 @@ std::optional<std::uint32_t> ageDataProduct(const std::map<std::string, std::str
     return ageData.contains("product") ? std::optional(propset::number(ageData, "product")) : std::nullopt;
 }
 
+std::uint32_t markedProduct(const SimTemplate& sim) {
+    constexpr std::uint32_t kUnknownProduct = 0xFFFF;
+    return sim.downloaded && sim.product == kUnknownProduct ? 0 : sim.product;
+}
+
 std::uint32_t collectionKind(std::string_view type) {
     // The game's own list. "lotcollection" sets two bits, as written.
     static constexpr std::pair<std::string_view, std::uint32_t> kKinds[] = {
@@ -101,22 +106,10 @@ bool comesBefore(const CatalogPlace& a, const CatalogPlace& b) {
 }
 
 std::vector<std::filesystem::path> catalogBinPackages(const std::vector<content::Product>& products) {
-    std::vector<std::filesystem::path> packages;
-    for (const auto& product : content::inGameOrder(products)) {
-        if (product.objectPackages.empty()) {
-            continue;
-        }
-        // Res/Objects/objects.package -> Res/Catalog/Bins
-        const auto folder = product.objectPackages.front().parent_path().parent_path() / "Catalog" / "Bins";
-        std::error_code ec;
-        std::vector<std::filesystem::path> found;
-        for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
-            if (it->path().extension() == ".package" && it->is_regular_file(ec)) {
-                found.push_back(it->path());
-            }
-        }
-        std::sort(found.begin(), found.end());
-        packages.insert(packages.end(), found.begin(), found.end());
+    auto packages = content::catalogPackages(products, "Bins");
+    for (const auto& product : content::openingOrder(products)) {
+        const auto ofLanguage = content::languagePackages(product, "Bins");
+        packages.insert(packages.end(), ofLanguage.begin(), ofLanguage.end());
     }
     return packages;
 }
@@ -235,7 +228,17 @@ void readBins(content::ResourceIndex& index, CatalogBins& bins, bool downloaded)
 
 CatalogBins readCatalogBins(const std::vector<std::filesystem::path>& packages) {
     CatalogBins bins;
+    std::vector<std::filesystem::path> overriding;
+    std::copy_if(packages.begin(), packages.end(), std::back_inserter(overriding),
+                 [](const auto& path) { return content::isAddedPackage(path) || content::isLanguagePackage(path); });
+    const content::LastCopies last(overriding, std::array{kCollection, kBinaryIndex, kAgeData, kNameList});
+    content::ResourceIndex ofOverriding, all;
+    if (!overriding.empty()) {
+        content::addInstallPackages(ofOverriding, overriding);
+        content::addInstallPackages(all, packages);
+    }
     for (const auto& path : packages) {
+        const auto place = static_cast<std::size_t>(std::find(overriding.begin(), overriding.end(), path) - overriding.begin());
         content::ResourceIndex index;
         try {
             index.addPackage(path);
@@ -281,6 +284,11 @@ std::vector<const CatalogPart*> binnedParts(const CatalogBins& bins, const Outfi
     return parts;
 }
 
+std::string entryName(const CatalogBins& bins, const CatalogBinEntry& entry) {
+    const auto texts = bins.texts.find({entry.names.group, entry.names.instance});
+    return entry.nameAt != 0 && texts != bins.texts.end() && entry.nameAt <= texts->second.size() ? texts->second[entry.nameAt - 1] : std::string();
+}
+
 namespace {
 
 // The parts those of the `ranked` collections list that `included` takes by their place.
@@ -316,9 +324,7 @@ std::vector<BinnedPart> listedParts(const CatalogBins& bins, const OutfitCatalog
     std::vector<BinnedPart> parts;
     parts.reserve(items.size());
     for (const auto& item : items) {
-        const auto texts = bins.texts.find({item.entry->names.group, item.entry->names.instance});
-        const std::uint32_t at = item.entry->nameAt;
-        parts.push_back({item.part, item.entry->icon, at != 0 && texts != bins.texts.end() && at <= texts->second.size() ? texts->second[at - 1] : std::string()});
+        parts.push_back({item.part, item.entry->icon, entryName(bins, *item.entry)});
     }
     return parts;
 }
@@ -393,7 +399,7 @@ const CatalogPart* firstClothing(const std::vector<const CatalogPart*>& binned, 
 }
 
 std::vector<const CatalogPart*> builderOverlays(const std::vector<const CatalogPart*>& binned, const OverlayQuery& query) {
-    const auto tone = query.hairTone ? std::optional(catalogGuid(*query.hairTone)) : std::nullopt;
+    const std::string skin = catalogGuid(query.skinTone.value_or("")), hair = catalogGuid(query.hairTone.value_or(""));
     std::vector<const CatalogPart*> out;
     for (const auto* p : binned) {
         if ((p->key.type == kTextureOverlay || p->key.type == kMeshOverlay) && (query.age & p->age) && (query.gender & p->gender) &&

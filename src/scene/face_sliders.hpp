@@ -3,7 +3,9 @@
 #include "scene/catalog_bins.hpp"
 #include "scene/outfit_catalog.hpp"
 
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -17,6 +19,23 @@ namespace ts2::scene {
 // One record per family, in the order name list `list` ("modifiers_1brow") first names each.
 std::vector<const FaceSlider*> partSliders(const CatalogBins& bins, const OutfitCatalog& catalog, std::string_view list, std::uint32_t age,
                                            std::uint32_t gender);
+
+// The tooltips of a slider's two pictures. Record 1 of "validrange" belongs to the second picture, 2 to the
+// first, 0 and 3 to both. Of several records for a side the first one added counts.
+class SliderTips {
+public:
+    void add(int validRange, std::string name);
+    std::array<std::string, 2> tips() const;
+
+private:
+    struct Side {
+        std::string name;
+        bool both = false;
+    };
+    std::optional<Side> first_, second_;
+};
+
+std::array<std::string, 2> partSliderTips(const CatalogBins& bins, std::string_view list, const FaceSlider& slider);
 
 std::vector<const CatalogPart*> partPresets(const CatalogBins& bins, const OutfitCatalog& catalog, std::string_view list, std::uint32_t age,
                                             std::uint32_t gender);

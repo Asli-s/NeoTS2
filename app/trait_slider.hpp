@@ -25,7 +25,7 @@ public:
     bool held() const { return held_; }
 
 private:
-    // The value that fills the bar up to the step under the mouse. Left of the bar it is the first step.
+    // The value that fills the bar up to the step under the mouse. On its left edge and left of it that is 0.
     int valueAt(int x) const;
     void pick(int value);
     void showRing(int value);

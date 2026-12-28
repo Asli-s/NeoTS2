@@ -18,6 +18,9 @@ bool isSelectable(const SimObject& sim);
 // disables the Sim's household thumbnail while it is set, so clicking it does nothing.
 bool passedOver(const SimObject& sim);
 
+// A human (person data 0xBA at 0) with Selection Flags bit 3 and person data 0x54 bit 11 clear.
+bool obeysPlayer(const SimObject& sim);
+
 // The lot's selectable Sims in the order the game passes control in: humans before pets (person
 // data 0xBA), then the larger life stage (person data 0x3A) x 1000 - days left (0x5B) + the stage's
 // length (0x9C) first, then catalog names (line 0 of the catalog strings) A to Z, then the higher GUID.

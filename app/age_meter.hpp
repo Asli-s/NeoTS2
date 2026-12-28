@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content/college_marks.hpp"
 #include "content/ui_meters.hpp"
 #include "formats/tga.hpp"
 #include "ui/screen.hpp"
@@ -22,10 +23,10 @@ public:
     // The same for a panel with other stage pictures, `stageWindows` their ids in the ages container.
     void attach(ts2::ui::Screen& screen, int panel, std::span<const std::uint32_t> stageWindows);
 
-    // Shows a life stage (person data 0x3A) with `lived` of its `length` days gone, and its tooltip.
-    void show(std::int16_t lifeStage, int lived, int length, const ts2::content::AgeTip& tip);
-    // The same with the stage picture given by its window id (0: none).
+    // `stageWindow` 0 shows no picture.
     void showStage(std::uint32_t stageWindow, int lived, int length, const ts2::content::AgeTip& tip);
+
+    void showMarks(const ts2::content::CollegeMarks& marks);
 
     // A young adult with a major shows the college timer in place of the stage pictures: the year
     // with its two semesters' bars, or after graduation the time left on campus.
@@ -52,7 +53,8 @@ private:
     int ages_ = -1, college_ = -1, collegeTip_ = -1;
     std::optional<College> collegeShown_;
     std::vector<std::pair<std::uint32_t, Stage>> stages_;
-    ts2::tga::Pixels fill_;
+    ts2::tga::Pixels fill_, collegeFill_;
+    std::optional<ts2::content::CollegeMarks> marks_;
     int tooltip_ = -1;
     ts2::content::AgeTip tip_;
     std::optional<std::uint32_t> stage_;  // the stage window shown, none until set

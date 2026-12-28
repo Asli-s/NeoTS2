@@ -144,7 +144,7 @@ void Game::makeCreateSimChild() {
     head.overlays = {head.eyes};
     head.hairs = look.hairSlots();
     look.useHead(head, outfits);
-    if (const std::string brows = ts2::scene::firstEyebrows(outfits, look.age(), look.gender(), look.faceHairTone()); !brows.empty()) {
+    if (const std::string brows = ts2::scene::firstEyebrows(outfits, look.age(), look.gender(), look.faceHairTone(outfits)); !brows.empty()) {
         look.setFaceOverlays({head.eyes, brows});
     }
     look.randomize(ts2::scene::EditedSim::kHairs, outfits, lookRandom_);

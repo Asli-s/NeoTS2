@@ -43,7 +43,7 @@ bool Game::updateSurgery() {
     source.sliders = [this, sim](int part) {
         std::vector<FaceSliderComponent::Item> items;
         for (const auto* s : lotLife_->faceSliders(part, sim->age, sim->gender)) {
-            items.push_back({s->family, s->negativeLimit, s->positiveLimit, s->images, 0});
+            items.push_back({s->family, s->negativeLimit, s->positiveLimit, s->images, 0, true, lotLife_->faceSliderTips(part, *s)});
         }
         return items;
     };

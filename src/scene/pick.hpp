@@ -15,6 +15,8 @@ namespace ts2::scene {
 
 struct ScenePose;
 
+const std::vector<Primitive>& pickPrimitives(const Mesh& mesh);
+
 // Finds what the mouse is over, as the game does: the nearest triangle a ray from the camera hits
 // among the instances shown. Each instance's box is worked out once, so a pick only tests the
 // triangles of the instances whose box the ray crosses.

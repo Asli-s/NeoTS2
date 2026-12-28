@@ -446,11 +446,12 @@ public:
         (void)camera;
         return false;
     }
-    // Whether materials with a normal map are drawn with it (the game's bumpMapping, on at its High
-    // Material Detail). On by default.
     virtual void setBumpMapping(bool on) = 0;
-    // Whether floors and walls are bump-mapped too (the game's floorAndWallNormalMapping, on at its
-    // High Lighting Quality). It also needs bump mapping. On by default.
+    // Sims, floors and walls (the game's bumpMapping, on at its High Material Detail). Objects keep their
+    // normal maps without it, as in the original. On by default.
+    virtual void setMaterialDetailBumps(bool on) = 0;
+    // The game's floorAndWallNormalMapping, on at its High Lighting Quality. It also needs the two above.
+    // On by default.
     virtual void setFloorAndWallNormalMapping(bool on) = 0;
     // Not in the original game: Sims' skin lit softly, its light reaching a little past where the
     // surface turns from the light, warmed as light through skin is. Off by default.

@@ -123,16 +123,17 @@ void QueuePanel::fill(Icon& icon, const Item& item, const ts2::content::QueueSlo
     s.setVisible(s.find(frame, kCancelled), item.cancelled);
     s.setVisible(s.find(frame, kActive), item.running);
     s.setTip(frame, item.tip);
-    if (!icon.pictureSet || icon.picture != item.picture || icon.isNested != slot.nested) {
+    if (!icon.pictureSet || icon.picture != item.picture || icon.isNested != slot.nested || icon.isGreyed != item.greyed) {
         icon.pictureSet = true;
         icon.picture = item.picture;
         icon.isNested = slot.nested;
+        icon.isGreyed = item.greyed;
         const int picture = s.find(frame, kPicture);
         const ts2::tga::Pixels& shape = slot.nested ? nestedShape_ : topShape_;
         s.setVisible(picture, item.picture != nullptr);
         s.setVisible(s.find(frame, kPictureBackground), item.picture != nullptr);
         if (item.picture != nullptr) {
-            s.setImage(picture, ts2::ui::cutToShape(*item.picture, shape, s.uiSize()));
+            s.setImage(picture, ts2::ui::cutToShape(item.greyed ? ts2::content::greyed(*item.picture) : *item.picture, shape, s.uiSize()));
         }
     }
 }

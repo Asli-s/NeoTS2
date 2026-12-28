@@ -48,6 +48,8 @@ public:
     // Set by AgeSimsCheat and addNeighborToFamilyCheat too. They add choices to a Sim's menu, see World::menuCheats.
     [[nodiscard]] bool ageSims() const { return get("bAgeSimsCheat"); }
     [[nodiscard]] bool addNeighborToFamily() const { return get("bAddNeighborToFamilyCheat"); }
+    // With it on, a click on a queue icon cancels what a pet does too.
+    [[nodiscard]] bool petActionCancel() const { return get("petActionCancel"); }
     // Set by setQuarterTilePlacement too.
     [[nodiscard]] bool quarterTilePlacement() const { return get("quarterTilePlacementEnabled"); }
 

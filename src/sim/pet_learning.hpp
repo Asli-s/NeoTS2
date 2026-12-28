@@ -47,6 +47,10 @@ Texts texts(CodeSource& code, std::uint32_t type);
 // What the opposite is called, for a behavior trained the other way (Yardbroken for Housebroken).
 Texts oppositeTexts(CodeSource& code, std::uint32_t type);
 
+// In ticks. "Learned Behaviors - Set Most Recent" keeps the behavior and its time in the pet's data table 7.
+std::int32_t trainingTimeLeft(const SimObject& pet);
+void countTrainingTime(SimObject& pet);
+
 } // namespace pet_learning
 
 } // namespace ts2::sim

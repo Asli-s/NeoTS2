@@ -67,7 +67,8 @@ FaceShape parse(std::span<const std::uint8_t> data) {
         return shape;
     }
     // The pool holds each distinct vector once. The lists name them by index, a point being an
-    // offset then texture coordinates.
+    // offset then texture coordinates, or in version 2 the offset alone.
+    const std::size_t perPoint = shape.hasCoordinates() ? 2 : 1;
     const std::size_t poolSize = r.checkedCount(r.u16(), 12);
     std::vector<std::array<float, 3>> pool(poolSize);
     for (auto& v : pool) {
@@ -83,31 +84,29 @@ FaceShape parse(std::span<const std::uint8_t> data) {
     for (const std::uint32_t key : keyValues) {
         FaceShape::Mesh mesh = meshOf(key);
         const std::size_t count = r.checkedCount(r.u16(), 2);
-        mesh.points.resize(count / 2);
+        mesh.points.resize(count / perPoint);
         for (std::size_t i = 0; i < count; ++i) {
             const std::uint16_t index = r.u16();
             if (index >= pool.size()) {
                 throw std::runtime_error("face shape: point past the pool");
             }
-            if (i / 2 < mesh.points.size()) {
-                auto& p = mesh.points[i / 2];
-                if (i % 2 == 0) {
+            if (i / perPoint < mesh.points.size()) {
+                auto& p = mesh.points[i / perPoint];
+                if (i % perPoint == 0) {
                     p.offset = pool[index];
                 } else {
                     p.uv = {pool[index][0], pool[index][1]};
                 }
             }
         }
-        // Older versions' baby offsets are not used: their baby face is the base face, which a
-        // newborn's face is still blended with. Version 3 also leaves out the far-away face of an
-        // elder of gender 1.
+        // The mesh is the base face, which a newborn's face is still blended with.
         const bool elderFar = mesh.age == kElderAge && mesh.gender == 1 && mesh.group == kFarGroup;
-        if (shape.version < 5 && mesh.age == kBabyAge) {
+        if (!shape.hasCoordinates() || (shape.version < 5 && mesh.age == kBabyAge) || (shape.version == 3 && elderFar)) {
             for (auto& p : mesh.points) {
                 p.offset = {0, 0, 0};
             }
         }
-        if (!(shape.version == 3 && elderFar)) {
+        if (!mesh.points.empty()) {
             shape.meshes.push_back(std::move(mesh));
         }
     }
@@ -207,6 +206,9 @@ private:
 } // namespace
 
 std::vector<std::uint8_t> write(const FaceShape& shape) {
+    if (!shape.hasCoordinates()) {
+        throw std::runtime_error("face shape: a version 1 or 2 shape has no texture coordinates to write");
+    }
     Pool pool;
     std::vector<std::vector<std::uint16_t>> lists;
     for (const auto& mesh : shape.meshes) {

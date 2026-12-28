@@ -3,6 +3,7 @@
 #include "age_meter.hpp"
 #include "behavior_page.hpp"
 #include "bio_popup.hpp"
+#include "interests_page.hpp"
 #include "memories_page.hpp"
 #include "mood_meter.hpp"
 #include "mood_popup.hpp"
@@ -139,6 +140,7 @@ private:
     RelationshipsPanel relationships_;
     PetJobPage job_;
     BehaviorPage behaviors_;
+    InterestsPage interests_;
     MemoriesPage memories_;
     BioPopup bio_;
     BioPopup::Content bioContent_;

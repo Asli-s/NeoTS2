@@ -63,6 +63,7 @@ public:
     void setTime(float seconds) override { time_ = seconds; }
     void setLotTime(double seconds) override { lotTime_ = seconds; }
     void setBumpMapping(bool on) override { bumpMapping_ = on; }
+    void setMaterialDetailBumps(bool on) override { materialDetailBumps_ = on; }
     void setFloorAndWallNormalMapping(bool on) override { floorAndWallNormalMapping_ = on; }
     void setSoftSkinLight(bool on) override { softSkinLight_ = on; }
     void setSnowShimmer(bool on) override { snowShimmer_ = on; }
@@ -203,6 +204,7 @@ protected:
     float time_ = 0;
     double lotTime_ = 0;
     bool bumpMapping_ = true;
+    bool materialDetailBumps_ = true;
     bool floorAndWallNormalMapping_ = true;
     bool softSkinLight_ = false;
     bool snowShimmer_ = false;

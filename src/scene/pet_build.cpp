@@ -52,7 +52,7 @@ BuiltPet buildPet(Assets& assets, const std::map<std::string, std::string>& ageD
     for (Overlay& o : loadOverlays(assets, ageData, wearer, detail)) {
         for (const BuiltPart* p : {&out.face, &out.body, &out.tail, out.ears ? &*out.ears : nullptr}) {
             if (p != nullptr && (o.parts & p->bits) != 0) {
-                Part mesh = followPart(o.mesh, p->base.mesh, p->mesh);
+                Part mesh = followPart(o.mesh, p->base.mesh, p->mesh, o.mask, o.takesNormals);
                 out.overlays.push_back({p->bits, std::move(o), std::move(mesh)});
                 break;
             }

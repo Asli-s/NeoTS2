@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <set>
+#include <utility>
 
 namespace ts2::scene {
 
@@ -40,6 +41,36 @@ std::vector<const FaceSlider*> partSliders(const CatalogBins& bins, const Outfit
         }
     }
     return out;
+}
+
+void SliderTips::add(int validRange, std::string name) {
+    const bool both = validRange == 0 || validRange == 3;
+    if (both) {
+        first_.reset();
+    }
+    if (auto& side = validRange == 2 ? first_ : second_; !side) {
+        side = Side{std::move(name), both};
+    }
+}
+
+std::array<std::string, 2> SliderTips::tips() const {
+    const std::string second = second_ ? second_->name : std::string();
+    return {second_ && second_->both ? second : first_ ? first_->name : std::string(), second};
+}
+
+std::array<std::string, 2> partSliderTips(const CatalogBins& bins, std::string_view list, const FaceSlider& slider) {
+    SliderTips tips;
+    if (const auto group = bins.nameListGroups.find(list); group != bins.nameListGroups.end()) {
+        for (const auto& package : bins.packages) {
+            for (const auto& entry : package) {
+                if (entry.bin.group == group->second && entry.object == slider.key) {
+                    tips.add(slider.validRange, entryName(bins, entry));
+                    return tips.tips();
+                }
+            }
+        }
+    }
+    return tips.tips();
 }
 
 // The presets are the entries filed in the collection the list names, by sort index. The game's own

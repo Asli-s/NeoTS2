@@ -304,8 +304,9 @@ bool CatalogGrid::clicked(int window) {
     return true;
 }
 
-void CatalogGrid::pickFirst() {
-    const auto first = std::find_if(items_.begin(), items_.end(), [](std::uint32_t guid) { return guid != 0; });
+void CatalogGrid::pickFirst(std::size_t skipped) {
+    const auto from = items_.begin() + static_cast<std::ptrdiff_t>(std::min(skipped, items_.size()));
+    const auto first = std::find_if(from, items_.end(), [](std::uint32_t guid) { return guid != 0; });
     if (first == items_.end()) {
         return;
     }

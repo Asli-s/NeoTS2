@@ -122,6 +122,10 @@ enum class NeedsKind { Usual, Servo, PlantSim, SpectralCat };
 // grown one.
 NeedsLayout needsLayout(std::int16_t lifeStage, std::int16_t species, NeedsKind kind);
 
+// 0 for none, as for PlantSims before adulthood. `collegeFlags` is person data 0xAD.
+std::uint32_t ageWindow(std::int16_t lifeStage, NeedsKind kind, std::int16_t collegeFlags);
+bool isCollegeAgeWindow(std::uint32_t window);
+
 // How many of a bar's `width` columns are filled for `lived` of `length`.
 std::uint32_t barFill(int lived, int length, std::uint32_t width);
 
@@ -172,6 +176,9 @@ tga::Pixels scaled(const tga::Pixels& picture, std::uint32_t width, std::uint32_
 // All four channels are filtered alike and pixels past an edge repeat it. Empty for an empty
 // picture or size, or one over kMaxPortraitSide.
 tga::Pixels cubicScaled(const tga::Pixels& picture, std::uint32_t width, std::uint32_t height);
+
+// At its own size in the middle when it fits, else scaled to the window, as the game's thumbnails are.
+tga::Pixels thumbnailFit(const tga::Pixels& picture, std::uint32_t width, std::uint32_t height);
 
 // A picture cut to a shape of its size: its alpha times the shape's (the picture as it is when the
 // sizes differ).

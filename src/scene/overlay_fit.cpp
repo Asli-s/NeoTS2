@@ -167,6 +167,17 @@ std::vector<std::uint8_t> meshColours(std::span<const std::uint8_t> mesh) {
     return out;
 }
 
+std::optional<std::vector<std::uint8_t>> overrideMaterial(Assets& assets, const scenegraph::Link& part, const scenegraph::Link& material) {
+    constexpr std::uint32_t kMeshOverlay = 0x0C1FE246;
+    auto found = assets.byKey(material);
+    if (found || part.type != kMeshOverlay || material.group == scenegraph::kScenegraphGroup) {
+        return found;
+    }
+    scenegraph::Link shared = material;
+    shared.group = scenegraph::kScenegraphGroup;
+    return assets.byKey(shared);
+}
+
 std::optional<MeshOverlayCatalog> meshOverlayCatalog(Assets& assets, const scenegraph::Link& part, std::string& problem) {
     constexpr std::uint32_t kNodeType = 0x7BA3838C, kMeshType = 0xAC4F8687, kMaterialType = 0x49596978;
     const auto fail = [&](std::string what) -> std::optional<MeshOverlayCatalog> {
@@ -249,7 +260,7 @@ std::optional<MeshOverlayCatalog> meshOverlayCatalog(Assets& assets, const scene
         const std::string stem = "override" + std::to_string(i);
         const auto subset = p.find(stem + "subset");
         const auto index = field(stem + "resourcekeyidx");
-        auto material = index ? assets.byKey(refs[*index]) : std::nullopt;
+        auto material = index ? overrideMaterial(assets, part, refs[*index]) : std::nullopt;
         if (subset == p.end() || !material) {
             return fail("material");
         }

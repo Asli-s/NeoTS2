@@ -126,13 +126,10 @@ Assets::Assets(const fs::path& install) : id_(nextAssetsId()), scripts_(content:
             }
         }
     }
-    for (const auto& folder : catalogFolders) {
-        std::error_code ec;
-        for (fs::directory_iterator it(folder, ec), end; it != end; it.increment(ec)) {
-            if (it->path().extension() == ".package") {
-                catalog_.addPackage(it->path());
-            }
-        }
+    const auto ofLanguage = content::languageModelPackages(products);
+    content::addInstallPackages(models_, ofLanguage);
+    for (const auto& package : ofLanguage) {
+        readMaterialNames(package);
     }
     addDownloads();
     readCatalog();

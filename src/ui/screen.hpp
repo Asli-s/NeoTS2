@@ -198,6 +198,7 @@ public:
     bool over(int x, int y) const;
     // A window's tooltip text (empty: none).
     void setTip(int window, const std::string& text);
+    void hideTip();  // until the mouse moves again
     std::string tip(int window) const;
     // A tip pointing at a spot rather than a window, as the game's tip over a Sim in the world: one
     // line in the Default style, shown at once at the spot set by moveSpotTip. Empty text takes it
@@ -209,6 +210,25 @@ public:
     // moveWorldTip. Empty text takes it away.
     void setWorldTip(const std::string& text);
     void moveWorldTip(int x, int y);
+    void queueSound(const std::string& name) {
+        constexpr std::size_t kMostWaiting = 16;
+        if (!name.empty() && sounds_.size() < kMostWaiting) {
+            sounds_.push_back(name);
+        }
+    }
+    std::vector<std::string> takeSounds() { return std::exchange(sounds_, {}); }
+    // Ask every frame: it stops in the first frame that doesn't.
+    struct HeldSound {
+        int window = -1;
+        std::string name;
+    };
+    void holdSound(int window, const std::string& name) {
+        constexpr std::size_t kMostHeld = 32;
+        if (!name.empty() && heldSounds_.size() < kMostHeld) {
+            heldSounds_.push_back({window, name});
+        }
+    }
+    std::vector<HeldSound> takeHeldSounds() { return std::exchange(heldSounds_, {}); }
     std::uint32_t id(int window) const;
     bool isGrid(int window) const;
     int parent(int window) const;
@@ -470,6 +490,7 @@ private:
     std::optional<tga::Pixels> worldTipCells_;  // the balloon's cell picture, read on first use
     void layWorldTip();
     double hoverSince_ = 0;
+    bool largeTip_ = false;
     int tipPopup_ = -1;  // the hovered window's tip popup, while one is loaded
     int tipPopupOwner_ = -1;    // the window whose tip the popup shows
     double tipPopupSince_ = 0;  // when the mouse came to that window
@@ -482,6 +503,8 @@ private:
     } fadingTip_;
     // Hides the tip popup, fading it out from where its own fade has reached at `seconds`.
     void fadeOutTipPopup(double seconds);
+    std::vector<std::string> sounds_;
+    std::vector<HeldSound> heldSounds_;
     int white_ = -1;          // a white texture for plain colors
     std::vector<int> changed_;
     std::vector<int> freeWindows_, freeTextures_;  // slots of removed windows and their pictures, for reuse

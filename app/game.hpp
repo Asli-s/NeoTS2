@@ -1528,6 +1528,7 @@ private:
     void playPuckSounds(bool zoomIn, bool zoomOut, bool turning);
     // Once a frame: the listener, pause and speed from the lot, then the sound system's update.
     void updateAudio();
+    void followHeldSounds();
     void followMusic();
     // The birds, frogs, rain and wind of the lot shown (see ts2::audio::AmbiencePlayer).
     void updateAmbience();

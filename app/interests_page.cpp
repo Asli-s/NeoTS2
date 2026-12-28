@@ -25,20 +25,23 @@ constexpr std::uint32_t kName = 0x1, kBar = 0x2, kFill = 0x3;
 constexpr std::uint32_t kFillPicture = 0xAB200480;
 constexpr int kSteps = 10;
 
-// The topics in the game's order: person data 0x7C (Politics) to 0x8D (Sci-Fi), named by entries
+// The Sims' topics in the game's order: person data 0x7C (Politics) to 0x8D (Sci-Fi), named by entries
 // 1 to 18 of Live text table 0x8C. The same entries of table 0x8F are their tips, each naming the
-// topic's picture and its popup.
-constexpr std::size_t kFirstInterest = 0x7C, kTopics = 18;
+// topic's picture and its popup. The pets' topics, Pets to Animals, use the first nine of the same
+// fields, with names from entry 22 on and tips from entry 20 on.
+constexpr std::size_t kFirstInterest = 0x7C, kSimTopics = 18, kPetTopics = 9;
+constexpr std::uint32_t kPetNames = 22, kPetTips = 20;
 constexpr std::uint32_t kLiveText = 0x7F96C284, kNames = 0x8C, kTips = 0x8F;
 
 } // namespace
 
-void InterestsPage::attach(ts2::ui::Screen& screen, int page) {
+void InterestsPage::attach(ts2::ui::Screen& screen, int page, Topics topics) {
     screen_ = &screen;
     page_ = page;
+    topics_ = topics;
     makeItems(screen.find(screen.find(page, kCollapsed), kCollapsedArea), kCollapsedRows, collapsed_);
     makeItems(screen.find(screen.find(page, kExpanded), kExpandedArea), kExpandedRows, expandedItems_);
-    values_.assign(kTopics, 0);
+    values_.assign(topics == Topics::Pets ? kPetTopics : kSimTopics, 0);
     layout();
 }
 
@@ -106,7 +109,7 @@ void InterestsPage::show(std::span<const std::int16_t> personData) {
         return;
     }
     bool changed = false;
-    for (std::size_t i = 0; i < kTopics && i < values_.size(); ++i) {
+    for (std::size_t i = 0; i < values_.size(); ++i) {
         const std::int16_t value = kFirstInterest + i < personData.size() ? personData[kFirstInterest + i] : 0;
         changed = changed || value != values_[i];
         values_[i] = value;
@@ -121,26 +124,28 @@ void InterestsPage::layout() {
     s.setVisible(s.find(page_, kCollapsed), !expanded_);
     s.setVisible(s.find(page_, kExpanded), expanded_);
     auto& items = expanded_ ? expandedItems_ : collapsed_;
+    const std::size_t topics = values_.size();
     const std::size_t pageSize = items.empty() ? 1 : items.size();
     std::size_t first = static_cast<std::size_t>(pageNumber_) * pageSize;
-    while (first != 0 && first >= kTopics) {
+    while (first != 0 && first >= topics) {
         --pageNumber_;
         first -= pageSize;
     }
     for (std::size_t i = 0; i < items.size(); ++i) {
         Item& item = items[i];
         const std::size_t topic = first + i;
-        s.setVisible(item.window, topic < kTopics);
-        if (topic >= kTopics) {
+        s.setVisible(item.window, topic < topics);
+        if (topic >= topics) {
             continue;
         }
         if (item.topic != static_cast<int>(topic)) {
             item.topic = static_cast<int>(topic);
-            const auto line = static_cast<std::uint32_t>(topic + 1);
+            const bool pets = topics_ == Topics::Pets;
+            const auto place = static_cast<std::uint32_t>(topic);
             const int button = s.find(item.window, kName);
-            s.setText(button, s.data().text(kLiveText, kNames << 16 | line));
+            s.setText(button, s.data().text(kLiveText, kNames << 16 | (place + (pets ? kPetNames : 1))));
             // The whole item shows the popup, its bar too.
-            const std::string tip = s.data().text(kLiveText, kTips << 16 | line);
+            const std::string tip = s.data().text(kLiveText, kTips << 16 | (place + (pets ? kPetTips : 1)));
             s.setTip(button, tip);
             s.setTip(item.window, tip);
         }
@@ -149,7 +154,7 @@ void InterestsPage::layout() {
     const int half = s.find(page_, expanded_ ? kExpanded : kCollapsed);
     const std::size_t at = expanded_ ? 1 : 0;
     s.setVisible(s.find(half, kPrevious[at]), pageNumber_ != 0);
-    s.setVisible(s.find(half, kNext[at]), first + pageSize < kTopics);
+    s.setVisible(s.find(half, kNext[at]), first + pageSize < topics);
 }
 
 } // namespace app

@@ -34,6 +34,13 @@ std::uint32_t letterGradeText(int code);
 // 2 magna, 1 cum laude, 0 none.
 int honors(int grade, std::span<const std::int16_t> thresholds);
 
+// By the college flags (person data 0xAD). Honors don't show on one who dropped out or was expelled.
+struct CollegeMarks {
+    bool honors = false, expelled = false, droppedOut = false;
+    bool operator==(const CollegeMarks&) const = default;
+};
+CollegeMarks collegeMarks(std::int16_t collegeFlags, int grade, std::span<const std::int16_t> honorsThresholds);
+
 // How many skill gates of the class performance meter the Sim has opened, from the college flags
 // (person data 0xAD bits 8 to 11, read in reverse): 1 to 16.
 int gatesOpened(std::int16_t collegeFlags);
