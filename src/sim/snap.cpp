@@ -326,6 +326,18 @@ std::optional<std::int16_t> lockedTileRefusal(const World& world, const SimObjec
     return std::nullopt;
 }
 
+std::int16_t containerSlotFacing(const World& world, CodeSource& code, const SimObject& container, std::int16_t slot) {
+    constexpr std::size_t kDirectionField = 1;
+    const std::int16_t own = container.data[kDirectionField];
+    const ObjectType* type = code.objectType(container.definition.guid());
+    if (type == nullptr || slot < 0 || static_cast<std::size_t>(slot) >= type->containerSlotEntries.size()) {
+        return own;
+    }
+    const auto names = slotBoneNames(code, *type, type->containerSlotEntries[static_cast<std::size_t>(slot)].bone);
+    const auto bone = names && world.modelBones() ? modelJoint(world, container, slotJointNames(*names).front()) : std::nullopt;
+    return bone ? compassDirection(compassHeading(own & 7) + bone->yaw) : own;
+}
+
 void putInSlot(World& world, CodeSource& code, SimObject& object, SimObject& container, std::int16_t slot) {
     constexpr std::size_t kDirectionField = 1, kContainerField = 2, kSlotField = 3;
     takeOutOfSlot(world, object);
@@ -337,7 +349,7 @@ void putInSlot(World& world, CodeSource& code, SimObject& object, SimObject& con
     object.y = container.y;
     object.level = container.level;
     object.tile.reset();
-    object.data[kDirectionField] = container.data[kDirectionField];
+    object.data[kDirectionField] = containerSlotFacing(world, code, container, slot);
     const ObjectType* type = code.objectType(container.definition.guid());
     object.anchor = {container.id, type != nullptr ? slotAnchorName(code, *type, slot) : 0};
     object.anchoredAtMs = world.clockMs();

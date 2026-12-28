@@ -167,6 +167,8 @@ struct ThreadState {
     RouteEnd routeEnd = RouteEnd::None;
     // The object is to be reset once the tree run at once for it has returned.
     bool resetWaits = false;
+    // Of the last finished instruction, or the last tree that returned to it.
+    bool lastResult = false;
 
     bool isRunning() const { return !frames.empty(); }
 };
@@ -239,8 +241,8 @@ struct QueuedInteraction {
     // A continuation (Push Interaction byte 3 bit 2): it starts as soon as the interaction before
     // it ends, before the Sim's main loop runs again.
     bool continuation = false;
-    // Push Interaction byte 14 bit 4, the game's flag 0x4000. While an interaction with it waits in
-    // the Sim's interrupted place, Idle for Input starts no continuation. That place is not kept yet.
+    // Push Interaction byte 14 bit 4, the game's flag 0x4000. While the Sim's interrupted interaction
+    // has it (SimObject::interrupted), Idle for Input starts no continuation.
     bool holdsContinuations = false;
     // It joins what another Sim does, from a pie menu's join line.
     bool joining = false;
@@ -301,6 +303,8 @@ struct QueuedInteraction {
     // Its name in the queue's tooltip: the pie menu line it was chosen from. Empty for its
     // interaction table line's.
     std::string name;
+    // The game's flag 0x20. Empty until it stops being the running one.
+    std::optional<bool> resultWhenLeft;
 };
 
 // A material Change Material put on a mesh group of an object's model (an empty group: the whole model).
@@ -403,6 +407,8 @@ struct SimObject {
     // The one Idle for Input started at once (operand byte 4 bit 0) on top of it, until its tree
     // returns, with its own name and icon. Not saved yet.
     Boxed<QueuedInteraction> runningSub;
+    // The last interaction on an object that stopped being the running one. Empty once its object is deleted.
+    Boxed<QueuedInteraction> interrupted;
     // The id the Sim's last queued interaction got.
     std::uint32_t nextInteractionId = 0;
     // The depths of the trees started on a Sim's own stack as runs of their own (Run Tree by Name
@@ -686,6 +692,14 @@ struct SimObject {
     std::array<std::int16_t, 2> portalRooms{-1, -1};
 
     bool isPerson() const { return definition.field(objd::field::kType) == kPersonType; }
+
+    // An interaction on no object leaves the interrupted one as it was.
+    void keepInterrupted() {
+        if (running && running->object != 0) {
+            interrupted = running;
+            interrupted->resultWhenLeft = thread.lastResult;
+        }
+    }
 };
 
 // A sound a script starts or stops (Play/Stop Sound Event) on an object (its source).
@@ -702,6 +716,7 @@ struct EffectCommand {
         StartOnce,  // plays `name` once, with no way to stop it
         Stop,       // stops `name`, `hard` as said
         StopAll,    // stops all of `kind` (0: every kind) but those with `keep`, `hard` as said
+        SetState,   // `state` of the state lists, for effects with `keep` too
     };
     Do what = Do::Start;
     std::int16_t object = 0;
@@ -1355,6 +1370,8 @@ public:
     // Puts a pet's new look in its genes, all of the kinds `genes` holds, and has its saved DNA written again.
     void changePetGenes(std::int16_t id, const Genome& genes);
     const std::set<std::int16_t>& changedGenes() const { return changedGenes_; }
+    void keepParentGenes(std::int16_t id, Genome genes);
+    const std::set<std::int16_t>& parentsGivenGenes() const { return parentsGivenGenes_; }
     // The game's eleven "neighbor data" values of a neighbor (0 for an unknown neighbor): 0 the
     // neighbor's Sim on this lot, 1 whether it belongs to the lot's family, 2 age, 3 and 4 always 0,
     // 5 its mutual friends, 6-10 from its family (see neighborData in world.cpp).
@@ -1578,6 +1595,18 @@ public:
     std::string lotName(std::int32_t lot) const {
         const auto it = hood_ ? hood_->lotNames.find(lot) : decltype(hood_->lotNames.end()){};
         return hood_ && it != hood_->lotNames.end() ? it->second : std::string();
+    }
+    // The building's for an apartment.
+    std::string homeLotName(std::int16_t neighborId) const {
+        constexpr std::uint8_t kApartment = 9;
+        const SavedNeighbor* sim = neighbor(neighborId);
+        const auto family = sim != nullptr ? familyWithMember(sim->guid) : std::nullopt;
+        const auto lots = family ? familyLotIds(*family) : std::nullopt;
+        if (!lots || lots->home == 0) {
+            return {};
+        }
+        const std::int32_t building = placedLotType(lots->home) == kApartment ? placedLotBuilding(lots->home) : 0;
+        return lotName(placedLotType(building) ? building : lots->home);
     }
     bool studentHousehold(std::uint32_t family) const { return hood_ && hood_->studentFamilies.contains(family); }
     // Picks the household of a lot that isn't its home, once as the lot opens: the trip's household on
@@ -1916,6 +1945,14 @@ public:
     // Archives whose tokens left their inventories since the last save, as id and owner (see
     // PendingArchive). The save deletes them from the files.
     void deleteArchive(std::uint32_t id, std::int16_t owner) { deletedArchives_.emplace_back(id, owner); }
+    // Game-wide tokens have none, and outlive the neighborhood that gave them their number.
+    void deleteArchiveOf(const InventoryToken& token, InventoryKind kind, std::int32_t id) {
+        if (token.value2 != 0 && kind != InventoryKind::GameWide) {
+            const std::int16_t owner = archiveOwner(kind, id);
+            deleteArchive(token.value2, owner);
+            takePendingArchive(token.value2, owner);
+        }
+    }
     const std::vector<std::pair<std::uint32_t, std::int16_t>>& deletedArchives() const { return deletedArchives_; }
     void forgetDeletedArchives(std::int16_t owner) {
         std::erase_if(deletedArchives_, [&](const auto& a) { return a.second == owner; });
@@ -2095,7 +2132,13 @@ public:
     void advanceClock(double ms) { clockMs_ += ms; }
     // Simulation ticks run so far.
     std::uint64_t ticks() const { return ticks_; }
-    void countTick() { ++ticks_; }
+    void countTick() {
+        ++ticks_;
+        ++lotTicks_;
+    }
+    // Ticks over all visits, which the save keeps. Motives decay by this clock.
+    std::int64_t lotTicks() const { return lotTicks_; }
+    void setLotTicks(std::int32_t ticks) { lotTicks_ = ticks; }
 
     // Text notifications (Dialog) shown now, oldest first, by the ids the game hands out. The oldest
     // go when a broken script shows too many.
@@ -3230,6 +3273,10 @@ public:
     using HasCharacterFile = std::function<bool(std::int16_t neighbor)>;
     void setHasCharacterFile(HasCharacterFile f) { hasCharacterFile_ = std::move(f); }
     const HasCharacterFile& hasCharacterFile() const { return hasCharacterFile_; }
+    // Without it every neighbor has one.
+    using HasFaceShape = std::function<bool(std::int16_t neighbor)>;
+    void setHasFaceShape(HasFaceShape f) { hasFaceShape_ = std::move(f); }
+    bool hasFaceShape(std::int16_t neighbor) const { return !hasFaceShape_ || hasFaceShape_(neighbor); }
     using ArchiveReader = std::function<std::optional<std::vector<std::uint8_t>>(std::uint32_t archive, std::int16_t owner)>;
     void setArchiveReader(ArchiveReader f) { archiveReader_ = std::move(f); }
     std::optional<std::vector<std::uint8_t>> archive(std::uint32_t id, std::int16_t owner = 0) const {
@@ -3396,6 +3443,10 @@ public:
     using SnapBlocker = std::function<SnapRefused(const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction)>;
     void setSnapBlocker(SnapBlocker f) { snapBlocker_ = std::move(f); }
     const SnapBlocker& snapBlocker() const { return snapBlocker_; }
+    // An object within 0.3 tiles of it, or of the point behind a grown pet, counts too.
+    using IdleSpotTaken = std::function<bool(const SimObject& sim)>;
+    void setIdleSpotTaken(IdleSpotTaken f) { idleSpotTaken_ = std::move(f); }
+    const IdleSpotTaken& idleSpotTaken() const { return idleSpotTaken_; }
     const AnimationTurns& animationTurns() const { return animationTurns_; }
 
     // The game's Lua state, shared by every world (the game has one).
@@ -3645,6 +3696,7 @@ private:
     WitchLotNames witchLotNames_;
     double clockMs_ = 0;
     std::uint64_t ticks_ = 0;
+    std::int64_t lotTicks_ = 0;
     std::optional<double> eventMs_;
     std::vector<CameraCommand> cameraCommands_;
     std::vector<ButtonPress> buttonPresses_;
@@ -3708,6 +3760,7 @@ private:
     bool asksBreed_ = false;
     DialogQueue<PetLookRequest, bool> petLooks_;
     std::set<std::int16_t> changedGenes_;  // neighbors whose saved DNA no longer holds their genes
+    std::set<std::int16_t> parentsGivenGenes_;
     bool asksPetLook_ = false;
     DialogQueue<CustomClothingRequest, std::optional<scenegraph::Link>> customClothing_;
     bool asksCustomClothing_ = false;
@@ -3798,6 +3851,7 @@ private:
     NeighborOutfits neighborOutfits_;
     OutfitObjectClothesOf outfitObjectClothes_;
     HasCharacterFile hasCharacterFile_;
+    HasFaceShape hasFaceShape_;
     ArchiveReader archiveReader_;
     HasOutfit hasOutfit_;
     WardrobeOutfits wardrobeOutfits_;
@@ -3843,6 +3897,7 @@ private:
     OutfitExists outfitExists_;
     StepBlocker stepBlocker_;
     SnapBlocker snapBlocker_;
+    IdleSpotTaken idleSpotTaken_;
     std::size_t removedCount_ = 0;
     std::size_t keptCount_ = 0;  // objects kept until the lot unloads
     std::vector<std::int16_t> newlyKept_;  // see takeNewlyKept

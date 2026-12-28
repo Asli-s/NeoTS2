@@ -83,10 +83,10 @@ void takeOutOfSlot(World& world, SimObject& object);
 // placement code is 2 at a marked tile and 0, with no message, for an object that needs one.
 [[nodiscard]] std::optional<std::int16_t> lockedTileRefusal(const World& world, const SimObject& object, const SnapTarget& target);
 
+[[nodiscard]] std::int16_t containerSlotFacing(const World& world, CodeSource& code, const SimObject& container, std::int16_t slot);
+
 // Puts `object` into container slot `slot` of `container`, checked by the caller: out of its old
-// slot and the world's tiles, at the container's place and level, facing the slot's way (the
-// container's facing turned as the slot's bone is, to the nearest compass direction). A stair part's
-// slots face up or down the stair this way.
+// slot and the world's tiles, at the container's place and level, facing the slot's way.
 void putInSlot(World& world, CodeSource& code, SimObject& object, SimObject& container, std::int16_t slot);
 
 // Why the game's slot test refuses `object` in container slot `slot` of `container`, none when it

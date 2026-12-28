@@ -189,6 +189,13 @@ void World::changePetGenes(std::int16_t id, const Genome& genes) {
     }
 }
 
+void World::keepParentGenes(std::int16_t id, Genome genes) {
+    if (hood_ && hood_->neighbors.contains(id)) {
+        ownNeighborhood().neighbors.at(id).genes = std::move(genes);
+        parentsGivenGenes_.insert(id);
+    }
+}
+
 void World::unlink(std::int16_t id) {
     const auto at = static_cast<std::size_t>(id);
     listNext_[static_cast<std::size_t>(listPrev_[at])] = listNext_[at];

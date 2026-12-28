@@ -83,7 +83,21 @@ bool forgetObject(SimObject& sim, std::int16_t removed) {
         sim.running->lostIcon = true;
         sim.actionIconObject = 0;
     }
+    forgetInterrupted(sim, removed);
     return false;
+}
+
+void forgetInterrupted(SimObject& sim, std::int16_t removed) {
+    if (!sim.interrupted) {
+        return;
+    }
+    if (sim.interrupted->object == removed) {
+        sim.interrupted.reset();
+    } else if (sim.interrupted->icon() == removed) {
+        sim.interrupted->iconObject = 0;
+        sim.interrupted->noIconObject = true;
+        sim.interrupted->lostIcon = true;
+    }
 }
 
 } // namespace ts2::sim

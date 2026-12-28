@@ -29,6 +29,7 @@ struct FaceShape {
     std::vector<Mesh> meshes;
 
     const Mesh* find(std::uint8_t age, std::uint8_t gender, std::uint8_t group) const;
+    bool hasCoordinates() const { return version != 1 && version != 2; }
 };
 
 // Versions 3 to 5 are read. The baby meshes of versions 3 and 4 move nothing, as the game takes those

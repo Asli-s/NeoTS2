@@ -182,7 +182,7 @@ public:
     void hideForFreeCamera(bool hide);
 
     // What a released button asks for.
-    enum class Action { None, Neighborhood, ReturnToNeighborhood, Quit, Save, Pause, Resume, Normal, High, Ultra, LeftLiveMode, BackToLiveMode, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, RewardsOpened, RewardsClosed, SelectSim, TrackSim, CentreOnNeighbor, CentreOnObject, CloseNotification, SellHeld, HandTool, DesignTool, EyedropperTool, SledgehammerTool, DayNight, TopDownView, CeilingView, Undo, Redo, FloorUp, FloorDown, WallMode, ToggleCeiling, Snapshot, StoryEditor, MainMenu, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser };
+    enum class Action { None, Neighborhood, ReturnToNeighborhood, Quit, Save, Pause, Resume, Normal, High, Ultra, LeftLiveMode, BackToLiveMode, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, RewardsOpened, RewardsClosed, NewDateWants, FulfilWant, FulfilDateWant, SelectSim, TrackSim, CentreOnNeighbor, CentreOnObject, CloseNotification, SellHeld, HandTool, DesignTool, EyedropperTool, SledgehammerTool, DayNight, TopDownView, CeilingView, Undo, Redo, FloorUp, FloorDown, WallMode, ToggleCeiling, Snapshot, StoryEditor, MainMenu, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser };
     Action clicked(int window);
     // The window `id` in the top window `top`, by the ids scripts name them with, or -1.
     int scriptWindow(std::uint32_t top, std::uint32_t id) const;
@@ -625,7 +625,7 @@ private:
     // Fills the page of `panel` that is open for the business on `lot`.
     void fillBusinessPanel(BusinessPanel& panel, SeenBusiness& seen, LotLife& life, const ts2::business::Business& business, std::int32_t lot);
     BusinessPanel::Employee businessEmployee(LotLife& life, const ts2::business::Business& business, std::int16_t neighbor) const;
-    // Sets the Sims' names as the tips of their thumbnails and the live panel's portrait.
+    // Sets the Sims' names, and where they are away, as the tips of their thumbnails and the live panel's portrait.
     void showNames(LotLife& life, std::int16_t sim);
     // The Sims' live panel and the pets' for the selected Sim and pet.
     void showSimPanel(LotLife& life, std::int16_t sim);

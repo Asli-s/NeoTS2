@@ -90,6 +90,25 @@ void Game::askToQuitLot() {
     }
 }
 
+// Does nothing under a dialog, while something loads or while the lot's scripts have lot changes turned
+// off, as in the game.
+void Game::askToCloseWindow() {
+    ts2::diag::step("window close asked");
+    const bool held = inLot_ && lotLife_ && !lotLife_->simulation().world().transitionsEnabled();
+    if (dialogOpen() || screen_.modal() >= 0 || loadingScene() || held) {
+        return;
+    }
+    if (createSim_) {
+        if (createSim_->window.isOpen()) {
+            askToQuitCreateSim();
+        }
+    } else if (inLot_) {
+        askToQuitLot();
+    } else {
+        openQuitBox();
+    }
+}
+
 // Lot changes turned off by the lot's scripts (Generic Sims Call 0x28) leave the lot without saving.
 void Game::askToLeaveLot() {
     if (!lotLife_) {

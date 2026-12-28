@@ -85,6 +85,34 @@ void addMissingWallLayers(Lot& lot, const std::vector<std::uint32_t>& unreadable
     }
 }
 
+// The game takes a version 2 wall graph's size from the lot's grids, as the record's is often wrong. A graph has
+// one more corner than tiles along each side, as the floor height grid has.
+void sizeOldWallGraphs(Lot& lot) {
+    const auto grid = lot.grids.find(kFloorHeightGridInstance);
+    if (grid == lot.grids.end()) {
+        return;
+    }
+    const auto size = [&heights = grid->second](wallgraph::WallGraph& graph) {
+        if (graph.version == wallgraph::kUnsizedVersion) {
+            graph.width = static_cast<std::int32_t>(heights.width);
+            graph.height = static_cast<std::int32_t>(heights.height);
+            graph.version = wallgraph::kWrittenVersion;
+        }
+    };
+    if (lot.roomGraph) {
+        size(*lot.roomGraph);
+    }
+    if (lot.stageWalls) {
+        size(*lot.stageWalls);
+    }
+    for (auto& [instance, graph] : lot.wallLayers) {
+        size(graph);
+    }
+    for (auto& [instance, graph] : lot.layerGraphs) {
+        size(graph);
+    }
+}
+
 xobj::RecordKind recordKind(std::uint32_t resourceType) {
     return resourceType == types::kSavedPerson               ? xobj::RecordKind::Person
            : resourceType == types::kSavedObjectWithMaterial ? xobj::RecordKind::ObjectWithMaterial
@@ -237,6 +265,7 @@ Lot loadLotGround(const std::filesystem::path& path) {
             lot.problems.push_back({e.key.instance, std::string("ground: ") + ex.what()});
         }
     }
+    sizeOldWallGraphs(lot);
     return lot;
 }
 
@@ -490,6 +519,7 @@ Lot loadLot(const std::filesystem::path& path) {
         }
     }
     lot.savedWallCoverings = lot.wallCoverings;
+    sizeOldWallGraphs(lot);
     addMissingWallLayers(lot, unreadableLayers);
     if (lot.roomGraph && wallGraph) {
         lot.wallCoverings = coveringsOfRoomWalls(*lot.roomGraph, *wallGraph, lot.wallCoverings);

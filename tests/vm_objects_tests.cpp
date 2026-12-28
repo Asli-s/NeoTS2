@@ -219,6 +219,11 @@ void aSimResetMovesASeatedSimOutOfItsSlot() {
     ts2::sim::SimObject& chair = *w.world.find(3);
     chair.slots.assign(1, 0);
     chair.data[0x1C] = 1;  // capacity
+    MemoryCodeSource code;
+    ts2::slot::Entry anyHeight;
+    anyHeight.containerKind = 13;
+    code.addObjectType(kObjectGroup, typed(kChairGuid), {}, {anyHeight});
+    sim.data[4] = 1;
     const auto seat = [&] {
         chair.slots[0] = sim.id;
         sim.data[2] = chair.id;
@@ -231,11 +236,11 @@ void aSimResetMovesASeatedSimOutOfItsSlot() {
     };
     ts2::sim::SimRandom rng{1};
     seat();
-    ts2::sim::placeAfterReset(w.world, sim, rng);
+    ts2::sim::placeAfterReset(w.world, sim, code, rng);
     CHECK(chair.slots[0] == sim.id && sim.data[2] == chair.id && sim.data[3] == 0 && sim.x == 3 * 65536 + 100);
     seat();
     sim.personData[0] = 1;  // Sitting?
-    ts2::sim::placeAfterReset(w.world, sim, rng);
+    ts2::sim::placeAfterReset(w.world, sim, code, rng);
     CHECK(chair.slots[0] == 0 && sim.data[2] == 0 && sim.data[3] == -1);
     CHECK(sim.x == 3 * 65536 + 32768 && sim.y == 4 * 65536 + 32768 && sim.tile && sim.data[1] == 3);
     // A standing Sim that no longer fits the slot leaves it too, and the tile in the way is passed by.
@@ -245,8 +250,42 @@ void aSimResetMovesASeatedSimOutOfItsSlot() {
     seat();
     sim.personData[0] = 0;
     sim.data[0x1B] = 2;  // bigger than the chair holds
-    ts2::sim::placeAfterReset(w.world, sim, rng);
+    ts2::sim::placeAfterReset(w.world, sim, code, rng);
     CHECK(chair.slots[0] == 0 && sim.data[2] == 0 && sim.tile && !(sim.tile->x == 3 && sim.tile->y == 4) && sim.data[1] == 3);
+    sim.data[0x1B] = 0;
+    const auto stays = [&](const ts2::sim::SlotRefuser& refuses = {}) {
+        seat();
+        ts2::sim::placeAfterReset(w.world, sim, code, rng, refuses);
+        return chair.slots[0] == sim.id && sim.data[2] == chair.id;
+    };
+    CHECK(stays());
+    CHECK(!stays([](ts2::sim::SimObject&, const ts2::sim::SimObject&, std::int16_t) { return true; }));
+    sim.data[4] = 0;
+    CHECK(!stays());
+    sim.data[4] = 1;
+    sim.data[0x2A] = 8;
+    chair.data[1] = 2;
+    CHECK(!stays());
+    chair.data[1] = 3;
+    CHECK(stays());
+}
+
+void aSimResetBringsASimBackToTheLotsMiddle() {
+    SmallWorld w;
+    ts2::sim::SimObject& sim = *w.world.find(5);
+    MemoryCodeSource code;
+    ts2::sim::SimRandom rng{1};
+    sim.x = sim.y = ts2::sim::kOffLot;
+    sim.level = 1;
+    ts2::sim::placeAfterReset(w.world, sim, code, rng);
+    CHECK(sim.x == ts2::sim::kOffLot);
+    w.world.setRooms(ts2::sim::RoomMap(squareRoom(false)));
+    ts2::sim::placeAfterReset(w.world, sim, code, rng);
+    CHECK(sim.x == 3 * 65536 + 32768 && sim.y == 3 * 65536 + 32768 && sim.level == 1 && sim.tile);
+    w.world.setObjectInTheWay([](const ts2::sim::SimObject&, float, float, std::int32_t, std::int16_t, float) { return true; });
+    sim.x = 7 * 65536;
+    ts2::sim::placeAfterReset(w.world, sim, code, rng);
+    CHECK(sim.x == 3 * 65536 + 32768 && sim.y == 3 * 65536 + 32768);
 }
 
 // A Sim reset leaves no object named as the current or running interaction's, so an id the
@@ -690,7 +729,8 @@ void makeNewCharacterAddsANeighbor() {
     }));
     CHECK(vm.run(*w.controller, 0x1002).outcome == Outcome::True);
     CHECK(w.world.neighborPersonValue(9, 0x3D) == 32767 && w.world.hasFamily(32767));
-    CHECK(vm.run(*w.controller, 0x1002).outcome == Outcome::False);
+    CHECK(vm.run(*w.controller, 0x1002).outcome == Outcome::True);
+    CHECK(w.world.neighborPersonValue(9, 0x3D) == 32767 && w.world.hasFamily(32767));
 }
 
 const std::string kLight = "00000001-0000-0000-0000-000000000000", kMedium = "00000002-0000-0000-0000-000000000000",
@@ -938,8 +978,23 @@ void babyGenesDrawInTheGamesOrder() {
     ts2::sim::SimRandom random(1234);
     const auto child = ts2::sim::childGenome(a, b, testGeneticsCatalog(), random);
     CHECK(child.at(7) == gene && random.state() == expected.state());
+    ts2::sim::SimRandom faceless(1234);
+    const auto plain = ts2::sim::childGenome(a, b, testGeneticsCatalog(), faceless, nullptr, {{5, {"own,", ""}}}, false);
+    for (int region = 0; region < 6; ++region) {
+        faceless();
+    }
+    CHECK(plain.at(7) == gene && plain.at(5).dominant == "own," && faceless.state() == expected.state());
     const auto read = ts2::sim::genomeFromProperties({{"1", "x"}, {"268435457", "y"}, {"5", "mouth,"}, {"16", "q"}, {"name", "z"}});
     CHECK(read.size() == 2 && read.at(1) == (ts2::sim::Gene{"x", "y"}) && read.at(5).dominant == "mouth,");
+}
+
+void missingColoursBecomeTheGamesDefaults() {
+    ts2::sim::SimRandom random(5), expected(5);
+    const auto genes = ts2::sim::genomeFromColours("", "00000000-0000-0000-0000-000000000000", kBlueEyes, true, random);
+    CHECK(genes.at(6).dominant == "00000002-0000-0000-0000-000000000000" && genes.at(2) == genes.at(6));
+    CHECK(genes.at(1).recessive == "00000001-0000-0000-0000-000000000000");
+    CHECK(genes.at(3) == (ts2::sim::Gene{kBlueEyes, kBlueEyes}));
+    CHECK(genes.at(5).dominant == ts2::sim::drawnFaceRegions(true, expected) && random.state() == expected.state());
 }
 
 // Make New Character with two neighbor-id parents: temp 0 babies of their species go into array 0,
@@ -996,6 +1051,11 @@ void makeNewCharacterMakesBabiesOfTwoParents() {
         CHECK(w.world.neighborSurname(static_cast<std::int16_t>(id)) == "Patel");
         CHECK(baby != nullptr && baby->genes.at(1) == (ts2::sim::Gene{kBlack, kBlack}));
     }
+    w.world.setHasFaceShape([](std::int16_t) { return false; });
+    CHECK(makeBabies(1).outcome == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::True);
+    const auto* faceless = w.world.neighbor(static_cast<std::int16_t>(w.controller->arrays[0].back()));
+    CHECK(faceless != nullptr && faceless->facePicks.empty() && faceless->genes.at(1).dominant == kBlack);
+    w.world.setNeighborGenes(8, {});
     w.world.setNeighborSurname(3, "Curious");
     CHECK(makeBabies(1).outcome == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::True);
     CHECK(w.world.neighborSurname(static_cast<std::int16_t>(w.controller->arrays[0].back())) == "Curious");
@@ -1038,6 +1098,25 @@ void addToFamilyZeroJoinsTheLotsHousehold() {
     w.world.setLotNumber(5);
     w.world.neighborPersonData(9)->at(0x3D) = 0;
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping);  // waits for a household
+}
+
+void neighborsHaveTheirHomeLotsName() {
+    SmallWorld w;
+    CHECK(w.world.homeLotName(1).empty());
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    for (std::int16_t id = 1; id <= 5; ++id) {
+        hood->neighbors[id].guid = 0x0D000000u + static_cast<std::uint32_t>(id);
+    }
+    hood->familyMembers = {{1, {0x0D000001}}, {2, {0x0D000002}}, {3, {0x0D000003}}, {4, {0x0D000004}}};
+    hood->familyLots = {{1, 12}, {2, 0}, {3, 31}, {4, 32}};
+    const std::uint8_t home = 0, building = 8, apartment = 9;
+    hood->lotTypes = {{12, home}, {31, apartment}, {32, apartment}, {40, building}};
+    hood->lotNames = {{12, "165 Sim Lane"}, {31, "Flat 1"}, {32, "Flat 2"}, {40, "Gothier Towers"}};
+    hood->lotBuildings = {{12, 40}, {31, 40}, {32, 41}};
+    w.world.setNeighborhood(hood);
+    CHECK(w.world.homeLotName(1) == "165 Sim Lane" && w.world.homeLotName(2).empty());
+    CHECK(w.world.homeLotName(3) == "Gothier Towers" && w.world.homeLotName(4) == "Flat 2");
+    CHECK(w.world.homeLotName(5).empty() && w.world.homeLotName(6).empty());
 }
 
 void addToAnUnknownFamilyMakesANewOne() {
@@ -1197,6 +1276,12 @@ void addToFamilyLeavesTheOldFamily() {
         SmallWorld w;  // out of an apartment
         CHECK(join(w, {0x0D000009}, 9) == Outcome::True);
         CHECK(!w.world.hasFamily(4) && w.world.lotChanges().at(20).flagsSet == 8 && w.world.placedLotOwner(20) == 0);
+        CHECK(w.controller->thread.temps[0] == 700 + 10250 && w.world.familyFunds(6) == 0);
+    }
+    {
+        SmallWorld w;
+        w.world.setSavedLotMoneyReader([](std::int32_t) { return ts2::sim::World::SavedLotMoney{.funds = 0, .value = 9000}; });
+        CHECK(join(w, {0x0D000009}, 0) == Outcome::True && w.controller->thread.temps[0] == 9700);
     }
     {
         SmallWorld w;
@@ -1206,6 +1291,51 @@ void addToFamilyLeavesTheOldFamily() {
     {
         SmallWorld w;  // a Sim of no family, such as a newborn
         CHECK(join(w, {0x0D000008}, 0, 0) == Outcome::True && w.world.familyWardrobe(6).empty());
+    }
+}
+
+void addToFamilyTakesItsOwnMemberAgain() {
+    Instruction add = primitiveCall(0x0001, T, F);
+    add.operands[0] = 0x04;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({
+        expr(owner::kStackObjectId, 0, op::kAssign, owner::kLiteral, 9, 1, E),
+        expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 4, 2, E),
+        add,
+    }));
+    const auto join = [&](SmallWorld& w, std::vector<std::uint32_t> members, std::int32_t playedLot) {
+        auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+        hood->neighborIds = {9};
+        hood->neighbors[9].guid = 0x0D000009;
+        hood->neighbors[9].personData.assign(0xE7, 0);
+        hood->neighbors[9].personData[0x3D] = 4;
+        hood->neighbors[9].personData[0x43] = 5;
+        hood->familyLots = {{4, 20}};
+        hood->familyFunds[4] = 700;
+        hood->familyMembers = {{4, std::move(members)}};
+        hood->lotTypes[20] = 0;
+        w.world.setNeighborhood(hood);
+        w.world.setLotNumber(playedLot);
+        w.world.setSavedLotMoneyReader([](std::int32_t) { return ts2::sim::World::SavedLotMoney{.funds = 0, .value = 9000}; });
+        Vm vm(code, {}, &w.world);
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    {
+        SmallWorld w;
+        CHECK(join(w, {0x0D000009, 0x0D000008}, 10) == Outcome::True && w.controller->thread.temps[0] == 0);
+        CHECK(std::ranges::equal(w.world.familyMemberGuids(4), std::vector<std::uint32_t>{0x0D000008, 0x0D000009}));
+        CHECK(w.world.neighborPersonValue(9, 0x3D) == 4 && w.world.neighborPersonValue(9, 0x43) == 0);
+        CHECK(w.world.familyLotIds(4)->home == 20);
+    }
+    {
+        SmallWorld w;
+        CHECK(join(w, {0x0D000009}, 10) == Outcome::True && w.controller->thread.temps[0] == 9700);
+        CHECK(w.world.familyMemberGuids(4).size() == 1 && w.world.removedFamilies().empty());
+        CHECK(w.world.familyLotIds(4)->home == 0 && w.world.familyFunds(4) == 9700 && w.world.familyLastSavedFunds(4) == 9700);
+    }
+    {
+        SmallWorld w;
+        CHECK(join(w, {0x0D000009}, 20) == Outcome::Sleeping && w.world.familyLotIds(4)->home == 20);
     }
 }
 
@@ -5871,6 +6001,39 @@ void aspirationsArePickedOnGrowingUp() {
     CHECK(person.personData[0x2E] == 0x10 && token->properties[0] == -1 && person.personData[0xB6] == 6);
 }
 
+void benefitsAreGivenByTheGlobalSimObject() {
+    namespace lb = ts2::sim::lifetime_benefits;
+    MemoryCodeSource code;
+    auto give = bhav({expr(owner::kMyData, 0x20, op::kAdd, owner::kParam, 0, 1, E),
+                      expr(owner::kMyData, 0x20, op::kAdd, owner::kParam, 1, T, E)}, 4);
+    give.name = "CT - GiveBenefits";
+    code.add(lb::kControllerGroup, 0x1012, std::move(give));
+    SmallWorld w;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighbors[48].guid = 0x51515151;
+    w.world.setNeighborhood(hood);
+    Vm vm(code, {}, &w.world);
+    auto& person = *w.world.find(5);
+    auto& runs = *w.world.find(3);
+    person.personData[0xD9] = 9;
+    const int before = runs.data[0x20], own = person.data[0x20];
+    lb::Tables tables;
+    tables.translation = {0, 1, 2};
+    lb::State state;
+    state.sim = 5;
+    state.neighbor = 48;
+    state.points = 6;
+    state.pending = {0, 2, 1, 0, 0};
+    lb::accept(w.world, vm, code, tables, state);
+    CHECK(runs.data[0x20] == before && person.personData[0xDA] == 3);
+    const auto& tokens = w.world.inventory(ts2::sim::InventoryKind::Neighbor, 48)->singular;
+    CHECK(tokens.size() == 1 && tokens[0]->properties[3] == 2 && tokens[0]->properties[4] == 1);
+
+    runs.definition.fields[0x2A] = 1;
+    lb::accept(w.world, vm, code, tables, state);
+    CHECK(runs.data[0x20] == before + 3 * 48 + 5 && person.data[0x20] == own);
+}
+
 void pricesAndWagesAreSet() {
     using ts2::sim::DataValue;
     using Request = ts2::sim::World::PriceRequest;
@@ -8863,6 +9026,10 @@ void savedIdleForInputRunsAgainAfterItsInteraction() {
     person.state.queue.back().name = "Play Later";
     person.state.subQueue.push_back(person.state.running);  // a nested one waiting
     person.state.subQueue.back().name = "Nested Later";
+    person.state.interrupted = person.state.running;
+    person.state.interrupted.name = "Before";
+    person.state.interrupted.id = 79;
+    person.state.interrupted.flags = 0x4000;
     lot.objects.back().state.person = person;
     ts2::sim::World third;
     ts2::sim::buildWorld(lot, code, third);
@@ -8870,6 +9037,8 @@ void savedIdleForInputRunsAgainAfterItsInteraction() {
     CHECK(withQueue != nullptr && withQueue->running && withQueue->running->name == "Play");
     CHECK(withQueue->running->object == 1 && withQueue->running->action == 0x1001 && withQueue->running->index == 4);
     CHECK(withQueue->running->linkId == 77 && withQueue->running->linkedId == 78);
+    CHECK(withQueue->interrupted && withQueue->interrupted->name == "Before" && withQueue->interrupted->object == 1 &&
+          withQueue->interrupted->savedId == std::optional<std::uint16_t>(std::uint16_t{79}) && withQueue->interrupted->holdsContinuations);
     CHECK(withQueue->actionString == "Play" && withQueue->queue.size() == 2 && withQueue->queue[0].name == "Play Later");
     CHECK(!withQueue->queue[0].nested && withQueue->queue[1].nested && withQueue->queue[1].name == "Nested Later");
     // The restored interaction ends when its frame returns, and the Sim's Priority (person data
@@ -8879,6 +9048,7 @@ void savedIdleForInputRunsAgainAfterItsInteraction() {
     Vm again3(code, {}, &third);
     CHECK(again3.resume(*resumed).outcome == Outcome::True);
     CHECK(!resumed->running && resumed->personData[0x21] == 0);
+    CHECK(resumed->interrupted && resumed->interrupted->name == "Play");
 
     // An interaction on an object saved after its Sim gets that object's code group.
     code.addObjectType(kSimGroup, typed(0x52525252));
@@ -9184,6 +9354,7 @@ std::vector<Test> vmObjectTests() {
         {"Find Location For skips diagonal walls and locked tiles", findLocationForSkipsDiagonalWallsAndLockedTiles},
         {"the game speed waits for the cutscene", theGameSpeedWaitsForTheCutscene},
         {"a Sim reset moves a seated Sim out of its slot", aSimResetMovesASeatedSimOutOfItsSlot},
+        {"a Sim reset brings a Sim back to the lot's middle", aSimResetBringsASimBackToTheLotsMiddle},
         {"a Sim reset forgets its interaction object", aSimResetForgetsItsInteractionObject},
         {"a Sim reset takes its walk sets off", aSimResetTakesItsWalkSetsOff},
         {"saved walk sets come back", savedWalkSetsComeBack},
@@ -9203,8 +9374,10 @@ std::vector<Test> vmObjectTests() {
         {"make new character titles and kept names", makeNewCharacterTitlesAndKeptNames},
         {"make new character makes babies of two parents", makeNewCharacterMakesBabiesOfTwoParents},
         {"add to family 0 joins the lot's household", addToFamilyZeroJoinsTheLotsHousehold},
+        {"neighbors have their home lot's name", neighborsHaveTheirHomeLotsName},
         {"add to an unknown family makes a new one", addToAnUnknownFamilyMakesANewOne},
         {"add to family leaves the old family", addToFamilyLeavesTheOldFamily},
+        {"add to family takes its own member again", addToFamilyTakesItsOwnMemberAgain},
         {"a moved out lot loses its furnishings", aMovedOutLotLosesItsFurnishings},
         {"remove from family passes control", removeFromFamilyPassesControl},
         {"set selected sim passes control", setSelectedSimPassesControl},
@@ -9322,6 +9495,7 @@ std::vector<Test> vmObjectTests() {
         {"vacation airfares", vacationAirfares},
         {"characters use their template's names", charactersUseTheirTemplatesNames},
         {"aspirations are picked on growing up", aspirationsArePickedOnGrowingUp},
+        {"benefits are given by the global Sim object", benefitsAreGivenByTheGlobalSimObject},
         {"prices and wages are set", pricesAndWagesAreSet},
         {"majors are picked", majorsArePicked},
         {"gifts change hands when they are liked", giftsChangeHandsWhenTheyAreLiked},
@@ -9394,6 +9568,7 @@ std::vector<Test> vmObjectTests() {
         {"baby personality follows the game's rules", babyPersonalityFollowsTheGameRules},
         {"made Sims take their sign's personality", madeSimsTakeTheirSignsPersonality},
         {"baby genes draw in the game's order", babyGenesDrawInTheGamesOrder},
+        {"missing colours become the game's defaults", missingColoursBecomeTheGamesDefaults},
         {"Camera Control waits while the camera moves", cameraControlWaitsWhileTheCameraMoves},
         {"Alter Budget charges the funds", alterBudgetChargesTheFunds},
         {"new objects lead themselves", newObjectsLeadThemselves},

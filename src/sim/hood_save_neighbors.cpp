@@ -107,7 +107,9 @@ int addNewDescriptions(dbpf::PackageImage& hood, const World& world, const std::
 
 int addNewDna(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut) {
     std::vector<std::uint32_t> made;
-    for (const std::int16_t id : world.addedNeighbors()) {
+    std::set<std::int16_t> given(world.addedNeighbors().begin(), world.addedNeighbors().end());
+    given.insert(world.parentsGivenGenes().begin(), world.parentsGivenGenes().end());
+    for (const std::int16_t id : given) {
         const SavedNeighbor* neighbor = world.neighbor(id);
         const auto instance = static_cast<std::uint32_t>(static_cast<std::uint16_t>(id));
         const dbpf::ResourceKey key{types::kSimDna, 0xFFFFFFFF, instance, 0};
@@ -118,8 +120,10 @@ int addNewDna(dbpf::PackageImage& hood, const World& world, const std::set<std::
             hasResource(hood, key)) {
             continue;
         }
-        const std::optional<std::vector<propset::Property>> properties = dnaProperties(neighbor->genes, neighbor->parentA != 0);
+        const std::optional<std::vector<propset::Property>> properties =
+            dnaProperties(neighbor->genes, neighbor->parentA != 0 || neighbor->genes.contains(kSkinGene));
         if (!properties) {
+            diag::warning("save: a new DNA record is left out, as it holds a gene that isn't known");
             continue;
         }
         append(hood, key, propset::writeXml(*properties));

@@ -17,6 +17,7 @@
 #include "sim/house_move.hpp"
 #include "sim/lot_place.hpp"
 #include "sim/lot_save.hpp"
+#include "sim/move_in_rules.hpp"
 
 #include <algorithm>
 #include <array>
@@ -170,6 +171,46 @@ int Game::putBuildWork(ts2::dbpf::PackageImage& package) const {
     // A lot nothing was built on keeps its build data byte for byte.
     const bool built = !wallsBuilt_.empty() || !floorsLaid_.empty() || !paintsDone_.empty() || !platformsSmashed_.empty() || !roofsBuilt_.empty() || !awningsBuilt_.empty() || !levelled_.empty() || stairsLevelled_;
     return built && lotContent_ ? ts2::content::putBuildRecords(package, *lotContent_) : 0;
+}
+
+int Game::addBuildingLots(ts2::content::SaveWriter& writer, const ts2::dbpf::PackageImage& loaded, const ts2::dbpf::PackageImage& saved) const {
+    const auto& world = lotLife_->simulation().world();
+    const auto played = static_cast<std::int32_t>(enteredLot_);
+    if (world.placedLotType(played) != ts2::sim::lot_type::kApartment || ts2::content::sameBuilding(loaded, saved)) {
+        return 0;
+    }
+    // The other lots' lists of the objects on each tile have no place for a new storey.
+    if (!ts2::content::sameLotBounds(loaded, saved)) {
+        ts2::diag::warning("save: the apartment got another storey, so the building's other apartments keep the building as they had it");
+        return 0;
+    }
+    std::set<std::int32_t> others{world.placedLotBuilding(played)};
+    for (const auto& tenant : world.lotApartments(played)) {
+        others.insert(static_cast<std::int32_t>(tenant[0]));
+    }
+    others.erase(played);
+    int updated = 0;
+    for (const std::int32_t lot : others) {
+        const auto file = lotPackage(static_cast<std::uint32_t>(lot));
+        std::error_code ec;
+        if (!world.placedLotType(lot) || !std::filesystem::is_regular_file(file, ec)) {
+            continue;
+        }
+        try {
+            ts2::dbpf::PackageImage package = ts2::dbpf::readImage(readFile(file));
+            // Older versions of NeoTS2 saved building work in the played apartment's file alone.
+            if (!ts2::content::sameBuilding(package, loaded)) {
+                ts2::diag::warning(std::format("save: lot {} no longer matches the apartment building, so it keeps its own walls and floors", lot));
+                continue;
+            }
+            ts2::content::copyBuilding(package, saved);
+            writer.add(file, ts2::dbpf::writeImage(package), ts2::content::SaveTarget::Replace);
+            ++updated;
+        } catch (const std::exception& ex) {
+            ts2::diag::warning(std::format("save: lot {} keeps the apartment building as it had it: {}", lot, ex.what()));
+        }
+    }
+    return updated;
 }
 
 void Game::putPacksRecord(ts2::dbpf::PackageImage& package) {
@@ -496,6 +537,7 @@ std::string Game::saveLot(bool writeLot) {
     }
     // The game saves from Options, where Live mode's tool is off.
     lotLife_->simulation().setLiveTool(false);
+    saveCardTexts();
     try {
         const std::vector<std::uint8_t> file = readFile(lotFile_);
         if (file.empty()) {
@@ -549,6 +591,11 @@ std::string Game::saveLot(bool writeLot) {
         ts2::content::SaveWriter writer(*options_.lock);
         if (writeLot) {
             writer.add(lotFile_, ts2::dbpf::writeImage(package), ts2::content::SaveTarget::Replace);
+            if (buildRecords > 0) {
+                if (const int others = addBuildingLots(writer, ts2::dbpf::readImage(file), package); others > 0) {
+                    ts2::diag::info(std::format("save: {} other lots of the apartment building get its walls and floors", others));
+                }
+            }
         }
         SavedArchives archives;
         writer.add(hoodFile, withHoodInventories(ts2::dbpf::writeImage(hood), counts, archives, 0), ts2::content::SaveTarget::Replace);

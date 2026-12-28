@@ -177,6 +177,7 @@ constexpr KeyInfo kKeys[] = {
     {Key::Escape, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE},
     {Key::Pause, SDLK_PAUSE, SDL_SCANCODE_PAUSE},
     {Key::Backspace, SDLK_BACKSPACE, SDL_SCANCODE_BACKSPACE},
+    {Key::Insert, SDLK_INSERT, SDL_SCANCODE_INSERT},
     {Key::Delete, SDLK_DELETE, SDL_SCANCODE_DELETE},
     {Key::Return, SDLK_RETURN, SDL_SCANCODE_RETURN},
     {Key::Space, SDLK_SPACE, SDL_SCANCODE_SPACE},
@@ -258,6 +259,8 @@ bool init() {
     // Cursors at the system's cursor size, as the game asks for: 32 pixels grow with the display's
     // scaling (48 at 150%).
     SDL_SetHint(SDL_HINT_MOUSE_DPI_SCALE_CURSORS, "1");
+    // As a Quit event, an interrupt could be answered with No.
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     return SDL_Init(SDL_INIT_VIDEO);
 }
 

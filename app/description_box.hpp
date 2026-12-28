@@ -1,5 +1,6 @@
 #pragma once
 
+#include "edit_history.hpp"
 #include "game_scroll_bar.hpp"
 #include "platform/platform.hpp"
 #include "ui/screen.hpp"
@@ -74,6 +75,7 @@ private:
     bool inText(const ts2::ui::Screen& screen, int x, int y) const;
     // Takes out the selection. False when there is none.
     bool eraseSelection();
+    void replaceRange(std::size_t begin, std::size_t end, const std::string& inserted);
     // Selects the word at the caret, or the word just before a space the caret is on.
     void selectWord();
     // The ends of the line the caret is on, without its line break.
@@ -87,6 +89,8 @@ private:
     bool lineBreaks_ = false;
     std::string text_;
     std::size_t caret_ = 0, anchor_ = 0;  // in bytes, the selection runs from the anchor to the caret
+    edit_text::History history_;
+    bool overwrite_ = false;
     bool focused_ = false;
     bool selecting_ = false;  // a press on the text is held
     // When the last press on the text was, while a second one would select a word.

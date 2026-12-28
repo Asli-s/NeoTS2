@@ -63,8 +63,8 @@ CharacterFolder readCharacterFolder(const std::filesystem::path& folder) {
     return out;
 }
 
-// A parent's face shape: from its character file, or for a Sim without one (an NPC such as the
-// alien) from its object's group.
+} // namespace
+
 std::optional<faceshape::FaceShape> parentFaceShape(LotSimulation& simulation, std::int16_t parent) {
     if (const auto file = simulation.characterFile(parent)) {
         return scene::faceShapeOf(*file);
@@ -82,9 +82,11 @@ std::optional<faceshape::FaceShape> parentFaceShape(LotSimulation& simulation, s
     }
 }
 
-std::string gene(const SavedNeighbor& neighbor, std::uint32_t number) {
+namespace {
+
+Gene gene(const SavedNeighbor& neighbor, std::uint32_t number) {
     const auto it = neighbor.genes.find(number);
-    return it != neighbor.genes.end() ? it->second.dominant : std::string();
+    return it != neighbor.genes.end() ? it->second : Gene{};
 }
 
 // A new Sim's file start: its names, GUIDs and template, as for any Sim made during play.
@@ -124,7 +126,8 @@ FileStart fileStart(LotSimulation& simulation, const std::filesystem::path& hood
     if (character.firstName.empty() && templateType->definition.field(kKeepsName) != 0) {
         character.firstName = templateFirstName(out.templ);
     }
-    if (character.firstName.empty()) {
+    const bool born = !neighbor.madeAs;
+    if (character.firstName.empty() && !born) {
         throw std::runtime_error("a new Sim has no name yet");
     }
     return out;
@@ -156,28 +159,25 @@ NewCharacterFile newbornFile(LotSimulation& simulation, scene::Assets& assets, c
     const FileStart start = fileStart(simulation, hoodFolder, folder, id, *neighbor);
     const NewCharacter& character = start.character;
     const auto& templ = start.templ;
-    const auto parentA = parentFaceShape(simulation, neighbor->parentA);
-    const auto parentB = parentFaceShape(simulation, neighbor->parentB);
-    if (!parentA || !parentB) {
-        throw std::runtime_error("a newborn's parent has no face shape");
-    }
     scene::Newborn baby;
     baby.gender = neighbor->personData.size() > kGenderPersonData && neighbor->personData[kGenderPersonData] == 1 ? 1 : 2;
-    baby.skinTone = gene(*neighbor, kSkinGene);
-    baby.hairTone = gene(*neighbor, kHairGene);
-    baby.eyeColour = gene(*neighbor, kEyeGene);
+    baby.skinTone = gene(*neighbor, kSkinGene).dominant;
+    const Gene hair = gene(*neighbor, kHairGene);
+    baby.hairTone = scene::newbornHairTone(catalog, hair.dominant, hair.recessive, baby.gender, neighbor->guid);
+    baby.eyeColour = gene(*neighbor, kEyeGene).dominant;
     baby.browDraw = neighbor->browDraw;
     const scene::NewbornOutfit outfit = scene::newbornOutfit(catalog, baby);
     constexpr std::uint32_t kHair = 1, kFace = 2, kBody = 8;
-    if (!outfit.body || !outfit.skin.contains(kHair) || !outfit.skin.contains(kFace) || !outfit.skin.contains(kBody)) {
-        throw std::runtime_error("the catalog has no baby outfit for a newborn's skin tone");
-    }
     const auto key = [](const scenegraph::Link& l) { return dbpf::ResourceKey{l.type, l.group, l.instance, l.instanceHigh}; };
+    const auto skinPart = [&](std::uint32_t kind) {
+        const auto it = outfit.skin.find(kind);
+        return it != outfit.skin.end() ? std::optional(key(it->second)) : std::nullopt;
+    };
     NewbornLookParts parts;
-    parts.look = {baby.gender, baby.skinTone, baby.hairTone, baby.eyeColour, key(*outfit.body), key(outfit.skin.at(kHair)),
-                  key(outfit.skin.at(kBody)), key(outfit.skin.at(kFace))};
-    parts.parentA = *parentA;
-    parts.parentB = *parentB;
+    parts.look = {baby.gender, baby.skinTone, baby.hairTone, baby.eyeColour, outfit.body ? std::optional(key(*outfit.body)) : std::nullopt,
+                  skinPart(kHair), skinPart(kBody), skinPart(kFace)};
+    parts.parentA = parentFaceShape(simulation, neighbor->parentA);
+    parts.parentB = parentFaceShape(simulation, neighbor->parentB);
     parts.picks = neighbor->facePicks;
     parts.faceBlendLimits = neighbor->faceBlendLimits;
     parts.browFamily = scene::newbornBrowFamily(catalog, baby);

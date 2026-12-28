@@ -2,7 +2,9 @@
 
 #include "formats/binary_reader.hpp"
 #include "formats/binary_writer.hpp"
+#include "formats/saved_camera.hpp"
 
+#include <bit>
 #include <cmath>
 #include <stdexcept>
 #include <string_view>
@@ -148,19 +150,23 @@ std::vector<std::uint8_t> writeTerrainRecord(const TerrainRecord& t) {
 }
 
 std::optional<SavedCamera> parseSavedCamera(std::span<const std::uint8_t> data) {
-    if (data.size() != 115) {
+    const auto record = savedcamera::readRecord(data);
+    if (!record || record->kind != savedcamera::kOrbitKind || !record->orbit[0]) {
         return std::nullopt;
     }
-    BinaryReader r(data);
+    const savedcamera::OrbitView& view = *record->orbit[0];
     SavedCamera c;
-    r.skip(0x48);
-    c.distance = r.f32();
-    r.skip(5);
-    c.yaw = r.f32();
-    r.f32();  // not known
-    c.target[0] = r.f32();
-    c.target[1] = r.f32();
-    c.target[2] = r.f32();
+    c.distance = std::bit_cast<float>(view.distance);
+    c.yaw = std::bit_cast<float>(view.yaw);
+    c.pitchBlend = std::bit_cast<float>(view.pitchBlend);
+    for (std::size_t k = 0; k < view.target.size(); ++k) {
+        c.target[k] = std::bit_cast<float>(view.target[k]);
+    }
+    for (const float value : {c.distance, c.yaw, c.pitchBlend, c.target[0], c.target[1], c.target[2]}) {
+        if (!std::isfinite(value)) {
+            return std::nullopt;
+        }
+    }
     return c;
 }
 

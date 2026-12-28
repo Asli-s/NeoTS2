@@ -1,6 +1,8 @@
 #pragma once
 
+#include "formats/camera_config.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/saved_camera.hpp"
 
 #include <array>
 #include <cstddef>
@@ -81,5 +83,8 @@ HoodSaveCounts fillMadeHouseholdPackage(dbpf::PackageImage& hood, const World& w
 std::set<std::int32_t> lotsWithChangedInventories(const World& world);
 
 int saveLotChanges(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut = {}, std::int16_t place = 0);
+
+// Returns whether the package changed. A record that can't be read is left alone.
+bool putNeighborhoodCamera(dbpf::PackageImage& hood, const camera::Config& rig, const savedcamera::ViewState& state);
 
 } // namespace ts2::sim

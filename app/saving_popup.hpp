@@ -41,6 +41,14 @@ public:
     bool isOpen() const { return root_ >= 0; }
 
 private:
+    void showBar(ts2::ui::Screen& screen, int step) {
+        constexpr std::uint32_t kTrack = 0x6D900059, kBar = 0x6D90005A;
+        const int track = screen.find(root_, kTrack), bar = screen.find(root_, kBar);
+        if (track >= 0 && bar >= 0) {
+            screen.resize(bar, barWidth(screen.width(track), step), screen.height(bar));
+        }
+    }
+
     static constexpr std::uint32_t kScripts = 0xA99D8A11;
     std::uint32_t script_;
     int root_ = -1;

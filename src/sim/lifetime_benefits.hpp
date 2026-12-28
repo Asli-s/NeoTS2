@@ -75,8 +75,9 @@ int secondaryFlag(World& world, std::int16_t neighbor);
 void setPrimary(World& world, SimObject& person, std::int16_t neighbor, int flag);
 
 // Accept: every newly chosen benefit is given by "CT - GiveBenefits" (with the neighbor and the
-// benefit), the track levels are kept in the Sim's "Token - LTA Superpowers" (values 3 to 6), and
-// the points not spent set person data 0xDA.
+// benefit), run on the first object whose object definition field 0x2A is 1. Without such an object
+// no benefit is given. Either way the track levels are kept in the Sim's "Token - LTA Superpowers"
+// (values 3 to 6), and the points not spent set person data 0xDA.
 void accept(World& world, Vm& vm, CodeSource& code, const Tables& tables, const State& state);
 
 } // namespace lifetime_benefits

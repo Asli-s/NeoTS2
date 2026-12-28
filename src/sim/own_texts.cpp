@@ -12,9 +12,9 @@ constexpr std::uint32_t kSalesInfo = 1;
 constexpr const char* kSalesInfoName = "Sales Info";
 constexpr int kName = 3, kDescription = 4, kNote = 5;
 
-std::string textOf(const SimObject& object, int key) {
-    const auto table = object.dataTables.find(kSalesInfo);
-    if (table == object.dataTables.end()) {
+std::string textOf(const DataTables& tables, int key) {
+    const auto table = tables.find(kSalesInfo);
+    if (table == tables.end()) {
         return {};
     }
     const auto text = table->second.values.find(DataValue::ofInt(key));
@@ -23,11 +23,13 @@ std::string textOf(const SimObject& object, int key) {
 
 } // namespace
 
-std::string ownName(const SimObject& object) { return textOf(object, kName); }
+std::string ownName(const DataTables& tables) { return textOf(tables, kName); }
 
-std::string ownDescription(const SimObject& object) { return textOf(object, kDescription); }
+std::string ownName(const SimObject& object) { return ownName(object.dataTables); }
 
-std::string descriptionNote(const SimObject& object) { return textOf(object, kNote); }
+std::string ownDescription(const SimObject& object) { return textOf(object.dataTables, kDescription); }
+
+std::string descriptionNote(const SimObject& object) { return textOf(object.dataTables, kNote); }
 
 void setOwnName(SimObject& object, std::string name) {
     DataTable& table = object.dataTables[kSalesInfo];

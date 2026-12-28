@@ -18,16 +18,14 @@ using edit_text::continuation;
 using edit_text::next;
 using edit_text::previous;
 
-std::size_t characters(const std::string& text) {
-    return static_cast<std::size_t>(std::count_if(text.begin(), text.end(), [](char c) { return !continuation(c); }));
-}
-
 } // namespace
 
 void DescriptionBox::attach(ts2::ui::Screen& screen, int box, std::size_t maxCharacters, bool singleLine, BarPictures pictures) {
     box_ = box;
     maxCharacters_ = maxCharacters;
     singleLine_ = singleLine;
+    history_.clear();
+    overwrite_ = false;
     if (box < 0 || singleLine || screen.children(box).empty()) {
         return;
     }
@@ -41,12 +39,15 @@ void DescriptionBox::attach(ts2::ui::Screen& screen, int box, std::size_t maxCha
 
 void DescriptionBox::replaceText(ts2::ui::Screen& screen, const std::string& text) {
     text_ = text;
+    history_.clear();
+    aimX_.reset();
     caret_ = anchor_ = text_.size();
     show(screen);
 }
 
 void DescriptionBox::setText(ts2::ui::Screen& screen, const std::string& text) {
     text_ = text;
+    history_.clear();
     caret_ = anchor_ = text_.size();
     if (focused_) {
         focused_ = false;
@@ -206,31 +207,22 @@ bool DescriptionBox::eraseSelection() {
     if (caret_ == anchor_) {
         return false;
     }
-    const std::size_t begin = std::min(anchor_, caret_), end = std::max(anchor_, caret_);
-    text_.erase(begin, end - begin);
-    caret_ = anchor_ = begin;
+    replaceRange(std::min(anchor_, caret_), std::max(anchor_, caret_), {});
     return true;
+}
+
+void DescriptionBox::replaceRange(std::size_t begin, std::size_t end, const std::string& inserted) {
+    history_.replace(text_, caret_, anchor_, begin, end, inserted);
 }
 
 void DescriptionBox::type(ts2::ui::Screen& screen, const std::string& typed) {
     if (!focused_) {
         return;
     }
-    eraseSelection();
-    // Characters past the box's limit are left out, and so are broken UTF-8 bytes.
-    std::size_t count = characters(text_);
-    for (std::size_t at = 0; at < typed.size() && count < maxCharacters_;) {
-        const std::size_t bytes = characterBytes(typed, at);
-        if (bytes == 0) {
-            ++at;
-            continue;
-        }
-        text_.insert(caret_, typed, at, bytes);
-        caret_ += bytes;
-        at += bytes;
-        ++count;
-    }
-    anchor_ = caret_;
+    aimX_.reset();
+    const std::size_t begin = std::min(anchor_, caret_);
+    const std::size_t end = caret_ == anchor_ && overwrite_ ? next(text_, caret_) : std::max(anchor_, caret_);
+    replaceRange(begin, end, edit_text::typedPart(typed, edit_text::roomFor(text_, begin, end, maxCharacters_)));
     show(screen);
 }
 
@@ -258,17 +250,27 @@ void DescriptionBox::key(ts2::ui::Screen& screen, ts2::platform::Key key, bool s
     switch (key) {
     case Key::Backspace:
         if (!eraseSelection() && caret_ > 0) {
-            const std::size_t from = previous(text_, caret_);
-            text_.erase(from, caret_ - from);
-            caret_ = anchor_ = from;
+            replaceRange(previous(text_, caret_), caret_, {});
         }
         break;
     case Key::Delete:
         if (!eraseSelection() && caret_ < text_.size()) {
-            text_.erase(caret_, next(text_, caret_) - caret_);
+            replaceRange(caret_, next(text_, caret_), {});
         }
         break;
-    case Key::Escape: anchor_ = caret_; break;
+    case Key::Insert: overwrite_ = !overwrite_; return;
+    case Key::Z:
+    case Key::Y:
+        if (!ctrl || ts2::platform::altHeld() ||
+            !(key == Key::Z ? history_.undo(text_, caret_, anchor_) : history_.redo(text_, caret_, anchor_))) {
+            return;
+        }
+        aimX_.reset();
+        break;
+    case Key::Escape:
+        anchor_ = caret_;
+        show(screen);
+        return;
     case Key::Return:
         if (lineBreaks_) {
             type(screen, "\n");

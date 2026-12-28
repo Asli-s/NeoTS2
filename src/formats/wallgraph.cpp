@@ -76,6 +76,9 @@ WallGraph parse(std::span<const std::uint8_t> data) {
 }
 
 std::vector<std::uint8_t> write(const WallGraph& graph) {
+    if (graph.version == kUnsizedVersion) {
+        throw std::runtime_error("cWallGraph: the graph's own size isn't known");
+    }
     BinaryWriter w;
     w.recordHeader(kType, kWrittenVersion, "cWallGraph");
     for (const std::int32_t v : graph.unknown) {

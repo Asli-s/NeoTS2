@@ -658,6 +658,7 @@ void addFirstSaveRecords(dbpf::PackageImage& package, std::uint32_t width, std::
             }
             graph.width = static_cast<std::int32_t>(width) + 1;
             graph.height = static_cast<std::int32_t>(depth) + 1;
+            graph.version = wallgraph::kWrittenVersion;
             replace(r, wallgraph::write(graph));
             empty = graph;
         } else if (r.key.type == types::kRoofs) {

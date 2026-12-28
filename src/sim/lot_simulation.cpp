@@ -8,6 +8,8 @@
 #include "sim/beach_objects.hpp"
 #include "sim/global_objects.hpp"
 #include "sim/ground_click.hpp"
+#include "sim/idle_spot.hpp"
+#include "sim/import_lot.hpp"
 #include "sim/in_view.hpp"
 #include "sim/linked_interactions.hpp"
 #include "sim/lot_clearing.hpp"
@@ -30,8 +32,8 @@
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
 #include "formats/hash.hpp"
-#include "formats/propset.hpp"
 #include "formats/dbpf.hpp"
+#include "formats/face_shape.hpp"
 #include "formats/lot_description.hpp"
 #include "formats/object_archive.hpp"
 #include "formats/resource_types.hpp"
@@ -428,6 +430,8 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     std::copy_n(saved.globals.begin(), std::min(saved.globals.size(), vm_.globals.size()), vm_.globals.begin());
     checkHeldSpeed(vm_.globals);
     writeMode();
+    world_.setLotTicks(saved.simulatorTicks);
+    world_.householdBudget = saved.householdBudget;
     // A lot saved without a random state starts from the clock, as the game seeds its generator.
     vm_.rng.seed(saved.randomState ? *saved.randomState : seed ? *seed : clockSeed());
     updateTimeOfDay(vm_.globals);
@@ -549,6 +553,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         }
         findCharacterFiles();
         world_.setHasCharacterFile([this](std::int16_t neighbor) { return characterFile(neighbor).has_value(); });
+        world_.setHasFaceShape([this](std::int16_t neighbor) { return parentFaceShape(*this, neighbor).has_value(); });
         const auto archiveFile = [this, hood, places = loaded.subPackages](std::int16_t owner) -> std::optional<std::filesystem::path> {
             if (owner >= 0) {
                 return owner > 0 ? characterFile(owner) : std::optional(hood);
@@ -1140,6 +1145,10 @@ void LotSimulation::setRouteSources(RouteSources sources) {
     world_.setSnapBlocker([this](const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction) {
         return snapBlocker(sim, x, y, level, direction);
     });
+    world_.setIdleSpotTaken([this](const SimObject& sim) {
+        constexpr std::size_t kDirectionField = 1;
+        return snapBlocker(sim, sim.x / 65536.0f, sim.y / 65536.0f, sim.level, sim.data[kDirectionField], GoalFit::Clearance).code != 0;
+    });
 }
 
 const content::BuildingPrices* LotSimulation::prices() const {
@@ -1642,7 +1651,8 @@ std::int16_t LotSimulation::snapObstacle(const SimObject& sim, float x, float y,
     constexpr std::size_t kContainerField = 2, kFlagsField = 8, kFlags2Field = 0x28, kPlacementFlagsField = 0x2A;
     constexpr std::size_t kSimFlagsPersonData = 0x44;
     constexpr std::int16_t kMeetsNothing = 0x02, kPassesOthers = 0x08, kSkipsMarked = 0x20;
-    constexpr std::int16_t kPassFlags = 0x14, kSimGroupFlag = 0x1000, kMarkedFlag = 0x01, kMarkedFlag2 = 0x1000;
+    constexpr std::int16_t kPassFlags = 0x14, kSimGroupFlag = 0x1000;
+    constexpr std::int16_t kMarkedFlag = 0x01, kMarkedFlag2 = 0x1000, kExactFootprintFlag2 = 0x4000;
     const std::int16_t flags = sim.personData[kSimFlagsPersonData];
     if (flags & kMeetsNothing) {
         return 0;
@@ -1674,7 +1684,16 @@ std::int16_t LotSimulation::snapObstacle(const SimObject& sim, float x, float y,
         const SimObject* o = (flags & kSkipsMarked) ? world_.find(static_cast<std::int16_t>(owner)) : nullptr;
         return o != nullptr && ((o->data[kFlagsField] & kMarkedFlag) || (o->data[kFlags2Field] & kMarkedFlag2));
     };
-    const auto object = objectInTheWayOfSim(*grid, x, y, static_cast<std::uint32_t>(sim.id), mine, GoalFit::Square, square, skip);
+    auto object = objectInTheWayOfSim(*grid, x, y, static_cast<std::uint32_t>(sim.id), mine, fit, square, skip);
+    const auto rear = !object && fit == GoalFit::Clearance ? grownPetRear(sim) : std::nullopt;
+    if (rear) {
+        // Objects tested by their exact footprint only mind the Sim's own spot.
+        const auto skipExact = [&](std::uint32_t owner) {
+            const SimObject* o = world_.find(static_cast<std::int16_t>(owner));
+            return skip(owner) || (o != nullptr && (o->data[kFlags2Field] & kExactFootprintFlag2));
+        };
+        object = objectInTheWayOfSim(*grid, (*rear)[0], (*rear)[1], static_cast<std::uint32_t>(sim.id), mine, fit, square, skipExact);
+    }
     if (!object || *object == 0 || *object > static_cast<std::uint32_t>(std::numeric_limits<std::int16_t>::max())) {
         return 0;
     }
@@ -2553,7 +2572,7 @@ void LotSimulation::startMoveIn(std::uint32_t family) {
     updateTimeOfDay(vm_.globals);
     vm_.globals[kDaysRunning] = 0;
     vm_.globals[global::kPaused] = 0;
-    runTreeOnEveryObject("reset lot", {});
+    runTreeOnObjects(world_.listOrder(), "reset lot", {});
 }
 
 FunctionRunner LotSimulation::functionRunner() {
@@ -2607,8 +2626,22 @@ std::optional<LotSimulation::SlotRedirect> LotSimulation::slotRedirection(std::i
     return SlotRedirect{temps[0], temps[1], temps[2]};
 }
 
-bool LotSimulation::takesInSlot(std::int16_t object, std::int16_t container, std::int16_t slot) {
+bool LotSimulation::containerRefuses(SimObject& holder, std::int16_t object, std::int16_t slot) {
     constexpr std::uint16_t kSlotTest = 0x34;  // OBJf entry
+    const ObjectType* type = code_.objectType(holder.definition.guid());
+    const auto* functions = type != nullptr ? code_.objectFunctions(*type) : nullptr;
+    if (functions == nullptr || kSlotTest >= functions->size() || (*functions)[kSlotTest].action == 0 ||
+        !vm_.hasTree(type->group, (*functions)[kSlotTest].action)) {
+        return false;
+    }
+    const std::int16_t id = holder.id;
+    const std::int16_t args[] = {slot, 0, 0, 0};
+    const RunResult r = vm_.runEvent(holder, type->group, (*functions)[kSlotTest].action, object, args);
+    note(r, id);
+    return r.outcome == Outcome::True;
+}
+
+bool LotSimulation::takesInSlot(std::int16_t object, std::int16_t container, std::int16_t slot) {
     SimObject* held = world_.find(object);
     SimObject* holder = world_.find(container);
     const ObjectType* type = holder != nullptr ? code_.objectType(holder->definition.guid()) : nullptr;
@@ -2634,18 +2667,7 @@ bool LotSimulation::takesInSlot(std::int16_t object, std::int16_t container, std
         return false;
     }
     const std::int32_t kind = type->containerSlotEntries[static_cast<std::size_t>(slot)].containerKind;
-    if (kind >= 5 && kind <= 7) {
-        return false;
-    }
-    const auto* functions = code_.objectFunctions(*type);
-    if (functions == nullptr || kSlotTest >= functions->size() || (*functions)[kSlotTest].action == 0 ||
-        !vm_.hasTree(type->group, (*functions)[kSlotTest].action)) {
-        return true;
-    }
-    const std::int16_t args[] = {slot, 0, 0, 0};
-    const RunResult r = vm_.runEvent(*holder, type->group, (*functions)[kSlotTest].action, object, args);
-    note(r, container);
-    return r.outcome != Outcome::True;
+    return (kind < 5 || kind > 7) && !containerRefuses(*holder, object, slot);
 }
 
 void LotSimulation::runNamedTree(std::uint32_t guid, const std::string& name) {
@@ -2724,6 +2746,19 @@ void LotSimulation::runObjectFunction(std::int16_t id, std::uint16_t entry) {
     note(vm_.runOnce(*me, type->group, (*functions)[entry].action), id);
 }
 
+void LotSimulation::updateAfterRecolour(std::int16_t id) {
+    constexpr std::size_t kUpdatedByDesignMode = 0x36;
+    SimObject* me = world_.find(id);
+    const ObjectType* type = me != nullptr ? code_.objectType(me->definition.guid()) : nullptr;
+    const auto* functions = type != nullptr ? code_.objectFunctions(*type) : nullptr;
+    if (functions == nullptr || kUpdatedByDesignMode >= functions->size() || (*functions)[kUpdatedByDesignMode].action == 0 ||
+        !vm_.hasTree(type->group, (*functions)[kUpdatedByDesignMode].action)) {
+        return;
+    }
+    const std::array<std::int16_t, 4> args{};
+    note(vm_.runEvent(*me, type->group, (*functions)[kUpdatedByDesignMode].action, id, args), id);
+}
+
 // The Sim reset, then the Sim's Cleanup function run there and then. The running interaction drops
 // the interactions linked with it first, and what holds the Sim is reset too, so the bed it slept in
 // is no longer in use.
@@ -2745,7 +2780,8 @@ void LotSimulation::restartSim(SimObject& sim, const ObjectType& type) {
     if (vm_.isRunning(sim)) {
         sim.thread.routeEnd = ThreadState::RouteEnd::AtOnce;
     }
-    resetSim(world_, sim, type, code_, vm_.rng);
+    resetSim(world_, sim, type, code_, vm_.rng,
+             [this](SimObject& container, const SimObject& held, std::int16_t slot) { return containerRefuses(container, held.id, slot); });
     ++resets_;
     const auto* functions = code_.objectFunctions(type);
     if (functions != nullptr && kCleanup < functions->size() && (*functions)[kCleanup].action != 0 &&
@@ -2869,7 +2905,7 @@ void LotSimulation::stepObject(std::int16_t id) {
         if (countsWhileAsleep(*object)) {
             countTicksDown(*object);
         }
-        motiveUpdate_.tick(*object, static_cast<std::int64_t>(ticks_));
+        motiveUpdate_.tick(*object, world_.lotTicks());
         noticePeople(*object);
         return;
     }
@@ -2882,7 +2918,7 @@ void LotSimulation::stepObject(std::int16_t id) {
     }
     if (r.outcome != Outcome::True && r.outcome != Outcome::False) {
         if (SimObject* ran = world_.find(id); ran != nullptr && !ran->removed) {
-            motiveUpdate_.tick(*ran, static_cast<std::int64_t>(ticks_));
+            motiveUpdate_.tick(*ran, world_.lotTicks());
         }
     }
     if (SimObject* ran = world_.find(id); ran != nullptr) {
@@ -3034,8 +3070,12 @@ void LotSimulation::forget(SimObject& sim, std::int16_t removed) {
         return;
     }
     const SimObject* gone = world_.findIncludingRemoved(removed);
+    const std::int16_t id = sim.id;
     if (const ObjectType* type = code_.objectType(sim.definition.guid())) {
         resetAfterFailure(sim, *type, {}, gone == nullptr || !gone->sparesOthersInUse);
+    }
+    if (SimObject* after = world_.findIncludingRemoved(id)) {
+        forgetInterrupted(*after, removed);
     }
 }
 

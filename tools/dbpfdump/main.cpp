@@ -870,10 +870,12 @@ std::string checkRecord(std::uint32_t type, std::span<const std::uint8_t> body, 
         same = writesBack(r ? std::optional(ts2::lotrecords::writeArchiveCounter(*r)) : std::nullopt);
         return "archive counter";
     }
-    if (type == ts2::lotrecords::kFlagRecordType) {
-        const auto r = ts2::lotrecords::readFlagRecord(body);
-        same = writesBack(r ? std::optional(ts2::lotrecords::writeFlagRecord(*r)) : std::nullopt);
-        return "flag record";
+    if (type == ts2::lotrecords::kViewRecordType) {
+        // Version 2 is read too, but the game writes it back as version 3.
+        skipped = body.size() > 64 && body[64] != ts2::lotrecords::kViewRecordVersion;
+        const auto r = ts2::lotrecords::readViewRecord(body);
+        same = !skipped && writesBack(r ? std::optional(ts2::lotrecords::writeViewRecord(*r)) : std::nullopt);
+        return "lot view record";
     }
     if (type == ts2::lotgrid::k2DType || type == ts2::lotgrid::k3DType) {
         const auto record = ts2::lotgrid::readGrid(body);

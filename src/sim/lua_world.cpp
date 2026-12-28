@@ -2,6 +2,7 @@
 
 #include "content/lot.hpp"
 #include "sim/idle_spot.hpp"
+#include "sim/object_reset.hpp"
 #include "sim/snap.hpp"
 #include "sim/snow_depth.hpp"
 
@@ -836,13 +837,16 @@ int getCustomStationNames(lua_State* L) {
     return 1;
 }
 
-// StartSound(object, name) starts a sound event on an object as Play Sound Event does. Returns true.
-// Whether the game keeps a hidden object silent here is not known yet.
+// StartSound(object, name) starts a sound event on an object as Play Sound Event does. A Sim out of the
+// world or off the lot stays silent, hidden objects don't. Returns true either way.
 int startSound(lua_State* L) {
     const char* name = lua_tostring(L, 2);
     const World* world = call(L).world;
     if (name != nullptr && world != nullptr && world->soundEvents()) {
-        world->soundEvents()({name, objectOrError(L, argShort(L, 1)).id, false});
+        const SimObject& source = objectOrError(L, argShort(L, 1));
+        if (!source.isPerson() || onLotTile(*world, source)) {
+            world->soundEvents()({name, source.id, false});
+        }
     }
     lua_pushboolean(L, 1);
     return 1;

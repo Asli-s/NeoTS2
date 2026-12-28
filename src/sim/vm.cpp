@@ -549,6 +549,9 @@ void Vm::tellSimsObjectGoes(std::int16_t object) {
             throw Stop{Outcome::Unsupported, "a Sim reset needs the lot simulation", std::to_string(id)};
         }
         resetSim(*sim);
+        if (SimObject* after = world_->findIncludingRemoved(id)) {
+            forgetInterrupted(*after, object);
+        }
     }
 }
 
@@ -673,6 +676,7 @@ void Vm::endRunningInteraction(SimObject& sim) {
     }
     if (sim.running) {
         dropLinkedInteractions(*world_, *sim.running, &sim, {});
+        sim.keepInterrupted();
         sim.running.reset();
     }
     sim.currentInteraction = SimObject::CurrentInteraction::Blank;
@@ -1051,6 +1055,7 @@ void Vm::RunState::noteFrameReturned() {
 bool Vm::RunState::followBranch(bool branch) {
     const bhav::Instruction& done = frames_.back().code->instructions[frames_.back().pc];
     std::uint16_t target = branch ? done.trueTarget : done.falseTarget;
+    thread_.lastResult = branch;
     while (true) {
         if (target == bhav::kTargetError) {
             const bhav::Instruction& at = frames_.back().code->instructions[frames_.back().pc];
@@ -1085,6 +1090,7 @@ bool Vm::RunState::followBranch(bool branch) {
                     if (startedOver()) {
                         return false;
                     }
+                    me_->keepInterrupted();
                     me_->running.reset();
                     notePriority(*me_, nullptr);
                 }
@@ -1097,6 +1103,7 @@ bool Vm::RunState::followBranch(bool branch) {
         vm_.spares_.keep(std::move(frames_.back().locals));
         frames_.pop_back();
         noteFrameReturned();
+        thread_.lastResult = target == bhav::kTargetTrue;
         if (frames_.empty()) {
             result_.outcome = returned ? Outcome::True : Outcome::False;
             return true;

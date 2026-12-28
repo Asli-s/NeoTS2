@@ -2205,6 +2205,9 @@ void neighborhoodCameraReads() {
 
     // The saved camera record, laid out as the shipped Pleasantview's.
     std::vector<std::uint8_t> d(115, 0);
+    d[64] = ts2::savedcamera::kOrbitKind;
+    d[65] = ts2::savedcamera::kSlots;
+    d[66] = 1;
     auto put = [&](std::size_t at, float v) { std::memcpy(d.data() + at, &v, 4); };
     put(0x48, 230);
     put(0x51, 3.783f);
@@ -3358,13 +3361,18 @@ void smallLotRecordsWriteBack() {
     const auto layerSeen = readVertexLayer(layer);
     CHECK(layerSeen && layerSeen->size() == 1 && (*layerSeen)[0].value == 7 && writeVertexLayer(*layerSeen) == layer);
 
-    const std::vector<std::uint8_t> flag = writeFlagRecord({true, 1, 1});
-    CHECK(flag.size() == 80 && flag[64] == 3);
-    const auto flagSeen = readFlagRecord(flag);
-    CHECK(flagSeen && flagSeen->flag && writeFlagRecord(*flagSeen) == flag);
-    auto broken = flag;
+    const ViewRecord left{true, -1, 3};
+    const std::vector<std::uint8_t> view = writeViewRecord(left);
+    CHECK(view.size() == 80 && view[64] == 3 && view[68] == 1 && view[72] == 0xFF && view[76] == 3);
+    CHECK(readViewRecord(view) == left);
+    auto older = view;
+    older[64] = 2;
+    CHECK(!readViewRecord(older));
+    older.insert(older.end(), 4, 0);
+    CHECK(readViewRecord(older) == left);
+    auto broken = view;
     broken[68] = 2;  // a flag the game never writes
-    CHECK(!readFlagRecord(broken));
+    CHECK(!readViewRecord(broken));
     broken = house;
     broken.push_back(0);
     CHECK(!readHouse(broken));
@@ -3814,6 +3822,15 @@ void wallRecordsWriteBack() {
     CHECK(seen.classId == ts2::wallgraph::kType && seen.version == 3 && seen.firstLevel == -1 && seen.counters[1] == 6);
     CHECK(seen.points.size() == 2 && seen.points[1].x == 14.0f && seen.walls.size() == 1 && seen.walls[0].leftRoom == 3);
     CHECK(ts2::wallgraph::write(seen) == bytes);
+    auto older = seen;
+    older.version = 2;  // its size isn't the lot's
+    bool refused = false;
+    try {
+        (void)ts2::wallgraph::write(older);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    CHECK(refused);
 
     const std::vector<ts2::walllayer::Entry> coverings = {{7, 0x12345678, 2, 9}};
     const std::vector<std::uint8_t> layer = ts2::walllayer::write(coverings);
@@ -3884,7 +3901,12 @@ void relationshipRecordsWriteBack() {
     broken = bytes;
     broken.push_back(0);  // bytes after the values, which the game never writes
     CHECK(!readRecord(broken));
+    std::size_t leftOver = 9;
+    CHECK(readRecord(bytes, &leftOver) && leftOver == 0);
+    const auto longer = readRecord(broken, &leftOver);
+    CHECK(longer && longer->values == record.values && leftOver == 1);
     CHECK(!readRecord(std::span(bytes).first(bytes.size() - 1)));
+    CHECK(!readRecord(std::span(bytes).first(bytes.size() - 1), &leftOver));
 }
 
 // Saved scene records write back as the game writes them, and the scene reader finds the joints and
@@ -4034,6 +4056,10 @@ void savedCameraRecordsWriteBack() {
     CHECK(bytes.size() == 64 + 2 + 43 * 2 + 5);
     const auto again = readRecord(bytes);
     CHECK(again && writeRecord(*again) == bytes && again->orbit[3] && !again->orbit[1]);
+    const auto withKeys = ts2::nhood::parseSavedCamera(bytes);
+    CHECK(withKeys && withKeys->distance == 650.0f && withKeys->pitchBlend == 0.25f);
+    orbit.orbit[0]->yaw = 0x7FC00000;
+    CHECK(!ts2::nhood::parseSavedCamera(writeRecord(orbit)));
 
     Record free;
     free.kind = kFreeKind;

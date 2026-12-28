@@ -38,6 +38,7 @@ simi::Record simulatorRecord(const simi::Record& loaded, std::span<const std::in
     simi::Record record = loaded;
     std::copy_n(globals.begin(), std::min(globals.size(), record.globals.size()), record.globals.begin());
     record.tickRandomState = tickRandomState;
+    record.ticks = static_cast<std::uint32_t>(ticks);
     if (value) {
         std::size_t at = 4;  // past the funds' second value
         for (const std::int32_t part : {value->land, value->furnishings, value->buildObjects, value->building}) {
@@ -53,7 +54,8 @@ simi::Record simulatorRecord(const simi::Record& loaded, std::span<const std::in
 }
 
 simi::Record simulatorRecord(const simi::Record& loaded, LotSimulation& simulation) {
-    return simulatorRecord(loaded, simulation.globals(), simulation.vm().rng.state(), simulation.world().lotValueParts());
+    return simulatorRecord(loaded, simulation.globals(), simulation.vm().rng.state(), simulation.world().lotTicks(),
+                           simulation.world().lotValueParts(), simulation.world().householdBudget);
 }
 
 bool canSaveLot(const dbpf::PackageImage& package) {
@@ -636,7 +638,8 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
                              std::function<std::optional<std::vector<cobject::PosedJoint>>(std::int16_t)> drawnJoints,
                              std::function<std::vector<xobj::Effect>(std::int16_t)> runningEffects,
                              std::function<std::optional<std::vector<cobject::NamedWeight>>(std::int16_t)> drawnMorphs,
-                             std::function<std::optional<std::vector<cobject::PosedJoint>>(const std::string&)> modelJoints) {
+                             std::function<std::optional<std::vector<cobject::PosedJoint>>(const std::string&)> modelJoints,
+                             std::function<std::optional<std::array<float, 3>>(std::int16_t)> lookBoxPoint) {
     // The game's queue reads the names as soon as a Sim is selected, even while paused, so a save
     // right after a switch sees 0x80 gone.
     markShownNames(simulation.world(), simulation.globals());
@@ -656,6 +659,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
                 const auto index = static_cast<std::int16_t>(entry.index);
                 owners.indexByGroup.emplace(type->group, index);
                 owners.groupByIndex.emplace(index, type->group);
+                owners.guidByGroup.emplace(type->group, entry.guid);
                 owners.savedValues.emplace(entry.guid, savedTypeValues(simulation.code(), *type));
             }
         }
@@ -666,6 +670,9 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
     owners.otherLots = otherLotsOf(simulation.lotFile());
     owners.drawnPlace = std::move(drawnPlace);
     owners.modelJoints = std::move(modelJoints);
+    owners.lookTarget = [&simulation, boxPoint = std::move(lookBoxPoint)](const LookTarget& target) {
+        return savedLookTarget(simulation.world(), simulation.code(), target, boxPoint);
+    };
     // The model name as the game keeps it: the one a script gave, else the row of the type's model
     // names that object data 0x00 gives, or OBJD field 0x48 when that is 0, with "_cres" cut off.
     owners.modelName = [&simulation](const SimObject& object) {
@@ -725,7 +732,7 @@ cobject::Record currentScene(SaveState& save, cobject::Record loaded, const SimO
             loaded.object.model = model;
         }
     }
-    cobject::Record record = sceneRecord(loaded, object, save.world, save.world.clockMs(), anyAnimation, &save.clipHandles);
+    cobject::Record record = sceneRecord(loaded, object, save.world, save.world.clockMs(), anyAnimation, &save.clipHandles, &save.owners);
     // A Sim's place is where it is now: where it stands, or the origin while it hangs in a slot, as
     // the game writes it. The load puts the Sim's body there.
     if (object.isPerson() && record.chain == cobject::Chain::Person) {
@@ -791,5 +798,17 @@ cobject::Record currentScene(SaveState& save, cobject::Record loaded, const SimO
 }
 
 } // namespace lot_save_detail
+
+void putViewRecord(dbpf::PackageImage& package, const lotrecords::ViewRecord& record) {
+    const std::vector<std::uint8_t> bytes = lotrecords::writeViewRecord(record);
+    for (dbpf::StoredResource& resource : package.resources) {
+        if (resource.key.type == lotrecords::kViewRecordType) {
+            resource = dbpf::storeResource(resource.key, bytes);
+            return;
+        }
+    }
+    package.resources.push_back(dbpf::storeResource({lotrecords::kViewRecordType, 0xFFFFFFFF, lotrecords::kViewRecordInstance, 0}, bytes));
+    package.dataOrder.push_back(package.resources.size() - 1);
+}
 
 } // namespace ts2::sim

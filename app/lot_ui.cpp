@@ -3,6 +3,7 @@
 #include "lifetime_wants.hpp"
 #include "platform/platform.hpp"
 #include "aspiration_names.hpp"
+#include "away_tips.hpp"
 #include "content/build_scripts.hpp"
 #include "content/catalog_sort.hpp"
 #include "content/college_marks.hpp"
@@ -956,6 +957,15 @@ LotUi::Action LotUi::clicked(int window) {
             return Action::CentreOnNeighbor;
         }
         return Action::None;
+    }
+    if (testingCheats_ && ts2::platform::ctrlHeld() && dateMeter_.isAspiration(window)) {
+        return Action::NewDateWants;
+    }
+    if (testingCheats_ && ts2::platform::ctrlHeld()) {
+        if (const auto want = dateMeter_.wantAt(window)) {
+            clickedWant_ = *want;
+            return Action::FulfilDateWant;
+        }
     }
     if (dateMeter_.clicked(window)) {
         return Action::None;
@@ -4255,7 +4265,7 @@ void LotUi::showLife(LotLife& life) {
     if (const auto globals = life.simulation().globals(); globals.size() > kNeighborhoodTypeGlobal) {
         showNeighborhoodType(globals[kNeighborhoodTypeGlobal]);
     }
-    constexpr std::size_t kUiIconFlags = 0x34, kRoommateFlags = 0x54;
+    constexpr std::size_t kRoommateFlags = 0x54;
     for (const std::int16_t member : life.selectableSims()) {
         skewer_.setMood(member, life.mood(member));
         const auto data = life.personData(member);
@@ -4263,13 +4273,7 @@ void LotUi::showLife(LotLife& life) {
             return index < data.size() ? static_cast<std::uint16_t>(data[index]) : std::uint16_t{0};
         };
         skewer_.setPlatinum(member, memberPersonData(kSpecies) == 0 && ts2::content::isPlatinum(life.aspirationScore(member)));
-        std::uint16_t awayFlags = memberPersonData(kUiIconFlags);
-        // A pet with person data 0x54 bit 0x80 shows as run away. Its reinforce behavior icon
-        // comes from training data not known yet.
-        if (memberPersonData(kSpecies) != 0 && (memberPersonData(kRoommateFlags) & 0x80) != 0) {
-            awayFlags |= 4;
-        }
-        skewer_.setAwayIcons(member, awayFlags, (memberPersonData(kRoommateFlags) & 0x800) != 0);
+        skewer_.setAwayIcons(member, awayFlagsOf(life, member), (memberPersonData(kRoommateFlags) & 0x800) != 0);
         const auto* who = life.simulation().world().find(member);
         skewer_.setPressable(member, who == nullptr || !ts2::sim::passedOver(*who));
     }
@@ -4543,29 +4547,35 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
     panel_.setWants(wantsShown_, fearsShown_, slots.wants, slots.fears, {sim, life.wantsRefilling(sim), &life.satisfiedWantPlaces(sim)});
 }
 
-// The household's names as tips over their thumbnails, and the selected Sim's over the live panel's
-// portrait, whose script marks it to show its caption as a tip. They are made again only when a name
-// may have changed: a first name given, another Sim selected or a witch's title.
+// The tips over the household's thumbnails and over the live panel's portrait, whose script marks it to
+// show its caption as a tip. They are made again only when they may have changed, so the hours a
+// thumbnail's tip tells don't count down on their own.
 void LotUi::showNames(LotLife& life, std::int16_t sim) {
     constexpr std::size_t kTitle = 0xE6;
     const auto title = [&](std::int16_t s) {
         const auto data = life.personData(s);
         return kTitle < data.size() ? data[kTitle] : std::int16_t{0};
     };
-    namesScratch_.assign({static_cast<std::int32_t>(life.namesVersion()), sim, title(sim)});
+    const std::uint16_t away = sim != 0 ? uiIconFlags(life, sim) : std::uint16_t{0};
+    namesScratch_.assign({static_cast<std::int32_t>(life.namesVersion()), sim, title(sim), away});
+    bool refresh = false;
     for (const std::int16_t member : life.selectableSims()) {
         namesScratch_.push_back(member);
         namesScratch_.push_back(title(member));
+        namesScratch_.push_back(awayFlagsOf(life, member));
+        refresh = takeTipRefresh(life, member) || refresh;
     }
-    if (namesScratch_ == namesShown_) {
+    if (!refresh && namesScratch_ == namesShown_) {
         return;
     }
     namesShown_.swap(namesScratch_);
     for (const std::int16_t member : life.selectableSims()) {
-        skewer_.setName(member, fullName(life, member));
+        skewer_.setName(member, fullName(life, member) + awayText(screen_.data(), life, member, awayFlagsOf(life, member), true) +
+                                    moodTimeText(life, member));
     }
     if (live_ >= 0) {
-        screen_.setTip(screen_.find(shownPanel(), kPortraitHolder), sim != 0 ? fullName(life, sim) : std::string());
+        screen_.setTip(screen_.find(shownPanel(), kPortraitHolder),
+                       sim != 0 ? fullName(life, sim) + awayText(screen_.data(), life, sim, away, false) : std::string());
     }
 }
 

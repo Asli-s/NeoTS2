@@ -163,10 +163,7 @@ void Execution::dropDeletedTokens(Inventory& inventory, std::int16_t neighbor) {
         if ((token->flags & kTokenDeleted) == 0) {
             return false;
         }
-        if (token->value2 != 0) {
-            world().deleteArchive(token->value2, neighbor);
-            world().takePendingArchive(token->value2, neighbor);
-        }
+        world().deleteArchiveOf(*token, InventoryKind::Neighbor, neighbor);
         return true;
     });
 }

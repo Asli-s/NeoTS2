@@ -147,61 +147,60 @@ void notePausedRun(SimObject& object) {
     object.runsWhilePaused = object.data[kRunsWhilePausedField] != 0;
 }
 
+bool onLotTile(const World& world, const SimObject& sim) {
+    const std::int32_t x = sim.x >> 16, y = sim.y >> 16;
+    const RoomMap& rooms = world.rooms();
+    const bool sized = rooms.positionWidth() > 0 && rooms.positionHeight() > 0;
+    return x >= 0 && y >= 0 && (!sized || (x < rooms.positionWidth() && y < rooms.positionHeight()));
+}
+
 namespace {
 
 constexpr std::size_t kSittingPersonData = 0x00;
 
-// Whether `sim` may go back into slot `slot` of `container`, by the checks Snap Into makes, but
-// not yet by the slot's allowed kinds and the container's own say, which Snap Into also asks.
-bool fitsSlot(const World& world, const SimObject& sim, const SimObject& container, std::int16_t slot) {
-    constexpr std::size_t kContainerField = 2, kCapacityField = 0x1C, kSizeField = 0x1B;
-    constexpr int kDepthLimit = 16;  // containers inside containers, and a broken save can make a loop
-    if (slot < 0 || static_cast<std::size_t>(slot) >= container.slots.size()) {
+// A Sim that must face the slot's way (data 0x2A bit 0x8) stays only when it does.
+bool fitsSlot(const World& world, const SimObject& sim, SimObject& container, std::int16_t slot, CodeSource& code, const SlotRefuser& refuses) {
+    constexpr std::size_t kDirectionField = 1, kPlacementFlagsField = 0x2A;
+    constexpr std::int16_t kFacesSlotWay = 8;
+    if (containerSlotRefusal(world, code.objectType(container.definition.guid()), sim, container, slot) ||
+        (refuses && refuses(container, sim, slot))) {
         return false;
     }
-    const std::int16_t held = container.slots[static_cast<std::size_t>(slot)];
-    if (held != 0 && held != sim.id) {
-        return false;
-    }
-    int depth = 0;
-    for (const SimObject* c = &container; c != nullptr && depth < kDepthLimit; ++depth) {
-        if (c->id == sim.id) {
-            return false;
-        }
-        c = c->data[kContainerField] > 0 ? world.find(c->data[kContainerField]) : nullptr;
-    }
-    return container.data[kCapacityField] >= sim.data[kSizeField];
+    return (sim.data[kPlacementFlagsField] & kFacesSlotWay) == 0 ||
+           sim.data[kDirectionField] == (containerSlotFacing(world, code, container, slot) & 7);
+}
+
+SnapTarget lotMiddle(const World& world, const SimObject& sim) {
+    constexpr std::int32_t kTile = 0x10000;
+    const RoomMap& rooms = world.rooms();
+    return {rooms.positionWidth() / 2 * kTile + kTile / 2, rooms.positionHeight() / 2 * kTile + kTile / 2, sim.level, std::nullopt};
 }
 
 } // namespace
 
-void placeAfterReset(World& world, SimObject& sim, SimRandom& rng) {
+void placeAfterReset(World& world, SimObject& sim, CodeSource& code, SimRandom& rng, const SlotRefuser& refuses) {
     constexpr std::size_t kContainerField = 2, kSlotField = 3, kDirectionField = 1;
-    if (sim.removed || sim.x == kOffLot || sim.y == kOffLot) {
+    if (sim.removed) {
         return;
     }
-    const std::int16_t slot = sim.data[kSlotField];
+    const bool stands = sim.personData[kSittingPersonData] == 0 && sim.personData[kSwimmingPersonData] == 0;
     SimObject* container = sim.data[kContainerField] > 0 ? world.find(sim.data[kContainerField]) : nullptr;
-    const bool heldBySlot = container != nullptr && slot >= 0 && static_cast<std::size_t>(slot) < container->slots.size() &&
-                            container->slots[static_cast<std::size_t>(slot)] == sim.id;
-    const SnapTarget here{sim.x, sim.y, sim.level, std::nullopt};
-    takeOutOfSlot(world, sim);
-    if (sim.personData[kSittingPersonData] == 0 && sim.personData[kSwimmingPersonData] == 0) {
-        if (container != nullptr && fitsSlot(world, sim, *container, slot)) {
-            sim.data[kContainerField] = container->id;
-            sim.data[kSlotField] = slot;
-            if (heldBySlot) {
-                container->slots[static_cast<std::size_t>(slot)] = sim.id;
-            }
-            return;
-        }
-        if (container == nullptr && !placementCode(world, sim, SnapTarget{sim.x, sim.y, sim.level, sim.data[kDirectionField]}, true)) {
-            return;
-        }
+    if (stands && container != nullptr && fitsSlot(world, sim, *container, sim.data[kSlotField], code, refuses)) {
+        return;
     }
+    const bool onLot = onLotTile(world, sim);
+    if (!onLot && (world.rooms().positionWidth() <= 0 || world.rooms().positionHeight() <= 0)) {
+        return;  // the lot's size isn't known, so neither is its middle
+    }
+    takeOutOfSlot(world, sim);
+    if (stands && onLot && container == nullptr &&
+        !placementCode(world, sim, SnapTarget{sim.x, sim.y, sim.level, sim.data[kDirectionField]}, true)) {
+        return;
+    }
+    const SnapTarget here = onLot ? SnapTarget{sim.x, sim.y, sim.level, std::nullopt} : lotMiddle(world, sim);
     LocationSearch search;
-    search.startX = sim.x;
-    search.startY = sim.y;
+    search.startX = here.x;
+    search.startY = here.y;
     search.level = sim.level;
     search.preferEmpty = false;
     std::optional<FoundLocation> found = findLocation(world, sim, search, rng);
@@ -224,19 +223,20 @@ void resetWalkSets(SimObject& sim) {
 
 } // namespace
 
-void resetSim(World& world, SimObject& sim, const ObjectType& type, CodeSource& code, SimRandom& rng) {
+void resetSim(World& world, SimObject& sim, const ObjectType& type, CodeSource& code, SimRandom& rng, const SlotRefuser& refuses) {
     constexpr std::size_t kResetClearedField = 0x22;
     constexpr std::size_t kSocialMenuObjectPersonData = 0x3B;
     constexpr std::size_t kCurrentOutfitPersonData = 0x08;
     constexpr std::size_t kSquarePersonData = 0x49;  // how far the Sim's square grows
     resetWalkSets(sim);
-    placeAfterReset(world, sim, rng);
+    placeAfterReset(world, sim, code, rng, refuses);
     ++sim.simResets;
     sim.queue.clear();
     sim.actionString.clear();
     sim.actionIconGuid = 0;
     sim.actionIconIndex = 0;
     sim.actionIconObject = 0;
+    sim.keepInterrupted();
     sim.running.reset();
     sim.runningSub.reset();
     sim.animation.reset();

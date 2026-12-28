@@ -62,7 +62,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if (const auto r = readVertexLayer(bytes); r && writeVertexLayer(*r) != whole) {
         std::abort();
     }
-    if (const auto r = readFlagRecord(bytes); r && writeFlagRecord(*r) != whole) {
+    if (const auto r = readViewRecord(bytes); r && whole[64] == kViewRecordVersion && writeViewRecord(*r) != whole) {
         std::abort();
     }
     if (const auto r = readRoutingAggregate(bytes); r && writeRoutingAggregate(*r) != whole) {

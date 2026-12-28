@@ -1187,6 +1187,21 @@ bool Execution::reachTransfer(SimObject& sim, const Reaching& reach) {
     return true;
 }
 
+namespace {
+
+// A save names a look's code by this type, as the object may be gone by then.
+std::uint32_t codeTypeAtHand(const World& world, const SimObject& sim, const Frame& f) {
+    for (const std::int16_t id : {f.stackObjectId, sim.running ? sim.running->object : std::int16_t{0}, sim.id}) {
+        const SimObject* object = world.find(id);
+        if (object != nullptr && object->group == f.codeOwner) {
+            return object->definition.guid();
+        }
+    }
+    return 0;
+}
+
+} // namespace
+
 // Look At (0x6E) turns the Sim's head toward an object, a slot of it or the camera, or with STOP
 // turns it back. It carries on at once (see LookController). It is false and starts nothing when the
 // object is in another room, unless byte 0 flag 0x20 ignores rooms, and when the head can't turn all
@@ -1248,6 +1263,7 @@ bool Execution::lookAt(const bhav::Instruction& in, Frame& f) {
     const std::int16_t duration = (o.flags & 0x10) ? thread_.temps[0] : o.duration;
     r.forever = duration == -1;
     r.remainingMs = r.forever ? 0.0f : static_cast<float>(duration);
+    r.holdMs = r.remainingMs;
     r.noEarlyExit = (o.flags & 0x02) != 0;
     r.spine = (o.flags & 0x04) != 0;
     r.hurryRate = (o.flags2 & 0x04) ? 0.0f : 1.0f;

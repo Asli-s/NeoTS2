@@ -881,12 +881,13 @@ void luaCustomStationFunctions() {
                       compileScript("Start", "SetScriptReturnValue(StartSound(GetPrimitiveParameter(0), 'stereo_' .. 'Mine'))"),
                       compileScript("Text", "SetScriptReturnValue(GetString(-17599, 2, 12345) == 'Switch To .../Custom Station .../' and GetString(-17599, 3) == '' and GetString(-17599, 0) == '')")});
     CHECK(runtime.problems.empty());
+    std::int16_t source = stereo.id;
     const auto run = [&](const char* name) {
         ts2::sim::ScriptCall c;
         c.world = &world;
         c.code = &code;
         c.hasParams = true;
-        c.params = {stereo.id, 0, 0};
+        c.params = {source, 0, 0};
         const bool ended = runtime.run(name, c);
         return ended && c.returnValue;
     };
@@ -895,6 +896,16 @@ void luaCustomStationFunctions() {
     CHECK(run("Names2") && !run("Names"));
     CHECK(run("Start") && heard.size() == 1 && heard[0].name == "stereo_Mine" && heard[0].source == stereo.id && !heard[0].stop);
     CHECK(run("Text"));
+
+    auto& sim = world.create(kObjectGroup, typed(0x100, ts2::sim::kPersonType));
+    source = sim.id;
+    sim.x = sim.y = ts2::sim::kOffLot;
+    CHECK(run("Start") && heard.size() == 1);
+    sim.x = sim.y = 0x38000;
+    CHECK(run("Start") && heard.size() == 2 && heard[1].source == sim.id);
+    source = stereo.id;
+    stereo.x = stereo.y = ts2::sim::kOffLot;
+    CHECK(run("Start") && heard.size() == 3);
 }
 
 // A check tree's script offers a pie menu line for each custom station but the one playing, as the
@@ -1533,6 +1544,10 @@ void theObjectRecordKeepsASimsInteractions() {
     loaded.person->state.interrupted.id = 30;
     loaded.person->state.interrupted.number = 6;
     sim.running->ownTree = false;
+    sim.interrupted = sim.running;
+    sim.interrupted->linkId = 30;
+    sim.interrupted->savedId = std::uint16_t{30};
+    sim.interrupted->resultWhenLeft = true;
     sim.queue[0].linkId = 0;  // made since the load
     sim.queue[0].savedId.reset();
     ts2::sim::SaveCounters counters;
@@ -1556,6 +1571,10 @@ void theObjectRecordKeepsASimsInteractions() {
     const ts2::xobj::SavedObject busy = ts2::sim::objectRecord(loaded, sim, owners, &counters);
     CHECK(busy.person->state.running.number == 7 && busy.person->state.queue.at(0).number == 91);
     CHECK(busy.person->state.interrupted.number == 6 && counters.lastNumber == 92);
+    CHECK(busy.person->state.interrupted.id == 30 && busy.person->state.interrupted.flags == 0x75);
+    sim.interrupted->resultWhenLeft = false;
+    loaded.person->state.interrupted.flags = 0x75;
+    CHECK(ts2::sim::objectRecord(loaded, sim, owners).person->state.interrupted.flags == 0x55);
     // A new interaction holds what the game gives one it has just made: flags by who made it, with
     // flag 1 for line flag 0x100, the object whose script pushed it, and the line's attenuation.
     const auto& picked = busy.person->state.queue.at(0);
@@ -1643,6 +1662,7 @@ void theObjectRecordKeepsASimsInteractions() {
     // A Sim that has finished what it was saved doing gets the blank interaction the game writes,
     // as does the interrupted place, each with a new id from the counter, and no sub-queue one.
     sim.running.reset();
+    sim.interrupted.reset();
     sim.queue.clear();
     loaded.person->state.runningSub = loaded.person->state.running;
     const ts2::xobj::SavedObject idle = ts2::sim::objectRecord(loaded, sim, {}, &counters);
@@ -3060,6 +3080,78 @@ void aRenamedLotKeepsItsOtherTexts() {
     // A lot without a table gets one.
     CHECK(ts2::sim::renameLot(hood, package, 2, "4 New Street", 1) && (texts(2) == std::vector<std::string>{"14 New Street", "1A house."}));
     CHECK(!ts2::sim::renameLot(hood, package, 9, "Nowhere", 1));
+
+    CHECK(ts2::sim::describeLot(hood, package, 1, "A garden.", 5));
+    CHECK(hood.lots[1].own.name == "3 New Street" && hood.lots[1].own.description == "A garden.");
+    CHECK((texts(1) == std::vector<std::string>{"13 New Street", "1A garden.", "31 vieille rue", "3Une maison.note", "53 New Street", "5A garden."}));
+    CHECK(!ts2::sim::describeLot(hood, package, 9, "Nowhere", 1));
+}
+
+void aHouseholdsBioIsWrittenBesideItsName() {
+    constexpr std::uint32_t kGroup = 0xFFFFFFFF, kStrings = 0x53545223, kFamily = 7;
+    ts2::str::Record strings;
+    strings.entries = {{1, "Smith", {}}, {1, "Old.", {}}, {3, "Forgeron", {}}, {3, "Vieux.", {}}};
+    ts2::dbpf::PackageImage package;
+    package.resources.push_back(ts2::dbpf::storeResource({kStrings, kGroup, kFamily, 0}, ts2::str::writeRecord(strings)));
+    package.dataOrder.push_back(0);
+    const auto texts = [&](std::uint32_t family) {
+        std::vector<std::string> out;
+        for (const auto& r : package.resources) {
+            if (r.key == ts2::dbpf::ResourceKey{kStrings, kGroup, family, 0}) {
+                const auto read = ts2::str::readRecord(r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes);
+                for (const auto& e : read ? read->entries : std::vector<ts2::str::Entry>{}) {
+                    out.push_back(std::to_string(e.language) + e.value);
+                }
+            }
+        }
+        return out;
+    };
+    CHECK(ts2::sim::setHouseholdBio(package, kFamily, "New.", 1));
+    CHECK((texts(kFamily) == std::vector<std::string>{"1Smith", "1New.", "3Forgeron", "3Vieux."}));
+    CHECK(ts2::sim::setHouseholdBio(package, kFamily, "Nuovo.", 5));
+    CHECK((texts(kFamily) == std::vector<std::string>{"1Smith", "1Nuovo.", "3Forgeron", "3Vieux.", "5Smith", "5Nuovo."}));
+    CHECK(ts2::sim::setHouseholdBio(package, 8, "First.", 1) && (texts(8) == std::vector<std::string>{"1", "1First."}));
+    CHECK(!ts2::sim::setHouseholdBio(package, 0, "None.", 1) && !ts2::sim::setHouseholdBio(package, 0x8001, "None.", 1));
+    package.resources.front() = ts2::dbpf::storeResource({kStrings, kGroup, kFamily, 0}, std::vector<std::uint8_t>{1, 2, 3});
+    CHECK(!ts2::sim::setHouseholdBio(package, kFamily, "New.", 1));
+}
+
+void aNeighborhoodsNameAndDescriptionAreWritten() {
+    constexpr std::uint32_t kGroup = 0xFFFFFFFF, kStrings = 0x43545353;
+    ts2::dbpf::PackageImage package;
+    const auto texts = [&] {
+        std::vector<std::string> out;
+        const auto& stored = package.resources.front();
+        const auto read = ts2::str::readRecord(stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes);
+        for (const auto& e : read ? read->entries : std::vector<ts2::str::Entry>{}) {
+            out.push_back(std::to_string(e.language) + e.value);
+        }
+        return out;
+    };
+    CHECK(ts2::sim::setNeighborhoodTexts(package, {"Town", "Old."}, 5) && package.resources.size() == 1);
+    CHECK((package.resources.front().key == ts2::dbpf::ResourceKey{kStrings, kGroup, 1, 0}));
+    CHECK((texts() == std::vector<std::string>{"1Town", "1Old.", "5Town", "5Old."}));
+    CHECK(ts2::sim::setNeighborhoodTexts(package, {"City", "New."}, 1) && package.resources.size() == 1);
+    CHECK((texts() == std::vector<std::string>{"1City", "1New.", "5Town", "5Old."}));
+    package.resources.front() = ts2::dbpf::storeResource({kStrings, kGroup, 1, 0}, std::vector<std::uint8_t>{1, 2, 3});
+    CHECK(!ts2::sim::setNeighborhoodTexts(package, {"City", "New."}, 1));
+}
+
+void aGivenAspirationIsWritten() {
+    ts2::dbpf::PackageImage package;
+    for (const std::uint32_t id : {1u, 3u, 2u}) {
+        ts2::sdsc::Record record;
+        record.neighborId = static_cast<std::int16_t>(id);
+        record.guid = id == 1 ? 101 : 102;
+        package.resources.push_back(ts2::dbpf::storeResource({ts2::sdsc::kType, 0xFFFFFFFF, id, 0}, ts2::sdsc::writeRecord(record)));
+    }
+    CHECK(ts2::sim::giveAspirations(package, {{102, std::int16_t{0x20}}, {103, std::int16_t{1}}}) == 1);
+    const auto aspiration = [&](std::size_t i) {
+        const auto& stored = package.resources[i];
+        const auto record = ts2::sdsc::readRecord(stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes);
+        return record ? record->personData[0x2E] : std::int16_t{-1};
+    };
+    CHECK(aspiration(0) == 0 && aspiration(1) == 0x20 && aspiration(2) == 0);
 }
 
 void aLotIsPackedAsTheGameDoes() {
@@ -4085,6 +4177,27 @@ void savingALotWritesTheFamilyFundsAndRelationships() {
     CHECK(counts.relationships == 1 && relationship && relationship->values == grown);
 }
 
+void oldBytesAfterARelationshipStay() {
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {9, 10};
+    hood->relationships[{std::int16_t{9}, std::int16_t{10}}] = {45, 1, 20};
+    world.setNeighborhood(hood);
+    world.neighborRelationship(9, 10) = {50, 1, 20};
+    const std::vector<std::uint8_t> extra(12, 0xAB);
+    auto stored = ts2::srel::writeRecord({{45, 1, 20}});
+    stored.insert(stored.end(), extra.begin(), extra.end());
+    ts2::dbpf::PackageImage neighborhood;
+    neighborhood.resources = {ts2::dbpf::storeResource({ts2::srel::kType, 0xFFFFFFFF, 0x9000A, 0}, stored)};
+    neighborhood.dataOrder = {0};
+    const std::array<std::int16_t, ts2::simi::kGlobalCount> globals{};
+    CHECK(ts2::sim::fillNeighborhoodPackage(neighborhood, {}, 1, world, globals).relationships == 1);
+    const auto& saved = neighborhood.resources.front();
+    auto expected = ts2::srel::writeRecord({{50, 1, 20}});
+    expected.insert(expected.end(), extra.begin(), extra.end());
+    CHECK((saved.compressed ? ts2::qfs::decompress(saved.bytes) : saved.bytes) == expected);
+}
+
 // The order the game saves a description's relationship list in, from its own saves: Vidcund
 // Curious's list after he met Armando Cox (0x1AE), and a list whose 0x37 and 0x7A share a bucket
 // and swap when it is loaded and saved again.
@@ -4751,6 +4864,17 @@ void aChangedPetsDnaIsSaved() {
     CHECK(genes == world.neighbor(7)->genes);
     CHECK(genes.at(s::kEyeGene).dominant == "blue" && genes.at(s::kSkinGene).dominant == "skin" && !genes.contains(s::kCoatColourGenes + 1) &&
           !genes.contains(s::kMeshOverlaysGene));
+
+    s::SimRandom random(3);
+    hood->neighborIds.insert(10);
+    hood->neighbors[10].guid = 10;
+    world.setNeighborhood(hood);
+    world.keepParentGenes(10, s::genomeFromColours({}, {}, {}, true, random));
+    world.changePetGenes(10, changed);
+    CHECK(s::hoodsave::addNewDna(package, world, {10}) == 0);
+    CHECK(s::hoodsave::addNewDna(package, world, {}) == 1);
+    const auto kept = s::genomeFromProperties(ts2::propset::parse(s::hoodsave::bodyOf(package.resources.back())));
+    CHECK(kept == world.neighbor(10)->genes && kept.contains(s::kSkinGene) && kept.contains(s::kCoatLayersGene));
 }
 
 void coatsAreReadInBinOrder() {
@@ -5630,6 +5754,38 @@ void makeupChangesRewriteTheFaceMaterial() {
     CHECK(key.instance == 0xFF1AA11C && key.instanceHigh == 0x18B4E25E);
 }
 
+void newbornHairFollowsBothGenes() {
+    const std::string dark = "00000002-0000-0000-0000-000000000000", hidden = "000000aa-0000-0000-0000-000000000000";
+    ts2::scene::BabyCatalog catalog;
+    const auto tone = [&](const std::string& family, const std::string& proxy, std::uint32_t flags) {
+        ts2::scene::CatalogPart part;
+        part.family = ts2::scene::catalogGuid(family);
+        part.proxy = ts2::scene::catalogGuid(proxy);
+        part.age = 8;
+        part.gender = 3;
+        part.flags = flags;
+        catalog.hairTones.push_back(part);
+    };
+    tone(dark, dark, 0);
+    tone(hidden, dark, 1);
+    CHECK(ts2::scene::newbornHairTone(catalog, dark, hidden, 1, 7) == dark);
+    CHECK(ts2::scene::newbornHairTone(catalog, hidden, dark, 1, 7) == dark);
+    CHECK(ts2::scene::newbornHairTone(catalog, hidden, hidden, 1, 7) == dark);
+    CHECK(ts2::scene::newbornHairTone(catalog, "unlisted", dark, 1, 7) == "unlisted");
+    CHECK(ts2::scene::newbornHairTone(catalog, "00000005-0000-0000-0000-000000000000", hidden, 1, 7) == dark);
+}
+
+void newbornSkinPartsWithoutAToneFitEverySkin() {
+    ts2::scene::BabyCatalog catalog;
+    ts2::scene::Newborn baby;
+    baby.gender = 1;
+    baby.skinTone = "ab";
+    catalog.parts.push_back({{}, {{"age", "32"}, {"gender", "3"}, {"outfit", "1"}, {"category", "128"}, {"skintone", "cd"}}});
+    CHECK(ts2::scene::newbornOutfit(catalog, baby).skin.empty());
+    catalog.parts.push_back({{}, {{"age", "32"}, {"gender", "3"}, {"outfit", "1"}, {"category", "128"}, {"skintone", ""}}});
+    CHECK(ts2::scene::newbornOutfit(catalog, baby).skin.contains(1));
+}
+
 // The eyebrows a newborn's draw picks come from the baby eyebrow overlays of its gender, tone and
 // hair tone, and the draw scales over them.
 void newbornBrowFamilyFollowsTheDraw() {
@@ -5678,6 +5834,7 @@ void newbornLookRecordsCoverEveryAge() {
     look.hairTone = "00000001-0000-0000-0000-000000000000";
     look.eyeColour = "2d6839c5-0b7c-48a1-9c55-4bd9cc873b0f";
     look.everydayBody = {0xEBCF3E27, 0x2C17B74A, 0x4C352F51, 0};
+    look.skinHair = look.skinBody = look.skinFace = look.everydayBody;
     ts2::dbpf::PackageImage package;
     ts2::sim::addBabyLookRecords(package, look);
     CHECK(package.resources.size() == 15 && package.dataOrder.size() == 15);
@@ -5823,6 +5980,161 @@ void animationsHangFromTheSeatTheyStartedIn() {
     const auto fresh = ts2::sim::lot_save_detail::sceneRecord({}, sim, world, 2000, nullptr).animatable.animations;
     CHECK(fresh.size() == 3 && fresh[1].kind == ts2::cobject::Animation::Kind::Clip && fresh[1].request.name == "idle" &&
           fresh[1].request.type == "ovl" && fresh[1].instance.state == 1);
+}
+
+void aLookIsSavedInItsEntry() {
+    using ts2::cobject::Word;
+    const auto word = [](float v) { return std::bit_cast<Word>(v); };
+    ts2::cobject::Animation entry;
+    entry.kind = ts2::cobject::Animation::Kind::Attached;
+    entry.request.type = "lat";
+    entry.instance.savedTick = 50000;
+    entry.attached[2] = 4500;
+    entry.attached[6] = 1;
+    ts2::cobject::Record loaded;
+    loaded.animatable.animations = {entry};
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    ts2::sim::LookRequest r;
+    r.id = 1;
+    r.startMs = 1000;
+    r.towards = 2;
+    r.away = 3;
+    r.remainingMs = 3000;
+    r.state = ts2::sim::kLookHolding;
+    r.hurryRate = 1;
+    r.envelope = ts2::sim::LookEnvelope{0.001f, 1, 0, 100};
+    sim.look.resume(r, {0.1f, 0.2f, 0}, 3000, 2000);
+    const auto saved = [&](double nowMs) { return ts2::sim::lot_save_detail::sceneRecord(loaded, sim, world, nowMs, nullptr).animatable.animations; };
+    CHECK(saved(2000).size() == 1 && saved(2000)[0].kind == ts2::cobject::Animation::Kind::None);
+    sim.restoredLook = ts2::sim::SimObject::RestoredLook{1, 0, 2000};
+    CHECK(saved(2000)[0].kind == ts2::cobject::Animation::Kind::Attached && saved(2000)[0].attached == entry.attached);
+    sim.restoredLook->atMs = 1500;
+    const auto now = saved(2000)[0];
+    const std::array<Word, 12> attached{word(2.0f), word(3.0f), 4500, 9902, 3000, 0, 1, word(0.1f), word(0.2f), 0, 50000, word(3000.0f)};
+    CHECK(now.attached == attached && now.instance.state == 2 && now.instance.startTick == 49000 && now.request.words1[4] == 49000);
+    CHECK(now.instance.words2[0] == word(0.25f) && now.instance.weight == word(1.0f));
+    CHECK(now.instance.curve && now.instance.curve->segments.size() == 3 && now.instance.curve->segments[2].length == word(100.0f));
+    auto& seen = world.create(kObjectGroup, typed(0x52525252));
+    sim.lookTargets = {{1, seen.id}};
+    CHECK(saved(2000)[0].kind == ts2::cobject::Animation::Kind::Attached);
+    world.remove(seen);
+    CHECK(saved(2000)[0].kind == ts2::cobject::Animation::Kind::None);
+    sim.lookTargets = {{1, -1}};
+    CHECK(saved(2000)[0].kind == ts2::cobject::Animation::Kind::Attached);
+    sim.look = {};
+    CHECK(saved(2000)[0].kind == ts2::cobject::Animation::Kind::None);
+}
+
+void newLooksAreSaved() {
+    using ts2::cobject::Word;
+    namespace detail = ts2::sim::lot_save_detail;
+    constexpr Word kNever = 0x7FFFFF00;
+    constexpr std::uint32_t kCodeGuid = 0x53535353, kCodeGroup = 0x7F000053;
+    const auto word = [](float v) { return std::bit_cast<Word>(v); };
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& seen = world.create(kObjectGroup, typed(0x52525252));
+    seen.definition.name = "MailBox";
+    ts2::sim::LookRequest r;
+    r.id = 4;
+    r.startMs = 1000;
+    r.towards = 2;
+    r.away = 3;
+    r.holdMs = 4500;
+    r.remainingMs = 3000;
+    r.state = ts2::sim::kLookHolding;
+    r.hurryRate = 1;
+    sim.look.resume(r, {0.1f, 0.2f, 0}, 3000, 2000);
+    ts2::sim::LookTarget target;
+    target.request = 4;
+    target.object = seen.id;
+    target.pointKind = 1;
+    target.slot = 2;
+    target.eventTree = 0x1010;
+    target.codeOwner = kCodeGroup;
+    target.stackObject = seen.id;
+    sim.lookTargets = {target};
+    ts2::sim::TypeOwners owners;
+    owners.guidByGroup = {{kCodeGroup, kCodeGuid}};
+    owners.lookTarget = [](const ts2::sim::LookTarget&) { return ts2::sim::SavedLookTarget{"MailBox (2)", {0.5f, -0.25f, 1.5f}}; };
+    detail::ClipHandles handles;
+    handles.savedTick = 50000;
+    const auto record = [&](double nowMs, const ts2::sim::TypeOwners* with) {
+        ts2::cobject::Record loaded;
+        loaded.chain = ts2::cobject::Chain::Person;
+        return detail::sceneRecord(loaded, sim, world, nowMs, nullptr, &handles, with);
+    };
+    CHECK(record(2000, nullptr).animatable.animations.empty());
+    const auto written = record(2000, &owners);
+    CHECK(written.animatable.animations.size() == 1);
+    if (written.animatable.animations.size() != 1) {
+        return;
+    }
+    const auto& a = written.animatable.animations[0];
+    CHECK(a.kind == ts2::cobject::Animation::Kind::Attached && a.resource == "MailBox (2)" && a.word == 0);
+    CHECK(a.request.name == "MailBox (2)" && a.request.type == "lat" && a.request.eventObjectGuid == kCodeGuid);
+    CHECK(a.request.eventTree == 0x1010 && a.request.eventObject == seen.id && a.request.hurryRate == word(1.0f));
+    const std::array<Word, 15> request{word(-1.0f), 0, 0, 0, 49000, static_cast<Word>(seen.id), word(0.5f), word(-0.25f), word(1.5f),
+                                       0, 0, 0, word(1.0f), 0x1002, 1};
+    CHECK(a.request.words1 == request);
+    CHECK(a.instance.state == 2 && a.instance.startTick == 49000 && a.instance.savedTick == 50000 && a.instance.stopTick == kNever);
+    const std::array<Word, 12> attached{word(2.0f), word(3.0f), 4500, 9902, 3000, 0, 1, word(0.1f), word(0.2f), 0, 50000, word(3000.0f)};
+    CHECK(a.attached == attached);
+    const auto bytes = ts2::cobject::writeRecord(written);
+    const auto back = ts2::cobject::readRecord(bytes);
+    CHECK(back && back->animatable.animations.size() == 1 && back->animatable.animations[0].attached == attached &&
+          ts2::cobject::writeRecord(*back) == bytes);
+    CHECK((record(1000, &owners).animatable.animations[0].request.words1[4] == kNever));
+
+    owners.guidByGroup.clear();
+    CHECK(record(2000, &owners).animatable.animations.empty());
+    sim.lookTargets[0].codeGuid = kCodeGuid + 1;
+    CHECK(record(2000, &owners).animatable.animations.size() == 1);
+    CHECK(record(2000, &owners).animatable.animations[0].request.eventObjectGuid == kCodeGuid + 1);
+    sim.lookTargets[0].codeGuid = 0;
+    owners.guidByGroup = {{kCodeGroup, kCodeGuid}};
+    world.remove(seen);
+    CHECK(record(2000, &owners).animatable.animations.empty());
+    sim.lookTargets[0].object = -1;
+    CHECK(record(2000, &owners).animatable.animations.size() == 1);
+    r.state = ts2::sim::kLookDone;
+    sim.look = {};
+    sim.look.resume(r, {0, 0, 0}, 0, 2000);
+    CHECK(record(2000, &owners).animatable.animations.empty());
+}
+
+void savedLooksNameTheirTargets() {
+    MemoryCodeSource code;
+    ts2::slot::Entry eyes, plain, broken;
+    eyes.objectFlags = 0x20000;
+    eyes.bone = 1;
+    plain.x = 0.5f;
+    plain.y = 0.25f;
+    plain.z = 1.5f;
+    broken.objectFlags = 0x20000;
+    broken.bone = 9;
+    code.addObjectType(0x7F000052, typed(0x52525252), {}, {}, {eyes, plain, broken});
+    code.addStrings(0x7F000052, 0x90, {"root", "Head_grip,other"});
+    ts2::sim::World world;
+    auto& seen = world.create(0x7F000052, typed(0x52525252));
+    seen.definition.name = "Statue";
+    const std::string named = "Statue (" + std::to_string(seen.id) + ")";
+    const std::function<std::optional<std::array<float, 3>>(std::int16_t)> none, box = [](std::int16_t) { return std::array<float, 3>{0, 0, 2}; };
+    const auto at = [&](std::int16_t object, std::uint8_t kind, std::uint8_t slot, const auto& boxPoint) {
+        ts2::sim::LookTarget target;
+        target.object = object;
+        target.pointKind = kind;
+        target.slot = slot;
+        return ts2::sim::lot_save_detail::savedLookTarget(world, code, target, boxPoint);
+    };
+    const auto camera = at(-1, 0, 0, none), middle = at(seen.id, 0, 0, box), bone = at(seen.id, 1, 0, none), offset = at(seen.id, 1, 1, none);
+    CHECK(camera && camera->name == "look at camera");
+    CHECK((middle && middle->name == named + " (bbox)" && middle->place == std::array<float, 3>{0, 0, 2}));
+    CHECK((bone && bone->name == named + " (head_grip)" && bone->place == std::array<float, 3>{0, 0, 0}));
+    CHECK((offset && offset->name == named && offset->place == std::array<float, 3>{0.5f, -0.25f, 1.5f}));
+    CHECK(!at(seen.id, 0, 0, none) && !at(seen.id, 1, 2, none) && !at(seen.id, 1, 3, none) && !at(seen.id, 3, 0, none));
+    CHECK(!at(seen.id, 9, 0, box) && !at(1234, 0, 0, box));
 }
 
 // A save writes the weights an object's morphs are drawn at, as the game's records keep them (an
@@ -7029,10 +7341,11 @@ void simulatorRecordTakesTheSimulationsGlobalsAndTickState() {
     globals[0] = 9;
     globals[0x3B] = 5;
     globals[0x3C] = 6;  // past the 60 the record saves
-    const ts2::simi::Record saved = ts2::sim::simulatorRecord(loaded, globals, 0x1234);
+    const ts2::simi::Record saved = ts2::sim::simulatorRecord(loaded, globals, 0x1234, 8100);
     CHECK(saved.globals[0] == 9 && saved.globals[0x2B] == 0 && saved.globals[0x3B] == 5 && saved.tickRandomState == 0x1234);
     CHECK(saved.otherRandomState == 7 && saved.rest[3] == 9);
-    const ts2::simi::Record valued = ts2::sim::simulatorRecord(loaded, globals, 0x1234, ts2::sim::LotValueParts{6800, 34608, 19028, 28944});
+    CHECK(ts2::simi::parse(ts2::simi::writeRecord(saved)).ticks == 8100);
+    const ts2::simi::Record valued = ts2::sim::simulatorRecord(loaded, globals, 0x1234, 8100, ts2::sim::LotValueParts{6800, 34608, 19028, 28944});
     const auto parts = ts2::simi::readLotValue(ts2::simi::writeRecord(valued));
     CHECK(parts && parts->first == 6800 && parts->second == 34608 && parts->third == 19028 && parts->fourth == 28944 && valued.rest[3] == 9);
     ts2::simi::Budget budget;
@@ -7681,9 +7994,14 @@ std::vector<Test> simulationTests() {
         {"Hurried clips save the moment they show", hurriedClipsSaveTheMomentTheyShow},
         {"a clip under the latest is saved before it", aClipUnderTheLatestIsSavedBeforeIt},
         {"a new object gets the game's scene record", aNewObjectGetsTheGamesSceneRecord},
+        {"A look is saved in its entry", aLookIsSavedInItsEntry},
+        {"New looks are saved", newLooksAreSaved},
+        {"Saved looks name their targets", savedLooksNameTheirTargets},
         {"saves keep morph weights", savesKeepMorphWeights},
         {"saves write routes in progress", savesWriteRoutesInProgress},
         {"newborn brow family follows the draw", newbornBrowFamilyFollowsTheDraw},
+        {"newborn hair follows both genes", newbornHairFollowsBothGenes},
+        {"newborn skin parts without a tone fit every skin", newbornSkinPartsWithoutAToneFitEverySkin},
         {"newborn file needs the catalog", newbornFileNeedsTheCatalog},
         {"saving a lot writes a newborn from another Sim", savingALotWritesANewbornFromAnotherSim},
         {"saving a lot gives every animatable record the counters and a root", savingALotGivesEveryAnimatableRecordTheCountersAndARoot},
@@ -7747,6 +8065,10 @@ std::vector<Test> simulationTests() {
         {"game-wide store reads a new folder's record", gameWideStoreReadsANewFoldersRecord},
         {"moved lots follow the game's rules", movedLotsFollowTheGameRules},
         {"a renamed lot keeps its other texts", aRenamedLotKeepsItsOtherTexts},
+        {"a household's bio is written beside its name", aHouseholdsBioIsWrittenBesideItsName},
+        {"a neighborhood's name and description are written", aNeighborhoodsNameAndDescriptionAreWritten},
+        {"a given aspiration is written", aGivenAspirationIsWritten},
+        {"old bytes after a relationship stay", oldBytesAfterARelationshipStay},
         {"a saved lot keeps its corner heights", aSavedLotKeepsItsCornerHeights},
         {"a beach goes down to the sea floor", aBeachGoesDownToTheSeaFloor},
         {"an empty beach lot stands only at the sea", anEmptyBeachLotStandsOnlyAtTheSea},
@@ -7773,5 +8095,8 @@ std::vector<Test> simulationTests() {
         {"new households take the first free id", newHouseholdsTakeTheFirstFreeId},
         {"new households bring their clothes", newHouseholdsBringTheirClothes},
         {"a shopping cart gives things back", shoppingCartGivesThingsBack},
+        {"saves write the free camera", savesWriteTheFreeCamera},
+        {"saves write how the lot is left", savesWriteHowTheLotIsLeft},
+        {"saves write the neighborhood camera", savesWriteTheNeighborhoodCamera},
     };
 }

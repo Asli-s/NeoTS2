@@ -10,11 +10,13 @@
 #include "sim/create_sim_ties.hpp"
 #include "sim/create_sim_tree_layout.hpp"
 #include "sim/find_best_interaction.hpp"
+#include "sim/forget_object.hpp"
 #include "sim/game_sort.hpp"
 #include "sim/hood_save_detail.hpp"
 #include "sim/lot_world.hpp"
 #include "sim/object_model.hpp"
 #include "sim/object_turn.hpp"
+#include "sim/vm_execution.hpp"
 #include "sorted_choices_data.hpp"
 #include "sorted_wants_data.hpp"
 
@@ -2642,6 +2644,40 @@ void idleForInputStartsQueuedInteractions() {
     CHECK(vm.run(sim, kObjectGroup, 0x1100, noTicks).outcome == Outcome::True);
     CHECK(fridge.attributes[0] == 28 && sim.queue.size() == 1 && sim.personData[0x48] == 1);
     sim.semiAttributes[0x22] = 0;
+
+    sim.queue.clear();
+    sim.queue.push_back(q);
+    sim.queue.back().holdsContinuations = true;
+    sim.queue.push_back(next);
+    CHECK(vm.run(sim, kObjectGroup, 0x1100, noTicks).outcome == Outcome::True);
+    CHECK(fridge.attributes[0] == 35 && sim.queue.size() == 1);
+    CHECK(!sim.running && sim.interrupted && sim.interrupted->object == fridge.id && sim.interrupted->holdsContinuations);
+    CHECK(sim.interrupted && sim.interrupted->resultWhenLeft == std::optional<bool>(true));
+}
+
+void theInterruptedInteractionIsKeptWhenItIsOnAnObject() {
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    std::array<std::int16_t, 64> globals{};
+    ts2::sim::QueuedInteraction first, second, onNothing;
+    first.object = 77;
+    second.object = 78;
+    second.iconObject = 79;
+    ts2::sim::vm_detail::startRunning(sim, first, globals);
+    CHECK(!sim.interrupted);
+    ts2::sim::vm_detail::startRunning(sim, second, globals);
+    CHECK(sim.interrupted && sim.interrupted->object == 77 && sim.interrupted->resultWhenLeft == std::optional<bool>(false));
+    sim.thread.lastResult = true;
+    ts2::sim::vm_detail::startRunning(sim, onNothing, globals);
+    CHECK(sim.interrupted && sim.interrupted->object == 78 && sim.interrupted->resultWhenLeft == std::optional<bool>(true));
+    ts2::sim::vm_detail::startRunning(sim, first, globals);
+    CHECK(sim.interrupted && sim.interrupted->object == 78);
+    ts2::sim::forgetInterrupted(sim, 79);
+    CHECK(sim.interrupted && sim.interrupted->icon() == 0 && sim.interrupted->lostIcon);
+    ts2::sim::forgetInterrupted(sim, 77);
+    CHECK(sim.interrupted.has_value());
+    ts2::sim::forgetInterrupted(sim, 78);
+    CHECK(!sim.interrupted);
 }
 
 // Push Interaction byte 3 bit 7 keeps the pushed interaction's link number, bit 6 links a later push
@@ -5185,6 +5221,7 @@ std::vector<Test> vmInteractionTests() {
         {"check trees nest only so deep", checkTreesNestOnlySoDeep},
         {"Idle for Input starts queued interactions", idleForInputStartsQueuedInteractions},
         {"Idle for Input tests what starts", idleForInputTestsWhatStarts},
+        {"the interrupted interaction is kept when it is on an object", theInterruptedInteractionIsKeptWhenItIsOnAnObject},
         {"Push Interaction limits each queue", pushInteractionLimitsEachQueue},
         {"a player's pick drops less urgent ones", aPlayersPickDropsLessUrgentOnes},
         {"Push Interaction orders the queue", pushInteractionOrdersTheQueue},

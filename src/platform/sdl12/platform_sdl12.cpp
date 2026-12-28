@@ -7,6 +7,7 @@
 #include <SDL.h>
 
 #include <algorithm>
+#include <csignal>
 #include <iterator>
 #include <stdexcept>
 #include <thread>
@@ -63,10 +64,14 @@ constexpr KeyInfo kKeys[] = {
     {Key::Minus, SDLK_MINUS},
     {Key::Equals, SDLK_EQUALS},
     {Key::Grave, SDLK_BACKQUOTE},
+    {Key::OpenBracket, SDLK_LEFTBRACKET},
+    {Key::CloseBracket, SDLK_RIGHTBRACKET},
+    {Key::Backslash, SDLK_BACKSLASH},
     {Key::Tab, SDLK_TAB},
     {Key::Escape, SDLK_ESCAPE},
     {Key::Pause, SDLK_PAUSE},
     {Key::Backspace, SDLK_BACKSPACE},
+    {Key::Insert, SDLK_INSERT},
     {Key::Delete, SDLK_DELETE},
     {Key::Return, SDLK_RETURN},
     {Key::Space, SDLK_SPACE},
@@ -154,7 +159,13 @@ struct Window::Impl {
 };
 
 bool init() {
-    return SDL_Init(SDL_INIT_VIDEO) == 0;
+    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+        return false;
+    }
+    // As a Quit event, an interrupt could be answered with No.
+    std::signal(SIGINT, SIG_DFL);
+    std::signal(SIGTERM, SIG_DFL);
+    return true;
 }
 
 void quit() {

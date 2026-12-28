@@ -64,15 +64,19 @@ struct Vertex {
 std::optional<std::vector<Vertex>> readVertexLayer(std::span<const std::uint8_t> data);
 std::vector<std::uint8_t> writeVertexLayer(const std::vector<Vertex>& vertices);
 
-// 0x8B0C79D6 (version 3): a flag and two numbers.
-constexpr std::uint32_t kFlagRecordType = 0x8B0C79D6;
-struct FlagRecord {
-    bool flag = false;
-    std::int32_t first = 0;
-    std::int32_t second = 0;
+// How the player left a lot. The defaults are those of a lot without the record.
+constexpr std::uint32_t kViewRecordType = 0x8B0C79D6;
+constexpr std::uint32_t kViewRecordInstance = 2;
+constexpr std::uint32_t kViewRecordVersion = 3;
+struct ViewRecord {
+    bool paused = false;        // not a pause by a dialog or Buy mode
+    std::int32_t storey = 0;    // from the ground storey
+    std::int32_t wallMode = 1;  // 0 walls down, 1 cutaway, 2 walls up, 3 walls up with the roofs
+    bool operator==(const ViewRecord&) const = default;
 };
-std::optional<FlagRecord> readFlagRecord(std::span<const std::uint8_t> data);
-std::vector<std::uint8_t> writeFlagRecord(const FlagRecord& record);
+// Version 2 has one more number at the end, which is dropped.
+std::optional<ViewRecord> readViewRecord(std::span<const std::uint8_t> data);
+std::vector<std::uint8_t> writeViewRecord(const ViewRecord& record);
 
 // An object's routing aggregate (cTSRoutingObjectAggregate 0xBC66BAEC, version 6, instance = object
 // id): a packed number, a float, four 16-bit values when a flag is set, a list of 16-bit values, then
@@ -166,16 +170,17 @@ std::vector<std::uint8_t> writeKeyedLists(const KeyedLists& lists);
 // The neighborhood's 0xAC8A7A2E record (version 10, no zero bytes first, texts with 32-bit lengths as
 // the neighborhood package writes them): the neighborhood's id ("N001"), its number (unique in the
 // save folder), its type (1 main, 2 university, 3 downtown, 4 suburb, 5 to 7 vacation), the template
-// a sub-neighborhood was made from ("P001", empty for a main one), the newest pack of the game that
-// wrote it, the pack it came with and numbers not known yet. readNeighborhoodInfo also reads older
-// versions, which end sooner and get the game's defaults for the fields they lack.
+// a sub-neighborhood was made from ("P001", empty for a main one), whether it was left at night, the
+// newest pack of the game that wrote it, the pack it came with and numbers not known yet.
+// readNeighborhoodInfo also reads older versions, which end sooner and get the game's defaults for the
+// fields they lack.
 constexpr std::uint32_t kNeighborhoodInfoType = 0xAC8A7A2E;
 struct NeighborhoodInfo {
     std::string id;
     std::int32_t value1 = 0;
     Word value2 = 0;
     std::string linked;
-    Word value3 = 0;
+    Word value3 = 0;  // 1 at night
     Word products = 0;  // the newest pack of the game that wrote it (17, Mansion & Garden Stuff, for the Ultimate Collection)
     Word value4 = 0;
     Word value5 = 0;

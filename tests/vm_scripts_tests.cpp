@@ -17,6 +17,7 @@
 #include "sim/lot_class.hpp"
 #include "sim/lot_simulation.hpp"
 #include "sim/room_access.hpp"
+#include "sim/own_texts.hpp"
 #include "sim/stored_objects.hpp"
 
 #include <fstream>
@@ -751,6 +752,38 @@ std::vector<Instruction> chained(std::vector<Instruction> instructions) {
     return instructions;
 }
 
+void tokensTakenOutTakeTheirArchiveAlong() {
+    using ts2::sim::InventoryKind;
+    MemoryCodeSource code;
+    Instruction all = manageInventory(0x03, 0x02, 0, 0, 0, 0, 0);
+    all.operands[5] = 7;
+    code.add(kObjectGroup, 0x1000, bhav({manageInventory(0x03, 0x01, 0, owner::kLiteral, 2, 0, 0)}));
+    code.add(kObjectGroup, 0x1001, bhav({all}));
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {8};
+    hood->neighbors[8].guid = 0x1008;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    auto& sim = world.create(kSimGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& tokens = world.inventory(InventoryKind::Neighbor, 8)->singular;
+    for (const auto& [guid, archive] : {std::pair{7u, 40u}, {6u, 41u}, {7u, 0u}, {7u, 42u}, {5u, 43u}}) {
+        auto token = std::make_shared<ts2::sim::InventoryToken>();
+        token->guid = guid;
+        token->value2 = archive;
+        tokens.push_back(token);
+    }
+    Vm vm(code, {}, &world);
+    using Archives = std::vector<std::pair<std::uint32_t, std::int16_t>>;
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True && tokens.size() == 4);
+    CHECK((world.deletedArchives() == Archives{{41, std::int16_t{8}}}));
+    CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::True && tokens.size() == 1 && tokens[0]->guid == 5);
+    CHECK((world.deletedArchives() == Archives{{41, std::int16_t{8}}, {40, std::int16_t{8}}, {42, std::int16_t{8}}}));
+    ts2::sim::InventoryToken shared;
+    shared.value2 = 50;
+    world.deleteArchiveOf(shared, ts2::sim::InventoryKind::GameWide, 0);
+    CHECK(world.deletedArchives().size() == 3);
+}
+
 // Manage Inventory 0x10 puts the stack object away: a token of its type with the operand's flags
 // value and a new archive id each time. No stack object is false. A token put away with flags 0,
 // as the lot transition's vehicle token is, is found again by a search for flags 0.
@@ -871,6 +904,33 @@ void storedObjectsKeepTheirLooks() {
     CHECK(stored[1].materials.size() == 1 && stored[1].materials[0].group == "state" && stored[1].materials[0].material == "food_burnt");
     CHECK(stored[1].shapes.size() == 1 && stored[1].shapes[0].name == "half" && stored[1].shapes[0].weight == 0.5f);
     CHECK(!stored[2].holder && stored[3].holder == 2u && stored[3].model.empty());
+}
+
+void storedObjectsKeepTheirNames() {
+    ts2::archive::Part part;
+    part.state.version = ts2::xobj::kWrittenVersion;
+    part.state.tail.emplace();
+    part.state.tail->relationshipVersion = 3;
+    part.state.attributes = {0, 42};
+    ts2::sim::SimObject novel;
+    novel.id = 5;
+    novel.attributes = {0, 7};
+    ts2::sim::setOwnName(novel, "Kite");
+    part.values = ts2::sim::storedTables(novel.dataTables);
+    ts2::archive::Object object;
+    object.guid = 0x11;
+    object.parts = {part};
+    object.scene.object.model = "book";
+    ts2::archive::Record record;
+    record.objects = {object};
+    ts2::sim::World world;
+    world.setArchiveReader([bytes = ts2::archive::writeRecord(record)](std::uint32_t id, std::int16_t) {
+        return id == 1000 ? std::optional(bytes) : std::optional(std::vector<std::uint8_t>{1, 2, 3});
+    });
+    const auto stored = ts2::sim::storedName(world, 1000, 0), broken = ts2::sim::storedName(world, 1001, 0);
+    CHECK(stored.own == "Kite" && stored.sim == 42);
+    CHECK(broken.own.empty() && broken.sim == 0 && ts2::sim::storedName(world, 0, 0).own.empty());
+    CHECK(ts2::sim::ownName(novel.dataTables) == "Kite" && ts2::sim::ownName(ts2::sim::DataTables{}).empty());
 }
 
 void paintingsKeepTheirPictureInAnInventory() {
@@ -4144,6 +4204,7 @@ void objectManagerScriptsFindObjects() {
 
 std::vector<Test> vmScriptTests() {
     return {
+        {"tokens taken out take their archive along", tokensTakenOutTakeTheirArchiveAlong},
         {"Manage Inventory puts the stack object away", manageInventoryPutsTheStackObjectAway},
         {"graves are listed under their lot's neighborhood", gravesAreListedUnderTheirLotsNeighborhood},
         {"death memories without an owner are no gossip", ownerlessDeathMemoriesAreNoGossip},
@@ -4155,6 +4216,7 @@ std::vector<Test> vmScriptTests() {
         {"paintings keep their picture in an inventory", paintingsKeepTheirPictureInAnInventory},
         {"saved object archives are copied as they are", savedArchivesAreCopiedAsTheyAre},
         {"stored objects keep their looks", storedObjectsKeepTheirLooks},
+        {"stored objects keep their names", storedObjectsKeepTheirNames},
         {"Manage Inventory adds counts to another inventory", manageInventoryAddsCountsToAnotherInventory},
         {"CachedNeighbor scripts read the neighbor", cachedNeighborScriptsReadTheNeighbor},
         {"CachedNeighbor full name joins the names", cachedNeighborFullNameJoinsTheNames},

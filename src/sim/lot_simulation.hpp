@@ -17,6 +17,7 @@
 #include "sim/placement_roofs.hpp"
 #include "sim/placement_walls.hpp"
 #include "sim/room_score.hpp"
+#include "sim/route_goals.hpp"
 #include "sim/route_portals.hpp"
 #include "sim/route_search.hpp"
 #include "sim/route_world.hpp"
@@ -290,6 +291,8 @@ public:
     // Runs object function `entry` (an OBJf entry) of object `id` there and then, to its end within the
     // usual step limit. Nothing happens when the object is gone or the function or its tree is missing.
     void runObjectFunction(std::int16_t id, std::uint16_t entry);
+    // OBJf entry 0x36, which gives a lit, broken or dirty object the new colour's material for that.
+    void updateAfterRecolour(std::int16_t id);
     // Runs the tree `name` from the code of the first object with the GUID, there and then.
     void runNamedTree(std::uint32_t guid, const std::string& name);
     // Runs the global tree `name` with `args` there and then, as the game's panels ask scripts for
@@ -510,7 +513,10 @@ private:
     std::int16_t stepBlocker(const SimObject& sim, float x, float y, std::int32_t level);
     std::optional<std::int16_t> placeTest(const SimObject& sim, float x, float y, std::int32_t level, const RouteIntersects& intersects,
                                           float border = 0);
-    std::int16_t snapBlocker(const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction);
+    World::SnapRefused snapBlocker(const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction,
+                                   GoalFit fit = GoalFit::Square);
+    std::optional<std::int16_t> snapTileCode(const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction);
+    std::int16_t snapObstacle(const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction, GoalFit fit);
     std::optional<std::int16_t> objectInTheWay(const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
                                                std::int16_t direction, float border = 0);
     std::optional<std::int16_t> sameTileRefusal(const SimObject& placed, const SimObject& other, float x, float y, std::int16_t direction);

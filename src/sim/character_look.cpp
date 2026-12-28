@@ -877,28 +877,42 @@ void putOutfitFaceLookRecords(dbpf::PackageImage& package, const MadeAgeLook& lo
 
 void addBabyLookRecords(dbpf::PackageImage& package, const BabyLook& look) {
     // The age data's resource list: the indices its outfit lists point at.
-    constexpr std::uint32_t kOwnFace = 3, kEverydayBody = 4, kSkinHair = 5, kSkinBody = 6, kSkinFace = 7;
-    const dbpf::ResourceKey ownFace{kPartType, kOwnGroup, 1, 0};
-    const std::vector<dbpf::ResourceKey> used{newFaceModelKey(kAges[0].number), {}, kBabySkeleton, ownFace,
-                                              look.everydayBody, look.skinHair, look.skinBody, look.skinFace};
-    // Each outfit list, by its key (outfit category << 16 | part), in ascending order.
-    const std::vector<std::pair<std::uint32_t, std::uint32_t>> lists{
-        {kEveryday << 16 | kFacePart, kOwnFace},  {kEveryday << 16 | kBodyPart, kEverydayBody},
-        {0x08u << 16 | kFacePart, kOwnFace},      {0x10u << 16 | kFacePart, kOwnFace},
-        {0x20u << 16 | kFacePart, kOwnFace},      {0x40u << 16 | kFacePart, kOwnFace},
-        {kSkin << 16 | kHairPart, kSkinHair},     {kSkin << 16 | kFacePart, kSkinFace},
-        {kSkin << 16 | kBodyPart, kSkinBody},     {0x100u << 16 | kFacePart, kOwnFace},
-        {0x200u << 16 | kFacePart, kOwnFace},     {0x1000u << 16 | kFacePart, kOwnFace}};
+    constexpr std::uint32_t kCategories = 13;
+    const bool ownFace = look.skinHair.has_value();
+    std::vector<dbpf::ResourceKey> used{ownFace ? newFaceModelKey(kAges[0].number) : dbpf::ResourceKey{}, {}, kBabySkeleton};
+    // By outfit category << 16 | part.
+    std::map<std::uint32_t, std::uint32_t> lists;
+    const auto wear = [&](const std::optional<dbpf::ResourceKey>& part, std::initializer_list<std::uint32_t> keys) {
+        if (part) {
+            for (const std::uint32_t key : keys) {
+                lists[key] = static_cast<std::uint32_t>(used.size());
+            }
+            used.push_back(*part);
+        }
+    };
+    if (ownFace) {
+        wear(dbpf::ResourceKey{kPartType, kOwnGroup, 1, 0},
+             {kEveryday << 16 | kFacePart, 0x08u << 16 | kFacePart, 0x10u << 16 | kFacePart, 0x20u << 16 | kFacePart, 0x40u << 16 | kFacePart,
+              0x100u << 16 | kFacePart, 0x200u << 16 | kFacePart, 0x1000u << 16 | kFacePart});
+    }
+    wear(look.everydayBody, {kEveryday << 16 | kBodyPart});
+    wear(look.skinHair, {kSkin << 16 | kHairPart});
+    wear(look.skinBody, {kSkin << 16 | kBodyPart});
+    wear(look.skinFace, {kSkin << 16 | kFacePart});
+    for (std::uint32_t i = 0; !ownFace && look.skinFace && i < kCategories; ++i) {
+        lists[1u << i << 16 | kHairPart] = lists.at(kSkin << 16 | kFacePart);
+    }
     std::vector<propset::Property> age = ageHead(0, kAges[0].flag, look.gender, 1.0f, look.skinTone, look.hairTone, look.eyeColour, lists.size());
-    for (std::size_t i = 0; i < lists.size(); ++i) {
-        const std::string n = std::to_string(i);
+    std::size_t list = 0;
+    for (const auto& [key, part] : lists) {
+        const std::string n = std::to_string(list++);
         age.push_back(text("ls" + n, "1"));
-        age.push_back(text("lk" + n, std::to_string(lists[i].first)));
-        age.push_back({propset::kUintType, "le" + n + "_0", lists[i].second, {}, {}});
+        age.push_back(text("lk" + n, std::to_string(key)));
+        age.push_back({propset::kUintType, "le" + n + "_0", part, {}, {}});
     }
     add(package, {kAgeDataType, kOwnGroup, 1, 0}, propset::writeBinary(age));
     add(package, {kResourceListType, kOwnGroup, 1, 0}, resourceList(used));
-    for (std::size_t i = 0; i < kAges.size(); ++i) {
+    for (std::size_t i = ownFace ? 0 : 1; i < kAges.size(); ++i) {
         const auto instance = static_cast<std::uint32_t>(i + 1);
         add(package, {kPartType, kOwnGroup, instance, 0}, ownFacePart(kAges[i].flag, look.gender, look.skinTone, look.hairTone));
         if (i > 0) {

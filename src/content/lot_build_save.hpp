@@ -14,4 +14,9 @@ namespace ts2::content {
 // written. Returns how many were.
 int putBuildRecords(dbpf::PackageImage& package, const Lot& lot);
 
+// The names of missing patterns' stand-ins are not compared, as the shipped files of one building differ there.
+bool sameBuilding(const dbpf::PackageImage& a, const dbpf::PackageImage& b);
+bool sameLotBounds(const dbpf::PackageImage& a, const dbpf::PackageImage& b);
+void copyBuilding(dbpf::PackageImage& to, const dbpf::PackageImage& from);
+
 } // namespace ts2::content

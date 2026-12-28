@@ -8,6 +8,10 @@
 #include <string>
 #include <vector>
 
+namespace ts2::faceshape {
+struct FaceShape;
+}
+
 namespace ts2::scene {
 class Assets;
 struct BabyCatalog;
@@ -60,6 +64,9 @@ NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& as
                                     const MadeLookOf& madeLook = {}, bool laterAges = false,
                                     const PetLookOf& petLook = {}, const GrownFileOf& grown = {},
                                     std::optional<std::int16_t> only = std::nullopt);
+
+// An NPC without a character file, such as the alien, has it in its object's group.
+std::optional<faceshape::FaceShape> parentFaceShape(LotSimulation& simulation, std::int16_t parent);
 
 bool isPet(const SavedNeighbor& neighbor);
 // A pet made or born this run.

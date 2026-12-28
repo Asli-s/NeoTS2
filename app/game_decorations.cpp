@@ -18,6 +18,8 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <optional>
 #include <stdexcept>
 
 namespace app {
@@ -630,9 +632,132 @@ void Game::saveSeasons() {
     }
 }
 
-// Writes the picked seasons too, as both are saved when the neighborhood is left.
+void Game::saveCardTexts() {
+    const auto& typed = hoodUi_.typedTexts();
+    // A lot being moved or placed writes the neighborhood it read before.
+    if (typed.empty() || moveLot_.saved.valid() || placeLot_.saved.valid()) {
+        return;
+    }
+    if (moveLot_.writing.valid()) {
+        moveLot_.writing.wait();
+        finishLotPlacing();
+        if (typed.empty()) {
+            return;
+        }
+    }
+    waitForHoodCamera();
+    try {
+        if (options_.lock == nullptr) {
+            throw std::runtime_error("the save folder is not held by this game");
+        }
+        const auto households = ts2::content::neighborhoodPackage(openFolder_);
+        std::map<std::filesystem::path, ts2::dbpf::PackageImage> packages;
+        const auto package = [&](const std::filesystem::path& file) -> ts2::dbpf::PackageImage& {
+            const auto known = packages.find(file);
+            return known != packages.end() ? known->second : packages.emplace(file, ts2::dbpf::readImage(readWhole(file))).first->second;
+        };
+        const std::uint8_t language = ts2::str::textLanguage();
+        for (const auto& [family, bio] : typed.bios) {
+            if (!ts2::sim::setHouseholdBio(package(households), family, bio, language)) {
+                ts2::diag::error(std::format("the bio of household {} could not be saved: its texts can't be written", family));
+            }
+        }
+        if (!typed.aspirations.empty()) {
+            ts2::sim::giveAspirations(package(households), typed.aspirations);
+        }
+        if (!typed.descriptions.empty()) {
+            auto& lots = package(openPackage_);
+            std::string why;
+            auto hood = ts2::sim::readMoveHood(lots, why);
+            if (!hood) {
+                throw std::runtime_error(why);
+            }
+            for (const auto& [lot, description] : typed.descriptions) {
+                if (!ts2::sim::describeLot(*hood, lots, static_cast<std::int32_t>(lot), description, language)) {
+                    ts2::diag::error(std::format("the description of lot {} could not be saved: its records can't be written", lot));
+                }
+            }
+        }
+        ts2::content::SaveWriter writer(*options_.lock);
+        for (const auto& [file, changed] : packages) {
+            writer.add(file, ts2::dbpf::writeImage(changed), ts2::content::SaveTarget::Replace);
+        }
+        writer.commit();
+        ts2::diag::info(std::format("saved {} household bios, {} lot descriptions and {} new aspirations", typed.bios.size(), typed.descriptions.size(),
+                                    typed.aspirations.size()));
+        hoodUi_.forgetTypedTexts();
+    } catch (const std::exception& ex) {
+        ts2::diag::error(std::string("the texts typed on the cards could not be saved, they are tried again at the next save: ") + ex.what());
+    }
+}
+
+std::optional<Game::HoodCameraView> Game::hoodCameraToSave() const {
+    const app::Orbit& orbit = hoodOrbitBefore_ ? *hoodOrbitBefore_ : orbit_;
+    if (!inNeighborhood_ || hoodFlight_ || !options_.shot.empty() || !orbit.rig || hoodAnglesOf_ != openPackage_) {
+        return std::nullopt;
+    }
+    ts2::savedcamera::ViewState state;
+    state.target = orbit.target;
+    state.distance = orbit.distance;
+    state.zoomingTo = orbit.distanceGoal;
+    state.yaw = app::wrapAngle(orbit.yaw);
+    state.pitchBlend = orbit.pitchBlend;
+    state.freeZoom = orbit.freeZoom;
+    return HoodCameraView{*orbit.rig, state};
+}
+
+void Game::putHoodCamera(ts2::dbpf::PackageImage& hood) const {
+    if (const auto view = hoodCameraToSave()) {
+        (void)ts2::sim::putNeighborhoodCamera(hood, view->rig, view->state);
+    }
+}
+
+void Game::saveHoodCamera() {
+    // A lot being moved or placed writes the neighborhood it read before.
+    if (options_.lock == nullptr || moveLot_.saved.valid() || moveLot_.writing.valid() || placeLot_.saved.valid()) {
+        return;
+    }
+    auto view = hoodCameraToSave();
+    if (!view) {
+        return;
+    }
+    waitForHoodCamera();
+    hoodCameraSaved_ = std::async(std::launch::async, [lock = options_.lock, file = openPackage_, view = std::move(*view)] {
+        try {
+            ts2::dbpf::PackageImage package = ts2::dbpf::readImage(readWhole(file));
+            if (!ts2::sim::putNeighborhoodCamera(package, view.rig, view.state)) {
+                return;
+            }
+            ts2::content::SaveWriter writer(*lock);
+            writer.add(file, ts2::dbpf::writeImage(package), ts2::content::SaveTarget::Replace);
+            writer.commit();
+            ts2::diag::info("saved the neighborhood camera's view");
+        } catch (const std::exception& ex) {
+            ts2::diag::error(std::string("the neighborhood camera's view could not be saved: ") + ex.what());
+        }
+    }).share();
+}
+
+void Game::waitForHoodCamera() const {
+    if (hoodCameraSaved_.valid()) {
+        hoodCameraSaved_.wait();
+    }
+}
+
+void Game::dropCardTexts() {
+    const auto& typed = hoodUi_.typedTexts();
+    if (!typed.empty()) {
+        ts2::diag::error(std::format("{} household bios, {} lot descriptions and {} new aspirations that could not be saved are lost", typed.bios.size(),
+                                     typed.descriptions.size(), typed.aspirations.size()));
+        hoodUi_.forgetTypedTexts();
+    }
+}
+
+// Writes the picked seasons and the texts typed on the cards too.
 void Game::saveDecorations() {
+    saveNight();
     saveSeasons();
+    saveCardTexts();
     auto& tool = decorating_;
     if (tool.unsaved.empty()) {
         return;

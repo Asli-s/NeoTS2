@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -19,7 +20,7 @@ public:
     static constexpr std::uint32_t kEnter = 0xc002, kFriends = 0xc003, kBackToHouse = 0xc004, kBackToApartments = 0xc005, kClose = 0xc00a;
 
     // `layout` is the page's window, with the windows of other neighborhood types already hidden.
-    void attach(ts2::ui::Screen& screen, int layout);
+    void attach(ts2::ui::Screen& screen, int layout, std::function<void(std::uint32_t, std::int16_t)> given);
 
     struct Contents {
         std::string lot, household, worth, bio;
@@ -36,11 +37,14 @@ public:
 private:
     void showTabs();
     void showChosen();
+    // The game gives a Sim without an aspiration a random one when it shows here.
+    void giveAspiration();
 
     ts2::ui::Screen* screen_ = nullptr;
     int layout_ = -1, details_ = -1;
     int meterFill_ = -1;
     ts2::tga::Pixels meterPicture_, meterGradient_;
+    std::function<void(std::uint32_t, std::int16_t)> given_;
     std::string noBio_;
     DescriptionBox bio_;
     std::vector<CardSim> sims_;

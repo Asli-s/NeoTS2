@@ -60,8 +60,11 @@ struct Request {
     std::uint16_t eventTree = 0;
     std::int32_t value2 = 0;  // not known yet
     Word hurryRate = 0;  // a float: 1 not hurried, 0 for a clip Hurry Speed never changes
-    // Not known yet but word 5, the object the animation's IK reaches for (0 for none). A place is
-    // among them.
+    // Word 4 is the tick a look started at, 0x7FFFFF00 before it has. Word 5 is the object the
+    // animation's IK reaches for or a look aims at (0 for none, -1 for the camera). For a look, words 6
+    // to 8 are the point aimed at in the target's model (floats), word 13 is the slot number with the
+    // kind of point from bit 12, and word 14 is 1 when the look ends once the two are in different
+    // rooms. The rest are not known yet.
     std::array<Word, 15> words1{};
     Word eventObjectGuid = 0;
     std::array<Word, 2> words2{};  // not known yet

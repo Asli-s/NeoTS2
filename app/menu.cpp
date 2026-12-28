@@ -453,9 +453,7 @@ void Game::showPage() {
 }
 
 void Game::showPreview() {
-    for (auto& name : tileNames_) {
-        name.unfocus(screen_);
-    }
+    leaveTileNames();
     const auto& hood = hoods_[chosen_];
     screen_.setText(screen_.find(preview_, kPreviewName), hood.name);
     description_.setText(screen_, hood.description.empty() ? data_.text(kNeighborhoodText, kNoDescription) : hood.description);
@@ -556,12 +554,8 @@ void Game::menuClicked(int window, std::uint32_t id) {
         return;
     }
     if (screen_.visible(preview_)) {
-        // Keeps what the description box holds, unless emptied.
-        if ((id == kPreviewClose || id == kPreviewPlay) && chosen_ < hoods_.size()) {
-            if (!description_.text().empty()) {
-                hoods_[chosen_].description = description_.text();
-            }
-            description_.unfocus(screen_);
+        if (id == kPreviewClose || id == kPreviewPlay) {
+            leavePreviewDescription();
         }
         if (id == kPreviewClose) {
             screen_.setVisible(preview_, false);
@@ -587,9 +581,11 @@ void Game::menuClicked(int window, std::uint32_t id) {
     } else if (id == kQuit) {
         openQuitBox();
     } else if (id == kNext && page_ + 1 < pages_) {
+        leaveTileNames();
         ++page_;
         showPage();
     } else if (id == kPrevious && page_ > 0) {
+        leaveTileNames();
         --page_;
         showPage();
     } else if (id == kTileButton && tile != tiles_.end()) {
@@ -691,7 +687,7 @@ std::optional<ts2::render::Vec3> Game::simRoot(std::int16_t sim, const char* joi
     return std::nullopt;
 }
 
-// The neighborhood's Day/Night Toggle. The choice is not saved yet.
+// The neighborhood's Day/Night Toggle.
 void Game::toggleNight() {
     auto& times = hood_.times;
     if (!times.night) {
@@ -1915,6 +1911,16 @@ void Game::run() {
     }
     closeStoryEditor();
     restoreUnsavedNewLot();
+    if (inNeighborhood_) {
+        if (moveLot_.saved.valid()) {
+            moveLot_.saved.wait();
+            finishLotPlacing();
+        }
+        saveDecorations();
+    }
+    saveNeighborhoodTexts();
+    saveHoodCamera();
+    waitForHoodCamera();
     gameWide_->save(options_.lock);
 }
 

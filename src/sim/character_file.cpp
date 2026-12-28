@@ -183,9 +183,6 @@ std::string templateFirstName(std::span<const TemplateResource> templ) {
 
 dbpf::PackageImage newCharacterPackage(std::span<const TemplateResource> templ, const NewCharacter& character,
                                        std::span<const std::uint8_t> installedPacks) {
-    if (character.firstName.empty()) {
-        throw std::runtime_error("character file: no first name");
-    }
     dbpf::PackageImage out;
     std::optional<std::uint16_t> catalogStrings;
     // The template's own name text gives way to the new Sim's, as the game's files hold one.

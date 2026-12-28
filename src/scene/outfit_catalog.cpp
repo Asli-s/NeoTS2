@@ -4,6 +4,7 @@
 #include "content/resource_index.hpp"
 #include "diag/log.hpp"
 #include "formats/propset.hpp"
+#include "scene/age_data.hpp"
 
 #include <algorithm>
 #include <array>
@@ -341,7 +342,7 @@ OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packag
         }
     }
     if (packageProducts.size() == packages.size()) {
-        fillProducts({&catalog.parts, &catalog.faceOverlays}, packages, packageProducts);
+        fillProducts({&catalog.parts, &catalog.faceOverlays}, packages, packageProducts, stop);
     }
     // Sorted by type first, the mesh overlays come before the texture overlays, as the game lists them.
     for (auto* list : {&catalog.parts, &catalog.skinTones, &catalog.hairTones, &catalog.faceOverlays, &catalog.faceTemplates}) {
@@ -435,6 +436,58 @@ std::vector<const CatalogPart*> filterParts(const OutfitCatalog& catalog, const 
         }
     }
     return out;
+}
+
+std::string dashedGuid(const std::string& guid) {
+    const std::string g = catalogGuid(guid);
+    return g.size() != 32 ? g : g.substr(0, 8) + "-" + g.substr(8, 4) + "-" + g.substr(12, 4) + "-" + g.substr(16, 4) + "-" + g.substr(20);
+}
+
+std::string hairToneProxy(const std::vector<CatalogPart>& hairTones, const std::string& tone) {
+    const std::string own = catalogGuid(tone);
+    const auto record = std::find_if(hairTones.begin(), hairTones.end(), [&](const CatalogPart& t) { return t.family == own; });
+    return record != hairTones.end() && !record->proxy.empty() ? dashedGuid(record->proxy) : tone;
+}
+
+std::string adultHairTone(const std::vector<CatalogPart>& hairTones, const std::string& tone, std::uint32_t gender, OutfitRandom& random) {
+    constexpr std::uint32_t kAdult = 8, kHidden = 1;
+    const std::string own = catalogGuid(tone);
+    std::vector<const CatalogPart*> shown;
+    bool anyHidden = false;
+    for (const CatalogPart& t : hairTones) {
+        if (!(t.age & kAdult) || !(t.gender & gender)) {
+            continue;
+        }
+        if (t.flags & kHidden) {
+            anyHidden = true;
+        } else if (t.family == own) {
+            return tone;
+        } else {
+            shown.push_back(&t);
+        }
+    }
+    if (own != catalogGuid("00000005-0000-0000-0000-000000000000")) {
+        return hairToneProxy(hairTones, tone);
+    }
+    if (shown.empty()) {
+        return anyHidden ? hairToneProxy(hairTones, tone) : "00000001-0000-0000-0000-000000000000";
+    }
+    const CatalogPart& picked = *shown[random.below(static_cast<std::uint32_t>(shown.size()))];
+    return picked.proxy.empty() ? dashedGuid(picked.family) : dashedGuid(picked.proxy);
+}
+
+std::string facialHairTone(const std::vector<CatalogPart>& hairTones, const std::string& tone, std::uint32_t age) {
+    constexpr std::uint32_t kElder = 0x10;
+    return age == kElder ? "00000005-0000-0000-0000-000000000000" : hairToneProxy(hairTones, tone);
+}
+
+bool isDyedHair(const std::string& hairTone) {
+    return catalogGuid(hairTone) == "00000006000000000000000000000000";
+}
+
+bool isCustomHair(const std::vector<CatalogPart>& hairTones, const std::string& hairTone, std::uint32_t age) {
+    const std::string own = catalogGuid(hairTone);
+    return !noTone(own) && (isDyedHair(own) || catalogGuid(facialHairTone(hairTones, own, age)) != own);
 }
 
 std::string firstEyebrows(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const std::string& tone) {

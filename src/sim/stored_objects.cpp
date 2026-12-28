@@ -4,6 +4,7 @@
 #include "sim/code_source.hpp"
 #include "sim/lot_save.hpp"
 #include "sim/object_model.hpp"
+#include "sim/own_texts.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -175,6 +176,42 @@ std::vector<StoredPicture> storedPictures(const World& world, const archive::Rec
         }
     }
     return out;
+}
+
+std::vector<std::uint32_t> archivedGuids(const World& world, std::uint32_t archive, std::int16_t owner) {
+    std::vector<std::uint32_t> guids;
+    const World::PendingArchive* pending = archive != 0 ? world.findPendingArchive(archive, owner) : nullptr;
+    if (pending != nullptr && pending->record.empty()) {
+        std::ranges::transform(pending->objects, std::back_inserter(guids), &World::PendingObject::guid);
+    } else if (const auto bytes = pending != nullptr ? std::optional(pending->record) : archive != 0 ? world.archive(archive, owner) : std::nullopt) {
+        if (const auto record = archive::readRecord(*bytes)) {
+            std::ranges::transform(record->objects, std::back_inserter(guids), &archive::Object::guid);
+        }
+    }
+    return guids;
+}
+
+StoredName storedName(const World& world, std::uint32_t archive, std::int16_t owner) {
+    constexpr std::size_t kSimAttribute = 1;
+    const auto nameOf = [](const DataTables& tables, const auto& attributes) {
+        return StoredName{ownName(tables), kSimAttribute < attributes.size() ? attributes[kSimAttribute] : std::int16_t{0}};
+    };
+    const World::PendingArchive* pending = archive != 0 ? world.findPendingArchive(archive, owner) : nullptr;
+    if (pending != nullptr && pending->record.empty()) {
+        if (pending->objects.empty() || pending->objects.front().parts.empty()) {
+            return {};
+        }
+        const auto lead = std::ranges::find(pending->state, pending->objects.front().parts.front(), &SimObject::id);
+        return lead != pending->state.end() ? nameOf(lead->dataTables, lead->attributes) : StoredName{};
+    }
+    if (const auto bytes = pending != nullptr ? std::optional(pending->record) : archive != 0 ? world.archive(archive, owner) : std::nullopt) {
+        const auto record = archive::readRecord(*bytes);
+        if (record && !record->objects.empty() && !record->objects.front().parts.empty()) {
+            const archive::Part& lead = record->objects.front().parts.front();
+            return nameOf(tablesOf(lead.values), lead.state.attributes);
+        }
+    }
+    return {};
 }
 
 std::vector<StoredObject> storedObjects(const World& world, CodeSource& code, std::uint32_t archive, std::int16_t owner) {

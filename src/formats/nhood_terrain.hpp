@@ -52,12 +52,13 @@ std::vector<std::uint8_t> writeTerrainRecord(const TerrainRecord& record);
 struct SavedCamera {
     float distance = 0;
     float yaw = 0;  // radians, the camera sitting at (cos, sin) of it from the point
+    float pitchBlend = 0;
     float target[3] = {0, 0, 0};
 };
 
 constexpr std::uint32_t kSavedCameraType = 0xEC44BDDC;
 
-// Empty when the record is not the 115-byte layout every shipped neighborhood uses.
+// Empty for another kind of camera, or a value that is not a finite number.
 [[nodiscard]] std::optional<SavedCamera> parseSavedCamera(std::span<const std::uint8_t> data);
 
 } // namespace ts2::nhood

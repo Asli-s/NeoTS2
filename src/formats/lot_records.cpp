@@ -109,7 +109,6 @@ BinaryWriter start(std::uint32_t type, std::uint32_t version) {
 
 constexpr std::uint32_t kHouseVersion = 0x55;
 constexpr std::uint32_t kTableVersion = 1;
-constexpr std::uint32_t kFlagRecordVersion = 3;
 constexpr const char* kVertexLayerName = "cVertexLayer";
 
 } // namespace
@@ -237,24 +236,30 @@ std::vector<std::uint8_t> writeVertexLayer(const std::vector<Vertex>& vertices) 
     return w.take();
 }
 
-std::optional<FlagRecord> readFlagRecord(std::span<const std::uint8_t> data) {
+std::optional<ViewRecord> readViewRecord(std::span<const std::uint8_t> data) {
     return attempt(data, [](Reader& r) {
-        r.expect(kFlagRecordVersion);
-        FlagRecord f;
-        f.flag = r.flag();
-        f.first = r.i32();
-        f.second = r.i32();
-        return f;
+        const Word version = r.word();
+        if (version != 2 && version != kViewRecordVersion) {
+            throw NotWritten{};
+        }
+        ViewRecord v;
+        v.paused = r.flag();
+        v.storey = r.i32();
+        v.wallMode = r.i32();
+        if (version == 2) {
+            (void)r.i32();
+        }
+        return v;
     });
 }
 
-std::vector<std::uint8_t> writeFlagRecord(const FlagRecord& record) {
+std::vector<std::uint8_t> writeViewRecord(const ViewRecord& record) {
     BinaryWriter w;
     w.zeros(kNameSize);
-    w.u32(kFlagRecordVersion);
-    w.i32(record.flag ? 1 : 0);
-    w.i32(record.first);
-    w.i32(record.second);
+    w.u32(kViewRecordVersion);
+    w.i32(record.paused ? 1 : 0);
+    w.i32(record.storey);
+    w.i32(record.wallMode);
     return w.take();
 }
 

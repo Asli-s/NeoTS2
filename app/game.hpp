@@ -171,6 +171,9 @@
 #include <tuple>
 #include <vector>
 
+namespace ts2::content {
+class SaveWriter;
+}
 namespace ts2::dbpf {
 struct PackageImage;
 }
@@ -294,6 +297,7 @@ private:
         // The view the lot was saved with, in the game's coordinates, when the camera came from it.
         std::optional<ts2::savedcamera::ViewState> savedView;
         ts2::savedcamera::Angles savedAngles;  // the Live camera's, saved to keys
+        std::array<std::optional<ts2::savedcamera::FreeState>, ts2::savedcamera::kSlots> savedFreeAngles;
         std::size_t decorations = 0;  // the scene's first instances: the neighborhood's plants and decorations
         std::size_t surroundings = 0;  // those and the skirt's instances after them
         std::shared_ptr<const SkirtSource> skirt;  // none for a lot shown without its neighborhood
@@ -353,6 +357,11 @@ private:
     void askToDeleteNeighborhood();
     void answerDeleteNeighborhood(bool yes);
     void showPreview();
+    void leaveTileName(std::size_t tile);
+    void leaveTileNames();
+    void showOpenName(std::size_t index);
+    void leavePreviewDescription();
+    void saveNeighborhoodTexts();
     void playVideos();
     void menuClicked(int window, std::uint32_t id);
 
@@ -975,6 +984,7 @@ private:
     std::optional<ts2::render::Camera> createSimView() const;
     void createSimEvent(const ts2::platform::Event& e);
     void createSimClicked(int window);
+    void askToQuitCreateSim();
     void answerCreateSimAsk(bool yes);
     bool askCreateSimItemDelete(int window);  // true when `window` is a delete button
     void deleteCreateSimItem();
@@ -1108,6 +1118,7 @@ private:
     struct SavedArchives;
     std::optional<ts2::sim::LotCameraView> cameraToSave() const;
     int putBuildWork(ts2::dbpf::PackageImage& package) const;
+    int addBuildingLots(ts2::content::SaveWriter& writer, const ts2::dbpf::PackageImage& loaded, const ts2::dbpf::PackageImage& saved) const;
     void putPacksRecord(ts2::dbpf::PackageImage& package);
     std::vector<std::uint8_t> withHoodInventories(std::vector<std::uint8_t> hoodImage, const ts2::sim::LotSaveCounts& counts,
                                                   SavedArchives& archives, std::int16_t place) const;

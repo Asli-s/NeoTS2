@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -20,7 +21,7 @@ namespace ts2::sim {
 struct BabyLook {
     std::uint32_t gender = 0;
     std::string skinTone, hairTone, eyeColour;
-    dbpf::ResourceKey everydayBody, skinHair, skinBody, skinFace;
+    std::optional<dbpf::ResourceKey> everydayBody, skinHair, skinBody, skinFace;
 };
 
 // Adds a newborn's look records to its character file as the game writes them: its age data
@@ -29,7 +30,8 @@ struct BabyLook {
 // face part and the four catalog parts. Every outfit category takes its own face, the everyday
 // outfit also the everyday body, and the skin outfit the catalog's bald head, face and body. The
 // elder's part has grey hair, as every elder does. The models, meshes and materials these name are
-// not written yet.
+// not written yet. Without a bald head the baby has no face of its own, and every outfit category
+// wears the catalog's face in the head's place.
 void addBabyLookRecords(dbpf::PackageImage& package, const BabyLook& look);
 
 // What a made Sim's character file records of its look, for its one age: the age flag (1 toddler,

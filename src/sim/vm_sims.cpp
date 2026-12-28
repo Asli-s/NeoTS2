@@ -2,6 +2,7 @@
 #include "sim/character_file.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/made_household.hpp"
+#include "sim/move_in_rules.hpp"
 #include "sim/selection.hpp"
 #include "sim/sim_kinds.hpp"
 #include "sim/want_history.hpp"
@@ -386,11 +387,10 @@ bool Execution::fitsWhereItStands(SimObject& object) {
 // "Add to family": the neighbor whose id is my stack object joins family temp 0, or with 0 the
 // household living on the lot. A number the neighborhood doesn't have makes a new family under the first
 // free one, or under that very number from 31999 up (32767 holds the NPCs). Its person data "family"
-// (0x3D) and 0x43 are set, also on its Sim when on the lot, its GUID joins the family's members, and
-// temp 0 becomes 0. False when it is already in that family. On a lot with no household it waits for
-// one, giving none until then.
-// A neighbor of another family leaves it first. The last one leaving also moves that family out of its
-// home, and the empty family is deleted.
+// (0x3D) and 0x43 are set, also on its Sim when on the lot, its GUID joins the end of the family's
+// members, and temp 0 becomes 0. On a lot with no household it waits for one, giving none until then.
+// A neighbor of a family leaves it first, even when it joins the same one. The last one leaving also
+// moves that family out of its home, and temp 0 is then the family's funds. An empty family is deleted.
 // BUGFIX: a Sim from another family brings the clothes it wears into the household's wardrobe. In the
 // game it brings none, so a dresser has nothing to plan its outfits from.
 std::optional<bool> Execution::addToFamily() {
@@ -412,9 +412,7 @@ std::optional<bool> Execution::addToFamily() {
         family = static_cast<std::int16_t>(*household);
     }
     const std::int16_t current = (*data)[kFamilyField];
-    if (current == family) {
-        return false;
-    }
+    const bool rejoins = current == family;
     const std::uint32_t guid = neighbor->guid;
     if (current != 0) {
         // The game never moves a family out of the lot being played, so its last Sim waits for good.
@@ -423,7 +421,7 @@ std::optional<bool> Execution::addToFamily() {
             world().familyMemberGuids(static_cast<std::uint16_t>(current)).size() < 2) {
             return std::nullopt;
         }
-        if (!leaveFamilyToJoin(static_cast<std::uint16_t>(current), guid)) {
+        if (!leaveFamilyToJoin(static_cast<std::uint16_t>(current), guid, rejoins)) {
             return false;
         }
     } else {
@@ -441,7 +439,7 @@ std::optional<bool> Execution::addToFamily() {
     (*data)[kFamilyField] = family;
     (*data)[kClearedOnJoin] = 0;
     world().addFamilyMember(static_cast<std::uint16_t>(family), guid);
-    if (const auto& clothesOf = world().neighborOutfits(); current != 0 && clothesOf) {
+    if (const auto& clothesOf = world().neighborOutfits(); current != 0 && !rejoins && clothesOf) {
         for (const scenegraph::Link& piece : clothesOf(neighborId)) {
             world().addToFamilyWardrobe(static_cast<std::uint16_t>(family), piece);
         }
@@ -469,10 +467,30 @@ std::optional<std::uint32_t> Execution::makeFamilyFor(std::int16_t neighbor, std
     return world().makeFamily(std::move(name), kind == kCollege, newFamilyMoney(code_));
 }
 
-// Takes a Sim out of `family` for "add to family", with temp 0 as the call leaves it. False when the
-// family doesn't list the Sim.
-bool Execution::leaveFamilyToJoin(std::uint32_t family, std::uint32_t guid) {
-    constexpr std::uint8_t kGreekHouse = 3;
+// An apartment's deposit, nothing for a dorm or a Greek house, else the lot's worth.
+std::int32_t Execution::paidForHome(std::int32_t lot, std::uint8_t type) {
+    constexpr std::uint32_t kDeposit = 0x14602CE5;
+    constexpr std::int16_t kLeastState = 2;  // property 1 of a deposit that is paid back
+    constexpr std::int32_t kTenThousand = 10000;
+    if (type == lot_type::kDorm || type == lot_type::kGreekHouse) {
+        return 0;
+    }
+    if (type != lot_type::kApartment) {
+        return lotWorth(lot, false).value_or(0);
+    }
+    const Inventory* inventory = world().inventory(InventoryKind::Lot, lot);
+    if (inventory == nullptr) {
+        return 0;
+    }
+    const auto token = std::ranges::find_if(inventory->singular, [](const auto& t) { return t && t->guid == kDeposit; });
+    if (token == inventory->singular.end() || propertyOf(**token, 1) < kLeastState) {
+        return 0;
+    }
+    return propertyOf(**token, 3) * kTenThousand + propertyOf(**token, 4);
+}
+
+// Sets temp 0 as the call leaves it. False when the family doesn't list the Sim.
+bool Execution::leaveFamilyToJoin(std::uint32_t family, std::uint32_t guid, bool rejoins) {
     constexpr std::uint32_t kFirstTownies = 32000;
     const std::optional<World::FamilyLotIds> lots = world().familyLotIds(family);
     if (!lots) {
@@ -480,17 +498,18 @@ bool Execution::leaveFamilyToJoin(std::uint32_t family, std::uint32_t guid) {
     }
     const std::optional<std::uint8_t> type = world().placedLotType(lots->home);
     const bool movesOut = lots->home != 0 && world().familyMemberGuids(family).size() < 2;
-    if (movesOut && type == kGreekHouse) {
-        throw Stop{Outcome::Unsupported, "add to family: moving out of a Greek house", std::to_string(family)};
-    }
-    thread_.temps[0] = movesOut && !type ? static_cast<std::int16_t>(fundsOf(family)) : std::int16_t{0};
     if (movesOut && type) {
+        const auto paid = static_cast<std::uint32_t>(paidForHome(lots->home, *type));
+        const auto total = static_cast<std::int32_t>(static_cast<std::uint32_t>(fundsOf(family)) + paid);
+        world().setFamilyFunds(family, total);
+        world().setFamilyLastSavedFunds(family, total);
         world().moveFamilyOut(family);
     }
+    thread_.temps[0] = movesOut ? static_cast<std::int16_t>(fundsOf(family)) : std::int16_t{0};
     const auto members = world().familyMemberGuids(family);
     const bool listed = std::ranges::find(members, guid) != members.end();
     world().removeFamilyMember(family, guid);
-    if (family < kFirstTownies && world().familyMemberGuids(family).empty()) {
+    if (!rejoins && family < kFirstTownies && world().familyMemberGuids(family).empty()) {
         world().removeFamily(family);
     }
     return listed;
@@ -1205,15 +1224,22 @@ std::int16_t Execution::speciesFlag(std::int16_t neighbor) {
 void Execution::giveGenes(SavedNeighbor& made, std::int16_t species, std::int16_t parentA, std::int16_t parentB) {
     constexpr std::size_t kMixedData = 0xC7, kTraitCopy = 0x2F, kZodiac = 0x46, kGuidLow = 0x58, kAgeValue = 0x2E;
     constexpr std::int16_t kYoungAgeValue = 0x40;
-    const std::optional<Genome> a = parentGenes(parentA), b = parentGenes(parentB);
     const auto* catalog = world().geneticsCatalog();
-    if (catalog == nullptr || !a || !b) {
+    if (catalog == nullptr) {
         return;
     }
+    const std::optional<Genome> a = parentGenes(parentA), b = parentGenes(parentB);
     SimRandom& random = world().geneticsRandom();
     const bool pet = species != 1;
-    made.genes = pet ? petChildGenome(*a, *b, static_cast<std::uint32_t>(species), *catalog, random)
-                     : childGenome(*a, *b, *catalog, random, &made.facePicks);
+    // The baby keeps these when a parent has no genes.
+    made.genes = genomeFromColours({}, {}, {}, made.personData[kGenderPersonData] == 1, random);
+    if (a && b && pet) {
+        made.genes = petChildGenome(*a, *b, static_cast<std::uint32_t>(species), *catalog, random, std::move(made.genes));
+    } else if (a && b) {
+        const bool faces = world().hasFaceShape(parentA) && world().hasFaceShape(parentB);
+        made.genes = childGenome(*a, *b, *catalog, random, &made.facePicks, std::move(made.genes), faces);
+    }
+    made.faceBlendLimits = world().faceBlendLimits;
     made.parentA = parentA;
     made.parentB = parentB;
     // Its personality follows on the same generator, from each parent as the lot has it.
@@ -1380,9 +1406,7 @@ std::string Execution::typeSurname(const ObjectType* type) {
     return code_.catalogString(type->group, set, kSurnameEntry).value_or("");
 }
 
-// A parent's genes: its saved DNA, else made from its age data as the game makes them (both
-// alleles of skin, hair and eyes its own colour). None without either, and none for a pet without
-// saved DNA, whose coat genes aren't known then.
+// Its saved DNA, else made from its age data and kept. A pet's then hold no coat.
 std::optional<Genome> Execution::parentGenes(std::int16_t neighbor) {
     const SavedNeighbor* saved = world().neighbor(neighbor);
     if (saved == nullptr) {
@@ -1391,8 +1415,7 @@ std::optional<Genome> Execution::parentGenes(std::int16_t neighbor) {
     if (!saved->genes.empty()) {
         return saved->genes;
     }
-    const bool pet = saved->personData.size() > kSpeciesPersonData && saved->personData[kSpeciesPersonData] != 0;
-    const ObjectType* type = saved->guid != 0 && !pet ? code_.objectType(saved->guid) : nullptr;
+    const ObjectType* type = saved->guid != 0 ? code_.objectType(saved->guid) : nullptr;
     const auto* age = type ? code_.ageData(type->group) : nullptr;
     if (age == nullptr) {
         return std::nullopt;
@@ -1401,11 +1424,10 @@ std::optional<Genome> Execution::parentGenes(std::int16_t neighbor) {
         const auto it = age->find(key);
         return it != age->end() ? it->second : std::string{};
     };
-    const Gene skin{colour("skincolor"), colour("skincolor")};
-    return Genome{{kHairGene, Gene{colour("haircolor"), colour("haircolor")}},
-                  {kSkinAllelesGene, skin},
-                  {kEyeGene, Gene{colour("eyecolor"), colour("eyecolor")}},
-                  {kSkinGene, skin}};
+    const bool female = world().neighborPersonValue(neighbor, kGenderPersonData) == 1;
+    Genome genes = genomeFromColours(colour("skincolor"), colour("haircolor"), colour("eyecolor"), female, world().geneticsRandom());
+    world().keepParentGenes(neighbor, genes);
+    return genes;
 }
 
 // The definition the game gives a new character: its template's, now a person (type 2), under a

@@ -2,6 +2,7 @@
 
 #include "content/lot.hpp"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>

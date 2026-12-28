@@ -6,6 +6,7 @@
 #include "diag/log.hpp"
 #include "formats/fencepostlayer.hpp"
 #include "formats/lot_grid.hpp"
+#include "formats/lot_records.hpp"
 #include "formats/qfs.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/roofs.hpp"
@@ -17,6 +18,8 @@
 
 #include <algorithm>
 #include <exception>
+#include <iterator>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -157,7 +160,76 @@ std::optional<std::vector<std::uint8_t>> buildRecord(const dbpf::StoredResource&
     return std::nullopt;
 }
 
+bool sharedByBuilding(const dbpf::ResourceKey& key) {
+    constexpr std::uint32_t kGrids[] = {kFloorGridInstance, kFloorHeightGridInstance, kLockedTileGridInstance, kRoomGridInstance, 0xA, 0xB,
+                                        kPlatformRegionGridInstance, kSurfaceGridInstance, kAwningGridInstance, kFloorTurnGridInstance, 0x5D01, 0x5D02};
+    const auto isOneOf = [&](const auto& instances) { return std::ranges::find(instances, key.instance) != std::end(instances); };
+    if (key.group != kLocalGroup || key.instanceHigh != 0) {
+        return false;
+    }
+    switch (key.type) {
+    case types::kArray3D: return isOneOf(kGrids);
+    case types::kArray2D: return key.instance == kWaterHeightGridInstance || (key.instance >= kFirstPaintMapInstance && key.instance <= kByteListGridInstance);
+    case types::kWallGraph: return isOneOf(kWallLayerInstances);
+    case types::kWallLayer:
+        return key.instance == kWallCoveringLayerInstance || key.instance == kArchWallLayerInstance || key.instance == kStageWallLayerInstance;
+    case types::kPatternMap:
+        return key.instance == kWallPatternMapInstance || key.instance == kFloorPatternMapInstance || key.instance == kStageWallPatternMapInstance;
+    case types::kFencePostLayer: return key.instance == 0x11;
+    case lotrecords::kPairTableType: return key.instance <= 3;
+    case types::kWorldDatabase:
+    case types::kLotTexture:
+    case roofs::kType:
+    case lotrecords::kNineWordTableType:
+    case lotrecords::kFourWordTableType: return key.instance == 0;
+    default: return false;
+    }
+}
+
+bool sameBody(const dbpf::StoredResource& a, const dbpf::StoredResource& b) {
+    return (a.compressed == b.compressed && a.bytes == b.bytes) || bodyOf(a) == bodyOf(b);
+}
+
+std::map<std::pair<std::uint32_t, std::uint32_t>, const dbpf::StoredResource*> comparedRecords(const dbpf::PackageImage& package) {
+    std::map<std::pair<std::uint32_t, std::uint32_t>, const dbpf::StoredResource*> records;
+    for (const auto& r : package.resources) {
+        if (sharedByBuilding(r.key) && r.key.type != lotrecords::kPairTableType) {
+            records.emplace(std::pair(r.key.type, r.key.instance), &r);
+        }
+    }
+    return records;
+}
+
 } // namespace
+
+bool sameBuilding(const dbpf::PackageImage& a, const dbpf::PackageImage& b) {
+    return std::ranges::equal(comparedRecords(a), comparedRecords(b),
+                              [](const auto& x, const auto& y) { return x.first == y.first && sameBody(*x.second, *y.second); });
+}
+
+bool sameLotBounds(const dbpf::PackageImage& a, const dbpf::PackageImage& b) {
+    const auto boundsOf = [](const dbpf::PackageImage& package) {
+        const auto world = std::ranges::find(package.resources, types::kWorldDatabase, [](const auto& r) { return r.key.type; });
+        return world != package.resources.end() ? worlddb::readAnyVersion(bodyOf(*world)) : std::nullopt;
+    };
+    const auto first = boundsOf(a), second = boundsOf(b);
+    return first && second && first->values == second->values;
+}
+
+void copyBuilding(dbpf::PackageImage& to, const dbpf::PackageImage& from) {
+    for (const auto& record : from.resources) {
+        if (!sharedByBuilding(record.key)) {
+            continue;
+        }
+        const auto held = std::ranges::find(to.resources, record.key, &dbpf::StoredResource::key);
+        if (held != to.resources.end()) {
+            *held = record;
+        } else {
+            to.resources.push_back(record);
+            to.dataOrder.push_back(to.resources.size() - 1);
+        }
+    }
+}
 
 int putBuildRecords(dbpf::PackageImage& package, const Lot& lot) {
     // A lot saved without a storey below the ground gets one only once something is built there.

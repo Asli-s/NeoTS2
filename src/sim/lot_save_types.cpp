@@ -118,6 +118,7 @@ void addNewTypes(const dbpf::PackageImage& package, LotSimulation& simulation, T
         const auto index = static_cast<std::int16_t>(entry.index);
         owners.indexByGroup.emplace(type->group, index);
         owners.groupByIndex.emplace(index, type->group);
+        owners.guidByGroup.emplace(type->group, guid);
         owners.savedValues.emplace(guid, savedTypeValues(simulation.code(), *type));
         return false;
     });

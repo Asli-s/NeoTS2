@@ -15,8 +15,10 @@
 #include "sim/lot_save.hpp"
 #include "sim/world.hpp"
 
+#include <array>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -226,15 +228,22 @@ xobj::SavedInteraction blankInteraction(std::uint16_t id);
 // object's drawn joints and morphs, and where an object moved since stands now.
 cobject::Record currentScene(SaveState& save, cobject::Record loaded, const SimObject& object, const cobject::Animation* anyAnimation);
 
+cobject::Animation savedLook(const cobject::Animation& was, const LookController& look, double nowMs);
+
+// The game names a look by the target's type and id with the bone it aims at in brackets, "bbox" for the
+// point three quarters up the box, or nothing for a slot that isn't at a bone.
+std::optional<SavedLookTarget> savedLookTarget(const World& world, CodeSource& code, const LookTarget& target,
+                                               const std::function<std::optional<std::array<float, 3>>(std::int16_t)>& boxPoint);
+
 // The object's scene record as the game saves it from a running lot: the clips and overlays it is
 // playing, each carrying how far into it the object has got. An animation it has stopped playing is
-// left empty, as the game leaves one it does not keep, and what it is attached to stays as it was.
+// left empty, as the game leaves one it does not keep. A Sim's new look is written only with `owners`.
 // An object whose record holds no animation to build one from takes `otherwise`, an animation of
 // another object of the lot, and without one it keeps what it was loaded with.
 // With `handles`, each clip gets its handle from them and a record with an animatable part saves
 // their two counters.
 cobject::Record sceneRecord(const cobject::Record& loaded, const SimObject& object, const World& world, double nowMs,
-                            const cobject::Animation* otherwise, ClipHandles* handles = nullptr);
+                            const cobject::Animation* otherwise, ClipHandles* handles = nullptr, const TypeOwners* owners = nullptr);
 
 // A new Sim's scene record, started from `another` Sim's: its place where it stands (or at the origin
 // while it is in a slot), its animations as sceneRecord gives them, and the settings `another` holds,

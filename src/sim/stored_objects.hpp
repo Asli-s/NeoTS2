@@ -31,6 +31,15 @@ struct StoredPicture {
 [[nodiscard]] std::vector<StoredPicture> storedPictures(const World& world, const archive::Record& record, std::uint32_t archive,
                                                         std::int16_t owner);
 
+// `sim` is attribute 1, the neighbor id of the Sim an urnstone is for.
+struct StoredName {
+    std::string own;
+    std::int16_t sim = 0;
+};
+[[nodiscard]] StoredName storedName(const World& world, std::uint32_t archive, std::int16_t owner);
+
+[[nodiscard]] std::vector<std::uint32_t> archivedGuids(const World& world, std::uint32_t archive, std::int16_t owner);
+
 // How an object put away in an inventory looks: what its archive keeps of its model.
 struct StoredObject {
     std::uint32_t guid = 0;

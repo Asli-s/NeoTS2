@@ -31,20 +31,24 @@ Relationship parse(std::span<const std::uint8_t> data) {
     return rel;
 }
 
-std::optional<Record> readRecord(std::span<const std::uint8_t> data) {
+std::optional<Record> readRecord(std::span<const std::uint8_t> data, std::size_t* leftOver) {
     try {
         BinaryReader r(data);
         if (r.i32() != kWrittenVersion) {
             return std::nullopt;
         }
         const std::uint32_t count = r.u32();
-        if (count > kMaxValues || r.remaining() != std::size_t{count} * 4) {
+        const std::size_t size = std::size_t{count} * 4;
+        if (count > kMaxValues || r.remaining() < size || (leftOver == nullptr && r.remaining() != size)) {
             return std::nullopt;
         }
         Record record;
         record.values.reserve(count);
         for (std::uint32_t i = 0; i < count; ++i) {
             record.values.push_back(r.i32());
+        }
+        if (leftOver != nullptr) {
+            *leftOver = r.remaining();
         }
         return record;
     } catch (const std::runtime_error&) {

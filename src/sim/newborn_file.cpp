@@ -25,12 +25,13 @@ constexpr std::uint32_t kOwnGroup = 0xFFFFFFFF;
 constexpr std::uint32_t kNodeType = 0x7BA3838C, kShapeType = 0xFC6EB1F7, kModelType = 0xE519C933, kMeshType = 0xAC4F8687,
                         kMaterialType = 0x49596978;
 constexpr std::uint32_t kFemale = 1, kElder = 4, kYoungAdult = 7, kAdult = 3;
+constexpr int kBaby = 5;
 // The group of the catalog's skeleton models.
 constexpr std::uint32_t kSkeletonGroup = 0x1C0532FA;
 // Every elder's face material takes grey as its hair tone.
 constexpr const char* kGreyHair = "00000005-0000-0000-0000-000000000000";
 // The game makes the ages' faces in this order, and counts the material names on in it.
-constexpr std::array<int, 7> kAgeOrder{5, 0, 1, 2, kYoungAdult, kAdult, kElder};
+constexpr std::array<int, 7> kAgeOrder{kBaby, 0, 1, 2, kYoungAdult, kAdult, kElder};
 
 void add(dbpf::PackageImage& package, std::uint32_t type, const std::string& name, std::span<const std::uint8_t> body) {
     const hash::ScenegraphKey key = hash::scenegraphKey(name);
@@ -268,9 +269,12 @@ dbpf::PackageImage newbornCharacterPackage(scene::Assets& assets, std::span<cons
                                            std::span<const std::uint8_t> installedPacks, const NewbornLookParts& parts) {
     dbpf::PackageImage package = newCharacterPackage(templ, character, installedPacks);
     addBabyLookRecords(package, parts.look);
-    const auto shape = scene::newbornFaceShape(assets, parts.parentA, parts.parentB, parts.picks, parts.look.skinTone);
+    const bool blended = parts.parentA && parts.parentB && !parts.picks.empty();
+    const std::string& tone = parts.look.skinTone;
+    const auto shape = blended ? scene::newbornFaceShape(assets, *parts.parentA, *parts.parentB, parts.picks, tone, parts.faceBlendLimits)
+                               : scene::madeFaceShape(assets, {}, {}, tone);
     if (!shape) {
-        throw std::runtime_error("newborn character file: its face shape can't be blended from its parents'");
+        throw std::runtime_error("newborn character file: its face shape can't be made");
     }
     addFaceShapeRecord(package, faceshape::write(*shape));
     AgeFace face;
@@ -282,13 +286,19 @@ dbpf::PackageImage newbornCharacterPackage(scene::Assets& assets, std::span<cons
     face.group = parts.group;
     face.takenMaterials = &parts.takenMaterials;
     face.vertices = [&](std::uint8_t age, std::uint8_t gender, bool far) {
-        return scene::newbornFaceVertices(assets, parts.parentA, parts.parentB, parts.picks, parts.look.skinTone, age, gender, far);
+        return blended ? scene::newbornFaceVertices(assets, *parts.parentA, *parts.parentB, parts.picks, tone, age, gender, far, parts.faceBlendLimits)
+                       : scene::madeFaceVertices(assets, {}, {}, tone, age, gender, far);
     };
     face.grips = [&](int age, const std::string& skeleton) {
-        return scene::newbornFaceGrips(assets, parts.parentA, parts.parentB, parts.picks, parts.look.skinTone, age, parts.look.gender, skeleton);
+        return blended ? scene::newbornFaceGrips(assets, *parts.parentA, *parts.parentB, parts.picks, tone, age, parts.look.gender, skeleton, false,
+                                                 parts.faceBlendLimits)
+                       : scene::madeFaceGrips(assets, {}, {}, tone, age, parts.look.gender, skeleton);
     };
     std::uint32_t counter = parts.materialCounter;
     for (const int age : kAgeOrder) {
+        if (age == kBaby && !parts.look.skinHair) {
+            continue;
+        }
         addAge(package, assets, face, age, counter);
         ++counter;
     }

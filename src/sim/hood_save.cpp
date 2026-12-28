@@ -172,12 +172,18 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
                     continue;
                 }
                 dbpf::StoredResource& resource = hood.resources[at->second];
-                std::optional<srel::Record> record = srel::readRecord(bodyOf(resource));
+                const std::vector<std::uint8_t> old = bodyOf(resource);
+                std::size_t leftOver = 0;
+                const std::optional<srel::Record> record = srel::readRecord(old, &leftOver);
                 if (!record || record->values == *values) {
                     continue;
                 }
-                record->values = *values;
-                resource = dbpf::storeResource(resource.key, srel::writeRecord(*record));
+                std::vector<std::uint8_t> body = srel::writeRecord({*values});
+                // Old bytes past the new end stay, as in the wants records.
+                if (old.size() > body.size()) {
+                    body.insert(body.end(), old.begin() + static_cast<std::ptrdiff_t>(body.size()), old.end());
+                }
+                resource = dbpf::storeResource(resource.key, body);
                 ++counts.relationships;
                 changed.insert(from);
             }
@@ -294,8 +300,8 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
                 counts.family = true;
                 counts.savedFunds = std::pair{resource.key.instance, family.funds};
             } else if (const auto scriptFunds = world.familyFundsSet(resource.key.instance); scriptFunds && *scriptFunds != family.funds) {
-                // Another family keeps the funds a script gave it. Only the familyFunds cheat changes its
-                // last saved funds.
+                // Another family keeps the funds a script gave it. Only the familyFunds cheat and leaving its
+                // home change its last saved funds.
                 family.funds = *scriptFunds;
                 family.funds2 = world.familyLastSavedFundsSet(resource.key.instance).value_or(family.funds2);
                 rewrite = true;
@@ -446,6 +452,35 @@ int saveLotChanges(dbpf::PackageImage& hood, const World& world, const std::set<
         }
     }
     return changed + saveBusinesses(hood, world, leftOut);
+}
+
+bool putNeighborhoodCamera(dbpf::PackageImage& hood, const camera::Config& rig, const savedcamera::ViewState& state) {
+    const std::uint32_t instance = savedcamera::instanceOf("Neighborhood");
+    const auto withView = [&](savedcamera::Record record) {
+        if (!record.orbit[0]) {
+            record.orbit[0].emplace().byte1 = state.freeZoom ? 1 : 0;
+        }
+        return savedcamera::writeRecord(savedcamera::viewRecord(record, rig, state));
+    };
+    for (dbpf::StoredResource& resource : hood.resources) {
+        if (resource.key.type != savedcamera::kType || resource.key.instance != instance) {
+            continue;
+        }
+        const std::vector<std::uint8_t> before = bodyOf(resource);
+        const auto loaded = savedcamera::readRecord(before);
+        if (!loaded || loaded->kind != savedcamera::kOrbitKind) {
+            return false;
+        }
+        const std::vector<std::uint8_t> bytes = withView(*loaded);
+        if (bytes == before) {
+            return false;
+        }
+        resource = dbpf::storeResource(resource.key, bytes);
+        return true;
+    }
+    hood.resources.push_back(dbpf::storeResource({savedcamera::kType, 0xFFFFFFFF, instance, 0}, withView({})));
+    hood.dataOrder.push_back(hood.resources.size() - 1);
+    return true;
 }
 
 } // namespace ts2::sim

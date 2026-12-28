@@ -616,9 +616,9 @@ Execution::IdleResult Execution::idleForInput(const bhav::Instruction& in, Frame
         return IdleResult{};
     }
     // Run again after an interaction it started, it starts only a continuation, and only while the
-    // Sim carries nothing. The game also holds it back while the Sim's interrupted interaction has
-    // QueuedInteraction::holdsContinuations, which is not kept yet.
-    if (f.idleStarted && (!first->continuation || sim.semiAttributes[kCarryFlagsSemiAttribute] != 0)) {
+    // Sim carries nothing and its interrupted interaction holds none back.
+    if (f.idleStarted && (!first->continuation || sim.semiAttributes[kCarryFlagsSemiAttribute] != 0 ||
+                          (sim.interrupted && sim.interrupted->holdsContinuations))) {
         return IdleResult{};
     }
     auto started = take(false);
@@ -751,7 +751,7 @@ static bool sendsToNextArtPiece(const Frame& f) {
 //   byte 14      bit 0: my parameters are its arguments. Bit 1: object, number, arguments and queue
 //                icon from autonomy's choice (person data 0x35, object data 0x14). Bit 2: the queue icon is the type
 //                with GUID temp 5 << 16 | temp 4. Bit 3: the icon's index is temp 6, not byte 15.
-//                Bit 4: while it is interrupted, no continuation starts (holdsContinuations)
+//                Bit 4: while it is the interrupted one, no continuation starts (holdsContinuations)
 // On failure my object data 0x34 says why: 1 no priority, 2 the test tree said no, 3 queue full,
 // 4 sub-queue full, 6 a sub-interaction the Sim can't take now or a flag 0x4 line that couldn't run
 // at once. Byte 3 bit 5 is not implemented.

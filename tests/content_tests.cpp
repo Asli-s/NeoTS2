@@ -22,6 +22,7 @@
 #include "formats/terrain.hpp"
 #include "formats/roofs.hpp"
 #include "formats/lot_grid.hpp"
+#include "formats/lot_records.hpp"
 #include "formats/qfs.hpp"
 #include "formats/stringmap.hpp"
 #include "formats/walllayer.hpp"
@@ -3174,6 +3175,46 @@ void interruptedSavesAreUndone() {
     }
 }
 
+void anApartmentSharesItsBuilding() {
+    using namespace ts2;
+    using Body = std::vector<std::uint8_t>;
+    constexpr std::uint32_t kLocal = 0xFFFFFFFF;
+    const dbpf::ResourceKey floors{types::kArray3D, kLocal, content::kFloorGridInstance, 0}, lists{types::kArray3D, kLocal, content::kListGridInstance, 0};
+    const dbpf::ResourceKey bounds{types::kWorldDatabase, kLocal, 0, 0}, sims{types::kSavedPerson, kLocal, 5, 0};
+    const dbpf::ResourceKey walls{types::kWallGraph, kLocal, content::kWallGraphInstance, 0}, standIns{lotrecords::kPairTableType, kLocal, 0, 0};
+    const auto lot = [&](std::uint8_t own, std::uint8_t building, std::int32_t top) {
+        dbpf::PackageImage image;
+        const auto put = [&](const dbpf::ResourceKey& key, const Body& body) {
+            image.resources.push_back(dbpf::storeResource(key, body));
+            image.dataOrder.push_back(image.resources.size() - 1);
+        };
+        put(sims, Body(20, own));
+        put(floors, Body(100, building));
+        put(lists, Body(30, own));
+        put(standIns, Body(12, own));
+        put(bounds, worlddb::writeRecord({{0, 0, 0, 29, 29, top}, std::nullopt}));
+        return image;
+    };
+    const auto bodyAt = [](const dbpf::PackageImage& image, const dbpf::ResourceKey& key) {
+        const auto r = std::ranges::find(image.resources, key, &dbpf::StoredResource::key);
+        return r == image.resources.end() ? Body{} : r->compressed ? qfs::decompress(r->bytes) : r->bytes;
+    };
+    const dbpf::PackageImage loaded = lot(1, 1, 4), other = lot(2, 1, 4);
+    dbpf::PackageImage saved = lot(1, 3, 4);
+    saved.resources.push_back(dbpf::storeResource(walls, Body(40, 6)));
+    saved.dataOrder.push_back(saved.resources.size() - 1);
+    CHECK(content::sameBuilding(loaded, other) && !content::sameBuilding(loaded, saved));
+    CHECK(content::sameLotBounds(loaded, saved) && !content::sameLotBounds(loaded, lot(1, 1, 5)));
+
+    dbpf::PackageImage updated = other;
+    content::copyBuilding(updated, saved);
+    CHECK(content::sameBuilding(updated, saved) && updated.resources.size() == other.resources.size() + 1);
+    CHECK(bodyAt(updated, floors) == Body(100, 3) && bodyAt(updated, walls) == Body(40, 6) && bodyAt(updated, standIns) == Body(12, 1));
+    CHECK(bodyAt(updated, sims) == Body(20, 2) && bodyAt(updated, lists) == Body(30, 2));
+    const dbpf::PackageImage back = dbpf::readImage(dbpf::writeImage(updated));
+    CHECK(content::sameBuilding(back, saved) && bodyAt(back, sims) == Body(20, 2));
+}
+
 // The lot's walls, coverings, pattern maps and floor grid go back into its package, and a wall layer
 // it lacks is added.
 void buildDataIsPutBackIntoTheLotPackage() {
@@ -3249,6 +3290,51 @@ void buildDataIsPutBackIntoTheLotPackage() {
     (void)content::putBuildRecords(image, lot);
     const auto awnings = image.resources.size() == 11 ? lotgrid::readGrid(bodyOf(image.resources[10])) : std::nullopt;
     CHECK(awnings && image.resources[10].key.instance == content::kAwningGridInstance && awnings->width == 2 && awnings->cells == std::vector<std::uint8_t>(32, 0xFF));
+}
+
+void olderWallGraphsTakeTheLotsSize() {
+    using namespace ts2;
+    constexpr std::size_t kVersionAt = 68;
+    constexpr std::uint32_t kRoomGraph = 5;
+    wallgraph::WallGraph graph;
+    graph.width = 182;
+    graph.height = 172;
+    graph.levels = 1;
+    graph.rooms = {0};
+    const auto current = wallgraph::write(graph);
+    auto older = current;
+    older[kVersionAt] = 2;
+    dbpf::PackageImage image;
+    const auto add = [&](std::uint32_t type, std::uint32_t instance, const std::vector<std::uint8_t>& body) {
+        image.resources.push_back(dbpf::storeResource({type, 0xFFFFFFFF, instance, 0}, body));
+        image.dataOrder.push_back(image.resources.size() - 1);
+    };
+    add(types::kWallGraph, kRoomGraph, older);
+    add(types::kWallGraph, content::kWallGraphInstance, older);
+    add(types::kWallGraph, content::kLayerGraphInstances[0], current);
+    add(types::kArray3D, content::kFloorHeightGridInstance, lotgrid::writeGrid({true, 41, 31, 1, std::vector<std::uint8_t>(41 * 31 * 4, 0)}));
+
+    const auto file = std::filesystem::temp_directory_path() / ("neots2-older-walls-test-" + std::to_string(std::random_device{}()) + ".package");
+    {
+        const auto bytes = dbpf::writeImage(image);
+        std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    const content::Lot lot = content::loadLot(file);
+    std::filesystem::remove(file);
+    CHECK(lot.roomGraph && lot.roomGraph->width == 41 && lot.roomGraph->height == 31 && lot.roomGraph->levels == 1);
+    CHECK(lot.layerGraphs.at(content::kLayerGraphInstances[0]).width == 182);
+    CHECK(content::putBuildRecords(image, lot) > 0);
+    int checked = 0;
+    for (const auto& r : image.resources) {
+        if (r.key.type != types::kWallGraph) {
+            continue;
+        }
+        const auto saved = wallgraph::parse(r.compressed ? qfs::decompress(r.bytes) : r.bytes);
+        const bool layer = r.key.instance == content::kLayerGraphInstances[0];
+        CHECK(saved.version == 3 && saved.width == (layer ? 182 : 41) && saved.height == (layer ? 172 : 31));
+        ++checked;
+    }
+    CHECK(checked == static_cast<int>(std::size(content::kWallLayerInstances)));
 }
 
 void aStoreyOpensAsTheGame() {
@@ -5010,7 +5096,9 @@ std::vector<Test> contentTests() {
         {"user options are read as the game saves them", userOptionsAreReadAsTheGameSavesThem},
         {"numbers are read whole or from the start", numbersAreReadWholeOrFromTheStart},
         {"build data is put back into the lot package", buildDataIsPutBackIntoTheLotPackage},
+        {"an apartment shares its building", anApartmentSharesItsBuilding},
         {"a storey opens as the game opens it", aStoreyOpensAsTheGame},
+        {"older wall graphs take the lot's size", olderWallGraphsTakeTheLotsSize},
         {"an open package can be moved aside", anOpenPackageCanBeMovedAside},
         {"a replaced package is read again", aReplacedPackageIsReadAgain},
         {"a household's friends and relatives are found", friendsAndRelativesAreFound},

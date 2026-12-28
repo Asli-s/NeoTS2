@@ -8,8 +8,10 @@
 #include "formats/lot_description.hpp"
 #include "sim/lot_move.hpp"
 
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -85,6 +87,17 @@ bool lotNameTaken(const MoveHood& hood, const std::string& name, std::int32_t ex
 // id) in `language` and in US English (1). False when the lot or the table can't be written, and then
 // nothing has changed.
 bool renameLot(MoveHood& hood, dbpf::PackageImage& package, std::int32_t id, const std::string& name, std::uint8_t language);
+bool describeLot(MoveHood& hood, dbpf::PackageImage& package, std::int32_t id, const std::string& description, std::uint8_t language);
+
+// The bio is the second text of the string table with the family's id in the main neighborhood's package.
+// The game writes the name again with it. False when the table can't be read, and then nothing has changed.
+bool setHouseholdBio(dbpf::PackageImage& package, std::uint32_t family, const std::string& bio, std::uint8_t language);
+
+// The first two texts of catalog string set 1. False when it can't be read, and then nothing has changed.
+bool setNeighborhoodTexts(dbpf::PackageImage& package, const std::array<std::string, 2>& texts, std::uint8_t language);
+
+// Person data 0x2E, by character GUID. Returns how many were written.
+int giveAspirations(dbpf::PackageImage& package, const std::map<std::uint32_t, std::int16_t>& aspirations);
 
 // Puts into a lot's package what the game packs with it: its lot info, its name and description as
 // the first two texts of string table 0xA46 in `language`, and its inventory from the neighborhood.

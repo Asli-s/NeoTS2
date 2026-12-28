@@ -14,6 +14,8 @@
 
 namespace ts2::scene {
 
+class OutfitRandom;
+
 // An outfit part (a part property set) with the fields the skin catalog matches on. Tones are GUIDs
 // as lowercase hex digits only, all zeros for none.
 struct CatalogPart {

@@ -386,10 +386,7 @@ int inventoryRemoveTokensOfGuid(lua_State* L) {
         if (!t || t->guid != guid || (t->flags & kTokenMarkedForDeletion) != 0 || (value & mask) != (t->flags & mask) || t->category != 0) {
             return false;
         }
-        if (t->value2 != 0) {
-            world.deleteArchive(t->value2, owner);
-            world.takePendingArchive(t->value2, owner);
-        }
+        world.deleteArchiveOf(*t, static_cast<InventoryKind>(self->kind), self->id);
         return true;
     });
     lua_pushboolean(L, removed != 0);
@@ -420,7 +417,15 @@ int inventoryAddTokenWithCategory(lua_State* L) { return addTokenFrom(L, true); 
 
 int inventoryRemoveMarked(lua_State* L) {
     auto& tokens = selfInventory(L).singular;
-    std::erase_if(tokens, [](const TokenRef& t) { return (t->flags & kTokenMarkedForDeletion) != 0; });
+    const auto* self = selfInstance(L);
+    World& world = *call(L).world;
+    std::erase_if(tokens, [&](const TokenRef& t) {
+        if ((t->flags & kTokenMarkedForDeletion) == 0) {
+            return false;
+        }
+        world.deleteArchiveOf(*t, static_cast<InventoryKind>(self->kind), self->id);
+        return true;
+    });
     return 0;
 }
 

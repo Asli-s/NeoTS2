@@ -32,8 +32,8 @@ std::optional<std::vector<propset::Property>> dnaProperties(const Genome& genome
 // Returns how many.
 int addNewDescriptions(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut);
 
-// Adds the DNA of each neighbor made since the neighborhood loaded that has genes and no DNA
-// record, and lists it in the DNA index (0x2C310F46). Those in `leftOut` get none. Returns how many.
+// Adds the DNA of each neighbor made since the neighborhood loaded, and of each parent a birth gave
+// genes, that has no DNA record, and lists it in the DNA index (0x2C310F46). Returns how many.
 int addNewDna(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut);
 
 // Writes the DNA record of each neighbor whose genes changed since it was saved (changePetGenes) again.

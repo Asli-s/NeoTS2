@@ -3,6 +3,7 @@
 #include "formats/camera_config.hpp"
 #include "formats/cobject_record.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/lot_records.hpp"
 #include "formats/objm.hpp"
 #include "formats/objt.hpp"
 #include "formats/saved_camera.hpp"
@@ -18,6 +19,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <string>
 #include <unordered_set>
 #include <unordered_map>
 #include <vector>
@@ -28,7 +30,7 @@ class LotSimulation;
 class World;
 
 // The lot's simulator record (SIMI) as the game saves it from a running lot: the simulator's 60
-// globals, the state its ticks draw random numbers from and the lot's value parts, as they are now.
+// globals, its ticks and random state, the lot's value parts and the household's budget.
 // The rest of the record (values whose meaning is not known yet and the random state used outside the
 // ticks) is kept from `loaded`, and so are the parts without `value` and the budget without `budget`.
 simi::Record simulatorRecord(const simi::Record& loaded, std::span<const std::int16_t> globals, std::uint32_t tickRandomState,
@@ -46,7 +48,14 @@ objm::MapRecord objectMapRecord(const objm::MapRecord& loaded, const objt::Objec
                                 const std::unordered_set<std::int32_t>* recorded = nullptr);
 objm::MapRecord objectMapRecord(const objm::MapRecord& loaded, const objt::ObjectTypeTable& types, LotSimulation& simulation);
 
+struct LookTarget;
 struct SimObject;
+
+// `place` is in the target's model, for a point that isn't a bone.
+struct SavedLookTarget {
+    std::string name;
+    std::array<float, 3> place{};
+};
 
 // Which entry of the lot's object type table holds each object group's code, and which group each
 // entry holds, for the stack frames that name the object whose code they run by its entry. Several
@@ -55,6 +64,7 @@ struct SimObject;
 struct TypeOwners {
     std::unordered_map<std::uint32_t, std::int16_t> indexByGroup;
     std::unordered_map<std::int16_t, std::uint32_t> groupByIndex;
+    std::unordered_map<std::uint32_t, std::uint32_t> guidByGroup;
     // The values the type table saves of each installed type the table names, by GUID, as
     // savedTypeValues gives them. A load resets every object of a type whose saved values differ.
     std::unordered_map<std::uint32_t, std::array<std::uint32_t, 4>> savedValues;
@@ -103,6 +113,8 @@ struct TypeOwners {
     // The objects an object's record lists relationships towards (see savedRelationships). Without
     // it the record lists the object's whole relationship table.
     std::function<std::vector<std::uint32_t>(const SimObject&)> relationshipList;
+    // Without it a look begun since the lot loaded isn't written.
+    std::function<std::optional<SavedLookTarget>(const LookTarget&)> lookTarget;
 };
 
 // Script data tables (0x3053CF74) as the game writes them for an object or a neighbor: the tables
@@ -210,12 +222,19 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
                              std::uint32_t tickRandomState, const TypeOwners& owners, const LotCameraView* view);
 // `writtenNewSims` are the Sims made this run whose character files the same save writes. A lot
 // holding any other Sim made this run is refused with std::runtime_error.
+// Without `lookBoxPoint` Sims' new looks at an object without a slot aren't saved.
 LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulation, const LotCameraView* view,
                              const std::set<std::int16_t>& writtenNewSims = {},
                              std::function<std::optional<cobject::Place>(std::int16_t)> drawnPlace = {},
                              std::function<std::optional<std::vector<cobject::PosedJoint>>(std::int16_t)> drawnJoints = {},
                              std::function<std::vector<xobj::Effect>(std::int16_t)> runningEffects = {},
                              std::function<std::optional<std::vector<cobject::NamedWeight>>(std::int16_t)> drawnMorphs = {},
-                             std::function<std::optional<std::vector<cobject::PosedJoint>>(const std::string&)> modelJoints = {});
+                             std::function<std::optional<std::vector<cobject::PosedJoint>>(const std::string&)> modelJoints = {},
+                             std::function<std::optional<std::array<float, 3>>(std::int16_t)> lookBoxPoint = {});
+
+void putViewRecord(dbpf::PackageImage& package, const lotrecords::ViewRecord& record);
+
+// For a package whose object map and storeys are written already. Returns whether the record changed.
+bool putTileLists(dbpf::PackageImage& package, const World& world);
 
 } // namespace ts2::sim

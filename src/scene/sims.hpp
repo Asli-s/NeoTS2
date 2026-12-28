@@ -104,14 +104,18 @@ struct BabyCatalog {
 };
 BabyCatalog readBabyCatalog(const std::vector<std::filesystem::path>& skinPackages);
 
-// The catalog parts a newborn wears: its skin outfit's face, bald head and bare body of its tone, by
-// part (kFacePart, kHairPart, kBodyPart), and its everyday body (the diaper), each the first in
-// catalog order. A part the catalog has none of is missing.
+// The catalog parts a newborn wears: its skin outfit's by part (kFacePart, kHairPart, kBodyPart), and its
+// everyday body (the diaper). A part the catalog has none of is missing.
 struct NewbornOutfit {
     std::map<std::uint32_t, scenegraph::Link> skin;
     std::optional<scenegraph::Link> body;
 };
 NewbornOutfit newbornOutfit(const BabyCatalog& catalog, const Newborn& baby);
+
+// The dominant colour when an adult can have it as it is, else the recessive one when that can be had, else
+// what stands for the dominant one.
+std::string newbornHairTone(const BabyCatalog& catalog, const std::string& dominant, const std::string& recessive, std::uint32_t gender,
+                            std::uint32_t seed);
 
 // What a newborn wears, picked from the outfit catalog as the game picks it for a baby: the skin
 // outfit's bald head, face and bare body of its tone, and the one baby body worn every day (the

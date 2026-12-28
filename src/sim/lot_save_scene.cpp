@@ -1,5 +1,9 @@
 #include "sim/lot_save_detail.hpp"
 #include "formats/objd.hpp"
+#include "formats/slot.hpp"
+#include "sim/code_source.hpp"
+#include "sim/route_goals.hpp"
+#include "sim/snap.hpp"
 #include "sim/turn.hpp"
 
 #include <algorithm>
@@ -7,6 +11,7 @@
 #include <bit>
 #include <cctype>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <limits>
 #include <string>
@@ -496,12 +501,142 @@ void putWalkSets(cobject::LocomotablePart& part, const SimObject& sim, const Wor
     }
 }
 
+const slot::Entry* lookSlot(const ObjectType& type, const LookTarget& target) {
+    const auto& slots = target.pointKind == 1 ? type.targetSlots : target.pointKind == 2 ? type.routingSlots : type.containerSlotEntries;
+    return target.pointKind <= 3 && target.slot < slots.size() ? &slots[target.slot] : nullptr;
+}
+
+const LookTarget* lookTargetOf(const SimObject& sim, int request) {
+    const auto it = std::find_if(sim.lookTargets.begin(), sim.lookTargets.end(), [&](const LookTarget& t) { return t.request == request; });
+    return it != sim.lookTargets.end() ? &*it : nullptr;
+}
+
+std::optional<cobject::Animation> newLookEntry(const SimObject& sim, const LookRequest& look, const LookTarget& target,
+                                               const TypeOwners& owners, std::int32_t savedTick) {
+    constexpr cobject::Word kNeverTick = 0x7FFFFF00, kLookClass = 0x80000000;
+    constexpr std::int32_t kLookValue = 7, kLookCategory = 2, kLookLayer = 8, kLookEnd = 3;
+    constexpr int kPointKindShift = 12;
+    const auto listed = owners.guidByGroup.find(target.codeOwner);
+    const std::uint32_t codeGuid = listed != owners.guidByGroup.end() ? listed->second : target.codeGuid;
+    const auto aim = owners.lookTarget ? owners.lookTarget(target) : std::nullopt;
+    if (!aim || codeGuid == 0) {
+        return std::nullopt;
+    }
+    const auto real = [](float v) { return std::bit_cast<cobject::Word>(v); };
+    cobject::Animation out = newClipEntry();
+    out.kind = cobject::Animation::Kind::Attached;
+    out.resource = aim->name;
+    out.word = 0;
+    out.request.flags = kLookClass;
+    out.request.name = aim->name;
+    out.request.type = "lat";
+    out.request.value1 = kLookValue;
+    out.request.category = kLookCategory;
+    out.request.eventObject = target.stackObject;
+    out.request.eventTree = target.eventTree;
+    out.request.eventObjectGuid = codeGuid;
+    out.request.value2 = 1;
+    out.request.words1 = {real(-1), real(-1), 0, 0, kNeverTick, static_cast<cobject::Word>(static_cast<std::int32_t>(target.object)),
+                          real(aim->place[0]), real(aim->place[1]), real(aim->place[2]), 0, 0, 0, real(1),
+                          static_cast<cobject::Word>(target.slot | target.pointKind << kPointKindShift), target.checksRoom ? 1U : 0U};
+    const AnimationAnchor anchor = anchorOf(sim, std::nullopt, look.startMs);
+    out.request.words3 = {static_cast<cobject::Word>(anchor.object), anchor.name};
+    out.instance.stopTick = kNeverTick;
+    out.instance.words2 = {0, real(1), kLookEnd};
+    out.instance.layer = kLookLayer;
+    out.instance.savedTick = savedTick;
+    out.attached[2] = look.forever ? kNeverTick : static_cast<cobject::Word>(std::clamp(look.holdMs, 0.0f, 32767.0f));
+    out.attached[6] = 1;
+    return out;
+}
+
 } // namespace
 
 namespace lot_save_detail {
 
+cobject::Animation savedLook(const cobject::Animation& was, const LookController& look, double nowMs) {
+    const LookRequest* r = look.current();
+    if (r == nullptr) {
+        return was;
+    }
+    constexpr cobject::Word kNeverTick = 0x7FFFFF00;
+    constexpr double kTie = 0.001;
+    const auto real = [](float v) { return std::bit_cast<cobject::Word>(v); };
+    const auto whole = [](double ms) { return static_cast<std::int32_t>(std::floor(std::clamp(ms, 0.0, 1.0e9) + kTie)); };
+    cobject::Animation out = was;
+    const std::int32_t played = whole(nowMs - r->startMs);
+    const auto start = static_cast<cobject::Word>(out.instance.savedTick - played);
+    // A look that began at the very moment of the save has no start in its request yet.
+    out.request.words1[1] = played > 0 ? 0 : real(-1);
+    out.request.words1[4] = played > 0 ? start : kNeverTick;
+    out.request.hurryRate = real(r->hurryRate);
+    out.instance.state = 2;
+    out.instance.startTick = static_cast<std::int32_t>(start);
+    // 0 for a look held until stopped.
+    const float elapsed = static_cast<float>(played), total = elapsed + look.leftMs();
+    out.instance.words2[0] = real(r->untilStopped || !(total > 0) ? 0.0f : elapsed / total);
+    out.instance.weight = real(r->weightAt(nowMs));
+    out.instance.words5 = {1, 1, start, 0, 1};
+    out.instance.curve.reset();
+    if (const auto& e = r->envelope) {
+        cobject::Curve& curve = out.instance.curve.emplace();
+        curve.value = 1;
+        curve.segments = {{0, {real(e->from), real(e->from)}, 0}, {1, {real(e->from), real(e->from)}, real(e->begin)}, {2, {real(e->from), real(e->to)}, real(e->length)}};
+    }
+    const auto& angles = look.angles();
+    out.attached = {real(r->towards), real(r->away), was.attached[2], static_cast<cobject::Word>(r->state),
+                    r->untilStopped ? kNeverTick : static_cast<cobject::Word>(whole(r->remainingMs)), r->noEarlyExit ? 1U : 0U, was.attached[6],
+                    real(angles[0]), real(angles[1]), real(angles[2]),
+                    static_cast<cobject::Word>(out.instance.savedTick - whole(nowMs - look.updatedMs())), real(look.leftMs())};
+    return out;
+}
+
+std::optional<SavedLookTarget> savedLookTarget(const World& world, CodeSource& code, const LookTarget& target,
+                                               const std::function<std::optional<std::array<float, 3>>(std::int16_t)>& boxPoint) {
+    if (target.object == -1) {
+        return SavedLookTarget{"look at camera", {}};
+    }
+    const SimObject* object = world.find(target.object);
+    if (object == nullptr) {
+        return std::nullopt;
+    }
+    SavedLookTarget out{object->definition.name + " (" + std::to_string(target.object) + ")", {}};
+    if (target.pointKind == 0) {
+        const auto place = boxPoint ? boxPoint(target.object) : std::nullopt;
+        if (!place) {
+            return std::nullopt;
+        }
+        out.name += " (bbox)";
+        out.place = *place;
+        return out;
+    }
+    // A multi-tile object's slots are its lead part's.
+    const SimObject* lead = world.find(object->data[kLeadTileField]);
+    const ObjectType* type = code.objectType((lead != nullptr ? lead : object)->definition.guid());
+    const slot::Entry* entry = type != nullptr ? lookSlot(*type, target) : nullptr;
+    // A Sim made under an older pack has fewer slots than the person it was made from.
+    if (entry == nullptr && type != nullptr && object->isPerson()) {
+        type = code.objectType(templateGuid(*type));
+        entry = type != nullptr ? lookSlot(*type, target) : nullptr;
+    }
+    if (entry == nullptr) {
+        return std::nullopt;
+    }
+    if (!isBoneSlot(*entry)) {
+        out.place = {entry->x, -entry->y, entry->z};
+        return out;
+    }
+    const auto names = slotBoneNames(code, *type, entry->bone);
+    const std::string bone = names ? slotJointNames(*names).front() : std::string{};
+    if (bone.empty()) {
+        return std::nullopt;
+    }
+    out.name += " (" + bone + ")";
+    return out;
+}
+
 cobject::Record sceneRecord(const cobject::Record& loaded, const SimObject& object, const World& world, double nowMs,
-                            const cobject::Animation* otherwise, ClipHandles* handles) {
+                            const cobject::Animation* otherwise, ClipHandles* handles, const TypeOwners* owners) {
     cobject::Record record = loaded;
     if (!object.isPerson()) {
         putScriptMaterials(record.object, object);
@@ -534,6 +669,13 @@ cobject::Record sceneRecord(const cobject::Record& loaded, const SimObject& obje
         }
     }
     std::vector<cobject::Animation> out;
+    const LookRequest* look = object.isPerson() ? object.look.current() : nullptr;
+    const LookTarget* target = look != nullptr ? lookTargetOf(object, look->id) : nullptr;
+    if (target != nullptr && target->object != -1 && world.find(target->object) == nullptr) {
+        look = nullptr;
+    }
+    bool lookWritten = false;
+    std::size_t entry = 0;
     for (const cobject::Animation& a : animations) {
         if (a.kind != cobject::Animation::Kind::Attached) {
             continue;
@@ -542,6 +684,14 @@ cobject::Record sceneRecord(const cobject::Record& loaded, const SimObject& obje
         const auto& restored = object.restoredLook;
         if (!object.isPerson()) {
             out.push_back(a);
+        } else if (restored && restored->entry == at && look != nullptr && look->id == restored->request) {
+            out.push_back(object.look.updatedMs() > restored->atMs ? savedLook(a, object.look, nowMs) : a);
+            lookWritten = true;
+        }
+    }
+    if (look != nullptr && target != nullptr && !lookWritten && owners != nullptr) {
+        if (const auto started = newLookEntry(object, *look, *target, *owners, handles != nullptr ? handles->savedTick : 0)) {
+            out.push_back(savedLook(*started, object.look, nowMs));
         }
     }
     for (const Playing& p : playing) {
@@ -664,7 +814,7 @@ cobject::Record newObjectSceneRecord(cobject::Chain chain, const std::string& mo
     if (start.animatable.places) {
         std::copy(start.animatable.places->begin() + 7, start.animatable.places->end(), start.animatable.place.begin());
     }
-    return sceneRecord(start, object, world, nowMs, otherwise, handles);
+    return sceneRecord(start, object, world, nowMs, otherwise, handles, &owners);
 }
 
 cobject::Record newSimSceneRecord(const cobject::Record& another, const SimObject& sim, const World& world, double nowMs,
@@ -683,7 +833,7 @@ cobject::Record newSimSceneRecord(const cobject::Record& another, const SimObjec
     if (auto drawn = owners.drawnJoints ? owners.drawnJoints(sim.id) : std::nullopt) {
         start.object.joints.insert(start.object.joints.end(), drawn->begin(), drawn->end());
     }
-    return sceneRecord(start, sim, world, nowMs, otherwise, handles);
+    return sceneRecord(start, sim, world, nowMs, otherwise, handles, &owners);
 }
 
 } // namespace lot_save_detail

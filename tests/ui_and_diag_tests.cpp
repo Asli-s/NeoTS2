@@ -2,6 +2,9 @@
 #include "test_support.hpp"
 
 #include "../app/click_gate.hpp"
+#include "../app/edit_history.hpp"
+#include "../app/edit_text.hpp"
+#include "../app/loading_screen.hpp"
 #include "../app/placement_errors.hpp"
 #include "../app/popup_layout.hpp"
 #include "../app/saving_popup.hpp"
@@ -737,6 +740,101 @@ void keyTablesAreReadAsTheGame() {
     CHECK(virtualKeyOf("PageUp") == 0x21u && virtualKeyOf("NumPad+") == 0x6Bu && virtualKeyOf("NumPad0") == 0x60u);
     CHECK(virtualKeyOf("F10") == 0x79u && virtualKeyOf("a") == static_cast<std::uint32_t>('A') && virtualKeyOf("`") == 0xC0u);
     CHECK(virtualKeyOf("Return") == 0x0Du && virtualKeyOf("Delete") == 0x2Eu && !virtualKeyOf("nonsense"));
+}
+
+void lineKeysMoveAsInTheGame() {
+    using namespace app::edit_text;
+    CHECK(!lineAfter(LineKey::Up, 0, 5, 2) && lineAfter(LineKey::Up, 3, 5, 2) == 2u);
+    CHECK(!lineAfter(LineKey::Down, 4, 5, 2) && lineAfter(LineKey::Down, 3, 5, 2) == 4u);
+    CHECK(!lineAfter(LineKey::PageUp, 0, 5, 2) && lineAfter(LineKey::PageUp, 1, 5, 2) == 0u && lineAfter(LineKey::PageUp, 4, 5, 2) == 2u);
+    CHECK(!lineAfter(LineKey::PageDown, 4, 5, 2) && lineAfter(LineKey::PageDown, 1, 5, 2) == 3u && lineAfter(LineKey::PageDown, 3, 5, 2) == 4u);
+    CHECK(lineAfter(LineKey::PageDown, 0, 2, 9) == 1u && !lineAfter(LineKey::Down, 0, 0, 1));
+
+    const std::string text = "abcdef\ngh\nijkl mn\xC3\xA9o";
+    const std::vector<std::size_t> starts{0, 7, 10, 15};
+    const auto width = [](const std::string& s) { return static_cast<int>(std::count_if(s.begin(), s.end(), [](char c) { return !continuation(c); })) * 10; };
+    CHECK(lineOf(starts, 0) == 0 && lineOf(starts, 6) == 0 && lineOf(starts, 7) == 1 && lineOf(starts, 20) == 3 && lineOf({}, 3) == 0);
+    CHECK(placeOnLine(text, starts, 0, 0, width) == 0 && placeOnLine(text, starts, 0, 10, width) == 0 && placeOnLine(text, starts, 0, 11, width) == 1);
+    CHECK(placeOnLine(text, starts, 0, 500, width) == 6 && placeOnLine(text, starts, 1, 41, width) == 9);
+    CHECK(placeOnLine(text, starts, 2, 41, width) == 14 && placeOnLine(text, starts, 2, 500, width) == 14);
+    CHECK(placeOnLine(text, starts, 3, 31, width) == 19 && placeOnLine(text, starts, 3, 500, width) == text.size());
+    CHECK(placeOnLine(text, starts, 9, 5, width) == text.size() && placeOnLine("a", {0, 40}, 0, 500, width) == 0);
+}
+
+void typedTextIsCutToTheBoxsRoom() {
+    using namespace app::edit_text;
+    const std::string name = "Zo\xC3\xAB";
+    CHECK(characters(name) == 3 && roomFor(name, 0, 0, 18) == 15 && roomFor(name, 2, 4, 3) == 1 && roomFor(name, 4, 4, 2) == 0);
+    CHECK(typedPart(name, 3) == name && typedPart(name, 2) == "Zo" && typedPart(name, 0).empty());
+    CHECK(typedPart("a\xC3", 5) == "a" && typedPart("\xAB" "b", 5) == "b");
+}
+
+void neighborhoodsHaveTheirLoadingIcons() {
+    using app::neighborhoodIcon;
+    CHECK(neighborhoodIcon(2, 1, false) == 0x8DA3ADF6 && neighborhoodIcon(2, 1, true) == 0x8DA3ADF6);
+    CHECK(neighborhoodIcon(3, 2, false) == 0x8DA3ADF8 && neighborhoodIcon(3, 2, true) == 0x8DA3ADF7);
+    CHECK(neighborhoodIcon(4, 3, false) == 0x8DA3ADF9 && neighborhoodIcon(4, 3, true) == 0x8DA3ADFA);
+    CHECK(neighborhoodIcon(5, 10, false) == 0xACDC0021 && neighborhoodIcon(7, 10, true) == 0xACDC0022);
+    CHECK(neighborhoodIcon(4, 13, false) == 0x8DA3ADF3 && neighborhoodIcon(1, 0, true) == 0x8DA3ADF3 && neighborhoodIcon(8, 0, false) == 0x8DA3ADF3);
+}
+
+void bulldozingBarFillsInTenSteps() {
+    using app::SavingPopup;
+    CHECK(SavingPopup::barWidth(304, 1) == 30 && SavingPopup::barWidth(304, 9) == 273);
+    CHECK(SavingPopup::barWidth(304, 10) == 304 && SavingPopup::barWidth(304, 11) == 304 && SavingPopup::barWidth(0, 5) == 0);
+}
+
+void textBoxEditsAreUndoneAndRedone() {
+    app::edit_text::History history;
+    std::string text;
+    std::size_t caret = 0, anchor = 0;
+    const auto type = [&](const std::string& typed) { history.replace(text, caret, anchor, std::min(caret, anchor), std::max(caret, anchor), typed); };
+    const auto undo = [&] { return history.undo(text, caret, anchor); };
+    const auto redo = [&] { return history.redo(text, caret, anchor); };
+    CHECK(!undo() && !redo());
+    for (const char* typed : {"a", "b", "c"}) {
+        type(typed);
+    }
+    CHECK(text == "abc" && caret == 3 && undo() && undo() && text == "a" && caret == 1);
+    CHECK(redo() && text == "ab" && caret == 2 && redo() && text == "abc" && !redo());
+
+    anchor = 0;
+    caret = 2;
+    type("xyz");
+    CHECK(text == "xyzc" && caret == 3 && anchor == 3);
+    CHECK(undo() && text == "abc" && caret == 2 && anchor == 0);
+    CHECK(redo() && text == "xyzc" && caret == 3 && anchor == 3 && undo());
+    type("");
+    CHECK(text == "c" && caret == 0 && !redo() && undo() && text == "abc" && caret == 2 && anchor == 0);
+
+    history.clear();
+    CHECK(!undo() && !redo() && text == "abc");
+    caret = anchor = 0;
+    type("");
+    CHECK(!undo());
+
+    text.clear();
+    for (int i = 0; i < 0x4000 + 1; ++i) {
+        type("n");
+    }
+    int undone = 0;
+    while (undo()) {
+        ++undone;
+    }
+    CHECK(undone == 0x3000 + 1 && text.size() == 0x1000);
+}
+
+void tabCompletesCheatNames() {
+    ts2::sim::CheatCompletion completion;
+    CHECK(completion.next("MOT", false) == "motiveDecay" && completion.next("motiveDecay", false) == "motiveDecay");
+    completion.clear();
+    CHECK(completion.next("mo", false) == "modifyNeighborhoodTerrain" && completion.next("", false) == "motiveDecay");
+    CHECK(completion.next("", false) == "moveObjects" && completion.next("", false) == "modifyNeighborhoodTerrain");
+    completion.clear();
+    CHECK(completion.next("mo", true) == "moveObjects" && completion.next("", true) == "motiveDecay" && completion.next("", true) == "modifyNeighborhoodTerrain");
+    completion.clear();
+    CHECK(!completion.next("boolP", false) && !completion.next("nothing", false));
+    CHECK(completion.next("", false).has_value());
 }
 
 std::vector<Test> uiAndDiagTests() {

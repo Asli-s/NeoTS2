@@ -15,4 +15,8 @@ namespace ts2::sim {
 // Not done yet: the game's steps after clearing 0x5A or 0x5F, and handlers that claim the object first.
 [[nodiscard]] bool forgetObject(SimObject& sim, std::int16_t removed);
 
+// Call it after the reset forgetObject asks for, which makes the interaction on the object the
+// interrupted one.
+void forgetInterrupted(SimObject& sim, std::int16_t removed);
+
 } // namespace ts2::sim

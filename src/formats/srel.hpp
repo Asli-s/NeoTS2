@@ -29,8 +29,9 @@ struct Record {
 };
 
 // Empty for another version, more values than the Relationship primitive can address, or bytes cut
-// short or left over.
-std::optional<Record> readRecord(std::span<const std::uint8_t> data);
+// short or left over. `leftOver` takes the count of bytes after the values instead, which some of the
+// game's own files have.
+std::optional<Record> readRecord(std::span<const std::uint8_t> data, std::size_t* leftOver = nullptr);
 
 // Throws std::runtime_error for more values than the Relationship primitive can address.
 std::vector<std::uint8_t> writeRecord(const Record& record);

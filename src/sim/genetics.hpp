@@ -42,8 +42,16 @@ Genome genomeFromProperties(const std::map<std::string, std::string>& properties
 // or `b`: nose, brow, mouth, cheek, eyes, cheekbones, jaw, ears.
 using FacePicks = std::vector<std::pair<std::string, bool>>;
 
+// The regions a Sim without saved genes passes on dominant, each followed by a comma.
+std::string drawnFaceRegions(bool female, SimRandom& random);
+
+// For a Sim without saved genes. A colour that is missing or all zeros becomes medium skin, black hair
+// or the game's first eye colour.
+Genome genomeFromColours(const std::string& skin, const std::string& hair, const std::string& eyes, bool female, SimRandom& random);
+
 // The genes a human baby inherits from `a` (the parent who carried it) and `b`, on the game's
-// genetics random generator.
+// genetics random generator. `own` holds the genes it has without parents, and with `faces` false it
+// keeps its own face gene.
 // - Genes 1-15 either parent has: one allele from each, dominant or recessive by a coin, `a` first.
 // - Hair and eyes: the more dominant colour (lower "genetic") leads, a tie or unknown by a coin.
 // - Skin: gene 2 keeps gene 6's alleles. Gene 6 shows a random catalog skin whose genetic value lies
@@ -54,7 +62,7 @@ using FacePicks = std::vector<std::pair<std::string, bool>>;
 //   times in three. Otherwise a coin picks the parent, dominant when theirs is. Gene 5 lists the
 //   dominant ones, and `facePicks` gets which parent gave each.
 Genome childGenome(const Genome& a, const Genome& b, const content::GeneticsCatalog& catalog, SimRandom& random,
-                   FacePicks* facePicks = nullptr);
+                   FacePicks* facePicks = nullptr, Genome own = {}, bool faces = true);
 
 // The genes a puppy or kitten inherits from `a` (the parent who carried it) and `b`, on the same
 // generator. `species` is the species flag (2 large dog, 4 small dog, 8 cat).
@@ -64,7 +72,8 @@ Genome childGenome(const Genome& a, const Genome& b, const content::GeneticsCata
 //   with the same mask all come from one parent by a coin, and keep about their place in the coat.
 // - Up to three layers of the shown coat then replace the hidden coat's in the same place.
 // - The shape steps come from one parent, and so do the mesh overlays.
-Genome petChildGenome(const Genome& a, const Genome& b, std::uint32_t species, const content::GeneticsCatalog& catalog, SimRandom& random);
+Genome petChildGenome(const Genome& a, const Genome& b, std::uint32_t species, const content::GeneticsCatalog& catalog, SimRandom& random,
+                      Genome own = {});
 
 // A Sim's personality traits by person data index: 6 outgoing, 2 nice, 5 playful, 7 neat and 3
 // active, in points times 100 (0 to 1000).
@@ -96,10 +105,8 @@ std::int16_t signPetValue(std::int16_t sign);
 
 // The person data a Sim Make New Character makes gets from its zodiac sign, drawn 1 to 12 on the
 // genetics generator: the sign (0x46), the low half of its GUID (0x58), and for a human the sign's
-// personality, its trait copy (0x2F..0x33) and aspiration, for a pet 0xC7. Then each of the eight
-// face regions is drawn for its face gene, kept when a draw of 0..99 reaches the region's threshold
-// for its gender. Returns the kept regions in the gene's order, each followed by a comma, empty
-// for a pet.
+// personality, its trait copy (0x2F..0x33) and aspiration, for a pet 0xC7. Returns the face regions
+// drawn next for its face gene (drawnFaceRegions), empty for a pet.
 std::string fillMadeSimPersonData(std::span<std::int16_t> personData, std::uint32_t guid, SimRandom& random);
 
 } // namespace ts2::sim

@@ -127,6 +127,8 @@ std::optional<QueuedInteraction> restoredInteraction(const xobj::SavedInteractio
     out.markedAutonomous = (saved.flags & kMarkedAutonomous) != 0;
     constexpr std::int32_t kCancelled = 0x100;
     out.cancelled = (saved.flags & kCancelled) != 0;
+    constexpr std::int32_t kHoldsContinuations = 0x4000;
+    out.holdsContinuations = (saved.flags & kHoldsContinuations) != 0;
     return out;
 }
 
@@ -158,6 +160,7 @@ void restoreQueue(const xobj::PersonState& saved, SimObject& object, World& worl
             object.queue.push_back(std::move(*one));
         }
     }
+    object.interrupted = take(saved.interrupted);
     // A frame an Idle for Input started runs the interaction or sub-interaction, which ends when it
     // returns, as one started after loading does.
     for (Frame& f : object.thread.frames) {
@@ -867,6 +870,9 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         }
         if (sim->runningSub) {
             fill(*sim->runningSub);
+        }
+        if (sim->interrupted) {
+            fill(*sim->interrupted);
         }
         for (QueuedInteraction& q : sim->queue) {
             fill(q);

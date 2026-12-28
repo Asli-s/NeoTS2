@@ -23,7 +23,7 @@ struct TemplateResource {
 
 struct NewCharacter {
     std::string fileName;    // the package's name without ".package", "<hood>_User<5 digits>"
-    std::string firstName;   // not empty
+    std::string firstName;   // empty for a baby born without one
     std::string surname;
     std::uint32_t guid = 0;          // its new object type
     std::uint32_t templateGuid = 0;  // the template it is made from

@@ -27,7 +27,10 @@ SimulatorState parse(std::span<const std::uint8_t> data) {
     // The ticks' random state is taken only from version 0xD4 on. Whether the game takes it from
     // older versions is not known yet.
     constexpr std::uint32_t kWithRandomState = 0xD4;
-    constexpr std::size_t kBeforeRandomState = 4 + 2 + 4;
+    constexpr std::size_t kBeforeRandomState = 2 + 4;
+    if (r.remaining() >= 4) {
+        s.ticks = std::max(static_cast<std::int32_t>(r.u32()), 0);
+    }
     if (s.version >= kWithRandomState && r.remaining() >= kBeforeRandomState + 4) {
         r.skip(kBeforeRandomState);
         s.randomState = r.u32();
@@ -168,6 +171,7 @@ std::optional<Record> readRecord(std::span<const std::uint8_t> data) {
         if (version < kSetsFlagGlobal) {
             record.globals[kFlagGlobal] = 1;
         }
+        record.ticks = r.u32();
         const auto before = r.bytes(record.beforeRandomStates.size());
         std::copy(before.begin(), before.end(), record.beforeRandomStates.begin());
         record.tickRandomState = r.u32();
@@ -255,6 +259,7 @@ std::vector<std::uint8_t> writeRecord(const Record& record) {
         out.push_back(static_cast<std::uint8_t>(bits));
         out.push_back(static_cast<std::uint8_t>(bits >> 8));
     }
+    putU32(out, record.ticks);
     out.insert(out.end(), record.beforeRandomStates.begin(), record.beforeRandomStates.end());
     putU32(out, record.tickRandomState);
     putU32(out, record.otherRandomState);

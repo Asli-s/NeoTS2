@@ -215,16 +215,19 @@ void accept(World& world, Vm& vm, CodeSource& code, const Tables& tables, const 
     if (person == nullptr) {
         return;
     }
-    // Which object the game runs the tree on is not known yet. Its arguments name the Sim, so the
-    // Sim runs it here.
+    constexpr std::size_t kGlobalSimObject = 0x2A;  // object definition field
+    const auto globalSim = [&world] {
+        return world.nextAfter(0, [](const SimObject& o) { return o.definition.field(kGlobalSimObject) == 1; });
+    };
     if (const auto tree = code.behaviorByName(kControllerGroup, "CT - GiveBenefits")) {
         for (int track = 1; track <= kTracks; ++track) {
             const auto t = static_cast<std::size_t>(track);
             for (int level = state.saved[t] + 1; level <= state.pending[t]; ++level) {
                 const int benefit = benefitIndex(tables, track, level, state.primary, state.secondary) - 1;
-                if (benefit >= 0 && benefit < kChooseSecondary) {
+                SimObject* runs = benefit >= 0 && benefit < kChooseSecondary ? globalSim() : nullptr;
+                if (runs != nullptr) {
                     const std::int16_t args[] = {state.neighbor, static_cast<std::int16_t>(benefit), 0, 0};
-                    (void)vm.runOnce(*person, kControllerGroup, *tree, args);
+                    (void)vm.runOnce(*runs, kControllerGroup, *tree, args);
                 }
             }
         }
@@ -244,7 +247,8 @@ void accept(World& world, Vm& vm, CodeSource& code, const Tables& tables, const 
                 static_cast<std::int16_t>(state.pending[static_cast<std::size_t>(track)]);
         }
     }
-    if (kSpent < person->personData.size()) {
+    person = world.find(state.sim);  // a tree may have deleted it
+    if (person != nullptr && kSpent < person->personData.size()) {
         person->personData[kSpent] = static_cast<std::int16_t>(personValue(*person, kEarned) - state.points);
     }
 }

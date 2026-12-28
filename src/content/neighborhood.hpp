@@ -61,6 +61,7 @@ struct NeighborhoodEntry {
     std::filesystem::path folder;
     std::string name, description;
     std::filesystem::path thumbnail;
+    bool textsChanged = false;
 };
 
 // The main neighborhood in `folder` as the main menu shows it.

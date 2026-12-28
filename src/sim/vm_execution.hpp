@@ -599,6 +599,7 @@ inline void notePriority(SimObject& sim, const QueuedInteraction* running) {
 // is not linked takes its link number from the simulator's id counter (`globals`) as it starts,
 // and drops only itself. A linked one keeps the numbers its link gave it.
 inline void startRunning(SimObject& sim, const QueuedInteraction& interaction, std::span<std::int16_t> globals) {
+    sim.keepInterrupted();
     sim.running = interaction;
     sim.blankId = 0;  // the next blank gets an id of its own
     if (sim.running->linkId == 0) {
@@ -933,7 +934,8 @@ public:
     bool genericSimsCall(const bhav::Instruction& in);
     std::optional<bool> addToFamily();
     std::optional<std::uint32_t> makeFamilyFor(std::int16_t neighbor, std::int16_t kind);
-    bool leaveFamilyToJoin(std::uint32_t family, std::uint32_t guid);
+    std::int32_t paidForHome(std::int32_t lot, std::uint8_t type);
+    bool leaveFamilyToJoin(std::uint32_t family, std::uint32_t guid, bool rejoins);
     bool removeFromFamily();
     bool setSelectedSim();
     bool setIconToStackObject();

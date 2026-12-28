@@ -238,7 +238,16 @@ bool okToIdleHere(World& world, const SimObject& sim, bool turning) {
     if (crowded) {
         return false;
     }
-    return !(wallDistanceOnTile(world.walls(), sim.level - 1, x, y) < kWallDistance);
+    if (!turning && wallDistanceOnTile(world.walls(), sim.level - 1, x, y) < kWallDistance) {
+        return false;
+    }
+    if (const std::optional<ClearBehind> rear = clearBehind(sim, turning)) {
+        const auto [rearX, rearY] = pointBehind(sim, rear->behind);
+        if (wallDistanceOnTile(world.walls(), sim.level - 1, rearX, rearY) < rear->radius) {
+            return false;
+        }
+    }
+    return !world.idleSpotTaken() || !world.idleSpotTaken()(sim);
 }
 
 float wallDistanceOnTile(const WallTiles& walls, int level, float x, float y) {

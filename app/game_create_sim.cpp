@@ -223,8 +223,7 @@ void Game::updateCreateSim(std::uint64_t now) {
 
 void Game::createSimEvent(const pf::Event& e) {
     if (e.type == pf::Event::Type::Quit) {
-        ts2::diag::step("window closed");
-        running_ = false;
+        askToCloseWindow();
         return;
     }
     if (!createSim_->window.isOpen()) {
@@ -409,6 +408,11 @@ void Game::createSimOptionChanged(app::CreateSimOptions::Result result) {
     }
 }
 
+void Game::askToQuitCreateSim() {
+    endCameraDrag();
+    quitBox_.open(screen_, data_, uiWidth_, uiHeight_, false, false, false, true);
+}
+
 void Game::createSimClicked(int window) {
     if (quitBox_.isOpen()) {
         if (const auto answer = quitBox_.clicked(screen_, window)) {
@@ -462,8 +466,7 @@ void Game::createSimClicked(int window) {
     bool handled = false;
     if (const auto result = createSimOptions_.clicked(window, handled); handled) {
         if (result == app::CreateSimOptions::Result::Quit) {
-            endCameraDrag();
-            quitBox_.open(screen_, data_, uiWidth_, uiHeight_, false, false, false, true);
+            askToQuitCreateSim();
         } else {
             createSimOptionChanged(result);
         }

@@ -6455,7 +6455,9 @@ int checkNeighborOutfitsAgainst(const char* install, const char* before, const c
     const auto number = [&](const char* name) { return ts2::propset::number(checked.properties, name); };
     const auto* maternity = ts2::scene::pickOutfit(maternityOutfits, number("age"), number("gender"), guid);
     ts2::scene::OutfitRandom random(1);
-    ts2::scene::checkNeighborOutfits(checked, catalog, random, maternity);
+    assets.useCharacterFile(before);
+    ts2::scene::checkNeighborOutfits(checked, catalog, random, maternity, nullptr,
+                                     [&](const auto& list) { return ts2::scene::listFound(assets, list); });
     std::set<std::uint32_t> keys;
     for (const ts2::scene::AgeData* d : {static_cast<const ts2::scene::AgeData*>(&checked), &*game}) {
         for (const auto& [key, parts] : d->lists) {

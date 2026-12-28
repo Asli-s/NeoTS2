@@ -58,6 +58,7 @@ public:
         // A lot for sale's value, the price its card shows. Unlike the tag, the card shows it
         // whatever the lot's global 0x15 holds.
         std::optional<std::int64_t> value;
+        std::optional<std::int64_t> ownedValue;  // with its business
         bool apartmentLot = false;  // lot type 8, an apartment building
         // An apartment lot's households in the neighborhood's order. A household is none when no
         // family has the apartment as its home.
@@ -143,6 +144,7 @@ public:
     // sub-neighborhood, `mainName` is the main neighborhood's, which its top bar's Return button
     // names.
     void open(const std::filesystem::path& folder, const std::string& name, Content content, const std::string& mainName = {});
+    void setName(const std::string& name);
     // Shows each top bar sub-neighborhood chooser's version for whether the neighborhood in `folder`
     // has one of that kind, as after a college is made.
     void showSubNeighborhoodChoosers(const std::filesystem::path& folder);
@@ -288,9 +290,22 @@ public:
     // The lot Enter Lot loads: the card's lot, or on an apartment lot's card the chosen household's
     // apartment. 0 when there is none to enter.
     std::uint32_t lotToEnter() const;
-    // The household bio box of the card on screen, or null when no household card shows.
+    // The text box of the card on screen, a household's bio or a community lot's description, or null
+    // when it has none.
     DescriptionBox* cardBio() { return cardLot_ != 0 ? shownBio_ : nullptr; }
-    // The text box that takes the mouse and keyboard now: the lot card's bio, else the description
+    // Call it after each event the text box took.
+    void followCardText();
+    // Not in the neighborhood's files yet.
+    struct TypedTexts {
+        std::map<std::uint32_t, std::string> bios;          // by family id
+        std::map<std::uint32_t, std::string> descriptions;  // by lot id
+        // By character GUID.
+        std::map<std::uint32_t, std::int16_t> aspirations;
+        bool empty() const { return bios.empty() && descriptions.empty() && aspirations.empty(); }
+    };
+    const TypedTexts& typedTexts() const { return typed_; }
+    void forgetTypedTexts() { typed_ = {}; }
+    // The text box that takes the mouse and keyboard now: the lot card's text box, else the description
     // or bio of the lot description popup shown.
     DescriptionBox* textBox() { return cardBio() ? cardBio() : popupShown_ ? popupBox_ : nullptr; }
 
@@ -368,6 +383,12 @@ private:
     enum class LotFilter { All, Occupied, Unoccupied };
     void showLotView(LotView view);
     void filterLots(LotFilter filter);
+    struct LotsOffered {
+        bool occupied = false, unoccupied = false, any = false;
+    };
+    LotsOffered lotsOffered() const;
+    // Without any catalog lot the bin moves to the empty lots.
+    void offerLotViews();
     // Handles the lot bin's tabs and filter buttons. Returns whether it was one of them.
     bool lotBinClicked(int window);
     // Presses the empty lot size button `chosen` (0 for none) and lets go of the others.
@@ -395,6 +416,13 @@ private:
     void showGlow(int window, ts2::tga::Pixels picture, int x, int y);
     // Returns the shown layout's id.
     std::uint32_t fillCard(const LotCard& card);
+    std::uint32_t showHousehold(const LotCard& card);
+    void showCommunityLot(const LotCard& card);
+    // The id the layout with a bio has for the same button.
+    std::uint32_t cardButton(int window) const;
+    void watchCardText(DescriptionBox& box, bool hint);
+    void keepTypedTexts();
+    void giveAspiration(std::uint32_t guid, std::int16_t aspiration);
     void surroundCard(std::uint32_t layout);
     void refillCard();
     void showInfo(const LotCard& card);
@@ -412,8 +440,8 @@ private:
     void showApartments(const LotCard& card);
     // Shows the thumbnails of the Sims of the household in apartment row `n`.
     void showApartmentSims(int n, const LotCard::Tenant& household);
-    // Whether a lot's tag shows the lot's own name, lived in or not: community lots, dorms, Greek
-    // houses, hotels, and houses a Sim owns in a vacation neighborhood.
+    // Whether a lot's tag shows the lot's own name, lived in or not: ordinary community lots (type 1),
+    // dorms, Greek houses, hotels, and houses a Sim owns in a vacation neighborhood.
     bool tagShowsLotName(const LotCard& card) const;
     // Fills the Unoccupied Lot layout for a lot for sale's card.
     void showForSale(const LotCard& card);
@@ -432,6 +460,7 @@ private:
     ts2::content::UiData& data_;
     int width_, height_;
     int panel_ = -1, families_ = -1, lots_ = -1, card_ = -1, options_ = -1;
+    int cityName_ = -1;
     DecorationBin decorations_;
     // The soft glow behind the card: its box round the panel picture, drawn with the card, and its
     // reach to the lot, drawn over the box whenever the lot's point moves.
@@ -499,7 +528,12 @@ private:
     DescriptionBox popupBio_, popupDescription_;  // the lot description popup's household bio and community description
     DescriptionBox familyPopupBio_;               // the family bin popup's bio
     DescriptionBox* popupBox_ = nullptr;  // the one of them the popup shows, if any
+    DescriptionBox communityText_;
+    std::string communityHint_;
     DescriptionBox* shownBio_ = nullptr;
+    bool cardHint_ = false;
+    std::string cardTextSeen_;
+    TypedTexts typed_;
     HouseholdInfoPage infoPage_;
     bool houseInfo_ = false;      // the saved lotInfoAdvancedMode
     bool friendsShown_ = false;

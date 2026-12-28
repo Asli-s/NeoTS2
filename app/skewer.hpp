@@ -56,7 +56,7 @@ public:
     void setAwayIcons(std::int16_t sim, std::uint16_t flags, bool roommate);
     // A thumbnail that isn't pressable can't be clicked.
     void setPressable(std::int16_t sim, bool pressable);
-    // Sets the tip of a Sim's thumbnail, the Sim's name.
+    // Sets the tip of a Sim's thumbnail, the Sim's name and where it is.
     void setName(std::int16_t sim, const std::string& name);
 
     // Whether anyone stands on the second branch.

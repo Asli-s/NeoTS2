@@ -214,14 +214,19 @@ bool Execution::singularTokens(Inventory& inventory, std::uint8_t op, std::uint3
         if (at(i) == nullptr) {
             return false;
         }
+        world().deleteArchiveOf(*at(i), static_cast<InventoryKind>(kind), id);
         tokens.erase(tokens.begin() + i);
         return true;
     }
-    case 2:  // remove every matching token of the GUID
+    case 2: {  // remove every matching token of the GUID
         return std::erase_if(tokens, [&](const auto& t) {
-                   return t->guid == guid && (t->flags & 0x04) == 0 && (flagsValue & flagsMask) == (t->flags & flagsMask) &&
-                          t->category == 0;
+                   if (t->guid != guid || (t->flags & 0x04) != 0 || (flagsValue & flagsMask) != (t->flags & flagsMask) || t->category != 0) {
+                       return false;
+                   }
+                   world().deleteArchiveOf(*t, static_cast<InventoryKind>(kind), id);
+                   return true;
                }) != 0;
+    }
     case 3:    // find a token of the GUID
     case 12: {  // find a token by flags only, its position goes back into the index
         const auto start = static_cast<std::int16_t>(read(o[10], word(o, 11), f));

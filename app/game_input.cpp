@@ -1450,10 +1450,11 @@ bool Game::bioEvent(const pf::Event& e) {
     if (quitBox_.isOpen()) {
         return false;
     }
-    // What is typed on the neighborhood's card is not saved yet.
     if (auto* bio = inNeighborhood_ ? hoodUi_.textBox() : nullptr) {
-        const auto [ux, uy] = mouseOnUi();
-        if (textBoxEvent(*bio, e, ux, uy)) {
+        const auto [ux, uy] = scriptedMouse_ ? toUi(e.x, e.y) : mouseOnUi();
+        const bool taken = textBoxEvent(*bio, e, ux, uy);
+        hoodUi_.followCardText();
+        if (taken) {
             return true;
         }
     }
@@ -1507,16 +1508,15 @@ bool Game::textBoxEvent(app::DescriptionBox& box, const pf::Event& e, int ux, in
 }
 
 bool Game::tileNamesEvent(const pf::Event& e) {
-    // A changed name is not kept, as what the game does with it is not known yet.
     if (menu_ >= 0 && screen_.visible(menu_) && !screen_.visible(preview_) && !quitBox_.isOpen()) {
         const auto [ux, uy] = mouseOnUi();
         const bool left = e.button == pf::MouseButton::Left;
         if (e.type == pf::Event::Type::MouseDown && left) {
             for (auto& name : tileNames_) {
                 if (name.mouseDown(screen_, ux, uy, ts2::platform::ticksNs() / 1'000'000, e.shift)) {
-                    for (auto& other : tileNames_) {
-                        if (&other != &name) {
-                            other.unfocus(screen_);
+                    for (std::size_t other = 0; other < tileNames_.size(); ++other) {
+                        if (&tileNames_[other] != &name) {
+                            leaveTileName(other);
                         }
                     }
                     // Unfocusing one box stops the keyboard for all, so it goes first.
@@ -1540,7 +1540,11 @@ bool Game::tileNamesEvent(const pf::Event& e) {
                 name.type(screen_, e.text);
                 return true;
             }
-            if (name.focused() && e.type == pf::Event::Type::KeyDown && e.key != pf::Key::Escape && e.key != pf::Key::Return) {
+            if (name.focused() && e.type == pf::Event::Type::KeyDown && e.key == pf::Key::Return) {
+                leaveTileNames();
+                return true;
+            }
+            if (name.focused() && e.type == pf::Event::Type::KeyDown && e.key != pf::Key::Escape) {
                 name.key(screen_, e.key, e.shift, e.ctrl);
                 return true;
             }
@@ -1914,8 +1918,7 @@ void Game::handleEvent(const pf::Event& e) {
     } else if (e.type == pf::Event::Type::KeyDown) {
         keyPressed(e, binding);
     } else if (e.type == pf::Event::Type::Quit) {
-        ts2::diag::step("window closed");
-        running_ = false;
+        askToCloseWindow();
     } else if (e.type == pf::Event::Type::MouseWheel && (inNeighborhood_ || inLot_) && !neighborhoodCovered() && !(inNeighborhood_ && freeCam_) &&
                !dialogOpen()) {
         app::orbitEvent(orbit_, e);
@@ -1925,10 +1928,6 @@ void Game::handleEvent(const pf::Event& e) {
 }
 
 void Game::mouseEvent(const pf::Event& e) {
-    if (inNeighborhood_ && freeCam_) {
-        freeCameraMouse(e);
-        return;
-    }
     float x = 0, y = 0;
     pf::mousePosition(x, y);
     // A scripted event's own position counts, not the mouse's.

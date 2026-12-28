@@ -12,6 +12,7 @@
 #include "formats/slot.hpp"
 #include "formats/str.hpp"
 #include "parse_float.hpp"
+#include "scene/age_data.hpp"
 #include "scene/face_blend.hpp"
 #include "scene/hair_swing.hpp"
 #include "scene/newborn_face.hpp"
@@ -682,6 +683,14 @@ BabyCatalog readBabyCatalog(const std::vector<std::filesystem::path>& skinPackag
     return catalog;
 }
 
+std::string newbornHairTone(const BabyCatalog& catalog, const std::string& dominant, const std::string& recessive, std::uint32_t gender,
+                            std::uint32_t seed) {
+    OutfitRandom random(seed);
+    const std::string forDominant = adultHairTone(catalog.hairTones, dominant, gender, random);
+    const std::string forRecessive = adultHairTone(catalog.hairTones, recessive, gender, random);
+    return !sameGuid(forDominant, dominant) && sameGuid(forRecessive, recessive) ? recessive : forDominant;
+}
+
 NewbornOutfit newbornOutfit(const BabyCatalog& catalog, const Newborn& baby) {
     constexpr std::uint32_t kEverydayCategory = 1, kHuman = 1;
     NewbornOutfit out;
@@ -694,7 +703,7 @@ NewbornOutfit newbornOutfit(const BabyCatalog& catalog, const Newborn& baby) {
         const std::string tone = text(p, "skintone");
         if (category & kSkinCategory) {
             for (const std::uint32_t kind : {kFacePart, kHairPart, kBodyPart}) {
-                if ((parts & kind) && sameGuid(tone, baby.skinTone)) {
+                if ((parts & kind) && (noGuid(tone) || sameGuid(tone, baby.skinTone))) {
                     out.skin.try_emplace(kind, key);
                 }
             }
@@ -1350,9 +1359,7 @@ std::map<std::pair<std::size_t, std::size_t>, std::string> clothesComposites(
 
 namespace {
 
-// A family's overlay of `type` (texture or mesh) for the age, gender and species, of the hair tone
-// `hairTone` or of none. Eyebrow and facial hair families have one overlay per hair tone. With none
-// of the tone the game takes the black one, or the grey one for an elder. Null when there is none.
+// With none of the hair tone the game takes its proxy's, then the black one, or the grey one for an elder.
 const CatalogPart* overlayOfTone(const OutfitCatalog& catalog, std::uint32_t type, const std::string& family, std::uint32_t age,
                                  std::uint32_t gender, std::uint32_t species, const std::string& hairTone) {
     constexpr std::uint32_t kElder = 0x10;

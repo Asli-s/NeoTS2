@@ -25,9 +25,10 @@ namespace ts2::sim {
 // What a newborn's look in its character file is made from, beyond its template and names.
 struct NewbornLookParts {
     BabyLook look;
-    // The parents its face is blended from and which gave each region, as the birth drew them.
-    faceshape::FaceShape parentA, parentB;
+    // Without both parents and picks it has the plain base face.
+    std::optional<faceshape::FaceShape> parentA, parentB;
     FacePicks picks;
+    bool faceBlendLimits = true;
     // The family of the baby eyebrows the birth drew (scene::newbornBrowFamily).
     std::string browFamily;
     // The number the file's scenegraph names carry ("#0x<group>!"). The game gives the open file

@@ -37,9 +37,12 @@ xobj::SavedInteraction savedInteraction(const xobj::SavedInteraction& was, const
     out.id = static_cast<std::int16_t>(queued.linkId);
     out.linkId = static_cast<std::int16_t>(queued.linkedId);
     // Flags that follow what happened since the lot loaded: its last test's (with the value it
-    // left), 0x100 once the player cancels it, 0x10 once its picture object is deleted, and 0x80
-    // off once its name is shown, as the game does for a loaded one too.
-    constexpr std::int32_t kTestFlags = 0x201C, kCancelled = 0x100, kNameNotShown = 0x80;
+    // left), 0x100 once the player cancels it, 0x10 once its picture object is deleted, 0x20 as it was
+    // interrupted, and 0x80 off once its name is shown, as the game does for a loaded one too.
+    constexpr std::int32_t kTestFlags = 0x201C, kCancelled = 0x100, kNameNotShown = 0x80, kResultWhenLeft = 0x20;
+    if (queued.resultWhenLeft) {
+        out.flags = (out.flags & ~kResultWhenLeft) | (*queued.resultWhenLeft ? kResultWhenLeft : 0);
+    }
     if (queued.nameShown) {
         out.flags &= ~kNameNotShown;
     }
@@ -146,9 +149,9 @@ void saveQueue(xobj::PersonState& state, const SimObject& sim, SaveCounters& cou
         out.number = counters.lastNumber;
         return out;
     };
-    const bool stillRunning = sim.running && !xobj::isBlank(state.running) && sim.running->linkId != 0 &&
-                              static_cast<std::int16_t>(sim.running->linkId) == state.running.id;
-    if (!stillRunning && !xobj::isBlank(state.interrupted)) {
+    if (sim.interrupted) {
+        state.interrupted = written(*sim.interrupted);
+    } else if (!xobj::isBlank(state.interrupted)) {
         state.interrupted = blankInteraction(freshId());
     }
     // A Sim with nothing to do keeps the blank interaction it holds, with the id it was given when

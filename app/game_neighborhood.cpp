@@ -60,6 +60,7 @@ void Game::openNeighborhood(std::optional<CollegePick> college) {
     if (building_.valid()) {
         return;
     }
+    leaveTileNames();
     // Saved here for now, as when the game writes them is not known yet.
     if (inNeighborhood_) {
         saveDecorations();
@@ -68,7 +69,11 @@ void Game::openNeighborhood(std::optional<CollegePick> college) {
     openHood_ = chosen_;
     openName_ = college ? college->name : hoods_[chosen_].name;
     openFolder_ = folder;
-    openPackage_ = college ? college->package : ts2::content::neighborhoodPackage(folder);
+    const auto package = college ? college->package : ts2::content::neighborhoodPackage(folder);
+    if (package != openPackage_) {
+        dropCardTexts();
+    }
+    openPackage_ = package;
     ts2::diag::step("opening neighborhood " + ts2::diag::utf8(openPackage_.filename()));
     hoodLoadStarted_ = ts2::platform::ticksNs();
     building_ = startNeighborhoodBuild(openPackage_);
@@ -95,10 +100,7 @@ void Game::subHoodAnswer(const app::SubHoodChooser::Answer& answer) {
         const auto& item = subHoods_.item(answer.played);
         CollegePick college{item.package, item.name};
         subHoods_.close(screen_);
-        if (!description_.text().empty()) {
-            hoods_[chosen_].description = description_.text();
-        }
-        description_.unfocus(screen_);
+        leavePreviewDescription();
         if (inLot_) {
             screen_.setVisible(preview_, false);
             screen_.setModal(-1);
@@ -120,6 +122,9 @@ void Game::openCollege(const std::filesystem::path& package, const std::string& 
     colleges_.close(screen_);
     saveDecorations();
     openName_ = name;
+    if (package != openPackage_) {
+        dropCardTexts();
+    }
     openPackage_ = package;
     ts2::diag::step("opening college " + ts2::diag::utf8(package.filename()));
     hoodLoadStarted_ = ts2::platform::ticksNs();
@@ -363,9 +368,7 @@ void Game::showChooser() {
 
 void Game::closeChooser() {
     clickedTile_.reset();  // a tile clicked just before has no preview to open now
-    for (auto& name : tileNames_) {
-        name.unfocus(screen_);
-    }
+    leaveTileNames();
     screen_.setVisible(menu_, false);
     screen_.setModal(-1);
     if (inLot_) {

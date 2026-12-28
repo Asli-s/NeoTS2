@@ -30,7 +30,7 @@ FaceShape parse(std::span<const std::uint8_t> data) {
     BinaryReader r(data);
     FaceShape shape;
     shape.version = r.u32();
-    if (shape.version < 3 || shape.version > 5) {
+    if (shape.version < 1 || shape.version > 5) {
         throw std::runtime_error("face shape: version " + std::to_string(shape.version) + " not read");
     }
     const std::size_t keys = r.u32Count(4);
@@ -40,6 +40,31 @@ FaceShape parse(std::span<const std::uint8_t> data) {
     }
     if (r.u32() != kPoolTag) {
         throw std::runtime_error("face shape: no point pool");
+    }
+    const auto meshOf = [](std::uint32_t key) {
+        FaceShape::Mesh mesh;
+        mesh.age = static_cast<std::uint8_t>(key & 0xFF);
+        mesh.gender = static_cast<std::uint8_t>((key >> 8) & 0xFF);
+        mesh.group = static_cast<std::uint8_t>((key >> 16) & 0xFF);
+        return mesh;
+    };
+    if (shape.version == 1) {
+        for (const std::uint32_t key : keyValues) {
+            FaceShape::Mesh mesh = meshOf(key);
+            mesh.points.resize(r.u32Count(12));
+            for (std::size_t i = 0; i < mesh.points.size() * 3; ++i) {
+                if (!std::isfinite(r.f32())) {
+                    throw std::runtime_error("face shape: a point that isn't a number");
+                }
+            }
+            if (!mesh.points.empty()) {
+                shape.meshes.push_back(std::move(mesh));
+            }
+        }
+        if (r.u32() != kDataTag) {
+            throw std::runtime_error("face shape: no data tag");
+        }
+        return shape;
     }
     // The pool holds each distinct vector once. The lists name them by index, a point being an
     // offset then texture coordinates.
@@ -56,10 +81,7 @@ FaceShape parse(std::span<const std::uint8_t> data) {
         throw std::runtime_error("face shape: no point lists");
     }
     for (const std::uint32_t key : keyValues) {
-        FaceShape::Mesh mesh;
-        mesh.age = static_cast<std::uint8_t>(key & 0xFF);
-        mesh.gender = static_cast<std::uint8_t>((key >> 8) & 0xFF);
-        mesh.group = static_cast<std::uint8_t>((key >> 16) & 0xFF);
+        FaceShape::Mesh mesh = meshOf(key);
         const std::size_t count = r.checkedCount(r.u16(), 2);
         mesh.points.resize(count / 2);
         for (std::size_t i = 0; i < count; ++i) {

@@ -239,8 +239,7 @@ void inheritList(const Genome& a, const Genome& b, std::uint32_t countGene, std:
 }
 
 // Genes 1 to 15, but for the face, the skin shown and the shape steps.
-Genome inheritGenes(const Genome& a, const Genome& b, const content::GeneticsCatalog& catalog, SimRandom& random) {
-    Genome child;
+Genome inheritGenes(const Genome& a, const Genome& b, const content::GeneticsCatalog& catalog, SimRandom& random, Genome child) {
     for (std::uint32_t i = 1; i <= kGeneCount; ++i) {
         if (!a.contains(i) && !b.contains(i)) {
             continue;
@@ -284,15 +283,51 @@ Genome genomeFromProperties(const std::map<std::string, std::string>& properties
     return genome;
 }
 
+std::string drawnFaceRegions(bool female, SimRandom& random) {
+    struct Region {
+        const char* name;
+        std::uint32_t male, female;
+    };
+    static constexpr std::array<Region, 8> kRegions{{{"nose", 66, 50}, {"brow", 66, 50}, {"mouth", 50, 66}, {"cheek", 50, 50},
+                                                     {"cheekbones", 50, 66}, {"eyes", 50, 66}, {"jaw", 66, 50}, {"ears", 50, 50}}};
+    std::string regions;
+    for (const Region& region : kRegions) {
+        if (draw(random, 100) >= (female ? region.female : region.male)) {
+            regions += region.name;
+            regions += ',';
+        }
+    }
+    return regions;
+}
+
+Genome genomeFromColours(const std::string& skin, const std::string& hair, const std::string& eyes, bool female, SimRandom& random) {
+    constexpr const char* kMediumSkin = "00000002-0000-0000-0000-000000000000";
+    constexpr const char* kBlackHair = "00000001-0000-0000-0000-000000000000";
+    constexpr const char* kFirstEyes = "e43f3360-3a08-4755-8b83-a0d37a6c424b";
+    const auto both = [](const std::string& colour, const char* missing) {
+        const bool none = colour.find_first_not_of("0-") == std::string::npos;
+        const std::string value = none ? missing : colour;
+        return Gene{value, value};
+    };
+    return Genome{{kHairGene, both(hair, kBlackHair)},
+                  {kSkinAllelesGene, both(skin, kMediumSkin)},
+                  {kEyeGene, both(eyes, kFirstEyes)},
+                  {kFaceGene, Gene{drawnFaceRegions(female, random), ""}},
+                  {kSkinGene, both(skin, kMediumSkin)}};
+}
+
 Genome childGenome(const Genome& a, const Genome& b, const content::GeneticsCatalog& catalog, SimRandom& random,
-                   FacePicks* facePicks) {
-    Genome child = inheritGenes(a, b, catalog, random);
-    inheritFace(a, b, random, child, facePicks);
+                   FacePicks* facePicks, Genome own, bool faces) {
+    Genome child = inheritGenes(a, b, catalog, random, std::move(own));
+    if (faces) {
+        inheritFace(a, b, random, child, facePicks);
+    }
     return child;
 }
 
-Genome petChildGenome(const Genome& a, const Genome& b, std::uint32_t species, const content::GeneticsCatalog& catalog, SimRandom& random) {
-    Genome child = inheritGenes(a, b, catalog, random);
+Genome petChildGenome(const Genome& a, const Genome& b, std::uint32_t species, const content::GeneticsCatalog& catalog, SimRandom& random,
+                      Genome own) {
+    Genome child = inheritGenes(a, b, catalog, random, std::move(own));
     inheritCoat(a, b, species, random, child);
     inheritList(a, b, kShapeStepsGene, kShapeStepGenes, random, child);
     inheritList(a, b, kMeshOverlaysGene, kMeshOverlayGenes, random, child);
@@ -416,22 +451,7 @@ std::string fillMadeSimPersonData(std::span<std::int16_t> personData, std::uint3
     for (std::size_t i = 0; i < kCopied.size(); ++i) {
         personData[kTraitCopy + i] = personData[kCopied[i]];
     }
-    // Each region's threshold for a male and a female.
-    struct Region {
-        const char* name;
-        std::uint32_t male, female;
-    };
-    static constexpr std::array<Region, 8> kRegions{{{"nose", 66, 50}, {"brow", 66, 50}, {"mouth", 50, 66}, {"cheek", 50, 50},
-                                                     {"cheekbones", 50, 66}, {"eyes", 50, 66}, {"jaw", 66, 50}, {"ears", 50, 50}}};
-    const bool female = personData[kGender] == 1;
-    std::string regions;
-    for (const Region& region : kRegions) {
-        if (draw(100) >= (female ? region.female : region.male)) {
-            regions += region.name;
-            regions += ',';
-        }
-    }
-    return regions;
+    return drawnFaceRegions(personData[kGender] == 1, random);
 }
 
 std::int16_t zodiacSign(const Personality& personality) {

@@ -15,13 +15,14 @@ constexpr std::size_t kGlobalCount = 60;
 
 // Simulator state saved with a lot (SIMI): a 64-byte name, "IMIS", the version, a reserved word,
 // then the simulator's global variables (hour, day of month, minute, second, month, year, the
-// current house, the budget, the speed...), three values not read yet, the random number state the
+// current house, the budget, the speed...), the ticks it has run, two values not read yet, the random number state the
 // simulator's ticks run on, and a second random number state for what runs outside the ticks.
 // Version 0xD8 saves 60 globals. Version 0xAD, which the lots the game ships are saved at, saves
-// the first 54. Only the globals and the ticks' state are read so far.
+// the first 54.
 struct SimulatorState {
     std::uint32_t version = 0;
     std::vector<std::int16_t> globals;
+    std::int32_t ticks = 0;
     std::optional<std::uint32_t> randomState;  // none in older versions or a file cut short
 };
 
@@ -72,7 +73,8 @@ constexpr std::uint32_t kOldestReadVersion = 0x94;
 struct Record {
     std::array<std::uint8_t, 64> name{};
     std::array<std::int16_t, kGlobalCount> globals{};
-    std::array<std::uint8_t, 10> beforeRandomStates{};
+    std::uint32_t ticks = 0;
+    std::array<std::uint8_t, 6> beforeRandomStates{};
     std::uint32_t tickRandomState = 0;   // the state the simulator's ticks draw from
     std::uint32_t otherRandomState = 0;  // the state draws outside the ticks use
     // Five values, then the household's budget: six blocks of a version (2) and ten values.

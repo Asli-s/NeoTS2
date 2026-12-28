@@ -4,6 +4,7 @@
 #include "formats/ngbh.hpp"
 #include "formats/qfs.hpp"
 #include "formats/resource_types.hpp"
+#include "formats/sdsc.hpp"
 #include "formats/str.hpp"
 #include "sim/beach_shape.hpp"
 #include "sim/lot_move_detail.hpp"
@@ -13,6 +14,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace ts2::sim {
 
@@ -334,34 +336,67 @@ bool lotNameTaken(const MoveHood& hood, const std::string& name, std::int32_t ex
 
 bool renameLot(MoveHood& hood, dbpf::PackageImage& package, std::int32_t id, const std::string& name, std::uint8_t language) {
     const auto lot = hood.lots.find(id);
-    const dbpf::ResourceKey descriptionKey{nhood::kLotDescriptionType, kLocalGroup, static_cast<std::uint32_t>(id), 0};
-    const dbpf::ResourceKey stringsKey{types::kStringTable, kLocalGroup, kLotStringsBase + static_cast<std::uint32_t>(id), 0};
-    if (lot == hood.lots.end() || id <= 0 || id > kHighestLotId) {
+    return lot != hood.lots.end() && setLotTexts(lot->second, package, id, {name, lot->second.own.description}, language);
+}
+
+bool describeLot(MoveHood& hood, dbpf::PackageImage& package, std::int32_t id, const std::string& description, std::uint8_t language) {
+    const auto lot = hood.lots.find(id);
+    return lot != hood.lots.end() && setLotTexts(lot->second, package, id, {lot->second.own.name, description}, language);
+}
+
+bool setHouseholdBio(dbpf::PackageImage& package, std::uint32_t family, const std::string& bio, std::uint8_t language) {
+    constexpr std::uint32_t kHighestFamilyId = 0x7FFF;
+    if (family == 0 || family > kHighestFamilyId) {
         return false;
     }
-    str::Record strings;
-    for (const auto& r : package.resources) {
-        if (r.key == stringsKey) {
-            auto read = str::readRecord(bodyOf(r));
-            if (!read) {
-                return false;
-            }
-            strings = std::move(*read);
+    const dbpf::ResourceKey key{types::kStringTable, kLocalGroup, family, 0};
+    auto strings = readTexts(package, key);
+    if (!strings) {
+        return false;
+    }
+    str::StringTable shown;
+    shown.entries = strings->entries;
+    const auto texts = shown.inLanguage(language);
+    setPlayerTexts(*strings, language, {texts.empty() || texts[0] == nullptr ? std::string() : texts[0]->value, bio});
+    put(package, key, str::writeRecord(*strings));
+    return true;
+}
+
+bool setNeighborhoodTexts(dbpf::PackageImage& package, const std::array<std::string, 2>& texts, std::uint8_t language) {
+    const dbpf::ResourceKey key{types::kCatalogString, kLocalGroup, 1, 0};
+    auto strings = readTexts(package, key);
+    if (!strings) {
+        return false;
+    }
+    setPlayerTexts(*strings, language, texts);
+    put(package, key, str::writeRecord(*strings));
+    return true;
+}
+
+int giveAspirations(dbpf::PackageImage& package, const std::map<std::uint32_t, std::int16_t>& aspirations) {
+    constexpr std::size_t kAspiration = 0x2E;
+    // A Sim is the neighbor of its GUID with the highest id.
+    std::map<std::uint32_t, std::pair<dbpf::StoredResource*, sdsc::Record>> sims;
+    for (dbpf::StoredResource& resource : package.resources) {
+        if (resource.key.type != sdsc::kType) {
+            continue;
+        }
+        auto record = sdsc::readUpgradedRecord(bodyOf(resource));
+        if (!record || !aspirations.contains(record->guid)) {
+            continue;
+        }
+        const auto known = sims.find(record->guid);
+        if (known == sims.end() || known->second.second.neighborId < record->neighborId) {
+            const std::uint32_t guid = record->guid;
+            sims.insert_or_assign(guid, std::pair{&resource, std::move(*record)});
         }
     }
-    auto renamed = lot->second;
-    renamed.own.name = name;
-    setTexts(strings, language, {name, renamed.own.description});
-    constexpr std::uint8_t kUsEnglish = 1;
-    if (language != kUsEnglish) {
-        setTexts(strings, kUsEnglish, {name, renamed.own.description});
+    for (auto& [guid, sim] : sims) {
+        auto& [resource, record] = sim;
+        record.personData[kAspiration] = aspirations.at(guid);
+        *resource = dbpf::storeResource(resource->key, sdsc::writeRecord(record));
     }
-    auto description = nhood::writeLotDescriptionRecord(renamed);
-    auto table = str::writeRecord(strings);
-    put(package, descriptionKey, std::move(description));
-    put(package, stringsKey, std::move(table));
-    lot->second = std::move(renamed);
-    return true;
+    return static_cast<int>(sims.size());
 }
 
 std::string prepareLotForPack(const MoveHood& hood, const dbpf::PackageImage& hoodPackage, std::int32_t id, std::uint8_t language, dbpf::PackageImage& lot) {

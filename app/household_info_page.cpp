@@ -3,6 +3,7 @@
 #include "aspiration_names.hpp"
 #include "content/ui_meters.hpp"
 
+#include <random>
 #include <utility>
 
 namespace app {
@@ -19,8 +20,9 @@ constexpr std::pair<int, std::uint32_t> kAspirationPictures[] = {
 
 } // namespace
 
-void HouseholdInfoPage::attach(ts2::ui::Screen& screen, int layout) {
+void HouseholdInfoPage::attach(ts2::ui::Screen& screen, int layout, std::function<void(std::uint32_t, std::int16_t)> given) {
     screen_ = &screen;
+    given_ = std::move(given);
     layout_ = layout;
     details_ = screen.find(layout, kDetails);
     meterFill_ = screen.find(screen.find(layout, kMeter), kMeterFill);
@@ -106,7 +108,24 @@ void HouseholdInfoPage::showTabs() {
     }
 }
 
+void HouseholdInfoPage::giveAspiration() {
+    if (chosen_ >= sims_.size()) {
+        return;
+    }
+    CardSim& sim = sims_[chosen_];
+    if (sim.pet || sim.aspiration != 0 || sim.guid == 0) {
+        return;
+    }
+    // Flag 8 has no picture, but the game picks it too.
+    std::random_device random;
+    sim.aspiration = static_cast<std::int16_t>(1 << std::uniform_int_distribution<int>(0, 8)(random));
+    if (given_) {
+        given_(sim.guid, sim.aspiration);
+    }
+}
+
 void HouseholdInfoPage::showChosen() {
+    giveAspiration();
     // A household whose Sims aren't known shows none of the script's example texts.
     const CardSim none;
     const bool known = chosen_ < sims_.size();

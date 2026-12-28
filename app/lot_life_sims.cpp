@@ -417,7 +417,9 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
             const auto it = made->genes.find(number);
             return it != made->genes.end() ? it->second.dominant : std::string();
         };
-        baby.hairTone = gene(ts2::sim::kHairGene);
+        const auto hair = made->genes.find(ts2::sim::kHairGene);
+        const auto hairGene = hair != made->genes.end() ? hair->second : ts2::sim::Gene{};
+        baby.hairTone = ts2::scene::newbornHairTone(babyCatalog_.get(), hairGene.dominant, hairGene.recessive, baby.gender, made->guid);
         baby.eyeColour = gene(ts2::sim::kEyeGene);
         baby.browDraw = made->browDraw;
         const auto shape = [&](std::int16_t parent) -> std::optional<ts2::faceshape::FaceShape> {

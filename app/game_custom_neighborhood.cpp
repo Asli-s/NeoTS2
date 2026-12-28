@@ -27,9 +27,7 @@ void Game::openNewNeighborhood(std::uint32_t type) {
     if (hoodMaking_.valid()) {
         return;
     }
-    for (auto& name : tileNames_) {
-        name.unfocus(screen_);
-    }
+    leaveTileNames();
     newNeighborhood_.open(screen_, data_, uiWidth_, uiHeight_, options_.user / "SC4Terrains",
                           [taken = takenNeighborhoodNames(options_.user / "Neighborhoods")](const std::string& name) { return taken.contains(name); }, type);
 }
@@ -105,6 +103,7 @@ void Game::finishNewNeighborhood() {
 }
 
 std::size_t Game::addNeighborhoodTile(const std::filesystem::path& folder) {
+    leaveTileNames();
     const auto listed = ts2::content::listNeighborhoods(options_.user / "Neighborhoods");
     const auto at = std::ranges::find(listed, folder.filename(), [](const auto& hood) { return hood.folder.filename(); });
     const std::size_t index = std::min(static_cast<std::size_t>(at - listed.begin()), hoods_.size());
