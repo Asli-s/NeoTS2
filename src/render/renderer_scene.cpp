@@ -109,7 +109,7 @@ void SdlGpuRenderer::addMaterials(const scene::Scene& scene) {
         UploadPass pass(device_, cmd);
         for (std::size_t i = gpu_->textures.size(); i < scene.images.size(); ++i) {
             const auto& image = scene.images[i];
-            textures.push_back(complete(image) ? uploadTexture(device_, pass, image, true, withMips) : nullptr);
+            textures.push_back(uploadable(image) ? uploadTexture(device_, pass, image, true, withMips) : nullptr);
         }
         for (std::size_t i = gpu_->envCubes.size(); i < scene.envCubes.size(); ++i) {
             cubes.push_back(uploadCube(device_, pass, scene.envCubes[i]));
@@ -130,6 +130,17 @@ void SdlGpuRenderer::addMaterials(const scene::Scene& scene) {
     if (scene.materials.size() > materials_.size()) {
         materials_.insert(materials_.end(), scene.materials.begin() + static_cast<std::ptrdiff_t>(materials_.size()), scene.materials.end());
     }
+}
+
+Capabilities SdlGpuRenderer::capabilities() const {
+    Capabilities out;
+    out.mostSmoothEdgeSamples = mostSmoothSamples_;
+    out.keptFrames = true;
+    out.blockTextures = true;
+    for (const auto format : {SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM, SDL_GPU_TEXTUREFORMAT_BC2_RGBA_UNORM, SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM}) {
+        out.blockTextures = out.blockTextures && SDL_GPUTextureSupportsFormat(device_, format, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    }
+    return out;
 }
 
 std::size_t SdlGpuRenderer::imagesUploaded() const {
@@ -510,7 +521,7 @@ IRenderer::Addition SdlGpuRenderer::prepareAddition(const scene::Scene& add, con
             continue;
         }
         const auto& image = add.images[i];
-        a->textures.push_back(complete(image) ? uploadTexture(device_, pass, image, true, a->withMips) : nullptr);
+        a->textures.push_back(uploadable(image) ? uploadTexture(device_, pass, image, true, a->withMips) : nullptr);
     }
     for (const auto& cube : add.envCubes) {
         a->cubes.push_back(uploadCube(device_, pass, cube));

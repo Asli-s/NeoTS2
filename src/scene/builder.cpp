@@ -1210,8 +1210,8 @@ int SceneBuilder::blendedTextureMaterial(const std::string& texture, int layer) 
     Material m;
     m.name = texture;
     const std::string opaqueKey = "opaque|" + lower(texture);
-    if (const auto it = images_.find(opaqueKey); it != images_.end()) {
-        m.image = it->second;
+    if (const auto known = knownImage(opaqueKey)) {
+        m.image = *known;
     } else if (auto img = assets_.texture(texture)) {
         for (std::size_t i = 3; i < img->rgba.size(); i += 4) {
             img->rgba[i] = 255;
@@ -1508,13 +1508,45 @@ Instance* SceneBuilder::place(int mesh, const std::string& name, const Transform
     return &instance;
 }
 
-int SceneBuilder::image(const std::string& texture) {
-    const std::string key = lower(texture);
+std::optional<int> SceneBuilder::knownImage(const std::string& key) {
     if (const auto it = images_.find(key); it != images_.end()) {
         return it->second;
     }
-    auto img = assets_.textureAsStored(texture);
+    const auto drawn = drawnImages_.find(key);
+    if (drawn == drawnImages_.end()) {
+        return std::nullopt;
+    }
+    return images_[key] = addImage(Image{drawn->second[0], drawn->second[1]});
+}
+
+int SceneBuilder::image(const std::string& texture) {
+    const std::string key = lower(texture);
+    if (const auto known = knownImage(key)) {
+        return *known;
+    }
+    auto img = assets_.textureAsStored(texture, keepPixels_);
     return images_[key] = img ? addImage(std::move(*img)) : -1;
+}
+
+const Image* SceneBuilder::imageWithPixels(int index) {
+    if (index < 0 || static_cast<std::size_t>(index) >= scene_.images.size()) {
+        return nullptr;
+    }
+    const auto whole = [](const Image& i) { return i.width > 0 && i.height > 0 && i.rgba.size() >= std::size_t{i.width} * i.height * 4; };
+    const Image& held = scene_.images[static_cast<std::size_t>(index)];
+    if (whole(held)) {
+        return &held;
+    }
+    if (held.width == 0 || held.height == 0) {
+        return nullptr;
+    }
+    auto at = pixels_.find(index);
+    if (at == pixels_.end()) {
+        const auto named = std::ranges::find_if(images_, [&](const auto& i) { return i.second == index; });
+        auto read = named != images_.end() ? assets_.texture(named->first) : std::nullopt;
+        at = pixels_.emplace(index, read ? std::move(*read) : Image{}).first;
+    }
+    return whole(at->second) ? &at->second : nullptr;
 }
 
 int SceneBuilder::envCube(const std::string& texture) {
@@ -1543,8 +1575,8 @@ int SceneBuilder::wallNormalMap(const sg::Material& m) {
 
 int SceneBuilder::normalMap(const std::string& texture) {
     const std::string key = lower(texture) + " normals";
-    if (const auto it = images_.find(key); it != images_.end()) {
-        return it->second;
+    if (const auto known = knownImage(key)) {
+        return *known;
     }
     auto img = assets_.normalMap(texture);
     return images_[key] = img ? addImage(std::move(*img)) : -1;
@@ -1573,8 +1605,8 @@ int SceneBuilder::layeredImage(const std::vector<ImageLayer>& layers, std::size_
     if (alpha != CompositeAlpha::None) {
         key += alpha == CompositeAlpha::Rgba ? "#alpha8" : "#alpha";
     }
-    if (const auto it = images_.find(key); it != images_.end()) {
-        return it->second;
+    if (const auto known = knownImage(key)) {
+        return *known;
     }
     // As the game composites: at the smallest layer's width and height, each layer taken from its
     // own mip level of that size rather than stretched. Each texture is read once, and the layers

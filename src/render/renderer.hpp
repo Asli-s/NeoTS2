@@ -59,12 +59,7 @@ public:
     ~SdlGpuRenderer() override;
 
     using IRenderer::upload;
-    [[nodiscard]] Capabilities capabilities() const override {
-        Capabilities out;
-        out.mostSmoothEdgeSamples = mostSmoothSamples_;
-        out.keptFrames = true;
-        return out;
-    }
+    [[nodiscard]] Capabilities capabilities() const override;
     void setSmoothEdges(int samples) override;
     void setAmbientOcclusion(float strength) override;
     void setAmbientOcclusionHalfSize(bool half) override;

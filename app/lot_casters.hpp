@@ -12,9 +12,14 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <set>
+#include <string>
 #include <vector>
 
 namespace app {
+
+std::optional<std::string> lotFileState(const std::filesystem::path& file);
 
 class LotCasters {
 public:
@@ -33,11 +38,16 @@ public:
     // Keeps a lot's heights as its own light worked them out under that sun.
     void keep(std::uint32_t id, const std::array<float, 3>& sun, std::shared_ptr<const ts2::scene::lotshadow::Grid> grid);
 
+    void noteChanged(std::uint32_t id);
+    // Nullopt when a package can't be read or its lot was changed while played.
+    std::optional<std::string> nearFiles(std::uint32_t id);
+
     // In tiles: how far from a lot other lots' buildings count, and so how far around it its shadow
     // is worked out.
     static constexpr int kReach = 24;
 
 private:
+    std::vector<const Lot*> lotsNear(const Lot& self) const;
     struct Kept {
         std::array<float, 3> sun{};
         std::shared_ptr<const ts2::scene::lotshadow::Grid> grid;
@@ -47,6 +57,7 @@ private:
     const std::vector<Lot> lots_;
     std::mutex mutex_;
     std::map<std::uint32_t, Kept> kept_;
+    std::set<std::uint32_t> changed_;
 };
 
 } // namespace app

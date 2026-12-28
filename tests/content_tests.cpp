@@ -985,6 +985,74 @@ void downloadedColoursListAndDelete() {
     fs::remove_all(root, ec);
 }
 
+void downloadsStampChangesWithDownloadsNotWithSaves() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-stamp-test-" + std::to_string(std::random_device{}()));
+    const fs::path mod = root / "Downloads" / "mod.package", script = root / "Downloads" / "lights.nlo";
+    const fs::path hood = root / "Neighborhoods" / "N001" / "N001_Neighborhood.package", list = root / "Neighborhoods" / "NeighborhoodManager.package";
+    fs::create_directories(mod.parent_path());
+    fs::create_directories(hood.parent_path());
+    const auto save = [](const fs::path& file, std::uint32_t resources) {
+        std::vector<testres::Resource> all;
+        for (std::uint32_t i = 0; i < resources; ++i) {
+            all.push_back({{1, 2, i, 0}, {1, 2, 3}});
+        }
+        const auto bytes = testres::package(all);
+        std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    const auto stamp = [&] {
+        ts2::content::loadDownloads(root, {});
+        return ts2::content::downloadsStamp();
+    };
+    save(mod, 1);
+    save(hood, 1);
+    save(list, 1);
+    const auto first = stamp();
+    CHECK(stamp() == first);
+    save(hood, 2);
+    save(list, 2);
+    CHECK(stamp() == first);
+    save(mod, 2);
+    const auto changed = stamp();
+    CHECK(changed != first);
+    std::ofstream(script) << "x";
+    CHECK(stamp() != changed);
+
+    ts2::content::useDownloads({});
+    std::error_code error;
+    fs::remove_all(root, error);
+}
+
+void downloadedFencesKeepTheirFlags() {
+    constexpr std::uint32_t kFence = 0x2CB230B8, kGroup = 0x1C050000;
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-fences-test-" + std::to_string(std::random_device{}()));
+    fs::create_directories(root);
+    const auto fence = [](const std::string& guid, const std::string& flag, const std::string& value) {
+        const std::string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<cGZPropertySetString>\n"
+                                "  <AnyUint32 key=\"guid\" type=\"0xeb61e4f7\">" + guid + "</AnyUint32>\n"
+                                "  <AnyUint32 key=\"" + flag + "\" type=\"0xeb61e4f7\">" + value + "</AnyUint32>\n</cGZPropertySetString>\n";
+        return std::vector<std::uint8_t>(xml.begin(), xml.end());
+    };
+    const auto bytes = testres::package({{{kFence, kGroup, 1, 0}, fence("0x1000", "maywalkover", "1")},
+                                         {{kFence, kGroup, 2, 0}, fence("0x2000", "isgreenhouse", "1")},
+                                         {{kFence, kGroup, 3, 0}, fence("0x3000", "ishalfwall", "1")},
+                                         {{kFence, kGroup, 4, 0}, fence("0x4000", "maywalkover", "0")}});
+    const fs::path file = root / "fences.package";
+    std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    using Guids = std::set<std::uint32_t>;
+    CHECK(ts2::content::loadWalkOverFences({}).empty());
+    ts2::content::useDownloads({file});
+    CHECK(ts2::content::loadWalkOverFences({}) == Guids{0x1000});
+    CHECK(ts2::content::loadGreenhouseFences({}) == Guids{0x2000});
+    CHECK(ts2::content::loadFencesWith({}, "ishalfwall") == Guids{0x3000});
+    CHECK((ts2::content::loadFencesWith({}, "guid") == Guids{0x1000, 0x2000, 0x3000, 0x4000}));
+    ts2::content::useDownloads({});
+    CHECK(ts2::content::loadWalkOverFences({}).empty());
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 void coloursAreListedOnceWhateverTheirFamily() {
     constexpr std::uint32_t kMaterialOverride = 0x4C697E5A, kGroup = 0x1C050000;
     namespace fs = std::filesystem;
@@ -5289,6 +5357,8 @@ std::vector<Test> contentTests() {
         {"custom content in use on a lot is found", customContentInUseOnALot},
         {"material scripts define materials", materialScriptsDefineMaterials},
         {"downloaded colours are listed and can be deleted", downloadedColoursListAndDelete},
+        {"downloads stamp changes with downloads, not with saves", downloadsStampChangesWithDownloadsNotWithSaves},
+        {"downloaded fences keep their flags", downloadedFencesKeepTheirFlags},
         {"a colour is listed once whatever its family", coloursAreListedOnceWhateverTheirFamily},
         {"Censor blocks follow their material", censorBlocksFollowTheirMaterial},
         {"Downloads on long paths load", downloadsOnLongPathsLoad},

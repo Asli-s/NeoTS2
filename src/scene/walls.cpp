@@ -6,6 +6,7 @@
 #include <iterator>
 #include <optional>
 #include <regex>
+#include <string_view>
 
 namespace ts2::scene {
 
@@ -47,11 +48,11 @@ std::optional<FaceMask> faceMask(SceneBuilder& builder, const std::string& mater
     if (mat.mask < 0) {
         return std::nullopt;
     }
-    const Image& image = builder.scene().images[static_cast<std::size_t>(mat.mask)];
-    if (image.width == 0 || image.height == 0 || image.rgba.size() < static_cast<std::size_t>(image.width) * image.height * 4) {
+    const Image* image = builder.imageWithPixels(mat.mask);
+    if (image == nullptr) {
         return std::nullopt;
     }
-    return FaceMask{&image, mat.maskMirrored};
+    return FaceMask{image, mat.maskMirrored};
 }
 
 // The spans of a face (as fractions of the segment across its texture) where its material's mask is a
@@ -198,7 +199,15 @@ std::map<std::string, std::vector<WallMask>> wallMasks(const std::vector<std::st
         return t.size() > 1 && std::tolower(static_cast<unsigned char>(t.back())) != positive ? -n : n;
     };
     std::map<std::string, std::vector<WallMask>> masks;
+    constexpr std::string_view kEnding = "_wallmask_txmt";
+    const auto isMask = [&](const std::string& name) {
+        return name.size() > kEnding.size() && std::equal(kEnding.begin(), kEnding.end(), name.end() - static_cast<std::ptrdiff_t>(kEnding.size()),
+                                                          [](char a, char b) { return a == std::tolower(static_cast<unsigned char>(b)); });
+    };
     for (const auto& name : materialNames) {
+        if (!isMask(name)) {
+            continue;
+        }
         std::smatch m;
         if (std::regex_match(name, m, pattern)) {
             const std::string material = name.substr(0, name.size() - 5);  // without "_txmt"
@@ -597,7 +606,6 @@ void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w,
     if (!w.thick) {
         return;
     }
-    const std::array<std::array<float, 2>, 4> noUv{};
     // A cut-down wall stops at doorways: its top in pieces between them, closed at their edges.
     std::vector<std::array<float, 2>> gaps;
     if (cut) {

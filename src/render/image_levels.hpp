@@ -30,6 +30,10 @@ inline bool complete(const scene::Image& image) {
     return image.width > 0 && image.height > 0 && image.rgba.size() == static_cast<std::size_t>(image.width) * image.height * 4;
 }
 
+inline bool uploadable(const scene::Image& image) {
+    return complete(image) || scene::drawnFromBlocks(image);
+}
+
 // An image with its pixels, for uploading it uncompressed: itself, or its largest DXT level decoded
 // into `decoded` when it brings only blocks (High lot imposter pictures). A broken one comes back as
 // it is.

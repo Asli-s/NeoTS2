@@ -205,7 +205,8 @@ public:
     [[nodiscard]] std::optional<Image> texture(const std::string& name);
     // The same, also keeping a DXT texture's levels (Image::blockLevels), for a texture drawn
     // unchanged. When the file's levels stop early it keeps only the largest, for makeBlockLevels.
-    [[nodiscard]] std::optional<Image> textureAsStored(const std::string& name);
+    // Without `pixels`, an image that can be drawn from its DXT levels comes with those alone.
+    [[nodiscard]] std::optional<Image> textureAsStored(const std::string& name, bool pixels = true);
     // The size of a texture's largest mip level that is there. Empty when it is missing or unreadable.
     [[nodiscard]] std::optional<std::pair<std::uint32_t, std::uint32_t>> textureSize(const std::string& name);
     // A texture at exactly this size for a composite, as the game takes a layer: the level

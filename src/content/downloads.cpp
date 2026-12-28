@@ -365,6 +365,40 @@ std::uint64_t downloadsChoice() {
     return choice().number;
 }
 
+std::uint64_t downloadsVersion() { return version; }
+
+std::uint64_t downloadsStamp() {
+    std::uint64_t stamp = 0xCBF29CE484222325ull;
+    const auto add = [&](std::string_view bytes) {
+        for (const char byte : bytes) {
+            stamp = (stamp ^ static_cast<std::uint8_t>(byte)) * 0x100000001B3ull;
+        }
+    };
+    // In an order of their own, so a package written during play leaves the stamp the next run gets.
+    std::map<fs::path, std::pair<std::uintmax_t, std::int64_t>> files;
+    const auto addNow = [&](const fs::path& file) {
+        std::error_code error;
+        const fs::path opened = files::longPath(file);
+        const auto size = fs::file_size(opened, error);
+        const auto time = fs::last_write_time(opened, error);
+        files[file] = {error ? 0 : size, error ? 0 : static_cast<std::int64_t>(time.time_since_epoch().count())};
+    };
+    const std::lock_guard lock(sharedLock());
+    for (const IndexedPackage& package : chosen()) {
+        const bool neighborhoodFile = folded(package.path.parent_path().filename()) == "neighborhoods" ||
+                                      folded(package.path.parent_path().parent_path().filename()) == "neighborhoods";
+        if (!neighborhoodFile && !downloadDeleted(package.path)) {
+            files[package.path] = {package.size, package.modified};
+        }
+    }
+    std::ranges::for_each(written(), addNow);
+    std::ranges::for_each(chosenTexts(), addNow);
+    for (const auto& [file, state] : files) {
+        add(diag::utf8(file) + "|" + std::to_string(state.first) + "|" + std::to_string(state.second) + "|");
+    }
+    return stamp;
+}
+
 void addWrittenDownload(const fs::path& package) {
     const std::lock_guard lock(sharedLock());
     if (std::ranges::find(written(), package) == written().end()) {

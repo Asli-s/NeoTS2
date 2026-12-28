@@ -54,6 +54,7 @@
 #include "scene/lot_skirt.hpp"
 #include "scene/instance_merge.hpp"
 #include "scene/imposter_bake.hpp"
+#include "scene/house_light.hpp"
 #include "scene/imposter_cache.hpp"
 #include "scene/imposter_layout.hpp"
 #include "scene/sim_subdivide.hpp"
@@ -6898,6 +6899,64 @@ void imposterCacheKeepsPicturesForTheirPackage() {
     fs::remove_all(root, error);
 }
 
+void houseLightComesBackOnlyForWhatItWasMadeFrom() {
+    namespace fs = std::filesystem;
+    using namespace ts2::scene;
+    Scene house;
+    house.images.resize(4);
+    house.instances.resize(3);
+    house.instances[0].lightMap = 3;
+    house.instances[0].incidenceMap = 1;
+    house.instances[1].lightMap = 3;
+    house.instances[2].lightMap = 9;
+    CHECK((houseLightImages(house) == std::vector<int>{1, 3}));
+
+    HouseLight light;
+    light.maps.push_back(Image{4, 2, std::vector<std::uint8_t>(32, 7)});
+    for (std::size_t i = 0; i < 8; ++i) {
+        light.maps[0].rgba[i] = static_cast<std::uint8_t>(i * 31);
+    }
+    Image blocks{8, 4};
+    blocks.blockFormat = kDxt5;
+    blocks.blockLevels = {std::vector<std::uint8_t>(32, 1), std::vector<std::uint8_t>(16, 2)};
+    light.maps.push_back(blocks);
+    light.margin = 1;
+    light.width = 3;
+    light.height = 2;
+    light.sun = {0, 50, 100, 150, 200, 255};
+    const auto same = [&](const std::optional<HouseLight>& read) {
+        return read && read->maps.size() == 2 && read->maps[0].rgba == light.maps[0].rgba && read->maps[0].width == 4 && read->maps[1].blockLevels == blocks.blockLevels &&
+               read->maps[1].blockFormat == kDxt5 && read->margin == 1 && read->width == 3 && read->height == 2 && read->sun == light.sun;
+    };
+    const auto bytes = writeHouseLight(light, "lot 10 night");
+    CHECK(same(readHouseLight(bytes, "lot 10 night")));
+    CHECK(!readHouseLight(bytes, "lot 10 day") && !readHouseLight(bytes, "lot 10 nigh") && !readHouseLight(bytes, ""));
+    for (std::size_t n = 0; n < bytes.size(); ++n) {
+        CHECK(!readHouseLight(std::span(bytes).first(n), "lot 10 night"));
+    }
+    HouseLight wrong = light;
+    wrong.sun.pop_back();
+    CHECK(writeHouseLight(wrong, "x").empty() && writeHouseLight(light, "").empty());
+
+    const fs::path root = fs::temp_directory_path() / ("neots2-house-light-test-" + std::to_string(std::random_device{}()));
+    const fs::path night = houseLightFile(root / "N002", fs::path("N002_Lot10.package"), "night/..\\x", 35);
+    CHECK(night.filename() == "N002_Lot10.nightx.35.neolight");
+    const fs::path day = houseLightFile(root / "N002", fs::path("N002_Lot10.package"), "day", 35);
+    CHECK(saveHouseLight(night, light, "n") && saveHouseLight(day, light, "d"));
+    CHECK(same(loadHouseLight(night, "n")) && !loadHouseLight(night, "d") && !loadHouseLight(root / "none.neolight", "n"));
+    CHECK(houseLightKept(night, "n") && !houseLightKept(night, "d") && !houseLightKept(root / "none.neolight", "n"));
+    const auto now = fs::file_time_type::clock::now();
+    fs::last_write_time(night, now - std::chrono::hours(2));
+    fs::last_write_time(day, now - std::chrono::hours(1));
+    CHECK(loadHouseLight(night, "n"));
+    trimHouseLight(root, fs::file_size(night) * 2);
+    CHECK(fs::exists(night) && fs::exists(day));
+    trimHouseLight(root, fs::file_size(night) + 1);
+    CHECK(fs::exists(night) && !fs::exists(day));
+    std::error_code error;
+    fs::remove_all(root, error);
+}
+
 void imposterTexturesArePackedLikeTheGames() {
     using namespace ts2::scene;
     RectPacker packer(128);
@@ -7752,6 +7811,7 @@ std::vector<Test> sceneTests() {
         {"imposter layers take the game's parts", imposterLayersTakeTheGamesParts},
         {"imposter pages finish as the game's do", imposterPagesFinishAsTheGamesDo},
         {"imposter cache keeps pictures for their package", imposterCacheKeepsPicturesForTheirPackage},
+        {"house light comes back only for what it was made from", houseLightComesBackOnlyForWhatItWasMadeFrom},
         {"imposter textures are packed like the game's", imposterTexturesArePackedLikeTheGames},
         {"imposter slices cover only what shows", imposterSlicesCoverOnlyWhatShows},
         {"neighborhood drift sways along its curve", hoodDriftSwaysAlongItsCurve},

@@ -123,6 +123,7 @@
 #include "lot_wall_rebuild.hpp"
 #include "place_lot_dialog.hpp"
 #include "render/frame_plan.hpp"
+#include "scene/house_light.hpp"
 #include "scene/imposters.hpp"
 #include "scene/effect_collision.hpp"
 #include "scene/model_particles.hpp"
@@ -271,7 +272,9 @@ private:
         bool failed = false;  // its imposter stays, and it isn't tried again
         std::string state;  // the lighting state it was lit in
         ts2::scene::SeasonLook season;
-        bool relight = false;  // built again only for its light maps (see relightNeighborHouse)
+        bool relight = false;  // built again only for its light (see relightNeighborHouse)
+        ts2::scene::HouseLight light;
+        bool lightKept = false;
         bool interior = false;  // only the objects inside its house (see addHouseInterior)
         app::LotShadowBand band;  // its sun shadow around its lot
         // For an interior built again: the lot's images its first build used.
@@ -1662,6 +1665,7 @@ private:
     void applyLotViewOptions();
     std::filesystem::path imposterCache(const std::filesystem::path& hood, bool poolStylePonds) const;
     std::filesystem::path redrawnImposters(const std::filesystem::path& hood) const;
+    std::filesystem::path houseLightFolder() const;
     void noteLotImposter(bool changed);
     void showRedrawnLot(app::ImposterBaker::Baked& baked);
     // Whether lots' ponds are drawn live over their imposters (see scene::addNeighborhoodPonds).
@@ -2485,7 +2489,8 @@ private:
         // take other pictures in another season and the images would no longer line up.
         ts2::scene::SeasonLook season, interiorSeason;
         app::LotShadowBand band;  // its sun shadow around its lot, in that state
-        // Its light maps and incidence maps: their indexes in the house as built and in the lot's scene.
+        bool keptLightFits = true;
+        // Its light maps and incidence maps: their places in HouseLight::maps and in the lot's scene.
         std::vector<std::pair<std::size_t, std::size_t>> lightMaps;
         std::array<float, 4> ground{};  // its lot less its road rows, in the neighborhood: x0, x1, y0, y1
         ts2::scene::propfade::Box box;  // in the lot's coordinates, for the Fade Distance
@@ -2527,6 +2532,8 @@ private:
         std::future<std::shared_ptr<ts2::scene::Assets>> opening;
     };
     static constexpr std::size_t kHouseWorkers = 2;
+    // In bytes.
+    static constexpr std::uintmax_t kMostHouseLight = std::uintmax_t{1} << 30;
     std::array<HouseWorker, kHouseWorkers> houseWorkers_;
     // The lot's and the houses' images by what they were made from, for the next house to use
     // instead of its own copy (see SceneBuilder::imageKeys).

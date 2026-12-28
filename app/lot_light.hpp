@@ -33,6 +33,7 @@ struct LotLightOptions {
 };
 void setLotLightOptions(const LotLightOptions& options);
 bool portalLighting();
+std::string lotLightOptionsText();
 
 // Not in the original game, which lights each lot by its own front: with this on, lights point the
 // way Lighting.txt gives them in the neighborhood, so lots turned differently cast shadows the same

@@ -267,6 +267,13 @@ public:
 
     // Whether models' shadows on walls are drawn too (the neighborhood draws all of its trees' shadows).
     void setDrawShadows(bool draw) { drawShadows_ = draw; }
+    // Images drawn already, by their keys (see imageKeys), with their sizes. The scene gets an image of that
+    // size without pixels in their place.
+    using DrawnImages = std::map<std::string, std::array<std::uint32_t, 2>>;
+    void setDrawnImages(DrawnImages images) { drawnImages_ = std::move(images); }
+    void setKeepPixels(bool keep) { keepPixels_ = keep; }
+    void setPlaceSims(bool place) { placeSims_ = place; }
+    bool placeSims() const { return placeSims_; }
     // Whether lots' ponds are drawn like pools, with their surface, depth tint and caustics. Not in
     // the original game, which draws them with its waterOnTerrain material.
     void setPoolStylePonds(bool on) { poolStylePonds_ = on; }
@@ -352,14 +359,17 @@ private:
     // A wall covering's material with `maskTexture` as its wall mask (see maskedMaterial). -1 when
     // either is missing.
     int cutMaterial(const std::string& name, const std::string& covering, const std::string& maskTexture, bool mirrored);
-    // A cube texture's index in Scene::envCubes, loaded once per name. -1 when it is missing or broken.
-    int envCube(const std::string& texture);
     int addImage(Image image);
     int addMaterial(const std::string& key, Material m);
 
     Assets& assets_;
     Scene scene_;
     bool drawShadows_ = false;
+    bool placeSims_ = true;
+    bool keepPixels_ = true;
+    DrawnImages drawnImages_;
+    std::map<int, Image> pixels_;
+    std::optional<int> knownImage(const std::string& key);
     bool poolStylePonds_ = false;
     bool poolStyleSea_ = false;
     bool smoothLotSkirts_ = false;
@@ -371,8 +381,7 @@ private:
     FloorAllowed floorAllowed_;
     std::optional<LotSea> lotSea_;
     std::map<std::string, int> models_, materials_, images_, envCubes_;
-    // The materials (by materials_'s key) whose type is the game's Null shader, which has no passes.
-    std::set<std::string> nullMaterials_;
+    std::map<std::string, bool> drawsNothing_;
     std::map<std::string, std::map<std::string, Transform>> bones_;
     std::map<std::string, std::string> followJoints_;  // see followJoint, by the name bone() takes
     // Each model's joints at rest relative to their parents, by lower-case model and joint name, read once.

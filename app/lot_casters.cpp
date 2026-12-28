@@ -9,6 +9,7 @@
 #include <exception>
 #include <format>
 #include <optional>
+#include <system_error>
 
 namespace app {
 
@@ -22,6 +23,19 @@ bool sameSun(const std::array<float, 3>& a, const std::array<float, 3>& b) {
 }
 
 } // namespace
+
+std::optional<std::string> lotFileState(const std::filesystem::path& file) {
+    std::error_code error;
+    const auto size = std::filesystem::file_size(file, error);
+    if (error) {
+        return std::nullopt;
+    }
+    const auto time = std::filesystem::last_write_time(file, error);
+    if (error) {
+        return std::nullopt;
+    }
+    return std::format("{} {} {}", ts2::diag::utf8(file.filename()), size, time.time_since_epoch().count());
+}
 
 LotCasters::LotCasters(std::vector<Lot> lots) : lots_(std::move(lots)) {}
 
@@ -64,15 +78,44 @@ std::vector<ts2::scene::lotshadow::Caster> LotCasters::nearLot(std::uint32_t id,
     }
     const ts2::diag::Timer timer("lot shadow: neighbors' heights");
     const auto toSelf = self->place.rigidInverse();
+    for (const Lot* lot : lotsNear(*self)) {
+        if (auto grid = heightsOf(*lot, sun, pagodas); grid && grid->width > 0) {
+            out.push_back({std::move(grid), (toSelf * lot->place).m});
+        }
+    }
+    return out;
+}
+
+std::vector<const LotCasters::Lot*> LotCasters::lotsNear(const Lot& self) const {
+    std::vector<const Lot*> out;
     for (const Lot& lot : lots_) {
-        const float dx = std::max({0.0f, lot.x0 - self->x1, self->x0 - lot.x1});
-        const float dy = std::max({0.0f, lot.y0 - self->y1, self->y0 - lot.y1});
-        if (lot.id == id || !(dx <= kReach && dy <= kReach)) {
-            continue;
+        const float dx = std::max({0.0f, lot.x0 - self.x1, self.x0 - lot.x1});
+        const float dy = std::max({0.0f, lot.y0 - self.y1, self.y0 - lot.y1});
+        if (lot.id != self.id && dx <= kReach && dy <= kReach) {
+            out.push_back(&lot);
         }
-        if (auto grid = heightsOf(lot, sun, pagodas); grid && grid->width > 0) {
-            out.push_back({std::move(grid), (toSelf * lot.place).m});
+    }
+    return out;
+}
+
+void LotCasters::noteChanged(std::uint32_t id) {
+    const std::lock_guard lock(mutex_);
+    changed_.insert(id);
+}
+
+std::optional<std::string> LotCasters::nearFiles(std::uint32_t id) {
+    const auto self = std::find_if(lots_.begin(), lots_.end(), [&](const Lot& lot) { return lot.id == id; });
+    std::string out;
+    if (self == lots_.end()) {
+        return out;
+    }
+    const std::lock_guard lock(mutex_);
+    for (const Lot* lot : lotsNear(*self)) {
+        const auto file = lotFileState(lot->file);
+        if (!file || changed_.contains(lot->id)) {
+            return std::nullopt;
         }
+        out += *file + "\n";
     }
     return out;
 }

@@ -551,13 +551,22 @@ std::optional<Image> Assets::texture(const std::string& name) {
     return t ? t->decode(0) : std::nullopt;
 }
 
-std::optional<Image> Assets::textureAsStored(const std::string& name) {
+std::optional<Image> Assets::textureAsStored(const std::string& name, bool pixels) {
     const std::lock_guard lock(mutex_);
     auto t = TextureLevels::read(*this, name);
     if (!t) {
         return std::nullopt;
     }
     auto blocks = t->blockLevels();
+    if (!pixels && !blocks.empty()) {
+        Image stored{t->width(0), t->height(0)};
+        stored.blockFormat = t->format();
+        stored.blockLevels = std::move(blocks);
+        if (drawnFromBlocks(stored)) {
+            return stored;
+        }
+        blocks = std::move(stored.blockLevels);
+    }
     auto image = t->decode(0);
     if (image && !blocks.empty()) {
         image->blockFormat = t->format();

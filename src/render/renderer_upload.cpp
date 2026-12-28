@@ -135,6 +135,11 @@ SDL_GPUTexture* uploadTexture(SDL_GPUDevice* device, UploadPass& pass, const sce
         format != SDL_GPU_TEXTUREFORMAT_INVALID) {
         return uploadBlocks(device, pass, image, format);
     }
+    if (!complete(image)) {
+        scene::Image decoded;
+        const scene::Image& plain = withPixels(image, decoded);
+        return complete(plain) ? uploadTexture(device, pass, plain, mips, withMips) : nullptr;
+    }
     const bool own = mips && ownLevels(image);
     const Uint32 levels = mips ? static_cast<Uint32>(std::floor(std::log2(std::max(image.width, image.height)))) + 1 : 1;
     // Alpha-only images (texture format 3, the objects' shadows) keep one byte a texel, as the game
@@ -578,7 +583,7 @@ void SdlGpuRenderer::SceneGpu::uploadImages(Copy& c, const scene::Scene& scene) 
     }
     for (std::size_t i = 0; i < scene.images.size(); ++i) {
         const auto& image = scene.images[i];
-        textures.push_back(complete(image) ? c.texture(image, !lightMaps.contains(i)) : nullptr);
+        textures.push_back(uploadable(image) ? c.texture(image, !lightMaps.contains(i)) : nullptr);
     }
     white = c.texture({1, 1, {255, 255, 255, 255}});
 }

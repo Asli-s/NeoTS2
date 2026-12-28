@@ -152,7 +152,10 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
     const app::GameOptionsPanel::LotView lotViewOptions = lotUi_.gameOptions().lotView();
     for (HouseWorker& worker : houseWorkers_) {
         if (footprint && lotViewOptions.realHouses && !worker.assets && !worker.opening.valid()) {
-            worker.opening = std::async(std::launch::async, [install = install_] {
+            worker.opening = std::async(std::launch::async, [install = install_, first = &worker == houseWorkers_.data(), light = options_.user / "NeoTS2Cache" / "Houses"] {
+                if (first) {
+                    ts2::scene::trimHouseLight(light, kMostHouseLight);
+                }
                 ts2::diag::Timer timer("house: open assets");
                 return std::make_shared<ts2::scene::Assets>(install);
             });

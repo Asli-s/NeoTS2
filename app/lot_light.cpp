@@ -572,6 +572,8 @@ std::string savedLightingState(const ts2::content::Lighting& lighting, const ts2
 
 bool portalLighting() { return gPortals; }
 
+std::string lotLightOptionsText() { return std::format("{} {} {}", gSunShadow.load(), gPortals.load(), gLampsOn.load()); }
+
 void setLotLightOptions(const LotLightOptions& options) {
     gSunShadow = options.sunShadow;
     gPortals = options.portals;
@@ -722,6 +724,9 @@ std::shared_ptr<LotLightBase> lotLightChanged(ts2::scene::Assets& assets, const 
         base->fromNeighborhood = was.fromNeighborhood;
         base->standing = was.standing;
         base->pagodas = was.pagodas;
+        if (was.standing.casters) {
+            was.standing.casters->noteChanged(was.standing.id);
+        }
     }
     return base;
 }

@@ -391,6 +391,9 @@ SunTest LotSceneBuilder::sunTestOf(const content::LotObject& object) {
 // The Sims saved on the lot, each in what it wears: its parts from its character file, found by
 // the Sim's object GUID. They stand on their storey's floor.
 void LotSceneBuilder::placeSims() {
+    if (!b_.placeSims()) {
+        return;
+    }
     std::vector<const content::LotObject*> sims;
     for (const auto& object : lot_.objects) {
         if (object.type && object.type->kind == objt::kPersonKind) {

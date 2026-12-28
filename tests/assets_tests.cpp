@@ -245,6 +245,26 @@ void assetsKeepDxtLevelsAsStored() {
         CHECK(ts2::scene::drawnFromBlocks(scene.images[0]) && scene.images[1].blockLevels == levels);
         const auto raw = assets.textureAsStored("square_texture");
         CHECK(raw && raw->blockFormat == 0 && raw->blockLevels.empty());
+
+        const auto bare = assets.textureAsStored("dxt", false);
+        CHECK(bare && bare->width == 8 && bare->height == 8 && bare->rgba.empty() && bare->blockFormat == 4 && bare->blockLevels == levels);
+        const auto cutBare = assets.textureAsStored("short", false);
+        CHECK(cutBare && cutBare->rgba == cut->rgba && cutBare->blockLevels == cut->blockLevels);
+        const auto rawBare = assets.textureAsStored("square_texture", false);
+        CHECK(rawBare && rawBare->rgba == raw->rgba);
+
+        ts2::scene::SceneBuilder builder(assets);
+        builder.setKeepPixels(false);
+        builder.setDrawnImages({{"short", {16, 4}}});
+        const int drawn = builder.image("SHORT"), read = builder.image("dxt");
+        CHECK(drawn == 0 && read == 1 && builder.image("short") == drawn);
+        const auto& images = builder.scene().images;
+        CHECK(images.size() == 2 && images[0].width == 16 && images[0].height == 4 && images[0].rgba.empty() && images[0].blockLevels.empty());
+        CHECK(images[1].rgba.empty() && images[1].blockLevels == levels);
+        const auto* pixels = builder.imageWithPixels(read);
+        CHECK(pixels != nullptr && pixels->rgba == stored->rgba && pixels == builder.imageWithPixels(read));
+        CHECK(builder.imageWithPixels(drawn) != nullptr && builder.imageWithPixels(drawn)->rgba == cut->rgba && builder.imageWithPixels(7) == nullptr);
+        CHECK((builder.imageKeys() == std::vector<std::string>{"short", "dxt"}));
     }
     std::filesystem::remove_all(root);
 }
