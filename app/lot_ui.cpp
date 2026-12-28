@@ -28,10 +28,12 @@
 #include "ui/edge_upscale.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <climits>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <string>
 
 namespace app {
@@ -1801,13 +1803,20 @@ void LotUi::showCatalogs(LotLife& life) {
         halfWalls_ = ts2::content::loadHalfWalls(products_);
         // The script fences' prices are in their catalog texts, string 3N, none without a text index.
         const auto scripts = ts2::content::loadBuildScripts(products_);
-        const auto texts = scripts.fenceTextFile.empty() ? std::vector<std::string>{}
-                                                         : screen_.data().texts(ts2::hash::groupId(scripts.fenceTextFile), scripts.fenceTextTable);
+        std::map<ts2::content::CatalogTextTable, std::vector<std::string>> tables;
+        const auto textsOf = [&](const ts2::content::CatalogTextTable& table) -> const std::vector<std::string>& {
+            const auto [kept, isNew] = tables.try_emplace(table);
+            if (isNew && !table.file.empty()) {
+                kept->second = screen_.data().texts(ts2::hash::groupId(table.file), table.table);
+            }
+            return kept->second;
+        };
         std::vector<ts2::content::CatalogFence> scriptFences;
         for (const auto& f : scripts.fences) {
             ts2::content::CatalogFence fence;
             fence.guid = f.id;
             fence.listed = f.inCatalog;
+            const auto& texts = textsOf(f.texts);
             const auto at = static_cast<std::size_t>(f.textIndex) * 3;
             if (f.textIndex >= 0 && at + 2 < texts.size()) {
                 fence.price = static_cast<int>(std::strtol(texts[at].c_str(), nullptr, 10));
@@ -1828,6 +1837,7 @@ void LotUi::showCatalogs(LotLife& life) {
             }
             ts2::content::CatalogFence arch;
             arch.guid = a.id;
+            const auto& archTexts = textsOf(a.texts);
             const auto at = static_cast<std::size_t>(a.textIndex) * 3;
             if (a.textIndex >= 0 && at + 2 < archTexts.size()) {
                 arch.price = static_cast<int>(std::strtol(archTexts[at].c_str(), nullptr, 10));
@@ -1963,27 +1973,27 @@ void LotUi::loadWallTools() {
     constexpr std::uint32_t kPictureSide = 40;
     const auto scripts = ts2::content::loadBuildScripts(products_);
     auto& data = screen_.data();
-    if (!scripts.platformTextFile.empty()) {
-        const auto texts = data.texts(ts2::hash::groupId(scripts.platformTextFile), scripts.platformTextTable);
-        for (const auto& [product, platform] : scripts.platforms) {
-            const auto at = static_cast<std::size_t>(platform.textIndex) * 3;
-            if (platform.textIndex >= 0 && at < texts.size()) {
-                platformPrices_[product] = static_cast<std::int32_t>(std::strtol(texts[at].c_str(), nullptr, 10));
-            }
+    for (const auto& [product, platform] : scripts.platforms) {
+        if (const auto text = scriptedText(platform.texts.file, platform.texts.table, platform.textIndex, 0, 0, 0)) {
+            platformPrices_[product] = text->price;
         }
-        loadPlatformKinds(scripts);
     }
+    loadPlatformKinds(scripts);
     loadAwningKinds(scripts);
     loadRoofKinds(scripts);
     loadElevationTools(scripts);
     loadGroundPaints();
-    if (scripts.wallTextFile.empty()) {
-        return;
-    }
-    const std::uint32_t group = ts2::hash::groupId(scripts.wallTextFile);
-    const auto texts = data.texts(group, scripts.wallTextTable);
-    const auto tips = data.texts(group, kBuildingTips);
+    std::map<ts2::content::CatalogTextTable, std::array<std::vector<std::string>, 2>> tables;
     for (const auto& [id, style] : scripts.wallStyles) {
+        if (style.clones.empty() || style.texts.file.empty()) {
+            continue;
+        }
+        const auto [table, isNew] = tables.try_emplace(style.texts);
+        if (isNew) {
+            const std::uint32_t group = ts2::hash::groupId(style.texts.file);
+            table->second = {data.texts(group, style.texts.table), data.texts(group, kBuildingTips)};
+        }
+        const auto& [texts, tips] = table->second;
         for (std::size_t c = 0; c < style.clones.size(); ++c) {
             const auto& clone = style.clones[c];
             const auto at = static_cast<std::size_t>(clone.textIndex) * 3;
@@ -2014,10 +2024,6 @@ void LotUi::loadWallTools() {
 void LotUi::loadPlatformKinds(const ts2::content::BuildScripts& scripts) {
     constexpr std::uint32_t kMaxPictureSide = 512;
     using Kind = ts2::content::BuildScripts::Platform::Kind;
-    auto& data = screen_.data();
-    const std::uint32_t group = ts2::hash::groupId(scripts.platformTextFile);
-    const auto texts = data.texts(group, scripts.platformTextTable);
-    const auto tips = data.texts(group, kBuildingTips);
     ts2::content::CoveringColors pictures{coveringThumbnailsFile_};
     // Pools have a list of their own. In each list the square kinds come first and the diagonal ones
     // after, as the game's catalog shows them, each in key order.
@@ -2026,20 +2032,20 @@ void LotUi::loadPlatformKinds(const ts2::content::BuildScripts& scripts) {
     std::size_t pools = 0;
     for (const auto& [pool, variant] : {std::pair{false, 0}, {false, 1}, {true, 0}, {true, 1}}) {
         for (const auto& kind : scripts.platformCatalog) {
-            const auto at = static_cast<std::size_t>(kind.textIndex) * 3;
-            if (kind.variant != variant || (kind.kind == Kind::Pool) != pool || kind.textIndex < 0 || at + 2 >= texts.size()) {
+            if (kind.variant != variant || (kind.kind == Kind::Pool) != pool) {
                 continue;
             }
-            ScriptedItemText text{texts[at + 1], texts[at + 2], static_cast<std::int32_t>(std::strtol(texts[at].c_str(), nullptr, 10))};
-            if (kind.tip > 0 && static_cast<std::size_t>(kind.tip) <= tips.size()) {
-                text.description += "\n\n" + tips[static_cast<std::size_t>(kind.tip) - 1];
+            const auto& table = scripts.platforms.at(kind.product).texts;
+            auto text = scriptedText(table.file, table.table, kind.textIndex, kind.tip, 0, 0);
+            if (!text) {
+                continue;
             }
             if (const auto image = pictures.platformPicture(kind.key, kMaxPictureSide)) {
-                setItemPicture(text, *image);
+                setItemPicture(*text, *image);
             } else {
                 platformsToDraw_.insert(kind.key);
             }
-            platformKinds_.emplace_back(kind, std::move(text));
+            platformKinds_.emplace_back(kind, std::move(*text));
             pools += pool ? 1 : 0;
         }
     }
@@ -2089,7 +2095,7 @@ void LotUi::loadAwningKinds(const ts2::content::BuildScripts& scripts) {
     awningChosen_ = 0;
     ts2::content::CoveringColors pictures{coveringThumbnailsFile_};
     for (const auto& kind : scripts.awningKinds) {
-        auto text = scriptedText(scripts.awningTextFile, scripts.awningTextTable, kind.textIndex, kind.tip, 0, 0);
+        auto text = scriptedText(kind.texts.file, kind.texts.table, kind.textIndex, kind.tip, 0, 0);
         if (!text) {
             continue;
         }
@@ -2161,7 +2167,7 @@ void LotUi::loadRoofKinds(const ts2::content::BuildScripts& scripts) {
         if (!dormer && !ts2::scene::roofTypeFor(id, 1, 1)) {
             continue;
         }
-        if (auto text = scriptedText(scripts.roofTextFile, scripts.roofTextTable, kind.textIndex, kind.tip, kind.thumbnailGroup, kind.thumbnailInstance)) {
+        if (auto text = scriptedText(kind.texts.file, kind.texts.table, kind.textIndex, kind.tip, kind.thumbnailGroup, kind.thumbnailInstance)) {
             // The game draws the dormers' pictures itself and keeps them.
             if (const auto image = dormer ? pictures.dormerPicture(id, kMaxPictureSide) : std::nullopt) {
                 setItemPicture(*text, *image);
@@ -2550,7 +2556,7 @@ void LotUi::loadStaircases(ts2::sim::CodeSource& code) {
     ts2::content::CoveringColors pictures{coveringThumbnailsFile_};
     std::vector<std::pair<std::int32_t, std::uint32_t>> priced;
     for (const auto& [id, staircase] : scripts.staircases) {
-        if (!staircase.inCatalog || code.objectType(staircase.topStep) == nullptr) {
+        if (!staircase.inCatalog || code.objectType(staircase.topStep) == nullptr || staircases_.contains(staircase.topStep)) {
             continue;
         }
         const std::uint32_t group = ts2::hash::groupId(staircase.textFile);
@@ -2737,11 +2743,10 @@ void LotUi::loadRoofPatterns(const ts2::content::BuildScripts& scripts) {
         ts2::content::CatalogFence pattern;
         pattern.guid = id;
         pattern.listed = p.inCatalog;
-        const auto at = static_cast<std::size_t>(p.textIndex) * 3;
-        if (p.textIndex >= 0 && at + 2 < texts.size()) {
-            pattern.price = static_cast<int>(std::strtol(texts[at].c_str(), nullptr, 10));
-            pattern.name = texts[at + 1];
-            pattern.description = texts[at + 2];
+        if (auto text = scriptedText(p.texts.file, p.texts.table, p.textIndex, 0, 0, 0)) {
+            pattern.price = text->price;
+            pattern.name = std::move(text->name);
+            pattern.description = std::move(text->description);
         }
         fromScript.push_back(std::move(pattern));
     }
@@ -3077,8 +3082,9 @@ std::vector<ts2::content::RecolourChoice> LotUi::designedColours(const std::vect
     std::vector<ts2::content::RecolourChoice> out;
     for (std::size_t k = 0; k < designStrips_.size() && k < chosen.size(); ++k) {
         const auto& strip = designStrips_[k];
-        if (chosen[k] != strip.chosen && chosen[k] < strip.choices.size() && strip.chosen < strip.choices.size()) {
-            out.push_back(strip.choices[replaced ? strip.chosen : chosen[k]]);
+        if (chosen[k] != strip.chosen && chosen[k] < strip.choices.size()) {
+            const std::size_t at = replaced ? strip.chosen : chosen[k];
+            out.push_back(at < strip.choices.size() ? strip.choices[at] : strip.unlisted);
         }
     }
     return out;

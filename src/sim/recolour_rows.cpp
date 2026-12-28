@@ -156,12 +156,9 @@ void applyChosenRecolours(const content::Lot& lot, CodeSource& code, World& worl
     }
 }
 
-bool applyRecolour(CodeSource& code, SimObject& object, const content::RecolourCatalog& catalog, const std::string& model,
-                   const std::string& subset, const std::string& material) {
-    const content::RecolourMaterial* picked = catalog.find(model, subset, material);
-    if (picked == nullptr) {
-        return false;
-    }
+namespace {
+
+std::vector<std::string> materialRows(CodeSource& code, const SimObject& object) {
     std::vector<std::string> rows;
     for (std::size_t i = 0; i < kMaxRows; ++i) {
         auto row = code.dataName(object.group, kMaterialNames, i);
@@ -170,6 +167,18 @@ bool applyRecolour(CodeSource& code, SimObject& object, const content::RecolourC
         }
         rows.push_back(std::move(*row));
     }
+    return rows;
+}
+
+} // namespace
+
+bool applyRecolour(CodeSource& code, SimObject& object, const content::RecolourCatalog& catalog, const std::string& model,
+                   const std::string& subset, const std::string& material) {
+    const content::RecolourMaterial* picked = catalog.find(model, subset, material);
+    if (picked == nullptr) {
+        return false;
+    }
+    const auto rows = materialRows(code, object);
     for (const content::RecolourMaterial* m : catalog.family(picked->model, picked->family)) {
         const auto row = recolourRow(rows, m->model, m->subset, m->name);
         if (!row) {
@@ -185,6 +194,21 @@ bool applyRecolour(CodeSource& code, SimObject& object, const content::RecolourC
         object.materialNames[*row + 1] = m->name;
     }
     return true;
+}
+
+void clearRecolour(CodeSource& code, SimObject& object, const std::string& model, const std::string& subset) {
+    const auto rows = materialRows(code, object);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (!recolourRow(std::span(rows).subspan(i, 1), model, subset, {})) {
+            continue;
+        }
+        if (i + 1 < object.materialNames.size()) {
+            object.materialNames[i + 1].clear();
+        }
+        if (object.savedMaterialNames && i + 1 < object.savedMaterialNames->size()) {
+            (*object.savedMaterialNames)[i + 1].clear();
+        }
+    }
 }
 
 } // namespace ts2::sim

@@ -4761,6 +4761,49 @@ void designStripsComeFromTheMaterialsMesh() {
     CHECK(made.size() == 1 && made[0].choices.size() == 2 && made[0].choices[1].material == "lampshade_shade_blue");
 }
 
+void downloadedRecoloursOpenAPlainSubset() {
+    ts2::content::RecolourCatalog catalog;
+    catalog.add({"easel_cres", "easel_wood", "easel_wood_red", "a", 7, 0, false, 0x1234, "red.package"});
+    catalog.add({"easel_cres", "easel_wood", "easel_wood_blue", "b", 5, 0, true, 0x1234, "blue.package"});
+    catalog.add({"desk_cres", "Easel_Wood", "desk_wood", "c", 1, 0, true, 0x5678});
+    CHECK(catalog.customModels("EASEL_wood") == std::set<std::string>{"easel"});
+    CHECK(catalog.customModels("other").empty());
+    const std::vector<ts2::content::DesignSubset> easel{{"easel_wood", "", "easel", 0x1234, "easel_wood"}};
+    const auto strips = ts2::content::recolourStrips(catalog, easel);
+    CHECK(strips.size() == 1 && strips[0].choices.size() == 3 && strips[0].chosen == 0);
+    CHECK(strips.size() == 1 && strips[0].choices.size() == 3 && strips[0].choices[0].own && strips[0].choices[0].material == "easel_wood" &&
+          !strips[0].choices[1].own && strips[0].choices[1].material == "easel_wood_blue");
+    catalog.add({"easelwide_cres", "easel_wood", "easel_wood_green", "d", 9, 0, false, 0x4321, "blue.package"});
+    const std::vector<ts2::content::DesignSubset> shared{{"easel_wood", "", "easel", 0x1234, "easel_wood", {"easel", "easelwide"}}};
+    CHECK(ts2::content::subsetMaterials(catalog, shared[0]).size() == 3);
+    const auto all = ts2::content::recolourStrips(catalog, shared);
+    CHECK(all.size() == 1 && all[0].choices.size() == 4 && all[0].choices[3].model == "easelwide_cres");
+    catalog.removeCustom("red.package");
+    CHECK(!catalog.customModels("easel_wood").empty());
+    catalog.removeCustom("blue.package");
+    CHECK(catalog.customModels("easel_wood").empty());
+    CHECK(ts2::content::recolourStrips(catalog, easel).empty());
+}
+
+void clearedRecoloursLeaveOtherSubsetsAlone() {
+    MemoryCodeSource code;
+    code.addStrings(kObjectGroup, 0x88, {"lamp_shade_white_lit", "lamp_shade_white_unlit", "lamp_base_wood"});
+    SmallWorld w;
+    ts2::sim::SimObject& lamp = *w.world.find(3);
+    lamp.group = kObjectGroup;
+    lamp.materialNames = {"", "lamp_shade_red_lit", "lamp_shade_red_unlit", "lamp_base_metal"};
+    lamp.savedMaterialNames = lamp.materialNames;
+    ts2::sim::clearRecolour(code, lamp, "lamp_cres", "shade");
+    const std::vector<std::string> left{"", "", "", "lamp_base_metal"};
+    CHECK(lamp.materialNames == left && lamp.savedMaterialNames == left);
+
+    ts2::xobj::SavedObject loaded;
+    loaded.tail.emplace().materials.push_back({"lamp_cres", "shade", "lamp_shade_red_unlit"});
+    CHECK(ts2::sim::objectRecord(loaded, lamp, {}, nullptr).tail->materials.empty());
+    lamp.recolours.push_back({"lamp_cres", "base", "lamp_base_metal"});
+    CHECK(ts2::sim::objectRecord(loaded, lamp, {}, nullptr).tail->materials.size() == 1);
+}
+
 Instruction effectStopStart(std::uint8_t mode, std::int16_t name, std::uint8_t slot = 0xFF, std::uint8_t slotKind = 3, std::uint16_t flags = 0) {
     Instruction in = primitiveCall(0x0070, T, F);
     in.operands[0] = mode;
@@ -9482,6 +9525,8 @@ std::vector<Test> vmObjectTests() {
         {"A material sets its linked groups", aMaterialSetsItsLinkedGroups},
         {"Chosen recolours fill the material names", chosenRecoloursFillTheMaterialNames},
         {"Design strips come from the materials mesh", designStripsComeFromTheMaterialsMesh},
+        {"Downloaded recolours open a plain subset", downloadedRecoloursOpenAPlainSubset},
+        {"Cleared recolours leave other subsets alone", clearedRecoloursLeaveOtherSubsetsAlone},
         {"Play/Stop Sound Event names the sound and its source", soundEventNamesTheSoundAndItsSource},
         {"held objects come along with their holder", heldObjectsComeAlongWithTheirHolder},
         {"Effect Stop/Start asks for effects", effectStopStartAsksForEffects},

@@ -15,6 +15,13 @@
 
 namespace ts2::content {
 
+// Text index N has its price at string 3N, its name at 3N + 1 and its description at 3N + 2.
+struct CatalogTextTable {
+    std::string file;
+    std::uint32_t table = 0;
+    auto operator<=>(const CatalogTextTable&) const = default;
+};
+
 // A wall style from walls.txt: the kind of partition a wall segment is (the wall layer's type).
 struct WallStyle {
     bool thick = true;      // wallThickness standard (none: a flat plane, like a deck's skirt)
@@ -56,13 +63,15 @@ struct WallStyle {
         int tip = 0;
     };
     std::vector<CatalogClone> clones;
+    CatalogTextTable texts;
 };
 
 // A roof pattern from roofPatterns.txt: the textures of its top, underside, edge strip and trim strip.
 struct RoofPatternTextures {
     std::string top, under, edges, trim;
-    int textIndex = -1;     // its catalog text in the script's table, -1 for none
+    int textIndex = -1;     // -1 for none
     bool inCatalog = true;  // false with notInCatalog
+    CatalogTextTable texts;
 };
 
 // The build catalog's text scripts (TSData/Res/Catalog/Scripts): which material each floor and
@@ -84,23 +93,14 @@ struct BuildScripts {
     // pattern the game doesn't have, such as removed custom content, shows the default one.
     std::string defaultFloorPattern, defaultWallPattern;
     std::map<std::uint32_t, WallStyle> wallStyles;
-    // Where the wall styles' catalog texts are (catalogTextResource): the text file's name and its
-    // string table. Each catalog clone's text index N has its price at string 3N, its name at 3N + 1
-    // and its description at 3N + 2.
-    std::string wallTextFile;
-    std::uint32_t wallTextTable = 0;
     // Roof patterns by the id lots save. The base game's script holds pattern 0, the default manor
     // roof, which has no catalog entry.
     std::map<std::uint32_t, RoofPatternTextures> roofPatterns;
     // The roof pattern marked "default" (the manor roof). A roof whose pattern the game doesn't have,
     // such as removed custom content, shows it.
     std::optional<std::uint32_t> defaultRoofPattern;
-    // The string table of the roof patterns' catalog texts.
-    std::string roofPatternTextFile;
-    std::uint32_t roofPatternTextTable = 0;
-    // The Roof tool's kinds (roofs.txt), by id. Each has its catalog text index in roofTextFile's table
-    // roofTextTable, its building tip (counted from 1, 0 for none), its picture's UI image, the slope it
-    // is built with (none: the lot's, 0.5 at 45 degrees) and the floor of a mansard's flat top.
+    // The Roof tool's kinds (roofs.txt), by id. The tip counts from 1 (0 for none), and the slope is 0.5 at 45
+    // degrees (none: the lot's).
     struct RoofKind {
         int textIndex = -1;
         int tip = 0;
@@ -108,59 +108,53 @@ struct BuildScripts {
         std::optional<float> slope;
         std::string floorPattern;
         std::string model;  // a dormer's shape, shown at the mouse until it is placed
+        CatalogTextTable texts;
     };
     std::map<std::uint32_t, RoofKind> roofKinds;
     // Their ids in catalog order: as the scripts first name them, older products first.
     std::vector<std::uint32_t> roofKindOrder;
-    std::string roofTextFile;
-    std::uint32_t roofTextTable = 0;
     // The wall layer types of fence arches (fencearches.txt), which the game keeps out of its layer
     // of walls and fences.
     std::set<std::uint32_t> fenceArches;
     // Each fence arch's models, in the order the arches first appear: the middle of a section, the
     // ends hung on the east and west sides of a post, and the post. Its catalog text index (-1 for
-    // none) and whether the catalog may list it, its texts in archTextFile's table archTextTable.
+    // none) and whether the catalog may list it.
     struct FenceArch {
         std::uint32_t id = 0;
         std::string center, east, west, post;
         int textIndex = -1;
         bool inCatalog = true;
+        CatalogTextTable texts;
     };
     std::vector<FenceArch> arches;
-    std::string archTextFile;
-    std::uint32_t archTextTable = 0;
     const FenceArch* arch(std::uint32_t id) const;
     // Each awning of awnings.txt by its id: its models, in the order of AwningModel.
     std::map<std::int32_t, std::array<std::string, kAwningModels>> awnings;
-    // How the Awnings catalog lists each, in the file's order. Their texts are in awningTextFile's table
-    // awningTextTable, a price at string 3N as for walls, and the building tip counts from 1 (0 for none).
+    // In the file's order. The building tip counts from 1 (0 for none).
     struct AwningKind {
         std::int32_t id = 0;
         int textIndex = -1;
         int tip = 0;
         bool inCatalog = true;
+        CatalogTextTable texts;
     };
     std::vector<AwningKind> awningKinds;
-    std::string awningTextFile;
-    std::uint32_t awningTextTable = 0;
     // The fences of fences.txt, in the order they first appear: each one's id, its catalog text index
     // (-1 for none), whether the Fences catalog may list it (no notInCatalog) and its models (railModel,
-    // diagRailModel, postModel). Their texts are in fenceTextFile's table fenceTextTable, a price at
-    // string 3N as for walls.
+    // diagRailModel, postModel).
     struct ScriptFence {
         std::uint32_t id = 0;
         int textIndex = -1;
         bool inCatalog = true;
         std::string rail, diagonalRail, post;
+        CatalogTextTable texts;
     };
     std::vector<ScriptFence> fences;
-    std::string fenceTextFile;
-    std::uint32_t fenceTextTable = 0;
     // The floor pattern on top of each deck, foundation, pool and stage product (deckfoundations.txt),
     // by the product's id, which the lot's platform region grid holds under it. Lowercase.
     std::map<std::int32_t, std::string> platformFloors;
     // Each of those products: what it is, the wall style of its sides and the catalog text index of
-    // its square kind (its first clone), whose string 3N in the platform text table is its price.
+    // its square kind (its first clone), whose string 3N in its text table is its price.
     struct Platform {
         enum class Kind { Foundation, Deck, Pool, Stage };
         Kind kind = Kind::Foundation;
@@ -171,10 +165,9 @@ struct BuildScripts {
         static constexpr std::uint8_t kFloodFill = 1, kEdgeFill = 2, kCorners = 4;
         std::uint8_t supportLayout = 0;
         std::uint32_t supportObject = 0, supportObjectUpper = 0;
+        CatalogTextTable texts;
     };
     std::map<std::int32_t, Platform> platforms;
-    std::string platformTextFile;
-    std::uint32_t platformTextTable = 0;
     // A fireplace from fireplaces.txt: the object names of its pieces, the mantle or hearth a Sim
     // uses, the chimney above it on each storey, the chimney top over the roof (and its footprint
     // under a roof) and the piece on a foundation storey. Its catalog text index N has its price at
@@ -204,7 +197,7 @@ struct BuildScripts {
     // One kind of a deck, foundation, pool or stage product in the platform tool's catalog: variant 0
     // the square kind, 1 the diagonal one. Its key, which the game's cached catalog picture is filed
     // under, counts the kinds in load order. Its catalog text index N has its price at string 3N of
-    // the platform text table, its name at 3N + 1 and its description at 3N + 2 (-1 for none), and
+    // the product's text table, its name at 3N + 1 and its description at 3N + 2 (-1 for none), and
     // its building tip (counted from 1, 0 for none) ends the description. The kinds share the text of
     // a product that has only one, as a pool does.
     struct PlatformEntry {

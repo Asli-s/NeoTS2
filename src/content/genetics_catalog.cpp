@@ -1,11 +1,13 @@
 #include "content/genetics_catalog.hpp"
 
+#include "content/added_packages.hpp"
 #include "content/downloads.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/propset.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -51,31 +53,23 @@ GeneticsCatalog loadGeneticsCatalog(const std::vector<Product>& products) {
             list.push_back(std::move(colour));
         }
     };
-    std::set<fs::path> folders;
-    for (const auto& objects : objectLoadOrder(products)) {
-        const fs::path folder = objects.parent_path().parent_path() / "Catalog" / "Skins";
-        if (!folders.insert(folder).second) {
-            continue;
-        }
-        std::vector<fs::path> packages;
-        std::error_code ec;
-        for (fs::directory_iterator it(folder, ec), end; it != end; it.increment(ec)) {
-            if (it->path().extension() == ".package") {
-                packages.push_back(it->path());
-            }
-        }
-        std::sort(packages.begin(), packages.end());
-        for (const auto& path : packages) {
-            try {
-                dbpf::Package package{path};
-                for (const auto& e : package.entries()) {
-                    if (isColour(e.key.type)) {
-                        take(e.key.type, package.read(e));
-                    }
+    const auto packages = catalogPackages(products, "Skins");
+    const LastCopies last(packages, std::array{kSkinTone, kHairTone, kTextureOverlay});
+    for (std::size_t i = 0; i < packages.size(); ++i) {
+        try {
+            dbpf::Package package{packages[i]};
+            for (const auto& e : package.entries()) {
+                if (!isColour(e.key.type) || !last.isIn(i, packages[i], e.key)) {
+                    continue;
                 }
-            } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("genetics: a skin catalog that can't be read is left out: ") + ex.what());
+                try {
+                    take(e.key.type, package.read(e));
+                } catch (const std::exception& ex) {
+                    diag::warnOnce(std::string("genetics: a colour that can't be read is left out: ") + ex.what());
+                }
             }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("genetics: a skin catalog that can't be read is left out: ") + ex.what());
         }
     }
     ResourceIndex downloads;

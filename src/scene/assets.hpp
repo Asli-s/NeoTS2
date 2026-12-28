@@ -287,6 +287,13 @@ public:
         std::string subset, mesh, material;
     };
     [[nodiscard]] std::vector<DesignSubset> designSubsets(const std::string& model);
+    // Not in the original game: the other subsets that recolours may make recolourable. None for a mod's
+    // model, whose creator chose its subsets.
+    struct PlainSubset {
+        std::string subset, material;
+        bool changes = false;
+    };
+    [[nodiscard]] std::vector<PlainSubset> plainSubsets(const std::string& model);
     // The subsets of `model` whose material follows another's ("tsDesignModeSlaveSubsets"), by the
     // lowercase subset they follow. Each is lowercase, with the material the model draws on it.
     // Subsets the model doesn't draw are left out.
@@ -340,7 +347,7 @@ private:
     content::ResourceIndex objects_;   // objects packages
     content::ResourceIndex catalog_;   // Catalog/Patterns packages
     content::ResourceIndex skins_;     // Catalog/Skins packages, read on first use
-    std::vector<std::filesystem::path> skinFolders_;
+    std::vector<std::filesystem::path> skinPackages_;
     std::vector<std::filesystem::path> skinCatalog_;
     std::vector<std::uint32_t> skinCatalogProducts_;
     std::once_flag outfitCatalogOnce_;

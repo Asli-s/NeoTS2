@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <set>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -31,17 +32,21 @@ struct RecolourMaterial {
 struct RecolourChoice {
     std::string model, subset, material, family;
     std::filesystem::path custom;  // see RecolourMaterial::custom
+    bool own = false;
+    bool unlisted = false;
+    bool unsaved = false;
 };
 // A strip of colour choices for one subset (a recolourable part of the model), in resource order,
 // and the choice a new object starts with.
 struct RecolourStrip {
     std::string subset;
     std::vector<RecolourChoice> choices;
-    std::size_t chosen = 0;
+    std::size_t chosen = 0;  // the number of choices when what the object wears is none of them
+    RecolourChoice unlisted;
 };
 
-// The recolours of every product's material catalogs (Res/Catalog/Materials) and then of the
-// Downloads, each listed once for each catalog item it was made for, the first product read first.
+// The recolours of the install (Res/Catalog/Materials, the object and model packages and those mods
+// added) and then of the Downloads, each listed once for each catalog item it was made for, the first product read first.
 // Later products ship some colours again under another family, so the family doesn't tell them apart.
 class RecolourCatalog {
 public:
@@ -57,11 +62,14 @@ public:
     // Every material made for the catalog item `guid`, whatever its model. GUID 0 gives every
     // material, as in the game.
     [[nodiscard]] std::vector<const RecolourMaterial*> materialsOf(std::uint32_t guid) const;
+    // The models are in lowercase and without "_cres".
+    [[nodiscard]] const std::set<std::string>& customModels(const std::string& subset) const;
 
 private:
     std::vector<RecolourMaterial> materials_;
     std::unordered_map<std::string, std::vector<std::size_t>> byModel_;  // lowercase model
     std::unordered_map<std::uint32_t, std::vector<std::size_t>> byGuid_;
+    std::unordered_map<std::string, std::set<std::string>> customModels_;  // by lowercase subset
 };
 
 RecolourCatalog loadRecolourCatalog(const std::vector<Product>& products);
@@ -72,10 +80,17 @@ RecolourCatalog loadRecolourCatalog(const std::vector<Product>& products);
 struct DesignSubset {
     std::string subset, mesh, model;
     std::uint32_t guid = 0;
+    // Not in the original game: the material the model draws on a subset that only recolours in Downloads
+    // make recolourable.
+    std::string own;
+    std::vector<std::string> sources;
+    bool changes = false;
+    std::vector<std::string> unsaved;
 };
+std::vector<const RecolourMaterial*> subsetMaterials(const RecolourCatalog& catalog, const DesignSubset& subset);
 // The colour strips of an object's design subsets, one each in their order when it has recolours of
 // that subset. A strip lists each family once, in the order of its first material's instance, and
-// starts at the default family.
+// starts at the default family. A subset with a material of its own has that first and starts there.
 std::vector<RecolourStrip> recolourStrips(const RecolourCatalog& catalog, std::span<const DesignSubset> subsets);
 // A strip keeps the colour it starts at, so an object that wears a custom one isn't recoloured unasked.
 void leaveOutCustomColours(std::vector<RecolourStrip>& strips);

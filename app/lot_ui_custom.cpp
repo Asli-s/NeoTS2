@@ -215,11 +215,13 @@ void LotUi::unlistCustom(LotLife& life, const std::filesystem::path& file) {
             const auto end = strip.choices.begin() + static_cast<std::ptrdiff_t>(std::min(at, strip.choices.size()));
             return at - static_cast<std::size_t>(std::count_if(strip.choices.begin(), end, isGone));
         };
+        const std::size_t before = strip.choices.size();
         const std::size_t picked = shift(chosen[k]), worn = shift(strip.chosen);
+        const bool pickedNone = chosen[k] >= before, wornNone = strip.chosen >= before;
         std::erase_if(strip.choices, isGone);
-        const std::size_t last = strip.choices.empty() ? 0 : strip.choices.size() - 1;
-        strip.chosen = std::min(worn, last);
-        chosenStrips_.push_back(std::min(picked, last));
+        const std::size_t none = strip.choices.size(), last = none == 0 ? 0 : none - 1;
+        strip.chosen = wornNone ? none : std::min(worn, last);
+        chosenStrips_.push_back(pickedNone ? none : std::min(picked, last));
     }
     if (collections_) {
         relistCollections(life, buyPanel_.openCollection());

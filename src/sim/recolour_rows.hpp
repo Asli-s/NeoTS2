@@ -30,6 +30,11 @@ void applyChosenRecolours(const content::Lot& lot, CodeSource& code, World& worl
 bool applyRecolour(CodeSource& code, SimObject& object, const content::RecolourCatalog& catalog, const std::string& model,
                    const std::string& subset, const std::string& material);
 
+void clearRecolour(CodeSource& code, SimObject& object, const std::string& model, const std::string& subset);
+
+// Empty when `material` has too few parts in its name.
+std::string linkedMaterial(const std::string& material, const std::string& group);
+
 // Puts material `change` on its mesh group of `object` (an empty group: the whole model). The
 // group's linked groups (a lamp's frame to its shade) take the same material under their own group
 // name. Unless `always`, a linked group showing a "NULL" material is left as it is. Change Material

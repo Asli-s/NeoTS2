@@ -403,8 +403,9 @@ std::vector<std::uint8_t> Package::read(const IndexEntry& entry) {
     std::vector<std::uint8_t> bytes = readRaw(entry);
     if (entry.compressed && qfs::isCompressed(bytes)) {
         std::vector<std::uint8_t> decompressed = qfs::decompress(bytes);
-        if (decompressed.size() != entry.uncompressedSize) {
-            fail("decompressed size differs from the compression directory");
+        // Some mods, such as the Color Enable Package, list more than their resources have.
+        if (decompressed.size() > entry.uncompressedSize) {
+            fail("decompressed size is larger than the compression directory's");
         }
         return decompressed;
     }

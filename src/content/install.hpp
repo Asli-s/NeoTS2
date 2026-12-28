@@ -14,9 +14,20 @@ struct Product {
     int releaseOrder = 0;
     std::vector<std::filesystem::path> objectPackages;
     std::vector<std::filesystem::path> objectBundles;  // catalog bundles that hold objects
+    // Packages below TSData/Res/Catalog that the game doesn't ship, such as the Color Enable Package. The game
+    // reads every package there at any depth.
+    std::vector<std::filesystem::path> addedPackages;
 };
 
 std::vector<Product> findProducts(const std::filesystem::path& installRoot);
+
+bool isAddedPackage(const std::filesystem::path& path);
+
+// For two packages of one folder. Files and folders alike go in the order Windows lists them.
+bool opensBefore(const std::filesystem::path& a, const std::filesystem::path& b);
+
+// Those without a number come first.
+std::vector<Product> openingOrder(std::vector<Product> products);
 
 // Treats every objects.package as a cumulative snapshot, so a larger one is newer. Snapshots load smallest-first, ties in release
 // order, then the stuff packs' own SPObjects.package files. Catalog bundles with objects load last, as their resources win

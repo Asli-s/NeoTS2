@@ -1,5 +1,6 @@
 #include "scene/catalog_bins.hpp"
 
+#include "content/added_packages.hpp"
 #include "content/downloads.hpp"
 #include "content/household_wardrobes.hpp"
 #include "content/resource_index.hpp"
@@ -10,9 +11,12 @@
 #include "scene/game_sort.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <functional>
+#include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <system_error>
 #include <tuple>
@@ -144,21 +148,37 @@ std::optional<CatalogBinEntry> binaryIndexEntry(const std::map<std::string, std:
 
 namespace {
 
+using Places = std::vector<content::ResourceIndex*>;
+
+std::optional<std::vector<std::uint8_t>> readFrom(const Places& places, const dbpf::ResourceKey& key) {
+    for (auto* index : places) {
+        if (const auto* found = index->find(key)) {
+            return index->read(*found);
+        }
+    }
+    return std::nullopt;
+}
+
+std::vector<scenegraph::Link> linksOf(const Places& places, const dbpf::ResourceKey& key) {
+    const auto list = readFrom(places, {reflist::kType, key.group, key.instance, key.instanceHigh});
+    return list ? reflist::parse(*list) : std::vector<scenegraph::Link>{};
+}
+
 // A collection names its name list by a place in its reference list. Empty when the list can't be read.
-std::string collectionName(content::ResourceIndex& index, const dbpf::ResourceKey& key, const std::map<std::string, std::string>& p) try {
-    const auto* refs = index.find({reflist::kType, key.group, key.instance, key.instanceHigh});
-    if (refs == nullptr || !p.contains("stringsetidx")) {
+std::string collectionName(const Places& places, const dbpf::ResourceKey& key, const std::map<std::string, std::string>& p) try {
+    if (!p.contains("stringsetidx")) {
         return {};
     }
-    const auto links = reflist::parse(index.read(*refs));
+    const auto links = linksOf(places, key);
     const std::uint32_t at = propset::number(p, "stringsetidx");
-    const auto* list = at < links.size() && links[at].type == kNameList
-                           ? index.find({links[at].type, links[at].group, links[at].instance, links[at].instanceHigh})
-                           : nullptr;
-    if (list == nullptr) {
+    if (at >= links.size() || links[at].type != kNameList) {
         return {};
     }
-    const auto table = str::parse(index.read(*list));
+    const auto list = readFrom(places, {links[at].type, links[at].group, links[at].instance, links[at].instanceHigh});
+    if (!list) {
+        return {};
+    }
+    const auto table = str::parse(*list);
     const auto texts = table.forLanguage(1);
     return texts.empty() ? std::string() : texts[0]->value;
 } catch (const std::exception& ex) {
@@ -176,6 +196,9 @@ void readBins(content::ResourceIndex& index, const Places& places, CatalogBins& 
         }
         const auto& key = r.entry.key;
         if (key.type != kCollection && key.type != kBinaryIndex && key.type != kAgeData && key.type != kNameList) {
+            continue;
+        }
+        if (!taken(key)) {
             continue;
         }
         try {
@@ -215,12 +238,14 @@ void readBins(content::ResourceIndex& index, const Places& places, CatalogBins& 
                                             collectionKind(type != p.end() ? type->second : std::string()),
                                             propset::number(p, "flags"),
                                             sortIndexOf(p),
-                                            collectionName(index, r.entry.key, p)});
+                                            collectionName(places, r.entry.key, p)});
                 continue;
             }
-            const auto* refs = index.find({reflist::kType, key.group, key.instance, key.instanceHigh});
-            const auto links = refs != nullptr ? reflist::parse(index.read(*refs)) : std::vector<scenegraph::Link>{};
-            if (auto entry = binaryIndexEntry(p, links)) {
+            const auto links = linksOf(places, key);
+            // The game's own packages are not indexed under the group of their file name.
+            const auto& package = index.packagePath(r.package);
+            const std::uint32_t packageGroup = downloaded ? content::packageNameGroup(package) : content::addedPackageGroup(package).value_or(0xFFFFFFFF);
+            if (auto entry = binaryIndexEntry(p, links, packageGroup)) {
                 entries.push_back(std::move(*entry));
             }
         } catch (const std::exception& ex) {
@@ -246,7 +271,7 @@ CatalogBins readCatalogBins(const std::vector<std::filesystem::path>& packages, 
         const auto place = static_cast<std::size_t>(std::find(overriding.begin(), overriding.end(), path) - overriding.begin());
         content::ResourceIndex index;
         try {
-            index.addPackage(path);
+            index.addPackage(path, content::addedPackageGroup(path));
         } catch (const std::exception& ex) {
             diag::warnOnce(std::string("catalog bins: a package that can't be read is left out: ") + ex.what());
             continue;

@@ -1,5 +1,6 @@
 #include "scene/sims.hpp"
 
+#include "content/added_packages.hpp"
 #include "content/downloads.hpp"
 #include "content/animation_lists.hpp"
 #include "diag/log.hpp"
@@ -667,7 +668,7 @@ BabyCatalog readBabyCatalog(const std::vector<std::filesystem::path>& skinPackag
     content::ResourceIndex index;
     for (const auto& path : skinPackages) {
         try {
-            index.addPackage(path);
+            index.addPackage(path, content::addedPackageGroup(path));
         } catch (const std::exception& ex) {
             diag::warnOnce(std::string("skins: a package that can't be read is left out: ") + ex.what());
         }

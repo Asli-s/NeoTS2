@@ -32,6 +32,7 @@ namespace {
 // far above real mod collections, which reach about 20,000 packages and 8 folders deep.
 constexpr int kMostFolderDepth = 32;
 constexpr std::size_t kMostPackages = 500000;
+constexpr std::size_t kMostTexts = 20000;
 // A saved index holds about 32 bytes per resource. A larger file is not read.
 constexpr std::uintmax_t kMostIndexBytes = 1u << 30;
 constexpr unsigned kMostReadingThreads = 8;
@@ -40,6 +41,11 @@ constexpr unsigned kMostReadingThreads = 8;
 std::vector<fs::path>& written() {
     static std::vector<fs::path> packages;
     return packages;
+}
+
+std::vector<fs::path>& chosenTexts() {
+    static std::vector<fs::path> texts;
+    return texts;
 }
 
 std::vector<IndexedPackage>& chosen() {
@@ -92,17 +98,17 @@ void chooseWith(std::function<void()> read) {
 }
 
 // `reader` was made before the packages were read, so what changes from then on is kept.
-void choose(std::vector<IndexedPackage> packages, std::shared_ptr<const dbpf::PackageReader> reader) {
+void choose(std::vector<IndexedPackage> packages, std::vector<fs::path> texts, std::shared_ptr<const dbpf::PackageReader> reader) {
     if (packages.empty()) {
         reader.reset();
     }
     const std::lock_guard lock(sharedLock());
     chosen() = std::move(packages);
+    chosenTexts() = std::move(texts);
     sharedPackages().reset();
     chosenReader() = std::move(reader);
 }
 
-// Only ASCII letters are folded. How the game orders other letters is not known yet.
 std::string folded(const fs::path& name) {
     const std::u8string text = name.u8string();
     std::string out(text.begin(), text.end());
@@ -114,7 +120,12 @@ std::string folded(const fs::path& name) {
     return out;
 }
 
-void walk(const fs::path& folder, int depth, std::vector<IndexedPackage>& out) {
+struct Found {
+    std::vector<IndexedPackage> packages;
+    std::vector<fs::path> texts;
+};
+
+void walk(const fs::path& folder, int depth, bool inDownloads, Found& found) {
     if (depth > kMostFolderDepth) {
         diag::warnOnce("downloads: folders nested more than 32 deep are left out");
         return;
@@ -144,19 +155,23 @@ void walk(const fs::path& folder, int depth, std::vector<IndexedPackage>& out) {
             // The game's scan skips these names at any depth.
             const bool skipped = item.name == "thumbnails" || item.name == "characters" || item.name == "lots" || item.name == "lotcatalog";
             if (!skipped && extension != ".files" && extension != ".sgfiles") {
-                walk(files::plainPath(item.entry.path()), depth + 1, out);
+                walk(files::plainPath(item.entry.path()), depth + 1, inDownloads || (depth == 0 && item.name == "downloads"), found);
             }
-        } else if (folded(item.entry.path().extension()) == ".package") {
-            if (out.size() >= kMostPackages) {
+        } else if (const std::string extension = folded(item.entry.path().extension()); inDownloads && (extension == ".txt" || extension == ".nlo")) {
+            if (found.texts.size() < kMostTexts) {
+                found.texts.push_back(files::plainPath(item.entry.path()));
+            }
+        } else if (extension == ".package") {
+            if (found.packages.size() >= kMostPackages) {
                 diag::warnOnce("downloads: packages past the first 500,000 are left out");
                 return;
             }
-            IndexedPackage found;
-            found.path = files::plainPath(item.entry.path());
+            IndexedPackage package;
+            package.path = files::plainPath(item.entry.path());
             std::error_code statError;
-            found.size = item.entry.file_size(statError);
-            found.modified = statError ? 0 : static_cast<std::int64_t>(item.entry.last_write_time(statError).time_since_epoch().count());
-            out.push_back(std::move(found));
+            package.size = item.entry.file_size(statError);
+            package.modified = statError ? 0 : static_cast<std::int64_t>(item.entry.last_write_time(statError).time_since_epoch().count());
+            found.packages.push_back(std::move(package));
         }
     }
 }
@@ -239,11 +254,11 @@ void saveIndex(const fs::path& file, const std::vector<IndexedPackage>& packages
 } // namespace
 
 std::vector<fs::path> downloadPackages(const fs::path& saveFolder) {
-    std::vector<IndexedPackage> found;
-    walk(saveFolder, 0, found);
+    Found found;
+    walk(saveFolder, 0, false, found);
     std::vector<fs::path> paths;
-    paths.reserve(found.size());
-    for (IndexedPackage& p : found) {
+    paths.reserve(found.packages.size());
+    for (IndexedPackage& p : found.packages) {
         paths.push_back(std::move(p.path));
     }
     return paths;
@@ -267,14 +282,15 @@ void readPackages(const std::vector<fs::path>& packages) {
         toRead.push_back(&list[i]);
     }
     readAll(toRead);
-    choose(std::move(list), std::move(reader));
+    choose(std::move(list), {}, std::move(reader));
 }
 
 void readFolder(const fs::path& saveFolder, const fs::path& indexFile) {
     const auto start = std::chrono::steady_clock::now();
     auto reader = std::make_shared<const dbpf::PackageReader>();
-    std::vector<IndexedPackage> list;
-    walk(saveFolder, 0, list);
+    Found found;
+    walk(saveFolder, 0, false, found);
+    std::vector<IndexedPackage>& list = found.packages;
 
     std::vector<IndexedPackage> saved;
     if (!list.empty() && !indexFile.empty()) {
@@ -309,7 +325,7 @@ void readFolder(const fs::path& saveFolder, const fs::path& indexFile) {
         diag::info("downloads: " + std::to_string(list.size()) + " packages, " + std::to_string(leftOut) + " left out, " + std::to_string(resources) + " resources, " +
                    std::to_string(toRead.size()) + " read anew, in " + std::to_string(took) + " ms");
     }
-    choose(std::move(list), std::move(reader));
+    choose(std::move(list), std::move(found.texts), std::move(reader));
 }
 
 } // namespace
@@ -430,6 +446,11 @@ std::shared_ptr<const ResourceIndex::SharedPackages> madeShared() {
 }
 
 } // namespace
+
+std::vector<fs::path> downloadTexts() {
+    const std::lock_guard lock(sharedLock());
+    return chosenTexts();
+}
 
 std::vector<fs::path> downloadsWith(std::uint32_t type) {
     std::shared_ptr<const ResourceIndex::SharedPackages> packages;

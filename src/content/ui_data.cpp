@@ -1,8 +1,9 @@
 #include "content/ui_data.hpp"
 
+#include "content/added_packages.hpp"
 #include "content/downloads.hpp"
-
 #include "content/install.hpp"
+#include "diag/log.hpp"
 #include "formats/hash.hpp"
 #include "formats/image.hpp"
 #include "formats/resource_types.hpp"
@@ -91,7 +92,8 @@ UiData::UiData(const fs::path& install) {
     // of every product. Products without that language's folder add nothing.
     std::set<fs::path> seen;
     const std::string_view language = paths::languageName(str::textLanguage());
-    for (const auto& product : findProducts(install)) {
+    const auto products = findProducts(install);
+    for (const auto& product : products) {
         for (const auto& objects : product.objectPackages) {
             const auto res = resFolder(objects);
             if (!language.empty() && res && seen.insert(*res).second) {
@@ -102,6 +104,7 @@ UiData::UiData(const fs::path& install) {
             }
         }
     }
+    addAddedPackages(index_, products);
     addDownloads(index_);
 }
 
@@ -147,18 +150,26 @@ std::vector<std::uint8_t> UiData::bytes(std::uint32_t type, std::uint32_t group,
     return r ? index_.read(*r) : std::vector<std::uint8_t>{};
 }
 
+const str::StringTable& UiData::table(const ResourceIndex::Resource& resource) {
+    const dbpf::ResourceKey& at = resource.entry.key;
+    const auto [known, isNew] = tables_.try_emplace(static_cast<std::uint64_t>(at.group) << 32 | at.instance);
+    if (isNew) {
+        try {
+            known->second = str::parse(index_.read(resource));
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("texts: a string table can't be read: ") + ex.what());
+        }
+    }
+    return known->second;
+}
+
 std::vector<std::string> UiData::texts(std::uint32_t group, std::uint32_t instance, std::uint8_t language) {
     const auto* r = index_.find({types::kStringTable, group, instance, 0});
     if (!r) {
         return {};
     }
-    const std::uint64_t key = static_cast<std::uint64_t>(group) << 32 | instance;
-    auto known = tables_.find(key);
-    if (known == tables_.end()) {
-        known = tables_.emplace(key, str::parse(index_.read(*r))).first;
-    }
     std::vector<std::string> out;
-    for (const str::Entry* e : known->second.inLanguage(language)) {
+    for (const str::Entry* e : table(*r).inLanguage(language)) {
         out.push_back(str::asUtf8(e->value));
     }
     return out;
@@ -169,13 +180,8 @@ std::vector<std::vector<std::string>> UiData::languageTexts(std::uint32_t group,
     if (!r) {
         return {};
     }
-    const std::uint64_t key = static_cast<std::uint64_t>(group) << 32 | instance;
-    auto known = tables_.find(key);
-    if (known == tables_.end()) {
-        known = tables_.emplace(key, str::parse(index_.read(*r))).first;
-    }
     std::vector<std::vector<std::string>> out;
-    for (const auto& e : known->second.entries) {
+    for (const auto& e : table(*r).entries) {
         // Language 0 is no language the game names, so it has no list.
         if (e.language == 0) {
             continue;
@@ -194,16 +200,11 @@ std::string UiData::text(std::uint32_t group, std::uint32_t value, std::uint8_t 
     if (!r || n == 0) {
         return {};
     }
-    // A script's captions mostly come from a few tables: each is read once.
-    const std::uint64_t key = static_cast<std::uint64_t>(group) << 32 | (value >> 16);
-    auto known = tables_.find(key);
-    if (known == tables_.end()) {
-        known = tables_.emplace(key, str::parse(index_.read(*r))).first;
-    }
+    const str::StringTable& texts = table(*r);
     // Found in place, as captions are asked for every frame.
     const auto nth = [&](std::uint8_t wanted) -> const str::Entry* {
         std::uint32_t seen = 0;
-        for (const auto& e : known->second.entries) {
+        for (const auto& e : texts.entries) {
             if (e.language == wanted && ++seen == n) {
                 return &e;
             }

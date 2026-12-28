@@ -33,7 +33,7 @@ void SwatchStrip::set(const Choices* choices) {
     } else {
         choices_.reset();
     }
-    page_ = choices_ && !cells_.empty() ? static_cast<int>(choices_->chosen / cells_.size()) : 0;
+    page_ = choices_ && !cells_.empty() ? static_cast<int>((choices_->chosen < count() ? choices_->chosen : 0) / cells_.size()) : 0;
     show();
 }
 

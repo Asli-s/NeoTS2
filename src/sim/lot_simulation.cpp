@@ -17,6 +17,7 @@
 #include "sim/lot_class.hpp"
 #include "sim/object_model.hpp"
 
+#include "content/added_packages.hpp"
 #include "content/build_scripts.hpp"
 #include "content/genetics_catalog.hpp"
 #include "content/household_wardrobes.hpp"
@@ -100,6 +101,7 @@ content::ResourceIndex loadCode(const std::filesystem::path& install, const std:
     for (const auto& path : content::gameObjectPackages(products)) {
         index.addPackage(path);
     }
+    content::addAddedPackages(index, products);
     content::addDownloads(index);
     content::addCharacters(index, neighborhood);
     return index;
@@ -284,7 +286,7 @@ std::function<bool(std::size_t)> definitionPackages(const content::ResourceIndex
     for (std::size_t i = 0; i < listed.size(); ++i) {
         const std::filesystem::path& path = index.packagePath(i);
         if (inInstall(path)) {
-            if (paths::foldedName(path.filename()) == "objects.package") {
+            if (paths::foldedName(path.filename()) == "objects.package" && paths::foldedName(path.parent_path().filename()) == "objects") {
                 newestSnapshot = i;
             } else {
                 listed[i] = true;

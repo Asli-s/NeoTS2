@@ -529,11 +529,9 @@ xobj::SavedObject objectRecord(const xobj::SavedObject& loaded, const SimObject&
         tail.arrays = object.arrays;
         tail.shorts = object.arrayIterators;
         tail.strings = object.savedMaterialNames ? *object.savedMaterialNames : object.materialNames;
-        if (!object.recolours.empty()) {
-            tail.materials.clear();
-            for (const ChosenRecolour& r : object.recolours) {
-                tail.materials.push_back({r.model, r.subset, r.material});
-            }
+        tail.materials.clear();
+        for (const ChosenRecolour& r : object.recolours) {
+            tail.materials.push_back({r.model, r.subset, r.material});
         }
         tail.timers.clear();
         for (const ObjectTimer& t : object.timers) {

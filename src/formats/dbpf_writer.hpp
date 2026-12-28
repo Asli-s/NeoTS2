@@ -77,7 +77,7 @@ void removeResources(PackageImage& package, const Drop& drop) {
 
 // Reads a whole package file into an image that writes back to the same resources. Throws when the
 // package is broken: an unreadable index, a resource outside the file, two with one key, or a
-// compressed resource that does not unpack to its listed size.
+// compressed resource that is damaged or unpacks to more than its listed size.
 PackageImage readImage(std::span<const std::uint8_t> file);
 
 // Writes the image. Throws when it can't make a valid package (two resources with one key, the

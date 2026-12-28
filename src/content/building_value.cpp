@@ -1,9 +1,12 @@
 #include "content/building_value.hpp"
 
+#include "content/added_packages.hpp"
 #include "content/covering_catalog.hpp"
+#include "content/downloads.hpp"
 #include "content/resource_index.hpp"
 #include "content/ui_data.hpp"
 #include "content/wall_manager.hpp"
+#include "diag/log.hpp"
 #include "formats/hash.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/str.hpp"
@@ -12,7 +15,9 @@
 #include <charconv>
 #include <cstdlib>
 #include <limits>
+#include <map>
 #include <optional>
+#include <set>
 #include <system_error>
 #include <tuple>
 #include <unordered_map>
@@ -255,43 +260,68 @@ BuildingPrices loadBuildingPrices(const std::filesystem::path& install, const st
     const auto railing = scripts.toolProxies.find(kStairRailingTool);
     const BuildScripts::ToolProxy noRailing;
     const BuildScripts::ToolProxy& railingText = railing != scripts.toolProxies.end() ? railing->second : noRailing;
-    // Only the text packages the scripts name are opened.
+    std::set<std::uint32_t> groups;
+    const auto addGroup = [&](const std::string& file) {
+        if (!file.empty()) {
+            groups.insert(hash::groupId(file));
+        }
+    };
+    for (const auto& [product, platform] : scripts.platforms) {
+        addGroup(platform.texts.file);
+    }
+    addGroup(railingText.textFile);
+    for (const auto& [id, style] : scripts.wallStyles) {
+        addGroup(style.texts.file);
+    }
+    for (const auto& fence : scripts.fences) {
+        addGroup(fence.texts.file);
+    }
     ResourceIndex index;
     for (const auto& package : uiPackages(install)) {
-        for (const std::string* file : {&scripts.wallTextFile, &scripts.fenceTextFile, &scripts.platformTextFile, &railingText.textFile}) {
-            if (package.localGroup && !file->empty() && *package.localGroup == hash::groupId(*file)) {
-                index.addPackage(package.path, package.localGroup);
-                break;
-            }
+        if (package.localGroup && groups.contains(*package.localGroup)) {
+            index.addPackage(package.path, package.localGroup);
         }
     }
+    addAddedPackages(index, products);
+    addDownloads(index);
     const auto table = [&](const std::string& file, std::uint32_t instance) {
         std::vector<std::string> texts;
         const auto* found = file.empty() ? nullptr : index.find({types::kStringTable, hash::groupId(file), instance, 0});
-        if (found != nullptr) {
+        if (found == nullptr) {
+            return texts;
+        }
+        try {
             const auto strings = str::parse(index.read(*found));
             for (const str::Entry* e : strings.inLanguage(str::textLanguage())) {
                 texts.push_back(e->value);
             }
+        } catch (const std::exception& ex) {
+            diag::warnOnce("prices: the texts of " + file + " can't be read: " + ex.what());
         }
         return texts;
     };
     out.stairRailing = priceAt(table(railingText.textFile, railingText.textTable), railingText.textIndex).value_or(0);
-    const auto walls = table(scripts.wallTextFile, scripts.wallTextTable);
+    std::map<CatalogTextTable, std::vector<std::string>> tables;
+    const auto textsOf = [&](const CatalogTextTable& texts) -> const std::vector<std::string>& {
+        const auto [kept, isNew] = tables.try_emplace(texts);
+        if (isNew) {
+            kept->second = table(texts.file, texts.table);
+        }
+        return kept->second;
+    };
     for (const auto& [id, style] : scripts.wallStyles) {
         // The first of a style's catalog entries gives its price.
         for (const auto& clone : style.clones) {
-            if (const auto price = priceAt(walls, clone.textIndex)) {
+            if (const auto price = priceAt(textsOf(style.texts), clone.textIndex)) {
                 out.wallStyles.emplace(id, *price);
             }
         }
     }
-    const auto fenceTexts = table(scripts.fenceTextFile, scripts.fenceTextTable);
     std::vector<CatalogFence> scriptFences;
     for (const auto& f : scripts.fences) {
         CatalogFence fence;
         fence.guid = f.id;
-        fence.price = priceAt(fenceTexts, f.textIndex).value_or(0);
+        fence.price = priceAt(textsOf(f.texts), f.textIndex).value_or(0);
         fence.listed = f.inCatalog;
         scriptFences.push_back(std::move(fence));
     }
@@ -300,9 +330,8 @@ BuildingPrices loadBuildingPrices(const std::filesystem::path& install, const st
             out.wallStyles.emplace(f.guid, f.price);
         }
     }
-    const auto platforms = table(scripts.platformTextFile, scripts.platformTextTable);
     for (const auto& [product, platform] : scripts.platforms) {
-        if (const auto price = priceAt(platforms, platform.textIndex)) {
+        if (const auto price = priceAt(textsOf(platform.texts), platform.textIndex)) {
             out.platforms.emplace(product, *price);
         }
     }

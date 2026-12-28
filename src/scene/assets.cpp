@@ -1,5 +1,6 @@
 #include "scene/assets.hpp"
 
+#include "content/added_packages.hpp"
 #include "content/downloads.hpp"
 #include "content/install.hpp"
 #include "content/material_scripts.hpp"
@@ -110,6 +111,13 @@ Assets::Assets(const fs::path& install) : id_(nextAssetsId()), scripts_(content:
             overridePackages_.insert(objects_.packageCount() - 1);
         }
     }
+    // The game opens the models' folders after the catalog's, so an added package overrides the objects
+    // packages but not the models'.
+    content::addAddedPackages(models_, products);
+    skinPackages_ = content::catalogPackages(products, "Skins");
+    for (const auto& package : content::addedPackages(products)) {
+        readMaterialNames(package);
+    }
     for (const auto& objects : content::objectLoadOrder(products)) {
         objects_.addPackage(objects);
         const fs::path res = objects.parent_path().parent_path();
@@ -136,6 +144,8 @@ Assets::Assets(const fs::path& install) : id_(nextAssetsId()), scripts_(content:
     for (const auto& package : ofLanguage) {
         readMaterialNames(package);
     }
+    content::addAddedPackages(objects_, products);
+    content::addInstallPackages(catalog_, content::catalogPackages(products, "Patterns"));
     addDownloads();
     readCatalog();
 }
@@ -320,28 +330,13 @@ void Assets::useCharacterGroup(std::uint32_t group) {
 }
 
 std::vector<fs::path> Assets::skinPackages() const {
-    const std::lock_guard lock(mutex_);
-    std::vector<fs::path> all;
-    for (const auto& folder : skinFolders_) {
-        std::error_code ec;
-        std::vector<fs::path> packages;
-        for (fs::directory_iterator it(folder, ec), end; it != end; it.increment(ec)) {
-            if (it->path().extension() == ".package") {
-                packages.push_back(it->path());
-            }
-        }
-        std::sort(packages.begin(), packages.end());
-        all.insert(all.end(), packages.begin(), packages.end());
-    }
-    return all;
+    return skinPackages_;
 }
 
 void Assets::readSkins() {
     if (!skinsRead_) {
         skinsRead_ = true;
-        for (const auto& p : skinPackages()) {
-            skins_.addPackage(p);
-        }
+        content::addInstallPackages(skins_, skinPackages_);
         content::addDownloads(skins_);
     }
 }
@@ -1188,6 +1183,42 @@ std::vector<Assets::DesignSubset> Assets::designSubsets(const std::string& model
                 out.push_back({subset, std::move(mesh), std::move(material)});
                 if (out.size() == kMostSubsets) {
                     return out;
+                }
+            }
+        }
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("design: a model that can't be read has no recolourable parts: ") + ex.what());
+    }
+    return out;
+}
+
+std::vector<Assets::PlainSubset> Assets::plainSubsets(const std::string& model) {
+    const std::lock_guard lock(mutex_);
+    std::vector<PlainSubset> out;
+    const auto name = hash::scenegraphKey(model + "_cres");
+    const dbpf::ResourceKey key{kCres, sg::kScenegraphGroup, name.instance, name.instanceHigh};
+    if (model.starts_with('#') || models_.customPackage(key) || objects_.customPackage(key)) {
+        return out;
+    }
+    try {
+        const auto shapes = shapeLists(model);
+        std::set<std::string> listed, changing;
+        for (const auto& [shape, lists] : shapes) {
+            for (const auto& list : lists) {
+                changing.insert(lower(list.name));
+                if (list.name == "tsDesignModeEnabled") {
+                    for (const auto& item : list.items) {
+                        listed.insert(lower(item.name));
+                    }
+                }
+            }
+        }
+        for (const auto& [shape, lists] : shapes) {
+            for (const auto& part : shape->parts) {
+                std::string subset = lower(part.group);
+                if (!subset.empty() && !part.material.empty() && subset.find("shadow") == std::string::npos && listed.insert(subset).second) {
+                    const bool changes = changing.contains(subset);
+                    out.push_back({std::move(subset), part.material, changes});
                 }
             }
         }

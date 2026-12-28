@@ -1,5 +1,7 @@
 #include "content/cameras.hpp"
 
+#include "content/added_packages.hpp"
+#include "content/downloads.hpp"
 #include "content/install.hpp"
 #include "diag/log.hpp"
 #include "paths/any_case.hpp"
@@ -31,8 +33,7 @@ std::string lower(std::string s) {
 }
 
 // Each product's TSData/Res folder, oldest release first.
-std::vector<fs::path> resFolders(const fs::path& installRoot) {
-    auto products = findProducts(installRoot);
+std::vector<fs::path> resFolders(std::vector<Product> products) {
     std::stable_sort(products.begin(), products.end(), [](const Product& a, const Product& b) { return a.releaseOrder < b.releaseOrder; });
     std::vector<fs::path> folders;
     std::set<fs::path> seen;
@@ -158,7 +159,7 @@ std::optional<camera::Config> findCamera(const fs::path& installRoot, std::strin
 }
 
 std::optional<fs::path> globalLot(const fs::path& installRoot, std::string_view name) {
-    const auto folders = resFolders(installRoot);
+    const auto folders = resFolders(findProducts(installRoot));
     for (auto res = folders.rbegin(); res != folders.rend(); ++res) {
         fs::path file = *res / "GlobalLots" / name;
         file += ".package";
@@ -200,12 +201,14 @@ std::optional<effects::File> joinEffects(ResourceIndex& index) {
 }
 
 EffectsFiles::EffectsFiles(const fs::path& installRoot) {
-    const auto folders = resFolders(installRoot);
-    for (auto res = folders.rbegin(); res != folders.rend(); ++res) {
-        if (fs::path file = *res / "Effects" / "effects.package"; fs::is_regular_file(file)) {
+    const auto products = findProducts(installRoot);
+    for (const auto& res : resFolders(products)) {
+        if (fs::path file = paths::anyCase(res / "Effects" / "effects.package"); fs::is_regular_file(file)) {
             paths_.push_back(std::move(file));
         }
     }
+    const auto added = addedPackages(products);
+    paths_.insert(paths_.end(), added.begin(), added.end());
 }
 
 const effects::File* EffectsFiles::all() {
@@ -223,16 +226,7 @@ const effects::File* EffectsFiles::all() {
         }
     };
     for (const auto& path : paths_) {
-        try {
-            dbpf::Package package(path);
-            for (const auto& entry : package.entries()) {
-                if (entry.key.type == effects::kEffectsType) {
-                    files.push_back({entry.key.instance, effects::parse(package.read(entry))});
-                }
-            }
-        } catch (const std::exception& ex) {
-            diag::warnOnce("effects: " + path.string() + " can't be read and is passed over: " + ex.what());
-        }
+        add(path, addedPackageGroup(path));
     }
     const auto downloads = downloadsWith(effects::kEffectsType);
     for (const auto& path : downloads) {

@@ -108,8 +108,8 @@ CatalogBins readCatalogBins(const std::vector<std::filesystem::path>& packages, 
 
 // The collections in the game's order: its eight built-in ones (0x0FFEFEFE:0x0FFE0001..0x0FFE0080,
 // one per kind from 1 to 0x80) with the bins' own, gathered by group then instance and sorted by sort
-// index with the game's sort. Which copy the game keeps of a key in two packages is not known yet,
-// and the first one read is kept.
+// index with the game's sort. Which copy the game keeps of a key in two of its own packages is not known
+// yet, and the first one read is kept.
 std::vector<CatalogCollection> rankedCollections(const CatalogBins& bins);
 
 // The catalog's parts that collections of `kind` list (face overlays for cosmetics, part property

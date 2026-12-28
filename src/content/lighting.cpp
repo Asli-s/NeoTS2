@@ -1,6 +1,10 @@
 #include "content/lighting.hpp"
 
+#include "content/added_packages.hpp"
+#include "content/download_scripts.hpp"
+#include "content/downloads.hpp"
 #include "content/lighting_state.hpp"
+#include "content/script_includes.hpp"
 
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
@@ -91,10 +95,11 @@ std::array<float, 3> triple(const std::string& s) {
 }
 
 // Limits for the settings files, which mods may change: how deep files include files and macros
-// create macros, the lines one macro may hold, and the lines and bytes read in all (macros multiply
+// create macros, the lines one macro may hold, and the files, lines and bytes read in all (macros multiply
 // them). The game's own files come to about 23,000 lines and 1.5 MB.
 constexpr int kMaxDepth = 16;
 constexpr std::size_t kMaxMacroLines = 4096;
+constexpr std::size_t kMaxFiles = 10000;
 constexpr std::size_t kMaxLines = 1u << 20;
 constexpr std::size_t kMaxExpandedLine = 64 * 1024;  // macro arguments inside arguments can grow a line exponentially
 constexpr std::size_t kMaxBytes = 64u << 20;
@@ -176,6 +181,7 @@ struct Reader {
     std::optional<std::pair<std::string, Macro>> defining;
     // Open if blocks: whether this one's lines are read, and whether a branch was taken.
     std::vector<std::pair<bool, bool>> conditions;
+    std::size_t files = 0;
     std::size_t lines = 0;
     std::size_t bytes = 0;  // read and expanded so far, including macro lines left out for their length
     bool followIncludes = true;
@@ -207,6 +213,10 @@ struct Reader {
 
     void file(const fs::path& path, int depth) {
         if (depth > kMaxDepth || !fs::is_regular_file(path) || !reading.insert(path).second) {
+            return;
+        }
+        if (++files > kMaxFiles) {
+            diag::warnOnce("lighting: the settings files are too many, the rest is left out");
             return;
         }
         std::ifstream in(path, std::ios::binary);
@@ -253,7 +263,7 @@ struct Reader {
         if (w.empty()) {
             return;
         }
-        const std::string& key = w[0];
+        const ScriptCommand key{w[0]};
         if (defining) {
             if (key == "enddef") {
                 macros[defining->first] = std::move(defining->second);
@@ -306,8 +316,12 @@ struct Reader {
         } else if ((key == "set" || key == "setf" || key == "seti" || key == "setb") && w.size() >= 3) {
             out.values[w[1]] = value(w[2]);
         } else if ((key == "include" || key == "sinclude") && w.size() >= 2 && followIncludes) {
-            file(path.parent_path() / w[1], depth + 1);
-        } else if (state && key == "light" && w.size() >= 5) {
+            file(paths::anyCase(path.parent_path() / w[1]), depth + 1);
+        } else if (key == "wildInclude" && w.size() >= 2 && followIncludes) {
+            for (const fs::path& found : wildIncludes(path, w[1], w.size() > 2 && lower(w[2]) == "subfolders")) {
+                file(found, depth + 1);
+            }
+        } else if (state && key == "light" && w.size() >= 4) {
             auto& l = state->lights[w[1]];
             l.direction = triple(w[2]);
             l.color = triple(w[3]);
@@ -386,6 +400,38 @@ void fixVacationNight(Lighting& lighting) {
     }
 }
 
+// The holiday packs have these for a reindeer and a tree.
+void readPackagedScripts(Reader& reader, const std::vector<Product>& products) {
+    constexpr std::uint32_t kLightScript = 0xADEE8D84;
+    constexpr std::size_t kMostScriptBytes = 1u << 20;
+    std::vector<fs::path> packages;
+    for (const Product& product : products) {
+        packages.insert(packages.end(), product.objectBundles.begin(), product.objectBundles.end());
+    }
+    for (const auto& more : {addedPackages(products), downloadsWith(kLightScript)}) {
+        packages.insert(packages.end(), more.begin(), more.end());
+    }
+    for (const fs::path& path : packages) {
+        try {
+            dbpf::Package package{path};
+            for (const auto& e : package.entries()) {
+                if (e.key.type != kLightScript || e.size > kMostScriptBytes) {
+                    continue;
+                }
+                const auto bytes = package.read(e);
+                std::istringstream in(std::string(bytes.begin(), bytes.end()));
+                reader.followIncludes = false;
+                reader.conditions.clear();
+                reader.defining.reset();
+                reader.state = nullptr;
+                reader.text(in, path, 0);
+            }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("lighting: a package's light settings can't be read and are left out: ") + ex.what());
+        }
+    }
+}
+
 } // namespace
 
 const Lighting::LightAttributes* Lighting::light(const std::string& name) const {
@@ -397,6 +443,34 @@ float Lighting::number(const std::string& name, float fallback) const {
     const auto it = values.find(name);
     return it == values.end() ? fallback : finiteNumber(it->second);
 }
+
+namespace {
+
+// The game's lights, states and values stay as they are, and nothing one script sets reaches the next.
+void addDownloadedLights(Lighting& out, Reader& reader) {
+    const auto scripts = downloadedScripts();
+    if (scripts->lights.empty()) {
+        return;
+    }
+    const Lighting game = out;
+    const auto macros = reader.macros;
+    reader.followIncludes = false;
+    for (const std::string& text : scripts->lights) {
+        reader.conditions.clear();
+        reader.defining.reset();
+        reader.state = nullptr;
+        std::istringstream in(text);
+        reader.text(in, fs::path(), 0);
+        reader.macros = macros;
+        out.values = game.values;
+        out.states = game.states;
+    }
+    for (const auto& [name, light] : game.lights) {
+        out.lights[name] = light;
+    }
+}
+
+} // namespace
 
 Lighting readLighting(const std::vector<Product>& products) {
     Lighting out;
@@ -412,6 +486,8 @@ Lighting readLighting(const std::vector<Product>& products) {
             }
         }
     }
+    readPackagedScripts(reader, products);
+    addDownloadedLights(out, reader);
     fixVacationNight(out);
     if (realisticNights()) {
         makeNightsRealistic(out);

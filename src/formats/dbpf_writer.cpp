@@ -269,10 +269,12 @@ PackageImage readImage(std::span<const std::uint8_t> file) {
         r.key = entry.key;
         r.bytes = package.readRaw(entry);
         r.compressed = entry.compressed;
-        r.uncompressedSize = entry.compressed ? entry.uncompressedSize : entry.size;
-        // A compressed resource must unpack to its listed size, or a save would carry the damage on.
-        if (r.compressed && (!qfs::isCompressed(r.bytes) || package.read(entry).size() != r.uncompressedSize)) {
-            fail("a compressed resource does not unpack to its listed size");
+        r.uncompressedSize = entry.size;
+        if (r.compressed) {
+            if (!qfs::isCompressed(r.bytes)) {
+                fail("a resource listed as compressed is not");
+            }
+            r.uncompressedSize = static_cast<std::uint32_t>(package.read(entry).size());
         }
         image.resources.push_back(std::move(r));
     }

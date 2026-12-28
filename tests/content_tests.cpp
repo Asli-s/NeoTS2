@@ -2,6 +2,8 @@
 #include "test_support.hpp"
 #include "test_resources.hpp"
 
+#include "content/added_packages.hpp"
+#include "content/script_includes.hpp"
 #include "content/pencil_sketch.hpp"
 #include "content/awning_edit.hpp"
 #include "content/awnings.hpp"
@@ -37,6 +39,7 @@
 #include "content/wall_manager.hpp"
 #include "content/material_scripts.hpp"
 #include "content/custom_sets.hpp"
+#include "content/download_scripts.hpp"
 #include "content/downloads.hpp"
 #include "content/nhood_catalog.hpp"
 #include "content/recolour_catalog.hpp"
@@ -139,7 +142,7 @@ void buildScriptsReadPatternsAndWallStyles() {
     b.addPatterns("floorPattern \"floor_plywoodFoundation\"\nmaterial \"floor_plywoodFoundation\"\nnotInCatalog\ndefault\n", false);
     CHECK(b.defaultFloorPattern == "floor_plywoodfoundation" && b.defaultWallPattern == "blank");
     b.addWallStyles("wall 16\ndefaultPattern \"deckRedwood\"\nwallThickness none\nverticalSpan floorToFloorBasedCeiling\n"
-                    "wall 4\nnotRendered\nwall 1\nwallThickness standard\nwall 3\nverticalSpan floorToRoof\n"
+                    "wall 4\nnotRendered\nwall 1\nwallThickness standard\n"
                     "wall 301\nstageWall\nwall 23\nverticalSpan floorToFloor\nmayAttachObjects false\ndeleteTool levelRoom\n"
                     "wall 3\nverticalSpan floorToRoof\ndeleteTools roof partition\n");
     CHECK(b.wallStyles[23].deleteTools == ts2::content::WallStyle::kDeleteLevelRoom &&
@@ -160,19 +163,18 @@ void buildScriptsReadPatternsAndWallStyles() {
     const auto& manor = b.roofPatterns.at(0);
     CHECK(!manor.inCatalog && manor.textIndex == -1);
     b.addRoofPatterns("catalogTextResource build 141\nroofPattern 9\ncatalogTextIndex 4\nnotInCatalog\n");
-    CHECK(b.roofPatternTextFile == "build" && b.roofPatternTextTable == 141);
+    CHECK(b.roofPatterns.at(9).texts == (ts2::content::CatalogTextTable{"build", 141}));
     CHECK(!b.roofPatterns.at(9).inCatalog && b.roofPatterns.at(9).textIndex == 4);
     CHECK(manor.top == "roof-manor" && manor.under == "roof-manor-under" && manor.edges == "roof-manor-edges" && manor.trim == "roof-manor-trim");
     CHECK(b.defaultRoofPattern == 0u);
-    // The Roof tool's kinds. A later product's kinds join the earlier ones, and a broken slope is left out.
     b.addRoofKinds("version 1\ncatalogTextResource build 140\nbuildTipIndex 15\nroof 5\nroofFloorPattern \"CCC26098\"\n"
                    "thumbnailResource 0x499db772 0xe9261500\ncatalogTextIndex 5\nroof 4\nroofSlope steep\n");
-    b.addRoofKinds("version 1\ncatalogTextResource build 140\nroof 26\nroofSlope .35\ncatalogTextIndex 29\nroof 5\nroofFloorPattern \"CCC26098\"\n"
-                   "thumbnailResource 0x499db772 0xe9261500\ncatalogTextIndex 5\n");
+    b.addRoofKinds("version 1\ncatalogTextResource build 140\nroof 26\nroofSlope .35\ncatalogTextIndex 29\nroof 5\nroofFloorPattern \"other\"\n"
+                   "thumbnailResource 0x499db772 0xe9261501\ncatalogTextIndex 6\n");
     CHECK((b.roofKindOrder == std::vector<std::uint32_t>{5, 4, 26}));
     const auto& mansard = b.roofKinds.at(5);
-    CHECK(b.roofTextFile == "build" && b.roofTextTable == 140 && b.roofKinds.size() == 3);
-    CHECK(mansard.floorPattern == "ccc26098" && mansard.textIndex == 5 && mansard.tip == 0 && !mansard.slope);
+    CHECK(mansard.texts == (ts2::content::CatalogTextTable{"build", 140}) && b.roofKinds.size() == 3);
+    CHECK(mansard.floorPattern == "ccc26098" && mansard.textIndex == 5 && mansard.tip == 15 && !mansard.slope);
     CHECK(mansard.thumbnailGroup == 0x499DB772 && mansard.thumbnailInstance == 0xE9261500);
     CHECK(!b.roofKinds.at(4).slope && b.roofKinds.at(26).slope == 0.35f && b.roofKinds.at(26).tip == 0);
     // Each deck, foundation, pool and stage product's top floor, by its id.
@@ -180,6 +182,9 @@ void buildScriptsReadPatternsAndWallStyles() {
                    "floorPattern \"deckDarkRedwood\"\npool 3\nfloorPattern \"floor_poolRoundedLipBlue\"\nstage 4\nfloorPattern \"loftSmallBirchPlanks\"\n");
     CHECK(b.platformFloors.at(0) == "floor_plywoodfoundation" && b.platformFloors.at(1) == "deckdarkredwood");
     CHECK(b.platformFloors.at(3) == "floor_poolroundedlipblue" && b.platformFloors.at(4) == "loftsmallbirchplanks" && b.platformFloors.size() == 4);
+    b.addPlatforms("catalogTextResource mydecks 1\ndeck 1\nwallStyle 99\nfloorPattern \"other\"\ndeck 50\nwallStyle 98\n");
+    CHECK(b.platforms.at(1).wallStyle == 16 && b.platformFloors.at(1) == "deckdarkredwood" && b.platforms.at(1).texts.file.empty());
+    CHECK(b.platforms.at(50).wallStyle == 98 && b.platforms.at(50).texts == (ts2::content::CatalogTextTable{"mydecks", 1}));
     // Fireplaces by id, keys in any case, the text table and tip of the lines above each.
     b.addFireplaces("version 1\ncatalogTextResource build 144\nbuildTipIndex 22\nfireplace 0\nmantle \"Fireplace - Loft - Mantle\"\n"
                     "chimneyhearth \"Fireplace - Loft - Chimney\"\nChimneyTopFP \"Fireplace - Loft - Chimney Cap - Footprint\"\n"
@@ -225,12 +230,11 @@ void buildScriptsReadPatternsAndWallStyles() {
     CHECK(kinds[5].product == 2 && kinds[5].textIndex == 5 && kinds[5].tip == 5 && kinds[7].textIndex == 6 && kinds[7].tip == 23);
     CHECK(kinds[8].kind == ts2::content::BuildScripts::Platform::Kind::Stage && kinds[9].textIndex == 8 && kinds[9].tip == 29);
     CHECK(kinds[10].key == 10 && kinds[10].product == 5 && kinds[10].textIndex == 9 && kinds[10].tip == 35);
-    // Script fences in the order they first come, a later product's taking an id's place.
     b.addFences("version 1\ncatalogTextResource build 143\nfence 2\nrailModel \"fencePicketRail\"\nnotInCatalog\ndefault\n"
                 "fence 7\ncatalogTextIndex 4\n");
     b.addFences("fence 2\ncatalogTextIndex 1\n");
-    CHECK(b.fenceTextFile == "build" && b.fenceTextTable == 143 && b.fences.size() == 2);
-    CHECK(b.fences[0].id == 2 && b.fences[0].inCatalog && b.fences[0].textIndex == 1);
+    CHECK(b.fences.size() == 2 && b.fences[0].texts.file == "build" && b.fences[0].texts.table == 143);
+    CHECK(b.fences[0].id == 2 && !b.fences[0].inCatalog && b.fences[0].textIndex == -1);
     ts2::content::BuildScripts picket;
     picket.addFences("fence 2\nrailModel \"rail\"\ndiagRailModel \"diagonal\"\npostModel \"post\"\n");
     CHECK(picket.fences.size() == 1 && picket.fences[0].rail == "rail" && picket.fences[0].diagonalRail == "diagonal" && picket.fences[0].post == "post");
@@ -1456,6 +1460,156 @@ void catalogBundlesWinOverObjectPackages() {
     const auto* found = index.find(key);
     CHECK(found != nullptr && index.read(*found) == std::vector<std::uint8_t>{1});
     fs::remove_all(root);
+}
+
+void packagesAddedToTheCatalogAreRead() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-added-test-" + std::to_string(std::random_device{}()));
+    const fs::path base = root / "Double Deluxe/Base/TSData/Res", seasons = root / "Seasons/TSData/Res";
+    const ts2::dbpf::ResourceKey key{0x42484156, 0x7F000001, 0x1000, 0}, newer{0x42484156, 0x7F000001, 0x1001, 0};
+    testres::writeFile(base / "Objects/objects.package", testres::package({{{0x42484156, 0x7F000001, 0x1000, 0}, {1}}, {{0x42484156, 0x7F000001, 0x1001, 0}, {1}}}));
+    testres::writeFile(seasons / "Objects/objects.package", testres::package({}));
+    testres::writeFile(base / "Catalog/zCEP-EXTRA/Deep/fix.package", testres::package({{{0x42484156, 0x7F000001, 0x1000, 0}, {2}}, {{0x42484156, 0x7F000001, 0x1001, 0}, {2}}}));
+    testres::writeFile(seasons / "Catalog/b.PACKAGE", testres::package({{{0x42484156, 0x7F000001, 0x1001, 0}, {3}}}));
+    testres::writeFile(base / "Catalog/zCEP-EXTRA/broken.package", {'x'});
+    testres::writeFile(base / "Catalog/Materials/mine.package", testres::package({}));
+    testres::writeFile(base / "Catalog/Materials/materials.package", testres::package({}));
+    testres::writeFile(base / "Catalog/Bins/globalcatbin.bundle.package", testres::package({}));
+    testres::writeFile(base / "Catalog/Extra.files/loose.package", testres::package({}));
+    testres::writeFile(base / "Catalog/readme.txt", {});
+
+    const auto products = ts2::content::findProducts(root);
+    std::vector<std::string> names;
+    for (const auto& path : ts2::content::addedPackages(products)) {
+        names.push_back(path.filename().string());
+    }
+    CHECK((names == std::vector<std::string>{"mine.package", "broken.package", "fix.package", "b.PACKAGE"}));
+    testres::writeFile(seasons / "Catalog/Materials/materials.package", testres::package({}));
+    names.clear();
+    for (const auto& path : ts2::content::catalogPackages(products, "Materials")) {
+        names.push_back(path.filename().string());
+    }
+    CHECK((names == std::vector<std::string>{"materials.package", "mine.package", "broken.package", "fix.package", "b.PACKAGE", "materials.package"}));
+
+    ts2::content::ResourceIndex index;
+    for (const auto& path : ts2::content::objectLoadOrder(products)) {
+        index.addPackage(path);
+    }
+    ts2::content::addAddedPackages(index, products);
+    const auto valueOf = [&](const ts2::dbpf::ResourceKey& k) {
+        const auto* found = index.find(k);
+        return found ? index.read(*found) : std::vector<std::uint8_t>{};
+    };
+    CHECK(valueOf(key) == std::vector<std::uint8_t>{2} && valueOf(newer) == std::vector<std::uint8_t>{3});
+    CHECK(!index.customPackage(key));
+    const std::vector<fs::path> both{base / "Catalog/zCEP-EXTRA/Deep/fix.package", seasons / "Catalog/b.PACKAGE"};
+    const ts2::content::LastCopies last(both, std::array{key.type});
+    CHECK(last.isIn(0, both[0], key) && !last.isIn(0, both[0], newer) && last.isIn(1, both[1], newer));
+
+    const auto colour = [](const std::string& name) {
+        const std::string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<cGZPropertySetString>\n"
+                                "  <AnyString key=\"modelName\" type=\"0x0b8bea18\">chair_cres</AnyString>\n"
+                                "  <AnyString key=\"subsetName\" type=\"0x0b8bea18\">seat</AnyString>\n"
+                                "  <AnyString key=\"name\" type=\"0x0b8bea18\">" + name + "</AnyString>\n"
+                                "  <AnyString key=\"family\" type=\"0x0b8bea18\">" + name + "-family</AnyString>\n</cGZPropertySetString>\n";
+        return std::vector<std::uint8_t>(xml.begin(), xml.end());
+    };
+    constexpr std::uint32_t kMaterialOverride = 0x4C697E5A;
+    testres::writeFile(base / "Sims3D/_EnableColorOptionsMMAT.package",
+                       testres::package({{{kMaterialOverride, 0x1C050000, 1, 0}, colour("sims3d")}, {{kMaterialOverride, 0x1C050000, 2, 0}, colour("new")}}));
+    testres::writeFile(base / "Sims3D/Chairs.PACKAGE", testres::package({{{kMaterialOverride, 0x1C050000, 3, 0}, colour("early")}, {{kMaterialOverride, 0x1C050000, 4, 0}, colour("capital")}}));
+    testres::writeFile(base / "Sims3D/_chairs.package", testres::package({{{kMaterialOverride, 0x1C050000, 3, 0}, colour("late")}}));
+    testres::writeFile(base / "Sims3D/Deep/unread.package", testres::package({{{kMaterialOverride, 0x1C050000, 5, 0}, colour("deep")}}));
+    testres::writeFile(base / "Catalog/Materials/materials.package", testres::package({{{kMaterialOverride, 0x1C050000, 2, 0}, colour("old")}}));
+    testres::writeFile(base / "Catalog/Materials/mine.package", testres::package({{{kMaterialOverride, 0xFFFFFFFF, 1, 0}, colour("mine")}}));
+    testres::writeFile(base / "Catalog/zCEP-EXTRA/Deep/fix.package", testres::package({{{kMaterialOverride, 0xFFFFFFFF, 1, 0}, colour("fix")}}));
+    const auto colours = ts2::content::loadRecolourCatalog(products);
+    for (const char* name : {"old", "early", "deep"}) {
+        CHECK(colours.find("chair", "seat", name) == nullptr);
+    }
+    for (const char* name : {"sims3d", "new", "mine", "fix", "capital", "late"}) {
+        const auto* found = colours.find("chair", "seat", name);
+        CHECK(found != nullptr && found->custom.empty());
+    }
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+void downloadedScriptsAddItems() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-script-mods-test-" + std::to_string(std::random_device{}()));
+    const fs::path res = root / "install/Double Deluxe/Base/TSData/Res", mods = root / "user/Downloads";
+    const auto write = [](const fs::path& path, const std::string& text) { testres::writeFile(path, {text.begin(), text.end()}); };
+    testres::writeFile(res / "Objects/objects.package", testres::package({}));
+    write(res / "Catalog/Scripts/fireplaces.txt", "fireplace 3\nmantle \"game\"\n");
+    write(res / "Catalog/Scripts/walls.txt", "wall 1\ndefaultPattern \"blank\"\n");
+    write(res / "Lights/Lighting.txt", "set strength 1\ndefine Eight(x)\nlightAttribOverride &{x} intensity 1\nenddef\nlightAttribOverride game_light intensity 1\n");
+    write(mods / "a/Stairs.TXT", "modularStairs 700\nobjectID landing 0xAC400DE1\nobjectID topStep 0x2\ncatalogTextIndex 4\n");
+    write(mods / "a/fire.txt", "fireplace 3\nmantle \"taken\"\nfireplace 9\nmantle \"mine\"\n");
+    write(mods / "a/both.txt", "catalogTextResource \"mine\" 5\nfence 201\nrailModel \"rail\"\nfenceArch 202\narchCenterModel \"arch\"\n");
+    write(mods / "a/later.txt", "fireplace 9\nfireplace 10\nmantle \"other\"\nfence 0x20\nrailModel \"rail\"\nfence 203\n");
+    write(mods / "a/taken.txt", "fence 1\nrailModel \"rail\"\nfenceArch 201\narchCenterModel \"arch\"\n");
+    write(mods / "a/spaced.txt", "create Eight (spaced_light)\nset strength 9\n");
+    write(mods / "a/readme.txt", "Fence by me.\nfence 5 is new\nfireplace\nmantle included\nCreate a folder (if needed)\n");
+    write(mods / "lamp.nlo", "if (missing)\nlightAttribOverride mine_light intensity 2\n");
+    write(mods / "lamp2.txt", "lightAttribOverride other_light intensity 2\nlightAttribOverride game_light intensity 7\nset strength 9\n");
+    write(mods / "world.txt", "lightingState day\nend\nset strength 9\n");
+    write(root / "user/Config/fence.txt", "fence 300\nrailModel \"rail\"\n");
+    ts2::content::loadDownloads(root / "user", {});
+    CHECK(ts2::content::downloadTexts().size() == 10);
+
+    const auto products = ts2::content::findProducts(root / "install");
+    const auto scripts = ts2::content::loadBuildScripts(products);
+    CHECK(scripts.staircases.size() == 1 && scripts.staircases.at(700).landing == 0xAC400DE1 && scripts.staircases.at(700).textTable == 139);
+    CHECK(scripts.fireplaces.size() == 3 && scripts.fireplaces.at(3).mantle == "game" && scripts.fireplaces.at(9).mantle == "mine");
+    CHECK(scripts.fences.size() == 1 && scripts.fences[0].id == 201 && scripts.fences[0].texts.table == 5);
+    CHECK(scripts.arches.size() == 1 && scripts.arches[0].id == 202 && scripts.arches[0].center == "arch");
+    const auto lighting = ts2::content::readLighting(products);
+    CHECK(lighting.light("game_light") != nullptr && lighting.light("other_light") != nullptr && lighting.light("mine_light") == nullptr);
+    CHECK(lighting.light("spaced_light") != nullptr && lighting.light("game_light")->intensity == 1);
+    CHECK(lighting.number("strength", 0) == 1);
+
+    ts2::walllayer::setScriptFences({});
+    ts2::content::useDownloads({});
+    CHECK(ts2::content::downloadedScripts()->staircases.empty());
+    std::error_code error;
+    fs::remove_all(root, error);
+}
+
+void scriptsIncludeFolders() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-includes-test-" + std::to_string(std::random_device{}()));
+    const fs::path res = root / "Double Deluxe/Base/TSData/Res";
+    const auto write = [&](const fs::path& path, const std::string& text) { testres::writeFile(res / path, {text.begin(), text.end()}); };
+    testres::writeFile(res / "Objects/objects.package", testres::package({}));
+    write("Catalog/Scripts/secret.txt", "secret\n");
+    write("Catalog/Scripts/s/main.txt", "first\nWILDINCLUDE \"My Folder\\*.*\" SubFolders # all\nsinclude \"none.txt\"\n"
+                                        "include \"MAIN.txt\"\nwildInclude \"..\\*.txt\"\ninclude \"../secret.txt\"\nlast");
+    write("Catalog/Scripts/s/My Folder/b.txt", "b\n");
+    write("Catalog/Scripts/s/My Folder/A", "a");
+    write("Catalog/Scripts/s/My Folder/aa/c.txt", "c\n");
+    CHECK(ts2::content::readScript(res / "Catalog/Scripts/s/main.txt") == "first\na\nb\nc\nlast\n");
+    CHECK(ts2::content::readScript(res / "Catalog/Scripts/s/none.txt").empty());
+    CHECK(ts2::content::wildIncludes(res / "Catalog/Scripts/s/main.txt", "my folder/?.TXT", false).size() == 1);
+
+    write("Catalog/Scripts/walls.txt", "catalogTextResource build 129\nwall 1\ndefaultPattern \"blank\"\nwildInclude \"Scriptorium_Walls\\*.*\"\n");
+    write("Catalog/Scripts/Scriptorium_Walls/a.txt", "catalogTextResource \"mine\" 5\nwall 900\ndefaultPattern \"mine\"\nwall 1\ndefaultPattern \"taken\"\n"
+                                                     "FENCE 201\nRailModel \"rail\"\nWall 902\ndefaultPattern \"after\"\n");
+    const auto scripts = ts2::content::loadBuildScripts(ts2::content::findProducts(root));
+    CHECK(scripts.wallStyles.size() == 3 && scripts.wallStyles.at(1).defaultPattern == "blank" && scripts.wallStyles.at(1).texts.table == 129);
+    CHECK(scripts.wallStyles.at(900).texts.file == "mine" && scripts.wallStyles.at(902).defaultPattern == "after");
+    CHECK(scripts.fences.size() == 1 && scripts.fences[0].id == 201 && scripts.fences[0].rail == "rail" && scripts.fences[0].texts.table == 5);
+
+    CHECK(ts2::walllayer::isFence(201) && ts2::walllayer::isFence(2) && !ts2::walllayer::isFence(900) && !ts2::walllayer::isFence(1));
+    ts2::walllayer::setScriptFences({});
+
+    write("Lights/Lighting.txt", "wildInclude \"Scriptorium_CustomLights\\*.nlo\"\n");
+    write("Lights/Scriptorium_CustomLights/lamp.nlo", "LightAttribOverride mine_light intensity 2\n");
+    write("Lights/Scriptorium_CustomLights/lamp.txt", "lightAttribOverride other_light intensity 2\n");
+    const auto lighting = ts2::content::readLighting(ts2::content::findProducts(root));
+    CHECK(lighting.light("mine_light") != nullptr && lighting.light("other_light") == nullptr);
+    std::error_code ec;
+    fs::remove_all(root, ec);
 }
 
 namespace savefolder {
@@ -5259,7 +5413,7 @@ void awningsArePutAndTaken() {
     scripts.addAwnings("catalogTextResource build 300\nbuildTipIndex 28\nawning 1\nnotInCatalog\nawning 2\ncatalogTextIndex 6\n");
     CHECK(scripts.awningKinds.size() == 2 && !scripts.awningKinds[0].inCatalog && scripts.awningKinds[1].id == 2);
     CHECK(scripts.awningKinds[1].textIndex == 6 && scripts.awningKinds[1].tip == 28);
-    CHECK(scripts.awningTextFile == "build" && scripts.awningTextTable == 300);
+    CHECK(scripts.awningKinds[1].texts == (CatalogTextTable{"build", 300}));
 
     constexpr std::uint32_t kSide = 10;
     auto grid = emptyAwningGrid(kSide, kSide, 1);
@@ -5355,6 +5509,11 @@ std::vector<Test> contentTests() {
         {"Graphics Rules options give their settings' properties", graphicsRulesOptionsGiveTheirSettingsProps},
         {"Installed packs are found", installedPacksAreFound},
         {"Catalog bundles win over object packages", catalogBundlesWinOverObjectPackages},
+        {"packages added to the catalog are read", packagesAddedToTheCatalogAreRead},
+        {"scripts include folders", scriptsIncludeFolders},
+        {"strips leave custom colours out when they are off", stripsLeaveCustomColoursOutWhenTheyAreOff},
+        {"Downloads come in the order Windows lists them", downloadsComeInWindowsOrder},
+        {"Downloaded scripts add items", downloadedScriptsAddItems},
         {"Downloads load in the game's order", downloadsLoadInTheGamesOrder},
         {"custom content in use on a lot is found", customContentInUseOnALot},
         {"material scripts define materials", materialScriptsDefineMaterials},

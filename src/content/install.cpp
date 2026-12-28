@@ -111,6 +111,14 @@ bool isObjectBundle(const fs::path& path) {
     return lower(utf8(folder.filename())) == "bins" && lower(utf8(folder.parent_path().filename())) == "catalog";
 }
 
+fs::path dataFolderOf(const fs::path& file) {
+    fs::path folder = file.parent_path();
+    while (folder.has_relative_path() && lower(utf8(folder.filename())) != "tsdata") {
+        folder = folder.parent_path();
+    }
+    return folder.has_relative_path() ? folder : fs::path();
+}
+
 fs::path childNamed(const fs::path& folder, std::string_view name) {
     std::error_code error;
     for (fs::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
@@ -180,12 +188,46 @@ std::vector<paths::RegisteredPack> registeredPacksOnce(const fs::path& installRo
 
 } // namespace
 
+// The game's own packages lie in five folders there and are bundles or have one of a few names.
+bool isAddedPackage(const fs::path& path) {
+    if (lower(utf8(path.extension())) != ".package") {
+        return false;
+    }
+    std::vector<std::string> parts;
+    for (const auto& part : path) {
+        parts.push_back(lower(utf8(part)));
+    }
+    constexpr std::array<std::string_view, 3> kCatalog{"tsdata", "res", "catalog"};
+    const auto catalog = std::search(parts.begin(), parts.end(), kCatalog.begin(), kCatalog.end());
+    if (catalog == parts.end()) {
+        return false;
+    }
+    const std::vector<std::string> below(catalog + kCatalog.size(), parts.end());
+    // The game takes a folder with one of these names as a single package of loose files.
+    if (std::any_of(below.begin(), below.end() - 1, [](const std::string& folder) {
+            return folder == "thumbnails" || folder.ends_with(".files") || folder.ends_with(".sgfiles");
+        })) {
+        return false;
+    }
+    constexpr std::array<std::string_view, 5> kFolders{"bins", "canhobjects", "materials", "patterns", "skins"};
+    constexpr std::array<std::string_view, 4> kNames{"materials.package", "skins.package", "jewelry.package", "faceinfo.package"};
+    const bool shippedName = below.back().ends_with(".bundle.package") || std::find(kNames.begin(), kNames.end(), below.back()) != kNames.end();
+    return below.size() != 2 || !shippedName || std::find(kFolders.begin(), kFolders.end(), below.front()) == kFolders.end();
+}
+
+bool opensBefore(const fs::path& a, const fs::path& b) {
+    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(),
+                                        [](const fs::path& x, const fs::path& y) { return paths::listingKey(x) < paths::listingKey(y); });
+}
+
 std::vector<Product> findProducts(const fs::path& installRoot) {
     std::map<int, Product> byOrder;
     int nextUnknown = static_cast<int>(kReleaseOrder.size());
     // A pack is named by its sound files, then the install records or the Mac app's layout, then folder names.
     const std::vector<paths::RegisteredPack> registered = registeredPacksOnce(installRoot);
     std::map<fs::path, int> folderOrders;
+    std::map<fs::path, int> productOfData;
+    std::vector<fs::path> added;
 
     // A complete install has about 11,000 files and folders. A folder far larger (a whole drive
     // chosen by mistake) isn't an install, and walking all of it would look like a hang.
@@ -201,6 +243,9 @@ std::vector<Product> findProducts(const fs::path& installRoot) {
         }
         const bool bundle = isObjectBundle(item.path());
         if (!bundle && !isObjectPackage(item.path())) {
+            if (isAddedPackage(item.path())) {
+                added.push_back(item.path());
+            }
             continue;
         }
 
@@ -222,8 +267,8 @@ std::vector<Product> findProducts(const fs::path& installRoot) {
 
         int order = -1;
         if (belowTsData) {
-            auto [known, added] = folderOrders.try_emplace(packFolder, -1);
-            if (added) {
+            auto [known, isNew] = folderOrders.try_emplace(packFolder, -1);
+            if (isNew) {
                 known->second = recordedOrder(packFolder, registered);
             }
             order = known->second;
@@ -245,7 +290,17 @@ std::vector<Product> findProducts(const fs::path& installRoot) {
             order = nextUnknown++;
         }
         product->releaseOrder = order;
+        if (belowTsData) {
+            productOfData[dataFolderOf(item.path())] = order;
+        }
         (bundle ? product->objectBundles : product->objectPackages).push_back(item.path());
+    }
+
+    std::sort(added.begin(), added.end(), opensBefore);
+    for (fs::path& package : added) {
+        if (const auto owner = productOfData.find(dataFolderOf(package)); owner != productOfData.end()) {
+            byOrder[owner->second].addedPackages.push_back(std::move(package));
+        }
     }
 
     std::vector<Product> products;
@@ -296,6 +351,11 @@ std::vector<Product> inGameOrder(const std::vector<Product>& products) {
     }
     std::stable_sort(out.begin(), out.end(), [](const Product& a, const Product& b) { return gameNumber(a) < gameNumber(b); });
     return out;
+}
+
+std::vector<Product> openingOrder(std::vector<Product> products) {
+    std::stable_sort(products.begin(), products.end(), [](const Product& a, const Product& b) { return gameNumber(a) < gameNumber(b); });
+    return products;
 }
 
 std::vector<fs::path> objectLoadOrder(const std::vector<Product>& products) {

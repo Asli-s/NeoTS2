@@ -1,5 +1,6 @@
 #include "content/nhood_catalog.hpp"
 
+#include "content/added_packages.hpp"
 #include "content/downloads.hpp"
 #include "content/resource_index.hpp"
 #include "diag/log.hpp"
@@ -49,36 +50,21 @@ void addEntry(std::map<std::uint32_t, NeighborhoodObjectType>& out, std::span<co
 
 std::map<std::uint32_t, NeighborhoodObjectType> neighborhoodObjectTypes(const std::vector<Product>& products) {
     std::map<std::uint32_t, NeighborhoodObjectType> out;
-    auto ordered = products;
-    std::stable_sort(ordered.begin(), ordered.end(), [](const Product& a, const Product& b) { return a.releaseOrder < b.releaseOrder; });
-    std::set<fs::path> seen;
-    for (const auto& product : ordered) {
-        for (const auto& objects : product.objectPackages) {
-            fs::path res = objects.parent_path();
-            while (res.has_relative_path() && lower(res.filename().string()) != "res") {
-                res = res.parent_path();
-            }
-            const fs::path folder = res / "Catalog" / "CANHObjects";
-            std::error_code ec;
-            if (!fs::is_directory(folder, ec) || !seen.insert(folder).second) {
-                continue;
-            }
-            for (fs::directory_iterator it(folder, ec), end; it != end; it.increment(ec)) {
-                if (it->path().extension() != ".package") {
+    for (const fs::path& path : catalogPackages(products, "CANHObjects")) {
+        try {
+            dbpf::Package package{path};
+            for (const auto& e : package.entries()) {
+                if (e.key.type != kCatalogEntry) {
                     continue;
                 }
-                dbpf::Package package{it->path()};
-                for (const auto& e : package.entries()) {
-                    if (e.key.type != kCatalogEntry) {
-                        continue;
-                    }
-                    try {
-                        addEntry(out, package.read(e));
-                    } catch (const std::exception& ex) {
-                        diag::warnOnce(std::string("neighborhood objects: a catalog entry that can't be read is left out: ") + ex.what());
-                    }
+                try {
+                    addEntry(out, package.read(e));
+                } catch (const std::exception& ex) {
+                    diag::warnOnce(std::string("neighborhood objects: a catalog entry that can't be read is left out: ") + ex.what());
                 }
             }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("neighborhood objects: a catalog package can't be read: ") + ex.what());
         }
     }
     // Custom decorations keep their catalog entry in their own package in Downloads.
@@ -154,54 +140,33 @@ std::optional<DecorationEntry> decorationEntry(std::span<const std::uint8_t> byt
 std::vector<DecorationEntry> decorationCatalog(const std::vector<Product>& products) {
     std::vector<DecorationEntry> out;
     std::set<std::uint32_t> listed;
-    auto ordered = inGameOrder(products);
-    std::reverse(ordered.begin(), ordered.end());
-    std::set<fs::path> seen;
-    for (const auto& product : ordered) {
-        for (const auto& objects : product.objectPackages) {
-            fs::path res = objects.parent_path();
-            while (res.has_relative_path() && lower(res.filename().string()) != "res") {
-                res = res.parent_path();
-            }
-            const fs::path folder = res / "Catalog" / "CANHObjects";
-            std::error_code ec;
-            if (!fs::is_directory(folder, ec) || !seen.insert(folder).second) {
-                continue;
-            }
-            std::vector<fs::path> files;
-            for (fs::directory_iterator it(folder, ec), end; it != end; it.increment(ec)) {
-                if (it->path().extension() == ".package") {
-                    files.push_back(it->path());
+    auto files = catalogPackages(products, "CANHObjects");
+    std::reverse(files.begin(), files.end());
+    for (const auto& file : files) {
+        try {
+            dbpf::Package package{file};
+            std::vector<const dbpf::IndexEntry*> entries;
+            for (const auto& e : package.entries()) {
+                if (e.key.type == kCatalogEntry) {
+                    entries.push_back(&e);
                 }
             }
-            std::sort(files.begin(), files.end());
-            for (const auto& file : files) {
-                try {
-                    dbpf::Package package{file};
-                    std::vector<const dbpf::IndexEntry*> entries;
-                    for (const auto& e : package.entries()) {
-                        if (e.key.type == kCatalogEntry) {
-                            entries.push_back(&e);
-                        }
+            std::stable_sort(entries.begin(), entries.end(), [](const auto* a, const auto* b) { return a->offset < b->offset; });
+            const auto strings = [&](std::uint32_t group, std::uint32_t instance) {
+                for (const auto& e : package.entries()) {
+                    if (e.key.type == types::kStringTable && e.key.group == group && e.key.instance == instance) {
+                        return package.read(e);
                     }
-                    std::stable_sort(entries.begin(), entries.end(), [](const auto* a, const auto* b) { return a->offset < b->offset; });
-                    const auto strings = [&](std::uint32_t group, std::uint32_t instance) {
-                        for (const auto& e : package.entries()) {
-                            if (e.key.type == types::kStringTable && e.key.group == group && e.key.instance == instance) {
-                                return package.read(e);
-                            }
-                        }
-                        return std::vector<std::uint8_t>{};
-                    };
-                    for (const auto* e : entries) {
-                        if (auto entry = decorationEntry(package.read(*e), listed, strings)) {
-                            out.push_back(std::move(*entry));
-                        }
-                    }
-                } catch (const std::exception& ex) {
-                    diag::warnOnce(std::string("decorations bin: a catalog package can't be read: ") + ex.what());
+                }
+                return std::vector<std::uint8_t>{};
+            };
+            for (const auto* e : entries) {
+                if (auto entry = decorationEntry(package.read(*e), listed, strings)) {
+                    out.push_back(std::move(*entry));
                 }
             }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("decorations bin: a catalog package can't be read: ") + ex.what());
         }
     }
     ResourceIndex downloads;

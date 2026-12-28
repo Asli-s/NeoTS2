@@ -1776,6 +1776,23 @@ void writtenPackagesReadBack() {
         CHECK(package.readRaw(entries[1]) == packed && entries[1].compressed && entries[1].uncompressedSize == 40);
         CHECK(entries[1].key.instanceHigh == high);
     }
+    const std::vector<std::uint8_t> packed{14, 0, 0, 0, 0x10, 0xFB, 0, 0, 3, 0xFF, 7, 8, 9};
+    for (const std::uint32_t listed : {3u, 9u, 2u}) {
+        std::ostringstream out(std::ios::binary);
+        ts2::dbpf::PackageWriter writer(out);
+        writer.add({0x10, 0xFFFFFFFF, 1, 0}, packed, true, listed);
+        writer.finish(0x00010000);
+        const std::string text = out.str();
+        const std::vector<std::uint8_t> bytes(text.begin(), text.end());
+        ts2::dbpf::Package package{std::span<const std::uint8_t>(bytes)};
+        std::vector<std::uint8_t> read;
+        try {
+            read = package.read(package.entries()[0]);
+        } catch (const std::exception&) {
+        }
+        CHECK(read == (listed == 2 ? std::vector<std::uint8_t>{} : std::vector<std::uint8_t>{7, 8, 9}));
+        CHECK(listed == 2 || ts2::dbpf::readImage(bytes).resources.at(0).uncompressedSize == 3);
+    }
 }
 
 // A neighborhood's terrain: its size, sea level and type, then its corner heights and a byte per

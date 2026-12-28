@@ -299,6 +299,8 @@ add_library(ts2content
     src/content/animation_lists.cpp
     src/content/groups_cache.cpp
     src/content/install.cpp
+    src/content/added_packages.cpp
+    src/content/script_includes.cpp
     src/content/game_tips.cpp
     src/content/save_folder.cpp
     src/content/delete_neighborhood.cpp
@@ -352,6 +354,7 @@ add_library(ts2content
     src/content/scripts.cpp
     src/content/resource_index.cpp
     src/content/custom_sets.cpp
+    src/content/download_scripts.cpp
     src/content/downloads.cpp
     src/content/lot_content.cpp
     src/content/download_index.cpp

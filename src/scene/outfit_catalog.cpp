@@ -1,5 +1,6 @@
 #include "scene/outfit_catalog.hpp"
 
+#include "content/added_packages.hpp"
 #include "content/downloads.hpp"
 #include "content/resource_index.hpp"
 #include "diag/log.hpp"
@@ -177,18 +178,9 @@ namespace {
 
 std::vector<std::pair<std::filesystem::path, std::uint32_t>> skinCatalog(const std::vector<content::Product>& products) {
     std::vector<std::pair<std::filesystem::path, std::uint32_t>> packages;
-    const auto ordered = content::inGameOrder(products);
-    for (const char* file : {"Skins.package", "Jewelry.package"}) {
-        for (const auto& product : ordered) {
-            if (product.objectPackages.empty()) {
-                continue;
-            }
-            // Res/Objects/objects.package -> Res/Catalog/Skins
-            const auto path = product.objectPackages.front().parent_path().parent_path() / "Catalog" / "Skins" / file;
-            std::error_code ec;
-            if (std::filesystem::is_regular_file(path, ec)) {
-                packages.emplace_back(path, static_cast<std::uint32_t>(content::gameNumber(product) + 1));
-            }
+    for (const auto& product : content::inGameOrder(products)) {
+        for (auto& path : content::catalogPackages(product, "Skins")) {
+            packages.emplace_back(std::move(path), static_cast<std::uint32_t>(content::gameNumber(product) + 1));
         }
     }
     return packages;
@@ -216,7 +208,7 @@ std::uint32_t partProduct(const std::vector<PartCopy>& copies) {
     const PartCopy* newest = nullptr;
     std::uint32_t oldest = 0xFFFF;
     for (const auto& copy : copies) {
-        if (copy.field && (newest == nullptr || copy.packageProduct > newest->packageProduct)) {
+        if (copy.field && (newest == nullptr || copy.packageProduct >= newest->packageProduct)) {
             newest = &copy;
         }
         oldest = std::min(oldest, copy.packageProduct);
@@ -229,12 +221,15 @@ namespace {
 // Each part's or face overlay's product from all its copies in the game's packages. A part only in
 // Downloads keeps its own field, or 0xFFFF.
 void fillProducts(std::initializer_list<std::vector<CatalogPart>*> lists, const std::vector<std::filesystem::path>& packages,
-                  const std::vector<std::uint32_t>& packageProducts) {
+                  const std::vector<std::uint32_t>& packageProducts, const std::atomic<bool>* stop) {
     std::unordered_map<dbpf::ResourceKey, std::vector<PartCopy>, dbpf::ResourceKeyHash> copies;
     for (std::size_t i = 0; i < packages.size(); ++i) {
+        if (stop != nullptr && *stop) {
+            return;
+        }
         content::ResourceIndex one;
         try {
-            one.addPackage(packages[i]);
+            one.addPackage(packages[i], content::addedPackageGroup(packages[i]));
         } catch (const std::exception&) {
             continue;
         }
@@ -301,7 +296,7 @@ OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packag
     content::ResourceIndex index;
     for (const auto& path : packages) {
         try {
-            index.addPackage(path);
+            index.addPackage(path, content::addedPackageGroup(path));
         } catch (const std::exception& ex) {
             diag::warnOnce(std::string("skin catalog: a package that can't be read is left out: ") + ex.what());
         }

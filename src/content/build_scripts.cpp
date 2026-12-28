@@ -1,8 +1,14 @@
 #include "content/build_scripts.hpp"
 
+#include "content/added_packages.hpp"
+#include "content/custom_sets.hpp"
+#include "content/download_scripts.hpp"
+#include "content/script_includes.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/propset.hpp"
+#include "formats/walllayer.hpp"
+#include "paths/any_case.hpp"
 
 #include <algorithm>
 #include <array>
@@ -36,8 +42,8 @@ void forEachLine(std::string_view text, F&& f) {
             line.resize(hash);
         }
         std::istringstream words(line);
-        std::string key;
-        if (!(words >> key)) {
+        ScriptCommand key;
+        if (!(words >> key.name)) {
             continue;
         }
         std::string rest;
@@ -49,9 +55,18 @@ void forEachLine(std::string_view text, F&& f) {
     }
 }
 
-std::string read(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+// Against broken files. The game has about 60 of each.
+constexpr std::size_t kMostFences = 4096;
+
+bool startsWallKind(const ScriptCommand& key) {
+    return key == "wall" || key == "fence" || key == "fenceArch";
+}
+
+void readTextTable(const std::string& value, CatalogTextTable& table) {
+    std::istringstream words(value);
+    if (CatalogTextTable read; words >> read.file >> read.table) {
+        table = read;
+    }
 }
 
 } // namespace
@@ -60,8 +75,8 @@ void BuildScripts::addPatterns(std::string_view text, bool walls) {
     auto& patterns = walls ? wallPatterns : floorPatterns;
     const std::string start = walls ? "wallPattern" : "floorPattern";
     std::string current;
-    forEachLine(text, [&](const std::string& key, const std::string& value) {
-        if (key == start) {
+    forEachLine(text, [&](const ScriptCommand& key, const std::string& value) {
+        if (key == std::string_view(start)) {
             current = lower(value);
         } else if (key == "material" && !current.empty()) {
             patterns[current] = value;
@@ -85,7 +100,7 @@ void BuildScripts::addPatterns(std::string_view text, bool walls) {
 
 void BuildScripts::addGroundPaints(std::string_view text) {
     std::string current;
-    forEachLine(text, [&](const std::string& key, const std::string& value) {
+    forEachLine(text, [&](const ScriptCommand& key, const std::string& value) {
         if (key == "terrainPaint") {
             current = lower(value);
             if (!current.empty()) {
@@ -102,6 +117,8 @@ void BuildScripts::addWallStyles(std::string_view text) {
     constexpr std::size_t kMostClones = 16;
     WallStyle* style = nullptr;
     bool hidden = false;  // the style has notInCatalog
+    CatalogTextTable texts;
+    std::set<std::uint32_t> defined;  // the game keeps the first of two walls with one id in a file
     // The building tips of each clone of the entries that follow, by clone.
     std::vector<int> tips;
     const auto clone = [&](std::size_t index) -> WallStyle::CatalogClone* {
@@ -123,23 +140,22 @@ void BuildScripts::addWallStyles(std::string_view text) {
         }
         return out;
     };
-    forEachLine(text, [&](const std::string& key, const std::string& value) {
+    forEachLine(text, [&](const ScriptCommand& key, const std::string& value) {
         if (key == "catalogTextResource") {
-            std::istringstream words(value);
-            std::string file;
-            std::uint32_t table = 0;
-            if (words >> file >> table) {
-                wallTextFile = file;
-                wallTextTable = table;
-            }
+            readTextTable(value, texts);
         } else if (key == "buildTipIndices") {
             tips.clear();
             for (const long long tip : numbers(value)) {
                 tips.push_back(static_cast<int>(tip));
             }
-        } else if (key == "wall") {
-            style = &(wallStyles[static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10))] = WallStyle{});
-            hidden = false;
+        } else if (startsWallKind(key)) {
+            style = nullptr;
+            const auto id = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
+            if (key == "wall" && defined.insert(id).second) {
+                style = &(wallStyles[id] = WallStyle{});
+                style->texts = texts;
+                hidden = false;
+            }
         } else if (style == nullptr) {
             return;
         } else if (key == "thumbnailResource") {
@@ -227,18 +243,14 @@ void BuildScripts::addWallStyles(std::string_view text) {
 void BuildScripts::addRoofPatterns(std::string_view text) {
     RoofPatternTextures* pattern = nullptr;
     std::uint32_t id = 0;
-    forEachLine(text, [&](const std::string& key, const std::string& value) {
+    CatalogTextTable texts;
+    forEachLine(text, [&](const ScriptCommand& key, const std::string& value) {
         if (key == "roofPattern") {
             id = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
             pattern = &(roofPatterns[id] = RoofPatternTextures{});
+            pattern->texts = texts;
         } else if (key == "catalogTextResource") {
-            std::istringstream words(value);
-            std::string file;
-            std::uint32_t table = 0;
-            if (words >> file >> table) {
-                roofPatternTextFile = file;
-                roofPatternTextTable = table;
-            }
+            readTextTable(value, texts);
         } else if (pattern == nullptr) {
             return;
         } else if (key == "default") {
@@ -262,24 +274,21 @@ void BuildScripts::addRoofPatterns(std::string_view text) {
 void BuildScripts::addRoofKinds(std::string_view text) {
     RoofKind* kind = nullptr;
     int tip = 0;  // for the kinds that follow
-    forEachLine(text, [&](const std::string& key, const std::string& value) {
+    CatalogTextTable texts;
+    forEachLine(text, [&](const ScriptCommand& key, const std::string& value) {
         if (key == "catalogTextResource") {
-            std::istringstream words(value);
-            std::string file;
-            std::uint32_t table = 0;
-            if (words >> file >> table) {
-                roofTextFile = file;
-                roofTextTable = table;
-            }
+            readTextTable(value, texts);
         } else if (key == "buildTipIndex") {
             tip = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
         } else if (key == "roof") {
             const auto id = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
-            if (!roofKinds.contains(id)) {
+            const auto [added, isNew] = roofKinds.try_emplace(id);
+            kind = isNew ? &added->second : nullptr;  // the game keeps the first of two
+            if (isNew) {
                 roofKindOrder.push_back(id);
+                kind->tip = tip;
+                kind->texts = texts;
             }
-            kind = &(roofKinds[id] = RoofKind{});
-            kind->tip = tip;
         } else if (kind == nullptr) {
             return;
         } else if (key == "catalogTextIndex") {
@@ -308,26 +317,31 @@ void BuildScripts::addRoofKinds(std::string_view text) {
 
 void BuildScripts::addFenceArches(std::string_view text) {
     FenceArch* arch = nullptr;
-    forEachLine(text, [&](const std::string& key, const std::string& value) {
+    std::map<std::uint32_t, std::size_t> places;
+    for (std::size_t i = 0; i < arches.size(); ++i) {
+        places.emplace(arches[i].id, i);
+    }
+    CatalogTextTable texts;
+    forEachLine(text, [&](const ScriptCommand& key, const std::string& value) {
         if (key == "catalogTextResource") {
-            std::istringstream words(value);
-            std::string file;
-            std::uint32_t table = 0;
-            if (words >> file >> table) {
-                archTextFile = file;
-                archTextTable = table;
+            readTextTable(value, texts);
+        } else if (startsWallKind(key)) {
+            arch = nullptr;
+            if (key != "fenceArch") {
+                return;
             }
-        } else if (key == "fenceArch") {
+            if (arches.size() >= kMostFences) {
+                return;
+            }
             const auto id = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
             fenceArches.insert(id);
-            auto known = std::find_if(arches.begin(), arches.end(), [&](const FenceArch& a) { return a.id == id; });
-            if (known == arches.end()) {
-                arches.push_back({id});
-                arch = &arches.back();
-            } else {
-                *known = {id};
-                arch = &*known;
+            const auto [place, isNew] = places.emplace(id, arches.size());
+            if (isNew) {
+                arches.emplace_back();
             }
+            arch = &arches[place->second];
+            *arch = {id};
+            arch->texts = texts;
         } else if (arch == nullptr) {
             return;
         } else if (key == "archCenterModel") {
@@ -358,16 +372,11 @@ void BuildScripts::addAwnings(std::string_view text) {
     std::array<std::string, kAwningModels>* models = nullptr;
     AwningKind* kind = nullptr;
     int tip = 0;
+    CatalogTextTable texts;
     const auto number = [](const std::string& value) { return static_cast<int>(std::strtol(value.c_str(), nullptr, 10)); };
-    forEachLine(text, [&](const std::string& key, const std::string& value) {
+    forEachLine(text, [&](const ScriptCommand& key, const std::string& value) {
         if (key == "catalogTextResource") {
-            std::istringstream words(value);
-            std::string file;
-            std::uint32_t table = 0;
-            if (words >> file >> table) {
-                awningTextFile = file;
-                awningTextTable = table;
-            }
+            readTextTable(value, texts);
         } else if (key == "buildTipIndex") {
             (kind != nullptr ? kind->tip : tip) = number(value);
         } else if (key == "awning") {
@@ -375,7 +384,7 @@ void BuildScripts::addAwnings(std::string_view text) {
             models = &awnings[id];
             *models = {};
             std::erase_if(awningKinds, [&](const AwningKind& k) { return k.id == id; });
-            awningKinds.push_back({id, -1, tip, true});
+            awningKinds.push_back({id, -1, tip, true, texts});
             kind = &awningKinds.back();
         } else if (kind != nullptr && key == "catalogTextIndex") {
             kind->textIndex = number(value);
@@ -389,24 +398,22 @@ void BuildScripts::addAwnings(std::string_view text) {
 
 void BuildScripts::addFences(std::string_view text) {
     ScriptFence* fence = nullptr;
-    forEachLine(text, [&](const std::string& key, const std::string& value) {
+    std::set<std::uint32_t> known;
+    for (const ScriptFence& f : fences) {
+        known.insert(f.id);
+    }
+    CatalogTextTable texts;
+    forEachLine(text, [&](const ScriptCommand& key, const std::string& value) {
         if (key == "catalogTextResource") {
-            std::istringstream words(value);
-            std::string file;
-            std::uint32_t table = 0;
-            if (words >> file >> table) {
-                fenceTextFile = file;
-                fenceTextTable = table;
-            }
-        } else if (key == "fence") {
+            readTextTable(value, texts);
+        } else if (startsWallKind(key)) {
+            fence = nullptr;
             const auto id = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
-            auto known = std::find_if(fences.begin(), fences.end(), [&](const ScriptFence& f) { return f.id == id; });
-            if (known == fences.end()) {
+            // The game keeps the first of two fences with one id.
+            if (key == "fence" && fences.size() < kMostFences && known.insert(id).second) {
                 fences.push_back({id});
                 fence = &fences.back();
-            } else {
-                *known = {id};
-                fence = &*known;
+                fence->texts = texts;
             }
         } else if (fence == nullptr) {
             return;
@@ -426,37 +433,38 @@ void BuildScripts::addFences(std::string_view text) {
 
 void BuildScripts::addPlatforms(std::string_view text) {
     using Kind = Platform::Kind;
-    std::optional<std::int32_t> product;
-    forEachLine(text, [&](const std::string& key, const std::string& value) {
+    std::int32_t product = 0;
+    Platform* platform = nullptr;
+    CatalogTextTable texts;
+    forEachLine(text, [&](const ScriptCommand& key, const std::string& value) {
         if (key == "deck" || key == "foundation" || key == "pool" || key == "stage") {
             product = static_cast<std::int32_t>(std::strtol(value.c_str(), nullptr, 10));
-            platforms[*product] = {key == "deck" ? Kind::Deck : key == "foundation" ? Kind::Foundation : key == "pool" ? Kind::Pool : Kind::Stage};
-        } else if (key == "catalogTextResource") {
-            std::istringstream words(value);
-            std::string file;
-            std::uint32_t table = 0;
-            if (words >> file >> table) {
-                platformTextFile = file;
-                platformTextTable = table;
+            const auto [added, isNew] = platforms.try_emplace(product);
+            platform = isNew ? &added->second : nullptr;  // the game keeps the first of two
+            if (isNew) {
+                platform->kind = key == "deck" ? Kind::Deck : key == "foundation" ? Kind::Foundation : key == "pool" ? Kind::Pool : Kind::Stage;
+                platform->texts = texts;
             }
-        } else if (!product) {
+        } else if (key == "catalogTextResource") {
+            readTextTable(value, texts);
+        } else if (platform == nullptr) {
             return;
         } else if (key == "floorPattern") {
-            platformFloors[*product] = lower(value);
+            platformFloors[product] = lower(value);
         } else if (key == "wallStyle") {
-            platforms[*product].wallStyle = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
+            platform->wallStyle = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
         } else if (key == "catalogTextIndex" || key == "catalogTextIndices") {
-            platforms[*product].textIndex = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
+            platform->textIndex = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
         } else if (key == "supportLayout") {
             const std::string layout = lower(value);
-            auto& bits = platforms[*product].supportLayout;
+            auto& bits = platform->supportLayout;
             bits = static_cast<std::uint8_t>((layout.find("-floodfill") != std::string::npos ? Platform::kFloodFill : 0) |
                    (layout.find("-edgefill") != std::string::npos ? Platform::kEdgeFill : 0) |
                    (layout.find("-corners") != std::string::npos ? Platform::kCorners : 0));
         } else if (key == "supportObject") {
-            platforms[*product].supportObject = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 0));
+            platform->supportObject = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 0));
         } else if (key == "supportObjectUpperLevel") {
-            platforms[*product].supportObjectUpper = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 0));
+            platform->supportObjectUpper = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 0));
         }
     });
 }
@@ -466,9 +474,8 @@ void BuildScripts::addFireplaces(std::string_view text) {
     std::uint32_t table = 0;
     int tip = 0;
     Fireplace* fireplace = nullptr;
-    forEachLine(text, [&](const std::string& key, const std::string& value) {
-        const std::string k = lower(key);
-        if (k == "catalogtextresource") {
+    forEachLine(text, [&](const ScriptCommand& key, const std::string& value) {
+        if (key == "catalogtextresource") {
             std::istringstream words(value);
             std::string name;
             std::uint32_t index = 0;
@@ -476,9 +483,9 @@ void BuildScripts::addFireplaces(std::string_view text) {
                 file = name;
                 table = index;
             }
-        } else if (k == "buildtipindex") {
+        } else if (key == "buildtipindex") {
             tip = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
-        } else if (k == "fireplace") {
+        } else if (key == "fireplace") {
             fireplace = &fireplaces[static_cast<std::int32_t>(std::strtol(value.c_str(), nullptr, 10))];
             *fireplace = {};
             fireplace->textFile = file;
@@ -486,17 +493,17 @@ void BuildScripts::addFireplaces(std::string_view text) {
             fireplace->tip = tip;
         } else if (fireplace == nullptr) {
             return;
-        } else if (k == "mantle") {
+        } else if (key == "mantle") {
             fireplace->mantle = value;
-        } else if (k == "chimneyhearth") {
+        } else if (key == "chimneyhearth") {
             fireplace->chimney = value;
-        } else if (k == "chimneytop") {
+        } else if (key == "chimneytop") {
             fireplace->top = value;
-        } else if (k == "chimneytopfp") {
+        } else if (key == "chimneytopfp") {
             fireplace->topFootprint = value;
-        } else if (k == "chimneyfoundation") {
+        } else if (key == "chimneyfoundation") {
             fireplace->foundation = value;
-        } else if (k == "catalogtextindex") {
+        } else if (key == "catalogtextindex") {
             fireplace->textIndex = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
         }
     });
@@ -504,21 +511,20 @@ void BuildScripts::addFireplaces(std::string_view text) {
 
 void BuildScripts::addToolProxies(std::string_view text) {
     ToolProxy* proxy = nullptr;
-    forEachLine(text, [&](const std::string& key, const std::string& value) {
-        const std::string k = lower(key);
-        if (k == "usertoolproxy") {
+    forEachLine(text, [&](const ScriptCommand& key, const std::string& value) {
+        if (key == "usertoolproxy") {
             proxy = &toolProxies[static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 0))];
             *proxy = {};
         } else if (proxy == nullptr) {
             return;
-        } else if (k == "thumbnailresource") {
+        } else if (key == "thumbnailresource") {
             std::istringstream words(value);
             std::string group, instance;
             if (words >> group >> instance) {
                 proxy->thumbnailGroup = static_cast<std::uint32_t>(std::strtoul(group.c_str(), nullptr, 0));
                 proxy->thumbnailInstance = static_cast<std::uint32_t>(std::strtoul(instance.c_str(), nullptr, 0));
             }
-        } else if (k == "catalogtextresource") {
+        } else if (key == "catalogtextresource") {
             std::istringstream words(value);
             std::string name;
             std::uint32_t index = 0;
@@ -526,9 +532,9 @@ void BuildScripts::addToolProxies(std::string_view text) {
                 proxy->textFile = name;
                 proxy->textTable = index;
             }
-        } else if (k == "buildtipindex") {
+        } else if (key == "buildtipindex") {
             proxy->tip = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
-        } else if (k == "catalogtextindex") {
+        } else if (key == "catalogtextindex") {
             proxy->textIndex = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
         }
     });
@@ -539,9 +545,8 @@ void BuildScripts::addSculptBrushes(std::string_view text) {
     std::string file;
     std::uint32_t table = 0;
     SculptBrush* brush = nullptr;
-    forEachLine(text, [&](const std::string& key, const std::string& value) {
-        const std::string k = lower(key);
-        if (k == "catalogtextresource") {
+    forEachLine(text, [&](const ScriptCommand& key, const std::string& value) {
+        if (key == "catalogtextresource") {
             std::istringstream words(value);
             std::string name;
             std::uint32_t index = 0;
@@ -549,7 +554,7 @@ void BuildScripts::addSculptBrushes(std::string_view text) {
                 file = name;
                 table = index;
             }
-        } else if (k == "sculptbrush") {
+        } else if (key == "sculptbrush") {
             auto it = std::find_if(sculptBrushes.begin(), sculptBrushes.end(), [&](const SculptBrush& b) { return b.name == value; });
             if (it == sculptBrushes.end()) {
                 it = sculptBrushes.insert(sculptBrushes.end(), SculptBrush{});
@@ -561,25 +566,25 @@ void BuildScripts::addSculptBrushes(std::string_view text) {
             brush->textTable = table;
         } else if (brush == nullptr) {
             return;
-        } else if (k == "operationname") {
+        } else if (key == "operationname") {
             const std::string op = lower(value);
             brush->operation = op == "lower" ? Operation::Lower : op == "smooth" || op == "smoothen" ? Operation::Smooth : Operation::Raise;
-        } else if (k == "profiletextureid") {
+        } else if (key == "profiletextureid") {
             brush->profile = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 0));
-        } else if (k == "sculptbrushstrength") {
+        } else if (key == "sculptbrushstrength") {
             brush->strength = std::strtof(value.c_str(), nullptr);
-        } else if (k == "thumbnailresource") {
+        } else if (key == "thumbnailresource") {
             std::istringstream words(value);
             std::string group, instance;
             if (words >> group >> instance) {
                 brush->thumbnailGroup = static_cast<std::uint32_t>(std::strtoul(group.c_str(), nullptr, 0));
                 brush->thumbnailInstance = static_cast<std::uint32_t>(std::strtoul(instance.c_str(), nullptr, 0));
             }
-        } else if (k == "buildtipindex") {
+        } else if (key == "buildtipindex") {
             brush->tip = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
-        } else if (k == "catalogtextindex") {
+        } else if (key == "catalogtextindex") {
             brush->textIndex = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
-        } else if (k == "notincatalog") {
+        } else if (key == "notincatalog") {
             brush->inCatalog = false;
         }
     });
@@ -597,9 +602,8 @@ void BuildScripts::addStaircases(std::string_view text) {
             staircases.try_emplace(id, current);
         }
     };
-    forEachLine(text, [&](const std::string& key, const std::string& value) {
-        const std::string k = lower(key);
-        if (k == "catalogtextresource") {
+    forEachLine(text, [&](const ScriptCommand& key, const std::string& value) {
+        if (key == "catalogtextresource") {
             std::istringstream words(value);
             std::string name;
             std::uint32_t index = 0;
@@ -607,9 +611,9 @@ void BuildScripts::addStaircases(std::string_view text) {
                 file = name;
                 table = index;
             }
-        } else if (k == "buildtipindex") {
+        } else if (key == "buildtipindex") {
             tip = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
-        } else if (k == "modularstairs") {
+        } else if (key == "modularstairs") {
             finish();
             open = true;
             id = static_cast<std::int32_t>(std::strtol(value.c_str(), nullptr, 10));
@@ -619,7 +623,7 @@ void BuildScripts::addStaircases(std::string_view text) {
             current.tip = tip;
         } else if (!open) {
             return;
-        } else if (k == "objectid") {
+        } else if (key == "objectid") {
             std::istringstream words(value);
             std::string slot, guid;
             if (!(words >> slot >> guid)) {
@@ -638,9 +642,9 @@ void BuildScripts::addStaircases(std::string_view text) {
             } else if (s == "bottomstep") {
                 current.bottomStep = g;
             }
-        } else if (k == "catalogtextindex") {
+        } else if (key == "catalogtextindex") {
             current.textIndex = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
-        } else if (k == "notincatalog") {
+        } else if (key == "notincatalog") {
             current.inCatalog = false;
         }
     });
@@ -664,7 +668,7 @@ void BuildScripts::addPlatformCatalog(std::string_view text) {
     // The building tips of each kind of the products that follow, by variant.
     std::vector<int> tips;
     std::size_t first = 0, count = 0;  // the current product's kinds in platformCatalog, none for a repeated id
-    forEachLine(text, [&](const std::string& key, const std::string& value) {
+    forEachLine(text, [&](const ScriptCommand& key, const std::string& value) {
         if (key == "buildTipIndices") {
             tips = numbers(value);
         } else if (key == "deck" || key == "foundation" || key == "pool" || key == "stage") {
@@ -691,30 +695,97 @@ void BuildScripts::addPlatformCatalog(std::string_view text) {
     });
 }
 
+namespace {
+
+void addDownloaded(BuildScripts& scripts, const std::vector<Product>& products) {
+    const auto downloaded = downloadedScripts();
+    for (const std::string& text : downloaded->staircases) {
+        BuildScripts one;
+        one.addStaircases(text);
+        std::erase_if(one.staircases, [](const auto& s) { return s.first == 0 || s.second.topStep == 0; });
+        scripts.staircases.merge(one.staircases);
+    }
+    for (const std::string& text : downloaded->fireplaces) {
+        BuildScripts one;
+        one.addFireplaces(text);
+        std::erase_if(one.fireplaces, [](const auto& f) { return f.first == 0 || f.second.mantle.empty(); });
+        scripts.fireplaces.merge(one.fireplaces);
+    }
+    if (downloaded->fences.empty() && downloaded->fenceArches.empty()) {
+        return;
+    }
+    // Walls, fences and arches count their numbers together. 0 stands for no style.
+    std::set<std::uint32_t> taken = loadFencesWith(products, "guid");
+    taken.insert(0);
+    taken.insert(scripts.fenceArches.begin(), scripts.fenceArches.end());
+    for (const auto& style : scripts.wallStyles) {
+        taken.insert(style.first);
+    }
+    for (const auto& fence : scripts.fences) {
+        taken.insert(fence.id);
+    }
+    for (const std::string& text : downloaded->fences) {
+        BuildScripts one;
+        one.addFences(text);
+        for (auto& fence : one.fences) {
+            if (!fence.rail.empty() && scripts.fences.size() < kMostFences && taken.insert(fence.id).second) {
+                scripts.fences.push_back(std::move(fence));
+            }
+        }
+    }
+    for (const std::string& text : downloaded->fenceArches) {
+        BuildScripts one;
+        one.addFenceArches(text);
+        for (auto& arch : one.arches) {
+            if (!arch.center.empty() && scripts.arches.size() < kMostFences && taken.insert(arch.id).second) {
+                scripts.fenceArches.insert(arch.id);
+                scripts.arches.push_back(std::move(arch));
+            }
+        }
+    }
+}
+
+} // namespace
+
 BuildScripts loadBuildScripts(const std::vector<Product>& products) {
     BuildScripts scripts;
-    std::set<std::filesystem::path> seen;
-    for (const auto& objects : objectLoadOrder(products)) {
-        const auto folder = objects.parent_path().parent_path() / "Catalog" / "Scripts";
-        if (!seen.insert(folder).second) {
-            continue;
+    std::vector<std::filesystem::path> folders;
+    for (const Product& product : openingOrder(products)) {
+        for (const auto& objects : product.objectPackages) {
+            auto folder = paths::anyCase(objects.parent_path().parent_path() / "Catalog" / "Scripts");
+            if (std::find(folders.begin(), folders.end(), folder) == folders.end()) {
+                folders.push_back(std::move(folder));
+            }
         }
-        scripts.addPatterns(read(folder / "floorPatterns.txt"), false);
-        scripts.addPatterns(read(folder / "wallPatterns.txt"), true);
-        scripts.addWallStyles(read(folder / "walls.txt"));
-        scripts.addRoofPatterns(read(folder / "roofPatterns.txt"));
-        scripts.addRoofKinds(read(folder / "roofs.txt"));
-        scripts.addFenceArches(read(folder / "fencearches.txt"));
-        scripts.addAwnings(read(folder / "awnings.txt"));
-        scripts.addFences(read(folder / "fences.txt"));
-        scripts.addPlatforms(read(folder / "deckfoundations.txt"));
-        scripts.addFireplaces(read(folder / "fireplaces.txt"));
-        scripts.addStaircases(read(folder / "modularstairs.txt"));
-        scripts.addPlatformCatalog(read(folder / "deckfoundations.txt"));
-        scripts.addToolProxies(read(folder / "userToolProxies.txt"));
-        scripts.addSculptBrushes(read(folder / "terrainSculptBrushes.txt"));
-        scripts.addGroundPaints(read(folder / "terrainPaints.txt"));
     }
+    for (const auto& folder : folders) {
+        scripts.addPatterns(readScript(folder / "floorPatterns.txt"), false);
+        scripts.addPatterns(readScript(folder / "wallPatterns.txt"), true);
+        const std::string walls = readScript(folder / "walls.txt");
+        scripts.addWallStyles(walls);
+        scripts.addRoofPatterns(readScript(folder / "roofPatterns.txt"));
+        scripts.addRoofKinds(readScript(folder / "roofs.txt"));
+        // Not in the original game: fences and arches in walls.txt count too, as the Scriptorium has it include a
+        // folder for all three.
+        scripts.addFenceArches(walls);
+        scripts.addFenceArches(readScript(folder / "fencearches.txt"));
+        scripts.addAwnings(readScript(folder / "awnings.txt"));
+        scripts.addFences(readScript(folder / "fences.txt"));
+        scripts.addFences(walls);
+        scripts.addPlatforms(readScript(folder / "deckfoundations.txt"));
+        scripts.addFireplaces(readScript(folder / "fireplaces.txt"));
+        scripts.addStaircases(readScript(folder / "modularstairs.txt"));
+        scripts.addPlatformCatalog(readScript(folder / "deckfoundations.txt"));
+        scripts.addToolProxies(readScript(folder / "userToolProxies.txt"));
+        scripts.addSculptBrushes(readScript(folder / "terrainSculptBrushes.txt"));
+        scripts.addGroundPaints(readScript(folder / "terrainPaints.txt"));
+    }
+    addDownloaded(scripts, products);
+    std::vector<std::uint32_t> fences;
+    for (const auto& fence : scripts.fences) {
+        fences.push_back(fence.id);
+    }
+    walllayer::setScriptFences(fences);
     return scripts;
 }
 
@@ -740,37 +811,29 @@ std::set<std::uint32_t> gameFencesWith(const std::vector<Product>& products, con
     const auto packages = catalogPackages(products, "Patterns");
     // The catalog doesn't change while the game runs, so every lot after the first gets the same set.
     static std::mutex cacheLock;
-    static std::map<std::pair<std::set<std::filesystem::path>, std::string>, std::set<std::uint32_t>> cache;
+    static std::map<std::pair<std::vector<std::filesystem::path>, std::string>, std::set<std::uint32_t>> cache;
     const std::lock_guard lock(cacheLock);
-    if (const auto it = cache.find({folders, property}); it != cache.end()) {
+    if (const auto it = cache.find({packages, property}); it != cache.end()) {
         return it->second;
     }
     std::set<std::uint32_t> found;
-    for (const auto& folder : folders) {
-        std::error_code ec;
-        for (std::filesystem::directory_iterator it(folder, ec), end; it != end; it.increment(ec)) {
-            if (it->path().extension() != ".package") {
-                continue;
-            }
-            try {
-                dbpf::Package package{it->path()};
-                for (const auto& e : package.entries()) {
-                    if (e.key.type != kFenceProperties) {
-                        continue;
-                    }
-                    try {
-                        const auto p = propset::parse(package.read(e));
-                        const auto guid = p.find("guid"), flag = p.find(property);
-                        if (guid != p.end() && flag != p.end() && number(flag->second) != 0) {
-                            found.insert(static_cast<std::uint32_t>(number(guid->second)));
-                        }
-                    } catch (const std::exception& ex) {
-                        diag::warnOnce(std::string("fences: a fence that can't be read is left out: ") + ex.what());
-                    }
+    const LastCopies last(packages, std::array{kFenceProperties});
+    for (std::size_t i = 0; i < packages.size(); ++i) {
+        const auto& path = packages[i];
+        try {
+            dbpf::Package package{path};
+            for (const auto& e : package.entries()) {
+                if (e.key.type != kFenceProperties || !last.isIn(i, path, e.key)) {
+                    continue;
                 }
-            } catch (const std::exception& ex) {
-                diag::warnOnce("fences: " + it->path().string() + " can't be read and is passed over: " + ex.what());
+                try {
+                    addFenceWith(propset::parse(package.read(e)), property, found);
+                } catch (const std::exception& ex) {
+                    diag::warnOnce(std::string("fences: a fence that can't be read is left out: ") + ex.what());
+                }
             }
+        } catch (const std::exception& ex) {
+            diag::warnOnce("fences: " + path.string() + " can't be read and is passed over: " + ex.what());
         }
     }
     cache.emplace(std::pair{packages, property}, found);

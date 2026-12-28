@@ -35,12 +35,15 @@ void downloadChanged();
 
 // Deletes the file of a package of Downloads for good and leaves it out of every later addDownloads.
 // Indexes that hold it already go on reading its resources from memory, as something on the lot may
-// use them. False, with nothing changed, for a file that isn't one of the chosen packages or that
+// use them. False, with nothing changed, for a file that is neither chosen nor written since, or that
 // can't be deleted.
 bool deleteDownload(const std::filesystem::path& package);
 
 // Whether deleteDownload deleted this package.
 [[nodiscard]] bool downloadDeleted(const std::filesystem::path& package);
+
+// The .txt and .nlo files in Downloads. Most are readmes.
+[[nodiscard]] std::vector<std::filesystem::path> downloadTexts();
 
 [[nodiscard]] std::vector<std::filesystem::path> downloadsWith(std::uint32_t type);
 

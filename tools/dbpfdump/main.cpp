@@ -112,9 +112,9 @@ int verifyDecompression(ts2::dbpf::Package& package) {
         }
         try {
             const std::vector<std::uint8_t> data = package.read(e);
-            if (data.size() != e.uncompressedSize) {
+            if (data.size() > e.uncompressedSize) {
                 throw std::runtime_error("size " + std::to_string(data.size()) +
-                                         " != expected " + std::to_string(e.uncompressedSize));
+                                         " > listed " + std::to_string(e.uncompressedSize));
             }
             ++ok;
             packedBytes += e.size;

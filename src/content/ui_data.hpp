@@ -67,6 +67,8 @@ public:
     std::size_t packageCount() const { return index_.packageCount(); }
 
 private:
+    const str::StringTable& table(const ResourceIndex::Resource& resource);
+
     ResourceIndex index_;
     bool smallLayouts_ = false;
     std::unordered_map<std::uint64_t, str::StringTable> tables_;  // by group << 32 | instance

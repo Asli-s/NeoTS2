@@ -2830,12 +2830,12 @@ void definitionPackagesTakeAnyFileName() {
     const std::filesystem::path root = std::filesystem::temp_directory_path() / ("neots2-definition-packages-" + std::to_string(std::random_device{}()));
     const std::filesystem::path install = root / "install";
     const std::filesystem::path downloads = root / "Downloads";
-    std::filesystem::create_directories(install / "old");
-    std::filesystem::create_directories(install / "new");
+    std::filesystem::create_directories(install / "old" / "Objects");
+    std::filesystem::create_directories(install / "new" / "Objects");
     std::filesystem::create_directories(downloads);
     std::filesystem::create_directories(root / "Characters");
     const std::filesystem::path files[] = {
-        install / "old" / "Objects.package", install / "new" / "objects.package", install / "new" / "bundle.package",
+        install / "old" / "Objects" / "Objects.package", install / "new" / "Objects" / "objects.package", install / "new" / "bundle.package",
         downloads / std::filesystem::path(u8"\u4E2D\u6587.package"), root / "Characters" / "N001_User00001.package"};
     ts2::content::ResourceIndex index;
     for (const auto& file : files) {

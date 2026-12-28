@@ -1,5 +1,6 @@
 #include "content/recolour_catalog.hpp"
 
+#include "content/added_packages.hpp"
 #include "content/custom_sets.hpp"
 #include "content/downloads.hpp"
 #include "diag/log.hpp"
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -65,6 +67,9 @@ std::string bareModel(const std::string& model) {
 void RecolourCatalog::add(RecolourMaterial material) {
     byModel_[bareModel(material.model)].push_back(materials_.size());
     byGuid_[material.objectGuid].push_back(materials_.size());
+    if (!material.custom.empty() && !material.unsaved) {
+        customModels_[lower(material.subset)].insert(bareModel(material.model));
+    }
     materials_.push_back(std::move(material));
 }
 
@@ -72,6 +77,7 @@ void RecolourCatalog::removeCustom(const std::filesystem::path& package) {
     std::vector<RecolourMaterial> all = std::exchange(materials_, {});
     byModel_.clear();
     byGuid_.clear();
+    customModels_.clear();
     for (RecolourMaterial& m : all) {
         if (m.custom != package) {
             add(std::move(m));
@@ -132,19 +138,40 @@ std::vector<const RecolourMaterial*> RecolourCatalog::materialsOf(std::uint32_t 
     return out;
 }
 
+const std::set<std::string>& RecolourCatalog::customModels(const std::string& subset) const {
+    static const std::set<std::string> none;
+    const auto it = customModels_.find(lower(subset));
+    return it != customModels_.end() ? it->second : none;
+}
+
+std::vector<const RecolourMaterial*> subsetMaterials(const RecolourCatalog& catalog, const DesignSubset& subset) {
+    auto all = subset.mesh.empty() ? catalog.materialsOf(subset.guid) : catalog.materials(subset.mesh);
+    for (const std::string& source : subset.sources) {
+        const auto more = catalog.materials(source);
+        std::copy_if(more.begin(), more.end(), std::back_inserter(all), [&](const RecolourMaterial* m) { return m->objectGuid != subset.guid; });
+    }
+    const std::string name = lower(subset.subset);
+    std::erase_if(all, [&](const RecolourMaterial* m) {
+        return lower(m->subset) != name || (m->unsaved && std::ranges::find(subset.unsaved, m->name) == subset.unsaved.end());
+    });
+    return all;
+}
+
 std::vector<RecolourStrip> recolourStrips(const RecolourCatalog& catalog, std::span<const DesignSubset> subsets) {
     std::vector<RecolourStrip> strips;
     for (const auto& s : subsets) {
         const std::string subset = lower(s.subset);
-        auto all = s.mesh.empty() ? catalog.materialsOf(s.guid) : catalog.materials(s.mesh);
-        std::erase_if(all, [&](const RecolourMaterial* m) { return lower(m->subset) != subset; });
+        auto all = subsetMaterials(catalog, s);
         if (all.empty()) {
             continue;
         }
         std::stable_sort(all.begin(), all.end(), [](const auto* a, const auto* b) { return a->instance < b->instance; });
         RecolourStrip strip{subset, {}, 0};
+        if (!s.own.empty()) {
+            strip.choices.push_back({s.model, s.subset, s.own, {}, {}, true});
+        }
         for (const RecolourMaterial* m : all) {
-            auto choice = std::find_if(strip.choices.begin(), strip.choices.end(), [&](const auto& c) { return c.family == m->family; });
+            auto choice = std::find_if(strip.choices.begin(), strip.choices.end(), [&](const auto& c) { return !c.own && c.family == m->family; });
             if (choice == strip.choices.end()) {
                 strip.choices.push_back({m->model, m->subset, m->name, m->family, m->custom});
                 choice = strip.choices.end() - 1;
@@ -155,7 +182,7 @@ std::vector<RecolourStrip> recolourStrips(const RecolourCatalog& catalog, std::s
                     *choice = {m->model, m->subset, m->name, m->family, m->custom};
                 }
             }
-            if (m->isDefault) {
+            if (m->isDefault && s.own.empty()) {
                 strip.chosen = static_cast<std::size_t>(choice - strip.choices.begin());
             }
         }
@@ -219,6 +246,38 @@ std::shared_ptr<const std::vector<CustomMaterial>> customMaterials() {
     return kept;
 }
 
+// The install's packages that may hold materials, in the order the game opens them: each product's
+// catalog, then the models' (Sims3D, or 3D in a pack, without subfolders), where the Color Enable Package
+// puts its own.
+std::vector<fs::path> materialPackages(const std::vector<Product>& products) {
+    std::vector<fs::path> packages;
+    for (const Product& product : openingOrder(products)) {
+        auto catalog = catalogPackages(product, "Materials");
+        catalog.insert(catalog.end(), product.objectBundles.begin(), product.objectBundles.end());
+        std::sort(catalog.begin(), catalog.end(), opensBefore);
+        packages.insert(packages.end(), catalog.begin(), catalog.end());
+    }
+    std::set<fs::path> folders;
+    for (const auto& objects : objectLoadOrder(products)) {
+        for (const char* name : {"Sims3D", "3D"}) {
+            const fs::path folder = paths::anyCase(objects.parent_path().parent_path() / name);
+            if (!folders.insert(folder).second) {
+                continue;
+            }
+            std::vector<fs::path> found;
+            std::error_code ec;
+            for (fs::directory_iterator it(folder, ec), end; it != end; it.increment(ec)) {
+                if (paths::foldedName(it->path().extension()) == ".package") {
+                    found.push_back(it->path());
+                }
+            }
+            std::sort(found.begin(), found.end(), opensBefore);
+            packages.insert(packages.end(), found.begin(), found.end());
+        }
+    }
+    return packages;
+}
+
 } // namespace
 
 RecolourCatalog loadRecolourCatalog(const std::vector<Product>& products) {
@@ -237,42 +296,41 @@ RecolourCatalog loadRecolourCatalog(const std::vector<Product>& products) {
             mods.insert_or_assign(m.key, &m);
         }
     }
-    std::unordered_set<dbpf::ResourceKey, dbpf::ResourceKeyHash> game;
-    std::set<fs::path> folders;
-    for (const auto& objects : objectLoadOrder(products)) {
-        const fs::path folder = objects.parent_path().parent_path() / "Catalog" / "Materials";
-        if (!folders.insert(folder).second) {
-            continue;
-        }
-        std::vector<fs::path> packages;
-        std::error_code ec;
-        for (fs::directory_iterator it(folder, ec), end; it != end; it.increment(ec)) {
-            if (it->path().extension() == ".package") {
-                packages.push_back(it->path());
-            }
-        }
-        std::sort(packages.begin(), packages.end());
-        for (const auto& path : packages) {
-            try {
-                dbpf::Package package{path};
-                for (const auto& e : package.entries()) {
-                    if (e.key.type != kMaterialOverride) {
+    // One of the same key in a package opened later, or in Downloads, takes the first one's place, still as the game's.
+    std::vector<RecolourMaterial> installed;
+    std::unordered_map<dbpf::ResourceKey, std::size_t, dbpf::ResourceKeyHash> game;
+    for (const auto& path : materialPackages(products)) {
+        try {
+            dbpf::Package package{path};
+            for (const auto& e : package.entries()) {
+                if (e.key.type != kMaterialOverride) {
+                    continue;
+                }
+                const dbpf::ResourceKey key = packageKey(path, e.key);
+                RecolourMaterial material;
+                if (const auto mod = mods.find(key); mod != mods.end()) {
+                    material = mod->second->material;
+                    material.custom.clear();
+                } else {
+                    try {
+                        material = readMaterial(propset::parse(package.read(e)), e.key.instance, {});
+                    } catch (const std::exception& ex) {
+                        diag::warnOnce(std::string("recolours: a material that can't be read is left out: ") + ex.what());
                         continue;
                     }
-                    game.insert(e.key);
-                    // A mod's resource of the same key takes this one's place, still as the game's.
-                    if (const auto mod = mods.find(e.key); mod != mods.end()) {
-                        RecolourMaterial m = mod->second->material;
-                        m.custom.clear();
-                        add(std::move(m));
-                    } else {
-                        add(readMaterial(propset::parse(package.read(e)), e.key.instance, {}));
-                    }
                 }
-            } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("recolours: a material catalog that can't be read is left out: ") + ex.what());
+                if (const auto [at, isNew] = game.try_emplace(key, installed.size()); isNew) {
+                    installed.push_back(std::move(material));
+                } else {
+                    installed[at->second] = std::move(material);
+                }
             }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("recolours: a material catalog that can't be read is left out: ") + ex.what());
         }
+    }
+    for (RecolourMaterial& material : installed) {
+        add(std::move(material));
     }
     for (const CustomMaterial& m : *customs) {
         if (!game.contains(m.key) && !downloadDeleted(m.material.custom)) {

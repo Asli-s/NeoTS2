@@ -1,5 +1,6 @@
 #include "content/covering_catalog.hpp"
 
+#include "content/added_packages.hpp"
 #include "content/catalog_sort.hpp"
 #include "content/custom_sets.hpp"
 
@@ -10,6 +11,7 @@
 #include "formats/str.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -18,7 +20,6 @@
 #include <iterator>
 #include <map>
 #include <optional>
-#include <set>
 #include <unordered_set>
 #include <utility>
 
@@ -55,34 +56,8 @@ std::string text(const std::map<std::string, std::string>& p, const char* key) {
     return it != p.end() ? it->second : std::string{};
 }
 
-// The Catalog/Patterns packages beside an objects package, sorted by name.
-std::vector<std::filesystem::path> packagesBeside(const std::filesystem::path& objects) {
-    const auto folder = objects.parent_path().parent_path() / "Catalog" / "Patterns";
-    std::error_code ec;
-    std::vector<std::filesystem::path> packages;
-    for (std::filesystem::directory_iterator it(folder, ec), end; it != end; it.increment(ec)) {
-        if (it->path().extension() == ".package") {
-            packages.push_back(it->path());
-        }
-    }
-    std::sort(packages.begin(), packages.end());
-    return packages;
-}
-
-// Each product's Catalog/Patterns packages, a folder at a time in load order, each sorted by name.
-std::vector<std::vector<std::filesystem::path>> patternPackages(const std::vector<Product>& products) {
-    std::vector<std::vector<std::filesystem::path>> out;
-    std::set<std::filesystem::path> seen;
-    for (const auto& objects : objectLoadOrder(products)) {
-        if (seen.insert(objects.parent_path().parent_path() / "Catalog" / "Patterns").second) {
-            out.push_back(packagesBeside(objects));
-        }
-    }
-    return out;
-}
-
 // A property set, none when it is larger than any the game ships, stored or unpacked.
-std::optional<std::map<std::string, std::string>> properties(dbpf::Package& package, const dbpf::IndexEntry& e) {
+std::optional<std::map<std::string, std::string>> properties(dbpf::Package& package, const dbpf::IndexEntry& e) try {
     if (e.size > kMostPropertyBytes) {
         return std::nullopt;
     }
@@ -91,6 +66,9 @@ std::optional<std::map<std::string, std::string>> properties(dbpf::Package& pack
         return std::nullopt;
     }
     return propset::parse(data);
+} catch (const std::exception& ex) {
+    diag::warnOnce(std::string("build catalog: an item that can't be read is left out: ") + ex.what());
+    return std::nullopt;
 }
 
 std::string lowered(std::string s) {
@@ -113,20 +91,18 @@ void addGroundSounds(const std::vector<Product>& products, std::map<std::string,
             sounds.insert_or_assign(std::move(name), lowered(text(set, "soundsuffix")));
         }
     };
-    for (const auto& packages : patternPackages(products)) {
-        for (const auto& path : packages) {
-            try {
-                dbpf::Package package{path};
-                for (const auto& e : package.entries()) {
-                    if (e.key.type == kGroundPaintProperties) {
-                        if (const auto set = properties(package, e)) {
-                            add(*set);
-                        }
+    for (const auto& path : catalogPackages(products, "Patterns")) {
+        try {
+            dbpf::Package package{path};
+            for (const auto& e : package.entries()) {
+                if (e.key.type == kGroundPaintProperties) {
+                    if (const auto set = properties(package, e)) {
+                        add(*set);
                     }
                 }
-            } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("ground sounds: a pattern package that can't be read is left out: ") + ex.what());
             }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("ground sounds: a pattern package that can't be read is left out: ") + ex.what());
         }
     }
     for (const auto& set : customSets(kGroundPaintProperties)) {
@@ -153,22 +129,22 @@ std::vector<Covering> loadCoverings(const std::vector<Product>& products, bool h
                       decimal(p, "nicenessmultiplier", 1), decimal(p, "crapscore", 0),
                       decimal(p, "routingcost", 1), text(p, "surfacetype"), std::move(custom)};
     };
-    for (const auto& packages : patternPackages(products)) {
-        for (const auto& path : packages) {
-            try {
-                dbpf::Package package{path};
-                for (const auto& e : package.entries()) {
-                    if (e.key.type != kPatternProperties) {
-                        continue;
-                    }
-                    game.insert(e.key);
-                    if (const auto found = properties(package, e)) {
-                        add(*found, {});
-                    }
+    const auto packages = catalogPackages(products, "Patterns");
+    const LastCopies last(packages, std::array{kPatternProperties});
+    for (std::size_t i = 0; i < packages.size(); ++i) {
+        try {
+            dbpf::Package package{packages[i]};
+            for (const auto& e : package.entries()) {
+                if (e.key.type != kPatternProperties || !last.isIn(i, packages[i], e.key)) {
+                    continue;
                 }
-            } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("build catalog: a pattern package that can't be read is left out: ") + ex.what());
+                game.insert(packageKey(packages[i], e.key));
+                if (const auto found = properties(package, e)) {
+                    add(*found, {});
+                }
             }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("build catalog: a pattern package that can't be read is left out: ") + ex.what());
         }
     }
     for (const auto& set : customSets(kPatternProperties)) {
@@ -194,10 +170,9 @@ namespace {
 
 constexpr std::uint32_t kFenceProperties = 0x2CB230B8, kRoofProperties = 0xACA8EA06;
 
-// The property sets of type `kind` that `wanted` takes: the Downloads', then those of the pattern
-// packages of each folder in `folders`, within a package in the order their data lies in the file.
-// With `unique`, a GUID listed already is passed over. `listed` tells which of them the catalog shows.
-std::vector<CatalogFence> loadFenceSets(std::uint32_t kind, const std::vector<std::vector<std::filesystem::path>>& folders,
+// The Downloads' sets, then those of `packages`, within a package in the order their data lies in the file.
+// With `unique`, a GUID listed already is passed over.
+std::vector<CatalogFence> loadFenceSets(std::uint32_t kind, const std::vector<std::filesystem::path>& packages,
                                         bool (*wanted)(const std::map<std::string, std::string>&), bool unique,
                                         bool (*listed)(const std::map<std::string, std::string>&)) {
     // The game ships 191 fence sets. Far more is a broken install, and the rest are left out.
@@ -213,42 +188,45 @@ std::vector<CatalogFence> loadFenceSets(std::uint32_t kind, const std::vector<st
         out.push_back({static_cast<std::uint32_t>(guid), std::move(texts[0]), std::move(texts[1]),
                        static_cast<int>(std::strtol(texts[2].c_str(), nullptr, 10)), listed(p), std::move(custom)});
     };
-    for (const auto& folder : folders) {
-        for (const auto& path : folder) {
-            try {
-                dbpf::Package package{path};
-                std::vector<const dbpf::IndexEntry*> sets;
-                std::map<std::pair<std::uint32_t, std::uint32_t>, const dbpf::IndexEntry*> tables;  // by group and instance
-                for (const auto& e : package.entries()) {
-                    if (e.key.type == kind) {
+    for (const auto& path : packages) {
+        try {
+            dbpf::Package package{path};
+            std::vector<const dbpf::IndexEntry*> sets;
+            std::map<std::pair<std::uint32_t, std::uint32_t>, const dbpf::IndexEntry*> tables;  // by group and instance
+            for (const auto& e : package.entries()) {
+                if (e.key.type == kind) {
+                    if (game.insert(packageKey(path, e.key)).second) {
                         sets.push_back(&e);
-                        game.insert(e.key);
-                    } else if (e.key.type == types::kStringTable) {
-                        tables.try_emplace({e.key.group, e.key.instance}, &e);
                     }
+                } else if (e.key.type == types::kStringTable) {
+                    tables.try_emplace({e.key.group, e.key.instance}, &e);
                 }
-                std::stable_sort(sets.begin(), sets.end(), [](const auto* a, const auto* b) { return a->offset < b->offset; });
-                for (const auto* e : sets) {
-                    const auto found = properties(package, *e);
-                    if (!found) {
-                        continue;
-                    }
-                    const long long group = number(*found, "stringsetgroupid", -1), instance = number(*found, "stringsetid", -1);
-                    const auto s = group >= 0 && group <= 0xFFFFFFFFll && instance >= 0 && instance <= 0xFFFFFFFFll
-                                       ? tables.find({static_cast<std::uint32_t>(group), static_cast<std::uint32_t>(instance)})
-                                       : tables.end();
-                    std::vector<std::string> texts;
-                    if (s != tables.end()) {
+            }
+            std::stable_sort(sets.begin(), sets.end(), [](const auto* a, const auto* b) { return a->offset < b->offset; });
+            for (const auto* e : sets) {
+                const auto found = properties(package, *e);
+                if (!found) {
+                    continue;
+                }
+                const long long group = number(*found, "stringsetgroupid", -1), instance = number(*found, "stringsetid", -1);
+                const auto s = group >= 0 && group <= 0xFFFFFFFFll && instance >= 0 && instance <= 0xFFFFFFFFll
+                                   ? tables.find({static_cast<std::uint32_t>(group), static_cast<std::uint32_t>(instance)})
+                                   : tables.end();
+                std::vector<std::string> texts;
+                if (s != tables.end()) {
+                    try {
                         const auto table = str::parse(package.read(*s->second));
                         for (const auto* line : table.inLanguage(str::textLanguage())) {
                             texts.push_back(line->value);
                         }
+                    } catch (const std::exception& ex) {
+                        diag::warnOnce(std::string("build catalog: an item's texts can't be read: ") + ex.what());
                     }
-                    add(*found, std::move(texts), {});
                 }
-            } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("build catalog: a fence package that can't be read is left out: ") + ex.what());
+                add(*found, std::move(texts), {});
             }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("build catalog: a fence package that can't be read is left out: ") + ex.what());
         }
     }
     const auto ofGame = static_cast<std::ptrdiff_t>(out.size());
@@ -267,30 +245,18 @@ bool always(const std::map<std::string, std::string>&) {
     return true;
 }
 
-// Each product's Catalog/Patterns packages, the newest product's first as the game numbers them. Each
-// product's patterns lie beside its objects.
-std::vector<std::vector<std::filesystem::path>> newestPatternPackages(const std::vector<Product>& products) {
-    std::vector<std::vector<std::filesystem::path>> folders;
-    std::set<std::filesystem::path> seen;
-    const auto ordered = inGameOrder(products);
-    for (auto product = ordered.rbegin(); product != ordered.rend(); ++product) {
-        for (const auto* paths : {&product->objectPackages, &product->objectBundles}) {
-            for (const auto& objects : *paths) {
-                if (seen.insert(objects.parent_path().parent_path() / "Catalog" / "Patterns").second) {
-                    folders.push_back(packagesBeside(objects));
-                }
-            }
-        }
-    }
-    return folders;
+// Newest first, so of two resources with one key the first read is the one the game takes.
+std::vector<std::filesystem::path> newestPatternPackages(const std::vector<Product>& products) {
+    auto packages = catalogPackages(products, "Patterns");
+    std::reverse(packages.begin(), packages.end());
+    return packages;
 }
 
 } // namespace
 
 std::vector<CatalogFence> loadHalfWalls(const std::vector<Product>& products) {
-    auto folders = patternPackages(products);
-    std::reverse(folders.begin(), folders.end());
-    return loadFenceSets(kFenceProperties, folders, [](const std::map<std::string, std::string>& p) { return number(p, "ishalfwall", 0) != 0; }, false, always);
+    return loadFenceSets(
+        kFenceProperties, newestPatternPackages(products), [](const std::map<std::string, std::string>& p) { return number(p, "ishalfwall", 0) != 0; }, false, always);
 }
 
 std::vector<CatalogFence> loadFences(const std::vector<Product>& products, std::vector<CatalogFence> scriptFences, bool hidden) {
@@ -324,26 +290,23 @@ std::vector<CatalogGroundPaint> loadGroundPaints(const std::vector<Product>& pro
             out.push_back(std::move(paint));
         }
     };
-    for (const auto& folder : newestPatternPackages(products)) {
-        for (const auto& path : folder) {
-            try {
-                dbpf::Package package{path};
-                std::vector<const dbpf::IndexEntry*> sets;
-                for (const auto& e : package.entries()) {
-                    if (e.key.type == kGroundPaintProperties) {
-                        game.insert(e.key);
-                        sets.push_back(&e);
-                    }
+    for (const auto& path : newestPatternPackages(products)) {
+        try {
+            dbpf::Package package{path};
+            std::vector<const dbpf::IndexEntry*> sets;
+            for (const auto& e : package.entries()) {
+                if (e.key.type == kGroundPaintProperties && game.insert(packageKey(path, e.key)).second) {
+                    sets.push_back(&e);
                 }
-                std::stable_sort(sets.begin(), sets.end(), [](const auto* a, const auto* b) { return a->offset < b->offset; });
-                for (const auto* e : sets) {
-                    if (const auto set = properties(package, *e)) {
-                        add(*set, {});
-                    }
-                }
-            } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("terrain paints: a pattern package that can't be read is left out: ") + ex.what());
             }
+            std::stable_sort(sets.begin(), sets.end(), [](const auto* a, const auto* b) { return a->offset < b->offset; });
+            for (const auto* e : sets) {
+                if (const auto set = properties(package, *e)) {
+                    add(*set, {});
+                }
+            }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("terrain paints: a pattern package that can't be read is left out: ") + ex.what());
         }
     }
     const auto ofGame = static_cast<std::ptrdiff_t>(out.size());
