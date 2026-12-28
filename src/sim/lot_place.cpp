@@ -82,10 +82,89 @@ void flattenRoadsOutside(Ground& ground, const TileRect& r, int front, float ele
     }
 }
 
-// The game's smoothing under a new lot: `passes` sweeps over the rect's corners row by row, each
-// corner moving height to each lower neighbour in the rect (the 8 around it) where the drop is past
-// the talus slope, by `share` of the excess. Corners near a neighborhood object or another lot stay.
-void smoothUnderLot(Ground& ground, const TileRect& r, const LotSmoothing& smoothing, float share) {
+void roundHeights(Ground& ground, const TileRect& r) {
+    for (std::int32_t y = r.y0; y <= r.y1; ++y) {
+        for (std::int32_t x = r.x0; x <= r.x1; ++x) {
+            ground.setHeight(x, y, movedetail::roundElevation(ground.heightAt(x, y)));
+        }
+    }
+}
+
+void putFloat(std::array<std::uint8_t, 22>& bytes, float value) {
+    const auto bits = std::bit_cast<std::uint32_t>(value);
+    for (std::size_t i = 0; i < 4; ++i) {
+        bytes[i] = static_cast<std::uint8_t>(bits >> (8 * i));
+    }
+}
+
+dbpf::StoredResource* find(dbpf::PackageImage& package, const dbpf::ResourceKey& key) {
+    const auto it = std::find_if(package.resources.begin(), package.resources.end(), [&](const dbpf::StoredResource& r) { return r.key == key; });
+    return it == package.resources.end() ? nullptr : &*it;
+}
+
+void put(dbpf::PackageImage& package, const dbpf::ResourceKey& key, std::span<const std::uint8_t> body) {
+    if (dbpf::StoredResource* there = find(package, key)) {
+        *there = dbpf::storeResource(key, body);
+        return;
+    }
+    package.dataOrder.push_back(package.resources.size());
+    package.resources.push_back(dbpf::storeResource(key, body));
+}
+
+// Puts `texts` first among the table's texts in `language`, replacing or adding.
+void setTexts(str::Record& strings, std::uint8_t language, const std::array<std::string, 2>& texts) {
+    const auto order = str::languageOrder(language);
+    auto at = std::find_if(strings.entries.begin(), strings.entries.end(), [&](const str::Entry& e) { return str::languageOrder(e.language) >= order; });
+    for (const std::string& text : texts) {
+        if (at != strings.entries.end() && at->language == language) {
+            at->value = text;
+        } else {
+            at = strings.entries.insert(at, {language, text, {}});
+        }
+        ++at;
+    }
+}
+
+// The game writes a text the player gave in US English too.
+void setPlayerTexts(str::Record& strings, std::uint8_t language, const std::array<std::string, 2>& texts) {
+    constexpr std::uint8_t kUsEnglish = 1;
+    setTexts(strings, language, texts);
+    if (language != kUsEnglish) {
+        setTexts(strings, kUsEnglish, texts);
+    }
+}
+
+std::optional<str::Record> readTexts(dbpf::PackageImage& package, const dbpf::ResourceKey& key) {
+    const dbpf::StoredResource* there = find(package, key);
+    return there != nullptr ? str::readRecord(bodyOf(*there)) : std::optional<str::Record>(std::in_place);
+}
+
+bool setLotTexts(nhood::LotDescriptionRecord& lot, dbpf::PackageImage& package, std::int32_t id, const std::array<std::string, 2>& texts,
+                 std::uint8_t language) {
+    if (id <= 0 || id > kHighestLotId) {
+        return false;
+    }
+    const auto number = static_cast<std::uint32_t>(id);
+    const dbpf::ResourceKey stringsKey{types::kStringTable, kLocalGroup, kLotStringsBase + number, 0};
+    auto strings = readTexts(package, stringsKey);
+    if (!strings) {
+        return false;
+    }
+    auto changed = lot;
+    changed.own.name = texts[0];
+    changed.own.description = texts[1];
+    setPlayerTexts(*strings, language, texts);
+    const auto description = nhood::writeLotDescriptionRecord(changed);
+    const auto table = str::writeRecord(*strings);
+    put(package, {nhood::kLotDescriptionType, kLocalGroup, number, 0}, description);
+    put(package, stringsKey, table);
+    lot = std::move(changed);
+    return true;
+}
+
+} // namespace
+
+void movedetail::smoothCorners(Ground& ground, const TileRect& r, float talusAngle, int passes, float share, bool keepNearThings) {
     const std::int32_t columns = r.x1 - r.x0 + 1, rows = r.y1 - r.y0 + 1;
     if (columns <= 0 || rows <= 0) {
         return;
@@ -93,7 +172,7 @@ void smoothUnderLot(Ground& ground, const TileRect& r, const LotSmoothing& smoot
     std::vector<bool> locked(static_cast<std::size_t>(columns) * static_cast<std::size_t>(rows));
     const auto clampX = [&](std::int32_t x) { return std::clamp(x, 0, std::max(ground.width() - 1, 0)); };
     const auto clampY = [&](std::int32_t y) { return std::clamp(y, 0, std::max(ground.height() - 1, 0)); };
-    for (std::int32_t y = r.y0; y <= r.y1; ++y) {
+    for (std::int32_t y = r.y0; keepNearThings && y <= r.y1; ++y) {
         for (std::int32_t x = r.x0; x <= r.x1; ++x) {
             const TileRect near{clampX(x - 1), clampY(y - 1), clampX(x + 1), clampY(y + 1)};
             const bool held = ground.anyObjectIn(near, movedetail::kFlora | movedetail::kRoad | movedetail::kBridge | movedetail::kDecoration) ||
@@ -103,12 +182,12 @@ void smoothUnderLot(Ground& ground, const TileRect& r, const LotSmoothing& smoot
     }
     // The talus slope between neighbouring corners, in height units, longer on a diagonal.
     constexpr float kPi = 3.14f, kPerDegree = 1.0f / 180.0f, kTileLength = 10.0f, kDiagonal = 1.414f;
-    const auto slope = static_cast<float>(std::tan(static_cast<double>(smoothing.talusAngle) * static_cast<double>(kPi) * static_cast<double>(kPerDegree)) *
+    const auto slope = static_cast<float>(std::tan(static_cast<double>(talusAngle) * static_cast<double>(kPi) * static_cast<double>(kPerDegree)) *
                                           static_cast<double>(kTileLength));
     const float diagonalSlope = slope * kDiagonal;
     constexpr std::array<std::int32_t, 8> kDx{1, 1, 0, -1, -1, -1, 0, 1};
     constexpr std::array<std::int32_t, 8> kDy{0, -1, -1, -1, 0, 1, 1, 1};
-    for (int pass = 0; pass < smoothing.passes; ++pass) {
+    for (int pass = 0; pass < passes; ++pass) {
         for (std::int32_t y = r.y0; y <= r.y1; ++y) {
             for (std::int32_t x = r.x0; x <= r.x1; ++x) {
                 float h = ground.heightAt(x, y);
@@ -137,52 +216,6 @@ void smoothUnderLot(Ground& ground, const TileRect& r, const LotSmoothing& smoot
         }
     }
 }
-
-void roundHeights(Ground& ground, const TileRect& r) {
-    for (std::int32_t y = r.y0; y <= r.y1; ++y) {
-        for (std::int32_t x = r.x0; x <= r.x1; ++x) {
-            ground.setHeight(x, y, movedetail::roundElevation(ground.heightAt(x, y)));
-        }
-    }
-}
-
-void putFloat(std::array<std::uint8_t, 22>& bytes, float value) {
-    const auto bits = std::bit_cast<std::uint32_t>(value);
-    for (std::size_t i = 0; i < 4; ++i) {
-        bytes[i] = static_cast<std::uint8_t>(bits >> (8 * i));
-    }
-}
-
-dbpf::StoredResource* find(dbpf::PackageImage& package, const dbpf::ResourceKey& key) {
-    const auto it = std::find_if(package.resources.begin(), package.resources.end(), [&](const dbpf::StoredResource& r) { return r.key == key; });
-    return it == package.resources.end() ? nullptr : &*it;
-}
-
-// Replaces the resource under `key`, or adds it after the others.
-void put(dbpf::PackageImage& package, const dbpf::ResourceKey& key, std::span<const std::uint8_t> body) {
-    if (dbpf::StoredResource* there = find(package, key)) {
-        *there = dbpf::storeResource(key, body);
-        return;
-    }
-    package.dataOrder.push_back(package.resources.size());
-    package.resources.push_back(dbpf::storeResource(key, body));
-}
-
-// Puts `texts` first among the table's texts in `language`, replacing or adding.
-void setTexts(str::Record& strings, std::uint8_t language, const std::array<std::string, 2>& texts) {
-    const auto order = str::languageOrder(language);
-    auto at = std::find_if(strings.entries.begin(), strings.entries.end(), [&](const str::Entry& e) { return str::languageOrder(e.language) >= order; });
-    for (const std::string& text : texts) {
-        if (at != strings.entries.end() && at->language == language) {
-            at->value = text;
-        } else {
-            at = strings.entries.insert(at, {language, text, {}});
-        }
-        ++at;
-    }
-}
-
-} // namespace
 
 std::optional<EmptyLotSize> emptyLotSize(int index) {
     if (index < 0 || static_cast<std::size_t>(index) >= kWidths.size()) {
@@ -249,7 +282,7 @@ bool placeEmptyLot(MoveHood& hood, std::int32_t id, const EmptyLotSize& size, co
         movedetail::shapeBeachUnder(ground, r, front);
     }
     movedetail::gradeRoadsAround(ground, r);
-    smoothUnderLot(ground, r, smoothing, kSmoothingShare);
+    movedetail::smoothCorners(ground, r, smoothing.talusAngle, smoothing.passes, kSmoothingShare, true);
     roundHeights(ground, r);
 
     nhood::LotDescriptionRecord d;

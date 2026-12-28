@@ -221,12 +221,29 @@ void Game::updateCreateSim(std::uint64_t now) {
     }
 }
 
+bool Game::createSimCheatEvent(const pf::Event& e) {
+    bool took = false;
+    if (e.type == pf::Event::Type::KeyDown && !e.repeat && !createSim_->packageBreed.isOpen() && !createSim_->collections.windowOpen()) {
+        const auto binding = keyBinding(e);
+        if (binding && binding->command == app::command::kToggleCheatWindow) {
+            cheatConsole_.toggle(screen_, uiWidth_);
+            took = true;
+        }
+    }
+    took = took || cheatConsoleEvent(e);
+    if (took && cheatConsole_.takesKeys() && (e.type == pf::Event::Type::KeyDown || e.type == pf::Event::Type::MouseDown)) {
+        createSim_->window.leaveNames(screen_);
+        pf::startTextInput();
+    }
+    return took;
+}
+
 void Game::createSimEvent(const pf::Event& e) {
     if (e.type == pf::Event::Type::Quit) {
         askToCloseWindow();
         return;
     }
-    if (!createSim_->window.isOpen()) {
+    if (!createSim_->window.isOpen() || customStationsEvent(e) || createSimCheatEvent(e)) {
         return;
     }
     if (e.type == pf::Event::Type::KeyDown && quitBox_.isOpen()) {

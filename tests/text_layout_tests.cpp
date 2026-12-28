@@ -147,6 +147,42 @@ void textBoxesKeepTheirLines() {
     CHECK(lineStep > 0 && rig.screen.textHeight(plain) == 3 * lineStep);
 }
 
+void textBoxesCutWideWords() {
+    Rig rig("Plain = \"NeoTS2 Test\", \"20\", \"bold\"\n");
+    const int h = rig.fonts.width(rig.fonts.style("Plain"), "H");
+    CHECK(h > 2);
+    const auto startsIn = [&](const std::string& iid, const std::string& text, int room) {
+        const std::string area = "(0,0," + std::to_string(room + 4) + ",200)";
+        const int box = rig.screen.addWindows({window(iid, area, "Plain", "lefttop", text, true)}, 0, 0);
+        rig.screen.setText(box, text);
+        return rig.screen.wrappedLineStarts(box);
+    };
+    using Starts = std::vector<std::size_t>;
+    CHECK((startsIn("IGZWinTextEdit", "HHHHHH HH", 2 * h + h / 2) == Starts{0, 2, 4, 7}));
+    CHECK((startsIn("IGZWinTextEdit", "H\nHHHHHH", 2 * h + h / 2) == Starts{0, 2, 4, 6}));
+    CHECK((startsIn("IGZWinTextEdit", "HHHH", 2 * h) == Starts{0, 1, 2}));
+    CHECK((startsIn("IGZWinTextEdit", "HHH", h / 2) == Starts{0, 1, 2}));
+    CHECK((startsIn("IGZWinText", "HHHHHH HH", 2 * h + h / 2) == Starts{0, 7}));
+    CHECK((startsIn("IGZWinTextEdit", "HHHH\xE0\xB8\x81", h) == Starts{0}));
+}
+
+void textBoxesStepByTheFontsHeight() {
+    Rig rig("Tall = \"NeoTS2 Test\", \"40\", \"bold|linespacing=3\"\n");
+    const int box = rig.screen.addWindows({window("IGZWinTextEdit", "(0,0,200,100)", "Tall", "lefttop", "", true)}, 0, 0);
+    rig.screen.setText(box, "H\nH");
+    CHECK(measures(40).height == 41 && rig.screen.lineHeight(box) == 44);
+    const auto bottoms = ink(rig.screen).lineBottoms();
+    CHECK(bottoms.size() == 2 && bottoms[1] - bottoms[0] == 44);
+}
+
+void addedStylesNeedTheirFont() {
+    Rig rig("Default = \"NeoTS2 Test\", \"11\", \"bold\"\n");
+    CHECK(!rig.fonts.addStyle("Extra = \"No Such Font\", \"17\", \"\", 0x00000000"));
+    CHECK(rig.fonts.style("Extra").size == 11);
+    CHECK(rig.fonts.addStyle("Extra = \"NeoTS2 Test\", \"17\", \"\", 0x00000000"));
+    CHECK(rig.fonts.style("Extra").size == 17 && rig.fonts.style("Default").size == 11);
+}
+
 // Lines step by the font's line height plus its spacing, and each is centred on its own: half the
 // area's width less half the line's (trailing spaces not counted), each half rounded toward zero.
 void textLinesStepAndCentreOneByOne() {
@@ -557,6 +593,9 @@ std::vector<Test> textLayoutTests() {
         {"text lines sit on the game baseline", textLinesSitOnTheGameBaseline},
         {"text lines step and centre one by one", textLinesStepAndCentreOneByOne},
         {"text boxes keep their lines", textBoxesKeepTheirLines},
+        {"text boxes cut wide words", textBoxesCutWideWords},
+        {"text boxes step by the font's height", textBoxesStepByTheFontsHeight},
+        {"added styles need their font", addedStylesNeedTheirFont},
         {"text centres and sinks as the game", textCentresAndSinksAsTheGame},
         {"button captions take the line spacing", buttonCaptionsTakeTheLineSpacing},
         {"font styles share their font", fontStylesShareTheirFont},

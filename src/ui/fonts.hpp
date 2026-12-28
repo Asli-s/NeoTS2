@@ -74,6 +74,8 @@ public:
     int ascent(const FontStyle& style);
     // A style's lines as the game's font engine measures them, where known (Type 1 and TrueType faces).
     std::optional<LineMetrics> gameLine(const FontStyle& style);
+    // The font's own line height plus the style's line spacing.
+    int boxLineHeight(const FontStyle& style);
     // A string drawn in a style (an empty image for empty text or a missing face), also `sharpness`
     // times larger when that is over 1.
     TextImage draw(const FontStyle& style, const std::string& utf8, float sharpness = 1);
@@ -84,6 +86,8 @@ public:
     // fonts (a font of the system, as the game asks Windows for some). False when the file can't be
     // read as a font, and the style is then left out.
     bool addStyle(const std::string& line, const std::filesystem::path& file);
+    // With one of the game's fonts. False when there is no such font.
+    bool addStyle(const std::string& line);
 
 private:
     struct Impl;

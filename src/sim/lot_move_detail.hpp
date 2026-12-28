@@ -122,6 +122,9 @@ void clearPlants(Ground& ground, const TileRect& r, const CatalogRules& catalog)
 // Grades the roads around a lot rect into it (the game's re-grade after a lot is placed).
 void gradeRoadsAround(Ground& ground, const TileRect& rect);
 
+// `talusAngle` is in degrees. `share` is the part of a drop past it that moves to the lower corner.
+void smoothCorners(Ground& ground, const TileRect& r, float talusAngle, int passes, float share, bool keepNearThings);
+
 // The height a lot's own ground corner takes for `height`: the nearest multiple of 3/16 (ties to even).
 float roundCorner(double height);
 

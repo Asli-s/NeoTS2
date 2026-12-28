@@ -21,6 +21,10 @@
 #include "sorted_wants_data.hpp"
 
 #include <bit>
+#include <climits>
+#include <filesystem>
+#include <fstream>
+#include <variant>
 
 namespace {
 
@@ -3612,10 +3616,10 @@ void cheatWindowRunsTheGamesCommands() {
     CHECK(!properties.testingCheats());
     auto result = runCheat(properties, nullptr, "boolProp testingCheatsEnabled true");
     CHECK(result.ok && result.output.empty() && properties.testingCheats());
-    result = runCheat(properties, nullptr, "BOOLPROP testingcheatsenabled FALSE");
+    result = runCheat(properties, nullptr, "BOOLPROP testingcheatsenabled false");
     CHECK(result.ok && !properties.testingCheats());
     CHECK(runCheat(properties, nullptr, "boolProp testingCheatsEnabled on").ok && properties.testingCheats());
-    CHECK(runCheat(properties, nullptr, "boolProp testingCheatsEnabled Off").ok && !properties.testingCheats());
+    CHECK(runCheat(properties, nullptr, "boolProp testingCheatsEnabled off").ok && !properties.testingCheats());
     // A value boolProp doesn't take changes nothing.
     properties.set("testingCheatsEnabled", true);
     CHECK(!runCheat(properties, nullptr, "boolProp testingCheatsEnabled maybe").ok && properties.testingCheats());
@@ -3647,15 +3651,18 @@ void cheatWindowRunsTheGamesCommands() {
         "TSCheatSystem: letterBox           : [X] letterbox the screen (add black borders on top and bottom). X is the letterbox value [0,0.4]. Must use 'boolProp enablePostProcessing true' first.",
         "TSCheatSystem: lockAspiration      : lockAspiration [on/off]: Locks/Unlocks the aspiration score of sims on the lot.",
         "TSCheatSystem: maxMotives          : Sets all the motives to maximum for all sims on the lot",
+        "TSCheatSystem: modifyNeighborhoodTerrain: [on/off] toggle neighborhood terrain modification. Use cursor to select terrain, 'p'/'['/']'/'\\' to smooth, raise, lower, and level terrain respectively.",
         "TSCheatSystem: motiveDecay         : motiveDecay [on/off]: Turns motive decay on/off for all sims on the lot ",
         "TSCheatSystem: moveObjects         : [on|off] Allows user to move objects that are normally unmoveable.",
         "TSCheatSystem: PlumbBobToggle      : Toggle the showing of plumbBob",
         "TSCheatSystem: roofSlopeAngle      : Slope Angle in Degrees [15 - 75] (45 is default)",
+        "TSCheatSystem: setHighestAllowedLevel: [level] Sets the highest allowed level",
         "TSCheatSystem: setHour             : [0-23] sets the hour of the day",
         "TSCheatSystem: setQuarterTilePlacement: args: [on | off] Turns quarter tile placement on/off.",
         "TSCheatSystem: showHeadlines       : [on|off] - Shows/Hides all thought bubbles, speech ballons etc",
         "TSCheatSystem: slowMotion          : [0-8] slows the animation timer (0=normal speed)",
         "TSCheatSystem: stretchSkeleton     : [factor] stretches skeleton of the selected Sim - factor=1.0 indicates no stretch (factor<1.0 makes shorter, factor>1.0 makes taller.",
+        "TSCheatSystem: terrainType         : Changes terrain type (Temperate/Desert/Dirt/Concrete)",
         "TSCheatSystem: unlockCareerRewards : Unlocks all career reward objects for the selected sim.",
         "TSCheatSystem: vignette            : [centerX centerY X] Blur rendering from specified center (upper left is 0,0, lower right is 1,1).  X is the amoung of blurring [0,1]. Must use 'boolProp enablePostProcessing true' first."};
     result = runCheat(properties, nullptr, "help");
@@ -3667,6 +3674,182 @@ void cheatWindowRunsTheGamesCommands() {
     CHECK(runCheat(properties, nullptr, "hide").window == CheatResult::Window::Hide);
     CHECK(runCheat(properties, nullptr, "   ").ok);
     CHECK(!runCheat(properties, nullptr, std::string(5000, 'a')).ok);
+}
+
+void helpTakesANamePattern() {
+    using ts2::sim::runCheat;
+    using Lines = std::vector<std::string>;
+    ts2::sim::CheatProperties properties;
+    const auto help = [&](const std::string& words) { return runCheat(properties, nullptr, "help " + words); };
+    CHECK((help("MOVE*").output == Lines{"TSCheatSystem: moveObjects         : [on|off] Allows user to move objects that are normally unmoveable."}));
+    CHECK((help("?ging").output == Lines{"TSCheatSystem: aging               : [on|off] - Turns aging on or off"}));
+    CHECK(help("delete*all*s").output.size() == 5);
+    for (const char* nothing : {"move", "motherLode", "aging?", "perf*"}) {
+        CHECK(help(nothing).ok && help(nothing).output.empty());
+    }
+    CHECK(!help("a b").ok && !help("-all move*").ok);
+    const auto full = help("help").output;
+    CHECK(full.size() == 5 && full[0] == "TSCheatSystem: help                : help [<nameOrPattern:string>]" && full[3] == "   -all");
+    CHECK(help("h*lp -all").output == full && help("-all").output.size() == help("").output.size() + 4);
+    CHECK((help("help -all -html").output == Lines{"TSCheatSystem: help                : no description"}));
+    CHECK(help(std::string(500, '*') + "q").output.empty());
+}
+
+void silentCheatsSayNothing() {
+    using ts2::sim::runCheat;
+    ts2::sim::CheatProperties properties;
+    properties.gameVersion = "NeoTS2 v1";
+    CHECK((runCheat(properties, nullptr, "gameversion").output == std::vector<std::string>{"GameVersion: NeoTS2 v1"}));
+    for (const char* name : {"perfLog all on", "METRICSREPORT", "PITextCvt", "argSpecTest"}) {
+        const auto result = runCheat(properties, nullptr, name);
+        CHECK(result.ok && result.output.empty() && result.unknown.empty());
+    }
+    CHECK(ts2::sim::typedLine("move_objects_ on_off") == "moveobjects on_off" && ts2::sim::typedLine("mother_lode") == "motherlode");
+    CHECK(ts2::sim::typedLine("_kaching_") == "kaching" && ts2::sim::typedLine(" a_b") == " a_b" && ts2::sim::typedLine("").empty());
+    CHECK(runCheat(properties, nullptr, "setHighestAllowedLevel 7").ok && properties.highestLevel == 7);
+    CHECK(runCheat(properties, nullptr, "setHighestAllowedLevel 99").ok && properties.highestLevel == ts2::content::kHighestAllowedLevel);
+    CHECK(!runCheat(properties, nullptr, "setHighestAllowedLevel").ok && properties.highestLevel == ts2::content::kHighestAllowedLevel);
+    CHECK(runCheat(properties, nullptr, "setHighestAllowedLevel 2").ok && properties.highestLevel == ts2::content::kHighestOpenedLevel);
+}
+
+void runTakesAFileOfCheats() {
+    using ts2::sim::runCheat;
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "neots2-run-cheats-test";
+    fs::remove_all(root);
+    fs::create_directories(root);
+    const auto write = [&](const char* name, const std::string& text) { std::ofstream(root / name, std::ios::binary) << text; };
+    const auto line = [&](const char* name) { return "run \"" + (root / name).string() + "\""; };
+    write("good.cheat", "kaChing\nrun inner.cheat\nmove_objects on\nroofSlopeAngle 30\nhelp aging\nhistory -file x\n#< open");
+    write("inner.cheat", "kaChing\nterrainType Desert\nexpand");
+    write("bad.cheat", "kaChing\nsetHour noon\nkaChing");
+    write("away.cheat", line("inner.cheat"));
+    ts2::sim::CheatProperties properties;
+    ts2::sim::World world;
+    std::array<std::int16_t, 256> globals{};
+    ts2::sim::setFunds(globals, 0);
+    ts2::sim::CheatLot lot{world, globals};
+    auto result = runCheat(properties, &lot, line("good.cheat"));
+    CHECK(result.ok && ts2::sim::funds(globals) == 2000 && properties.script.isTyped() && properties.script.openComments == 0);
+    CHECK(result.lines.size() == 2 && result.lines[0].window == ts2::sim::CheatResult::Window::Expand && result.lines[1].request && result.lines[1].request->number == 30);
+    CHECK(result.reported && result.output.size() == 3 && result.output[0].find("move_objects") != std::string::npos);
+    result = runCheat(properties, &lot, line("bad.cheat"));
+    CHECK(!result.ok && ts2::sim::funds(globals) == 3000 && (result.output == std::vector<std::string>{"bad.cheat line 2 has an error"}));
+    CHECK(!runCheat(properties, &lot, line("away.cheat")).ok && ts2::sim::funds(globals) == 3000);
+    result = runCheat(properties, &lot, line("gone.cheat"));
+    CHECK(!result.ok && result.output.size() == 1);
+    CHECK(runCheat(properties, &lot, "run").ok && runCheat(properties, &lot, "run a b").ok);
+    write("loop.cheat", "run loop.cheat");
+    CHECK(!runCheat(properties, &lot, line("loop.cheat")).ok && properties.script.nesting == 0);
+    fs::remove_all(root);
+}
+
+void cheatHistoryKeepsToItsOwnFiles() {
+    using ts2::sim::historyFile;
+    using ts2::sim::readHistory;
+    using ts2::sim::runCheat;
+    namespace fs = std::filesystem;
+    ts2::sim::CheatProperties properties;
+    auto asked = runCheat(properties, nullptr, "history -max 5 -file mine").history;
+    CHECK(asked && asked->most == 5u && asked->file == "mine");
+    asked = runCheat(properties, nullptr, "history -max 0-1").history;
+    CHECK(asked && asked->most == 1000u && !asked->file);
+    CHECK(runCheat(properties, nullptr, "history").ok && !runCheat(properties, nullptr, "history").history && runCheat(properties, nullptr, "history -dos").ok);
+    for (const char* bad : {"history mine", "history -file", "history -file a b", "history -max x", "history -other"}) {
+        CHECK(!runCheat(properties, nullptr, bad).ok);
+    }
+    CHECK(runCheat(properties, nullptr, "alias keep \"history -file mine\"").ok && !runCheat(properties, nullptr, "keep").ok);
+
+    const fs::path root = fs::temp_directory_path() / "neots2-cheat-history-test";
+    fs::remove_all(root);
+    for (const char* bad : {"", "..", "../a", "a/b", "a\\b", "C:a", ".hidden", "nul", "COM1.log", "con .x"}) {
+        CHECK(!historyFile(root, bad));
+    }
+    CHECK(!historyFile({}, "mine") && historyFile(root, "Mine.TXT") == root / "Mine.TXT" && historyFile(root, "mine.cheat") == root / "mine.cheat.txt");
+    const fs::path file = *historyFile(root, "mine");
+    const std::vector<std::string> lines{"kaching", "help move*"};
+    CHECK(readHistory(file) && readHistory(file)->empty());
+    CHECK(ts2::sim::writeHistory(file, lines) && readHistory(file) == lines);
+    CHECK(ts2::sim::writeHistory(file, {}) && readHistory(file)->empty());
+    std::ofstream(file) << "my own notes";
+    CHECK(!readHistory(file) && !ts2::sim::writeHistory(file, lines) && fs::file_size(file) == 12);
+    fs::remove_all(root);
+}
+
+void cheatValuesAreSums() {
+    using ts2::sim::cheatNumber;
+    using ts2::sim::cheatSwitch;
+    using ts2::sim::cheatWholeNumber;
+    CHECK(cheatSwitch("1") == true && cheatSwitch("0") == false && cheatSwitch("2-2") == false && cheatSwitch("-0.5") == true);
+    CHECK(cheatSwitch("tr") == true && cheatSwitch("o") == false && !cheatSwitch("True") && !cheatSwitch("ON") && !cheatSwitch("trues") && !cheatSwitch(""));
+    CHECK(cheatNumber("1 + 2 * 3") == 7.0f && cheatNumber("(1+2)*3") == 9.0f && cheatNumber("7 % 4 - --1") == 2.0f && cheatNumber(".5e1") == 5.0f);
+    CHECK(cheatNumber("2 > 1 ? 5 : 6") == 5.0f && cheatNumber("not 1 or 3 != 3 or 2 <= 2") == 1.0f && cheatNumber("1 = 1 and off") == 0.0f);
+    CHECK(cheatNumber("sqrt(9)") == 3.0f && cheatNumber("pow(2, 3)") == 8.0f && cheatNumber("floor(pi)") == 3.0f);
+    CHECK(!cheatNumber("1/0") && !cheatNumber("1 2") && !cheatNumber("(1") && !cheatNumber("1,2") && !cheatNumber("1 == 1") && !cheatNumber("sqrt(0-1)"));
+    CHECK(!cheatNumber("noon") && !cheatNumber("nan") && !cheatNumber("0x10") && !cheatNumber("rnd(1, 2)"));
+    CHECK(!cheatNumber(std::string(100'000, '(')) && !cheatNumber(std::string(100'000, '-')));
+    CHECK(cheatWholeNumber("7.5") == 8 && cheatWholeNumber("6.5") == 6 && cheatWholeNumber("7.6") == 8 && cheatWholeNumber("1e30") == INT_MAX);
+}
+
+void cheatLinesHoldTheScriptLanguage() {
+    using ts2::sim::runCheat;
+    using Value = ts2::sim::CheatProperties::Value;
+    ts2::sim::CheatProperties properties;
+    const auto run = [&](const std::string& line) { return runCheat(properties, nullptr, line).ok; };
+    CHECK(run("boolProp testingCheatsEnabled 1 # on") && properties.testingCheats());
+    CHECK(run("boolProp \"testingCheatsEnabled\" (1 - 1)") && !properties.testingCheats());
+    for (const char* bad : {"boolProp testingCheatsEnabled \"1", "boolProp testingCheatsEnabled (1", "boolProp testingCheatsEnabled 1)", "boolProp testingCheatsEnabled 1 -",
+                            "boolProp testingCheatsEnabled 1 1", "boolProp -a testingCheatsEnabled 1"}) {
+        CHECK(!run(bad) && !properties.testingCheats());
+    }
+    CHECK(run("intProp visitors 7.6") && properties.value("Visitors") == Value(std::uint32_t{7}));
+    CHECK(run("sintProp low 0-2.5") && properties.value("low") == Value(std::int32_t{-2}));
+    CHECK(run("floatProp some 2.5") && properties.value("some") == Value(2.5f) && !properties.get("some"));
+
+    CHECK(run("alias tc \"boolProp testingCheatsEnabled\" \"Testing\"") && run("TC on") && properties.testingCheats());
+    CHECK(run("alias bye hide *hidden") && runCheat(properties, nullptr, "bye").window == ts2::sim::CheatResult::Window::Hide);
+    CHECK(run("alias loop loop") && !run("loop") && !run("alias alone"));
+    const auto help = runCheat(properties, nullptr, "help").output;
+    CHECK(std::ranges::find(help, "TSCheatSystem: tc                  : Testing") != help.end());
+    CHECK(std::ranges::none_of(help, [](const std::string& line) { return line.find("hidden") != std::string::npos; }));
+
+    CHECK(run("set name testingCheatsEnabled") && run("set value 1+1") && run("boolProp ${name} $value-2") == false);
+    CHECK(run("boolProp ${name} ($value-2)") && !properties.testingCheats());
+    CHECK(run("seti value 3.4") && properties.script.variables.at("value") == "3" && run("setb value 5") && properties.script.variables.at("value") == "1");
+    CHECK(run("set price 5$$") && properties.script.variables.at("price") == "5$" && !run("set a $missing") && !run("set a ${value") && !run("set a $"));
+
+    CHECK(run("if (intProp(visitors) = 7 and varExists(value))") && run("tc on") && run("else") && run("tc off") && run("endif"));
+    CHECK(properties.testingCheats());
+    CHECK(run("if 0") && run("if nonsense") && run("tc off") && run("endif") && run("elseif 1") && run("intProp visitors 1") && run("else") && run("tc off") && run("endif"));
+    CHECK(properties.testingCheats() && properties.value("visitors") == Value(std::uint32_t{1}));
+    CHECK(!run("endif") && !run("else") && !run("if boolProp(neverSet)"));
+    CHECK(run("#< a comment") && run("tc off") && run("ends #> hide") && properties.testingCheats() && !run("#>"));
+}
+
+void startupCheatFilesRun() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "neots2-startup-cheats-test";
+    fs::remove_all(root);
+    const fs::path config = root / "Config";
+    fs::create_directories(config / "more");
+    const auto write = [](const fs::path& file, const std::string& text) { std::ofstream(file, std::ios::binary) << text; };
+    const auto isOn = [](const ts2::sim::CheatProperties& properties, const char* name) { return properties.value(name) == ts2::sim::CheatProperties::Value(true); };
+    write(config / "global.cheat", "# shipped\r\nalias exit hide \"Hide\"\r\n\r\nif 1\r\nif 0\r\n");
+    write(config / "user.cheat", "boolProp a on\nmoney 5\ndefine macro\nboolProp inMacro on\nenddef\nboolProp b on\ninclude more\\inner.cheat\nsinclude gone.cheat\nboolProp c 1 1\nboolProp d on");
+    write(config / "more" / "inner.cheat", "boolProp inner on\rinclude ../../outside.cheat\rboolProp late on\r");
+    write(root / "outside.cheat", "boolProp outside on");
+    ts2::sim::CheatProperties properties;
+    const std::vector<fs::path> files{config / "missing.cheat", config / "global.cheat", config / "user.cheat"};
+    ts2::sim::runStartupCheats(properties, files);
+    CHECK(properties.script.aliases.contains("exit") && properties.script.blocks.empty() && properties.script.folder.empty());
+    CHECK(isOn(properties, "a") && isOn(properties, "b") && isOn(properties, "inner"));
+    CHECK(!properties.value("late") && !properties.value("d") && !properties.value("outside") && !properties.value("inMacro"));
+    CHECK(!ts2::sim::runCheat(properties, nullptr, "include user.cheat").ok);
+
+    write(config / "user.cheat", "ignoreErrors true\ninclude user.cheat\nboolProp c 1 1\nboolProp d on");
+    ts2::sim::runStartupCheats(properties, files);
+    CHECK(isOn(properties, "d") && !properties.value("c") && properties.script.nesting == 0);
+    fs::remove_all(root);
 }
 
 // snapObjectsToGrid starts on. setQuarterTilePlacement takes only a single "on" or "off", in any case.
@@ -3723,8 +3906,16 @@ void cheatWindowSetsTheHandsSnap() {
     CHECK(runCheat(properties, nullptr, "setQuarterTilePlacement off extra").ok && properties.quarterTilePlacement());
     CHECK(runCheat(properties, nullptr, "setQuarterTilePlacement off").ok && !properties.quarterTilePlacement());
     CHECK(runCheat(properties, nullptr, "boolProp quarterTilePlacementEnabled on").ok && properties.quarterTilePlacement());
-    CHECK(!runCheat(properties, nullptr, "moveObjects").ok);
-    CHECK(!runCheat(properties, nullptr, "moveObjects maybe").ok);
+    CHECK(runCheat(properties, nullptr, "modifyNeighborhoodTerrain on").ok && properties.modifyNeighborhoodTerrain);
+    CHECK(!runCheat(properties, nullptr, "modifyNeighborhoodTerrain maybe").ok && properties.modifyNeighborhoodTerrain);
+    CHECK(runCheat(properties, nullptr, "modifyneighborhoodterrain off").ok && !properties.modifyNeighborhoodTerrain);
+    CHECK(runCheat(properties, nullptr, "terrainType Desert").terrainType == "Desert");
+    CHECK(runCheat(properties, nullptr, "terrainType").ok && !runCheat(properties, nullptr, "terrainType").terrainType);
+    CHECK(properties.faceBlendLimits && runCheat(properties, nullptr, "faceBlendLimits off").ok && properties.faceBlendLimits);
+    CHECK(runCheat(properties, nullptr, "faceblendlimits -OFF").ok && !properties.faceBlendLimits);
+    CHECK(runCheat(properties, nullptr, "faceBlendLimits").ok && !properties.faceBlendLimits);
+    CHECK(runCheat(properties, nullptr, "faceBlendLimits -off -on").ok && properties.faceBlendLimits);
+    CHECK(runCheat(properties, nullptr, "moveObjects maybe").ok);
     CHECK(runCheat(properties, nullptr, "moveobjects on").ok && !properties.moveObjects);
 }
 
@@ -3749,6 +3940,8 @@ void filmingCheatsSetTheView() {
     CHECK(runCheat(properties, nullptr, "slowMotion 99").ok && properties.slowMotionStepMs == 1);
     CHECK(runCheat(properties, nullptr, "slowMotion").ok && properties.slowMotionStepMs == 1);
     CHECK(!runCheat(properties, nullptr, "slowMotion very").ok && properties.slowMotionStepMs == 1);
+    CHECK(runCheat(properties, nullptr, "slowMotion 1.6").ok && properties.slowMotionStepMs == 42);
+    CHECK(runCheat(properties, nullptr, "slowMotion -1").ok && properties.slowMotionStepMs == 1);
     CHECK(runCheat(properties, nullptr, "slowMotion 0").ok && properties.slowMotionStepMs == 200);
 
     ts2::sim::World world;
@@ -3788,11 +3981,13 @@ void lotCheatsSetEverySim() {
     CHECK(fridge.personData[0x1D] == 0);
     CHECK(runCheat(properties, &lot, "motiveDecay true").ok && first.personData[0x1D] == 0);
     CHECK(runCheat(properties, &lot, "lockAspiration on").ok && first.personData[0xC1] == 1 && second.personData[0xC1] == 1);
-    CHECK(runCheat(properties, &lot, "lockAspiration FALSE").ok && second.personData[0xC1] == 0);
+    CHECK(runCheat(properties, &lot, "lockAspiration false").ok && second.personData[0xC1] == 0);
     // Without a word the game does nothing and the line is done. A word it doesn't take fails.
     CHECK(runCheat(properties, &lot, "lockAspiration on").ok);
     CHECK(runCheat(properties, &lot, "lockAspiration").ok && first.personData[0xC1] == 1);
     CHECK(!runCheat(properties, &lot, "lockAspiration maybe").ok && first.personData[0xC1] == 1);
+    CHECK(!runCheat(properties, &lot, "moveObjects").ok);
+    CHECK(!runCheat(properties, &lot, "moveObjects maybe").ok && !runCheat(properties, &lot, "moveObjects on on").ok);
     CHECK(runCheat(properties, &lot, "moveObjects on").ok && properties.moveObjects);
     CHECK(runCheat(properties, &lot, "MOVEOBJECTS off").ok && !properties.moveObjects);
     // setHour sets the hour, minute 0, global 0x1D to 30 and the Time Of Day. 24 and up change nothing.
@@ -3802,7 +3997,8 @@ void lotCheatsSetEverySim() {
     CHECK(runCheat(properties, &lot, "setHour 19").ok && globals[0x00] == 19 && globals[0x05] == 0 && globals[0x1D] == 30);
     CHECK(globals[0x04] == 2 && globals[0x01] == 12);
     CHECK(runCheat(properties, &lot, "sethour 6").ok && globals[0x00] == 6 && globals[0x04] == 3);
-    CHECK(runCheat(properties, &lot, "setHour 24").ok && globals[0x00] == 6);
+    CHECK(runCheat(properties, &lot, "setHour 24").ok && globals[0x00] == 6 && runCheat(properties, &lot, "setHour -1").ok && globals[0x00] == 6);
+    CHECK(runCheat(properties, &lot, "setHour 6+6").ok && globals[0x00] == 12 && runCheat(properties, &lot, "setHour 5.6").ok && globals[0x00] == 6);
     CHECK(!runCheat(properties, &lot, "setHour noon").ok && globals[0x00] == 6);
     CHECK(runCheat(properties, nullptr, "setHour 3").ok);
     ts2::sim::setFunds(globals, 700);
@@ -5240,6 +5436,13 @@ std::vector<Test> vmInteractionTests() {
         {"Add/Change the Action String sets text and icon", actionStringSetsTextAndIcon},
         {"pie menu offers what checks allow", pieMenuOffersWhatChecksAllow},
         {"cheat window runs the game's commands", cheatWindowRunsTheGamesCommands},
+        {"help takes a name pattern", helpTakesANamePattern},
+        {"silent cheats say nothing", silentCheatsSayNothing},
+        {"run takes a file of cheats", runTakesAFileOfCheats},
+        {"cheat history keeps to its own files", cheatHistoryKeepsToItsOwnFiles},
+        {"cheat values are sums", cheatValuesAreSums},
+        {"cheat lines hold the script language", cheatLinesHoldTheScriptLanguage},
+        {"startup cheat files run", startupCheatFilesRun},
         {"familyFunds changes a household's money", familyFundsCheatChangesAHousehold},
         {"cheat window sets the hand's snap", cheatWindowSetsTheHandsSnap},
         {"filming cheats set the view, the clock and the plumbob", filmingCheatsSetTheView},

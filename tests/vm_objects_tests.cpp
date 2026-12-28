@@ -6774,7 +6774,8 @@ void buildCheatsAskTheLotsView() {
     CHECK(run("deleteAllObjects chairs").ok && !run("deleteAllObjects chairs").request && !run("deleteAllObjects").request);
     CHECK(run("roofSlopeAngle 80").request->number == 75.0f && run("roofSlopeAngle 1").request->number == 15.0f);
     CHECK(run("individualRoofSlopeAngle 30.5").request->number == 30.5f && !run("roofSlopeAngle").request);
-    CHECK(run("stretchSkeleton 1.5").request->number == 1.5f && run("stretchSkeleton nan").request->number == 0.02f);
+    CHECK(run("stretchSkeleton 1.5").request->number == 1.5f && run("stretchSkeleton 0").request->number == 0.02f && !run("stretchSkeleton nan").ok);
+    CHECK(run("roofSlopeAngle 15*3").request->number == 45.0f);
     CHECK(!runCheat(properties, nullptr, "stretchSkeleton 2").request);
     CHECK(run("AgeSimsCheat on").ok && properties.ageSims() && run("addNeighborToFamilyCheat on").ok && properties.addNeighborToFamily());
 }

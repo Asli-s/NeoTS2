@@ -116,6 +116,7 @@
 #include "ui/animated_bitmap.hpp"
 #include "imposter_baker.hpp"
 #include "decoration_tool.hpp"
+#include "ground_edit_tool.hpp"
 #include "move_lot_tool.hpp"
 #include "package_breed_dialog.hpp"
 #include "package_lot_dialog.hpp"
@@ -420,6 +421,7 @@ private:
     // Shows the game's "Object Error" dialog for the oldest script error the lot holds for it.
     void updateObjectErrors();
     void answerObjectError(std::uint32_t button);
+    void resetObjectInError();
     void answerBabyNames();
     // Shows the Personal Phonebook when a phone's script asks for a Sim, and closes it when answered.
     void updatePhoneBook();
@@ -853,6 +855,7 @@ private:
     // release places it where it fits.
     // `ray` is the camera's ray through the mouse, `under` the lot there (0 for none).
     void moveLotMouse(const ts2::platform::Event& e, float x, float y, const std::array<float, 3>& ray, std::uint32_t under);
+    void loadLotRules();
     // The tool's cursor each frame over the neighborhood, `lot` the lot under the mouse (0 for none).
     void showMoveLot(bool overPanels, std::uint32_t lot);
     void pickUpLot(std::uint32_t lot);
@@ -866,6 +869,15 @@ private:
     // neighborhood on another thread.
     void placeCarriedLot();
     void finishLotPlacing();
+    ts2::scene::PaintedTerrain groundToRepaint() const;
+    bool canPickGround() const;
+    void pickGroundMouse(const ts2::platform::Event& e, const std::array<float, 3>& ray, std::uint32_t lot, bool overPanels);
+    // `key` is a Windows key code.
+    bool pickedGroundKey(std::uint16_t key);
+    void stepGroundEdits();
+    void changeTerrainType(const std::string& name);
+    int pickedGroundMaterial(const char* texture);
+    void markPickedGround();
     // Writes the neighborhood's package as the tools last changed it, on another thread.
     void writeChangedHood();
     // Shows a placed lot in the neighborhood's scene without building it again (see the function).
@@ -1006,6 +1018,7 @@ private:
     void moveCreateSimCamera(float milliseconds);
     std::optional<ts2::render::Camera> createSimView() const;
     void createSimEvent(const ts2::platform::Event& e);
+    bool createSimCheatEvent(const ts2::platform::Event& e);
     void createSimClicked(int window);
     void askToQuitCreateSim();
     void answerCreateSimAsk(bool yes);
@@ -1987,6 +2000,7 @@ private:
         app::SeasonChooser::Seasons seasons{};
     };
     std::optional<UnsavedSeasons> unsavedSeasons_;
+    std::optional<std::pair<std::filesystem::path, bool>> unsavedNight_;
     std::future<app::SubNeighborhoodsMade> collegeMaking_;
     std::uint32_t makingType_ = 2;
     std::filesystem::path collegeFolder_;     // the neighborhood they are made in
@@ -2065,6 +2079,8 @@ private:
         HoodOverlay overlay{"refused lot"};
     };
     RefusedLot refusedLot_;
+    app::GroundEditTool groundEdit_;
+    HoodOverlay pickedGround_{"picked ground"};
     app::MoveLotTool moveLot_;
     app::PlaceLotTool placeLot_;
     app::DecorationTool decorating_;
@@ -2092,6 +2108,7 @@ private:
     std::optional<bool> pausedBeforeErrorBox_;  // the game stops while it is open
     std::optional<bool> pausedBeforeBabyNames_;  // the game pauses while it is open
     std::optional<bool> pausedBeforePhoneBook_;  // and while the Personal Phonebook is open
+    std::optional<bool> pausedBeforeLifetimeBenefits_;
     std::optional<bool> pausedBeforeFamilyTree_;  // and while the Family Tree is open
     std::optional<bool> pausedBeforeTypePicker_;  // and the object type picker
     std::optional<bool> pausedBeforeDestination_;  // and the destination box

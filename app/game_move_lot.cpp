@@ -209,7 +209,7 @@ void Game::moveLotMouse(const ts2::platform::Event& e, float x, float y, const s
     }
 }
 
-void Game::showMoveLot(bool overPanels, std::uint32_t lot) {
+void Game::loadLotRules() {
     auto& tool = moveLot_;
     if (!tool.data.valid()) {
         // Without the rules the tools can't check a spot, so a lot is never dropped then.
@@ -226,6 +226,11 @@ void Game::showMoveLot(bool overPanels, std::uint32_t lot) {
                         }
                     }).share();
     }
+}
+
+void Game::showMoveLot(bool overPanels, std::uint32_t lot) {
+    auto& tool = moveLot_;
+    loadLotRules();
     if (tool.lot == 0) {
         // A lot can be moved when its package is there, as the game asks of it.
         if (lot != 0 && !tool.movable.contains(lot)) {
@@ -437,6 +442,32 @@ void Game::putLotBack() {
     showHoodInstances();
 }
 
+ts2::scene::PaintedTerrain Game::groundToRepaint() const {
+    ts2::scene::PaintedTerrain built;
+    if (const auto& ground = hood_.scene.terrain) {
+        built.columns = ground->columns;
+        built.rows = ground->rows;
+        built.alphaSize = ground->alphaSize;
+        built.paintIds = ground->paintIds;
+        built.roads = ground->roads;
+        built.plantShades = ground->plantShades;
+    }
+    return built;
+}
+
+void repaintPlaced(MoveLotTool::Placed& out, const ts2::sim::MoveHood& hood, ts2::scene::PaintedTerrain built, const ts2::nhood::PaintRules& paints,
+                   const ts2::scene::NeighborhoodLight& light, bool night, bool deepenSea) {
+    if (built.columns == 0) {
+        return;
+    }
+    if (deepenSea) {
+        built.beachLots = app::beachLotsOf(hood);
+    }
+    out.beachLots = built.beachLots;
+    out.ground = ts2::scene::repaintGround(built, sceneTerrain(hood.terrain), sceneRoads(hood.objects), paints, light);
+    out.night = night;
+}
+
 void Game::placeCarriedLot() {
     auto& tool = moveLot_;
     if (options_.lock == nullptr) {
@@ -445,19 +476,10 @@ void Game::placeCarriedLot() {
         return;
     }
     tool.placing = tool.lot;
-    // What the ground is painted again from: the built ground's size, paints and roads, and the light now.
-    ts2::scene::PaintedTerrain built;
-    if (const auto& ground = hood_.scene.terrain) {
-        built.columns = ground->columns;
-        built.rows = ground->rows;
-        built.alphaSize = ground->alphaSize;
-        built.paintIds = ground->paintIds;
-        built.roads = ground->roads;
-    }
     // The game writes a moved lot's neighborhood only at its next save. This writes the package once
     // the lot is shown placed (see finishLotPlacing).
     tool.saved = std::async(std::launch::async, [file = openPackage_, data = tool.data.get(), lot = tool.lot, spot = tool.spot,
-                                                 hood = std::move(*tool.hood), package = std::move(tool.package), built = std::move(built),
+                                                 hood = std::move(*tool.hood), package = std::move(tool.package), built = groundToRepaint(),
                                                  light = hood_.times.now().terrain, night = hood_.times.atNight,
                                                  deepenSea = options_.smoothLotSkirts]() mutable {
         app::MoveLotTool::Placed out;
@@ -466,13 +488,8 @@ void Game::placeCarriedLot() {
             const auto decorations = hood.objects.decorations;
             ts2::sim::placeLot(hood, lot, spot, catalogRules(data->catalog));
             ts2::sim::writeMoveHood(hood, package);
-            if (data->paints && built.columns > 0) {
-                if (deepenSea) {
-                    built.beachLots = app::beachLotsOf(hood);
-                }
-                out.beachLots = built.beachLots;
-                out.ground = ts2::scene::repaintGround(built, sceneTerrain(hood.terrain), sceneRoads(hood.objects), *data->paints, light);
-                out.night = night;
+            if (data->paints) {
+                repaintPlaced(out, hood, std::move(built), *data->paints, light, night, deepenSea);
             }
             plantChanges(flora, hood.objects.flora, out.plants);
             plantChanges(decorations, hood.objects.decorations, out.plants);
@@ -514,14 +531,21 @@ void Game::finishLotPlacing() {
     auto placed = tool.saved.get();
     const std::int32_t lot = std::exchange(tool.placing, 0);
     if (!placed.problem.empty()) {
+        if (lot == 0) {
+            ts2::diag::error("the neighborhood's ground could not be changed: " + placed.problem);
+            return;
+        }
         ts2::diag::error("the lot could not be moved: " + placed.problem);
         moveCarriedImposter(lot, {});
         return;
     }
-    ts2::diag::info(std::format("moved lot {}", lot));
+    ts2::diag::info(lot != 0 ? std::format("moved lot {}", lot) : "changed the neighborhood's ground");
     tool.movable.clear();
     const bool shown = showPlacedLot(lot, placed);
     tool.read = std::move(placed.read);
+    if (shown && groundEdit_.from) {
+        markPickedGround();
+    }
     if (!tool.read || options_.lock == nullptr) {
         return;
     }
@@ -531,7 +555,7 @@ void Game::finishLotPlacing() {
         tool.writing.wait();
         finishLotPlacing();
         if (!hoodRefreshing_.valid()) {
-            ts2::diag::info("the neighborhood is built again to show the placed lot");
+            ts2::diag::info("the neighborhood is built again to show the change");
             refreshNeighborhood();
         }
     }

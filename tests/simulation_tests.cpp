@@ -24,6 +24,7 @@
 #include "formats/reference_list.hpp"
 #include "formats/resource_types.hpp"
 #include "sim/decoration_place.hpp"
+#include "sim/ground_edit.hpp"
 #include "sim/lot_move.hpp"
 #include "sim/lot_save.hpp"
 #include "sim/lot_save_detail.hpp"
@@ -3069,6 +3070,37 @@ ts2::sim::MoveHood smallMoveHood() {
     lot.elevation = std::bit_cast<std::uint32_t>(99.9375f);
     hood.lots[1] = lot;
     return hood;
+}
+
+void groundEdits() {
+    using ts2::sim::GroundEdit;
+    ts2::sim::MoveHood hood = smallMoveHood();
+    const auto at = [&](int x, int y) { return hood.terrain.heights[static_cast<std::size_t>(y) * 17 + static_cast<std::size_t>(x)]; };
+    CHECK((ts2::sim::pickedCorner(hood, 55, 5) == std::array<std::int32_t, 2>{5, 0}));
+    CHECK((ts2::sim::pickedCorner(hood, 155, 200) == std::array<std::int32_t, 2>{16, 16}));
+
+    ts2::nhood::PlacedRecord tree;
+    tree.type = 7;
+    tree.position = {115, 115, 99.9375f};
+    tree.bounds = {112, 112, 118, 118};
+    hood.objects.flora.push_back(tree);
+    CHECK(ts2::sim::editGround(hood, {GroundEdit::How::Raise, {10, 10, 12, 12}, 1}));
+    CHECK(at(10, 10) == 100.9375f && at(12, 12) == 100.9375f && at(13, 12) == 99.9375f);
+    CHECK(hood.objects.flora[0].position[2] == 100.9375f);
+
+    CHECK(ts2::sim::editGround(hood, {GroundEdit::How::Smooth, {12, 12, 13, 12}, 0}));
+    CHECK(at(12, 12) < 100.9375f && at(13, 12) > 99.9375f && at(12, 12) + at(13, 12) == 100.9375f + 99.9375f);
+    CHECK(ts2::sim::editGround(hood, {GroundEdit::How::Level, {10, 10, 13, 12}, 90}));
+    CHECK(at(10, 10) == 90 && at(13, 12) == 90);
+
+    CHECK(!ts2::sim::canEditGround(hood, {8, 4, 9, 9}));
+    CHECK(ts2::sim::canEditGround(hood, {9, 5, 9, 9}));
+    const auto before = hood.terrain.heights;
+    CHECK(!ts2::sim::editGround(hood, {GroundEdit::How::Raise, {8, 4, 9, 9}, 1}) && hood.terrain.heights == before);
+    ts2::nhood::BridgeRecord bridge;
+    bridge.road.bounds = {100, 130, 110, 140};
+    hood.objects.bridges.push_back(bridge);
+    CHECK(!ts2::sim::canEditGround(hood, {11, 13, 12, 14}));
 }
 
 void anApartmentSavedAsABuildingIsReadAsOne() {
@@ -8101,6 +8133,7 @@ std::vector<Test> simulationTests() {
         {"saving a college lot splits its records", savingACollegeLotSplitsItsRecords},
         {"stored items lose the archive of another", storedItemsLoseTheArchiveOfAnother},
         {"an apartment saved as a building gets its name back", anApartmentSavedAsABuildingGetsItsNameBack},
+        {"a cheat raises, lowers, levels and smooths the neighborhood's ground", groundEdits},
         {"an apartment saved as a building is read as one", anApartmentSavedAsABuildingIsReadAsOne},
         {"teens grow into young adults", teensGrowIntoYoungAdults},
         {"a trip to a shop starts a new day", aTripToAShopStartsANewDay},

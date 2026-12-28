@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <optional>
 #include <string_view>
 
 namespace ts2::sim {
@@ -15,16 +14,23 @@ inline bool sameNoCase(std::string_view a, std::string_view b) {
     return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return lowerCase(x) == lowerCase(y); });
 }
 
-// A cheat's on/off word. The game's script parser names true and on 1, false and off 0. Other
-// spellings, such as numbers, aren't known to work in the game yet.
-inline std::optional<bool> boolValue(std::string_view word) {
-    if (sameNoCase(word, "true") || sameNoCase(word, "on")) {
-        return true;
+struct NoCaseLess {
+    using is_transparent = void;
+    bool operator()(std::string_view a, std::string_view b) const {
+        return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y) { return lowerCase(x) < lowerCase(y); });
     }
-    if (sameNoCase(word, "false") || sameNoCase(word, "off")) {
-        return false;
-    }
-    return std::nullopt;
+};
+
+inline bool isBlank(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+inline bool isLetter(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+inline bool isLetterOrDigit(char c) {
+    return isLetter(c) || (c >= '0' && c <= '9');
 }
 
 } // namespace ts2::sim

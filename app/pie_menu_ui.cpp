@@ -394,6 +394,7 @@ std::optional<ts2::sim::PieChoice> PieMenuUi::mouse(int x, int y, Mouse what) {
     highlight(item, overBack);
     switch (what) {
     case Mouse::Move:
+        dragged_ = pressed_ && x != levels_.back().x && y != levels_.back().y;
         break;
     case Mouse::RightDown:
         close();
@@ -403,12 +404,13 @@ std::optional<ts2::sim::PieChoice> PieMenuUi::mouse(int x, int y, Mouse what) {
             close();
         } else {
             pressed_ = true;
+            dragged_ = false;
         }
         break;
     case Mouse::LeftUp: {
         // Only the release of a press on the open menu counts, not that of the click that opened it.
-        const bool pressed = pressed_;
-        pressed_ = false;
+        const bool pressed = pressed_, dragged = dragged_;
+        pressed_ = dragged_ = false;
         if (pressed) {
             const auto entry = item ? entryOf(*item) : std::nullopt;
             if (dragged && !entry) {

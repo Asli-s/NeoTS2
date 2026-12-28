@@ -490,8 +490,22 @@ bool Fonts::addStyle(const std::string& line, const fs::path& file) {
     if (impl_->faces.size() == before) {
         return false;
     }
+    return addStyle(line);
+}
+
+bool Fonts::addStyle(const std::string& line) {
     std::istringstream ini("[Font Styles]\n" + line);
     impl_->readStyles(ini);
+    if (impl_->read.empty()) {
+        return false;
+    }
+    if (!impl_->find(impl_->read.back())) {
+        const std::string name = lower(trim(line.substr(0, line.find('='))));
+        impl_->styles.erase(name);
+        std::erase_if(impl_->byGuid, [&](const auto& entry) { return entry.second == name; });
+        impl_->read.clear();
+        return false;
+    }
     impl_->finish();
     return true;
 }
@@ -585,6 +599,11 @@ std::optional<LineMetrics> Fonts::gameLine(const FontStyle& style) {
 
 int Fonts::lineHeight(const FontStyle& style) {
     return std::max(1, style.size + style.lineSpacing);
+}
+
+int Fonts::boxLineHeight(const FontStyle& style) {
+    const auto line = gameLine(style);
+    return line ? std::max(1, line->height + style.lineSpacing) : lineHeight(style);
 }
 
 int sharpPixels(int n, float sharpness) {

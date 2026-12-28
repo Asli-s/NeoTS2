@@ -234,6 +234,10 @@ void Game::answerObjectError(std::uint32_t button) {
     errorBox_.close(screen_);
 }
 
+void Game::resetObjectInError() {
+    answerObjectError(kErrorReset);
+}
+
 void Game::answerBabyNames() {
     if (lotLife_) {
         lotLife_->simulation().world().answerNames(true, babyNames_.names());

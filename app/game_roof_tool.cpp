@@ -286,7 +286,7 @@ bool Game::planRoof(bool release) {
             return refuse(kCornersNotLevel, roofScenePoint(end));
         }
         // A flat top opens a storey of its own.
-        if (roof.type == kMansard && roof.level0 > ts2::content::kHighestOpenedLevel) {
+        if (roof.type == kMansard && roof.level0 > cheats_.highestLevel) {
             return refuse(kTooHigh, roofScenePoint(start));
         }
     }
@@ -454,7 +454,7 @@ void Game::takeOutAtticWall(const WallSegment& edge, RoofChange& change) {
 }
 
 void Game::openStoreyForRoof(std::int32_t level) {
-    if (ts2::content::openStoreysTo(*lotContent_, level, ts2::content::kHighestOpenedLevel + 1)) {
+    if (ts2::content::openStoreysTo(*lotContent_, level, cheats_.highestLevel + 1)) {
         startWallManager();
         wallManager_->setHighestLevel(lotContent_->worldBounds->maxLevel);
         floorSupport_.reset();

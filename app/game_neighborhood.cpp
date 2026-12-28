@@ -987,6 +987,7 @@ void Game::showLotTag() {
     }
     hoodUi_.showMovingFamily(!overPanels, ux, uy);
     finishLotPlacing();
+    stepGroundEdits();
     finishPackagingLot();
     if (hoodUi_.tool() != app::NeighborhoodUi::Tool::MoveLot) {
         putLotBack();

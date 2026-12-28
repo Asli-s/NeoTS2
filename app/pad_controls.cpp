@@ -47,7 +47,8 @@ PadAction pressedInLot(PadButton button, const PadSituation& now) {
     case PadButton::Left: return live ? speedStep(-1, now) : PadAction{};
     case PadButton::Right: return live ? speedStep(1, now) : PadAction{};
     case PadButton::LeftStick: return live ? sends(command::kCenterOnSim) : PadAction{};
-    case PadButton::RightStick: return sends(command::kNextWallMode, 1);
+    // One button for all four modes, so from walls down it goes back to the roofs.
+    case PadButton::RightStick: return sends(command::kNextWallMode, now.wallMode > 0 ? 1 : -3);
     case PadButton::Back: return sends(command::kSetMode, buyOrBuild ? (now.mode + 1) % 3 : live ? 1 : 0);
     case PadButton::Start: return sends(command::kSetMode, 4);
     default: return {};

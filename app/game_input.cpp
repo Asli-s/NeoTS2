@@ -79,6 +79,9 @@ std::uint16_t virtualKey(const pf::Event& e) {
     case K::PadMinus: return 0x6D;
     case K::Comma: return 0xBC;
     case K::Period: return 0xBE;
+    case K::OpenBracket: return 0xDB;
+    case K::Backslash: return 0xDC;
+    case K::CloseBracket: return 0xDD;
     case K::Minus: return 0xBD;
     case K::Equals: return 0xBB;
     case K::Grave: return 0xC0;
@@ -1170,7 +1173,9 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
         handClick(x, y);
         return;
     }
-    if (lotLife_ && hovered_ != 0 && leftDown && !screen_.over(ix, iy)) {
+    // Ctrl and Alt clicks belong to other tools in Live mode, so they open no menu.
+    const bool menuPress = leftDown && !(lotUi_.liveMode() && (e.ctrl || e.alt));
+    if (lotLife_ && hovered_ != 0 && menuPress && !screen_.over(ix, iy)) {
         const std::uint32_t part = lotLife_->partAt(hovered_, hoveredPoint_, lot_);
         auto choices = lotLife_->pieMenu(part, mouseShift_);
         if (lotUi_.liveMode() && lotLife_->showsFloorMenu(part)) {
@@ -1187,7 +1192,7 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
             return;
         }
     }
-    if (lotLife_ && hovered_ == 0 && leftDown && lotUi_.liveMode() && !screen_.over(ix, iy) && openGroundMenu(x, y)) {
+    if (lotLife_ && hovered_ == 0 && menuPress && lotUi_.liveMode() && !screen_.over(ix, iy) && openGroundMenu(x, y)) {
         showPieCursor();
         return;
     }
@@ -1354,7 +1359,7 @@ bool Game::cheatConsoleEvent(const pf::Event& e) {
     }
     if (e.type == pf::Event::Type::MouseWheel && cheatConsole_.isOpen()) {
         const auto [ux, uy] = mouseOnUi();
-        if (cheatConsole_.scroll(screen_, ux, uy, static_cast<int>(std::lround(e.wheel * 3)))) {
+        if (cheatConsole_.scroll(screen_, ux, uy, static_cast<int>(std::lround(e.wheel * 120)) / 100)) {
             return true;
         }
     }
@@ -1363,17 +1368,22 @@ bool Game::cheatConsoleEvent(const pf::Event& e) {
             cheatConsole_.text(screen_, e.text);
         } else if (e.type == pf::Event::Type::KeyDown) {
             std::optional<ts2::sim::CheatLot> lot;
-            if (lotLife_) {
+            if (lotLife_ && !createSim_) {
                 lot.emplace(ts2::sim::cheatLot(lotLife_->simulation()));
                 using Mode = ts2::sim::CheatLot::Mode;
                 lot->mode = lotUi_.mode() == app::LotUi::Mode::Build ? Mode::Build : lotUi_.mode() == app::LotUi::Mode::Buy ? Mode::Buy : Mode::Other;
             }
             cheatConsole_.key(screen_, e.key, lot ? &*lot : nullptr, e.shift, e.ctrl);
-            if (const auto change = cheatConsole_.takeFamilyFunds()) {
-                changeFundsInNeighborhood(*change);
-            }
-            if (const auto request = cheatConsole_.takeRequest()) {
-                runLotCheat(*request);
+            for (const auto& asked : cheatConsole_.takeAsked()) {
+                if (asked.familyFunds) {
+                    changeFundsInNeighborhood(*asked.familyFunds);
+                }
+                if (asked.terrainType) {
+                    changeTerrainType(*asked.terrainType);
+                }
+                if (asked.request && !createSim_) {
+                    runLotCheat(*asked.request);
+                }
             }
             keepBabyNameTyping();
         } else if (freeCam_) {
@@ -1794,6 +1804,9 @@ bool Game::hoodKey(const pf::Event& e, const std::optional<ts2::ui::Accelerators
     }
     const std::uint32_t command = binding ? binding->command : 0;
     const bool press = !e.repeat && !neighborhoodCovered();
+    if (!binding && pickedGroundKey(virtualKey(e))) {
+        return true;
+    }
     if (press && hoodUi_.tool() == app::NeighborhoodUi::Tool::Decorate && decorating_.holding() && !dialogOpen() &&
         objectKeys_.find(virtualKey(e), e.shift, e.ctrl, e.alt).value_or(ts2::ui::Accelerators::Binding{}).command == app::command::kDeleteObject) {
         // Whether the game's Delete key works here is not known yet.
@@ -1944,7 +1957,11 @@ void Game::handleEvent(const pf::Event& e) {
         return;
     }
     // The order matters: the first to take the event keeps it from the rest.
-    if (giftCodesEvent(e) || storyEditorEvent(e) || priceKeys(e) || namingKeys(e) || adoptionKeys(e) || roommatesWheel(e) || hiringWheel(e) || breedKeys(e) || cagePetKeys(e) || groupsKeys(e) || photoWindowKeys(e) || songKeys(e) || collectionKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
+    if (customStationsEvent(e) || recolourEvent(e) || giftCodesEvent(e) || storyEditorEvent(e) || priceKeys(e) || namingKeys(e) || adoptionKeys(e) || roommatesWheel(e) || hiringWheel(e) || breedKeys(e) || cagePetKeys(e) || groupsKeys(e) || photoWindowKeys(e) || songKeys(e) || collectionKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
+        return;
+    }
+    if (errorBox_.isOpen() && e.type == pf::Event::Type::KeyDown && !e.repeat && e.key == pf::Key::Escape) {
+        resetObjectInError();
         return;
     }
     if (familyTree_.isOpen() && e.type == pf::Event::Type::KeyDown && !e.repeat && e.key == pf::Key::Escape) {

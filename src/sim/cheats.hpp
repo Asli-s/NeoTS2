@@ -1,5 +1,8 @@
 #pragma once
 
+#include "content/storeys.hpp"
+#include "sim/cheat_history.hpp"
+#include "sim/cheat_script.hpp"
 #include "sim/family_funds.hpp"
 
 #include <array>
@@ -10,6 +13,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace ts2::sim {
@@ -31,13 +35,16 @@ struct CheatLot {
     std::function<std::optional<std::int16_t>(std::int16_t object, std::uint32_t type, const std::string& tree)> askTree = {};
 };
 
-// The game's on/off properties that cheats set with boolProp. Names are compared without case, so
-// "testingcheatsenabled" is the same property as "testingCheatsEnabled". A property never set is off,
-// except snapObjectsToGrid and ShowHeadlines, which start on.
+// Names are compared without case. An on/off property never set is off, except snapObjectsToGrid and ShowHeadlines.
 class CheatProperties {
 public:
+    using Value = std::variant<bool, std::int32_t, std::uint32_t, float>;
+
     [[nodiscard]] bool get(std::string_view name) const;
+    [[nodiscard]] bool isSet(std::string_view name) const;
     void set(std::string_view name, bool value);
+    bool setValue(std::string_view name, Value value);
+    [[nodiscard]] std::optional<Value> value(std::string_view name) const;
 
     // testingCheatsEnabled: with it on, a Shift-click opens an object's menu of debug lines (interaction
     // table flag 0x80) instead of its usual menu. The game reads it each time, so it takes effect at once.
@@ -57,6 +64,10 @@ public:
     // those with bit 0x20 of data 0x2B) and Sims, and puts them anywhere and in any slot. The
     // sledgehammer then smashes objects with Sims in their slots.
     bool moveObjects = false;
+    bool modifyNeighborhoodTerrain = false;
+
+    // With it off, the seams of a child's face may lie further apart than FaceInfo allows.
+    bool faceBlendLimits = true;
 
     // enablePostProcessing: with it on, the view goes through the filming cheats' effects below.
     [[nodiscard]] bool postProcessing() const { return get(kPostProcessing); }
@@ -72,13 +83,14 @@ public:
     Film film;
     // slowMotion: the real ms the game's clock takes in each time it updates, 200 for normal speed.
     int slowMotionStepMs = 200;
+    // The highest storey that building opens, 0 for the ground's.
+    std::int32_t highestLevel = content::kHighestOpenedLevel;
+    std::string gameVersion;
+
+    CheatScript script;
 
 private:
-    struct NoCase {
-        using is_transparent = void;
-        bool operator()(std::string_view a, std::string_view b) const;
-    };
-    std::map<std::string, bool, NoCase> values_;
+    std::map<std::string, Value, NoCaseLess> values_;
 };
 
 // What a cheat asks of the lot's view, which has the walls, the roofs and the undo history.
@@ -100,10 +112,15 @@ struct CheatResult {
     // familyFunds outside a lot: what to change in the open neighborhood.
     std::optional<FundsChange> familyFunds;
     std::optional<LotRequest> request;
+    // A name in NeighborhoodTerrain.ini.
+    std::optional<std::string> terrainType;
+    std::optional<HistoryRequest> history;
+    std::vector<CheatResult> lines;  // run and include: the file's lines that ask something
+    std::string unknown;    // the command, when NeoTS2 doesn't have it
+    bool reported = false;  // the log already has the error
 };
 
-// Runs one line of the cheat window. Command names are compared without case. help lists every command, as its
-// pattern and -all aren't kept yet. `lot` is null outside a lot, and then the lot's commands do nothing.
+// `lot` is null outside a lot, and then the lot's commands do nothing.
 CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_view line);
 
 } // namespace ts2::sim

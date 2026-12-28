@@ -1,6 +1,7 @@
 #include "sim/sim_cheats.hpp"
 
 #include "sim/career_rewards.hpp"
+#include "sim/cheat_value.hpp"
 #include "sim/cheat_words.hpp"
 #include "sim/clock.hpp"
 #include "sim/code_source.hpp"
@@ -39,11 +40,11 @@ SimObject* selectedSim(CheatLot& lot) {
 }
 
 // An on/off word sets a simulator global to 1 or 0, which the scripts read. Without a word nothing happens.
-CheatResult setGlobal(CheatLot* lot, std::span<const std::string_view> args, std::size_t which) {
+CheatResult setGlobal(CheatLot* lot, std::span<const std::string_view> args, const CheatNames& names, std::size_t which) {
     if (args.size() < 2) {
         return done();
     }
-    const auto on = boolValue(args[1]);
+    const auto on = cheatSwitch(args[1], names);
     if (!on) {
         return {};
     }
@@ -180,16 +181,16 @@ CheatLot cheatLot(LotSimulation& simulation) {
     return lot;
 }
 
-std::optional<CheatResult> runSimCheat(std::span<const std::string_view> args, CheatLot* lot) {
+std::optional<CheatResult> runSimCheat(std::span<const std::string_view> args, CheatLot* lot, const CheatNames& names) {
     const std::string_view name = args[0];
     if (sameNoCase(name, "aging")) {
-        return setGlobal(lot, args, global::kAging);
+        return setGlobal(lot, args, names, global::kAging);
     }
     if (sameNoCase(name, "disablePuppyKittenAging")) {
-        return setGlobal(lot, args, global::kNoPuppyKittenAging);
+        return setGlobal(lot, args, names, global::kNoPuppyKittenAging);
     }
     if (sameNoCase(name, "bugJarTimeDecay")) {
-        return setGlobal(lot, args, global::kBugJarDecay);
+        return setGlobal(lot, args, names, global::kBugJarDecay);
     }
     if (sameNoCase(name, "aspirationPoints") || sameNoCase(name, "aspirationLevel")) {
         if (lot != nullptr && args.size() >= 2) {

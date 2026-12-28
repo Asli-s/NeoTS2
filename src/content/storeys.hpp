@@ -9,6 +9,9 @@ namespace ts2::content {
 // The highest level building opens by itself, the fifth storey. A lot saved with more keeps them.
 // A roof on it opens one more.
 constexpr std::int32_t kHighestOpenedLevel = 4;
+// The original has no end. A lot's rooms, floors and light are worked out for 16 storeys: these 14, one
+// below the ground for pools and one a roof opens.
+constexpr std::int32_t kHighestAllowedLevel = 13;
 
 // Gives the lot its empty storeys up to `level`, at most `highest`. False when it has the storey
 // already, or its grids don't agree on its storeys.

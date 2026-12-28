@@ -157,7 +157,7 @@ struct LotView {
             return true;
         case app::command::kNextWallMode:
             // Home (+1) goes to the wall mode before this one and End (-1) to the one after.
-            setWallMode(((wallMode() - std::clamp(binding.param, -1, 1)) % 4 + 4) % 4);
+            setWallMode(std::clamp(wallMode() - std::clamp(binding.param, -3, 3), 0, 3));
             return true;
         default:
             return false;

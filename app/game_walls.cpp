@@ -548,7 +548,7 @@ void Game::openStoreysTo(std::int32_t level) {
     if (!lotContent_) {
         return;
     }
-    if (ts2::content::openStoreysTo(*lotContent_, level)) {
+    if (ts2::content::openStoreysTo(*lotContent_, level, cheats_.highestLevel)) {
         if (wallManager_) {
             wallManager_->setHighestLevel(lotContent_->worldBounds->maxLevel);
         }

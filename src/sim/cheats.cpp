@@ -1,6 +1,7 @@
 #include "sim/cheats.hpp"
 
 #include "sim/build_cheats.hpp"
+#include "sim/cheat_value.hpp"
 #include "sim/cheat_words.hpp"
 #include "sim/clock.hpp"
 #include "sim/sim_cheats.hpp"
@@ -8,9 +9,7 @@
 
 #include <algorithm>
 #include <climits>
-#include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <format>
 #include <iterator>
 #include <optional>
@@ -23,37 +22,16 @@ namespace {
 // A typed line is far shorter than this. Longer lines are not run, so a pasted file can't fill memory.
 constexpr std::size_t kMaxLine = 4096;
 
-// The line's words, split at spaces and tabs. A word in double quotes may hold spaces.
-std::vector<std::string_view> words(std::string_view line) {
-    std::vector<std::string_view> out;
-    std::size_t i = 0;
-    while (i < line.size()) {
-        while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) {
-            ++i;
-        }
-        if (i == line.size()) {
-            break;
-        }
-        if (line[i] == '"') {
-            const std::size_t end = line.find('"', i + 1);
-            const std::size_t stop = end == std::string_view::npos ? line.size() : end;
-            out.push_back(line.substr(i + 1, stop - i - 1));
-            i = end == std::string_view::npos ? line.size() : end + 1;
-            continue;
-        }
-        const std::size_t start = i;
-        while (i < line.size() && line[i] != ' ' && line[i] != '\t') {
-            ++i;
-        }
-        out.push_back(line.substr(start, i - start));
-    }
-    return out;
-}
+// An alias may call itself.
+constexpr int kMaxNesting = 16;
+constexpr std::size_t kMaxProperties = 2048;
 
 struct Command {
     std::string_view name;
     // The game's help text. One starting with '*' is hidden from help.
     std::string_view help;
+    // For -all and for a single match, where it isn't the same.
+    std::string_view full = {};
 };
 
 // The game's own help texts, sorted by name as help lists them.
@@ -81,26 +59,39 @@ constexpr Command kCommands[] = {
     {"familyFunds", "Use 'familyFunds [familyName][value]' to set the amount of funds.  Use 'familyFunds [familyName] [+/-][value]' to add/subtract from current funds."},
     {"filmGrain", "[X] X is the film grain value [0,1]. Must use 'boolProp enablePostProcessing true' first."},
     {"forcetwins", "Force the selected pregnant sim to have twins."},
-    {"help", "[wildcard] [-all]  Logs this help output."},
+    {"gameVersion", "*Outputs the version of the Game."},
+    {"help", "[wildcard] [-all]  Logs this help output.",
+     "help [<nameOrPattern:string>]\n   Return help for all cheats, or all cheats matching the given pattern, or the\n   cheat with the given name. Options:\n   -all\n      Include the base parser commands as well as cheats."},
     {"hide", "*Hides the cheat window."},
+    {"history", "*Lists history, -file:<filename> loads/saves command history, or -max:<int> sets max history, or -unix|-dos sets history style, or "},
     {"individualRoofSlopeAngle", "Slope Angle in Degrees [15 - 75] (45 is default)"},
     {"kaChing", "*Increases the amount of funds."},
     {"letterBox", "[X] letterbox the screen (add black borders on top and bottom). X is the letterbox value [0,0.4]. Must use 'boolProp enablePostProcessing true' first."},
     {"lockAspiration", "lockAspiration [on/off]: Locks/Unlocks the aspiration score of sims on the lot."},
     {"maxMotives", "Sets all the motives to maximum for all sims on the lot"},
     {"motherLode", "*Increases the amount of funds."},
+    {"modifyNeighborhoodTerrain", "[on/off] toggle neighborhood terrain modification. Use cursor to select terrain, 'p'/'['/']'/'\\' to smooth, raise, lower, and level terrain respectively."},
     {"motiveDecay", "motiveDecay [on/off]: Turns motive decay on/off for all sims on the lot "},
     {"moveObjects", "[on|off] Allows user to move objects that are normally unmoveable."},
     {"PlumbBobToggle", "Toggle the showing of plumbBob"},
     {"roofSlopeAngle", "Slope Angle in Degrees [15 - 75] (45 is default)"},
+    {"run", "*[absolutePath] Execute all cheats, line by line, in the specified file."},
+    {"setHighestAllowedLevel", "[level] Sets the highest allowed level"},
     {"setHour", "[0-23] sets the hour of the day"},
     {"setQuarterTilePlacement", "args: [on | off] Turns quarter tile placement on/off."},
     {"showHeadlines", "[on|off] - Shows/Hides all thought bubbles, speech ballons etc"},
     {"slowMotion", "[0-8] slows the animation timer (0=normal speed)"},
     {"stretchSkeleton", "[factor] stretches skeleton of the selected Sim - factor=1.0 indicates no stretch (factor<1.0 makes shorter, factor>1.0 makes taller."},
+    {"terrainType", "Changes terrain type (Temperate/Desert/Dirt/Concrete)"},
     {"unlockCareerRewards", "Unlocks all career reward objects for the selected sim."},
     {"vignette", "[centerX centerY X] Blur rendering from specified center (upper left is 0,0, lower right is 1,1).  X is the amoung of blurring [0,1]. Must use 'boolProp enablePostProcessing true' first."},
 };
+
+// Commands of the game's makers that do nothing.
+constexpr std::string_view kSilent[] = {"metricsReset", "metricsReport", "metricsReportHtml", "perfWin", "perfLog", "perfLogPeaks",
+                                        "perfLogStats", "perfCollect", "perfReset", "perfScopeAutoDisable", "perfLogLongFrames",
+                                        "perfScopeDisable", "perfScopeEnable", "perfScopeVTuneDisable", "perfScopeVTuneEnable",
+                                        "assertResponse", "argSpecTest", "PITextCvt"};
 
 constexpr std::string_view kQuarterTiles = "quarterTilePlacementEnabled";
 constexpr std::string_view kOnByDefault[] = {"snapObjectsToGrid", "ShowHeadlines"};
@@ -114,38 +105,94 @@ constexpr std::size_t kMotivesKept[] = {2, 10, 11, 12, 13};
 // Setting the time also gives months their 30 days.
 constexpr std::int16_t kMonthDays = 30;
 
-// Each command whose help text isn't hidden, as "name: text" with the name padded to 20. The game
-// logs them in its cheat system's group, so each line shows after "TSCheatSystem: ".
-std::vector<std::string> helpLines() {
-    std::vector<std::string> out;
+std::vector<Command> shownCommands(const CheatScript& script) {
+    std::vector<Command> out;
     for (const auto& command : kCommands) {
-        if (!command.help.starts_with('*')) {
-            out.push_back(std::format("TSCheatSystem: {:<20}: {}", command.name, command.help));
+        if (!command.help.starts_with('*') && !script.aliases.contains(command.name)) {
+            out.push_back(command);
         }
     }
+    for (const auto& [name, alias] : script.aliases) {
+        if (!alias.help.starts_with('*')) {
+            out.push_back({name, alias.help});
+        }
+    }
+    std::ranges::stable_sort(out, NoCaseLess{}, &Command::name);
     return out;
 }
 
-// A plain decimal number. What the game makes of other words is not known yet.
-std::optional<float> numberValue(std::string_view word) {
-    const std::string text(word);
-    char* end = nullptr;
-    const float value = std::strtof(text.c_str(), &end);
-    if (text.empty() || end != text.c_str() + text.size() || !std::isfinite(value)) {
-        return std::nullopt;
+// '*' stands for any characters and '?' for one.
+bool matches(std::string_view name, std::string_view pattern) {
+    std::size_t n = 0, p = 0;
+    std::size_t star = std::string_view::npos, starName = 0;
+    while (n < name.size()) {
+        if (p < pattern.size() && pattern[p] == '*') {
+            star = p++;
+            starName = n;
+        } else if (p < pattern.size() && (pattern[p] == '?' || lowerCase(pattern[p]) == lowerCase(name[n]))) {
+            ++n;
+            ++p;
+        } else if (star != std::string_view::npos) {
+            p = star + 1;
+            n = ++starName;
+        } else {
+            return false;
+        }
     }
-    return value;
+    return pattern.find_first_not_of('*', p) == std::string_view::npos;
+}
+
+// The game logs these lines in its cheat system's group, so each shows after "TSCheatSystem: ".
+CheatResult help(const CheatScript& script, const CheatWords& words) {
+    if (words.arguments > 1) {
+        return {};
+    }
+    auto commands = shownCommands(script);
+    if (words.arguments == 1) {
+        std::erase_if(commands, [&](const Command& command) { return !matches(command.name, words.all[1]); });
+    }
+    CheatResult result;
+    const auto all = switchWords(words, "-all"), html = switchWords(words, "-html");
+    if (!commands.empty() && ((all && !all->empty()) || (html && !html->empty()))) {
+        return result;
+    }
+    result.ok = true;
+    const bool full = all || commands.size() == 1;
+    for (const auto& command : commands) {
+        // The game's text for help -html is missing.
+        const bool own = !command.full.empty();
+        const std::string_view text = own && html ? "no description" : own && full ? command.full : command.help;
+        std::string line = std::format("TSCheatSystem: {:<20}: ", command.name);
+        for (const char c : text) {
+            if (c == '\n') {
+                result.output.push_back(std::exchange(line, {}));
+            } else {
+                line += c;
+            }
+        }
+        result.output.push_back(std::move(line));
+    }
+    return result;
+}
+
+char lowerLetter(char c) {
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+bool startsWithAnyCase(std::string_view text, std::string_view start) {
+    return text.size() >= start.size() &&
+           std::equal(start.begin(), start.end(), text.begin(), [](char a, char b) { return lowerLetter(a) == lowerLetter(b); });
 }
 
 // bloom, vignette, letterBox and filmGrain: a number for each of `values` after the name, each brought into 0 to
 // `most`. With another count of words the game does nothing, and the line still counts as done.
-bool setFilm(const CheatProperties& properties, const std::vector<std::string_view>& args, std::span<float> values, float most) {
+bool setFilm(const CheatProperties& properties, const std::vector<std::string_view>& args, const CheatNames& names, std::span<float> values, float most) {
     if (args.size() != values.size() + 1) {
         return true;
     }
     std::array<float, 4> read{};
     for (std::size_t i = 0; i < values.size() && i < read.size(); ++i) {
-        const auto value = numberValue(args[i + 1]);
+        const auto value = cheatNumber(args[i + 1], names);
         if (!value) {
             return false;
         }
@@ -168,11 +215,11 @@ void forEachPerson(World& lot, F visit) {
 
 // motiveDecay and lockAspiration: an on/off word after the name sets a person data field on every
 // person on the lot. Without one the game does nothing, and the line still counts as done.
-bool setOnLot(CheatLot* lot, const std::vector<std::string_view>& args, std::size_t field, std::int16_t whenOn, std::int16_t whenOff) {
+bool setOnLot(CheatLot* lot, const std::vector<std::string_view>& args, const CheatNames& names, std::size_t field, std::int16_t whenOn, std::int16_t whenOff) {
     if (args.size() < 2) {
         return true;
     }
-    const auto on = boolValue(args[1]);
+    const auto on = cheatSwitch(args[1], names);
     if (!on) {
         return false;
     }
@@ -182,51 +229,123 @@ bool setOnLot(CheatLot* lot, const std::vector<std::string_view>& args, std::siz
     return true;
 }
 
-} // namespace
-
-bool CheatProperties::NoCase::operator()(std::string_view a, std::string_view b) const {
-    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y) { return lowerCase(x) < lowerCase(y); });
+bool isOnByDefault(std::string_view name) {
+    return std::ranges::any_of(kOnByDefault, [&](std::string_view on) { return sameNoCase(on, name); });
 }
+
+CheatResult runCommand(CheatProperties& properties, CheatLot* lot, const CheatWords& words);
+
+CheatResult runAlias(CheatProperties& properties, CheatLot* lot, std::string line, const CheatWords& words) {
+    for (std::size_t i = 1; i < words.all.size(); ++i) {
+        line += ' ';
+        line += words.all[i];
+    }
+    if (properties.script.nesting >= kMaxNesting) {
+        return {};
+    }
+    ++properties.script.nesting;
+    CheatResult result = runCheat(properties, lot, line);
+    --properties.script.nesting;
+    return result;
+}
+
+CheatResult runLine(CheatProperties& properties, CheatLot* lot, std::string_view line) {
+    CheatResult nothing;
+    nothing.ok = true;
+    if (line.size() > kMaxLine) {
+        return {};
+    }
+    const auto plain = withoutComments(properties.script, line);
+    if (!plain) {
+        return {};
+    }
+    if (isSkipped(properties.script, *plain)) {
+        return nothing;
+    }
+    const auto full = withVariables(properties.script, *plain);
+    const auto words = full ? cheatWords(*full) : std::nullopt;
+    if (!words) {
+        return {};
+    }
+    if (words->all.empty()) {
+        return nothing;
+    }
+    const auto alias = properties.script.aliases.find(words->all[0]);
+    return alias != properties.script.aliases.end() ? runAlias(properties, lot, alias->second.text, *words) : runCommand(properties, lot, *words);
+}
+
+} // namespace
 
 bool CheatProperties::get(std::string_view name) const {
     const auto found = values_.find(name);
     if (found != values_.end()) {
-        return found->second;
+        if (const bool* on = std::get_if<bool>(&found->second)) {
+            return *on;
+        }
     }
-    return std::ranges::any_of(kOnByDefault, [&](std::string_view on) { return sameNoCase(on, name); });
+    return isOnByDefault(name);
+}
+
+bool CheatProperties::isSet(std::string_view name) const {
+    return values_.contains(name);
 }
 
 void CheatProperties::set(std::string_view name, bool value) {
     values_.insert_or_assign(std::string(name), value);
 }
 
+bool CheatProperties::setValue(std::string_view name, Value value) {
+    if (values_.size() >= kMaxProperties && !values_.contains(name)) {
+        return false;
+    }
+    values_.insert_or_assign(std::string(name), value);
+    return true;
+}
+
+std::optional<CheatProperties::Value> CheatProperties::value(std::string_view name) const {
+    const auto found = values_.find(name);
+    if (found != values_.end()) {
+        return found->second;
+    }
+    return isOnByDefault(name) ? std::optional<Value>(true) : std::nullopt;
+}
+
 CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_view line) {
+    CheatResult result = runLine(properties, lot, line);
+    const bool typed = properties.script.folder.empty();
+    if (!result.ok && (result.output.empty() || result.reported || (typed && !result.unknown.empty()))) {
+        properties.script.dropUnfinished();
+    }
+    return result;
+}
+
+namespace {
+
+CheatResult runCommand(CheatProperties& properties, CheatLot* lot, const CheatWords& words) {
     CheatResult result;
-    if (line.size() > kMaxLine) {
-        return result;
-    }
-    const auto args = words(line);
-    if (args.empty()) {
-        result.ok = true;
-        return result;
-    }
+    const auto& args = words.all;
     const std::string_view name = args[0];
-    if (sameNoCase(name, "boolProp")) {
-        // Only the form that sets a property is kept. The one that reads it isn't known yet.
-        if (args.size() == 3) {
-            if (const auto value = boolValue(args[2])) {
-                properties.set(args[1], *value);
-                if (!properties.postProcessing()) {
-                    properties.film = {};
-                }
-                result.ok = true;
-            }
-        }
-        return result;
+    const CheatNames names = cheatNames(properties);
+    if (auto done = runScriptCommand(properties, lot, words, names)) {
+        return std::move(*done);
     }
     if (sameNoCase(name, "help")) {
+        return help(properties.script, words);
+    }
+    if (sameNoCase(name, "history")) {
+        return runHistory(properties.script, words, names);
+    }
+    if (sameNoCase(name, "gameVersion")) {
         result.ok = true;
-        result.output = helpLines();
+        result.output.push_back("GameVersion: " + properties.gameVersion);
+        return result;
+    }
+    if (sameNoCase(name, "setHighestAllowedLevel")) {
+        const auto level = words.arguments == 1 ? cheatWholeNumber(args[1], names) : std::nullopt;
+        result.ok = level.has_value();
+        if (level) {
+            properties.highestLevel = std::clamp<std::int32_t>(*level, content::kHighestOpenedLevel, content::kHighestAllowedLevel);
+        }
         return result;
     }
     if (sameNoCase(name, "expand") || sameNoCase(name, "clear") || sameNoCase(name, "hide")) {
@@ -269,23 +388,22 @@ CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_vie
         return result;
     }
     if (sameNoCase(name, "motiveDecay")) {
-        result.ok = setOnLot(lot, args, kMotivesPaused, 0, 2);
+        result.ok = setOnLot(lot, args, names, kMotivesPaused, 0, 2);
         return result;
     }
     if (sameNoCase(name, "setHour")) {
-        // The hour must be digits alone. What the game makes of other words is not known yet.
         if (args.size() < 2) {
             result.ok = true;
             return result;
         }
-        const std::string_view word = args[1];
-        if (word.empty() || word.size() > 9 || !std::ranges::all_of(word, [](char c) { return c >= '0' && c <= '9'; })) {
+        const auto typed = cheatWholeNumber(args[1], names);
+        if (!typed) {
             return result;
         }
         result.ok = true;
-        const int hour = std::stoi(std::string(word));
+        const int hour = *typed;
         // The hour and minute 0 are set, the rest of the date is left as it is.
-        if (hour < 24 && lot != nullptr && lot->globals.size() > global::kDaysPerMonth) {
+        if (hour >= 0 && hour < 24 && lot != nullptr && lot->globals.size() > global::kDaysPerMonth) {
             lot->globals[global::kHour] = static_cast<std::int16_t>(hour);
             lot->globals[global::kMinute] = 0;
             lot->globals[global::kDaysPerMonth] = kMonthDays;
@@ -294,30 +412,30 @@ CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_vie
         return result;
     }
     if (sameNoCase(name, "bloom")) {
-        result.ok = setFilm(properties, args, properties.film.bloom, 1);
+        result.ok = setFilm(properties, args, names, properties.film.bloom, 1);
         return result;
     }
     if (sameNoCase(name, "vignette")) {
-        result.ok = setFilm(properties, args, properties.film.vignette, 1);
+        result.ok = setFilm(properties, args, names, properties.film.vignette, 1);
         return result;
     }
     if (sameNoCase(name, "letterBox")) {
-        result.ok = setFilm(properties, args, {&properties.film.letterBox, 1}, 0.4f);
+        result.ok = setFilm(properties, args, names, {&properties.film.letterBox, 1}, 0.4f);
         return result;
     }
     if (sameNoCase(name, "filmGrain")) {
-        result.ok = setFilm(properties, args, {&properties.film.grain, 1}, 1);
+        result.ok = setFilm(properties, args, names, {&properties.film.grain, 1}, 1);
         return result;
     }
     if (sameNoCase(name, "slowMotion")) {
-        // The step for each slowness, 0 to 8. Anything past 8 is taken as 8.
+        // By slowness, 0 to 8. Any other number counts as 8.
         constexpr int kSteps[] = {200, 84, 42, 25, 12, 6, 3, 2, 1};
         result.ok = true;
         if (args.size() >= 2) {
-            const auto value = numberValue(args[1]);
-            result.ok = value && *value >= 0;
-            if (result.ok) {
-                properties.slowMotionStepMs = kSteps[static_cast<std::size_t>(std::min(*value, 8.0f))];
+            const auto value = cheatWholeNumber(args[1], names);
+            result.ok = value.has_value();
+            if (value) {
+                properties.slowMotionStepMs = kSteps[std::min(static_cast<unsigned>(*value), 8u)];
             }
         }
         return result;
@@ -332,7 +450,20 @@ CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_vie
         return result;
     }
     if (sameNoCase(name, "lockAspiration")) {
-        result.ok = setOnLot(lot, args, kAspirationLocked, 1, 0);
+        result.ok = setOnLot(lot, args, names, kAspirationLocked, 1, 0);
+        return result;
+    }
+    if (sameNoCase(name, "modifyNeighborhoodTerrain")) {
+        const auto on = args.size() > 1 ? cheatSwitch(args[1], names) : std::nullopt;
+        result.ok = on || args.size() < 2;
+        properties.modifyNeighborhoodTerrain = on.value_or(properties.modifyNeighborhoodTerrain);
+        return result;
+    }
+    if (sameNoCase(name, "terrainType")) {
+        result.ok = true;
+        if (args.size() > 1 && lot == nullptr) {
+            result.terrainType = std::string(args[1]);
+        }
         return result;
     }
     if (sameNoCase(name, "moveObjects")) {
@@ -366,7 +497,7 @@ CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_vie
         {"showHeadlines", "ShowHeadlines"}, {"AgeSimsCheat", "bAgeSimsCheat"}, {"addNeighborToFamilyCheat", "bAddNeighborToFamilyCheat"}};
     for (const auto& [command, property] : kSwitches) {
         if (sameNoCase(name, command)) {
-            const auto on = args.size() >= 2 ? boolValue(args[1]) : std::nullopt;
+            const auto on = args.size() >= 2 ? cheatSwitch(args[1], names) : std::nullopt;
             result.ok = on || args.size() < 2;
             if (on) {
                 properties.set(property, *on);
@@ -374,13 +505,18 @@ CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_vie
             return result;
         }
     }
-    if (auto done = runSimCheat(args, lot)) {
+    if (auto done = runSimCheat(args, lot, names)) {
         return std::move(*done);
     }
-    if (auto done = runBuildCheat(args, lot)) {
+    if (auto done = runBuildCheat(args, lot, names)) {
         return std::move(*done);
+    }
+    if (std::ranges::any_of(kSilent, [&](std::string_view silent) { return sameNoCase(silent, name); })) {
+        result.ok = true;
+        return result;
     }
     result.output.emplace_back("Unknown command");
+    result.unknown = name;
     return result;
 }
 

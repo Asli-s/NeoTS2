@@ -134,6 +134,10 @@ ts2::sim::CatalogRules catalogRules(const std::map<std::uint32_t, ts2::content::
 ts2::nhood::Terrain sceneTerrain(const ts2::nhood::TerrainRecord& r);
 std::vector<ts2::nhood::RoadTile> sceneRoads(const ts2::nhood::ObjectsRecord& objects);
 
+// `built` is what the shown ground was made with.
+void repaintPlaced(MoveLotTool::Placed& out, const ts2::sim::MoveHood& hood, ts2::scene::PaintedTerrain built, const ts2::nhood::PaintRules& paints,
+                   const ts2::scene::NeighborhoodLight& light, bool night, bool deepenSea);
+
 // The plants and decorations a placing moved or removed, from the lists before and after it.
 void plantChanges(const std::vector<ts2::nhood::PlacedRecord>& before, const std::vector<ts2::nhood::PlacedRecord>& after,
                   std::vector<MoveLotTool::Placed::Plant>& out);

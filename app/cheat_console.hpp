@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <deque>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <utility>
@@ -27,6 +28,11 @@ namespace app {
 class CheatConsole {
 public:
     explicit CheatConsole(ts2::sim::CheatProperties& properties) : properties_(properties) {}
+    ~CheatConsole() { saveHistory(); }
+    CheatConsole(const CheatConsole&) = delete;
+    CheatConsole& operator=(const CheatConsole&) = delete;
+
+    void setHistoryFolder(std::filesystem::path folder) { historyFolder_ = std::move(folder); }
 
     void toggle(ts2::ui::Screen& screen, int width);
     void close(ts2::ui::Screen& screen);
@@ -48,8 +54,8 @@ public:
     // Typing into the line and the keys the window uses while it is open. Enter runs the line on
     // `lot`, null outside a lot.
     void text(ts2::ui::Screen& screen, const std::string& typed);
-    std::optional<ts2::sim::FundsChange> takeFamilyFunds() { return std::exchange(familyFunds_, std::nullopt); }
-    std::optional<ts2::sim::LotRequest> takeRequest() { return std::exchange(request_, std::nullopt); }
+    // A file of cheats may ask several times.
+    std::vector<ts2::sim::CheatResult> takeAsked() { return std::exchange(asked_, {}); }
     void key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim::CheatLot* lot, bool shift = false, bool ctrl = false);
 
 private:
@@ -61,6 +67,11 @@ private:
     void showLine(ts2::ui::Screen& screen);
     void showOutput(ts2::ui::Screen& screen);
     void addOutput(std::string line);
+    void act(ts2::sim::CheatResult& result);
+    bool openHistory(const std::string& name);
+    void addHistory(std::string line);
+    void shortenHistory();
+    void saveHistory() noexcept;
     // Leaves out control characters and broken UTF-8, and stops at the line's limit.
     void insert(const std::string& typed);
     bool eraseSelection();
@@ -68,8 +79,7 @@ private:
     void setLine(std::string line);
 
     ts2::sim::CheatProperties& properties_;
-    std::optional<ts2::sim::FundsChange> familyFunds_;
-    std::optional<ts2::sim::LotRequest> request_;
+    std::vector<ts2::sim::CheatResult> asked_;
     bool open_ = false;
     bool expanded_ = false;  // the output part is shown
     bool focused_ = false;   // typing goes to the text field
@@ -93,6 +103,10 @@ private:
     bool timing_ = false;
     std::deque<std::string> output_;
     std::vector<std::string> history_;
+    std::size_t mostHistory_ = 100;
+    std::filesystem::path historyFolder_, historyFile_;
+    bool historyChanged_ = false;
+    ts2::sim::CheatCompletion completion_;
     std::size_t historyAt_ = 0;  // the line shown from the history, history_.size() for a new one
 };
 

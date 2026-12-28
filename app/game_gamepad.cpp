@@ -82,6 +82,7 @@ void Game::gamepadButton(pf::PadButton button, bool down) {
         using Mode = app::LotUi::Mode;
         const Mode mode = lotUi_.mode();
         now.mode = mode == Mode::Live ? 0 : mode == Mode::Buy ? 1 : mode == Mode::Build ? 2 : 4;
+        now.wallMode = lotView_.wallMode();
     }
     if (lotLife_) {
         const auto speed = lotLife_->speed();

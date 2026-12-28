@@ -389,8 +389,11 @@ private:
     // Where each line of a wrapped text box's text starts, breaking lines as wrapAt does.
     std::vector<std::size_t> wrapStarts(const Window& w, const FontStyle& style) const;
     // Where each line of `text` starts when it is broken into lines `room` pixels wide in a style,
-    // as the game breaks them (see lineBreaks): 0, then each line's first byte.
-    std::vector<std::size_t> breakLines(const std::string& text, const FontStyle& style, int room) const;
+    // as the game breaks them (see lineBreaks): 0, then each line's first byte. A word wider than a
+    // line stays whole, or with `cutsWords` goes on in the next line, as in a text box.
+    std::vector<std::size_t> breakLines(const std::string& text, const FontStyle& style, int room, bool cutsWords = false) const;
+    // Each further line's first byte.
+    std::vector<std::size_t> cutWord(std::string_view word, const FontStyle& style, int room) const;
     void emitLines(const Window& w, float x0, float y0, std::vector<Quad>& out) const;
     // Draws a window's tooltip text into an image, if it has a tip and none is drawn yet.
     void drawTip(Window& window);

@@ -108,7 +108,7 @@ void Game::dormerButton(bool down, const app::LotUi::RoofChoice& choice) {
 
 void Game::placeDormer(const PlatformCorner& corner, const app::LotUi::RoofChoice& choice) {
     auto& lot = *lotContent_;
-    if (corner.level > ts2::content::kHighestOpenedLevel) {
+    if (corner.level > cheats_.highestLevel) {
         showRoofError(kTooHigh, roofScenePoint(corner));
         return;
     }

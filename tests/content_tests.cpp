@@ -3581,6 +3581,8 @@ void aStoreyOpensAsTheGame() {
     CHECK(lot.grids.at(content::kFloorHeightGridInstance).f32(4, 0, 1, 0) == 12.75f);
     CHECK(!content::openStoreysTo(lot, 9));
     CHECK(content::openStoreysTo(lot, 9, 5) && lot.worldBounds->maxLevel == 5 && lot.roomGraph->levels == 6);
+    content::Lot tall = lot;
+    CHECK(content::openStoreysTo(tall, 99, content::kHighestAllowedLevel + 1) && tall.roomGraph->levels == 15 && content::openStoreyBelow(tall) && tall.roomGraph->levels == 16);
     lot.worldBounds->maxLevel = 2;
     CHECK(!content::openStoreysTo(lot, 3) && lot.grids.at(content::kFloorGridInstance).levels == 6);
 }

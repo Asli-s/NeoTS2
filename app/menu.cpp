@@ -3,6 +3,7 @@
 #include "game_shared.hpp"
 #include "crash_handler.hpp"
 #include "cursors.hpp"
+#include "diagnostics.hpp"
 #include "first_load.hpp"
 #include "lot_ui.hpp"
 #include "lot_view.hpp"
@@ -191,6 +192,18 @@ std::optional<ts2::render::FilmEffects> filmEffects(const ts2::sim::CheatPropert
     return ts2::render::FilmEffects{cheats.film.bloom, cheats.film.vignette, cheats.film.letterBox, cheats.film.grain};
 }
 
+// The game's own startup cheats come first, as they name exit and the other short forms.
+void runStartupCheats(ts2::sim::CheatProperties& cheats, const std::vector<ts2::content::Product>& products, const std::filesystem::path& user) {
+    std::vector<std::filesystem::path> files;
+    if (auto shipped = ts2::content::newestDataFile(products, "Res/Config/globalStartup.cheat")) {
+        files.push_back(std::move(*shipped));
+    }
+    if (!user.empty()) {
+        files.push_back(user / "Config" / "userStartup.cheat");
+    }
+    ts2::sim::runStartupCheats(cheats, files);
+}
+
 } // namespace
 
 Game::Game(ts2::content::UiData& data, ts2::ui::Fonts& fonts, ts2::render::IRenderer& renderer, const std::filesystem::path& install,
@@ -219,6 +232,11 @@ Game::Game(ts2::content::UiData& data, ts2::ui::Fonts& fonts, ts2::render::IRend
     description_.attach(screen_, screen_.find(preview_, kPreviewDescription), kDescriptionCharacters);
     auto products = ts2::content::findProducts(install);
     installedPacks_ = ts2::content::installedPacksMask(products);
+    cheats_.gameVersion = std::string("NeoTS2 v") + buildVersion();
+    if (!options.user.empty()) {
+        cheatConsole_.setHistoryFolder(options.user / "Config");
+    }
+    runStartupCheats(cheats_, products, options.user);
     constexpr std::uint32_t kSeasonsPack = 7;
     hoodUi_.setSeasonsInstalled((installedPacks_ & (1u << kSeasonsPack)) != 0);
     for (const auto& button : kSubHoodButtons) {
@@ -2167,8 +2185,9 @@ int runMenu(const std::filesystem::path& install, const std::filesystem::path& s
     ts2::diag::info("loading the game's UI");
     ts2::content::UiData data(install);
     ts2::ui::Fonts fonts(install);
-    // Lucida Console at 10 pixels has the width of the game's cheat window font.
-    if (const auto system = ts2::paths::systemFontsFolder(); !system.empty()) {
+    // The cheat window's font comes with the game. Lucida Console is nearly as wide.
+    if (const auto system = ts2::paths::systemFontsFolder();
+        !fonts.addStyle("CheatConsole = \"Letter Gothic Std\", \"11\", \"\", 0x00000000") && !system.empty()) {
         (void)fonts.addStyle("CheatConsole = \"Lucida Console\", \"10\", \"\", 0x00000000", system / "lucon.ttf");
     }
     ts2::diag::info(std::format("{} UI and text packages, {} font faces", data.packageCount(), fonts.faceCount()));

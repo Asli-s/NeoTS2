@@ -35,7 +35,9 @@ public:
     enum class Mouse { Move, LeftDown, LeftUp, RightDown };
     // The mouse while the menu is open: moving highlights an item. Releasing the left button after a
     // press on the menu picks the highlighted item. Pressing the left button away from the items, or
-    // the right button anywhere, closes the menu.
+    // the right button anywhere, closes the menu. Once the mouse moved during the press and is off the
+    // point the ring opened round both across and down, the release picks only a choice. Over
+    // "More...", the way back or no item it does nothing.
     std::optional<ts2::sim::PieChoice> mouse(int x, int y, Mouse what);
     // Tab: the next page, as "More..." shows it. A ring without more pages closes the menu with
     // nothing chosen, as in the game.
@@ -108,6 +110,7 @@ private:
     std::optional<std::size_t> highlighted_;
     bool backHighlighted_ = false;
     bool pressed_ = false;  // the left button went down on the open menu
+    bool dragged_ = false;
 };
 
 } // namespace app

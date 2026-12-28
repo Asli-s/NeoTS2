@@ -1,10 +1,9 @@
 #include "sim/build_cheats.hpp"
 
+#include "sim/cheat_value.hpp"
 #include "sim/cheat_words.hpp"
 
 #include <algorithm>
-#include <cmath>
-#include <cstdlib>
 #include <string>
 
 namespace ts2::sim {
@@ -12,12 +11,6 @@ namespace ts2::sim {
 namespace {
 
 using What = LotRequest::What;
-
-// A word that is no number counts as 0.
-float number(std::string_view word, float least, float most) {
-    const float value = std::strtof(std::string(word).c_str(), nullptr);
-    return std::isfinite(value) ? std::clamp(value, least, most) : least;
-}
 
 CheatResult ask(const CheatLot* lot, LotRequest request) {
     CheatResult result;
@@ -30,7 +23,7 @@ CheatResult ask(const CheatLot* lot, LotRequest request) {
 
 } // namespace
 
-std::optional<CheatResult> runBuildCheat(std::span<const std::string_view> args, const CheatLot* lot) {
+std::optional<CheatResult> runBuildCheat(std::span<const std::string_view> args, const CheatLot* lot, const CheatNames& names) {
     constexpr float kFlattest = 15, kSteepest = 75;  // degrees
     constexpr float kShortest = 0.02f, kTallest = 50;
     struct Number {
@@ -43,7 +36,11 @@ std::optional<CheatResult> runBuildCheat(std::span<const std::string_view> args,
                                    {"stretchSkeleton", What::StretchSkeleton, kShortest, kTallest}};
     for (const auto& n : kNumbers) {
         if (sameNoCase(args[0], n.command)) {
-            return args.size() < 2 ? ask(nullptr, {}) : ask(lot, {n.what, number(args[1], n.least, n.most)});
+            if (args.size() < 2) {
+                return ask(nullptr, {});
+            }
+            const auto number = cheatNumber(args[1], names);
+            return number ? ask(lot, {n.what, std::clamp(*number, n.least, n.most)}) : CheatResult{};
         }
     }
     struct Delete {

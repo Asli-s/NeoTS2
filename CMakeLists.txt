@@ -431,6 +431,7 @@ add_library(ts2sim
     src/sim/lot_pack.cpp
     src/sim/lot_pack_household.cpp
     src/sim/lot_place.cpp
+    src/sim/ground_edit.cpp
     src/sim/lot_first_entry.cpp
     src/sim/sub_neighborhood.cpp
     src/sim/city_import.cpp
@@ -455,6 +456,7 @@ add_library(ts2sim
     src/sim/step_over.cpp
     src/sim/pie_menu.cpp
     src/sim/cheats.cpp
+    src/sim/cheat_script.cpp src/sim/cheat_value.cpp src/sim/cheat_history.cpp
     src/sim/lua_runtime.cpp
     src/sim/lua_script_values.cpp
     src/sim/lua_game_state.cpp

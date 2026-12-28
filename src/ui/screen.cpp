@@ -585,7 +585,7 @@ void Screen::layoutText(int index) {
     if (w.kind == Kind::TextEdit && w.wrapped) {
         // A wrapped text box keeps its text as typed, so that a place in it can be found on its lines.
         w.lineStarts = wrapStarts(w, style);
-        w.lineHeight = std::max(1, fonts_.lineHeight(style));
+        w.lineHeight = fonts_.boxLineHeight(style);
         // Only the whole lines that fit from the one at the top are drawn, so the last one's
         // descenders show below it and nothing of the next line does.
         w.topLine = std::clamp(w.topLine, 0, static_cast<int>(w.lineStarts.size()) - 1);
@@ -607,7 +607,7 @@ void Screen::layoutText(int index) {
     // line, each line at the band's left edge.
     const auto gameLine = fonts_.gameLine(style);
     const auto game = w.kind == Kind::Text ? gameLine : std::nullopt;
-    const int step = std::max(1, fonts_.lineHeight(style));
+    const int step = w.lineStarts.empty() ? std::max(1, fonts_.lineHeight(style)) : w.lineHeight;
     tga::Pixels block;
     block.width = 1;
     std::vector<TextImage> drawn;
@@ -660,6 +660,15 @@ void Screen::layoutText(int index) {
         for (std::uint32_t y = 0; y < d.height && dy + y < block.height; ++y) {
             const std::size_t from = static_cast<std::size_t>(y) * d.width * 4;
             const std::size_t to = (static_cast<std::size_t>(dy + y) * block.width + dx) * 4;
+            // The line above keeps its descenders.
+            if (i > 0 && y + static_cast<std::uint32_t>(lineHeight) < drawn[i - 1].pixels.height) {
+                for (std::size_t at = 0; at < static_cast<std::size_t>(d.width) * 4; at += 4) {
+                    if (d.rgba[from + at + 3] >= block.rgba[to + at + 3]) {
+                        std::copy_n(d.rgba.begin() + static_cast<std::ptrdiff_t>(from + at), 4, block.rgba.begin() + static_cast<std::ptrdiff_t>(to + at));
+                    }
+                }
+                continue;
+            }
             std::copy_n(d.rgba.begin() + static_cast<std::ptrdiff_t>(from), static_cast<std::size_t>(d.width) * 4,
                         block.rgba.begin() + static_cast<std::ptrdiff_t>(to));
         }
@@ -753,10 +762,41 @@ std::vector<std::size_t> Screen::wrapStarts(const Window& w, const FontStyle& st
             room = std::min(room, child.x - 2 * w.gutters[0]);
         }
     }
-    return breakLines(w.text, style, room);
+    return breakLines(w.text, style, room, w.kind == Kind::TextEdit);
 }
 
-std::vector<std::size_t> Screen::breakLines(const std::string& text, const FontStyle& style, int room) const {
+std::vector<std::size_t> Screen::cutWord(std::string_view word, const FontStyle& style, int room) const {
+    std::vector<std::size_t> cuts;
+    // Thai letters stay with their marks. How the game groups them is not known yet.
+    if (room <= 0 || word.find("\xE0\xB8") != std::string_view::npos || word.find("\xE0\xB9") != std::string_view::npos) {
+        return cuts;
+    }
+    std::vector<std::pair<std::size_t, int>> letters;
+    int left = 0;
+    for (std::size_t at = 0; at < word.size();) {
+        std::size_t length = 1;
+        (void)firstCodePoint(word.substr(at), length);
+        length = std::max<std::size_t>(length, 1);
+        letters.emplace_back(at, fonts_.width(style, std::string(word.substr(at, length))));
+        left += letters.back().second;
+        at += length;
+    }
+    // A cut line stays narrower than the box. What fits whole stays whole.
+    for (std::size_t i = 0; i < letters.size() && left > room;) {
+        int used = 0;
+        do {
+            used += letters[i].second;
+            ++i;
+        } while (i < letters.size() && used + letters[i].second < room);
+        left -= used;
+        if (i < letters.size()) {
+            cuts.push_back(letters[i].first);
+        }
+    }
+    return cuts;
+}
+
+std::vector<std::size_t> Screen::breakLines(const std::string& text, const FontStyle& style, int room, bool cutsWords) const {
     // A limit for a broken file's text: past it the rest stays on the last line.
     constexpr std::size_t kMostLines = 4096;
     std::vector<std::size_t> starts{0};
@@ -765,7 +805,7 @@ std::vector<std::size_t> Screen::breakLines(const std::string& text, const FontS
         const std::size_t end = std::min(text.find('\n', paragraph), text.size());
         const std::string_view part = std::string_view(text).substr(paragraph, end - paragraph);
         // Pieces join a line while it fits without the spaces at its end, which may hang past
-        // the edge. A piece wider than a whole line stays whole.
+        // the edge. A piece wider than a whole line stays whole unless words are cut.
         std::size_t line = 0;
         std::vector<std::size_t> pieces = lineBreaks(part);
         pieces.push_back(part.size());
@@ -776,6 +816,18 @@ std::vector<std::size_t> Screen::breakLines(const std::string& text, const FontS
                 starts.push_back(paragraph + line);
                 if (starts.size() >= kMostLines) {
                     break;
+                }
+            }
+            if (cutsWords && piece == line) {
+                const std::string_view word = withoutTrailingSpaces(part.substr(line, next - line));
+                if (fonts_.width(style, std::string(word)) > room) {
+                    for (const std::size_t cut : cutWord(word, style, room)) {
+                        if (starts.size() >= kMostLines) {
+                            break;
+                        }
+                        line = piece + cut;
+                        starts.push_back(paragraph + line);
+                    }
                 }
             }
             piece = next;

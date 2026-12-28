@@ -26,6 +26,7 @@ struct PadSituation {
     bool objectInHand = false;
     bool paused = false;
     int speed = 0;  // by the key tables' number: 0 Medium, 1 Fast, 2 Ultra
+    int wallMode = 2;  // 0 walls down to 3 walls up with roofs
 };
 
 struct PadAction {
