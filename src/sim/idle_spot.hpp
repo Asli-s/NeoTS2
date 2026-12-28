@@ -57,8 +57,13 @@ bool routing(const SimObject& sim);
 
 // Generic Sims Call 0x2B "Is It Ok to Idle Here": false when another Sim stands within 0.6 tiles of
 // the Sim, or a wall on the Sim's tile passes within 0.4 of it. A Sim partway through a route
-// doesn't count, so Sims walking past don't crowd the spot.
-bool okToIdleHere(World& world, const SimObject& sim);
+// doesn't count, so Sims walking past don't crowd the spot. A grown pet's hind part needs room too. With
+// `turning` (temp 0 is 1) it needs more, and the wall on the Sim's own tile doesn't count. Always true
+// on a route and for 1.5 seconds after it. World::idleSpotTaken has the last word.
+bool okToIdleHere(World& world, const SimObject& sim, bool turning = false);
+
+// In tiles, none for other Sims.
+std::optional<std::array<float, 2>> grownPetRear(const SimObject& sim);
 
 // Generic Sims Call 0x34 "Wall in Front?": whether a wall crosses the line from the Sim to 1.5 tiles
 // ahead of it, along its facing (object data 1, 45 degrees a step). When one does, the result is the room of the

@@ -18,8 +18,11 @@ namespace ts2::sim {
 class OutsideGrid {
 public:
     OutsideGrid() = default;
-    // Built from the lot's floors, heights and roofs. Only tiles outside every region of the second
-    // room layer (`regions`) are worked out. The others stay 0.
+    struct Size {
+        std::int32_t width = 0, height = 0, levels = 0;
+    };
+    // Built from the lot's floors, heights and roofs. A quarter inside a region of the second room
+    // layer (`regions`) is open only when nothing lies over its floor, and stays 0 otherwise.
     OutsideGrid(const content::Lot& lot, const RoomMap& regions);
 
     // Whether the quarter of the tile holding (x, y) on `level` is open to the sky, nullopt off the grid.

@@ -239,6 +239,9 @@ public:
     // nothing could be made, as when the archive is missing.
     std::int16_t objectFromToken(std::uint32_t guid, std::uint32_t archive, std::span<const std::int16_t> params);
 
+    // The archive's id. The object stays where it is.
+    std::optional<std::uint32_t> copyToArchive(const SimObject& object, InventoryKind kind, std::int16_t owner);
+
     void sendMessage(std::uint32_t message, const World::MessageValues& values);
 
     // The waiting interactions from the first less urgent one on are dropped.

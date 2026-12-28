@@ -22,6 +22,7 @@
 #include "platform/platform.hpp"
 #include "scene/builder.hpp"
 #include "sim/household_combine.hpp"
+#include "sim/house_move.hpp"
 #include "sim/lot_bulldoze.hpp"
 
 #include <algorithm>
@@ -471,13 +472,15 @@ std::string withValue(std::string text, const std::string& value) {
 
 constexpr std::uint32_t kBulldozeAskText = 0x0083001B;    // "Are you sure you want to bulldoze the lot: %s?", leakcheck: ok
 constexpr std::uint32_t kBulldozeFamilyText = 0x0083001E; // "You must first move the %s family from this lot...", leakcheck: ok
+constexpr std::uint32_t kBulldozeStudentsText = 0x00C90012;  // "You must first move the %s household ... into the Students Bin", leakcheck: ok
+constexpr std::uint32_t kBulldozeAwayText = 0x00D20011;      // "The %s household is currently visiting %s. ...", leakcheck: ok
+constexpr std::uint32_t kBulldozeVisitedText = 0x00D20003;   // "A household is currently visiting this lot.", leakcheck: ok
 constexpr std::uint32_t kBulldozeTenantsText = 0x00DF0007; // "You must remove all tenants from this lot...", leakcheck: ok
 constexpr std::uint32_t kBulldozeIcon = 0xCCC30315;
 
 } // namespace
 
-// Refuses a lot with a household or tenants, else asks first. The game also refuses a lot being
-// visited, which is not done yet.
+// Refuses a lot with a household, a visiting one or tenants, else asks first.
 void Game::bulldozeClicked(std::uint32_t lot) {
     const auto where = std::find_if(hood_.stats.lotFootprints.begin(), hood_.stats.lotFootprints.end(),
                                     [&](const ts2::scene::LotFootprint& f) { return f.id == lot; });
@@ -491,8 +494,16 @@ void Game::bulldozeClicked(std::uint32_t lot) {
     const auto* card = hoodUi_.card(lot);
     const auto& lived = hoodUi_.occupiedLots();
     if (std::find(lived.begin(), lived.end(), lot) != lived.end()) {
-        hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, withValue(data_.text(kNeighborhoodText, kBulldozeFamilyText), card ? card->name : std::string{}),
-                          {{kOkButton, data_.text(kUiText, kOkText)}}, picture ? &*picture : nullptr);
+        const std::string name = card ? card->name : std::string{};
+        const bool away = card != nullptr && card->visiting && !card->visiting->empty();
+        const std::string text = away ? ts2::content::formatted(data_.text(kNeighborhoodText, kBulldozeAwayText), {name, *card->visiting})
+                                      : withValue(data_.text(kNeighborhoodText, hoodUi_.collegeOpen() ? kBulldozeStudentsText : kBulldozeFamilyText), name);
+        hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, text, {{kOkButton, data_.text(kUiText, kOkText)}}, picture ? &*picture : nullptr);
+        return;
+    }
+    if (card != nullptr && card->visited) {
+        hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, data_.text(kNeighborhoodText, kBulldozeVisitedText), {{kOkButton, data_.text(kUiText, kOkText)}},
+                          picture ? &*picture : nullptr);
         return;
     }
     if (where->apartments && !where->apartments->empty()) {
@@ -829,14 +840,23 @@ void Game::runShownBulldoze() {
             throw std::runtime_error("the neighborhood's package could not be read");
         }
         ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(hoodBytes);
-        if (const std::string why = ts2::sim::removePlacedLot(hood, static_cast<std::int16_t>(lot)); !why.empty()) {
-            throw std::runtime_error(why);
-        }
         ts2::content::SaveWriter writer(*options_.lock);
-        // The main neighborhood's package lists the graves, which may not be the one that places the lot.
+        // The main neighborhood's package lists the graves and the households, and may not be the one
+        // that places the lot.
         const auto mainFile = ts2::content::neighborhoodPackage(openFolder_);
         const bool subHood = hoodFile != mainFile;
         ts2::dbpf::PackageImage mainImage = subHood ? ts2::dbpf::readImage(readFile(mainFile)) : ts2::dbpf::PackageImage{};
+        bool mainChanged = false;
+        if (const auto* card = hoodUi_.card(lot); card != nullptr && card->ownedValue) {
+            const auto id = static_cast<std::int32_t>(lot);
+            std::string unread;
+            if (const auto placed = ts2::sim::readMoveHood(hood, unread); placed && placed->lots.contains(id)) {
+                mainChanged = ts2::sim::payLotOwner(subHood ? mainImage : hood, placed->lots.at(id), isVacationPlace(hoodFile), *card->ownedValue);
+            }
+        }
+        if (const std::string why = ts2::sim::removePlacedLot(hood, static_cast<std::int16_t>(lot)); !why.empty()) {
+            throw std::runtime_error(why);
+        }
         const auto lotFile = openFolder_ / "Lots" /
                              (openFolder_.filename().u8string() + u8"_Lot" + std::u8string(reinterpret_cast<const char8_t*>(std::to_string(lot).c_str())) + u8".package");
         const bool hasFile = std::filesystem::exists(lotFile);
@@ -854,7 +874,7 @@ void Game::runShownBulldoze() {
         if (!graves) {
             throw std::runtime_error("the neighborhood's list of graves could not be read");
         }
-        if (subHood && *graves > 0) {
+        if (subHood && (mainChanged || *graves > 0)) {
             writer.add(mainFile, ts2::dbpf::writeImage(mainImage), ts2::content::SaveTarget::Replace);
         }
         writer.add(hoodFile, ts2::dbpf::writeImage(hood), ts2::content::SaveTarget::Replace);

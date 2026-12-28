@@ -38,6 +38,7 @@
 #include "content/nhood_catalog.hpp"
 #include "content/recolour_catalog.hpp"
 #include "content/resource_index.hpp"
+#include "content/lot_snapshots.hpp"
 #include "content/round_pool_corner.hpp"
 #include "content/save_folder.hpp"
 #include "content/delete_neighborhood.hpp"
@@ -513,6 +514,17 @@ void outsideGridCoversUnderFloorsAndRoofs() {
     CHECK(open.tile(1, 0, 0) == 0xF && open.tile(0, 0, 0) == 0x10 && open.tile(0, 1, 0) == 0xF && open.tile(1, 1, 0) == 0xF);
     CHECK(open.open(1, 0.5f, 0.5f) == true && open.open(0, 0.5f, 0.5f) == false && !open.open(0, 2.5f, 0.5f) &&
           !open.open(0, std::nanf(""), 0.5f) && !open.open(7, 0.5f, 0.5f));
+    ts2::array3d::Array3D rooms;
+    rooms.width = 2;
+    rooms.height = 1;
+    rooms.levels = 3;
+    rooms.elementSize = 8;
+    for (int quarter = 0; quarter < 2 * 3 * 4; ++quarter) {
+        rooms.elements.insert(rooms.elements.end(), {std::uint8_t{1}, std::uint8_t{0}});
+    }
+    const ts2::sim::OutsideGrid walled(lot, ts2::sim::RoomMap(rooms, 0));
+    CHECK(walled.tile(0, 0, 0) == 0 && walled.tile(0, 1, 0) == 0xF && walled.tile(1, 0, 0) == 0xF && walled.tile(1, 1, 0) == 0);
+    CHECK(walled.tile(2, 0, 0) == 0);
     // Snow lies on what stands in the open, and under the deck too, as no walls close it off.
     ts2::sim::World world;
     ts2::sim::SimObject thing;
@@ -3691,6 +3703,64 @@ void wallsLevelTheGroundUnderThem() {
     CHECK(flatten.height({5, 5, 0}) == 1.25f && flatten.height({5, 5, 1}) == 4.25f && flatten.height({3, 2, 0}) == 0.5f);
 }
 
+void theGroundMakesRoomForASunkenTub() {
+    using namespace ts2::content;
+    constexpr std::uint32_t kSide = 8, kCorners = kSide + 1;
+    Lot lot;
+    lot.worldBounds = WorldBounds{0, 0, 0, kSide - 1, kSide - 1, 1};
+    ts2::array3d::Array3D heights;
+    heights.width = heights.height = kCorners;
+    heights.levels = 2;
+    heights.elementSize = 4;
+    for (std::uint32_t i = 0; i < 2 * kCorners * kCorners; ++i) {
+        const auto bits = std::bit_cast<std::uint32_t>(i < kCorners * kCorners ? -0.9375f : -0.1875f);
+        for (int b = 0; b < 4; ++b) {
+            heights.elements.push_back(static_cast<std::uint8_t>(bits >> (8 * b)));
+        }
+    }
+    lot.grids[kFloorHeightGridInstance] = heights;
+    ts2::array3d::Array3D regions;
+    regions.width = regions.height = kSide;
+    regions.levels = 1;
+    regions.elementSize = 16;
+    regions.elements.assign(std::size_t{kSide} * kSide * 16, 0xFF);
+    for (std::size_t q = 0; q < 4; ++q) {
+        const auto cell = regions.at(0, 3, 4);
+        std::fill_n(cell.begin() + static_cast<std::ptrdiff_t>(q * 4), 4, std::uint8_t{0});
+        cell[q * 4] = 1;
+    }
+    lot.grids[kPlatformRegionGridInstance] = regions;
+    std::map<std::uint32_t, ts2::wallgraph::WallGraph> graphs;
+    for (const std::uint32_t instance : {5u, 6u, 7u, 22u, 24u}) {
+        ts2::wallgraph::WallGraph g;
+        g.width = g.height = static_cast<std::int32_t>(kSide);
+        g.levels = 2;
+        g.rooms = {0};
+        graphs[instance] = g;
+    }
+    std::map<std::uint32_t, ts2::array3d::Array3D> grids;
+    std::vector<ts2::walllayer::Entry> coverings;
+    std::map<std::uint16_t, ts2::stringmap::Entry> patterns;
+    const BuildScripts scripts;
+    const WallManager walls(graphs, grids, coverings, patterns, {0, 0, 0, kSide - 1, kSide - 1, 1}, scripts);
+    TerrainChanges changes;
+    TerrainEdit edit(lot, walls, scripts, {}, changes, std::nullopt);
+    edit.setFloorAllowed([](const TerrainCorner& t) { return t.level == 1; });
+    edit.sinkUnderTub({5, 5, 0});
+    CHECK(changes.empty());
+    edit.sinkUnderTub({3, 4, 0});
+    CHECK(changes.heights().size() == 4);
+    for (const auto& c : {TerrainCorner{3, 4, 0}, TerrainCorner{4, 4, 0}, TerrainCorner{3, 5, 0}, TerrainCorner{4, 5, 0}}) {
+        CHECK(edit.height(c) == -1.125f && edit.height({c.x, c.y, 1}) == -0.1875f);
+    }
+    changes.toggle(lot);
+    CHECK(edit.height({3, 4, 0}) == -0.9375f);
+    changes.toggle(lot);
+    TerrainChanges again;
+    TerrainEdit(lot, walls, scripts, {}, again, std::nullopt).sinkUnderTub({3, 4, 0});
+    CHECK(again.empty());
+}
+
 void lightBlockersShareSectionsWithWalls() {
     using namespace ts2::content;
     constexpr std::int32_t kSide = 8;
@@ -4849,6 +4919,7 @@ std::vector<Test> contentTests() {
         {"half walls go in their layers", halfWallsGoInTheirLayers},
         {"half wall runs put up posts", halfWallRunsPutUpPosts},
         {"walls level the ground under them", wallsLevelTheGroundUnderThem},
+        {"the ground makes room for a sunken tub", theGroundMakesRoomForASunkenTub},
         {"light blockers share sections with walls", lightBlockersShareSectionsWithWalls},
         {"walls stay off pool water", wallsStayOffPoolWater},
         {"pools dig the ground and its water", poolsDigTheGroundAndItsWater},
@@ -4947,6 +5018,9 @@ std::vector<Test> contentTests() {
         {"pack neighborhoods take free ids and their albums follow", packNeighborhoodsTakeFreeIdsAndTheirAlbumsFollow},
         {"awnings take their shapes from the tiles around", awningsTakeTheirShapesFromTheTilesAround},
         {"awnings are put and taken", awningsArePutAndTaken},
+        {"a lot has two pictures a storey and one with its roof", aLotHasTwoPicturesAStoreyAndOneWithItsRoof},
+        {"a lot's pictures are taken from its front", aLotsPicturesAreTakenFromItsFront},
+        {"camera files follow their includes", cameraFilesFollowTheirIncludes},
         {"a date's score fills its meter", aDatesScoreFillsItsMeter},
     };
 }

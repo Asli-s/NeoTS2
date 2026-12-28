@@ -228,6 +228,7 @@ void resetSim(World& world, SimObject& sim, const ObjectType& type, CodeSource& 
     constexpr std::size_t kResetClearedField = 0x22;
     constexpr std::size_t kSocialMenuObjectPersonData = 0x3B;
     constexpr std::size_t kCurrentOutfitPersonData = 0x08;
+    constexpr std::size_t kSquarePersonData = 0x49;  // how far the Sim's square grows
     resetWalkSets(sim);
     placeAfterReset(world, sim, rng);
     ++sim.simResets;
@@ -262,8 +263,15 @@ void resetSim(World& world, SimObject& sim, const ObjectType& type, CodeSource& 
     sim.personData[kCurrentOutfitPersonData] = sim.wornOutfit.value_or(0);
     // The reset makes an empty interaction current, so the current object (person data 0x50) is 0, and
     // with nothing running or queued the sub-queue's person data (0x66, 0x67 and the rest) are 0 too.
-    // Kept, they would name an object that is gone, and later one that takes its id.
+    // Kept, they would name an object that is gone, and later one that takes its id. Its number is -1
+    // and its priority 0, so the next order starts whatever the priority of the one the reset ended.
     sim.personData[vm_detail::kCurrentObjectPersonData] = 0;
+    sim.personData[vm_detail::kCurrentIndexPersonData] = -1;
+    vm_detail::notePriority(sim, nullptr);
+    for (const std::size_t index : {vm_detail::kCurrentJoinablePersonData, vm_detail::kHoldInterruptsPersonData,
+                                    vm_detail::kLinkedDeletedPersonData, kSquarePersonData}) {
+        sim.personData[index] = 0;
+    }
     vm_detail::noteSubQueue(sim);
     restartMain(sim, type, code);
     notePausedRun(sim);

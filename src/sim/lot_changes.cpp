@@ -105,6 +105,14 @@ void World::setLotFlags(std::int32_t lot, std::uint32_t flags, bool set) {
     LotChanges& changes = lotChanges_[lot];
     changes.flagsSet = set ? changes.flagsSet | flags : changes.flagsSet & ~flags;
     changes.flagsCleared = set ? changes.flagsCleared & ~flags : changes.flagsCleared | flags;
+    if ((flags & kVacationStay) != 0 && hood_ && hood_->visitedLots.contains(lot) != set) {
+        auto& visited = ownNeighborhood().visitedLots;
+        if (set) {
+            visited.insert(lot);
+        } else {
+            visited.erase(lot);
+        }
+    }
 }
 
 std::uint32_t World::lotStanding(std::int32_t lot) const {
@@ -168,6 +176,33 @@ void World::setFamilyVacationLot(std::uint32_t family, std::int32_t lot) {
     SavedNeighborhood& hood = ownNeighborhood();
     hood.familyVacationLots[family] = lot;
     hood.familyCurrentLots[family] = lot != 0 ? lot : lots->home;
+}
+
+void World::arriveOnLot(bool vacationPlace) {
+    constexpr std::uint8_t kHouse = 0, kDorm = 2;
+    if (!hood_ || !lotNumber_) {
+        return;
+    }
+    if (const auto family = familyAtHomeOn(*lotNumber_);
+        family && !vacationPlace && (lotType_ == kHouse || lotType_ == kDorm || lotType_ == kApartment) && familyLotIds(*family)->vacation != 0) {
+        ownNeighborhood().familyVacationLots[*family] = 0;
+    }
+    const auto family = lotTrip_.onTrip && lotTrip_.homeLot != 0 ? familyAtHomeOn(lotTrip_.homeLot) : std::nullopt;
+    const auto lots = family ? familyLotIds(*family) : std::nullopt;
+    if (!lots) {
+        return;
+    }
+    SavedNeighborhood& hood = ownNeighborhood();
+    const bool owner = lotTrip_.ownsLot || (lotType_ == kHouse && ownersHomeLot() == lotTrip_.homeLot);
+    if (!owner) {
+        hood.familyCurrentLots[*family] = lots->vacation != 0 ? lots->vacation : lots->home;
+        return;
+    }
+    if (vacationPlace && lotType_ == kHouse) {
+        hood.familyVacationLots[*family] = *lotNumber_;
+    }
+    hood.familyCurrentLots[*family] = *lotNumber_;
+    setLotFlags(*lotNumber_, kVacationStay, true);
 }
 
 void World::endLotVisit(bool goingHome) {

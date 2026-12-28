@@ -64,19 +64,19 @@ constexpr std::size_t kVisitorPersonData = 0x20;
 // its flags, the object whose script pushed it (65535 for none) and its line's attenuation for the
 // Sim (see attenuationOf). The player's pick has flags 0x0C (tested and passed) and autonomy's own
 // pick 0x0C00. A script's push takes its test's flags (see QueuedInteraction::testFlags), with 0x400
-// when markedAutonomous, 0x40 when the push marks it autonomous (Push Interaction byte 3 bit 3), 2
+// when markedAutonomous, 0x40 for keepsShownName (Push Interaction byte 3 bit 3), 2
 // for a continuation and 0x4000 for holdsContinuations. Autonomy's picks and pushes also have 0x80
 // until their name is shown (see QueuedInteraction::nameShown). Flag 1 is the line's flag 0x100.
 xobj::SavedInteraction madeInteraction(const QueuedInteraction& now, const SimObject& sim, const AutonomyTunings& tunings) {
     constexpr std::int32_t kPicked = 0x0C, kAutonomyPick = 0x0C00, kMarked = 0x400, kNameNotShown = 0x80;
-    constexpr std::int32_t kPushedAutonomous = 0x40, kContinuation = 2, kHoldsContinuations = 0x4000;
+    constexpr std::int32_t kKeepsShownName = 0x40, kContinuation = 2, kHoldsContinuations = 0x4000;
     constexpr std::uint32_t kSavedLineFlag = 0x100;
     xobj::SavedInteraction out;
     switch (now.source) {
     case QueuedInteraction::Source::Player: out.flags = kPicked; break;
     case QueuedInteraction::Source::Autonomy: out.flags = kAutonomyPick; break;
     case QueuedInteraction::Source::Script:
-        out.flags = (now.markedAutonomous ? kMarked : 0) | (now.autonomous ? kPushedAutonomous : 0) |
+        out.flags = (now.markedAutonomous ? kMarked : 0) | (now.keepsShownName ? kKeepsShownName : 0) |
                     (now.continuation ? kContinuation : 0) | (now.holdsContinuations ? kHoldsContinuations : 0);
         break;
     }

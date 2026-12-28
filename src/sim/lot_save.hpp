@@ -76,6 +76,8 @@ struct TypeOwners {
     // The height a Sim stands at (x, y) in the scene's tiles on a storey (1 = ground), higher on a
     // stage than on the floor. Without it a Sim stands at height 0.
     std::function<float(std::int32_t, float, float)> floorHeight;
+    // The height of an object that isn't a Sim. Without it `floorHeight` gives it.
+    std::function<float(const SimObject&)> objectHeight;
     // Where a Sim or an object is drawn on the lot (its position, then its rotation as a quaternion),
     // by object id, which for one in a slot is where the slot's bone holds it. Without it, or with
     // nothing for a Sim, such a Sim keeps the pair of places it was loaded with.

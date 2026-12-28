@@ -56,8 +56,16 @@ public:
     void setWholesale(bool wholesale) { wholesale_ = wholesale; }
     // Puts the pictures on the cells shown that don't have theirs yet.
     void showPictures(const Picture& picture);
-    // Shows each shown cell blue, or red when `affordable` says the household can't buy its item.
-    void showAffordable(const std::function<bool(std::uint32_t guid)>& affordable);
+    struct CellLook {
+        bool affordable = true;
+        bool wholesale = false;
+        bool resellable = true;
+        bool fitsLot = true;
+        std::string tip;
+        bool operator==(const CellLook&) const = default;
+    };
+    // Call it before showPictures, which draws the grey pictures.
+    void showLooks(const std::function<CellLook(std::uint32_t guid)>& look);
     // The item whose cell was just clicked, once, for its description popup.
     std::optional<std::uint32_t> takeChosen() { return std::exchange(chosenNow_, std::nullopt); }
     // Shows item `guid`'s cell pressed, as if it had been clicked, without its description popup.
@@ -119,6 +127,7 @@ public:
 private:
     void showCollectionButtons();
     void showPage();
+    bool mouseOver(int window) const;
     // Turns to the page the scroll bar shows.
     void followBar();
     void placeDescription();
@@ -146,10 +155,12 @@ private:
     // What each cell of the half shown shows: the item and whether its picture is on it.
     struct Shown {
         std::uint32_t guid = 0;
-        bool picture = false;
-        std::optional<bool> affordable;  // which background frame the cell shows, once set
+        bool picture = false, grey = false;
+        std::optional<CellLook> look;
+        std::optional<std::pair<std::uint32_t, int>> background;
     };
     std::vector<Shown> shown_;
+    int mouseX_ = -1, mouseY_ = -1;
     bool expanded_ = false, wholesale_ = false;
     std::uint64_t list_ = 0;
     std::set<std::uint64_t> expandedLists_;

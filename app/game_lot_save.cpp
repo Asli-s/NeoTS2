@@ -667,13 +667,14 @@ std::function<std::vector<ts2::xobj::Effect>(std::int16_t)> Game::runningEffects
     };
 }
 
-void Game::saveLotShown(std::function<void(const std::string& problem)> after, bool leaving) {
+void Game::saveLotShown(std::function<void(const std::string& problem)> after, bool leaving, bool toNeighborhood) {
     if (inLot_ && lotLife_) {
         constexpr std::uint32_t kLeaveLotFlags = 0x3801, kLoadingScreen = 0x0CE5F8D7;
         lotLife_->simulation().tellSaving(leaving ? kLeaveLotFlags : 0, leaving ? kLoadingScreen : 0);
     }
     savingPopup_.open(screen_, uiWidth_, uiHeight_);
     afterShownSave_ = std::move(after);
+    saveEndsLiveMode_ = toNeighborhood;
     // This frame draws the box, the next one saves.
     shownSaveFrames_ = 2;
 }
@@ -681,6 +682,9 @@ void Game::saveLotShown(std::function<void(const std::string& problem)> after, b
 void Game::runShownSave() {
     if (shownSaveFrames_ == 0 || --shownSaveFrames_ > 0) {
         return;
+    }
+    if (std::exchange(saveEndsLiveMode_, false) && inLot_ && lotLife_) {
+        lotLife_->simulation().showLoadingScreen();
     }
     const std::string problem = inLot_ ? saveLot() : "not on a lot";
     savingPopup_.close(screen_);

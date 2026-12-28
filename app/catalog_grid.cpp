@@ -30,6 +30,8 @@ constexpr std::uint32_t kUiText = 0x7FA7DC7C, kEmptyCollection = 0x00AA000C;  //
 constexpr std::uint32_t kJoinedLeft = 0x00B7;
 // A catalog cell (44 x 44): its background, which holds four 44 pixel frames, its picture and button.
 constexpr std::uint32_t kCell = 0x49063002, kCellBackground = 0x00000001, kCellPicture = 0x00000002, kCellButton = 0x00000003;
+constexpr std::uint32_t kCellCustomMark = 0x00000004, kCellWholesale = 0x00000006, kCellNotResellable = 0x00000007;
+constexpr int kFrameTooDear = 0, kFramePlain = 1, kFrameChosen = 2, kFrameMouseOver = 3;
 constexpr int kCellSide = 44;
 // Cells sit 4 pixels apart, filling the area from its top left a row at a time, the rows centred
 // up and down in it.
@@ -229,9 +231,7 @@ void CatalogGrid::fit() {
         const int top = (s.height(half.area) - (rows * kCellStep - (kCellStep - kCellSide))) / 2;
         for (int i = 0; i < columns * rows; ++i) {
             const int slot = s.load(kScripts, kCell, (i % columns) * kCellStep, top + (i / columns) * kCellStep, half.area);
-            // The background's second frame is the blue one, its first the red one of an item the
-            // household can't afford (see showAffordable).
-            s.setImagePart(s.find(slot, kCellBackground), {kCellSide, 0, 2 * kCellSide, kCellSide});
+            s.setImagePart(s.find(slot, kCellBackground), {kFramePlain * kCellSide, 0, (kFramePlain + 1) * kCellSide, kCellSide});
             s.setVisible(slot, false);
             slots_[h].push_back(slot);
         }
@@ -359,6 +359,7 @@ void CatalogGrid::showPage() {
         if (shown) {
             shown_[i].guid = items_[first + i];
         }
+        s.setVisible(s.find(slots[i], kCellCustomMark), shown && deletable_ && deletable_(shown_[i].guid));
         s.setChecked(s.find(slots[i], kCellButton), shown && chosen_ == shown_[i].guid);
     }
     showDeleteButton();
@@ -384,14 +385,14 @@ void CatalogGrid::showPictures(const Picture& picture) {
         }
         if (const auto* pixels = picture(shown_[i].guid)) {
             const int window = screen_->find(slots[i], kCellPicture);
-            screen_->setImage(window, *pixels);
+            screen_->setImage(window, shown_[i].grey ? ts2::content::greyed(*pixels) : *pixels);
             screen_->setVisible(window, true);
             shown_[i].picture = true;
         }
     }
 }
 
-void CatalogGrid::showAffordable(const std::function<bool(std::uint32_t guid)>& affordable) {
+void CatalogGrid::showLooks(const std::function<CellLook(std::uint32_t guid)>& look) {
     if (screen_ == nullptr || catalog_ < 0 || !screen_->visible(catalog_)) {
         return;
     }
@@ -400,13 +401,31 @@ void CatalogGrid::showAffordable(const std::function<bool(std::uint32_t guid)>& 
         if (shown_[i].guid == 0) {
             continue;
         }
-        const bool can = affordable(shown_[i].guid);
-        if (shown_[i].affordable == can) {
+        auto& s = *screen_;
+        const CellLook now = look(shown_[i].guid);
+        const bool unsellable = now.wholesale && !now.resellable;
+        if (shown_[i].look != now) {
+            const bool grey = unsellable || !now.fitsLot;
+            if (grey != shown_[i].grey) {
+                shown_[i].grey = grey;
+                shown_[i].picture = false;
+            }
+            s.setTip(s.find(slots[i], kCellButton), now.tip);
+            shown_[i].look = now;
+        }
+        const int frame = !now.affordable                  ? kFrameTooDear
+                          : chosen_ == shown_[i].guid      ? kFrameChosen
+                          : mouseOver(slots[i])            ? kFrameMouseOver
+                                                           : kFramePlain;
+        const std::uint32_t window = unsellable ? kCellNotResellable : now.wholesale && now.affordable ? kCellWholesale : kCellBackground;
+        if (shown_[i].background == std::pair(window, frame)) {
             continue;
         }
-        shown_[i].affordable = can;
-        const int left = can ? kCellSide : 0;
-        screen_->setImagePart(screen_->find(slots[i], kCellBackground), {left, 0, left + kCellSide, kCellSide});
+        shown_[i].background = std::pair(window, frame);
+        for (const std::uint32_t id : {kCellBackground, kCellWholesale, kCellNotResellable}) {
+            s.setVisible(s.find(slots[i], id), id == window);
+        }
+        s.setImagePart(s.find(slots[i], kCellBackground), {frame * kCellSide, 0, (frame + 1) * kCellSide, kCellSide});
     }
 }
 
@@ -534,7 +553,17 @@ void CatalogGrid::remove() {
     *this = CatalogGrid{};
 }
 
+bool CatalogGrid::mouseOver(int window) const {
+    if (screen_ == nullptr || window < 0) {
+        return false;
+    }
+    const auto [left, top] = screen_->position(window);
+    return mouseX_ >= left && mouseY_ >= top && mouseX_ < left + screen_->width(window) && mouseY_ < top + screen_->height(window);
+}
+
 void CatalogGrid::mouseAt(int x, int y) {
+    mouseX_ = x;
+    mouseY_ = y;
     if (screen_ != nullptr && catalog_ >= 0) {
         bars_[shownHalf()].mouseMove(*screen_, x, y);
         followBar();
@@ -542,18 +571,7 @@ void CatalogGrid::mouseAt(int x, int y) {
     if (screen_ == nullptr || !popupFade_.shown()) {
         return;
     }
-    const auto over = [&](int window) {
-        if (window < 0) {
-            return false;
-        }
-        int left = 0, top = 0;
-        for (int w = window; w >= 0; w = screen_->parent(w)) {
-            left += screen_->x(w);
-            top += screen_->y(w);
-        }
-        return x >= left && y >= top && x < left + screen_->width(window) && y < top + screen_->height(window);
-    };
-    if (!over(popup_) && !over(catalog_)) {
+    if (!mouseOver(popup_) && !mouseOver(catalog_)) {
         popupFade_.show(false);
     }
 }

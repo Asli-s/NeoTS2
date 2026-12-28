@@ -2378,6 +2378,51 @@ void pushRunsFlag4LinesAtOnce() {
     CHECK(sim.data[0x34] == 6);  // the push from inside it
 }
 
+void pushedInteractionsKeepTheShownNameAndTheMark() {
+    MemoryCodeSource code;
+    auto fridgeType = typed(kFridgeGuid);
+    fridgeType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    ts2::ttab::InteractionTable table;
+    table.interactions.resize(1);
+    table.interactions[0].action = 0x1000;
+    code.addInteractionTable(kObjectGroup, 0x80, table);
+    code.addInteractionStrings(kObjectGroup, 0x80, {"Turn On"});
+    for (const std::uint8_t flags : {std::uint8_t{0x00}, std::uint8_t{0x08}, std::uint8_t{0x04}, std::uint8_t{0x0C}}) {
+        Instruction push = pushInteraction(0, 0, 3, T, F);
+        push.operands[3] = flags;
+        code.add(kObjectGroup, static_cast<std::uint16_t>(0x1100 + flags), bhav({push}, 1));
+    }
+    ts2::sim::World world;
+    auto& controller = world.create(kObjectGroup, typed(0x0BADF00D));
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& fridge = world.create(kObjectGroup, fridgeType);
+    controller.thread.stackObjectId = sim.thread.stackObjectId = sim.id;
+    const std::array<std::int16_t, 1> onFridge{fridge.id};
+    Vm vm(code, {}, &world);
+    const auto push = [&](ts2::sim::SimObject& by, std::uint16_t tree) {
+        sim.queue.clear();
+        const bool pushed = vm.run(by, kObjectGroup, tree, onFridge).outcome == Outcome::True && sim.queue.size() == 1;
+        return pushed ? sim.queue.front() : ts2::sim::QueuedInteraction{};
+    };
+    sim.actionString = "Cook";
+    CHECK(push(sim, 0x110C).name == "Turn On");  // nothing runs
+    ts2::sim::QueuedInteraction running;
+    sim.running = ts2::sim::Boxed<ts2::sim::QueuedInteraction>(running);
+    CHECK(!push(sim, 0x1108).markedAutonomous && sim.queue.front().keepsShownName && sim.queue.front().name == "Turn On");
+    CHECK(push(sim, 0x1104).name == "Turn On" && !sim.running->nameShown);
+    CHECK(push(sim, 0x110C).name == "Cook" && sim.running->nameShown);
+    sim.running->nameShown = false;
+    world.setRunningAtOnce(ts2::sim::World::RunningAtOnce{sim.id, "Dance"});
+    CHECK(push(sim, 0x110C).name == "Dance" && sim.running->nameShown);
+    world.setRunningAtOnce(std::nullopt);
+    CHECK(!push(controller, 0x1108).markedAutonomous);
+    sim.running->markedAutonomous = true;
+    CHECK(push(sim, 0x1100).markedAutonomous && !sim.queue.front().keepsShownName);
+    world.setRunningAtOnce(ts2::sim::World::RunningAtOnce{sim.id, "Dance"});
+    CHECK(push(sim, 0x1108).name == "Dance" && push(sim, 0x1100).name == "Turn On");
+    world.setRunningAtOnce(std::nullopt);
+}
+
 // A flag 0x4 line whose tree waits leaves the Sim it ran on to be reset, not the object that pushed
 // it, and the pusher goes on.
 void pushedLineThatWaitsLeavesTheSimToReset() {
@@ -2553,7 +2598,7 @@ void idleForInputStartsQueuedInteractions() {
     q.action = 0x1000;
     q.index = 3;
     q.priority = 50;
-    q.autonomous = true;
+    q.markedAutonomous = true;
     sim.queue.push_back(q);
     sim.personData[0x4F] = fridge.id;
     sim.personData[0x21] = 50;
@@ -3557,6 +3602,7 @@ void cheatWindowRunsTheGamesCommands() {
         "TSCheatSystem: deleteAllWalls      : Remove all walls that can be deleted",
         "TSCheatSystem: disablePuppyKittenAging: [on|off] - turns the disabling of puppy/kitten aging on or off",
         "TSCheatSystem: expand              : Expands or contracts the output portion of the cheat console.",
+        "TSCheatSystem: faceBlendLimits     : [-on|-off] turns on / off facial blending limits",
         "TSCheatSystem: familyFunds         : Use 'familyFunds [familyName][value]' to set the amount of funds.  Use 'familyFunds [familyName] [+/-][value]' to add/subtract from current funds.",
         "TSCheatSystem: filmGrain           : [X] X is the film grain value [0,1]. Must use 'boolProp enablePostProcessing true' first.",
         "TSCheatSystem: forcetwins          : Force the selected pregnant sim to have twins.",
@@ -5133,6 +5179,7 @@ std::vector<Test> vmInteractionTests() {
         {"Push Interaction queues for the Sim", pushInteractionQueuesForTheSim},
         {"Push Interaction with no such partner has no icon", pushWithNoSuchPartnerHasNoIcon},
         {"Push Interaction runs flag 0x4 lines at once", pushRunsFlag4LinesAtOnce},
+        {"pushed interactions keep the shown name and the autonomous mark", pushedInteractionsKeepTheShownNameAndTheMark},
         {"a pushed line that waits leaves the Sim to reset", pushedLineThatWaitsLeavesTheSimToReset},
         {"paired multi-tile parts hand their interactions on", pairedPartsHandTheirInteractionsOn},
         {"check trees nest only so deep", checkTreesNestOnlySoDeep},

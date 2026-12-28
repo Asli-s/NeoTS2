@@ -98,10 +98,6 @@ constexpr std::uint32_t kSpecialtyButton = 0x0000f100, kSpecialtyBackground = 0x
 // and depth. In an ordinary neighborhood the bin leaves out dorms (2), types 3 and 4 (secret
 // societies), 6, 7 and 10.
 constexpr std::size_t kLotInfoTypeOffset = 64 + 2 + 4 + 4;
-// The lot types the bin leaves out, by the neighborhood's kind: in a college the apartment lots
-// (8 and 9), in any other types 2 (dorms), 3, 4, 6, 7 and 10.
-constexpr std::array<std::uint8_t, 6> kLeftOutLotTypes{2, 3, 4, 6, 7, 10};
-constexpr std::array<std::uint8_t, 2> kCollegeLeftOutLotTypes{8, 9};
 constexpr std::uint8_t kSecretSocietyLot = 4;
 // A strip of tiles: its row, the row's parts, and the tile each item shows in.
 constexpr std::uint32_t kStripRow = 0x00001000, kStripLeftCap = 0x00001001, kStripMiddle = 0x00001002, kStripRightCap = 0x00001003,
@@ -148,8 +144,8 @@ constexpr std::uint64_t kPopupDelayMs = 500;
 constexpr float kPopupFadeMs = 500;
 // The bins' scroll bars' track and thumb pictures.
 constexpr std::uint32_t kBarImages = 0x499db772, kBarTrack = 0xa9600365, kBarThumb = 0xa9600360;
-// The lot catalog's picture of a lot, and where its package header keeps the pack it came with.
-constexpr std::uint32_t kImageType = 0x856DDBAC, kLotPicture = 0x35CA0002;
+// The lot catalog's pictures, and where a lot's package header keeps the pack it came with.
+constexpr std::uint32_t kImageType = 0x856DDBAC;
 // The picture of its household a lot catalog house saved with one keeps.
 constexpr std::uint32_t kHouseholdPicture = 0x6CD85218;
 constexpr std::size_t kProductOffset = 0x40;
@@ -579,12 +575,12 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
                 }
             }
         }
-        // Each Sim is the first neighbor of its GUID.
+        // Each Sim is the neighbor of its GUID with the highest id.
         const auto householdSims = [&](const ts2::fami::Family& family) {
             std::vector<CardSim> out;
             for (const std::uint32_t guid : family.members) {
-                const auto sim = std::ranges::find_if(sims, [&](const auto& s) { return s.second.guid == guid; });
-                if (sim == sims.end() || out.size() == kMostCardSims) {
+                const auto sim = std::find_if(sims.rbegin(), sims.rend(), [&](const auto& s) { return s.second.guid == guid; });
+                if (sim == sims.rend() || out.size() == kMostCardSims) {
                     continue;
                 }
                 const auto inventory = record.neighbors.find(sim->first);
@@ -652,7 +648,6 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
             const std::int32_t season = quadrant < identity.seasons.size() ? identity.seasons[quadrant] : kSummerIcon;
             return season >= 0 && season < kFreeApartmentIcon ? static_cast<std::uint8_t>(season) : kSummerIcon;
         };
-        constexpr std::uint8_t kOrdinaryCommunityLot = 1;
         constexpr std::uint32_t kMovedOutOf = 8;
         for (const auto& [id, lot] : lots) {
             if (std::find(std::begin(kCommunityTypes), std::end(kCommunityTypes), lot.type) != std::end(kCommunityTypes)) {
@@ -1065,7 +1060,7 @@ std::optional<NeighborhoodUi::BinItem> readLotItem(const fs::path& file) {
                 readLotInfoFacts(package.read(e), item);
             } else if (e.key.type == ts2::simi::kType && !parts) {
                 parts = ts2::simi::readLotValue(package.read(e));
-            } else if (e.key.type == kImageType && e.key.instance == kLotPicture && item.picture.width == 0) {
+            } else if (e.key.type == kImageType && e.key.instance == ts2::content::kLotSnapshotWithRoof && item.picture.width == 0) {
                 if (auto decoded = ts2::image::decode(package.read(e))) {
                     item.picture = std::move(*decoded);
                 }

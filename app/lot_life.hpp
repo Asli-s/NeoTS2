@@ -57,6 +57,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace app {
@@ -74,6 +75,7 @@ struct LoadedSimulation {
     std::unique_ptr<ts2::sim::LotSimulation> sim;  // null when it can't be built
     std::string problem;                           // why not
     std::shared_ptr<LoadLooks> looks;
+    SkinCatalogs catalogs;
 };
 
 // A lot's simulation. Its sim is null (saying why) when it can't be built.
@@ -495,6 +497,9 @@ public:
     bool handDeletable(std::uint32_t object);
     // Moves `object` to `spot`, with what sits in its slots.
     void handMove(std::uint32_t object, const HandSpot& spot);
+    // Raises (`way` 1) or lowers (-1) an object with data 0x52 bit 0x200 by a tenth of a tile. 0 puts it back.
+    // The game's limit for some objects is not known yet.
+    void handRaise(std::uint32_t object, int way);
     // Takes `object` out of the world, where the game keeps what the hand holds until a spot fits.
     void handLeaveLot(std::uint32_t object);
     // Runs the User Placement function (OBJf entry 11) of `object`, or of its lead for a part of a
@@ -869,7 +874,8 @@ public:
     // Make a Child's face on the base face of skin tone `skin`, each region from `father` or `mother`
     // as `picks` say. Null when it can't be made.
     std::shared_ptr<const ts2::faceshape::FaceShape> childFace(const ts2::scene::EditedSim& father, const ts2::scene::EditedSim& mother,
-                                                               const std::vector<std::pair<std::string, bool>>& picks, const std::string& skin);
+                                                               const std::vector<std::pair<std::string, bool>>& picks, const std::string& skin,
+                                                               bool seamLimits);
     std::optional<ts2::scene::NewbornFaceVertices> editedFaceVertices(const ts2::scene::EditedSim& sim,
                                                                      const std::vector<ts2::scene::FaceStep>& steps);
     // Plastic surgery. The face shape the Sim wears, null when its character file has none. The face
@@ -1188,6 +1194,7 @@ private:
     void followClips(ts2::scene::Scene& scene);
     void animateObjects(ts2::scene::Scene& scene);
     void hangInAnimated(ts2::scene::Scene& scene);
+    bool carriedBySim(const ts2::sim::SimObject& object) const;
     void shadeHeld(ts2::scene::Scene& scene);
     void shapeColors(ts2::scene::Scene& scene);
     float simNearFade(const ts2::scene::Scene& scene, std::int16_t sim) const;
@@ -1220,6 +1227,7 @@ private:
     std::optional<bool> lookReaches(const ts2::sim::SimObject& sim, const ts2::sim::LookTarget& target, const ts2::scene::Scene& scene);
     // `kind` is 1 for targeting slots, 2 for routing slots.
     void aimAtSlot(LookAim& aim, const ts2::sim::SimObject& object, int kind, std::size_t slot, const ts2::scene::Scene& scene);
+    bool slopedOffGround(const ts2::scene::Scene& scene, const ts2::scene::SceneRays::Hit& hit) const;
     ts2::scene::SceneRays::Point rayPoint(const ts2::sim::RayPoint& point, const ts2::scene::Scene& scene);
     std::optional<ts2::scene::Transform> drawnJoint(const LookAim& aim, double nowMs);
     std::optional<ts2::scene::Transform> partSlot(std::int16_t part, std::size_t slot, const ts2::scene::Scene& scene);
@@ -1454,6 +1462,11 @@ private:
     // The model scripts had given each created object when it was drawn (see SimObject::model). An
     // object a script gives another model is drawn again, a lot object too.
     std::map<std::int16_t, std::string> drawnModels_;
+    // What a room's score leaves out. A hidden object has a model all the same.
+    void noteObjectsWithoutModel(const ts2::scene::Scene& scene);
+    bool hasGeometry(const std::string& model);
+    std::map<std::string, bool> modelGeometry_;
+    std::unordered_set<std::int16_t> withoutModel_;
     // Each object's material version when its drawn groups were last checked against what its
     // scripts show, and the objects to draw again for a group their model left out (see addCreatedObjects).
     std::map<std::int16_t, std::uint32_t> groupsCheckedAt_;

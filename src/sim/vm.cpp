@@ -725,6 +725,15 @@ std::int16_t Vm::objectFromToken(std::uint32_t guid, std::uint32_t archive, std:
     }
 }
 
+std::optional<std::uint32_t> Vm::copyToArchive(const SimObject& object, InventoryKind kind, std::int16_t owner) {
+    if (world_ == nullptr) {
+        return std::nullopt;
+    }
+    ThreadState scratch;
+    Execution ex(code_, globals, scratch, world_, nullptr, rng);
+    return ex.archiveObject(object, static_cast<int>(kind), owner, false, true);
+}
+
 std::int16_t newCharacterAge(int flag) {
     switch (flag) {
     case 0x20: return 1;
@@ -1296,6 +1305,10 @@ Vm::RunState::Next Vm::RunState::step() {
         }
         if (in.operands[0] == kAddToFamilyGenericCall) {
             return branchOrWait(ex_.addToFamily());
+        }
+        // The game speed can't change while a cutscene plays.
+        if (in.operands[0] == kSetGameSpeedGenericCall && vm_.world_ != nullptr && vm_.world_->cutscene() && vm_.world_->cutscene()->playing) {
+            return waitTick();
         }
         return branch(ex_.primitive(in, f));
     case kSleepOpcode:

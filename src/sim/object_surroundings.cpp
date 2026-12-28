@@ -2,8 +2,10 @@
 
 #include "sim/code_source.hpp"
 #include "sim/idle_spot.hpp"
+#include "sim/tile_objects.hpp"
 #include "sim/world.hpp"
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <utility>

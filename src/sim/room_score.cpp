@@ -209,7 +209,7 @@ RoomScores::RoomScores(const content::Lot& lot, const RoomMap& rooms, const cont
     }
 }
 
-void RoomScores::countObjects(const World& world, CodeSource& code) {
+void RoomScores::countObjects(const World& world, CodeSource& code, const std::function<bool(const SimObject&)>& hasModel) {
     if (!objectsWanted_) {
         objectsWanted_ = ScoreCurve::parse(code.dataName(kGlobalGroup, kObjectCurve, 0).value_or(""));
     }
@@ -220,7 +220,7 @@ void RoomScores::countObjects(const World& world, CodeSource& code) {
         const std::uint16_t type = o.definition.field(objd::field::kType);
         const bool multiTile = o.definition.field(objd::field::kMultiTileMasterId) != 0;
         const bool part = multiTile && o.data[kLeadTileField] != o.id;
-        if (!o.tile || o.isPerson() || type == kNotCountedType || part) {
+        if (!o.tile || o.isPerson() || type == kNotCountedType || part || (hasModel && !hasModel(o))) {
             return false;
         }
         const auto room = rooms_.find(keyAt(o.data[kRoom], static_cast<float>(o.tile->x), static_cast<float>(o.tile->y), tunings_.cellTiles));

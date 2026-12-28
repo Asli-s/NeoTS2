@@ -27,6 +27,7 @@ constexpr float kNewRoofSlope = 0.5f;
 // None for the dormers, which aren't drawn (see dormerRoof).
 std::optional<std::uint32_t> roofTypeFor(std::uint32_t style, float dx, float dy);
 std::optional<std::uint32_t> roofStyleOf(std::uint32_t type);
+std::int64_t roofCost(const roofs::Roof& roof, std::int32_t tilePrice);
 
 // The dormers, roofs.txt 6 to 8 with a gable and 9 to 11 with a hip: how many tiles wide one is, 0 for
 // any other roof. It is two tiles longer than that.

@@ -25,6 +25,7 @@
 #include "platform/platform.hpp"
 #include "scene/assets.hpp"
 #include "scene/pick.hpp"
+#include "sim/selection.hpp"
 #include "ui/fonts.hpp"
 #include "ui/screen.hpp"
 
@@ -85,7 +86,6 @@ int shownChild(const ts2::ui::Screen& screen, int parent, std::uint32_t id) {
 }
 
 constexpr std::uint32_t kConstants = 0x4dc1dce2, kUpperLeftSim = 0x000000e1, kLowerRightSim = 0x000000e3;
-constexpr int kPerPage = 3;
 constexpr int kTileGap = 4;  // between neighborhood tiles
 
 // The window pixel of a point of the scene, none behind the camera.
@@ -1044,6 +1044,16 @@ void Game::updatePortraits(std::uint64_t now) {
     }
 }
 
+// The game pauses once as the last Sim the player can select goes, only in Live mode.
+void Game::pauseWithoutSims() {
+    const bool any = !lotLife_->selectableSims().empty();
+    if (std::exchange(hadSelectableSims_, any) && !any && lotUi_.liveMode() && !watchingCutscene() && !lotLife_->paused() &&
+        !ts2::sim::keepsPlayGoing(lotLife_->simulation().world())) {
+        lotLife_->setPaused(true);
+        playerPaused_ = true;
+    }
+}
+
 std::optional<ts2::scene::objectfade::View> Game::objectFade() const {
     const auto& rig = freeCam_ ? freeRig_ : orbit_.rig;
     if (createSimView() || cutsceneCamera_ || !rig) {  // a cutscene's camera has its own (cutsceneFade)
@@ -1081,11 +1091,14 @@ void Game::runLotLife(std::uint64_t now) {
     lotLife_->simulation().setLiveTool(lotUi_.mode() == app::LotUi::Mode::Live);
     using SimMode = ts2::sim::LotSimulation::Mode;
     const auto mode = lotUi_.mode();
-    lotLife_->simulation().setMode(mode == app::LotUi::Mode::Buy       ? SimMode::Buy
-                                   : mode == app::LotUi::Mode::Build   ? SimMode::Build
-                                   : mode == app::LotUi::Mode::Options ? SimMode::Options
-                                   : lotUi_.inventoryHand()            ? SimMode::Rewards
-                                                                       : SimMode::Live);
+    // A lot being left keeps its mode, as its save may have ended Live mode.
+    if (!leavingFor_) {
+        lotLife_->simulation().setMode(mode == app::LotUi::Mode::Buy       ? SimMode::Buy
+                                       : mode == app::LotUi::Mode::Build   ? SimMode::Build
+                                       : mode == app::LotUi::Mode::Options ? SimMode::Options
+                                       : lotUi_.inventoryHand()            ? SimMode::Rewards
+                                                                           : SimMode::Live);
+    }
     lotLife_->setSummerLooks(lotUi_.buyOrBuild());
     lotLife_->setLot(lotContent_);
     lotLife_->speedThroughSleep();
@@ -1112,6 +1125,9 @@ void Game::runLotLife(std::uint64_t now) {
 void Game::updateInventoryHand() {
     if (lotUi_.takeColourPicked() && buyHand_.buying()) {
         buyHand_.recolour(*lotLife_, lotUi_.boughtColours());
+    }
+    if (lotUi_.takeRewardColourPicked() && buyHand_.givingCareer()) {
+        buyHand_.recolour(*lotLife_, lotUi_.rewardColours());
     }
     if (lotUi_.takeRewardsTabChanged()) {
         if (buyHand_.carrying() && (lotUi_.rewardsInventoryTab() || lotUi_.cartTab())) {
@@ -1204,8 +1220,7 @@ void Game::updateInventoryHand() {
 }
 
 void Game::updateCatalogPicks() {
-    if (const auto bought = lotUi_.takeBought(); bought && (lotUi_.mode() == app::LotUi::Mode::Buy || lotUi_.mode() == app::LotUi::Mode::Build) &&
-                                                   lotLife_->handAffords(*bought)) {
+    if (const auto bought = lotUi_.takeBought(); bought && lotUi_.buyOrBuild()) {
         // Garden plots are drawn, not put down one by one.
         if (*bought == kGardenPlotGuid) {
             pickBuyTool(app::LotUi::Tool::GardenPlot);
@@ -1216,6 +1231,12 @@ void Game::updateCatalogPicks() {
         }
     } else if (buyTool_ == app::LotUi::Tool::GardenPlot && !lotUi_.gardenOpen()) {
         buyTool_ = app::LotUi::Tool::Hand;
+    }
+    if (lotUi_.takePickRefused() && lotUi_.buyOrBuild()) {
+        pickBuyTool(app::LotUi::Tool::Hand);
+        if (audio_) {
+            (void)audio_->playUi("ui_error");
+        }
     }
     // The held object's panel is for lifted objects only.
     lotUi_.setHeld(buyHand_.buying() ? 0 : buyHand_.carried());
@@ -1415,6 +1436,7 @@ void Game::updateLot(std::uint64_t now) {
         lotLife_->setMoveObjects(cheats_.moveObjects);
         lotLife_->simulation().world().setShowsHeadlines(cheats_.showHeadlines());
         lotLife_->simulation().world().menuCheats = {cheats_.ageSims(), cheats_.addNeighborToFamily()};
+        lotLife_->simulation().world().faceBlendLimits = cheats_.faceBlendLimits;
         lotLife_->setSlowMotion(cheats_.slowMotionStepMs);
         buyHand_.setSnap(*lotLife_, {cheats_.snapObjectsToGrid(), handQuarterTiles_ && cheats_.quarterTilePlacement()});
     }
@@ -1430,6 +1452,7 @@ void Game::updateLot(std::uint64_t now) {
     if (lotLife_) {
         updatePortraits(now);
         runLotLife(now);
+        pauseWithoutSims();
         followCutscene(dt);
         updateInventoryHand();
         updateCatalogPicks();
@@ -1571,6 +1594,8 @@ void Game::showLoadedNeighborhood() {
         hoodShownNext_ = std::move(opened);
     } else if (building_.valid()) {
         loadingScreen_.tick(screen_, ts2::platform::ticksNs());
+    } else if (familyScreen_) {
+        updateFamilyScreen();
     } else if (loadingScreen_.isOpen() && !hoodShownNext_ && !createSim_ && !collegeMaking_.valid() && !hoodMaking_.valid() && collegesAfterLot_.empty()) {  // the build failed
         loadingScreen_.close(screen_);
     }

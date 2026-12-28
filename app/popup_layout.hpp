@@ -2,6 +2,7 @@
 
 #include "ui/screen.hpp"
 
+#include <array>
 #include <cstdint>
 
 namespace app {
@@ -26,5 +27,31 @@ PopupMeasures measurePopup(ts2::ui::Screen& screen, int popup, std::uint32_t las
 // its margin each side and the popup is centred over the anchor.
 void placePopup(ts2::ui::Screen& screen, int popup, const PopupMeasures& m, int height, int pointerHeight, int anchorX, int anchorBottom,
                 int anchorWidth);
+
+struct PopupBox {
+    int left = 0, top = 0, right = 0, bottom = 0;
+};
+
+// Under the button when the popup spans its height or lies within it, else to the button's left. It may leave
+// the screen there, as in the game.
+inline std::array<int, 2> clearOfButton(PopupBox popup, const PopupBox& button) {
+    constexpr int kTries = 3;
+    const int width = popup.right - popup.left, height = popup.bottom - popup.top;
+    for (int i = 0; i < kTries; ++i) {
+        if (popup.left >= button.right || button.left >= popup.right || popup.top >= button.bottom || button.top >= popup.bottom) {
+            break;
+        }
+        const bool spans = popup.top < button.top && popup.bottom > button.bottom;
+        const bool within = popup.top > button.top && popup.bottom < button.bottom;
+        if (spans || within) {
+            popup.top = button.bottom;
+        } else if (popup.left != button.left) {
+            popup.left = button.left - width;
+        }
+        popup.right = popup.left + width;
+        popup.bottom = popup.top + height;
+    }
+    return {popup.left, popup.top};
+}
 
 } // namespace app

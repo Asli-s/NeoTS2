@@ -274,6 +274,8 @@ cobject::Record newObjectSceneRecord(cobject::Chain chain, const std::string& mo
                                      const SimObject& object, const World& world, double nowMs, const cobject::Animation* otherwise,
                                      const TypeOwners& owners, ClipHandles* handles = nullptr);
 
+cobject::Place objectScenePlace(const SimObject& object, const TypeOwners& owners);
+
 // A Sim's pair of places, the record's place `place` and then where it is in the world: a standing
 // Sim's place twice, and for one in a slot where the slot's bone holds it (owners.drawnPlace). None
 // for one in a slot without a drawn place.

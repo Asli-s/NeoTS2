@@ -693,6 +693,11 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
     owners.floorHeight = [&simulation](std::int32_t level, float x, float y) {
         return simulation.floorHeight(level, x, y) + simulation.world().standingLift(level - 1, x, y);
     };
+    owners.objectHeight = [&simulation](const SimObject& object) {
+        // The scene's x and y are the position's y and x.
+        const float x = static_cast<float>(object.y) / 65536.0f, y = static_cast<float>(object.x) / 65536.0f;
+        return simulation.floorHeight(object.level, x, y) + simulation.standingRise(object, object.level, x, y) + simulation.fencePostLift(object);
+    };
     addNewTypes(package, simulation, owners);
     const LotSaveCounts counts =
         fillLotPackage(package, simulation.world(), simulation.globals(), simulation.vm().rng.state(), owners, view);
@@ -759,13 +764,13 @@ cobject::Record currentScene(SaveState& save, cobject::Record loaded, const SimO
         }
         putDrawnMorphs(record.object, object.id, save.owners);
     }
-    // An object on the lot moved or turned since its record was written stands where it is now, as a
-    // new one's record has it, and a load draws it there. One that hasn't keeps its record's place,
-    // and so do objects off the lot or in a slot, whose place the game writes is not known yet.
+    // An object moved, turned or rehung since its record was written stands where it is now. What the game
+    // writes for one off the lot or in a slot is not known yet.
     constexpr std::size_t kContainerField = 2;
     if (!object.isPerson() && object.tile && object.data[kContainerField] <= 0) {
-        const cobject::Place now = simScenePlace(object, save.owners.floorHeight);
-        if (placeMoved(record.object.place, now) || (record.chain == cobject::Chain::Animatable && placeMoved(record.animatable.place, now))) {
+        const cobject::Place now = objectScenePlace(object, save.owners);
+        if (object.rehung || placeMoved(record.object.place, now) ||
+            (record.chain == cobject::Chain::Animatable && placeMoved(record.animatable.place, now))) {
             const cobject::Place was = record.object.place;
             record.object.place = now;
             for (cobject::PosedJoint& joint : record.object.joints) {

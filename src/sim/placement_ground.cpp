@@ -1,8 +1,11 @@
 #include "sim/placement_ground.hpp"
 
+#include "sim/come_and_see.hpp"
+#include "sim/ground_click.hpp"
 #include "sim/world.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace ts2::sim {
@@ -22,6 +25,13 @@ std::optional<array3d::Array3D> grid(const Map& grids, std::uint32_t instance, s
         return std::nullopt;
     }
     return g->second;
+}
+
+// Come And See, its deleted copy and one more, Go Here, Swim Here, Fish Here and the grave marker.
+bool standsUnderAnyCeiling(std::uint32_t guid) {
+    static constexpr std::array<std::uint32_t, 7> kHelpers{kComeAndSeeGuid, kComeAndSeeDeletedGuid, 0xEC85F0F3, destination::kGoHere,
+                                                           destination::kSwimHere, destination::kFishHere, 0x6CD4A8BC};
+    return std::ranges::find(kHelpers, guid) != kHelpers.end();
 }
 
 } // namespace
@@ -301,7 +311,7 @@ std::vector<std::int16_t> PlacementGround::codes(const PlacedFlags& object, cons
     // above to be floored.
     constexpr std::uint16_t kUnderLowCeiling = 0x20;
     constexpr int kType5 = 5, kType10 = 10;
-    if (!(f3 & kUnderLowCeiling) && !object.postTrans && lowCeiling(tile, object.type != kType5 && object.type != kType10)) {
+    if (!(f3 & kUnderLowCeiling) && !object.postTrans && !standsUnderAnyCeiling(object.guid) && lowCeiling(tile, object.type != kType5 && object.type != kType10)) {
         codes.push_back(0x2F);
     }
     if ((f3 & kNeedsSnow) && spot.snowDepth != kDeepSnow) {

@@ -27,6 +27,7 @@ struct RayHit {
     Kind kind = Kind::Object;
     std::int16_t object = 0;  // for objects
     float t = 0;
+    bool slopedOffGround = false;  // a floor above or below the ground storey on a tile that isn't flat
 };
 
 // The scene's answer: every hit along the ray, nearest first, `slotMissing` when a point names a

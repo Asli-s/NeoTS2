@@ -407,6 +407,7 @@ constexpr std::uint8_t kInitObjectGenericCall = 0x41;
 // Generic call 0x40 sets the clock from temps 0-5 (see setClock). True.
 constexpr std::uint8_t kSetClockGenericCall = 0x40;
 constexpr std::uint8_t kOkToIdleHereGenericCall = 0x2B;
+constexpr std::uint8_t kSetGameSpeedGenericCall = 0x12;
 constexpr std::uint8_t kWallInFrontGenericCall = 0x34;
 // Generic call 0x2E gives the Sim a hair override (baldness, bad hair) worn in place of its own in
 // the outfits that hair is made for. 0x2F takes it off.
@@ -587,7 +588,7 @@ inline void noteCurrentInteraction(SimObject& sim, std::int16_t index, std::int1
 // person data hold its priority and whether it is autonomous. Both are 0 once it is over.
 inline void notePriority(SimObject& sim, const QueuedInteraction* running) {
     sim.personData[kPriorityPersonData] = running ? running->priority : std::int16_t{0};
-    sim.personData[kInteractionAutonomousPersonData] = running && running->autonomous ? 1 : 0;
+    sim.personData[kInteractionAutonomousPersonData] = running && running->markedAutonomous ? 1 : 0;
     if (running) {
         constexpr std::uint32_t kJoinable = 0x2;
         sim.personData[kCurrentJoinablePersonData] = (running->lineFlags & kJoinable) ? 1 : 0;

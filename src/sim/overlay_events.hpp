@@ -13,8 +13,9 @@ namespace ts2::sim {
 std::int16_t playsLeft(const World& world, const PlayingOverlay& overlay, double nowMs);
 
 // Runs each overlay's event tree on the object with (event, the overlay's stack object, percent
-// played, 1, 0) for each "event=N" its clip passed, its blend-out start and its end, then drops
-// finished overlays. `onStop` hears of trees that end other than true or false. `nowMs` is on the
+// played, its plays left, 0) for each "event=N" its clip passed, its blend-out start and its end, then drops
+// finished overlays. One that fades out after Animate Stop tells -1 and its blend-out start at once,
+// and its last parameter is 1. `onStop` hears of trees that end other than true or false. `nowMs` is on the
 // animation clock, since the game tells events between simulation ticks. Only a pass with `ends`
 // (a simulation tick) ends overlays: the game ends one in the same frame as the script that started it
 // goes on, so a baby's feeding loop gives way to the next without a frame of the pose under it.
@@ -26,7 +27,8 @@ inline void tellOverlayEvents(World& world, Vm& vm, std::int16_t object, const s
 
 // Runs the Animate Sim's event tree on the object with (N, its stack object, percent played, its plays left, 0)
 // for each "event=N" its clip passed, in order, its temps put back after. A clip still fading out
-// (SimObject::ending) tells its last events too. An Animate Object clip also tells its blend-out
+// (SimObject::ending) tells its last events too. After -1, for a clip another replaced, the last parameter
+// is 1. An Animate Object clip also tells its blend-out
 // start and end, as an overlay does. `onStop` and `nowMs` as for tellOverlayEvents.
 void tellAnimateSimEvents(World& world, Vm& vm, std::int16_t object, const std::function<void(const RunResult&)>& onStop, double nowMs);
 

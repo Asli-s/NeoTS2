@@ -87,6 +87,7 @@ public:
     // Gives the lot the trip under way, if any (see World::LotTrip). Call it from beforeLoad. On a
     // trip, global 0x2C "Lot Entry Method" becomes 1, which sends the arriving lot's scripts down
     // their path that brings the travellers in. Without a trip it keeps its saved value.
+    // A visit the lot was saved during goes on in place of `trip`.
     void enterLot(const World::LotTrip& trip);
     // The lot was just built from its template and never entered before: a beach lot then gets the
     // objects along its sea (see makeBeachObjects). Call it from beforeLoad.
@@ -117,6 +118,8 @@ public:
     enum class Mode { Loading, Live, Buy, Build, Options, Rewards, CreateASim };
     void setMode(Mode mode);
     void tellSaving(std::uint32_t flags, std::uint32_t screen);
+    // Ends Live mode before the lot is saved.
+    void showLoadingScreen();
     // Runs one pass while the game is paused, as the game does on each frame then: only objects that
     // run while paused (SimObject::runsWhilePaused) count their sleeps down or run, then their timers.
     // Neither clock moves.
@@ -129,9 +132,8 @@ public:
     // into its person data.
     void tellLookStates(std::int16_t id, std::span<const LookController::Change> changes);
 
-    // Marks objects as seen on screen now: as the game does for what it draws, each gets the next
-    // minute of the day (hour * 60 + minute + 1) in its object data 102, which scripts' "On Screen?"
-    // compares with the clock (Sims only start idling on screen).
+    // Each Sim with no disable flags (object data 0x38) gets the next minute of the day (hour * 60 + minute + 1)
+    // in its object data 102, which scripts' "On Screen?" compares with the clock.
     void markOnScreen(std::span<const std::int16_t> objects);
 
     // The simulator globals (the clock, the speed, the funds...), as saved with the lot at first.
@@ -191,6 +193,8 @@ public:
     // How bright the floor is where a Sim stands, 0 to 1, for the room's score (see RoomScores). Without
     // it, or where it has no answer, the floor counts as well lit.
     void setFloorLight(std::function<std::optional<float>(const SimObject&)> light) { floorLight_ = std::move(light); }
+    // Without it every object counts as having a model.
+    void setHasModel(std::function<bool(const SimObject&)> hasModel) { hasModel_ = std::move(hasModel); }
     std::size_t ticks() const { return ticks_; }
 
     // Why scripts stopped (outcome, reason and detail), how often, and the first time it happened.
@@ -249,7 +253,6 @@ public:
     // Objects reset when the lot loaded because their type changed since the save.
     std::size_t resets() const { return resets_; }
 
-    // Every product's recolour materials (Res/Catalog/Materials) and the Downloads'.
     const content::RecolourCatalog& recolours() const { return recolours_; }
     // Takes out those of a deleted Downloads package.
     void removeCustomRecolours(const std::filesystem::path& package) { recolours_.removeCustom(package); }
@@ -271,6 +274,12 @@ public:
     std::optional<std::array<float, 2>> fencePostSpot(const SimObject& placed, float x, float y, std::int32_t level) const;
     // How far above the floor an object on a fence post sits: that fence's height. 0 for others.
     float fencePostLift(const SimObject& object) const;
+    // Object data 0x3F and 0x2A are read from the part given. The game reads them from a multi-tile object's
+    // first part.
+    bool mayStandOnStage(const SimObject& object);
+    // `level` is 1 on the ground, with x and y as for World::standingLift. An object that floats on the ground
+    // storey (data 0x2A bit 0x4000) isn't raised. Not done yet: a stage door outside any platform's region.
+    float standingRise(const SimObject& object, std::int32_t level, double x, double y);
     bool groupFits(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction) {
         return !groupRefusal(placed, x, y, level, direction, false, true);
     }
@@ -335,6 +344,7 @@ private:
     RoomScores roomScores_;
     std::optional<std::size_t> objectsScoredAt_;  // the tick roomScores_ last counted the objects at
     std::function<std::optional<float>(const SimObject&)> floorLight_;
+    std::function<bool(const SimObject&)> hasModel_;
     void scoreBuilding(const content::Lot& lot);
     LotWorldReport report_;
     std::int16_t liveToolDestination_ = 0;  // 0 while the tool is off
@@ -430,9 +440,9 @@ private:
     // template, else 0.
     void runImportLot(bool fromTemplate);
     void startMoveIn(std::uint32_t family);
-    // Runs every object's tree of this name at once (its own, its semi-global's or a global one), as
-    // the game runs a tree by name on the whole lot.
-    void runTreeOnEveryObject(const std::string& name, std::array<std::int16_t, 4> args);
+    void runTreeOnObjects(const std::vector<std::int16_t>& ids, const std::string& name, std::array<std::int16_t, 4> args);
+    // OBJf entry 0x34, which refuses by returning true.
+    bool containerRefuses(SimObject& holder, std::int16_t object, std::int16_t slot);
     void restartSim(SimObject& sim, const ObjectType& type);
     // `inUse`: what the stopped run's frames had in use (see RunResult::inUse), when they are gone.
     // A Sim's reset also resets the objects it was using, unless `resetUsed` is false.

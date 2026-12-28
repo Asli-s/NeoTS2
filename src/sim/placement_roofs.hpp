@@ -30,6 +30,10 @@ public:
     // Whether a roof leaves no room at (x, y) on `level`, in the game's axes and levels (0 = ground).
     [[nodiscard]] bool tooLow(float x, float y, std::int32_t level) const;
 
+    // `cutouts` is object data 0x45, the pieces of wall a door or window cuts. One that cuts none always fits.
+    // `direction` is the facing on the game's axes.
+    [[nodiscard]] bool wallPieceTooLow(std::uint16_t cutouts, std::int16_t direction, float x, float y, std::int32_t level) const;
+
     // Whether a roof saved on a storey from the ground's up to `topLevel` covers (x, y), its overhang included.
     [[nodiscard]] bool covers(float x, float y, std::int32_t topLevel) const;
 

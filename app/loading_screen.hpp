@@ -31,6 +31,8 @@ public:
 
     // Covers the `width` x `height` screen. `nowNs` starts the video's clock.
     void open(ts2::ui::Screen& screen, int width, int height, const Content& content, std::uint64_t nowNs);
+    void setPicture(ts2::ui::Screen& screen, ts2::tga::Pixels picture);
+    void raise(ts2::ui::Screen& screen) const;
     // Shows the frames whose time has come.
     void tick(ts2::ui::Screen& screen, std::uint64_t nowNs);
     // For a load that has ended: shows the frame before the closing part at once, if the video hasn't
@@ -48,6 +50,7 @@ private:
     int root_ = -1;
     int modalBefore_ = -1;  // the window that took the mouse before the screen opened
     int videoWindow_ = -1;
+    float scale_ = 1;
     int sidesWindow_ = -1;  // the blurred video behind, or -1
     std::uint32_t edge_ = 0;  // the dark edge around the video's picture, in pixels
     std::uint32_t cutX_ = 0;  // the edge left out of the video's left and right, beside the sides

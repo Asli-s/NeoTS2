@@ -305,7 +305,7 @@ add_library(ts2content
     src/content/save_writer.cpp
     src/content/thumbnail_merge.cpp
     src/content/lot_import.cpp
-    src/content/cameras.cpp
+    src/content/cameras.cpp src/content/lot_snapshots.cpp
     src/content/story_album.cpp
     src/content/snapshot_files.cpp
     src/content/photo_album.cpp
@@ -501,7 +501,7 @@ add_library(ts2sim
     src/sim/career_rewards.cpp src/sim/sim_cheats.cpp src/sim/build_cheats.cpp
     src/sim/vm_stock.cpp
     src/sim/vm_archive_restore.cpp
-    src/sim/stored_objects.cpp src/sim/food_contest.cpp src/sim/spellbook.cpp src/sim/synth_songs.cpp
+    src/sim/stored_objects.cpp src/sim/import_lot.cpp src/sim/food_contest.cpp src/sim/spellbook.cpp src/sim/synth_songs.cpp
     src/sim/vm_notifications.cpp
     src/sim/vm_inventory.cpp
     src/sim/clothing_token.cpp

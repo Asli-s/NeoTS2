@@ -181,6 +181,36 @@ void findLocationForOnLevelGroundClearsAPlacementBit() {
     CHECK(vm.run(sim, 0x1001).outcome == Outcome::False && sim.data[0x2A] == 0x0181);
 }
 
+void findLocationForSkipsDiagonalWallsAndLockedTiles() {
+    MemoryCodeSource code;
+    Instruction find = call(0x0010, T, F);
+    const std::uint8_t operands[10] = {0, 0, 0x0E, 0xFE, owner::kMyData, 0x0B, 0, owner::kMyData, 0x0B, 0};
+    std::copy(std::begin(operands), std::end(operands), find.operands.begin());
+    code.add(kObjectGroup, 0x1000, bhav({find}));
+    find.operands[2] = 0x0A;
+    code.add(kObjectGroup, 0x1001, bhav({find}));
+    SmallWorld w;
+    ts2::sim::SimObject& sim = *w.world.find(5);
+    const auto stand = [&] {
+        sim.tile = ts2::sim::Tile{3, 4, 1};
+        sim.x = 3 * 65536 + 32768;
+        sim.y = 4 * 65536 + 32768;
+        sim.level = 1;
+    };
+    const auto at = [&](int x, int y) { return sim.x >> 16 == x && sim.y >> 16 == y; };
+    w.world.setLockedTile([](int, int y, int x) { return std::optional<bool>(x == 3 && y == 4); });
+    Vm vm(code, {}, &w.world);
+    stand();
+    CHECK(vm.run(sim, 0x1001).outcome == Outcome::True && at(3, 4));
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && !at(3, 4));
+    w.world.setLockedTile({});
+    ts2::sim::WallTiles walls;
+    walls.add(0, 3, 4, 4, 5);
+    w.world.setWalls(walls);
+    stand();
+    CHECK(vm.run(sim, 0x1001).outcome == Outcome::True && !at(3, 4));
+}
+
 // A Sim reset leaves a standing Sim in its slot and moves a seated one out of it, keeping its
 // facing, to the first tile the search finds: its own when nothing is in the way, else the next.
 void aSimResetMovesASeatedSimOutOfItsSlot() {
@@ -233,9 +263,14 @@ void aSimResetForgetsItsInteractionObject() {
     sim.personData[0x66] = 5;
     sim.personData[0x67] = 596;
     sim.personData[0x9D] = 0;
+    for (const std::size_t field : {0x21, 0xA6, 0xA4, 0x47, 0x6E, 0x49}) {
+        sim.personData[field] = 100;
+    }
     ts2::sim::resetSim(w.world, sim, type, code, rng);
     CHECK(sim.personData[0x50] == 0 && sim.personData[0x66] == 0 && sim.personData[0x67] == 0);
     CHECK(sim.personData[0x4B] == 0 && sim.personData[0x4E] == 0 && sim.personData[0x1A] == 0);
+    CHECK(sim.personData[0x15] == -1 && sim.personData[0x21] == 0 && sim.personData[0xA6] == 0);
+    CHECK(sim.personData[0xA4] == 0 && sim.personData[0x47] == 0 && sim.personData[0x6E] == 0 && sim.personData[0x49] == 0);
     ts2::sim::resetSim(w.world, sim, type, code, rng);
     CHECK(sim.simResets == 2);
     // A reset between a dresser's choice and the change keeps the worn outfit.
@@ -1080,6 +1115,24 @@ void lotsOpenWithTheHouseholdsFunds() {
     CHECK(!world.lotHousehold());
 }
 
+void theGameSpeedWaitsForTheCutscene() {
+    Instruction speed = primitiveCall(0x0001, T, F);
+    speed.operands[0] = 0x12;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({speed}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    vm.globals.fill(1);
+    w.world.cutscene().emplace();
+    w.controller->thread.temps[0] = 3;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True && vm.globals[ts2::sim::global::kSpeed] == 3);
+    w.world.cutscene()->playing = true;
+    w.controller->thread.temps[0] = 2;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping && vm.globals[ts2::sim::global::kSpeed] == 3);
+    w.world.cutscene().reset();
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && vm.globals[ts2::sim::global::kSpeed] == 2);
+}
+
 void addToFamilyLeavesTheOldFamily() {
     Instruction add = primitiveCall(0x0001, T, F);
     add.operands[0] = 0x04;
@@ -1102,6 +1155,12 @@ void addToFamilyLeavesTheOldFamily() {
         hood->lotTypes[10] = 0;
         hood->lotTypes[20] = lotType;
         hood->lotOwners[20] = 9;
+        auto record = std::make_shared<ts2::ngbh::Neighborhood>();
+        record->neighbors[9].singular = {{.guid = 0x0EAA2454, .properties = {20}}, {.guid = 0x2EAA244C, .properties = {21}}, {.guid = 0x12345678, .properties = {20}}};
+        record->neighbors[8].singular = {{.guid = 0x2EAA244C, .properties = {20}}};
+        record->neighbors[7].singular = {{.guid = 0x2EAA244C, .properties = {21}}};
+        record->lots[20].singular = {{.guid = 0x14602CE5, .properties = {0, 2, 0, 1, 250}}};
+        hood->record = std::move(record);
         w.world.setNeighborhood(hood);
         w.world.setLotNumber(10);
         w.world.setNeighborOutfits([&](std::int16_t neighbor) {
@@ -1127,8 +1186,12 @@ void addToFamilyLeavesTheOldFamily() {
     }
     {
         SmallWorld w;
-        CHECK(join(w, {0x0D000009}, 3) == Outcome::Unsupported);
-        CHECK(w.world.hasFamily(4) && w.world.neighborPersonValue(9, 0x3D) == 4);
+        using ts2::sim::InventoryKind;
+        CHECK(join(w, {0x0D000009}, 3) == Outcome::True);
+        CHECK(!w.world.hasFamily(4) && w.world.neighborPersonValue(9, 0x3D) == 6 && w.controller->thread.temps[0] == 700);
+        CHECK(w.world.placedLotType(20) == std::uint8_t{0} && w.world.placedLotOwner(20) == 0 && w.world.lotChanges().at(20).flagsSet == 8);
+        CHECK(w.world.usedInventories().size() == 2);
+        CHECK(w.world.inventory(InventoryKind::Neighbor, 9)->singular.size() == 2 && w.world.inventory(InventoryKind::Neighbor, 8)->singular.empty());
     }
     {
         SmallWorld w;  // out of an apartment
@@ -5003,6 +5066,7 @@ void rayTraceRulesJudgeTheHits() {
     CHECK(!judge({{Kind::Wall, 0, 0.2f}}).clear && judge({{Kind::Wall, 0, 0.2f}}).hit == -1);
     CHECK(judge({{Kind::Wall, 0, 0.2f}, {Kind::Wall, 0, 0.25f}, object(224, 0.6f)}).hit == -1);
     CHECK(judge({{Kind::Floor, 0, 0.2f}}).hit == -1);
+    CHECK(judge({{Kind::Floor, 0, 0.2f, true}, object(224, 0.6f)}).clear);
     CHECK(judge({object(389, 0.3f), object(389, 0.3002f), object(224, 0.6f)}).hit == 389);
     // A target point that is a slot is reached only at the very end.
     rules.targetIsSlot = true;
@@ -5572,6 +5636,52 @@ void householdsEndTheirVisitAsTheyLeave() {
     CHECK(leaves(0, 12, 11, false, 10));
     CHECK(leaves(40, 40, 41, true, 40));
     CHECK(leaves(40, 40, 10, false, 40));
+}
+
+void householdsAreAtTheLotTheyVisit() {
+    auto hood = hoodWithPlaces();
+    hood->lotTypes[10] = 0;
+    hood->lotOwners[12] = 9;
+    const auto arrives = [&](std::int32_t lot, std::int32_t vacation, bool vacationPlace) {
+        ts2::sim::World world;
+        hood->familyVacationLots[6] = vacation;
+        world.setNeighborhood(hood);
+        world.setLotNumber(lot);
+        world.setLotType(hood->lotTypes.at(lot));
+        ts2::sim::World::LotTrip trip{true, false, 1, 10};
+        trip.ownsLot = world.tripOwnsLot(trip);
+        world.setLotTrip(trip);
+        CHECK(!world.resumedTrip());
+        world.arriveOnLot(vacationPlace);
+        const auto lots = *world.familyLotIds(6);
+        const auto changes = world.lotChanges().find(lot);
+        const bool marked = changes != world.lotChanges().end() && (changes->second.flagsSet & 0x40) != 0;
+        CHECK(world.resumedTrip().has_value() == marked);
+        return std::array<std::int32_t, 3>{lots.current, lots.vacation, marked ? 1 : 0};
+    };
+    CHECK((arrives(12, 0, false) == std::array<std::int32_t, 3>{12, 0, 1}));
+    CHECK((arrives(11, 0, false) == std::array<std::int32_t, 3>{10, 0, 0}));
+    CHECK((arrives(41, 40, true) == std::array<std::int32_t, 3>{40, 40, 0}));
+    CHECK((arrives(43, 0, true) == std::array<std::int32_t, 3>{43, 43, 1}));
+
+    hood->visitedLots = {12};
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.setLotNumber(12);
+    world.setLotType(1);
+    const auto trip = world.resumedTrip();
+    CHECK(trip && trip->onTrip && trip->ownsLot && trip->homeLot == 10 && trip->homeNeighborhood == 1);
+    world.setLotTrip(*trip);
+    world.endLotVisit(true);
+    CHECK(!world.resumedTrip());
+
+    hood->familyVacationLots[6] = 40;
+    ts2::sim::World home;
+    home.setNeighborhood(hood);
+    home.setLotNumber(10);
+    home.setLotType(0);
+    home.arriveOnLot(false);
+    CHECK(home.familyLotIds(6)->vacation == 0);
 }
 
 void gravesMoveToAnyNeighborhood() {
@@ -8475,6 +8585,44 @@ void loadedObjectsKeepTheirSavedAttributes() {
     CHECK(world.find(2)->attributes.size() == 12 && world.find(2)->attributes[8] == 5 && world.find(2)->attributes[11] == 0);
 }
 
+void loadedTilesKeepTheirOrder() {
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+    ts2::content::Lot lot;
+    lot.worldBounds = ts2::content::WorldBounds{0, 0, -1, 1, 2, 0};
+    for (std::uint32_t id = 1; id <= 5; ++id) {
+        ts2::content::LotObject saved;
+        saved.id = id;
+        saved.type = ts2::objt::Entry{};
+        saved.type->guid = kFridgeGuid;
+        saved.state.header.location[0] = 2.5f;
+        saved.state.header.location[1] = 1.5f;
+        saved.state.header.value1 = 1;
+        lot.objects.push_back(saved);
+    }
+    ts2::array3d::ListGrid lists{2, 3, 2, std::vector<std::vector<std::uint32_t>>(12)};
+    lists.cells[(1 * 2 + 1) * 3 + 2] = {4, 2, 4, 0xFFFFFFFD, 70000};
+    lists.cells[0] = {5};
+    const auto order = [&](const ts2::content::Lot& from) {
+        ts2::sim::World world;
+        ts2::sim::buildWorld(from, code, world);
+        std::vector<std::int16_t> ids{1, 2, 3, 4, 5};
+        std::ranges::sort(ids, {}, [&](std::int16_t id) { return world.find(id)->tileOrder; });
+        return ids;
+    };
+    CHECK((order(lot) == std::vector<std::int16_t>{1, 2, 3, 4, 5}));
+    lot.listGrids[ts2::content::kListGridInstance] = lists;
+    CHECK((order(lot) == std::vector<std::int16_t>{4, 2, 5, 1, 3}));
+    code.addObjectType(kObjectGroup, typed(ts2::sim::kStepOverGuid));
+    for (const std::size_t portal : {1u, 2u}) {
+        lot.objects[portal].type->guid = ts2::sim::kStepOverGuid;
+    }
+    ts2::sim::World world;
+    ts2::sim::buildWorld(lot, code, world);
+    CHECK(world.find(2)->tileOrder != 0 && world.find(3)->tileOrder == 0 && world.find(1)->tileOrder != 0);
+    CHECK(!ts2::sim::listedOnTile(*world.find(3), *world.find(3)->tile) && !world.putSinceLoad(*world.find(1)));
+}
+
 // An object whose mod is gone loads as its fallback type and starts over, as in the game. The debug
 // "Super Duper Hug" is never a fallback, and one saved on the lot doesn't load. A Sim keeps its type.
 void missingTypesLoadAsTheirFallback() {
@@ -8538,8 +8686,11 @@ void forgottenSlotsAreRefilledAtLoad() {
     add(10, 0, -1, {0});
     add(11, 10, 0, {});
     lot.objects.back().state.header.location[0] = -1.0f;
+    lot.objects[1].state.header.value6 = 0.3f;
+    lot.objects[2].state.header.value6 = std::numeric_limits<float>::infinity();
     ts2::sim::World world;
     ts2::sim::buildWorld(lot, code, world);
+    CHECK(world.find(2)->hangHeight == 0.3f && world.find(3)->hangHeight == 0);
     CHECK((world.find(1)->slots == std::vector<std::int16_t>{2, 7}));
     CHECK(world.find(10)->slots[0] == 0);
     CHECK(ts2::sim::slotHolder(world, *world.find(2)) == 1 && ts2::sim::slotHolder(world, *world.find(4)) == 0);
@@ -9030,6 +9181,8 @@ std::vector<Test> vmObjectTests() {
         {"object tokens name Sims by their given name", objectTokensNameSimsByTheirGivenName},
         {"outside is region 0 in layer 0", outsideIsRegionZeroInLayerZero},
         {"Find Location For centres a Sim on its tile", findLocationForCentresASimOnItsTile},
+        {"Find Location For skips diagonal walls and locked tiles", findLocationForSkipsDiagonalWallsAndLockedTiles},
+        {"the game speed waits for the cutscene", theGameSpeedWaitsForTheCutscene},
         {"a Sim reset moves a seated Sim out of its slot", aSimResetMovesASeatedSimOutOfItsSlot},
         {"a Sim reset forgets its interaction object", aSimResetForgetsItsInteractionObject},
         {"a Sim reset takes its walk sets off", aSimResetTakesItsWalkSetsOff},
@@ -9214,6 +9367,7 @@ std::vector<Test> vmObjectTests() {
         {"tokens take their numbers and colons", tokensTakeTheirNumbersAndColons},
         {"the hand goes to an object's grip", theHandGoesToAnObjectsGrip},
         {"households end their visit as they leave", householdsEndTheirVisitAsTheyLeave},
+        {"households are at the lot they visit", householdsAreAtTheLotTheyVisit},
         {"graves move to any neighborhood", gravesMoveToAnyNeighborhood},
         {"object type picker waits for the pick", typePickerWaitsForThePick},
         {"party guests are picked", partyGuestsArePicked},
@@ -9246,6 +9400,7 @@ std::vector<Test> vmObjectTests() {
         {"Remove Object refuses protected objects", removeObjectRefusesProtectedObjects},
         {"removed objects leave their slot at once", removedObjectsLeaveTheirSlotAtOnce},
         {"seats facing a table are counted", seatsFacingATableAreCounted},
+        {"loaded tiles keep their order", loadedTilesKeepTheirOrder},
         {"the walls around an object are read", wallsAroundAnObjectAreRead},
         {"Remove Object runs Placement and Pickup", removeObjectRunsPlacementAndPickup},
         {"locked tiles refuse objects", lockedTilesRefuseObjects},

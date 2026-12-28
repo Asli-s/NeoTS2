@@ -1084,6 +1084,19 @@ private:
     void stepCreateSimFlash();
     void endCreateSimFlash();
     void finishCreateSimSave();
+    struct MadeFamily {
+        std::uint32_t family = 0;
+        std::string name;
+        bool college = false;
+    };
+    void openFamilyScreen(const MadeFamily& made);
+    void updateFamilyScreen();
+    std::optional<MadeFamily> madeFamily_;
+    struct FamilyScreen {
+        std::uint32_t family = 0;
+        bool ready = false;
+    };
+    std::optional<FamilyScreen> familyScreen_;
     std::string saveCreateSimFamily();
     void closeCreateSimMessage();
     void closeCreateSim();
@@ -1112,7 +1125,7 @@ private:
     // Saves the lot with the game's "Saving Lot" box shown, then tells `after` why the save failed
     // (empty when it didn't). The save waits for a frame drawn with the box, so the box is seen.
     // `leaving` says the lot is left after it, which the lot's objects are told.
-    void saveLotShown(std::function<void(const std::string& problem)> after, bool leaving = true);
+    void saveLotShown(std::function<void(const std::string& problem)> after, bool leaving = true, bool toNeighborhood = false);
     // Runs a save saveLotShown asked for once its box has been drawn.
     void runShownSave();
     // Where a Sim or an object is drawn on the lot, for its saved scene record (see TypeOwners::drawnPlace).
@@ -1303,6 +1316,7 @@ private:
     void moveSpotTip(std::uint64_t now);
     // These need the lot's Sims to be loaded.
     void updatePortraits(std::uint64_t now);
+    void pauseWithoutSims();
     void runLotLife(std::uint64_t now);
     void updateInventoryHand();
     void updateCatalogPicks();
@@ -1544,6 +1558,7 @@ private:
     // A household's family picture drawn in the neighborhood view from its saved records. Nullopt,
     // with the reason logged, when it can't be drawn.
     std::optional<ts2::tga::Pixels> drawHoodFamilyPicture(std::uint32_t family);
+    std::optional<ts2::tga::Pixels> drawNewFamilyPicture(std::uint32_t family);
     // Takes the worker building the open neighborhood's missing family pictures (null for none).
     void startFamilyPictures(std::shared_ptr<FamilyPictureWorker> worker);
     // Draws one household the worker built, kept until its picture is saved. Called each frame.
@@ -1621,7 +1636,7 @@ private:
     // loading screens, which show the hourglass and take no clicks. The engine has only the
     // neighborhood's loading screen yet and keeps the last screen up for the others, so it shows the
     // hourglass and drops clicks itself.
-    bool loadingScene() const { return building_.valid() || hoodShownNext_.has_value() || hoodMaking_.valid() || lotBuilding_.valid() || loading(lotSimBuilding_); }
+    bool loadingScene() const { return building_.valid() || hoodShownNext_.has_value() || familyScreen_.has_value() || hoodMaking_.valid() || lotBuilding_.valid() || loading(lotSimBuilding_); }
     // Whether a worker reads the neighborhood's scene, a lot being built or a lot just left still
     // finishing its neighbors' houses. The main thread must not change the scene meanwhile.
     bool hoodSceneInUse() const { return lotBuilding_.valid() || loading(lotFreeing_); }
@@ -2328,6 +2343,7 @@ private:
     std::unique_ptr<app::LotDaylight> lotDaylight_;
     app::LotLightOptions lotLight_;  // as last given to the lot's light
     bool householdShown_ = false;
+    bool hadSelectableSims_ = false;
     std::optional<std::int16_t> portraitRedraw_;  // a Sim whose portrait is drawn again once it is redressed
     bool portraitFromData_ = false;  // that portrait is drawn from its saved outfits, as Plan Outfit leaves them before they are worn
     std::vector<std::int16_t> householdDrawn_;  // whose portraits the household shows
@@ -2911,7 +2927,7 @@ private:
     // taking out the roofs there unless `keep`. 0 only takes them out.
     void buildAutoRoof(std::uint32_t kind, bool keep);
     void clearRoofs(RoofChange& change, std::int32_t& refund);
-    void roofStorey(std::uint32_t kind, std::int32_t level, RoofChange& change);
+    std::int64_t roofStorey(std::uint32_t kind, std::int32_t level, RoofChange& change);
     // Lays floor over the open tiles of a storey and returns its price.
     float floorStorey(std::int32_t level, RoofChange& change);
     void putRoofChange(const RoofChange& change, bool in);

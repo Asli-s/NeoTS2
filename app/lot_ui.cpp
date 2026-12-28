@@ -144,6 +144,7 @@ constexpr std::uint32_t kDescriptionPictureSide = 117;
 // The game's building tips (Build text table 0x91). A catalog entry's tip, counted from 1, ends its
 // description.
 constexpr std::uint32_t kBuildingTips = 0x91;
+constexpr int kFenceTip = 6, kFloorTip = 14, kRoofPatternTip = 17, kGroundPaintTip = 21, kWallCoveringTip = 25, kFenceArchTip = 27, kGreenhouseWallTip = 36;
 
 // A picture in a window as the thumbnail service puts it: at its own size centred when it fits,
 // else scaled to the window.
@@ -394,6 +395,9 @@ void LotUi::open() {
 }
 
 void LotUi::close() {
+    optionsMenu_.close();
+    buyPanel_.grid().setDeletable({});
+    buildPanel_.grid().setDeletable({});
     notifications_.clear(screen_);
     closeWallMenu();
     pauseFrame_.show(false);
@@ -1784,9 +1788,10 @@ void LotUi::showCatalogs(LotLife& life) {
             scriptFences.push_back(std::move(fence));
         }
         fences_ = ts2::content::loadFences(products_, std::move(scriptFences));
+        for (auto& fence : fences_) {
+            fence.description = withBuildingTip(fence.description, kFenceTip);
+        }
         // The fence arches come after the fences, sorted the same way when there are more than two.
-        const auto archTexts = scripts.archTextFile.empty() ? std::vector<std::string>{}
-                                                            : screen_.data().texts(ts2::hash::groupId(scripts.archTextFile), scripts.archTextTable);
         std::vector<ts2::content::CatalogFence> arches;
         for (const auto& a : scripts.arches) {
             if (!a.inCatalog) {
@@ -1800,6 +1805,7 @@ void LotUi::showCatalogs(LotLife& life) {
                 arch.name = archTexts[at + 1];
                 arch.description = archTexts[at + 2];
             }
+            arch.description = withBuildingTip(arch.description, kFenceArchTip);
             archIds_.insert(a.id);
             arches.push_back(std::move(arch));
         }
@@ -1819,6 +1825,9 @@ void LotUi::showCatalogs(LotLife& life) {
         const auto glass = ts2::content::loadGreenhouseFences(products_);
         greenhouseWalls_ = ts2::content::loadFences(products_, {}, true);
         std::erase_if(greenhouseWalls_, [&](const auto& f) { return !glass.contains(f.guid); });
+        for (auto& wall : greenhouseWalls_) {
+            wall.description = withBuildingTip(wall.description, kGreenhouseWallTip);
+        }
         listGreenhouse();
         // Their catalog pictures are read in the background, as the coverings' are.
         loadRoofPatterns(scripts);
@@ -1870,6 +1879,10 @@ void LotUi::showCatalogs(LotLife& life) {
         eyedropShown_ = 0;
         eyedropStaircase_ = false;
     }
+    if (buyOrBuild()) {
+        const bool building = mode_ == Mode::Build;
+        (building ? buildPanel_.grid() : buyPanel_.grid()).showLooks([&](std::uint32_t item) { return catalogCellLook(life, building, item); });
+    }
     if (mode_ == Mode::Buy) {
         if (buyPanel_.takeRelisted()) {
             collectionCovering_.reset();
@@ -1908,6 +1921,9 @@ void LotUi::showCatalogs(LotLife& life) {
     // Colour pictures drawn since the Design dialog opened take the place of its empty swatches.
     if (coloursDrawn_ && designDialog_.isOpen()) {
         designDialog_.showPictures(designSwatches(life));
+    }
+    if (coloursDrawn_ && rewardDescribed_ != 0 && panel_.rewards().describesReward()) {
+        panel_.rewards().showRewardPictures(colourStrips(life, rewardDescribed_, false));
     }
     newColours_ |= coloursDrawn_;
     coloursDrawn_ = false;
@@ -2004,6 +2020,14 @@ void LotUi::loadPlatformKinds(const ts2::content::BuildScripts& scripts) {
     }
     buildPanel_.setPlatforms(std::move(ids));
     buildPanel_.setPools(std::move(poolIds));
+}
+
+std::string LotUi::withBuildingTip(const std::string& description, int tip) {
+    const auto tips = screen_.data().texts(ts2::hash::groupId("build"), kBuildingTips);
+    if (tip < 1 || static_cast<std::size_t>(tip) > tips.size() || tips[static_cast<std::size_t>(tip) - 1].empty()) {
+        return description;
+    }
+    return description + "\n\n" + tips[static_cast<std::size_t>(tip) - 1];
 }
 
 std::optional<LotUi::ScriptedItemText> LotUi::scriptedText(const std::string& file, std::uint32_t table, int index, int tip,
@@ -2313,7 +2337,7 @@ void LotUi::showGroundPaintCatalog(CatalogGrid& grid) {
         groundPaintChosen_ = *chosen - 1;
         groundPaintPicked_ = true;
         const auto& paint = groundPaints_[groundPaintChosen_];
-        grid.showDescription({paint.name, fundsText(paint.price), paint.description, "", groundPaintPicture(groundPaintChosen_, kDescriptionPictureSide)});
+        grid.showDescription({paint.name, fundsText(paint.price), withBuildingTip(paint.description, kGroundPaintTip), "", groundPaintPicture(groundPaintChosen_, kDescriptionPictureSide)});
     }
     grid.choose(static_cast<std::uint32_t>(groundPaintChosen_ + 1));
     int budget = kPicturesPerFrame;
@@ -2609,7 +2633,8 @@ void LotUi::takeCoverings(std::vector<ts2::content::Covering> coverings) {
 
 void LotUi::describeCovering(CatalogGrid& grid, const ts2::content::Covering& covering) {
     const bool wall = covering.kind == ts2::content::CoveringKind::Wall;
-    grid.showDescription({covering.name, fundsText(covering.cost), covering.description, "", coveringPicture(covering.guid, wall, kDescriptionPictureSide), {}, true});
+    grid.showDescription({covering.name, fundsText(covering.cost), withBuildingTip(covering.description, wall ? kWallCoveringTip : kFloorTip), "",
+                          coveringPicture(covering.guid, wall, kDescriptionPictureSide), {}, true});
     (wall ? wallCoveringChosen_ : floorChosen_) = covering.guid;
     (wall ? wallCoveringPicked_ : floorPicked_) = true;
 }
@@ -2678,9 +2703,6 @@ std::optional<LotUi::Tool> LotUi::roofOptionOpen() const {
 }
 
 void LotUi::loadRoofPatterns(const ts2::content::BuildScripts& scripts) {
-    const auto texts = scripts.roofPatternTextFile.empty()
-                           ? std::vector<std::string>{}
-                           : screen_.data().texts(ts2::hash::groupId(scripts.roofPatternTextFile), scripts.roofPatternTextTable);
     std::vector<ts2::content::CatalogFence> fromScript;
     for (const auto& [id, p] : scripts.roofPatterns) {
         ts2::content::CatalogFence pattern;
@@ -2695,6 +2717,9 @@ void LotUi::loadRoofPatterns(const ts2::content::BuildScripts& scripts) {
         fromScript.push_back(std::move(pattern));
     }
     roofPatterns_ = ts2::content::loadRoofPatterns(products_, std::move(fromScript));
+    for (auto& pattern : roofPatterns_) {
+        pattern.description = withBuildingTip(pattern.description, kRoofPatternTip);
+    }
     std::vector<std::uint32_t> guids;
     for (const auto& p : roofPatterns_) {
         guids.push_back(p.guid);
@@ -2785,6 +2810,7 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
     // so other pages open ready.
     constexpr auto kShownBudget = std::chrono::milliseconds(12), kAheadBudget = std::chrono::milliseconds(2);
     auto& code = life.simulation().code();
+    const bool buying = &grid == &buyPanel_.grid();
     // An item picked on opening a Build mode category goes into the hand without its description.
     if (const auto first = grid.takeFirstPicked()) {
         // The first staircase of the Stairs list picks the stairs tool, as a click on it does.
@@ -2792,12 +2818,13 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
             staircaseChosen_ = staircase->second;
             staircasePicked_ = true;
         } else {
-            bought_ = *first;
             boughtFrom_ = &grid;
+            if (catalogAllows(life, !buying, *first)) {
+                bought_ = *first;
+            }
         }
     }
     // A collection's floor or wall covering picks the tool that paints it, as Build mode's does.
-    const bool buying = &grid == &buyPanel_.grid();
     const auto* covering = buying && grid.picked() ? collectionCovering(*grid.picked()) : nullptr;
     if (buying && grid.picked()) {
         collectionCovering_ = covering != nullptr ? std::optional(covering->kind == ts2::content::CoveringKind::Wall) : std::nullopt;
@@ -2806,6 +2833,11 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
         grid.takeChosen();
         described_.erase(&grid);
         describeCovering(grid, *covering);
+        if (!catalogAllows(life, false, covering->guid)) {
+            (covering->kind == ts2::content::CoveringKind::Wall ? wallCoveringPicked_ : floorPicked_) = false;
+            collectionCovering_.reset();
+            pickRefused_ = true;
+        }
     }
     // A clicked item's description: its catalog name and text (catalog strings 0 and 1) and price.
     if (const auto chosen = grid.takeChosen()) {
@@ -2815,8 +2847,12 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
             staircaseChosen_ = staircase->second;
             staircasePicked_ = true;
         } else {
-            bought_ = *chosen;
             boughtFrom_ = &grid;
+            if (catalogAllows(life, !buying, *chosen)) {
+                bought_ = *chosen;
+            } else {
+                pickRefused_ = true;
+            }
         }
         if (const auto fireplace = scriptedItems_.find(*chosen); fireplace != scriptedItems_.end() && code.objectType(*chosen) != nullptr) {
             // A fireplace shows the texts of its catalog script, not its mantle's own.
@@ -2915,9 +2951,6 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
             objectPicture(life, guid, kPictureSide);
         }
     }
-    // An item is affordable when its price is nothing or within the household's funds, the test the
-    // hand makes as it puts a purchase down.
-    grid.showAffordable([&](std::uint32_t guid) { return life.handAffords(guid); });
 }
 
 const ts2::tga::Pixels* LotUi::colourPicture(std::uint32_t group, const std::string& model, const std::string& subset, const std::string& material,
@@ -3129,18 +3162,28 @@ const ts2::content::Covering* LotUi::covering(const std::string& pattern, ts2::c
     return nullptr;
 }
 
-std::vector<ts2::content::RecolourChoice> LotUi::boughtColours() {
+namespace {
+
+std::vector<ts2::content::RecolourChoice> changedColours(const std::vector<ts2::content::RecolourStrip>& strips, const std::vector<std::size_t>& chosen) {
     std::vector<ts2::content::RecolourChoice> out;
-    if (boughtFrom_ == nullptr) {
-        return out;
-    }
-    const auto chosen = boughtFrom_->chosenColours();
-    for (std::size_t k = 0; k < buyStrips_.size() && k < chosen.size(); ++k) {
-        if (chosen[k] != buyStrips_[k].chosen && chosen[k] < buyStrips_[k].choices.size()) {
-            out.push_back(buyStrips_[k].choices[chosen[k]]);
+    for (std::size_t k = 0; k < strips.size() && k < chosen.size(); ++k) {
+        if (chosen[k] != strips[k].chosen && chosen[k] < strips[k].choices.size()) {
+            out.push_back(strips[k].choices[chosen[k]]);
         }
     }
     return out;
+}
+
+} // namespace
+
+std::vector<ts2::content::RecolourChoice> LotUi::boughtColours() {
+    return boughtFrom_ != nullptr ? changedColours(buyStrips_, boughtFrom_->chosenColours()) : std::vector<ts2::content::RecolourChoice>{};
+}
+
+std::vector<ts2::content::RecolourChoice> LotUi::rewardColours() {
+    const auto shown = shownStrips_.find(rewardDescribed_);
+    return shown != shownStrips_.end() ? changedColours(shown->second.strips, panel_.rewards().rewardColours())
+                                       : std::vector<ts2::content::RecolourChoice>{};
 }
 
 std::vector<CatalogGrid::Strip> LotUi::colourStrips(LotLife& life, std::uint32_t guid, bool forBuying) {
@@ -3328,6 +3371,11 @@ void LotUi::showReward(LotLife& life, const RewardsPanel::Picked& picked) {
     item.canHave = picked.canHave;
     if (const auto* picture = objectPicture(life, picked.guid, kPictureSide)) {
         item.picture = *picture;
+    }
+    // Only a career reward in the hand can be swapped for another colour yet.
+    rewardDescribed_ = picked.from == RewardsPanel::From::Career ? picked.guid : 0;
+    if (rewardDescribed_ != 0) {
+        item.strips = colourStrips(life, picked.guid, false);
     }
     panel_.rewards().startRewardPopup(std::move(item), picked.slot);
 }

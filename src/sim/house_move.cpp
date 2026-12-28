@@ -13,6 +13,7 @@
 #include "sim/household_combine.hpp"
 #include "sim/lot_changes.hpp"
 #include "sim/lot_place.hpp"
+#include "sim/move_in_rules.hpp"
 
 #include <algorithm>
 #include <format>
@@ -246,8 +247,13 @@ bool giveUpOwnedLots(dbpf::PackageImage& hood, const std::set<std::int32_t>& own
     return !lots.empty();
 }
 
-bool payLotOwner(dbpf::PackageImage& main, std::int32_t owner, std::int64_t value) {
+bool payLotOwner(dbpf::PackageImage& main, const nhood::LotDescriptionRecord& lot, bool inVacationPlace, std::int64_t worth) {
     constexpr std::size_t kFamily = 0x3D;  // person data
+    constexpr std::uint8_t kResidential = 0;
+    if (lot.own.type != lot_type::kCommunity && !(lot.own.type == kResidential && inVacationPlace)) {
+        return false;
+    }
+    const std::int32_t owner = lot.owner;
     const auto sims = simsOf(main);
     const auto sim = sims.find(static_cast<std::int16_t>(owner));
     if (owner <= 0 || owner > std::numeric_limits<std::int16_t>::max() || sim == sims.end() || sim->second.record.personData[kFamily] <= 0) {
@@ -262,7 +268,7 @@ bool payLotOwner(dbpf::PackageImage& main, std::int32_t owner, std::int64_t valu
     if (family.extraBytes != 0) {
         throw std::runtime_error("a household's record holds bytes that can't be written back");
     }
-    family.funds = static_cast<std::int32_t>(std::clamp<std::int64_t>(family.funds + value, 0, std::numeric_limits<std::int32_t>::max()));
+    family.funds = static_cast<std::int32_t>(std::clamp<std::int64_t>(family.funds + worth, 0, std::numeric_limits<std::int32_t>::max()));
     family.funds2 = family.funds;
     *stored = dbpf::storeResource(stored->key, fami::write(family));
     return true;

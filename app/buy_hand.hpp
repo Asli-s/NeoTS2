@@ -117,6 +117,8 @@ public:
     void setSnap(LotLife& lot, Snap snap);
     // "," (+1, clockwise) or "." (-1): turns the held object a quarter where it stands.
     void turn(LotLife& lot, int way);
+    // Hangs the held object higher (+1) or lower (-1), or at its usual height (0).
+    void raise(LotLife& lot, int way);
     // Turns the held object to `facing` (object data 1) where it stands, as dragging with the button
     // held does.
     void face(LotLife& lot, std::int16_t facing);

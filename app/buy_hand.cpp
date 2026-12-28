@@ -437,9 +437,11 @@ void BuyHand::recolour(LotLife& lot, std::vector<ts2::content::RecolourChoice> c
     }
     colours_ = std::move(colours);
     const auto at = lot.handSpotOf(carried_);
+    const std::int16_t careerOwner = careerOwner_;
     lot.handUserDelete(carried_);
     lot.handDrop(carried_);
     takeNew(lot, at);
+    careerOwner_ = carried_ != 0 ? careerOwner : std::int16_t{0};
 }
 
 void BuyHand::cancel(LotLife& lot) {
@@ -980,6 +982,12 @@ std::optional<BuyHand::DragTurn> BuyHand::dragTurn(int dx, int dy, const std::fu
         }
     }
     return best;
+}
+
+void BuyHand::raise(LotLife& lot, int way) {
+    if (carried_ != 0) {
+        lot.handRaise(carried_, way);
+    }
 }
 
 void BuyHand::turn(LotLife& lot, int way) {

@@ -115,11 +115,13 @@ bool Execution::setToNext(const bhav::Instruction& in, Frame& f) {
     }
 
     switch (searchType) {
-    case kVerifyStackObject:
-        return world().find(read(targetOwner, targetData, f)) != nullptr;
+    case kVerifyStackObject: {
+        const SimObject* object = world().find(read(targetOwner, targetData, f));
+        return object != nullptr && !object->deleting;
+    }
     case kVerifySimInStackObject: {
         const SimObject* object = world().find(read(targetOwner, targetData, f));
-        return object != nullptr && object->isPerson();
+        return object != nullptr && !object->deleting && object->isPerson();
     }
     case kVerifyNeighborInStackObject: {
         // The target holds a neighbor id. True when the neighborhood has that neighbor.
@@ -645,7 +647,7 @@ bool Execution::nextAllRound(const std::array<std::uint8_t, 16>& o, std::uint8_t
     return false;
 }
 
-// Next object beside the object in local [byte 6], in its room: the first object on the tile
+// Next object beside the object in local [byte 6], in its room: the object put last on the tile
 // at +x, then +y, -x and -y, continuing after the side the target is on. Running out is false
 // and leaves the target as it is.
 bool Execution::nextAdjacent(const std::array<std::uint8_t, 16>& o, std::uint8_t targetOwner, std::uint16_t targetData,
@@ -682,9 +684,7 @@ bool Execution::nextAdjacent(const std::array<std::uint8_t, 16>& o, std::uint8_t
         advance = true;
         const Tile side{static_cast<std::uint8_t>(origin.x + dx), static_cast<std::uint8_t>(origin.y + dy),
                         origin.level};
-        // The game takes the first object of the tile's own list. We use the lowest id.
-        const SimObject* candidate = world().nextAfter(std::numeric_limits<std::int16_t>::min(),
-                                                       [&](const SimObject& s) { return standsOnTile(s, side) && !s.deleting; });
+        const SimObject* candidate = lastOnTile(world(), side, [](const SimObject& s) { return !s.deleting; });
         if (candidate != nullptr && candidate->data[kRoomDataField] == reference.data[kRoomDataField]) {
             write(targetOwner, targetData, f, candidate->id);
             return true;

@@ -19,8 +19,8 @@
 
 namespace ts2::sim {
 
-// A new catalog house takes the number after the highest there, as its file name says: cx_<eight
-// digits>.package. `names` are the file names in the LotCatalog folder.
+// The lowest number no file in the LotCatalog folder has. A Sim's file without its house counts too, so
+// that a new house doesn't take that Sim along.
 std::uint32_t newCatalogNumber(std::span<const std::string> names);
 std::string catalogHouseName(std::uint32_t number);
 std::string catalogSimName(std::uint32_t number, std::uint32_t guid);
@@ -68,7 +68,7 @@ std::optional<MovedHousehold> removeMovedHousehold(dbpf::PackageImage& main, std
 // is no longer there and their business goes, as nothing is paid for them. False when there is none.
 bool giveUpOwnedLots(dbpf::PackageImage& hood, const std::set<std::int32_t>& owners);
 
-// Pays a lot's owner its value, into the owner's household funds. False when `owner` has no household.
-bool payLotOwner(dbpf::PackageImage& main, std::int32_t owner, std::int64_t value);
+// Only a community lot is paid for, and a house in a vacation place. False when nothing is paid.
+bool payLotOwner(dbpf::PackageImage& main, const nhood::LotDescriptionRecord& lot, bool inVacationPlace, std::int64_t worth);
 
 } // namespace ts2::sim

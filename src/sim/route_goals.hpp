@@ -133,7 +133,7 @@ int eighthToward(float dx, float dy);
 // Square is the game's test for a Sim's place: its 0.2-tile square, snapped, against the objects'
 // snapped footprints, overlapping strictly. `square` grows that square and `skip` leaves owners out.
 struct SimSquare {
-    std::array<float, 4> grow{};  // tiles added to the -y, -x, +y and +x sides before turning
+    std::array<float, 4> grow{};  // tiles added to the -y, +x, +y and -x sides before turning
     int direction = 0;            // object data 1, 0-7
     float border = 0;             // tiles added on every side after turning
 };

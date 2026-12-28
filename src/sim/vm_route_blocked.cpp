@@ -480,7 +480,9 @@ SimObject* Execution::makeDestination(SimObject& mover, const SimObject& other, 
     made.x = mover.x;
     made.y = mover.y;
     made.level = mover.level;
-    made.tile = mover.tile;
+    if (mover.tile) {
+        world().putOnTile(made, *mover.tile);
+    }
     made.ownRoutingSlot = std::move(*slot);
     world().updateRoom(made);
     if (startCreated) {

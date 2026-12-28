@@ -718,19 +718,26 @@ BuildScripts loadBuildScripts(const std::vector<Product>& products) {
     return scripts;
 }
 
-std::set<std::uint32_t> loadFencesWith(const std::vector<Product>& products, const std::string& property) {
-    constexpr std::uint32_t kFenceProperties = 0x2CB230B8;
-    // A property's number, decimal or 0x hex, or a binary flag's "true".
-    const auto number = [](const std::string& text) -> unsigned long long {
-        if (text == "true") {
-            return 1;
-        }
-        return std::strtoull(text.c_str(), nullptr, text.starts_with("0x") ? 16 : 10);
-    };
-    std::set<std::filesystem::path> folders;
-    for (const auto& objects : objectLoadOrder(products)) {
-        folders.insert(objects.parent_path().parent_path() / "Catalog" / "Patterns");
+namespace {
+
+constexpr std::uint32_t kFenceProperties = 0x2CB230B8;
+
+unsigned long long fenceNumber(const std::string& text) {
+    if (text == "true") {
+        return 1;
     }
+    return std::strtoull(text.c_str(), nullptr, text.starts_with("0x") ? 16 : 10);
+}
+
+void addFenceWith(const std::map<std::string, std::string>& values, const std::string& property, std::set<std::uint32_t>& found) {
+    const auto guid = values.find("guid"), flag = values.find(property);
+    if (guid != values.end() && flag != values.end() && fenceNumber(flag->second) != 0) {
+        found.insert(static_cast<std::uint32_t>(fenceNumber(guid->second)));
+    }
+}
+
+std::set<std::uint32_t> gameFencesWith(const std::vector<Product>& products, const std::string& property) {
+    const auto packages = catalogPackages(products, "Patterns");
     // The catalog doesn't change while the game runs, so every lot after the first gets the same set.
     static std::mutex cacheLock;
     static std::map<std::pair<std::set<std::filesystem::path>, std::string>, std::set<std::uint32_t>> cache;
@@ -766,7 +773,17 @@ std::set<std::uint32_t> loadFencesWith(const std::vector<Product>& products, con
             }
         }
     }
-    cache.emplace(std::pair{folders, property}, found);
+    cache.emplace(std::pair{packages, property}, found);
+    return found;
+}
+
+} // namespace
+
+std::set<std::uint32_t> loadFencesWith(const std::vector<Product>& products, const std::string& property) {
+    std::set<std::uint32_t> found = gameFencesWith(products, property);
+    for (const auto& set : customSets(kFenceProperties)) {
+        addFenceWith(set->values, property, found);
+    }
     return found;
 }
 

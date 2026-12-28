@@ -981,7 +981,8 @@ void animateStopEndsOverlaysByKindAndPriority() {
     code.add(kObjectGroup, 0x1234, bhav({
         expr(owner::kMyData, 0x20, op::kAssign, owner::kParam, 0, 1, E),
         expr(owner::kMyData, 0x21, op::kAdd, owner::kLiteral, 1, 2, E),
-        expr(owner::kMyData, 0x22, op::kAssign, owner::kParam, 2, T, E),
+        expr(owner::kMyData, 0x22, op::kAssign, owner::kParam, 2, 3, E),
+        expr(owner::kMyData, 0x23, op::kAdd, owner::kParam, 4, T, E),
     }, 5));
     ts2::sim::World world;
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
@@ -1002,9 +1003,12 @@ void animateStopEndsOverlaysByKindAndPriority() {
     CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::True);
     CHECK(sim.data[0x21] == 1);
     CHECK(sim.overlays.size() == 1 && sim.overlays[0].stopped && std::fabs(sim.overlays[0].lengthMs - 1233.33f) < 0.1f);
+    const auto tell = [&] { ts2::sim::tellOverlayEvents(world, vm, sim.id, [](const ts2::sim::RunResult&) {}); };
+    tell();
+    CHECK(sim.data[0x21] == 3 && sim.data[0x20] == 9997 && sim.data[0x22] == 25 && sim.data[0x23] == 3);
     world.advanceClock(300);
-    ts2::sim::tellOverlayEvents(world, vm, sim.id, [](const ts2::sim::RunResult&) {});
-    CHECK(sim.overlays.empty());
+    tell();
+    CHECK(sim.overlays.empty() && sim.data[0x21] == 4 && sim.data[0x20] == 9999 && sim.data[0x23] == 4);
 
     // By category (kind 5, idle): only the overlays whose entry says "(idle)" fade out.
     CHECK(ts2::content::animationCategory("a-idle-neutral-armsside-wtc-breatheloop(idle)") == 4);
@@ -1026,6 +1030,70 @@ void animateStopEndsOverlaysByKindAndPriority() {
     CHECK(sim.overlays.size() == 2 && sim.overlays[0].stopped && !sim.overlays[1].stopped);
     // Stopped 42 ms into its 233.33 ms fade in, it falls from the share it had then.
     CHECK(sim.overlays[0].stoppedAt && std::fabs(*sim.overlays[0].stoppedAt - 42.0f / 233.33f) < 0.01f);
+}
+
+void stoppedOverlaysTellTheirMarksAndEnd() {
+    Instruction stop;
+    stop.opcode = 0x006C;
+    stop.trueTarget = T;
+    stop.falseTarget = F;
+    const std::uint8_t bytes[] = {0, 0, 0x42, owner::kMyData, 0x0B, 0, 0x86, 3, 0};
+    std::copy(std::begin(bytes), std::end(bytes), stop.operands.begin());
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({stop}));
+    code.add(kObjectGroup, 0x1001, bhav({
+        expr(owner::kTemp, 1, op::kAdd, owner::kParam, 0, 1, E),
+        expr(owner::kTemp, 0, op::kAdd, owner::kLiteral, 1, 2, E),
+        expr(owner::kTemp, 2, op::kAdd, owner::kParam, 4, T, E),
+    }, 5));
+    ts2::sim::World world;
+    world.setAnimationEvents([](const std::string&) -> const std::vector<ts2::sim::AnimationEvent>& {
+        static const std::vector<ts2::sim::AnimationEvent> marks{{200, 601}, {950, 602}};
+        return marks;
+    });
+    world.setAnimationLengths([](const std::string&) -> std::optional<float> { return 1000.0f; });
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& other = world.create(kObjectGroup, typed(kFridgeGuid));
+    Vm vm(code, {}, &world);
+    ts2::sim::PlayingOverlay overlay;
+    overlay.name = "a-idle";
+    overlay.lengthMs = 1000;
+    overlay.plays = -1;
+    overlay.eventTree = 0x1001;
+    overlay.codeOwner = kObjectGroup;
+    overlay.stackObject = other.id;
+    const auto start = [&] {
+        sim.overlays.clear();
+        overlay.startMs = world.clockMs();
+        sim.overlays.push_back(overlay);
+    };
+    const auto tell = [&] {
+        sim.thread.temps = {};
+        ts2::sim::tellOverlayEvents(world, vm, sim.id, [](const ts2::sim::RunResult&) {});
+    };
+    const auto stopNow = [&] { return vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True; };
+    start();
+    world.advanceClock(900);
+    tell();
+    CHECK(sim.thread.temps[1] == 601 && sim.thread.temps[2] == 0);
+    CHECK(stopNow());
+    tell();
+    CHECK(sim.thread.temps[1] == 9997 - 1 && sim.thread.temps[2] == 2);
+    world.advanceClock(300);
+    tell();
+    CHECK(sim.thread.temps[0] == 3 && sim.thread.temps[2] == 3 && sim.overlays.empty());
+    CHECK(sim.thread.temps[1] == static_cast<std::int16_t>(602 + 9998 + 9999));
+    start();
+    CHECK(stopNow());
+    tell();
+    CHECK(sim.thread.temps[0] == 2 && sim.thread.temps[1] == 9998 && sim.overlays.empty());
+    start();
+    world.advanceClock(500);
+    tell();
+    CHECK(stopNow());
+    world.remove(other);
+    tell();
+    CHECK(sim.thread.temps[0] == 0 && sim.overlays.size() == 1);
 }
 
 // Animate Stop by name finds the clip as the start does: a teen's entry naming a clip the game
@@ -1638,6 +1706,7 @@ std::vector<Test> vmAnimationTests() {
         {"Animate Sim events reach their tree", animateSimEventsReachTheirTree},
         {"Animate Sim end events follow the fade", animateSimEndEventsFollowTheFade},
         {"Animate Stop ends overlays by kind and priority", animateStopEndsOverlaysByKindAndPriority},
+        {"stopped overlays tell their marks and end", stoppedOverlaysTellTheirMarksAndEnd},
         {"Animate Stop by name falls back to the adult clip", animateStopByNameFallsBackToTheAdultClip},
         {"Animate Stop list 0x80 names the clip for me", animateStopSpecialListNamesTheClipForMe},
         {"Animate Sim flips from temp 3", animateSimFlipsFromTemp3},

@@ -2031,14 +2031,15 @@ std::shared_ptr<const ts2::faceshape::FaceShape> LotLife::editedFace(const ts2::
 }
 
 std::shared_ptr<const ts2::faceshape::FaceShape> LotLife::childFace(const ts2::scene::EditedSim& father, const ts2::scene::EditedSim& mother,
-                                                                    const std::vector<std::pair<std::string, bool>>& picks, const std::string& skin) {
+                                                                    const std::vector<std::pair<std::string, bool>>& picks, const std::string& skin,
+                                                                    bool seamLimits) {
     const auto faceOf = [&](const ts2::scene::EditedSim& sim) {
         auto face = sim.look(outfitCatalog_.get()).faceShape;
         return face ? face : faceStart(sim);
     };
     const auto a = faceOf(father);
     const auto b = faceOf(mother);
-    auto face = a && b ? ts2::scene::newbornFaceShape(assets_, *a, *b, picks, skin) : std::nullopt;
+    auto face = a && b ? ts2::scene::newbornFaceShape(assets_, *a, *b, picks, skin, seamLimits) : std::nullopt;
     return face ? std::make_shared<const ts2::faceshape::FaceShape>(std::move(*face)) : nullptr;
 }
 

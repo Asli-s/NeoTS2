@@ -22,6 +22,7 @@ struct PlacedFlags {
     int type = 0;  // OBJD field 9, the object type
     bool postTrans = false;  // its model has a node named "post_trans", as a deck's support column does
     bool needsPoolEdge = false;
+    std::uint32_t guid = 0;
 };
 
 // Whether an object that stands in for a floor (object data 0x62 bit 0) is on tile (x, y) of `level`,
@@ -47,8 +48,7 @@ struct GroundSpot {
 // as the object allows. Positions are in tiles on the game's axes (the lot's x is a position's y),
 // levels count from 0 for the ground storey.
 //
-// Not run yet: the objects the low ceiling rule lets through (a list the game looks up by the object's resource, not known yet). The roof rule is
-// PlacementRoofs.
+// The roof rule is PlacementRoofs.
 class PlacementGround {
 public:
     explicit PlacementGround(const content::Lot& lot);

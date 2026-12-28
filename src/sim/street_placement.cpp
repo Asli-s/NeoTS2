@@ -75,6 +75,22 @@ std::vector<Tile> tilesAt(const World& world, const SimObject& object, const Sna
     return tiles;
 }
 
+std::optional<Tile> raisedSunkenTub(const World& world, const SimObject& object, const SnapTarget& spot) {
+    constexpr std::size_t kFlagField = 0x08, kCategoryField = 0x3B;
+    constexpr std::int16_t kSunken = 0x4000, kHotTub = 0x3D;
+    constexpr std::uint8_t kFirstUpperStorey = 2;
+    if (object.data[kCategoryField] != kHotTub || (object.data[kFlagField] & kSunken) == 0) {
+        return std::nullopt;
+    }
+    const std::vector<Tile> tiles = tilesAt(world, object, spot);
+    if (tiles.empty() || tiles.back().level != kFirstUpperStorey) {
+        return std::nullopt;
+    }
+    const auto [lowX, highX] = std::ranges::minmax(tiles, {}, &Tile::x);
+    const auto [lowY, highY] = std::ranges::minmax(tiles, {}, &Tile::y);
+    return Tile{static_cast<std::uint8_t>((lowX.x + highX.x) / 2), static_cast<std::uint8_t>((lowY.y + highY.y) / 2), kFirstUpperStorey};
+}
+
 std::optional<content::WallSegment> broughtWall(const World& world, const SimObject& object, const SnapTarget& spot) {
     constexpr std::size_t kCategoryField = 0x3B, kWallCutoutsField = 0x45;
     constexpr std::uint16_t kStraightSides = 0x0F;

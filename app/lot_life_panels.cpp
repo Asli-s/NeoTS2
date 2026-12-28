@@ -932,7 +932,7 @@ std::vector<LotLife::Memory> LotLife::memories(std::int16_t sim) {
         if (subject != nullptr && subject->definition.field(ts2::objd::field::kType) == ts2::sim::kPersonType) {
             m.subjectNeighbor = world.neighborIdWithGuid(m.subject);
             female = m.subjectNeighbor != 0 && world.neighborPersonValue(m.subjectNeighbor, ts2::sim::kGenderPersonData) == 1;
-            m.subjectFullName = catalog(*subject, 0, false) + " " + catalog(*subject, 2, false);
+            m.subjectFullName = ts2::content::fullName(catalog(*subject, 0, false), catalog(*subject, 2, false));
         } else if (subject != nullptr) {
             // Some shipped Sims' objects aren't of the person type, as a stray Nervous Subject's in
             // Strangetown isn't. When a neighbor has that GUID, its portrait still shows.

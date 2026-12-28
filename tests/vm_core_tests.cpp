@@ -772,6 +772,19 @@ void setToNextWithoutTargetFlagUsesStackObject() {
     CHECK(w.controller->thread.stackObjectId == 3);
 }
 
+void setToNextVerifiesOnlyObjectsThatStay() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({setToNext(0x1A, owner::kStackObjectId, 0, 0, T, F)}));
+    code.add(kObjectGroup, 0x1001, bhav({setToNext(0x1E, owner::kStackObjectId, 0, 0, T, F)}));
+    SmallWorld w;
+    ts2::sim::SimObject& sim = *w.world.find(5);
+    w.controller->thread.stackObjectId = sim.id;
+    Vm vm(code, {}, &w.world);
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True && vm.run(*w.controller, 0x1001).outcome == Outcome::True);
+    sim.deleting = true;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::False && vm.run(*w.controller, 0x1001).outcome == Outcome::False);
+}
+
 void setToNextFindsTheJobObjectOfTheSim() {
     MemoryCodeSource code;
     addSmallWorldTypes(code);
@@ -1352,6 +1365,7 @@ std::vector<Test> vmCoreTests() {
         {"neighbor person data reads and writes", neighborPersonDataReadsAndWrites},
         {"Get Direction To measures towards the stack object", getDirectionToMeasuresTowardsStackObject},
         {"Set to Next without target flag uses stack object", setToNextWithoutTargetFlagUsesStackObject},
+        {"Set to Next verifies only objects that stay", setToNextVerifiesOnlyObjectsThatStay},
         {"Create Object makes it the stack object", createObjectMakesItTheStackObject},
         {"Create Object stamps the birth date", createObjectStampsTheBirthDate},
         {"Constants [temp] index with a temp", constantsByTempIndexWithATemp},

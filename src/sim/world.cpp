@@ -4,15 +4,18 @@
 
 #include "sim/code_source.hpp"
 #include "sim/motives.hpp"
+#include "sim/move_in_rules.hpp"
 #include "sim/relationship_table.hpp"
 #include "sim/route_destinations.hpp"
 #include "sim/step_over.hpp"
 
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cmath>
 #include <ctime>
 #include <mutex>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -710,6 +713,24 @@ float World::standingLift(int level, double x, double y) const {
     return standingRegion(level, x, y) == kStagePlatformRegion ? kStageLift : 0.0f;
 }
 
+bool World::stageAtCorner(int level, double x, double y) const {
+    // Points far outside any lot are refused before they become tile numbers.
+    constexpr double kFarthest = 1e6;
+    if (!platformRegion_ || !std::isfinite(x) || !std::isfinite(y) || x < 0 || y < 0 || x > kFarthest || y > kFarthest) {
+        return false;
+    }
+    struct Beside {
+        int dx, dy;
+        std::array<int, 2> quarters;  // the tile's two that touch the corner
+    };
+    static constexpr std::array<Beside, 4> kBeside{{{-1, -1, {1, 2}}, {0, -1, {0, 1}}, {0, 0, {0, 3}}, {-1, 0, {2, 3}}}};
+    const int cx = static_cast<int>(std::floor(x + 0.5)), cy = static_cast<int>(std::floor(y + 0.5));
+    return std::ranges::any_of(kBeside, [&](const Beside& b) {
+        const int tx = cx + b.dx, ty = cy + b.dy;
+        return tx >= 0 && ty >= 0 && std::ranges::any_of(b.quarters, [&](int q) { return platformRegion_(level, tx, ty, q) == kStagePlatformRegion; });
+    });
+}
+
 bool World::standsInPool(int level, double x, double y) const {
     const auto region = standingRegion(level, x, y);
     return region == kPoolPlatformRegion || region == kOtherPoolPlatformRegion;
@@ -912,11 +933,41 @@ std::optional<std::uint32_t> World::makeFamily(std::string name, bool college, s
     return family;
 }
 
+void World::closeGreekHouse(std::int32_t lot) {
+    static constexpr std::array<std::uint32_t, 2> kMemberTokens{0x0EAA2454, 0x2EAA244C};
+    const auto ofThisHouse = [lot](std::uint32_t guid, std::int32_t home) {
+        return std::ranges::find(kMemberTokens, guid) != kMemberTokens.end() && home == lot;
+    };
+    // Only the inventories holding such a token are taken into use, as those are then saved.
+    std::set<std::int32_t> members;
+    for (const auto& [key, inventory] : inventories_) {
+        if (key.first == InventoryKind::Neighbor) {
+            members.insert(key.second);
+        }
+    }
+    if (hood_ && hood_->record) {
+        for (const auto& [id, inventory] : hood_->record->neighbors) {
+            if (std::ranges::any_of(inventory.singular, [&](const auto& token) { return !token.properties.empty() && ofThisHouse(token.guid, token.properties[0]); })) {
+                members.insert(id);
+            }
+        }
+    }
+    for (const std::int32_t id : members) {
+        if (Inventory* inventory = this->inventory(InventoryKind::Neighbor, id)) {
+            std::erase_if(inventory->singular, [&](const auto& token) { return token && !token->properties.empty() && ofThisHouse(token->guid, token->properties[0]); });
+        }
+    }
+    changeLotType(lot, lot_type::kResidential);
+}
+
 void World::moveFamilyOut(std::uint32_t family) {
     constexpr std::uint32_t kFurnishingsLeftOut = 8;
     const auto lots = familyLotIds(family);
     if (!lots || lots->home == 0) {
         return;
+    }
+    if (placedLotType(lots->home) == lot_type::kGreekHouse) {
+        closeGreekHouse(lots->home);
     }
     SavedNeighborhood& hood = ownNeighborhood();
     hood.familyLots[family] = 0;
@@ -1032,6 +1083,14 @@ void World::unlinkNeighbor(std::int16_t id) {
     (*data)[kUnlinkedPersonData] = 1;
     (*data)[kFamilyPersonData] = 0;
     unlinkedNeighbors_.insert(id);
+    constexpr std::uint32_t kBusinessFlag = 0x40;
+    const auto owners = hood_->lotOwners;
+    for (const auto& [lot, owner] : owners) {
+        if (owner == id) {
+            setLotOwner(lot, 0);
+            setLotFlags(lot, kBusinessFlag, false);
+        }
+    }
 }
 
 // A neighbor's ties are kept by type, in the order they were added within a type. A father, mother

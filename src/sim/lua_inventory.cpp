@@ -1,6 +1,6 @@
 #include "sim/lua_internals.hpp"
 
-#include "formats/object_archive.hpp"
+#include "sim/stored_objects.hpp"
 
 namespace ts2::sim::lua_detail {
 
@@ -312,16 +312,7 @@ int inventoryTokenArchiveGuids(lua_State* L) {
     if (index >= 1 && static_cast<std::size_t>(index) <= inventory.singular.size()) {
         const TokenRef& token = inventory.singular[static_cast<std::size_t>(index) - 1];
         const auto owner = world.archiveOwner(static_cast<InventoryKind>(self->kind), self->id);
-        const std::uint32_t id = token ? token->value2 : 0;
-        const World::PendingArchive* pending = id != 0 ? world.findPendingArchive(id, owner) : nullptr;
-        const bool copied = pending != nullptr && !pending->record.empty();
-        if (pending != nullptr && !copied) {
-            std::ranges::transform(pending->objects, std::back_inserter(guids), &World::PendingObject::guid);
-        } else if (const auto bytes = copied ? std::optional(pending->record) : id != 0 ? world.archive(id, owner) : std::nullopt) {
-            if (const auto record = archive::readRecord(*bytes)) {
-                std::ranges::transform(record->objects, std::back_inserter(guids), &archive::Object::guid);
-            }
-        }
+        guids = archivedGuids(world, token ? token->value2 : 0, owner);
     }
     lua_newtable(L);
     for (std::size_t i = 0; i < guids.size(); ++i) {
@@ -391,7 +382,6 @@ int inventoryRemoveTokensOfGuid(lua_State* L) {
     const auto value = static_cast<std::uint16_t>(argInt(L, 3));
     // The game reads the mask only from three or four arguments and never looks at the fourth.
     const auto mask = static_cast<std::uint16_t>(args == 3 || args == 4 ? argInt(L, 4) : 0xFFFF);
-    const auto owner = world.archiveOwner(static_cast<InventoryKind>(self->kind), self->id);
     const auto removed = std::erase_if(inventory.singular, [&](const TokenRef& t) {
         if (!t || t->guid != guid || (t->flags & kTokenMarkedForDeletion) != 0 || (value & mask) != (t->flags & mask) || t->category != 0) {
             return false;

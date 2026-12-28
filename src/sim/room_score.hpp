@@ -3,6 +3,7 @@
 #include "sim/happiness.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 
@@ -44,8 +45,8 @@ public:
     RoomScores(const content::Lot& lot, const RoomMap& rooms, const content::BuildScripts& scripts, const content::BuildingPrices& prices,
                const RoomScoreTunings& tunings = {});
 
-    // Adds up the lot's objects again, in place of those counted before.
-    void countObjects(const World& world, CodeSource& code);
+    // Objects without a model, by `hasModel`, are left out.
+    void countObjects(const World& world, CodeSource& code, const std::function<bool(const SimObject&)>& hasModel = {});
 
     // The score where a Sim is, -100 to 100, and 0 off the lot. In the dark it is up to 20 lower:
     // `light` is how bright the floor there is (0 to 1), and none counts as well lit.

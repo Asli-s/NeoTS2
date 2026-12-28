@@ -60,8 +60,9 @@ HouseholdCount householdCount(const content::Neighborhood& hood, std::uint32_t f
         return count;
     }
     for (const std::uint32_t guid : it->second.members) {
-        const auto n = std::ranges::find_if(hood.neighbors, [&](const auto& entry) { return entry.second.guid == guid; });
-        if (n == hood.neighbors.end()) {
+        // The highest id counts when two neighbors have one GUID, as in World::neighborIdWithGuid.
+        const auto n = std::find_if(hood.neighbors.rbegin(), hood.neighbors.rend(), [&](const auto& entry) { return entry.second.guid == guid; });
+        if (n == hood.neighbors.rend()) {
             ++count.humans;
             continue;
         }

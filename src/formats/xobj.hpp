@@ -33,7 +33,7 @@ struct Header {
     float value3 = 0;
     std::int32_t value4 = -1;
     std::int16_t stepOver = 0;  // the id of the portal object Sims step over this one by, 0 for none
-    float value6 = 0;
+    float value6 = 0;  // how much higher than usual the player hung it, from version 0xD7
 };
 
 struct Token {

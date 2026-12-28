@@ -134,8 +134,9 @@ std::optional<ArrangedHousehold> arrangeHousehold(const HoodRecords& h, ts2::sce
     ArrangedHousehold out;
     std::vector<ts2::sim::FamilyPictureSim> members;
     for (const std::uint32_t guid : found->second.members) {
-        const auto n = std::find_if(h.hood.neighbors.begin(), h.hood.neighbors.end(), [&](const auto& e) { return e.second.guid == guid; });
-        if (n == h.hood.neighbors.end()) {
+        // The highest id counts when two neighbors have one GUID, as in World::neighborIdWithGuid.
+        const auto n = std::find_if(h.hood.neighbors.rbegin(), h.hood.neighbors.rend(), [&](const auto& e) { return e.second.guid == guid; });
+        if (n == h.hood.neighbors.rend()) {
             continue;
         }
         const auto& data = n->second.personData;
@@ -567,6 +568,19 @@ std::vector<std::pair<std::uint32_t, ts2::tga::Pixels>> Game::drawMissingFamilyP
         }
     }
     return shown;
+}
+
+std::optional<ts2::tga::Pixels> Game::drawNewFamilyPicture(std::uint32_t family) {
+    if (hoodPictures_) {
+        hoodPictures_->recordsRead = false;
+        hoodPictures_->tried.erase(family);
+    }
+    auto drawn = drawMissingFamilyPictures({family});
+    if (drawn.empty()) {
+        return std::nullopt;
+    }
+    hoodUi_.setFamilyPicture(family, drawn.front().second);
+    return std::move(drawn.front().second);
 }
 
 std::optional<ts2::tga::Pixels> Game::drawHoodFamilyPicture(std::uint32_t family) {

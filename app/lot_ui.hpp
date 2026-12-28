@@ -286,6 +286,8 @@ public:
     // An object's name (line 0) or description (line 1) as shown for it (see LotLife::shownObjectText).
     std::string objectText(LotLife& life, std::uint32_t object, std::uint16_t line) const;
     void showReward(LotLife& life, const RewardsPanel::Picked& picked);
+    bool takeRewardColourPicked() { return panel_.rewards().takeRewardColourPicked(); }
+    std::vector<ts2::content::RecolourChoice> rewardColours();
     void showInventoryItem(LotLife& life, std::uint32_t object, const RewardsPanel::Picked& picked);
     void withdrawInventoryOffer() {
         panel_.rewards().hideAdd();
@@ -518,6 +520,7 @@ public:
     bool takeColourPicked() { return boughtFrom_ != nullptr && boughtFrom_->takeColourPicked(); }
     // The Buy or Build catalog item just clicked, once, for the hand to pick up.
     std::optional<std::uint32_t> takeBought() { return std::exchange(bought_, std::nullopt); }
+    bool takePickRefused() { return std::exchange(pickRefused_, false); }
     // Whether Buy mode's history has a change to undo and one to redo, for the panel's arrows.
     void setHistory(bool undo, bool redo) {
         canUndo_ = undo;
@@ -717,6 +720,12 @@ private:
     const SharedButtons* sharedButtons() const;
     void showBuyTools();
     void showCatalog(LotLife& life, CatalogGrid& grid);
+    // Null for one a tool builds or paints.
+    const ts2::objd::ObjectDefinition* catalogObject(LotLife& life, bool building, std::uint32_t item) const;
+    // Before wholesale and the household's discount.
+    std::optional<std::int32_t> catalogItemPrice(LotLife& life, bool building, std::uint32_t item) const;
+    CatalogGrid::CellLook catalogCellLook(LotLife& life, bool building, std::uint32_t item);
+    bool catalogAllows(LotLife& life, bool building, std::uint32_t item);
     // The same for a catalog of wall or floor coverings.
     void showCoveringCatalog(CatalogGrid& grid, bool walls);
     // The 1/2 Walls or Fences catalog: `fences` listed, `chosen` the GUID of the one chosen.
@@ -825,6 +834,7 @@ private:
     bool offerStale_ = false;    // its picture was drawn after the offer was filled
     bool canUndo_ = false, canRedo_ = false;
     std::optional<std::uint32_t> bought_;  // see takeBought
+    bool pickRefused_ = false;
     CatalogGrid* boughtFrom_ = nullptr;  // the catalog bought_ was clicked in
     bool buying_ = false;                  // see setBuying
     Tool tool_ = Tool::Hand;               // see setTool

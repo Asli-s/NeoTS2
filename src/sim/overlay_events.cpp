@@ -56,6 +56,61 @@ double repeatedPlayMs(const World& world, const std::string& name, bool repeats)
     const std::optional<float> ms = world.animationLengths()(name);
     return ms && *ms > 0 ? *ms : 0;
 }
+
+template <class Clip>
+std::int16_t clipPlaysLeft(const World& world, const Clip& clip, double now) {
+    const double playMs = clip.plays > 1 ? repeatedPlayMs(world, clip.name, true) : 0;
+    if (!(playMs > 0)) {
+        return clip.plays;
+    }
+    const double over = std::ceil((now - clip.clipStartMs()) * std::abs(clip.speed) / playMs) - 1;
+    return static_cast<std::int16_t>(std::clamp(clip.plays - over, 1.0, static_cast<double>(clip.plays)));
+}
+
+std::int16_t percentOf(double played, double length) {
+    return static_cast<std::int16_t>(length > 0 ? std::clamp(100.0 * played / length, 0.0, 100.0) : 100.0);
+}
+
+// kBlendedOutEvent comes only when the clip reaches its own end before the fade does.
+struct FadingEvent {
+    std::int16_t id = 0;
+    std::string sound;  // a mark that plays a sound instead of telling the tree
+    double atMs = 0;
+};
+std::optional<FadingEvent> nextFadingEvent(const World& world, PlayingOverlay& overlay, double now) {
+    PlayingOverlay::Stopped& stop = *overlay.stop;
+    if (!stop.toldKilled) {
+        stop.toldKilled = true;
+        return FadingEvent{kKilledEvent, {}, now};
+    }
+    const bool fades = overlay.blendOutMs.value_or(kOverlayBlendMs) > 0;
+    if (!overlay.blendingOut && fades) {
+        overlay.blendingOut = true;
+        return FadingEvent{kBlendingOutEvent, {}, now};
+    }
+    const auto& marks = world.animationEvents() ? world.animationEvents()(overlay.name) : kNoEvents;
+    const double speed = std::abs(overlay.speed) > 0 ? std::abs(overlay.speed) : 1.0;
+    const double start = overlay.clipStartMs();
+    const double until = std::min(now, overlay.startMs + overlay.lengthMs);
+    const double clipMs = repeatedPlayMs(world, overlay.name, true);
+    const double playMs = stop.repeats ? clipMs : 0;
+    skipRestoredEvents(overlay.restoredAtMs, overlay.eventsTold, marks, start, speed, playMs);
+    double endAt = kNever;
+    if (clipMs > 0) {
+        endAt = start + (std::floor(stop.clipMs / clipMs) + 1) * clipMs / speed;
+    }
+    const double markAt = markTime(marks, overlay.eventsTold, start, speed, playMs);
+    if (markAt <= until && (stop.toldClipEnd || markAt <= endAt)) {
+        const auto& mark = marks[overlay.eventsTold % marks.size()];
+        ++overlay.eventsTold;
+        return FadingEvent{static_cast<std::int16_t>(mark.id), mark.sound, markAt};
+    }
+    if (!stop.toldClipEnd && endAt <= until) {
+        stop.toldClipEnd = true;
+        return FadingEvent{kBlendedOutEvent, {}, endAt};
+    }
+    return std::nullopt;
+}
 } // namespace
 
 std::int16_t playsLeft(const World& world, const PlayingOverlay& overlay, double nowMs) { return clipPlaysLeft(world, overlay, nowMs); }
@@ -67,7 +122,8 @@ void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::functio
     }
     // The tree runs at the moment of the event, which a tick only notices after it.
     auto tell = [&](const PlayingOverlay& o, std::int16_t event, std::int16_t percent, double atMs) {
-        if (o.eventTree == 0) {
+        // A stopped one tells nothing more once its tree's stack object is gone.
+        if (o.eventTree == 0 || (o.stopped && o.stackObject != 0 && world.find(o.stackObject) == nullptr)) {
             return;
         }
         SimObject* who = world.find(id);
@@ -105,15 +161,30 @@ void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::functio
             continue;
         }
         const double played = now - found->startMs;
-        if (found->stopped) {
-            if (ends && played >= found->lengthMs) {
+        if (found->stopped && found->stop) {
+            const std::int16_t percent = percentOf(played, found->stop->lengthMs);
+            for (std::size_t told = 0; found != nullptr && told < kMaxEventsPerClip; ++told) {
+                const auto next = nextFadingEvent(world, *found, now);
+                if (!next) {
+                    break;
+                }
+                if (next->sound.empty()) {
+                    tell(PlayingOverlay(*found), next->id, percent, next->atMs);
+                } else if (const auto& play = world.animationSound()) {
+                    play(id, next->sound);
+                }
+                found = find(key);
+            }
+            if (found != nullptr && ends && played >= found->lengthMs) {
+                const PlayingOverlay ended = *found;
                 object->overlays.erase(object->overlays.begin() + (found - object->overlays.data()));
+                tell(ended, kEndEvent, percent, ended.startMs + ended.lengthMs);
             }
             continue;
         }
         const bool endless = found->plays < 0;
         const double length = found->lengthMs;
-        const auto percent = static_cast<std::int16_t>(length > 0 ? std::clamp(100.0 * played / length, 0.0, 100.0) : 100.0);
+        const std::int16_t percent = percentOf(played, length);
         const double blendOut = found->blendOutMs.value_or(kOverlayBlendMs);
         // The clip's own SimAntics events and the blending-out event, in the order they come, the clip's
         // own first where two come at once.

@@ -276,7 +276,8 @@ struct BuildScripts {
 BuildScripts loadBuildScripts(const std::vector<Product>& products);
 
 // The GUIDs of the build catalog's greenhouse walls: the fences (XFNC resources in each product's
-// Catalog/Patterns packages) whose isgreenhouse is set. A fence that can't be read is left out.
+// Catalog/Patterns packages and in the player's Downloads) whose isgreenhouse is set. A fence that
+// can't be read is left out.
 std::set<std::uint32_t> loadGreenhouseFences(const std::vector<Product>& products);
 // The GUIDs of the catalog's fences a Sim may walk over (XFNC maywalkover). They are the only
 // room walls that don't block walking.

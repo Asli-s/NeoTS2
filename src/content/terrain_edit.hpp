@@ -167,6 +167,8 @@ public:
     // With `pool`, `corner` is on the pool's rim, its bed goes a storey below `h`, and a pool already under
     // it doesn't stop it.
     void platformAdded(const TerrainCorner& corner, float h, bool pool = false);
+    // Lowers the ground under a sunken hot tub on a platform, or it would show in the basin.
+    void sinkUnderTub(const TerrainCorner& tile);
     // Why a pool can't be dug under a ground tile, as a placement error: pond water on it, a beach, an
     // object in the way or a round pool corner beside it that the pool would cut into. None when it can.
     std::optional<int> poolRefusal(const TerrainCorner& tile) const;
@@ -223,6 +225,7 @@ private:
     bool floorHeldBad(const TerrainCorner& c, std::vector<TerrainRefusal>* refusals) const;
     bool platformNear(const TerrainCorner& c) const;
     bool poolUnder(const TileQuarter& q) const;
+    std::optional<std::int32_t> regionOn(const TileQuarter& q) const;
     bool fenceBad(const TerrainCorner& c, float h, std::vector<TerrainRefusal>* refusals) const;
     bool underAwning(const TerrainCorner& c) const;
     bool beachBad(const TerrainCorner& c) const;

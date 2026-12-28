@@ -683,26 +683,23 @@ void Execution::runPushedAtOnce(SimObject& sim, const SimObject& object, const Q
         World& world;
         std::int16_t priority, autonomous;
         std::optional<std::pair<std::uint32_t, bool>> running;  // the running interaction's id and flag
-        bool marked;
         std::array<std::int16_t, kKeptTemps> temps;
         ~Restore() {
             sim.personData[kPriorityPersonData] = priority;
             sim.personData[kInteractionAutonomousPersonData] = autonomous;
             // The tree can end the running interaction or start another, which keeps its own flag.
             if (running && sim.running && sim.running->id == running->first) {
-                sim.running->autonomous = running->second;
-                sim.running->markedAutonomous = marked;
+                sim.running->markedAutonomous = running->second;
             }
             std::copy(temps.begin(), temps.end(), thread.temps.begin());
-            world.setRunningAtOnce(false);
+            world.setRunningAtOnce(std::nullopt);
         }
     } restore{sim, simThread, world(), sim.personData[kPriorityPersonData], sim.personData[kInteractionAutonomousPersonData],
-              sim.running ? std::optional(std::pair{sim.running->id, sim.running->autonomous}) : std::nullopt,
-              sim.running && sim.running->markedAutonomous, {}};
+              sim.running ? std::optional(std::pair{sim.running->id, sim.running->markedAutonomous}) : std::nullopt, {}};
     std::copy_n(simThread.temps.begin(), kKeptTemps, restore.temps.begin());
-    world().setRunningAtOnce(true);
+    world().setRunningAtOnce(World::RunningAtOnce{sim.id, pushed.name});
     sim.personData[kPriorityPersonData] = pushed.priority;
-    sim.personData[kInteractionAutonomousPersonData] = pushed.autonomous ? 1 : 0;
+    sim.personData[kInteractionAutonomousPersonData] = pushed.markedAutonomous ? 1 : 0;
     if (sim.running) {
         sim.running->markedAutonomous = pushed.markedAutonomous;
     }
@@ -747,7 +744,8 @@ static bool sendsToNextArtPiece(const Frame& f) {
 //   byte 3       bit 0: the Sim it is with (its queue icon) is the object in local byte 4, and the
 //                queue leaves it out without one or an icon GUID (byte 14 bit 2). Bit 2: a
 //                continuation, not held back by the queue limit and queued first. Bit 3:
-//                autonomous (person data 0xA6 while it runs). Bit 6: linked with the link number
+//                a continuation keeps the name the queue shows for the running interaction, and any
+//                push takes that of a line running at once on the Sim. Bit 6: linked with the link number
 //                in owner byte 8, data bytes 9-10. Bit 7: its link number goes to owner byte 11,
 //                data bytes 12-13 (see linked_interactions.hpp)
 //   byte 14      bit 0: my parameters are its arguments. Bit 1: object, number, arguments and queue
@@ -825,7 +823,7 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
     queued.priority = priority;
     queued.source = fromAutonomy ? QueuedInteraction::Source::Autonomy : QueuedInteraction::Source::Script;
     queued.pushedBy = fromAutonomy ? std::int16_t{-1} : me().id;
-    queued.autonomous = (o[3] & 0x08) != 0;
+    queued.keepsShownName = (o[3] & 0x08) != 0;
     queued.continuation = (o[3] & 0x04) != 0;
     queued.holdsContinuations = (o[14] & 0x10) != 0;
     if (o[3] & 0x01) {
@@ -920,6 +918,17 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
         }
         runPushedAtOnce(sim, *object, queued);
         return true;
+    }
+    if (queued.keepsShownName) {
+        // A continuation reads the running one's name even when it then takes another.
+        if (queued.continuation && sim.running) {
+            sim.running->nameShown = true;
+        }
+        if (const auto& atOnce = world().runningAtOnce(); atOnce && atOnce->sim == sim.id && !atOnce->name.empty()) {
+            queued.name = atOnce->name;
+        } else if (queued.continuation && sim.running && !sim.actionString.empty()) {
+            queued.name = sim.actionString;
+        }
     }
     // A continuation goes first in its queue, so it starts before anything already waiting. Any
     // other push goes last, after it drops every interaction of its queue from the first one with a

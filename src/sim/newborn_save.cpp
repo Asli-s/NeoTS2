@@ -179,6 +179,7 @@ NewCharacterFile newbornFile(LotSimulation& simulation, scene::Assets& assets, c
     parts.parentA = *parentA;
     parts.parentB = *parentB;
     parts.picks = neighbor->facePicks;
+    parts.faceBlendLimits = neighbor->faceBlendLimits;
     parts.browFamily = scene::newbornBrowFamily(catalog, baby);
     parts.group = group;
     parts.materialCounter = neighbor->guid;

@@ -3,6 +3,8 @@
 
 #include "../app/click_gate.hpp"
 #include "../app/placement_errors.hpp"
+#include "../app/popup_layout.hpp"
+#include "../app/saving_popup.hpp"
 
 #include "content/college_marks.hpp"
 #include "ui/accelerators.hpp"
@@ -110,6 +112,16 @@ void clicksAreDroppedWhileLoading() {
     CHECK(gate.drops(false, kLeft, false));   // released after loading ended
     CHECK(!gate.drops(true, kLeft, false) && !gate.drops(false, kLeft, false));  // the next click goes through
     CHECK(!gate.drops(true, 99, true));       // a button past the 8 it tracks goes through
+}
+
+void popupsMoveOffTheirButton() {
+    using app::clearOfButton;
+    using Place = std::array<int, 2>;
+    CHECK((clearOfButton({494, 0, 800, 227}, {500, 144, 580, 224}) == Place{494, 224}));
+    CHECK((clearOfButton({494, 0, 800, 227}, {500, 200, 580, 280}) == Place{194, 0}));
+    CHECK((clearOfButton({494, 150, 800, 200}, {500, 144, 580, 224}) == Place{494, 224}));
+    CHECK((clearOfButton({580, 0, 886, 227}, {500, 144, 580, 224}) == Place{580, 0}));
+    CHECK((clearOfButton({50, 0, 356, 100}, {60, 50, 140, 130}) == Place{-246, 0}));
 }
 
 void piePagesHoldElevenAndMore() {
@@ -737,6 +749,7 @@ std::vector<Test> uiAndDiagTests() {
         {"pie item icons widen the pill", pieItemIconsWidenThePill},
         {"clicks are dropped while loading", clicksAreDroppedWhileLoading},
         {"pie pages hold eleven and More", piePagesHoldElevenAndMore},
+        {"popups move off their button", popupsMoveOffTheirButton},
         {"tips are placed as the game", tipsArePlacedAsTheGame},
         {"key tables are read as the game", keyTablesAreReadAsTheGame},
         {"world tips are laid out as the game", worldTipsAreLaidOutAsTheGame},

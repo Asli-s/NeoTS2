@@ -331,6 +331,7 @@ struct MeshInputs {
     const FaceInfo& info;
     const FaceMasks& masks;
     const FacePicks& picks;
+    bool seamLimits;
 };
 
 // The blended face's vertex positions, three per vertex.
@@ -373,7 +374,7 @@ std::vector<float> blendFace(const FaceMesh& mesh, const faceshape::FaceShape::M
         const float d = meanHeight(mesh, face, *wa) - meanHeight(mesh, face, *wb);
         float low = -kNoRange, high = kNoRange;
         for (const FaceRange& r : in.info.ranges) {
-            if (r.age == in.age && r.gender == in.gender && r.a == pair.a && r.b == pair.b) {
+            if (in.seamLimits && r.age == in.age && r.gender == in.gender && r.a == pair.a && r.b == pair.b) {
                 low = r.low;
                 high = r.high;
             }
@@ -541,7 +542,7 @@ std::optional<std::vector<std::uint8_t>> baseFaceNode(Assets& assets, std::uint3
 }
 
 std::optional<faceshape::FaceShape> newbornFaceShape(Assets& assets, const faceshape::FaceShape& a, const faceshape::FaceShape& b,
-                                                     const FacePicks& picks, const std::string& skinTone) {
+                                                     const FacePicks& picks, const std::string& skinTone, bool seamLimits) {
     const auto info = faceInfo(assets);
     if (!info) {
         diag::warnOnce("newborn face shape: no FaceInfo, so no face shape is made");
@@ -751,7 +752,7 @@ std::vector<FaceGrip> gripsOf(Assets& assets, const FaceMesh& mesh, const FaceMa
 
 template <class R>
 std::vector<FaceGrip> faceGrips(Assets& assets, const faceshape::FaceShape& a, const faceshape::FaceShape& b, const FacePicks& picks,
-                                const std::string& skinTone, int age, std::uint32_t genderFlag, const std::string& skeletonName) {
+                                const std::string& skinTone, int age, std::uint32_t genderFlag, const std::string& skeletonName, bool seamLimits) {
     const auto info = faceInfo(assets);
     if (!info) {
         diag::warnOnce("newborn face grips: no FaceInfo, so no grips are made");
@@ -875,7 +876,7 @@ std::vector<float> faceNormals(const std::vector<float>& positions, const std::v
 
 std::optional<NewbornFaceVertices> newbornFaceVertices(Assets& assets, const faceshape::FaceShape& a, const faceshape::FaceShape& b,
                                                        const FacePicks& picks, const std::string& skinTone, std::uint8_t age,
-                                                       std::uint8_t gender, bool far) {
+                                                       std::uint8_t gender, bool far, bool seamLimits) {
     const auto info = faceInfo(assets);
     const std::uint32_t genderFlag = gender == 0 ? 2 : 1;
     const auto base = info && age < kAgeFlags.size() ? baseFace(assets, *faceParts(assets), kAgeFlags[age], genderFlag, far, skinTone) : std::nullopt;
@@ -947,9 +948,9 @@ std::optional<NewbornFaceVertices> shapedFaceVertices(Assets& assets, const face
 
 std::vector<FaceGrip> newbornFaceGrips(Assets& assets, const faceshape::FaceShape& a, const faceshape::FaceShape& b, const FacePicks& picks,
                                        const std::string& skinTone, int age, std::uint32_t genderFlag, const std::string& skeletonName,
-                                       bool singlePrecision) {
-    return singlePrecision ? faceGrips<float>(assets, a, b, picks, skinTone, age, genderFlag, skeletonName)
-                           : faceGrips<double>(assets, a, b, picks, skinTone, age, genderFlag, skeletonName);
+                                       bool singlePrecision, bool seamLimits) {
+    return singlePrecision ? faceGrips<float>(assets, a, b, picks, skinTone, age, genderFlag, skeletonName, seamLimits)
+                           : faceGrips<double>(assets, a, b, picks, skinTone, age, genderFlag, skeletonName, seamLimits);
 }
 
 

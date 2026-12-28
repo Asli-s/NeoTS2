@@ -3,12 +3,14 @@
 #include "formats/array3d.hpp"
 #include "formats/wallgraph.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace ts2::sim {
@@ -86,12 +88,14 @@ struct WallPiece {
 class WallOutline {
 public:
     WallOutline() = default;
-    explicit WallOutline(const std::vector<WallPiece>& pieces);
+    // `stageSides` only count in the search for the segment nearest a point.
+    explicit WallOutline(const std::vector<WallPiece>& pieces, const std::vector<WallPiece>& stageSides = {});
 
     // Room field 6: whether over half of room `room`'s outline is greenhouse fences (GUIDs in
     // `greenhouse`). The outline starts at the segment nearest the room's first tile (lowest level,
-    // then x, then y), on its edges or nearest corner, else a level lower. Not known yet: segments
-    // outside this layer, and which of two equally near corner segments the game takes.
+    // then x, then y), on its edges or nearest corner, else a level lower. A room whose nearest segment
+    // is only a stage's side counts as none. Not known yet: which of two equally near corner segments the
+    // game takes.
     bool mostlyGreenhouse(const RoomMap& rooms, std::int32_t room, const std::set<std::uint32_t>& greenhouse) const;
     // The pieces round the area on the right of `side`, starting with `side`, each turned the way the walk
     // goes. Empty when `side` is not in the outline.
@@ -110,6 +114,7 @@ private:
     };
     std::optional<std::size_t> vertex(float x, float y, std::int32_t level) const;
     std::optional<std::size_t> edge(std::size_t from, std::size_t to) const;
+    bool stageSide(std::size_t a, std::size_t b) const { return stageSides_.contains(std::minmax(a, b)); }
     std::optional<std::pair<std::size_t, std::size_t>> nearest(const RoomMap& rooms, float x, float y,
                                                                std::int32_t level) const;
     // The next half-edge round the face on the right of `e`.
@@ -117,6 +122,7 @@ private:
 
     std::vector<Vertex> vertices_;
     std::vector<HalfEdge> edges_;  // the twin of half-edge i is i ^ 1
+    std::set<std::pair<std::size_t, std::size_t>> stageSides_;
     std::map<std::tuple<std::int32_t, std::int32_t, std::int32_t>, std::size_t> vertexAt_;
 };
 

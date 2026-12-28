@@ -199,14 +199,8 @@ std::string Game::moveHouse(std::uint32_t lot) {
         }
         const auto packed = ts2::sim::packHouse(readPackage(file), *read, hood, id, ts2::str::textLanguage(), packs, household ? &files : nullptr, stop);
 
-        // The owner of a community lot is paid for it, and of a house in a vacation place.
-        const auto& description = read->lots.at(id);
-        constexpr std::uint8_t kResidential = 0;
-        const auto identity = ts2::content::neighborhoodIdentity(openPackage_);
-        const bool paid = description.own.type == ts2::sim::lot_type::kCommunity ||
-                          (description.own.type == kResidential && identity && isVacationType(static_cast<std::int32_t>(identity->type)));
         const auto* card = hoodUi_.card(lot);
-        if (paid && description.owner != 0 && card != nullptr && card->value && ts2::sim::payLotOwner(main, description.owner, *card->value)) {
+        if (card != nullptr && card->ownedValue && ts2::sim::payLotOwner(main, read->lots.at(id), isVacationPlace(openPackage_), *card->ownedValue)) {
             changed.insert(mainFile);
         }
         const auto moved = ts2::sim::removeMovedHousehold(main, id, characters, packs);

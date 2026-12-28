@@ -63,42 +63,6 @@ std::int32_t regionAt(const ts2::content::Lot& lot, std::int32_t level, std::int
     return v;
 }
 
-// Whether an object may stand where a stage goes or stays: windows, doors and the other building pieces,
-// support columns and their parts, objects marked by object data 0x3B, 0x3F or 0x2A bit 0x1000, most
-// wall-mounted objects and the walk-to helpers. A multi-tile object's part is tested as itself, which
-// part the game tests is not known yet.
-bool mayStandOnStage(const ts2::sim::SimObject& o) {
-    namespace field = ts2::objd::field;
-    constexpr std::int32_t kColumn = 5, kDoor = 8, kWindow = 9;
-    constexpr std::uint16_t kSubsortNotOnStage = 8;  // OBJD 0x4A, meaning not known yet
-    const auto type = static_cast<std::int32_t>(o.definition.field(field::kType));
-    const bool subsortEight = o.definition.field(0x4A) == kSubsortNotOnStage;
-    if (type == kWindow || (type == kDoor && !subsortEight)) {
-        return true;
-    }
-    if (type == 10 || type == 11 || type == 12 || type == kColumn) {
-        return true;
-    }
-    if (o.data[0x3B] == 8 || o.data[0x3F] == 8 || (static_cast<std::uint16_t>(o.data[0x2A]) & 0x1000) != 0) {
-        return true;
-    }
-    // Wall-mounted: any of the wall placement bits in object data 0x0D.
-    constexpr std::uint16_t kWallBits = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x40;
-    if ((static_cast<std::uint16_t>(o.data[0x0D]) & kWallBits) != 0) {
-        static constexpr std::array<std::int16_t, 7> kRefused{1, 4, 5, 6, 28, 70, 148};
-        constexpr std::uint32_t kRefusedGuid = 0xB0860D98;
-        if (std::find(kRefused.begin(), kRefused.end(), o.data[0x3B]) != kRefused.end() || o.definition.guid() == kRefusedGuid) {
-            return false;
-        }
-        if (!subsortEight) {
-            return true;
-        }
-    }
-    // Come And See, Go Here, Swim Here and the like.
-    static constexpr std::array<std::uint32_t, 6> kHelpers{0x4C859106, 0xACC53DFF, 0xEC85F0F3, 0x000007C4, 0xECFEDB37, 0x6CD4A8BC};
-    return std::find(kHelpers.begin(), kHelpers.end(), o.definition.guid()) != kHelpers.end();
-}
-
 } // namespace
 
 void Game::showPlatformMarker(const std::string& name) {
@@ -392,7 +356,7 @@ void Game::planPlatform() {
             const auto [gx, gy] = tile;
             for (const auto* o : objectsOn(gx, gy)) {
                 constexpr std::int32_t kDoor = 8;
-                if (!mayStandOnStage(*o) || static_cast<std::int32_t>(o->definition.field(ts2::objd::field::kType)) == kDoor) {
+                if (!lotLife_->simulation().mayStandOnStage(*o) || static_cast<std::int32_t>(o->definition.field(ts2::objd::field::kType)) == kDoor) {
                     refuse(kStageObject, gx, gy);
                 }
             }
@@ -599,7 +563,7 @@ std::optional<int> Game::stageRemovalRefusal(int storey, std::int32_t gx, std::i
     std::optional<int> refused;
     lotLife_->simulation().world().nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const ts2::sim::SimObject& o) {
         // The simulation's tiles run the other way round from the floor grid.
-        if (!o.removed && o.tile && o.tile->y == gx && o.tile->x == gy && o.tile->level - 1 == storey && !mayStandOnStage(o)) {
+        if (!o.removed && o.tile && o.tile->y == gx && o.tile->x == gy && o.tile->level - 1 == storey && !lotLife_->simulation().mayStandOnStage(o)) {
             refused = kStageObjectStays;
             return true;
         }

@@ -25,6 +25,9 @@ namespace ts2::sim {
 // The tiles the object's parts stand on at `spot`, in an object's x and y. Parts off the lot are left out.
 [[nodiscard]] std::vector<Tile> tilesAt(const World& world, const SimObject& object, const SnapTarget& spot);
 
+// The tub's middle tile, if it stands one storey above the ground.
+[[nodiscard]] std::optional<Tile> raisedSunkenTub(const World& world, const SimObject& object, const SnapTarget& spot);
+
 // The wall a garage door (object data 0x3B 0x6B) brings along at `spot`, one line through the sides its
 // parts cut into walls (object data 0x45). None for other objects.
 [[nodiscard]] std::optional<content::WallSegment> broughtWall(const World& world, const SimObject& object, const SnapTarget& spot);

@@ -151,6 +151,15 @@ int directionTo(const LocationSearch& search, std::int32_t x, std::int32_t y) {
     }
     return dir;
 }
+
+bool diagonalWallOn(const World& world, std::int32_t level, std::int32_t x, std::int32_t y) {
+    return (world.walls().at(level - 1, x, y) & (WallTiles::kDiagonalRising | WallTiles::kDiagonalFalling)) != 0;
+}
+
+// The locked-tile grid counts tiles y first.
+bool tileLocked(const World& world, std::int32_t level, std::int32_t x, std::int32_t y) {
+    return world.lockedTile() && world.lockedTile()(level - 1, y, x).value_or(false);
+}
 } // namespace
 
 std::optional<FoundLocation> findLocation(const World& world, const SimObject& placed, const LocationSearch& search,
@@ -167,6 +176,7 @@ std::optional<FoundLocation> findLocation(const World& world, const SimObject& p
         return rooms.roomAtPosition(search.level - 1, static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
     };
     const std::int32_t startRoom = roomOf(startX, startY);
+    const bool manyTiles = placed.definition.field(objd::field::kMultiTileMasterId) != 0;
     std::optional<OccupiedTiles> occupied;
     if (search.preferEmpty) {
         occupied.emplace(world, placed, static_cast<std::uint8_t>(search.level));
@@ -199,6 +209,9 @@ std::optional<FoundLocation> findLocation(const World& world, const SimObject& p
             continue;
         }
         offLotInARow = 0;
+        if (diagonalWallOn(world, search.level, x, y)) {
+            continue;
+        }
         const Tile tile{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y), static_cast<std::uint8_t>(search.level)};
         if (occupied && occupied->holds(tile)) {
             continue;
@@ -211,9 +224,16 @@ std::optional<FoundLocation> findLocation(const World& world, const SimObject& p
                                               static_cast<float>(y) + 0.5f)) {
             continue;
         }
+        if (search.editableOnly && tileLocked(world, search.level, x, y)) {
+            continue;
+        }
         FoundLocation found{x * 65536 + 32768, y * 65536 + 32768, std::nullopt};
         const auto fits = [&](std::int16_t facing) {
-            return passesPlacementTest(world, placed, SnapTarget{found.x, found.y, search.level, facing}, search.emptyBorder ? 1.0f : 0.0f);
+            const SnapTarget spot{found.x, found.y, search.level, facing};
+            if (search.editableOnly && manyTiles && lockedTileRefusal(world, placed, spot)) {
+                return false;
+            }
+            return passesPlacementTest(world, placed, spot, search.emptyBorder ? 1.0f : 0.0f);
         };
         if (search.allowedFacings != 0) {
             const int firstTurn = static_cast<int>((static_cast<std::uint64_t>(rng()) * 8) >> 32);

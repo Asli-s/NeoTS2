@@ -17,16 +17,16 @@ namespace ts2::sim::vm_detail {
 //              by the reference's routing slot numbered in the param (5) or local (6) bytes 10-11
 //              name. Other modes are not kept yet
 //   byte 1     local holding the reference object (flag 0x01)
-//   byte 2     flags: 0x01 reference from the local, 0x02 don't prefer empty tiles, 0x04 tiles the
-//              player can edit (not checked yet), 0x08 both objects from bytes 4-9 (else the stack
-//              object is placed by me), 0x10 "on level ground" (see below), 0x20 with a tile clear of
-//              other objects all round, 0x40 start in front of the reference object, 0x80 only tiles
-//              no wall hides from it
+//   byte 2     flags: 0x01 reference from the local, 0x02 don't prefer empty tiles, 0x04 only
+//              tiles the player can edit (modes 5 to 8 don't check it yet), 0x08 both objects from
+//              bytes 4-9 (else the stack object is placed by me), 0x10 "on level ground" (see below),
+//              0x20 with a tile clear of other objects all round, 0x40 start in front of the reference
+//              object, 0x80 only tiles no wall hides from it
 //   byte 3     facings not allowed, relative to the reference object's (bit 0 the same, ...)
 //   bytes 4-6  the object to place (owner, data)
 //   bytes 7-9  the reference object
 bool Execution::findLocationFor(const bhav::Instruction& in, Frame& f) {
-    constexpr std::uint8_t kReferenceInLocal = 0x01, kDontPreferEmpty = 0x02, kObjectsInOperands = 0x08, kLevelGround = 0x10,
+    constexpr std::uint8_t kReferenceInLocal = 0x01, kDontPreferEmpty = 0x02, kEditableOnly = 0x04, kObjectsInOperands = 0x08, kLevelGround = 0x10,
                            kEmptyBorder = 0x20, kInFrontOfReference = 0x40, kLineOfSight = 0x80;
     const auto& o = in.operands;
     const bool inOperands = (o[2] & kObjectsInOperands) != 0;
@@ -75,6 +75,7 @@ bool Execution::findLocationFor(const bhav::Instruction& in, Frame& f) {
     search.preferEmpty = (o[2] & kDontPreferEmpty) == 0;
     search.emptyBorder = (o[2] & kEmptyBorder) != 0;
     search.lineOfSight = (o[2] & kLineOfSight) != 0;
+    search.editableOnly = (o[2] & kEditableOnly) != 0;
     if (onLine) {
         // Along the line the reference faces (mode 4: turned a quarter), in its room only. Flag 0x40
         // plays no part here.
@@ -271,7 +272,7 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
             throw Stop{Outcome::Unsupported, "Snap slot's bone not found", std::to_string(slot)};
         }
         if (entry.routingInt >= 0) {
-            if (entry.routingInt > std::numeric_limits<std::int16_t>::max()) {
+            if (static_cast<std::size_t>(entry.routingInt) >= owner->slots.size() || entry.routingInt > std::numeric_limits<std::int16_t>::max()) {
                 throw Stop{Outcome::Error, "container slot out of range", std::to_string(entry.routingInt)};
             }
             container = owner;

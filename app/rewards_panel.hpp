@@ -104,6 +104,10 @@ public:
     // the list hides.
     void startItemPopup(ItemPopup item, int slot);
     void startRewardPopup(RewardPopup::Item item, int slot);
+    bool describesReward() const { return rewardItem_ && (itemWaiting_ || reward_.shown()); }
+    bool takeRewardColourPicked() { return reward_.takeColourPicked(); }
+    std::vector<std::size_t> rewardColours() const { return reward_.chosenColours(); }
+    void showRewardPictures(const std::vector<SwatchStrip::Choices>& strips);
     void startStackPopup(StackPopup::Item item, std::uint32_t guid, std::size_t count, std::size_t place, int slot);
     void showStackItem(const StackPopup::Item& item, std::size_t place) { stack_.showItem(item, place); }
     void refillStackPopup(StackPopup::Item item, std::uint32_t guid, std::size_t count);

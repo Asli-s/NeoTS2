@@ -255,7 +255,7 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
             const float z = object->staircase >= 0 ? object->stairHeight
                             : (scene.objectHeight ? scene.objectHeight(now.level, x, y, now.direction, object->data[kWallPlacementField], object->data[kPlacementField])
                                                   : scene.floorHeight(now.level, x, y)) +
-                                  sim_->world().standingLift(now.level - 1, x, y) + sim_->fencePostLift(*object);
+                                  sim_->standingRise(*object, now.level, x, y) + sim_->fencePostLift(*object);
             place = placed.lotFrame * ts2::scene::Transform::at(x, y, z, ts2::sim::compassHeading(now.direction));
         }
         if (!now.gone) {
@@ -924,10 +924,22 @@ void LotLife::hangInAnimated(ts2::scene::Scene& scene) {
     }
 }
 
-// An object in a Sim's hand draws a moving shadow outdoors in place of its own and none in a room,
-// where only the Sim's shows. One that asks for its model's shadow groups or for no shadow draws none.
-// Put down, it gets its own back. Whether what lies in a held object, as food on a plate, draws one is
-// not known yet, so it draws none.
+bool LotLife::carriedBySim(const ts2::sim::SimObject& object) const {
+    // Containers of a broken lot may hold each other.
+    constexpr int kMostNesting = 8;
+    const ts2::sim::SimObject* holder = &object;
+    for (int depth = 0; depth < kMostNesting && holder != nullptr; ++depth) {
+        holder = sim_->world().find(holder->data[kContainerField]);
+        if (holder != nullptr && holder->isPerson()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// An object a Sim carries draws a moving shadow outdoors in place of its own and none in a room, where
+// only the Sim's shows. So does what lies in it, as food on a plate. One that asks for its model's
+// shadow groups or for no shadow draws none. Put down, it gets its own back.
 void LotLife::shadeHeld(ts2::scene::Scene& scene) {
     for (const auto& placed : scene.placedObjects) {
         if (placed.instance >= scene.instances.size()) {
@@ -948,13 +960,12 @@ void LotLife::shadeHeld(ts2::scene::Scene& scene) {
         }
         using ts2::scene::objectshadow::Kind;
         const auto* object = placed.object <= static_cast<std::uint32_t>(INT16_MAX) ? sim_->world().find(static_cast<std::int16_t>(placed.object)) : nullptr;
-        const auto* holder = object != nullptr ? sim_->world().find(object->data[kContainerField]) : nullptr;
         auto facts = instance.shadowFacts;
         if (object != nullptr) {
             facts.data68 = object->data[kShadowTypeField];
         }
         const Kind asked = ts2::scene::objectshadow::requested(facts);
-        const bool casts = holder != nullptr && holder->isPerson() && (asked == Kind::Sun || asked == Kind::Live);
+        const bool casts = object != nullptr && carriedBySim(*object) && (asked == Kind::Sun || asked == Kind::Live);
         const Kind wanted = casts ? Kind::Live : Kind::None;
         // Checked every frame, as relighting the lot gives every object its own shadow back.
         if (instance.shadow != wanted) {
@@ -1601,6 +1612,35 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene) {
         return false;
     });
     createdFor_ = world.objectsVersion();
+    noteObjectsWithoutModel(scene);
+}
+
+bool LotLife::hasGeometry(const std::string& model) {
+    if (model.empty() || ts2::scene::lower(model) == "nullmodel") {
+        return false;
+    }
+    const auto [known, added] = modelGeometry_.try_emplace(model, false);
+    if (added) {
+        known->second = objectMaterials_.modelBox(model).has_value();
+    }
+    return known->second;
+}
+
+void LotLife::noteObjectsWithoutModel(const ts2::scene::Scene& scene) {
+    std::unordered_set<std::uint32_t> drawn;
+    for (const auto& placed : scene.placedObjects) {
+        if (placed.instance < scene.instances.size() &&
+            (scene.instances[placed.instance].shadowFacts.drawable || hasGeometry(placed.model))) {
+            drawn.insert(placed.object);
+        }
+    }
+    withoutModel_.clear();
+    sim_->world().nextAfter(0, [&](const ts2::sim::SimObject& o) {
+        if (!o.isPerson() && !o.removed && !drawn.contains(static_cast<std::uint32_t>(o.id))) {
+            withoutModel_.insert(o.id);
+        }
+        return false;
+    });
 }
 
 std::optional<std::string> LotLife::objectModelName(std::uint32_t guid, std::uint32_t named) const {

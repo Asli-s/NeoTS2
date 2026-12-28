@@ -434,7 +434,7 @@ std::tuple<std::int32_t, std::int32_t, std::int32_t> pointKey(float x, float y, 
 
 } // namespace
 
-WallOutline::WallOutline(const std::vector<WallPiece>& pieces) {
+WallOutline::WallOutline(const std::vector<WallPiece>& pieces, const std::vector<WallPiece>& stageSides) {
     if (pieces.size() > kMaxWallPieces) {
         diag::warnOnce("rooms: more than 65536 wall pieces, the rest are left out of the wall outline");
     }
@@ -459,6 +459,13 @@ WallOutline::WallOutline(const std::vector<WallPiece>& pieces) {
         edges_.push_back({b, a, piece.type, std::atan2(-dy, -dx)});
         vertices_[a].out.push_back(edges_.size() - 2);
         vertices_[b].out.push_back(edges_.size() - 1);
+    }
+    for (std::size_t i = 0; i < stageSides.size() && i < kMaxWallPieces; ++i) {
+        const WallPiece& side = stageSides[i];
+        if (usablePoint(side.from) && usablePoint(side.to) && side.from.level == side.to.level) {
+            const std::size_t a = vertexOf(side.from), b = vertexOf(side.to);
+            stageSides_.insert(std::minmax(a, b));
+        }
     }
     for (auto& v : vertices_) {
         std::sort(v.out.begin(), v.out.end(), [&](std::size_t l, std::size_t r) { return edges_[l].angle < edges_[r].angle; });
@@ -512,7 +519,7 @@ std::optional<std::pair<std::size_t, std::size_t>> WallOutline::nearest(const Ro
         for (const auto& [ax, ay, bx, by] : kTileEdges) {
             const auto a = vertex(tx + static_cast<float>(ax), ty + static_cast<float>(ay), level);
             const auto b = vertex(tx + static_cast<float>(bx), ty + static_cast<float>(by), level);
-            if (a && b && edge(*a, *b)) {
+            if (a && b && (edge(*a, *b) || stageSide(*a, *b))) {
                 candidates.emplace_back(*a, *b);
             }
         }

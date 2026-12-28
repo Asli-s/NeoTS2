@@ -133,6 +133,9 @@ bool RewardsPanel::clicked(int window) {
         }
         return true;
     }
+    if (reward_.clicked(window)) {
+        return true;
+    }
     auto& s = *screen_;
     bool inside = false;
     for (int w = window; w >= 0 && !inside; w = s.parent(w)) {
@@ -340,6 +343,14 @@ void RewardsPanel::startRewardPopup(RewardPopup::Item item, int slot) {
     rewardItem_ = std::move(item);
 }
 
+void RewardsPanel::showRewardPictures(const std::vector<SwatchStrip::Choices>& strips) {
+    if (rewardItem_ && itemWaiting_) {
+        rewardItem_->strips = strips;
+    } else if (reward_.shown()) {
+        reward_.showStripPictures(strips);
+    }
+}
+
 void RewardsPanel::startStackPopup(StackPopup::Item item, std::uint32_t guid, std::size_t count, std::size_t place, int slot) {
     startItemPopup({}, slot);
     stackItem_ = std::move(item);
@@ -414,7 +425,8 @@ void RewardsPanel::tick() {
         }
         return false;
     };
-    if (!listShown() || (!inside(itemList_->group) && !(stack_.shown() && inside(stack_.window())))) {
+    const bool overList = listShown() && (inside(itemList_->group) || (reward_.shown() && reward_.staysOpenAt(itemList_->group, mouseX_, mouseY_)));
+    if (!listShown() || (!overList && !(stack_.shown() && inside(stack_.window())))) {
         hideItemPopup();
         return;
     }

@@ -994,6 +994,7 @@ std::vector<Test> vmSetToNextTests() {
         {"Set to Next walks neighbors the panel wouldn't list", setToNextWalksUnlistedNeighbors},
         {"Set to Next finds adjacent objects", setToNextFindsAdjacentObjects},
         {"Set to Next goes all round an object", setToNextGoesAllRoundAnObject},
+        {"tile searches follow the tile's order", tileSearchesFollowTheTilesOrder},
         {"Set to Next finds water and power users", setToNextFindsWaterAndPowerUsers},
         {"Set to Next finds objects in a Sim's view", setToNextFindsObjectsInView},
         {"Set to Next can target a local", setToNextCanTargetALocal},

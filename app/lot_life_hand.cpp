@@ -416,6 +416,18 @@ void LotLife::handMove(std::uint32_t object, const HandSpot& spot) {
     settleLeft();
 }
 
+void LotLife::handRaise(std::uint32_t object, int way) {
+    constexpr std::size_t kFlags3Field = 0x52;
+    constexpr std::uint16_t kHangsHigher = 0x200;
+    constexpr float kStep = 0.1f;
+    auto* o = lotObject(object);
+    if (o != nullptr && (static_cast<std::uint16_t>(o->data[kFlags3Field]) & kHangsHigher) != 0) {
+        const float height = way == 0 ? 0.0f : o->hangHeight + static_cast<float>(way) * kStep;
+        o->rehung = o->rehung || height != o->hangHeight;
+        o->hangHeight = height;
+    }
+}
+
 void LotLife::handLeaveLot(std::uint32_t object) {
     if (auto* o = lotObject(object)) {
         const auto left = sim_->leavingSpot(handGroup(object));

@@ -94,6 +94,10 @@ std::optional<roofs::Roof> dormerRoof(std::uint32_t style, std::int32_t x, std::
     return roof;
 }
 
+std::int64_t roofCost(const roofs::Roof& roof, std::int32_t tilePrice) {
+    return std::int64_t{static_cast<std::int32_t>(std::abs(roof.x1 - roof.x0) * std::abs(roof.y1 - roof.y0))} * tilePrice;
+}
+
 std::vector<content::WallSegment> dormerSides(const roofs::Roof& roof) {
     std::vector<content::WallSegment> sides;
     const std::int32_t level = roof.level0 - 1;

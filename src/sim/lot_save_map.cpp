@@ -25,6 +25,13 @@ const SimObject* continuingObject(const World& world, const objt::ObjectTypeTabl
 
 namespace {
 
+bool becameFallback(const World& world, const objt::ObjectTypeTable& types, std::int32_t id, std::int32_t typeIndex) {
+    constexpr std::int32_t kLastId = 0x7FFF;
+    const SimObject* object = id > 0 && id <= kLastId ? world.find(static_cast<std::int16_t>(id)) : nullptr;
+    const objt::Entry* entry = types.find(static_cast<std::uint16_t>(typeIndex));
+    return object != nullptr && entry != nullptr && object->fallbackType && object->definition.guid() == entry->secondGuid;
+}
+
 // Takes out of `saved` every object in a slot of an object the save leaves out, and so on down
 // what those hold. A load would otherwise find them in the slots of a missing id, or of whatever
 // object takes that id next. The game saves every object of its list, so it never leaves a
@@ -72,12 +79,18 @@ void saveSubscriptions(objm::MapRecord& record, const World& world, const std::u
 objm::MapRecord objectMapRecord(const objm::MapRecord& loaded, const objt::ObjectTypeTable& types, const World& world,
                                 const std::unordered_set<std::int32_t>* recorded) {
     objm::MapRecord record = loaded;
-    std::unordered_set<std::int32_t> listed;
+    // `swapped` holds those that became their type's fallback.
+    std::unordered_set<std::int32_t> listed, swapped;
     std::vector<std::pair<std::int32_t, std::int32_t>> kept;
     for (const auto& [id, type] : loaded.objects) {
         if (continuingObject(world, types, id, type) != nullptr) {
             kept.emplace_back(id, type);
             listed.insert(id);
+        } else if (becameFallback(world, types, id, type)) {
+            if (const auto now = typeIndexOf(types, *world.find(static_cast<std::int16_t>(id)))) {
+                kept.emplace_back(id, *now);
+                swapped.insert(id);
+            }
         }
     }
     // An object the record doesn't list yet is one made since the lot was saved. The game puts each
@@ -112,7 +125,7 @@ objm::MapRecord objectMapRecord(const objm::MapRecord& loaded, const objt::Objec
         if (!saved.contains(id)) {
             return false;
         }
-        if (!listed.contains(id)) {
+        if (!listed.contains(id) && !swapped.contains(id)) {
             added.emplace_back(id, newTypes.at(id));
         }
         // Every listed object has an entry, so the table grows to the highest id. Ids are 16-bit

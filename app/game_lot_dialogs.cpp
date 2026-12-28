@@ -9,6 +9,7 @@
 #include "lot_life.hpp"
 #include "names.hpp"
 
+#include "content/lot_snapshots.hpp"
 #include "content/trip_booking.hpp"
 #include "content/turn_ons.hpp"
 #include "content/ui_meters.hpp"
@@ -735,11 +736,11 @@ void Game::closeTripPlan() {
 
 namespace {
 
-// A lot's picture with roofs: image 0x35CA0002 of its package, or image 2 in some lots. Empty when it
+// A lot's picture with roofs: the one its package keeps for it, or image 2 in some lots. Empty when it
 // has none.
 ts2::tga::Pixels lotPicture(const std::filesystem::path& folder, std::int32_t id) {
     constexpr std::uint32_t kImageType = 0x856DDBAC;
-    constexpr std::array<std::uint32_t, 2> kLotPictures{0x35CA0002, 0x00000002};
+    constexpr std::array<std::uint32_t, 2> kLotPictures{ts2::content::kLotSnapshotWithRoof, 0x00000002};
     try {
         ts2::dbpf::Package package{folder / "Lots" / (folder.filename().string() + "_Lot" + std::to_string(id) + ".package")};
         for (const std::uint32_t instance : kLotPictures) {
@@ -1157,6 +1158,9 @@ void Game::leaveFor(std::optional<std::size_t> hood) {
 
 void Game::leaveLotFor(std::optional<std::size_t> hood) {
     leaveLot();
+    if (const auto made = std::exchange(madeFamily_, std::nullopt)) {
+        openFamilyScreen(*made);
+    }
     if (!collegesAfterLot_.empty()) {
         lotAfterColleges_ = enteredLot_;
         const auto templates = app::neighborhoodTemplates(install_, openFolder_, makingType_);

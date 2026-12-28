@@ -234,9 +234,8 @@ struct QueuedInteraction {
     // Who queued it: a script's push, the player's pie menu, or a push autonomy chose (for the log).
     enum class Source : std::uint8_t { Script, Player, Autonomy };
     Source source = Source::Script;
-    // Whether the game counts it as autonomous ("Interaction Autonomous", person data 0xA6, while
-    // it runs): autonomy's own pick, or a push with byte 3 bit 3.
-    bool autonomous = false;
+    // Push Interaction byte 3 bit 3, the game's flag 0x40.
+    bool keepsShownName = false;
     // A continuation (Push Interaction byte 3 bit 2): it starts as soon as the interaction before
     // it ends, before the Sim's main loop runs again.
     bool continuation = false;
@@ -259,6 +258,7 @@ struct QueuedInteraction {
     // Its picture object was deleted while it ran, which leaves it without one and gives it the
     // game's flag 0x10.
     bool lostIcon = false;
+    // Whether it counts as autonomous ("Interaction Autonomous", person data 0xA6, while it runs).
     // The game's flag 0x400, which it saves with it: set on autonomy's pick and, on a Sim's push,
     // copied from the interaction that Sim runs as it pushes.
     bool markedAutonomous = false;
@@ -463,6 +463,8 @@ struct SimObject {
     } tokenSource;
     // None while the object is not on the lot (new objects, objects saved off the lot).
     std::optional<Tile> tile;
+    // 0 when it was never put on a tile.
+    std::uint64_t tileOrder = 0;
     // Exact position in 1/65536 tiles, as the game keeps it. -1 tile (-65536) when off the lot.
     std::int32_t x = kOffLot;
     std::int32_t y = kOffLot;
@@ -481,6 +483,9 @@ struct SimObject {
     // and the height its step stands at (header value 3), which needn't be its storey's floor.
     std::int32_t staircase = -1;
     float stairHeight = 0;
+    // Above its usual place, for objects with data 0x52 bit 0x200.
+    float hangHeight = 0;
+    bool rehung = false;  // the player changed hangHeight since the lot loaded
     ThreadState thread;
     // The outfit Change Outfit last put on a Sim, for the scene to draw: a category (in the scripts'
     // numbering, as person data 0x08 "Current Outfit" keeps it) and, when given, the GUID of the
@@ -653,6 +658,8 @@ struct SimObject {
     // Sim). It is object data 0x3C as the object was last loaded or reset, so a script setting that
     // field later changes nothing until the next reset.
     bool runsWhilePaused = false;
+    // Its own type is gone (see content::useFallbackTypes).
+    bool fallbackType = false;
     // The "Route - Step Over" object by which Sims step over this one while it lies on the floor, 0 for
     // none (see updateStepOver). Object data 0x50 holds it too, and the portal's data 0x51 this object.
     std::int16_t stepOver = 0;
@@ -750,6 +757,8 @@ struct SavedNeighbor {
     // face is blended from theirs, by which gave each region, and a draw picks its eyebrows.
     std::int16_t parentA = 0, parentB = 0;
     FacePicks facePicks;
+    // As the faceBlendLimits cheat was at its birth.
+    bool faceBlendLimits = true;
     std::uint32_t browDraw = 0;
     // Made from a template during play (Make New Character): its age flag, gender (1 female, 2 male),
     // the skin asked for (1 to 4 a tone, anything else drawn) and the GUID of the outfit object its
@@ -933,15 +942,6 @@ public:
     void askToShowLot() { showLotAsked_ = true; }
     bool takeShowLot() { return std::exchange(showLotAsked_, false); }
 
-    // The ids `from` holds a relationship record towards, in id order.
-    std::vector<std::int16_t> relationshipTargets(std::int16_t from) const {
-        std::vector<std::int16_t> ids;
-        for (auto it = relationships_.lower_bound({from, static_cast<std::int16_t>(INT16_MIN)}); it != relationships_.end() && it->first.first == from; ++it) {
-            ids.push_back(it->first.second);
-        }
-        return ids;
-    }
-
     // Relationship variables `from` holds towards `to`, empty until first grown. A new one joins
     // `from`'s relationship table.
     std::vector<std::int16_t>& relationship(std::int16_t from, std::int16_t to);
@@ -969,6 +969,15 @@ public:
     // so every move sets it again. A spot outside the room map leaves it as it was. What is in the object's
     // slots, and in theirs, comes along to its place, level and room.
     void updateRoom(SimObject& object);
+    // Last in the tile's list, even when it was on that tile already.
+    void putOnTile(SimObject& object, const Tile& tile) {
+        object.tile = tile;
+        object.tileOrder = ++tilePuts_;
+    }
+    // Called once a lot's objects are in the order of its saved tile lists.
+    void tilesLoaded() { loadedTilePuts_ = tilePuts_; }
+    // True too for one never put on a tile.
+    bool putSinceLoad(const SimObject& object) const { return object.tileOrder == 0 || object.tileOrder > loadedTilePuts_; }
 
     // The neighborhood as saved, shared between worlds (a world keeps its own changes).
     // The regions of the lot's second room layer (wall graph instance 6): 0 where its walls enclose
@@ -1007,6 +1016,8 @@ public:
     // a stage, else 0. The level and point are the platform grid's: level 0 is the ground, one below a
     // Sim's own level, and x and y run along the grid, an object's y and x.
     float standingLift(int level, double x, double y) const;
+    // Level and point as for standingLift.
+    bool stageAtCorner(int level, double x, double y) const;
     // Whether a Sim at (x, y) on `level` stands in a pool's region, swimming yet or not. Level and point
     // as for standingLift.
     bool standsInPool(int level, double x, double y) const;
@@ -1363,7 +1374,8 @@ public:
     // Unlinks neighbor `id`'s character (Generic Sims Call 0x26): it loses its relationships both
     // ways and its family (person data 0x3D), person data 0xA5 marks it unlinked and its type
     // becomes family-tree-only. Deleting its Sims is the caller's. The next save writes it, and keeps
-    // only the names and pictures in its character file.
+    // only the names and pictures in its character file. The lots it owns as businesses lose their owner
+    // and lot flag 0x40.
     void unlinkNeighbor(std::int16_t id);
     // Whether neighbor `id` was unlinked during this run, which makes it family-tree-only.
     bool unlinkedNeighbor(std::int16_t id) const { return unlinkedNeighbors_.contains(id); }
@@ -1518,7 +1530,7 @@ public:
     // A family moving into the lot being played: this lot becomes its home lot and its current lot.
     void moveFamilyIn(std::uint32_t family);
     // A family leaving its home for good: the lot loses its owner and its furnishings no longer count
-    // in its value.
+    // in its value. A Greek house becomes a residential lot, and its members' tokens go.
     void moveFamilyOut(std::uint32_t family);
     // Deletes a family. The next save takes its records out.
     void removeFamily(std::uint32_t family);
@@ -1617,6 +1629,8 @@ public:
     // CachedFamily:setVacationLotId: the lot a family is on vacation at, 0 when it is back.
     void setFamilyVacationLot(std::uint32_t family, std::int32_t lot);
     void endLotVisit(bool goingHome);
+    // A household away from its own lots is noted at the one it stays at, else at home.
+    void arriveOnLot(bool vacationPlace);
     // A family's funds when its lot was last saved, as CachedFamily:getLastSavedFunds reads them: what
     // a save this run gave it, else its FAMI's. Spending doesn't change them. A family added during this
     // run has 0. Nothing for a family the neighborhood doesn't have.
@@ -2049,12 +2063,12 @@ public:
     // The neighbor whose Sim is this object (matched by GUID), 0 when there is none.
     std::int16_t neighborIdOf(const SimObject& sim) const { return sim.isPerson() ? neighborIdWithGuid(sim.definition.guid()) : 0; }
 
-    // The neighbor whose Sim has this GUID, 0 when there is none.
+    // When a damaged neighborhood gives two neighbors the same GUID, the higher id counts.
     std::int16_t neighborIdWithGuid(std::uint32_t guid) const {
-        if (hood_) {
-            for (const auto& [id, n] : hood_->neighbors) {
-                if (n.guid == guid) {
-                    return id;
+        if (hood_ && guid != 0) {
+            for (auto it = hood_->neighbors.rbegin(); it != hood_->neighbors.rend(); ++it) {
+                if (it->second.guid == guid) {
+                    return it->first;
                 }
             }
         }
@@ -2129,9 +2143,13 @@ public:
     // Changes whenever a notification is shown, changed or removed.
     std::uint32_t notificationsVersion() const { return notificationsVersion_; }
 
-    // Whether an interaction with line flag 0x4 is running at once. Only one can at a time.
-    bool runningAtOnce() const { return runningAtOnce_; }
-    void setRunningAtOnce(bool running) { runningAtOnce_ = running; }
+    // An interaction with line flag 0x4. Only one can run at a time.
+    struct RunningAtOnce {
+        std::int16_t sim = 0;
+        std::string name;
+    };
+    const std::optional<RunningAtOnce>& runningAtOnce() const { return runningAtOnce_; }
+    void setRunningAtOnce(std::optional<RunningAtOnce> running) { runningAtOnce_ = std::move(running); }
     // Naming Sims (Dialog "Set Baby Name"). Whoever shows the dialog turns asking on, and a request
     // then waits for its answer. With asking off the dialog waits a tick and is true, and no name
     // changes, as OK on the untouched names would. As in the game, the requests wait in one list in
@@ -2909,6 +2927,8 @@ public:
     void setLotTrip(const LotTrip& trip) { lotTrip_ = trip; }
     // Whether this is a community lot whose owner's family lives on the trip's home lot.
     bool tripOwnsLot(const LotTrip& trip) const;
+    // Only a lot marked as visited has one, and never the owner's own home.
+    std::optional<LotTrip> resumedTrip() const;
     // A trip to a lot with a business starts a new day in its books, unless the owner's own visit goes on
     // from a save.
     void startBusinessDay(const LotTrip& trip);
@@ -2958,6 +2978,8 @@ public:
     void markShiftClick(SimObject& object, bool shift);
     // The testingCheatsEnabled cheat, which lets a Shift-clicked object start debug lines.
     bool testingCheats = false;
+    // The cheat, for babies born from now on.
+    bool faceBlendLimits = true;
     // The cheats that add choices to a Sim's menu: Set Age, and Add Sim to Family for a Sim of no family.
     struct MenuCheats {
         bool ageSims = false, addToFamily = false;
@@ -3557,6 +3579,8 @@ private:
     std::map<std::uint32_t, std::vector<scenegraph::Link>> familyWardrobes_;  // each in key order
     std::map<std::uint32_t, std::vector<scenegraph::Link>> addedToWardrobes_;
     SavedNeighborhood& ownNeighborhood();
+    std::optional<std::int32_t> ownersHomeLot() const;
+    void closeGreekHouse(std::int32_t lot);
     std::set<std::int16_t> unlinkedNeighbors_;
     std::uint8_t lotType_ = 0;
     bool showsHeadlines_ = true;
@@ -3645,7 +3669,7 @@ private:
     std::vector<Notification> notifications_;
     std::int16_t lastNotification_ = 0;
     std::uint32_t notificationsVersion_ = 0;
-    bool runningAtOnce_ = false;
+    std::optional<RunningAtOnce> runningAtOnce_;
     bool asksNames_ = false;
     std::uint32_t namesVersion_ = 0;
     struct NameRequest {
@@ -3852,6 +3876,8 @@ private:
     // check trees ask it thousands of times a tick, so it's kept until objects are added or removed.
     mutable std::map<std::uint32_t, std::int16_t> simOfNeighbor_;
     std::uint64_t objectsVersion_ = 0;
+    std::uint64_t tilePuts_ = 0;
+    std::uint64_t loadedTilePuts_ = 0;
     mutable std::map<std::pair<std::uint32_t, bool>, std::int16_t> firstWithGuid_;
     mutable std::uint64_t firstWithGuidVersion_ = 0;
     void objectsChanged() {

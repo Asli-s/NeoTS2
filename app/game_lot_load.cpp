@@ -493,6 +493,7 @@ void Game::showLot(LotBuilt& built) {
     takeSurroundings(built);
     takeLotView(built);
     householdShown_ = false;
+    hadSelectableSims_ = false;
     stepTaken_ = true;
     hood_.gpu = renderer_.swap(std::move(built.gpu));
     if (renderer_.capabilities().threadedPrepare) {

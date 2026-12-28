@@ -1,5 +1,8 @@
 #include "scene/scene_ray.hpp"
 
+#include "scene/lot_parts.hpp"
+#include "scene/pick.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -92,6 +95,10 @@ std::optional<float> crossesTriangle(const Vec& o, const Vec& d, const Vec& a, c
 Vec vertex(const std::vector<float>& positions, std::uint32_t index) {
     const std::size_t at = static_cast<std::size_t>(index) * 3;
     return {positions[at], positions[at + 1], positions[at + 2]};
+}
+
+bool isWater(const Instance& instance) {
+    return instance.poolWater || instance.name == kPondWaterName || instance.name == kPondIceName;
 }
 
 // Each triangle of a primitive whose positions are `positions` (in the space `o` and `d` are in).
@@ -282,7 +289,11 @@ SceneRays::Result SceneRays::trace(const Point& from, const std::optional<Point>
         if (instance.part == Part::Wall || instance.part == Part::WallHub) {
             hit.kind = Hit::Kind::Wall;
         } else if (instance.part == Part::Floor) {
+            if (isWater(instance)) {
+                continue;
+            }
             hit.kind = Hit::Kind::Floor;
+            hit.level = instance.level;
         } else if (instance.part == Part::Roof || instance.part == Part::Skirt) {
             continue;
         } else {
@@ -312,6 +323,11 @@ SceneRays::Result SceneRays::trace(const Point& from, const std::optional<Point>
             if (crossesBox(o, d, box.low, box.high)) {
                 addCrossings(primitive, primitive.positions, o, d, hit, result.hits);
             }
+        }
+    }
+    for (Hit& hit : result.hits) {
+        for (std::size_t i = 0; i < 3; ++i) {
+            hit.point[i] = origin[i] + along[i] * hit.t;
         }
     }
     std::stable_sort(result.hits.begin(), result.hits.end(), [](const Hit& a, const Hit& b) { return a.t < b.t; });

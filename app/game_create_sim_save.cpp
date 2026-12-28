@@ -4,6 +4,7 @@
 #include "game_shared.hpp"
 
 #include "content/save_writer.hpp"
+#include "content/ui_text.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "formats/str.hpp"
@@ -19,6 +20,7 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -104,6 +106,9 @@ void Game::finishCreateSimSave() {
     const std::string problem = saveCreateSimFamily();
     if (problem.empty()) {
         hoodSavedInLot_ = true;
+        if (createSim_->family) {
+            madeFamily_ = MadeFamily{static_cast<std::uint32_t>(*createSim_->family), createSim_->window.familyName(), createSim_->college};
+        }
         leaveFor(std::nullopt);
         return;
     }
@@ -113,6 +118,32 @@ void Game::finishCreateSimSave() {
     constexpr std::uint32_t kFamilyTexts = 0x7F549C7F, kTitle = 0x008C0004;  // a string id, leakcheck: ok
     createSimMessage_.open(screen_, uiWidth_, uiHeight_, data_.text(kFamilyTexts, kTitle), "The family could not be saved: " + problem,
                            {{kOkButton, data_.text(kUiText, kOkText)}});
+}
+
+void Game::openFamilyScreen(const MadeFamily& made) {
+    constexpr std::uint32_t kVideo = 0x8DA3ADEB, kLoadingTexts = 0x7FA7DC7C;
+    constexpr std::uint32_t kFamilyText = 0x00070004, kStudentsText = 0x00C80001;  // string ids, leakcheck: ok
+    familyScreen_ = FamilyScreen{made.family};
+    loadingScreen_.open(screen_, uiWidth_, uiHeight_,
+                        {kVideo, 0, {}, ts2::content::formatted(data_.text(kLoadingTexts, made.college ? kStudentsText : kFamilyText), {made.name})},
+                        ts2::platform::ticksNs());
+}
+
+void Game::updateFamilyScreen() {
+    const bool read = !hoodSavedInLot_ && !householdsReading_.valid();
+    if (!familyScreen_->ready && read && !hoodSceneInUse()) {
+        familyScreen_->ready = true;
+        loadingScreen_.raise(screen_);
+        if (auto picture = drawNewFamilyPicture(familyScreen_->family)) {
+            loadingScreen_.setPicture(screen_, std::move(*picture));
+        }
+    }
+    if (!familyScreen_->ready || !loadingScreen_.ended()) {
+        loadingScreen_.tick(screen_, ts2::platform::ticksNs());
+        return;
+    }
+    loadingScreen_.close(screen_);
+    familyScreen_.reset();
 }
 
 // Writes every file or none. Returns what went wrong, empty when the family is saved.

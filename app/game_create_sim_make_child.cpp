@@ -134,7 +134,7 @@ void Game::makeCreateSimChild() {
     }
     ts2::scene::SimHead head;
     head.name = std::format("made child {} mix {}", editing.sim.neighbor, ++create.childMixes);
-    head.faceShape = lotLife_->childFace(father.state.look, mother.state.look, picks, look.skin());
+    head.faceShape = lotLife_->childFace(father.state.look, mother.state.look, picks, look.skin(), cheats_.faceBlendLimits);
     if (!head.faceShape) {
         ts2::diag::warnOnce("Make a Child: the child's face can't be blended");
     }

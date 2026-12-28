@@ -1,5 +1,6 @@
 #include "benefit_popup.hpp"
 
+#include "popup_layout.hpp"
 #include "ui/edge_upscale.hpp"
 
 #include <algorithm>
@@ -76,8 +77,6 @@ void BenefitPopup::show(ts2::ui::Screen& screen, int button, const std::string& 
             screen.resize(child, screen.width(child), height);
         }
     }
-    // Above the button and right of it, kept on the screen. When that would cover the button, it
-    // goes to the button's left.
     const auto [left, top] = screen.position(button);
     const int right = left + screen.width(button), bottom = top + screen.height(button);
     const auto [screenWidth, screenHeight] = screen.size();
@@ -85,10 +84,8 @@ void BenefitPopup::show(ts2::ui::Screen& screen, int button, const std::string& 
         return std::array<int, 2>{screenWidth > 0 ? std::clamp(x, 0, std::max(0, screenWidth - width)) : x,
                                   screenHeight > 0 ? std::clamp(y, 0, std::max(0, screenHeight - height)) : y};
     };
-    auto [x, y] = inside(right, top - height);
-    if (x < right && left < x + width && y < bottom && top < y + height) {
-        x = inside(left - width, y)[0];
-    }
+    const auto first = inside(right, top - height);
+    const auto [x, y] = clearOfButton({first[0], first[1], first[0] + width, first[1] + height}, {left, top, right, bottom});
     screen.move(popup_, x, y);
     screen.raise(popup_);
     fade_.show(true);

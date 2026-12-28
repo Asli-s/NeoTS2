@@ -23,6 +23,11 @@ constexpr bool hiddenOnLot(std::uint16_t hiddenLotTypes, std::uint8_t lotType) {
     return lotType < 16 && (hiddenLotTypes >> lotType & 1) != 0;
 }
 
+// Every lot takes building parts (OBJD 0x45).
+constexpr bool soldForLot(std::uint16_t buildType, std::uint16_t rooms, std::uint16_t communities, std::uint8_t lotType) {
+    return buildType != 0 || (sortsByCommunity(lotType) ? communities : rooms) != 0;
+}
+
 // Whether the function sort lists goods under a function and a subsort of it (0 for all). Lots that
 // sort by community use list only goods with one, and while buying at wholesale those with a room too.
 constexpr bool inFunctionSort(const BuySorts& goods, int function, int subsort, bool byCommunity, bool wholesale) {

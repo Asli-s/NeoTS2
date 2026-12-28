@@ -361,6 +361,7 @@ LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
     : assets_(assets), sim_(std::move(loaded.sim)), animations_(assets), outfits_(assets), objectMaterials_(assets) {
     followDefinitionChanges();  // those the lot's loading made
     sim_->setRouteSources(routeSources(assets, std::move(routeModels)));
+    sim_->setHasModel([this](const ts2::sim::SimObject& object) { return !withoutModel_.contains(object.id); });
     sim_->world().setObjectMade([this](ts2::sim::SimObject& object) {
         if (!object.isPerson()) {
             giveModelColours(object);
@@ -483,6 +484,18 @@ LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
     sim_->world().setAgeDataBuild([this](const ts2::sim::SimObject& sim, std::uint32_t age) { return buildAgeData(sim, age); });
 }
 
+bool LotLife::slopedOffGround(const ts2::scene::Scene& scene, const ts2::scene::SceneRays::Hit& hit) const {
+    const int storey = hit.level - scene.groundLevel + 1;
+    if (storey == 1 || !scene.floorHeight) {
+        return false;
+    }
+    const auto [y, x] = routePoint(hit.point);  // the lot's x and y are the position's y and x
+    const float left = std::floor(x), top = std::floor(y);
+    const float height = scene.floorHeight(storey, left, top);
+    return scene.floorHeight(storey, left + 1, top) != height || scene.floorHeight(storey, left, top + 1) != height ||
+           scene.floorHeight(storey, left + 1, top + 1) != height;
+}
+
 void LotLife::traceIn(ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose, const std::vector<std::uint8_t>& shown) {
     rays_ = std::make_unique<ts2::scene::SceneRays>(scene);
     pose_ = &pose;
@@ -509,7 +522,7 @@ void LotLife::traceIn(ts2::scene::Scene& scene, const ts2::scene::ScenePose& pos
             using Kind = ts2::scene::SceneRays::Hit::Kind;
             const auto kind = hit.kind == Kind::Wall ? ts2::sim::RayHit::Kind::Wall
                             : hit.kind == Kind::Floor ? ts2::sim::RayHit::Kind::Floor : ts2::sim::RayHit::Kind::Object;
-            answer.hits.push_back({kind, static_cast<std::int16_t>(hit.object), hit.t});
+            answer.hits.push_back({kind, static_cast<std::int16_t>(hit.object), hit.t, hit.kind == Kind::Floor && slopedOffGround(scene, hit)});
         }
         return answer;
     });

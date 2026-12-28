@@ -193,6 +193,18 @@ void selectionPassesToTheNextSelectableSim() {
     world.find(dog.id)->personData[0x9E] = 2;
     ts2::sim::keepSelection(world, code, globals);
     CHECK(globals[3] == 0);
+
+    visitor.x = visitor.y = 65536;
+    CHECK(!ts2::sim::keepsPlayGoing(world));
+    visitor.personData[0x9F] = 2;
+    CHECK(!ts2::sim::keepsPlayGoing(world));
+    visitor.personData[0x9F] = 1;
+    CHECK(ts2::sim::keepsPlayGoing(world));
+    visitor.data[0x22] = 1;
+    CHECK(!ts2::sim::keepsPlayGoing(world));
+    visitor.data[0x22] = 0;
+    visitor.x = ts2::sim::kOffLot;
+    CHECK(!ts2::sim::keepsPlayGoing(world));
 }
 
 // Motives move by their daily rate / 720 each update. A decaying one is slowed by its modifier
@@ -498,7 +510,9 @@ void environmentFollowsTheRoomScore() {
     object.data[0x07] = 100;
     object.data[0x1D] = 1;
     object.data[0x56] = 3;
-    scores.countObjects(world, code);
+    scores.countObjects(world, code, [](const auto&) { return false; });
+    CHECK(closeTo(scores.value(RoomScores::roomKey(1)), 24.5f));
+    scores.countObjects(world, code, [](const auto&) { return true; });
     CHECK(closeTo(scores.value(RoomScores::roomKey(1)), 25.0f + 24.5f - 3.0f));
 
     auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType));
@@ -1051,6 +1065,13 @@ void greenhouseRoomsAreMostlyGreenhouseWalls() {
     CHECK(ts2::sim::WallOutline(five).mostlyGreenhouse(rooms, 5, greenhouse));
     CHECK(!ts2::sim::WallOutline(unitSquareRoom(6, 1, 4).second).mostlyGreenhouse(rooms, 5, greenhouse));
     CHECK(!ts2::sim::WallOutline(five).mostlyGreenhouse(rooms, 5, {}));
+    const std::vector<ts2::sim::WallPiece> elsewhere{{{0, 4, 4, 0}, {1, 5, 4, 0}, 301}};
+    const auto [open, walls] = unitSquareRoom(6, 1, 8);
+    CHECK(ts2::sim::WallOutline(walls, elsewhere).mostlyGreenhouse(rooms, 5, greenhouse));
+    CHECK(ts2::sim::WallOutline(walls, walls).mostlyGreenhouse(rooms, 5, greenhouse));
+    const std::vector<ts2::sim::WallPiece> withoutFirst(walls.begin() + 1, walls.end());
+    CHECK(ts2::sim::WallOutline(withoutFirst).mostlyGreenhouse(rooms, 5, greenhouse));
+    CHECK((!ts2::sim::WallOutline(withoutFirst, {walls.front()}).mostlyGreenhouse(rooms, 5, greenhouse)));
     const auto [farGraph, far] = unitSquareRoom(8, 3, 8);
     const ts2::sim::RoomMap farRooms(farGraph);
     CHECK(ts2::sim::WallOutline(far).mostlyGreenhouse(farRooms, 5, greenhouse));
@@ -1266,7 +1287,9 @@ void theObjectRecordFollowsTheRunningObject() {
     CHECK(record.header.value4 == loaded.header.value4 && record.header.value3 == loaded.header.value3);
     object.staircase = 3;
     object.stairHeight = 2.8125f;
+    object.hangHeight = 0.3f;
     const ts2::xobj::SavedObject step = ts2::sim::objectRecord(loaded, object, none);
+    CHECK(record.header.value6 == 0 && step.header.value6 == 0.3f);
     CHECK(step.header.value4 == 3 && step.header.value3 == 2.8125f);
 }
 
@@ -1505,8 +1528,6 @@ void theObjectRecordKeepsASimsInteractions() {
     CHECK(ts2::sim::objectRecord(loaded, sim, {}).person->state.running.index == -1);
 
     // An interaction keeps the number of the saved one it was loaded from, found by its id, and one
-    // made since takes the next number of the game's counter. The interrupted one stays while the
-    // Sim still runs what it was loaded running.
     loaded.person->state.running.id = 11;
     loaded.person->state.interrupted = loaded.person->state.running;
     loaded.person->state.interrupted.id = 30;
@@ -1553,12 +1574,11 @@ void theObjectRecordKeepsASimsInteractions() {
     sim.personData[0x20] = 1;  // a visitor
     CHECK(ts2::sim::objectRecord(loaded, sim, owners).person->state.queue.at(0).value5 == 0.02f);
     sim.personData[0x20] = 0;
-    // A push gets 0x0C, with 0x400 when marked autonomous, 0x40 when the push marks it autonomous and
     // 2 for a continuation, and autonomy's own pick 0x0C00. Both have 0x80 until they have been the
     // selected Sim's.
-    const auto flagsOf = [&](bool marked, bool autonomous, bool held, ts2::sim::QueuedInteraction::Source source) {
+    const auto flagsOf = [&](bool marked, bool keepsName, bool held, ts2::sim::QueuedInteraction::Source source) {
         sim.queue.back().markedAutonomous = marked;
-        sim.queue.back().autonomous = autonomous;
+        sim.queue.back().keepsShownName = keepsName;
         sim.queue.back().nameShown = held;
         sim.queue.back().source = source;
         sim.queue.back().testFlags = source == ts2::sim::QueuedInteraction::Source::Script ? std::optional<std::int32_t>(0x0C) : std::nullopt;
@@ -1577,7 +1597,7 @@ void theObjectRecordKeepsASimsInteractions() {
     CHECK(flagsOf(true, false, true, Source::Script) == 0x040C && flagsOf(false, false, true, Source::Player) == 0x000C);
     // Its last test's flags replace 0x10 and 0x2000, and a cancelled one has 0x100.
     sim.queue.back().markedAutonomous = false;
-    sim.queue.back().autonomous = false;
+    sim.queue.back().keepsShownName = false;
     sim.queue.back().nameShown = false;
     sim.queue.back().source = Source::Script;
     sim.queue.back().testFlags = 0x1C;
@@ -2092,6 +2112,16 @@ void drivewaysAndGarageDoorsGoToTheRoad() {
     }
     const auto wall = ts2::sim::broughtWall(world, *world.find(door[0]), spot(11, 14, 6));
     CHECK(wall && wall->level == 0 && std::abs(wall->bx - wall->ax) + std::abs(wall->by - wall->ay) == 2);
+
+    const auto tub = pair(0x3302, 2);
+    auto* sunken = world.find(tub[0]);
+    auto upstairs = spot(10, 14, 0);
+    upstairs.level = 2;
+    sunken->data[0x3B] = 0x3D;
+    CHECK(!ts2::sim::raisedSunkenTub(world, *sunken, upstairs));
+    sunken->data[0x08] = 0x4000;
+    CHECK((ts2::sim::raisedSunkenTub(world, *sunken, upstairs) == ts2::sim::Tile{10, 15, 2}));
+    CHECK(!ts2::sim::raisedSunkenTub(world, *sunken, spot(10, 14, 0)));
 }
 
 void aNewMultiTileObjectIsSavedWithItsBlock() {
@@ -2411,6 +2441,32 @@ void personTypesWithoutANeighborGetOne() {
     CHECK(made != nullptr && made->forType && made->personData.size() == 231 && made->personData[0x3A] == 19 &&
           std::count(made->personData.begin(), made->personData.end(), 0) == 230);
     CHECK(world.addedNeighbors().contains(3) && world.neighborIdWithGuid(0x22222222) == 0);
+}
+
+void theHighestNeighborOfAGuidCounts() {
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {5, 7, 9};
+    hood->neighbors[5].guid = 0x51515151;
+    hood->neighbors[7].guid = 0;
+    hood->neighbors[9].guid = 0x51515151;
+    world.setNeighborhood(hood);
+    CHECK(world.neighborIdWithGuid(0x51515151) == 9 && world.neighborIdWithGuid(0) == 0);
+}
+
+void anUnlinkedSimLosesItsBusinesses() {
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {3, 4};
+    for (const std::int16_t id : {std::int16_t{3}, std::int16_t{4}}) {
+        hood->neighbors[id].guid = 0x100u + static_cast<std::uint32_t>(id);
+        hood->neighbors[id].personData.assign(231, 0);
+    }
+    hood->lotOwners = {{20, 3}, {21, 4}, {22, 3}};
+    world.setNeighborhood(hood);
+    world.unlinkNeighbor(3);
+    CHECK(world.placedLotOwner(20) == 0 && world.placedLotOwner(21) == 4 && world.placedLotOwner(22) == 0);
+    CHECK(world.lotChanges().size() == 2 && world.lotChanges().at(20).flagsCleared == 0x40 && world.lotChanges().at(22).flagsCleared == 0x40);
 }
 
 // A save refuses while a Sim made this run is on the lot, as only the lot is written and the game
@@ -3373,7 +3429,13 @@ void aMovedHouseLeavesItsSimsForTheFamilyTrees() {
         }
     }
     CHECK((businesses == std::set<std::uint32_t>{13}));
-    CHECK(ts2::sim::payLotOwner(hood, 3, 1000) && !ts2::sim::payLotOwner(hood, 1, 1000) && !ts2::sim::payLotOwner(hood, 0, 1000));
+    const auto pays = [&](std::uint8_t type, std::int32_t owner, bool vacation) {
+        ts2::nhood::LotDescriptionRecord lot;
+        lot.own.type = type;
+        lot.owner = owner;
+        return ts2::sim::payLotOwner(hood, lot, vacation, 500);
+    };
+    CHECK(pays(1, 3, false) && pays(0, 3, true) && !pays(0, 3, false) && !pays(5, 3, true) && !pays(1, 1, false) && !pays(1, 0, false));
     for (const auto& r : hood.resources) {
         if (r.key.type == ts2::fami::kType) {
             CHECK(ts2::fami::parse(body(r)).funds == 1500);
@@ -7107,6 +7169,32 @@ void objectMapRecordFollowsTheLotsObjects() {
     CHECK(grown.waits[static_cast<std::size_t>(goneId) - 1] == 0x0001FFFF);
 }
 
+void fallbackObjectsKeepTheirPlaceInTheMap() {
+    ts2::objt::ObjectTypeTable types;
+    for (std::uint16_t i = 0; i < 2; ++i) {
+        ts2::objt::Entry entry;
+        entry.guid = 0x1000u + i;
+        entry.secondGuid = 0x1000;
+        entry.index = static_cast<std::uint16_t>(40 + i);
+        types.entries.push_back(entry);
+    }
+    ts2::sim::World world;
+    ts2::sim::SimObject& first = world.create(kObjectGroup, typed(0x1000));
+    ts2::sim::SimObject& swapped = world.create(kObjectGroup, typed(0x1000));
+    ts2::sim::SimObject& last = world.create(kObjectGroup, typed(0x1000));
+    ts2::objm::MapRecord loaded;
+    loaded.objects = {{first.id, 40}, {swapped.id, 41}, {last.id, 40}};
+    loaded.waits.assign(3, 0x0009FFFE);
+    using Listed = std::vector<std::pair<std::int32_t, std::int32_t>>;
+    CHECK((ts2::sim::objectMapRecord(loaded, types, world).objects == Listed{{swapped.id, 40}, {first.id, 40}, {last.id, 40}}));
+    swapped.fallbackType = true;
+    const auto saved = ts2::sim::objectMapRecord(loaded, types, world);
+    CHECK((saved.objects == Listed{{first.id, 40}, {swapped.id, 40}, {last.id, 40}}));
+    CHECK(saved.waits[static_cast<std::size_t>(swapped.id) - 1] == 0x0001FFFF && saved.waitsWithObject == 3);
+    const std::unordered_set<std::int32_t> recorded{first.id, last.id};
+    CHECK((ts2::sim::objectMapRecord(loaded, types, world, &recorded).objects == Listed{{first.id, 40}, {last.id, 40}}));
+}
+
 // What sits in the slots of an object the save leaves out is left out with it, down through what
 // those hold, so that a load finds nothing in the slots of a missing id. A Sim whose type the lot's
 // table can't name is left out with the head holder in its slot and the ball the holder holds.
@@ -7148,6 +7236,54 @@ void staircasePieceSceneHeightIsItsStep() {
     CHECK(std::bit_cast<float>(ts2::sim::simScenePlace(piece, floor)[2]) == 3.5625f);
     piece.staircase = -1;
     CHECK(std::bit_cast<float>(ts2::sim::simScenePlace(piece, floor)[2]) == 3.9375f);
+}
+
+void anObjectHungHigherIsSavedThere() {
+    ts2::sim::World world;
+    ts2::sim::SimObject& picture = world.create(kObjectGroup, typed(0xC4F7A548));
+    picture.x = 14 << 16;
+    picture.y = 25 << 16;
+    picture.tile = ts2::sim::Tile{14, 25, 1};
+    ts2::objt::ObjectTypeTable types;
+    ts2::objt::Entry entry;
+    entry.guid = 0xC4F7A548;
+    entry.index = 41;
+    entry.kind = 4;
+    types.entries = {entry};
+    ts2::objm::MapRecord map;
+    map.objects = {{picture.id, 41}};
+    map.waits.assign(2, 0);
+    ts2::cobject::Record scene;
+    scene.chain = ts2::cobject::Chain::Object;
+    scene.object.place = ts2::sim::standingScenePlace(picture, 3.0f);
+    ts2::sim::TypeOwners owners;
+    owners.objectHeight = [](const ts2::sim::SimObject& o) { return 3.5f + o.hangHeight; };
+    const auto savedHeight = [&]() -> float {
+        const auto id = static_cast<std::uint32_t>(picture.id);
+        ts2::dbpf::PackageImage package;
+        package.resources = {
+            ts2::dbpf::storeResource({ts2::types::kObjectMap, 0xFFFFFFFF, 1, 0}, ts2::objm::writeMapRecord(map)),
+            ts2::dbpf::storeResource({ts2::types::kObjectTypeTable, 0xFFFFFFFF, 0, 0}, ts2::objt::write(types)),
+            ts2::dbpf::storeResource({ts2::types::kSceneObject, 0xFFFFFFFF, id, 0}, ts2::cobject::writeRecord(scene)),
+        };
+        package.dataOrder = {0, 1, 2};
+        const std::array<std::int16_t, ts2::simi::kGlobalCount> globals{};
+        ts2::sim::fillLotPackage(package, world, globals, 0, owners, nullptr);
+        for (const auto& r : package.resources) {
+            if (r.key.type == ts2::types::kSceneObject && r.key.instance == id) {
+                const auto record = ts2::cobject::readRecord(r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes);
+                return record ? std::bit_cast<float>(record->object.place[2]) : -1.0f;
+            }
+        }
+        return -1.0f;
+    };
+    CHECK(savedHeight() == 3.0f);
+    picture.hangHeight = 0.25f;
+    picture.rehung = true;
+    CHECK(savedHeight() == 3.75f);
+    picture.rehung = false;
+    picture.x = 15 << 16;
+    CHECK(savedHeight() == 3.75f);
 }
 
 // A code source with the two money tunings and the amounts each Sim adds.
@@ -7465,8 +7601,10 @@ std::vector<Test> simulationTests() {
         {"bought clothes join the saved wardrobe", boughtClothesJoinTheSavedWardrobe},
         {"the simulator record takes the simulation's globals and tick state", simulatorRecordTakesTheSimulationsGlobalsAndTickState},
         {"the object map record follows the lot's objects", objectMapRecordFollowsTheLotsObjects},
+        {"an object with its fallback type keeps its place in the object map", fallbackObjectsKeepTheirPlaceInTheMap},
         {"object map leaves out what left-out objects hold", objectMapRecordLeavesOutContentsOfLeftOutObjects},
         {"a staircase piece's scene height is its step", staircasePieceSceneHeightIsItsStep},
+        {"an object hung higher is saved there", anObjectHungHigherIsSavedThere},
         {"the object record follows the running object", theObjectRecordFollowsTheRunningObject},
         {"the object record keeps a Sim's interactions", theObjectRecordKeepsASimsInteractions},
         {"a Sim whose interactions didn't read is saved with its own", aSimWhoseInteractionsDidNotReadIsSavedWithItsOwn},
@@ -7487,6 +7625,8 @@ std::vector<Test> simulationTests() {
         {"interaction ids come from the simulator counter", interactionIdsComeFromTheSimulatorCounter},
         {"saving a lot writes the Sims' descriptions", savingALotWritesTheSimsDescriptions},
         {"person types without a neighbor get one", personTypesWithoutANeighborGetOne},
+        {"the highest neighbor of a GUID counts", theHighestNeighborOfAGuidCounts},
+        {"an unlinked Sim loses its businesses", anUnlinkedSimLosesItsBusinesses},
         {"saving a lot writes the changed inventories", savingALotWritesTheChangedInventories},
         {"saving a lot drops a deleted family", savingALotDropsADeletedFamily},
         {"saving a college lot splits its records", savingACollegeLotSplitsItsRecords},

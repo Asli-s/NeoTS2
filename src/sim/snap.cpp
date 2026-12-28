@@ -227,8 +227,8 @@ void snapTo(World& world, SimObject& object, const SnapTarget& target) {
     object.level = target.level;
     object.takeDrawnOffset();
     if (onLot(tiles(target.x), tiles(target.y))) {
-        object.tile = Tile{static_cast<std::uint8_t>(target.x >> 16), static_cast<std::uint8_t>(target.y >> 16),
-                           static_cast<std::uint8_t>(target.level)};
+        world.putOnTile(object, Tile{static_cast<std::uint8_t>(target.x >> 16), static_cast<std::uint8_t>(target.y >> 16),
+                                     static_cast<std::uint8_t>(target.level)});
         world.updateRoom(object);
     } else {
         object.tile.reset();
@@ -339,13 +339,6 @@ void putInSlot(World& world, CodeSource& code, SimObject& object, SimObject& con
     object.tile.reset();
     object.data[kDirectionField] = container.data[kDirectionField];
     const ObjectType* type = code.objectType(container.definition.guid());
-    if (type != nullptr && static_cast<std::size_t>(slot) < type->containerSlotEntries.size()) {
-        const auto names = slotBoneNames(code, *type, type->containerSlotEntries[static_cast<std::size_t>(slot)].bone);
-        const auto bone = names && world.modelBones() ? modelJoint(world, container, slotJointNames(*names).front()) : std::nullopt;
-        if (bone) {
-            object.data[kDirectionField] = compassDirection(compassHeading(container.data[kDirectionField] & 7) + bone->yaw);
-        }
-    }
     object.anchor = {container.id, type != nullptr ? slotAnchorName(code, *type, slot) : 0};
     object.anchoredAtMs = world.clockMs();
     object.heading.reset();
@@ -474,8 +467,8 @@ void moveParts(World& world, const SimObject& moved) {
         if (spot.x == kOffLot) {
             part->tile.reset();
         } else {
-            part->tile = Tile{static_cast<std::uint8_t>(part->x >> 16), static_cast<std::uint8_t>(part->y >> 16),
-                              static_cast<std::uint8_t>(part->level)};
+            world.putOnTile(*part, Tile{static_cast<std::uint8_t>(part->x >> 16), static_cast<std::uint8_t>(part->y >> 16),
+                                        static_cast<std::uint8_t>(part->level)});
             world.updateRoom(*part);
         }
         world.markFootprintChanged(part->id);

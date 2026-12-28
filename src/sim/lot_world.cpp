@@ -786,6 +786,7 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
             report.problems.push_back({saved.id, "level out of range"});
         }
         object.stepOver = state.header.stepOver;
+        object.hangHeight = std::isfinite(state.header.value6) ? state.header.value6 : 0.0f;
         if (state.header.value4 >= 0) {
             object.staircase = state.header.value4;
             object.stairHeight = state.header.value3;
@@ -817,6 +818,7 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         // its fallback type, will start over.
         // Its attributes first take the type's count, keeping the values that still fit. The game leaves
         // added ones unset, and they start at 0 here.
+        object.fallbackType = saved.fallback;
         if (saved.fallback || (saved.type && typeChangedSinceSave(code, *type, *saved.type))) {
             object.attributes.resize(attributeCount(object.definition), 0);
             report.changedType.push_back(object.id);
@@ -827,6 +829,7 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
     refillForgottenSlots(world);
     freeUnusedObjects(lot, world, report);
     world.orderList(lot.objectMap.order);
+    orderTiles(lot, world);
     restoreSubscriptions(lot.objectMap, world);
     // A step over portal whose id is now free or another type's is forgotten.
     world.nextAfter(0, [&](SimObject& o) {

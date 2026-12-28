@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <format>
+#include <utility>
 
 namespace app {
 
@@ -17,6 +18,7 @@ constexpr const char* kSmallFont = "LoadLotSimName";
 // The large line drops to the small font when it is wider than this.
 constexpr int kMainWidest = 760;
 constexpr int kIconRaise = 10;  // the icon sits this far above the screen's middle
+constexpr int kPictureSide = 360, kPictureRaise = 40;
 // The texts' margins, also the step the game places the lines by.
 constexpr int kTextOverlap = 16;
 constexpr std::uint32_t kScreenHeightOfItsDay = 600;
@@ -109,6 +111,7 @@ void LoadingScreen::open(ts2::ui::Screen& screen, int width, int height, const C
         ts2::diag::warning(std::format("loading screen: the video {:08X} is missing or broken", content.video));
         video_ = {};
     }
+    scale_ = scale;
     if (content.icon != 0) {
         if (auto icon = screen.data().image(kImages, content.icon)) {
             const int w = scaled(static_cast<int>(icon->width), scale), h = scaled(static_cast<int>(icon->height), scale);
@@ -133,6 +136,21 @@ void LoadingScreen::open(ts2::ui::Screen& screen, int width, int height, const C
     // Nothing under the screen takes the mouse or shows its tip while it is up.
     modalBefore_ = screen.modal();
     screen.setModal(root_);
+}
+
+void LoadingScreen::setPicture(ts2::ui::Screen& screen, ts2::tga::Pixels picture) {
+    if (root_ < 0) {
+        return;
+    }
+    const int side = scaled(kPictureSide, scale_);
+    const int x = (screen.width(root_) - side) / 2, y = (screen.height(root_) - side) / 2 - scaled(kPictureRaise, scale_);
+    screen.setImage(screen.addWindows({window("IGZWinGen", x, y, side, side)}, x, y, root_), std::move(picture));
+}
+
+void LoadingScreen::raise(ts2::ui::Screen& screen) const {
+    if (root_ >= 0) {
+        screen.raise(root_);
+    }
 }
 
 void LoadingScreen::tick(ts2::ui::Screen& screen, std::uint64_t nowNs) {

@@ -137,7 +137,7 @@ public:
     }
 
     // What lies over a point: the highest roof covering it, else the highest storey with a floor
-    // there, else the ground.
+    // there, else the ground or the pond on it.
     float topHeight(float px, float py, std::int32_t x, std::int32_t y, std::size_t q) const { return top(px, py, x, y, q).at[2]; }
     LandingSpots::Top top(float px, float py, std::int32_t x, std::int32_t y, std::size_t q) const {
         if (const auto roof = roofHeight(px, py)) {
@@ -276,6 +276,27 @@ std::vector<std::vector<PoolQuarter>> poolsOf(const Builder& b, std::int32_t wid
     return pools;
 }
 
+// The top storey is left out, as in the game.
+void openRoomsWithoutCeiling(const Builder& b, const RoomMap& regions, OutsideGrid::Size size, std::vector<std::uint8_t>& bytes) {
+    for (std::int32_t level = 0; level < size.levels && level + 1 < b.levels(); ++level) {
+        for (std::int32_t x = 0; x < size.width; ++x) {
+            for (std::int32_t y = 0; y < size.height; ++y) {
+                for (std::size_t q = 0; q < kQuarters.size(); ++q) {
+                    const float px = static_cast<float>(x) + 0.5f + kQuarters[q].dx;
+                    const float py = static_cast<float>(y) + 0.5f + kQuarters[q].dy;
+                    if (regions.roomAt(level, px, py) <= 0) {
+                        continue;
+                    }
+                    const float floor = b.floorOrPond(level, px, py, x, y);
+                    if (sameHeight(floor, b.topHeight(px, py, x, y, q))) {
+                        bytes[(static_cast<std::size_t>(level) * size.width + x) * size.height + y] |= kQuarters[q].bit;
+                    }
+                }
+            }
+        }
+    }
+}
+
 constexpr float kFarDown = 10000.0f;  // moves a place where nothing is to be seen out of sight
 
 } // namespace
@@ -294,6 +315,8 @@ OutsideGrid::OutsideGrid(const content::Lot& lot, const RoomMap& regions) {
         diag::warnOnce("outside grid: tiles past 256 and levels past 16 are left out");
     }
     bytes_.assign(static_cast<std::size_t>(width_) * height_ * levels_, 0);
+    // This comes first, as a covered quarter outside the rooms closes its whole tile below.
+    openRoomsWithoutCeiling(b, regions, {width_, height_, levels_}, bytes_);
     for (std::int32_t level = 0; level < levels_; ++level) {
         for (std::int32_t x = 0; x < width_; ++x) {
             for (std::int32_t y = 0; y < height_; ++y) {

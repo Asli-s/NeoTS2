@@ -516,6 +516,7 @@ xobj::SavedObject objectRecord(const xobj::SavedObject& loaded, const SimObject&
     record.header.location = {static_cast<float>(object.x) / 65536.0f, static_cast<float>(object.y) / 65536.0f};
     record.header.value1 = object.level;
     record.header.stepOver = object.stepOver;
+    record.header.value6 = object.hangHeight;
     if (object.staircase >= 0) {
         record.header.value3 = object.stairHeight;
         record.header.value4 = object.staircase;

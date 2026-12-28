@@ -4,6 +4,7 @@
 
 #include "content/groups_cache.hpp"
 #include "content/install.hpp"
+#include "content/neighborhood.hpp"
 #include "content/save_writer.hpp"
 #include "content/story_album.hpp"
 #include "diag/log.hpp"
@@ -368,6 +369,11 @@ NamedNeighborhood namedNeighborhood(const fs::path& package) {
 
 bool isVacationType(std::int32_t type) {
     return type >= static_cast<std::int32_t>(kFirstVacationType) && type <= static_cast<std::int32_t>(kLastVacationType);
+}
+
+bool isVacationPlace(const fs::path& package) {
+    const auto identity = ts2::content::neighborhoodIdentity(package);
+    return identity && isVacationType(static_cast<std::int32_t>(identity->type));
 }
 
 std::vector<NamedNeighborhood> subNeighborhoods(const fs::path& hoodFolder, std::uint32_t type) {

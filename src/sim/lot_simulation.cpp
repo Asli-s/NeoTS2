@@ -3,6 +3,8 @@
 #include "content/downloads.hpp"
 #include "sim/footsteps.hpp"
 #include "sim/forget_object.hpp"
+#include "sim/game_sort.hpp"
+#include "sim/newborn_save.hpp"
 #include "sim/beach_objects.hpp"
 #include "sim/global_objects.hpp"
 #include "sim/ground_click.hpp"
@@ -154,26 +156,6 @@ void dropForeignArchives(World& world, CodeSource& code, const std::map<std::int
     });
 }
 
-// The GUIDs of the fences and half walls among the player's mods.
-std::set<std::uint32_t> modFences(content::ResourceIndex& index) {
-    constexpr std::uint32_t kFenceProperties = 0x2CB230B8;
-    std::set<std::uint32_t> out;
-    for (const auto& r : index.resources()) {
-        if (r.entry.key.type != kFenceProperties) {
-            continue;
-        }
-        try {
-            const auto properties = propset::parse(index.read(r));
-            if (const auto guid = properties.find("guid"); guid != properties.end()) {
-                out.insert(static_cast<std::uint32_t>(std::strtoull(guid->second.c_str(), nullptr, guid->second.starts_with("0x") ? 16 : 10)));
-            }
-        } catch (const std::exception& ex) {
-            diag::warnOnce(std::string("fences: a mod's fence that can't be read is left out: ") + ex.what());
-        }
-    }
-    return out;
-}
-
 std::shared_ptr<LuaRuntime> loadScripts(const std::filesystem::path& install, CodeSource& code) {
     const auto package = content::objectScriptsPackage(install);
     if (!package) {
@@ -197,6 +179,28 @@ std::array<std::int16_t, 9> doorWayParams(const World& world, const StairPortal:
     };
     return {room(from), room(to), static_cast<std::int16_t>(from.level), static_cast<std::int16_t>(to.level), from.part, to.part,
             static_cast<std::int16_t>(from.slot), static_cast<std::int16_t>(to.slot), kPlanning};
+}
+
+bool inVacationPlace(std::span<const std::int16_t> globals) {
+    constexpr std::size_t kNeighborhoodType = 0x36;
+    constexpr std::int16_t kFirstVacationType = 5, kLastVacationType = 7;
+    return globals.size() > kNeighborhoodType && globals[kNeighborhoodType] >= kFirstVacationType && globals[kNeighborhoodType] <= kLastVacationType;
+}
+
+std::vector<WallPiece> stageSides(const content::Lot& lot) {
+    constexpr std::uint32_t kStageSide = 301;
+    std::vector<WallPiece> sides;
+    if (lot.stageWalls) {
+        const wallgraph::PointIndex point(*lot.stageWalls);
+        for (const auto& wall : lot.stageWalls->walls) {
+            const auto* from = point(wall.from);
+            const auto* to = point(wall.to);
+            if (from != nullptr && to != nullptr) {
+                sides.push_back({*from, *to, kStageSide});
+            }
+        }
+    }
+    return sides;
 }
 
 constexpr std::size_t kPortalFunction = 15;  // OBJf entry
@@ -687,6 +691,9 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     if (beforeLoad) {
         beforeLoad(*this);
     }
+    if (!world_.lotTrip().onTrip && !movingIn_ && world_.resumedTrip()) {
+        enterLot({});
+    }
     if (world_.lotNumber()) {
         setFunds(vm_.globals, world_.openingFunds());
     }
@@ -772,7 +779,7 @@ void LotSimulation::scoreBuilding(const content::Lot& lot) {
     objectsScoredAt_.reset();
     motiveUpdate_.setRoomScore([this](const SimObject& sim) {
         if (objectsScoredAt_ != ticks_) {
-            roomScores_.countObjects(world_, code_);
+            roomScores_.countObjects(world_, code_, hasModel_);
             objectsScoredAt_ = ticks_;
         }
         return roomScores_.at(sim, floorLight_ ? floorLight_(sim) : std::nullopt);
@@ -930,7 +937,7 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
                 pieces.push_back({*from, *to, e.type});
             }
         }
-        world_.setWallOutline(std::make_shared<const WallOutline>(pieces), greenhouse);
+        world_.setWallOutline(std::make_shared<const WallOutline>(pieces, stageSides(lot)), greenhouse);
         const std::set<std::uint32_t> walkOver = content::loadWalkOverFences(products_);
         std::vector<WallPiece> joining;
         for (const WallPiece& piece : pieces) {
@@ -1263,7 +1270,7 @@ std::vector<std::pair<float, float>> LotSimulation::placementSpots(const SimObje
     std::vector<RouteGoal> goals = isBoneSlot(slot)    ? boneSlotGoals(owner, slot, joints, placed, goalWorld, random)
                                    : isPointSlot(slot) ? pointSlotGoal(owner, slot, goalWorld)
                                                        : sweptSlotGoals(owner, slot, placed, goalWorld, random);
-    std::stable_sort(goals.begin(), goals.end(), [](const RouteGoal& a, const RouteGoal& b) { return a.score > b.score; });
+    gameSort(goals.begin(), goals.end(), [](const RouteGoal& a, const RouteGoal& b) { return a.score > b.score; });
     for (const RouteGoal& g : goals) {
         spots.emplace_back(g.x, g.y);
     }
@@ -2484,15 +2491,14 @@ void LotSimulation::freeLeftInUse() {
 }
 
 void LotSimulation::runImportLot(bool fromTemplate) {
-    runTreeOnEveryObject("import lot", {static_cast<std::int16_t>(fromTemplate ? 1 : 0), 0, 0, 0});
+    static const std::string kImportLot = "import lot";
+    const std::array<std::int16_t, 4> args{static_cast<std::int16_t>(fromTemplate ? 1 : 0), 0, 0, 0};
+    runTreeOnObjects(world_.listOrder(), kImportLot, args);
+    runTreeOnInventories(world_, code_, vm_, kImportLot, args, [this](const RunResult& r, std::int16_t object) { note(r, object); });
+    freeRemoved();
 }
 
-void LotSimulation::runTreeOnEveryObject(const std::string& name, std::array<std::int16_t, 4> args) {
-    std::vector<std::int16_t> ids;
-    world_.nextAfter(0, [&](const SimObject& o) {
-        ids.push_back(o.id);
-        return false;
-    });
+void LotSimulation::runTreeOnObjects(const std::vector<std::int16_t>& ids, const std::string& name, std::array<std::int16_t, 4> args) {
     for (const std::int16_t id : ids) {
         SimObject* me = world_.find(id);
         const ObjectType* type = me != nullptr ? code_.objectType(me->definition.guid()) : nullptr;
@@ -2508,15 +2514,16 @@ void LotSimulation::runTreeOnEveryObject(const std::string& name, std::array<std
 
 void LotSimulation::enterLot(const World::LotTrip& trip) {
     constexpr std::size_t kLotEntryMethodGlobal = 0x2C;
-    World::LotTrip here = trip;
-    here.ownsLot = world_.tripOwnsLot(trip);
+    const auto resumed = world_.resumedTrip();
+    World::LotTrip here = resumed.value_or(trip);
+    here.ownsLot = resumed || world_.tripOwnsLot(trip);
     world_.setLotTrip(here);
     world_.startBusinessDay(here);
     world_.pickGuestHousehold();
     if (constexpr std::size_t kCurrentFamilyGlobal = 0x09; here.ownsLot && kCurrentFamilyGlobal < vm_.globals.size()) {
         vm_.globals[kCurrentFamilyGlobal] = static_cast<std::int16_t>(world_.lotHousehold().value_or(0));
     }
-    if (trip.onTrip && kLotEntryMethodGlobal < vm_.globals.size()) {
+    if (here.onTrip && kLotEntryMethodGlobal < vm_.globals.size()) {
         vm_.globals[kLotEntryMethodGlobal] = 1;
     }
 }
@@ -3096,15 +3103,10 @@ void LotSimulation::letGoOfUsed(SimObject& sim, std::span<const std::int16_t> in
         if (type == nullptr) {
             continue;
         }
-        std::vector<std::int16_t> sims;
-        world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
-            if (o.isPerson() && o.id != id) {
-                sims.push_back(o.id);
-            }
-            return false;
-        });
+        // Those queued for delete too. A copy, as a reset may add Sims.
+        const std::vector<std::int16_t> sims = world_.personList();
         for (const std::int16_t simId : sims) {
-            if (SimObject* other = world_.find(simId)) {
+            if (SimObject* other = simId != id ? world_.findIncludingRemoved(simId) : nullptr; other != nullptr && other->isPerson()) {
                 forget(*other, id);
             }
         }
@@ -3328,6 +3330,7 @@ void LotSimulation::tick() {
     markShownNames(world_, vm_.globals);
     if (world_.takeShowLot()) {
         askedToShow_ = true;
+        world_.arriveOnLot(inVacationPlace(vm_.globals));
         startLotShownScripts();
     }
     world_.countTick();
@@ -3343,10 +3346,9 @@ void LotSimulation::dayPassed() {
     // A hotel's furniture keeps its value.
     constexpr std::uint8_t kHotel = 5;
     const bool keepsValue = world_.lotType() == kHotel;
-    constexpr std::size_t kNeighborhoodTypeGlobal = 0x36, kVacationDaysLeft = 0xC8, kNeighborId = 0x1F;
-    constexpr std::int16_t kFirstVacationType = 5, kLastVacationType = 7, kFewestDays = -10;
-    const std::int16_t hood = vm_.globals.at(kNeighborhoodTypeGlobal);
-    const bool vacation = hood >= kFirstVacationType && hood <= kLastVacationType;
+    constexpr std::size_t kVacationDaysLeft = 0xC8, kNeighborId = 0x1F;
+    constexpr std::int16_t kFewestDays = -10;
+    const bool vacation = inVacationPlace(vm_.globals);
     world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](SimObject& o) {
         if (vacation && o.isPerson() && o.personData[kVacationDaysLeft] > kFewestDays) {
             --o.personData[kVacationDaysLeft];
@@ -3403,6 +3405,11 @@ void LotSimulation::setMode(Mode mode) {
     world_.setLoadingLot(false);
     writeMode();
     world_.postMessage(message::kScreenModeSet, {vm_.globals.at(global::kScreenMode), 0, 0, 0});
+}
+
+void LotSimulation::showLoadingScreen() {
+    setMode(Mode::Loading);
+    freeRemoved();
 }
 
 void LotSimulation::tellSaving(std::uint32_t flags, std::uint32_t screen) {

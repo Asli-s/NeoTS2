@@ -744,24 +744,29 @@ bool TerrainEdit::wallsInWaterBad(const TerrainCorner& c, std::vector<TerrainRef
 
 // Whether the quarters of `q` all have the same pool region one storey down.
 bool TerrainEdit::poolUnder(const TileQuarter& q) const {
+    const auto id = regionOn({q.x, q.y, q.level - 1, q.mask});
+    return id && std::find(std::begin(kPoolRegionKinds), std::end(kPoolRegionKinds), *id) != std::end(kPoolRegionKinds);
+}
+
+std::optional<std::int32_t> TerrainEdit::regionOn(const TileQuarter& q) const {
     const auto regions = lot_.grids.find(kPlatformRegionGridInstance);
     constexpr std::size_t kCellSize = 16;
-    const TerrainCorner below{q.x, q.y, q.level - 1};
-    if (regions == lot_.grids.end() || regions->second.elementSize != kCellSize || !tileInLot(below) || below.level >= bounds_.maxLevel) {
-        return false;
+    const TerrainCorner tile{q.x, q.y, q.level};
+    if (regions == lot_.grids.end() || regions->second.elementSize != kCellSize || !tileInLot(tile) || tile.level >= bounds_.maxLevel) {
+        return std::nullopt;
     }
-    const auto cell = regions->second.at(gridIndex(lot_, below.level), below.x - bounds_.minX, below.y - bounds_.minY);
+    const auto cell = regions->second.at(gridIndex(lot_, tile.level), tile.x - bounds_.minX, tile.y - bounds_.minY);
     std::optional<std::int32_t> id;
     for (std::size_t i = 0; i < 4; ++i) {
         if (q.mask & (1u << i)) {
             const std::int32_t v = readInt(cell, i);
             if (id && *id != v) {
-                return false;
+                return std::nullopt;
             }
             id = v;
         }
     }
-    return id && std::find(std::begin(kPoolRegionKinds), std::end(kPoolRegionKinds), *id) != std::end(kPoolRegionKinds);
+    return id;
 }
 
 bool TerrainEdit::overPool(const WallSegment& section, std::vector<TerrainRefusal>& refusals) const {
@@ -981,6 +986,25 @@ void TerrainEdit::putCorner(const TerrainCorner& c, float h, bool floorsHeldAbov
     const float before = height({c.x, c.y, 0});
     setHeight(c, h, floorsHeldAbove);
     refloodWater(lot_, {{c.x, c.y, before}}, changes_);
+}
+
+void TerrainEdit::sinkUnderTub(const TerrainCorner& tile) {
+    constexpr float kTubDepth = 0.9375f;
+    constexpr float kTolerance = 0.001f;
+    constexpr std::int32_t kDeck = 1, kFoundation = 2;
+    const auto region = regionOn({tile.x, tile.y, tile.level, 0xF});
+    if (!region || (*region != kDeck && *region != kFoundation) || !tileInLot({tile.x, tile.y, tile.level + 1})) {
+        return;
+    }
+    for (std::int32_t x = tile.x; x <= tile.x + 1; ++x) {
+        for (std::int32_t y = tile.y; y <= tile.y + 1; ++y) {
+            const TerrainCorner ground{x, y, tile.level};
+            const float top = height({x, y, tile.level + 1});
+            if (top - height(ground) + kTolerance < kTubDepth) {
+                putCorner(ground, top - kTubDepth, true);
+            }
+        }
+    }
 }
 
 // One corner to `h`: refused under a pond's water or by the check, else set.

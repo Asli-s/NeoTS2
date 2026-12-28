@@ -630,6 +630,13 @@ void putDrawnMorphs(cobject::ObjectPart& part, std::int16_t id, const TypeOwners
     }
 }
 
+cobject::Place objectScenePlace(const SimObject& object, const TypeOwners& owners) {
+    if (!owners.objectHeight) {
+        return simScenePlace(object, owners.floorHeight);
+    }
+    return simScenePlace(object, [&](std::int32_t, float, float) { return owners.objectHeight(object); });
+}
+
 cobject::Record newObjectSceneRecord(cobject::Chain chain, const std::string& model, const cobject::AnimatablePart& another,
                                      const SimObject& object, const World& world, double nowMs, const cobject::Animation* otherwise,
                                      const TypeOwners& owners, ClipHandles* handles) {
@@ -638,7 +645,7 @@ cobject::Record newObjectSceneRecord(cobject::Chain chain, const std::string& mo
     start.object.model = model;
     start.object.materials.push_back({model, kModelNode, {}});
     putScriptMaterials(start.object, object);
-    const cobject::Place place = simScenePlace(object, owners.floorHeight);
+    const cobject::Place place = objectScenePlace(object, owners);
     start.object.place = place;
     // Its joints as drawn, below its own root ("<name>_objt") at its place. A clip that has ended
     // isn't saved, so they hold the pose it left: a book held open is loaded open.

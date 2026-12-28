@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <iterator>
 
 namespace app {
 
@@ -11,7 +12,8 @@ namespace {
 constexpr std::uint32_t kScripts = 0xA99D8A11, kPopup = 0x49064815;
 constexpr std::uint32_t kName = 0x3000, kText = 0x4000, kRatings = 0x5000, kFrame = 0x8000, kPicture = 0x8001;
 constexpr std::uint32_t kIcon = 0xB000, kPrice = 0xC000;
-constexpr std::uint32_t kHidden[] = {0x6000, 0x9000, 0xA000};
+constexpr std::uint32_t kDebug = 0x6000, kStrips[] = {0x9000, 0xA000};
+constexpr int kSwatchesShown = 6, kStripGap = 5;
 
 constexpr std::array<float, 4> colour(int red, int green, int blue) {
     return {static_cast<float>(red) / 255, static_cast<float>(green) / 255, static_cast<float>(blue) / 255, 1};
@@ -30,8 +32,12 @@ bool RewardPopup::load() {
     s.setPassive(popup_);
     leastHeight_ = s.height(popup_);
     measures_ = measurePopup(s, popup_, kName);
-    for (const std::uint32_t id : kHidden) {
-        s.setVisible(s.find(popup_, id), false);
+    s.setVisible(s.find(popup_, kDebug), false);
+    for (std::size_t k = 0; k < std::size(kStrips); ++k) {
+        if (const int strip = s.find(popup_, kStrips[k]); strip >= 0) {
+            strips_[k].attach(s, strip, kSwatchesShown);
+            s.setVisible(strip, false);
+        }
     }
     s.setWrapped(s.find(popup_, kText), true);
     s.setWrapped(s.find(popup_, kRatings), true);
@@ -82,6 +88,13 @@ void RewardPopup::show(ts2::ui::Screen& screen, const Item& item, int left, int 
         s.fitHeightToText(ratings);
         last = ratings;
     }
+    stripCount_ = std::min(item.strips.size(), std::size(strips_));
+    pickedStrip_.reset();
+    colourPicked_ = false;
+    for (std::size_t k = 0; k < std::size(strips_); ++k) {
+        strips_[k].set(k < stripCount_ ? &item.strips[k] : nullptr);
+    }
+    last = placeStrips(last);
     const int height = std::max(bottomOf(last) + s.y(name) + measures_.pointerHeight - measures_.overlap, leastHeight_);
     const int picture = s.find(popup_, kPicture), frame = s.find(popup_, kFrame);
     s.setVisible(picture, item.picture.has_value());
@@ -92,6 +105,94 @@ void RewardPopup::show(ts2::ui::Screen& screen, const Item& item, int left, int 
     placePopup(s, popup_, measures_, height, measures_.pointerHeight, left, bottom, width);
     fade_.show(true);
     s.raise(popup_);
+}
+
+int RewardPopup::placeStrips(int above) {
+    auto& s = *screen_;
+    for (std::size_t k = 0; k < std::size(strips_); ++k) {
+        const int strip = strips_[k].window();
+        if (strip < 0) {
+            continue;
+        }
+        s.setVisible(strip, k < stripCount_);
+        if (k < stripCount_) {
+            s.move(strip, s.x(strip), s.y(above) + s.height(above) + kStripGap);
+            above = strip;
+        }
+    }
+    return above;
+}
+
+bool RewardPopup::clicked(int window) {
+    if (screen_ == nullptr || popup_ < 0 || !shown() || window < 0) {
+        return false;
+    }
+    int root = window;
+    while (root >= 0 && root != popup_) {
+        root = screen_->parent(root);
+    }
+    if (root < 0) {
+        return false;
+    }
+    for (std::size_t k = 0; k < stripCount_; ++k) {
+        bool handled = false;
+        if (strips_[k].clicked(window, handled)) {
+            colourPicked_ = true;
+            pickedStrip_ = k;
+            showPickedPicture();
+        }
+        if (handled) {
+            break;
+        }
+    }
+    return true;
+}
+
+void RewardPopup::showPickedPicture() {
+    const auto* choices = pickedStrip_ ? strips_[*pickedStrip_].choices() : nullptr;
+    if (choices == nullptr || choices->chosen >= choices->large.size() || choices->large[choices->chosen] == nullptr) {
+        return;
+    }
+    const int picture = screen_->find(popup_, kPicture);
+    screen_->setImage(picture, *choices->large[choices->chosen]);
+    screen_->setVisible(picture, true);
+}
+
+std::vector<std::size_t> RewardPopup::chosenColours() const {
+    std::vector<std::size_t> chosen;
+    for (std::size_t k = 0; k < stripCount_; ++k) {
+        const auto* choices = strips_[k].choices();
+        chosen.push_back(choices != nullptr ? choices->chosen : 0);
+    }
+    return chosen;
+}
+
+void RewardPopup::showStripPictures(const std::vector<SwatchStrip::Choices>& strips) {
+    for (std::size_t k = 0; k < stripCount_ && k < strips.size(); ++k) {
+        strips_[k].setPictures(strips[k]);
+    }
+    showPickedPicture();
+}
+
+bool RewardPopup::staysOpenAt(int list, int x, int y) const {
+    if (screen_ == nullptr || list < 0) {
+        return false;
+    }
+    const auto& s = *screen_;
+    auto [left, top] = s.position(list);
+    int right = left + s.width(list), bottom = top + s.height(list);
+    for (std::size_t k = 0; k < stripCount_; ++k) {
+        const int strip = strips_[k].window();
+        if (strip < 0) {
+            continue;
+        }
+        const auto [stripLeft, stripTop] = s.position(strip);
+        left = std::min(left, stripLeft);
+        top = std::min(top, stripTop);
+        right = std::max(right, stripLeft + s.width(strip));
+        bottom = std::max(bottom, stripTop + s.height(strip));
+    }
+    return x >= left && x < right && y >= top && y < bottom;
 }
 
 } // namespace app

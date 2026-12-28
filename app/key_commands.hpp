@@ -47,5 +47,7 @@ constexpr std::uint32_t kDecreaseOctagon = 0x51462721, kIncreaseOctagon = 0x9146
 
 // The object tools' table: "," turns a held object clockwise (+1) and "." counterclockwise (-1).
 constexpr std::uint32_t kRotateObject = 0xACB3A629, kRotateObjectStop = 0x2FE3C0CE;
+// "[" and "]".
+constexpr std::uint32_t kRaiseObject = 0x751487E9, kLowerObject = 0x751487F5;
 
 }  // namespace app::command

@@ -1,8 +1,10 @@
 #include "game.hpp"
+#include "floor_tool.hpp"
 #include "game_shared.hpp"
 
 #include "content/floor_edit.hpp"
 #include "content/terrain_edit.hpp"
+#include "sim/floor_support.hpp"
 #include "sim/street_placement.hpp"
 
 #include <SDL3/SDL_stdinc.h>
@@ -11,8 +13,9 @@
 #include <string>
 
 // What a driveway or garage door in the hand does to the lot. It turns to the road, a driveway levels the
-// ground under it and a garage door brings its wall along. All of it goes back when the hand moves on,
-// and stays, for one undo step, when the object is put down.
+// ground under it, a garage door brings its wall along and the ground makes room for a sunken hot tub on
+// a deck. All of it goes back when the hand moves on, and stays, for one undo step, when the object is
+// put down.
 namespace app {
 
 namespace {
@@ -85,7 +88,8 @@ bool Game::planHand(std::uint32_t object, const LotLife::HandSpot& spot) {
     const auto* o = lotLife_ ? lotLife_->simulation().world().find(static_cast<std::int16_t>(object)) : nullptr;
     const auto wall = o != nullptr ? ts2::sim::broughtWall(lotLife_->simulation().world(), *o, targetOf(spot)) : std::nullopt;
     const bool levels = o != nullptr && ts2::sim::levelsGround(*o);
-    if (!lotContent_ || !lot_.lotWalls || !lot_.lightMaps || (!wall && !levels)) {
+    const auto tub = o != nullptr ? ts2::sim::raisedSunkenTub(lotLife_->simulation().world(), *o, targetOf(spot)) : std::nullopt;
+    if (!lotContent_ || !lot_.lotWalls || !lot_.lightMaps || (!wall && !levels && !tub)) {
         dropHandPlan();
         return false;
     }
@@ -115,8 +119,16 @@ bool Game::planHand(std::uint32_t object, const LotLife::HandSpot& spot) {
             }
         }
     }
+    if (tub) {
+        const auto support = floorSupport(*lotContent_, *assets_.get());
+        const auto bounds = lotContent_->worldBounds.value_or(ts2::content::WorldBounds{});
+        const std::int32_t ground = ts2::content::groundGridLevel(*lotContent_);
+        auto edit = levelEdit(wallPlanGround_);
+        edit.setFloorAllowed([&](const ts2::content::TerrainCorner& t) { return support.allowed(t.level + ground, t.x - bounds.minX, t.y - bounds.minY); });
+        edit.sinkUnderTub({tub->y, tub->x, 0});
+    }
     handPlanShown(wallsBefore || !wallPlanned_.empty(), groundBefore || !wallPlanGround_.empty());
-    return true;
+    return wall || levels || !wallPlanGround_.empty();
 }
 
 void Game::refuseHandPlan() {

@@ -174,6 +174,7 @@ AnimateFades animateFades(float lengthMs, bool fadesIn, bool fadesOut);
 
 // An animation laid over a Sim or an object by Animate Overlay (0x6B), playing while scripts go on.
 // Its event tree hears kBlendingOutEvent, then kBlendedOutEvent and kEndEvent, with the percent played.
+// One Animate Stop ends hears kKilledEvent first, and param 4 is 1 from then on.
 //   bytes 0-1  the entry of the animation list, or with byte 2 flag 0x04 the parameter holding it
 //   byte 2     flags: 0x01 flipped, 0x04 entry from a parameter, 0x20 times to play from temp 1,
 //              0x40 no blending out, 0x80 no blending in
@@ -211,6 +212,13 @@ struct PlayingOverlay {
     // Its share of its weight (0-1, by its fades) as Animate Stop ended it. It falls from there to none
     // over the stop's blend and doesn't go on fading in.
     std::optional<float> stoppedAt;
+    struct Stopped {
+        double clipMs = 0;      // as authored
+        float lengthMs = 0;
+        bool repeats = false;
+        bool toldKilled = false, toldClipEnd = false;
+    };
+    std::optional<Stopped> stop;
     // How long it fades in at its start and out before its end, when not kOverlayBlendMs.
     std::optional<float> blendInMs, blendOutMs;
     std::int16_t ikTarget = 0;  // as PlayingAnimation::ikTarget

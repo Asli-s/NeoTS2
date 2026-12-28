@@ -182,7 +182,47 @@ bool routing(const SimObject& sim) {
            frames[walk.frame].pc == walk.pc;
 }
 
-bool okToIdleHere(World& world, const SimObject& sim) {
+namespace {
+
+// `behind` tiles in back of the Sim.
+struct ClearBehind {
+    float behind = 0;
+    float radius = kWallDistance;
+};
+
+// A grown pet's body reaches back past its own spot.
+std::optional<ClearBehind> clearBehind(const SimObject& sim, bool turning) {
+    constexpr std::size_t kLifeStage = 0x3A, kSpecies = 0xBA;
+    constexpr std::int16_t kLargeDog = 1, kSmallDog = 2, kCat = 3, kFirstGrownStage = 19;
+    if (sim.personData[kLifeStage] < kFirstGrownStage) {
+        return std::nullopt;
+    }
+    switch (sim.personData[kSpecies]) {
+    case kLargeDog: return turning ? ClearBehind{0.25f, 1.5f} : ClearBehind{0.5f};
+    case kSmallDog:
+    case kCat: return turning ? ClearBehind{0.125f, 0.75f} : ClearBehind{0.25f};
+    default: return std::nullopt;
+    }
+}
+
+std::array<float, 2> pointBehind(const SimObject& sim, float distance) {
+    constexpr float kPi = 3.14159265358979f;
+    const float angle = static_cast<float>(sim.data[1]) * kPi / 4;
+    return {tileUnits(sim.x) - distance * std::sin(angle), tileUnits(sim.y) + distance * std::cos(angle)};
+}
+
+} // namespace
+
+std::optional<std::array<float, 2>> grownPetRear(const SimObject& sim) {
+    const std::optional<ClearBehind> rear = clearBehind(sim, false);
+    return rear ? std::optional(pointBehind(sim, rear->behind)) : std::nullopt;
+}
+
+bool okToIdleHere(World& world, const SimObject& sim, bool turning) {
+    constexpr double kJustWalkedMs = 1500;
+    if (routing(sim) || (sim.routeEndedMs && world.clockMs() - *sim.routeEndedMs < kJustWalkedMs)) {
+        return true;
+    }
     if (sim.x == kOffLot || sim.y == kOffLot) {
         return true;
     }

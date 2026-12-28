@@ -20,7 +20,7 @@ namespace ts2::sim {
 struct FootprintShape {
     bool square = false;
     float squareSize = 1;
-    // Four 4-bit insets in 1/16 tile, from the low nibble: the -y, -x, +y and +x sides at direction 0
+    // Four 4-bit insets in 1/16 tile, from the low nibble: the -y, +x, +y and -x sides at direction 0
     // (they turn with the object).
     std::uint16_t insets = 0;
     // The model's "footprint" list. It is not owned, so it must outlive the shape (keep the parsed lists).

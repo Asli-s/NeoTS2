@@ -8,6 +8,7 @@
 #include "sim/route_goals.hpp"
 #include "sim/snap.hpp"
 #include "sim/snow_depth.hpp"
+#include "sim/tile_objects.hpp"
 
 #include <algorithm>
 #include <array>
@@ -32,6 +33,9 @@ constexpr std::int16_t kOnTheFloor = 0x01;  // object data 4
 
 // How close a footprint may come to an awning's post, in tiles.
 constexpr float kAwningPostRadius = 0.02f;
+
+// Walls are on the game's axes, so a facing there is the mirror of the object's.
+std::int16_t mirroredFacing(std::int16_t direction) { return static_cast<std::int16_t>((2 - direction) & 7); }
 
 } // namespace
 
@@ -69,31 +73,81 @@ float LotSimulation::standHeight(float x, float y, std::int32_t level) const {
     if (world_.standsInPool(level - 1, y, x)) {
         return scene::poolwater::surfaceHeight(floorHeight(kLevelBelowGround, y, x));
     }
-    const std::size_t before = errors.count();
-    const auto add = [&](std::int16_t code) { errors.add({code, x, y, level}); };
+    return floorHeight(level, y, x) + world_.standingLift(level - 1, y, x);
+}
+
+bool LotSimulation::mayStandOnStage(const SimObject& o) {
+    constexpr std::size_t kSubsortField = 0x4A, kGroupStageField = 0x3F;
+    constexpr int kColumnType = 5, kStageDoor = 8;
+    constexpr std::int16_t kMarked = 8;
+    const ObjectType* type = code_.objectType(o.definition.guid());
+    const ObjectType* found = type != nullptr ? code_.multiTileMaster(*type) : nullptr;
+    const objd::ObjectDefinition& master = found != nullptr ? found->definition : o.definition;
+    const int own = o.definition.field(objd::field::kType);
+    const bool stageDoor = master.field(kSubsortField) == kStageDoor;
+    if (own == kWindowType || (own == kDoorType && !stageDoor)) {
+        return true;
+    }
+    if (own == 10 || own == 11 || own == 12 || own == kColumnType || master.field(objd::field::kType) == kColumnType) {
+        return true;
+    }
+    if (o.data[kCategoryField] == kMarked || o.data[kGroupStageField] == kMarked || (static_cast<std::uint16_t>(o.data[kPlacementFlagsField]) & 0x1000) != 0) {
+        return true;
+    }
+    constexpr std::uint16_t kWallBits = 0x5F;
+    if ((static_cast<std::uint16_t>(o.data[kWallFlagsField]) & kWallBits) != 0) {
+        static constexpr std::array<std::int16_t, 7> kRefused{1, 4, 5, 6, 28, 70, 148};
+        constexpr std::uint32_t kRefusedGuid = 0xB0860D98;
+        if (std::ranges::find(kRefused, o.data[kCategoryField]) != kRefused.end() || o.definition.guid() == kRefusedGuid) {
+            return false;
+        }
+        if (!stageDoor) {
+            return true;
+        }
+    }
+    // Come And See, Go Here, Swim Here and the like.
+    static constexpr std::array<std::uint32_t, 6> kHelpers{0x4C859106, 0xACC53DFF, 0xEC85F0F3, 0x000007C4, 0xECFEDB37, 0x6CD4A8BC};
+    return std::ranges::find(kHelpers, o.definition.guid()) != kHelpers.end();
+}
+
+float LotSimulation::standingRise(const SimObject& object, std::int32_t level, double x, double y) {
+    constexpr std::uint16_t kFloats = 0x4000, kHangsHigher = 0x200;
+    const auto placement = static_cast<std::uint16_t>(object.data[kPlacementFlagsField]);
+    if ((placement & kFloats) != 0 && level == 1) {
+        return 0;
+    }
+    const float hung = (static_cast<std::uint16_t>(object.data[kFlags3Field]) & kHangsHigher) != 0 ? object.hangHeight : 0.0f;
+    if (world_.standsInPool(level - 1, x, y)) {
+        return hung + scene::poolwater::surfaceHeight(0);
+    }
+    const bool stage = (placement & kOnFenceTop) != 0 ? world_.stageAtCorner(level - 1, x, y) : world_.standingLift(level - 1, x, y) > 0;
+    return stage && !mayStandOnStage(object) ? hung + kStageLift : hung;
+}
+
+// An owner in no room makes no difference to any spot.
+std::function<bool(int level, float x, float y)> LotSimulation::otherRoomThan(const SimObject& owner) const {
+    const std::int32_t room = world_.rooms().roomAtPosition(owner.level - 1, static_cast<float>(owner.x) / 65536.0f, static_cast<float>(owner.y) / 65536.0f);
+    return [this, room](int level, float x, float y) { return room != -1 && world_.rooms().roomAtPosition(level, x, y) != room; };
+}
+
+std::function<bool(int level, float x, float y)> LotSimulation::unevenFrom(const SimObject& owner) const {
+    constexpr float kSameHeight = 0.01f;
+    const float height = standHeight(static_cast<float>(owner.x) / 65536.0f, static_cast<float>(owner.y) / 65536.0f, owner.level);
+    return [this, height](int level, float x, float y) {
+        return std::fabs(standHeight(x, y, level + 1) - height) > kSameHeight || (placementGround_ && !placementGround_->flatAt(y, x, level));
+    };
+}
+
+void LotSimulation::groundErrors(PlacementErrors& errors, const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
+                                 std::span<const GameRect> footprint) {
     const auto& d = placed.data;
     const int objectType = type.definition.field(objd::field::kType);
-    const ObjectType* master = code_.multiTileMaster(type);
-    const bool doorOrWindow = objectType == kDoorType || objectType == kWindowType;
     // The game's axes run the other way round from a position's.
     const float gx = y, gy = x;
     const float tx = std::floor(gx), ty = std::floor(gy);
-    const auto& region = world_.platformRegion();
-    const bool onStage = region && region(level - 1, static_cast<int>(tx), static_cast<int>(ty), World::pointQuarter(gx - tx, gy - ty)) ==
-                                       kStagePlatformRegion;
-    if (doorOrWindow) {
-        constexpr float kSlack = 1.0f / 4096;
-        constexpr int kStageDoor = 8;  // a door whose master's build subsort (OBJD 0x4A) is this may stand on a stage
-        if (std::abs(gx - tx - 0.5f) > kSlack || std::abs(gy - ty - 0.5f) > kSlack) {
-            add(kNotCentred);
-        }
-        if (onStage && objectType == kDoorType && (master != nullptr ? *master : type).definition.field(kMasterSubsortField) != kStageDoor) {
-            add(kStage);
-        }
-    }
-
     PlacedFlags flags{static_cast<std::uint16_t>(d[kFlagsField]), static_cast<std::uint16_t>(d[kPlacementFlagsField]),
                       static_cast<std::uint16_t>(d[kFlags3Field]), objectType};
+    flags.guid = placed.definition.guid();
     static constexpr std::int16_t kPoolCategories[] = {0x4B, 0x4D};
     flags.needsPoolEdge = d[kWallFlagsField] != 0 || std::ranges::find(kPoolCategories, d[kCategoryField]) != std::end(kPoolCategories);
     if (postTrans_) {
@@ -106,13 +160,8 @@ float LotSimulation::standHeight(float x, float y, std::int32_t level) const {
                    (o.data[kFloorStandInField] & 1) != 0;
         }) != nullptr;
     };
-    const std::vector<GameRect> footprint = placementFootprint(placed, type, x, y, direction);
-    constexpr std::size_t kSpansTilesField = 0x4E;
-    constexpr std::uint16_t kDoorKeepsRoom = 0x50;
-    const bool spans = type.definition.field(objd::field::kMultiTileMasterId) == 0 &&
-                       (type.definition.field(kSpansTilesField) != 0 || (objectType == kDoorType && (d[kWallFlagsField] & kDoorKeepsRoom) != 0));
     GroundSpot spot{gx, gy, level - 1, world_.lotShape().beachSide};
-    if (spans) {
+    if (spansTiles(placed)) {
         spot.footprint = footprint;
         spot.poolWater = world_.inPoolWater(level - 1, gx, gy);
     }
@@ -139,8 +188,10 @@ void LotSimulation::roofAndRoomErrors(PlacementErrors& errors, const SimObject& 
                             static_cast<std::uint16_t>(d[kFlags3Field]), objectType};
     // Data 0x2A bit 0x8000 or data 0x52 bit 0x4 lets an object stand under a low roof.
     constexpr std::uint16_t kUnderRoof = 0x8000, kUnderRoof3 = 0x4;
-    if (placementRoofs_ && !(flags.placement & kUnderRoof) && !(flags.flags3 & kUnderRoof3) && !doorOrWindow &&
-        placementRoofs_->tooLow(gx, gy, level - 1)) {
+    constexpr std::size_t kWallCutoutsField = 0x45;
+    if (placementRoofs_ && !(flags.placement & kUnderRoof) && !(flags.flags3 & kUnderRoof3) &&
+        (doorOrWindow ? placementRoofs_->wallPieceTooLow(static_cast<std::uint16_t>(d[kWallCutoutsField]), mirroredFacing(direction), y, x, level - 1)
+                      : placementRoofs_->tooLow(y, x, level - 1))) {
         add(kCeilingTooLow);
     }
     if (const std::int16_t placement = d[kRoomPlacementField]; placement == 1 || placement == 2) {
@@ -216,7 +267,7 @@ void LotSimulation::oneTileErrors(PlacementErrors& errors, const SimObject& plac
 
     if (placementWalls_) {
         const bool standsIn = master != nullptr && master->definition.field(kMasterBuildField) == 1 && master->definition.field(kMasterSubsortField) == 0x40;
-        const auto mirrored = static_cast<std::int16_t>((2 - direction) & 7);
+        const std::int16_t mirrored = mirroredFacing(direction);
         // A gate stands on a fence or half wall taller than 0.35, a greenhouse one when its build type
         // (OBJD 0x45, a multi-tile object's master's) is the garden's, else any other.
         constexpr float kGateFenceHeight = 0.35f;

@@ -19,6 +19,7 @@ struct LocationSearch {
     bool sameRoom = true;                // only the start tile's room
     bool lineOfSight = false;            // only tiles whose centre no wall hides from the start
     bool emptyBorder = false;            // objects must stay a tile clear of it
+    bool editableOnly = false;           // skip tiles the player can't edit
     int startDirection = -1;             // 0-7: start in front of the reference this way, -1 the default walk
     // 0-7: in place of the rings, walk the line through the start tile this way, both ways in turn
     // (1 tile this way, 1 back, 2 this way, 2 back, ...). -1 for the rings.
@@ -35,7 +36,7 @@ struct FoundLocation {
 // the rings on that side (from the tile in front when the start tile isn't that way), a line direction
 // walks that line instead. With allowed facings, each passing tile draws 0-7 for its first facing try,
 // and each try runs the placement test (see placementCode), which tests a Sim as a walking Sim.
-// Not checked yet: blocked tiles and tiles the player can't edit.
+// A tile with a diagonal wall across it never passes.
 [[nodiscard]] std::optional<FoundLocation> findLocation(const World& world, const SimObject& placed,
                                                         const LocationSearch& search, SimRandom& rng);
 

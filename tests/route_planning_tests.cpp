@@ -90,6 +90,14 @@ void objectFootprintsFollowTheModel() {
     CHECK(std::abs(step[0].x0 - 10.01f) < 1e-4f && std::abs(step[0].y0 - 27.26f) < 1e-4f && std::abs(step[0].x1 - 10.99f) < 1e-4f &&
           std::abs(step[0].y1 - 27.49f) < 1e-4f);
 
+    FootprintShape hoop;
+    hoop.square = true;
+    hoop.insets = 0x0080;
+    const auto facing0 = placeFootprint(footprintRects(hoop), 10.5f, 27.5f, 0);
+    CHECK(std::abs(facing0[0].x0 - 10.01f) < 1e-4f && std::abs(facing0[0].x1 - 10.49f) < 1e-4f && std::abs(facing0[0].y1 - 27.99f) < 1e-4f);
+    const auto facing2 = placeFootprint(footprintRects(hoop), 10.5f, 27.5f, 2);
+    CHECK(std::abs(facing2[0].y0 - 27.01f) < 1e-4f && std::abs(facing2[0].y1 - 27.49f) < 1e-4f && std::abs(facing2[0].x1 - 10.99f) < 1e-4f);
+
     // A thin picture (the Piranha tri-pennant's extent) on a wall: routing snaps it after the turn,
     // so its sliver grows toward the wall, while the placement test's footprint grows into the room
     // as the game's does (0.26 to 0.365 from the tile's middle, facing 6 at the wall).
@@ -2390,15 +2398,19 @@ void snapIntoTheStackObject() {
     intoSeat.type = ts2::slot::kRoutingSlot;
     intoSeat.y = -1;
     intoSeat.routingInt = 1;
+    ts2::slot::Entry pastTheSeats = intoSeat;
+    pastTheSeats.routingInt = 5;
     auto sofaType = definition("Sofa", 0);
     sofaType.fields[ts2::objd::field::kGuid1] = 0x4321;
-    code.addObjectType(kObjectGroup, sofaType, {intoSeat}, {seat, seat});
+    code.addObjectType(kObjectGroup, sofaType, {intoSeat, pastTheSeats}, {seat, seat});
     Instruction into = primitiveCall(0x002E, T, F);
     into.operands[2] = 1;
     Instruction bySlot = primitiveCall(0x002E, T, F);
     bySlot.operands[2] = 3;
     code.add(kObjectGroup, 0x1000, bhav({into}));
     code.add(kObjectGroup, 0x1001, bhav({bySlot}));
+    bySlot.operands[0] = 1;
+    code.add(kObjectGroup, 0x1003, bhav({bySlot}));
 
     ts2::sim::World world;
     auto& me = world.create(kObjectGroup, definition("Me", 0));
@@ -2420,6 +2432,7 @@ void snapIntoTheStackObject() {
     // The container field: into slot 1, not at the slot's spot.
     CHECK(vm.run(me, 0x1001).outcome == Outcome::True);
     CHECK(sofa.slots[0] == 0 && sofa.slots[1] == me.id && me.data[3] == 1 && me.x == sofa.x);
+    CHECK(vm.run(me, 0x1003).reason == "container slot out of range");
 
     // A slot another object holds refuses, data 0x34 = 0x0C + 2.
     auto& cushion = world.create(kObjectGroup, definition("Cushion", 0));

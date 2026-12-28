@@ -2805,6 +2805,13 @@ void autoRoofsFollowTheGame() {
     CHECK(autoRoofType(AutoRoof::ShortHippedMix, wide) == 5u && autoRoofType(AutoRoof::ShortHippedMix, square) == 5u);
     CHECK(autoRoofType(AutoRoof::ShortHippedMix, deep) == 4u && autoRoofType(AutoRoof::TallShortMix, deep) == 4u);
     CHECK(autoRoofType(AutoRoof::TallShortMix, wide) == 3u && autoRoofType(AutoRoof::Floor, wide) == 0u);
+    CHECK(roofStyleOf(3) == 2u && roofStyleOf(4) == 3u && roofStyleOf(5) == 4u);
+    ts2::roofs::Roof roof;
+    roof.x0 = 8;
+    roof.y0 = 2;
+    roof.x1 = 3;
+    roof.y1 = 5.5f;
+    CHECK(roofCost(roof, 10) == 170 && roofCost(roof, 0) == 0);
 }
 
 void imposterPanelsSkipWallsWithoutLength() {
@@ -7238,6 +7245,15 @@ void sceneRaysMeetWhatIsDrawn() {
     CHECK(r.hits.size() == 2 && !r.objectMissing);
     CHECK(r.hits.size() == 2 && r.hits[0].kind == SceneRays::Hit::Kind::Wall && std::abs(r.hits[0].t - 1.0f / 3) < 1e-4f);
     CHECK(rays.trace({20, 0, 0}, SceneRays::Point{30, 0, 0}, pose, {}).hits.size() == 2);
+    place(2, 3, ts2::scene::Part::Floor, 0);
+    scene.instances.back().level = 2;
+    r = rays.trace({30, 0, 0}, SceneRays::Point{20, 0, 0}, pose, {});
+    CHECK(r.hits.size() == 3 && r.hits[1].kind == SceneRays::Hit::Kind::Floor && r.hits[1].level == 2 && std::abs(r.hits[1].point[0] - 3) < 1e-4f);
+    scene.instances.back().poolWater = true;
+    CHECK(rays.trace({30, 0, 0}, SceneRays::Point{20, 0, 0}, pose, {}).hits.size() == 2);
+    scene.instances.back().poolWater = false;
+    scene.instances.back().name = "pond water";
+    CHECK(rays.trace({30, 0, 0}, SceneRays::Point{20, 0, 0}, pose, {}).hits.size() == 2);
     for (const int kind : {1, 2}) {
         bool slotMissing = false, objectMissing = false;
         CHECK(!rays.locate({20, kind, 0}, pose, slotMissing, objectMissing) && slotMissing && !objectMissing);

@@ -95,17 +95,29 @@ void World::startBusinessDay(const LotTrip& trip) {
 }
 
 bool World::tripOwnsLot(const LotTrip& trip) const {
+    return trip.onTrip && trip.homeLot != 0 && lotType_ == kCommunity && ownersHomeLot() == trip.homeLot;
+}
+
+std::optional<World::LotTrip> World::resumedTrip() const {
+    if (!hood_ || !lotNumber_ || !hood_->visitedLots.contains(*lotNumber_) || (lotType_ != kResidential && lotType_ != kCommunity)) {
+        return std::nullopt;
+    }
+    const auto home = ownersHomeLot();
+    return home && *home != 0 && *home != *lotNumber_ ? std::optional(LotTrip{true, true, placedLotNeighborhood(*home).value_or(0), *home}) : std::nullopt;
+}
+
+std::optional<std::int32_t> World::ownersHomeLot() const {
     constexpr std::size_t kFamily = 0x3D;  // person data: the Sim's family
-    if (!trip.onTrip || trip.homeLot == 0 || !lotNumber_ || lotType_ != kCommunity) {
-        return false;
+    if (!lotNumber_) {
+        return std::nullopt;
     }
     const std::int32_t owner = placedLotOwner(*lotNumber_);
     const SavedNeighbor* sim = owner > 0 && owner <= std::numeric_limits<std::int16_t>::max() ? neighbor(static_cast<std::int16_t>(owner)) : nullptr;
     if (sim == nullptr || sim->personData.size() <= kFamily) {
-        return false;
+        return std::nullopt;
     }
     const auto lots = familyLotIds(static_cast<std::uint32_t>(static_cast<std::int32_t>(sim->personData[kFamily])));
-    return lots && lots->home == trip.homeLot;
+    return lots ? std::optional(lots->home) : std::nullopt;
 }
 
 business::Business* currentBusiness(World& world, std::span<const std::int16_t> globals) {

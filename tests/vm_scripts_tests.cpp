@@ -10,6 +10,7 @@
 #include "sim/character_file.hpp"
 #include "sim/clock.hpp"
 #include "sim/hood_save.hpp"
+#include "sim/import_lot.hpp"
 #include "sim/index_code_source.hpp"
 #include "sim/lot_businesses.hpp"
 #include "sim/buy_sorts.hpp"
@@ -943,6 +944,57 @@ void savedArchivesAreCopiedAsTheyAre() {
     CHECK(id && world.findPendingArchive(*id, 0) != nullptr && world.findPendingArchive(*id, 0)->record == bytes);
 }
 
+void importedInventoriesRunTheirTreeOnceAndAreArchivedAgain() {
+    using ts2::sim::InventoryKind;
+    constexpr std::uint32_t kPlainGroup = 0x7F000077;
+    MemoryCodeSource code;
+    auto import = bhav({expr(owner::kMyAttribute, 0, op::kAssign, owner::kParam, 0, T, E)});
+    import.name = "import lot";
+    code.add(kObjectGroup, 0x1000, import);
+    code.addObjectType(kObjectGroup, typed(0x11));
+    code.addObjectType(kPlainGroup, typed(0x12));
+    const auto archiveOf = [](std::uint32_t guid) {
+        ts2::archive::Record record;
+        ts2::archive::Part part;
+        part.state.version = ts2::xobj::kWrittenVersion;
+        part.state.tail.emplace();
+        part.state.tail->relationshipVersion = 3;
+        part.state.data[0x0B] = 5;
+        part.state.attributes.assign(8, 0);
+        ts2::archive::Object object;
+        object.guid = guid;
+        object.parts = {part};
+        record.objects.push_back(object);
+        return ts2::archive::writeRecord(record);
+    };
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {8};
+    hood->neighbors[8].guid = 0x51515151;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.setArchiveCounterReader([](std::int16_t) { return std::optional<std::uint32_t>(1003); });
+    world.setArchiveReader([&](std::uint32_t id, std::int16_t owner) -> std::optional<std::vector<std::uint8_t>> {
+        return owner != 8 || id > 1002 ? std::nullopt : std::optional(archiveOf(id == 1001 ? 0x12 : 0x11));
+    });
+    world.create(kSimGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& tokens = world.inventory(InventoryKind::Neighbor, 8)->singular;
+    for (const auto& [archive, flags] : {std::pair{1000u, 1}, {1001u, 1}, {1002u, 5}, {1003u, 1}, {0u, 1}}) {
+        tokens.push_back(std::make_shared<ts2::sim::InventoryToken>(
+            ts2::sim::InventoryToken{0x11, static_cast<std::uint16_t>(flags), 0, archive, 0, {}}));
+    }
+    Vm vm(code, {}, &world);
+    int runs = 0;
+    const std::array<std::int16_t, 4> args{1, 0, 0, 0};
+    ts2::sim::runTreeOnInventories(world, code, vm, "import lot", args, [&](const RunResult& r, std::int16_t) { runs += r.outcome == Outcome::True; });
+    CHECK(runs == 1);
+    CHECK(tokens[0]->value2 == 1004 && tokens[1]->value2 == 1001 && tokens[2]->value2 == 1002 && tokens[3]->value2 == 1003 && tokens[4]->value2 == 0);
+    using Archives = std::vector<std::pair<std::uint32_t, std::int16_t>>;
+    CHECK((world.deletedArchives() == Archives{{1000, std::int16_t{8}}}));
+    const auto* made = world.findPendingArchive(1004, 8);
+    CHECK(made != nullptr && made->copied && made->state.size() == 1 && made->state[0].attributes[0] == 1);
+    CHECK(world.nextAfter(0, [](const ts2::sim::SimObject& o) { return !o.isPerson(); }) == nullptr);
+}
+
 // Counted operation 0x0B adds a token's count to a second inventory, up to 32767, and an operation the
 // game doesn't have is false.
 void manageInventoryAddsCountsToAnotherInventory() {
@@ -1673,6 +1725,26 @@ void aSimStandsHigherOnAStage() {
     CHECK(world.standingLift(1, -1.0, 25.2) == 0.0f);
     CHECK(world.standingLift(1, std::numeric_limits<double>::quiet_NaN(), 25.2) == 0.0f);
     CHECK(world.standingLift(1, 1e9, 25.2) == 0.0f);
+}
+
+void aFenceTopIsOnAStageByItsCorner() {
+    ts2::sim::World world;
+    CHECK(!world.stageAtCorner(1, 5, 5));
+    int stageX = 0, stageY = 0, stageQuarter = 0;
+    world.setPlatformRegion([&](int level, int x, int y, int quarter) -> std::optional<std::int32_t> {
+        return level == 1 && x == stageX && y == stageY && quarter == stageQuarter ? 4 : 0;
+    });
+    const auto at = [&](int x, int y, int quarter) {
+        stageX = x;
+        stageY = y;
+        stageQuarter = quarter;
+        return world.stageAtCorner(1, 5.1, 4.9);
+    };
+    CHECK(at(4, 4, 1) && at(4, 4, 2) && !at(4, 4, 0) && !at(4, 4, 3));
+    CHECK(at(5, 4, 0) && at(5, 4, 1) && !at(5, 4, 2) && !at(5, 4, 3));
+    CHECK(at(5, 5, 0) && at(5, 5, 3) && !at(5, 5, 1) && !at(5, 5, 2));
+    CHECK(at(4, 5, 2) && at(4, 5, 3) && !at(4, 5, 0) && !at(4, 5, 1));
+    CHECK(!at(6, 5, 0) && !world.stageAtCorner(1, 1e9, 5) && !world.stageAtCorner(1, std::numeric_limits<double>::quiet_NaN(), 5));
 }
 
 // A pool's region (kinds 3 and 5) on the level below the ground makes a Sim stand in the pool and a
@@ -4079,6 +4151,7 @@ std::vector<Test> vmScriptTests() {
         {"Manage Inventory takes an object out", manageInventoryTakesAnObjectOut},
         {"Taking out what stays on the lot makes a copy", takingOutWhatStaysOnTheLotMakesACopy},
         {"Manage Inventory copies a token with its objects", manageInventoryCopiesATokenWithItsObjects},
+        {"imported inventories run their tree once and are archived again", importedInventoriesRunTheirTreeOnceAndAreArchivedAgain},
         {"paintings keep their picture in an inventory", paintingsKeepTheirPictureInAnInventory},
         {"saved object archives are copied as they are", savedArchivesAreCopiedAsTheyAre},
         {"stored objects keep their looks", storedObjectsKeepTheirLooks},
@@ -4110,6 +4183,7 @@ std::vector<Test> vmScriptTests() {
         {"nWorld.HasSolidFloor reads the floor quarter", hasSolidFloorReadsTheFloorQuarter},
         {"nWorld.HasStage reads the platform region", hasStageReadsThePlatformRegion},
         {"A Sim stands higher on a stage", aSimStandsHigherOnAStage},
+        {"an object on a fence top is on a stage by its corner", aFenceTopIsOnAStageByItsCorner},
         {"pool water is the pool's region", poolWaterIsThePoolsRegion},
         {"nWorld.GetNumWallSections is the room wall count", numWallSectionsIsTheRoomWallCount},
         {"nWorld's lot size comes from the world bounds", lotSizeComesFromTheWorldBounds},

@@ -1638,6 +1638,9 @@ bool Game::questionKey(const pf::Event& e) {
 
 void Game::keyPressed(const pf::Event& e, const std::optional<ts2::ui::Accelerators::Binding>& binding) {
     const std::uint32_t command = binding ? binding->command : 0;
+    if (familyScreen_) {
+        return;
+    }
     if (questionKey(e) || snapshotKey(e)) {
         return;
     }
@@ -1791,8 +1794,11 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
     } else if (command == cmd::kCenterOnSim && !e.repeat && tools && lotUi_.liveMode()) {
         centreOnSim(lotLife_->selected());
     } else if (command == cmd::kCancel && tools && buyHand_.carrying() && lotUi_.handMode()) {
+        buyHand_.raise(*lotLife_, 0);
         buyHand_.cancel(*lotLife_);
         cursors_.show(app::Cursors::kArrow);
+    } else if ((command == cmd::kRaiseObject || command == cmd::kLowerObject) && tools && buyHand_.carrying() && lotUi_.handMode()) {
+        buyHand_.raise(*lotLife_, command == cmd::kRaiseObject ? 1 : -1);
     } else if (command == cmd::kCancel && tools && lotUi_.inventoryHand()) {
         lotUi_.selectNoReward();
     } else if (command == cmd::kDeleteObject && !e.repeat && tools && buyHand_.carrying() && lotUi_.buyOrBuild()) {
@@ -2114,7 +2120,7 @@ void Game::windowClicked(int window) {
                     return;
                 }
                 finish();
-            });
+            }, true, leaving);
             return;
         }
         finish();

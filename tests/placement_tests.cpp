@@ -6,6 +6,7 @@
 #include "sim/cheats.hpp"
 #include "sim/floor_support.hpp"
 #include "sim/placement_errors.hpp"
+#include "sim/ground_click.hpp"
 #include "sim/placement_ground.hpp"
 #include "sim/placement_roofs.hpp"
 #include "sim/placement_walls.hpp"
@@ -94,6 +95,9 @@ void groundRulesRunInOrder() {
     CHECK(!code(PlacedFlags{0, 0x103, 0, 0}, 3.5f, 3.5f, 0));  // may stand on a slope
     CHECK(code(anywhere, 1.5f, 1.5f, 0) == std::int16_t{0x2F});
     CHECK(!code(PlacedFlags{0, 0x3, 0x20, 0}, 1.5f, 1.5f, 0));  // may stand under a low ceiling
+    PlacedFlags goHere = anywhere;
+    goHere.guid = ts2::sim::destination::kGoHere;
+    CHECK(!code(goHere, 1.5f, 1.5f, 0));
     // An object that stands in for a floor lets one stand upstairs on a tile without floor.
     const auto standIn = [](std::int32_t level, std::int32_t x, std::int32_t y) { return level == 1 && x == 3 && y == 0; };
     CHECK(ground.codes(anywhere, {3.5f, 0.5f, 1}, standIn).empty());
@@ -329,6 +333,23 @@ void roofsLeaveRoom() {
     CHECK(low.tooLow(2.0f, 2.0f, 0));
     CHECK(!low.tooLow(0.2f, 3.8f, 0));  // not under it
     CHECK(!low.tooLow(2.0f, 2.0f, -1));
+
+    int oneEnd = 0;
+    for (int x = 0; x < 4; ++x) {
+        for (int y = 0; y < 4; ++y) {
+            const float fx = static_cast<float>(x), fy = static_cast<float>(y);
+            const bool lowLow = low.tooLow(fx, fy, 0), highLow = low.tooLow(fx + 1, fy, 0), lowHigh = low.tooLow(fx, fy + 1, 0),
+                       highHigh = low.tooLow(fx + 1, fy + 1, 0);
+            const auto piece = [&](std::uint16_t cutouts, std::int16_t direction) { return low.wallPieceTooLow(cutouts, direction, fx + 0.5f, fy + 0.5f, 0); };
+            CHECK(piece(0x04, 2) == (highLow || highHigh) && piece(0x04, 0) == (lowLow || highLow));
+            CHECK(piece(0x04, 4) == (lowHigh || highHigh) && piece(0x01, 2) == (lowLow || lowHigh) && piece(0x01, 6) == (highLow || highHigh));
+            CHECK(piece(0x08, 2) == piece(0x01, 2) && piece(0x02, 2) == (lowHigh || highHigh));
+            CHECK(piece(0x30, 2) == (lowHigh || highLow) && piece(0x30, 0) == (lowLow || highHigh) && piece(0xC0, 2) == (lowLow || highHigh));
+            CHECK(!piece(0, 2) && !piece(0x0F00, 2));
+            oneEnd += highLow != highHigh ? 1 : 0;
+        }
+    }
+    CHECK(oneEnd > 0);
 
     const auto anywhere = [](int, int) { return true; };
     const auto nowhere = [](int, int) { return false; };

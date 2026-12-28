@@ -33,6 +33,9 @@ RayResult judgeRay(const std::vector<RayHit>& hits, const RayRules& rules) {
         const double t = (hit.t - from) / (1 - from);  // along the current cast
         from += (t + kStepPast) * (1 - from);
         if (hit.kind == RayHit::Kind::Floor) {
+            if (hit.slopedOffGround) {
+                continue;
+            }
             return {false, -1};
         }
         if (hit.kind == RayHit::Kind::Wall) {

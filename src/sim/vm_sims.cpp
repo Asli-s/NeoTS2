@@ -112,7 +112,7 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
         return true;
     }
     if (call == kOkToIdleHereGenericCall) {
-        return okToIdleHere(world(), me());
+        return okToIdleHere(world(), me(), thread_.temps[0] == 1);
     }
     if (call == kWallInFrontGenericCall) {
         const auto room = wallInFront(world(), me());

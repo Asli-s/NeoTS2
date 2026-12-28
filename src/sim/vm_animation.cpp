@@ -26,7 +26,12 @@ void stopOverlay(PlayingOverlay& overlay, double now, float blendMs) {
     const float fadedOut = overlay.blendsOut && overlay.plays >= 0
                                ? fadeShare(overlay.lengthMs - played, overlay.blendOutMs.value_or(kOverlayBlendMs))
                                : 1.0f;
+    constexpr float kHardlyShows = 0.001f;
     overlay.stoppedAt = fadedIn * fadedOut;
+    if (*overlay.stoppedAt <= kHardlyShows) {
+        blendMs = 0;
+    }
+    overlay.stop = {.clipMs = std::max(0.0, now - overlay.clipStartMs()) * std::abs(overlay.speed), .lengthMs = overlay.lengthMs, .repeats = overlay.plays != 1};
     overlay.stopped = true;
     overlay.plays = 1;
     overlay.lengthMs = static_cast<float>(played + blendMs);

@@ -44,6 +44,35 @@ bool PlacementRoofs::covers(float x, float y, std::int32_t topLevel) const {
     return std::ranges::any_of(roofs_, [&](const Roof& r) { return r.level >= 0 && r.level <= topLevel && r.shape && r.shape->inGrid(x, y); });
 }
 
+bool PlacementRoofs::wallPieceTooLow(std::uint16_t cutouts, std::int16_t direction, float x, float y, std::int32_t level) const {
+    using Ends = std::array<std::array<float, 2>, 2>;
+    // The ends of the piece each bit stands for, from the tile's centre before turning.
+    static constexpr Ends kLowX{{{-0.5f, -0.5f}, {-0.5f, 0.5f}}}, kHighY{{{-0.5f, 0.5f}, {0.5f, 0.5f}}}, kHighX{{{0.5f, 0.5f}, {0.5f, -0.5f}}},
+        kFalling{{{-0.5f, 0.5f}, {0.5f, -0.5f}}}, kRising{{{-0.5f, -0.5f}, {0.5f, 0.5f}}};
+    static constexpr std::array<Ends, 8> kPieces{kLowX, kHighY, kHighX, kLowX, kFalling, kFalling, kRising, kRising};
+    const auto turned = [&](const std::array<float, 2>& at) -> std::array<float, 2> {
+        switch (direction) {
+        case 0: return {at[1], -at[0]};
+        case 4: return {-at[1], at[0]};
+        case 6: return {-at[0], -at[1]};
+        default: return at;
+        }
+    };
+    const float middleX = std::floor(x) + 0.5f, middleY = std::floor(y) + 0.5f;
+    for (std::size_t bit = 0; bit < kPieces.size(); ++bit) {
+        if ((cutouts >> bit & 1) == 0) {
+            continue;
+        }
+        for (const auto& end : kPieces[bit]) {
+            const auto at = turned(end);
+            if (tooLow(middleX + at[0], middleY + at[1], level)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool PlacementRoofs::tooLow(float x, float y, std::int32_t level) const {
     constexpr float kClearance = 0.1f, kStorey = 3.0f, kType15Height = 0.2f;
     constexpr std::uint32_t kType15 = 15;

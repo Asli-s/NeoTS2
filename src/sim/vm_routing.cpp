@@ -899,7 +899,7 @@ bool Execution::walkTo(SimObject& sim, Walking& walk, double now, std::int16_t& 
     sim.y = static_cast<std::int32_t>(std::lround(at.y * 65536.0f));
     sim.takeDrawnOffset();
     if (at.x >= 0 && at.y >= 0 && at.x < 256 && at.y < 256) {
-        sim.tile = Tile{static_cast<std::uint8_t>(at.x), static_cast<std::uint8_t>(at.y), static_cast<std::uint8_t>(sim.level)};
+        world().putOnTile(sim, Tile{static_cast<std::uint8_t>(at.x), static_cast<std::uint8_t>(at.y), static_cast<std::uint8_t>(sim.level)});
         world().updateRoom(sim);
     }
     // The route hands back as the walk starts fading out. On a path of half a tile or less it hands

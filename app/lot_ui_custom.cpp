@@ -43,6 +43,9 @@ std::filesystem::path LotUi::customFile(LotLife& life, bool building, std::uint3
     switch (listing) {
     case Listing::Objects:
     case Listing::Greenhouse:
+        if (const auto* covering = building ? nullptr : collectionCovering(item)) {
+            return covering->custom;
+        }
         return scriptedItems_.contains(item) ? std::filesystem::path{} : life.simulation().code().customPackage(item).value_or(std::filesystem::path{});
     case Listing::Walls:
     case Listing::Floors:

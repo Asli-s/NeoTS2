@@ -77,6 +77,7 @@ constexpr Command kCommands[] = {
     {"deleteAllWalls", "Remove all walls that can be deleted"},
     {"disablePuppyKittenAging", "[on|off] - turns the disabling of puppy/kitten aging on or off"},
     {"expand", "Expands or contracts the output portion of the cheat console."},
+    {"faceBlendLimits", "[-on|-off] turns on / off facial blending limits"},
     {"familyFunds", "Use 'familyFunds [familyName][value]' to set the amount of funds.  Use 'familyFunds [familyName] [+/-][value]' to add/subtract from current funds."},
     {"filmGrain", "[X] X is the film grain value [0,1]. Must use 'boolProp enablePostProcessing true' first."},
     {"forcetwins", "Force the selected pregnant sim to have twins."},
@@ -335,16 +336,20 @@ CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_vie
         return result;
     }
     if (sameNoCase(name, "moveObjects")) {
-        if (args.size() < 2) {
-            return result;
-        }
-        const auto on = boolValue(args[1]);
-        if (!on) {
-            return result;
-        }
+        // Without a lot the game doesn't look at the word.
+        const auto on = lot != nullptr && words.arguments == 1 ? cheatSwitch(args[1], names) : std::nullopt;
+        result.ok = lot == nullptr || on;
+        properties.moveObjects = on.value_or(properties.moveObjects);
+        return result;
+    }
+    if (sameNoCase(name, "faceBlendLimits")) {
+        // With both, on wins.
+        const auto typed = [&](std::string_view option) {
+            return std::any_of(args.begin() + 1, args.end(), [&](std::string_view word) { return sameNoCase(word, option); });
+        };
         result.ok = true;
-        if (lot != nullptr) {
-            properties.moveObjects = *on;
+        if (typed("-on") || typed("-off")) {
+            properties.faceBlendLimits = typed("-on");
         }
         return result;
     }
