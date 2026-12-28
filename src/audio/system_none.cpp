@@ -23,7 +23,13 @@ void System::stopAll() {}
 std::vector<std::int16_t> System::takeMusicCues() { return {}; }
 void System::setPaused(bool) {}
 void System::setSpeed(int) {}
-void System::setListener(const Vec3&, const Vec3&, const Vec3&) {}
+const Tuning& System::tuning() const {
+    static const Tuning defaults;
+    return defaults;
+}
+void System::setListener(const Vec3&, const Vec3&, const Vec3&, const Vec3&, const Vec3&) {}
+void System::updateCovered(const std::function<bool(std::int16_t)>&) {}
+void System::setViewedLevel(std::optional<int>) {}
 void System::updatePositions(const std::function<std::optional<Vec3>(std::int16_t)>&) {}
 void System::setAmbience(std::optional<AmbienceScene>) {}
 void System::update() {}
@@ -31,15 +37,22 @@ void System::startMenuMusic() {}
 void System::endMenuMusic() {}
 void System::enterMusic(Music) {}
 void System::lotShown() {}
+void System::startCredits() {}
+void System::endCredits() {}
 void System::previewSong(std::string_view, std::uint32_t) {}
+void System::previewCustomSong(const CustomSong&) {}
 std::uint32_t System::previewedSong() const { return 0; }
 void System::stopPreview() {}
 void System::endPreviews() {}
 void System::setMusicFolder(const std::filesystem::path&) {}
-void System::updateStationRooms(const std::function<std::optional<RoomAndLevel>(std::int16_t)>&) {}
+void System::updateRooms(const std::function<std::optional<RoomAndLevel>(std::int16_t)>&) {}
 std::vector<std::string> System::customStationNames() const {
     return {};
 }
+std::vector<MusicSong> System::customSongs(std::size_t) { return {}; }
+void System::saveCustomStation(std::optional<std::size_t>, CustomStation) {}
+void System::removeCustomStation(std::size_t) {}
+std::vector<std::string> System::categoriesWithSongs() const { return {}; }
 std::vector<std::string> System::musicStations(std::string_view) { return {}; }
 std::string System::musicTitle(std::string_view) { return {}; }
 std::vector<MusicSong> System::musicSongs(std::string_view) { return {}; }

@@ -40,4 +40,11 @@ const CustomStation* findCustomStation(const std::vector<CustomStation>& station
 std::vector<SampleKey> customStationSongs(const CustomStation& station,
                                           const std::function<std::optional<SampleKey>(std::uint32_t id1, std::uint32_t id2)>& find);
 
+bool goodStationName(std::string_view name);
+// With this many songs a station still takes one more.
+constexpr std::size_t kMostSongsToAdd = 100;
+// Puts a station at the end of the list, in place of the one at `replaced`. A name already there gets a
+// number. Returns the name it was given.
+std::string putCustomStation(std::vector<CustomStation>& stations, std::optional<std::size_t> replaced, CustomStation station);
+
 } // namespace ts2::audio

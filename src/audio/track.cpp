@@ -174,6 +174,18 @@ void readManagerTuning(const std::map<std::string, std::string>& properties, Tun
     if (const auto v = find(properties, "2dMusicVolumeScalar")) {
         tuning.music2dScalar = clampedFloat(*v, 0, 1);
     }
+    if (const auto it = properties.find("PrimaryListenerLowPassFilterCurve"); it != properties.end()) {
+        tuning.distanceLowpass = readAmbienceCurve(it->second);
+    }
+    if (const auto it = properties.find("SecondaryListenerLowPassFilterCurve"); it != properties.end()) {
+        tuning.secondDistanceLowpass = readAmbienceCurve(it->second);
+    }
+    if (const auto v = find(properties, "LevelObstructionVolumeLevel")) {
+        tuning.obstructedVolume = clampedFloat(*v, 0, 1);
+    }
+    if (const auto v = find(properties, "LevelObstructionFilterLevel")) {
+        tuning.obstructedLowpass = clampedFloat(*v, 0, Tuning::kNoLowpass);
+    }
 }
 
 void readListenerTuning(const std::map<std::string, std::string>& properties, Tuning& tuning) {
@@ -185,6 +197,21 @@ void readListenerTuning(const std::map<std::string, std::string>& properties, Tu
     }
     if (const auto v = find(properties, "listenertocameraoffset")) {
         tuning.listenerToCameraOffset = clampedFloat(*v, -1e3, 1e3);
+    }
+    if (const auto v = find(properties, "listenerheightscale")) {
+        tuning.listenerHeightScale = clampedFloat(*v, -1e3, 1e3);
+    }
+    if (const auto v = find(properties, "primarylistenersteps")) {
+        tuning.listenerEase.steps = std::trunc(clampedFloat(*v, 1, 1e6));
+    }
+    if (const auto v = find(properties, "primarylistenerminchange")) {
+        tuning.listenerEase.least = clampedFloat(*v, 0, 1e3);
+    }
+    if (const auto v = find(properties, "secondarylistenersteps")) {
+        tuning.secondListenerEase.steps = std::trunc(clampedFloat(*v, 1, 1e6));
+    }
+    if (const auto v = find(properties, "secondarylistenerminchange")) {
+        tuning.secondListenerEase.least = clampedFloat(*v, 0, 1e3);
     }
 }
 

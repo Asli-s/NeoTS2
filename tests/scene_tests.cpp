@@ -4522,6 +4522,29 @@ void unanimatedJointsKeepTheMeshRest() {
     CHECK(std::abs(skeleton[1]) < 1e-5f && std::abs(skeleton[2] - 2) < 1e-5f);
 }
 
+void addedPrimitivesStayStill() {
+    using ts2::scene::Transform;
+    ts2::scene::Rig rig;
+    rig.nodes.push_back({"pipe_rot", -1, {0, 0, 1}, {0, 0, 0, 1}});
+    std::vector<Transform> world;
+    ts2::scene::poseRig(rig, nullptr, 0, world);
+    ts2::scene::Primitive snow;
+    snow.positions = {0, 0, 0, 1, 0, 0};
+    ts2::scene::Mesh mesh;
+    CHECK(ts2::scene::addStillPrimitives(mesh, {snow}));
+    CHECK(mesh.skin.empty() && mesh.primitives.size() == 1 && mesh.primitives[0].joints.empty());
+    mesh.skin.push_back({"pipe_rot", Transform{}, Transform{}, std::nullopt});
+    CHECK(ts2::scene::addStillPrimitives(mesh, {snow}));
+    CHECK(mesh.skin.size() == 2 && mesh.primitives.size() == 2);
+    CHECK((mesh.primitives[1].joints == std::vector<std::uint8_t>{1, 255, 255, 255, 1, 255, 255, 255}));
+    CHECK((mesh.primitives[1].weights == std::vector<float>{1, 0, 0, 0, 1, 0, 0, 0}));
+    std::vector<Transform> out;
+    ts2::scene::skinMatrices(mesh, ts2::scene::skinNodes(mesh, rig), rig, nullptr, world, out);
+    CHECK(out.size() == 2 && out[0].m != Transform{}.m && out[1].m == Transform{}.m);
+    mesh.skin.resize(255);
+    CHECK(!ts2::scene::addStillPrimitives(mesh, {snow}) && mesh.primitives.size() == 2);
+}
+
 ts2::scenegraph::ResourceNode hairModel(int kind, std::optional<float> limit0 = std::nullopt) {
     using ts2::scenegraph::DataValue;
     DataValue list;
@@ -7396,6 +7419,7 @@ std::vector<Test> sceneTests() {
         {"Room samples are gathered as the game gathers them", roomSamplesAreGatheredAsTheGame},
         {"Portable maths matches the C library", portableMathMatchesTheLibrary},
         {"Joints the animation leaves keep the mesh's own rest", unanimatedJointsKeepTheMeshRest},
+        {"added primitives stay still", addedPrimitivesStayStill},
         {"Hair joints come from their lists", hairJointsComeFromTheirLists},
         {"Hair swings with the head", hairSwingsWithTheHead},
         {"The pie menu head follows the mouse", pieHeadFollowsTheMouse},

@@ -37,6 +37,7 @@ public:
     void attach(ts2::ui::Screen& screen, int list, const Layout& layout, BarImages bar);
     // Takes `rows`, windows inside the list in the order shown, and shows them from the first.
     void setRows(std::vector<int> rows);
+    void addRow(int row);
     // Scrolls so that `row` shows. A row below the ones shown becomes the last one shown.
     void showRow(int row);
     int width() const { return width_; }

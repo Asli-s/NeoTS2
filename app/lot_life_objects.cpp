@@ -730,7 +730,9 @@ void LotLife::animateObjects(ts2::scene::Scene& scene) {
             // A model that is only a skeleton (the juggling marker) draws nothing but still moves what
             // hangs in its slots.
             const bool skeletonOnly = scene.instances[placed.instance].mesh < 0 && !placed.model.empty();
-            const int mesh = skeletonOnly ? -1 : objectMaterials_.skinnedModel(placed.model, placed.overrides, scene);
+            const int mesh = skeletonOnly ? -1
+                                          : objectMaterials_.withSnow(placed.model, objectMaterials_.skinnedModel(placed.model, placed.overrides, scene),
+                                                                      objectMaterials_.sheltered(*object), scene);
             auto rig = mesh >= 0 || skeletonOnly ? objectMaterials_.objectRig(placed.model, placed.savedJoints) : nullptr;
             if (!rig || rig->nodes.empty()) {
                 unskinned_.insert(placed.object);

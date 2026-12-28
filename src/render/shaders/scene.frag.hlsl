@@ -63,7 +63,7 @@ cbuffer Material : register(b0, space3) {
     float4 cameraUp;
     float4 cameraForward;
     float4 emissive;  // rgb added to the light before the texture multiplies it, w: 1 when on
-    float4 uvTile;    // the texture coordinates times xy plus zw: one frame of a tiled texture
+    float4 uvTile;    // the texture coordinates times xy plus zw
     float4 shadowReceiver;  // x: 1 when Sims' projected shadows fall on it, y: its level, z: 1 to fade them by the light map, w: 1 for a floor
     float4 caustics;        // x: 1 for a pool floor, 2 for a pool wall, 3 for the caustics alone over a pond's ground, 4 the same over a beach sea's, 0 for none, yzw: the texture light
     float4 neighborLight;   // w: 2 for the ground around the lot, which leaves out the neighbors' real houses' lots
@@ -778,7 +778,7 @@ struct Input {
     float3 skirtSun : TEXCOORD12;
 #ifndef GL2
     float4 skinWrap : TEXCOORD13;
-    float3 sunShare : TEXCOORD14;
+    float4 sunShare : TEXCOORD14;
 #endif
     bool front : SV_IsFrontFace;
 };
@@ -1251,9 +1251,9 @@ float4 shade(Input input) {
         if (sunMapSize.x > 0 && facing > 0 && input.light.w > 0.5) {
             input.light.rgb += sunSplit.rgb * (facing * sunReaching(input.world, facingNormal, 0));
         }
-    } else if (sunSplit.w > 0.5 && sunMapSize.x > 0 && (any(input.sunShare > 0) || pixelLightCount > 0.5)) {
+    } else if (sunSplit.w > 0.5 && sunMapSize.x > 0 && (any(input.sunShare.rgb > 0) || pixelLightCount > 0.5)) {
         sunSeen = sunReaching(input.world, input.front ? input.normal : -input.normal, 1);
-        input.light.rgb = max(input.light.rgb - input.sunShare * (1 - sunSeen), 0);
+        input.light.rgb = max(input.light.rgb - input.sunShare.rgb * (1 - sunSeen), 0);
     }
 #endif
     // A family thumbnail: the texture times the light, which already holds the material's diffuse.
@@ -1466,7 +1466,11 @@ float4 main(Input input) : SV_Target {
         lit.rgb = poolSeaHaze(lit.rgb, depth.x, depth.y);
     }
 #endif
-    lit.rgb += input.specular * sunSeen;
+#ifdef GL2
+    lit.rgb += input.specular;
+#else
+    lit.rgb += input.specular * lerp(sunSeen, 1, input.sunShare.w);
+#endif
     if (envCube.w > 0.5) {
         float3 r = input.reflection;
         if (cameraRight.w > 0.5) {

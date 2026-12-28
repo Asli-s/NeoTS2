@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cctype>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -414,6 +415,25 @@ std::vector<DataValue> parseDataLists(std::span<const std::uint8_t> data) {
         at = *start + (data.subspan(*start).size() - r.remaining());
     }
     return lists;
+}
+
+std::vector<std::string> noShadowGroups(std::span<const std::uint8_t> geometryNode) {
+    const auto lower = [](std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return s;
+    };
+    std::vector<std::string> out;
+    for (const DataValue& list : parseDataLists(geometryNode)) {
+        if (lower(list.name) != "tsnoshadow") {
+            continue;
+        }
+        for (const DataValue& item : list.items) {
+            if (item.type == DataValue::Type::Int && item.integer != 0) {
+                out.push_back(lower(item.name));
+            }
+        }
+    }
+    return out;
 }
 
 const Element* Mesh::find(const ElementLink& link, std::uint32_t identity) const {

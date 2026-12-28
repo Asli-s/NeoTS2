@@ -922,6 +922,12 @@ void Screen::remove(int window) {
     freeWindows_.push_back(window);
 }
 
+void Screen::takeMouse(int window) {
+    if (window >= 0) {
+        windows_[static_cast<std::size_t>(window)].ignoresMouse = false;
+    }
+}
+
 void Screen::setPassive(int window) {
     if (window >= 0) {
         windows_[static_cast<std::size_t>(window)].passive = true;

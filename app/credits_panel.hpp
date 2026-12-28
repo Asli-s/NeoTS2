@@ -14,6 +14,10 @@
 #include <string_view>
 #include <vector>
 
+namespace ts2::audio {
+class System;
+}
+
 namespace app {
 
 struct CreditsLine {
@@ -39,6 +43,7 @@ class CreditsPanel {
 public:
     CreditsPanel(ts2::ui::Screen& screen, OptionsMenu& menu) : screen_(screen), menu_(menu) {}
 
+    void setMusic(ts2::audio::System* music) { music_ = music; }
     void readCredits(const std::filesystem::path& install);
     void takeCredits(const CreditsPanel& other) { page_ = other.page_; }
     void load();
@@ -54,10 +59,13 @@ public:
 private:
     void layOut();
     void showFrom(int top);
+    void followMusic();
     int lastTop() const;
 
     ts2::ui::Screen& screen_;
     OptionsMenu& menu_;
+    ts2::audio::System* music_ = nullptr;
+    bool playing_ = false;
     int panel_ = -1, view_ = -1;
     GameScrollBar scroll_;
     std::shared_ptr<const std::string> page_;

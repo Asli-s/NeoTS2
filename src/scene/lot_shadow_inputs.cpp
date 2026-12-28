@@ -1,5 +1,6 @@
 #include "scene/lot_shadow.hpp"
 
+#include "content/awnings.hpp"
 #include "content/lot.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/lot_scene_builder.hpp"
@@ -72,6 +73,19 @@ Inputs fromLot(const content::Lot& lot, const std::function<std::optional<float>
         }
     }
     in.roofs = std::move(shadowRoofs);
+    if (const auto awnings = lot.grids.find(content::kAwningGridInstance); awnings != lot.grids.end() && awnings->second.elementSize == 8) {
+        const auto& tiles = awnings->second;
+        const int width = std::min(in.width, static_cast<int>(tiles.width)), height = std::min(in.height, static_cast<int>(tiles.height));
+        for (int level = 0; level < in.levels; ++level) {
+            for (int x = 0; x < width; ++x) {
+                for (int y = 0; y < height; ++y) {
+                    if (tiles.contains(level + ground, x, y) && static_cast<std::int32_t>(tiles.u32(level + ground, x, y, 0)) != -1) {
+                        in.awnings.push_back({level, x, y});
+                    }
+                }
+            }
+        }
+    }
     return in;
 }
 

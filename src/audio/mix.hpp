@@ -22,11 +22,10 @@ struct Listener {
     Vec3 up{0, 0, 1};
 };
 
-// The listener for a camera: above the camera's target by `minHeight`, moved back along the view
-// by `toCameraOffset`, with the ears `positionsScalar` of the way from the eye to it. Its frame is
-// the camera's (side = forward x up).
-Listener cameraListener(const Vec3& eye, const Vec3& target, const Vec3& up, float minHeight, float toCameraOffset,
-                        float positionsScalar);
+Vec3 listenerPlace(const Vec3& eye, const Vec3& target, float height, float toCameraOffset);
+
+// The ears stand `positionsScalar` of the way from the eye to `at`.
+Listener cameraListener(const Vec3& eye, const Vec3& target, const Vec3& up, const Vec3& at, float positionsScalar);
 
 // The drop each listener axis gives, multiplied: each axis takes the distance curve on its own
 // part of the offset, with rolloff `rolloff` times (scale, scale, scale * aspectRatio).
@@ -69,6 +68,11 @@ struct Biquad {
         *this = to;
         z1 = kept1;
         z2 = kept2;
+    }
+    // Takes `x` as what it has played so far, so a filter that comes on during a sound doesn't click.
+    void settle(float x) {
+        z2 = (b2 - a2) * x;
+        z1 = (b1 - a1) * x + z2;
     }
     float process(float x) {
         const float y = b0 * x + z1;

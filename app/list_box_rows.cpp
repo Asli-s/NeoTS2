@@ -39,6 +39,8 @@ void ListBoxRows::attach(ts2::ui::Screen& screen, int list, const Layout& layout
     const int barX = layout.bar ? (*layout.bar)[0] : width_ + kBarGap;
     const int barY = layout.bar ? (*layout.bar)[1] : 0;
     const int barHeight = layout.bar ? (*layout.bar)[2] : visible_ * rowHeight_;
+    // The window only marks the list's place in some scripts, where it ignores the mouse.
+    screen.takeMouse(list);
     screen.resize(list, std::max(width_, barX + barWidth), std::max(height_, barY + barHeight));
     const ts2::ui::Window window{{{"iid", "IGZWinGen"}, {"winflag_visible", "yes"}, {"area", std::format("(0,0,{},{})", barWidth, barHeight)}}, {}};
     bar_ = screen.addWindows({window}, barX, barY, list);
@@ -48,6 +50,11 @@ void ListBoxRows::attach(ts2::ui::Screen& screen, int list, const Layout& layout
 void ListBoxRows::setRows(std::vector<int> rows) {
     rows_ = std::move(rows);
     top_ = 0;
+    showRows();
+}
+
+void ListBoxRows::addRow(int row) {
+    rows_.push_back(row);
     showRows();
 }
 

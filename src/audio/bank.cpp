@@ -12,11 +12,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <exception>
 #include <fstream>
 #include <iterator>
 #include <set>
 #include <sstream>
+#include <system_error>
 
 namespace ts2::audio {
 
@@ -389,14 +391,27 @@ void Bank::addSongs(std::uint32_t package, std::span<const dbpf::IndexEntry> ent
         }
         const SampleKey own{static_cast<std::uint32_t>(0xFE000000u | songCount_++), kSongHigh};
         samples_[mapKey(own.instance, own.instanceHigh)] = Location{package, entry};
-        songIds_[mapKey(own.instance, own.instanceHigh)] = entry.key.instance;
+        songIds_[mapKey(own.instance, own.instanceHigh)] = {entry.key.instance, entry.key.instanceHigh};
         songsByIds_.try_emplace(mapKey(entry.key.instance, entry.key.instanceHigh), own);
         songs_[entry.key.group].push_back(own);
     }
 }
 
-std::uint32_t playerSongId(std::string_view name) {
-    return 0xFF000000u | hash::crc24(name);
+CustomSong playerSongIds(std::string_view name) {
+    constexpr std::size_t kDigits = 8;
+    if (name.size() >= kDigits) {
+        for (const std::string_view part : {name.substr(name.size() - kDigits), name.substr(0, kDigits)}) {
+            std::uint32_t number = 0;
+            const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), number, 16);
+            if (error == std::errc() && end == part.data() + part.size()) {
+                if (number != 0) {
+                    return {number, 0};
+                }
+                break;
+            }
+        }
+    }
+    return {0xFF000000u | hash::crc24(name), hash::crc32(lower(name))};
 }
 
 std::vector<fs::path> folderSongFiles(const fs::path& folder) {
@@ -433,11 +448,12 @@ void Bank::addFolderSongs(const fs::path& root) {
         const std::uint32_t group = soundKey(station).instance;
         for (const fs::path& file : folderSongFiles(it->path())) {
             const std::string title = utf8Name(file.stem());
-            const std::uint32_t id = playerSongId(title);
+            const CustomSong id = playerSongIds(title);
             const SampleKey own{static_cast<std::uint32_t>(0xFE000000u | songCount_++), kSongHigh};
             files_[mapKey(own.instance, own.instanceHigh)] = file;
             songIds_[mapKey(own.instance, own.instanceHigh)] = id;
-            fileTitles_.try_emplace(id, title);
+            songsByIds_.try_emplace(mapKey(id.id1, id.id2), own);
+            fileTitles_.try_emplace(id.id1, title);
             songs_[group].push_back(own);
         }
     }
@@ -449,8 +465,12 @@ std::optional<SampleKey> Bank::findSong(std::uint32_t id1, std::uint32_t id2) co
 }
 
 std::uint32_t Bank::songId(SampleKey song) const {
+    return songIds(song).id1;
+}
+
+CustomSong Bank::songIds(SampleKey song) const {
     const auto it = songIds_.find(mapKey(song.instance, song.instanceHigh));
-    return it == songIds_.end() ? 0 : it->second;
+    return it == songIds_.end() ? CustomSong{} : it->second;
 }
 
 std::string Bank::songTitle(std::uint32_t id, std::uint8_t language) const {

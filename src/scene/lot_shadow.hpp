@@ -21,8 +21,8 @@ struct ShadowRoof;
 namespace ts2::scene::lotshadow {
 
 // The sun's shadow over a lot, as the game works it out for its light maps: a height map of eight
-// samples a tile (the topmost floor over each spot, the tops of its walls and its roofs), swept away
-// from the sun.
+// samples a tile (the topmost floor over each spot, the tops of its walls, its roofs and its awnings),
+// swept away from the sun.
 // The light maps then dim the sun wherever the shadow passes above a surface.
 
 constexpr int kSamplesPerTile = 8;
@@ -37,6 +37,11 @@ struct Wall {
     float fenceHeight = 0;
 };
 
+// `level` is the storey its posts stand on.
+struct AwningAt {
+    int level = 0, x = 0, y = 0;
+};
+
 struct Inputs {
     int width = 0, height = 0;  // the lot in tiles
     int levels = 0;             // 0 .. levels - 1
@@ -49,6 +54,7 @@ struct Inputs {
     // The lot's roofs level by level, by id within a level. Greenhouse roofs cast no shadow. roofShift is how far `around` moved the lot's tiles.
     std::shared_ptr<const std::vector<ShadowRoof>> roofs;
     float roofShift = 0;
+    std::vector<AwningAt> awnings;
     // The ground's height at a point when it is drawn other than between its saved corners (smooth
     // lot skirts round its sea bed, not in the original game), so it casts and takes the sun's
     // shadow where it is drawn. Empty otherwise.

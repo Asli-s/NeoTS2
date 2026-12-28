@@ -82,6 +82,9 @@ void OptionsList::setRows(const std::vector<std::string>& rows) {
                     screen_->setVisible(hidden, false);
                 }
             }
+            if (!style_.dots) {
+                screen_->setVisible(row.dot, false);
+            }
             rows_.push_back(root);
             scriptRows_.push_back(row);
             continue;

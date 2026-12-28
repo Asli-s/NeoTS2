@@ -3,6 +3,8 @@
 #include "game.hpp"
 
 #include "placement_errors.hpp"
+#include "scene/object_fade.hpp"
+#include "scene/storey_cover.hpp"
 #include "sim/clock.hpp"
 #include "sim/sound_words.hpp"
 
@@ -55,6 +57,8 @@ void Game::ensureAudio() {
     audio_->setMusicFolder(options_.user / "Music");
     lotUi_.audioOptions().setMusic(audio_.get());
     hoodUi_.audioOptions().setMusic(audio_.get());
+    lotUi_.credits().setMusic(audio_.get());
+    hoodUi_.credits().setMusic(audio_.get());
     // --mute leaves the mixer running, so the options' levels still apply behind it.
     audio_->setMuted(options_.mute);
     applyAudioOptions();
@@ -112,14 +116,18 @@ std::optional<ts2::audio::Vec3> Game::soundPlace(std::int16_t id) const {
         }
         return std::nullopt;
     }
-    if (object->x == ts2::sim::kOffLot || !lot_.floorHeight) {
+    return floorPlace(*object);
+}
+
+std::optional<ts2::audio::Vec3> Game::floorPlace(const ts2::sim::SimObject& object) const {
+    if (object.x == ts2::sim::kOffLot || !lot_.floorHeight) {
         return std::nullopt;
     }
     // The object's own place (in 1/65536 tiles) at its storey's floor, not its lead tile's. The lot's x
     // and y are the position's y and x.
-    const float x = static_cast<float>(object->y) / 65536.0f;
-    const float y = static_cast<float>(object->x) / 65536.0f;
-    float at[3] = {x, y, lot_.floorHeight(object->level, x, y)};
+    const float x = static_cast<float>(object.y) / 65536.0f;
+    const float y = static_cast<float>(object.x) / 65536.0f;
+    float at[3] = {x, y, lot_.floorHeight(object.level, x, y)};
     lotPlace_.apply(at, true);
     return ts2::audio::Vec3{at[0], at[1], at[2]};
 }
@@ -137,6 +145,13 @@ void Game::onSoundEvent(const ts2::sim::SoundEvent& event) {
         sound.inputs = nameInputs(lotLife_->simulation(), event.source, actor != lot_.actors.end() ? actor->shoe : 0);
         sound.position = soundPlace(event.source);
         if (const ts2::sim::SimObject* object = lotLife_->simulation().world().find(event.source)) {
+            // A swimming Sim's sound never starts below height 0 of the lot.
+            if (sound.position && object->isPerson() && object->personData[ts2::sim::kSwimmingPersonData] != 0) {
+                float* const at = sound.position->data();
+                lotPlace_.rigidInverse().apply(at, true);
+                at[2] = std::max(at[2], 0.0f);
+                lotPlace_.apply(at, true);
+            }
             sound.room = object->data[kRoom];
             sound.level = object->level;
             sound.hipass = ts2::sim::musicHighPass(lotLife_->simulation().code(), *object);
@@ -620,9 +635,84 @@ void Game::updateAudio() {
     if (!audio_) {
         return;
     }
+    const std::uint64_t now = ts2::platform::ticksNs();
+    const float ms = std::min(static_cast<float>(now - listenersMovedNs_) / 1e6f, 1000.0f);
+    listenersMovedNs_ = now;
+    if (const void* place = onLot ? lotLife_.get() : nullptr; listenersOf_ != place) {
+        listenersOf_ = place;
+        listeners_.reset();
+    }
+    const auto camera = viewCamera();
+    const auto& tuning = audio_->tuning();
+    float height = tuning.listenerMinHeight;
+    std::optional<app::Vec3> sim;
+    if (onLot) {
+        const bool live = !freeCam_ && !cutsceneCamera_ && !createSim_;
+        if (live && orbit_.rig && !orbit_.rig->levels.empty()) {
+            const auto [nearest, farthest] = std::minmax(orbit_.rig->levels.back().distance, orbit_.rig->levels.front().distance);
+            height += tuning.listenerHeightScale * (std::clamp(orbit_.distance, nearest, farthest) - nearest);
+        }
+        const auto* selected = lotLife_->simulation().world().find(lotLife_->selected());
+        sim = selected != nullptr && width_ > 0 && height_ > 0 ? floorPlace(*selected) : std::nullopt;
+        if (sim) {
+            const auto [x, y] = app::screenPoint(camera, width_, height_, *sim);
+            if (!(x >= 0 && y >= 0 && x <= static_cast<float>(width_) && y <= static_cast<float>(height_))) {
+                sim.reset();
+            }
+        }
+    }
+    listeners_.follow(tuning, ts2::audio::listenerPlace(camera.eye, camera.target, height, tuning.listenerToCameraOffset), sim, ms);
+    audio_->setListener(camera.eye, camera.target, camera.up, listeners_.first(), listeners_.second());
+}
+
+bool Game::coveredFromView(std::int16_t id) const {
+    namespace objectfade = ts2::scene::objectfade;
+    const ts2::sim::SimObject* object = lotLife_ ? lotLife_->simulation().world().find(id) : nullptr;
+    if (object == nullptr) {
+        return false;
+    }
+    const auto is = [id](const auto& placed) { return static_cast<std::int16_t>(placed.object) == id; };
+    std::optional<ts2::scene::propfade::Box> box;
+    if (const auto sim = std::ranges::find_if(lot_.actors, is); sim != lot_.actors.end()) {
+        box = objectfade::drawnBox(lot_, lotPose_, *sim);
+    } else if (const auto placed = std::ranges::find_if(lot_.placedObjects, is); placed != lot_.placedObjects.end()) {
+        box = objectfade::drawnBox(lot_, lotPose_, placed->instance);
+    }
+    if (!box) {
+        return false;
+    }
+    std::array<float, 3> eye = viewCamera().eye, middle{};
+    for (std::size_t k = 0; k < 3; ++k) {
+        middle[k] = (box->low[k] + box->high[k]) / 2;
+    }
+    if (ts2::scene::wallOrRoofBetween(lot_, lotPicker_, lotVisible_, eye, middle)) {
+        return true;
+    }
+    const auto toLot = lotPlace_.rigidInverse();
+    toLot.apply(eye.data(), true);
+    toLot.apply(middle.data(), true);
+    const ts2::array3d::Array3D* surface = nullptr;
+    if (lotContent_) {
+        const auto grid = lotContent_->grids.find(ts2::content::kSurfaceGridInstance);
+        surface = grid != lotContent_->grids.end() ? &grid->second : nullptr;
+    }
+    return ts2::scene::floorBetween(lot_, surface, eye, middle, object->level, lotView_.view.level - lotView_.ground + 1);
+}
+
+void Game::updateAudio() {
+    for (const std::string& sound : screen_.takeSounds()) {
+        if (audio_) {
+            (void)audio_->playUi(sound);
+        }
+    }
+    if (!audio_) {
+        (void)screen_.takeHeldSounds();
+        return;
+    }
+    followHeldSounds();
+    updateListeners();
     if (inLot_ && lotLife_) {
-        const auto camera = viewCamera();
-        audio_->setListener(camera.eye, camera.target, camera.up);
+        audio_->setViewedLevel(lotView_.view.level - lotView_.ground + 1);
         audio_->setPaused(lotLife_->paused());
         audio_->setSpeed(static_cast<int>(lotLife_->speed()));
         followMusic();
@@ -635,15 +725,15 @@ void Game::updateAudio() {
             }
             return soundPlace(id);
         });
-        audio_->updateStationRooms([&world](std::int16_t id) -> std::optional<ts2::audio::System::RoomAndLevel> {
+        audio_->updateRooms([&world](std::int16_t id) -> std::optional<ts2::audio::System::RoomAndLevel> {
             if (const ts2::sim::SimObject* object = world.find(id)) {
                 return ts2::audio::System::RoomAndLevel{object->data[kRoom], object->level};
             }
             return std::nullopt;
         });
+        audio_->updateCovered([this](std::int16_t id) { return coveredFromView(id); });
     } else if (inNeighborhood_) {
-        const auto camera = viewCamera();
-        audio_->setListener(camera.eye, camera.target, camera.up);
+        audio_->setViewedLevel(std::nullopt);
         audio_->setPaused(false);
         audio_->setSpeed(static_cast<int>(ts2::sim::Speed::Normal));
     }

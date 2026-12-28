@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 namespace ts2::audio {
 
@@ -120,6 +121,12 @@ std::optional<std::uint32_t> number(const Tag& tag, std::string_view key) {
     return std::nullopt;
 }
 
+std::string_view trimmed(std::string_view text) {
+    constexpr std::string_view kSpaces = " \t\r\n";
+    const std::size_t first = text.find_first_not_of(kSpaces);
+    return first == std::string_view::npos ? std::string_view{} : text.substr(first, text.find_last_not_of(kSpaces) - first + 1);
+}
+
 } // namespace
 
 std::optional<std::vector<CustomStation>> parseCustomStations(std::string_view xml) {
@@ -186,6 +193,26 @@ std::vector<SampleKey> customStationSongs(const CustomStation& station,
         }
     }
     return out;
+}
+
+bool goodStationName(std::string_view name) {
+    return trimmed(name).find_first_of("_\\/:;*?<>|") == std::string_view::npos;
+}
+
+std::string putCustomStation(std::vector<CustomStation>& stations, std::optional<std::size_t> replaced, CustomStation station) {
+    if (replaced && *replaced < stations.size()) {
+        stations.erase(stations.begin() + static_cast<std::ptrdiff_t>(*replaced));
+    }
+    std::string wanted(trimmed(station.name));
+    if (wanted.empty()) {
+        wanted = "New Station";
+    }
+    station.name = wanted;
+    for (std::size_t n = 1; std::ranges::find(stations, station.name, &CustomStation::name) != stations.end(); ++n) {
+        station.name = wanted + std::to_string(n);
+    }
+    stations.push_back(std::move(station));
+    return stations.back().name;
 }
 
 } // namespace ts2::audio

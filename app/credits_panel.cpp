@@ -1,5 +1,6 @@
 #include "credits_panel.hpp"
 
+#include "audio/system.hpp"
 #include "content/install.hpp"
 #include "content/ui_data.hpp"
 #include "diag/log.hpp"
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <optional>
+#include <utility>
 
 namespace app {
 
@@ -26,7 +28,6 @@ constexpr int kLastPack = 31;
 // The HTML view's font sizes for <font size=1> to 7, and the size text without one has.
 constexpr std::array<int, 7> kFontSizes{8, 10, 12, 14, 18, 24, 36};
 constexpr int kDefaultSize = 3;
-constexpr const char* kFace = "ITC Benguiat Gothic";
 constexpr int kMargin = 2, kRowSpacing = 2;
 constexpr std::uint64_t kWaitMs = 3000;
 constexpr std::uint64_t kPixelsPerSecond = 40;
@@ -164,7 +165,27 @@ std::string entity(std::string_view name) {
     return {};
 }
 
+std::vector<std::string> facesIn(std::string_view list) {
+    std::vector<std::string> out;
+    while (!list.empty()) {
+        const std::size_t comma = std::min(list.find(','), list.size());
+        std::string_view name = list.substr(0, comma);
+        list.remove_prefix(std::min(comma + 1, list.size()));
+        while (!name.empty() && name.front() == ' ') {
+            name.remove_prefix(1);
+        }
+        while (!name.empty() && name.back() == ' ') {
+            name.remove_suffix(1);
+        }
+        if (!name.empty()) {
+            out.emplace_back(name);
+        }
+    }
+    return out;
+}
+
 struct Font {
+    std::vector<std::string> faces{"ITC Benguiat Gothic"};
     int size = kDefaultSize;
     std::array<float, 4> color{0, 0, 0, 1};
 };
@@ -209,7 +230,7 @@ std::vector<CreditsLine> layOutCredits(std::string_view html, ts2::ui::Fonts& fo
     std::vector<Font> fontStack{Font{}};
     const auto styleOf = [](const Font& font) {
         ts2::ui::FontStyle style;
-        style.faces = {kFace};
+        style.faces = font.faces;
         style.size = kFontSizes[static_cast<std::size_t>(font.size)];
         return style;
     };
@@ -273,6 +294,9 @@ std::vector<CreditsLine> layOutCredits(std::string_view html, ts2::ui::Fonts& fo
             if (name == "font") {
                 Font font = fontStack.back();
                 font.size = sizeIndex(attribute(tag, "size"), font.size);
+                if (auto faces = facesIn(attribute(tag, "face")); !faces.empty()) {
+                    font.faces = std::move(faces);
+                }
                 font.color = parseColor(attribute(tag, "color"), font.color);
                 fontStack.push_back(font);
             } else if (name == "/font" && fontStack.size() > 1) {
@@ -343,6 +367,9 @@ void CreditsPanel::remove() {
             menu_.close();
         }
         screen_.remove(panel_);
+    }
+    if (std::exchange(playing_, false)) {
+        music_->endCredits();
     }
     panel_ = view_ = -1;
     scroll_ = {};
@@ -425,9 +452,17 @@ int CreditsPanel::lastTop() const {
     return std::max(0, pageHeight_ - (view_ >= 0 ? screen_.height(view_) : 0));
 }
 
+void CreditsPanel::followMusic() {
+    if (music_ != nullptr && music_->ready() && playing_ != shown()) {
+        playing_ = shown();
+        playing_ ? music_->startCredits() : music_->endCredits();
+    }
+}
+
 // The page scrolls by itself until it is moved by hand, and starts again from there 3 seconds after
 // the first such move. A move by hand while it waits does not start the 3 seconds again.
 void CreditsPanel::tick(std::uint64_t ms) {
+    followMusic();
     if (!shown()) {
         return;
     }

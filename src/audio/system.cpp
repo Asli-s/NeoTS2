@@ -115,13 +115,43 @@ struct MixVoice {
     bool ended = false;
     std::array<EarGains, 3> gains{};  // mono, stereo left channel, stereo right channel
     std::array<EarGains, 3> lastGains{};
-    bool filtered = false;
-    float lopass = 0;  // the cutoff `lowpass` was made for
+    bool hipassed = false;
+    float lopass = 0;  // 0 for none
+    bool lowpassStarts = false;
     std::array<Biquad, 2> lowpass, highpass;  // by source channel
 };
 
 EarGains lerp(const EarGains& a, const EarGains& b, float t) {
     return {a.left + (b.left - a.left) * t, a.right + (b.right - a.right) * t};
+}
+
+float heardLowpass(float hz) {
+    return hz < kOutputRate / 2.0f ? hz : 0.0f;
+}
+
+// Moves the cutoff by a limited share each update, so a jump of the camera doesn't click.
+void moveLowpass(MixVoice& v, float hz) {
+    constexpr float kMostStep = 1.25f;
+    constexpr float kOpen = kOutputRate / 2.0f;
+    const float wanted = heardLowpass(hz);
+    if (wanted == v.lopass) {
+        return;
+    }
+    const float from = v.lopass > 0 ? v.lopass : kOpen;
+    const float to = std::clamp(wanted > 0 ? wanted : kOpen, from / kMostStep, from * kMostStep);
+    v.lowpassStarts = v.lowpassStarts || v.lopass == 0;
+    v.lopass = heardLowpass(to);
+    for (Biquad& filter : v.lowpass) {
+        filter.reshape(Biquad::lowpass(v.lopass, kOutputRate));
+    }
+}
+
+float filtered(MixVoice& v, std::size_t channel, float sample) {
+    const float high = v.hipassed ? v.highpass[channel].process(sample) : sample;
+    if (v.lowpassStarts) {
+        v.lowpass[channel].settle(high);
+    }
+    return v.lowpass[channel].process(high);
 }
 
 // Frame `frame` of a voice's sound, its first two channels into `out`. Silence where a kept MP3
@@ -165,6 +195,7 @@ void mixVoice(MixVoice& v, float* out, std::size_t frames) {
         v.ended = true;
         return;
     }
+    const bool filters = v.hipassed || v.lopass > 0;
     for (std::size_t i = 0; i < frames; ++i) {
         if (v.position >= static_cast<double>(length)) {
             if (!v.loop) {
@@ -189,8 +220,8 @@ void mixVoice(MixVoice& v, float* out, std::size_t frames) {
         }
         if (channels == 1) {
             float s = fa[0] + (fb[0] - fa[0]) * t;
-            if (v.filtered) {
-                s = v.lowpass[0].process(v.highpass[0].process(s));
+            if (filters) {
+                s = filtered(v, 0, s);
             }
             const EarGains g = lerp(v.lastGains[0], v.gains[0], ramp);
             out[i * 2] += s * g.left;
@@ -198,15 +229,16 @@ void mixVoice(MixVoice& v, float* out, std::size_t frames) {
         } else {
             float l = fa[0] + (fb[0] - fa[0]) * t;
             float r = fa[1] + (fb[1] - fa[1]) * t;
-            if (v.filtered) {
-                l = v.lowpass[0].process(v.highpass[0].process(l));
-                r = v.lowpass[1].process(v.highpass[1].process(r));
+            if (filters) {
+                l = filtered(v, 0, l);
+                r = filtered(v, 1, r);
             }
             const EarGains gl = lerp(v.lastGains[1], v.gains[1], ramp);
             const EarGains gr = lerp(v.lastGains[2], v.gains[2], ramp);
             out[i * 2] += l * gl.left + r * gr.left;
             out[i * 2 + 1] += l * gl.right + r * gr.right;
         }
+        v.lowpassStarts = false;
         v.position += v.step;
     }
     v.lastGains = v.gains;
@@ -241,7 +273,11 @@ struct System::Impl : SectionVoices, AmbienceVoices, MusicGroups {
     Manager manager;
     Stitcher stitcher;
     // Where each object playing a part of the music is.
-    std::map<std::int16_t, Vec3> partPlaces;
+    struct PartPlace {
+        Vec3 at{};
+        std::optional<RoomAndLevel> room;
+    };
+    std::map<std::int16_t, PartPlace> partPlaces;
     // Players told at once, as nothing plays without a device.
     std::vector<std::int16_t> cuesWithoutDevice;
     std::thread loader;
@@ -291,10 +327,18 @@ struct System::Impl : SectionVoices, AmbienceVoices, MusicGroups {
     std::uint32_t previewSong = 0;
     std::uint32_t previewId = 0;
     bool previewing = false;
+    std::optional<std::uint32_t> creditsId;  // 0 when the song could not start
+    void preview(std::optional<SampleKey> song);
     // The songs that are off, by station name in lowercase, read from the station's settings file when first needed.
     std::filesystem::path musicFolder;
     std::map<std::string, SongSettings> songSettings;
     std::vector<CustomStation> customStations;
+    // The station file could not be read, so it is never written over.
+    bool customStationsUnread = false;
+    void saveCustomStations();
+    std::string titleOf(const CustomSong& song) const {
+        return bank.findSong(song.id1, song.id2) ? bank.songTitle(song.id1, str::textLanguage()) : std::string();
+    }
     SongSettings& settingsOf(const std::string& station);
     std::vector<SampleKey> playableSongs(std::string_view station);
     void saveSettings(const std::string& station);
@@ -570,14 +614,7 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
             voice.gains = {output.mono, output.stereo[0], output.stereo[1]};
             voice.advancing = output.advancing;
             setVoiceSpeed(voice, output);
-            const Manager::Instance* instance = manager.find(output.id);
-            if (instance != nullptr && instance->request.lopass != voice.lopass) {
-                voice.filtered = instance->request.lopass > 0 || instance->request.hipass > 0;
-                voice.lopass = instance->request.lopass;
-                for (Biquad& filter : voice.lowpass) {
-                    filter.reshape(Biquad::lowpass(voice.lopass, kOutputRate));
-                }
-            }
+            moveLowpass(voice, output.lopass);
             if (const auto movie = movies.find(voice.id); movie != movies.end() && movie->second.seekMs) {
                 voice.position = *std::exchange(movie->second.seekMs, std::nullopt) * voice.pcm->sampleRate / 1000.0;
             }
@@ -617,10 +654,10 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
             voice.id = output.id;
             voice.after = instance->request.after;
             voice.loop = instance->settings.looping;
-            voice.filtered = instance->request.lopass > 0 || instance->request.hipass > 0;
-            voice.lopass = instance->request.lopass;
+            voice.hipassed = instance->request.hipass > 0;
+            voice.lopass = heardLowpass(output.lopass);
             for (std::size_t channel = 0; channel < 2; ++channel) {
-                voice.lowpass[channel] = Biquad::lowpass(instance->request.lopass, kOutputRate);
+                voice.lowpass[channel] = Biquad::lowpass(voice.lopass, kOutputRate);
                 voice.highpass[channel] = Biquad::highpass(instance->request.hipass, kOutputRate);
             }
             voice.gains = voice.lastGains = {output.mono, output.stereo[0], output.stereo[1]};
@@ -670,7 +707,8 @@ std::uint32_t System::Impl::play(std::int16_t object, const std::string& name, s
     request.group = Group::Stitcher;
     request.after = after;
     if (const auto place = partPlaces.find(object); place != partPlaces.end()) {
-        request.position = place->second;
+        request.position = place->second.at;
+        request.place = place->second.room;
     }
     TrackSettings settings;
     settings.positional = true;
@@ -779,6 +817,7 @@ std::string lowerCase(std::string_view text) {
 
 constexpr std::uintmax_t kMaxSettingsBytes = 1u << 20;
 constexpr std::uintmax_t kMaxCustomStationsBytes = 4u << 20;
+constexpr const char* kCustomStationsFile = "customstation.xml";
 
 } // namespace
 
@@ -846,6 +885,35 @@ void System::Impl::saveSettings(const std::string& station) {
     if (!saved) {
         std::filesystem::remove(written, error);
         diag::warnOnce("audio: the settings file of station " + station + " cannot be saved");
+    }
+}
+
+void System::Impl::saveCustomStations() {
+    if (musicFolder.empty()) {
+        return;
+    }
+    if (customStationsUnread) {
+        diag::warnOnce("audio: the player's radio stations are not saved, as the station file there can't be read");
+        return;
+    }
+    std::error_code error;
+    std::filesystem::create_directories(musicFolder, error);
+    const std::filesystem::path file = musicFolder / kCustomStationsFile, written = musicFolder / "customstation.neots2-new";
+    const std::string xml = writeCustomStations(customStations);
+    bool saved = false;
+    {
+        std::ofstream out(written, std::ios::binary | std::ios::trunc);
+        saved = out.write(xml.data(), static_cast<std::streamsize>(xml.size())) && out.flush();
+    }
+    if (saved) {
+        // The game replaces a read-only file as well.
+        std::filesystem::permissions(file, std::filesystem::perms::owner_write, std::filesystem::perm_options::add, error);
+        std::filesystem::rename(written, file, error);
+        saved = !error;
+    }
+    if (!saved) {
+        std::filesystem::remove(written, error);
+        diag::warnOnce("audio: the player's radio stations cannot be saved");
     }
 }
 
@@ -1101,15 +1169,18 @@ void System::setMusicFolder(const std::filesystem::path& folder) {
     impl_->customStations.clear();
     impl_->playlists.clear();
     std::error_code error;
-    const std::filesystem::path file = folder / "customstation.xml";
+    const std::filesystem::path file = folder / kCustomStationsFile;
     std::ifstream in;
-    if (std::filesystem::file_size(file, error) <= kMaxCustomStationsBytes) {
+    const std::uintmax_t size = std::filesystem::file_size(file, error);
+    impl_->customStationsUnread = !error && size > 0;
+    if (size <= kMaxCustomStationsBytes) {
         in.open(file, std::ios::binary);
     }
     if (in) {
         const std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         if (auto stations = parseCustomStations(xml)) {
             impl_->customStations = std::move(*stations);
+            impl_->customStationsUnread = false;
         }
     }
 }
@@ -1120,6 +1191,52 @@ std::vector<std::string> System::customStationNames() const {
         names.push_back(station.name);
     }
     return names;
+}
+
+std::vector<MusicSong> System::customSongs(std::size_t station) {
+    std::vector<MusicSong> out;
+    if (!impl_->started || station >= impl_->customStations.size()) {
+        return out;
+    }
+    for (const CustomSong& song : impl_->customStations[station].songs) {
+        std::string title = impl_->titleOf(song);
+        if (!title.empty()) {
+            out.push_back({song.id1, std::move(title), true, song.id2});
+        }
+    }
+    return out;
+}
+
+void System::saveCustomStation(std::optional<std::size_t> replaced, CustomStation station) {
+    if (replaced && *replaced < impl_->customStations.size()) {
+        const CustomStation& before = impl_->customStations[*replaced];
+        impl_->playlists.erase(lowerCase(before.name));
+        // Songs that aren't installed now can't be listed, and stay in the station.
+        std::ranges::copy_if(before.songs, std::back_inserter(station.songs), [&](const CustomSong& song) { return impl_->titleOf(song).empty(); });
+    }
+    impl_->playlists.erase(lowerCase(putCustomStation(impl_->customStations, replaced, std::move(station))));
+    impl_->saveCustomStations();
+}
+
+void System::removeCustomStation(std::size_t station) {
+    if (station >= impl_->customStations.size()) {
+        return;
+    }
+    impl_->playlists.erase(lowerCase(impl_->customStations[station].name));
+    impl_->customStations.erase(impl_->customStations.begin() + static_cast<std::ptrdiff_t>(station));
+    impl_->saveCustomStations();
+}
+
+std::vector<std::string> System::categoriesWithSongs() const {
+    std::vector<std::string> out;
+    if (impl_->started) {
+        for (const auto& [name, pool] : impl_->bank.categories()) {
+            if (!impl_->bank.songs(name).empty()) {
+                out.push_back(name);
+            }
+        }
+    }
+    return out;
 }
 
 std::vector<std::string> System::musicStations(std::string_view category) {
@@ -1147,8 +1264,8 @@ std::vector<MusicSong> System::musicSongs(std::string_view station) {
     }
     const SongSettings& settings = impl_->settingsOf(lowerCase(station));
     for (const SampleKey& song : impl_->bank.songs(station)) {
-        const std::uint32_t id = impl_->bank.songId(song);
-        out.push_back({id, impl_->bank.songTitle(id, str::textLanguage()), settings.enabled(id)});
+        const auto [id, id2] = impl_->bank.songIds(song);
+        out.push_back({id, impl_->bank.songTitle(id, str::textLanguage()), settings.enabled(id), id2});
     }
     return out;
 }
@@ -1176,28 +1293,38 @@ void System::previewSong(std::string_view station, std::uint32_t id) {
     if (!impl_->started) {
         return;
     }
-    constexpr double kPreviewFadeMs = 100;
-    if (!impl_->previewing) {
-        impl_->previewing = true;
-        impl_->holdFor(impl_->musicSwitch.current(), true, kPreviewFadeMs);
+    const auto songs = impl_->bank.songs(station);
+    const auto found = std::ranges::find_if(songs, [&](const SampleKey& song) { return impl_->bank.songId(song) == id; });
+    impl_->preview(found != songs.end() ? std::optional<SampleKey>(*found) : std::nullopt);
+}
+
+void System::previewCustomSong(const CustomSong& song) {
+    if (impl_->started) {
+        impl_->preview(impl_->bank.findSong(song.id1, song.id2));
     }
-    stopPreview();
-    for (const SampleKey& song : impl_->bank.songs(station)) {
-        if (impl_->bank.songId(song) != id) {
-            continue;
-        }
-        TrackSettings settings;
-        settings.keepPlaying = true;
-        Request request;
-        request.track = {song.instance, song.instanceHigh};
-        request.event = request.track;
-        request.group = Group::Music;
-        if (const auto played = impl_->manager.start(request, settings, std::span<const SampleKey>(&song, 1), impl_->nowMs())) {
-            impl_->askDecode(song);
-            impl_->previewSong = id;
-            impl_->previewId = *played;
-        }
+}
+
+void System::Impl::preview(std::optional<SampleKey> song) {
+    constexpr double kPreviewFadeMs = 100;
+    if (!previewing) {
+        previewing = true;
+        holdFor(musicSwitch.current(), true, kPreviewFadeMs);
+    }
+    manager.stop(previewId);
+    previewId = 0;
+    if (!song) {
         return;
+    }
+    TrackSettings settings;
+    settings.keepPlaying = true;
+    Request request;
+    request.track = {song->instance, song->instanceHigh};
+    request.event = request.track;
+    request.group = Group::Music;
+    if (const auto played = manager.start(request, settings, std::span<const SampleKey>(&*song, 1), nowMs())) {
+        askDecode(*song);
+        previewSong = bank.songId(*song);
+        previewId = *played;
     }
 }
 
@@ -1214,6 +1341,36 @@ void System::endPreviews() {
     if (impl_->previewing) {
         impl_->previewing = false;
         stopPreview();
+        impl_->carryOn(impl_->musicSwitch.current());
+    }
+}
+
+void System::startCredits() {
+    if (!impl_->started || impl_->creditsId) {
+        return;
+    }
+    impl_->hold(impl_->musicSwitch.current());
+    TrackSettings settings;
+    settings.looping = true;
+    settings.keepPlaying = true;
+    settings.fadeInMs = 1000;
+    settings.fadeOutMs = 500;
+    Request request;
+    request.track = soundKey("credits_lp");
+    const SampleKey song{request.track.instance, request.track.instanceHigh};
+    request.event = request.track;
+    request.group = Group::Music;
+    const auto id = impl_->manager.start(request, settings, std::span<const SampleKey>(&song, 1), impl_->nowMs());
+    if (id) {
+        impl_->askDecode(song);
+    }
+    impl_->creditsId = id.value_or(0);
+}
+
+void System::endCredits() {
+    if (impl_->creditsId) {
+        impl_->manager.end(*impl_->creditsId);
+        impl_->creditsId.reset();
         impl_->carryOn(impl_->musicSwitch.current());
     }
 }
@@ -1268,7 +1425,7 @@ void System::play(const Event& event) {
     const std::string track = trackName(name, mask, event.inputs, impl_->bank.aliases(), impl_->bank.skillWords());
     if ((mask >> modifier::kStitcher & 1u) != 0) {
         if (event.position) {
-            impl_->partPlaces[event.object] = *event.position;
+            impl_->partPlaces[event.object].at = *event.position;
         }
         if (impl_->deviceFailed) {
             impl_->cuesWithoutDevice.push_back(event.object);
@@ -1332,13 +1489,20 @@ void System::setMuted(bool muted) {
     impl_->manager.setMuted(muted);
 }
 
-void System::setListener(const Vec3& eye, const Vec3& target, const Vec3& up) {
-    if (!impl_->started) {
-        return;
+const Tuning& System::tuning() const {
+    return impl_->currentTuning();
+}
+
+void System::setListener(const Vec3& eye, const Vec3& target, const Vec3& up, const Vec3& at, const Vec3& second) {
+    if (impl_->started) {
+        impl_->manager.setListener(cameraListener(eye, target, up, at, tuning().attenuationPositionsScalar), second);
     }
-    const Tuning& tuning = impl_->bank.tuning();
-    impl_->manager.setListener(cameraListener(eye, target, up, tuning.listenerMinHeight, tuning.listenerToCameraOffset,
-                                              tuning.attenuationPositionsScalar));
+}
+
+void System::updateCovered(const std::function<bool(std::int16_t)>& covered) {
+    if (const auto object = impl_->manager.nextBelowView()) {
+        impl_->manager.setCovered(*object, covered(*object));
+    }
 }
 
 void System::updatePositions(const std::function<std::optional<Vec3>(std::int16_t)>& positionOf) {
@@ -1358,7 +1522,7 @@ void System::updatePositions(const std::function<std::optional<Vec3>(std::int16_
         if (const auto at = positionOf(object)) {
             impl_->manager.moveObject(object, *at);
             if (parts.contains(object)) {
-                impl_->partPlaces[object] = *at;
+                impl_->partPlaces[object].at = *at;
             }
         }
     }
@@ -1372,11 +1536,22 @@ void System::updatePositions(const std::function<std::optional<Vec3>(std::int16_
     }
 }
 
-void System::updateStationRooms(const std::function<std::optional<RoomAndLevel>(std::int16_t)>& roomOf) {
+void System::setViewedLevel(std::optional<int> level) {
+    impl_->manager.setViewedLevel(level);
+}
+
+void System::updateRooms(const std::function<std::optional<RoomAndLevel>(std::int16_t)>& roomOf) {
+    impl_->manager.updateRooms(roomOf);
+    for (auto& [object, place] : impl_->partPlaces) {
+        if (const auto at = roomOf(object)) {
+            place.room = at;
+        }
+    }
     for (Impl::StereoPlay& play : impl_->stereos) {
         if (const auto at = roomOf(play.request.object)) {
             play.room = at->first;
             play.level = at->second;
+            play.request.place = at;
         }
     }
 }

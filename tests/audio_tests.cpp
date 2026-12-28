@@ -1,6 +1,7 @@
 #include "test_support.hpp"
 
 #include "../app/audio_options_panel.hpp"
+#include "../app/listeners.hpp"
 #include "audio/ambience.hpp"
 #include "audio/ambient_score.hpp"
 #include "audio/audio_config.hpp"
@@ -249,7 +250,7 @@ void distanceCurveIsTheGames() {
 
 void listenerAxesDropSeparately() {
     // A camera looking north, level: side is east, the listener 1 above the target.
-    const Listener listener = cameraListener({0, -10, 0}, {0, 0, 0}, {0, 0, 1}, 1, 0, 0.4f);
+    const Listener listener = cameraListener({0, -10, 0}, {0, 0, 0}, {0, 0, 1}, listenerPlace({0, -10, 0}, {0, 0, 0}, 1, 0), 0.4f);
     CHECK(near(listener.side[0], 1) && near(listener.forward[1], 1) && near(listener.up[2], 1));
     CHECK(near(listener.position[2], 1));
     CHECK(near(listener.ears[1], -6) && near(listener.ears[2], 0.4f));
@@ -261,7 +262,7 @@ void listenerAxesDropSeparately() {
 }
 
 void panIsEqualPowerWithScreenRightPositive() {
-    const Listener listener = cameraListener({0, -10, 0}, {0, 0, 0}, {0, 0, 1}, 0, 0, 1);
+    const Listener listener = cameraListener({0, -10, 0}, {0, 0, 0}, {0, 0, 1}, {0, 0, 0}, 1);
     CHECK(near(azimuth(listener, {5, 0, 0}), std::numbers::pi_v<float> / 2));
     const EarGains right = panGains(std::numbers::pi_v<float> / 2);
     CHECK(near(right.right, 1) && near(right.left, 0));
@@ -646,6 +647,21 @@ void customStationsAreFoundByNameAndPlayTheirInstalledSongs() {
     CHECK(customStationSongs(stations[1], find).empty());
 }
 
+void aStationNameIsCheckedAndNumbered() {
+    CHECK(goodStationName("My Mix 2") && goodStationName("  ") && goodStationName("Rock & \"Roll\""));
+    for (const char* bad : {"my_mix", "a/b", "a\\b", "a:b", "a;b", "a*b", "a?b", "<a", "a>", "a|b"}) {
+        CHECK(!goodStationName(bad));
+    }
+    std::vector<CustomStation> stations{{"Mix", {{1, 1}}}, {"Mix1", {{2, 2}}}};
+    CHECK(putCustomStation(stations, std::nullopt, {" Mix ", {{3, 3}}}) == "Mix2");
+    CHECK(putCustomStation(stations, std::nullopt, {"mix", {}}) == "mix");
+    CHECK(putCustomStation(stations, std::nullopt, {"  ", {}}) == "New Station");
+    CHECK(putCustomStation(stations, std::nullopt, {"", {}}) == "New Station1");
+    CHECK(putCustomStation(stations, 0, {"Mix", {{4, 4}}}) == "Mix");
+    CHECK(stations.size() == 6 && stations.front().name == "Mix1" && (stations.back() == CustomStation{"Mix", {{4, 4}}}));
+    CHECK(putCustomStation(stations, 99, {"Last", {}}) == "Last" && stations.size() == 7);
+}
+
 // The player's own songs: only a folder's mp3 files, in name order, with the id the game gives them.
 void aFolderGivesItsMp3FilesAsThePlayersSongs() {
     namespace fs = std::filesystem;
@@ -663,8 +679,13 @@ void aFolderGivesItsMp3FilesAsThePlayersSongs() {
     CHECK(folderSongFiles(root / "missing").empty());
     // The ids the game wrote for two songs of these names: the name is hashed as written, not in
     // lowercase.
-    CHECK(playerSongId("TesT soNg A") == 0xFFE7F282 && playerSongId("TesT soNg B") == 0xFFEB6B74);
-    CHECK(playerSongId("test song a") != 0xFFE7F282);
+    CHECK(playerSongIds("TesT soNg A").id1 == 0xFFE7F282 && playerSongIds("TesT soNg B").id1 == 0xFFEB6B74);
+    CHECK(playerSongIds("test song a").id1 != 0xFFE7F282);
+    CHECK(playerSongIds("test song a").id2 == playerSongIds("TesT soNg A").id2 && playerSongIds("test song a").id2 != 0);
+    CHECK((playerSongIds("12345678 mix 00ABcdEF") == CustomSong{0xABCDEF, 0}));
+    CHECK((playerSongIds("1234abcd mix") == CustomSong{0x1234ABCD, 0}));
+    CHECK(playerSongIds("00000000").id1 >= 0xFF000000 && playerSongIds("abcdef1").id2 != 0);
+    CHECK(playerSongIds("12345678 00000000").id1 >= 0xFF000000 && playerSongIds("12345678 00000000").id2 != 0);
     // A folder that is not one of the game's music categories is not a station, and adds no songs.
     Bank bank;
     bank.addFolderSongs(root);
@@ -953,6 +974,48 @@ void stopsFadeOverTheTrack() {
     manager.stopObject(5);
     CHECK(manager.update(400).size() == 1);
     CHECK(manager.update(200).empty() && manager.find(*id) == nullptr);
+}
+
+void aHitListPlaysAllItsSamplesBeforeAnyAgain() {
+    const auto played = [](const std::vector<SampleKey>& samples, std::uint32_t seed, int count) {
+        Manager manager(seed);
+        std::vector<std::uint32_t> out;
+        for (int i = 0; i < count; ++i) {
+            const auto id = manager.start(namedRequest("step", static_cast<std::int16_t>(i % 3 + 1)), oneShot(), samples, i);
+            CHECK(id);
+            if (id) {
+                out.push_back(manager.find(*id)->sample.instance);
+                manager.stop(*id);
+            }
+        }
+        return out;
+    };
+    const std::vector<SampleKey> five{{1, 0}, {2, 0}, {3, 0}, {4, 0}, {5, 0}};
+    std::set<std::vector<std::uint32_t>> orders;
+    for (std::uint32_t seed = 1; seed < 9; ++seed) {
+        const auto out = played(five, seed, 20);
+        for (std::size_t round = 0; round + 5 <= out.size(); round += 5) {
+            const std::vector<std::uint32_t> order(out.begin() + static_cast<std::ptrdiff_t>(round), out.begin() + static_cast<std::ptrdiff_t>(round) + 5);
+            CHECK(std::set<std::uint32_t>(order.begin(), order.end()).size() == 5);
+            CHECK(order.back() == 5);
+            orders.insert(order);
+        }
+        CHECK(std::adjacent_find(out.begin(), out.end()) == out.end());
+    }
+    CHECK(orders.size() > 5);
+    const auto two = played({{1, 0}, {2, 0}}, 4, 7);
+    CHECK(two.size() == 7 && std::adjacent_find(two.begin(), two.end()) == two.end());
+    Manager music(1);
+    for (const std::uint32_t song : {7u, 8u, 9u}) {
+        const std::vector<SampleKey> next{{song, 0}};
+        const auto id = music.start(namedRequest("music", 1), oneShot(), next, 0);
+        CHECK(id && music.find(*id)->sample.instance == song);
+        if (id) {
+            music.stop(*id);
+        }
+    }
+    CHECK((played({{1, 0}}, 1, 3) == std::vector<std::uint32_t>{1, 1, 1}));
+    CHECK((played({{1, 0}, {1, 0}}, 1, 3) == std::vector<std::uint32_t>{1, 1, 1}));
 }
 
 void eventsStartAgain() {
@@ -1515,6 +1578,181 @@ void changedSoundsMoveAndFade() {
     CHECK(near(manager.find(*id)->request.lopass, 900));
 }
 
+Tuning muffleTuning() {
+    Tuning tuning;
+    readManagerTuning({{"PrimaryListenerLowPassFilterCurve", "0,65535,2,65535,3,22050,4,11025,32,800"},
+                       {"LevelObstructionVolumeLevel", "0.4"},
+                       {"LevelObstructionFilterLevel", "2000"}},
+                      tuning);
+    return tuning;
+}
+
+TrackSettings nearSound() {
+    TrackSettings settings = oneShot();
+    settings.positional = true;
+    settings.minDistance = 2;
+    settings.maxDistance = 64;
+    return settings;
+}
+
+void distanceTakesTheTreble() {
+    const std::vector<SampleKey> samples{{1, 1}};
+    Manager manager;
+    manager.setTuning(muffleTuning());
+    Request r = request(1, 7);
+    r.position = Vec3{5, 0, 0};
+    const auto id = manager.start(r, nearSound(), samples, 0);
+    CHECK(id.has_value());
+    const auto cutoff = [&](float x) {
+        manager.moveObject(7, {x, 0, 0});
+        const auto out = manager.update(16);
+        return out.size() == 1 ? out[0].lopass : -1.0f;
+    };
+    CHECK(cutoff(5) == 0);
+    manager.setViewedLevel(1);
+    CHECK(near(cutoff(5), 22050, 1) && near(cutoff(6), 11025, 1) && near(cutoff(34), 800, 1));
+    CHECK(near(cutoff(60), 800, 1) && cutoff(1) == 0 && cutoff(4) == 0);
+    manager.setPerformanceLevel(0);
+    CHECK(cutoff(6) == 0);
+    manager.setPerformanceLevel(2);
+    manager.change(*id, Vec3{6, 0, 0}, 1, 900);
+    CHECK(near(cutoff(6), 900, 1) && near(cutoff(34), 800, 1));
+}
+
+void storeysAboveTheViewAreMuffled() {
+    const std::vector<SampleKey> samples{{1, 1}};
+    const float centre = std::sqrt(0.5f);
+    Manager manager;
+    manager.setTuning(muffleTuning());
+    manager.setViewedLevel(1);
+    Request r = request(1, 7);
+    r.position = Vec3{0, 0, 0};
+    CHECK(manager.start(r, nearSound(), samples, 0));
+    int room = 3, level = 2;
+    const auto places = [&](std::int16_t) { return std::optional(ts2::audio::RoomAndLevel{room, level}); };
+    manager.updateRooms(places);
+    auto out = manager.update(16);
+    CHECK(out.size() == 1 && near(out[0].mono.left, centre * 0.4f) && near(out[0].lopass, 2000, 1));
+    manager.setViewedLevel(2);
+    out = manager.update(100);
+    CHECK(near(out[0].mono.left, centre * 0.4f));
+    out = manager.update(100);
+    CHECK(near(out[0].mono.left, centre * 0.52f));
+    for (int i = 0; i < 100; ++i) {
+        out = manager.update(100);
+    }
+    CHECK(near(out[0].mono.left, centre) && out[0].lopass == 0);
+    manager.setPerformanceLevel(0);
+    manager.setViewedLevel(1);
+    for (int i = 0; i < 100; ++i) {
+        out = manager.update(100);
+    }
+    CHECK(near(out[0].mono.left, centre * 0.4f) && out[0].lopass == 0);
+    room = 0;
+    manager.updateRooms(places);
+    for (int i = 0; i < 100; ++i) {
+        out = manager.update(100);
+    }
+    CHECK(near(out[0].mono.left, centre));
+}
+
+void storeysBelowTheViewAreMuffledBehindSomething() {
+    const std::vector<SampleKey> samples{{1, 1}};
+    const float centre = std::sqrt(0.5f);
+    Manager manager;
+    manager.setTuning(muffleTuning());
+    manager.setViewedLevel(2);
+    const auto start = [&](std::int16_t object, int room, int level) {
+        Request r = request(static_cast<std::uint32_t>(object), object);
+        r.position = Vec3{0, 0, 0};
+        r.place = ts2::audio::RoomAndLevel{room, level};
+        CHECK(manager.start(r, nearSound(), samples, 0));
+    };
+    start(9, 3, 1);
+    start(5, 3, 1);
+    start(6, 3, 2);
+    start(7, 0, 1);
+    CHECK(manager.nextBelowView() == 5 && manager.nextBelowView() == 9 && manager.nextBelowView() == 5);
+    manager.setCovered(5, true);
+    auto out = manager.update(16);
+    CHECK(out.size() == 4);
+    if (out.size() != 4) return;
+    CHECK(near(out[0].mono.left, centre) && near(out[1].mono.left, centre * 0.4f) && near(out[2].mono.left, centre));
+    manager.setViewedLevel(1);
+    CHECK(!manager.nextBelowView());
+    for (int i = 0; i < 100; ++i) {
+        out = manager.update(100);
+    }
+    CHECK(near(out[1].mono.left, centre));
+}
+
+void theSecondListenerWeighsIn() {
+    const std::vector<SampleKey> samples{{1, 1}};
+    Tuning tuning;
+    readManagerTuning({{"SecondaryListenerInfluence", "0.5"},
+                       {"PrimaryListenerLowPassFilterCurve", "0,65535,40,65535"},
+                       {"SecondaryListenerLowPassFilterCurve", "0,65535,2,65535,5,22050,8,11025,40,800"}},
+                      tuning);
+    Manager manager;
+    manager.setTuning(tuning);
+    manager.setViewedLevel(1);
+    Request r = request(1, 7);
+    r.position = Vec3{0, 0, 0};
+    CHECK(manager.start(r, nearSound(), samples, 0));
+    auto out = manager.update(16);
+    CHECK(out.size() == 1 && out[0].lopass == 0);
+    const float loud = out.at(0).mono.left;
+    manager.setListener({}, Vec3{10, 0, 0});
+    out = manager.update(16);
+    const float far = distanceGain(10, 2, 64, tuning.rolloff);
+    CHECK(near(out.at(0).lopass, 11025, 1) && near(out[0].mono.left, loud * (1 - (1 - far) * 0.5f)));
+}
+
+void theListenersFollowTheCameraAndTheSim() {
+    Tuning tuning;
+    tuning.listenerEase = {5, 0.1f};
+    app::Listeners listeners;
+    listeners.follow(tuning, {10, 0, 0}, std::nullopt, 16);
+    CHECK((listeners.first() == Vec3{10, 0, 0}) && listeners.second() == listeners.first());
+    listeners.follow(tuning, {20, 0, 0}, std::nullopt, 25);
+    CHECK(near(listeners.first()[0], 11) && near(listeners.second()[0], 10));
+    listeners.follow(tuning, {20, 0, 0}, Vec3{0, 0, 0}, 50);
+    CHECK(near(listeners.first()[0], 12.8f) && near(listeners.second()[0], 9));
+    listeners.reset();
+    listeners.follow(tuning, {20, 0, 0}, Vec3{0, 0, 0}, 50);
+    CHECK(listeners.first()[0] == 20 && listeners.second()[0] == 0);
+}
+
+void listenerTuningIsRead() {
+    Tuning tuning;
+    readListenerTuning({{"listenerheightscale", "0.20"}, {"primarylistenersteps", "5"}, {"primarylistenerminchange", "0.1"}, {"secondarylistenersteps", "10.7"},
+                        {"secondarylistenerminchange", "0.01"}},
+                       tuning);
+    CHECK(near(tuning.listenerHeightScale, 0.2f) && tuning.listenerEase.steps == 5 && near(tuning.listenerEase.least, 0.1f));
+    CHECK(tuning.secondListenerEase.steps == 10 && near(tuning.secondListenerEase.least, 0.01f));
+    readListenerTuning({{"primarylistenersteps", "0"}}, tuning);
+    CHECK(tuning.listenerEase.steps == 1);
+}
+
+void aSoundStartsMuffledWhereItsRequestSays() {
+    const std::vector<SampleKey> samples{{1, 1}};
+    Manager manager;
+    manager.setTuning(muffleTuning());
+    manager.setViewedLevel(1);
+    Request r = request(1, 7);
+    r.position = Vec3{0, 0, 0};
+    r.place = ts2::audio::RoomAndLevel{3, 2};
+    CHECK(manager.start(r, nearSound(), samples, 0));
+    const auto out = manager.update(16);
+    CHECK(out.size() == 1 && near(out[0].mono.left, std::sqrt(0.5f) * 0.4f) && near(out[0].lopass, 2000, 1));
+}
+
+void aFilterComesOnWithoutAJump() {
+    Biquad filter = Biquad::lowpass(800, 48000);
+    filter.settle(0.7f);
+    CHECK(near(filter.process(0.7f), 0.7f) && near(filter.process(0.7f), 0.7f));
+}
+
 } // namespace
 
 std::vector<Test> audioTests() {
@@ -1546,9 +1784,11 @@ std::vector<Test> audioTests() {
         {"song titles are found by the hash of the default text", songTitlesAreFoundByTheHashOfTheDefaultText},
         {"a playlist plays every song before repeating", playlistPlaysEverySongBeforeRepeatingAndNeverTwiceInARow},
         {"custom stations are found by name and play their installed songs", customStationsAreFoundByNameAndPlayTheirInstalledSongs},
+        {"a custom station's name is checked and numbered", aStationNameIsCheckedAndNumbered},
         {"a folder gives its mp3 files as the player's songs", aFolderGivesItsMp3FilesAsThePlayersSongs},
         {"stops fade over the track", stopsFadeOverTheTrack},
         {"events start again", eventsStartAgain},
+        {"a hit list plays all its samples before any again", aHitListPlaysAllItsSamplesBeforeAnyAgain},
         {"sounds rise over their fade-in", soundsRiseOverTheirFadeIn},
         {"fast speeds cut long sounds", fastSpeedsCutLongSounds},
         {"silenced sounds outlive their object", silencedSoundsOutliveTheirObject},
@@ -1580,6 +1820,14 @@ std::vector<Test> audioTests() {
         {"ambience plays where its things are", ambiencePlaysWhereItsThingsAre},
         {"the neighborhood's ambience has birds, water and wind", neighborhoodAmbienceHasBirdsWaterAndWind},
         {"changed sounds move and fade", changedSoundsMoveAndFade},
+        {"distance takes the treble", distanceTakesTheTreble},
+        {"storeys above the view are muffled", storeysAboveTheViewAreMuffled},
+        {"storeys below the view are muffled behind something", storeysBelowTheViewAreMuffledBehindSomething},
+        {"the second listener weighs in", theSecondListenerWeighsIn},
+        {"listener tuning is read", listenerTuningIsRead},
+        {"the listeners follow the camera and the Sim", theListenersFollowTheCameraAndTheSim},
+        {"a sound starts muffled where its request says", aSoundStartsMuffledWhereItsRequestSays},
+        {"a filter comes on without a jump", aFilterComesOnWithoutAJump},
         {"XA decodes its nibbles", xaDecodesItsNibbles},
         {"XA trims to the header size", xaTrimsToTheHeaderSize},
         {"XA rejects what is not XA", xaRejectsWhatIsNotXa},

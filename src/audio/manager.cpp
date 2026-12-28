@@ -45,6 +45,32 @@ float length(const Vec3& v) {
 
 } // namespace
 
+bool animationSoundPlays(std::string_view name, int performanceLevel) {
+    constexpr std::string_view kFoot = "foot";
+    const auto same = [](char a, char b) { return (a >= 'A' && a <= 'Z' ? static_cast<char>(a - 'A' + 'a') : a) == b; };
+    return performanceLevel != 0 || name.size() < kFoot.size() || !std::ranges::equal(name.substr(0, kFoot.size()), kFoot, same);
+}
+
+void MuffleEase::step(double elapsedMs) {
+    constexpr float kPerMs = 0.02f / 10;
+    constexpr float kSmallSquare = 0.0001f, kLeastStep = 0.01f;
+    const float left = target_ - value_;
+    const float step = left * static_cast<float>(elapsedMs) * kPerMs;
+    if (step * step < kSmallSquare) {
+        value_ = left * left <= kSmallSquare ? target_ : value_ + std::copysign(kLeastStep, left);
+    } else {
+        value_ = step * step > left * left ? target_ : value_ + step;
+    }
+}
+
+void MuffleEase::aim(float target) {
+    target_ = target;
+    if (!aimed_) {
+        aimed_ = true;
+        value_ = target;
+    }
+}
+
 void Manager::setPerformanceLevel(int level) {
     level_ = std::clamp(level, 0, 2);
 }
@@ -88,9 +114,9 @@ bool Manager::playsFor(const Instance& instance, std::int16_t object) const {
     return !instance.stopped && !instance.loose && !instance.endWhenSilent && instance.request.object == object;
 }
 
-float Manager::distanceToListener(const Instance& instance) const {
+float Manager::distanceTo(const Instance& instance, const Vec3& listener) {
     const Vec3& at = *instance.request.position;
-    return length({at[0] - listener_.position[0], at[1] - listener_.position[1], at[2] - listener_.position[2]});
+    return length({at[0] - listener[0], at[1] - listener[1], at[2] - listener[2]});
 }
 
 float Manager::gainAt(const Request& request, const TrackSettings& settings) const {
@@ -219,17 +245,46 @@ std::optional<std::uint32_t> Manager::start(const Request& request, const TrackS
     }
     instance.request = request;
     instance.settings = settings;
-    instance.sample = samples[static_cast<std::size_t>(random_.next()) % samples.size()];
+    instance.sample = nextSample(request.track, samples);
     instance.startMs = nowMs;
     instance.gamePaused = paused;
     instance.fade = paused ? 0.0f : 1.0f;
     instance.risen = settings.fadeInMs > 0 ? 0.0f : 1.0f;
     instance.primaryGain = primaryGain;
+    instance.covered = request.object != 0 && std::any_of(instances_.begin(), instances_.end(), [&](const Instance& other) {
+        return other.request.object == request.object && other.covered;
+    });
     instances_.push_back(instance);
     if (why != nullptr) {
         *why = Dropped::None;
     }
     return instance.id;
+}
+
+SampleKey Manager::nextSample(SoundKey track, std::span<const SampleKey> samples) {
+    HitList& list = hitLists_[track];
+    auto& order = list.order;
+    if (!std::equal(samples.begin(), samples.end(), list.samples.begin(), list.samples.end())) {
+        list.samples.assign(samples.begin(), samples.end());
+        order = list.samples;
+        list.next = order.size();
+    }
+    if (list.next == order.size()) {
+        const auto toBack = [&](std::size_t at) {
+            const auto from = order.begin() + static_cast<std::ptrdiff_t>(at);
+            std::rotate(from, from + 1, order.end());
+        };
+        // The draw leaves out the last sample, so the one the list ends with ends every round.
+        for (std::size_t among = order.size(); among-- > 0;) {
+            toBack(among == 0 ? 0 : static_cast<std::size_t>(random_.next()) % among);
+        }
+        for (std::size_t tries = order.size(); tries > 0 && list.last && order.front() == *list.last; --tries) {
+            toBack(0);
+        }
+        list.next = 0;
+    }
+    list.last = order[list.next++];
+    return *list.last;
 }
 
 void Manager::stopEvent(SoundKey event, std::int16_t object) {
@@ -341,6 +396,16 @@ void Manager::moveObject(std::int16_t object, const Vec3& position) {
     }
 }
 
+void Manager::updateRooms(const std::function<std::optional<RoomAndLevel>(std::int16_t)>& roomOf) {
+    for (Instance& instance : instances_) {
+        if (instance.request.object != 0 && instance.request.position) {
+            if (const auto place = roomOf(instance.request.object)) {
+                instance.request.place = place;
+            }
+        }
+    }
+}
+
 void Manager::change(std::uint32_t id, const std::optional<Vec3>& position, float volume, float lopass) {
     for (Instance& instance : instances_) {
         if (instance.id == id) {
@@ -356,15 +421,69 @@ const Manager::Instance* Manager::find(std::uint32_t id) const {
     return it == instances_.end() ? nullptr : &*it;
 }
 
+// Room 0 is outdoors.
+bool Manager::belowView(const Instance& instance) const {
+    const auto& place = instance.request.place;
+    return viewedLevel_ && place && place->first != 0 && place->second < *viewedLevel_;
+}
+
+bool Manager::obstructed(const Instance& instance) const {
+    const auto& place = instance.request.place;
+    if (!viewedLevel_ || !place || instance.request.group == Group::Cinematic || place->first == 0) {
+        return false;
+    }
+    return place->second > *viewedLevel_ || (instance.covered && belowView(instance));
+}
+
+std::optional<std::int16_t> Manager::nextBelowView() {
+    std::optional<std::int16_t> first, next;
+    for (const Instance& instance : instances_) {
+        const std::int16_t object = instance.request.object;
+        if (object == 0 || !instance.request.position || !belowView(instance)) {
+            continue;
+        }
+        first = std::min(first.value_or(object), object);
+        if (object > lastBelow_) {
+            next = std::min(next.value_or(object), object);
+        }
+    }
+    const auto found = next ? next : first;
+    lastBelow_ = found.value_or(std::int16_t{0});
+    return found;
+}
+
+void Manager::setCovered(std::int16_t object, bool covered) {
+    for (Instance& instance : instances_) {
+        if (instance.request.object == object) {
+            instance.covered = covered;
+        }
+    }
+}
+
+float Manager::distantLowpass(const Instance& instance, float distance, float secondDistance) const {
+    float cutoff = instance.storeyLowpass.value() * Tuning::kNoLowpass;
+    if (!tuning_.distanceLowpass.points.empty()) {
+        cutoff = std::min(cutoff, tuning_.distanceLowpass.at(std::max(0.0f, distance - instance.settings.minDistance)));
+    }
+    if (!tuning_.secondDistanceLowpass.points.empty()) {
+        cutoff = std::min(cutoff, tuning_.secondDistanceLowpass.at(std::max(0.0f, secondDistance - instance.settings.minDistance)));
+    }
+    if (instance.request.lopass > 0) {
+        cutoff = std::min(cutoff, instance.request.lopass);
+    }
+    return cutoff >= Tuning::kNoLowpass ? 0.0f : std::max(cutoff, 1.0f);
+}
+
 Manager::Output Manager::output(Instance& instance, double elapsedMs) {
     const TrackSettings& s = instance.settings;
     const bool positional = s.positional && instance.request.position;
     float volume = s.volume * instance.request.volume;
     float azimuthRadians = 0;
+    float lopass = instance.request.lopass;
     instance.primaryGain = 1;
     if (positional) {
         const Vec3& at = *instance.request.position;
-        const float d = distanceToListener(instance);
+        const float d = distanceTo(instance, listener_.position), secondDistance = distanceTo(instance, secondListener_);
         instance.primaryGain = distanceGain(d, s.minDistance, s.maxDistance, tuning_.rolloff);
         // Out of range a one-shot ends, a loop waits until its object is near again.
         const bool exempt = s.keepPlaying || isAny(instance.request.group, {Group::Stereo, Group::Stitcher});
@@ -373,10 +492,19 @@ Manager::Output Manager::output(Instance& instance, double elapsedMs) {
         if (!s.looping && !exempt && past) {
             instance.stopped = true;
         }
-        // The second listener stands at the first, so it only softens the drop.
-        const float secondary = 1 - (1 - instance.primaryGain) * tuning_.secondaryListenerInfluence;
+        const float secondGain = distanceGain(secondDistance, s.minDistance, s.maxDistance, tuning_.rolloff);
+        const float secondary = 1 - (1 - secondGain) * tuning_.secondaryListenerInfluence;
         volume *= secondary * axisGain(listener_, at, s.minDistance, s.maxDistance, tuning_.rolloff, s.rolloffScale, tuning_.rolloffAspectRatio);
         azimuthRadians = azimuth(listener_, at);
+        const bool muffled = obstructed(instance);
+        instance.storeyVolume.step(elapsedMs);
+        instance.storeyLowpass.step(elapsedMs);
+        instance.storeyVolume.aim(muffled ? tuning_.obstructedVolume : 1.0f);
+        instance.storeyLowpass.aim(muffled ? tuning_.obstructedLowpass / Tuning::kNoLowpass : 1.0f);
+        volume *= instance.storeyVolume.value();
+        if (viewedLevel_ && level_ > 0) {
+            lopass = distantLowpass(instance, d, secondDistance);
+        }
     } else {
         instance.outOfRange = false;
     }
@@ -404,6 +532,7 @@ Manager::Output Manager::output(Instance& instance, double elapsedMs) {
     Output out;
     out.id = instance.id;
     out.pitch = instance.request.pitch;
+    out.lopass = lopass;
     if (followsSpeed(instance.request.group)) {
         volume *= tuning_.speedVolume[speed];
         out.pitch *= tuning_.speedPitch[speed];

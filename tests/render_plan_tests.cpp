@@ -803,6 +803,48 @@ void tiledTexturesStepThroughTheirFrames() {
     CHECK(third.fragment.alphaCutoff == 0);
     r.setLotTime(0.45);
     CHECK(FramePlan::uniformsFor(r, r, f, blended[0], 1).fragment.uvTile[2] == 0);
+
+    const auto frame = [&](double seconds, float speed) {
+        scene::Scene grid = s;
+        grid.materials[0].tileRows = 2;
+        grid.materials[0].tileSpeed = speed;
+        StateOnly rows;
+        rows.load(grid);
+        rows.setLotTime(seconds);
+        draws.clear();
+        layers.clear();
+        blended.clear();
+        FramePlan::collectDraws(rows, rows, f, draws, layers, blended);
+        CHECK(blended.size() == 1);
+        const auto& tile = FramePlan::uniformsFor(rows, rows, f, blended.at(0), 1).fragment.uvTile;
+        return std::array<float, 4>{tile[0], tile[1], tile[2], tile[3]};
+    };
+    CHECK((frame(0.55, 10) == std::array<float, 4>{0.25f, 0.5f, 0.25f, 0.5f}));
+    CHECK((frame(0.85, 10) == std::array<float, 4>{0.25f, 0.5f, 0, 0}));
+    CHECK((frame(7, 0) == std::array<float, 4>{0.25f, 0.5f, 0, 0}));
+}
+
+void celRampsFilterAsTheirMaterialSays() {
+    scene::CelShade cel;
+    const auto kind = [&](bool nearer, bool farther) {
+        cel.rampSmooth = nearer;
+        cel.rampSmoothFar = farther;
+        scene::Scene s;
+        s.materials.emplace_back();
+        s.materials[0].cel = cel;
+        s.meshes = {quad(0)};
+        s.instances = {at(0, 0, 0, 0)};
+        StateOnly r;
+        r.load(s);
+        const Camera camera = front();
+        const FrameView f = FrameView::make(camera, 1280, 800);
+        std::vector<Draw> draws, layers, blended;
+        FramePlan::collectDraws(r, r, f, draws, layers, blended);
+        CHECK(draws.size() == 1);
+        return FramePlan::uniformsFor(r, r, f, draws.at(0), 0).samplers[2].sampler;
+    };
+    CHECK(kind(false, false) == SamplerKind::Point && kind(true, true) == SamplerKind::Smooth);
+    CHECK(kind(true, false) == SamplerKind::SmoothNear && kind(false, true) == SamplerKind::SmoothFar);
 }
 
 // With Terrain Detail on, the ground of a lot, the ground around it and the sand over that get finer
@@ -1457,6 +1499,7 @@ std::vector<Test> renderPlanTests() {
         {"A fading object sorts and writes depth as the game's", aFadingObjectSortsAndWritesDepthAsTheGames},
         {"A fading object sorts and writes depth as the game's", aVampireIsMarkedForReflectionsOnly},
         {"Tiled textures step through their frames", tiledTexturesStepThroughTheirFrames},
+        {"Cel ramps filter as their material says", celRampsFilterAsTheirMaterialSays},
         {"Terrain Detail changes only the ground", terrainDetailChangesOnlyTheGround},
         {"pond water takes the moonlight", pondWaterTakesTheMoonlight},
         {"deep snow opens by the cursor", deepSnowOpensByCursor},

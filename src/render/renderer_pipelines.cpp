@@ -1014,7 +1014,13 @@ void SdlGpuRenderer::makeShadowPipelines(const std::filesystem::path& shaders) {
     sampler.min_filter = SDL_GPU_FILTER_NEAREST;
     sampler.mag_filter = SDL_GPU_FILTER_NEAREST;
     shadowPoint_ = SDL_CreateGPUSampler(device_, &sampler);
-    if (shadowPictures_ == nullptr || shadowBlurred_ == nullptr || shadowSampler_ == nullptr || shadowPoint_ == nullptr) {
+    sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
+    smoothNear_ = SDL_CreateGPUSampler(device_, &sampler);
+    sampler.min_filter = SDL_GPU_FILTER_LINEAR;
+    sampler.mag_filter = SDL_GPU_FILTER_NEAREST;
+    smoothFar_ = SDL_CreateGPUSampler(device_, &sampler);
+    if (shadowPictures_ == nullptr || shadowBlurred_ == nullptr || shadowSampler_ == nullptr || shadowPoint_ == nullptr || smoothNear_ == nullptr ||
+        smoothFar_ == nullptr) {
         throw sdlError("shadow pictures");
     }
     makeObjectShadowPipelines(shaders);

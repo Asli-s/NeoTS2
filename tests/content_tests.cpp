@@ -464,6 +464,13 @@ void objectsStandOnTheirStoreyWhenGridsStartBelowTheGround() {
     lot.worldBounds.reset();
     const auto shadowIn = ts2::scene::lotshadow::fromLot(lot, {});
     CHECK(shadowIn.levels == 2 && shadowIn.corner(0, 0, 0) == 0.0f && shadowIn.corner(0, 0, 1) == 0.75f);
+    auto awnings = floors;
+    awnings.elements.assign(3 * 8, 0xFF);
+    awnings.elements[2 * 8] = 1;
+    lot.grids.emplace(ts2::content::kAwningGridInstance, awnings);
+    const auto shaded = ts2::scene::lotshadow::fromLot(lot, {});
+    CHECK(shaded.awnings.size() == 1 && shaded.awnings[0].level == 1 && shaded.awnings[0].x == 0 && shaded.awnings[0].y == 0);
+    lot.grids.erase(ts2::content::kAwningGridInstance);
     // The lighting's view starts at the ground storey: no grid levels or walls below it.
     lot.roomGraph->points = {{1, 0, 0, -1}, {2, 1, 0, -1}, {3, 0, 0, 0}, {4, 1, 0, 0}};
     lot.roomGraph->walls = {{1, 1, 0, 2, 0}, {2, 3, 0, 4, 0}};

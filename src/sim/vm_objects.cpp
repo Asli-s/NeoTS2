@@ -381,7 +381,7 @@ std::optional<bool> Execution::takePicture(World::SnapshotRequest request, Frame
 //               that of -id, the entry the variable in bytes 6, 7-8. An FWAV with the entry's number
 //               names the sound when the table has no such entry
 //   byte 4      flags: 0x02 the stack object is the source (unless the byte is 0xFF), 0x40 stop
-// Muted objects (see soundMuted) and Sims off the lot make no sound. Always true.
+// Muted objects make no sound (see soundMuted). Always true.
 bool Execution::soundEvent(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     const auto id = static_cast<std::int16_t>(o[0] | o[1] << 8);
@@ -405,7 +405,7 @@ bool Execution::soundEvent(const bhav::Instruction& in, Frame& f) {
         source = me().id;
     }
     if (const SimObject* object = world().find(source)) {
-        if (soundMuted(*object, *name) || (object->isPerson() && object->x == kOffLot)) {
+        if (soundMuted(*object, *name)) {
             return true;
         }
     }

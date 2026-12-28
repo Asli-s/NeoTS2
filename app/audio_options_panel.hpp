@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -47,6 +48,13 @@ public:
     void mouseUp(int x, int y);
     bool holdsMouse() const { return dragging_ >= 0 || songs_.holdsMouse(); }
     bool takeChanged();
+    bool takeCustomStations() { return std::exchange(customAsked_, false); }
+    void turnMusicOn();
+
+    static std::string stationTitle(ts2::audio::System* music, const std::string& station);
+    static void sortByTitle(std::vector<ts2::audio::MusicSong>& songs);
+    // `bar` is the scroll bar's x, y and height in the list.
+    static OptionsList::RowStyle songRows(const std::array<int, 3>& bar, bool small = false);
 
     std::array<float, 4> volumes() const { return {volume_[0], volume_[1], volume_[2], volume_[3]}; }
     // The Audio Quality: 1 Low, 2 Medium, 3 High (the game's SoundQuality setting). The mixer's performance
@@ -103,6 +111,7 @@ private:
     int songBox_ = -1, songBar_ = -1, stationBox_ = -1, stationTemplate_ = -1;
     std::array<int, 2> stationArrows_{-1, -1};
     std::array<int, 2> customStations_{-1, -1};  // the Custom Radio Stations buttons (see kCustomStations)
+    bool customAsked_ = false;
     std::vector<int> stationButtons_;
     std::vector<std::string> stations_;
     int stationTop_ = 0, station_ = 0;

@@ -670,6 +670,32 @@ void posedPositions(const Primitive& p, const std::vector<Transform>& joints, st
     }
 }
 
+bool addStillPrimitives(Mesh& mesh, const std::vector<Primitive>& primitives) {
+    constexpr std::size_t kMostEntries = 255;  // 255 names no joint
+    const std::size_t still = mesh.skin.size();
+    const bool skinned = !mesh.skin.empty();
+    if (still >= kMostEntries) {
+        return false;
+    }
+    if (skinned) {
+        mesh.skin.emplace_back();
+    }
+    for (const Primitive& added : primitives) {
+        Primitive& p = mesh.primitives.emplace_back(added);
+        if (!skinned) {
+            continue;
+        }
+        const std::size_t vertices = p.positions.size() / 3;
+        p.joints.assign(vertices * 4, 255);
+        p.weights.assign(vertices * 4, 0.0f);
+        for (std::size_t v = 0; v < vertices; ++v) {
+            p.joints[v * 4] = static_cast<std::uint8_t>(still);
+            p.weights[v * 4] = 1;
+        }
+    }
+    return true;
+}
+
 std::vector<int> skinNodes(const Mesh& mesh, const Rig& rig) {
     std::vector<int> nodes;
     nodes.reserve(mesh.skin.size());

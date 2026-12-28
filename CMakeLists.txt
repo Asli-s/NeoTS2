@@ -596,6 +596,7 @@ add_library(ts2scene
     src/scene/pool_ripples.cpp
     src/scene/prop_fade.cpp
     src/scene/object_fade.cpp
+    src/scene/storey_cover.cpp
     src/scene/terrain_water.cpp
     src/scene/object_sun.cpp
     src/scene/pick.cpp

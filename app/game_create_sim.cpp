@@ -377,6 +377,7 @@ void Game::loadCreateSimOptions() {
     createSimOptions_.gameTips().takeTips(lotUi_.gameTips());
     createSimOptions_.credits().takeCredits(lotUi_.credits());
     createSimOptions_.audioOptions().setMusic(audio_.get());
+    createSimOptions_.credits().setMusic(audio_.get());
     createSimOptions_.graphicsOptions().setWindowSize(width_, height_);
     createSimOptions_.graphicsOptions().setScreenRefreshRate(refreshRate_);
 }

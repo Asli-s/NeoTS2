@@ -4,6 +4,7 @@
 // (see manager.hpp). One per game, owned by the app and driven from its main loop.
 
 #include "audio/ambience.hpp"
+#include "audio/custom_stations.hpp"
 #include "audio/mix.hpp"
 #include "audio/music_switch.hpp"
 #include "audio/names.hpp"
@@ -27,6 +28,7 @@ struct MusicSong {
     std::uint32_t id = 0;
     std::string title;
     bool on = true;
+    std::uint32_t id2 = 0;  // the second key half
 };
 
 // A sound event of the simulation: a Play Sound primitive or an animation's sound mark.
@@ -73,15 +75,19 @@ public:
     // Lowers the music, voices and effects while a cutscene plays (see Manager::setDipping).
     void setDipping(bool on);
     void setSpeed(int index);
-    // The camera the listener follows, in the same frame as the sounds' positions.
-    void setListener(const Vec3& eye, const Vec3& target, const Vec3& up);
+    [[nodiscard]] const Tuning& tuning() const;
+    // See Manager::setListener. All in the same frame as the sounds' positions.
+    void setListener(const Vec3& eye, const Vec3& target, const Vec3& up, const Vec3& at, const Vec3& second);
+    // 1 the ground, none off a lot.
+    void setViewedLevel(std::optional<int> level);
     // Moves each playing object sound to where `positionOf` says its object is now. Objects it
     // has no place for keep their last.
     void updatePositions(const std::function<std::optional<Vec3>(std::int16_t object)>& positionOf);
-    // Once a frame: the room (object data 0x1D) and storey of each object playing a station, by which
-    // wall speakers pick their stereo. None keeps the last.
+    // Once a frame: the room (object data 0x1D) and storey of each object that sounds. None keeps the last.
     using RoomAndLevel = std::pair<int, int>;
-    void updateStationRooms(const std::function<std::optional<RoomAndLevel>(std::int16_t object)>& roomOf);
+    void updateRooms(const std::function<std::optional<RoomAndLevel>(std::int16_t object)>& roomOf);
+    // Once a frame: asks about one object below the view whether something is between it and the camera.
+    void updateCovered(const std::function<bool(std::int16_t object)>& covered);
     // Once a frame on a lot or in the neighborhood: where the player is and what is around, by which the ambience plays. None ends
     // it. The scene's `listener` is filled in here.
     void setAmbience(std::optional<AmbienceScene> scene);
@@ -91,12 +97,16 @@ public:
     // The main menu's music, one song after another until it ends with a fade.
     void startMenuMusic();
     void endMenuMusic();
+    // The other music rests meanwhile.
+    void startCredits();
+    void endCredits();
     // The music follows the screen shown (see MusicSwitch).
     void enterMusic(Music screen);
     void lotShown();
     // Plays one song of a station by itself from its start, as its row in the options does. The other music
     // rests until endPreviews. A second song ends the first.
     void previewSong(std::string_view station, std::uint32_t id);
+    void previewCustomSong(const CustomSong& song);
     void stopPreview();
     void endPreviews();
     // The song that plays by itself now, 0 for none.
@@ -112,6 +122,11 @@ public:
     // set), in the order the player made them. A stereo saves its station as 1000 plus the place in this
     // list, from 1. Each plays on a stereo with the event "stereo_<name>".
     [[nodiscard]] std::vector<std::string> customStationNames() const;
+    // Only those that are installed and have a title.
+    [[nodiscard]] std::vector<MusicSong> customSongs(std::size_t station);
+    void saveCustomStation(std::optional<std::size_t> replaced, CustomStation station);
+    void removeCustomStation(std::size_t station);
+    [[nodiscard]] std::vector<std::string> categoriesWithSongs() const;
     // A station's name as the player reads it, empty when the titles have none.
     [[nodiscard]] std::string musicTitle(std::string_view station);
     // The station's songs in the order the packages list them, with their titles. Empty until indexing is done.

@@ -222,6 +222,9 @@ void skinMatrices(const Mesh& mesh, const std::vector<int>& nodes, const Rig& ri
 void skinMatrices(const Mesh& mesh, const std::vector<int>& nodes, const Rig& rig, std::span<const RigAnimation* const> animations,
                   const std::vector<Transform>& world, std::vector<Transform>& out, bool ownRig = false);
 
+// False when the mesh's skin is full.
+bool addStillPrimitives(Mesh& mesh, const std::vector<Primitive>& primitives);
+
 // Each skin entry of a mesh as a node of the rig (see skinMatrices).
 std::vector<int> skinNodes(const Mesh& mesh, const Rig& rig);
 
@@ -281,7 +284,7 @@ struct ScenePose {
     // Each lot object's actor's frozen clip (see Actor::Clip::frozen): its start (seconds) and the
     // pose it holds. Kept between calls.
     std::unordered_map<std::uint32_t, std::pair<double, std::vector<HeldJoint>>> frozen;
-    // Where each carried Sim's actor was placed as last posed (see Actor::carrier), by its object.
+    // Where the slot's bone each carried Sim hangs at was last posed (see Actor::carrier), by the Sim's object.
     std::unordered_map<std::uint32_t, Transform> carried;
     // Where each Sim was placed and each held object hung as last posed, by object.
     std::unordered_map<std::uint32_t, Transform> drawnAt;

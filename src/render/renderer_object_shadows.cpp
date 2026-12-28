@@ -220,8 +220,7 @@ void SdlGpuRenderer::drawObjectPictures(const Frame& f, const scene::objectshado
             std::copy(std::begin(turn), std::end(turn), u.model);
             SDL_PushGPUVertexUniformData(f.cmd, 0, &u, sizeof(u));
             for (const auto& p : gpuMeshes[static_cast<std::size_t>(picture.mesh)].primitives) {
-                // The game switches the shadow groups off in the model it draws.
-                if (p.skinned || p.shadowGroup || p.buffers >= gpu_->meshBuffers.size()) {
+                if (p.skinned || p.shadowGroup || p.noShadow || p.buffers >= gpu_->meshBuffers.size()) {
                     continue;
                 }
                 const MeshBuffers& buffers = gpu_->meshBuffers[p.buffers];

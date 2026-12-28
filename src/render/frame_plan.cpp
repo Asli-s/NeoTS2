@@ -988,6 +988,7 @@ void FramePlan::setLights(const RendererState& s, DrawUniforms& u, const Draw& d
         for (std::size_t k = 0; k < 3; ++k) {
             vu.frame.lightColors[i][k] = light.color[k] * share;
         }
+        vu.frame.lightColors[i][3] = light.highlights ? 1.0f : 0.0f;
     }
 }
 
@@ -1359,7 +1360,8 @@ void FramePlan::setCelShade(const ResourceQuery& q, DrawUniforms& u, const Frame
     const auto ramp = [&](int image) {
         return image >= 0 && q.hasImage(image) ? TextureRef{TextureRef::Kind::Image, image} : TextureRef{TextureRef::Kind::White, 0};
     };
-    u.samplers[2] = {ramp(cel.ramp), cel.rampSmooth ? SamplerKind::Smooth : SamplerKind::Point};
+    const SamplerKind smooth = cel.rampSmoothFar ? SamplerKind::Smooth : SamplerKind::SmoothNear;
+    u.samplers[2] = {ramp(cel.ramp), cel.rampSmooth ? smooth : cel.rampSmoothFar ? SamplerKind::SmoothFar : SamplerKind::Point};
     u.samplers[3] = {ramp(cel.edgeRamp), SamplerKind::Point};
     u.samplers[6] = {ramp(cel.specularRamp), SamplerKind::Smooth};
     FragmentUniforms& fu = u.fragment;
@@ -1861,15 +1863,10 @@ std::array<float, 5> FramePlan::shadowLampBits(const RendererState& s, const Dra
 
 SunCasterUniforms FramePlan::sunCasterUniforms(const RendererState& s, const ResourceQuery& q, const Draw& d, bool holes) {
     SunCasterUniforms u{};
-    u.uvTile[0] = u.uvTile[1] = 1;
     const scene::Material* m = d.material;
+    u.uvTile[0] = u.uvTile[1] = 1;
     if (!m) {
         return u;
-    }
-    if (m->tiles > 1 && m->tileSpeed > 0) {
-        const double frames = std::floor(s.lotTime_ * m->tileSpeed);
-        u.uvTile[0] = 1.0f / static_cast<float>(m->tiles);
-        u.uvTile[2] = static_cast<float>(frames - std::floor(frames / m->tiles) * m->tiles) * u.uvTile[0];
     }
     constexpr float kHairAlpha = 0.5f;
     u.cut[0] = m->alpha == scene::AlphaMode::Mask ? m->alphaReference : m->blendedHair ? kHairAlpha : 0;

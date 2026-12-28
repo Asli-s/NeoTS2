@@ -83,6 +83,15 @@ bool readBool(const std::string& text, bool& out) {
 
 } // namespace
 
+// UI script 0x49060F04, or 0x49060F07 in the small layout.
+OptionsList::RowStyle AudioOptionsPanel::songRows(const std::array<int, 3>& bar, bool small) {
+    OptionsList::RowStyle style;
+    style.layout = ListBoxRows::Layout{19, 5, 0, 0, bar};
+    style.scriptGroup = kScripts;
+    style.scriptInstance = small ? kSmallSongRowScript : kSongRowScript;
+    return style;
+}
+
 void AudioOptionsPanel::readSettings(const std::filesystem::path& install, const std::filesystem::path& userFolder) {
     userFolder_ = userFolder;
     saved_ = ts2::content::readUserProps(userFolder).values;
@@ -333,6 +342,16 @@ bool AudioOptionsPanel::clicked(int window) {
             return true;
         }
     }
+    if (window == customStations_[0] || window == customStations_[1]) {
+        if (music_ != nullptr) {
+            music_->stopPreview();
+        }
+        for (const int button : customStations_) {
+            screen_.setChecked(button, false);
+        }
+        customAsked_ = true;
+        return true;
+    }
     if (songs_.clicked(window)) {
         if (songs_.asked() == OptionsList::Asked::Play) {
             playSong();
@@ -440,6 +459,11 @@ void AudioOptionsPanel::playSong() {
     if (music_ == nullptr || row < 0 || row >= static_cast<int>(songList_.size()) || station_ >= static_cast<int>(stations_.size())) {
         return;
     }
+    turnMusicOn();
+    music_->previewSong(stations_[station_], songList_[row].id);
+}
+
+void AudioOptionsPanel::turnMusicOn() {
     constexpr std::size_t kMusic = 2;
     if (muted_[kMusic]) {
         muted_[kMusic] = false;
@@ -447,7 +471,6 @@ void AudioOptionsPanel::playSong() {
         changed_ = true;
         saveMute(static_cast<int>(kMusic));
     }
-    music_->previewSong(stations_[station_], songList_[row].id);
 }
 
 void AudioOptionsPanel::showPlaying() {
@@ -523,15 +546,24 @@ void AudioOptionsPanel::showStations() {
                                 {"colorfonthilited", "(204,214,255)"}, {"gutters", "(8,3,8,3)"}, {"align", "left"}},
                                {}};
         const int made = screen_.addWindows({button}, 0, 0, stationBox_);
-        std::string name = music_ != nullptr ? music_->musicTitle(stations_[i]) : std::string();
-        if (name.empty()) {
-            name = stations_[i];
-            name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
-        }
-        screen_.setText(made, name);
+        screen_.setText(made, stationTitle(music_, stations_[i]));
         stationButtons_.push_back(made);
     }
     placeStations();
+}
+
+std::string AudioOptionsPanel::stationTitle(ts2::audio::System* music, const std::string& station) {
+    std::string name = music != nullptr ? music->musicTitle(station) : std::string();
+    if (name.empty() && !station.empty()) {
+        name = station;
+        name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+    }
+    return name;
+}
+
+int AudioOptionsPanel::stationRows() const {
+    const int height = screen_.height(stationTemplate_);
+    return height > 0 ? std::max(1, screen_.height(stationBox_) / height) : 1;
 }
 
 void AudioOptionsPanel::placeStations() {
@@ -552,19 +584,23 @@ void AudioOptionsPanel::pickStation(int index) {
     showSongs();
 }
 
-void AudioOptionsPanel::showSongs() {
-    songList_.clear();
-    if (music_ != nullptr && station_ < static_cast<int>(stations_.size())) {
-        songList_ = music_->musicSongs(stations_[station_]);
-    }
-    // The game lists a station's songs by title, whatever order the station plays them in.
+// The game lists songs by title, not in the order they play.
+void AudioOptionsPanel::sortByTitle(std::vector<ts2::audio::MusicSong>& songs) {
     const auto lowered = [](const std::string& text) {
         std::string out = text;
         std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return out;
     };
-    std::stable_sort(songList_.begin(), songList_.end(),
+    std::stable_sort(songs.begin(), songs.end(),
                      [&](const ts2::audio::MusicSong& a, const ts2::audio::MusicSong& b) { return lowered(a.title) < lowered(b.title); });
+}
+
+void AudioOptionsPanel::showSongs() {
+    songList_.clear();
+    if (music_ != nullptr && station_ < static_cast<int>(stations_.size())) {
+        songList_ = music_->musicSongs(stations_[station_]);
+    }
+    sortByTitle(songList_);
     std::vector<std::string> titles;
     std::vector<bool> checks;
     for (const ts2::audio::MusicSong& song : songList_) {

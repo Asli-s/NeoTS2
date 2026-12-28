@@ -63,10 +63,14 @@ Output main(Input input) {
     output.skirtSun = ambient.w > 2.5 ? skirtSunLight(output.normal, world.xyz) : float3(input.position.xy, input.normal.z);
 #ifndef GL2
     output.skinWrap = float4(0, 0, 0, 0);
-    output.sunShare = sunShareLight(output.normal, world.xyz);
+    output.sunShare = float4(sunShareLight(output.normal, world.xyz), 0);
 #endif
     output.reflection = reflectedView(output.normal, world.xyz);
-    output.specular = cel.x > 0.5 ? celShadeLight(output.normal, world.xyz) : gameSpecular(output.normal, output.reflection, output.light.w);
+    const float4 shine = gameSpecular(output.normal, output.reflection, world.xyz, output.light.w);
+    output.specular = cel.x > 0.5 ? celShadeLight(output.normal, world.xyz) : shine.rgb;
+#ifndef GL2
+    output.sunShare.w = shine.w;
+#endif
     // Whether a pool wall faces the sun is decided at its points, so on a curved one the caustics fade out.
     if (cel.x < -0.5) {
         output.skirtSun = dot(output.normal, celLight.xyz) > 0.11 ? 1 : 0;

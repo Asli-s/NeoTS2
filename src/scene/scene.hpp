@@ -86,7 +86,8 @@ constexpr float kMirrorPictureGrey = 0.4f;
 // own ramps, and an outline drawn around it.
 struct CelShade {
     int ramp = -1;      // the colour ramp (csRampTexture), index into Scene::images
-    bool rampSmooth = false;  // the ramp is filtered between its texels (csShadeFilter and csColorFilter bilinear)
+    // Bilinear csShadeFilter, for where the ramp is drawn larger than it is, and csColorFilter, for smaller.
+    bool rampSmooth = false, rampSmoothFar = false;
     int edgeRamp = -1;  // the rim's ramp (csEdgeRampTexture), -1 for no rim (csAddEdge off)
     bool edgeInverted = true;  // the rim ramp's alpha keeps the colour instead of the ramp's (csEdgeRampTextureAlphaInvert)
     float edgeOffset = 0.3f;   // added to how much the surface faces the camera before the rim ramp
@@ -163,9 +164,10 @@ struct Material {
     std::optional<CelShade> cel;
     bool doubleSided = false;
     bool alphaReplicate = false;  // the texture's alpha stands in for its colour (stdMatBaseTextureAlphaReplicate)
-    // A texture of `tiles` frames side by side, shown one at a time, `tileSpeed` frames a second on
-    // the lot's clock (stdMatTextureCoordAnimMode tile). 0: the whole texture.
+    // `tiles` frames in each of `tileRows` rows, `tileSpeed` a second on the lot's clock
+    // (stdMatTextureCoordAnimMode tile). 0: the whole texture.
     int tiles = 0;
+    int tileRows = 1;
     float tileSpeed = 0;
     bool unlit = false;  // shown as its color and texture, without light
     // A neighborhood building's material (NeighborhoodBuildingMaterial) shows only by day or only at

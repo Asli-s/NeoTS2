@@ -3,6 +3,8 @@
 // A track's settings (the 0x0B9EB87E resource beside its hit list) and the sound tuning property
 // sets in Misc.package, as the mixer uses them.
 
+#include "audio/ambience.hpp"
+
 #include <array>
 #include <cstdint>
 #include <map>
@@ -36,6 +38,7 @@ constexpr std::uint32_t kHitListHigh = 0xFF99D2D5;   // its instance high, any w
 struct SampleKey {
     std::uint32_t instance = 0;
     std::uint32_t instanceHigh = 0;
+    bool operator==(const SampleKey&) const = default;
 };
 
 struct TrackSettings {
@@ -82,6 +85,7 @@ constexpr GroupLimits noGroupLimits() {
 // The sound manager's tuning (Misc.package property set 0xFF11CE39) and the listener's
 // (0xFFD94C49). Missing values keep the defaults below: no voice limit, no speed change.
 struct Tuning {
+    static constexpr float kNoLowpass = 65535;  // in Hz
     // Voices that may play at each performance level (0 low, 1 medium, 2 high), -1 for no limit.
     std::array<int, 3> maxSounds{-1, -1, -1};
     // The same per group, three levels for each group in group order.
@@ -92,10 +96,23 @@ struct Tuning {
     float secondaryListenerInfluence = 0;
     float rolloffAspectRatio = 1;  // the up axis's share of the distance drop
     float attenuationPositionsScalar = 0;
+    // The low-pass cutoff in Hz by the tiles a sound is past its minimum distance, for each listener. The lower one
+    // counts.
+    AmbienceCurve distanceLowpass;
+    AmbienceCurve secondDistanceLowpass;
+    // For a sound behind a storey, the cutoff in Hz.
+    float obstructedVolume = 1;
+    float obstructedLowpass = kNoLowpass;
     // Listener tuning, with the game's own defaults.
     float rolloff = 1.8f;
     float listenerMinHeight = 2;
     float listenerToCameraOffset = 0;
+    float listenerHeightScale = 0.25f;  // tiles up for each tile the camera zooms out
+    // Over how many steps a listener eases to its place, and by how many tiles at least.
+    struct Ease {
+        float steps, least;
+    };
+    Ease listenerEase{5, 0.01f}, secondListenerEase{10, 0.01f};
     float sfxDippingVolume = 0.5f;
     float voxDippingVolume = 0.5f;
     float musicDippingVolume = 0.1f;

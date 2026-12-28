@@ -273,6 +273,8 @@ void windowsKeepTheMouseAsInTheGame() {
     for (const auto& flag : {std::pair<std::string, std::string>{"winflag_enabled", "no"}, {"winflag_ignoremouse", "yes"}}) {
         const int through = rig.screen.addWindows({panel({flag})}, 0, 0);
         CHECK(rig.screen.buttonAt(10, 10) == button);
+        rig.screen.takeMouse(through);
+        CHECK((rig.screen.mouseWindow(10, 10) == through) == (flag.first == "winflag_ignoremouse"));
         rig.screen.remove(through);
     }
     // A container, and a generic window of the child-only class with winflag_mousetrans, take the

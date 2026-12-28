@@ -215,6 +215,9 @@ struct DataValue {
 // The data lists of a resource node (CRES), each a List value named after it.
 std::vector<DataValue> parseDataLists(std::span<const std::uint8_t> data);
 
+// The mesh groups (lower case) the "tsNoShadow" list keeps out of the shadow picture, such as a lamp's glow.
+std::vector<std::string> noShadowGroups(std::span<const std::uint8_t> geometryNode);
+
 // Material definition (TXMT, cMaterialDefinition): a type and name-value properties.
 struct Material {
     std::uint32_t version = 0;

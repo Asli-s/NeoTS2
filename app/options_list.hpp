@@ -26,6 +26,7 @@ public:
         // caption's width while picked, and 2 and 3 the play and stop buttons. A click on the caption
         // picks the row and one on the dot turns it on or off. The pointer shows the hovered bar.
         std::uint32_t scriptGroup = 0, scriptInstance = 0;
+        bool dots = true;
     };
 
     // `list` is the script's empty window. Its width and height are the rows' area.

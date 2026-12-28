@@ -369,9 +369,9 @@ struct TextureRef {
 };
 
 // How a texture is sampled: repeating, or clamped at its edges. Both filter with mip levels.
-// Point and Smooth are clamped and read only the full-size texture, as cel-shaded ramps are
-// (nearest texel or filtered between them).
-enum class SamplerKind : std::uint8_t { Repeat, Clamped, Point, Smooth };
+// The others are clamped and read only the full-size texture, as cel-shaded ramps are. SmoothNear filters
+// only where the texture is drawn larger than it is, SmoothFar only where it is smaller.
+enum class SamplerKind : std::uint8_t { Repeat, Clamped, Point, Smooth, SmoothNear, SmoothFar };
 
 struct SamplerBinding {
     TextureRef texture;

@@ -61,6 +61,39 @@ void dataListReadsFlagsAndTwoFloatVectors() {
     CHECK(uv != nullptr && uv->type == ts2::scenegraph::DataValue::Type::Vector2 && (uv->floats == std::vector<float>{0.5f, 2.0f}));
 }
 
+void geometryNodesNameTheGroupsWithoutShadow() {
+    std::vector<std::uint8_t> d;
+    auto u32 = [&d](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) d.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    };
+    auto str = [&d](const std::string& s) {
+        d.push_back(static_cast<std::uint8_t>(s.size()));
+        d.insert(d.end(), s.begin(), s.end());
+    };
+    u32(0);
+    u32(1);
+    u32(0x6A836D56);
+    str("cDataListExtension");
+    u32(0x6A836D56);
+    u32(1);
+    str("cExtension");
+    u32(0);
+    u32(3);
+    d.push_back(7);
+    str("TSNoShadow");
+    u32(3);
+    d.push_back(2);
+    str("Glow");
+    u32(1);
+    d.push_back(2);
+    str("base");
+    u32(0);
+    d.push_back(1);
+    str("shade");
+    d.push_back(1);
+    CHECK((ts2::scenegraph::noShadowGroups(d) == std::vector<std::string>{"glow"}));
+}
+
 // A shape part ends in a flag byte, a counted list of extra names and a number. Parts after one with
 // extra names still read right.
 void shapeSkipsPartExtraNames() {
@@ -1674,6 +1707,7 @@ std::vector<Test> modelAndImageTests() {
         {"scenegraph hashes and textures", scenegraphHashesAndTextures},
         {"Light resources are read", lightResourcesAreRead},
         {"data list reads flags and two-float vectors", dataListReadsFlagsAndTwoFloatVectors},
+        {"geometry nodes name the groups without shadow", geometryNodesNameTheGroupsWithoutShadow},
         {"shape skips part extra names", shapeSkipsPartExtraNames},
         {"shape before version 8 links its geometry", shapeBeforeVersion8LinksItsGeometry},
         {"Shapes are drawn at the detail asked for", shapesAreDrawnAtTheDetailAskedFor},

@@ -127,7 +127,15 @@ private:
     // The texture and sampler a plan's reference stands for.
     SDL_GPUTexture* textureFor(const TextureRef& ref) const;
     SDL_GPUSampler* samplerFor(SamplerKind kind) const {
-        return kind == SamplerKind::Clamped ? clampedSampler_ : kind == SamplerKind::Point ? shadowPoint_ : kind == SamplerKind::Smooth ? shadowSampler_ : sampler_;
+        switch (kind) {
+        case SamplerKind::Clamped: return clampedSampler_;
+        case SamplerKind::Point: return shadowPoint_;
+        case SamplerKind::Smooth: return shadowSampler_;
+        case SamplerKind::SmoothNear: return smoothNear_;
+        case SamplerKind::SmoothFar: return smoothFar_;
+        case SamplerKind::Repeat: break;
+        }
+        return sampler_;
     }
 
     // One vertex, one index and one skin buffer: the uploaded scene's meshes, then each batch of

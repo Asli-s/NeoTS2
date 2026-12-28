@@ -184,6 +184,7 @@ std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>&
             p.light.falloff = from.falloff;
             p.light.range = rangeOf(from.color, from.falloff, cutoff);
             p.light.softReach = lightsByType();
+            p.light.highlights = !spill;  // window and door light in a room has none
             p.strength = 0.25f * length(from.color);
             p.plane = spill;
             p.planePoint = portal.spillPoint;
@@ -325,7 +326,8 @@ std::vector<float> key(const ObjectLighting& set) {
     out.push_back(static_cast<float>(set.room));
     for (const auto& l : set.lights) {
         out.insert(out.end(), {l.point ? 1.0f : 0.0f, l.direction[0], l.direction[1], l.direction[2], l.color[0], l.color[1], l.color[2],
-                               l.position[0], l.position[1], l.position[2], l.falloff, l.range, l.spot ? 1.0f : 0.0f, l.coneInner, l.coneOuter});
+                               l.position[0], l.position[1], l.position[2], l.falloff, l.range, l.spot ? 1.0f : 0.0f, l.coneInner, l.coneOuter,
+                               l.highlights ? 1.0f : 0.0f});
     }
     return out;
 }

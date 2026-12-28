@@ -42,14 +42,17 @@ float distanceGain(float distance, float minDistance, float maxDistance, float r
     return 1 / ((distance / minDistance - 1) * rolloff + 1);
 }
 
-Listener cameraListener(const Vec3& eye, const Vec3& target, const Vec3& up, float minHeight, float toCameraOffset,
-                        float positionsScalar) {
+Vec3 listenerPlace(const Vec3& eye, const Vec3& target, float height, float toCameraOffset) {
+    const Vec3 forward = normalized(sub(target, eye), {0, 1, 0});
+    return {target[0] - forward[0] * toCameraOffset, target[1] - forward[1] * toCameraOffset, target[2] - forward[2] * toCameraOffset + height};
+}
+
+Listener cameraListener(const Vec3& eye, const Vec3& target, const Vec3& up, const Vec3& at, float positionsScalar) {
     Listener out;
     out.forward = normalized(sub(target, eye), {0, 1, 0});
     out.side = normalized(cross(out.forward, up), {1, 0, 0});
     out.up = cross(out.side, out.forward);
-    out.position = {target[0] - out.forward[0] * toCameraOffset, target[1] - out.forward[1] * toCameraOffset,
-                    target[2] - out.forward[2] * toCameraOffset + minHeight};
+    out.position = at;
     out.ears = {eye[0] + (out.position[0] - eye[0]) * positionsScalar, eye[1] + (out.position[1] - eye[1]) * positionsScalar,
                 eye[2] + (out.position[2] - eye[2]) * positionsScalar};
     return out;

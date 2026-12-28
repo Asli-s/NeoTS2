@@ -141,6 +141,7 @@ int ObjectMaterials::stationMaterial(const std::string& name, ts2::scene::Scene&
     m.unlit = true;
     m.takesTextureLight = false;
     m.tiles = 0;
+    m.tileRows = 1;
     m.tileSpeed = 0;
     std::vector<std::uint8_t> black(std::size_t{kStartSide} * kStartSide * 4, 0);
     for (std::size_t i = 3; i < black.size(); i += 4) {
@@ -228,7 +229,9 @@ int ObjectMaterials::withSnow(const std::string& name, int mesh, bool sheltered,
     }
     ts2::scene::Mesh both = scene.meshes[static_cast<std::size_t>(mesh)];
     const auto& layer = scene.meshes[static_cast<std::size_t>(snow)].primitives;
-    both.primitives.insert(both.primitives.end(), layer.begin(), layer.end());
+    if (!ts2::scene::addStillPrimitives(both, layer)) {
+        return snowed_[mesh] = mesh;
+    }
     scene.meshes.push_back(std::move(both));
     return snowed_[mesh] = static_cast<int>(scene.meshes.size() - 1);
 }

@@ -5,6 +5,7 @@
 #include "baby_name_dialog.hpp"
 #include "audio/system.hpp"
 #include "effect_sounds.hpp"
+#include "listeners.hpp"
 #include "lifetime_benefits_dialog.hpp"
 #include "aspiration_dialog.hpp"
 #include "picture_window.hpp"
@@ -45,6 +46,7 @@
 #include "sub_hood_chooser.hpp"
 #include "make_neighborhood.hpp"
 #include "gift_codes_dialog.hpp"
+#include "custom_stations_window.hpp"
 #include "send_to_college_dialog.hpp"
 #include "new_neighborhood_dialogs.hpp"
 #include "first_load.hpp"
@@ -734,6 +736,8 @@ private:
                lotUi_.businessPerks().isOpen() ||
                welcome_.isOpen() ||
                giftCodes_.isOpen() ||
+               customStations_.isOpen() ||
+               (recolour_.window.isOpen() && (recolour_.window.typing() || recolour_.naming.isOpen() || recolour_.ask.isOpen() || hoodMessage_.isOpen())) ||
                storyEditor_.isOpen() ||
                sendToCollege_.isOpen() ||
                storyAlbum_.isOpen() ||
@@ -1347,6 +1351,9 @@ private:
     // Where an object's sounds play from: a Sim's root_rot joint, else the object's own place at
     // its storey's floor height. None for an object not on the lot.
     std::optional<ts2::audio::Vec3> soundPlace(std::int16_t object) const;
+    std::optional<ts2::audio::Vec3> floorPlace(const ts2::sim::SimObject& object) const;
+    void updateListeners();
+    bool coveredFromView(std::int16_t object) const;
     // The press sound a UI button names (btnclicksnd). A button that names none is silent.
     void playPressSound(int window);
     // The sound a live-mode key plays: only the pause and speed keys make one.
@@ -1768,7 +1775,11 @@ private:
     // The puck buttons held at the last frame, and the turn loop playing (0 none).
     bool puckZoomIn_ = false, puckZoomOut_ = false;
     std::uint32_t puckTurnSound_ = 0;
+    std::map<int, std::uint32_t> heldSounds_;  // by window
     app::LotUi::Mode musicMode_ = app::LotUi::Mode::Live;  // the lot screen whose music plays
+    app::Listeners listeners_;
+    std::optional<const void*> listenersOf_;  // null for the neighborhood
+    std::uint64_t listenersMovedNs_ = 0;
     int width_, height_;  // the window's, which the scene is drawn and picked at
     // The UI is laid out in pixels of its own, uiScale_ window pixels each, so it fills a screen
     // uiWidth_ x uiHeight_ of them (see MenuOptions::uiScale).

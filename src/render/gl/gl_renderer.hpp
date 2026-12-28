@@ -77,7 +77,7 @@ private:
 
     // How a texture's texels are read: with its smaller levels, from the full size one only, or the
     // nearest texel of that one.
-    enum class Filter : std::uint8_t { Mips, FullSize, Nearest };
+    enum class Filter : std::uint8_t { Mips, FullSize, Nearest, SmoothNear, SmoothFar };
 
     // A texture object and how it is sampled right now. A GL 2 texture carries its sampler's state,
     // so the wrap mode is set when a draw needs another than the last one used.

@@ -23,7 +23,7 @@ struct Output {
     float3 skirtSun : TEXCOORD12;
 #ifndef GL2
     float4 skinWrap : TEXCOORD13;  // the vertex lights' extra light on skin (see skinWrapLight), w: how much (see skinShare)
-    float3 sunShare : TEXCOORD14;  // the sun's part of `light` (see sunShareLight)
+    float4 sunShare : TEXCOORD14;  // the sun's part of `light` (see sunShareLight), w: the lamps' share of `specular`
 #endif
 };
 
@@ -195,21 +195,27 @@ float3 celShadeLight(float3 normal, float3 world) {
 }
 
 // The standard material's specular at a vertex lit as the game lights objects (`lit` 1): each
-// directional light's colour times the reflected view against it to the material's power, where
-// the surface faces the light. Lamps add none. Times the material's specular scale.
-float3 gameSpecular(float3 normal, float3 reflection, float lit) {
+// light's colour times the reflected view against it to the material's power, times the material's
+// specular scale. A lamp's reach is multiplied in before the power, so its highlight fades faster than
+// its light. w is the share that comes from point and spot lights.
+float4 gameSpecular(float3 normal, float3 reflection, float3 world, float lit) {
     if (specular.w <= 0 || lit < 0.5 || lit > 1.5) {
-        return float3(0, 0, 0);
+        return float4(0, 0, 0, 0);
     }
     const float3 n = normalize(normal);
     float3 sum = 0;
+    float3 lamps = 0;
     [unroll] for (int i = 0; i < 8; ++i) {
-        const float3 l = lightDirections[i].xyz;
-        if (lightDirections[i].w <= 0 && dot(n, l) > 0.0001) {
-            sum += pow(max(0, dot(reflection, l)), specular.w) * lightColors[i].rgb;
+        float reach;
+        const float3 l = towardLight(i, world, reach);
+        if (dot(n, l) * reach > 0.0001) {
+            const float3 c = pow(max(0, dot(reflection, l) * reach), specular.w) * lightColors[i].w * lightColors[i].rgb;
+            sum += c;
+            lamps += lightDirections[i].w > 0 ? c : float3(0, 0, 0);
         }
     }
-    return sum * specular.rgb;
+    const float3 ones = float3(1, 1, 1);
+    return float4(sum * specular.rgb, dot(lamps, ones) / max(dot(sum, ones), 1e-6));
 }
 
 // As the game's vertex shader sets up per-pixel lights: each light's direction in the tangent

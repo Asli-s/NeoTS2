@@ -8,7 +8,7 @@ cbuffer Frame : register(b0, space1) {
     row_major float4x4 model;           // the instance's placement
     float4 ambient;                     // w: 1 when lit as the game lights objects
     float4 lightDirections[8];          // toward each light, w: a point light's range squared (0: directional)
-    float4 lightColors[8];
+    float4 lightColors[8];              // w: 1 when the light adds highlights
     float4 lightPositions[8];           // a point light's position, w: its falloff
     float4 lightCones[8];               // a spot light's cosine at the cone's edge and 1 / (inner - edge) cosines, z: 1 for a spot, w: see towardLight
     float4 thumbnail;                   // rgb: the material's diffuse (a lot skirt's colour scale), w: the thumbnail scale (0: not a thumbnail), on a lot skirt a bit for each sun light
@@ -18,6 +18,7 @@ cbuffer Frame : register(b0, space1) {
     float4 cel;                         // a cel-shaded material, x: 1 for its colour, 2 for its outline, y: the rim's offset or the outline's depth push, z: the rim's light damping, w: shininess
     float4 celLight;                    // xyz: toward its light in the world, w: the outline's width
     float4 celHalf;                     // xyz: the camera's right, forward and up added together, w: the material's depth offset
+    float4 swing;                       // x: scene::Swing's kind plus 1 (0: none), y: its angle, z: its reach
     uint jointBase;
     uint morphBase;
     uint2 padding;
@@ -104,10 +105,14 @@ Output main(Input input) {
     output.skirtSun = ownPlace;
 #ifndef GL2
     output.skinWrap = float4(skinWrapLight(output.normal, world.xyz), skinShare(input.lightUv.x));
-    output.sunShare = sunShareLight(output.normal, world.xyz);
+    output.sunShare = float4(sunShareLight(output.normal, world.xyz), 0);
 #endif
     output.reflection = reflectedView(output.normal, world.xyz);
-    output.specular = cel.x > 0.5 ? celShadeLight(output.normal, world.xyz) : gameSpecular(output.normal, output.reflection, output.light.w);
+    const float4 shine = gameSpecular(output.normal, output.reflection, world.xyz, output.light.w);
+    output.specular = cel.x > 0.5 ? celShadeLight(output.normal, world.xyz) : shine.rgb;
+#ifndef GL2
+    output.sunShare.w = shine.w;
+#endif
     output.lightUv = float2(0, 0);
     pixelLightVectors(output.normal, mul((float3x3)model, tangent), world.xyz, output);
     return output;

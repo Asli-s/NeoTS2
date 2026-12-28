@@ -168,8 +168,9 @@ void GlRenderer::bindTexture(unsigned unit, Texture& texture, GLint wrap, Filter
         }
         if (texture.filter != filter) {
             const bool nearest = filter == Filter::Nearest, mips = filter == Filter::Mips && texture.mips;
-            gl_.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, nearest ? GL_NEAREST : mips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
-            gl_.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, nearest ? GL_NEAREST : GL_LINEAR);
+            const bool sharpFar = nearest || filter == Filter::SmoothNear, sharpNear = nearest || filter == Filter::SmoothFar;
+            gl_.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, sharpFar ? GL_NEAREST : mips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+            gl_.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, sharpNear ? GL_NEAREST : GL_LINEAR);
             texture.filter = filter;
         }
     }
@@ -313,7 +314,11 @@ void GlRenderer::drawList(const FrameView& f, std::span<const Draw> list, int bl
         for (unsigned k = 0; k < u.samplers.size(); ++k) {
             const SamplerKind kind = u.samplers[k].sampler;
             bindTexture(k, textureFor(u.samplers[k].texture), kind == SamplerKind::Repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE,
-                        kind == SamplerKind::Point ? Filter::Nearest : kind == SamplerKind::Smooth ? Filter::FullSize : Filter::Mips);
+                        kind == SamplerKind::Point        ? Filter::Nearest
+                        : kind == SamplerKind::Smooth     ? Filter::FullSize
+                        : kind == SamplerKind::SmoothNear ? Filter::SmoothNear
+                        : kind == SamplerKind::SmoothFar  ? Filter::SmoothFar
+                                                          : Filter::Mips);
         }
         // A posed primitive's vertices are its own; the others start at theirs in the shared buffer. OpenGL 2
         // has no base vertex to draw with, so the attributes start there.

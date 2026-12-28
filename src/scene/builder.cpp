@@ -505,19 +505,16 @@ void readAlpha(const sg::Material& m, Material& out) {
     }
 }
 
-// A texture stepping through a row of frames. Only a single row is read. How the game steps
-// through more rows is not known yet.
 void readTileAnimation(const sg::Material& m, Material& out) {
     if (property(m, "stdMatTextureCoordAnimMode") != "tile" || out.image < 0) {
         return;
     }
     const auto tiles = parseFloats(property(m, "stdMatTextureCoordAnimNumTiles"));
     const auto speed = parseFloats(property(m, "stdMatTextureCoordTileAnimSpeed"));
-    constexpr float kMaxTiles = 64;  // more is a broken file
-    const bool wholeRow = tiles.size() >= 2 && tiles[1] == 1 && tiles[0] >= 2 && tiles[0] <= kMaxTiles && tiles[0] == std::floor(tiles[0]);
-    if (wholeRow && !speed.empty() && speed[0] > 0 && std::isfinite(speed[0])) {
-        out.tiles = static_cast<int>(tiles[0]);
-        out.tileSpeed = speed[0];
+    static constexpr float kMaxTiles = 64;
+    const auto counted = [](float n) { return n >= 1 && n <= kMaxTiles; };
+    if (tiles.size() < 2 || !counted(tiles[0]) || !counted(tiles[1])) {
+        return;
     }
 }
 
@@ -842,7 +839,8 @@ void SceneBuilder::readCelShade(const sg::Material& m, Material& out) {
     };
     CelShade cel;
     cel.ramp = image(text("csRampTexture", "64shade"));
-    cel.rampSmooth = text("csShadeFilter", "point") == "bilinear" && text("csColorFilter", "point") == "bilinear";
+    cel.rampSmooth = text("csShadeFilter", "point") == "bilinear";
+    cel.rampSmoothFar = text("csColorFilter", "point") == "bilinear";
     if (on("csAddEdge", true)) {
         cel.edgeRamp = image(text("csEdgeRampTexture", "blackwhite"));
         cel.edgeInverted = on("csEdgeRampTextureAlphaInvert", true);
@@ -2197,6 +2195,13 @@ std::optional<sg::Mesh> SceneBuilder::readShapeMesh(const sg::Shape& shape, std:
     } catch (const std::exception& ex) {
         assets_.warnings.push_back("mesh of " + name + ": " + ex.what());
     }
+    if (data) {
+        try {
+            data->noShadow = sg::noShadowGroups(*gmnd);
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("models: a geometry node's lists that can't be read are left out: ") + ex.what());
+        }
+    }
     return data;
 }
 
@@ -2228,20 +2233,12 @@ std::optional<Primitive> SceneBuilder::groupPrimitive(const ModelRequest& reques
     if (found < 0 && named == overrides.rend() && !request.hair) {
         return std::nullopt;
     }
-    // A "_null" material hides its group. The one exception is blended glass with some opacity (a
-    // greenhouse roof's faint panes), drawn as its material says.
-    if (lower(materialName).find("_null") != std::string::npos) {
-        const int m = material(materialName, request.hair);
-        const Material* glass = m >= 0 ? &scene_.materials[static_cast<std::size_t>(m)] : nullptr;
-        if (glass == nullptr || glass->alpha != AlphaMode::Blend || glass->color[3] <= 0) {
-            return std::nullopt;
-        }
-    }
     const auto& link = data.links[group.link];
     Primitive p;
     p.group = lowGroup;
     p.alphaSort = static_cast<std::int32_t>(group.opacity);
     p.groupIndex = static_cast<int>(&group - data.groups.data());
+    p.noShadow = std::find(data.noShadow.begin(), data.noShadow.end(), lowGroup) != data.noShadow.end();
     p.positions = sg::vertexFloats(data, link, sg::kPositions);
     const std::size_t vertices = p.positions.size() / 3;
     const auto highest = *std::max_element(group.indices.begin(), group.indices.end());

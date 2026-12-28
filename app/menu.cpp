@@ -1706,6 +1706,7 @@ void Game::tickPanels(std::uint64_t now) {
     }
     newNeighborhood_.tick(screen_, now / 1'000'000);
     updateGiftCodes(now / 1'000'000);
+    updateCustomStations(now / 1'000'000);
     updateStoryEditor(now / 1'000'000);
     updateSendToCollege(now / 1'000'000);
     if (clickedTile_ && now - tileClickedAt_ > kDoubleClickNs) {

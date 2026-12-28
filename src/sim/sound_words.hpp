@@ -22,8 +22,7 @@ struct SoundWords {
     bool onGround = false;
 };
 
-// Whether scripts have silenced this sound of an object or a Sim: all of them with bit 0x02 of object
-// data 0x22, only voices (names that start with "vox") with bit 0x10.
+// Object data 0x22: bit 0x02 silences all sounds, bit 0x10 voices. A Sim off the lot makes none.
 bool soundMuted(const SimObject& object, std::string_view sound);
 
 // The high-pass cutoff in Hz a stereo's music plays through, from entry 3 of its sound strings, written

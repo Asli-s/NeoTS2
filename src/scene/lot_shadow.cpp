@@ -114,6 +114,11 @@ Inputs around(const Inputs& in, int margin) {
     }
     out.roofs = in.roofs;
     out.roofShift = in.roofShift + static_cast<float>(margin);
+    out.awnings = in.awnings;
+    for (auto& awning : out.awnings) {
+        awning.x += margin;
+        awning.y += margin;
+    }
     out.walls = in.walls;
     for (auto& wall : out.walls) {
         wall.x0 += margin;
@@ -361,6 +366,19 @@ Grid heights(const Inputs& in, const std::array<float, 3>& sun) {
         }
     }
 
+    // An awning casts from 1 above its storey's floor, over all of its tile and whatever was there.
+    constexpr float kAwningHeight = 1;
+    for (const auto& awning : in.awnings) {
+        if (awning.x < 0 || awning.y < 0 || awning.x >= in.width || awning.y >= in.height) {
+            continue;
+        }
+        const float top = in.corner(awning.x, awning.y, awning.level) + kAwningHeight;
+        for (int r = 0; r < kSamplesPerTile; ++r) {
+            for (int c = 0; c < kSamplesPerTile; ++c) {
+                g.heights[at(awning.x * kSamplesPerTile + c, awning.y * kSamplesPerTile + r)] = top;
+            }
+        }
+    }
     return g;
 }
 

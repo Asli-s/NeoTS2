@@ -8,6 +8,7 @@
 #include "scene/object_shadow.hpp"
 #include "scene/object_shadow_picture.hpp"
 #include "scene/sim_shadows.hpp"
+#include "scene/storey_cover.hpp"
 #include "scene/family_picture_shadow.hpp"
 #include "scene/parallel.hpp"
 #include "scene/position_box.hpp"
@@ -280,6 +281,7 @@ void objectsGetTheWindowLightsOfTheirRoom() {
     // The directional first, then the spill: its reach, sqrt((|rgb| / 0.275 - 1) / 0.4) = 2.496.
     CHECK(lights.size() == 2 && !lights[0].point && lights[1].point && !lights[1].spot);
     if (lights.size() == 2) CHECK(std::abs(lights[1].range - 2.4963f) < 1e-3f && lights[1].position == window.lightPosition);
+    if (lights.size() == 2) CHECK(lights[0].highlights && !lights[1].highlights);
 
     // Turned toward the thing, the beam reaches it too. A thing behind the spill's plane gets neither.
     portals[0].lightAxis = {-0.848f, 0, 0.53f};
@@ -1578,6 +1580,15 @@ void lotSunShadowIsCastAsTheGame() {
         saved.type = 9;
         CHECK((RoundRoof::of(saved, 4, 3.5f)->withoutOverhang() == std::array<float, 4>{0, 0, 4, 3.5f}));
     }
+    {
+        lotshadow::Inputs shaded = in;
+        shaded.awnings = {{0, 1, 1}, {1, 3, 0}, {0, 4, 0}, {0, 0, -1}};
+        const auto top = lotshadow::heights(shaded, sun);
+        const auto sample = [&top](int c, int r) { return top.heights[static_cast<std::size_t>(r * 32 + c)]; };
+        CHECK(sample(8, 8) == 1.0f && sample(15, 15) == 1.0f && sample(7, 8) == 0.0f && sample(24, 0) == 4.0f && sample(31, 7) == 4.0f);
+        const auto moved = lotshadow::heights(lotshadow::around(shaded, 4), sun);
+        CHECK(moved.heights[static_cast<std::size_t>((32 + 8) * 96 + 32 + 8)] == 1.0f);
+    }
     // With ground around the lot the same shadow goes on past the lot's edge, and stays the same on the lot.
     const auto wide = lotshadow::build(lotshadow::around(in, 4), sun);
     CHECK(wide.width == 96 && wide.height == 96);
@@ -2397,6 +2408,8 @@ std::vector<Test> lightingTests() {
         {"Lot lighting state follows the clock as in the game", lotLightingStateFollowsTheClock},
         {"Light-map texels are written as the game writes them", lightMapTexelsAreWrittenAsTheGame},
         {"The lot's sun shadow is cast as the game casts it", lotSunShadowIsCastAsTheGame},
+        {"Floors hide the storeys below", floorsHideTheStoreysBelow},
+        {"Drawn walls and roofs are in the way", drawnWallsAndRoofsAreInTheWay},
         {"Wall light fades along and up the walls as the game's", wallLightFadesAlongAndUp},
         {"Room light matches the game", roomLightMatchesTheGame},
         {"Window light matches the game", windowLightMatchesTheGame},
