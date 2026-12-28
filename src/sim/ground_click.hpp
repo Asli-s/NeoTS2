@@ -1,8 +1,11 @@
 #pragma once
 
+#include "sim/placement_walls.hpp"
 #include "sim/world.hpp"
 
+#include <array>
 #include <cstdint>
+#include <span>
 
 namespace ts2::sim {
 
@@ -30,12 +33,15 @@ struct GroundPoint {
 // in a fixed order, each on the point as the earlier ones left it.
 GroundPoint clearOfWalls(const WallTiles& walls, GroundPoint point);
 
+// On the game's axes. The shorter of the two moves is made, and the longer one too when it is no longer
+// than the radius.
+std::array<float, 2> clearOfFootprints(std::span<const GameRect> footprints, std::array<float, 2> point, float radius);
+
 // (x, y) is an object's place in tiles. False off a beach lot.
 bool isBeachPoint(const World& world, double x, double y, int mask);
 
-// Makes the destination for `sim` at a clicked point and places it there, clear of walls: Swim Here
-// on pool water (see World::inPoolWater), Beach Go Here on the ground of a beach's sand or sea, else
-// Go Here. Null when there is no Sim to send or the point is off the lot.
+// The clicked point itself picks the destination, which then stands clear of objects, Sims and walls.
+// Null when there is no Sim to send, the point is off the lot or the destination may not stand there.
 SimObject* groundDestination(Vm& vm, World& world, const SimObject* sim, GroundPoint point);
 
 } // namespace ts2::sim

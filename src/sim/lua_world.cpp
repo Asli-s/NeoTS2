@@ -387,27 +387,11 @@ std::optional<int> tileArg(lua_State* L, int index) {
     return std::fabs(v) < kLimit ? std::optional(static_cast<int>(v)) : std::nullopt;
 }
 
-// Whether the ground at a corner of the lot's tiles lies below the water's height.
-bool cornerUnderWater(const World& world, int x, int y) {
-    const auto& b = world.tileBounds();
-    if (!b || x < b->minX || x > b->maxX + 1 || y < b->minY || y > b->maxY + 1 || !world.terrainHeight() || !world.waterHeight()) {
-        return false;
-    }
-    const auto ground = world.terrainHeight()(x, y), water = world.waterHeight()(x, y);
-    return ground && water && *ground < *water;
-}
-
 // How many of the four corners of the tile the x and y arguments name are under water.
 int wetCorners(lua_State* L) {
     const World* world = call(L).world;
     const auto x = tileArg(L, 1), y = tileArg(L, 2);
-    int wet = 0;
-    if (world != nullptr && x && y) {
-        for (const auto [dx, dy] : {std::pair{0, 0}, {0, 1}, {1, 0}, {1, 1}}) {
-            wet += cornerUnderWater(*world, *x + dx, *y + dy) ? 1 : 0;
-        }
-    }
-    return wet;
+    return world != nullptr && x && y ? world->wetCorners(*x, *y) : 0;
 }
 
 int pushHeight(lua_State* L, const World::TerrainHeight* heights, std::optional<int> x, std::optional<int> y) {

@@ -383,6 +383,8 @@ public:
         std::vector<ts2::sim::PieChoice> choices;
     };
     GroundMenu groundPieMenu(const std::array<float, 3>& scenePoint, int storey);
+    // Rugs, but not garden plots.
+    bool showsFloorMenu(std::uint32_t object);
     // Queues a choice of that menu for the selected Sim.
     void choose(std::uint32_t object, const ts2::sim::PieChoice& choice);
     // An interaction as the queue shows it, and what its icon pictures: picture `index` of the

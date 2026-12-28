@@ -1775,6 +1775,50 @@ void unplannedRoutesShowFeedback() {
     CHECK(quiet.last == Outcome::False && quiet.a->personData[0x3E] == 2 && quiet.a->personData[0xE0] == 0);
 }
 
+void walksRunTheirLeadInTreeBeforeTheEnd() {
+    struct Case {
+        std::uint8_t flags;
+        std::int16_t leadMs;
+        std::uint16_t tree;
+        int runs;
+    };
+    for (const Case c : {Case{0x10, 500, 0x1300, 1}, Case{0x10, 30000, 0x1300, 1}, Case{0x00, 500, 0x1300, 0}, Case{0x10, 500, 0, 0}}) {
+        BlockedWalk w;
+        w.b->x = 20 << 16;
+        Instruction go = primitiveCall(0x002D, T, F);
+        go.operands[2] = 1;
+        go.operands[4] = c.flags;
+        go.operands[9] = static_cast<std::uint8_t>(c.leadMs & 0xFF);
+        go.operands[10] = static_cast<std::uint8_t>(c.leadMs >> 8);
+        go.operands[11] = static_cast<std::uint8_t>(c.tree & 0xFF);
+        go.operands[12] = static_cast<std::uint8_t>(c.tree >> 8);
+        w.code.add(kObjectGroup, 0x1210, bhav({go}));
+        w.code.add(kObjectGroup, 0x1300, bhav({expr(owner::kMyPersonData, 0xF8, op::kAdd, owner::kLiteral, 1, 1, E),
+                                               expr(owner::kMyPersonData, 0xF9, op::kAssign, owner::kParam, 0, 2, E),
+                                               expr(owner::kMyPersonData, 0xFA, op::kAssign, owner::kStackObjectId, 0, 3, E),
+                                               expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 77, F, E)}, 1));
+        w.last = w.vm->run(*w.a, kObjectGroup, 0x1210).outcome;
+        w.a->thread.temps[0] = 5;
+        const float total = w.a->walking ? ts2::sim::walkMs(w.a->walking->plan) : 0.0f;
+        CHECK(total > 1000);
+        const double began = w.world.clockMs();
+        double ranAt = -1;
+        while (w.last == Outcome::Sleeping && w.world.clockMs() - began < 60000) {
+            w.tick();
+            if (ranAt < 0 && w.a->personData[0xF8] != 0) {
+                ranAt = w.world.clockMs() - began;
+            }
+        }
+        CHECK(w.last == Outcome::True && w.a->personData[0xF8] == c.runs && w.a->thread.temps[0] == 5);
+        if (c.runs == 0) {
+            continue;
+        }
+        CHECK(w.a->personData[0xF9] == 10000 && w.a->personData[0xFA] == w.chair->id);
+        const double due = std::max(0.0, static_cast<double>(total) - c.leadMs);
+        CHECK(ranAt >= due && ranAt < due + 101);
+    }
+}
+
 // An object in the way fails the route at once (15). The failure feedback tree may walk the Sim
 // again (the game's walks it to a door that blocked it). That route is nested in the failed one,
 // so its own failure shows no feedback.
@@ -1789,6 +1833,21 @@ void blockedRoutesShowFeedbackOnlyForTheOnlyRoute() {
     CHECK(!w.a->walking && !w.a->postRoute && w.a->personData[0xF0] == 0 && w.a->personData[0xE5] == 0);
 }
 
+void snapTellsWhatItsTileHasAgainstASim() {
+    for (const std::int16_t code : std::array<std::int16_t, 4>{0xA, 0xC, 0x12, 0x2F}) {
+        BlockedWalk w;
+        w.world.setSnapBlocker([&](const ts2::sim::SimObject&, float, float, std::int32_t, std::int16_t) {
+            return ts2::sim::World::SnapRefused{code, 0};
+        });
+        Instruction snap = primitiveCall(0x002E, T, F);
+        snap.operands[2] = 3;
+        snap.operands[4] = 0x02;
+        w.code.add(kObjectGroup, 0x1200, bhav({snap}));
+        CHECK(w.vm->run(*w.a, kObjectGroup, 0x1200).outcome == Outcome::False);
+        CHECK(w.a->x == 5 << 16 && w.a->y == 5 << 16 && w.a->data[0x34] == code + 2 && w.b->queue.empty());
+    }
+}
+
 // Snap tests a Sim at its spot: a Sim in the way fails it with 14. With byte 4 bit 0x02 that Sim is
 // asked to move instead: a Go Here destination with the 1-to-6-tile slot is made where it stands and
 // its "Move" is queued on it at my running interaction's priority (at least 1), and Snap fails with
@@ -1798,8 +1857,9 @@ void snapAsksASimInTheWayToMove() {
         BlockedWalk w;
         w.b->x = w.chair->x;
         w.b->y = w.chair->y;
-        w.world.setSnapBlocker([&](const ts2::sim::SimObject& sim, float x, float y, std::int32_t, std::int16_t) -> std::int16_t {
-            return &sim == w.a && std::hypot(w.b->x / 65536.0f - x, w.b->y / 65536.0f - y) < 0.283f ? w.b->id : std::int16_t{0};
+        w.world.setSnapBlocker([&](const ts2::sim::SimObject& sim, float x, float y, std::int32_t, std::int16_t) {
+            const bool blocked = &sim == w.a && std::hypot(w.b->x / 65536.0f - x, w.b->y / 65536.0f - y) < 0.283f;
+            return blocked ? ts2::sim::World::SnapRefused{0xC, w.b->id} : ts2::sim::World::SnapRefused{};
         });
         Instruction snap = primitiveCall(0x002E, T, F);
         snap.operands[2] = 3;
@@ -2006,6 +2066,8 @@ std::vector<Test> vmWalkingTests() {
         {"blocked routes ask by priority", blockedRoutesAskByPriority},
         {"blocked routes plan again when the blocker moved since planning", blockedRoutesPlanAgainWhenTheBlockerMovedSincePlanning},
         {"make-way slots and their cleanup", makeWaySlotsAndTheirCleanup},
+        {"walks run their lead-in tree before the end", walksRunTheirLeadInTreeBeforeTheEnd},
+        {"Snap tells what its tile has against a Sim", snapTellsWhatItsTileHasAgainstASim},
         {"Snap asks a Sim in the way to move", snapAsksASimInTheWayToMove},
         {"blocked routes step aside head-on", blockedRoutesStepAsideHeadOn},
         {"walks look ahead for other Sims", walksLookAheadForOtherSims},

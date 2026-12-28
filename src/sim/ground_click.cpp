@@ -5,6 +5,7 @@
 #include "sim/snap.hpp"
 #include "sim/vm.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace ts2::sim {
@@ -58,6 +59,31 @@ GroundPoint clearOfWalls(const WallTiles& walls, GroundPoint p) {
     return p;
 }
 
+std::array<float, 2> clearOfFootprints(std::span<const GameRect> footprints, std::array<float, 2> point, float radius) {
+    constexpr float kPast = 0.0001f, kLongest = 0.0002f;
+    const auto along = [radius](float low, float high, float at, float move) {
+        if ((low + high) * 0.5f >= at) {
+            return std::min(move, low - radius - kPast - at);
+        }
+        return at < high + radius ? std::max(move, high + radius + kPast - at) : move;
+    };
+    float dx = 0, dy = 0;
+    for (const GameRect& r : footprints) {
+        if (point[0] >= r.x0 - radius && point[0] <= r.x1 + radius && point[1] >= r.y0 - radius && point[1] <= r.y1 + radius) {
+            dx = along(r.x0, r.x1, point[0], dx);
+            dy = along(r.y0, r.y1, point[1], dy);
+        }
+    }
+    const bool xShorter = std::fabs(dx) < std::fabs(dy);
+    if (xShorter || std::fabs(dx) < radius + kLongest) {
+        point[0] += dx;
+    }
+    if (!xShorter || std::fabs(dy) < radius + kLongest) {
+        point[1] += dy;
+    }
+    return point;
+}
+
 bool isBeachPoint(const World& world, double x, double y, int mask) {
     if (!world.tileBounds()) {
         return false;
@@ -72,18 +98,33 @@ SimObject* groundDestination(Vm& vm, World& world, const SimObject* sim, GroundP
     if (sim == nullptr || !(point.x >= 0 && point.y >= 0 && point.x < 256 && point.y < 256)) {
         return nullptr;
     }
-    const GroundPoint at = clearOfWalls(world.walls(), point);
-    // Fishing water has a destination of its own that is not ported yet. The slope between a beach's
-    // sand and its sea, which Sims only cross through the beach's portals, gets the plain one.
+    GroundPoint at = point;
+    if (const auto& clear = world.clearSpot()) {
+        const auto spot = clear(*sim, point.x, point.y, point.level);
+        at.x = spot[0];
+        at.y = spot[1];
+    }
+    at = clearOfWalls(world.walls(), at);
+    // The slope between a beach's sand and its sea, which Sims only cross through the beach's portals,
+    // gets the plain one.
     constexpr int kGround = 1, kSea = 1, kSand = 4;
     std::uint32_t kind = destination::kGoHere;
     if (world.inPoolWater(point.level - 1, point.y, point.x)) {  // the platform grid runs along an object's y and x
         kind = destination::kSwimHere;
+    } else if (world.openWater(static_cast<int>(point.y), static_cast<int>(point.x))) {
+        kind = destination::kFishHere;
     } else if (point.level == kGround && (isBeachPoint(world, point.x, point.y, kSand) || isBeachPoint(world, point.x, point.y, kSea))) {
         kind = destination::kBeachGoHere;
     }
     SimObject* made = vm.create(kind);
+    if (made == nullptr && kind == destination::kFishHere) {
+        made = vm.create(destination::kGoHere);  // fishing came with Seasons
+    }
     if (made == nullptr) {
+        return nullptr;
+    }
+    if (const auto& fits = world.objectFits(); fits && !fits(*made, at.x, at.y, at.level, made->data[1])) {
+        vm.removeObject(*made);
         return nullptr;
     }
     SnapTarget target;

@@ -106,6 +106,9 @@ bool Execution::rayTrace(const bhav::Instruction& in, Frame& f) {
 //              slot, 3 a local. From a param, the number or a local, 1000 and up is global slot n - 1000
 //   byte 4     bit 0: no failure feedback tree. Bit 3: flag 0x8000, "allow different altitudes"
 //              (effect not known yet). These replace the slot's own flags 0x4000 and 0x8000.
+//              Bit 4: bytes 9-10 and 11-12 name a lead-in tree
+//   bytes 9-10   how long before the walk's end the lead-in tree runs, in milliseconds
+//   bytes 11-12  the lead-in tree, 0 for none (see runLeadIn)
 // Walks me to the stack object's slot, waiting a tick at a time, and is true, or false with no route
 // (person data 0x3E says why). My pre-route tree runs before and my post-route tree after (it seats
 // me). A blocked step stops me and routeBlocked decides what next.
@@ -584,6 +587,14 @@ std::optional<Execution::WalkStep> Execution::walkRouteStep(SimObject& sim, Walk
             }
         }
     }
+    if (leadInDue(walk, call, now)) {
+        walk.leadInRun = true;
+        runLeadIn(call);
+        // The tree may have started another walk in place of this one.
+        if (!sim.walking || &*sim.walking != &walk || !sim.walking->leadInRun) {
+            return WalkStep{WalkStep::Kind::Done, false};
+        }
+    }
     // The look-ahead for other Sims runs before the step (see sweepBlocker).
     if (!walk.arrived && !cutShort(walk)) {
         if (const std::int16_t ahead = sweepBlocker(sim, walk, now)) {
@@ -783,6 +794,33 @@ Execution::WalkStep Execution::goToRelativePosition(const bhav::Instruction& in,
     entry.optimalDistance = 1.0f;
     entry.facing = facing == -1 ? -3 : facing;
     return goToRoutingSlot(in, f, &entry);
+}
+
+// Only the route's last stretch has one, once each time I set off, and a step-aside has none.
+bool Execution::leadInDue(const Walking& walk, const SlotRouteCall& call, double now) const {
+    constexpr std::uint8_t kHasLeadIn = 0x10;
+    const auto& o = call.in.operands;
+    if (walk.leadInRun || call.relative != nullptr || (o[4] & kHasLeadIn) == 0 || (o[11] | o[12]) == 0 || walk.ahead || walk.aside != 0 ||
+        cutShort(walk) || !alongPlan(walk)) {
+        return false;
+    }
+    const auto leadMs = static_cast<std::int16_t>(o[9] | o[10] << 8);
+    return now - walk.startMs >= walkMs(walk.plan) - static_cast<float>(leadMs);
+}
+
+// The tree is told as an animation's event 10000 would be.
+void Execution::runLeadIn(const SlotRouteCall& call) {
+    constexpr std::int16_t kLeadInEvent = 10000;
+    const auto tree = static_cast<std::uint16_t>(call.in.operands[11] | call.in.operands[12] << 8);
+    const std::int16_t stackObject = call.f.stackObjectId;
+    const std::array<std::int16_t, 5> args{kLeadInEvent, stackObject, 0, 1, 0};
+    const auto temps = thread_.temps;
+    const RunResult r = runOnMe(call.f.codeOwner, tree, stackObject, args);
+    thread_.temps = temps;
+    // The walk goes on whatever the tree does. The shipped Walk to Work names one that isn't there.
+    if (r.outcome == Outcome::Unsupported) {
+        throw Stop{r.outcome, "lead-in tree: " + r.reason, r.detail};
+    }
 }
 
 // Moves me as far along the route as the walk's speed has carried me, facing the route's way.
@@ -1048,6 +1086,7 @@ static void doorsAlong(Walking& walk, float loopSpeed) {
 void Execution::planWalkFor(const SimObject& sim, Walking& walk) {
     walk.stopped = false;
     walk.stopsSoon = false;
+    walk.leadInRun = false;
     if (walk.pause) {
         walk.pause->stopAsked = false;
     }

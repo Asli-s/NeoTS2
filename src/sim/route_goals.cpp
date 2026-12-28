@@ -22,7 +22,9 @@ constexpr float kSimInTheWayCost = 30;
 constexpr float kNearWall = 0.4f, kAgainstWall = 0.3f;
 constexpr std::uint32_t kRandomScore = 1u << 13;
 constexpr std::uint32_t kNoOwnSpot = 1u << 18;
-constexpr std::uint32_t kNoWallSides = 1u << 19;
+constexpr std::uint32_t kNoWallSides = 1u << 19;  // a wall across the way is allowed too
+constexpr std::uint32_t kOverStageSides = 1u << 26;
+constexpr std::uint32_t kOtherRooms = 1u << 11, kOtherHeights = 1u << 15, kFallsToFloor = 1u << 24;
 constexpr std::uint32_t kAbsoluteDirections = 1u << 9;
 constexpr std::uint32_t kAnyDirection = 1u << 20;
 constexpr float kMaxDistance = 32, kMinStep = 0.0625f;
@@ -104,20 +106,33 @@ std::optional<float> straightTest(const SlotGoalWorld& world, int wallLevel, flo
         }
         return false;
     };
-    if (world.placing) {
-        return standing() ? std::optional<float>{0.0f} : std::nullopt;
-    }
-    const float nearest = world.throughWalls ? kNearWall : wallDistanceOnTile(*world.walls, wallLevel, toX, toY);
-    if (!world.throughWalls && (wallCrosses(*world.walls, wallLevel, fromX, fromY, toX, toY) || nearest < kAgainstWall)) {
+    const auto dropped = [&](bool GoalMisses::*why) -> std::optional<float> {
         if (misses != nullptr) {
-            misses->wall = true;
+            misses->*why = true;
         }
         return std::nullopt;
+    };
+    const bool otherRoom = (world.slotFlags & kOtherRooms) == 0 && world.otherRoom && world.otherRoom(wallLevel, toX, toY);
+    const float snow = world.openSnow && world.openSnow(wallLevel, toX, toY) ? kOpenSnowCost : 0.0f;
+    if (world.placing) {
+        return otherRoom ? dropped(&GoalMisses::wall) : standing() ? std::optional<float>{snow} : std::nullopt;
+    }
+    const auto crossing = crossingCost(world, wallLevel, fromX, fromY, toX, toY, owner);
+    if (!crossing) {
+        return dropped(&GoalMisses::wall);
+    }
+    float cost = *crossing + snow;
+    const float nearest = world.throughWalls ? kNearWall : wallDistanceOnTile(*world.walls, wallLevel, toX, toY);
+    if (nearest < kAgainstWall || otherRoom) {
+        return dropped(&GoalMisses::wall);
+    }
+    if ((world.slotFlags & kOtherHeights) == 0 && world.uneven && world.uneven(wallLevel, toX, toY)) {
+        return dropped(&GoalMisses::height);
     }
     if (!standing()) {
         return std::nullopt;
     }
-    float cost = nearest < kNearWall ? kNearWallCost : 0;
+    cost += nearest < kNearWall ? kNearWallCost : 0;
     if (!world.throughWalls && world.doorOnTile && world.doorOnTile(wallLevel, static_cast<int>(std::floor(toX)), static_cast<int>(std::floor(toY)))) {
         cost += kDoorCost;
     }
@@ -161,8 +176,8 @@ bool canStandAt(const RouteGrid& grid, float x, float y, std::uint32_t owner, co
 }
 
 std::int16_t noGoalReason(const GoalMisses& misses) {
-    constexpr std::int16_t kNoValidGoals = 6, kDestinationOccupied = 7, kWallInTheWay = 9;
-    return misses.object ? kDestinationOccupied : misses.wall ? kWallInTheWay : kNoValidGoals;
+    constexpr std::int16_t kNoValidGoals = 6, kDestinationOccupied = 7, kWallInTheWay = 9, kOtherHeight = 10;
+    return misses.object ? kDestinationOccupied : misses.wall ? kWallInTheWay : misses.height ? kOtherHeight : kNoValidGoals;
 }
 
 bool floorAt(const RouteGrid& grid, float x, float y) {
@@ -174,23 +189,42 @@ bool floorAt(const RouteGrid& grid, float x, float y) {
     return std::ranges::any_of(items, [&](int i) { return grid.items()[static_cast<std::size_t>(i)].makesFloor; });
 }
 
+SimSquare simSquare(const SimObject& sim, std::int16_t direction) {
+    constexpr std::size_t kSquarePersonData = 0x49;
+    SimSquare square;
+    square.direction = direction & 7;
+    if ((direction & 1) == 0) {
+        const auto nibbles = static_cast<std::uint16_t>(sim.personData[kSquarePersonData]);
+        for (int side = 0; side < 4; ++side) {
+            square.grow[static_cast<std::size_t>(side)] = static_cast<float>((nibbles >> (4 * side)) & 0xF) / 16;
+        }
+    }
+    return square;
+}
+
+std::vector<RouteRect> simFootprint(const SimSquare& square, float x, float y) {
+    constexpr float kSimHalfSize = 0.1f;
+    const auto& g = square.grow;
+    auto placed = placeFootprint({{-kSimHalfSize - g[3], -kSimHalfSize - g[0], kSimHalfSize + g[1], kSimHalfSize + g[2]}}, x, y, square.direction);
+    for (RouteRect& r : placed) {
+        r = {r.x0 - square.border, r.y0 - square.border, r.x1 + square.border, r.y1 + square.border};
+    }
+    return placed;
+}
+
 std::optional<std::uint32_t> objectInTheWayOfSim(const RouteGrid& grid, float x, float y, std::uint32_t owner,
-                                                 const RouteIntersects& intersects, GoalFit fit, const SimSquare& simSquare,
+                                                 const RouteIntersects& intersects, GoalFit fit, const SimSquare& square,
                                                  const std::function<bool(std::uint32_t owner)>& skip) {
-    constexpr float kSimHalfSize = 0.1f;   // a Sim's square, as the game places it at a goal
     constexpr float kClearance = 0.3f;     // how far a wide sweep's goal stays from objects
     constexpr float kSampleStep = 1.0f / 16;  // finer than the smallest leaf, so no leaf is missed
     if (!std::isfinite(x) || !std::isfinite(y)) {
         return std::nullopt;
     }
-    const auto& g = simSquare.grow;
-    const auto square = placeFootprint({{-kSimHalfSize - g[1], -kSimHalfSize - g[0], kSimHalfSize + g[3], kSimHalfSize + g[2]}}, x, y,
-                                       simSquare.direction);
-    if (square.empty()) {
+    const auto placed = simFootprint(square, x, y);
+    if (placed.empty()) {
         return std::nullopt;
     }
-    RouteRect sim = square.front();
-    sim = {sim.x0 - simSquare.border, sim.y0 - simSquare.border, sim.x1 + simSquare.border, sim.y1 + simSquare.border};
+    const RouteRect sim = placed.front();
     // Strict: footprints that only touch don't overlap.
     const auto overlaps = [&](const RouteRect& r) { return r.x0 < sim.x1 && r.x1 > sim.x0 && r.y0 < sim.y1 && r.y1 > sim.y0; };
     const auto near = [&](const RouteRect& r) {
@@ -400,6 +434,7 @@ std::vector<RouteGoal> boneSlotGoals(const SimObject& owner, const slot::Entry& 
             score += kOwnSpot;
         }
         RouteGoal goal{gx, gy, score};
+        goal.level = wallLevel;
         goal.token = static_cast<std::int16_t>(i);
         goals.push_back(goal);
     }
@@ -420,7 +455,9 @@ std::vector<RouteGoal> pointSlotGoal(const SimObject& owner, const slot::Entry& 
     if (!cost) {
         return {};
     }
-    return {RouteGoal{gx, gy, kBaseScore}};
+    RouteGoal goal{gx, gy, kBaseScore};
+    goal.level = owner.level - 1;
+    return {goal};
 }
 
 std::optional<int> slotGoalFacing(const SimObject& owner, const slot::Entry& slot, float x, float y) {
@@ -502,14 +539,27 @@ std::optional<Direction> sweepSpots(const Sweep& s, float cx, float cy, float st
 
 bool inWedge(const Sweep& s, const Direction& r, float cx, float cy, float x, float y, float slack);
 
+// With slot flags 11 and 24 a spot without floor falls to the first storey below with some.
+int floorBelow(const SlotGoalWorld& world, int level, float x, float y) {
+    constexpr std::uint32_t kFalls = kOtherRooms | kFallsToFloor;
+    if ((world.slotFlags & kFalls) != kFalls || !world.hasFloor || (world.inPool && world.inPool(level, x, y))) {
+        return level;
+    }
+    while (level > 0 && !world.hasFloor(level, x, y)) {
+        --level;
+    }
+    return level;
+}
+
 // The standing group: a goal at each swept spot where the straight test from the centre passes.
 // First the spot the Sim stands on, when it lies in a direction's wedge and the Sim isn't sitting in
 // something (unless the slot leaves out its own spot): tested and scored like a swept spot.
 void standingGoals(const SimObject& owner, const slot::Entry& slot, const SimObject& sim, const SlotGoalWorld& world, RouteRandom& random,
-                   Sweep& s, float cx, float cy, float standWeight, std::vector<RouteGoal>& goals) {
+                   Sweep& s, float cx, float cy, float standWeight, std::vector<RouteGoal>& goals, GoalMisses* misses) {
     const int wallLevel = owner.level - 1;
     struct Candidate {
         float x, y, cost, distance, sideways;
+        int level;
     };
     std::vector<Candidate> found;
     // A sweep wider than a quarter tile keeps its spots 0.3 tiles clear of objects.
@@ -522,10 +572,10 @@ void standingGoals(const SimObject& owner, const slot::Entry& slot, const SimObj
                 continue;
             }
             ++s.tried;
-            if (const auto cost = straightTest(world, wallLevel, cx, cy, x, y, owner.id, -1, true, fit)) {
+            if (const auto cost = straightTest(world, wallLevel, cx, cy, x, y, owner.id, -1, true, fit, misses)) {
                 float along = 0, across = 0;
                 inFrame(r.dir, cx, cy, x, y, along, across);
-                found.push_back({x, y, *cost, along, across});
+                found.push_back({x, y, *cost, along, across, wallLevel});
                 ++s.accepted;
             }
             break;
@@ -533,8 +583,9 @@ void standingGoals(const SimObject& owner, const slot::Entry& slot, const SimObj
     }
     const auto last = sweepSpots(s, cx, cy, s.step, 0, [&](float x, float y, float d, float sideways, const Direction&) {
         ++s.tried;
-        if (const auto cost = straightTest(world, wallLevel, cx, cy, x, y, owner.id, -1, true, fit)) {
-            found.push_back({x, y, *cost, d, sideways});
+        const int level = floorBelow(world, wallLevel, x, y);
+        if (const auto cost = straightTest(world, level, cx, cy, x, y, owner.id, -1, true, fit, misses)) {
+            found.push_back({x, y, *cost + (level != wallLevel ? kLowerStoreyCost : 0.0f), d, sideways, level});
             ++s.accepted;
         }
     });
@@ -549,7 +600,7 @@ void standingGoals(const SimObject& owner, const slot::Entry& slot, const SimObj
     for (const Candidate& c : found) {
         float score = kBaseScore - std::fabs(std::hypot(c.distance, c.sideways) - s.optimal) * s.weight * kDistanceWeight - c.cost;
         if (world.floorCost) {
-            const float floor = world.floorCost(wallLevel, c.x, c.y);
+            const float floor = world.floorCost(c.level, c.x, c.y);
             if (floor > 1 && std::isfinite(floor)) {
                 score -= (floor - 1) * kFloorCostWeight;
             }
@@ -572,7 +623,9 @@ void standingGoals(const SimObject& owner, const slot::Entry& slot, const SimObj
         if (last->unlisted) {
             score *= kUnlistedDirection;
         }
-        goals.push_back({c.x, c.y, score});
+        RouteGoal goal{c.x, c.y, score};
+        goal.level = c.level;
+        goals.push_back(goal);
     }
 }
 
@@ -601,7 +654,7 @@ bool inWedge(const Sweep& s, const Direction& r, float cx, float cy, float x, fl
 // The seat group: seats on the tiles of the spots swept around (cx, cy), a goal at each joint of a
 // seat's bone slot. The wedge and the finish measure from the slot's spot.
 void seatGoals(const SimObject& owner, const SimObject& sim, const SlotGoalWorld& world, RouteRandom& random, Sweep& s, float cx, float cy,
-               float spotX, float spotY, float seatWeight, float standWeight, std::vector<RouteGoal>& goals, bool* seatTaken) {
+               float spotX, float spotY, float seatWeight, float standWeight, std::vector<RouteGoal>& goals, bool* seatTaken, GoalMisses* misses) {
     constexpr std::size_t kHeldSlot = 0;
     constexpr int kSeatFlagsField = 0x52, kSeatDisabledField = 0x57, kForSaleField = 0x6A;
     constexpr std::int16_t kSeatOff = 0x04;
@@ -621,7 +674,7 @@ void seatGoals(const SimObject& owner, const SimObject& sim, const SlotGoalWorld
                 continue;
             }
             ++s.tried;
-            const auto cost = straightTest(world, wallLevel, sx, sy, gx, gy, o.id, o.id);
+            const auto cost = straightTest(world, wallLevel, sx, sy, gx, gy, o.id, o.id, true, GoalFit::Square, misses);
             if (!cost) {
                 continue;
             }
@@ -638,6 +691,7 @@ void seatGoals(const SimObject& owner, const SimObject& sim, const SlotGoalWorld
             }
             ++s.accepted;
             RouteGoal goal{gx, gy, score};
+            goal.level = wallLevel;
             goal.object = seatWeight > 0 && standWeight < seatWeight && seat.hasSit ? o.id : std::int16_t{0};
             goal.token = static_cast<std::int16_t>(i);
             goal.facing = spot->facing;
@@ -684,7 +738,7 @@ void seatGoals(const SimObject& owner, const SimObject& sim, const SlotGoalWorld
     std::size_t kept = first;
     for (std::size_t i = first; i < goals.size(); ++i) {
         RouteGoal goal = goals[i];
-        const auto cost = straightTest(world, wallLevel, spotX, spotY, goal.x, goal.y, seatOf[i - first], -1, false);
+        const auto cost = straightTest(world, wallLevel, spotX, spotY, goal.x, goal.y, seatOf[i - first], -1, false, GoalFit::Square, misses);
         if (!cost) {
             continue;
         }
@@ -727,7 +781,7 @@ std::vector<SeatStart> seatStarts(std::span<const Seat> parts, const SlotGoalWor
 }
 
 std::vector<RouteGoal> sweptSlotGoals(const SimObject& owner, const slot::Entry& slot, const SimObject& sim, const SlotGoalWorld& world,
-                                      RouteRandom& random, bool* seatTaken) {
+                                      RouteRandom& random, bool* seatTaken, GoalMisses* misses) {
     std::vector<RouteGoal> goals;
     const float bx = tiles(owner.x), by = tiles(owner.y);
     if (!(std::isfinite(bx) && std::isfinite(by)) || world.walls == nullptr) {
@@ -797,9 +851,9 @@ std::vector<RouteGoal> sweptSlotGoals(const SimObject& owner, const slot::Entry&
         if (seatGroup) {
             const auto spot = routingSlotTarget(owner, slot);
             const float spotX = spot ? tiles(spot->x) : bx, spotY = spot ? tiles(spot->y) : by;
-            seatGoals(owner, sim, world, random, s, cx, cy, spotX, spotY, seatWeight, standWeight, goals, seatTaken);
+            seatGoals(owner, sim, world, random, s, cx, cy, spotX, spotY, seatWeight, standWeight, goals, seatTaken, misses);
         } else {
-            standingGoals(owner, slot, sim, world, random, s, cx, cy, standWeight, goals);
+            standingGoals(owner, slot, sim, world, random, s, cx, cy, standWeight, goals, misses);
         }
         swept = swept || s.tried > triedBefore || goals.size() > before;
     }

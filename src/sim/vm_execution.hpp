@@ -1295,6 +1295,8 @@ public:
     WalkStep arriveOnRoute(SimObject& sim, Walking& walk, const Frame& f, std::size_t frame);
     WalkStep climbStair(SimObject& sim, Walking& walk);
     std::optional<WalkStep> doorPortal(const StairCrossing& door);
+    bool leadInDue(const Walking& walk, const SlotRouteCall& call, double now) const;
+    void runLeadIn(const SlotRouteCall& call);
     WalkStep goToRelativePosition(const bhav::Instruction& in, Frame& f);
     bool walkTo(SimObject& sim, Walking& walk, double now, std::int16_t& blocker);
     // A blocked walk's next move (vm_route_blocked.cpp): a step to return, or a plan again from where

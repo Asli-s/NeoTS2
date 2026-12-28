@@ -348,26 +348,27 @@ void Game::lotAction(app::LotUi::Action action) {
     }
 }
 
-// Opens the pie menu of floor, ground or pool water. A water point is on the pool's level. False
-// when nothing opens.
-bool Game::openGroundMenu(float x, float y) {
+// The pie menu of floor, ground or pool water. The click passes through everything else in front.
+app::LotLife::GroundMenu Game::groundMenu(float x, float y) {
     const auto ray = screenRay(orbit_.camera(), width_, height_, x, y);
     const auto& eye = orbit_.camera().eye;
-    const auto hit = lotPicker_.pick(lot_, lotVisible_, eye, ray, &lotPose_);
+    const auto hit = lotPicker_.pickAmong(lot_, lotVisible_, eye, ray, [](const ts2::scene::Instance& i) {
+        return i.object == 0 && i.underside == ts2::scene::Underside::None && (i.part == ts2::scene::Part::Floor || i.name == "terrain");
+    });
     if (!hit || !lotLife_) {
-        return false;
+        return {};
     }
     const auto& instance = lot_.instances[hit->instance];
     const bool water = instance.name == "pool water";
-    const bool floor = instance.part == ts2::scene::Part::Floor;
     const bool terrain = instance.name == "terrain";
-    if (instance.object != 0 || !(floor || terrain)) {
-        return false;
-    }
     constexpr int kPoolStorey = 0;
     const int storey = water ? kPoolStorey : terrain ? 1 : instance.level - lot_.groundLevel + 1;
     const std::array<float, 3> at{eye[0] + ray[0] * hit->distance, eye[1] + ray[1] * hit->distance, eye[2] + ray[2] * hit->distance};
-    auto ground = lotLife_->groundPieMenu(at, storey);
+    return lotLife_->groundPieMenu(at, storey);
+}
+
+bool Game::openGroundMenu(float x, float y) {
+    auto ground = groundMenu(x, y);
     if (ground.choices.empty()) {
         return false;
     }
@@ -1124,7 +1125,15 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
     }
     if (lotLife_ && hovered_ != 0 && leftDown && !screen_.over(ix, iy)) {
         const std::uint32_t part = lotLife_->partAt(hovered_, hoveredPoint_, lot_);
-        if (auto choices = lotLife_->pieMenu(part, mouseShift_); !choices.empty()) {
+        auto choices = lotLife_->pieMenu(part, mouseShift_);
+        if (lotUi_.liveMode() && lotLife_->showsFloorMenu(part)) {
+            auto ground = groundMenu(x, y);
+            for (auto& choice : ground.choices) {
+                choice.object = ground.object;
+                choices.push_back(std::move(choice));
+            }
+        }
+        if (!choices.empty()) {
             pieObject_ = part;
             pieMenu_.open(std::move(choices), ix, iy, uiWidth_, uiHeight_);
             showPieCursor();

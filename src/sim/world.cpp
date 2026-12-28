@@ -723,6 +723,38 @@ bool World::inPoolWater(int level, double x, double y) const {
     return true;
 }
 
+int World::wetCorners(int x, int y) const {
+    if (!tileBounds() || !terrainHeight() || !waterHeight()) {
+        return 0;
+    }
+    const auto& b = *tileBounds();
+    int wet = 0;
+    for (const auto& [cx, cy] : {std::pair{x, y}, {x, y + 1}, {x + 1, y}, {x + 1, y + 1}}) {
+        if (cx < b.minX || cx > b.maxX + 1 || cy < b.minY || cy > b.maxY + 1) {
+            continue;
+        }
+        const auto ground = terrainHeight()(cx, cy), water = waterHeight()(cx, cy);
+        wet += ground && water && *ground < *water ? 1 : 0;
+    }
+    return wet;
+}
+
+bool World::openWater(int x, int y) const {
+    constexpr int kHighestStorey = 127;  // a broken lot's bounds may name any level
+    if (wetCorners(x, y) != 4) {
+        return false;
+    }
+    for (int level = 0; platformRegion() && level <= std::min<int>(tileBounds()->maxLevel, kHighestStorey); ++level) {
+        for (int quarter = 0; quarter < 4; ++quarter) {
+            const auto region = platformRegion()(level, x, y, quarter);
+            if (region && *region >= 0 && *region != kPoolPlatformRegion && *region != kOtherPoolPlatformRegion) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool World::neighborsAreFriends(std::int16_t a, std::int16_t b) const {
     return content::neighborsAreFriends(a, b, [this](std::int16_t from, std::int16_t to, std::size_t index) {
         return std::int32_t{neighborRelationshipValue(from, to, index)};

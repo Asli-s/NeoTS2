@@ -997,6 +997,10 @@ public:
     // in a pool's region, and within 1.85 tiles of the inner corner of the first rounded corner whose 2
     // by 2 tiles hold it, if any. Level and point as for standingLift.
     bool inPoolWater(int level, double x, double y) const;
+    // Under a pond's water. A beach lot's sea and pools don't count. x and y as for standingLift.
+    int wetCorners(int x, int y) const;
+    // With no deck, foundation or stage over it. A click there makes the Fish Here destination.
+    bool openWater(int x, int y) const;
     void setRoundedPoolCorners(std::vector<RoundedPoolCorner> corners) { roundedPoolCorners_ = std::move(corners); }
 
     // The lot's neighbor id remap table (Generic Sims Call 0x30): the neighbor id each id maps to.
@@ -3263,6 +3267,10 @@ public:
     using ObjectFits = std::function<bool(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction)>;
     void setObjectFits(ObjectFits f) { objectFits_ = std::move(f); }
     const ObjectFits& objectFits() const { return objectFits_; }
+    // 0.4 tiles clear of the objects and Sims round it.
+    using ClearSpot = std::function<std::array<float, 2>(const SimObject& sim, float x, float y, std::int32_t level)>;
+    void setClearSpot(ClearSpot f) { clearSpot_ = std::move(f); }
+    const ClearSpot& clearSpot() const { return clearSpot_; }
     // Whether another object or a Sim stands in the way of `placed` at (x, y) in tiles on `level` facing
     // `direction`, by the part of the placement test that compares it with what is round it. Objects
     // must stay `border` tiles clear of it. Set by the simulation. Without it nothing is ever in the way.
@@ -3318,10 +3326,12 @@ public:
     using StepBlocker = std::function<std::int16_t(const SimObject& sim, float x, float y, std::int32_t level)>;
     void setStepBlocker(StepBlocker f) { stepBlocker_ = std::move(f); }
     const StepBlocker& stepBlocker() const { return stepBlocker_; }
-    // The id of the first Sim or object in the way of Snap moving `sim` to (x, y) in tiles on `level`
-    // facing `direction`, 0 when the spot is free. Set by the simulation. Without it Snap moves a Sim
-    // anywhere on the lot.
-    using SnapBlocker = std::function<std::int16_t(const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction)>;
+    // The placement code, 0 for a free spot. With 0xC `blocker` is what is in the way, 0 for an awning's post.
+    struct SnapRefused {
+        std::int16_t code = 0;
+        std::int16_t blocker = 0;
+    };
+    using SnapBlocker = std::function<SnapRefused(const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction)>;
     void setSnapBlocker(SnapBlocker f) { snapBlocker_ = std::move(f); }
     const SnapBlocker& snapBlocker() const { return snapBlocker_; }
     const AnimationTurns& animationTurns() const { return animationTurns_; }
@@ -3744,6 +3754,7 @@ private:
     SlotRouter slotRouter_;
     PlacementSpots placementSpots_;
     ObjectFits objectFits_;
+    ClearSpot clearSpot_;
     RoofOver roofOver_;
     ObjectFootprint objectFootprint_;
     ProgressWindows progressWindows_;

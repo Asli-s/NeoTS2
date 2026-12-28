@@ -1393,6 +1393,46 @@ void groundClicksStayClearOfWalls() {
     CHECK(off.x == -1.0f && off.y == 5.2f);
 }
 
+void clicksMoveOutOfFootprints() {
+    using namespace ts2::sim;
+    constexpr float r = 0.4f;
+    const auto near = [](const std::array<float, 2>& a, float x, float y) { return std::fabs(a[0] - x) < 1e-5f && std::fabs(a[1] - y) < 1e-5f; };
+    const std::vector<GameRect> counter{{2, 2, 3, 3}};
+    CHECK(near(clearOfFootprints(counter, {2.1f, 2.5f}, r), 1.5999f, 2.5f));
+    CHECK(near(clearOfFootprints(counter, {2.9f, 2.4f}, r), 3.4001f, 2.4f));
+    CHECK(near(clearOfFootprints(counter, {1.8f, 1.7f}, r), 1.5999f, 1.5999f));
+    CHECK(near(clearOfFootprints(counter, {2.2f, 1.7f}, r), 2.2f, 1.5999f));
+    CHECK(near(clearOfFootprints(counter, {1.5f, 2.5f}, r), 1.5f, 2.5f));
+    CHECK(near(clearOfFootprints({}, {1.5f, 2.5f}, r), 1.5f, 2.5f));
+    const std::vector<GameRect> pair{{2, 2, 3, 3}, {2, 3, 3, 4}};
+    CHECK(near(clearOfFootprints(pair, {2.1f, 2.95f}, r), 2.1f, 2.5999f));
+}
+
+void groundClicksAreClearedAndTested() {
+    using namespace ts2::sim;
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(destination::kGoHere));
+    World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType));
+    world.setClearSpot([](const SimObject&, float x, float y, std::int32_t) { return std::array{x + 0.25f, y}; });
+    bool fits = true;
+    world.setObjectFits([&](const SimObject& placed, float x, float y, std::int32_t level, std::int16_t) {
+        CHECK(placed.definition.guid() == destination::kGoHere && x == 5.5f && y == 6.5f && level == 1);
+        return fits;
+    });
+    Vm vm(code, {}, &world);
+    const SimObject* made = groundDestination(vm, world, &sim, {5.25f, 6.5f, 1});
+    CHECK(made != nullptr && made->x == (5 << 16) + 0x8000 && made->y == (6 << 16) + 0x8000);
+    fits = false;
+    CHECK(groundDestination(vm, world, &sim, {5.25f, 6.5f, 1}) == nullptr);
+    int left = 0;
+    world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
+        left += !o.removed && o.definition.guid() == destination::kGoHere ? 1 : 0;
+        return false;
+    });
+    CHECK(left == 1);
+}
+
 // Beach at the far x end: 8 tiles of sea, 4 of slope, 8 of sand.
 void beachPointsFollowTheBands() {
     using namespace ts2::sim;
@@ -1700,6 +1740,94 @@ void pointGoalMissesGiveTheReason() {
     world.hasFloor = [](int, float, float) { return false; };
     misses = {};
     CHECK(pointSlotGoal(owner, point, world, &misses).empty() && !misses.object && !misses.wall && noGoalReason(misses) == 6);
+}
+
+void slotFlagsAllowWallsRoomsAndHeights() {
+    using namespace ts2::sim;
+    constexpr std::uint32_t kOtherRooms = 1u << 11, kOtherHeights = 1u << 15, kPastWalls = 1u << 19;
+    ts2::slot::Entry slot;
+    slot.type = ts2::slot::kRoutingSlot;
+    slot.routingFlags = 0x01;
+    slot.routingInts = {1, 0, 0};
+    SimObject owner, sim;
+    owner.x = owner.y = 360448;  // 5.5
+    owner.level = 2;
+    sim.x = sim.y = 0;
+    WallTiles walls;
+    SlotGoalWorld world;
+    world.walls = &walls;
+    const auto run = [&](std::uint32_t flags, GoalMisses& misses) {
+        world.slotFlags = flags;
+        slot.routingFlags = 0x01 | flags;
+        RouteRandom random(1);
+        misses = {};
+        return sweptSlotGoals(owner, slot, sim, world, random, nullptr, &misses);
+    };
+    GoalMisses misses;
+    const auto open = run(0, misses);
+    CHECK(open.size() == 1 && open[0].level == 1 && open[0].y == 4.5f);
+    const float score = open.empty() ? 0.0f : open[0].score;
+
+    world.otherRoom = [](int level, float, float y) { return level == 1 && y < 5; };
+    CHECK(run(0, misses).empty() && misses.wall && noGoalReason(misses) == 9);
+    CHECK(run(kOtherRooms, misses).size() == 1 && !misses.wall);
+    world.placing = true;
+    CHECK(run(0, misses).empty());
+    world.placing = false;
+    world.otherRoom = nullptr;
+
+    world.uneven = [](int, float, float) { return true; };
+    CHECK(run(0, misses).empty() && misses.height && !misses.wall && noGoalReason(misses) == 10);
+    CHECK(run(kOtherHeights, misses).size() == 1);
+    world.placing = true;
+    CHECK(run(0, misses).size() == 1);
+    world.placing = false;
+    world.uneven = nullptr;
+
+    walls.add(1, 5, 5, 6, 5);
+    CHECK(run(0, misses).empty() && noGoalReason(misses) == 9);
+    const auto past = run(kPastWalls, misses);
+    CHECK(past.size() == 1 && std::fabs(past[0].score - (score - 10)) < 1e-3f);
+    world.throughWalls = true;
+    const auto ghost = run(0, misses);
+    CHECK(ghost.size() == 1 && std::fabs(ghost[0].score - (score - 10 - 25)) < 1e-3f);
+    CHECK((noGoalReason({true, true, true}) == 7 && noGoalReason({false, true, true}) == 9));
+}
+
+void spotsWithoutFloorFallAStorey() {
+    using namespace ts2::sim;
+    constexpr std::uint32_t kFalls = 1u << 11 | 1u << 24;
+    ts2::slot::Entry slot;
+    slot.type = ts2::slot::kRoutingSlot;
+    slot.routingFlags = 0x01;
+    slot.routingInts = {1, 0, 0};
+    SimObject owner, sim;
+    owner.x = owner.y = 360448;  // 5.5
+    owner.level = 3;
+    sim.x = sim.y = 0;
+    WallTiles walls;
+    SlotGoalWorld world;
+    world.walls = &walls;
+    int lowestFloored = 1;
+    world.hasFloor = [&](int level, float, float y) { return y > 5 || level <= lowestFloored; };
+    world.canStand = [&](int level, float x, float y, std::int16_t, GoalFit) { return world.hasFloor(level, x, y); };
+    const auto run = [&](std::uint32_t flags) {
+        world.slotFlags = flags;
+        RouteRandom random(1);
+        return sweptSlotGoals(owner, slot, sim, world, random);
+    };
+    CHECK(run(0).empty() && run(1u << 24).empty());
+    const auto fallen = run(kFalls);
+    CHECK(fallen.size() == 1 && fallen[0].level == 1);
+    lowestFloored = -1;
+    CHECK(run(kFalls).empty());
+    lowestFloored = 2;
+    const auto level = run(kFalls);
+    CHECK(level.size() == 1 && level[0].level == 2);
+    CHECK(!fallen.empty() && !level.empty() && std::fabs(level[0].score - fallen[0].score - 10) < 1e-3f);
+    lowestFloored = 1;
+    world.inPool = [](int, float, float) { return true; };
+    CHECK(run(kFalls).empty());
 }
 
 // Update Footprint (generic call 0x21) marks the stack object's footprint as changed. New objects
@@ -2578,6 +2706,8 @@ std::vector<Test> routePlanningTests() {
         {"route search goes through doors", routeSearchGoesThroughDoors},
         {"bone slot goals follow the joints", boneSlotGoalsFollowTheJoints},
         {"ground clicks stay clear of walls", groundClicksStayClearOfWalls},
+        {"clicks move out of footprints", clicksMoveOutOfFootprints},
+        {"ground clicks are cleared and tested", groundClicksAreClearedAndTested},
         {"beach points follow the bands", beachPointsFollowTheBands},
         {"drawn height is taken when placed", drawnHeightIsTakenWhenPlaced},
         {"idle spot ignores Sims on their way", idleSpotIgnoresSimsOnTheirWay},
@@ -2586,6 +2716,8 @@ std::vector<Test> routePlanningTests() {
         {"slot goals measure from the container's slot", slotGoalsMeasureFromTheContainersSlot},
         {"placement goals skip walls", placementGoalsSkipWalls},
         {"point goal misses give the reason", pointGoalMissesGiveTheReason},
+        {"slot flags allow walls, rooms and heights", slotFlagsAllowWallsRoomsAndHeights},
+        {"spots without floor fall a storey", spotsWithoutFloorFallAStorey},
         {"update footprint marks the stack object", updateFootprintMarksTheStackObject},
         {"update footprint marks every multi-tile part", updateFootprintMarksEveryMultiTilePart},
         {"snap puts me at a routing slot", snapPutsMeAtARoutingSlot},

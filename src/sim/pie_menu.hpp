@@ -40,6 +40,7 @@ struct PieChoice {
     // menu script names (kIcon0, kIcon1...).
     std::uint16_t iconFlags = 0;
     std::optional<JoinedInteraction> joined;  // set on a join line
+    std::uint32_t object = 0;  // 0 for the one clicked
 };
 
 struct PieMenuOptions {

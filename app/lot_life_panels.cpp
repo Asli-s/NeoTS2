@@ -121,8 +121,16 @@ LotLife::GroundMenu LotLife::groundPieMenu(const std::array<float, 3>& scenePoin
     return {static_cast<std::uint32_t>(made->id), ts2::sim::pieMenu(sim_->vm(), sim_->code(), *sim_->world().find(selected()), *made).choices};
 }
 
+bool LotLife::showsFloorMenu(std::uint32_t object) {
+    constexpr int kRugType = 0x13;
+    constexpr std::size_t kCategoryData = 0x3B;
+    constexpr std::int16_t kGardenPlot = 0xA7;
+    const auto* found = lotObject(object);
+    return found != nullptr && found->definition.field(ts2::objd::field::kType) == kRugType && found->data[kCategoryData] != kGardenPlot;
+}
+
 void LotLife::choose(std::uint32_t object, const ts2::sim::PieChoice& choice) {
-    auto* found = choice.joined ? sim_->world().find(choice.joined->object) : lotObject(object);
+    auto* found = choice.joined ? sim_->world().find(choice.joined->object) : lotObject(choice.object != 0 ? choice.object : object);
     auto* actor = sim_->world().find(choice.joined ? choice.joined->sim : selected());
     if (found == nullptr || actor == nullptr) {
         return;

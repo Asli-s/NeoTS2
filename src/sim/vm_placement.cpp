@@ -393,21 +393,20 @@ std::optional<std::int16_t> Execution::containerSlotTestRefusal(SimObject& conta
     return container.thread.temps[0];
 }
 
-// Snap's placement test for me, a Sim, at `target` (see LotSimulation::snapBlocker). True when
-// something is in the way, my data 0x34 then 14, or 1 when it was a Sim and `ask` asked it to move,
-// with my running interaction's priority (at least 1).
+// My data 0x34 is then the code plus 2, or 1 when a Sim in the way was asked to move.
 bool Execution::snapBlocked(SimObject& self, const SnapTarget& target, bool ask) {
-    constexpr std::int16_t kInTheWayResult = 0x0C + 2, kAskedResult = 1;
+    constexpr std::int16_t kAskedResult = 1;
     const auto& blocker = world().snapBlocker();
     const std::int16_t facing = target.facing.value_or(self.data[kDirectionField]);
-    const std::int16_t id = blocker ? blocker(self, target.x / 65536.0f, target.y / 65536.0f, target.level, facing) : 0;
-    SimObject* other = id != 0 ? world().find(id) : nullptr;
-    if (other == nullptr) {
+    const World::SnapRefused refused =
+        blocker ? blocker(self, target.x / 65536.0f, target.y / 65536.0f, target.level, facing) : World::SnapRefused{};
+    if (refused.code == 0) {
         return false;
     }
-    self.data[kPrimitiveResultField] = kInTheWayResult;
+    self.data[kPrimitiveResultField] = static_cast<std::int16_t>(refused.code + 2);
+    SimObject* other = refused.blocker != 0 ? world().find(refused.blocker) : nullptr;
     const std::int16_t priority = std::max<std::int16_t>(self.running ? self.running->priority : 0, 1);
-    if (ask && other->isPerson() && moveAwayFromHere(*other, self, priority)) {
+    if (ask && other != nullptr && other->isPerson() && moveAwayFromHere(*other, self, priority)) {
         self.data[kPrimitiveResultField] = kAskedResult;
     }
     return true;

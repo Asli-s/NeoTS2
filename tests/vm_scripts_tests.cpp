@@ -1797,6 +1797,7 @@ void groundChecksReadWaterPoolsAndDecks() {
         if (level == 1 && y == 4 && (x == 4 || (x == 5 && quarter == 0))) return 1;
         if (level == 1 && y == 4 && x == 6) return 3;
         if (level == -1 && x == 7 && y == 7) return 3;
+        if (level == 2 && x == 1 && y == 1 && quarter == 3) return 2;
         return -1;
     });
     auto& object = world.create(kObjectGroup, typed(kFridgeGuid));
@@ -1804,6 +1805,7 @@ void groundChecksReadWaterPoolsAndDecks() {
     CHECK(vm.run(object, 0x1000).outcome == Outcome::True);
     const auto& t = object.thread.temps;
     CHECK(t[0] == 0b001011 && t[1] == 0b0001 && t[2] == 0b01 && t[3] == 0b0011 && t[4] == 32 && t[5] == 990);
+    CHECK(world.openWater(2, 5) && !world.openWater(3, 5) && !world.openWater(1, 1) && !world.openWater(-1, 5));
 }
 
 // nWorld.GetTileOnSideOfWall and GetOrientationAwayFromWallSide: the tile beside a room wall and the

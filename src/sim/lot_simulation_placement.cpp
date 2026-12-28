@@ -1,7 +1,11 @@
 // The game's placement test for a whole object: which rules a spot breaks and the one its message names.
 #include "sim/lot_simulation.hpp"
 
+#include "scene/pool_water.hpp"
+#include "sim/ground_click.hpp"
+#include "sim/object_footprint.hpp"
 #include "sim/placement_errors.hpp"
+#include "sim/route_goals.hpp"
 #include "sim/snap.hpp"
 #include "sim/snow_depth.hpp"
 
@@ -23,7 +27,8 @@ constexpr std::size_t kHeightsField = 4, kFlagsField = 8, kWallFlagsField = 0x0D
                       kCategoryField = 0x3B, kFlags3Field = 0x52, kFloorStandInField = 0x62;
 constexpr std::uint16_t kOnFenceTop = 0x2000;
 constexpr int kDoorType = 8, kWindowType = 9;
-constexpr std::int16_t kOutOfBounds = 2, kNotCentred = 4, kInTheWay = 0xC, kStage = 0x9A;
+constexpr std::int16_t kOutOfBounds = 2, kNotCentred = 4, kInTheWay = 0xC, kNotThisSpot = 0x19, kStage = 0x9A;
+constexpr std::int16_t kOnTheFloor = 0x01;  // object data 4
 
 // How close a footprint may come to an awning's post, in tiles.
 constexpr float kAwningPostRadius = 0.02f;
@@ -53,16 +58,16 @@ const SimObject* LotSimulation::objectOnPost(std::int32_t x, std::int32_t y, std
     });
 }
 
-// Each rule's code: the ground rules give theirs, a door or window off its tile's centre 4, a low roof
-// 0x2F, a wall 8, a spot outdoors for an object that must be inside 0xB and the other way round 0xA, an
-// object or an awning's post in the way 0xC, a spot the object may not stand on 0x19.
-void LotSimulation::oneTileErrors(PlacementErrors& errors, const SimObject& placed, const ObjectType& type, float x, float y,
-                                  std::int32_t level, std::int16_t direction, bool fencesAllowed) {
-    constexpr std::int16_t kCeilingTooLow = 0x2F, kWall = 8, kNotThisSpot = 0x19, kOutside = 0xA, kInside = 0xB;
-    constexpr std::size_t kMasterBuildField = 0x45, kMasterSubsortField = 0x4A;
-    constexpr std::int16_t kOnTheFloor = 0x01;
-    if (routeWorld() == nullptr || !placementGround_) {
-        return;
+bool LotSimulation::onStage(float x, float y, std::int32_t level) const {
+    const float tx = std::floor(y), ty = std::floor(x);
+    const auto& region = world_.platformRegion();
+    return region && region(level - 1, static_cast<int>(tx), static_cast<int>(ty), World::pointQuarter(y - tx, x - ty)) == kStagePlatformRegion;
+}
+
+float LotSimulation::standHeight(float x, float y, std::int32_t level) const {
+    constexpr std::int32_t kLevelBelowGround = 0;
+    if (world_.standsInPool(level - 1, y, x)) {
+        return scene::poolwater::surfaceHeight(floorHeight(kLevelBelowGround, y, x));
     }
     const std::size_t before = errors.count();
     const auto add = [&](std::int16_t code) { errors.add({code, x, y, level}); };
@@ -119,14 +124,20 @@ void LotSimulation::oneTileErrors(PlacementErrors& errors, const SimObject& plac
         spot.onFencePost = placementWalls_->post(static_cast<std::int32_t>(tx), static_cast<std::int32_t>(ty), level - 1).has_value();
     }
     for (const std::int16_t code : placementGround_->codes(flags, spot, standIn)) {
-        add(code);
+        errors.add({code, x, y, level});
     }
-    if (errors.enough()) {
-        return;
-    }
+}
 
-    // Data 0x2A bit 0x8000 or data 0x52 bit 0x4 lets an object stand under a low roof. Doors and windows
-    // are tested by their wall slots, which isn't done yet.
+void LotSimulation::roofAndRoomErrors(PlacementErrors& errors, const SimObject& placed, const ObjectType& type, float x, float y,
+                                      std::int32_t level, std::int16_t direction, std::span<const GameRect> footprint) {
+    constexpr std::int16_t kCeilingTooLow = 0x2F, kOutside = 0xA, kInside = 0xB;
+    const auto add = [&](std::int16_t code) { errors.add({code, x, y, level}); };
+    const auto& d = placed.data;
+    const int objectType = type.definition.field(objd::field::kType);
+    const bool doorOrWindow = objectType == kDoorType || objectType == kWindowType;
+    const PlacedFlags flags{static_cast<std::uint16_t>(d[kFlagsField]), static_cast<std::uint16_t>(d[kPlacementFlagsField]),
+                            static_cast<std::uint16_t>(d[kFlags3Field]), objectType};
+    // Data 0x2A bit 0x8000 or data 0x52 bit 0x4 lets an object stand under a low roof.
     constexpr std::uint16_t kUnderRoof = 0x8000, kUnderRoof3 = 0x4;
     if (placementRoofs_ && !(flags.placement & kUnderRoof) && !(flags.flags3 & kUnderRoof3) && !doorOrWindow &&
         placementRoofs_->tooLow(gx, gy, level - 1)) {
@@ -144,12 +155,65 @@ void LotSimulation::oneTileErrors(PlacementErrors& errors, const SimObject& plac
     }
     constexpr int kModularStairs = 10;
     constexpr std::int16_t kNotOnStage = 0x76;
-    if (onStage && (objectType == kModularStairs || d[kCategoryField] == kNotOnStage)) {
+    if (onStage(x, y, level) && (objectType == kModularStairs || d[kCategoryField] == kNotOnStage)) {
         add(kStage);
     }
+}
 
-    // Walls are on the game's axes, the other way round from a position's, so a facing there is the
-    // mirror of the object's.
+// A Sim is tested by its square, and never against walls.
+std::optional<std::int16_t> LotSimulation::snapTileCode(const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction) {
+    const ObjectType* type = code_.objectType(sim.definition.guid());
+    if (type == nullptr || routeWorld() == nullptr || !placementGround_) {
+        return std::nullopt;
+    }
+    std::vector<GameRect> square;
+    for (const RouteRect& r : simFootprint(simSquare(sim, direction), x, y)) {
+        square.push_back({r.y0, r.x0, r.y1, r.x1});
+    }
+    PlacementErrors errors;
+    groundErrors(errors, sim, *type, x, y, level, square);
+    roofAndRoomErrors(errors, sim, *type, x, y, level, direction, square);
+    if ((sim.data[kHeightsField] & kOnTheFloor) == 0) {
+        errors.add({kNotThisSpot, x, y, level});
+    }
+    const auto shown = errors.shown();
+    return shown ? std::optional(shown->code) : std::nullopt;
+}
+
+void LotSimulation::oneTileErrors(PlacementErrors& errors, const SimObject& placed, const ObjectType& type, float x, float y,
+                                  std::int32_t level, std::int16_t direction, bool fencesAllowed) {
+    constexpr std::int16_t kWall = 8;
+    constexpr std::size_t kMasterBuildField = 0x45, kMasterSubsortField = 0x4A;
+    if (routeWorld() == nullptr || !placementGround_) {
+        return;
+    }
+    const std::size_t before = errors.count();
+    const auto add = [&](std::int16_t code) { errors.add({code, x, y, level}); };
+    const auto& d = placed.data;
+    const int objectType = type.definition.field(objd::field::kType);
+    const ObjectType* master = code_.multiTileMaster(type);
+    const bool doorOrWindow = objectType == kDoorType || objectType == kWindowType;
+    // The game's axes run the other way round from a position's.
+    const float gx = y, gy = x;
+    const float tx = std::floor(gx), ty = std::floor(gy);
+    if (doorOrWindow) {
+        constexpr float kSlack = 1.0f / 4096;
+        constexpr int kStageDoor = 8;  // a door whose master's build subsort (OBJD 0x4A) is this may stand on a stage
+        if (std::abs(gx - tx - 0.5f) > kSlack || std::abs(gy - ty - 0.5f) > kSlack) {
+            add(kNotCentred);
+        }
+        if (onStage(x, y, level) && objectType == kDoorType && (master != nullptr ? *master : type).definition.field(kMasterSubsortField) != kStageDoor) {
+            add(kStage);
+        }
+    }
+
+    const std::vector<GameRect> footprint = placementFootprint(placed, type, x, y, direction);
+    groundErrors(errors, placed, type, x, y, level, footprint);
+    if (errors.enough()) {
+        return;
+    }
+    roofAndRoomErrors(errors, placed, type, x, y, level, direction, footprint);
+
     if (placementWalls_) {
         const bool standsIn = master != nullptr && master->definition.field(kMasterBuildField) == 1 && master->definition.field(kMasterSubsortField) == 0x40;
         const auto mirrored = static_cast<std::int16_t>((2 - direction) & 7);
@@ -202,6 +266,89 @@ void LotSimulation::oneTileErrors(PlacementErrors& errors, const SimObject& plac
     } else if (d[kCategoryField] == kDriveway && type.definition.field(kDrivewayPieceField) == kAddedPiece) {
         errors.replace({kBesideDriveway, x, y, level});
     }
+}
+
+// A door's model has this room as its masks for graphic 0 and 2.
+std::vector<RouteRect> LotSimulation::doorRoom(const SimObject& door, int graphic) {
+    const SimObject& lead = modelLead(door);
+    const std::string name = modelOf(lead);
+    const RouteModel* model = !name.empty() && routeSources_ && routeSources_->models ? routeSources_->models(name) : nullptr;
+    const auto place = [](const SimObject& o) { return std::array{static_cast<float>(o.x) / 65536.0f, static_cast<float>(o.y) / 65536.0f}; };
+    const auto [x, y] = place(door);
+    const auto [leadX, leadY] = place(lead);
+    int tileX = 0, tileY = 0;
+    if (model == nullptr || !model->footprint || (&lead != &door && !footprintTileOf(leadX, leadY, lead.data[1], x, y, tileX, tileY))) {
+        return {};
+    }
+    return placeFootprint(footprintTile(*model->footprint, graphic, tileX, tileY), x, y, door.data[1]);
+}
+
+std::vector<RouteRect> LotSimulation::clickFootprint(const SimObject& object) {
+    return object.isPerson() ? simFootprint(simSquare(object, object.data[1]), static_cast<float>(object.x) / 65536.0f, static_cast<float>(object.y) / 65536.0f)
+                             : standingFootprint(object);
+}
+
+// Doors that keep room to open (data 0x0D bits 0x50) count from two tiles away too. A footprint is left out
+// for its object's data 8 bit 0x02, for either's data 8 bit 0x04 or 0x10 or person data 0x44 bit 0x08, and
+// when either's "allow intersection" (OBJf entry 5) lets the other through.
+std::array<float, 2> LotSimulation::clearSpot(const SimObject& sim, float x, float y, std::int32_t level) {
+    constexpr float kClearance = 0.4f;
+    constexpr std::size_t kSimFlagsPersonData = 0x44, kContainerField = 2;
+    constexpr std::int16_t kMeetsNothing = 0x02, kPassesOthers = 0x08, kPassFlags = 0x14, kNoFootprint = 0x06, kKeepsRoom = 0x50;
+    const auto passes = [](const SimObject& o) {
+        return (o.data[kFlagsField] & kPassFlags) != 0 || (o.isPerson() && (o.personData[kSimFlagsPersonData] & kPassesOthers) != 0);
+    };
+    if ((sim.personData[kSimFlagsPersonData] & kMeetsNothing) != 0 || (sim.data[kFlagsField] & kNoFootprint) != 0) {
+        return {x, y};
+    }
+    const int tileX = static_cast<int>(std::floor(x)), tileY = static_cast<int>(std::floor(y));
+    constexpr int kFar = 2;
+    std::vector<std::int16_t> around;  // by id, as "allow intersection" trees run on the way
+    world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
+        if (!o.removed && o.x != kOffLot && o.data[kContainerField] <= 0 && o.tile && o.tile->level == level &&
+            std::abs(o.tile->x - tileX) <= kFar && std::abs(o.tile->y - tileY) <= kFar) {
+            around.push_back(o.id);
+        }
+        return false;
+    });
+    std::array<float, 2> at{y, x};  // the game's axes are a position's swapped
+    const auto push = [&](const std::vector<RouteRect>& rects) {
+        std::vector<GameRect> game;
+        for (const RouteRect& r : rects) {
+            game.push_back({r.y0, r.x0, r.y1, r.x1});
+        }
+        at = clearOfFootprints(game, at, kClearance);
+    };
+    const RouteIntersects mine = intersectionsFor(sim);
+    const auto pushFrom = [&](const SimObject& o, bool beside) {
+        const ObjectType* type = code_.objectType(o.definition.guid());
+        const bool door = type != nullptr && type->definition.field(objd::field::kType) == kDoorType;
+        if (door && (beside || (o.data[kWallFlagsField] & kKeepsRoom) != 0)) {
+            push(doorRoom(o, 0));
+            push(doorRoom(o, 2));
+        }
+        if (beside && !passes(o) && !passes(sim) && (o.data[kFlagsField] & kNoFootprint) == 0 && !mine(static_cast<std::uint32_t>(o.id)) &&
+            !intersectionsFor(o)(static_cast<std::uint32_t>(sim.id))) {
+            push(clickFootprint(o));
+        }
+    };
+    for (const int reach : {1, kFar}) {
+        for (int ty = tileY - reach; ty <= tileY + reach; ++ty) {
+            for (int tx = tileX - reach; tx <= tileX + reach; ++tx) {
+                const bool beside = std::abs(tx - tileX) <= 1 && std::abs(ty - tileY) <= 1;
+                if (beside != (reach == 1)) {
+                    continue;
+                }
+                for (const std::int16_t id : around) {
+                    const SimObject* o = world_.find(id);
+                    if (o != nullptr && !o->removed && o->tile && o->tile->x == tx && o->tile->y == ty) {
+                        pushFrom(*o, beside);
+                    }
+                }
+            }
+        }
+    }
+    return {at[1], at[0]};
 }
 
 bool LotSimulation::awningPostIn(std::span<const GameRect> footprint, std::int32_t level) const {

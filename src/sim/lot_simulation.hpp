@@ -466,6 +466,14 @@ private:
     bool objectFits(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction);
     std::optional<PlaceRefusal> oneTileRefusal(const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
                                                std::int16_t direction);
+    void groundErrors(PlacementErrors& errors, const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
+                      std::span<const GameRect> footprint);
+    void roofAndRoomErrors(PlacementErrors& errors, const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
+                           std::int16_t direction, std::span<const GameRect> footprint);
+    bool onStage(float x, float y, std::int32_t level) const;
+    float standHeight(float x, float y, std::int32_t level) const;
+    std::function<bool(int level, float x, float y)> otherRoomThan(const SimObject& owner) const;
+    std::function<bool(int level, float x, float y)> unevenFrom(const SimObject& owner) const;
     void oneTileErrors(PlacementErrors& errors, const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
                        std::int16_t direction, bool fencesAllowed);
     // A part of a multi-tile object at the place the test asks about.
@@ -481,6 +489,10 @@ private:
     // The object standing at the grid corner (x, y) of a position, but for those `leaveOut` names.
     const SimObject* objectOnPost(std::int32_t x, std::int32_t y, std::int32_t level,
                                   const std::function<bool(const SimObject&)>& leaveOut) const;
+    const SimObject& modelLead(const SimObject& object) const;
+    std::vector<RouteRect> doorRoom(const SimObject& door, int graphic);
+    std::vector<RouteRect> clickFootprint(const SimObject& object);
+    std::array<float, 2> clearSpot(const SimObject& sim, float x, float y, std::int32_t level);
     std::int16_t stepBlocker(const SimObject& sim, float x, float y, std::int32_t level);
     std::optional<std::int16_t> placeTest(const SimObject& sim, float x, float y, std::int32_t level, const RouteIntersects& intersects,
                                           float border = 0);

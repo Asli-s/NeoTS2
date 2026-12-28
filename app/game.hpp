@@ -1192,6 +1192,7 @@ private:
     void showSimStorey(const ts2::sim::SimObject& object);
     void followSimStorey();
     std::optional<ts2::render::Vec3> simRoot(std::int16_t sim, const char* joint = "root_trans") const;
+    app::LotLife::GroundMenu groundMenu(float x, float y);
     bool openGroundMenu(float x, float y);
     void toggleFreeCamera();
     std::function<float(float, float, std::array<float, 4>&, unsigned&)> hoodFreeGround() const;

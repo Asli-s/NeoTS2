@@ -61,6 +61,8 @@ public:
     // ceiling lower than a storey, 0x3C not on deep snow, 0x3F on deep snow, 0x3E not beside a pond.
     [[nodiscard]] std::vector<std::int16_t> codes(const PlacedFlags& object, const GroundSpot& spot, const FloorStandIn& standIn) const;
 
+    [[nodiscard]] bool flatAt(float x, float y, std::int32_t level) const { return flat(tileAt(x, y, level)); }
+
 private:
     static constexpr unsigned kAllQuarters = 0xF;
     struct Tile {

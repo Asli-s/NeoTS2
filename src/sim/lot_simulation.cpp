@@ -1117,6 +1117,7 @@ void LotSimulation::setRouteSources(RouteSources sources) {
     world_.setObjectFits([this](const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction) {
         return objectFits(placed, x, y, level, direction);
     });
+    world_.setClearSpot([this](const SimObject& sim, float x, float y, std::int32_t level) { return clearSpot(sim, x, y, level); });
     world_.setObjectInTheWay([this](const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction, float border) {
         if (placed.isPerson()) {
             return placeTest(placed, x, y, level, intersectionsFor(placed), border).has_value();
@@ -1230,6 +1231,8 @@ std::vector<std::pair<float, float>> LotSimulation::placementSpots(const SimObje
     SlotGoalWorld goalWorld;
     goalWorld.walls = &world_.walls();
     goalWorld.placing = true;
+    goalWorld.slotFlags = slot.routingFlags;
+    goalWorld.otherRoom = otherRoomThan(owner);
     goalWorld.simRadius = routingRadius(placed);
     goalWorld.floorCost = [grid](int, float x, float y) { return floorCostAt(*grid, x, y); };
     const RouteIntersects intersects = intersectionsFor(placed);
@@ -1345,15 +1348,19 @@ std::optional<std::array<float, 2>> LotSimulation::wallInTheWay(const SimObject&
     return std::nullopt;
 }
 
-std::vector<RouteRect> LotSimulation::standingFootprint(const SimObject& o) {
+const SimObject& LotSimulation::modelLead(const SimObject& object) const {
     constexpr std::size_t kLeadField = 0x13;
+    const bool part = object.definition.field(objd::field::kMultiTileMasterId) != 0 && object.data[kLeadField] > 0;
+    const SimObject* lead = part ? world_.find(object.data[kLeadField]) : nullptr;
+    return lead != nullptr ? *lead : object;
+}
+
+std::vector<RouteRect> LotSimulation::standingFootprint(const SimObject& o) {
     const ObjectType* type = code_.objectType(o.definition.guid());
     if (type == nullptr) {
         return {};
     }
-    const bool part = o.definition.field(objd::field::kMultiTileMasterId) != 0 && o.data[kLeadField] > 0;
-    const SimObject* found = part ? world_.find(o.data[kLeadField]) : nullptr;
-    const SimObject& lead = found != nullptr ? *found : o;
+    const SimObject& lead = modelLead(o);
     const std::string name = modelOf(lead);
     const RouteModel* model = !name.empty() && routeSources_ && routeSources_->models ? routeSources_->models(name) : nullptr;
     return objectPlacementFootprintAt(o, lead, *type, model, static_cast<float>(o.x) / 65536.0f, static_cast<float>(o.y) / 65536.0f, o.data[1]);
@@ -1379,13 +1386,9 @@ std::optional<std::int16_t> LotSimulation::objectInTheWay(const SimObject& place
         const std::string name = modelOf(o);
         return !name.empty() && routeSources_ && routeSources_->models ? routeSources_->models(name) : nullptr;
     };
-    // A part of a multi-tile object takes its footprint from its lead's model and never meets its own parts.
+    // A part of a multi-tile object never meets its own parts.
     const auto isPart = [](const SimObject& o) { return o.definition.field(objd::field::kMultiTileMasterId) != 0 && o.data[kLeadField] > 0; };
-    const auto partLead = [&](const SimObject& o) -> const SimObject* {
-        const SimObject* lead = isPart(o) ? world_.find(o.data[kLeadField]) : nullptr;
-        return lead != nullptr ? lead : &o;
-    };
-    const SimObject& placedLead = *partLead(placed);
+    const SimObject& placedLead = modelLead(placed);
     std::vector<RouteRect> mine = objectPlacementFootprintAt(placed, placedLead, type, model(placedLead), x, y, direction);
     // The tiles round the spot's tile, or round every footprint rectangle for objects with OBJD 0x4E set.
     constexpr std::size_t kTestByBoxField = 0x4E;  // OBJD
@@ -1458,26 +1461,17 @@ std::optional<std::int16_t> LotSimulation::objectInTheWay(const SimObject& place
         if ((((placed.data[kFlagsField] | o.data[kFlagsField]) & kIgnoresObjects) != 0 && !testedWindow) || passes(o)) {
             return false;
         }
-        const SimObject* lead = partLead(o);
         const float ox = static_cast<float>(o.x) / 65536.0f, oy = static_cast<float>(o.y) / 65536.0f;
-        // A door that keeps room to open is met only by the room it keeps: its model's masks for
-        // graphics 0 and 2 at its tile.
+        // A door that keeps room to open is met only by that room.
         constexpr std::size_t kWallFlagsField = 0x0D;
         constexpr std::int16_t kKeepsRoom = 0x50;
         std::vector<RouteRect> theirs;
         if (otherType == kDoorType && (o.data[kWallFlagsField] & kKeepsRoom) != 0) {
-            const RouteModel* doorModel = model(*lead);
-            int tileX = 0, tileY = 0;
-            if (doorModel != nullptr && doorModel->footprint &&
-                (lead == &o || footprintTileOf(static_cast<float>(lead->x) / 65536.0f, static_cast<float>(lead->y) / 65536.0f, lead->data[1], ox, oy, tileX, tileY))) {
-                for (const int graphic : {0, 2}) {
-                    for (const RouteRect& r : placeFootprint(footprintTile(*doorModel->footprint, graphic, tileX, tileY), ox, oy, o.data[1])) {
-                        theirs.push_back(r);
-                    }
-                }
-            }
+            theirs = doorRoom(o, 0);
+            const std::vector<RouteRect> more = doorRoom(o, 2);
+            theirs.insert(theirs.end(), more.begin(), more.end());
         } else {
-            theirs = objectPlacementFootprintAt(o, *lead, *other, model(*lead), ox, oy, o.data[1]);
+            theirs = objectPlacementFootprintAt(o, modelLead(o), *other, model(modelLead(o)), ox, oy, o.data[1]);
         }
         return std::ranges::any_of(theirs, [&](const RouteRect& t) {
             return std::ranges::any_of(mine, [&](const RouteRect& m) { return m.overlaps(t); });
@@ -1590,16 +1584,26 @@ std::optional<std::int16_t> LotSimulation::placeTest(const SimObject& sim, float
     return static_cast<std::int16_t>(*object);
 }
 
-// Snap's placement test for a Sim: the first Sim or object in the way of `sim` at (x, y) on `level`
-// facing `direction`, 0 when the spot is free. Another Sim counts within 0.283 tiles unless a pass
-// flag or "allow intersection" (OBJf entry 5) lets it by. An object counts when its footprint
-// overlaps the Sim's 0.2-tile square, which person data 0x49 grows at an even facing, 1/16 tile per
-// nibble. Sims are tested first, as no file decides the order. The tile rules and awning posts,
-// which name nothing in the way, are left out.
-std::int16_t LotSimulation::snapBlocker(const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction) {
+// The lowest code counts, so a tile code below 0xC goes before a Sim or an object in the way.
+World::SnapRefused LotSimulation::snapBlocker(const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction, GoalFit fit) {
+    constexpr std::int16_t kInTheWay = 0xC;
+    const std::int16_t code = snapTileCode(sim, x, y, level, direction).value_or(0);
+    if (code != 0 && !listsPlaces(code) && code < kInTheWay) {
+        return {code, 0};
+    }
+    if (const std::int16_t blocker = snapObstacle(sim, x, y, level, direction, fit); blocker != 0) {
+        return {kInTheWay, blocker};
+    }
+    return {code, 0};
+}
+
+// Another Sim counts within 0.283 tiles. Person data 0x49 grows the Sim's 0.2-tile square at an even
+// facing, 1/16 tile per nibble. With `fit` Clearance an object counts within 0.3 tiles, also of the point
+// behind a grown pet. Sims are tested first, as no file decides the order.
+std::int16_t LotSimulation::snapObstacle(const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction, GoalFit fit) {
     constexpr float kSimRadius = 0.283f;
     constexpr std::size_t kContainerField = 2, kFlagsField = 8, kFlags2Field = 0x28, kPlacementFlagsField = 0x2A;
-    constexpr std::size_t kSimFlagsPersonData = 0x44, kSquarePersonData = 0x49;
+    constexpr std::size_t kSimFlagsPersonData = 0x44;
     constexpr std::int16_t kMeetsNothing = 0x02, kPassesOthers = 0x08, kSkipsMarked = 0x20;
     constexpr std::int16_t kPassFlags = 0x14, kSimGroupFlag = 0x1000, kMarkedFlag = 0x01, kMarkedFlag2 = 0x1000;
     const std::int16_t flags = sim.personData[kSimFlagsPersonData];
@@ -1628,14 +1632,7 @@ std::int16_t LotSimulation::snapBlocker(const SimObject& sim, float x, float y, 
     if (grid == nullptr) {
         return 0;
     }
-    SimSquare square;
-    square.direction = direction & 7;
-    if ((direction & 1) == 0) {
-        const auto nibbles = static_cast<std::uint16_t>(sim.personData[kSquarePersonData]);
-        for (int side = 0; side < 4; ++side) {
-            square.grow[static_cast<std::size_t>(side)] = static_cast<float>((nibbles >> (4 * side)) & 0xF) / 16;
-        }
-    }
+    const SimSquare square = simSquare(sim, direction);
     const auto skip = [&](std::uint32_t owner) {
         const SimObject* o = (flags & kSkipsMarked) ? world_.find(static_cast<std::int16_t>(owner)) : nullptr;
         return o != nullptr && ((o->data[kFlagsField] & kMarkedFlag) || (o->data[kFlags2Field] & kMarkedFlag2));
@@ -1781,8 +1778,7 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
         route.failure = kNoValidGoals;
         return route;
     }
-    // A slot on another level is routed to over stairs whatever its flag 0x8000 says. The game sends a
-    // Sim upstairs to bed with that flag clear. What the flag changes is not known yet.
+    // A slot on another level is routed to over stairs whatever its flag 0x8000 (spots at other heights) says.
     struct Searching {
         bool& on;
         explicit Searching(bool& flag) : on(flag) { on = true; }
@@ -1793,11 +1789,16 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
     goalWorld.walls = &world_.walls();
     goalWorld.throughWalls = passing.walls;
     goalWorld.simRadius = routingRadius(sim);
-    goalWorld.floorCost = [grid](int, float x, float y) { return floorCostAt(*grid, x, y); };
+    goalWorld.slotFlags = slot.routingFlags;
+    goalWorld.floorCost = [routes](int onLevel, float x, float y) {
+        const RouteGrid* on = routes->level(onLevel);
+        return on != nullptr ? floorCostAt(*on, x, y) : 1.0f;
+    };
     // The game keeps only the object itself from blocking its goals. A multi-tile object's footprint
     // is filed under its lead, so a part's goals are blocked by the whole object.
-    goalWorld.canStand = [grid, &intersects](int, float x, float y, std::int16_t id, GoalFit fit) {
-        return canStandAt(*grid, x, y, static_cast<std::uint32_t>(id), intersects, fit);
+    goalWorld.canStand = [routes, &intersects](int onLevel, float x, float y, std::int16_t id, GoalFit fit) {
+        const RouteGrid* on = routes->level(onLevel);
+        return on != nullptr && canStandAt(*on, x, y, static_cast<std::uint32_t>(id), intersects, fit);
     };
     goalWorld.hasFloor = [grid](int, float x, float y) { return floorAt(*grid, x, y); };
     goalWorld.doorOnTile = [this](int onLevel, int x, int y) {
@@ -1850,6 +1851,8 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
     bool seatTaken = false;
     GoalMisses misses;
     const SimObject base = slotGoalBase(world_, code_, owner);
+    goalWorld.otherRoom = otherRoomThan(base);
+    goalWorld.uneven = unevenFrom(base);
     const bool swept = !isBoneSlot(slot) && !isPointSlot(slot);
     // A slot in a seat of the object is one goal, reached over the object's portals alone. A seat
     // someone or something is in can't be gone to.
@@ -1871,17 +1874,16 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
         g.x = static_cast<float>(owner.x) / 65536.0f;
         g.y = static_cast<float>(owner.y) / 65536.0f;
         g.score = 100;
+        g.level = level;
         g.seat = seat;
         seatGoal.push_back(g);
     }
     const std::vector<RouteGoal> goals = !seatGoal.empty()   ? seatGoal
                                          : isBoneSlot(slot)  ? boneSlotGoals(base, slot, joints, sim, goalWorld, random, &misses)
                                          : isPointSlot(slot) ? pointSlotGoal(base, slot, goalWorld, &misses)
-                                                             : sweptSlotGoals(base, slot, sim, goalWorld, random, &seatTaken);
-    // With no goal the route fails: a sweep says only whether a seat was taken, the other slot kinds
-    // why their goals were left out.
+                                                             : sweptSlotGoals(base, slot, sim, goalWorld, random, &seatTaken, &misses);
     if (goals.empty()) {
-        route.failure = swept ? (seatTaken ? kDestinationOccupied : kNoValidGoals) : noGoalReason(misses);
+        route.failure = seatTaken ? kDestinationOccupied : noGoalReason(misses);
         return route;
     }
     auto links = routeLinks_.find(level);
@@ -1899,7 +1901,8 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
         stairs_ = stairPortals(world_, code_);
     }
     const std::vector<StairPortal> stairs = *stairs_;  // a check tree run below could change the lot's
-    const bool allLevels = sim.level != owner.level || !stairs.empty();
+    const bool allLevels = sim.level != owner.level || !stairs.empty() ||
+                           std::ranges::any_of(goals, [level](const RouteGoal& g) { return g.level != level; });
     std::vector<const RouteItem*> doorItems;
     for (int l = routes->lowest(); l < routes->lowest() + routes->levels(); ++l) {
         if (const RouteGrid* g = routes->level(l); g != nullptr && (allLevels || l == level)) {
@@ -1953,7 +1956,10 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
     const RouteGrid* startGrid = container != nullptr ? routes->level(container->level - 1) : nullptr;
     std::vector<SeatStart> seatSpots;
     if (startGrid != nullptr) {
+        // Which room and height the game compares these spots with is not known yet.
         SlotGoalWorld startWorld = goalWorld;
+        startWorld.otherRoom = nullptr;
+        startWorld.uneven = nullptr;
         startWorld.canStand = [startGrid, &intersects](int, float x, float y, std::int16_t id, GoalFit fit) {
             return canStandAt(*startGrid, x, y, static_cast<std::uint32_t>(id), intersects, fit);
         };
@@ -2032,7 +2038,7 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
                 aimX += g.x / static_cast<float>(band.size());
                 aimY += g.y / static_cast<float>(band.size());
                 some.push_back(g);
-                some.back().level = level - lowest;
+                some.back().level = g.level - lowest;
             }
             if (slot.routingFlags & kRandomScore) {
                 aimX = some[std::min(picked, some.size() - 1)].x;
