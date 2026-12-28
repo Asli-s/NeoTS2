@@ -2,7 +2,8 @@
 
 #include "content/install.hpp"
 #include "diag/log.hpp"
-#include "formats/dbpf.hpp"
+#include "paths/any_case.hpp"
+#include "paths/names.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -81,6 +82,7 @@ std::optional<fs::path> globalLot(const fs::path& installRoot, std::string_view 
     for (auto res = folders.rbegin(); res != folders.rend(); ++res) {
         fs::path file = *res / "GlobalLots" / name;
         file += ".package";
+        file = paths::anyCase(file);
         std::error_code ec;
         if (fs::is_regular_file(file, ec)) {
             return file;

@@ -11,6 +11,7 @@
 #include "formats/qfs.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/sdsc.hpp"
+#include "paths/any_case.hpp"
 #include "sim/character_file.hpp"
 #include "sim/made_household.hpp"
 #include "sim/sub_neighborhood.hpp"
@@ -308,12 +309,16 @@ void copyStorytelling(const fs::path& from, const fs::path& to, std::int32_t num
 
 } // namespace
 
+fs::path PackTemplate::package() const {
+    return paths::anyCase(folder / (id + "_Neighborhood.package"));
+}
+
 std::optional<PackTemplate> readPackTemplate(const fs::path& folder, int gameNumber) {
     PackTemplate out;
     out.folder = folder;
     out.id = folder.filename().string();
     out.gameNumber = gameNumber;
-    const auto info = infoOfFile(folder / (out.id + "_Neighborhood.package"));
+    const auto info = infoOfFile(out.package());
     if (!info) {
         return std::nullopt;
     }
@@ -377,7 +382,7 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
     std::map<std::uint32_t, std::uint16_t> typeAttributes;
     std::vector<fs::path> typeAttributeFiles;
     for (const PackTemplate& t : in.typeAttributeTemplates) {
-        typeAttributeFiles.push_back(t.folder / (t.id + "_Neighborhood.package"));
+        typeAttributeFiles.push_back(t.package());
     }
     if (in.neighborhoodTypeAttributes) {
         typeAttributeFiles.push_back(out.neighborhoodPath);
@@ -412,7 +417,7 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
     }
     for (const PackTemplate& t : templates) {
         const bool fromTemplate = !t.folder.empty();
-        const dbpf::PackageImage tmpl = fromTemplate ? dbpf::readImage(readFile(t.folder / (t.id + "_Neighborhood.package"))) : dbpf::PackageImage{};
+        const dbpf::PackageImage tmpl = fromTemplate ? dbpf::readImage(readFile(t.package())) : dbpf::PackageImage{};
 
         SubNeighborhoodPlace place;
         place.mainId = mainId;

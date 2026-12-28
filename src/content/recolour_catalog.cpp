@@ -5,6 +5,8 @@
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/propset.hpp"
+#include "paths/any_case.hpp"
+#include "paths/names.hpp"
 
 #include <algorithm>
 #include <cctype>

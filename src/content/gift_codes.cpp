@@ -7,6 +7,7 @@
 #include "formats/propset.hpp"
 #include "formats/reference_list.hpp"
 #include "formats/str.hpp"
+#include "paths/any_case.hpp"
 
 #include <algorithm>
 #include <array>
@@ -521,7 +522,7 @@ GiftRewards readGiftRewards(const fs::path& install, const fs::path& userFolder,
         if (product.objectPackages.empty()) {
             continue;
         }
-        const fs::path skins = product.objectPackages.front().parent_path().parent_path() / "Catalog" / "Skins" / "Skins.package";
+        const fs::path skins = paths::anyCase(product.objectPackages.front().parent_path().parent_path() / "Catalog" / "Skins" / "Skins.package");
         std::error_code error;
         if (!fs::is_regular_file(skins, error)) {
             continue;

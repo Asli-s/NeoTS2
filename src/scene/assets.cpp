@@ -16,6 +16,8 @@
 #include "formats/scenegraph.hpp"
 #include "formats/slot.hpp"
 #include "formats/str.hpp"
+#include "paths/any_case.hpp"
+#include "paths/names.hpp"
 #include "scene/normal_map.hpp"
 #include "scene/catalog_bins.hpp"
 #include "scene/outfit_catalog.hpp"
@@ -106,14 +108,12 @@ Assets::Assets(const fs::path& install) : id_(nextAssetsId()), scripts_(content:
     for (const auto& objects : content::objectLoadOrder(products)) {
         objects_.addPackage(objects);
         const fs::path res = objects.parent_path().parent_path();
-        catalogFolders.insert(res / "Catalog" / "Patterns");
-        skinFolders_.push_back(res / "Catalog" / "Skins");
         // The base game keeps its models and animations in Res/Sims3D, the packs in Res/3D.
         std::vector<fs::path> packages;
         for (const char* folder : {"Sims3D", "3D"}) {
             std::error_code ec;
-            for (fs::directory_iterator it(res / folder, ec), end; it != end; it.increment(ec)) {
-                if (it->path().extension() == ".package") {
+            for (fs::directory_iterator it(paths::anyCase(res / folder), ec), end; it != end; it.increment(ec)) {
+                if (paths::foldedName(it->path().extension()) == ".package") {
                     packages.push_back(it->path());
                 }
             }

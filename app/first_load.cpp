@@ -13,6 +13,7 @@
 #include "formats/neighborhood_id.hpp"
 #include "formats/pe_version.hpp"
 #include "formats/str.hpp"
+#include "paths/any_case.hpp"
 #include "paths/names.hpp"
 #include "paths/save_folders.hpp"
 #include "scene/assets.hpp"
@@ -73,7 +74,7 @@ std::vector<std::uint8_t> readFile(const fs::path& path) {
 std::optional<fs::path> productFolder(const ts2::content::Product& product) {
     for (const fs::path& objects : product.objectPackages) {
         for (fs::path p = objects.parent_path(); p.has_relative_path() && p != p.parent_path(); p = p.parent_path()) {
-            if (ts2::paths::utf8Text(p.filename()) == "TSData") {
+            if (ts2::paths::foldedName(p.filename()) == "tsdata") {
                 return p.parent_path();
             }
         }
@@ -85,7 +86,7 @@ std::optional<fs::path> productFolder(const ts2::content::Product& product) {
 std::string gameVersion(const ts2::content::Product& newest) {
     const auto folder = productFolder(newest);
     std::error_code error;
-    for (fs::directory_iterator it(folder ? *folder / "TSBin" : fs::path{}, error), end; folder && !error && it != end; it.increment(error)) {
+    for (fs::directory_iterator it(folder ? ts2::paths::anyCase(*folder / "TSBin") : fs::path{}, error), end; folder && !error && it != end; it.increment(error)) {
         const std::string name = ts2::paths::utf8Text(it->path().filename());
         if (name.starts_with("Sims2") && it->path().extension() == ".exe") {
             if (const auto version = ts2::pe::fileVersion(readFile(it->path()))) {
@@ -138,7 +139,7 @@ std::vector<ts2::sim::PackTemplate> installTemplates(const std::vector<ts2::cont
     for (const auto& product : products) {
         const auto folder = productFolder(product);
         std::error_code error;
-        for (fs::directory_iterator it(folder ? *folder / "TSData" / "Res" / "NeighborhoodTemplate" : fs::path{}, error), end; folder && !error && it != end;
+        for (fs::directory_iterator it(folder ? ts2::paths::anyCase(*folder / "TSData" / "Res" / "NeighborhoodTemplate") : fs::path{}, error), end; folder && !error && it != end;
              it.increment(error)) {
             if (const auto t = ts2::sim::readPackTemplate(it->path(), ts2::content::gameNumber(product))) {
                 templates.push_back(*t);
@@ -157,7 +158,7 @@ std::function<std::uint32_t(std::uint32_t)> guidCountDraws() {
 std::vector<fs::path> templatePackages(const std::vector<ts2::content::Product>& products) {
     std::vector<fs::path> packages;
     for (const auto& t : installTemplates(products)) {
-        packages.push_back(t.folder / (t.id + "_Neighborhood.package"));
+        packages.push_back(t.package());
     }
     return packages;
 }
@@ -345,7 +346,7 @@ std::vector<CollegeTemplate> neighborhoodTemplates(const fs::path& install, cons
                 c.id = t.id;
                 c.picture = t.folder / (t.id + "_Neighborhood.png");
                 try {
-                    readCatalogNames(t.folder / (t.id + "_Neighborhood.package"), c.name, c.description);
+                    readCatalogNames(t.package(), c.name, c.description);
                 } catch (const std::exception& ex) {
                     ts2::diag::warning("a neighborhood template's name can't be read: " + std::string(ex.what()));
                 }

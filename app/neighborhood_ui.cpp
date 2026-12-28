@@ -25,6 +25,7 @@
 #include "formats/srel.hpp"
 #include "formats/str.hpp"
 #include "formats/weather.hpp"
+#include "paths/any_case.hpp"
 #include "paths/names.hpp"
 #include "platform/platform.hpp"
 #include "sim/lot_value.hpp"
@@ -1142,10 +1143,9 @@ std::vector<NeighborhoodUi::BinItem> specialtyLots(const fs::path& install, bool
     }
     std::vector<fs::path> files;
     for (const auto& folder : folders) {
-        const fs::path templates = folder / "TSData" / "Res" / "LotTemplates";
+        const fs::path templates = ts2::paths::anyCase(folder / "TSData" / "Res" / "LotTemplates");
         for (fs::directory_iterator it(templates, ec), end; it != end && files.size() < kMaxTemplates; it.increment(ec)) {
-            const std::string name = ts2::paths::utf8Text(it->path().filename());
-            if (name.ends_with("_Permanent.package")) {
+            if (ts2::paths::foldedName(it->path().filename()).ends_with("_permanent.package")) {
                 files.push_back(it->path());
             }
         }

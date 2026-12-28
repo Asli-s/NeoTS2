@@ -4,6 +4,7 @@
 #include "content/resource_index.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/tga.hpp"
+#include "paths/any_case.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -33,7 +34,7 @@ std::optional<BrushImage> loadBrushProfile(const std::vector<Product>& products,
     constexpr std::uint32_t kProfileGroup = 0x4B72DA28;
     std::vector<std::filesystem::path> packages;
     for (const auto& objects : objectLoadOrder(products)) {
-        auto terrain = objects.parent_path().parent_path() / "Terrain" / "terrain.package";
+        auto terrain = paths::anyCase(objects.parent_path().parent_path() / "Terrain" / "terrain.package");
         if (std::find(packages.begin(), packages.end(), terrain) == packages.end()) {
             packages.push_back(std::move(terrain));
         }

@@ -7,6 +7,7 @@
 #include "formats/image.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/str.hpp"
+#include "paths/any_case.hpp"
 #include "paths/languages.hpp"
 
 #include <algorithm>
@@ -55,14 +56,14 @@ std::vector<UiPackage> uiPackages(const fs::path& install) {
             if (!res || !seen.insert(*res).second) {
                 continue;
             }
-            const fs::path ui = *res / "UI" / "ui.package";
+            const fs::path ui = paths::anyCase(*res / "UI" / "ui.package");
             if (fs::exists(ui)) {
                 out.push_back({ui, std::nullopt});
             }
             // A stuff pack keeps some text tables in StuffPack/Text, such as Kitchen & Bath's Build
             // table 310. Which copy the game reads where both folders hold a table is not known yet,
             // and the Text folder's is kept.
-            for (const fs::path& text : {*res / "StuffPack" / "Text", *res / "Text"}) {
+            for (const fs::path& text : {paths::anyCase(*res / "StuffPack" / "Text"), paths::anyCase(*res / "Text")}) {
                 if (!fs::is_directory(text)) {
                     continue;
                 }
@@ -94,7 +95,7 @@ UiData::UiData(const fs::path& install) {
         for (const auto& objects : product.objectPackages) {
             const auto res = resFolder(objects);
             if (!language.empty() && res && seen.insert(*res).second) {
-                const fs::path ui = *res / "Locale" / std::string(language) / "UI" / "ui.package";
+                const fs::path ui = paths::anyCase(*res / "Locale" / std::string(language) / "UI" / "ui.package");
                 if (fs::exists(ui)) {
                     index_.addPackage(ui);
                 }

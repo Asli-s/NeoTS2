@@ -3,6 +3,7 @@
 #include "content/install.hpp"
 #include "diag/log.hpp"
 #include "formats/str.hpp"
+#include "paths/any_case.hpp"
 #include "paths/languages.hpp"
 
 #include "ui/font_metrics.hpp"
@@ -431,7 +432,7 @@ Fonts::Fonts(const fs::path& install) : impl_(std::make_unique<Impl>()) {
     if (const std::string_view language = paths::languageName(str::textLanguage()); !language.empty()) {
         for (const auto& product : products) {
             for (const auto& objects : product.objectPackages) {
-                const fs::path ini = resFolder(objects) / "Locale" / std::string(language) / "UI" / "Fonts" / "FontStyle.ini";
+                const fs::path ini = paths::anyCase(resFolder(objects) / "Locale" / std::string(language) / "UI" / "Fonts" / "FontStyle.ini");
                 if (fs::is_regular_file(ini)) {
                     localStyles = ini;
                 }
@@ -444,11 +445,11 @@ Fonts::Fonts(const fs::path& install) : impl_(std::make_unique<Impl>()) {
     std::set<fs::path> seen;
     for (const auto& product : products) {
         for (const auto& objects : product.objectPackages) {
-            const fs::path folder = resFolder(objects) / "UI" / "Fonts";
+            const fs::path folder = paths::anyCase(resFolder(objects) / "UI" / "Fonts");
             if (!fs::is_directory(folder) || !seen.insert(folder).second) {
                 continue;
             }
-            if (std::ifstream ini(folder / "FontStyle.ini"); localStyles.empty() && ini) {
+            if (std::ifstream ini(paths::anyCase(folder / "FontStyle.ini")); localStyles.empty() && ini) {
                 impl_->readStyles(ini);
             }
             for (const auto& item : fs::directory_iterator(folder)) {
@@ -457,6 +458,9 @@ Fonts::Fonts(const fs::path& install) : impl_(std::make_unique<Impl>()) {
                 }
             }
         }
+    }
+    if (impl_->faces.empty() || impl_->styles.empty()) {
+        diag::warnOnce("fonts: the game's fonts can't be read, so no text shows");
     }
     impl_->finish();
 }

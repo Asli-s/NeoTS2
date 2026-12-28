@@ -24,6 +24,8 @@ struct PackTemplate {
     std::uint32_t type = 0;     // 4 for a suburb (see lotrecords::NeighborhoodInfo)
     std::uint32_t pack = 0;     // the pack it comes with
     std::uint32_t flags = 0;    // info value 5, where 4 lets every neighborhood get it
+
+    [[nodiscard]] std::filesystem::path package() const;
 };
 
 // The template in `folder`. Nothing when it has no package or no info record that can be read.

@@ -1,6 +1,8 @@
 #include "content/broadcasts.hpp"
 
 #include "diag/log.hpp"
+#include "paths/any_case.hpp"
+#include "paths/names.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -73,7 +75,7 @@ std::vector<fs::path> resFolders(const std::vector<Product>& products) {
             while (data.has_relative_path() && lower(utf8(data.filename())) != "tsdata") {
                 data = data.parent_path();
             }
-            const fs::path res = data / "Res";
+            const fs::path res = paths::anyCase(data / "Res");
             std::error_code ec;
             if (fs::is_directory(res, ec) && seen.insert(res).second) {
                 out.push_back(res);
@@ -89,7 +91,7 @@ std::map<std::string, std::vector<fs::path>> moviesByFolder(const std::vector<fs
     std::map<std::string, std::vector<fs::path>> out;
     std::map<std::string, std::set<std::string>> names;
     for (const auto& root : res) {
-        const fs::path movies = root / "Movies";
+        const fs::path movies = paths::anyCase(root / "Movies");
         std::error_code ec;
         if (!fs::is_directory(movies, ec)) {
             continue;
@@ -110,7 +112,6 @@ std::map<std::string, std::vector<fs::path>> moviesByFolder(const std::vector<fs
             }
         }
     }
-    // The order the game plays a folder in is not known yet. File name order stands in.
     for (auto& [folder, list] : out) {
         std::sort(list.begin(), list.end(), [](const fs::path& a, const fs::path& b) { return lower(utf8(a.filename())) < lower(utf8(b.filename())); });
     }
@@ -220,7 +221,7 @@ Broadcasts Broadcasts::load(const std::vector<Product>& products, const fs::path
         add(*shipped);
     }
     for (const auto& root : res) {
-        const fs::path folder = root / "Movies" / "Games" / "INI";
+        const fs::path folder = paths::anyCase(root / "Movies" / "Games" / "INI");
         if (!fs::is_directory(folder, ec)) {
             continue;
         }

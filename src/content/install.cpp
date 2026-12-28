@@ -1,6 +1,7 @@
 #include "content/install.hpp"
 
 #include "formats/dbpf.hpp"
+#include "paths/any_case.hpp"
 #include "paths/game_folders.hpp"
 #include "paths/names.hpp"
 
@@ -358,7 +359,7 @@ std::vector<fs::path> overridePackages(const std::vector<Product>& products) {
                 continue;
             }
             std::error_code error;
-            const fs::path overrides = data / "Res" / "Overrides";
+            const fs::path overrides = paths::anyCase(data / "Res" / "Overrides");
             if (product.releaseOrder > order && fs::is_directory(overrides, error)) {
                 folder = overrides;
                 order = product.releaseOrder;
@@ -390,7 +391,7 @@ std::optional<fs::path> newestDataFile(const std::vector<Product>& products, con
             while (data.has_relative_path() && lower(utf8(data.filename())) != "tsdata") {
                 data = data.parent_path();
             }
-            const fs::path file = data / relative;
+            const fs::path file = paths::anyCase(data / relative);
             if (product.releaseOrder > order && fs::is_regular_file(file)) {
                 found = file;
                 order = product.releaseOrder;

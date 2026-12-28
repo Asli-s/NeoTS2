@@ -7,6 +7,7 @@
 #include "formats/propset.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/str.hpp"
+#include "paths/any_case.hpp"
 #include "paths/languages.hpp"
 
 #include <algorithm>
@@ -88,7 +89,7 @@ std::string readSmallFile(const fs::path& path) {
 std::map<std::string, fs::path> productPackages(const fs::path& data) {
     std::map<std::string, fs::path> out;
     std::error_code error;
-    for (const auto& item : fs::directory_iterator(data / "Res" / "Sound", error)) {
+    for (const auto& item : fs::directory_iterator(paths::anyCase(data / "Res" / "Sound"), error)) {
         if (item.is_regular_file() && lower(item.path().extension().string()) == ".package") {
             out.emplace("res/sound/" + lower(item.path().filename().string()), item.path());
         }
@@ -100,7 +101,7 @@ std::map<std::string, fs::path> productPackages(const fs::path& data) {
 std::vector<std::string> namedSegments(const fs::path& data) {
     std::vector<fs::path> inis;
     std::error_code error;
-    for (const auto& item : fs::directory_iterator(data / "Sys", error)) {
+    for (const auto& item : fs::directory_iterator(paths::anyCase(data / "Sys"), error)) {
         const std::string name = lower(item.path().filename().string());
         if (item.is_regular_file() && name.starts_with("tsaudiopacked") && name.ends_with(".ini")) {
             inis.push_back(item.path());
@@ -141,7 +142,7 @@ std::vector<fs::path> soundPackageOrder(const fs::path& installRoot) {
         }
         std::vector<fs::path> local;
         std::error_code error;
-        for (const auto& item : fs::directory_iterator(data / "Res" / "Locale" / std::string(language) / "Sound", error)) {
+        for (const auto& item : fs::directory_iterator(paths::anyCase(data / "Res" / "Locale" / std::string(language) / "Sound"), error)) {
             if (item.is_regular_file() && lower(item.path().extension().string()) == ".package") {
                 local.push_back(item.path());
             }
@@ -497,7 +498,7 @@ void Bank::loadTitles(const fs::path& installRoot) {
     for (const auto& product : products) {
         const fs::path data = dataFolder(product);
         std::error_code error;
-        const fs::path path = data / "Res" / "Text" / "MusicTitles.package";
+        const fs::path path = paths::anyCase(data / "Res" / "Text" / "MusicTitles.package");
         if (data.empty() || !fs::is_regular_file(path, error)) {
             continue;
         }

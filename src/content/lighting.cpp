@@ -6,6 +6,7 @@
 #include "formats/dbpf.hpp"
 #include "formats/image.hpp"
 #include "formats/resource_types.hpp"
+#include "paths/any_case.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -405,7 +406,7 @@ Lighting readLighting(const std::vector<Product>& products) {
     std::set<fs::path> seen;
     for (const auto& product : ordered) {
         for (const auto& objects : product.objectPackages) {
-            const fs::path file = dataFolder(objects) / "Res" / "Lights" / "Lighting.txt";
+            const fs::path file = paths::anyCase(dataFolder(objects) / "Res" / "Lights" / "Lighting.txt");
             if (seen.insert(file).second) {
                 reader.file(file, 0);
             }
@@ -433,7 +434,7 @@ std::optional<LightingImage> lightingImage(const std::vector<Product>& products,
     int order = -1;
     for (const auto& product : products) {
         for (const auto& objects : product.objectPackages) {
-            const fs::path file = dataFolder(objects) / "Res" / "Lighting" / "lighting.package";
+            const fs::path file = paths::anyCase(dataFolder(objects) / "Res" / "Lighting" / "lighting.package");
             if (product.releaseOrder <= order || !fs::is_regular_file(file)) {
                 continue;
             }

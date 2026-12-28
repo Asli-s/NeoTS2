@@ -3,6 +3,7 @@
 #include "content/install.hpp"
 #include "content/lot_import.hpp"
 #include "content/thumbnail_merge.hpp"
+#include "paths/any_case.hpp"
 #include "paths/names.hpp"
 
 #include <algorithm>
@@ -56,14 +57,14 @@ fs::path markFor(const fs::path& staging) {
     return staging.parent_path() / (staging.filename().native() + fs::path(std::u8string(paths::kMarkSuffix)).native());
 }
 
-// A pack's TSData/Res/UserData folder, found above its objects package.
-std::optional<fs::path> userDataFolder(const Product& product) {
+// Below the pack's TSData/Res/UserData.
+std::optional<fs::path> shippedUserData(const Product& product, std::string_view name) {
     if (product.objectPackages.empty()) {
         return std::nullopt;
     }
     for (fs::path p = product.objectPackages.front().parent_path(); p.has_relative_path(); p = p.parent_path()) {
         if (paths::foldedName(p.filename()) == "res") {
-            return p / "UserData";
+            return paths::anyCase(p / "UserData" / name);
         }
     }
     return std::nullopt;
@@ -182,8 +183,8 @@ struct Copier {
         std::vector<std::pair<std::string, std::vector<fs::path>>> byName;
         int listed = 0;
         for (const Product& product : products) {
-            const auto source = userDataFolder(product);
-            const auto use = source ? usable(*source / "Thumbnails") : std::optional<bool>(false);
+            const auto source = shippedUserData(product, "Thumbnails");
+            const auto use = source ? usable(*source) : std::optional<bool>(false);
             if (!use) {
                 return false;
             }
@@ -191,7 +192,7 @@ struct Copier {
                 continue;
             }
             std::error_code error;
-            for (fs::directory_iterator it(*source / "Thumbnails", error), end; !error && it != end; it.increment(error)) {
+            for (fs::directory_iterator it(*source, error), end; !error && it != end; it.increment(error)) {
                 std::error_code typeError;
                 if (++listed > kMaxFiles) {
                     return fail("the install ships more thumbnail files than any real install");
@@ -207,7 +208,7 @@ struct Copier {
                 same->second.push_back(it->path());
             }
             if (error) {
-                return fail("can't read " + paths::utf8Text(*source / "Thumbnails") + ": " + error.message());
+                return fail("can't read " + paths::utf8Text(*source) + ": " + error.message());
             }
         }
         std::error_code error;
@@ -242,8 +243,8 @@ struct Copier {
         int next = 1;
         int listed = 0;
         for (const Product& product : products) {
-            const auto source = userDataFolder(product);
-            const auto use = source ? usable(*source / "LotCatalog") : std::optional<bool>(false);
+            const auto source = shippedUserData(product, "LotCatalog");
+            const auto use = source ? usable(*source) : std::optional<bool>(false);
             if (!use) {
                 return false;
             }
@@ -252,7 +253,7 @@ struct Copier {
             }
             std::vector<std::pair<std::string, fs::path>> lots;
             std::vector<std::pair<std::string, fs::path>> characters;
-            for (fs::directory_iterator it(*source / "LotCatalog", error), end; !error && it != end; it.increment(error)) {
+            for (fs::directory_iterator it(*source, error), end; !error && it != end; it.increment(error)) {
                 if (++listed > kMaxFiles) {
                     return fail("the install ships more lots than any real install");
                 }
@@ -268,7 +269,7 @@ struct Copier {
                 }
             }
             if (error) {
-                return fail("can't read " + paths::utf8Text(*source / "LotCatalog") + ": " + error.message());
+                return fail("can't read " + paths::utf8Text(*source) + ": " + error.message());
             }
             std::sort(lots.begin(), lots.end());
             std::map<std::string, int> renumbered;
@@ -449,8 +450,8 @@ SaveFolderFill fill(const fs::path& installRoot, const paths::SaveFolderLock& lo
             if (product.code == "?" || (step.baseGameOnly && product.code != "base")) {
                 continue;
             }
-            if (const auto source = userDataFolder(product)) {
-                ok = copier.copyTree(*source / step.name, staging / step.name);
+            if (const auto source = shippedUserData(product, step.name)) {
+                ok = copier.copyTree(*source, staging / step.name);
             }
         }
     }
@@ -460,17 +461,13 @@ SaveFolderFill fill(const fs::path& installRoot, const paths::SaveFolderLock& lo
     // Only Pets ships Accessory.cache, so which pack the game would prefer among several doesn't
     // matter for the known editions.
     for (const Product& product : products) {
-        const auto source = userDataFolder(product);
-        if (!ok || product.code == "?" || !source) {
-            continue;
-        }
-        const fs::path file = *source / "Accessory.cache";
+        const auto file = shippedUserData(product, "Accessory.cache");
         std::error_code typeError;
-        if (typeOf(file, typeError) != fs::file_type::regular) {
+        if (!ok || product.code == "?" || !file || typeOf(*file, typeError) != fs::file_type::regular) {
             continue;
         }
-        const auto use = copier.usable(*source);
-        ok = use.has_value() && (!*use || copier.copyFile(file, staging / "Accessory.cache"));
+        const auto use = copier.usable(file->parent_path());
+        ok = use.has_value() && (!*use || copier.copyFile(*file, staging / "Accessory.cache"));
         break;
     }
 
@@ -523,8 +520,8 @@ SaveFolderFill addNeighborhoods(const fs::path& installRoot, const paths::SaveFo
         if (product.code == "?") {
             continue;
         }
-        if (const auto source = userDataFolder(product)) {
-            ok = copier.copyTree(*source / "Neighborhoods", staging);
+        if (const auto source = shippedUserData(product, "Neighborhoods")) {
+            ok = copier.copyTree(*source, staging);
         }
     }
     if (ok && result.files == 0) {

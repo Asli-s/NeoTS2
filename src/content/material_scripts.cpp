@@ -1,6 +1,7 @@
 #include "content/material_scripts.hpp"
 
 #include "formats/dbpf.hpp"
+#include "paths/any_case.hpp"
 
 #include <algorithm>
 #include <cctype>

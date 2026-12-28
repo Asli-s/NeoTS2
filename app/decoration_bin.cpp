@@ -7,6 +7,7 @@
 #include "formats/dbpf.hpp"
 #include "formats/hash.hpp"
 #include "formats/image.hpp"
+#include "paths/any_case.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -59,7 +60,7 @@ std::vector<fs::path> thumbnailFiles(const fs::path& user, const std::vector<ts2
             while (res.has_relative_path() && lowered(res.filename().string()) != "res") {
                 res = res.parent_path();
             }
-            const fs::path file = res / "UserData" / "Thumbnails" / "CANHObjectsThumbnails.package";
+            const fs::path file = ts2::paths::anyCase(res / "UserData" / "Thumbnails" / "CANHObjectsThumbnails.package");
             std::error_code ec;
             if (seen.insert(file).second && fs::is_regular_file(file, ec)) {
                 files.push_back(file);

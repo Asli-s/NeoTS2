@@ -56,6 +56,8 @@
 #include "sim/index_code_source.hpp"
 #include "sim/object_snow.hpp"
 #include "parse_float.hpp"
+#include "paths/any_case.hpp"
+#include "paths/names.hpp"
 #include "paths/save_folders.hpp"
 
 #include <algorithm>
@@ -73,6 +75,20 @@
 #endif
 
 namespace {
+
+void gameFilesAreFoundInAnyCase() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "neots2_any_case";
+    std::error_code error;
+    fs::remove_all(root, error);
+    fs::create_directories(root / "ui" / "fonts");
+    std::ofstream(root / "ui" / "fonts" / "fontstyle.ini") << "x";
+    const fs::path found = ts2::paths::anyCase(root / "UI" / "Fonts" / "FontStyle.ini");
+    CHECK(fs::is_regular_file(found) && fs::equivalent(found, root / "ui" / "fonts" / "fontstyle.ini"));
+    CHECK(ts2::paths::anyCase(root / "UI" / "None") == root / "UI" / "None");
+    CHECK(ts2::paths::anyCase({}).empty());
+    fs::remove_all(root, error);
+}
 
 void stepsSoundLikeTheFirstPaintNearby() {
     using namespace ts2::content;
