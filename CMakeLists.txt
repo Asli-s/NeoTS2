@@ -103,7 +103,9 @@ if(MSVC)
     add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/MP>)
 endif()
 
+find_package(Threads REQUIRED)
 add_library(project_warnings INTERFACE)
+target_link_libraries(project_warnings INTERFACE Threads::Threads)
 if(MSVC)
     # /sdl: extra security checks and warnings in our own code (third-party code is left as it is).
     target_compile_options(project_warnings INTERFACE /W4 /permissive- /utf-8 $<$<CXX_COMPILER_ID:MSVC>:/sdl>
