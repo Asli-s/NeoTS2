@@ -128,6 +128,23 @@ int ObjectMaterials::material(const std::string& name, ts2::scene::Scene& scene)
     return materials_[key] = m;
 }
 
+std::vector<int> ObjectMaterials::readAgain(const std::string& part, ts2::scene::Scene& scene) {
+    builder_.forgetMaterials(part);
+    std::vector<int> changed;
+    for (std::size_t i = 0, count = scene.materials.size(); i < count; ++i) {
+        const std::string name = scene.materials[i].name;
+        if (ts2::scene::lower(name).find(part) == std::string::npos) {
+            continue;
+        }
+        if (const int fresh = builderMaterial(builder_.material(name), scene); fresh >= 0) {
+            const ts2::scene::Material now = scene.materials[static_cast<std::size_t>(fresh)];
+            scene.materials[i] = now;
+            changed.push_back(static_cast<int>(i));
+        }
+    }
+    return changed;
+}
+
 // The game copies tvscreenanimations_screen_simscommercial for a station, with lighting off and
 // the station's movie as its base texture. Its picture starts black.
 int ObjectMaterials::stationMaterial(const std::string& name, ts2::scene::Scene& scene) {

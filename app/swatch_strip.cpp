@@ -1,7 +1,11 @@
 #include "swatch_strip.hpp"
 
+#include "content/ui_meters.hpp"
+
 #include <algorithm>
 #include <cstdint>
+#include <format>
+#include <utility>
 
 namespace app {
 
@@ -11,6 +15,25 @@ constexpr std::uint32_t kScripts = 0xA99D8A11;
 constexpr std::uint32_t kPrevious = 0x1004, kNext = 0x1005, kArea = 0x1006;
 constexpr std::uint32_t kSwatch = 0x3C605F86, kSwatchButton = 0x0001, kSwatchPicture = 0x0002, kSwatchIcon = 0x0003;
 constexpr int kSwatchStep = 50;
+constexpr std::uint32_t kClickSound = 0xFF33902E;
+constexpr std::uint32_t kImages = 0x499DB772, kEditArt = 0x000B0250;
+constexpr int kEditWidth = 21, kEditHeight = 15, kEditX = 30, kEditY = 1;
+
+int addEdit(ts2::ui::Screen& screen, int cell) {
+    const ts2::ui::Window made{{{"iid", "IGZWinBtn"}, {"winflag_visible", "yes"}, {"area", std::format("(0,0,{},{})", kEditWidth, kEditHeight)}, {"showcaption", "no"},
+                                {"tips", "yes"}, {"tiptext", "Edit This Recolor"}, {"btnclicksnd", std::format("{{00000000,{:08x}}}", kClickSound)}},
+                               {}};
+    const int button = screen.addWindows({made}, kEditX, kEditY, cell);
+    if (const auto art = screen.data().image(kImages, kEditArt)) {
+        auto small = ts2::content::scaled(*art, kEditWidth * 4, kEditHeight);
+        // Some UI mods have see-through icons, which don't show on a picture.
+        for (std::size_t i = 3; i < small.rgba.size(); i += 4) {
+            small.rgba[i] = static_cast<std::uint8_t>(std::min(small.rgba[i] * 2, 255));
+        }
+        screen.setImage(button, std::move(small));
+    }
+    return button;
+}
 
 } // namespace
 
@@ -18,6 +41,8 @@ void SwatchStrip::attach(ts2::ui::Screen& screen, int strip, int perPage, int co
     screen_ = &screen;
     strip_ = strip;
     cells_.clear();
+    edits_.clear();
+    edit_ = false;
     const int area = screen.find(strip, kArea);
     const int across = columns > 0 ? columns : std::max(perPage, 1);
     for (int i = 0; i < perPage; ++i) {
@@ -45,12 +70,18 @@ void SwatchStrip::mark(std::size_t chosen) {
     }
 }
 
+void SwatchStrip::markEdited(std::size_t choice) {
+    edited_ = choice;
+    show();
+}
+
 void SwatchStrip::setPictures(const Choices& pictures) {
     if (!choices_ || pictures.pictures.size() != choices_->pictures.size() || pictures.large.size() != choices_->large.size()) {
         return;
     }
     choices_->pictures = pictures.pictures;
     choices_->large = pictures.large;
+    choices_->editable = pictures.editable;
     show();
 }
 
@@ -74,6 +105,15 @@ void SwatchStrip::show() {
             s.setImage(picture, *choices_->pictures[at]);
         }
         s.setChecked(s.find(cell, kSwatchButton), at == choices_->chosen);
+        const bool editable = at < choices_->editable.size() && choices_->editable[at];
+        edits_.resize(size, -1);
+        if (editable && edits_[i] < 0) {
+            edits_[i] = addEdit(s, cell);
+        }
+        if (edits_[i] >= 0) {
+            s.setVisible(edits_[i], editable);
+            s.setChecked(edits_[i], at == edited_);
+        }
     }
     s.setVisible(s.find(strip_, kPrevious), first != 0);
     s.setVisible(s.find(strip_, kNext), first + size < total);
@@ -93,7 +133,9 @@ std::optional<std::size_t> SwatchStrip::clicked(int window, bool& handled) {
     }
     for (std::size_t i = 0; i < cells_.size(); ++i) {
         const std::size_t at = static_cast<std::size_t>(page_) * cells_.size() + i;
-        if (s.id(window) == kSwatchButton && s.parent(window) == cells_[i] && at < count()) {
+        const bool edit = i < edits_.size() && edits_[i] >= 0 && window == edits_[i];
+        if ((edit || (s.id(window) == kSwatchButton && s.parent(window) == cells_[i])) && at < count()) {
+            edit_ = edit;
             choices_->chosen = at;
             show();
             handled = true;

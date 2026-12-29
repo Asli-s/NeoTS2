@@ -1787,6 +1787,7 @@ private:
     std::string recolourName() const;
     bool saveRecolour(const std::string& name);
     std::filesystem::path keepUnsavedRecolour();
+    std::filesystem::path changeRecolour(const std::filesystem::path& file);
     void showRecolourError(const std::exception& error, const std::string& text);
     void payDesign(std::uint32_t object, const std::vector<ts2::content::RecolourChoice>& colours, const std::vector<ts2::content::RecolourChoice>& replaced);
     void openStoryEditor();
@@ -1910,7 +1911,7 @@ private:
         std::vector<int> slots;
         std::vector<std::filesystem::path> saved;
         std::vector<std::string> before;
-        bool direct = false;
+        bool direct = false, finish = false;
     };
     Recolour recolour_;
     app::StoryEditorDialog storyEditor_;

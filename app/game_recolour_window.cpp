@@ -89,13 +89,14 @@ RecolourWindow::Recolours Game::recolourList() {
         return {};
     }
     auto list = lotUi_.designList(*lotLife_);
-    return {std::move(list.strips), std::move(list.names), lotUi_.designPicks()};
+    return {std::move(list.strips), std::move(list.names), lotUi_.designPicks(), std::move(list.files)};
 }
 
 RecolourWindow::Source Game::recolourSource() {
     auto& r = recolour_;
     RecolourWindow::Source source;
     source.recolours = recolourList();
+    source.unsaved = r.shown->wearsUnsaved();
     source.pictures = r.shown->partPictures(lot_, static_cast<unsigned>(std::ceil(static_cast<float>(RecolourWindow::pictureSide(r.shown->partCount())) *
                                                                                   std::max(1.0f, screen_.uiSize()))));
     source.colours = r.shown->colours();
@@ -114,7 +115,10 @@ RecolourWindow::Source Game::recolourSource() {
         renderer_.changeMaterials(lot_, changed);
     };
     source.save = [this] {
-        if (!recolour_.naming.open(screen_, uiWidth_, uiHeight_, PlaceLotDialog::Kind::Rename, recolourName(), "Name this recolor")) {
+        const auto& editing = recolour_.window.editing();
+        if (!editing.empty() && !ts2::content::isUnsavedPlace(editing)) {
+            recolour_.finish = true;
+        } else if (!recolour_.naming.open(screen_, uiWidth_, uiHeight_, PlaceLotDialog::Kind::Rename, recolourName(), "Name this recolor")) {
             saveRecolour(recolourName());
         }
     };
@@ -250,11 +254,12 @@ std::string Game::recolourName() const {
         item = ts2::content::recolourFileName(model.substr(model.find('!') == std::string::npos ? 0 : model.find('!') + 1));
     }
     const auto& look = r.window.look();
-    const auto colour = r.shown->mainColour(look.colours);
+    auto colour = r.shown->mainColour(look.colours);
     const auto part = static_cast<std::size_t>(std::ranges::find_if(look.shine, &ts2::content::ShineChange::any) - look.shine.begin());
     if (!colour && part < look.shine.size()) {
         return ts2::content::suggestedRecolourName(item, ts2::content::shineName(look.shine[part].on(r.shown->shine()[part].value_or(ts2::content::Shine{}))));
     }
+    colour = colour ? colour : r.shown->unsavedColour();
     return ts2::content::suggestedRecolourName(item, colour ? ts2::content::colourName(*colour) : "Recolor");
 }
 
@@ -292,10 +297,37 @@ std::filesystem::path Game::keepUnsavedRecolour() {
         const auto file = lotLife_->downloads().parent_path() / ts2::content::kUnsavedRecoloursFile;
         const std::uint32_t first = ts2::content::addUnsavedRecolour(file, package);
         lotLife_->takeRecolour(file);
-        lotLife_->offerUnsaved(r.shown->object(), first);
-        return file;
+        const auto made = lotLife_->offerUnsaved(r.shown->object(), first);
+        return made ? ts2::content::recolourPlace(*made) : file;
     } catch (const std::exception& ex) {
         showRecolourError(ex, "The colors could not be kept in your The Sims 2 folder.");
+        return {};
+    }
+}
+
+std::filesystem::path Game::changeRecolour(const std::filesystem::path& file) {
+    auto& r = recolour_;
+    try {
+        std::string token;
+        for (const auto& material : ts2::content::packageRecolours(file)) {
+            const std::string made = ts2::content::recolourToken(material.name);
+            if (!made.empty() && std::ranges::find(r.window.look().worn, made, ts2::content::recolourToken) != r.window.look().worn.end()) {
+                token = made;
+                break;
+            }
+        }
+        if (token.empty()) {
+            throw std::runtime_error("the object wears no recolour of the file");
+        }
+        ts2::content::changeRecolourPackage(file, r.shown->package(r.window.look().colours, r.window.look().shine, false, token));
+        lotLife_->takeRecolour(file);
+        const auto changed = lotLife_->objectMaterials().readAgain("-" + token + "_", lot_);
+        renderer_.addMaterials(lot_);
+        renderer_.changeMaterials(lot_, changed);
+        lotUi_.redrawColours(*lotLife_, file);
+        return file;
+    } catch (const std::exception& ex) {
+        showRecolourError(ex, "The recolor could not be saved in your Downloads folder.");
         return {};
     }
 }
@@ -304,12 +336,14 @@ void Game::answerRecolour(bool accepted) {
     auto& r = recolour_;
     const bool any = r.window.edited();
     std::filesystem::path file;
+    const auto editing = r.window.editing();
+    const bool unsaved = ts2::content::isUnsavedPlace(editing);
     if (accepted && any && r.window.changed()) {
-        file = keepUnsavedRecolour();
+        file = editing.empty() || unsaved ? keepUnsavedRecolour() : changeRecolour(editing);
         if (file.empty()) {
             return;
         }
-    } else if (const auto worn = r.window.savedAs(); accepted && any && worn && *worn < r.saved.size()) {
+    } else if (const auto worn = r.window.savedAs(); accepted && worn && *worn < r.saved.size()) {
         file = r.saved[*worn];
     }
     const bool take = !file.empty();
@@ -323,6 +357,9 @@ void Game::answerRecolour(bool accepted) {
         lotUi_.checkDesignColours(*lotLife_);
         if (take || !r.saved.empty()) {
             lotUi_.refreshDesign(*lotLife_, file, kDesignCost);
+        }
+        if (take && unsaved) {
+            lotUi_.replaceUnsaved(*lotLife_, editing, file);
         }
         lotUi_.designDialog().setHidden(screen_, false);
         previewDesign();
@@ -546,6 +583,9 @@ bool Game::recolourEvent(const ts2::platform::Event& e) {
         cursors_.show(kCursors[static_cast<std::size_t>(r.window.pointer(screen_, x, y))]);
     }
     answer = answer ? answer : r.window.takeAnswer();
+    if (std::exchange(r.finish, false)) {
+        answer = RecolourWindow::Answer::Accept;
+    }
     if (answer) {
         answerRecolour(*answer == RecolourWindow::Answer::Accept);
     } else {

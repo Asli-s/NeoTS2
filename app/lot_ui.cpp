@@ -4,6 +4,7 @@
 #include "platform/platform.hpp"
 #include "aspiration_names.hpp"
 #include "away_tips.hpp"
+#include "content/recolour_package.hpp"
 #include "content/build_scripts.hpp"
 #include "content/catalog_sort.hpp"
 #include "content/college_marks.hpp"
@@ -3025,6 +3026,16 @@ const ts2::tga::Pixels* LotUi::colourPicture(std::uint32_t group, const std::str
     return it->second ? &*it->second : nullptr;
 }
 
+// Players merge packages, and two recolours of an object in one file can't be told apart by it.
+bool LotUi::canEdit(const ts2::content::RecolourChoice& choice) const {
+    const std::string token = ts2::content::recolourToken(choice.material);
+    const auto isOther = [&](const ts2::content::RecolourChoice& other) {
+        return other.custom == choice.custom && ts2::content::recolourToken(other.material) != token;
+    };
+    return !choice.custom.empty() && !token.empty() &&
+           (choice.unsaved || std::ranges::none_of(designStrips_, [&](const auto& strip) { return std::ranges::any_of(strip.choices, isOther); }));
+}
+
 std::vector<SwatchStrip::Choices> LotUi::designSwatches(LotLife& life, std::uint32_t side) {
     const auto lower = [](std::string m) {
         std::transform(m.begin(), m.end(), m.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -3055,6 +3066,11 @@ std::vector<SwatchStrip::Choices> LotUi::designSwatches(LotLife& life, std::uint
             const auto owner = groups.find(lower(model));
             const std::uint32_t group = owner != groups.end() ? owner->second : own;
             shown.pictures.push_back(colourPicture(group, model, choice.subset, choice.material, side, side));
+            shown.editable.push_back(designDialog_.brushShown() && canEdit(choice));
+            if (!coloursChanged_.empty() && choice.custom == coloursChanged_) {
+                const std::uint32_t key = ts2::content::ObjectThumbnails::colourKey(group, model, choice.subset, choice.material);
+                coloursToDraw_.insert_or_assign({group, key}, PictureToDraw{0, 0, model, choice.subset, choice.material, group, key});
+            }
         }
         strips.push_back(std::move(shown));
     }
@@ -3071,6 +3087,7 @@ bool LotUi::openDesign(LotLife& life, std::uint32_t object, int x, int y, std::i
     }
     designObject_ = object;
     designAt_ = {x, y};
+    takenOff_.clear();
     const auto strips = designSwatches(life);
     std::string line = screen_.data().text(kUiText, kCostLine);
     if (const auto at = line.find("%s"); at != std::string::npos) {
@@ -3090,15 +3107,20 @@ void LotUi::refreshDesign(LotLife& life, const std::filesystem::path& picked, st
             before.emplace_back(designStrips_[k].subset, *choice);
         }
     }
+    const auto place = designDialog_.place(screen_);
+    auto takenOff = takenOff_;
     designDialog_.close(screen_);
     if (!openDesign(life, designObject_, designAt_[0], designAt_[1], cost)) {
         return;
     }
+    designDialog_.moveTo(screen_, place[0], place[1]);
+    takenOff_ = std::move(takenOff);
+    leaveOutTakenOff();
     auto chosen = pickedFrom(picked);
     for (std::size_t k = 0; k < designStrips_.size(); ++k) {
         const auto& strip = designStrips_[k];
         const auto had = std::ranges::find(before, strip.subset, [](const auto& b) { return b.first; });
-        if (had == before.end() || (chosen[k] < strip.choices.size() && !picked.empty() && strip.choices[chosen[k]].custom == picked)) {
+        if (had == before.end() || (chosen[k] < strip.choices.size() && !picked.empty() && ts2::content::recolourPlace(strip.choices[chosen[k]]) == picked)) {
             continue;
         }
         const auto same = std::ranges::find_if(strip.choices, [&](const auto& c) { return c.material == had->second.material && c.own == had->second.own; });
@@ -3117,11 +3139,13 @@ std::string choiceName(const ts2::content::RecolourChoice& choice) { return choi
 } // namespace
 
 LotUi::DesignList LotUi::designList(LotLife& life) {
-    DesignList out{designSwatches(life), {}};
+    DesignList out{designSwatches(life), {}, {}};
     for (const auto& strip : designStrips_) {
         auto& names = out.names.emplace_back();
+        auto& files = out.files.emplace_back();
         for (const auto& choice : strip.choices) {
             names.push_back(choiceName(choice));
+            files.push_back(ts2::content::recolourPlace(choice));
         }
     }
     return out;
@@ -3152,14 +3176,15 @@ void LotUi::relistDesign(LotLife& life) {
     ts2::content::leaveOutCustomColours(strips);
     if (strips.size() == designStrips_.size()) {
         designStrips_ = std::move(strips);
+        leaveOutTakenOff();
         pickDesign(life, picks);
     }
 }
 
-std::vector<std::size_t> LotUi::pickedFrom(const std::filesystem::path& package) const {
+std::vector<std::size_t> LotUi::pickedFrom(const std::filesystem::path& place) const {
     std::vector<std::size_t> out;
     for (const auto& strip : designStrips_) {
-        const auto made = std::ranges::find_if(strip.choices, [&](const auto& c) { return !package.empty() && c.custom == package; });
+        const auto made = std::ranges::find_if(strip.choices, [&](const auto& c) { return !place.empty() && ts2::content::recolourPlace(c) == place; });
         out.push_back(made != strip.choices.end() ? static_cast<std::size_t>(made - strip.choices.begin()) : strip.chosen);
     }
     return out;

@@ -738,7 +738,9 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         return true;
     }
     if (lotUi_.designDialog().isOpen() && !recolour_.window.isOpen()) {
-        cursors_.show(app::Cursors::kArrow);
+        using Hold = DesignDialog::Hold;
+        const Hold hold = lotUi_.designDialog().drag(screen_, e, ix, iy);
+        cursors_.show(hold == Hold::Held ? Cursors::kHandHolding : hold == Hold::Over ? Cursors::kHandOpen : Cursors::kArrow);
         bool accepted = false;
         if (const auto clicked = clickAt(ix, iy); clicked && lotUi_.designDialog().clicked(screen_, *clicked, accepted)) {
             answerDesign(accepted);
@@ -747,8 +749,21 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
                 lotUi_.designDialog().refuseBrush(screen_, screen_.data().text(kUiText, kNotDesignable));
                 previewDesign();
             }
+        } else if (const auto edited = lotUi_.designDialog().takeEdit(); edited && lotLife_) {
+            (void)lotUi_.designDialog().takePicked();
+            const auto file = lotUi_.pickWholeRecolour(*lotLife_, *edited);
+            lotUi_.checkDesignColours(*lotLife_);
+            previewDesign();
+            if (openRecolour(designObject_, false)) {
+                recolour_.window.edit(screen_, file);
+            }
         } else if (const auto strip = lotUi_.designDialog().takeDelete()) {
-            lotUi_.askDeleteColour(*strip);
+            if (lotLife_ && lotUi_.takeOffUnsaved(*lotLife_, *strip)) {
+                lotUi_.checkDesignColours(*lotLife_);
+                previewDesign();
+            } else {
+                lotUi_.askDeleteColour(*strip);
+            }
         } else if (lotUi_.designDialog().takePicked()) {
             if (lotLife_) {
                 lotUi_.checkDesignColours(*lotLife_);

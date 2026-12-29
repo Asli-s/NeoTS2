@@ -163,6 +163,10 @@ public:
     std::vector<int> materialsOf(const ts2::sim::SimObject& object, const ts2::scene::Mesh& mesh,
                                  const std::vector<ts2::scenegraph::MaterialOverride>& saved, ts2::scene::Scene& scene);
 
+    // Reads the materials with `part` (lowercase) in their name again, after their file changed. Everything that
+    // shows one shows the new one. Gives the changed ones, which the renderer has to be told of.
+    std::vector<int> readAgain(const std::string& part, ts2::scene::Scene& scene);
+
 private:
     std::optional<ts2::sim::SnowReach> snowReach_;
     std::map<int, int> snowed_;  // a scene mesh and the same under snow

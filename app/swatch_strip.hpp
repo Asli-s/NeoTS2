@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -20,6 +21,7 @@ public:
         std::vector<const ts2::tga::Pixels*> pictures;
         std::vector<const ts2::tga::Pixels*> large;  // each choice's picture at a bigger size, where one shows it
         std::size_t chosen = 0;
+        std::vector<bool> editable;  // Not in the original game: whose swatch has a button to change the colour.
     };
 
     // Makes `perPage` cells in the area of strip window `strip`, in rows of `columns` cells, 0 for a single row.
@@ -36,15 +38,20 @@ public:
     // A click on the strip's page buttons or cells: the choice picked, if a cell was clicked. A page
     // button turns the page.
     std::optional<std::size_t> clicked(int window, bool& handled);
+    bool takeEdit() { return std::exchange(edit_, false); }
+    // The choice being edited has its button in green, none past the end.
+    void markEdited(std::size_t choice);
 
 private:
     void show();
 
     ts2::ui::Screen* screen_ = nullptr;
     int strip_ = -1;
-    std::vector<int> cells_;
+    std::vector<int> cells_, edits_;
     std::optional<Choices> choices_;
     int page_ = 0;
+    std::size_t edited_ = static_cast<std::size_t>(-1);
+    bool edit_ = false;
 };
 
 } // namespace app

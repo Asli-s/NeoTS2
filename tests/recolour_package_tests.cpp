@@ -481,6 +481,7 @@ void otherDesignsComeFromTheCatalog() {
     };
     const texture::Levels red = noisyTexture(8, kDxt1, 1), blue = noisyTexture(8, kDxt1, 2), green = noisyTexture(8, kDxt1, 3);
     add("mine", "top", 0, green, "mine.package");
+    add("##0x1C050000!sofa-0a1b2c3d_top_recolour", "top", 0, noisyTexture(8, kDxt1, 7), "made.package");
     add("sofa_red", "top", 0, red);
     add("sofa_blue", "top", 0, blue);
     add("sofa_blue_again", "top", 0, blue);
@@ -491,7 +492,14 @@ void otherDesignsComeFromTheCatalog() {
     const auto subset = ts2::content::gatherRecolourSubset(catalog, worn, files.source(), ts2::sim::recolourRow);
     CHECK(subset.has_value());
     if (subset) {
-        CHECK(ts2::content::otherDesigns(catalog, worn, subset->states[0], files.source()) == std::vector<texture::Levels>({blue, green}));
+        using Designs = std::vector<ts2::content::OtherDesign>;
+        CHECK(ts2::content::otherDesigns(catalog, worn, subset->states[0], files.source()) == Designs({{"sofa_blue", blue}, {"mine", green}}));
+        auto made = subset->states[0];
+        made.textureName += ts2::content::originMark({ts2::content::designNumber("##0x1C050000!Mine"), {2, 1}});
+        CHECK(ts2::content::otherDesigns(catalog, worn, made, files.source()) == Designs({{"mine", green}, {"sofa_blue", blue}}));
+        const auto origin = ts2::content::originOf(made.textureName);
+        CHECK(origin && origin->design == ts2::content::designNumber("mine") && origin->colours == std::vector<std::size_t>({2, 1}));
+        CHECK(!ts2::content::originOf("sofa_red") && !ts2::content::originOf("-f1234567-2") && !ts2::content::originOf("a-f12345678-") && !ts2::content::originOf("a-f12345678-20"));
     }
 }
 
@@ -705,6 +713,55 @@ void unsavedRecoloursShareAFile() {
     CHECK(throws([&] { (void)ts2::content::addUnsavedRecolour(file, made("0a1b2c42", true)); }) && fs::file_size(file) == 4);
 }
 
+void unsavedRecoloursInOneFileAreToldApart() {
+    ts2::content::RecolourChoice one, other;
+    one.custom = other.custom = std::filesystem::path("folder") / ts2::content::kUnsavedRecoloursFile;
+    one.material = "##0x1C050000!sink-0a1b2c3d_sink_recolour_clean";
+    other.material = "##0x1C050000!sink-1a1b2c3d_sink_recolour_clean";
+    one.unsaved = other.unsaved = true;
+    CHECK(ts2::content::recolourPlace(one) != ts2::content::recolourPlace(other) && ts2::content::isUnsavedPlace(ts2::content::recolourPlace(one)));
+    one.unsaved = false;
+    CHECK(ts2::content::recolourPlace(one) == one.custom && !ts2::content::isUnsavedPlace(one.custom) && !ts2::content::isUnsavedPlace({}));
+}
+
+void aRecolourIsChangedInItsFile() {
+    const TestFolder folder;
+    const auto of = [](const char* subset, std::uint32_t seed) {
+        return RecolourSubset{"stool_cres", subset, 42, {look("m", "_clean", 0, -1, noisyTexture(4, 1, seed)), look("n", "_dirty", 2, -1, noisyTexture(4, 1, seed + 1))}, {}};
+    };
+    const RecolourSubset both[] = {of("wood", 1), of("seat", 5)};
+    const fs::path file = ts2::content::writeRecolourPackage(folder.path, "stool", ts2::content::makeRecolourPackage(both, kToken, kFirst));
+    const auto textureOf = [&](const std::string& material) {
+        const auto txmt = resourceNamed(file, testres::kTxmt, material + "_txmt");
+        const auto name = txmt ? ts2::scenegraph::parseMaterial(*txmt).properties.at("stdMatBaseTextureName") : std::string();
+        return std::pair(name, resourceNamed(file, testres::kTxtr, name + "_txtr"));
+    };
+    const std::string wood = std::string("##0x1C050000!stool-") + kToken + "_wood_recolour_clean", seat = std::string("##0x1C050000!stool-") + kToken + "_seat_recolour_clean";
+    CHECK(ts2::content::recolourToken(wood) == "0a1b2c3d" && ts2::content::recolourToken("stool_wood").empty());
+    CHECK(ts2::content::recolourToken("_recolour").empty() && ts2::content::recolourToken("##0x1C050000!stool-0a1b2c3g_wood_recolour").empty());
+    const auto before = ts2::content::packageRecolours(file);
+    const auto hadWood = textureOf(wood), hadSeat = textureOf(seat);
+    const RecolourSubset changed = of("wood", 9);
+    for (const char* ending : {"-00000001", "-00000002"}) {
+        ts2::content::changeRecolourPackage(file, ts2::content::makeRecolourPackage(std::span(&changed, 1), kToken, 7, false, ending));
+    }
+    const auto after = ts2::content::packageRecolours(file);
+    CHECK(before.size() == 4 && after.size() == 4);
+    for (const auto& m : before) {
+        CHECK(std::ranges::any_of(after, [&](const auto& n) { return n.name == m.name && n.family == m.family && n.instance == m.instance; }));
+    }
+    const auto nowWood = textureOf(wood);
+    CHECK(nowWood.second && nowWood.first != hadWood.first && nowWood.second != hadWood.second && textureOf(seat) == hadSeat);
+    CHECK(!resourceNamed(file, testres::kTxtr, hadWood.first + "_txtr"));
+    ts2::dbpf::Package open(file);
+    CHECK(std::ranges::count(open.entries(), testres::kTxtr, [](const auto& e) { return e.key.type; }) == 4);
+    open.close();
+    const auto size = fs::file_size(file);
+    std::ofstream(folder.path / "broken.package") << "none";
+    CHECK(throws([&] { ts2::content::changeRecolourPackage(folder.path / "broken.package", ts2::content::makeRecolourPackage(both, kToken, 7)); }));
+    CHECK(fs::file_size(file) == size && fs::file_size(folder.path / "broken.package") == 4);
+}
+
 void plainColoursGetATexture() {
     Files files;
     const std::vector<std::pair<std::string, std::string>> brown{{"stdMatDiffCoef", "0.4,0.2,0.1"}};
@@ -870,6 +927,8 @@ std::vector<Test> recolourPackageTests() {
         {"an existing recolour file is kept", anExistingFileIsKept},
         {"a written recolour stays until deleted", aWrittenRecolourStaysUntilDeleted},
         {"unsaved recolours share a file", unsavedRecoloursShareAFile},
+        {"unsaved recolours in one file are told apart", unsavedRecoloursInOneFileAreToldApart},
+        {"a recolour is changed in its file", aRecolourIsChangedInItsFile},
         {"plain colours get a texture", plainColoursGetATexture},
         {"a missing recolour shows the usual colour", aMissingRecolourShowsTheUsualColour},
         {"open assets take a written recolour", openAssetsTakeARecolour},

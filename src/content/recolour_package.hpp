@@ -26,6 +26,7 @@ struct RecolourState {
     texture::Levels texture;
     // Such as "_dirty". The game finds a look by it, not by the flags.
     std::string ending;
+    std::string origin;   // the end of its texture's name in a recolour, from originMark
     bool tinted = false;  // the material's tint was put into `texture`, which has to be written even uncoloured
 };
 
@@ -41,6 +42,7 @@ struct RecolourSubset {
         std::vector<RecolourState> states;
     };
     std::vector<Linked> linked;
+    bool unsaved = false;  // the object wears an unsaved recolour
 };
 
 struct WornSubset {
@@ -62,15 +64,39 @@ using RowFinder = std::function<std::optional<std::size_t>(std::span<const std::
 [[nodiscard]] std::optional<RecolourSubset> gatherRecolourSubset(const RecolourCatalog& catalog, const WornSubset& worn, const ResourceSource& source,
                                                                  const RowFinder& rowOf);
 
-[[nodiscard]] std::vector<texture::Levels> otherDesigns(const RecolourCatalog& catalog, const WornSubset& worn, const RecolourState& usual,
+// Close colours can't be told apart in a recolour's own picture, so its texture's name ends with the design it was
+// made from and how many colours each part had.
+struct RecolourOrigin {
+    std::uint32_t design = 0;  // from designNumber
+    std::vector<std::size_t> colours;
+};
+[[nodiscard]] std::uint32_t designNumber(std::string_view material);
+[[nodiscard]] std::string originMark(const RecolourOrigin& origin);
+[[nodiscard]] std::optional<RecolourOrigin> originOf(std::string_view texture);
+
+struct OtherDesign {
+    std::string material;
+    texture::Levels texture;
+    bool operator==(const OtherDesign&) const = default;
+};
+// Without the recolours made here, as they show no design of their own.
+[[nodiscard]] std::vector<OtherDesign> otherDesigns(const RecolourCatalog& catalog, const WornSubset& worn, const RecolourState& usual,
                                                         const ResourceSource& source);
 
 // `token` is 8 hex digits and must be new for each package, as all its names and families come from it.
 [[nodiscard]] dbpf::PackageImage makeRecolourPackage(std::span<const RecolourSubset> subsets, std::string_view token, std::uint32_t firstInstance,
-                                                    bool unsaved = false);
+                                                    bool unsaved = false, std::string_view textureEnding = {});
 [[nodiscard]] std::uint32_t recolourInstanceNow();
 
 std::filesystem::path writeRecolourPackage(const std::filesystem::path& folder, const std::string& name, const dbpf::PackageImage& package);
+// The token a material's name was made with by makeRecolourPackage, empty for any other material.
+[[nodiscard]] std::string recolourToken(std::string_view material);
+// Which recolour a material belongs to: its file, and for an unsaved one its token below that, as they share a file.
+[[nodiscard]] std::filesystem::path recolourPlace(const RecolourChoice& choice);
+[[nodiscard]] bool isUnsavedPlace(const std::filesystem::path& place);
+// Puts the new looks of a recolour made with the same token in its file, under the names objects wear them by.
+// The rest of the file stays. Its textures need an ending of their own, as open pictures are kept by name.
+void changeRecolourPackage(const std::filesystem::path& file, const dbpf::PackageImage& package);
 std::uint32_t addUnsavedRecolour(const std::filesystem::path& file, const dbpf::PackageImage package);
 
 } // namespace ts2::content

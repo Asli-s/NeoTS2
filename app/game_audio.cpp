@@ -549,6 +549,7 @@ void Game::answerDesign(bool accepted) {
         lotLife_->designRestore();
     }
     if (accepted && lotLife_) {
+        lotLife_->leaveOutUnsaved(designObject_, lotUi_.unsavedTakenOff());
         payDesign(designObject_, colours, replaced);
     }
     designObject_ = 0;

@@ -3,6 +3,7 @@
 #include "content/downloads.hpp"
 #include "content/lot.hpp"
 #include "content/lot_content.hpp"
+#include "content/recolour_package.hpp"
 #include "sim/custom_use.hpp"
 
 #include <algorithm>
@@ -244,7 +245,7 @@ void LotUi::checkDesignColours(LotLife& life) {
         const auto* choice = designChoice(k);
         // A colour that came in the object's own file can't be deleted without it.
         const bool deletable = choice != nullptr && !choice->custom.empty() && !choice->unsaved && own != choice->custom;
-        designDialog_.showDelete(screen_, k, deletable);
+        designDialog_.showDelete(screen_, k, deletable || (choice != nullptr && choice->unsaved && designStrips_[k].choices.size() > 1));
         customDelete_.coloursUsed.push_back(deletable && ts2::sim::recolourOnLot(life.simulation().world(), *choice));
     }
 }
@@ -258,6 +259,69 @@ void LotUi::askDeleteColour(std::size_t strip) {
     c.file = choice->custom;
     c.strip = strip;
     openCustomQuestion(!c.coloursUsed[strip]);
+}
+
+bool LotUi::takeOffUnsaved(LotLife& life, std::size_t strip) {
+    const auto* choice = designChoice(strip);
+    if (choice == nullptr || !choice->unsaved || designStrips_[strip].choices.size() < 2) {
+        return false;
+    }
+    takenOff_.insert(choice->family);
+    auto chosen = designDialog_.chosen();
+    leaveOutTakenOff();
+    chosen[strip] = std::min(chosen[strip], designStrips_[strip].choices.size() - 1);
+    designDialog_.showChoices(designSwatches(life), chosen);
+    return true;
+}
+
+std::filesystem::path LotUi::pickWholeRecolour(LotLife& life, std::size_t strip) {
+    const auto* choice = designChoice(strip);
+    const std::filesystem::path place = choice != nullptr ? ts2::content::recolourPlace(*choice) : std::filesystem::path();
+    auto chosen = designDialog_.chosen();
+    for (std::size_t k = 0; !place.empty() && k < chosen.size() && k < designStrips_.size(); ++k) {
+        const auto& choices = designStrips_[k].choices;
+        const auto made = std::ranges::find(choices, place, ts2::content::recolourPlace);
+        if (k != strip && made != choices.end()) {
+            chosen[k] = static_cast<std::size_t>(made - choices.begin());
+        }
+    }
+    designDialog_.showChoices(designSwatches(life), chosen);
+    return place;
+}
+
+void LotUi::replaceUnsaved(LotLife& life, const std::filesystem::path& had, const std::filesystem::path& made) {
+    const auto picks = designPicks();
+    for (auto& strip : designStrips_) {
+        auto& choices = strip.choices;
+        const auto old = std::ranges::find(choices, had, ts2::content::recolourPlace), fresh = std::ranges::find(choices, made, ts2::content::recolourPlace);
+        if (old == choices.end() || fresh == choices.end()) {
+            continue;
+        }
+        takenOff_.insert(old->family);
+        life.placeUnsaved(designObject_, fresh->family, old->family);
+        std::iter_swap(old, fresh);
+        choices.erase(fresh);
+    }
+    pickDesign(life, picks);
+    checkDesignColours(life);
+}
+
+void LotUi::redrawColours(LotLife& life, const std::filesystem::path& file) {
+    coloursChanged_ = file;
+    (void)designSwatches(life);
+    coloursChanged_.clear();
+}
+
+void LotUi::leaveOutTakenOff() {
+    for (auto& strip : designStrips_) {
+        for (std::size_t k = strip.choices.size(); k-- > 0;) {
+            if (strip.choices.size() < 2 || !strip.choices[k].unsaved || !takenOff_.contains(strip.choices[k].family)) {
+                continue;
+            }
+            strip.choices.erase(strip.choices.begin() + static_cast<std::ptrdiff_t>(k));
+            strip.chosen = strip.chosen == k ? strip.choices.size() : strip.chosen > k ? strip.chosen - 1 : strip.chosen;
+        }
+    }
 }
 
 } // namespace app

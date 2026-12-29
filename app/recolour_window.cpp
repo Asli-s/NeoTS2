@@ -1,5 +1,6 @@
 #include "recolour_window.hpp"
 
+#include "content/recolour_package.hpp"
 #include "content/ui_meters.hpp"
 #include "face_slider_component.hpp"
 #include "key_commands.hpp"
@@ -61,6 +62,7 @@ constexpr Box kFewer{400, 68, 30, 16}, kMore{566, 64, 30, 23};
 constexpr int kSmallSwatchStep = 27, kSmallSwatchSide = 28, kSwatchesY = 96;
 constexpr std::size_t kShades = 7;
 constexpr int kTopEdge = 46;
+constexpr const char *kCreateTitle = "Create a Recolor", *kEditTitle = "Edit Recolor";
 
 constexpr float kTurnPerUnit = 0.01f, kNearest = 0.36f, kFurthest = 1.25f, kZoomPerNotch = 0.06f;
 constexpr std::size_t kCodeLength = 7;
@@ -319,6 +321,7 @@ bool RecolourWindow::open(ts2::ui::Screen& screen, int width, int height, Source
     size_ = {width, height};
     source_ = std::move(source);
     source_.recolours.names.resize(source_.recolours.strips.size());
+    source_.recolours.files.resize(source_.recolours.strips.size());
     source_.recolours.worn.resize(source_.recolours.strips.size());
     now_.look.worn = source_.recolours.worn;
     source_.colours.resize(parts);
@@ -385,7 +388,7 @@ void RecolourWindow::clearScript(ts2::ui::Screen& screen) {
         if (id != 0 && id != kView && id != kOk && id != kCancel) {
             screen.remove(child);
         } else if (id == 0 && !screen.text(child).empty()) {
-            screen.setText(child, "Create a Recolor");
+            screen.setText(child, kCreateTitle);
         }
     }
 }
@@ -470,6 +473,7 @@ void RecolourWindow::listRecolours(ts2::ui::Screen&, Recolours recolours) {
     source_.recolours = std::move(recolours);
     auto& list = source_.recolours;
     list.names.resize(list.strips.size());
+    list.files.resize(list.strips.size());
     for (std::size_t k = 0; k < strips_.size() && k < list.strips.size(); ++k) {
         if (strips_[k].count() == list.strips[k].pictures.size() && strips_[k].count() > 0) {
             strips_[k].setPictures(list.strips[k]);
@@ -487,21 +491,44 @@ void RecolourWindow::markRecolours() {
     const auto& names = source_.recolours.names;
     for (std::size_t k = 0; k < strips_.size() && k < names.size() && k < now_.look.worn.size(); ++k) {
         const auto worn = std::ranges::find(names[k], now_.look.worn[k]);
-        strips_[k].mark(edited() ? names[k].size() : static_cast<std::size_t>(worn - names[k].begin()));
+        const auto at = static_cast<std::size_t>(worn - names[k].begin());
+        const auto& files = source_.recolours.files[k];
+        strips_[k].mark(edited() ? names[k].size() : at);
+        strips_[k].markEdited(!editing_.empty() && at < files.size() && files[at] == editing_ ? at : names[k].size());
     }
 }
 
-bool RecolourWindow::pressRecolour(int window) {
+void RecolourWindow::edit(ts2::ui::Screen& screen, const std::filesystem::path& file) {
+    editing_ = file;
+    for (const int child : screen.children(root_)) {
+        if (screen.text(child) == kCreateTitle || screen.text(child) == kEditTitle) {
+            screen.setText(child, file.empty() ? kCreateTitle : kEditTitle);
+        }
+    }
+    screen.setTip(saveButton_, file.empty() || ts2::content::isUnsavedPlace(file) ? "Save to Recolors" : "Save This Recolor");
+    markRecolours();
+}
+
+bool RecolourWindow::pressRecolour(ts2::ui::Screen& screen, int window) {
     const auto& names = source_.recolours.names;
+    const auto& files = source_.recolours.files;
     for (std::size_t k = 0; k < strips_.size() && k < names.size(); ++k) {
         bool handled = false;
         const auto picked = strips_[k].clicked(window, handled);
         if (picked && *picked < names[k].size() && k < now_.look.worn.size()) {
             auto worn = now_.look.worn;
             worn[k] = names[k][*picked];
-            if (edited() || worn != now_.look.worn) {
+            const bool edits = strips_[k].takeEdit() && *picked < files[k].size();
+            for (std::size_t other = 0; edits && other < files.size() && other < worn.size(); ++other) {
+                const auto made = std::ranges::find(files[other], files[k][*picked]);
+                if (other != k && made != files[other].end()) {
+                    worn[other] = names[other][static_cast<std::size_t>(made - files[other].begin())];
+                }
+            }
+            if ((edited() && !edits) || worn != now_.look.worn) {
                 next_ = Next{std::move(worn), std::nullopt, markOf(0)};
             }
+            edit(screen, edits ? files[k][*picked] : std::filesystem::path());
         }
         if (handled) {
             return true;
@@ -522,11 +549,19 @@ void RecolourWindow::restart(ts2::ui::Screen& screen, Source source, bool worn) 
     const auto [width, height] = size_;
     const int x = screen.x(root_), y = screen.y(root_);
     const bool swatches = screen.visible(swatchPage_);
+    const auto editing = std::exchange(editing_, {});
     const float turn = turn_, away = away_;
     if (!open(screen, width, height, std::move(source))) {
         return;
     }
     screen.move(root_, x, y);
+    for (std::size_t k = 0; !editing.empty() && k < now_.look.worn.size(); ++k) {
+        const auto& names = source_.recolours.names[k];
+        const auto at = static_cast<std::size_t>(std::ranges::find(names, now_.look.worn[k]) - names.begin());
+        if (at < source_.recolours.files[k].size() && source_.recolours.files[k][at] == editing) {
+            edit(screen, editing);
+        }
+    }
     turn_ = turn;
     away_ = away;
     moved_ = true;
@@ -1013,7 +1048,7 @@ void RecolourWindow::showHistory(ts2::ui::Screen& screen) {
     screen.setEnabled(undoButton_, history_.canUndo());
     screen.setEnabled(redoButton_, history_.canRedo());
     screen.setEnabled(resetButton_, now_.look != opened_.look);
-    screen.setEnabled(saveButton_, edited() && changed());
+    screen.setEnabled(saveButton_, (edited() || source_.unsaved) && changed());
     markRecolours();
 }
 
@@ -1208,7 +1243,7 @@ std::optional<RecolourWindow::Answer> RecolourWindow::clicked(ts2::ui::Screen& s
     if (id == kCancel) {
         return Answer::Cancel;
     }
-    if (pressRecolour(window)) {
+    if (pressRecolour(screen, window)) {
         return std::nullopt;
     }
     if (window == swatchButton_) {

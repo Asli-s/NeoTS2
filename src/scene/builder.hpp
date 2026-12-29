@@ -290,6 +290,10 @@ public:
     bool smoothLotSkirts() const { return smoothLotSkirts_; }
     // The season the plants and outdoor objects added from now on wear.
     void setSeason(const SeasonLook& season);
+    // The next material() reads those with `part` (lowercase) in their name from their file again.
+    void forgetMaterials(const std::string& part) {
+        std::erase_if(materials_, [&](const auto& known) { return known.first.find(part) != std::string::npos; });
+    }
     const SeasonLook& season() const { return season_; }
     // A model's and a material's name as that season shows it (see seasonModelName). With `sheltered` as an
     // object under a roof wears it, here and below.

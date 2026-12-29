@@ -11,13 +11,18 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <format>
 #include <fstream>
+#include <iterator>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <system_error>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 
@@ -105,8 +110,8 @@ std::string* property(rcol::Material& material, std::string_view name) {
 
 class PackageMaker {
 public:
-    PackageMaker(std::string_view token, std::uint32_t firstInstance, bool unsaved)
-        : token_(lower(token)), nextOverride_(firstInstance), overrideType_(unsaved ? kUnsavedMaterial : kMaterialOverride) {}
+    PackageMaker(std::string_view token, std::uint32_t firstInstance, bool unsaved, std::string_view textureEnding)
+        : token_(lower(token)), textureEnding_(textureEnding), nextOverride_(firstInstance), overrideType_(unsaved ? kUnsavedMaterial : kMaterialOverride) {}
 
     void add(const RecolourSubset& subset) {
         if (subset.states.empty()) {
@@ -182,7 +187,7 @@ private:
             if (base == nullptr) {
                 throw std::runtime_error("a recolour's material has no texture to change");
             }
-            const std::string old = *base, now = std::string(kCustomPrefix) + addTexture(name, state);
+            const std::string old = *base, now = std::string(kCustomPrefix) + addTexture(name + textureEnding_ + state.origin, state);
             std::replace_if(material.textures.begin(), material.textures.end(), [&](const std::string& t) { return sameName(t, old); }, now);
             *base = now;
         }
@@ -209,7 +214,7 @@ private:
         image_.resources.push_back(dbpf::storeResource({overrideType_, kOwnGroup, nextOverride_++, 0}, bytes));
     }
 
-    std::string token_;
+    std::string token_, textureEnding_;
     dbpf::PackageImage image_;
     std::uint32_t nextOverride_, overrideType_;
     std::vector<std::pair<const RecolourState*, std::string>> textures_;
@@ -452,6 +457,7 @@ std::optional<RecolourSubset> gatherRecolourSubset(const RecolourCatalog& catalo
     out.model = picked != nullptr ? picked->model : withModelEnding(worn.model);
     out.subset = picked != nullptr ? picked->subset : worn.subset;
     out.guid = worn.guid;
+    out.unsaved = picked != nullptr && picked->unsaved;
     // The game compares the rows letter for letter and names nearly all its materials in lower case.
     if (picked == nullptr && (rowOf(worn.rows, lower(out.model), lower(out.subset), {}) || !rowOf(worn.rows, out.model, out.subset, {}))) {
         out.model = lower(out.model);
@@ -486,23 +492,56 @@ std::optional<RecolourSubset> gatherRecolourSubset(const RecolourCatalog& catalo
     return out;
 }
 
-std::vector<texture::Levels> otherDesigns(const RecolourCatalog& catalog, const WornSubset& worn, const RecolourState& usual, const ResourceSource& source) {
+std::uint32_t designNumber(std::string_view material) { return hash::crc32(lower(bareName(material))); }
+
+std::string originMark(const RecolourOrigin& origin) {
+    std::string mark = std::format("-f{:08x}-", origin.design);
+    for (const std::size_t count : origin.colours) {
+        mark += static_cast<char>('0' + std::clamp<std::size_t>(count, 1, 9));
+    }
+    return mark;
+}
+
+std::optional<RecolourOrigin> originOf(std::string_view texture) {
+    constexpr std::size_t kDesign = 8, kStart = 2;
+    const std::size_t dash = texture.rfind('-');
+    if (dash == std::string_view::npos || dash < kDesign + kStart || dash + 1 == texture.size()) {
+        return std::nullopt;
+    }
+    const std::string_view design = texture.substr(dash - kDesign, kDesign), counts = texture.substr(dash + 1);
+    if (lower(texture.substr(dash - kDesign - kStart, kStart)) != "-f" || !isToken(design) ||
+        !std::ranges::all_of(counts, [](char c) { return c >= '1' && c <= '9'; })) {
+        return std::nullopt;
+    }
+    RecolourOrigin out;
+    (void)std::from_chars(design.data(), design.data() + design.size(), out.design, 16);
+    for (const char c : counts) {
+        out.colours.push_back(static_cast<std::size_t>(c - '0'));
+    }
+    return out;
+}
+
+std::vector<OtherDesign> otherDesigns(const RecolourCatalog& catalog, const WornSubset& worn, const RecolourState& usual, const ResourceSource& source) {
     constexpr std::size_t kMostDesigns = 6, kMostRead = 12;
     const RecolourMaterial* picked = wornMaterial(catalog, worn);
     std::vector<const RecolourMaterial*> materials = catalog.materials(picked != nullptr ? picked->model : worn.model);
     std::set<std::string> names{lower(usual.material)};
     std::erase_if(materials, [&](const RecolourMaterial* m) {
-        return lower(m->subset) != lower(worn.subset) || m->stateFlags != 0 || flagsOf(endingOf(m->name)) != 0 || !names.insert(lower(m->name)).second;
+        return lower(m->subset) != lower(worn.subset) || m->stateFlags != 0 || flagsOf(endingOf(m->name)) != 0 || !names.insert(lower(m->name)).second ||
+               !recolourToken(m->name).empty();
     });
     std::ranges::stable_partition(materials, [](const RecolourMaterial* m) { return m->custom.empty(); });
+    if (const auto origin = originOf(usual.textureName)) {
+        std::ranges::stable_partition(materials, [&](const RecolourMaterial* m) { return designNumber(m->name) == origin->design; });
+    }
     materials.resize(std::min(materials.size(), kMostRead));
-    std::vector<texture::Levels> out;
+    std::vector<OtherDesign> out;
     std::size_t room = kMostTextureBytes;
     for (const RecolourMaterial* m : materials) {
         auto look = readLook(source, m->name, room);
         if (look && !look->texture.levels.empty() && look->texture.width == usual.texture.width && look->texture.height == usual.texture.height &&
-            look->texture != usual.texture && std::ranges::find(out, look->texture) == out.end()) {
-            out.push_back(std::move(look->texture));
+            look->texture != usual.texture && std::ranges::find(out, look->texture, &OtherDesign::texture) == out.end()) {
+            out.push_back({m->name, std::move(look->texture)});
         }
         if (out.size() == kMostDesigns) {
             break;
@@ -512,11 +551,11 @@ std::vector<texture::Levels> otherDesigns(const RecolourCatalog& catalog, const 
 }
 
 dbpf::PackageImage makeRecolourPackage(std::span<const RecolourSubset> subsets, std::string_view token, std::uint32_t firstInstance,
-                                       bool unsaved) {
+                                       bool unsaved, std::string_view textureEnding) {
     if (subsets.empty() || subsets.size() > kMostSubsets || !isToken(token)) {
         throw std::runtime_error("there is no recolour to write");
     }
-    PackageMaker maker(token, firstInstance, unsaved);
+    PackageMaker maker(token, firstInstance, unsaved, textureEnding);
     for (const RecolourSubset& subset : subsets) {
         maker.add(subset);
     }
@@ -559,10 +598,137 @@ bool putInPlace(const fs::path& written, const fs::path& target) {
     return true;
 }
 
+std::vector<std::uint8_t> readWhole(const fs::path& target) {
+    constexpr std::uintmax_t kMostBytes = std::uintmax_t{1} << 30;
+    std::error_code error;
+    const auto size = fs::file_size(target, error);
+    if (error || size > kMostBytes) {
+        throw std::runtime_error("the recolours in a file can't be read");
+    }
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+    std::ifstream in(target, std::ios::binary);
+    in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!in) {
+        throw std::runtime_error("the recolours in a file can't be read");
+    }
+    return bytes;
+}
+
+void writeOver(const fs::path& target, dbpf::PackageImage& image) {
+    // The directory goes last, so that the resources keep the places readers of the old file know.
+    image.directoryIndexPosition = image.resources.size();
+    image.directoryDataPosition = image.dataOrder.size();
+    const std::vector<std::uint8_t> bytes = dbpf::writeImage(image);
+    dbpf::verifyImage(bytes, image);
+    std::error_code error;
+    fs::create_directories(target.parent_path(), error);
+    fs::path written = target;
+    written += ".new";
+    std::ofstream out(written, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    out.close();
+    if (!out || !putInPlace(written, target)) {
+        fs::remove(written, error);
+        throw std::runtime_error("the recolours in a file can't be written");
+    }
+}
+
+using Keys = std::unordered_set<dbpf::ResourceKey, dbpf::ResourceKeyHash>;
+
+struct MaterialsInFile {
+    std::map<std::string, std::vector<dbpf::ResourceKey>> overrides;  // by family
+    std::unordered_map<dbpf::ResourceKey, Keys, dbpf::ResourceKeyHash> textures;  // of each material
+};
+
+MaterialsInFile materialsIn(std::span<const std::uint8_t> bytes) {
+    constexpr std::size_t kMostBytes = 1 << 20;
+    MaterialsInFile out;
+    dbpf::Package package(bytes);
+    for (const auto& entry : package.entries()) {
+        if ((entry.key.type != kMaterialOverride && entry.key.type != kMaterial) || entry.size > kMostBytes) {
+            continue;
+        }
+        const auto body = package.read(entry);
+        if (entry.key.type == kMaterialOverride) {
+            out.overrides[lower(propset::parse(body)["family"])].push_back(entry.key);
+            continue;
+        }
+        rcol::Resource resource = readMaterialResource(body);
+        rcol::Material& material = materialOf(resource);
+        std::vector<std::string> names = material.textures;
+        if (const std::string* base = property(material, kBaseTexture)) {
+            names.push_back(*base);
+        }
+        auto& used = out.textures[entry.key];
+        for (const std::string& name : names) {
+            const hash::ScenegraphKey key = hash::scenegraphKey(std::string(bareName(name)) + "_txtr");
+            used.insert({kTexture, kCustomGroup, key.instance, key.instanceHigh});
+        }
+    }
+    return out;
+}
+
 } // namespace
 
+std::string recolourToken(std::string_view material) {
+    constexpr std::size_t kToken = 8;
+    const std::string name = lower(material);
+    const std::size_t end = name.rfind("_recolour"), group = end == std::string::npos || end == 0 ? end : name.rfind('_', end - 1);
+    if (group == std::string::npos || group <= kToken || name[group - kToken - 1] != '-' || !name.starts_with(lower(kCustomPrefix))) {
+        return {};
+    }
+    const std::string token = name.substr(group - kToken, kToken);
+    return isToken(token) ? token : std::string();
+}
+
+fs::path recolourPlace(const RecolourChoice& choice) {
+    return choice.unsaved ? choice.custom / recolourToken(choice.material) : choice.custom;
+}
+
+bool isUnsavedPlace(const fs::path& place) { return place.parent_path().filename() == kUnsavedRecoloursFile; }
+
+void changeRecolourPackage(const fs::path& file, const dbpf::PackageImage& package) {
+    const fs::path target = files::longPath(file);
+    const auto bytes = readWhole(target), made = dbpf::writeImage(package);
+    dbpf::PackageImage all = dbpf::readImage(bytes);
+    const MaterialsInFile had = materialsIn(bytes), now = materialsIn(made);
+
+    Keys gone, unused, used;
+    std::vector<std::uint32_t> places;
+    std::uint32_t next = 0;
+    for (const auto& [family, keys] : had.overrides) {
+        for (const auto& key : keys) {
+            next = std::max(next, key.instance + 1);
+            if (now.overrides.contains(family)) {
+                gone.insert(key);
+                places.push_back(key.instance);
+            }
+        }
+    }
+    for (const auto& [material, textures] : had.textures) {
+        (now.textures.contains(material) ? unused : used).insert(textures.begin(), textures.end());
+    }
+    for (const auto& resource : package.resources) {
+        if (resource.key.type != kMaterialOverride) {
+            gone.insert(resource.key);
+        }
+    }
+    std::ranges::copy_if(unused, std::inserter(gone, gone.end()), [&](const auto& key) { return !used.contains(key); });
+    dbpf::removeResources(all, [&](const dbpf::ResourceKey& key) { return gone.contains(key); });
+
+    std::ranges::sort(places);
+    std::size_t placed = 0;
+    for (auto resource : package.resources) {
+        if (resource.key.type == kMaterialOverride) {
+            resource.key.instance = placed < places.size() ? places[placed++] : next++;
+        }
+        all.dataOrder.push_back(all.resources.size());
+        all.resources.push_back(std::move(resource));
+    }
+    writeOver(target, all);
+}
+
 std::uint32_t addUnsavedRecolour(const fs::path& file, dbpf::PackageImage package) {
-    constexpr std::uintmax_t kMostBytes = std::uintmax_t{1} << 30;
     const fs::path target = files::longPath(file);
     const auto instances = [](const dbpf::PackageImage& image) {
         std::vector<std::uint32_t> out;
@@ -581,17 +747,7 @@ std::uint32_t addUnsavedRecolour(const fs::path& file, dbpf::PackageImage packag
     dbpf::PackageImage all;
     std::error_code error;
     if (fs::exists(target, error)) {
-        const auto size = fs::file_size(target, error);
-        if (error || size > kMostBytes) {
-            throw std::runtime_error("the unsaved recolours can't be read");
-        }
-        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-        std::ifstream in(target, std::ios::binary);
-        in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        if (!in) {
-            throw std::runtime_error("the unsaved recolours can't be read");
-        }
-        all = dbpf::readImage(bytes);
+        all = dbpf::readImage(readWhole(target));
         const auto had = instances(all);
         const std::uint32_t next = had.empty() ? 0 : std::ranges::max(had) + 1, later = next > first ? next - first : 0;
         first += later;
@@ -605,21 +761,7 @@ std::uint32_t addUnsavedRecolour(const fs::path& file, dbpf::PackageImage packag
     } else {
         all = std::move(package);
     }
-    // The directory goes last, so that the resources keep the places readers of the old file know.
-    all.directoryIndexPosition = all.resources.size();
-    all.directoryDataPosition = all.dataOrder.size();
-    const std::vector<std::uint8_t> bytes = dbpf::writeImage(all);
-    dbpf::verifyImage(bytes, all);
-    fs::create_directories(target.parent_path(), error);
-    fs::path written = target;
-    written += ".new";
-    std::ofstream out(written, std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    out.close();
-    if (!out || !putInPlace(written, target)) {
-        fs::remove(written, error);
-        throw std::runtime_error("the unsaved recolours can't be written");
-    }
+    writeOver(target, all);
     return first;
 }
 

@@ -118,7 +118,10 @@ public:
     void setDownloads(const std::filesystem::path& downloads) { downloads_ = downloads; }
     const std::filesystem::path& downloads() const { return downloads_; }
     void takeRecolour(const std::filesystem::path& package);
-    void offerUnsaved(std::uint32_t object, std::uint32_t instance) { offeredUnsaved_ = {object, instance}; }
+    // Lists the unsaved colours from `instance` on for the object, and gives the first.
+    std::optional<ts2::content::RecolourChoice> offerUnsaved(std::uint32_t object, std::uint32_t instance);
+    void placeUnsaved(std::uint32_t object, const std::string& family, const std::string& from);
+    void leaveOutUnsaved(std::uint32_t object, const std::set<std::string>& families);
 
     // Runs the simulation for `ms` of real time at its speed, then has each Sim's actor play what its
     // scripts animate. It runs whole ticks and the rest waits for the next call. Nothing runs while paused.
@@ -683,6 +686,7 @@ public:
     // each once (see Assets::designSubsets), and those of `object` and its other parts.
     std::vector<ts2::content::DesignSubset> designSubsetsOf(std::span<const std::string> models, std::uint32_t guid);
     std::vector<ts2::content::DesignSubset> designSubsets(std::uint32_t object);
+    void orderUnsaved(std::uint32_t object, std::vector<ts2::content::RecolourChoice>& choices) const;
     std::vector<const ts2::content::RecolourMaterial*> unsavedOn(std::uint32_t object);
     // Not in the original game: the subsets that only recolours in Downloads make recolourable.
     const std::vector<ts2::content::DesignSubset>& downloadedSubsets(const std::string& model, std::uint32_t guid);
@@ -1352,7 +1356,7 @@ private:
     ts2::scene::Assets& assets_;
     std::map<std::string, std::vector<ts2::scene::Assets::DesignSubset>> designSubsetsByModel_;  // by lowercase model
     std::map<std::string, std::vector<ts2::scene::Assets::PlainSubset>> plainSubsetsByModel_;
-    std::pair<std::uint32_t, std::uint32_t> offeredUnsaved_{};
+    std::map<std::uint32_t, std::vector<std::string>> offeredUnsaved_;  // families in the order shown, by object
     std::map<std::string, bool> followingMaterials_;
     const std::vector<ts2::scene::Assets::PlainSubset>& plainSubsetsOf(const std::string& model);
     std::map<std::pair<std::string, std::uint32_t>, std::vector<ts2::content::DesignSubset>> downloadedSubsets_;

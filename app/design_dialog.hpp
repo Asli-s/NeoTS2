@@ -1,8 +1,10 @@
 #pragma once
 
 #include "swatch_strip.hpp"
+#include "platform/platform.hpp"
 #include "ui/screen.hpp"
 
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -29,10 +31,18 @@ public:
             screen.setVisible(root_, !hidden);
         }
     }
+    // Moves the dialog while its bar at the top is held, and keeps all of it on the screen.
+    enum class Hold { None, Over, Held };
+    Hold drag(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
+    std::array<int, 2> place(const ts2::ui::Screen& screen) const { return screen.position(root_); }
+    void moveTo(ts2::ui::Screen& screen, int x, int y);
     // A released button or a click on a strip. True when the dialog is answered: `accepted` then
     // tells Accept from Cancel. Accept is there however little was picked.
     bool clicked(ts2::ui::Screen& screen, int window, bool& accepted);
     void setBrushShown(bool shown) { brushShown_ = shown; }
+    bool brushShown() const { return brushShown_; }
+    // The strip whose picked swatch had its edit button pressed, once.
+    std::optional<std::size_t> takeEdit() { return std::exchange(edit_, std::nullopt); }
     bool takeBrush() { return std::exchange(brush_, false); }
     void refuseBrush(ts2::ui::Screen& screen, const std::string& reason);
     // Whether a colour was just picked, once.
@@ -52,10 +62,11 @@ private:
     int root_ = -1;
     int modalBefore_ = -1;
     int brushButton_ = -1;
+    std::optional<std::array<int, 2>> heldAt_;
     SwatchStrip strips_[2];
     std::size_t stripCount_ = 0;
     bool picked_ = false, brush_ = false, brushShown_ = false;
-    std::optional<std::size_t> delete_;
+    std::optional<std::size_t> delete_, edit_;
 };
 
 } // namespace app

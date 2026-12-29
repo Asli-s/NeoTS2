@@ -149,8 +149,8 @@ std::vector<ObjectRecolour::Surface>::const_iterator ObjectRecolour::surfaceOf(s
     return std::ranges::find_if(surfaces_, [&](const Surface& s) { return s.subset == subset && sameTextures(looks(s), states); });
 }
 
-std::span<const ts2::texture::Levels> ObjectRecolour::designs(const Surface& surface) const {
-    return surface.linked ? std::span<const texture::Levels>() : designs_[surface.subset];
+std::span<const ts2::content::OtherDesign> ObjectRecolour::designs(const Surface& surface) const {
+    return surface.linked ? std::span<const ts2::content::OtherDesign>() : designs_[surface.subset];
 }
 
 bool ObjectRecolour::findTiles(LotLife& life, ts2::scene::Scene& scene) {
@@ -347,10 +347,38 @@ void ObjectRecolour::addSurface(const ts2::scene::Scene& scene, std::size_t subs
     surfaces_.push_back(std::move(surface));
 }
 
+// Gives the pictures of the other designs, with an empty one for the source.
+std::vector<ts2::scene::Image> ObjectRecolour::findSource(Surface& surface) const {
+    std::vector<ts2::scene::Image> others;
+    for (const auto& design : designs(surface)) {
+        others.push_back(previewOf(design.texture));
+    }
+    surface.basis = surface.usual;
+    const auto& state = looks(surface).front();
+    if (surface.linked || ts2::content::recolourToken(state.material).empty()) {
+        return others;
+    }
+    surface.origin = ts2::content::originOf(state.textureName);
+    if (surface.origin) {
+        const auto made = std::ranges::find(designs(surface), surface.origin->design, [](const auto& d) { return ts2::content::designNumber(d.material); });
+        if (made != designs(surface).end()) {
+            surface.source = static_cast<std::size_t>(made - designs(surface).begin());
+        }
+    } else {
+        surface.source = ts2::scene::likestDesign(surface.usual, others);
+    }
+    if (surface.source) {
+        surface.basis = std::exchange(others[*surface.source], {});
+    }
+    return others;
+}
+
 void ObjectRecolour::findColours(const ts2::scene::Scene& scene) {
     std::vector<ts2::scene::PartTexture> textures;
-    for (const Surface& surface : surfaces_) {
-        textures.push_back({surface.group, &surface.usual, surface.cutOut, surface.alsoOn});
+    std::vector<std::vector<ts2::scene::Image>> pictures;
+    for (Surface& surface : surfaces_) {
+        pictures.push_back(findSource(surface));
+        textures.push_back({surface.group, &surface.basis, surface.cutOut, surface.alsoOn});
     }
     parts_ = ts2::scene::findParts(meshes(scene), textures);
     colours_.resize(partCount(), {Rgb{128, 128, 128}});
@@ -359,12 +387,13 @@ void ObjectRecolour::findColours(const ts2::scene::Scene& scene) {
         if (std::ranges::none_of(parts_.parts, [&](const auto& part) { return part.texture == i; })) {
             continue;
         }
-        std::vector<ts2::scene::Image> others;
-        for (const auto& design : designs(surface)) {
-            others.push_back(previewOf(design));
+        const auto& map = parts_.maps[i];
+        ts2::scene::PartColours own = ts2::scene::paintedColours(surface.basis, map);
+        surface.guide = ts2::scene::guideFrom(surface.basis, pictures[i], map, own);
+        if (surface.source) {
+            surface.guide.fromSource = true;
+            own = ts2::scene::coloursWhere(surface.usual, map, surface.guide.colours, ts2::scene::patchesOf(surface.guide.picture, map, surface.guide.colours));
         }
-        ts2::scene::PartColours own = ts2::scene::paintedColours(surface.usual, parts_.maps[i]);
-        surface.guide = ts2::scene::guideFrom(surface.usual, others, parts_.maps[i], own);
         for (std::size_t p = 0; p < std::min(partCount(), own.size()); ++p) {
             if (parts_.parts[p].texture == i && !own[p].empty()) {
                 colours_[p] = own[p];
@@ -376,6 +405,50 @@ void ObjectRecolour::findColours(const ts2::scene::Scene& scene) {
         const auto& there = surfaces_[parts_.parts[p].texture].guide.colours;
         splits_.push_back({{colours_[p].size(), {p < there.size() ? there[p] : colours_[p], colours_[p]}}});
     }
+    restoreSplits();
+}
+
+void ObjectRecolour::restoreSplits() {
+    for (std::size_t i = 0; i < surfaces_.size(); ++i) {
+        std::vector<std::size_t> mine, counts;
+        for (std::size_t p = 0; p < partCount(); ++p) {
+            if (parts_.parts[p].texture == i) {
+                mine.push_back(p);
+            }
+        }
+        if (surfaces_[i].origin) {
+            counts = surfaces_[i].origin->colours;
+        } else if (surfaces_[i].source) {
+            const auto seen = ts2::scene::paintedColours(surfaces_[i].usual, parts_.maps[i]);
+            for (const std::size_t p : mine) {
+                counts.push_back(std::max(colours_[p].size(), p < seen.size() ? seen[p].size() : 1));
+            }
+        }
+        for (std::size_t k = 0; counts.size() == mine.size() && k < mine.size(); ++k) {
+            (void)split(mine[k], std::min(counts[k], ts2::scene::kMostPartColours));
+        }
+    }
+}
+
+std::string ObjectRecolour::originMark(std::size_t at) const {
+    const Surface& surface = surfaces_[at];
+    const std::string& material = looks(surface).front().material;
+    ts2::content::RecolourOrigin origin;
+    if (surface.source) {
+        origin.design = ts2::content::designNumber(designs(surface)[*surface.source].material);
+    } else if (surface.origin) {
+        origin.design = surface.origin->design;
+    } else if (!surface.linked && ts2::content::recolourToken(material).empty()) {
+        origin.design = ts2::content::designNumber(material);
+    } else {
+        return {};
+    }
+    for (std::size_t p = 0; p < partCount(); ++p) {
+        if (parts_.parts[p].texture == at) {
+            origin.colours.push_back(colours_[p].size());
+        }
+    }
+    return ts2::content::originMark(origin);
 }
 
 void ObjectRecolour::makePainter(std::size_t at) {
@@ -578,20 +651,31 @@ std::optional<ObjectRecolour::Rgb> ObjectRecolour::mainColour(std::span<const st
     return first != colours.end() ? *first : std::nullopt;
 }
 
+bool ObjectRecolour::wearsUnsaved() const { return std::ranges::any_of(subsets_, &ts2::content::RecolourSubset::unsaved); }
+
+std::optional<ObjectRecolour::Rgb> ObjectRecolour::unsavedColour() const {
+    for (std::size_t p = 0; p < partCount(); ++p) {
+        if (subsets_[surfaces_[parts_.parts[p].texture].subset].unsaved && !colours_[p].empty()) {
+            return colours_[p].front();
+        }
+    }
+    return std::nullopt;
+}
+
 ts2::scene::Image ObjectRecolour::fullGuide(const Surface& surface) const {
-    const ts2::scene::Image usual = pictureOf(looks(surface)[0].texture, 0);
+    const ts2::scene::Image usual = pictureOf(surface.source ? designs(surface)[*surface.source].texture : looks(surface)[0].texture, 0);
     const auto& design = surface.guide.design;
     std::vector<ts2::scene::Image> others;
     for (std::size_t i = 0; i < designs(surface).size(); ++i) {
         const bool used = std::ranges::find(design, static_cast<int>(i)) != design.end();
-        others.push_back(used ? pictureOf(designs(surface)[i], 0) : ts2::scene::Image());
+        others.push_back(used ? pictureOf(designs(surface)[i].texture, 0) : ts2::scene::Image());
     }
     const auto map = ts2::scene::scaledMap(parts_.maps[static_cast<std::size_t>(&surface - surfaces_.data())], usual.width, usual.height);
     return ts2::scene::guidePicture(usual, others, map, design);
 }
 
 ts2::dbpf::PackageImage ObjectRecolour::package(std::span<const std::optional<Rgb>> colours, std::span<const ts2::content::ShineChange> shine,
-                                           bool unsaved) const {
+                                           bool unsaved, std::string_view changedToken) const {
     std::vector<std::span<const std::optional<Rgb>>> ofPart;
     for (std::size_t first = 0; const auto& own : colours_) {
         const std::size_t from = std::min(first, colours.size());
@@ -621,6 +705,9 @@ ts2::dbpf::PackageImage ObjectRecolour::package(std::span<const std::optional<Rg
             if (mine.empty() && !state.tinted && !ts2::content::hasCustomTexture(state)) {
                 state.texture.levels.clear();
             }
+            if (found != surfaces_.end()) {
+                state.origin = originMark(static_cast<std::size_t>(found - surfaces_.begin()));
+            }
             if (mine.empty() || state.texture.levels.empty()) {
                 continue;
             }
@@ -635,7 +722,8 @@ ts2::dbpf::PackageImage ObjectRecolour::package(std::span<const std::optional<Rg
     };
     std::vector<ts2::content::RecolourSubset> written;
     for (std::size_t s = 0; s < subsets_.size(); ++s) {
-        bool any = false;
+        // A new file takes all of an unsaved recolour, also what stays as it is.
+        bool any = !unsaved && changedToken.empty() && subsets_[s].unsaved;
         for (std::size_t p = 0; p < partCount(); ++p) {
             any = any || ((isColoured(p) || polishOf(p).any()) && surfaces_[parts_.parts[p].texture].subset == s);
         }
@@ -649,7 +737,9 @@ ts2::dbpf::PackageImage ObjectRecolour::package(std::span<const std::optional<Rg
         }
     }
     std::random_device random;
-    return ts2::content::makeRecolourPackage(written, std::format("{:08x}", static_cast<std::uint32_t>(random())), ts2::content::recolourInstanceNow(), unsaved);
+    const std::string fresh = std::format("{:08x}", static_cast<std::uint32_t>(random()));
+    const bool changes = !changedToken.empty();
+    return ts2::content::makeRecolourPackage(written, changes ? changedToken : fresh, ts2::content::recolourInstanceNow(), unsaved, changes ? "-" + fresh : std::string());
 }
 
 } // namespace app

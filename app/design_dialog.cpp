@@ -15,7 +15,7 @@ constexpr std::uint32_t kScripts = 0xA99D8A11, kScript = 0x3C605F85;
 // The backgrounds for two strips and for one, the name, the strips, and the panel at the bottom with
 // the cost line and the buttons.
 constexpr std::uint32_t kTwoRows = 0xA1000, kOneRow = 0xA2000, kName = 0xA3000, kStrips[] = {0xA4000, 0xA5000};
-constexpr std::uint32_t kPanel = 0xA6000, kCost = 0xA6001, kAccept = 0xA6002, kCancel = 0xA6003;
+constexpr std::uint32_t kPanel = 0xA6000, kCost = 0xA6001, kAccept = 0xA6002, kCancel = 0xA6003, kMoveBar = 0xA7000;
 // Each strip's button that deletes a custom colour, hidden for the game's own.
 constexpr std::uint32_t kDeleteCustom = 0x000A;
 constexpr int kSwatchesShown = 5;
@@ -59,7 +59,31 @@ bool DesignDialog::open(ts2::ui::Screen& screen, int mouseX, int mouseY, const s
     screen.move(root_, mouseX > w ? mouseX - w : mouseX, mouseY > h ? mouseY - h : mouseY);
     screen.raise(root_);
     screen.setModal(root_);
+    heldAt_.reset();
     return true;
+}
+
+DesignDialog::Hold DesignDialog::drag(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y) {
+    using Type = ts2::platform::Event::Type;
+    const int bar = screen.find(root_, kMoveBar);
+    const bool left = e.button == ts2::platform::MouseButton::Left, over = bar >= 0 && screen.buttonAt(x, y) == bar;
+    if (e.type == Type::MouseUp && left) {
+        heldAt_.reset();
+    } else if (e.type == Type::MouseDown && left && over) {
+        const auto at = place(screen);
+        heldAt_ = {x - at[0], y - at[1]};
+        screen.hideTip();
+    }
+    if (heldAt_) {
+        moveTo(screen, x - (*heldAt_)[0], y - (*heldAt_)[1]);
+        return Hold::Held;
+    }
+    return over ? Hold::Over : Hold::None;
+}
+
+void DesignDialog::moveTo(ts2::ui::Screen& screen, int x, int y) {
+    const auto [width, height] = screen.size();
+    screen.move(root_, std::clamp(x, 0, std::max(0, width - screen.width(root_))), std::clamp(y, 0, std::max(0, height - screen.height(root_))));
 }
 
 void DesignDialog::addBrush(ts2::ui::Screen& screen) {
@@ -93,6 +117,7 @@ void DesignDialog::close(ts2::ui::Screen& screen) {
     modalBefore_ = -1;
     brushButton_ = -1;
     brush_ = false;
+    edit_.reset();
     stripCount_ = 0;
 }
 
@@ -116,6 +141,9 @@ bool DesignDialog::clicked(ts2::ui::Screen& screen, int window, bool& accepted) 
         bool handled = false;
         if (strips_[k].clicked(window, handled)) {
             picked_ = true;
+            if (strips_[k].takeEdit()) {
+                edit_ = k;
+            }
         }
         if (handled) {
             break;

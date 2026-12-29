@@ -13,6 +13,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <span>
@@ -30,9 +31,11 @@ public:
         std::vector<SwatchStrip::Choices> strips;
         std::vector<std::vector<std::string>> names;
         std::vector<std::string> worn;
+        std::vector<std::vector<std::filesystem::path>> files;
     };
     struct Source {
         Recolours recolours;
+        bool unsaved = false;  // The object wears an unsaved recolour, which can be saved as it is.
         std::vector<ts2::tga::Pixels> pictures;
         std::vector<std::vector<Rgb>> colours;
         std::vector<std::size_t> materials;
@@ -68,6 +71,9 @@ public:
     void update(ts2::ui::Screen& screen);
     void showAgain() { moved_ = true; }
     void saved(ts2::ui::Screen& screen);
+    // The recolour whose file the new colours go in, empty when they make a new one.
+    void edit(ts2::ui::Screen& screen, const std::filesystem::path& file);
+    const std::filesystem::path& editing() const { return editing_; }
 
     struct Look {
         std::vector<std::string> worn;
@@ -113,11 +119,13 @@ private:
         std::optional<float> drawn{};
     };
 
+    std::filesystem::path editing_;
+
     void clearScript(ts2::ui::Screen& screen);
     void fitFrame(ts2::ui::Screen& screen);
     void buildRecolours(ts2::ui::Screen& screen);
     void markRecolours();
-    bool pressRecolour(int window);
+    bool pressRecolour(ts2::ui::Screen& screen, int window);
     void buildGrip(ts2::ui::Screen& screen);
     void buildPanel(ts2::ui::Screen& screen);
     void buildParts(ts2::ui::Screen& screen);

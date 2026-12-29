@@ -501,6 +501,14 @@ public:
     void askDeleteCustom(LotLife& life, const CustomClick& click);
     // The same for the colour picked in a strip of the Design tool's dialog.
     void askDeleteColour(std::size_t strip);
+    // Not in the original game: takes the unsaved colour picked in a strip off it. The object keeps wearing it
+    // until the dialog is accepted, and so may others.
+    bool takeOffUnsaved(LotLife& life, std::size_t strip);
+    // Picks the colours of the recolour picked in `strip` in every strip that has one of them, and gives its file.
+    std::filesystem::path pickWholeRecolour(LotLife& life, std::size_t strip);
+    void redrawColours(LotLife& life, const std::filesystem::path& file);
+    const std::set<std::string>& unsavedTakenOff() const { return takenOff_; }
+    void replaceUnsaved(LotLife& life, const std::filesystem::path& had, const std::filesystem::path& made);
     // Shows each strip's delete button for the colour picked in it, and notes whether an object on the
     // lot has that colour. Called before the object being recoloured shows it.
     void checkDesignColours(LotLife& life);
@@ -513,6 +521,7 @@ public:
     struct DesignList {
         std::vector<SwatchStrip::Choices> strips;
         std::vector<std::vector<std::string>> names;
+        std::vector<std::vector<std::filesystem::path>> files;
     };
     DesignList designList(LotLife& life);
     std::vector<std::string> designPicks() const;
@@ -526,7 +535,13 @@ public:
     std::vector<ts2::content::RecolourChoice> designedColours(const std::vector<std::size_t>& chosen, bool replaced = false) const;
     // The strips of colours for the product `object`, with square pictures, and again with the pictures drawn by now.
     std::vector<SwatchStrip::Choices> productColours(LotLife& life, std::uint32_t object, std::uint32_t side = kSwatchSide);
-    std::vector<SwatchStrip::Choices> productPictures(LotLife& life, std::uint32_t side = kSwatchSide) { return designSwatches(life, side); }
+    std::vector<SwatchStrip::Choices> productPictures(LotLife& life, std::uint32_t side = kSwatchSide) {
+        auto strips = designSwatches(life, side);
+        for (auto& strip : strips) {
+            strip.editable.clear();
+        }
+        return strips;
+    }
     // True once after colour pictures were drawn.
     bool takeColoursDrawn() { return std::exchange(newColours_, false); }
     // The colours picked in the Buy catalog item's strips that differ from the item's default ones.
@@ -785,6 +800,8 @@ private:
     void loadGroundPaints();
     void listGroundPaints();
     std::vector<BuildPanel::CoveringEntry> coveringEntries() const;
+    void leaveOutTakenOff();
+    bool canEdit(const ts2::content::RecolourChoice& choice) const;
     struct CustomDelete {
         DialogBox ask;
         bool allowed = false;
@@ -860,9 +877,11 @@ private:
     bool topDownView_ = false, ceilingView_ = false;  // see setViews
     DesignDialog designDialog_;
     CustomDelete customDelete_;
+    std::filesystem::path coloursChanged_;
+    std::set<std::string> takenOff_;  // families of unsaved colours
     std::set<std::uint32_t> deletedTypes_;      // the object types of deleted packages
     std::vector<std::size_t> chosenStrips_;     // the colour now picked in each strip after a delete
-    std::vector<std::size_t> pickedFrom(const std::filesystem::path& package) const;
+    std::vector<std::size_t> pickedFrom(const std::filesystem::path& place) const;
     std::vector<ts2::content::RecolourStrip> designStrips_;  // the strips the dialog opened with
     // A catalog item's colour strips as last shown, with each subset's own model, for the picture of
     // the colours picked in all of them.

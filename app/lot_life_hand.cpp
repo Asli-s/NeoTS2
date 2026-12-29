@@ -1245,6 +1245,52 @@ std::vector<ts2::content::DesignSubset> LotLife::designSubsets(std::uint32_t obj
     return out;
 }
 
+std::optional<ts2::content::RecolourChoice> LotLife::offerUnsaved(std::uint32_t object, std::uint32_t instance) {
+    std::optional<ts2::content::RecolourChoice> first;
+    for (const auto* m : sim_->recolours().materialsOf(0)) {
+        if (m->unsaved && m->instance >= instance) {
+            auto& offered = offeredUnsaved_[object];
+            if (std::ranges::find(offered, m->family) == offered.end()) {
+                offered.push_back(m->family);
+            }
+            first = first ? first : std::optional(ts2::content::RecolourChoice{m->model, m->subset, m->name, m->family, m->custom, false, false, true});
+        }
+    }
+    return first;
+}
+
+void LotLife::placeUnsaved(std::uint32_t object, const std::string& family, const std::string& from) {
+    auto& offered = offeredUnsaved_[object];
+    std::erase(offered, family);
+    const auto at = std::ranges::find(offered, from);
+    offered.insert(at != offered.end() ? at : offered.begin(), family);
+}
+
+void LotLife::orderUnsaved(std::uint32_t object, std::vector<ts2::content::RecolourChoice>& choices) const {
+    const auto offered = offeredUnsaved_.find(object);
+    if (offered == offeredUnsaved_.end()) {
+        return;
+    }
+    const auto place = [&](const ts2::content::RecolourChoice& choice) {
+        const auto at = std::ranges::find(offered->second, choice.family);
+        return at != offered->second.end() ? at - offered->second.begin() : -1;
+    };
+    std::vector<ts2::content::RecolourChoice> unsaved;
+    std::ranges::copy_if(choices, std::back_inserter(unsaved), &ts2::content::RecolourChoice::unsaved);
+    std::ranges::stable_sort(unsaved, {}, place);
+    for (auto next = unsaved.begin(); auto& choice : choices) {
+        if (choice.unsaved) {
+            choice = *next++;
+        }
+    }
+}
+
+void LotLife::leaveOutUnsaved(std::uint32_t object, const std::set<std::string>& families) {
+    if (const auto offered = offeredUnsaved_.find(object); offered != offeredUnsaved_.end()) {
+        std::erase_if(offered->second, [&](const auto& family) { return families.contains(family); });
+    }
+}
+
 std::vector<const ts2::content::RecolourMaterial*> LotLife::unsavedOn(std::uint32_t object) {
     std::vector<const ts2::content::RecolourMaterial*> out;
     const auto& catalog = sim_->recolours();
@@ -1258,13 +1304,12 @@ std::vector<const ts2::content::RecolourMaterial*> LotLife::unsavedOn(std::uint3
             }
         }
     };
-    if (offeredUnsaved_.second != 0 && offeredUnsaved_.first == object) {
+    if (const auto offered = offeredUnsaved_.find(object); offered != offeredUnsaved_.end()) {
         for (const auto* m : catalog.materialsOf(0)) {
-            if (m->unsaved && m->instance >= offeredUnsaved_.second) {
+            if (m->unsaved && std::ranges::find(offered->second, m->family) != offered->second.end()) {
                 addFamily(m);
             }
         }
-        return out;
     }
     for (const std::int16_t id : handGroup(object)) {
         if (const auto* part = sim_->world().find(id)) {
@@ -1286,6 +1331,7 @@ std::vector<ts2::content::RecolourStrip> LotLife::designStrips(std::uint32_t obj
     auto strips = ts2::content::recolourStrips(catalog, designSubsets(object));
     // Each strip starts at the family of the object's recolour of its subset, else at the default.
     for (auto& strip : strips) {
+        orderUnsaved(object, strip.choices);
         for (const std::int16_t id : handGroup(object)) {
             const auto* part = sim_->world().find(id);
             if (part == nullptr) {
