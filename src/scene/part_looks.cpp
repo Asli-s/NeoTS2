@@ -140,6 +140,48 @@ std::size_t commonest(const std::vector<std::size_t>& counts) {
     return best;
 }
 
+bool isShading(const std::vector<Rgb>& colours, const Borders& borders) {
+    constexpr double kSteep = 0.36, kSharp = 0.7;
+    constexpr float kSameHue = 0.03f, kDarkest = 0.25f;
+    if (colours.size() != 2 || borders.steep >= kSteep || borders.sharp >= kSharp) {
+        return false;
+    }
+    const Lab a = labOf(colours[0].data()), b = labOf(colours[1].data());
+    const float one = std::max(a.l, kDarkest), two = std::max(b.l, kDarkest);
+    return std::hypot(a.a / one - b.a / two, a.b / one - b.b / two) < kSameHue;
+}
+
+std::vector<Borders> joinShading(const Image& picture, const PartMap& map, PartColours& colours) {
+    if (std::ranges::none_of(colours, [](const auto& part) { return part.size() > 1; })) {
+        return std::vector<Borders>(colours.size());
+    }
+    std::vector<Borders> borders = bordersOf(picture, map, colours);
+    for (std::size_t part = 0; part < colours.size(); ++part) {
+        if (isShading(colours[part], borders[part])) {
+            colours[part] = partColours(picture, map, part, 1);
+            borders[part] = {};
+        }
+    }
+    return borders;
+}
+
+bool isCleaner(const Borders& borders, const Borders& than) {
+    constexpr double kBetter = 0.08, kFewer = 0.5;
+    return borders.sharp >= than.sharp + kBetter && borders.steep >= than.steep + kBetter && borders.texels <= than.texels * kFewer;
+}
+
+bool areApart(const std::vector<Rgb>& colours) {
+    constexpr float kApart = 0.05f;
+    for (std::size_t i = 0; i < colours.size(); ++i) {
+        for (std::size_t j = i + 1; j < colours.size(); ++j) {
+            if (squared(pointOf(labOf(colours[i].data())), pointOf(labOf(colours[j].data()))) < kApart * kApart) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 Image guidePicture(const Image& picture, std::span<const Image> others, const PartMap& map, std::span<const int> design) {
@@ -161,6 +203,36 @@ Image guidePicture(const Image& picture, std::span<const Image> others, const Pa
     return out;
 }
 
+std::optional<std::size_t> likestDesign(const Image& picture, std::span<const Image> others) {
+    constexpr double kLeast = 0.3;
+    PartMap whole;
+    whole.width = picture.width;
+    whole.height = picture.height;
+    whole.part.assign(std::size_t{picture.width} * picture.height, 0);
+    whole.covered.assign(whole.part.size(), true);
+    if (!isWhole(picture, whole)) {
+        return std::nullopt;
+    }
+    const std::vector<float> edges = edgesOf(picture, whole);
+    std::optional<std::size_t> found;
+    double most = kLeast;
+    for (std::size_t i = 0; i < others.size(); ++i) {
+        if (!isWhole(others[i], whole)) {
+            continue;
+        }
+        const std::vector<float> theirs = edgesOf(others[i], whole);
+        Likeness likeness;
+        for (std::size_t at = 0; at < edges.size(); ++at) {
+            likeness.add(edges[at], theirs[at]);
+        }
+        if (const double value = likeness.value(); value > most) {
+            most = value;
+            found = i;
+        }
+    }
+    return found;
+}
+
 void splitPart(const Image& picture, const PartMap& map, std::size_t part, std::size_t count, PaintGuide& guide, PartColours& own) {
     if (part >= own.size() || part >= guide.colours.size() || part >= guide.design.size()) {
         return;
@@ -170,7 +242,7 @@ void splitPart(const Image& picture, const PartMap& map, std::size_t part, std::
         return;
     }
     guide.colours[part] = found;
-    own[part] = guide.design[part] < 0 ? found : coloursWhere(picture, map, guide.colours, patchesOf(guide.picture, map, guide.colours))[part];
+    own[part] = guide.design[part] < 0 && !guide.fromSource ? found : coloursWhere(picture, map, guide.colours, patchesOf(guide.picture, map, guide.colours))[part];
 }
 
 PaintGuide guideFrom(const Image& picture, std::span<const Image> others, const PartMap& map, PartColours& own) {
@@ -180,6 +252,8 @@ PaintGuide guideFrom(const Image& picture, std::span<const Image> others, const 
     if (!isWhole(picture, map)) {
         return out;
     }
+    const std::vector<Borders> ownBorders = joinShading(picture, map, own);
+    out.colours = own;
     struct Design {
         std::vector<double> likeness;
         PartColours colours;
@@ -205,11 +279,7 @@ PaintGuide guideFrom(const Image& picture, std::span<const Image> others, const 
         std::ranges::transform(parts, design.likeness.begin(), &Likeness::value);
         if (std::ranges::any_of(design.likeness, [](double v) { return v > kSamePattern; })) {
             design.colours = paintedColours(other, map);
-            for (std::size_t part = 0; part < own.size() && design.borders.empty(); ++part) {
-                if (shares(design, part) && design.colours[part].size() != own[part].size()) {
-                    design.borders = bordersOf(other, map, design.colours);
-                }
-            }
+            design.borders = joinShading(other, map, design.colours);
         }
         return design;
     };
@@ -221,7 +291,6 @@ PaintGuide guideFrom(const Image& picture, std::span<const Image> others, const 
     for (auto& one : studied) {
         designs.push_back(one.get());
     }
-    std::vector<Borders> ownBorders;
     bool any = false;
     for (std::size_t part = 0; part < own.size(); ++part) {
         std::vector<std::size_t> counts{own[part].size()};
@@ -231,23 +300,16 @@ PaintGuide guideFrom(const Image& picture, std::span<const Image> others, const 
             }
         }
         const std::size_t count = commonest(counts);
-        if (count == own[part].size()) {
-            continue;
-        }
-        const bool more = count > own[part].size();
-        if (!more) {
-            ownBorders = ownBorders.empty() ? bordersOf(picture, map, own) : std::move(ownBorders);
-            if (ownBorders[part].sharp > kShaded) {
-                continue;
-            }
-        }
+        const bool more = count > own[part].size(), sure = count == own[part].size() || ownBorders[part].sharp > kShaded;
         double best = -1;
         for (std::size_t i = 0; i < designs.size(); ++i) {
             if (!shares(designs[i], part) || designs[i].colours[part].size() != count) {
                 continue;
             }
             const Borders& borders = designs[i].borders[part];
-            if (borders.sharp > best && (!more || (borders.sharp >= kPainted && borders.steep >= kFade && borders.texels <= kNoise))) {
+            const bool taken = more ? borders.sharp >= kPainted && borders.steep >= kFade && borders.texels <= kNoise
+                                    : !sure || (count > 1 && isCleaner(borders, ownBorders[part]));
+            if (borders.sharp > best && taken) {
                 best = borders.sharp;
                 out.design[part] = static_cast<int>(i);
                 out.colours[part] = designs[i].colours[part];
@@ -259,10 +321,18 @@ PaintGuide guideFrom(const Image& picture, std::span<const Image> others, const 
     if (any) {
         const PartColours seen = coloursWhere(picture, map, out.colours, patchesOf(out.picture, map, out.colours));
         for (std::size_t part = 0; part < own.size(); ++part) {
-            if (out.design[part] >= 0) {
+            if (out.design[part] < 0) {
+                continue;
+            }
+            // Designs of the same shape can be painted in other places.
+            if (seen[part].size() == own[part].size() && !areApart(seen[part])) {
+                out.design[part] = -1;
+                out.colours[part] = own[part];
+            } else {
                 own[part] = seen[part];
             }
         }
+        out.picture = guidePicture(picture, others, map, out.design);
     }
     return out;
 }

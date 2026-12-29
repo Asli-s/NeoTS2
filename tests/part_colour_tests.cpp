@@ -341,6 +341,62 @@ void aSharpPatternStaysThoughOthersLackIt() {
     CHECK(guideFrom(picture, others, map, own).design == std::vector<int>{-1} && own == before);
 }
 
+Image paintBesideMetal(const Rgb& paint) {
+    Image image = flat(paint, kDesignSide);
+    for (std::size_t i = 0; i < std::size_t{kDesignSide} * kDesignSide; ++i) {
+        const std::size_t across = i % kDesignSide, down = i / kDesignSide;
+        if (across >= 32) {
+            const auto light = static_cast<std::uint8_t>(172 - 2 * down);
+            set(image, i, {light, static_cast<std::uint8_t>(light - 12), static_cast<std::uint8_t>(light - 18)});
+        }
+    }
+    return image;
+}
+
+void theCleanestDesignTellsPaintFromMetal() {
+    const PartMap map = wholeMap(kDesignSide);
+    const Image picture = paintBesideMetal({164, 178, 160});
+    PartColours own = paintedColours(picture, map);
+    const std::vector<Image> others{paintBesideMetal({255, 184, 60}), paintBesideMetal({208, 196, 96})};
+    const PaintGuide guide = guideFrom(picture, others, map, own);
+    CHECK(own[0].size() == 2);
+    const PatchMap where = patchesOf(guide.picture, map, guide.colours);
+    std::size_t wrong = 0;
+    for (std::size_t i = 0; i < map.part.size(); ++i) {
+        wrong += (where.colour[i] == where.colour[0]) != (i % kDesignSide < 32);
+    }
+    CHECK(wrong < map.part.size() / 50);
+}
+
+void aShadedColourIsOne() {
+    const PartMap map = wholeMap(kDesignSide);
+    const Rgb dark{45, 47, 46}, light{86, 88, 86};
+    PartColours own{{dark, light}};
+    CHECK(guideFrom(design(dark, light, true), {}, map, own).colours == own && own[0].size() == 1);
+    PartColours sharp{{dark, light}};
+    (void)guideFrom(design(dark, light), {}, map, sharp);
+    CHECK(sharp[0].size() == 2);
+}
+
+void aRecolourKeepsTheColoursOfItsDesign() {
+    const PartMap map = wholeMap(kDesignSide);
+    const Image source = design(kRed, kWhite), saved = design({120, 120, 122}, {126, 126, 128});
+    Image other = source;
+    for (std::size_t i = 0; i < map.part.size(); ++i) {
+        set(other, i, i / kDesignSide / 8 % 2 == 0 ? kBlue : kYellow);
+    }
+    const std::vector<Image> others{flat(kRed, kDesignSide), other, Image(), source};
+    CHECK(likestDesign(saved, others) == std::size_t{3});
+    CHECK(!likestDesign(flat(kBlue, kDesignSide), others) && !likestDesign(Image(), others));
+    PartColours own = paintedColours(source, map);
+    PaintGuide guide = guideFrom(source, {}, map, own);
+    guide.fromSource = true;
+    for (const std::size_t count : {std::size_t{1}, std::size_t{2}}) {
+        splitPart(saved, map, 0, count, guide, own);
+        CHECK(own[0].size() == count && furthest(own[0][0], {123, 123, 125}) <= 5);
+    }
+}
+
 void aDirtyLookTakesTheUsualColours() {
     const Rgb cream{232, 214, 170}, teal{34, 92, 110};
     const Image usual = striped({cream, teal}, 8);
@@ -496,6 +552,9 @@ std::vector<Test> partColourTests() {
         {"a part takes the number of colours asked for", aPartTakesTheNumberOfColoursAsked},
         {"other designs don't make shading a colour", otherDesignsAddNoShading},
         {"a sharp pattern stays though other designs lack it", aSharpPatternStaysThoughOthersLackIt},
+        {"the cleanest design tells paint from metal", theCleanestDesignTellsPaintFromMetal},
+        {"a shaded colour is one", aShadedColourIsOne},
+        {"a recolour keeps the colours of its design", aRecolourKeepsTheColoursOfItsDesign},
         {"a smaller look keeps to its parts", aSmallerLookKeepsToItsParts},
         {"recolouring leaves the other parts alone", onlyThePartChanges},
         {"a part's colour leaves unused texels out", referenceLeavesUnusedTexelsOut},
