@@ -164,6 +164,7 @@ jobs:
       - name: Build SDL 3
         run: |
           git clone --depth 1 --branch release-3.4.22 https://github.com/libsdl-org/SDL.git "$RUNNER_TEMP/sdl"
+          git -C "$RUNNER_TEMP/sdl" apply "$GITHUB_WORKSPACE/third_party/sdl/vulkan-mip-size.patch"
           cmake -S "$RUNNER_TEMP/sdl" -B "$RUNNER_TEMP/sdl/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl3"
           cmake --build "$RUNNER_TEMP/sdl/build"
