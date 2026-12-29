@@ -270,8 +270,9 @@ bool UploadPass::texture(const void* texels, std::size_t size, const SDL_GPUText
     SDL_GPUTextureTransferInfo from{};
     from.transfer_buffer = at.transfer_buffer;
     from.offset = at.offset;
-    from.pixels_per_row = padded ? static_cast<Uint32>(pitch / blockBytes * block) : to.w;
-    from.rows_per_layer = to.h;
+    // A compressed texture's smallest levels are still whole blocks.
+    from.pixels_per_row = block > 0 ? static_cast<Uint32>(pitch / blockBytes * block) : to.w;
+    from.rows_per_layer = block > 0 ? static_cast<Uint32>(rows * block) : to.h;
     SDL_UploadToGPUTexture(copy_, &from, &to, cycle);
     recorded({kind, format, to.w, to.h, to.layer, to.mip_level, rowBytes * rows, at.offset, static_cast<Uint32>(pitch)});
     return true;
