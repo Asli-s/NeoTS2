@@ -1076,7 +1076,19 @@ else()
         if(NOT sdlgpu_enabled)
             set(gl2_wanted ON)
         endif()
-        if(gl2_wanted AND NEOTS2_SPIRV_CROSS)
+        set(gl2_shader_compiler "")
+        set(gl2_shader_compiler_kind "")
+        if(NEOTS2_DXC)
+            set(gl2_shader_compiler ${NEOTS2_DXC})
+            set(gl2_shader_compiler_kind dxc)
+        else()
+            find_program(NEOTS2_GLSLC glslc)
+            if(NEOTS2_GLSLC)
+                set(gl2_shader_compiler ${NEOTS2_GLSLC})
+                set(gl2_shader_compiler_kind glslc)
+            endif()
+        endif()
+        if(gl2_wanted AND NEOTS2_SPIRV_CROSS AND gl2_shader_compiler)
             set(gl2_enabled ON)
             set(gl_shader_outputs)
             foreach(shader ${gl2_shaders})
@@ -1091,7 +1103,8 @@ else()
                 set(output ${shader_dir}/${shader}.glsl)
                 add_custom_command(OUTPUT ${output}
                     COMMAND ${CMAKE_COMMAND} -E make_directory ${shader_dir}
-                    COMMAND ${CMAKE_COMMAND} -DDXC=${NEOTS2_DXC} -DSPIRV_CROSS=${NEOTS2_SPIRV_CROSS} -DSOURCE=${source} -DPROFILE=${profile}
+                    COMMAND ${CMAKE_COMMAND} -DSHADER_COMPILER=${gl2_shader_compiler} -DSHADER_COMPILER_KIND=${gl2_shader_compiler_kind}
+                            -DSPIRV_CROSS=${NEOTS2_SPIRV_CROSS} -DSOURCE=${source} -DPROFILE=${profile}
                             -DSTAGE=${stage} -DSPIRV=${CMAKE_CURRENT_BINARY_DIR}/gl/${shader}.spv -DOUTPUT=${output}
                             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/glsl_shader.cmake
                     DEPENDS ${source} ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/object_light.hlsli
@@ -1105,10 +1118,10 @@ else()
             file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/gl)
             add_custom_target(neots2_gl_shaders DEPENDS ${gl_shader_outputs})
         elseif(gl2_wanted)
-            message(STATUS "spirv-cross not found: the OpenGL 2 renderer is not built")
+            message(STATUS "spirv-cross or a shader compiler (dxc or glslc) not found: the OpenGL 2 renderer is not built")
         endif()
         if(NOT sdlgpu_enabled AND NOT gl2_enabled)
-            message(FATAL_ERROR "With ${platform_name} the game draws with the OpenGL 2 renderer, which needs spirv-cross (set NEOTS2_SPIRV_CROSS)")
+            message(FATAL_ERROR "With ${platform_name} the game draws with the OpenGL 2 renderer, which needs spirv-cross and dxc or glslc (set NEOTS2_SPIRV_CROSS)")
         endif()
 
         add_library(ts2render src/render/make_renderer.cpp)
