@@ -227,12 +227,155 @@ void fitWindow(SDL_Window* window, ImVec2 needed, bool centre) {
     }
 }
 
+SDL_Point sizeOf(SDL_Window* window) {
+    SDL_Point size{};
+    SDL_GetWindowSize(window, &size.x, &size.y);
+    return size;
+}
+
+void limitSize(SDL_Window* window, const ts2::launcher::LauncherState& state) {
+    const Room room = roomFor(window);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float width = std::max(state.playRowWidth, state.rightWidth + style.ScrollbarSize) + style.WindowPadding.x * 2;
+    const float height = std::min(state.contentHeight, state.footerHeight + ImGui::GetFontSize() * 14) + style.WindowPadding.y * 2;
+    const int wide = std::min(static_cast<int>(std::ceil(width)), room.maxWidth()), tall = std::min(static_cast<int>(std::ceil(height)), room.maxHeight());
+    int oldWide = 0;
+    int oldTall = 0;
+    SDL_GetWindowMinimumSize(window, &oldWide, &oldTall);
+    if (wide != oldWide || tall != oldTall) {
+        SDL_SetWindowMinimumSize(window, wide, tall);
+    }
+}
+
 // SDL picks a GPU-backed 2D renderer when it can. Software drawing always works.
 SDL_Renderer* createRenderer(SDL_Window* window) {
     if (SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr)) {
         return renderer;
     }
     return SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER);
+}
+
+class LauncherWindow {
+public:
+    LauncherWindow(SDL_Window* window, SDL_Renderer* renderer, ts2::launcher::LauncherState& state)
+        : window_(window), renderer_(renderer), state_(state), scale_(displayScale(window)), fonts_(restyle(scale_)) {
+        ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
+        ImGui_ImplSDLRenderer3_Init(renderer);
+        SDL_AddEventWatch(redrawWhileResized, this);
+    }
+    ~LauncherWindow() {
+        SDL_RemoveEventWatch(redrawWhileResized, this);
+        ImGui_ImplSDLRenderer3_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+    }
+    LauncherWindow(const LauncherWindow&) = delete;
+    LauncherWindow& operator=(const LauncherWindow&) = delete;
+
+    void followScale();
+    void draw();
+
+private:
+    // Windows keeps the main loop waiting while the player drags the window's edge.
+    static bool SDLCALL redrawWhileResized(void* self, SDL_Event* event) {
+        auto& window = *static_cast<LauncherWindow*>(self);
+        if (event->type == SDL_EVENT_WINDOW_EXPOSED && SDL_IsMainThread() && window.shown() && !window.drawing_) {
+            window.draw();
+        }
+        return true;
+    }
+    bool shown() const { return frame_ > kLayoutFrames; }
+    void drawContents();
+    void fit();
+
+    // ImGui works out a window's size over its first two frames, and the columns' widths in a third.
+    static constexpr int kLayoutFrames = 3;
+    SDL_Window* window_;
+    SDL_Renderer* renderer_;
+    ts2::launcher::LauncherState& state_;
+    float scale_;
+    ts2::launcher::LauncherFonts fonts_;
+    int frame_ = 0;
+    bool drawing_ = false;
+    SDL_Point fitted_{};  // the size the launcher gave the window, so any other is the player's
+    ImVec2 needed_{};
+};
+
+void LauncherWindow::followScale() {
+    if (displayScale(window_) == scale_) {
+        return;
+    }
+    scale_ = displayScale(window_);
+    ImGui_ImplSDLRenderer3_DestroyFontsTexture();
+    fonts_ = restyle(scale_);
+    ImGui_ImplSDLRenderer3_CreateFontsTexture();
+    if (!state_.ownSize) {
+        fitted_ = sizeOf(window_);
+    }
+}
+
+// The contents fill the window, or sit in the middle of one that is larger than they need. Contents taller than the
+// window scroll above the Play row.
+void LauncherWindow::drawContents() {
+    const ImGuiViewport* view = ImGui::GetMainViewport();
+    ImVec2 at = view->WorkPos, size = view->WorkSize;
+    if (state_.ownSize) {
+        size = ImVec2(std::min(size.x, std::ceil(needed_.x)), std::min(size.y, std::ceil(needed_.y)));
+        at.x += std::floor((view->WorkSize.x - size.x) / 2);
+        at.y += std::floor((view->WorkSize.y - size.y) / 2);
+    }
+    ImGui::SetNextWindowPos(at);
+    ImGui::SetNextWindowSize(size);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::Begin("NeoTS2", nullptr,
+                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
+                     ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+    state_.maxWidth = state_.ownSize ? view->WorkSize.x : static_cast<float>(roomFor(window_).maxWidth());
+    ts2::launcher::drawLauncher(state_, window_, fonts_);
+    needed_ = neededSize(state_, scale_);
+    ImGui::End();
+}
+
+void LauncherWindow::fit() {
+    if (frame_ < kLayoutFrames) {
+        return;
+    }
+    if (!state_.ownSize) {
+        fitWindow(window_, needed_, frame_ == kLayoutFrames);
+    }
+    limitSize(window_, state_);
+    if (frame_ == kLayoutFrames) {
+        SDL_ShowWindow(window_);
+    }
+    if (!state_.ownSize) {
+        SDL_SyncWindow(window_);
+        fitted_ = sizeOf(window_);
+    }
+}
+
+void LauncherWindow::draw() {
+    drawing_ = true;
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(window_);
+    const SDL_Point size = sizeOf(window_);
+    if (shown() && (flags & SDL_WINDOW_MINIMIZED) == 0) {
+        state_.ownSize = (flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)) != 0 || size.x != fitted_.x || size.y != fitted_.y;
+    }
+    ImGui_ImplSDLRenderer3_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::NewFrame();
+    drawContents();
+    ImGui::Render();
+    if ((flags & SDL_WINDOW_MINIMIZED) == 0) {
+        fit();
+        frame_ = std::min(frame_ + 1, kLayoutFrames + 1);
+    }
+
+    const ImVec4& back = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+    SDL_SetRenderDrawColorFloat(renderer_, back.x, back.y, back.z, 1);
+    SDL_RenderClear(renderer_);
+    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer_);
+    SDL_RenderPresent(renderer_);
+    drawing_ = false;
 }
 
 } // namespace
@@ -257,7 +400,7 @@ int main(int, char**) {
         return 1;
     }
     // Hidden until its first layout gives it its size, so it never opens at the wrong one.
-    SDL_Window* window = SDL_CreateWindow("NeoTS2", 640, 480, SDL_WINDOW_HIDDEN);
+    SDL_Window* window = SDL_CreateWindow("NeoTS2", 640, 480, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE);
     SDL_Renderer* renderer = window ? createRenderer(window) : nullptr;
     if (!renderer) {
         tell(std::string("The launcher couldn't open its window: ") + SDL_GetError(), true);
@@ -269,11 +412,6 @@ int main(int, char**) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
-    float scale = displayScale(window);
-    ts2::launcher::LauncherFonts fonts = restyle(scale);
-    ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
-    ImGui_ImplSDLRenderer3_Init(renderer);
-
     ts2::launcher::LauncherState state;
     state.settingsFile = settingsFile();
     const auto loaded = ts2::settings::loadLauncherSettings(state.settingsFile);
@@ -283,64 +421,28 @@ int main(int, char**) {
         state.message = state.message.empty() ? warning : warning + " " + state.message;
     }
 
-    // ImGui works out a window's size over its first two frames, and the columns' widths in a third.
-    constexpr int kLayoutFrames = 3;
-    int frame = 0;
-    bool running = true;
-    while (running) {
-        SDL_Event event;
-        bool rescale = false;
-        while (SDL_PollEvent(&event)) {
-            ImGui_ImplSDL3_ProcessEvent(&event);
-            if (event.type == SDL_EVENT_QUIT) {
-                running = false;
+    {
+        LauncherWindow launcher(window, renderer, state);
+        for (bool running = true; running;) {
+            SDL_Event event;
+            bool rescale = false;
+            while (SDL_PollEvent(&event)) {
+                ImGui_ImplSDL3_ProcessEvent(&event);
+                running = running && event.type != SDL_EVENT_QUIT;
+                rescale = rescale || event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED;
             }
-            rescale = rescale || event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED;
-        }
-        if (rescale && displayScale(window) != scale) {
-            scale = displayScale(window);
-            ImGui_ImplSDLRenderer3_DestroyFontsTexture();
-            fonts = restyle(scale);
-            ImGui_ImplSDLRenderer3_CreateFontsTexture();
-        }
-        ts2::launcher::watchGame(state);
-
-        ImGui_ImplSDLRenderer3_NewFrame();
-        ImGui_ImplSDL3_NewFrame();
-        ImGui::NewFrame();
-        // The window fills the SDL window, which is sized to what the contents ask for. Contents
-        // taller than the screen scroll above the Play row.
-        const ImGuiViewport* view = ImGui::GetMainViewport();
-        ImGui::SetNextWindowPos(view->WorkPos);
-        ImGui::SetNextWindowSize(view->WorkSize);
-        ImGui::Begin("NeoTS2", nullptr,
-                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
-                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-        state.maxWidth = static_cast<float>(roomFor(window).maxWidth());
-        ts2::launcher::drawLauncher(state, window, fonts);
-        const ImVec2 needed = neededSize(state, scale);
-        ImGui::End();
-        ImGui::Render();
-        if (frame >= kLayoutFrames) {
-            fitWindow(window, needed, frame == kLayoutFrames);
-            if (frame == kLayoutFrames) {
-                SDL_ShowWindow(window);
+            if (rescale) {
+                launcher.followScale();
             }
+            ts2::launcher::watchGame(state);
+            launcher.draw();
         }
-        frame = std::min(frame + 1, kLayoutFrames + 1);
-
-        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-        SDL_RenderClear(renderer);
-        ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
-        SDL_RenderPresent(renderer);
     }
 
     // A game started from here keeps running when the launcher closes.
     if (state.game) {
         SDL_DestroyProcess(state.game);
     }
-    ImGui_ImplSDLRenderer3_Shutdown();
-    ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);

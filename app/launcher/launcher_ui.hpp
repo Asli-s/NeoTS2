@@ -81,7 +81,9 @@ struct LauncherState {
     // The widths of the two columns' contents in the last frame, to know whether they fit side by side.
     float leftWidth = 0;
     float rightWidth = 0;
-    float maxWidth = 0;  // the widest the window's contents can be on its screen, in pixels
+    float maxWidth = 0;  // the widest the window's contents can be, in pixels: its screen, or the size the player gave it
+    bool ownSize = false;  // the player resized or maximized the window
+    float extraWidth = 0;  // what the game column took of a wider window in the last frame
     float columnRight = 0;  // the game column's right edge on the screen, while it is drawn
 };
 

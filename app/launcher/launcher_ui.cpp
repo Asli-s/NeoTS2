@@ -12,6 +12,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -448,11 +449,18 @@ void drawInstalls(LauncherState& state, SDL_Window* window, const LauncherFonts&
     ImGui::EndDisabled();
 }
 
+// Keeps the next popup in the middle of the window and inside it, also while the player resizes the window.
+void placePopup(float width) {
+    const ImGuiViewport* view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), view->WorkSize);
+    ImGui::SetNextWindowSize(ImVec2(width, 0));
+    ImGui::SetNextWindowPos(view->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+}
+
 // Asks for a new save folder's name, makes the folder in "EA Games" and chooses it.
 void drawNewSaveFolder(LauncherState& state) {
     const float size = ImGui::GetFontSize();
-    ImGui::SetNextWindowSize(ImVec2(size * 26, 0));
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    placePopup(size * 26);
     if (!ImGui::BeginPopupModal("New save folder", nullptr, ImGuiWindowFlags_NoResize)) {
         return;
     }
@@ -742,10 +750,7 @@ void drawPlay(LauncherState& state, const LauncherFonts& fonts) {
         ImGui::OpenPopup("No neighborhoods");
         state.askNeighborhoods = false;
     }
-    const auto centered = [&] {
-        ImGui::SetNextWindowSize(ImVec2(size * 22, 0));
-        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    };
+    const auto centered = [&] { placePopup(size * 22); };
     centered();
     if (ImGui::BeginPopupModal("The Sims 2 is open", nullptr, ImGuiWindowFlags_NoResize)) {
         ImGui::TextWrapped("The original game is open. If it uses the same save folder, close it first. Two games saving to "
@@ -995,8 +1000,15 @@ bool drawSections(LauncherState& state, SDL_Window* window, const LauncherFonts&
     const ImGuiStyle& style = ImGui::GetStyle();
     // The game's column has one width, so a long folder name never widens the window. Its paths are
     // shortened to fit and its notes wrap. A screen too narrow for it gets what it has.
-    const float gameWidth = std::max(
+    const float usualWidth = std::max(
         std::min(ImGui::GetFontSize() * 30, state.maxWidth - style.WindowPadding.x * 2 - style.ScrollbarSize), ImGui::GetFontSize() * 12);
+    // Side by side when there is room for both, one above the other when not.
+    const float sideBySide =
+        state.leftWidth - state.extraWidth + columnGap() + state.rightWidth + style.WindowPadding.x * 2 + style.ScrollbarSize;
+    const bool fits = state.leftWidth > 0 && sideBySide <= state.maxWidth;
+    // A window the player made wider shows more of long paths.
+    state.extraWidth = state.ownSize && fits ? std::floor(std::min(state.maxWidth - sideBySide, ImGui::GetFontSize() * 15)) : 0;
+    const float gameWidth = usualWidth + state.extraWidth;
     const auto game = [&] {
         state.columnRight = ImGui::GetCursorScreenPos().x + gameWidth;
         ImGui::BeginGroup();
@@ -1019,12 +1031,9 @@ bool drawSections(LauncherState& state, SDL_Window* window, const LauncherFonts&
         ImGui::EndGroup();
         state.rightWidth = ImGui::GetItemRectSize().x;
     };
-    // Side by side when the screen is wide enough for both, one above the other when not.
-    const float sideBySide = state.leftWidth + columnGap() + state.rightWidth + style.WindowPadding.x * 2 + style.ScrollbarSize;
     // Each cell is padded on its inner side only, as the table has no outer borders.
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(columnGap() / 2, 0));
-    const bool columns = state.leftWidth > 0 && sideBySide <= state.maxWidth &&
-                         ImGui::BeginTable("columns", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX);
+    const bool columns = fits && ImGui::BeginTable("columns", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX);
     ImGui::PopStyleVar();
     if (columns) {
         ImGui::TableNextColumn();
