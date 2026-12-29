@@ -12,7 +12,10 @@ cbuffer Part : register(b0, space3) {
     float3 tint;   // the terrain light map's tint
     float cutoff;  // drawn only where alpha is above this
     float mode;    // 0 terrain light map (second coordinates, tinted), 1 texture, 2 roof, 3 snow on a roof, 4 snow on slices
-    float3 light;  // the texture light colour walls, roofs and slices are multiplied by
+    // The texture light colour walls, roofs and slices are multiplied by. Vulkan 1.0 lets no float3 start here.
+    float lightRed;
+    float lightGreen;
+    float lightBlue;
     float alpha;   // a fading imposter's shape colour alpha (walls, roofs and slices), 1 for none
 };
 
@@ -24,6 +27,7 @@ struct Input {
 };
 
 float4 main(Input input) : SV_Target {
+    const float3 light = float3(lightRed, lightGreen, lightBlue);
     float4 color;
     if (mode < 0.5) {
         color = image.Sample(imageSampler, input.uv1);

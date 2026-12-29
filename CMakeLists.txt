@@ -1011,13 +1011,19 @@ else()
                 set(profile ps_6_0)
             endif()
             set(source ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/${shader}.hlsl)
+            # SDL starts Vulkan 1.0, which takes no shaders made for a later version. On macOS they only become Metal's.
+            if(APPLE)
+                set(vulkan_target vulkan1.1)
+            else()
+                set(vulkan_target vulkan1.0)
+            endif()
             if(WIN32)
                 set(output ${shader_dir}/${shader}.dxil)
                 set(shader_target -Fc ${output}.txt)
                 set(shader_check COMMAND ${CMAKE_COMMAND} -DLISTING=${output}.txt -DOUTPUT=${output} -DSOURCE=${source} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/no_doubles.cmake)
             else()
                 set(output ${shader_dir}/${shader}.spv)
-                set(shader_target -spirv -fspv-target-env=vulkan1.1)
+                set(shader_target -spirv -fspv-target-env=${vulkan_target})
                 set(shader_check)
             endif()
             if(NEOTS2_SHADER_COMPILER_KIND STREQUAL "glslc")
@@ -1029,7 +1035,7 @@ else()
                 add_custom_command(OUTPUT ${output}
                     COMMAND ${CMAKE_COMMAND} -DSOURCE=${source} -P ${metal_numbers}
                     COMMAND ${CMAKE_COMMAND} -E make_directory ${shader_dir}
-                    COMMAND ${NEOTS2_SHADER_COMPILER} -x hlsl -DNEOTS2_SPIRV=1 ${metal_define} -fshader-stage=${stage} -fentry-point=main --target-env=vulkan1.1 -o ${output} ${source}
+                    COMMAND ${NEOTS2_SHADER_COMPILER} -x hlsl -DNEOTS2_SPIRV=1 ${metal_define} -fshader-stage=${stage} -fentry-point=main --target-env=${vulkan_target} -o ${output} ${source}
                     DEPENDS ${source} ${metal_numbers} ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/object_light.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/scene.vert.hlsl
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/sdl_gpu.hlsli

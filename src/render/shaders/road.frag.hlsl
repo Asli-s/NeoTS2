@@ -14,7 +14,6 @@ COMBINED SamplerState lightSampler : register(s1, space2);
 
 cbuffer Road : register(b0, space3) {
     float lightMapSize;  // world units the light map covers
-    float3 padding;
 };
 
 struct Input {

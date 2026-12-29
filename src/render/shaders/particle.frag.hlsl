@@ -7,7 +7,6 @@ COMBINED SamplerState imageSampler : register(s0, space2);
 
 cbuffer Particle : register(b0, space3) {
     float alphaReference;  // pixels with less alpha aren't drawn
-    float3 padding;
 };
 
 struct Input {
