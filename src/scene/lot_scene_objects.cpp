@@ -51,6 +51,11 @@ Transform savedSlotOffset(const content::LotObject& object) {
     return slotOffset(data[kDrawnOffsetData], data[kDrawnOffsetData + 1], data[kDrawnOffsetData + 2], data[kDrawnOffsetData + 3]);
 }
 
+Transform movedAsSaved(const content::LotObject& object, const Transform& place) {
+    const auto& data = object.state.data;
+    return movedOnLot(place, data[kDrawnOffsetData], data[kDrawnOffsetData + 1], data[kDrawnOffsetData + 2], data[kDrawnOffsetData + 3]);
+}
+
 } // namespace
 
 void LotSceneBuilder::placeObjects() {
@@ -193,7 +198,7 @@ void LotSceneBuilder::placeObjects() {
         if (const auto savedZ = savedHeight(lot_, object)) {
             z = *savedZ;
         }
-        shown_.push_back({&object, mesh, so.model, Transform::at(x, y, z, angle), angle, 0, boneModel, so.overrides, std::move(chosen)});
+        shown_.push_back({&object, mesh, so.model, movedAsSaved(object, Transform::at(x, y, z, angle)), angle, 0, boneModel, so.overrides, std::move(chosen)});
         byId[object.id] = shown_.size() - 1;
         log(object, "placed", so.model);
     }

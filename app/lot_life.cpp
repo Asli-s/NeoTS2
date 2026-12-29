@@ -130,11 +130,9 @@ float standHeight(const ts2::scene::Actor& actor, const ts2::sim::World& world, 
     return actor.floorHeight(level, x, y) + world.standingLift(level - 1, x, y);
 }
 
-// A Sim in the sea stands on the sea bed and its scripts lift it for the pools' idle clips. Swimming
-// clips hold the body at the surface themselves, and clips along a route play without the lift.
-float drawnLift(const ts2::sim::SimObject& sim) {
-    constexpr float kHundredth = 0.01f;
-    return sim.walking && sim.walking->started ? 0.0f : kHundredth * static_cast<float>(sim.drawnOffset.height);
+ts2::scene::Transform movedAsDrawn(const ts2::sim::SimObject& object, const ts2::scene::Transform& place) {
+    const auto offset = object.offsetOnLot();
+    return ts2::scene::movedOnLot(place, offset.x, offset.y, offset.height, offset.turn);
 }
 
 constexpr std::size_t kCensorFlags = 0x1E;  // person data, see ts2::scene::CensorFlag
@@ -218,8 +216,8 @@ void placeSim(ts2::scene::Actor& actor, const ts2::sim::World& world, const ts2:
     }
     const float x = frame.y;  // the lot's x and y are the position's y and x
     const float y = frame.x;
-    actor.place = actor.lotFrame * ts2::scene::Transform::at(x, y, standHeight(actor, world, sim.level, x, y) + drawnLift(sim),
-                                                             ts2::sim::drawnHeading(frame.heading));
+    const auto stands = ts2::scene::Transform::at(x, y, standHeight(actor, world, sim.level, x, y), ts2::sim::drawnHeading(frame.heading));
+    actor.place = actor.lotFrame * movedAsDrawn(sim, stands);
 }
 
 // A Sim and what it holds are on the storey the simulation has the Sim on (1 = ground), so a view

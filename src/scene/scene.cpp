@@ -271,6 +271,15 @@ Transform slotOffset(std::int16_t x, std::int16_t y, std::int16_t height, std::i
     return Transform::at(tiles(x), tiles(y), tiles(height), static_cast<float>(turn) * kRadians);
 }
 
+Transform movedOnLot(const Transform& place, std::int16_t x, std::int16_t y, std::int16_t height, std::int16_t turn) {
+    const Transform offset = slotOffset(x, y, height, turn);
+    Transform moved = place * slotOffset(0, 0, 0, turn);
+    for (const std::size_t i : {3, 7, 11}) {
+        moved.m[i] = place.m[i] + offset.m[i];
+    }
+    return moved;
+}
+
 std::array<float, 4> Transform::rotation() const {
     // From the largest of the diagonal terms, so the root taken stays well above 0.
     const float trace = m[0] + m[5] + m[10];

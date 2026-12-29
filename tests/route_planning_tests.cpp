@@ -2,6 +2,7 @@
 // passes, slot and placement goals, footprints, Snap, and walks and steps as the game plans them.
 #include "test_support.hpp"
 
+#include "scene/scene.hpp"
 #include "sim/animation.hpp"
 #include "sim/ground_click.hpp"
 #include "sim/lot_save.hpp"
@@ -1673,6 +1674,23 @@ void drawnOffsetIsTakenWhenPlaced() {
     const auto place = simScenePlace(sim, nullptr);
     CHECK(std::bit_cast<float>(place[0]) == 20 * 0.01f && std::bit_cast<float>(place[1]) == 10 * 0.01f && std::bit_cast<float>(place[2]) == 0.5f);
     CHECK(std::fabs(std::bit_cast<float>(place[5]) - 0.70710678f) < 1e-6f && std::fabs(std::bit_cast<float>(place[6]) + 0.70710678f) < 1e-6f);
+
+    SimObject& lamp = world.create(kObjectGroup, typed(0x53535353));
+    lamp.data[0x6C] = 25;
+    lamp.data[0x6D] = -50;
+    lamp.data[0x6E] = 100;
+    lamp.data[0x6F] = 90;
+    lamp.data[1] = 0;
+    snapTo(world, lamp, {4 << 16, 7 << 16, 1, std::nullopt});
+    const auto stands = simScenePlace(lamp, [](std::int32_t, float, float) { return 2.0f; });
+    CHECK(std::bit_cast<float>(stands[0]) == 7.25f && std::bit_cast<float>(stands[1]) == 3.5f && std::bit_cast<float>(stands[2]) == 3.0f);
+    const auto plain = ts2::scene::Transform::at(7, 4, 2, drawnHeading(compassHeading(0)));
+    const auto drawn = ts2::scene::movedOnLot(plain, 25, -50, 100, 90);
+    CHECK(drawn.m[3] == 7.25f && drawn.m[7] == 3.5f && drawn.m[11] == 3.0f);
+    const auto turn = drawn.rotation();
+    CHECK(std::fabs(std::fabs(turn[2] * std::bit_cast<float>(stands[5]) + turn[3] * std::bit_cast<float>(stands[6])) - 1.0f) < 1e-5f);
+    lamp.walking.emplace().started = true;
+    CHECK(std::bit_cast<float>(simScenePlace(lamp, nullptr)[0]) == 7.0f);
 
     ts2::xobj::SavedObject saved;
     std::copy_n(sim.data.begin(), saved.data.size(), saved.data.begin());

@@ -207,7 +207,7 @@ struct LotSaveCounts {
 
 // Where a standing Sim is in its scene record: its position with the lot's x and y swapped (the
 // scene's x is the position's y), at height `floorHeight`, turned about the up axis by the heading it
-// is drawn at.
+// is drawn at. Object data 0x6C to 0x6F move and turn it from there.
 cobject::Place standingScenePlace(const SimObject& sim, float floorHeight);
 
 // Where a Sim is in its scene record: in a slot, how far from the slot's bone it is drawn, else where it

@@ -452,13 +452,16 @@ cobject::Animation playedAnimation(const cobject::Animation& was, const Playing&
 
 cobject::Place standingScenePlace(const SimObject& sim, float floorHeight) {
     // The game writes the angle from 0 up to a whole turn.
-    constexpr float kTurn = 6.28318530718f;
-    float angle = wrapAngle(drawnHeading(sim.heading ? *sim.heading : compassHeading(sim.data[1])));
+    constexpr float kTurn = 6.28318530718f, kRadians = 3.14159265f / 180.0f, kHundredth = 0.01f;
+    const SimObject::DrawnOffset off = sim.offsetOnLot();
+    const auto moved = [](float at, std::int16_t hundredths) { return at + static_cast<float>(hundredths) * kHundredth; };
+    float angle = wrapAngle(drawnHeading(sim.heading ? *sim.heading : compassHeading(sim.data[1])) + static_cast<float>(off.turn) * kRadians);
     if (angle < 0) {
         angle += kTurn;
     }
     const auto word = [](float v) { return std::bit_cast<cobject::Word>(v); };
-    return {word(static_cast<float>(sim.y) / 65536.0f), word(static_cast<float>(sim.x) / 65536.0f), word(floorHeight), word(0.0f), word(0.0f),
+    return {word(moved(static_cast<float>(sim.y) / 65536.0f, off.x)), word(moved(static_cast<float>(sim.x) / 65536.0f, off.y)),
+            word(moved(floorHeight, off.height)), word(0.0f), word(0.0f),
             word(std::sin(angle / 2)), word(std::cos(angle / 2))};
 }
 

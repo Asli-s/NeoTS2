@@ -256,7 +256,8 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
                             : (scene.objectHeight ? scene.objectHeight(now.level, x, y, now.direction, object->data[kWallPlacementField], object->data[kPlacementField])
                                                   : scene.floorHeight(now.level, x, y)) +
                                   sim_->standingRise(*object, now.level, x, y) + sim_->fencePostLift(*object);
-            place = placed.lotFrame * ts2::scene::Transform::at(x, y, z, ts2::sim::compassHeading(now.direction));
+            const auto stands = ts2::scene::Transform::at(x, y, z, ts2::sim::compassHeading(now.direction));
+            place = placed.lotFrame * ts2::scene::movedOnLot(stands, now.offset.x, now.offset.y, now.offset.height, now.offset.turn);
         }
         if (!now.gone) {
             // An object in a slot is on its container's storey, as the simulation keeps it.

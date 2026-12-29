@@ -39,6 +39,8 @@ struct Transform {
 
 // From object data 0x6C to 0x6F: hundredths of a tile along the slot's axes, then degrees about its upward one.
 Transform slotOffset(std::int16_t x, std::int16_t y, std::int16_t height, std::int16_t turn);
+// Something standing on the lot at `place`, moved by the same fields. The move is along the lot's axes, not its own.
+Transform movedOnLot(const Transform& place, std::int16_t x, std::int16_t y, std::int16_t height, std::int16_t turn);
 
 // How far a lot's ground (and the ground around it in lot view) is drawn below its true height, so
 // that floors lying on it are drawn over it.

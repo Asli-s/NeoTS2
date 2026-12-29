@@ -485,6 +485,8 @@ struct SimObject {
     void takeDrawnOffset() {
         drawnOffset = {data[kDrawnOffsetField], data[kDrawnOffsetField + 1], data[kDrawnOffsetField + 2], data[kDrawnOffsetField + 3]};
     }
+    // The offset it is drawn with out of a slot. A walk's clips play without one.
+    DrawnOffset offsetOnLot() const { return walking && walking->started ? DrawnOffset{} : drawnOffset; }
     // A stair piece's staircase number (saved as its record's header value 4), -1 for other objects,
     // and the height its step stands at (header value 3), which needn't be its storey's floor.
     std::int32_t staircase = -1;
