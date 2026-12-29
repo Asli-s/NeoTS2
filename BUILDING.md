@@ -48,7 +48,8 @@ cmake --build build --target neots2 neots2-launcher
 ```
 
 Run `build/neots2-launcher`. To package the release archive, run `tools/package_linux.sh build`
-(requires `patchelf`).
+(requires `patchelf`). `tools/package_appimage.sh build` then makes the AppImage from it, with the
+two files from the AppImage project it names.
 
 ## OpenGL 2 renderer
 

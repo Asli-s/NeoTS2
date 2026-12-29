@@ -178,10 +178,21 @@ jobs:
         run: build/vm_tests
       - name: Package
         run: sh tools/package_linux.sh build
+      - name: Package the AppImage
+        run: |
+          export APPIMAGETOOL="$RUNNER_TEMP/appimagetool" APPIMAGE_RUNTIME="$RUNNER_TEMP/runtime-x86_64"
+          curl -fsSL --retry 3 -o "$APPIMAGETOOL" https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          curl -fsSL --retry 3 -o "$APPIMAGE_RUNTIME" https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $APPIMAGETOOL" | sha256sum -c -
+          echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $APPIMAGE_RUNTIME" | sha256sum -c -
+          chmod +x "$APPIMAGETOOL"
+          sh tools/package_appimage.sh build
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x86_64
-          path: build/NeoTS2-*-linux-x86_64.tar.gz
+          path: |
+            build/NeoTS2-*-linux-x86_64.tar.gz
+            build/NeoTS2-*-linux-x86_64.AppImage
           if-no-files-found: error
       # The programs with their debug info, for crash reports. They go to BugSplat below with the
       # box ticked, made into Crashpad's .sym files there (-m).
