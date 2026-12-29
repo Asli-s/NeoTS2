@@ -34,7 +34,6 @@ What works:
 
 What is missing or unfinished:
 
-- Terrain paint and garages in Build mode
 - Some of what Sims do is wrong or missing
 - Expansion packs are still rough
 
