@@ -2,11 +2,17 @@
 # turns that into GLSL with its uniform blocks flattened to arrays (GLSL 1.20 has no blocks), and
 # the varyings are named alike in both stages so the program links.
 #   cmake -DDXC= -DSPIRV_CROSS= -DSOURCE= -DPROFILE= -DSPIRV= -DOUTPUT= -DSTAGE=vert|frag -P glsl_shader.cmake
-execute_process(
-    COMMAND ${DXC} -nologo -spirv -fspv-target-env=vulkan1.1 -DGL2=1 -T ${PROFILE} -E main -Fo ${SPIRV} ${SOURCE}
-    RESULT_VARIABLE result ERROR_VARIABLE errors)
+if(SHADER_COMPILER_KIND STREQUAL "glslc")
+    execute_process(
+        COMMAND ${SHADER_COMPILER} -x hlsl -DGL2=1 -fshader-stage=${STAGE} -fentry-point=main --target-env=vulkan1.1 -o ${SPIRV} ${SOURCE}
+        RESULT_VARIABLE result ERROR_VARIABLE errors)
+else()
+    execute_process(
+        COMMAND ${SHADER_COMPILER} -nologo -spirv -fspv-target-env=vulkan1.1 -DGL2=1 -T ${PROFILE} -E main -Fo ${SPIRV} ${SOURCE}
+        RESULT_VARIABLE result ERROR_VARIABLE errors)
+endif()
 if(NOT result EQUAL 0)
-    message(FATAL_ERROR "dxc failed on ${SOURCE}:\n${errors}")
+    message(FATAL_ERROR "${SHADER_COMPILER_KIND} failed on ${SOURCE}:\n${errors}")
 endif()
 set(options --version 120 --flatten-ubo --remove-unused-variables)
 if(STAGE STREQUAL "vert")
