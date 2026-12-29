@@ -633,9 +633,7 @@ void SdlGpuRenderer::SceneGpu::uploadTerrainTextures(Copy& c, const scene::Paint
     terrainCells = c.array(SDL_GPU_TEXTUREFORMAT_R8_UNORM, t.cellsX, t.cellsY, paints, 1, 1,
                            [&](Uint32 l) { return t.cellTextures.data() + l * cells; });
     // The light map, white (no change) when there is none.
-    const scene::Image& light = complete(t.lightMap) ? t.lightMap : c.whiteImage;
-    terrainLight = c.array(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, light.width, light.height, 1, 1, 4,
-                           [&](Uint32) { return light.rgba.data(); });
+    terrainLight = c.plain(t.lightMap, false);
     terrainUniforms = {static_cast<float>(t.alphaSize), t.textureRepeat, static_cast<float>(t.cellTiles), static_cast<float>(paints),
                        static_cast<float>(t.cellsX), static_cast<float>(t.cellsY), t.lightMap.width ? t.lightMapScale : 1.0f, t.litFrom,
                        t.gradientDepth, 0, 0, 0, seaHazeMode(t), t.waterLevel, std::isfinite(t.seaLight) ? t.seaLight : 1.0f, 0,
@@ -905,8 +903,7 @@ void SdlGpuRenderer::setTerrainLightMap(const scene::Image& lightMap) {
         std::vector<SDL_GPUTexture*> withMips;
         UploadPass pass(device_, cmd);
         SceneGpu::Copy c{device_, pass, withMips};
-        fresh = c.array(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, lightMap.width, lightMap.height, 1, 1, 4,
-                        [&](Uint32) { return lightMap.rgba.data(); });
+        fresh = c.plain(lightMap, false);
         pass.end();
         cmd = pass.commandBuffer();
     }
@@ -943,8 +940,7 @@ void SdlGpuRenderer::setTerrainGround(const scene::PaintedTerrain& t) {
         alphas = c.array(SDL_GPU_TEXTUREFORMAT_R8_UNORM, t.alphaSize, t.alphaSize, static_cast<Uint32>(t.paints()), 1, 1,
                          [&](Uint32 l) { return t.alphas.data() + l * map; });
         if (complete(t.lightMap)) {
-            light = c.array(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, t.lightMap.width, t.lightMap.height, 1, 1, 4,
-                            [&](Uint32) { return t.lightMap.rgba.data(); });
+            light = c.plain(t.lightMap, false);
         }
         if (gpu_->roadVertices != nullptr && !t.roads.empty()) {
             const IndexedMesh roads = roadQuads(t).mesh;
