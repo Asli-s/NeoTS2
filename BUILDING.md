@@ -47,7 +47,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target neots2 neots2-launcher
 ```
 
-Run `build/neots2-launcher`. To package the release archive, run `tools/package_linux.sh build`
+Run `build/neots2-launcher`. To package the release archive, run `tools/package_unix.sh build`
 (requires `patchelf`). `tools/package_appimage.sh build` then makes the AppImage from it, with the
 two files from the AppImage project it names.
 
