@@ -71,11 +71,14 @@ std::string simViewPose(std::uint32_t age);
 // key from the front left, others from below, the right and behind), turned into the world.
 ObjectLighting portraitLighting(const PortraitCamera& camera);
 
+using PoseJoints = std::vector<std::pair<std::size_t, std::vector<Transform>>>;  // by instance
+
 // A Sim posed for its portrait: `pose` at its first frame (at rest when null). Gives each skinned
 // instance's joint matrices, the face's morph weights and eye values the pose gives (its smile, brows
 // and gaze), the camera and the lighting. False when the actor has no rig or no head joint.
 struct PortraitShot {
-    std::vector<std::pair<std::size_t, std::vector<Transform>>> joints;
+    PoseJoints joints;
+    std::vector<std::pair<std::size_t, Transform>> worn;  // by instance
     std::vector<std::pair<std::size_t, std::vector<float>>> morphs;  // by Mesh::morphs, 0 where the pose weighs none
     std::vector<std::pair<std::size_t, std::array<float, 4>>> eyes;  // see mixEyes
     PortraitCamera camera;

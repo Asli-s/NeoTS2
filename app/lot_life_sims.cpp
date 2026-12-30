@@ -6,6 +6,7 @@
 #include "formats/propset.hpp"
 #include "formats/reference_list.hpp"
 #include "scene/cas_picture.hpp"
+#include "scene/pie_head.hpp"
 #include "scene/portrait.hpp"
 #include "scene/newborn_face.hpp"
 #include "scene/newborn_face_shape.hpp"
@@ -2711,12 +2712,54 @@ std::optional<ts2::scene::Actor> LotLife::addSimViewSim(ts2::scene::Scene& scene
     }
 }
 
-std::optional<ts2::scene::Actor> LotLife::addPieHeadSim(ts2::scene::Scene& scene, std::int16_t simId) {
+std::optional<ts2::scene::Actor> LotLife::addPieHeadSim(ts2::scene::Scene& scene, std::int16_t simId, ts2::scene::PoseJoints& wornJoints) {
     // Pets' heads have two parts more.
     constexpr std::uint32_t kPeople = ts2::scene::kHairPart | ts2::scene::kFacePart, kPets = kPeople | 0x280;
     constexpr int kSpecies = 0xBA;
     const auto* sim = sim_->world().find(simId);
-    return sim != nullptr ? copyDrawnSim(scene, simId, sim->personData[kSpecies] > 0 ? kPets : kPeople, {}) : std::nullopt;
+    auto made = sim != nullptr ? copyDrawnSim(scene, simId, sim->personData[kSpecies] > 0 ? kPets : kPeople, {}) : std::nullopt;
+    const auto drawn = std::find_if(scene.actors.begin(), scene.actors.end(),
+                                    [&](const ts2::scene::Actor& a) { return a.object == static_cast<std::uint32_t>(simId); });
+    if (!made || drawn == scene.actors.end()) {
+        return made;
+    }
+    // What lies in a worn object, and not in the Sim's own slot, stays out.
+    constexpr std::size_t kContainer = 2;
+    for (const auto& h : drawn->held) {
+        if (h.instance >= scene.instances.size() || scene.instances[h.instance].hidden || !ts2::scene::wornOnHead(*made->rig, h.node)) {
+            continue;
+        }
+        const auto* object = sim_->world().find(static_cast<std::int16_t>(scene.instances[h.instance].object));
+        if (object == nullptr || object->data[kContainer] != simId) {
+            continue;
+        }
+        const std::size_t copied = copyForPicture(scene, h.instance, {});
+        made->held.push_back({copied, h.node, h.offset});
+        if (pose_ == nullptr) {
+            continue;
+        }
+        const auto posed = std::find_if(pose_->joints.begin(), pose_->joints.end(), [&](const auto& j) { return j.first == h.instance; });
+        if (posed != pose_->joints.end()) {
+            wornJoints.emplace_back(copied, posed->second);
+        }
+    }
+    return made;
+}
+
+std::size_t LotLife::copyForPicture(ts2::scene::Scene& scene, std::size_t from, const ts2::scene::Transform& place) {
+    ts2::scene::Instance instance = scene.instances[from];
+    instance.name = "picture";
+    instance.transform = place;
+    instance.object = 0;
+    instance.hidden = true;
+    if (!freeSimInstances_.empty() && freeSimInstances_.back() < scene.instances.size()) {
+        const std::size_t at = freeSimInstances_.back();
+        freeSimInstances_.pop_back();
+        scene.instances[at] = std::move(instance);
+        return at;
+    }
+    scene.instances.push_back(std::move(instance));
+    return scene.instances.size() - 1;
 }
 
 std::optional<ts2::scene::Actor> LotLife::addPhotoSim(ts2::scene::Scene& scene, std::int16_t simId, const ts2::scene::Transform& place) {
@@ -2740,24 +2783,9 @@ std::optional<ts2::scene::Actor> LotLife::copyDrawnSim(ts2::scene::Scene& scene,
     made.lifeStates = found->lifeStates;
     made.place = place;
     made.heldMorphs = found->heldMorphs;
-    const auto copy = [&](std::size_t from) {
-        ts2::scene::Instance instance = scene.instances[from];
-        instance.name = "picture";
-        instance.transform = place;
-        instance.object = 0;
-        instance.hidden = true;
-        if (!freeSimInstances_.empty() && freeSimInstances_.back() < scene.instances.size()) {
-            const std::size_t at = freeSimInstances_.back();
-            freeSimInstances_.pop_back();
-            scene.instances[at] = std::move(instance);
-            return at;
-        }
-        scene.instances.push_back(std::move(instance));
-        return scene.instances.size() - 1;
-    };
     for (const auto& s : found->skinned) {
         if ((s.part & parts) != 0 && s.instance < scene.instances.size()) {
-            made.skinned.push_back({copy(s.instance), s.nodes, s.part});
+            made.skinned.push_back({copyForPicture(scene, s.instance, place), s.nodes, s.part});
         }
     }
     return made.skinned.empty() ? std::nullopt : std::optional(std::move(made));

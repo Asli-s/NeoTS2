@@ -1144,8 +1144,10 @@ public:
     std::optional<ts2::scene::Actor> addSimViewSim(ts2::scene::Scene& scene, const AppearanceHairs& sim,
                                                    const ts2::scene::AppearanceLook& picked);
     // A copy of the Sim's hair and face (a pet's head parts) as drawn now, out of the lot's actors,
-    // sharing its meshes. Nullopt when the Sim isn't drawn. Take it out with removePictureSim.
-    std::optional<ts2::scene::Actor> addPieHeadSim(ts2::scene::Scene& scene, std::int16_t simId);
+    // sharing its meshes, with the objects it wears on its head (see wornOnHead). `wornJoints` gets the
+    // joints of those that have any, as posed now. Nullopt when the Sim isn't drawn. Take it out with
+    // removePictureSim.
+    std::optional<ts2::scene::Actor> addPieHeadSim(ts2::scene::Scene& scene, std::int16_t simId, ts2::scene::PoseJoints& wornJoints);
     // The same of the whole Sim in what it wears now, standing at `place`, without what it holds.
     std::optional<ts2::scene::Actor> addPhotoSim(ts2::scene::Scene& scene, std::int16_t simId, const ts2::scene::Transform& place);
     // Puts the Sim Plan Outfit's Sim view shows into `scene`: a copy of the Sim `sim` wearing the
@@ -1370,6 +1372,7 @@ private:
     void dressForSeason(ts2::scene::Scene& scene);
     // A Sim's scene instance draws nothing from now on and goes to the next Sim drawn.
     std::optional<ts2::scene::Actor> copyDrawnSim(ts2::scene::Scene& scene, std::int16_t simId, std::uint32_t parts, const ts2::scene::Transform& place);
+    std::size_t copyForPicture(ts2::scene::Scene& scene, std::size_t from, const ts2::scene::Transform& place);
     std::size_t addPictureInstance(ts2::scene::Scene& scene, int mesh, const std::string& model, const ts2::scene::Transform& place);
     void freeSimInstance(ts2::scene::Scene& scene, std::size_t index);
     // Gives a Sim's figure the shape its body flags ask for. The game does so each time it dresses a

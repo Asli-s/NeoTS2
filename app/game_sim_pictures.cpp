@@ -290,7 +290,8 @@ void Game::updatePieHead() {
         return;
     }
     if (!pieHead_) {
-        auto actor = lotLife_->addPieHeadSim(lot_, id);
+        ts2::scene::PoseJoints wornJoints;
+        auto actor = lotLife_->addPieHeadSim(lot_, id, wornJoints);
         const auto* sim = lotLife_->simulation().world().find(id);
         if (!actor || sim == nullptr) {
             return;
@@ -302,6 +303,9 @@ void Game::updatePieHead() {
         const int stage = sim->personData[kStage], flags = sim->personData[kStateFlags], species = sim->personData[kSpecies];
         pieHead_.emplace();
         pieHead_->sim = keepViewSim(std::move(*actor));
+        for (const auto& [instance, joints] : wornJoints) {
+            renderer_.setJoints(instance, joints);
+        }
         pieHead_->id = id;
         pieHead_->page = pieMenu_.shownPages();
         pieHead_->pose = ts2::scene::pieHeadPose(stage, species);

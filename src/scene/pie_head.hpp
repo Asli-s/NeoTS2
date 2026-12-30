@@ -53,11 +53,14 @@ struct PieHeadView {
     std::unordered_map<std::size_t, std::vector<float>> morphs;  // by instance
 };
 
+// Objects held here show on the menu's head. Mesh glasses are part of the face.
+bool wornOnHead(const Rig& rig, int node);
+
 // True also when there is no face.
 bool pieFaceDone(const PieHeadView& view);
 
-// The first shot puts the Sim in `pose`. False when the actor has no rig, no head joint or nothing
-// skinned.
+// The first shot puts the Sim in `pose`. What the actor holds goes to its node. False when the actor has
+// no rig, no head joint or nothing skinned.
 [[nodiscard]] bool pieHeadShot(const Scene& scene, const Actor& actor, const RigAnimation* pose, unsigned width, unsigned height,
                                const PieHeadKind& kind, PieHeadView& view, PortraitShot& out);
 

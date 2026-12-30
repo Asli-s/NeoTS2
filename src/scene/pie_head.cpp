@@ -115,6 +115,10 @@ std::span<const std::string_view> pieHeadFaces(int lifeStage, int stateFlags) {
     return kOthers;
 }
 
+bool wornOnHead(const Rig& rig, int node) {
+    return node >= 0 && (node == rig.find("glasses_grip") || node == rig.find("hat_grip"));
+}
+
 bool pieFaceDone(const PieHeadView& view) {
     return !view.face || !view.face->animation || (view.hair.seconds - view.faceStart) * 1000 >= view.face->animation->duration;
 }
@@ -124,6 +128,7 @@ bool pieHeadShot(const Scene& scene, const Actor& actor, const RigAnimation* pos
     out.joints.clear();
     out.morphs.clear();
     out.eyes.clear();
+    out.worn.clear();
     if (!actor.rig) {
         return false;
     }
@@ -176,6 +181,11 @@ bool pieHeadShot(const Scene& scene, const Actor& actor, const RigAnimation* pos
             // The eyes follow the mouse, whatever the face does.
             const auto direction = eyeDirection(view.turn, kind.pet);
             out.eyes.emplace_back(s.instance, std::array<float, 4>{direction[0], direction[1], 0, 0});
+        }
+    }
+    for (const auto& h : actor.held) {
+        if (h.node >= 0 && static_cast<std::size_t>(h.node) < world.size()) {
+            out.worn.emplace_back(h.instance, world[static_cast<std::size_t>(h.node)] * h.offset);
         }
     }
     return !out.joints.empty();

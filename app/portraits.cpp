@@ -132,6 +132,10 @@ std::optional<ts2::tga::Pixels> drawShot(const ts2::scene::Scene& lot, ts2::rend
     for (const auto& [instance, eyes] : shot.eyes) {
         renderer.setEyes(instance, eyes);
     }
+    for (const auto& [instance, place] : shot.worn) {
+        visible[instance] = 1;
+        renderer.setPlace(instance, place);
+    }
     renderer.show(std::move(visible));
     ts2::render::Camera camera;
     camera.eye = shot.camera.eye;

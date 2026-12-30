@@ -4798,11 +4798,23 @@ void pieHeadShotTurnsTheHead() {
     CHECK(std::abs(shot.joints[0].second[0].m[0] - 1) < 1e-5f);
     CHECK(std::abs(head[0] - 0.70710678f) < 1e-5f && std::abs(head[2] - 0.70710678f) < 1e-5f && std::abs(head[11] - 1.6f) < 1e-5f);
     CHECK(std::abs(shot.joints[0].second[2].m[7] - 0.1f) < 1e-5f);
+    rig->nodes.push_back({"glasses_grip", 1, {0, 0.1f, 0}, {0, 0, 0, 1}});
+    rig->nodes.push_back({"r_hand_grip", 0, {0, 0, 0}, {0, 0, 0, 1}});
+    CHECK(ts2::scene::wornOnHead(*rig, 3) && !ts2::scene::wornOnHead(*rig, 4) && !ts2::scene::wornOnHead(*rig, -1));
+    actor.held.push_back({7, 3, ts2::scene::Transform::at(0, 0, 0.1f, 0)});
+    ts2::scene::PieHeadView worn;
+    ts2::scene::turnPieHead(worn.turn, std::array<float, 2>{1, 0}, 0);
+    CHECK(ts2::scene::pieHeadShot(scene, actor, nullptr, 250, 370, {}, worn, shot));
+    CHECK(shot.worn.size() == 1 && shot.worn[0].first == 7);
+    const auto& glasses = shot.worn[0].second.m;
+    CHECK(std::abs(glasses[3] - 0.070710678f) < 1e-5f && std::abs(glasses[7] - 0.1f) < 1e-5f && std::abs(glasses[11] - 1.670710678f) < 1e-5f);
+    actor.held.clear();
     // The camera stands twice as far off as the appearance editor's.
     const auto editor = ts2::scene::simViewCamera({0, 0, 1.6f}, 250, 370);
     CHECK(std::abs(shot.camera.eye[1] - 2 * editor.eye[1]) < 1e-4f);
     // A zombie leans its head, and a rig without a head has nothing to show.
     CHECK(ts2::scene::pieHeadShot(scene, actor, nullptr, 250, 370, {false, -0.25f}, view, shot));
+    CHECK(shot.worn.empty());
     CHECK(std::abs(shot.joints[0].second[1].m[4] + 0.2474f) < 1e-3f);
     rig->nodes[1].name = "spine";
     CHECK(!ts2::scene::pieHeadShot(scene, actor, nullptr, 250, 370, {}, view, shot));
