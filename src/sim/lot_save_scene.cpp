@@ -1,7 +1,9 @@
 #include "sim/lot_save_detail.hpp"
+#include "formats/hash.hpp"
 #include "formats/objd.hpp"
 #include "formats/slot.hpp"
 #include "sim/code_source.hpp"
+#include "sim/overlay_events.hpp"
 #include "sim/route_goals.hpp"
 #include "sim/snap.hpp"
 #include "sim/turn.hpp"
@@ -76,6 +78,7 @@ struct Playing {
     float turn = 0;
     float weight = 1;
     std::int32_t plays = 1;
+    std::int32_t playsLeft = 1;
     double playedMs = 0;
     double clipMs = 0;    // as playedMs, had it always played at its speed now
     double lengthMs = 0;  // one play, 0 or infinite when not known
@@ -157,7 +160,7 @@ std::vector<Playing> playingNow(const SimObject& object, const World& world, dou
             p.hurriedMs = clip.lengthMs - clip.pace.fadesPast * clip.fadeOutMs;
         }
         p.flipped = clip.flipped;
-        p.plays = clip.loops ? -1 : 1;
+        p.plays = p.playsLeft = clip.loops ? -1 : 1;
         p.category = clip.category;
         p.eventTree = clip.eventTree;
         p.eventObject = clip.eventStackObject;
@@ -208,6 +211,7 @@ std::vector<Playing> playingNow(const SimObject& object, const World& world, dou
         p.hurryRate = overlay.pace.hurryRate;
         p.weight = overlay.weight;
         p.plays = overlay.plays;
+        p.playsLeft = playsLeft(world, overlay, nowMs);
         p.playedMs = nowMs - overlay.startMs;
         p.clipMs = nowMs - overlay.clipStartMs();
         p.lengthMs = overlay.plays > 0 ? overlay.lengthMs / overlay.plays : overlay.lengthMs;
@@ -414,7 +418,7 @@ cobject::Animation playedAnimation(const cobject::Animation& was, const Playing&
     out.request.words3 = {static_cast<cobject::Word>(playing.anchor.object), playing.anchor.name};
     out.instance.state = 1;
     out.instance.layer = playing.layer;
-    out.instance.plays = playing.plays;
+    out.instance.plays = playing.playsLeft;
     out.instance.weight = std::bit_cast<cobject::Word>(playing.weight);
     // An object's clip carried on from the game's entry of the same clip keeps the curve the game wrote.
     const bool objectClipCarriedOn = playing.type == "obj" && clip && sameName(was.request.name, *playing.name);
@@ -551,6 +555,29 @@ std::optional<cobject::Animation> newLookEntry(const SimObject& sim, const LookR
     out.attached[2] = look.forever ? kNeverTick : static_cast<cobject::Word>(std::clamp(look.holdMs, 0.0f, 32767.0f));
     out.attached[6] = 1;
     return out;
+}
+
+void putLastClip(cobject::AnimatablePart& part, const SimObject& sim, double nowMs, std::int32_t savedTick) {
+    constexpr double kLongestMs = 1.0e9;
+    const auto tick = [&](double ms) {
+        return static_cast<cobject::Word>(std::int64_t{savedTick} - std::llround(std::clamp(nowMs - ms, -kLongestMs, kLongestMs)));
+    };
+    constexpr auto kNone = static_cast<cobject::Word>(cobject::SavedLastClip::kNoTick);
+    part.settings[2] = sim.lastClip ? tick(sim.lastClip->endMs) : kNone;
+    part.settings[3] = sim.lastClip ? tick(sim.lastClip->fadeOutMs) : kNone;
+    part.settings[4] = std::bit_cast<cobject::Word>(sim.lastFoot);
+    if (!sim.lastStarted.empty()) {
+        const auto key = hash::scenegraphKey(sim.lastStarted + "_anim");
+        part.settings[5] = key.instance;
+        part.settings[6] = key.instanceHigh;
+    }
+}
+
+std::array<cobject::Word, 7> newSettings(const cobject::AnimatablePart& another) {
+    auto settings = newAnimatableSettings();
+    settings[0] = another.settings[0];
+    settings[1] = another.settings[1];
+    return settings;
 }
 
 } // namespace
@@ -709,6 +736,9 @@ cobject::Record sceneRecord(const cobject::Record& loaded, const SimObject& obje
     if (handles != nullptr && record.chain != cobject::Chain::Object) {
         record.animatable.settings[0] = handles->saved;
         record.animatable.settings[1] = handles->second;
+        if (object.isPerson()) {
+            putLastClip(record.animatable, object, nowMs, handles->savedTick);
+        }
     }
     return record;
 }
@@ -811,7 +841,7 @@ cobject::Record newObjectSceneRecord(cobject::Chain chain, const std::string& mo
         return start;
     }
     start.animatable.scale = std::bit_cast<cobject::Word>(1.0f);
-    start.animatable.settings = another.settings;
+    start.animatable.settings = newSettings(another);
     start.animatable.places = simPlacePair(object, place, owners);
     start.animatable.place = place;
     if (start.animatable.places) {
@@ -826,7 +856,7 @@ cobject::Record newSimSceneRecord(const cobject::Record& another, const SimObjec
     cobject::Record start;
     start.chain = cobject::Chain::Person;
     start.animatable.scale = std::bit_cast<cobject::Word>(1.0f);
-    start.animatable.settings = another.animatable.settings;
+    start.animatable.settings = newSettings(another.animatable);
     start.locomotable.value = kOwnRunEntry;
     const cobject::Place place = simScenePlace(sim, [floorHeight](std::int32_t, float, float) { return floorHeight; });
     start.object.place = place;

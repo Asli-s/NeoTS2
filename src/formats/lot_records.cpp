@@ -268,6 +268,10 @@ constexpr std::uint32_t kRoutingAggregateVersion = 6;
 constexpr const char* kRoutingAggregateName = "cTSRoutingObjectAggregate";
 constexpr std::uint32_t kSgSystemVersion = 4;
 constexpr const char* kSgSystemName = "cTSSGSystem";
+
+bool routesFit(const RoutingAggregate& a) {
+    return a.objects >= 0 && a.objects <= static_cast<std::int32_t>(kMostRoutes) && (a.objects == 0) == a.objectBytes.empty();
+}
 } // namespace
 
 std::optional<RoutingAggregate> readRoutingAggregate(std::span<const std::uint8_t> data) {
@@ -292,8 +296,7 @@ std::optional<RoutingAggregate> readRoutingAggregate(std::span<const std::uint8_
         }
         a.objects = r.i32();
         a.objectBytes = r.rest();
-        // An object writes at least its first number, and with one object its bytes run to the end.
-        if (a.objects < 0 || a.objects > 1 || (a.objects == 0) != a.objectBytes.empty()) {
+        if (!routesFit(a)) {
             return std::nullopt;
         }
         return a;
@@ -305,7 +308,7 @@ std::optional<RoutingAggregate> readRoutingAggregate(std::span<const std::uint8_
 }
 
 std::vector<std::uint8_t> writeRoutingAggregate(const RoutingAggregate& aggregate) {
-    if (aggregate.objects < 0 || aggregate.objects > 1 || (aggregate.objects == 0) != aggregate.objectBytes.empty()) {
+    if (!routesFit(aggregate)) {
         throw std::runtime_error("routing aggregate: objects that cannot be written");
     }
     BinaryWriter w;
@@ -330,41 +333,55 @@ std::vector<std::uint8_t> writeRoutingAggregate(const RoutingAggregate& aggregat
 namespace {
 constexpr std::uint32_t kRouteObjectVersion = 3;
 constexpr std::size_t kMadeSlotBytes = 11;  // a flag, three bytes, a float, three bytes
-} // namespace
 
-std::optional<RouteObject> readRouteObject(std::span<const std::uint8_t> data) {
+RouteObject readOneRoute(BinaryReader& r) {
+    if (r.u32() != kRouteObjectVersion) {
+        throw std::runtime_error("route object: another version");
+    }
+    RouteObject o;
+    o.sim = r.i16();
+    o.target = r.i16();
+    o.other = r.i16();
+    o.slot = r.i16();
+    if (o.slot < 0) {
+        const auto made = r.bytes(kMadeSlotBytes);
+        o.madeSlot.assign(made.begin(), made.end());
+    }
+    o.helper = r.i16();
+    o.flagA = r.u8();
+    o.flagB = r.u8();
+    for (float& v : o.walk) {
+        v = r.f32();
+    }
+    o.time = r.u32();
+    o.tree = r.u16();
+    o.owner = r.i16();
+    o.owner2 = r.i16();
+    o.node = r.u16();
+    return o;
+}
+
+std::optional<std::vector<RouteObject>> readRoutes(std::span<const std::uint8_t> data, std::int32_t count) {
     try {
         BinaryReader r(data);
-        if (r.u32() != kRouteObjectVersion) {
-            return std::nullopt;
+        std::vector<RouteObject> routes;
+        for (; count > 0; --count) {
+            routes.push_back(readOneRoute(r));
         }
-        RouteObject o;
-        o.sim = r.i16();
-        o.target = r.i16();
-        o.other = r.i16();
-        o.slot = r.i16();
-        if (o.slot < 0) {
-            const auto made = r.bytes(kMadeSlotBytes);
-            o.madeSlot.assign(made.begin(), made.end());
-        }
-        o.helper = r.i16();
-        o.flagA = r.u8();
-        o.flagB = r.u8();
-        for (float& v : o.walk) {
-            v = r.f32();
-        }
-        o.time = r.u32();
-        o.tree = r.u16();
-        o.owner = r.i16();
-        o.owner2 = r.i16();
-        o.node = r.u16();
-        if (r.remaining() != 0) {
-            return std::nullopt;
-        }
-        return o;
+        return r.remaining() == 0 ? std::optional(std::move(routes)) : std::nullopt;
     } catch (const std::runtime_error&) {
         return std::nullopt;
     }
+}
+} // namespace
+
+std::optional<RouteObject> readRouteObject(std::span<const std::uint8_t> data) {
+    auto routes = readRoutes(data, 1);
+    return routes ? std::optional(std::move(routes->front())) : std::nullopt;
+}
+
+std::optional<std::vector<RouteObject>> readRouteObjects(const RoutingAggregate& aggregate) {
+    return routesFit(aggregate) ? readRoutes(aggregate.objectBytes, aggregate.objects) : std::nullopt;
 }
 
 std::vector<std::uint8_t> madeSlotBytes(std::uint32_t flags, float distance, std::int8_t facing) {

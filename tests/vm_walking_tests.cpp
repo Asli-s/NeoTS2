@@ -352,6 +352,16 @@ void savedWalksPickUpWithoutThePreRouteTree() {
     CHECK(!sim.thread.frames.empty() && !sim.thread.frames.back().resumedRoute && !sim.thread.frames.back().resumedPause);
     // The pause along its route it was asked for before the save is asked for again.
     CHECK(sim.walking && sim.walking->pause && sim.walking->pause->caller == chair.id && sim.walking->pause->words == (std::array<std::int16_t, 3>{4, 5, 6}));
+
+    auto& climber = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    climber.x = climber.y = 5 << 16;
+    frame.resumedPause.reset();
+    climber.thread.frames.push_back(frame);
+    frame.resumedRoute.reset();
+    climber.thread.frames.push_back(frame);
+    climber.thread.codeGroup = kObjectGroup;
+    CHECK(vm.resume(climber).outcome == Outcome::Sleeping && climber.walking && climber.walking->nested && climber.personData[0xF0] == 0);
+    CHECK(climber.walking && climber.walking->frame == 1 && climber.thread.frames[0].resumedRoute);
 }
 
 // Before setting off, the goal check (OBJf 0x27) of the object the walking tree runs on runs on the
@@ -2142,6 +2152,18 @@ void makeWaySlotsAndTheirCleanup() {
     mover.queue.push_back(move);
     ts2::sim::cleanUpDestinations(world, mover, false);
     CHECK((mover.destinations == std::vector<std::int16_t>{kept.id}) && unused.removed && !kept.removed);
+    mover.queue.clear();
+    ts2::sim::Walking walk;
+    walk.outer = ts2::sim::Walking{};
+    walk.outer->slotOwner = kept.id;
+    mover.walking = walk;
+    ts2::sim::cleanUpDestinations(world, mover, false);
+    CHECK(!kept.removed);
+    mover.walking.reset();
+    mover.thread.frames.emplace_back();
+    mover.thread.frames.back().resumedRoute.emplace().target = kept.id;
+    ts2::sim::cleanUpDestinations(world, mover, false);
+    CHECK(!kept.removed && mover.destinations.size() == 1);
     ts2::sim::cleanUpDestinations(world, mover, true);
     CHECK(mover.destinations.empty() && kept.removed);
 }

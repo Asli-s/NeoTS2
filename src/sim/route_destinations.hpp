@@ -29,7 +29,7 @@ std::optional<slot::Entry> makeWaySlot(int mode, const SimObject& mover, const S
 inline constexpr std::size_t kMaxDestinations = 16;
 
 // Removes the destinations `owner` made that nothing uses any more: none of its queued or running
-// interactions is on one and its route doesn't lead to one. With `force` (the Sim is reset or
+// interactions is on one and none of its routes leads to one. With `force` (the Sim is reset or
 // removed), all of them. Destinations already gone are dropped from the list.
 void cleanUpDestinations(World& world, SimObject& owner, bool force);
 

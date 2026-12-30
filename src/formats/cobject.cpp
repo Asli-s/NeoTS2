@@ -259,7 +259,7 @@ std::optional<SavedAnimation> entry(BinaryReader& r) {
     return a;
 }
 
-void animatableData(BinaryReader& r, std::uint32_t version, std::vector<SavedAnimation>& out) {
+void animatableData(BinaryReader& r, std::uint32_t version, SavedObject& out) {
     r.f32();  // scale
     if (r.i32() != 0) {
         skipFloats(r, 2 * kTransformFloats);
@@ -280,14 +280,16 @@ void animatableData(BinaryReader& r, std::uint32_t version, std::vector<SavedAni
     if (version < 0xA) {
         r.u32();
     }
+    SavedLastClip last;
     if (version >= 9) {
-        r.i32();
+        last.endTick = r.i32();
     }
     if (version >= 0xB) {
-        r.i32();
+        last.fadeOutTick = r.i32();
     }
     if (version >= 0xD) {
-        r.f32();
+        last.foot = r.f32();
+        out.lastClip = last;
     }
     if (version >= 0xE) {
         r.skip(version < 0x10 ? 4 : 8);
@@ -295,7 +297,7 @@ void animatableData(BinaryReader& r, std::uint32_t version, std::vector<SavedAni
     skipFloats(r, kTransformFloats);
     for (std::size_t n = r.i32Count(4); n > 0; --n) {
         if (auto a = entry(r)) {
-            out.push_back(std::move(*a));
+            out.animations.push_back(std::move(*a));
         }
     }
 }
@@ -358,7 +360,7 @@ SavedObject parse(std::span<const std::uint8_t> data) {
             if (h->version < 8 || h->version > 16) {
                 fail("unknown cAnimatable version");
             }
-            animatableData(r, h->version, saved.animations);
+            animatableData(r, h->version, saved);
             break;
         case kLocomotableTag:
             expect(h->version, 4, "unknown cLocomotable version");

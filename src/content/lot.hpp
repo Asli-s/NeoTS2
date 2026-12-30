@@ -124,6 +124,9 @@ struct Lot {
     std::map<std::uint32_t, std::vector<cobject::SavedAnimation>> savedAnimations;
     // Each Sim's walk list when the lot was saved, by object id.
     std::map<std::uint32_t, cobject::SavedWalks> savedWalks;
+    std::map<std::uint32_t, cobject::SavedLastClip> savedLastClips;
+    // The lot's clock as it was saved, which the times of saved clips go by.
+    std::optional<std::int32_t> savedClock;
     // Each object's model joints as they were posed when the lot was saved, by object id.
     std::map<std::uint32_t, std::vector<cobject::SavedJoint>> savedJoints;
     // Each object's model morphs with the weights they had when the lot was saved, by object id.
@@ -148,8 +151,9 @@ struct Lot {
     std::unordered_map<std::uint32_t, std::uint32_t> lotRemap;
     LotOutfits outfits;
     std::set<std::uint32_t> outfitNumbers;  // those of every work outfit saved, read or not
-    // Routes of Sims saved part way through a walk, by Sim id (the routing aggregate's instance).
-    std::map<std::uint32_t, lotrecords::RouteObject> savedRoutes;
+    // Routes of Sims saved part way through a walk, by Sim id, the first started first.
+    std::map<std::uint32_t, std::vector<lotrecords::RouteObject>> savedRoutes;
+    std::map<std::uint32_t, std::vector<std::uint16_t>> savedDestinations;
     // The pause along those routes asked for by Generic Sims Call 0x43: the caller's id, then the
     // caller's temps 1 to 3.
     std::map<std::uint32_t, std::array<std::uint16_t, 4>> savedRoutePauses;

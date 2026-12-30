@@ -1,7 +1,9 @@
 #include "sim/lot_world.hpp"
 
+#include "sim/ground_click.hpp"
 #include "sim/object_reset.hpp"
 #include "sim/relationship_table.hpp"
+#include "sim/route_destinations.hpp"
 #include "sim/step_over.hpp"
 #include "sim/type_signature.hpp"
 #include "sim/vm_execution.hpp"
@@ -20,6 +22,7 @@
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace ts2::sim {
 
@@ -184,6 +187,32 @@ void restoreQueue(const xobj::PersonState& saved, SimObject& object, World& worl
     }
 }
 
+// A tree above a route's frame was pushed by the route, and the routing primitive runs again once it returns.
+// BUGFIX: a step-aside names no frame. In the original its end counts as the Sim's arrival and the walk is
+// lost. Here the walk goes on.
+void resumeRoutes(const std::vector<lotrecords::RouteObject>& routes, const std::array<std::uint16_t, 4>* pause, std::vector<Frame>& frames) {
+    auto above = frames.rbegin();
+    for (auto route = routes.rbegin(); route != routes.rend(); ++route) {
+        const auto f = std::find_if(above, frames.rend(), [&](const Frame& frame) {
+            const std::uint16_t opcode = frame.code->instructions[frame.pc].opcode;
+            return frame.instance == route->tree && frame.pc == route->node &&
+                   (opcode == vm_detail::kGoToRoutingSlotOpcode || opcode == vm_detail::kGoToRelativePositionOpcode);
+        });
+        if (f == frames.rend()) {
+            continue;
+        }
+        f->resumedRoute = *route;
+        if (f != frames.rbegin()) {
+            std::prev(f)->callerReruns = true;
+        }
+        if (pause != nullptr) {
+            std::ranges::transform(*std::exchange(pause, nullptr), f->resumedPause.emplace().begin(),
+                                   [](std::uint16_t w) { return static_cast<std::int16_t>(w); });
+        }
+        above = std::next(f);
+    }
+}
+
 std::optional<std::string> restoreStack(const content::Lot& lot, const content::LotObject& saved,
                                         SimObject& object, CodeSource& code) {
     if (!saved.state.tail) {
@@ -250,26 +279,9 @@ std::optional<std::string> restoreStack(const content::Lot& lot, const content::
             object.thread.pendingResult = true;
             object.thread.sleepTicks = waits[wait] + 1;
         }
-        // A Sim saved part way through a walk picks up the route of the frame its save names. A tree
-        // above that frame was pushed by the route, a waiting animation for a blocked walk, and the
-        // routing primitive runs again once it returns.
-        if (const auto route = lot.savedRoutes.find(object.id); route != lot.savedRoutes.end()) {
-            for (auto f = frames.rbegin(); f != frames.rend(); ++f) {
-                const std::uint16_t opcode = f->code->instructions[f->pc].opcode;
-                if (f->instance == route->second.tree && f->pc == route->second.node &&
-                    (opcode == vm_detail::kGoToRoutingSlotOpcode || opcode == vm_detail::kGoToRelativePositionOpcode)) {
-                    f->resumedRoute = route->second;
-                    if (f != frames.rbegin()) {
-                        std::prev(f)->callerReruns = true;
-                    }
-                    if (const auto pause = lot.savedRoutePauses.find(object.id); pause != lot.savedRoutePauses.end()) {
-                        f->resumedPause.emplace();
-                        std::transform(pause->second.begin(), pause->second.end(), f->resumedPause->begin(),
-                                       [](std::uint16_t w) { return static_cast<std::int16_t>(w); });
-                    }
-                    break;
-                }
-            }
+        if (const auto routes = lot.savedRoutes.find(object.id); routes != lot.savedRoutes.end()) {
+            const auto pause = lot.savedRoutePauses.find(object.id);
+            resumeRoutes(routes->second, pause != lot.savedRoutePauses.end() ? &pause->second : nullptr, frames);
         }
         object.thread.frames = std::move(frames);
         object.thread.stackObjectId = saved.state.tail->stack.front().objectId;
@@ -298,11 +310,16 @@ bool playableRate(const cobject::SavedAnimation& a) {
     return std::isfinite(rate) && rate >= kMinRate - kRoom && rate <= kMaxRate + kRoom;
 }
 
+// Whether a clip played forwards is further in than it could have come since it started.
+bool startedPartway(const cobject::SavedAnimation& a) {
+    return a.atMs && a.rate > 0 && *a.atMs > (static_cast<double>(a.startedMsAgo) + 1) * a.rate;
+}
+
 // A clip played backwards goes by its start alone, as its length isn't known while the lot loads.
 void restorePace(const cobject::SavedAnimation& a, ClipPace& pace, double nowMs) {
     pace.hurryRate = savedHurryRate(a);
     pace.fadesPast = a.fadesPast;
-    if (wasHurried(a) && a.atMs && a.rate > 0) {
+    if ((wasHurried(a) || startedPartway(a)) && a.atMs && a.rate > 0) {
         pace.fromMs = nowMs - msToReach(*a.atMs, 0, a.rate);
     }
 }
@@ -329,6 +346,25 @@ void restoreWalkSets(const content::Lot& lot, std::uint32_t id, SimObject& sim) 
     }
     const auto entries = static_cast<std::uint32_t>(sim.newestWalkEntry()) + 2;
     sim.walkEntry = saved.entry < entries ? static_cast<std::int32_t>(saved.entry) : kOwnRunEntry;
+}
+
+// How many plays an overlay was started with. A save holds the plays left, while its length spans all of
+// them. The saved number is kept when the times don't fit a whole number of plays. NeoTS2 up to 0.4.7
+// saved all the plays, which can't always be told apart.
+std::int16_t playsStartedWith(const cobject::SavedAnimation& a) {
+    constexpr int kMostPlays = 0x7FFF;
+    const auto left = static_cast<std::int16_t>(std::clamp(a.plays, -1, kMostPlays));
+    if (left < 1 || !a.lengthMs || !a.atMs || a.fadesPast != 0 || !playableRate(a) || !(a.rate > 0)) {
+        return left;
+    }
+    const double finishedMs = a.startedMsAgo - static_cast<double>(*a.atMs) / a.rate;
+    const double leftMs = *a.lengthMs - finishedMs;
+    const double finished = finishedMs > 0 && leftMs > 0 ? std::round(left * finishedMs / leftMs) : 0;
+    const double playMs = *a.lengthMs / (left + finished);
+    // Both saved times are cut to whole milliseconds, the one into the play at the clip's own speed.
+    const double roomMs = 1 + 1 / static_cast<double>(a.rate);
+    const bool fits = std::fabs(finishedMs - finished * playMs) <= roomMs && *a.atMs / static_cast<double>(a.rate) <= playMs + roomMs;
+    return fits && left + finished <= kMostPlays ? static_cast<std::int16_t>(left + finished) : left;
 }
 
 // The overlays an object was playing when the lot was saved, carrying on from where they were. Only
@@ -365,7 +401,7 @@ void restoreOverlays(const content::Lot& lot, std::uint32_t id, SimObject& objec
         o.startMs = nowMs - played;
         o.restoredAtMs = nowMs;
         o.lengthMs = a.lengthMs && !std::isnan(*a.lengthMs) ? std::max(*a.lengthMs, 0.0f) : 0.0f;
-        o.plays = static_cast<std::int16_t>(std::clamp(a.plays, -1, 0x7FFF));
+        o.plays = playsStartedWith(a);
         o.weight = a.weight >= 0 && a.weight <= 1 ? a.weight : 1.0f;
         o.priority = static_cast<std::uint8_t>(layer - kPriorityLayers.begin());
         // The saved kind lets Animate Stop by kind stop it, so a saved idle stops when the Sim walks.
@@ -398,7 +434,6 @@ void restoreOverlays(const content::Lot& lot, std::uint32_t id, SimObject& objec
 // A walking Sim's look at the point ahead (the game's "Routing - Eye Attractor") is left out, as a walk
 // carried on here has no such point.
 void restoreLook(const content::Lot& lot, std::uint32_t id, SimObject& sim, CodeSource& code, double nowMs) {
-    constexpr std::uint32_t kEyeAttractorGuid = 0xAC3FB057;
     constexpr float kMostTurn = 3.1416f;
     const auto saved = lot.savedAnimations.find(id);
     if (saved == lot.savedAnimations.end()) {
@@ -457,11 +492,28 @@ void restoreSimClip(const content::Lot& lot, std::uint32_t id, SimObject& object
         if (a.kind == cobject::SavedAnimation::Kind::Clip && a.state == 1 && animateSim(a.type) && a.rate != 0 && playableRate(a)) {
             object.resumedClip = SimObject::ResumedClip{a.name, a.rate, static_cast<double>(a.startedMsAgo),
                                                         AnimationAnchor{a.anchorObject, a.anchorName}, savedHurryRate(a), a.fadesPast,
-                                                        wasHurried(a) ? a.atMs : std::nullopt, a.turn,
+                                                        wasHurried(a) || startedPartway(a) ? a.atMs : std::nullopt, a.turn,
                                                         a.weight > 0 && a.weight <= 1 ? a.weight : 1.0f};
             return;
         }
     }
+}
+
+void restoreLastClip(const content::Lot& lot, std::uint32_t id, SimObject& sim, double nowMs) {
+    const auto saved = lot.savedLastClips.find(id);
+    if (saved == lot.savedLastClips.end()) {
+        return;
+    }
+    const cobject::SavedLastClip& last = saved->second;
+    if (last.foot >= 0 && last.foot <= 1) {
+        sim.lastFoot = last.foot;
+    }
+    constexpr std::int32_t kNone = cobject::SavedLastClip::kNoTick;
+    if (!lot.savedClock || last.endTick == kNone || last.fadeOutTick == kNone) {
+        return;
+    }
+    const auto here = [&](std::int32_t tick) { return nowMs + (static_cast<double>(tick) - *lot.savedClock); };
+    sim.lastClip = SimObject::LastClip{here(last.endTick), here(last.fadeOutTick), {}};
 }
 
 // The Animate Object clips an object was playing when the lot was saved ("obj"), carrying on from where
@@ -812,6 +864,7 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         }
         if (object.isPerson()) {
             restoreWalkSets(lot, saved.id, object);
+            restoreLastClip(lot, saved.id, object, world.clockMs());
             restoreLook(lot, saved.id, object, code, world.clockMs());
         }
         restoreOverlays(lot, saved.id, object, code, world.clockMs());
@@ -911,6 +964,21 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         }
         object->relationshipTable = std::move(table);
     }
+    // A broken file can name an id twice or another object, which must not be removed.
+    for (const auto& [id, made] : lot.savedDestinations) {
+        SimObject* sim = id <= 0x7FFF ? world.find(static_cast<std::int16_t>(id)) : nullptr;
+        if (sim == nullptr || !sim->isPerson()) {
+            continue;
+        }
+        for (const std::uint16_t one : made) {
+            const auto destinationId = static_cast<std::int16_t>(one);
+            const SimObject* object = world.find(destinationId);
+            if (object != nullptr && object->definition.guid() == destination::kGoHere && sim->destinations.size() < kMaxDestinations &&
+                std::ranges::find(sim->destinations, destinationId) == sim->destinations.end()) {
+                sim->destinations.push_back(destinationId);
+            }
+        }
+    }
     // As the game reads the object map's wait table, a Placeholder or TemplatePerson among the ids it
     // covers is marked for delete instead. Scripts skip it from then on, but it stays until the lot
     // unloads.
@@ -927,7 +995,6 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
 
 namespace {
 
-// The person data a Sim takes from its neighbor, by index.
 constexpr std::array<std::uint8_t, 169> kNeighborPersonData = {
     2,   3,   4,   5,   6,   7,   70,  9,   10,  11,  12,  13,  14,  15,  16,  17,  18,  58,  60,  61,
     56,  57,  63,  65,  67,  68,  69,  74,  81,  82,  83,  84,  85,  86,  87,  88,  89,  90,  91,  93,

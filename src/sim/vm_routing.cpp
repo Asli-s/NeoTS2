@@ -214,7 +214,9 @@ Execution::WalkStep Execution::goToRoutingSlot(const bhav::Instruction& in, Fram
     }
     if (!sim.walking || !walksHere(*sim.walking)) {
         Boxed<Walking> outer = std::exchange(sim.walking, Boxed<Walking>());
-        const bool inPortal = outer.has_value();
+        // The route that runs the tree can be one saved with the lot that has not picked up yet.
+        const auto below = std::span(thread_.frames).first(call.frame);
+        const bool inPortal = outer.has_value() || std::ranges::any_of(below, [](const Frame& b) { return b.resumedRoute.has_value(); });
         auto step = startSlotRoute(sim, call, nested || inPortal, inPortal);
         (sim.walking ? sim.walking->outer : sim.walking) = std::move(outer);
         if (step) {

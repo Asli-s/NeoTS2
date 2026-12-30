@@ -73,9 +73,14 @@ std::optional<slot::Entry> makeWaySlot(int mode, const SimObject& mover, const S
 void cleanUpDestinations(World& world, SimObject& owner, bool force) {
     const auto used = [&](std::int16_t id) {
         const auto on = [id](const Boxed<QueuedInteraction>& q) { return q && q->object == id; };
-        return on(owner.running) || on(owner.runningSub) ||
-               std::ranges::any_of(owner.queue, [id](const QueuedInteraction& q) { return q.object == id; }) ||
-               (owner.walking && (owner.walking->slotOwner == id || owner.walking->aside == id));
+        const auto isOn = [id](const QueuedInteraction& q) { return q.object == id; };
+        for (const Walking* walk = owner.walking ? &*owner.walking : nullptr; walk != nullptr; walk = walk->outer ? &*walk->outer : nullptr) {
+            if (walk->slotOwner == id || walk->aside == id) {
+                return true;
+            }
+        }
+        return on(owner.running) || on(owner.runningSub) || std::ranges::any_of(owner.queue, isOn) ||
+               std::ranges::any_of(owner.thread.frames, [id](const Frame& f) { return f.resumedRoute && f.resumedRoute->target == id; });
     };
     std::erase_if(owner.destinations, [&](std::int16_t id) {
         SimObject* made = world.find(id);

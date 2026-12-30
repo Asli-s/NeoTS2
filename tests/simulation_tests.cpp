@@ -6349,7 +6349,7 @@ void savesKeepMorphWeights() {
 // A save writes each Sim's routing aggregate as the Sim is now. A walking Sim's holds its route as the
 // game saves one that has not yet taken a step, with the pause along it the Sim was asked for. A Sim
 // no longer walking loses the route it was loaded with, and one whose loaded route has not picked up
-// yet keeps it. The aggregate's other values stay as loaded.
+// yet keeps it.
 void savesWriteRoutesInProgress() {
     ts2::sim::World world;
     auto& walker = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
@@ -6371,7 +6371,8 @@ void savesWriteRoutesInProgress() {
 
     ts2::lotrecords::RoutingAggregate loaded;
     loaded.packed = 0x10015;
-    loaded.list = {0x15};
+    loaded.list = {0x16};
+    idler.destinations = {0x15};
     ts2::lotrecords::RouteObject old;
     old.sim = old.other = idler.id;
     old.target = chair.id;
@@ -6443,6 +6444,37 @@ void savesWriteRoutesInProgress() {
           keptAggregate->extra && *keptAggregate->extra == (std::array<std::uint16_t, 4>{static_cast<std::uint16_t>(idler.id), 1, 0xFFFE, 3}));
     const auto keptStack = ts2::sim::lot_save_detail::stackOf(loadedRecord, walker, withGroup);
     CHECK(keptStack && keptStack->size() == 3 && (*keptStack)[1].value3 == 1 && (*keptStack)[2].value3 == 0);
+
+    ts2::sim::Frame inner = walking;
+    inner.instance = 0x1017;
+    inner.pc = 2;
+    walker.thread.frames = {below, walking, waitingAnimation, inner};
+    const auto trees = [&] {
+        ts2::sim::lot_save_detail::writeRoutingAggregates(save);
+        const auto aggregate = ts2::lotrecords::readRoutingAggregate(ts2::sim::lot_save_detail::bodyOf(package.resources[0]));
+        const auto routes = aggregate ? ts2::lotrecords::readRouteObjects(*aggregate) : std::nullopt;
+        std::vector<std::uint16_t> out;
+        for (const auto& r : routes ? *routes : std::vector<ts2::lotrecords::RouteObject>{}) {
+            out.push_back(r.tree);
+        }
+        return out;
+    };
+    ts2::sim::Walking innerWalk = walk;
+    innerWalk.frame = 3;
+    innerWalk.tree = 0x1017;
+    innerWalk.pc = 2;
+    walker.walking = innerWalk;
+    walker.walking->outer = walk;
+    CHECK((trees() == std::vector<std::uint16_t>{0x1016, 0x1017}));
+    const auto nestedStack = ts2::sim::lot_save_detail::stackOf(loadedRecord, walker, withGroup);
+    CHECK(nestedStack && nestedStack->size() == 4 && (*nestedStack)[1].value3 == 1 && (*nestedStack)[2].value3 == 0 && (*nestedStack)[3].value3 == 1);
+    walker.walking = innerWalk;
+    walker.thread.frames[1].resumedRoute = old;
+    CHECK((trees() == std::vector<std::uint16_t>{0x1002, 0x1017}));
+    walker.thread.frames = {below, walking};
+    walker.walking = walk;
+    walker.walking->aside = idler.id;
+    CHECK((trees() == std::vector<std::uint16_t>{0x1016}));
 }
 
 // An object made during play gets the scene record class the game gives its type: a Sim's is
@@ -6507,7 +6539,10 @@ void aNewObjectGetsTheGamesSceneRecord() {
           closed.object.materials[0].subsets[0].first == "book_cover_reference-cutout-0" &&
           closed.object.materials[0].subsets[1].first == "book_back-cutout-other-mask" && closed.object.materials[0].subsets[1].second == "back");
     CHECK(record.object.place[6] == word(1.0f) && record.object.place[0] == 0);
-    CHECK(record.animatable.scale == word(1.0f) && record.animatable.settings == another.settings);
+    auto settings = ts2::sim::lot_save_detail::newAnimatableSettings();
+    settings[0] = another.settings[0];
+    settings[1] = another.settings[1];
+    CHECK(record.animatable.scale == word(1.0f) && record.animatable.settings == settings);
     CHECK(record.animatable.places && (*record.animatable.places)[7] == hand[0] && record.animatable.place == hand);
     // Its joints hold the pose it is drawn in, below its own root at its place.
     CHECK(record.object.joints.size() == 2 && record.object.joints[0].name == "Book_objt" && record.object.joints[0].place == record.object.place);
@@ -7105,6 +7140,10 @@ void savingALotWritesANewbornFromAnotherSim() {
     package.resources.push_back(ts2::dbpf::storeResource({ts2::types::kSceneObject, 0xFFFFFFFF, static_cast<std::uint32_t>(parentId), 0},
                                                          ts2::cobject::writeRecord(parentScene)));
     package.dataOrder.push_back(3);
+    package.resources.push_back(ts2::dbpf::storeResource({ts2::lotrecords::kSgSystemType, 0xFFFFFFFF, 0, 0},
+                                                         ts2::lotrecords::writeSgSystem({{100000, 0x1800, 1}, {}})));
+    package.dataOrder.push_back(4);
+    newborn.lastClip = ts2::sim::SimObject::LastClip{world.clockMs() - 40, world.clockMs() - 157, {}};
     ts2::sim::TypeOwners owners;
     ts2::objt::Entry babyType;
     babyType.guid = 0x52525252;
@@ -7150,6 +7189,8 @@ void savingALotWritesANewbornFromAnotherSim() {
             // each of the lot's two Sims. The second counter stays as the lot saved it.
             CHECK(record->animatable.place == record->object.place && record->animatable.settings[0] == 0x759 + 2 &&
                   record->animatable.settings[1] == 0xA9);
+            CHECK(record->animatable.settings[2] == 99960 && record->animatable.settings[3] == 99843);
+            CHECK(std::bit_cast<float>(record->animatable.settings[4]) == 0.5f && record->animatable.settings[5] == 0 && record->animatable.settings[6] == 0);
         }
     }
     // It gets an empty routing aggregate, as every idle Sim has.

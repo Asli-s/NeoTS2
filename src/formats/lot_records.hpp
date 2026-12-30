@@ -82,18 +82,20 @@ std::vector<std::uint8_t> writeViewRecord(const ViewRecord& record);
 // id): a packed number, a float, four 16-bit values when a flag is set, a list of 16-bit values, then
 // the objects in it, a Sim's routes in progress (see RouteObject). The four values are the pause
 // along the route asked for by Generic Sims Call 0x43: the caller's id, then the caller's temps 1
-// to 3. Other versions come from older games. A record with more than one object is not read.
+// to 3. Other versions come from older games. A record with more than kMostRoutes objects is not read.
 constexpr std::uint32_t kRoutingAggregateType = 0xBC66BAEC;
+// A limit against broken files. A Sim is on one route, rarely two.
+constexpr std::size_t kMostRoutes = 16;
 struct RoutingAggregate {
     Word packed = 0;  // a 16-bit number, with bit 16 set by a flag
     Word value = 0;   // a float
     std::optional<std::array<std::uint16_t, 4>> extra;
     std::vector<std::uint16_t> list;
-    std::int32_t objects = 0;              // 0 or 1
+    std::int32_t objects = 0;
     std::vector<std::uint8_t> objectBytes;  // what the game wrote for them
 };
 std::optional<RoutingAggregate> readRoutingAggregate(std::span<const std::uint8_t> data);
-// Throws std::runtime_error for more than one object or object bytes that do not match the count.
+// Throws std::runtime_error for more than kMostRoutes objects or object bytes when there are none.
 std::vector<std::uint8_t> writeRoutingAggregate(const RoutingAggregate& aggregate);
 
 // A route in progress, the object a routing aggregate holds (version 3). The slot is an entry of the
@@ -113,6 +115,8 @@ struct RouteObject {
     std::uint16_t node = 0;
 };
 std::optional<RouteObject> readRouteObject(std::span<const std::uint8_t> data);
+// The first started comes first. None when one doesn't read or bytes are left over.
+std::optional<std::vector<RouteObject>> readRouteObjects(const RoutingAggregate& aggregate);
 // Throws std::runtime_error for a made slot whose bytes are not 11 long, or bytes given for another slot.
 std::vector<std::uint8_t> writeRouteObject(const RouteObject& route);
 // The 11 bytes of a slot Go To Relative Position made, from its routing flags (bits 0-7 the sides,
@@ -121,8 +125,9 @@ std::vector<std::uint8_t> writeRouteObject(const RouteObject& route);
 // distance, whether the facing is "facing the object", whether it is "any", then the facing.
 std::vector<std::uint8_t> madeSlotBytes(std::uint32_t flags, float distance, std::int8_t facing);
 
-// The lot's SG system record (cTSSGSystem 0xBA353CE1, version 4): three numbers, then pairs of
-// numbers, one pair per item of the game's list.
+// The lot's SG system record (cTSSGSystem 0xBA353CE1, version 4): three numbers, then pairs of numbers, one
+// pair per item of the game's list. The first is the lot's clock in milliseconds, which the times of saved
+// clips go by.
 constexpr std::uint32_t kSgSystemType = 0xBA353CE1;
 struct SgSystem {
     std::array<Word, 3> values{};

@@ -135,7 +135,9 @@ struct Animation {
 struct AnimatablePart {
     Word scale = 0;
     std::optional<std::array<Word, 14>> places;  // two places, not known yet
-    std::array<Word, 7> settings{};              // not known yet
+    // The two clip handle counters (see sim::ClipHandles), the last clip's end, fade out start and foot (see
+    // SavedLastClip), then the instance and high instance of the clip started last.
+    std::array<Word, 7> settings{};
     Place place{};
     std::vector<Animation> animations;
 };

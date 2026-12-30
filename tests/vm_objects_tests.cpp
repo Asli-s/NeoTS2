@@ -24,6 +24,7 @@
 #include "sim/object_model.hpp"
 #include "sim/object_reset.hpp"
 #include "sim/object_surroundings.hpp"
+#include "sim/overlay_events.hpp"
 #include "sim/recolour_rows.hpp"
 #include "sim/selection.hpp"
 #include "sim/snap.hpp"
@@ -348,6 +349,61 @@ void aSimResetTakesItsWalkSetsOff() {
     CHECK(sim.walkSets.size() == 1 && sim.walkSets[0].staysInContainer && sim.walkEntry == 2);
 }
 
+void savedRoutesComeBack() {
+    Instruction go;
+    go.opcode = 0x002D;
+    go.trueTarget = T;
+    go.falseTarget = F;
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(0x1000, ts2::sim::kPersonType));
+    code.addObjectType(kObjectGroup, typed(0x7C4));
+    code.addObjectType(kObjectGroup, typed(0x2000));
+    for (const std::uint16_t tree : {std::uint16_t{0x1100}, std::uint16_t{0x1101}, std::uint16_t{0x1102}}) {
+        code.add(kObjectGroup, tree, bhav({tree == 0x1101 ? expr(owner::kMyPersonData, 0xF0, op::kAssign, owner::kLiteral, 1, T, T) : go}));
+    }
+    ts2::content::Lot lot;
+    std::uint16_t index = 0;
+    for (const std::uint32_t guid : {0x1000u, 0x7C4u, 0x2000u}) {
+        ts2::objt::Entry entry;
+        entry.guid = guid;
+        entry.index = ++index;
+        lot.types.entries.push_back(entry);
+        ts2::content::LotObject saved;
+        saved.id = index;
+        saved.type = entry;
+        saved.state.tail.emplace();
+        lot.objects.push_back(saved);
+    }
+    for (const std::int16_t tree : {std::int16_t{0x1100}, std::int16_t{0x1101}, std::int16_t{0x1102}}) {
+        ts2::xobj::StackFrame frame;
+        frame.codeOwner = 1;
+        frame.treeId = tree;
+        lot.objects[0].state.tail->stack.push_back(frame);
+    }
+    lot.savedDestinations[1] = {2, 3, 2, 9, 0xFFFF};
+    lot.savedDestinations[3] = {2};
+    lot.savedRoutePauses[1] = {5, 6, 7, 0xFFFF};
+    ts2::lotrecords::RouteObject outer, inner, aside;
+    outer.tree = 0x1100;
+    inner.tree = 0x1102;
+    aside.target = 2;
+    const auto resumed = [&](std::vector<ts2::lotrecords::RouteObject> routes) {
+        lot.savedRoutes[1] = std::move(routes);
+        ts2::sim::World world;
+        ts2::sim::buildWorld(lot, code, world);
+        const auto* sim = world.find(1);
+        CHECK(sim != nullptr && sim->destinations == std::vector<std::int16_t>{2} && world.find(3)->destinations.empty());
+        return sim != nullptr ? sim->thread.frames : std::vector<ts2::sim::Frame>{};
+    };
+    auto frames = resumed({outer, inner});
+    CHECK(frames.size() == 3 && frames[0].resumedRoute && !frames[1].resumedRoute && frames[2].resumedRoute);
+    CHECK(frames.size() == 3 && frames[1].callerReruns && !frames[2].callerReruns && !frames[0].resumedPause && frames[2].resumedPause);
+    lot.objects[0].state.tail->stack.pop_back();
+    frames = resumed({outer, aside});
+    CHECK(frames.size() == 2 && frames[0].resumedRoute && frames[1].callerReruns);
+    CHECK(frames.size() == 2 && frames[0].resumedPause == (std::array<std::int16_t, 4>{5, 6, 7, -1}));
+}
+
 // A lot's saved walk sets come back onto the Sim and go into the next save the same.
 void savedWalkSetsComeBack() {
     MemoryCodeSource code;
@@ -388,6 +444,52 @@ void savedWalkSetsComeBack() {
     ts2::sim::World other;
     ts2::sim::buildWorld(lot, code, other);
     CHECK(other.find(1) != nullptr && other.find(1)->walkEntry == ts2::sim::kOwnRunEntry && other.find(1)->walkSets.empty());
+}
+
+void theLastClipComesBackAndIsSaved() {
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(0x1000, ts2::sim::kPersonType));
+    ts2::content::Lot lot;
+    ts2::objt::Entry entry;
+    entry.guid = 0x1000;
+    entry.index = 1;
+    lot.types.entries.push_back(entry);
+    ts2::content::LotObject saved;
+    saved.id = 1;
+    saved.type = entry;
+    lot.objects.push_back(saved);
+    lot.savedLastClips[1] = {126573, 126339, 0.0f};
+    lot.savedClock = 126689;
+    ts2::sim::World world;
+    ts2::sim::buildWorld(lot, code, world);
+    auto* sim = world.find(1);
+    CHECK(sim != nullptr && sim->lastClip.has_value() && sim->lastFoot == 0);
+    if (sim == nullptr || !sim->lastClip) {
+        return;
+    }
+    const double now = world.clockMs();
+    CHECK(sim->lastClip->endMs == now - 116 && sim->lastClip->fadeOutMs == now - 350 && !sim->lastClip->walkGoneMs);
+
+    ts2::cobject::Record record;
+    record.chain = ts2::cobject::Chain::Person;
+    record.animatable.settings = {1, 2, 3, 4, 5, 0xFFDF9429, 0xDEF0BD4C};
+    ts2::sim::lot_save_detail::ClipHandles handles;
+    handles.savedTick = 126689;
+    using Settings = std::array<std::uint32_t, 7>;
+    const auto written = [&](double at) -> Settings {
+        return ts2::sim::lot_save_detail::sceneRecord(record, *sim, world, at, nullptr, &handles).animatable.settings;
+    };
+    CHECK((written(now) == Settings{0, 0, 126573, 126339, 0, 0xFFDF9429, 0xDEF0BD4C}));
+    CHECK(written(now + 1000)[2] == 125573);
+    sim->lastClip.reset();
+    sim->lastFoot = 0.5f;
+    sim->lastStarted = "a-stairs-up-stop-R";
+    CHECK((written(now) == Settings{0, 0, 0x7FFFFF00, 0x7FFFFF00, std::bit_cast<std::uint32_t>(0.5f), 0xFF5F9C91, 0x649E7725}));
+
+    lot.savedLastClips[1] = {ts2::cobject::SavedLastClip::kNoTick, ts2::cobject::SavedLastClip::kNoTick, 7.0f};
+    ts2::sim::World other;
+    ts2::sim::buildWorld(lot, code, other);
+    CHECK(other.find(1) != nullptr && !other.find(1)->lastClip && other.find(1)->lastFoot == 0.5f);
 }
 
 // A Sim who goes takes its head slot holder with it, and what the holder holds goes too. A Sim in
@@ -9124,6 +9226,7 @@ void forgottenSlotsAreRefilledAtLoad() {
     CHECK(world.find(2)->hangHeight == 0.3f && world.find(3)->hangHeight == 0);
     CHECK((world.find(1)->slots == std::vector<std::int16_t>{2, 7}));
     CHECK(world.find(10)->slots[0] == 0);
+    CHECK((world.find(12)->slots == std::vector<std::int16_t>{0, 0, 0}));
     CHECK(ts2::sim::slotHolder(world, *world.find(2)) == 1 && ts2::sim::slotHolder(world, *world.find(4)) == 0);
     CHECK(ts2::sim::slotHolder(world, *world.find(8)) == 0 && ts2::sim::slotHolder(world, *world.find(11)) == 0);
 }
@@ -9412,6 +9515,84 @@ void aLoadedOverlayRunsItsEventsInTheTypeItsGuidNames() {
     }
 }
 
+void aLoadedOverlayCountsItsPlaysOnce() {
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(0x1000));
+    ts2::content::Lot lot;
+    ts2::objt::Entry entry;
+    entry.guid = 0x1000;
+    entry.index = 1;
+    lot.types.entries.push_back(entry);
+    ts2::content::LotObject saved;
+    saved.id = 1;
+    saved.type = entry;
+    lot.objects.push_back(saved);
+    const auto overlay = [](const char* name, std::int32_t left, float length, std::int32_t ago, float at) {
+        ts2::cobject::SavedAnimation a;
+        a.name = name;
+        a.type = "ovh";
+        a.layer = 5;
+        a.state = 1;
+        a.plays = left;
+        a.lengthMs = length;
+        a.startedMsAgo = ago;
+        a.atMs = at;
+        return a;
+    };
+    lot.savedAnimations[1] = {overlay("smile", 3, 2040, 829, 13), overlay("talk", 2, 11580, 10053, 789), overlay("smile", 5, 2040, 829, 13),
+                              overlay("smile", -1, 408, 5000, 100), overlay("smile", 1, 4080, 3681, 10), overlay("talk", 2, 2316, 1900, 742)};
+    ts2::sim::World world;
+    world.setAnimationLengths([](const std::string& name) { return std::optional<float>(name == "smile" ? 408.0f : 1158.0f); });
+    ts2::sim::buildWorld(lot, code, world);
+    const auto* object = world.find(1);
+    CHECK(object != nullptr && object->overlays.size() == 6);
+    if (object == nullptr || object->overlays.size() != 6) {
+        return;
+    }
+    const auto& o = object->overlays;
+    const double now = world.clockMs();
+    CHECK(o[0].plays == 5 && ts2::sim::playsLeft(world, o[0], now) == 3 && ts2::sim::playsLeft(world, o[0], now + 408) == 2);
+    CHECK(o[1].plays == 10 && ts2::sim::playsLeft(world, o[1], now) == 2);
+    CHECK(o[2].plays == 5 && o[3].plays == -1 && o[4].plays == 10 && o[5].plays == 2);
+
+    ts2::cobject::Record record;
+    record = ts2::sim::lot_save_detail::sceneRecord(record, *object, world, now, nullptr);
+    const auto& again = record.animatable.animations;
+    CHECK(again.size() == 6 && again[0].instance.plays == 3 && again[1].instance.plays == 2 && again[3].instance.plays == -1);
+    CHECK(again.size() == 6 && std::bit_cast<float>(again[0].instance.time) == 13.0f && std::bit_cast<float>(again[1].instance.time) == 789.0f);
+}
+
+void aLoadedClipStartedPartwayGoesOnWhereItWas() {
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(0x1000));
+    ts2::content::Lot lot;
+    ts2::objt::Entry entry;
+    entry.guid = 0x1000;
+    entry.index = 1;
+    lot.types.entries.push_back(entry);
+    ts2::content::LotObject saved;
+    saved.id = 1;
+    saved.type = entry;
+    lot.objects.push_back(saved);
+    ts2::cobject::SavedAnimation clip;
+    clip.name = "tumbler-shake";
+    clip.type = "obj";
+    clip.layer = 2;
+    clip.state = 1;
+    clip.plays = 1;
+    clip.rate = 1;
+    clip.startedMsAgo = 100;
+    for (const float at : {2041.0f, 100.0f}) {
+        clip.atMs = at;
+        lot.savedAnimations[1] = {clip};
+        ts2::sim::World world;
+        ts2::sim::buildWorld(lot, code, world);
+        const auto* object = world.find(1);
+        CHECK(object != nullptr && object->animation && world.clockMs() - object->animation->clipStartMs() == at);
+        CHECK(object != nullptr && object->animation && object->animation->pace.fromMs.has_value() == (at > 100));
+    }
+}
+
 void aSavedLookCarriesOn() {
     MemoryCodeSource code;
     code.addObjectType(kObjectGroup, typed(0x1000, ts2::sim::kPersonType));
@@ -9611,6 +9792,8 @@ std::vector<Test> vmObjectTests() {
     return {
         {"a loaded object plays its latest clip", aLoadedObjectPlaysItsLatestClip},
         {"a loaded overlay runs its events in the type its GUID names", aLoadedOverlayRunsItsEventsInTheTypeItsGuidNames},
+        {"a loaded overlay counts its plays once", aLoadedOverlayCountsItsPlaysOnce},
+        {"a loaded clip started partway goes on where it was", aLoadedClipStartedPartwayGoesOnWhereItWas},
         {"A saved look carries on", aSavedLookCarriesOn},
         {"a social saved in progress keeps its partner", aSocialSavedInProgressKeepsItsPartner},
         {"room fields are read through temp 0", roomFieldsAreReadThroughTempZero},
@@ -9627,7 +9810,9 @@ std::vector<Test> vmObjectTests() {
         {"a Sim reset brings a Sim back to the lot's middle", aSimResetBringsASimBackToTheLotsMiddle},
         {"a Sim reset forgets its interaction object", aSimResetForgetsItsInteractionObject},
         {"a Sim reset takes its walk sets off", aSimResetTakesItsWalkSetsOff},
+        {"saved routes come back", savedRoutesComeBack},
         {"saved walk sets come back", savedWalkSetsComeBack},
+        {"the last clip comes back and is saved", theLastClipComesBackAndIsSaved},
         {"removed objects take what their slots hold", removedObjectsTakeWhatTheirSlotsHold},
         {"Find Location For starts in front of the reference", findLocationForStartsInFrontOfTheReference},
         {"Find Location For walks the reference's line", findLocationForWalksTheReferencesLine},

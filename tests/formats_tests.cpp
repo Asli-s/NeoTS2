@@ -548,7 +548,7 @@ void savedObjectReadsPlayingAnimations() {
     u32(1), str("slot_chairdining_trans");                    // a joint, slid 0.373 along y
     f32(0), f32(0.373f), f32(0), f32(0), f32(0), f32(0), f32(1);
     u32(0);                                                   // blends
-    f32(1), u32(0), u32(1166), u32(4), u32(0), u32(0), f32(0), u32(0), u32(0), floats(7);
+    f32(1), u32(0), u32(1166), u32(4), u32(700), u32(583), f32(0.25f), u32(0), u32(0), floats(7);
     u32(2);                                                   // entries
     u32(0);
     u32(1);
@@ -571,6 +571,7 @@ void savedObjectReadsPlayingAnimations() {
     CHECK(saved.position && (*saved.position == std::array<float, 3>{12.5f, 8.5f, 0.35f}));
     CHECK(saved.joints.size() == 1 && saved.joints[0].name == "slot_chairdining_trans" && saved.joints[0].translation[1] == 0.373f &&
           saved.joints[0].rotation[3] == 1.0f);
+    CHECK(saved.lastClip && saved.lastClip->endTick == 700 && saved.lastClip->fadeOutTick == 583 && saved.lastClip->foot == 0.25f);
     CHECK(saved.animations.size() == 1);
     const auto& a = saved.animations.front();
     CHECK(a.name == "a-idle" && a.type == "ovl" && a.category == 4 && a.eventObject == 43 && a.eventTree == 0x2000 &&
@@ -3520,6 +3521,26 @@ void smallLotRecordsWriteBack() {
     const auto withObjectSeen = readRoutingAggregate(withObject);
     CHECK(withObjectSeen && withObjectSeen->extra && (*withObjectSeen->extra)[3] == 4 && withObjectSeen->objectBytes.size() == 6);
     CHECK(writeRoutingAggregate(*withObjectSeen) == withObject);
+    CHECK(!readRouteObjects(aggregate));
+    {
+        RouteObject first, second;
+        first.tree = 0x1009;
+        second.slot = -1;
+        second.madeSlot = madeSlotBytes(0xC000, 1.0f, -3);
+        aggregate.objectBytes = writeRouteObject(first);
+        const auto more = writeRouteObject(second);
+        aggregate.objectBytes.insert(aggregate.objectBytes.end(), more.begin(), more.end());
+        aggregate.objects = 2;
+        const auto two = readRoutingAggregate(writeRoutingAggregate(aggregate));
+        const auto routes = two ? readRouteObjects(*two) : std::nullopt;
+        CHECK(routes && routes->size() == 2 && (*routes)[0].tree == 0x1009 && (*routes)[1].madeSlot == second.madeSlot);
+        aggregate.objects = 1;
+        CHECK(!readRouteObjects(aggregate));
+        aggregate.objects = 3;
+        CHECK(!readRouteObjects(aggregate));
+        aggregate.objects = static_cast<std::int32_t>(kMostRoutes) + 1;
+        CHECK(!readRouteObjects(aggregate));
+    }
     broken = aggregateBytes;
     broken.push_back(0);  // bytes with no object to hold them
     CHECK(!readRoutingAggregate(broken));

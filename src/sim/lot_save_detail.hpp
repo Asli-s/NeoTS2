@@ -119,7 +119,7 @@ inline std::unordered_set<std::uint32_t> listedSims(const objm::MapRecord& map, 
 // setting, which no clip this save starts gives out from, so it stays the highest the lot saved.
 // Every cAnimatable and cPerson record of a save holds the same two counters, as each one a load
 // reads sets them again.
-// `savedTick` is the clock the lot's clips were saved at, for an entry built from an empty one.
+// `savedTick` is the lot's saved clock, which a save leaves as it was loaded.
 struct ClipHandles {
     std::uint32_t last = 0;
     std::uint32_t saved = 0;
@@ -246,9 +246,9 @@ cobject::Record sceneRecord(const cobject::Record& loaded, const SimObject& obje
                             const cobject::Animation* otherwise, ClipHandles* handles = nullptr, const TypeOwners* owners = nullptr);
 
 // A new Sim's scene record, started from `another` Sim's: its place where it stands (or at the origin
-// while it is in a slot), its animations as sceneRecord gives them, and the settings `another` holds,
-// but for the clip handle counters, which `handles` give. Its joints are its skeleton's own root
-// ("<name>_objt") at its place, then the skeleton's joints as drawnJoints gives them. A load only
+// while it is in a slot), its animations as sceneRecord gives them, and new settings with `another`'s
+// counters. Its joints are its skeleton's own root ("<name>_objt") at its place, then the skeleton's
+// joints as drawnJoints gives them. A load only
 // matches the pose, materials and blends by name to the Sim's body, so they stay empty rather than
 // take `another`'s. Its pair of places is as simPlacePair gives it. Its locomotion keeps `another`'s
 // value with no sets.
@@ -263,9 +263,9 @@ std::optional<cobject::Record> freshSimScene(SaveState& save, const SimObject& s
 // cAnimatable. Nullopt for a type that gets none, or a cLocomotable one, which isn't written yet.
 std::optional<cobject::Chain> sceneChainOf(const SimObject& object);
 
-// The settings of a cAnimatable part as the game makes one: no phase sync tick (0x7FFFFF00, never,
-// twice), then 0.5, then two words a clip start sets, both 0. The clip handle counters, the first
-// two, are 0 here and come from ClipHandles when the record is saved.
+// The settings of a cAnimatable part as the game makes one: no last clip (see
+// cobject::AnimatablePart::settings). The clip handle counters, the first two, are 0 here and come
+// from ClipHandles when the record is saved.
 std::array<cobject::Word, 7> newAnimatableSettings();
 
 // Puts the weights an object's morphs are drawn at (TypeOwners::drawnMorphs) into its record: into
@@ -275,7 +275,7 @@ void putDrawnMorphs(cobject::ObjectPart& part, std::int16_t id, const TypeOwners
 // A scene record for an object made since the lot loaded, as the game's save writes one: its model,
 // one material node for the model with the materials its scripts set, and its place (the origin
 // while it is in a slot). A cAnimatable record also gets a scale of 1, the pair of places as
-// simPlacePair gives it, its place where it is drawn, the settings `another` record holds, and its
+// simPlacePair gives it, its place where it is drawn, new settings with `another`'s counters, and its
 // animations as sceneRecord gives them. Its joints are its own root ("<name>_objt") at its place,
 // as every record the game writes starts with, then the model's joints as drawnJoints gives them.
 // Without those a load leaves the model in its rest pose.

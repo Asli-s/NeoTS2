@@ -287,6 +287,8 @@ std::optional<xobj::SavedObject> anotherSimRecord(SaveState& save, const SimObje
     }
     auto record = otherLotSimRecord(save.owners.otherLots, attributeCount(object.definition));
     if (record) {
+        // A Sim saved under fewer packs keeps fewer semi-global attributes. The new Sim gets the count its
+        // own type entry gives, as the game writes it.
         record->semiAttributes.resize(semiAttributeCount(entry), 0);
     }
     return record;
@@ -333,32 +335,28 @@ std::optional<xobj::SavedObject> recordToStartFrom(SaveState& save, const SimObj
     return from;
 }
 
-// A Sim's route in progress for its routing aggregate, saved as the game saves a route that has
-// passed its pre-route tree and not taken a step yet: the first flag set, and the walk numbers and
-// time zero. The walk restarts from where the Sim stands on load anyway. A slot Go To
-// Relative Position made is saved as slot -1 with its bytes. Empty when the Sim isn't walking.
-// The frame holding a route loaded with the lot that has not run again yet, or none.
-const Frame* routeToResume(const SimObject& sim) {
-    if (sim.walking) {
-        return nullptr;
+const Walking* walkOf(const SimObject& sim, std::size_t at) {
+    const Walking* walk = sim.walking ? &*sim.walking : nullptr;
+    while (walk != nullptr && walk->frame != at) {
+        walk = walk->outer ? &*walk->outer : nullptr;
     }
-    const auto& frames = sim.thread.frames;
-    const auto at = std::ranges::find_if(frames, [](const Frame& f) { return f.resumedRoute.has_value(); });
-    return at != frames.end() ? &*at : nullptr;
+    return walk;
 }
 
-std::optional<lotrecords::RouteObject> routeInProgress(const SimObject& sim) {
-    if (const Frame* waiting = routeToResume(sim)) {
-        return waiting->resumedRoute;
+// The route the frame at `at` runs, saved as the game saves one that has not taken a step yet, as the walk
+// restarts from where the Sim stands on load. A made slot is saved as slot -1 with its bytes. BUGFIX: a
+// step-aside isn't saved. The original writes it after the walk's route, and a load then takes its end for the
+// walk's own arrival.
+std::optional<lotrecords::RouteObject> routeInProgress(const SimObject& sim, std::size_t at) {
+    const Frame& frame = sim.thread.frames[at];
+    const Walking* running = walkOf(sim, at);
+    if (running == nullptr) {
+        return frame.resumedRoute;
     }
-    if (!sim.walking || !sim.walking->started || sim.walking->turnOnly || (sim.walking->slotNumber < 0 && !sim.walking->madeSlot)) {
+    const Walking& walk = *running;
+    if (!walk.started || walk.turnOnly || (walk.slotNumber < 0 && !walk.madeSlot)) {
         return std::nullopt;
     }
-    const Walking& walk = *sim.walking;
-    if (walk.frame >= sim.thread.frames.size()) {
-        return std::nullopt;
-    }
-    const Frame& frame = sim.thread.frames[walk.frame];
     lotrecords::RouteObject route;
     route.sim = route.other = static_cast<std::int16_t>(sim.id);
     route.target = walk.slotOwner;
@@ -375,6 +373,12 @@ std::optional<lotrecords::RouteObject> routeInProgress(const SimObject& sim) {
     route.owner2 = frame.runningOnId;
     route.node = walk.pc;
     return route;
+}
+
+std::array<std::uint16_t, 4> savedPause(const std::array<std::int16_t, 4>& pause) {
+    std::array<std::uint16_t, 4> out{};
+    std::ranges::transform(pause, out.begin(), [](std::int16_t w) { return static_cast<std::uint16_t>(w); });
+    return out;
 }
 
 void clearInteractions(xobj::PersonState& state) {
@@ -482,7 +486,7 @@ std::optional<std::vector<xobj::StackFrame>> stackOf(const xobj::SavedObject& lo
         out.objectId = frame.stackObjectId;
         out.value2 = frame.runningOnId;
         // The game's saves mark a routing primitive with a saved route as waiting.
-        const bool routes = object.walking ? object.walking->frame == at && routeInProgress(object) : frame.resumedRoute.has_value();
+        const bool routes = routeInProgress(object, at).has_value();
         out.value3 = frame.idleStarted || routes ? 1 : 0;
         // Until its script runs, a loaded Sim waits for the clip it was saved with.
         if (continues && object.resumedClip && was[at].node == frame.pc && isSimClipHandle(was[at].value3)) {
@@ -924,21 +928,29 @@ void writeRoutingAggregates(SaveState& save) {
         if (!aggregate) {
             continue;
         }
-        const auto route = routeInProgress(*sim);
-        aggregate->objects = route ? 1 : 0;
-        aggregate->objectBytes = route ? lotrecords::writeRouteObject(*route) : std::vector<std::uint8_t>{};
+        aggregate->objects = 0;
+        aggregate->objectBytes.clear();
         aggregate->extra.reset();
-        if (const Frame* waiting = routeToResume(*sim); route && waiting && waiting->resumedPause) {
-            const auto& pause = *waiting->resumedPause;
-            aggregate->extra = std::array<std::uint16_t, 4>{static_cast<std::uint16_t>(pause[0]), static_cast<std::uint16_t>(pause[1]),
-                                                            static_cast<std::uint16_t>(pause[2]), static_cast<std::uint16_t>(pause[3])};
-        } else if (route && sim->walking && sim->walking->pause) {
-            const Walking::Pause& pause = *sim->walking->pause;
-            aggregate->extra = std::array<std::uint16_t, 4>{static_cast<std::uint16_t>(pause.caller), static_cast<std::uint16_t>(pause.words[0]),
-                                                            static_cast<std::uint16_t>(pause.words[1]), static_cast<std::uint16_t>(pause.words[2])};
+        aggregate->list.assign(sim->destinations.begin(), sim->destinations.end());
+        const auto& frames = sim->thread.frames;
+        for (std::size_t at = 0; at < frames.size() && aggregate->objects < static_cast<std::int32_t>(lotrecords::kMostRoutes); ++at) {
+            const auto route = routeInProgress(*sim, at);
+            if (!route) {
+                continue;
+            }
+            const auto bytes = lotrecords::writeRouteObject(*route);
+            aggregate->objectBytes.insert(aggregate->objectBytes.end(), bytes.begin(), bytes.end());
+            ++aggregate->objects;
+            const Walking* walk = walkOf(*sim, at);
+            if (walk != nullptr && walk->pause) {
+                const Walking::Pause& pause = *walk->pause;
+                aggregate->extra = savedPause({pause.caller, pause.words[0], pause.words[1], pause.words[2]});
+            } else if (walk == nullptr && frames[at].resumedPause) {
+                aggregate->extra = savedPause(*frames[at].resumedPause);
+            }
         }
         resource = dbpf::storeResource(resource.key, lotrecords::writeRoutingAggregate(*aggregate));
-        save.counts.routes += route ? 1 : 0;
+        save.counts.routes += aggregate->objects > 0 ? 1 : 0;
     }
 }
 

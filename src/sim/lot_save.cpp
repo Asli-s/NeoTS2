@@ -1,6 +1,7 @@
 #include "sim/lot_save.hpp"
 
 #include "formats/datatables.hpp"
+#include "formats/lot_records.hpp"
 #include "formats/objd.hpp"
 #include "formats/qfs.hpp"
 #include "formats/resource_types.hpp"
@@ -137,7 +138,14 @@ std::optional<cobject::Animation> anySimClip(const dbpf::PackageImage& package) 
 // clip at a time. The second counter stays at the highest saved.
 ClipHandles clipHandlesFrom(const dbpf::PackageImage& package, const World& world) {
     ClipHandles handles;
+    std::optional<std::int32_t> clock;
     for (const dbpf::StoredResource& resource : package.resources) {
+        if (resource.key.type == lotrecords::kSgSystemType) {
+            if (const auto system = lotrecords::readSgSystem(bodyOf(resource))) {
+                clock = static_cast<std::int32_t>(system->values[0]);
+            }
+            continue;
+        }
         if (resource.key.type != types::kSceneObject) {
             continue;
         }
@@ -155,6 +163,7 @@ ClipHandles clipHandlesFrom(const dbpf::PackageImage& package, const World& worl
             }
         }
     }
+    handles.savedTick = clock.value_or(handles.savedTick);
     std::uint32_t sims = 0;
     world.nextAfter(0, [&](const SimObject& object) {
         sims += object.isPerson() ? 1 : 0;

@@ -94,6 +94,15 @@ struct SavedWalks {
     std::vector<SavedWalkSet> sets;
 };
 
+// When a Sim's last clip or walk ended and began fading out, kNoTick once another has started, and the foot
+// it left forward.
+struct SavedLastClip {
+    static constexpr std::int32_t kNoTick = 0x7FFFFF00;
+    std::int32_t endTick = kNoTick;
+    std::int32_t fadeOutTick = kNoTick;
+    float foot = 0.5f;
+};
+
 struct SavedObject {
     std::vector<std::string> classes;   // outermost first
     std::uint32_t outerTag = 0;         // the outermost class's tag
@@ -104,6 +113,7 @@ struct SavedObject {
     std::optional<std::array<float, 3>> position;
     std::vector<SavedAnimation> animations;
     std::optional<SavedWalks> walks;  // for a Sim
+    std::optional<SavedLastClip> lastClip;  // none before version 0xD
 };
 
 // Throws std::runtime_error on data it cannot read.

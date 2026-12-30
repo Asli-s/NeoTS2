@@ -349,12 +349,15 @@ Lot loadLot(const std::filesystem::path& path) {
                 lot.problems.push_back({e.key.instance, std::string("wall graph: ") + ex.what()});
             }
         } else if (e.key.type == lotrecords::kRoutingAggregateType) {
-            if (const auto aggregate = lotrecords::readRoutingAggregate(package.read(e)); aggregate && aggregate->objects == 1) {
-                if (auto route = lotrecords::readRouteObject(aggregate->objectBytes)) {
-                    lot.savedRoutes.insert_or_assign(e.key.instance, std::move(*route));
+            if (auto aggregate = lotrecords::readRoutingAggregate(package.read(e))) {
+                if (auto routes = lotrecords::readRouteObjects(*aggregate); routes && !routes->empty()) {
+                    lot.savedRoutes.insert_or_assign(e.key.instance, std::move(*routes));
                     if (aggregate->extra) {
                         lot.savedRoutePauses.insert_or_assign(e.key.instance, *aggregate->extra);
                     }
+                }
+                if (!aggregate->list.empty()) {
+                    lot.savedDestinations.insert_or_assign(e.key.instance, std::move(aggregate->list));
                 }
             }
         } else if (e.key.type == types::kSceneObject) {
@@ -369,6 +372,9 @@ Lot loadLot(const std::filesystem::path& path) {
                     }
                     if (saved.walks) {
                         lot.savedWalks.emplace(e.key.instance, std::move(*saved.walks));
+                    }
+                    if (saved.lastClip && saved.outerTag == cobject::kPersonTag) {
+                        lot.savedLastClips.emplace(e.key.instance, *saved.lastClip);
                     }
                     if (!saved.joints.empty()) {
                         lot.savedJoints.emplace(e.key.instance, std::move(saved.joints));
@@ -459,6 +465,10 @@ Lot loadLot(const std::filesystem::path& path) {
                 }
             } catch (const std::exception& ex) {
                 lot.problems.push_back({e.key.instance, std::string("simulator state: ") + ex.what()});
+            }
+        } else if (e.key.type == lotrecords::kSgSystemType) {
+            if (const auto system = lotrecords::readSgSystem(package.read(e))) {
+                lot.savedClock = static_cast<std::int32_t>(system->values[0]);
             }
         } else if (e.key.type == lotrecords::kFourWordTableType) {
             readCurvedPools(lot, package.read(e));
@@ -585,6 +595,7 @@ Lot loadLot(const std::filesystem::path& path) {
             lot.savedBlends.erase(object.id);
             lot.savedAnimations.erase(object.id);
             lot.savedWalks.erase(object.id);
+            lot.savedLastClips.erase(object.id);
             ++lot.staleRecords;
         }
     }
