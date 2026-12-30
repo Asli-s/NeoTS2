@@ -2587,6 +2587,53 @@ void savingALotWritesTheSimsDescriptions() {
           written->personData[0x50] == 55 && written->personData[0x02] == 0);
 }
 
+void aSavedSimKeepsSkillsAndJob() {
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {9};
+    hood->neighbors[9].guid = 0x51515151;
+    hood->neighbors[9].personData.assign(231, 7);
+    world.setNeighborhood(hood);
+    ts2::sim::SimObject& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    const std::vector<std::int16_t> description(231, 7);
+    for (std::size_t i = 0; i < 231; ++i) {
+        sim.personData[i] = static_cast<std::int16_t>(1000 + i);
+    }
+    const std::vector<std::int16_t> own(sim.personData.begin(), sim.personData.end());
+    const auto saved = ts2::sim::savedDescriptionPersonData(description, own);
+    ts2::sim::takeNeighborPersonData(sim, 9, saved);
+    for (const std::size_t shared : {0x09, 0x0A, 0x0B, 0x14, 0x38, 0x39, 0xD0}) {
+        CHECK(saved[shared] == own[shared] && sim.personData[shared] == own[shared]);
+    }
+    for (const std::size_t onLot : {0x1F, 0x23, 0x40, 0x9A, 0x9E, 0xB3}) {
+        CHECK(saved[onLot] == 7);
+    }
+}
+
+void lostSkillsComeBackFromTheLot() {
+    const auto linked = [](std::int16_t lotCooking, std::int16_t lotJobLevel, std::int16_t lotCleaning) {
+        ts2::sim::World world;
+        auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+        hood->neighborIds = {9};
+        hood->neighbors[9].guid = 0x51515151;
+        hood->neighbors[9].personData.assign(231, 0);
+        hood->neighbors[9].personData[0x0A] = 300;
+        hood->neighbors[9].personData[0x39] = 4;
+        world.setNeighborhood(hood);
+        ts2::sim::SimObject& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+        std::ranges::fill(sim.personData, std::int16_t{0});
+        sim.personData[0x0A] = lotCooking;
+        sim.personData[0x39] = lotJobLevel;
+        sim.personData[0x09] = lotCleaning;
+        ts2::sim::linkSimsToNeighbors(world);
+        CHECK(world.neighborPersonValue(9, 0x0A) == sim.personData[0x0A]);
+        return std::vector<std::int16_t>{sim.personData[0x0A], sim.personData[0x39]};
+    };
+    CHECK((linked(700, 5, 0) == std::vector<std::int16_t>{700, 5}));
+    CHECK((linked(100, 5, 0) == std::vector<std::int16_t>{300, 5}));
+    CHECK((linked(700, 5, 100) == std::vector<std::int16_t>{300, 4}));
+}
+
 void aSaveWritesFamiliesMadeInPlay() {
     ts2::sim::World world;
     auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
@@ -8272,6 +8319,8 @@ std::vector<Test> simulationTests() {
         {"saving a lot keeps interaction ids apart", savingALotKeepsInteractionIdsApart},
         {"interaction ids come from the simulator counter", interactionIdsComeFromTheSimulatorCounter},
         {"saving a lot writes the Sims' descriptions", savingALotWritesTheSimsDescriptions},
+        {"a saved Sim keeps skills and job", aSavedSimKeepsSkillsAndJob},
+        {"lost skills come back from the lot", lostSkillsComeBackFromTheLot},
         {"person types without a neighbor get one", personTypesWithoutANeighborGetOne},
         {"the highest neighbor of a GUID counts", theHighestNeighborOfAGuidCounts},
         {"an unlinked Sim loses its businesses", anUnlinkedSimLosesItsBusinesses},

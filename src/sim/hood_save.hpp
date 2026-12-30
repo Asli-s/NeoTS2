@@ -16,14 +16,8 @@ namespace ts2::sim {
 
 class World;
 
-// Whether a Sim's description in the neighborhood takes person data `index` from the Sim on the lot
-// when the lot is saved. The fields it does not take are the ones only the lot uses, such as the
-// running interaction, routing, look-at and selection state, and the description keeps its own
-// value of those.
-bool descriptionTakesPersonData(std::size_t index);
-
-// The person data a Sim's description holds after a save: the Sim's own where the description
-// takes it, else `description`'s. Missing values count as 0.
+// The person data a Sim's description holds after a save: the Sim's own where the two share it (see
+// sharedWithNeighbor), else `description`'s. Missing values count as 0.
 std::array<std::int16_t, 231> savedDescriptionPersonData(std::span<const std::int16_t> description,
                                                          std::span<const std::int16_t> sim);
 

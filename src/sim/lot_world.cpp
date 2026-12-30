@@ -1042,7 +1042,32 @@ constexpr std::array<std::uint8_t, 169> kNeighborPersonData = {
     201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220,
     221, 222, 223, 224, 225, 226, 227, 228, 230};
 
+// BUGFIX: NeoTS2 up to 0.4.7 saved cooking skill (0x0A), school grade (0x38), job level (0x39) and games
+// enthusiasm (0xD0) only with the lot, so the next load took them away. When all other shared values match,
+// the higher one is the Sim's own.
+void bringBackLostValues(World& world, const SimObject& sim, std::int16_t id) {
+    constexpr std::array<std::size_t, 4> kLost{0x0A, 0x38, 0x39, 0xD0};
+    constexpr std::size_t kTemperature = 0x14;  // not saved with the neighbor either
+    const std::vector<std::int16_t>* saved = world.livePersonData(id);
+    if (saved == nullptr || saved->size() < kNeighborPersonDataCount) {
+        return;
+    }
+    const auto lost = [&](std::size_t index) { return index == kTemperature || std::ranges::find(kLost, index) != kLost.end(); };
+    if (!std::ranges::all_of(kNeighborPersonData, [&](std::size_t i) { return lost(i) || sim.personData[i] == (*saved)[i]; })) {
+        return;
+    }
+    for (const std::size_t index : kLost) {
+        if (sim.personData[index] > (*world.livePersonData(id))[index]) {
+            (*world.neighborPersonData(id))[index] = sim.personData[index];
+        }
+    }
+}
+
 } // namespace
+
+bool sharedWithNeighbor(std::size_t index) {
+    return std::ranges::find(kNeighborPersonData, index) != kNeighborPersonData.end();
+}
 
 void addTypeNeighbors(World& world, CodeSource& code) {
     const std::set<std::int16_t>* ids = world.neighbors();
@@ -1089,11 +1114,11 @@ void linkSimsToNeighbors(World& world) {
     for (SimObject* sim = world.nextAfter(0, [](const SimObject& o) { return o.isPerson(); }); sim != nullptr;
          sim = world.nextAfter(sim->id, [](const SimObject& o) { return o.isPerson(); })) {
         const std::int16_t id = world.neighborIdWithGuid(sim->definition.guid());
-        const std::vector<std::int16_t>* data = id != 0 ? world.livePersonData(id) : nullptr;
-        if (data == nullptr) {
+        if (id == 0 || world.livePersonData(id) == nullptr) {
             continue;
         }
-        takeNeighborPersonData(*sim, id, *data);
+        bringBackLostValues(world, *sim, id);
+        takeNeighborPersonData(*sim, id, *world.livePersonData(id));
     }
 }
 

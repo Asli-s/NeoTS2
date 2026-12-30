@@ -13,6 +13,7 @@
 #include "sim/hood_save_detail.hpp"
 #include "sim/household_combine.hpp"
 #include "sim/lot_businesses.hpp"
+#include "sim/lot_world.hpp"
 #include "sim/made_household.hpp"
 #include "sim/move_in_rules.hpp"
 #include "sim/relationship_table.hpp"
@@ -30,16 +31,6 @@
 namespace ts2::sim {
 
 namespace {
-
-// The person data a description keeps as its own: the lot's running interaction and queue state,
-// routing, look-at, selection and the like. Most come from the game's own saves watched as they
-// were made. 0x0A, 0x14, 0x18, 0x1C, 0x1D, 0x20, 0x22, 0x29, 0x2A, 0x2C, 0x34, 0x38, 0x39, 0x4B,
-// 0x4C, 0x68, 0x9D, 0xA4 and 0xD0 come only from saved files, where a neighborhood change made
-// later cannot be told apart.
-constexpr std::array<std::uint8_t, 48> kKeptByDescription{
-    0x00, 0x08, 0x0A, 0x13, 0x14, 0x15, 0x18, 0x19, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x21, 0x22,
-    0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39,
-    0x3B, 0x3E, 0x42, 0x4B, 0x4C, 0x4F, 0x50, 0x66, 0x67, 0x68, 0x9D, 0x9E, 0xA3, 0xA4, 0xA6, 0xD0};
 
 using hoodsave::bodyOf;
 
@@ -89,15 +80,11 @@ void addMadeFamilies(dbpf::PackageImage& hood, const World& world, const std::se
 
 } // namespace
 
-bool descriptionTakesPersonData(std::size_t index) {
-    return std::find(kKeptByDescription.begin(), kKeptByDescription.end(), index) == kKeptByDescription.end();
-}
-
 std::array<std::int16_t, 231> savedDescriptionPersonData(std::span<const std::int16_t> description,
                                                          std::span<const std::int16_t> sim) {
     std::array<std::int16_t, 231> out{};
     for (std::size_t i = 0; i < out.size(); ++i) {
-        const std::span<const std::int16_t> from = descriptionTakesPersonData(i) ? sim : description;
+        const std::span<const std::int16_t> from = sharedWithNeighbor(i) ? sim : description;
         out[i] = i < from.size() ? from[i] : std::int16_t{0};
     }
     return out;

@@ -46,14 +46,16 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
 constexpr std::int16_t kTypeNeighborLifeStage = 19;
 std::optional<std::int16_t> addTypeNeighbor(World& world, std::uint32_t guid);
 
-// Gives a Sim the id of its neighbor (person data 0x1F) and a set list of the neighbor's person data,
-// as the game does when a Sim is made, loaded or started over. What only counts on a lot isn't on the
-// list, such as Selection Flags (0x9E), so a new Sim can't be selected until a script allows it.
+// Whether a Sim takes person data `index` from its neighbor and a save gives it back. The rest only counts on
+// the lot.
+bool sharedWithNeighbor(std::size_t index);
+
+// Gives a Sim the id of its neighbor (person data 0x1F) and the person data they share.
 void takeNeighborPersonData(SimObject& sim, std::int16_t id, std::span<const std::int16_t> data);
 
 // Links each loaded Sim to the neighbor with its GUID (see takeNeighborPersonData). This is
 // what gives the Sims of a lot placed with its household their neighborhood ids. A Sim with no
-// neighbor keeps what it was saved with.
+// neighbor keeps what it was saved with. Values an older NeoTS2 lost are brought back first.
 void linkSimsToNeighbors(World& world);
 
 // Gives each person type (OBJD type 2) without a neighbor a new one, as the game does at each
