@@ -2,6 +2,7 @@
 
 #include "paths/save_folders.hpp"
 #include "render/make_renderer.hpp"
+#include "settings/screen_choice.hpp"
 #include "sim/clock.hpp"
 
 #include <array>
@@ -13,7 +14,7 @@
 #include <vector>
 
 struct MenuOptions {
-    int width = 1280, height = 800;
+    int width = ts2::settings::kFirstScreenWidth, height = ts2::settings::kFirstScreenHeight;
     bool fitScreen = false;      // the window fills the screen's free area instead (see WindowOptions::fitScreen)
     std::filesystem::path shot;  // draw one frame to this file and stop
     std::filesystem::path user;  // the game's user folder (Neighborhoods, Downloads, ...)

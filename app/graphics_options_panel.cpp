@@ -3,6 +3,7 @@
 #include "content/user_props.hpp"
 #include "diag/log.hpp"
 #include "platform/platform.hpp"
+#include "settings/screen_choice.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -25,12 +26,11 @@ constexpr std::uint32_t kApply = 0x2D1A5296, kDefaultSettings = 0xAABBCCDD;
 // Use Square Pixels was for old screen modes stretched on wide screens, so NeoTS2 has Fullscreen in
 // its place. Its group's title is the group's only child without an id.
 constexpr std::uint32_t kFullscreenGroup = 0x10, kFullscreenOff = 0x11, kFullscreenOn = 0x12;
-const std::string kFullscreenKey = "fullscreen", kFrameLimitKey = "frameLimit", kDisplayModeKey = "activeDeviceDisplayMode";
+const std::string kFrameLimitKey = "frameLimit";
+using ts2::settings::kFullscreenKey;
 // The lists, in their script windows. The refresh rate list is NeoTS2's frame rate list, as a window
 // has no refresh rate to pick.
 constexpr std::uint32_t kScreenSizeList = 0x35, kFrameRateList = 0x45;
-// The smallest screen the game lays its UI out for.
-constexpr int kMinWidth = 800, kMinHeight = 600;
 // The Frame Rate list's rows tied to the screen's refresh rate, then fixed rates, then Unlimited.
 struct ScreenRate {
     const char* text;
@@ -136,19 +136,11 @@ void GraphicsOptionsPanel::readSettings(ts2::content::UiData& data, const std::f
 
 GraphicsOptionsPanel::Display GraphicsOptionsPanel::savedDisplay(const std::filesystem::path& userFolder) {
     Display out;
-    const auto mode = ts2::content::readUserProps(userFolder).values;
-    if (const auto saved = mode.find(kDisplayModeKey); saved != mode.end()) {
-        const char* text = saved->second.c_str();
-        const char* end = text + saved->second.size();
-        int width = 0, height = 0;
-        const auto w = std::from_chars(text, end, width);
-        if (w.ptr != end && *w.ptr == 'x' && std::from_chars(w.ptr + 1, end, height).ec == std::errc() && width >= kMinWidth && height >= kMinHeight) {
-            out.width = width;
-            out.height = height;
-        }
-    }
+    const auto screen = ts2::settings::readScreenChoice(userFolder);
+    out.width = screen.width;
+    out.height = screen.height;
+    out.fullscreen = screen.fullscreen;
     const auto own = ts2::content::readNeoProps(userFolder);
-    out.fullscreen = own.flag(kFullscreenKey).value_or(false);
     if (const auto saved = own.values.find(kFrameLimitKey); saved != own.values.end()) {
         int limit = 0;
         const char* end = saved->second.data() + saved->second.size();
@@ -523,7 +515,13 @@ void GraphicsOptionsPanel::checkFullscreen(bool on) {
 }
 
 void GraphicsOptionsPanel::listScreenSizes() {
+    const auto space = ts2::platform::firstWindowRoom();
+    const ts2::settings::WindowRoom room{space.width, space.height, space.screenWidth, space.screenHeight};
     sizes_.clear();
+    for (const auto& mode : ts2::platform::firstWindowDisplayModes()) {
+        sizes_.push_back({mode.width, mode.height});
+    }
+    sizes_ = ts2::settings::screenSizeRows(std::move(sizes_), room, askedSize_);
     std::vector<std::string> rows;
     for (const auto& mode : ts2::platform::firstWindowDisplayModes()) {
         // The game lists only sizes wider than tall, from the smallest its UI is laid out for. It

@@ -202,10 +202,11 @@ if(WIN32)
     target_link_libraries(ts2paths PRIVATE shell32 ole32)
 endif()
 
-# The launcher's settings file and its look at release numbers. Like ts2paths, it must never link the engine's other libraries.
-add_library(ts2settings src/settings/launcher_settings.cpp src/settings/newer_release.cpp)
+# The launcher's settings file, its look at release numbers and the settings it shares with the game. Like ts2paths, it must never link the engine's other libraries.
+add_library(ts2settings src/settings/launcher_settings.cpp src/settings/newer_release.cpp src/settings/props_file.cpp
+            src/settings/screen_choice.cpp)
 target_include_directories(ts2settings PUBLIC src)
-target_link_libraries(ts2settings PRIVATE project_warnings)
+target_link_libraries(ts2settings PRIVATE ts2diag project_warnings)
 
 add_library(ts2formats
     src/formats/movie.cpp
@@ -392,7 +393,7 @@ add_library(ts2content
     src/audio/ambient_score.cpp
     src/audio/stitcher.cpp
 )
-target_link_libraries(ts2content PUBLIC ts2formats ts2diag ts2paths PRIVATE project_warnings speex minimp3)
+target_link_libraries(ts2content PUBLIC ts2formats ts2diag ts2paths ts2settings PRIVATE project_warnings speex minimp3)
 
 add_library(ts2sim
     src/sim/index_code_source.cpp
@@ -1252,7 +1253,7 @@ else()
         target_include_directories(imgui PUBLIC third_party/imgui)
         target_link_libraries(imgui PUBLIC SDL3::SDL3)
 
-        # The launcher is its own program. It links only SDL, ImGui, ts2paths and ts2settings, so it opens even
+        # The launcher is its own program. It links only SDL, ImGui, ts2paths and ts2settings (with its log), so it opens even
         # when the game's files or the graphics driver are broken.
         # Its fonts are built into the exe, so it needs no font file when it runs.
         set(launcher_font_sources "")

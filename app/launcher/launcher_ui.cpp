@@ -867,10 +867,17 @@ void findInstalls(LauncherState& state, const settings::LauncherSettings& rememb
     state.remembered = chosenSettings(state);
 }
 
+void choiceLabel(const char* text, float width) {
+    const float start = ImGui::GetCursorPosX();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(text);
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(start + width);
+}
+
 // What draws the game: its own choice (Direct3D 12, Metal or Vulkan), or OpenGL 2 for systems with no more
-// (offered only when the game is built with it). And the size of the game's window.
-void drawRenderer(LauncherState& state, const LauncherFonts& fonts) {
-    heading(fonts, "Graphics");
+// (offered only when the game is built with it).
+void drawRenderer(LauncherState& state, float labelWidth) {
     struct Choice {
         const char* value;
         const char* label;
@@ -893,17 +900,7 @@ void drawRenderer(LauncherState& state, const LauncherFonts& fonts) {
             current = &choice;
         }
     }
-    // Each choice has its name in front, and the choices line up after the longer name.
-    const float labelWidth = std::max(ImGui::CalcTextSize("Renderer").x, ImGui::CalcTextSize("Window size").x) +
-                             ImGui::GetStyle().ItemSpacing.x * 2;
-    const auto label = [labelWidth](const char* text) {
-        const float start = ImGui::GetCursorPosX();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(text);
-        ImGui::SameLine();
-        ImGui::SetCursorPosX(start + labelWidth);
-    };
-    label("Renderer");
+    choiceLabel("Renderer", labelWidth);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
     if (ImGui::BeginCombo("##renderer", current->label)) {
         for (const auto& choice : kChoices) {
@@ -913,6 +910,93 @@ void drawRenderer(LauncherState& state, const LauncherFonts& fonts) {
         }
         ImGui::EndCombo();
     }
+}
+
+// Empty for a save folder that hasn't been played, as a new one must stay empty until the game sets it up.
+fs::path screenFolder(const LauncherState& state) {
+    const settings::LauncherSettings chosen = chosenSettings(state);
+    if (chosen.saveFolder.empty() || paths::saveFolderRefusal(chosen.saveFolder, chosen.install) != nullptr) {
+        return {};
+    }
+    const paths::SaveFolderState saves = paths::inspectSaveFolder(chosen.saveFolder);
+    return saves == paths::SaveFolderState::InUse || saves == paths::SaveFolderState::Linked ? chosen.saveFolder : fs::path();
+}
+
+void readScreen(LauncherState& state, SDL_Window* window) {
+    constexpr double kReadEverySeconds = 0.5;
+    const double now = ImGui::GetTime();
+    if (state.screenReadAt == 0 || now - state.screenReadAt >= kReadEverySeconds) {
+        state.screenReadAt = now;
+        state.screenOf = screenFolder(state);
+        state.screen = state.screenOf.empty() ? settings::ScreenChoice{} : settings::readScreenChoice(state.screenOf);
+    }
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+    if (display == state.screenSizesOf) {
+        return;
+    }
+    state.screenSizesOf = display;
+    const auto space = platform::windowRoom(window);
+    state.room = {space.width, space.height, space.screenWidth, space.screenHeight};
+    state.screenModes.clear();
+    int count = 0;
+    SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(display, &count);
+    for (int i = 0; modes != nullptr && i < count; ++i) {
+        state.screenModes.push_back({modes[i]->w, modes[i]->h});
+    }
+    SDL_free(modes);
+}
+
+void drawResolution(LauncherState& state, SDL_Window* window, float labelWidth) {
+    readScreen(state, window);
+    const auto sizes = settings::screenSizeRows(state.screenModes, state.room, {state.screen.width, state.screen.height});
+    const auto named = [&](int width, int height) {
+        const bool fits = state.room.fits(width, height);
+        return std::to_string(fits ? width : state.room.width) + " x " + std::to_string(fits ? height : state.room.height) + (fits ? "" : " (maximized)");
+    };
+    const int width = state.screen.width > 0 ? state.screen.width : settings::kFirstScreenWidth;
+    const int height = state.screen.width > 0 ? state.screen.height : settings::kFirstScreenHeight;
+    choiceLabel("Resolution", labelWidth);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
+    ImGui::BeginDisabled(state.screenOf.empty() || state.game != nullptr);
+    settings::ScreenChoice picked = state.screen;
+    if (ImGui::BeginCombo("##resolution", state.screen.fullscreen ? "Full screen" : named(width, height).c_str())) {
+        if (ImGui::Selectable("Full screen", state.screen.fullscreen)) {
+            picked.fullscreen = true;
+        }
+        for (const auto& [w, h] : sizes) {
+            const bool current = !state.screen.fullscreen && named(w, h) == named(width, height);
+            if (ImGui::Selectable(named(w, h).c_str(), current)) {
+                picked = {w, h, false};
+            }
+            if (current && ImGui::IsWindowAppearing()) {
+                ImGui::SetScrollHereY();
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", state.game != nullptr       ? "Change it in the game's Graphics options while you play."
+                                : state.screenOf.empty() ? "You can choose this once you have played with this save folder."
+                                                         : "The same setting as in the game's Graphics options.");
+    }
+    if (picked == state.screen) {
+        return;
+    }
+    const bool sizeSaved = (picked.width == state.screen.width && picked.height == state.screen.height) ||
+                           settings::saveScreenSize(state.screenOf, picked.width, picked.height);
+    if (sizeSaved && (picked.fullscreen == state.screen.fullscreen || settings::saveFullscreen(state.screenOf, picked.fullscreen))) {
+        state.screen = picked;
+    } else {
+        state.message = "The resolution couldn't be saved in this save folder.";
+    }
+}
+
+void drawGraphics(LauncherState& state, SDL_Window* window, const LauncherFonts& fonts) {
+    heading(fonts, "Graphics");
+    const float labelWidth = std::max(ImGui::CalcTextSize("Renderer").x, ImGui::CalcTextSize("Resolution").x) + ImGui::GetStyle().ItemSpacing.x * 2;
+    drawRenderer(state, labelWidth);
+    drawResolution(state, window, labelWidth);
 }
 
 // The language the game's text is shown in: the game's own, one the install is translated into, or
@@ -1025,7 +1109,7 @@ bool drawSections(LauncherState& state, SDL_Window* window, const LauncherFonts&
         ImGui::BeginGroup();
         drawLanguage(state, fonts);
         ImGui::Spacing();
-        drawRenderer(state, fonts);
+        drawGraphics(state, window, fonts);
         ImGui::Spacing();
         drawChanges(state, fonts);
         ImGui::EndGroup();

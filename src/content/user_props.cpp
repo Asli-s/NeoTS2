@@ -10,7 +10,6 @@
 #include <climits>
 #include <cmath>
 #include <fstream>
-#include <functional>
 #include <iterator>
 #include <system_error>
 
@@ -18,24 +17,11 @@ namespace ts2::content {
 
 namespace {
 
-// The game's file holds about 50 settings in 8 KB. These limits keep a broken or tampered file from
-// taking much memory.
-constexpr std::uintmax_t kMaxBytes = 1 << 20;
-constexpr std::size_t kMaxSettings = 4096;
-constexpr std::size_t kMaxText = 1024;
 // The most buttons a settings group has in the game's panels is 5. More than this is a broken caption.
 constexpr std::size_t kMaxOptionValues = 16;
 
-// The element names and type ids the game writes for true or false settings and for numbers.
-constexpr std::string_view kBoolElement = "AnyBoolean", kBoolType = "0xcba908e1";
-constexpr std::string_view kNumberElement = "AnyUint32", kNumberType = "0xeb61e4f7";
-constexpr std::string_view kStringElement = "AnyString", kStringType = "0x0b8bea18";
-constexpr std::string_view kClosingTag = "</cGZPropertySetString>";
-
-bool plainWord(std::string_view text) {
-    return !text.empty() && text.size() <= kMaxText &&
-           std::all_of(text.begin(), text.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; });
-}
+using namespace settings::props;
+using settings::savePropsFile;
 
 bool sameWord(std::string_view a, std::string_view b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y) {
@@ -50,24 +36,6 @@ std::optional<long long> number(std::string_view text) {
         return std::nullopt;
     }
     return value;
-}
-
-// Where a setting's value lies in the file's text: from past its opening tag to its closing tag.
-std::optional<std::pair<std::size_t, std::size_t>> findSetting(std::string_view xml, std::string_view key) {
-    const std::string needle = " key=\"" + std::string(key) + "\"";
-    for (std::size_t at = xml.find(needle); at != std::string_view::npos; at = xml.find(needle, at + 1)) {
-        const std::size_t open = xml.rfind('<', at);
-        const std::size_t end = xml.find('>', at);
-        if (open == std::string_view::npos || end == std::string_view::npos || xml.substr(open, 4) != "<Any" || xml[end - 1] == '/') {
-            continue;
-        }
-        const std::size_t close = xml.find("</", end);
-        if (close == std::string_view::npos) {
-            return std::nullopt;
-        }
-        return std::pair{end + 1, close};
-    }
-    return std::nullopt;
 }
 
 } // namespace
@@ -138,115 +106,6 @@ std::optional<OptionControl> parseOptionCaption(std::string_view caption) {
         control.values.emplace_back(parts[i]);
     }
     return control;
-}
-
-bool setUserProp(std::string& xml, std::string_view key, std::string_view value, bool isBool) {
-    if (!plainWord(key) || !plainWord(!isBool && value.starts_with('-') ? value.substr(1) : value)) {
-        return false;
-    }
-    if (const auto place = findSetting(xml, key)) {
-        xml.replace(place->first, place->second - place->first, value);
-        return true;
-    }
-    const std::size_t close = xml.rfind(kClosingTag);
-    if (close == std::string::npos) {
-        return false;
-    }
-    // Written as the game writes its lines: two spaces in, ending as the file's other lines end.
-    const std::string element(isBool ? kBoolElement : kNumberElement);
-    const std::string type(isBool ? kBoolType : kNumberType);
-    const std::string lineEnd = xml.find("\r\n") != std::string::npos ? "\r\n" : "\n";
-    xml.insert(close, "  <" + element + " key=\"" + std::string(key) + "\" type=\"" + type + "\">" + std::string(value) + "</" +
-                          element + ">" + lineEnd);
-    return true;
-}
-
-bool setUserString(std::string& xml, std::string_view key, std::string_view value) {
-    const auto plainText = [](std::string_view text) {
-        return !text.empty() && text.size() <= kMaxText &&
-               std::all_of(text.begin(), text.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '.'; });
-    };
-    if (!plainWord(key) || !plainText(value)) {
-        return false;
-    }
-    if (const auto place = findSetting(xml, key)) {
-        xml.replace(place->first, place->second - place->first, value);
-        return true;
-    }
-    const std::size_t close = xml.rfind(kClosingTag);
-    if (close == std::string::npos) {
-        return false;
-    }
-    const std::string lineEnd = xml.find("\r\n") != std::string::npos ? "\r\n" : "\n";
-    xml.insert(close, "  <" + std::string(kStringElement) + " key=\"" + std::string(key) + "\" type=\"" + std::string(kStringType) + "\">" +
-                          std::string(value) + "</" + std::string(kStringElement) + ">" + lineEnd);
-    return true;
-}
-
-namespace {
-
-bool savePropsFile(const std::filesystem::path& userFolder, const std::string& name, const std::function<bool(std::string&)>& edit) {
-    const std::filesystem::path folder = userFolder / "Config";
-    const std::filesystem::path file = folder / name;
-    std::error_code error;
-    std::string text;
-    if (std::filesystem::exists(file, error)) {
-        const std::uintmax_t size = std::filesystem::file_size(file, error);
-        if (error || size > kMaxBytes) {
-            diag::warnOnce("user options: userProps.xml can't be read, so the options are not saved");
-            return false;
-        }
-        std::ifstream in(file, std::ios::binary);
-        text.resize(static_cast<std::size_t>(size));
-        if (!in.read(text.data(), static_cast<std::streamsize>(text.size()))) {
-            return false;
-        }
-    } else {
-        // A user folder the game hasn't started with yet gets the file's frame as the game writes it.
-        std::filesystem::create_directories(folder, error);
-        text = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<cGZPropertySetString>\r\n</cGZPropertySetString>\r\n";
-    }
-    if (!edit(text)) {
-        diag::warnOnce("user options: userProps.xml has no settings list, so the options are not saved");
-        return false;
-    }
-    const std::filesystem::path written = folder / (name + ".neots2-new");
-    {
-        std::ofstream out(written, std::ios::binary | std::ios::trunc);
-        if (!out.write(text.data(), static_cast<std::streamsize>(text.size())) || !out.flush()) {
-            return false;
-        }
-    }
-    std::filesystem::rename(written, file, error);
-    if (error) {
-        std::filesystem::remove(written, error);
-        diag::warnOnce("user options: userProps.xml can't be replaced, so the options are not saved");
-        return false;
-    }
-    return true;
-}
-
-} // namespace
-
-namespace {
-
-bool setAll(std::string& text, const std::map<std::string, std::pair<std::string, bool>>& settings) {
-    for (const auto& [key, setting] : settings) {
-        if (!setUserProp(text, key, setting.first, setting.second)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-} // namespace
-
-bool saveUserProps(const std::filesystem::path& userFolder, const std::map<std::string, std::pair<std::string, bool>>& settings) {
-    return savePropsFile(userFolder, "userProps.xml", [&](std::string& text) { return setAll(text, settings); });
-}
-
-bool saveUserString(const std::filesystem::path& userFolder, std::string_view key, std::string_view value) {
-    return savePropsFile(userFolder, "userProps.xml", [&](std::string& text) { return setUserString(text, key, value); });
 }
 
 namespace {
@@ -388,79 +247,6 @@ bool forgetVisitedNeighborhoods(const std::filesystem::path& userFolder, const s
     });
 }
 
-bool saveNeoProps(const std::filesystem::path& userFolder, const std::map<std::string, std::pair<std::string, bool>>& settings) {
-    return savePropsFile(userFolder, "neots2Props.xml", [&](std::string& text) { return setAll(text, settings); });
-}
-
-std::optional<bool> UserProps::flag(std::string_view key) const {
-    const auto it = values.find(std::string(key));
-    if (it == values.end()) {
-        return std::nullopt;
-    }
-    if (it->second == "true") {
-        return true;
-    }
-    if (it->second == "false") {
-        return false;
-    }
-    return std::nullopt;
-}
-
-UserProps parseUserProps(std::string_view xml) {
-    // Each setting is one element, <AnyBoolean key="name" type="0x...">value</AnyBoolean>. Lists
-    // hold <Element> children instead of a value and are skipped.
-    constexpr std::string_view kKey = " key=\"";
-    UserProps props;
-    std::size_t at = 0;
-    while (props.values.size() < kMaxSettings) {
-        const std::size_t open = xml.find("<Any", at);
-        if (open == std::string_view::npos) {
-            break;
-        }
-        const std::size_t end = xml.find('>', open);
-        if (end == std::string_view::npos) {
-            break;
-        }
-        at = end + 1;
-        const std::string_view tag = xml.substr(open, end - open);
-        const std::size_t keyAt = tag.find(kKey);
-        if (keyAt == std::string_view::npos || tag.back() == '/') {
-            continue;
-        }
-        const std::size_t keyStart = keyAt + kKey.size();
-        const std::size_t keyEnd = tag.find('"', keyStart);
-        const std::size_t close = xml.find('<', at);
-        if (keyEnd == std::string_view::npos || close == std::string_view::npos || xml.substr(close, 2) != "</") {
-            continue;
-        }
-        const std::string_view key = tag.substr(keyStart, keyEnd - keyStart);
-        const std::string_view value = xml.substr(at, close - at);
-        if (!key.empty() && key.size() <= kMaxText && value.size() <= kMaxText) {
-            props.values.insert_or_assign(std::string(key), std::string(value));
-        }
-        at = close;
-    }
-    return props;
-}
-
-UserProps readPropsFile(const std::filesystem::path& file) {
-    std::error_code error;
-    const std::uintmax_t size = std::filesystem::file_size(file, error);
-    if (error) {
-        return {};
-    }
-    if (size > kMaxBytes) {
-        diag::warnOnce("user options: " + file.filename().string() + " is larger than 1 MB and is left out");
-        return {};
-    }
-    std::ifstream in(file, std::ios::binary);
-    std::string text(static_cast<std::size_t>(size), '\0');
-    if (!in.read(text.data(), static_cast<std::streamsize>(text.size()))) {
-        return {};
-    }
-    return parseUserProps(text);
-}
-
 PagodaTuning pagodaTuning(const UserProps& props) {
     auto number = [&](const char* key) -> std::optional<float> {
         const auto it = props.values.find(key);
@@ -493,12 +279,6 @@ float tvVolume(const std::filesystem::path& install) {
     const auto value = it != props.values.end() ? parseFloat(it->second) : std::nullopt;
     return value && std::isfinite(*value) ? std::clamp(*value, 0.0f, 1.0f) : 1.0f;
 }
-
-UserProps readNeoProps(const std::filesystem::path& userFolder) {
-    return readPropsFile(userFolder / "Config" / "neots2Props.xml");
-}
-
-UserProps readUserProps(const std::filesystem::path& userFolder) { return readPropsFile(userFolder / "Config" / "userProps.xml"); }
 
 namespace {
 

@@ -54,6 +54,7 @@
 #include "content/snapshot_files.hpp"
 #include "content/story_album.hpp"
 #include "content/user_props.hpp"
+#include "settings/screen_choice.hpp"
 #include "content/wants.hpp"
 #include "content/ui_queue.hpp"
 #include "formats/dbpf_writer.hpp"
@@ -2887,6 +2888,41 @@ void neoTs2SettingsKeepToTheirOwnFile() {
     std::filesystem::remove_all(folder, error);
 }
 
+void launcherAndGameShareTheScreenChoice() {
+    using namespace ts2::settings;
+    std::error_code error;
+    const auto folder = std::filesystem::temp_directory_path(error) / "neots2-screen-choice-test";
+    std::filesystem::remove_all(folder, error);
+    CHECK(readScreenChoice(folder) == ScreenChoice{});
+    CHECK(ts2::content::saveUserProps(folder, {{"edgeScrolling", {"false", true}}}));
+    CHECK(saveScreenSize(folder, 1920, 1080) && saveFullscreen(folder, true));
+    CHECK((readScreenChoice(folder) == ScreenChoice{1920, 1080, true}));
+    const auto props = ts2::content::readUserProps(folder);
+    CHECK(props.flag("edgeScrolling") == false && props.values.at("activeDeviceDisplayMode") == "1920x1080x32x0");
+    const auto fileText = [&] {
+        std::ifstream in(folder / "Config" / "userProps.xml", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const std::string asText = "  <AnyString key=\"activeDeviceDisplayMode\" type=\"0x0b8bea18\">1920x1080x32x0</AnyString>\r\n";
+    CHECK(fileText().find(asText) != std::string::npos);
+    std::string numbered = "<a>\r\n  <AnyUint32 key=\"activeDeviceDisplayMode\" type=\"0xeb61e4f7\">1x1</AnyUint32>\r\n"
+                           "  <AnyBoolean key=\"other\" type=\"0xcba908e1\">true</AnyBoolean>\r\n</cGZPropertySetString>\r\n";
+    CHECK(setUserString(numbered, "activeDeviceDisplayMode", "1920x1080x32x0"));
+    CHECK(numbered == "<a>\r\n  <AnyBoolean key=\"other\" type=\"0xcba908e1\">true</AnyBoolean>\r\n" + asText + "</cGZPropertySetString>\r\n");
+    const WindowRoom room{2556, 1321, 2560, 1440};
+    using Sizes = std::vector<std::array<int, 2>>;
+    CHECK((screenSizeRows({{1920, 1440}, {1600, 900}, {640, 480}, {1600, 900}, {2560, 1440}}, room) == Sizes{{1600, 900}, {2560, 1440}}));
+    CHECK((screenSizeRows({{1920, 1440}, {1600, 900}}, {}) == Sizes{{1600, 900}, {1920, 1440}}));
+    CHECK(saveScreenSize(folder, 1600, 900) && saveFullscreen(folder, false));
+    CHECK((readScreenChoice(folder) == ScreenChoice{1600, 900, false}));
+    for (const char* broken : {"640x480x32x0", "1920", "1920x", "x1080", "99999999999x1080"}) {
+        CHECK(ts2::content::saveUserProps(folder, {{"activeDeviceDisplayMode", {broken, false}}}));
+        CHECK(readScreenChoice(folder).width == 0);
+    }
+    CHECK(offersScreenSize(800, 600) && offersScreenSize(3840, 2160) && !offersScreenSize(1080, 1920) && !offersScreenSize(640, 480));
+    std::filesystem::remove_all(folder, error);
+}
+
 void graphicsOptionButtonsPickTheGamesSettings() {
     using ts2::content::buttonForSetting;
     using ts2::content::GraphicsGroup;
@@ -5501,6 +5537,7 @@ std::vector<Test> contentTests() {
         {"deleted neighborhoods go with their places", deletedNeighborhoodsGoWithTheirPlaces},
         {"Animate Sim uses its age's list", animateSimUsesItsAgesList},
         {"option captions are read as the game reads them", optionCaptionsAreReadAsTheGameReadsThem},
+        {"the launcher and the game share the screen choice", launcherAndGameShareTheScreenChoice},
         {"graphics option buttons pick the game settings", graphicsOptionButtonsPickTheGamesSettings},
         {"NeoTS2 settings keep to their own file", neoTs2SettingsKeepToTheirOwnFile},
         {"user options are saved keeping the rest of the file", userOptionsAreSavedKeepingTheRestOfTheFile},

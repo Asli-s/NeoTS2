@@ -4,6 +4,7 @@
 #include "launcher/release_check.hpp"
 #include "paths/game_folders.hpp"
 #include "settings/launcher_settings.hpp"
+#include "settings/screen_choice.hpp"
 
 #include <array>
 #include <cstdint>
@@ -60,6 +61,12 @@ struct LauncherState {
     std::array<char, 200> contact{};        // and how they can be reached
     std::string newFolderProblem;           // why the last one couldn't be made
     PickedFolder picked;
+    std::filesystem::path screenOf;
+    double screenReadAt = 0;
+    settings::ScreenChoice screen;
+    std::uint32_t screenSizesOf = 0;
+    settings::WindowRoom room;
+    std::vector<std::array<int, 2>> screenModes;
     // What each save folder will get on the next start, worked out again after a game ends or another
     // install is chosen.
     std::map<std::filesystem::path, std::string> folderNotes;

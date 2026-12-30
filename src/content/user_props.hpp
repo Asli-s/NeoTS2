@@ -1,5 +1,7 @@
 #pragma once
 
+#include "settings/props_file.hpp"
+
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -10,22 +12,16 @@
 
 namespace ts2::content {
 
-// The game's options as it saves them in the user folder's Config/userProps.xml: each setting's key
-// and its text, such as rotateCameraSims1Mode (the Camera Rotation option) and "true".
-struct UserProps {
-    std::map<std::string, std::string> values;
-
-    // A true or false setting, nothing when it is missing or holds something else.
-    [[nodiscard]] std::optional<bool> flag(std::string_view key) const;
-};
-
-// Reads the settings from the file's text. Only single-value settings are kept (not lists such as
-// the visited neighborhoods), and a broken file gives what was read before the break.
-UserProps parseUserProps(std::string_view xml);
-
-// Reads a file of settings laid out as userProps.xml is, such as the install's globalProps.xml.
-// Empty when there is none or it can't be read.
-UserProps readPropsFile(const std::filesystem::path& file);
+using settings::parseUserProps;
+using settings::readNeoProps;
+using settings::readPropsFile;
+using settings::readUserProps;
+using settings::saveNeoProps;
+using settings::saveUserProps;
+using settings::saveUserString;
+using settings::setUserProp;
+using settings::setUserString;
+using settings::UserProps;
 
 // The install's globalProps.xml settings that shape pagoda roofs. A setting the file doesn't hold
 // keeps the game's own fallback, which differs between the roof's layout and its heights.
@@ -52,9 +48,6 @@ PagodaTuning pagodaTuning(const UserProps& props);
 // How loud TVs play their movies, from 0 to 1: tvVolume in the newest globalProps.xml, 1 without it.
 float tvVolume(const std::filesystem::path& install);
 
-// Reads the user folder's Config/userProps.xml. Empty when there is none or it can't be read.
-UserProps readUserProps(const std::filesystem::path& userFolder);
-
 // One settings group of the game's options panels. The group window's caption names it as
 // "<kind>:<setting>:<bool or int>:<value of button 1>:<value of button 2>...", such as
 // "radio:edgeScrolling:bool:0:1". The buttons inside the group have ids 1, 2 and so on.
@@ -79,22 +72,6 @@ struct OptionControl {
 // isn't letters and digits.
 std::optional<OptionControl> parseOptionCaption(std::string_view caption);
 
-// Sets a setting in userProps.xml's text: its value when the setting is there, otherwise a new
-// element before the file's closing tag. False when the text has no closing tag, or the key or
-// value holds anything but letters and digits.
-bool setUserProp(std::string& xml, std::string_view key, std::string_view value, bool isBool);
-
-// The same for a text setting, such as SoundOutputMode: letters, digits and dots, written as the game
-// writes its text settings (an AnyString element).
-bool setUserString(std::string& xml, std::string_view key, std::string_view value);
-
-// Saves settings to the user folder's Config/userProps.xml, keeping the rest of the file as it is.
-// The new file replaces the old one only once it is fully written. False when it can't be saved.
-bool saveUserProps(const std::filesystem::path& userFolder, const std::map<std::string, std::pair<std::string, bool>>& settings);
-
-// Saves one text setting the same way.
-bool saveUserString(const std::filesystem::path& userFolder, std::string_view key, std::string_view value);
-
 // The names in a list setting of userProps.xml's text (an AnyStringSet), such as visitedNeighborhoods,
 // the neighborhoods whose story album has opened. Empty when the file has no such list.
 std::vector<std::string> stringSet(std::string_view xml, std::string_view key);
@@ -109,11 +86,6 @@ bool saveToUserStringSet(const std::filesystem::path& userFolder, std::string_vi
 // Takes neighborhood packages, by name without their ending, out of every list of visited neighborhoods:
 // the one for the story album and those for each pack's offer to add a place. False when it can't be saved.
 bool forgetVisitedNeighborhoods(const std::filesystem::path& userFolder, const std::vector<std::string>& names);
-
-// NeoTS2's own settings, which the game has none of: Config/neots2Props.xml in the user folder, kept
-// the way userProps.xml is. Separate so the game's file holds only what the game knows.
-UserProps readNeoProps(const std::filesystem::path& userFolder);
-bool saveNeoProps(const std::filesystem::path& userFolder, const std::map<std::string, std::pair<std::string, bool>>& settings);
 
 // The settings Graphics Rules.sgr's option `option` gives for its setting number `setting`: each
 // property its "setting" block sets (such as lotSkirtSizeIncrease from setting 0 of
