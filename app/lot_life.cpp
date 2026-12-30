@@ -976,6 +976,8 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
     shadeChanged(scene);
     shadeHeld(scene);
     layObjectShadows(scene);
+    fadedNearCamera_.clear();
+    fadeSims(scene);
     shapeColors(scene);
     leaveOutOfReflections(scene);
     placeHandMarker(scene);

@@ -1190,6 +1190,8 @@ public:
     bool registerBreed(std::int16_t pet, const std::string& name, const std::string& creator);
     // Whether this human was made in play and has no character file until the save.
     bool isMadeHuman(std::int16_t neighbor) const;
+    // Whether this Sim's look is in the game's object files, as the genie's and the Grim Reaper's.
+    bool looksFromObject(const ts2::sim::SimObject& sim) const;
     // A copy of neighbor `neighbor` in its everyday outfit, built from its character file at `place`
     // out of the lot's actors, for the family picture or a portrait. It needs no Sim on the lot.
     // Nullopt when it can't be built. Take it out again with removePictureSim.
@@ -1250,6 +1252,7 @@ private:
     void shadeHeld(ts2::scene::Scene& scene);
     void shapeColors(ts2::scene::Scene& scene);
     float simNearFade(const ts2::scene::Scene& scene, std::int16_t sim) const;
+    bool goneBeforeCamera(const ts2::scene::Scene& scene, const ts2::sim::SimObject& sim) const;
     void fadeSims(ts2::scene::Scene& scene);
     // The alpha the camera's nearness gives an object, 1 when it doesn't fade.
     float nearFade(const ts2::scene::Scene& scene, const ts2::scene::PlacedObject& placed, const ts2::sim::SimObject& object) const;

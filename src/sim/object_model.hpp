@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -25,6 +26,11 @@ class World;
 // Hidden Flags. Emitters and thought balloons set it as they start, which is why their placeholder
 // models never show. A script shows the model again by clearing it.
 [[nodiscard]] bool modelHidden(const SimObject& object);
+
+// The low byte of the lower of object data 0x39 and 0x48.
+[[nodiscard]] std::uint8_t modelAlpha(const SimObject& object);
+// Alpha 0 hides the whole model in any draw style, as the Hidden Flags do.
+[[nodiscard]] bool fadedOut(const SimObject& object);
 
 // Whether scripts have hidden the effects an object plays: bit 0x04 or 0x20 of the same flags, so an
 // emitter's bit 0x01 hides only its model. They play on unseen.

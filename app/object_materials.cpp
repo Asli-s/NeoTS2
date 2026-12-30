@@ -468,6 +468,8 @@ void ObjectMaterials::dressJobs() {
             std::optional<ts2::scene::Assets::CharacterInUse> inUse;
             if (!job.characterFile.empty()) {
                 inUse.emplace(assets_, job.characterFile);
+            } else if (job.characterGroup) {
+                inUse.emplace(assets_, *job.characterGroup);
             }
             out.look = job.look();
             if (!out.look.parts.empty()) {

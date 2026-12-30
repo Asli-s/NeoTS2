@@ -81,13 +81,14 @@ public:
     // renderer must have every changed instance first, and then frees what is returned.
     std::optional<Freed> freeUnusedPictures(ts2::scene::Scene& scene) { return freeUnused(pictures_, scene); }
     std::optional<Freed> freeUnusedOutfits(ts2::scene::Scene& scene);
-    // A Sim's new outfit to make on the worker: `look` is made there and the Sim built in it at `at`
-    // on `level`. `id` tells it from the Sim's other outfits asked for. `characterFile` holds its head
-    // and face, so it stays in use until the Sim is built. Empty for a Sim without one.
+    // A Sim's new outfit to make on the worker. `id` tells it from the Sim's other outfits asked for.
+    // `characterFile` stays in use until the Sim is built. Empty for a Sim without one, whose parts are in
+    // the object group `characterGroup`.
     struct OutfitJob {
         std::int16_t sim = 0;
         std::uint64_t id = 0;
         std::filesystem::path characterFile;
+        std::optional<std::uint32_t> characterGroup;
         std::function<ts2::scene::SimLook()> look;
         std::string name;
         ts2::scene::Transform at;

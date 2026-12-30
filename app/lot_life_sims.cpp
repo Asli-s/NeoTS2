@@ -647,7 +647,8 @@ std::optional<ts2::sim::World::BuiltOutfit> LotLife::buildOutfit(const ts2::sim:
     const auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
     const auto made = !file ? madeLooks_.find(neighbor) : madeLooks_.end();
     const bool isMade = made != madeLooks_.end();
-    if (!file && !isMade) {
+    const bool fromObject = !file && !isMade && looksFromObject(sim);
+    if (!file && !isMade && !fromObject) {
         return std::nullopt;
     }
     try {
@@ -655,9 +656,16 @@ std::optional<ts2::sim::World::BuiltOutfit> LotLife::buildOutfit(const ts2::sim:
         if (isMade && (working == outfitData_.end() || request.renew)) {
             working = outfitData_.insert_or_assign(neighbor, ts2::scene::workingCopy(made->second.data)).first;
         } else if (working == outfitData_.end() || request.renew) {
-            const ts2::scene::Assets::CharacterInUse inUse(assets_, *file);
+            std::optional<ts2::scene::Assets::CharacterInUse> inUse;
+            if (fromObject) {
+                inUse.emplace(assets_, sim.group);
+            } else {
+                inUse.emplace(assets_, *file);
+            }
             const auto aged = agedData_.find(neighbor);
-            auto own = aged != agedData_.end() ? std::optional(aged->second) : ts2::scene::characterAgeData(assets_, *file);
+            auto own = aged != agedData_.end() ? std::optional(aged->second)
+                       : fromObject            ? ts2::scene::characterGroupAgeData(assets_, sim.group)
+                                               : ts2::scene::characterAgeData(assets_, *file);
             if (!own) {
                 return std::nullopt;
             }
@@ -949,8 +957,8 @@ std::optional<std::int16_t> LotLife::takeStalePortrait() {
 
 // A Sim that Change Outfit dressed wears the new outfit once it is made. Only its parts change: its
 // rig, clips and place stay, as the game keeps the skeleton and the animations playing. The outfit
-// comes from the Sim's working copy of its age data, else its character file, so a Sim without one
-// keeps what it wears.
+// comes from the Sim's working copy of its age data, else its character file or, for a Sim whose
+// look is in the game's object files, its object's age data. A Sim with none keeps what it wears.
 // The outfit is made on the outfit worker, so the game's thread never waits for its textures and
 // models. The Sim wears what it had until then, a few frames. A newer outfit for the same Sim
 // replaces one not worn yet.
@@ -972,7 +980,8 @@ void LotLife::wearChangedOutfits(ts2::scene::Scene& scene) {
             dressMadeSim(scene, actor, *sim);
             continue;
         }
-        if (!file || !actor.rig) {
+        const bool fromObject = !file && looksFromObject(*sim);
+        if ((!file && !fromObject) || !actor.rig) {
             ts2::diag::warnOnce("Change Outfit: a Sim without a character file keeps what it wears");
             continue;
         }
@@ -993,8 +1002,20 @@ void LotLife::wearChangedOutfits(ts2::scene::Scene& scene) {
         if (const auto picked = pickedFaces_.find(neighbor); picked != pickedFaces_.end()) {
             face = picked->second;
         }
-        job.characterFile = *file;
-        job.look = [&assets = assets_, file = *file, category, data = std::move(data), face = std::move(face), catalog = outfitCatalog_] {
+        if (file) {
+            job.characterFile = *file;
+        } else {
+            job.characterGroup = sim->group;
+            if (!data) {
+                const ts2::scene::Assets::CharacterInUse inUse(assets_, sim->group);
+                data = ts2::scene::characterGroupAgeData(assets_, sim->group);
+            }
+            if (!data) {
+                latestOutfit_.erase(sim->id);
+                continue;
+            }
+        }
+        job.look = [&assets = assets_, file = job.characterFile, category, data = std::move(data), face = std::move(face), catalog = outfitCatalog_] {
             ts2::scene::SimLook look = data ? ts2::scene::simLook(assets, *data, category) : ts2::scene::simLook(assets, file, category);
             if (face) {
                 wearFaceOn(assets, catalog.get(), look, *face);
@@ -2932,6 +2953,14 @@ std::optional<ts2::scene::Actor> LotLife::addEverydaySim(ts2::scene::Scene& scen
 bool LotLife::isMadeHuman(std::int16_t neighbor) const {
     const auto* saved = neighbor != 0 ? sim_->world().neighbor(neighbor) : nullptr;
     return saved != nullptr && saved->madeAs && !ts2::sim::isPet(*saved) && !sim_->characterFile(neighbor);
+}
+
+bool LotLife::looksFromObject(const ts2::sim::SimObject& sim) const {
+    constexpr std::int16_t kBabyLifeStage = 1;
+    const std::int16_t neighbor = sim_->world().neighborIdOf(sim);
+    const auto* saved = neighbor != 0 ? sim_->world().neighbor(neighbor) : nullptr;
+    return saved != nullptr && !saved->madeAs && !ts2::sim::isPet(*saved) && !lookFile(neighbor) && sim.group != 0 &&
+           sim.personData[ts2::sim::kLifeStagePersonData] != kBabyLifeStage;
 }
 
 std::optional<ts2::scene::Actor> LotLife::addFamilyPictureSim(ts2::scene::Scene& scene, std::int16_t neighbor, const ts2::scene::Transform& place) {

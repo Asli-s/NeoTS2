@@ -47,6 +47,13 @@ bool modelHidden(const SimObject& object) {
     return (object.data[kHiddenFlags] & kHidesModel) != 0;
 }
 
+std::uint8_t modelAlpha(const SimObject& object) {
+    constexpr std::size_t kOtherAlpha = 0x39, kAlpha = 0x48;
+    return static_cast<std::uint8_t>(std::min(object.data[kOtherAlpha], object.data[kAlpha]));
+}
+
+bool fadedOut(const SimObject& object) { return modelAlpha(object) == 0; }
+
 bool hiddenUnderCover(const World& world, const SimObject& object, int viewed) {
     constexpr std::size_t kCategoryField = 0x3B, kFloorStandInField = 0x62;
     constexpr std::int16_t kColumns = 8, kStandsIn = 0x03;

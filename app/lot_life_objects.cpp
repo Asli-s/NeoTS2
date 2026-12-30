@@ -1068,42 +1068,66 @@ float LotLife::simNearFade(const ts2::scene::Scene& scene, std::int16_t sim) con
     return box ? ts2::scene::objectfade::alphaBefore(*objectFade_, *objectFade_->subject, origin, *box) : 1;
 }
 
-// Sims the cutscene's camera looks past go whole, in the shape colour fading objects have. One goes
-// when an object there would be down to three quarters, and is back once nothing fades it at all.
-void LotLife::fadeSims(ts2::scene::Scene& scene) {
+bool LotLife::goneBeforeCamera(const ts2::scene::Scene& scene, const ts2::sim::SimObject& sim) const {
+    if (fadePose_ == nullptr) {
+        return goneSims_.contains(sim.id);
+    }
+    float alpha = simNearFade(scene, sim.id);
+    const auto seat = std::find_if(scene.placedObjects.begin(), scene.placedObjects.end(), [&](const auto& p) {
+        return sim.data[kContainerField] > 0 && p.object == static_cast<std::uint32_t>(sim.data[kContainerField]);
+    });
+    const auto* seatObject = seat != scene.placedObjects.end() && seat->instance < scene.instances.size() ? sim_->world().find(sim.data[kContainerField]) : nullptr;
+    if (seatObject != nullptr) {
+        alpha = std::min(alpha, nearFade(scene, *seat, *seatObject));
+    }
+    constexpr float kGoes = 0.75f;
+    return alpha <= kGoes || (alpha < 1 && goneSims_.contains(sim.id));
+}
+
+// Object data 0x47, the draw style: 3 adds the shape colour to what is behind, 4 blends it over.
+constexpr std::size_t kDrawStyleField = 0x47;
+constexpr std::int16_t kGhostStyle = 3, kFadingStyle = 4;
+
+static std::array<float, 4> shapeColorOf(const ts2::sim::SimObject& object, float alpha) {
     constexpr std::size_t kRedField = 0x49, kGreenField = 0x4A, kBlueField = 0x4B;
-    const auto byte = [](std::int16_t value) { return static_cast<float>(static_cast<std::uint8_t>(value)) / 255.0f; };
+    const auto share = [&](std::size_t field) { return static_cast<float>(static_cast<std::uint8_t>(object.data[field])) / 255.0f; };
+    return {share(kRedField), share(kGreenField), share(kBlueField), alpha};
+}
+
+// A Sim the cutscene's camera looks past goes whole when an object there would be down to three quarters, and
+// is back once nothing fades it at all.
+void LotLife::fadeSims(ts2::scene::Scene& scene) {
     const auto& cutscene = sim_->world().cutscene();
     const bool fading = cutscene && objectFade_ && objectFade_->subject;
-    if (!fading && fadedSims_.empty()) {
-        goneSims_.clear();
-        return;
-    }
     std::set<std::size_t> faded;
     std::set<std::int16_t> goneNow;
     for (const auto& actor : scene.actors) {
-        const auto* sim = fading && actor.object != 0 && actor.object <= static_cast<std::uint32_t>(INT16_MAX) ? sim_->world().find(static_cast<std::int16_t>(actor.object)) : nullptr;
-        if (sim == nullptr || cutscene->has(sim->id)) {
+        const auto* sim = actor.object != 0 && actor.object <= static_cast<std::uint32_t>(INT16_MAX) ? sim_->world().find(static_cast<std::int16_t>(actor.object)) : nullptr;
+        if (sim == nullptr || sim->removed) {
             continue;
         }
-        float alpha = simNearFade(scene, sim->id);
-        const auto seat = std::find_if(scene.placedObjects.begin(), scene.placedObjects.end(), [&](const auto& p) {
-            return sim->data[kContainerField] > 0 && p.object == static_cast<std::uint32_t>(sim->data[kContainerField]);
-        });
-        const auto* seatObject = seat != scene.placedObjects.end() && seat->instance < scene.instances.size() ? sim_->world().find(sim->data[kContainerField]) : nullptr;
-        if (seatObject != nullptr) {
-            alpha = std::min(alpha, nearFade(scene, *seat, *seatObject));
-        }
-        constexpr float kGoes = 0.75f;
-        const bool gone = alpha <= kGoes || (alpha < 1 && goneSims_.contains(sim->id));
+        const bool gone = fading && !cutscene->has(sim->id) && goneBeforeCamera(scene, *sim);
         if (gone) {
             goneNow.insert(sim->id);
         }
+        const std::uint8_t alpha = gone ? std::uint8_t{0} : ts2::sim::modelAlpha(*sim);
+        const bool ghost = sim->data[kDrawStyleField] == kGhostStyle;
+        if (alpha != 0 && !ghost && sim->data[kDrawStyleField] != kFadingStyle) {
+            continue;
+        }
+        const auto color = shapeColorOf(*sim, static_cast<float>(alpha) / 255.0f);
         for (const auto& part : actor.skinned) {
-            if (gone && part.instance < scene.instances.size()) {
-                scene.instances[part.instance].shapeColor = std::array<float, 4>{byte(sim->data[kRedField]), byte(sim->data[kGreenField]), byte(sim->data[kBlueField]),
-                                                                                  0.0f};
-                faded.insert(part.instance);
+            if (part.instance >= scene.instances.size()) {
+                continue;
+            }
+            faded.insert(part.instance);
+            if (gone) {
+                fadedNearCamera_.push_back(part.instance);
+            }
+            auto& instance = scene.instances[part.instance];
+            if (instance.shapeColor != color || instance.shapeAdds != ghost) {
+                instance.shapeColor = color;
+                instance.shapeAdds = ghost;
                 shapeColored_.push_back(part.instance);
             }
         }
@@ -1121,25 +1145,17 @@ void LotLife::fadeSims(ts2::scene::Scene& scene) {
 void LotLife::fadeObjects(ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose, const std::optional<ts2::scene::objectfade::View>& view) {
     objectFade_ = view;
     fadePose_ = &pose;
+    fadedNearCamera_.clear();
     fadeSims(scene);
     shapeColors(scene);
-    fadedNearCamera_.insert(fadedNearCamera_.end(), fadedSims_.begin(), fadedSims_.end());
     fadePose_ = nullptr;
 }
 
-// The game's shape colour on an object in its fading draw style (object data 0x47, the draw style, at
-// 4, as a car leaving the lot is): red, green and blue from object data 0x49, 0x4A and 0x4B, alpha
-// the lower of data 0x39 and 0x48, each the low byte in 255ths. An object fading near the camera is in
-// that style too, with the fade over its alpha. The object Buy mode's hand holds over
-// a spot where it can't stand takes the hand's draw style instead: the shape colour (1, 0.1, 0.1) at
-// 0.9 with white ambient. The object a Buy tool would take is drawn the same way in grey (0.5, 0.5,
-// 0.5) at 0.9. A rug in its own colour (the dance floor) always takes it, solid.
+// The shape colour is object data 0x49, 0x4A and 0x4B with the lower of 0x39 and 0x48 as alpha, each the low
+// byte in 255ths. Alpha 0 hides an object in any draw style. What Buy mode's hand can't put down is (1, 0.1,
+// 0.1) at 0.9 with white ambient, and what a Buy tool would take is grey (0.5, 0.5, 0.5) at 0.9. A rug in its
+// own colour (the dance floor) always takes it, solid.
 void LotLife::shapeColors(ts2::scene::Scene& scene) {
-    constexpr std::size_t kDrawStyleField = 0x47, kAlphaField = 0x48, kRedField = 0x49, kGreenField = 0x4A, kBlueField = 0x4B,
-                          kOtherAlphaField = 0x39;
-    constexpr std::int16_t kFadingStyle = 4;
-    const auto byte = [](std::int16_t value) { return static_cast<float>(static_cast<std::uint8_t>(value)) / 255.0f; };
-    fadedNearCamera_.clear();
     for (const auto& placed : scene.placedObjects) {
         if (placed.object > static_cast<std::uint32_t>(INT16_MAX) || placed.instance >= scene.instances.size()) {
             continue;
