@@ -104,6 +104,7 @@ for the game's file formats, verify anything important against the game.
   OS X PowerPC port
 - [VHSMODDING](https://github.com/VHSMODDING): native macOS build for Apple Silicon
 - [alexjyong](https://github.com/alexjyong): sound playback, Sim voices and the Audio Options panel
+- [Renkoto](https://github.com/Renkoto): FreeBSD support and release build
 - Libraries: [SDL 3](https://www.libsdl.org/), [FreeType](https://freetype.org/),
   [stb_image and stb_dxt](https://github.com/nothings/stb), [Lua](https://www.lua.org/) 5.0.3,
   [Speex](https://www.speex.org/), [Dear ImGui](https://github.com/ocornut/imgui) (MIT) and the
