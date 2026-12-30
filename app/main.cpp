@@ -570,7 +570,13 @@ int main(int argc, char** argv) {
                 ts2::diag::error("The new save folder wasn't filled: " + fill.problem);
                 if (menu.shot.empty()) {
                     const std::string message = "This save folder has no neighborhoods yet, and NeoTS2 couldn't add them: " + fill.problem;
-                    app::showMessage(app::MessageKind::Warning, message);
+                    app::showMessage(fill.damaged ? app::MessageKind::Error : app::MessageKind::Warning, message);
+                }
+                // Going on would save settings into the folder, which then no longer counts as new and
+                // isn't filled once the game is repaired.
+                if (fill.damaged) {
+                    ts2::platform::quit();
+                    return 1;
                 }
             }
             if (lock && menu.addNeighborhoods) {

@@ -30,9 +30,12 @@ InstallCheck checkInstall(const std::filesystem::path& root);
 // 32-bit versions, 1.2.3 and older, use Contents/Home.
 bool isMacAppGameFolder(const std::filesystem::path& folder);
 
-// The install's packages whose header is broken: too short, without the DBPF mark, of another
-// version, or with an index that reaches past the end of the file. A download cut short or never
-// finished leaves such files. Only each package's first 96 bytes are read.
+// Whether a package's header is broken: too short, without the DBPF mark, of another version, or
+// with an index that reaches past the end of the file. A download cut short or never finished leaves
+// such files. Only the package's first 96 bytes are read.
+bool damagedPackage(const std::filesystem::path& file);
+
+// The install's damaged packages.
 struct DamagedPackages {
     int count = 0;
     std::vector<std::filesystem::path> examples;  // the first few, for the player and the log

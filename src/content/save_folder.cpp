@@ -4,6 +4,7 @@
 #include "content/lot_import.hpp"
 #include "content/thumbnail_merge.hpp"
 #include "paths/any_case.hpp"
+#include "paths/game_folders.hpp"
 #include "paths/names.hpp"
 
 #include <algorithm>
@@ -115,6 +116,10 @@ struct Copier {
         const std::uintmax_t size = fs::file_size(from, error);
         if (error) {
             return fail("can't read " + paths::utf8Text(from));
+        }
+        if (paths::foldedName(from.extension()) == ".package" && paths::damagedPackage(from)) {
+            result.damaged = true;
+            return fail("the game's file " + paths::utf8Text(from) + " is damaged. Repair or reinstall the game, then start NeoTS2 again.");
         }
         if (++result.files > kMaxFiles || !count(size)) {
             return fail("the install's shipped content is larger than any real install");

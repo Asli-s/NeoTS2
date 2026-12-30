@@ -66,6 +66,12 @@ bool appleDouble(const fs::path& file) {
 
 } // namespace
 
+bool damagedPackage(const fs::path& file) {
+    std::error_code error;
+    const std::uintmax_t size = fs::file_size(file, error);
+    return error || (!packageHeaderWhole(file, size) && !appleDouble(file));
+}
+
 bool isMacAppGameFolder(const fs::path& folder) {
     std::error_code error;
     fs::path path = fs::absolute(folder, error).lexically_normal();
@@ -143,8 +149,7 @@ DamagedPackages findDamagedPackages(const fs::path& root) {
         if (!entry.is_regular_file(typeError) || !foldedName(entry.path().filename()).ends_with(".package")) {
             continue;
         }
-        const std::uintmax_t size = entry.file_size(typeError);
-        if (typeError || (!packageHeaderWhole(entry.path(), size) && !appleDouble(entry.path()))) {
+        if (damagedPackage(entry.path())) {
             ++damaged.count;
             if (damaged.examples.size() < kExamples) {
                 damaged.examples.push_back(entry.path());

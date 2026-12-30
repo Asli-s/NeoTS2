@@ -807,7 +807,7 @@ void Game::leaveLot() {
 void Game::startLotLife() {
     auto loaded = finished(lotSimBuilding_, "lot's simulation");
     if (loaded && !loaded->sim && options_.shot.empty()) {
-        app::crash::offerReport("This lot's Sims couldn't be loaded", "You can look around, but nothing on the lot will move.",
+        app::crash::offerReport("This lot's Sims couldn't be loaded", "You can look around, but nothing on the lot will move.\n\nThe problem: " + loaded->problem,
                                 "This lot's Sims couldn't be loaded: " + loaded->problem, ts2::diag::file().parent_path());
     }
     if (loaded && loaded->sim) {

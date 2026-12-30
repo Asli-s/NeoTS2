@@ -15,6 +15,7 @@ struct SaveFolderFill {
     // Why the folder wasn't filled when it needed to be, for the player. Empty when it was filled
     // or already had content.
     std::string problem;
+    bool damaged = false;  // the problem is a damaged package in the install
 };
 
 // Fills a new save folder as the game does on its first start: each pack's UserData folders copied
@@ -22,6 +23,7 @@ struct SaveFolderFill {
 // into the lot catalog. Only a missing or empty folder is filled, never an original game's
 // (paths::isOriginalGamesFolder) or one paths::saveFolderRefusal refuses, and links are never followed.
 // The copy is built beside the folder and moved in at once, so a fill that stops changes nothing.
+// A damaged package stops it, as repairing the game later wouldn't repair the copy.
 SaveFolderFill fillNewSaveFolder(const std::filesystem::path& installRoot, const paths::SaveFolderLock& lock);
 
 // Adds the install's shipped neighborhoods to a save folder that holds files but no neighborhoods

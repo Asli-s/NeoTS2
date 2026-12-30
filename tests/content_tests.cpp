@@ -1628,6 +1628,18 @@ std::string read(const fs::path& file) {
     return std::string(std::istreambuf_iterator<char>(in), {});
 }
 
+// A package with a whole header and no resources, then the text.
+void ship(const fs::path& file, const std::string& text) {
+    std::string header(96, '\0');
+    header.replace(0, 5, "DBPF\x01");
+    write(file, header + text);
+}
+
+std::string shipped(const fs::path& file) {
+    const std::string all = read(file);
+    return all.size() < 96 ? all : all.substr(96);
+}
+
 int count(const fs::path& folder) {
     std::error_code error;
     int n = 0;
@@ -1645,9 +1657,9 @@ fs::path makeInstall(const fs::path& root) {
         write(install / pack / "TSData/Res/UserData/Config/broadcast.ini", pack);
         write(install / pack / "TSData/Res/UserData/Storytelling/story.jpg", pack);
     }
-    write(install / "Double Deluxe/Base/TSData/Res/UserData/Neighborhoods/N001/N001_Neighborhood.package", "n1");
-    write(install / "Seasons/TSData/Res/UserData/Neighborhoods/G001/G001_Neighborhood.package", "g1");
-    write(install / "Backup/TSData/Res/UserData/Neighborhoods/X001/X001_Neighborhood.package", "x1");
+    ship(install / "Double Deluxe/Base/TSData/Res/UserData/Neighborhoods/N001/N001_Neighborhood.package", "n1");
+    ship(install / "Seasons/TSData/Res/UserData/Neighborhoods/G001/G001_Neighborhood.package", "g1");
+    ship(install / "Backup/TSData/Res/UserData/Neighborhoods/X001/X001_Neighborhood.package", "x1");
     write(install / "Seasons/TSData/Res/UserData/Accessory.cache", "acc");
     write(install / "Seasons/TSData/Res/UserData/properties.txt", "not copied");
     write(root / "outside/secret.txt", "secret");
@@ -1678,6 +1690,24 @@ ts2::content::SaveFolderFill fillFolder(const fs::path& install, const fs::path&
     return ts2::content::fillNewSaveFolder(install, lock);
 }
 
+void damagedGameFilesFillNoSaveFolder() {
+    const fs::path root = fs::temp_directory_path() / ("neots2-save-test-" + std::to_string(std::random_device{}()));
+    const fs::path install = makeInstall(root), saves = root / "saves";
+    const fs::path sim = install / "Seasons/TSData/Res/UserData/Neighborhoods/G001/Characters/G001_User00001.PACKAGE";
+    write(sim, std::string(4096, '\0'));
+    fs::create_directories(saves);
+    auto fill = fillFolder(install, saves);
+    CHECK(!fill.filled && fill.damaged && fill.problem.find("G001_User00001") != std::string::npos);
+    CHECK(count(saves) == 0 && !fs::exists(root / "saves.neots2-setup"));
+
+    ship(sim, "sim");
+    fill = fillFolder(install, saves);
+    CHECK(fill.filled && !fill.damaged && fill.problem.empty());
+    CHECK(shipped(saves / "Neighborhoods/G001/Characters/G001_User00001.PACKAGE") == "sim");
+    std::error_code error;
+    fs::remove_all(root, error);
+}
+
 } // namespace savefolder
 
 // An empty save folder gets every known pack's shipped folders, the newest pack's copy of a shared
@@ -1704,8 +1734,8 @@ void newSaveFolderIsFilledAsTheGame() {
         fs::permissions(file, fs::perms::owner_write, fs::perm_options::add);
     }
     CHECK(fill.filled && fill.problem.empty());
-    CHECK(read(saves / "Neighborhoods/N001/N001_Neighborhood.package") == "n1");
-    CHECK(read(saves / "Neighborhoods/G001/G001_Neighborhood.package") == "g1");
+    CHECK(shipped(saves / "Neighborhoods/N001/N001_Neighborhood.package") == "n1");
+    CHECK(shipped(saves / "Neighborhoods/G001/G001_Neighborhood.package") == "g1");
     CHECK(read(saves / "Config/broadcast.ini") == "Apartment Life");
     CHECK(read(saves / "Storytelling/story.jpg") == "Double Deluxe/Base");
     CHECK(read(saves / "Accessory.cache") == "acc");
@@ -1772,7 +1802,7 @@ void saveFoldersInUseAreLeftAlone() {
 
     // A folder players make in "EA Games" themselves is theirs, and filled as any other.
     CHECK(fillFolder(install, root / "EA Games" / "My Saves").filled);
-    CHECK(read(root / "EA Games" / "My Saves" / "Neighborhoods/N001/N001_Neighborhood.package") == "n1");
+    CHECK(shipped(root / "EA Games" / "My Saves" / "Neighborhoods/N001/N001_Neighborhood.package") == "n1");
 
     // Saves are kept apart from the install.
     fill = fillFolder(install, install / "saves");
@@ -1827,11 +1857,11 @@ void moddedInstallsAreCopiedAsTheyAre() {
     const fs::path install = makeInstall(root);
     std::error_code error;
     fs::remove_all(install / "Double Deluxe/Base/TSData/Res/UserData/Neighborhoods", error);
-    write(install / "Seasons/TSData/Res/UserData/Neighborhoods/G001/G001_Neighborhood.package", "my own");
+    ship(install / "Seasons/TSData/Res/UserData/Neighborhoods/G001/G001_Neighborhood.package", "my own");
     const fs::path saves = root / "saves";
     CHECK(fillFolder(install, saves).filled);
     CHECK(!fs::exists(saves / "Neighborhoods/N001"));
-    CHECK(read(saves / "Neighborhoods/G001/G001_Neighborhood.package") == "my own");
+    CHECK(shipped(saves / "Neighborhoods/G001/G001_Neighborhood.package") == "my own");
 
     for (const char* pack : {"Seasons", "Backup"}) {
         fs::remove_all(install / pack / "TSData/Res/UserData/Neighborhoods", error);
@@ -1925,8 +1955,8 @@ void lotCatalogIsImportedAsTheGame() {
     lot("Seasons", "cx_00000002.package", "seasons2");
     lot("Seasons", "cx_00000001.package", "seasons1");
     lot("Double Deluxe/Base", "cx_00000001.package", "base1");
-    write(install / "Seasons/TSData/Res/UserData/LotCatalog/cx_Character_cx_00000002_1234abcd.package", "sim");
-    write(install / "Seasons/TSData/Res/UserData/LotCatalog/cx_Character_cx_00000009_1234abcd.package", "no lot");
+    ship(install / "Seasons/TSData/Res/UserData/LotCatalog/cx_Character_cx_00000002_1234abcd.package", "sim");
+    ship(install / "Seasons/TSData/Res/UserData/LotCatalog/cx_Character_cx_00000009_1234abcd.package", "no lot");
     write(install / "Seasons/TSData/Res/UserData/LotCatalog/notes.txt", "not a lot");
     lot("Backup", "cx_00000001.package", "not a pack");
 
@@ -1946,7 +1976,7 @@ void lotCatalogIsImportedAsTheGame() {
     check("cx_00000001.package", "base1", 1);
     check("cx_00000002.package", "seasons1", 8);
     check("cx_00000003.package", "seasons2", 8);
-    CHECK(read(catalog / "cx_Character_cx_00000003_1234abcd.package") == "sim");
+    CHECK(shipped(catalog / "cx_Character_cx_00000003_1234abcd.package") == "sim");
 
     // A broken lot stops the fill, and the save folder stays as it was.
     write(install / "Seasons/TSData/Res/UserData/LotCatalog/cx_00000005.package", "not a package");
@@ -1974,8 +2004,8 @@ void neighborhoodsAreAddedOnlyWhenMissing() {
     write(missing / "Downloads/chair.package", "cc");
     CHECK(ts2::paths::lacksNeighborhoods(missing));
     CHECK(add(missing).filled);
-    CHECK(read(missing / "Neighborhoods/N001/N001_Neighborhood.package") == "n1");
-    CHECK(read(missing / "Neighborhoods/G001/G001_Neighborhood.package") == "g1");
+    CHECK(shipped(missing / "Neighborhoods/N001/N001_Neighborhood.package") == "n1");
+    CHECK(shipped(missing / "Neighborhoods/G001/G001_Neighborhood.package") == "g1");
     CHECK(!fs::exists(missing / "Neighborhoods/X001") && !fs::exists(missing / "Config"));
     CHECK(read(missing / "Downloads/chair.package") == "cc" && count(missing) == 7);
     CHECK(!fs::exists(root / "missing.neots2-neighborhoods") && !ts2::paths::lacksNeighborhoods(missing));
@@ -1983,7 +2013,7 @@ void neighborhoodsAreAddedOnlyWhenMissing() {
     const fs::path empty = root / "empty";
     write(empty / "Config/userProps.xml", "mine");
     fs::create_directories(empty / "Neighborhoods");
-    CHECK(add(empty).filled && read(empty / "Neighborhoods/N001/N001_Neighborhood.package") == "n1");
+    CHECK(add(empty).filled && shipped(empty / "Neighborhoods/N001/N001_Neighborhood.package") == "n1");
     CHECK(read(empty / "Config/userProps.xml") == "mine");
 
     const fs::path played = root / "played";
@@ -5700,6 +5730,7 @@ std::vector<Test> contentTests() {
         {"outside grid covers under floors and roofs", outsideGridCoversUnderFloorsAndRoofs},
         {"a deep pond reaches the storeys above it", aDeepPondReachesTheStoreysAboveIt},
         {"new save folder is filled as the game", newSaveFolderIsFilledAsTheGame},
+        {"damaged game files fill no save folder", savefolder::damagedGameFilesFillNoSaveFolder},
         {"save folders in use are left alone", saveFoldersInUseAreLeftAlone},
         {"stopped or broken fills leave the folder alone", stoppedOrBrokenFillsLeaveTheFolderAlone},
         {"modded installs are copied as they are", moddedInstallsAreCopiedAsTheyAre},

@@ -14,6 +14,7 @@
 #include "formats/srel.hpp"
 #include "formats/str.hpp"
 #include "formats/swaf.hpp"
+#include "paths/names.hpp"
 
 #include <exception>
 
@@ -22,6 +23,7 @@
 #include <cctype>
 #include <fstream>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 
@@ -228,7 +230,11 @@ std::uint32_t localGroupFor(const fs::path& package) {
 std::size_t addCharacters(ResourceIndex& index, const fs::path& neighborhood) {
     const auto files = characterFiles(neighborhood);
     for (const auto& file : files) {
-        index.addPackage(file, localGroupFor(file));
+        try {
+            index.addPackage(file, localGroupFor(file));
+        } catch (const std::exception& e) {
+            throw std::runtime_error("the Sim's file " + paths::utf8Text(file) + " can't be read (" + e.what() + ")");
+        }
     }
     return files.size();
 }
