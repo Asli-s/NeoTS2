@@ -4,6 +4,7 @@
 
 #include "content/added_packages.hpp"
 #include "content/script_includes.hpp"
+#include "content/custom_picture.hpp"
 #include "content/pencil_sketch.hpp"
 #include "content/awning_edit.hpp"
 #include "content/awnings.hpp"
@@ -3016,6 +3017,79 @@ void userOptionsAreSavedKeepingTheRestOfTheFile() {
     CHECK(!ts2::content::setUserString(xml, "SoundOutputMode", "<x>") && !ts2::content::setUserString(broken, "a", "b"));
 }
 
+void customPicturesFillCropOrFit() {
+    using namespace ts2::content;
+    using Place = std::array<std::uint32_t, 4>;
+    const auto to = [](std::uint32_t w, std::uint32_t h, PictureFormat format) { return placePicture(w, h, 340, 542, format).to; };
+    CHECK((to(156, 243, PictureFormat::Fill) == Place{0, 0, 340, 542}));
+    CHECK((to(156, 243, PictureFormat::Fit) == Place{92, 149, 156, 243} && to(156, 243, PictureFormat::Crop) == Place{92, 149, 156, 243}));
+    CHECK((to(800, 200, PictureFormat::Fit) == Place{0, 228, 340, 85} && to(200, 800, PictureFormat::Fit) == Place{102, 0, 135, 542}));
+    CHECK((to(1000, 800, PictureFormat::Fit) == Place{0, 135, 340, 272}));
+    const auto cut = placePicture(800, 200, 340, 542, PictureFormat::Crop);
+    CHECK((cut.from == Place{230, 0, 340, 200} && cut.to == Place{0, 171, 340, 200}));
+    const auto cover = placePicture(496, 746, 340, 542, PictureFormat::Crop);
+    CHECK((cover.from == Place{14, 0, 467, 746} && cover.to == Place{0, 0, 340, 542}));
+    ts2::tga::Pixels steps{1, 746, {}};
+    for (std::uint32_t y = 0; y < 746; ++y) {
+        steps.rgba.insert(steps.rgba.end(), {static_cast<std::uint8_t>(y), static_cast<std::uint8_t>(y >> 8), 0, 255});
+    }
+    const auto shrunk = pictureOnCanvas(steps, 1, 542, PictureFormat::Fill, 0);
+    const auto rowAt = [&](std::size_t y) { return shrunk.rgba[y * 4] | shrunk.rgba[y * 4 + 1] << 8; };
+    CHECK(rowAt(0) == 0 && rowAt(1) == 2 && rowAt(317) == 436 && rowAt(541) == 745);
+    const ts2::tga::Pixels dot{1, 1, {9, 8, 7, 255}};
+    const auto canvas = pictureOnCanvas(dot, 3, 1, PictureFormat::Fit, 0xFFF5DFD0);
+    CHECK((canvas.rgba == std::vector<std::uint8_t>{0xF5, 0xDF, 0xD0, 255, 9, 8, 7, 255, 0xF5, 0xDF, 0xD0, 255}));
+    const ts2::tga::Pixels faint{1, 1, {9, 8, 7, 40}};
+    CHECK((pictureOnCanvas(faint, 3, 1, PictureFormat::Fit, 0xFFF5DFD0).rgba ==
+           std::vector<std::uint8_t>{0xF5, 0xDF, 0xD0, 255, 9, 8, 7, 40, 0xF5, 0xDF, 0xD0, 255}));
+    CHECK(pictureOnCanvas({}, 2, 2, PictureFormat::Fill, 0xFF010203).rgba[0] == 1);
+}
+
+void folderPicturesAreListed() {
+    namespace fs = std::filesystem;
+    const auto folder = fs::temp_directory_path() / "neots2_custom_pictures_test";
+    fs::remove_all(folder);
+    fs::create_directories(folder / "sub.png");
+    const std::vector<std::uint8_t> targa{0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 24, 0x20, 1, 2, 3, 4, 5, 6};
+    const auto write = [&](const fs::path& name, const std::vector<std::uint8_t>& bytes) {
+        std::ofstream(folder / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    for (const char* name : {"b.tga", "A.TGA", "c.jpeg", "d.gif", "notes.txt"}) {
+        write(name, targa);
+    }
+    write("broken.png", std::vector<std::uint8_t>(30, 'x'));
+    const auto files = ts2::content::pictureFiles(folder);
+    CHECK(files.size() == 3 && files[0].filename() == "A.TGA" && files[1].filename() == "b.tga" && files[2].filename() == "c.jpeg");
+    if (!files.empty()) {
+        const auto read = ts2::content::readPictureFile(files[0], {600, 4, 4});
+        CHECK(!read.tooLarge && read.picture.width == 2 && read.picture.height == 1);
+        CHECK(ts2::content::readPictureFile(files[0], {600, 1, 4}).tooLarge && ts2::content::readPictureFile(files[0], {10, 4, 4}).tooLarge);
+    }
+    CHECK(ts2::content::pictureFiles(folder / "none").empty());
+
+    std::vector<std::uint8_t> jpeg{0xFF, 0xD8};
+    for (int i = 0; i < 2; ++i) {
+        jpeg.insert(jpeg.end(), {0xFF, 0xE1, 0xFF, 0xFF});
+        jpeg.resize(jpeg.size() + 0xFFFD);
+    }
+    jpeg.insert(jpeg.end(), {0xFF, 0xC0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0});
+    write("late size.jpg", jpeg);
+    CHECK(ts2::content::pictureFiles(folder).size() == 4);
+
+    std::vector<std::uint8_t> bitmap{'B', 'M', 58, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 32};
+    bitmap.resize(54);
+    bitmap.insert(bitmap.end(), {1, 2, 3, 9});
+    write("masked.bmp", bitmap);
+    write("masked.tga", {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 0x28, 1, 2, 3, 9});
+    CHECK((ts2::content::readPictureFile(folder / "masked.bmp", {600, 4, 4}).picture.rgba == std::vector<std::uint8_t>{3, 2, 1, 255}));
+    CHECK((ts2::content::readPictureFile(folder / "masked.tga", {600, 4, 4}).picture.rgba == std::vector<std::uint8_t>{3, 2, 1, 9}));
+#ifdef _WIN32
+    write(std::wstring{L'x', static_cast<wchar_t>(0xD800), L'.', L't', L'g', L'a'}, targa);
+    CHECK(ts2::content::pictureFiles(folder).size() == 7);
+#endif
+    fs::remove_all(folder);
+}
+
 void drawingsArePencilSketches() {
     ts2::tga::Pixels picture;
     picture.width = 40;
@@ -5542,6 +5616,8 @@ std::vector<Test> contentTests() {
         {"NeoTS2 settings keep to their own file", neoTs2SettingsKeepToTheirOwnFile},
         {"user options are saved keeping the rest of the file", userOptionsAreSavedKeepingTheRestOfTheFile},
         {"drawings are pencil sketches", drawingsArePencilSketches},
+        {"custom pictures fill, crop or fit", customPicturesFillCropOrFit},
+        {"a folder's pictures are listed", folderPicturesAreListed},
         {"visited neighborhoods and story albums are read as the game writes them", visitedNeighborhoodsAndStoryAlbumsAreReadAsTheGameWritesThem},
         {"Graphics Rules options give their settings' properties", graphicsRulesOptionsGiveTheirSettingsProps},
         {"Installed packs are found", installedPacksAreFound},

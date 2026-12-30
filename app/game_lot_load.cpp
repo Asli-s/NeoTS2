@@ -722,6 +722,8 @@ void Game::leaveLot() {
     closePhotoOrder();
     pausedBeforePhotoAlbum_.reset();
     closePhotoAlbum();
+    customPicturePauses_ = false;
+    closeCustomPicture();
     pausedBeforeNovel_.reset();
     closeNovel();
     closeSnapshot();
@@ -843,6 +845,7 @@ void Game::startLotLife() {
         world.setAsksPhotoOrder(true);
         world.setAsksPhotoAlbum(true);
         world.setAsksNovel(true);
+        world.setAsksCustomPicture(true);
         world.setAsksSnapshot(true);
         world.setAsksBugBox(true);
         world.setProgressWindows(

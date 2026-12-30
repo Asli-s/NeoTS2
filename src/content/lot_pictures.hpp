@@ -27,6 +27,7 @@ struct LotPicture {
 [[nodiscard]] std::string lotPictureMaterial(std::string_view name);
 
 [[nodiscard]] std::string paintingName(std::uint32_t number);
+[[nodiscard]] std::string customPictureName(std::uint32_t number, bool draft);
 
 // The picture showing `image`: a copy of the material `base` drawing the new texture. Throws
 // std::runtime_error when `base` isn't one material or the image has no pixels.

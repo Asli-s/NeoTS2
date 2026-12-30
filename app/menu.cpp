@@ -1443,6 +1443,7 @@ void Game::updateLotRequests() {
     updatePhotoOrder();
     updatePhotoAlbum();
     updateNovel();
+    updateCustomPicture();
     updateBugBox();
     updateSong();
     updateSpellbook();

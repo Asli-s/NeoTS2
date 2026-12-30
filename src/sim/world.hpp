@@ -2417,6 +2417,20 @@ public:
     const NamingRequest* namingAsked() const { return namings_.shown(); }
     void answerNaming(std::optional<NamingAnswer> texts) { namings_.answer(std::move(texts)); }
     std::optional<std::optional<NamingAnswer>> takeNamingAnswer(std::int16_t asker) { return namings_.take(asker, std::nullopt); }
+    // Dialog type 0x35, or 0x50 for a draft. With asking off the dialog is true and the canvas stays as it
+    // is.
+    struct CustomPictureRequest {
+        std::int16_t asker = 0;
+        std::string material;
+        bool draft = false;
+    };
+    void setAsksCustomPicture(bool asks) { asksCustomPicture_ = asks; }
+    bool asksCustomPicture() const { return asksCustomPicture_; }
+    void askCustomPicture(CustomPictureRequest request) { customPictures_.ask(std::move(request)); }
+    const CustomPictureRequest* customPictureAsked() const { return customPictures_.shown(); }
+    // Nothing for Cancel. A nameless picture leaves the canvas as it is.
+    void answerCustomPicture(std::optional<content::LotPicture> picture) { customPictures_.answer(std::move(picture)); }
+    std::optional<std::optional<content::LotPicture>> takeCustomPictureAnswer(std::int16_t asker) { return customPictures_.take(asker, std::nullopt); }
     // The plot and cover of a novel a Sim starts (Dialog type 0x53). With asking off the dialog is true and the
     // temps stay.
     struct NovelRequest {
@@ -3821,6 +3835,8 @@ private:
     bool groupNumberChanged_ = false;
     DialogQueue<NamingRequest, std::optional<NamingAnswer>> namings_;
     bool asksNaming_ = false;
+    DialogQueue<CustomPictureRequest, std::optional<content::LotPicture>> customPictures_;
+    bool asksCustomPicture_ = false;
     DialogQueue<NovelRequest, std::optional<NovelPlot>> novels_;
     bool asksNovel_ = false;
     DialogQueue<BugBoxRequest, bool> bugBoxes_;
@@ -3855,7 +3871,7 @@ private:
         const auto forget = [asker](auto&... queues) { (queues.forget(asker), ...); };
         forget(phoneBooks_, destinations_, typePickers_, tripPlans_, vacationBenefits_, aspirations_, prices_, majors_,
                purchases_, leftovers_, racks_, adoptions_, breeds_, petLooks_, customClothing_, cagePets_, photoOrders_,
-               photoAlbums_, groupDialogs_, roommates_, namings_, novels_, bugBoxes_, songs_, snapshots_, spellbooks_,
+               photoAlbums_, groupDialogs_, roommates_, namings_, customPictures_, novels_, bugBoxes_, songs_, snapshots_, spellbooks_,
                businessInfos_, stocks_, gifts_, hires_, simPickers_, changeAppearances_, planOutfits_, suggestOutfits_,
                buyClothes_, businessOutfits_, messages_);
     }

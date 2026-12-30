@@ -75,6 +75,20 @@ std::size_t pngRawBytes(std::span<const std::uint8_t> data) {
 
 } // namespace
 
+std::optional<std::array<std::uint32_t, 2>> sizeOf(std::span<const std::uint8_t> data) {
+    constexpr std::size_t kTargaHeader = 18;
+    int width = 0, height = 0, channels = 0;
+    if (data.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()) &&
+        stbi_info_from_memory(data.data(), static_cast<int>(data.size()), &width, &height, &channels)) {
+        return width > 0 && height > 0 ? std::optional(std::array{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)}) : std::nullopt;
+    }
+    const int kind = data.size() >= kTargaHeader ? data[2] & ~8 : 0;
+    if (kind < 1 || kind > 3) {
+        return std::nullopt;
+    }
+    return std::array{static_cast<std::uint32_t>(data[12] | data[13] << 8), static_cast<std::uint32_t>(data[14] | data[15] << 8)};
+}
+
 std::optional<tga::Pixels> decode(std::span<const std::uint8_t> data, std::uint32_t maxSide, bool likeGame) {
     const bool other = data.size() >= 4 && ((data[0] == 0x89 && data[1] == 'P') || (data[0] == 0xFF && data[1] == 0xD8) ||
                                             (data[0] == 'B' && data[1] == 'M'));

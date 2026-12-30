@@ -888,6 +888,9 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if ((type == kNaming || type == kProductNaming) && world().asksNaming()) {
         return namingDialog(in, f);
     }
+    if ((type == kCustomPainting || type == kCustomDraft) && world().asksCustomPicture()) {
+        return customPictureDialog(f, type == kCustomDraft);
+    }
     if (type == kNovel && world().asksNovel()) {
         return novelDialog(f);
     }
@@ -1715,6 +1718,39 @@ std::optional<bool> Execution::namingDialog(const bhav::Instruction& in, Frame& 
     }
     if (named != nullptr) {
         setOwnTexts(*named, (*answer)->name + text(static_cast<std::uint32_t>(o[13] | o[14] << 8)), std::move((*answer)->description));
+    }
+    return true;
+}
+
+// Temp 0 is the mesh group's entry in the stack object's own table (temp 1 is 0), its semi-global code's (1)
+// or the global code's (2). False for Cancel.
+std::optional<bool> Execution::customPictureDialog(Frame& f, bool draft) {
+    const SimObject* asked = world().find(stackObject());
+    const std::uint32_t group = asked != nullptr ? code_.ownCodeGroup(asked->group) : 0;
+    if (!f.dialogOpen) {
+        if (asked == nullptr) {
+            return false;
+        }
+        world().askCustomPicture({me().id, code_.dataName(group, kMaterialNameTable, 0).value_or(std::string()), draft});
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    auto answer = world().takeCustomPictureAnswer(me().id);
+    if (!answer) {
+        return std::nullopt;
+    }
+    f.dialogOpen = false;
+    if (!*answer) {
+        return false;
+    }
+    SimObject* canvas = world().find(stackObject());
+    if (canvas != nullptr && !(*answer)->name.empty()) {
+        const auto& temps = thread_.temps;
+        const std::uint32_t table = temps[1] == 2 ? kGlobalGroup : temps[1] == 1 ? code_.semiGlobalGroup(group) : group;
+        const std::string mesh = temps[0] < 0 ? std::string() : code_.dataName(table, kMeshGroupNameTable, static_cast<std::size_t>(temps[0])).value_or(std::string());
+        const std::string material = content::lotPictureMaterial((*answer)->name);
+        world().addLotPicture(std::move(**answer));
+        setMaterial(*canvas, {mesh, material});
     }
     return true;
 }

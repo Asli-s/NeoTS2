@@ -862,6 +862,9 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
     if (photoAlbum_.isOpen()) {
         return photoAlbumEvent(ix, iy);
     }
+    if (customPicture_.isOpen()) {
+        return customPictureEvent(e, ix, iy);
+    }
     if (novel_.isOpen()) {
         return novelEvent(ix, iy);
     }
@@ -2041,7 +2044,7 @@ void Game::handleEvent(const pf::Event& e) {
         return;
     }
     // The order matters: the first to take the event keeps it from the rest.
-    if (customStationsEvent(e) || recolourEvent(e) || giftCodesEvent(e) || storyEditorEvent(e) || priceKeys(e) || namingKeys(e) || adoptionKeys(e) || roommatesWheel(e) || hiringWheel(e) || breedKeys(e) || cagePetKeys(e) || groupsKeys(e) || photoWindowKeys(e) || songKeys(e) || collectionKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
+    if (customStationsEvent(e) || recolourEvent(e) || giftCodesEvent(e) || storyEditorEvent(e) || priceKeys(e) || namingKeys(e) || customPictureKeys(e) || adoptionKeys(e) || roommatesWheel(e) || hiringWheel(e) || breedKeys(e) || cagePetKeys(e) || groupsKeys(e) || photoWindowKeys(e) || songKeys(e) || collectionKeys(e) || sendToCollegeEvent(e) || newNeighborhoodEvent(e) || openListEvent(e) || hoodPanelEvent(e) || optionsPanelEvent(e) || cheatConsoleEvent(e)) {
         return;
     }
     if (errorBox_.isOpen() && e.type == pf::Event::Type::KeyDown && !e.repeat && e.key == pf::Key::Escape) {

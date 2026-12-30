@@ -28,6 +28,7 @@
 #include "song_dialog.hpp"
 #include "spellbook_dialog.hpp"
 #include "novel_dialog.hpp"
+#include "custom_picture_dialog.hpp"
 #include "rack_dialog.hpp"
 #include "stock_dialog.hpp"
 #include "secondary_aspiration_dialog.hpp"
@@ -537,6 +538,11 @@ private:
     bool adoptionEvent(const ts2::platform::Event& e, int x, int y);
     bool adoptionKeys(const ts2::platform::Event& e);
     void closeAdoption();
+    void updateCustomPicture();
+    bool customPictureEvent(const ts2::platform::Event& e, int x, int y);
+    bool customPictureKeys(const ts2::platform::Event& e);
+    ts2::content::LotPicture customPictureMade(const std::string& material, bool draft);
+    void closeCustomPicture();
     void updateNovel();
     bool novelEvent(int x, int y);
     void closeNovel();
@@ -731,6 +737,7 @@ private:
                photoOrganizer_.isOpen() ||
                photoAlbum_.isOpen() ||
                novel_.isOpen() ||
+               customPicture_.isOpen() ||
                bugBox_.isOpen() ||
                song_.isOpen() ||
                spellbook_.isOpen() ||
@@ -2041,6 +2048,9 @@ private:
     std::optional<bool> pausedBeforePhotoOrder_;
     app::PhotoAlbumDialog photoAlbum_;
     std::optional<bool> pausedBeforePhotoAlbum_;
+    app::CustomPictureDialog customPicture_;
+    app::DialogBox customPictureInfo_;
+    bool customPicturePauses_ = false;
     app::NovelDialog novel_;
     std::optional<bool> pausedBeforeNovel_;
     int viewfinder_ = -1;

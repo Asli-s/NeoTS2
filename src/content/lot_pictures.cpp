@@ -57,6 +57,10 @@ std::string paintingName(std::uint32_t number) {
     return std::format("painting_{:08x}", number);
 }
 
+std::string customPictureName(std::uint32_t number, bool draft) {
+    return std::format("custom_{}_{:08x}", draft ? "draft" : "painting", number);
+}
+
 LotPicture makeLotPicture(std::string name, std::span<const std::uint8_t> base, const tga::Pixels& image) {
     rcol::Resource resource = rcol::read(base);
     auto* material = resource.blocks.size() == 1 ? std::get_if<rcol::Material>(&resource.blocks[0]) : nullptr;

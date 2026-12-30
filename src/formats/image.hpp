@@ -2,6 +2,8 @@
 
 #include "formats/tga.hpp"
 
+#include <array>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
@@ -14,6 +16,9 @@ namespace ts2::image {
 // colours rounded a little differently from the game's.
 [[nodiscard]] std::optional<tga::Pixels> decode(std::span<const std::uint8_t> data, std::uint32_t maxSide = tga::kMaxSide,
                                                 bool likeGame = true);
+
+// From the header alone.
+[[nodiscard]] std::optional<std::array<std::uint32_t, 2>> sizeOf(std::span<const std::uint8_t> data);
 
 // A JPEG holding the picture's alpha in an "ALFA" segment, as the game saves family pictures:
 // quality 75, the alpha run-length coded as decode reads it (two or more equal bytes always make a

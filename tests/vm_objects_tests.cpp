@@ -6723,6 +6723,32 @@ void snapshotsAskForAPicture() {
           ts2::content::lotPictureName(changes.back().material) == "painting_00040003");
 }
 
+void customPicturesGoOnTheCanvas() {
+    MemoryCodeSource code;
+    code.addStrings(kObjectGroup, 0x88, {"paint1", "paint2"});
+    code.addStrings(kObjectGroup, 0x87, {"canvas"});
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x35, 0x00)}));
+    code.add(kObjectGroup, 0x1001, bhav({dialog(0x50, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    const auto start = [&](std::uint16_t tree) {
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = 3;
+        return vm.run(*w.controller, tree).outcome;
+    };
+    const auto& changes = w.world.find(3)->materialChanges;
+    CHECK(start(0x1000) == Outcome::Sleeping && vm.resume(*w.controller).outcome == Outcome::True && changes.empty());
+    w.world.setAsksCustomPicture(true);
+    CHECK(start(0x1000) == Outcome::Sleeping && w.world.customPictureAsked() != nullptr);
+    CHECK(w.world.customPictureAsked()->material == "paint1" && !w.world.customPictureAsked()->draft);
+    w.world.answerCustomPicture(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False && changes.empty());
+    CHECK(start(0x1001) == Outcome::Sleeping && w.world.customPictureAsked()->draft);
+    w.world.answerCustomPicture(ts2::content::LotPicture{ts2::content::customPictureName(0xFEDCBA, true), {1}, {2}});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True && w.world.lotPictures().size() == 1);
+    CHECK(changes.size() == 1 && changes[0].group == "canvas" && ts2::content::lotPictureName(changes[0].material) == "custom_draft_00fedcba");
+}
+
 void cameraPhotosAreKeptAsFiles() {
     MemoryCodeSource code;
     SmallWorld w;
@@ -10006,6 +10032,7 @@ std::vector<Test> vmObjectTests() {
         {"business info is shown", businessInfoIsShown},
         {"lot pictures are made and saved", lotPicturesAreMadeAndSaved},
         {"snapshots ask for a picture", snapshotsAskForAPicture},
+        {"custom pictures go on the canvas", customPicturesGoOnTheCanvas},
         {"camera photos are kept as files", cameraPhotosAreKeptAsFiles},
         {"photos and albums are ordered", photosAndAlbumsAreOrdered},
         {"groups are changed and picked", groupsAreChangedAndPicked},
