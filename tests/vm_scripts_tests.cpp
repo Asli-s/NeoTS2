@@ -1471,6 +1471,8 @@ void inventoryScriptsUseSavedTokens() {
         inv:removeTokensMarkedForDeletion()
         SetTemp(4, inv:countTokens())
         SetTemp(5, inv:countTokensByGUID(4242))
+        plain[1]:setFlag(1)
+        SetTemp(6, inv:countTokensByGUID(4242) * 10 + inv:countTokensByGUID(4242, -1))
         SetScriptReturnValue(found and ok and added:getGUID() == 1000 and added:testFlag(4) and
                              inv:getTokenAtIndex(9) == nil and plain[1]:getGUID() == 4242)
     )"), compileScript("BadKind", "Inventory.new(7, 0)"),
@@ -1528,7 +1530,7 @@ void inventoryScriptsUseSavedTokens() {
 
     CHECK(vm.run(object, 0x1000).outcome == Outcome::True);
     const auto& t = object.thread.temps;
-    CHECK(t[0] == 32 && t[1] == 7 && t[2] == 12 && t[3] == 61 && t[4] == 2 && t[5] == 1);
+    CHECK(t[0] == 32 && t[1] == 7 && t[2] == 12 && t[3] == 61 && t[4] == 2 && t[5] == 1 && t[6] == 1);
     CHECK(world.inventory(ts2::sim::InventoryKind::Neighbor, 8)->singular.size() == 2);
     CHECK(record->neighbors[8].singular.size() == 1);  // the saved record is left as it was
     // A token passed as an inventory's self is refused, not read as one.

@@ -115,12 +115,11 @@ int pushTokens(lua_State* L, const std::vector<TokenRef>& tokens, const TokenFil
     return 1;
 }
 
+// Without flags only tokens whose flags are all clear match. Flags of -1 match any.
 TokenFilter guidFilter(lua_State* L) {
     TokenFilter f;
     f.guid = argInt(L, 2);
-    if (lua_gettop(L) >= 3) {
-        f.flags = argInt(L, 3);
-    }
+    f.flags = lua_gettop(L) >= 3 ? argInt(L, 3) : 0;
     return f;
 }
 
@@ -249,10 +248,9 @@ int tokenSetProperties(lua_State* L) {
 
 // createObjectFromToken(index): makes the singular token at `index` (from 0) into an object again and
 // gives its id, 0 when it can't. A token naming an object archive (its value2) gets the archived
-// objects back, their Load function given 1, the inventory's kind and owner and the index. Otherwise
+// objects back, their Load function given 1, the inventory's kind, its owner and the index. Otherwise
 // it is a new object of the token's GUID. The token stays. The game also keeps the object made for
-// each index of one Inventory and gives it again for that index, which isn't ported yet. Which of
-// the inventory's two values the Load function gets second and third is not known yet.
+// each index of one Inventory and gives it again for that index, which isn't ported yet.
 int inventoryCreateObjectFromToken(lua_State* L) {
     const Inventory& inventory = selfInventory(L);
     const auto* self = selfInstance(L);

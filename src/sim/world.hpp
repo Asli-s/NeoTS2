@@ -1878,6 +1878,11 @@ public:
 
     using ArchivedGuid = std::function<std::optional<std::uint32_t>(std::uint32_t archive, std::int16_t owner)>;
     void dropForeignArchives(CodeSource& code, const ArchivedGuid& archivedGuid);
+    // The ids of the archives in an owner's file, nullopt when it can't be read.
+    using ArchiveIds = std::function<std::optional<std::set<std::uint32_t>>(std::int16_t owner)>;
+    // A saved item whose archive is gone, or already another item's, becomes a plain item of its type.
+    // Returns how many did.
+    std::size_t dropLostArchives(const ArchiveIds& archiveIds);
 
     // A new id for an object put away in the game-wide inventory. What its archive would keep of the
     // object is not modelled yet.

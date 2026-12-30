@@ -2593,8 +2593,10 @@ void aSaveWritesFamiliesMadeInPlay() {
     hood->neighborIds = {9, 10};
     hood->neighbors[9].guid = 0x109;
     hood->neighbors[10].guid = 0x10A;
+    hood->familyRanks[40] = 7;
     world.setNeighborhood(hood);
     const auto made = world.makeFamily("Rai", false, 20000);
+    CHECK(world.savedNeighborhood()->familyRanks.at(1) == 8);
     CHECK(made == 1u);
     world.addFamilyMember(1, 0x109);
     world.addFamilyMember(1, 0x10A);
@@ -3020,6 +3022,55 @@ void storedItemsLoseTheArchiveOfAnother() {
     }
     CHECK((archives == std::vector<std::uint32_t>{1005, 0, 1006, 1007, 1005, 0}));
     CHECK(world.inventory(ts2::sim::InventoryKind::Lot, 36)->singular[0]->value2 == 1005 && saved->lots[34].singular[1].value2 == 1005);
+}
+
+void aRemovedHouseholdTakesItsHistoryAlong() {
+    constexpr std::uint32_t kLocal = 0xFFFFFFFF;
+    ts2::dbpf::PackageImage hood;
+    for (const std::uint32_t family : {4u, 5u}) {
+        hood.resources.push_back(ts2::dbpf::storeResource({ts2::fami::kHistoryType, kLocal, family, 0}, ts2::fami::writeHistory({})));
+        hood.dataOrder.push_back(hood.resources.size() - 1);
+    }
+    ts2::sim::removeHousehold(hood, 4);
+    CHECK(hood.resources.size() == 1 && hood.resources[0].key.instance == 5);
+}
+
+void savedItemsWithoutTheirArchiveBecomePlain() {
+    using ts2::sim::InventoryKind;
+    constexpr std::uint32_t kChair = 0x101;
+    const auto item = [](std::uint32_t archive) { return ts2::xobj::Token{kChair, 1, 0, archive, 0, {}}; };
+    auto saved = std::make_shared<ts2::ngbh::Neighborhood>();
+    saved->global.singular = {item(1001)};
+    saved->lots[34].singular = {item(1001), item(1002)};
+    saved->lots[36].singular = {item(1001), item(1002), item(0), item(1009)};
+    saved->families[5].singular = {item(1002), item(1003)};
+    saved->neighbors[7].singular = {item(1003), item(1003), item(1050)};
+    saved->neighbors[8].singular = {item(1003)};
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->id = 1;
+    hood->lotNeighborhoods = {{34, 2}, {36, 1}};
+    hood->record = saved;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    std::vector<std::int16_t> asked;
+    CHECK(world.dropLostArchives([&](std::int16_t owner) -> std::optional<std::set<std::uint32_t>> {
+        asked.push_back(owner);
+        return owner == 8 ? std::nullopt : std::optional(std::set<std::uint32_t>{1001, 1002, 1003});
+    }) == 5);
+    CHECK((asked == std::vector<std::int16_t>{0, -2, 7, 8}));
+    const auto archives = [&](InventoryKind kind, std::int32_t id) {
+        std::vector<std::uint32_t> out;
+        for (const auto& token : world.inventory(kind, id)->singular) {
+            out.push_back(token->value2);
+        }
+        return out;
+    };
+    using Ids = std::vector<std::uint32_t>;
+    CHECK((archives(InventoryKind::Global, 0) == Ids{1001} && archives(InventoryKind::Lot, 34) == Ids{1001, 1002}));
+    CHECK((archives(InventoryKind::Lot, 36) == Ids{0, 1002, 0, 0} && archives(InventoryKind::Family, 5) == Ids{0, 1003}));
+    CHECK((archives(InventoryKind::Neighbor, 7) == Ids{1003, 0, 0} && archives(InventoryKind::Neighbor, 8) == Ids{1003}));
+    CHECK(world.nextArchiveId(0) == 1010 && world.nextArchiveId(7) == 1051 && world.nextArchiveId(9) == 1000);
+    CHECK(world.nextArchiveId(-2) == 1003);
 }
 
 void anApartmentSavedAsABuildingGetsItsNameBack() {
@@ -4275,6 +4326,8 @@ void savingALotWritesTheFamilyFundsAndRelationships() {
     ts2::fami::Family other = family;
     other.lot = 7;
     std::array<std::int16_t, ts2::simi::kGlobalCount> globals{};
+    ts2::sim::setFunds(globals, -12345);
+    CHECK(ts2::sim::funds(globals) == -12345);
     ts2::sim::setFunds(globals, 742);
     ts2::dbpf::PackageImage neighborhood;
     neighborhood.resources = {ts2::dbpf::storeResource({ts2::fami::kType, 0xFFFFFFFF, 1, 0}, ts2::fami::write(family)),
@@ -8172,6 +8225,8 @@ std::vector<Test> simulationTests() {
         {"saving a lot drops a deleted family", savingALotDropsADeletedFamily},
         {"saving a college lot splits its records", savingACollegeLotSplitsItsRecords},
         {"stored items lose the archive of another", storedItemsLoseTheArchiveOfAnother},
+        {"saved items without their archive become plain", savedItemsWithoutTheirArchiveBecomePlain},
+        {"a removed household takes its history along", aRemovedHouseholdTakesItsHistoryAlong},
         {"an apartment saved as a building gets its name back", anApartmentSavedAsABuildingGetsItsNameBack},
         {"a cheat raises, lowers, levels and smooths the neighborhood's ground", groundEdits},
         {"an apartment saved as a building is read as one", anApartmentSavedAsABuildingIsReadAsOne},

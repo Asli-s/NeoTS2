@@ -560,6 +560,26 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             const auto place = places.find(-owner);
             return place != places.end() ? std::optional(place->second) : std::nullopt;
         };
+        const std::size_t lost = world_.dropLostArchives([archiveFile](std::int16_t owner) -> std::optional<std::set<std::uint32_t>> {
+            try {
+                if (const auto file = archiveFile(owner)) {
+                    std::set<std::uint32_t> ids;
+                    const dbpf::Package package(*file);
+                    for (const auto& e : package.entries()) {
+                        if (e.key.type == archive::kType) {
+                            ids.insert(e.key.instance);
+                        }
+                    }
+                    return ids;
+                }
+            } catch (const std::exception& ex) {
+                diag::warnOnce(std::string("simulation: object archives can't be read: ") + ex.what());
+            }
+            return std::nullopt;
+        });
+        if (lost != 0) {
+            diag::warnOnce("simulation: " + std::to_string(lost) + " saved items lost their stored object and are plain items now");
+        }
         world_.setArchiveCounterReader([archiveFile](std::int16_t owner) -> std::optional<std::uint32_t> {
             try {
                 if (const auto file = archiveFile(owner)) {

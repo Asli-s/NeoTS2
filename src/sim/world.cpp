@@ -362,24 +362,77 @@ std::int16_t World::archiveOwner(InventoryKind kind, std::int32_t id) const {
     return static_cast<std::int16_t>(elsewhere ? -*placed : 0);
 }
 
-// Versions up to 0.4.5 numbered what was put away on a sub-neighborhood's lot after the main
-// neighborhood's and never saved it, so its tokens can name ids its own file hasn't given yet.
+namespace {
+
+// In the game's order, as the first item to name an archive keeps it.
+template <typename Neighborhood, typename Visit>
+void forEachArchiveInventory(const World& world, Neighborhood& saved, const Visit& visit) {
+    visit(world.archiveOwner(InventoryKind::Global, 0), saved.global);
+    for (auto& [lot, inventory] : saved.lots) {
+        visit(world.archiveOwner(InventoryKind::Lot, lot), inventory);
+    }
+    for (auto& [family, inventory] : saved.families) {
+        visit(world.archiveOwner(InventoryKind::Family, family), inventory);
+    }
+    for (auto& [neighbor, inventory] : saved.neighbors) {
+        visit(world.archiveOwner(InventoryKind::Neighbor, neighbor), inventory);
+    }
+}
+
+// A broken file can name an id so high that the counter would run over after it.
+bool countableArchiveId(std::uint32_t id) { return id < static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()); }
+
+} // namespace
+
+// A file's counter can be behind the ids its items name, and moves past them.
 std::uint32_t World::savedLastArchiveId(std::int16_t owner) const {
     const auto saved = archiveCounterReader_ ? archiveCounterReader_(owner) : std::nullopt;
     std::uint32_t last = saved.value_or(kFirstArchiveId - 1);
-    if (owner < 0 && hood_ && hood_->record) {
-        for (const auto& [lot, inventory] : hood_->record->lots) {
-            if (archiveOwner(InventoryKind::Lot, lot) != owner) {
-                continue;
-            }
+    if (const auto lost = lastLostArchiveIds_.find(owner); lost != lastLostArchiveIds_.end()) {
+        last = std::max(last, lost->second);
+    }
+    if (hood_ && hood_->record) {
+        forEachArchiveInventory(*this, *hood_->record, [&](std::int16_t of, const ngbh::Inventory& inventory) {
             for (const xobj::Token& token : inventory.singular) {
-                if (token.value2 < static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
+                if (of == owner && countableArchiveId(token.value2)) {
                     last = std::max(last, token.value2);
                 }
             }
-        }
+        });
     }
     return last;
+}
+
+std::size_t World::dropLostArchives(const ArchiveIds& archiveIds) {
+    if (!hood_ || !hood_->record) {
+        return 0;
+    }
+    std::map<std::int16_t, std::optional<std::set<std::uint32_t>>> unclaimed;
+    auto corrected = std::make_shared<ngbh::Neighborhood>(*hood_->record);
+    std::size_t dropped = 0;
+    forEachArchiveInventory(*this, *corrected, [&](std::int16_t owner, ngbh::Inventory& inventory) {
+        for (xobj::Token& token : inventory.singular) {
+            if (token.value2 == 0) {
+                continue;
+            }
+            const auto [ids, added] = unclaimed.try_emplace(owner);
+            if (added) {
+                ids->second = archiveIds(owner);
+            }
+            if (ids->second && ids->second->erase(token.value2) == 0) {
+                if (countableArchiveId(token.value2)) {
+                    std::uint32_t& last = lastLostArchiveIds_[owner];
+                    last = std::max(last, token.value2);
+                }
+                token.value2 = 0;
+                ++dropped;
+            }
+        }
+    });
+    if (dropped != 0) {
+        ownNeighborhood().record = std::move(corrected);
+    }
+    return dropped;
 }
 
 void World::dropForeignArchives(CodeSource& code, const ArchivedGuid& archivedGuid) {
@@ -936,6 +989,11 @@ std::optional<std::uint32_t> World::makeFamily(std::string name, bool college, s
     hood.familyNames[family] = std::move(name);
     hood.familyFunds[family] = funds;
     hood.familySavedFunds[family] = funds;
+    std::int32_t highest = 0;
+    for (const auto& [id, rank] : hood.familyRanks) {
+        highest = std::max(highest, rank);
+    }
+    hood.familyRanks[family] = highest < std::numeric_limits<std::int32_t>::max() ? highest + 1 : highest;
     if (college) {
         hood.studentFamilies.insert(family);
     } else {

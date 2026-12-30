@@ -557,6 +557,11 @@ std::vector<LotLife::InventoryObject> LotLife::inventoryObjects(std::int16_t sim
         if ((token->flags & (token_flag::kShown | token_flag::kMemory | token_flag::kDeleted)) != token_flag::kShown) {
             continue;
         }
+        // Not in the original game: items of removed content stay in the save, hidden, so they come back with
+        // the content.
+        if (sim_->code().objectType(token->guid) == nullptr) {
+            continue;
+        }
         const auto same = std::find_if(out.begin(), out.end(), [&](const InventoryObject& o) { return o.guid == token->guid; });
         if (same != out.end()) {
             ++same->count;

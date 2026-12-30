@@ -193,7 +193,8 @@ void setFunds(std::span<std::int16_t> g, std::int64_t funds) {
     if (g.size() <= global::kBudgetHigh) {
         return;
     }
-    funds = std::clamp<std::int64_t>(funds, 0, kMost);
+    // A household can be in debt.
+    funds = std::clamp<std::int64_t>(funds, -kMost, kMost);
     g[global::kBudgetHigh] = static_cast<std::int16_t>(funds / 10000);
     g[global::kBudgetLow] = static_cast<std::int16_t>(funds % 10000);
 }

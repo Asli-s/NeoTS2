@@ -128,7 +128,8 @@ void removeHousehold(dbpf::PackageImage& hood, std::uint32_t family) {
     }
     dbpf::removeResources(hood, [&](const dbpf::ResourceKey& key) {
         const bool ownInstance = key.group == kLocalGroup && key.instance == family && key.instanceHigh == 0;
-        if (ownInstance && (key.type == fami::kType || key.type == kStringsType || key.type == content::kCollectionType || key.type == reflist::kType)) {
+        if (ownInstance && (key.type == fami::kType || key.type == fami::kHistoryType || key.type == kStringsType ||
+                            key.type == content::kCollectionType || key.type == reflist::kType)) {
             return true;
         }
         return (key.type == content::kBinaryIndexType || key.type == reflist::kType) && wardrobe.contains({key.group, key.instance, key.instanceHigh});
