@@ -57,8 +57,10 @@ void LotLife::clipEffects(const ts2::scene::Scene& scene, const ts2::scene::Obje
         const std::optional<float> ms = repeats && lengths ? lengths(name) : std::nullopt;
         return ms && *ms > 0 ? static_cast<double>(*ms) : 0.0;
     };
-    const auto play = [&](std::int16_t id, const std::string& name, double startMs, double clipStartMs, double speed, bool flipped,
+    const auto play = [&](std::int16_t id, const std::string& name, double startMs, double clipStartMs, float rate, bool flipped,
                           double playMs, double endMs) {
+        const double speed = std::max(0.001f, std::abs(rate));
+        const double fromEndMs = rate < 0 ? repeatMs(name, true) : 0;
         auto key = std::make_tuple(id, startMs, name);
         const auto told = clipEffectsTold_.find(key);
         const bool isNew = told == clipEffectsTold_.end();
@@ -90,7 +92,7 @@ void LotLife::clipEffects(const ts2::scene::Scene& scene, const ts2::scene::Obje
         }
         for (double round = firstPlay; round <= lastPlay; ++round) {
             for (const ClipEffect& e : effects->second) {
-                const double at = clipStartMs + (round * playMs + e.ms) / speed;
+                const double at = clipStartMs + (round * playMs + (fromEndMs > 0 ? fromEndMs - e.ms : e.ms)) / speed;
                 if (at <= from || at > now || at > endMs) {
                     continue;
                 }
@@ -142,13 +144,13 @@ void LotLife::clipEffects(const ts2::scene::Scene& scene, const ts2::scene::Obje
         if (object->animation) {
             const auto& a = *object->animation;
             const double playMs = repeatMs(a.name, a.loops && a.tellsEnd);
-            play(id, a.name, a.startMs, a.clipStartMs(), std::max(0.001f, std::abs(a.speed)), a.flipped, playMs,
+            play(id, a.name, a.startMs, a.clipStartMs(), a.speed, a.flipped, playMs,
                  playMs > 0 ? a.startMs + a.lengthMs : std::numeric_limits<double>::infinity());
         }
         for (const auto& overlay : object->overlays) {
             const double playMs = repeatMs(overlay.name, overlay.plays != 1);
             const double endMs = playMs > 0 && overlay.plays > 0 ? overlay.startMs + overlay.lengthMs : std::numeric_limits<double>::infinity();
-            play(id, overlay.name, overlay.startMs, overlay.clipStartMs(), std::max(0.001f, std::abs(overlay.speed)), overlay.flipped,
+            play(id, overlay.name, overlay.startMs, overlay.clipStartMs(), overlay.speed, overlay.flipped,
                  playMs, endMs);
         }
     };

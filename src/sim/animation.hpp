@@ -13,7 +13,7 @@ namespace ts2::sim {
 // The Animate primitives' operands. Animate Sim (0x6A) plays on the Sim running it and waits:
 //   bytes 0-1  animation: an entry of the animation list, or (flag 0x04) the parameter holding it
 //   byte 2     flags: 0x01 flipped, 0x02 speed from temp 2, 0x04 entry from a parameter,
-//              0x08 interruptible, 0x10 start at the tag in temp 0, 0x20 back to idle after,
+//              0x08 interruptible, 0x10 start at the clip's event numbered temp 0, 0x20 back to idle after,
 //              0x40 no blend out, 0x80 no blend in
 //   byte 3     speed, in 32nds (32 = as authored)
 //   bytes 4-5  the tree run for the animation's events (0: none). Byte 7 says whose (0 private,
@@ -176,8 +176,9 @@ AnimateFades animateFades(float lengthMs, bool fadesIn, bool fadesOut);
 // Its event tree hears kBlendingOutEvent, then kBlendedOutEvent and kEndEvent, with the percent played.
 // One Animate Stop ends hears kKilledEvent first, and param 4 is 1 from then on.
 //   bytes 0-1  the entry of the animation list, or with byte 2 flag 0x04 the parameter holding it
-//   byte 2     flags: 0x01 flipped, 0x04 entry from a parameter, 0x20 times to play from temp 1,
-//              0x40 no blending out, 0x80 no blending in
+//   byte 2     flags: 0x01 flipped, 0x02 speed from temp 2, 0x04 entry from a parameter, 0x10 start at
+//              the clip's event numbered temp 0, 0x20 times to play from temp 1, 0x40 no blending out,
+//              0x80 no blending in
 //   byte 3     speed, in 32nds
 //   bytes 4-5  the tree told of its events (0: none)
 //   byte 6, 7-8  the object it plays on (owner, data), mostly "my object id" (a bed's own clip)

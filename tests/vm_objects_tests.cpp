@@ -3214,6 +3214,33 @@ void reachPutAimsAtTheSlotsBoneAsDrawn() {
     CHECK(reach(1) && asked == 1);
     const std::array<float, 4> level{0, 0, 0, 1};
     CHECK(sim.animation->ikObject->x == 5.0f && sim.animation->ikObject->tilt == level);
+
+    code.addObjectType(kObjectGroup, typed(0x61616161, kPersonType), {}, {bone});
+    auto& other = world.create(kObjectGroup, typed(0x61616161, kPersonType), 2);
+    other.x = bar.x;
+    other.y = bar.y;
+    world.setSlotBones([&](const SimObject& container, std::int16_t slot) -> std::optional<World::SlotBonePlace> {
+        CHECK(container.id == other.id && slot == 0);
+        return World::SlotBonePlace{5.25f, 5.5f, 0.92f, level};
+    });
+    bar.slots.assign(2, 0);
+    other.slots[0] = glass.id;
+    const auto grabGlass = [&](std::int16_t holder) {
+        glass.data[2] = holder;
+        glass.data[3] = 0;
+        sim.thread = {};
+        sim.reaching.reset();
+        sim.animation.reset();
+        sim.thread.stackObjectId = glass.id;
+        CHECK(vm.run(sim, 0x1000).outcome == Outcome::Sleeping && sim.animation && sim.animation->ikObject);
+        return sim.animation->name;
+    };
+    CHECK(grabGlass(other.id) == "a2o-counter-get" && sim.animation->ikObject->x == 5.25f);
+
+    other.slots[0] = 0;
+    CHECK(grabGlass(0) == "a2o-floor-get");
+    world.setFloorHeights([](float, float y, std::int32_t) { return y > 5.2f ? 0.95f : 0.0f; });
+    CHECK(grabGlass(0) == "a2o-counter-get");
 }
 
 // Container slots that take things of any height.

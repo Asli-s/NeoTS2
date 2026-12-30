@@ -81,6 +81,16 @@ std::pair<std::uint8_t, std::uint8_t> animationLists(const SimObject& sim, std::
     return {content::ageAnimationList(list, age, species), content::ageAnimationList(list, age, species, true)};
 }
 
+constexpr std::uint8_t kStartsAtEvent = 0x10;
+
+template <class Clip>
+void skipToEvent(Clip& clip, const ClipStart& start) {
+    clip.pace.fromMs = clip.startMs - start.skippedMs;
+    clip.eventsTold = start.eventsTold;
+    if (clip.plays > 0) {
+        clip.lengthMs = static_cast<float>(clip.lengthMs - start.skippedMs);
+    }
+}
 } // namespace
 
 // The animation entry [entry] of string list [list] names, from the frame's code owner, the
@@ -250,24 +260,24 @@ std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f)
             }
         }
     }
-    // A clip saved hurried keeps the fades of the speed it started at, and ends once the rest of it has
-    // played at its speed now.
-    const bool hurried = play.pace.fromMs && play.pace.hurryRate > 0;
-    const AnimateFades fades = animateFades(hurried ? play.lengthMs * play.pace.hurryRate : play.lengthMs, play.blendsIn, play.blendsOut);
+    if (!resumed && (in.operands[2] & kStartsAtEvent) != 0) {
+        skipToEvent(play, startAtEvent(world(), play.name, play.speed, thread_.temps[0]));
+    }
+    // A clip saved hurried or started partway ends once the rest of it has played at its speed now. A
+    // hurried one keeps the fades of the speed it started at.
+    const bool paced = resumed && play.pace.fromMs;
+    const AnimateFades fades = animateFades(paced && play.pace.hurryRate > 0 ? play.lengthMs * play.pace.hurryRate : play.lengthMs,
+                                            play.blendsIn, play.blendsOut);
     play.fades = true;
     play.fadeInMs = fades.inMs;
     play.fadeOutMs = fades.outMs;
-    if (hurried) {
+    if (paced) {
         play.pace.fadesPast = resumed->fadesPast;
         play.lengthMs = static_cast<float>(*play.pace.fromMs - play.startMs + play.lengthMs + play.pace.fadesPast * play.fadeOutMs);
     }
     // Its events before the save were told then.
-    if (resumed && world().animationEvents()) {
-        for (const AnimationEvent& e : world().animationEvents()(play.name)) {
-            if (e.timeMs / std::abs(play.speed) <= now - play.clipStartMs()) {
-                ++play.eventsTold;
-            }
-        }
+    if (resumed) {
+        play.eventsTold = eventsPassed(world(), play.name, play.speed, now - play.clipStartMs());
     }
     // The clip still fading out under it hears it was replaced, as the game tells it (-1).
     if (sim.ending && sim.ending->tellsEnd && sim.ending->endEventsTold < 2 && !sim.ending->finished(now) && !sim.ending->replacedAtMs) {
@@ -363,7 +373,7 @@ bool Execution::animateOverlay(const bhav::Instruction& in, Frame& f) {
     if (!name || name->empty()) {
         throw Stop{Outcome::Error, "Animation name is empty string.", hex(list, 2) + " " + std::to_string(index)};
     }
-    const auto speed = static_cast<std::int8_t>(o[3]);
+    const std::int16_t speed = (o[2] & 0x02) ? thread_.temps[2] : static_cast<std::int8_t>(o[3]);
     if (speed == 0) {
         throw Stop{Outcome::Error, "Animation speed cannot be zero", ""};
     }
@@ -400,6 +410,9 @@ bool Execution::animateOverlay(const bhav::Instruction& in, Frame& f) {
             return true;
         }
         overlay.lengthMs = *ms / std::abs(overlay.speed) * std::max<std::int16_t>(overlay.plays, 1);
+        if (o[2] & kStartsAtEvent) {
+            skipToEvent(overlay, startAtEvent(world(), overlay.name, overlay.speed, thread_.temps[0]));
+        }
         // It fades as an Animate Sim clip does, the fades shrunk to fit only when it plays a set number
         // of times.
         const AnimateFades fades = overlay.plays < 0 ? AnimateFades{overlay.blendsIn ? kAnimateFadeMs : 0.0f, overlay.blendsOut ? kAnimateFadeMs : 0.0f}
@@ -486,8 +499,8 @@ std::string Execution::handOffClipText(std::uint32_t owner, const SimObject* sim
 
 // Animate Object. Operands:
 //   bytes 0-1  animation entry (byte 2 bit 0x04: the param it names)
-//   byte 2     flags: 0x01 flipped, 0x02 speed from temp 2, 0x04 entry in a param, 0x20 play count
-//              from temp 1, 0x40 no fade out, 0x80 no fade in
+//   byte 2     flags: 0x01 flipped, 0x02 speed from temp 2, 0x04 entry in a param, 0x10 start at the
+//              clip's event numbered temp 0, 0x20 play count from temp 1, 0x40 no fade out, 0x80 no fade in
 //   byte 3     speed, in 32nds (32 = as authored)
 //   bytes 4-5  the tree told of the clip's events (0: none), from the running tree's code, run on
 //              the object that plays it (see tellAnimateSimEvents)
@@ -551,6 +564,9 @@ bool Execution::animateObject(const bhav::Instruction& in, Frame& f) {
             play.lengthMs = static_cast<float>(plays) * *length / std::abs(play.speed);
         }
     }
+    if (o[2] & kStartsAtEvent) {
+        skipToEvent(play, startAtEvent(world(), name, play.speed, thread_.temps[0]));
+    }
     // It fades in and out as an Animate Sim clip does. One played until Animate Stop fades in once.
     const AnimateFades fades = plays < 0 ? AnimateFades{play.blendsIn ? kAnimateFadeMs : 0.0f, play.blendsOut ? kAnimateFadeMs : 0.0f}
                                          : animateFades(play.lengthMs, play.blendsIn, play.blendsOut);
@@ -589,9 +605,11 @@ constexpr int kReachLayer = 2;
 // Animate Stop. Operands:
 //   bytes 0-1  animation entry (byte 2 bit 0x04: the param it names), for stopping by name
 //   byte 2     flags: 0x01 flipped, 0x02 blend out (233 ms), 0x20 short blend out (70 ms),
-//              0x04 entry in a param, 0x08 flipped if temp 3, 0x40 flipped or not
+//              0x04 entry in a param, 0x08 flipped if temp 3, 0x10 on an object the list is for the
+//              Sim in temp 5, 0x40 flipped or not
 //   byte 3, 4-5  the object whose animations stop (owner, data)
-//   byte 6     list, for stopping by name (0x80 named as Animate Overlay names it)
+//   byte 6     list, for stopping by name (0x80 named as Animate Overlay names it, an object's 0x86
+//              its own, see handOffClipText)
 //   byte 7     what stops: 0 by name, 1 overlays, 2 full-body animations, 3 all, 4-11 by category
 //              (carry, idle, gesture, reaction, normal, facial, facial idle, receptivity, see
 //              content::animationCategory and entryCategory)
@@ -624,6 +642,11 @@ bool Execution::animateStop(const bhav::Instruction& in, Frame& f) {
         } else if (list == content::animation_list::kSocial && target->isPerson()) {
             // Named as the start names it, for the Sim whose clips stop and its interaction's partner.
             name = socialAnimation(f, *target, static_cast<std::uint16_t>(index));
+        } else if (list == content::animation_list::kObject && !target->isPerson()) {
+            const SimObject* listSim = (o[2] & 0x10) ? &personInTemp5() : nullptr;
+            if (const std::string text = handOffClipText(target->group, listSim, static_cast<std::uint16_t>(index)); !text.empty()) {
+                name = content::animationName(text);
+            }
         } else {
             const auto [ageList, grownUpList] = target->isPerson() ? animationLists(*target, list) : std::pair{list, list};
             // As for the start, an age's entry naming a clip the game doesn't have falls back to the
@@ -722,7 +745,7 @@ void Execution::tellKilled(std::int16_t objectId, const PlayingOverlay& overlay,
 }
 
 std::optional<World::SlotBonePlace> Execution::slotBoneNow(const SimObject* container, std::int16_t slot) {
-    const ObjectType* type = container != nullptr && !container->isPerson() && world().slotBones() ? code_.objectType(container->definition.guid()) : nullptr;
+    const ObjectType* type = container != nullptr && world().slotBones() ? code_.objectType(container->definition.guid()) : nullptr;
     if (type == nullptr || slot < 0 || static_cast<std::size_t>(slot) >= type->containerSlotEntries.size() ||
         !isBoneSlot(type->containerSlotEntries[static_cast<std::size_t>(slot)])) {
         return std::nullopt;
@@ -798,8 +821,7 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
     reach.stackObject = f.stackObjectId;
     // The reach is measured from me to where the object is, or to the slot it goes in: a glass on a
     // tray on a bar is as high as the bar's slot holds the tray. A slot at a bone is measured to where
-    // the bone is drawn now. Where the game measures a floor put to is not known yet, so it is measured to
-    // my own place.
+    // the bone is drawn now, a Sim's hand among them. A floor put is measured to the spot it goes on.
     const HeldPlace mine = heldPlace(world(), code_, sim);
     HeldPlace there = mine;
     std::optional<World::SlotBonePlace> bone;
@@ -825,12 +847,21 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
             }
             there = slotPlace(world(), code_, *target, reach.slot);
             bone = slotBoneNow(target, reach.slot);
+        } else {
+            const FloorSpot spot = floorSpot(sim, *world().find(reach.object));
+            there = {fixedTiles(spot.x), fixedTiles(spot.y), 0};
         }
     }
     if (bone) {
         there = {fixedTiles(bone->x), fixedTiles(bone->y), bone->height};
     }
-    const float height = there.height - mine.height;
+    // A bone's height already has the stage its object stands on in it.
+    const auto floorAt = [&](const HeldPlace& at, std::int32_t level, bool withStage) {
+        const float x = static_cast<float>(at.x) / 65536.0f, y = static_cast<float>(at.y) / 65536.0f;
+        return world().floorHeightAt(x, y, level) + (withStage ? world().standingLift(level - 1, y, x) : 0.0f);
+    };
+    const std::int32_t thereLevel = mode == Reaching::Mode::PutOnFloor ? sim.level : target->level;
+    const float height = there.height + floorAt(there, thereLevel, !bone) - mine.height - floorAt(mine, sim.level, true);
     const float distance = std::hypot(static_cast<float>(there.x - mine.x) / 65536.0f, static_cast<float>(there.y - mine.y) / 65536.0f);
     const int band = height < 0.4f ? 0 : height < 0.7f ? 1 : height < 0.9f ? 2 : 3;
     constexpr std::uint8_t kEntryFlag = 0x08;
@@ -899,17 +930,10 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
     // faces the way I face now, turned by the reach clip's root turn (see PlayingAnimation::IkObject).
     PlayingAnimation::IkObject ik;
     ik.heading = sim.heading ? *sim.heading : compassHeading(sim.data[kDirectionField]);
-    ik.level = static_cast<std::int16_t>(sim.level);
     ik.height = there.height;
-    if (mode == Reaching::Mode::PutOnFloor) {
-        const FloorSpot spot = floorSpot(sim, *world().find(reach.object));
-        ik.x = spot.x;
-        ik.y = spot.y;
-    } else {
-        ik.x = static_cast<float>(there.x) / 65536.0f;
-        ik.y = static_cast<float>(there.y) / 65536.0f;
-        ik.level = static_cast<std::int16_t>(target->level);
-    }
+    ik.x = static_cast<float>(there.x) / 65536.0f;
+    ik.y = static_cast<float>(there.y) / 65536.0f;
+    ik.level = static_cast<std::int16_t>(thereLevel);
     if (bone) {
         ik.tilt = bone->tilt;
     }

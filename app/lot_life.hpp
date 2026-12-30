@@ -1262,6 +1262,11 @@ private:
     LookAim lookAim(const ts2::sim::LookTarget& target, const ts2::scene::Scene& scene);
     LookAim lookAim(const ts2::sim::SimObject& sim, const ts2::scene::Scene& scene);
     std::optional<std::array<float, 3>> lookPoint(const ts2::sim::LookTarget& target, const LookAim& aim, double nowMs);
+    struct PosedSim {
+        const ts2::scene::Actor* actor;
+        const std::vector<ts2::scene::Transform>* nodes;  // its rig's, as last posed
+    };
+    std::optional<PosedSim> posedSim(std::int16_t sim, const ts2::scene::Scene& scene) const;
     std::optional<bool> lookReaches(const ts2::sim::SimObject& sim, const ts2::sim::LookTarget& target, const ts2::scene::Scene& scene);
     // `kind` is 1 for targeting slots, 2 for routing slots.
     void aimAtSlot(LookAim& aim, const ts2::sim::SimObject& object, int kind, std::size_t slot, const ts2::scene::Scene& scene);
@@ -1269,7 +1274,9 @@ private:
     ts2::scene::SceneRays::Point rayPoint(const ts2::sim::RayPoint& point, const ts2::scene::Scene& scene);
     std::optional<ts2::scene::Transform> drawnJoint(const LookAim& aim, double nowMs);
     std::optional<ts2::scene::Transform> partSlot(std::int16_t part, std::size_t slot, const ts2::scene::Scene& scene);
-    std::optional<ts2::scene::Transform> slotPlace(const ts2::scene::PlacedObject& placed, std::size_t slot, const ts2::scene::Scene& scene);
+    std::optional<ts2::scene::Transform> slotPlace(const ts2::scene::PlacedObject& placed, std::size_t slot, const ts2::scene::Scene& scene,
+                                                   const ts2::scene::Transform* drawnBase = nullptr);
+    std::optional<ts2::scene::Transform> simSlotPlace(std::int16_t sim, std::size_t slot, const ts2::scene::Scene& scene) const;
     std::optional<ts2::sim::World::SlotBonePlace> slotBonePlace(const ts2::sim::SimObject& container, std::int16_t slot, ts2::scene::Scene& scene);
     float platformTurn(const ts2::sim::SimObject& object);
     const ts2::scene::Transform& standingPlace(const ts2::scene::PlacedObject& placed, const ts2::scene::Scene& scene) const;

@@ -9,6 +9,15 @@
 
 namespace ts2::sim {
 
+// Played backwards, a clip starts at the last event with that number. Without one it starts at its start.
+struct ClipStart {
+    double skippedMs = 0;
+    std::size_t eventsTold = 0;
+};
+ClipStart startAtEvent(const World& world, const std::string& name, float speed, int event);
+
+std::size_t eventsPassed(const World& world, const std::string& name, float speed, double playedMs);
+
 // The play it is in counts. -1 when it plays until stopped.
 std::int16_t playsLeft(const World& world, const PlayingOverlay& overlay, double nowMs);
 

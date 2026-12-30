@@ -1149,6 +1149,7 @@ void LotSimulation::setRouteSources(RouteSources sources) {
                                     std::span<const std::optional<ModelBone>> joints) {
         return placementSpots(placed, owner, slot, joints);
     });
+    world_.setFloorHeights([this](float x, float y, std::int32_t level) { return floorHeight(level, y, x); });
     world_.setObjectFits([this](const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction) {
         return objectFits(placed, x, y, level, direction);
     });

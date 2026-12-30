@@ -3407,6 +3407,14 @@ public:
     using ObjectFits = std::function<bool(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction)>;
     void setObjectFits(ObjectFits f) { objectFits_ = std::move(f); }
     const ObjectFits& objectFits() const { return objectFits_; }
+    // Stages are left out. Without it all floors are at 0.
+    using FloorHeights = std::function<float(float x, float y, std::int32_t level)>;
+    void setFloorHeights(FloorHeights f) { floorHeights_ = std::move(f); }
+    float floorHeightAt(float x, float y, std::int32_t level) const { return floorHeights_ ? floorHeights_(x, y, level) : 0.0f; }
+    // False when the material isn't known.
+    using GiveRecolour = std::function<bool(SimObject& object, const ChosenRecolour& recolour)>;
+    void setGiveRecolour(GiveRecolour f) { giveRecolour_ = std::move(f); }
+    const GiveRecolour& giveRecolour() const { return giveRecolour_; }
     // 0.4 tiles clear of the objects and Sims round it.
     using ClearSpot = std::function<std::array<float, 2>(const SimObject& sim, float x, float y, std::int32_t level)>;
     void setClearSpot(ClearSpot f) { clearSpot_ = std::move(f); }
@@ -3919,6 +3927,8 @@ private:
     SlotRouter slotRouter_;
     PlacementSpots placementSpots_;
     ObjectFits objectFits_;
+    FloorHeights floorHeights_;
+    GiveRecolour giveRecolour_;
     ClearSpot clearSpot_;
     RoofOver roofOver_;
     ObjectFootprint objectFootprint_;

@@ -1482,6 +1482,140 @@ void animateObjectEventsReachTheirTree() {
     CHECK(car.data[0x21] == 5);
 }
 
+void animateStartsAtAnEvent() {
+    static constexpr float kLength = 2608;
+    const auto primitive = [](std::uint16_t opcode, std::initializer_list<std::uint8_t> bytes) {
+        Instruction in;
+        in.opcode = opcode;
+        in.trueTarget = T;
+        in.falseTarget = E;
+        std::copy(bytes.begin(), bytes.end(), in.operands.begin());
+        return in;
+    };
+    MemoryCodeSource code;
+    code.addStrings(kObjectGroup, 0x86, {"o-fill"});
+    code.addStrings(ts2::sim::kGlobalGroup, 0x81, {"o-fill"});
+    code.add(kObjectGroup, 0x1000, bhav({primitive(0x0069, {0, 0, 0x10, 0xE0, 0x01, 0x10, owner::kMyData, 0x0B, 0})}));
+    code.add(kObjectGroup, 0x1002, bhav({primitive(0x0069, {0, 0, 0x10, 0x20, 0x01, 0x10, owner::kMyData, 0x0B, 0})}));
+    code.add(kObjectGroup, 0x1003, bhav({primitive(0x006B, {0, 0, 0x12, 0x20, 0x01, 0x10, owner::kMyData, 0x0B, 0, 0x86, 0x64})}));
+    code.add(kObjectGroup, 0x1004, bhav({primitive(0x006A, {0, 0, 0x10, 0x20, 0x01, 0x10, 0x81})}));
+    code.add(kObjectGroup, 0x1001, bhav({
+        expr(owner::kMyData, 0x20, op::kAssign, owner::kParam, 0, 1, E),
+        expr(owner::kMyData, 0x21, op::kAdd, owner::kLiteral, 1, T, E),
+    }, 5));
+    ts2::sim::World world;
+    world.setAnimationLengths([](const std::string&) -> std::optional<float> { return kLength; });
+    world.setAnimationEvents([](const std::string&) -> const std::vector<ts2::sim::AnimationEvent>& {
+        static const std::vector<ts2::sim::AnimationEvent> events{{641, 101}, {1308, 102}, {1941, 103}};
+        return events;
+    });
+    auto& pot = world.create(kObjectGroup, definition("Pot", 0));
+    Vm vm(code, {}, &world);
+    const auto near = [](double a, double b) { return std::fabs(a - b) < 0.01; };
+    const auto tell = [&] {
+        const auto ignore = [](const ts2::sim::RunResult&) {};
+        ts2::sim::tellAnimateSimEvents(world, vm, pot.id, ignore, world.clockMs());
+        ts2::sim::tellOverlayEvents(world, vm, pot.id, ignore, world.clockMs());
+    };
+
+    pot.thread.temps[0] = 102;
+    CHECK(vm.run(pot, kObjectGroup, 0x1000).outcome == Outcome::True && pot.animation);
+    CHECK(near(pot.animation->lengthMs, 1308) && near(world.clockMs() - pot.animation->clipStartMs(), kLength - 1308));
+    CHECK(pot.animation->startMs == world.clockMs() && pot.animation->eventsTold == 1);
+    tell();
+    CHECK(pot.data[0x20] == 102 && pot.data[0x21] == 1);
+    world.advanceClock(600);
+    tell();
+    CHECK(pot.data[0x21] == 1);
+    world.advanceClock(70);
+    tell();
+    CHECK(pot.data[0x20] == 101 && pot.data[0x21] == 2);
+
+    pot.thread.temps[0] = 101;
+    CHECK(vm.run(pot, kObjectGroup, 0x1000).outcome == Outcome::True && pot.animation->eventsTold == 3);
+    pot.thread.temps[0] = 7;
+    CHECK(vm.run(pot, kObjectGroup, 0x1000).outcome == Outcome::True && pot.animation->eventsTold == 0 && pot.animation->lengthMs == kLength);
+    pot.thread.temps[0] = 103;
+    CHECK(vm.run(pot, kObjectGroup, 0x1002).outcome == Outcome::True && near(pot.animation->lengthMs, kLength - 1941));
+    CHECK(near(world.clockMs() - pot.animation->clipStartMs(), 1941));
+
+    pot.thread.temps[2] = -64;
+    CHECK(vm.run(pot, kObjectGroup, 0x1003).outcome == Outcome::True && pot.overlays.size() == 1);
+    CHECK(pot.overlays.front().speed == -2 && near(pot.overlays.front().lengthMs, 1941 / 2.0));
+    pot.thread.temps[2] = 0;
+    CHECK(vm.run(pot, kObjectGroup, 0x1003).outcome == Outcome::Error);
+
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    sim.personData[0x3A] = 30;
+    sim.thread.temps[0] = 102;
+    CHECK(vm.run(sim, kObjectGroup, 0x1004).outcome == Outcome::Sleeping && sim.animation && near(sim.animation->lengthMs, 1300));
+}
+
+void clipsPlayedBackwardsTellTheirEventsFromTheEnd() {
+    Instruction animate;
+    animate.opcode = 0x0069;
+    animate.trueTarget = T;
+    animate.falseTarget = E;
+    const std::uint8_t bytes[] = {0x00, 0x00, 0xC0, 0xE0, 0x01, 0x10, owner::kMyData, 0x0B, 0x00, 0x00, 0x00};
+    std::copy(std::begin(bytes), std::end(bytes), animate.operands.begin());
+    MemoryCodeSource code;
+    code.addStrings(kObjectGroup, 0x86, {"o-lid"});
+    code.add(kObjectGroup, 0x1000, bhav({animate}));
+    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kMyData, 0x20, op::kAssign, owner::kParam, 0, T, E)}, 5));
+    ts2::sim::World world;
+    world.setAnimationLengths([](const std::string&) -> std::optional<float> { return 1000.0f; });
+    world.setAnimationEvents([](const std::string&) -> const std::vector<ts2::sim::AnimationEvent>& {
+        static const std::vector<ts2::sim::AnimationEvent> events{{100, 1}, {700, 2}};
+        return events;
+    });
+    auto& lid = world.create(kObjectGroup, definition("Lid", 0));
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(lid, kObjectGroup, 0x1000).outcome == Outcome::True);
+    const std::pair<int, int> told[] = {{250, 0}, {100, 2}, {500, 2}, {100, 1}};
+    for (const auto& [ms, event] : told) {
+        world.advanceClock(ms);
+        ts2::sim::tellAnimateSimEvents(world, vm, lid.id, [](const ts2::sim::RunResult&) {}, world.clockMs());
+        CHECK(lid.data[0x20] == event);
+    }
+}
+
+void animateStopNamesTheObjectsOwnClip() {
+    constexpr std::uint32_t kMugCode = 0x7F000123;
+    const auto stop = [](std::uint8_t flags) {
+        Instruction in;
+        in.opcode = 0x006C;
+        in.trueTarget = T;
+        in.falseTarget = E;
+        const std::uint8_t bytes[] = {0x00, 0x00, flags, owner::kStackObjectId, 0x00, 0x00, 0x86, 0x00};
+        std::copy(std::begin(bytes), std::end(bytes), in.operands.begin());
+        return in;
+    };
+    MemoryCodeSource code;
+    code.addStrings(kMugCode, 0x86, {"o2a-mug-carry"});
+    code.addStrings(kMugCode, 0x192, {"o2c-mug-carry"});
+    code.addStrings(kObjectGroup, 0x86, {"o-other"});
+    code.add(kObjectGroup, 0x1000, bhav({stop(0x00)}));
+    code.add(kObjectGroup, 0x1001, bhav({stop(0x10)}));
+    ts2::sim::World world;
+    auto& child = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    child.personData[0x3A] = 8;
+    auto& mug = world.create(kMugCode, typed(kChairGuid));
+    for (const char* name : {"o2a-mug-carry", "o2c-mug-carry"}) {
+        ts2::sim::PlayingOverlay overlay;
+        overlay.name = name;
+        overlay.plays = -1;
+        mug.overlays.push_back(overlay);
+    }
+    Vm vm(code, {}, &world);
+    child.thread.stackObjectId = mug.id;
+    child.thread.temps[5] = child.id;
+    CHECK(vm.run(child, kObjectGroup, 0x1001).outcome == Outcome::True);
+    CHECK(mug.overlays.size() == 1 && mug.overlays.front().name == "o2a-mug-carry");
+    CHECK(vm.run(child, kObjectGroup, 0x1000).outcome == Outcome::True && mug.overlays.empty());
+    child.thread.temps[5] = mug.id;
+    CHECK(vm.run(child, kObjectGroup, 0x1001).outcome == Outcome::Error);
+}
+
 // Animate Object byte 10 flag 0x02 reads the entry from the list for the age of the Sim in temp 5
 // (a dining chair sliding as a child sits), else from the object list, flag 0x20 from the running tree's lists instead of the
 // object's, and flag 0x01 takes the flip from temp 3.
@@ -1576,6 +1710,14 @@ void animateSimCarriesOnTheSavedClip() {
         CHECK(std::fabs((world.clockMs() - a.clipStartMs()) * 3 - 2850) < 0.01 && std::fabs(a.fadeInMs - 233.333f) < 0.01f);
         CHECK(a.eventsTold == 1);
     }
+
+    sim.thread = {};
+    sim.animation.reset();
+    ts2::sim::SimObject::ResumedClip partway{"a-soc-talkListen-side-loop150-agree-wow", 1.0f, 100};
+    partway.atMs = 3000.0f;
+    sim.resumedClip = partway;
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::Sleeping && sim.animation);
+    CHECK(sim.animation && sim.animation->lengthMs == 1450.0f && world.clockMs() - sim.animation->clipStartMs() == 3000.0);
 }
 
 // Animate Sim byte 8 flag 0x04 turns the clip by temp 4 eighths of a turn. 4 and 180 are both half a turn.
@@ -1726,5 +1868,8 @@ std::vector<Test> vmAnimationTests() {
         {"Animate Sim follows on as the clip before ends", animateSimFollowsOnAsTheClipBeforeEnds},
         {"Animate Object events reach their tree", animateObjectEventsReachTheirTree},
         {"Animate Object reads the Sim's list", animateObjectReadsTheSimsList},
+        {"Animate starts at an event", animateStartsAtAnEvent},
+        {"clips played backwards tell their events from the end", clipsPlayedBackwardsTellTheirEventsFromTheEnd},
+        {"Animate Stop names the object's own clip", animateStopNamesTheObjectsOwnClip},
     };
 }

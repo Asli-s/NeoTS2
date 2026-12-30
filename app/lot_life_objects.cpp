@@ -404,7 +404,7 @@ void LotLife::hideModels(ts2::scene::Scene& scene) {
     const auto& world = sim_->world();
     const auto hiddenId = [&](std::uint32_t id) {
         const auto* object = id <= static_cast<std::uint32_t>(INT16_MAX) ? world.find(static_cast<std::int16_t>(id)) : nullptr;
-        return object != nullptr && (ts2::sim::modelHidden(*object) || (world.cutscene() && world.cutscene()->hides(*object)) || waitsBelow(*object) ||
+        return object != nullptr && (ts2::sim::modelHidden(*object) || ts2::sim::fadedOut(*object) || (world.cutscene() && world.cutscene()->hides(*object)) || waitsBelow(*object) ||
                                      (hidingUnder_ && ts2::sim::hiddenUnderCover(world, *object, *hidingUnder_)));
     };
     const auto hide = [&](std::size_t index, bool hidden) {
@@ -564,11 +564,12 @@ std::optional<ts2::scene::Transform> LotLife::partSlot(std::int16_t part, std::s
 // A slot hangs under bones of the object's own, which its clip poses: a dining chair's getting-in
 // clip holds the seat still as the chair slides out and back, and one that leaves the chair out
 // takes the seat out with it.
-std::optional<ts2::scene::Transform> LotLife::slotPlace(const ts2::scene::PlacedObject& placed, std::size_t slot, const ts2::scene::Scene& scene) {
+std::optional<ts2::scene::Transform> LotLife::slotPlace(const ts2::scene::PlacedObject& placed, std::size_t slot, const ts2::scene::Scene& scene,
+                                                        const ts2::scene::Transform* drawnBase) {
     if (slot >= placed.slots.size() || !placed.slots[slot]) {
         return std::nullopt;
     }
-    const auto& base = standingPlace(placed, scene);
+    const auto& base = drawnBase != nullptr ? *drawnBase : standingPlace(placed, scene);
     // An object playing a clip carries its slots with the bones they sit at: a carpool's passenger
     // seat drives off with the car.
     const auto* object = placed.object <= static_cast<std::uint32_t>(INT16_MAX) ? sim_->world().find(static_cast<std::int16_t>(placed.object))
@@ -596,7 +597,19 @@ std::optional<ts2::scene::Transform> LotLife::slotPlace(const ts2::scene::Placed
     return turned(base * *placed.slots[slot]);
 }
 
-// None for an object a Sim holds, which only the Sim's pose places.
+std::optional<ts2::scene::Transform> LotLife::simSlotPlace(std::int16_t sim, std::size_t slot, const ts2::scene::Scene& scene) const {
+    const auto posed = posedSim(sim, scene);
+    if (!posed || slot >= posed->actor->slotNodes.size() || posed->actor->slotNodes[slot] < 0) {
+        return std::nullopt;
+    }
+    const auto node = static_cast<std::size_t>(posed->actor->slotNodes[slot]);
+    const auto place = pose_->drawnAt.find(posed->actor->object);
+    if (place == pose_->drawnAt.end() || node >= posed->nodes->size()) {
+        return std::nullopt;
+    }
+    return place->second * (*posed->nodes)[node];
+}
+
 std::optional<ts2::sim::World::SlotBonePlace> LotLife::slotBonePlace(const ts2::sim::SimObject& container, std::int16_t slot,
                                                                      ts2::scene::Scene& scene) {
     if (slot < 0 || !scene.floorHeight) {
@@ -608,11 +621,23 @@ std::optional<ts2::sim::World::SlotBonePlace> LotLife::slotBonePlace(const ts2::
         return p.object == static_cast<std::uint32_t>(container.id);
     });
     const bool drawn = placed != scene.placedObjects.end() && placed->instance < scene.instances.size();
-    if (drawn && heldNow_.contains(placed->instance)) {
-        return std::nullopt;
+    std::optional<ts2::scene::Transform> bone;
+    if (container.isPerson()) {
+        bone = simSlotPlace(container.id, index, scene);
+    } else if (drawn && heldNow_.contains(placed->instance)) {
+        if (pose_ == nullptr) {
+            return std::nullopt;
+        }
+        // The last place given is the one it is drawn at.
+        const auto held = std::find_if(pose_->places.rbegin(), pose_->places.rend(), [&](const auto& p) { return p.first == placed->instance; });
+        if (held == pose_->places.rend()) {
+            return std::nullopt;
+        }
+        bone = slotPlace(*placed, index, scene, &held->second);
+    } else if (drawn) {
+        bone = slotPlace(*placed, index, scene);
     }
-    auto bone = drawn ? slotPlace(*placed, index, scene) : std::nullopt;
-    if (!bone) {
+    if (!bone && !container.isPerson()) {
         bone = partSlot(container.id, index, scene);
     }
     // One out of the world is drawn with an empty place.
