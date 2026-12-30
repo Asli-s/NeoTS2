@@ -1017,9 +1017,13 @@ struct LightMaps {
     int skirtMargin = 0;
 };
 
-// See Scene::thingLights. `storey` counts from the ground storey (0).
+namespace objectlights {
+struct SceneLamps;
+}
+// See Scene::thingLights. `storey` counts from the ground storey (0). `more` may be null.
 enum class LightGroup : std::uint8_t;
-using ThingLights = std::function<std::vector<ObjectLighting>(const Mesh& mesh, const Transform& inLot, int storey, LightGroup group)>;
+using ThingLights = std::function<std::vector<ObjectLighting>(const Mesh& mesh, const Transform& inLot, int storey, LightGroup group,
+                                                              const objectlights::SceneLamps* more)>;
 struct Scene;
 struct LotWalls;
 struct LotGround;

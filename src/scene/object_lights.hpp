@@ -37,6 +37,14 @@ struct LampLight {
     float floorFalloff = 0, floorReach = 0;    // how fast that fades, and from how far around it (tiles)
 };
 
+using Corners = std::array<std::array<float, 3>, 8>;
+
+// A cutscene's own lamps, which no wall or floor stops. `corners` are in lot coordinates.
+struct SceneLamps {
+    std::vector<LampLight> lamps;
+    Corners corners{};
+};
+
 // The room a point is in, 0 outdoors. `level` counts from the ground storey.
 using RoomAt = std::function<std::int16_t(int level, float x, float y)>;
 

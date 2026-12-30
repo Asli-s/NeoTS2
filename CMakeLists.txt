@@ -710,6 +710,7 @@ add_library(ts2scene
     src/scene/light_corners.cpp
     src/scene/lot_lighting.cpp
     src/scene/lot_light_objects.cpp
+    src/scene/cutscene_lights.cpp
     src/scene/light_map_texels.cpp
     src/scene/lot_light_maps.cpp
     src/scene/lot_shadow.cpp

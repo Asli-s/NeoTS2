@@ -185,22 +185,7 @@ const Model* modelOf(Assets& assets, std::map<std::string, std::optional<Model>>
     } catch (const std::exception&) {
         return nullptr;
     }
-    for (const auto& l : m.tree.container.links) {
-        if ((l.type & 0xFFFFFF00u) != 0xC9C81B00u) {
-            continue;  // not a light resource
-        }
-        if (const auto data = assets.byKey(l)) {
-            try {
-                auto r = sg::parseLight(*data);
-                // What an object's directional or ambient light does on the lot is not known yet.
-                if (r.kind == "cPointLight" || r.kind == "cSpotLight") {
-                    m.lights[lowered(r.name)] = r;
-                }
-            } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("lights: a light resource that can't be read is left out: ") + ex.what());
-            }
-        }
-    }
+    m.lights = lightResources(assets, m.tree);
     slot = std::move(m);
     return &*slot;
 }
@@ -553,3 +538,28 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
 }
 
 } // namespace ts2::scene::lotlightobjects
+
+namespace ts2::scene {
+
+std::map<std::string, scenegraph::LightResource> lightResources(Assets& assets, const scenegraph::ResourceNode& model) {
+    std::map<std::string, scenegraph::LightResource> out;
+    for (const auto& l : model.container.links) {
+        if ((l.type & 0xFFFFFF00u) != 0xC9C81B00u) {
+            continue;  // not a light resource
+        }
+        if (const auto data = assets.byKey(l)) {
+            try {
+                auto r = scenegraph::parseLight(*data);
+                // What an object's directional or ambient light does on the lot is not known yet.
+                if (r.kind == "cPointLight" || r.kind == "cSpotLight") {
+                    out[lower(r.name)] = r;
+                }
+            } catch (const std::exception& ex) {
+                diag::warnOnce(std::string("lights: a light resource that can't be read is left out: ") + ex.what());
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace ts2::scene

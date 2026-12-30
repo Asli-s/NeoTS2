@@ -596,6 +596,12 @@ float CrossFade::at(double seconds) const {
     return length > 0 ? std::clamp(strength.at(static_cast<float>((seconds - static_cast<double>(delay)) / static_cast<double>(length))), 0.0f, 1.0f) : 0.0f;
 }
 
+bool crossFadeStarts(std::string_view name, float msLeft) {
+    constexpr float kTooLateMs = 35;
+    const std::string known = lower(name);
+    return !(msLeft < kTooLateMs) || (known != "crossfadesnapshort" && known != "crossfadesnapstandard" && known != "crossfadesnaplong");
+}
+
 std::optional<CrossFade> File::crossFade(std::string_view name) const {
     const VisualEffect* effect = find(name);
     if (effect == nullptr) {

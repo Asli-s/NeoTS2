@@ -318,8 +318,9 @@ inline void appendScene(ts2::scene::Scene& out, ts2::scene::Scene add, const ts2
         }
     }
     if (add.thingLights && !out.thingLights) {
-        out.thingLights = [lights = std::move(add.thingLights), place](const Mesh& mesh, const Transform& inLot, int storey, LightGroup group) {
-            auto sets = lights(mesh, inLot, storey, group);
+        out.thingLights = [lights = std::move(add.thingLights), place](const Mesh& mesh, const Transform& inLot, int storey, LightGroup group,
+                                                                              const objectlights::SceneLamps* more) {
+            auto sets = lights(mesh, inLot, storey, group, more);
             for (auto& set : sets) {
                 placeLights(set, place);
             }

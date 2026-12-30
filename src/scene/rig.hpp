@@ -78,7 +78,8 @@ struct Rig {
 };
 
 // A skeleton's rig, from its model (e.g. "auskel"). Empty when the model is missing or unreadable.
-Rig loadRig(Assets& assets, const std::string& skeleton);
+// `nameLights` names its light nodes too, for clips that move lights.
+Rig loadRig(Assets& assets, const std::string& skeleton, bool nameLights = false);
 
 // The rig sized to a body stretch of `stretch`, rotations kept: how the game sizes a Sim's skeleton
 // by its age data's stretch (teens are the adult skeleton at 0.94). Each joint's rest translation is
@@ -137,7 +138,7 @@ struct PlaceFit {
 std::array<float, 3> fittedPlace(const PlaceFit& fit, std::array<float, 3> t, float ms);
 
 // An animation bound to a rig: per node, the channel that rotates it and the one that moves it
-// (-1 for none, the last when an animation has more than one), and the limbs it reaches with IK.
+// (-1 for none), and the limbs it reaches with IK.
 // A mirrored animation plays on the other side of the body: each channel of a joint named "l_..."
 // moves the "r_..." joint and the other way round, and every value is reflected across the axis of
 // the joint it moves (see mirroredTurn). Turns one way are the clips of the other way, mirrored.
@@ -156,6 +157,12 @@ struct RigAnimation {
         int node = -1;
     };
     std::vector<Oriented> oriented;
+    // A few clips turn a joint by more than one channel. Each counts the same.
+    struct MoreTurn {
+        int joint = -1;
+        int channel = -1;
+    };
+    std::vector<MoreTurn> moreTurns;
     bool mirrored = false;
 };
 // A rotation channel "X_fk" turns joint X (a pet's "head_fk" its head), and scalar channel and node

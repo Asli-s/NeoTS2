@@ -2114,6 +2114,8 @@ void effectsFileReads() {
     CHECK(fade && !fade->realTime && std::abs(fade->at(0.5) - 1) < 1e-5f && std::abs(fade->at(2) - 0.25f) < 1e-5f && !fade->over(2.4) && fade->over(2.6));
     levels.cameras[0].flags = 0;
     CHECK(!levels.crossFade("fade") && !levels.crossFade("bad") && levels.screenCovers("fade").empty());
+    CHECK(ts2::effects::crossFadeStarts("crossFadeSnapShort", 35) && !ts2::effects::crossFadeStarts("crossFadeSnapShort", 34));
+    CHECK(!ts2::effects::crossFadeStarts("CROSSFADESNAPLONG", 8) && ts2::effects::crossFadeStarts("crossFadeSnapStandardRealTime", 8));
     levels.screens[0] = {ts2::effects::ScreenBlock::kAdded, 0, {{1, 0, 0}, {0, 0, 1}}, {{1, 0}}, 2, 0.5f, "grid"};
     const auto covers = levels.screenCovers("Fade");
     CHECK(covers.size() == 1 && covers[0].texture == "grid" && !covers[0].at(0.4) && !covers[0].at(2.6));

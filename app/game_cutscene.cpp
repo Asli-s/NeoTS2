@@ -5,6 +5,7 @@
 #include "diag/log.hpp"
 #include "formats/anim.hpp"
 #include "formats/cinematic_scene.hpp"
+#include "platform/platform.hpp"
 #include "scene/rig.hpp"
 
 #include <algorithm>
@@ -79,8 +80,8 @@ void Game::followCutscene(float realSeconds) {
     const auto& world = lotLife_->simulation().world();
     const auto& cutscene = world.cutscene();
     if (cutsceneView_ && (!cutscene || !cutscene->playing || cutsceneView_->number != cutscene->number)) {
-        // The fade back to the player's view comes a few milliseconds before the end, and the world's
-        // clock is ahead of the one drawn by.
+        // Moving in fades back a few milliseconds before the end, and the world's clock is ahead of the one
+        // drawn by.
         startCrossFades(world.clockMs());
         endCutsceneView();
         lotLife_->fadeObjects(lot_, lotPose_, objectFade());
@@ -90,6 +91,14 @@ void Game::followCutscene(float realSeconds) {
     }
     if (!cutsceneView_ && !startCutsceneView(*cutscene)) {
         return;
+    }
+    if (const bool open = dialogOpen(); open != cutsceneView_->pointerShown) {
+        cutsceneView_->pointerShown = open;
+        if (open) {
+            ts2::platform::showCursor();
+        } else {
+            ts2::platform::hideCursor();
+        }
     }
     const double nowMs = lotLife_->seconds() * 1000;
     const auto next = std::find_if(cutscene->camera.begin(), cutscene->camera.end(), [&](const auto& clip) { return nowMs < clip.startMs; });
@@ -123,6 +132,9 @@ void Game::followCutscene(float realSeconds) {
     cutsceneCamera_ = camera;
     playCameraEffects(*cutscene, nowMs);
     seeCutsceneRooms(*cutscene);
+    if (lotLife_->lightCutscene(lot_, lotPose_, cutsceneView_->origin)) {
+        renderer_.replaceLightSets(lot_);
+    }
     lotLife_->fadeObjects(lot_, lotPose_, cutsceneFade(*cutscene));
 }
 
@@ -215,7 +227,8 @@ std::vector<Game::CutsceneView::Fade> Game::crossFadesOf(const ts2::sim::Cutscen
         }
         for (const auto& event : animation->events) {
             const auto named = ts2::anim::effectEvent(event);
-            if (auto fade = named ? effects->crossFade(named->effect) : std::nullopt) {
+            const float msLeft = static_cast<float>(clip.endMs - clip.startMs) - static_cast<float>(event.timeMs);
+            if (auto fade = named && ts2::effects::crossFadeStarts(named->effect, msLeft) ? effects->crossFade(named->effect) : std::nullopt) {
                 fades.push_back({clip.startMs + event.timeMs, std::move(*fade)});
             }
         }
@@ -287,9 +300,10 @@ bool Game::startCutsceneView(const ts2::sim::Cutscene& cutscene) {
     lotView_.setWallMode(cutscene.wholeHouse ? kWholeHouse : kCutaway);
     lotLife_->setSpeed(ts2::sim::Speed::Normal);
     orbit_.turnKey = 0;
-    orbit_.dragSpeed = {0, 0};
+    endCameraDrag();
     down_ = false;
     pieMenu_.close();
+    ts2::platform::hideCursor();
     if (audio_) {
         audio_->setDipping(true);
     }
@@ -356,6 +370,9 @@ void Game::endCutsceneView() {
         effect->stop(true);
     }
     cutsceneView_.reset();
+    if (!freeCam_) {
+        ts2::platform::showCursor();
+    }
     cutsceneCamera_.reset();
     cutsceneFilm_.reset();
     cutscenePictures_.clear();
@@ -363,6 +380,7 @@ void Game::endCutsceneView() {
     lotView_.view.level = std::clamp(before.level, lotView_.ground, lotView_.top);
     lotView_.setWallMode(before.wallMode);
     if (lotLife_) {
+        lotLife_->endCutsceneLights(lot_);
         lotLife_->setSpeed(before.speed);
         // BUGFIX: in the original a scene that starts while everyone sleeps leaves the game at ultra speed,
         // as setting the speed again also replaces the one to go back to.

@@ -97,7 +97,7 @@ int Rig::find(const std::string& name) const {
     return -1;
 }
 
-Rig loadRig(Assets& assets, const std::string& skeleton) {
+Rig loadRig(Assets& assets, const std::string& skeleton, bool nameLights) {
     Rig rig;
     const auto cres = assets.byName(kCres, skeleton + "_cres");
     if (!cres) {
@@ -118,7 +118,8 @@ Rig loadRig(Assets& assets, const std::string& skeleton) {
         const auto& node = tree.nodes[index];
         Rig::Node n;
         // A shape node is a joint too, as in held objects whose root_rot holds the mesh.
-        if (node.kind == sg::SceneNode::Kind::Transform || node.kind == sg::SceneNode::Kind::ShapeRef) {
+        if (node.kind == sg::SceneNode::Kind::Transform || node.kind == sg::SceneNode::Kind::ShapeRef ||
+            (nameLights && node.kind == sg::SceneNode::Kind::LightRef)) {
             n.name = lower(node.name);
         }
         n.parent = parent;
@@ -495,7 +496,11 @@ void bindRotation(const Rig& rig, const anim::Animation& animation, int channel,
     if (!forward && known != bound.oriented.end()) {
         return;
     }
-    bound.rotation[static_cast<std::size_t>(node)] = channel;
+    int& turns = bound.rotation[static_cast<std::size_t>(node)];
+    if (!forward && turns >= 0) {
+        bound.moreTurns.push_back({node, turns});
+    }
+    turns = channel;
     if (forward && known == bound.oriented.end()) {
         bound.oriented.push_back(orientedJoint(rig, animation, joint, node));
     }
@@ -510,18 +515,30 @@ std::array<float, 4> worldTurn(const Rig& rig, const std::vector<Transform>& loc
     return turn;
 }
 
+std::array<float, 4> oneTurnOf(const Rig::Node& joint, const RigAnimation& animation, int channel, float ms, bool added) {
+    const auto& sampled = animation.animation->channels[static_cast<std::size_t>(channel)];
+    const auto turn = added ? channelTurn(sampled, ms) : animatedRotation(joint, sampled, ms);
+    return animation.mirrored ? mirroredTurn(turn, joint.mirrorAxis) : turn;
+}
+
 } // namespace
 
 std::array<float, 4> channelTurnOf(const Rig& rig, const RigAnimation& animation, std::size_t node, int channel, float ms,
                                    const std::vector<Transform>& local, bool added) {
     const auto& joint = rig.nodes[node];
-    const auto& sampled = animation.animation->channels[static_cast<std::size_t>(channel)];
     const auto oriented = std::ranges::find(animation.oriented, static_cast<int>(node), &RigAnimation::Oriented::joint);
     if (oriented == animation.oriented.end() || oriented->weight < 0) {
-        const auto turn = added ? channelTurn(sampled, ms) : animatedRotation(joint, sampled, ms);
-        return animation.mirrored ? mirroredTurn(turn, joint.mirrorAxis) : turn;
+        auto turn = oneTurnOf(joint, animation, channel, ms, added);
+        float mixed = 1;
+        for (const auto& more : animation.moreTurns) {
+            if (more.joint == static_cast<int>(node)) {
+                mixed += 1;
+                turn = turnToward(turn, oneTurnOf(joint, animation, more.channel, ms, added), 1 / mixed);
+            }
+        }
+        return turn;
     }
-    auto turn = channelTurn(sampled, ms);
+    auto turn = channelTurn(animation.animation->channels[static_cast<std::size_t>(channel)], ms);
     if (animation.mirrored) {
         turn = mirroredTurn(turn, joint.mirrorAxis);
     }

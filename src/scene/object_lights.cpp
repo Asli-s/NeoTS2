@@ -209,8 +209,6 @@ std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>&
 
 namespace {
 
-using Corners = std::array<std::array<float, 3>, 8>;
-
 // The corners of a primitive's box (its node origin when it has no vertices), placed in the world.
 Corners boxCorners(const Primitive& primitive, const Transform& transform) {
     std::array<float, 3> low = primitive.origin, high = primitive.origin;
@@ -288,7 +286,8 @@ ObjectLighting roomBase(const lotlighting::Room& lit, int group, const std::opti
 
 // The lights a part in room `room` (0 outdoors) gets, as the game picks them: the directional lights
 // of `base` and the room's point lights, the eight that score best, directionals first.
-ObjectLighting choose(ObjectLighting base, const std::vector<PointLight>& points, std::int16_t room, const Corners& corners) {
+ObjectLighting choose(ObjectLighting base, const std::vector<PointLight>& points, std::int16_t room, const Corners& corners,
+                      const std::vector<PointLight>& more = {}, const Corners* moreCorners = nullptr) {
     constexpr std::size_t kMaxLights = 8;
     // Kept between calls, as a Sim's parts choose again whenever it moves.
     thread_local std::vector<std::pair<float, ObjectLighting::Light>> scored;
@@ -299,6 +298,11 @@ ObjectLighting choose(ObjectLighting base, const std::vector<PointLight>& points
     for (const auto& p : points) {
         if (p.room == room) {
             scored.push_back({score(p, corners), p.light});
+        }
+    }
+    for (const auto& p : more) {
+        if (p.room == room) {
+            scored.push_back({score(p, moreCorners != nullptr ? *moreCorners : corners), p.light});
         }
     }
     std::erase_if(scored, [](const auto& s) { return !(s.first > 0); });
@@ -338,7 +342,8 @@ std::vector<float> key(const ObjectLighting& set) {
 // part, so the thing keeps the daylight as it fades.
 std::vector<ObjectLighting> thingSets(const std::map<std::int16_t, lotlighting::Room>& rooms, const ObjectLighting& outdoor,
                                       const std::vector<PointLight>& points, const RoomAt& roomAt, const Mesh& mesh, const Transform& inLot,
-                                      int storey, const std::array<float, 2>& at, LightGroup group) {
+                                      int storey, const std::array<float, 2>& at, LightGroup group, const std::vector<PointLight>& more = {},
+                                      const Corners* moreCorners = nullptr) {
     const std::int16_t id = roomAt(storey, at[0], at[1]);
     const auto room = rooms.find(id);
     const int kind = group == LightGroup::Sims ? lotlighting::kSims : lotlighting::kObjects;
@@ -352,7 +357,7 @@ std::vector<ObjectLighting> thingSets(const std::map<std::int16_t, lotlighting::
     }
     std::vector<ObjectLighting> out;
     for (const auto& primitive : mesh.primitives) {
-        out.push_back(choose(base, points, id, boxCorners(primitive, inLot)));
+        out.push_back(choose(base, points, id, boxCorners(primitive, inLot), more, moreCorners));
     }
     if (id == 0 && std::none_of(out.begin(), out.end(), hasPointLight)) {
         out.clear();
@@ -368,9 +373,13 @@ ThingLights thingLights(std::map<std::int16_t, lotlighting::Room> rooms, ObjectL
     if (!roomAt) {
         return {};
     }
-    return [rooms = std::move(rooms), outdoor = std::move(outdoor), points = pointLights(portals, lamps, rangeCutoff, blockers), roomAt = std::move(roomAt)](
-               const Mesh& mesh, const Transform& inLot, int storey, LightGroup group) {
-        return thingSets(rooms, outdoor, points, roomAt, mesh, inLot, storey, {inLot.m[3], inLot.m[7]}, group);
+    return [rooms = std::move(rooms), outdoor = std::move(outdoor), points = pointLights(portals, lamps, rangeCutoff, blockers), roomAt = std::move(roomAt), rangeCutoff](
+               const Mesh& mesh, const Transform& inLot, int storey, LightGroup group, const SceneLamps* more) {
+        const std::array<float, 2> at{inLot.m[3], inLot.m[7]};
+        if (more == nullptr) {
+            return thingSets(rooms, outdoor, points, roomAt, mesh, inLot, storey, at, group);
+        }
+        return thingSets(rooms, outdoor, points, roomAt, mesh, inLot, storey, at, group, pointLights({}, more->lamps, rangeCutoff), &more->corners);
     };
 }
 

@@ -1242,8 +1242,6 @@ void LotLife::relightAll(ts2::scene::Scene& scene) {
 // An object takes the sun that reaches it under the buildings' shadow where it stands now, and a
 // thing or a Sim the lights of the room it is in (doors and windows keep theirs).
 void LotLife::relight(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, int storey) {
-    // Light sets only ever grow. Past this a thing keeps the light it has.
-    constexpr std::size_t kMaxLightSets = 4096;
     if (index >= scene.instances.size()) {
         return;
     }
@@ -1256,14 +1254,34 @@ void LotLife::relight(ts2::scene::Scene& scene, std::size_t index, const ts2::sc
             relit_.push_back(index);
         }
     }
+    if (!cutsceneLit_.contains(index)) {
+        giveLights(scene, index, inLot, storey, nullptr);
+    }
+}
+
+void LotLife::giveLights(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, int storey,
+                         const ts2::scene::objectlights::SceneLamps* lamps) {
+    // Light sets only ever grow. Past this a thing keeps the light it has.
+    constexpr std::size_t kMaxLightSets = 4096;
+    auto& instance = scene.instances[index];
     if (!scene.thingLights || instance.lightGroup == ts2::scene::LightGroup::Portals || instance.mesh < 0 ||
         static_cast<std::size_t>(instance.mesh) >= scene.meshes.size()) {
         return;
     }
+    const auto setNow = [&](std::size_t part) {
+        const int set = part < instance.partLightSets.size() ? instance.partLightSets[part] : instance.lightSet;
+        return set >= 0 && static_cast<std::size_t>(set) < scene.lightSets.size() ? set : -1;
+    };
+    // A cutscene's lights move, so an older set seldom matches.
+    const std::size_t from = lamps != nullptr ? scene.lightSets.size() : 0;
     std::vector<int> parts;
     for (auto& set : scene.thingLights(scene.meshes[static_cast<std::size_t>(instance.mesh)], inLot,
-                                       ts2::scene::objectlights::lightStorey(scene.floorHeight, inLot, storey), instance.lightGroup)) {
-        const auto same = std::find(scene.lightSets.begin(), scene.lightSets.end(), set);
+                                       ts2::scene::objectlights::lightStorey(scene.floorHeight, inLot, storey), instance.lightGroup, lamps)) {
+        if (const int now = lamps != nullptr ? setNow(parts.size()) : -1; now >= 0 && scene.lightSets[static_cast<std::size_t>(now)] == set) {
+            parts.push_back(now);
+            continue;
+        }
+        const auto same = std::find(scene.lightSets.begin() + static_cast<std::ptrdiff_t>(from), scene.lightSets.end(), set);
         if (same == scene.lightSets.end() && scene.lightSets.size() >= kMaxLightSets) {
             return;
         }

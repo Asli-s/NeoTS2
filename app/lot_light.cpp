@@ -781,8 +781,8 @@ PutLight putLotLight(ts2::scene::Scene& scene, const LotLight& light, const ts2:
         scene.objectShadows = std::make_shared<const objectshadow::Layout>(objectshadow::layout(scene, light.settings.day.sunDirection, place));
     }
     scene.thingLights = [lights = objectlights::thingLights(light.light.rooms, light.outdoor, light.light.portals, light.found.lampLights, light.rangeCutoff, light.base->roomAt, light.light.blockers),
-                         place](const Mesh& mesh, const Transform& inLot, int storey, LightGroup group) {
-        auto sets = lights(mesh, inLot, storey, group);
+                         place](const Mesh& mesh, const Transform& inLot, int storey, LightGroup group, const objectlights::SceneLamps* more) {
+        auto sets = lights(mesh, inLot, storey, group, more);
         for (auto& set : sets) {
             placeLights(set, place);
         }

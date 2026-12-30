@@ -470,6 +470,9 @@ struct CrossFade {
     bool over(double seconds) const { return seconds > static_cast<double>(delay) + static_cast<double>(length); }
 };
 
+// Three of the fades are left out right at the end, so the view cuts back to the player's.
+bool crossFadeStarts(std::string_view name, float msLeft);
+
 struct File {
     std::array<std::uint32_t, kBlockTypes> blockCounts{};  // every type's count, by type - 1
     std::vector<CameraBlock> cameras;

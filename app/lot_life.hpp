@@ -7,6 +7,7 @@
 #include "scene/animation_library.hpp"
 #include "scene/cas_picture.hpp"
 #include "scene/catalog_bins.hpp"
+#include "scene/cutscene_lights.hpp"
 #include "scene/edited_sim.hpp"
 #include "scene/face_sliders.hpp"
 #include "scene/jewelry.hpp"
@@ -836,6 +837,11 @@ public:
     // does. `pose` is the scene's as last posed.
     void fadeObjects(ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose, const std::optional<ts2::scene::objectfade::View>& view);
 
+    // Called after `update` each frame. True when the light sets got new numbers (see
+    // Renderer::replaceLightSets).
+    bool lightCutscene(ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose, const ts2::scene::Transform& origin);
+    bool endCutsceneLights(ts2::scene::Scene& scene);
+
     // The lot objects whose materials the last update changed (scene instance, its materials), for
     // the renderer. Materials new to the lot were added to its scene.
     const std::vector<std::pair<std::size_t, std::vector<int>>>& changedMaterials() const { return objectMaterials_.changed(); }
@@ -1349,6 +1355,16 @@ private:
     // wears that one.
     void dressFromSource(std::int16_t id);
     void relight(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, int storey);
+    void giveLights(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, int storey,
+                    const ts2::scene::objectlights::SceneLamps* lamps);
+    std::uint32_t cutsceneGroups(std::int16_t id) const;
+    struct CutsceneLit {
+        ts2::scene::Transform inLot;
+        int storey = 0;
+        std::uint32_t groups = 0;
+    };
+    std::map<std::size_t, CutsceneLit> cutsceneLit_;
+    std::unique_ptr<ts2::scene::cutscenelights::LightRig> cutsceneRig_;
     // Gives the lot's plants and outdoor objects the look of the season and the snow on the ground,
     // whenever those change.
     void dressForSeason(ts2::scene::Scene& scene);

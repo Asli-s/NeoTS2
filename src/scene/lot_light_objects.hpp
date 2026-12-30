@@ -18,8 +18,16 @@ namespace ts2::content {
 struct Lot;
 }
 
+namespace ts2::scenegraph {
+struct LightResource;
+struct ResourceNode;
+}
+
 namespace ts2::scene {
 class Assets;
+
+// By their names in lowercase.
+std::map<std::string, scenegraph::LightResource> lightResources(Assets& assets, const scenegraph::ResourceNode& model);
 }
 
 namespace ts2::scene::lotlightobjects {

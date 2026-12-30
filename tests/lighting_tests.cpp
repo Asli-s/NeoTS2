@@ -2,6 +2,7 @@
 #include "test_support.hpp"
 #include "../app/lot_view.hpp"
 #include "content/lighting_state.hpp"
+#include "scene/cutscene_lights.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/lot_skirt.hpp"
 #include "scene/incidence_map.hpp"
@@ -341,8 +342,8 @@ void objectsGetTheWindowLightsOfTheirRoom() {
     sims.ambient = {0.66445f, 0.62695f, 0.57278f};
     rooms[4].groups[lotlighting::kSims] = sims;
     const auto lightsAt = objectlights::thingLights(rooms, {}, {}, {lamp}, 0.275f, roomAt);
-    const auto simSets = lightsAt(scene.meshes[0], thing.transform, 0, LightGroup::Sims);
-    const auto thingSets = lightsAt(scene.meshes[0], thing.transform, 0, LightGroup::Props);
+    const auto simSets = lightsAt(scene.meshes[0], thing.transform, 0, LightGroup::Sims, nullptr);
+    const auto thingSets = lightsAt(scene.meshes[0], thing.transform, 0, LightGroup::Props, nullptr);
     CHECK(simSets.size() == 1 && thingSets.size() == 1);
     if (simSets.size() == 1 && thingSets.size() == 1) {
         CHECK(simSets[0].ambient == sims.ambient && thingSets[0].ambient == objects.ambient);
@@ -392,9 +393,94 @@ void objectsOutdoorsGetTheOutdoorLampsAndWindows() {
     if (set.lights.size() == 3) CHECK(set.lights[2].point && set.lights[2].position == post.position);
 
     const auto lightsAt = objectlights::thingLights({}, outdoor, {}, {post, inside}, 0.275f, roomAt);
-    const auto sim = lightsAt(scene.meshes[0], near.transform, 0, LightGroup::Sims);
-    CHECK(sim.size() == 1 && lightsAt(scene.meshes[0], far.transform, 0, LightGroup::Sims).empty());
+    const auto sim = lightsAt(scene.meshes[0], near.transform, 0, LightGroup::Sims, nullptr);
+    CHECK(sim.size() == 1 && lightsAt(scene.meshes[0], far.transform, 0, LightGroup::Sims, nullptr).empty());
     if (sim.size() == 1) CHECK(sim[0].lights.size() == 4 && sim[0].simLights.empty() && sim[0].lights[3].point);
+}
+
+void cutsceneLampsLightOnlyTheirThings() {
+    using namespace ts2::scene;
+    Mesh mesh;
+    mesh.primitives.resize(1);
+    mesh.primitives[0].positions = {-0.25f, -0.25f, 0, 0.25f, 0.25f, 0.5f};
+    const auto at = Transform::at(1.5f, 1.5f, 0, 0);
+    const auto roomAt = [](int, float, float) { return std::int16_t(0); };
+    objectlights::LampLight post;
+    post.position = {2.5f, 1.5f, 1.2f};
+    post.color = {1.5f, 1.47f, 1.44f};
+    post.falloff = 0.4f;
+    ObjectLighting outdoor;
+    outdoor.ambient = {0.2f, 0.2f, 0.2f};
+    const auto points = [&](const std::vector<objectlights::LampLight>& around, const std::vector<objectlights::LampLight>& own) {
+        const auto lightsAt = objectlights::thingLights({}, outdoor, {}, around, 0.275f, roomAt);
+        objectlights::SceneLamps more;
+        more.lamps = own;
+        more.corners.fill({1.5f, 1.5f, 0.2f});
+        const auto sets = lightsAt(mesh, at, 0, LightGroup::Sims, &more);
+        return sets.empty() ? std::size_t{0} : sets[0].lights.size();
+    };
+    const auto white = [](float strength) {
+        objectlights::LampLight lamp;
+        lamp.position = {1.5f, 1.5f, 6};
+        lamp.color = {strength, strength, strength};
+        lamp.falloff = 0;
+        return lamp;
+    };
+    CHECK(points({}, {}) == 0 && points({}, {white(1)}) == 1 && points({post}, {white(1)}) == 2);
+    CHECK(points({}, {white(0.15f)}) == 0 && points({}, {white(0.16f)}) == 1);
+    auto elsewhere = white(1);
+    elsewhere.room = 4;
+    CHECK(points({}, {elsewhere}) == 0);
+    CHECK(points({post}, std::vector<objectlights::LampLight>(12, white(1))) == 8);
+    auto spot = white(1);
+    spot.spot = true;
+    spot.axis = {0, 0, 1};
+    spot.coneAngle = 0.7f;
+    CHECK(points({}, {spot}) == 1);
+    spot.axis = {1, 0, 0};
+    CHECK(points({}, {spot}) == 0);
+}
+
+void aCutscenesClipMovesAndDimsItsLights() {
+    using namespace ts2::scene;
+    CHECK(cutscenelights::setOf("point1a") == 1 && cutscenelights::setOf("spot2b") == 2 && cutscenelights::setOf("spot3a") == 4);
+    CHECK(cutscenelights::setOf("a") == 0 && cutscenelights::setOf("lamp") == 0);
+    auto rig = std::make_shared<Rig>();
+    rig->nodes.push_back({"root", -1, {0, 0, 0}, {0, 0, 0, 1}});
+    rig->nodes.push_back({"spot1a", 0, {0, 0, 0}, {0, 0, 0, 1}});
+    rig->nodes.push_back({"point2a", 0, {0, 0, 0}, {0, 0, 0, 1}});
+    rig->nodes.push_back({"point2b", 0, {0, 0, 0}, {0, 0, 0, 1}});
+    cutscenelights::LightRig lights;
+    lights.rig = rig;
+    objectlights::LampLight white;
+    white.color = {1, 1, 1};
+    lights.lights = {{"spot1a", 1, 1, white}, {"point2a", 2, 2, white}, {"point2b", 3, 2, white}};
+
+    using ts2::anim::ChannelKind;
+    const auto channel = [](std::string name, ChannelKind kind, std::vector<float> values) {
+        ts2::anim::Channel c;
+        c.name = std::move(name);
+        c.flags = static_cast<std::uint32_t>(values.size()) << 29 | 15u << 25 | static_cast<std::uint32_t>(kind) << 22 | 0x8000u;
+        for (const float v : values) {
+            c.components.push_back({{{0, v, 0, 0}}});
+        }
+        return c;
+    };
+    auto animation = std::make_shared<ts2::anim::Animation>();
+    animation->channels = {channel("spot1a", ChannelKind::Rotation, {90, 0, 0}), channel("spot1a", ChannelKind::Translation, {1, 2, 3}),
+                           channel("spot1a", ChannelKind::Rotation, {0, 0, 0})};
+    animation->otherTargets.push_back({8, "spot1a", {channel("diffuseScale", ChannelKind::Scalar, {0.5f}), channel("diffuse", ChannelKind::Rotation, {0, 1, 0})}});
+    animation->otherTargets.push_back({8, "point2a", {channel("diffuseScale", ChannelKind::Scalar, {2})}});
+    const auto clip = bindAnimation(*rig, animation);
+    const auto all = cutscenelights::shining(lights, clip, 0, Transform::at(10, 0, 0, 0), 4, 7);
+    CHECK(all.size() == 2);
+    if (all.size() == 2) {
+        CHECK(all[0].room == 4 && all[0].color[0] == 0.5f && all[0].color[1] == 0.5f && all[0].color[2] == 0.5f);
+        CHECK(std::abs(all[0].position[0] - 11) < 1e-4f && std::abs(all[0].position[1] - 2) < 1e-4f && std::abs(all[0].position[2] - 3) < 1e-4f);
+        CHECK(std::abs(all[0].axis[0]) < 1e-4f && std::abs(all[0].axis[1] + 0.70711f) < 1e-4f && std::abs(all[0].axis[2] - 0.70711f) < 1e-4f);
+        CHECK(all[1].color[0] == 2);
+    }
+    CHECK(cutscenelights::shining(lights, clip, 0, Transform{}, 4, 1).size() == 1 && cutscenelights::shining(lights, clip, 0, Transform{}, 4, 0).empty());
 }
 
 // A window's part whose node is in a room gets the room's door and window light with the floor light
@@ -2511,6 +2597,8 @@ std::vector<Test> lightingTests() {
         {"door and window parts in rooms get the floor light under them", doorAndWindowPartsInRoomsGetTheFloorLightUnderThem},
         {"objects get the window lights of their room", objectsGetTheWindowLightsOfTheirRoom},
         {"objects outdoors get the outdoor lamps and windows", objectsOutdoorsGetTheOutdoorLampsAndWindows},
+        {"cutscene lamps light only their things", cutsceneLampsLightOnlyTheirThings},
+        {"a cutscene's clip moves and dims its lights", aCutscenesClipMovesAndDimsItsLights},
         {"Sim shadows follow the game", simShadowsFollowTheGame},
         {"moving shadows follow their object", movingShadowsFollowTheirObject},
         {"The family picture's shadow follows the game", familyPictureShadowFollowsTheGame},
