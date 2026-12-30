@@ -2613,8 +2613,51 @@ void checkTreesNestOnlySoDeep() {
     sim.thread.temps[3] = fridge.id;
     Vm vm(code, {}, &world);
     const std::array<std::int16_t, 1> onFridge{fridge.id};
-    CHECK(vm.run(controller, kObjectGroup, 0x1100, onFridge).outcome == Outcome::DepthLimit);
-    CHECK(sim.queue.empty());
+    CHECK(vm.run(controller, kObjectGroup, 0x1100, onFridge).outcome == Outcome::False);
+    CHECK(sim.queue.empty() && sim.failedRun.has_value() && !controller.failedRun.has_value());
+}
+
+void aFailedCheckResetsItsSimNotTheCaller() {
+    MemoryCodeSource code;
+    auto fridgeType = typed(kFridgeGuid);
+    fridgeType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    ts2::ttab::InteractionTable table;
+    table.interactions.resize(4);
+    for (std::uint16_t i = 0; i < 4; ++i) {
+        table.interactions[i].stringIndex = i;
+        table.interactions[i].flags = 0x40;
+        table.interactions[i].action = 0x1000;
+    }
+    table.interactions[0].test = table.interactions[2].test = 0x1001;
+    table.interactions[1].test = 0x1002;
+    code.addInteractionTable(kObjectGroup, 0x80, table);
+    code.add(kObjectGroup, 0x1000, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 0, T, T)}));
+    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kMyData, 0x21, op::kAdd, owner::kLiteral, 1, T, E)}));
+    code.add(kObjectGroup, 0x1002, bhav({expr(owner::kTemp, 0, op::kIsFlagSet, owner::kLiteral, 17, T, T)}));
+    Instruction push = pushInteraction(0, 0, 1, T, F);
+    push.operands[3] |= 0x20;
+    code.add(kObjectGroup, 0x1100, bhav({push}, 1));
+    push.operands[0] = 1;
+    code.add(kObjectGroup, 0x1101, bhav({push}, 1));
+
+    ts2::sim::World world;
+    auto& controller = world.create(kObjectGroup, typed(0x0BADF00D));
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& fridge = world.create(kObjectGroup, fridgeType);
+    controller.thread.stackObjectId = sim.id;
+    sim.personData[0x3A] = 30;
+    const std::array<std::int16_t, 1> onFridge{fridge.id};
+    Vm vm(code, {}, &world);
+
+    const auto menu = ts2::sim::pieMenu(vm, code, sim, fridge);
+    CHECK(menu.choices.size() == 2 && menu.choices[0].interaction == 0 && menu.choices[1].interaction == 3);
+    CHECK(sim.data[0x21] == 1 && sim.failedRun.has_value());
+    CHECK(vm.run(controller, kObjectGroup, 0x1100, onFridge).outcome == Outcome::False && sim.data[0x21] == 1);
+
+    sim.failedRun.reset();
+    CHECK(vm.run(controller, kObjectGroup, 0x1100, onFridge).outcome == Outcome::True && sim.queue.size() == 1);
+    CHECK(vm.run(controller, kObjectGroup, 0x1101, onFridge).outcome == Outcome::False && sim.queue.size() == 1);
+    CHECK(sim.failedRun.has_value() && !controller.failedRun.has_value());
 }
 
 Instruction idleForInput(std::uint16_t counterParam, bool mayStart, bool immediate, std::uint16_t t,
@@ -3206,6 +3249,24 @@ void countsGoDownInAnObjectsTurn() {
     CHECK(!ts2::sim::isSwitchedOff(chair));
     chair.data[0x38] = 0x04;
     CHECK(ts2::sim::isSwitchedOff(chair));
+}
+
+void aTreeRunAtOnceThatFailsLeavesItsObjectInError() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({expr(owner::kMyData, 0x21, op::kAdd, owner::kLiteral, 1, 1, E),
+                                         expr(owner::kTemp, 0, op::kIsFlagSet, owner::kLiteral, 17, T, T)}));
+    code.add(kObjectGroup, 0x1001, bhav({primitiveCall(0x0000, T, E)}));
+    ts2::sim::World world;
+    auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+    Vm vm(code, {}, &world);
+    CHECK(vm.runEvent(chair, kObjectGroup, 0x1000, 0, {}).outcome == Outcome::Error);
+    CHECK(chair.failedRun.has_value() && chair.data[0x21] == 1);
+    CHECK(vm.runEvent(chair, kObjectGroup, 0x1000, 0, {}).outcome == Outcome::False && chair.data[0x21] == 1);
+    chair.failedRun.reset();
+    CHECK(vm.runEvent(chair, kObjectGroup, 0x1FFF, 0, {}).outcome == Outcome::MissingCode && chair.failedRun.has_value());
+    chair.failedRun.reset();
+    const std::int16_t ticks[] = {5};
+    CHECK(vm.runOnce(chair, kObjectGroup, 0x1001, ticks).outcome == Outcome::Sleeping && chair.failedRun.has_value());
 }
 
 void onTimerSetsChangesAndRemovesTimers() {
@@ -5696,6 +5757,7 @@ std::vector<Test> vmInteractionTests() {
         {"a pushed line that waits leaves the Sim to reset", pushedLineThatWaitsLeavesTheSimToReset},
         {"paired multi-tile parts hand their interactions on", pairedPartsHandTheirInteractionsOn},
         {"check trees nest only so deep", checkTreesNestOnlySoDeep},
+        {"a failed check resets its Sim, not the caller", aFailedCheckResetsItsSimNotTheCaller},
         {"Idle for Input starts queued interactions", idleForInputStartsQueuedInteractions},
         {"Idle for Input tests what starts", idleForInputTestsWhatStarts},
         {"the interrupted interaction is kept when it is on an object", theInterruptedInteractionIsKeptWhenItIsOnAnObject},
@@ -5706,6 +5768,7 @@ std::vector<Test> vmInteractionTests() {
         {"queued interactions show and cancel", queuedInteractionsShowAndCancel},
         {"linked interactions drop each other", linkedInteractionsDropEachOther},
         {"On Timer sets, changes and removes timers", onTimerSetsChangesAndRemovesTimers},
+        {"a tree run at once that fails leaves its object in error", aTreeRunAtOnceThatFailsLeavesItsObjectInError},
         {"saved timers come back", savedTimersComeBack},
         {"counts go down in an object's turn", countsGoDownInAnObjectsTurn},
         {"Message runs the receiver's handler on me", messageRunsTheReceiversHandlerOnMe},

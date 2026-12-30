@@ -35,6 +35,23 @@ bool Execution::findLocationFor(const bhav::Instruction& in, Frame& f) {
     if (placed == nullptr) {
         throw Stop{Outcome::Error, "no object to place", std::to_string(placedId)};
     }
+    const bool bySlot = o[0] >= 5 && o[0] <= 8;
+    const bool onLine = o[0] == 3 || o[0] == 4;
+    const SimObject* ref = &me();
+    if (inOperands || (o[2] & kReferenceInLocal)) {
+        std::int16_t refId = 0;
+        if (inOperands) {
+            refId = read(o[7], static_cast<std::uint16_t>(o[8] | o[9] << 8), f);
+        } else if (o[1] < f.locals.size()) {
+            refId = f.locals[o[1]];
+        } else {
+            throw Stop{Outcome::Error, "local index out of range", std::to_string(o[1])};
+        }
+        ref = world().findIncludingRemoved(refId);
+        if (ref == nullptr) {
+            throw Stop{Outcome::Error, "no reference object to place by", std::to_string(refId)};
+        }
+    }
     // An object already going stays where it is.
     if (placed->removed || placed->removing || placed->deleting) {
         return false;
@@ -43,21 +60,6 @@ bool Execution::findLocationFor(const bhav::Instruction& in, Frame& f) {
         leaveSpot(*placed, true);
         takeOutOfWorld(*placed);
         return true;
-    }
-    const bool bySlot = o[0] >= 5 && o[0] <= 8;
-    const bool onLine = o[0] == 3 || o[0] == 4;
-    std::int16_t refId = me().id;
-    if (inOperands) {
-        refId = read(o[7], static_cast<std::uint16_t>(o[8] | o[9] << 8), f);
-    } else if (o[2] & kReferenceInLocal) {
-        if (o[1] >= f.locals.size()) {
-            throw Stop{Outcome::Error, "local index out of range", std::to_string(o[1])};
-        }
-        refId = f.locals[o[1]];
-    }
-    const SimObject* ref = world().find(refId);
-    if (ref == nullptr) {
-        throw Stop{Outcome::Error, "no reference object to place by", std::to_string(refId)};
     }
     if (bySlot) {
         const auto number = static_cast<std::int16_t>(o[10] | o[11] << 8);

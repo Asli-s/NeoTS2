@@ -563,6 +563,7 @@ public:
 
     // Shows the simulation's clock, speed and funds.
     void show(const std::string& clock, ts2::sim::Speed speed, bool paused, std::int32_t funds);
+    void blinkClock(bool frozen);
     // Puts up the household's thumbnails.
     void showHousehold(std::vector<Skewer::Member> members);
     // Puts a household Sim's newly drawn portrait on its thumbnail and the live panel.
@@ -669,6 +670,7 @@ private:
     int shownPanel() const { return petShown_ ? petLive_ : live_; }
     // Shows or hides the live panel, the one for the selected Sim's kind.
     void showLivePanel(bool show);
+    void hidePanels(bool hide);
     void showPetsBackground(bool pets);
     // Moves a panel so that its anchor (a hidden window captioned "<window id>:bl") sits on that
     // window of the puck.
@@ -956,6 +958,8 @@ private:
     std::optional<std::uint32_t> queuePressed_;  // the queue icon the left button went down on
     // The pause button blinks while paused: whether it shows pressed, and since when.
     bool pauseLit_ = false, wasPaused_ = false;
+    bool clockShown_ = true;
+    std::chrono::steady_clock::time_point clockBlink_;
     std::chrono::steady_clock::time_point pauseBlink_;
     // The inventory and rewards panel pauses the game while it is open. Unpausing closes it.
     bool rewardsPaused_ = false;

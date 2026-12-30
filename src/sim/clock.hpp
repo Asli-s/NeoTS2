@@ -46,6 +46,7 @@ constexpr std::size_t kLotValueHigh = 0x2E;  // the land's value / 1000, the res
 constexpr std::size_t kLotValueLow = 0x2F;
 constexpr std::size_t kObjectsValueHigh = 0x30;  // the objects' value the same way
 constexpr std::size_t kObjectsValueLow = 0x31;
+constexpr std::size_t kScriptSwitches = 0x33;  // flag 1 raises the step limit, flag 2 stops the clock (Freeze Time)
 constexpr std::size_t kCameraBusy = 0x34;  // the ticks until Camera Control works again, one less each tick
 } // namespace global
 
@@ -68,9 +69,11 @@ enum class TimeOfDay : std::int16_t { Day = 0, Evening = 1, Night = 2, Morning =
 // from 18 and night again from 19.
 TimeOfDay timeOfDay(int hour);
 
-// Moves the clock in `globals` on one tick: seconds, minutes, hours, then the date and the day of
-// the week. The Time Of Day global follows the hour, as the game sets it on every clock step. Every
-// month has 30 days. `midnight` is called with the new day set but the month not yet carried over.
+// Whether a witch has frozen time. Only the clock stands still.
+bool timeFrozen(std::span<const std::int16_t> globals);
+
+// Moves the clock in `globals` on one tick, unless time is frozen. The Time Of Day global follows the hour.
+// Every month has 30 days. `midnight` is called with the new day set but the month not yet carried over.
 void advanceClock(std::span<std::int16_t> globals, const std::function<void()>& midnight = {});
 
 // Sets the clock as Generic Sims Call 0x40 does, from temps 0-5: the hour (0-23), minute (0-59),
@@ -97,7 +100,7 @@ void setGameEdition(std::span<std::int16_t> globals, std::uint32_t installedPack
 // The installed packs those two globals hold.
 std::uint32_t gameEdition(std::span<const std::int16_t> globals);
 
-// The funds the Budget globals hold, and setting them (held to what the globals can hold, 0 and up).
+// The funds the Budget globals hold, and setting them, held to what the globals can hold. Below 0 is debt.
 std::int32_t funds(std::span<const std::int16_t> globals);
 void setFunds(std::span<std::int16_t> globals, std::int64_t funds);
 

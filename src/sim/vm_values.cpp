@@ -524,7 +524,7 @@ bool Execution::expression(const bhav::Instruction& in, Frame& f) {
         case op::kOr:                  set(lhs() | rhs()); return true;
         case op::kXor:                 set(lhs() ^ rhs()); return true;
         case op::kAbs:                 set(std::abs(rhs())); return true;
-        case op::kIsFlagSet:           return (lhs() & flagBit(rhs())) != 0;
+        case op::kIsFlagSet:           return flagSet(lhs(), rhs());
         case op::kSetFlag:             set(lhs() | flagBit(rhs())); return true;
         case op::kClearFlag:           set(lhs() & ~flagBit(rhs())); return true;
         case op::kIncrementAndLess:    return set(lhs() + 1) < rhs();

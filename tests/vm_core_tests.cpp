@@ -160,6 +160,37 @@ void flagsAreOneBased() {
     CHECK(t.temps[0] == 0);
 }
 
+void flagZeroAndNegativeFlags() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({expr(owner::kTemp, 0, op::kIsFlagSet, owner::kTemp, 1, T, F)}));
+    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kTemp, 0, op::kSetFlag, owner::kTemp, 1, T, F)}));
+    ThreadState t;
+    t.temps[0] = -2;
+    CHECK(runPrivate(code, t, 0x1000).outcome == Outcome::True);
+    CHECK(runPrivate(code, t, 0x1001).outcome == Outcome::True && t.temps[0] == -2);
+    t.temps[0] = 3;
+    CHECK(runPrivate(code, t, 0x1000).outcome == Outcome::False);
+    t.temps[1] = -1;
+    CHECK(runPrivate(code, t, 0x1000).outcome == Outcome::Error);
+    CHECK(runPrivate(code, t, 0x1001).outcome == Outcome::Error);
+}
+
+void anEmptyTreeEndsItsCallerToo() {
+    MemoryCodeSource code;
+    Instruction call;
+    call.opcode = 0x1001;
+    call.trueTarget = call.falseTarget = 1;
+    Instruction outer = call;
+    outer.opcode = 0x1000;
+    code.add(kObjectGroup, 0x1000, bhav({call, expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 5, F, F)}));
+    code.add(kObjectGroup, 0x1001, bhav({}));
+    code.add(kObjectGroup, 0x1002, bhav({outer, expr(owner::kTemp, 1, op::kAssign, owner::kLiteral, 6, T, F)}));
+    ThreadState t;
+    CHECK(runPrivate(code, t, 0x1001).outcome == Outcome::True);
+    CHECK(runPrivate(code, t, 0x1000).outcome == Outcome::True && t.temps[0] == 0);
+    CHECK(runPrivate(code, t, 0x1002).outcome == Outcome::True && t.temps[0] == 0 && t.temps[1] == 6);
+}
+
 void arithmeticWrapsAt16Bits() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({
@@ -1336,6 +1367,8 @@ std::vector<Test> vmCoreTests() {
         {"constants resolve by id range", constantsResolveByIdRange},
         {"constant bit 15 picks the upper tables", constantBit15PicksTheUpperTables},
         {"flags are one-based", flagsAreOneBased},
+        {"flag 0 tests the sign and negative flags are errors", flagZeroAndNegativeFlags},
+        {"an empty tree ends its caller too", anEmptyTreeEndsItsCallerToo},
         {"arithmetic wraps at 16 bits", arithmeticWrapsAt16Bits},
         {"division by zero is an error", divisionByZeroIsAnError},
         {"writing a literal is an error", writingALiteralIsAnError},

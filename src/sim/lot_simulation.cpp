@@ -2926,10 +2926,9 @@ void LotSimulation::stepObject(std::int16_t id) {
     if (SimObject* ran = world_.find(id); ran != nullptr) {
         noticePeople(*ran);
     }
-    // An object whose script fails (an error, a loop that never yields, or a primitive we don't run
-    // yet) is reset and starts over. With testingCheatsEnabled on, the game's errors wait for the
-    // player's answer in its "Object Error" dialog instead.
-    if (r.outcome != Outcome::Error && r.outcome != Outcome::StepLimit && r.outcome != Outcome::Unsupported) {
+    // An object whose script fails is reset and starts over. With testingCheatsEnabled on, the game's errors
+    // wait for the player's answer in its "Object Error" dialog instead.
+    if (r.outcome == Outcome::True || r.outcome == Outcome::False || r.outcome == Outcome::Sleeping || r.outcome == Outcome::MeRemoved) {
         settleFailedRun(id);
         return;
     }
@@ -3190,14 +3189,9 @@ void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type,
             return;
         }
         const std::int16_t onId = on.id;
-        const RunResult r = vm_.runOnce(on, t.group, entryTree);
-        if (r.outcome == Outcome::Sleeping) {
-            if (SimObject* me = world_.find(onId); me != nullptr && !me->removed && !me->failedRun) {
-                me->failedRun = FailedRun{kCheckTreeBlocked};
-            }
-            return;
+        if (const RunResult r = vm_.runOnce(on, t.group, entryTree); r.outcome != Outcome::Sleeping) {
+            note(r, onId);
         }
-        note(r, onId);
     };
     if (const std::uint16_t cleanup = treeOf(type, kCleanup); cleanup != 0) {
         // The object is free again: its lockout and use count are 0 and it isn't marked in use.

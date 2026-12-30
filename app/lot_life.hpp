@@ -143,6 +143,7 @@ public:
     // household's funds.
     std::string clockText(std::span<const std::string> days) { return ts2::sim::clockText(sim_->globals(), days); }
     std::int32_t funds() { return ts2::sim::funds(sim_->globals()); }
+    bool timeFrozen() { return ts2::sim::timeFrozen(sim_->globals()); }
     // The selected Sim's Aspiration person data (0 when no Sim is selected).
     std::int16_t aspiration();
     // The selected Sim's object id (0: none), and picking another Sim.

@@ -745,13 +745,16 @@ inline auto& slotAt(Container& values, std::int64_t index, const char* what) {
     return values[static_cast<std::size_t>(index)];
 }
 
-// The bit of a 16-bit value that flag `flag` (1 to 16) names. The game rejects only flags above 16. For
-// flag 0 or below its bit lies outside the value (the shift wraps to 32-bit bits), so it names none.
+// The bit flag `flag` (1 to 16) names. Flag 0 has no bit, but tests as set on a negative value.
 inline std::int16_t flagBit(std::int16_t flag) {
-    if (flag > 16) {
+    if (flag < 0 || flag > 16) {
         throw Stop{Outcome::Error, "flag number out of range", std::to_string(flag)};
     }
     return flag < 1 ? std::int16_t{0} : static_cast<std::int16_t>(1 << (flag - 1));
+}
+
+inline bool flagSet(std::int16_t value, std::int16_t flag) {
+    return flag == 0 ? value < 0 : (value & flagBit(flag)) != 0;
 }
 
 class Execution {

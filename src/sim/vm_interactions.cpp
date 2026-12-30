@@ -417,10 +417,8 @@ bool Execution::passesLineTest(SimObject& sim, const SimObject& object, QueuedIn
     sim.thread.temps = temps;
     waiting.testFlags = testedFlags(sim, check.outcome == Outcome::True);
     waiting.testValue = sim.data[kTestValueField];
-    if (check.outcome == Outcome::Sleeping) {
-        throw Stop{Outcome::Error, kCheckTreeBlocked, hex(line->test, 4)};
-    }
-    if (check.outcome != Outcome::True && check.outcome != Outcome::False) {
+    // A failed tree resets the Sim. One the engine can't run stops the caller.
+    if (check.outcome != Outcome::True && check.outcome != Outcome::False && !sim.failedRun) {
         throw Stop{check.outcome, "interaction test tree: " + check.reason, check.detail};
     }
     return check.outcome == Outcome::True;

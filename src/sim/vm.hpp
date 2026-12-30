@@ -265,6 +265,8 @@ public:
     // of `line` (see owner::kCheckTreeAdMin). With `icon` it checks a candidate (a pie menu line or one
     // autonomy weighs): Add/Change the Action String offers lines into `offered` and sets the queue icon
     // in `icon`. Without it, that primitive changes the Sim's running interaction as anywhere else.
+    // It counts its own steps. A tree that fails or waits leaves `me` in error, and every later check says
+    // no until `me` is reset on its next turn.
     RunResult runCheck(SimObject& me, std::uint32_t codeOwner, std::uint16_t tree, std::int16_t stackObject,
                        std::span<const std::int16_t> args, const ttab::Interaction& line, std::vector<OfferedAction>& offered,
                        InteractionIcon* icon = nullptr);

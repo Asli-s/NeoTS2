@@ -317,16 +317,39 @@ struct OwnStepCount {
     ~OwnStepCount() { steps = outer; }
 };
 
+// A tree run at once that fails or waits leaves its object in error until its next turn. A primitive the
+// engine doesn't run yet is our gap, not the object's error.
+void noteFailedAtOnce(SimObject& object, const RunResult& r) {
+    const bool failed = r.outcome == Outcome::Error || r.outcome == Outcome::StepLimit || r.outcome == Outcome::DepthLimit ||
+                        r.outcome == Outcome::MissingCode || r.outcome == Outcome::Sleeping;
+    if (failed && !object.failedRun) {
+        const std::string why = r.outcome == Outcome::Sleeping ? kCheckTreeBlocked : r.detail.empty() ? r.reason : r.reason + " " + r.detail;
+        object.failedRun = FailedRun{why, false, r.group, r.instance, r.pc};
+    }
+}
+
+// For an object whose run at once failed earlier, which runs nothing more until it is reset.
+RunResult refusedRun() {
+    RunResult refused;
+    refused.outcome = Outcome::False;
+    return refused;
+}
+
 }  // namespace
 
 RunResult Vm::runOnce(SimObject& me, std::uint32_t codeGroup, std::uint16_t tree, std::span<const std::int16_t> args) {
     ThreadState scratch;
     scratch.codeGroup = codeGroup;
-    return execute(scratch, codeGroup, &me, &tree, args);
+    const RunResult r = execute(scratch, codeGroup, &me, &tree, args);
+    noteFailedAtOnce(me, r);
+    return r;
 }
 
 RunResult Vm::runEvent(SimObject& me, std::uint32_t codeOwner, std::uint16_t tree, std::int16_t stackObject,
                        std::span<const std::int16_t> args, bool keepTemps) {
+    if (me.failedRun) {
+        return refusedRun();
+    }
     ThreadState event;
     event.temps = me.thread.temps;
     event.stackObjectId = stackObject;
@@ -336,6 +359,7 @@ RunResult Vm::runEvent(SimObject& me, std::uint32_t codeOwner, std::uint16_t tre
     if (!keepTemps) {
         me.thread.temps = event.temps;
     }
+    noteFailedAtOnce(me, r);
     return r;
 }
 
@@ -343,6 +367,10 @@ RunResult Vm::runCheck(SimObject& me, std::uint32_t codeOwner, std::uint16_t tre
                        std::span<const std::int16_t> args, const ttab::Interaction& line, std::vector<OfferedAction>& offered,
                        InteractionIcon* icon) {
     testedLine_ = line;
+    if (me.failedRun) {
+        return refusedRun();
+    }
+    const OwnStepCount own(stepsUsed_);
     ThreadState check;
     check.temps = me.thread.temps;
     check.stackObjectId = stackObject;
@@ -360,7 +388,10 @@ RunResult Vm::runCheck(SimObject& me, std::uint32_t codeOwner, std::uint16_t tre
     offered_ = icon != nullptr ? &offered : nullptr;
     candidateIcon_ = icon;
     RunResult r = execute(check, codeOwner, &me, &tree, args);
+    r.steps = stepsUsed_;
+    releaseWaiting(check);
     me.thread.temps = check.temps;
+    noteFailedAtOnce(me, r);
     return r;
 }
 
@@ -454,11 +485,7 @@ void Vm::resetCreated(SimObject& created, const ObjectType& type) {
             const OwnStepCount own(stepsUsed_);
             // Init runs to its end at once. One that waits is the new object's own error (the game's
             // 0x451), which it shows or is reset for on its next turn.
-            const RunResult init = runOnce(created, type.group, (*functions)[kInit].action);
-            if (init.outcome == Outcome::Sleeping && !created.failedRun) {
-                created.failedRun = FailedRun{kCheckTreeBlocked};
-            }
-            noteFailure(created, init);
+            noteFailure(created, runOnce(created, type.group, (*functions)[kInit].action));
         }
         finishSingleTileReset(created, type);
     }
@@ -854,18 +881,11 @@ RunResult Vm::checkFromTree(SimObject& who, std::uint32_t codeOwner, std::uint16
         return tooManyNestedChecks();
     }
     const NestedRun counted(nestedRuns_);
-    // Autonomy runs hundreds of check trees in one step. Each gets the step limit to itself. The
-    // line a running check tree tests is put back afterwards.
     struct Restore {
-        std::size_t& steps;
-        std::size_t outerSteps;
         std::optional<ttab::Interaction>& tested;
         std::optional<ttab::Interaction> outerTested;
-        ~Restore() {
-            steps = outerSteps;
-            tested = std::move(outerTested);
-        }
-    } restore{stepsUsed_, std::exchange(stepsUsed_, 0), testedLine_, std::move(testedLine_)};
+        ~Restore() { tested = std::move(outerTested); }
+    } restore{testedLine_, std::move(testedLine_)};
     std::vector<OfferedAction> offered;
     RunResult r = runCheck(who, codeOwner, tree, stackObject, callArgs, line, offered, icon);
     if (offeredOut != nullptr) {
@@ -874,7 +894,6 @@ RunResult Vm::checkFromTree(SimObject& who, std::uint32_t codeOwner, std::uint16
     if (testedLine_) {
         changed = std::move(*testedLine_);  // the outer line is put back next
     }
-    r.steps = stepsUsed_;  // with the trees it ran
     return r;
 }
 
@@ -883,11 +902,8 @@ RunResult Vm::runOnTop(ThreadState& thread, SimObject* me, std::uint32_t codeGro
     if (nestedRuns_ >= kMaxNestedRuns) {
         throw Stop{Outcome::DepthLimit, "too many nested runs", ""};
     }
-    // An object whose run at once failed earlier runs nothing more until it is reset.
     if (me != nullptr && me->failedRun) {
-        RunResult failed;
-        failed.outcome = Outcome::False;
-        return failed;
+        return refusedRun();
     }
     ThreadState nested;
     nested.temps = thread.temps;
@@ -897,12 +913,7 @@ RunResult Vm::runOnTop(ThreadState& thread, SimObject* me, std::uint32_t codeGro
     RunResult r;
     {
         const NestedRun counted(nestedRuns_);
-        // It counts its own steps, and the caller's count is put back after (PR-6).
-        struct Restore {
-            std::size_t& steps;
-            std::size_t outerSteps;
-            ~Restore() { steps = outerSteps; }
-        } restore{stepsUsed_, std::exchange(stepsUsed_, 0)};
+        const OwnStepCount own(stepsUsed_);
         r = execute(nested, codeGroup, me, &tree, callArgs);
     }
     releaseWaiting(nested);
@@ -920,12 +931,7 @@ RunResult Vm::runNow(SimObject& who, std::uint32_t codeGroup, std::uint16_t tree
     scratch.stackObjectId = stackObject;
     scratch.codeGroup = codeGroup;
     const NestedRun counted(nestedRuns_);
-    // Each such run counts its own steps, as the game counts nested runs apart (PR-6).
-    struct Restore {
-        std::size_t& steps;
-        std::size_t outerSteps;
-        ~Restore() { steps = outerSteps; }
-    } restore{stepsUsed_, std::exchange(stepsUsed_, 0)};
+    const OwnStepCount own(stepsUsed_);
     return execute(scratch, codeGroup, &who, &tree, callArgs);
 }
 
@@ -971,6 +977,7 @@ private:
     void noteFrameReturned();
     std::size_t simStackDepth() const;
     bool followBranch(bool branch);
+    bool leaveTo(std::uint16_t target, bool emptyTree);
     bool runAtOnce(const Execution::NamedCall& call);
 
     // After a failed run no exit is followed, so an error exit is no second error.
@@ -1092,6 +1099,12 @@ bool Vm::RunState::followBranch(bool branch) {
     const bhav::Instruction& done = frames_.back().code->instructions[frames_.back().pc];
     std::uint16_t target = branch ? done.trueTarget : done.falseTarget;
     thread_.lastResult = branch;
+    return leaveTo(target, false);
+}
+
+// Goes to node `target` of the top tree, unwinding returns. A tree without instructions (`emptyTree`) makes
+// its caller return true too. True when the run ended.
+bool Vm::RunState::leaveTo(std::uint16_t target, bool emptyTree) {
     while (true) {
         if (target == bhav::kTargetError) {
             const bhav::Instruction& at = frames_.back().code->instructions[frames_.back().pc];
@@ -1177,6 +1190,10 @@ bool Vm::RunState::followBranch(bool branch) {
             }
             return false;
         }
+        if (std::exchange(emptyTree, false)) {
+            target = bhav::kTargetTrue;
+            continue;
+        }
         const Frame& caller = frames_.back();
         const bhav::Instruction& callSite = caller.code->instructions[caller.pc];
         target = returned ? callSite.trueTarget : callSite.falseTarget;
@@ -1218,12 +1235,7 @@ bool Vm::RunState::runAtOnce(const Execution::NamedCall& call) {
     RunResult r;
     {
         const NestedRun counted(vm_.nestedRuns_);
-        // It counts its steps from 0, and the caller's count is put back after, as the game runs it.
-        struct Restore {
-            std::size_t& steps;
-            std::size_t outerSteps;
-            ~Restore() { steps = outerSteps; }
-        } restore{vm_.stepsUsed_, std::exchange(vm_.stepsUsed_, 0)};
+        const OwnStepCount own(vm_.stepsUsed_);
         const std::uint16_t tree = call.instance;
         r = vm_.execute(nested, call.codeOwner, target, &tree, call.args, call.group);
     }
@@ -1277,11 +1289,10 @@ Vm::RunState::Next Vm::RunState::start(const std::uint16_t* entry, std::span<con
 // game does before each primitive. Global 0x33 flag 1 raises the limit, and clearing it lowers the
 // limit and puts the count back to where it was raised.
 void Vm::RunState::countStep() {
-    constexpr std::size_t kObjectErrorFlags = 0x33;
     ++result_.steps;
     ++vm_.stepsUsed_;
     const Limits& limits = vm_.limits_;
-    if ((vm_.globals[kObjectErrorFlags] & 1) != 0) {
+    if ((vm_.globals[global::kScriptSwitches] & 1) != 0) {
         if (vm_.stepLimit_ < limits.maxRaisedSteps) {
             vm_.stepLimit_ = limits.maxRaisedSteps;
             thread_.stepsAtRaise = vm_.stepsUsed_;
@@ -1299,7 +1310,7 @@ Vm::RunState::Next Vm::RunState::step() {
     countStep();
     Frame& f = frames_.back();
     if (f.code->instructions.empty()) {
-        throw Stop{Outcome::Error, "BHAV has no instructions", ""};
+        return leaveTo(bhav::kTargetTrue, true) ? Next::Ended : Next::Continue;
     }
     if (f.pc >= f.code->instructions.size()) {
         throw Stop{Outcome::Error, "jump to a missing instruction", std::to_string(f.pc)};

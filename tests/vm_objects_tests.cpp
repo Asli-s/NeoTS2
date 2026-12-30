@@ -471,6 +471,23 @@ void findLocationForSkipsTheSimsTile() {
     CHECK(takesTileWith(1, 0, 0x2000));
 }
 
+void findLocationForNeedsItsReferenceToTakeAnObjectAway() {
+    MemoryCodeSource code;
+    SmallWorld w;
+    ts2::sim::SimObject& placed = *w.world.find(2);
+    placed.x = placed.y = 32768;
+    const auto takeAway = [&](std::uint8_t reference) {
+        Instruction find = call(0x0010, T, F);
+        const std::uint8_t operands[10] = {1, 0, 0x08, 0, owner::kLiteral, 2, 0, owner::kLiteral, reference, 0};
+        std::copy(std::begin(operands), std::end(operands), find.operands.begin());
+        code.add(kObjectGroup, 0x1000, bhav({find}));
+        Vm vm(code, {}, &w.world);
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    CHECK(takeAway(99) == Outcome::Error && placed.x == 32768);
+    CHECK(takeAway(1) == Outcome::True && placed.x == ts2::sim::kOffLot);
+}
+
 // Find Location For flag 0x40 (the flies around a reference) starts in front of the reference: the walk
 // goes round from its facing, and a start tile that isn't that way from the reference's position gives
 // way to the tile in front, while one that is stays.
@@ -4859,6 +4876,7 @@ void effectStopStartNamesASimsBoneFromTheTemplatePerson() {
     std::vector<ts2::sim::EffectCommand> asked;
     world.setEffectCommands([&](const ts2::sim::EffectCommand& c) { asked.push_back(c); });
     auto& sim = world.create(kCharacterGroup, typed(kSimGuid, ts2::sim::kPersonType));
+    sim.x = sim.y = 1 << 16;
     sim.data[0x0B] = sim.id;
     Vm vm(code, {}, &world);
     CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
@@ -4898,6 +4916,7 @@ void effectStopStartAsksForEffects() {
     };
     const auto me = w.controller->id;
     w.controller->data[0x0B] = me;
+    w.controller->x = w.controller->y = 1 << 16;
     CHECK(run(effectStopStart(0, 1)) == Outcome::True);
     CHECK(run(effectStopStart(1, 0, 0xFF, 3, 0x1)) == Outcome::True);  // global names
     CHECK(run(effectStopStart(15, 0)) == Outcome::True);
@@ -4933,6 +4952,14 @@ void effectStopStartAsksForEffects() {
     CHECK(run(effectStopStart(0, 9)) == Outcome::Error);
     CHECK(run(effectStopStart(0, 0, 3, 0)) == Outcome::Error);
     CHECK(asked.empty());
+
+    const std::int32_t stood = w.controller->x;
+    w.controller->x = ts2::sim::kOffLot;
+    CHECK(run(effectStopStart(0, 0)) == Outcome::True && run(effectStopStart(1, 0)) == Outcome::True && run(effectStopStart(6, 0)) == Outcome::True);
+    CHECK(asked.empty());
+    CHECK(run(effectStopStart(15, 0)) == Outcome::True && run(effectStopStart(2, 0)) == Outcome::True && asked.size() == 2);
+    w.controller->x = stood;
+    asked.clear();
 
     // Pictures after a start: an object's thumbnail by its model number or temp 6, a Sim's portrait by object or
     // neighbor. Without the object it is an error, and an unknown GUID or neighbor gives no picture.
@@ -9400,6 +9427,7 @@ std::vector<Test> vmObjectTests() {
         {"texts name wants and fears", textsNameWantsAndFears},
         {"object tokens name Sims by their given name", objectTokensNameSimsByTheirGivenName},
         {"outside is region 0 in layer 0", outsideIsRegionZeroInLayerZero},
+        {"Find Location For needs its reference to take an object away", findLocationForNeedsItsReferenceToTakeAnObjectAway},
         {"Find Location For centres a Sim on its tile", findLocationForCentresASimOnItsTile},
         {"Find Location For skips diagonal walls and locked tiles", findLocationForSkipsDiagonalWallsAndLockedTiles},
         {"the game speed waits for the cutscene", theGameSpeedWaitsForTheCutscene},

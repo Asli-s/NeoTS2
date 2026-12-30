@@ -132,7 +132,14 @@ void stepClock(std::span<std::int16_t> g, const std::function<void()>& midnight)
 
 } // namespace
 
+bool timeFrozen(std::span<const std::int16_t> g) {
+    return g.size() > global::kScriptSwitches && (g[global::kScriptSwitches] & 2) != 0;
+}
+
 void advanceClock(std::span<std::int16_t> g, const std::function<void()>& midnight) {
+    if (timeFrozen(g)) {
+        return;
+    }
     stepClock(g, midnight);
     updateTimeOfDay(g);
 }

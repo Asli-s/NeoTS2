@@ -897,6 +897,10 @@ void clockAdvancesAndReads() {
     CHECK(ts2::sim::timeOfDay(18) == TimeOfDay::Evening && ts2::sim::timeOfDay(19) == TimeOfDay::Night);
     ts2::sim::advanceClock(g);
     CHECK(g[gl::kSecond] == 0 && g[gl::kMinute] == 23 && ts2::sim::clockText(g, days) == "Mon 3:23 pm");
+    g[gl::kScriptSwitches] = 2;
+    ts2::sim::advanceClock(g);
+    CHECK(g[gl::kSecond] == 0 && ts2::sim::timeFrozen(g));
+    g[gl::kScriptSwitches] = 0;
     CHECK(g[gl::kTimeOfDay] == 0);
     g[gl::kHour] = 23;
     g[gl::kMinute] = 59;

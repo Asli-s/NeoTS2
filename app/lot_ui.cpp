@@ -1083,6 +1083,19 @@ LotUi::Action LotUi::rightClicked(int window, LotLife& life, bool ctrl) {
     return Action::None;
 }
 
+void LotUi::blinkClock(bool frozen) {
+    const auto now = std::chrono::steady_clock::now();
+    const bool flips = frozen && now - clockBlink_ >= kPauseBlink;
+    const bool shown = !frozen || (flips ? !clockShown_ : clockShown_);
+    if (shown == clockShown_) {
+        return;
+    }
+    clockShown_ = shown;
+    clockBlink_ = now;
+    screen_.setVisible(clock_, shown);
+    screen_.setVisible(petClock_, shown);
+}
+
 void LotUi::show(const std::string& clock, ts2::sim::Speed speed, bool paused, std::int32_t funds) {
     if (live_ < 0) {
         return;
@@ -4352,6 +4365,7 @@ void LotUi::showLife(LotLife& life) {
         days[day] = screen_.data().text(kLiveText, kDays << 16 | (day < 6 ? 0x11 + day : 0x10));
     }
     show(life.clockText(days), life.speed(), life.paused(), life.funds());
+    blinkClock(life.timeFrozen());
     const std::int16_t sim = life.selected();
     skewer_.select(sim);
     buyPanel_.grid().tick();

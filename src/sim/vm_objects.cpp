@@ -9,6 +9,7 @@
 #include "sim/shop_prices.hpp"
 #include "sim/sim_kinds.hpp"
 #include "sim/simulator_ids.hpp"
+#include "sim/social_bias.hpp"
 #include "sim/sound_words.hpp"
 #include "sim/synth_songs.hpp"
 #include "sim/tile_objects.hpp"
@@ -493,6 +494,10 @@ bool Execution::effectStopStart(const bhav::Instruction& in, Frame& f) {
     // A Sim's balloons come out of this slot. With showHeadlines off they are left out.
     constexpr std::uint8_t kContainer = 2, kBalloonSlot = 4;
     if (!world().showsHeadlines() && object->definition.field(objd::field::kType) == kPersonType && o[9] == kContainer && o[6] == kBalloonSlot) {
+        return true;
+    }
+    // Off the lot only mode 15 starts an effect.
+    if ((mode == kStart || mode == kStartHard || mode == kOnce) && index != -1 && !onLotForAutonomy(world(), *object)) {
         return true;
     }
     const bool stopsAll = mode == kStopPrimitive || mode == kForgetOther || mode == kForgetPrimitive || mode == kForgetAll || mode == kStopEvery;
