@@ -1,5 +1,6 @@
 #include "sim/find_best_object.hpp"
 
+#include "sim/idle_spot.hpp"
 #include "sim/object_functions.hpp"
 
 #include <cmath>
@@ -35,18 +36,21 @@ constexpr SearchableFunction kFunctions[] = {
 };
 
 constexpr std::size_t kFunctionScoreField = 0x42;
+constexpr std::size_t kFlagsField = 0x08;
+constexpr std::int16_t kInUse = 0x20, kOnFire = 0x200;
+constexpr std::size_t kAwarenessEntry = 0x2A, kLookAtTargetEntry = 0x2C, kGlobalAwarenessEntry = 0x35;
+constexpr std::size_t kPetAwarenessField = 0x70;
+constexpr std::size_t kSpeciesPersonData = 0xBA;
 constexpr std::size_t kRoomField = 0x1D;
 constexpr std::size_t kUnavailableField = 0x38;   // bits 0x01 and 0x04 rule an object out
 constexpr std::size_t kReservedField = 0x6B;
-constexpr std::size_t kAwarenessLockoutField = 0x19;
-// Whether the candidate object itself lets the search pick it: not while it is locked out (data
-// 0x19, unless the search ignores that), while its data 0x57 is positive, or with bit 0x04 of data 0x52.
 constexpr std::size_t kLockoutField = 0x19, kBusyField = 0x57, kHeldFlagsField = 0x52;
 constexpr std::int16_t kUnratedScore = 50;
 
 constexpr std::uint8_t kOutsideOnly = 0x01;
 constexpr std::uint8_t kInsideOnly = 0x02;
 constexpr std::uint8_t kInRoomOnly = 0x04;
+constexpr std::uint8_t kInLineOfSight = 0x10;
 constexpr std::uint8_t kNotInRoomOnly = 0x20;
 constexpr std::uint8_t kRoomInTempOnly = 0x40;
 constexpr std::uint8_t kIgnoringLockout = 0x80;
@@ -61,6 +65,11 @@ float distance(const SimObject& a, const SimObject& b, float floorCost) {
 bool inside(const World& world, const SimObject& object) {
     const RoomInfo* room = world.rooms().room(object.data[kRoomField]);
     return room != nullptr && room->layerRegion[0] > 0;
+}
+
+bool hidden(const FunctionSearch& s, const SimObject& candidate) {
+    const auto tiles = [](std::int32_t v) { return static_cast<float>(v) / 65536.0f; };
+    return wallTouches(s.world.sightWalls(), s.origin.level - 1, tiles(s.origin.x), tiles(s.origin.y), tiles(candidate.x), tiles(candidate.y));
 }
 
 // The room filters of the flags (the first that is set applies).
@@ -114,7 +123,13 @@ std::optional<std::int16_t> findBestObjectForFunction(const FunctionSearch& s) {
     }
     const std::uint8_t flags = o[2];
     const bool roomArray = (o[6] & 0x01) != 0;
-    const bool awareness = *entryIndex == 0x2A || *entryIndex == 0x2C;
+    const bool awareness = *entryIndex == kAwarenessEntry || *entryIndex == kLookAtTargetEntry;
+
+    const bool petAware = (*entryIndex == kAwarenessEntry || *entryIndex == kGlobalAwarenessEntry) && s.me.isPerson() &&
+                          s.me.personData[kSpeciesPersonData] != 0;
+
+    std::set<std::int16_t> reachable;
+    bool roomsAsked = !s.reachableRooms || *entryIndex == kGlobalAwarenessEntry;
 
     std::optional<std::int16_t> best;
     float bestScore = -std::numeric_limits<float>::max();
@@ -141,10 +156,18 @@ std::optional<std::int16_t> findBestObjectForFunction(const FunctionSearch& s) {
         if (data[kReservedField] != 0 && !(*entryIndex == 0x1F && (data[kReservedField] & 0xFF00) == 0x200)) {
             continue;
         }
-        if (awareness && !(flags & kIgnoringLockout) && data[kAwarenessLockoutField] > 0) {
+        // Asked only once a candidate needs it, as it goes through the lot and runs portal check trees.
+        if (!roomsAsked) {
+            roomsAsked = true;
+            reachable = s.reachableRooms();
+        }
+        if (!reachable.empty() && !reachable.contains(data[kRoomField])) {
             continue;
         }
-        if ((!(flags & kIgnoringLockout) && data[kLockoutField] > 0) || data[kBusyField] > 0 || (data[kHeldFlagsField] & 0x04) != 0) {
+        if (!(flags & kIgnoringLockout) && data[kLockoutField] > 0) {
+            continue;
+        }
+        if (!awareness && ((data[kFlagsField] & (kInUse | kOnFire)) != 0 || data[kBusyField] > 0 || (data[kHeldFlagsField] & 0x04) != 0)) {
             continue;
         }
         auto& score = s.me.data[kFunctionScoreField];
@@ -152,15 +175,24 @@ std::optional<std::int16_t> findBestObjectForFunction(const FunctionSearch& s) {
         if (score == 0) {
             continue;
         }
-        if (entry.check != 0 && (!s.check(*candidate, entry.check) || s.me.data[kFunctionScoreField] == 0)) {
-            continue;
+        if (entry.check != 0) {
+            if (!s.check(*candidate, entry.check)) {
+                continue;
+            }
+            if (petAware) {
+                s.me.data[kFunctionScoreField] = data[kPetAwarenessField];
+            }
+            if (s.me.data[kFunctionScoreField] == 0) {
+                continue;
+            }
         }
         if (!inWantedRoom(s, *candidate, flags, roomArray)) {
             continue;
         }
         const float value = static_cast<float>(s.me.data[kFunctionScoreField]) /
-                            (distance(s.origin, *candidate, s.floorCost) / s.halfValueDistance + 1.0f);
-        if (value > bestScore) {
+                            (distance(s.origin, *candidate, s.floorCost) / s.halfValueDistance + 1.0f) *
+                            (s.bias != nullptr ? s.bias->ownership(*candidate) * s.bias->factor(*candidate, nullptr) : 1.0f);
+        if (value > bestScore && !((flags & kInLineOfSight) && hidden(s, *candidate))) {
             bestScore = value;
             best = candidate->id;
         }

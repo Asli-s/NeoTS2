@@ -663,6 +663,23 @@ void multipliedAdvertisementsFollowTheGame() {
     CHECK(r[2].type == 30 && r[2].min == 10 && r[2].delta == 40);
 }
 
+void environmentElsewhereAdvertisesNothing() {
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    sim.personData[0x3A] = 27;
+    ts2::ttab::Interaction line;
+    line.motives.resize(1);
+    line.motives[0].resize(14, {10, 30, 1});
+    ts2::sim::dropFarEnvironment(line, sim);
+    CHECK(line.motives[0][13].min == 0 && line.motives[0][13].delta == 0 && line.motives[0][7].min == 10);
+    line.motives[0][13] = {-20, 50, 0};
+    ts2::sim::dropFarEnvironment(line, sim);
+    CHECK(line.motives[0][13].min == -20 && line.motives[0][13].delta == 20);
+    line.motives[0].resize(5);
+    ts2::sim::dropFarEnvironment(line, sim);
+    CHECK(line.motives[0].size() == 5);
+}
+
 // A pet's advertisement adds up, over every record of its kind's list, the value its personality
 // bits pick, in thousandths. Motive 13 advertises nothing to pets. Its happiness counts motive 1
 // instead of 13.
@@ -8255,6 +8272,7 @@ std::vector<Test> simulationTests() {
         {"advertisements scale by personality", advertisementsScaleByPersonality},
         {"multiplied advertisements follow the game", multipliedAdvertisementsFollowTheGame},
         {"pets advertise by personality", petsAdvertiseByPersonality},
+        {"Environment advertised from another room comes to nothing", environmentElsewhereAdvertisesNothing},
         {"midnight counts the day", midnightCountsTheDay},
         {"Sims notice people in front of them", simsNoticePeopleInFront},
         {"objects lose value over the days", objectsLoseValueOverTheDays},

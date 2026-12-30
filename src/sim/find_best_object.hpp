@@ -1,11 +1,13 @@
 #pragma once
 
 #include "sim/code_source.hpp"
+#include "sim/social_bias.hpp"
 #include "sim/world.hpp"
 
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <span>
 
 namespace ts2::sim {
@@ -19,8 +21,10 @@ namespace ts2::sim {
 //   byte 6     bit 0: only rooms in an array (object in temp 0, array in temp 1)
 // Candidates have the function's OBJf entry. The rating is the object data field the function names
 // (50 when none), written to the Sim's object data 0x42 ("function score"). No rating or a failed
-// check tree skips it. Score: rating / (distance in tiles / `halfValueDistance` + 1).
-// Not yet: routability to the room, line of sight, lockouts, objects in use, and two per-Sim factors.
+// check tree skips it. So does being in use or on fire, except for the awareness functions 0x17 and
+// 0x19. A Sim skips objects in rooms they can't reach, except for function 0x1B, and a pet rates 0x17
+// and 0x1B by the object's data 0x70, which the check tree works out. A Sim's rating also counts who
+// owns the object and the social bias.
 struct FunctionSearch {
     World& world;
     CodeSource& code;
@@ -35,6 +39,9 @@ struct FunctionSearch {
     // In tiles: how far away an object is worth half, and what a level counts as.
     float halfValueDistance = 5;
     float floorCost = 10;
+    // Empty when the Sim's own room isn't one the game links, and then no room is left out.
+    std::function<std::set<std::int16_t>()> reachableRooms;
+    const SocialBias* bias = nullptr;
 };
 
 // The id of the best object, nullopt when no object serves the function.

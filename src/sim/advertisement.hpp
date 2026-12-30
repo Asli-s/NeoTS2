@@ -34,6 +34,9 @@ float advertisedChange(const ttab::Interaction& interaction, const SimObject& si
 // scaled. Entries the line doesn't have stay missing, and a multiplier of 1 changes nothing.
 void multiplyAdvertisements(ttab::Interaction& line, const SimObject& sim, float multiplier, std::int32_t motive);
 
+// An interaction in another room advertises no Environment (motive 13) to a human Sim.
+void dropFarEnvironment(ttab::Interaction& line, const SimObject& sim);
+
 // The motive levels after an interaction's advertised changes.
 std::array<float, kMotiveCount> advertisedMotives(const ttab::Interaction& interaction, const SimObject& sim,
                                         const std::array<float, kMotiveCount>& motives);

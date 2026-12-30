@@ -39,7 +39,7 @@ struct AutonomyTunings {
     int memoryCount = 7;        // autonomy memory count
     int memoryDuration = 3600;  // "max duration autonomy memory " (with its space), in ticks
     bool memoryOff = false;     // autonomy deactivate Memory
-    // The social bias (see socialBias in the source): "autonomy deactivate autonomy bias", the
+    // The social bias (see SocialBias): "autonomy deactivate autonomy bias", the
     // exponents for a positive and a negative sum ("autonomy bias positive/negative tuning"), and
     // per kind of source its overall weight and falloff start and end in tiles.
     bool biasOff = false;
@@ -101,7 +101,7 @@ struct AutonomyOffer {
 // Each line the Sim's age may use, not a debug line, with an autonomy level up to the Sim's (person
 // data 0x24), is a candidate. A line on the Sim itself needs flag 0x100000. Its score is the happiness
 // gained / (attenuation * distance + 1), distance in tiles with a floor counting as `floor cost`,
-// times the social bias (see socialBias). Scores below the Sim's minimum (or 0.00001) are dropped.
+// times the social bias (see SocialBias). Scores below the Sim's minimum (or 0.00001) are dropped.
 // Check trees that change the line run before scoring, others only when the candidate comes up. Lines
 // a check tree offers (see AutonomyOffer) are scored after each pass's candidates, in every pass.
 // The pick is the first of a random best `random selection count` that passes its check. Passes go on

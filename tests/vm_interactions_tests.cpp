@@ -10,6 +10,7 @@
 #include "sim/create_sim_ties.hpp"
 #include "sim/create_sim_tree_layout.hpp"
 #include "sim/find_best_interaction.hpp"
+#include "sim/find_best_object.hpp"
 #include "sim/forget_object.hpp"
 #include "sim/game_sort.hpp"
 #include "sim/hood_save_detail.hpp"
@@ -20,10 +21,12 @@
 #include "sorted_choices_data.hpp"
 #include "sorted_wants_data.hpp"
 
+#include <array>
 #include <bit>
 #include <climits>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <variant>
 
 namespace {
@@ -1397,6 +1400,46 @@ void findBestInteractionWeighsTemperature(bool seasons, std::int16_t warmth, boo
     CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.personData[0x35] == (outdoorPicked ? outdoor.id : indoor.id));
 }
 
+void findBestInteractionIgnoresFarEnvironment(std::int16_t room, std::uint16_t test, bool picked) {
+    constexpr std::uint32_t kPlant = 0x0E0F0E15;
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x28B, std::vector<std::string>(16, "(-100;0) (100;2000)"));
+    ts2::fcns::Tunings tunings;
+    tunings.values.push_back({"random selection count", 1.0f});
+    tunings.values.push_back({"min autonomy score for family", 0.001f});
+    code.setTunings(tunings);
+    auto plantType = typed(kPlant);
+    plantType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    code.addObjectType(kObjectGroup, plantType);
+    ts2::ttab::InteractionTable table;
+    ts2::ttab::Interaction line;
+    line.stringIndex = 5;
+    line.action = 0x1005;
+    line.test = test;
+    line.flags = 0x40;
+    line.autonomy = 50;
+    line.motives.assign(1, std::vector<ts2::ttab::MotiveEffect>(16));
+    line.motives[0][13] = {1000, 1000, 0};
+    table.interactions.push_back(line);
+    code.addInteractionTable(kObjectGroup, 0x80, table);
+    code.add(kObjectGroup, 0x1003, bhav({expr(0x1C, 2, op::kAssign, owner::kLiteral, 0, T, F)}));
+    code.add(kObjectGroup, 0x1004, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 0, T, F)}));
+    code.add(kObjectGroup, 0x1100, bhav({primitiveCall(0x0003, T, F)}));
+
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515502, ts2::sim::kPersonType));
+    sim.personData[0x3A] = 27;
+    sim.personData[0x24] = 100;
+    sim.x = sim.y = 10 << 16;
+    sim.motives.fill(50);
+    auto& plant = world.create(kObjectGroup, plantType);
+    plant.x = 11 << 16;
+    plant.y = 10 << 16;
+    plant.data[0x1D] = room;
+    Vm vm(code, {}, &world);
+    CHECK((vm.run(sim, 0x1100).outcome == Outcome::True) == picked);
+}
+
 // Autonomy skips an object whose tile is outside the lot's bounds.
 void findBestInteractionSkipsObjectsOffTheLot(bool bounded) {
     constexpr std::uint32_t kSnack = 0x0E0F0E15;
@@ -1637,6 +1680,7 @@ void weighOfferedLines(bool checkPasses) {
     code.add(kObjectGroup, 0x1101, bhav({primitiveCall(0x001E, T, F)}));
     Instruction push = primitiveCall(0x000D, T, F);
     push.operands[2] = 2;
+    push.operands[3] = 0x20;
     push.operands[14] = 0x02;
     code.add(kObjectGroup, 0x1102, bhav({push}));
 
@@ -2240,17 +2284,25 @@ void pushInteractionQueuesForTheSim() {
     table.interactions[2].action = 0x1000;
     table.interactions[2].test = 0x1003;
     table.interactions[2].stringIndex = 2;
+    for (auto& line : table.interactions) {
+        line.flags = 0x40;
+    }
     code.addInteractionTable(kObjectGroup, 0x80, table);
     code.add(kObjectGroup, 0x1002, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 0, F, F)}));
     code.add(kObjectGroup, 0x1003, bhav({expr(owner::kTemp, 0, op::kAssign, ts2::sim::owner::kCheckTreeAdRange, 9, T, E)}));
     code.add(kObjectGroup, 0x1104, bhav({pushInteraction(2, 0, 1, T, F)}, 1));
     code.add(kObjectGroup, 0x1100, bhav({pushInteraction(0, 0, 1, T, F)}, 1));
-    code.add(kObjectGroup, 0x1101, bhav({pushInteraction(1, 0, 3, T, F)}, 1));
+    code.add(kObjectGroup, 0x1107, bhav({pushInteraction(1, 0, 3, T, F)}, 1));
+    Instruction asksFirst = pushInteraction(1, 0, 3, T, F);
+    asksFirst.operands[3] = 0x20;
+    code.add(kObjectGroup, 0x1101, bhav({asksFirst}, 1));
     code.add(kObjectGroup, 0x1102, bhav({pushInteraction(0, 0, 0, T, F)}, 1));
     code.add(kObjectGroup, 0x1103, bhav({pushInteraction(5, 0, 1, T, F)}, 1));
     code.add(kObjectGroup, 0x1105, bhav({pushInteraction(0, 4, 1, T, F)}, 1));
     code.add(kObjectGroup, 0x1006, bhav({expr(owner::kMyData, 0x32, op::kAssign, owner::kLiteral, 1, T, E)}));
-    code.add(kObjectGroup, 0x1106, bhav({pushInteraction(3, 0, 1, T, F)}, 1));
+    asksFirst = pushInteraction(3, 0, 1, T, F);
+    asksFirst.operands[3] = 0x20;
+    code.add(kObjectGroup, 0x1106, bhav({asksFirst}, 1));
 
     ts2::sim::World world;
     auto& controller = world.create(kObjectGroup, typed(0x0BADF00D));
@@ -2258,6 +2310,7 @@ void pushInteractionQueuesForTheSim() {
     auto& fridge = world.create(kObjectGroup, fridgeType);
     controller.thread.stackObjectId = sim.id;
     controller.thread.temps[1] = fridge.id;  // not where the object is taken from
+    sim.personData[0x3A] = 30;
     const std::array<std::int16_t, 1> onFridge{fridge.id};
     Vm vm(code, {}, &world);
     CHECK(vm.run(controller, kObjectGroup, 0x1100, onFridge).outcome == Outcome::True);
@@ -2274,6 +2327,8 @@ void pushInteractionQueuesForTheSim() {
     }
     CHECK(sim.queue[0].testFlags == 0x0C);
     CHECK(vm.run(controller, kObjectGroup, 0x1101, onFridge).outcome == Outcome::False && controller.data[0x34] == 2);
+    CHECK(vm.run(controller, kObjectGroup, 0x1107, onFridge).outcome == Outcome::True && sim.queue.size() == 2);
+    sim.queue.pop_back();
     CHECK(vm.run(controller, kObjectGroup, 0x1104, onFridge).outcome == Outcome::True && sim.queue.size() == 2);
     sim.queue.pop_back();
     const RunResult missing = vm.run(controller, kObjectGroup, 0x1103, onFridge);
@@ -2324,6 +2379,7 @@ void pushWithNoSuchPartnerHasNoIcon() {
     ts2::ttab::InteractionTable table;
     table.interactions.resize(1);
     table.interactions[0].action = 0x1000;
+    table.interactions[0].flags = 0x40;
     code.addInteractionTable(kObjectGroup, 0x80, table);
     Instruction push = pushInteraction(0, 0, 3, T, F);
     push.operands[3] = 0x01;
@@ -2336,6 +2392,7 @@ void pushWithNoSuchPartnerHasNoIcon() {
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
     auto& fridge = world.create(kObjectGroup, fridgeType);
     controller.thread.stackObjectId = sim.id;
+    sim.personData[0x3A] = 30;
     const std::array<std::int16_t, 1> onFridge{fridge.id};
     Vm vm(code, {}, &world);
     CHECK(vm.run(controller, kObjectGroup, 0x1100, onFridge).outcome == Outcome::True);
@@ -2373,6 +2430,7 @@ void pushRunsFlag4LinesAtOnce() {
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
     auto& fridge = world.create(kObjectGroup, fridgeType);
     controller.thread.stackObjectId = sim.id;
+    sim.personData[0x3A] = 30;
     sim.personData[0x21] = 20;
     sim.thread.temps[0] = 3;
     const std::array<std::int16_t, 1> onFridge{fridge.id};
@@ -2391,6 +2449,7 @@ void pushedInteractionsKeepTheShownNameAndTheMark() {
     ts2::ttab::InteractionTable table;
     table.interactions.resize(1);
     table.interactions[0].action = 0x1000;
+    table.interactions[0].flags = 0x40;
     code.addInteractionTable(kObjectGroup, 0x80, table);
     code.addInteractionStrings(kObjectGroup, 0x80, {"Turn On"});
     for (const std::uint8_t flags : {std::uint8_t{0x00}, std::uint8_t{0x08}, std::uint8_t{0x04}, std::uint8_t{0x0C}}) {
@@ -2402,6 +2461,7 @@ void pushedInteractionsKeepTheShownNameAndTheMark() {
     auto& controller = world.create(kObjectGroup, typed(0x0BADF00D));
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
     auto& fridge = world.create(kObjectGroup, fridgeType);
+    sim.personData[0x3A] = 30;
     controller.thread.stackObjectId = sim.thread.stackObjectId = sim.id;
     const std::array<std::int16_t, 1> onFridge{fridge.id};
     Vm vm(code, {}, &world);
@@ -2450,6 +2510,7 @@ void pushedLineThatWaitsLeavesTheSimToReset() {
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
     auto& fridge = world.create(kObjectGroup, fridgeType);
     controller.thread.stackObjectId = sim.id;
+    sim.personData[0x3A] = 30;
     const std::array<std::int16_t, 1> onFridge{fridge.id};
     Vm vm(code, {}, &world);
     CHECK(vm.run(controller, kObjectGroup, 0x1100, onFridge).outcome == Outcome::True);
@@ -2460,9 +2521,6 @@ void pushedLineThatWaitsLeavesTheSimToReset() {
     CHECK(vm.run(controller, kObjectGroup, 0x1100, onFridge).outcome == Outcome::True && sim.thread.frames.empty());
 }
 
-// An interaction made on a multi-tile part whose interaction group (OBJD field 8) is N above 0 runs
-// on the part of the same object whose group is -N, from Push Interaction and from the pie menu.
-// The Wedding Arch's end parts (1) hand theirs to its middle part (-1).
 void pairedPartsHandTheirInteractionsOn() {
     constexpr std::uint32_t kEnd = 0x0A0A0A0A, kMiddle = 0x0B0B0B0B, kOther = 0x0C0C0C0C;
     MemoryCodeSource code;
@@ -2477,12 +2535,14 @@ void pairedPartsHandTheirInteractionsOn() {
     ts2::ttab::InteractionTable table;
     table.interactions.resize(1);
     table.interactions[0].action = 0x1000;
+    table.interactions[0].flags = 0x40;
     code.addInteractionTable(kObjectGroup, 0x80, table);
     code.add(kObjectGroup, 0x1100, bhav({pushInteraction(0, 0, 1, T, F)}, 1));
 
     ts2::sim::World world;
     auto& controller = world.create(kObjectGroup, typed(0x0BADF00D));
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    sim.personData[0x3A] = 30;
     auto& end = world.create(kObjectGroup, part(kEnd, 1));
     auto& middle = world.create(kObjectGroup, part(kMiddle, 0xFFFF));
     auto& otherArch = world.create(kObjectGroup, part(kMiddle, 0xFFFF));
@@ -2534,12 +2594,13 @@ void checkTreesNestOnlySoDeep() {
     table.interactions.resize(1);
     table.interactions[0].action = 0x1000;
     table.interactions[0].test = 0x1002;
+    table.interactions[0].flags = 0x40;
     code.addInteractionTable(kObjectGroup, 0x80, table);
     code.add(kObjectGroup, 0x1000, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 0, T, T)}));
-    // Each push passes its params on (byte 14 bit 0), so the check tree gets the fridge as param 0.
     Instruction push = pushInteraction(0, 0, 1, T, F);
-    push.operands[14] = 0x01;
-    code.add(kObjectGroup, 0x1002, bhav({expr(owner::kStackObjectId, 0, op::kAssign, owner::kTemp, 2, 1, F), push}, 1));
+    push.operands[3] |= 0x20;
+    code.add(kObjectGroup, 0x1002, bhav({expr(owner::kStackObjectId, 0, op::kAssign, owner::kTemp, 2, 1, F),
+                                         expr(owner::kParam, 0, op::kAssign, owner::kTemp, 3, 2, F), push}, 1));
     code.add(kObjectGroup, 0x1100, bhav({push}, 1));
 
     ts2::sim::World world;
@@ -2547,7 +2608,9 @@ void checkTreesNestOnlySoDeep() {
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
     auto& fridge = world.create(kObjectGroup, fridgeType);
     controller.thread.stackObjectId = sim.id;
+    sim.personData[0x3A] = 30;
     sim.thread.temps[2] = sim.id;
+    sim.thread.temps[3] = fridge.id;
     Vm vm(code, {}, &world);
     const std::array<std::int16_t, 1> onFridge{fridge.id};
     CHECK(vm.run(controller, kObjectGroup, 0x1100, onFridge).outcome == Outcome::DepthLimit);
@@ -2817,7 +2880,7 @@ void queuedInteractionsShowAndCancel() {
     takingSubs.group = kObjectGroup;
     takingSubs.index = 0;
     CHECK(vm.run(controller, kObjectGroup, 0x1100, twoTicksOnFridge).outcome == Outcome::True);
-    CHECK(vm.run(controller, kObjectGroup, 0x1101, twoTicksOnFridge).outcome == Outcome::False && controller.data[0x34] == 6);
+    CHECK(vm.run(controller, kObjectGroup, 0x1101, twoTicksOnFridge).outcome == Outcome::Error && !sim.queue.back().nested);
     sim.running = takingSubs;
     CHECK(vm.run(controller, kObjectGroup, 0x1101, twoTicksOnFridge).outcome == Outcome::True);
     CHECK(vm.run(controller, kObjectGroup, 0x1101, twoTicksOnFridge).outcome == Outcome::True);
@@ -2878,10 +2941,10 @@ void pushInteractionLimitsEachQueue() {
     ts2::ttab::InteractionTable table;
     table.interactions.resize(2);
     table.interactions[0].action = 0x1000;
-    table.interactions[0].flags = 0x4000;
+    table.interactions[0].flags = 0x4000 | 0x40;
     table.interactions[1].action = 0x1000;
     table.interactions[1].stringIndex = 1;
-    table.interactions[1].flags = 0x8000;
+    table.interactions[1].flags = 0x8000 | 0x40;
     code.addInteractionTable(kObjectGroup, 0x80, table);
     code.add(kObjectGroup, 0x1000, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 0, T, E)}));
     code.add(kObjectGroup, 0x1100, bhav({pushInteraction(0, 1, 1, T, F)}, 2));
@@ -2896,6 +2959,7 @@ void pushInteractionLimitsEachQueue() {
     running.object = fridge.id;
     running.group = kObjectGroup;
     sim.running = running;
+    sim.personData[0x3A] = 30;
     Vm vm(code, {}, &world);
     const std::array<std::int16_t, 2> onFridge{0, fridge.id};
     for (int i = 0; i < 5; ++i) {
@@ -2907,6 +2971,8 @@ void pushInteractionLimitsEachQueue() {
     }
     CHECK(vm.run(controller, kObjectGroup, 0x1100, onFridge).outcome == Outcome::False && controller.data[0x34] == 3);
     CHECK(sim.queue.size() == 12);
+    std::ranges::find(sim.queue, false, &ts2::sim::QueuedInteraction::nested)->priority = 1;
+    CHECK(vm.run(controller, kObjectGroup, 0x1100, onFridge).outcome == Outcome::True);
 }
 
 // Push Interaction puts a continuation (byte 3 bit 2) first in the queue. Any other push goes last,
@@ -2919,6 +2985,7 @@ void pushInteractionOrdersTheQueue() {
     ts2::ttab::InteractionTable table;
     table.interactions.resize(1);
     table.interactions[0].action = 0x1000;
+    table.interactions[0].flags = 0x40;
     code.addInteractionTable(kObjectGroup, 0x80, table);
     code.add(kObjectGroup, 0x1000, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 0, T, E)}));
     code.add(kObjectGroup, 0x1100, bhav({pushInteraction(0, 0, 2, T, F)}, 1));  // low
@@ -2932,6 +2999,7 @@ void pushInteractionOrdersTheQueue() {
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
     auto& fridge = world.create(kObjectGroup, fridgeType);
     controller.thread.stackObjectId = sim.id;
+    sim.personData[0x3A] = 30;
     const std::array<std::int16_t, 1> onFridge{fridge.id};
     Vm vm(code, {}, &world);
     CHECK(vm.run(controller, kObjectGroup, 0x1100, onFridge).outcome == Outcome::True);
@@ -2981,6 +3049,7 @@ void giveBirthIsQueuedOnce() {
     table.interactions.resize(1);
     table.interactions[0].action = 0x1000;
     table.interactions[0].stringIndex = 4;
+    table.interactions[0].flags = 0x40;
     for (const std::uint32_t group : {kPregnancyController, kObjectGroup}) {
         code.addInteractionTable(group, 0x80, table);
         code.add(group, 0x1000, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 0, T, E)}));
@@ -2990,6 +3059,7 @@ void giveBirthIsQueuedOnce() {
     auto& pregnancy = world.create(kPregnancyController, type);
     auto& other = world.create(kObjectGroup, type);
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    sim.personData[0x3A] = 30;
     pregnancy.thread.stackObjectId = other.thread.stackObjectId = sim.id;
     Vm vm(code, {}, &world);
     const auto push = [&](ts2::sim::SimObject& from) {
@@ -3359,6 +3429,7 @@ void findBestObjectPicksTheBestRatedNearest() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({find(0)}));
     code.add(kObjectGroup, 0x1001, bhav({find(0x04)}));
+    code.add(kObjectGroup, 0x1002, bhav({find(0x14)}));
     code.add(kPickyGroup, 0x1000, bhav({expr(owner::kLiteral, 0, op::kEquals, owner::kLiteral, 1, T, F)}));  // fails
     code.addObjectType(kObjectGroup, typed(kChairGuid));
     code.addObjectType(kPickyGroup, typed(0x0C0C0C0C));
@@ -3388,15 +3459,171 @@ void findBestObjectPicksTheBestRatedNearest() {
     CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True && t.stackObjectId == nearPlain.id);
     CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::True && t.stackObjectId == farGood.id);
     CHECK(sim.data[0x42] == 100);  // the function score of the last object rated
+    ts2::sim::WallTiles wall;
+    wall.add(0, 5, 0, 5, 3);
+    world.setSightWalls(wall);
+    CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::True && t.stackObjectId == farGood.id);
+    CHECK(vm.run(sim, kObjectGroup, 0x1002).outcome == Outcome::False);
+    world.setSightWalls({});
+    CHECK(vm.run(sim, kObjectGroup, 0x1002).outcome == Outcome::True && t.stackObjectId == farGood.id);
+    farGood.data[0x08] = 0x20;
+    CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::False);
+    farGood.data[0x08] = 0x200;
+    CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::False);
+    farGood.data[0x08] = 0;
     ts2::fcns::Tunings slowFall;
     slowFall.values.push_back({"functional half value distance", 50.0f});
     code.setTunings(slowFall);
     Vm tuned(code, {}, &world);
     CHECK(tuned.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True && t.stackObjectId == farGood.id);
 
+    sim.personData[0x1F] = 1;
+    auto& foe = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    foe.personData[0x1F] = 2;
+    place(foe, 0, 0, 0, 2);
+    auto furious = std::make_shared<ts2::sim::InventoryToken>();
+    furious->guid = 0xCF505AB0;
+    furious->properties = {2, 0, 100};
+    world.inventory(ts2::sim::InventoryKind::Neighbor, 1)->singular.push_back(furious);
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True && t.stackObjectId == farGood.id);
+
     // Nothing serves a function no object has.
     sits[kSit] = {};
     code.addFunctions(kObjectGroup, sits);
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::False);
+}
+
+void findBestObjectWeighsOwnership(bool shippedBias) {
+    Instruction find;
+    find.opcode = 0x000E;
+    find.trueTarget = T;
+    find.falseTarget = F;
+    find.operands[0] = 0x08;
+    std::vector<ts2::objf::Function> sits(0x1B);
+    sits[0x1A].action = 0x1001;
+    MemoryCodeSource code;
+    if (shippedBias) {
+        ts2::fcns::Tunings tunings;
+        tunings.values.push_back({"autonomy ownership bias", 0.0f});
+        code.setTunings(tunings);
+    }
+    auto chair = typed(kChairGuid);
+    chair.fields[0x19] = 1;
+    code.add(kObjectGroup, 0x1000, bhav({find}));
+    code.addObjectType(kObjectGroup, chair);
+    code.addFunctions(kObjectGroup, sits);
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    sim.x = sim.y = 0;
+    sim.personData[0x1F] = 3;
+    const auto place = [&](int x) -> ts2::sim::SimObject& {
+        auto& o = world.create(kObjectGroup, chair);
+        o.x = x;
+        o.y = 0;
+        o.data[0x1A] = 100;
+        return o;
+    };
+    const auto& near = place(65536);
+    const auto& mine = place(65536 * 5 / 4);
+    world.relationship(mine.id, 3) = {0, 1};
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True && sim.thread.stackObjectId == (shippedBias ? near.id : mine.id));
+}
+
+void findBestObjectAsksForRoomsOnlyWithACandidate() {
+    std::vector<ts2::objf::Function> sits(0x1B);
+    sits[0x1A].action = 0x1001;
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(kChairGuid));
+    code.addFunctions(kObjectGroup, sits);
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    for (int i = 0; i < 2; ++i) {
+        auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+        chair.data[0x1A] = 50;
+        chair.data[0x1D] = 1;
+    }
+    std::array<std::uint8_t, 16> operands{};
+    operands[0] = 0x08;
+    const std::array<std::int16_t, 8> temps{};
+    int asked = 0;
+    const ts2::sim::FunctionSearch search{world, code, sim, operands, temps, sim, {}, 5, 10, [&] {
+        ++asked;
+        return std::set<std::int16_t>{2};
+    }};
+    CHECK(!ts2::sim::findBestObjectForFunction(search) && asked == 1);
+    code.addFunctions(kObjectGroup, {});
+    CHECK(!ts2::sim::findBestObjectForFunction(search) && asked == 1);
+}
+
+void portalChecksLeaveTheSimsTemps() {
+    constexpr std::uint32_t kPortalGuid = 0x50FA0011, kPortalGroup = 0x7F000014;
+    Instruction find;
+    find.opcode = 0x000E;
+    find.trueTarget = T;
+    find.falseTarget = F;
+    find.operands[0] = 0x08;
+    std::vector<ts2::objf::Function> sits(0x1B), portals(16);
+    sits[0x1A].action = 0x1001;
+    portals[15].action = 0x1002;
+    portals[15].check = 0x1001;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({find}));
+    code.add(kPortalGroup, 0x1001, bhav({expr(owner::kTemp, 3, op::kAssign, owner::kLiteral, 9, T, E)}));
+    code.addObjectType(kObjectGroup, typed(kChairGuid));
+    code.addFunctions(kObjectGroup, sits);
+    ts2::slot::Entry slot;
+    slot.type = ts2::slot::kRoutingSlot;
+    code.addObjectType(kPortalGroup, typed(kPortalGuid, 4), {slot});
+    code.addFunctions(kPortalGroup, portals);
+    ts2::sim::World world;
+    world.setRooms(ts2::sim::RoomMap(squareRoom(false)));
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+    chair.data[0x1A] = 50;
+    auto& inside = world.create(kPortalGroup, typed(kPortalGuid, 4));
+    auto& yard = world.create(kPortalGroup, typed(kPortalGuid, 4));
+    ts2::sim::snapTo(world, inside, ts2::sim::SnapTarget{2 << 16, 2 << 16, 1, std::nullopt});
+    ts2::sim::snapTo(world, yard, ts2::sim::SnapTarget{5 << 16, 5 << 16, 1, std::nullopt});
+    inside.data[0x16] = 0x04;
+    inside.data[0x5A] = yard.id;
+    inside.data[0x5B] = static_cast<std::int16_t>(kPortalGuid & 0xFFFF);
+    inside.data[0x5C] = static_cast<std::int16_t>(kPortalGuid >> 16);
+    sim.data[0x1D] = inside.data[0x1D] = 5;
+    chair.data[0x1D] = 0;
+    sim.thread.temps[3] = 4;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True && sim.thread.stackObjectId == chair.id && sim.thread.temps[3] == 4);
+    code.add(kPortalGroup, 0x1001, bhav({expr(owner::kTemp, 3, op::kAssign, owner::kLiteral, 9, F, E)}));
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::False && sim.thread.temps[3] == 4);
+}
+
+void petsNoticeWhatDrawsThemMost() {
+    constexpr std::uint16_t kAwareness = 0x2A;
+    Instruction find;
+    find.opcode = 0x000E;
+    find.trueTarget = T;
+    find.falseTarget = F;
+    find.operands[0] = 0x17;
+    std::vector<ts2::objf::Function> functions(0x36);
+    functions[kAwareness].check = 0x1001;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({find}));
+    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kStackObjectData, 0x70, op::kAssign, owner::kStackObjectData, 0x1A, T, E)}));
+    code.addObjectType(kObjectGroup, typed(kChairGuid));
+    code.addFunctions(kObjectGroup, functions);
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& near = world.create(kObjectGroup, typed(kChairGuid));
+    auto& loud = world.create(kObjectGroup, typed(kChairGuid));
+    loud.x = 65536;
+    near.data[0x1A] = 5;
+    loud.data[0x1A] = 8;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True && sim.thread.stackObjectId == near.id);
+    sim.personData[0xBA] = 1;
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True && sim.thread.stackObjectId == loud.id);
+    near.data[0x1A] = loud.data[0x1A] = 0;
     CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::False);
 }
 
@@ -5438,6 +5665,9 @@ std::vector<Test> vmInteractionTests() {
         {"Find Best Interaction leaves ownership off with the shipped bias", [] { findBestInteractionWeighsOwnership(true); }},
         {"Find Best Interaction keeps a hot Sim indoors with Seasons", [] { findBestInteractionWeighsTemperature(true, 90, false); }},
         {"Find Best Interaction takes an outdoor object at a mild temperature", [] { findBestInteractionWeighsTemperature(true, 0, true); }},
+        {"Find Best Interaction takes Environment in the same room", [] { findBestInteractionIgnoresFarEnvironment(0, 0x1003, true); }},
+        {"Find Best Interaction leaves Environment in another room", [] { findBestInteractionIgnoresFarEnvironment(1, 0x1003, false); }},
+        {"Find Best Interaction takes far Environment behind a plain check", [] { findBestInteractionIgnoresFarEnvironment(1, 0x1004, true); }},
         {"Find Best Interaction ignores temperature without Seasons", [] { findBestInteractionWeighsTemperature(false, 90, true); }},
         {"Find Best Interaction weighs offered lines", findBestInteractionWeighsOfferedLines},
         {"Want Satisfy gives points and runs its feedback", wantSatisfyGivesPointsAndRunsItsFeedback},
@@ -5482,6 +5712,11 @@ std::vector<Test> vmInteractionTests() {
         {"Message can go to objects indoors or outdoors", messageCanGoIndoorsOrOutdoors},
         {"Object Hiding leaves out what is under cover", objectHidingLeavesOutWhatIsUnderCover},
         {"Find Best Object picks the best rated nearest", findBestObjectPicksTheBestRatedNearest},
+        {"Find Best Object weighs ownership", [] { findBestObjectWeighsOwnership(false); }},
+        {"Find Best Object weighs ownership by the shipped bias", [] { findBestObjectWeighsOwnership(true); }},
+        {"Find Best Object asks for rooms only with a candidate", findBestObjectAsksForRoomsOnlyWithACandidate},
+        {"portal checks leave the Sim's temps", portalChecksLeaveTheSimsTemps},
+        {"pets notice what draws them most", petsNoticeWhatDrawsThemMost},
         {"Run Functional Tree calls the object's tree", runFunctionalTreeCallsTheObjectsTree},
         {"Run Functional Tree puts the object in use", runFunctionalTreePutsTheObjectInUse},
         {"Add/Change the Action String sets text and icon", actionStringSetsTextAndIcon},

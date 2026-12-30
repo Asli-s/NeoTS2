@@ -1418,7 +1418,8 @@ public:
     bool findBestObject(const bhav::Instruction& in, Frame& f);
     bool findBestInteraction(const bhav::Instruction& in);
     IdleResult idleForInput(const bhav::Instruction& in, Frame& f);
-    bool passesStartCheck(SimObject& sim, const SimObject& object, QueuedInteraction& waiting);
+    enum class LineTest { Start, Push, PushWithTree };
+    bool passesLineTest(SimObject& sim, const SimObject& object, QueuedInteraction& waiting, LineTest when);
     void queueSkipped(const SimObject& sim, SimObject& object);
     // dropLinkedInteractions, with each dropped waiting interaction's Queue Skipped function run.
     void dropLinked(QueuedInteraction& ended, const SimObject* skip);

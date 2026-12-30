@@ -1,5 +1,7 @@
 #include "sim/advertisement.hpp"
 
+#include "sim/motives.hpp"
+
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -113,6 +115,19 @@ void multiplyAdvertisements(ttab::Interaction& line, const SimObject& sim, float
         } else if (const auto kind = petKind(sim)) {
             multiplyPetAd(line, *kind - kFirstPetKind, m, sim.personData[kPersonalityPersonData], multiplier);
         }
+    }
+}
+
+void dropFarEnvironment(ttab::Interaction& line, const SimObject& sim) {
+    const std::size_t group = advertisementGroup(sim);
+    if (group >= line.motives.size() || motive::kEnvironment >= line.motives[group].size()) {
+        return;
+    }
+    ttab::MotiveEffect& e = line.motives[group][motive::kEnvironment];
+    if (e.min > 0) {
+        e.min = e.delta = 0;
+    } else {
+        e.delta = static_cast<std::int16_t>(-e.min);
     }
 }
 

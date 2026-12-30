@@ -554,6 +554,7 @@ add_library(ts2sim
     src/sim/advertisement.cpp
     src/sim/advertisers.cpp
     src/sim/find_best_interaction.cpp
+    src/sim/social_bias.cpp
     src/sim/find_best_object.cpp
     src/sim/idle_spot.cpp
     src/sim/object_surroundings.cpp

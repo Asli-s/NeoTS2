@@ -6,10 +6,10 @@
 #include "sim/game_sort.hpp"
 #include "sim/happiness.hpp"
 #include "sim/pie_menu.hpp"
+#include "sim/social_bias.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <map>
 #include <set>
 #include <utility>
 #include <vector>
@@ -36,20 +36,11 @@ constexpr std::size_t kDisableInteractionsField = 0x57;
 constexpr std::uint32_t kAgeFlags = 0x3F013E51;
 constexpr std::uint32_t kDebugLine = 0x80;
 constexpr std::uint32_t kOnSelf = 0x00100000;
-constexpr std::uint32_t kPreferredByFurious = 0x00800000;  // a flag bit, leakcheck: ok
 // The person data Free Will's check reads (see findBestInteraction).
 constexpr std::size_t kPersonTypePersonData = 0x20, kSelectionFlagsPersonData = 0x9E, kPersonFlagsData = 0x54;
 constexpr std::int16_t kSelectable = 0x01, kFreeWillCheckFlag = 0x800;
-// Tokens in a Sim's neighbor inventory that the social bias reads. "Token - Furious" holds the
-// other Sim's neighbor id in property 0 and how furious in property 2. "Token - Attraction Marker"
-// holds the attraction in property 0 and the other Sim's neighbor id in property 1. "Token - On
-// Outing/Date" holds a weight in property 0 and the neighbor id of the Sim its group is named for in 1.
-constexpr std::uint32_t kFuriousToken = 0xCF505AB0;
-constexpr std::uint32_t kAttractionToken = 0x2F4D6811;
-constexpr std::uint32_t kOutingToken = 0xEF5079E1;
 constexpr std::uint32_t kJoinableFlag = 0x2;
 constexpr std::uint32_t kHoldsNestedFlag = 0x4000, kNestedFlag = 0x8000;
-constexpr std::size_t kCurrentIndexPersonData = 0x15, kCurrentObjectPersonData = 0x50, kCurrentJoinablePersonData = 0xA4;
 // The line names its own queue icon (an object type and picture).
 constexpr std::uint32_t kOwnIconFlag = 0x00400000;  // a flag bit, leakcheck: ok
 constexpr float kLowestScore = 0.00001f;
@@ -92,20 +83,6 @@ bool inUse(const SimObject& object) {
            (object.data[kPlacementFlags2Field] & 4) != 0;
 }
 
-// Whether autonomy may look at an object: not removed and on a tile inside the lot's bounds, whose x
-// runs along an object's y.
-bool placed(const World& world, const SimObject& object) {
-    if (object.removed || object.x == kOffLot) {
-        return false;
-    }
-    const auto& b = world.tileBounds();
-    if (!b) {
-        return true;
-    }
-    const std::int32_t x = object.y >> 16, y = object.x >> 16, level = object.level - 1;
-    return x >= b->minX && x <= b->maxX && y >= b->minY && y <= b->maxY && level >= b->minLevel && level <= b->maxLevel;
-}
-
 float distance(const SimObject& from, const SimObject& to, float floorCost) {
     const double dx = (static_cast<double>(to.x) - from.x) / 65536.0;
     const double dy = (static_cast<double>(to.y) - from.y) / 65536.0;
@@ -129,7 +106,8 @@ void forgetOldPicks(std::vector<AutonomyMemory>& memory, std::uint64_t tick, int
 
 class Search {
 public:
-    explicit Search(const InteractionSearch& s) : s_(s), visitor_(s.me.personData[kVisitorPersonData] != 0) {}
+    explicit Search(const InteractionSearch& s)
+        : s_(s), visitor_(s.me.personData[kVisitorPersonData] != 0), bias_(s.world, s.me, s.tunings) {}
 
     std::optional<FoundInteraction> run() {
         auto& me = s_.me;
@@ -138,7 +116,6 @@ public:
             return std::nullopt;
         }
         motives_ = scoredMotives(me);
-        noteInfluences();
         human_ = me.personData[kSpeciesPersonData] == 0;
         now_ = happiness(*curves_, motives_, human_);
         const auto [kind, ageFlag] = ageKind(me);
@@ -146,7 +123,7 @@ public:
         origin_ = &me;
         room_ = s_.temps.empty() ? 0 : s_.temps[0];
         if (option(0x20)) {
-            if (SimObject* o = s_.world.find(s_.temps.size() > 1 ? s_.temps[1] : 0); o != nullptr && placed(s_.world, *o)) {
+            if (SimObject* o = s_.world.find(s_.temps.size() > 1 ? s_.temps[1] : 0); o != nullptr && onLotForAutonomy(s_.world, *o)) {
                 origin_ = o;
             }
         }
@@ -233,7 +210,7 @@ private:
     }
 
     bool mayUse(const SimObject& object) const {
-        if (!placed(s_.world, object) || inUse(object) || (object.data[kSkipFlagsField] & 5) != 0) {
+        if (!onLotForAutonomy(s_.world, object) || inUse(object) || (object.data[kSkipFlagsField] & 5) != 0) {
             return false;
         }
         if (option(0x02)) {
@@ -340,6 +317,10 @@ private:
             if (!passed || offeredLines) {
                 return;
             }
+            // Only lines checked before scoring lose their Environment advertisement in another room.
+            if (human_ && object.data[kRoomField] != s_.me.data[kRoomField]) {
+                dropFarEnvironment(changed, s_.me);
+            }
             scoredLine = &changed;
             checked = true;
         }
@@ -353,7 +334,7 @@ private:
         const float fall = attenuationOf(line, s_.tunings, visitor_) * distance(*origin_, object, s_.tunings.floorCost) + 1.0f;
         const float gained = s_.tunings.attenuationFormula && !offered ? (after - now_) * std::min(1.0f, s_.tunings.attenuationTuning / fall)
                                                                        : (after - now_) / fall;
-        const float value = gained * remembered(object, id, line) * socialBias(object, line) * petBias(object) * ownership(object) * temperature(object);
+        const float value = gained * remembered(object, id, line) * bias_.factor(object, &line) * petBias(object) * bias_.ownership(object) * temperature(object);
         const float minimum = visitor_ ? s_.tunings.visitorMinimum : s_.tunings.familyMinimum;
         if (value >= minimum && value >= kLowestScore) {
             c.interaction = id;
@@ -414,140 +395,6 @@ private:
         return static_cast<float>(static_cast<double>(receptivity_->percentages[band]) * static_cast<double>(0.01f));
     }
 
-    // The game reads the object's relationship variable 1 toward me as an unsigned 32-bit number.
-    float ownership(const SimObject& object) const {
-        constexpr std::size_t kOwnershipFlags = 0x19, kOwnerVariable = 1;
-        const AutonomyTunings& t = s_.tunings;
-        if (t.ownershipOff || (object.definition.field(kOwnershipFlags) & 1) == 0) {
-            return 1.0f;
-        }
-        const auto* values = s_.world.relationshipIfAny(object.id, s_.me.personData[kNeighborIdPersonData]);
-        if (values == nullptr || values->size() <= kOwnerVariable) {
-            return 1.0f;
-        }
-        const auto owned = static_cast<std::uint32_t>(static_cast<std::int32_t>((*values)[kOwnerVariable]));
-        return static_cast<float>(owned) * t.ownershipBias + 1.0f;
-    }
-
-    // The Sims I am furious at and the places of those I'm furious at or attracted to, from the tokens
-    // in my neighbor inventory, as they stand when the search starts. Only Sims on the lot count.
-    void noteInfluences() {
-        const std::int16_t mine = s_.me.personData[kNeighborIdPersonData];
-        if (s_.tunings.biasOff || mine <= 0) {
-            return;
-        }
-        const Inventory* inventory = s_.world.inventory(InventoryKind::Neighbor, mine);
-        if (inventory == nullptr) {
-            return;
-        }
-        for (const auto& token : inventory->singular) {
-            if (token->guid == kFuriousToken && token->properties.size() > 1 && token->properties[0] != mine) {
-                furious_.insert(token->properties[0]);
-            }
-        }
-        noteGroup();
-        const AutonomyTunings& t = s_.tunings;
-        for (const auto& token : inventory->singular) {
-            const auto& p = token->properties;
-            if (token->guid == kFuriousToken && p.size() > 2) {
-                addInfluence(p[0], -static_cast<float>(p[2]) * t.furiousWeight, t.furiousStart, t.furiousEnd, true);
-            } else if (token->guid == kOutingToken) {
-                if (p.size() > 1 && p[1] != mine && p[1] == group_ && !furious_.contains(p[1])) {
-                    addInfluence(p[1], static_cast<float>(p[0]) * t.groupWeight, t.groupStart, t.groupEnd, false);
-                }
-            } else if (token->guid == kAttractionToken && p.size() > 1 && p[1] != mine && !furious_.contains(p[1])) {
-                addInfluence(p[1], static_cast<float>(p[0]) * t.attractionWeight, t.attractionStart, t.attractionEnd, false);
-            }
-        }
-    }
-
-    // The neighbor id of the Sim whose outing group `sim` is in, else 0. The Sim a group is named for
-    // has none, as its own token names itself.
-    std::int16_t groupOf(const SimObject& sim) const {
-        const std::int16_t neighbor = sim.personData[kNeighborIdPersonData];
-        const Inventory* inventory = placed(s_.world, sim) ? s_.world.inventory(InventoryKind::Neighbor, neighbor) : nullptr;
-        if (inventory == nullptr) {
-            return 0;
-        }
-        for (const auto& token : inventory->singular) {
-            if (token->guid == kOutingToken && token->properties.size() > 1 && token->properties[1] != neighbor) {
-                return token->properties[1];
-            }
-        }
-        return 0;
-    }
-
-    void noteGroup() {
-        group_ = groupOf(s_.me);
-        if (group_ == 0) {
-            return;
-        }
-        const auto mates = s_.world.idsIncludingRemoved([this](const SimObject& o) {
-            return o.isPerson() && o.id != s_.me.id && placed(s_.world, o) && o.running && o.personData[kCurrentJoinablePersonData] != 0;
-        });
-        for (const std::int16_t id : mates) {
-            const SimObject* mate = s_.world.find(id);
-            if (mate != nullptr && groupOf(*mate) == group_) {
-                joined_[{mate->personData[kCurrentObjectPersonData], mate->personData[kCurrentIndexPersonData]}].insert(mate->id);
-            }
-        }
-    }
-
-    // A source at the place of the Sim whose neighbor id is `neighbor`: `weight` hundredths, in full up
-    // to `start` tiles away (at least 1) and falling to nothing at `end` (at least `start`).
-    void addInfluence(std::int16_t neighbor, float weight, float start, float end, bool furious) {
-        const auto ids = s_.world.idsIncludingRemoved([neighbor](const SimObject& o) {
-            return !o.removed && o.isPerson() && o.personData[kNeighborIdPersonData] == neighbor;
-        });
-        const SimObject* sim = ids.empty() ? nullptr : s_.world.find(ids.front());
-        if (sim == nullptr || !placed(s_.world, *sim)) {
-            return;
-        }
-        influences_.push_back(Influence{static_cast<double>(sim->x) / 65536.0, static_cast<double>(sim->y) / 65536.0, sim->level,
-                                        sim->data[kRoomField], weight * 0.01f, std::max(1.0f, start), std::max(start, end), furious});
-    }
-
-    // The social bias of a candidate on `object`: the sources on its level and in its room, summed by
-    // their falloff at its place, give s. The bias is (s + 1) to the positive tuning when s is not
-    // negative, else (1 / (1 - s)) to the negative tuning, at least 0.0001. A line flagged 0x800000
-    // ("preferred by furious") on a Sim I am furious at is worth `preferred furious` times that, and
-    // its sum leaves out the furious sources.
-    float socialBias(const SimObject& object, const ttab::Interaction& line) const {
-        const AutonomyTunings& t = s_.tunings;
-        if (t.biasOff || !placed(s_.world, object)) {
-            return 1.0f;
-        }
-        float factor = 1.0f;
-        bool atFurious = false;
-        if ((line.flags & kPreferredByFurious) && object.isPerson() && furious_.contains(object.personData[kNeighborIdPersonData])) {
-            atFurious = true;
-            factor = t.preferredFurious;
-        }
-        // The game looks for the group's neighbor id among the mates' object ids, so "join leader" is
-        // taken only when the two numbers happen to match.
-        if (group_ != 0 && (line.flags & kJoinableFlag)) {
-            const auto mates = joined_.find({object.id, static_cast<std::int16_t>(line.stringIndex)});
-            if (mates != joined_.end() && !mates->second.empty()) {
-                factor *= mates->second.contains(group_) ? t.joinLeader : t.joinMember;
-            }
-            factor *= s_.me.personData[kNeighborIdPersonData] == group_ ? t.leaderJoinable : t.memberJoinable;
-        }
-        const double x = static_cast<double>(object.x) / 65536.0, y = static_cast<double>(object.y) / 65536.0;
-        double sum = 0;
-        for (const Influence& source : influences_) {
-            if (source.level != object.level || source.room != object.data[kRoomField] || (atFurious && source.furious)) {
-                continue;
-            }
-            const double d = std::hypot(x - source.x, y - source.y);
-            const double share = d <= source.start ? 1.0 : d < source.end ? (source.end - d) / (source.end - source.start) : 0.0;
-            sum += share * source.weight;
-        }
-        if (sum >= 0) {
-            return factor * static_cast<float>(std::pow(sum + 1.0, t.biasPositive));
-        }
-        return std::max(0.0001f, factor * static_cast<float>(std::pow(1.0 / (1.0 - sum), t.biasNegative)));
-    }
-
     // The line's memory multiplier while I remember picking it on this object, else 1.
     float remembered(const SimObject& object, std::uint16_t id, const ttab::Interaction& line) const {
         if (s_.tunings.memoryOff) {
@@ -587,9 +434,9 @@ private:
         return s_.check(object, line, changed, icon, offered, joining);
     }
 
-    // The k-th candidate, best first, that passes its check, where k is 0 or, for residents, one of the
-    // best `random selection count` at random. Residents draw even when only one can come up, as the
-    // game does. Checks not run yet run now, for the candidates up to the pick.
+    // The k-th candidate, best first, that passes its check, where k is 0 or, for residents, one of the best
+    // `random selection count` at random. Residents draw even when only one can come up, as the game does.
+    // When fewer pass, the last that did. The limit on checks counts only once one has passed.
     std::optional<std::size_t> choose(bool firstPass) {
         gameQsort(candidates_.begin(), candidates_.end(),
                   [](const Candidate& a, const Candidate& b) { return compareChoiceScores(a.score, b.score); });
@@ -627,20 +474,10 @@ private:
 
     const InteractionSearch& s_;
     const bool visitor_;
+    const SocialBias bias_;
     std::optional<ScoreCurves> curves_;  // this Sim's, while the search runs
     bool human_ = true;                  // whether I am a human, not a pet
     std::array<float, kMotiveCount> motives_{};
-    struct Influence {
-        double x, y;  // in tiles
-        std::int32_t level;
-        std::int16_t room;
-        float weight, start, end;
-        bool furious;
-    };
-    std::set<std::int16_t> furious_;  // neighbor ids
-    std::int16_t group_ = 0;          // neighbor id
-    std::map<std::pair<std::int16_t, std::int16_t>, std::set<std::int16_t>> joined_;
-    std::vector<Influence> influences_;
     float now_ = 0;
     std::uint32_t ageFlag_ = 0;
     const SimObject* origin_ = nullptr;

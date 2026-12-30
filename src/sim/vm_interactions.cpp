@@ -267,6 +267,12 @@ bool Execution::findBestObject(const bhav::Instruction& in, Frame& f) {
     }
     // The room filters use the temps as they were before the first check tree ran.
     const auto temps = thread_.temps;
+    std::optional<SocialBias> bias;
+    std::function<std::set<std::int16_t>()> reachable;
+    if (me().isPerson()) {
+        bias.emplace(world(), me(), *autonomyTunings);
+        reachable = [this] { return accessibleRooms(me()); };
+    }
     const FunctionSearch search{world(), code_, me(), in.operands, temps, *origin,
                                 [&](SimObject& candidate, std::uint16_t tree) {
                                     // Food functions collect what each candidate offers in my temps
@@ -277,7 +283,7 @@ bool Execution::findBestObject(const bhav::Instruction& in, Frame& f) {
                                     }
                                     return r.outcome == Outcome::True;
                                 },
-                                autonomyTunings->halfValueDistance, autonomyTunings->floorCost};
+                                autonomyTunings->halfValueDistance, autonomyTunings->floorCost, reachable, bias ? &*bias : nullptr};
     const auto best = findBestObjectForFunction(search);
     if (!best) {
         return false;
@@ -382,7 +388,9 @@ std::int32_t testedFlags(const SimObject& sim, bool passed) {
 // then 0, 0. My object data 0x32, 0x06, 0x65 and 0x68 start at 0 and keep what the tree
 // leaves, and the interaction takes its testedFlags. My temps are put back afterwards. A line no
 // longer in its table isn't tested.
-bool Execution::passesStartCheck(SimObject& sim, const SimObject& object, QueuedInteraction& waiting) {
+// Push Interaction runs the check tree only when asked to (LineTest::PushWithTree), and never lets a debug
+// line through.
+bool Execution::passesLineTest(SimObject& sim, const SimObject& object, QueuedInteraction& waiting, LineTest when) {
     const auto table = interactionsOf(code_, object).table;
     const ttab::Interaction* line = table ? ttab::find(*table, waiting.index) : nullptr;
     if (line == nullptr) {
@@ -393,12 +401,12 @@ bool Execution::passesStartCheck(SimObject& sim, const SimObject& object, Queued
     }
     waiting.testValue = 0;
     const bool autonomy = waiting.source == QueuedInteraction::Source::Autonomy;
-    const bool debugOnly = !autonomy && object.shiftClicked && world_ != nullptr && world_->testingCheats;
+    const bool debugOnly = when == LineTest::Start && !autonomy && object.shiftClicked && world_ != nullptr && world_->testingCheats;
     if (!mayStartLine(*line, sim, object, globals_[kParentalControlGlobal] != 0, autonomy, debugOnly)) {
         waiting.testFlags = testedFlags(sim, false);
         return false;
     }
-    if (line->test == 0) {
+    if (line->test == 0 || when == LineTest::Push) {
         waiting.testFlags = testedFlags(sim, true);
         return true;
     }
@@ -546,7 +554,7 @@ void Execution::noteOwnership(const SimObject& sim, const QueuedInteraction& sta
 // true when none may start or waits, which tells a cancelled loop to finish. A started interaction's
 // action tree runs on my stack with its object as stack object, and the count becomes 0. Afterwards
 // the primitive runs again, so only a continuation pushed meanwhile starts at once.
-// An interaction is tested again as it leaves the queue (see passesStartCheck). A gone object or a
+// An interaction is tested again as it leaves the queue (see passesLineTest). A gone object or a
 // failed test drops it, and a failed test also drops its linked interactions and runs Queue Skipped.
 // Then a sub-interaction is true, and an interaction waits a tick.
 Execution::IdleResult Execution::idleForInput(const bhav::Instruction& in, Frame& f) {
@@ -574,7 +582,7 @@ Execution::IdleResult Execution::idleForInput(const bhav::Instruction& in, Frame
             }
             return std::nullopt;
         }
-        if (!passesStartCheck(sim, *object, head)) {
+        if (!passesLineTest(sim, *object, head, LineTest::Start)) {
             if (nested) {
                 dropSubQueue(sim);
             }
@@ -746,15 +754,15 @@ static bool sendsToNextArtPiece(const Frame& f) {
 //                continuation, not held back by the queue limit and queued first. Bit 3:
 //                a continuation keeps the name the queue shows for the running interaction, and any
 //                push takes that of a line running at once on the Sim. Bit 6: linked with the link number
-//                in owner byte 8, data bytes 9-10. Bit 7: its link number goes to owner byte 11,
+//                in owner byte 8, data bytes 9-10. Bit 5: the line's check tree must agree now too,
+//                else it is only asked as the interaction starts. Bit 7: its link number goes to owner byte 11,
 //                data bytes 12-13 (see linked_interactions.hpp)
 //   byte 14      bit 0: my parameters are its arguments. Bit 1: object, number, arguments and queue
 //                icon from autonomy's choice (person data 0x35, object data 0x14). Bit 2: the queue icon is the type
 //                with GUID temp 5 << 16 | temp 4. Bit 3: the icon's index is temp 6, not byte 15.
 //                Bit 4: while it is the interrupted one, no continuation starts (holdsContinuations)
 // On failure my object data 0x34 says why: 1 no priority, 2 the test tree said no, 3 queue full,
-// 4 sub-queue full, 6 a sub-interaction the Sim can't take now or a flag 0x4 line that couldn't run
-// at once. Byte 3 bit 5 is not implemented.
+// 4 sub-queue full, 6 a flag 0x4 line that couldn't run at once.
 bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     SimObject& self = me();
@@ -779,7 +787,6 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
     if (object == nullptr) {
         throw Stop{Outcome::Error, "could not find object reference", std::to_string(objectId)};
     }
-    object = world().find(world().interactionPart(*object));
     const std::int16_t index = (o[3] & 0x10) ? read(o[5], static_cast<std::uint16_t>(o[6] | o[7] << 8), f)
                                : fromAutonomy ? self.data[kTreeTableEntryField]
                                               : static_cast<std::int16_t>(o[0]);
@@ -847,39 +854,23 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
     // takes flag 0x80 off, so a save holds the name whether the queue showed it or not.
     queued.name = interactionName(code_, *object, static_cast<std::uint16_t>(index));
 
-    // Tested the way autonomy tests it: on a copy of the menu line. The test also starts the Sim's
-    // test data at 0 and gives the interaction its testedFlags.
-    const auto passesTest = [&] {
-        for (const std::size_t field : kTestDataFields) {
-            sim.data[field] = 0;
-        }
-        queued.testValue = 0;
-        if (entry.test == 0) {
-            queued.testFlags = testedFlags(sim, true);
-            return true;
-        }
-        ttab::Interaction changed;
-        const RunResult check = runCheck(sim, object->group, entry.test, object->id, queued.args, entry, changed, nullptr, nullptr);
-        if (check.outcome == Outcome::Sleeping) {
-            throw Stop{Outcome::Error, kCheckTreeBlocked, hex(entry.test, 4)};
-        }
-        if (check.outcome != Outcome::True && check.outcome != Outcome::False) {
-            throw Stop{check.outcome, "interaction test tree: " + check.reason, check.detail};
-        }
-        queued.testFlags = testedFlags(sim, check.outcome == Outcome::True);
-        queued.testValue = sim.data[kTestValueField];
-        return check.outcome == Outcome::True;
-    };
-    if (!passesTest()) {
+    if (queued.nested && !takesSubInteractions(code_, world(), sim)) {
+        throw Stop{Outcome::Error, "sub-interaction pushed on a Sim that can't take one", std::to_string(sim.id)};
+    }
+    if (!passesLineTest(sim, *object, queued, (o[3] & 0x20) != 0 ? LineTest::PushWithTree : LineTest::Push)) {
         self.data[kPrimitiveResultField] = 2;
         return false;
     }
-    // Each queue has its own limit, which continuations and lines that run at once skip.
+    // Continuations and lines that run at once skip the limit. A full main queue still takes one more urgent
+    // than something in it, which then makes room (see queueLast).
     const bool runsAtOnce = (entry.flags & kRunAtOnceInteractionFlag) != 0;
     if (!queued.continuation && !runsAtOnce) {
         const auto waiting = static_cast<std::size_t>(
             std::count_if(sim.queue.begin(), sim.queue.end(), [&](const QueuedInteraction& q) { return q.nested == queued.nested; }));
-        if (waiting >= (queued.nested ? kMaxQueuedSubInteractions : kMaxQueuedInteractions)) {
+        const bool makesRoom = !queued.nested && std::ranges::any_of(sim.queue, [&](const QueuedInteraction& q) {
+            return !q.nested && q.priority < queued.priority;
+        });
+        if (waiting >= (queued.nested ? kMaxQueuedSubInteractions : kMaxQueuedInteractions) && !makesRoom) {
             self.data[kPrimitiveResultField] = queued.nested ? 4 : 3;
             return false;
         }
@@ -888,8 +879,7 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
         self.data[kPrimitiveResultField] = 3;
         return false;
     }
-    // Autonomy's choice keeps the params it was offered with, such as the baby to feed, and its queue icon. The
-    // test above ran with my params.
+    // Autonomy's choice keeps the params and queue icon it was offered with.
     if (fromAutonomy) {
         queued.args = self.foundParams;
         queued.partner = self.foundIcon.object;
@@ -904,15 +894,10 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
     if (o[3] & 0x80) {
         write(o[11], static_cast<std::uint16_t>(o[12] | o[13] << 8), f, static_cast<std::int16_t>(ownLinkId(globals_, queued)));
     }
-    // A sub-interaction is taken only while the Sim runs an interaction whose line has flag 0x4000.
-    if (queued.nested && !takesSubInteractions(code_, world(), sim)) {
-        self.data[kPrimitiveResultField] = 6;
-        return false;
-    }
     if (runsAtOnce) {
         // It is tested again and runs to its end now, never queued, so it neither shows in the
         // queue nor interrupts the Sim. Only one runs at once at a time.
-        if (world().runningAtOnce() || !passesTest()) {
+        if (world().runningAtOnce() || !passesLineTest(sim, *object, queued, LineTest::Start)) {
             self.data[kPrimitiveResultField] = 6;
             return false;
         }
