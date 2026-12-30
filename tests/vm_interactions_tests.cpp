@@ -2603,7 +2603,7 @@ void pairedPartsHandTheirInteractionsOn() {
     const std::array<std::int16_t, 1> onEnd{end.id};
     Vm vm(code, {}, &world);
     CHECK(vm.run(controller, kObjectGroup, 0x1100, onEnd).outcome == Outcome::True);
-    CHECK(sim.queue.size() == 1 && sim.queue[0].object == middle.id);
+    CHECK(sim.queue.size() == 1 && sim.queue[0].object == end.id);
     const auto chosen = ts2::sim::queuedChoice(code, world, end, ts2::sim::PieChoice{});
     CHECK(chosen && chosen->object == middle.id);
 
