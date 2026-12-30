@@ -7,12 +7,15 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <tuple>
 
 namespace ts2::sim {
 
 class World;
+struct Frame;
 struct SimObject;
+struct Walking;
 
 // The walls on each tile's sides and across it, by level (0 = the ground storey), in route
 // coordinates (the game's positions: the wall graph's x and y swapped).
@@ -36,9 +39,8 @@ public:
     static WallTiles coveredWalls(const content::Lot& lot);
     // The same for the coverings `counts` is true for.
     static WallTiles wallsCovered(const content::Lot& lot, const std::function<bool(std::uint32_t covering)>& counts);
-    // The segments that stop Sims: those whose covering `stops` takes, and those with no covering
-    // that a stage wall lies on (a stage's edges). Other segments with no covering don't count, as
-    // the game leaves them out of the room graph when it loads a lot.
+    // The walls and fences that stop Sims: those whose covering `stops` takes, and any on a stage's edge. A
+    // bare stage edge doesn't, as a stair's landing is a small stage.
     static WallTiles stoppingWalls(const content::Lot& lot, const std::function<bool(std::uint32_t covering)>& stops);
     static WallTiles stageSides(const content::Lot& lot);
 
@@ -52,8 +54,10 @@ private:
     std::map<std::tuple<int, int, int>, std::uint8_t> sides_;
 };
 
-// Whether the Sim is partway through a route: its Go To Routing Slot is still on its stack. A walk
-// left behind by a tree that was left some other way doesn't count.
+// Whether the Go To Routing Slot that began `walk` is still on the stack `frames`. A walk left behind by
+// a tree that was left some other way isn't.
+bool stillRuns(const Walking& walk, std::span<const Frame> frames);
+// Whether the Sim is partway through a route.
 bool routing(const SimObject& sim);
 
 // Generic Sims Call 0x2B "Is It Ok to Idle Here": false when another Sim stands within 0.6 tiles of

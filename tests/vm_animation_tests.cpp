@@ -141,7 +141,7 @@ void animateSimFollowsOnAsTheClipBeforeEnds() {
     CHECK(vm.resume(sim).outcome == Outcome::Sleeping);
     CHECK(sim.animation && sim.animation->name == "a2o-book-read-turnPage" && sim.animation->startMs == start + 1000.0);
     // Starting it cleared the times, so only the clip just before ever counts.
-    CHECK(!sim.keptTimes);
+    CHECK(!sim.lastClip);
     // One started more than 140 ms after that end starts now.
     world.advanceClock(1100);
     CHECK(vm.resume(sim).outcome == Outcome::True);
@@ -593,8 +593,6 @@ void animateSimSpecialListUsesTheGlobalAgeLists() {
 
 // Limb IK: a leg's and an arm's ends land on targets that are only animation channels, and an arm's
 // hand takes the target's orientation.
-// An overlay tells its event tree, on the object and sharing its temps, when it starts blending out
-// (with the percent played) and when it is gone. Then it is dropped.
 void overlayEventsReachTheirTree() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1001, bhav({
@@ -1246,13 +1244,13 @@ void animateObjectAtAKeptTimePlays() {
     // Flag 0x04 starts it where the running object's last Animate Sim clip ends, 0x08 where that one
     // began fading out, each only within 140 ms of now.
     const double now = world.clockMs();
-    book.keptTimes = ts2::sim::SimObject::KeptTimes{now + 100, now - 133};
+    book.lastClip = ts2::sim::SimObject::LastClip{now + 100, now - 133, {}};
     const std::pair<std::uint16_t, double> starts[] = {{std::uint16_t{0x1000}, now + 100}, {std::uint16_t{0x1001}, now - 133}, {std::uint16_t{0x1002}, now + 100}};
     for (const auto& [tree, at] : starts) {
         book.animation.reset();
         CHECK(vm.run(book, kObjectGroup, tree).outcome == Outcome::True && book.animation->startMs == at);
     }
-    book.keptTimes = ts2::sim::SimObject::KeptTimes{now + 150, now - 150};
+    book.lastClip = ts2::sim::SimObject::LastClip{now + 150, now - 150, {}};
     for (const std::uint16_t tree : {std::uint16_t{0x1000}, std::uint16_t{0x1001}}) {
         book.animation.reset();
         CHECK(vm.run(book, kObjectGroup, tree).outcome == Outcome::True && book.animation->startMs == now);
@@ -1383,14 +1381,14 @@ void animateOverlayAtAKeptTimeStarts() {
     auto& table = world.create(kObjectGroup, definition("Table", 0));
     Vm vm(code, {}, &world);
     const double now = world.clockMs();
-    table.keptTimes = ts2::sim::SimObject::KeptTimes{now + 100, now - 133};
+    table.lastClip = ts2::sim::SimObject::LastClip{now + 100, now - 133, {}};
     const std::pair<std::uint16_t, double> starts[] = {
         {std::uint16_t{0x1000}, now}, {std::uint16_t{0x1001}, now + 100}, {std::uint16_t{0x1002}, now - 133}, {std::uint16_t{0x1003}, now - 133}};
     for (const auto& [tree, at] : starts) {
         table.overlays.clear();
         CHECK(vm.run(table, kObjectGroup, tree).outcome == Outcome::True && table.overlays.size() == 1 && table.overlays.front().startMs == at);
     }
-    table.keptTimes = ts2::sim::SimObject::KeptTimes{now + 150, now - 150};
+    table.lastClip = ts2::sim::SimObject::LastClip{now + 150, now - 150, {}};
     table.overlays.clear();
     CHECK(vm.run(table, kObjectGroup, 0x1001).outcome == Outcome::True && table.overlays.front().startMs == now);
 }

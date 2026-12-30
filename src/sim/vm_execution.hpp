@@ -1330,6 +1330,7 @@ public:
     std::optional<WalkStep> startSlotRoute(SimObject& sim, SlotRouteCall& call, bool nested, bool inPortal);
     WalkStep setOffOnRoute(SimObject& sim, SlotRouteCall& call);
     WalkStep setOffAgain(SimObject& sim, Walking& walk, double now);
+    void startWalk(SimObject& sim, Walking& walk, double now);
     WalkStep planRouteAgain(SimObject& sim, Walking& walk, SlotRouteCall& call, double now);
     std::optional<WalkStep> afterStair(SimObject& sim, Walking& walk, SlotRouteCall& call, double now);
     std::optional<WalkStep> walkRouteStep(SimObject& sim, Walking& walk, SlotRouteCall& call, double now);
@@ -1402,10 +1403,9 @@ public:
     std::optional<TurnStep> routeTree(const SimObject& sim, std::size_t entry);
     std::optional<WalkStep> goalCheck(SimObject& sim, const Frame& f, float remaining);
     // A route started inside another one's failure feedback goes on whatever its goal check says.
-    static bool goalRefused(const SimObject& sim, const Walking& walk) {
-        const bool inFeedback = sim.postRoute && sim.postRoute->failed && !sim.postRoute->result;
-        return !inFeedback && !walk.goalCheck.value_or(true);
-    }
+    static bool goalRefused(const SimObject& sim, const Walking& walk) { return !inRouteFeedback(sim) && !walk.goalCheck.value_or(true); }
+    static bool inRouteFeedback(const SimObject& sim) { return sim.postRoute && sim.postRoute->failed && !sim.postRoute->result; }
+    static void refuseRouteInCallback(const SimObject& sim, const std::vector<Frame>& frames, std::size_t frame);
     // The goal check and my Along Route tree as I walk, and the object my eyes follow
     // (vm_along_route.cpp).
     std::optional<WalkStep> routeChecks(SimObject& sim, Walking& walk, SlotRouteCall& call, double now);

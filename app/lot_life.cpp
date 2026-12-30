@@ -997,7 +997,7 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
     const double nowMs = drawnMs();
     const bool walking = object.walking && ts2::sim::alongPlan(*object.walking);
     const auto tailOver = [&own](double ms) {
-        return own.tail && ms - own.tail->startMs >= ts2::sim::walkFadeOutMs(own.tail->plan) + ts2::sim::kWalkFadeMs;
+        return own.tail && ms - own.tail->startMs >= ts2::sim::walkFadeOutMs(own.tail->plan) + own.tail->plan.fadeOutMs;
     };
     // A stopped walk that settled: what the Sim held is gone.
     if (object.walkSettledMs && own.settledMs != object.walkSettledMs) {
@@ -1026,8 +1026,8 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
                 own.tail.reset();
             }
             own.previous = own.current ? std::move(own.current) : own.tail ? std::nullopt : std::move(own.held);
-            // An Animate Sim clip that has played out is gone.
-            if (own.previous && own.previous->fades && own.previous->finished(object.walking->startMs)) {
+            // A walk on from a stair is planned while the climb's last clip still fades.
+            if (own.previous && own.previous->fades && own.previous->finished(std::min(object.walking->startMs, nowMs))) {
                 own.previous.reset();
             }
             own.held.reset();

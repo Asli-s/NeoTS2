@@ -2806,6 +2806,42 @@ void snapCrossesAWallThroughItsDoor() {
     }
 }
 
+void onlyWallsAndFencesStopSims() {
+    ts2::content::Lot lot;
+    const auto point = [](std::int32_t id, float x, float y) {
+        ts2::wallgraph::Point p;
+        p.id = id;
+        p.x = x;
+        p.y = y;
+        return p;
+    };
+    const auto wall = [](std::int32_t id, std::int32_t from, std::int32_t to) {
+        ts2::wallgraph::Wall w;
+        w.id = id;
+        w.from = from;
+        w.to = to;
+        return w;
+    };
+    ts2::wallgraph::WallGraph graph;
+    graph.points = {point(1, 0, 0), point(2, 1, 0), point(3, 2, 0), point(4, 3, 0)};
+    graph.walls = {wall(1, 1, 2), wall(2, 2, 3), wall(3, 3, 4)};
+    lot.roomGraph = graph;
+    ts2::wallgraph::WallGraph stage;
+    stage.points = {point(7, 1, 0), point(8, 2, 0), point(9, 0, 0)};
+    stage.walls = {wall(5, 7, 8), wall(6, 7, 9)};
+    lot.stageWalls = stage;
+    ts2::walllayer::Entry open;
+    open.wall = 1;
+    open.type = 5;
+    auto open3 = open;
+    open3.wall = 3;
+    lot.wallCoverings = {open, open3};
+    const auto stopping = [&](bool stops) { return ts2::sim::WallTiles::stoppingWalls(lot, [=](std::uint32_t) { return stops; }); };
+    const auto none = stopping(false), all = stopping(true);
+    CHECK(none.at(0, 0, 0) != 0 && none.at(0, 0, 1) == 0 && none.at(0, 0, 2) == 0);
+    CHECK(all.at(0, 0, 0) != 0 && all.at(0, 0, 1) == 0 && all.at(0, 0, 2) != 0);
+}
+
 // Snap keeps a Sim 0.3 tiles from the walls of its spot's tile, along a wall's whole line, or only
 // near its two ends when a door stands in it (a door part on the tile and one across the wall).
 // Person data 0x44 bit 0x04 lets a Sim stand anywhere, and other objects aren't tested.
@@ -2947,9 +2983,9 @@ void reachPutMovesTheObjectAtTheClipsEvent() {
     // The cup comes into my hand at the clip's event 0. The primitive is true when the clip ends.
     // Starting the reach clip clears the times my last Animate Sim clip left.
     const double start = world.clockMs();
-    sim.keptTimes = SimObject::KeptTimes{start, start};
+    sim.lastClip = SimObject::LastClip{start, start, {}};
     CHECK(vm.run(sim, 0x1000).outcome == Outcome::Sleeping && sim.animation && sim.animation->name == "a2o-floor-get");
-    CHECK(!sim.keptTimes);
+    CHECK(!sim.lastClip);
     // The reach clip plays as a medium Sim animation, fading in and out over 233.33 ms each.
     CHECK(sim.animation->layer == 2 && sim.animation->fades && sim.animation->fadeInMs == ts2::sim::kAnimateFadeMs && sim.animation->fadeOutMs == ts2::sim::kAnimateFadeMs);
     // The grasp fades in towards the event and hands over to the carry pose as the clip ends. The
@@ -9651,6 +9687,7 @@ std::vector<Test> vmObjectTests() {
         {"the placement test keeps the lot's far edge on the lot", placementTestKeepsTheFarEdgeOnTheLot},
         {"Snap stops only at covered walls crossed slantwise", snapStopsOnlyAtCoveredWallsCrossedSlantwise},
         {"Snap crosses a wall through its door", snapCrossesAWallThroughItsDoor},
+        {"only walls and fences stop Sims, not the bare edge of a stage", onlyWallsAndFencesStopSims},
         {"Snap keeps Sims off the walls of their tile", snapKeepsSimsOffTheWallsOfTheirTile},
         {"removing a part removes the whole multi-tile object", removingAPartRemovesTheWholeObject},
         {"snapped cars take their passengers", snappedCarsTakeTheirPassengers},

@@ -112,14 +112,14 @@ std::int32_t PlacementGround::wholeRegion(const Tile& t) const {
     return first;
 }
 
-bool PlacementGround::anyQuarterRegion(const Tile& t, std::int32_t a, std::int32_t b) const {
+bool PlacementGround::anyQuarterRegion(const Tile& t, std::int32_t a, std::int32_t b, unsigned quarters) const {
     const std::int32_t g = t.level - firstLevel_;
     if (!validTile(t) || !regions_ || !regions_->contains(g, t.x, t.y)) {
         return false;
     }
     for (int k = 0; k < kQuarters; ++k) {
         const auto r = static_cast<std::int32_t>(regions_->u32(g, t.x, t.y, static_cast<std::size_t>(k)));
-        if (r == a || r == b) {
+        if ((quarters >> k & 1) != 0 && (r == a || r == b)) {
             return true;
         }
     }
@@ -208,7 +208,7 @@ bool PlacementGround::standable(const Tile& t, bool surface, const FloorStandIn&
         return false;
     }
     // Nothing stands over a pool on the storey below.
-    return !anyQuarterRegion(Tile{t.x, t.y, t.level - 1}, kPool, kOtherPool);
+    return !anyQuarterRegion(Tile{t.x, t.y, t.level - 1}, kPool, kOtherPool, quarters);
 }
 
 std::optional<std::int16_t> PlacementGround::footprintCode(const PlacedFlags& object, const GroundSpot& spot,
@@ -256,7 +256,12 @@ std::vector<std::int16_t> PlacementGround::codes(const PlacedFlags& object, cons
     std::vector<std::int16_t> codes;
     const Tile tile = tileAt(spot.x, spot.y, level);
     const bool needsFloor = !(p & kNeedsNoFloor) && (spans ? !spot.poolWater : !(f3 & kNeedsNoFloor3));
-    if (needsFloor && !standable(tile, !(object.flags & kNoSurfaceFlag), standIn)) {
+    const bool surface = !(object.flags & kNoSurfaceFlag);
+    // The middle of an object that spans tiles needs only its own quarter, with or without a pool below.
+    const unsigned middle = 1u << World::pointQuarter(spot.x - static_cast<float>(tile.x), spot.y - static_cast<float>(tile.y));
+    const bool stands = spans ? solidFloor(tile, true, surface, middle) || (standIn && standIn(level, tile.x, tile.y))
+                              : standable(tile, surface, standIn);
+    if (needsFloor && !stands) {
         codes.push_back(0x8F);
     }
     const std::int32_t region = wholeRegion(tile);

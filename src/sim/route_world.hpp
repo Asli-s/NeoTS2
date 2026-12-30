@@ -3,6 +3,7 @@
 #include "content/lot.hpp"
 #include "formats/scenegraph.hpp"
 #include "sim/code_source.hpp"
+#include "sim/placement_ground.hpp"
 #include "sim/route_grid.hpp"
 #include "sim/route_items.hpp"
 #include "sim/world.hpp"
@@ -69,12 +70,15 @@ std::vector<RouteRect> spanningFootprintAt(const SimObject& object, const Object
 std::vector<RouteItem> objectRouteItems(const SimObject& object, const SimObject& lead, const ObjectType& type, CodeSource& code,
                                         const RouteModel* model, std::span<const RouteDoor> doorWays = {});
 
+FloorStandIn floorStandIns(World& world);
+
 // A lot's route grids, one per level: walls, fences and their posts, floors, and the objects' footprints.
 class RouteWorld {
 public:
-    // `floorCosts`, `rooms` and `groundCost` are as for floorRouteItems.
+    // `floorCosts`, `rooms` and `groundCost` are as for floorRouteItems, `standIn` as in FloorSurroundings.
     RouteWorld(const content::Lot& lot, const FenceBlocks& fenceBlocks, const PostFootprint& postFootprint,
-               const std::map<std::string, float>& floorCosts, const RouteRooms& rooms = {}, float groundCost = kGroundCost);
+               const std::map<std::string, float>& floorCosts, const RouteRooms& rooms = {}, float groundCost = kGroundCost,
+               const FloorStandIn& standIn = {});
 
     // Adds every object's footprint, from the objects' current data (their flags are set by their
     // scripts while the lot loads, so this comes after). `objectModels` is the lot's model name of each

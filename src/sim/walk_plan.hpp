@@ -21,7 +21,7 @@ struct LocoClip {
     std::string name;
     float lengthMs = 0;
     float travel = 0;     // how far the clip carries the Sim over its length
-    float loopPhase = 0;  // a start clip's: the walk loop's phase (0-1) as the clip ends
+    float loopPhase = 0;  // the foot forward as the clip ends, as the walk loop's phase there (0-1)
     float match = 0;      // the value the planner matches start, stop and loop clips by (meaning not known yet)
     float speed = 0;      // tiles per millisecond the clip is made for
     float rootTurn = 0;   // radians
@@ -49,8 +49,18 @@ struct StyleOverlay {
     float share = 1;
 };
 
+// Where the walk loop is in its cycle at a stair, and the speed there in tiles per millisecond.
+struct WalkThrough {
+    float phase = 0;
+    float speed = 0;
+};
+
+float footOf(const LocoClip& clip, bool mirrored);
+
 struct WalkPlanInput {
     float length = 0;  // along the path
+    // From a stair or into one. Such an end has no start or stop clip.
+    std::optional<WalkThrough> goesOn, goesInto;
     // The start, and the stop for the foot the start leaves forward (see turnClipsForFoot) and for
     // the other: a walk loop of an odd number of half cycles ends on the other foot.
     std::optional<LocoPair> start, stop, stopOtherFoot;
@@ -96,12 +106,20 @@ struct SpeedPart {
     float from = 0, to = 0, ms = 0;
 };
 
+// A walk's weight fades in and out over this long, each fade centred on the walk's start and end,
+// so it weighs half as it starts. A walk shorter than one fade weighs fully from its start and fades
+// out after its end. A walk going into a stair fades out faster.
+constexpr float kWalkFadeMs = 233.33f;
+constexpr float kWalkIntoFadeMs = 0.6f * kWalkFadeMs;
+
 struct WalkPlan {
     float length = 0;
     bool keepsFacing = false;  // a step: the Sim keeps its facing as it moves
     std::vector<WalkSegment> segments;
     std::vector<StyleOverlay> overlays;
     std::vector<SpeedPart> speed;
+    float fadeOutMs = kWalkFadeMs;
+    float endFoot = 0.5f;  // see LocoClip::loopPhase
 };
 
 // The walk set's speeds when its clips don't say: its walk loop's, and the share of that its
@@ -118,6 +136,12 @@ std::optional<LocoPair> turnClipsForFoot(std::vector<LocoClip> clips, float angl
 
 // The walk's speed before planning, from the walk loop's own speed: slower on paths under a tile.
 float walkSpeed(float loopSpeed, float pathLength);
+
+// Speeds of a walk from a stair at `from` or into one at `into`, fitted to its length.
+struct ThroughSpeeds {
+    float start = 0, walk = 0, end = 0;
+};
+ThroughSpeeds walkThroughSpeeds(float loopSpeed, float pathLength, std::optional<float> from, std::optional<float> into);
 
 WalkPlan planWalk(const WalkPlanInput& in);
 
@@ -146,26 +170,21 @@ float walkMs(const WalkPlan& plan);
 float walkedAt(const WalkPlan& plan, float ms);
 float speedAt(const WalkPlan& plan, float ms);
 
-// A walk's weight fades in and out over this long, each fade centred on the walk's start and end,
-// so it weighs half as it starts. A walk shorter than one fade weighs fully from its start and fades
-// out after its end.
-constexpr float kWalkFadeMs = 233.33f;
 // When the walk's weight starts falling, `ms` after it started. The route hands back to its script
 // on the first tick from then, while the walk's clips play out their fade under what follows.
 float walkFadeOutMs(const WalkPlan& plan);
 // The walk's weight `ms` after it started (0.001 to 1, as the game's fades start and end).
 float walkWeight(const WalkPlan& plan, float ms);
 
-// When a walk begun at `nowMs` starts, given the last walk's fade-out start and play end (clock
-// ms), and whether it carries that walk's foot. A walk begun within 140 ms of the last one's
-// fade-out start starts 70 ms after it. Otherwise one begun within 140 ms of the last one's play end
-// starts 70 ms before that end when it is still ahead. A short walk (see Walking::shortWalk) skips the
-// first window and uses 40 ms for the second. Until its start a walk holds its first frame.
+// When a walk begun at `nowMs` starts (clock ms). While the walk before still plays it starts at that one's
+// end. Otherwise it starts 70 ms after a fade-out start within 140 ms, else 70 ms before an end still ahead
+// within 140 ms. A short walk goes by the end alone, within 40 ms. Until its start a walk holds its first
+// frame.
 struct WalkStart {
     double ms = 0;
     bool carriesFoot = false;
 };
-WalkStart walkStart(double nowMs, double lastFadeOutMs, double lastPlayEndMs, bool shortWalk);
+WalkStart walkStart(double nowMs, double lastFadeOutMs, double lastEndMs, bool shortWalk, bool walkPlays);
 
 // An interrupted walk that moved settles once its clips have faded: the pose the Sim is in fades
 // out over kSettlePoseMs, and the walk set's walk pose (a clip with no length) plays for

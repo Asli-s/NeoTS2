@@ -256,6 +256,40 @@ void floorRouteItemsFollowTheFloors() {
     CHECK(!has(pool, {0, 0, 1, 1}, 0, 4));
 }
 
+void floorEdgesAskForAPoolOrAStandIn() {
+    using namespace ts2::sim;
+    ts2::array3d::Array3D floors, surface;
+    floors.width = surface.width = 3;
+    floors.height = surface.height = 1;
+    floors.levels = surface.levels = 3;
+    floors.elementSize = 8;
+    surface.elementSize = 4;
+    floors.elements.assign(3 * 3 * 8, 0);
+    surface.elements.assign(3 * 3 * 4, 1);
+    const auto pave = [&](std::size_t level, std::size_t x) { for (std::size_t q = 0; q < 4; ++q) floors.elements[(level * 3 + x) * 8 + q * 2] = 1; };
+    pave(0, 1);
+    std::fill_n(surface.elements.begin() + (3 + 1) * 4, 4, std::uint8_t{0});
+    pave(2, 0);
+    const auto items = [&](int level, const FloorSurroundings& around) {
+        return floorRouteItems(floors, nullptr, &surface, {}, {}, level, -1, 1, 3, nullptr, {}, kGroundCost, around);
+    };
+    const auto strips = [](const std::vector<RouteItem>& list, float y0) {
+        return std::ranges::count_if(list, [&](const RouteItem& i) { return i.type == 2 && i.rect.x0 == 0 && i.rect.x1 == 1 && i.rect.y0 == y0; });
+    };
+    constexpr float kFar = 0.875f;
+    FloorSurroundings pool;
+    pool.pool = [](int level, int x, int y, int) { return level == -1 && x == 1 && y == 0; };
+    CHECK(strips(items(0, {}), kFar) == 0);
+    CHECK(strips(items(0, pool), kFar) == 1 && strips(items(0, pool), 2) == 1);
+    const std::vector<ts2::content::CurvedPoolCorner> corners{{2, 1, 0, 1}};
+    pool.roundCorners = &corners;
+    CHECK(strips(items(0, pool), kFar) == 0 && strips(items(0, pool), 2) == 0);
+    FloorSurroundings ship;
+    CHECK(strips(items(1, ship), kFar) == 1);
+    ship.standIn = [](int level, int x, int y) { return level == 1 && x == 1 && y == 0; };
+    CHECK(strips(items(1, ship), kFar) == 0);
+}
+
 void aTileCutByADiagonalWallHasTwoFloors() {
     using namespace ts2::sim;
     constexpr std::uint8_t kLow = 1 | 8, kHigh = 2 | 4;  // route low y and low x, high x and high y
@@ -2683,30 +2717,103 @@ void walksArePlannedAsTheGamePlansThem() {
     }
 }
 
-// A walk begun soon after the last one starts by that walk's end. One begun a few ms after the last
-// walk's fade-out start starts about 65 ms ahead of the clock.
+void walksGoOnFromStairsAndIntoThem() {
+    using ts2::sim::LocoClip;
+    using ts2::sim::LocoPair;
+    const LocoClip walkShort{"a-female-walkShort-alt0-normal", 691, 0.663381f, 0, 0.269277f, 0.000960031f, 0};
+    const LocoClip walk0{"a-female-walk-alt0-normal", 725, 1.458178f, 0, 0.611771f, 0.00201128f, 0};
+    const LocoClip walk1{"a-female-walk-alt1-normal", 725, 1.553f, 0, 0.670897f, 0.00214207f, 0};
+    const LocoClip goShort{"a-turnAndGoShort-alt-0", 750, 0.347207f, 0.5f, 0.246718f, 0.000462943f, 0};
+    const LocoClip go{"a-turnAndGo-alt-0", 750, 0.853361f, 0.5f, 0.699262f, 0.001137814f, 0};
+    const LocoClip stopShort{"a-turnAndStopShort-alt-0", 491, 0.156264f, 0.5f, 0.244213f, 0.000318256f, 0};
+    const LocoClip stop{"a-turnAndStop-alt-0", 491, 0.337463f, 0.5f, 0.712212f, 0.000687298f, 0};
+    const auto near = [](float a, float b, float tolerance) { return std::fabs(a - b) <= tolerance; };
+    const float loopSpeed = 0.75f * walk0.speed + 0.25f * walk1.speed;
+    constexpr float kStairSpeed = 0.0014f;
+    const auto input = [&](float length) {
+        ts2::sim::WalkPlanInput in;
+        in.length = length;
+        in.loops = {{LocoPair{walkShort, walk0, false}, 0.75f}, {LocoPair{walkShort, walk1, false}, 0.25f}};
+        in.topLoopSpeed = walk0.speed;
+        in.topStraightSpeed = go.speed;
+        return in;
+    };
+    auto on = input(2.40043f);
+    auto speeds = ts2::sim::walkThroughSpeeds(loopSpeed, on.length, kStairSpeed, std::nullopt);
+    on.goesOn = ts2::sim::WalkThrough{1.0f / 6, speeds.start};
+    on.speed = speeds.walk;
+    on.start = LocoPair{goShort, go, false};
+    on.stop = LocoPair{stopShort, stop, false};
+    on.stopOtherFoot = LocoPair{stopShort, stop, true};
+    auto plan = ts2::sim::planWalk(on);
+    CHECK(plan.segments.size() == 3 && plan.fadeOutMs == ts2::sim::kWalkFadeMs && plan.endFoot == 0.0f);
+    if (plan.segments.size() == 3) {
+        const auto& loop = plan.segments[0];
+        CHECK(loop.kind == ts2::sim::WalkSegment::Kind::Loop && loop.start == 0 && near(loop.end, 2.2423f, 2e-5f));
+        CHECK(near(loop.strideStart, 1.3065f, 2e-5f) && near(loop.strideEnd, 0.66338f, 2e-5f));
+        CHECK(near(loop.originStart, -0.21775f, 2e-5f) && near(loop.originEnd, 1.57108f, 2e-5f));
+        CHECK(near(plan.segments[2].start, 2.23446f, 2e-5f));
+    }
+    CHECK(near(ts2::sim::speedAt(plan, 0), kStairSpeed, 1e-7f));
+    std::vector<ts2::sim::WalkPose> poses;
+    ts2::sim::walkPoses(plan, 0, poses);
+    CHECK(!poses.empty() && near(poses.front().phase, 1.0f / 6, 1e-4f));
+
+    auto into = input(1.26683f);
+    speeds = ts2::sim::walkThroughSpeeds(loopSpeed, into.length, std::nullopt, kStairSpeed);
+    into.goesInto = ts2::sim::WalkThrough{1.0f / 6, speeds.end};
+    into.speed = speeds.walk;
+    into.start = LocoPair{goShort, go, false};
+    into.stop = LocoPair{stopShort, stop, false};
+    plan = ts2::sim::planWalk(into);
+    CHECK(plan.segments.size() == 3 && plan.fadeOutMs == ts2::sim::kWalkIntoFadeMs && near(plan.endFoot, 1.0f / 6, 1e-5f));
+    if (plan.segments.size() == 3) {
+        const auto& loop = plan.segments[1];
+        CHECK(near(plan.segments[0].end, 0.61638f, 2e-5f) && near(loop.start, 0.5699f, 2e-5f) && near(loop.end, 1.26683f, 1e-5f));
+        CHECK(near(loop.strideStart, 1.16304f, 2e-5f) && near(loop.strideEnd, 0.66338f, 2e-5f) && near(loop.originEnd, 1.15626f, 2e-5f));
+    }
+    CHECK(!plan.speed.empty() && near(plan.speed.back().to, kStairSpeed, 1e-7f) && near(plan.speed.back().ms, 242.92f, 0.01f));
+    const float ms = ts2::sim::walkMs(plan);
+    CHECK(near(ts2::sim::walkedAt(plan, ms), into.length, 1e-3f) && near(ts2::sim::walkFadeOutMs(plan), ms - 70, 0.01f));
+
+    const auto brief = ts2::sim::walkThroughSpeeds(loopSpeed, 0.05f, kStairSpeed, kStairSpeed);
+    CHECK(brief.start > 0 && brief.start < kStairSpeed && brief.start == brief.end && brief.walk >= brief.start);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const auto broken = ts2::sim::walkThroughSpeeds(nan, nan, nan, nan);
+    CHECK(std::isfinite(broken.start) && std::isfinite(broken.walk) && std::isfinite(broken.end));
+    on.goesOn = ts2::sim::WalkThrough{nan, nan};
+    on.goesInto = ts2::sim::WalkThrough{5.0f, 1e30f};
+    CHECK(std::isfinite(ts2::sim::walkMs(ts2::sim::planWalk(on))));
+}
+
 void walksBegunSoonStartByTheLastWalk() {
     using ts2::sim::walkStart;
     const double fadeOut = 10000, playEnd = 10117;
     // Within 140 ms of the fade-out start: 70 ms after it, which can be before now.
-    auto s = walkStart(10005, fadeOut, playEnd, false);
+    auto s = walkStart(10005, fadeOut, playEnd, false, false);
     CHECK(s.ms == 10070 && s.carriesFoot);
-    s = walkStart(10100, fadeOut, playEnd, false);
+    s = walkStart(10100, fadeOut, playEnd, false, false);
     CHECK(s.ms == 10070 && s.carriesFoot);
     // Past that window but within 140 ms of the play end: now, or 70 ms before the end still ahead.
-    s = walkStart(10200, fadeOut - 100, playEnd, false);
+    s = walkStart(10200, fadeOut - 100, playEnd, false, false);
     CHECK(s.ms == 10200 && s.carriesFoot);
-    s = walkStart(10000, fadeOut - 200, playEnd, false);
+    s = walkStart(10000, fadeOut - 200, playEnd, false, false);
     CHECK(s.ms == 10047 && s.carriesFoot);
-    s = walkStart(10300, fadeOut, playEnd, false);
+    s = walkStart(10300, fadeOut, playEnd, false, false);
     CHECK(s.ms == 10300 && !s.carriesFoot);
     // A short walk skips the first window and uses 40 ms for the second.
-    s = walkStart(10005, fadeOut, playEnd, true);
+    s = walkStart(10005, fadeOut, playEnd, true, false);
     CHECK(s.ms == 10005 && !s.carriesFoot);
-    s = walkStart(10090, fadeOut, playEnd, true);
+    s = walkStart(10090, fadeOut, playEnd, true, false);
     CHECK(s.ms == 10097 && s.carriesFoot);
-    s = walkStart(10005, fadeOut, std::numeric_limits<double>::quiet_NaN(), false);
+    s = walkStart(10005, fadeOut, std::numeric_limits<double>::quiet_NaN(), false, false);
     CHECK(s.ms == 10005 && !s.carriesFoot);
+    for (const bool shortWalk : {false, true}) {
+        s = walkStart(10005, fadeOut, playEnd, shortWalk, true);
+        CHECK(s.ms == playEnd && s.carriesFoot);
+        s = walkStart(10200, fadeOut, playEnd, shortWalk, true);
+        CHECK(s.ms == 10200 && s.carriesFoot);
+    }
     using P = std::vector<std::pair<float, float>>;
     const auto isShort = [](const P& points, float endFacing = 0, bool hasSteps = true) {
         return ts2::sim::routeShape(points, 0, endFacing, hasSteps).straight;
@@ -3122,6 +3229,7 @@ std::vector<Test> routePlanningTests() {
     return {
         {"the route grid splits along items and passes by their types", routeGridSplitsAndPasses},
         {"floor route items follow the floors", floorRouteItemsFollowTheFloors},
+        {"floor edges ask for a pool or a stand-in", floorEdgesAskForAPoolOrAStandIn},
         {"a tile cut by a diagonal wall has two floors", aTileCutByADiagonalWallHasTwoFloors},
         {"post route items use the post footprint", postRouteItemsUseThePostFootprint},
         {"object footprints follow the model", objectFootprintsFollowTheModel},
@@ -3184,6 +3292,7 @@ std::vector<Test> routePlanningTests() {
         {"snap into the stack object", snapIntoTheStackObject},
         {"snap uses the slot's bone", snapUsesTheSlotsBone},
         {"walks are planned as the game plans them", walksArePlannedAsTheGamePlansThem},
+        {"walks go on from stairs and into them", walksGoOnFromStairsAndIntoThem},
         {"walks begun soon start by the last walk", walksBegunSoonStartByTheLastWalk},
         {"turn clips are picked by foot", turnClipsArePickedByFoot},
         {"walks told to stop soon stop at the next foot", walksToldToStopSoonStopAtTheNextFoot},

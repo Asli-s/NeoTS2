@@ -2,15 +2,19 @@
 
 #include "diag/log.hpp"
 #include "content/awnings.hpp"
+#include "sim/lot_world.hpp"
 #include "sim/object_footprint.hpp"
 #include "sim/placement_roofs.hpp"
 #include "sim/route_portals.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
+#include <set>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -288,10 +292,26 @@ std::vector<RouteItem> objectRouteItems(const SimObject& object, const SimObject
     return items;
 }
 
+FloorStandIn floorStandIns(World& world) {
+    constexpr std::size_t kFloorStandInField = 0x62;
+    std::set<std::array<std::int32_t, 3>> tiles;
+    world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
+        if (!o.removed && o.tile && (o.data[kFloorStandInField] & 1) != 0) {
+            tiles.insert({o.tile->level - 1, o.tile->y, o.tile->x});
+        }
+        return false;
+    });
+    if (tiles.empty()) {
+        return {};
+    }
+    return [tiles = std::move(tiles)](std::int32_t level, std::int32_t x, std::int32_t y) { return tiles.contains({level, x, y}); };
+}
+
 constexpr std::int64_t kMaxRouteLevels = 64;
 
 RouteWorld::RouteWorld(const content::Lot& lot, const FenceBlocks& fenceBlocks, const PostFootprint& postFootprint,
-                       const std::map<std::string, float>& floorCosts, const RouteRooms& rooms, float groundCost) {
+                       const std::map<std::string, float>& floorCosts, const RouteRooms& rooms, float groundCost,
+                       const FloorStandIn& standIn) {
     const auto floors = lot.grids.find(content::kFloorGridInstance);
     if (!lot.roomGraph || floors == lot.grids.end()) {
         return;
@@ -316,6 +336,13 @@ RouteWorld::RouteWorld(const content::Lot& lot, const FenceBlocks& fenceBlocks, 
     const auto waterGrid = lot.flatGrids.find(content::kWaterHeightGridInstance);
     const terrain::Array2D* water = waterGrid != lot.flatGrids.end() ? &waterGrid->second : nullptr;
     lowest_ = lowest;
+    FloorSurroundings around;
+    around.pool = [region = platformRegions(lot)](int level, int x, int y, int quarter) {
+        const auto kind = region ? region(level, x, y, quarter) : std::nullopt;
+        return kind == kPoolPlatformRegion || kind == kOtherPoolPlatformRegion;
+    };
+    around.standIn = standIn;
+    around.roundCorners = &lot.curvedPools;
     const PlacementRoofs roofs(lot);
     const auto awningPosts = content::awningPosts(lot);
     for (int level = lowest; level < levels; ++level) {
@@ -325,7 +352,7 @@ RouteWorld::RouteWorld(const content::Lot& lot, const FenceBlocks& fenceBlocks, 
             grid.add(item);
         }
         for (const auto& item : floorRouteItems(floors->second, heights, surface, lot.floorPatterns, floorCosts, level, lowest, width,
-                                               height, water, rooms, groundCost)) {
+                                               height, water, rooms, groundCost, around)) {
             grid.add(item);
         }
         for (const auto& item : postRouteItems(lot.fencePosts, level, postFootprint)) {

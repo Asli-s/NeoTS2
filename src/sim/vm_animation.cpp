@@ -58,14 +58,14 @@ float stoppedLength(const PlayingAnimation& a, double now) {
 }
 
 // The start an Animate primitive's start bits give a clip: the end (`atEnd`) or the fade-out start
-// (`atHandOver`) of the running object's last Animate Sim clip (SimObject::keptTimes), when that is
+// (`atHandOver`) of the running object's last Animate Sim clip or walk (SimObject::lastClip), when that is
 // within 140 ms of now, else `otherwise`. With both bits the fade-out start alone counts.
 double keptStart(const SimObject& runner, bool atEnd, bool atHandOver, double now, double otherwise) {
     constexpr double kKeptWindowMs = 140;
-    const auto& kept = runner.keptTimes;
+    const auto& kept = runner.lastClip;
     const auto near = [&](double t) { return std::abs(t - now) <= kKeptWindowMs; };
     if (atHandOver) {
-        return kept && near(kept->handedOverMs) ? kept->handedOverMs : otherwise;
+        return kept && near(kept->fadeOutMs) ? kept->fadeOutMs : otherwise;
     }
     if (atEnd) {
         return kept && near(kept->endMs) ? kept->endMs : otherwise;
@@ -176,7 +176,9 @@ std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f)
             return false;
         }
         const double endMs = sim.animation->startMs + sim.animation->lengthMs;
-        sim.keptTimes = SimObject::KeptTimes{endMs - sim.animation->pace.fadesPast * sim.animation->fadeOutMs, endMs - sim.animation->fadeOutMs};
+        sim.lastClip = SimObject::LastClip{endMs - sim.animation->pace.fadesPast * sim.animation->fadeOutMs, endMs - sim.animation->fadeOutMs, {}};
+        const auto clip = locoClip(sim.animation->name);
+        sim.lastFoot = clip ? footOf(*clip, sim.animation->flipped) : 0.5f;
         if (sim.animation->blendsOut) {
             sim.ending = std::move(sim.animation);
         }
@@ -222,7 +224,8 @@ std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f)
     // Byte 8 flag 0x02 starts it where my last Animate Sim clip ends, 0x08 where that one began
     // fading out. Reading clips follow on this way, so the one before never leaves a gap.
     const double startMs = keptStart(sim, (in.operands[8] & 0x02) != 0, (in.operands[8] & 0x08) != 0, now, now);
-    sim.keptTimes.reset();
+    sim.lastClip.reset();
+    sim.lastStarted = *name;
     PlayingAnimation play;
     play.name = *name;
     play.startMs = resumed ? now - resumed->playedMs : startMs;
@@ -939,7 +942,8 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
     }
     play.ikObject = ik;
     sim.animation = std::move(play);
-    sim.keptTimes.reset();
+    sim.lastClip.reset();
+    sim.lastStarted = *clip;
     sim.reaching = reach;
     const SimObject* named = mode == Reaching::Mode::Grab ? target : world().find(reach.object);
     if (named != nullptr) {

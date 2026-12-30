@@ -552,20 +552,24 @@ struct SimObject {
         std::optional<AnimationAnchor> anchor;  // the one it was saved with
         float hurryRate = 1;
         float fadesPast = 0;
-        std::optional<float> atMs;              // set only for a hurried clip
+        std::optional<float> atMs;              // set only for a clip hurried or started partway
         float turn = 0;
         float weight = 1;
     };
     Boxed<ResumedClip> resumedClip;
-    // Two moments of the last Animate Sim clip that let its script go on, on the world's clock: when
-    // that clip ends and when it began fading out (its end without a fade out). Animate Sim, Animate
-    // Object and Animate Overlay can start a clip at one of them. The next clip Animate Sim or
-    // Reach/Put starts clears both, so they only ever line up with the clip just before. Not saved yet.
-    struct KeptTimes {
+    // When the last Animate Sim clip or walk ends and began fading out (clock ms). What starts right after
+    // can start by them (see walkStart). A walk's clips play on until `walkGoneMs`. The next clip or walk
+    // clears them.
+    struct LastClip {
         double endMs = 0;
-        double handedOverMs = 0;
+        double fadeOutMs = 0;
+        std::optional<double> walkGoneMs;
     };
-    std::optional<KeptTimes> keptTimes;
+    std::optional<LastClip> lastClip;
+    // See LocoClip::loopPhase. 0.5 when not known.
+    float lastFoot = 0.5f;
+    // The clip Animate Sim or Reach/Put started last, which a save names.
+    std::string lastStarted;
     // The container a Sim was last put in and the name hash of its slot's bone (see AnimationAnchor),
     // and when, on the world's clock. Animations it starts while still there hang from that bone.
     AnimationAnchor anchor;
@@ -599,15 +603,6 @@ struct SimObject {
     Boxed<Walking> walking;
     // Clock ms.
     std::optional<double> routeEndedMs;
-    // When my last walk started fading out and when it would have played to its end (clock ms), and
-    // the foot its stop clip began on, if it had one. A walk begun soon after starts by them and on
-    // that foot (see walkStart). The next route's start uses it up.
-    struct WalkEnd {
-        double fadeOutMs = 0;
-        double playEndMs = 0;
-        std::optional<float> foot;
-    };
-    std::optional<WalkEnd> lastWalkEnd;
     // The walk sets Assign Locomotion Animations pushed, newest last. With none a Sim walks with its
     // own set.
     std::vector<PushedWalkSet> walkSets;
@@ -927,10 +922,10 @@ public:
     void releaseUse(const Frame& frame);
     void releaseUses(const std::vector<Frame>& frames);
 
-    // The id of the part an interaction made on `part` runs on. A multi-tile part whose interaction group
-    // (OBJD field 8) is N above 0 hands its interactions to the part of the same object whose group
-    // is -N, so that one part keeps the use count and the script's data. The Wedding Arch's end parts
-    // (group 1) hand theirs to its middle part (group -1). Any other object is its own part.
+    // The id of the part a choice from the pie menu on `part` runs on. A multi-tile part whose interaction
+    // group (OBJD field 8) is N above 0 hands its interactions to the part whose group is -N, as the Wedding
+    // Arch's end parts do to its middle. Push Interaction doesn't hand on, or a delivery car's driver would
+    // never get out.
     std::int16_t interactionPart(const SimObject& part) const;
 
     // Objects whose route footprint may have changed: new and removed ones, and those Update

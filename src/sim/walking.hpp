@@ -159,6 +159,7 @@ struct Walking {
     std::optional<std::int16_t> goalFacing;
     bool climbing = false;          // the stair's Portal tree runs on the Sim
     std::optional<bool> climbed;    // what it returned
+    bool goesOn = false;
     // The route this one was started inside of: a Portal tree may walk the Sim itself, as an elevator's
     // does to its doors, and the route that runs the tree goes on once it has returned.
     Boxed<Walking> outer;

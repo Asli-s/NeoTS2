@@ -395,7 +395,7 @@ void addQuarters(std::vector<RouteItem>& items, int x, int y, std::uint8_t quart
 std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const array3d::Array3D* heights, const array3d::Array3D* surface,
                                        const std::map<std::uint16_t, stringmap::Entry>& patterns, const std::map<std::string, float>& costs,
                                        int level, int lowestLevel, int width, int height, const terrain::Array2D* water,
-                                       const RouteRooms& rooms, float groundCost) {
+                                       const RouteRooms& rooms, float groundCost, const FloorSurroundings& around) {
     // Floor grid cells are indexed by the wall graph's x and y. Route tile (x, y) is grid (y, x).
     auto flooredQuarters = [&](int floorLevel, int x, int y) {
         const int index = floorLevel - lowestLevel;
@@ -499,7 +499,7 @@ std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const arr
     };
 
     struct TileQuarters {
-        std::uint8_t floor = 0, present = 0, standable = 0;
+        std::uint8_t floor = 0, present = 0;
     };
     std::vector<TileQuarters> tiles(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
     const auto tileAt = [&](int x, int y) -> TileQuarters& { return tiles[static_cast<std::size_t>(x) * static_cast<std::size_t>(height) + static_cast<std::size_t>(y)]; };
@@ -509,19 +509,35 @@ std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const arr
             const std::uint8_t surfaced = surfaceQuarters(x, y);
             tile.floor = flooredQuarters(level, x, y);
             tile.present = level == 0 ? surfaced : tile.floor & surfaced;
-            tile.standable = tile.present;
-            if (level == 0) {
-                tile.standable = surfaced == kWholeTile ? kWholeTile : kWholeTile & static_cast<std::uint8_t>(surfaced | ~flooredQuarters(-1, x, y));
+        }
+    }
+    std::set<std::pair<int, int>> besideRound;
+    if (around.roundCorners != nullptr) {
+        for (const auto& corner : *around.roundCorners) {
+            for (const auto [dx, dy] : {std::pair{0, 0}, {1, 0}, {0, 1}, {1, 1}}) {
+                besideRound.emplace(corner.x - dx, corner.y - dy);
             }
         }
     }
+    auto overPool = [&](int x, int y, std::uint8_t quarters) {
+        if (!around.pool || besideRound.contains({y, x})) {
+            return false;
+        }
+        for (int q = 0; q < 4; ++q) {
+            if ((quarters & (1u << q)) != 0 && around.pool(level - 1, y, x, q)) {
+                return true;
+            }
+        }
+        return false;
+    };
     // Above the ground one floored quarter is enough at a corner.
     auto standable = [&](int x, int y, std::uint8_t quarters, bool corner) {
         if (x < 0 || y < 0 || x >= width || y >= height) {
             return false;
         }
         const TileQuarters& tile = tileAt(x, y);
-        return corner && level != 0 ? (tile.floor & quarters) != 0 : (tile.standable & quarters) == quarters;
+        const bool floored = level == 0 || (corner ? (tile.floor & quarters) != 0 : (tile.present & quarters) == quarters);
+        return (floored || (around.standIn && around.standIn(level, y, x))) && !overPool(x, y, quarters);
     };
     // The game's quarters at the corners are not always the two that touch the corner.
     auto edgesOf = [&](int x, int y) {

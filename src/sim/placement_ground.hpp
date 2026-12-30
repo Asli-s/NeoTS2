@@ -84,11 +84,11 @@ private:
     // The same, with the ground storey always counting as floored.
     bool solidFloor(const Tile& t, bool all, bool surface, unsigned quarters = kAllQuarters) const;
     // Whether an object may stand on the tile's floor: one the object needs no surface flag for, or a
-    // stand-in, and no pool below.
+    // stand-in, and no pool below those quarters.
     bool standable(const Tile& t, bool surface, const FloorStandIn& standIn, unsigned quarters = kAllQuarters) const;
     // The tile's region, when all four quarters share one, else -1.
     std::int32_t wholeRegion(const Tile& t) const;
-    bool anyQuarterRegion(const Tile& t, std::int32_t a, std::int32_t b) const;
+    bool anyQuarterRegion(const Tile& t, std::int32_t a, std::int32_t b, unsigned quarters = kAllQuarters) const;
     bool cornerUnderWater(std::int32_t x, std::int32_t y, std::int32_t level) const;
     bool flat(const Tile& t) const;
     bool lowCeiling(const Tile& t, bool needFloorAbove) const;

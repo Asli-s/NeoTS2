@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 
 namespace ts2::sim {
 
@@ -85,10 +86,23 @@ std::optional<LocoPair> sized(std::optional<LocoPair> pair, float scale) {
 WalkPlanInput sane(const WalkPlanInput& raw) {
     WalkPlanInput in = raw;
     in.length = within(raw.length, kMaxLength);
+    for (auto* through : {&in.goesOn, &in.goesInto}) {
+        if (*through) {
+            (*through)->phase = within((*through)->phase, 1);
+            (*through)->speed = within((*through)->speed, kMaxSpeed);
+        }
+    }
     in.scale = within(raw.scale, kMaxScale);
     in.start = sane(raw.start);
     in.stop = sane(raw.stop);
     in.stopOtherFoot = sane(raw.stopOtherFoot);
+    if (in.goesOn) {
+        in.start.reset();
+    }
+    if (in.goesInto) {
+        in.stop.reset();
+        in.stopOtherFoot.reset();
+    }
     // At most as many loop styles as a walk set holds, their shares scaled to add up to 1. When none
     // has a share, the first plays alone.
     in.loops.clear();
@@ -202,7 +216,7 @@ Distances layOut(const WalkPlanInput& in, float d) {
     const float p1 = loop.clip.match;
     const float p2 = loop.alt ? loop.alt->match : p1;
     const float sumA = startA + stopA, sumB = startB + stopB;
-    if (sumB * kShortWalkShare >= d) {
+    if (!in.goesOn && sumB * kShortWalkShare >= d) {
         // Short: the start and stop alone, mixed to cover the walk exactly.
         const float w = sumA >= sumB ? 1.0f : std::min(1.0f, 1 - (d - sumA) / (sumB - sumA));
         out.start = w * startA + (1 - w) * startB;
@@ -224,34 +238,33 @@ Distances layOut(const WalkPlanInput& in, float d) {
         return out;
     }
     // Long: the start's and stop's clips are mixed to match the loop's short and long clips.
-    const auto sa = in.start ? travelAtMatch(*in.start, p1) : std::nullopt, sb = in.start ? travelAtMatch(*in.start, p2) : std::nullopt;
-    const auto matched = [&](const std::optional<LocoPair>& stop) -> std::optional<std::pair<float, float>> {
-        const auto ea = stop ? travelAtMatch(*stop, p1) : std::nullopt, eb = stop ? travelAtMatch(*stop, p2) : std::nullopt;
-        return sa && sb && ea && eb ? std::optional(std::pair{*ea, *eb}) : std::nullopt;
+    const auto matched = [&](const std::optional<LocoPair>& pair) {
+        const auto a = pair ? travelAtMatch(*pair, p1) : std::nullopt, b = pair ? travelAtMatch(*pair, p2) : std::nullopt;
+        return a && b ? std::pair{*a, *b} : std::pair{travelOf(pair), altTravelOf(pair)};
     };
-    const auto otherStop = in.stopOtherFoot ? in.stopOtherFoot : in.stop;
-    const auto [stopA0, stopB0] = matched(in.stop).value_or(std::pair{stopA, stopB});
-    const auto [stopA1, stopB1] = matched(otherStop).value_or(std::pair{travelOf(otherStop), altTravelOf(otherStop)});
-    if (matched(in.stop)) {
-        startA = *sa;
-        startB = *sb;
-    }
+    const auto [stopA0, stopB0] = matched(in.stop);
+    const auto [stopA1, stopB1] = matched(in.stopOtherFoot ? in.stopOtherFoot : in.stop);
+    std::tie(startA, startB) = matched(in.start);
     stopA = stopA0;
     stopB = stopB0;
     // The loop in half cycles of the long clip, then the mix of short and long that fits the rest.
     // An odd count of half cycles ends on the other foot, so the stop for that foot is taken (and
     // the count grows by half a cycle, at most twice, while the walk doesn't fit).
+    // The part of a half cycle walked at a stair doesn't count for the foot.
+    const auto halfPart = [](float phase) { return phase >= 0.5f ? phase - 0.5f : phase; };
+    const float partial = (in.goesOn ? halfPart(1 - in.goesOn->phase) : 0.0f) + (in.goesInto ? halfPart(in.goesInto->phase) : 0.0f);
     float n = 0;
     if (s2 > 0) {
-        n = 0.5f * std::min(std::ceil(std::max(0.0f, (d - startB - stopB) / (0.5f * s2))), kMaxHalfCycles);
+        float halves = std::min(std::ceil(std::max(0.0f, (d - startB - stopB - partial * s2) / (0.5f * s2))), kMaxHalfCycles);
         const auto pick = [&] {
-            out.otherFoot = std::fmod(n * 2, 2.0f) == 1.0f;
+            n = 0.5f * halves + partial;
+            out.otherFoot = std::fmod(halves, 2.0f) == 1.0f;
             stopA = out.otherFoot ? stopA1 : stopA0;
             stopB = out.otherFoot ? stopB1 : stopB0;
         };
         pick();
-        for (int pass = 0; pass < 2 && n * s2 + stopB + startB < d; ++pass) {
-            n += 0.5f;
+        for (int pass = 0; !in.goesInto && pass < 2 && n * s2 + stopB + startB < d; ++pass) {
+            halves += 1;
             pick();
         }
     }
@@ -320,11 +333,22 @@ Speeds speedsFor(const WalkPlanInput& in, const Distances& at, float d) {
     const float ramp = kRampShare * v + (1 - kRampShare) * in.topStraightSpeed;
     const float strides = std::min(at.halfCycles / 2, kMaxRampStrides);
     s.rampFrom = s.rampTo = v;
-    if (at.halfCycles > 1 && ramp + v > 0) {
+    constexpr float kSameSpeed = 1e-5f;
+    const float throughRamp = (strides > 0 ? strides : 0.5f) * at.strideStart;
+    const auto rampMs = [v](float speed, float most, float distance) {
+        return std::abs(speed - v) > kSameSpeed && speed + v > 0 ? 2 * std::min(distance, std::max(0.0f, most / 2)) / (speed + v) : 0.0f;
+    };
+    if (in.goesOn) {
+        s.rampFrom = in.goesOn->speed;
+        s.rampUpMs = rampMs(s.rampFrom, d - at.leftover - at.start - at.stop, throughRamp);
+    } else if (at.halfCycles > 1 && ramp + v > 0) {
         s.rampFrom = ramp;
         s.rampUpMs = 2 * strides * at.strideStart / (ramp + v);
     }
-    if (in.stop && (at.leftover > 0 || at.halfCycles > 1) && ramp + v > 0) {
+    if (in.goesInto) {
+        s.rampTo = in.goesInto->speed;
+        s.rampDownMs = rampMs(s.rampTo, d - at.start - at.stop, at.leftover > 0 ? at.leftover : throughRamp);
+    } else if (in.stop && (at.leftover > 0 || at.halfCycles > 1) && ramp + v > 0) {
         s.rampTo = ramp;
         const float x = at.leftover > 0 ? at.leftover : strides * at.strideStart;
         s.rampDownMs = 2 * x / (ramp + v);
@@ -391,6 +415,30 @@ float walkSpeed(float loopSpeed, float pathLength) {
     return std::max(0.0f, finiteOr(loopSpeed, 0)) * f;
 }
 
+float footOf(const LocoClip& clip, bool mirrored) { return mirrored ? fraction(clip.loopPhase + 0.5f) : clip.loopPhase; }
+
+ThroughSpeeds walkThroughSpeeds(float loopSpeed, float pathLength, std::optional<float> from, std::optional<float> into) {
+    // At a stair both times are shortened by the start speed's distance from the loop's, also the time at the
+    // end.
+    constexpr float kSpeedUpMs = 250, kSlowDownMs = 200;
+    const float loop = within(loopSpeed, kMaxSpeed), length = within(pathLength, kMaxLength);
+    ThroughSpeeds s;
+    s.start = within(from.value_or(0), kMaxSpeed);
+    s.end = within(into.value_or(0), kMaxSpeed);
+    s.walk = walkSpeed(loop, length);
+    const float change = loop > 0 ? std::abs(s.start - loop) / loop : 1.0f;
+    const float inMs = kSpeedUpMs * (from ? change : 1.0f), outMs = kSlowDownMs * (into ? change : 1.0f);
+    const float covered = (s.start + s.walk) * inMs / 2 + (s.walk + s.end) * outMs / 2;
+    if (covered > length + 1e-6f) {
+        const float k = std::sqrt(length / covered);
+        s.start *= k;
+        s.end *= k;
+        s.walk *= 0.98f * k;
+    }
+    s.walk = std::max({s.start, s.walk, s.end});
+    return s;
+}
+
 WalkPlan planWalk(const WalkPlanInput& raw) {
     WalkPlanInput in = sane(raw);
     WalkPlan plan;
@@ -410,6 +458,13 @@ WalkPlan planWalk(const WalkPlanInput& raw) {
         blend = std::min(blend, kBlendShare * at.stop);
     }
     blend = std::max(0.0f, blend);
+    const float phase = in.goesOn ? in.goesOn->phase : in.start ? footOf(in.start->clip, in.start->mirrored) : 0.5f;
+    float endPhase = phase + at.halfCycles;
+    endPhase -= std::max(0.0f, std::ceil(endPhase - 1));
+    plan.endFoot = in.stop ? footOf(in.stop->clip, in.stop->mirrored) : endPhase;
+    if (in.goesInto) {
+        plan.fadeOutMs = kWalkIntoFadeMs;
+    }
     for (const auto& style : in.loops) {
         if (style.overlay && style.share > 0) {
             plan.overlays.push_back({*style.overlay, style.share});
@@ -434,13 +489,6 @@ WalkPlan planWalk(const WalkPlanInput& raw) {
         }
         s.strideStart = at.strideStart;
         s.strideEnd = at.strideEnd;
-        // The loop's phase as the start ends: the start clip's (taken the other foot when mirrored).
-        float phase = 0.5f;
-        if (in.start) {
-            phase = in.start->mirrored ? fraction(in.start->clip.loopPhase + 0.5f) : in.start->clip.loopPhase;
-        }
-        float endPhase = phase + at.halfCycles;
-        endPhase -= std::max(0.0f, std::ceil(endPhase - 1));
         const float loopStart = at.start, loopEnd = d - at.stop;
         s.originStart = loopStart - phase * at.strideStart;
         s.originEnd = loopEnd - endPhase * at.strideEnd;
@@ -609,7 +657,7 @@ float walkMs(const WalkPlan& plan) {
 
 float walkFadeOutMs(const WalkPlan& plan) {
     const float ms = std::max(0.0f, finiteOr(walkMs(plan), 0));
-    return ms >= kWalkFadeMs ? ms - kWalkFadeMs / 2 : ms;
+    return ms >= plan.fadeOutMs ? ms - plan.fadeOutMs / 2 : ms;
 }
 
 float walkWeight(const WalkPlan& plan, float ms) {
@@ -621,22 +669,25 @@ float walkWeight(const WalkPlan& plan, float ms) {
     if (walkMs(plan) >= kWalkFadeMs) {
         in = std::clamp((t + kWalkFadeMs / 2) / kWalkFadeMs, 0.0f, 1.0f);
     }
-    const float out = 1 - std::clamp((t - fadeOut) / kWalkFadeMs, 0.0f, 1.0f);
+    const float out = 1 - std::clamp((t - fadeOut) / plan.fadeOutMs, 0.0f, 1.0f);
     return kLeast + (1 - kLeast) * std::min(in, out);
 }
 
-WalkStart walkStart(double nowMs, double lastFadeOutMs, double lastPlayEndMs, bool shortWalk) {
+WalkStart walkStart(double nowMs, double lastFadeOutMs, double lastEndMs, bool shortWalk, bool walkPlays) {
     constexpr double kWindowMs = 140, kShortWindowMs = 40;
-    if (!std::isfinite(nowMs) || !std::isfinite(lastFadeOutMs) || !std::isfinite(lastPlayEndMs)) {
+    if (!std::isfinite(nowMs) || !std::isfinite(lastFadeOutMs) || !std::isfinite(lastEndMs)) {
         return {nowMs, false};
+    }
+    if (walkPlays) {
+        return {std::max(nowMs, lastEndMs), true};
     }
     if (!shortWalk && std::abs(nowMs - lastFadeOutMs) < kWindowMs) {
         return {lastFadeOutMs + kWindowMs / 2, true};
     }
     const double window = shortWalk ? kShortWindowMs : kWindowMs;
-    const double d = nowMs - lastPlayEndMs;
+    const double d = nowMs - lastEndMs;
     if (std::abs(d) < window) {
-        return {d < 0 ? lastPlayEndMs - window / 2 : nowMs, true};
+        return {d < 0 ? lastEndMs - window / 2 : nowMs, true};
     }
     return {nowMs, false};
 }
@@ -806,6 +857,8 @@ StopSoon stopSoon(WalkPlan& plan, float ms, const std::optional<LocoPair>& strai
     if (!stop) {
         return StopSoon::Soon;
     }
+    plan.endFoot = foot;
+    plan.fadeOutMs = kWalkFadeMs;
     // A loop is cut at the next half of its cycle. A start plays to its end.
     float from = part.end;
     float share = shortShareOf(mix, stride);

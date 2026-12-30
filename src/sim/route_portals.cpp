@@ -89,6 +89,20 @@ std::uint32_t portalSeat(CodeSource& code, const SimObject& part, const slot::En
     return 0;
 }
 
+PortalPace portalPace(CodeSource& code, const World& world, std::int16_t entryPart, std::int32_t entrySlot) {
+    constexpr std::uint32_t kStopsBefore = 1u << 22, kStartsAfter = 1u << 23;
+    const SimObject* part = world.find(entryPart);
+    const ObjectType* type = part != nullptr ? code.objectType(part->definition.guid()) : nullptr;
+    if (type == nullptr || entrySlot < 0 || static_cast<std::size_t>(entrySlot) >= type->routingSlots.size()) {
+        return {};
+    }
+    const std::uint32_t flags = type->routingSlots[static_cast<std::size_t>(entrySlot)].routingFlags;
+    if ((flags & kTargetNamed) == 0) {
+        return {};
+    }
+    return {(flags & kStopsBefore) == 0, (flags & kStartsAfter) == 0};
+}
+
 std::string partnerSlotName(std::string_view name) {
     static constexpr std::pair<std::string_view, std::string_view> kSwaps[] = {
         {"_bottom", "_top"}, {"_top", "_bottom"}, {"_nw", "_se"}, {"_se", "_nw"}, {"_ne", "_sw"},

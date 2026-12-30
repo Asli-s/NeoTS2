@@ -47,6 +47,13 @@ constexpr std::uint32_t seatKey(std::int16_t object, std::int16_t slot) {
 // sectional sofa or into a booth. 0 for any other slot.
 std::uint32_t portalSeat(CodeSource& code, const SimObject& part, const slot::Entry& slot);
 
+// Bits 22 and 23 of the routing slot a Sim enters by make it stop before the portal and start anew after it.
+// They count only with bit 21.
+struct PortalPace {
+    bool into = true, onward = true;
+};
+PortalPace portalPace(CodeSource& code, const World& world, std::int16_t entryPart, std::int32_t entrySlot);
+
 // The name a stair slot pairs with: its last suffix turned around (_n and _s, _e and _w, _ne and _sw,
 // _nw and _se, _top and _bottom), empty when it has none of them.
 std::string partnerSlotName(std::string_view name);

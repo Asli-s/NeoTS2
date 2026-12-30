@@ -1119,7 +1119,7 @@ void LotSimulation::lotChanged(const content::Lot& lot) {
     if (routeSources_) {
         // Objects bought since the lot loaded keep the models the old route world was given.
         RouteWorld built(lot, routeSources_->fenceBlocks, routeSources_->postFootprint, floorCosts(),
-                         {&world_.rooms(), &world_.weatherRegions()}, groundCost());
+                         {&world_.rooms(), &world_.weatherRegions()}, groundCost(), floorStandIns(world_));
         built.addObjects(world_, code_, routeWorld_->objectModels(), routeSources_->models);
         routeWorld_ = std::move(built);
         world_.takeFootprintChanges();
@@ -1232,7 +1232,7 @@ const RouteWorld* LotSimulation::routeWorld() {
             return nullptr;
         }
         RouteWorld built(*lot_, routeSources_->fenceBlocks, routeSources_->postFootprint, floorCosts(),
-                         {&world_.rooms(), &world_.weatherRegions()}, groundCost());
+                         {&world_.rooms(), &world_.weatherRegions()}, groundCost(), floorStandIns(world_));
         built.addObjects(world_, code_, objectModels_, routeSources_->models);
         routeWorld_ = std::move(built);
         world_.takeFootprintChanges();  // already as they are now

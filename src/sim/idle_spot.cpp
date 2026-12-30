@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <set>
+#include <span>
 #include <utility>
 
 namespace ts2::sim {
@@ -125,7 +126,7 @@ WallTiles WallTiles::stoppingWalls(const content::Lot& lot, const std::function<
             continue;
         }
         const auto it = coveringOf.find(w.id);
-        if (it != coveringOf.end() ? stops(it->second) : stagePlaces.contains(placeOf(*a, *b))) {
+        if (it != coveringOf.end() && (stops(it->second) || stagePlaces.contains(placeOf(*a, *b)))) {
             walls.add(a->level, a->y, a->x, b->y, b->x);
         }
     }
@@ -172,15 +173,12 @@ std::uint8_t WallTiles::at(int level, int x, int y) const {
     return it != sides_.end() ? it->second : 0;
 }
 
-bool routing(const SimObject& sim) {
-    if (!sim.walking) {
-        return false;
-    }
-    const auto& frames = sim.thread.frames;
-    const Walking& walk = *sim.walking;
+bool stillRuns(const Walking& walk, std::span<const Frame> frames) {
     return walk.frame < frames.size() && frames[walk.frame].group == walk.group && frames[walk.frame].instance == walk.tree &&
            frames[walk.frame].pc == walk.pc;
 }
+
+bool routing(const SimObject& sim) { return sim.walking && stillRuns(*sim.walking, sim.thread.frames); }
 
 namespace {
 

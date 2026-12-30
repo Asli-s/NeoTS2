@@ -49,6 +49,13 @@ struct RouteRooms {
     const RoomMap* regions = nullptr;
 };
 
+// Tiles and quarters are the floor grid's, levels count from the ground (0).
+struct FloorSurroundings {
+    std::function<bool(int level, int x, int y, int quarter)> pool;
+    std::function<bool(int level, int x, int y)> standIn;
+    const std::vector<content::CurvedPoolCorner>* roundCorners = nullptr;
+};
+
 constexpr float kGroundCost = 1.3f;
 
 // The route items of one level's floors: a tile per floored tile (every lot tile on the ground, bare
@@ -63,10 +70,12 @@ constexpr float kGroundCost = 1.3f;
 // `water` (height per corner) blocks a ground tile with a corner under water, as a pond's are. A ground
 // tile whose corners are more than half a tile apart in height costs more the steeper it is, and from
 // a whole tile on it blocks.
+// A rounded pool corner has edge items of its own (see roundPoolRouteItems).
 std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const array3d::Array3D* heights, const array3d::Array3D* surface,
                                        const std::map<std::uint16_t, stringmap::Entry>& patterns, const std::map<std::string, float>& costs,
                                        int level, int lowestLevel, int width, int height, const terrain::Array2D* water = nullptr,
-                                       const RouteRooms& rooms = {}, float groundCost = kGroundCost);
+                                       const RouteRooms& rooms = {}, float groundCost = kGroundCost,
+                                       const FloorSurroundings& around = {});
 
 // The route items of one level's awning posts, given in the wall graph's axes: a small square and a
 // padded copy each.
