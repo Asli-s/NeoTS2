@@ -63,6 +63,10 @@ const std::string kHighImpostersKey = "lotHighImposters";
 const std::string kViewDistanceKey = "optionLotSkirtSizeIncrease";
 const std::string kExtraLargeSetting = "3";
 
+// Smooth Camera Turn, not in the original game, takes over Auto Login's group, as NeoTS2 has nothing to log in to.
+constexpr std::uint32_t kAutoLoginGroup = 0xA3, kMinimizedGroup = 0xA2, kOffButton = 1, kOnButton = 2;
+const std::string kSmoothCameraKey = "smoothCamera";
+
 const std::string kNotWorking = "Not working in NeoTS2 yet. The choice is saved, but changes nothing.";
 const std::string kButtonNotWorking = "Not working in NeoTS2 yet.";
 
@@ -75,6 +79,7 @@ void GameOptionsPanel::readSettings(const std::filesystem::path& install, const 
     imposters_ = neo.flag(kRealHousesKey).value_or(false)      ? LotImposters::RealHouses
                  : neo.flag(kHighImpostersKey).value_or(false) ? LotImposters::High
                                                                : LotImposters::Original;
+    smoothCamera_ = neo.flag(kSmoothCameraKey).value_or(false);
     defaults_.clear();
     if (const auto file = ts2::content::newestDataFile(ts2::content::findProducts(install), "Res/Config/globalProps.xml")) {
         defaults_ = ts2::content::readPropsFile(*file).values;
@@ -91,6 +96,7 @@ void GameOptionsPanel::takeSettings(const GameOptionsPanel& other) {
     defaults_ = other.defaults_;
     graphicsRules_ = other.graphicsRules_;
     imposters_ = other.imposters_;
+    smoothCamera_ = other.smoothCamera_;
     showChoices();
 }
 
@@ -106,7 +112,7 @@ void GameOptionsPanel::load(Place place) {
     menu_.place(panel_);
     for (std::uint32_t id = kFirstGroup; id <= kLastGroup; ++id) {
         int group = screen_.find(panel_, id);
-        if (group < 0) {
+        if (group < 0 || id == kAutoLoginGroup) {
             continue;
         }
         auto control = ts2::content::parseOptionCaption(screen_.text(group));
@@ -138,6 +144,7 @@ void GameOptionsPanel::load(Place place) {
         }
     }
     addImposterGroup();
+    addSmoothCameraGroup();
     for (const std::uint32_t id : {kCustomContentList, kDefaultSettings}) {
         screen_.setTip(screen_.find(panel_, id), kButtonNotWorking);
     }
@@ -181,6 +188,28 @@ void GameOptionsPanel::addImposterGroup() {
                                                            "The pictures are kept in the NeoTS2Cache folder.");
     screen_.setTip(screen_.find(imposterGroup_, kRealHousesRow), "The nearest neighbors around a lot are real houses instead of flat imposters, and nothing fades. "
                                                                  "It takes much more memory. Only with the Extra Large View Distance.");
+}
+
+void GameOptionsPanel::addSmoothCameraGroup() {
+    smoothCameraGroup_ = screen_.find(panel_, kAutoLoginGroup);
+    if (smoothCameraGroup_ < 0) {
+        return;
+    }
+    if (const int minimized = screen_.find(panel_, kMinimizedGroup); minimized >= 0) {
+        const int left = screen_.x(smoothCameraGroup_), top = screen_.y(smoothCameraGroup_);
+        const int lower = screen_.y(screen_.find(minimized, kOffButton)) - screen_.y(screen_.find(smoothCameraGroup_, kOffButton));
+        screen_.move(smoothCameraGroup_, screen_.x(minimized), screen_.y(minimized) + lower);
+        screen_.move(minimized, left, top - lower);
+        // The groups overlap in the small layout, and the one on top takes the clicks.
+        screen_.placeUnder(minimized, smoothCameraGroup_);
+    }
+    for (const int part : screen_.children(smoothCameraGroup_)) {
+        if (screen_.id(part) == 0) {
+            screen_.setText(part, "Smooth Camera Turn");
+        } else {
+            screen_.setTip(part, "The view turns exactly with your mouse while you hold the middle button.");
+        }
+    }
 }
 
 void GameOptionsPanel::chooseImposters(LotImposters kind) {
@@ -229,6 +258,7 @@ void GameOptionsPanel::remove() {
     }
     panel_ = -1;
     imposterGroup_ = -1;
+    smoothCameraGroup_ = -1;
     groups_.clear();
 }
 
@@ -275,6 +305,10 @@ void GameOptionsPanel::showChoices() {
         screen_.setChecked(realHouses, shown == LotImposters::RealHouses);
         screen_.setEnabled(realHouses, realHousesAllowed());
     }
+    if (panel_ >= 0 && smoothCameraGroup_ >= 0) {
+        screen_.setChecked(screen_.find(smoothCameraGroup_, kOffButton), !smoothCamera_);
+        screen_.setChecked(screen_.find(smoothCameraGroup_, kOnButton), smoothCamera_);
+    }
 }
 
 bool GameOptionsPanel::clicked(int window) {
@@ -296,6 +330,18 @@ bool GameOptionsPanel::clicked(int window) {
             chooseImposters(row == kRealHousesRow ? LotImposters::RealHouses : row == kHighRow ? LotImposters::High : LotImposters::Original);
             showChoices();
         }
+        return true;
+    }
+    if (smoothCameraGroup_ >= 0 && screen_.parent(window) == smoothCameraGroup_) {
+        const bool on = screen_.id(window) == kOnButton;
+        if ((on || screen_.id(window) == kOffButton) && on != smoothCamera_) {
+            smoothCamera_ = on;
+            changed_ = true;
+            if (!ts2::content::saveNeoProps(userFolder_, {{kSmoothCameraKey, {on ? "true" : "false", true}}})) {
+                ts2::diag::warnOnce("game options: Smooth Camera Turn could not be saved");
+            }
+        }
+        showChoices();
         return true;
     }
     for (const Group& g : groups_) {

@@ -247,6 +247,39 @@ struct Orbit {
         }
     }
 
+    std::array<float, 2> turnSeen{0, 0};
+    // Two moves can come before the pointer is put back to `from`, and putting it back is no move.
+    std::array<float, 2> turnMoved(float x, float y, const std::array<float, 2>& from) {
+        const std::array<float, 2> now{x, y};
+        const std::array<float, 2> moved = now == from ? std::array<float, 2>{} : std::array<float, 2>{x - turnSeen[0], y - turnSeen[1]};
+        turnSeen = now;
+        return moved;
+    }
+
+    // Not in the original game, an option. A turn into a hill does nothing.
+    void turnWithMouse(float dx, float dy) {
+        const float turn = dx / gamePixel * 0.003f, from = yawGoal;
+        const auto blocked = [&] { return goal && tooNearGround && tooNearGround(*this, *goal, 0); };
+        const bool wasBlocked = blocked();
+        yawGoal = wrapAngle(yawGoal + turn);
+        if (!wasBlocked && blocked()) {
+            yawGoal = from;
+        } else {
+            yaw = wrapAngle(yaw + turn);
+            yawBeforePrevious = wrapAngle(yawBeforePrevious + turn);
+            if (previous) {
+                previous->yaw = wrapAngle(previous->yaw + turn);
+            }
+        }
+        const float blend = std::clamp(pitchBlend - dy / gamePixel * 0.005f, 0.0f, 1.0f), tilt = pitch;
+        pitchBlendGoal = std::clamp(pitchBlendGoal + blend - pitchBlend, 0.0f, 1.0f);
+        pitchBlend = blend;
+        zoomTo(distance);
+        if (previous) {
+            previous->pitch += pitch - tilt;
+        }
+    }
+
     ts2::render::Camera camera() const {
         ts2::render::Camera c;
         Vec3 at = target;

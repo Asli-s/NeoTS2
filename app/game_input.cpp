@@ -399,7 +399,9 @@ void Game::cameraDrag(const pf::Event& e, float x, float y) {
     // The middle button turns the camera, the pointer hidden and held where it was pressed.
     const auto [ux, uy] = toUi(x, y);
     if (e.type == pf::Event::Type::MouseDown && e.button == pf::MouseButton::Middle && !pieMenu_.isOpen() && !turnFrom_ && !screen_.over(ux, uy)) {
-        turnFrom_ = {e.x, e.y};
+        // Some systems put the pointer back only to a whole pixel.
+        turnFrom_ = {std::floor(e.x), std::floor(e.y)};
+        orbit_.turnSeen = {e.x, e.y};
         ts2::ui::Window mark;
         // The mark's magenta shows in the game too.
         const std::uint32_t markImage = inLot_ ? kTurnMark : kTurnMarkSides;
@@ -423,10 +425,15 @@ void Game::cameraDrag(const pf::Event& e, float x, float y) {
     }
     // Putting the pointer back causes a move that turns nothing.
     if (e.type == pf::Event::Type::MouseMotion && turnFrom_) {
-        const float dx = e.x - (*turnFrom_)[0], dy = e.y - (*turnFrom_)[1];
+        const auto [dx, dy] = orbit_.turnMoved(e.x, e.y, *turnFrom_);
         if (dx != 0 || dy != 0) {
-            orbit_.turnMove[0] += sims1Turn_ ? -dx : dx;
-            orbit_.turnMove[1] += dy;
+            const float turn = sims1Turn_ ? -dx : dx;
+            if (lotUi_.gameOptions().smoothCamera()) {
+                orbit_.turnWithMouse(turn, dy);
+            } else {
+                orbit_.turnMove[0] += turn;
+                orbit_.turnMove[1] += dy;
+            }
             if (pf::Window* window = pf::mouseFocus()) {
                 window->warpMouse((*turnFrom_)[0], (*turnFrom_)[1]);
             }

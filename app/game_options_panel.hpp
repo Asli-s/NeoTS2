@@ -60,6 +60,8 @@ public:
     LotView lotView() const;
     // A saved true or false setting, else globalProps.xml's, else `fallback`.
     bool flag(const std::string& key, bool fallback) const;
+    // Not in the original game, so saved in neots2Props.xml.
+    bool smoothCamera() const { return smoothCamera_; }
 
 private:
     struct Group {
@@ -69,6 +71,7 @@ private:
     void showChoices();
     void showFreeWill();
     void addImposterGroup();
+    void addSmoothCameraGroup();
     enum class LotImposters : std::uint8_t { Original, High, RealHouses };
     void chooseImposters(LotImposters kind);
     // Real houses only go with the View Distance's Extra Large. Below it a saved Real Houses shows
@@ -90,6 +93,8 @@ private:
     bool freeWill_ = true;
     LotImposters imposters_ = LotImposters::Original;
     int imposterGroup_ = -1;
+    bool smoothCamera_ = false;
+    int smoothCameraGroup_ = -1;
     std::optional<bool> pickedFreeWill_;
 };
 
