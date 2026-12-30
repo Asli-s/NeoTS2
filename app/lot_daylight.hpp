@@ -48,10 +48,15 @@ public:
     // maps fade into it over the state's transition time, as the game's do.
     void lotChanged(ts2::scene::Assets& assets, const ts2::scene::Scene& scene, const ts2::content::Lot& lot);
 
-    // Waits for light being worked out and puts it in with its fade done (for pictures).
     // The lighting state the lot is lit with, or being lit with.
     const std::string& state() const { return state_; }
+    // Waits for light being worked out and puts it in with its fade done (for pictures).
     void settle(ts2::scene::Scene& scene, ts2::render::IRenderer& renderer, LotLife& life);
+    // Lights the lot in `state` whatever its clock shows, until letGo.
+    void hold(const std::string& state, std::span<const std::int16_t> globals, ts2::scene::Assets& assets, ts2::scene::Scene& scene,
+              ts2::render::IRenderer& renderer, LotLife& life);
+    void letGo(std::span<const std::int16_t> globals, ts2::scene::Assets& assets, ts2::scene::Scene& scene, ts2::render::IRenderer& renderer,
+               LotLife& life);
 
 private:
     std::vector<ts2::scene::lotlightobjects::LiveObject> liveObjects(ts2::scene::Assets& assets, const ts2::scene::Scene& scene, LotLife& life);
@@ -67,6 +72,7 @@ private:
     std::string skyShown_;  // the skybox put in last (lotLightSky)
     ts2::scene::Transform place_;
     bool followsClock_ = true;
+    std::string held_, heldFrom_;
     int timeOfDay_ = -1;
     ts2::content::LightingConditions conditions_;  // what the state was picked for
     // Each object with lights of its own and how strongly they shone when the light was gathered.

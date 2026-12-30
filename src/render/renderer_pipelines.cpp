@@ -153,6 +153,7 @@ void SdlGpuRenderer::create(const std::filesystem::path& shaderFolder) {
     makeScenePipelines(shaderFolder_, picture_, 1, true);
     makePoolPipeline(shaderFolder_, picture_, 1, true);
     makePondPipeline(shaderFolder_, picture_, 1, true);
+    makeImposterPipelines(shaderFolder_, cutImposters_, 1, true);
     makeCausticsPipelines(shaderFolder);
     makeShadowPipelines(shaderFolder);
     SDL_GPUTextureCreateInfo blank{};
@@ -284,7 +285,7 @@ void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, Pa
             }
         }
     }
-    // Only a mirror image clips depth, and those are always drawn with one sample.
+    // Only mirror images and views that cut at the far plane clip depth, always with one sample.
     for (int clip = 0; clip < (samples > 1 || gameAlpha ? 1 : 2); ++clip)
     for (int skinned = 0; skinned < 2; ++skinned)
     for (int twoSided = 0; twoSided < 2; ++twoSided) {

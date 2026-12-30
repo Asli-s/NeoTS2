@@ -19,10 +19,11 @@ namespace ts2::render {
 
 using namespace render_detail;
 
-void SdlGpuRenderer::drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& viewProjection, ImposterLayer layer) {
+void SdlGpuRenderer::drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& viewProjection, ImposterLayer layer, bool cutsFar) {
     if (gpu_->imposterDraws.empty() || !impostersShown_) {
         return;
     }
+    const PassPipelines& set = cutsFar ? cutImposters_ : *drawing_;
     using Kind = scene::PaintedTerrain::ImposterPart::Kind;
     SDL_GPUBufferBinding vertices{gpu_->imposterVertices, 0};
     SDL_GPUBufferBinding indices{gpu_->imposterIndices, 0};
@@ -53,10 +54,10 @@ void SdlGpuRenderer::drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass*
                 continue;
             }
             if (d.lightMap) {
-                draw(drawing_->imposterLight, d, d.lightMap, sampler_, 0, 0);
+                draw(set.imposterLight, d, d.lightMap, sampler_, 0, 0);
             }
             if (gpu_->snow < 1) {  // in snow the neighborhood's shows instead (see PaintedTerrain::snow)
-                draw(drawing_->imposterTerrain, d, d.texture, clampedMips_, 0, 1);
+                draw(set.imposterTerrain, d, d.texture, clampedMips_, 0, 1);
             }
         }
         return;
@@ -71,18 +72,18 @@ void SdlGpuRenderer::drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass*
         const float alpha = imposterAlpha(d.lot);
         switch (d.kind) {
         case Kind::Wall:
-            draw(alpha < 1 ? drawing_->imposterFadedWall : drawing_->imposterWall, d, d.texture, pointSampler_, 64.0f / 255, 1, alpha);
+            draw(alpha < 1 ? set.imposterFadedWall : set.imposterWall, d, d.texture, pointSampler_, 64.0f / 255, 1, alpha);
             break;
         case Kind::Slice:
-            draw(drawing_->imposterWall, d, d.texture, pointSampler_, 127.0f / 255, 1, alpha);
+            draw(set.imposterWall, d, d.texture, pointSampler_, 127.0f / 255, 1, alpha);
             if (snowy) {
-                draw(drawing_->imposterSnow, d, gpu_->snowLayers[0], sampler_, -1, 4, alpha, gpu_->snowLayers[1]);
+                draw(set.imposterSnow, d, gpu_->snowLayers[0], sampler_, -1, 4, alpha, gpu_->snowLayers[1]);
             }
             break;
         case Kind::Roof:
-            draw(alpha < 1 ? drawing_->imposterFadedRoof : drawing_->imposterRoof, d, d.texture, clampedMips_, -1, 2, alpha);
+            draw(alpha < 1 ? set.imposterFadedRoof : set.imposterRoof, d, d.texture, clampedMips_, -1, 2, alpha);
             if (snowy) {
-                draw(drawing_->imposterFadedRoof, d, gpu_->snowLayers[2], sampler_, -1, 3, alpha);
+                draw(set.imposterFadedRoof, d, gpu_->snowLayers[2], sampler_, -1, 3, alpha);
             }
             break;
         case Kind::Terrain:
@@ -258,6 +259,13 @@ bool SdlGpuRenderer::drawToFile(const Camera& camera, unsigned width, unsigned h
 
 std::optional<scene::Image> SdlGpuRenderer::drawViewToImage(const Camera& camera, unsigned width, unsigned height) {
     const WithoutSprites without{sprites_};
+    // A view being faded from belongs to the main view.
+    struct WithoutHeldView {
+        float& strength;
+        float kept = std::exchange(strength, 0.0f);
+        ~WithoutHeldView() { strength = kept; }
+    };
+    const WithoutHeldView withoutHeld{heldStrength_};
     scene::Image image;
     const bool drawn = drawOffscreen(camera, width, height, image);
     return drawn ? std::optional<scene::Image>(std::move(image)) : std::nullopt;
@@ -626,7 +634,7 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
     // Everything before the main view's pass is drawn with one sample.
     drawing_ = &single_;
     occlusionBound_ = noOcclusion_;
-    bool smooth = smoothSamples_ > 1 && !instancesOnly_;
+    bool smooth = smoothSamples_ > 1 && !instancesOnly_ && !camera.cutsFar;
     if (smooth && (smoothTarget(smoothColor_, false, width, height) == nullptr || smoothTarget(smoothDepth_, true, width, height) == nullptr)) {
         diag::warnOnce("smooth edges: no video memory for its targets, so edges stay as they are");
         smooth = false;
@@ -690,14 +698,17 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
         bounceOcclusion_ = !bounceOcclusion_;
         syncOcclusionPipelines();
     }
-    const bool occluded = f.extras && occlusionReady(width, height);
+    const bool occluded = f.extras && !camera.cutsFar && occlusionReady(width, height);
     thread_local std::vector<DrawUniforms> opaqueUniforms;
     thread_local std::vector<RepeatedDraw> repeated;
     prepareOpaque(f, opaque, opaqueUniforms, repeated);
+    if (camera.cutsFar) {
+        repeated.clear();  // Surfaces drawn in runs have no pipelines that cut.
+    }
     const bool overDepth = occluded && drawOcclusionPasses(f, opaque, opaqueUniforms, repeated, shadows, smooth);
 
     // The filming cheats need a depth texture for the UI's pass, which the smooth-edge one can't be.
-    SDL_GPUTexture* const uiDepth = f.extras && !picturing_ && filmReady(width, height) ? depthFor(windowDepth_, width, height) : nullptr;
+    SDL_GPUTexture* const uiDepth = f.extras && !picturing_ && !camera.cutsFar && filmReady(width, height) ? depthFor(windowDepth_, width, height) : nullptr;
     const bool film = uiDepth != nullptr;
     const bool censored = f.extras && !picturing_ && collectCensor(f, {0, 0, static_cast<int>(width), static_cast<int>(height), 0});
     drawMainPass(f, film ? film_.scene : target, depthTexture, camera, {opaque, layers, blended, opaqueUniforms, repeated}, shadows,
@@ -889,11 +900,11 @@ void SdlGpuRenderer::drawMainPass(Frame& f, SDL_GPUTexture* target, SDL_GPUTextu
         if (gpu_->terrainIndexCount > 0) {
             drawTerrain(f, f.pass, f.viewProjection, false);
         }
-        drawImposters(f.cmd, f.pass, f.viewProjection, ImposterLayer::Ground);
+        drawImposters(f.cmd, f.pass, f.viewProjection, ImposterLayer::Ground, camera.cutsFar);
         if (gpu_->roadIndexCount > 0) {
             drawRoads(f);
         }
-        drawImposters(f.cmd, f.pass, f.viewProjection, ImposterLayer::Building);
+        drawImposters(f.cmd, f.pass, f.viewProjection, ImposterLayer::Building, camera.cutsFar);
     }
     drawList(f, lists.layers, 1);
     // What is blended over the surfaces wasn't in the occlusion's depth pass.
@@ -1491,7 +1502,7 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
                          : m->alpha == scene::AlphaMode::Brighten ? kBrighten
                          : m->blendedHair || m->blendWritesDepth ? 4
                                                              : blend;
-        const auto& set = f.depthClip ? (skinned ? clippedSkinnedPipelines_ : clippedPipelines_) : (skinned ? drawing_->skinnedScene : drawing_->scene);
+        const auto& set = f.depthClip || f.camera->cutsFar ? (skinned ? clippedSkinnedPipelines_ : clippedPipelines_) : (skinned ? drawing_->skinnedScene : drawing_->scene);
         SDL_GPUGraphicsPipeline* pipeline = run ? drawing_->repeatedScene[m && m->doubleSided ? 1 : 0][covered ? 1 : 0] : set[m && m->doubleSided ? 1 : 0][kind];
         if (pipeline != bound) {
             SDL_BindGPUGraphicsPipeline(f.pass, pipeline);

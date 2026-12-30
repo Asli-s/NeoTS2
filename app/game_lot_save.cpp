@@ -10,6 +10,7 @@
 #include "formats/dbpf_writer.hpp"
 #include "formats/hash.hpp"
 #include "formats/propset.hpp"
+#include "formats/qfs.hpp"
 #include "paths/names.hpp"
 #include "scene/imposter_cache.hpp"
 #include "sim/character_file.hpp"
@@ -617,6 +618,18 @@ std::string Game::saveLot(bool writeLot) {
         putPacksRecord(package);
         const ts2::lotrecords::ViewRecord shown = shownView();
         ts2::sim::putViewRecord(package, shown);
+        const bool outdated = writeLot && ts2::scene::imposterOutdated(redrawnImposters(openFolder_), lotFile_);
+        if (outdated || (writeLot && buyHand_.changedLot())) {
+            for (const auto& resource : package.resources) {
+                if (resource.key.type != ts2::nhood::kLotInfoType) {
+                    continue;
+                }
+                if (const auto own = ts2::nhood::readLotInfo(resource.compressed ? ts2::qfs::decompress(resource.bytes) : resource.bytes)) {
+                    ts2::content::putLotSnapshots(package, drawLotPictures(own->ownFacing));
+                }
+                break;
+            }
+        }
         ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(hoodBytes);
         ts2::sim::HoodSaveCounts hoodCounts = ts2::sim::fillNeighborhoodPackage(
             hood, package, enteredLot_, lotLife_->simulation().world(), lotLife_->simulation().globals(), made.leftOut,
@@ -701,7 +714,6 @@ std::string Game::saveLot(bool writeLot) {
             writer.add(path, std::move(bytes), ts2::content::SaveTarget::Replace);
             rewritten.push_back(path);
         }
-        const bool outdated = writeLot && ts2::scene::imposterOutdated(redrawnImposters(openFolder_), lotFile_);
         writer.commit();
         unsavedNewLot_.reset();
         dropSavedArchives(archives);

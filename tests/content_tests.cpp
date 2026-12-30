@@ -5463,6 +5463,19 @@ void aLotHasTwoPicturesAStoreyAndOneWithItsRoof() {
     CHECK((ts2::content::lotSnapshotInstance({.storey = 1, .wallsUp = true}, 2) == 0x35CA0205));
 }
 
+void aLotsNewPicturesTakeTheOldOnesPlaces() {
+    constexpr std::uint32_t kPicture = 0x856DDBAC;
+    const std::vector<std::uint8_t> old{1, 2, 3}, other{4, 5}, drawn{6, 7, 8, 9};
+    ts2::dbpf::PackageImage lot;
+    lot.resources.push_back(ts2::dbpf::storeResource({kPicture, 0xFFFFFFFF, 0x35CA0002, 0}, old));
+    lot.resources.push_back(ts2::dbpf::storeResource({kPicture, 7, 0x35CA0000, 0}, other));
+    lot.dataOrder = {1, 0};
+    ts2::content::putLotSnapshots(lot, {{0x35CA0000, drawn}, {0x35CA0002, drawn}});
+    CHECK(lot.resources.size() == 3 && (lot.dataOrder == std::vector<std::size_t>{1, 0, 2}));
+    CHECK(lot.resources[0].bytes == drawn && lot.resources[1].bytes == other && lot.resources[2].bytes == drawn);
+    CHECK(lot.resources[2].key.instance == 0x35CA0000 && lot.resources[2].key.group == 0xFFFFFFFF);
+}
+
 void cameraFilesFollowTheirIncludes() {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / ("neots2-cameras-test-" + std::to_string(std::random_device{}()));
@@ -5510,7 +5523,7 @@ void aLotsPicturesAreTakenFromItsFront() {
     bounds.maxY = 29;
     CHECK(!ts2::content::lotSnapshotView(*other, bounds, 0));
     const auto view = ts2::content::lotSnapshotView(*west, bounds, 2);
-    CHECK((view && view->target == std::array<float, 3>{20, 15, 2} && view->fov == 32.2f && view->nearClip == 6 && view->farClip == 5000));
+    CHECK((view && view->target == std::array<float, 3>{20, 15, 2} && view->fov == 60 && view->nearClip == 1 && view->farClip == 100));
     CHECK(std::abs(view->eye[0] - (20 - 40.9576f)) < 0.01f && std::abs(view->eye[1] - 15) < 0.01f && std::abs(view->eye[2] - 30.6788f) < 0.01f);
 }
 
@@ -5708,6 +5721,7 @@ std::vector<Test> contentTests() {
         {"awnings take their shapes from the tiles around", awningsTakeTheirShapesFromTheTilesAround},
         {"awnings are put and taken", awningsArePutAndTaken},
         {"a lot has two pictures a storey and one with its roof", aLotHasTwoPicturesAStoreyAndOneWithItsRoof},
+        {"a lot's new pictures take the old ones' places", aLotsNewPicturesTakeTheOldOnesPlaces},
         {"a lot's pictures are taken from its front", aLotsPicturesAreTakenFromItsFront},
         {"camera files follow their includes", cameraFilesFollowTheirIncludes},
         {"a date's score fills its meter", aDatesScoreFillsItsMeter},

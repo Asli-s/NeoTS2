@@ -25,12 +25,15 @@ struct Camera {
     // The picture moved sideways without turning the camera, in half screen widths (negative is left).
     float shiftX = 0;
     float shiftY = 0;  // in half screen heights (negative is down)
-    float farPlane = 500;  // nothing farther is drawn
+    float farPlane = 500;  // surfaces wholly beyond it aren't drawn
     float nearPlane = 0;  // 0: a ten-thousandth of farPlane
     Vec3 up{0, 0, 1};
     // With a width, the view is square on instead of in perspective: left, right, bottom and top around
     // the line from the eye to the target, in world units.
     std::array<float, 4> orthographic{};
+    // Cuts surfaces at farPlane, so the sky shows behind them. Such a view has no smooth edges or ambient
+    // occlusion.
+    bool cutsFar = false;
 };
 
 // The texture of a sprite that shows the scene's second view (see IRenderer::drawInset).

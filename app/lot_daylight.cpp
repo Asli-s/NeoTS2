@@ -172,7 +172,7 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
     });
     const bool lampSwitched = liveChanged || (lampsRead_ && strengthChanged);
     const bool lampsChanged = !lampsRead_ || strengthChanged;
-    std::string wanted = state_;
+    std::string wanted = heldFrom_.empty() ? state_ : heldFrom_;
     constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
     constexpr std::uint32_t kSeasonsPack = 0x80;
     auto conditions =
@@ -187,6 +187,9 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
         if (auto byClock = ts2::content::lotLightingState(assets.lighting(), timeOfDay_, conditions); !byClock.empty()) {
             wanted = std::move(byClock);
         }
+    }
+    if (!held_.empty()) {
+        wanted = held_;
     }
     // A script set a room's light percent.
     const bool roomsChanged = world.roomLightsVersion() != roomLightsVersion_;
@@ -267,6 +270,24 @@ void LotDaylight::settle(ts2::scene::Scene& scene, ts2::render::IRenderer& rende
     }
 }
 
+void LotDaylight::hold(const std::string& state, std::span<const std::int16_t> globals, ts2::scene::Assets& assets, ts2::scene::Scene& scene,
+                       ts2::render::IRenderer& renderer, LotLife& life) {
+    settle(scene, renderer, life);
+    heldFrom_ = state_;
+    held_ = state;
+    update(0, globals, assets, scene, renderer, life);
+    settle(scene, renderer, life);
+}
+
+void LotDaylight::letGo(std::span<const std::int16_t> globals, ts2::scene::Assets& assets, ts2::scene::Scene& scene, ts2::render::IRenderer& renderer,
+                        LotLife& life) {
+    held_.clear();
+    timeOfDay_ = -1;
+    update(0, globals, assets, scene, renderer, life);
+    settle(scene, renderer, life);
+    heldFrom_.clear();
+}
+
 void LotDaylight::startObjectBounce(const ts2::scene::Scene& scene) {
     namespace litground = ts2::scene::litground;
     if (!litground::on() || !scene.litGround) {
@@ -336,6 +357,10 @@ void LotDaylight::put(LotLight& light, ts2::scene::Scene& scene, ts2::render::IR
         renderer.setLights(scene, instance);
     }
     life.relightAll(scene);
+    // The lot's pictures are drawn before the frame's changes are sent.
+    for (const std::size_t instance : life.relitInstances()) {
+        renderer.setLights(scene, instance);
+    }
     // The old light sets are unused once everything is lit again.
     if (ts2::scene::objectlights::dropUnusedLightSets(scene)) {
         renderer.replaceLightSets(scene);

@@ -135,6 +135,7 @@
 #include "scene/object_effects.hpp"
 #include "content/lighting_state.hpp"
 #include "content/lot.hpp"
+#include "content/lot_snapshots.hpp"
 #include "content/material_scripts.hpp"
 #include "content/neighborhood.hpp"
 #include "content/ui_data.hpp"
@@ -1619,6 +1620,8 @@ private:
     // The household's family picture, drawn as the game draws it at a save. Nullopt, with the reason
     // logged, when it can't be drawn.
     std::optional<ts2::tga::Pixels> drawFamilyPicture();
+    // `facing` is the side the lot's road is on.
+    std::vector<ts2::content::LotSnapshotFile> drawLotPictures(int facing);
     // The household's FamilyThumbnails package with its picture put in, for the save. Nullopt when
     // there is no picture or package to write.
     std::optional<std::pair<std::filesystem::path, std::vector<std::uint8_t>>> familyPictureFile();

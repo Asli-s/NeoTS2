@@ -123,6 +123,7 @@ void SdlGpuRenderer::destroy() {
     releasePassPipelines(single_);
     releasePassPipelines(smooth_);
     releasePassPipelines(picture_);
+    releasePassPipelines(cutImposters_);
     dropInset();
     releaseOcclusion();
     releaseFilm();

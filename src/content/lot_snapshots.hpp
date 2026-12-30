@@ -2,6 +2,7 @@
 
 #include "content/lot.hpp"
 #include "formats/camera_config.hpp"
+#include "formats/dbpf_writer.hpp"
 
 #include <array>
 #include <cstdint>
@@ -31,6 +32,12 @@ constexpr std::uint32_t lotSnapshotInstance(const LotSnapshot& picture, std::uin
 }
 
 constexpr std::uint32_t kLotSnapshotWithRoof = lotSnapshotInstance({.wallsUp = true, .roof = true});
+
+struct LotSnapshotFile {
+    std::uint32_t instance = 0;
+    std::vector<std::uint8_t> jpeg;
+};
+void putLotSnapshots(dbpf::PackageImage& lot, const std::vector<LotSnapshotFile>& pictures);
 
 // In the order the game makes them.
 std::vector<LotSnapshot> lotSnapshots(int topStorey);
