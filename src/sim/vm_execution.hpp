@@ -388,7 +388,7 @@ constexpr std::uint8_t kArraySortAscending = 13;
 // Generic Sims Calls with no effect on simulation state: camera, UI, preloading and 3D sync. 0x3F sets how
 // many frames the game still draws behind the loading screen.
 constexpr std::uint8_t kNoOpGenericCalls[] = {
-    0x01, 0x03, 0x18, 0x1C, 0x1E, 0x1F, 0x2A, 0x2C, 0x33, 0x3F, 0x48,
+    0x01, 0x03, 0x18, 0x1E, 0x1F, 0x33, 0x3F,
 };
 // Hides the control panel while temp 0 isn't 0.
 constexpr std::uint8_t kHideInterfaceGenericCall = 0x2C;

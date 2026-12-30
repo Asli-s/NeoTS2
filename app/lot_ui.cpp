@@ -310,7 +310,6 @@ void LotUi::load() {
         placeBusinessPanel();
         queue_.attach(screen_);
         screen_.setVisible(screen_.find(live_, kPortraitHolder), false);
-        screen_.setVisible(screen_.find(live_, kVacationDays), false);
         // A household without pets shows the plain background.
         showPetsBackground(false);
         liveButton_ = screen_.find(puck_, kLiveMode);
@@ -491,6 +490,16 @@ void LotUi::showHoodStrip(bool show) {
 }
 
 void LotUi::hideForFreeCamera(bool hide) {
+    freeCameraHides_ = hide;
+    hidePanels(freeCameraHides_ || scriptsHide_);
+}
+
+void LotUi::hideForScripts(bool hide) {
+    scriptsHide_ = hide;
+    hidePanels(freeCameraHides_ || scriptsHide_);
+}
+
+void LotUi::hidePanels(bool hide) {
     if (hide == hidden_) {
         return;
     }

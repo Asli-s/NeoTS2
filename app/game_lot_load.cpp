@@ -670,6 +670,7 @@ void Game::leaveLot() {
     }
     closePicture();
     pictureWindow_.close();
+    lotUi_.hideForScripts(false);
     lotUi_.close();
     shopFrom_.reset();
     pieMenu_.close();

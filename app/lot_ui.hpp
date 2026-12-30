@@ -180,6 +180,8 @@ public:
     // Hides every panel but the pause frame while the free camera is on, and brings them back as
     // they were.
     void hideForFreeCamera(bool hide);
+    // The same for a script. The panels come back once neither hides them.
+    void hideForScripts(bool hide);
 
     // What a released button asks for.
     enum class Action { None, Neighborhood, ReturnToNeighborhood, Quit, Save, Pause, Resume, Normal, High, Ultra, LeftLiveMode, BackToLiveMode, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, RewardsOpened, RewardsClosed, NewDateWants, FulfilWant, FulfilDateWant, SelectSim, TrackSim, CentreOnNeighbor, CentreOnObject, CloseNotification, SellHeld, HandTool, DesignTool, EyedropperTool, SledgehammerTool, DayNight, TopDownView, CeilingView, Undo, Redo, FloorUp, FloorDown, WallMode, ToggleCeiling, Snapshot, StoryEditor, MainMenu, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser };
@@ -965,6 +967,7 @@ private:
     bool rewardsPaused_ = false;
     // Hidden for the free camera, and the mode in use then.
     bool hidden_ = false;
+    bool freeCameraHides_ = false, scriptsHide_ = false;
     bool businessBeforeHide_ = false;  // whether the business panel showed before the free camera hid it
     Mode modeBeforeHide_ = Mode::Live;
     bool stripBeforeHide_ = false;

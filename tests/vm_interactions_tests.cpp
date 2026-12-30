@@ -1917,6 +1917,20 @@ void presentationOnlyGenericCallsContinue() {
     CHECK(runPrivate(code, t, 0x1000).outcome == Outcome::True);
 }
 
+void genericCallHidesTheInterface() {
+    MemoryCodeSource code;
+    Instruction hide = primitiveCall(0x0001, T, F);
+    hide.operands[0] = 0x2C;
+    code.add(kObjectGroup, 0x1000, bhav({hide}));
+    ts2::sim::World world;
+    auto& object = world.create(kObjectGroup, typed(0x0BADF00D));
+    Vm vm(code, {}, &world);
+    for (const bool hidden : {true, false}) {
+        object.thread.temps[0] = hidden ? 1 : 0;
+        CHECK(vm.run(object, kObjectGroup, 0x1000).outcome == Outcome::True && world.interfaceHidden() == hidden);
+    }
+}
+
 void otherGenericCallsReportTheirId() {
     MemoryCodeSource code;
     Instruction unimplemented = primitiveCall(0x0001, T, F);
@@ -5916,6 +5930,7 @@ std::vector<Test> vmInteractionTests() {
         {"Generic Sims Calls show money and ask for new bodies", genericCallsShowMoneyAndNewBodies},
         {"presentation-only Generic Sims Calls continue", presentationOnlyGenericCallsContinue},
         {"a tree table override replaces the interaction table", treeTableOverrideReplacesTheTable},
+        {"a Generic Sims Call hides the interface", genericCallHidesTheInterface},
         {"other Generic Sims Calls report their id", otherGenericCallsReportTheirId},
         {"Create a Sim events replace waiting ones", createSimEventsReplaceWaitingOnes},
         {"Create a Pet events keep their parameter", createPetEventsKeepTheirParameter},
