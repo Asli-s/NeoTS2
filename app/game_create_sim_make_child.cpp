@@ -21,7 +21,6 @@ using View = CreateSimMakeChild::View;
 
 constexpr std::uint32_t kAdult = 0x08, kFemale = 1, kMale = 2;
 constexpr std::uint32_t kAgeChanged = 2, kGenderChanged = 4;
-constexpr std::size_t kMixedData = 0xC7;
 
 } // namespace
 
@@ -109,15 +108,8 @@ void Game::makeCreateSimChild() {
                                       shown.eyeColour(), member.state.fromParents);
     };
     ts2::sim::FacePicks picks;
-    ts2::sim::Genome genes = ts2::sim::childGenome(genesOf(father), genesOf(mother), *genetics, world.geneticsRandom(), &picks);
-    const auto dataOf = [&](const CreateSim::Member& member) -> std::int16_t {
-        if (const auto* object = world.find(member.sim.object); object != nullptr && object->personData.size() > kMixedData) {
-            return object->personData[kMixedData];
-        }
-        const auto* saved = world.neighbor(member.sim.neighbor);
-        return saved != nullptr && saved->personData.size() > kMixedData ? saved->personData[kMixedData] : 0;
-    };
-    const std::int16_t mixed = ts2::sim::mixedChildData(dataOf(father), dataOf(mother), world.geneticsRandom());
+    ts2::sim::Genome genes = ts2::sim::childGenome(genesOf(father), genesOf(mother), *genetics, world.geneticsRandom(), &picks, {},
+                                                    ts2::sim::FaceDraw::CreateSim);
     const auto traitOf = [&](bool fromFather, std::size_t index) -> std::int16_t {
         const auto& person = (fromFather ? father : mother).state.person;
         const auto at = std::ranges::find(ts2::sim::kPersonalityTraits, index);
@@ -158,12 +150,6 @@ void Game::makeCreateSimChild() {
     person.aspiration = 0;
     editing.now.fromParents = true;
     world.setNeighborGenes(editing.sim.neighbor, std::move(genes));
-    if (auto* object = world.find(editing.sim.object); object != nullptr && object->personData.size() > kMixedData) {
-        object->personData[kMixedData] = mixed;
-    }
-    if (auto* data = world.neighborPersonData(editing.sim.neighbor); data != nullptr && data->size() > kMixedData) {
-        (*data)[kMixedData] = mixed;
-    }
     ts2::sim::CreateSimLot(lotLife_->simulation(), create.college).setPerson(editing.sim, person);
     redrawCreateSimSim(ts2::sim::CreateSimEvent::Age);
     showCreateSimMakeChild();

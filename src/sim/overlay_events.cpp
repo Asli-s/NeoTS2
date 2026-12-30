@@ -132,7 +132,7 @@ void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::functio
         }
         const std::array<std::int16_t, 5> args{event, o.stackObject, percent, playsLeft(world, o, now), o.stopped ? std::int16_t{1} : std::int16_t{0}};
         world.setEventClock(std::min(atMs, now));
-        const RunResult r = vm.runEvent(*who, o.codeOwner, o.eventTree, o.stackObject, args);
+        const RunResult r = vm.runEvent(*who, o.codeOwner, o.eventTree, o.stackObject, args, true);
         world.setEventClock(std::nullopt);
         if (r.outcome != Outcome::True && r.outcome != Outcome::False) {
             onStop(r);
@@ -381,7 +381,7 @@ void tellLookStates(World& world, Vm& vm, std::int16_t id, std::span<const LookC
             }
             const std::array<std::int16_t, 5> args{static_cast<std::int16_t>(event), target.stackObject,
                                                    static_cast<std::int16_t>(change.percent), static_cast<std::int16_t>(std::clamp(change.holdMs, -1, 32767)), flag};
-            const RunResult r = vm.runEvent(*who, target.codeOwner, target.eventTree, target.stackObject, args);
+            const RunResult r = vm.runEvent(*who, target.codeOwner, target.eventTree, target.stackObject, args, true);
             if (r.outcome != Outcome::True && r.outcome != Outcome::False) {
                 onStop(r);
             }

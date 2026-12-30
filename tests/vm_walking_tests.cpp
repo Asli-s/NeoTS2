@@ -2145,6 +2145,20 @@ void snapTellsWhatItsTileHasAgainstASim() {
     }
 }
 
+void snapTellsOfAWallInTheWay() {
+    BlockedWalk w;
+    const int x = w.chair->x / 65536, y = w.chair->y / 65536;
+    w.a->x = w.chair->x + 0x8000;
+    w.a->y = w.chair->y + 0x18000;
+    ts2::sim::WallTiles wall;
+    wall.add(0, static_cast<float>(x - 2), static_cast<float>(y + 1), static_cast<float>(x + 3), static_cast<float>(y + 1));
+    w.world.setSnapWalls(wall);
+    Instruction snap = primitiveCall(0x002E, T, F);
+    snap.operands[2] = 3;
+    w.code.add(kObjectGroup, 0x1200, bhav({snap}));
+    CHECK(w.vm->run(*w.a, kObjectGroup, 0x1200).outcome == Outcome::False && w.a->data[0x34] == 10);
+}
+
 // Snap tests a Sim at its spot: a Sim in the way fails it with 14. With byte 4 bit 0x02 that Sim is
 // asked to move instead: a Go Here destination with the 1-to-6-tile slot is made where it stands and
 // its "Move" is queued on it at my running interaction's priority (at least 1), and Snap fails with
@@ -2373,6 +2387,7 @@ std::vector<Test> vmWalkingTests() {
         {"make-way slots and their cleanup", makeWaySlotsAndTheirCleanup},
         {"walks run their lead-in tree before the end", walksRunTheirLeadInTreeBeforeTheEnd},
         {"Snap tells what its tile has against a Sim", snapTellsWhatItsTileHasAgainstASim},
+        {"Snap tells of a wall in the way", snapTellsOfAWallInTheWay},
         {"Snap asks a Sim in the way to move", snapAsksASimInTheWayToMove},
         {"blocked routes step aside head-on", blockedRoutesStepAsideHeadOn},
         {"walks look ahead for other Sims", walksLookAheadForOtherSims},

@@ -563,8 +563,9 @@ private:
             return count > 0 ? sum / static_cast<float>(count) : 0.0f;
         }
         case AdKind::Relationship: {
+            // A want that names no Sim gets nothing, whatever the range.
             if (want.type != static_cast<std::uint8_t>(WantArgument::Sim) || want.argument == 0) {
-                return ranged(0);
+                return 0;
             }
             const auto* values = world_.neighborRelationshipValues(neighbor_, static_cast<std::int16_t>(want.argument));
             return ranged(values != nullptr && values->size() > 2 ? static_cast<std::int16_t>((*values)[2]) : 0);

@@ -120,6 +120,25 @@ std::optional<ts2::audio::Vec3> Game::soundPlace(std::int16_t id) const {
     return floorPlace(*object);
 }
 
+void Game::showMovedMoney(double seconds) {
+    for (app::MoneyText& text : movedMoney_) {
+        text.update(screen_, seconds);
+    }
+    for (const auto& moved : lotLife_->simulation().world().takeMoneyShown()) {
+        const auto place = soundPlace(moved.object);
+        if (!place || width_ <= 0 || height_ <= 0) {
+            continue;
+        }
+        const auto at = app::screenPoint(viewCamera(), width_, height_, *place);
+        const auto [x, y] = toUi(at[0], at[1]);
+        auto text = std::ranges::find_if(movedMoney_, [](const app::MoneyText& t) { return !t.shown(); });
+        if (text == movedMoney_.end()) {
+            text = movedMoney_.emplace(movedMoney_.end());
+        }
+        text->show(screen_, -moved.amount, x, y);
+    }
+}
+
 std::optional<ts2::audio::Vec3> Game::floorPlace(const ts2::sim::SimObject& object) const {
     if (object.x == ts2::sim::kOffLot || !lot_.floorHeight) {
         return std::nullopt;

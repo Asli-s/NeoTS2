@@ -1349,7 +1349,7 @@ void Game::openSecondaryAspiration() {
     // The question is line 10 for a woman, 9 for a man.
     constexpr std::uint32_t kQuestions = 0xC9;
     const auto name = lotLife_->simName(state.sim);
-    const std::string full = name.last.empty() ? name.first : name.first + " " + name.last;
+    const std::string full = app::fullName(name.first, name.last);
     const std::uint32_t questionLine = personValue(kGender) == 1 ? 10 : 9;
     in.question = ts2::content::formatted(screen_.data().text(kLiveText, kQuestions << 16 | questionLine), {full});
     in.lists = aspirationLists();

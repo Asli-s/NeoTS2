@@ -98,7 +98,7 @@ void inheritSkin(const Genome& a, const Genome& b, const content::GeneticsCatalo
     child[kSkinGene] = Gene{shown->guid, shown->guid};
 }
 
-void inheritFace(const Genome& a, const Genome& b, SimRandom& random, Genome& child, FacePicks* picks) {
+void inheritFace(const Genome& a, const Genome& b, SimRandom& random, FaceDraw draws, Genome& child, FacePicks* picks) {
     static constexpr std::array<const char*, 6> kRegions{"nose", "brow", "mouth", "eyes", "jaw", "ears"};
     const std::string dominantA = geneOf(a, kFaceGene).dominant, dominantB = geneOf(b, kFaceGene).dominant;
     std::string kept;
@@ -106,7 +106,7 @@ void inheritFace(const Genome& a, const Genome& b, SimRandom& random, Genome& ch
         const bool inA = dominantA.find(region) != std::string::npos;
         const bool inB = dominantB.find(region) != std::string::npos;
         const std::uint32_t r = draw(random, 100);
-        const bool fromB = !inA && inB ? r <= 66 : r >= 50;
+        const bool fromB = draws == FaceDraw::Birth && !inA && inB ? r <= 66 : r >= 50;
         if (picks != nullptr) {
             picks->push_back({region, !fromB});
             // The eyes take the cheekbones with them, and the mouth the cheeks.
@@ -317,10 +317,10 @@ Genome genomeFromColours(const std::string& skin, const std::string& hair, const
 }
 
 Genome childGenome(const Genome& a, const Genome& b, const content::GeneticsCatalog& catalog, SimRandom& random,
-                   FacePicks* facePicks, Genome own, bool faces) {
+                   FacePicks* facePicks, Genome own, FaceDraw faces) {
     Genome child = inheritGenes(a, b, catalog, random, std::move(own));
-    if (faces) {
-        inheritFace(a, b, random, child, facePicks);
+    if (faces != FaceDraw::None) {
+        inheritFace(a, b, random, faces, child, facePicks);
     }
     return child;
 }

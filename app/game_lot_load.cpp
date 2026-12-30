@@ -599,6 +599,9 @@ void Game::leaveLot() {
     }
     endCameraDrag();
     moneyText_.hide(screen_);
+    for (app::MoneyText& text : movedMoney_) {
+        text.hide(screen_);
+    }
     inLot_ = false;
     // Running builds finish on the freeing thread, so leaving doesn't wait.
     std::future<SurroundingsBuilt> surroundingsBuilding = std::move(surroundingsBuilding_);

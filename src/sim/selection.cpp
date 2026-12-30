@@ -60,7 +60,8 @@ std::vector<std::int16_t> selectionOrder(World& world, CodeSource& code) {
     for (const SimObject* s = world.nextAfter(0, selectable); s != nullptr; s = world.nextAfter(s->id, selectable)) {
         const SimObject& sim = *s;
         const auto set = static_cast<std::uint16_t>(sim.definition.field(objd::field::kCatalogStringsId));
-        entries.push_back({sim.id, sim.personData[kSpecies] == 0, ageKey(sim), code.catalogString(sim.group, set, 0).value_or(""),
+        const auto given = world.neighborFirstName(world.neighborIdOf(sim));
+        entries.push_back({sim.id, sim.personData[kSpecies] == 0, ageKey(sim), given ? *given : code.catalogString(sim.group, set, 0).value_or(""),
                            sim.definition.guid()});
     }
     std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {

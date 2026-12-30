@@ -1876,6 +1876,36 @@ void interactionRunsObjectCodeInTheSimsThread() {
     CHECK(fridge.thread.frames.empty());
 }
 
+void genericCallsShowMoneyAndNewBodies() {
+    MemoryCodeSource code;
+    std::uint16_t tree = 0x1000;
+    for (const std::uint8_t call : std::array<std::uint8_t, 3>{0x1C, 0x48, 0x2A}) {
+        Instruction in = primitiveCall(0x0001, T, F);
+        in.operands[0] = call;
+        code.add(kObjectGroup, tree++, bhav({in}));
+    }
+    ts2::sim::World world;
+    auto& till = world.create(kObjectGroup, typed(0x0BADF00D));
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    const auto run = [&](std::uint16_t which, std::int16_t t0, std::int16_t t1, std::int16_t t2) {
+        till.thread = {};
+        till.thread.stackObjectId = sim.id;
+        till.thread.temps[0] = t0;
+        till.thread.temps[1] = t1;
+        till.thread.temps[2] = t2;
+        return vm.run(till, kObjectGroup, which).outcome;
+    };
+    CHECK(run(0x1000, 25, sim.id, 0) == Outcome::True && run(0x1000, 25, sim.id, -4) == Outcome::True);
+    CHECK(run(0x1000, 25, 99, 1) == Outcome::True && run(0x1001, -2, -500, till.id) == Outcome::True);
+    const auto shown = world.takeMoneyShown();
+    CHECK(shown.size() == 3 && shown[0].amount == 25 && shown[1].amount == -100 && shown[2].amount == -20500);
+    CHECK(shown[0].object == sim.id && shown[2].object == till.id && world.takeMoneyShown().empty());
+    CHECK(run(0x1002, 0, 0, 0) == Outcome::True && world.takeNewBodies() == std::set<std::int16_t>{sim.id});
+    sim.thread.stackObjectId = till.id;
+    CHECK(vm.run(sim, kObjectGroup, 0x1002).outcome == Outcome::Error);
+}
+
 void presentationOnlyGenericCallsContinue() {
     MemoryCodeSource code;
     Instruction centerView = primitiveCall(0x0001, 1, F);
@@ -4629,6 +4659,63 @@ Instruction wantSatisfy(std::uint32_t guid, std::uint8_t argOwner, std::uint16_t
     return in;
 }
 
+void wantsWithoutASimCountNoRelationship(bool needed) {
+    constexpr std::uint32_t kSimGuid = 0x51515151, kTrigger = 0x0DDD0001, kChild = 0x0DDD0002;
+    MemoryCodeSource code;
+    ts2::sim::World world;
+    world.create(kObjectGroup, typed(kSimGuid, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {27, 31};
+    hood->neighbors[27].guid = kSimGuid;
+    hood->neighbors[31].guid = 0x52525252;
+    ts2::swaf::Want held;
+    held.id = 27;
+    held.guid = 0x0DDD0009;
+    held.flags = 1;
+    hood->wants[27] = {held};
+    ts2::swaf::Want trigger;
+    trigger.id = 27;
+    trigger.guid = kTrigger;
+    trigger.type = 1;
+    trigger.argument = 31;
+    trigger.tail = {1000, 0, 0};
+    hood->wantHistories[27].time = 1000;
+    hood->wantHistories[27].records[kTrigger] = {trigger};
+    world.setNeighborhood(hood);
+    auto defs = std::make_shared<ts2::content::WantDefinitions>();
+    using ts2::content::WantArgument;
+    using ts2::content::WantOperator;
+    defs->byGuid[kTrigger] = {kTrigger, "trigger", WantArgument::Sim, WantOperator::None, 0, ""};
+    defs->byGuid[kChild] = {kChild, "talk", WantArgument::None, WantOperator::None, 750, ""};
+    defs->byGuid[kChild].influence = 40;
+    defs->byGuid[0x0DDD0009] = {0x0DDD0009, "held", WantArgument::None, WantOperator::None, 100, ""};
+    world.setWantDefinitions(defs);
+    auto trees = std::make_shared<std::vector<ts2::want_trees::Tree>>(1);
+    auto& tree = trees->front();
+    tree.id = 0x6DCE563C;
+    tree.nodes.resize(2);
+    tree.nodes[0].wantId = kTrigger;
+    tree.nodes[0].children = {1};
+    tree.nodes[1].wantId = kChild;
+    tree.nodes[1].parent = 0;
+    tree.nodes[1].visible = true;
+    auto& relationship = tree.nodes[1].ads[static_cast<std::size_t>(ts2::want_trees::AdKind::Relationship)];
+    relationship.weight = 10;
+    relationship.superZero = needed;
+    relationship.min = -100;
+    relationship.max = 100;
+    tree.nodes[1].lifetime = 2;
+    tree.nodes[1].minScore = 10;
+    tree.nodes[1].maxScore = 50;
+    world.setWantTrees(trees);
+    ts2::sim::queueWantRefill(world, 27, 3);
+    ts2::sim::finishWantRefill({world, code, vm, 1}, 27);
+    const auto& wants = world.neighborWants(27);
+    const bool offered = std::ranges::any_of(wants, [&](const auto& w) { return w.guid == kChild; });
+    CHECK(offered == !needed);
+}
+
 // The wants manager offers a Sim new wants from the want trees: a satisfied trigger want in the
 // history leads to its node's visible children. A child's want takes the first empty place with
 // its node's points, a Sim argument from the trigger, and a score between the node's least and most
@@ -5748,6 +5835,8 @@ std::vector<Test> vmInteractionTests() {
         {"lifetime wants give points once", lifetimeWantsGivePointsOnce},
         {"scripts change want histories", scriptsChangeWantHistories},
         {"want trees offer new wants", wantTreesOfferNewWants},
+        {"wants without a Sim count no relationship", [] { wantsWithoutASimCountNoRelationship(true); }},
+        {"wants without a Sim still score", [] { wantsWithoutASimCountNoRelationship(false); }},
         {"a want history names lost Sims", wantHistoryNamesLostSims},
         {"Want Satisfy with a Sim list satisfies the listed Sims", wantSatisfyWithASimListSatisfiesTheListedSims},
         {"Push Interaction queues for the Sim", pushInteractionQueuesForTheSim},
@@ -5824,6 +5913,7 @@ std::vector<Test> vmInteractionTests() {
         {"Run Tree by Name pushes onto my stack", runTreeByNamePushesOntoMyStack},
         {"motives are clamped and need a person", motivesAreClampedAndNeedAPerson},
         {"interaction runs object code in the Sim's thread", interactionRunsObjectCodeInTheSimsThread},
+        {"Generic Sims Calls show money and ask for new bodies", genericCallsShowMoneyAndNewBodies},
         {"presentation-only Generic Sims Calls continue", presentationOnlyGenericCallsContinue},
         {"a tree table override replaces the interaction table", treeTableOverrideReplacesTheTable},
         {"other Generic Sims Calls report their id", otherGenericCallsReportTheirId},

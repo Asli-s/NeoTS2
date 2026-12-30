@@ -1628,15 +1628,12 @@ int cachedNeighborSurname(lua_State* L) { return neighborNamePart(L, 1); }
 namespace {
 
 // The self neighbor, for changing its `part` ("name", "surname" or "bio"). Error 0x9B unless it has a
-// character of its own, in a character file or made this run. The types the game ships, such as a
-// Servo not yet made into a Sim, have none.
+// character of its own.
 std::int16_t neighborToRename(lua_State* L, const char* part) {
     const auto* self = selfInstance(L);
     const World* world = call(L).world;
     const auto id = static_cast<std::int16_t>(self != nullptr ? self->id : 0);
-    const SavedNeighbor* n = world != nullptr ? world->neighbor(id) : nullptr;
-    const bool own = n != nullptr && !n->forType && (world->addedNeighbors().contains(id) || (world->hasCharacterFile() && world->hasCharacterFile()(id)));
-    if (!own) {
+    if (world == nullptr || !world->hasOwnCharacter(id)) {
         scriptCheckError(L, "Cannot set %s on a non-user character!", part);
     }
     return id;

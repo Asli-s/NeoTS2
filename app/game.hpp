@@ -2611,6 +2611,8 @@ private:
     ts2::scene::Picker lotPicker_;
     app::BuyHand buyHand_;
     app::MoneyText moneyText_;
+    std::vector<app::MoneyText> movedMoney_;
+    void showMovedMoney(double seconds);
     // Build mode's wall tool (see WallTool). Each frame it finds the corner under the mouse and puts
     // its marker effect there. A left press starts a drag at that corner, and while the button is held
     // the walls planned stand on the lot with their price and size beside the mouse. Letting go builds

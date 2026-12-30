@@ -815,15 +815,12 @@ void Execution::startCutscene(double nowMs) {
 // Dialog. Byte 5 is the type, byte 7 bit 0 shows it and goes on, bits 4-6 name the temp holding a
 // notification's id (or a yes-no-cancel answer). A text notification puts a new id there and goes on
 // (see textNotification). Stop is true when it was shown (and removes it). Tutorial popups
-// and hints go on. Every type waits while a cutscene is loaded. Dialogs the world asks the player
+// and hints go on. Every type but the notifications waits while a cutscene is loaded. Dialogs the world asks the player
 // about wait for the answer. Others wait a tick and answer their first button (true), except the Game
 // Tips question when the world declines them (false). Pickers need the stack object, when there is
 // one, to have object arrays.
 std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
-    if (world().cutscene()) {
-        return std::nullopt;
-    }
     const std::uint8_t type = o[5];
     std::int16_t& id = thread_.temps[(o[7] >> 4) & 0x07];
     switch (type) {
@@ -831,6 +828,12 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     case kModifyNotification:
     case kAppendNotification: return textNotification(in, f, id);
     case kStopNotification:   return world().hideNotification(id);
+    default: break;
+    }
+    if (world().cutscene()) {
+        return std::nullopt;
+    }
+    switch (type) {
     case kHint:
     case kTutorialNext:
     case kTutorialNextModal:  return true;
@@ -2722,16 +2725,18 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
     if (spot && tileRefuses(*spot, flags, type->definition.guid())) {
         return false;
     }
-    if ((o[10] & kCreateCopyMaterials) && world().find(thread_.temps[5]) == nullptr) {
-        throw Stop{Outcome::Error, "copy-materials source in temp 5 does not exist",
-                   std::to_string(thread_.temps[5])};
-    }
     if (type->definition.isMultiTileMaster()) {
         // No slot takes a multi-tile object.
         if (container != nullptr) {
             return false;
         }
-        return createParts(*type, spot, flags);
+        if (!createParts(*type, spot, flags)) {
+            return false;
+        }
+        if (o[10] & kCreateCopyMaterials) {
+            copyMaterials(*world().findIncludingRemoved(stackObject()));  // its own scripts may have removed it
+        }
+        return true;
     }
 
     SimObject& created = world().create(type->group, type->definition, containerSlotsOf(code_, *type));
@@ -2770,8 +2775,25 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
     }
     giveValue(created);
     passToMain(created, flags);
+    if (o[10] & kCreateCopyMaterials) {
+        copyMaterials(created);
+    }
     stackObject() = created.id;
     return true;
+}
+
+// Create Object's Copy Materials (byte 10 bit 1): the new object gets the recolours of the object in my temp
+// 5.
+void Execution::copyMaterials(SimObject& created) {
+    const SimObject* from = world().find(thread_.temps[5]);
+    if (from == nullptr) {
+        throw Stop{Outcome::Error, "copy-materials source in temp 5 does not exist", std::to_string(thread_.temps[5])};
+    }
+    for (const ChosenRecolour& recolour : std::vector(from->recolours)) {
+        if (world().giveRecolour() && world().giveRecolour()(created, recolour)) {
+            created.recolours.push_back(recolour);
+        }
+    }
 }
 
 // A multi-tile master's type makes its parts, each an object of its own, lead first (see

@@ -3156,6 +3156,26 @@ public:
     }
     std::vector<std::uint32_t> takeNewPictures() { return std::exchange(newPictures_, {}); }
 
+    // Money that scripts float over objects, positive for money earned. The app takes it each frame.
+    struct MoneyShown {
+        std::int16_t object = 0;
+        std::int32_t amount = 0;
+    };
+    void showMoney(std::int16_t object, std::int32_t amount) {
+        constexpr std::size_t kMost = 64;
+        if (moneyShown_.size() < kMost) {
+            moneyShown_.push_back({object, amount});
+        }
+    }
+    std::vector<MoneyShown> takeMoneyShown() { return std::exchange(moneyShown_, {}); }
+
+    void setInterfaceHidden(bool hidden) { interfaceHidden_ = hidden; }
+    bool interfaceHidden() const { return interfaceHidden_; }
+
+    // Sims whose body is drawn again after a change of fitness. The app takes them each frame.
+    void askNewBody(std::int16_t sim) { newBodies_.insert(sim); }
+    std::set<std::int16_t> takeNewBodies() { return std::exchange(newBodies_, {}); }
+
     // The buttons scripts pressed for the player, oldest first: the ids of the top window and of the
     // button in it. A game tip opens the panel it tells of that way. The app takes one each frame, as a
     // panel has to open before a button in it can be clicked.
@@ -3276,6 +3296,9 @@ public:
     using HasCharacterFile = std::function<bool(std::int16_t neighbor)>;
     void setHasCharacterFile(HasCharacterFile f) { hasCharacterFile_ = std::move(f); }
     const HasCharacterFile& hasCharacterFile() const { return hasCharacterFile_; }
+    // Whether a neighbor has a character file or was made this run. The types the game ships, such as a Servo
+    // not yet made into a Sim, have neither.
+    bool hasOwnCharacter(std::int16_t neighbor) const;
     // Without it every neighbor has one.
     using HasFaceShape = std::function<bool(std::int16_t neighbor)>;
     void setHasFaceShape(HasFaceShape f) { hasFaceShape_ = std::move(f); }
@@ -3686,6 +3709,9 @@ private:
     std::uint32_t lastArchiveId_ = 0;
     static constexpr std::uint32_t kFirstArchiveId = 1000;
     std::map<std::int16_t, std::uint32_t> lastArchiveIds_;
+    // The highest id dropLostArchives took from an item of each owner's file, which still names it until
+    // that inventory is saved.
+    std::map<std::int16_t, std::uint32_t> lastLostArchiveIds_;
     ArchiveCounterReader archiveCounterReader_;
     SavedLotMoneyReader savedLotMoneyReader_;
     GiftRewardHooks giftRewards_;
@@ -3704,6 +3730,9 @@ private:
     std::vector<CameraCommand> cameraCommands_;
     std::vector<ButtonPress> buttonPresses_;
     std::vector<std::uint32_t> newPictures_;
+    std::vector<MoneyShown> moneyShown_;
+    std::set<std::int16_t> newBodies_;
+    bool interfaceHidden_ = false;
     CutsceneScenes cutsceneScenes_;
     std::function<WantText(const swaf::Want&)> wantTexts_;
     std::optional<Cutscene> cutscene_;

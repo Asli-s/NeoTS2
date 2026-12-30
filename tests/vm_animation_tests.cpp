@@ -12,6 +12,7 @@
 #include "sim/turn.hpp"
 #include "sim/walk_path.hpp"
 #include "sim/walk_plan.hpp"
+#include <algorithm>
 #include <limits>
 #include <map>
 #include <random>
@@ -596,11 +597,11 @@ void animateSimSpecialListUsesTheGlobalAgeLists() {
 // (with the percent played) and when it is gone. Then it is dropped.
 void overlayEventsReachTheirTree() {
     MemoryCodeSource code;
-    // temp 1 += event id, temp 2 += percent, and temp 0 counts the events.
     code.add(kObjectGroup, 0x1001, bhav({
-        expr(owner::kTemp, 1, op::kAdd, owner::kParam, 0, 1, E),
-        expr(owner::kTemp, 2, op::kAdd, owner::kParam, 2, 2, E),
-        expr(owner::kTemp, 0, op::kAdd, owner::kLiteral, 1, T, E),
+        expr(owner::kMyData, 0x21, op::kAdd, owner::kParam, 0, 1, E),
+        expr(owner::kMyData, 0x22, op::kAdd, owner::kParam, 2, 2, E),
+        expr(owner::kMyData, 0x20, op::kAdd, owner::kLiteral, 1, 3, E),
+        expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 50, T, E),
     }, 5));
     ts2::sim::World world;
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
@@ -614,27 +615,29 @@ void overlayEventsReachTheirTree() {
     sim.overlays.push_back(overlay);
     int stops = 0;
     const auto tell = [&] { ts2::sim::tellOverlayEvents(world, vm, sim.id, [&](const ts2::sim::RunResult&) { ++stops; }); };
+    sim.thread.temps[0] = 7;
     world.advanceClock(700);
     tell();
-    CHECK(sim.thread.temps[1] == 0 && sim.overlays.size() == 1);
+    CHECK(sim.data[0x21] == 0 && sim.overlays.size() == 1);
     // Between ticks, at the animation clock's time.
     ts2::sim::tellOverlayEvents(world, vm, sim.id, [&](const ts2::sim::RunResult&) { ++stops; }, 770);
-    CHECK(sim.thread.temps[1] == 9997 && sim.thread.temps[2] == 77 && sim.overlays[0].blendingOut);
-    sim.thread.temps = {};
+    CHECK(sim.data[0x21] == 9997 && sim.data[0x22] == 77 && sim.overlays[0].blendingOut);
+    std::fill_n(sim.data.begin() + 0x20, 3, std::int16_t{0});
     sim.overlays[0].blendingOut = false;
     world.advanceClock(100);
     tell();
-    CHECK(sim.thread.temps[1] == 9997 && sim.thread.temps[2] == 80 && sim.thread.temps[0] == 1 && sim.overlays[0].blendingOut);
+    CHECK(sim.data[0x21] == 9997 && sim.data[0x22] == 80 && sim.data[0x20] == 1 && sim.overlays[0].blendingOut);
     tell();
-    CHECK(sim.thread.temps[1] == 9997);
+    CHECK(sim.data[0x21] == 9997);
     world.advanceClock(200);
     tell();
-    CHECK(sim.thread.temps[1] == 9997 + 9998 + 9999 && sim.thread.temps[2] == 280 && sim.thread.temps[0] == 3 && sim.overlays.empty() && stops == 0);
+    CHECK(sim.data[0x21] == 9997 + 9998 + 9999 && sim.data[0x22] == 280 && sim.data[0x20] == 3 && sim.overlays.empty() && stops == 0);
+    CHECK(sim.thread.temps[0] == 7);
 }
 
 void eventTreesHearThePlaysLeft() {
     MemoryCodeSource code;
-    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kParam, 3, T, E)}, 5));
+    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kMyData, 0x20, op::kAssign, owner::kParam, 3, T, E)}, 5));
     code.add(kObjectGroup, 0x1002, bhav({expr(owner::kMyData, 0x20, op::kAssign, owner::kParam, 3, T, E)}, 5));
     ts2::sim::World world;
     world.setAnimationEvents([](const std::string&) -> const std::vector<ts2::sim::AnimationEvent>& {
@@ -655,7 +658,7 @@ void eventTreesHearThePlaysLeft() {
     const auto left = [&](double afterMs) {
         world.advanceClock(afterMs);
         ts2::sim::tellOverlayEvents(world, vm, sim.id, [](const ts2::sim::RunResult&) {});
-        return sim.thread.temps[0];
+        return sim.data[0x20];
     };
     CHECK(left(300) == 3);
     CHECK(left(1000) == 2);
@@ -690,10 +693,9 @@ void eventTreesHearThePlaysLeft() {
 // from a save doesn't tell again what it told before the save.
 void overlaysTellTheirClipsEvents() {
     MemoryCodeSource code;
-    // temp 1 += event id, and temp 0 counts the events.
     code.add(kObjectGroup, 0x1001, bhav({
-        expr(owner::kTemp, 1, op::kAdd, owner::kParam, 0, 1, E),
-        expr(owner::kTemp, 0, op::kAdd, owner::kLiteral, 1, T, E),
+        expr(owner::kMyData, 0x21, op::kAdd, owner::kParam, 0, 1, E),
+        expr(owner::kMyData, 0x20, op::kAdd, owner::kLiteral, 1, T, E),
     }, 5));
     ts2::sim::World world;
     world.setAnimationEvents([](const std::string& name) -> const std::vector<ts2::sim::AnimationEvent>& {
@@ -713,16 +715,16 @@ void overlaysTellTheirClipsEvents() {
     const auto tell = [&] { ts2::sim::tellOverlayEvents(world, vm, sim.id, [](const ts2::sim::RunResult&) {}); };
     world.advanceClock(100);
     tell();
-    CHECK(sim.thread.temps[0] == 0);
+    CHECK(sim.data[0x20] == 0);
     world.advanceClock(150);
     tell();
     tell();
-    CHECK(sim.thread.temps[1] == 601 && sim.thread.temps[0] == 1);
+    CHECK(sim.data[0x21] == 601 && sim.data[0x20] == 1);
     world.advanceClock(550);
     tell();
-    CHECK(sim.thread.temps[1] == 601 + 602 + 9997 && sim.thread.temps[0] == 3);
+    CHECK(sim.data[0x21] == 601 + 602 + 9997 && sim.data[0x20] == 3);
     // Played twice.
-    sim.thread.temps = {};
+    std::fill_n(sim.data.begin() + 0x20, 3, std::int16_t{0});
     sim.overlays.clear();
     overlay.startMs = world.clockMs();
     overlay.plays = 2;
@@ -730,46 +732,46 @@ void overlaysTellTheirClipsEvents() {
     sim.overlays.push_back(overlay);
     world.advanceClock(1300);
     tell();
-    CHECK(sim.thread.temps[1] == 601 + 602 + 601 && sim.thread.temps[0] == 3);
+    CHECK(sim.data[0x21] == 601 + 602 + 601 && sim.data[0x20] == 3);
     world.advanceClock(700);
     tell();
-    CHECK(sim.thread.temps[1] == 2 * (601 + 602) + 9997 + 9998 + 9999 && sim.thread.temps[0] == 7 && sim.overlays.empty());
+    CHECK(sim.data[0x21] == 2 * (601 + 602) + 9997 + 9998 + 9999 && sim.data[0x20] == 7 && sim.overlays.empty());
     // Played until stopped: no fades.
-    sim.thread.temps = {};
+    std::fill_n(sim.data.begin() + 0x20, 3, std::int16_t{0});
     overlay.startMs = world.clockMs();
     overlay.plays = -1;
     overlay.lengthMs = std::numeric_limits<float>::infinity();
     sim.overlays.push_back(overlay);
     world.advanceClock(2400);
     tell();
-    CHECK(sim.thread.temps[1] == 3 * 601 + 2 * 602 && sim.thread.temps[0] == 5 && sim.overlays.size() == 1);
+    CHECK(sim.data[0x21] == 3 * 601 + 2 * 602 && sim.data[0x20] == 5 && sim.overlays.size() == 1);
     // Restored from a save in its third play, after that play's first mark: only the marks after it.
-    sim.thread.temps = {};
+    std::fill_n(sim.data.begin() + 0x20, 3, std::int16_t{0});
     sim.overlays.clear();
     overlay.startMs = world.clockMs() - 2300;
     overlay.restoredAtMs = world.clockMs();
     sim.overlays.push_back(overlay);
     world.advanceClock(1000);
     tell();
-    CHECK(sim.thread.temps[1] == 602 + 601 && sim.thread.temps[0] == 2);
+    CHECK(sim.data[0x21] == 602 + 601 && sim.data[0x20] == 2);
     sim.overlays.clear();
     overlay.restoredAtMs.reset();
     overlay.lengthMs = 1000;
     // Restored from a save 300 ms in: its first mark was told before the save and isn't told again.
-    sim.thread.temps = {};
+    std::fill_n(sim.data.begin() + 0x20, 3, std::int16_t{0});
     overlay.plays = 1;
     overlay.startMs = world.clockMs() - 300;
     overlay.restoredAtMs = world.clockMs();
     sim.overlays.push_back(overlay);
     world.advanceClock(300);
     tell();
-    CHECK(sim.thread.temps[1] == 602 && sim.thread.temps[0] == 1);
+    CHECK(sim.data[0x21] == 602 && sim.data[0x20] == 1);
 }
 
 // Two overlays of the same clip started together each tell their own events.
 void sameOverlaysTellTheirOwnEvents() {
     MemoryCodeSource code;
-    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kTemp, 0, op::kAdd, owner::kLiteral, 1, T, E)}, 5));
+    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kMyData, 0x20, op::kAdd, owner::kLiteral, 1, T, E)}, 5));
     ts2::sim::World world;
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
     Vm vm(code, {}, &world);
@@ -782,10 +784,10 @@ void sameOverlaysTellTheirOwnEvents() {
     sim.overlays = {overlay, overlay};
     world.advanceClock(800);
     ts2::sim::tellOverlayEvents(world, vm, sim.id, [](const ts2::sim::RunResult&) {});
-    CHECK(sim.thread.temps[0] == 2 && sim.overlays.size() == 2 && sim.overlays[0].blendingOut && sim.overlays[1].blendingOut);
+    CHECK(sim.data[0x20] == 2 && sim.overlays.size() == 2 && sim.overlays[0].blendingOut && sim.overlays[1].blendingOut);
     world.advanceClock(200);
     ts2::sim::tellOverlayEvents(world, vm, sim.id, [](const ts2::sim::RunResult&) {});
-    CHECK(sim.thread.temps[0] == 6 && sim.overlays.empty());
+    CHECK(sim.data[0x20] == 6 && sim.overlays.empty());
 }
 
 // Animate Sim's event tree hears each SimAntics event of its clip once its time has played, in
@@ -1042,9 +1044,9 @@ void stoppedOverlaysTellTheirMarksAndEnd() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({stop}));
     code.add(kObjectGroup, 0x1001, bhav({
-        expr(owner::kTemp, 1, op::kAdd, owner::kParam, 0, 1, E),
-        expr(owner::kTemp, 0, op::kAdd, owner::kLiteral, 1, 2, E),
-        expr(owner::kTemp, 2, op::kAdd, owner::kParam, 4, T, E),
+        expr(owner::kMyData, 0x21, op::kAdd, owner::kParam, 0, 1, E),
+        expr(owner::kMyData, 0x20, op::kAdd, owner::kLiteral, 1, 2, E),
+        expr(owner::kMyData, 0x22, op::kAdd, owner::kParam, 4, T, E),
     }, 5));
     ts2::sim::World world;
     world.setAnimationEvents([](const std::string&) -> const std::vector<ts2::sim::AnimationEvent>& {
@@ -1068,32 +1070,32 @@ void stoppedOverlaysTellTheirMarksAndEnd() {
         sim.overlays.push_back(overlay);
     };
     const auto tell = [&] {
-        sim.thread.temps = {};
+        std::fill_n(sim.data.begin() + 0x20, 3, std::int16_t{0});
         ts2::sim::tellOverlayEvents(world, vm, sim.id, [](const ts2::sim::RunResult&) {});
     };
     const auto stopNow = [&] { return vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True; };
     start();
     world.advanceClock(900);
     tell();
-    CHECK(sim.thread.temps[1] == 601 && sim.thread.temps[2] == 0);
+    CHECK(sim.data[0x21] == 601 && sim.data[0x22] == 0);
     CHECK(stopNow());
     tell();
-    CHECK(sim.thread.temps[1] == 9997 - 1 && sim.thread.temps[2] == 2);
+    CHECK(sim.data[0x21] == 9997 - 1 && sim.data[0x22] == 2);
     world.advanceClock(300);
     tell();
-    CHECK(sim.thread.temps[0] == 3 && sim.thread.temps[2] == 3 && sim.overlays.empty());
-    CHECK(sim.thread.temps[1] == static_cast<std::int16_t>(602 + 9998 + 9999));
+    CHECK(sim.data[0x20] == 3 && sim.data[0x22] == 3 && sim.overlays.empty());
+    CHECK(sim.data[0x21] == static_cast<std::int16_t>(602 + 9998 + 9999));
     start();
     CHECK(stopNow());
     tell();
-    CHECK(sim.thread.temps[0] == 2 && sim.thread.temps[1] == 9998 && sim.overlays.empty());
+    CHECK(sim.data[0x20] == 2 && sim.data[0x21] == 9998 && sim.overlays.empty());
     start();
     world.advanceClock(500);
     tell();
     CHECK(stopNow());
     world.remove(other);
     tell();
-    CHECK(sim.thread.temps[0] == 0 && sim.overlays.size() == 1);
+    CHECK(sim.data[0x20] == 0 && sim.overlays.size() == 1);
 }
 
 // Animate Stop by name finds the clip as the start does: a teen's entry naming a clip the game

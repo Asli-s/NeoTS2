@@ -385,14 +385,19 @@ constexpr std::uint8_t kArraySwap = 11;
 constexpr std::uint8_t kArraySortDescending = 12;
 constexpr std::uint8_t kArraySortAscending = 13;
 
-// Generic Sims Calls with no effect on simulation state: camera, UI, preloading and 3D sync. 0x2A
-// builds a Sim's body again after its fitness changed, which the scene doesn't do yet. 0x1C
-// floats the money a transaction moved (temp 0 x temp 2) over the object in temp 1 (UI message 0xD6).
-// 0x48 (budget transaction trees) floats temp 0 x 10000 + temp 1 over the object in temp 2 the same
-// way. 0x3F sets how many frames the game still draws behind the loading screen.
+// Generic Sims Calls with no effect on simulation state: camera, UI, preloading and 3D sync. 0x3F sets how
+// many frames the game still draws behind the loading screen.
 constexpr std::uint8_t kNoOpGenericCalls[] = {
     0x01, 0x03, 0x18, 0x1C, 0x1E, 0x1F, 0x2A, 0x2C, 0x33, 0x3F, 0x48,
 };
+// Hides the control panel while temp 0 isn't 0.
+constexpr std::uint8_t kHideInterfaceGenericCall = 0x2C;
+// Both float money over an object. 0x1C: temp 0 times temp 2 (0 counts as 1) over the object in temp 1. 0x48:
+// temp 0 x 10000 + temp 1 over the object in temp 2.
+constexpr std::uint8_t kShowMoneyTimesGenericCall = 0x1C;
+constexpr std::uint8_t kShowMoneyGenericCall = 0x48;
+// Draws the stack object's body again after its fitness changed.
+constexpr std::uint8_t kNewBodyGenericCall = 0x2A;
 // Generic calls not done yet: a vampire's look (0x45), a werewolf's look (0x4D), 0x0C and 0x4B.
 constexpr std::uint8_t kMissingGenericCalls[] = {0x0C, 0x45, 0x4B, 0x4D};
 // Generic call 0x1D waits for the character of the neighbor in temp 0 to load (see loadCharacter).
@@ -1141,6 +1146,7 @@ public:
     std::int16_t createOutOfWorld(std::uint32_t guid);
     void stampBirth(SimObject& created) const;
     void passToMain(SimObject& created, std::uint8_t flags);
+    void copyMaterials(SimObject& created);
     bool leavesWithContainer(const SimObject& object) const;
     void cleanUpAroundSim(SimObject& sim);
     void takeAway(SimObject& object, bool cleanUpAll);

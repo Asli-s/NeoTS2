@@ -93,6 +93,30 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
         world().markFootprintChanged(stackObject());
         return true;
     }
+    if (call == kShowMoneyGenericCall || call == kShowMoneyTimesGenericCall) {
+        const auto& t = thread_.temps;
+        const bool times = call == kShowMoneyTimesGenericCall;
+        const std::int16_t over = times ? t[1] : t[2];
+        if (world().find(over) != nullptr) {
+            world().showMoney(over, times ? t[0] * (t[2] == 0 ? 1 : t[2]) : t[0] * 10000 + t[1]);
+        }
+        return true;
+    }
+    if (call == kHideInterfaceGenericCall) {
+        world().setInterfaceHidden(thread_.temps[0] != 0);
+        return true;
+    }
+    if (call == kNewBodyGenericCall) {
+        const SimObject* sim = world().find(stackObject());
+        if (sim == nullptr) {
+            throw Stop{Outcome::Error, "stack object does not exist", std::to_string(stackObject())};
+        }
+        if (!sim->isPerson()) {
+            throw Stop{Outcome::Error, "the stack object is not a person", std::to_string(stackObject())};
+        }
+        world().askNewBody(sim->id);
+        return true;
+    }
     if (call == kShowLotGenericCall) {
         world().askToShowLot();
         return true;
@@ -1237,7 +1261,7 @@ void Execution::giveGenes(SavedNeighbor& made, std::int16_t species, std::int16_
     if (a && b && pet) {
         made.genes = petChildGenome(*a, *b, static_cast<std::uint32_t>(species), *catalog, random, std::move(made.genes));
     } else if (a && b) {
-        const bool faces = world().hasFaceShape(parentA) && world().hasFaceShape(parentB);
+        const auto faces = world().hasFaceShape(parentA) && world().hasFaceShape(parentB) ? FaceDraw::Birth : FaceDraw::None;
         made.genes = childGenome(*a, *b, *catalog, random, &made.facePicks, std::move(made.genes), faces);
     }
     made.faceBlendLimits = world().faceBlendLimits;

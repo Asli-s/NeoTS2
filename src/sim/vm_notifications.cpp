@@ -147,16 +147,20 @@ static std::optional<std::string> scriptProperty(const LuaRuntime* scripts, cons
     return std::nullopt;
 }
 
-// An object's name: its type's catalog name, for a Sim the first name given while playing when it
-// has one. A newborn's name is only given at birth, as its character file is made.
+// An object's catalog name (the whole object's for one tile of it), or for a Sim the first name given while
+// playing, which a newborn has only there.
 std::string Execution::objectName(const SimObject& object) {
     if (object.isPerson()) {
         if (auto given = world().neighborFirstName(world().neighborIdOf(object))) {
             return *given;
         }
     }
-    auto own = ownName(object);
-    return own.empty() ? catalogName(object.definition.guid()) : own;
+    if (auto own = ownName(object); !own.empty()) {
+        return own;
+    }
+    const ObjectType* type = code_.objectType(object.definition.guid());
+    const ObjectType* master = type != nullptr ? code_.multiTileMaster(*type) : nullptr;
+    return catalogName(master != nullptr ? master->definition.guid() : object.definition.guid());
 }
 
 std::optional<std::array<std::string, 2>> neighborNames(const World& world, CodeSource& code, std::int16_t id) {

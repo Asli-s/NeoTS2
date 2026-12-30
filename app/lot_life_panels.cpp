@@ -991,17 +991,22 @@ std::vector<LotLife::Memory> LotLife::memories(std::int16_t sim) {
         m.good = token.properties[0] < 4 || token.properties[0] > 6;
         m.pictureGroup = type->group;
         const auto* subject = m.subject ? code.objectType(m.subject) : nullptr;
+        std::string subjectName = subject ? catalog(*subject, 0, false) : "";
         bool female = false;
         if (subject != nullptr && subject->definition.field(ts2::objd::field::kType) == ts2::sim::kPersonType) {
             m.subjectNeighbor = world.neighborIdWithGuid(m.subject);
             female = m.subjectNeighbor != 0 && world.neighborPersonValue(m.subjectNeighbor, ts2::sim::kGenderPersonData) == 1;
-            m.subjectFullName = ts2::content::fullName(catalog(*subject, 0, false), catalog(*subject, 2, false));
+            std::string last = catalog(*subject, 2, false);
+            if (auto now = neighborName(m.subjectNeighbor)) {
+                subjectName = std::move(now->first);
+                last = std::move(now->last);
+            }
+            m.subjectFullName = ts2::content::fullName(subjectName, last);
         } else if (subject != nullptr) {
             // Some shipped Sims' objects aren't of the person type, as a stray Nervous Subject's in
             // Strangetown isn't. When a neighbor has that GUID, its portrait still shows.
             m.subjectNeighbor = world.neighborIdWithGuid(m.subject);
         }
-        const std::string subjectName = subject ? catalog(*subject, 0, false) : "";
         m.name = filled(type->group, catalog(*type, 0, female), subjectName);
         m.description = filled(type->group, catalog(*type, 1, female), subjectName);
         out.push_back(std::move(m));

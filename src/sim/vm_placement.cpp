@@ -218,7 +218,7 @@ std::pair<std::int32_t, std::int32_t> oneTileToward(std::int32_t x, std::int32_t
 // field (routingInt) is 0 or more puts me into that container slot of the stack object instead of at
 // the slot's spot. Going into a container slot is tested by the container-slot test in place of the
 // placement test. False when a check refuses, my object data 0x34 saying why (2 not the same room, 4
-// off the lot as a car at the lot's edge, 10 too close to a wall (see snapRefusal), 14 something in
+// off the lot as a car at the lot's edge, 10 a wall in the way or too close (see snapRefusal), 14 something in
 // the way, 1 a Sim in the way was asked to move, a container-slot code plus 2). Moving takes me out
 // of my container (data 2).
 bool Execution::snap(const bhav::Instruction& in, Frame& f) {
@@ -303,12 +303,12 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
     }
     const SnapRefusal refusal = snapRefusal(world(), fromSpot ? *fromSpot : self, *target);
     // A placement code is told as the code plus 2, a different room as 2 itself.
-    constexpr std::int16_t kOffLotResult = 2 + 2, kNearWallResult = 8 + 2;
+    constexpr std::int16_t kOffLotResult = 2 + 2, kWallResult = 8 + 2;
     if (refusal == SnapRefusal::OffLot) {
         self.data[kPrimitiveResultField] = kOffLotResult;
     }
-    if (refusal == SnapRefusal::NearWall) {
-        self.data[kPrimitiveResultField] = kNearWallResult;
+    if (refusal == SnapRefusal::NearWall || refusal == SnapRefusal::WallInTheWay) {
+        self.data[kPrimitiveResultField] = kWallResult;
     }
     if (refusal == SnapRefusal::NotSameRoom) {
         self.data[kPrimitiveResultField] = 2;

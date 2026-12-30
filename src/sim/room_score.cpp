@@ -180,8 +180,11 @@ RoomScores::RoomScores(const content::Lot& lot, const RoomMap& rooms, const cont
     }
     const auto add = [&](const wallgraph::Point& from, const wallgraph::Point& to, std::uint16_t pattern,
                          const std::map<std::uint16_t, content::CoveringWorth>& known) {
+        // A side counts in the cell a little off the wall, so a wall on a cell's edge has a side in each.
+        constexpr float kOffWall = 0.05f;
         const auto worth = known.find(pattern);
-        const auto key = keyAt(roomOnSideOfWall(rooms, from, to), (from.y + to.y) / 2, (from.x + to.x) / 2, tunings_.cellTiles);
+        const float x = (from.x + to.x) / 2 + (to.y - from.y) * kOffWall, y = (from.y + to.y) / 2 - (to.x - from.x) * kOffWall;
+        const auto key = keyAt(roomOnSideOfWall(rooms, from, to), y, x, tunings_.cellTiles);
         if (key < 0 || worth == known.end()) {
             return;
         }

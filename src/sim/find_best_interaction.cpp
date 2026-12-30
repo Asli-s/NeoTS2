@@ -446,8 +446,9 @@ private:
             k = static_cast<std::size_t>((static_cast<std::uint64_t>(static_cast<std::uint32_t>(s_.rng())) * n) >> 32);
         }
         std::size_t valid = 0;
+        std::optional<std::size_t> last;
         for (std::size_t i = 0; i < candidates_.size(); ++i) {
-            if (!firstPass && checks_ > s_.tunings.maxChecks) {
+            if (!firstPass && last && checks_ > s_.tunings.maxChecks) {
                 break;
             }
             Candidate& c = candidates_[i];
@@ -464,12 +465,13 @@ private:
                     continue;
                 }
             }
+            last = i;
             if (valid == k) {
-                return i;
+                break;
             }
             ++valid;
         }
-        return std::nullopt;
+        return last;
     }
 
     const InteractionSearch& s_;

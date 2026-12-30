@@ -709,8 +709,13 @@ void Execution::tellKilled(std::int16_t objectId, const PlayingOverlay& overlay,
     const double played = overlay.lengthMs > 0 ? 100.0 * (now - overlay.startMs) / overlay.lengthMs : 100.0;
     const std::array<std::int16_t, 5> args{kKilledEvent, overlay.stackObject, static_cast<std::int16_t>(std::clamp(played, 0.0, 100.0)),
                                            playsLeft(world(), overlay, now), 1};
+    auto& temps = object == me_ ? thread_.temps : object->thread.temps;
+    const auto before = temps;
     const RunResult r = object == me_ ? runOnMe(overlay.codeOwner, overlay.eventTree, overlay.stackObject, args)
                                       : runOnObject(*object, overlay.codeOwner, overlay.eventTree, overlay.stackObject, args);
+    if (world().find(objectId) == object) {
+        temps = before;
+    }
     if (r.outcome == Outcome::Unsupported) {
         throw Stop{r.outcome, r.reason, r.detail};
     }

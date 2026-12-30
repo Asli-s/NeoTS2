@@ -826,6 +826,11 @@ std::int16_t World::familyFriends(std::uint32_t family) const {
     });
 }
 
+bool World::hasOwnCharacter(std::int16_t id) const {
+    const SavedNeighbor* n = neighbor(id);
+    return n != nullptr && !n->forType && (addedNeighbors_.contains(id) || (hasCharacterFile_ && hasCharacterFile_(id)));
+}
+
 std::int16_t World::mutualFriends(std::int16_t id) const {
     constexpr std::size_t kFamilyPersonData = 0x3D, kFlagsPersonData = 0x44;
     const auto* ids = neighbors();
@@ -838,7 +843,7 @@ std::int16_t World::mutualFriends(std::int16_t id) const {
         if (other == id || data == nullptr || data->size() <= kFlagsPersonData) {
             continue;
         }
-        if ((*data)[kFamilyPersonData] == 0 || ((*data)[kFlagsPersonData] & 1) != 0) {
+        if ((*data)[kFamilyPersonData] == 0 || ((*data)[kFlagsPersonData] & 1) != 0 || (hasCharacterFile_ && !hasOwnCharacter(other))) {
             continue;
         }
         if (neighborsAreFriends(other, id)) {

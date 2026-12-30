@@ -3796,6 +3796,9 @@ std::vector<RelationshipsPanel::Person> LotUi::panelRelationships(LotLife& life,
     };
     std::vector<RelationshipsPanel::Person> out;
     for (const auto& r : life.relationships(sim)) {
+        if (!life.simulation().world().hasOwnCharacter(r.neighbor)) {
+            continue;
+        }
         RelationshipsPanel::Person p;
         p.neighbor = r.neighbor;
         p.daily = r.daily;

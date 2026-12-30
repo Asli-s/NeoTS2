@@ -669,10 +669,9 @@ std::optional<std::array<float, 3>> LotLife::lookPoint(const ts2::sim::LookTarge
     return place ? std::optional(std::array<float, 3>{place->m[3], place->m[7], place->m[11]}) : std::nullopt;
 }
 
-std::optional<bool> LotLife::lookReaches(const ts2::sim::SimObject& sim, const ts2::sim::LookTarget& target, const ts2::scene::Scene& scene) {
-    const auto actor = std::find_if(scene.actors.begin(), scene.actors.end(),
-                                    [&](const ts2::scene::Actor& a) { return a.object == static_cast<std::uint32_t>(sim.id); });
-    if (actor == scene.actors.end() || !actor->rig || pose_ == nullptr || !rays_) {
+std::optional<LotLife::PosedSim> LotLife::posedSim(std::int16_t sim, const ts2::scene::Scene& scene) const {
+    const auto actor = std::find_if(scene.actors.begin(), scene.actors.end(), [&](const auto& a) { return a.object == static_cast<std::uint32_t>(sim); });
+    if (pose_ == nullptr || actor == scene.actors.end() || !actor->rig) {
         return std::nullopt;
     }
     const auto index = static_cast<std::size_t>(actor - scene.actors.begin());
@@ -680,7 +679,16 @@ std::optional<bool> LotLife::lookReaches(const ts2::sim::SimObject& sim, const t
     if (posed == pose_->nodes.end() || posed->second.size() != actor->rig->nodes.size()) {
         return std::nullopt;
     }
-    const auto head = ts2::scene::headPlace(*actor->rig, ts2::scene::headChain(*actor->rig), posed->second);
+    return PosedSim{&*actor, &posed->second};
+}
+
+std::optional<bool> LotLife::lookReaches(const ts2::sim::SimObject& sim, const ts2::sim::LookTarget& target, const ts2::scene::Scene& scene) {
+    const auto posed = posedSim(sim.id, scene);
+    if (!posed || !rays_) {
+        return std::nullopt;
+    }
+    const auto* actor = posed->actor;
+    const auto head = ts2::scene::headPlace(*actor->rig, ts2::scene::headChain(*actor->rig), *posed->nodes);
     const auto at = head ? lookPoint(target, lookAim(target, scene), drawnMs()) : std::nullopt;
     if (!at) {
         return std::nullopt;
@@ -930,6 +938,10 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
     wearFaceOverrides(scene);
     wearSkinChanges(scene);
     wearChangedOutfits(scene);
+    remakeForDetail(scene);
+    for (const std::int16_t sim : sim_->world().takeNewBodies()) {
+        shapeDrawnSim(sim, scene);
+    }
     // Objects the simulation moved go to their new places first: a Sim riding in one (a carpool
     // passenger) is placed by its slot, as the car stands now.
     dressForSeason(scene);

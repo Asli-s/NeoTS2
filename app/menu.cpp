@@ -1386,6 +1386,8 @@ void Game::followLotMode() {
 void Game::showLotPanels(std::uint64_t now) {
     lotUi_.setHistory(buyHand_.canUndo(), buyHand_.canRedo());
     moneyText_.update(screen_, static_cast<double>(now - lastFrame_) / 1e9);
+    showMovedMoney(static_cast<double>(now - lastFrame_) / 1e9);
+    lotUi_.hideForScripts(lotLife_->simulation().world().interfaceHidden());
     lotUi_.showLife(*lotLife_);
     lotAction(lotUi_.takeRewardsSwitched());
     if (const auto asked = lotUi_.pictureToDraw()) {

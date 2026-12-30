@@ -185,12 +185,6 @@ std::array<std::int16_t, 9> doorWayParams(const World& world, const StairPortal:
             static_cast<std::int16_t>(from.slot), static_cast<std::int16_t>(to.slot), kPlanning};
 }
 
-bool inVacationPlace(std::span<const std::int16_t> globals) {
-    constexpr std::size_t kNeighborhoodType = 0x36;
-    constexpr std::int16_t kFirstVacationType = 5, kLastVacationType = 7;
-    return globals.size() > kNeighborhoodType && globals[kNeighborhoodType] >= kFirstVacationType && globals[kNeighborhoodType] <= kLastVacationType;
-}
-
 std::vector<WallPiece> stageSides(const content::Lot& lot) {
     constexpr std::uint32_t kStageSide = 301;
     std::vector<WallPiece> sides;
@@ -411,6 +405,9 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     }
     recolours_ = recolours.get();
     applyChosenRecolours(saved, code_, world_, recolours_);
+    world_.setGiveRecolour([this](SimObject& object, const ChosenRecolour& r) {
+        return applyRecolour(code_, object, recolours_, r.model, r.subset, r.material);
+    });
     world_.nextAfter(0, [&](const SimObject& o) {
         savedGuids_.emplace(static_cast<std::uint32_t>(o.id), o.definition.guid());
         return false;

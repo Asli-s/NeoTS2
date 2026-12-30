@@ -967,6 +967,13 @@ void babyGenesFollowTheGameRules() {
         noseFromB += ts2::sim::childGenome(a, b, catalog, random).at(5).dominant.find("nose") != std::string::npos ? 1 : 0;
     }
     CHECK(noseFromB > kRuns * 62 / 100 && noseFromB < kRuns * 72 / 100);
+    noseFromB = 0;
+    for (std::uint32_t seed = 0; seed < kRuns; ++seed) {
+        ts2::sim::SimRandom random(seed);
+        const Genome child = ts2::sim::childGenome(a, b, catalog, random, nullptr, {}, ts2::sim::FaceDraw::CreateSim);
+        noseFromB += child.at(5).dominant.find("nose") != std::string::npos ? 1 : 0;
+    }
+    CHECK(noseFromB > kRuns * 45 / 100 && noseFromB < kRuns * 55 / 100);
     a[5] = b[5];
     ts2::sim::SimRandom once(7);
     CHECK(ts2::sim::childGenome(a, b, catalog, once).at(5).dominant == allRegions);
@@ -996,7 +1003,7 @@ void babyGenesDrawInTheGamesOrder() {
     const auto child = ts2::sim::childGenome(a, b, testGeneticsCatalog(), random);
     CHECK(child.at(7) == gene && random.state() == expected.state());
     ts2::sim::SimRandom faceless(1234);
-    const auto plain = ts2::sim::childGenome(a, b, testGeneticsCatalog(), faceless, nullptr, {{5, {"own,", ""}}}, false);
+    const auto plain = ts2::sim::childGenome(a, b, testGeneticsCatalog(), faceless, nullptr, {{5, {"own,", ""}}}, ts2::sim::FaceDraw::None);
     for (int region = 0; region < 6; ++region) {
         faceless();
     }
@@ -1227,6 +1234,22 @@ void theGameSpeedWaitsForTheCutscene() {
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping && vm.globals[ts2::sim::global::kSpeed] == 3);
     w.world.cutscene().reset();
     CHECK(vm.resume(*w.controller).outcome == Outcome::True && vm.globals[ts2::sim::global::kSpeed] == 2);
+}
+
+void notificationsDontWaitForTheCutscene() {
+    Instruction stop = primitiveCall(0x0024, T, F);
+    stop.operands[5] = 9;
+    Instruction hint = stop;
+    hint.operands[5] = 0x16;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({stop}));
+    code.add(kObjectGroup, 0x1001, bhav({hint}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    w.world.cutscene().emplace();
+    CHECK(vm.run(*w.controller, 0x1000).outcome != Outcome::Sleeping);
+    CHECK(vm.run(*w.controller, 0x1001).outcome == Outcome::Sleeping);
+    w.world.cutscene().reset();
 }
 
 void addToFamilyLeavesTheOldFamily() {
@@ -2524,6 +2547,33 @@ void createObjectMakesAMultiTileObjectsParts() {
     }
 }
 
+void aMadeLeadMayRemoveItselfBeforeItsMaterials() {
+    constexpr std::uint32_t kMasterGuid = 0x0A000021, kLeadGuid = 0x0A000022, kLeadGroup = 0x7F000221;
+    MemoryCodeSource code;
+    auto master = typed(kMasterGuid);
+    master.fields[ts2::objd::field::kMultiTileMasterId] = 9;
+    master.fields[ts2::objd::field::kMultiTileSubIndex] = 0xFFFF;
+    auto part = typed(kLeadGuid);
+    part.fields[ts2::objd::field::kMultiTileMasterId] = 9;
+    part.fields[0x3F] = 1;
+    code.addObjectType(kLampGroup, master);
+    code.addObjectType(kLeadGroup, part);
+    code.setMultiTileParts(kMasterGuid, {kLeadGuid});
+    std::vector<ts2::objf::Function> functions(2);
+    functions[1].action = 0x1000;
+    code.addFunctions(kLeadGroup, functions);
+    code.add(kLeadGroup, 0x1000, bhav({removeObject(0, 0x00, T, F)}));
+    Instruction copy = createObject(kMasterGuid, 0x06, 0x00, T, F);
+    copy.operands[10] = 0x02;
+    code.add(kObjectGroup, 0x1000, bhav({copy}));
+    ts2::sim::World world;
+    auto& maker = world.create(kObjectGroup, typed(0x0BADF00D));
+    maker.thread.temps[5] = maker.id;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(maker, 0x1000).outcome == Outcome::True);
+    CHECK(maker.thread.stackObjectId == maker.id + 1 && world.find(maker.thread.stackObjectId) == nullptr);
+}
+
 // A multi-tile object made on the lot is put there by its lead, its parts around it. A spot that
 // fails the placement test deletes every part, and the primitive is false.
 void createObjectPlacesAMultiTileObject() {
@@ -3291,6 +3341,26 @@ void createObjectGoesInMyHand() {
     sim.x = 4 << 16 | 0x8000;
     sim.slots.clear();
     CHECK(vm.run(sim, 0x1000).outcome == Outcome::False);
+}
+
+void createObjectCopiesMaterials() {
+    MemoryCodeSource code;
+    code.addObjectType(kLampGroup, typed(kLampGuid));
+    ts2::sim::World world;
+    auto& maker = world.create(kObjectGroup, typed(0x0BADF00D));
+    auto& source = world.create(kLampGroup, typed(kLampGuid));
+    source.recolours = {{"lamp", "shade", "red"}, {"lamp", "foot", "gone"}};
+    world.setGiveRecolour([](ts2::sim::SimObject&, const ts2::sim::ChosenRecolour& r) { return r.material != "gone"; });
+    Instruction copy = createObject(kLampGuid, 0x06, 0, T, F);
+    copy.operands[10] = 0x02;
+    code.add(kObjectGroup, 0x1000, bhav({copy}));
+    Vm vm(code, {}, &world);
+    maker.thread.temps[5] = source.id;
+    CHECK(vm.run(maker, 0x1000).outcome == Outcome::True);
+    const auto* made = world.find(maker.thread.stackObjectId);
+    CHECK(made != nullptr && made->recolours.size() == 1 && made->recolours[0].material == "red");
+    maker.thread.temps[5] = 99;
+    CHECK(vm.run(maker, 0x1000).outcome == Outcome::Error);
 }
 
 // Placement 5 "underneath me" puts the new object at my exact place and level, in no slot.
@@ -5510,6 +5580,30 @@ void tokensTakeTheirNumbersAndColons() {
     CHECK(shown(3) == "$PrivateString:0:0");
     CHECK(shown(4) == "$FullNameLocal:99");
     CHECK(shown(5) == "$Local::");
+}
+
+void aTileGoesByTheWholeObjectsName() {
+    constexpr std::uint32_t kTile = 0x7100, kBag = 0x7101;
+    MemoryCodeSource code;
+    const auto named = [](std::uint32_t guid, std::uint16_t set) {
+        auto d = typed(guid);
+        d.fields[ts2::objd::field::kCatalogStringsId] = set;
+        return d;
+    };
+    code.addObjectType(kObjectGroup, named(kTile, 1));
+    code.addObjectType(kObjectGroup, named(kBag, 2));
+    code.addCatalogStrings(kObjectGroup, 2, {"Punching Bag"});
+    code.setMultiTileMaster(kTile, kBag);
+    code.addStrings(kObjectGroup, 0x12D, {"From the $NameLocal:0"});
+    SmallWorld w;
+    const auto& tile = w.world.create(kObjectGroup, named(kTile, 1));
+    Vm vm(code, {}, &w.world);
+    Instruction in = dialog(0x08, 0x30);
+    in.operands[9] = 3;
+    in.operands[13] = 1;
+    code.add(kObjectGroup, 0x1000, bhav({expr(owner::kLocal, 0, op::kAssign, owner::kLiteral, static_cast<std::uint16_t>(tile.id), 1, E), in}, 0, 2));
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+    CHECK(!w.world.notifications().empty() && w.world.notifications().back().text == "From the Punching Bag");
 }
 
 void textsNameWantsAndFears() {
@@ -8422,6 +8516,35 @@ void aSimBeingDeletedIsNoNeighborsSim() {
     CHECK(leaving.neighborData(7, 0) == 0);
 }
 
+void friendsWithoutACharacterFileDontCount() {
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {7, 8, 9};
+    for (const std::int16_t id : hood->neighborIds) {
+        hood->neighbors[id].guid = 0x500u + static_cast<std::uint32_t>(id);
+        hood->neighbors[id].personData.assign(0x50, 0);
+        hood->neighbors[id].personData[0x3D] = id;
+    }
+    hood->familyMembers[7] = {0x507};
+    for (const std::int16_t other : {std::int16_t{8}, std::int16_t{9}}) {
+        hood->relationships[{std::int16_t{7}, other}] = {50, 0x10};
+        hood->relationships[{other, std::int16_t{7}}] = {50, 0x10};
+    }
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    CHECK(world.mutualFriends(7) == 2);
+    world.setHasCharacterFile([](std::int16_t neighbor) { return neighbor != 9; });
+    CHECK(world.mutualFriends(7) == 1 && world.familyFriends(7) == 2);
+    ts2::sim::SavedNeighbor born = hood->neighbors[9];
+    born.guid = 0x600;
+    const auto id = world.addNeighbor(std::move(born));
+    CHECK(id && world.hasOwnCharacter(*id) && !world.hasOwnCharacter(9) && world.hasOwnCharacter(8));
+    if (id) {
+        world.neighborRelationship(7, *id) = {50, 0x10};
+        world.neighborRelationship(*id, 7) = {50, 0x10};
+    }
+    CHECK(world.mutualFriends(7) == 2);
+}
+
 void fencePostObjectsStandOnNoTile() {
     MemoryCodeSource code;
     Instruction next = call(0x001F, T, F);
@@ -8745,6 +8868,11 @@ void hiddenFlagsHideTheModel() {
     for (const auto& [flags, hidden] : {std::pair{0, false}, {0x01, false}, {0x02, false}, {0x04, true}, {0x20, true}, {-1, true}}) {
         object.data[0x22] = static_cast<std::int16_t>(flags);
         CHECK(ts2::sim::effectsHidden(object) == hidden);
+    }
+    for (const auto& [other, alpha, faded] : {std::tuple{255, 255, false}, {0, 255, true}, {255, 0, true}, {-1, -1, false}}) {
+        object.data[0x39] = static_cast<std::int16_t>(other);
+        object.data[0x48] = static_cast<std::int16_t>(alpha);
+        CHECK(ts2::sim::fadedOut(object) == faded);
     }
 }
 
@@ -9431,6 +9559,7 @@ std::vector<Test> vmObjectTests() {
         {"Find Location For centres a Sim on its tile", findLocationForCentresASimOnItsTile},
         {"Find Location For skips diagonal walls and locked tiles", findLocationForSkipsDiagonalWallsAndLockedTiles},
         {"the game speed waits for the cutscene", theGameSpeedWaitsForTheCutscene},
+        {"notifications don't wait for the cutscene", notificationsDontWaitForTheCutscene},
         {"a Sim reset moves a seated Sim out of its slot", aSimResetMovesASeatedSimOutOfItsSlot},
         {"a Sim reset brings a Sim back to the lot's middle", aSimResetBringsASimBackToTheLotsMiddle},
         {"a Sim reset forgets its interaction object", aSimResetForgetsItsInteractionObject},
@@ -9443,6 +9572,7 @@ std::vector<Test> vmObjectTests() {
         {"Find Location For passes over a removed object", findLocationForPassesOverARemovedObject},
         {"objects on fence posts stand on no tile", fencePostObjectsStandOnNoTile},
         {"a Sim being deleted is no neighbor's Sim", aSimBeingDeletedIsNoNeighborsSim},
+        {"friends without a character file don't count", friendsWithoutACharacterFileDontCount},
         {"scripts press the player's buttons", scriptsPressButtons},
         {"beach finds go to the household", beachFindsGoToTheHousehold},
         {"Find Location For on level ground clears a placement bit", findLocationForOnLevelGroundClearsAPlacementBit},
@@ -9486,6 +9616,7 @@ std::vector<Test> vmObjectTests() {
         {"Create Object can take its GUID from temps", createObjectCanTakeItsGuidFromTemps},
         {"a made object counts its semi-global attributes", aMadeObjectCountsItsSemiGlobalAttributes},
         {"Create Object makes a multi-tile object's parts", createObjectMakesAMultiTileObjectsParts},
+        {"a made lead may remove itself before its materials", aMadeLeadMayRemoveItselfBeforeItsMaterials},
         {"Create Object places a multi-tile object", createObjectPlacesAMultiTileObject},
         {"a moved multi-tile part takes the others with it", movedPartsFollow},
         {"leaving the lot takes every part of an object", leavingTheLotTakesEveryPart},
@@ -9498,6 +9629,7 @@ std::vector<Test> vmObjectTests() {
         {"snapped cars take their passengers", snappedCarsTakeTheirPassengers},
         {"Create Object can go below the object in a local", createObjectCanGoBelowTheObjectInALocal},
         {"Create Object goes in my hand", createObjectGoesInMyHand},
+        {"Create Object copies materials", createObjectCopiesMaterials},
         {"Create Object goes in another object's slot", createObjectGoesInAnotherObjectsSlot},
         {"Create Object goes underneath me", createObjectGoesUnderneathMe},
         {"Create Object with an unknown placement goes in the corner", createObjectWithAnUnknownPlacementGoesInTheCorner},
@@ -9619,6 +9751,7 @@ std::vector<Test> vmObjectTests() {
         {"trips lead to other neighborhoods", tripsLeadToOtherNeighborhoods},
         {"trips on vacation stay there", tripsOnVacationStayThere},
         {"tokens take their numbers and colons", tokensTakeTheirNumbersAndColons},
+        {"a tile goes by the whole object's name", aTileGoesByTheWholeObjectsName},
         {"the hand goes to an object's grip", theHandGoesToAnObjectsGrip},
         {"households end their visit as they leave", householdsEndTheirVisitAsTheyLeave},
         {"households are at the lot they visit", householdsAreAtTheLotTheyVisit},
