@@ -217,8 +217,7 @@ LotLife::NewParts LotLife::addPartsOfAge(std::int16_t neighbor, std::uint32_t ag
             changed.bytes = std::move(*grown);
             added = NewParts::Copied;
         } else {
-            // The hair colour the game gives the brows of an elder made younger is not known yet.
-            auto face = number("age") != kElder ? wornFace(neighbor, old) : std::nullopt;
+            auto face = wornFace(neighbor, old);
             const bool reshaped = face && face->shape;
             if (face && !reshaped) {
                 if (auto shape = savedFaceShape(neighbor, ts2::scene::SavedShape::Worn)) {

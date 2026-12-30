@@ -1553,6 +1553,22 @@ void outfitsWearTheirVersionOfAPickedHair() {
     CHECK(isStockHairTone(brown) && !isStockHairTone(custom) && !isStockHairTone("00000006-0000-0000-0000-000000000000"));
 }
 
+void savedFacesTakeAHairToneTheirAgeHas() {
+    using namespace ts2::scene;
+    const std::string black = "00000001-0000-0000-0000-000000000000", blond = "00000003-0000-0000-0000-000000000000",
+                      grey = "00000005-0000-0000-0000-000000000000", dyed = "00000006-0000-0000-0000-000000000000";
+    const auto tone = [](std::uint32_t instance, const std::string& family, const std::string& age, const std::string& flags) {
+        const std::map<std::string, std::string> p{{"family", family}, {"age", age}, {"gender", "3"}, {"species", "1"}, {"flags", flags}};
+        return catalogPart({0x8C1580B5, 1, instance, 0}, p);
+    };
+    const std::vector<CatalogPart> tones{tone(1, dyed, "47", "1"), tone(2, blond, "47", "0"), tone(3, black, "47", "0"), tone(4, grey, "16", "0")};
+    CHECK(savedFaceHairTone(tones, black, blond, kAdultAge, 1) == black);
+    CHECK(savedFaceHairTone(tones, grey, black, kAdultAge, 1) == black);
+    CHECK(savedFaceHairTone(tones, grey, grey, kAdultAge, 1) == blond && savedFaceHairTone(tones, dyed, dyed, kTeenAge, 2) == blond);
+    CHECK(savedFaceHairTone(tones, black, black, kElderAge, 1) == grey);
+    CHECK(savedFaceHairTone({}, dyed, dyed, kAdultAge, 1) == dyed);
+}
+
 void downloadedHairColoursColourTheFaceByTheirProxy() {
     using namespace ts2::scene;
     const std::string black = "00000001-0000-0000-0000-000000000000", blond = "00000003-0000-0000-0000-000000000000",
@@ -4708,6 +4724,7 @@ std::vector<Test> assetTests() {
         {"catalog queries match as the game's", catalogQueriesMatchAsTheGames},
         {"outfits wear their version of a picked hair", outfitsWearTheirVersionOfAPickedHair},
         {"downloaded hair colours colour the face by their proxy", downloadedHairColoursColourTheFaceByTheirProxy},
+        {"saved faces take a hair tone their age has", savedFacesTakeAHairToneTheirAgeHas},
         {"overlays suit the skin tone", overlaysSuitTheSkinTone},
         {"old everyday hairs and faces fit outerwear", oldEverydayHairsAndFacesFitOuterwear},
         {"first version parts know no young adults", firstVersionPartsKnowNoYoungAdults},

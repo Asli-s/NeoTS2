@@ -487,6 +487,28 @@ std::string facialHairTone(const std::vector<CatalogPart>& hairTones, const std:
     return age == kElder ? "00000005-0000-0000-0000-000000000000" : hairToneProxy(hairTones, tone);
 }
 
+std::string savedFaceHairTone(const std::vector<CatalogPart>& hairTones, const std::string& tone, const std::string& own, std::uint32_t age,
+                              std::uint32_t gender) {
+    constexpr std::uint32_t kElder = 0x10, kHuman = 1, kHidden = 1;
+    if (age == kElder) {
+        return "00000005-0000-0000-0000-000000000000";
+    }
+    const CatalogPart* first = nullptr;
+    bool ownListed = false;
+    const std::string wantedFamily = catalogGuid(tone), ownFamily = catalogGuid(own);
+    for (const CatalogPart& t : hairTones) {
+        if (!(t.age & age) || !(t.gender & gender) || (t.species != 0 && !(t.species & kHuman)) || t.flags == kHidden) {
+            continue;
+        }
+        if (t.family == wantedFamily) {
+            return tone;
+        }
+        ownListed = ownListed || t.family == ownFamily;
+        first = first != nullptr ? first : &t;
+    }
+    return ownListed || first == nullptr ? own : dashedGuid(first->family);
+}
+
 bool isDyedHair(const std::string& hairTone) {
     return catalogGuid(hairTone) == "00000006000000000000000000000000";
 }

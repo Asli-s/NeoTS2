@@ -136,6 +136,11 @@ std::string adultHairTone(const std::vector<CatalogPart>& hairTones, const std::
 
 std::string facialHairTone(const std::vector<CatalogPart>& hairTones, const std::string& tone, std::uint32_t age);
 
+// Always grey for an elder. A hidden tone counts as missing, so a Sim with dyed hair has the eyebrows of the
+// first tone listed.
+std::string savedFaceHairTone(const std::vector<CatalogPart>& hairTones, const std::string& tone, const std::string& own, std::uint32_t age,
+                              std::uint32_t gender);
+
 bool isCustomHair(const std::vector<CatalogPart>& hairTones, const std::string& hairTone, std::uint32_t age);
 bool isDyedHair(const std::string& hairTone);
 

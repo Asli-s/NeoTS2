@@ -69,6 +69,7 @@ std::string lower(std::string text) {
 struct AgeFace {
     std::uint32_t gender = 0;
     std::string skinTone, hairTone, eyeColour, browFamily;
+    std::function<std::string(std::uint32_t)> hairToneAt;
     std::vector<std::string> facialHairFamilies;
     std::vector<MadeLookParts::MeshOverlay> meshOverlays;
     std::vector<std::string> overlayOrder;
@@ -140,7 +141,7 @@ void addAge(dbpf::PackageImage& package, scene::Assets& assets, const AgeFace& l
     material.name = materialName;
     material.eyeColour = look.eyeColour;
     material.browFamily = look.browFamily;
-    material.hairTone = age == kElder ? kGreyHair : look.hairTone;
+    material.hairTone = look.hairToneAt ? look.hairToneAt(ageFlag) : age == kElder ? kGreyHair : look.hairTone;
     material.skinTone = look.skinTone;
     material.age = age;
     material.paramGender = look.gender == kFemale ? 1 : 0;
@@ -345,9 +346,6 @@ dbpf::PackageImage withOutfitFace(dbpf::PackageImage package, std::span<const Te
     if (!references) {
         throw std::runtime_error("made character file: the template that brings the face has no resource list for its age data");
     }
-    // The face build deletes the portraits, and a save draws them anew.
-    constexpr std::uint32_t kPortraitType = 0x856DDBAC;
-    dbpf::removeResources(package, [](const dbpf::ResourceKey& key) { return key.type == kPortraitType; });
     putOutfitFaceLookRecords(package, look, std::move(*references));
     return package;
 }
@@ -416,6 +414,7 @@ void addFaces(dbpf::PackageImage& package, scene::Assets& assets, const scene::O
     face.skinTone = look.skinTone;
     face.hairTone = scene::facialHairTone(catalog.hairTones, parts.faceHairTone.empty() ? look.hairTone : dashedGuid(parts.faceHairTone),
                                           look.ageFlag);
+    face.hairToneAt = [&](std::uint32_t age) { return scene::savedFaceHairTone(catalog.hairTones, face.hairTone, look.hairTone, age, look.gender); };
     face.eyeColour = look.eyeColour;
     face.browFamily = parts.browFamily;
     face.facialHairFamilies = parts.facialHairFamilies;
