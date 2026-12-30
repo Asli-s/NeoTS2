@@ -42,9 +42,9 @@ public:
         std::uint32_t lot = 0;
         ts2::scene::PaintedTerrain imposter;
         ts2::render::IRenderer::ImposterTextures textures;
-        // Of a lot redrawn: the models it carries, in the neighborhood, and the height of its highest point.
+        // Of a lot redrawn: the models it carries, and the height of its highest point without and with them.
         std::optional<ts2::scene::Scene> objects;
-        float top = 0;
+        float top = 0, topWithObjects = 0;
     };
 
     // Nothing is baked by a renderer that can't upload on another thread.

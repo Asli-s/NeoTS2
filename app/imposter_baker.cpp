@@ -13,6 +13,7 @@
 #include "scene/lot_scene.hpp"
 #include "scene/view.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <format>
 #include <utility>
@@ -110,7 +111,7 @@ std::optional<ImposterBaker::Baked> ImposterBaker::placed(const Lot& lot, const 
         }
         scene::SceneBuilder builder(*assets_);
         builder.setSeason(season_);
-        scene::placeImposterObjects(builder, objects, lot.lot.id);
+        baked.topWithObjects = std::max(baked.top, scene::placeImposterObjects(builder, objects, lot.lot.id).value_or(baked.top));
         baked.objects = std::move(builder.scene());
     }
     return baked;

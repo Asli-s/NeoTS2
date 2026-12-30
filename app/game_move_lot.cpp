@@ -685,8 +685,8 @@ bool Game::showPlacedLot(std::int32_t lot, app::MoveLotTool::Placed& placed) {
         f.place = app::imposterPlace(record, {static_cast<std::int32_t>(lotInfo.x), static_cast<std::int32_t>(lotInfo.y), lotInfo.facing}, lotInfo.elevation);
         const auto rect = ts2::scene::effectTiles(lotInfo);
         f.highlightTiles = rect;
-        // Its plumbob starts 2 above the top of its box, over the middle of its tiles less its road rows.
-        f.effectAnchor = {static_cast<float>(rect[0] + rect[2]) * kTile / 2, static_cast<float>(rect[1] + rect[3]) * kTile / 2, f.top + 2};
+        f.effectAnchor = {static_cast<float>(rect[0] + rect[2]) * kTile / 2, static_cast<float>(rect[1] + rect[3]) * kTile / 2,
+                          before.effectAnchor[2] + (lotInfo.elevation - before.z)};
         hood_.plumbobs.move(before.effectAnchor, f.effectAnchor);
         if (f.hasImposter) {
             // Only the carried lot's imposter moved while carried. Another starts where the scene has it.

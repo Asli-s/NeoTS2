@@ -30,7 +30,6 @@ namespace {
 
 // A tile is 10 world units (the game's terrain keeps it at 10).
 constexpr float kTile = 10.0f;
-constexpr float kEffectAboveLot = 2.0f;  // the effect over a lot (its plumbob) starts this far above it
 
 // The smallest power of two above n, as the game sizes its alpha maps (256 for 128 tiles).
 std::uint32_t powerAbove(std::uint32_t n) {
@@ -618,6 +617,7 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
 
     // The objects the lots' imposters carry as models (trees, stairs, chimneys...), with their colours.
     std::map<int, int> detailedTrees;  // each tree's mesh and its detailed one
+    std::map<std::uint32_t, float> objectTops;
     for (std::size_t k = 0; k < imposterObjects.size() && k < imposterObjectLots.size(); ++k) {
         ImposterObject object = imposterObjects[k];
         object.model = builder.seasonModel(object.model);
@@ -626,6 +626,10 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
         if (Instance* placed = builder.place(mesh, object.model, object.place)) {
             placed->litOutdoors = true;
             placed->imposterLot = imposterObjectLots[k];
+            if (const auto top = topOfInstance(builder.scene(), *placed)) {
+                auto& highest = objectTops.try_emplace(imposterObjectLots[k], *top).first->second;
+                highest = std::max(highest, *top);
+            }
             const auto [known, added] = detailedTrees.try_emplace(mesh, -1);
             if (added) {
                 known->second = detailedLotTree(builder, object.model, mesh, object.overrides);
@@ -636,6 +640,11 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
         }
     }
     stats.imposterObjects = imposterObjects.size();
+    for (auto& footprint : stats.lotFootprints) {
+        if (const auto top = objectTops.find(footprint.id); top != objectTops.end()) {
+            footprint.effectAnchor[2] = std::max(footprint.effectAnchor[2], top->second + kEffectAboveLot);
+        }
+    }
 
     // The plants and decorations: their catalog entry's model, standing at their position, turned by
     // their angle. Entries of the "effects" section (surf, birds, wild flowers...) are also kept for
@@ -834,16 +843,38 @@ LotFootprint lotFootprint(const nhood::LotDescription& lot) {
     return f;
 }
 
-void placeImposterObjects(SceneBuilder& builder, const std::vector<ImposterObject>& objects, std::uint32_t lot) {
+std::optional<float> topOfInstance(const Scene& scene, const Instance& instance) {
+    std::optional<float> top;
+    if (instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= scene.meshes.size()) {
+        return top;
+    }
+    const auto& m = instance.transform.m;
+    for (const auto& part : scene.meshes[static_cast<std::size_t>(instance.mesh)].primitives) {
+        for (std::size_t i = 0; i + 2 < part.positions.size(); i += 3) {
+            const float z = m[8] * part.positions[i] + m[9] * part.positions[i + 1] + m[10] * part.positions[i + 2] + m[11];
+            if (std::isfinite(z)) {
+                top = std::max(top.value_or(z), z);
+            }
+        }
+    }
+    return top;
+}
+
+std::optional<float> placeImposterObjects(SceneBuilder& builder, const std::vector<ImposterObject>& objects, std::uint32_t lot) {
+    std::optional<float> highest;
     for (const auto& object : objects) {
         const std::string model = builder.seasonModel(object.model);
         const int mesh = builder.model(model, builder.seasonMaterials(object.overrides));
         if (Instance* placed = builder.place(mesh, model, object.place)) {
             placed->litOutdoors = true;
             placed->imposterLot = lot;
+            if (const auto top = topOfInstance(builder.scene(), *placed)) {
+                highest = std::max(highest.value_or(*top), *top);
+            }
             builder.markSeasonal(*placed, object.overrides);
         }
     }
+    return highest;
 }
 
 AddedLot addPlacedLot(SceneBuilder& builder, PaintedTerrain& parts, const PaintedTerrain& ground, const std::filesystem::path& file,
@@ -879,7 +910,9 @@ AddedLot addPlacedLot(SceneBuilder& builder, PaintedTerrain& parts, const Painte
     with.normals = ground.normals;
     with.imposters = parts.imposters;
     f.highlight = addLotHighlight(builder, with, f, highlightMaterial(builder, highlightMaterials, lot.type), kGroundHighlightLift);
-    placeImposterObjects(builder, objects, lot.id);
+    if (const auto top = placeImposterObjects(builder, objects, lot.id)) {
+        f.effectAnchor[2] = std::max(f.effectAnchor[2], *top + kEffectAboveLot);
+    }
     return added;
 }
 

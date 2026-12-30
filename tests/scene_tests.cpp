@@ -2523,6 +2523,23 @@ void onlyPropsNearTheLotFade() {
     CHECK(propfade::groundTiles({std::nanf(""), 0, 1e30f, -1e30f})[0] == 0);
 }
 
+void theTopOfAnInstanceIsWhereItStands() {
+    ts2::scene::Scene scene;
+    scene.meshes.resize(2);
+    scene.meshes[0].primitives.resize(2);
+    scene.meshes[0].primitives[0].positions = {0, 0, -1, 1, 0, 0.5f};
+    scene.meshes[0].primitives[1].positions = {0, 2, 1.67f};
+    ts2::scene::Instance instance;
+    instance.mesh = 0;
+    instance.transform = ts2::scene::Transform::at(10, 20, 6, 1.5f);
+    const auto top = ts2::scene::topOfInstance(scene, instance);
+    CHECK(top && std::abs(*top - 7.67f) < 1e-4f);
+    instance.mesh = 1;
+    CHECK(!ts2::scene::topOfInstance(scene, instance));
+    instance.mesh = 2;
+    CHECK(!ts2::scene::topOfInstance(scene, instance));
+}
+
 // A neighbor's imposter fades by the same reach, from its distance with the camera's height above
 // the lot's level, less the camera's height under its top squared, at any height, curve squared.
 void imposterFadeIsSquared() {
@@ -7824,6 +7841,7 @@ std::vector<Test> sceneTests() {
         {"objects fade near the camera", objectsFadeNearTheCamera},
         {"cutscenes see past what is in the way", cutscenesSeePastWhatIsInTheWay},
         {"placed prop boxes turn with the prop", placedPropBoxesTurnWithTheProp},
+        {"the top of an instance is where it stands", theTopOfAnInstanceIsWhereItStands},
         {"imposter fade is squared", imposterFadeIsSquared},
         {"only props near the lot fade", onlyPropsNearTheLotFade},
         {"picker finds the nearest shown triangle", pickerFindsTheNearestShownTriangle},

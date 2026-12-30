@@ -755,9 +755,8 @@ void Game::showRedrawnLot(app::ImposterBaker::Baked& baked) {
     const std::size_t first = scene.instances.size();
     app::appendScene(scene, std::move(*baked.objects), ts2::scene::Transform{});
     const auto before = footprint->effectAnchor;
-    const float over = before[2] - footprint->top;
     footprint->top = baked.top;
-    footprint->effectAnchor[2] = baked.top + over;
+    footprint->effectAnchor[2] = baked.topWithObjects + ts2::scene::kEffectAboveLot;
     if (footprint->hasImposter) {
         hood_.plumbobs.move(before, footprint->effectAnchor);
     } else {

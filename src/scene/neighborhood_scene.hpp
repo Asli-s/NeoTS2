@@ -24,6 +24,8 @@
 
 namespace ts2::scene {
 
+constexpr float kEffectAboveLot = 2.0f;
+
 // Where a lot lies in the neighborhood: the ground it covers (world units) at its elevation.
 struct LotFootprint {
     std::uint32_t id = 0;
@@ -37,7 +39,7 @@ struct LotFootprint {
     std::optional<std::vector<std::uint32_t>> apartments;
     std::optional<std::uint8_t> beachSide;  // on a beach lot, its beach's side (see content::isBeachLocation)
     // Where the game starts the effect shown over the lot (its plumbob): the middle of its tiles
-    // less the row along each road side, 2 above the top of the lot's box.
+    // less the row along each road side, 2 above the top of its imposter and the models that carries.
     std::array<float, 3> effectAnchor{};
     // The instance of its highlight, hidden until the mouse is over the lot. -1 for none.
     int highlight = -1;
@@ -114,7 +116,11 @@ std::array<float, 4> groundBesideRoads(const LotFootprint& lot);
 // A lot's footprint as addNeighborhood places it, before its imposter and highlights are added.
 LotFootprint lotFootprint(const nhood::LotDescription& lot);
 
-void placeImposterObjects(SceneBuilder& builder, const std::vector<ImposterObject>& objects, std::uint32_t lot);
+// None for a model with no points.
+std::optional<float> topOfInstance(const Scene& scene, const Instance& instance);
+
+// Returns the height of the highest model's top, none when none was added.
+std::optional<float> placeImposterObjects(SceneBuilder& builder, const std::vector<ImposterObject>& objects, std::uint32_t lot);
 
 // A lot placed in an already built neighborhood scene, made as addNeighborhood makes each lot. Its
 // imposter's parts go into `parts` (for replaceImposter). The models its imposter carries and its
