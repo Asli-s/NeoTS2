@@ -1275,6 +1275,50 @@ void Screen::move(int window, int x, int y) {
     }
 }
 
+std::vector<Screen::Place> Screen::places() const {
+    std::vector<Place> out;
+    for (const int r : roots_) {
+        const Window& w = windows_[static_cast<std::size_t>(r)];
+        out.push_back({r, w.x, w.y, w.w, w.h});
+    }
+    return out;
+}
+
+void Screen::refit(const std::vector<Place>& before, std::array<int, 2> was) {
+    const auto along = [](int at, int length, int old, int now) {
+        const int far = old - at - length;
+        if (std::abs(at - far) <= 1) {
+            at = (now - length) / 2;
+        } else if (far < at) {
+            at = now - length - far;
+        }
+        return at;
+    };
+    for (const Place& p : before) {
+        if (std::find(roots_.begin(), roots_.end(), p.window) == roots_.end()) {
+            continue;
+        }
+        Window& w = windows_[static_cast<std::size_t>(p.window)];
+        if (w.x != p.x || w.y != p.y || w.w != p.w || w.h != p.h) {
+            continue;
+        }
+        if (p.x == 0 && p.y == 0 && p.w == was[0] && p.h == was[1]) {
+            for (const int child : w.children) {
+                windows_[static_cast<std::size_t>(child)].x += (size_[0] - was[0]) / 2;
+                windows_[static_cast<std::size_t>(child)].y += (size_[1] - was[1]) / 2;
+            }
+            resize(p.window, size_[0], size_[1]);
+            continue;
+        }
+        // Windows outside the screen are there on purpose.
+        if (p.x < 0 || p.y < 0 || p.x + p.w > was[0] || p.y + p.h > was[1]) {
+            continue;
+        }
+        w.x = std::max(0, std::min(along(p.x, p.w, was[0], size_[0]), size_[0] - p.w));
+        w.y = std::max(0, std::min(along(p.y, p.h, was[1], size_[1]), size_[1] - p.h));
+    }
+}
+
 void Screen::resize(int window, int w, int h) {
     if (window >= 0) {
         Window& target = windows_[static_cast<std::size_t>(window)];

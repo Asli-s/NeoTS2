@@ -26,8 +26,6 @@ bool AspirationDialog::open(ts2::ui::Screen& screen, int width, int height, Inpu
         return false;
     }
     modalBefore_ = screen.modal();
-    width_ = width;
-    height_ = height;
     turnOnsOnly_ = inputs.turnOnsOnly;
     aspiration_ = inputs.aspiration;
     turnOns_ = inputs.turnOns;
@@ -100,7 +98,7 @@ bool AspirationDialog::clicked(ts2::ui::Screen& screen, int window) {
     const auto button = std::ranges::find(kSlotButtons, screen.id(window));
     if (button != std::end(kSlotButtons)) {
         slot_ = static_cast<std::size_t>(button - std::begin(kSlotButtons));
-        chooser_.open(screen, width_, height_, turnOns_[slot_], turnOns_);
+        chooser_.open(screen, screen.size()[0], screen.size()[1], turnOns_[slot_], turnOns_);
         return false;
     }
     if (const int flag = aspirationOfButton(screen, window); flag != 0 && !turnOnsOnly_) {

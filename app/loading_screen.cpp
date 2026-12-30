@@ -59,11 +59,7 @@ int addText(ts2::ui::Screen& screen, int parent, const char* font, const std::st
 
 void LoadingScreen::open(ts2::ui::Screen& screen, int width, int height, const Content& content, std::uint64_t nowNs) {
     close(screen);
-    root_ = screen.addWindows({window("IGZWinGen", 0, 0, width, height)}, 0, 0);
-    screen.setImage(root_, ts2::tga::Pixels{1, 1, {0x01, 0x23, 0x3E, 0xFF}});
-
-    // The text sits by the video's area, or the whole screen's without a video.
-    int areaTop = 0, areaHeight = height;
+    content_ = content;
     file_ = screen.data().bytes(kVideoType, kImages, content.video);
     video_ = ts2::reia::parse(file_);
     picture_ = {};
@@ -72,12 +68,38 @@ void LoadingScreen::open(ts2::ui::Screen& screen, int width, int height, const C
     finishing_ = false;
     pendingUs_ = 0;
     lastNs_ = nowNs;
+    if (video_.frames.empty() || !ts2::reia::decodeFrame(video_, 0, picture_)) {
+        ts2::diag::warning(std::format("loading screen: the video {:08X} is missing or broken", content.video));
+        video_ = {};
+        picture_ = {};
+    }
+    layOut(screen, width, height);
+    // Nothing under the screen takes the mouse or shows its tip while it is up.
+    modalBefore_ = screen.modal();
+    screen.setModal(root_);
+}
+
+void LoadingScreen::resize(ts2::ui::Screen& screen, int width, int height) {
+    if (root_ < 0) {
+        return;
+    }
+    screen.remove(root_);
+    layOut(screen, width, height);
+    showPicture(screen);
+    screen.setModal(root_);
+}
+
+void LoadingScreen::layOut(ts2::ui::Screen& screen, int width, int height) {
+    root_ = screen.addWindows({window("IGZWinGen", 0, 0, width, height)}, 0, 0);
+    screen.setImage(root_, ts2::tga::Pixels{1, 1, {0x01, 0x23, 0x3E, 0xFF}});
+    videoWindow_ = sidesWindow_ = -1;
+    int areaTop = 0, areaHeight = height;
     // The game shows the video at its own size, which filled the 800 x 600 screens of its day. The
     // neighborhood videos are 820 x 620, an 800 x 600 picture in a dark edge that such a screen cut
     // off. A taller screen gets everything scaled up until the picture fills its height, a change
     // from the original game.
     float scale = 1;
-    const bool decoded = !video_.frames.empty() && ts2::reia::decodeFrame(video_, 0, picture_);
+    const bool decoded = !picture_.rgba.empty();
     const std::uint32_t darkEdge = decoded ? (video_.height - std::min(video_.height, kScreenHeightOfItsDay)) / 2 : 0;
     // A video too narrow to keep a picture inside its dark edge is broken.
     if (decoded && video_.width > 2 * (darkEdge + 1)) {
@@ -107,13 +129,14 @@ void LoadingScreen::open(ts2::ui::Screen& screen, int width, int height, const C
         const int w = scaled(static_cast<int>(video_.width - 2 * cutX_), scale);
         videoWindow_ = screen.addWindows({window("IGZWinGen", (width - w) / 2, areaTop, w, h)}, (width - w) / 2, areaTop, root_);
         showFrame(screen);
-    } else {
-        ts2::diag::warning(std::format("loading screen: the video {:08X} is missing or broken", content.video));
+    } else if (decoded) {
+        ts2::diag::warning(std::format("loading screen: the video {:08X} is too narrow", content_.video));
         video_ = {};
+        picture_ = {};
     }
     scale_ = scale;
-    if (content.icon != 0) {
-        if (auto icon = screen.data().image(kImages, content.icon)) {
+    if (content_.icon != 0) {
+        if (auto icon = screen.data().image(kImages, content_.icon)) {
             const int w = scaled(static_cast<int>(icon->width), scale), h = scaled(static_cast<int>(icon->height), scale);
             const int x = (width - w) / 2, y = (height - h) / 2 - scaled(kIconRaise, scale);
             const int made = screen.addWindows({window("IGZWinGen", x, y, w, h)}, x, y, root_);
@@ -121,30 +144,35 @@ void LoadingScreen::open(ts2::ui::Screen& screen, int width, int height, const C
         }
     }
 
-    int main = addText(screen, root_, kMainFont, content.main, scale);
+    int main = addText(screen, root_, kMainFont, content_.main, scale);
     if (screen.width(main) > scaled(kMainWidest, scale)) {
         // The game also cuts a line still wider than the screen less 40 with "...": not done yet.
         screen.remove(main);
-        main = addText(screen, root_, kSmallFont, content.main, scale);
+        main = addText(screen, root_, kSmallFont, content_.main, scale);
     }
     const int overlap = scaled(kTextOverlap, scale);
     const int mainTop = static_cast<int>(areaTop + 0.75 * areaHeight + overlap);
     screen.move(main, (width - screen.width(main)) / 2, mainTop);
-    const int top = addText(screen, root_, kSmallFont, content.top, scale);
+    const int top = addText(screen, root_, kSmallFont, content_.top, scale);
     screen.move(top, (width - screen.width(top)) / 2, mainTop + overlap - screen.height(top));
     screen.raise(root_);
-    // Nothing under the screen takes the mouse or shows its tip while it is up.
-    modalBefore_ = screen.modal();
-    screen.setModal(root_);
 }
 
 void LoadingScreen::setPicture(ts2::ui::Screen& screen, ts2::tga::Pixels picture) {
     if (root_ < 0) {
         return;
     }
+    shownPicture_ = std::move(picture);
+    showPicture(screen);
+}
+
+void LoadingScreen::showPicture(ts2::ui::Screen& screen) {
+    if (shownPicture_.rgba.empty()) {
+        return;
+    }
     const int side = scaled(kPictureSide, scale_);
     const int x = (screen.width(root_) - side) / 2, y = (screen.height(root_) - side) / 2 - scaled(kPictureRaise, scale_);
-    screen.setImage(screen.addWindows({window("IGZWinGen", x, y, side, side)}, x, y, root_), std::move(picture));
+    screen.setImage(screen.addWindows({window("IGZWinGen", x, y, side, side)}, x, y, root_), shownPicture_);
 }
 
 void LoadingScreen::raise(ts2::ui::Screen& screen) const {
@@ -288,6 +316,7 @@ void LoadingScreen::close(ts2::ui::Screen& screen) {
     video_ = {};
     file_.clear();
     picture_ = {};
+    shownPicture_ = {};
 }
 
 } // namespace app

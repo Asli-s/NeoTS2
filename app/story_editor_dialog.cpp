@@ -54,8 +54,6 @@ bool StoryEditorDialog::open(ts2::ui::Screen& screen, int width, int height, Set
         return false;
     }
     setup_ = std::move(setup);
-    width_ = width;
-    height_ = height;
     modalBefore_ = screen.modal();
     paintFills(screen, root_, kScripts, kEditor);
     photos_.open(screen, setup_.storytelling);
@@ -122,7 +120,7 @@ bool StoryEditorDialog::save(ts2::ui::Screen& screen) {
         return true;
     }
     asked_ = Asked::LoseChanges;
-    message_.open(screen, width_, height_, setup_.album.title, "The story could not be saved. Close it anyway and lose the changes?",
+    message_.open(screen, screen.size()[0], screen.size()[1], setup_.album.title, "The story could not be saved. Close it anyway and lose the changes?",
                   {{kYesButton, screen.data().text(kUiText, kYesText)}, {kNoButton, screen.data().text(kUiText, kNoText)}});
     return false;
 }
@@ -425,7 +423,7 @@ void StoryEditorDialog::ask(ts2::ui::Screen& screen, Asked what) {
     leaveTexts(screen);
     asked_ = what;
     const auto text = [&](std::uint32_t id) { return screen.data().text(kUiText, id); };
-    message_.open(screen, width_, height_, text(snapshot ? kDeleteSnapshotTitle : kDeleteEntryTitle), text(snapshot ? kDeleteSnapshotText : kDeleteEntryText),
+    message_.open(screen, screen.size()[0], screen.size()[1], text(snapshot ? kDeleteSnapshotTitle : kDeleteEntryTitle), text(snapshot ? kDeleteSnapshotText : kDeleteEntryText),
                   {{kYesButton, text(kYesText)}, {kNoButton, text(kNoText)}});
 }
 

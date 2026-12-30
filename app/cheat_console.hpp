@@ -33,6 +33,8 @@ public:
     void setHistoryFolder(std::filesystem::path folder) { historyFolder_ = std::move(folder); }
 
     void toggle(ts2::ui::Screen& screen, int width);
+    // Follows a new screen width while open. The typed line and the output stay.
+    void fit(ts2::ui::Screen& screen, int width);
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return open_; }
     // Whether typing goes to the window. Then the camera's keys are left alone.

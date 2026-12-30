@@ -13,6 +13,7 @@
 #include <array>
 #include <climits>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -489,6 +490,31 @@ void scriptPicturesFollowTheirBlttype() {
     CHECK(!screen.uiImageOf(shown));
 }
 
+void windowsFollowTheScreensSize() {
+    Rig rig("");
+    auto& screen = rig.screen;
+    const auto add = [&](int x, int y, int w, int h) {
+        return screen.addWindows({{{{"iid", "IGZWinGen"}, {"area", std::format("(0,0,{},{})", w, h)}}, {}}}, x, y);
+    };
+    screen.setSize(1600, 900);
+    const int middle = add(600, 300, 400, 300), corner = add(0, 700, 300, 200), right = add(1300, 0, 300, 100), whole = add(0, 0, 1600, 900);
+    const int away = add(-500, 50, 400, 100), moved = add(700, 500, 100, 100), low = add(100, 790, 300, 100);
+    const auto before = screen.places();
+    screen.move(moved, 10, 20);
+    const auto refit = [&](int w, int h, const std::vector<Screen::Place>& places) {
+        const auto was = screen.size();
+        screen.setSize(w, h);
+        screen.refit(places, was);
+    };
+    const auto at = [&](int window) { return std::array{screen.x(window), screen.y(window)}; };
+    refit(800, 600, before);
+    CHECK((at(middle) == std::array{200, 150} && at(corner) == std::array{0, 400} && at(right) == std::array{500, 0}));
+    CHECK(screen.width(whole) == 800 && screen.height(whole) == 600);
+    CHECK((at(away) == std::array{-500, 50} && at(moved) == std::array{10, 20} && at(low) == std::array{100, 490}));
+    refit(1600, 900, screen.places());
+    CHECK((at(middle) == std::array{600, 300} && at(right) == std::array{1300, 0} && screen.width(whole) == 1600));
+}
+
 void largeTipsStayWhileTheMouseDoes() {
     Rig rig("HoverTipTitle = \"NeoTS2 Test\", \"20\", \"bold\"\n");
     auto& screen = rig.screen;
@@ -690,6 +716,7 @@ std::vector<Test> textLayoutTests() {
         {"windows keep the mouse as in the game", windowsKeepTheMouseAsInTheGame},
         {"see-through windows let the mouse through", seeThroughWindowsLetTheMouseThrough},
         {"edge enlarging keeps flat areas", edgeEnlargingKeepsFlatAreas},
+        {"windows follow the screen's size", windowsFollowTheScreensSize},
         {"large tips stay while the mouse does", largeTipsStayWhileTheMouseDoes},
         {"screens hand over their sounds once", screensHandOverTheirSoundsOnce},
         {"script buttons follow their press rules", scriptButtonsFollowTheirPressRules},

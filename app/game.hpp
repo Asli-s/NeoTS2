@@ -161,6 +161,7 @@
 #include "ui/screen.hpp"
 
 #include "platform/platform.hpp"
+#include "window_size_keeper.hpp"
 
 #include <array>
 #include <atomic>
@@ -1720,6 +1721,8 @@ private:
     void applyDisplay(const app::GraphicsOptionsPanel::Display& display);
     // Lays the game out again when the window's size has changed, or always when `force` is set.
     void takeWindowSize(bool force = false);
+    void redrawWhileResized();
+    void keepWindowSize(bool closing = false);
     void paceFrame();
     void applyFrameLimit();
     // The options panels and the boolProp cheat set the same properties, and the last change counts.
@@ -3412,6 +3415,10 @@ private:
     // frame each, so no frame waits for two. A picture being taken waits for all.
     bool stepTaken_ = false;
     bool windowShown_ = false;  // the window, made hidden, is shown after the first frame
+    app::WindowSizeKeeper windowSize_;
+    std::uint64_t resizeDrawn_ = 0;
+    bool polling_ = false;
+    bool largePanels_ = false;
     // A picture's clicks are made once, then the lot plays on for --run seconds.
     bool uiClicked_ = false;
     std::size_t timedClicksDone_ = 0;  // how many of MenuOptions::timedClicks were made

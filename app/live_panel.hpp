@@ -200,6 +200,7 @@ public:
     void refreshWants() { wants_.refresh(); }
 
 private:
+    bool narrowScreen() const;
     void layout();
 
     ts2::ui::Screen* screen_ = nullptr;

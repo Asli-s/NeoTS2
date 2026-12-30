@@ -73,8 +73,6 @@ bool HireDialog::open(ts2::ui::Screen& screen, int width, int height, std::vecto
         return false;
     }
     modalBefore_ = modalBefore;
-    width_ = width;
-    height_ = height;
     most_ = most;
     applicants_ = std::move(applicants);
     portraitOf_ = std::move(portrait);
@@ -174,7 +172,7 @@ bool HireDialog::askAboutJobs(ts2::ui::Screen& screen) {
     auto& data = screen.data();
     const std::string text = count == 1 ? ts2::content::formatted(data.text(kLiveText, kOneHasJob), {applicants_[*std::ranges::find_if(hired_, employed)].name})
                                         : data.text(kLiveText, kSomeHaveJobs);
-    ask_.open(screen, width_, height_, {}, text, {{kYes, data.text(kUiText, kYesText)}, {kNo, data.text(kUiText, kNoText)}});
+    ask_.open(screen, screen.size()[0], screen.size()[1], {}, text, {{kYes, data.text(kUiText, kYesText)}, {kNo, data.text(kUiText, kNoText)}});
     return true;
 }
 

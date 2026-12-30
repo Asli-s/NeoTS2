@@ -34,7 +34,6 @@ private:
     void answerDelete(ts2::ui::Screen& screen, bool yes);
 
     ts2::audio::System* music_ = nullptr;
-    int width_ = 0, height_ = 0;
     int root_ = -1, modalBefore_ = -1;
     TextList stations_;
     StationEditor editor_;

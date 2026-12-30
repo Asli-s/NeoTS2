@@ -35,8 +35,6 @@ bool GiftCodesDialog::open(ts2::ui::Screen& screen, int width, int height, ts2::
         return false;
     }
     rewards_ = &rewards;
-    width_ = width;
-    height_ = height;
     page_ = 0;
     rows_ = static_cast<std::size_t>(
         std::clamp(ts2::ui::Screen::constantOf(screen.childTexts(screen.find(list_, kConstants)), "kCollapsedRows", 6), 1, kMostRows));
@@ -107,7 +105,7 @@ void GiftCodesDialog::openEntry(ts2::ui::Screen& screen, std::uint32_t script, s
         return;
     }
     paintFills(screen, entry_, kScripts, script);
-    screen.move(entry_, (width_ - screen.width(entry_)) / 2, (height_ - screen.height(entry_)) / 2);
+    screen.move(entry_, (screen.size()[0] - screen.width(entry_)) / 2, (screen.size()[1] - screen.height(entry_)) / 2);
     const int box = screen.find(entry_, kText);
     const std::string hint = screen.text(box);
     text_.attach(screen, box, mostCharacters, true);
@@ -132,7 +130,7 @@ void GiftCodesDialog::acceptEntry(ts2::ui::Screen& screen) {
     const bool taken = named_ >= 0 ? rewards_->rename(named_, text_.text()) : rewards_->unlockCode(text_.text());
     if (!taken) {
         const std::string why = named_ >= 0 ? screen.data().text(kNeighborhoodText, kWrongLetters) : screen.data().text(kPetsText, kWrongCode);
-        message_.open(screen, width_, height_, {}, why, {{kMessageOk, screen.data().text(kUiText, kOkText)}});
+        message_.open(screen, screen.size()[0], screen.size()[1], {}, why, {{kMessageOk, screen.data().text(kUiText, kOkText)}});
         return;
     }
     closeEntry(screen);

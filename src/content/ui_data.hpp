@@ -36,7 +36,8 @@ public:
     // Only some scripts have a smaller layout for 800 x 600.
     static constexpr std::uint32_t kScripts = 0xA99D8A11, kSmallScripts = 0x08000600;
     // The game counts a screen narrower than 1024 or lower than 768 as 800 x 600.
-    static constexpr bool isSmall(int width, int height) { return width < 1024 || height < 768; }
+    static constexpr int kLargeWidth = 1024, kLargeHeight = 768;
+    static constexpr bool isSmall(int width, int height) { return width < kLargeWidth || height < kLargeHeight; }
     // In UI pixels. Counts for scripts loaded from now on.
     void setScreenSize(int width, int height) { smallLayouts_ = isSmall(width, height); }
     [[nodiscard]] bool smallLayouts() const { return smallLayouts_; }

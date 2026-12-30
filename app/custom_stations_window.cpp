@@ -32,8 +32,6 @@ bool CustomStationsWindow::open(ts2::ui::Screen& screen, int width, int height, 
         return false;
     }
     music_ = &music;
-    width_ = width;
-    height_ = height;
     modalBefore_ = screen.modal();
     paintFills(screen, root_, kScripts, kScript);
     stations_.attach(screen, list);
@@ -68,12 +66,12 @@ void CustomStationsWindow::showButtons(ts2::ui::Screen& screen) {
 }
 
 void CustomStationsWindow::openEditor(ts2::ui::Screen& screen, std::optional<std::size_t> station) {
-    editor_.open(screen, width_, height_, *music_, station);
+    editor_.open(screen, screen.size()[0], screen.size()[1], *music_, station);
 }
 
 void CustomStationsWindow::askDelete(ts2::ui::Screen& screen) {
     auto& data = screen.data();
-    deleteAsk_.open(screen, width_, height_, data.text(kUiText, kDeleteTitle), data.text(kUiText, kDeleteText),
+    deleteAsk_.open(screen, screen.size()[0], screen.size()[1], data.text(kUiText, kDeleteTitle), data.text(kUiText, kDeleteText),
                     {{kYes, data.text(kUiText, kYesText)}, {kNo, data.text(kUiText, kNoText)}});
 }
 

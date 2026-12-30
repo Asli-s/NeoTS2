@@ -85,7 +85,7 @@ private:
     void setVisible(ts2::ui::Screen& screen, std::uint32_t id, bool visible);
     void setEnabled(ts2::ui::Screen& screen, std::uint32_t id, bool enabled);
 
-    int root_ = -1, modalBefore_ = -1, width_ = 0, height_ = 0;
+    int root_ = -1, modalBefore_ = -1;
     Setup setup_;
     ts2::content::StoryAlbum saved_;
     bool losesChanges_ = false;

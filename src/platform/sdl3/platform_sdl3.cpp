@@ -5,6 +5,7 @@
 #include "platform/sdl3/gamepad_sdl3.hpp"
 #include "platform/sdl3/sdl3_window.hpp"
 #include "platform/sdl3/window_frame.hpp"
+#include "platform/sdl3/window_room.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -81,14 +82,11 @@ bool coveredByAnother(HWND window) {
 }
 #endif
 
-struct Borders {
-    int top = 0, left = 0, bottom = 0, right = 0;
-};
-
-std::optional<Borders> bordersOf(SDL_Window* window) {
-    Borders b;
-    if (SDL_GetWindowBordersSize(window, &b.top, &b.left, &b.bottom, &b.right)) {
-        return b;
+// A maximized window keeps its size until it is restored.
+void restoreMaximized(SDL_Window* window) {
+    if ((SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) != 0) {
+        SDL_RestoreWindow(window);
+        SDL_SyncWindow(window);
     }
 }
 
@@ -402,6 +400,9 @@ std::unique_ptr<Window> Window::create(const WindowOptions& options) {
     if (made == nullptr) {
         throw std::runtime_error(SDL_GetError());
     }
+    if (options.minWidth > 0 && options.minHeight > 0) {
+        SDL_SetWindowMinimumSize(made, options.minWidth, options.minHeight);
+    }
     if (options.fitScreen) {
         fitScreen(made);
         if (!options.hidden) {
@@ -535,10 +536,8 @@ void resizeFirstWindow(int width, int height) {
         return;
     }
     SDL_Window* window = sdlWindow(*windows().front());
-    SDL_Rect usable{};
-    const auto borders = bordersOf(window);
-    if (borders && SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &usable) &&
-        (width > usable.w - borders->left - borders->right || height > usable.h - borders->top - borders->bottom)) {
+    restoreMaximized(window);
+    if (const WindowRoom room = windowRoom(window); room.width > 0 && (width > room.width || height > room.height)) {
         fitScreen(window);
         return;
     }
@@ -583,6 +582,53 @@ std::vector<DisplayMode> firstWindowDisplayModes() {
     std::sort(modes.begin(), modes.end(), [](const DisplayMode& a, const DisplayMode& b) { return a.width != b.width ? a.width < b.width : a.height < b.height; });
     modes.erase(std::unique(modes.begin(), modes.end(), [](const DisplayMode& a, const DisplayMode& b) { return a.width == b.width && a.height == b.height; }), modes.end());
     return modes;
+}
+
+WindowRoom firstWindowRoom() {
+    return windows().empty() ? WindowRoom{} : windowRoom(sdlWindow(*windows().front()));
+}
+
+namespace {
+
+std::function<void()>& resizeRedraw() {
+    static std::function<void()> redraw;
+    return redraw;
+}
+
+bool SDLCALL redrawWhileResized(void*, SDL_Event* event) {
+    if (event->type == SDL_EVENT_WINDOW_EXPOSED && SDL_IsMainThread() && resizeRedraw() && !windows().empty() &&
+        event->window.windowID == SDL_GetWindowID(sdlWindow(*windows().front()))) {
+        resizeRedraw()();
+    }
+    return true;
+}
+
+} // namespace
+
+void setResizeRedraw(std::function<void()> redraw) {
+    SDL_RemoveEventWatch(redrawWhileResized, nullptr);
+    resizeRedraw() = std::move(redraw);
+    if (resizeRedraw()) {
+        SDL_AddEventWatch(redrawWhileResized, nullptr);
+    }
+}
+
+WindowState firstWindowState() {
+    WindowState state;
+    if (windows().empty()) {
+        return state;
+    }
+    SDL_Window* window = sdlWindow(*windows().front());
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+    state.maximized = (flags & SDL_WINDOW_MAXIMIZED) != 0;
+    state.fullscreen = (flags & SDL_WINDOW_FULLSCREEN) != 0;
+    SDL_Rect screen{};
+    state.screen = SDL_GetDisplayForWindow(window);
+    if (SDL_GetDisplayBounds(state.screen, &screen)) {
+        state.screenWidth = screen.w;
+        state.screenHeight = screen.h;
+    }
+    return state;
 }
 
 void waitForEvent(int ms) {

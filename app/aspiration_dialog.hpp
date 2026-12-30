@@ -40,7 +40,7 @@ private:
     void showSlot(ts2::ui::Screen& screen, std::size_t slot);
     void showAccept(ts2::ui::Screen& screen);
 
-    int root_ = -1, modalBefore_ = -1, width_ = 0, height_ = 0;
+    int root_ = -1, modalBefore_ = -1;
     bool turnOnsOnly_ = false;
     int aspiration_ = 0;
     std::array<int, 3> turnOns_{};

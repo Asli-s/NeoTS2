@@ -136,6 +136,9 @@ bool LivePanel::clicked(int window) {
     auto toggle = [&](Sub sub) { sub_ = sub_ == sub ? Sub::None : sub; };
     if (screen_->parent(window) == screen_->find(panel_, kAspirations) || id == AspirationPopup::kButton || id == InfluencePopup::kButton) {
         wantsOpen_ = !wantsOpen_;
+        if (wantsOpen_ && narrowScreen()) {
+            sub_ = Sub::None;
+        }
         setGrow(tallWants_ ? Grow::Tall : Grow::Short);
     } else if (id == kNeedsButton) {
         toggle(Sub::Needs);
@@ -210,8 +213,14 @@ bool LivePanel::playGlow(bool reverse) {
     return glow_.play(*screen_, screen_->find(panel_, kWantsGlow), reverse);
 }
 
+bool LivePanel::narrowScreen() const { return screen_->size()[0] < ts2::content::UiData::kLargeWidth; }
+
 void LivePanel::layout() {
     auto& s = *screen_;
+    // A narrow screen has room for the wants or a sub-panel, not both.
+    if (sub_ != Sub::None && narrowScreen()) {
+        wantsOpen_ = false;
+    }
     auto show = [&](std::uint32_t id, bool visible) { s.setVisible(s.find(panel_, id), visible); };
     auto place = [&](std::uint32_t id, int x, int y) { s.move(s.find(panel_, id), x, y); };
 

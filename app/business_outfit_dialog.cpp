@@ -38,8 +38,6 @@ bool BusinessOutfitDialog::open(ts2::ui::Screen& screen, int width, int height, 
         return false;
     }
     modalBefore_ = screen.modal();
-    width_ = width;
-    height_ = height;
     paintFills(screen, root_, kScripts, kScript);
     screen.move(root_, (width - screen.width(root_)) / 2, (height - screen.height(root_)) / 2);
     screen.raise(root_);
@@ -178,11 +176,11 @@ std::uint32_t BusinessOutfitDialog::addPlanned() {
 void BusinessOutfitDialog::askDelete(ts2::ui::Screen& screen) {
     auto& data = screen.data();
     if (selected_ == 0) {
-        ask_.open(screen, width_, height_, data.text(kBuilderText, kNothingTitle), data.text(kBuilderText, kNothingText),
+        ask_.open(screen, screen.size()[0], screen.size()[1], data.text(kBuilderText, kNothingTitle), data.text(kBuilderText, kNothingText),
                   {{kClose, data.text(kUiText, kOkText)}});
         return;
     }
-    ask_.open(screen, width_, height_, data.text(kLiveText, kDeleteTitle), data.text(kLiveText, kDeleteText),
+    ask_.open(screen, screen.size()[0], screen.size()[1], data.text(kLiveText, kDeleteTitle), data.text(kLiveText, kDeleteText),
               {{kYes, data.text(kUiText, kYesText)}, {kNo, data.text(kUiText, kNoText)}});
 }
 

@@ -64,7 +64,6 @@ private:
     bool namingEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y, Answer& answer);
 
     ts2::content::UiData* data_ = nullptr;
-    int width_ = 0, height_ = 0;
     std::filesystem::path folder_;
     std::function<bool(const std::string&)> nameTaken_;
 

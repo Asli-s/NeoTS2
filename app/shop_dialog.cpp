@@ -70,8 +70,6 @@ bool ShopDialog::openWindow(ts2::ui::Screen& screen, int width, int height, std:
     }
     script_ = script;
     goods_ = std::move(goods);
-    width_ = width;
-    height_ = height;
     age_ = goods_.age;
     gender_ = goods_.gender;
     cart_ = goods_.cart;

@@ -33,7 +33,6 @@ private:
     void acceptEntry(ts2::ui::Screen& screen);
 
     ts2::content::GiftRewards* rewards_ = nullptr;
-    int width_ = 0, height_ = 0;
     int list_ = -1, modalBefore_ = -1;
     std::size_t rows_ = 6, page_ = 0;
     std::vector<int> cells_, shown_;

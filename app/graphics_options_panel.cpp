@@ -523,14 +523,9 @@ void GraphicsOptionsPanel::listScreenSizes() {
     }
     sizes_ = ts2::settings::screenSizeRows(std::move(sizes_), room, askedSize_);
     std::vector<std::string> rows;
-    for (const auto& mode : ts2::platform::firstWindowDisplayModes()) {
-        // The game lists only sizes wider than tall, from the smallest its UI is laid out for. It
-        // also stops at Graphics Rules' largest size, which held good screens back for years, and
-        // at 100 Hz, so NeoTS2 doesn't.
-        if (mode.width >= kMinWidth && mode.height >= kMinHeight && mode.width > mode.height) {
-            sizes_.push_back({mode.width, mode.height});
-            rows.push_back(std::format("{}x{}", mode.width, mode.height));
-        }
+    for (const auto& [width, height] : sizes_) {
+        const bool fits = room.fits(width, height);
+        rows.push_back(std::format("{}x{}", fits ? width : room.width, fits ? height : room.height));
     }
     screenSizes_.setRows(rows);
 }
@@ -594,15 +589,11 @@ void GraphicsOptionsPanel::pickFrameRate(int limit) {
 
 void GraphicsOptionsPanel::showDisplay() {
     int size = -1;
-    for (std::size_t i = 0; i < sizes_.size(); ++i) {
-        if (sizes_[i][0] == display_.width && sizes_[i][1] == display_.height) {
-            size = static_cast<int>(i);
-        }
-    }
-    // A window too large for the screen's free area fits it instead, and the size asked for stays picked.
-    for (std::size_t i = 0; size < 0 && i < sizes_.size(); ++i) {
-        if (sizes_[i] == askedSize_) {
-            size = static_cast<int>(i);
+    for (const std::array<int, 2>& wanted : {askedSize_, std::array{display_.width, display_.height}}) {
+        for (std::size_t i = 0; size < 0 && i < sizes_.size(); ++i) {
+            if (sizes_[i] == wanted) {
+                size = static_cast<int>(i);
+            }
         }
     }
     // A saved size that isn't one of the screen's, such as a fitted window's, shows as the smallest that covers it.
@@ -611,6 +602,7 @@ void GraphicsOptionsPanel::showDisplay() {
             size = static_cast<int>(i);
         }
     }
+    shownSize_ = size;
     screenSizes_.pick(size);
     pickFrameRate(display_.frameLimit);
     checkFullscreen(display_.fullscreen);
@@ -668,18 +660,29 @@ void GraphicsOptionsPanel::setMostSmoothEdges(int samples) {
     }
 }
 
+std::optional<std::array<int, 2>> GraphicsOptionsPanel::newSize() const {
+    const int size = screenSizes_.picked();
+    if (size < 0 || size == shownSize_ || static_cast<std::size_t>(size) >= sizes_.size()) {
+        return std::nullopt;
+    }
+    return sizes_[static_cast<std::size_t>(size)];
+}
+
 GraphicsOptionsPanel::Display GraphicsOptionsPanel::pickedDisplay() const {
     Display out = display_;
-    const int size = screenSizes_.picked();
-    if (size >= 0 && static_cast<std::size_t>(size) < sizes_.size() && sizes_[static_cast<std::size_t>(size)] != askedSize_) {
-        out.width = sizes_[static_cast<std::size_t>(size)][0];
-        out.height = sizes_[static_cast<std::size_t>(size)][1];
+    if (const auto size = newSize()) {
+        out.width = (*size)[0];
+        out.height = (*size)[1];
     }
     const int rate = frameRates_.picked();
     if (rate >= 0 && static_cast<std::size_t>(rate) < rateLimits_.size()) {
         out.frameLimit = rateLimits_[static_cast<std::size_t>(rate)];
     }
     out.fullscreen = screen_.checked(screen_.find(panel_, kFullscreenOn));
+    if (display_.fullscreen && !out.fullscreen) {
+        out.width = askedSize_[0] > 0 ? askedSize_[0] : ts2::settings::kFirstScreenWidth;
+        out.height = askedSize_[0] > 0 ? askedSize_[1] : ts2::settings::kFirstScreenHeight;
+    }
     const int group = screen_.find(panel_, kSmoothEdgesGroup);
     for (std::size_t i = 0; i < kSmoothEdgeSamples.size(); ++i) {
         // Unless the player picks another, a level this card doesn't have stays saved for a card that does.
@@ -722,6 +725,16 @@ void GraphicsOptionsPanel::setWindowSize(int width, int height) {
     display_.width = width;
     display_.height = height;
     if (panel_ >= 0 && shown()) {
+        showDisplay();
+    }
+}
+
+void GraphicsOptionsPanel::takePlayersSize(std::array<int, 2> size) {
+    askedSize_ = askedBefore_ = size;
+    displayBefore_.width = display_.width;
+    displayBefore_.height = display_.height;
+    if (panel_ >= 0) {
+        listScreenSizes();
         showDisplay();
     }
 }
@@ -827,8 +840,8 @@ void GraphicsOptionsPanel::apply() {
     changed_ = true;
     displayBefore_ = display_;
     askedBefore_ = askedSize_;
-    if (const int size = screenSizes_.picked(); size >= 0 && static_cast<std::size_t>(size) < sizes_.size()) {
-        askedSize_ = sizes_[static_cast<std::size_t>(size)];
+    if (const auto size = newSize()) {
+        askedSize_ = *size;
     }
     if (picked != display_) {
         display_ = picked;
@@ -854,8 +867,11 @@ void GraphicsOptionsPanel::keep() {
     }
     // The size goes with the game's own settings, the rest with NeoTS2's. A size is saved only when
     // picked, as a full screen's or a fitted window's real size isn't a choice.
-    if (display_.width != displayBefore_.width || display_.height != displayBefore_.height) {
-        if (!display_.fullscreen && !ts2::content::saveUserProps(userFolder_, {{kDisplayModeKey, {std::format("{}x{}x32x0", display_.width, display_.height), false}}})) {
+    if (askedSize_ != askedBefore_) {
+        const auto modes = ts2::platform::firstWindowDisplayModes();
+        const bool offered = std::ranges::any_of(modes, [&](const auto& mode) { return mode.width == askedSize_[0] && mode.height == askedSize_[1]; });
+        const auto save = offered ? ts2::settings::saveScreenSize : ts2::settings::saveWindowSize;
+        if (!save(userFolder_, askedSize_[0], askedSize_[1])) {
             ts2::diag::warnOnce("graphics options: the screen size could not be saved to userProps.xml");
         }
     }

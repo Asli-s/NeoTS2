@@ -212,7 +212,7 @@ bool BuyClothesDialog::accept(ts2::ui::Screen& screen) {
     }
     if (source_.makesOutfits && !source_.makesOutfits(cart_)) {
         auto& data = screen.data();
-        ask_.open(screen, width_, height_, "", data.text(kUiText, kNothingToWearText),
+        ask_.open(screen, screen.size()[0], screen.size()[1], "", data.text(kUiText, kNothingToWearText),
                   {{kYes, data.text(kUiText, kYesText)}, {kNo, data.text(kUiText, kNoText)}});
         return false;
     }

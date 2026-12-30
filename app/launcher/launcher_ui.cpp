@@ -6,6 +6,7 @@
 #include "paths/names.hpp"
 #include "paths/new_save_folder.hpp"
 #include "paths/save_folders.hpp"
+#include "platform/sdl3/window_room.hpp"
 
 #include <SDL3/SDL.h>
 #include <imgui.h>

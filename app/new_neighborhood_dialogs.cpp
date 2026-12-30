@@ -122,8 +122,6 @@ bool NewNeighborhoodDialogs::open(ts2::ui::Screen& screen, ts2::content::UiData&
         return false;
     }
     data_ = &data;
-    width_ = width;
-    height_ = height;
     folder_ = cities;
     nameTaken_ = std::move(nameTaken);
     type_ = type;
@@ -222,7 +220,7 @@ void NewNeighborhoodDialogs::openNaming(ts2::ui::Screen& screen) {
         return;
     }
     paintFills(screen, naming_, kScripts, kNamingScript);
-    screen.move(naming_, (width_ - screen.width(naming_)) / 2, (height_ - screen.height(naming_)) / 2);
+    screen.move(naming_, (screen.size()[0] - screen.width(naming_)) / 2, (screen.size()[1] - screen.height(naming_)) / 2);
     nameHint_ = data_->text(kNeighborhoodText, kNameHint);
     descriptionHint_ = data_->text(kNeighborhoodText, kDescriptionHint);
     name_.attach(screen, screen.find(naming_, kName), kNameCharacters, true);
@@ -280,7 +278,7 @@ void NewNeighborhoodDialogs::nameChanged(ts2::ui::Screen& screen) {
 }
 
 void NewNeighborhoodDialogs::refuseName(ts2::ui::Screen& screen, const std::string& title, const std::string& message) {
-    message_.open(screen, width_, height_, title, message, {{kMessageOk, data_->text(kUiText, kOkText)}});
+    message_.open(screen, screen.size()[0], screen.size()[1], title, message, {{kMessageOk, data_->text(kUiText, kOkText)}});
     allowOk(screen, false);
 }
 

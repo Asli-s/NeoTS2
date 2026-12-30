@@ -87,7 +87,7 @@ private:
     void closeNameBox(ts2::ui::Screen& screen);
     void acceptName(ts2::ui::Screen& screen);
 
-    int root_ = -1, modalBefore_ = -1, width_ = 0, height_ = 0;
+    int root_ = -1, modalBefore_ = -1;
     Setup setup_;
     std::optional<ts2::sim::SimGroups> groups_;
     std::string group_;

@@ -254,6 +254,14 @@ public:
         size_ = {width, height};
         data_.setScreenSize(width, height);
     }
+    struct Place {
+        int window = -1;
+        int x = 0, y = 0, w = 0, h = 0;
+    };
+    [[nodiscard]] std::vector<Place> places() const;
+    // Windows that haven't moved since `before` stay in the middle or by their nearest edge after the
+    // screen's size changed from `was`.
+    void refit(const std::vector<Place>& before, std::array<int, 2> was);
     // How many window pixels a UI pixel takes when the UI is enlarged (UI Size). Text is then also
     // drawn that much sharper for the GPU, laid out as before, and the game's UI pictures are
     // enlarged by following their edges (see edgeUpscale2x) instead of shown as blocks of pixels.

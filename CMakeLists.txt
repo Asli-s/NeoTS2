@@ -831,7 +831,7 @@ else()
         tests/vm_scripts_tests.cpp tests/simulation_tests.cpp tests/route_planning_tests.cpp tests/vm_walking_tests.cpp
         tests/vm_set_to_next_tests.cpp tests/vm_animation_tests.cpp tests/formats_tests.cpp
         tests/models_and_images_tests.cpp tests/scene_tests.cpp tests/assets_tests.cpp tests/lighting_tests.cpp tests/render_plan_tests.cpp tests/content_tests.cpp
-        tests/ui_and_diag_tests.cpp tests/paths_tests.cpp tests/placement_tests.cpp tests/fuzz_regressions_tests.cpp tests/audio_tests.cpp tests/movie_tests.cpp tests/new_neighborhood_tests.cpp tests/gift_codes_tests.cpp tests/mesh_parts_tests.cpp tests/part_colour_tests.cpp tests/recolour_package_tests.cpp tests/colour_wheel_tests.cpp tests/move_in_rules_tests.cpp tests/send_to_college_tests.cpp tests/move_out_tests.cpp tests/effect_weather_tests.cpp tests/effect_motion_tests.cpp tests/gamepad_tests.cpp src/platform/gamepad.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/font_metrics.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp src/ui/accelerators.cpp app/colour_wheel.cpp app/object_materials.cpp app/placement_errors.cpp app/pad_controls.cpp)
+        tests/ui_and_diag_tests.cpp tests/paths_tests.cpp tests/placement_tests.cpp tests/fuzz_regressions_tests.cpp tests/audio_tests.cpp tests/movie_tests.cpp tests/new_neighborhood_tests.cpp tests/gift_codes_tests.cpp tests/mesh_parts_tests.cpp tests/part_colour_tests.cpp tests/recolour_package_tests.cpp tests/colour_wheel_tests.cpp tests/edge_scroll_tests.cpp tests/window_size_tests.cpp tests/move_in_rules_tests.cpp tests/send_to_college_tests.cpp tests/move_out_tests.cpp tests/effect_weather_tests.cpp tests/effect_motion_tests.cpp tests/gamepad_tests.cpp src/platform/gamepad.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/font_metrics.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp src/ui/accelerators.cpp app/colour_wheel.cpp app/object_materials.cpp app/placement_errors.cpp app/pad_controls.cpp)
     target_link_libraries(vm_tests PRIVATE ts2renderplan ts2sim ts2scene ts2paths ts2settings lua50 project_warnings)
     # Every fuzz target's entry point under its own name, so the tests replay the inputs kept in
     # fuzz/regressions/<target> through the same code the fuzzer ran.
@@ -861,8 +861,7 @@ else()
     # SDL 3 (set SDL3_DIR to its cmake folder), or from SDL 1.2 where there is no SDL 3 (Mac OS X 10.4 and
     # 10.5 on PowerPC). NEOTS2_PLATFORM picks: sdl3, sdl12, or auto, which takes SDL 3 when it is there (and SDL 1.2 on a Mac).
     # SDL 1.2 has the OpenGL 2 renderer only (the SDL GPU renderer needs SDL 3).
-    # They also need a shader compiler for HLSL (dxc, from the Windows SDK on Windows). Windows draws with
-    # Direct3D 12 and DXIL shaders, other systems with Vulkan and SPIR-V shaders, which need a dxc built with SPIR-V.
+    # They also need a shader compiler for HLSL (dxc, from the Windows SDK on Windows).
     set(NEOTS2_PLATFORM auto CACHE STRING "Where the window and input come from: sdl3, sdl12 or auto")
     set_property(CACHE NEOTS2_PLATFORM PROPERTY STRINGS auto sdl3 sdl12)
     if(NOT NEOTS2_PLATFORM MATCHES "^(auto|sdl3|sdl12)$")
@@ -964,7 +963,8 @@ else()
         add_library(ts2platform src/platform/time.cpp src/platform/gamepad.cpp)
         target_include_directories(ts2platform PUBLIC src)
         if(platform_name STREQUAL "sdl3")
-            target_sources(ts2platform PRIVATE src/platform/sdl3/platform_sdl3.cpp src/platform/sdl3/gamepad_sdl3.cpp)
+            target_sources(ts2platform PRIVATE src/platform/sdl3/platform_sdl3.cpp src/platform/sdl3/gamepad_sdl3.cpp
+                           src/platform/sdl3/window_room.cpp)
             target_link_libraries(ts2platform PUBLIC SDL3::SDL3 PRIVATE project_warnings)
             if(WIN32)
                 target_sources(ts2platform PRIVATE src/platform/sdl3/window_frame_win32.cpp)
@@ -1268,7 +1268,8 @@ else()
         endforeach()
 
         add_executable(neots2-launcher WIN32 app/launcher/main.cpp app/launcher/launcher_ui.cpp app/launcher/game_start.cpp
-                       app/launcher/launcher_style.cpp app/launcher/running_games.cpp app/launcher/release_check.cpp ${launcher_font_sources})
+                       app/launcher/launcher_style.cpp app/launcher/running_games.cpp app/launcher/release_check.cpp
+                       src/platform/sdl3/window_room.cpp ${launcher_font_sources})
         target_include_directories(neots2-launcher PRIVATE app ${CMAKE_BINARY_DIR}/generated)
         add_dependencies(neots2-launcher neots2_version)
         target_link_libraries(neots2-launcher PRIVATE ts2paths ts2settings imgui SDL3::SDL3 project_warnings)
@@ -1281,8 +1282,8 @@ else()
             target_compile_definitions(neots2-launcher PRIVATE NEOTS2_CRASHPAD=1)
         endif()
         if(WIN32)
-            target_sources(neots2-launcher PRIVATE app/launcher/launcher.rc app/launcher/launcher.manifest)
-            target_link_libraries(neots2-launcher PRIVATE winhttp)  # asking for the newest release
+            target_sources(neots2-launcher PRIVATE app/launcher/launcher.rc app/launcher/launcher.manifest src/platform/sdl3/window_frame_win32.cpp)
+            target_link_libraries(neots2-launcher PRIVATE dwmapi winhttp)  # asking for the newest release
         endif()
         if(MSVC)
             # SDL3.dll is loaded on first use, so the launcher can say what to do when it's missing.

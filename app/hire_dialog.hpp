@@ -71,7 +71,7 @@ private:
     // Asks about those hired who have a job. False when none has.
     bool askAboutJobs(ts2::ui::Screen& screen);
 
-    int root_ = -1, modalBefore_ = -1, width_ = 0, height_ = 0;
+    int root_ = -1, modalBefore_ = -1;
     std::vector<Applicant> applicants_;
     Portrait portraitOf_;
     BadgeList::Picture badgePicture_;

@@ -118,7 +118,6 @@ protected:
     std::optional<Piece> firstMarked() const;
 
     int root_ = -1;
-    int width_ = 0, height_ = 0;
     Goods goods_;
     Answer answer_;
     std::uint32_t age_ = 0, gender_ = 0;

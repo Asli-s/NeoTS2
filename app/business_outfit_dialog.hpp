@@ -87,7 +87,6 @@ private:
 
     int root_ = -1;
     int modalBefore_ = -1;
-    int width_ = 0, height_ = 0;
     Source source_;
     ts2::scene::AgeData planned_;
     std::uint32_t category_ = 0;  // the outfit the next change is copied from

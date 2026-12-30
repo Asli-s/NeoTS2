@@ -39,8 +39,6 @@ bool GroupDialog::open(ts2::ui::Screen& screen, int width, int height, ts2::sim:
         return false;
     }
     modalBefore_ = screen.modal();
-    width_ = width;
-    height_ = height;
     setup_ = std::move(setup);
     groups_.emplace(std::move(groups));
     std::ranges::stable_sort(setup_.sims, [](const Sim& a, const Sim& b) {
@@ -312,9 +310,9 @@ void GroupDialog::deleteGroup(ts2::ui::Screen& screen) {
 void GroupDialog::ask(ts2::ui::Screen& screen, Asked what, const std::string& title, const std::string& text) {
     asked_ = what;
     if (what == Asked::Message) {
-        question_.open(screen, width_, height_, title, text, {{kYesButton, setup_.texts.ok}});
+        question_.open(screen, screen.size()[0], screen.size()[1], title, text, {{kYesButton, setup_.texts.ok}});
     } else {
-        question_.open(screen, width_, height_, title, text, {{kYesButton, setup_.texts.yes}, {kNoButton, setup_.texts.no}});
+        question_.open(screen, screen.size()[0], screen.size()[1], title, text, {{kYesButton, setup_.texts.yes}, {kNoButton, setup_.texts.no}});
     }
 }
 
@@ -326,7 +324,7 @@ void GroupDialog::openNameBox(ts2::ui::Screen& screen) {
     }
     nameModalBefore_ = screen.modal();
     paintFills(screen, nameRoot_, kScripts, kNameScript);
-    screen.move(nameRoot_, (width_ - screen.width(nameRoot_)) / 2, (height_ - screen.height(nameRoot_)) / 2);
+    screen.move(nameRoot_, (screen.size()[0] - screen.width(nameRoot_)) / 2, (screen.size()[1] - screen.height(nameRoot_)) / 2);
     screen.raise(nameRoot_);
     screen.setModal(nameRoot_);
     name_.attach(screen, screen.find(nameRoot_, kNameEdit), kMostNameCharacters, true);

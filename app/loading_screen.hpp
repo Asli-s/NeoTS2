@@ -50,6 +50,7 @@ public:
     // Covers the `width` x `height` screen. `nowNs` starts the video's clock.
     void open(ts2::ui::Screen& screen, int width, int height, const Content& content, std::uint64_t nowNs);
     void setPicture(ts2::ui::Screen& screen, ts2::tga::Pixels picture);
+    void resize(ts2::ui::Screen& screen, int width, int height);
     void raise(ts2::ui::Screen& screen) const;
     // Shows the frames whose time has come.
     void tick(ts2::ui::Screen& screen, std::uint64_t nowNs);
@@ -62,9 +63,13 @@ public:
     bool isOpen() const { return root_ >= 0; }
 
 private:
+    void layOut(ts2::ui::Screen& screen, int width, int height);
+    void showPicture(ts2::ui::Screen& screen);
     void showFrame(ts2::ui::Screen& screen);
     void showSides(ts2::ui::Screen& screen);
 
+    Content content_;
+    ts2::tga::Pixels shownPicture_;
     int root_ = -1;
     int modalBefore_ = -1;  // the window that took the mouse before the screen opened
     int videoWindow_ = -1;

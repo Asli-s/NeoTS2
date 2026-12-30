@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -89,6 +90,7 @@ public:
     const Display& display() const { return display_; }
     // The window's real size, which may differ from the one asked for.
     void setWindowSize(int width, int height);
+    void takePlayersSize(std::array<int, 2> size);
     // The UI Size in force, which --ui-scale may have given instead of the saved one.
     void setUiScale(int percent);
     // True once after the display choices in force have changed.
@@ -129,6 +131,7 @@ private:
     int checkedSetting(const ts2::content::GraphicsGroup& group) const;
     void checkFullscreen(bool on);
     void showDisplay();
+    std::optional<std::array<int, 2>> newSize() const;
     Display pickedDisplay() const;
     void listFrameRates();
     // Picks the Frame Rate list's row for `limit`, or none when it has none.
@@ -167,6 +170,7 @@ private:
     double refreshRate_ = 0;
     int mostSmoothEdges_ = 1;
     std::vector<std::array<int, 2>> sizes_;  // the Screen Size list's rows
+    int shownSize_ = -1;
 
     DialogBox box_;
     std::string boxTitle_, boxText_, yes_, no_;

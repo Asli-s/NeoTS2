@@ -150,6 +150,18 @@ void CheatConsole::toggle(ts2::ui::Screen& screen, int width) {
     showOutput(screen);
 }
 
+void CheatConsole::fit(ts2::ui::Screen& screen, int width) {
+    if (!open_ || width == width_) {
+        return;
+    }
+    screen.remove(bar_);
+    build(screen, width);
+    layout(screen);
+    screen.setVisible(bar_, true);
+    showLine(screen);
+    showOutput(screen);
+}
+
 void CheatConsole::close(ts2::ui::Screen& screen) {
     if (!open_) {
         return;

@@ -421,6 +421,14 @@ void resizeFirstWindow(int, int) {}
 
 void setFirstWindowFullscreen(bool) {}
 
+bool firstWindowFullscreen() { return false; }
+
+WindowRoom firstWindowRoom() { return {}; }
+
+WindowState firstWindowState() { return {}; }
+
+void setResizeRedraw(std::function<void()>) {}
+
 void showFirstWindow() {}
 
 std::vector<DisplayMode> firstWindowDisplayModes() {

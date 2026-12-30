@@ -72,8 +72,11 @@ void Game::applyDisplayOptions() {
 }
 
 void Game::applyDisplay(const app::GraphicsOptionsPanel::Display& display) {
+    windowSize_.gameSized(ts2::platform::ticksNs());
+    const bool wasFullscreen = ts2::platform::firstWindowFullscreen();
     ts2::platform::setFirstWindowFullscreen(display.fullscreen);
-    if (!display.fullscreen) {
+    // Resizing also centres the window and ends its being maximized.
+    if (!display.fullscreen && (wasFullscreen || display.width != width_ || display.height != height_)) {
         ts2::platform::resizeFirstWindow(display.width, display.height);
     }
     // A new UI Size lays the UI out again even when the window keeps its size.

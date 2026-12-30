@@ -27,6 +27,7 @@
 #include "platform/platform.hpp"
 #include "scene/assets.hpp"
 #include "scene/pick.hpp"
+#include "settings/screen_choice.hpp"
 #include "sim/selection.hpp"
 #include "ui/fonts.hpp"
 #include "ui/screen.hpp"
@@ -123,10 +124,11 @@ std::uint32_t liveCursor(const ts2::scene::Instance* under, bool usable, bool si
     return app::Cursors::kLiveObjectUnavailable;
 }
 
-// Made smaller when needed to keep 800 x 600 UI pixels, the game's smallest layout. Never below 1.
-float uiScaleFor(int percent, int width, int height) {
-    const float fit = std::min(static_cast<float>(width) / 800, static_cast<float>(height) / 600);
-    const float scale = std::max(1.0f, std::min(static_cast<float>(percent) / 100, fit));
+// Keeps 800 x 600 UI pixels, or with `large` the 1024 x 768 that loaded panels of the usual layout need.
+float uiScaleFor(int percent, int width, int height, bool large = false) {
+    const float fit = large ? std::min(static_cast<float>(width) / ts2::content::UiData::kLargeWidth, static_cast<float>(height) / ts2::content::UiData::kLargeHeight)
+                            : std::min(static_cast<float>(width) / ts2::settings::kMinScreenWidth, static_cast<float>(height) / ts2::settings::kMinScreenHeight);
+    const float scale = std::max(large ? 0.0f : 1.0f, std::min(static_cast<float>(percent) / 100, fit));
     if (scale * 100 < static_cast<float>(percent)) {
         ts2::diag::info(std::format("the UI is drawn at {:.0f}% to fit the window", scale * 100));
     }
@@ -1875,6 +1877,7 @@ void Game::drawFrame() {
             windowShown_ = true;
             // A hidden window only goes fullscreen once it is shown.
             takeWindowSize();
+            windowSize_.gameSized(ts2::platform::ticksNs());
         }
         if (renderer_.deviceLost()) {
             app::showMessage(app::MessageKind::Error,
@@ -1896,14 +1899,27 @@ void Game::run() {
     running_ = options_.shot.empty() || building_.valid();
     lastFrame_ = ts2::platform::ticksNs();
     lastTimings_ = lastFrame_;
+    struct ResizeRedraw {
+        explicit ResizeRedraw(Game& game) { pf::setResizeRedraw([&game] { game.redrawWhileResized(); }); }
+        ~ResizeRedraw() { pf::setResizeRedraw({}); }
+        ResizeRedraw(const ResizeRedraw&) = delete;
+        ResizeRedraw& operator=(const ResizeRedraw&) = delete;
+    } const resizeRedraw(*this);
     while (running_) {
         ts2::diag::Timer frameTimer("frame");
         stepTaken_ = false;
         pf::Event e;
-        while (pf::pollEvent(e)) {
+        const auto nextEvent = [&] {
+            polling_ = true;
+            const bool more = pf::pollEvent(e);
+            polling_ = false;
+            return more;
+        };
+        while (nextEvent()) {
             addPadClick(e);
             handleEvent(e);
         }
+        largePanels_ = largePanels_ || (!openFolder_.empty() && !data_.smallLayouts());
         updateGamepad();
         applyTypedOptions();
         runShownSave();
@@ -1973,6 +1989,7 @@ void Game::run() {
         drawFrame();
         paceFrame();
     }
+    keepWindowSize(true);
     if (hoodMaking_.valid()) {
         hoodMaking_.wait();
     }
@@ -2006,11 +2023,13 @@ void Game::takeWindowSize(bool force) {
     }
     width_ = width;
     height_ = height;
-    uiScale_ = uiScaleFor(uiPercent_, width_, height_);
-    uiWidth_ = static_cast<int>(static_cast<float>(width_) / uiScale_);
-    uiHeight_ = static_cast<int>(static_cast<float>(height_) / uiScale_);
+    uiScale_ = uiScaleFor(uiPercent_, width_, height_, largePanels_);
+    uiWidth_ = static_cast<int>(static_cast<float>(width_) / uiScale_ + 0.01f);
+    uiHeight_ = static_cast<int>(static_cast<float>(height_) / uiScale_ + 0.01f);
+    const auto before = screen_.places();
+    const auto was = screen_.size();
     screen_.setSize(uiWidth_, uiHeight_);
-    screen_.setTextSharpness(uiScale_);
+    screen_.setTextSharpness(std::max(1.0f, uiScale_));
     lotUi_.setSize(uiWidth_, uiHeight_);
     hoodUi_.setSize(uiWidth_, uiHeight_);
     menuX_ = (uiWidth_ - screen_.width(menu_)) / 2;
@@ -2018,9 +2037,51 @@ void Game::takeWindowSize(bool force) {
     screen_.move(menu_, menuX_, menuY_);
     screen_.move(preview_, menuX_, menuY_);
     fitBackdrop();
+    if (loadingScreen_.isOpen()) {
+        loadingScreen_.resize(screen_, uiWidth_, uiHeight_);
+    }
     for (auto* panel : {&lotUi_.graphicsOptions(), &hoodUi_.graphicsOptions()}) {
         panel->setWindowSize(width_, height_);
         panel->centreBox();
+    }
+    screen_.refit(before, was);
+    cheatConsole_.fit(screen_, uiWidth_);
+}
+
+void Game::redrawWhileResized() {
+    constexpr std::uint64_t kEveryNs = 100'000'000;
+    const std::uint64_t now = ts2::platform::ticksNs();
+    if (!polling_ || !windowShown_ || now - resizeDrawn_ < kEveryNs || pf::firstWindowMinimized()) {
+        return;
+    }
+    try {
+        takeWindowSize();
+        drawFrame();
+    } catch (const std::exception& problem) {
+        // An exception must not pass through the system's code that calls this.
+        ts2::diag::warnOnce(std::string("the window could not be drawn while it was resized: ") + problem.what());
+    }
+    resizeDrawn_ = ts2::platform::ticksNs();
+}
+
+void Game::keepWindowSize(bool closing) {
+    if (!windowShown_ || !options_.shot.empty() || pf::firstWindowMinimized()) {
+        return;
+    }
+    const auto chosen = windowSize_.look(width_, height_, pf::firstWindowState(), ts2::platform::ticksNs(), closing);
+    if (!chosen || options_.user.empty()) {
+        return;
+    }
+    const auto room = pf::firstWindowRoom();
+    const bool largest = room.screenWidth > 0 && (chosen->maximized || (chosen->width == room.width && chosen->height == room.height));
+    const std::array<int, 2> size = largest ? std::array{room.screenWidth, room.screenHeight} : std::array{chosen->width, chosen->height};
+    for (auto* panel : {&lotUi_.graphicsOptions(), &hoodUi_.graphicsOptions(), &createSimOptions_.graphicsOptions()}) {
+        panel->takePlayersSize(size);
+    }
+    const auto save = largest ? ts2::settings::saveScreenSize : ts2::settings::saveWindowSize;
+    const bool saved = save(options_.user, size[0], size[1]);
+    if (!saved) {
+        ts2::diag::warnOnce("the window's size could not be saved");
     }
 }
 
@@ -2236,7 +2297,10 @@ int runMenu(const std::filesystem::path& install, const std::filesystem::path& s
     windowOptions.title = "NeoTS2";
     windowOptions.width = width;
     windowOptions.height = height;
-    windowOptions.resizable = false;
+    // Not in the original game: its window can't be resized.
+    windowOptions.resizable = true;
+    windowOptions.minWidth = ts2::settings::kMinScreenWidth;
+    windowOptions.minHeight = ts2::settings::kMinScreenHeight;
     windowOptions.highDensity = false;
     // Hidden until its first frame, so it never flashes at the wrong size.
     windowOptions.hidden = true;

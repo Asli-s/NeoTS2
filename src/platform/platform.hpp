@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -183,6 +184,22 @@ struct DisplayMode {
 };
 // The sizes its screen offers, each once, smallest first. Empty where the system can't say.
 [[nodiscard]] std::vector<DisplayMode> firstWindowDisplayModes();
+// All 0 where the system can't say.
+struct WindowRoom {
+    int width = 0, height = 0;
+    int screenWidth = 0, screenHeight = 0;
+};
+[[nodiscard]] WindowRoom firstWindowRoom();
+struct WindowState {
+    bool maximized = false, fullscreen = false;
+    std::uint32_t screen = 0;
+    int screenWidth = 0, screenHeight = 0;
+    bool operator==(const WindowState&) const = default;
+};
+[[nodiscard]] WindowState firstWindowState();
+// Some systems keep pollEvent from returning while the player drags the window's edge, and call `redraw`
+// meanwhile.
+void setResizeRedraw(std::function<void()> redraw);
 // Waits until the system has an event for the game, at most `ms` milliseconds.
 void waitForEvent(int ms);
 // The system's count of screen refreshes and their rate a second. Nullopt where it doesn't count them.
