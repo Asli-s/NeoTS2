@@ -98,10 +98,14 @@ void Game::dragCreateSimFace(const FaceSliderComponent::Change& change) {
     }
     const auto& editing = *createSim_->editing;
     auto& drag = createSim_->faceDrag;
+    const auto actor = std::ranges::find_if(lot_.actors, [&](const auto& a) { return a.object == static_cast<std::uint32_t>(editing.sim.object); });
+    if (actor == lot_.actors.end()) {
+        return;
+    }
+    const bool far = showsFarFace(lot_, *actor);
     if (!drag) {
-        const auto actor = std::ranges::find_if(lot_.actors, [&](const auto& a) { return a.object == static_cast<std::uint32_t>(editing.sim.object); });
-        auto start = lotLife_->editedFaceVertices(editing.now.look, editing.now.look.faceSteps());
-        if (!start || actor == lot_.actors.end()) {
+        auto start = lotLife_->editedFaceVertices(editing.now.look, editing.now.look.faceSteps(), far);
+        if (!start) {
             return;
         }
         drag = FaceDrag::begin(lot_, *actor, std::move(*start));
@@ -111,7 +115,7 @@ void Game::dragCreateSimFace(const FaceSliderComponent::Change& change) {
     }
     auto steps = editing.now.look.faceSteps();
     ts2::scene::addSliderStep(steps, change.family, change.value - ts2::scene::sliderValueOf(steps, change.family));
-    const auto face = lotLife_->editedFaceVertices(editing.now.look, steps);
+    const auto face = lotLife_->editedFaceVertices(editing.now.look, steps, far);
     if (const std::uint32_t moved = face ? drag->move(lot_, *face) : 0; moved > 0) {
         renderer_.updateMeshVertices(lot_, drag->mesh(), {{0, moved}});
     }

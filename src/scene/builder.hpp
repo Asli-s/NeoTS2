@@ -3,6 +3,7 @@
 #include "formats/cobject.hpp"
 #include "formats/scenegraph.hpp"
 #include "scene/assets.hpp"
+#include "scene/model_detail.hpp"
 #include "scene/scene.hpp"
 #include "scene/season_look.hpp"
 
@@ -10,6 +11,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -79,6 +81,27 @@ struct LotSea {
 struct MeshEdit {
     std::string key;
     std::function<void(scenegraph::Mesh&)> apply;
+    // Drawn in place of the changed mesh from kCoarseLevel on.
+    std::function<std::optional<scenegraph::Mesh>()> coarse = nullptr;
+};
+
+struct ModelRecipe {
+    std::string name;
+    std::vector<scenegraph::MaterialOverride> overrides;
+    std::optional<MeshEdit> edit;
+    std::optional<scenegraph::Link> at;
+    std::optional<Pose> places;  // joints as a lot saved them (see savedPoseModel)
+    Assets::Character character;
+    bool skinned = false;
+    bool hair = false;
+    bool drawShadows = false;
+    std::vector<scenegraph::Shape> shapes;  // only their levels of detail
+    bool severalJoints = false;
+    ModelDetail detail;
+    std::size_t primitives = 0;  // those after these were added later, such as snow
+
+    bool looksDifferent(const ModelDetail& now) const;
+    bool drawnCoarse() const;
 };
 
 class SceneBuilder {
@@ -110,6 +133,9 @@ public:
     // with different edits are kept apart by the edit's key.
     int skinnedModel(const std::string& name, const std::vector<scenegraph::MaterialOverride>& overrides,
                      const MeshEdit* edit = nullptr, const scenegraph::Link* at = nullptr, bool hair = false);
+    // Joints and morphs keep their places in the lists, with new ones after them. What was added to `old`,
+    // such as snow, stays.
+    std::optional<Mesh> remade(const Mesh& old, const std::vector<Material>& materials);
     // The box a model's shapes take in its own space, as the game measures a model: every group of
     // the level of detail drawn, with the ones that draw nothing (Null materials, a mirror's bounding
     // box) and its shadows. Nullopt for a model that can't be read or has no vertices.
@@ -149,13 +175,16 @@ public:
         const Pose* pose;
         bool skinned;
         bool hair;
+        const Mesh* old = nullptr;
+        const std::vector<Material>* materials = nullptr;
     };
     std::optional<ModelShapes> readModelShapes(const std::string& name, const Pose* places, const std::string& boneKey,
                                                const scenegraph::Link* at);
+    scenegraph::Shape readShape(std::span<const std::uint8_t> data);
     std::vector<std::pair<std::size_t, scenegraph::Mesh>> drawnMeshes(const scenegraph::Shape& shape, const std::string& name, const MeshEdit* edit);
     std::optional<scenegraph::Mesh> readShapeMesh(const scenegraph::Shape& shape, std::size_t item, const std::string& name, const MeshEdit* edit);
     std::optional<Primitive> groupPrimitive(const ModelRequest& request, const ModelShapes& model, const ModelShape& placed,
-                                            const scenegraph::Mesh& data, const scenegraph::Group& group, Mesh& mesh);
+                                            const scenegraph::Mesh& data, const scenegraph::Group& group, Mesh& mesh, bool& severalJoints);
     void addPickMeshes(const ModelRequest& request, const ModelShapes& model, const ModelShape& placed, const scenegraph::Mesh& data, Mesh& mesh);
     int composedFace(const scenegraph::Material& m);
     void readMaps(const scenegraph::Material& m, bool deprecated, Material& out);
@@ -341,6 +370,8 @@ private:
     int buildModel(const std::string& name, const std::vector<scenegraph::MaterialOverride>& overrides, const Pose* pose,
                    bool skinned = false, const Pose* places = nullptr, const std::string& boneKey = {},
                    const MeshEdit* edit = nullptr, const scenegraph::Link* at = nullptr, bool hair = false);
+    std::optional<Mesh> buildMesh(const ModelRequest& request, const ModelShapes& model, const MeshEdit* edit, Mesh mesh, bool& skinnedGroups,
+                                  bool& severalJoints);
     // A bump map's normal map (see Assets::normalMap), -1 when it is missing.
     int normalMap(const std::string& texture);
     // A wall covering's normal map, as the game gives walls one, -1 for none.

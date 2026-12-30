@@ -142,6 +142,7 @@ struct Shape {
     // version 8 and items that refer to the node instead of naming it.
     std::vector<std::optional<std::uint32_t>> geometryLinks;
     std::vector<std::uint32_t> detailLevels;  // per item: the level of detail it is drawn at
+    std::vector<std::uint32_t> namedLevels;
     std::vector<ShapePart> parts;
 };
 Shape parseShape(std::span<const std::uint8_t> data);

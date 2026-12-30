@@ -153,12 +153,18 @@ public:
     // (an NPC made from its object) keeps its looks there. Links into group 0xFFFFFFFF go to it.
     void useCharacterGroup(std::uint32_t group);
 
+    struct Character {
+        std::optional<std::uint32_t> localGroup, characterGroup;
+    };
+    Character characterNow() const { return character(); }
+
     // A character file or group in use until it goes out of scope, even when what uses it throws.
     // The one in use before comes back then, so holders can nest.
     class CharacterInUse {
     public:
         CharacterInUse(Assets& assets, const std::filesystem::path& file) : CharacterInUse(assets) { assets.useCharacterFile(file); }
         CharacterInUse(Assets& assets, std::uint32_t group) : CharacterInUse(assets) { assets.useCharacterGroup(group); }
+        CharacterInUse(Assets& assets, const Character& character) : CharacterInUse(assets) { assets.character() = character; }
         CharacterInUse(const CharacterInUse&) = delete;
         CharacterInUse& operator=(const CharacterInUse&) = delete;
         ~CharacterInUse() {
@@ -358,9 +364,6 @@ private:
     void readSkins();
     // The character file and the object group in use as a character. Each thread has its own, so a
     // Sim can be dressed beside the game's thread.
-    struct Character {
-        std::optional<std::uint32_t> localGroup, characterGroup;
-    };
     Character& character() const;
     // Each thread's characters by the Assets' id, since a later Assets can have a removed one's address.
     static std::map<std::uint64_t, Character>& threadCharacters();

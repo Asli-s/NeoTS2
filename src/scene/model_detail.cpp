@@ -36,4 +36,22 @@ std::vector<std::uint32_t> detailsToTry(const scenegraph::Shape& shape, std::uin
     return {fits, levels.end()};
 }
 
+std::string simplerNodeName(const std::string& node, std::uint32_t level) {
+    const auto at = node.find('_');
+    return at == std::string::npos ? std::string{} : node.substr(0, at) + "LOD" + std::to_string(level) + node.substr(at);
+}
+
+std::vector<std::uint32_t> twinLevels(const scenegraph::Shape& shape) {
+    // Twins past this level, such as the ones for the neighborhood at 90, are only drawn when the shape lists them.
+    constexpr std::uint32_t kLast = 30;
+    if (shape.geometryNodes.size() != 1 || shape.geometryNodes.front().empty() || detailOf(shape, 0) != 0) {
+        return {};
+    }
+    auto levels = shape.namedLevels.empty() ? std::vector<std::uint32_t>{kCoarseLevel} : shape.namedLevels;
+    std::erase_if(levels, [](std::uint32_t level) { return level == 0 || level > kLast; });
+    std::ranges::sort(levels);
+    levels.erase(std::unique(levels.begin(), levels.end()), levels.end());
+    return levels;
+}
+
 } // namespace ts2::scene

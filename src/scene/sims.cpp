@@ -767,10 +767,22 @@ SimLook newbornLook(Assets& assets, const BabyCatalog& catalog, const Newborn& b
 
 namespace {
 
+// The face shape's age number of an age flag: a young adult has the adult's face.
+std::uint8_t faceShapeAge(std::uint32_t ageFlag) {
+    switch (ageFlag) {
+    case kToddlerAge: return 0;
+    case kChildAge: return 1;
+    case kTeenAge: return 2;
+    case kElderAge: return 4;
+    case kBabyAge: return 5;
+    default: return 3;
+    }
+}
+
 // The change that turns a face into its face template's: the first template in catalog order of
 // the family, species, age and gender. None when there is no such template or its mesh can't be read.
 std::optional<MeshEdit> faceTemplateEdit(Assets& assets, const OutfitCatalog& catalog, const std::string& family, std::uint32_t age,
-                                         std::uint32_t gender, std::vector<std::string>& problems) {
+                                         std::uint32_t gender, const std::string& skinTone, std::vector<std::string>& problems) {
     constexpr std::uint32_t kHuman = 1;
     const auto t = std::find_if(catalog.faceTemplates.begin(), catalog.faceTemplates.end(), [&](const CatalogPart& p) {
         return p.family == family && (p.species & kHuman) && (p.age & age) && (p.gender & gender);
@@ -796,22 +808,14 @@ std::optional<MeshEdit> faceTemplateEdit(Assets& assets, const OutfitCatalog& ca
         auto from = std::make_shared<const sg::Mesh>(std::move(*mesh));
         auto masks = std::make_shared<const FaceMasks>(faceRegionMasks(assets, age));
         std::string key = "facetemplate_" + family + "_" + std::to_string(age) + "_" + std::to_string(gender);
-        return MeshEdit{std::move(key), [from, masks](sg::Mesh& m) { applyFaceTemplate(m, *from, *masks); }};
+        const auto coarse = [&assets, templates = std::vector<CatalogPart>{*t}, family, skinTone, shapeAge = faceShapeAge(age),
+                             shapeGender = static_cast<std::uint8_t>(gender == 1 ? 1 : 0)] {
+            return farFaceMesh(assets, skinTone, shapeAge, shapeGender, madeFaceVertices(assets, templates, family, skinTone, shapeAge, shapeGender, true));
+        };
+        return MeshEdit{std::move(key), [from, masks](sg::Mesh& m) { applyFaceTemplate(m, *from, *masks); }, coarse};
     } catch (const std::exception& ex) {
         problems.push_back(std::string("a face template can't be read: ") + ex.what());
         return std::nullopt;
-    }
-}
-
-// The face shape's age number of an age flag: a young adult has the adult's face.
-std::uint8_t faceShapeAge(std::uint32_t ageFlag) {
-    switch (ageFlag) {
-    case kToddlerAge: return 0;
-    case kChildAge: return 1;
-    case kTeenAge: return 2;
-    case kElderAge: return 4;
-    case kBabyAge: return 5;
-    default: return 3;
     }
 }
 
@@ -953,7 +957,7 @@ std::optional<SimPart> fittedMeshOverlay(Assets& assets, const OutfitCatalog& ca
 
 // None when the shape has no face of that age and gender.
 std::shared_ptr<const MeshEdit> faceShapeEdit(Assets& assets, const faceshape::FaceShape& shape, const std::string& name, std::uint32_t ageFlag,
-                                              std::uint32_t gender) {
+                                              std::uint32_t gender, const std::string& skinTone) {
     const std::uint32_t age = ageFlag == kYoungAdultAge ? kAdultAge : ageFlag;
     const auto* own = shape.find(faceShapeAge(age), gender == 1 ? 1 : 0, 0);
     if (own == nullptr) {
@@ -961,8 +965,15 @@ std::shared_ptr<const MeshEdit> faceShapeEdit(Assets& assets, const faceshape::F
     }
     auto masks = std::make_shared<const FaceMasks>(faceRegionMasks(assets, age));
     auto mesh = std::make_shared<const faceshape::FaceShape::Mesh>(*own);
+    auto farShape = std::make_shared<faceshape::FaceShape>();
+    if (const auto* far = shape.find(own->age, own->gender, static_cast<std::uint8_t>(kCoarseLevel))) {
+        farShape->meshes.push_back(*far);
+    }
+    const auto coarse = [&assets, farShape, skinTone, shapeAge = own->age, shapeGender = own->gender] {
+        return farFaceMesh(assets, skinTone, shapeAge, shapeGender, shapedFaceVertices(assets, *farShape, skinTone, shapeAge, shapeGender, true));
+    };
     return std::make_shared<const MeshEdit>(MeshEdit{"faceshape_" + name + "_" + std::to_string(age) + "_" + std::to_string(gender),
-                                                     [mesh, masks](sg::Mesh& m) { applyFaceShape(m, *mesh, *masks); }});
+                                                     [mesh, masks](sg::Mesh& m) { applyFaceShape(m, *mesh, *masks); }, coarse});
 }
 
 } // namespace
@@ -970,7 +981,7 @@ std::shared_ptr<const MeshEdit> faceShapeEdit(Assets& assets, const faceshape::F
 bool wearFaceShape(Assets& assets, SimLook& look, const faceshape::FaceShape& shape, const std::string& name) {
     const auto worn = std::find_if(look.parts.begin(), look.parts.end(), [](const SimPart& p) { return p.part == kFacePart; });
     const auto key = baseFacePart(assets, look.age == kYoungAdultAge ? kAdultAge : look.age, look.gender, look.skinTone);
-    auto edit = faceShapeEdit(assets, shape, name, look.age, look.gender);
+    auto edit = faceShapeEdit(assets, shape, name, look.age, look.gender, look.skinTone);
     auto base = worn != look.parts.end() && key && edit ? readPart(assets, *key, kFacePart, look.problems) : std::nullopt;
     if (!base) {
         return false;
@@ -1000,7 +1011,7 @@ SimLook madeSimLook(Assets& assets, const OutfitCatalog& catalog, const MadeLook
         }
     }
     if (made.faceShape) {
-        if (auto shared = faceShapeEdit(assets, *made.faceShape, made.faceShapeName, look.age, look.gender)) {
+        if (auto shared = faceShapeEdit(assets, *made.faceShape, made.faceShapeName, look.age, look.gender, look.skinTone)) {
             for (auto& part : look.parts) {
                 if (part.part == kFacePart) {
                     part.meshEdit = shared;
@@ -1009,7 +1020,7 @@ SimLook madeSimLook(Assets& assets, const OutfitCatalog& catalog, const MadeLook
         }
     } else if (!made.faceFamily.empty()) {
         if (auto edit = faceTemplateEdit(assets, catalog, made.faceFamily, look.age == kYoungAdultAge ? kAdultAge : look.age, look.gender,
-                                         look.problems)) {
+                                         look.skinTone, look.problems)) {
             auto shared = std::make_shared<const MeshEdit>(std::move(*edit));
             for (auto& part : look.parts) {
                 if (part.part == kFacePart) {
@@ -1155,7 +1166,7 @@ SimLook shopViewLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t
 
 SimLook presetPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const std::string& family) {
     SimLook look = facePictureLook(assets, catalog, age, gender);
-    if (auto edit = faceTemplateEdit(assets, catalog, family, age == kYoungAdultAge ? kAdultAge : age, gender, look.problems)) {
+    if (auto edit = faceTemplateEdit(assets, catalog, family, age == kYoungAdultAge ? kAdultAge : age, gender, look.skinTone, look.problems)) {
         auto shared = std::make_shared<const MeshEdit>(std::move(*edit));
         for (auto& part : look.parts) {
             if (part.part == kFacePart) {

@@ -304,10 +304,6 @@ void SdlGpuRenderer::replaceMeshes(const scene::Scene& scene, const std::vector<
     for (const std::size_t i : replaced) {
         packed.push_back(packMesh(scene.meshes[i], scene.materials, 0, data));
     }
-    // Only unskinned meshes without morphs (walls and floors) are replaced in place.
-    if (!data.skin.empty() || !data.morphs.empty()) {
-        return;
-    }
     const auto streams = gpuStreams(data.vertices, primitivesOf(packed));
     const auto vertexBytes = static_cast<Uint32>(streams.base.size());
     const auto extraBytes = static_cast<Uint32>(streams.extras.size());
@@ -334,8 +330,9 @@ void SdlGpuRenderer::replaceMeshes(const scene::Scene& scene, const std::vector<
             }
         }
     }
+    const bool still = data.skin.empty() && data.morphs.empty();
     const auto fits = [&](std::uint32_t s) {
-        if (s >= gpu_->meshBuffers.size() || usedElsewhere[s]) {
+        if (!still || s >= gpu_->meshBuffers.size() || usedElsewhere[s]) {
             return false;
         }
         const auto& b = gpu_->meshBuffers[s];
@@ -379,7 +376,7 @@ void SdlGpuRenderer::replaceMeshes(const scene::Scene& scene, const std::vector<
             if (!refill) {
                 SDL_GPUBufferCreateInfo info{};
                 info.usage = usage;
-                info.size = size + size / 2;
+                info.size = still ? size + size / 2 : size;
                 buffer = SDL_CreateGPUBuffer(device_, &info);
                 if (buffer == nullptr) {
                     throw sdlError("GPU buffer");
@@ -397,6 +394,13 @@ void SdlGpuRenderer::replaceMeshes(const scene::Scene& scene, const std::vector<
         fill(buffers.vertices, buffers.vertexCapacity, SDL_GPU_BUFFERUSAGE_VERTEX, streams.base.data(), vertexBytes);
         fill(buffers.extras, buffers.extraCapacity, SDL_GPU_BUFFERUSAGE_VERTEX, streams.extras.data(), extraBytes);
         fill(buffers.indices, buffers.indexCapacity, SDL_GPU_BUFFERUSAGE_INDEX, data.indices.data(), indexBytes);
+        if (!data.skin.empty()) {
+            buffers.skin = filledBuffer(device_, pass, SDL_GPU_BUFFERUSAGE_VERTEX, data.skin.data(), static_cast<Uint32>(data.skin.size()));
+        }
+        if (!data.morphs.empty()) {
+            buffers.morphs = filledBuffer(device_, pass, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, data.morphs.data(),
+                                          static_cast<Uint32>(data.morphs.size() * sizeof(float)));
+        }
         pass.end();
         submit(pass.commandBuffer());
     }

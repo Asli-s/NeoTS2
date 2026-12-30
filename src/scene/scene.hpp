@@ -390,6 +390,8 @@ struct MorphName {
     bool operator==(const MorphName&) const = default;
 };
 
+struct ModelRecipe;
+
 struct Mesh {
     std::string name;
     std::vector<Primitive> primitives;
@@ -401,6 +403,7 @@ struct Mesh {
     // tested.
     std::vector<Primitive> pick;
     bool pickRead = false;
+    std::shared_ptr<const ModelRecipe> recipe;
 };
 
 // What a placed mesh is, for choosing what a view shows.

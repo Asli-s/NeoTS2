@@ -288,7 +288,15 @@ void Game::applyGraphicsOptions() {
     const auto& graphics = lotUi_.graphicsOptions();
     applyEffectOptions();
     const int level = graphics.propNumber("ObjectDetail", "lodOverride", 0);
+    const auto detailBefore = ts2::scene::modelDetail();
     ts2::scene::setModelDetail({static_cast<std::uint32_t>(std::max(level, 0)), level > 0 && graphics.propOn("ObjectDetail", "reduceBoneWeights")});
+    if (lotLife_ && ts2::scene::modelDetail() != detailBefore) {
+        lotLife_->showNewDetail();
+        // The light is kept by a mesh's groups, which another level can have in another order.
+        if (lotDaylight_) {
+            lotDaylight_->lightAgain();
+        }
+    }
     objectHiding_ = graphics.propNumber("ObjectHiding", "renderInsideVisibleObjects", 0) != 0;
     renderer_.setBumpMapping(options_.bumpMapping);
     renderer_.setMaterialDetailBumps(graphics.propOn("MaterialDetail", "bumpMapping"));

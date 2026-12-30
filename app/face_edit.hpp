@@ -22,6 +22,8 @@ float presetWeight(const std::vector<ts2::scene::FaceStep>& steps, const std::st
 // more, with the weight kept in hundredths. False when the face is there already.
 bool addPresetPick(std::vector<ts2::scene::FaceStep>& steps, const std::string& family, const std::string& regions, bool nudge);
 
+bool showsFarFace(const ts2::scene::Scene& scene, const ts2::scene::Actor& actor);
+
 // A drawn face that follows a slider while it is dragged, without building the Sim again.
 class FaceDrag {
 public:

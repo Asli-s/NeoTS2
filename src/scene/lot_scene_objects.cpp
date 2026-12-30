@@ -567,6 +567,7 @@ bool layRug(Scene& scene, Instance& instance, int texinfo, int texture, int own,
     const int storey = level - scene.groundLevel + 1;
     const Transform toModel = inLot.rigidInverse();
     Mesh rug = scene.meshes[static_cast<std::size_t>(texinfo)];
+    rug.recipe.reset();  // built again from its file, it would no longer be laid
     rug.name = scene.meshes[static_cast<std::size_t>(texinfo)].name + " rug";
     for (Primitive& p : rug.primitives) {
         const std::size_t count = p.positions.size() / 3;

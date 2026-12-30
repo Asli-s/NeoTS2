@@ -857,6 +857,7 @@ public:
     // The scene's meshes whose shapes changed this frame, to be uploaded again (their instances are
     // among changedInstances).
     const std::vector<std::size_t>& changedMeshes() const { return changedMeshes_; }
+    void showNewDetail() { meshesAtDetail_ = 0; }
     // Whether the last update hid or showed an instance, so what is shown must be worked out again.
     bool shownChanged() const { return shownChanged_; }
     // The lot instances the last update lit anew because they moved into other light or shade (see
@@ -921,14 +922,14 @@ public:
                                                                const std::vector<std::pair<std::string, bool>>& picks, const std::string& skin,
                                                                bool seamLimits);
     std::optional<ts2::scene::NewbornFaceVertices> editedFaceVertices(const ts2::scene::EditedSim& sim,
-                                                                     const std::vector<ts2::scene::FaceStep>& steps);
+                                                                     const std::vector<ts2::scene::FaceStep>& steps, bool far);
     // Plastic surgery. The face shape the Sim wears, null when its character file has none. The face
-    // `start` after `steps`, whole or only the drawn age's vertices, null when it can't be made.
+    // `start` after `steps`, whole or only the drawn age's vertices, near or far, null when it can't be made.
     std::shared_ptr<const ts2::faceshape::FaceShape> wornFaceShape(const AppearanceHairs& sim);
     std::shared_ptr<const ts2::faceshape::FaceShape> reshapedFace(const AppearanceHairs& sim, const ts2::faceshape::FaceShape& start,
                                                                   const std::vector<ts2::scene::FaceStep>& steps);
     std::optional<ts2::scene::NewbornFaceVertices> reshapedFaceVertices(const AppearanceHairs& sim, const ts2::faceshape::FaceShape& start,
-                                                                        const std::vector<ts2::scene::FaceStep>& steps);
+                                                                        const std::vector<ts2::scene::FaceStep>& steps, bool far);
     // Gives the Sim a face of this shape under the overlays it wears. With `everyAge` a save builds its
     // faces of the ages ahead anew too. False when it can't.
     bool wearReshapedFace(std::int16_t simId, std::shared_ptr<const ts2::faceshape::FaceShape> shape, bool everyAge);
@@ -1415,8 +1416,8 @@ private:
     std::optional<std::array<float, 3>> cameraEye_;
     std::optional<ts2::scene::objectfade::View> objectFade_;
     const ts2::scene::ScenePose* fadePose_ = nullptr;  // only during fadeObjects
-    std::set<std::size_t> fadedSims_;  // instances of Sims a cutscene hides
-    std::set<std::int16_t> goneSims_;  // and the Sims, whose carried things go with them
+    std::set<std::size_t> fadedSims_;
+    std::set<std::int16_t> goneSims_;
     ts2::scene::Transform lotFrame_;  // the lot's place in the scene
     ts2::sim::TickPacer pacer_;
     double watchMs_ = 0;      // real ms the speed clock has run, which stops while paused
@@ -1729,6 +1730,8 @@ private:
     bool toolTilesChanged_ = false;
     void placeToolTiles(ts2::scene::Scene& scene);
     std::vector<std::size_t> changedMeshes_;
+    void remakeForDetail(ts2::scene::Scene& scene);
+    std::size_t meshesAtDetail_ = 0;
     // Each rug instance's meshes (see relayRug): its texinfo model (-1 for none) and
     // its own model, found once for the object and model it draws.
     struct RugParts {

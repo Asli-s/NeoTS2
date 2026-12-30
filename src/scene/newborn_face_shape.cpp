@@ -1,5 +1,6 @@
 #include "scene/newborn_face_shape.hpp"
 
+#include "scene/model_detail.hpp"
 #include "scene/newborn_face.hpp"
 #include "scene/outfit_catalog.hpp"
 
@@ -13,6 +14,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -205,7 +207,7 @@ FaceMasks cornerMasks(Assets& assets, std::uint32_t age, bool far) {
                     mesh = shapeMesh(assets, l);
                 } else if (const auto nearShape = assets.byKey(l)) {
                     const sg::Shape shape = sg::parseShape(*nearShape);
-                    const std::string node = shape.geometryNodes.empty() ? std::string{} : farName(shape.geometryNodes[0], shape.geometryNodes[0].find('_'));
+                    const std::string node = shape.geometryNodes.empty() ? std::string{} : simplerNodeName(shape.geometryNodes[0], kCoarseLevel);
                     mesh = node.empty() ? std::nullopt : meshOfNode(assets, assets.byName(kGmnd, node));
                 }
                 if (!mesh) {
@@ -476,7 +478,7 @@ std::optional<sg::Mesh> recordMesh(Assets& assets, const sg::Link& key, bool far
         return std::nullopt;
     }
     const sg::Shape shape = sg::parseShape(*nearShape);
-    const std::string node = shape.geometryNodes.empty() ? std::string{} : farName(shape.geometryNodes[0], shape.geometryNodes[0].find('_'));
+    const std::string node = shape.geometryNodes.empty() ? std::string{} : simplerNodeName(shape.geometryNodes[0], kCoarseLevel);
     return node.empty() ? std::nullopt : meshOfNode(assets, assets.byName(kGmnd, node));
 }
 
@@ -967,6 +969,30 @@ std::optional<NewbornFaceVertices> shapedFaceVertices(Assets& assets, const face
     return out;
 }
 
+std::optional<sg::Mesh> farFaceMesh(Assets& assets, const std::string& skinTone, std::uint8_t age, std::uint8_t gender,
+                                    const std::optional<NewbornFaceVertices>& face) {
+    const auto node = age < kAgeFlags.size() ? baseNode(assets, *faceParts(assets), kAgeFlags[age], gender == 0 ? 2 : 1, true, skinTone) : std::nullopt;
+    auto mesh = meshOfNode(assets, node);
+    const sg::Group* group = mesh ? faceGroup(*mesh) : nullptr;
+    if (group == nullptr) {
+        return std::nullopt;
+    }
+    mesh->noShadow = sg::noShadowGroups(*node);
+    const auto& link = mesh->links[group->link];
+    if (!face || std::ranges::any_of(link.aliases, [](const auto& alias) { return !alias.empty(); })) {
+        return mesh;
+    }
+    const auto write = [&](std::uint32_t identity, const std::vector<float>& values) {
+        const auto at = std::ranges::find_if(link.elements, [&](std::uint16_t e) { return e < mesh->elements.size() && mesh->elements[e].identity == identity; });
+        if (at != link.elements.end() && mesh->elements[*at].data.size() == values.size() * sizeof(float)) {
+            std::memcpy(mesh->elements[*at].data.data(), values.data(), values.size() * sizeof(float));
+        }
+    };
+    write(sg::kPositions, face->positions);
+    write(sg::kNormals, face->normals);
+    return mesh;
+}
+
 std::vector<FaceGrip> newbornFaceGrips(Assets& assets, const faceshape::FaceShape& a, const faceshape::FaceShape& b, const FacePicks& picks,
                                        const std::string& skinTone, int age, std::uint32_t genderFlag, const std::string& skeletonName,
                                        bool singlePrecision, bool seamLimits) {
@@ -1331,12 +1357,12 @@ std::optional<faceshape::FaceShape> editedFaceShape(Assets& assets, const Outfit
 
 std::optional<NewbornFaceVertices> editedFaceVertices(Assets& assets, const OutfitCatalog& catalog, const faceshape::FaceShape& start,
                                                       std::span<const FaceStep> steps, const std::string& skinTone, std::uint8_t age,
-                                                      std::uint8_t gender) {
+                                                      std::uint8_t gender, bool far) {
     if (age >= kAgeFlags.size()) {
         return std::nullopt;
     }
     try {
-        auto edited = editedFace(assets, catalog, start, steps, skinTone, age, gender, 0);
+        auto edited = editedFace(assets, catalog, start, steps, skinTone, age, gender, far ? kFarGroup : std::uint8_t{0});
         if (!edited) {
             return std::nullopt;
         }

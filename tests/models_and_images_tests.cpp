@@ -155,6 +155,28 @@ void shapesAreDrawnAtTheDetailAskedFor() {
     CHECK(ts2::scene::detailsToTry({}, 35).empty());
 }
 
+void aShapeWithOneNodeHasSimplerTwinsByName() {
+    using ts2::scene::simplerNodeName;
+    CHECK(simplerNodeName("afHairPigtails_tslocator_gmnd", 15) == "afHairPigtailsLOD15_tslocator_gmnd");
+    CHECK(simplerNodeName("plain", 15).empty());
+    using Levels = std::vector<std::uint32_t>;
+    ts2::scenegraph::Shape shape;
+    CHECK(ts2::scene::twinLevels(shape).empty());
+    shape.geometryNodes = {"near_gmnd"};
+    shape.detailLevels = {0};
+    CHECK((ts2::scene::twinLevels(shape) == Levels{15}));
+    shape.namedLevels = {90, 20, 0, 15, 20, 31};
+    CHECK((ts2::scene::twinLevels(shape) == Levels{15, 20}));
+    shape.namedLevels = {90};
+    CHECK(ts2::scene::twinLevels(shape).empty());
+    shape.namedLevels.clear();
+    shape.detailLevels = {15};
+    CHECK(ts2::scene::twinLevels(shape).empty());
+    shape.geometryNodes = {"near_gmnd", "far_gmnd"};
+    shape.detailLevels = {0, 15};
+    CHECK(ts2::scene::twinLevels(shape).empty());
+}
+
 // Before version 8 a shape's items refer to their geometry node by link (two bytes and the index in
 // the links) instead of naming it. Version 6 has no level-of-detail list, as in lot imposters.
 void shapeBeforeVersion8LinksItsGeometry() {
@@ -1716,6 +1738,7 @@ std::vector<Test> modelAndImageTests() {
         {"shape skips part extra names", shapeSkipsPartExtraNames},
         {"shape before version 8 links its geometry", shapeBeforeVersion8LinksItsGeometry},
         {"Shapes are drawn at the detail asked for", shapesAreDrawnAtTheDetailAskedFor},
+        {"A shape with one node has simpler twins by name", aShapeWithOneNodeHasSimplerTwinsByName},
         {"old mesh versions parse", oldMeshVersionsParse},
         {"old texture versions parse", oldTextureVersionsParse},
         {"bump heights become the game's normals", bumpHeightsBecomeTheGamesNormals},

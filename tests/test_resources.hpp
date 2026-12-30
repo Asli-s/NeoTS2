@@ -175,6 +175,7 @@ struct MeshSkin {
     std::uint32_t joints = 1;
     std::array<float, 3> rest{0, 0, 0};
     std::vector<float> hull;
+    float second = 0;
 };
 
 // A mesh (GMDC, version 4) of one triangle-list group: positions (three floats per vertex), and
@@ -227,12 +228,13 @@ inline std::vector<std::uint8_t> mesh(const std::string& name, const std::string
         b.u32(0);
         b.u32(vertices * 4);
         for (std::uint32_t v = 0; v < vertices; ++v) {
-            for (const std::uint8_t i : std::initializer_list<std::uint8_t>{0, 0xFF, 0xFF, 0xFF}) {
+            const std::uint8_t other = skin->second > 0 ? 0 : 0xFF;
+            for (const std::uint8_t i : std::initializer_list<std::uint8_t>{0, other, 0xFF, 0xFF}) {
                 b.u8(i);
             }
         }
         b.u32(0);
-        element(ts2::scenegraph::kBlendWeights, 0, std::vector<float>(vertices, 1.0f), 0);
+        element(ts2::scenegraph::kBlendWeights, 0, std::vector<float>(vertices, 1.0f - skin->second), 0);
     }
     b.u32(1);  // links
     b.u32(elements);

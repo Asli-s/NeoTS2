@@ -444,7 +444,7 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
             key += std::format(" {}={}", region, fromA ? 'a' : 'b');
         }
         baby.face = std::make_shared<const ts2::scene::MeshEdit>(ts2::scene::newbornFaceEdit(
-            assets_, newbornFaces_, std::move(key), shape(made->parentA), shape(made->parentB), made->facePicks));
+            assets_, newbornFaces_, std::move(key), shape(made->parentA), shape(made->parentB), made->facePicks, baby.gender, baby.skinTone));
         look = ts2::scene::newbornLook(assets_, babyCatalog_.get(), baby);
     } else if (isMadeHuman(neighbor)) {
         // A human made from a template during play: its look drawn as Make New Character draws it.
@@ -2092,19 +2092,19 @@ std::optional<std::uint8_t> shapeAgeOf(std::uint32_t ageFlag) {
 } // namespace
 
 std::optional<ts2::scene::NewbornFaceVertices> LotLife::editedFaceVertices(const ts2::scene::EditedSim& sim,
-                                                                           const std::vector<ts2::scene::FaceStep>& steps) {
+                                                                           const std::vector<ts2::scene::FaceStep>& steps, bool far) {
     const auto age = shapeAgeOf(sim.age());
     const auto start = faceStart(sim);
     if (!age || !start) {
         return std::nullopt;
     }
-    return ts2::scene::editedFaceVertices(assets_, outfitCatalog_.get(), *start, steps, sim.skin(), *age, sim.gender() == 1 ? 1 : 0);
+    return ts2::scene::editedFaceVertices(assets_, outfitCatalog_.get(), *start, steps, sim.skin(), *age, sim.gender() == 1 ? 1 : 0, far);
 }
 
 std::optional<ts2::scene::NewbornFaceVertices> LotLife::reshapedFaceVertices(const AppearanceHairs& sim, const ts2::faceshape::FaceShape& start,
-                                                                             const std::vector<ts2::scene::FaceStep>& steps) {
+                                                                             const std::vector<ts2::scene::FaceStep>& steps, bool far) {
     const auto age = shapeAgeOf(sim.age);
-    return age ? ts2::scene::editedFaceVertices(assets_, outfitCatalog_.get(), start, steps, skinToneOf(sim.data), *age, sim.gender == 1 ? 1 : 0)
+    return age ? ts2::scene::editedFaceVertices(assets_, outfitCatalog_.get(), start, steps, skinToneOf(sim.data), *age, sim.gender == 1 ? 1 : 0, far)
                : std::nullopt;
 }
 

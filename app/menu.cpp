@@ -1534,7 +1534,7 @@ void Game::sendLotChanges() {
         lotVisible_ = lotShown();
         renderer_.show(lotVisible_);
     }
-    if (!lotLife_->changedInstances().empty()) {
+    if (!lotLife_->changedInstances().empty() || !lotLife_->changedMeshes().empty()) {
         renderer_.addMaterials(lot_);
         renderer_.addMeshes(lot_);
         if (!lotLife_->changedMeshes().empty()) {

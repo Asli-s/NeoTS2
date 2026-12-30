@@ -51,10 +51,10 @@ struct NewbornFaceVertices {
     std::vector<float> uvs;  // two per vertex, from editedFaceVertices only
 };
 
-// The near mesh of one age and gender of editedFaceShape's face, quick enough for a slider's drag.
+// One mesh of one age and gender of editedFaceShape's face, quick enough for a slider's drag.
 std::optional<NewbornFaceVertices> editedFaceVertices(Assets& assets, const OutfitCatalog& catalog, const faceshape::FaceShape& start,
                                                       std::span<const FaceStep> steps, const std::string& skinTone, std::uint8_t age,
-                                                      std::uint8_t gender);
+                                                      std::uint8_t gender, bool far = false);
 
 std::optional<NewbornFaceVertices> newbornFaceVertices(Assets& assets, const faceshape::FaceShape& a, const faceshape::FaceShape& b,
                                                        const FacePicks& picks, const std::string& skinTone, std::uint8_t age,
@@ -70,6 +70,9 @@ std::optional<NewbornFaceVertices> madeFaceVertices(Assets& assets, const std::v
 // no fitting mesh. None when the base face is missing.
 std::optional<NewbornFaceVertices> shapedFaceVertices(Assets& assets, const faceshape::FaceShape& shape, const std::string& skinTone,
                                                       std::uint8_t age, std::uint8_t gender, bool far);
+
+std::optional<scenegraph::Mesh> farFaceMesh(Assets& assets, const std::string& skinTone, std::uint8_t age, std::uint8_t gender,
+                                            const std::optional<NewbornFaceVertices>& face);
 
 // A grip's place on a new Sim's face (glasses_grip, mouth_grip), for its model's bone adjustments.
 struct FaceGrip {

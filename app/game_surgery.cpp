@@ -107,14 +107,15 @@ void Game::dragSurgeryFace(const LotLife::AppearanceHairs& sim, const ts2::faces
     if (!surgery_.shown) {
         return;
     }
+    const bool far = showsFarFace(lot_, surgery_.shown->actor);
     if (!surgery_.drag) {
-        auto shown = surgery_.shownFace ? lotLife_->reshapedFaceVertices(sim, *surgery_.shownFace, {}) : std::nullopt;
+        auto shown = surgery_.shownFace ? lotLife_->reshapedFaceVertices(sim, *surgery_.shownFace, {}, far) : std::nullopt;
         surgery_.drag = shown ? FaceDrag::begin(lot_, surgery_.shown->actor, std::move(*shown)) : std::nullopt;
         if (!surgery_.drag) {
             return;
         }
     }
-    const auto face = lotLife_->reshapedFaceVertices(sim, start, steps);
+    const auto face = lotLife_->reshapedFaceVertices(sim, start, steps, far);
     if (const std::uint32_t moved = face ? surgery_.drag->move(lot_, *face) : 0; moved > 0) {
         renderer_.updateMeshVertices(lot_, surgery_.drag->mesh(), {{0, moved}});
     }

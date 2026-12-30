@@ -57,6 +57,14 @@ std::vector<int> matchFace(const ts2::scene::Primitive& p, const std::vector<flo
 
 } // namespace
 
+bool showsFarFace(const ts2::scene::Scene& scene, const ts2::scene::Actor& actor) {
+    return std::ranges::any_of(actor.skinned, [&](const auto& s) {
+        const int m = s.part == ts2::scene::kFacePart && s.instance < scene.instances.size() ? scene.instances[s.instance].mesh : -1;
+        const auto* recipe = m >= 0 && static_cast<std::size_t>(m) < scene.meshes.size() ? scene.meshes[static_cast<std::size_t>(m)].recipe.get() : nullptr;
+        return recipe != nullptr && recipe->drawnCoarse();
+    });
+}
+
 std::optional<FaceDrag> FaceDrag::begin(const ts2::scene::Scene& scene, const ts2::scene::Actor& actor, ts2::scene::NewbornFaceVertices start) {
     for (const auto& s : actor.skinned) {
         const int m = s.part == ts2::scene::kFacePart && s.instance < scene.instances.size() ? scene.instances[s.instance].mesh : -1;

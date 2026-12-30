@@ -421,6 +421,34 @@ int SceneBuilder::savedPoseModel(const std::string& name, const std::vector<sg::
     return models_[key] = buildModel(name, overrides, nullptr, false, &places, boneKey);
 }
 
+namespace {
+
+// Not in the original game: the Smoother Sims option smooths Sims' opaque surfaces, once as the
+// mesh is made, since Sims wearing the same part share it. Hair and see-through parts keep theirs.
+void smoothSimSurfaces(Mesh& mesh, const std::vector<Material>& materials, bool edited) {
+    if (!smoothSims()) {
+        return;
+    }
+    std::vector<Primitive*> smoothed;
+    for (auto& p : mesh.primitives) {
+        const Material* m = p.material >= 0 && static_cast<std::size_t>(p.material) < materials.size() ? &materials[static_cast<std::size_t>(p.material)] : nullptr;
+        if (m && m->simLighting && m->alpha == AlphaMode::Opaque) {
+            smoothed.push_back(&p);
+        }
+    }
+    // Each part is smoothed on its own, so all are smoothed in parallel. A face built with an edit
+    // keeps its unsmoothed copy for Create a Sim's slider drags.
+    forEachIndex(smoothed.size(), [&](std::size_t i) {
+        auto& p = *smoothed[i];
+        if (edited) {
+            p.beforeSmoothing = std::make_shared<const Primitive>(p);
+        }
+        smoothSubdivide(p);
+    });
+}
+
+} // namespace
+
 int SceneBuilder::skinnedModel(const std::string& name, const std::vector<sg::MaterialOverride>& overrides, const MeshEdit* edit,
                                const sg::Link* at, bool hair) {
     std::string key = lower(name) + modelKeyText(at) + (hair ? "|hair" : "") + "|skinned";
@@ -434,27 +462,8 @@ int SceneBuilder::skinnedModel(const std::string& name, const std::vector<sg::Ma
         return it->second;
     }
     const int mesh = models_[key] = buildModel(name, overrides, nullptr, true, nullptr, {}, edit, at, hair);
-    // Not in the original game: the Smoother Sims option smooths Sims' opaque surfaces, once as the
-    // mesh is made, since Sims wearing the same part share it. Hair and see-through parts keep theirs.
-    if (smoothSims() && !hair && mesh >= 0) {
-        std::vector<Primitive*> smoothed;
-        for (auto& p : scene_.meshes[static_cast<std::size_t>(mesh)].primitives) {
-            const Material* m = p.material >= 0 && static_cast<std::size_t>(p.material) < scene_.materials.size()
-                                    ? &scene_.materials[static_cast<std::size_t>(p.material)]
-                                    : nullptr;
-            if (m && m->simLighting && m->alpha == AlphaMode::Opaque) {
-                smoothed.push_back(&p);
-            }
-        }
-        // Each part is smoothed on its own, so all are smoothed in parallel. A face built with an edit
-        // keeps its unsmoothed copy for Create a Sim's slider drags.
-        forEachIndex(smoothed.size(), [&](std::size_t i) {
-            auto& p = *smoothed[i];
-            if (edit != nullptr) {
-                p.beforeSmoothing = std::make_shared<const Primitive>(p);
-            }
-            smoothSubdivide(p);
-        });
+    if (!hair && mesh >= 0) {
+        smoothSimSurfaces(scene_.meshes[static_cast<std::size_t>(mesh)], scene_.materials, edit != nullptr);
     }
     return mesh;
 }
@@ -2050,10 +2059,11 @@ int skinEntry(const std::string& joint, const Transform& inverseBind, const Tran
 // doesn't name are dropped and the rest scaled up to one. A vertex left without any follows no
 // joint. Returns false (and adds nothing) when the group has no skinning data. A link that reaches
 // its positions through aliases is skinned only when its blend data holds one entry per vertex, as
-// the faces of NPCs kept in the object packages do (the Therapist's).
+// the faces of NPCs kept in the object packages do (the Therapist's). `severalJoints` is also set for
+// vertices with several joints that follow only one.
 bool skinData(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group& group, const std::map<int, std::string>& joints,
               const std::map<std::string, Transform>& rests, const Transform& placement, std::vector<SkinJoint>& skin,
-              Primitive& p) {
+              Primitive& p, bool& severalJoints) {
     const std::size_t vertices = p.positions.size() / 3;
     const sg::Element* indices = mesh.find(link, sg::kBlendIndices);
     const sg::Element* weightElement = mesh.find(link, sg::kBlendWeights);
@@ -2086,12 +2096,15 @@ bool skinData(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group
             if (b == 0xFF || b >= entries.size() || entries[b] < 0 || w <= 0) {
                 continue;
             }
+            if (used > 0) {
+                severalJoints = true;
+                if (firstJointOnly) {
+                    break;
+                }
+            }
             p.joints[v * 4 + k] = static_cast<std::uint8_t>(entries[b]);
             p.weights[v * 4 + k] = w;
             used += w;
-            if (firstJointOnly) {
-                break;
-            }
         }
         if (used > 0) {
             for (std::size_t k = 0; k < 4; ++k) {
@@ -2171,11 +2184,110 @@ int SceneBuilder::buildModel(const std::string& name, const std::vector<sg::Mate
         return -1;
     }
     const ModelRequest request{name, overrides, pose, skinned, hair};
-    Mesh mesh;
+    bool skinnedGroups = false, severalJoints = false;
+    // Read first, so that a mesh built while the option changes counts as built at the old detail.
+    const ModelDetail detail = modelDetail();
+    auto mesh = buildMesh(request, *model, edit, {}, skinnedGroups, severalJoints);
+    if (!mesh) {
+        return -1;
+    }
+    if (!skinnedGroups && model->shapeJoints.size() == 1 && !model->shapeJoints.begin()->empty()) {
+        followJoints_.try_emplace(boneKey.empty() ? lower(name) : boneKey, *model->shapeJoints.begin());
+    }
+    std::vector<sg::Shape> levels;
+    if (edit == nullptr) {
+        for (const auto& s : model->shapes) {
+            auto& l = levels.emplace_back();
+            l.geometryNodes.resize(s.shape.geometryNodes.size());
+            l.detailLevels = s.shape.detailLevels;
+        }
+    } else if (edit->coarse) {
+        auto& l = levels.emplace_back();
+        l.geometryNodes.resize(2);
+        l.detailLevels = {0, kCoarseLevel};
+    }
+    const bool severalLevels = std::ranges::any_of(levels, [](const sg::Shape& s) {
+        return std::ranges::adjacent_find(s.detailLevels, std::not_equal_to{}) != s.detailLevels.end();
+    });
+    if (pose == nullptr && (severalLevels || severalJoints)) {
+        auto recipe = std::make_shared<ModelRecipe>();
+        recipe->name = name;
+        recipe->overrides = overrides;
+        if (edit != nullptr) {
+            recipe->edit = *edit;
+        }
+        if (at != nullptr) {
+            recipe->at = *at;
+        }
+        if (places != nullptr) {
+            recipe->places = *places;
+        }
+        recipe->character = assets_.characterNow();
+        recipe->skinned = skinned;
+        recipe->hair = hair;
+        recipe->drawShadows = drawShadows_;
+        recipe->shapes = std::move(levels);
+        recipe->severalJoints = severalJoints;
+        recipe->detail = detail;
+        recipe->primitives = mesh->primitives.size();
+        mesh->recipe = std::move(recipe);
+    }
+    scene_.meshes.push_back(std::move(*mesh));
+    return static_cast<int>(scene_.meshes.size() - 1);
+}
+
+bool ModelRecipe::looksDifferent(const ModelDetail& now) const {
+    if (severalJoints && now.firstJointOnly != detail.firstJointOnly) {
+        return true;
+    }
+    return std::ranges::any_of(shapes, [&](const sg::Shape& s) { return detailsToTry(s, now.level) != detailsToTry(s, detail.level); });
+}
+
+bool ModelRecipe::drawnCoarse() const {
+    const auto tried = shapes.empty() ? std::vector<std::uint32_t>{} : detailsToTry(shapes.front(), detail.level);
+    return !tried.empty() && tried.front() >= kCoarseLevel;
+}
+
+std::optional<Mesh> SceneBuilder::remade(const Mesh& old, const std::vector<Material>& materials) {
+    if (!old.recipe || old.primitives.size() < old.recipe->primitives) {
+        return std::nullopt;
+    }
+    const ModelRecipe& recipe = *old.recipe;
+    const Assets::CharacterInUse inUse(assets_, recipe.character);
+    const auto model = readModelShapes(recipe.name, recipe.places ? &*recipe.places : nullptr, {}, recipe.at ? &*recipe.at : nullptr);
+    if (!model) {
+        return std::nullopt;
+    }
+    drawShadows_ = recipe.drawShadows;
+    const ModelRequest request{recipe.name, recipe.overrides, nullptr, recipe.skinned, recipe.hair, &old, &materials};
+    const ModelDetail detail = modelDetail();
+    Mesh start;
+    start.skin = old.skin;
+    start.morphs = old.morphs;
+    bool skinnedGroups = false, severalJoints = false;
+    auto mesh = buildMesh(request, *model, recipe.edit ? &*recipe.edit : nullptr, std::move(start), skinnedGroups, severalJoints);
+    if (!mesh) {
+        return std::nullopt;
+    }
+    if (recipe.skinned && !recipe.hair) {
+        smoothSimSurfaces(*mesh, materials, recipe.edit.has_value());
+    }
+    mesh->name = old.name;
+    auto next = std::make_shared<ModelRecipe>(recipe);
+    next->detail = detail;
+    next->severalJoints = recipe.severalJoints || severalJoints;
+    next->primitives = mesh->primitives.size();
+    mesh->recipe = std::move(next);
+    mesh->primitives.insert(mesh->primitives.end(), old.primitives.begin() + static_cast<std::ptrdiff_t>(recipe.primitives), old.primitives.end());
+    return mesh;
+}
+
+std::optional<Mesh> SceneBuilder::buildMesh(const ModelRequest& request, const ModelShapes& model, const MeshEdit* edit, Mesh mesh,
+                                            bool& skinnedGroups, bool& severalJoints) {
+    const std::string& name = request.name;
     mesh.name = name;
-    bool skinnedGroups = false;
     mesh.pickRead = true;
-    for (const auto& placed : model->shapes) {
+    for (const auto& placed : model.shapes) {
         bool picked = false;  // the game tests one mesh per shape, its first
         const sg::Shape& shape = placed.shape;
         for (const auto& [item, data] : drawnMeshes(shape, name, edit)) {
@@ -2184,22 +2296,23 @@ int SceneBuilder::buildModel(const std::string& name, const std::vector<sg::Mate
                 continue;
             }
             for (const auto& group : data.groups) {
-                if (auto p = groupPrimitive(request, *model, placed, data, group, mesh)) {
+                if (auto p = groupPrimitive(request, model, placed, data, group, mesh, severalJoints)) {
                     skinnedGroups = skinnedGroups || !group.bones.empty();
-                    p->shape = static_cast<int>(&placed - model->shapes.data());
+                    p->shape = static_cast<int>(&placed - model.shapes.data());
                     mesh.primitives.push_back(std::move(*p));
                 }
             }
             if (!picked) {
                 picked = true;
                 std::optional<sg::Mesh> first;
-                if (item != 0 && data.bounds.indices.empty() && data.hulls.empty()) {
+                const bool coarse = item != 0 || (edit != nullptr && edit->coarse && modelDetail().level >= kCoarseLevel);
+                if (coarse && data.bounds.indices.empty() && data.hulls.empty()) {
                     first = readShapeMesh(shape, 0, name, nullptr);
                 }
                 const bool byFirst = first && (!first->bounds.indices.empty() || !first->hulls.empty());
                 const sg::Mesh& clicked = byFirst ? *first : data;
                 mesh.pickRead = mesh.pickRead && clicked.hullsRead;
-                addPickMeshes(request, *model, placed, clicked, mesh);
+                addPickMeshes(request, model, placed, clicked, mesh);
             }
         }
     }
@@ -2209,13 +2322,9 @@ int SceneBuilder::buildModel(const std::string& name, const std::vector<sg::Mate
     // A model with nothing drawn is still built while it can be clicked: a fire's box, whose
     // material draws nothing, is what a Sim clicks to put the fire out.
     if (mesh.primitives.empty() && mesh.pick.empty()) {
-        return -1;
+        return std::nullopt;
     }
-    if (!skinnedGroups && model->shapeJoints.size() == 1 && !model->shapeJoints.begin()->empty()) {
-        followJoints_.try_emplace(boneKey.empty() ? lower(name) : boneKey, *model->shapeJoints.begin());
-    }
-    scene_.meshes.push_back(std::move(mesh));
-    return static_cast<int>(scene_.meshes.size() - 1);
+    return mesh;
 }
 
 // A model's shapes, each with where it sits in the model, and its joints. Effects name a shape
@@ -2234,7 +2343,7 @@ std::optional<SceneBuilder::ModelShapes> SceneBuilder::readModelShapes(const std
             return std::nullopt;
         }
         try {
-            model.shapes.push_back({sg::parseShape(*shpe), Transform{}, {}});
+            model.shapes.push_back({readShape(*shpe), Transform{}, {}});
         } catch (const std::exception& ex) {
             assets_.warnings.push_back("shape " + name + ": " + ex.what());
             ++missingModels;
@@ -2296,7 +2405,7 @@ std::optional<SceneBuilder::ModelShapes> SceneBuilder::readModelShapes(const std
                 if (l < tree.container.links.size() && tree.container.links[l].type == kShpe) {
                     if (const auto data = assets_.byKey(tree.container.links[l])) {
                         try {
-                            model.shapes.push_back({sg::parseShape(*data), world[index], next, fromNode, restWorld[index]});
+                            model.shapes.push_back({readShape(*data), world[index], next, fromNode, restWorld[index]});
                             model.shapes.back().block = static_cast<int>(index);
                         } catch (const std::exception& ex) {
                             diag::warnOnce(std::string("models: a shape that can't be read is left out: ") + ex.what());
@@ -2354,7 +2463,7 @@ std::optional<SceneBuilder::ModelShapes> SceneBuilder::readModelShapes(const std
             if (link.type == kShpe) {
                 if (const auto data = assets_.byKey(link)) {
                     try {
-                        model.shapes.push_back({sg::parseShape(*data), Transform{}, {}});
+                        model.shapes.push_back({readShape(*data), Transform{}, {}});
                         break;
                     } catch (const std::exception& ex) {
                         diag::warnOnce(std::string("models: a shape that can't be read is left out: ") + ex.what());
@@ -2392,8 +2501,31 @@ std::vector<sg::Mesh::Morph> SceneBuilder::savedMorphNames(const std::string& na
     return out;
 }
 
+sg::Shape SceneBuilder::readShape(std::span<const std::uint8_t> data) {
+    auto shape = sg::parseShape(data);
+    for (const std::uint32_t level : twinLevels(shape)) {
+        auto twin = simplerNodeName(shape.geometryNodes.front(), level);
+        if (!twin.empty() && assets_.byName(kGmnd, twin)) {
+            shape.geometryNodes.push_back(std::move(twin));
+            shape.geometryLinks.emplace_back();
+            shape.detailLevels.push_back(level);
+        }
+    }
+    return shape;
+}
+
 std::vector<std::pair<std::size_t, sg::Mesh>> SceneBuilder::drawnMeshes(const sg::Shape& shape, const std::string& name, const MeshEdit* edit) {
     std::vector<std::pair<std::size_t, sg::Mesh>> out;
+    if (edit != nullptr && edit->coarse && modelDetail().level >= kCoarseLevel && !shape.geometryNodes.empty()) {
+        try {
+            if (auto coarse = edit->coarse()) {
+                out.emplace_back(0, std::move(*coarse));
+                return out;
+            }
+        } catch (const std::exception& ex) {
+            diag::warnOnce("models: a changed model's simpler mesh can't be read: " + std::string(ex.what()));
+        }
+    }
     for (const std::uint32_t level : detailsToTry(shape, edit != nullptr ? 0 : modelDetail().level)) {
         for (std::size_t item = 0; item < shape.geometryNodes.size(); ++item) {
             if (detailOf(shape, item) != level) {
@@ -2446,11 +2578,34 @@ std::optional<sg::Mesh> SceneBuilder::readShapeMesh(const sg::Shape& shape, std:
     return data;
 }
 
+// A few models have a group at one level of detail only. It takes the material of a group with the same
+// material name.
+static std::optional<int> keptMaterial(const Mesh& old, const std::vector<Material>& materials, const std::vector<sg::MaterialOverride>& overrides,
+                                       int shape, const std::string& group, const std::string& name) {
+    const auto of = [&](const std::string& other) -> std::optional<int> {
+        const auto p = std::ranges::find_if(old.primitives, [&](const Primitive& q) { return q.shape == shape && q.group == other; });
+        return p != old.primitives.end() ? std::optional(p->material) : std::nullopt;
+    };
+    if (const auto own = of(group)) {
+        return own;
+    }
+    const std::string low = lower(name);
+    for (const auto& o : overrides) {
+        if (lower(o.material) == low) {
+            if (const auto same = of(lower(o.group))) {
+                return same;
+            }
+        }
+    }
+    const auto named = std::ranges::find_if(materials, [&](const Material& m) { return lower(m.name) == low; });
+    return named != materials.end() ? std::optional(static_cast<int>(named - materials.begin())) : std::nullopt;
+}
+
 // One mesh group drawn with the material its shape or the request's overrides give it, posed,
 // morphed or skinned as asked and placed in the model. Morphs and skin joints it needs are added
 // to `mesh`. None for a group not drawn.
 std::optional<Primitive> SceneBuilder::groupPrimitive(const ModelRequest& request, const ModelShapes& model, const ModelShape& placed,
-                                                      const sg::Mesh& data, const sg::Group& group, Mesh& mesh) {
+                                                      const sg::Mesh& data, const sg::Group& group, Mesh& mesh, bool& severalJoints) {
     const sg::Shape& shape = placed.shape;
     const Transform& xf = placed.place;
     const std::string lowGroup = lower(group.name);
@@ -2464,9 +2619,16 @@ std::optional<Primitive> SceneBuilder::groupPrimitive(const ModelRequest& reques
         return std::nullopt;
     }
     std::string materialName = named != overrides.rend() ? named->material : part->material;
-    int found = material(materialName, request.hair);
+    std::optional<int> kept;
+    if (request.old != nullptr) {
+        kept = keptMaterial(*request.old, *request.materials, overrides, static_cast<int>(&placed - model.shapes.data()), lowGroup, materialName);
+        if (!kept) {
+            return std::nullopt;
+        }
+    }
+    int found = kept ? *kept : material(materialName, request.hair);
     // Not in the original game: an object whose recolour is gone from Downloads shows its usual colour.
-    if (found < 0 && named != overrides.rend() && part != shape.parts.end() && lower(materialName).starts_with("##0x1c050000!")) {
+    if (!kept && found < 0 && named != overrides.rend() && part != shape.parts.end() && lower(materialName).starts_with("##0x1c050000!")) {
         materialName = part->material;
         found = material(materialName, request.hair);
     }
@@ -2510,7 +2672,7 @@ std::optional<Primitive> SceneBuilder::groupPrimitive(const ModelRequest& reques
         morphData(data, link, mesh.morphs, p);
     }
     // A skinned group is placed by its joints' matrices when drawn.
-    bool skinnedHere = request.skinned && skinData(data, link, group, model.joints, model.rests, xf, mesh.skin, p);
+    bool skinnedHere = request.skinned && skinData(data, link, group, model.joints, model.rests, xf, mesh.skin, p, severalJoints);
     if (request.skinned && !skinnedHere && group.bones.empty() && !placed.node.empty()) {
         skinnedHere = skinToNode(placed.node, placed.fromNode, mesh.skin, p);
     }
@@ -2540,12 +2702,13 @@ std::optional<Primitive> SceneBuilder::groupPrimitive(const ModelRequest& reques
         p.uvs.clear();
     }
     p.indices.assign(group.indices.begin(), group.indices.end());
-    p.material = material(materialName, request.hair);
-    if (p.material >= 0 && scene_.materials[static_cast<std::size_t>(p.material)].vertexColor) {
+    p.material = found;
+    const auto& materials = request.materials != nullptr ? *request.materials : scene_.materials;
+    if (p.material >= 0 && materials[static_cast<std::size_t>(p.material)].vertexColor) {
         vertexColors(data, link, vertices, p);
     }
     // The game moves the eyes only where there is a second set of texture coordinates.
-    if (p.material >= 0 && scene_.materials[static_cast<std::size_t>(p.material)].eyes) {
+    if (p.material >= 0 && materials[static_cast<std::size_t>(p.material)].eyes) {
         p.eyeUvs = sg::vertexFloats(data, link, sg::kTextureCoordinates, 1);
         if (p.eyeUvs.size() != vertices * 2) {
             p.eyeUvs.clear();

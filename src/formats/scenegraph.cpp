@@ -603,7 +603,7 @@ Shape parseShape(std::span<const std::uint8_t> data) {
     if (s.version > 6) {
         const std::size_t lods = count(r, 4);
         for (std::size_t i = 0; i < lods; ++i) {
-            r.u32();
+            s.namedLevels.push_back(r.u32());
         }
     }
     const std::size_t items = count(r, 6);

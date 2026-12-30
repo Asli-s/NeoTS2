@@ -1,6 +1,7 @@
 #include "scene/newborn_face.hpp"
 
 #include "scene/face_blend.hpp"
+#include "scene/newborn_face_shape.hpp"
 
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
@@ -117,19 +118,30 @@ void blend(Assets& assets, sg::Mesh& mesh, Blend& from) {
         return;
     }
     auto& data = *from.data;
-    if (!data.masks) {
+    std::call_once(data.read, [&] {
         data.masks = faceRegionMasks(assets, kBabyAgeFlag);
         data.pairs = facePairs(assets);
-    }
-    blendBabyFace(mesh, from.a, from.b, from.picks, *data.masks, data.pairs);
+    });
+    blendBabyFace(mesh, from.a, from.b, from.picks, data.masks, data.pairs);
 }
 
 } // namespace
 
 MeshEdit newbornFaceEdit(Assets& assets, std::shared_ptr<NewbornFaceData> data, std::string key, std::optional<faceshape::FaceShape> a,
-                         std::optional<faceshape::FaceShape> b, std::vector<std::pair<std::string, bool>> picks) {
+                         std::optional<faceshape::FaceShape> b, std::vector<std::pair<std::string, bool>> picks, std::uint32_t gender,
+                         std::string skinTone) {
     auto from = std::make_shared<Blend>(Blend{std::move(a), std::move(b), std::move(picks), data ? std::move(data) : std::make_shared<NewbornFaceData>()});
-    return {std::move(key), [&assets, from](sg::Mesh& mesh) { blend(assets, mesh, *from); }};
+    MeshEdit edit{std::move(key), [&assets, from](sg::Mesh& mesh) { blend(assets, mesh, *from); }};
+    if (gender != 0) {
+        edit.coarse = [&assets, from, shapeGender = static_cast<std::uint8_t>(gender == 1 ? 1 : 0), tone = std::move(skinTone)] {
+            constexpr std::uint8_t kBaby = 5;
+            const auto face = blendsBabyFace(from->a, from->b, from->picks)
+                                  ? newbornFaceVertices(assets, *from->a, *from->b, from->picks, tone, kBaby, shapeGender, true)
+                                  : std::nullopt;
+            return farFaceMesh(assets, tone, kBaby, shapeGender, face);
+        };
+    }
+    return edit;
 }
 
 namespace {

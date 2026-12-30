@@ -29,6 +29,7 @@
 #include "scene/game_sort.hpp"
 #include "scene/imposters.hpp"
 #include "scene/model_detail.hpp"
+#include "scene/newborn_face.hpp"
 #include "scene/newborn_face_shape.hpp"
 #include "scene/beach_sea_bed.hpp"
 #include "scene/lot_parts.hpp"
@@ -1252,6 +1253,13 @@ void aNewbornsFaceNeedsNotEveryParentMesh() {
             }
             const auto shaped = shapedFaceVertices(assets, turned, tone('9'), 3, 0, false);
             CHECK(shaped && shaped->positions == std::vector<float>({0, 0, 0, 1.5f, 0, 0, 0, 1, 0}));
+            const auto far = farFaceMesh(assets, tone('9'), 3, 0, shapedFaceVertices(assets, turned, tone('9'), 3, 0, true));
+            CHECK(far && sg::vertexFloats(*far, far->links[0], sg::kPositions) == std::vector<float>({0, 0, 0, 1.5f, 0, 0, 0, 1, 0}));
+            const auto bare = farFaceMesh(assets, tone('9'), 3, 0, std::nullopt);
+            CHECK(bare && sg::vertexFloats(*bare, bare->links[0], sg::kPositions) == plain);
+            CHECK(!newbornFaceEdit(assets, nullptr, "baby", *made, turned, {{"mouth", false}}).coarse);
+            const auto baby = newbornFaceEdit(assets, nullptr, "baby", *made, turned, {{"mouth", false}}, 2, tone('9')).coarse();
+            CHECK(baby && sg::vertexFloats(*baby, baby->links[0], sg::kPositions) == plain);
             for (auto& m : turned.meshes) m.points.pop_back();
             const auto shorter = shapedFaceVertices(assets, turned, tone('9'), 3, 0, false);
             CHECK(shorter && shorter->positions == std::vector<float>({0, 0, 0, 1.5f, 0, 0, 0, 1, 0}));
@@ -3450,6 +3458,139 @@ void jointHullsAreClickedWhereTheirJointsRest() {
     std::filesystem::remove_all(root);
 }
 
+void modelsAreMadeAgainAtAnotherDetail() {
+    testres::MeshSkin skin;
+    skin.second = 0.25f;
+    auto resources = testres::squareModel("chair");
+    const auto distant = testres::squareModel("far");
+    resources.push_back(distant[2]);
+    resources.push_back(distant[3]);
+    resources[0].data = testres::jointedResourceNode("chair_cres", "chair_shpe", "Slot_Seat");
+    resources[3].data = testres::mesh("chair_tslocator_gmdc", "square", {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}, {0, 1, 1, 1, 1, 0, 0, 0},
+                                      {0, 1, 2, 0, 2, 3}, nullptr, &skin);
+    resources.back().data = testres::mesh("far_tslocator_gmdc", "square", {0, 0, 0, 1, 0, 0, 1, 1, 0}, {0, 1, 1, 1, 1, 0}, {0, 1, 2}, nullptr, &skin);
+    testres::Bytes shape;
+    testres::container(shape, {}, {testres::kShpe});
+    testres::blockHeader(shape, "cShape", 8);
+    testres::sgResource(shape, "chair_shpe");
+    testres::blockHeader(shape, "cReferentNode", 1);
+    testres::blockHeader(shape, "cObjectGraphNode", 4);
+    shape.u32(0);
+    shape.text("chair_shpe");
+    shape.u32(0);
+    shape.u32(2);
+    for (const auto& [level, node] : {std::pair{0u, "chair_tslocator_gmnd"}, std::pair{15u, "far_tslocator_gmnd"}}) {
+        shape.u32(level);
+        shape.u8(1);
+        shape.text(node);
+    }
+    shape.u32(1);
+    shape.text("square");
+    shape.text("chair_material");
+    shape.u8(0);
+    shape.u32(0);
+    shape.u32(0);
+    resources[1].data = shape.out;
+    const auto root = testres::gameFolder("neots2-builder-remade-test", resources);
+    const auto before = ts2::scene::modelDetail();
+    ts2::scene::setModelDetail({0, false});
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        const int model = builder.skinnedModel("chair", {});
+        CHECK(model >= 0);
+        if (model >= 0) {
+            auto fine = builder.scene().meshes[static_cast<std::size_t>(model)];
+            auto materials = builder.scene().materials;
+            materials.insert(materials.begin(), ts2::scene::Material{});
+            fine.primitives.front().material = 1;
+            fine.primitives.emplace_back().group = "snow";
+            CHECK((fine.recipe && !fine.recipe->looksDifferent({0, false}) && fine.recipe->looksDifferent({35, false}) && fine.recipe->looksDifferent({0, true})));
+            CHECK((!fine.recipe->looksDifferent({14, false})));
+
+            ts2::scene::setModelDetail({35, true});
+            const auto coarse = ts2::scene::SceneBuilder(assets).remade(fine, materials);
+            CHECK(coarse && coarse->primitives.size() == 2 && coarse->primitives[0].positions.size() == 9);
+            if (coarse) {
+                CHECK(coarse->primitives[0].material == 1 && coarse->primitives[1].group == "snow" && coarse->skin.size() == fine.skin.size());
+                CHECK(coarse->primitives[0].weights[0] == 1 && coarse->primitives[0].weights[1] == 0);
+                CHECK((!coarse->recipe->looksDifferent({35, true}) && coarse->recipe->looksDifferent({35, false})));
+
+                ts2::scene::setModelDetail({0, false});
+                const auto again = ts2::scene::SceneBuilder(assets).remade(*coarse, materials);
+                CHECK(again && again->primitives.size() == 2 && again->primitives[0].positions == fine.primitives[0].positions);
+                CHECK(again && again->primitives[0].weights == fine.primitives[0].weights && again->primitives[0].weights[1] == 0.25f);
+            }
+            const auto far = ts2::scenegraph::parseMesh(resources.back().data);
+            const ts2::scene::MeshEdit changed{"changed", [](ts2::scenegraph::Mesh&) {}, [far] { return std::optional(far); }};
+            const int face = builder.skinnedModel("chair", {}, &changed);
+            CHECK(face >= 0 && face != model);
+            if (face >= 0) {
+                const auto fineFace = builder.scene().meshes[static_cast<std::size_t>(face)];
+                CHECK(fineFace.primitives[0].positions.size() == 12 && fineFace.recipe && !fineFace.recipe->drawnCoarse());
+                ts2::scene::setModelDetail({35, false});
+                const auto coarseFace = ts2::scene::SceneBuilder(assets).remade(fineFace, builder.scene().materials);
+                CHECK(coarseFace && coarseFace->primitives[0].positions.size() == 9 && coarseFace->recipe->drawnCoarse());
+            }
+        }
+    }
+    ts2::scene::setModelDetail(before);
+    std::filesystem::remove_all(root);
+}
+
+void aHairsSimplerTwinIsFoundByName() {
+    auto resources = testres::squareModel("hair");
+    auto twin = testres::squareModel("hairLOD15");
+    twin[3].data = testres::mesh("hairLOD15_tslocator_gmdc", "square", {0, 0, 0, 1, 0, 0, 1, 1, 0}, {0, 1, 1, 1, 1, 0}, {0, 1, 2});
+    resources.push_back(twin[2]);
+    resources.push_back(twin[3]);
+    const auto root = testres::gameFolder("neots2-builder-twin-test", resources);
+    const auto before = ts2::scene::modelDetail();
+    {
+        ts2::scene::Assets assets(root);
+        for (const auto& [level, floats] : {std::pair{0u, std::size_t{12}}, std::pair{14u, std::size_t{12}}, std::pair{35u, std::size_t{9}}}) {
+            ts2::scene::setModelDetail({level, false});
+            ts2::scene::SceneBuilder builder(assets);
+            const int model = builder.model("hair", {});
+            CHECK(model >= 0);
+            if (model >= 0) {
+                const auto& mesh = builder.scene().meshes[static_cast<std::size_t>(model)];
+                CHECK(mesh.primitives.size() == 1 && mesh.primitives[0].positions.size() == floats && mesh.recipe != nullptr);
+            }
+        }
+    }
+    ts2::scene::setModelDetail(before);
+    std::filesystem::remove_all(root);
+}
+
+void aModelWithSavedJointsIsMadeAgainWithThem() {
+    auto resources = testres::squareModel("square");
+    resources[0].data = testres::jointedResourceNode("square_cres", "square_shpe", "Slot_Seat");
+    auto twin = testres::squareModel("squareLOD15");
+    twin[3].data = testres::mesh("squareLOD15_tslocator_gmdc", "square", {0, 0, 0, 1, 0, 0, 1, 1, 0}, {0, 1, 1, 1, 1, 0}, {0, 1, 2});
+    resources.push_back(twin[2]);
+    resources.push_back(twin[3]);
+    const auto root = testres::gameFolder("neots2-builder-remade-pose-test", resources);
+    const auto before = ts2::scene::modelDetail();
+    ts2::scene::setModelDetail({0, false});
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        std::string boneKey;
+        const int posed = builder.savedPoseModel("square", {}, std::vector<ts2::cobject::SavedJoint>{{"slot_seat", {0, 0.5f, 0}}}, boneKey);
+        CHECK(posed >= 0);
+        if (posed >= 0) {
+            const auto fine = builder.scene().meshes[static_cast<std::size_t>(posed)];
+            CHECK(fine.recipe && fine.recipe->looksDifferent({35, false}) && fine.primitives[0].positions.size() == 12);
+            ts2::scene::setModelDetail({35, false});
+            const auto coarse = ts2::scene::SceneBuilder(assets).remade(fine, builder.scene().materials);
+            CHECK((coarse && coarse->primitives[0].positions == std::vector<float>{0, 0.5f, 0, 1, 0.5f, 0, 1, 1.5f, 0}));
+        }
+    }
+    ts2::scene::setModelDetail(before);
+    std::filesystem::remove_all(root);
+}
+
 void aLevelWithoutAClickShapeTakesTheFirstItems() {
     testres::MeshSkin skin{0, 1, {0, 0, 1}, {-0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0, 0.5f, 0}};
     auto resources = testres::squareModel("chair");
@@ -4762,7 +4903,10 @@ std::vector<Test> assetTests() {
         {"saved joints move the model", savedJointsMoveTheModel},
         {"saved joints move skinned groups", savedJointsMoveSkinnedGroups},
         {"joint hulls are clicked where their joints rest", jointHullsAreClickedWhereTheirJointsRest},
+        {"models are made again at another detail", modelsAreMadeAgainAtAnotherDetail},
         {"a level without a click shape takes the first item's", aLevelWithoutAClickShapeTakesTheFirstItems},
+        {"a hair's simpler twin is found by name", aHairsSimplerTwinIsFoundByName},
+        {"a model with saved joints is made again with them", aModelWithSavedJointsIsMadeAgainWithThem},
         {"null materials draw nothing", nullMaterialsDrawNothing},
         {"collections list their items", collectionsListTheirItems},
         {"collections are made and changed", collectionsAreMadeAndChanged},
