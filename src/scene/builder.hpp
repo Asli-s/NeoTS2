@@ -285,8 +285,12 @@ public:
     // assets make the same image from the same key, so scenes joined later can share them.
     std::vector<std::string> imageKeys() const;
     // Forgets the models built so far, for a builder whose scene's meshes were taken away: the next
-    // use of each builds it again.
-    void forgetModels() { models_.clear(); }
+    // use of each builds it again. What was made from a mesh goes too, as its number is given out again.
+    void forgetModels() {
+        models_.clear();
+        fenceParts_.clear();
+        snowed_.clear();
+    }
 
     // Adds the collected surfaces as a mesh. -1 when there is nothing in them.
     int addMesh(const std::string& name, Surfaces surfaces);

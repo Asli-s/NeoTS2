@@ -215,6 +215,28 @@ void assetsFindResourcesByName() {
     std::filesystem::remove_all(root);
 }
 
+void fencePiecesAreSplitAnewAfterARedraw() {
+    const auto root = testres::gameFolder("neots2-fence-parts-test", testres::squareModel("square"));
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        const int glass = builder.model("square", {});
+        CHECK(glass == 0 && !builder.scene().meshes.empty());
+        auto& primitives = builder.scene().meshes[0].primitives;
+        primitives.push_back(primitives.front());
+        primitives.back().group = "glass_togglewalls";
+        const auto split = builder.fenceParts(glass);
+        CHECK(split.always == 1 && split.wallsShown == 2);
+
+        builder.scene().meshes.clear();
+        builder.forgetModels();
+        const int plain = builder.model("square", {});
+        const auto whole = builder.fenceParts(plain);
+        CHECK(plain == 0 && whole.always == 0 && whole.wallsShown == -1);
+    }
+    std::filesystem::remove_all(root);
+}
+
 // A DXT texture drawn unchanged keeps the file's levels, largest first and down to 1 x 1, beside its
 // decoded pixels. One whose levels stop early keeps only its largest, and makeBlockLevels gives it
 // the game's smaller ones in place of the stored ones. A plain texture or a raw one keeps none.
@@ -4839,6 +4861,7 @@ std::vector<Test> assetTests() {
         {"a rig gets only the clips bound to it", clipsFollowTheirOwnRig},
         {"assets find resources by name", assetsFindResourcesByName},
         {"assets keep a DXT texture's levels as stored", assetsKeepDxtLevelsAsStored},
+        {"fence pieces are split anew after a redraw", fencePiecesAreSplitAnewAfterARedraw},
         {"the default skin is the first medium skin part", theDefaultSkinIsTheFirstMediumSkinPart},
         {"a shrunk DXT layer is compressed again", aShrunkDxtLayerIsCompressedAgain},
         {"a wall mask stays its own texture", aWallMaskStaysItsOwnTexture},
