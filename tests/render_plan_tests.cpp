@@ -820,6 +820,46 @@ void aFadingObjectSortsAndWritesDepthAsTheGames() {
     }
 }
 
+void aGhostIsAddedToWhatIsBehind() {
+    scene::Scene s;
+    scene::Material skin, hair, groundShadow;
+    hair.alpha = scene::AlphaMode::Blend;
+    hair.blendedHair = true;
+    groundShadow.alpha = scene::AlphaMode::Blend;
+    groundShadow.takesShapeColor = false;
+    s.materials = {skin, hair, groundShadow};
+    scene::Mesh mesh = quad(0);
+    for (int m = 1; m < 3; ++m) {
+        mesh.primitives.push_back(quad(m).primitives[0]);
+    }
+    s.meshes = {mesh};
+    s.instances = {at(0, 0, 0, 0)};
+    StateOnly r;
+    r.load(s);
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    const auto blendedDraws = [&] {
+        std::vector<Draw> draws, layers, blended;
+        FramePlan::collectDraws(r, r, f, draws, layers, blended);
+        return blended;
+    };
+    r.setShapeAdds(0, true);
+    CHECK(std::ranges::none_of(blendedDraws(), FramePlan::addsForLook));
+    r.setShapeColor(0, std::array<float, 4>{100 / 255.0f, 120 / 255.0f, 1, 200 / 255.0f});
+    const auto ghost = blendedDraws();
+    CHECK(ghost.size() == 3);
+    for (const Draw& d : ghost) {
+        CHECK(FramePlan::addsForLook(d) == d.material->takesShapeColor);
+        const auto u = FramePlan::uniformsFor(r, r, f, d, 1);
+        const float cutoff = FramePlan::depthFirstCutoff(d, u);
+        CHECK(d.material->blendedHair ? std::fabs(cutoff - 100.0f / 255) < 1e-5f : cutoff == u.fragment.alphaCutoff);
+    }
+    r.setShapeColor(0, std::array<float, 4>{1, 1, 1, 0});
+    CHECK(std::ranges::none_of(blendedDraws(), FramePlan::writesDepthFirst));
+    r.setShapeAdds(0, false);
+    CHECK(std::ranges::none_of(blendedDraws(), FramePlan::addsForLook));
+}
+
 // A candle flame's texture holds 4 frames side by side, shown 10 a second on the lot's clock, left to
 // right and over again, as the game steps it. Its colour is added whatever its alpha, so nothing of
 // it is cut away.
@@ -1618,6 +1658,7 @@ std::vector<Test> renderPlanTests() {
         {"The texture light scales only the materials that take it", textureLightScalesOnlyTheMaterialsThatTakeIt},
         {"A shape colour only changes the materials that take it", shapeColourOnlyChangesTheMaterialsThatTakeIt},
         {"A fading object sorts and writes depth as the game's", aFadingObjectSortsAndWritesDepthAsTheGames},
+        {"A ghost is added to what is behind", aGhostIsAddedToWhatIsBehind},
         {"A fading object sorts and writes depth as the game's", aVampireIsMarkedForReflectionsOnly},
         {"Tiled textures step through their frames", tiledTexturesStepThroughTheirFrames},
         {"Cel ramps filter as their material says", celRampsFilterAsTheirMaterialSays},

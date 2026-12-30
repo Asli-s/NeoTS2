@@ -1135,6 +1135,7 @@ void LotLife::fadeSims(ts2::scene::Scene& scene) {
     for (const std::size_t instance : fadedSims_) {
         if (!faded.contains(instance) && instance < scene.instances.size()) {
             scene.instances[instance].shapeColor.reset();
+            scene.instances[instance].shapeAdds = false;
             shapeColored_.push_back(instance);
         }
     }
@@ -1163,16 +1164,16 @@ void LotLife::shapeColors(ts2::scene::Scene& scene) {
         const auto* object = sim_->world().find(static_cast<std::int16_t>(placed.object));
         std::optional<std::array<float, 4>> color;
         const float nearness = object != nullptr && !object->removed ? nearFade(scene, placed, *object) : 1;
-        if (object != nullptr && !object->removed && (nearness < 1 || object->data[kDrawStyleField] == kFadingStyle)) {
-            const auto alpha = static_cast<std::uint8_t>(std::min(object->data[kOtherAlphaField], object->data[kAlphaField]));
-            color = std::array<float, 4>{byte(object->data[kRedField]), byte(object->data[kGreenField]), byte(object->data[kBlueField]),
-                                         ts2::scene::objectfade::fadedByte(alpha, nearness)};
+        const std::uint8_t alpha = object != nullptr ? ts2::sim::modelAlpha(*object) : std::uint8_t{255};
+        const bool ghost = object != nullptr && !object->removed && object->data[kDrawStyleField] == kGhostStyle;
+        if (object != nullptr && !object->removed && (nearness < 1 || alpha == 0 || ghost || object->data[kDrawStyleField] == kFadingStyle)) {
+            color = shapeColorOf(*object, ts2::scene::objectfade::fadedByte(alpha, nearness));
             constexpr std::uint8_t kHalf = 128;
             if (nearness < 1 && alpha >= kHalf) {
                 fadedNearCamera_.push_back(placed.instance);
             }
         } else if (object != nullptr && !object->removed && ts2::scene::showsOwnColor(object->definition)) {
-            color = std::array<float, 4>{byte(object->data[kRedField]), byte(object->data[kGreenField]), byte(object->data[kBlueField]), 1.0f};
+            color = shapeColorOf(*object, 1.0f);
         }
         const bool designHover = designHovered_ != 0 && placed.object == designHovered_;
         const bool refused = handRefusedParts_.contains(placed.object) || designHover;
@@ -1182,8 +1183,10 @@ void LotLife::shapeColors(ts2::scene::Scene& scene) {
             color = std::array<float, 4>{1.0f, 0.1f, 0.1f, 0.9f};
         }
         auto& instance = scene.instances[placed.instance];
-        if (instance.shapeColor != color || instance.refusedLook != refused) {
+        const bool adds = ghost && !refused;
+        if (instance.shapeColor != color || instance.shapeAdds != adds || instance.refusedLook != refused) {
             instance.shapeColor = color;
+            instance.shapeAdds = adds;
             instance.refusedLook = refused;
             shapeColored_.push_back(placed.instance);
         }

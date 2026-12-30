@@ -289,7 +289,7 @@ void GlRenderer::drawList(const FrameView& f, std::span<const Draw> list, int bl
             continue;
         }
         State state;
-        state.blend = d.instance->refusedLook && blend      ? 2
+        state.blend = blend && FramePlan::addsForLook(d)    ? 2
                       : !blend || !m                          ? blend
                       : m->alpha == scene::AlphaMode::Add ? 2
                       : m->alpha == scene::AlphaMode::Sum ? 6
@@ -350,7 +350,14 @@ void GlRenderer::drawList(const FrameView& f, std::span<const Draw> list, int bl
             depth.depthWrite = true;
             depth.colorWrite = false;
             setState(depth);
+            const auto push = [&](const FragmentUniforms& fragment) {
+                gl_.Uniform4fv(scene_.fragment, static_cast<GLsizei>(sizeof(FragmentUniforms) / 16), reinterpret_cast<const GLfloat*>(&fragment));
+            };
+            FragmentUniforms own = u.fragment;
+            own.alphaCutoff = FramePlan::depthFirstCutoff(d, u);
+            push(own);
             gl_.DrawElements(GL_TRIANGLES, static_cast<GLsizei>(d.count()), GL_UNSIGNED_INT, offset(static_cast<std::size_t>(d.firstIndex()) * 4));
+            push(u.fragment);
             setState(state);
         }
         gl_.DrawElements(GL_TRIANGLES, static_cast<GLsizei>(d.count()), GL_UNSIGNED_INT, offset(static_cast<std::size_t>(d.firstIndex()) * 4));

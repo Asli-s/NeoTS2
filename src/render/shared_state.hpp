@@ -99,6 +99,11 @@ public:
             instances_[instance].shapeColor = color;
         }
     }
+    void setShapeAdds(std::size_t instance, bool on) override {
+        if (instance < instances_.size()) {
+            instances_[instance].shapeAdds = on;
+        }
+    }
     void setRefusedLook(std::size_t instance, bool on) override {
         if (instance < instances_.size()) {
             instances_[instance].refusedLook = on;

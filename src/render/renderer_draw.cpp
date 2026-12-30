@@ -1495,7 +1495,7 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
                          : m && m->depthTestOff && blend         ? kNoDepthTest
                          : m && m->overSurface && blend          ? kOverSurface
                          : covered                               ? kOpaqueOverDepth
-                         : d.instance->refusedLook && blend      ? 2
+                         : blend && FramePlan::addsForLook(d)    ? (m && m->blendedHair ? kAddsWritesDepth : 2)
                          : !blend || !m                          ? blend
                          : m->alpha == scene::AlphaMode::Add ? 2
                          : m->alpha == scene::AlphaMode::Sum ? 3
@@ -1587,9 +1587,13 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
         }
         // Shape-coloured surfaces may first write their depth alone (see FramePlan::writesDepthFirst).
         if (blend == 1 && FramePlan::writesDepthFirst(d)) {
+            FragmentUniforms own = u.fragment;
+            own.alphaCutoff = FramePlan::depthFirstCutoff(d, u);
+            SDL_PushGPUFragmentUniformData(f.cmd, 0, &own, sizeof(own));
             SDL_BindGPUGraphicsPipeline(f.pass, set[m && m->doubleSided ? 1 : 0][kDepthOnly]);
             SDL_DrawGPUIndexedPrimitives(f.pass, d.count(), 1, d.firstIndex(), 0, 0);
             SDL_BindGPUGraphicsPipeline(f.pass, pipeline);
+            SDL_PushGPUFragmentUniformData(f.cmd, 0, &u.fragment, sizeof(u.fragment));
         }
         if (run) {
             bindPlaces(f.pass, *run);

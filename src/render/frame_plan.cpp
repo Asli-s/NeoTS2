@@ -1092,7 +1092,8 @@ bool FramePlan::depthFirst(const Draw& d, const DrawUniforms& u) {
 
 bool FramePlan::writesDepthFirst(const Draw& d) {
     const scene::Material* m = d.material;
-    if (!d.instance->shapeColor || (m != nullptr && !m->takesShapeColor)) {
+    // What doesn't show at alpha 0 may not hide what is behind it.
+    if (!d.instance->shapeColor || (*d.instance->shapeColor)[3] <= 0 || (m != nullptr && !m->takesShapeColor)) {
         return false;
     }
     if (d.instance->refusedLook || m == nullptr) {
@@ -1104,6 +1105,17 @@ bool FramePlan::writesDepthFirst(const Draw& d) {
     const bool blendMode = m->alpha == scene::AlphaMode::Opaque || m->alpha == scene::AlphaMode::Blend;
     const auto named = [&](const char* word) { return m->name.find(word) != std::string::npos; };
     return blendMode && !named("book") && !named("teddybear") && !named("bed");
+}
+
+float FramePlan::depthFirstCutoff(const Draw& d, const DrawUniforms& u) {
+    if (d.material == nullptr || !d.material->blendedHair || !d.instance->shapeColor) {
+        return u.fragment.alphaCutoff;
+    }
+    return 127.5f / 255 * (*d.instance->shapeColor)[3];
+}
+
+bool FramePlan::addsForLook(const Draw& d) {
+    return d.instance->refusedLook || (d.instance->shapeAdds && d.instance->shapeColor && (!d.material || d.material->takesShapeColor));
 }
 
 std::size_t FramePlan::endOfLayer(std::span<const Draw> blended, std::size_t from, int layer) {

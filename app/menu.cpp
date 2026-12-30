@@ -1562,6 +1562,7 @@ void Game::sendLotChanges() {
     }
     for (const std::size_t instance : lotLife_->shapeColored()) {
         renderer_.setShapeColor(instance, lot_.instances[instance].shapeColor);
+        renderer_.setShapeAdds(instance, lot_.instances[instance].shapeAdds);
         renderer_.setRefusedLook(instance, lot_.instances[instance].refusedLook);
     }
     for (const std::size_t instance : lotLife_->shaded()) {

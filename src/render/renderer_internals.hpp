@@ -39,8 +39,8 @@ constexpr int kOpaqueOverDepth = 5;
 // The scene pipelines' kind that adds a colour to what is there times the colour's alpha
 // (AlphaMode::Brighten).
 constexpr int kBrighten = 6;
-// The scene pipelines' kind that writes depth and no colour: the pass the refused look draws first, so
-// only an object's nearest surfaces take its added colour.
+// The scene pipelines' kind that writes depth and no colour: the pass a shape colour draws first, so
+// only an object's nearest surfaces take its colour.
 constexpr int kDepthOnly = 7;
 // The scene pipelines' kind that draws the edges of the triangles, from both sides, testing depth
 // without writing it (Material::wireframe). The lines are nudged nearer by kOverSurfaceBias steps and
@@ -61,6 +61,8 @@ constexpr int kNoDepthTest = 11;
 // The scene pipelines' kind for a cel-shaded outline (scene::CelShade): opaque and drawn from its
 // back faces, as the game culls the other way for it.
 constexpr int kCelOutline = 12;
+// Adds and writes depth: a ghost's hair.
+constexpr int kAddsWritesDepth = 13;
 constexpr float kLinesSlope = 1.0f;
 constexpr std::uint32_t kSpriteFloats = 8;  // position, texture coordinates, color
 

@@ -566,6 +566,8 @@ struct Instance {
     // the lot does). Its materials then draw blended, without reflections, their colour and alpha
     // times this.
     std::optional<std::array<float, 4>> shapeColor;
+    // The shape colour is added to what is behind, as ghosts are drawn.
+    bool shapeAdds = false;
     // Drawn as Buy mode's hand draws an object where it can't stand: full white ambient light added
     // to its own (the game's WhiteAmbient draw style). Its shape-coloured surfaces write their depth
     // first, then are added to what is behind them, so only the nearest of them show. The Design

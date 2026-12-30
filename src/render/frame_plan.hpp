@@ -516,6 +516,10 @@ struct FramePlan {
     // material adds that pass for a fading object unless the material is alpha-tested or adds its
     // colour, or its name holds "book", "teddybear" or "bed". A refused object always has it.
     static bool writesDepthFirst(const Draw& d);
+    // Hair writes depth only where it is at least half opaque, so its thin ends don't hide what is behind
+    // them.
+    static float depthFirstCutoff(const Draw& d, const DrawUniforms& u);
+    static bool addsForLook(const Draw& d);
     // Whether an opaque surface's depth can be drawn before it. Not water, the ground cut away under neighbors'
     // houses, deep snow open round the cursor, nor clothes whose alpha is how much skin shows, which would leave
     // other pixels.

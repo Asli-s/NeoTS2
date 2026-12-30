@@ -484,6 +484,8 @@ public:
     // Draws an uploaded instance with this shape colour from the next frame on, none to stop (see
     // scene::Instance::shapeColor).
     virtual void setShapeColor(std::size_t instance, std::optional<std::array<float, 4>> color) = 0;
+    // See scene::Instance::shapeAdds.
+    virtual void setShapeAdds(std::size_t instance, bool on) = 0;
     // Draws an uploaded instance in Buy mode's refused look from the next frame on, or stops (see
     // scene::Instance::refusedLook).
     virtual void setRefusedLook(std::size_t instance, bool on) = 0;

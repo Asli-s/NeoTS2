@@ -164,8 +164,8 @@ private:
         // Opaque and alpha-tested surfaces write depth, blended ones don't, except a Sim's blended hair
         // and the Build mode previews. Opaque over depth is only made with depth clamped and without
         // the game's alpha blending.
-        SDL_GPUGraphicsPipeline* scene[2][13] = {};
-        SDL_GPUGraphicsPipeline* skinnedScene[2][13] = {};  // the same for skinned primitives
+        SDL_GPUGraphicsPipeline* scene[2][14] = {};
+        SDL_GPUGraphicsPipeline* skinnedScene[2][14] = {};  // the same for skinned primitives
         // Opaque surfaces drawn at several places at once (see RepeatedDraw), by two-sided, then over a
         // depth drawn already. Not made with the game's alpha blending.
         SDL_GPUGraphicsPipeline* repeatedScene[2][2] = {};
@@ -207,7 +207,7 @@ private:
     void makeSamplers();
     void makeTerrainPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples);
     void makeRoadPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples);
-    void makeImposterPipelines(const std::filesystem::path& shaders, PassPipelines& out, int samples);
+    void makeImposterPipelines(const std::filesystem::path& shaders, PassPipelines& out, int samples, bool cutsFar = false);
     void makeSkyPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples);
     void makeWaterPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples);
     void makePoolPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples, bool gameAlpha = false);
@@ -343,7 +343,7 @@ private:
     // Draws one frame into a new texture and reads it back as RGBA.
     [[nodiscard]] bool drawOffscreen(const Camera& camera, unsigned width, unsigned height, scene::Image& out);
     static constexpr unsigned kMaxOffscreen = 8192;
-    void drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& viewProjection, ImposterLayer layer);
+    void drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& viewProjection, ImposterLayer layer, bool cutsFar);
 
     SDL_Window* window_ = nullptr;
 public:
@@ -400,13 +400,14 @@ private:
     // Prepared scenes' pictures (see startPreparedImages) are drawn with only its scene and pool
     // pipelines, which blend alpha as the game's pictures were blended.
     PassPipelines picture_;
+    PassPipelines cutImposters_;  // only the imposters', for a view that cuts at the far plane
     bool picturing_ = false;  // while a prepared scene's pictures are drawn
     const PassPipelines* drawing_ = &single_;
     SDL_GPUSampler* sampler_ = nullptr;
     SDL_GPUSampler* clampedSampler_ = nullptr;  // sampler_, clamped at the edges
     // The scene's pipelines clipping depth instead of clamping it, for the pools' reflection.
-    SDL_GPUGraphicsPipeline* clippedPipelines_[2][13] = {};
-    SDL_GPUGraphicsPipeline* clippedSkinnedPipelines_[2][13] = {};
+    SDL_GPUGraphicsPipeline* clippedPipelines_[2][14] = {};
+    SDL_GPUGraphicsPipeline* clippedSkinnedPipelines_[2][14] = {};
     SDL_GPUBuffer* jointBuffer_ = nullptr;  // jointData_ on the GPU
     SDL_GPUBuffer* noMorphs_ = nullptr;  // bound in place of a mesh set's morph deltas when it has none
     std::size_t jointCapacity_ = 0;  // floats the buffer holds
