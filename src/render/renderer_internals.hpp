@@ -91,14 +91,16 @@ inline std::runtime_error sdlError(const char* what) {
 
 // Waits for a fence by asking it, not with SDL's wait, which holds the device's submit lock while it
 // waits and so holds up every other submit, the frames' too. True once the fence is done, false when
-// it isn't within `seconds`, as from a GPU that stopped answering. Once it is done, SDL's wait returns
-// at once and frees what finished command buffers held. Asking alone frees nothing, so pictures drawn
-// one after another would keep their memory until the GPU ran out.
+// it isn't within `seconds`, as from a GPU that stopped answering, or the device is lost. Once it is
+// done, SDL's wait returns at once and frees what finished command buffers held. Asking alone frees
+// nothing, so pictures drawn one after another would keep their memory until the GPU ran out.
 inline bool waitForFence(SDL_GPUDevice* device, SDL_GPUFence* fence, double seconds = 10.0) {
     constexpr Uint64 kPollNs = 100'000;
     const Uint64 until = SDL_GetTicksNS() + static_cast<Uint64>(seconds * 1e9);
+    // Vulkan tells a lost device only by the error it sets.
+    SDL_ClearError();
     while (!SDL_QueryGPUFence(device, fence)) {
-        if (SDL_GetTicksNS() > until) {
+        if (*SDL_GetError() != '\0' || SDL_GetTicksNS() > until) {
             return false;
         }
         SDL_DelayNS(kPollNs);

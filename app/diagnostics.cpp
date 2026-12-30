@@ -18,6 +18,8 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <sys/resource.h>
 #endif
 
 #include <algorithm>
@@ -151,6 +153,28 @@ std::string systemText() {
 #endif
     return std::format("{}, {} logical cores, {} MB of memory", name, info.cores, info.memoryMb);
 }
+
+#ifndef _WIN32
+// Installs with many packages and some graphics drivers need more open files than the usual 1024 on Linux and
+// 256 on macOS.
+rlim_t raiseOpenFileLimit() {
+    rlimit limit{};
+    if (getrlimit(RLIMIT_NOFILE, &limit) != 0) {
+        return 0;
+    }
+    // macOS can refuse more than 10240.
+    for (const rlim_t most : {rlim_t{65536}, rlim_t{10240}}) {
+        const rlimit wanted{std::min(most, limit.rlim_max), limit.rlim_max};
+        if (wanted.rlim_cur <= limit.rlim_cur) {
+            break;
+        }
+        if (setrlimit(RLIMIT_NOFILE, &wanted) == 0) {
+            return wanted.rlim_cur;
+        }
+    }
+    return limit.rlim_cur;
+}
+#endif
 
 // Whether files can be made in a folder (made if missing): a program under Program Files can't.
 bool writable(const std::filesystem::path& folder) {
@@ -286,6 +310,9 @@ void startDiagnostics(int& argc, char** argv) {
     crash::watchForHang(marker);
     crash::allowOffers(dialog);
     ts2::diag::info(std::string("NeoTS2 ") + NEOTS2_VERSION + ", logging to " + ts2::diag::utf8(ts2::diag::file()));
+#ifndef _WIN32
+    ts2::diag::info(std::format("up to {} files can be open at once", static_cast<unsigned long long>(raiseOpenFileLimit())));
+#endif
     SDL_SetLogOutputFunction(logSdlMessage, nullptr);
     SDL_SetLogPriorities(SDL_LOG_PRIORITY_WARN);
     if (gpuDebug) {

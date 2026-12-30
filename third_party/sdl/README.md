@@ -58,6 +58,17 @@ Apply it with `git apply`, as below, before building SDL.
 SDL has fixed this itself since ([#16938](https://github.com/libsdl-org/SDL/pull/16938)), so drop this patch with the
 first SDL release after 3.4.22.
 
+## Vulkan: many textures made between two frames
+
+[vulkan-fence-reuse.patch](vulkan-fence-reuse.patch) is for systems that draw with Vulkan too. SDL 3.4.22 submits a
+command buffer, with a fence of its own, for every texture it creates, and reuses finished ones only when a frame is
+shown. A lot with its surroundings makes hundreds of textures between two frames, so SDL makes hundreds of fences.
+A player's NVIDIA driver on Linux then refused one with `VK_ERROR_OUT_OF_HOST_MEMORY`, which closed the game
+([#39](https://github.com/Asli-s/NeoTS2/issues/39)). The patch also reuses finished ones once 64 are waiting.
+Builds with it are marked `NEOTS2_VULKAN_FENCE_REUSE`.
+
+Apply it with `git apply`, as below, before building SDL.
+
 ## Building
 
 1. Download and unpack the official source release

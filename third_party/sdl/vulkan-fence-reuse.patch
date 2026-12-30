@@ -1,0 +1,25 @@
+--- a/include/SDL3/SDL_version.h
++++ b/include/SDL3/SDL_version.h
+@@ -117,6 +117,9 @@
+  */
+ #define SDL_VERSIONNUM_MICRO(version) ((version) % 1000)
+
++/* This SDL carries NeoTS2's Vulkan fence fix: finished fences are also reused between frames. */
++#define NEOTS2_VULKAN_FENCE_REUSE 1
++
+ /**
+  * This is the version number macro for the current SDL version.
+  *
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -10911,7 +10911,9 @@
+             (presentData->windowData->frameCounter + 1) % renderer->allowedFramesInFlight;
+     }
+ 
+-    if (performCleanups) {
++    // Creating a texture submits a command buffer of its own. Many created between two frames
++    // would each need a new fence, so finished command buffers are also cleaned up once many wait.
++    if (performCleanups || renderer->submittedCommandBufferCount >= 64) {
+         for (Sint32 i = renderer->submittedCommandBufferCount - 1; i >= 0; i -= 1) {
+             vulkanResult = renderer->vkGetFenceStatus(
+                 renderer->logicalDevice,
