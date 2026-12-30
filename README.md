@@ -100,6 +100,8 @@ for the game's file formats, verify anything important against the game.
 - [SimPE](https://sourceforge.net/projects/simpe/) was used as a reference. None of its code is used.
 - The AI has likely learned from public community work such as
   [OpenTS2](https://github.com/LazyDuchess/OpenTS2). None of OpenTS2's code is used.
+- [LazyDuchess](https://github.com/LazyDuchess): the idea for Smooth Camera Turn, from the camera in
+  [TS2 Extender](https://github.com/LazyDuchess/TS2-Extender)
 - [kouta-kun](https://github.com/kouta-kun): Linux build, Vulkan support, OpenGL 2 renderer and Mac
   OS X PowerPC port
 - [VHSMODDING](https://github.com/VHSMODDING): native macOS build for Apple Silicon
