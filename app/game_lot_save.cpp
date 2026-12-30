@@ -8,6 +8,7 @@
 #include "content/save_writer.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/hash.hpp"
 #include "formats/propset.hpp"
 #include "paths/names.hpp"
 #include "scene/imposter_cache.hpp"
@@ -120,7 +121,26 @@ std::optional<std::vector<ts2::cobject::PosedJoint>> Game::drawnSimJoints(std::i
     if (actor != lot_.objectActors.end() && actor->rig && nodes != lotPose_.objectNodes.end()) {
         return localJoints(*actor->rig, nodes->second);
     }
-    return std::nullopt;
+    // A dining chair slid under its table moves whole with one joint, so it has no actor.
+    const auto placed = std::find_if(lot_.placedObjects.begin(), lot_.placedObjects.end(),
+                                     [&](const ts2::scene::PlacedObject& p) { return p.object == static_cast<std::uint32_t>(sim); });
+    const ts2::scene::Transform* stands = placed != lot_.placedObjects.end() ? lotLife_->placeBeforeClip(placed->instance) : nullptr;
+    const auto rig = stands != nullptr ? lotLife_->objectMaterials().objectRig(placed->model, {}) : nullptr;
+    if (!rig || rig->nodes.empty()) {
+        return std::nullopt;
+    }
+    const ts2::scene::Transform toModel = stands->rigidInverse();
+    std::vector<ts2::scene::Transform> posed;
+    for (const auto& node : rig->nodes) {
+        const auto bone = std::ranges::find(placed->bones, ts2::hash::crc32(node.name), &std::pair<std::uint32_t, ts2::scene::Transform>::first);
+        if (!node.name.empty() && bone != placed->bones.end()) {
+            posed.push_back(toModel * bone->second);
+        } else {
+            const auto rest = ts2::scene::Transform::of(node.translation, node.rotation);
+            posed.push_back(node.parent >= 0 ? posed[static_cast<std::size_t>(node.parent)] * rest : rest);
+        }
+    }
+    return localJoints(*rig, posed);
 }
 
 struct Game::CharacterEdits {

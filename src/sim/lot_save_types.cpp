@@ -78,6 +78,11 @@ objt::Entry typeEntry(CodeSource& code, const ObjectType& type, std::uint16_t in
     return entry;
 }
 
+bool typeInObjectFiles(const World& world, std::int16_t neighbor) {
+    const SavedNeighbor* saved = world.neighbor(neighbor);
+    return saved != nullptr && !saved->madeAs && (saved->forType || !world.addedNeighbors().contains(neighbor));
+}
+
 } // namespace
 
 void addNewTypes(const dbpf::PackageImage& package, LotSimulation& simulation, TypeOwners& owners) {
@@ -103,9 +108,12 @@ void addNewTypes(const dbpf::PackageImage& package, LotSimulation& simulation, T
             return false;
         }
         const objt::Entry entry = typeEntry(simulation.code(), *type, static_cast<std::uint16_t>(last + 1));
-        // A Sim is saved only with a character file, one already there or one this save writes.
-        const std::int16_t neighbor = simulation.world().neighborIdOf(object);
-        if (entry.kind == objt::kPersonKind && !owners.writtenNewSims.contains(neighbor) && !simulation.characterFile(neighbor)) {
+        // A Sim without a character file is left out, unless its type is in the game's object files, as the
+        // genie's.
+        const World& world = simulation.world();
+        const std::int16_t neighbor = world.neighborIdOf(object);
+        if (entry.kind == objt::kPersonKind && !owners.writtenNewSims.contains(neighbor) && !simulation.characterFile(neighbor) &&
+            !typeInObjectFiles(world, neighbor)) {
             return false;
         }
         known.insert(guid);
@@ -113,7 +121,7 @@ void addNewTypes(const dbpf::PackageImage& package, LotSimulation& simulation, T
         owners.newTypes.push_back(entry);
         // A new Sim's type is named by its catalog text, whose first line is the Sim's first name.
         if (entry.kind == objt::kPersonKind) {
-            owners.newTypes.back().name = simulation.world().neighborFirstName(simulation.world().neighborIdOf(object)).value_or("");
+            owners.newTypes.back().name = world.neighborFirstName(neighbor).value_or(entry.name);
         }
         const auto index = static_cast<std::int16_t>(entry.index);
         owners.indexByGroup.emplace(type->group, index);

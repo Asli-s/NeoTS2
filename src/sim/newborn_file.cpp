@@ -448,6 +448,9 @@ dbpf::PackageImage madeCharacterPackage(scene::Assets& assets, const scene::Outf
                                         std::span<const std::uint8_t> installedPacks, const MadeLookParts& parts) {
     MadeAgeLook look = lookOf(parts);
     dbpf::PackageImage package = newCharacterPackage(templ, character, installedPacks);
+    // The template's portraits go, as a save draws the Sim's own.
+    constexpr std::uint32_t kPortraitType = 0x856DDBAC;
+    dbpf::removeResources(package, [](const dbpf::ResourceKey& key) { return key.type == kPortraitType; });
     if (parts.outfitFaceGroup) {
         return withOutfitFace(std::move(package), templ, look, *parts.outfitFaceGroup);
     }

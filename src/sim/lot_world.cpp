@@ -762,6 +762,40 @@ void refillForgottenSlots(World& world) {
     });
 }
 
+// BUGFIX: NeoTS2 up to 0.4.7 left the genie out of a save but kept their place in the lamp, so nobody could
+// rub it again. An object whose download is gone leaves its slot too, as the next object made gets its id.
+void emptyLeftoverSlots(World& world) {
+    constexpr std::size_t kContainerField = 2;
+    world.nextAfter(0, [&](SimObject& o) {
+        for (std::int16_t& held : o.slots) {
+            const SimObject* object = held != 0 ? world.find(held) : nullptr;
+            if (object == nullptr || object->data[kContainerField] != o.id) {
+                held = 0;
+            }
+        }
+        return false;
+    });
+}
+
+// BUGFIX: NeoTS2 up to 0.4.7 saved a chair slid under its table in its old place but marked as slid in, so it
+// never slid in again.
+void slideForgottenChairs(const content::Lot& lot, CodeSource& code, World& world) {
+    constexpr std::uint32_t kChairGlobals = 0x7F0B61F3;
+    constexpr std::size_t kScootState = 11;  // semi-attribute: 0 out, 1 further out, 2 in
+    constexpr std::int16_t kOut = 0, kIn = 2;
+    for (const auto& [id, joints] : lot.savedJoints) {
+        SimObject* chair = id <= 0x7FFF ? world.find(static_cast<std::int16_t>(id)) : nullptr;
+        if (chair == nullptr || chair->semiAttributes[kScootState] != kIn || chair->animation ||
+            code.semiGlobalGroup(chair->group) != kChairGlobals) {
+            continue;
+        }
+        const auto slide = std::ranges::find(joints, "slot_chairdining_trans", &cobject::SavedJoint::name);
+        if (slide != joints.end() && std::abs(slide->translation[1]) < 0.001f) {
+            chair->semiAttributes[kScootState] = kOut;
+        }
+    }
+}
+
 // Objects listed on a wrong tile come after the others, and then those in no list, by id. Step over portals
 // the lists leave out stay out of them.
 void orderTiles(const content::Lot& lot, World& world) {
@@ -883,6 +917,8 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         report.threads += object.thread.isRunning();
     }
     refillForgottenSlots(world);
+    emptyLeftoverSlots(world);
+    slideForgottenChairs(lot, code, world);
     freeUnusedObjects(lot, world, report);
     world.orderList(lot.objectMap.order);
     orderTiles(lot, world);

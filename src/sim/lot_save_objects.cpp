@@ -12,6 +12,7 @@
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <optional>
@@ -232,8 +233,8 @@ std::optional<cobject::AnimatablePart> anotherObjectAnimatable(const SaveState& 
     return found;
 }
 
-// The first Sim's record with `attributes` attributes in `lots`. A lot that can't be read is skipped.
-std::optional<xobj::SavedObject> otherLotSimRecord(const std::vector<std::filesystem::path>& lots, std::size_t attributes) {
+// A lot that can't be read is skipped.
+std::optional<xobj::SavedObject> otherLotSimRecord(const std::vector<std::filesystem::path>& lots) {
     for (const auto& path : lots) {
         try {
             std::ifstream in(path, std::ios::binary);
@@ -251,7 +252,7 @@ std::optional<xobj::SavedObject> otherLotSimRecord(const std::vector<std::filesy
                 }
                 try {
                     xobj::SavedObject record = readSaved(resource, map->version, xobj::RecordKind::Person);
-                    if (record.person && record.attributes.size() == attributes) {
+                    if (record.person) {
                         return record;
                     }
                 } catch (const std::exception&) {
@@ -263,8 +264,9 @@ std::optional<xobj::SavedObject> otherLotSimRecord(const std::vector<std::filesy
     return std::nullopt;
 }
 
-// The record of a Sim of another type with the attribute count a Sim of `entry`'s type gets, and its
-// semi-global attributes as many as `entry` gives, else one of another lot. Empty when none has one.
+// Another Sim's record to start a new Sim's from. Its attribute count doesn't matter, as the attributes are
+// written from the Sim itself. Reading the other lots takes long, so they are only asked when this one has
+// no Sim's record.
 std::optional<xobj::SavedObject> anotherSimRecord(SaveState& save, const SimObject& object, const objt::Entry& entry) {
     std::vector<std::pair<std::uint16_t, std::size_t>> sims;
     for (const auto& [index, at] : save.templates) {
@@ -273,19 +275,23 @@ std::optional<xobj::SavedObject> anotherSimRecord(SaveState& save, const SimObje
         }
     }
     std::sort(sims.begin(), sims.end());
+    std::optional<xobj::SavedObject> record;
     for (const auto& [index, at] : sims) {
         try {
-            xobj::SavedObject record = readSaved(save.package.resources[at], save.version, xobj::RecordKind::Person);
-            if (record.person && record.attributes.size() == attributeCount(object.definition)) {
-                // A Sim saved under fewer packs keeps fewer semi-global attributes. The new Sim gets
-                // the count its own type entry gives, as the game writes it.
-                record.semiAttributes.resize(semiAttributeCount(entry), 0);
-                return record;
+            xobj::SavedObject other = readSaved(save.package.resources[at], save.version, xobj::RecordKind::Person);
+            const bool sameCount = other.attributes.size() == attributeCount(object.definition);
+            if (other.person && (sameCount || !record)) {
+                record = std::move(other);
+                if (sameCount) {
+                    break;
+                }
             }
         } catch (const std::exception&) {
         }
     }
-    auto record = otherLotSimRecord(save.owners.otherLots, attributeCount(object.definition));
+    if (!record) {
+        record = otherLotSimRecord(save.owners.otherLots);
+    }
     if (record) {
         // A Sim saved under fewer packs keeps fewer semi-global attributes. The new Sim gets the count its
         // own type entry gives, as the game writes it.
@@ -618,6 +624,10 @@ void addNewObjects(SaveState& save) {
     // Read once, when the first new cAnimatable object needs it. New objects are not listed, so the
     // records written here never change it.
     std::optional<std::optional<cobject::AnimatablePart>> animatable;
+    const auto leaveOut = [&](const SimObject& object, const char* why) {
+        ++save.counts.objectsUnnamed;
+        diag::warning(std::format("save: object {} ({}) is left out: {}", object.id, object.definition.name, why));
+    };
     save.world.nextAfter(0, [&](const SimObject& object) {
         const auto id = static_cast<std::int32_t>(object.id);
         if (save.done.contains(id) || listedObject(save, id).object != nullptr) {
@@ -625,7 +635,7 @@ void addNewObjects(SaveState& save) {
         }
         const auto entry = entryByGuid.find(object.definition.guid());
         if (entry == entryByGuid.end()) {
-            ++save.counts.objectsUnnamed;
+            leaveOut(object, "the lot has no entry for its type");
             return false;
         }
         if (save.owners.madeAsLoaded.contains(object.id) && remade.contains(static_cast<std::int32_t>(entry->second->index)) &&
@@ -640,14 +650,14 @@ void addNewObjects(SaveState& save) {
                                      [&](const dbpf::StoredResource& r) { return r.key == key; });
         const std::optional<xobj::SavedObject> from = recordToStartFrom(save, object, *entry->second, at, *kind);
         if (!from) {
-            ++save.counts.objectsUnnamed;
+            leaveOut(object, "there is no record to start from");
             return false;
         }
         xobj::SavedObject record = objectRecord(asTemplate(*from), object, save.owners, &save.counters);
         if (*kind == xobj::RecordKind::ObjectWithMaterial) {
             const auto block = multiTileBlock(save.world, object);
             if (!block || !record.tail) {
-                ++save.counts.objectsUnnamed;
+                leaveOut(object, "its other parts aren't there");
                 return false;
             }
             record.tail->materialBlock = *block;
@@ -656,7 +666,7 @@ void addNewObjects(SaveState& save) {
         try {
             written = xobj::write(record, *kind);
         } catch (const std::exception&) {
-            ++save.counts.objectsUnnamed;
+            leaveOut(object, "its record can't be written");
             return false;
         }
         putResource(save.package, key, written);

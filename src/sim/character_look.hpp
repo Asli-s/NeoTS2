@@ -63,7 +63,8 @@ struct MadeAgeLook {
 // order the outfit lists first name it, walked in ascending key order. Lists with no parts are left
 // out, as the game's files hold none. Every outfit category but the skin, 0x400 and 0x800 wears the
 // own face and its mesh overlays, and categories 0x02 and 0x04 are left out. Each mesh overlay gets a
-// skin part of its own (instance 2 on). Each later age then gets parts of its own, numbered on.
+// skin part of its own (instance 2 on). Each later age then gets parts of its own, numbered on. A
+// record takes the place of the template's of the same number: the headmaster's template has a part 1.
 void addMadeLookRecords(dbpf::PackageImage& package, const MadeAgeLook& look);
 
 // Adds the parts (GZPS) and resource lists of the look's own faces and their mesh overlays, as

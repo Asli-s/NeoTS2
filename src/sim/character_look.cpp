@@ -823,28 +823,28 @@ void addMadeLookRecords(dbpf::PackageImage& package, const MadeAgeLook& look) {
         }
         lists.emplace_back(key, std::move(entries));
     }
-    add(package, {kAgeDataType, kOwnGroup, 1, 0}, madeAgeData(look, lists));
-    add(package, {kResourceListType, kOwnGroup, 1, 0}, resourceList(used));
+    replaceOrAdd(package, {kAgeDataType, kOwnGroup, 1, 0}, madeAgeData(look, lists));
+    replaceOrAdd(package, {kResourceListType, kOwnGroup, 1, 0}, resourceList(used));
     addFacePartRecords(package, look);
 }
 
 void addFacePartRecords(dbpf::PackageImage& package, const MadeAgeLook& look) {
-    add(package, {kPartType, kOwnGroup, 1, 0}, ownFacePart(look.ageFlag, look.gender, look.skinTone, look.hairTone));
+    replaceOrAdd(package, {kPartType, kOwnGroup, 1, 0}, ownFacePart(look.ageFlag, look.gender, look.skinTone, look.hairTone));
     std::uint32_t instance = 2;
     for (std::size_t k = 0; k < look.overlayCategories.size(); ++k) {
-        add(package, {kPartType, kOwnGroup, instance, 0},
+        replaceOrAdd(package, {kPartType, kOwnGroup, instance, 0},
             ownFacePart(look.ageFlag, look.gender, look.skinTone, look.hairTone, look.overlayCategories[k]));
-        add(package, {kResourceListType, kOwnGroup, instance, 0}, resourceList({newFaceModelKey(look.ageNumber, static_cast<int>(k + 1)), {}}));
+        replaceOrAdd(package, {kResourceListType, kOwnGroup, instance, 0}, resourceList({newFaceModelKey(look.ageNumber, static_cast<int>(k + 1)), {}}));
         ++instance;
     }
     for (const MadeAgeLook::LaterAge& later : look.laterAges) {
-        add(package, {kPartType, kOwnGroup, instance, 0}, ownFacePart(later.ageFlag, look.gender, look.skinTone, look.hairTone));
-        add(package, {kResourceListType, kOwnGroup, instance, 0}, resourceList({newFaceModelKey(later.ageNumber), {}}));
+        replaceOrAdd(package, {kPartType, kOwnGroup, instance, 0}, ownFacePart(later.ageFlag, look.gender, look.skinTone, look.hairTone));
+        replaceOrAdd(package, {kResourceListType, kOwnGroup, instance, 0}, resourceList({newFaceModelKey(later.ageNumber), {}}));
         ++instance;
         for (std::size_t k = 0; k < later.overlayCategories.size(); ++k) {
-            add(package, {kPartType, kOwnGroup, instance, 0},
+            replaceOrAdd(package, {kPartType, kOwnGroup, instance, 0},
                 ownFacePart(later.ageFlag, look.gender, look.skinTone, look.hairTone, later.overlayCategories[k]));
-            add(package, {kResourceListType, kOwnGroup, instance, 0},
+            replaceOrAdd(package, {kResourceListType, kOwnGroup, instance, 0},
                 resourceList({newFaceModelKey(later.ageNumber, static_cast<int>(k + 1)), {}}));
             ++instance;
         }

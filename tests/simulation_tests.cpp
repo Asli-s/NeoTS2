@@ -5467,6 +5467,14 @@ void madeLookRecordsListEachPartOnce() {
                   {0x800001, {hair, body}}, {0x800002, {catalogFace}}, {0x100001, {}}};
     ts2::dbpf::PackageImage package;
     ts2::sim::addMadeLookRecords(package, look);
+    const std::size_t records = package.resources.size();
+    ts2::dbpf::PackageImage fromTemplate;
+    const ts2::dbpf::ResourceKey partKey{0xEBCF3E27, 0xFFFFFFFF, 1, 0};
+    fromTemplate.resources.push_back(ts2::dbpf::storeResource(partKey, std::vector<std::uint8_t>{1, 2, 3}));
+    fromTemplate.dataOrder.push_back(0);
+    ts2::sim::addMadeLookRecords(fromTemplate, look);
+    CHECK(fromTemplate.resources.size() == records && fromTemplate.resources[0].key == partKey);
+    CHECK(fromTemplate.resources[0].bytes.size() > 3 && !ts2::dbpf::writeImage(fromTemplate).empty());
     CHECK(package.resources.size() == 3);
     const auto body0 = [&](std::size_t i) {
         const auto& r = package.resources[i];
@@ -7081,7 +7089,7 @@ void savingALotRefusesSimsMadeThisRun() {
 
 // A newborn saved with its character file starts its lot record from another Sim's, with what that
 // Sim was doing cleared: no queue, runs, motive changes, text or pick, blank interactions with id 0.
-void savingALotWritesANewbornFromAnotherSim() {
+void saveANewbornFromAParentWith(std::size_t parentAttributes) {
     ts2::sim::World world;
     auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
     hood->neighborIds = {9};
@@ -7106,7 +7114,7 @@ void savingALotWritesANewbornFromAnotherSim() {
     types.entries.push_back(parentType);
     ts2::xobj::SavedObject parent;
     parent.version = ts2::xobj::kWrittenVersion;
-    parent.attributes.assign(8, 0);
+    parent.attributes.assign(parentAttributes, 0);
     parent.semiAttributes.assign(2, 5);
     parent.tail.emplace();
     parent.tail->relationshipVersion = 3;
@@ -7202,6 +7210,11 @@ void savingALotWritesANewbornFromAnotherSim() {
         const auto aggregate = ts2::lotrecords::readRoutingAggregate(routing->compressed ? ts2::qfs::decompress(routing->bytes) : routing->bytes);
         CHECK(aggregate && aggregate->objects == 0 && aggregate->list.empty());
     }
+}
+
+void savingALotWritesANewbornFromAnotherSim() {
+    saveANewbornFromAParentWith(8);
+    saveANewbornFromAParentWith(5);
 }
 
 // Every cAnimatable and cPerson record a save writes holds the same two clip handle counters, and

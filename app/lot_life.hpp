@@ -789,6 +789,11 @@ public:
     // the lot loaded them).
     std::optional<std::vector<ts2::cobject::NamedWeight>> drawnMorphs(const ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose,
                                                                       std::int16_t object);
+    // Null while no clip moves the object's whole model (see followClips).
+    const ts2::scene::Transform* placeBeforeClip(std::size_t instance) const {
+        const auto base = clipBases_.find(instance);
+        return base != clipBases_.end() ? &base->second : nullptr;
+    }
     // Three quarters up the object's box, in its lead part's model.
     std::optional<std::array<float, 3>> lookBoxPoint(std::int16_t id);
     // The character files a save into neighborhood folder `hoodFolder` writes for the Sims born or

@@ -9192,6 +9192,35 @@ void missingTypesLoadAsTheirFallback() {
     CHECK(world.find(5) == nullptr && world.find(6) == nullptr);
 }
 
+void chairsSavedWithoutTheirSlideAreOut() {
+    constexpr std::uint32_t kChairGlobals = 0x7F0B61F3, kChair = 0x0A000002, kOther = 0x0A000003;
+    MemoryCodeSource code;
+    code.addObjectType(kChairGlobals, typed(kChair));
+    code.addObjectType(kObjectGroup, typed(kOther));
+    ts2::content::Lot lot;
+    const auto add = [&](std::uint32_t id, std::uint32_t guid, std::int16_t state, std::optional<float> slide) {
+        ts2::content::LotObject saved;
+        saved.id = id;
+        saved.type = ts2::objt::Entry{};
+        saved.type->guid = guid;
+        saved.state.semiAttributes.assign(17, 0);
+        saved.state.semiAttributes[11] = state;
+        lot.objects.push_back(saved);
+        if (slide) {
+            lot.savedJoints[id] = {{"chair_objt", {}, {0, 0, 0, 1}}, {"slot_chairdining_trans", {0, *slide, 0}, {0, 0, 0, 1}}};
+        }
+    };
+    add(1, kChair, 2, 0.0f);
+    add(2, kChair, 2, 0.373f);
+    add(3, kChair, 1, 0.0f);
+    add(4, kChair, 2, std::nullopt);
+    add(5, kOther, 2, 0.0f);
+    ts2::sim::World world;
+    ts2::sim::buildWorld(lot, code, world);
+    const auto state = [&](std::int16_t id) { return world.find(id)->semiAttributes[11]; };
+    CHECK(state(1) == 0 && state(2) == 2 && state(3) == 1 && state(4) == 2 && state(5) == 2);
+}
+
 void forgottenSlotsAreRefilledAtLoad() {
     MemoryCodeSource code;
     code.addObjectType(kObjectGroup, typed(kFridgeGuid));
@@ -9219,6 +9248,9 @@ void forgottenSlotsAreRefilledAtLoad() {
     add(10, 0, -1, {0});
     add(11, 10, 0, {});
     lot.objects.back().state.header.location[0] = -1.0f;
+    add(12, 0, -1, {99, 2, 13});
+    add(13, 12, 2, {});
+    lot.objects.back().type->guid = 0x7777;
     lot.objects[1].state.header.value6 = 0.3f;
     lot.objects[2].state.header.value6 = std::numeric_limits<float>::infinity();
     ts2::sim::World world;
@@ -10048,6 +10080,7 @@ std::vector<Test> vmObjectTests() {
         {"missing types load as their fallback, never the debug hug", missingTypesLoadAsTheirFallback},
         {"objects left in use are freed at load", objectsLeftInUseAreFreedAtLoad},
         {"forgotten slots are refilled at load", forgottenSlotsAreRefilledAtLoad},
+        {"chairs saved without their slide are out", chairsSavedWithoutTheirSlideAreOut},
         {"loaded Placeholders and TemplatePersons are kept until unload", loadedPlaceholdersAreKeptUntilUnload},
         {"loaded objects keep their saved attributes", loadedObjectsKeepTheirSavedAttributes},
         {"a made person keeps its points and sign", madePersonKeepsItsPointsAndSign},
