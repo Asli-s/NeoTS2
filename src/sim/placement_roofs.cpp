@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <optional>
 
 namespace ts2::sim {
@@ -74,7 +75,7 @@ bool PlacementRoofs::wallPieceTooLow(std::uint16_t cutouts, std::int16_t directi
 }
 
 bool PlacementRoofs::tooLow(float x, float y, std::int32_t level) const {
-    constexpr float kClearance = 0.1f, kStorey = 3.0f, kType15Height = 0.2f;
+    constexpr float kClearance = 0.1f, kStorey = 3.0f, kType15Height = 0.2f, kOverhangRise = 0.001f;
     constexpr std::uint32_t kType15 = 15;
     if (level < 0) {
         return false;
@@ -98,6 +99,10 @@ bool PlacementRoofs::tooLow(float x, float y, std::int32_t level) const {
             h = floor + kType15Height;
         } else if (r.shape) {
             h = r.shape->heightFrom(x, y, level);
+            // Under the overhang of a roof one storey up there is a full storey's room.
+            if (r.level == level + 1 && h == std::numeric_limits<float>::lowest() && r.shape->inGrid(x, y)) {
+                h = floorHeight(x, y, r.level) + kOverhangRise;
+            }
         } else {
             continue;
         }

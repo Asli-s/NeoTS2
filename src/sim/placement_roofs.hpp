@@ -18,8 +18,8 @@ namespace ts2::sim {
 // spot's storey or the one below covers the spot, the highest roof over it among those on its
 // storey, the one below and the two above must not lie more than 0.1 but less than a storey (3.0)
 // above the floor. A roof seen from a storey below its own counts only within its walls (not its
-// overhang). A roof of type 15 counts as 0.2 above the floor wherever it is. Pagodas
-// (types 16 to 21) are not known here yet.
+// overhang), and one a storey up counts as high as its own storey's floor under the overhang. A roof
+// of type 15 counts as 0.2 above the floor wherever it is. Pagodas (types 16 to 21) are not known here yet.
 class PlacementRoofs {
 public:
     explicit PlacementRoofs(const content::Lot& lot);

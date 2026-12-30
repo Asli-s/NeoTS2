@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <span>
 
 namespace {
 
@@ -127,6 +128,28 @@ void roundPoolCornersRefuseWhatNeedsTheEdge() {
     CHECK(std::ranges::count(codes(true), std::int16_t{0x90}) == 1 && std::ranges::count(codes(false), std::int16_t{0x90}) == 0);
     lot.curvedPools = {{4, 4, 0, 1}};
     CHECK(std::ranges::count(codes(true), std::int16_t{0x90}) == 0);
+}
+
+void poolsBelowCountByQuarter() {
+    using ts2::sim::GameRect;
+    ts2::content::Lot lot = flatLot();
+    floorTile(lot, 1, 2, 2);
+    floorTile(lot, 1, 1, 2);
+    auto& regions = lot.grids[ts2::content::kPlatformRegionGridInstance];
+    regions = makeGrid(4, 4, 2, 16);
+    const std::int32_t pool = 3;
+    std::memcpy(cell(regions, 0, 2, 2) + 2 * 4, &pool, sizeof pool);
+    const ts2::sim::PlacementGround ground(lot);
+    const auto codes = [&](float x, float y, std::span<const GameRect> footprint) {
+        ts2::sim::GroundSpot spot{x, y, 1};
+        spot.footprint = footprint;
+        return ground.codes(ts2::sim::PlacedFlags{0, 0x3, 0, 0}, spot, {});
+    };
+    const std::array dry{GameRect{2.2f, 2.5f, 2.4f, 2.6f}}, overPool{GameRect{2.8f, 2.5f, 2.9f, 2.6f}};
+    CHECK(codes(1.5f, 2.5f, dry).empty());
+    CHECK(codes(1.5f, 2.5f, overPool) == std::vector<std::int16_t>{0x13});
+    CHECK(codes(2.2f, 2.5f, dry).empty());
+    CHECK(std::ranges::count(codes(2.2f, 2.5f, {}), std::int16_t{0x8F}) == 1);
 }
 
 void everyBrokenGroundRuleIsNamed() {
@@ -397,6 +420,17 @@ void roofsHighUpLeaveTheGroundFree() {
     CHECK(!tower.tooLow(2.0f, 2.0f, 0));
     CHECK(!tower.tooLow(2.0f, 2.0f, 1));
     CHECK(tower.tooLow(2.0f, 1.2f, 3));  // under the roof's own low eave
+
+    ts2::roofs::Roof upper = roof;
+    upper.id = 2;
+    upper.level0 = 1;
+    upper.y0 = 2;
+    roof.level0 = 0;
+    lot.roofs = {roof};
+    const float y = 1.6f;
+    CHECK(ts2::sim::PlacementRoofs(lot).tooLow(2.0f, y, 0));
+    lot.roofs = {roof, upper};
+    CHECK(!ts2::sim::PlacementRoofs(lot).tooLow(2.0f, y, 0));
 }
 
 void roundPoolCornersBlockRoutes() {
@@ -536,6 +570,7 @@ std::vector<Test> placementTests() {
         {"placement ground rules run in order", groundRulesRunInOrder},
         {"every broken ground rule is named", everyBrokenGroundRuleIsNamed},
         {"round pool corners refuse what needs the edge", roundPoolCornersRefuseWhatNeedsTheEdge},
+        {"pools below count by quarter", poolsBelowCountByQuarter},
         {"the lowest placement error is shown", lowestPlacementErrorIsShown},
         {"arch ends stop footprints", archEndsStopFootprints},
         {"placement walls through footprints", wallsThroughFootprints},
