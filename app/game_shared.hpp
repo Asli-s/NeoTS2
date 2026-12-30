@@ -102,7 +102,7 @@ inline double secondsSince(std::uint64_t started) {
     return static_cast<double>(ts2::platform::ticksNs() - started) / 1e9;
 }
 
-constexpr std::uint32_t kYesButton = 0x5301814C, kNoButton = 0x53018149;
+constexpr std::uint32_t kYesButton = 0x5301814C, kNoButton = 0x53018149, kDialogCancel = 0x53018147;
 
 // A background job's result once done. A failed job is logged, and rethrown when taking a picture.
 template <typename T>

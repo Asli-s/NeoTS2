@@ -44,7 +44,17 @@ bool crossesBox(const Vec& origin, const Vec& direction, const Vec& low, const V
     return true;
 }
 
-// Where along the ray it hits the triangle (either side), if it does.
+Vec placed(const Transform& transform, const std::vector<float>& positions, std::size_t vertex) {
+    Vec v{positions[3 * vertex], positions[3 * vertex + 1], positions[3 * vertex + 2]};
+    transform.apply(v.data(), true);
+    return v;
+}
+
+// Vertices whose weights add up to a little over 1 still count as bounded, with the box grown to match.
+constexpr float kWeightSlack = 1e-3f;
+
+} // namespace
+
 std::optional<float> hitsTriangle(const Vec& origin, const Vec& direction, const Vec& a, const Vec& b, const Vec& c) {
     const Vec e1 = sub(b, a), e2 = sub(c, a);
     const Vec p = cross(direction, e2);
@@ -67,16 +77,90 @@ std::optional<float> hitsTriangle(const Vec& origin, const Vec& direction, const
     return t > 0 ? std::optional<float>(t) : std::nullopt;
 }
 
-Vec placed(const Transform& transform, const std::vector<float>& positions, std::size_t vertex) {
-    Vec v{positions[3 * vertex], positions[3 * vertex + 1], positions[3 * vertex + 2]};
-    transform.apply(v.data(), true);
-    return v;
+std::optional<ImposterHit> imposterHit(std::span<const PaintedTerrain::ImposterPart> imposters, const std::array<float, 3>& origin,
+                                       const std::array<float, 3>& direction) {
+    constexpr std::size_t kVertexFloats = 7;  // x, y, z, u, v, then the second set's u, v
+    std::optional<ImposterHit> nearest;
+    for (const auto& part : imposters) {
+        const std::size_t vertices = part.vertices.size() / kVertexFloats;
+        const auto at = [&part](std::uint32_t vertex) {
+            const std::size_t from = vertex * kVertexFloats;
+            return Vec{part.vertices[from], part.vertices[from + 1], part.vertices[from + 2]};
+        };
+        for (std::size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+            const std::uint32_t a = part.indices[i], b = part.indices[i + 1], c = part.indices[i + 2];
+            if (a >= vertices || b >= vertices || c >= vertices) {
+                continue;
+            }
+            if (const auto hit = hitsTriangle(origin, direction, at(a), at(b), at(c)); hit && (!nearest || *hit < nearest->distance)) {
+                nearest = ImposterHit{part.lot, *hit};
+            }
+        }
+    }
+    return nearest;
 }
 
-// Vertices whose weights add up to a little over 1 still count as bounded, with the box grown to match.
-constexpr float kWeightSlack = 1e-3f;
-
-} // namespace
+bool groundInFront(const PaintedTerrain& terrain, const std::array<float, 3>& origin, const std::array<float, 3>& direction, float distance,
+                   std::span<const std::array<float, 4>> lots) {
+    const float tile = terrain.tileSize;
+    if (terrain.columns < 2 || terrain.rows < 2 || !(tile > 0) || terrain.heights.size() < static_cast<std::size_t>(terrain.columns) * terrain.rows) {
+        return false;
+    }
+    const std::array<std::uint32_t, 2> cells{terrain.columns - 1, terrain.rows - 1};
+    float from = 0, to = distance;
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+        const float end = static_cast<float>(cells[axis]) * tile;
+        if (direction[axis] == 0) {
+            if (!(origin[axis] >= 0 && origin[axis] <= end)) {
+                return false;
+            }
+            continue;
+        }
+        const float a = -origin[axis] / direction[axis], b = (end - origin[axis]) / direction[axis];
+        from = std::max(from, std::min(a, b));
+        to = std::min(to, std::max(a, b));
+    }
+    if (!(from <= to) || !std::isfinite(to)) {
+        return false;
+    }
+    std::array<std::int64_t, 2> cell{};
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+        const float at = (origin[axis] + direction[axis] * from) / tile;
+        cell[axis] = static_cast<std::int64_t>(std::clamp(std::floor(at), 0.0f, static_cast<float>(cells[axis] - 1)));
+    }
+    const auto corner = [&](std::int64_t x, std::int64_t y) {
+        return Vec{static_cast<float>(x) * tile, static_cast<float>(y) * tile,
+                   terrain.heights[static_cast<std::size_t>(y) * terrain.columns + static_cast<std::size_t>(x)]};
+    };
+    const auto counts = [&](const std::optional<float>& hit) {
+        if (!hit || *hit >= distance) {
+            return false;
+        }
+        const float x = origin[0] + direction[0] * *hit, y = origin[1] + direction[1] * *hit;
+        return std::ranges::none_of(lots, [&](const auto& lot) { return x >= lot[0] && y >= lot[1] && x <= lot[2] && y <= lot[3]; });
+    };
+    for (std::uint64_t steps = std::uint64_t{cells[0]} + cells[1] + 2; steps > 0; --steps) {
+        const auto [x, y] = cell;
+        const Vec a = corner(x, y), b = corner(x + 1, y), c = corner(x + 1, y + 1), d = corner(x, y + 1);
+        if (counts(hitsTriangle(origin, direction, a, b, c)) || counts(hitsTriangle(origin, direction, a, c, d))) {
+            return true;
+        }
+        std::array<float, 2> leaves{};
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+            const float edge = static_cast<float>(cell[axis] + (direction[axis] > 0 ? 1 : 0)) * tile;
+            leaves[axis] = direction[axis] == 0 ? std::numeric_limits<float>::max() : (edge - origin[axis]) / direction[axis];
+        }
+        const std::size_t axis = leaves[0] <= leaves[1] ? 0 : 1;
+        if (leaves[axis] > to) {
+            return false;
+        }
+        cell[axis] += direction[axis] > 0 ? 1 : -1;
+        if (cell[axis] < 0 || cell[axis] >= static_cast<std::int64_t>(cells[axis])) {
+            return false;
+        }
+    }
+    return false;
+}
 
 const std::vector<Primitive>& pickPrimitives(const Mesh& mesh) {
     return mesh.pickRead ? mesh.pick : mesh.primitives;

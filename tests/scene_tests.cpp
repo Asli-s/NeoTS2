@@ -15,6 +15,7 @@
 #include "scene/composite_blocks.hpp"
 #include "scene/rig_layers.hpp"
 #include "scene/hair_swing.hpp"
+#include "scene/pick.hpp"
 #include "scene/pie_head.hpp"
 #include "scene/face_sliders.hpp"
 #include "scene/pet_coat.hpp"
@@ -6314,6 +6315,46 @@ void compositeLayersUseTheMipLevelOfTheirSize() {
     CHECK(halved.width == 2 && halved.height == 1 && halved.rgba[0] == 112 && halved.rgba[4] == 16 && halved.rgba[3] == 255);
 }
 
+void clicksFindTheNearestImposter() {
+    const auto wall = [](std::uint32_t lot, float y) {
+        ts2::scene::PaintedTerrain::ImposterPart part;
+        part.lot = lot;
+        for (const auto& [x, z] : {std::pair{0.0f, 0.0f}, std::pair{10.0f, 0.0f}, std::pair{0.0f, 10.0f}}) {
+            part.vertices.insert(part.vertices.end(), {x, y, z, 0, 0, 0, 0});
+        }
+        part.indices = {0, 1, 2};
+        return part;
+    };
+    std::vector<ts2::scene::PaintedTerrain::ImposterPart> parts{wall(7, 30), wall(9, 20)};
+    const std::array<float, 3> eye{2, 0, 2}, ahead{0, 1, 0};
+    const auto hit = ts2::scene::imposterHit(parts, eye, ahead);
+    CHECK((hit && hit->lot == 9 && hit->distance == 20));
+    CHECK((!ts2::scene::imposterHit(parts, {8, 0, 8}, ahead)));
+    CHECK((!ts2::scene::imposterHit(parts, eye, {0, -1, 0})));
+    parts[1].indices = {0, 1, 200};
+    const auto behind = ts2::scene::imposterHit(parts, eye, ahead);
+    CHECK((behind && behind->lot == 7));
+}
+
+void hillsStandInFront() {
+    ts2::scene::PaintedTerrain terrain;
+    terrain.columns = terrain.rows = 11;
+    terrain.heights.assign(121, 0.0f);
+    for (std::size_t x = 0; x < 11; ++x) {
+        terrain.heights[5 * 11 + x] = 20;
+    }
+    const std::array<float, 3> eye{52, 3, 8}, ahead{0, 1, 0};
+    CHECK((ts2::scene::groundInFront(terrain, eye, ahead, 90, {})));
+    CHECK((!ts2::scene::groundInFront(terrain, eye, ahead, 30, {})));
+    CHECK((!ts2::scene::groundInFront(terrain, {52, 3, 21}, ahead, 90, {})));
+    CHECK((ts2::scene::groundInFront(terrain, {52, 200, 8}, {0, -1, 0}, 190, {})));
+    CHECK((ts2::scene::groundInFront(terrain, {3, 3, 8}, {0.6f, 0.8f, 0}, 100, {})));
+    const std::vector<std::array<float, 4>> lots{{40, 40, 60, 60}};
+    CHECK((!ts2::scene::groundInFront(terrain, eye, ahead, 90, lots)));
+    terrain.heights.resize(50);
+    CHECK((!ts2::scene::groundInFront(terrain, eye, ahead, 90, {})));
+}
+
 } // namespace
 
 // Change Material's changes reach a lot object's primitives by mesh group (all of them for the whole
@@ -7104,9 +7145,11 @@ void rugsLieOnTheFloorLight() {
     ownMesh.primitives.push_back(p);
     ownMesh.primitives[0].material = 0;
     scene.meshes = {texinfo, ownMesh};
+    scene.meshes[0].recipe = std::make_shared<const ModelRecipe>();
     Instance rug;
     rug.mesh = 1;
     CHECK(layRug(scene, rug, 0, 0, 1, Transform::at(2.5f, 2.5f, 0, 0), false));
+    CHECK(scene.meshes[0].recipe && !scene.meshes[2].recipe);
     CHECK(rug.mesh == 2 && rug.lightMap == 0 && rug.lightMapOnly && std::abs(rug.lightMapGain - 1.6f) < 1e-6f);
     const Primitive& laid = scene.meshes[2].primitives[0];
     const Material& m = scene.materials[static_cast<std::size_t>(laid.material)];
@@ -7822,6 +7865,8 @@ std::vector<Test> sceneTests() {
         {"house light maps are compressed with all their levels", lightMapsAreCompressedWithLevels},
         {"a primitive drops the points it doesn't draw", unusedPointsAreDropped},
         {"friend arcs span the two homes", friendArcsSpanTheTwoHomes},
+        {"a click finds the nearest neighbor's imposter", clicksFindTheNearestImposter},
+        {"hills stand in front of the neighbors", hillsStandInFront},
         {"pet steps come from the age data", petStepsComeFromTheAgeData},
         {"pet steps may use semicolons", petStepsMayUseSemicolons},
         {"pet steps naming every region mean the whole part", petStepsNamingEveryRegionMeanTheWholePart},

@@ -4,6 +4,7 @@
 #include "formats/dbpf.hpp"
 #include "formats/famt.hpp"
 #include "formats/hash.hpp"
+#include "formats/image.hpp"
 #include "formats/lot_description.hpp"
 #include "formats/lot_records.hpp"
 #include "formats/neighborhood_id.hpp"
@@ -144,6 +145,27 @@ std::optional<std::int32_t> lotNumber(const fs::path& lotPackage) {
         n = n * 10 + (stem[i] - '0');
     }
     return n;
+}
+
+std::optional<tga::Pixels> householdPicture(const fs::path& neighborhood, std::uint32_t family) {
+    constexpr std::uint32_t kFamilyPictureType = 0x8C3CE95A;
+    const auto file = neighborhood / "Thumbnails" / (neighborhood.filename().u8string() + u8"_FamilyThumbnails.package");
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec)) {
+        return std::nullopt;
+    }
+    try {
+        dbpf::Package pictures(file);
+        for (const auto& entry : pictures.entries()) {
+            if (entry.key.type == kFamilyPictureType && entry.key.instance == family) {
+                auto picture = image::decode(pictures.read(entry));
+                return picture && picture->width > 0 && picture->height > 0 ? std::move(picture) : std::nullopt;
+            }
+        }
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("a household's picture can't be read: ") + ex.what());
+    }
+    return std::nullopt;
 }
 
 std::vector<fs::path> characterFiles(const fs::path& neighborhood) {

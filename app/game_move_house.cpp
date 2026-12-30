@@ -86,7 +86,9 @@ void Game::moveHouseClicked(std::uint32_t lot) {
         refusal = data_.text(kNeighborhoodText, kTenants);
     }
     if (!refusal.empty()) {
-        hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, refusal, {{kOkButton, data_.text(kUiText, kOkText)}}, picture ? &*picture : nullptr);
+        const bool visiting = card != nullptr && !card->visited && card->family != 0 && card->visiting;
+        hoodMessage_.open(screen_, uiWidth_, uiHeight_, visiting ? gameName() : std::string{}, refusal, {{kOkButton, data_.text(kUiText, kOkText)}},
+                          picture && !visiting ? &*picture : nullptr);
         return;
     }
     std::string question = ts2::content::formatted(data_.text(kNeighborhoodText, kAsk), {card != nullptr ? card->address : std::string{}});

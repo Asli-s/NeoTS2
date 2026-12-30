@@ -120,12 +120,122 @@ void apartmentsAreMadeFromTheirBuilding() {
     CHECK(hood.lots.at(44).entries.size() == 2 && hood.lots.at(44).entries[1][0] == 161);
 }
 
+NeighborLotClick visitor(std::uint8_t type) {
+    NeighborLotClick click;
+    click.lotType = type;
+    click.atOwnLot = click.oldEnough = click.lotChanges = click.hasTaxi = true;
+    return click;
+}
+
+bool shows(const NeighborLotClick& click, NeighborLotBox::Text text, NeighborLotBox::Buttons buttons) {
+    const auto box = neighborLotBox(click);
+    return box.text == text && box.buttons == buttons;
+}
+
+void clicksOnNeighborsLotsAskByLot() {
+    using Text = NeighborLotBox::Text;
+    using Buttons = NeighborLotBox::Buttons;
+    auto shop = visitor(1);
+    CHECK(shows(shop, Text::TravelToCommunity, Buttons::DriveWalkCancel) && neighborLotBox(shop).visits);
+    shop.flies = true;
+    CHECK(shows(shop, Text::TravelToCommunity, Buttons::DriveFlyCancel));
+    shop.atOwnLot = false;
+    CHECK(shows(shop, Text::VisitCommunity, Buttons::YesNo));
+    shop.vacationPlace = true;
+    CHECK(shows(shop, Text::NeedsLodging, Buttons::Ok) && !neighborLotBox(shop).visits);
+    shop.hasLodging = true;
+    CHECK(shows(shop, Text::VisitCommunity, Buttons::YesNo));
+    shop.visited = true;
+    CHECK(shows(shop, Text::Community, Buttons::Ok));
+    auto alone = visitor(1);
+    alone.oldEnough = false;
+    CHECK(shows(alone, Text::NeedsOlderSim, Buttons::Ok));
+    alone.lotChanges = false;
+    CHECK(shows(alone, Text::Community, Buttons::Ok));
+    auto untold = visitor(1);
+    untold.hasTaxi = false;
+    CHECK(shows(untold, Text::Community, Buttons::Ok));
+
+    CHECK(shows(visitor(0), Text::Empty, Buttons::Ok) && shows(visitor(8), Text::ApartmentBuilding, Buttons::Ok));
+    auto house = visitor(0);
+    house.household = 3u;
+    CHECK(shows(house, Text::Household, Buttons::Ok) && neighborLotBox(house).namesHousehold());
+    house.householdsOwn = true;
+    CHECK(shows(house, Text::PlayHousehold, Buttons::YesNo) && !neighborLotBox(house).visits);
+    house.onTrip = true;
+    CHECK(shows(house, Text::PlayHousehold, Buttons::YesNo));
+    house.atOwnLot = false;
+    CHECK(shows(house, Text::Household, Buttons::Ok));
+
+    auto hotel = visitor(5);
+    hotel.vacationPlace = true;
+    hotel.atOwnLot = false;
+    CHECK(shows(hotel, Text::TryLodging, Buttons::YesNo));
+    hotel.household = 3u;
+    CHECK(shows(hotel, Text::Household, Buttons::Ok));
+    auto cabin = visitor(0);
+    cabin.vacationPlace = cabin.ownVacationHome = true;
+    cabin.atOwnLot = false;
+    cabin.household = 3u;
+    CHECK(shows(cabin, Text::TryLodging, Buttons::YesNo));
+    cabin.hasLodging = true;
+    const auto taken = neighborLotBox(cabin);
+    CHECK(taken.text == Text::AlreadyLodging && taken.household && !taken.namesHousehold());
+}
+
+void clicksOnNeighborsLotsReadTheNeighborhood() {
+    World world;
+    auto hood = std::make_shared<SavedNeighborhood>();
+    hood->id = 1;
+    hood->lotTypes = {{4, std::uint8_t{0}}, {5, std::uint8_t{1}}, {6, std::uint8_t{0}}};
+    hood->lotNeighborhoods = {{4, 1}, {5, 1}, {6, 1}};
+    hood->visitedLots = {5};
+    hood->familyLots = {{2, 4}, {3, 6}};
+    hood->familyVacationLots = {{2, 9}};
+    hood->neighborIds = {8};
+    hood->neighbors[8].personData.assign(231, 0);
+    hood->neighbors[8].personData[0x3D] = 3;
+    hood->lotOwners = {{5, 8}};
+    world.setNeighborhood(hood);
+    world.setLotNumber(4);
+    SimObject& sim = world.create(1, {});
+    sim.personData[0x3A] = 15;
+    auto click = neighborLotClick(world, 6, &sim, true);
+    CHECK(click.household == 3u && click.householdsOwn && click.atOwnLot && click.hasLodging && click.hasTaxi);
+    CHECK(!click.oldEnough && !click.visited && !click.vacationPlace && !click.ownVacationHome && !click.flies);
+    sim.personData[0x3A] = 16;
+    sim.personData[0x54] = 0x400;
+    click = neighborLotClick(world, 5, &sim, false);
+    CHECK(click.oldEnough && click.flies && click.visited && !click.household && click.lotType == 1 && !click.hasTaxi);
+    sim.personData[0xBA] = 1;
+    CHECK(!neighborLotClick(world, 5, &sim, true).oldEnough && !neighborLotClick(world, 5, nullptr, true).oldEnough);
+    CHECK(world.ownersFamily(5) == 3u && !world.ownersFamily(6));
+}
+
+void vacationDaysLeftFillTheMeter() {
+    Inventory lot;
+    CHECK(bookedVacationDays(lot) == 0);
+    lot.singular.push_back(std::make_shared<InventoryToken>(InventoryToken{1, 0, 0, 0, 2, {9, 0, 4}}));
+    lot.singular.push_back(std::make_shared<InventoryToken>(InventoryToken{1, 0, 0, 0, 3, {9, 1, 6}}));
+    CHECK(bookedVacationDays(lot) == 0);
+    lot.singular.push_back(std::make_shared<InventoryToken>(InventoryToken{1, 0, 0, 0, 2, {9, 1, 5}}));
+    CHECK(bookedVacationDays(lot) == 5);
+    CHECK((vacationDays(3, 5, false) == VacationDays{2, 5, 3, 0x26, true}));
+    CHECK((vacationDays(6, 5, false) == VacationDays{0, 6, 6, 0x26, true}));
+    CHECK((vacationDays(-2, 5, false) == VacationDays{5, 5, 0, 0x27, true}));
+    CHECK((vacationDays(0, 0, false) == VacationDays{1, 1, 0, 0x27, true}));
+    CHECK(vacationDays(3, 5, true).tip == 0x28 && !vacationDays(3, 5, true).bar);
+}
+
 } // namespace
 
 std::vector<Test> moveInRulesTests() {
     return {
         {"households move in by the lot's type", householdsMoveInByLotType},
         {"apartments are taken or shared", apartmentsAreTakenOrShared},
+        {"clicks on neighbors' lots ask by lot", clicksOnNeighborsLotsAskByLot},
+        {"clicks on neighbors' lots read the neighborhood", clicksOnNeighborsLotsReadTheNeighborhood},
+        {"vacation days left fill the meter", vacationDaysLeftFillTheMeter},
         {"apartments are made from their building", apartmentsAreMadeFromTheirBuilding},
     };
 }

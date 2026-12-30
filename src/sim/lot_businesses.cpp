@@ -106,17 +106,20 @@ std::optional<World::LotTrip> World::resumedTrip() const {
     return home && *home != 0 && *home != *lotNumber_ ? std::optional(LotTrip{true, true, placedLotNeighborhood(*home).value_or(0), *home}) : std::nullopt;
 }
 
-std::optional<std::int32_t> World::ownersHomeLot() const {
+std::optional<std::uint32_t> World::ownersFamily(std::int32_t lot) const {
     constexpr std::size_t kFamily = 0x3D;  // person data: the Sim's family
-    if (!lotNumber_) {
-        return std::nullopt;
-    }
-    const std::int32_t owner = placedLotOwner(*lotNumber_);
+    const std::int32_t owner = placedLotOwner(lot);
     const SavedNeighbor* sim = owner > 0 && owner <= std::numeric_limits<std::int16_t>::max() ? neighbor(static_cast<std::int16_t>(owner)) : nullptr;
     if (sim == nullptr || sim->personData.size() <= kFamily) {
         return std::nullopt;
     }
-    const auto lots = familyLotIds(static_cast<std::uint32_t>(static_cast<std::int32_t>(sim->personData[kFamily])));
+    const auto family = static_cast<std::uint32_t>(static_cast<std::int32_t>(sim->personData[kFamily]));
+    return hasFamily(family) ? std::optional(family) : std::nullopt;
+}
+
+std::optional<std::int32_t> World::ownersHomeLot() const {
+    const auto family = lotNumber_ ? ownersFamily(*lotNumber_) : std::nullopt;
+    const auto lots = family ? familyLotIds(*family) : std::nullopt;
     return lots ? std::optional(lots->home) : std::nullopt;
 }
 

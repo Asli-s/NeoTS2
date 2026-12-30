@@ -4,9 +4,7 @@
 
 #include "content/downloads.hpp"
 #include "content/neighborhood.hpp"
-#include "formats/dbpf.hpp"
 #include "formats/dbpf_writer.hpp"
-#include "formats/image.hpp"
 #include "formats/png_encode.hpp"
 #include "formats/sims2pack.hpp"
 #include "diag/log.hpp"
@@ -42,7 +40,9 @@ struct HouseholdParts {
         source.mainHood = &mainHood;
         source.assets = &assets;
         source.characterFiles = ts2::content::characterFiles(hoodFolder);
-        source.picture = familyPicture(hoodFolder, family);
+        if (const auto picture = ts2::content::householdPicture(hoodFolder, family)) {
+            source.picture = ts2::image::encodePng(*picture);
+        }
     }
     HouseholdParts(const HouseholdParts&) = delete;
     HouseholdParts& operator=(const HouseholdParts&) = delete;
@@ -58,25 +58,6 @@ private:
             throw std::runtime_error("the neighborhood can't be read");
         }
         return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    }
-
-    // The household's picture as a PNG, empty when there is none.
-    static std::vector<std::uint8_t> familyPicture(const std::filesystem::path& hoodFolder, std::uint32_t family) {
-        constexpr std::uint32_t kFamilyPictureType = 0x8C3CE95A;
-        const auto file = hoodFolder / "Thumbnails" / (hoodFolder.filename().u8string() + u8"_FamilyThumbnails.package");
-        try {
-            ts2::dbpf::Package pictures(file);
-            for (const auto& entry : pictures.entries()) {
-                if (entry.key.type == kFamilyPictureType && entry.key.instance == family) {
-                    if (const auto picture = ts2::image::decode(pictures.read(entry))) {
-                        return ts2::image::encodePng(*picture);
-                    }
-                }
-            }
-        } catch (const std::exception& ex) {
-            ts2::diag::warnOnce(std::string("lot pack: the household's picture can't be read: ") + ex.what());
-        }
-        return {};
     }
 };
 

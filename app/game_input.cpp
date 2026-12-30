@@ -364,13 +364,18 @@ void Game::lotAction(app::LotUi::Action action) {
     }
 }
 
-// The pie menu of floor, ground or pool water. The click passes through everything else in front.
+// The floor, ground or pool water under a click, which passes through everything else in front.
+std::optional<ts2::scene::Picker::Hit> Game::pickGround(float x, float y) {
+    const auto ray = screenRay(orbit_.camera(), width_, height_, x, y);
+    return lotPicker_.pickAmong(lot_, lotVisible_, orbit_.camera().eye, ray, [](const ts2::scene::Instance& i) {
+        return i.object == 0 && i.underside == ts2::scene::Underside::None && (i.part == ts2::scene::Part::Floor || i.name == "terrain");
+    });
+}
+
 app::LotLife::GroundMenu Game::groundMenu(float x, float y) {
     const auto ray = screenRay(orbit_.camera(), width_, height_, x, y);
     const auto& eye = orbit_.camera().eye;
-    const auto hit = lotPicker_.pickAmong(lot_, lotVisible_, eye, ray, [](const ts2::scene::Instance& i) {
-        return i.object == 0 && i.underside == ts2::scene::Underside::None && (i.part == ts2::scene::Part::Floor || i.name == "terrain");
-    });
+    const auto hit = pickGround(x, y);
     if (!hit || !lotLife_) {
         return {};
     }
@@ -673,6 +678,15 @@ std::optional<bool> Game::simViewMouse(Dialog& dialog, const pf::Event& e, int i
 }
 
 bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
+    if (neighborLotAsk_.isOpen() && !quitBox_.isOpen()) {
+        cursors_.show(app::Cursors::kArrow);
+        if (const auto clicked = clickAt(ix, iy)) {
+            if (const auto button = neighborLotAsk_.clicked(screen_, *clicked)) {
+                answerNeighborLot(*button);
+            }
+        }
+        return true;
+    }
     if (babyNames_.isOpen() && !quitBox_.isOpen()) {
         cursors_.show(app::Cursors::kArrow);
         if (e.type == pf::Event::Type::MouseDown && e.button == pf::MouseButton::Left) {
@@ -1246,6 +1260,9 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
         showPieCursor();
         return;
     }
+    if (lotLife_ && hovered_ == 0 && menuPress && lotUi_.liveMode() && !screen_.over(ix, iy) && clickNeighborLot(x, y)) {
+        return;
+    }
     lotUi_.mouseMoved(ix, iy);
     if (lotLife_ && e.type == pf::Event::Type::MouseWheel && e.wheel != 0 && lotUi_.wheel(ix, iy, e.wheel < 0 ? -1 : 1)) {
         return;
@@ -1730,6 +1747,10 @@ bool Game::questionKey(const pf::Event& e) {
         if (answers) {
             answerMoveHouse(yes);
         }
+    } else if (inNeighborhood_ && visitedLotAsk_.isOpen()) {
+        if (answers) {
+            answerVisitedLot(yes);
+        }
     } else if (inNeighborhood_ && moveOutAsk_.isOpen()) {
         if (answers) {
             answerMoveOut(yes);
@@ -1749,6 +1770,10 @@ bool Game::questionKey(const pf::Event& e) {
     } else if (hoodMessage_.isOpen()) {
         if (answers) {
             hoodMessage_.close(screen_);
+        }
+    } else if (neighborLotAsk_.isOpen()) {
+        if (answers) {
+            answerNeighborLot(yes ? kYesButton : kDialogCancel);
         }
     } else {
         return false;
@@ -2095,7 +2120,7 @@ void Game::mouseEvent(const pf::Event& e) {
         down_ = false;
         const auto [ux, uy] = toUi(x, y);
         if (inNeighborhood_ && !neighborhoodCovered() && !hoodMessage_.isOpen() && !sendToCollege_.isOpen() && !welcome_.isOpen() && !storyAlbum_.isOpen() && !bulldozeAsk_.isOpen() &&
-            !moveInAsk_.isOpen() && !moveOutAsk_.isOpen() && !movingOutPopup_.isOpen() && !moveHouseAsk_.isOpen() && !movingHousePopup_.isOpen() && !apartmentChoice_.isOpen() && !bulldozingPopup_.isOpen() && !combiningPopup_.isOpen() && !colleges_.isOpen() && !collegeMaking_.valid() &&
+            !moveInAsk_.isOpen() && !moveOutAsk_.isOpen() && !visitedLotAsk_.isOpen() && !movingOutPopup_.isOpen() && !moveHouseAsk_.isOpen() && !movingHousePopup_.isOpen() && !apartmentChoice_.isOpen() && !bulldozingPopup_.isOpen() && !combiningPopup_.isOpen() && !colleges_.isOpen() && !collegeMaking_.valid() &&
             !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() && std::abs(x - downX_) < 4 && std::abs(y - downY_) < 4 &&
             !screen_.over(ux, uy)) {
             if (hoodUi_.tool() == app::NeighborhoodUi::Tool::MoveFamily) {
@@ -2210,6 +2235,10 @@ void Game::windowClicked(int window) {
         answerMoveHouse(*button == kYesButton);
         return;
     }
+    if (const auto button = visitedLotAsk_.clicked(screen_, window)) {
+        answerVisitedLot(*button == kYesButton);
+        return;
+    }
     if (const auto button = moveOutAsk_.clicked(screen_, window)) {
         answerMoveOut(*button == kYesButton);
         return;
@@ -2321,9 +2350,7 @@ void Game::windowClicked(int window) {
             enterCreateSim();
         } else if (action == app::NeighborhoodUi::Action::EnterLot && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() &&
                    !collegeMaking_.valid()) {
-            const std::uint32_t lot = hoodUi_.lotToEnter();
-            hoodUi_.hideCard();
-            enterLot(lot);
+            enterFromCard();
         } else if (action == app::NeighborhoodUi::Action::SendToCollege && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() &&
                    !collegeMaking_.valid()) {
             openSendToCollege();

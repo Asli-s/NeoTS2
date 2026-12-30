@@ -17,6 +17,21 @@ struct ScenePose;
 
 const std::vector<Primitive>& pickPrimitives(const Mesh& mesh);
 
+// From either side, in units of `direction`'s length.
+std::optional<float> hitsTriangle(const std::array<float, 3>& origin, const std::array<float, 3>& direction, const std::array<float, 3>& a,
+                                  const std::array<float, 3>& b, const std::array<float, 3>& c);
+
+struct ImposterHit {
+    std::uint32_t lot = 0;
+    float distance = 0;  // in units of the direction's length
+};
+std::optional<ImposterHit> imposterHit(std::span<const PaintedTerrain::ImposterPart> imposters, const std::array<float, 3>& origin,
+                                       const std::array<float, 3>& direction);
+
+// The ground within `lots` (x0, y0, x1, y1) doesn't count, as each lot has its own there.
+bool groundInFront(const PaintedTerrain& terrain, const std::array<float, 3>& origin, const std::array<float, 3>& direction, float distance,
+                   std::span<const std::array<float, 4>> lots);
+
 // Finds what the mouse is over, as the game does: the nearest triangle a ray from the camera hits
 // among the instances shown. Each instance's box is worked out once, so a pick only tests the
 // triangles of the instances whose box the ray crosses.

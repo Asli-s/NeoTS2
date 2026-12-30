@@ -70,7 +70,7 @@ void Game::askToMoveOut(const NeighborhoodUi::Resident& resident) {
     const auto picture = data_.image(kImages, college ? kStudentsIcon : pets ? kPetsIcon : kFamilyIcon);
     const auto text = [&](std::uint32_t id) { return data_.text(kNeighborhoodText, id); };
     endCameraDrag();
-    std::string refusal;
+    std::string refusal, title;
     try {
         if (neverPlayed(lotFile(openFolder_, resident.home))) {
             refusal = text(college ? kPlayFirstStudents : kPlayFirst);
@@ -80,10 +80,12 @@ void Game::askToMoveOut(const NeighborhoodUi::Resident& resident) {
         return;
     }
     if (refusal.empty() && resident.visiting) {
+        title = gameName();
         refusal = resident.visiting->empty() ? ts2::content::formatted(text(kVisitingElsewhere), {resident.name}) : ts2::content::formatted(text(kVisiting), {resident.name, *resident.visiting});
     }
     if (!refusal.empty()) {
-        hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, refusal, {{kOkButton, data_.text(kUiText, kOkText)}}, picture ? &*picture : nullptr);
+        hoodMessage_.open(screen_, uiWidth_, uiHeight_, title, refusal, {{kOkButton, data_.text(kUiText, kOkText)}},
+                          picture && title.empty() ? &*picture : nullptr);
         return;
     }
     movingOut_ = resident;

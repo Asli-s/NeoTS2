@@ -67,6 +67,7 @@ public:
             std::int64_t funds = 0;
             bool atHome = false;  // its current lot is its home
             std::optional<std::string> visiting;  // as the card's
+            std::uint32_t visitingLot = 0;
             std::uint32_t lot = 0;  // its apartment's own lot, which entering it loads
             std::uint32_t family = 0;
             ts2::sim::HouseholdCount count;  // as the card's
@@ -82,6 +83,8 @@ public:
         ts2::sim::HouseholdCount count;
         bool away = false;  // the household is visiting another lot
         std::optional<std::string> visiting;  // the lot it visits by name, empty for one elsewhere
+        std::uint32_t visitingLot = 0;
+        std::string owner;  // the owner's household
         std::int64_t worth = 0;  // the lived-in lot's part of `money`
         // Their character files are read when the card first opens.
         std::vector<CardSim> sims;
@@ -292,6 +295,11 @@ public:
     // The lot Enter Lot loads: the card's lot, or on an apartment lot's card the chosen household's
     // apartment. 0 when there is none to enter.
     std::uint32_t lotToEnter() const;
+    struct Visit {
+        std::uint32_t lot = 0;
+        std::string household, lotName;
+    };
+    std::optional<Visit> visitOfChosen() const;
     // The text box of the card on screen, a household's bio or a community lot's description, or null
     // when it has none.
     DescriptionBox* cardBio() { return cardLot_ != 0 ? shownBio_ : nullptr; }

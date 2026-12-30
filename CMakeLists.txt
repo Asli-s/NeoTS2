@@ -433,6 +433,7 @@ add_library(ts2sim
     src/sim/send_to_college.cpp
     src/sim/move_out.cpp
     src/sim/move_in_rules.cpp
+    src/sim/neighbor_lot_click.cpp
     src/sim/lot_move.cpp
     src/sim/lot_move_roads.cpp
     src/sim/decoration_place.cpp

@@ -927,7 +927,7 @@ void Game::destinationClicked(int window) {
                                : answer->kind == Kind::LotBusy  ? kLotBusy
                                : answer->kind == Kind::LotOwned ? kLotOwned
                                : destination_.onVacation() ? kNoVacationLots : kNoLots;
-    destinationNotice_.open(screen_, uiWidth_, uiHeight_, {}, data_.text(kNeighborhoodText, text), {{kOkButton, data_.text(kUiText, kOkText)}}, nullptr);
+    destinationNotice_.open(screen_, uiWidth_, uiHeight_, gameName(), data_.text(kNeighborhoodText, text), {{kOkButton, data_.text(kUiText, kOkText)}}, nullptr);
 }
 
 void Game::closeDestination() {

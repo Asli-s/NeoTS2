@@ -421,6 +421,13 @@ private:
     // its scripts have turned lot changes off, they warn that its changes will be lost.
     void askToQuitLot();
     void askToLeaveLot();
+    bool clickNeighborLot(float x, float y);
+    bool hidesNeighborLot(float x, float y, std::uint32_t lot, float distance) const;
+    std::string gameName();
+    void answerNeighborLot(std::uint32_t button);
+    void closeNeighborLotAsk();
+    void visitNeighborLot(std::int32_t lot, bool walks);
+    void playNeighborLot(std::uint32_t lot, bool saves);
     void returnToMainNeighborhood();
     void askToCloseWindow();
     // Shows the baby naming dialog when the lot's scripts ask for names, and closes it when answered.
@@ -742,6 +749,7 @@ private:
                buyClothes_.jewelry.isOpen() ||
                buyClothes_.collars.isOpen() ||
                messageBox_.isOpen() ||
+               neighborLotAsk_.isOpen() ||
                hoodMessage_.isOpen() ||
                savingPopup_.isOpen() ||
                (lotUi_.designDialog().isOpen() && !recolour_.window.isOpen()) ||
@@ -764,6 +772,7 @@ private:
                placeLotDialog_.isOpen() ||
                moveInAsk_.isOpen() ||
                moveOutAsk_.isOpen() ||
+               visitedLotAsk_.isOpen() ||
                movingOutPopup_.isOpen() ||
                moveHouseAsk_.isOpen() ||
                movingHousePopup_.isOpen() ||
@@ -821,6 +830,8 @@ private:
     void moveTenantClicked();
     void askToMoveOut(const app::NeighborhoodUi::Resident& resident);
     void answerMoveOut(bool yes);
+    void enterFromCard();
+    void answerVisitedLot(bool yes);
     void runShownMoveOut();
     std::string moveOut(const app::NeighborhoodUi::Resident& resident);
     void showMoveFamily(bool overPanels, std::uint32_t lot);
@@ -1262,6 +1273,7 @@ private:
     void showSimStorey(const ts2::sim::SimObject& object);
     void followSimStorey();
     std::optional<ts2::render::Vec3> simRoot(std::int16_t sim, const char* joint = "root_trans") const;
+    std::optional<ts2::scene::Picker::Hit> pickGround(float x, float y);
     app::LotLife::GroundMenu groundMenu(float x, float y);
     bool openGroundMenu(float x, float y);
     void toggleFreeCamera();
@@ -2073,6 +2085,13 @@ private:
     app::CheatConsole cheatConsole_{cheats_};
     bool mouseShift_ = false;  // Shift held at the last mouse move or press
     app::DialogBox errorBox_;  // the game's "Object Error" dialog
+    app::DialogBox neighborLotAsk_;
+    struct NeighborLotAsked {
+        enum class What : std::uint8_t { Told, Visit, Travel, Play, Save };
+        std::int32_t lot = 0;
+        What what = What::Told;
+    };
+    NeighborLotAsked neighborLotAsked_;
     app::DialogBox messageBox_;  // the game's message box that scripts ask with (Dialog types 0, 1, 2 and 4)
     app::DialogBox hoodMessage_;  // a message over the neighborhood, with OK
     app::LoadingScreen loadingScreen_;  // while a neighborhood loads
@@ -2086,6 +2105,8 @@ private:
     app::SavingPopup bulldozingPopup_{app::SavingPopup::kBulldozingLot};  // shown while a lot is bulldozed
     std::uint32_t bulldozeLot_ = 0;  // the lot the open box or the shown bulldoze is for
     app::DialogBox moveOutAsk_;
+    app::DialogBox visitedLotAsk_;
+    std::uint32_t visitedLot_ = 0;
     app::DialogBox decorationDeleteAsk_;
     std::filesystem::path decorationToDelete_;  // the package the question is about
     app::SavingPopup movingOutPopup_{app::SavingPopup::kEvictingHousehold};
@@ -2231,6 +2252,7 @@ private:
     std::mt19937 pieFaceRandom_{std::random_device{}()};
     std::uint64_t viewSimTickedAt_ = 0;  // ns
     std::optional<bool> pausedBeforeMessage_;  // and the message box
+    std::optional<bool> pausedBeforeNeighborLot_;
     std::uint64_t messageAskedAt_ = 0;  // when the shown message box began waiting for its picture (ns)
     std::uint64_t messageTimeoutNs_ = 0;  // when the open message box presses its last button, 0 for never
     // Whose request the open message box shows, and its text.

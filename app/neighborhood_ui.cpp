@@ -640,6 +640,26 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
             const auto lot = lots.find(static_cast<std::uint32_t>(family.currentLot));
             return lot != lots.end() ? lot->second.name : std::string{};
         };
+        const auto visitingLot = [&](const ts2::fami::Family& family) -> std::uint32_t {
+            const auto lot = static_cast<std::uint32_t>(family.currentLot);
+            return family.currentLot != family.lot && lots.contains(lot) ? lot : 0;
+        };
+        const auto familyName = [&](std::uint32_t family) -> std::string {
+            const auto table = strings.find(family);
+            if (table == strings.end()) {
+                return {};
+            }
+            const auto texts = table->second.inLanguage(ts2::str::textLanguage());
+            return texts.empty() ? std::string{} : texts[0]->value;
+        };
+        // An owner is saved as a neighbor. Its household is person data 0x3D.
+        const auto ownerName = [&](std::uint32_t owner) -> std::string {
+            constexpr std::size_t kFamilyPersonData = 0x3D;
+            const auto sim = sims.find(static_cast<std::int16_t>(owner));
+            return sim != sims.end() && sim->second.personData.size() > kFamilyPersonData
+                       ? familyName(static_cast<std::uint16_t>(sim->second.personData[kFamilyPersonData]))
+                       : std::string{};
+        };
         std::map<std::uint32_t, SavedLot> savedLots;
         const auto savedOf = [&](std::uint32_t id) -> const SavedLot& {
             const auto [at, added] = savedLots.try_emplace(id);
@@ -681,6 +701,7 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
             }
             cards[id].lotType = lot.type;
             cards[id].owned = lot.owner != 0;
+            cards[id].owner = ownerName(lot.owner);
             cards[id].visited = (lot.flags & 0x40) != 0;
             cards[id].movedOutOf = (lot.flags & kMovedOutOf) != 0;
             if (lot.type != kOrdinaryCommunityLot) {
@@ -708,10 +729,12 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
             }
             card.family = id;
             card.visiting = visiting(family);
+            card.visitingLot = visitingLot(family);
             card.sims = householdSims(family);
             card.friends = householdFriends(family);
             card.lotType = lot->second.type;
             card.owned = lot->second.owner != 0;
+            card.owner = ownerName(lot->second.owner);
             card.visited = (lot->second.flags & 0x40) != 0;
             card.movedOutOf = (lot->second.flags & kMovedOutOf) != 0;
             card.tagIcons = std::move(cards[lot->first].tagIcons);
@@ -757,6 +780,7 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
                 household.funds = family->second.funds;
                 household.atHome = family->second.currentLot == family->second.lot;
                 household.visiting = visiting(family->second);
+                household.visitingLot = visitingLot(family->second);
                 household.lot = tenant.lot;
                 household.family = family->first;
                 household.sims = householdSims(family->second);
@@ -2379,14 +2403,30 @@ std::uint32_t NeighborhoodUi::lotToEnter() const {
     if (card == cards_.end() || card->second.households.empty()) {
         return cardLot_;
     }
-    // A household away from home asks first whether to play the lot it is visiting, which isn't
-    // ported yet, so its apartment isn't entered.
     const auto& households = card->second.households;
     if (apartmentRow_ < 1 || apartmentRow_ > static_cast<int>(households.size())) {
         return 0;
     }
     const auto& household = households[static_cast<std::size_t>(apartmentRow_ - 1)];
-    return household && household->atHome ? household->lot : 0;
+    return household ? household->lot : 0;
+}
+
+std::optional<NeighborhoodUi::Visit> NeighborhoodUi::visitOfChosen() const {
+    const auto card = cards_.find(cardLot_);
+    if (card == cards_.end()) {
+        return std::nullopt;
+    }
+    const auto visit = [](const auto& household) -> std::optional<Visit> {
+        return household.visitingLot != 0 ? std::optional(Visit{household.visitingLot, household.name, household.visiting.value_or("")}) : std::nullopt;
+    };
+    const auto& households = card->second.households;
+    if (households.empty()) {
+        return visit(card->second);
+    }
+    if (apartmentRow_ < 1 || apartmentRow_ > static_cast<int>(households.size()) || !households[static_cast<std::size_t>(apartmentRow_ - 1)]) {
+        return std::nullopt;
+    }
+    return visit(*households[static_cast<std::size_t>(apartmentRow_ - 1)]);
 }
 
 void NeighborhoodUi::chooseApartment(int row) {

@@ -422,7 +422,7 @@ void Game::closeChooser() {
 }
 
 // A second click soon after enters a lot that can be played. Otherwise the wait ends with the lot's
-// card. With no bin open, a lot for sale or a community lot shows a message.
+// card, as for a household that is out visiting. With no bin open, a lot for sale or a community lot shows a message.
 void Game::lotClicked(float x, float y) {
     const auto id = lotAt(orbit_.camera(), width_, height_, x, y, hood_.stats.lotFootprints);
     if (hoodUi_.movingFamily() != nullptr) {
@@ -446,7 +446,9 @@ void Game::lotClicked(float x, float y) {
     }
     const std::uint64_t now = ts2::platform::ticksNs();
     const auto& lived = hoodUi_.occupiedLots();
-    if (clickedLot_ == id && now - clickedAt_ <= kDoubleClickNs &&
+    const auto* card = hoodUi_.card(id);
+    const bool away = !arrival_ && card != nullptr && card->visiting;
+    if (clickedLot_ == id && !away && now - clickedAt_ <= kDoubleClickNs &&
         (arrival_ || hoodUi_.enterableEmpty(id) || std::find(lived.begin(), lived.end(), id) != lived.end())) {
         clickedLot_ = 0;
         hoodUi_.hideCard();
@@ -543,7 +545,8 @@ void Game::bulldozeClicked(std::uint32_t lot) {
         const bool away = card != nullptr && card->visiting && !card->visiting->empty();
         const std::string text = away ? ts2::content::formatted(data_.text(kNeighborhoodText, kBulldozeAwayText), {name, *card->visiting})
                                       : withValue(data_.text(kNeighborhoodText, hoodUi_.collegeOpen() ? kBulldozeStudentsText : kBulldozeFamilyText), name);
-        hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, text, {{kOkButton, data_.text(kUiText, kOkText)}}, picture ? &*picture : nullptr);
+        hoodMessage_.open(screen_, uiWidth_, uiHeight_, away ? gameName() : std::string{}, text, {{kOkButton, data_.text(kUiText, kOkText)}},
+                          picture && !away ? &*picture : nullptr);
         return;
     }
     if (card != nullptr && card->visited) {

@@ -1259,6 +1259,9 @@ public:
         }
         return 0;
     }
+    // Lot flag 0x40: another household stays there.
+    bool lotVisited(std::int32_t id) const { return hood_ && hood_->visitedLots.contains(id); }
+    std::optional<std::uint32_t> ownersFamily(std::int32_t lot) const;
     std::int32_t placedLotOwner(std::int32_t id) const {
         if (!hood_) {
             return 0;

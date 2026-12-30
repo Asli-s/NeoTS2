@@ -9,6 +9,7 @@
 #include "content/resource_index.hpp"
 #include "formats/swaf.hpp"
 #include "formats/neighborhood_id.hpp"
+#include "formats/tga.hpp"
 #include "formats/weather.hpp"
 
 #include <array>
@@ -31,6 +32,9 @@ std::filesystem::path neighborhoodOfLot(const std::filesystem::path& lotPackage)
 
 // Character files (one per Sim): Neighborhoods/<hood>/Characters/*.package.
 std::vector<std::filesystem::path> characterFiles(const std::filesystem::path& neighborhood);
+
+// A household's family picture, nullopt without one that can be read.
+[[nodiscard]] std::optional<tga::Pixels> householdPicture(const std::filesystem::path& neighborhood, std::uint32_t family);
 
 // The image (instance) in a Sim's character file that pictures the Sim at a life stage (person
 // data 0x3A): a file keeps one per life stage the Sim has had. A young adult (adult, with person
