@@ -211,14 +211,11 @@ std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::pat
             }
         }
         b.id = app::neighborhoodId(hoodPackage);
-        // The story album opens on a first visit, noted in userProps.xml's visitedNeighborhoods.
+        // The story album opens on a first visit (see openFirstStoryAlbum).
         const std::string visitName = ts2::diag::utf8(hoodPackage.stem());
         const auto visited = ts2::content::readUserStringSet(user, kVisitedNeighborhoods);
         if (b.id && std::find(visited.begin(), visited.end(), visitName) == visited.end()) {
             b.storyAlbum = ts2::content::readStoryAlbum(folder, *b.id);
-            if (lock) {
-                ts2::content::saveToUserStringSet(user, kVisitedNeighborhoods, visitName);
-            }
         }
         {
             ts2::diag::Timer timer("neighborhood: make texture levels");
@@ -348,12 +345,22 @@ void Game::showNeighborhood(Built built) {
     }
 }
 
-// University's Welcome dialog waits until a college is open, and Bon Voyage has none.
+// University's Welcome dialog waits until a college is open, and Bon Voyage has none. A neighborhood
+// reached on a trip shows no story album and isn't noted as visited, so the album opens on a later
+// visit. On the way to a lot no window opens, as the lot would open under it. A pack's Welcome dialog
+// then waits for the next neighborhood.
 void Game::openFirstVisitWindows() {
     constexpr std::uint32_t kUniversityPack = 1, kBonVoyagePack = 10;
     constexpr std::int32_t kCollegeType = 2;
     if (hood_.welcomePack != 0) {
         packJustInstalled_ = hood_.welcomePack;
+    }
+    if (travelTo_ || arrival() != nullptr) {
+        hood_.storyAlbum.reset();
+    }
+    if (travelTo_) {
+        openFirstStoryAlbum();
+        return;
     }
     std::uint32_t welcomePack = std::exchange(packJustInstalled_, 0);
     if (welcomePack == kUniversityPack && hoodUi_.hoodType() != kCollegeType) {
@@ -370,8 +377,12 @@ void Game::openFirstVisitWindows() {
     }
 }
 
+// The visit is noted in userProps.xml's visitedNeighborhoods.
 void Game::openFirstStoryAlbum() {
     if (auto pages = std::exchange(hood_.storyAlbum, std::nullopt)) {
+        if (options_.lock != nullptr) {
+            ts2::content::saveToUserStringSet(options_.user, kVisitedNeighborhoods, ts2::diag::utf8(openPackage_.stem()));
+        }
         storyAlbum_.open(screen_, uiWidth_, uiHeight_, openName_, std::move(*pages));
     }
     if (storyAlbum_.isOpen()) {
