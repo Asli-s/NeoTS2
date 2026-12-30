@@ -209,6 +209,7 @@ public:
 
     // Lights the queue icon under the mouse, and closes the wall menu once the mouse leaves its area.
     void mouseMoved(int x, int y);
+    void actionChosen(std::uint32_t id, int x, int y);
     // A left button press or release: releasing it on the queue icon it was pressed on cancels
     // that interaction of the selected Sim.
     void mouseButton(int x, int y, bool down, LotLife& life);

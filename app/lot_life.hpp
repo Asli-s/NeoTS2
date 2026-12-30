@@ -401,8 +401,9 @@ public:
     GroundMenu groundPieMenu(const std::array<float, 3>& scenePoint, int storey);
     // Rugs, but not garden plots.
     bool showsFloorMenu(std::uint32_t object);
-    // Queues a choice of that menu for the selected Sim.
-    void choose(std::uint32_t object, const ts2::sim::PieChoice& choice);
+    // The queued interaction's id, 0 for one done at once or by another Sim, nothing when it couldn't be
+    // taken.
+    std::optional<std::uint32_t> choose(std::uint32_t object, const ts2::sim::PieChoice& choice);
     // An interaction as the queue shows it, and what its icon pictures: picture `index` of the
     // object type `guid` (0: its usual one) or, when `neighbor` is set, that Sim.
     struct QueuedAction {

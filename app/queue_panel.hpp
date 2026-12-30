@@ -32,6 +32,7 @@ public:
     // Shows these icons, in this order. Icons are kept by id, so an interaction keeps its icon as
     // the queue moves on.
     void show(const std::vector<Item>& items);
+    void startAt(std::uint32_t id, int x, int y) { started_ = {id, x, y}; }
     void setVisible(bool visible);
     // The icon under the mouse shows its highlight.
     void mouseAt(int x, int y);
@@ -51,7 +52,6 @@ private:
         bool shown = false;
         bool isNested = false;
         bool isGreyed = false;
-        // Where it is and where it slides to. A new interaction's icon starts at its place.
         bool placed = false;
         float x = 0, y = 0;
         int targetX = 0, targetY = 0;
@@ -69,6 +69,11 @@ private:
     std::vector<ts2::ui::Window> top_, nested_;  // the script's two frames
     ts2::tga::Pixels topShape_, nestedShape_;  // the pictures' shapes in each frame
     std::vector<Icon> icons_;
+    struct Start {
+        std::uint32_t id = 0;
+        int x = 0, y = 0;
+    };
+    Start started_;
     bool visible_ = true;
 };
 

@@ -4676,7 +4676,7 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
     const auto college = collegeTimer(life, sim);
     if (college) {
         panel_.setCollegeAge(*college);
-    } else {
+    } else if (!vacation) {
         constexpr std::size_t kFinalGrade = 0x53, kCollegeFlags = 0xAD;
         constexpr std::uint32_t kMajorGlobals = 0x7F17E3A4;
         constexpr std::uint16_t kHonors = 0x2004;
@@ -4805,6 +4805,13 @@ void LotUi::showQueue(LotLife& life, std::int16_t sim) {
     queue_.show(items);
 }
 
+void LotUi::actionChosen(std::uint32_t id, int x, int y) {
+    screen_.queueSound("ui_queue");
+    if (id != 0) {
+        queue_.startAt(id, x, y);
+    }
+}
+
 void LotUi::mouseButton(int x, int y, bool down, LotLife& life) {
     // With the wall menu open, a press outside it only closes the menu, as the game's does.
     if (down && wallMenu_ >= 0 && wallMenuFade_.shown()) {
@@ -4824,8 +4831,16 @@ void LotUi::mouseButton(int x, int y, bool down, LotLife& life) {
         queuePressed_ = at;
         return;
     }
-    if (at && at == queuePressed_ && life.cancelInteraction(life.selected(), *at)) {
-        showQueue(life, life.selected());
+    if (at && at == queuePressed_) {
+        const auto actions = life.queue(life.selected());
+        const auto clicked = std::ranges::find(actions, *at, &LotLife::QueuedAction::id);
+        const bool stopping = clicked != actions.end() && clicked->cancelled;
+        if (life.cancelInteraction(life.selected(), *at)) {
+            if (!stopping) {
+                screen_.queueSound("ui_queue_delete");
+            }
+            showQueue(life, life.selected());
+        }
     }
     queuePressed_.reset();
 }

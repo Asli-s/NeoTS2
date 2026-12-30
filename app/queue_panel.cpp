@@ -106,10 +106,13 @@ void QueuePanel::fill(Icon& icon, const Item& item, const ts2::content::QueueSlo
     s.setVisible(slot.nested ? icon.top : icon.nested, false);
     s.setVisible(frame, visible_);
     if (!icon.placed || icon.isNested != slot.nested) {
+        const bool chosen = !icon.placed && icon.id == started_.id;
+        const int x = chosen ? started_.x : slot.x, y = chosen ? started_.y : slot.y;
         icon.placed = true;
-        icon.x = static_cast<float>(slot.x);
-        icon.y = static_cast<float>(slot.y);
-        s.move(frame, slot.x, slot.y);
+        icon.x = static_cast<float>(x);
+        icon.y = static_cast<float>(y);
+        icon.stepped = std::chrono::steady_clock::now();
+        s.move(frame, x, y);
     } else if (slot.x != icon.targetX || slot.y != icon.targetY) {
         // A new place: it slides there from where it is, timed from now.
         icon.x = static_cast<float>(s.x(frame));
@@ -161,6 +164,7 @@ void QueuePanel::show(const std::vector<Item>& items) {
         fill(icon, items[i], slots[i]);
         slide(icon, now);
     }
+    started_ = {};
 }
 
 void QueuePanel::slide(Icon& icon, std::chrono::steady_clock::time_point now) {

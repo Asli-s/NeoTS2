@@ -129,11 +129,11 @@ bool LotLife::showsFloorMenu(std::uint32_t object) {
     return found != nullptr && found->definition.field(ts2::objd::field::kType) == kRugType && found->data[kCategoryData] != kGardenPlot;
 }
 
-void LotLife::choose(std::uint32_t object, const ts2::sim::PieChoice& choice) {
+std::optional<std::uint32_t> LotLife::choose(std::uint32_t object, const ts2::sim::PieChoice& choice) {
     auto* found = choice.joined ? sim_->world().find(choice.joined->object) : lotObject(choice.object != 0 ? choice.object : object);
     auto* actor = sim_->world().find(choice.joined ? choice.joined->sim : selected());
     if (found == nullptr || actor == nullptr) {
-        return;
+        return std::nullopt;
     }
     if (ts2::sim::runsAtOnce(sim_->code(), *found, choice)) {
         ts2::diag::step(std::format("Sim {} does \"{}\" on {} {} at once", actor->id, choice.name, found->definition.name, found->id));
@@ -143,12 +143,14 @@ void LotLife::choose(std::uint32_t object, const ts2::sim::PieChoice& choice) {
             ts2::diag::warning(std::format("simulation: \"{}\" stopped: {} {}", choice.name, r.reason, r.detail));
         }
         sim_->settleFailedRun(actorId);
-        return;
+        return 0;
     }
     if (const auto queued = ts2::sim::queuedChoice(sim_->code(), sim_->world(), *found, choice)) {
         ts2::diag::step(std::format("Sim {} is told to \"{}\" on {} {}", actor->id, choice.name, found->definition.name, found->id));
         sim_->vm().queueInteraction(*actor, *queued);
+        return actor->id == selected() ? actor->nextInteractionId : 0;
     }
+    return std::nullopt;
 }
 
 std::vector<LotLife::QueuedAction> LotLife::queue(std::int16_t sim) {

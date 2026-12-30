@@ -992,7 +992,9 @@ bool Game::pieMenuMouse(const pf::Event& e, float x, float y) {
                            : leftButton ? (e.type == pf::Event::Type::MouseDown ? Mouse::LeftDown : Mouse::LeftUp)
                                         : Mouse::Move;
         if (const auto picked = pieMenu_.mouse(ix, iy, what); picked && lotLife_) {
-            lotLife_->choose(pieObject_, *picked);
+            if (const auto queued = lotLife_->choose(pieObject_, *picked)) {
+                lotUi_.actionChosen(*queued, static_cast<int>(ix), static_cast<int>(iy));
+            }
         }
         if (!pieMenu_.isOpen()) {
             hoverAt_ = {x, y};  // the live cursor again, for what is under the mouse now
