@@ -599,6 +599,7 @@ public:
     int contactsNotFriends(LotLife& life, std::int16_t sim);
     JobPanel::Friends jobFriends(LotLife& life, std::int16_t sim);
     std::optional<AgeMeter::College> collegeTimer(LotLife& life, std::int16_t sim);
+    bool showVacationDays(LotLife& life, std::int16_t sim);
     // Shows the lot's life: the clock, speed and funds, the selected Sim (its aspiration and needs)
     // and every household Sim's mood.
     void showLife(LotLife& life);

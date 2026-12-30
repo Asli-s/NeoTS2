@@ -75,6 +75,7 @@ public:
     }
     // Shows a young adult with a major on the college timer instead.
     void setCollegeAge(const AgeMeter::College& college) { age_.showCollege(college); }
+    void setVacationDays(const ts2::sim::VacationDays& days, const std::string& tip) { age_.showVacation(days, tip); }
     // Shows the selected Sim's temperature (person data 0x14) on the thermometer. `thresholds` are the
     // global "Temperature Thresholds (Sim's)" constants, from very hot down to cold.
     void setTemperature(int temperature, std::span<const std::int16_t> thresholds);

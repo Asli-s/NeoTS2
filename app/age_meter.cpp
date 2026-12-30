@@ -28,6 +28,7 @@ constexpr std::uint32_t kHonorsMark = 0xB, kExpelledMark = 0xC, kDroppedOutMark 
 // tooltip button. A year holds its first and second semesters' bars, normal and on probation.
 constexpr std::uint32_t kCollegeTimer = 0x2E9AF849, kFirstYear = 0xEE9AF901, kAfterGraduation = 0xEE9AF905, kCollegeTooltip = 0xEE9758C0;
 constexpr std::uint32_t kFirstSemester = 0x101, kFirstOnProbation = 0x102, kSecondSemester = 0x201, kSecondOnProbation = 0x202;
+constexpr std::uint32_t kVacation = 0x1320BD2F, kVacationBar = 0x1320BD2B, kVacationOverlay = 0x1320BD2C, kVacationTooltip = 0x1320BD3A;
 
 } // namespace
 
@@ -40,6 +41,10 @@ void AgeMeter::attach(ts2::ui::Screen& screen, int panel, std::span<const std::u
     college_ = screen.find(panel, kCollegeTimer);
     collegeTip_ = screen.find(college_, kCollegeTooltip);
     collegeShown_.reset();
+    vacation_ = screen.find(panel, kVacation);
+    vacationShown_.reset();
+    container_.reset();
+    screen.setVisible(vacation_, false);
     tooltip_ = screen.find(ages, kTooltip);
     stages_.clear();
     for (const std::uint32_t id : stageWindows) {
@@ -79,7 +84,7 @@ void AgeMeter::showStage(std::uint32_t stageWindow, int lived, int length, const
     if (screen_ == nullptr) {
         return;
     }
-    showContainer(false);
+    showContainer(Container::Ages);
     if (tip != tip_) {
         tip_ = tip;
         const std::string text = tip.entry != 0 ? screen_->data().text(kLiveText, static_cast<std::uint32_t>(tip.table) << 16 | tip.entry) : std::string();
@@ -109,14 +114,14 @@ void AgeMeter::showStage(std::uint32_t stageWindow, int lived, int length, const
     filled_ = filled;
 }
 
-void AgeMeter::showContainer(bool college) {
-    if (college != collegeShown_.has_value() || college_ < 0) {
-        screen_->setVisible(college_, college);
-        screen_->setVisible(ages_, !college);
+void AgeMeter::showContainer(Container container) {
+    if (container_ == container) {
+        return;
     }
-    if (!college) {
-        collegeShown_.reset();
-    }
+    container_ = container;
+    screen_->setVisible(ages_, container == Container::Ages);
+    screen_->setVisible(college_, container == Container::College);
+    screen_->setVisible(vacation_, container == Container::Vacation);
 }
 
 // A semester bar fills from the left, `value` of `length` hours.
@@ -138,7 +143,7 @@ void AgeMeter::showCollege(const College& college) {
     if (screen_ == nullptr || college_ < 0) {
         return;
     }
-    showContainer(true);
+    showContainer(Container::College);
     if (collegeShown_ == college) {
         return;
     }
@@ -170,6 +175,24 @@ void AgeMeter::showCollege(const College& college) {
     screen_->setVisible(screen_->find(year, kSecondSemester), !secondProbation);
     setBar(firstBar, first ? gone : length, length);
     setBar(secondBar, first ? 0 : gone, length);
+}
+
+void AgeMeter::showVacation(const ts2::sim::VacationDays& days, const std::string& tip) {
+    if (screen_ == nullptr || vacation_ < 0) {
+        return;
+    }
+    showContainer(Container::Vacation);
+    if (vacationShown_ == days) {
+        return;
+    }
+    vacationShown_ = days;
+    const int bar = screen_->find(vacation_, kVacationBar);
+    screen_->setVisible(bar, days.bar);
+    screen_->setVisible(screen_->find(vacation_, kVacationOverlay), days.bar);
+    if (days.bar) {
+        setBar(bar, days.gone, days.length);
+    }
+    screen_->setTip(screen_->find(vacation_, kVacationTooltip), tip);
 }
 
 } // namespace app

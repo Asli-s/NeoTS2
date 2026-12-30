@@ -3,6 +3,7 @@
 #include "content/college_marks.hpp"
 #include "content/ui_meters.hpp"
 #include "formats/tga.hpp"
+#include "sim/vacation_days.hpp"
 #include "ui/screen.hpp"
 
 #include <cstdint>
@@ -40,17 +41,22 @@ public:
     };
     void showCollege(const College& college);
 
+    void showVacation(const ts2::sim::VacationDays& days, const std::string& tip);
+
 private:
+    enum class Container { Ages, College, Vacation };
     struct Stage {
         int window = -1;
         int fill = -1;
     };
 
-    void showContainer(bool college);
+    void showContainer(Container container);
     void setBar(int bar, int value, int length);
 
     ts2::ui::Screen* screen_ = nullptr;
-    int ages_ = -1, college_ = -1, collegeTip_ = -1;
+    int ages_ = -1, college_ = -1, collegeTip_ = -1, vacation_ = -1;
+    std::optional<Container> container_;
+    std::optional<ts2::sim::VacationDays> vacationShown_;
     std::optional<College> collegeShown_;
     std::vector<std::pair<std::uint32_t, Stage>> stages_;
     ts2::tga::Pixels fill_, collegeFill_;

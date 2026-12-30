@@ -2,6 +2,9 @@
 
 #include "formats/qfs.hpp"
 #include "sim/move_in_rules.hpp"
+#include "sim/neighbor_lot_click.hpp"
+#include "sim/vacation_days.hpp"
+#include "sim/world.hpp"
 
 namespace {
 

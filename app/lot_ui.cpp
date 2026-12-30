@@ -79,7 +79,7 @@ constexpr std::uint32_t kClock = 0x37D82A93, kPause = 0x27D7258F, kNormal = 0x57
 constexpr std::uint32_t kNoPetsBackground = 0xA94E97E4, kPetsBackground = 0xA94E97E3;
 // The season meter. The pet panel's isn't inside its frame as the Sims' panel's is.
 constexpr std::uint32_t kSeasonIndicator = 0x7235F4C7;
-constexpr std::uint32_t kPortraitHolder = 0x4BDEFFA4, kVacationDays = 0x1320BD2F;
+constexpr std::uint32_t kPortraitHolder = 0x4BDEFFA4;
 // In the portrait holder: the selected Sim's whole portrait, its shadow, and a small picture whose use isn't known.
 // A saved want's argument kind for a Sim: its argument is the Sim's neighbor id.
 // Want icons and the memory popup's portrait are this big.
@@ -88,7 +88,7 @@ constexpr std::uint32_t kWantIconSize = 44, kWantPopupPictureSize = 46, kMemoryP
 constexpr std::uint8_t kHeldWant = 0x01;
 // Person data: the lifetime aspiration's happiness (0..30000), shown on the bar behind the aspiration bar.
 constexpr std::size_t kLifetimeHappiness = 0xD8;
-// The pause button's blink: pressed and plain by turns, each this long.
+// How long the blinking pause button and frozen clock stay in each state.
 constexpr auto kPauseBlink = std::chrono::milliseconds(500);
 // Person data: the influence level (0..4, which influence bar picture shows) and influence points.
 constexpr std::size_t kInfluenceLevel = 0xB0, kInfluencePoints = 0xB2;
@@ -4614,6 +4614,24 @@ std::vector<BehaviorPage::Behavior> LotUi::petBehaviors(LotLife& life, std::int1
 
 bool LotUi::wheel(int x, int y, int delta) { return petShown_ && petPanel_.wheel(x, y, delta); }
 
+bool LotUi::showVacationDays(LotLife& life, std::int16_t sim) {
+    constexpr std::size_t kVacationDaysLeft = 0xC8, kFlags = 0x9E;
+    constexpr std::int16_t kGuest = 0x8;
+    constexpr std::uint32_t kLiveText = 0x7F96C284, kTips = 0xC8;
+    if (!ts2::sim::inVacationPlace(life.simulation().globals())) {
+        return false;
+    }
+    const auto data = life.personData(sim);
+    const auto person = [&](std::size_t i) -> std::int16_t { return i < data.size() ? data[i] : std::int16_t{0}; };
+    auto& world = life.simulation().world();
+    const auto lot = world.lotNumber();
+    const auto* inventory = lot ? world.inventory(ts2::sim::InventoryKind::Lot, *lot) : nullptr;
+    const auto days = ts2::sim::vacationDays(person(kVacationDaysLeft), inventory != nullptr ? ts2::sim::bookedVacationDays(*inventory) : std::int16_t{0},
+                                             (person(kFlags) & kGuest) != 0);
+    panel_.setVacationDays(days, ts2::content::formatted(screen_.data().text(kLiveText, kTips << 16 | days.tip), {std::to_string(days.left)}));
+    return true;
+}
+
 // The college timer of a young adult with a major, or none for any other Sim.
 std::optional<AgeMeter::College> LotUi::collegeTimer(LotLife& life, std::int16_t sim) {
     constexpr std::size_t kSpecies = 0xBA, kLifeStage = 0x3A, kHoursLeft = 0xAC, kCollegeFlags = 0xAD, kSemester = 0xAE;
@@ -4699,7 +4717,8 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
     const auto tip = servo ? ts2::content::kServoAgeTip
                          : ts2::content::ageTip(life.lifeStage(sim), plantSim, person(kAgeDuration),
                                                 person(kAgeDaysLeft), person(kDaysBeforeElder));
-    const auto college = collegeTimer(life, sim);
+    const bool vacation = showVacationDays(life, sim);
+    const auto college = vacation ? std::nullopt : collegeTimer(life, sim);
     if (college) {
         panel_.setCollegeAge(*college);
     } else if (!vacation) {

@@ -55,6 +55,7 @@
 #include "sim/selection.hpp"
 #include "sim/snap.hpp"
 #include "sim/step_over.hpp"
+#include "sim/vacation_days.hpp"
 #include "sim/want_refill.hpp"
 
 #include <algorithm>
