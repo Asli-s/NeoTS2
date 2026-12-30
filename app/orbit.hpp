@@ -1,5 +1,7 @@
 #pragma once
 
+#include "edge_scroll.hpp"
+
 #include "formats/camera_config.hpp"
 #include "render/irenderer.hpp"
 #include "scene/hood_drift.hpp"
@@ -191,6 +193,7 @@ struct Orbit {
     // out), both added to the keys' and the puck's. 0 without a controller.
     std::array<float, 2> padScroll{0, 0};
     float padZoom = 0;
+    EdgeScroll edgeScroll;
     // The puck's arrow held: -1 the left one, 1 the right one, 0 none. They turn as comma and period
     // do, the left one as comma.
     int puckTurn = 0;
@@ -511,6 +514,16 @@ inline void orbitGameStep(Orbit& orbit, float ms, int width, int height) {
         if (dy != 0) {
             orbit.pitchBlendGoal = std::clamp(orbit.pitchBlend - dy * 0.005f, 0.0f, 1.0f);
         }
+    }
+    const auto lens = orbit.camera();
+    if (EdgeScroll::Way ahead; orbit.edgeScroll.step(orbit.distance, lens.fovX > 0 ? lens.fovX : lens.fovY, ahead)) {
+        (*orbit.goal)[0] = orbit.target[0];
+        (*orbit.goal)[1] = orbit.target[1];
+        orbit.pan(ahead[0], ahead[1]);
+        if (orbit.limitGoal) {
+            orbit.limitGoal(*orbit.goal);
+        }
+        orbit.subject = nullptr;
     }
     if (std::hypot(orbit.dragSpeed[0], orbit.dragSpeed[1]) > 0.001f) {
         Vec3 goal{orbit.target[0] + orbit.dragSpeed[0] * 5, orbit.target[1] + orbit.dragSpeed[1] * 5, (*orbit.goal)[2]};

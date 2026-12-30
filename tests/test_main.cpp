@@ -114,6 +114,8 @@ int main(int argc, char** argv) {
     for (auto& t : partColourTests()) tests.push_back(t);
     for (auto& t : recolourPackageTests()) tests.push_back(t);
     for (auto& t : colourWheelTests()) tests.push_back(t);
+    for (auto& t : edgeScrollTests()) tests.push_back(t);
+    for (auto& t : windowSizeTests()) tests.push_back(t);
     for (auto& t : moveInRulesTests()) tests.push_back(t);
     for (auto& t : sendToCollegeTests()) tests.push_back(t);
     for (auto& t : moveOutTests()) tests.push_back(t);

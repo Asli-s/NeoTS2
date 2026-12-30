@@ -45,6 +45,8 @@ public:
     static constexpr std::uint32_t kMoveFamily = 0x32, kMoveStudents = 0x33;
     // The lots bin's Move House tool.
     static constexpr std::uint32_t kMoveHouse = 0x34;
+    static constexpr std::uint32_t kScrollLeft = 0x20, kScrollRight = 0x21, kScrollUp = 0x22, kScrollDown = 0x23;
+    static constexpr std::uint32_t kScrollUpRight = 0x24, kScrollUpLeft = 0x25, kScrollDownRight = 0x26, kScrollDownLeft = 0x27;
     // The drag turn's cursors, by the quarter dragged toward (BuyHand::DragTurn).
     static constexpr std::uint32_t kRotateNorthWest = 0x1C, kRotateNorthEast = 0x1D, kRotateSouthWest = 0x1E, kRotateSouthEast = 0x1F;
 
@@ -60,6 +62,7 @@ public:
     void showDragArrow(float angle);
     // Shows the hourglass over every other cursor while `busy`, then the cursor last asked for.
     void setBusy(bool busy);
+    void setOver(std::uint32_t id);
     // Moves an animated cursor on to its picture at `seconds` (any steady clock).
     void animate(double seconds);
 
@@ -75,6 +78,7 @@ private:
     std::map<std::uint32_t, Shape> cursors_;
     std::uint32_t shown_ = 0;
     std::uint32_t wanted_ = kArrow;  // the cursor last asked for, shown when not busy
+    std::uint32_t over_ = 0;
     bool busy_ = false;
     ts2::cursor::CursorPlayback playback_;      // the animated cursor's steps
     const ts2::platform::Cursor* set_ = nullptr;  // the picture last set

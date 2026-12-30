@@ -754,6 +754,31 @@ void Game::puckCamera() {
     orbit_.puckTurn = sims1Turn_ ? -turn : turn;
 }
 
+// As in the original, only in full screen. Windows over the view don't stop it.
+void Game::updateEdgeScroll() {
+    int width = 0, height = 0;
+    pf::firstWindowSize(width, height);
+    const bool ownView = inLot_ ? !createSim_ && !cutsceneView_ : inNeighborhood_ && !hoodFlight_;
+    const bool on = ownView && !freeCam_ && !turnFrom_ && options_.shot.empty() && width > 0 && height > 0 && pf::firstWindowFullscreen() &&
+                    pf::firstWindowFocused() && pf::mouseFocus() != nullptr && lotUi_.gameOptions().flag("edgeScrolling", true);
+    if (on) {
+        float x = 0, y = 0;
+        pf::mousePosition(x, y);
+        orbit_.edgeScroll.look(x * static_cast<float>(width_) / static_cast<float>(width), y * static_cast<float>(height_) / static_cast<float>(height),
+                               static_cast<float>(width_), static_cast<float>(height_), pf::firstWindowDisplayScale());
+    } else {
+        orbit_.edgeScroll.stop();
+    }
+    constexpr std::uint32_t kArrows[3][3] = {{app::Cursors::kScrollUpLeft, app::Cursors::kScrollUp, app::Cursors::kScrollUpRight},
+                                             {app::Cursors::kScrollLeft, 0, app::Cursors::kScrollRight},
+                                             {app::Cursors::kScrollDownLeft, app::Cursors::kScrollDown, app::Cursors::kScrollDownRight}};
+    const auto& way = orbit_.edgeScroll.way();
+    if (hoodDrift_ && way != app::EdgeScroll::Way{}) {
+        hoodDrift_->interrupt();
+    }
+    cursors_.setOver(kArrows[static_cast<int>(way[1]) + 1][static_cast<int>(way[0]) + 1]);
+}
+
 void Game::moveWorldTip(std::uint64_t now) {
     // A tip shown this frame is newer than `now`.
     constexpr std::uint64_t kTimeoutNs = 3'000'000'000;
@@ -1906,6 +1931,7 @@ void Game::run() {
         tickPanels(now);
         updateAudio();
         updateSnapshotFlash();
+        updateEdgeScroll();
         if (inLot_) {
             if (createSim_) {
                 updateCreateSim(now);

@@ -534,6 +534,8 @@ std::vector<Test> meshPartsTests();
 std::vector<Test> partColourTests();
 std::vector<Test> recolourPackageTests();
 std::vector<Test> colourWheelTests();
+std::vector<Test> edgeScrollTests();
+std::vector<Test> windowSizeTests();
 std::vector<Test> moveInRulesTests();
 std::vector<Test> sendToCollegeTests();
 std::vector<Test> moveOutTests();

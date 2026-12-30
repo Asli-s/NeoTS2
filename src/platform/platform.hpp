@@ -174,6 +174,7 @@ void resizeFirstWindow(int width, int height);
 // Whether the first window covers its whole screen, without a frame. Nothing changes where the
 // system can't do it.
 void setFirstWindowFullscreen(bool on);
+[[nodiscard]] bool firstWindowFullscreen();
 // Shows the first window if it was made hidden.
 void showFirstWindow();
 // A size the first window's screen can show.

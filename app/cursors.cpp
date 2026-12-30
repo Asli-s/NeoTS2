@@ -25,6 +25,14 @@ constexpr std::pair<std::uint32_t, const char*> kNames[] = {
     {Cursors::kLiveObjectAvailable, "liveobjectavail"},
     {Cursors::kLiveObjectUnavailable, "liveobjectunavail"},
     {Cursors::kSimsRotate, "simsrotate"},
+    {Cursors::kScrollLeft, "left"},
+    {Cursors::kScrollRight, "right"},
+    {Cursors::kScrollUp, "up"},
+    {Cursors::kScrollDown, "down"},
+    {Cursors::kScrollUpRight, "upright"},
+    {Cursors::kScrollUpLeft, "upleft"},
+    {Cursors::kScrollDownRight, "downright"},
+    {Cursors::kScrollDownLeft, "downleft"},
     {Cursors::kHandOpen, "simsmove"},
     {Cursors::kHandHolding, "simsplace"},
     {Cursors::kDesignTool, "designTool"},
@@ -130,7 +138,7 @@ Cursors::~Cursors() = default;
 
 void Cursors::show(std::uint32_t id) {
     wanted_ = id;
-    if (!busy_ && id != shown_) {
+    if (!busy_ && over_ == 0 && id != shown_) {
         display(id);
     }
 }
@@ -149,7 +157,17 @@ void Cursors::setBusy(bool busy) {
         return;
     }
     busy_ = busy;
-    display(busy ? kHourglass : wanted_);
+    display(busy ? kHourglass : over_ != 0 ? over_ : wanted_);
+}
+
+void Cursors::setOver(std::uint32_t id) {
+    if (id == over_) {
+        return;
+    }
+    over_ = id;
+    if (!busy_) {
+        display(over_ != 0 ? over_ : wanted_);
+    }
 }
 
 void Cursors::animate(double seconds) {
@@ -167,7 +185,7 @@ void Cursors::animate(double seconds) {
 
 // The game makes a new cursor each frame of a drag. Here a new one is made only when the angle changes.
 void Cursors::showDragArrow(float angle) {
-    if (arrow_.empty() || busy_) {
+    if (arrow_.empty() || busy_ || over_ != 0) {
         return;
     }
     if (!turned_ || angle != turnedAngle_ || shown_ != kShowingDragArrow) {

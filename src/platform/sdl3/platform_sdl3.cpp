@@ -556,6 +556,10 @@ void setFirstWindowFullscreen(bool on) {
     SDL_SyncWindow(window);
 }
 
+bool firstWindowFullscreen() {
+    return !windows().empty() && (SDL_GetWindowFlags(sdlWindow(*windows().front())) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
 void showFirstWindow() {
     if (!windows().empty()) {
         SDL_Window* window = sdlWindow(*windows().front());

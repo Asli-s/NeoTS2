@@ -39,7 +39,7 @@ const std::string kCustomContentKey = "allowCustomContent";
 // clock is always in English, which the game writes with a 12-hour clock either way.
 bool worksInNeoTs2(const std::string& key) {
     return key == "rotateCameraSims1Mode" || key == "force12HrTime" || key == "simInBackground" || key == "LotSkirtSizeIncrease" ||
-           key == "EnableLotImpostersInLot" || key == "EnableNeighborhoodOccupantsInLot" || key == "neighborhoodPropFadeDistance" ||
+           key == "edgeScrolling" || key == "EnableLotImpostersInLot" || key == "EnableNeighborhoodOccupantsInLot" || key == "neighborhoodPropFadeDistance" ||
            key == kCustomContentKey;
 }
 

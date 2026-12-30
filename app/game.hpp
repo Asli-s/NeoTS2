@@ -1295,6 +1295,7 @@ private:
         std::vector<Fade> fades;
         std::map<std::string, std::shared_ptr<ts2::scene::PlayingEffect>> effects{};
         double effectsMs = -1;
+        bool pointerShown = false;  // for a dialog over the scene
     };
     // The game's cutscenes (game_cutscene.cpp).
     void giveCutscenes();
@@ -1388,6 +1389,7 @@ private:
     void showLotPanels(std::uint64_t now);
     void updateLotRequests();
     void puckCamera();
+    void updateEdgeScroll();
     void toggleNight();
     void startLotLife();
     // The app's one sound system: made with the menu, its packages indexed beside it.
