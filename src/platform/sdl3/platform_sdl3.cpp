@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 #ifdef _WIN32
@@ -89,24 +90,16 @@ std::optional<Borders> bordersOf(SDL_Window* window) {
     if (SDL_GetWindowBordersSize(window, &b.top, &b.left, &b.bottom, &b.right)) {
         return b;
     }
-#ifdef __APPLE__
-    // SDL can't say on a Mac. The title bar is 28 points high, and 32 since macOS 26.
-    return Borders{.top = 32};
-#else
-    return std::nullopt;
-#endif
 }
 
 // Sizes and places a window to fill its screen's free area, title bar and borders included. The
-// window is left as it is when the system can't say where that area is or how tall its title bar is.
-// Some systems only know a window's borders once it is shown, and report none before.
+// window is left as it is when the system can't say where that area is.
 void fitScreen(SDL_Window* window) {
     SDL_Rect usable{};
-    const auto borders = bordersOf(window);
-    if (!borders || borders->top <= 0 || !SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &usable)) {
+    if (!SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &usable)) {
         return;
     }
-    const auto [top, left, bottom, right] = *borders;
+    const auto [top, left, bottom, right] = bordersOf(window);
     const int width = usable.w - left - right, height = usable.h - top - bottom;
     if (width <= 0 || height <= 0) {
         return;

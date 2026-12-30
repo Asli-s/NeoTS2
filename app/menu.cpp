@@ -1890,6 +1890,10 @@ void Game::run() {
             pf::waitForEvent(kMinimizedWaitMs);
             continue;
         }
+        if (windowShown_ && options_.shot.empty() && !pf::firstWindowMinimized()) {
+            takeWindowSize();
+            keepWindowSize();
+        }
         if (options_.takeInstallWarning && options_.shot.empty()) {
             if (const std::string warning = options_.takeInstallWarning(); !warning.empty()) {
                 app::showMessage(app::MessageKind::Warning, warning, pf::mouseFocus());
@@ -1970,6 +1974,9 @@ void Game::takeWindowSize(bool force) {
     ts2::platform::firstWindowSize(width, height);
     if (width <= 0 || height <= 0 || (!force && width == width_ && height == height_)) {
         return;
+    }
+    if (width != width_ || height != height_) {
+        ts2::diag::info(std::format("the window is now {} x {}", width, height));
     }
     width_ = width;
     height_ = height;
@@ -2224,8 +2231,8 @@ int runMenu(const std::filesystem::path& install, const std::filesystem::path& s
             fullscreen = saved.fullscreen;
             if (fullscreen) {
                 ts2::platform::setFirstWindowFullscreen(true);
-            } else if (saved.width > 0 && !options.sizeGiven && !options.fitScreen) {
-                ts2::platform::resizeFirstWindow(saved.width, saved.height);
+            } else if (!options.sizeGiven && !options.fitScreen) {
+                ts2::platform::resizeFirstWindow(saved.width > 0 ? saved.width : width, saved.width > 0 ? saved.height : height);
             }
         }
         window->size(actualWidth, actualHeight);
