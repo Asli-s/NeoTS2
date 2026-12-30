@@ -1,6 +1,6 @@
 #!/bin/sh
 # Make the AppImage a Linux release ships, a single file that starts the launcher. It holds the same
-# files as the tar.gz, so run tools/package_linux.sh first.
+# files as the tar.gz, so run tools/package_unix.sh first.
 #   APPIMAGETOOL=<appimagetool> APPIMAGE_RUNTIME=<runtime-x86_64> tools/package_appimage.sh [build folder]
 # Both files come from https://github.com/AppImage (appimagetool and type2-runtime).
 set -eu
@@ -11,7 +11,7 @@ version=$(sed -n 's/^project(NeoTS2 VERSION \([^ ]*\).*/\1/p' "$source/CMakeList
 name="NeoTS2-$version-linux-x86_64"
 packed="$build/package/$name"
 if [ ! -x "$packed/neots2-launcher" ]; then
-    echo "Run tools/package_linux.sh $build first." >&2
+    echo "Run tools/package_unix.sh $build first." >&2
     exit 1
 fi
 if [ ! -f "${APPIMAGETOOL:-}" ] || [ ! -f "${APPIMAGE_RUNTIME:-}" ]; then

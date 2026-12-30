@@ -1,5 +1,5 @@
-# Builds the Windows, Linux and macOS release downloads. It runs only by hand, from the Actions page
-# (Run workflow), on the branch or tag chosen there.
+# Builds the Windows, Linux, macOS and FreeBSD release downloads. It runs only by hand, from the
+# Actions page (Run workflow), on the branch or tag chosen there.
 # Each job tests its build and keeps its download as the run's artifact, to attach to the release.
 # With "Upload the symbols" ticked, each job also uploads its symbols to BugSplat, so crash reports
 # from that build show function names. That needs the repository secrets BUGSPLAT_CLIENT_ID and
@@ -177,7 +177,7 @@ jobs:
       - name: Test
         run: build/vm_tests
       - name: Package
-        run: sh tools/package_linux.sh build
+        run: sh tools/package_unix.sh build
       - name: Package the AppImage
         run: |
           export APPIMAGETOOL="$RUNNER_TEMP/appimagetool" APPIMAGE_RUNTIME="$RUNNER_TEMP/runtime-x86_64"
@@ -216,6 +216,68 @@ jobs:
           version=$(sed -n 's/.*NEOTS2_VERSION "\([^"]*\)".*/\1/p' build/generated/neots2_version.hpp)
           case "$version" in ""|*-dev*|*-modified*) echo "'$version' is not a release build."; exit 1;; esac
           npx --yes @bugsplat/symbol-upload@11.0.1 -b NeoTS2 -a NeoTS2 -v "$version" -d build/package/symbols -f "{neots2,crashpad_handler}" -m
+
+  freebsd:
+    if: github.repository == 'Asli-s/NeoTS2'
+    name: FreeBSD, Clang
+    # GitHub has no FreeBSD runners: this one boots a FreeBSD VM.
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A release build names its commit and checks it against the release tags.
+          fetch-depth: 0
+      - name: Start the FreeBSD virtual machine
+        uses: vmactions/freebsd-vm@v1
+        with:
+          # Newest 15.x, to match the "latest" packages.
+          release: "15"
+          cache-after-prepare: true
+          mem: 8192
+          prepare: |
+            mkdir -p /etc/pkg
+            printf 'FreeBSD: {\n  url: "pkg+http://pkg.FreeBSD.org/${ABI}/latest",\n  mirror_type: "srv",\n  signature_type: "fingerprints",\n  fingerprints: "/usr/share/keys/pkg",\n  enabled: yes\n}\n' > /etc/pkg/FreeBSD.conf
+            pkg update -f
+            pkg install -y cmake ninja pkgconf git shaderc freetype2 patchelf \
+              vulkan-headers vulkan-loader \
+              libX11 libXext libXrandr libXcursor libXfixes libXi libXrender libXScrnSaver libXtst \
+              wayland wayland-protocols libxkbcommon libdecor \
+              libepoll-shim evdev-proto libudev-devd libglvnd libdrm mesa-libs
+            # git runs as root on a checkout owned by another user.
+            git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      # Temporary workaround: the SDL 3 in ports is outdated and lacks the Vulkan mip-size fix
+      # (third_party/sdl/README.md). Use the package once it is newer than 3.4.22.
+      - name: Build SDL 3
+        shell: freebsd {0}
+        run: |
+          git clone --depth 1 --branch release-3.4.22 https://github.com/libsdl-org/SDL.git /tmp/sdl
+          git -C /tmp/sdl apply "$PWD/third_party/sdl/vulkan-mip-size.patch"
+          cmake -S /tmp/sdl -B /tmp/sdl/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX=/tmp/sdl3
+          cmake --build /tmp/sdl/build
+          cmake --install /tmp/sdl/build
+      - name: Build
+        shell: freebsd {0}
+        run: |
+          freebsd-version -u
+          clang --version
+          # Crashpad doesn't support FreeBSD.
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNEOTS2_RELEASE=ON \
+            -DNEOTS2_CRASHPAD=OFF -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DSDL3_DIR=/tmp/sdl3/lib/cmake/SDL3
+          cmake --build build --target neots2 neots2-launcher vm_tests --parallel 4
+      - name: Test
+        shell: freebsd {0}
+        run: ctest --test-dir build --output-on-failure -j 4
+      - name: Package
+        shell: freebsd {0}
+        run: sh tools/package_unix.sh build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freebsd-x86_64
+          path: build/NeoTS2-*-freebsd-x86_64.tar.gz
+          if-no-files-found: error
 
   macos:
     if: github.repository == 'Asli-s/NeoTS2'

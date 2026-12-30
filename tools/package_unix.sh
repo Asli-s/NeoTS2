@@ -1,10 +1,20 @@
 #!/bin/sh
-# Make the tar.gz a Linux release ships: the launcher and the game, the shaders, the SDL 3 library
-# they were built with, the licenses and a short start-here note.
-#   tools/package_linux.sh [build folder]
+# Make the tar.gz a Linux or BSD release ships: the launcher and the game, the shaders, the SDL 3
+# library they were built with, the licenses and a short start-here note.
+#   tools/package_unix.sh [build folder]
 # Build neots2 and neots2-launcher first. The programs look for SDL 3 in the lib folder beside them
 # before the system's, so players need no SDL 3 package. FreeType comes from the system.
 set -eu
+
+os=$(uname -s)
+if [ "$os" = Darwin ]; then
+    echo "Use tools/package_macos.sh on macOS." >&2
+    exit 1
+fi
+arch=$(uname -m)
+if [ "$arch" = amd64 ]; then
+    arch=x86_64
+fi
 
 source=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 build=${1:-"$source/build"}
@@ -13,7 +23,7 @@ if [ ! -f "$build/neots2" ] || [ ! -f "$build/neots2-launcher" ] || [ ! -d "$bui
     exit 1
 fi
 if ! command -v patchelf >/dev/null; then
-    echo "This script needs patchelf (sudo apt install patchelf)." >&2
+    echo "This script needs patchelf (install the patchelf package)." >&2
     exit 1
 fi
 
@@ -23,14 +33,15 @@ if [ -z "$version" ]; then
     exit 1
 fi
 
-name="NeoTS2-$version-linux-x86_64"
+name="NeoTS2-$version-$(echo "$os" | tr '[:upper:]' '[:lower:]')-$arch"
 stage="$build/package/$name"
 rm -rf "$build/package"
 mkdir -p "$stage/lib" "$stage/shaders"
 cp "$build/neots2" "$build/neots2-launcher" "$stage"
 cp "$build"/shaders/*.spv "$stage/shaders"
 
-sdl=$(ldd "$build/neots2" | awk '$1 ~ /^libSDL3\.so/ { print $3 }')
+# ldd's layout differs between systems, so take whichever field is SDL's path.
+sdl=$(ldd "$build/neots2" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^\/.*\/libSDL3\.so[^\/]*$/) { print $i; exit } }')
 if [ -z "$sdl" ] || [ ! -f "$sdl" ]; then
     echo "neots2 doesn't load an SDL 3 library that could be found." >&2
     exit 1
@@ -87,8 +98,15 @@ notice() {
     fi
 } > "$stage/THIRD-PARTY-NOTICES.txt"
 
+case $os in
+    Linux) driver="a Vulkan driver (Mesa's or your GPU maker's)" ;;
+    FreeBSD) driver="graphics/vulkan-loader and a driver with Vulkan support
+(for example graphics/drm-kmod for AMD and Intel cards)" ;;
+    *) driver="the Vulkan loader and a driver with Vulkan support" ;;
+esac
+
 cat > "$stage/Start here.txt" <<EOF
-NeoTS2 $version for Linux (x86_64)
+NeoTS2 $version for $os ($arch)
 
 BACK UP YOUR SAVES FIRST. NeoTS2 is early, unfinished software. Copy your save folder somewhere
 safe first, or make a new save folder for NeoTS2 with the launcher's "New save folder..." button.
@@ -96,11 +114,11 @@ safe first, or make a new save folder for NeoTS2 with the launcher's "New save f
 You need your own copy of The Sims 2: the Ultimate Collection or the Legacy Collection, with its
 game folder on this computer.
 
-The Linux build is new and not well tested yet. If something goes wrong, please report it on
+The $os build is new and not well tested yet. If something goes wrong, please report it on
 https://github.com/Asli-s/NeoTS2/issues with the log.
 
 To play, run ./neots2-launcher. Choose your game folder and a save folder, and press Play.
-NeoTS2 draws with Vulkan, so it needs a Vulkan driver (Mesa's or your GPU maker's).
+NeoTS2 draws with Vulkan, so it needs $driver.
 
 The launcher's settings and NeoTS2's logs are kept in ~/.local/share/NeoTS2. To remove NeoTS2,
 delete this folder and that one.
@@ -109,5 +127,9 @@ EOF
 archive="$build/$name.tar.gz"
 rm -f "$archive"
 tar -C "$build/package" -czf "$archive" "$name"
-sha256sum "$archive"
+if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$archive"
+else
+    sha256 -r "$archive"
+fi
 echo "Made $archive"
