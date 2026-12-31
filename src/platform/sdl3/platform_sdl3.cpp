@@ -689,6 +689,20 @@ void showMessageBox(MessageKind kind, const std::string& title, const std::strin
     SDL_ShowSimpleMessageBox(flags, title.c_str(), text.c_str(), parent ? parent->impl().window : nullptr);
 }
 
+bool askYesNo(const std::string& title, const std::string& text, const std::string& yes, const std::string& no) {
+    constexpr int kYes = 1, kNo = 0;
+    const SDL_MessageBoxButtonData buttons[] = {{SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, kYes, yes.c_str()},
+                                                {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, kNo, no.c_str()}};
+    const SDL_MessageBoxFlags flags = SDL_MESSAGEBOX_ERROR | SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT;
+    const SDL_MessageBoxData box{flags, nullptr, title.c_str(), text.c_str(), SDL_arraysize(buttons), buttons, nullptr};
+    int pressed = kNo;
+    if (!SDL_ShowMessageBox(&box, &pressed)) {
+        diag::warning(std::string("a question can't be shown, so its answer is yes: ") + SDL_GetError());
+        return true;
+    }
+    return pressed == kYes;
+}
+
 std::filesystem::path basePath() {
     const char* base = SDL_GetBasePath();
     return base ? utf8Path(base) : std::filesystem::path();

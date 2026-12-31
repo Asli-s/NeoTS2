@@ -234,6 +234,8 @@ enum class MessageKind { Information, Warning, Error };
 // A message in a box of the system's own, the player answers with OK. `parent` is the window it
 // belongs to, if any. Waits until it is closed.
 void showMessageBox(MessageKind kind, const std::string& title, const std::string& text, Window* parent);
+// Closing the box means no. True where the system can't show one.
+[[nodiscard]] bool askYesNo(const std::string& title, const std::string& text, const std::string& yes, const std::string& no);
 
 // The folder the program is in (empty when that isn't known), with a separator at the end.
 [[nodiscard]] std::filesystem::path basePath();

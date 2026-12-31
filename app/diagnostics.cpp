@@ -44,6 +44,8 @@ namespace {
 constexpr int kRepeats = 3;
 constexpr std::size_t kMostMessages = 1000;
 
+bool mayAsk = true;
+
 // Writes `text` to the log unless the message `key` names was written kRepeats times already.
 void logRepeated(std::string text, const std::string& key, ts2::diag::Level level) {
     // Never freed: SDL and the driver can still log while the program's statics are destroyed.
@@ -245,6 +247,10 @@ bool releaseBuild() {
     return NEOTS2_RELEASE_BUILD != 0;
 }
 
+bool questionsAllowed() {
+    return mayAsk;
+}
+
 void startDiagnostics(int& argc, char** argv) {
 #ifdef _WIN32
     // Sharp at any display scaling: without this, Windows draws our messages small and stretches
@@ -291,6 +297,7 @@ void startDiagnostics(int& argc, char** argv) {
     }
     argc = kept;
     argv[argc] = nullptr;
+    mayAsk = dialog;
 
     if (folder.empty()) {
         folder = logFolder();

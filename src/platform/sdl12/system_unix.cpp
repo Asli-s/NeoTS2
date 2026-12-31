@@ -25,18 +25,21 @@ std::filesystem::path home() {
     return h && *h ? std::filesystem::path(h) : std::filesystem::path();
 }
 
+#ifdef __APPLE__
+CFStringRef systemText(const std::string& s) {
+    CFStringRef made = CFStringCreateWithCString(kCFAllocatorDefault, s.c_str(), kCFStringEncodingUTF8);
+    return made ? made : CFStringCreateWithCString(kCFAllocatorDefault, s.c_str(), kCFStringEncodingISOLatin1);
+}
+#endif
+
 } // namespace
 
 #ifdef __APPLE__
 
 void showMessageBox(MessageKind kind, const std::string& title, const std::string& text, Window*) {
     // CoreFoundation's own alert, which needs no window of ours and is there on every Mac OS X.
-    const auto make = [](const std::string& s) {
-        CFStringRef made = CFStringCreateWithCString(kCFAllocatorDefault, s.c_str(), kCFStringEncodingUTF8);
-        return made ? made : CFStringCreateWithCString(kCFAllocatorDefault, s.c_str(), kCFStringEncodingISOLatin1);
-    };
-    CFStringRef header = make(title);
-    CFStringRef message = make(text);
+    CFStringRef header = systemText(title);
+    CFStringRef message = systemText(text);
     const CFOptionFlags level = kind == MessageKind::Error     ? kCFUserNotificationStopAlertLevel
                                 : kind == MessageKind::Warning ? kCFUserNotificationCautionAlertLevel
                                                                : kCFUserNotificationNoteAlertLevel;
@@ -48,6 +51,20 @@ void showMessageBox(MessageKind kind, const std::string& title, const std::strin
     if (message) {
         CFRelease(message);
     }
+}
+
+bool askYesNo(const std::string& title, const std::string& text, const std::string& yes, const std::string& no) {
+    constexpr CFOptionFlags kButton = 3;
+    const CFStringRef texts[] = {systemText(title), systemText(text), systemText(yes), systemText(no)};
+    CFOptionFlags response = 0;
+    const SInt32 failed = CFUserNotificationDisplayAlert(0, kCFUserNotificationStopAlertLevel, nullptr, nullptr, nullptr, texts[0], texts[1],
+                                                         texts[2], texts[3], nullptr, &response);
+    for (CFStringRef made : texts) {
+        if (made) {
+            CFRelease(made);
+        }
+    }
+    return failed != 0 || (response & kButton) == kCFUserNotificationDefaultResponse;
 }
 
 std::filesystem::path basePath() {
@@ -100,6 +117,11 @@ void showMessageBox(MessageKind kind, const std::string& title, const std::strin
     // No box of ours here: the message is said where the program was started from.
     std::fprintf(stderr, "%s (%s): %s\n", title.c_str(), kind == MessageKind::Error ? "error" : kind == MessageKind::Warning ? "warning" : "note",
                  text.c_str());
+}
+
+bool askYesNo(const std::string& title, const std::string& text, const std::string&, const std::string&) {
+    showMessageBox(MessageKind::Warning, title, text, nullptr);
+    return true;
 }
 
 std::filesystem::path basePath() {

@@ -1,6 +1,7 @@
 // Finding the game's installs and save folders, for the launcher.
 #include "test_support.hpp"
 
+#include "paths/free_space.hpp"
 #include "paths/game_folders.hpp"
 #include "paths/languages.hpp"
 #include "paths/names.hpp"
@@ -571,6 +572,15 @@ void gameLanguagesAreNamed() {
     fs::remove_all(root, error);
 }
 
+void nearlyFullDrivesAreNoticed() {
+    using ts2::paths::nearlyFull;
+    CHECK(nearlyFull(0) && nearlyFull(1'999'999'999) && !nearlyFull(2'000'000'000) && !nearlyFull(std::nullopt));
+    const fs::path here = fs::temp_directory_path();
+    CHECK(ts2::paths::freeBytes(here).has_value());
+    CHECK(ts2::paths::freeBytes(here / "neots2-not-there" / "Save").has_value());
+    CHECK(!ts2::paths::freeBytes({}));
+}
+
 } // namespace
 
 std::vector<Test> pathsTests() {
@@ -590,5 +600,6 @@ std::vector<Test> pathsTests() {
         {"damaged packages are found", damagedPackagesAreFound},
         {"wine pack records are read", winePackRecordsAreRead},
         {"game languages are named", gameLanguagesAreNamed},
+        {"nearly full drives are noticed", nearlyFullDrivesAreNoticed},
     };
 }

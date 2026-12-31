@@ -47,6 +47,11 @@ void showMessage(MessageKind kind, const std::string& text, ts2::platform::Windo
     }
 }
 
+bool askYesNo(const std::string& text, const std::string&, const std::string&) {
+    const int answer = MessageBoxW(nullptr, wide(text).c_str(), L"NeoTS2", MB_YESNO | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+    return answer == IDYES || answer == 0;
+}
+
 } // namespace app
 
 #else
@@ -58,6 +63,11 @@ namespace app {
 void showMessage(MessageKind kind, const std::string& text, ts2::platform::Window* parent) {
     const crash::WaitsForPlayer waits;
     ts2::platform::showMessageBox(kind, "NeoTS2", text, parent);
+}
+
+bool askYesNo(const std::string& text, const std::string& yes, const std::string& no) {
+    const crash::WaitsForPlayer waits;
+    return ts2::platform::askYesNo("NeoTS2", text, yes, no);
 }
 
 } // namespace app

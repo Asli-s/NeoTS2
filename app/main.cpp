@@ -43,6 +43,7 @@
 #include "content/neighborhood.hpp"
 #include "content/save_folder.hpp"
 #include "content/story_album.hpp"
+#include "content/ui_data.hpp"
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
 #include "diagnostics.hpp"
@@ -60,6 +61,7 @@
 #include "lot_view.hpp"
 #include "orbit.hpp"
 #include "pose_numbers.hpp"
+#include "paths/free_space.hpp"
 #include "paths/game_folders.hpp"
 #include "paths/languages.hpp"
 #include "paths/names.hpp"
@@ -138,6 +140,18 @@ void zoomByKeys(Orbit& orbit, const ts2::platform::Event& e) {
     }
 }
 
+// Asks when the save folder's drive is nearly full. False when the player answers no.
+bool startsOnThisDrive(const std::filesystem::path& install, const std::filesystem::path& user) {
+    const auto room = ts2::paths::freeBytes(user);
+    if (!ts2::paths::nearlyFull(room)) {
+        return true;
+    }
+    ts2::diag::warning(std::format("The save folder's drive is nearly full: {} MB are free", *room >> 20));
+    constexpr std::uint32_t kUiText = 0x7FA7DC7C;
+    constexpr std::uint32_t kLowDiskText = 0x00B00004, kYesText = 0x008E0003, kNoText = 0x008E0004;  // string ids, leakcheck: ok
+    ts2::content::UiData data(install);
+    const std::string question = data.text(kUiText, kLowDiskText);
+    return question.empty() || app::askYesNo(question, data.text(kUiText, kYesText), data.text(kUiText, kNoText));
 }
 
 // Takes the save folder's lock for the game. Returns why the game can't use the folder, for the
@@ -578,6 +592,10 @@ int main(int argc, char** argv) {
                     ts2::platform::quit();
                     return 1;
                 }
+            }
+            if (menu.shot.empty() && app::questionsAllowed() && !startsOnThisDrive(utf8Path(argv[1]), menu.user)) {
+                ts2::platform::quit();
+                return 0;
             }
             const auto fill = lock ? ts2::content::fillNewSaveFolder(utf8Path(argv[1]), *lock) : ts2::content::SaveFolderFill{};
             if (fill.filled) {
