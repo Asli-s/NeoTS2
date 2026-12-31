@@ -3915,6 +3915,8 @@ void neighborhoodReadsLotOwners() {
     hood->lotNames[40] = "palace of neverending light";
     CHECK(runtime->run("Owner", witch) && temps[1] == 0);
     world.setWitchLotNames([] { return std::array<std::string, 2>{"Fortress of Eternal Darkness", "Palace of Neverending Light"}; });
+    CHECK(runtime->run("Owner", witch) && temps[1] == 0);
+    hood->lotNames[40] = "Palace of Neverending Light";
     CHECK(runtime->run("Owner", witch) && temps[1] == 2);
     hood->lotNames[40] = "Fortress of Eternal Darkness";
     CHECK(runtime->run("Owner", witch) && temps[1] == 1);

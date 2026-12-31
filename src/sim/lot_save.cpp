@@ -574,14 +574,14 @@ std::vector<std::uint32_t> savedRelationships(const World& world, const SimObjec
 // The lot's own weather and season, which it goes on with when it is next played.
 static void writeWeather(dbpf::PackageImage& package, const weather::Weather& now) {
     weather::Weather record = now;
-    const auto saved = std::ranges::find_if(package.resources, [](const dbpf::StoredResource& r) { return r.key.type == weather::kType; });
+    const auto saved = std::ranges::find(package.resources, weather::kLotKey, &dbpf::StoredResource::key);
     bool named = false;
     if (saved != package.resources.end()) {
         try {
             record.name = weather::parse(bodyOf(*saved)).name;
             named = true;
         } catch (const std::runtime_error&) {
-            // Loading reads only the first record, so the new one replaces it.
+            // The new record replaces a broken one.
         }
     }
     if (!named) {
@@ -597,8 +597,7 @@ static void writeWeather(dbpf::PackageImage& package, const weather::Weather& no
         *saved = dbpf::storeResource(saved->key, weather::write(record));
         return;
     }
-    constexpr std::uint32_t kLocalGroup = 0xFFFFFFFF, kInstance = 1, kInstanceHigh = 2;
-    package.resources.push_back(dbpf::storeResource({weather::kType, kLocalGroup, kInstance, kInstanceHigh}, weather::write(record)));
+    package.resources.push_back(dbpf::storeResource(weather::kLotKey, weather::write(record)));
     package.dataOrder.push_back(package.resources.size() - 1);
 }
 

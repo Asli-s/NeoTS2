@@ -2730,8 +2730,6 @@ void aSaveLetsGoOfAnUnlinkedSim() {
     CHECK(sims[6].relationships == std::vector<std::uint32_t>({4}));
 }
 
-// A save writes the weather and season the lot's scripts left into the neighborhood's weather
-// record when the lot is a home, keeping its name. A record of an older version keeps its bytes.
 void savingALotWritesTheWeather() {
     ts2::weather::Weather saved;
     saved.version = ts2::weather::kWrittenVersion;
@@ -2748,7 +2746,7 @@ void savingALotWritesTheWeather() {
     world.weather().values[ts2::weather::Weather::kSeason] = 2;
     world.weather().values[ts2::weather::Weather::kPrecipitationType] = 2;
     ts2::dbpf::PackageImage neighborhood;
-    neighborhood.resources = {ts2::dbpf::storeResource({ts2::weather::kType, 0xFFFFFFFF, 1, 0}, ts2::weather::write(saved)),
+    neighborhood.resources = {ts2::dbpf::storeResource(ts2::weather::kNeighborhoodKey, ts2::weather::write(saved)),
                               ts2::dbpf::storeResource({ts2::weather::kType, 0xFFFFFFFF, 2, 0}, old)};
     neighborhood.dataOrder = {0, 1};
     const ts2::sim::HoodSaveCounts counts = ts2::sim::fillNeighborhoodPackage(neighborhood, {}, 1, world, {});

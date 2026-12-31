@@ -50,7 +50,7 @@ struct HoodSaveCounts {
     int wants = 0;                // wants records written
     int dataTables = 0;           // neighbors whose script data tables were written
     int dataTablesRemoved = 0;    // data table records taken out, their neighbors holding no tables
-    bool weather = false;         // the weather record rewritten
+    bool weather = false;         // the weather record rewritten or added
 };
 
 // Writes into `hood`, the neighborhood package, what the game's save of a lot changes there: the
@@ -64,8 +64,9 @@ struct HoodSaveCounts {
 // gets a new record. The description of a neighbor whose relationships changed is saved again too,
 // with its list in the game's table order (see relationship_table.hpp). A Sim made this run gets a
 // description and DNA, joins its family's member list and family ties, and the counter new neighbor
-// ids start from is saved. Records of another version stay as they are. `part` picks which of these
-// records the package takes.
+// ids start from is saved. A lot that is a home gives the neighborhood its weather and season, in a
+// new record where there is none. Records of another version stay as they are, except the weather's,
+// which becomes the newest version. `part` picks which of these records the package takes.
 HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::PackageImage& lot, std::uint32_t lotId,
                                        const World& world, std::span<const std::int16_t> globals,
                                        const LeftOutNeighbors& notWritten = std::nullopt, HoodPart part = HoodPart::All);

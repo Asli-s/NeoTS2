@@ -576,6 +576,7 @@ add_library(ts2sim
     src/sim/walk_path.cpp
     src/sim/walk_plan.cpp
     src/sim/walk_sweep.cpp
+    src/sim/witch_lots.cpp
     src/sim/world.cpp
     src/sim/tv_links.cpp
 )

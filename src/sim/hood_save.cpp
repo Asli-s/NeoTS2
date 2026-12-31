@@ -6,8 +6,10 @@
 #include "formats/lot_description.hpp"
 #include "formats/ngbh.hpp"
 #include "formats/qfs.hpp"
+#include "formats/resource_types.hpp"
 #include "formats/sdsc.hpp"
 #include "formats/srel.hpp"
+#include "formats/str.hpp"
 #include "formats/weather.hpp"
 #include "sim/clock.hpp"
 #include "sim/hood_save_detail.hpp"
@@ -24,6 +26,7 @@
 #include <memory>
 #include <set>
 #include <stdexcept>
+#include <string>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -56,6 +59,54 @@ void renameFromBuilding(nhood::LotDescriptionRecord& apartment, const World& wor
             return;
         }
     }
+}
+
+std::string shownName(const dbpf::PackageImage& hood) {
+    constexpr dbpf::ResourceKey kName{types::kCatalogString, 0xFFFFFFFF, 1, 0};
+    const auto at = std::ranges::find(hood.resources, kName, &dbpf::StoredResource::key);
+    if (at == hood.resources.end()) {
+        return {};
+    }
+    try {
+        const str::StringTable table = str::parse(bodyOf(*at));
+        const auto texts = table.inLanguage(str::textLanguage());
+        return texts.empty() ? std::string{} : texts.front()->value;
+    } catch (const std::runtime_error&) {
+        return {};
+    }
+}
+
+// The record keeps its name, and a missing or broken one is made anew. Returns whether the package changed.
+bool saveWeather(dbpf::PackageImage& hood, const World& world) {
+    constexpr std::uint32_t kFirstNamedVersion = 3;
+    const auto at = std::ranges::find(hood.resources, weather::kNeighborhoodKey, &dbpf::StoredResource::key);
+    std::vector<std::uint8_t> before;
+    std::optional<std::string> name;
+    if (at != hood.resources.end()) {
+        try {
+            before = bodyOf(*at);
+            const weather::Weather saved = weather::parse(before);
+            // The game's name for an older record it upgrades.
+            name = saved.version < kFirstNamedVersion ? std::string("WeatherInfo") : saved.name;
+        } catch (const std::runtime_error&) {
+            // Made anew below.
+        }
+    }
+    weather::Weather record;
+    record.name = name ? *name : "WeatherInfo for neighborhood " + shownName(hood);
+    record.values = world.weather().values;
+    const std::vector<std::uint8_t> body = weather::write(record);
+    if (body == before) {
+        return false;
+    }
+    dbpf::StoredResource stored = dbpf::storeResource(weather::kNeighborhoodKey, body);
+    if (at != hood.resources.end()) {
+        *at = std::move(stored);
+    } else {
+        hood.resources.push_back(std::move(stored));
+        hood.dataOrder.push_back(hood.resources.size() - 1);
+    }
+    return true;
 }
 
 // Writes the records of families made this run that the package doesn't have yet.
@@ -196,26 +247,7 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
             }
         }
     }
-    // The neighborhood's weather and season take those of the home last played. A record the game would
-    // not write back the same way (an older version, or extra bytes) keeps its bytes.
-    for (dbpf::StoredResource& resource : hood.resources) {
-        if (resource.key.type != weather::kType || !place || !world.lotIsHome()) {
-            continue;
-        }
-        const std::vector<std::uint8_t> body = bodyOf(resource);
-        weather::Weather saved;
-        try {
-            saved = weather::parse(body);
-        } catch (const std::runtime_error&) {
-            continue;
-        }
-        if (saved.version != weather::kWrittenVersion || weather::write(saved) != body || saved.values == world.weather().values) {
-            continue;
-        }
-        saved.values = world.weather().values;
-        resource = dbpf::storeResource(resource.key, weather::write(saved));
-        counts.weather = true;
-    }
+    counts.weather = place && world.lotIsHome() && saveWeather(hood, world);
     std::vector<dbpf::StoredResource> madeRecords;
     for (dbpf::StoredResource& resource : hood.resources) {
         if (!sims && resource.key.type != ngbh::kType && resource.key.type != nhood::kLotDescriptionType) {

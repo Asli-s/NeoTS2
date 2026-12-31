@@ -1,5 +1,7 @@
 #pragma once
 
+#include "formats/dbpf.hpp"
+
 #include <array>
 #include <cstdint>
 #include <span>
@@ -9,6 +11,9 @@
 namespace ts2::weather {
 
 constexpr std::uint32_t kType = 0xB21BE28B;
+// The game reads only these records and ignores others of the type.
+constexpr dbpf::ResourceKey kNeighborhoodKey{kType, 0xFFFFFFFF, 1, 1};
+constexpr dbpf::ResourceKey kLotKey{kType, 0xFFFFFFFF, 1, 2};
 
 // A neighborhood's weather and season (Seasons), as scripts read them through WeatherInfo: a
 // version, then (version 3 on) the record's name, then the values below in this order. The pond

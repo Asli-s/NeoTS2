@@ -6,6 +6,7 @@
 #include "sim/lot_class.hpp"
 #include "sim/route_portals.hpp"
 #include "sim/vm_execution.hpp"
+#include "sim/witch_lots.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -1140,29 +1141,14 @@ int neighborhoodGetLotName(lua_State* L) {
     return 1;
 }
 
-// Neighborhood:getWitchLotType(): on a secret witch lot 1 for the evil witches' and 2 for the good ones',
-// told by the lot's name in any case. 0 for one with another name and for every other lot.
+// Neighborhood:getWitchLotType(): 1 on the evil witches' secret lot, 2 on the good ones', else 0.
 int neighborhoodGetWitchLotType(lua_State* L) {
-    constexpr std::uint8_t kWitchLot = 10;
     const ScriptCall& c = call(L);
     const auto number = c.world ? c.world->lotNumber() : std::nullopt;
-    const auto type = number ? c.world->placedLotType(*number) : std::nullopt;
-    if (!type) {
+    if (!number || !c.world->placedLotType(*number)) {
         return missingLot(L, number.value_or(0));
     }
-    if (*type == kWitchLot) {
-        const auto& names = c.world->savedNeighborhood()->lotNames;
-        const auto name = names.find(*number);
-        const auto witches = c.world->witchLotNames();
-        const auto same = [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); };
-        for (std::size_t i = 0; name != names.end() && i < witches.size(); ++i) {
-            if (!witches[i].empty() && std::ranges::equal(name->second, witches[i], same)) {
-                lua_pushnumber(L, static_cast<lua_Number>(i + 1));
-                return 1;
-            }
-        }
-    }
-    lua_pushnumber(L, 0);
+    lua_pushnumber(L, static_cast<int>(playedWitchLot(*c.world)));
     return 1;
 }
 

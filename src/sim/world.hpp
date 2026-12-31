@@ -1242,8 +1242,6 @@ public:
         }
         return kNone;
     }
-    // Sets a room's light percent, as LightingManager:setPlacementRoomLightPercent does. It is saved
-    // with the lot and its lamps relight.
     void setRoomLightPercent(std::int16_t room, std::int16_t percent) {
         if (!roomLights_) {
             roomLights_ = roomLightPercents();
@@ -1304,6 +1302,8 @@ public:
         const auto it = hood_->allNeighborhoods->find(id);
         return it != hood_->allNeighborhoods->end() ? &it->second : nullptr;
     }
+    // By quadrant, for this run only. No save writes them.
+    void setNeighborhoodSeasons(std::int32_t id, const std::array<std::int32_t, 4>& seasons);
     std::optional<std::int32_t> neighborhoodId() const { return hood_ ? hood_->id : std::nullopt; }
     const std::map<std::int32_t, nhoodid::NeighborhoodId>* allNeighborhoods() const {
         return hood_ ? hood_->allNeighborhoods.get() : nullptr;
@@ -3514,8 +3514,7 @@ public:
 
     // The game's Lua state, shared by every world (the game has one).
     void setScripts(std::shared_ptr<LuaRuntime> scripts) { scripts_ = std::move(scripts); }
-    // The names of the two secret witch lots in the game's language, the evil witches' first. Lots carry
-    // nothing else that tells them apart.
+    // The names of the two secret witch lots in the game's language, the evil witches' first.
     using WitchLotNames = std::function<std::array<std::string, 2>()>;
     void setWitchLotNames(WitchLotNames names) { witchLotNames_ = std::move(names); }
     std::array<std::string, 2> witchLotNames() const { return witchLotNames_ ? witchLotNames_() : std::array<std::string, 2>{}; }

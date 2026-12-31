@@ -542,3 +542,4 @@ std::vector<Test> sendToCollegeTests();
 std::vector<Test> moveOutTests();
 std::vector<Test> effectMotionTests();
 std::vector<Test> effectWeatherTests();
+std::vector<Test> neighborhoodWeatherTests();

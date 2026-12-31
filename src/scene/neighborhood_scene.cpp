@@ -390,7 +390,7 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
             camera = nhood::parseSavedCamera(package.read(e));
         } else if (e.key.type == nhood::kObjectsType) {
             objects = nhood::parseObjects(package.read(e));
-        } else if (e.key.type == weather::kType) {
+        } else if (e.key == weather::kNeighborhoodKey) {
             try {
                 stats.weather = weather::parse(package.read(e));
                 stats.season = seasonLook(stats.weather);

@@ -1338,6 +1338,15 @@ SavedNeighborhood& World::ownNeighborhood() {
     return *ownHood_;
 }
 
+void World::setNeighborhoodSeasons(std::int32_t id, const std::array<std::int32_t, 4>& seasons) {
+    if (neighborhoodById(id) == nullptr) {
+        return;
+    }
+    std::map<std::int32_t, nhoodid::NeighborhoodId> all = *hood_->allNeighborhoods;
+    all.at(id).seasons = seasons;
+    ownNeighborhood().allNeighborhoods = std::make_shared<const std::map<std::int32_t, nhoodid::NeighborhoodId>>(std::move(all));
+}
+
 void World::setGroupName(int line, std::string name) {
     if (!hood_ || line < 1) {
         return;

@@ -97,13 +97,11 @@ void addNames(Neighborhood& hood, dbpf::Package& package) {
     }
 }
 
-} // namespace
-
-std::optional<weather::Weather> neighborhoodWeather(const fs::path& path) {
+std::optional<weather::Weather> weatherIn(const fs::path& path, const dbpf::ResourceKey& key) {
     try {
         dbpf::Package package{path};
         for (const auto& e : package.entries()) {
-            if (e.key.type == weather::kType) {
+            if (e.key == key) {
                 return weather::parse(package.read(e));
             }
         }
@@ -111,6 +109,12 @@ std::optional<weather::Weather> neighborhoodWeather(const fs::path& path) {
         // A package that can't be read has no season.
     }
     return std::nullopt;
+}
+
+} // namespace
+
+std::optional<weather::Weather> neighborhoodWeather(const fs::path& path) {
+    return weatherIn(path, weather::kNeighborhoodKey);
 }
 
 weather::Weather lotWeather(const fs::path& lotPackage, const std::array<std::int32_t, 4>& seasons, bool home) {
@@ -121,7 +125,7 @@ weather::Weather lotWeather(const fs::path& lotPackage, const std::array<std::in
         const std::int32_t season = known ? seasons[static_cast<std::size_t>(quadrant)] : kSummer;
         return season >= 0 && static_cast<std::size_t>(season) < seasons.size() ? season : kSummer;
     };
-    std::optional<Weather> saved = neighborhoodWeather(lotPackage);
+    std::optional<Weather> saved = weatherIn(lotPackage, weather::kLotKey);
     if (!saved || saved->version == 0) {
         saved.emplace();
         saved->values.fill(0);
@@ -416,7 +420,7 @@ Neighborhood loadNeighborhood(const fs::path& neighborhoodPackage) {
             } catch (const std::exception& ex) {
                 hood.problems.push_back(std::string("neighborhood id: ") + ex.what());
             }
-        } else if (e.key.type == weather::kType) {
+        } else if (e.key == weather::kNeighborhoodKey) {
             try {
                 hood.weather = weather::parse(package.read(e));
             } catch (const std::exception& ex) {

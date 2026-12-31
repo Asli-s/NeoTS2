@@ -57,6 +57,7 @@
 #include "sim/step_over.hpp"
 #include "sim/vacation_days.hpp"
 #include "sim/want_refill.hpp"
+#include "sim/witch_lots.hpp"
 
 #include <algorithm>
 #include <array>
@@ -466,6 +467,15 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             world_.setWantTrees(std::make_shared<const std::vector<want_trees::Tree>>(content::loadWantTrees(*trees, mods)));
         }
     }
+    world_.setWitchLotNames([install, names = std::optional<std::array<std::string, 2>>{}]() mutable {
+        if (names) {
+            return *names;
+        }
+        constexpr std::uint32_t kNeighborhoodText = 0x7F3A262A, kFortress = 0x00DF0010, kPalace = 0x00DF0011;  // leakcheck: ok
+        content::UiData texts(install);
+        names = {texts.text(kNeighborhoodText, kFortress), texts.text(kNeighborhoodText, kPalace)};
+        return *names;
+    });
     const auto hoodFolder = neighborhoodPackage.empty() ? content::neighborhoodOfLot(lot) : neighborhoodPackage.parent_path();
     const auto hood = content::neighborhoodPackage(hoodFolder);
     if (std::filesystem::exists(hood)) {
@@ -558,6 +568,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
                 world_.weather().values[value] = 0;
             }
         }
+        setWitchLotWeather(world_, installedPacks_);
         findCharacterFiles();
         world_.setHasCharacterFile([this](std::int16_t neighbor) { return characterFile(neighbor).has_value(); });
         world_.setHasFaceShape([this](std::int16_t neighbor) { return parentFaceShape(*this, neighbor).has_value(); });
