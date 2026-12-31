@@ -40,7 +40,7 @@ const std::string kCustomContentKey = "allowCustomContent";
 bool worksInNeoTs2(const std::string& key) {
     return key == "rotateCameraSims1Mode" || key == "force12HrTime" || key == "simInBackground" || key == "LotSkirtSizeIncrease" ||
            key == "edgeScrolling" || key == "EnableLotImpostersInLot" || key == "EnableNeighborhoodOccupantsInLot" || key == "neighborhoodPropFadeDistance" ||
-           key == kCustomContentKey;
+           key == kCustomContentKey || key == GameOptionsPanel::kXRayCursor;
 }
 
 // The widest skirt the game's settings ask for is 36 tiles. A larger number in a broken file is cut
@@ -358,10 +358,7 @@ bool GameOptionsPanel::clicked(int window) {
             saved_[key] = value;
             changed_ = true;
             ts2::content::allowCustomContent(flag(kCustomContentKey, true));
-            const bool isBool = g.control.kind == ts2::content::OptionControl::Kind::Radio && g.control.isBool;
-            if (!ts2::content::saveUserProps(userFolder_, {{key, {value, isBool}}})) {
-                ts2::diag::warnOnce("game options: a choice could not be saved to userProps.xml");
-            }
+            saveChoice(key, value, g.control.kind == ts2::content::OptionControl::Kind::Radio && g.control.isBool);
         }
         showChoices();
         return true;
@@ -381,6 +378,19 @@ bool GameOptionsPanel::clicked(int window) {
         }
     }
     return false;
+}
+
+void GameOptionsPanel::saveChoice(const std::string& key, const std::string& value, bool isBool) {
+    if (!ts2::content::saveUserProps(userFolder_, {{key, {value, isBool}}})) {
+        ts2::diag::warnOnce("game options: a choice could not be saved to userProps.xml");
+    }
+}
+
+void GameOptionsPanel::setFlag(const std::string& key, bool on) {
+    const std::string value = on ? "true" : "false";
+    saved_[key] = value;
+    saveChoice(key, value, true);
+    showChoices();
 }
 
 bool GameOptionsPanel::takeChanged() {

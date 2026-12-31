@@ -299,7 +299,7 @@ bool Game::startCutsceneView(const ts2::sim::Cutscene& cutscene) {
     lotView_.view.level = std::clamp(cutscene.wholeHouse ? lotView_.top : lotView_.ground + object->level - 1, lotView_.ground, lotView_.top);
     lotView_.setWallMode(cutscene.wholeHouse ? kWholeHouse : kCutaway);
     lotLife_->setSpeed(ts2::sim::Speed::Normal);
-    orbit_.turnKey = 0;
+    orbit_.letGoOfKeys();
     endCameraDrag();
     down_ = false;
     pieMenu_.close();

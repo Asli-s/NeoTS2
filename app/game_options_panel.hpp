@@ -60,6 +60,9 @@ public:
     LotView lotView() const;
     // A saved true or false setting, else globalProps.xml's, else `fallback`.
     bool flag(const std::string& key, bool fallback) const;
+    void setFlag(const std::string& key, bool on);
+    // Deep snow turns see-through round the pointer. On without a setting.
+    static constexpr const char* kXRayCursor = "showXRayCursor";
     // Not in the original game, so saved in neots2Props.xml.
     bool smoothCamera() const { return smoothCamera_; }
 
@@ -69,6 +72,7 @@ private:
         ts2::content::OptionControl control;
     };
     void showChoices();
+    void saveChoice(const std::string& key, const std::string& value, bool isBool);
     void showFreeWill();
     void addImposterGroup();
     void addSmoothCameraGroup();

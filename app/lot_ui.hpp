@@ -180,8 +180,10 @@ public:
     // Hides every panel but the pause frame while the free camera is on, and brings them back as
     // they were.
     void hideForFreeCamera(bool hide);
-    // The same for a script. The panels come back once neither hides them.
     void hideForScripts(bool hide);
+    // F10. The next lot starts with the panels shown.
+    void togglePanels();
+    bool panelsHidden() const { return hidden_; }
 
     // What a released button asks for.
     enum class Action { None, Neighborhood, ReturnToNeighborhood, Quit, Save, Pause, Resume, Normal, High, Ultra, LeftLiveMode, BackToLiveMode, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, RewardsOpened, RewardsClosed, NewDateWants, FulfilWant, FulfilDateWant, SelectSim, TrackSim, CentreOnNeighbor, CentreOnObject, CloseNotification, SellHeld, HandTool, DesignTool, EyedropperTool, SledgehammerTool, DayNight, TopDownView, CeilingView, Undo, Redo, FloorUp, FloorDown, WallMode, ToggleCeiling, Snapshot, StoryEditor, MainMenu, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser };
@@ -252,7 +254,7 @@ public:
 
     // The puck's modes. Each but Live shows its own panel in the live panel's place.
     enum class Mode { Live, Buy, Build, Options };
-    // F1, F2 or F3: what the puck's Live, Buy or Build button does when clicked.
+    // F1, F2, F3 or F5: what the puck's Live, Buy, Build or Options button does when clicked.
     Action modeKey(Mode mode);
     Mode mode() const { return mode_; }
     bool liveMode() const { return mode_ == Mode::Live; }
@@ -679,6 +681,7 @@ private:
     int shownPanel() const { return petShown_ ? petLive_ : live_; }
     // Shows or hides the live panel, the one for the selected Sim's kind.
     void showLivePanel(bool show);
+    void updateHidden();
     void hidePanels(bool hide);
     void showPetsBackground(bool pets);
     // Moves a panel so that its anchor (a hidden window captioned "<window id>:bl") sits on that
@@ -972,11 +975,9 @@ private:
     std::chrono::steady_clock::time_point pauseBlink_;
     // The inventory and rewards panel pauses the game while it is open. Unpausing closes it.
     bool rewardsPaused_ = false;
-    // Hidden for the free camera, and the mode in use then.
     bool hidden_ = false;
-    bool freeCameraHides_ = false, scriptsHide_ = false;
-    bool businessBeforeHide_ = false;  // whether the business panel showed before the free camera hid it
-    Mode modeBeforeHide_ = Mode::Live;
+    bool freeCameraHides_ = false, scriptsHide_ = false, playerHides_ = false;
+    bool businessBeforeHide_ = false;
     bool stripBeforeHide_ = false;
     bool hasMembers_ = false;  // the household is known and has anyone in it
     bool buildBuyAllowed_ = true;

@@ -13,6 +13,10 @@ constexpr std::uint32_t kQuit = 0x4BEB45BB;  // "Quit Game (with save / interact
 constexpr std::uint32_t kZoomIn = 0xCCA298C4, kZoomOut = 0x2CA298E9;
 constexpr std::uint32_t kStartRotateLeft = 0x0CA29915, kStartRotateRight = 0x4CA2991E;
 constexpr std::uint32_t kStopRotateLeft = 0x0CA29916, kStopRotateRight = 0x4CA2991F;
+// Held = and -, which zoom until the key comes up.
+constexpr std::uint32_t kStartZoomIn = 0x6D41F7AB, kStartZoomOut = 0xAD41F8D8;
+constexpr std::uint32_t kStopZoomIn = 0xED409660, kStopZoomOut = 0xED40965A;
+constexpr std::uint32_t kHidePanels = 0x6CB3EAEF;  // F10, only on a lot
 constexpr std::uint32_t kToggleCheatWindow = 0x6818C3C7;
 // The saved camera angles, with the parameter 0 to 5 for the keys 4 to 9. Restore eases there, Snap jumps.
 constexpr std::uint32_t kSaveCamera = 0xACA2982A, kRestoreCamera = 0xCCA29895, kSnapToCamera = 0x6DD2FA03;
@@ -24,6 +28,7 @@ constexpr std::uint32_t kTakeSnapshot = 0xCCBF5043;  // the Camera Snapshot butt
 constexpr std::uint32_t kHandTool = 0x2CEDE590, kEyedropperTool = 0x0CEDE592;
 
 // The neighborhood's table.
+constexpr std::uint32_t kHoodTab = 0x6D1ABE6F;  // parameter 1 families, 2 lots and houses, 3 options, 5 decorations
 constexpr std::uint32_t kHoodDayNight = 0x0FE3CF23;
 constexpr std::uint32_t kNeighborhoodStory = 0xAD0CFDA4;  // the puck's story button and F4
 

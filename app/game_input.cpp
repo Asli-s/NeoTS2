@@ -60,6 +60,7 @@ std::uint16_t virtualKey(const pf::Event& e) {
     case K::R: return 'R';
     case K::S: return 'S';
     case K::T: return 'T';
+    case K::U: return 'U';
     case K::W: return 'W';
     case K::X: return 'X';
     case K::Y: return 'Y';
@@ -105,6 +106,7 @@ std::uint16_t virtualKey(const pf::Event& e) {
     case K::F7: return 0x76;
     case K::F8: return 0x77;
     case K::F9: return 0x78;
+    case K::F10: return 0x79;
     case K::Up: return 0x26;
     case K::Down: return 0x28;
     case K::Left: return 0x25;
@@ -166,15 +168,14 @@ app::LotUi::Action Game::lotKey(const ts2::ui::Accelerators::Binding& binding) {
     case app::command::kSpeed:
         return binding.param == 0 ? Action::Normal : binding.param == 1 ? Action::High : binding.param == 2 ? Action::Ultra : Action::None;
     case app::command::kSetMode:
+        if (lotUi_.panelsHidden()) {
+            return Action::None;
+        }
         switch (binding.param) {
         case 0: return lotUi_.modeKey(app::LotUi::Mode::Live);
         case 1: return lotUi_.modeKey(app::LotUi::Mode::Buy);
         case 2: return lotUi_.modeKey(app::LotUi::Mode::Build);
-        case 4: {
-            const bool wasLive = lotUi_.liveMode();
-            lotUi_.showOptions(!lotUi_.optionsShown());
-            return wasLive ? Action::LeftLiveMode : lotUi_.liveMode() ? Action::BackToLiveMode : Action::None;
-        }
+        case 4: return lotUi_.modeKey(app::LotUi::Mode::Options);
         default: return Action::None;
         }
     case app::command::kQuit: return Action::Quit;
@@ -283,8 +284,9 @@ void Game::lotAction(app::LotUi::Action action) {
     case Action::BackToLiveMode:
         if (lotContent_) {
             // What is held or only planned must not count in the lot's value.
+            // Plans go first, as settling the hand sells for good what a planned demolish put aside.
+            stopPlans();
             settleHand();
-            stopFloorTool();
             lotLife_->simulation().enterLiveMode(*lotContent_);
         }
         lotLife_->setPaused(pausedBeforeOptions_);
@@ -541,6 +543,7 @@ void Game::toggleFreeCamera() {
             return;
         }
         endCameraDrag();
+        orbit_.letGoOfKeys();
         hoodOrbitBefore_ = orbit_;
         freeCam_.emplace(*hoodFreeRig_);
         freeCam_->enter(orbit_);
@@ -1940,6 +1943,9 @@ bool Game::hoodKey(const pf::Event& e, const std::optional<ts2::ui::Accelerators
         }
     } else if (press && (command == app::command::kEyedropperTool || command == app::command::kHandTool) && !dialogOpen()) {
         hoodUi_.decorationToolKey(command == app::command::kEyedropperTool);
+    } else if (press && command == app::command::kHoodTab && !dialogOpen()) {
+        hoodUi_.tabKey(binding->param);
+        drawMissingBinPictures();
     } else if (press && command == app::command::kQuit) {
         openQuitBox();
     } else if (press && command == app::command::kHoodDayNight) {
@@ -1958,6 +1964,16 @@ bool Game::hoodKey(const pf::Event& e, const std::optional<ts2::ui::Accelerators
     return true;
 }
 
+void Game::toggleXRayCursor() {
+    constexpr const char* kSetting = app::GameOptionsPanel::kXRayCursor;
+    const bool on = !lotUi_.gameOptions().flag(kSetting, true);
+    lotUi_.gameOptions().setFlag(kSetting, on);
+    hoodUi_.gameOptions().takeSettings(lotUi_.gameOptions());
+    if (!on) {
+        clearSnowByCursor(std::nullopt);
+    }
+}
+
 void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Binding& binding) {
     using Action = app::LotUi::Action;
     namespace cmd = app::command;
@@ -1968,10 +1984,18 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
             auto& panel = lotUi_.businessPanel();
             command == cmd::kBusinessTab ? panel.tabKey(static_cast<int>(binding.param)) : panel.toggleExpanded();
         }
+    } else if (command == cmd::kHidePanels) {
+        if (!e.repeat && tools && !chooserOpen()) {
+            lotUi_.togglePanels();
+        }
+    } else if (command == cmd::kXRayCursor) {
+        if (!e.repeat && tools && !chooserOpen()) {
+            toggleXRayCursor();
+        }
     } else if (const auto action = lotKey(binding); action != Action::None) {
-        // The game ignores the speed keys while the Phonebook or a message box is open.
+        // As in the game, only the speed keys are off then. The panel's speed buttons still work.
         const bool speedKey = action == Action::Pause || action == Action::Normal || action == Action::High || action == Action::Ultra;
-        if (!(speedKey && (phoneBook_.isOpen() || messageBox_.isOpen()))) {
+        if (!(speedKey && (phoneBook_.isOpen() || messageBox_.isOpen() || (lotLife_ && !playableSimHere())))) {
             const bool wasPaused = lotLife_ && lotLife_->paused();
             lotAction(action);
             playKeySound(action, wasPaused);
@@ -2059,6 +2083,7 @@ void Game::handleEvent(const pf::Event& e) {
         return;
     }
     if (createSim_) {
+        orbit_.letGoOfKeys();
         createSimEvent(e);
         return;
     }
@@ -2076,9 +2101,13 @@ void Game::handleEvent(const pf::Event& e) {
     }
     const auto binding = e.type == pf::Event::Type::KeyDown || e.type == pf::Event::Type::KeyUp ? keyBinding(e) : std::nullopt;
     const std::uint32_t command = binding ? binding->command : 0;
-    // The turn keys must stop wherever the key went.
     if (command == app::command::kStopRotateLeft || command == app::command::kStopRotateRight || command == app::command::kRotateObjectStop) {
         orbit_.turnKey = 0;
+    } else if (command == app::command::kStopZoomIn || command == app::command::kStopZoomOut) {
+        orbit_.zoomKey = 0;
+    }
+    if (e.type == pf::Event::Type::KeyDown && e.repeat) {
+        app::repeatScroll(orbit_, e);
     }
     if (e.type == pf::Event::Type::KeyDown && !e.repeat && command == app::command::kToggleCheatWindow && (inLot_ || inNeighborhood_) && !recolour_.window.isOpen()) {
         cheatConsole_.toggle(screen_, uiWidth_);

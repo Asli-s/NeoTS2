@@ -246,7 +246,7 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
             built.camera.pitchBlend = built.camera.pitchBlendGoal = 0.15f;
             built.camera.zoomTo(built.camera.distance);
             built.camera.distanceGoal = built.camera.distance;
-            built.camera.levelKeys = built.camera.lotKeys = true;
+            built.camera.levelKeys = true;
             if (const auto record = savedLotCamera(file, *built.camera.rig)) {
                 built.savedView = ts2::savedcamera::savedView(*record, *built.camera.rig);
                 for (std::size_t slot = 1; slot < ts2::savedcamera::kSlots; ++slot) {
@@ -793,6 +793,7 @@ void Game::leaveLot() {
     renderer_.setImpostersShown(true);
     orbit_ = hoodOrbit_;
     orbit_.dragSpeed = {0, 0};
+    orbit_.letGoOfKeys();
     screen_.setVisible(hoodUi_.root(), true);
     inNeighborhood_ = true;
     if (audio_ && options_.shot.empty()) {

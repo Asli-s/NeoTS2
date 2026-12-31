@@ -129,6 +129,56 @@ void mouseMovesCountOnce() {
     CHECK((orbit.turnMoved(100, 100, from) == Move{0, 0}));
 }
 
+void shiftWithAnArrowScrollsTwiceAsFast() {
+    using ts2::platform::Key;
+    for (const auto& key : app::kScrollKeys) {
+        const bool arrow = key.key == Key::Up || key.key == Key::Down || key.key == Key::Left || key.key == Key::Right;
+        CHECK(app::scrollSpeed(key, false, false, false) == 1);
+        CHECK(app::scrollSpeed(key, true, false, false) == (arrow ? 2.0f : 0.0f));
+        CHECK(app::scrollSpeed(key, false, true, false) == 0 && app::scrollSpeed(key, true, false, true) == 0);
+    }
+}
+
+void aHeldScrollKeysRepeatTakesShift() {
+    app::Orbit orbit;
+    ts2::platform::Event e;
+    e.type = ts2::platform::Event::Type::KeyDown;
+    e.key = e.scancode = ts2::platform::Key::Left;
+    e.repeat = e.shift = true;
+    app::repeatScroll(orbit, e);
+    CHECK(orbit.keyGoal[0] == 0);
+    for (std::size_t i = 0; i < app::kScrollKeys.size(); ++i) {
+        orbit.scrollKeysHeld[i] = app::kScrollKeys[i].key == e.scancode;
+    }
+    app::repeatScroll(orbit, e);
+    CHECK(orbit.keyGoal[0] == -2 && orbit.keyGoal[1] == 0);
+    e.ctrl = true;
+    app::repeatScroll(orbit, e);
+    CHECK(orbit.keyGoal[0] == -2);
+    e.ctrl = e.shift = false;
+    app::repeatScroll(orbit, e);
+    CHECK(orbit.keyGoal[0] == -1);
+}
+
+void aHeldZoomStaysWithinItsLimits() {
+    app::Orbit orbit;
+    orbit.minDistance = 5;
+    orbit.maxDistance = 200;
+    orbit.distanceGoal = 90;
+    orbit.puckZoomShare = 0.06f;
+    app::zoomByHeld(orbit, 1);
+    CHECK(std::abs(orbit.distanceGoal - 96) < 1e-3f && orbit.freeZoom);
+    orbit.distanceGoal = 90;
+    app::zoomByHeld(orbit, -1);
+    CHECK(std::abs(orbit.distanceGoal - 84) < 1e-3f);
+    orbit.distanceGoal = 199;
+    app::zoomByHeld(orbit, 1);
+    CHECK(orbit.distanceGoal == 200);
+    orbit.distanceGoal = 5.1f;
+    app::zoomByHeld(orbit, -1);
+    CHECK(orbit.distanceGoal == 5);
+}
+
 }
 
 std::vector<Test> edgeScrollTests() {
@@ -140,5 +190,8 @@ std::vector<Test> edgeScrollTests() {
         {"smooth camera turning moves at once and leaves nothing", smoothTurnMovesAtOnceAndLeavesNothing},
         {"smooth camera turning stops at a hill", smoothTurnStopsAtAHill},
         {"a drag's mouse moves count once", mouseMovesCountOnce},
+        {"Shift with an arrow scrolls twice as fast", shiftWithAnArrowScrollsTwiceAsFast},
+        {"a held scroll key's repeat takes Shift", aHeldScrollKeysRepeatTakesShift},
+        {"a held zoom stays within its limits", aHeldZoomStaysWithinItsLimits},
     };
 }

@@ -29,13 +29,13 @@ void delayMs(std::uint32_t milliseconds);
 // The keys the game uses. A key it doesn't use is Unknown.
 enum class Key : std::uint8_t {
     Unknown,
-    A, C, D, E, F, G, H, I, J, L, N, P, Q, R, S, T, V, W, X, Y, Z,
+    A, C, D, E, F, G, H, I, J, L, N, P, Q, R, S, T, U, V, W, X, Y, Z,
     Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9,
     Pad0, Pad1, Pad2, Pad3, PadPlus, PadMinus,
     Comma, Period, Minus, Equals, Grave, OpenBracket, CloseBracket, Backslash,
     Tab, Escape, Pause, Backspace, Insert, Delete, Return, Space,
     PageUp, PageDown, Home, End,
-    F1, F2, F3, F5, F6, F7, F8, F9,
+    F1, F2, F3, F5, F6, F7, F8, F9, F10,
     Up, Down, Left, Right,
     Shift,  // either Shift key, as the game reads them
 };

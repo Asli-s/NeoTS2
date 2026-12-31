@@ -167,6 +167,8 @@ public:
 
     enum class Bin { None, Families, Lots, Decorations };
     void showBin(Bin bin);
+    // The key tables' tab numbers: 1 families, 2 lots and houses, 3 options, 5 decorations.
+    void tabKey(std::int32_t tab);
 
     // Shows or hides the options menu the puck's options button opens.
     void showOptions(bool show);

@@ -1043,7 +1043,8 @@ void Game::updateHover(const std::vector<std::uint8_t>& shown, std::uint64_t now
         liveCursor_ = orders ? liveCursor(hit ? &lot_.instances[hit->instance] : nullptr, hovered_ != 0, hoveredSim_)
                              : app::Cursors::kLiveObjectUnavailable;
         cursors_.show(liveCursor_);
-        clearSnowByCursor(snow_.byCursor && hit && hit->object == 0 ? openGround(shown, ray) : std::nullopt);
+        const bool seeThrough = snow_.byCursor && lotUi_.gameOptions().flag(app::GameOptionsPanel::kXRayCursor, true);
+        clearSnowByCursor(seeThrough && hit && hit->object == 0 ? openGround(shown, ray) : std::nullopt);
         // A Sim's name shows at once and stays until the mouse leaves it.
         if (object != spotTipObject_) {
             spotTipObject_ = object;
@@ -1104,6 +1105,10 @@ void Game::pauseWithoutSims() {
         lotLife_->setPaused(true);
         playerPaused_ = true;
     }
+}
+
+bool Game::playableSimHere() {
+    return !lotLife_->selectableSims().empty() || ts2::sim::keepsPlayGoing(lotLife_->simulation().world());
 }
 
 std::optional<ts2::scene::objectfade::View> Game::objectFade() const {

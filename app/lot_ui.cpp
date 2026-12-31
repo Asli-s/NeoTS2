@@ -392,6 +392,8 @@ void LotUi::open() {
     // The last lot's household goes. This one's comes with its simulation, and until then Live
     // can't be used.
     hasMembers_ = false;
+    freeCameraHides_ = scriptsHide_ = playerHides_ = hidden_ = false;
+    skewer_.setHidden(false);
     skewer_.setHousehold({});
     queue_.show({});
     showOptions(false);
@@ -491,12 +493,21 @@ void LotUi::showHoodStrip(bool show) {
 
 void LotUi::hideForFreeCamera(bool hide) {
     freeCameraHides_ = hide;
-    hidePanels(freeCameraHides_ || scriptsHide_);
+    updateHidden();
 }
 
 void LotUi::hideForScripts(bool hide) {
     scriptsHide_ = hide;
-    hidePanels(freeCameraHides_ || scriptsHide_);
+    updateHidden();
+}
+
+void LotUi::togglePanels() {
+    playerHides_ = !playerHides_;
+    updateHidden();
+}
+
+void LotUi::updateHidden() {
+    hidePanels(freeCameraHides_ || scriptsHide_ || playerHides_);
 }
 
 void LotUi::hidePanels(bool hide) {
@@ -506,9 +517,10 @@ void LotUi::hidePanels(bool hide) {
     hidden_ = hide;
     skewer_.setHidden(hide);
     if (hide) {
-        modeBeforeHide_ = mode_;
         stripBeforeHide_ = hoodStrip_ >= 0 && screen_.visible(hoodStrip_);
         closeWallMenu();
+        buyPanel_.grid().closeDescription();
+        buildPanel_.grid().closeDescription();
         businessBeforeHide_ = businessPanel_.shown();
         businessPanel_.show(false);
         queue_.setVisible(false);
@@ -526,9 +538,9 @@ void LotUi::hidePanels(bool hide) {
         }
     }
     showLivePanel(true);
-    setMode(modeBeforeHide_);
+    setMode(mode_);
     businessPanel_.show(businessBeforeHide_);
-    if (stripBeforeHide_) {
+    if (stripBeforeHide_ && optionsShown()) {
         showHoodStrip(true);
     }
 }
@@ -589,8 +601,8 @@ LotUi::Action LotUi::modeKey(Mode mode) {
     if (designDialog_.isOpen() || collectionWindowOpen()) {
         return Action::None;
     }
-    const std::uint32_t id = mode == Mode::Live ? kLiveMode : mode == Mode::Buy ? kBuyMode : mode == Mode::Build ? kBuildMode : 0;
-    const int button = id == kLiveMode ? liveButton_ : id != 0 ? screen_.find(puck_, id) : -1;
+    const std::uint32_t id = mode == Mode::Live ? kLiveMode : mode == Mode::Buy ? kBuyMode : mode == Mode::Build ? kBuildMode : kOptions;
+    const int button = id == kLiveMode ? liveButton_ : screen_.find(puck_, id);
     if ((mode == Mode::Buy || mode == Mode::Build) && !buildBuyAllowed_) {
         return Action::None;
     }
@@ -622,23 +634,24 @@ void LotUi::allowSaving(bool save, bool hoodOptions) {
 void LotUi::setMode(Mode mode) {
     const bool live = mode == Mode::Live;
     mode_ = mode;
+    const bool shown = !hidden_;
     // The queue goes with the live panel.
-    queue_.setVisible(live);
+    queue_.setVisible(live && shown);
     if (options_ < 0) {
         return;
     }
-    screen_.setVisible(options_, mode == Mode::Options);
+    screen_.setVisible(options_, mode == Mode::Options && shown);
     if (mode != Mode::Options) {
         optionsMenu_.close();
     }
-    screen_.setVisible(buy_, mode == Mode::Buy);
+    screen_.setVisible(buy_, mode == Mode::Buy && shown);
     if (mode != Mode::Buy) {
         buyPanel_.grid().closeDescription();
     }
     if (mode != Mode::Build) {
         buildPanel_.grid().closeDescription();
     }
-    screen_.setVisible(build_, mode == Mode::Build);
+    screen_.setVisible(build_, mode == Mode::Build && shown);
     if (mode == Mode::Buy) {
         buyPanel_.open();
     } else if (mode == Mode::Build) {
@@ -647,7 +660,7 @@ void LotUi::setMode(Mode mode) {
     showHoodPanel(mode == Mode::Options && puck_ >= 0 && screen_.visible(puck_));
     // With nobody in the household, Live can't be used: its button is disabled and the live panel
     // stays hidden.
-    showLivePanel(live && hasMembers_);
+    showLivePanel(live && hasMembers_ && shown);
     skewer_.setLiveMode(live);
     screen_.setChecked(screen_.find(puck_, kOptions), mode == Mode::Options);
     screen_.setChecked(child(screen_, puck_, kBuyMode), mode == Mode::Buy);
@@ -924,9 +937,13 @@ LotUi::Action LotUi::clicked(int window) {
         }
     }
     if (id == kOptions && screen_.parent(window) == puck_) {
+        // As in the game, a second press stays there.
+        if (optionsShown()) {
+            return Action::None;
+        }
         const bool wasLive = liveMode();
-        showOptions(!optionsShown());
-        return wasLive ? Action::LeftLiveMode : liveMode() ? Action::BackToLiveMode : Action::None;
+        showOptions(true);
+        return wasLive ? Action::LeftLiveMode : Action::None;
     }
     // Buy and Build show their panels in the live panel's place.
     if ((id == kBuyMode || id == kBuildMode) && screen_.parent(window) == puck_) {

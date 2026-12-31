@@ -1411,6 +1411,7 @@ private:
     // These need the lot's Sims to be loaded.
     void updatePortraits(std::uint64_t now);
     void pauseWithoutSims();
+    bool playableSimHere();
     void runLotLife(std::uint64_t now);
     void updateInventoryHand();
     void updateCatalogPicks();
@@ -1859,6 +1860,7 @@ private:
     bool questionKey(const ts2::platform::Event& e);
     bool hoodKey(const ts2::platform::Event& e, const std::optional<ts2::ui::Accelerators::Binding>& binding);
     void lotKeyPressed(const ts2::platform::Event& e, const ts2::ui::Accelerators::Binding& binding);
+    void toggleXRayCursor();
     void mouseEvent(const ts2::platform::Event& e);
     void windowClicked(int window);
     void showSprites(double seconds, bool scene);
@@ -1925,6 +1927,7 @@ private:
     // Whether the neighborhood's scene was built with other water than chosen now.
     bool hoodWaterStale() const { return hoodSea_ != realisticSea_ || hoodPonds_ != realisticPonds_; }
     bool apartmentsToFree_ = false;
+    bool endingLotSaves_ = false;
     std::future<Built> hoodRefreshing_;    // the neighborhood's scene built again (see refreshNeighborhood)
     std::filesystem::path hoodRefreshPackage_;  // the package of the neighborhood being built again
     // A lot save or a lot placed from the lots bin wrote the neighborhood, so its family bin, lot

@@ -130,8 +130,8 @@ struct Orbit {
     // step it reaches zero stops the scroll.
     Vec3 keyOffset{0, 0, 0};
     bool keyScrolling = false;
-    // Which way the scroll keys ask for along each axis (-1, 0 or 1), and which of them were held at
-    // the last step: D, Right, A, Left, S, Down, W, Up.
+    // Which way the scroll keys ask for along each axis (-1, 0 or 1, twice that for an arrow pressed
+    // with Shift), and which of them were held at the last step, in the order of kScrollKeys.
     std::array<float, 2> keyGoal{0, 0};
     std::array<bool, 8> scrollKeysHeld{};
     // The window's pixels in one of the game's. The system shows the game, which doesn't know about
@@ -171,12 +171,10 @@ struct Orbit {
     // Set by the wheel, which leaves the zoom between the rig's levels. A step in then only clears
     // it, a step out clears it and steps, as in the game.
     bool freeZoom = false;
-    // The lot and neighborhood cameras' keys. Z steps one zoom level in a press, X one level out,
-    // and comma and period turn while held. Other cameras zoom while Z and X are held and don't turn by key.
+    // The lot and neighborhood cameras' keys. Z and the keypad's + step one zoom level in a press, X
+    // and the keypad's - one level out, and comma and period turn while held. Other cameras zoom
+    // while Z and X are held and don't turn by key.
     bool levelKeys = false;
-    // The lot camera's keypad + and - step zoom levels as Z and X do, and the main row's - does
-    // nothing. What they do over the neighborhood is not known yet.
-    bool lotKeys = false;
     // Which way comma and period ask to turn: -1 comma, 1 period, by what is printed on them. As in
     // the game, the last pressed wins and letting go of either stops the turn. Their offset eases toward the
     // keyboardrotation speed each way a key is held (0 when let go) and is sent each step as a
@@ -189,6 +187,8 @@ struct Orbit {
     // is 0.02 times the camera file's keyboardzoomscale: 0.04 on a lot, 0.06 over the neighborhood.
     int puckZoom = 0;
     float puckZoomShare = 0.04f;
+    // A held = (-1) or - (1), at the speed of the puck's buttons. Letting go of either key stops it.
+    int zoomKey = 0;
     // The controller's scroll stick (right and down positive, each -1 to 1) and its zoom (-1 in, 1
     // out), both added to the keys' and the puck's. 0 without a controller.
     std::array<float, 2> padScroll{0, 0};
@@ -247,6 +247,9 @@ struct Orbit {
             puckZoomShare = std::clamp(rig->param("keyboardzoomscale", puckZoomShare / 0.02f), 0.0f, 50.0f) * 0.02f;
         }
     }
+
+    // For where a key's release can't be seen.
+    void letGoOfKeys() { turnKey = zoomKey = 0; }
 
     void zoomTo(float d) {
         distance = std::clamp(d, minDistance, maxDistance);
@@ -435,6 +438,52 @@ inline float closestZoom(const Orbit& orbit) {
     return std::clamp(levels[level].distance, orbit.minDistance, orbit.maxDistance);
 }
 
+// `held` is -1 (in) to 1 (out), 1 being full speed.
+inline void zoomByHeld(Orbit& orbit, float held) {
+    const float z = orbit.distanceGoal;
+    orbit.distanceGoal = std::clamp(z + held * orbit.puckZoomShare * (z + 10), closestZoom(orbit), orbit.maxDistance);
+    orbit.freeZoom = true;
+}
+
+struct ScrollKey {
+    ts2::platform::Key key;
+    std::size_t axis;
+    float way;
+    bool arrow;
+};
+inline constexpr std::array<ScrollKey, 8> kScrollKeys{{{ts2::platform::Key::D, 0, 1, false},
+                                                       {ts2::platform::Key::Right, 0, 1, true},
+                                                       {ts2::platform::Key::A, 0, -1, false},
+                                                       {ts2::platform::Key::Left, 0, -1, true},
+                                                       {ts2::platform::Key::S, 1, 1, false},
+                                                       {ts2::platform::Key::Down, 1, 1, true},
+                                                       {ts2::platform::Key::W, 1, -1, false},
+                                                       {ts2::platform::Key::Up, 1, -1, true}}};
+
+// How fast a scroll key pressed with these modifiers scrolls: 1, or 2 for an arrow with Shift. 0 when
+// the game binds nothing to the two together.
+inline float scrollSpeed(const ScrollKey& key, bool shift, bool ctrl, bool alt) {
+    if (ctrl || alt) {
+        return 0;
+    }
+    return !shift ? 1.0f : key.arrow ? 2.0f : 0.0f;
+}
+
+inline void startScroll(Orbit& orbit, const ScrollKey& key, bool shift, bool ctrl, bool alt) {
+    if (const float speed = scrollSpeed(key, shift, ctrl, alt); speed != 0) {
+        orbit.keyGoal[key.axis] = key.way * speed;
+    }
+}
+
+// A held scroll key's repeat takes the speed for the modifiers held by then, as the game does.
+inline void repeatScroll(Orbit& orbit, const ts2::platform::Event& e) {
+    for (std::size_t i = 0; i < kScrollKeys.size(); ++i) {
+        if (kScrollKeys[i].key == e.scancode && orbit.scrollKeysHeld[i]) {
+            startScroll(orbit, kScrollKeys[i], e.shift, e.ctrl, e.alt);
+        }
+    }
+}
+
 // Turns, pans and zooms the camera for a mouse event: middle-drag turns, right-drag pans (a camera
 // with a goal scrolls by its drag speed instead), the wheel zooms. Returns whether the event was used.
 inline bool orbitEvent(Orbit& orbit, const ts2::platform::Event& e) {
@@ -479,24 +528,23 @@ inline void orbitGameStep(Orbit& orbit, float ms, int width, int height) {
     using ts2::platform::keyHeld;
     // As the game's keys: along each axis the last key pressed wins, and letting go of any key stops
     // that axis, even with the opposite key still held.
-    struct ScrollKey {
-        Key key;
-        std::size_t axis;
-        float way;
-    };
-    static constexpr std::array<ScrollKey, 8> kScrollKeys{{{Key::D, 0, 1}, {Key::Right, 0, 1}, {Key::A, 0, -1}, {Key::Left, 0, -1},
-                                                           {Key::S, 1, 1}, {Key::Down, 1, 1}, {Key::W, 1, -1}, {Key::Up, 1, -1}}};
+    const bool keysWork = orbit.keysOn && !orbit.keysTaken && !orbit.cameraHeld;
     for (std::size_t i = 0; i < kScrollKeys.size(); ++i) {
         const ScrollKey& k = kScrollKeys[i];
-        const bool held = orbit.keysOn && !orbit.keysTaken && !orbit.cameraHeld && keyHeld(k.key);
-        if (held != orbit.scrollKeysHeld[i]) {
-            orbit.scrollKeysHeld[i] = held;
-            orbit.keyGoal[k.axis] = held ? k.way : 0;
+        const bool held = keysWork && keyHeld(k.key);
+        if (held == orbit.scrollKeysHeld[i]) {
+            continue;
+        }
+        orbit.scrollKeysHeld[i] = held;
+        if (held) {
+            startScroll(orbit, k, keyHeld(Key::Shift), ts2::platform::ctrlHeld(), ts2::platform::altHeld());
+        } else {
+            orbit.keyGoal[k.axis] = 0;
         }
     }
-    const bool padOn = orbit.keysOn && !orbit.keysTaken && !orbit.cameraHeld;
     const auto scrollGoal = [&](std::size_t k) {
-        return padOn ? std::clamp(orbit.keyGoal[k] + orbit.padScroll[k], -1.0f, 1.0f) : orbit.keyGoal[k];
+        const float most = std::max(1.0f, std::abs(orbit.keyGoal[k]));
+        return keysWork ? std::clamp(orbit.keyGoal[k] + orbit.padScroll[k], -most, most) : orbit.keyGoal[k];
     };
     easeToward(orbit.keyOffset, {scrollGoal(0) * orbit.keySpeed, scrollGoal(1) * orbit.keySpeed, 0}, ms, orbit.keyPeriod, orbit.keyMinChange);
     if (orbit.keyOffset[0] != 0 || orbit.keyOffset[1] != 0) {
@@ -506,24 +554,15 @@ inline void orbitGameStep(Orbit& orbit, float ms, int width, int height) {
         orbit.dragSpeed = {0, 0};
         orbit.keyScrolling = false;
     }
-    const bool holdZ = !orbit.levelKeys, holdPad = !orbit.lotKeys;
-    const int zoom = !orbit.keysOn || orbit.keysTaken || orbit.cameraHeld
-                         ? 0
-                         : ((holdZ && keyHeld(Key::X)) || (holdPad && (keyHeld(Key::Minus) || keyHeld(Key::PadMinus)))) -
-                               (keyHeld(Key::Equals) || (holdZ && keyHeld(Key::Z)) || (holdPad && keyHeld(Key::PadPlus)));
-    if (zoom != 0) {
-        // What the main row's = does in the game, and the keypad's + and - over the neighborhood,
-        // are not known yet. These move the goal the eased zoom follows.
-        orbit.distanceGoal = std::clamp(orbit.distanceGoal * std::exp(static_cast<float>(zoom) * 1.5f * ms / 1000),
-                                        closestZoom(orbit), orbit.maxDistance);
+    int zoom = orbit.puckZoom;
+    if (keysWork) {
+        zoom += orbit.zoomKey + (orbit.levelKeys ? 0 : int{keyHeld(Key::X)} - int{keyHeld(Key::Z)});
     }
-    if (const float held = static_cast<float>(orbit.puckZoom) + (padOn ? orbit.padZoom : 0.0f); held != 0) {
-        const float z = orbit.distanceGoal;
-        orbit.distanceGoal = std::clamp(z + held * orbit.puckZoomShare * (z + 10), closestZoom(orbit), orbit.maxDistance);
-        orbit.freeZoom = true;
+    if (const float held = static_cast<float>(std::clamp(zoom, -1, 1)) + (keysWork ? orbit.padZoom : 0.0f); held != 0) {
+        zoomByHeld(orbit, held);
     }
     if (orbit.levelKeys) {
-        const int keys = orbit.keysOn && !orbit.keysTaken && !orbit.cameraHeld ? orbit.turnKey : 0;
+        const int keys = keysWork ? orbit.turnKey : 0;
         const int turn = std::clamp(keys + orbit.puckTurn, -1, 1);
         easeToward(orbit.turnKeyOffset, static_cast<float>(turn) * orbit.turnKeySpeed, ms, orbit.turnKeyPeriod, orbit.turnKeyMinChange);
         // The turn goes in whole pixels, the offset's fraction dropped.

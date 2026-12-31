@@ -123,6 +123,23 @@ std::filesystem::path utf8Path(const char* text) {
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text)));
 }
 
+void zoomByKeys(Orbit& orbit, const ts2::platform::Event& e) {
+    using ts2::platform::Key;
+    const bool down = e.type == ts2::platform::Event::Type::KeyDown;
+    if (!orbit.levelKeys || (!down && e.type != ts2::platform::Event::Type::KeyUp)) {
+        return;
+    }
+    if (e.key == Key::Equals || e.key == Key::Minus) {
+        orbit.zoomKey = !down ? 0 : e.key == Key::Equals ? -1 : 1;
+    } else if (down && (e.key == Key::Z || e.key == Key::PadPlus)) {
+        orbit.stepZoom(true);
+    } else if (down && (e.key == Key::X || e.key == Key::PadMinus)) {
+        orbit.stepZoom(false);
+    }
+}
+
+}
+
 // Takes the save folder's lock for the game. Returns why the game can't use the folder, for the
 // player, or nothing when it can.
 std::string takeSaveFolder(const std::filesystem::path& install, const std::filesystem::path& user,
@@ -848,6 +865,7 @@ int main(int argc, char** argv) {
                 ts2::platform::Event e;
                 while (ts2::platform::pollEvent(e)) {
                     using ts2::platform::Key;
+                    zoomByKeys(orbit, e);
                     if (e.type == ts2::platform::Event::Type::Quit || (e.type == ts2::platform::Event::Type::KeyDown && e.key == Key::Escape)) {
                         running = false;
                     } else if (e.type == ts2::platform::Event::Type::KeyDown) {

@@ -132,17 +132,21 @@ struct LotView {
         return id == app::command::kStartRotateLeft || id == app::command::kStartRotateRight;
     }
     static bool isTurnOrZoom(std::uint32_t id) {
-        return isTurn(id) || id == app::command::kZoomIn || id == app::command::kZoomOut;
+        return isTurn(id) || id == app::command::kZoomIn || id == app::command::kZoomOut || id == app::command::kStartZoomIn ||
+               id == app::command::kStartZoomOut;
     }
 
-    // Does a key command from the game's key tables, if it is one of the view's: the camera's turn
-    // ("," and "."), zoom steps (Z, X and keypad + and -), the next floor (Page Up and Down) and the
-    // next wall mode (Home and End). Sims 1 Style turns the other way. Returns whether it was one.
+    // Does a key command of the camera, the shown floor or the walls. False when it is none of them.
+    // Sims 1 Style turns the other way.
     bool command(const ts2::ui::Accelerators::Binding& binding, Orbit& orbit, bool sims1Turn) {
         switch (binding.command) {
         case app::command::kStartRotateLeft:
         case app::command::kStartRotateRight:
             orbit.turnKey = (binding.command == app::command::kStartRotateLeft ? -1 : 1) * (sims1Turn ? -1 : 1);
+            return true;
+        case app::command::kStartZoomIn:
+        case app::command::kStartZoomOut:
+            orbit.zoomKey = binding.command == app::command::kStartZoomIn ? -1 : 1;
             return true;
         case app::command::kZoomIn:
         case app::command::kZoomOut:

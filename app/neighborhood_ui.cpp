@@ -1701,6 +1701,24 @@ void NeighborhoodUi::showBin(Bin bin) {
     screen_.setChecked(screen_.find(puck_, kPuckDecorations), bin == Bin::Decorations);
 }
 
+void NeighborhoodUi::tabKey(std::int32_t tab) {
+    if (puck_ < 0 || !screen_.visible(puck_)) {
+        return;
+    }
+    std::uint32_t id = 0;
+    switch (tab) {
+    case 1: id = kPuckFamilies; break;
+    case 2: id = kPuckLots; break;
+    case 3: id = kPuckOptions; break;
+    case 5: id = kPuckDecorations; break;
+    default: return;
+    }
+    // A greyed button's key works too, as in the game. The Families button does what the Students one does.
+    if (const int button = screen_.find(puck_, id); button >= 0) {
+        (void)clicked(button);
+    }
+}
+
 NeighborhoodUi::CameraButton NeighborhoodUi::heldCameraButton() const {
     if (puck_ < 0) {
         return CameraButton::None;
