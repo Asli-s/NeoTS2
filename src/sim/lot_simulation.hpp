@@ -44,6 +44,10 @@
 
 namespace ts2::sim {
 
+content::ResourceIndex loadGameCode(const std::filesystem::path& install, const std::filesystem::path& neighborhood);
+// Null when the install has no Lua scripts. `code` must outlive them.
+std::shared_ptr<LuaRuntime> loadGameScripts(const std::filesystem::path& install, CodeSource& code);
+
 // The packages of the index whose object definitions the game keeps in its list of definitions:
 // the newest objects.package snapshot (the last one loaded), the stuff packs' and the catalog
 // bundles. Definitions only in older snapshots, and the neighborhood's characters, are not among

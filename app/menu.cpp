@@ -2017,6 +2017,9 @@ void Game::run() {
     if (collegeMaking_.valid()) {
         collegeMaking_.wait();
     }
+    if (building_.valid()) {
+        building_.wait();
+    }
     closeStoryEditor();
     restoreUnsavedNewLot();
     if (inNeighborhood_) {

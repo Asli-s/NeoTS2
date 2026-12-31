@@ -31,4 +31,8 @@ std::optional<std::int32_t> apartmentDeposit(const dbpf::PackageImage& hood, std
 // the package places neither.
 bool emptyHome(dbpf::PackageImage& hood, const MoveOut& out);
 
+// Ends the jobs at a business on the lot the household left. The business itself stays. `main` keeps the Sims
+// and `placing` places the lot, and they can be the same package. Returns how many Sims lost their job.
+int dismissEmployees(dbpf::PackageImage& main, const dbpf::PackageImage& placing, std::int32_t home);
+
 } // namespace ts2::sim

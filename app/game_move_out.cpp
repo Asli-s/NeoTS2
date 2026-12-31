@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <format>
+#include <optional>
 #include <utility>
 
 namespace app {
@@ -136,23 +137,26 @@ std::string Game::moveOut(const NeighborhoodUi::Resident& resident) {
                                     static_cast<std::int32_t>(std::clamp<std::int64_t>(resident.worth, 0, INT32_MAX)), static_cast<std::int32_t>(resident.building)};
         const auto mainFile = ts2::content::neighborhoodPackage(openFolder_);
         ts2::dbpf::PackageImage main = readPackage(mainFile);
-        if (std::string why = ts2::sim::moveHouseholdOut(main, out); !why.empty()) {
+        // The lot can stand in a sub-neighborhood, whose package places it.
+        std::optional<ts2::dbpf::PackageImage> sub;
+        if (openPackage_ != mainFile) {
+            sub = readPackage(openPackage_);
+        }
+        if (std::string why = ts2::sim::moveHouseholdOut(main, sub ? *sub : main, out); !why.empty()) {
             return why;
         }
-        ts2::content::SaveWriter writer(*options_.lock);
-        bool emptied = ts2::sim::emptyHome(main, out);
-        writer.add(mainFile, ts2::dbpf::writeImage(main), ts2::content::SaveTarget::Replace);
-        // The lot can stand in a sub-neighborhood, whose package places it.
-        if (!emptied && openPackage_ != mainFile) {
-            ts2::dbpf::PackageImage sub = readPackage(openPackage_);
-            emptied = ts2::sim::emptyHome(sub, out);
-            writer.add(openPackage_, ts2::dbpf::writeImage(sub), ts2::content::SaveTarget::Replace);
-        }
+        const bool emptied = ts2::sim::emptyHome(main, out) || (sub && ts2::sim::emptyHome(*sub, out));
         if (!emptied) {
             return "the neighborhood does not place its home";
         }
+        const int dismissed = ts2::sim::dismissEmployees(main, sub ? *sub : main, out.home);
+        ts2::content::SaveWriter writer(*options_.lock);
+        writer.add(mainFile, ts2::dbpf::writeImage(main), ts2::content::SaveTarget::Replace);
+        if (sub) {
+            writer.add(openPackage_, ts2::dbpf::writeImage(*sub), ts2::content::SaveTarget::Replace);
+        }
         writer.commit();
-        ts2::diag::info(std::format("household {} moved out of lot {}", resident.family, resident.home));
+        ts2::diag::info(std::format("household {} moved out of lot {}, {} Sims lost their job there", resident.family, resident.home, dismissed));
         return {};
     } catch (const std::exception& ex) {
         return ex.what();

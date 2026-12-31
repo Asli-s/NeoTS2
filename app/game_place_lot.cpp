@@ -219,7 +219,7 @@ void Game::placeLotMouse(const ts2::platform::Event& e, float x, float y, const 
         return;
     }
     const bool free = !neighborhoodCovered() && !dialogOpen() && !placeLotDialog_.isOpen() && !hoodRefreshing_.valid() && !hoodSceneInUse() &&
-                      !loading(lotSimBuilding_) && !tool.saved.valid() && !moveLot_.saved.valid() && !moveLot_.writing.valid();
+                      !loading(lotSimBuilding_) && !lotSaveRunning();
     const auto ground = [&]() -> std::optional<std::array<float, 3>> {
         if (!hood_.scene.terrain) {
             return std::nullopt;
@@ -581,6 +581,24 @@ void Game::savePlacedLot(const std::string& name, std::uint8_t type) {
     // after a house is not known yet.
     hoodUi_.setTool(app::NeighborhoodUi::Tool::None);
     showHoodInstances();
+}
+
+void Game::endLotSaves() {
+    endingLotSaves_ = true;
+    if (moveLot_.saved.valid()) {
+        moveLot_.saved.wait();
+        finishLotPlacing();
+    }
+    if (moveLot_.writing.valid()) {
+        moveLot_.writing.wait();
+        finishLotPlacing();
+    }
+    if (placeLot_.saved.valid()) {
+        placeLot_.saved.wait();
+        finishNewLot();
+    }
+    endingLotSaves_ = false;
+    hoodSavedInLot_ = false;
 }
 
 void Game::finishNewLot() {

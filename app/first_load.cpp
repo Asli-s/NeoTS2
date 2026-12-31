@@ -23,6 +23,7 @@
 #include "sim/character_file.hpp"
 #include "sim/empty_apartments.hpp"
 #include "sim/hood_first_load.hpp"
+#include "sim/hood_objects.hpp"
 #include "sim/lot_bulldoze.hpp"
 #include "sim/sim_random.hpp"
 #include "sim/world.hpp"
@@ -289,6 +290,43 @@ std::uint32_t setUpFirstLoad(const fs::path& install, const fs::path& user, cons
     } catch (const std::exception& ex) {
         ts2::diag::error(std::string("the neighborhood's packs' sub-neighborhoods could not be made: ") + ex.what());
         return 0;
+    }
+}
+
+void runHoodObjects(const fs::path& install, const fs::path& hoodPackage, const ts2::paths::SaveFolderLock* lock,
+                    std::optional<std::uint32_t> seed) {
+    if (lock == nullptr) {
+        return;
+    }
+    // What a run left undone, such as for a Sim whose own file is gone. Tried again only when something new waits.
+    static std::map<fs::path, ts2::sim::HoodObjectsDue> leftUndone;
+    try {
+        const fs::path mainPackage = ts2::content::neighborhoodPackage(hoodPackage.parent_path());
+        ts2::sim::HoodObjectsDue due;
+        {
+            ts2::dbpf::Package main{mainPackage};
+            due = ts2::sim::hoodObjectsDue(main);
+        }
+        if (!due.any() || due.within(leftUndone[mainPackage])) {
+            return;
+        }
+        ts2::diag::Timer timer("neighborhood: run its global objects");
+        ts2::sim::HoodObjectsRun run;
+        const auto changed = ts2::sim::openHoodObjects(install, hoodPackage, seed ? *seed : std::random_device{}(), run);
+        for (const std::string& problem : run.problems) {
+            ts2::diag::warnOnce("a neighborhood object stopped: " + problem);
+        }
+        if (!changed) {
+            leftUndone[mainPackage] = std::move(due);
+            return;
+        }
+        ts2::content::SaveWriter writer(*lock);
+        writer.add(mainPackage, ts2::dbpf::writeImage(*changed), ts2::content::SaveTarget::Replace);
+        writer.commit();
+        ts2::diag::info(std::format("neighborhood: {} Sims got a favorite hobby, {} got talent badges and the best friends lists of {} were gone through",
+                                    run.favoriteHobbies, run.badges, run.bestFriends));
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::string("the neighborhood's global objects could not run: ") + ex.what());
     }
 }
 

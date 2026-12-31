@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -44,6 +45,11 @@ std::uint32_t setUpFirstLoad(const std::filesystem::path& install, const std::fi
 // the neighborhood's own album (its number) and each of its families' (FAMI's album number). A file
 // the neighborhood folder already has stays where it is. Without the save folder's lock nothing moves.
 void moveStoryAlbums(const std::filesystem::path& user, const std::filesystem::path& hoodPackage, const ts2::paths::SaveFolderLock* lock);
+
+// Gives the neighborhood's Sims missing favorite hobbies, badges and best friends forever, and saves them.
+// The original keeps these changes until its next neighborhood save.
+void runHoodObjects(const std::filesystem::path& install, const std::filesystem::path& hoodPackage, const ts2::paths::SaveFolderLock* lock,
+                    std::optional<std::uint32_t> seed);
 
 // Frees the apartments nobody lives in and removes their files, as the game does each time a neighborhood
 // opens. False when none went. Without the lock none goes.

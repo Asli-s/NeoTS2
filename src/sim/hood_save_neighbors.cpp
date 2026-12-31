@@ -291,9 +291,6 @@ int saveGroups(dbpf::PackageImage& hood, const World& world) {
     return written ? static_cast<int>(lines.size()) : 0;
 }
 
-namespace {
-
-// Puts `inventory` in at `id`, keeping the list in ascending id order.
 void putInventory(std::vector<std::pair<std::int16_t, ngbh::Inventory>>& list, std::int16_t id, const Inventory& inventory) {
     auto at = std::lower_bound(list.begin(), list.end(), id, [](const auto& entry, std::int16_t key) { return entry.first < key; });
     if (at == list.end() || at->first != id) {
@@ -302,6 +299,8 @@ void putInventory(std::vector<std::pair<std::int16_t, ngbh::Inventory>>& list, s
     at->second.counted = toSavedTokens(inventory.counted);
     at->second.singular = toSavedTokens(inventory.singular);
 }
+
+namespace {
 
 bool belongsIn(HoodPart part, bool playedLot, std::int16_t home, std::int16_t place) {
     if (part == HoodPart::Place) {

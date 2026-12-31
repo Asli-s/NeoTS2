@@ -457,6 +457,7 @@ add_library(ts2sim
     src/sim/template_records.cpp
     src/sim/template_lots.cpp
     src/sim/hood_first_load.cpp
+    src/sim/hood_objects.cpp
     src/sim/template_wardrobes.cpp
     src/sim/template_sims.cpp
     src/sim/game_wide_save.cpp
@@ -833,7 +834,7 @@ else()
     add_executable(ts2index tools/ts2index/main.cpp)
     target_link_libraries(ts2index PRIVATE ts2content project_warnings)
 
-    add_executable(simrun tools/simrun/main.cpp tools/simrun/lot_household_check.cpp tools/simrun/made_household_check.cpp tools/simrun/pet_shape_check.cpp tools/simrun/save_fields.cpp app/route_sources.cpp)
+    add_executable(simrun tools/simrun/main.cpp tools/simrun/lot_household_check.cpp tools/simrun/made_household_check.cpp tools/simrun/hood_objects_check.cpp tools/simrun/pet_shape_check.cpp tools/simrun/save_fields.cpp app/route_sources.cpp)
     target_link_libraries(simrun PRIVATE ts2sim ts2scene project_warnings)
 
     enable_testing()
@@ -842,7 +843,7 @@ else()
         tests/vm_scripts_tests.cpp tests/simulation_tests.cpp tests/route_planning_tests.cpp tests/vm_walking_tests.cpp
         tests/vm_set_to_next_tests.cpp tests/vm_animation_tests.cpp tests/formats_tests.cpp
         tests/models_and_images_tests.cpp tests/scene_tests.cpp tests/assets_tests.cpp tests/lighting_tests.cpp tests/render_plan_tests.cpp tests/content_tests.cpp
-        tests/ui_and_diag_tests.cpp tests/paths_tests.cpp tests/placement_tests.cpp tests/fuzz_regressions_tests.cpp tests/audio_tests.cpp tests/movie_tests.cpp tests/new_neighborhood_tests.cpp tests/gift_codes_tests.cpp tests/mesh_parts_tests.cpp tests/part_colour_tests.cpp tests/recolour_package_tests.cpp tests/colour_wheel_tests.cpp tests/edge_scroll_tests.cpp tests/window_size_tests.cpp tests/move_in_rules_tests.cpp tests/send_to_college_tests.cpp tests/move_out_tests.cpp tests/effect_weather_tests.cpp tests/effect_motion_tests.cpp tests/gamepad_tests.cpp src/platform/gamepad.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/font_metrics.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp src/ui/accelerators.cpp app/colour_wheel.cpp app/object_materials.cpp app/placement_errors.cpp app/pad_controls.cpp)
+        tests/ui_and_diag_tests.cpp tests/paths_tests.cpp tests/placement_tests.cpp tests/fuzz_regressions_tests.cpp tests/audio_tests.cpp tests/movie_tests.cpp tests/new_neighborhood_tests.cpp tests/gift_codes_tests.cpp tests/mesh_parts_tests.cpp tests/part_colour_tests.cpp tests/recolour_package_tests.cpp tests/colour_wheel_tests.cpp tests/edge_scroll_tests.cpp tests/window_size_tests.cpp tests/move_in_rules_tests.cpp tests/send_to_college_tests.cpp tests/move_out_tests.cpp tests/hood_objects_tests.cpp tests/delete_place_tests.cpp tests/effect_weather_tests.cpp tests/neighborhood_weather_tests.cpp tests/effect_motion_tests.cpp tests/gamepad_tests.cpp tests/wall_tool_tests.cpp src/platform/gamepad.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/font_metrics.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp src/ui/accelerators.cpp app/colour_wheel.cpp app/object_materials.cpp app/placement_errors.cpp app/pad_controls.cpp app/wall_tool.cpp)
     target_link_libraries(vm_tests PRIVATE ts2renderplan ts2sim ts2scene ts2paths ts2settings lua50 project_warnings)
     # Every fuzz target's entry point under its own name, so the tests replay the inputs kept in
     # fuzz/regressions/<target> through the same code the fuzzer ran.

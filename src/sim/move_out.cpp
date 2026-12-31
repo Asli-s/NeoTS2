@@ -1,14 +1,18 @@
 #include "sim/move_out.hpp"
 
+#include "diag/log.hpp"
+#include "formats/business.hpp"
 #include "formats/fami.hpp"
 #include "formats/lot_description.hpp"
 #include "formats/ngbh.hpp"
 #include "formats/qfs.hpp"
+#include "formats/sdsc.hpp"
 #include "sim/move_in_rules.hpp"
 #include "sim/send_to_college.hpp"
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -59,6 +63,29 @@ bool leaveGreekHouse(ngbh::Record& record, std::int32_t home) {
                }) > 0;
     }
     return any;
+}
+
+std::optional<business::Business> businessOf(const dbpf::PackageImage& placing, std::int32_t home) {
+    const auto saved = std::ranges::find_if(placing.resources, [home](const auto& r) {
+        return r.key.type == business::kType && r.key.instance == static_cast<std::uint32_t>(home);
+    });
+    return saved != placing.resources.end() ? std::optional(business::parse(bodyOf(*saved))) : std::nullopt;
+}
+
+// False for a Sim who works elsewhere.
+bool endJobAt(dbpf::StoredResource& description, std::int32_t home) {
+    constexpr std::size_t kWorkplace = 0xC3;
+    // Workplace, pay, employee flags, assignment and job level.
+    static constexpr std::array<std::size_t, 5> kJob{kWorkplace, 0xC4, 0xC5, 0xC6, 0x39};
+    std::optional<sdsc::Record> sim = sdsc::readUpgradedRecord(bodyOf(description));
+    if (!sim || sim->personData[kWorkplace] != home) {
+        return false;
+    }
+    for (const std::size_t value : kJob) {
+        sim->personData[value] = 0;
+    }
+    description = dbpf::storeResource(description.key, sdsc::writeRecord(*sim));
+    return true;
 }
 
 } // namespace
@@ -152,6 +179,28 @@ bool emptyHome(dbpf::PackageImage& hood, const MoveOut& out) {
         });
     }
     return marked || building;
+}
+
+int dismissEmployees(dbpf::PackageImage& main, const dbpf::PackageImage& placing, std::int32_t home) {
+    std::optional<business::Business> business;
+    try {
+        business = businessOf(placing, home);
+    } catch (const std::exception& ex) {
+        diag::warning(std::format("the business on lot {} could not be read, so its employees keep their jobs: {}", home, ex.what()));
+    }
+    if (!business) {
+        return 0;
+    }
+    int dismissed = 0;
+    for (const auto& [id, employee] : business->employees) {
+        dbpf::StoredResource* description = find(main, sdsc::kType, static_cast<std::uint16_t>(id));
+        try {
+            dismissed += description != nullptr && endJobAt(*description, home) ? 1 : 0;
+        } catch (const std::exception& ex) {
+            diag::warning(std::format("Sim {} could not be read and keeps the job on lot {}: {}", id, home, ex.what()));
+        }
+    }
+    return dismissed;
 }
 
 } // namespace ts2::sim

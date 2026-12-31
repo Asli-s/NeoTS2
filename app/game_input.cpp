@@ -2195,7 +2195,7 @@ void Game::mouseEvent(const pf::Event& e) {
         const auto [ux, uy] = toUi(x, y);
         if (inNeighborhood_ && !neighborhoodCovered() && !hoodMessage_.isOpen() && !sendToCollege_.isOpen() && !welcome_.isOpen() && !storyAlbum_.isOpen() && !bulldozeAsk_.isOpen() &&
             !moveInAsk_.isOpen() && !moveOutAsk_.isOpen() && !visitedLotAsk_.isOpen() && !movingOutPopup_.isOpen() && !moveHouseAsk_.isOpen() && !movingHousePopup_.isOpen() && !apartmentChoice_.isOpen() && !bulldozingPopup_.isOpen() && !combiningPopup_.isOpen() && !colleges_.isOpen() && !collegeMaking_.valid() &&
-            !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() && std::abs(x - downX_) < 4 && std::abs(y - downY_) < 4 &&
+            !lotSaveRunning() && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() && std::abs(x - downX_) < 4 && std::abs(y - downY_) < 4 &&
             !screen_.over(ux, uy)) {
             if (hoodUi_.tool() == app::NeighborhoodUi::Tool::MoveFamily) {
                 moveFamilyClicked(lotAt(orbit_.camera(), width_, height_, x, y, hood_.stats.lotFootprints));
@@ -2425,10 +2425,10 @@ void Game::windowClicked(int window) {
             openStoryAlbum();
         } else if (action == app::NeighborhoodUi::Action::Snapshot) {
             takeAlbumSnapshot();
-        } else if (action == app::NeighborhoodUi::Action::CreateFamily && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() &&
+        } else if (action == app::NeighborhoodUi::Action::CreateFamily && !lotSaveRunning() && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() &&
                    !collegeMaking_.valid()) {
             enterCreateSim();
-        } else if (action == app::NeighborhoodUi::Action::EnterLot && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() &&
+        } else if (action == app::NeighborhoodUi::Action::EnterLot && !lotSaveRunning() && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() &&
                    !collegeMaking_.valid()) {
             enterFromCard();
         } else if (action == app::NeighborhoodUi::Action::SendToCollege && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() &&

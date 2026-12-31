@@ -1,6 +1,7 @@
 #pragma once
 
 #include "formats/dbpf_writer.hpp"
+#include "formats/ngbh.hpp"
 #include "formats/propset.hpp"
 #include "sim/genetics.hpp"
 
@@ -13,6 +14,7 @@
 namespace ts2::sim {
 
 class World;
+struct Inventory;
 enum class HoodPart;
 
 namespace hoodsave {
@@ -52,6 +54,9 @@ bool saveNeighborCounter(dbpf::StoredResource& resource, const World& world);
 // Writes the group names that changed (string table 0x1F4) and the number the next group gets
 // (0x0FDFB4F5), each made when the package has none. Returns how many names were written.
 int saveGroups(dbpf::PackageImage& hood, const World& world);
+
+// Keeps the list in ascending id order.
+void putInventory(std::vector<std::pair<std::int16_t, ngbh::Inventory>>& list, std::int16_t id, const Inventory& inventory);
 
 // Rewrites the neighborhood record (NGBH) with every inventory scripts used since it loaded, as the
 // world holds it now (a birth takes the pregnancy token away). Each keyed list stays in ascending id

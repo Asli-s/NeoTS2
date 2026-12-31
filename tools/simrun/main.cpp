@@ -1,4 +1,5 @@
 #include "../../app/route_sources.hpp"
+#include "hood_objects_check.hpp"
 #include "lot_household_check.hpp"
 #include "made_household_check.hpp"
 #include "pet_shape_check.hpp"
@@ -6758,8 +6759,17 @@ int main(int argc, char** argv) {
                      "  simrun <install-folder | file.package> --ttab <group> <instance>\n"
                      "  simrun <install-folder> --find-test <check tree>\n"
                      "  simrun <install-folder> --find-line <text>\n"
-                     "  simrun <file.package> --datatables-check\n");
+                     "  simrun <file.package> --datatables-check\n"
+                     "  simrun <install-folder> --hood-objects <neighborhood package> [new package]\n");
         return 1;
+    }
+    if (std::string_view(argv[2]) == "--hood-objects" && argc >= 4) {
+        try {
+            return checkHoodObjects(argv[1], argv[3], argc >= 5 ? argv[4] : nullptr);
+        } catch (const std::exception& ex) {
+            std::fprintf(stderr, "%s\n", ex.what());
+            return 1;
+        }
     }
     if (std::string_view(argv[2]) == "--datatables-check") {
         try {

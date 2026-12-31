@@ -92,8 +92,9 @@ constexpr std::size_t kMaxStepsPerRun = 100000;
 constexpr std::size_t kMaxLoggedStops = 32;
 constexpr std::size_t kMaxLoggedStarts = 5000;  // a long play session's worth. The log file has its own cap too
 
-// The install's object packages, the save folder's Downloads and the neighborhood's character files.
-content::ResourceIndex loadCode(const std::filesystem::path& install, const std::filesystem::path& neighborhood) {
+} // namespace
+
+content::ResourceIndex loadGameCode(const std::filesystem::path& install, const std::filesystem::path& neighborhood) {
     content::ResourceIndex index;
     const auto products = content::findProducts(install);
     // First, so that the few resources they share with the object packages stay those packages'.
@@ -108,6 +109,8 @@ content::ResourceIndex loadCode(const std::filesystem::path& install, const std:
     content::addCharacters(index, neighborhood);
     return index;
 }
+
+namespace {
 
 // The want definitions and want trees of the player's mods. The game reads both like any other
 // resource, so a mod can replace one or add its own.
@@ -162,7 +165,9 @@ void dropForeignArchives(World& world, CodeSource& code, const std::map<std::int
     });
 }
 
-std::shared_ptr<LuaRuntime> loadScripts(const std::filesystem::path& install, CodeSource& code) {
+} // namespace
+
+std::shared_ptr<LuaRuntime> loadGameScripts(const std::filesystem::path& install, CodeSource& code) {
     const auto package = content::objectScriptsPackage(install);
     if (!package) {
         return nullptr;
@@ -173,6 +178,8 @@ std::shared_ptr<LuaRuntime> loadScripts(const std::filesystem::path& install, Co
     runtime->load(loaded.modules, loaded.scripts, &code);
     return runtime;
 }
+
+namespace {
 
 // What a door's Portal check tree is given when the route planner asks about crossing it from `from`
 // to `to`: the rooms at the two ends, their levels, parts and routing slots, and 0 (planning, where a
@@ -321,7 +328,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
                              std::function<void(const StepInfo&)> onLoadStep, std::optional<std::uint32_t> seed,
                              std::optional<std::int16_t> lastNeighborhood,
                              const std::function<void(LotSimulation&)>& beforeLoad, const std::filesystem::path& neighborhoodPackage)
-    : index_(loadCode(install, neighborhoodPackage.empty() ? content::neighborhoodOfLot(lot) : neighborhoodPackage.parent_path())), code_(index_), vm_(code_, {.maxSteps = kMaxStepsPerRun}, &world_),
+    : index_(loadGameCode(install, neighborhoodPackage.empty() ? content::neighborhoodOfLot(lot) : neighborhoodPackage.parent_path())), code_(index_), vm_(code_, {.maxSteps = kMaxStepsPerRun}, &world_),
       installedPacks_(content::installedPacksMask(content::findProducts(install))), motiveUpdate_(code_, installedPacks_) {
     lotFile_ = lot;
     world_.setLoadingLot(true);
@@ -716,16 +723,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         }
         return picture.material.empty() || picture.texture.empty() ? std::nullopt : std::optional(std::move(picture));
     });
-    world_.setScripts(loadScripts(install, code_));
-    world_.setWitchLotNames([install, names = std::optional<std::array<std::string, 2>>{}]() mutable {
-        if (names) {
-            return *names;
-        }
-        constexpr std::uint32_t kNeighborhoodText = 0x7F3A262A, kFortress = 0x00DF0010, kPalace = 0x00DF0011;  // leakcheck: ok
-        content::UiData texts(install);
-        names = {texts.text(kNeighborhoodText, kFortress), texts.text(kNeighborhoodText, kPalace)};
-        return *names;
-    });
+    world_.setScripts(loadGameScripts(install, code_));
     std::unordered_set<std::int16_t> fromSave;
     world_.nextAfter(0, [&](const SimObject& o) {
         fromSave.insert(o.id);

@@ -81,6 +81,7 @@ void Game::openNeighborhood(std::optional<CollegePick> college) {
     leaveTileNames();
     // Saved here for now, as when the game writes them is not known yet.
     if (inNeighborhood_) {
+        endLotSaves();
         saveDecorations();
     }
     const auto folder = hoods_[chosen_].folder;
@@ -155,6 +156,7 @@ void Game::openCollege(const std::filesystem::path& package, const std::string& 
         return;
     }
     colleges_.close(screen_);
+    endLotSaves();
     saveDecorations();
     openName_ = name;
     if (package != openPackage_) {
@@ -182,6 +184,10 @@ app::FirstLoadTexts Game::firstLoadTexts() {
 
 std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::path& hoodPackage, bool entering) {
     apartmentsToFree_ &= !entering;
+    if (entering) {
+        // Entering can write the main neighborhood.
+        waitForHoodCamera();
+    }
     const std::filesystem::path folder = hoodPackage.parent_path();
     const ts2::scene::ImposterFolders imposters{hoodHighImposters() ? imposterCache(folder, liveHoodPonds(realisticSea_, realisticPonds_)) : std::filesystem::path{},
                                                redrawnImposters(folder)};
@@ -200,6 +206,7 @@ std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::pat
         b.welcomePack = app::setUpFirstLoad(install, user, folder, lock, *assets.get(), firstLoadTexts, seed.value_or(0));
         app::moveStoryAlbums(user, hoodPackage, lock);
         if (entering) {
+            app::runHoodObjects(install, hoodPackage, lock, seed);
             app::clearEmptyApartments(hoodPackage, lock);
         }
         // Read apart, so missing family pictures are built at the same time.
@@ -1128,7 +1135,7 @@ void Game::freeEmptyApartments() {
 }
 
 void Game::refreshNeighborhood() {
-    if (building_.valid() || hoodRefreshing_.valid() || !inNeighborhood_) {
+    if (building_.valid() || hoodRefreshing_.valid() || !inNeighborhood_ || endingLotSaves_) {
         return;
     }
     // Saved first, or deleted decorations would come back from the package.

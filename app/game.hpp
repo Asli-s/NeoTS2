@@ -952,6 +952,10 @@ private:
     void savePlacedLot(const std::string& name, std::uint8_t type);
     // Checks the save of a placed new lot and shows the neighborhood with it.
     void finishNewLot();
+    // Ends the saves of moved and placed lots, which write the neighborhood they read before.
+    void endLotSaves();
+    // No lot may be entered meanwhile, as the save would end over what was played.
+    bool lotSaveRunning() const { return moveLot_.saved.valid() || moveLot_.writing.valid() || placeLot_.saved.valid(); }
     // A lot never entered gets built from its lot template as the game builds it on first entry, into
     // its own file so that it loads as any other lot. Leaving it unsaved puts the file back as it was.
     // False when such a lot couldn't be built, which has no ground to show.

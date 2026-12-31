@@ -540,6 +540,8 @@ std::vector<Test> windowSizeTests();
 std::vector<Test> moveInRulesTests();
 std::vector<Test> sendToCollegeTests();
 std::vector<Test> moveOutTests();
+std::vector<Test> hoodObjectsTests();
+std::vector<Test> deletePlaceTests();
 std::vector<Test> effectMotionTests();
 std::vector<Test> effectWeatherTests();
 std::vector<Test> neighborhoodWeatherTests();
