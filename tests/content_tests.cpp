@@ -1562,20 +1562,22 @@ void downloadedScriptsAddItems() {
     write(mods / "a/fire.txt", "fireplace 3\nmantle \"taken\"\nfireplace 9\nmantle \"mine\"\n");
     write(mods / "a/both.txt", "catalogTextResource \"mine\" 5\nfence 201\nrailModel \"rail\"\nfenceArch 202\narchCenterModel \"arch\"\n");
     write(mods / "a/later.txt", "fireplace 9\nfireplace 10\nmantle \"other\"\nfence 0x20\nrailModel \"rail\"\nfence 203\n");
-    write(mods / "a/taken.txt", "fence 1\nrailModel \"rail\"\nfenceArch 201\narchCenterModel \"arch\"\n");
+    write(mods / "a/taken.txt", "fence 1\nrailModel \"rail\"\nfence 90\nrailModel \"rail\"\nfenceArch 201\narchCenterModel \"arch\"\n");
+    write(mods / "a/walls.txt", "wall 90\ndefaultPattern \"mine\"\nmayCutAway false\nwall 1\nwallThickness none\nwall 4000000000\nwallThickness none\n");
     write(mods / "a/spaced.txt", "create Eight (spaced_light)\nset strength 9\n");
-    write(mods / "a/readme.txt", "Fence by me.\nfence 5 is new\nfireplace\nmantle included\nCreate a folder (if needed)\n");
+    write(mods / "a/readme.txt", "Fence by me.\nfence 5 is new\nwall 6 is new\nfireplace\nmantle included\nCreate a folder (if needed)\n");
     write(mods / "lamp.nlo", "if (missing)\nlightAttribOverride mine_light intensity 2\n");
     write(mods / "lamp2.txt", "lightAttribOverride other_light intensity 2\nlightAttribOverride game_light intensity 7\nset strength 9\n");
     write(mods / "world.txt", "lightingState day\nend\nset strength 9\n");
     write(root / "user/Config/fence.txt", "fence 300\nrailModel \"rail\"\n");
     ts2::content::loadDownloads(root / "user", {});
-    CHECK(ts2::content::downloadTexts().size() == 10);
+    CHECK(ts2::content::downloadTexts().size() == 11);
 
     const auto products = ts2::content::findProducts(root / "install");
     const auto scripts = ts2::content::loadBuildScripts(products);
     CHECK(scripts.staircases.size() == 1 && scripts.staircases.at(700).landing == 0xAC400DE1 && scripts.staircases.at(700).textTable == 139);
     CHECK(scripts.fireplaces.size() == 3 && scripts.fireplaces.at(3).mantle == "game" && scripts.fireplaces.at(9).mantle == "mine");
+    CHECK(scripts.wallStyles.size() == 2 && scripts.wallStyles.at(1).thick && scripts.wallStyles.at(90).texts.table == 129 && !scripts.wallStyles.at(90).cutAway);
     CHECK(scripts.fences.size() == 1 && scripts.fences[0].id == 201 && scripts.fences[0].texts.table == 5);
     CHECK(scripts.arches.size() == 1 && scripts.arches[0].id == 202 && scripts.arches[0].center == "arch");
     const auto lighting = ts2::content::readLighting(products);

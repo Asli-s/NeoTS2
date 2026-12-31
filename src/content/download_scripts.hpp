@@ -11,7 +11,7 @@ namespace ts2::content {
 // takes them only once the player has added them to the game's own scripts.
 struct DownloadedScripts {
     // One with several kinds of items is in several lists.
-    std::vector<std::string> staircases, fireplaces, fences, fenceArches, lights;
+    std::vector<std::string> staircases, fireplaces, walls, fences, fenceArches, lights;
 };
 
 [[nodiscard]] std::shared_ptr<const DownloadedScripts> downloadedScripts();

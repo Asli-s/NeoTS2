@@ -34,6 +34,7 @@ const std::vector<Kind>& kinds() {
     static const std::vector<Kind> all{
         {"modularStairs", {"objectID"}, "catalogTextResource build 139\nbuildTipIndex 8\n", &DownloadedScripts::staircases},
         {"fireplace", {"mantle", "chimneyhearth"}, "catalogTextResource build 144\nbuildTipIndex 22\n", &DownloadedScripts::fireplaces},
+        {"wall", {"wallThickness", "defaultPattern"}, "catalogTextResource build 129\n", &DownloadedScripts::walls},
         {"fence", {"railModel", "postModel"}, "catalogTextResource build 143\n", &DownloadedScripts::fences},
         {"fenceArch", {"archCenterModel", "archEastModel", "archWestModel"}, "catalogTextResource build 143\n", &DownloadedScripts::fenceArches},
     };
@@ -92,7 +93,8 @@ std::shared_ptr<const DownloadedScripts> downloadedScripts() {
     }
     auto scripts = std::make_shared<DownloadedScripts>();
     const auto count = [&] {
-        return scripts->staircases.size() + scripts->fireplaces.size() + scripts->fences.size() + scripts->fenceArches.size() + scripts->lights.size();
+        return scripts->staircases.size() + scripts->fireplaces.size() + scripts->walls.size() + scripts->fences.size() + scripts->fenceArches.size() +
+               scripts->lights.size();
     };
     std::uintmax_t read = 0, taken = 0;
     for (const fs::path& path : downloadTexts()) {

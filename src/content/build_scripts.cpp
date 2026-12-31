@@ -56,7 +56,7 @@ void forEachLine(std::string_view text, F&& f) {
 }
 
 // Against broken files. The game has about 60 of each.
-constexpr std::size_t kMostFences = 4096;
+constexpr std::size_t kMostFences = 4096, kMostWallStyles = 4096;
 
 bool startsWallKind(const ScriptCommand& key) {
     return key == "wall" || key == "fence" || key == "fenceArch";
@@ -711,7 +711,7 @@ void addDownloaded(BuildScripts& scripts, const std::vector<Product>& products) 
         std::erase_if(one.fireplaces, [](const auto& f) { return f.first == 0 || f.second.mantle.empty(); });
         scripts.fireplaces.merge(one.fireplaces);
     }
-    if (downloaded->fences.empty() && downloaded->fenceArches.empty()) {
+    if (downloaded->walls.empty() && downloaded->fences.empty() && downloaded->fenceArches.empty()) {
         return;
     }
     // Walls, fences and arches count their numbers together. 0 stands for no style.
@@ -723,6 +723,16 @@ void addDownloaded(BuildScripts& scripts, const std::vector<Product>& products) 
     }
     for (const auto& fence : scripts.fences) {
         taken.insert(fence.id);
+    }
+    for (const std::string& text : downloaded->walls) {
+        BuildScripts one;
+        one.addWallStyles(text);
+        for (auto& [id, style] : one.wallStyles) {
+            const bool fenceNumber = id == walllayer::kPicketFence || id >= walllayer::kFirstFenceGuid;
+            if (!fenceNumber && scripts.wallStyles.size() < kMostWallStyles && taken.insert(id).second) {
+                scripts.wallStyles.emplace(id, std::move(style));
+            }
+        }
     }
     for (const std::string& text : downloaded->fences) {
         BuildScripts one;
