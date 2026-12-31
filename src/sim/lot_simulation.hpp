@@ -459,6 +459,8 @@ private:
     // `inUse`: what the stopped run's frames had in use (see RunResult::inUse), when they are gone.
     // A Sim's reset also resets the objects it was using, unless `resetUsed` is false.
     void resetAfterFailure(SimObject& object, const ObjectType& type, std::span<const std::int16_t> inUse = {}, bool resetUsed = true);
+    void resetFailed(std::int16_t id, std::span<const std::int16_t> inUse = {});
+    void tellSimsToForget(std::int16_t id);
     // Resets an object a Sim lets go of, once no tree run at once for it is in progress.
     void resetLetGo(SimObject& object, const ObjectType& type);
     // Ends the Sim's scripts and frees the objects they had in use, the last one first, each of them

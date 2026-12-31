@@ -429,6 +429,11 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     std::erase_if(unreadOutfits, [&](std::uint32_t number) { return saved.outfits.contains(number); });
     world_.setLotOutfits(saved.outfits, std::move(unreadOutfits));
     std::copy_n(saved.globals.begin(), std::min(saved.globals.size(), vm_.globals.size()), vm_.globals.begin());
+    // The game sets these anew on each load. It allows 8 visitors at once on a fast computer.
+    constexpr std::size_t kCommandLineSwitches = 0x21, kMostVisitors = 0x32;
+    constexpr std::int16_t kVisitorsOnFastComputer = 8;
+    vm_.globals[kCommandLineSwitches] = 0;
+    vm_.globals[kMostVisitors] = kVisitorsOnFastComputer;
     checkHeldSpeed(vm_.globals);
     writeMode();
     world_.setLotTicks(saved.simulatorTicks);
@@ -2903,8 +2908,8 @@ bool LotSimulation::settleFailedRun(std::int16_t id) {
     if (!run.gap && holdForDialog(*object, inner)) {
         return true;
     }
-    if (const ObjectType* type = code_.objectType(object->definition.guid())) {
-        resetAfterFailure(*object, *type);
+    if (code_.objectType(object->definition.guid()) != nullptr) {
+        resetFailed(id);
         return true;
     }
     world_.releaseUses(object->thread.frames);
@@ -2976,7 +2981,27 @@ void LotSimulation::stepObject(std::int16_t id) {
         return;
     }
     if (type != nullptr) {
-        resetAfterFailure(*failed, *type, r.inUse);
+        resetFailed(id, r.inUse);
+    }
+}
+
+void LotSimulation::tellSimsToForget(std::int16_t id) {
+    // A copy, as a reset may add Sims.
+    const std::vector<std::int16_t> sims = world_.personList();
+    for (const std::int16_t simId : sims) {
+        if (SimObject* other = simId != id ? world_.findIncludingRemoved(simId) : nullptr; other != nullptr && other->isPerson()) {
+            forget(*other, id);
+        }
+    }
+}
+
+// The other Sims let go first, so nobody waits for a partner or object that has forgotten them.
+void LotSimulation::resetFailed(std::int16_t id, std::span<const std::int16_t> inUse) {
+    tellSimsToForget(id);
+    SimObject* failed = world_.find(id);
+    const ObjectType* type = failed != nullptr && !failed->removed ? code_.objectType(failed->definition.guid()) : nullptr;
+    if (type != nullptr) {
+        resetAfterFailure(*failed, *type, inUse);
     }
 }
 
@@ -2985,19 +3010,18 @@ void LotSimulation::stepObject(std::int16_t id) {
 // The game's delete first runs the object's On Delete (OBJf 0x31), on every part of a multi-tile
 // object. A car asks for a trip's lot change from it once it has driven away. The order the parts
 // run in is not known yet.
-// As the game deletes a removed object for good, the object runs Placement (OBJf 9) and Pickup
-// (OBJf 10) once more, as when it was taken from its spot. Then the delete resets it: object data
-// 0x19 and 0x3E become 0, and it runs its Cleanup (OBJf 3), or Placement and Pickup again when it
-// has none. Objects the lot keeps until it unloads and multi-tile parts run none of these. When the
-// game's reset passes over an object it is deleting is not known yet.
+// A deleted object runs Placement (OBJf 9) and Pickup (OBJf 10) again, then object data 0x19 and 0x3E become
+// 0 and it runs Cleanup (OBJf 3), or Placement and Pickup once more without one. The parts of a multi-tile
+// object run only Pickup and Cleanup, while the other parts are still there.
 void LotSimulation::purgeRemoved() {
     constexpr std::uint16_t kCleanup = 3, kPlacement = 9, kPickup = 10, kOnDelete = 0x31;  // OBJf entries
-    const auto run = [&](std::int16_t id, std::uint16_t entry) {
+    static constexpr std::size_t kLeadTile = 0x13;
+    static constexpr std::array<std::size_t, 2> kResetFields{0x19, 0x3E};
+    const auto run = [&](std::int16_t id, std::uint16_t entry, std::span<const std::int16_t> together = {}) {
         SimObject* o = world_.findIncludingRemoved(id);
-        const bool part = o != nullptr && o->definition.field(objd::field::kMultiTileMasterId) != 0;
         // An object kept for its archive runs only On Delete, once.
         const bool runs = o != nullptr && o->removed &&
-                          (entry == kOnDelete ? !o->onDeleteRan && (!o->keptUntilUnload || o->keptForArchive) : !o->keptUntilUnload && !part);
+                          (entry == kOnDelete ? !o->onDeleteRan && (!o->keptUntilUnload || o->keptForArchive) : !o->keptUntilUnload);
         const ObjectType* type = runs ? code_.objectType(o->definition.guid()) : nullptr;
         if (runs && entry == kOnDelete) {
             o->onDeleteRan = true;
@@ -3011,6 +3035,14 @@ void LotSimulation::purgeRemoved() {
         o->removed = false;
         o->keptUntilUnload = false;
         o->deleting = true;
+        std::vector<SimObject*> others;
+        for (const std::int16_t other : together) {
+            if (SimObject* there = world_.findIncludingRemoved(other); there != nullptr && there->removed) {
+                there->removed = false;
+                there->deleting = true;
+                others.push_back(there);
+            }
+        }
         world_.removedFlagChanged();
         // On Delete runs on the object's own stack and reads its temps, where a car keeps the lot it goes to.
         const std::uint16_t tree = (*functions)[entry].action;
@@ -3018,6 +3050,10 @@ void LotSimulation::purgeRemoved() {
         o->removed = true;
         o->keptUntilUnload = kept;
         o->deleting = false;
+        for (SimObject* there : others) {
+            there->removed = true;
+            there->deleting = false;
+        }
         world_.removedFlagChanged();
         return true;
     };
@@ -3044,11 +3080,38 @@ void LotSimulation::purgeRemoved() {
         for (const std::int16_t id : going) {
             run(id, kOnDelete);
         }
+        std::unordered_set<std::int16_t> cleanedUp;
+        const auto cleanUpParts = [&](std::int16_t lead) {
+            if (!cleanedUp.insert(lead).second) {
+                return;
+            }
+            std::vector<std::int16_t> parts;
+            for (const std::int16_t id : going) {
+                const SimObject* o = world_.findIncludingRemoved(id);
+                if (o != nullptr && o->removed && !o->keptUntilUnload && o->definition.field(objd::field::kMultiTileMasterId) != 0 && o->data[kLeadTile] == lead) {
+                    parts.push_back(id);
+                }
+            }
+            for (const std::int16_t id : parts) {
+                run(id, kPickup, parts);
+            }
+            for (const std::int16_t id : parts) {
+                if (SimObject* o = world_.findIncludingRemoved(id)) {
+                    std::ranges::for_each(kResetFields, [&](std::size_t field) { o->data[field] = 0; });
+                    run(id, kCleanup, parts);
+                }
+            }
+        };
         for (const std::int16_t id : going) {
+            SimObject* o = world_.findIncludingRemoved(id);
+            if (o != nullptr && o->definition.field(objd::field::kMultiTileMasterId) != 0) {
+                cleanUpParts(o->data[kLeadTile]);
+                continue;
+            }
             run(id, kPlacement);
             run(id, kPickup);
-            SimObject* o = world_.findIncludingRemoved(id);
-            if (o == nullptr || !o->removed || o->keptUntilUnload || o->definition.field(objd::field::kMultiTileMasterId) != 0) {
+            o = world_.findIncludingRemoved(id);
+            if (o == nullptr || !o->removed || o->keptUntilUnload) {
                 continue;
             }
             // A Sim's reset ends its scripts too. What it was using is let go of, or stays in use for good.
@@ -3056,7 +3119,6 @@ void LotSimulation::purgeRemoved() {
                 letGoOfUsed(*o, {}, !o->sparesOthersInUse);
                 resettingSims_.erase(id);
             }
-            constexpr std::size_t kResetFields[] = {0x19, 0x3E};
             for (const std::size_t field : kResetFields) {
                 o->data[field] = 0;
             }
@@ -3148,9 +3210,7 @@ void LotSimulation::answerObjectError(ErrorAnswer answer) {
     if (answer == ErrorAnswer::Delete) {
         world_.remove(*object);
     } else if (answer == ErrorAnswer::Reset) {
-        if (const ObjectType* type = code_.objectType(object->definition.guid())) {
-            resetAfterFailure(*object, *type, error.run.inUse);
-        }
+        resetFailed(error.object, error.run.inUse);
     }
 }
 
@@ -3181,13 +3241,7 @@ void LotSimulation::letGoOfUsed(SimObject& sim, std::span<const std::int16_t> in
         if (type == nullptr) {
             continue;
         }
-        // Those queued for delete too. A copy, as a reset may add Sims.
-        const std::vector<std::int16_t> sims = world_.personList();
-        for (const std::int16_t simId : sims) {
-            if (SimObject* other = simId != id ? world_.findIncludingRemoved(simId) : nullptr; other != nullptr && other->isPerson()) {
-                forget(*other, id);
-            }
-        }
+        tellSimsToForget(id);
         if (SimObject* again = world_.find(id); again != nullptr && !again->removed) {
             resetLetGo(*again, *type);
         }
