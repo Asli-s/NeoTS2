@@ -3447,15 +3447,24 @@ void lightingManagerSetsRoomLightPercents() {
     ts2::sim::World world;
     world.setNeighborhood(hood);
     world.setLotNumber(149);
+    ts2::wallgraph::WallGraph regions = squareRoom(false);
+    for (auto& wall : regions.walls) {
+        wall.rightRoom = 3;
+    }
+    ts2::sim::RoomMap rooms(squareRoom(true));
+    rooms.assignLayer(0, ts2::sim::RoomMap(regions));
+    world.setRooms(std::move(rooms));
     CHECK(world.roomLightPercent(2) == 40 && world.roomLightPercent(3) == 100 && world.roomLightPercent(0) == 100);
-    std::array<std::int16_t, 8> temps{3, 150};
+    std::array<std::int16_t, 8> temps{6, 150};
     ts2::sim::ScriptCall call;
     call.world = &world;
     call.temps = &temps;
     call.returnValue = false;
     CHECK(runtime->run("Dim", call) && call.returnValue);
-    CHECK(world.roomLightPercent(3) == 150 && world.roomLightPercent(2) == 40 && world.roomLightsVersion() == 1);
+    CHECK(world.roomLightPercent(3) == 150 && world.roomLightPercent(6) == 100 && world.roomLightPercent(2) == 40 && world.roomLightsVersion() == 1);
     CHECK(world.roomLightPercents().size() == 3 && hood->lotRoomLights[149].size() == 2);
+    temps = {99, 40};
+    CHECK(runtime->run("Dim", call) && call.returnValue && world.roomLightPercents().size() == 3);
 }
 
 // CachedFamily.new takes a family of the neighborhood (error 0x9A for any other), whose id, three

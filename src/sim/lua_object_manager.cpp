@@ -429,15 +429,15 @@ int newObjectManager(lua_State* L) { return pushInstance(L, "ObjectManager", 0);
 // LightingManager.new(): the lot's lighting manager.
 int newLightingManager(lua_State* L) { return pushInstance(L, "LightingManager", 0); }
 
-// LightingManager:setPlacementRoomLightPercent(room, percent): sets how brightly the room's lights
-// shine, as the lot saves it, and relights its lamps (those below 100 stay off). Neither value is
-// checked. Returns true. The game keys the percent by the room id of a random tile of the room in
-// another room layer, whose ids are taken to be the room's here (not known yet whether they differ).
+// LightingManager:setPlacementRoomLightPercent(room, percent). Lamps of a room below 100 stay off. The
+// percents go by the regions of room layer 0, whose numbers differ from the rooms scripts know.
 int lightingManagerSetPlacementRoomLightPercent(lua_State* L) {
     ScriptCall& c = call(L);
     const std::int16_t room = argShort(L, 2), percent = argShort(L, 3);
     if (c.world != nullptr) {
-        c.world->setRoomLightPercent(room, percent);
+        if (const RoomInfo* info = c.world->rooms().room(room); info != nullptr && info->layerRegion[0] != RoomMap::kNoRoom) {
+            c.world->setRoomLightPercent(static_cast<std::int16_t>(info->layerRegion[0]), percent);
+        }
     }
     lua_pushboolean(L, true);
     return 1;
