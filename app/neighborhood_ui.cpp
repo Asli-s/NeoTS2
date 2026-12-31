@@ -31,6 +31,7 @@
 #include "paths/any_case.hpp"
 #include "paths/names.hpp"
 #include "platform/platform.hpp"
+#include "sim/empty_lot.hpp"
 #include "sim/lot_value.hpp"
 
 #include <algorithm>
@@ -157,10 +158,9 @@ constexpr std::uint32_t kTilePackLogo = 0x00000102, kPackLogoGroup = 0x499db772,
 constexpr std::uint16_t kFirstLoggedPack = 7, kNoPack = 0xFFFF;
 constexpr std::uint32_t kFamilyType = 0x46414D49, kFamilyPictureType = 0x8C3CE95A;
 // Families from this id up are the game's own (townies, service people), not households.
-constexpr std::uint32_t kFirstGameFamily = 32000;
+using ts2::fami::kFirstGameFamily;
 constexpr std::uint32_t kStringsType = 0x53545223;
-// The lot card (Lot Info Dialog) and the layouts used here: a household's lot with a bio, and a
-// community lot. Each layout's windows share its high digits.
+// The lot card (Lot Info Dialog).
 constexpr std::uint32_t kLotCard = 0x49001000;
 // A language may have an ellipsis of its own, which isn't read yet.
 constexpr const char* kCardEllipsis = "...";
@@ -170,13 +170,28 @@ constexpr std::uint32_t kFamilyLayout = 0xa000, kFamilyPicture = 0xa005, kFamily
 constexpr std::uint32_t kFamilyNoBioLayout = 0xb000;
 // Rename Lot has one id on every card, Package Lot one of these.
 constexpr std::uint32_t kRenameLot = 0xcfff;
-constexpr std::array<std::uint32_t, 5> kPackageLot{0xc00b, 0xd006, 0xe006, 0xa0006, 0xc0006};
+constexpr std::uint32_t kPackageCommunityLot = 0xe006;
+constexpr std::array<std::uint32_t, 5> kPackageLot{0xc00b, 0xd006, kPackageCommunityLot, 0xa0006, 0xc0006};
 
 const std::string kHouseInfoKey = "lotInfoAdvancedMode";
 // The bio box's maxtext.
 constexpr std::size_t kBioCharacters = 1000;
-constexpr std::uint32_t kCommunityLayout = 0xe000, kCommunityAddress = 0xe003, kCommunityText = 0xe004, kCommunityEnter = 0xe005,
-                        kCommunityClose = 0xe007;
+// By sim::EmptyLotCard. These layouts share the ids of their panel picture, Enter Lot and Close.
+constexpr std::uint32_t kOwnedCommunityLayout = 0xf000, kVacationHomeLayout = 0xa0000;
+struct EmptyLotLayout {
+    std::uint32_t layout, address, text;
+    std::uint32_t value = 0;  // 0 for none
+};
+constexpr std::array<EmptyLotLayout, 4> kEmptyLotLayouts{{{0xe000, 0xe003, 0xe004},
+                                                          {kOwnedCommunityLayout, 0xe003, 0xe004, 0xe008},
+                                                          {kVacationHomeLayout, 0xa0003, 0xa0004, 0xa0008},
+                                                          {0xb0000, 0xb0003, 0xe004}}};
+constexpr std::uint32_t kEmptyLotPanel = 0xe001, kEmptyLotEnter = 0xe005, kEmptyLotClose = 0xe007;
+constexpr std::uint32_t kBusinessOwner = 0xf009, kBusinessRank = 0xf00a, kBusinessEmployees = 0xf00b, kBusinessCustomers = 0xf00c,
+                        kVacationHomeOwner = 0xa0009;
+// Business rank 0 is string 6.
+constexpr std::uint32_t kLiveText = 0x7F96C284, kRankNames = 0xD9;
+constexpr std::int64_t kFirstRankName = 6;
 // An apartment lot with households (Apartment Info): its name, rent range and buttons, then a row
 // per apartment. Row n (1 to 4) is window 0xd0n00 with its family name 0xd0n21 and funds 0xd0n20,
 // and beside it the button that chooses it, 0xd0n22.
@@ -668,6 +683,12 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
                        ? familyName(static_cast<std::uint16_t>(sim->second.personData[kFamilyPersonData]))
                        : std::string{};
         };
+        const auto shownOwner = [&](const ts2::nhood::LotDescription& lot) -> std::vector<CardSim> {
+            const auto kind = ts2::sim::emptyLotCard({lot.type, lot.owner != 0, identity.type});
+            const auto owner = sims.find(static_cast<std::int16_t>(lot.owner));
+            const bool shown = kind == ts2::sim::EmptyLotCard::OwnedCommunity || kind == ts2::sim::EmptyLotCard::VacationHome;
+            return shown && lot.owner != 0 && owner != sims.end() ? std::vector{cardSim(owner->second, nullptr)} : std::vector<CardSim>{};
+        };
         std::map<std::uint32_t, SavedLot> savedLots;
         const auto savedOf = [&](std::uint32_t id) -> const SavedLot& {
             const auto [at, added] = savedLots.try_emplace(id);
@@ -692,7 +713,7 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
                     }
                 }
             } else {
-                cards[id] = {false, lot.name, {}, {}, {}, true};  // for sale, unless a household lives there
+                cards[id] = {false, lot.name, {}, lot.description, {}, true};  // unless a household lives there
                 // Its tag's price shows unless its global 0x15 is set or it is an apartment lot.
                 constexpr std::uint8_t kApartment = 8;
                 cards[id].apartmentLot = lot.type == kApartment;
@@ -711,6 +732,11 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
             cards[id].owned = lot.owner != 0;
             cards[id].owner = ownerName(lot.owner);
             cards[id].visited = (lot.flags & 0x40) != 0;
+            cards[id].sims = shownOwner(lot);
+            if (const auto business = businesses.find(id); business != businesses.end()) {
+                const auto& kept = business->second;
+                cards[id].business = NeighborhoodUi::LotCard::Business{kept.rank, kept.employees.size(), kept.customers.size()};
+            }
             cards[id].movedOutOf = (lot.flags & kMovedOutOf) != 0;
             if (lot.type != kOrdinaryCommunityLot) {
                 cards[id].tagIcons = {seasonIcon(id)};
@@ -776,6 +802,7 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
                     return f.second.lot != 0 && static_cast<std::uint32_t>(f.second.lot) == tenant.lot;
                 });
                 if (family == families.end()) {
+                    card.emptyApartment |= lots.contains(tenant.lot) && !livedIn.contains(tenant.lot);
                     card.households.emplace_back();
                     continue;
                 }
@@ -1244,7 +1271,9 @@ std::map<std::uint32_t, PortraitSim> NeighborhoodUi::simsWithoutPortraits() cons
         }
     };
     for (const auto& [lot, card] : cards_) {
-        add(card.sims);
+        if (card.livedOn()) {
+            add(card.sims);
+        }
         for (const auto& household : card.households) {
             if (household) {
                 add(household->sims);
@@ -1493,10 +1522,21 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
     }
     bio_.attach(screen_, screen_.find(screen_.find(card_, kFamilyLayout), kFamilyBio), kBioCharacters);
     bio_.takeLineBreaks(true);
-    const int communityText = screen_.find(screen_.find(card_, kCommunityLayout), kCommunityText);
-    communityHint_ = communityText >= 0 ? screen_.text(communityText) : std::string{};
-    communityText_.attach(screen_, communityText, kBioCharacters);
-    communityText_.takeLineBreaks(true);
+    lotTextHint_.clear();
+    for (std::size_t i = 0; i < lotTexts_.size(); ++i) {
+        const int text = screen_.find(screen_.find(card_, kEmptyLotLayouts[i].layout), kEmptyLotLayouts[i].text);
+        if (lotTextHint_.empty() && text >= 0) {
+            lotTextHint_ = screen_.text(text);
+        }
+        lotTexts_[i].attach(screen_, text, kBioCharacters);
+        lotTexts_[i].takeLineBreaks(true);
+    }
+    lotLines_.clear();
+    for (const std::uint32_t line : {kBusinessOwner, kBusinessRank, kBusinessEmployees, kBusinessCustomers, kVacationHomeOwner}) {
+        if (const int window = screen_.find(card_, line); window >= 0) {
+            lotLines_[line] = screen_.text(window);
+        }
+    }
     if (const auto script = data_.script(kScripts, kLotCard); script && !script->empty()) {
         const auto layouts = screen_.children(card_);
         for (std::size_t i = 0; i < layouts.size() && i < script->front().children.size(); ++i) {
@@ -1759,7 +1799,7 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
         hideCard();
         const Bin bin = id == kPuckLots ? Bin::Lots : id == kPuckDecorations ? Bin::Decorations : Bin::Families;
         showBin(bin_ == bin ? Bin::None : bin);
-    } else if (id == kFamilyClose || id == kCommunityClose || id == kApartmentClose || id == HouseholdInfoPage::kClose) {
+    } else if (id == kFamilyClose || id == kEmptyLotClose || id == kApartmentClose || id == HouseholdInfoPage::kClose) {
         hideCard();
     } else if (card_ >= 0 && cardLot_ != 0 && (id == kFamilyFriends || id == kApartmentFriends || id == HouseholdInfoPage::kFriends)) {
         setFriendsShown(!friendsShown_);
@@ -1774,8 +1814,8 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
         return Action::RenameLot;
     } else if (card_ >= 0 && cardLot_ != 0 && std::find(kPackageLot.begin(), kPackageLot.end(), id) != kPackageLot.end()) {
         return Action::PackageLot;
-    } else if (card_ >= 0 && id == kCommunityEnter && screen_.parent(window) == screen_.find(card_, kCommunityLayout) && lotToEnter() != 0) {
-        // A community lot opens with no household, to be built on.
+    } else if (card_ >= 0 && id == kEmptyLotEnter && lotToEnter() != 0 &&
+               std::ranges::any_of(kEmptyLotLayouts, [&](const EmptyLotLayout& l) { return screen_.parent(window) == screen_.find(card_, l.layout); })) {
         return Action::EnterLot;
     } else if (card_ >= 0 && ((screen_.parent(window) == screen_.find(card_, kForSaleLayout) && (id == kForSaleClose || id == kForSaleEnter)) ||
                               (screen_.parent(window) == screen_.find(card_, kSpaceLayout) && (id == kSpaceClose || id == kSpaceEnter)))) {
@@ -1877,23 +1917,17 @@ void NeighborhoodUi::showOptions(bool show) {
 }
 
 bool NeighborhoodUi::clickable(std::uint32_t lot) const {
-    const auto card = cards_.find(lot);
-    return card != cards_.end() && (!card->second.forSale || forSale(lot) || card->second.apartmentLot);
+    return cards_.contains(lot);
 }
 
-std::uint8_t NeighborhoodUi::communityType(std::uint32_t lot) const {
-    const auto card = cards_.find(lot);
-    return card != cards_.end() && card->second.community ? card->second.lotType : 0;
+bool NeighborhoodUi::showsEmptyLotMessage(std::uint32_t lot) const {
+    const LotCard* clicked = card(lot);
+    return clicked != nullptr && !binOpen() && !clicked->livedOn() && !clicked->visited;
 }
 
 bool NeighborhoodUi::enterableEmpty(std::uint32_t lot) const {
-    const auto card = cards_.find(lot);
-    return forSale(lot) || (card != cards_.end() && card->second.community && !card->second.owned);
-}
-
-bool NeighborhoodUi::forSale(std::uint32_t lot) const {
-    const auto card = cards_.find(lot);
-    return card != cards_.end() && card->second.forSale && !card->second.apartmentLot;
+    const LotCard* clicked = card(lot);
+    return clicked != nullptr && !clicked->livedOn() && !clicked->owned;
 }
 
 void NeighborhoodUi::setCardPoint(int x, int y) {
@@ -1920,7 +1954,7 @@ void NeighborhoodUi::showGlow(int window, ts2::tga::Pixels picture, int x, int y
 
 void NeighborhoodUi::showCard(std::uint32_t lot, int lotX, int lotY, bool join) {
     const auto found = cards_.find(lot);
-    if (card_ < 0 || found == cards_.end() || (found->second.forSale && !forSale(lot) && !found->second.apartmentLot)) {
+    if (card_ < 0 || found == cards_.end()) {
         return;
     }
     const LotCard& card = found->second;
@@ -1933,6 +1967,7 @@ void NeighborhoodUi::showCard(std::uint32_t lot, int lotX, int lotY, bool join) 
     showBin(Bin::None);
     apartmentInfo_ = false;
     const std::uint32_t layout = fillCard(card);
+    sizeCard(layout);
     // Beside the lot, on the side away from the screen's middle, and centred top to bottom. A card
     // that would run off the right edge keeps to the screen.
     const int w = screen_.width(card_), h = screen_.height(card_), half = width_ / 2;
@@ -2018,17 +2053,12 @@ std::uint32_t NeighborhoodUi::fillCard(const LotCard& card) {
         showSpaceAvailable(card);
         return kSpaceLayout;
     }
-    if (card.forSale) {
-        showForSale(card);
-        return kForSaleLayout;
+    if (!card.livedOn()) {
+        return showEmptyLot(card);
     }
     if (!card.households.empty() && !apartmentInfo_) {
         showApartments(card);
         return kApartmentLayout;
-    }
-    if (card.community) {
-        showCommunityLot(card);
-        return kCommunityLayout;
     }
     if (!card.households.empty() || houseInfo_) {
         showInfo(card);
@@ -2037,12 +2067,65 @@ std::uint32_t NeighborhoodUi::fillCard(const LotCard& card) {
     return showHousehold(card);
 }
 
-void NeighborhoodUi::showCommunityLot(const LotCard& card) {
-    const int layout = screen_.find(card_, kCommunityLayout);
+std::uint32_t NeighborhoodUi::showEmptyLot(const LotCard& card) {
+    const auto kind = ts2::sim::emptyLotCard({card.lotType, card.owned, hoodType_});
+    if (kind == ts2::sim::EmptyLotCard::ForSale) {
+        showForSale(card);
+        return kForSaleLayout;
+    }
+    const auto at = static_cast<std::size_t>(kind);
+    const EmptyLotLayout& shown = kEmptyLotLayouts[at];
+    const int layout = screen_.find(card_, shown.layout);
     screen_.setVisible(layout, true);
-    screen_.setText(screen_.find(layout, kCommunityAddress), card.address);
-    communityText_.setText(screen_, card.text.empty() ? communityHint_ : card.text);
-    watchCardText(communityText_, card.text.empty());
+    screen_.setText(screen_.find(layout, shown.address), card.address);
+    lotTexts_[at].setText(screen_, card.text.empty() ? lotTextHint_ : card.text);
+    watchCardText(lotTexts_[at], card.text.empty());
+    if (shown.value != 0) {
+        const auto& value = card.owned ? card.ownedValue : card.value;
+        screen_.setText(screen_.find(layout, shown.value), value ? ts2::content::moneyText(*value) : std::string{});
+    }
+    showOwner(card);
+    showBusiness(card);
+    if (card.community) {
+        screen_.setEnabled(screen_.find(layout, kPackageCommunityLot), !card.visited);
+    }
+    return shown.layout;
+}
+
+void NeighborhoodUi::setLotLine(std::uint32_t layout, std::uint32_t line, const std::optional<std::string>& value) {
+    screen_.setText(screen_.find(screen_.find(card_, layout), line), value ? ts2::content::formatted(lotLines_[line], {*value}) : std::string{});
+}
+
+// An unknown owner leaves the line empty. A vacation home nobody owns has the line without a name.
+void NeighborhoodUi::showOwner(const LotCard& card) {
+    std::optional<std::string> name;
+    if (!card.owned) {
+        name.emplace();
+    } else if (!card.sims.empty()) {
+        name = card.sims.front().name;
+    }
+    setLotLine(kOwnedCommunityLayout, kBusinessOwner, name);
+    setLotLine(kVacationHomeLayout, kVacationHomeOwner, name);
+}
+
+void NeighborhoodUi::showBusiness(const LotCard& card) {
+    std::optional<std::string> rank, employees, customers;
+    if (card.business) {
+        const std::int64_t name = card.business->rank + kFirstRankName;
+        const bool known = name > 0 && name <= 0xFFFF;
+        rank = known ? data_.text(kLiveText, kRankNames << 16 | static_cast<std::uint32_t>(name)) : std::string{};
+        employees = ts2::content::groupedNumber(static_cast<std::int64_t>(card.business->employees));
+        customers = ts2::content::groupedNumber(static_cast<std::int64_t>(card.business->customers));
+    }
+    setLotLine(kOwnedCommunityLayout, kBusinessRank, rank);
+    setLotLine(kOwnedCommunityLayout, kBusinessEmployees, employees);
+    setLotLine(kOwnedCommunityLayout, kBusinessCustomers, customers);
+}
+
+void NeighborhoodUi::sizeCard(std::uint32_t layout) {
+    if (const int shown = screen_.find(card_, layout); shown >= 0) {
+        screen_.resize(card_, screen_.width(shown), screen_.height(shown));
+    }
 }
 
 std::uint32_t NeighborhoodUi::showHousehold(const LotCard& card) {
@@ -2100,7 +2183,7 @@ void NeighborhoodUi::followCardText() {
     }
     cardTextSeen_ = text;
     LotCard& card = found->second;
-    if (card.community) {
+    if (!card.livedOn()) {
         card.text = text;
         typed_.descriptions[cardLot_] = text;
     } else if (card.households.empty()) {
@@ -2137,7 +2220,7 @@ void NeighborhoodUi::keepTypedTexts() {
     };
     for (auto& [lot, card] : cards_) {
         takeAspirations(card.sims);
-        if (card.community) {
+        if (!card.livedOn()) {
             take(typed_.descriptions, lot, card.text);
         } else if (card.family != 0) {
             take(typed_.bios, card.family, card.text);
@@ -2175,7 +2258,9 @@ void NeighborhoodUi::refillCard() {
     if (shownBio_ != nullptr) {
         shownBio_->unfocus(screen_);
     }
-    surroundCard(fillCard(card->second));
+    const std::uint32_t layout = fillCard(card->second);
+    sizeCard(layout);
+    surroundCard(layout);
     enableFriendsButton();
     const std::array<int, 2> point = glowPoint_;
     glowPoint_ = {std::numeric_limits<int>::min(), 0};
@@ -2208,7 +2293,9 @@ void NeighborhoodUi::readCardSims() {
         card->second.sims = std::move(sims);
         card->second.simsComplete = true;
         newCardSims_ = true;
-        if (card->first == cardLot_ && houseInfo_) {
+        if (card->first == cardLot_ && !card->second.livedOn()) {
+            showOwner(card->second);
+        } else if (card->first == cardLot_ && houseInfo_) {
             infoPage_.setSims(card->second.sims);
         }
         return;
@@ -2229,8 +2316,11 @@ void NeighborhoodUi::readCardSims() {
 }
 
 void NeighborhoodUi::surroundCard(std::uint32_t layout) {
-    // The glow surrounds the layout's panel picture, its window 1.
-    glowPanel_ = screen_.find(screen_.find(card_, layout), layout | 1);
+    const int shown = screen_.find(card_, layout);
+    glowPanel_ = screen_.find(shown, layout | 1);
+    if (glowPanel_ < 0) {
+        glowPanel_ = screen_.find(shown, kEmptyLotPanel);
+    }
     if (glowPanel_ < 0) {
         showGlow(glow_, {}, 0, 0);
         showGlow(glowTail_, {}, 0, 0);
@@ -3301,6 +3391,10 @@ void NeighborhoodUi::setTool(Tool tool) {
         checkLotSize(0);
         chooseTile(nullptr, 0);
     }
+}
+
+bool NeighborhoodUi::anyApartmentEmpty() const {
+    return std::ranges::any_of(cards_, [](const auto& card) { return card.second.emptyApartment; });
 }
 
 void NeighborhoodUi::takeHouseholds(Content content) {

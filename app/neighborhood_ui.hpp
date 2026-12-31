@@ -41,17 +41,19 @@ class NeighborhoodUi {
 public:
     NeighborhoodUi(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height);
 
-    // What a lot's card and tag show: a household's name, picture and bio, a community lot's
-    // description, or a lot for sale's price, with the lot's name (its address).
     struct LotCard {
         struct Friends {
             bool any = false;
             std::set<std::uint32_t> lots;
         };
+        struct Business {
+            std::int32_t rank = 0;
+            std::size_t employees = 0, customers = 0;
+        };
         bool community = false;
         std::string address, name, text;
         ts2::tga::Pixels picture;
-        bool forSale = false;
+        bool forSale = false;  // also a hotel or a vacation home
         // A household's worth (its funds and its lot's value), or the price of a lot for sale. None
         // when it isn't known: the lot has no readable simulator state, or the lot isn't shown for sale.
         std::optional<std::int64_t> money;
@@ -75,6 +77,7 @@ public:
             Friends friends;
         };
         std::vector<std::optional<Tenant>> households;
+        bool emptyApartment = false;  // one is still taken, but no family lives in it anymore
         // Its apartments, at most 4 while any is lived in, and its rent range, lowest first.
         int apartments = 0;
         std::pair<std::int64_t, std::int64_t> rent;
@@ -86,6 +89,7 @@ public:
         std::uint32_t visitingLot = 0;
         std::string owner;  // the owner's household
         std::int64_t worth = 0;  // the lived-in lot's part of `money`
+        // On a lot nobody lives on only the owner its card names.
         // Their character files are read when the card first opens.
         std::vector<CardSim> sims;
         Friends friends;
@@ -94,9 +98,12 @@ public:
         bool movedOutOf = false;    // a household moved out of it (lot flag 8)
         bool owned = false;         // a neighbor owns the lot, as with an owned business
         bool visited = false;       // a household is there now
+        std::optional<Business> business;
         // From the top: the lot's season (0 spring to 3 winter), or each household's on a lived-in
         // apartment lot, then 4, an empty picture, when an apartment is free.
         std::vector<std::uint8_t> tagIcons;
+
+        bool livedOn() const { return !community && !forSale; }
     };
     // An item a bin's strip shows: its picture and, for a lot, what its tile and description show.
     struct BinItem {
@@ -234,18 +241,12 @@ public:
     // None while the card's friends button isn't pressed.
     std::optional<Friends> shownFriends() const;
 
-    // Whether a click on a lot does something: lived-in lots, lots for sale and community lots.
     bool clickable(std::uint32_t lot) const;
-    // A community lot's lot type, 0 for any other lot.
-    std::uint8_t communityType(std::uint32_t lot) const;
-    // Whether a double click enters the lot without a household: a lot for sale, or a community
-    // lot no neighbor owns.
+    // False while a bin is open or a household is out on the lot, when a click opens the card.
+    bool showsEmptyLotMessage(std::uint32_t lot) const;
+    // Whether nobody lives there or owns it.
     bool enterableEmpty(std::uint32_t lot) const;
-    // Whether no family has the lot as its home. An empty apartment building isn't counted, as its
-    // card isn't done yet.
-    bool forSale(std::uint32_t lot) const;
-    // Whether the families or lots bin is open. Only then does a click on a lot for sale or a
-    // community lot open its card. The decorations bin doesn't count.
+    // The decorations bin doesn't count.
     bool binOpen() const { return bin_ == Bin::Families || bin_ == Bin::Lots; }
     bool familyBinOpen() const { return bin_ == Bin::Families; }
     bool decorationsBinOpen() const { return bin_ == Bin::Decorations; }
@@ -300,8 +301,6 @@ public:
         std::string household, lotName;
     };
     std::optional<Visit> visitOfChosen() const;
-    // The text box of the card on screen, a household's bio or a community lot's description, or null
-    // when it has none.
     DescriptionBox* cardBio() { return cardLot_ != 0 ? shownBio_ : nullptr; }
     // Call it after each event the text box took.
     void followCardText();
@@ -327,6 +326,7 @@ public:
     // The lots a household lives on: those that can be played.
     const std::vector<std::uint32_t>& occupiedLots() const { return occupied_; }
     const ts2::sim::HouseholdLimits& householdLimits() const { return householdLimits_; }
+    bool anyApartmentEmpty() const;
     // A placed lot's card, nullptr for a lot the neighborhood has none of.
     const LotCard* card(std::uint32_t lot) const {
         const auto it = cards_.find(lot);
@@ -427,7 +427,14 @@ private:
     // Returns the shown layout's id.
     std::uint32_t fillCard(const LotCard& card);
     std::uint32_t showHousehold(const LotCard& card);
-    void showCommunityLot(const LotCard& card);
+    // Not for an apartment building.
+    std::uint32_t showEmptyLot(const LotCard& card);
+    void showOwner(const LotCard& card);
+    void showBusiness(const LotCard& card);
+    // Without a value the whole line is empty.
+    void setLotLine(std::uint32_t layout, std::uint32_t line, const std::optional<std::string>& value);
+    // The card's place on the screen goes by its size.
+    void sizeCard(std::uint32_t layout);
     // The id the layout with a bio has for the same button.
     std::uint32_t cardButton(int window) const;
     void watchCardText(DescriptionBox& box, bool hint);
@@ -538,8 +545,9 @@ private:
     DescriptionBox popupBio_, popupDescription_;  // the lot description popup's household bio and community description
     DescriptionBox familyPopupBio_;               // the family bin popup's bio
     DescriptionBox* popupBox_ = nullptr;  // the one of them the popup shows, if any
-    DescriptionBox communityText_;
-    std::string communityHint_;
+    std::array<DescriptionBox, 4> lotTexts_;  // by sim::EmptyLotCard
+    std::string lotTextHint_;
+    std::map<std::uint32_t, std::string> lotLines_;
     DescriptionBox* shownBio_ = nullptr;
     bool cardHint_ = false;
     std::string cardTextSeen_;

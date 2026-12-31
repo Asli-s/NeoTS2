@@ -23,6 +23,7 @@
 #include "formats/neighborhood_id.hpp"
 #include "platform/platform.hpp"
 #include "scene/builder.hpp"
+#include "sim/empty_lot.hpp"
 #include "sim/household_combine.hpp"
 #include "sim/house_move.hpp"
 #include "sim/lot_bulldoze.hpp"
@@ -341,7 +342,7 @@ void Game::showNeighborhood(Built built) {
     } else if (options_.cardX >= 0) {
         const auto id = lotAt(orbit_.camera(), width_, height_, static_cast<float>(options_.cardX), static_cast<float>(options_.cardY),
                               hood_.stats.lotFootprints);
-        if (!hoodUi_.binOpen() && (hoodUi_.forSale(id) || hoodUi_.communityType(id) != 0)) {
+        if (hoodUi_.showsEmptyLotMessage(id)) {
             showEmptyLotMessage(id);
         } else if (hoodUi_.clickable(id)) {
             showLotCard(id);
@@ -436,8 +437,8 @@ void Game::closeChooser() {
     orbit_.keysOn = true;
 }
 
-// A second click soon after enters a lot that can be played. Otherwise the wait ends with the lot's
-// card, as for a household that is out visiting. With no bin open, a lot for sale or a community lot shows a message.
+// A second click soon after enters a lot that can be played, else the lot's card opens once the wait ends.
+// With no bin open, a lot nobody lives on shows a message instead.
 void Game::lotClicked(float x, float y) {
     const auto id = lotAt(orbit_.camera(), width_, height_, x, y, hood_.stats.lotFootprints);
     if (hoodUi_.movingFamily() != nullptr) {
@@ -454,7 +455,7 @@ void Game::lotClicked(float x, float y) {
         hoodUi_.hideCard();
         return;
     }
-    if (!arrival_ && !hoodUi_.binOpen() && (hoodUi_.forSale(id) || hoodUi_.communityType(id) != 0)) {
+    if (!arrival_ && hoodUi_.showsEmptyLotMessage(id)) {
         clickedLot_ = 0;
         showEmptyLotMessage(id);
         return;
@@ -510,17 +511,18 @@ bool Game::arrivalLotRefused(std::uint32_t lot) {
     return true;
 }
 
-// A community lot of type 1 has its own text. Others show the lot for sale's.
 void Game::showEmptyLotMessage(std::uint32_t lot) {
     constexpr std::uint32_t kUiText = 0x7FA7DC7C, kOkText = 0x008E0001;  // a string id, leakcheck: ok
-    constexpr std::uint32_t kForSaleText = 0x0082000E;  // a string id, leakcheck: ok
-    constexpr std::uint32_t kCommunityText = 0x0082000F;  // a string id, leakcheck: ok
     constexpr std::uint32_t kForSaleIcon = 0xA9601494, kCommunityIcon = 0xA9601493, kOkButton = 2;
-    const bool community = hoodUi_.communityType(lot) == 1;
+    const auto* card = hoodUi_.card(lot);
+    if (card == nullptr) {
+        return;
+    }
+    const auto message = ts2::sim::emptyLotMessage({card->lotType, card->owned, hoodUi_.hoodType()});
     endCameraDrag();
-    const auto picture = data_.image(kImages, community ? kCommunityIcon : kForSaleIcon);
-    hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, data_.text(kNeighborhoodText, community ? kCommunityText : kForSaleText),
-                      {{kOkButton, data_.text(kUiText, kOkText)}}, picture ? &*picture : nullptr);
+    const auto picture = data_.image(kImages, message.communityPicture ? kCommunityIcon : kForSaleIcon);
+    hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, data_.text(kNeighborhoodText, message.text), {{kOkButton, data_.text(kUiText, kOkText)}},
+                      picture ? &*picture : nullptr);
 }
 
 namespace {

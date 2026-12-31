@@ -435,6 +435,7 @@ add_library(ts2sim
     src/sim/move_out.cpp
     src/sim/move_in_rules.cpp
     src/sim/neighbor_lot_click.cpp
+    src/sim/empty_lot.cpp
     src/sim/lot_move.cpp
     src/sim/lot_move_roads.cpp
     src/sim/decoration_place.cpp

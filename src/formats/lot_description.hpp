@@ -24,7 +24,7 @@ struct LotDescription {
     // (simi::lotValue), 0x20 changed since the neighborhood was loaded.
     std::uint32_t flags = 0;
     std::string name;
-    std::string description;  // the text its card shows (a community lot's)
+    std::string description;
     // The hobbies the lot is for, bit 0 the first of the ten (from version 8). Lots without one may
     // hold any value.
     std::uint32_t hobbies = 0;

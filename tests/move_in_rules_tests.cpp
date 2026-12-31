@@ -1,6 +1,7 @@
 #include "test_support.hpp"
 
 #include "formats/qfs.hpp"
+#include "sim/empty_lot.hpp"
 #include "sim/move_in_rules.hpp"
 #include "sim/neighbor_lot_click.hpp"
 #include "sim/vacation_days.hpp"
@@ -212,6 +213,34 @@ void clicksOnNeighborsLotsReadTheNeighborhood() {
     CHECK(world.ownersFamily(5) == 3u && !world.ownersFamily(6));
 }
 
+bool says(const EmptyLot& lot, std::uint32_t table, std::uint32_t line) {
+    return emptyLotMessage(lot).text == (table << 16 | line);
+}
+
+void emptyLotsSayHowToPlayThem() {
+    constexpr std::int32_t kMain = 1, kCollege = 2, kIsland = 6;
+    CHECK(says({1, false, kMain}, 0x82, 0xF) && says({1, true, kCollege}, 0x82, 0xF) && says({1, false, kIsland}, 0xDD, 0x1D));
+    CHECK(says({0, false, kMain}, 0x82, 0xE) && says({0, false, kCollege}, 0xC9, 0xD) && says({0, false, kIsland}, 0xDD, 0x1B));
+    CHECK(says({0, true, kMain}, 0xDD, 0xB) && says({0, true, kCollege}, 0xDD, 0xB) && says({0, true, kIsland}, 0xDD, 0x1C));
+    CHECK(says({5, false, kMain}, 0xDD, 0x22) && says({5, false, kIsland}, 0xDD, 0x1A));
+    CHECK(says({2, false, kCollege}, 0xC9, 0x20) && says({2, false, kIsland}, 0x82, 0xE));
+    for (const std::uint8_t other : {std::uint8_t{3}, std::uint8_t{7}, std::uint8_t{8}, std::uint8_t{10}}) {
+        CHECK(says({other, true, kMain}, 0x82, 0xE) && says({other, false, kCollege}, 0xC9, 0xD) && says({other, false, kIsland}, 0x82, 0xE));
+        CHECK(!emptyLotMessage({other, false, kMain}).communityPicture);
+    }
+    CHECK(emptyLotMessage({1, false, kIsland}).communityPicture && !emptyLotMessage({5, false, kIsland}).communityPicture);
+}
+
+void emptyLotsHaveACardByType() {
+    for (const std::uint8_t community : {std::uint8_t{1}, std::uint8_t{7}, std::uint8_t{10}}) {
+        CHECK(emptyLotCard({community, false, 1}) == EmptyLotCard::Community && emptyLotCard({community, true, 5}) == EmptyLotCard::OwnedCommunity);
+    }
+    CHECK(emptyLotCard({5, false, 1}) == EmptyLotCard::Lodging && emptyLotCard({5, true, 7}) == EmptyLotCard::Lodging);
+    CHECK(emptyLotCard({0, false, 5}) == EmptyLotCard::VacationHome && emptyLotCard({0, true, 7}) == EmptyLotCard::VacationHome);
+    CHECK(emptyLotCard({0, true, 4}) == EmptyLotCard::ForSale && emptyLotCard({0, false, 8}) == EmptyLotCard::ForSale);
+    CHECK(emptyLotCard({2, false, 2}) == EmptyLotCard::ForSale && emptyLotCard({3, false, 6}) == EmptyLotCard::ForSale);
+}
+
 void vacationDaysLeftFillTheMeter() {
     Inventory lot;
     CHECK(bookedVacationDays(lot) == 0);
@@ -235,6 +264,8 @@ std::vector<Test> moveInRulesTests() {
         {"apartments are taken or shared", apartmentsAreTakenOrShared},
         {"clicks on neighbors' lots ask by lot", clicksOnNeighborsLotsAskByLot},
         {"clicks on neighbors' lots read the neighborhood", clicksOnNeighborsLotsReadTheNeighborhood},
+        {"empty lots say how to play them", emptyLotsSayHowToPlayThem},
+        {"empty lots have a card by type", emptyLotsHaveACardByType},
         {"vacation days left fill the meter", vacationDaysLeftFillTheMeter},
         {"apartments are made from their building", apartmentsAreMadeFromTheirBuilding},
     };
