@@ -151,32 +151,68 @@ std::map<std::uint32_t, std::vector<Filed>> filedOutfits(const dbpf::PackageImag
     return filed;
 }
 
+struct InKeyOrder {
+    bool operator()(const scenegraph::Link& a, const scenegraph::Link& b) const {
+        return std::tie(a.type, a.group, a.instance, a.instanceHigh) < std::tie(b.type, b.group, b.instance, b.instanceHigh);
+    }
+};
+using Outfits = std::set<scenegraph::Link, InKeyOrder>;
+
+constexpr std::uint32_t kHuman = 1;
+
+void addClothesAndJewelry(Outfits& outfits, const scene::AgeData& sim, const scene::OutfitCatalog& catalog) {
+    constexpr std::uint32_t kTop = 0x04, kBody = 0x08, kBottom = 0x10, kAccessory = 0x20;
+    constexpr std::uint32_t kCategories = 0x1FFF & ~0x0C86u;  // all but 0x2, 0x4, bare skin (0x80), 0x400 and 0x800
+    for (const auto& [key, parts] : sim.lists) {
+        const std::uint32_t category = key >> 16, part = key & 0xFFFF;
+        if ((category & kCategories) != 0 && (part == kTop || part == kBody || part == kBottom)) {
+            outfits.insert(parts.begin(), parts.end());
+        }
+        if ((category & kCategories) == 0 || part != kAccessory) {
+            continue;
+        }
+        for (const scenegraph::Link& piece : parts) {
+            const scene::CatalogPart* own = scene::findPart(catalog, piece);
+            for (const scene::CatalogPart& version : catalog.faceOverlays) {
+                if (own != nullptr && version.key.type == piece.type && version.family == own->family && (version.species & kHuman) != 0) {
+                    outfits.insert(version.key);
+                }
+            }
+        }
+    }
+}
+
+// The list of collars (pacc0, pacc1...) ends at the first one missing.
+void addCollars(Outfits& outfits, const scene::AgeData& pet, const scene::OutfitCatalog& catalog) {
+    constexpr std::uint32_t kMeshOverlay = 0x0C1FE246;
+    constexpr std::size_t kGuidDigits = 32;
+    const std::uint32_t age = propset::number(pet.properties, "age"), gender = propset::number(pet.properties, "gender"),
+                        species = propset::number(pet.properties, "species"), count = propset::number(pet.properties, "numpacc");
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto collar = pet.properties.find("pacc" + std::to_string(i));
+        if (collar == pet.properties.end()) {
+            break;
+        }
+        const std::string family = scene::catalogGuid(collar->second).substr(0, kGuidDigits);
+        for (const scene::CatalogPart& version : catalog.faceOverlays) {
+            if (version.key.type == kMeshOverlay && version.family == family && (version.age & age) != 0 && (version.gender & gender) != 0 &&
+                (version.species & species) != 0) {
+                outfits.insert(version.key);
+            }
+        }
+    }
+}
+
 } // namespace
 
 std::vector<scenegraph::Link> broughtOutfits(std::span<const scene::AgeData* const> sims, const scene::OutfitCatalog& catalog) {
-    constexpr std::uint32_t kTop = 0x04, kBody = 0x08, kBottom = 0x10, kAccessory = 0x20, kHuman = 1;
-    constexpr std::uint32_t kCategories = 0x1FFF & ~0x0C86u;  // all but 0x2, 0x4, bare skin (0x80), 0x400 and 0x800
-    const auto inKeyOrder = [](const scenegraph::Link& a, const scenegraph::Link& b) {
-        return std::tie(a.type, a.group, a.instance, a.instanceHigh) < std::tie(b.type, b.group, b.instance, b.instanceHigh);
-    };
-    std::set<scenegraph::Link, decltype(inKeyOrder)> outfits(inKeyOrder);
+    Outfits outfits;
     for (const scene::AgeData* sim : sims) {
-        for (const auto& [key, parts] : sim->lists) {
-            const std::uint32_t category = key >> 16, part = key & 0xFFFF;
-            if ((category & kCategories) != 0 && (part == kTop || part == kBody || part == kBottom)) {
-                outfits.insert(parts.begin(), parts.end());
-            }
-            if ((category & kCategories) == 0 || part != kAccessory) {
-                continue;
-            }
-            for (const scenegraph::Link& piece : parts) {
-                const scene::CatalogPart* own = scene::findPart(catalog, piece);
-                for (const scene::CatalogPart& version : catalog.faceOverlays) {
-                    if (own != nullptr && version.key.type == piece.type && version.family == own->family && (version.species & kHuman) != 0) {
-                        outfits.insert(version.key);
-                    }
-                }
-            }
+        // Age data without a species is a human's.
+        if (propset::number(sim->properties, "species") <= kHuman) {
+            addClothesAndJewelry(outfits, *sim, catalog);
+        } else {
+            addCollars(outfits, *sim, catalog);
         }
     }
     return {outfits.begin(), outfits.end()};

@@ -8,42 +8,18 @@
 #include "content/ui_text.hpp"
 #include "diag/log.hpp"
 #include "first_load.hpp"
-#include "formats/dbpf.hpp"
 #include "formats/dbpf_writer.hpp"
-#include "formats/propset.hpp"
-#include "formats/reference_list.hpp"
-#include "scene/age_data.hpp"
 #include "sim/made_wardrobe.hpp"
 #include "sim/send_to_college.hpp"
+#include "sim_clothes.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <format>
-#include <optional>
 #include <utility>
+#include <vector>
 
 namespace app {
-
-namespace {
-
-constexpr std::uint32_t kAgeData = 0xAC598EAC;
-
-std::optional<ts2::scene::AgeData> ownOutfits(const std::filesystem::path& file) {
-    ts2::dbpf::Package package{file};
-    std::optional<ts2::dbpf::IndexEntry> data, references;
-    for (const auto& e : package.entries()) {
-        if (e.key.instance == 1 && e.key.type == kAgeData) {
-            data = e;
-        } else if (e.key.instance == 1 && e.key.type == ts2::reflist::kType) {
-            references = e;
-        }
-    }
-    if (!data || !references) {
-        return std::nullopt;
-    }
-    return ts2::scene::readAgeData(ts2::propset::parse(package.read(*data)), ts2::reflist::parse(package.read(*references)));
-}
-
-} // namespace
 
 void Game::openSendToCollege() {
     if (sendToCollege_.isOpen() || collegeTeensReading_.valid() || options_.lock == nullptr) {
@@ -154,22 +130,13 @@ std::string Game::sendSimsToCollege(const std::vector<std::int16_t>& picked, con
         ts2::sim::SentToCollege sent = ts2::sim::sendToCollege(main, name, sims, numbers(1));
 
         const auto& catalog = collegeOutfits_.get();
-        const CharacterFiles& characters = hoodUi_.characterFiles().get();
-        std::vector<ts2::scene::AgeData> outfits;
+        const auto characters = hoodUi_.characterFiles();
+        std::vector<std::uint32_t> guids;
         for (const auto& sim : sims) {
-            if (auto own = ownOutfits(characters.at(sim.guid))) {
-                outfits.push_back(std::move(*own));
-            }
+            guids.push_back(sim.guid);
         }
-        std::vector<const ts2::scene::AgeData*> each;
-        for (const auto& own : outfits) {
-            each.push_back(&own);
-        }
-        const auto productOf = [&](const ts2::scenegraph::Link& outfit) {
-            const auto* part = ts2::scene::findPart(catalog, outfit);
-            return part != nullptr ? part->product : 1u;
-        };
-        ts2::sim::addWardrobe(main, static_cast<std::int16_t>(sent.household), ts2::sim::broughtOutfits(each, catalog), numbers(1), productOf);
+        ts2::sim::addWardrobe(main, static_cast<std::int16_t>(sent.household), clothesOf(characters.get(), guids, catalog), numbers(1),
+                              productsIn(catalog));
 
         ts2::content::SaveWriter writer(*options_.lock);
         writer.add(mainFile, ts2::dbpf::writeImage(main), ts2::content::SaveTarget::Replace);

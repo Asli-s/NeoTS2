@@ -8299,6 +8299,72 @@ void newHouseholdsBringTheirClothes() {
     CHECK(hood.resources.size() == 6);
 }
 
+void petsBringOnlyTheirCollars() {
+    using ts2::scenegraph::Link;
+    constexpr std::uint32_t kMeshOverlay = 0x0C1FE246, kTextureOverlay = 0x2C1FD8A1, kLargeDog = 2, kCat = 8, kAdult = 8, kElder = 0x10;
+    const std::string studs = "11111111-0000-0000-0000-000000000001", bow = "22222222-0000-0000-0000-000000000002";
+    ts2::scene::OutfitCatalog catalog;
+    const auto add = [&](std::uint32_t type, std::uint32_t instance, const std::string& family, std::uint32_t age, std::uint32_t gender,
+                         std::uint32_t species) {
+        ts2::scene::CatalogPart part;
+        part.key = Link{type, 1, instance, 0};
+        part.family = ts2::scene::catalogGuid(family);
+        part.age = age;
+        part.gender = gender;
+        part.species = species;
+        catalog.faceOverlays.push_back(part);
+    };
+    add(kMeshOverlay, 1, studs, kAdult | kElder, 3, kLargeDog);
+    add(kMeshOverlay, 2, studs, kElder, 3, kLargeDog);
+    add(kMeshOverlay, 3, studs, kAdult, 1, kLargeDog);
+    add(kMeshOverlay, 4, studs, kAdult, 3, kCat);
+    add(kMeshOverlay, 5, bow, kAdult, 3, kLargeDog);
+    add(kTextureOverlay, 6, studs, kAdult, 3, kLargeDog);
+    ts2::scene::AgeData dog;
+    dog.properties = {{"age", "8"}, {"gender", "2"}, {"species", "2"}, {"numpacc", "4000000000"}, {"pacc0", studs}, {"pacc2", bow}};
+    dog.lists = {{0x1u << 16 | 0x8u, {Link{0xEBCF3E27, 1, 9, 0}}}};
+    const ts2::scene::AgeData* const pets[] = {&dog};
+    CHECK(ts2::sim::broughtOutfits(pets, catalog) == std::vector<Link>({Link{kMeshOverlay, 1, 1, 0}}));
+    dog.properties["numpacc"] = "0";
+    CHECK(ts2::sim::broughtOutfits(pets, catalog).empty());
+}
+
+void combinedHouseholdsKeepTheNewcomersClothes() {
+    using ts2::scenegraph::Link;
+    constexpr std::uint32_t kLocal = 0xFFFFFFFF;
+    const auto outfit = [](std::uint32_t instance) { return Link{0xEBCF3E27, 0x2C17B74A, instance, 0}; };
+    const auto productOf = [](const Link&) { return 1u; };
+    ts2::dbpf::PackageImage hood;
+    const auto put = [&](std::uint32_t type, std::uint32_t instance, const std::vector<std::uint8_t>& body) {
+        hood.resources.push_back(ts2::dbpf::storeResource({type, kLocal, instance, 0}, body));
+        hood.dataOrder.push_back(hood.resources.size() - 1);
+    };
+    for (const std::int16_t id : {std::int16_t{1}, std::int16_t{2}, std::int16_t{3}}) {
+        ts2::sdsc::Record sim;
+        sim.neighborId = id;
+        sim.guid = 0x100u + static_cast<std::uint32_t>(id);
+        put(ts2::sdsc::kType, static_cast<std::uint32_t>(id), ts2::sdsc::writeRecord(sim));
+    }
+    put(ts2::ngbh::kType, 0, ts2::ngbh::writeRecord({}));
+    ts2::sim::addHousehold(hood, 7, {"Goth", {0x101, 0x102}, 20000, 0});
+    ts2::sim::addHousehold(hood, 8, {"Lee", {0x102, 0x103}, 500, 0});
+    ts2::sim::addWardrobe(hood, 7, std::vector<Link>{outfit(1), outfit(2)}, 100, productOf);
+    ts2::sim::addWardrobe(hood, 8, std::vector<Link>{outfit(3), outfit(9)}, 200, productOf);
+
+    std::vector<std::uint32_t> asked;
+    const ts2::sim::JoiningClothes clothes{[&](const std::vector<std::uint32_t>& guids) {
+                                               asked = guids;
+                                               return std::vector<Link>{outfit(2), outfit(3)};
+                                           },
+                                           300, productOf};
+    CHECK(ts2::sim::combineHouseholds(hood, 8, 7, clothes).empty());
+    CHECK(asked == std::vector<std::uint32_t>{0x103});
+    const auto bytes = ts2::dbpf::writeImage(hood);
+    ts2::dbpf::Package package{std::span<const std::uint8_t>(bytes)};
+    const auto wardrobes = ts2::content::readHouseholdWardrobes(package);
+    CHECK(wardrobes.size() == 1 && wardrobes.contains(7) && wardrobes.at(7) == std::vector<Link>({outfit(1), outfit(2), outfit(3)}));
+}
+
 // Clothes households got on a lot join their wardrobes when it is saved.
 void boughtClothesJoinTheSavedWardrobe() {
     using ts2::scenegraph::Link;
@@ -8349,6 +8415,8 @@ void boughtClothesJoinTheSavedWardrobe() {
 std::vector<Test> simulationTests() {
     return {
         {"bought clothes join the saved wardrobe", boughtClothesJoinTheSavedWardrobe},
+        {"pets bring only their collars", petsBringOnlyTheirCollars},
+        {"combined households keep the newcomers' clothes", combinedHouseholdsKeepTheNewcomersClothes},
         {"the simulator record takes the simulation's globals and tick state", simulatorRecordTakesTheSimulationsGlobalsAndTickState},
         {"the object map record follows the lot's objects", objectMapRecordFollowsTheLotsObjects},
         {"an object with its fallback type keeps its place in the object map", fallbackObjectsKeepTheirPlaceInTheMap},

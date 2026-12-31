@@ -416,8 +416,6 @@ bool Execution::fitsWhereItStands(SimObject& object) {
 // members, and temp 0 becomes 0. On a lot with no household it waits for one, giving none until then.
 // A neighbor of a family leaves it first, even when it joins the same one. The last one leaving also
 // moves that family out of its home, and temp 0 is then the family's funds. An empty family is deleted.
-// BUGFIX: a Sim from another family brings the clothes it wears into the household's wardrobe. In the
-// game it brings none, so a dresser has nothing to plan its outfits from.
 std::optional<bool> Execution::addToFamily() {
     constexpr std::size_t kFamilyField = 0x3D, kClearedOnJoin = 0x43;
     constexpr std::int16_t kFirstKeptNumber = 31999;
@@ -464,7 +462,7 @@ std::optional<bool> Execution::addToFamily() {
     (*data)[kFamilyField] = family;
     (*data)[kClearedOnJoin] = 0;
     world().addFamilyMember(static_cast<std::uint16_t>(family), guid);
-    if (const auto& clothesOf = world().neighborOutfits(); current != 0 && !rejoins && clothesOf) {
+    if (const auto& clothesOf = world().neighborOutfits()) {
         for (const scenegraph::Link& piece : clothesOf(neighborId)) {
             world().addToFamilyWardrobe(static_cast<std::uint16_t>(family), piece);
         }

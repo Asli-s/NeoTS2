@@ -1528,8 +1528,8 @@ void addToFamilyLeavesTheOldFamily() {
         CHECK(w.world.familyWardrobe(6).empty());
     }
     {
-        SmallWorld w;  // a Sim of no family, such as a newborn
-        CHECK(join(w, {0x0D000008}, 0, 0) == Outcome::True && w.world.familyWardrobe(6).empty());
+        SmallWorld w;
+        CHECK(join(w, {0x0D000008}, 0, 0) == Outcome::True && w.world.familyWardrobe(6) == std::vector{worn});
     }
 }
 
@@ -1554,6 +1554,7 @@ void addToFamilyTakesItsOwnMemberAgain() {
         hood->familyMembers = {{4, std::move(members)}};
         hood->lotTypes[20] = 0;
         w.world.setNeighborhood(hood);
+        w.world.setNeighborOutfits([](std::int16_t) { return std::vector{ts2::scenegraph::Link{0xEBCF3E27, 1, 2, 3}}; });
         w.world.setLotNumber(playedLot);
         w.world.setSavedLotMoneyReader([](std::int32_t) { return ts2::sim::World::SavedLotMoney{.funds = 0, .value = 9000}; });
         Vm vm(code, {}, &w.world);
@@ -1564,7 +1565,7 @@ void addToFamilyTakesItsOwnMemberAgain() {
         CHECK(join(w, {0x0D000009, 0x0D000008}, 10) == Outcome::True && w.controller->thread.temps[0] == 0);
         CHECK(std::ranges::equal(w.world.familyMemberGuids(4), std::vector<std::uint32_t>{0x0D000008, 0x0D000009}));
         CHECK(w.world.neighborPersonValue(9, 0x3D) == 4 && w.world.neighborPersonValue(9, 0x43) == 0);
-        CHECK(w.world.familyLotIds(4)->home == 20);
+        CHECK(w.world.familyLotIds(4)->home == 20 && w.world.familyWardrobe(4).size() == 1);
     }
     {
         SmallWorld w;

@@ -1368,7 +1368,8 @@ private:
     std::optional<std::set<std::uint32_t>> buildAgeData(const ts2::sim::SimObject& sim, std::uint32_t age);
     void checkNeighborOutfits(std::int16_t neighbor);
     // The age data of the object of `guid`, each with its parts, in instance order (an outfit object's).
-    std::vector<ts2::scene::AgeData> outfitAgeData(std::uint32_t guid);
+    // `only` is an instance.
+    std::vector<ts2::scene::AgeData> outfitAgeData(std::uint32_t guid, std::optional<std::uint32_t> only = {});
     std::optional<ts2::sim::World::BuiltOutfit> buildOutfit(const ts2::sim::SimObject& sim,
                                                             const ts2::sim::World::OutfitBuildRequest& request);
     // A Sim the game dresses from an outfit source as it loads (person data 0x77-0x78, a uniform)

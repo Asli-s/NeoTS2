@@ -2,9 +2,13 @@
 
 #include "content/neighborhood.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/scenegraph.hpp"
+#include "sim/made_wardrobe.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <string>
+#include <vector>
 
 namespace ts2::sim {
 
@@ -30,10 +34,17 @@ enum class CombineRefusal {
 };
 CombineRefusal combineRefusal(const HouseholdCount& lot, const HouseholdCount& moving, bool lotHouseholdAway, const HouseholdLimits& limits);
 
-// Combine Households in the neighborhood's package. Not done yet: the wardrobe items the lot household
-// gains, the moving household's inventory tokens and family history.
+// Without `of` they bring nothing.
+struct JoiningClothes {
+    std::function<std::vector<scenegraph::Link>(const std::vector<std::uint32_t>& guids)> of;
+    std::uint32_t firstEntry = 1;
+    ProductOf productOf;
+};
+
+// Combine Households in the neighborhood's package. The Sims bring the clothes of their own files, and the
+// rest of their old wardrobe is gone, as in the game. Not done yet: its inventory tokens and family history.
 // Returns an empty text when it worked, else why not, and the package is then not to be written.
-std::string combineHouseholds(dbpf::PackageImage& hood, std::uint32_t moving, std::uint32_t lot);
+std::string combineHouseholds(dbpf::PackageImage& hood, std::uint32_t moving, std::uint32_t lot, const JoiningClothes& clothes = {});
 
 // Takes a deleted household out of the neighborhood's package: its family record and name, its
 // inventory and its wardrobe. A record that can't be read stays.

@@ -136,7 +136,7 @@ void removeHousehold(dbpf::PackageImage& hood, std::uint32_t family) {
     });
 }
 
-std::string combineHouseholds(dbpf::PackageImage& hood, std::uint32_t moving, std::uint32_t lot) {
+std::string combineHouseholds(dbpf::PackageImage& hood, std::uint32_t moving, std::uint32_t lot, const JoiningClothes& clothes) {
     try {
         if (moving == lot) {
             return "a household can't be added to itself";
@@ -184,6 +184,7 @@ std::string combineHouseholds(dbpf::PackageImage& hood, std::uint32_t moving, st
         }
         // A Sim without a description only leaves its household.
         std::vector<std::pair<std::size_t, sdsc::Record>> moved;
+        std::vector<std::uint32_t> joined;
         for (const std::uint32_t guid : from.members) {
             const auto description = descriptions.find(guid);
             if (description == descriptions.end()) {
@@ -195,6 +196,7 @@ std::string combineHouseholds(dbpf::PackageImage& hood, std::uint32_t moving, st
                 changed.personData[kFamilyPersonData] = 0;
             } else {
                 to.members.push_back(guid);
+                joined.push_back(guid);
                 changed.personData[kFamilyPersonData] = static_cast<std::int16_t>(lot);
                 changed.personData[kPersonData43] = 0;
             }
@@ -206,6 +208,10 @@ std::string combineHouseholds(dbpf::PackageImage& hood, std::uint32_t moving, st
             hood.resources[index] = dbpf::storeResource(hood.resources[index].key, sdsc::writeRecord(changed));
         }
         *lotRecord = dbpf::storeResource(lotRecord->key, fami::write(to));
+        // The game's own families have no wardrobe.
+        if (clothes.of && lot > 0 && lot < fami::kFirstGameFamily) {
+            addToWardrobes(hood, {{lot, clothes.of(joined)}}, clothes.firstEntry, clothes.productOf);
+        }
         removeHousehold(hood, moving);
         return {};
     } catch (const std::exception& ex) {

@@ -7,6 +7,7 @@
 #include "neighborhood.hpp"
 #include "neighborhood_ui.hpp"
 #include "orbit.hpp"
+#include "sim_clothes.hpp"
 
 #include "content/cameras.hpp"
 #include "content/install.hpp"
@@ -613,7 +614,12 @@ void Game::runShownCombine() {
             throw std::runtime_error("the neighborhood's package could not be read");
         }
         ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(hoodBytes);
-        if (const std::string why = ts2::sim::combineHouseholds(hood, moving, lot); !why.empty()) {
+        const auto catalog = skinCatalogs_.latest(assets_).outfits;
+        const auto characters = hoodUi_.characterFiles();
+        const ts2::sim::JoiningClothes clothes{
+            [&](const std::vector<std::uint32_t>& guids) { return app::clothesOf(characters.get(), guids, catalog.get()); },
+            app::guidCountDraws()(1), app::productsIn(catalog.get())};
+        if (const std::string why = ts2::sim::combineHouseholds(hood, moving, lot, clothes); !why.empty()) {
             throw std::runtime_error(why);
         }
         ts2::content::SaveWriter writer(*options_.lock);

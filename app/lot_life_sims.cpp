@@ -11,6 +11,7 @@
 #include "scene/newborn_face.hpp"
 #include "scene/newborn_face_shape.hpp"
 #include "scene/pet_breeds.hpp"
+#include "sim/made_wardrobe.hpp"
 #include "sim/new_breed.hpp"
 #include "content/downloads.hpp"
 
@@ -611,7 +612,7 @@ std::optional<std::set<std::uint32_t>> LotLife::buildAgeData(const ts2::sim::Sim
     }
 }
 
-std::vector<ts2::scene::AgeData> LotLife::outfitAgeData(std::uint32_t guid) {
+std::vector<ts2::scene::AgeData> LotLife::outfitAgeData(std::uint32_t guid, std::optional<std::uint32_t> only) {
     constexpr std::uint32_t kAgeData = 0xAC598EAC;
     std::vector<ts2::scene::AgeData> outfits;
     const auto* type = sim_->code().objectType(guid);
@@ -624,6 +625,9 @@ std::vector<ts2::scene::AgeData> LotLife::outfitAgeData(std::uint32_t guid) {
         references[instance] = std::move(bytes);
     }
     for (const auto& [instance, bytes] : sim_->code().groupResources(kAgeData, type->group)) {
+        if (only && instance != *only) {
+            continue;
+        }
         try {
             const auto refs = references.find(instance);
             outfits.push_back(ts2::scene::readAgeData(ts2::propset::parse(bytes), refs != references.end()
@@ -2953,6 +2957,32 @@ std::optional<ts2::scene::Actor> LotLife::addEverydaySim(ts2::scene::Scene& scen
 bool LotLife::isMadeHuman(std::int16_t neighbor) const {
     const auto* saved = neighbor != 0 ? sim_->world().neighbor(neighbor) : nullptr;
     return saved != nullptr && saved->madeAs && !ts2::sim::isPet(*saved) && !sim_->characterFile(neighbor);
+}
+
+std::vector<ts2::scenegraph::Link> LotLife::neighborOutfits(std::int16_t neighbor) {
+    constexpr std::uint32_t kOwnAgeData = 1;
+    const auto* saved = sim_->world().neighbor(neighbor);
+    // What a newborn brings is not known yet.
+    if (saved == nullptr || (!sim_->characterFile(neighbor) && saved->parentA != 0 && !saved->madeAs)) {
+        return {};
+    }
+    std::vector<ts2::scene::AgeData> looks;
+    try {
+        if (isMadeHuman(neighbor)) {
+            looks.push_back(madeLook(neighbor, *saved->madeAs)->data);
+        } else if (const auto pet = madePet(neighbor)) {
+            looks.push_back(ts2::scene::readAgeData(ts2::propset::parse(ts2::propset::writeBinary(pet->parts.look.ageData)), {}));
+        } else {
+            looks = outfitAgeData(saved->guid, kOwnAgeData);
+        }
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::format("neighbor {} brings no clothes along: {}", neighbor, ex.what()));
+    }
+    std::vector<const ts2::scene::AgeData*> each;
+    for (const auto& look : looks) {
+        each.push_back(&look);
+    }
+    return ts2::sim::broughtOutfits(each, outfitCatalog_.get());
 }
 
 bool LotLife::looksFromObject(const ts2::sim::SimObject& sim) const {

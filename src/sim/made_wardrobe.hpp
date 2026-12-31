@@ -13,8 +13,8 @@
 
 namespace ts2::sim {
 
-// Each top, bottom, whole outfit and piece of jewelry of the Sims once, in key order. Jewelry comes
-// in every version the catalog has of it, for all ages and both genders.
+// Each piece once, in key order. A human brings its jewelry in every version, for all ages and both genders.
+// A pet brings only collars, in the versions for its own age, gender and species.
 std::vector<scenegraph::Link> broughtOutfits(std::span<const scene::AgeData* const> sims, const scene::OutfitCatalog& catalog);
 
 // An outfit's "product" property, 1 for one without.
