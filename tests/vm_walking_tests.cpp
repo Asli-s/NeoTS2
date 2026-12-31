@@ -871,9 +871,11 @@ void stairsAreWalkedOntoAndOff() {
             if (sim.walking && sim.walking->climbing && climbStarted == 0) {
                 climbStarted = world.clockMs();
                 CHECK(sim.personData[0xF0] == (sim.lastFoot < 0.25f ? 1 : 2));
+                CHECK(stair.data[0x3E] == 1);
             }
         }
         CHECK(climbStarted > 0 && sim.walking && !sim.walking->climbing && !sim.walking->plan.segments.empty());
+        CHECK(stair.data[0x3E] == 0);
         if (sim.walking && !sim.walking->plan.segments.empty()) {
             const auto& plan = sim.walking->plan;
             CHECK((plan.segments.front().kind == Kind::Start) == !c.onward && plan.segments.back().kind == Kind::Stop);

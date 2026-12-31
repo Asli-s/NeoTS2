@@ -9,9 +9,10 @@ namespace {
 
 constexpr int kUnsupported = 0x48, kSideOffLot = 0x40, kNotDiagonal = 0x4C, kLocked = 0x45, kUneven = 0x49, kOnLotEdge = 0x45, kInPond = 0x47, kOnBeach = 0xA4, kTooSteep = 0x31,
               kBelowGround = 0x1C;
-constexpr int kObjectInTheWay = 0x0C, kSimInTheWay = 0x4B, kSharesEdge = 0x41, kTouchesArch = 0x4D, kTouchesWall = 0x50, kTouchesOther = 0;
+constexpr int kObjectInTheWay = 0x0C, kObjectOnPost = 0x4F, kSimInTheWay = 0x4B, kSharesEdge = 0x41, kTouchesArch = 0x4D, kTouchesWall = 0x50, kTouchesOther = 0;
 constexpr float kSteepest = 1.7320508f;  // tan 60 degrees
 constexpr std::uint32_t kWall300 = 300, kWall301 = 301;
+constexpr std::uint16_t kOnFencePost = 0x2000;  // of object data 0x2A
 
 // The kinds a style may not share an edge with, and may not meet at an end, as bits by kind.
 struct KindMasks {
@@ -262,6 +263,71 @@ bool TerrainEdit::supported(const WallSegment& s) const {
     return false;
 }
 
+bool TerrainEdit::objectOnPost(float x, float y, std::int32_t level) const {
+    if (!objects_) {
+        return false;
+    }
+    const auto on = objects_(static_cast<std::int32_t>(x), static_cast<std::int32_t>(y), level);
+    return std::any_of(on.begin(), on.end(), [&](const TerrainObject& o) {
+        return (o.placement & kOnFencePost) != 0 && !o.inSlot && o.x == x && o.y == y;
+    });
+}
+
+// An arch's ends must be free: no post there that a gate or door hides, and no object within a twentieth of a
+// tile. An object may cross the section's middle. Data 0x2A bit 0x400 passes an object over.
+bool TerrainEdit::archEndsClear(const WallSegment& s) const {
+    constexpr float kReach = 0.05f;
+    constexpr std::uint16_t kPassedOver = 0x400 | kOnFencePost;
+    const std::array<std::pair<float, float>, 2> ends{{{s.ax, s.ay}, {s.bx, s.by}}};
+    if (hiddenPost_ && std::any_of(ends.begin(), ends.end(), [&](const auto& e) {
+            return hiddenPost_({static_cast<std::int32_t>(e.first), static_cast<std::int32_t>(e.second), s.level});
+        })) {
+        return false;
+    }
+    if (!objects_) {
+        return true;
+    }
+    const auto reachesEnd = [&](const std::array<float, 4>& r) {
+        return r[0] < r[2] && r[1] < r[3] && std::any_of(ends.begin(), ends.end(), [&](const auto& e) {
+                   return e.first - kReach < r[2] && e.first + kReach > r[0] && e.second - kReach < r[3] && e.second + kReach > r[1];
+               });
+    };
+    const float x0 = std::min(s.ax, s.bx), y0 = std::min(s.ay, s.by), x1 = std::max(s.ax, s.bx), y1 = std::max(s.ay, s.by);
+    const bool alongX = s.ax != s.bx;
+    const std::array<WallSegment, 3> pieces{s, alongX ? WallSegment{x0 - 1, y0, x0, y0, s.level} : WallSegment{x0, y0 - 1, x0, y0, s.level},
+                                            alongX ? WallSegment{x1, y0, x1 + 1, y0, s.level} : WallSegment{x0, y1, x0, y1 + 1, s.level}};
+    for (const WallSegment& piece : pieces) {
+        for (const TileQuarter& side : {leftQuarter(piece), leftQuarter(piece.reversed())}) {
+            if (!tileInLot(tileOf(side))) {
+                continue;
+            }
+            for (const auto& o : objects_(side.x, side.y, side.level)) {
+                if (o.hidden == 0 && !o.inSlot && (o.placement & kPassedOver) == 0 && std::any_of(o.footprint.begin(), o.footprint.end(), reachesEnd)) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool TerrainEdit::checkArch(const WallSegment& s, std::vector<TerrainRefusal>& refusals) const {
+    const std::size_t before = refusals.size();
+    const float midX = (s.ax + s.bx) / 2, midY = (s.ay + s.by) / 2;
+    if (!tileInside(tileOf(leftQuarter(s))) && !tileInside(tileOf(leftQuarter(s.reversed())))) {
+        refuse(&refusals, kOnLotEdge, midX, midY, s.level);
+    }
+    for (const auto& [x, y] : {std::pair{s.ax, s.ay}, std::pair{s.bx, s.by}}) {
+        if (objectOnPost(x, y, s.level)) {
+            refuse(&refusals, kObjectOnPost, x, y, s.level);
+        }
+    }
+    if (!archEndsClear(s)) {
+        refuse(&refusals, kObjectInTheWay, midX, midY, s.level);
+    }
+    return refusals.size() == before;
+}
+
 bool TerrainEdit::checkWall(const WallSegment& s, const WallRules& rules, std::vector<TerrainRefusal>& refusals) const {
     using Kind = WallRules::Kind;
     const std::size_t before = refusals.size();
@@ -425,8 +491,7 @@ bool TerrainEdit::checkWall(const WallSegment& s, const WallRules& rules, std::v
     case Kind::Wall300:
         return true;
     case Kind::FenceArch:
-        // A fence arch's own checks are not done yet.
-        return true;
+        return checkArch(s, refusals);
     }
     return true;
 }

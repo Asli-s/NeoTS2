@@ -368,6 +368,10 @@ bool Game::layWallPlan(const WallTool::Plan& plan, const WallTool::Corner& from,
     edit.setHeldUp([&](const ts2::content::TileQuarter& q) {
         return support.heldUp(ts2::content::gridIndex(lot, q.level), q.x - bounds.minX, q.y - bounds.minY, std::countr_zero(q.mask));
     });
+    edit.setHiddenPosts([&](const ts2::content::TerrainCorner& c) {
+        return lot_.lotWalls && lot_.lotWalls->hiddenPosts.contains(
+                                    {ts2::content::gridIndex(lot, c.level), static_cast<float>(c.x), static_cast<float>(c.y)});
+    });
     const ts2::content::TerrainCorner start{from.y, from.x, from.storey - 1};
     const float h = edit.height(start);
     // A fence, half wall or arch run gets its posts once its last section is in.
@@ -376,12 +380,11 @@ bool Game::layWallPlan(const WallTool::Plan& plan, const WallTool::Corner& from,
     for (std::size_t i = 0; i < wanted.size(); ++i) {
         const auto& s = wanted[i];
         // A section whose first refusal is a wall already on its edge is left out and the plan goes
-        // on. Any other refusal fails the plan. The checks for objects other than Sims in the way are
-        // not done yet.
+        // on. Any other refusal fails the plan.
         constexpr int kSharesEdge = 0x41;
         std::vector<ts2::content::TerrainRefusal> reasons;
         const bool levelled = edit.flattenSection(s, h, style, reasons);
-        const bool passes = rules.kind != ts2::content::WallRules::Kind::FenceArch ? edit.checkWall(s, rules, reasons) && levelled : levelled;
+        const bool passes = edit.checkWall(s, rules, reasons) && levelled;
         if (!reasons.empty() && reasons.front().code != kSharesEdge) {
             refusals = std::move(reasons);
             takeOutPlannedWalls();
@@ -482,13 +485,8 @@ std::vector<ts2::content::TerrainObject> Game::terrainObjects(std::int32_t x, st
     if (!lotLife_) {
         return out;
     }
-    constexpr std::size_t kFacingField = 1, kPlacementField = 0x2A, kHiddenField = 0x22, kWallFlagsField = 0x0D;
+    constexpr std::size_t kFacingField = 1, kContainerField = 2, kPlacementField = 0x2A, kHiddenField = 0x22, kWallFlagsField = 0x0D;
     constexpr double kUnit = 65536;
-    // Helper objects that never stop the storey under them getting lower: Come And See (and its
-    // deleted copy and one more), Destination, Swim Here and the grave marker.
-    static constexpr std::uint32_t kHelpers[] = {0x4C859106, 0xACC53DFF, 0xEC85F0F3, 0x000007C4, 0xECFEDB37, 0x6CD4A8BC};
-    static const std::map<std::uint32_t, std::string> kNone;
-    const auto& saved = lotContent_ ? lotContent_->objectModels : kNone;
     lotLife_->simulation().world().nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const ts2::sim::SimObject& o) {
         // The simulation's tiles and positions run the other way round from the wall graph.
         if (o.removed || !o.tile || o.tile->y != x || o.tile->x != y || o.tile->level - 1 != level) {
@@ -521,6 +519,7 @@ std::vector<ts2::content::TerrainObject> Game::terrainObjects(std::int32_t x, st
         }
         t.bought = priced->field(ts2::objd::field::kPrice) != 0;
         t.levelsGround = ts2::sim::levelsGround(o);
+        t.inSlot = o.data[kContainerField] > 0;
         t.x = static_cast<float>(o.y / kUnit);
         t.y = static_cast<float>(o.x / kUnit);
         t.direction = (2 - o.data[kFacingField]) & 7;

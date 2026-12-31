@@ -410,6 +410,37 @@ void Game::stairsButton(bool down) {
     }
 }
 
+std::optional<LotLife::HandRefusal> Game::staircaseRefusal(std::int32_t number, const std::vector<std::uint32_t>& pieces) {
+    std::vector<std::uint32_t> tested;
+    for (const std::int16_t id : listedStairs(number).listed) {
+        // A save's list can name objects that are gone, whose ids other objects may have now.
+        if (const auto* o = lotLife_->simulation().world().find(id); o != nullptr && !o->removed && o->staircase == number) {
+            tested.push_back(static_cast<std::uint32_t>(id));
+        }
+    }
+    std::optional<LotLife::HandRefusal> lowest;
+    for (const std::uint32_t piece : tested.empty() ? pieces : tested) {
+        if (const int code = lotLife_->deleteRefusal(piece); code != 0 && (!lowest || code < lowest->code)) {
+            lowest = LotLife::HandRefusal{code, piece};
+        }
+    }
+    return lowest;
+}
+
+void Game::sayStaircaseStays(const LotLife::HandRefusal& refusal) {
+    app::BuyHand::Paid refused;
+    refused.what = app::BuyHand::Paid::What::Refused;
+    refused.refusal = refusal.code;
+    refused.refusedAt = refusal.at;
+    // The landings have no model to point at.
+    if (!lotLife_->handScenePoint(refusal.at, lot_)) {
+        if (const auto at = lotLife_->handSpotOf(refusal.at)) {
+            refused.spot = ts2::sim::LotSimulation::PlaceRefusal{static_cast<std::int16_t>(refusal.code), at->x, at->y, at->storey};
+        }
+    }
+    refusedHand(refused);
+}
+
 bool Game::deleteStaircase(std::uint32_t object, bool stairsTool) {
     constexpr std::size_t kValueField = 0x29;
     const auto* piece = lotLife_ ? lotLife_->simulation().world().find(static_cast<std::int16_t>(object)) : nullptr;
@@ -417,7 +448,7 @@ bool Game::deleteStaircase(std::uint32_t object, bool stairsTool) {
         return false;
     }
     // Every piece of the staircase, each multi-tile one by its lead. The game gives back what the steps
-    // were bought for. Its check of each piece before it deletes one is not done yet.
+    // were bought for.
     const std::int32_t number = piece->staircase;
     std::vector<std::uint32_t> pieces;
     std::int32_t refund = 0;
@@ -427,11 +458,14 @@ bool Game::deleteStaircase(std::uint32_t object, bool stairsTool) {
             pieces.push_back(id);
             refund += o.data[kValueField];
         }
-        return false;
-    });
-    for (const std::uint32_t p : pieces) {
-        (void)lotLife_->handKeep(p, 0);
     }
+    if (const auto refusal = staircaseRefusal(number, pieces)) {
+        if (!stairsTool) {
+            sayStaircaseStays(*refusal);
+        }
+        return true;
+    }
+    const std::uint32_t taken = takeStaircase(number, pieces);
     const std::int32_t given = buildFree() ? 0 : refund;
     lotLife_->handPay(-given);
     BuiltStairs record = listedStairs(number);

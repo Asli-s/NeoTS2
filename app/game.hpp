@@ -3340,6 +3340,10 @@ private:
     // piece can't be deleted, all of it stays, and only the sledgehammer says why. False when `object` isn't a
     // stair piece.
     bool deleteStaircase(std::uint32_t object, bool stairsTool);
+    // Why the staircase can't be deleted. Of several refusals the one with the lowest code is told. `pieces` are
+    // tested when the staircase has no entry in the list.
+    std::optional<app::LotLife::HandRefusal> staircaseRefusal(std::int32_t number, const std::vector<std::uint32_t>& pieces);
+    void sayStaircaseStays(const app::LotLife::HandRefusal& refusal);
     std::optional<std::int32_t> stairsPressedNumber_;  // the staircase a Ctrl press of the stairs tool was on
     std::uint32_t stairsPressedObject_ = 0;
     std::optional<std::array<float, 3>> stairsRay_;  // the mouse's last ray over the lot

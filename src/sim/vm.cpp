@@ -1559,6 +1559,12 @@ Vm::RunState::Next Vm::RunState::walk(const bhav::Instruction& in, Frame& f) {
         noteRunStarted();
         frames_.back().stackObjectId = walk.stackObject;
         frames_.back().callerReruns = true;
+        // A stair's Portal tree runs on the stair's entry part, which the Sim has in use until it is over.
+        if (walk.kind == Execution::WalkStep::Kind::Stair && me_ != nullptr && me_->isPerson() && vm_.world_ != nullptr) {
+            frames_.back().runningOnId = walk.stackObject;
+            frames_.back().inUseList = true;
+            vm_.world_->countUse(frames_.back());
+        }
         return Next::Continue;
     }
     if (me_ != nullptr) {

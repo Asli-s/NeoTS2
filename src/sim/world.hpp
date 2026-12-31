@@ -141,8 +141,8 @@ struct Frame {
     // Which one (its QueuedInteraction::id).
     std::uint32_t interactionId = 0;
     // The frame is in its Sim's list of objects in use: pushing it raised the use count (object data
-    // 0x3E) of the object it runs on, and taking it off lowers it. Interactions and the trees Run
-    // Functional Tree pushes are.
+    // 0x3E) of the object it runs on, and taking it off lowers it. Interactions, the trees Run
+    // Functional Tree pushes and the Portal trees of stairs are.
     bool inUseList = false;
 };
 

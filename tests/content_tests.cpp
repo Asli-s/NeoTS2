@@ -5151,6 +5151,126 @@ void wallChecksRefuseLikeTheGame() {
     CHECK(code({3, 4, 4, 4, 1}, wall) == 0 && code({2, 4, 3, 4, 1}, wall) == 0x48);
 }
 
+struct FlatLot {
+    static constexpr std::uint32_t kSide = 8;
+    ts2::content::Lot lot;
+    std::map<std::uint32_t, ts2::wallgraph::WallGraph> graphs;
+    std::map<std::uint32_t, ts2::array3d::Array3D> grids;
+    std::vector<ts2::walllayer::Entry> coverings;
+    std::map<std::uint16_t, ts2::stringmap::Entry> patterns;
+    ts2::content::BuildScripts scripts;
+    ts2::content::TerrainChanges changes;
+    FlatLot() {
+        lot.worldBounds = ts2::content::WorldBounds{0, 0, 0, kSide - 1, kSide - 1, 0};
+        for (const std::uint32_t instance : {5u, 6u, 7u, 19u, 22u, 24u}) {
+            ts2::wallgraph::WallGraph g;
+            g.width = g.height = static_cast<std::int32_t>(kSide);
+            g.levels = 1;
+            g.rooms = {0};
+            graphs[instance] = g;
+        }
+    }
+};
+
+void archesKeepTheirEndsClear() {
+    using namespace ts2::content;
+    FlatLot flat;
+    flat.scripts.addWallStyles("wall 1\n");
+    constexpr std::int32_t kLast = static_cast<std::int32_t>(FlatLot::kSide) - 1;
+    WallManager walls(flat.graphs, flat.grids, flat.coverings, flat.patterns, {0, 0, 0, kLast, kLast, 0}, flat.scripts);
+    std::optional<TerrainObject> placed;
+    TerrainEdit edit(flat.lot, walls, flat.scripts, [&](std::int32_t x, std::int32_t y, std::int32_t level) {
+        const bool here = placed && level == 0 && x == static_cast<std::int32_t>(placed->x) && y == static_cast<std::int32_t>(placed->y);
+        return here ? std::vector<TerrainObject>{*placed} : std::vector<TerrainObject>{};
+    }, flat.changes, std::nullopt);
+    const WallRules arch{WallRules::Kind::FenceArch, false, false, true};
+    std::vector<TerrainRefusal> refusals;
+    const auto code = [&](const WallSegment& s) {
+        refusals.clear();
+        return edit.checkWall(s, arch, refusals) ? 0 : refusals.empty() ? -1 : refusals.front().code;
+    };
+    const auto put = [&](float x, float y, std::vector<std::array<float, 4>> footprint) {
+        placed = TerrainObject{};
+        placed->x = x;
+        placed->y = y;
+        placed->footprint = std::move(footprint);
+    };
+    const WallSegment section{3, 3, 4, 3, 0};
+    CHECK(code(section) == 0 && code({3, 3, 4, 4, 0}) == 0x4C);
+    CHECK(code({1, 0, 1, 1, 0}) == 0x45 && code({1, 3, 1, 4, 0}) == 0 && code({0, 3, 0, 4, 0}) == 0x40);
+    put(4.0f, 3.0f, {});
+    CHECK(code(section) == 0);
+    placed->placement = 0x2000;
+    CHECK(code(section) == 0x4F && refusals.size() == 1 && refusals.front().x == 4.0f);
+    placed->inSlot = true;
+    CHECK(code(section) == 0);
+    put(3.5f, 3.5f, {{3.3f, 3.0f, 3.7f, 3.9f}});
+    CHECK(code(section) == 0);
+    put(3.5f, 3.5f, {{3.3f, 3.0f, 4.0f, 3.9f}});
+    CHECK(code(section) == 0x0C);
+    put(4.5f, 3.5f, {{4.02f, 3.0f, 5.0f, 4.0f}});
+    CHECK(code(section) == 0x0C && code({4, 3, 3, 3, 0}) == 0x0C);
+    placed->placement = 0x400;
+    CHECK(code(section) == 0);
+    placed->placement = 0;
+    placed->hidden = 1;
+    CHECK(code(section) == 0);
+    placed->hidden = 0;
+    placed->inSlot = true;
+    CHECK(code(section) == 0);
+    placed.reset();
+    edit.setHiddenPosts([](const TerrainCorner& c) { return c == TerrainCorner{3, 3, 0}; });
+    CHECK(code(section) == 0x0C && code({4, 3, 5, 3, 0}) == 0);
+    CHECK(walls.add(1, "", "", {5, 3, 5, 4, 0}) && code({4, 3, 5, 3, 0}) == 0x50);
+}
+
+void archesLevelTheirGround() {
+    using namespace ts2::content;
+    FlatLot flat;
+    constexpr std::uint32_t kCorners = FlatLot::kSide + 1, kArch = 26;
+    constexpr std::int32_t kLast = static_cast<std::int32_t>(FlatLot::kSide) - 1;
+    flat.scripts.fenceArches.insert(kArch);
+    ts2::array3d::Array3D heights;
+    heights.width = heights.height = kCorners;
+    heights.levels = 1;
+    heights.elementSize = 4;
+    heights.elements.assign(std::size_t{kCorners} * kCorners * 4, 0);
+    flat.lot.grids[kFloorHeightGridInstance] = heights;
+    std::vector<ts2::walllayer::Entry> arches;
+    WallManager walls(flat.graphs, flat.grids, flat.coverings, flat.patterns, {0, 0, 0, kLast, kLast, 0}, flat.scripts);
+    walls.setArches(&arches);
+    TerrainEdit edit(flat.lot, walls, flat.scripts, {}, flat.changes, std::nullopt);
+    edit.digGround({4, 3, 0}, 0.1875f);
+    const WallRules arch{WallRules::Kind::FenceArch, false, false, true};
+    std::vector<TerrainRefusal> refusals;
+    CHECK(!edit.checkWall({3, 3, 4, 3, 0}, arch, refusals) && refusals.size() == 1 && refusals.front().code == 0x49);
+    refusals.clear();
+    CHECK(edit.flattenSection({3, 3, 4, 3, 0}, 0.0f, kArch, refusals) && edit.height({4, 3, 0}) == 0.0f);
+    CHECK(edit.checkWall({3, 3, 4, 3, 0}, arch, refusals) && refusals.empty());
+    CHECK(edit.check({4, 3, 0}, 0.1875f, TerrainEdit::kWallFlags, &refusals));
+    CHECK(walls.add(kArch, "", "", {3, 3, 4, 3, 0}));
+    CHECK(!edit.check({4, 3, 0}, 0.1875f, TerrainEdit::kWallFlags, &refusals) && refusals.size() == 1 && refusals.front().code == 0x5C);
+    CHECK(edit.check({6, 6, 0}, 0.1875f, TerrainEdit::kWallFlags, nullptr));
+}
+
+void platformsKeepOffTheStreet() {
+    using namespace ts2::content;
+    FlatLot flat;
+    constexpr std::int32_t kLast = static_cast<std::int32_t>(FlatLot::kSide) - 1;
+    const WallManager walls(flat.graphs, flat.grids, flat.coverings, flat.patterns, {0, 0, 0, kLast, kLast, 0}, flat.scripts);
+    ts2::array3d::Array3D locked;
+    locked.width = locked.height = FlatLot::kSide;
+    locked.levels = 1;
+    locked.elementSize = 1;
+    locked.elements.assign(std::size_t{FlatLot::kSide} * FlatLot::kSide, 0);
+    locked.at(0, 5, 5)[0] = 1;
+    flat.lot.grids[kLockedTileGridInstance] = locked;
+    const TerrainEdit edit(flat.lot, walls, flat.scripts, {}, flat.changes, std::nullopt);
+    CHECK(edit.platformCornerAllowed({1, 1, 0}) && !edit.platformCornerAllowed({0, 3, 0}) && !edit.platformCornerAllowed({3, 0, 0}));
+    CHECK(edit.platformCornerAllowed({7, 7, 0}) && !edit.platformCornerAllowed({8, 3, 0}) && !edit.platformCornerAllowed({3, 8, 0}));
+    CHECK(!edit.platformCornerAllowed({5, 5, 0}) && !edit.platformCornerAllowed({5, 5, 1}) && edit.platformCornerAllowed({6, 6, 0}));
+}
+
 void halfWallRunsPutUpPosts() {
     using namespace ts2::content;
     constexpr std::uint32_t kSide = 8, kNoSpacing = 0xD5D75E5E, kEveryCorner = 0x0F911C64;
@@ -5722,6 +5842,9 @@ std::vector<Test> contentTests() {
         {"seabed rules come from the install's settings", seabedRulesComeFromTheInstallsSettings},
         {"steep ground is painted as cliff", steepGroundIsPaintedAsCliff},
         {"wall checks refuse like the game", wallChecksRefuseLikeTheGame},
+        {"arches keep their ends clear", archesKeepTheirEndsClear},
+        {"arches level their ground", archesLevelTheirGround},
+        {"platforms keep off the street", platformsKeepOffTheStreet},
         {"save writer replaces its targets", saveWriterReplacesItsTargets},
         {"save writer refuses wrong targets", saveWriterRefusesWrongTargets},
         {"save writer says when another program holds a package", saveWriterSaysWhenAnotherProgramHoldsAPackage},

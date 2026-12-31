@@ -37,7 +37,7 @@ constexpr float kSellBack = 0.8f;
 constexpr std::uint32_t kLevelFlags = 0x2BB7;
 // Placement errors (UI text table 0x89, see placement_errors.cpp).
 constexpr int kOffLot = 0x02, kFoundationUpstairs = 0x1A, kCornerUpstairs = 0x2F, kNoArea = 0x81, kCornerGround = 0x82, kSideRefused = 0x83,
-              kStageOnBox = 0x9B;
+              kStageUnderBox = 0x9A, kStageOnBox = 0x9B;
 // Stage refusals: an object in the way, a fence or half wall on the tile, a deck or foundation under it, a
 // pool under it, ground not level, and taking one out: its side refused, a deck or foundation on the tile,
 // an object that can't stay, a fence or half wall on it.
@@ -265,13 +265,8 @@ void Game::planPlatform() {
     if (pool && level > 0) {
         refuse(kPoolUpstairs, low[0], low[1]);
     }
-    // Both corners on the lot.
     const std::int32_t gridGround = ts2::content::groundGridLevel(lot);
-    const auto onLot = [&](const std::array<std::int32_t, 2>& c) {
-        const auto found = lot.grids.find(ts2::content::kPlatformRegionGridInstance);
-        return found != lot.grids.end() && c[0] >= 0 && c[1] >= 0 && static_cast<std::uint32_t>(c[0]) <= found->second.width &&
-               static_cast<std::uint32_t>(c[1]) <= found->second.height;
-    };
+    const auto onLot = [&](const std::array<std::int32_t, 2>& c) { return edit.platformCornerAllowed(corner(c[0], c[1], level)); };
     if (!onLot(low) || !onLot(high)) {
         const auto& off = onLot(low) ? high : low;
         refuse(kOffLot, off[0], off[1]);
@@ -332,6 +327,18 @@ void Game::planPlatform() {
         const auto found = scripts.platforms.find(regionAt(lot, gridGround + l, gx, gy, q));
         return found != scripts.platforms.end() ? std::optional(found->second.kind) : std::nullopt;
     };
+    const auto refuseStages = [&](int code) {
+        for (const auto& [gx, gy, q] : quarters) {
+            for (int up = 0; up < 2; ++up) {
+                if (kindAt(level + up, gx, gy, q) == PlatformKind::Stage) {
+                    refuse(code, gx, gy);
+                }
+            }
+        }
+    };
+    if (area && !refusal && !stage && !pool && !platformDemolish_) {
+        refuseStages(kStageUnderBox);
+    }
     // A quarter's tile edge, and the tile's diagonal from that edge's second end.
     const auto quarterEdges = [&](std::int32_t gx, std::int32_t gy, int q, bool diagonalToo) {
         const float x = static_cast<float>(gx), y = static_cast<float>(gy);
@@ -442,13 +449,7 @@ void Game::planPlatform() {
             }
         }
         if (!stage && !pool) {
-            for (const auto& [gx, gy, q] : quarters) {
-                for (int up = 0; up < 2; ++up) {
-                    if (kindAt(level + up, gx, gy, q) == PlatformKind::Stage) {
-                        refuse(kStageOnBox, gx, gy);
-                    }
-                }
-            }
+            refuseStages(kStageOnBox);
         }
         for (const auto& [tile, mask] : stage ? byTile : std::map<std::array<std::int32_t, 2>, std::uint8_t>{}) {
             if (const auto code = stageRemovalRefusal(level, tile[0], tile[1], mask)) {

@@ -49,6 +49,7 @@ struct TerrainObject {
     bool belowExempt = false;
     bool bought = false;  // it has a catalog price, which helper objects don't
     bool levelsGround = false;  // object data 0x28 bit 0x800, as driveways have
+    bool inSlot = false;  // it sits in another object's slot or in a hand
 };
 // The objects on a tile of the lot, in the wall graph's axes, on a level as walls count them.
 using TerrainObjects = std::function<std::vector<TerrainObject>(std::int32_t x, std::int32_t y, std::int32_t level)>;
@@ -111,11 +112,18 @@ public:
     bool cornerClear(const TerrainCorner& corner) const;
     // Whether a tile is a road or sidewalk tile, which the game keeps from being built on or levelled.
     bool tileLocked(const TerrainCorner& tile) const;
+    // Whether a foundation, deck, stage or pool may have a corner here: a tile in from the lot's edge, and the
+    // ground storey's tile there not locked. The high corner's tile is just outside the platform, so touching
+    // the sidewalk is refused too.
+    bool platformCornerAllowed(const TerrainCorner& corner) const;
+    bool cornerOnLot(const TerrainCorner& corner) const { return cornerInLot(corner); }
     // Whether a pool lies one storey under the whole tile.
     bool poolBelow(const TerrainCorner& tile) const { return poolUnder({tile.x, tile.y, tile.level, 0xF}); }
     // Whether a tile quarter (one bit in the mask) is held up from right below, for the wall checks'
     // support test. Without it only the ground storey is.
     void setHeldUp(std::function<bool(const TileQuarter&)> heldUp) { heldUp_ = std::move(heldUp); }
+    // Whether a gate or door hides the fence post at a corner. Without it none is hidden.
+    void setHiddenPosts(std::function<bool(const TerrainCorner&)> hidden) { hiddenPost_ = std::move(hidden); }
     // Whether a floor may go on a tile, for the check's flag 8, which refuses a corner of such a tile
     // (error 0x6C). The tile is in the wall graph's axes, on a level as walls count them.
     void setFloorAllowed(std::function<bool(const TerrainCorner& tile)> allowed) { floorAllowed_ = std::move(allowed); }
@@ -208,6 +216,10 @@ private:
     bool crossesDiagonal(const TileQuarter& tile, bool stageSide) const;
     bool supported(const WallSegment& section) const;
     bool boxCutByWall(const TerrainObject& o, std::int32_t level) const;
+    bool checkArch(const WallSegment& section, std::vector<TerrainRefusal>& refusals) const;
+    // Whether an object on a fence post (data 0x2A bit 0x2000), as a fence lamp is, stands on a corner.
+    bool objectOnPost(float x, float y, std::int32_t level) const;
+    bool archEndsClear(const WallSegment& section) const;
     bool awningOn(const TerrainCorner& tile) const;
     // On the lot but not in its outer ring of tiles.
     bool tileInside(const TerrainCorner& t) const;
@@ -240,6 +252,7 @@ private:
     const BuildScripts& scripts_;
     TerrainObjects objects_;
     std::function<bool(const TileQuarter&)> heldUp_;
+    std::function<bool(const TerrainCorner&)> hiddenPost_;
     std::function<bool(const TerrainCorner&)> floorAllowed_;
     TerrainChanges& changes_;
     WorldBounds bounds_;

@@ -321,6 +321,9 @@ bool TerrainEdit::needsFlat(std::uint32_t style, bool top) const {
     if (const auto fence = walls_.fence(style)) {
         return !top && (fence->halfWall || fence->bearsLoad);
     }
+    if (scripts_.fenceArches.contains(style)) {
+        return !top;
+    }
     const auto s = scripts_.wallStyles.find(style);
     return s != scripts_.wallStyles.end() && (top ? s->second.flatTop : s->second.flatBottom);
 }
@@ -332,6 +335,10 @@ bool TerrainEdit::tileLocked(const TerrainCorner& t) const {
     }
     const std::int32_t l = gridIndex(lot_, t.level), x = t.x - bounds_.minX, y = t.y - bounds_.minY;
     return grid->second.contains(l, x, y) && grid->second.at(l, x, y)[0] != 0;
+}
+
+bool TerrainEdit::platformCornerAllowed(const TerrainCorner& c) const {
+    return c.x > bounds_.minX && c.x <= bounds_.maxX && c.y > bounds_.minY && c.y <= bounds_.maxY && !tileLocked({c.x, c.y, 0});
 }
 
 bool TerrainEdit::cornerClear(const TerrainCorner& c) const {
@@ -536,7 +543,8 @@ bool TerrainEdit::downBad(const TerrainCorner& c, float h, std::uint32_t flags, 
     return true;
 }
 
-// Walls at the corner, or on the far diagonals of the tiles round it, that keep their ground flat.
+// Walls and fence arches at the corner, or walls on the far diagonals of the tiles round it, that keep
+// their ground flat.
 bool TerrainEdit::wallsBad(const TerrainCorner& c, std::vector<TerrainRefusal>* refusals) const {
     const auto found = [&](std::int32_t level, bool top, int code) {
         const float x = static_cast<float>(c.x), y = static_cast<float>(c.y);
@@ -545,6 +553,12 @@ bool TerrainEdit::wallsBad(const TerrainCorner& c, std::vector<TerrainRefusal>* 
                 refuse(refusals, code, (w.segment.ax + w.segment.bx) / 2, (w.segment.ay + w.segment.by) / 2, level);
                 return true;
             }
+        }
+        // A fence arch keeps its own ground level, not the storey above.
+        if (const auto arches = top ? std::vector<WallSegment>{} : walls_.archesAt(x, y, level); !arches.empty()) {
+            const WallSegment& a = arches.front();
+            refuse(refusals, code, (a.ax + a.bx) / 2, (a.ay + a.by) / 2, level);
+            return true;
         }
         const std::array<WallSegment, 4> diagonals{{{x, y + 1, x - 1, y, level},
                                                     {x - 1, y, x, y - 1, level},

@@ -57,7 +57,7 @@ bool copyInto(LazyArray<std::int16_t, N>& to, const std::vector<std::int16_t>& f
 // each run is on includes that run, so the object is let go of when the run returns.
 void restoreRuns(const xobj::PersonState& saved, SimObject& object) {
     std::vector<Frame>& frames = object.thread.frames;
-    // The trees of a walk or a turn raise no use count here, so they lower none.
+    // The trees of a walk or a turn raise no use count here. A stair's Portal tree does (see restoreStairUses).
     const auto startedByRoute = [&](std::size_t frame) {
         const Frame& below = frames[frame - 1];
         const std::uint16_t opcode = below.code->instructions[below.pc].opcode;
@@ -750,6 +750,35 @@ void freeUnusedObjects(const content::Lot& lot, World& world, LotWorldReport& re
     });
 }
 
+// A Sim saved on a stair lets go of the stair's entry part when the Portal tree returns. The tree's fifth
+// parameter is that part. A count saved as 0 has nothing to give back.
+void restoreStairUses(const content::Lot& lot, World& world) {
+    constexpr std::size_t kUseCountField = 0x3E, kEntryPartParam = 4;
+    for (const content::LotObject& loaded : lot.objects) {
+        const xobj::SavedObject& saved = loaded.state;
+        SimObject* sim = loaded.id <= 0x7FFF ? world.find(static_cast<std::int16_t>(loaded.id)) : nullptr;
+        if (sim == nullptr || !saved.person || saved.person->stateUnread) {
+            continue;
+        }
+        std::vector<Frame>& frames = sim->thread.frames;
+        for (const xobj::SavedRun& run : saved.person->state.runs) {
+            if (run.depth < 2 || static_cast<std::size_t>(run.depth) > frames.size() || run.object == sim->id) {
+                continue;
+            }
+            const auto depth = static_cast<std::size_t>(run.depth);
+            const Frame& walk = frames[depth - 2];
+            const std::uint16_t opcode = walk.code->instructions[walk.pc].opcode;
+            const bool walks = opcode == vm_detail::kGoToRoutingSlotOpcode || opcode == vm_detail::kGoToRelativePositionOpcode;
+            Frame& portal = frames[depth - 1];
+            const SimObject* part = world.find(run.object);
+            if (walks && portal.runningOnId == run.object && portal.params.size() > kEntryPartParam && portal.params[kEntryPartParam] == run.object &&
+                part != nullptr && part->data[kUseCountField] > 0) {
+                portal.inUseList = true;
+            }
+        }
+    }
+}
+
 // BUGFIX: NeoTS2 up to 0.4.4 saved tables that had forgotten the chairs bought into their slots. An
 // object that names a slot its container has empty gets that slot back.
 void refillForgottenSlots(World& world) {
@@ -947,6 +976,7 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
     emptyLeftoverSlots(world);
     slideForgottenChairs(lot, code, world);
     freeUnusedObjects(lot, world, report);
+    restoreStairUses(lot, world);
     world.orderList(lot.objectMap.order);
     orderTiles(lot, world);
     restoreSubscriptions(lot.objectMap, world);
