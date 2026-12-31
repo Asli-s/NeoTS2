@@ -90,9 +90,9 @@ std::string lower(std::string text) {
 constexpr std::size_t kLush = 0, kDesert = 1;
 
 std::optional<std::size_t> usualGround(const fs::path& city) {
-    constexpr std::array<std::string_view, 5> kDesertCities{"aridia", "oasisvalley", "sedona", "strangetown", "vipercanyon"};
-    constexpr std::array<std::string_view, 8> kLushCities{"alpinloch", "arbordale", "brineyfjord", "crystalsprings",
-                                                          "driftwood", "islasegundo", "pleasantview", "veronaville"};
+    static constexpr std::array<std::string_view, 5> kDesertCities{"aridia", "oasisvalley", "sedona", "strangetown", "vipercanyon"};
+    static constexpr std::array<std::string_view, 8> kLushCities{"alpinloch", "arbordale", "brineyfjord", "crystalsprings",
+                                                                 "driftwood", "islasegundo", "pleasantview", "veronaville"};
     std::string name = city.stem().string();
     std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     if (std::ranges::find(kDesertCities, name) != kDesertCities.end()) {

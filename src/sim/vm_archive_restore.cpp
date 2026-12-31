@@ -276,7 +276,7 @@ std::int16_t Execution::settleRestored(const std::vector<std::vector<SimObject*>
 // then Main). None for a type the game doesn't make this way: Sims and OBJD types 0x10 and 0x11.
 std::int16_t Execution::createOutOfWorld(std::uint32_t guid) {
     const ObjectType* type = code_.objectType(guid);
-    constexpr std::uint16_t kSimType = 2, kRefusedTypes[] = {kSimType, 0x10, 0x11};
+    static constexpr std::uint16_t kSimType = 2, kRefusedTypes[] = {kSimType, 0x10, 0x11};
     if (type == nullptr ||
         std::find(std::begin(kRefusedTypes), std::end(kRefusedTypes), type->definition.field(objd::field::kType)) != std::end(kRefusedTypes)) {
         return 0;

@@ -133,7 +133,7 @@ tga::Pixels pictureOnCanvas(const tga::Pixels& picture, std::uint32_t width, std
 }
 
 std::vector<fs::path> pictureFiles(const fs::path& folder) {
-    constexpr std::array<std::string_view, 5> kEndings{".jpg", ".jpeg", ".png", ".bmp", ".tga"};
+    static constexpr std::array<std::string_view, 5> kEndings{".jpg", ".jpeg", ".png", ".bmp", ".tga"};
     // The folder is the player's and can hold anything.
     constexpr std::size_t kMostFiles = 4096;
     std::vector<std::pair<std::string, fs::path>> found;

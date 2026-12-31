@@ -1046,7 +1046,7 @@ constexpr std::array<std::uint8_t, 169> kNeighborPersonData = {
 // enthusiasm (0xD0) only with the lot, so the next load took them away. When all other shared values match,
 // the higher one is the Sim's own.
 void bringBackLostValues(World& world, const SimObject& sim, std::int16_t id) {
-    constexpr std::array<std::size_t, 4> kLost{0x0A, 0x38, 0x39, 0xD0};
+    static constexpr std::array<std::size_t, 4> kLost{0x0A, 0x38, 0x39, 0xD0};
     constexpr std::size_t kTemperature = 0x14;  // not saved with the neighbor either
     const std::vector<std::int16_t>* saved = world.livePersonData(id);
     if (saved == nullptr || saved->size() < kNeighborPersonDataCount) {

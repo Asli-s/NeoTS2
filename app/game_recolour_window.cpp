@@ -26,9 +26,9 @@ constexpr std::string_view kModelEnding = "_cres";
 constexpr std::uint32_t kCancelButton = 2;
 
 bool viewKey(std::uint32_t key) {
-    constexpr std::array kKeys{command::kStartRotateLeft, command::kStartRotateRight, command::kZoomIn,     command::kZoomOut,
-                               command::kNextFloor,       command::kNextWallMode,     command::kTopDownView, command::kCeilingView,
-                               command::kLotDayNight,     command::kSaveCamera,       command::kRestoreCamera, command::kSnapToCamera};
+    static constexpr std::array kKeys{command::kStartRotateLeft, command::kStartRotateRight, command::kZoomIn,     command::kZoomOut,
+                                      command::kNextFloor,       command::kNextWallMode,     command::kTopDownView, command::kCeilingView,
+                                      command::kLotDayNight,     command::kSaveCamera,       command::kRestoreCamera, command::kSnapToCamera};
     return std::ranges::find(kKeys, key) != kKeys.end();
 }
 

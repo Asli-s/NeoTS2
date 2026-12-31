@@ -197,7 +197,7 @@ bool isAddedPackage(const fs::path& path) {
     for (const auto& part : path) {
         parts.push_back(lower(utf8(part)));
     }
-    constexpr std::array<std::string_view, 3> kCatalog{"tsdata", "res", "catalog"};
+    static constexpr std::array<std::string_view, 3> kCatalog{"tsdata", "res", "catalog"};
     const auto catalog = std::search(parts.begin(), parts.end(), kCatalog.begin(), kCatalog.end());
     if (catalog == parts.end()) {
         return false;
@@ -209,8 +209,8 @@ bool isAddedPackage(const fs::path& path) {
         })) {
         return false;
     }
-    constexpr std::array<std::string_view, 5> kFolders{"bins", "canhobjects", "materials", "patterns", "skins"};
-    constexpr std::array<std::string_view, 4> kNames{"materials.package", "skins.package", "jewelry.package", "faceinfo.package"};
+    static constexpr std::array<std::string_view, 5> kFolders{"bins", "canhobjects", "materials", "patterns", "skins"};
+    static constexpr std::array<std::string_view, 4> kNames{"materials.package", "skins.package", "jewelry.package", "faceinfo.package"};
     const bool shippedName = below.back().ends_with(".bundle.package") || std::find(kNames.begin(), kNames.end(), below.back()) != kNames.end();
     return below.size() != 2 || !shippedName || std::find(kFolders.begin(), kFolders.end(), below.front()) == kFolders.end();
 }

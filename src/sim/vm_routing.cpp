@@ -24,7 +24,7 @@ bool startsOverSeatLink(CodeSource& code, const World& world, const Walking& wal
     }
     const SimObject* part = world.find(walk.route.stairs.front().entryPart);
     const ObjectType* type = part != nullptr ? code.objectType(part->definition.guid()) : nullptr;
-    constexpr std::array<std::uint16_t, 4> kDoorWindowAndStairs{8, 9, 10, 12};
+    static constexpr std::array<std::uint16_t, 4> kDoorWindowAndStairs{8, 9, 10, 12};
     return type != nullptr && std::ranges::find(kDoorWindowAndStairs, type->definition.field(objd::field::kType)) == kDoorWindowAndStairs.end();
 }
 
