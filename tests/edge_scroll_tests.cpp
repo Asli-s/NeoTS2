@@ -4,6 +4,7 @@
 #include "../app/orbit.hpp"
 
 #include <cmath>
+#include <string>
 
 namespace {
 
@@ -49,6 +50,35 @@ void upAndDownIsFasterThanSideways() {
     lookAt(up, 400, 0);
     CHECK(side.step(10, 0.8f, sideways) && up.step(10, 0.8f, forward));
     CHECK(forward[1] > 0 && std::abs(forward[1] / sideways[0] - 1.6f) < 0.001f);
+}
+
+void cameraFilesSetTheWheelAndEasing() {
+    const auto orbitOf = [](const char* text) {
+        app::Orbit orbit;
+        orbit.rig = ts2::camera::parse(std::string("camera \"Live\" Live\nzoom 1 (70 3)\n") + text).at(0);
+        orbit.goal = orbit.target;
+        orbit.minDistance = 3;
+        orbit.maxDistance = 70;
+        orbit.zoomTo(30);
+        orbit.distanceGoal = 30;
+        orbit.useRigEasing();
+        ts2::platform::Event wheel;
+        wheel.type = ts2::platform::Event::Type::MouseWheel;
+        wheel.wheel = 1;
+        CHECK(app::orbitEvent(orbit, wheel));
+        orbit.dragSpeed = {2, -1};
+        return orbit;
+    };
+    const app::Orbit plain = orbitOf(""), live = orbitOf("smoothing 5 8\nwheel 5\n"), broken = orbitOf("smoothing -4 0\nwheel 1e9\n");
+    app::Orbit mod = orbitOf("smoothing 2 3\nwheel 3\n");
+    CHECK(std::abs(live.distanceGoal - 26) < 0.001f && std::abs(mod.distanceGoal - 27.6f) < 0.001f && std::abs(plain.distanceGoal - 28.4f) < 0.001f);
+    CHECK(live.scrolledGoal()[0] == 10 && live.scrolledGoal()[1] == -5 && mod.scrolledGoal()[0] == 4 && mod.scrolledGoal()[1] == -2);
+    CHECK(live.zoomPeriod == 5 && live.yawPeriod == 8 && mod.zoomPeriod == 2 && mod.yawPeriod == 3 && plain.zoomPeriod == 7 && plain.yawPeriod == 8);
+    CHECK(broken.zoomPeriod == 7 && broken.yawPeriod == 8 && broken.distanceGoal == plain.distanceGoal);
+    CHECK(orbitOf("smoothing 99999999999 8\n").zoomPeriod == 100 && orbitOf("wheel 1e5\n").distanceGoal == 3);
+    mod.rig = plain.rig;
+    mod.useRigEasing();
+    CHECK(mod.zoomPeriod == 7 && mod.yawPeriod == 8 && mod.wheelScale == 2);
 }
 
 void smoothTurnMovesAtOnceAndLeavesNothing() {
@@ -106,6 +136,7 @@ std::vector<Test> edgeScrollTests() {
         {"edge scrolling starts at 4 pixels and holds within 16", startsAtFourPixelsAndHoldsWithinSixteen},
         {"edge scrolling speeds up and stops once", speedsUpAndStopsOnce},
         {"edge scrolling is faster up and down than sideways", upAndDownIsFasterThanSideways},
+        {"camera files set the wheel and the easing", cameraFilesSetTheWheelAndEasing},
         {"smooth camera turning moves at once and leaves nothing", smoothTurnMovesAtOnceAndLeavesNothing},
         {"smooth camera turning stops at a hill", smoothTurnStopsAtAHill},
         {"a drag's mouse moves count once", mouseMovesCountOnce},

@@ -31,6 +31,9 @@ struct Config {
     // How far in from each edge of the neighborhood the camera's target is kept, as fractions of its
     // size (`constrain`). Which value is which edge is not known yet. Every file gives four equal values.
     std::optional<std::array<float, 4>> constrain;
+    // How slowly the zoom and the turning ease (`smoothing`, 0 when not stated), and how far a notch of the mouse wheel zooms (`wheel`).
+    std::optional<std::array<int, 2>> smoothing;
+    std::optional<float> wheel;
     // The camera's named settings (`setparam <name> <value>`), by name in lower case.
     std::map<std::string, float> params;
     // As 0 is a pitch too.

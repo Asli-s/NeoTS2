@@ -132,6 +132,14 @@ std::vector<Config> parse(std::string_view text) {
             if (std::isfinite(value) && std::abs(value) <= 1e6f && (c.params.size() < kMostParams || c.params.contains(name))) {
                 c.params[name] = value;
             }
+        } else if (key == "smoothing" && it.size() >= 3 && !it[1].isList && !it[2].isList) {
+            // The files' numbers are under 10. A broken file's is kept small, as scrolling is multiplied by it.
+            const auto number = [&](std::size_t k) { return static_cast<int>(std::clamp(std::strtol(it[k].word.c_str(), nullptr, 10), 0L, 100L)); };
+            c.smoothing = {number(1), number(2)};
+        } else if (key == "wheel" && it.size() >= 2 && !it[1].isList) {
+            if (const float wheel = std::strtof(it[1].word.c_str(), nullptr); std::isfinite(wheel) && std::abs(wheel) <= 1e6f) {
+                c.wheel = wheel;
+            }
         } else if (key == "clip" && it.size() >= 3 && !it[1].isList && !it[2].isList) {
             // One near and far clip for every zoom level.
             const float nearClip = std::strtof(it[1].word.c_str(), nullptr), farClip = std::strtof(it[2].word.c_str(), nullptr);
@@ -243,6 +251,16 @@ void merge(Config& camera, const Config& later) {
     }
     if (later.constrain) {
         camera.constrain = later.constrain;
+    }
+    if (later.smoothing) {
+        std::array<int, 2> smoothing = camera.smoothing.value_or(std::array<int, 2>{});
+        for (std::size_t k = 0; k < 2; ++k) {
+            smoothing[k] = (*later.smoothing)[k] > 0 ? (*later.smoothing)[k] : smoothing[k];
+        }
+        camera.smoothing = smoothing;
+    }
+    if (later.wheel && *later.wheel > 0) {
+        camera.wheel = later.wheel;
     }
     for (const auto& [name, value] : later.params) {
         if (camera.params.size() < kMostParams || camera.params.contains(name)) {

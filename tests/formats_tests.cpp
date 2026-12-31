@@ -2205,6 +2205,12 @@ void laterCamerasChangeWhatTheyState() {
         ts2::camera::merge(camera, parsed(std::string("camera \"Live\" Live\n") + broken + "\n"));
         CHECK(camera.levels.size() == 3 && camera.levels[0].distance == 70 && camera.levels[0].fov == 45 && !camera.clip);
     }
+    camera = parsed("camera \"Live\" Live\nsmoothing   5 8\nwheel       5\n");
+    CHECK((camera.smoothing == std::array<int, 2>{5, 8} && camera.wheel == 5.0f));
+    ts2::camera::merge(camera, parsed("camera \"Live\" Live\nsmoothing 2 0\nwheel nan\n"));
+    CHECK((camera.smoothing == std::array<int, 2>{2, 8} && camera.wheel == 5.0f));
+    ts2::camera::merge(camera, parsed("camera \"Live\" Live\nsmoothing 3\nwheel 3\n"));
+    CHECK((camera.smoothing == std::array<int, 2>{2, 8} && camera.wheel == 3.0f));
     auto free = parsed("camera \"CameraMan\" CameraMan\nfov (20 25)\nclip 0.15 2000\n");
     ts2::camera::merge(free, parsed("camera \"CameraMan\" CameraMan\nfov (30 40 50)\n"));
     CHECK((free.levels.size() == 3 && free.levels[2].fov == 50 && free.clip == std::array<float, 2>{0.15f, 2000}));

@@ -123,7 +123,7 @@ struct Orbit {
     std::optional<Vec3> goal;
     double easeCarry = 0;  // milliseconds not yet eased
     // The scroll speed along the ground, in units, from a right-button drag or the scroll keys.
-    // The goal is set this far ahead of the target five times over each frame.
+    // Each frame the goal is set `zoomPeriod` times this far ahead of the target.
     std::array<float, 2> dragSpeed{0, 0};
     // The scroll keys' screen offset in pixels (y down), easing toward 50 pixels each way a key
     // is held. While it is not zero it sets the scroll speed each frame as a drag would, and the
@@ -224,9 +224,17 @@ struct Orbit {
     // glides after it instead of jumping each time the subject leaves the dead zone.
     bool smoothFollow = false;
 
+    // The camera file's `smoothing` and `wheel`, by default the game's own values for a file without them.
+    // The first number of `smoothing` slows the zoom and also speeds up scrolling.
+    float zoomPeriod = 7, yawPeriod = 8, wheelScale = 2;
+
     // Takes the easing settings from the camera file.
     void useRigEasing() {
         if (rig) {
+            const auto [zoom, turn] = rig->smoothing.value_or(std::array<int, 2>{});
+            zoomPeriod = zoom > 0 ? static_cast<float>(zoom) : 7.0f;
+            yawPeriod = turn > 0 ? static_cast<float>(turn) : 8.0f;
+            wheelScale = rig->wheel && *rig->wheel > 0 ? *rig->wheel : 2.0f;
             // A negative least step would ease away from the goal and never settle.
             minChange = std::max(0.0f, rig->param("defaultminchange", minChange));
             keyPeriod = std::max(1.0f, rig->param("keyboardtranslationlerpsteps", keyPeriod));
@@ -332,6 +340,11 @@ struct Orbit {
         const float co = std::cos(yaw), si = std::sin(yaw);
         dragSpeed = {-si * right - co * forward, co * right - si * forward};
         subject = nullptr;
+    }
+
+    // Where the scroll takes the goal.
+    Vec3 scrolledGoal() const {
+        return {target[0] + dragSpeed[0] * zoomPeriod, target[1] + dragSpeed[1] * zoomPeriod, goal ? (*goal)[2] : target[2]};
     }
 
     // Ends any tracking and eases the target to `point`, kept where the camera may go.
@@ -446,10 +459,10 @@ inline bool orbitEvent(Orbit& orbit, const ts2::platform::Event& e) {
             return true;
         }
     } else if (e.type == Event::Type::MouseWheel && orbit.goal) {
-        // As the game's lot camera: each notch moves the zoom goal by a tenth of the distance plus
-        // 10 (the camera file's wheel scaling, 5, times 0.02), within the zoom levels.
+        // As the game's lot camera: each notch moves the zoom goal by a share of the distance plus
+        // 10 (0.02 times the camera file's wheel scaling), within the zoom levels.
         const float z = orbit.distanceGoal;
-        orbit.distanceGoal = std::clamp(z - (z + 10) * e.wheel * 5 * 0.02f, closestZoom(orbit), orbit.maxDistance);
+        orbit.distanceGoal = std::clamp(z - (z + 10) * e.wheel * orbit.wheelScale * 0.02f, closestZoom(orbit), orbit.maxDistance);
         orbit.freeZoom = true;
         return true;
     } else if (e.type == Event::Type::MouseWheel) {
@@ -559,13 +572,14 @@ inline void orbitGameStep(Orbit& orbit, float ms, int width, int height) {
         orbit.subject = nullptr;
     }
     if (std::hypot(orbit.dragSpeed[0], orbit.dragSpeed[1]) > 0.001f) {
-        Vec3 goal{orbit.target[0] + orbit.dragSpeed[0] * 5, orbit.target[1] + orbit.dragSpeed[1] * 5, (*orbit.goal)[2]};
+        Vec3 goal = orbit.scrolledGoal();
         if (orbit.tooNearGround) {
             // A scroll that would bring the camera too near a hill is cut back a fifth at a time.
             // After five tries the camera stays where it is.
+            const float back = orbit.zoomPeriod / 5;
             for (int tries = 0; tries < 5 && orbit.tooNearGround(orbit, goal, 0); ++tries) {
-                goal[0] -= orbit.dragSpeed[0];
-                goal[1] -= orbit.dragSpeed[1];
+                goal[0] -= orbit.dragSpeed[0] * back;
+                goal[1] -= orbit.dragSpeed[1] * back;
             }
         }
         (*orbit.goal)[0] = goal[0];
@@ -579,10 +593,10 @@ inline void orbitGameStep(Orbit& orbit, float ms, int width, int height) {
     if (orbit.yaw != orbit.yawGoal && orbit.tooNearGround && orbit.tooNearGround(orbit, *orbit.goal, 0)) {
         orbit.yawGoal = orbit.yaw;  // a turn into a hill stops
     }
-    easeAngleToward(orbit.yaw, orbit.yawGoal, ms, 8, orbit.minChange);
+    easeAngleToward(orbit.yaw, orbit.yawGoal, ms, orbit.yawPeriod, orbit.minChange);
     easeToward(orbit.pitchBlend, orbit.pitchBlendGoal, ms, 7, orbit.minChange);
     float distance = orbit.distance;
-    easeToward(distance, distanceGoal, ms, 5, orbit.minChange);
+    easeToward(distance, distanceGoal, ms, orbit.zoomPeriod, orbit.minChange);
     orbit.zoomTo(distance);
     if (orbit.subject) {
         followSubject(orbit, width, height);
