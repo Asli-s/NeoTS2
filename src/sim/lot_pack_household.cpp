@@ -104,7 +104,7 @@ Hood readHood(const dbpf::PackageImage& package) {
                 hood.ties[id] = std::move(ties);
             }
         } else if (r.key.type == ngbh::kType) {
-            auto record = ngbh::readRecord(bodyOf(r));
+            auto record = ngbh::readAnyRecord(bodyOf(r));
             if (!record) {
                 throw std::runtime_error("the neighborhood's inventories can't be read");
             }

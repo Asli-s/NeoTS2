@@ -4460,6 +4460,39 @@ void objectRelationshipTablesTakeTheGamesOrder() {
     CHECK((world.find(124)->relationshipTable == std::vector<std::uint32_t>{282, 43}));
 }
 
+void savingALotWritesChangedSimsWhoAreElsewhere() {
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {0x2B, 0x1AE};
+    hood->neighbors[0x2B].personData.assign(ts2::sdsc::Record{}.personData.size(), 0);
+    hood->neighbors[0x1AE].personData.assign(ts2::sdsc::Record{}.personData.size(), 0);
+    world.setNeighborhood(hood);
+    (*world.neighborPersonData(0x2B))[0x58] = 7;
+    (*world.neighborPersonData(0x1AE))[0x58] = 0;
+    world.neighborRelationship(0x1AE, 0x2B);
+    ts2::sdsc::Record record, other;
+    record.neighborId = 0x2B;
+    other.neighborId = 0x1AE;
+    ts2::dbpf::PackageImage neighborhood;
+    neighborhood.resources = {ts2::dbpf::storeResource({ts2::sdsc::kType, 0xFFFFFFFF, 0x2B, 0}, ts2::sdsc::writeRecord(record)),
+                              ts2::dbpf::storeResource({ts2::sdsc::kType, 0xFFFFFFFF, 0x1AE, 0}, ts2::sdsc::writeRecord(other)),
+                              ts2::dbpf::storeResource({ts2::srel::kType, 0xFFFFFFFF, 0x1AE002B, 0}, ts2::srel::writeRecord({{9}}))};
+    neighborhood.dataOrder = {0, 1, 2};
+    const auto body = [&](std::size_t i) {
+        const auto& stored = neighborhood.resources[i];
+        return stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes;
+    };
+    ts2::sim::HoodSaveCounts counts = ts2::sim::fillNeighborhoodPackage(neighborhood, {}, 1, world, {});
+    CHECK(counts.descriptions == 1 && counts.relationships == 0);
+    CHECK(ts2::sdsc::readRecord(body(0))->personData[0x58] == 7);
+    CHECK(ts2::srel::readRecord(body(2))->values == std::vector<std::int32_t>{9});
+
+    world.neighborRelationship(0x1AE, 0x2B).assign(2, 5);
+    counts = ts2::sim::fillNeighborhoodPackage(neighborhood, {}, 1, world, {});
+    CHECK(counts.relationships == 1 && (ts2::srel::readRecord(body(2))->values == std::vector<std::int32_t>{5, 5}));
+    CHECK(ts2::sdsc::readRecord(body(1))->relationships == std::vector<std::uint32_t>{0x2B});
+}
+
 // A relationship made during play that holds values gets a record, and its neighbor's description
 // lists it. One a failed lookup left empty is not saved.
 void savingALotAddsNewRelationships() {
@@ -8349,6 +8382,7 @@ std::vector<Test> simulationTests() {
         {"relationship lists take the game's table order", relationshipListsTakeTheGamesTableOrder},
         {"object relationship tables take the game's order", objectRelationshipTablesTakeTheGamesOrder},
         {"saving a lot adds new relationships", savingALotAddsNewRelationships},
+        {"saving a lot writes changed Sims who are elsewhere", savingALotWritesChangedSimsWhoAreElsewhere},
         {"saving a lot writes a newborn's neighborhood records", savingALotWritesANewbornsNeighborhoodRecords},
         {"new character files start from their template", newCharacterFilesStartFromTheirTemplate},
         {"a made Sim's face overlays come in any order", aMadeSimsFaceOverlaysComeInAnyOrder},

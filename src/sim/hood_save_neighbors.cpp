@@ -314,7 +314,7 @@ bool belongsIn(HoodPart part, bool playedLot, std::int16_t home, std::int16_t pl
 
 int saveInventories(dbpf::StoredResource& resource, const World& world, const std::set<std::int16_t>& leftOut,
                     HoodPart part, std::uint32_t lotId, std::int16_t place) {
-    std::optional<ngbh::Record> record = ngbh::readRecord(bodyOf(resource));
+    std::optional<ngbh::Record> record = ngbh::readAnyRecord(bodyOf(resource));
     if (!record) {
         return 0;
     }

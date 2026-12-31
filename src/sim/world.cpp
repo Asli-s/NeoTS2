@@ -749,6 +749,20 @@ const std::vector<std::int16_t>* World::livePersonData(std::int16_t id) const {
     return saved ? &saved->personData : nullptr;
 }
 
+bool World::neighborPersonDataChanged(std::int16_t id) const {
+    const auto now = neighborPersonData_.find(id);
+    const SavedNeighbor* saved = neighbor(id);
+    if (now == neighborPersonData_.end() || saved == nullptr) {
+        return false;
+    }
+    for (std::size_t i = 0; i < now->second.size(); ++i) {
+        if (now->second[i] != (i < saved->personData.size() ? saved->personData[i] : 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int World::pointQuarter(double fx, double fy) {
     return fx <= fy ? (fx + fy < 1 ? 0 : 1) : (fx + fy < 1 ? 3 : 2);
 }

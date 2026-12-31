@@ -370,6 +370,7 @@ Neighborhood loadNeighborhood(const fs::path& neighborhoodPackage) {
                 hood.neighbors[id] = Neighbor{s.guid, std::move(s.personData), {}};
                 if (auto record = sdsc::readUpgradedRecord(bytes)) {
                     hood.neighbors[id].relationshipList = std::move(record->relationships);
+                    hood.neighbors[id].relationshipListRead = true;
                 }
             } catch (const std::exception& ex) {
                 hood.problems.push_back("neighbor " + std::to_string(id) + ": " + ex.what());

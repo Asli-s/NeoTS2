@@ -1516,6 +1516,8 @@ public:
         return it->second;
     }
 
+    bool neighborPersonDataChanged(std::int16_t id) const;
+
     // Person data `index` of a neighbor, without making its copy, 0 when there is none.
     std::int16_t neighborPersonValue(std::int16_t id, std::size_t index) const {
         if (const auto it = neighborPersonData_.find(id); it != neighborPersonData_.end()) {

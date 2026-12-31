@@ -65,6 +65,8 @@ std::optional<Record> readRecord(std::span<const std::uint8_t> data);
 // 0xCB when it loads it. Value 3, which 0x6F lacks, is 0. Empty as readRecord is.
 std::optional<Record> readOlderRecord(std::span<const std::uint8_t> data);
 
+std::optional<Record> readAnyRecord(std::span<const std::uint8_t> data);
+
 // Throws std::runtime_error for a list or text too long to write.
 std::vector<std::uint8_t> writeRecord(const Record& record);
 

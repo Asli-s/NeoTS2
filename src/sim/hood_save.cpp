@@ -162,7 +162,9 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
                 const std::vector<std::uint8_t> old = bodyOf(resource);
                 std::size_t leftOver = 0;
                 const std::optional<srel::Record> record = srel::readRecord(old, &leftOver);
-                if (!record || record->values == *values) {
+                // A failed lookup leaves an empty relationship, which must not replace the record.
+                const bool onlyLookedUp = values->empty() && std::ranges::find(world.neighborRelationshipsAdded(), std::pair{from, to}) != world.neighborRelationshipsAdded().end();
+                if (!record || record->values == *values || onlyLookedUp) {
                     continue;
                 }
                 std::vector<std::uint8_t> body = srel::writeRecord({*values});
@@ -229,7 +231,7 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
             constexpr std::size_t kFamilyPersonData = 0x3D;
             const bool renumbered = world.neighbor(id) != nullptr && record->personData.size() > kFamilyPersonData &&
                                     world.neighborPersonValue(id, kFamilyPersonData) != record->personData[kFamilyPersonData];
-            if (sim == onLot.end() && !changed.contains(id) && !renumbered) {
+            if (sim == onLot.end() && !changed.contains(id) && !renumbered && !world.neighborPersonDataChanged(id)) {
                 continue;
             }
             // The neighbor's working copy holds what scripts changed in it while the lot ran.
@@ -254,7 +256,8 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
             // Made since the neighborhood loaded, with a record already saved or saved now.
             const std::vector<std::int16_t>& fresh = made[id];
             for (const auto& [from, to] : world.neighborRelationshipsAdded()) {
-                if (from == id && (relationshipRecords.contains(instanceOf(from, to)) ||
+                const std::vector<std::int32_t>* values = world.neighborRelationshipValues(from, to);
+                if (from == id && ((relationshipRecords.contains(instanceOf(from, to)) && values != nullptr && !values->empty()) ||
                                    std::find(fresh.begin(), fresh.end(), to) != fresh.end())) {
                     added.push_back(static_cast<std::uint16_t>(to));
                 }
@@ -275,7 +278,7 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
             } catch (const std::runtime_error&) {
                 continue;
             }
-            if (family.version != fami::kWrittenVersion || family.extraBytes != 0) {
+            if (family.extraBytes != 0) {
                 continue;
             }
             bool rewrite = false;

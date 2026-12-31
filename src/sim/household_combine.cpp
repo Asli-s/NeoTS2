@@ -94,7 +94,7 @@ void removeHousehold(dbpf::PackageImage& hood, std::uint32_t family) {
         if (r.key.type != ngbh::kType) {
             continue;
         }
-        if (auto record = ngbh::readRecord(bodyOf(r));
+        if (auto record = ngbh::readAnyRecord(bodyOf(r));
             record && std::erase_if(record->families, [&](const auto& entry) { return entry.first == static_cast<std::int16_t>(family); }) > 0) {
             r = dbpf::storeResource(r.key, ngbh::writeRecord(*record));
         }
@@ -154,8 +154,8 @@ std::string combineHouseholds(dbpf::PackageImage& hood, std::uint32_t moving, st
         if (record == hood.resources.end()) {
             return "the neighborhood's package has no neighborhood record";
         }
-        if (!ngbh::readRecord(bodyOf(*record))) {
-            return "the neighborhood record is of a version the game has not saved yet (a neighborhood as shipped), which NeoTS2 can't write";
+        if (!ngbh::readAnyRecord(bodyOf(*record))) {
+            return "the neighborhood record can't be read";
         }
         // A Sim's description is that of the lowest neighbor id with its GUID.
         std::map<std::uint32_t, std::pair<std::size_t, sdsc::Record>> descriptions;

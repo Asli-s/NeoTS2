@@ -97,4 +97,12 @@ std::set<std::uint32_t> friendsAndRelatives(const std::vector<std::uint32_t>& me
     return out;
 }
 
+void dropUnlistedRelationships(RelationshipMap& relationships, const std::function<const std::vector<std::uint32_t>*(std::int16_t)>& listOf) {
+    std::erase_if(relationships, [&](const auto& relationship) {
+        const auto [from, to] = relationship.first;
+        const auto* list = listOf(from);
+        return list != nullptr && std::ranges::none_of(*list, [to](std::uint32_t id) { return static_cast<std::int16_t>(id) == to; });
+    });
+}
+
 } // namespace ts2::content

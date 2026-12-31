@@ -81,6 +81,7 @@ struct Neighbor {
     // The neighbors it has a relationship record towards, in the description's saved order. Empty
     // for a description of an older version.
     std::vector<std::uint32_t> relationshipList;
+    bool relationshipListRead = false;
 };
 
 struct Neighborhood {

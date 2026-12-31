@@ -4,6 +4,7 @@
 #include "sim/lifetime_benefits.hpp"
 #include "sim/lot_businesses.hpp"
 #include "sim/lot_value.hpp"
+#include "sim/lot_world.hpp"
 #include "sim/own_texts.hpp"
 #include "sim/recolour_rows.hpp"
 #include "sim/shop_prices.hpp"
@@ -64,6 +65,10 @@ bool Execution::removeObject(const bhav::Instruction& in) {
     const bool meWasRemoved = me_->removed;
     if (!object->removed && !object->removing && !leavesWithContainer(*object)) {
         takeAway(*object, (o[2] & kRemoveSparesOthers) == 0);
+    }
+    // Only this way of deleting a Sim keeps what it gained.
+    if (const SimObject* gone = world().findIncludingRemoved(id); gone != nullptr && gone->isPerson()) {
+        giveToNeighbor(world(), *gone);
     }
     // Another part of my multi-tile object removes me with it.
     const bool removesMe = object == me_ || (!meWasRemoved && me_->removed);

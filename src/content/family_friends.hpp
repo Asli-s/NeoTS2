@@ -36,6 +36,10 @@ std::int16_t familyFriends(const Neighborhood& hood, std::uint32_t family);
 
 using RelationshipMap = std::map<std::pair<std::int16_t, std::int16_t>, std::vector<std::int32_t>>;
 
+// Drops the records of neighbors a Sim's description doesn't list, which the game never reads.
+// `listOf` gives a neighbor's list, null when it can't be read, and then its records stay.
+void dropUnlistedRelationships(RelationshipMap& relationships, const std::function<const std::vector<std::uint32_t>*(std::int16_t)>& listOf);
+
 // Neighbors outside the family, with a family of their own, who share saved relationships both ways
 // with a member and are friends (value 1 bit 4 or 5, or value 9 bit 0, both ways) or kin (value 3
 // either way). `neighbors` come in id order.

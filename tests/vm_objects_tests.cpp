@@ -8828,6 +8828,28 @@ void removedObjectsLeaveTheirSlotAtOnce() {
     CHECK(food.x == ts2::sim::kOffLot && food.data[0x1D] == -1);
 }
 
+void removedSimsKeepWhatTheyGained() {
+    constexpr std::size_t kCooking = 0x0A, kPosture = 0x01;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({removeObject(1, 0x00, T, F)}));
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {27};
+    hood->neighbors[27].guid = 0x51515151;
+    hood->neighbors[27].personData.assign(ts2::sim::kPersonDataCount, 0);
+    world.setNeighborhood(hood);
+    const std::int16_t remover = world.create(kObjectGroup, typed(0x0A000001)).id;
+    auto& visitor = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    visitor.personData[kCooking] = 700;
+    visitor.personData[kPosture] = 3;
+    const std::int16_t visitorId = visitor.id;
+    Vm vm(code, {}, &world);
+    CHECK(!world.neighborPersonDataChanged(27));
+    CHECK(vm.runOnObjectNow(*world.find(remover), kObjectGroup, 0x1000, visitorId, {}).outcome == Outcome::True);
+    CHECK(world.neighborPersonDataChanged(27) && (*world.livePersonData(27))[kCooking] == 700);
+    CHECK((*world.livePersonData(27))[kPosture] == (ts2::sim::sharedWithNeighbor(kPosture) ? 3 : 0));
+}
+
 // What Remove Object leaves alone: an object already going doesn't run Pickup again, and one held by
 // something that is going goes with it.
 void removeObjectLeavesWhatIsAlreadyGoing() {
@@ -9750,6 +9772,23 @@ void aSocialSavedInProgressKeepsItsPartner() {
     ts2::sim::World again;
     ts2::sim::buildWorld(lot, code, again);
     CHECK(again.find(1) != nullptr && again.find(1)->interactionPartner == 6);
+
+    auto bed = typed(0x1000);
+    bed.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    ts2::ttab::InteractionTable table;
+    table.interactions.resize(1);
+    table.interactions[0].stringIndex = 1;
+    table.interactions[0].flags = 0x80000;
+    MemoryCodeSource withTable;
+    withTable.addObjectType(kObjectGroup, bed);
+    withTable.addInteractionTable(kObjectGroup, 0x80, table);
+    ts2::content::LotObject target;
+    target.id = 4;
+    target.type = entry;
+    lot.objects.push_back(target);
+    ts2::sim::World flagged;
+    ts2::sim::buildWorld(lot, withTable, flagged);
+    CHECK(flagged.find(1) != nullptr && flagged.find(1)->queue.size() == 1 && flagged.find(1)->queue[0].lineFlags == 0x80000);
 }
 
 void roomFieldsAreReadThroughTempZero() {

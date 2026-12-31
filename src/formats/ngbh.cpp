@@ -189,6 +189,11 @@ std::optional<Record> readRecord(std::span<const std::uint8_t> data) {
     }
 }
 
+std::optional<Record> readAnyRecord(std::span<const std::uint8_t> data) {
+    std::optional<Record> record = readRecord(data);
+    return record ? record : readOlderRecord(data);
+}
+
 std::optional<Record> readOlderRecord(std::span<const std::uint8_t> data) {
     try {
         BinaryReader r(data);
