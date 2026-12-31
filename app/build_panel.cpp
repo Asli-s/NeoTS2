@@ -498,6 +498,10 @@ bool BuildPanel::clicked(int window) {
             layout();
             return true;
         }
+        if (category_ == kStairsCategory && id == kRailingsButton) {
+            railingsPicked_ = true;
+            return true;
+        }
         const bool back = (id & 0xFF) == kBackButton;
         const bool picked = !back && findButton(category, id) != nullptr;
         if (back) {
@@ -653,6 +657,14 @@ void BuildPanel::setWallTool(bool on) {
     if (screen_ != nullptr && (category_ == kWallCategory || fencesOpen())) {
         const auto category = static_cast<std::size_t>(category_);
         screen_->setChecked(screen_->find(subPanels_[category], chosen_[category]), on);
+    }
+}
+
+void BuildPanel::setRailingTool(bool on) {
+    if (screen_ != nullptr && category_ == kStairsCategory) {
+        const int panel = subPanels_[kStairsCategory];
+        screen_->setChecked(screen_->find(panel, kRailingsButton), on);
+        screen_->setChecked(screen_->find(panel, chosen_[kStairsCategory]), !on);
     }
 }
 

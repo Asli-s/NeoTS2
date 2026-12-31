@@ -533,6 +533,15 @@ public:
     bool staysWhenSmashed(std::uint32_t object);
     // One list for each part.
     std::vector<std::vector<std::uint32_t>> partContents(std::uint32_t object);
+    std::optional<HandSpot> handPartSpot(std::uint32_t object, std::uint32_t guid);
+    void handShareWall(std::uint32_t object, bool share);
+    // The stair pieces the railing tool changes. None when a piece holds something in a slot, such as a Sim.
+    struct RailingTarget {
+        std::vector<std::uint32_t> pieces;
+        int side = 0;
+        bool typeTen = false;  // OBJD type 10
+    };
+    std::optional<RailingTarget> railingTarget(std::uint32_t object, const std::array<float, 2>& point);
     // Moves `object` to `spot`, with what sits in its slots.
     void handMove(std::uint32_t object, const HandSpot& spot);
     // Raises (`way` 1) or lowers (-1) an object with data 0x52 bit 0x200 by a tenth of a tile. 0 puts it back.

@@ -126,8 +126,10 @@ public:
         bool operator==(const Snap&) const = default;
     };
     void setSnap(LotLife& lot, Snap snap);
-    // "," (+1, clockwise) or "." (-1): turns the held object a quarter where it stands.
-    void turn(LotLife& lot, int way);
+    // Ctrl+Alt lets the held object share a wall with other wall objects.
+    void shareWall(LotLife& lot, bool share);
+    // In eighths of a full turn, clockwise when positive.
+    void turn(LotLife& lot, int eighths);
     // Hangs the held object higher (+1) or lower (-1), or at its usual height (0).
     void raise(LotLife& lot, int way);
     // Turns the held object to `facing` (object data 1) where it stands, as dragging with the button
@@ -188,6 +190,14 @@ public:
     // Notes a staircase built for `cost`, undone and redone as walls are.
     void recordStairs(std::uint32_t id, std::int32_t cost);
     void setStairs(std::function<void(std::uint32_t id, bool in)> stairs) { stairs_ = std::move(stairs); }
+    void recordRailings(std::uint32_t id, std::int32_t cost);
+    void setRailings(std::function<void(std::uint32_t id, bool in)> railings) { railings_ = std::move(railings); }
+    // The pirate ship's decks and stairs, laid as it is put down (`stands`) and taken out as it is lifted.
+    void setDecks(std::function<std::optional<std::uint32_t>(std::uint32_t object, bool stands)> decks,
+                  std::function<void(std::uint32_t id, bool in)> toggle) {
+        decks_ = std::move(decks);
+        toggleDecks_ = std::move(toggle);
+    }
     // Notes ground levelled by the level terrain tool for `cost`, undone and redone as walls are.
     void recordTerrain(std::uint32_t id, std::int32_t cost);
     void setTerrain(std::function<void(std::uint32_t id, bool in)> terrain) { terrain_ = std::move(terrain); }
@@ -212,8 +222,8 @@ private:
         // TakeOut is an inventory item put down and Reward an aspiration reward put down, both given by
         // the inventory panel. TakeOutSale is an inventory item sold before it was put down. Group is
         // several changes made, undone and redone as one.
-        enum class Kind { Move, Sale, Purchase, Recolour, Walls, Floors, Platform, Roofs, Awnings, Paint, Stairs, Terrain, Swap, TakeOut, Reward, TakeOutSale, Group } kind = Kind::Move;
-        std::uint32_t object = 0;  // for walls, floors, platforms, roofs, awnings and paint, the id they were recorded with
+        enum class Kind { Move, Sale, Purchase, Recolour, Walls, Floors, Platform, Roofs, Awnings, Paint, Stairs, Terrain, Railings, Decks, Swap, TakeOut, Reward, TakeOutSale, Chimney, Group } kind = Kind::Move;
+        std::uint32_t object = 0;  // or the id given to recordById
         LotLife::HandSpot from, to;
         std::int32_t money = 0;  // what a sale brought, or what the change cost
         std::vector<ts2::content::RecolourChoice> before, after;  // a recolour's colours
@@ -265,6 +275,7 @@ private:
     void recordById(Change::Kind kind, std::uint32_t id, std::int32_t cost);
     // The callback that takes such a change out (false) or puts it back (true). Empty for other kinds.
     const std::function<void(std::uint32_t, bool)>& toggleOf(Change::Kind kind) const;
+    void markSharing(LotLife& lot, bool share);
     void release(LotLife& lot);
     void takeNew(LotLife& lot, std::optional<LotLife::HandSpot> at);
     // Brings back the lifted object put aside for its other version and drops the new one.
@@ -300,6 +311,11 @@ private:
     LotPlan lotPlan_;
     ChimneyHand chimney_;
     std::optional<std::uint32_t> liftedShaft_;  // the shaft walls taken out as the held object was lifted
+    std::function<std::optional<std::uint32_t>(std::uint32_t, bool)> decks_;
+    std::function<void(std::uint32_t, bool)> toggleDecks_;
+    std::optional<std::uint32_t> liftedDecks_;
+    std::function<void(std::uint32_t, bool)> railings_;
+    bool sharesWall_ = false;
     std::function<void(std::uint32_t, bool)> floors_;
     std::function<void(std::uint32_t, bool)> platforms_;
     std::function<void(std::uint32_t, bool)> roofs_;

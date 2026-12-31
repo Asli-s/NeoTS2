@@ -4420,6 +4420,16 @@ void wallsLevelTheGroundUnderThem() {
     CHECK(flatten.height({5, 5, 1}) == 3.0f && flatten.flattenLotSteps() == 0);
     flat.toggle(lot);
     CHECK(flatten.height({5, 5, 0}) == 1.25f && flatten.height({5, 5, 1}) == 4.25f && flatten.height({3, 2, 0}) == 0.5f);
+    TerrainChanges alone;
+    TerrainEdit deck(lot, walls, scripts, {}, alone, std::nullopt);
+    deck.putCornerAlone({5, 5, 1}, 3.5f);
+    CHECK(deck.height({5, 5, 1}) == 3.5f && deck.height({5, 5, 0}) == 1.25f);
+    deck.putCornerAlone({5, 5, 1}, 1.5f);
+    CHECK(deck.height({5, 5, 1}) == 1.5f && deck.height({5, 5, 0}) == 0.75f);
+    deck.putCornerAlone({40, 5, 1}, 1.5f);
+    CHECK(alone.heights().size() == 2);
+    alone.toggle(lot);
+    CHECK(deck.height({5, 5, 1}) == 4.25f && deck.height({5, 5, 0}) == 1.25f);
 }
 
 void theGroundMakesRoomForASunkenTub() {

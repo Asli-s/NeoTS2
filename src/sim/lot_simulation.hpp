@@ -308,6 +308,11 @@ public:
     std::optional<bool> checkObjectFunction(std::int16_t id, std::uint16_t entry);
     // OBJf entry 0x36, which gives a lit, broken or dirty object the new colour's material for that.
     void updateAfterRecolour(std::int16_t id);
+    // Object function 0x30 (Get Model Type), a stair piece's railings (see stair_railing.hpp).
+    std::optional<std::int16_t> modelType(std::int16_t id);
+    // Object function 0x2F (Set Model by Type).
+    void setModelType(std::int16_t id, std::int16_t type);
+    std::int32_t stairRailingPrice() const;
     // Runs the tree `name` from the code of the first object with the GUID, there and then.
     void runNamedTree(std::uint32_t guid, const std::string& name);
     // Runs the global tree `name` with `args` there and then, as the game's panels ask scripts for
@@ -398,6 +403,7 @@ private:
     const std::map<std::string, float>& floorCosts() const;
     float groundCost();
     const content::BuildingPrices* prices() const;
+    bool runOwnFunction(std::int16_t id, std::uint16_t entry, const std::array<std::int16_t, 4>& args);
     bool snowLies() const;
     bool openSnowAt(int level, float x, float y) const;
     // Snow that comes or goes changes what the ground costs a route.

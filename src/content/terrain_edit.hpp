@@ -191,6 +191,8 @@ public:
     // pond water follows the ground. With `floorsHeldAbove`, as the level terrain tool asks, a storey
     // above only moves where its floors also stay held up.
     void putCorner(const TerrainCorner& corner, float h, bool floorsHeldAbove = false);
+    // Puts a corner of any storey at `h` unchecked. Other storeys only move where they would come too near.
+    void putCornerAlone(const TerrainCorner& corner, float h);
     // Puts a ground corner at `h` by itself, as the terrain brushes do: nothing above or below it moves,
     // and pond water follows the ground.
     void putGround(const TerrainCorner& corner, float h);

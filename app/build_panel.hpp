@@ -130,6 +130,9 @@ public:
     bool floorCategoryOpen() const { return category_ == kFloorCategory; }
     bool wallCoveringCategoryOpen() const { return category_ == kWallCoveringCategory; }
     bool staircaseListOpen() const;
+    bool stairsCategoryOpen() const { return category_ == kStairsCategory; }
+    bool takeRailingsPicked() { return std::exchange(railingsPicked_, false); }
+    void setRailingTool(bool on);
     // Whether opening the wall tool's category, or clicking Walls & Rooms, 1/2 Walls or Fences, picked
     // the wall tool since the last call.
     bool takeWallPicked() { return std::exchange(wallPicked_, false); }
@@ -151,6 +154,7 @@ private:
     static constexpr int kStairsCategory = 5;
     static constexpr int kTerrainCategory = 6;
     static constexpr std::uint32_t kStaircasesButton = 0x0000B640;
+    static constexpr std::uint32_t kRailingsButton = 0x0000B620;  // a window id, leakcheck: ok
 
     static constexpr int kLeastRoofAngle = 15, kMostRoofAngle = 75;
 
@@ -172,6 +176,7 @@ private:
     // The catalog button chosen in each category (0: none), kept while Build mode is left.
     std::vector<std::uint32_t> chosen_;
     bool flattenPicked_ = false;
+    bool railingsPicked_ = false;
     bool catalogClosed_ = false;  // Flatten Lot closed the category's catalog
     std::vector<Entry> entries_;
     std::vector<CoveringEntry> coverings_;

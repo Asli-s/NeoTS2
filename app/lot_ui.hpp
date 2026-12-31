@@ -326,7 +326,7 @@ public:
         }
         buying_ = buying;
     }
-    enum class Tool { Hand, Design, Eyedropper, Sledgehammer, Wall, Floor, WallPaint, Stairs, Platform, GardenPlot, Awning, Roof, RoofPattern, AutoRoof, RoofAngle, Level, Sculpt, GroundPaint, ForSale };
+    enum class Tool { Hand, Design, Eyedropper, Sledgehammer, Wall, Floor, WallPaint, Stairs, Railing, Platform, GardenPlot, Awning, Roof, RoofPattern, AutoRoof, RoofAngle, Level, Sculpt, GroundPaint, ForSale };
     // The tool in use, whose button shows pressed.
     void setTool(Tool tool) { tool_ = tool; }
     // Build mode's wall tool category, or Miscellaneous on Fences: whether it is open, and whether the
@@ -354,6 +354,8 @@ public:
     // one chosen, none when none is.
     bool takeStaircasePicked() { return std::exchange(staircasePicked_, false); }
     bool staircaseListOpen() const { return mode_ == Mode::Build && buildPanel_.staircaseListOpen(); }
+    bool takeRailingsPicked() { return buildPanel_.takeRailingsPicked(); }
+    bool stairsCategoryOpen() const { return mode_ == Mode::Build && buildPanel_.stairsCategoryOpen(); }
     // A staircase's price for each step, from its catalog text.
     std::optional<std::int32_t> staircasePrice(std::int32_t id) const;
     std::optional<std::int32_t> staircaseChoice() const {

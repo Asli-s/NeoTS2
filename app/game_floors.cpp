@@ -52,6 +52,11 @@ void Game::openStoreysOverColumn() {
     constexpr std::int16_t kColumnType = 5;
     const auto& world = lotLife_->simulation().world();
     const std::uint32_t carried = buyHand_.carried();
+    if (isShip(carried)) {
+        constexpr std::int32_t kHighestDeck = 2;
+        openStoreysTo(kHighestDeck);
+        return;
+    }
     const auto isColumn = [&](const ts2::sim::SimObject* o) {
         const auto* definition = o != nullptr ? assets_.get()->objectDefinition(o->definition.guid()) : nullptr;
         return definition != nullptr && definition->field(ts2::objd::field::kType) == kColumnType;

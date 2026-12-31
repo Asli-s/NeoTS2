@@ -1104,6 +1104,9 @@ bool Game::buildToolMouse(const pf::Event& e, float x, float y) {
             stairsMouseMoved_ = true;
         }
         return toolMouse(e, x, y, stairsMouse_, stairsHeld_, &Game::stairsButton);
+    case Tool::Railing:
+        railingDue_ = railingDue_ || e.type == pf::Event::Type::MouseMotion;
+        return toolMouse(e, x, y, railingMouse_, railingHeld_, &Game::railingButton);
     case Tool::Platform: return toolMouse(e, x, y, platformMouse_, platformStart_.has_value(), &Game::platformButton);
     case Tool::GardenPlot: return toolMouse(e, x, y, plotMouse_, plotStart_.has_value(), &Game::plotButton);
     case Tool::Awning: return toolMouse(e, x, y, awningMouse_, awningStart_.has_value(), &Game::awningButton);

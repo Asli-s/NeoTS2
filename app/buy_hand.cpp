@@ -142,6 +142,7 @@ void BuyHand::release(LotLife& lot) {
     from_.reset();
     lifted_ = 0;
     liftedShaft_.reset();
+    liftedDecks_.reset();
     stashed_ = false;
     takingOut_ = false;
     careerOwner_ = 0;
@@ -195,6 +196,7 @@ void BuyHand::retest(LotLife& lot, std::int16_t facing, bool turnToWalls) {
             if (const auto made = other ? lot.handCreate(*other) : std::nullopt) {
                 lot.keepWholesaleCost(*made);
                 lot.handRecolour(*made, colours_);
+                lot.handShareWall(*made, sharesWall_);
                 // The copy held, one tile back, mustn't stand in the other version's way.
                 const bool aside = lot.handKeep(carried_, 0);
                 fit = firstFit(*made);
@@ -215,6 +217,7 @@ void BuyHand::retest(LotLife& lot, std::int16_t facing, bool turnToWalls) {
             if (const auto made = other ? lot.handCreate(*other) : std::nullopt) {
                 // The copy wears the lifted object's colours.
                 lot.handRecolour(*made, lot.eyedropColours(carried_));
+                lot.handShareWall(*made, sharesWall_);
                 lot.handMove(carried_, *from_);
                 if (lot.handKeep(carried_, 0)) {
                     if ((fit = firstFit(*made))) {
@@ -314,6 +317,7 @@ void BuyHand::takeNew(LotLife& lot, std::optional<LotLife::HandSpot> at) {
     lot.keepWholesaleCost(carried_);
     lot.handUserPickup(carried_);
     lot.handRecolour(carried_, colours_);
+    lot.handShareWall(carried_, sharesWall_);
     // It stands at no spot until its first test.
     lot.handSettle(carried_);
     chimney_.hold(lot, carried_);
@@ -414,11 +418,14 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
         return {Paid::What::Refused, 0, kCantMove, lot.handLead(object)};
     }
     carried_ = lot.handLead(object);
+    lot.handShareWall(carried_, sharesWall_);
     lot.handUserPickup(carried_);
     inWorld_ = true;
     from_ = lot.handSpotOf(carried_);
     lastSpot_.reset();
     liftedShaft_ = shaft_ ? shaft_(carried_, false) : std::nullopt;
+    liftedDecks_ = decks_ ? decks_(carried_, false) : std::nullopt;
+    chimney_.lift(lot, carried_);
     setBad(lot, std::nullopt);
     return {Paid::What::Lifted};
 }
@@ -504,6 +511,9 @@ void BuyHand::cancel(LotLife& lot) {
         chimney_.putBack(lot);
         if (liftedShaft_ && walls_) {
             walls_(*liftedShaft_, false);
+        }
+        if (liftedDecks_ && toggleDecks_) {
+            toggleDecks_(*liftedDecks_, false);
         }
     }
     release(lot);
@@ -772,6 +782,7 @@ void BuyHand::recordAwnings(std::uint32_t id, std::int32_t cost) { recordById(Ch
 void BuyHand::recordPaint(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Paint, id, cost); }
 void BuyHand::recordStairs(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Stairs, id, cost); }
 void BuyHand::recordTerrain(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Terrain, id, cost); }
+void BuyHand::recordRailings(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Railings, id, cost); }
 
 void BuyHand::recordById(Change::Kind kind, std::uint32_t id, std::int32_t cost) {
     Change change;
@@ -792,6 +803,8 @@ const std::function<void(std::uint32_t, bool)>& BuyHand::toggleOf(Change::Kind k
     case Change::Kind::Paint: return paint_;
     case Change::Kind::Stairs: return stairs_;
     case Change::Kind::Terrain: return terrain_;
+    case Change::Kind::Railings: return railings_;
+    case Change::Kind::Decks: return toggleDecks_;
     default: return kNone;
     }
 }
@@ -808,12 +821,19 @@ void BuyHand::recordHeld(const Change& change, bool stands) {
         recordWalls(*liftedShaft_, 0);
         liftedShaft_.reset();
     }
+    if (liftedDecks_) {
+        recordById(Change::Kind::Decks, *liftedDecks_, 0);
+        liftedDecks_.reset();
+    }
     if (std::exchange(planned_, false)) {
         recordWalls(lotPlan_.keep(), 0);
     }
     record(change);
     if (const auto built = stands && shaft_ ? shaft_(change.object, true) : std::nullopt) {
         recordWalls(*built, 0);
+    }
+    if (const auto laid = stands && decks_ ? decks_(change.object, true) : std::nullopt) {
+        recordById(Change::Kind::Decks, *laid, 0);
     }
     groupSince(before);
 }
@@ -939,6 +959,8 @@ bool BuyHand::undoChange(LotLife& lot, const Change& change) {
     case Change::Kind::Paint:
     case Change::Kind::Stairs:
     case Change::Kind::Terrain:
+    case Change::Kind::Railings:
+    case Change::Kind::Decks:
         if (const auto& toggle = toggleOf(change.kind)) {
             toggle(change.object, false);
         }
@@ -1032,6 +1054,8 @@ bool BuyHand::redoChange(LotLife& lot, const Change& change) {
     case Change::Kind::Paint:
     case Change::Kind::Stairs:
     case Change::Kind::Terrain:
+    case Change::Kind::Railings:
+    case Change::Kind::Decks:
         if (const auto& toggle = toggleOf(change.kind)) {
             toggle(change.object, true);
         }
@@ -1102,6 +1126,29 @@ void BuyHand::setSnap(LotLife& lot, Snap snap) {
     snap_ = snap;
     if (carried_ != 0 && point_) {
         moved(lot, *point_);
+    }
+}
+
+void BuyHand::shareWall(LotLife& lot, bool share) {
+    if (carried_ == 0) {
+        share = false;
+    }
+    if (share == sharesWall_) {
+        return;
+    }
+    sharesWall_ = share;
+    markSharing(lot, share);
+    if (carried_ != 0 && point_) {
+        lastSpot_.reset();
+        moved(lot, *point_);
+    }
+}
+
+void BuyHand::markSharing(LotLife& lot, bool share) {
+    for (const std::uint32_t object : {carried_, lifted_}) {
+        if (object != 0) {
+            lot.handShareWall(object, share);
+        }
     }
 }
 

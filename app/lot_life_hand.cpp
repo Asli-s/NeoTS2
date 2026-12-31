@@ -12,6 +12,7 @@
 #include "sim/recolour_rows.hpp"
 #include "sim/selection.hpp"
 #include "sim/snap.hpp"
+#include "sim/stair_railing.hpp"
 
 #include <algorithm>
 #include <array>
@@ -648,6 +649,53 @@ std::vector<std::vector<std::uint32_t>> LotLife::partContents(std::uint32_t obje
         }
     }
     return out;
+}
+
+std::optional<LotLife::HandSpot> LotLife::handPartSpot(std::uint32_t object, std::uint32_t guid) {
+    for (const std::int16_t id : handGroup(object)) {
+        if (const auto* part = sim_->world().find(id); part != nullptr && !part->removed && part->definition.guid() == guid) {
+            return handSpotOf(static_cast<std::uint32_t>(id));
+        }
+    }
+    return std::nullopt;
+}
+
+void LotLife::handShareWall(std::uint32_t object, bool share) {
+    for (const std::int16_t id : handGroup(object)) {
+        if (auto* part = sim_->world().find(id)) {
+            part->sharesWall = share;
+        }
+    }
+}
+
+std::optional<LotLife::RailingTarget> LotLife::railingTarget(std::uint32_t object, const std::array<float, 2>& point) {
+    constexpr int kTypeTen = 10, kStepType = 11, kLandingType = 12;
+    const std::uint32_t lead = handLead(object);
+    const auto* o = lotObject(lead);
+    const int type = o != nullptr ? o->definition.field(ts2::objd::field::kType) : 0;
+    if (type != kTypeTen && type != kStepType && type != kLandingType) {
+        return std::nullopt;
+    }
+    RailingTarget target;
+    target.typeTen = type == kTypeTen;
+    target.side = ts2::sim::railingSide(point[0], point[1], static_cast<float>(o->x) / 65536.0f, static_cast<float>(o->y) / 65536.0f,
+                                        o->data[kDirectionField], target.typeTen);
+    if (o->staircase < 0) {
+        target.pieces.push_back(lead);
+    } else if (const auto listed = sim_->world().staircases.find(o->staircase); listed != sim_->world().staircases.end()) {
+        for (const std::int16_t id : listed->second) {
+            // A save's list can name objects that are gone, whose ids others now have.
+            const auto* piece = sim_->world().find(id);
+            const int kind = piece != nullptr ? piece->definition.field(ts2::objd::field::kType) : 0;
+            if (piece != nullptr && !piece->removed && piece->staircase == o->staircase && (kind == kStepType || kind == kLandingType)) {
+                target.pieces.push_back(static_cast<std::uint32_t>(id));
+            }
+        }
+    }
+    const bool inUse = std::ranges::any_of(target.pieces, [&](std::uint32_t piece) {
+        return std::ranges::any_of(partContents(piece), [](const auto& contents) { return !contents.empty(); });
+    });
+    return target.pieces.empty() || inUse ? std::nullopt : std::optional(std::move(target));
 }
 
 std::optional<std::int32_t> LotLife::handSell(std::uint32_t object) {

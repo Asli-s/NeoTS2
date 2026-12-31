@@ -496,6 +496,8 @@ struct SimObject {
     // Above its usual place, for objects with data 0x52 bit 0x200.
     float hangHeight = 0;
     bool rehung = false;  // the player changed hangHeight since the lot loaded
+    // Held with Ctrl+Alt down.
+    bool sharesWall = false;
     ThreadState thread;
     // The outfit Change Outfit last put on a Sim, for the scene to draw: a category (in the scripts'
     // numbering, as person data 0x08 "Current Outfit" keeps it) and, when given, the GUID of the

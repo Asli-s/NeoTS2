@@ -35,6 +35,7 @@
 #include "sim/food_contest.hpp"
 #include "sim/sewn_outfit.hpp"
 #include "sim/spellbook.hpp"
+#include "sim/stair_railing.hpp"
 #include "sim/step_over.hpp"
 #include "sim/stored_objects.hpp"
 #include "sim/synth_songs.hpp"
@@ -2010,6 +2011,20 @@ void objectsValueSplitsFurnishingsFromBuildObjects() {
     // Worthless (object data 0x6A bit 2) beats a sale price.
     sold.data[0x6A] = 3;
     CHECK(ts2::sim::saleValue(sold) == 0);
+}
+
+void stairRailingsGoOnThePointersSide() {
+    using namespace ts2::sim;
+    CHECK(railingSide(4.0f, 5.0f, 4.5f, 5.5f, 0, false) == 1 && railingSide(5.0f, 5.0f, 4.5f, 5.5f, 0, false) == 0);
+    CHECK(railingSide(4.5f, 5.0f, 4.5f, 5.5f, 2, false) == 1 && railingSide(4.5f, 5.5f, 4.5f, 5.5f, 2, false) == 0);
+    CHECK(railingSide(4.5f, 5.0f, 4.5f, 5.5f, 4, false) == 1 && railingSide(4.0f, 5.0f, 4.5f, 5.5f, 4, false) == 0);
+    CHECK(railingSide(4.5f, 5.5f, 4.5f, 5.5f, 6, false) == 1 && railingSide(4.5f, 5.0f, 4.5f, 5.5f, 6, false) == 0);
+    CHECK(railingSide(4.0f, 5.0f, 4.5f, 5.5f, 0, true) == 0 && railingSide(5.0f, 5.0f, 4.5f, 5.5f, 0, true) == 1);
+    CHECK(startingRailings(0, false) == 1 && startingRailings(0, true) == 4 && startingRailings(3, true) == 3);
+    CHECK(withRailing(1, 0) == 2 && withRailing(1, 1) == 3 && withRailing(2, 1) == 4 && withRailing(3, 0) == 4);
+    CHECK(withRailing(2, 0) == 2 && withRailing(3, 1) == 3 && withRailing(4, 0) == 4);
+    CHECK(withoutRailing(4, 0) == 3 && withoutRailing(4, 1) == 2 && withoutRailing(2, 0) == 1 && withoutRailing(3, 1) == 1);
+    CHECK(withoutRailing(2, 1) == 2 && withoutRailing(3, 0) == 3 && withoutRailing(1, 0) == 1);
 }
 
 void objectsValueFindsTelephoneBabyAndComputer() {
@@ -10203,6 +10218,7 @@ std::vector<Test> vmObjectTests() {
         {"Lot value land leaves out the road rows", landValueLeavesOutTheRoadRows},
         {"Lot value objects split furnishings from build objects", objectsValueSplitsFurnishingsFromBuildObjects},
         {"Lot value objects find the telephone, baby and computer", objectsValueFindsTelephoneBabyAndComputer},
+        {"Stair railings go on the pointer's side", stairRailingsGoOnThePointersSide},
         {"A neighbor's house number is its family's lot", neighborHouseNumberIsTheFamilysLot},
         {"neighbor data tells the household being played", neighborDataTellsTheHouseholdBeingPlayed},
         {"removed Sims keep what they gained", removedSimsKeepWhatTheyGained},

@@ -1002,6 +1002,14 @@ void TerrainEdit::putCorner(const TerrainCorner& c, float h, bool floorsHeldAbov
     refloodWater(lot_, {{c.x, c.y, before}}, changes_);
 }
 
+void TerrainEdit::putCornerAlone(const TerrainCorner& c, float h) {
+    if (!cornerInLot(c) || height(c) == h) {
+        return;
+    }
+    write(c, h);
+    push(c, h);
+}
+
 void TerrainEdit::sinkUnderTub(const TerrainCorner& tile) {
     constexpr float kTubDepth = 0.9375f;
     constexpr float kTolerance = 0.001f;

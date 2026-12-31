@@ -450,13 +450,11 @@ bool Game::deleteStaircase(std::uint32_t object, bool stairsTool) {
     // Every piece of the staircase, each multi-tile one by its lead. The game gives back what the steps
     // were bought for.
     const std::int32_t number = piece->staircase;
-    std::vector<std::uint32_t> pieces;
+    const auto pieces = staircasePieces(number);
     std::int32_t refund = 0;
-    lotLife_->simulation().world().nextAfter(0, [&](const ts2::sim::SimObject& o) {
-        const auto id = static_cast<std::uint32_t>(o.id);
-        if (!o.removed && o.staircase == number && lotLife_->handLead(id) == id) {
-            pieces.push_back(id);
-            refund += o.data[kValueField];
+    for (const std::uint32_t p : pieces) {
+        if (const auto* o = lotLife_->simulation().world().find(static_cast<std::int16_t>(p))) {
+            refund += o->data[kValueField];
         }
     }
     if (const auto refusal = staircaseRefusal(number, pieces)) {
@@ -468,12 +466,7 @@ bool Game::deleteStaircase(std::uint32_t object, bool stairsTool) {
     const std::uint32_t taken = takeStaircase(number, pieces);
     const std::int32_t given = buildFree() ? 0 : refund;
     lotLife_->handPay(-given);
-    BuiltStairs record = listedStairs(number);
-    record.pieces = pieces;
-    record.removed = true;
-    lotLife_->simulation().world().staircases.erase(number);
-    stairsBuilt_.push_back(std::move(record));
-    buyHand_.recordStairs(static_cast<std::uint32_t>(stairsBuilt_.size() - 1), -given);
+    buyHand_.recordStairs(taken, -given);
     if (audio_) {
         if (stairsTool) {
             (void)audio_->playUi("ui_build_stair_plop");
@@ -483,6 +476,29 @@ bool Game::deleteStaircase(std::uint32_t object, bool stairsTool) {
         }
     }
     return true;
+}
+
+std::vector<std::uint32_t> Game::staircasePieces(std::int32_t number) {
+    std::vector<std::uint32_t> pieces;
+    for (const std::int16_t id : lotLife_->simulation().world().idsIncludingRemoved(
+             [&](const ts2::sim::SimObject& o) { return !o.removed && o.staircase == number; })) {
+        if (const auto piece = static_cast<std::uint32_t>(id); lotLife_->handLead(piece) == piece) {
+            pieces.push_back(piece);
+        }
+    }
+    return pieces;
+}
+
+std::uint32_t Game::takeStaircase(std::int32_t number, const std::vector<std::uint32_t>& pieces) {
+    for (const std::uint32_t piece : pieces) {
+        (void)lotLife_->handKeep(piece, 0);
+    }
+    BuiltStairs record = listedStairs(number);
+    record.pieces = pieces;
+    record.removed = true;
+    lotLife_->simulation().world().staircases.erase(number);
+    stairsBuilt_.push_back(std::move(record));
+    return static_cast<std::uint32_t>(stairsBuilt_.size() - 1);
 }
 
 Game::BuiltStairs Game::listedStairs(std::int32_t number) {

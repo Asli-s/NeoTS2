@@ -394,6 +394,10 @@ void Game::forgetBuildWork() {
     levelled_.clear();
     stairsLevelled_ = false;
     stairsBuilt_.clear();
+    shipDecks_.clear();
+    railingPlan_.clear();
+    railingPlanKey_.clear();
+    railingsDone_.clear();
     wallPlanGround_ = {};
     handFloors_ = {};
     wallPlanOk_ = true;
@@ -419,6 +423,9 @@ void Game::connectBuyHand() {
     buyHand_.setTerrain([this](std::uint32_t id, bool in) { toggleLevelled(id, in); });
     buyHand_.setPaint([this](std::uint32_t id, bool in) { togglePaint(id, in); });
     buyHand_.setStairs([this](std::uint32_t id, bool in) { toggleStairs(id, in); });
+    buyHand_.setRailings([this](std::uint32_t id, bool in) { toggleRailings(id, in); });
+    buyHand_.setDecks([this](std::uint32_t object, bool stands) { return changeShipDecks(object, stands); },
+                      [this](std::uint32_t id, bool in) { toggleShipDecks(id, in); });
     // Putting one down uses a career token, an inventory item or aspiration points. Undo gives them
     // back.
     buyHand_.setCareerUsed([this](std::uint32_t guid, std::int16_t owner, bool placed) {

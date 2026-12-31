@@ -1355,9 +1355,8 @@ std::optional<std::array<float, 2>> LotSimulation::fencePostSpot(const SimObject
 }
 
 float LotSimulation::fencePostLift(const SimObject& object) const {
-    constexpr std::size_t kPlacementFlagsField = 0x2A;
-    constexpr std::uint16_t kOnFenceTop = 0x2000, kFixedTile = 0x10000 - 1;
-    if ((object.data[kPlacementFlagsField] & kOnFenceTop) == 0 || !placementWalls_ || object.x == kOffLot || object.y == kOffLot ||
+    constexpr std::uint16_t kFixedTile = 0x10000 - 1;
+    if (!standsOnFencePost(object) || !placementWalls_ || object.x == kOffLot || object.y == kOffLot ||
         (object.x & kFixedTile) != 0 || (object.y & kFixedTile) != 0) {
         return 0;
     }
@@ -1567,8 +1566,8 @@ std::optional<std::int16_t> LotSimulation::objectInTheWay(const SimObject& place
 // 0xC when both objects' data 0x3F have bit 0x01 or 0x08, or either has bit 0x04 and the other is a
 // copy of the same object at the spot. Objects needing a wall along the same tile edge (data 0x0D) refuse
 // too, unless either has data 0x52 bit 0x01 or they differ in its bit 0x04: two doors or windows with
-// code 0x17, others with code 0xC when both data 0x3F have bit 0x02. One more flag of the game's, which
-// limits that last rule to doors and windows, is not known yet.
+// code 0x17, others with code 0xC when both data 0x3F have bit 0x02. The last rule is left out for an
+// object the hand holds with Ctrl+Alt down.
 std::optional<std::int16_t> LotSimulation::sameTileRefusal(const SimObject& placed, const SimObject& other, float x, float y,
                                                            std::int16_t direction) {
     constexpr std::size_t kSameTileField = 0x3F, kWallFlagsField = 0x0D, kEdgeFlagsField = 0x52;
@@ -1607,7 +1606,7 @@ std::optional<std::int16_t> LotSimulation::sameTileRefusal(const SimObject& plac
     if (doorOrWindow(placed) && doorOrWindow(other)) {
         return kUsedWall;
     }
-    if ((mineFlags & theirFlags & 0x02) != 0) {
+    if (!placed.sharesWall && (mineFlags & theirFlags & 0x02) != 0) {
         return kObjectInTheWay;
     }
     return std::nullopt;
@@ -2814,16 +2813,49 @@ std::optional<bool> LotSimulation::checkObjectFunction(std::int16_t id, std::uin
 }
 
 void LotSimulation::updateAfterRecolour(std::int16_t id) {
-    constexpr std::size_t kUpdatedByDesignMode = 0x36;
+    constexpr std::uint16_t kUpdatedByDesignMode = 0x36;
+    (void)runOwnFunction(id, kUpdatedByDesignMode, {});
+}
+
+bool LotSimulation::runOwnFunction(std::int16_t id, std::uint16_t entry, const std::array<std::int16_t, 4>& args) {
     SimObject* me = world_.find(id);
     const ObjectType* type = me != nullptr ? code_.objectType(me->definition.guid()) : nullptr;
     const auto* functions = type != nullptr ? code_.objectFunctions(*type) : nullptr;
-    if (functions == nullptr || kUpdatedByDesignMode >= functions->size() || (*functions)[kUpdatedByDesignMode].action == 0 ||
-        !vm_.hasTree(type->group, (*functions)[kUpdatedByDesignMode].action)) {
-        return;
+    if (functions == nullptr || entry >= functions->size() || (*functions)[entry].action == 0 ||
+        !vm_.hasTree(type->group, (*functions)[entry].action)) {
+        return false;
     }
-    const std::array<std::int16_t, 4> args{};
-    note(vm_.runEvent(*me, type->group, (*functions)[kUpdatedByDesignMode].action, id, args), id);
+    note(vm_.runEvent(*me, type->group, (*functions)[entry].action, id, args), id);
+    return true;
+}
+
+std::optional<std::int16_t> LotSimulation::modelType(std::int16_t id) {
+    constexpr std::uint16_t kGetModelType = 0x30;
+    const SimObject* me = world_.find(id);
+    if (me == nullptr) {
+        return std::nullopt;
+    }
+    const auto temps = me->thread.temps;
+    if (!runOwnFunction(id, kGetModelType, {})) {
+        return std::nullopt;
+    }
+    SimObject* after = world_.find(id);
+    if (after == nullptr) {
+        return std::nullopt;
+    }
+    const std::int16_t type = after->thread.temps[0];
+    after->thread.temps = temps;
+    return after->failedRun ? std::nullopt : std::optional(type);
+}
+
+void LotSimulation::setModelType(std::int16_t id, std::int16_t type) {
+    constexpr std::uint16_t kSetModelByType = 0x2F;
+    (void)runOwnFunction(id, kSetModelByType, {type, 0, 0, 0});
+}
+
+std::int32_t LotSimulation::stairRailingPrice() const {
+    const auto* catalog = prices();
+    return catalog != nullptr ? catalog->stairRailing : 0;
 }
 
 // The Sim reset, then the Sim's Cleanup function run there and then. The running interaction drops

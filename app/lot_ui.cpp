@@ -3544,6 +3544,7 @@ void LotUi::showBuyTools() {
     screen_.setEnabled(screen_.find(panel, b->redo), canRedo_);
     if (mode_ == Mode::Build) {
         buildPanel_.setWallTool(tool_ == Tool::Wall);
+        buildPanel_.setRailingTool(tool_ == Tool::Railing);
     }
 }
 

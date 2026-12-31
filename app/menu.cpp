@@ -866,7 +866,10 @@ void Game::updateHand(const std::vector<std::uint8_t>& shown) {
     }
     // Modifier keys count only with no mouse button held.
     if (handMode && lotLife_ && !buyDragFrom_) {
-        buyHand_.stash(*lotLife_, ts2::platform::ctrlHeld());
+        // Ctrl+Alt shares a wall, so it puts no copy away.
+        const bool ctrl = ts2::platform::ctrlHeld(), alt = ts2::platform::altHeld();
+        buyHand_.stash(*lotLife_, ctrl && (!alt || buyHand_.stashed()));
+        buyHand_.shareWall(*lotLife_, ctrl && alt && !ts2::platform::keyHeld(ts2::platform::Key::Shift));
     }
     const bool lighting = toolLights();
     if (!handMode || !lighting || buyHand_.carrying() || buyHand_.stashed() || freeCam_) {
@@ -923,7 +926,7 @@ void Game::hoverHand(const std::vector<std::uint8_t>& shown) {
             }
         }
     } else if (buyTool_ == app::LotUi::Tool::Wall || buyTool_ == app::LotUi::Tool::Floor || buyTool_ == app::LotUi::Tool::WallPaint ||
-               buyTool_ == app::LotUi::Tool::Stairs || buyTool_ == app::LotUi::Tool::Platform || buyTool_ == app::LotUi::Tool::Roof ||
+               buyTool_ == app::LotUi::Tool::Stairs || buyTool_ == app::LotUi::Tool::Railing || buyTool_ == app::LotUi::Tool::Platform || buyTool_ == app::LotUi::Tool::Roof ||
                buyTool_ == app::LotUi::Tool::GardenPlot || buyTool_ == app::LotUi::Tool::Awning ||
                buyTool_ == app::LotUi::Tool::RoofPattern || buyTool_ == app::LotUi::Tool::AutoRoof || buyTool_ == app::LotUi::Tool::RoofAngle || buyTool_ == app::LotUi::Tool::Level ||
                buyTool_ == app::LotUi::Tool::Sculpt || buyTool_ == app::LotUi::Tool::GroundPaint) {
@@ -997,6 +1000,7 @@ void Game::updateBuildTools(const std::vector<std::uint8_t>& shown) {
     updateFloorTool(shown, ray(Tool::Floor, floorMouse_));
     updatePaintTool(ray(Tool::WallPaint, paintMouse_));
     updateStairsTool(ray(Tool::Stairs, stairsMouse_));
+    updateRailingTool(ray(Tool::Railing, railingMouse_));
     updatePlatformTool(shown, ray(Tool::Platform, platformMouse_));
     updatePlotTool(shown, ray(Tool::GardenPlot, plotMouse_));
     updateAwningTool(shown, ray(Tool::Awning, awningMouse_));
@@ -1322,6 +1326,11 @@ void Game::updateCatalogPicks() {
         pickBuyTool(app::LotUi::Tool::Stairs);
         stairsMouseMoved_ = true;
     } else if (buyTool_ == app::LotUi::Tool::Stairs && !lotUi_.staircaseListOpen()) {
+        buyTool_ = app::LotUi::Tool::Hand;
+    }
+    if (lotUi_.takeRailingsPicked()) {
+        pickBuyTool(app::LotUi::Tool::Railing);
+    } else if (buyTool_ == app::LotUi::Tool::Railing && !lotUi_.stairsCategoryOpen()) {
         buyTool_ = app::LotUi::Tool::Hand;
     }
     if (lotUi_.takePlatformPicked()) {

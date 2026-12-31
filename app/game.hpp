@@ -3356,6 +3356,49 @@ private:
     std::optional<std::array<float, 3>> stairsRay_;  // the mouse's last ray over the lot
     std::vector<BuiltStairs> stairsBuilt_;
     void toggleStairs(std::uint32_t id, bool in);
+    std::vector<std::uint32_t> staircasePieces(std::int32_t number);
+    // Gives the change's id in stairsBuilt_.
+    std::uint32_t takeStaircase(std::int32_t number, const std::vector<std::uint32_t>& pieces);
+
+    // Build mode's stair railing tool (game_railing_tool.cpp).
+    struct RailingChange {
+        std::int16_t piece = 0;
+        std::int16_t before = 0, after = 0;  // model types (see sim/stair_railing.hpp)
+    };
+    void updateRailingTool(const std::optional<std::array<float, 3>>& ray);
+    void railingButton(bool down);
+    void stopRailingTool();
+    void planRailings();
+    void dropRailingPlan();
+    std::int32_t railingPlanCost() const;
+    void toggleRailings(std::uint32_t id, bool in);
+    std::optional<std::array<float, 2>> railingMouse_;
+    std::optional<std::array<float, 3>> railingRay_;
+    bool railingHeld_ = false;
+    bool railingDue_ = false;
+    bool railingRemoves_ = false;
+    int railingKeys_ = 0;
+    std::vector<RailingChange> railingPlan_;
+    std::string railingPlanKey_;
+    std::vector<std::vector<RailingChange>> railingsDone_;
+    app::CostLabels railingLabels_;
+
+    // The pirate ship's decks and stairs (game_ship_decks.cpp).
+    struct ShipDeckStep {
+        enum class Kind { Floors, Stairs, Surface } kind = Kind::Floors;
+        std::uint32_t id = 0;
+        // A tile of the surface grid (level, x, y) and the quarters undo or redo puts back.
+        std::array<std::int32_t, 3> tile{};
+        std::array<std::uint8_t, 4> surface{};
+    };
+    bool isShip(std::uint32_t object) const;
+    std::vector<std::vector<ShipDeckStep>> shipDecks_;
+    std::optional<std::uint32_t> changeShipDecks(std::uint32_t object, bool stands);
+    void toggleShipDecks(std::uint32_t id, bool in);
+    void layShipDecks(std::uint32_t object, std::vector<ShipDeckStep>& steps);
+    void clearShipDecks(std::uint32_t object, std::vector<ShipDeckStep>& steps);
+    void buildShipStairs(std::uint32_t object, std::uint32_t top, std::uint32_t bottom, bool toTileEdge, std::vector<ShipDeckStep>& steps);
+    void takeShipStairs(std::uint32_t object, std::uint32_t top, std::vector<ShipDeckStep>& steps);
     struct PaintedSide {
         ts2::content::WallSegment side;  // the painted side is the one leftQuarter names
         std::string before, after;
@@ -3373,6 +3416,7 @@ private:
     std::int32_t paintPlanCost_ = 0;
     std::string paintPlanKey_;  // what the plan shown was worked out for
     std::string paintPlanMode_;  // the Ctrl and Shift state and covering it was worked out with
+    std::string paintSoundSide_;
     // The lot's walls and fences as the room outline layers them, made when first needed after the walls change.
     std::optional<ts2::sim::WallOutline> paintOutline_;
     std::vector<std::vector<PaintedSide>> paintsDone_;  // by the id the history holds
@@ -3528,6 +3572,7 @@ private:
     // frame each, so no frame waits for two. A picture being taken waits for all.
     bool stepTaken_ = false;
     bool windowShown_ = false;  // the window, made hidden, is shown after the first frame
+    bool wasInFront_ = false;
     app::WindowSizeKeeper windowSize_;
     std::uint64_t resizeDrawn_ = 0;
     bool polling_ = false;
