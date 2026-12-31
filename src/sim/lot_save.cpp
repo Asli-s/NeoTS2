@@ -666,10 +666,10 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
             }
         }
     }
-    // The game's save drops a lot's import signatures, so its objects' "import lot" trees run only on
-    // its first load. A lot copied from a neighborhood template also loses its neighbor remap tables.
+    // Without import signatures the objects' "import lot" trees run only on the first load. The remap tables
+    // of a lot from a template or the lots bin go too.
     dbpf::removeResources(package, [](const dbpf::ResourceKey& key) {
-        return key.type == types::kImportSignature || (key.instance == 2 && key.type == types::kNeighborRemap);
+        return key.type == types::kImportSignature || key.type == types::kNeighborRemap || key.type == types::kNeighborRemapOther;
     });
     save.counts.lastLinkId = save.counters.lastLinkId;
     return save.counts;

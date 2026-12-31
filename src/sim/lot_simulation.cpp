@@ -2607,6 +2607,9 @@ void LotSimulation::startMoveIn(std::uint32_t family) {
     vm_.globals[kDaysPerMonth] = kMonthDays;
     updateTimeOfDay(vm_.globals);
     vm_.globals[kDaysRunning] = 0;
+    if (world_.householdBudget) {
+        world_.householdBudget = simi::Budget{};
+    }
     vm_.globals[global::kPaused] = 0;
     runTreeOnObjects(world_.listOrder(), "reset lot", {});
 }
