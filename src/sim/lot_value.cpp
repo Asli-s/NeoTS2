@@ -7,6 +7,7 @@
 
 #include <bit>
 #include <limits>
+#include <unordered_set>
 
 namespace ts2::sim {
 
@@ -27,7 +28,7 @@ std::int32_t landValue(std::int32_t width, std::int32_t depth, std::uint8_t road
     return static_cast<std::int32_t>(static_cast<std::uint32_t>(rounded) * 100u - 1000u);
 }
 
-std::int32_t saleValue(const SimObject& object) {
+std::int32_t saleValue(const SimObject& object, bool partBroken) {
     constexpr std::size_t kHalved = 0x0F, kCurrentValue = 0x29, kSalePrice = 0x69, kSaleFlags = 0x6A;
     constexpr std::int16_t kUseSalePrice = 1, kWorthless = 2;
     std::int32_t value = object.data[kCurrentValue];
@@ -36,7 +37,7 @@ std::int32_t saleValue(const SimObject& object) {
     } else if ((object.data[kSaleFlags] & kUseSalePrice) != 0) {
         value = object.data[kSalePrice];
     }
-    return object.data[kHalved] != 0 ? value / 2 : value;
+    return partBroken || object.data[kHalved] != 0 ? value / 2 : value;
 }
 
 void passDay(SimObject& object, CodeSource& code, std::span<const std::int16_t> globals, bool keepsValue) {
@@ -127,6 +128,14 @@ ObjectsValue objectsValue(const World& world, CodeSource& code) {
     const auto add = [](std::int32_t& sum, std::int32_t value) {
         sum = static_cast<std::int32_t>(static_cast<std::uint32_t>(sum) + static_cast<std::uint32_t>(value));
     };
+    std::unordered_set<std::int16_t> brokenLeads;
+    world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& part) {
+        constexpr std::size_t kBroken = 0x0F;
+        if (part.data[kBroken] != 0 && part.definition.field(objd::field::kMultiTileMasterId) != 0) {
+            brokenLeads.insert(part.data[kLeadField]);
+        }
+        return false;
+    });
     for (const SimObject* o = world.nextAfter(std::numeric_limits<std::int16_t>::min(), [](const SimObject&) { return true; });
          o != nullptr; o = world.nextAfter(o->id, [](const SimObject&) { return true; })) {
         if (o->isPerson()) {
@@ -151,12 +160,13 @@ ObjectsValue objectsValue(const World& world, CodeSource& code) {
             out.house = !world.lockedTile() || !world.lockedTile()(o->tile->level - 1, o->tile->y, o->tile->x).value_or(false);
         }
         const bool buildType = catalog.field(kBuildType) != 0;
+        const std::int32_t worth = saleValue(*o, brokenLeads.contains(o->id));
         if (isFurnishing(*o, code)) {
-            add(out.furnishings, saleValue(*o));
+            add(out.furnishings, worth);
         } else if (buildType) {
-            add(out.buildObjects, saleValue(*o));
+            add(out.buildObjects, worth);
         } else if (type == kRailingType || type == kStairRailingType) {
-            add(out.buildObjects, saleValue(*o));
+            add(out.buildObjects, worth);
             out.stairPieces.push_back(o->id);
         }
     }

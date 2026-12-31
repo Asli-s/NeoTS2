@@ -13,6 +13,7 @@
 #include "sim/career_rewards.hpp"
 #include "sim/chemistry.hpp"
 #include "sim/ground_click.hpp"
+#include "sim/lot_value.hpp"
 #include "sim/motives.hpp"
 #include "sim/own_texts.hpp"
 #include "sim/pie_menu.hpp"
@@ -645,18 +646,17 @@ void LotLife::inventoryUnplaced(std::uint32_t object) {
 }
 
 std::optional<int> LotLife::saleValue(std::uint32_t object) {
-    // Nothing with bit 0x2 of object data 0x6A, data 0x69 with bit 0x1, else the current value
-    // (data 0x29), halved while data 0x0F is set.
-    constexpr std::size_t kWorthFlags = 0x6A, kSetWorth = 0x69, kCurrentValue = 0x29, kHalved = 0x0F;
-    const auto* o = lotObject(object);
+    constexpr std::size_t kBroken = 0x0F;
+    const std::uint32_t lead = handLead(object);
+    const auto* o = lotObject(lead);
     if (o == nullptr) {
         return std::nullopt;
     }
-    int worth = (o->data[kWorthFlags] & 0x2) != 0 ? 0 : (o->data[kWorthFlags] & 0x1) != 0 ? o->data[kSetWorth] : o->data[kCurrentValue];
-    if (o->data[kHalved] != 0) {
-        worth /= 2;
-    }
-    return worth;
+    const bool partBroken = std::ranges::any_of(handGroup(lead), [&](std::int16_t id) {
+        const auto* part = sim_->world().find(id);
+        return part != nullptr && part->data[kBroken] != 0;
+    });
+    return ts2::sim::saleValue(*o, partBroken);
 }
 
 std::uint32_t LotLife::changedGraphic(std::uint32_t object) {

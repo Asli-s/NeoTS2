@@ -1884,6 +1884,15 @@ void objectsValueSplitsFurnishingsFromBuildObjects() {
     CHECK(value.buildObjects == 340);
     CHECK(value.stairPieces.size() == 1);
     CHECK(ts2::sim::railingsOf(1) == 0 && ts2::sim::railingsOf(2) == 1 && ts2::sim::railingsOf(3) == 1 && ts2::sim::railingsOf(4) == 2);
+    auto lead = typed(0x0A000008);
+    lead.fields[ts2::objd::field::kMultiTileMasterId] = 2;
+    const std::int16_t leadId = place(lead, 6500).id;
+    auto& panel = place(typed(0x0A000009), 0);
+    panel.definition.fields[ts2::objd::field::kMultiTileMasterId] = 2;
+    panel.data[0x13] = leadId;
+    CHECK(ts2::sim::objectsValue(world, code).furnishings == 6630);
+    panel.data[0x0F] = 1000;
+    CHECK(ts2::sim::objectsValue(world, code).furnishings == 3380);
     // Worthless (object data 0x6A bit 2) beats a sale price.
     sold.data[0x6A] = 3;
     CHECK(ts2::sim::saleValue(sold) == 0);

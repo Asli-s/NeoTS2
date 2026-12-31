@@ -35,9 +35,9 @@ std::optional<std::int32_t> lotWorth(const World& world, CodeSource& code, std::
 // value is w x h x 0.065 rounded to the nearest whole number (halves to even), times 100, less 1000.
 std::int32_t landValue(std::int32_t width, std::int32_t depth, std::uint8_t roadSides);
 
-// What an object is worth when sold: its current value (object data 0x29), or object data 0x69 when
-// object data 0x6A has bit 1, or nothing when it has bit 2. Halved when object data 0x0F isn't 0.
-std::int32_t saleValue(const SimObject& object);
+// An object's current value (object data 0x29), object data 0x69 when object data 0x6A has bit 1, or 0 when
+// it has bit 2. Halved when it or another of its parts is broken (object data 0x0F).
+std::int32_t saleValue(const SimObject& object, bool partBroken = false);
 
 // What midnight does to an object. Its age since the birth date in object data 0x2D to 0x2F goes into
 // object data 0x12 (whole years) and 0x30 (months). Then its current value (object data 0x29) falls by
