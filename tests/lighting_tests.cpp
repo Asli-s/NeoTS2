@@ -2254,6 +2254,19 @@ void fencesCastFromTheirModelsTop() {
     CHECK(lotshadow::fenceTop(scene, "fenceBrokenPost", "") == 0.5f);
 }
 
+void homeRaisesTheWallViewAndEndLowersIt() {
+    app::LotView lot;
+    app::Orbit orbit;
+    const auto press = [&](std::int32_t param) {
+        CHECK(lot.command({app::command::kNextWallMode, param}, orbit, false));
+        return lot.wallMode();
+    };
+    lot.setWallMode(0);
+    CHECK(press(-1) == 0);
+    CHECK(press(1) == 1 && press(1) == 2 && press(1) == 3 && press(1) == 3);
+    CHECK(press(-1) == 2);
+}
+
 } // namespace
 
 // Lot objects' shadows on High: outdoors a picture from the sun takes the place of the model's
@@ -2615,5 +2628,6 @@ std::vector<Test> lightingTests() {
         {"drawn ground normals follow the drawn slope", drawnGroundNormalsFollowTheDrawnSlope},
         {"fences cast from their models' top", fencesCastFromTheirModelsTop},
         {"walls stand in a lamp's way when lights follow their type", wallsStandInALampsWay},
+        {"Home raises the wall view and End lowers it", homeRaisesTheWallViewAndEndLowersIt},
     };
 }

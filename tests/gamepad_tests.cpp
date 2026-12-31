@@ -116,9 +116,9 @@ void buttonsInLiveMode() {
     CHECK(does(app::padPressed(PadButton::West, live), cmd::kPause));
     CHECK(does(app::padPressed(PadButton::North, live), cmd::kNextSim));
     CHECK(does(app::padPressed(PadButton::LeftStick, live), cmd::kCenterOnSim));
-    CHECK(does(app::padPressed(PadButton::RightStick, live), cmd::kNextWallMode, 1));
+    CHECK(does(app::padPressed(PadButton::RightStick, live), cmd::kNextWallMode, -1));
     live.wallMode = 0;
-    CHECK(does(app::padPressed(PadButton::RightStick, live), cmd::kNextWallMode, -3));
+    CHECK(does(app::padPressed(PadButton::RightStick, live), cmd::kNextWallMode, 3));
     CHECK(does(app::padPressed(PadButton::Up, live), cmd::kNextFloor, 1));
     CHECK(does(app::padPressed(PadButton::Down, live), cmd::kNextFloor, -1));
     CHECK(does(app::padPressed(PadButton::Start, live), cmd::kSetMode, 4));
