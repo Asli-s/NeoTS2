@@ -256,8 +256,35 @@ bool moveTintToTexture(rcol::Material& material, texture::Levels& texture) {
         }
     }
     texture::replaceColours(texture, pixels);
-    *diffuse = std::format("{0:.6g},{0:.6g},{0:.6g}", most);
+    // An old material type's fourth number is how see-through it is.
+    std::size_t end = 0;
+    for (int comma = 0; comma < 3 && end != std::string::npos; ++comma) {
+        end = diffuse->find(',', comma == 0 ? 0 : end + 1);
+    }
+    const std::string alpha = end != std::string::npos ? diffuse->substr(end) : std::string();
+    *diffuse = std::format("{0:.6g},{0:.6g},{0:.6g}", most) + alpha;
     return true;
+}
+
+void setProperty(rcol::Material& material, const char* name, const std::string& value) {
+    if (std::string* had = property(material, name)) {
+        *had = value;
+    } else {
+        material.properties.emplace_back(name, value);
+    }
+}
+
+// Only a material without a texture, such as window glass, takes its alpha from stdMatUntexturedDiffAlpha.
+void keepUntexturedAlpha(rcol::Material& material) {
+    std::string* own = property(material, "stdMatUntexturedDiffAlpha");
+    const auto alpha = own != nullptr ? parseLeadingFloat(*own) : std::nullopt;
+    if (!alpha || !std::isfinite(*alpha)) {
+        return;
+    }
+    const std::string* scale = property(material, "stdMatAlphaMultiplier");
+    const auto before = scale != nullptr ? parseLeadingFloat(*scale) : std::nullopt;
+    setProperty(material, "stdMatAlphaMultiplier", std::format("{:.6g}", *alpha * before.value_or(1.0f)));
+    setProperty(material, "stdMatUntexturedDiffAlpha", "1");
 }
 
 std::optional<std::vector<std::uint8_t>> textureBytes(const ResourceSource& source, const std::string& name) {
@@ -280,13 +307,9 @@ bool givePlainTexture(rcol::Material& material, RecolourState& state) {
     }
     material.type = type->second;
     state.textureName = piece(state.material) + "-plain";
-    for (const auto& [name, value] : {std::pair<const char*, std::string>{kBaseTexture, state.textureName}, {"stdMatBaseTextureEnabled", "true"}}) {
-        if (std::string* had = property(material, name)) {
-            *had = value;
-        } else {
-            material.properties.emplace_back(name, value);
-        }
-    }
+    setProperty(material, kBaseTexture, state.textureName);
+    setProperty(material, "stdMatBaseTextureEnabled", "true");
+    keepUntexturedAlpha(material);
     material.textures.push_back(state.textureName);
     state.texture = {.width = kSide, .height = kSide, .format = kRaw};
     for (std::size_t side = kSide; side > 0; side /= 2) {

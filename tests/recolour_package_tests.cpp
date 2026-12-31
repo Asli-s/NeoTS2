@@ -781,6 +781,19 @@ void plainColoursGetATexture() {
     CHECK(material.type == "PhongTexture" && material.properties.at("stdMatDiffCoef") == "0.4,0.4,0.4");
     const auto image = ts2::content::makeRecolourPackage(std::span(&*wood, 1), kToken, kFirst);
     CHECK(std::ranges::count(image.resources, testres::kTxtr, [](const auto& r) { return r.key.type; }) == 1);
+
+    files.held[{testres::kTxmt, "glass_txmt"}] = testres::material(
+        "glass", "StandardMaterial",
+        {{"stdMatDiffCoef", "0.2,0.4,0.4"}, {"stdMatAlphaBlendMode", "blend"}, {"stdMatUntexturedDiffAlpha", "0.5"}, {"stdMatAlphaMultiplier", "0.8"}});
+    files.held[{testres::kTxmt, "pane_txmt"}] = testres::material("pane", "PhongAlpha", {{"stdMatDiffCoef", "0.2,0.4,0.4,0.25"}});
+    const auto glass = gather("glass"), pane = gather("pane");
+    CHECK(glass && pane);
+    if (glass && pane) {
+        const auto clear = ts2::scenegraph::parseMaterial(glass->states[0].txmt), old = ts2::scenegraph::parseMaterial(pane->states[0].txmt);
+        CHECK(clear.properties.at("stdMatAlphaMultiplier") == "0.4" && clear.properties.at("stdMatUntexturedDiffAlpha") == "1");
+        CHECK(clear.properties.at("stdMatAlphaBlendMode") == "blend" && clear.properties.at("stdMatBaseTextureEnabled") == "true");
+        CHECK(old.type == "PhongTextureAlpha" && old.properties.at("stdMatDiffCoef") == "0.4,0.4,0.4,0.25");
+    }
 }
 
 void aMissingRecolourShowsTheUsualColour() {
