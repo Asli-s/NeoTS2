@@ -131,14 +131,9 @@ bool World::requestTravel(std::int32_t lot, std::int32_t neighborhood, std::int1
         }
         lotTrip_ = {true, false, current, lotNumber_.value_or(0)};
     } else {
-        if (hood_) {
-            for (const auto& [family, home] : hood_->familyLots) {
-                if (home == lotTrip_.homeLot && lotTrip_.homeLot != 0) {
-                    setFamilyFunds(family, funds);
-                    setFamilyLastSavedFunds(family, funds);
-                    break;
-                }
-            }
+        if (const auto family = lotTrip_.homeLot != 0 ? familyAtHomeOn(lotTrip_.homeLot) : std::nullopt) {
+            setFamilyFunds(*family, funds);
+            setFamilyLastSavedFunds(*family, funds);
         }
         endLotVisit(lot == lotTrip_.homeLot);
         if (lot == lotTrip_.homeLot) {
@@ -1370,20 +1365,12 @@ std::optional<std::int16_t> World::neighborData(std::int16_t neighborId, std::ui
         return cached->second;
     }
     case 1: {
-        // Whether the neighbor belongs to the family living on this lot.
-        const auto number = lotNumber();
-        if (!number || !hood_) {
+        const auto family = playedFamily();
+        if (!family) {
             return std::int16_t{0};
         }
-        for (const auto& [family, lot] : hood_->familyLots) {
-            if (lot == *number) {
-                const auto members = hood_->familyMembers.find(family);
-                return static_cast<std::int16_t>(members != hood_->familyMembers.end() &&
-                                                 std::find(members->second.begin(), members->second.end(), n->guid) !=
-                                                     members->second.end());
-            }
-        }
-        return std::int16_t{0};
+        const auto members = familyMemberGuids(*family);
+        return static_cast<std::int16_t>(std::find(members.begin(), members.end(), n->guid) != members.end());
     }
     case 2:
         return n->personData.size() > kLifeStagePersonData ? n->personData[kLifeStagePersonData] : std::int16_t{0};

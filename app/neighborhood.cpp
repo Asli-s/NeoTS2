@@ -37,12 +37,10 @@ namespace app {
 
 namespace {
 
-constexpr std::uint32_t kFamilyType = 0x46414D49;
 // The effect the game plays when a neighborhood opens: its sky and weather.
 constexpr std::string_view kSkyEffect = "neighborhoodfxdaynight";
 constexpr int kMostSkyNesting = 8;
 constexpr std::uint8_t kSkyboxMode = 5;
-constexpr std::uint32_t kFirstGameFamily = 32000;
 
 // Whether the neighborhood was saved at night (its Neighborhood ID). Day when it can't be read.
 bool savedAtNight(const std::filesystem::path& hoodPackage) {
@@ -232,45 +230,54 @@ int lotSkirtMargin(const std::filesystem::path& install) {
     return it == props.end() ? 9 : std::max(1, std::atoi(it->second.c_str()));
 }
 
-std::vector<std::uint32_t> livedInLots(const std::filesystem::path& folder) {
-    std::vector<std::uint32_t> out;
+namespace {
+
+using Families = std::map<std::uint32_t, ts2::fami::Family>;
+
+Families familiesOf(const std::filesystem::path& folder) {
     try {
         ts2::dbpf::Package package{ts2::content::neighborhoodPackage(folder)};
-        for (const auto& e : package.entries()) {
-            if (e.key.type == kFamilyType && e.key.instance < kFirstGameFamily) {
-                const auto family = ts2::fami::parse(package.read(e));
-                if (family.lot > 0 && !family.members.empty()) {
-                    out.push_back(static_cast<std::uint32_t>(family.lot));
-                }
-            }
-        }
+        return ts2::content::loadFamilies(package);
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("neighborhood: the families can't be read, no lot shows as lived in: ") + ex.what());
+        return {};
+    }
+}
+
+std::vector<std::uint32_t> livedInLots(const Families& families) {
+    std::vector<std::uint32_t> out;
+    for (const auto& [id, family] : families) {
+        if (id < ts2::fami::kFirstGameFamily && family.lot > 0 && !family.members.empty()) {
+            out.push_back(static_cast<std::uint32_t>(family.lot));
+        }
     }
     return out;
 }
-
-namespace {
 
 // Each family's current lot by the lot it lives on, the first family for a lot as the game finds
 // it. A family away from home (on vacation) is on another lot.
-std::map<std::uint32_t, std::uint32_t> currentLotsByHome(const std::filesystem::path& folder) {
+std::map<std::uint32_t, std::uint32_t> currentLotsByHome(const Families& families) {
     std::map<std::uint32_t, std::uint32_t> out;
-    try {
-        ts2::dbpf::Package package{ts2::content::neighborhoodPackage(folder)};
-        for (const auto& e : package.entries()) {
-            if (e.key.type == kFamilyType) {
-                const auto family = ts2::fami::parse(package.read(e));
-                if (family.lot > 0) {
-                    out.try_emplace(static_cast<std::uint32_t>(family.lot), static_cast<std::uint32_t>(family.currentLot));
-                }
-            }
+    std::map<std::uint32_t, std::uint32_t> first;  // the family taken for each lot
+    for (const auto& [id, family] : families) {
+        if (family.lot < 1) {
+            continue;
         }
-    } catch (const std::exception& ex) {
-        ts2::diag::warnOnce(std::string("neighborhood: the families can't be read, apartment icons show as empty and plumbobs as at home: ") + ex.what());
+        const auto lot = static_cast<std::uint32_t>(family.lot);
+        const auto taken = first.find(lot);
+        if (taken == first.end() || ts2::fami::comesBefore(family, id, families.at(taken->second), taken->second)) {
+            first[lot] = id;
+            out[lot] = static_cast<std::uint32_t>(family.currentLot);
+        }
     }
     return out;
 }
+
+} // namespace
+
+std::vector<std::uint32_t> livedInLots(const std::filesystem::path& folder) { return livedInLots(familiesOf(folder)); }
+
+namespace {
 
 constexpr const char* kPlumbob = "fxNeighborhoodPlumbob";
 constexpr const char* kDarkPlumbob = "EP3_NhoodPlumbobNoGlow";
@@ -322,8 +329,9 @@ void addLotPlumbobs(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFile
 }
 
 void showPlumbobs(const std::filesystem::path& folder, const ts2::scene::NeighborhoodSceneStats& stats, ts2::scene::NeighborhoodPlumbobs& plumbobs) {
-    const auto lived = livedInLots(folder);
-    const auto currentLots = currentLotsByHome(folder);
+    const Families families = familiesOf(folder);
+    const auto lived = livedInLots(families);
+    const auto currentLots = currentLotsByHome(families);
     std::map<std::array<float, 3>, const char*> shown;
     for (const auto& lot : stats.lotFootprints) {
         if (!lot.hasImposter) {
