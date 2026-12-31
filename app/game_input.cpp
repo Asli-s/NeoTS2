@@ -399,6 +399,23 @@ bool Game::openGroundMenu(float x, float y) {
     return true;
 }
 
+// Says that the selected Sim can do nothing with the object, or opens the floor's menu for a rug. An object
+// with actions gets here only when the Sim takes no orders, and then nothing is said.
+void Game::clickWithoutActions(std::uint32_t object, float x, float y) {
+    constexpr std::uint32_t kNoActions = 0x009F0001, kActiveSim = 0x009F0002;  // string ids, leakcheck: ok
+    if (lotLife_->hoverable(object, mouseShift_)) {
+        return;
+    }
+    if (lotLife_->showsFloorMenu(object)) {
+        if (openGroundMenu(x, y)) {
+            showPieCursor();
+        }
+        return;
+    }
+    const bool self = object == static_cast<std::uint32_t>(lotLife_->selected());
+    showWorldTip(screen_.data().text(kUiText, self ? kActiveSim : kNoActions), hoveredPoint_);
+}
+
 // The right button drags the camera. Within 8 pixels of the press it doesn't move yet.
 void Game::cameraDrag(const pf::Event& e, float x, float y) {
     // The middle button turns the camera, the pointer hidden and held where it was pressed.
@@ -1242,6 +1259,12 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
     }
     // Ctrl and Alt clicks belong to other tools in Live mode, so they open no menu.
     const bool menuPress = leftDown && !(lotUi_.liveMode() && (e.ctrl || e.alt));
+    // The selected Sim may have changed since the mouse last moved.
+    if (lotLife_ && hovered_ == 0 && spotTipObject_ != 0 && menuPress && lotUi_.liveMode() && !screen_.over(ix, iy) && lotLife_->takesOrders() &&
+        lotLife_->hoverable(spotTipObject_, mouseShift_)) {
+        hovered_ = spotTipObject_;
+        hoveredSim_ = lotLife_->isSim(hovered_);
+    }
     if (lotLife_ && hovered_ != 0 && menuPress && !screen_.over(ix, iy)) {
         const std::uint32_t part = lotLife_->partAt(hovered_, hoveredPoint_, lot_);
         auto choices = lotLife_->pieMenu(part, mouseShift_);
@@ -1258,6 +1281,10 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
             showPieCursor();
             return;
         }
+    }
+    if (lotLife_ && hovered_ == 0 && spotTipObject_ != 0 && menuPress && lotUi_.liveMode() && !screen_.over(ix, iy)) {
+        clickWithoutActions(spotTipObject_, x, y);
+        return;
     }
     if (lotLife_ && hovered_ == 0 && menuPress && lotUi_.liveMode() && !screen_.over(ix, iy) && openGroundMenu(x, y)) {
         showPieCursor();

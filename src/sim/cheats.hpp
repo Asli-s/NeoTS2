@@ -57,6 +57,7 @@ public:
     [[nodiscard]] bool addNeighborToFamily() const { return get("bAddNeighborToFamilyCheat"); }
     // With it on, a click on a queue icon cancels what a pet does too.
     [[nodiscard]] bool petActionCancel() const { return get("petActionCancel"); }
+    [[nodiscard]] bool controlPets() const { return get("controlPets"); }
     // Set by setQuarterTilePlacement too.
     [[nodiscard]] bool quarterTilePlacement() const { return get("quarterTilePlacementEnabled"); }
 

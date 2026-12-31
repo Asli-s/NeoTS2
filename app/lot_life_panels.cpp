@@ -99,7 +99,7 @@ std::uint32_t LotLife::partAt(std::uint32_t object, const std::array<float, 3>& 
 std::vector<ts2::sim::PieChoice> LotLife::pieMenu(std::uint32_t object, bool shift) {
     auto* found = lotObject(object);
     auto* actor = sim_->world().find(selected());
-    if (found == nullptr || actor == nullptr) {
+    if (found == nullptr || actor == nullptr || !takesOrders()) {
         return {};
     }
     sim_->world().markShiftClick(*found, shift);
@@ -109,7 +109,7 @@ std::vector<ts2::sim::PieChoice> LotLife::pieMenu(std::uint32_t object, bool shi
 
 LotLife::GroundMenu LotLife::groundPieMenu(const std::array<float, 3>& scenePoint, int storey) {
     const auto* actor = sim_->world().find(selected());
-    if (actor == nullptr) {
+    if (actor == nullptr || !takesOrders()) {
         return {};
     }
     const auto [x, y] = routePoint(scenePoint);
@@ -203,6 +203,11 @@ std::vector<LotLife::QueuedAction> LotLife::queue(std::int16_t sim) {
         add(q, false, q.icon(), q.iconGuid, q.iconIndex, q.name);
     }
     return out;
+}
+
+bool LotLife::takesOrders() {
+    const auto* person = sim_->world().find(selected());
+    return person != nullptr && (controlPets_ || ts2::sim::obeysPlayer(*person));
 }
 
 bool LotLife::mayCancelActions(std::int16_t sim) {

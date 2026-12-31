@@ -1030,13 +1030,15 @@ void Game::updateHover(const std::vector<std::uint8_t>& shown, std::uint64_t now
         const auto ray = screenRay(orbit_.camera(), width_, height_, (*hoverAt_)[0], (*hoverAt_)[1]);
         const auto hit = lotPicker_.pick(lot_, shown, orbit_.camera().eye, ray, &lotPose_);
         const std::uint32_t object = hit ? hit->object : 0;
-        hovered_ = lotLife_->hoverable(object, mouseShift_) ? object : 0;
+        const bool orders = lotLife_->takesOrders();
+        hovered_ = orders && lotLife_->hoverable(object, mouseShift_) ? object : 0;
         if (hit) {
             const auto& eye = orbit_.camera().eye;
             hoveredPoint_ = {eye[0] + ray[0] * hit->distance, eye[1] + ray[1] * hit->distance, eye[2] + ray[2] * hit->distance};
         }
         hoveredSim_ = hovered_ != 0 && lotLife_->isSim(hovered_);
-        liveCursor_ = liveCursor(hit ? &lot_.instances[hit->instance] : nullptr, hovered_ != 0, hoveredSim_);
+        liveCursor_ = orders ? liveCursor(hit ? &lot_.instances[hit->instance] : nullptr, hovered_ != 0, hoveredSim_)
+                             : app::Cursors::kLiveObjectUnavailable;
         cursors_.show(liveCursor_);
         clearSnowByCursor(snow_.byCursor && hit && hit->object == 0 ? openGround(shown, ray) : std::nullopt);
         // A Sim's name shows at once and stays until the mouse leaves it.
@@ -1485,6 +1487,7 @@ void Game::updateLot(std::uint64_t now) {
         lotUi_.setTestingCheats(cheats_.testingCheats());
         lotLife_->setMoveObjects(cheats_.moveObjects);
         lotLife_->setPetActionCancel(cheats_.petActionCancel());
+        lotLife_->setControlPets(cheats_.controlPets());
         lotLife_->simulation().world().setShowsHeadlines(cheats_.showHeadlines());
         lotLife_->simulation().world().menuCheats = {cheats_.ageSims(), cheats_.addNeighborToFamily()};
         lotLife_->simulation().world().faceBlendLimits = cheats_.faceBlendLimits;
@@ -1660,6 +1663,7 @@ void Game::showLoadedNeighborhood() {
             showRefreshedNeighborhood(std::move(*refreshed));
         }
     }
+    freeEmptyApartments();
     // Read at once, so the family bin and lot cards are ready when the lot is left.
     if (hoodSavedInLot_ && !householdsReading_.valid()) {
         hoodSavedInLot_ = false;
@@ -1673,6 +1677,7 @@ void Game::showLoadedNeighborhood() {
             hoodUi_.takeHouseholds(std::move(*households));
             app::showPlumbobs(openFolder_, hood_.stats, hood_.plumbobs);
             ts2::diag::info("neighborhood: households read again after the lot's save");
+            apartmentsToFree_ = hoodUi_.anyApartmentEmpty();
             // The season may have passed while the lot was played.
             if (const auto weather = ts2::content::neighborhoodWeather(openPackage_)) {
                 hood_.stats.weather = *weather;

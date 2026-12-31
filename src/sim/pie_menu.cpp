@@ -332,11 +332,9 @@ void offerLine(Vm& vm, CodeSource& code, SimObject& sim, const ObjectInteraction
         passed = true;
         sim.data[kHideInteraction] = 0;
     }
-    // A line the check tree offers choices from keeps no icons, as what the game gives them is not
-    // known yet.
     const auto interaction = static_cast<std::uint16_t>(line.stringIndex);
     for (auto& o : offered) {
-        menu.choices.push_back(PieChoice{std::move(o.name), interaction, o.params, o.disabled, 0, o.icon, 0, nested, 0, joined});
+        menu.choices.push_back(PieChoice{std::move(o.name), interaction, o.params, o.disabled, 0, o.icon, 0, nested, o.menuIcons, joined});
     }
     if (offered.empty() && passed && sim.data[kHideInteraction] == 0) {
         menu.choices.push_back(PieChoice{lineName(code, found.group, found.instance, line, object.group), interaction, {},

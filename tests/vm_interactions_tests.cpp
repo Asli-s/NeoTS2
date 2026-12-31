@@ -3952,7 +3952,8 @@ void pieMenuOffersWhatChecksAllow() {
     code.add(kObjectGroup, 0x1010, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 99, F, F)}));
     code.add(kObjectGroup, 0x1011, bhav({expr(owner::kMyData, 0x68, op::kAssign, owner::kLiteral, 5, 1, E),
                                          expr(owner::kMyData, 0x65, op::kAssign, owner::kLiteral, 2, T, E)}));
-    code.add(kObjectGroup, 0x1012, bhav({offer(1, 0, 1), offer(2, 0x01, T)}));
+    code.add(kObjectGroup, 0x1012, bhav({expr(owner::kMyData, 0x65, op::kAssign, owner::kLiteral, 4, 1, E), offer(1, 0, 2),
+                                         expr(owner::kMyData, 0x65, op::kAssign, owner::kLiteral, 0, 3, E), offer(2, 0x01, T)}));
     code.add(kObjectGroup, 0x1013, bhav({expr(owner::kMyData, 0x32, op::kAssign, owner::kLiteral, 1, T, E)}));
 
     ts2::sim::World world;

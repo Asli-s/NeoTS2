@@ -800,7 +800,6 @@ private:
     void closeQuitBox();
     void closeChooser();
     void lotClicked(float x, float y);
-    // The message a click on a lot for sale shows while no bin is open.
     void showEmptyLotMessage(std::uint32_t lot);
     // The Bulldoze tool's click on a lot: the game's message why it can't be bulldozed, or its
     // question whether to bulldoze it.
@@ -1286,6 +1285,7 @@ private:
     std::optional<ts2::scene::Picker::Hit> pickGround(float x, float y);
     app::LotLife::GroundMenu groundMenu(float x, float y);
     bool openGroundMenu(float x, float y);
+    void clickWithoutActions(std::uint32_t object, float x, float y);
     void toggleFreeCamera();
     std::function<float(float, float, std::array<float, 4>&, unsigned&)> hoodFreeGround() const;
     std::function<void(app::Vec3&)> hoodFreeBounds() const;
@@ -1910,6 +1910,7 @@ private:
     bool hoodPonds_ = false;               // and ponds, which its lots' ponds take with the sea
     // Whether the neighborhood's scene was built with other water than chosen now.
     bool hoodWaterStale() const { return hoodSea_ != realisticSea_ || hoodPonds_ != realisticPonds_; }
+    bool apartmentsToFree_ = false;
     std::future<Built> hoodRefreshing_;    // the neighborhood's scene built again (see refreshNeighborhood)
     std::filesystem::path hoodRefreshPackage_;  // the package of the neighborhood being built again
     // A lot save or a lot placed from the lots bin wrote the neighborhood, so its family bin, lot

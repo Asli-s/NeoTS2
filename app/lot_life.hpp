@@ -385,6 +385,7 @@ public:
     void setTestingCheats(bool on) { sim_->world().testingCheats = on; }
     void setMoveObjects(bool on) { moveObjects_ = on; }
     void setPetActionCancel(bool on) { petActionCancel_ = on; }
+    void setControlPets(bool on) { controlPets_ = on; }
     void setSlowMotion(std::int64_t stepMs) { pacer_.setMaxStep(stepMs); }
     bool moveObjects() const { return moveObjects_; }
     // What the lot's type keeps Buy and Build mode from changing, asked again as either opens.
@@ -418,6 +419,8 @@ public:
     // A Sim's interactions that have an icon: the one it runs and its sub-interaction, then those
     // waiting, in order.
     std::vector<QueuedAction> queue(std::int16_t sim);
+    // Pets, roommates and visiting pals need the controlPets cheat.
+    bool takesOrders();
     // Pets and Sims without the player's full control need the petActionCancel cheat.
     bool mayCancelActions(std::int16_t sim);
     // The player's click on a queue icon (see ts2::sim::Vm::cancelInteraction).
@@ -1685,6 +1688,7 @@ private:
     HandSlotMemory handSlotMemory_;  // see handSlotAt
     bool moveObjects_ = false;
     bool petActionCancel_ = false;
+    bool controlPets_ = false;
     ts2::sim::BuildLimits limits_;
     int wholesaleLevel_ = 0;  // see buyWholesale
     std::optional<ts2::sim::shop::Prices> shopPrices_;

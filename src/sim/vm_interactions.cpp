@@ -43,6 +43,9 @@ void Execution::pushOffered(OfferedAction line) {
     if (testedLine != nullptr) {
         line.line = *testedLine;
     }
+    // Scripts set the icons for one line and clear them again right after it.
+    constexpr std::size_t kMenuIcons = 0x65;
+    line.menuIcons = static_cast<std::uint16_t>(me().data[kMenuIcons]);
     offered->push_back(std::move(line));
 }
 
