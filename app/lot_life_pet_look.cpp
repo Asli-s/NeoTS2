@@ -141,14 +141,19 @@ std::optional<LotLife::PickedFace> LotLife::wornFace(std::int16_t neighbor, cons
 
 bool LotLife::makeFileToGrow(std::int16_t neighbor) {
     const auto* saved = sim_->world().neighbor(neighbor);
-    if (hoodFolder_.empty() || saved == nullptr || ts2::sim::isPet(*saved)) {
+    if (hoodFolder_.empty() || saved == nullptr) {
         return false;
     }
+    const auto pet = madePet(neighbor);
+    if (!pet && ts2::sim::isPet(*saved)) {
+        return false;
+    }
+    const auto petLookOf = [&pet](std::int16_t) { return pet ? &pet->parts.look : nullptr; };
     const auto look = [this](std::int16_t id) {
         const auto* made = sim_->world().neighbor(id);
         return made != nullptr && made->madeAs ? madeLook(id, *made->madeAs) : nullptr;
     };
-    auto made = ts2::sim::newCharacterFiles(*sim_, assets_, babyCatalog_.get(), hoodFolder_, &outfitCatalog_.get(), look, false, {}, {}, neighbor);
+    auto made = ts2::sim::newCharacterFiles(*sim_, assets_, babyCatalog_.get(), hoodFolder_, &outfitCatalog_.get(), look, false, petLookOf, {}, neighbor);
     if (made.files.empty()) {
         ts2::diag::warning(std::format("Age: neighbor {} has no character file to grow up from: {}", neighbor, made.problem));
         return false;
@@ -157,6 +162,9 @@ bool LotLife::makeFileToGrow(std::int16_t neighbor) {
     assets_.addCharacterPackage(file.name, file.bytes);
     noteMaterials(file.bytes);
     changedFiles_.insert_or_assign(neighbor, std::move(file));
+    if (pet) {
+        agedData_.erase(neighbor);
+    }
     return true;
 }
 
@@ -263,8 +271,8 @@ LotLife::NewParts LotLife::addPartsOfAge(std::int16_t neighbor, std::uint32_t ag
 
 std::optional<ts2::sim::PetLook> LotLife::petLook(std::int16_t neighbor) {
     try {
-        if (const auto file = sim_->characterFile(neighbor)) {
-            const auto* changed = changedCharacter(neighbor);
+        const auto* changed = changedCharacter(neighbor);
+        if (const auto file = sim_->characterFile(neighbor); file || changed != nullptr) {
             auto package = changed != nullptr ? ts2::dbpf::Package(std::span<const std::uint8_t>(*changed)) : ts2::dbpf::Package(*file);
             auto look = ts2::sim::petLookOf(package);
             // A pet that grew up since the save has another age and skeleton than its file.

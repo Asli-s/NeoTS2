@@ -165,8 +165,8 @@ std::shared_ptr<const SimLoader::MadePet> LotLife::madePet(std::int16_t neighbor
 bool LotLife::registerBreed(std::int16_t pet, const std::string& name, const std::string& creator) {
     try {
         std::optional<ts2::scene::pet::Breed> breed;
-        if (const auto file = sim_->characterFile(pet)) {
-            const auto* changed = changedCharacter(pet);
+        const auto* changed = changedCharacter(pet);
+        if (const auto file = sim_->characterFile(pet); file || changed != nullptr) {
             auto package = changed != nullptr ? ts2::dbpf::Package(std::span<const std::uint8_t>(*changed)) : ts2::dbpf::Package(*file);
             breed = ts2::sim::breedOf(package);
             // A pet that grew up since the save has another skeleton and age data than its file.
@@ -482,20 +482,11 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
     actor.basePose = ts2::scene::standingPose(assets_, look.age, look.species);
     actor.lotFrame = lotFrame_;
     actor.floorHeight = scene.floorHeight;
-    if (file && !pet) {
-        actor.slotNodes = boneNodes(actor.rig.get(), ts2::scene::simSlotBones(assets_, *file));
-        actor.targetNodes = boneNodes(actor.rig.get(), ts2::scene::simSlotBones(assets_, *file, true));
-    } else {
-        // A Sim made during play has no character file yet. Its file starts as a copy of its
-        // template's, whose GUID its definition keeps in fields 0x46 and 0x47, so its slots and bone
-        // names are the template's: the plumbob hangs over its head.
-        constexpr std::size_t kTemplateGuid1 = 0x46, kTemplateGuid2 = 0x47;
-        const std::uint32_t guid = fromObject ? sim.definition.guid()
-                                              : static_cast<std::uint32_t>(sim.definition.field(kTemplateGuid1)) |
-                                                    static_cast<std::uint32_t>(sim.definition.field(kTemplateGuid2)) << 16;
-        actor.slotNodes = boneNodes(actor.rig.get(), ts2::scene::npcSlotBones(assets_, guid));
-        actor.targetNodes = boneNodes(actor.rig.get(), ts2::scene::npcSlotBones(assets_, guid, true));
-    }
+    const auto slotNodes = [&](bool targeting) {
+        return boneNodes(actor.rig.get(), fromObject ? ts2::scene::npcSlotBones(assets_, sim.definition.guid(), targeting) : slotBonesOf(sim, targeting));
+    };
+    actor.slotNodes = slotNodes(false);
+    actor.targetNodes = slotNodes(true);
     shapeBody(actor, sim);
     keepSimParts(sim.id, actor, true);
     scene.actors.push_back(std::move(actor));
@@ -542,7 +533,8 @@ void LotLife::checkNeighborOutfits(std::int16_t neighbor) {
 std::optional<std::set<std::uint32_t>> LotLife::buildAgeData(const ts2::sim::SimObject& sim, std::uint32_t age) {
     const std::int16_t neighbor = sim_->world().neighborIdOf(sim);
     auto file = neighbor != 0 ? lookFile(neighbor) : std::nullopt;
-    if (!file && neighbor != 0 && makeFileToGrow(neighbor)) {
+    const bool noFile = !file || (madePet(neighbor) && changedCharacter(neighbor) == nullptr);
+    if (noFile && neighbor != 0 && makeFileToGrow(neighbor)) {
         file = lookFile(neighbor);
     }
     if (!file) {
@@ -778,6 +770,7 @@ void LotLife::wearNewBody(ts2::scene::Scene& scene, ts2::scene::Actor& actor, ts
     stretchedFrom_.erase(static_cast<std::int16_t>(actor.object));
     actor.animation = built.animation;
     actor.clips.clear();
+    actor.savedJoints.clear();
     actor.skinned = std::move(built.skinned);
     actor.basePose = ts2::scene::standingPose(assets_, look.age, look.species);
     actor.slotNodes = boneNodes(actor.rig.get(), slotBones);
@@ -891,6 +884,18 @@ std::optional<std::int16_t> LotLife::takeRemadeSim() {
     return sim;
 }
 
+std::vector<std::string> LotLife::slotBonesOf(const ts2::sim::SimObject& sim, bool targeting) {
+    constexpr std::size_t kTemplateGuid1 = 0x46, kTemplateGuid2 = 0x47;
+    const std::int16_t neighbor = sim_->world().neighborIdOf(sim);
+    if (const auto saved = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt) {
+        return ts2::scene::simSlotBones(assets_, *saved, targeting);
+    }
+    return ts2::scene::npcSlotBones(assets_,
+                                    static_cast<std::uint32_t>(sim.definition.field(kTemplateGuid1)) |
+                                        static_cast<std::uint32_t>(sim.definition.field(kTemplateGuid2)) << 16,
+                                    targeting);
+}
+
 // A Sim that Age made older gets the new age's body at once, built from the age data Age made, on
 // the new age's skeleton, wearing its current outfit. Its animations stop, as the game stops them.
 void LotLife::buildNewAges(ts2::scene::Scene& scene) {
@@ -929,7 +934,9 @@ void LotLife::buildNewAges(ts2::scene::Scene& scene) {
                 continue;
             }
             sim->wornOutfit = sim->personData[kCurrentOutfit];
-            wearNewBody(scene, actor, std::move(built), look, ts2::scene::simSlotBones(assets_, *file), ts2::scene::simSlotBones(assets_, *file, true));
+            wearNewBody(scene, actor, std::move(built), look, slotBonesOf(*sim, false), slotBonesOf(*sim, true));
+            // Drops an outfit still being made for the old age.
+            latestOutfit_.erase(sim->id);
             if (std::ranges::find(stalePortraits_, sim->id) == stalePortraits_.end()) {
                 stalePortraits_.push_back(sim->id);
             }
@@ -1089,11 +1096,7 @@ void LotLife::wearDressed(ts2::scene::Scene& scene, ObjectMaterials::DressedSim&
     // The parts' skin follows the new rig's nodes, so they fit only a rig made the same way.
     const bool fits = dressed.actor.rig && sameRig(*dressed.actor.rig, *actor->rig);
     if (!fits && made != madeLooks_.end() && dressed.actor.rig) {
-        constexpr std::size_t kTemplateGuid1 = 0x46, kTemplateGuid2 = 0x47;
-        const std::uint32_t guid = static_cast<std::uint32_t>(sim->definition.field(kTemplateGuid1)) |
-                                   static_cast<std::uint32_t>(sim->definition.field(kTemplateGuid2)) << 16;
-        wearNewBody(scene, *actor, std::move(dressed.actor), dressed.look, ts2::scene::npcSlotBones(assets_, guid),
-                    ts2::scene::npcSlotBones(assets_, guid, true));
+        wearNewBody(scene, *actor, std::move(dressed.actor), dressed.look, slotBonesOf(*sim, false), slotBonesOf(*sim, true));
         return;
     }
     if (fits) {

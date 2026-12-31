@@ -931,8 +931,6 @@ public:
     const std::vector<std::size_t>& shaded() const { return shaded_; }
     // The lot instances the last update took out of reflections or gave back (see Renderer::setNoReflection).
     const std::vector<std::size_t>& reflectionChanged() const { return reflectionChanged_; }
-    // Lights every lot object again where it stands, after the scene's light changed (doors and
-    // windows keep theirs). They join relitInstances.
     void relightAll(ts2::scene::Scene& scene);
 
     // The hairs the appearance editor offers the Sim `simId` in its everyday outfit and own hair
@@ -1149,6 +1147,7 @@ public:
     // file. False when it can't be made.
     bool changePetLook(std::int16_t neighbor, const ts2::sim::PetLook& look);
     const std::vector<std::uint8_t>* changedCharacter(std::int16_t neighbor) const;
+    bool hasLookInMemory(std::int16_t neighbor) const { return changedFiles_.contains(neighbor); }
     void characterSaved(std::int16_t neighbor, const std::vector<std::uint8_t>& written);
     // The catalog's coat colours (subtype 10), markings (12) and collars (5, those the household owns) for a pet.
     struct PetOverlay {
@@ -1404,6 +1403,9 @@ private:
     // overlays, and the Sim wears its outfit again. A change waits while the catalog loads.
     void wearSkinChanges(ts2::scene::Scene& scene);
     void buildNewAges(ts2::scene::Scene& scene);
+    // The names of the bones a Sim's slots follow. A Sim without a character file takes them from its
+    // template (GUID in definition fields 0x46 and 0x47).
+    std::vector<std::string> slotBonesOf(const ts2::sim::SimObject& sim, bool targeting);
     void wearNewBody(ts2::scene::Scene& scene, ts2::scene::Actor& actor, ts2::scene::Actor built, const ts2::scene::SimLook& look,
                      const std::vector<std::string>& slotBones, const std::vector<std::string>& targetBones);
     void dressMadeSim(const ts2::scene::Scene& scene, const ts2::scene::Actor& actor, const ts2::sim::SimObject& sim);

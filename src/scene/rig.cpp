@@ -13,7 +13,6 @@
 #include <cmath>
 #include <map>
 #include <string_view>
-#include <unordered_set>
 
 namespace sg = ts2::scenegraph;
 
@@ -898,7 +897,25 @@ bool savedWithStretch(const Rig& rig, const SavedByName& saved) {
     return with > without;
 }
 
+// NeoTS2 0.4.3 to 0.4.8 could save an aged Sim with its younger body's bones. True when most joints lie
+// over a tenth nearer to or farther from their parents than at rest. Poses move the roots freely, and
+// bones under 3 cm are too short to tell.
+bool savedOnAnotherBody(const Rig& rig, const SavedByName& saved) {
+    constexpr float kShortest = 0.03f, kNear = 0.1f;
+    const auto length = [](const std::array<float, 3>& v) { return std::hypot(v[0], v[1], v[2]); };
+    int apart = 0, close = 0;
+    for (const auto& node : rig.nodes) {
+        const auto joint = node.name.empty() ? saved.end() : saved.find(node.name);
+        const float own = length(stretchedPlace(rig, node, 1));
+        if (joint != saved.end() && own >= kShortest && !node.name.starts_with("root_")) {
+            ++(std::abs(length(joint->second->translation) - own) > kNear * own ? apart : close);
+        }
+    }
+    return apart > close;
+}
+
 // The rig at rest with the joints a save names where it has them, sized by the rig's body stretch.
+// Empty when the save has another body's.
 std::vector<HeldJoint> savedPose(const Rig& rig, std::span<const cobject::SavedJoint> saved) {
     SavedByName byName;
     for (const auto& joint : saved) {
@@ -906,6 +923,9 @@ std::vector<HeldJoint> savedPose(const Rig& rig, std::span<const cobject::SavedJ
         if (std::ranges::all_of(joint.translation, finite) && std::ranges::all_of(joint.rotation, finite)) {
             byName.emplace(lower(joint.name), &joint);
         }
+    }
+    if (savedOnAnotherBody(rig, byName)) {
+        return {};
     }
     const float savedStretch = savedWithStretch(rig, byName) ? rig.stretch : 1.0f;
     std::vector<HeldJoint> pose;
@@ -1069,22 +1089,25 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
     std::unordered_map<std::uint32_t, Transform> carried;
     std::unordered_map<std::uint32_t, HairMotion> hair;
     // A pose kept from another rig (a Sim that aged onto a new skeleton) doesn't fit this one.
-    std::unordered_map<std::uint32_t, std::pair<const Rig*, std::size_t>> rigs;
+    std::unordered_map<std::uint32_t, std::pair<std::shared_ptr<const Rig>, std::size_t>> rigs;
     for (const auto* list : {&scene.objectActors, &scene.actors}) {
         for (const auto& actor : *list) {
             const auto was = out.heldRig.find(actor.object);
-            if (was != out.heldRig.end() && was->second.first == actor.rig.get()) {
+            if (was != out.heldRig.end() && was->second.first == actor.rig) {
                 rigs[actor.object] = was->second;
                 continue;
             }
             const std::size_t shape = skeletonShape(actor.rig.get());
             if (was != out.heldRig.end() && was->second.second != shape) {
-                out.held.erase(actor.object);
+                // Without an entry the Sim would go back to the pose it was loaded in.
+                if (const auto last = out.held.find(actor.object); last != out.held.end()) {
+                    last->second.clear();
+                }
                 out.frozen.erase(actor.object);
                 // Another skeleton is another body or other hair, which starts at rest.
                 out.hair.erase(actor.object);
             }
-            rigs[actor.object] = {actor.rig.get(), shape};
+            rigs[actor.object] = {actor.rig, shape};
         }
     }
     out.heldRig = std::move(rigs);

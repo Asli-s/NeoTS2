@@ -686,7 +686,7 @@ std::string Game::saveLot(bool writeLot) {
                 }
                 bios.erase(bio);
             }
-            if (lotLife_->changedCharacter(newFile.neighbor) != nullptr) {
+            if (lotLife_->hasLookInMemory(newFile.neighbor)) {
                 redrawn.try_emplace(newFile.neighbor, newFile.bytes);
             }
             writer.add(newFile.path, std::move(newFile.bytes), ts2::content::SaveTarget::Create);
