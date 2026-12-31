@@ -322,7 +322,7 @@ void repeatedTexturesEnd() {
 }
 
 void emptyRowsEnd() {
-#ifdef __SANITIZE_ADDRESS__
+#if !defined(NDEBUG) || defined(__SANITIZE_ADDRESS__)
     constexpr std::chrono::seconds kLongest{150};
 #else
     constexpr std::chrono::seconds kLongest{30};
