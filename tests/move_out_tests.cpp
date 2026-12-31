@@ -1,10 +1,15 @@
 #include "test_support.hpp"
+#include "test_resources.hpp"
 
 #include "formats/fami.hpp"
 #include "formats/lot_description.hpp"
 #include "formats/ngbh.hpp"
 #include "formats/qfs.hpp"
+#include "sim/empty_apartments.hpp"
 #include "sim/move_out.hpp"
+
+#include <algorithm>
+#include <filesystem>
 
 namespace {
 
@@ -73,6 +78,33 @@ void aHouseIsPaidFor() {
     CHECK(!sim::emptyHome(elsewhere, out));
 }
 
+void anEmptyApartmentGoes() {
+    dbpf::PackageImage hood;
+    putLot(hood, 8, 8, {{9, 3, 0, 0}, {10, 4, 0, 0}});
+    putLot(hood, 9, 9);
+    putLot(hood, 10, 9);
+    putLot(hood, 11, 0);
+    ngbh::Record record;
+    record.lots.emplace_back(std::int16_t{9}, ngbh::Inventory{});
+    record.lots.emplace_back(std::int16_t{10}, ngbh::Inventory{});
+    put(hood, ngbh::kType, 1, ngbh::writeRecord(record));
+    const auto folder = std::filesystem::temp_directory_path() / "neots2-empty-apartments";
+    std::filesystem::create_directories(folder);
+    const auto file = folder / "T001_Neighborhood.package";
+    testres::writeFile(file, dbpf::writeImage(hood));
+    {
+        dbpf::Package package{file};
+        CHECK((sim::apartments(package) == std::vector<std::int32_t>{9, 10}));
+    }
+    std::filesystem::remove_all(folder);
+    CHECK(sim::removeEmptyApartment(hood, 9).empty());
+    const auto building = lotOf(hood, 8);
+    CHECK(building.entries.size() == 1 && building.entries[0][0] == 10 && (building.own.flags & 0x20) != 0);
+    CHECK(std::ranges::none_of(hood.resources, [](const auto& r) { return r.key.type == nhood::kLotDescriptionType && r.key.instance == 9; }));
+    CHECK(ngbh::readRecord(body(hood, ngbh::kType, 1))->lots.size() == 1);
+    CHECK(!sim::removeEmptyApartment(hood, 9).empty());
+}
+
 void aDormPaysNothing() {
     dbpf::PackageImage hood;
     putHousehold(hood, 3, 7, 1000);
@@ -128,5 +160,6 @@ std::vector<Test> moveOutTests() {
     return {{"a moved-out household is paid for its house", aHouseIsPaidFor},
             {"a dorm pays nothing", aDormPaysNothing},
             {"an apartment gives its deposit back", anApartmentGivesItsDepositBack},
+            {"an empty apartment goes", anEmptyApartmentGoes},
             {"a Greek house loses its members", aGreekHouseLosesItsMembers}};
 }

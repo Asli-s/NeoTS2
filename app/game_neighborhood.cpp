@@ -170,7 +170,8 @@ app::FirstLoadTexts Game::firstLoadTexts() {
     return texts;
 }
 
-std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::path& hoodPackage) {
+std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::path& hoodPackage, bool entering) {
+    apartmentsToFree_ &= !entering;
     const std::filesystem::path folder = hoodPackage.parent_path();
     const ts2::scene::ImposterFolders imposters{hoodHighImposters() ? imposterCache(folder, liveHoodPonds(realisticSea_, realisticPonds_)) : std::filesystem::path{},
                                                redrawnImposters(folder)};
@@ -178,7 +179,7 @@ std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::pat
     return std::async(std::launch::async, [assets = assets_, install = install_, folder, hoodPackage, user = options_.user, seed = options_.seed,
                                                 lock = options_.lock, firstLoadTexts = firstLoadTexts(), drawnBefore = std::move(drawnBefore),
                                                 imposters, poolStyleSea = realisticSea_, poolStylePonds = realisticPonds_, realisticSky = realisticSky_,
-                                                smoothLotSkirts = options_.smoothLotSkirts,
+                                                smoothLotSkirts = options_.smoothLotSkirts, entering,
                                                 &renderer = renderer_] {
         assets.get()->setRealisticSky(realisticSky);
         ts2::scene::SceneBuilder builder(*assets.get());
@@ -188,6 +189,9 @@ std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::pat
         Built b;
         b.welcomePack = app::setUpFirstLoad(install, user, folder, lock, *assets.get(), firstLoadTexts, seed.value_or(0));
         app::moveStoryAlbums(user, hoodPackage, lock);
+        if (entering) {
+            app::clearEmptyApartments(hoodPackage, lock);
+        }
         // Read apart, so missing family pictures are built at the same time.
         b.panel = app::NeighborhoodUi::read(hoodPackage, user, install);
         if (lock) {
@@ -1092,6 +1096,19 @@ std::optional<std::array<int, 2>> Game::lotCentreOnUi(std::uint32_t lot) const {
     return toUi(at[0], at[1]);
 }
 
+void Game::freeEmptyApartments() {
+    // The package has one writer at a time, and a lot being loaded has read it already.
+    if (!apartmentsToFree_ || inLot_ || !inNeighborhood_ || travelTo_ || leavingFor_ || loadingScene() || hoodSceneInUse() || hoodRefreshing_.valid() ||
+        neighborhoodCovered() || dialogOpen() || moveLot_.saved.valid() || moveLot_.writing.valid() || placeLot_.saved.valid() || collegeMaking_.valid()) {
+        return;
+    }
+    apartmentsToFree_ = false;
+    waitForHoodCamera();
+    if (app::clearEmptyApartments(openPackage_, options_.lock)) {
+        refreshNeighborhood();
+    }
+}
+
 void Game::refreshNeighborhood() {
     if (building_.valid() || hoodRefreshing_.valid() || !inNeighborhood_) {
         return;
@@ -1099,7 +1116,7 @@ void Game::refreshNeighborhood() {
     // Saved first, or deleted decorations would come back from the package.
     saveDecorations();
     hoodRefreshPackage_ = openPackage_;
-    hoodRefreshing_ = startNeighborhoodBuild(openPackage_);
+    hoodRefreshing_ = startNeighborhoodBuild(openPackage_, false);
 }
 
 void Game::showRefreshedNeighborhood(Built built) {

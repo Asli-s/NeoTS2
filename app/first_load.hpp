@@ -45,6 +45,10 @@ std::uint32_t setUpFirstLoad(const std::filesystem::path& install, const std::fi
 // the neighborhood folder already has stays where it is. Without the save folder's lock nothing moves.
 void moveStoryAlbums(const std::filesystem::path& user, const std::filesystem::path& hoodPackage, const ts2::paths::SaveFolderLock* lock);
 
+// Frees the apartments nobody lives in and removes their files, as the game does each time a neighborhood
+// opens. False when none went. Without the lock none goes.
+bool clearEmptyApartments(const std::filesystem::path& hoodPackage, const ts2::paths::SaveFolderLock* lock);
+
 // New GUID counts for FirstLoadDraws::guidCounts, taken from the run's one count (sim::takeGuidCounts).
 std::function<std::uint32_t(std::uint32_t counts)> guidCountDraws();
 

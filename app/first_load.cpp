@@ -4,12 +4,14 @@
 
 #include "content/groups_cache.hpp"
 #include "content/install.hpp"
+#include "content/lot.hpp"
 #include "content/neighborhood.hpp"
 #include "content/save_writer.hpp"
 #include "content/story_album.hpp"
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
 #include "formats/dbpf.hpp"
+#include "formats/dbpf_writer.hpp"
 #include "formats/fami.hpp"
 #include "formats/neighborhood_id.hpp"
 #include "formats/pe_version.hpp"
@@ -19,7 +21,9 @@
 #include "paths/save_folders.hpp"
 #include "scene/assets.hpp"
 #include "sim/character_file.hpp"
+#include "sim/empty_apartments.hpp"
 #include "sim/hood_first_load.hpp"
+#include "sim/lot_bulldoze.hpp"
 #include "sim/sim_random.hpp"
 #include "sim/world.hpp"
 
@@ -32,6 +36,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <set>
 
 namespace app {
 
@@ -284,6 +289,68 @@ std::uint32_t setUpFirstLoad(const fs::path& install, const fs::path& user, cons
     } catch (const std::exception& ex) {
         ts2::diag::error(std::string("the neighborhood's packs' sub-neighborhoods could not be made: ") + ex.what());
         return 0;
+    }
+}
+
+bool clearEmptyApartments(const fs::path& hoodPackage, const ts2::paths::SaveFolderLock* lock) {
+    if (lock == nullptr) {
+        return false;
+    }
+    try {
+        const fs::path folder = hoodPackage.parent_path();
+        const fs::path mainPackage = ts2::content::neighborhoodPackage(folder);
+        std::vector<std::int32_t> empty;
+        {
+            ts2::dbpf::Package placing{hoodPackage};
+            empty = ts2::sim::apartments(placing);
+            if (empty.empty()) {
+                return false;
+            }
+            // Throws when a household can't be read, as it could live in any of them.
+            ts2::dbpf::Package main{mainPackage};
+            for (const auto& [id, family] : ts2::content::loadFamilies(main)) {
+                std::erase(empty, family.lot);
+            }
+        }
+        if (empty.empty()) {
+            return false;
+        }
+        ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(readFile(hoodPackage));
+        const bool apart = hoodPackage != mainPackage;
+        ts2::dbpf::PackageImage mainImage = apart ? ts2::dbpf::readImage(readFile(mainPackage)) : ts2::dbpf::PackageImage{};
+        const auto neighbors = ts2::content::loadNeighborhood(mainPackage);
+        std::size_t graves = 0;
+        ts2::content::SaveWriter writer(*lock);
+        for (const std::int32_t lot : empty) {
+            if (const std::string why = ts2::sim::removeEmptyApartment(hood, lot); !why.empty()) {
+                throw std::runtime_error(why);
+            }
+            const fs::path file = folder / "Lots" / fs::path(folder.filename()).concat("_Lot" + std::to_string(lot) + ".package");
+            std::optional<ts2::content::Lot> saved;
+            if (fs::exists(file)) {
+                try {
+                    saved = ts2::content::loadLot(file);
+                } catch (const std::exception& ex) {
+                    ts2::diag::warnOnce(std::format("apartment {} could not be read for graves: {}", lot, ex.what()));
+                }
+                writer.remove(file);
+            }
+            const auto moved = ts2::sim::moveGraves(apart ? mainImage : hood, neighbors, static_cast<std::int16_t>(lot), saved ? &*saved : nullptr);
+            if (!moved) {
+                throw std::runtime_error("the neighborhood's list of graves could not be read");
+            }
+            graves += *moved;
+        }
+        if (apart && graves > 0) {
+            writer.add(mainPackage, ts2::dbpf::writeImage(mainImage), ts2::content::SaveTarget::Replace);
+        }
+        writer.add(hoodPackage, ts2::dbpf::writeImage(hood), ts2::content::SaveTarget::Replace);
+        writer.commit();
+        ts2::diag::info(std::format("{} apartments nobody lives in anymore are free again, {} graves moved", empty.size(), graves));
+        return true;
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::string("the apartments nobody lives in stay taken: ") + ex.what());
+        return false;
     }
 }
 

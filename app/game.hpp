@@ -395,11 +395,13 @@ private:
     void openCollege(const std::filesystem::path& package, const std::string& name);
     // Builds the neighborhood whose own package is `hoodPackage` in the background (see
     // scene::addNeighborhood). Its folder is the package's.
-    std::future<Built> startNeighborhoodBuild(const std::filesystem::path& hoodPackage);
+    // `entering` is false when the neighborhood already shown is only read again.
+    std::future<Built> startNeighborhoodBuild(const std::filesystem::path& hoodPackage, bool entering = true);
     void showNeighborhood(Built built);
     // Builds the open neighborhood's scene again for a new Water choice, and swaps it in once built,
     // keeping the camera, the panels and the time of day.
     void refreshNeighborhood();
+    void freeEmptyApartments();
     void showRefreshedNeighborhood(Built built);
     // Puts a new Water choice to work: around the open lot at once, in the neighborhood once it shows.
     void applySeaWater();

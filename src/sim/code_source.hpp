@@ -100,6 +100,11 @@ public:
     // The master of a multi-tile object's part: the type in the same group with the same multi-tile
     // id whose sub-index (OBJD field 0x0B) is 0xFFFF. Null for other types or when it is missing.
     virtual const ObjectType* multiTileMaster(const ObjectType&) { return nullptr; }
+    // The master of a multi-tile object's part, else the type itself.
+    const ObjectType& catalogType(const ObjectType& type) {
+        const ObjectType* master = multiTileMaster(type);
+        return master != nullptr ? *master : type;
+    }
     // The parts of a multi-tile master in the order the game makes them: the lead (OBJD field 0x3F
     // set) first, then the others in the order the types were read. Empty when there is no lead.
     virtual std::vector<const ObjectType*> multiTileParts(const ObjectType&) { return {}; }
