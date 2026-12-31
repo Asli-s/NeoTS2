@@ -87,6 +87,9 @@ constexpr const char* kShaderEntrypoint = "main";
 constexpr const char* kGraphicsApi = "Vulkan";
 #endif
 
+// Whether two pipelines give a surface exactly the same depth. Metal doesn't promise it.
+constexpr bool kDepthRepeats = kShaderFormat != SDL_GPU_SHADERFORMAT_MSL;
+
 inline std::runtime_error sdlError(const char* what) {
     return std::runtime_error(std::string(what) + ": " + SDL_GetError());
 }

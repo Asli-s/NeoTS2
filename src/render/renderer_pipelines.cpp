@@ -259,7 +259,7 @@ void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, Pa
     const Shader repeatedVertex = loadShader(device_, shaders, "scene_repeated.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
     const Shader fragment = loadShader(device_, shaders, "scene.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 16, 4, 2);
 
-    if (samples > 1) {
+    if (kDepthRepeats && samples > 1) {
         const Shader holes = loadShader(device_, shaders, "ao_depth.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2);
         const Shader solid = loadShader(device_, shaders, "ao_solid.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
         SDL_GPUVertexBufferDescription buffers[3]{};

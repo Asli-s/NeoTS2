@@ -712,7 +712,7 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
     const bool film = uiDepth != nullptr;
     const bool censored = f.extras && !picturing_ && collectCensor(f, {0, 0, static_cast<int>(width), static_cast<int>(height), 0});
     drawMainPass(f, film ? film_.scene : target, depthTexture, camera, {opaque, layers, blended, opaqueUniforms, repeated}, shadows,
-                 {smooth, occluded, overDepth, smooth && (lampsSeen_ || sunSeen_), film, censored});
+                 {smooth, occluded, overDepth, kDepthRepeats && smooth && (lampsSeen_ || sunSeen_), film, censored});
     if (film) {
         drawFilm(cmd, target);
         drawSpritesOver(f, target, uiDepth);
@@ -854,7 +854,7 @@ bool SdlGpuRenderer::drawOcclusionPasses(const Frame& f, const std::vector<Draw>
     // With one sample the main view starts from occlusion's depth. That needs every opaque surface to
     // leave the same pixels as in the main view, which water, the ground cut away under neighbors'
     // houses and deep snow open round the cursor don't.
-    const bool overDepth = !smooth && !picturing_ && pictureDepth_ == nullptr && shadows.neighborGrounds[0] == 0 &&
+    const bool overDepth = kDepthRepeats && !smooth && !picturing_ && pictureDepth_ == nullptr && shadows.neighborGrounds[0] == 0 &&
                 std::none_of(opaque.begin(), opaque.end(), [this](const Draw& d) {
                     return (d.material && (d.material->pondWater || d.material->poolSurface || d.material->skirtSea)) ||
                            (snowCursor_ && d.instance->snow.byCursor == scene::SnowCover::ByCursor::Solid);
