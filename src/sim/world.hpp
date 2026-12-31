@@ -2211,9 +2211,8 @@ public:
     // object's request in the list, still shown or holding its answer, and its next naming takes it.
     void setAsksNames(bool asks) { asksNames_ = asks; }
     bool asksNames() const { return asksNames_; }
-    // A naming started by `asker` (temps 0-3 of the dialog, 0 where there is none). The first is a
-    // baby or the Sim renamed, the second a twin. An earlier request of the asker's that is shown is
-    // closed and this one asked anew. One still waiting or answered is taken as this one's instead.
+    // The first neighbor is the newborn or the Sim renamed, the others its twin or litter, 0 where there is
+    // none. A request of the asker's still waiting or answered is taken instead, and one shown is asked anew.
     void askNames(std::int16_t asker, std::vector<std::int16_t> neighbors);
     // The neighbors the shown request names, empty when none is shown.
     const std::vector<std::int16_t>& namesAsked() const;
@@ -3059,10 +3058,16 @@ public:
     // The answer to `asker`'s request once given (true for OK), which ends the request. Nothing while
     // it waits or shows. False when the asker has none, which only a broken caller can see.
     std::optional<bool> takeNamesAnswer(std::int16_t asker);
-    // The first names the game gives a new baby, a boy's and a girl's (Live text 0x95, entries 1 and
-    // 2), set by whoever has the game's texts. Without them a new baby has no first name.
-    void setBabyFirstNames(std::string boy, std::string girl) { babyFirstNames_ = {std::move(boy), std::move(girl)}; }
-    const std::string& babyFirstName(bool female) const { return babyFirstNames_[female ? 1 : 0]; }
+    // A newborn's first names, a male's then a female's (Live texts 0x95 and 0xE6).
+    struct NewbornNames {
+        std::array<std::string, 2> babies, puppies, kittens;
+    };
+    void setNewbornNames(NewbornNames names) { newbornNames_ = std::move(names); }
+    // `species` is person data 0xBA, 0 a human and 3 a cat.
+    const std::string& newbornName(std::int16_t species, bool female) const {
+        const auto& names = species == 0 ? newbornNames_.babies : species == 3 ? newbornNames_.kittens : newbornNames_.puppies;
+        return names[female ? 1 : 0];
+    }
     // The game's name tables (string tables of the UI text) Make New Character names its Sims from, by
     // table instance.
     void setNameTables(std::map<std::uint16_t, std::vector<std::string>> tables) { nameTables_ = std::move(tables); }
@@ -3091,8 +3096,7 @@ public:
         firstNames_[id] = std::move(name);
         ++namesVersion_;
     }
-    // A first name a script gave a Sim while playing. Saving the lot writes it into the Sim's
-    // character file when it has one.
+    // Saving the lot also writes this name into the Sim's character file.
     void renameFirstName(std::int16_t id, std::string name) {
         setNeighborFirstName(id, std::move(name));
         renamedFirstNames_.insert(id);
@@ -3298,8 +3302,7 @@ public:
     using OutfitProperty = std::function<std::optional<std::int16_t>(std::int16_t neighbor, std::uint16_t category, std::uint16_t property)>;
     void setOutfitProperty(OutfitProperty f) { outfitProperty_ = std::move(f); }
     const OutfitProperty& outfitProperty() const { return outfitProperty_; }
-    // The tops, bottoms and whole outfits of a neighbor's age data, as a household's wardrobe would
-    // own them. Set by the app, which reads looks.
+    // See broughtOutfits.
     using NeighborOutfits = std::function<std::vector<scenegraph::Link>(std::int16_t neighbor)>;
     void setNeighborOutfits(NeighborOutfits f) { neighborOutfits_ = std::move(f); }
     const NeighborOutfits& neighborOutfits() const { return neighborOutfits_; }
@@ -3893,7 +3896,7 @@ private:
     std::set<std::int16_t> renamedFirstNames_, renamedSurnames_;
     std::map<std::int32_t, LotChanges> lotChanges_;
     std::map<std::int16_t, std::string> bios_;
-    std::array<std::string, 2> babyFirstNames_;
+    NewbornNames newbornNames_;
     RayQuery rayQuery_;
     CameraPoint cameraPoint_;
     FloorPattern floorPattern_;

@@ -137,8 +137,9 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
     const ts2::scene::Scene* hoodScene = &hood_.scene;
     const std::string terrainType = hood_.stats.terrainType;
     app::NameTexts names;
-    names.babyBoy = data_.text(kLiveText, kBabyBoyText);
-    names.babyGirl = data_.text(kLiveText, kBabyGirlText);
+    names.newborns.babies = {data_.text(kLiveText, kBabyBoyText), data_.text(kLiveText, kBabyGirlText)};
+    names.newborns.puppies = {data_.text(kLiveText, kMalePuppyText), data_.text(kLiveText, kFemalePuppyText)};
+    names.newborns.kittens = {data_.text(kLiveText, kMaleKittenText), data_.text(kLiveText, kFemaleKittenText)};
     for (const std::uint16_t table : kNameTables) {
         names.tables[table] = data_.texts(kLiveText, table);
         names.languageTables[table] = data_.languageTexts(kLiveText, table);

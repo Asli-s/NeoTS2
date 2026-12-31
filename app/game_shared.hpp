@@ -21,7 +21,10 @@
 namespace app {
 
 // A new baby's first name until it is named.
-constexpr std::uint32_t kLiveText = 0x7F96C284, kBabyBoyText = 0x00950001, kBabyGirlText = 0x00950002;  // string ids, leakcheck: ok
+constexpr std::uint32_t kLiveText = 0x7F96C284;  // a string id, leakcheck: ok
+constexpr std::uint32_t kBabyBoyText = 0x00950001, kBabyGirlText = 0x00950002;  // string ids, leakcheck: ok
+constexpr std::uint32_t kFemalePuppyText = 0x00E60037, kMalePuppyText = 0x00E60038;  // string ids, leakcheck: ok
+constexpr std::uint32_t kMaleKittenText = 0x00E60043, kFemaleKittenText = 0x00E60044;  // string ids, leakcheck: ok
 // Name tables for made Sims: human male, female and last names, pets', Prof. and Count titles.
 constexpr std::uint16_t kNameTables[] = {0x96, 0x97, 0x98, 0xCC, 0xEA, 0xEB, 0xEC, 0xED, 0xCA, 0xCB};
 constexpr std::uint32_t kBackdrop = 0x0da36c7d, kThumbs = 0x00001006, kQuit = 0x000000a5, kPrevious = 0x00001004, kNext = 0x00001005;

@@ -1083,6 +1083,8 @@ std::optional<bool> Execution::makeNewCharacter(const bhav::Instruction& in, Fra
     if (!id) {
         return false;
     }
+    // A new Sim or pet starts out neutral, not at the bottom of the aspiration meter.
+    setAspirationScore(nullptr, *id, 0, true);
     holder->arrays[0].assign(1, *id);
     return true;
 }
@@ -1343,18 +1345,24 @@ std::optional<std::int16_t> Execution::makeChild(std::int16_t parent1, std::int1
     }
     const bool female = decides ? world().neighborPersonValue(*decides, kGenderPersonData) != 1 : drawnFemale;
     made.personData[kNewAgePersonData] = kBabyAge;
-    made.personData[kSpeciesPersonData] = static_cast<std::int16_t>(flag == 2 ? 1 : flag == 4 ? 2 : flag == 8 ? 3 : 0);
+    const auto species = static_cast<std::int16_t>(flag == 2 ? 1 : flag == 4 ? 2 : flag == 8 ? 3 : 0);
+    made.personData[kSpeciesPersonData] = species;
     made.personData[kGenderPersonData] = female ? 1 : 0;
     made.personData[kFitnessPersonData] = kBabyFitness;
     made.personData[kBodyFlagsPersonData] = 0;
     giveGenes(made, flag, marked1 != marked2 ? *decides : parent1, marked1 != marked2 ? *decides : parent2);
     const std::string surname = neighborSurname(parent1);
     const std::optional<std::int16_t> id = world().addNeighbor(std::move(made));
-    if (id && !world().babyFirstName(female).empty()) {
-        world().setNeighborFirstName(*id, world().babyFirstName(female));
+    if (!id) {
+        return id;
     }
-    if (id) {
-        world().setNeighborSurname(*id, surname);
+    if (const std::string& name = world().newbornName(species, female); !name.empty()) {
+        world().setNeighborFirstName(*id, name);
+    }
+    world().setNeighborSurname(*id, surname);
+    // A puppy or a kitten keeps score 0.
+    if (species == 0) {
+        setAspirationScore(nullptr, *id, 0, true);
     }
     return id;
 }

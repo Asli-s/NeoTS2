@@ -320,7 +320,7 @@ LoadedSimulation loadSimulation(const std::filesystem::path& install, const std:
     const auto lookup = [install, looks = loaded.looks, moveIn, customStations = std::move(customStations), trip,
                          names = std::move(names), newLot](ts2::sim::LotSimulation& sim) {
         if (names) {
-            sim.world().setBabyFirstNames(names->babyBoy, names->babyGirl);
+            sim.world().setNewbornNames(names->newborns);
             sim.world().setNameTables(names->tables);
             sim.world().setLanguageNameTables(names->languageTables);
         }
@@ -419,18 +419,7 @@ LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
     sim_->world().setOutfitProperty([this](std::int16_t neighbor, std::uint16_t category, std::uint16_t property) {
         return outfitProperty(*sim_, outfits_, neighbor, category, property);
     });
-    sim_->world().setNeighborOutfits([this](std::int16_t neighbor) -> std::vector<ts2::scenegraph::Link> {
-        const auto* saved = sim_->world().neighbor(neighbor);
-        if (saved == nullptr || !sim_->characterFile(neighbor)) {
-            return {};
-        }
-        const std::vector<ts2::scene::AgeData> looks = outfitAgeData(saved->guid);
-        std::vector<const ts2::scene::AgeData*> each;
-        for (const auto& look : looks) {
-            each.push_back(&look);
-        }
-        return ts2::sim::broughtOutfits(each, outfitCatalog_.get());
-    });
+    sim_->world().setNeighborOutfits([this](std::int16_t neighbor) { return neighborOutfits(neighbor); });
     sim_->world().setOutfitObjectClothes([this](std::uint32_t guid, std::int16_t neighbor) {
         ts2::sim::World::OutfitObjectClothes clothes;
         const auto* saved = sim_->world().neighbor(neighbor);

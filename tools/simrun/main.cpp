@@ -1886,7 +1886,7 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
         });
     });
     if (babyNames) {
-        sim.world().setBabyFirstNames(babyNames->first, babyNames->second);
+        sim.world().setNewbornNames({.babies = {babyNames->first, babyNames->second}, .puppies = {}, .kittens = {}});
     }
     auto& world = sim.world();
     std::optional<ts2::content::UiData> ui;

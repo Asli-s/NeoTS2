@@ -792,6 +792,9 @@ void makeNewCharacterAddsANeighbor() {
     hood->neighborIds = {3, 8};
     w.world.setNeighborhood(hood);
     w.controller->arrays.assign(1, {7, 7});
+    auto wants = std::make_shared<ts2::content::WantDefinitions>();
+    wants->aspirationLevels[ts2::sim::wantAgeCode(19)] = {-2000, -1000, 700, 900, 1000, 1500, 2000};
+    w.world.setWantDefinitions(wants);
     // Human first names and surnames, by gender. The pets' tables are missing.
     w.world.setNameTables({{0x96, {"Ted"}}, {0x97, {"Ann", "Brittany"}}, {0x98, {"Smith"}}, {0xCC, {"Wendland"}}});
     // The human tables in other languages too: a German list for the surnames alone.
@@ -813,6 +816,7 @@ void makeNewCharacterAddsANeighbor() {
     CHECK(w.controller->arrays[0] == std::vector<std::int16_t>{9});
     const auto* made = w.world.neighbor(9);
     CHECK(made != nullptr && made->personData[0x3A] == 19 && made->personData[0xAF] == 1 && made->personData[0x41] == 1);
+    CHECK(w.world.neighborPersonValue(9, 0xA0) == 0 && w.world.neighborPersonValue(9, 0xA2) == 70);
     // She is named from the female tables. A dog gets no names without the pets' tables.
     CHECK(w.world.neighborFirstName(9) && !w.world.neighborFirstName(9)->empty() && w.world.neighborSurname(9) == "Wendland");
     // Her names in every language: the German surname, US English's elsewhere.
@@ -1155,7 +1159,10 @@ void makeNewCharacterMakesBabiesOfTwoParents() {
     hood->neighbors[3].genes[1] = {kBlond, kBlond};
     hood->neighbors[8].genes[1] = {kBlack, kBlack};
     w.world.setNeighborhood(hood);
-    w.world.setBabyFirstNames("Baby Boy", "Baby Girl");
+    auto wants = std::make_shared<ts2::content::WantDefinitions>();
+    wants->aspirationLevels[ts2::sim::wantAgeCode(1)] = {-2000, -1000, 700, 900, 1000, 1500, 2000};
+    w.world.setWantDefinitions(wants);
+    w.world.setNewbornNames({.babies = {"Baby Boy", "Baby Girl"}, .puppies = {"Male Puppy", "Female Puppy"}, .kittens = {"Male Kitten", "Female Kitten"}});
     const ts2::content::GeneticsCatalog catalog = testGeneticsCatalog();
     w.world.setGeneticsCatalog([&] { return &catalog; });
     w.controller->arrays.assign(1, {7});
@@ -1173,6 +1180,7 @@ void makeNewCharacterMakesBabiesOfTwoParents() {
     for (const auto id : w.controller->arrays[0]) {
         const auto* baby = w.world.neighbor(static_cast<std::int16_t>(id));
         CHECK(baby != nullptr && baby->personData[0x3A] == 1 && baby->personData[0xBA] == 0 && baby->personData[0x41] == 1);
+        CHECK(w.world.neighborPersonValue(static_cast<std::int16_t>(id), 0xA2) == 70);
         CHECK(baby != nullptr && baby->personData[0x52] == 500 && code.objectType(baby->guid) != nullptr);
         CHECK(w.world.neighborFirstName(static_cast<std::int16_t>(id)) == "Baby Girl");
         CHECK(w.world.neighborSurname(static_cast<std::int16_t>(id)) == "Patel");

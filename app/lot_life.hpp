@@ -93,7 +93,7 @@ struct MoveIn {
 struct NameTexts {
     std::map<std::uint16_t, std::vector<std::string>> tables;
     std::map<std::uint16_t, ts2::sim::World::LanguageLists> languageTables;
-    std::string babyBoy, babyGirl;
+    ts2::sim::World::NewbornNames newborns;
 };
 LoadedSimulation loadSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
                                 std::optional<std::uint32_t> seed = std::nullopt,
