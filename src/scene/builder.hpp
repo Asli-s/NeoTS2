@@ -151,8 +151,7 @@ public:
         Transform place;
         std::string node;
         Transform fromNode;
-        Transform restPlace;  // where it sits with every joint at rest
-        int block = -1;       // the shape node's block in the model's tree, -1 for none
+        int block = -1;  // the shape node's, -1 for none
         // The plane a mirror's camera reflects this shape's glass in, in the model (see
         // scenegraph::SceneNode::Reflection). Unset for shapes no camera names.
         std::optional<std::array<float, 4>> mirrorPlane;
@@ -164,9 +163,7 @@ public:
         std::map<int, std::string> joints;
         Pose rests;
         std::set<std::string> shapeJoints;
-        // With saved joint places: how far each joint moved from its rest place, in the model. A
-        // group skinned to the joints moves with them, as the game draws it by its joints.
-        Pose savedMoves;
+        Pose places;  // the joints as the lot saved them
     };
     // What a buildModel call asks for, as its parts read it.
     struct ModelRequest {
@@ -187,6 +184,7 @@ public:
                                             const scenegraph::Mesh& data, const scenegraph::Group& group, Mesh& mesh, bool& severalJoints);
     void addPickMeshes(const ModelRequest& request, const ModelShapes& model, const ModelShape& placed, const scenegraph::Mesh& data, Mesh& mesh);
     int composedFace(const scenegraph::Material& m);
+    std::string faceSkin(const std::string& texture, const std::string& material);
     void readMaps(const scenegraph::Material& m, bool deprecated, Material& out);
     void readCelShade(const scenegraph::Material& m, Material& out);
 
@@ -195,6 +193,9 @@ public:
     // The joint (lower case) that every shape of a built model hangs under, unskinned, so that the
     // whole drawn model moves with it (a dining chair's seat joint). Null for other models.
     const std::string* followJoint(const std::string& model) const;
+
+    // Names the texture for a face whose skin is missing.
+    void setFaceStandIn(std::function<std::string()> texture) { faceStandIn_ = std::move(texture); }
 
     // A material by name, -1 when there is no such material. With `hair`, for a Sim's hair part: the
     // game draws that part's SimStandardMaterial materials as SimHair. `asType` reads the material as
@@ -433,6 +434,7 @@ private:
         std::array<float, 4> rotation{0, 0, 0, 1};
     };
     std::map<std::string, std::map<std::string, RestJoint>> restJoints_;
+    std::function<std::string()> faceStandIn_;
     std::map<std::string, std::string> baseTextures_;  // game materials' base textures, by material key
 };
 

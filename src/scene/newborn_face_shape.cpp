@@ -1067,10 +1067,11 @@ const FacePart* findFacePart(const std::vector<FacePart>& parts, std::uint32_t a
     return part != parts.end() ? &*part : nullptr;
 }
 
+constexpr const char* kMediumSkin = "00000002-0000-0000-0000-000000000000";
+
 // Flag 8: a part only taken where medium skin's stands in.
 const FacePart* pickFacePart(const std::vector<FacePart>& parts, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone) {
     constexpr std::uint32_t kNotForTone = 8;
-    constexpr const char* kMediumSkin = "00000002-0000-0000-0000-000000000000";
     const FacePart* own = findFacePart(parts, ageFlag, genderFlag, skinTone, kNotForTone);
     return own != nullptr ? own : findFacePart(parts, ageFlag, genderFlag, kMediumSkin, 0);
 }
@@ -1081,6 +1082,17 @@ std::optional<std::vector<std::uint8_t>> baseFaceMaterial(Assets& assets, std::u
     const auto parts = faceParts(assets);
     const FacePart* pick = pickFacePart(*parts, ageFlag, genderFlag, skinTone);
     return pick != nullptr ? partMaterial(assets, pick->key, pick->properties, "override0resourcekeyidx") : std::nullopt;
+}
+
+std::string standInFaceTexture(Assets& assets, std::uint32_t age, std::uint32_t gender, std::uint32_t species) {
+    constexpr std::uint32_t kHuman = 1, kYoungAdult = 0x40, kAdult = 8;
+    if (species == kHuman) {
+        const auto material = baseFaceMaterial(assets, age == kYoungAdult ? kAdult : age, gender, kMediumSkin);
+        if (std::string texture = overlayOf(material, 0).texture; !texture.empty()) {
+            return texture;
+        }
+    }
+    return "uuface-mannequin-uu";
 }
 
 std::optional<sg::Link> baseFacePart(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone) {

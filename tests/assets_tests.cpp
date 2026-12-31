@@ -1048,6 +1048,48 @@ void clothesAreDrawnOverTheSkinByGroup() {
     std::filesystem::remove_all(root);
 }
 
+void facesWithoutTheirSkinTakeAStandIn() {
+    const auto pixel = [](std::uint8_t red, std::uint8_t alpha) { return std::vector<std::uint8_t>{red, 0, 0, alpha}; };
+    std::vector<testres::Resource> resources{
+        {testres::keyOf(testres::kTxtr, "eyes_txtr"), testres::texture("eyes_txtr", 1, 1, pixel(255, 0))},
+        {testres::keyOf(testres::kTxtr, "medium_txtr"), testres::texture("medium_txtr", 1, 1, pixel(100, 255))},
+        {testres::keyOf(testres::kTxtr, "own_txtr"), testres::texture("own_txtr", 1, 1, pixel(50, 255))}};
+    const auto face = [&](const std::string& name, const std::string& skin) {
+        resources.push_back({testres::keyOf(testres::kTxmt, name + "_txmt"),
+                             testres::material(name + "_txmt", "SimSkin",
+                                               {{"numTexturesToComposite", "2"}, {"baseTexture0", skin}, {"baseTexture1", "eyes"},
+                                                {"stdMatBaseTextureName", skin}, {"stdMatBaseTextureEnabled", "true"}})});
+    };
+    face("sound", "own");
+    face("broken", "removed");
+    face("lost", "removed");
+    face("hurt", "damaged");
+    resources.push_back({testres::keyOf(testres::kTxtr, "damaged_txtr"), {1, 2, 3, 4}});
+    face("made", "removed");
+    const auto root = testres::gameFolder("neots2-face-stand-in-test", resources);
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        const auto red = [&](int material) {
+            const int image = material >= 0 ? builder.scene().materials[static_cast<std::size_t>(material)].image : -1;
+            const auto* pixels = builder.imageWithPixels(image);
+            return pixels != nullptr ? static_cast<int>(pixels->rgba[0]) : -1;
+        };
+        int asked = 0;
+        builder.setFaceStandIn([&] {
+            ++asked;
+            return std::string("medium");
+        });
+        CHECK(red(builder.material("sound")) == 50 && asked == 0);
+        CHECK(red(builder.material("broken")) == 100 && asked == 1);
+        CHECK(red(builder.material("hurt")) == 100);
+        CHECK(red(builder.layeredMaterial("made_eyes", "made", {}, {"eyes"})) == 100);
+        builder.setFaceStandIn([] { return std::string("removed too"); });
+        CHECK(red(builder.material("lost")) == -1);
+    }
+    std::filesystem::remove_all(root);
+}
+
 // A human outfit is dressed as the game dresses it: a body when the category has one, a top and
 // bottom when it has both. A part set that can't be found is replaced by the catalog's default part
 // (flags 4), a missing list takes the bare skin outfit's, and a top and bottom are worn only together.
@@ -4911,6 +4953,7 @@ std::vector<Test> assetTests() {
         {"own models of two files stay apart", ownModelsOfTwoFilesStayApart},
         {"outfit answers stay on other assets", outfitAnswersStayOnOtherAssets},
         {"clothes are drawn over the skin by group", clothesAreDrawnOverTheSkinByGroup},
+        {"faces without their skin take a stand-in", facesWithoutTheirSkinTakeAStandIn},
         {"outfits fall back to default parts", outfitsFallBackToDefaultParts},
         {"a work outfit keeps the Sim's own face", aWorkOutfitKeepsTheSimsOwnFace},
         {"business outfits are made and put on", businessOutfitsAreMadeAndPutOn},

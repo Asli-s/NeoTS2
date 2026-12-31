@@ -726,7 +726,11 @@ std::optional<sg::Material> fromScript(const content::ScriptMaterial* script) {
 
 // The original draws a part whose texture is missing with a white picture, here it is drawn untextured.
 void warnMissingTexture(Assets& assets, const std::string& material, const std::string& texture) {
-    if (assets.textureByName(texture)) {
+    try {
+        if (assets.textureByName(texture)) {
+            return;
+        }
+    } catch (const std::exception&) {
         return;
     }
     constexpr std::size_t kMostNames = 1000;
@@ -951,7 +955,8 @@ int SceneBuilder::material(const std::string& name, bool hair, std::string_view 
 
 // A Sim's face: its textures (skin, eyes, brows, beard...) drawn one over another, as the game
 // composites them. Each layer is a property of its own, so a count past the material's properties
-// (a broken file) can't name more. -1 for a material with no layers.
+// (a broken file) can't name more. -1 for a material with no layers. A missing skin takes the
+// stand-in's, else the eyes or brows would cover the whole face.
 int SceneBuilder::composedFace(const sg::Material& m) {
     const long layerCount = std::strtol(property(m, "numTexturesToComposite").c_str(), nullptr, 10);
     const std::size_t layers = std::min(static_cast<std::size_t>(std::max(layerCount, 0L)), m.properties.size());
@@ -961,7 +966,14 @@ int SceneBuilder::composedFace(const sg::Material& m) {
     std::vector<ImageLayer> textures;
     for (std::size_t i = 0; i < layers; ++i) {
         const std::string n = std::to_string(i);
-        if (std::string t = property(m, ("baseTexture" + n).c_str()); !t.empty()) {
+        std::string t = property(m, ("baseTexture" + n).c_str());
+        if (i == 0 && faceStandIn_) {
+            t = faceSkin(t, m.name);
+            if (t.empty()) {
+                return -1;
+            }
+        }
+        if (!t.empty()) {
             // A layer's amount is clamped to 0..255 and counts only with a mask, as the game reads it.
             const std::string amount = property(m, ("baseMaskAmount" + n).c_str());
             const long value = amount.empty() ? 255 : std::strtol(amount.c_str(), nullptr, 10);
@@ -973,6 +985,17 @@ int SceneBuilder::composedFace(const sg::Material& m) {
         alpha = lower(property(m, "diffuseCompositeTextureFormat")) == "rgba" ? CompositeAlpha::Rgba : CompositeAlpha::Dxt1;
     }
     return layeredImage(textures, 0, alpha);
+}
+
+std::string SceneBuilder::faceSkin(const std::string& texture, const std::string& material) {
+    if (!texture.empty() && assets_.textureSize(texture)) {
+        return texture;
+    }
+    if (!texture.empty()) {
+        warnMissingTexture(assets_, material, texture);
+    }
+    std::string standIn = faceStandIn_();
+    return assets_.textureSize(standIn) ? standIn : std::string();
 }
 
 // A material's normal map, glow, caustics, environment cube and highlights, by its type.
@@ -1788,11 +1811,15 @@ int SceneBuilder::layeredMaterial(const std::string& name, const std::string& ma
     Material m = scene_.materials[static_cast<std::size_t>(base)];
     m.name = name;
     if (const auto texture = baseTextures_.find(lower(material)); texture != baseTextures_.end()) {
+        const std::string own = under.empty() && faceStandIn_ ? faceSkin(texture->second, material) : texture->second;
+        if (own.empty()) {
+            return addMaterial(key, std::move(m));
+        }
         std::vector<ImageLayer> layers;
         for (const auto& t : under) {
             layers.push_back({t, {}, 255});
         }
-        layers.push_back({texture->second, {}, 255});
+        layers.push_back({own, {}, 255});
         for (const auto& t : over) {
             layers.push_back({t, {}, 255});
         }

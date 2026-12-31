@@ -120,6 +120,9 @@ struct FaceMaterialParts {
 
 std::optional<std::vector<std::uint8_t>> baseFaceMaterial(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone);
 
+// For a face whose skin texture is missing: medium skin's, or the plain mannequin face, which pets always get.
+std::string standInFaceTexture(Assets& assets, std::uint32_t age, std::uint32_t gender, std::uint32_t species);
+
 // The part baseFaceMaterial takes its material from.
 std::optional<scenegraph::Link> baseFacePart(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone);
 

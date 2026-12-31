@@ -1,6 +1,7 @@
 #include "scene/sim_builder.hpp"
 
 #include "scene/hair_swing.hpp"
+#include "scene/newborn_face_shape.hpp"
 #include "scene/object_lights.hpp"
 
 #include <algorithm>
@@ -125,8 +126,14 @@ Actor buildSim(SceneBuilder& builder, RigLibrary& rigs, const SimLook& look, con
     Assets& assets = builder.assets();
     // Clothes are drawn over the Sim's skin (its uncovered arms, hands, neck).
     const auto composites = clothesComposites(builder, assets, look);
+    struct StandInGuard {
+        SceneBuilder& builder;
+        ~StandInGuard() { builder.setFaceStandIn({}); }
+    } const guard{builder};
     for (std::size_t index = 0; index < look.parts.size(); ++index) {
         const SimPart& part = look.parts[index];
+        builder.setFaceStandIn(part.part == kFacePart ? [&] { return standInFaceTexture(assets, look.age, look.gender, look.species); }
+                                                      : std::function<std::string()>());
         auto overrides = part.overrides;
         if (part.part == kHairPart) {
             // A hair's scalp (its SimSkin materials) is drawn over the Sim's bald head.
