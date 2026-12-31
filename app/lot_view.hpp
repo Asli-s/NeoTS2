@@ -331,6 +331,17 @@ inline void appendScene(ts2::scene::Scene& out, ts2::scene::Scene add, const ts2
             return sets;
         };
     }
+    if (add.openingLights && !out.openingLights) {
+        out.openingLights = [lights = std::move(add.openingLights), place](const Scene& in, const Instance& inLot, int storey) {
+            auto sets = lights(in, inLot, storey);
+            for (auto& set : sets) {
+                if (set) {
+                    placeLights(*set, place);
+                }
+            }
+            return sets;
+        };
+    }
     for (WallInfo w : add.walls) {
         float a[3] = {w.x0, w.y0, 0}, b[3] = {w.x1, w.y1, 0};
         place.apply(a, true);

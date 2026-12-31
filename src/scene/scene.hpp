@@ -1031,6 +1031,7 @@ enum class LightGroup : std::uint8_t;
 using ThingLights = std::function<std::vector<ObjectLighting>(const Mesh& mesh, const Transform& inLot, int storey, LightGroup group,
                                                               const objectlights::SceneLamps* more)>;
 struct Scene;
+using OpeningLights = std::function<std::vector<std::optional<ObjectLighting>>(const Scene& scene, const Instance& inLot, int storey)>;
 struct LotWalls;
 struct LotGround;
 using ThingSun = std::function<std::vector<float>(const Scene& scene, const Instance& inLot)>;
@@ -1101,6 +1102,8 @@ struct Scene {
     // coordinates) gets from the room there, one set per part of its mesh, none outdoors (see
     // objectlights::thingLights).
     ThingLights thingLights;
+    // The same for a door or window, none for a part that keeps the daylight.
+    OpeningLights openingLights;
     // A lot's: how much sun reaches an object (its Instance::sun) placed as `inLot` is, in the lot's
     // own coordinates, under the buildings' shadow (see objectsun::thingSun).
     ThingSun thingSun;

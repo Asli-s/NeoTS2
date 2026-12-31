@@ -1,5 +1,6 @@
 #include "scene/object_sun.hpp"
 
+#include "scene/object_lights.hpp"
 #include "scene/position_box.hpp"
 
 #include <algorithm>
@@ -44,6 +45,18 @@ std::optional<Box> placedBox(const Mesh& mesh, const Transform& transform) {
 }
 
 } // namespace
+
+SunTest testFor(std::uint32_t objectType) {
+    constexpr std::uint32_t kDoor = 8, kWindow = 9, kStairs = 10, kModularStairs = 11, kModularStairsPortal = 12;
+    switch (objectType) {
+    case kDoor:
+    case kWindow: return SunTest::NodePosition;
+    case kStairs:
+    case kModularStairs:
+    case kModularStairsPortal: return objectlights::lightsByType() ? SunTest::AboveTop : SunTest::Never;
+    default: return SunTest::BoxCentre;
+    }
+}
 
 float at(const lotshadow::Grid& shadow, float zone, const std::array<float, 3>& point) {
     const float x = point[0] * lotshadow::kSamplesPerTile, y = point[1] * lotshadow::kSamplesPerTile;

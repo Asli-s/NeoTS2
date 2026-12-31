@@ -10,6 +10,7 @@
 #include "formats/objd.hpp"
 #include "formats/resource_types.hpp"
 #include "scene/object_lights.hpp"
+#include "scene/object_sun.hpp"
 #include "scene/sim_builder.hpp"
 #include "scene/sims.hpp"
 #include "scene/terrain_water.hpp"
@@ -325,11 +326,11 @@ void LotSceneBuilder::placeObjects() {
                 }
             }
             b_.scene().placedObjects.push_back(std::move(record));
-            instance->sunTest = sunTestOf(*shown_[i].object);
+            instance->shadowFacts = shadowFactsOf(*shown_[i].object, shown_[i].model, shown_[i].mesh);
+            instance->sunTest = objectsun::testFor(instance->shadowFacts.type);
             if (instance->sunTest == SunTest::NodePosition) {
                 instance->lightGroup = LightGroup::Portals;
             }
-            instance->shadowFacts = shadowFactsOf(*shown_[i].object, shown_[i].model, shown_[i].mesh);
             instance->objectType = static_cast<std::uint16_t>(instance->shadowFacts.type);
             instance->shadow = objectshadow::requested(instance->shadowFacts);
             if (instance->shadow == objectshadow::Kind::Sun || instance->shadow == objectshadow::Kind::Live) {
@@ -374,23 +375,6 @@ void LotSceneBuilder::drawRug(Instance& instance, const Shown& shown) {
     const int texture = ownParts.empty() ? -1 : ownParts.front().material;
     const auto* definition = shown.object->type ? assets_.objectDefinition(shown.object->type->guid) : nullptr;
     layRug(b_.scene(), instance, texinfo, texture, instance.mesh, instance.transform, false, definition != nullptr && showsOwnColor(*definition));
-}
-
-// Doors and windows are tested where their parts stand in their wall. The game never tests stairs,
-// so they stay sunlit in a building's shadow. With lights by type they are tested just above their
-// top, as a step's middle lies under the floor it leads to.
-SunTest LotSceneBuilder::sunTestOf(const content::LotObject& object) {
-    constexpr std::uint16_t kDoor = 8, kWindow = 9, kStairs = 10, kModularStairs = 11, kModularStairsPortal = 12;
-    const auto* d = object.type ? assets_.objectDefinition(object.type->guid) : nullptr;
-    const auto kind = d ? d->field(objd::field::kType) : 0;
-    if (kind == kDoor || kind == kWindow) {
-        return SunTest::NodePosition;
-    }
-    const bool stairs = kind == kStairs || kind == kModularStairs || kind == kModularStairsPortal;
-    if (stairs) {
-        return objectlights::lightsByType() ? SunTest::AboveTop : SunTest::Never;
-    }
-    return SunTest::BoxCentre;
 }
 
 // The Sims saved on the lot, each in what it wears: its parts from its character file, found by

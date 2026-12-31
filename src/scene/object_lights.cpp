@@ -443,6 +443,16 @@ std::vector<std::optional<ObjectLighting>> portalLights(const Scene& scene, cons
     return portalParts(scene, inLot, scene.meshes[static_cast<std::size_t>(inLot.mesh)], storey, rooms, outdoor, points, roomAt);
 }
 
+OpeningLights openingLights(std::map<std::int16_t, lotlighting::Room> rooms, ObjectLighting outdoor, const std::vector<lotlighting::PortalLight>& portals,
+                            const std::vector<LampLight>& lamps, float rangeCutoff, RoomAt roomAt,
+                            const std::shared_ptr<const LightBlockers>& blockers) {
+    if (!roomAt) {
+        return {};
+    }
+    return [rooms = std::move(rooms), outdoor = std::move(outdoor), points = pointLights(portals, lamps, rangeCutoff, blockers), roomAt = std::move(roomAt)](
+               const Scene& scene, const Instance& inLot, int storey) { return portalLights(scene, inLot, storey, rooms, outdoor, points, roomAt); };
+}
+
 int lightStorey(const std::function<float(int, float, float)>& floorHeight, const Transform& inLot, int storey) {
     if (!floorHeight) {
         return storey;

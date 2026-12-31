@@ -12,6 +12,7 @@
 #include "scene/view.hpp"
 #include "scene/object_lights.hpp"
 #include "scene/object_shadow_picture.hpp"
+#include "scene/object_sun.hpp"
 #include "scene/portrait.hpp"
 #include "sim/object_model.hpp"
 #include "sim/recolour_rows.hpp"
@@ -1300,13 +1301,43 @@ void LotLife::relight(ts2::scene::Scene& scene, std::size_t index, const ts2::sc
     }
 }
 
+void LotLife::giveOpeningLights(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, int storey) {
+    if (!scene.openingLights) {
+        return;
+    }
+    auto& instance = scene.instances[index];
+    ts2::scene::Instance placed = instance;
+    placed.transform = inLot;
+    std::vector<int> parts;
+    for (auto& set : scene.openingLights(scene, placed, storey)) {
+        const auto same = set ? std::find(scene.lightSets.begin(), scene.lightSets.end(), *set) : scene.lightSets.end();
+        if (set && same == scene.lightSets.end() && scene.lightSets.size() >= kMaxLightSets) {
+            return;
+        }
+        parts.push_back(set ? static_cast<int>(same - scene.lightSets.begin()) : -1);
+        if (set && same == scene.lightSets.end()) {
+            scene.lightSets.push_back(std::move(*set));
+        }
+    }
+    if (parts != instance.partLightSets) {
+        instance.partLightSets = std::move(parts);
+        relit_.push_back(index);
+    }
+}
+
 void LotLife::giveLights(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, int storey,
                          const ts2::scene::objectlights::SceneLamps* lamps) {
-    // Light sets only ever grow. Past this a thing keeps the light it has.
-    constexpr std::size_t kMaxLightSets = 4096;
     auto& instance = scene.instances[index];
-    if (!scene.thingLights || instance.lightGroup == ts2::scene::LightGroup::Portals || instance.mesh < 0 ||
-        static_cast<std::size_t>(instance.mesh) >= scene.meshes.size()) {
+    if (instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= scene.meshes.size()) {
+        return;
+    }
+    if (instance.lightGroup == ts2::scene::LightGroup::Portals) {
+        if (lamps == nullptr) {
+            giveOpeningLights(scene, index, inLot, storey);
+        }
+        return;
+    }
+    if (!scene.thingLights) {
         return;
     }
     const auto setNow = [&](std::size_t part) {
@@ -1648,6 +1679,11 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene) {
         // Its shadow is what it asks for until it is first placed (see shadePlaced).
         instance.shadowFacts = shadowFacts(o, model, instance.mesh, scene);
         instance.shadow = ts2::scene::objectshadow::requested(instance.shadowFacts);
+        instance.objectType = static_cast<std::uint16_t>(instance.shadowFacts.type);
+        instance.sunTest = ts2::scene::objectsun::testFor(instance.shadowFacts.type);
+        if (instance.sunTest == ts2::scene::SunTest::NodePosition) {
+            instance.lightGroup = ts2::scene::LightGroup::Portals;
+        }
         std::size_t index = scene.instances.size();
         if (!freeInstances_.empty()) {
             index = freeInstances_.back();

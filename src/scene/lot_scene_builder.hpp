@@ -133,7 +133,6 @@ private:
     // Objects and Sims (lot_scene_objects.cpp).
     void placeObjects();
     objectshadow::Facts shadowFactsOf(const content::LotObject& object, const std::string& model, int mesh);
-    SunTest sunTestOf(const content::LotObject& object);
     void drawRug(Instance& instance, const Shown& shown);
     void placeSims();
     void holdBySim(const content::LotObject& sim, const std::filesystem::path& characterFile, Actor& actor,

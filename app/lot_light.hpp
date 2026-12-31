@@ -98,10 +98,8 @@ std::shared_ptr<LotLight> gatherLotLight(ts2::scene::Assets& assets, std::shared
                                          const std::vector<ts2::scene::lotlightobjects::LiveObject>* live = nullptr);
 // Then the light worked out, on any thread (one at a time for a lot).
 void workOutLotLight(LotLight& light);
-// Then put into the lot's scene (`place` is where the lot stands in it): its sky, its light maps,
-// how things it gains or moves are lit, the sun on everything the lot shaded that scripts don't move
-// (plants, fences) and the lights of doors and windows. Scripted objects keep theirs until lit
-// again (LotLife::relightAll).
+// Then put into the lot's scene (`place` is where the lot stands in it): its sky, its light maps and
+// the sun on what scripts don't move. LotLife::relightAll lights the scripted objects.
 struct PutLight {
     std::vector<int> images;            // for the renderer (Renderer::setImages)
     std::vector<std::size_t> instances; // lit anew (Renderer::setLights)

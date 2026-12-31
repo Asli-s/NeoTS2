@@ -1419,6 +1419,9 @@ private:
     // wears that one.
     void dressFromSource(std::int16_t id);
     void relight(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, int storey);
+    // Past this a thing keeps the light it has.
+    static constexpr std::size_t kMaxLightSets = 4096;
+    void giveOpeningLights(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, int storey);
     void giveLights(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, int storey,
                     const ts2::scene::objectlights::SceneLamps* lamps);
     std::uint32_t cutsceneGroups(std::int16_t id) const;

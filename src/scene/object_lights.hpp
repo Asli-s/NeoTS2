@@ -116,6 +116,10 @@ ThingLights thingLights(std::map<std::int16_t, lotlighting::Room> rooms, ObjectL
                         const std::vector<LampLight>& lamps, float rangeCutoff, RoomAt roomAt,
                         const std::shared_ptr<const LightBlockers>& blockers = {});
 
+OpeningLights openingLights(std::map<std::int16_t, lotlighting::Room> rooms, ObjectLighting outdoor, const std::vector<lotlighting::PortalLight>& portals,
+                            const std::vector<LampLight>& lamps, float rangeCutoff, RoomAt roomAt,
+                            const std::shared_ptr<const LightBlockers>& blockers = {});
+
 // Drops the light sets no instance uses and renumbers the instances' sets. A number past the sets
 // becomes -1, which draws the same daylight. Sets are only added as things are lit again, so without
 // this they fill up. False when every set is in use.

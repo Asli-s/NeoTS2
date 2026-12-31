@@ -708,6 +708,7 @@ std::shared_ptr<LotLightBase> lightLot(ts2::scene::Assets& assets, ts2::scene::S
     objectlights::light(scene, light->light.rooms, light->outdoor, light->light.portals, light->found.lampLights, light->rangeCutoff, base->roomAt, ts2::content::groundGridLevel(saved), light->light.blockers);
     scene.thingSun = objectsun::thingSun(light->shadow, light->zone);
     scene.thingLights = objectlights::thingLights(light->light.rooms, light->outdoor, light->light.portals, light->found.lampLights, light->rangeCutoff, base->roomAt, light->light.blockers);
+    scene.openingLights = objectlights::openingLights(light->light.rooms, light->outdoor, light->light.portals, light->found.lampLights, light->rangeCutoff, base->roomAt, light->light.blockers);
     scene.roomAt = base->roomAt;
     scene.shadowLook = shadowLook(*light, Transform{});
     resolveObjectShadows(scene, ts2::content::groundGridLevel(saved));
@@ -788,7 +789,16 @@ PutLight putLotLight(ts2::scene::Scene& scene, const LotLight& light, const ts2:
         }
         return sets;
     };
-    // Light sets only ever grow. Past this a door or window keeps the light it has.
+    scene.openingLights = [lights = objectlights::openingLights(light.light.rooms, light.outdoor, light.light.portals, light.found.lampLights, light.rangeCutoff, light.base->roomAt, light.light.blockers),
+                           place](const Scene& in, const Instance& inLot, int storey) {
+        auto sets = lights(in, inLot, storey);
+        for (auto& set : sets) {
+            if (set) {
+                placeLights(*set, place);
+            }
+        }
+        return sets;
+    };
     constexpr std::size_t kMaxLightSets = 4096;
     auto setOf = [&](ObjectLighting set) {
         placeLights(set, place);
@@ -823,19 +833,6 @@ PutLight putLotLight(ts2::scene::Scene& scene, const LotLight& light, const ts2:
         if (!scripted[i] && scene.thingSun) {
             if (auto sun = scene.thingSun(scene, inLot); sun != instance.sun) {
                 instance.sun = std::move(sun);
-                relit = true;
-            }
-        }
-        if (scripted[i] && instance.lightGroup == LightGroup::Portals) {
-            std::vector<int> parts;
-            bool full = false;
-            for (auto& part : objectlights::portalLights(scene, inLot, storey, light.light.rooms, light.outdoor, points, light.base->roomAt)) {
-                const auto set = part ? setOf(std::move(*part)) : std::optional<int>(-1);
-                full = full || !set;
-                parts.push_back(set.value_or(-1));
-            }
-            if (!full && parts != instance.partLightSets) {
-                instance.partLightSets = std::move(parts);
                 relit = true;
             }
         }

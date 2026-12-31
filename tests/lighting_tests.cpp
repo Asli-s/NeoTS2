@@ -224,6 +224,10 @@ void objectsGetTheSunTheBuildingsLeaveThem() {
     CHECK(sunAt && sunAt(scene, moved) == std::vector<float>{0} && sunAt(scene, box) == std::vector<float>{1});
     CHECK(sunAt && sunAt(scene, stairs).empty());
     CHECK(!objectsun::thingSun(nullptr, 1));
+
+    CHECK(objectsun::testFor(8) == SunTest::NodePosition && objectsun::testFor(9) == SunTest::NodePosition);
+    CHECK(objectsun::testFor(10) == SunTest::Never && objectsun::testFor(11) == SunTest::Never && objectsun::testFor(12) == SunTest::Never);
+    CHECK(objectsun::testFor(4) == SunTest::BoxCentre);
 }
 
 void objectsInRoomsGetTheirRoomsLights() {
@@ -523,6 +527,10 @@ void doorAndWindowPartsInRoomsGetTheFloorLightUnderThem() {
     const auto& set = scene.lightSets[0];
     CHECK(std::abs(set.ambient[0] - 95 * 1.5f / 255) < 1e-6f && std::abs(set.ambient[2] - 90 * 1.5f / 255) < 1e-6f);
     CHECK(set.lights.size() == 1 && set.lights[0].color == portals.directionals[0].color);
+
+    const auto lightsAt = objectlights::openingLights(rooms, {}, {}, {}, 0.275f, [](int level, float, float y) { return std::int16_t(level == 1 && y > 2 ? 12 : 0); });
+    const auto placed = lightsAt(scene, scene.instances[0], 1);
+    CHECK(placed.size() == 3 && !placed[0] && placed[1] == set && placed[2] == set);
 
     // The lighting file can mix the room's own ambient in, or take that alone.
     const auto ambientWith = [&](float mix, float strength) {
