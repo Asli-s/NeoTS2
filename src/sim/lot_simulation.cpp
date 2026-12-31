@@ -3376,8 +3376,6 @@ void LotSimulation::tick() {
         --busy;
     }
     cameraStarted_ = std::exchange(vm_.globals[global::kCameraStarted], std::int16_t{0}) != 0;
-    // The wants manager steps once a tick. Where in the tick the game steps it is not known yet.
-    stepWants({world_, code_, vm_, installedPacks_});
     const std::int16_t hour = vm_.globals[global::kHour], minute = vm_.globals[global::kMinute];
     bool midnight = false;
     advanceClock(vm_.globals, [&] {
@@ -3401,6 +3399,7 @@ void LotSimulation::tick() {
     freeRemoved();
     keepSelection(world_, code_, vm_.globals);
     markShownNames(world_, vm_.globals);
+    stepWants({world_, code_, vm_, installedPacks_});
     if (world_.takeShowLot()) {
         askedToShow_ = true;
         world_.arriveOnLot(inVacationPlace(vm_.globals));
@@ -3547,6 +3546,7 @@ void LotSimulation::pausedPass() {
     }
     updateStepOvers();
     freeRemoved();
+    stepWants({world_, code_, vm_, installedPacks_}, true);
 }
 
 void LotSimulation::tellAnimationEvents(double nowMs) {

@@ -81,8 +81,8 @@ bool wantRefillWaiting(World& world, std::int16_t neighbor);
 // The wants manager's step each tick: its clock moves on 2 sim seconds and the refill moves on one
 // stage. A refill takes a queued Sim (the selected Sim first, then by neighbor id), then makes the
 // candidates, scores and sorts them, fills the empty places, and ends a tick later, so the next Sim
-// is taken on the tick after that.
-void stepWants(const WantContext& context);
+// is taken on the tick after that. While the game is paused only the clock stands still.
+void stepWants(const WantContext& context, bool paused = false);
 
 // Runs the wants manager's refills until the Sim has none waiting, as the game does before it saves
 // the Sim's wants: the refill in progress ends, then the Sim's own runs. The clock doesn't move.

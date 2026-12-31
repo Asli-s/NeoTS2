@@ -1888,7 +1888,13 @@ bool Execution::wantSatisfy(const bhav::Instruction& in, Frame& f) {
     case content::WantArgument::Category:
         // Category wants are satisfied with an object. Its type decides the category.
         request.type = static_cast<std::uint8_t>(content::WantArgument::Object);
-        request.argument = argument == 0 ? 0 : static_cast<std::int32_t>(objectGuid(argument));
+        // Wants name a multi-tile object by its master.
+        request.argument = 0;
+        if (argument != 0) {
+            const std::uint32_t own = objectGuid(argument);
+            const ObjectType* part = code_.objectType(own);
+            request.argument = static_cast<std::int32_t>(part != nullptr ? code_.catalogType(*part).definition.guid() : own);
+        }
         break;
     case content::WantArgument::Skill:
         request.argument = argument;
@@ -2163,7 +2169,7 @@ std::uint32_t Execution::objectGuid(std::int16_t id) {
 bool Execution::wantMatches(const swaf::Want& want, const swaf::Want& request, content::WantOperator op) const {
     return sim::wantMatches(want, request, op, [this](std::uint32_t guid) {
         const ObjectType* type = code_.objectType(guid);
-        return type != nullptr ? static_cast<std::int32_t>(type->definition.field(kWantCategoryField)) : -1;
+        return type != nullptr ? static_cast<std::int32_t>(code_.catalogType(*type).definition.field(kWantCategoryField)) : -1;
     });
 }
 

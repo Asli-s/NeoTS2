@@ -5267,6 +5267,48 @@ void wantRefillUsesTheSavedLists() {
     CHECK(world.wantsState().savedLists.at(27).first[0].tail[0] == 500 && world.neighborWants(27)[0].tail[0] == 0);
 }
 
+void wantSatisfyNamesTheWholeObject() {
+    constexpr std::uint32_t kSim = 0x51515151, kMaster = 0x0A000010, kPart = 0x0A000011, kBowl = 0x0DDD0003, kBuy = 0x0DDD0004;
+    constexpr std::int16_t kCategory = 12;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({wantSatisfy(kBowl, owner::kLiteral, 2, 0, T, F)}));
+    code.add(kObjectGroup, 0x1001, bhav({wantSatisfy(kBuy, owner::kLiteral, 2, 0, T, F)}));
+    auto master = typed(kMaster), part = typed(kPart);
+    master.fields[ts2::objd::field::kMultiTileMasterId] = part.fields[ts2::objd::field::kMultiTileMasterId] = 5;
+    master.fields[ts2::objd::field::kMultiTileSubIndex] = 0xFFFF;
+    master.fields[0x2F] = kCategory;
+    code.addObjectType(kObjectGroup, master);
+    code.addObjectType(kObjectGroup, part);
+    code.setMultiTileMaster(kPart, kMaster);
+    ts2::sim::World world;
+    const std::int16_t simId = world.create(kObjectGroup, typed(kSim, ts2::sim::kPersonType)).id;
+    CHECK(world.create(kObjectGroup, part).id == 2);
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {27};
+    hood->neighbors[27].guid = kSim;
+    const auto want = [](std::uint32_t guid, ts2::content::WantArgument type, std::int32_t argument) {
+        ts2::swaf::Want w;
+        w.id = 27;
+        w.guid = guid;
+        w.type = static_cast<std::uint8_t>(type);
+        w.argument = argument;
+        return w;
+    };
+    using ts2::content::WantArgument;
+    using ts2::content::WantOperator;
+    hood->wants[27] = {want(kBowl, WantArgument::Object, kMaster), want(kBuy, WantArgument::Category, kCategory)};
+    world.setNeighborhood(hood);
+    auto defs = std::make_shared<ts2::content::WantDefinitions>();
+    defs->byGuid[kBowl] = {kBowl, "bowl", WantArgument::Object, WantOperator::None, 500, ""};
+    defs->byGuid[kBuy] = {kBuy, "buy", WantArgument::Category, WantOperator::None, 500, ""};
+    world.setWantDefinitions(defs);
+    Vm vm(code, {}, &world);
+    const auto run = [&](std::uint16_t tree) { return vm.runOnObjectNow(*world.find(simId), kObjectGroup, tree, simId, {}).outcome; };
+    CHECK(run(0x1000) == Outcome::True);
+    CHECK(run(0x1001) == Outcome::True);
+    CHECK(ts2::sim::wantHistory(world, 27).records.at(kBowl)[0].argument == static_cast<std::int32_t>(kMaster));
+}
+
 // Want Satisfy matches the stack object's Sim's current wants: by want GUID, then by argument
 // (0 in the want accepts any) and the definition's operator. Matched wants leave the list.
 void wantSatisfyMatchesCurrentWants() {
@@ -5947,6 +5989,7 @@ std::vector<Test> vmInteractionTests() {
         {"The game's quicksort keeps its order of equal scores", gameQsortKeepsTheGamesOrderOfEqualScores},
         {"check tree kinds find trees that change the line", checkTreeKindsFindTreesThatChangeTheLine},
         {"Find Best Interaction scores what check trees advertise", findBestInteractionScoresWhatCheckTreesAdvertise},
+        {"Want Satisfy names the whole object", wantSatisfyNamesTheWholeObject},
         {"Want Satisfy matches current wants", wantSatisfyMatchesCurrentWants},
         {"fulfilled wants go to the listed Sims and leave their place empty", fulfilledWantsGoToTheListedSimsAndLeaveThePlaceEmpty},
         {"want refills use the saved lists", wantRefillUsesTheSavedLists},

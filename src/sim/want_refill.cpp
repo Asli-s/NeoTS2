@@ -57,7 +57,7 @@ std::int32_t historyNow(WantHistory& history, std::int32_t clock, std::int32_t s
 
 std::int32_t categoryOf(CodeSource& code, std::uint32_t guid) {
     const ObjectType* type = guid != 0 ? code.objectType(guid) : nullptr;
-    return type != nullptr ? type->definition.field(kCategoryField) : -1;
+    return type != nullptr ? code.catalogType(*type).definition.field(kCategoryField) : -1;
 }
 
 // The node's lifetime and frequency in sim seconds. The game never reads the file's frequency,
@@ -1223,8 +1223,10 @@ void processWants(const WantContext& context, std::int16_t pick) {
 
 } // namespace
 
-void stepWants(const WantContext& context) {
-    context.world.wantsState().clock += 2;
+void stepWants(const WantContext& context, bool paused) {
+    if (!paused) {
+        context.world.wantsState().clock += 2;
+    }
     processWants(context, 0);
 }
 
