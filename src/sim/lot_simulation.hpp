@@ -300,6 +300,8 @@ public:
     // Runs object function `entry` (an OBJf entry) of object `id` there and then, to its end within the
     // usual step limit. Nothing happens when the object is gone or the function or its tree is missing.
     void runObjectFunction(std::int16_t id, std::uint16_t entry);
+    // None when the object is gone or has no such check tree.
+    std::optional<bool> checkObjectFunction(std::int16_t id, std::uint16_t entry);
     // OBJf entry 0x36, which gives a lit, broken or dirty object the new colour's material for that.
     void updateAfterRecolour(std::int16_t id);
     // Runs the tree `name` from the code of the first object with the GUID, there and then.

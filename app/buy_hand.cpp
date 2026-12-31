@@ -2,6 +2,7 @@
 
 #include "scene/lot_parts.hpp"
 #include "platform/platform.hpp"
+#include "sim/delete_rules.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -500,14 +501,17 @@ void BuyHand::unswap(LotLife& lot) {
     }
 }
 
-std::optional<std::int32_t> BuyHand::sell(LotLife& lot) {
+BuyHand::Sold BuyHand::sell(LotLife& lot) {
     if (carried_ == 0) {
-        return std::nullopt;
+        return {};
     }
     // A catalog item not bought yet is only dropped.
     if (buying_ != 0) {
         cancel(lot);
-        return std::nullopt;
+        return {};
+    }
+    if (const int code = lot.handDeleteRefusal(carried_); code != 0) {
+        return {false, 0, code, carried_};
     }
     dropPlan();
     unswap(lot);
@@ -518,7 +522,7 @@ std::optional<std::int32_t> BuyHand::sell(LotLife& lot) {
     lot.handUserDelete(carried_);
     const auto sold = lot.handSell(carried_);
     if (!sold) {
-        return std::nullopt;
+        return {};
     }
     changedLot_ = true;
     if (takingOut_ && !dropOnCancel_) {
@@ -535,7 +539,7 @@ std::optional<std::int32_t> BuyHand::sell(LotLife& lot) {
         recordHeld({Change::Kind::Sale, carried_, *from_, *to, *sold}, false);
     }
     release(lot);
-    return sold;
+    return {true, *sold};
 }
 
 // The object leaves its spot and its tiles and then its User Delete runs, as before the game
@@ -548,49 +552,143 @@ void BuyHand::deleteOffTiles(LotLife& lot, std::uint32_t object) {
     lot.handUserDelete(object);
 }
 
-std::optional<std::int32_t> BuyHand::smash(LotLife& lot, std::uint32_t object) {
-    if (carried_ != 0) {
-        return std::nullopt;
+void BuyHand::Smashing::refuse(int code, std::uint32_t object) {
+    if (code != 0 && (refusal == 0 || code < refusal)) {
+        refusal = code;
+        refusedAt = object;
     }
-    const std::uint32_t lead = lot.handLead(object);
+}
+
+// A multi-tile object loses its contents first, and only its last part's list can stop the smash.
+// A single-tile one loses them only when it can't be deleted with them, and is then tested again.
+BuyHand::Cleared BuyHand::clearForSmash(LotLife& lot, std::uint32_t lead, Smashing& smashing, int depth) {
+    constexpr int kDepthLimit = 8;  // slots inside slots, against a broken save
+    if (depth > kDepthLimit || !smashing.seen.insert(lead).second) {
+        return Cleared::Refused;
+    }
+    const auto deletable = [&] {
+        const int code = lot.deleteRefusal(lead);
+        smashing.refuse(code, lead);
+        return code == 0;
+    };
+    const auto parts = lot.partContents(lead);
+    const bool multiTile = parts.size() > 1;
+    if (!multiTile && deletable()) {
+        return Cleared::Goes;
+    }
+    bool cleared = true;
+    for (const auto& contents : parts) {
+        cleared = smashContents(lot, contents, smashing, depth + 1);
+    }
+    if (!multiTile && lot.staysWhenSmashed(lead)) {
+        return Cleared::Stays;
+    }
+    return cleared && (deletable() || lot.smashedAnyway(lead)) ? Cleared::Goes : Cleared::Refused;
+}
+
+bool BuyHand::smashContents(LotLife& lot, const std::vector<std::uint32_t>& contents, Smashing& smashing, int depth) {
+    return std::ranges::all_of(contents, [&](std::uint32_t inside) {
+        // A script of an object sold before may have deleted it.
+        if (!lot.handHas(inside)) {
+            return true;
+        }
+        const std::uint32_t lead = lot.handLead(inside);
+        const std::size_t before = smashing.changes.size();
+        const Cleared cleared = clearForSmash(lot, lead, smashing, depth);
+        if (cleared == Cleared::Goes) {
+            takeSmashed(lot, lead, smashing);
+        } else if (cleared == Cleared::Refused) {
+            // An object that can't go keeps what was in its slots, even when the smash goes on.
+            putBackSmashed(lot, smashing, before);
+        }
+        return cleared != Cleared::Refused;
+    });
+}
+
+// As in the game, User Pickup runs, the object leaves its tiles, then User Delete runs, so a connecting
+// column's neighbours find it gone.
+void BuyHand::takeSmashed(LotLife& lot, std::uint32_t lead, Smashing& smashing) {
     const auto at = lot.handSpotOf(lead);
-    const auto shaft = at && shaft_ ? shaft_(lead, false) : std::nullopt;
-    // The game's sledgehammer takes the object into its hand and deletes it from there: User
-    // Pickup runs, the object leaves its tiles, then User Delete runs. A connecting column's
-    // neighbours find it gone and let it go.
-    if (at) {
-        lot.handUserPickup(lead);
-        lot.handComeAndSee(lead, *at, true);
-        deleteOffTiles(lot, lead);
+    if (!at) {
+        return;
     }
-    const auto sold = at ? lot.handSell(lead) : std::nullopt;
-    if (sold) {
-        const std::size_t before = undo_.size();
-        if (shaft) {
-            recordWalls(*shaft, 0);
-        }
-        record({Change::Kind::Sale, lead, *at, *at, *sold});
-        groupSince(before);
-    } else if (at) {
-        lot.handMove(lead, *at);
-        lot.handUserPlacement(lead);
-        if (shaft && walls_) {
-            walls_(*shaft, false);
-        }
+    if (const auto shaft = shaft_ ? shaft_(lead, false) : std::nullopt) {
+        Change walls;
+        walls.kind = Change::Kind::Walls;
+        walls.object = *shaft;
+        smashing.changes.push_back(std::move(walls));
     }
-    return sold;
+    lot.handUserPickup(lead);
+    deleteOffTiles(lot, lead);
+    if (const auto sold = lot.handSell(lead)) {
+        smashing.changes.push_back({Change::Kind::Sale, lead, *at, *at, *sold});
+        smashing.money += *sold;
+    }
+}
+
+void BuyHand::putBackSmashed(LotLife& lot, Smashing& smashing, std::size_t count) {
+    while (smashing.changes.size() > count) {
+        const Change change = std::move(smashing.changes.back());
+        smashing.changes.pop_back();
+        smashing.money -= change.money;
+        (void)undoChange(lot, change);
+    }
+}
+
+void BuyHand::recordSmash(const Smashing& smashing) {
+    const std::size_t before = undo_.size();
+    for (const Change& change : smashing.changes) {
+        record(change);
+    }
+    groupSince(before);
+}
+
+BuyHand::Sold BuyHand::smash(LotLife& lot, std::span<const std::uint32_t> objects) {
+    if (carried_ != 0) {
+        return {};
+    }
+    Smashing smashing;
+    std::vector<std::uint32_t> going;
+    const bool cleared = std::ranges::all_of(objects, [&](std::uint32_t object) {
+        const std::uint32_t lead = lot.handLead(object);
+        if (!lot.moveObjects() && lot.simInSlots(lead)) {
+            smashing.refuse(ts2::sim::kCantDelete, lead);
+            return false;
+        }
+        const Cleared result = clearForSmash(lot, lead, smashing, 0);
+        if (result == Cleared::Goes) {
+            going.push_back(lead);
+        }
+        return result != Cleared::Refused;
+    });
+    if (!cleared) {
+        putBackSmashed(lot, smashing, 0);
+        return {false, 0, smashing.refusal, smashing.refusedAt};
+    }
+    for (const std::uint32_t lead : going) {
+        if (const auto at = lot.handSpotOf(lead)) {
+            lot.handComeAndSee(lead, *at, true);
+        }
+        takeSmashed(lot, lead, smashing);
+    }
+    recordSmash(smashing);
+    return {!smashing.changes.empty(), smashing.money};
 }
 
 std::optional<std::int32_t> BuyHand::smashAll(LotLife& lot, std::span<const std::uint32_t> objects) {
-    const std::size_t before = undo_.size();
-    std::optional<std::int32_t> sold;
+    if (carried_ != 0) {
+        return std::nullopt;
+    }
+    Smashing smashing;
     for (const std::uint32_t object : objects) {
-        if (const auto one = smash(lot, object)) {
-            sold = sold.value_or(0) + *one;
+        const std::uint32_t lead = lot.handLead(object);
+        if (const auto at = lot.handSpotOf(lead)) {
+            lot.handComeAndSee(lead, *at, true);
+            takeSmashed(lot, lead, smashing);
         }
     }
-    groupSince(before);
-    return sold;
+    recordSmash(smashing);
+    return smashing.changes.empty() ? std::nullopt : std::optional(smashing.money);
 }
 
 void BuyHand::plant(LotLife& lot, std::uint32_t guid, std::span<const LotLife::HandSpot> spots) {

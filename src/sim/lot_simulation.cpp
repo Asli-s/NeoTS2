@@ -2794,6 +2794,18 @@ void LotSimulation::runObjectFunction(std::int16_t id, std::uint16_t entry) {
     note(vm_.runOnce(*me, type->group, (*functions)[entry].action), id);
 }
 
+std::optional<bool> LotSimulation::checkObjectFunction(std::int16_t id, std::uint16_t entry) {
+    SimObject* me = world_.find(id);
+    const ObjectType* type = me != nullptr ? code_.objectType(me->definition.guid()) : nullptr;
+    const auto* functions = type != nullptr ? code_.objectFunctions(*type) : nullptr;
+    if (functions == nullptr || entry >= functions->size() || (*functions)[entry].check == 0 || !vm_.hasTree(type->group, (*functions)[entry].check)) {
+        return std::nullopt;
+    }
+    const RunResult r = vm_.runEvent(*me, type->group, (*functions)[entry].check, 0, {});
+    note(r, id);
+    return r.outcome == Outcome::True;
+}
+
 void LotSimulation::updateAfterRecolour(std::int16_t id) {
     constexpr std::size_t kUpdatedByDesignMode = 0x36;
     SimObject* me = world_.find(id);

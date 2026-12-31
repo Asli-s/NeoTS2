@@ -514,7 +514,17 @@ public:
     // What the sledgehammer takes with `object`: every elevator above and below an elevator, else just
     // the object.
     std::vector<std::uint32_t> smashedWith(std::uint32_t object);
-    bool handDeletable(std::uint32_t object);
+    // A placement error code, 0 when it can be deleted. This may run a check tree of the object.
+    int deleteRefusal(std::uint32_t object);
+    // The hand also needs bit 0x02 of data 0x6A set or bit 0x40 of data 0x2B clear, even with moveObjects.
+    int handDeleteRefusal(std::uint32_t object);
+    // Fireplace pieces, and unused objects of category (data 0x3B) 0x70 or 0x71, go even when they can't be
+    // deleted.
+    bool smashedAnyway(std::uint32_t object);
+    // Category 0x7B loses only what is in its slots when it can't be deleted.
+    bool staysWhenSmashed(std::uint32_t object);
+    // One list for each part.
+    std::vector<std::vector<std::uint32_t>> partContents(std::uint32_t object);
     // Moves `object` to `spot`, with what sits in its slots.
     void handMove(std::uint32_t object, const HandSpot& spot);
     // Raises (`way` 1) or lowers (-1) an object with data 0x52 bit 0x200 by a tenth of a tile. 0 puts it back.
@@ -577,8 +587,7 @@ public:
     std::optional<std::uint32_t> otherVersion(std::uint32_t guid);
     // Whether catalog item `guid` is a door or a window (object type 8 or 9).
     bool isDoorOrWindow(std::uint32_t guid);
-    // Sells `object` from the hand: the household gets what it sells for and the object leaves the
-    // lot. Returns what it sold for, none when the game wouldn't let it be deleted.
+    // What it sold for, none when it isn't on the lot. Doesn't ask whether it may be deleted.
     std::optional<std::int32_t> handSell(std::uint32_t object);
     // Puts `object` aside as a sale does, so Buy mode's undo can bring it back, and adds
     // `fundsChange` to the funds (nothing in free build). False when it isn't on the lot.
@@ -766,6 +775,9 @@ public:
     bool handRepeats(std::uint32_t object, std::uint32_t guid, bool always);
     // Whether `object` or another of its parts is a fireplace's mantle or hearth by its own code.
     bool handIsFireplace(std::uint32_t object);
+    // 1 mantle, 2 chimney, 3 cap, 4 hearth, 5 hearth pipe, 6 pipe cap, by the object's own code.
+    std::int16_t fireplacePiece(ts2::sim::SimObject& part);
+    bool dormKeeps(const ts2::sim::SimObject& object);
     // Takes a purchase's `cost` from the funds, or nothing in free build.
     void handPay(std::int32_t cost) { changeFunds(-std::int64_t{cost}); }
     // Whether a family lives on the lot: a family has it as its home lot.
@@ -1192,6 +1204,8 @@ public:
     bool registerBreed(std::int16_t pet, const std::string& name, const std::string& creator);
     // Whether this human was made in play and has no character file until the save.
     bool isMadeHuman(std::int16_t neighbor) const;
+    // What the neighbor brings into a household's wardrobe, see World::setNeighborOutfits.
+    std::vector<ts2::scenegraph::Link> neighborOutfits(std::int16_t neighbor);
     // Whether this Sim's look is in the game's object files, as the genie's and the Grim Reaper's.
     bool looksFromObject(const ts2::sim::SimObject& sim) const;
     // A copy of neighbor `neighbor` in its everyday outfit, built from its character file at `place`

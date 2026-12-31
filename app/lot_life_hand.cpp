@@ -7,6 +7,7 @@
 #include "scene/lot_parts.hpp"
 #include "scene/lot_scene.hpp"
 #include "sim/come_and_see.hpp"
+#include "sim/delete_rules.hpp"
 #include "sim/elevator_shaft.hpp"
 #include "sim/recolour_rows.hpp"
 #include "sim/selection.hpp"
@@ -23,29 +24,10 @@ namespace app {
 
 namespace {
 
+using ts2::sim::slotContents;
+
 constexpr std::size_t kDirectionField = 1, kContainerField = 2, kSlotField = 3;
-
-// Whether `o` is in use: its use count (object data 0x3E) is above 0, or bit 0x20 of its data 8 is set.
-bool inUse(const ts2::sim::SimObject& o) {
-    constexpr std::size_t kFlagsField = 8, kUseCountField = 0x3E;
-    constexpr std::int16_t kInUseFlag = 0x20;
-    return o.data[kUseCountField] > 0 || (o.data[kFlagsField] & kInUseFlag) != 0;
-}
-
-// What sits in `container`'s slots, and in theirs.
-void slotContents(ts2::sim::World& world, const ts2::sim::SimObject& container, std::vector<std::int16_t>& out, int depth = 0) {
-    constexpr int kDepthLimit = 8;  // slots inside slots, and a broken save can make a loop
-    if (depth >= kDepthLimit) {
-        return;
-    }
-    for (const std::int16_t id : container.slots) {
-        const auto* inside = id > 0 ? world.find(id) : nullptr;
-        if (inside != nullptr && inside->data[kContainerField] == container.id) {
-            out.push_back(id);
-            slotContents(world, *inside, out, depth + 1);
-        }
-    }
-}
+constexpr std::uint16_t kUserDelete = 50;  // OBJf entry
 
 // The model `o`'s object definition picks from its model names (STR# 0x85) by its fields 0x48 and
 // 0x49. Empty for none.
@@ -72,16 +54,12 @@ LotLife::HandSpot standsAt(const ts2::sim::SimObject& object) {
 
 } // namespace
 
-// The game lets the hand lift an object only while bit 0x02 of its data 0x2B is set, then while no
-// part of it is in use, no Sim sits in its slots (unless bit 0x80 of its data 0x2B is set) and
-// nothing in its slots is in use, and last while bit 0x20 of its data 0x2B is clear. The moveObjects
-// cheat skips all but the last rule and lets the hand take Sims, which keep their interaction and pose.
-// Dorms, hotels, apartments and apartment buildings keep some objects in place (see BuildLimits). The
-// apartment rules come after the others, have no message and hold with the cheat on too, but not for Sims.
+// The moveObjects cheat skips the move test and lets the hand take Sims. The apartment rules have no message
+// and hold with the cheat on too, but not for Sims.
 std::optional<LotLife::HandRefusal> LotLife::handRefusal(std::uint32_t object) {
     constexpr std::size_t kMoveFlagsField = 0x2B;
-    constexpr std::int16_t kMovable = 0x02, kNotMovable = 0x20, kSimsInSlotsAllowed = 0x80;
-    constexpr int kCantMove = 0x26, kInUse = 0x27, kSimInSlots = 0x39, kSlotsInUse = 0x3A;
+    constexpr std::int16_t kNotMovable = 0x20;
+    constexpr int kCantMove = 0x26;
     const std::uint32_t lead = handLead(object);
     const auto* o = lotObject(lead);
     if (o == nullptr || o->removed || (o->isPerson() && !moveObjects_) || o->x == ts2::sim::kOffLot) {
@@ -98,57 +76,26 @@ std::optional<LotLife::HandRefusal> LotLife::handRefusal(std::uint32_t object) {
     if (o->definition.isMultiTileMaster()) {
         return HandRefusal{};
     }
-    // Object data 0x71 is set on small things such as homework and the newspaper.
-    constexpr std::size_t kLiftedAnywhere = 0x71;
-    const auto lastRules = [&]() -> std::optional<HandRefusal> {
-        if ((o->data[kMoveFlagsField] & kNotMovable) != 0) {
-            return HandRefusal{kCantMove, lead};
+    if (!moveObjects_) {
+        if (const int code = ts2::sim::moveRefusal(sim_->world(), *o, handGroup(lead), dormKeeps(*o)); code != 0) {
+            return HandRefusal{code, lead};
         }
-        if (limits_.apartments() && !o->isPerson() &&
-            (partOfBuilding(lead) || handIsFireplace(lead) || (o->data[kLiftedAnywhere] == 0 && !inOwnRooms(standsAt(*o))))) {
-            return HandRefusal{};
-        }
-        return std::nullopt;
-    };
-    const std::int16_t move = o->data[kMoveFlagsField];
-    if (moveObjects_) {
-        return lastRules();
     }
-    if ((move & kMovable) == 0) {
+    if ((o->data[kMoveFlagsField] & kNotMovable) != 0) {
         return HandRefusal{kCantMove, lead};
     }
-    auto& world = sim_->world();
-    const auto group = handGroup(o->id);
-    for (const std::int16_t id : group) {
-        const auto* part = world.find(id);
-        if (part != nullptr && inUse(*part)) {
-            return HandRefusal{kInUse, lead};
-        }
+    // Object data 0x71 is set on small things such as homework and the newspaper.
+    constexpr std::size_t kLiftedAnywhere = 0x71;
+    if (limits_.apartments() && !o->isPerson() &&
+        (partOfBuilding(lead) || handIsFireplace(lead) || (o->data[kLiftedAnywhere] == 0 && !inOwnRooms(standsAt(*o))))) {
+        return HandRefusal{};
     }
-    // Sims anywhere in the slots, slots inside slots too, but only what sits directly in a slot for
-    // the in-use test. Both point at the object the hand would hold.
-    if ((move & kSimsInSlotsAllowed) == 0 && simInSlots(object)) {
-        return HandRefusal{kSimInSlots, lead};
-    }
-    for (const std::int16_t id : group) {
-        const auto* part = world.find(id);
-        if (part == nullptr) {
-            continue;
-        }
-        for (const std::int16_t c : part->slots) {
-            const auto* inside = c > 0 ? world.find(c) : nullptr;
-            if (inside != nullptr && inside->data[kContainerField] == part->id && inUse(*inside)) {
-                return HandRefusal{kSlotsInUse, lead};
-            }
-        }
-    }
-    if (const auto* type = sim_->code().objectType(o->definition.guid())) {
-        const auto* master = sim_->code().multiTileMaster(*type);
-        if (limits_.dormKeeps(*o, master != nullptr ? *master : *type)) {
-            return HandRefusal{kCantMove, lead};
-        }
-    }
-    return lastRules();
+    return std::nullopt;
+}
+
+bool LotLife::dormKeeps(const ts2::sim::SimObject& object) {
+    const auto* type = sim_->code().objectType(object.definition.guid());
+    return type != nullptr && limits_.dormKeeps(object, sim_->code().catalogType(*type));
 }
 
 bool LotLife::partOfBuilding(std::uint32_t object) {
@@ -165,24 +112,7 @@ bool LotLife::limitsRefuse(std::uint32_t object, const HandSpot& spot) {
     return o != nullptr && !o->isPerson() && (partOfBuilding(object) || !inOwnRooms(spot));
 }
 
-bool LotLife::simInSlots(std::uint32_t object) {
-    auto& world = sim_->world();
-    for (const std::int16_t id : handGroup(handLead(object))) {
-        const auto* part = world.find(id);
-        if (part == nullptr) {
-            continue;
-        }
-        std::vector<std::int16_t> contents;
-        slotContents(world, *part, contents);
-        for (const std::int16_t c : contents) {
-            const auto* inside = world.find(c);
-            if (inside != nullptr && inside->isPerson()) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
+bool LotLife::simInSlots(std::uint32_t object) { return ts2::sim::simInSlots(sim_->world(), handGroup(handLead(object))); }
 
 std::uint32_t LotLife::handLead(std::uint32_t object) {
     const auto* o = lotObject(object);
@@ -395,7 +325,9 @@ void LotLife::handMove(std::uint32_t object, const HandSpot& spot) {
     const auto left = sim_->leavingSpot(handGroup(object));
     const auto settleLeft = [&] { sim_->cameToSpot({}, left); };
     if (spot.container > 0) {
-        if (auto* container = world.find(spot.container)) {
+        // A broken save can name a slot the container doesn't have.
+        auto* container = world.find(spot.container);
+        if (container != nullptr && spot.slot >= 0 && static_cast<std::size_t>(spot.slot) < container->slots.size()) {
             ts2::sim::putInSlot(world, sim_->code(), *o, *container, spot.slot);
         }
         settleLeft();
@@ -594,7 +526,6 @@ void LotLife::handUserPickup(std::uint32_t object) {
 }
 
 void LotLife::handUserDelete(std::uint32_t object) {
-    constexpr std::uint16_t kUserDelete = 50;  // OBJf entry
     for (const std::int16_t piece : handGroup(handLead(object))) {
         sim_->runObjectFunction(piece, kUserDelete);
     }
@@ -611,27 +542,15 @@ void LotLife::handComeAndSee(std::uint32_t object, const HandSpot& spot, bool so
     }
 }
 
-// An object sells for its value: object data 0x29, or data 0x69 while bit 0x01 of data 0x6A is set,
-// or nothing while bit 0x02 is. A broken object (data 0x0F) sells for half. Rewards (OBJD field 0x28
-// bit 0x400 aspiration or 0x800 career) sell for nothing. A multi-tile object sells for its lead's value,
-// halved when any of its parts is broken.
+// Rewards (OBJD field 0x28 bit 0x400 aspiration or 0x800 career) sell for nothing.
 std::optional<LotLife::HandSale> LotLife::handSale(std::uint32_t object) {
-    constexpr std::size_t kValueField = 0x29, kOtherValueField = 0x69, kValueFlagsField = 0x6A, kRepairField = 0x0F;
     constexpr std::size_t kFunctionSortField = 0x28;
     constexpr std::uint16_t kRewardBits = 0x0C00;
     const auto* o = lotObject(object);
     if (o == nullptr) {
         return std::nullopt;
     }
-    const auto flags = static_cast<std::uint16_t>(o->data[kValueFlagsField]);
-    std::int32_t value = (flags & 0x02) != 0 ? 0 : (flags & 0x01) != 0 ? o->data[kOtherValueField] : o->data[kValueField];
-    const auto group = handGroup(object);
-    if (std::any_of(group.begin(), group.end(), [&](std::int16_t id) {
-            const auto* part = sim_->world().find(id);
-            return part != nullptr && part->data[kRepairField] != 0;
-        })) {
-        value /= 2;
-    }
+    std::int32_t value = saleValue(object).value_or(0);
     if ((o->definition.field(kFunctionSortField) & kRewardBits) != 0) {
         value = 0;
     }
@@ -641,25 +560,77 @@ std::optional<LotLife::HandSale> LotLife::handSale(std::uint32_t object) {
     return HandSale{(master != nullptr ? master->definition : o->definition).guid(), value};
 }
 
-// An object can be deleted while bit 0x02 of its data 0x6A is set, or while bit 0x40 of its data
-// 0x2B is clear. Not done yet: the object function the game asks first when an object has one.
-bool LotLife::handDeletable(std::uint32_t object) {
+int LotLife::deleteRefusal(std::uint32_t object) {
+    const std::uint32_t lead = handLead(object);
+    const auto* o = lotObject(lead);
+    if (o == nullptr) {
+        return ts2::sim::kCantDelete;
+    }
+    if (moveObjects_) {
+        return 0;
+    }
+    return ts2::sim::deleteRefusal(sim_->world(), *o, handGroup(lead), dormKeeps(*o),
+                                   [this, id = o->id] { return sim_->checkObjectFunction(id, kUserDelete); });
+}
+
+int LotLife::handDeleteRefusal(std::uint32_t object) {
     constexpr std::size_t kValueFlagsField = 0x6A, kKeepField = 0x2B;
+    const int refusal = deleteRefusal(object);
+    const auto* o = lotObject(handLead(object));
+    const bool kept = o == nullptr || ((o->data[kValueFlagsField] & 0x02) == 0 && (o->data[kKeepField] & 0x40) != 0);
+    return kept ? ts2::sim::kCantDelete : refusal;
+}
+
+bool LotLife::smashedAnyway(std::uint32_t object) {
+    constexpr std::size_t kCategoryField = 0x3B;
+    constexpr std::int16_t kSmashedUnused = 0x70, kAlsoSmashedUnused = 0x71, kFirstPiece = 1, kLastPiece = 7;
+    const std::uint32_t lead = handLead(object);
+    auto* o = lotObject(lead);
+    if (o == nullptr) {
+        return false;
+    }
+    const std::int16_t category = o->data[kCategoryField];
+    if (const std::int16_t piece = fireplacePiece(*o); piece >= kFirstPiece && piece <= kLastPiece) {
+        return true;
+    }
+    return (category == kSmashedUnused || category == kAlsoSmashedUnused) && std::ranges::none_of(handGroup(lead), [&](std::int16_t id) {
+               const auto* part = sim_->world().find(id);
+               return part != nullptr && ts2::sim::isInUse(*part);
+           });
+}
+
+bool LotLife::staysWhenSmashed(std::uint32_t object) {
+    constexpr std::size_t kCategoryField = 0x3B;
+    constexpr std::int16_t kStays = 0x7B;
     const auto* o = lotObject(object);
-    return o != nullptr && ((o->data[kValueFlagsField] & 0x02) != 0 || (o->data[kKeepField] & 0x40) == 0);
+    return o != nullptr && o->data[kCategoryField] == kStays;
+}
+
+std::vector<std::vector<std::uint32_t>> LotLife::partContents(std::uint32_t object) {
+    std::vector<std::vector<std::uint32_t>> out;
+    for (const std::int16_t id : handGroup(object)) {
+        const auto* part = sim_->world().find(id);
+        if (part == nullptr) {
+            continue;
+        }
+        auto& contents = out.emplace_back();
+        for (const std::int16_t inside : ts2::sim::directContents(sim_->world(), *part)) {
+            contents.push_back(static_cast<std::uint32_t>(inside));
+        }
+    }
+    return out;
 }
 
 std::optional<std::int32_t> LotLife::handSell(std::uint32_t object) {
     const auto sale = handSale(object);
-    if (!sale || !handDeletable(object)) {
+    if (!sale) {
         return std::nullopt;
     }
     handKeep(object, sale->value);
     return sale->value;
 }
 
-// A sold object goes with its other parts and what sits in its slots, as the game's delete takes
-// them. Only the object's own value is paid for.
+// What sits in the object's slots goes too, but only the object's own value is paid for.
 bool LotLife::handKeep(std::uint32_t object, std::int32_t fundsChange) {
     auto& world = sim_->world();
     auto* o = lotObject(object);
@@ -1600,7 +1571,7 @@ bool LotLife::handEmptyAndFree(std::uint32_t object) {
     if (o != nullptr) {
         slotContents(sim_->world(), *o, inside);
     }
-    return o != nullptr && inside.empty() && !inUse(*o);
+    return o != nullptr && inside.empty() && !ts2::sim::isInUse(*o);
 }
 
 void LotLife::handDrop(std::uint32_t object) {
@@ -1752,29 +1723,26 @@ bool LotLife::inventoryPutIn(std::int16_t sim, std::uint32_t object) {
 // The game moves and copies a fireplace with a tool of its own, picked when the object's
 // "CT - Get Link Data" returns true with Temp 2, the piece's type, at 1 or 4 (a mantle or a hearth).
 bool LotLife::handIsFireplace(std::uint32_t object) {
+    constexpr std::int16_t kMantle = 1, kHearth = 4;
+    return std::ranges::any_of(handGroup(object), [&](std::int16_t id) {
+        auto* part = sim_->world().find(id);
+        const std::int16_t piece = part != nullptr ? fireplacePiece(*part) : std::int16_t{0};
+        return piece == kMantle || piece == kHearth;
+    });
+}
+
+std::int16_t LotLife::fireplacePiece(ts2::sim::SimObject& part) {
     constexpr const char* kLinkData = "CT - Get Link Data";
     constexpr std::size_t kPieceTemp = 2;
-    constexpr std::int16_t kMantle = 1, kHearth = 4;
     auto& code = sim_->code();
-    for (const std::int16_t id : handGroup(object)) {
-        auto* part = sim_->world().find(id);
-        if (part == nullptr || part->removed) {
-            continue;
-        }
-        for (const std::uint32_t group : {part->group, code.semiGlobalGroup(part->group), ts2::sim::kGlobalGroup}) {
-            const auto tree = group != 0 ? code.behaviorByName(group, kLinkData) : std::nullopt;
-            if (!tree) {
-                continue;
-            }
-            const auto r = sim_->vm().runOnObjectNow(*part, part->group, *tree, 0, {});
-            const std::int16_t piece = part->thread.temps[kPieceTemp];
-            if (r.outcome == ts2::sim::Outcome::True && (piece == kMantle || piece == kHearth)) {
-                return true;
-            }
-            break;
+    for (const std::uint32_t group : {part.group, code.semiGlobalGroup(part.group), ts2::sim::kGlobalGroup}) {
+        const auto tree = group != 0 ? code.behaviorByName(group, kLinkData) : std::nullopt;
+        if (tree) {
+            const auto r = sim_->vm().runOnObjectNow(part, part.group, *tree, 0, {});
+            return r.outcome == ts2::sim::Outcome::True ? part.thread.temps[kPieceTemp] : std::int16_t{0};
         }
     }
-    return false;
+    return 0;
 }
 
 // An item with OBJD field 0x60 set gives another copy, and so does any item when `always` is set.

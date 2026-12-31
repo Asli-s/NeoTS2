@@ -223,18 +223,21 @@ void Game::playKeySound(app::LotUi::Action action, bool wasPaused) {
     }
 }
 
-// The money text starts at the mouse as the sale is booked. Selling for nothing shows no text and
-// makes no sound.
+// Selling for nothing shows no text and makes no sound.
 void Game::sellHeld() {
     if (!lotLife_) {
         return;
     }
-    if (const auto sold = buyHand_.sell(*lotLife_); sold && *sold != 0) {
+    const auto sold = buyHand_.sell(*lotLife_);
+    if (sold.refusal != 0) {
+        refusedHand({app::BuyHand::Paid::What::Refused, 0, sold.refusal, sold.refusedAt});
+    }
+    if (sold.done && sold.money != 0) {
         recutPending_ = true;
         if (audio_) {
             (void)audio_->playUi("ui_object_sell");
         }
-        moneyText_.show(screen_, -*sold, lotMouseUi_[0], lotMouseUi_[1]);
+        moneyText_.show(screen_, -sold.money, lotMouseUi_[0], lotMouseUi_[1]);
     }
     if (!buyHand_.carrying()) {
         cursors_.show(app::Cursors::kArrow);
@@ -525,25 +528,17 @@ bool Game::eyedropStaircase(std::uint32_t object) {
 
 void Game::smashObject(std::uint32_t object) {
     // All the elevators of a shaft go together, or none of them when one can't.
-    const auto objects = lotLife_->smashedWith(object);
-    for (const std::uint32_t o : objects) {
-        // A Sim in its slots keeps an object from being smashed, unless moveObjects is on.
-        if (!lotLife_->moveObjects() && lotLife_->simInSlots(o)) {
-            constexpr int kCantDelete = 0x24;  // placement error code
-            refusedHand({app::BuyHand::Paid::What::Refused, 0, kCantDelete, lotLife_->handLead(o)});
-            return;
-        }
-        if (objects.size() > 1 && !lotLife_->handDeletable(o)) {
-            return;
-        }
+    const auto sold = buyHand_.smash(*lotLife_, lotLife_->smashedWith(object));
+    if (sold.refusal != 0) {
+        refusedHand({app::BuyHand::Paid::What::Refused, 0, sold.refusal, sold.refusedAt});
     }
-    if (const auto sold = buyHand_.smashAll(*lotLife_, objects)) {
+    if (sold.done) {
         // A door or window smashed leaves no hole in its wall.
         recutPending_ = true;
         if (audio_) {
             (void)audio_->playUi("ui_object_sell");
         }
-        moneyText_.show(screen_, -*sold, lotMouseUi_[0], lotMouseUi_[1]);
+        moneyText_.show(screen_, -sold.money, lotMouseUi_[0], lotMouseUi_[1]);
     }
 }
 

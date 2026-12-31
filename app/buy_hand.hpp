@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -93,14 +94,19 @@ public:
     void recolour(LotLife& lot, std::vector<ts2::content::RecolourChoice> colours);
     // Puts the held object back where it was lifted from, or drops a catalog item not bought.
     void cancel(LotLife& lot);
+    // `refusal` is a placement error code, 0 without a message.
+    struct Sold {
+        bool done = false;
+        std::int32_t money = 0;
+        int refusal = 0;
+        std::uint32_t refusedAt = 0;
+    };
     // Delete, or a click on the held object's panel: sells the held object where the game allows it.
-    // Returns what it sold for, none when it wasn't sold.
-    std::optional<std::int32_t> sell(LotLife& lot);
-    // The sledgehammer on `object`: sells all of it with undo, as the hand does. Returns what it sold
-    // for, none when it wasn't sold. What else stops a smash in the game is not known yet.
-    std::optional<std::int32_t> smash(LotLife& lot, std::uint32_t object);
-    // The sledgehammer on each of `objects`, undone together. Returns what they sold for, none when
-    // nothing was sold.
+    // A refused object stays in the hand.
+    Sold sell(LotLife& lot);
+    // All of `objects` go, with what sits in their slots, or none does. One undo brings everything back.
+    Sold smash(LotLife& lot, std::span<const std::uint32_t> objects);
+    // Doesn't ask whether they may be deleted. None when nothing was sold.
     std::optional<std::int32_t> smashAll(LotLife& lot, std::span<const std::uint32_t> objects);
     // Buys a one-tile `guid` for each spot that still fits it, undone together.
     void plant(LotLife& lot, std::uint32_t guid, std::span<const LotLife::HandSpot> spots);
@@ -212,6 +218,22 @@ private:
         std::uint32_t career = 0;    // a career reward purchase's GUID
         std::vector<Change> changes;  // a group's, in the order they were made
     };
+    struct Smashing {
+        std::vector<Change> changes;
+        std::int32_t money = 0;
+        int refusal = 0;
+        std::uint32_t refusedAt = 0;
+        std::set<std::uint32_t> seen;  // a broken save can nest slots in a loop
+        // The game shows the lowest of several codes.
+        void refuse(int code, std::uint32_t object);
+    };
+    enum class Cleared { Goes, Stays, Refused };
+    Cleared clearForSmash(LotLife& lot, std::uint32_t lead, Smashing& smashing, int depth);
+    bool smashContents(LotLife& lot, const std::vector<std::uint32_t>& contents, Smashing& smashing, int depth);
+    void takeSmashed(LotLife& lot, std::uint32_t lead, Smashing& smashing);
+    // Undoes all but the first `count` changes.
+    void putBackSmashed(LotLife& lot, Smashing& smashing, std::size_t count);
+    void recordSmash(const Smashing& smashing);
     void setBad(LotLife& lot, std::optional<ts2::sim::LotSimulation::PlaceRefusal> refusal);
     // Takes `object` off its tiles and runs its User Delete, as the game does before deleting it.
     static void deleteOffTiles(LotLife& lot, std::uint32_t object);

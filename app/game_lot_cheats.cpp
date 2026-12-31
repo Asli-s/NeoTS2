@@ -78,12 +78,13 @@ void Game::smashAllOfType(std::uint32_t objectType) {
     std::vector<std::uint32_t> objects;
     lotLife_->simulation().world().nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const ts2::sim::SimObject& o) {
         const auto lead = lotLife_->handLead(static_cast<std::uint32_t>(o.id));
-        if (!o.removed && o.tile && o.definition.field(ts2::objd::field::kType) == objectType && std::ranges::find(objects, lead) == objects.end() &&
-            lotLife_->handDeletable(lead) && !lotLife_->simInSlots(lead)) {
+        if (!o.removed && o.tile && o.definition.field(ts2::objd::field::kType) == objectType && std::ranges::find(objects, lead) == objects.end()) {
             objects.push_back(lead);
         }
         return false;
     });
+    // This can run the objects' check trees, so not while walking the world's objects.
+    std::erase_if(objects, [&](std::uint32_t lead) { return lotLife_->simInSlots(lead) || lotLife_->deleteRefusal(lead) != 0; });
     if (const auto sold = buyHand_.smashAll(*lotLife_, objects)) {
         recutPending_ = true;
         if (audio_) {

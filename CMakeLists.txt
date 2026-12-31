@@ -534,6 +534,7 @@ add_library(ts2sim
     src/sim/route_destinations.cpp
     src/sim/vm_along_route.cpp
     src/sim/come_and_see.cpp
+    src/sim/delete_rules.cpp
     src/sim/route_goals.cpp
     src/sim/route_search.cpp
     src/sim/path_passes.cpp

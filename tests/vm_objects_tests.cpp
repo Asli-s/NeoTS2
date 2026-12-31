@@ -11,6 +11,7 @@
 #include "formats/scenegraph.hpp"
 #include "sim/cheats.hpp"
 #include "sim/create_sim.hpp"
+#include "sim/delete_rules.hpp"
 #include "sim/lot_changes.hpp"
 #include "sim/lot_clearing.hpp"
 #include "sim/lot_residents.hpp"
@@ -85,6 +86,90 @@ void aSimObjectKeepsWhatOnlySimsUseOnTheHeap() {
     ts2::sim::Boxed<int> one = 4;
     one = 9;
     CHECK(*one == 9 && one.value_or(3) == 9 && one != std::nullopt);
+}
+
+constexpr std::size_t kDeleteContainerField = 2, kDeleteFlagsField = 0x2B, kDeleteUseCountField = 0x3E;
+constexpr std::size_t kDeleteCategoryField = 0x3B, kDeleteValueFlagsField = 0x6A;
+
+ts2::sim::SimObject& movableObject(ts2::sim::World& world, std::uint32_t guid, std::uint16_t type = 4) {
+    auto& object = world.create(kObjectGroup, typed(guid, type), 2);
+    object.data[kDeleteFlagsField] = 0x02 | 0x08;
+    return object;
+}
+
+void putInside(ts2::sim::SimObject& container, ts2::sim::SimObject& object) {
+    container.slots[1] = object.id;
+    object.data[kDeleteContainerField] = container.id;
+}
+
+std::optional<bool> noCheckTree() { return std::nullopt; }
+
+void protectedObjectsCantBeDeleted() {
+    ts2::sim::World world;
+    auto& bills = movableObject(world, 0x51515152);
+    const std::array parts{bills.id};
+    CHECK(ts2::sim::deleteRefusal(world, bills, parts, false, noCheckTree) == 0);
+    CHECK(ts2::sim::moveRefusal(world, bills, parts, true) == 0x26 && ts2::sim::deleteRefusal(world, bills, parts, true, noCheckTree) == 0x26);
+    bills.data[kDeleteFlagsField] = 0x02;
+    CHECK(ts2::sim::moveRefusal(world, bills, parts, false) == 0);
+    CHECK(ts2::sim::deleteRefusal(world, bills, parts, false, noCheckTree) == 0x24);
+    bills.data[kDeleteValueFlagsField] = 0x02;
+    CHECK(ts2::sim::deleteRefusal(world, bills, parts, false, noCheckTree) == 0);
+    bills.data[kDeleteFlagsField] = 0;
+    CHECK(ts2::sim::deleteRefusal(world, bills, parts, false, noCheckTree) == 0x26);
+    bills.data[kDeleteCategoryField] = 0xA7;
+    CHECK(ts2::sim::deleteRefusal(world, bills, parts, false, noCheckTree) == 0);
+}
+
+void anObjectsCheckTreeDecidesWhetherItIsDeleted() {
+    ts2::sim::World world;
+    auto& fridge = movableObject(world, 0x51515152);
+    putInside(fridge, movableObject(world, 0x51515153));
+    fridge.data[kDeleteFlagsField] = 0x02;
+    const std::array parts{fridge.id};
+    CHECK(ts2::sim::deleteRefusal(world, fridge, parts, false, [] { return std::optional(true); }) == 0);
+    CHECK(ts2::sim::deleteRefusal(world, fridge, parts, false, [] { return std::optional(false); }) == 0x24);
+    fridge.data[kDeleteUseCountField] = 1;
+    CHECK(ts2::sim::deleteRefusal(world, fridge, parts, false, [] { return std::optional(true); }) == 0x27);
+    CHECK(ts2::sim::deleteRefusal(world, fridge, parts, false, [] { return std::optional(false); }) == 0x24);
+}
+
+void objectsWithContentsCantBeDeleted() {
+    ts2::sim::World world;
+    auto& table = movableObject(world, 0x51515152);
+    auto& otherPart = movableObject(world, 0x51515153);
+    auto& lamp = movableObject(world, 0x51515154);
+    putInside(otherPart, lamp);
+    const std::array parts{table.id, otherPart.id};
+    otherPart.slots[0] = lamp.id;
+    CHECK(ts2::sim::directContents(world, otherPart).size() == 1);
+    CHECK(ts2::sim::moveRefusal(world, table, parts, false) == 0);
+    CHECK(ts2::sim::deleteRefusal(world, table, parts, false, noCheckTree) == 0x38);
+    table.data[kDeleteCategoryField] = 0x25;
+    CHECK(ts2::sim::deleteRefusal(world, table, parts, false, noCheckTree) == 0x38);
+    table.data[kDeleteValueFlagsField] = 0x02;
+    CHECK(ts2::sim::deleteRefusal(world, table, parts, false, noCheckTree) == 0);
+    table.data[kDeleteValueFlagsField] = 0;
+    lamp.data[kDeleteUseCountField] = 1;
+    CHECK(ts2::sim::moveRefusal(world, table, parts, false) == 0x3A);
+    CHECK(ts2::sim::deleteRefusal(world, table, parts, false, noCheckTree) == 0x38);
+    lamp.data[kDeleteContainerField] = 0;
+    CHECK(ts2::sim::deleteRefusal(world, table, parts, false, noCheckTree) == 0);
+}
+
+void simsInSlotsAreFoundThroughOtherSlots() {
+    ts2::sim::World world;
+    auto& sofa = movableObject(world, 0x51515152);
+    auto& tray = movableObject(world, 0x51515153);
+    const std::array parts{sofa.id};
+    putInside(sofa, tray);
+    putInside(tray, sofa);
+    CHECK(!ts2::sim::simInSlots(world, parts));
+    auto& sim = movableObject(world, 0x51515154, 2);
+    putInside(tray, sim);
+    CHECK(ts2::sim::simInSlots(world, parts) && ts2::sim::moveRefusal(world, sofa, parts, false) == 0x39);
+    sofa.data[kDeleteFlagsField] = 0x02 | 0x08 | 0x80;
+    CHECK(ts2::sim::moveRefusal(world, sofa, parts, false) == 0);
 }
 
 // "My slot" / "stack object's slot" (owners 0x14 / 0x10): the object held in a container slot.
@@ -10114,6 +10199,10 @@ std::vector<Test> vmObjectTests() {
         {"made Sims are visitors unless household", madeSimsAreVisitorsUnlessHousehold},
         {"Change Outfit dresses from the working copy", changeOutfitDressesFromTheWorkingCopy},
         {"slot owners read the held object", slotOwnersReadTheHeldObject},
+        {"protected objects can't be deleted", protectedObjectsCantBeDeleted},
+        {"an object's check tree decides whether it is deleted", anObjectsCheckTreeDecidesWhetherItIsDeleted},
+        {"objects with contents can't be deleted", objectsWithContentsCantBeDeleted},
+        {"Sims in slots are found through other slots", simsInSlotsAreFoundThroughOtherSlots},
         {"verify neighbor checks the neighborhood", verifyNeighborChecksTheNeighborhood},
         {"array operations work on object arrays", arrayOperationsWorkOnObjectArrays},
         {"neighbor fields come from the neighbor", neighborFieldsComeFromTheNeighbor},
