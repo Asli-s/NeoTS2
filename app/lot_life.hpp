@@ -856,14 +856,15 @@ public:
     // The character files a save into neighborhood folder `hoodFolder` writes for the Sims born or
     // made this run. A made Sim's file holds the look it is drawn in, and with `laterAges` a face for
     // every age ahead.
-    ts2::sim::NewCharacterFiles newCharacterFiles(const std::filesystem::path& hoodFolder, bool laterAges = false) {
+    ts2::sim::NewCharacterFiles newCharacterFiles(const std::filesystem::path& hoodFolder, std::span<const std::uint8_t> installedPacks,
+                                               bool laterAges = false) {
         auto made = ts2::sim::newCharacterFiles(*sim_, assets_, babyCatalog_.get(), hoodFolder, &outfitCatalog_.get(), [this](std::int16_t id) {
             const auto* neighbor = sim_->world().neighbor(id);
             return neighbor != nullptr && neighbor->madeAs ? madeLook(id, *neighbor->madeAs) : nullptr;
         }, laterAges, [this](std::int16_t id) {
             const auto pet = madePet(id);
             return pet ? &pet->parts.look : nullptr;
-        }, [this](std::int16_t id) { return grownFile(id); });
+        }, [this](std::int16_t id) { return grownFile(id); }, std::nullopt, installedPacks);
         savedMaterials_.clear();
         return made;
     }

@@ -3492,6 +3492,29 @@ void saveWriterReplacesItsTargets() {
     CHECK(!saves::workFilesLeft(f.saves));
 }
 
+void saveWriterMakesANeighborhoodsMissingFolders() {
+    saves::Folder f;
+    const fs::path hoods = f.saves / "Neighborhoods";
+    fs::create_directories(hoods / "N002");
+    const fs::path sim = hoods / "N002/Characters/N002_User00000.package", lot = hoods / "N002/Lots/N002_Lot1.package";
+    const ts2::paths::SaveFolderLock lock(f.saves);
+    ts2::content::SaveWriter writer(lock);
+    writer.add(sim, f.oldSim, ts2::content::SaveTarget::Create);
+    writer.add(lot, f.oldLot, ts2::content::SaveTarget::Create);
+    for (const fs::path& wrong : {hoods / "N002/Other/a.package", hoods / "N003/Characters/a.package", hoods / "Characters/a.package",
+                                  hoods / "N002/Deeper/Characters/a.package", f.root / "Characters/a.package"}) {
+        bool refused = false;
+        try {
+            writer.add(wrong, f.oldSim, ts2::content::SaveTarget::Create);
+        } catch (const ts2::content::SaveError&) {
+            refused = true;
+        }
+        CHECK(refused && !fs::exists(wrong.parent_path()));
+    }
+    writer.commit();
+    CHECK(saves::bytesOf(sim) == f.oldSim && saves::bytesOf(lot) == f.oldLot);
+}
+
 // A save can delete a package (a bulldozed lot's) along with the packages it replaces. Failing at
 // any move puts the deleted package back, and so does the next start after a crash part way.
 void saveWriterDeletesAPackage() {
@@ -5886,6 +5909,7 @@ std::vector<Test> contentTests() {
         {"save writer replaces its targets", saveWriterReplacesItsTargets},
         {"save writer refuses wrong targets", saveWriterRefusesWrongTargets},
         {"save writer says when another program holds a package", saveWriterSaysWhenAnotherProgramHoldsAPackage},
+        {"save writer makes a neighborhood's missing folders", saveWriterMakesANeighborhoodsMissingFolders},
         {"save writer deletes a package", saveWriterDeletesAPackage},
         {"save writer deletes a LotCatalog package", saveWriterDeletesALotCatalogPackage},
         {"save writer undoes a failed save", saveWriterUndoesAFailedSave},

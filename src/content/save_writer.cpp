@@ -468,6 +468,9 @@ void SaveWriter::add(const fs::path& target, std::vector<std::uint8_t> bytes, Sa
     if (kind == SaveTarget::Delete) {
         throw SaveError("a package to delete goes in by remove");
     }
+    if (kind == SaveTarget::Create) {
+        makeMissingFolder(target);
+    }
     const fs::path named = checkedTarget(target, kind);
     try {
         dbpf::verifyImage(bytes, dbpf::readImage(bytes), layout);
@@ -475,6 +478,18 @@ void SaveWriter::add(const fs::path& target, std::vector<std::uint8_t> bytes, Sa
         throw SaveError(paths::utf8Text(named.filename()) + " failed its check: " + e.what());
     }
     items_.push_back({named, std::move(bytes), kind});
+}
+
+void SaveWriter::makeMissingFolder(const fs::path& target) const {
+    const fs::path folder = paths::saveFolderPath(target).parent_path();
+    const fs::path neighborhood = folder.parent_path();
+    std::error_code error;
+    if (!lock_.held() || present(folder) || (folder.filename() != "Characters" && folder.filename() != "Lots") ||
+        !fs::is_directory(neighborhood, error) || !paths::isWithin(neighborhood, neighborhoods_) ||
+        !paths::isWithin(neighborhood.parent_path(), neighborhoods_) || !paths::isWithin(neighborhoods_, neighborhood.parent_path())) {
+        return;
+    }
+    fs::create_directory(folder, error);
 }
 
 fs::path SaveWriter::checkedTarget(const fs::path& target, SaveTarget kind) const {

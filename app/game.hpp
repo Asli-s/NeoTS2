@@ -1195,6 +1195,7 @@ private:
     std::optional<ts2::sim::LotCameraView> cameraToSave() const;
     int putBuildWork(ts2::dbpf::PackageImage& package) const;
     int addBuildingLots(ts2::content::SaveWriter& writer, const ts2::dbpf::PackageImage& loaded, const ts2::dbpf::PackageImage& saved) const;
+    const std::vector<std::uint8_t>& packsRecord();  // empty when the game's name or version can't be read
     void putPacksRecord(ts2::dbpf::PackageImage& package);
     std::vector<std::uint8_t> withHoodInventories(std::vector<std::uint8_t> hoodImage, const ts2::sim::LotSaveCounts& counts,
                                                   SavedArchives& archives, std::int16_t place) const;

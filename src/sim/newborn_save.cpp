@@ -1,5 +1,6 @@
 #include "sim/newborn_save.hpp"
 
+#include "content/neighborhood.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/face_shape.hpp"
@@ -18,6 +19,7 @@
 #include <filesystem>
 #include <format>
 #include <map>
+#include <span>
 #include <stdexcept>
 
 namespace ts2::sim {
@@ -38,8 +40,29 @@ struct CharacterFolder {
     std::set<std::uint64_t> materials;
 };
 
-CharacterFolder readCharacterFolder(const std::filesystem::path& folder) {
+std::vector<std::uint8_t> installedPacksOf(const std::filesystem::path& file) {
+    try {
+        dbpf::Package package{file};
+        for (const auto& e : package.entries()) {
+            if (e.key.type == kInstalledPacksType) {
+                return package.read(e);
+            }
+        }
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("new character files: the neighborhood's installed packs record can't be read: ") + ex.what());
+    }
+    return {};
+}
+
+// Not in the original game: without an `installedPacks` record the neighborhood's own is used, then another
+// character's.
+CharacterFolder readCharacterFolder(const std::filesystem::path& hoodFolder, std::span<const std::uint8_t> installedPacks) {
     CharacterFolder out;
+    out.installedPacks.assign(installedPacks.begin(), installedPacks.end());
+    if (out.installedPacks.empty()) {
+        out.installedPacks = installedPacksOf(content::neighborhoodPackage(hoodFolder));
+    }
+    const std::filesystem::path folder = hoodFolder / "Characters";
     std::error_code ec;
     for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
         const std::filesystem::path& path = it->path();
@@ -116,8 +139,11 @@ FileStart fileStart(LotSimulation& simulation, const std::filesystem::path& hood
     character.guid = neighbor.guid;
     character.templateGuid = fields.size() > kTemplateGuid2 ? static_cast<std::uint32_t>(fields[kTemplateGuid1] | fields[kTemplateGuid2] << 16) : 0;
     const ObjectType* templateType = simulation.code().objectType(character.templateGuid);
-    if (character.fileName.empty() || templateType == nullptr || folder.installedPacks.empty()) {
-        throw std::runtime_error("a new Sim's character file has no free name, template or installed packs record");
+    if (character.fileName.empty() || templateType == nullptr) {
+        throw std::runtime_error("a new Sim's character file has no free name or template");
+    }
+    if (folder.installedPacks.empty()) {
+        throw std::runtime_error("the game's name and version for a new Sim's character file can't be read");
     }
     for (auto& [key, bytes] : simulation.code().everyGroupResource(templateType->group)) {
         out.templ.push_back({key, std::move(bytes)});
@@ -324,7 +350,7 @@ std::vector<std::uint8_t> underNameOf(std::span<const std::uint8_t> made, std::s
     dbpf::Package reader(made);
     dbpf::PackageImage package = dbpf::readImage(grown);
     for (const auto& entry : reader.entries()) {
-        if (entry.key.type != kDefinitionType) {
+        if (entry.key.type != kDefinitionType && entry.key.type != kInstalledPacksType) {
             continue;
         }
         for (auto& resource : package.resources) {
@@ -340,7 +366,8 @@ std::vector<std::uint8_t> underNameOf(std::span<const std::uint8_t> made, std::s
 
 NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& assets, const scene::BabyCatalog& catalog,
                                     const std::filesystem::path& hoodFolder, const scene::OutfitCatalog* outfits, const MadeLookOf& madeLook,
-                                    bool laterAges, const PetLookOf& petLook, const GrownFileOf& grown, std::optional<std::int16_t> only) {
+                                    bool laterAges, const PetLookOf& petLook, const GrownFileOf& grown, std::optional<std::int16_t> only,
+                                    std::span<const std::uint8_t> installedPacks) {
     NewCharacterFiles out;
     const std::set<std::int16_t>& made = simulation.world().addedNeighbors();
     if (made.empty()) {
@@ -361,7 +388,7 @@ NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& as
         out.problem += (out.problem.empty() ? "" : ", ") + problem;
     };
     try {
-        CharacterFolder folder = readCharacterFolder(hoodFolder / "Characters");
+        CharacterFolder folder = readCharacterFolder(hoodFolder, installedPacks);
         // The game numbers each package it opens in a run from 0x6F000000.
         std::uint32_t group = 0x6F000000;
         for (const std::int16_t id : made) {

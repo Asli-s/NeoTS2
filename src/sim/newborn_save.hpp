@@ -5,6 +5,7 @@
 #include <functional>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -37,8 +38,8 @@ struct NewCharacterFile {
 // newbornCharacterPackage), and a Sim's Make New Character made from a template (see
 // madeCharacterPackage), whose look `madeLook` gives by neighbor id, or a pet's (see
 // petCharacterPackage), whose look `petLook` gives, or madePetLook without one. Each is named
-// after the first free file number, made from its template as installed, and gets the installed
-// packs record the neighborhood's other files hold. Its face material names count on from its GUID,
+// after the first free file number, made from its template as installed, and gets
+// `installedPacks` (see installedPacksRecord). Its face material names count on from its GUID,
 // as the game counts both with time, past the names the other files have. Every file's scenegraph
 // names carry a group number of its own.
 //
@@ -63,7 +64,7 @@ NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& as
                                     const std::filesystem::path& hoodFolder, const scene::OutfitCatalog* outfits = nullptr,
                                     const MadeLookOf& madeLook = {}, bool laterAges = false,
                                     const PetLookOf& petLook = {}, const GrownFileOf& grown = {},
-                                    std::optional<std::int16_t> only = std::nullopt);
+                                    std::optional<std::int16_t> only = std::nullopt, std::span<const std::uint8_t> installedPacks = {});
 
 // An NPC without a character file, such as the alien, has it in its object's group.
 std::optional<faceshape::FaceShape> parentFaceShape(LotSimulation& simulation, std::int16_t parent);

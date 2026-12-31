@@ -249,11 +249,15 @@ int Game::addBuildingLots(ts2::content::SaveWriter& writer, const ts2::dbpf::Pac
     return updated;
 }
 
-void Game::putPacksRecord(ts2::dbpf::PackageImage& package) {
+const std::vector<std::uint8_t>& Game::packsRecord() {
     if (installedPacksRecord_.empty()) {
         installedPacksRecord_ = app::installedPacksRecordOf(install_, firstLoadTexts().packTitles);
     }
-    if (!installedPacksRecord_.empty()) {
+    return installedPacksRecord_;
+}
+
+void Game::putPacksRecord(ts2::dbpf::PackageImage& package) {
+    if (!packsRecord().empty()) {
         ts2::sim::putInstalledPacks(package, installedPacksRecord_);
     }
 }
@@ -561,13 +565,16 @@ std::string Game::saveLot(bool writeLot) {
     if (options_.lock == nullptr) {
         return "the save folder is not held by this game";
     }
-    // What the hand holds must not be saved.
+    // What is only planned or in the hand must not be saved. Plans go first, as settling the hand sells
+    // for good what a planned demolish put aside.
+    if (lotContent_) {
+        stopPlans();
+    }
     settleHand();
     lotLife_->inventoryCommit();
     if (writeLot) {
         ts2::sim::endCutscene(lotLife_->simulation().world());  // its props must not be saved
         if (lotContent_) {
-            stopFloorTool();
             lotLife_->simulation().valueBuilding(*lotContent_);
         }
     }
@@ -596,7 +603,7 @@ std::string Game::saveLot(bool writeLot) {
         }
         const std::optional<ts2::sim::LotCameraView> view = cameraToSave();
         // Sims made this run are saved with their files, or not at all.
-        ts2::sim::NewCharacterFiles made = lotLife_->newCharacterFiles(openFolder_);
+        ts2::sim::NewCharacterFiles made = lotLife_->newCharacterFiles(openFolder_, packsRecord());
         if (!made.problem.empty()) {
             ts2::diag::warning("save: Sims made this run are left out: " + made.problem);
         }

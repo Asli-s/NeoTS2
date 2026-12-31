@@ -62,6 +62,8 @@ private:
         SaveTarget kind = SaveTarget::Replace;
     };
 
+    // A copied neighborhood can lack its Characters or Lots folder when that was empty.
+    void makeMissingFolder(const std::filesystem::path& target) const;
     // The target as the save names it, once it passes add's checks for `kind`.
     std::filesystem::path checkedTarget(const std::filesystem::path& target, SaveTarget kind) const;
     void move(const std::filesystem::path& from, const std::filesystem::path& to);
