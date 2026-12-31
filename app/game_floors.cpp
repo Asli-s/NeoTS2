@@ -6,12 +6,15 @@
 #include "scene/lot_parts.hpp"
 #include "content/floor_edit.hpp"
 #include "content/terrain_edit.hpp"
+#include "sim/tile_objects.hpp"
 #include "platform/platform.hpp"
 
 #include <algorithm>
 #include <optional>
 #include <cmath>
 #include <format>
+#include <functional>
+#include <limits>
 #include <utility>
 
 namespace app {
@@ -159,38 +162,43 @@ void Game::showFloorPlan(const std::vector<ts2::content::FloorQuarter>& plan) {
     redrawFloors(levels);
 }
 
-bool Game::floorObjectsBlock(std::int32_t level, std::int32_t x, std::int32_t y) {
-    if (!lotContent_) {
+ts2::sim::FloorObjects Game::floorObjects() {
+    constexpr std::size_t kPlacementField = 0x2A;
+    ts2::sim::FloorObjects objects;
+    if (!lotLife_ || !lotContent_) {
+        return objects;
+    }
+    const auto bounds = lotContent_->worldBounds.value_or(ts2::content::WorldBounds{});
+    lotLife_->simulation().world().nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const ts2::sim::SimObject& o) {
+        if (o.tile && ts2::sim::standsOnTile(o, *o.tile) && !ts2::sim::inSlot(o) && !ts2::sim::keptOffLists(o)) {
+            // The simulation's tiles run the other way round from the floor grid.
+            objects[{ts2::content::gridLevel(*lotContent_, o.tile->level), o.tile->y - bounds.minX, o.tile->x - bounds.minY}].push_back(
+                {o.id, static_cast<std::uint16_t>(o.data[kPlacementField])});
+        }
         return false;
+    });
+    return objects;
+}
+
+ts2::sim::FloorRules Game::floorRules(const ts2::sim::FloorObjects& objects, const ts2::sim::FloorSupport* support) {
+    std::function<bool(std::int32_t, std::int32_t, std::int32_t)> heldUp;
+    if (support != nullptr) {
+        heldUp = [support](std::int32_t level, std::int32_t x, std::int32_t y) { return support->allowed(level, x, y); };
     }
-    const auto key = std::array<std::int32_t, 3>{level, x, y};
-    if (const auto known = floorBlocked_.find(key); known != floorBlocked_.end()) {
-        return known->second;
-    }
-    constexpr std::size_t kPlacementOnFloor = 1;  // object data 0x2A bit 0
-    constexpr float kFullStorey = 3.0f;
-    const std::int32_t ground = ts2::content::groundGridLevel(*lotContent_);
-    bool blocked = false;
-    for (const auto& o : terrainObjects(x, y, level - ground)) {
-        if ((o.placement & kPlacementOnFloor) == 0) {
-            blocked = true;
-        }
-    }
-    // Under a storey less than a full storey high, anything on the tile below blocks, but the exempt
-    // objects (see TerrainObject::belowExempt).
-    if (!blocked && level > 0) {
-        const ts2::scene::Heights heights(*lotContent_);
-        bool low = false;
-        for (const auto [cx, cy] : {std::pair{x, y}, std::pair{x + 1, y}, std::pair{x, y + 1}, std::pair{x + 1, y + 1}}) {
-            low = low || heights.corner(level, static_cast<float>(cx), static_cast<float>(cy)) - heights.corner(level - 1, static_cast<float>(cx), static_cast<float>(cy)) < kFullStorey;
-        }
-        if (low) {
-            const auto below = terrainObjects(x, y, level - 1 - ground);
-            blocked = std::any_of(below.begin(), below.end(), [](const auto& o) { return !o.belowExempt; });
-        }
-    }
-    floorBlocked_.emplace(key, blocked);
-    return blocked;
+    return {*lotContent_, objects,
+            [this](const ts2::sim::FloorObject& object) {
+                const auto* o = lotLife_ ? lotLife_->simulation().world().find(object.id) : nullptr;
+                return o != nullptr && exemptUnderFloor(*o);
+            },
+            std::move(heldUp),
+            lotLife_ ? lotLife_->simulation().world().lotShape().beachSide : std::nullopt, cheats_.tileLocks()};
+}
+
+void Game::stopPlans() {
+    stopFloorTool();
+    stopRailingTool();
+    stopPaintTool();
+    stopWallTool();
 }
 
 void Game::stopFloorTool() {
@@ -202,7 +210,6 @@ void Game::stopFloorTool() {
     floorHover_.reset();
     floorSupport_.reset();
     gridSupport_.reset();
-    floorBlocked_.clear();
     wallLabels_.hide(screen_);
     if (floorTipShown_) {
         hideWorldTip();
@@ -337,10 +344,18 @@ void Game::updateFloorTool(std::span<const std::uint8_t>, const std::optional<st
     if (!floorSupport_) {
         floorSupport_.emplace(app::floorSupport(*lotContent_, *assets_.get(), lotLife_ ? &lotLife_->simulation().world() : nullptr, heldPieces()));
     }
-    const auto& support = *floorSupport_;
-    const auto allowed = [&](std::int32_t level, std::int32_t x, std::int32_t y) {
-        return (level <= ground || support.allowed(level, x, y)) && !floorObjectsBlock(level, x, y);
-    };
+    const auto objects = floorObjects();
+    const auto rules = floorRules(objects, floorSupport_ ? &*floorSupport_ : nullptr);
+    const app::FloorLimits limits{
+        [&](const ts2::sim::FloorTile& tile) { return !(pattern.empty() ? floorTakeUpRefusal(rules, tile) : floorLayRefusal(rules, tile)); },
+        [&](const ts2::sim::FloorTile& tile) { return floorTileOpen(*lotContent_, tile); }};
+    int refused = 0;
+    if (room && !quarterTiles_) {
+        constexpr int kNotEnclosed = 0x58;
+        refused = !ts2::sim::floorTileOpen(*lotContent_, {from.level, from.x, from.y}) ? ts2::sim::kFloorTileClosed
+                  : !app::floorFillable(*lotContent_, from)                 ? kNotEnclosed
+                                                                            : 0;
+    }
     // A wall, fence, half wall or stage side across the tile: 1 from its low corner, 2 the other way.
     // The wall manager counts tiles from the lot's world bounds and levels from the ground storey.
     startWallManager();
@@ -349,21 +364,20 @@ void Game::updateFloorTool(std::span<const std::uint8_t>, const std::optional<st
     const auto diagonal = [&](std::int32_t level, std::int32_t x, std::int32_t y) {
         return wallManager_ ? wallManager_->partingDiagonal(x + wallBounds.minX, y + wallBounds.minY, level + firstLevel) : 0;
     };
-    auto stroke = app::floorStroke(*lotContent_, from, *floorHover_, pattern, {quarterTiles_, room}, diagonal, allowed);
+    auto stroke = refused != 0 ? std::vector<ts2::content::FloorQuarter>{}
+                               : app::floorStroke(*lotContent_, from, *floorHover_, pattern, {quarterTiles_, room}, diagonal, limits);
     // In an apartment floors can be laid in the family's rooms and none taken up.
-    if (const auto& limits = lotLife_->limits(); limits.apartment) {
+    if (const auto& home = lotLife_->limits(); home.apartment) {
         std::erase_if(stroke, [&](const auto& q) {
-            return q.pattern.empty() || !limits.mayChange(app::roomOf(*lotContent_, {q.level, q.x, q.y, q.quarter}).value_or(-1));
+            return q.pattern.empty() || !home.mayChange(app::roomOf(*lotContent_, {q.level, q.x, q.y, q.quarter}).value_or(-1));
         });
     }
     const auto plan = app::keepPlatformFloors(*lotContent_, std::move(stroke), assets_.get()->buildScripts().platformFloors);
     floorPlanCost_ = app::floorStrokeCost(*lotContent_, plan, pattern.empty() ? app::FloorStroke::Remove : app::FloorStroke::Lay, [&](const std::string& name) { return lotUi_.floorPrice(name); });
-    const bool refused = room && !quarterTiles_ && !app::floorFillable(*lotContent_, from);
-    if (refused) {
+    if (refused != 0) {
         constexpr std::uint32_t kUiText = 0x7FA7DC7C;  // string id, leakcheck: ok
-        constexpr int kNotEnclosed = 0x58;
         const std::string text = app::placementErrorText(
-            [&](std::uint32_t table, std::uint32_t line) { return screen_.data().text(kUiText, table << 16 | line); }, kNotEnclosed, 0, 0);
+            [&](std::uint32_t table, std::uint32_t line) { return screen_.data().text(kUiText, table << 16 | line); }, refused, 0, 0);
         const auto at = lotLife_->scenePointAt(static_cast<float>(from.y) + 0.5f, static_cast<float>(from.x) + 0.5f, from.level - ground + 1, lot_);
         if (!text.empty()) {
             showWorldTip(text, at);
@@ -411,28 +425,36 @@ void Game::floorButton(bool down) {
         }
         return;
     }
-    // The plan shown stays laid. A stroke on the ground storey first levels the box from its start to its
-    // end to the start tile's corner height, where the terrain check allows.
+    // A stroke on the ground storey first levels its box to the start tile's corner height, where the terrain
+    // check allows. Shift levels the whole room, on any storey.
     const std::int32_t ground = ts2::content::groundGridLevel(*lotContent_);
     ts2::content::TerrainChanges groundLevelled;
     const bool room = ts2::platform::keyHeld(ts2::platform::Key::Shift) && !quarterTiles_;
     // A Ctrl stroke takes floors up and levels nothing, even where it puts a platform's own floor back.
     const bool removing = ts2::platform::ctrlHeld();
     const bool laying = !removing && std::any_of(floorPlan_.begin(), floorPlan_.end(), [](const auto& q) { return !q.pattern.empty(); });
-    if (laying && !room && start.level == ground && floorHover_) {
-        startWallManager();
-        ts2::content::TerrainEdit edit(*lotContent_, *wallManager_, assets_.get()->buildScripts(),
-                                       [this](std::int32_t x, std::int32_t y, std::int32_t level) { return terrainObjects(x, y, level); },
-                                       groundLevelled, lotLife_ ? lotLife_->simulation().world().lotShape().beachSide : std::nullopt);
+    if (laying && (room || (start.level == ground && floorHover_))) {
+        auto edit = levelEdit(groundLevelled);
         // The game levels before it lays the floors. The plan's own floors would make the check refuse
         // every corner.
         ts2::content::setFloors(*lotContent_, floorPlanWas_);
-        const auto end = quarterTiles_ ? start : *floorHover_;
         // The terrain edit counts corners from the lot's world bounds, the floor grid from 0.
         const auto bounds = lotContent_->worldBounds.value_or(ts2::content::WorldBounds{});
-        const ts2::content::TerrainCorner a{std::min(start.x, end.x) + bounds.minX, std::min(start.y, end.y) + bounds.minY, 0};
-        const ts2::content::TerrainCorner b{std::max(start.x, end.x) + 1 + bounds.minX, std::max(start.y, end.y) + 1 + bounds.minY, 0};
-        edit.flattenFloorBox(a, b, edit.height({start.x + bounds.minX, start.y + bounds.minY, 0}));
+        const std::int32_t storey = start.level - ground;
+        const float height = edit.height({start.x + bounds.minX, start.y + bounds.minY, storey});
+        if (room) {
+            std::vector<ts2::content::TerrainCorner> corners;
+            for (const auto& tile : app::roomTiles(*lotContent_, start)) {
+                const std::int32_t x = tile.x + bounds.minX, y = tile.y + bounds.minY;
+                corners.insert(corners.end(), {{x, y, storey}, {x + 1, y, storey}, {x, y + 1, storey}, {x + 1, y + 1, storey}});
+            }
+            edit.levelCorners(corners, height);
+        } else {
+            const auto end = quarterTiles_ ? start : *floorHover_;
+            const ts2::content::TerrainCorner a{std::min(start.x, end.x) + bounds.minX, std::min(start.y, end.y) + bounds.minY, 0};
+            const ts2::content::TerrainCorner b{std::max(start.x, end.x) + 1 + bounds.minX, std::max(start.y, end.y) + 1 + bounds.minY, 0};
+            edit.flattenFloorBox(a, b, height);
+        }
         floorPlanWas_ = ts2::content::setFloors(*lotContent_, floorPlan_);
     }
     auto heightsBefore = removing ? decltype(ts2::content::levelAroundFloors(*lotContent_, floorPlan_, ground)){}
@@ -456,8 +478,6 @@ void Game::keepFloorPlan(std::int32_t cost, const char* sound) {
     floorPlanWas_.clear();
     floorPlanLevels_.clear();
     floorSupport_.reset();
-    // The levelling moved corners, so which tiles hold too short a storey may have changed.
-    floorBlocked_.clear();
     if (audio_ && sound != nullptr) {
         (void)audio_->playUi(sound);
     }
@@ -471,6 +491,7 @@ void Game::keepFloorPlan(std::int32_t cost, const char* sound) {
     const auto& laid = floorsLaid_.back();
     if (!laid.ground.empty()) {
         groundChanged();
+        wallsChanged();
     }
     if (!laid.heightsBefore.empty() || !laid.ground.empty()) {
         floorsChanged();
@@ -499,6 +520,11 @@ void Game::smashFloor(std::int32_t level, const std::array<float, 2>& at) {
     if (plan.empty()) {
         return;
     }
+    const auto objects = floorObjects();
+    if (const auto refused = floorTakeUpRefusal(floorRules(objects, nullptr), {spot.level, spot.x, spot.y})) {
+        tellPlatformSmashed(refused, spot.x, spot.y, spot.level - ts2::content::groundGridLevel(*lotContent_) + 1);
+        return;
+    }
     stopFloorTool();
     const auto cost = static_cast<std::int32_t>(app::floorStrokeCost(*lotContent_, plan, app::FloorStroke::Remove,
                                                                      [&](const std::string& name) { return lotUi_.floorPrice(name); }));
@@ -515,10 +541,18 @@ void Game::toggleFloors(std::uint32_t id, bool in) {
     stopFloorTool();
     auto& laid = floorsLaid_[id];
     ts2::content::setFloors(*lotContent_, in ? laid.after : laid.before);
-    ts2::content::setCornerHeights(*lotContent_, in ? laid.heightsAfter : laid.heightsBefore);
-    if (!laid.ground.empty()) {
+    // The stroke levelled its ground first and then round its floors, which may be the same corners.
+    if (in) {
         laid.ground.toggle(*lotContent_);
+        ts2::content::setCornerHeights(*lotContent_, laid.heightsAfter);
+    } else {
+        ts2::content::setCornerHeights(*lotContent_, laid.heightsBefore);
+        laid.ground.toggle(*lotContent_);
+    }
+    if (!laid.ground.empty()) {
         groundChanged();
+        startWallManager();
+        wallsChanged();
     }
     floorsChanged();
 }

@@ -60,6 +60,12 @@ public:
     [[nodiscard]] bool controlPets() const { return get("controlPets"); }
     // Set by setQuarterTilePlacement too.
     [[nodiscard]] bool quarterTilePlacement() const { return get("quarterTilePlacementEnabled"); }
+    // With it on, "," and "." turn the object in hand by 45 degrees instead of 90.
+    [[nodiscard]] bool eighthTurns() const { return get("allow45DegreeAngleOfRotation"); }
+
+    // lockTiles, on until it is set. With it off, floors can be laid and taken up on road and sidewalk tiles and
+    // in the lot's outer ring.
+    [[nodiscard]] bool tileLocks() const;
 
     // Not a boolProp property. With it on, Buy mode's hand lifts objects in use or not movable (all but
     // those with bit 0x20 of data 0x2B) and Sims, and puts them anywhere and in any slot. The

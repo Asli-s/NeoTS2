@@ -447,7 +447,6 @@ void Game::togglePlatform(std::uint32_t id, bool in) {
             lotLife_->handRestore(column, 0);
         }
     }
-    floorBlocked_.clear();
     wallsChanged();
     if (!smashed.surfaces.empty() || smashed.roundAdded || smashed.roundRemoved) {
         poolsChanged();
@@ -685,10 +684,11 @@ void Game::buildPlatform(std::int32_t product, const PlatformArea& area, int sto
 
     // The top gets the product's floor on every quarter a floor may go, over any floor there.
     if (const auto floor = scripts.platformFloors.find(product); floor != scripts.platformFloors.end()) {
-        floorBlocked_.clear();
+        const auto objects = floorObjects();
+        const auto rules = floorRules(objects, nullptr);
         const auto support = app::floorSupport(*lotContent_, *assets_.get(), &lotLife_->simulation().world());
         for (const auto& [x, y, q] : quarters) {
-            if (!(floorLevel <= ground || support.allowed(floorLevel, x, y)) || floorObjectsBlock(floorLevel, x, y)) {
+            if (!(floorLevel <= ground || support.allowed(floorLevel, x, y)) || ts2::sim::floorObjectsBlock(rules, {floorLevel, x, y})) {
                 continue;
             }
             if (ts2::content::floorPatternAt(*lotContent_, floorLevel, x, y, q) != floor->second) {
@@ -713,7 +713,6 @@ void Game::buildPlatform(std::int32_t product, const PlatformArea& area, int sto
     if (charged != 0) {
         moneyText_.show(screen_, charged, lotMouseUi_[0], lotMouseUi_[1]);
     }
-    floorBlocked_.clear();
     wallsChanged();
     floorsChanged();
 }
@@ -934,7 +933,6 @@ std::optional<int> Game::demolishPlatform(const PlatformArea& area, int storey, 
     if (charged != 0) {
         moneyText_.show(screen_, charged, lotMouseUi_[0], lotMouseUi_[1]);
     }
-    floorBlocked_.clear();
     wallsChanged();
     floorsChanged();
     return std::nullopt;

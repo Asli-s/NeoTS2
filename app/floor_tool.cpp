@@ -113,10 +113,30 @@ bool floorSurfaceAt(const ts2::content::Lot& lot, const FloorSpot& s) {
     return !ts2::scene::surfaceQuarterOpen(surface->second, s.level, s.x, s.y, static_cast<std::size_t>(s.quarter));
 }
 
+std::vector<FloorSpot> roomTiles(const ts2::content::Lot& lot, const FloorSpot& from) {
+    std::vector<FloorSpot> tiles;
+    const auto room = roomOf(lot, from);
+    const auto rooms = lot.grids.find(ts2::content::kRoomGridInstance);
+    if (!room || *room <= 0 || rooms == lot.grids.end()) {
+        return tiles;
+    }
+    for (std::int32_t x = 0; x < static_cast<std::int32_t>(rooms->second.width); ++x) {
+        for (std::int32_t y = 0; y < static_cast<std::int32_t>(rooms->second.height); ++y) {
+            for (int q = 0; q < kQuarters; ++q) {
+                if (roomOf(lot, {from.level, x, y, q}) == room) {
+                    tiles.push_back({from.level, x, y, q});
+                    break;
+                }
+            }
+        }
+    }
+    return tiles;
+}
+
 std::vector<ts2::content::FloorQuarter> floorStroke(const ts2::content::Lot& lot, const FloorSpot& from, const FloorSpot& to,
                                                      const std::string& pattern, FloorStrokeShape shape,
                                                      const std::function<int(std::int32_t, std::int32_t, std::int32_t)>& diagonal,
-                                                     const std::function<bool(std::int32_t, std::int32_t, std::int32_t)>& allowed) {
+                                                     const FloorLimits& limits) {
     std::vector<FloorSpot> spots;
     if (shape.quarters) {
         spots.push_back(to);
@@ -176,15 +196,26 @@ std::vector<ts2::content::FloorQuarter> floorStroke(const ts2::content::Lot& lot
             }
         }
     }
+    // Shift asks about each quarter by itself, any other stroke about all it covers of a tile together.
+    const bool fills = shape.room && !shape.quarters;
+    const auto agrees = [](const auto& test, const ts2::sim::FloorTile& tile) { return !test || test(tile); };
     std::vector<ts2::content::FloorQuarter> stroke;
-    for (const auto& s : spots) {
-        const auto was = ts2::content::floorPatternAt(lot, s.level, s.x, s.y, s.quarter);
-        // Only a quarter getting a floor where it had none is checked, as the game lays a deck's floor
-        // again over the objects on it.
-        if (!floorSurfaceAt(lot, s) || sameName(was, pattern) || (was.empty() && allowed && !allowed(s.level, s.x, s.y))) {
-            continue;
+    for (std::size_t i = 0; i < spots.size();) {
+        const FloorSpot first = spots[i];
+        ts2::sim::FloorTile tile{first.level, first.x, first.y, 0};
+        std::size_t end = i;
+        do {
+            tile.quarters = static_cast<std::uint8_t>(tile.quarters | 1u << spots[end].quarter);
+            ++end;
+        } while (!fills && end < spots.size() && spots[end].x == first.x && spots[end].y == first.y);
+        const bool overFloor = fills && !pattern.empty() && !ts2::content::floorPatternAt(lot, first.level, first.x, first.y, first.quarter).empty();
+        const bool changes = (overFloor && agrees(limits.open, tile)) || agrees(limits.allowed, tile);
+        for (; i < end; ++i) {
+            const FloorSpot& s = spots[i];
+            if (changes && floorSurfaceAt(lot, s) && !sameName(ts2::content::floorPatternAt(lot, s.level, s.x, s.y, s.quarter), pattern)) {
+                stroke.push_back({s.level, s.x, s.y, s.quarter, pattern, 1});
+            }
         }
-        stroke.push_back({s.level, s.x, s.y, s.quarter, pattern, 1});
     }
     return stroke;
 }
@@ -196,8 +227,8 @@ std::optional<std::int32_t> platformUnder(const ts2::content::Lot& lot, const ts
     constexpr std::size_t kCellSize = 4 * kQuarters;
     // Pools (3, 5) and stages (4) have their region on their floor's storey, the foundation (0) and
     // decks (1, 2) one storey down.
-    constexpr std::array<std::int32_t, 3> kOnItsStorey{3, 4, 5};
-    constexpr std::array<std::int32_t, 3> kUnderIt{0, 1, 2};
+    static constexpr std::array<std::int32_t, 3> kOnItsStorey{3, 4, 5};
+    static constexpr std::array<std::int32_t, 3> kUnderIt{0, 1, 2};
     const auto among = [](const auto& kinds, std::optional<std::int32_t> r) { return r && std::find(kinds.begin(), kinds.end(), *r) != kinds.end(); };
     const auto regions = lot.grids.find(ts2::content::kPlatformRegionGridInstance);
     if (regions == lot.grids.end() || regions->second.elementSize != kCellSize) {

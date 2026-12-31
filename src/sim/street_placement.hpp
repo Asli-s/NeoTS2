@@ -22,6 +22,8 @@ namespace ts2::sim {
 // data 0x28. It keeps its place along the road.
 [[nodiscard]] SnapTarget pulledToRoad(const World& world, const SimObject& object, const SnapTarget& spot);
 
+// Where the object and its other parts stand at `spot`, the object first. Parts off the lot are left out.
+[[nodiscard]] std::vector<PartSpot> partsAt(const World& world, const SimObject& object, const SnapTarget& spot);
 // The tiles the object's parts stand on at `spot`, in an object's x and y. Parts off the lot are left out.
 [[nodiscard]] std::vector<Tile> tilesAt(const World& world, const SimObject& object, const SnapTarget& spot);
 

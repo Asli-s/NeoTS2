@@ -526,18 +526,26 @@ std::vector<ts2::content::TerrainObject> Game::terrainObjects(std::int32_t x, st
         t.direction = (2 - o.data[kFacingField]) & 7;
         // Its base where it stands: the ground under it as the lot was drawn.
         t.elevation = lot_.objectHeight ? lot_.objectHeight(level + 1, t.x, t.y, o.data[kFacingField], 0, static_cast<std::int16_t>(t.placement)) : 0.0f;
-        const std::uint32_t guid = o.definition.guid();
-        std::string model = o.model;
-        if (model.empty()) {
-            if (const auto m = saved.find(static_cast<std::uint32_t>(o.id)); m != saved.end()) {
-                model = m->second;
-            }
-        }
-        t.belowExempt = std::find(std::begin(kHelpers), std::end(kHelpers), guid) != std::end(kHelpers) || (!model.empty() && modelHasPostTrans(model));
+        t.belowExempt = exemptUnderFloor(o);
         out.push_back(t);
         return false;
     });
     return out;
+}
+
+bool Game::hasPostTrans(const ts2::sim::SimObject& object) {
+    std::string model = object.model;
+    if (model.empty() && lotContent_) {
+        const auto saved = lotContent_->objectModels.find(static_cast<std::uint32_t>(object.id));
+        model = saved != lotContent_->objectModels.end() ? saved->second : std::string();
+    }
+    return !model.empty() && modelHasPostTrans(model);
+}
+
+bool Game::exemptUnderFloor(const ts2::sim::SimObject& object) {
+    // Come And See (and its deleted copy and one more), Destination, Swim Here and the grave marker.
+    static constexpr std::uint32_t kHelpers[] = {0x4C859106, 0xACC53DFF, 0xEC85F0F3, 0x000007C4, 0xECFEDB37, 0x6CD4A8BC};
+    return std::find(std::begin(kHelpers), std::end(kHelpers), object.definition.guid()) != std::end(kHelpers) || hasPostTrans(object);
 }
 
 bool Game::modelHasPostTrans(const std::string& model) {
@@ -1432,6 +1440,7 @@ void Game::toggleBuiltWalls(std::uint32_t id, bool in) {
     // first, as the game's undo does.
     auto& built = wallsBuilt_[id];
     built.ground.toggle(*lotContent_);
+    ts2::content::setFloors(*lotContent_, in ? built.floorsAfter : built.floorsBefore);
     // The objects a demolish sold come back with an undo and go again with a redo. Their money moves
     // with the walls' in the history.
     for (const auto& [object, value] : built.sold) {
@@ -1526,6 +1535,9 @@ std::uint32_t Game::keepWallPlan() {
     wallsBuilt_.push_back({std::move(wallPlanned_), std::move(wallPlanGround_)});
     wallsBuilt_.back().posts = std::move(wallPlanPosts_);
     wallsBuilt_.back().postsChanged = std::move(wallPlanPostsChanged_);
+    wallsBuilt_.back().floorsBefore = std::move(handFloors_.before);
+    wallsBuilt_.back().floorsAfter = std::move(handFloors_.after);
+    handFloors_ = {};
     wallPlanned_.clear();
     wallPlanPosts_.clear();
     wallPlanPostsChanged_.clear();

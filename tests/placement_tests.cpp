@@ -507,6 +507,105 @@ void floorsNeedSupport() {
     CHECK(!ts2::sim::FloorSupport(roofed, {}, {}).allowed(1, 5, 5));
 }
 
+ts2::content::Lot flooredLot() {
+    ts2::content::Lot lot;
+    lot.worldBounds = ts2::content::WorldBounds{0, 0, 0, 5, 5, 1};
+    lot.grids[ts2::content::kFloorGridInstance] = makeGrid(6, 6, 2, 8);
+    lot.grids[ts2::content::kSurfaceGridInstance] = makeGrid(6, 6, 2, 4);
+    lot.grids[ts2::content::kLockedTileGridInstance] = makeGrid(6, 6, 2, 1);
+    lot.grids[ts2::content::kFloorHeightGridInstance] = makeGrid(7, 7, 2, 4);
+    lot.grids[ts2::content::kPlatformRegionGridInstance] = makeGrid(6, 6, 2, 16);
+    std::ranges::fill(lot.grids[ts2::content::kFloorGridInstance].elements, std::uint8_t{1});
+    std::ranges::fill(lot.grids[ts2::content::kSurfaceGridInstance].elements, std::uint8_t{1});
+    std::ranges::fill(lot.grids[ts2::content::kPlatformRegionGridInstance].elements, std::uint8_t{0xFF});
+    for (std::uint32_t x = 0; x < 7; ++x) {
+        for (std::uint32_t y = 0; y < 7; ++y) {
+            setHeight(lot.grids[ts2::content::kFloorHeightGridInstance], 1, x, y, 3.0f);
+        }
+    }
+    return lot;
+}
+
+void setRegion(ts2::content::Lot& lot, int level, int x, int y, std::uint8_t region) {
+    const auto quarters = lot.grids[ts2::content::kPlatformRegionGridInstance].at(level, x, y);
+    for (std::size_t i = 0; i < quarters.size(); ++i) {
+        quarters[i] = i % 4 == 0 ? region : std::uint8_t{0};
+    }
+}
+
+void floorsAreLaidWhereTheyMay() {
+    auto lot = flooredLot();
+    ts2::sim::FloorObjects objects;
+    ts2::sim::FloorRules rules{lot, objects, {}, {}, {}, true};
+    CHECK(!floorLayRefusal(rules, {0, 2, 2}) && !floorLayRefusal(rules, {1, 2, 2}));
+    lot.grids[ts2::content::kLockedTileGridInstance].at(0, 2, 2)[0] = 1;
+    CHECK(floorLayRefusal(rules, {0, 2, 2}) == 0x51 && floorLayRefusal(rules, {0, 0, 2}) == 0x51 && floorLayRefusal(rules, {0, 2, 5}) == 0x51);
+    CHECK(floorTakeUpRefusal(rules, {0, 2, 2}) == 0x51);
+    CHECK(!ts2::sim::floorTileOpen(lot, {0, 2, 2}) && ts2::sim::floorTileOpen(lot, {0, 0, 2}));
+    CHECK(!ts2::sim::floorTileOpen(lot, {0, 6, 2}) && !ts2::sim::floorTileOpen(lot, {2, 1, 1}));
+    rules.tileLocks = false;
+    CHECK(!floorLayRefusal(rules, {0, 2, 2}) && !floorTakeUpRefusal(rules, {0, 2, 2}));
+    CHECK(!floorTakeUpRefusal(rules, {-3, -100, 100}) && floorLayRefusal(rules, {9, 100, -100}) == 0x53);
+    rules.tileLocks = true;
+    setRegion(lot, 0, 3, 3, 3);
+    CHECK(floorLayRefusal(rules, {1, 3, 3}) == 0x56);
+    setHeight(lot.grids[ts2::content::kFloorHeightGridInstance], 1, 2, 2, 3.5f);
+    CHECK(floorLayRefusal(rules, {1, 1, 1}) == 0x53 && !floorLayRefusal(rules, {1, 3, 1}));
+    setHeight(lot.grids[ts2::content::kFloorHeightGridInstance], 0, 2, 2, 0.5f);
+    CHECK(!floorLayRefusal(rules, {0, 1, 1}));
+    rules.heldUp = [](std::int32_t, std::int32_t, std::int32_t) { return false; };
+    CHECK(floorLayRefusal(rules, {1, 3, 1}) == 0x52 && !floorLayRefusal(rules, {0, 3, 1}));
+}
+
+void objectsKeepFloorsOff() {
+    auto lot = flooredLot();
+    ts2::sim::FloorObjects objects;
+    ts2::sim::FloorRules rules{lot, objects, {}, {}, {}, true};
+    constexpr std::uint16_t kOnFloor = 1, kOnGround = 2;
+    objects[{0, 2, 2}] = {{1, kOnFloor}};
+    CHECK(!floorLayRefusal(rules, {0, 2, 2}) && !floorLayRefusal(rules, {1, 2, 2}));
+    objects[{0, 2, 2}] = {{1, kOnGround}};
+    CHECK(floorLayRefusal(rules, {0, 2, 2}) == 0x55);
+    objects[{0, 2, 2}] = {{1, kOnFloor}};
+    setHeight(lot.grids[ts2::content::kFloorHeightGridInstance], 0, 3, 3, 0.25f);
+    CHECK(floorLayRefusal(rules, {1, 2, 2}) == 0x55);
+    rules.belowExempt = [](const ts2::sim::FloorObject& o) { return o.id == 1; };
+    CHECK(!floorLayRefusal(rules, {1, 2, 2}));
+}
+
+void objectsKeepTheirFloor() {
+    auto lot = flooredLot();
+    ts2::sim::FloorObjects objects;
+    const ts2::sim::FloorRules rules{lot, objects, {}, {}, {}, true};
+    constexpr std::uint16_t kOnFloor = 1, kOnGround = 2, kOverNothing = 0x200;
+    objects[{0, 2, 2}] = {{1, kOnFloor}};
+    objects[{0, 3, 2}] = {{2, kOnFloor | kOnGround}};
+    objects[{1, 2, 2}] = {{3, kOnFloor | kOnGround}};
+    objects[{1, 3, 2}] = {{4, kOverNothing}};
+    CHECK(floorTakeUpRefusal(rules, {0, 2, 2}) == 0x54 && !floorTakeUpRefusal(rules, {0, 3, 2}));
+    CHECK(floorTakeUpRefusal(rules, {1, 2, 2}) == 0x54 && !floorTakeUpRefusal(rules, {1, 3, 2}));
+    for (const std::uint8_t region : std::array<std::uint8_t, 3>{0, 1, 2}) {
+        setRegion(lot, 0, 2, 2, region);
+        CHECK(!floorTakeUpRefusal(rules, {1, 2, 2}));
+    }
+    setRegion(lot, 0, 2, 2, 3);
+    CHECK(floorTakeUpRefusal(rules, {1, 2, 2}) == 0x54);
+    setRegion(lot, 1, 2, 2, 4);
+    CHECK(!floorTakeUpRefusal(rules, {1, 2, 2}));
+    lot.grids[ts2::content::kPlatformRegionGridInstance].at(1, 2, 2)[0] = 5;
+    CHECK(floorTakeUpRefusal(rules, {1, 2, 2}) == 0x54 && !floorTakeUpRefusal(rules, {1, 2, 2, 0xC}));
+}
+
+void wholeFloorsHaveEveryQuarter() {
+    auto lot = flooredLot();
+    CHECK(ts2::sim::wholeFloor(lot, {1, 2, 2}) && !ts2::sim::wholeFloor(lot, {1, 6, 2}) && !ts2::sim::wholeFloor(lot, {2, 2, 2}));
+    lot.grids[ts2::content::kSurfaceGridInstance].at(1, 2, 2)[0] = 0;
+    CHECK(!ts2::sim::wholeFloor(lot, {1, 2, 2}) && ts2::sim::wholeFloor(lot, {1, 2, 2, 0xE}));
+    const auto floors = lot.grids[ts2::content::kFloorGridInstance].at(1, 2, 2);
+    floors[2] = floors[3] = 0;
+    CHECK(!ts2::sim::wholeFloor(lot, {1, 2, 2, 0xE}) && ts2::sim::wholeFloor(lot, {1, 2, 2, 0xC}));
+}
+
 void lotTypesLimitBuildAndBuy() {
     ts2::sim::CheatProperties cheats;
     const auto limitsOf = [&](std::uint8_t lotType) {

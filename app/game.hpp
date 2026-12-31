@@ -2741,6 +2741,7 @@ private:
         // Posts it made another fence's, before and after.
         std::vector<std::pair<ts2::fencepostlayer::Post, ts2::fencepostlayer::Post>> postsChanged;
         std::vector<ts2::content::WallSegment> shaft;  // the sides of an elevator's shaft
+        std::vector<ts2::content::FloorQuarter> floorsBefore, floorsAfter;
     };
     std::vector<std::pair<std::uint32_t, std::int32_t>> wallDemolishSold_;
     bool wallDemolishOk_ = true;
@@ -2801,12 +2802,37 @@ private:
                      std::vector<ts2::content::TerrainRefusal>& refusals);
     // Moves the planned walls and their ground to the undo history's list. Returns their id there.
     std::uint32_t keepWallPlan();
-    // What the held driveway or garage door does to the lot (see BuyHand::LotPlan).
+    // See BuyHand::LotPlan.
     app::BuyHand::LotPlan handPlan();
     bool planHand(std::uint32_t object, const app::LotLife::HandSpot& spot);
     void refuseHandPlan();
     void dropHandPlan();
-    void handPlanShown(bool walls, bool ground);
+    // By the catalog item of the mantle or hearth.
+    struct ChimneyObjects {
+        std::uint32_t chimney = 0, top = 0, topFootprint = 0, foundation = 0;
+    };
+    std::optional<std::map<std::uint32_t, ChimneyObjects>> chimneyObjects_;
+    void readChimneyObjects();
+    // Null for a fireplace whose chimney fireplaces.txt doesn't give. A stove has no foundation.
+    const ChimneyObjects* chimneyObjects(std::uint32_t mantle);
+    app::ChimneyHand::Planner chimneyPlanner();
+    std::optional<app::ChimneyHand::Plan> planChimney(std::uint32_t mantle, const app::LotLife::HandSpot& spot, bool hearth, bool joins);
+    // The floors the held object's spot changed, each quarter once.
+    struct HandFloors {
+        std::vector<ts2::content::FloorQuarter> before, after;
+        bool raised = false;  // a storey went up over a column
+        bool operator==(const HandFloors&) const = default;
+    };
+    HandFloors handFloors_;
+    // `floors` says whether any part changes its floor.
+    void planUnderParts(std::uint32_t object, const std::vector<ts2::sim::PartSpot>& parts, bool floors);
+    void planHandFloor(const ts2::sim::SimObject& part, const ts2::sim::PartSpot& spot, const ts2::sim::FloorRules& rules);
+    void setHandFloor(const ts2::sim::FloorTile& tile, const std::string& pattern);
+    // Whether the storey over a part goes up to a full storey: over object type 10, and over a column (type 5)
+    // whose model has no "post_trans" node.
+    bool raisesStorey(const ts2::sim::SimObject* part);
+    void raiseOverColumn(std::uint32_t object, const ts2::sim::PartSpot& spot, ts2::content::TerrainEdit& edit);
+    void handPlanShown(bool walls, bool ground, const HandFloors& last);
     // Makes the lot's wall manager on first use, told the build catalog's fences and the lot's fence posts.
     void startWallManager();
     // How tall a fence or half wall stands for its posts: the top of its post model, or of its rail
@@ -2818,6 +2844,9 @@ private:
     std::vector<ts2::content::TerrainObject> terrainObjects(std::int32_t x, std::int32_t y, std::int32_t level);
     // Whether a model's node tree has a node named "post_trans", cached by model.
     bool modelHasPostTrans(const std::string& model);
+    bool hasPostTrans(const ts2::sim::SimObject& object);
+    // See TerrainObject::belowExempt.
+    bool exemptUnderFloor(const ts2::sim::SimObject& object);
     std::map<std::string, bool> postTransModels_;
     // Moves the ground drawing (see moveGround), and paints new cliffs and pond beds.
     void groundChanged();
@@ -2879,7 +2908,7 @@ private:
     std::vector<ts2::sim::FloorSupport::ColumnTile> liveColumns();
     // Tells the pieces of the object in the hand, which hold no floor up.
     app::HeldTest heldPieces();
-    // Carrying a column opens the storey over it, as the tools' presses do.
+    // Carrying a column opens the storey over it, and the pirate ship the two its upper parts stand on.
     void openStoreysOverColumn();
     // In Build mode, draws the grids again when a column was placed, moved or taken away.
     void checkColumns();
@@ -2893,6 +2922,8 @@ private:
     // with `sound` (none when null) and the buy or sell sound.
     void keepFloorPlan(std::int32_t cost, const char* sound);
     void stopFloorTool();
+    // Takes back what the Build tools only planned.
+    void stopPlans();
     // Shows `plan` laid in place of the last plan shown, which goes back to what it covered.
     void showFloorPlan(const std::vector<ts2::content::FloorQuarter>& plan);
     // Undo takes out the floors laid with `id` (`in` false) and redo lays them again.
@@ -2907,10 +2938,10 @@ private:
     // Where floors may go, for the storeys' grids drawn while the tool is used. Kept until floors are laid,
     // taken up again or brought back, or the tool stops, as working it out takes a while.
     std::optional<ts2::sim::FloorSupport> gridSupport_;
-    // Whether objects keep a floor off tile (x, y) of grid level `level`, as the game's floor check finds
-    // them, cached by tile while the tool is used.
-    bool floorObjectsBlock(std::int32_t level, std::int32_t x, std::int32_t y);
-    std::map<std::array<std::int32_t, 3>, bool> floorBlocked_;
+    // What stands on each tile, for the floor checks.
+    ts2::sim::FloorObjects floorObjects();
+    // `objects` and `support` must outlive the rules.
+    ts2::sim::FloorRules floorRules(const ts2::sim::FloorObjects& objects, const ts2::sim::FloorSupport* support);
     // The ground storey's floored quarters on tiles whose corners aren't in one plane, as the ground was
     // last drawn under them. Only there does the drawn ground need keeping under the floor.
     std::vector<std::uint64_t> twistedFloors_;
@@ -2927,7 +2958,7 @@ private:
         std::vector<ts2::content::FloorQuarter> before, after;
         // The corners the floors laid levelled, as they were and as they became.
         std::vector<ts2::content::CornerHeight> heightsBefore, heightsAfter;
-        // The ground a stroke on the ground storey levelled.
+        // The ground the stroke levelled.
         ts2::content::TerrainChanges ground;
     };
     std::vector<LaidFloors> floorsLaid_;
@@ -3211,6 +3242,7 @@ private:
     std::string cantAffordText();
     app::DialogBox flattenAsk_;
     app::DialogBox deleteHoodAsk_;
+    std::filesystem::path placeToDelete_;  // empty when the question is about a whole neighborhood
     // Undo puts the levelled corners back (`in` false) and redo levels them again.
     void toggleLevelled(std::uint32_t id, bool in);
     void terrainLevelled();
@@ -3304,8 +3336,9 @@ private:
     };
     // The staircase-list record of the staircase number `number`, or an empty one when it has none.
     BuiltStairs listedStairs(std::int32_t number);
-    // Takes away the whole staircase `object` is a piece of, giving back what its steps are worth, as the
-    // stairs tool's Ctrl click and Build mode's sledgehammer do. False when it isn't a stair piece.
+    // Takes away the whole staircase `object` is a piece of and gives back what its steps are worth. When one
+    // piece can't be deleted, all of it stays, and only the sledgehammer says why. False when `object` isn't a
+    // stair piece.
     bool deleteStaircase(std::uint32_t object, bool stairsTool);
     std::optional<std::int32_t> stairsPressedNumber_;  // the staircase a Ctrl press of the stairs tool was on
     std::uint32_t stairsPressedObject_ = 0;

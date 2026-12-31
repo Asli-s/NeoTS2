@@ -372,7 +372,7 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
         if (from_ && lifted_ != 0) {
             Change swap{Change::Kind::Swap, carried_, *from_, *to, 0};
             swap.replaced = lifted_;
-            record(swap);
+            recordHeld(swap, true);
         } else if (from_) {
             recordHeld({Change::Kind::Move, carried_, *from_, *to, 0}, true);
         }

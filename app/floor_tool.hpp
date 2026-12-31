@@ -3,6 +3,7 @@
 #include "content/floor_edit.hpp"
 #include "content/lot.hpp"
 #include "scene/assets.hpp"
+#include "sim/floor_check.hpp"
 #include "sim/floor_support.hpp"
 
 #include <cstdint>
@@ -53,14 +54,23 @@ enum class FloorStroke { Lay, Remove };
 // The quarters a stroke from `from` to `to` changes, with `pattern` (empty takes floors up): the quarter
 // at `to`, the room at `from` (Shift), or the rectangle's tiles, half a tile where a diagonal wall or fence
 // crosses a single one (`diagonal` 1 from its low corner, 2 the other way). Quarters that would not
-// change, and empty ones `allowed` refuses, are left out.
+// change, and those `limits` refuses, are left out.
 struct FloorStrokeShape {
     bool quarters = false, room = false;
+};
+// Unset, everything is allowed.
+struct FloorLimits {
+    std::function<bool(const ts2::sim::FloorTile& tile)> allowed;
+    // The only test where Shift lays over a room's floor.
+    std::function<bool(const ts2::sim::FloorTile& tile)> open;
 };
 std::vector<ts2::content::FloorQuarter> floorStroke(const ts2::content::Lot& lot, const FloorSpot& from, const FloorSpot& to,
                                                      const std::string& pattern, FloorStrokeShape shape,
                                                      const std::function<int(std::int32_t level, std::int32_t x, std::int32_t y)>& diagonal,
-                                                     const std::function<bool(std::int32_t level, std::int32_t x, std::int32_t y)>& allowed);
+                                                     const FloorLimits& limits);
+
+// The tiles with a quarter in the room at `from`. Empty outside a room.
+std::vector<FloorSpot> roomTiles(const ts2::content::Lot& lot, const FloorSpot& from);
 
 // A stroke taking floors up puts a deck's, foundation's, pool's or stage's own floor back over one.
 // Quarters that would not change are left out.

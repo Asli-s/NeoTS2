@@ -510,13 +510,14 @@ void Game::layFlatTop(const ts2::scene::RoofGrid& roof, RoofChange& change) {
     if (pattern.empty()) {
         return;
     }
-    floorBlocked_.clear();
+    const auto objects = floorObjects();
+    const auto rules = floorRules(objects, nullptr);
     const auto support = app::floorSupport(lot, *assets_.get(), &lotLife_->simulation().world());
     const std::int32_t level = ts2::content::groundGridLevel(lot) + roof.level + 1;
     constexpr int kMargin = ts2::scene::kMansardMargin, kQuarters = 4;
     for (auto x = static_cast<std::int32_t>(roof.rectMinX) + kMargin; x < static_cast<std::int32_t>(roof.rectMaxX) - kMargin; ++x) {
         for (auto y = static_cast<std::int32_t>(roof.rectMinY) + kMargin; y < static_cast<std::int32_t>(roof.rectMaxY) - kMargin; ++y) {
-            if (!support.allowed(level, x, y) || floorObjectsBlock(level, x, y)) {
+            if (!support.allowed(level, x, y) || ts2::sim::floorObjectsBlock(rules, {level, x, y})) {
                 continue;
             }
             for (int q = 0; q < kQuarters; ++q) {
@@ -837,12 +838,13 @@ float Game::floorStorey(std::int32_t level, RoofChange& change) {
     if (pattern.empty()) {
         return 0;
     }
-    floorBlocked_.clear();
+    const auto objects = floorObjects();
+    const auto rules = floorRules(objects, nullptr);
     const auto support = app::floorSupport(lot, *assets_.get(), &lotLife_->simulation().world());
     const std::int32_t gridLevel = ts2::content::groundGridLevel(lot) + level;
     std::vector<ts2::content::FloorQuarter> laid;
     for (const auto& tile : ts2::scene::openTiles(lot, ts2::scene::RoofHeights(lot, assets_.get()->pagodaTuning()), level)) {
-        if (!support.allowed(gridLevel, tile.x, tile.y) || floorObjectsBlock(gridLevel, tile.x, tile.y)) {
+        if (!support.allowed(gridLevel, tile.x, tile.y) || ts2::sim::floorObjectsBlock(rules, {gridLevel, tile.x, tile.y})) {
             continue;
         }
         constexpr int kQuarters = 4;
@@ -911,7 +913,6 @@ void Game::putRoofChange(const RoofChange& change, bool in) {
 }
 
 void Game::roofsChanged() {
-    floorBlocked_.clear();
     redrawLotRoofs();
     wallsChanged(true);
     supportChanged();

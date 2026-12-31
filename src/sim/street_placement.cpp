@@ -63,14 +63,17 @@ SnapTarget pulledToRoad(const World& world, const SimObject& object, const SnapT
     return pulled;
 }
 
-std::vector<Tile> tilesAt(const World& world, const SimObject& object, const SnapTarget& spot) {
+std::vector<PartSpot> partsAt(const World& world, const SimObject& object, const SnapTarget& spot) {
     std::vector<PartSpot> spots = partSpots(world, object, spot);
     spots.insert(spots.begin(), PartSpot{object.id, spot.x, spot.y, spot.level, spot.facing.value_or(object.data[1])});
+    std::erase_if(spots, [](const PartSpot& s) { return s.x < 0 || s.y < 0 || s.x == kOffLot || s.y == kOffLot; });
+    return spots;
+}
+
+std::vector<Tile> tilesAt(const World& world, const SimObject& object, const SnapTarget& spot) {
     std::vector<Tile> tiles;
-    for (const PartSpot& s : spots) {
-        if (s.x >= 0 && s.y >= 0 && s.x != kOffLot && s.y != kOffLot) {
-            tiles.push_back({static_cast<std::uint8_t>(s.x / kFixedTile), static_cast<std::uint8_t>(s.y / kFixedTile), static_cast<std::uint8_t>(s.level)});
-        }
+    for (const PartSpot& s : partsAt(world, object, spot)) {
+        tiles.push_back({static_cast<std::uint8_t>(s.x / kFixedTile), static_cast<std::uint8_t>(s.y / kFixedTile), static_cast<std::uint8_t>(s.level)});
     }
     return tiles;
 }

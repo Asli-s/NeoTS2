@@ -1079,6 +1079,15 @@ void TerrainEdit::flattenFloorBox(const TerrainCorner& a, const TerrainCorner& b
     }
 }
 
+void TerrainEdit::levelCorners(const std::vector<TerrainCorner>& corners, float h) {
+    std::vector<TerrainRefusal> refused;
+    for (const TerrainCorner& c : corners) {
+        if (cornerInLot(c) && height(c) != h) {
+            (void)flattenOne(c, h, refused);
+        }
+    }
+}
+
 std::int32_t TerrainEdit::flattenLotSteps() const {
     std::int32_t steps = 0;
     for (std::int32_t x = bounds_.minX; x <= bounds_.maxX + 1; ++x) {

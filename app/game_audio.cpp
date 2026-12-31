@@ -333,6 +333,9 @@ void Game::settleHand(bool keepHistory, bool asEscape) {
             buyHand_.cancel(*lotLife_);
         } else {
             buyHand_.click(*lotLife_, 0);
+            if (buyHand_.carrying()) {
+                buyHand_.cancel(*lotLife_);
+            }
         }
     }
     if (!keepHistory) {

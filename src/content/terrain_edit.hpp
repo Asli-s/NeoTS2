@@ -128,6 +128,8 @@ public:
     bool flattenDiamond(const TerrainCorner& a, const TerrainCorner& b, float h, std::uint32_t style, std::vector<TerrainRefusal>& refusals);
     // The floor tool's levelling: every corner of the box from `a` to `b` goes to `h` where the check allows.
     void flattenFloorBox(const TerrainCorner& a, const TerrainCorner& b, float h);
+    // Puts each corner at `h`, in turn, where the check allows. A corner in a pond stays.
+    void levelCorners(const std::vector<TerrainCorner>& corners, float h);
     // The terrain steps Flatten Lot moves in all, which its price is paid by. Each corner is rounded by
     // itself, a half to the even one.
     std::int32_t flattenLotSteps() const;

@@ -311,15 +311,11 @@ bool Game::awningPostsFree(const std::vector<ts2::content::AwningChange>& change
 }
 
 void Game::keepAwnings(AwningsBuilt built, std::int32_t cost) {
-    const bool levelled = !built.ground.empty();
     awningsBuilt_.push_back(std::move(built));
     buyHand_.recordAwnings(static_cast<std::uint32_t>(awningsBuilt_.size() - 1), cost);
     lotLife_->handPay(cost);
     if (cost != 0) {
         moneyText_.show(screen_, cost, lotMouseUi_[0], lotMouseUi_[1]);
-    }
-    if (levelled) {
-        floorBlocked_.clear();
     }
     lotShapeChanged();
 }
@@ -398,7 +394,6 @@ void Game::toggleAwnings(std::uint32_t id, bool in) {
     startWallManager();
     wallsChanged();
     if (!built.ground.empty()) {
-        floorBlocked_.clear();
         groundChanged();
     }
     lotShapeChanged();

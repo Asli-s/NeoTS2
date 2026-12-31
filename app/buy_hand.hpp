@@ -142,9 +142,7 @@ public:
     };
     [[nodiscard]] static std::optional<DragTurn> dragTurn(int dx, int dy, const std::function<std::array<float, 2>(std::int16_t)>& front);
     // Ctrl+Z or the undo arrow takes back the last change, money included, and Ctrl+Y or the redo arrow
-    // does it again. Each returns whether it did anything. An inventory item in the hand goes back into
-    // the inventory first. Neither works while the hand holds an object it lifted from the lot (what
-    // the game does then is not known yet).
+    // does it again. Each returns whether it did anything. The hand must be empty.
     bool undo(LotLife& lot);
     // Notes a Design tool change to `object`, from colours `before` to `after`, for `cost`.
     void recordRecolour(std::uint32_t object, std::vector<ts2::content::RecolourChoice> before,
@@ -157,17 +155,17 @@ public:
     // Builds the invisible walls round an elevator's shaft as it is put down (`stands`) and takes them
     // out as it is lifted, sold or smashed. Gives the id to record them with, none when nothing changed.
     void setShaft(std::function<std::optional<std::uint32_t>(std::uint32_t object, bool stands)> shaft) { shaft_ = std::move(shaft); }
-    // What a held object does to the lot around its spot, as driveways and garage doors do.
+    // What a held object does to the lot around its spot, as driveways, garage doors and columns do.
     struct LotPlan {
         // The facing toward the road, for an object that always faces it.
         std::function<std::optional<std::int16_t>(std::uint32_t object)> facing;
         // Moves a spot to the road's side of the lot, for an object that belongs there.
         std::function<void(std::uint32_t object, LotLife::HandSpot& spot)> pull;
-        // Changes the ground and walls for `spot`, in place of the last plan. False when there is nothing to change.
+        // Changes the ground, floors and walls for `spot`, in place of the last plan. False when there is nothing to change.
         std::function<bool(std::uint32_t object, const LotLife::HandSpot& spot)> show;
-        std::function<void()> refused;  // the spot was refused, which leaves only the ground changed
+        std::function<void()> refused;  // takes out the planned walls, and leaves the ground and floors
         std::function<void()> drop;
-        std::function<std::uint32_t()> keep;  // gives the id to record the walls and ground with
+        std::function<std::uint32_t()> keep;  // gives the id to record the plan with
     };
     void setLotPlan(LotPlan plan) { lotPlan_ = std::move(plan); }
     // Notes floors laid or taken up for `cost` (negative for a refund), undone and redone as walls are.

@@ -286,6 +286,12 @@ bool CheatProperties::get(std::string_view name) const {
     return isOnByDefault(name);
 }
 
+bool CheatProperties::tileLocks() const {
+    const auto found = values_.find("lockTiles");
+    const bool* on = found != values_.end() ? std::get_if<bool>(&found->second) : nullptr;
+    return on == nullptr || *on;
+}
+
 bool CheatProperties::isSet(std::string_view name) const {
     return values_.contains(name);
 }

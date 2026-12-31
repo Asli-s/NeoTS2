@@ -395,6 +395,7 @@ void Game::forgetBuildWork() {
     stairsLevelled_ = false;
     stairsBuilt_.clear();
     wallPlanGround_ = {};
+    handFloors_ = {};
     wallPlanOk_ = true;
     wallDemolished_.clear();
     wallDemolishWanted_.clear();

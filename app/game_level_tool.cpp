@@ -312,7 +312,6 @@ void Game::toggleLevelled(std::uint32_t id, bool) {
 }
 
 void Game::terrainLevelled() {
-    floorBlocked_.clear();
     groundChanged();
     wallsChanged();
     floorsChanged();
