@@ -581,10 +581,10 @@ void Game::menuClicked(int window, std::uint32_t id) {
             leavePreviewDescription();
         }
         if (id == kPreviewClose) {
-            screen_.setVisible(preview_, false);
+            screen_.hideDialog(preview_);
             screen_.setModal(-1);
         } else if (id == kPreviewPlay && inLot_) {
-            screen_.setVisible(preview_, false);
+            screen_.hideDialog(preview_);
             screen_.setModal(-1);
             closeChooser();
             askToLeave(chosen_);
@@ -910,6 +910,9 @@ void Game::hoverHand(const std::vector<std::uint8_t>& shown) {
         // A drag turn keeps the object in place.
         if (const auto at = buyDragFrom_ ? std::nullopt : app::BuyHand::floorPoint(lot_, shown, lotPicker_, eye, under, lot_.groundLevel)) {
             buyHand_.moved(*lotLife_, *at);
+            if (const std::uint32_t sound = buyHand_.takeSound(); audio_ && sound != 0) {
+                (void)audio_->playUiId(sound);
+            }
             openStoreysOverColumn();
             buyFloor_ = at->point;
             if (buyGrab_) {

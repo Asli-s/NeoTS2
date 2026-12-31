@@ -73,6 +73,9 @@ void AspirationBars::show(int sim, int aspirationScore, int lifetimeHappiness, i
         happinessAtFirst_ = happiness;
     }
     const bool platinum = ts2::content::isPlatinum(aspirationScore);
+    if (animate && aspiration_.platinumShown >= 0 && (aspiration_.platinumShown != 0) != platinum) {
+        screen_->queueSound(platinum ? "ui_aspiration_powerup" : "ui_aspiration_powerdown");
+    }
     paint(aspiration_, aspirationScore, -100, 100, platinum,
           platinum ? kPlatinumStripes : aspirationScore >= kGoldScore ? kGoldStripes : kStripes, animate, nowMs);
     paint(lifetime_, happiness * 100 / kLifetimeTop, 0, 100, happiness == kLifetimeTop,

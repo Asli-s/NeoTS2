@@ -337,6 +337,11 @@ public:
         std::int16_t object = 0;
         std::int16_t first = 0;
         std::int16_t last = 0;
+        // `count` slots past the first, back to it after the last.
+        std::int64_t startFrom(std::int64_t count) const {
+            const std::int64_t slots = std::int64_t{last} + 1 - first;
+            return first + (slots > 0 ? count % slots : count);
+        }
     };
     std::optional<SlotRedirect> slotRedirection(std::int16_t object, std::int16_t held, std::int16_t lastSlot, std::int16_t lastContainer);
 

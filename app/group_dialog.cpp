@@ -326,7 +326,7 @@ void GroupDialog::openNameBox(ts2::ui::Screen& screen) {
     paintFills(screen, nameRoot_, kScripts, kNameScript);
     screen.move(nameRoot_, (screen.size()[0] - screen.width(nameRoot_)) / 2, (screen.size()[1] - screen.height(nameRoot_)) / 2);
     screen.raise(nameRoot_);
-    screen.setModal(nameRoot_);
+    screen.setModalQuietly(nameRoot_);
     name_.attach(screen, screen.find(nameRoot_, kNameEdit), kMostNameCharacters, true);
     name_.setText(screen, setup_.texts.newName);
     name_.selectAll(screen);

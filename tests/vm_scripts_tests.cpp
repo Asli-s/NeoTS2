@@ -69,6 +69,13 @@ ScriptEnd runScript(const char* source) {
     return r.outcome == Outcome::True ? ScriptEnd::True : ScriptEnd::False;
 }
 
+void slotRedirectionsSkipWithinTheirRange() {
+    using Redirect = ts2::sim::LotSimulation::SlotRedirect;
+    const Redirect three{1, 2, 4};
+    CHECK(three.startFrom(0) == 2 && three.startFrom(2) == 4 && three.startFrom(3) == 2 && three.startFrom(7) == 3);
+    CHECK((Redirect{1, 3, 2}.startFrom(5) == 8));
+}
+
 void buyModeSortsGoodsByLot() {
     using namespace ts2::sim;
     CHECK(sortsByCommunity(1) && sortsByCommunity(5) && !sortsByCommunity(0) && !sortsByCommunity(2) && !sortsByCommunity(8));
@@ -4312,6 +4319,7 @@ std::vector<Test> vmScriptTests() {
         {"scripts can't change class metatables", scriptsCantChangeClassMetatables},
         {"shared tables copy within a limit", sharedTablesCopyWithinALimit},
         {"patterns stop within limits", patternsStopWithinLimits},
+        {"slot redirections skip within their range", slotRedirectionsSkipWithinTheirRange},
         {"Buy mode sorts goods by lot", buyModeSortsGoodsByLot},
     };
 }

@@ -469,6 +469,7 @@ int Screen::add(const ui::Window& source, int parent) {
     }
     w.buffered = source.flag("winflag_pbuff");
     w.blends = source.get("winflag_alphablend") != "no";
+    w.fadeEffects = source.flag("winflag_fadeeffects");
     w.inBuffer = w.buffered ||
                  (parent >= 0 && static_cast<std::size_t>(parent) < windows_.size() && windows_[static_cast<std::size_t>(parent)].inBuffer);
     w.keyed = source.flag("winflag_pbufftrans") ||
@@ -956,6 +957,7 @@ void Screen::remove(int window) {
     for (const int child : std::vector<int>(windows_[static_cast<std::size_t>(window)].children)) {
         remove(child);
     }
+    endDialog(window);
     Window& w = windows_[static_cast<std::size_t>(window)];
     release(w.textImage);
     release(w.tipImage);
@@ -2072,6 +2074,35 @@ void Screen::showTip(int window) {
 }
 
 void Screen::setModal(int window) {
+    // A dialog can close after the one it opened over, whose handle is free by then.
+    if (window >= 0 && std::find(freeWindows_.begin(), freeWindows_.end(), window) == freeWindows_.end()) {
+        Window& w = windows_[static_cast<std::size_t>(window)];
+        if (w.modalUse == ModalUse::None) {
+            w.modalUse = ModalUse::Dialog;
+            queueSound(w.fadeEffects ? "ui_softwindow_open" : "ui_hardwindow_open");
+        }
+    }
+    setModalQuietly(window);
+}
+
+void Screen::endDialog(int window) {
+    Window& w = windows_[static_cast<std::size_t>(window)];
+    if (std::exchange(w.modalUse, ModalUse::None) == ModalUse::Dialog) {
+        queueSound(w.fadeEffects ? "ui_softwindow_close" : "ui_hardwindow_close");
+    }
+}
+
+void Screen::hideDialog(int window) {
+    if (window >= 0) {
+        endDialog(window);
+        setVisible(window, false);
+    }
+}
+
+void Screen::setModalQuietly(int window) {
+    if (window >= 0 && windows_[static_cast<std::size_t>(window)].modalUse == ModalUse::None) {
+        windows_[static_cast<std::size_t>(window)].modalUse = ModalUse::Quiet;
+    }
     modal_ = window;
     if (modal_ >= 0 && hover_ >= 0 && !inside(hover_, modal_)) {
         hideTip();

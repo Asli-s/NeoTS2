@@ -1988,6 +1988,9 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
         cursors_.show(app::Cursors::kArrow);
     } else if ((command == cmd::kRaiseObject || command == cmd::kLowerObject) && tools && buyHand_.carrying() && lotUi_.handMode()) {
         buyHand_.raise(*lotLife_, command == cmd::kRaiseObject ? 1 : -1);
+    } else if (command == cmd::kNextSlot && !e.repeat && tools && buyHand_.carrying() && lotUi_.handMode()) {
+        // Whether a held key goes on to more slots in the game is not known yet.
+        buyHand_.nextSlot(*lotLife_);
     } else if (command == cmd::kCancel && tools && lotUi_.inventoryHand()) {
         lotUi_.selectNoReward();
     } else if (command == cmd::kDeleteObject && !e.repeat && tools && buyHand_.carrying() && lotUi_.buyOrBuild()) {
@@ -2035,7 +2038,10 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
         // With an object in hand "," and "." turn it, once a press. Sims 1 Style turns the
         // other way.
         if (!e.repeat) {
-            buyHand_.turn(*lotLife_, (binding.param < 0 ? -1 : 1) * (sims1Turn_ ? -1 : 1));
+            buyHand_.turn(*lotLife_, ((binding.param < 0) != sims1Turn_ ? -1 : 1) * (cheats_.eighthTurns() ? 1 : 2));
+            if (audio_) {
+                (void)audio_->playUi("ui_object_rotate");
+            }
         }
     } else if (dialogOpen() && app::LotView::isTurnOrZoom(command)) {
     } else if (!e.repeat || !app::LotView::isTurn(command)) {

@@ -11,6 +11,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -113,6 +114,9 @@ public:
     // The mouse moved over `at`: the held object goes to the spot it snaps to there, or to `at`
     // itself where it can't stand.
     void moved(LotLife& lot, const FloorPoint& at);
+    void nextSlot(LotLife& lot);
+    // The UI sound the held object made since last asked, 0 for none.
+    std::uint32_t takeSound() { return std::exchange(sound_, 0u); }
     // `grid` is snapObjectsToGrid. `quarters` is the hand's Ctrl+F toggle with
     // quarterTilePlacementEnabled on, for objects that allow quarter tiles.
     struct Snap {
@@ -274,6 +278,9 @@ private:
     // The lifted object, put aside where it stood while the hand holds its other version instead.
     std::uint32_t lifted_ = 0;
     std::optional<std::array<float, 3>> lastSpot_;  // x, y and storey
+    // The spot a door or window last made its sound at. The next one held is still silent there.
+    std::optional<std::array<float, 3>> doorSoundSpot_;
+    std::uint32_t sound_ = 0;
     Snap snap_;
     std::optional<FloorPoint> point_;  // where the mouse last was
     bool bad_ = false;

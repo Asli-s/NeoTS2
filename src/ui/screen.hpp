@@ -68,8 +68,12 @@ public:
     // and a press on one let go over another clicks it. -1 takes the button out of its group.
     void setButtonGroup(int window, int group);
     // Only the buttons of this window and the windows inside it respond to the mouse (-1: all). A
-    // tip showing for a window outside it goes away.
+    // tip showing for a window outside it goes away. The window plays a dialog's opening sound the first
+    // time, and remove or hideDialog plays the closing one.
     void setModal(int window);
+    // The same for a window the game doesn't run as a dialog, or whose sounds play elsewhere.
+    void setModalQuietly(int window);
+    void hideDialog(int window);
     int modal() const { return modal_; }
     void setText(int window, const std::string& text);
     // A text box's selection (bytes `begin` to `end` of its text, shown in its highlight colour, none
@@ -286,6 +290,7 @@ private:
     enum class ButtonState { Normal, Hover, Pressed, Disabled };
     enum class HAlign { Left, Centre, Right };
     enum class VAlign { Top, Middle, Bottom };
+    enum class ModalUse { None, Quiet, Dialog };
     struct Window {
         Kind kind = Kind::Other;
         std::uint32_t id = 0;
@@ -325,6 +330,8 @@ private:
         bool covers = false;    // see setCovers
         bool secondView = false;  // see setSecondView
         bool blends = true;     // winflag_alphablend is not "no"
+        bool fadeEffects = false;
+        ModalUse modalUse = ModalUse::None;
         bool toggle = false;             // a toggle button (style=toggle): pressed frame only while checked
         bool holdsChecked = false;       // toggle=on: a toggle button that looks pressed while held too
         std::optional<std::array<float, 4>> background;  // a picture window's fill under its picture
@@ -497,6 +504,7 @@ private:
     bool mouseDown_ = false, actedOnPress_ = false;
     std::function<void(int window)> onPress_, onRelease_;
     int modal_ = -1;
+    void endDialog(int window);
     std::array<int, 2> size_{0, 0};
     int hover_ = -1;          // the button with a tip, or else the window with a tip, the mouse is over
     struct SpotTip {

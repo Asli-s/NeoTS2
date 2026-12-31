@@ -322,7 +322,7 @@ void LotUi::load() {
             cameraButtons_[i] = child(screen_, puck_, kCameraButtons[i]);
         }
         wallMenu_ = child(screen_, puck_, kWallMenu);
-        wallMenuFade_.attach(screen_, wallMenu_);
+        wallMenuFade_.attachPopup(screen_, wallMenu_);
         optionsMenu_.setMenu(options_, OptionsMenu::kNarrowLotButtons);
         gameOptions_.load(GameOptionsPanel::Place::Lot);
         graphicsOptions_.load(GraphicsOptionsPanel::Place::Lot);
@@ -770,7 +770,7 @@ void LotUi::openWallMenu() {
         screen_.setChecked(child(screen_, wallMenu_, static_cast<std::uint32_t>(mode + 1)), mode == wallMode_);
     }
     wallMenuFade_.show(true);
-    screen_.setModal(wallMenu_);
+    screen_.setModalQuietly(wallMenu_);  // its fade plays the sounds
 }
 
 void LotUi::closeWallMenu() {

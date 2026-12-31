@@ -1991,7 +1991,7 @@ void NeighborhoodUi::showCard(std::uint32_t lot, int lotX, int lotY, bool join) 
     screen_.raise(card_);
     cardLot_ = lot;
     if (joining_) {
-        screen_.setModal(card_);
+        screen_.setModalQuietly(card_);
     }
     setFriendsShown(false);
     enableFriendsButton();
@@ -2464,7 +2464,7 @@ void NeighborhoodUi::showTenants(std::uint32_t lot, int lotX, int lotY) {
     pickingTenant_ = true;
     showCard(lot, lotX, lotY);
     if (cardLot_ == lot) {
-        screen_.setModal(card_);
+        screen_.setModalQuietly(card_);
     } else {
         pickingTenant_ = false;
     }

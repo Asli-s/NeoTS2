@@ -93,6 +93,14 @@ void Game::openNeighborhood(std::optional<CollegePick> college) {
     }
     openPackage_ = package;
     ts2::diag::step("opening neighborhood " + ts2::diag::utf8(openPackage_.filename()));
+    // The loading screen goes first, as closing it makes the window under it modal again.
+    loadingScreen_.close(screen_);
+    screen_.hideDialog(preview_);
+    if (chooserOpen()) {
+        closeChooser();
+    } else {
+        screen_.setModal(-1);
+    }
     hoodLoadStarted_ = ts2::platform::ticksNs();
     building_ = startNeighborhoodBuild(openPackage_);
     showNeighborhoodLoading();
@@ -130,7 +138,7 @@ void Game::subHoodAnswer(const app::SubHoodChooser::Answer& answer) {
         subHoods_.close(screen_);
         leavePreviewDescription();
         if (inLot_) {
-            screen_.setVisible(preview_, false);
+            screen_.hideDialog(preview_);
             screen_.setModal(-1);
             closeChooser();
             leaveToCollege_ = std::move(college);
@@ -310,8 +318,8 @@ void Game::showNeighborhood(Built built) {
         hoodUi_.graphicsOptions().show(true);
 
     }
-    screen_.setVisible(menu_, false);
-    screen_.setVisible(preview_, false);
+    screen_.hideDialog(menu_);
+    screen_.hideDialog(preview_);
     screen_.setModal(-1);
     dropVideos();
     if (options_.bin == "chooser") {
@@ -428,7 +436,7 @@ void Game::showChooser() {
 void Game::closeChooser() {
     clickedTile_.reset();  // a tile clicked just before has no preview to open now
     leaveTileNames();
-    screen_.setVisible(menu_, false);
+    screen_.hideDialog(menu_);
     screen_.setModal(-1);
     if (inLot_) {
         lotUi_.hideForFreeCamera(false);

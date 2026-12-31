@@ -48,18 +48,15 @@ void Game::answerDeleteNeighborhood(bool yes) {
         return;
     }
     description_.unfocus(screen_);
-    screen_.setVisible(preview_, false);
+    screen_.hideDialog(preview_);
     screen_.setModal(-1);
-    const auto refuse = [&](const std::string& text) {
-        hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, text, {{kOk, data_.text(kUiText, kOkText)}}, nullptr);
-    };
     if ((inNeighborhood_ || inLot_) && chosen_ == openHood_) {
         const bool placeOpen = openPackage_ != ts2::content::neighborhoodPackage(openFolder_);
-        refuse(data_.text(kNeighborhoodText, placeOpen ? kPlaceLoadedText : kLoadedText));
+        showHoodMessage(data_.text(kNeighborhoodText, placeOpen ? kPlaceLoadedText : kLoadedText));
         return;
     }
     if (hoods_.size() == 1) {
-        refuse(data_.text(kNeighborhoodText, kLastText));
+        showHoodMessage(data_.text(kNeighborhoodText, kLastText));
         return;
     }
     // The tile's video is read on another thread, and its open file would keep the folder in place.

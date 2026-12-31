@@ -550,6 +550,36 @@ void largeTipsStayWhileTheMouseDoes() {
     CHECK(shownAt("H||||L", 1) && shownAt("H||||L", 4));
 }
 
+void dialogsSoundAsTheyOpenAndClose() {
+    using Sounds = std::vector<std::string>;
+    Rig rig("");
+    auto& screen = rig.screen;
+    const auto add = [&](const std::string& fades) {
+        const ts2::ui::Window dialog{{{"iid", "IGZWinGen"}, {"winflag_visible", "yes"}, {"winflag_fadeeffects", fades}, {"area", "(0,0,9,9)"}}, {}};
+        return screen.addWindows({dialog}, 0, 0);
+    };
+    const int soft = add("yes"), hard = add("no"), quiet = add("no");
+    screen.setModal(soft);
+    CHECK((screen.takeSounds() == Sounds{"ui_softwindow_open"}));
+    screen.setModal(hard);
+    CHECK((screen.takeSounds() == Sounds{"ui_hardwindow_open"}));
+    screen.remove(hard);
+    screen.setModal(soft);
+    CHECK((screen.takeSounds() == Sounds{"ui_hardwindow_close"}) && screen.modal() == soft);
+    screen.setModalQuietly(quiet);
+    screen.setModal(quiet);
+    screen.setModal(-1);
+    screen.remove(quiet);
+    screen.setModal(quiet);
+    CHECK(screen.takeSounds().empty());
+    screen.hideDialog(soft);
+    screen.hideDialog(soft);
+    screen.hideDialog(-1);
+    CHECK((screen.takeSounds() == Sounds{"ui_softwindow_close"}) && !screen.visible(soft));
+    screen.setModal(soft);
+    CHECK((screen.takeSounds() == Sounds{"ui_softwindow_open"}));
+}
+
 void screensHandOverTheirSoundsOnce() {
     Rig rig("");
     auto& screen = rig.screen;
@@ -734,6 +764,7 @@ std::vector<Test> textLayoutTests() {
         {"windows follow the screen's size", windowsFollowTheScreensSize},
         {"large tips stay while the mouse does", largeTipsStayWhileTheMouseDoes},
         {"screens hand over their sounds once", screensHandOverTheirSoundsOnce},
+        {"dialogs sound as they open and close", dialogsSoundAsTheyOpenAndClose},
         {"script buttons follow their press rules", scriptButtonsFollowTheirPressRules},
         {"script constants give colors", scriptConstantsGiveColors},
     };

@@ -373,6 +373,7 @@ std::uint32_t Game::buyToolCursor() const {
     case Tool::Floor: break;  // the game's floor tool cursor is not known yet
     case Tool::WallPaint: break;  // nor the wall paint tool's
     case Tool::Stairs: break;     // nor the stairs tool's
+    case Tool::Railing: break;
     case Tool::Platform: break;   // nor the platform tool's
     case Tool::GardenPlot: break;  // nor the garden plot tool's
     case Tool::Awning: break;     // nor the awning tool's
@@ -611,7 +612,11 @@ void Game::dragTurnHand(float x, float y) {
     if (!turn) {
         return;
     }
+    const std::int16_t before = lotLife_->handFacing(buyHand_.carried());
     buyHand_.face(*lotLife_, turn->facing);
+    if (audio_ && lotLife_->handFacing(buyHand_.carried()) != before) {
+        (void)audio_->playUi("ui_object_rotate");
+    }
     buyDragCursor_ = kCursors[turn->quarter];
     buyDragLifted_ = false;
     cursors_.show(*buyDragCursor_);

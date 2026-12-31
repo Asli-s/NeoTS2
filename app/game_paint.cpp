@@ -168,7 +168,8 @@ void Game::updatePaintTool(const std::optional<std::array<float, 3>>& ray) {
     }
     const bool remove = ts2::platform::ctrlHeld();
     const bool room = ts2::platform::keyHeld(ts2::platform::Key::Shift);
-    const std::string side = picked ? std::format("{} {} {} {} {}", picked->from.x, picked->from.y, picked->to.x, picked->to.y, picked->from.level)
+    const std::string side = picked ? std::format("{} {} {} {} {} {}", picked->from.x, picked->from.y, picked->from.level, picked->to.x, picked->to.y,
+                                                  picked->to.level)
                                     : std::string();
     const std::string mode = std::format("{} {} {}", remove, room, choice->pattern);
     const std::string key = std::format("{}|{}|{}", side, mode, paintHeld_);
@@ -194,8 +195,9 @@ void Game::updatePaintTool(const std::optional<std::array<float, 3>>& ray) {
             const std::string own = style != scripts.wallStyles.end() && !style->second.defaultPattern.empty() ? style->second.defaultPattern
                                                                                                            : std::string(kBlankPattern);
             const std::string pattern = remove ? own : choice->pattern;
+            bool planned = false;
             if (!room) {
-                changed = planPaint(*picked, pattern) || changed;
+                planned = planPaint(*picked, pattern);
             } else {
                 // Shift goes round the room from the side both ways, as far as the sides have the covering
                 // the side had.
@@ -206,10 +208,18 @@ void Game::updatePaintTool(const std::optional<std::array<float, 3>>& ray) {
                 };
                 std::size_t forward = 0;
                 for (; forward < around.size() && sameAsWas(around[forward]); ++forward) {
-                    changed = planPaint(around[forward], pattern) || changed;
+                    planned = planPaint(around[forward], pattern) || planned;
                 }
                 for (std::size_t back = around.size(); back > forward + 1 && sameAsWas(around[back - 1]); --back) {
-                    changed = planPaint(around[back - 1], pattern) || changed;
+                    planned = planPaint(around[back - 1], pattern) || planned;
+                }
+            }
+            changed = changed || planned;
+            // As in the game, coming back to the side that sounded last is silent.
+            if (planned && !remove && side != paintSoundSide_) {
+                paintSoundSide_ = side;
+                if (audio_) {
+                    (void)audio_->playUi("ui_build_wallcovering_appear");
                 }
             }
         }

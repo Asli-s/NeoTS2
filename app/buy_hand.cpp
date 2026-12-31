@@ -1019,19 +1019,37 @@ void BuyHand::moved(LotLife& lot, const FloorPoint& at) {
     if (lot.handStandsOnPosts(carried_)) {
         key = {std::floor(raw.x + 0.5f), std::floor(raw.y + 0.5f), static_cast<float>(raw.storey)};
     }
-    const bool newSpot = lastSpot_ != key;
-    if (newSpot && !road && lot.handTurnsToWalls(carried_)) {
-        lastSpot_ = key;
-        retest(lot, facing, true);
+    if (lastSpot_ == key) {
+        if (bad_) {
+            lot.handMove(carried_, raw);
+        }
         return;
     }
-    // Connecting columns join their neighbours as they are carried, in the put's User Placement.
-    if (newSpot) {
-        lastSpot_ = key;
+    lastSpot_ = key;
+    if (!road && lot.handTurnsToWalls(carried_)) {
+        retest(lot, facing, true);
+        // The spot's own floor plan is laid now, so another facing may fit.
+        if (bad_ && planned_) {
+            retest(lot, facing, true);
+        }
+    } else {
+        // Connecting columns join their neighbours as they are carried, in the put's User Placement.
         place(lot, spot, raw);
-    } else if (bad_) {
-        lot.handMove(carried_, raw);
     }
+    if (!bad_ && doorSoundSpot_ != key && lot.handHoldsDoorOrWindow(carried_)) {
+        constexpr std::uint32_t kDoorFits = 0xFF3F944B;  // a sound id, leakcheck: ok
+        doorSoundSpot_ = key;
+        sound_ = kDoorFits;
+    }
+}
+
+void BuyHand::nextSlot(LotLife& lot) {
+    if (carried_ == 0 || !point_) {
+        return;
+    }
+    lot.handNextSlot();
+    lastSpot_.reset();
+    moved(lot, *point_);
 }
 
 void BuyHand::setSnap(LotLife& lot, Snap snap) {

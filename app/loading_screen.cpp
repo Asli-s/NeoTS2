@@ -76,7 +76,7 @@ void LoadingScreen::open(ts2::ui::Screen& screen, int width, int height, const C
     layOut(screen, width, height);
     // Nothing under the screen takes the mouse or shows its tip while it is up.
     modalBefore_ = screen.modal();
-    screen.setModal(root_);
+    screen.setModalQuietly(root_);
 }
 
 void LoadingScreen::resize(ts2::ui::Screen& screen, int width, int height) {
@@ -86,7 +86,7 @@ void LoadingScreen::resize(ts2::ui::Screen& screen, int width, int height) {
     screen.remove(root_);
     layOut(screen, width, height);
     showPicture(screen);
-    screen.setModal(root_);
+    screen.setModalQuietly(root_);
 }
 
 void LoadingScreen::layOut(ts2::ui::Screen& screen, int width, int height) {

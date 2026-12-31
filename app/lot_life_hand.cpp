@@ -239,7 +239,7 @@ bool LotLife::handStandsOnPosts(std::uint32_t object) {
     constexpr std::size_t kPlacementFlagsField = 0x2A;
     constexpr std::uint16_t kOnFenceTop = 0x2000;
     const auto* o = lotObject(object);
-    return o != nullptr && (o->data[kPlacementFlagsField] & kOnFenceTop) != 0;
+    return o != nullptr && ts2::sim::standsOnFencePost(*o);
 }
 
 std::optional<ts2::sim::LotSimulation::PlaceRefusal> LotLife::handPlaceRefusal(std::uint32_t object, const HandSpot& spot, bool fencesAllowed,
@@ -290,10 +290,13 @@ std::vector<std::uint32_t> LotLife::smashedWith(std::uint32_t object) {
 }
 
 std::uint32_t LotLife::handPutDownSound(std::uint32_t object) {
-    constexpr std::uint32_t kPutDown = 0xFF600621, kPutDownMarked = 0xFFFF2F08;  // sound ids, leakcheck: ok
+    constexpr std::uint32_t kPutDown = 0xFF600621, kPutDownMarked = 0xFFFF2F08, kDoorPutDown = 0xFFA0EFDE;  // sound ids, leakcheck: ok
     constexpr std::size_t kSoundFlagsField = 0x45;
     constexpr std::uint16_t kMarked = 0x04;
     const auto* o = lotObject(object);
+    if (handHoldsDoorOrWindow(object)) {
+        return kDoorPutDown;
+    }
     const auto* type = o != nullptr ? sim_->code().objectType(o->definition.guid()) : nullptr;
     const auto* master = type != nullptr ? sim_->code().multiTileMaster(*type) : nullptr;
     return master != nullptr && (master->definition.field(kSoundFlagsField) & kMarked) != 0 ? kPutDownMarked : kPutDown;
@@ -420,6 +423,18 @@ void LotLife::handPut(std::uint32_t object, const HandSpot& spot) {
     }
 }
 
+bool LotLife::handHoldsDoorOrWindow(std::uint32_t object) {
+    const auto* o = lotObject(object);
+    return o != nullptr && isDoorOrWindow(o->definition.guid());
+}
+
+void LotLife::handNextSlot() {
+    ++handSlotMemory_.skipped;
+    if (handSlotMemory_.slot < std::numeric_limits<std::int16_t>::max()) {
+        ++handSlotMemory_.slot;
+    }
+}
+
 std::optional<LotLife::HandSpot> LotLife::handSlotAt(std::uint32_t object, const HandSpot& spot) {
     constexpr std::size_t kHeightsField = 4, kSlotFlagsField = 0x62;
     constexpr std::int16_t kSlotRedirection = 0x04;
@@ -438,6 +453,8 @@ std::optional<LotLife::HandSpot> LotLife::handSlotAt(std::uint32_t object, const
                               static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::floor(spot.y)), 0, 255)),
                               static_cast<std::uint8_t>(std::clamp(spot.storey, 0, 255))};
     const auto mask = static_cast<std::uint16_t>(held->data[kHeightsField]);
+    // The slot each search starts from. As in the game, a redirection moves it for the objects after too.
+    std::int64_t start = handSlotMemory_.skipped;
     for (const std::int16_t id : world.idsIncludingRemoved([&](const ts2::sim::SimObject& o) {
              return !o.removed && !o.isPerson() && o.tile == tile && std::find(group.begin(), group.end(), o.id) == group.end();
          })) {
@@ -445,14 +462,15 @@ std::optional<LotLife::HandSpot> LotLife::handSlotAt(std::uint32_t object, const
         if (on == nullptr) {
             continue;
         }
-        // The slot search starts from the redirection's first slot.
-        std::uint32_t start = 0;
         if ((on->data[kSlotFlagsField] & kSlotRedirection) != 0) {
             if (const auto to = sim_->slotRedirection(on->id, held->id, handSlotMemory_.slot, handSlotMemory_.container)) {
                 if (const auto* r = world.find(to->object)) {
                     on = r;
+                    if (handSlotMemory_.container != -1 && handSlotMemory_.container != r->id) {
+                        start = 0;
+                    }
                 }
-                start = static_cast<std::uint32_t>(static_cast<std::int32_t>(to->first));
+                start = to->startFrom(start);
             }
         }
         // A multi-tile part may hand its slots to another part of its object.
@@ -481,7 +499,7 @@ std::optional<LotLife::HandSpot> LotLife::handSlotAt(std::uint32_t object, const
         while (i < count && !fits(i)) {
             ++i;
         }
-        const std::size_t from = start % count;
+        const std::size_t from = static_cast<std::uint32_t>(start) % count;
         std::size_t at = i;
         if (from > 0) {
             at = i % count + from;
@@ -497,7 +515,7 @@ std::optional<LotLife::HandSpot> LotLife::handSlotAt(std::uint32_t object, const
         if (!moveObjects_ && !sim_->takesInSlot(held->id, container->id, slot)) {
             return forget();
         }
-        handSlotMemory_ = {slot, container->id};
+        handSlotMemory_ = {slot, container->id, handSlotMemory_.container == container->id ? handSlotMemory_.skipped : 0u};
         return HandSpot{static_cast<float>(container->x) / 65536.0f, static_cast<float>(container->y) / 65536.0f, container->level,
                         container->data[kDirectionField], container->id, slot};
     }

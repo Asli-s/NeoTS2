@@ -374,6 +374,7 @@ void Game::forgetBuildWork() {
     paintPlanCost_ = 0;
     paintPlanKey_.clear();
     paintPlanMode_.clear();
+    paintSoundSide_.clear();
     paintHover_.reset();
     paintHeld_ = false;
     paintOutline_.reset();
@@ -385,7 +386,6 @@ void Game::forgetBuildWork() {
     floorSupport_.reset();
     gridSupport_.reset();
     supportColumns_.clear();
-    floorBlocked_.clear();
     wallPlanned_.clear();
     wallPlanWanted_.clear();
     wallsBuilt_.clear();

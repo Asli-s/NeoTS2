@@ -494,9 +494,10 @@ public:
     // Whether the hand turns `object` to fit against walls: any of bits 0x5F of its data 0x0D is set,
     // and its category (data 0x3B) isn't 0x7D.
     bool handTurnsToWalls(std::uint32_t object);
-    // The UI sound a put-down of `object` makes, another when its multi-tile master's OBJD field 0x45
-    // has bit 0x04. Not done yet: the sound of doors and windows.
+    // Doors and windows have their own sound, and so do objects whose multi-tile master's OBJD field
+    // 0x45 has bit 0x04.
     std::uint32_t handPutDownSound(std::uint32_t object);
+    bool handHoldsDoorOrWindow(std::uint32_t object);
     // An object's object data 4 (the surfaces it may stand on) and 0x2A (its placement flags).
     std::array<std::uint16_t, 2> handPlacementFlags(std::uint32_t object);
     // A lot position (in tiles) at the floor of `storey`, in the scene.
@@ -565,8 +566,12 @@ public:
     // display) first runs its Slot Redirection, which may send the hand to another object's slots
     // and say which slot to start from. A multi-tile part with OBJD field 0x1F above 0 offers the
     // slots of the part whose field 0x1F is its negative. The slot and container last found go to the
-    // next Slot Redirection. Not done yet: the game's test of the slot's point against the world.
+    // next Slot Redirection, and handNextSlot moves the start on. Not done yet: the game's test of the
+    // slot's point against the world.
     std::optional<HandSpot> handSlotAt(std::uint32_t object, const HandSpot& spot);
+    // The next slot search starts one slot further on. A search that finds no slot, or one of another
+    // object than the last, starts from the first again.
+    void handNextSlot();
     // Forgets the slot and container last found, as a new object comes into the hand.
     void handForgetSlot() { handSlotMemory_ = {}; }
     // Whether the hand also runs `object`'s User Placement before testing a spot and again after
@@ -775,7 +780,7 @@ public:
     bool handRepeats(std::uint32_t object, std::uint32_t guid, bool always);
     // Whether `object` or another of its parts is a fireplace's mantle or hearth by its own code.
     bool handIsFireplace(std::uint32_t object);
-    // 1 mantle, 2 chimney, 3 cap, 4 hearth, 5 hearth pipe, 6 pipe cap, by the object's own code.
+    // A sim::FireplacePiece, 0 for another object.
     std::int16_t fireplacePiece(ts2::sim::SimObject& part);
     bool dormKeeps(const ts2::sim::SimObject& object);
     // Takes a purchase's `cost` from the funds, or nothing in free build.
