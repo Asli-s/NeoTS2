@@ -1553,7 +1553,7 @@ bool Game::newNeighborhoodEvent(const pf::Event& e) {
 }
 
 bool Game::collegePreviewEvent(const pf::Event& e) {
-    if (auto* box = colleges_.previewDescription()) {
+    if (auto* box = deleteHoodAsk_.isOpen() ? nullptr : colleges_.previewDescription()) {
         const auto [ux, uy] = mouseOnUi();
         const bool left = e.button == pf::MouseButton::Left;
         if (e.type == pf::Event::Type::MouseDown && left && box->mouseDown(screen_, ux, uy, ts2::platform::ticksNs() / 1'000'000, e.shift)) {
@@ -2199,6 +2199,12 @@ void Game::windowClicked(int window) {
     }
     if (newNeighborhood_.isOpen()) {
         newNeighborhoodAnswer(newNeighborhood_.clicked(screen_, window));
+        return;
+    }
+    if (deleteHoodAsk_.isOpen()) {
+        if (const auto button = deleteHoodAsk_.clicked(screen_, window)) {
+            answerDeleteNeighborhood(*button == kYesButton);
+        }
         return;
     }
     // It says what is wrong with the city picked in the chooser under it.

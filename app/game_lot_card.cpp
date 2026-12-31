@@ -78,7 +78,7 @@ void Game::startRenamingLot() {
 void Game::answerRenameLot(app::PlaceLotDialog::Answer answer) {
     // The neighborhood may still be saving an earlier change, which the next one is written over.
     if (answer == app::PlaceLotDialog::Answer::None ||
-        (answer == app::PlaceLotDialog::Answer::Ok && (moveLot_.saved.valid() || moveLot_.writing.valid() || placeLot_.saved.valid()))) {
+        (answer == app::PlaceLotDialog::Answer::Ok && lotSaveRunning())) {
         return;
     }
     const std::uint32_t lot = renamingLot_;

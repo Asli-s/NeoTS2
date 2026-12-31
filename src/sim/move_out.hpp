@@ -3,6 +3,7 @@
 #include "formats/dbpf_writer.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace ts2::sim {
@@ -18,9 +19,12 @@ struct MoveOut {
 
 // Takes the household off its home in the main neighborhood's package. It is paid what the lot is
 // worth. A dorm and a Greek house pay nothing, and an apartment gives its deposit back. The members of
-// a Greek house lose their membership. Returns an empty text when it worked, else why not, and the
-// package is then not to be written.
-std::string moveHouseholdOut(dbpf::PackageImage& main, const MoveOut& out);
+// a Greek house lose their membership. `placing` is the package that places the home, which can be
+// `main`. Returns an empty text when it worked, else why not, and the package is then not to be written.
+std::string moveHouseholdOut(dbpf::PackageImage& main, const dbpf::PackageImage& placing, const MoveOut& out);
+
+// `hood` is the package that places the apartment. None when its inventories can't be read.
+std::optional<std::int32_t> apartmentDeposit(const dbpf::PackageImage& hood, std::int32_t home);
 
 // The lots' side, in any package that places the home or its building: the home loses its owner, a
 // Greek house becomes an ordinary house, and the building no longer lists the household. False when

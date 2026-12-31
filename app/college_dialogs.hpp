@@ -38,6 +38,7 @@ public:
 
     // Shows the chooser of neighborhood type `type` (2 colleges, 3 downtowns, 4 shopping districts,
     // 5 vacation destinations) centred on a `width` x `height` screen, with the plus tile last.
+    // Without `quit`, as over a lot, neither Quit nor a preview's Delete can be used.
     // False when the type has no chooser or its script is missing.
     bool openChooser(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height, const std::string& hoodName,
                      std::vector<College> colleges, bool quit, std::uint32_t type);
@@ -48,14 +49,15 @@ public:
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return chooser_ >= 0; }
     std::uint32_t type() const { return type_; }
+    std::size_t placeCount() const { return colleges_.size(); }
     // Shows the chooser's plumbob frame whose time has come.
     void tick(ts2::ui::Screen& screen);
 
     // What a click asks for.
     struct Answer {
-        enum class Kind { None, Closed, Quit, Create, Make, Play, Custom } kind = Kind::None;
+        enum class Kind { None, Closed, Quit, Create, Make, Play, Delete, Custom } kind = Kind::None;
         std::vector<std::string> templates;  // for Make, the templates to make colleges of
-        std::filesystem::path college;       // for Play, the package of the college to open
+        std::filesystem::path college;       // for Play and Delete, the package of the college
         std::string collegeName;             // and its name
         std::uint32_t customType = 0;        // for Custom, the type to make from a city
     };
@@ -78,6 +80,7 @@ private:
     ts2::content::UiData* data_ = nullptr;
     std::uint32_t type_ = 0;
     int chooser_ = -1, create_ = -1;
+    bool overLot_ = false;
     int toggle_ = -1;
     std::string intro_;  // the create dialog's own text, shown while no template is picked
     int plumbob_ = -1;

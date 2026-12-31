@@ -728,7 +728,7 @@ void Game::putHoodCamera(ts2::dbpf::PackageImage& hood) const {
 
 void Game::saveHoodCamera() {
     // A lot being moved or placed writes the neighborhood it read before.
-    if (options_.lock == nullptr || moveLot_.saved.valid() || moveLot_.writing.valid() || placeLot_.saved.valid()) {
+    if (options_.lock == nullptr || lotSaveRunning()) {
         return;
     }
     auto view = hoodCameraToSave();

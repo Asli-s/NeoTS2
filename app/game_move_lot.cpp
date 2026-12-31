@@ -123,7 +123,7 @@ void plantChanges(const std::vector<ts2::nhood::PlacedRecord>& before, const std
 
 void Game::turnCarriedLot(int param) {
     const bool busy = neighborhoodCovered() || dialogOpen() || hoodRefreshing_.valid() || hoodSceneInUse() || loading(lotSimBuilding_) ||
-                      moveLot_.saved.valid() || moveLot_.writing.valid() || placeLot_.saved.valid();
+                      lotSaveRunning();
     if (busy) {
         return;
     }

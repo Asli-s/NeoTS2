@@ -133,6 +133,7 @@ bool CollegeDialogs::openChooser(ts2::ui::Screen& screen, ts2::content::UiData& 
     }
     data_ = &data;
     type_ = type;
+    overLot_ = !quit;
     modalBefore_ = screen.modal();
     screen.move(chooser_, (width - screen.width(chooser_)) / 2, (height - screen.height(chooser_)) / 2);
     const int title = screen.find(chooser_, kChooserTitle);
@@ -221,16 +222,19 @@ void CollegeDialogs::showPage(ts2::ui::Screen& screen) {
 }
 
 // A college's preview is the main menu's neighborhood preview, laid over the chooser, which the
-// chooser's shade darkens. A college shows no Delete button and no sub-neighborhood buttons.
+// chooser's shade darkens. It shows no sub-neighborhood buttons, and no Delete button over a lot or for
+// the only college.
 void CollegeDialogs::openPreview(ts2::ui::Screen& screen, std::size_t college) {
     preview_ = screen.load(kScripts, kPreview, 0, 0);
     if (preview_ < 0) {
         return;
     }
     screen.move(preview_, screen.x(chooser_), screen.y(chooser_));
+    constexpr std::uint32_t kCollegeType = 2;
+    const bool deletes = !overLot_ && (type_ != kCollegeType || colleges_.size() > 1);
     for (const int c : screen.children(preview_)) {
         const std::uint32_t id = screen.id(c);
-        if (id == kPreviewDelete || id == kPreviewCollege || id == kPreviewDowntown || id == kPreviewShopping || id == kPreviewVacation) {
+        if ((id == kPreviewDelete && !deletes) || id == kPreviewCollege || id == kPreviewDowntown || id == kPreviewShopping || id == kPreviewVacation) {
             screen.setVisible(c, false);
         }
     }
@@ -409,6 +413,8 @@ CollegeDialogs::Answer CollegeDialogs::clicked(ts2::ui::Screen& screen, int wind
             closePreview(screen);
         } else if (id == kPreviewPlay && screen.parent(window) == preview_ && previewed_ < colleges_.size()) {
             return {Kind::Play, {}, colleges_[previewed_].package, colleges_[previewed_].name};
+        } else if (id == kPreviewDelete && screen.parent(window) == preview_ && !overLot_ && previewed_ < colleges_.size()) {
+            return {Kind::Delete, {}, colleges_[previewed_].package, colleges_[previewed_].name};
         }
         return {};
     }

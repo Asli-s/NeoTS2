@@ -772,6 +772,8 @@ void Game::collegeAnswer(const app::CollegeDialogs::Answer& answer) {
             leaveToCollege_ = CollegePick{answer.college, answer.collegeName};
             askToLeave(openHood_);
         }
+    } else if (answer.kind == Kind::Delete && !inLot_ && !collegeMaking_.valid()) {
+        askToDeletePlace(answer);
     } else if (answer.kind == Kind::Make && !answer.templates.empty() && !collegeMaking_.valid()) {
         makingType_ = colleges_.type();
         closeCollegeChooser();
@@ -1107,7 +1109,7 @@ std::optional<std::array<int, 2>> Game::lotCentreOnUi(std::uint32_t lot) const {
 void Game::freeEmptyApartments() {
     // The package has one writer at a time, and a lot being loaded has read it already.
     if (!apartmentsToFree_ || inLot_ || !inNeighborhood_ || travelTo_ || leavingFor_ || loadingScene() || hoodSceneInUse() || hoodRefreshing_.valid() ||
-        neighborhoodCovered() || dialogOpen() || moveLot_.saved.valid() || moveLot_.writing.valid() || placeLot_.saved.valid() || collegeMaking_.valid()) {
+        neighborhoodCovered() || dialogOpen() || lotSaveRunning() || collegeMaking_.valid()) {
         return;
     }
     apartmentsToFree_ = false;

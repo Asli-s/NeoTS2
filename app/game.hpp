@@ -368,6 +368,10 @@ private:
     // that is open and the last one stay.
     void askToDeleteNeighborhood();
     void answerDeleteNeighborhood(bool yes);
+    // The same for one added place, from its preview in a chooser.
+    void askToDeletePlace(const app::CollegeDialogs::Answer& answer);
+    void answerDeletePlace(const std::filesystem::path& place);
+    std::string deletePlace(const std::filesystem::path& place);
     void showPreview();
     void leaveTileName(std::size_t tile);
     void leaveTileNames();

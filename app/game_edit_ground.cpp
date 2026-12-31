@@ -103,7 +103,7 @@ void Game::stepGroundEdits() {
         tool.waiting.clear();
         markPickedGround();
     }
-    const bool busy = mover.saved.valid() || mover.writing.valid() || placeLot_.saved.valid() || hoodRefreshing_.valid() || hoodSceneInUse();
+    const bool busy = lotSaveRunning() || hoodRefreshing_.valid() || hoodSceneInUse();
     if (tool.from && !busy && tool.corners.x0 < tool.corners.x1 && tool.corners.y0 < tool.corners.y1 && !hoodOverlayMade(pickedGround_)) {
         markPickedGround();
     }
@@ -165,7 +165,7 @@ void Game::stepGroundEdits() {
 }
 
 void Game::changeTerrainType(const std::string& name) {
-    const bool busy = moveLot_.saved.valid() || moveLot_.writing.valid() || placeLot_.saved.valid() || hoodRefreshing_.valid() || loadingScene() || collegeMaking_.valid();
+    const bool busy = lotSaveRunning() || hoodRefreshing_.valid() || loadingScene() || collegeMaking_.valid();
     if (!inNeighborhood_ || options_.lock == nullptr || busy || moveLot_.lot != 0 || placeLot_.hood) {
         return;
     }

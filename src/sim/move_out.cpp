@@ -63,7 +63,13 @@ bool leaveGreekHouse(ngbh::Record& record, std::int32_t home) {
 
 } // namespace
 
-std::string moveHouseholdOut(dbpf::PackageImage& main, const MoveOut& out) {
+std::optional<std::int32_t> apartmentDeposit(const dbpf::PackageImage& hood, std::int32_t home) {
+    const auto tokens = std::ranges::find_if(hood.resources, [](const auto& r) { return r.key.type == ngbh::kType; });
+    const auto record = tokens != hood.resources.end() ? ngbh::readAnyRecord(bodyOf(*tokens)) : std::nullopt;
+    return record ? std::optional(deposit(*record, home)) : std::nullopt;
+}
+
+std::string moveHouseholdOut(dbpf::PackageImage& main, const dbpf::PackageImage& placing, const MoveOut& out) {
     try {
         dbpf::StoredResource* household = find(main, fami::kType, out.family);
         if (household == nullptr) {
@@ -74,7 +80,13 @@ std::string moveHouseholdOut(dbpf::PackageImage& main, const MoveOut& out) {
             return "the household's record holds bytes that can't be written back";
         }
         std::int64_t paid = out.lotType == lot_type::kDorm || out.lotType == lot_type::kGreekHouse ? 0 : out.worth;
-        if (out.lotType == lot_type::kApartment || out.lotType == lot_type::kGreekHouse) {
+        if (out.lotType == lot_type::kApartment) {
+            const auto given = apartmentDeposit(placing, out.home);
+            if (!given) {
+                return "the inventories of its neighborhood could not be read";
+            }
+            paid = *given;
+        } else if (out.lotType == lot_type::kGreekHouse) {
             const auto tokens = std::ranges::find_if(main.resources, [](const auto& r) { return r.key.type == ngbh::kType; });
             std::optional<ngbh::Record> record;
             if (tokens != main.resources.end()) {
@@ -87,9 +99,7 @@ std::string moveHouseholdOut(dbpf::PackageImage& main, const MoveOut& out) {
             if (!record) {
                 return "the neighborhood's inventories could not be read";
             }
-            if (out.lotType == lot_type::kApartment) {
-                paid = deposit(*record, out.home);
-            } else if (leaveGreekHouse(*record, out.home)) {
+            if (leaveGreekHouse(*record, out.home)) {
                 *tokens = dbpf::storeResource(tokens->key, ngbh::writeRecord(*record));
             }
         }

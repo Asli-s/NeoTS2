@@ -433,6 +433,8 @@ add_library(ts2sim
     src/sim/household_combine.cpp
     src/sim/send_to_college.cpp
     src/sim/move_out.cpp
+    src/sim/clear_place.cpp
+    src/sim/delete_place.cpp
     src/sim/move_in_rules.cpp
     src/sim/neighbor_lot_click.cpp
     src/sim/empty_lot.cpp
