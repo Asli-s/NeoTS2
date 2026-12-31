@@ -451,7 +451,7 @@ inline std::vector<std::uint8_t> slidingResourceNode(const std::string& name, co
 // A resource node (CRES) whose tree is a root, a joint named `jointName` at rest at the model's
 // origin, and under it a shape reference node that draws the shape.
 inline std::vector<std::uint8_t> jointedResourceNode(const std::string& name, const std::string& shapeName,
-                                                     const std::string& jointName) {
+                                                     const std::string& jointName, float jointHeight = 0) {
     constexpr std::uint32_t kResourceNodeBlock = 0xE519C933, kTransformBlock = 0x65246462, kShapeRefBlock = 0x65245517;
     Bytes b;
     container(b, {keyOf(kShpe, shapeName)}, {kResourceNodeBlock, kTransformBlock, kShapeRefBlock});
@@ -472,8 +472,8 @@ inline std::vector<std::uint8_t> jointedResourceNode(const std::string& name, co
             b.u32(c);
         }
     };
-    auto atRest = [&] {
-        for (const float v : {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f}) {
+    auto atRest = [&](float height = 0) {
+        for (const float v : {0.0f, 0.0f, height, 0.0f, 0.0f, 0.0f, 1.0f}) {
             b.f32(v);
         }
     };
@@ -483,7 +483,7 @@ inline std::vector<std::uint8_t> jointedResourceNode(const std::string& name, co
     compositionTree(name, {1});
     header("cTransformNode", kTransformBlock, 7);
     compositionTree(jointName, {2});
-    atRest();
+    atRest(jointHeight);
     b.u32(0);  // joint 0
     header("cShapeRefNode", kShapeRefBlock, 21);
     header("cRenderableNode", 0, 5);

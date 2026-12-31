@@ -1856,12 +1856,10 @@ int SceneBuilder::addMaterial(const std::string& key, Material m) {
 
 namespace {
 
-// Moves a mesh group's vertices (and normals and tangents, if any) by its joints' `moves` (one per
-// joint of the group, none to leave a joint out): each vertex follows up to four joints, weighted
-// (three weights stored, the fourth what is left). Vertices of joints left out stay where they are.
-// Tangents keep their length, as the game's vertex shader turns them by the weighted joints'
-// matrices without normalizing.
-void moveByJoints(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group& group, const std::vector<std::optional<Transform>>& moves,
+// Moves a mesh group's vertices by its joints' `moves`. Each follows up to four joints (three weights
+// stored, the fourth what is left), one without a joint goes to `place`. Tangents keep their length,
+// as in the game's vertex shader.
+void moveByJoints(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group& group, const std::vector<Transform>& moves, const Transform& place,
                   std::vector<float>& positions, std::vector<float>& normals, std::vector<float>& tangents) {
     const std::size_t vertices = positions.size() / 3;
     const sg::Element* indices = mesh.find(link, sg::kBlendIndices);
@@ -1880,24 +1878,24 @@ void moveByJoints(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::G
             const std::uint8_t b = indices->data[v * 4 + k];
             float w = k < perVertex ? weights[v * perVertex + k] : left;
             left -= k < perVertex ? w : 0;
-            if (b == 0xFF || b >= moves.size() || !moves[b] || w <= 0) {
+            if (b == 0xFF || b >= moves.size() || w <= 0) {
                 continue;
             }
             float q[3] = {positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]};
-            moves[b]->apply(q, true);
+            moves[b].apply(q, true);
             for (int i = 0; i < 3; ++i) {
                 p[i] += w * q[i];
             }
             if (withNormals) {
                 float m[3] = {normals[v * 3], normals[v * 3 + 1], normals[v * 3 + 2]};
-                moves[b]->apply(m, false);
+                moves[b].apply(m, false);
                 for (int i = 0; i < 3; ++i) {
                     n[i] += w * m[i];
                 }
             }
             if (withTangents) {
                 float m[3] = {tangents[v * 3], tangents[v * 3 + 1], tangents[v * 3 + 2]};
-                moves[b]->apply(m, false);
+                moves[b].apply(m, false);
                 for (int i = 0; i < 3; ++i) {
                     t[i] += w * m[i];
                 }
@@ -1905,6 +1903,13 @@ void moveByJoints(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::G
             used += w;
         }
         if (used <= 0) {
+            place.apply(&positions[v * 3], true);
+            if (withNormals) {
+                place.apply(&normals[v * 3], false);
+            }
+            if (withTangents) {
+                place.apply(&tangents[v * 3], false);
+            }
             continue;
         }
         for (int i = 0; i < 3; ++i) {
@@ -1926,46 +1931,33 @@ void moveByJoints(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::G
     }
 }
 
-// Moves a mesh group's vertices from the bind pose to `pose`, each joint by its place in the pose.
-// Vertices of joints the pose lacks stay where they are.
-void skin(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group& group, const std::map<int, std::string>& joints,
-          const Pose& pose, std::vector<float>& positions, std::vector<float>& normals, std::vector<float>& tangents) {
-    std::vector<std::optional<Transform>> moves(group.bones.size());
+// Places a skinned mesh group by its joints alone, wherever its shape node sits. False, with nothing
+// moved, for a group that isn't skinned or that `place` puts in the same spot.
+bool placeByJoints(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group& group, const std::map<int, std::string>& joints,
+                   const Pose& pose, const Transform& place, std::vector<float>& positions, std::vector<float>& normals,
+                   std::vector<float>& tangents) {
+    constexpr float kSame = 1e-5f;
+    const std::size_t vertices = positions.size() / 3;
+    const sg::Element* indices = mesh.find(link, sg::kBlendIndices);
+    if (indices == nullptr || mesh.find(link, sg::kBlendWeights) == nullptr || indices->data.size() < vertices * 4 || !link.aliases[0].empty()) {
+        return false;
+    }
+    std::vector<Transform> moves(group.bones.size(), place);
+    bool differs = false;
     for (std::size_t b = 0; b < group.bones.size(); ++b) {
         const std::uint16_t j = group.bones[b];
         const auto name = joints.find(j);
-        if (j >= mesh.inverseBinds.size() || name == joints.end()) {
-            continue;
-        }
-        if (const auto at = pose.find(name->second); at != pose.end()) {
+        const auto at = name != joints.end() && j < mesh.inverseBinds.size() ? pose.find(name->second) : pose.end();
+        if (at != pose.end()) {
             const auto& inverse = mesh.inverseBinds[j];
             moves[b] = at->second * Transform::of(inverse.translation, inverse.rotation);
+            differs = differs || !std::ranges::equal(moves[b].m, place.m, [](float x, float y) { return std::fabs(x - y) <= kSame; });
         }
     }
-    moveByJoints(mesh, link, group, moves, positions, normals, tangents);
-}
-
-// Places a skinned mesh group by its joints alone, as the game draws one: where it is drawn with
-// every joint at rest (its shape node's rest place `rest`), moved by how far each of its joints moved
-// from rest (`moved`, in the model). False, with nothing moved, for a group not skinned.
-bool followSavedJoints(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group& group, const std::map<int, std::string>& joints,
-                       const Pose& moved, const Transform& rest, std::vector<float>& positions, std::vector<float>& normals,
-                       std::vector<float>& tangents) {
-    const std::size_t vertices = positions.size() / 3;
-    const sg::Element* indices = mesh.find(link, sg::kBlendIndices);
-    if (indices == nullptr || mesh.find(link, sg::kBlendWeights) == nullptr || group.bones.empty() || indices->data.size() < vertices * 4 ||
-        !link.aliases[0].empty()) {
-        return false;
+    if (differs) {
+        moveByJoints(mesh, link, group, moves, place, positions, normals, tangents);
     }
-    std::vector<std::optional<Transform>> moves(group.bones.size(), rest);
-    for (std::size_t b = 0; b < group.bones.size(); ++b) {
-        const auto name = joints.find(group.bones[b]);
-        if (const auto at = name != joints.end() ? moved.find(name->second) : moved.end(); at != moved.end()) {
-            moves[b] = at->second * rest;
-        }
-    }
-    moveByJoints(mesh, link, group, moves, positions, normals, tangents);
-    return true;
+    return differs;
 }
 
 // Gives a mesh group's vertices their morphs (see Primitive::morphs): each stream's deltas, one per
@@ -2055,9 +2047,9 @@ int skinEntry(const std::string& joint, const Transform& inverseBind, const Tran
 
 // Gives a mesh group's vertices their joints and weights for skinning when drawn: up to four joints
 // each (three weights stored, the fourth what is left), as entries of the mesh's skin (`skin`,
-// added to as needed, `placement` is where the group's shape sits). Weights of joints the model
-// doesn't name are dropped and the rest scaled up to one. A vertex left without any follows no
-// joint. Returns false (and adds nothing) when the group has no skinning data. A link that reaches
+// added to as needed). Weights of joints the model doesn't name are dropped and the rest scaled up
+// to one. A vertex left without any follows no joint and goes to `placement`, where the group's
+// shape sits. Returns false (and adds nothing) when the group has no skinning data. A link that reaches
 // its positions through aliases is skinned only when its blend data holds one entry per vertex, as
 // the faces of NPCs kept in the object packages do (the Therapist's). `severalJoints` is also set for
 // vertices with several joints that follow only one.
@@ -2073,7 +2065,6 @@ bool skinData(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group
     }
     const std::vector<float> weights = sg::floats(*weightElement);
     const std::size_t perVertex = weights.size() / std::max<std::size_t>(vertices, 1);
-    auto entry = [&](const std::string& joint, const Transform& inverseBind) { return skinEntry(joint, inverseBind, placement, rests, skin); };
     // The group's joints as skin entries.
     std::vector<int> entries(group.bones.size(), -1);
     for (std::size_t b = 0; b < group.bones.size(); ++b) {
@@ -2081,7 +2072,7 @@ bool skinData(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group
         const auto name = joints.find(j);
         if (j < mesh.inverseBinds.size() && name != joints.end()) {
             const auto& inverse = mesh.inverseBinds[j];
-            entries[b] = entry(name->second, Transform::of(inverse.translation, inverse.rotation));
+            entries[b] = skinEntry(name->second, Transform::of(inverse.translation, inverse.rotation), Transform{}, rests, skin);
         }
     }
     p.joints.assign(vertices * 4, 255);
@@ -2110,7 +2101,7 @@ bool skinData(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group
             for (std::size_t k = 0; k < 4; ++k) {
                 p.weights[v * 4 + k] /= used;
             }
-        } else if (const int none = entry("", Transform{}); none >= 0) {
+        } else if (const int none = skinEntry("", Transform{}, placement, rests, skin); none >= 0) {
             p.joints[v * 4] = static_cast<std::uint8_t>(none);
             p.weights[v * 4] = 1;
         }
@@ -2365,10 +2356,10 @@ std::optional<SceneBuilder::ModelShapes> SceneBuilder::readModelShapes(const std
             model.rests.try_emplace(lower(n.name), Transform::of(n.translation, n.rotation));
         }
     }
-    std::vector<Transform> world(tree.nodes.size()), restWorld(tree.nodes.size());
+    std::vector<Transform> world(tree.nodes.size());
     std::vector<bool> seen(tree.nodes.size(), false);
     std::map<std::string, Transform> jointPlaces;  // where each named node sits in the model
-    auto walk = [&](auto&& self, std::uint32_t index, const Transform& parent, const Transform& parentRest, const std::string& under,
+    auto walk = [&](auto&& self, std::uint32_t index, const Transform& parent, const std::string& under,
                     int depth) -> void {
         if (index >= tree.nodes.size() || seen[index] || depth > 64) {
             return;
@@ -2383,9 +2374,8 @@ std::optional<SceneBuilder::ModelShapes> SceneBuilder::readModelShapes(const std
             placed = found != places->end() ? &found->second : nullptr;
         }
         world[index] = parent * (placed != nullptr ? *placed : rest);
-        restWorld[index] = parentRest * rest;
-        if (places != nullptr && node.joint >= 0 && node.joint < 0x7FFFFFFF && !node.name.empty()) {
-            model.savedMoves.insert_or_assign(lower(node.name), world[index] * restWorld[index].rigidInverse());
+        if (node.joint >= 0 && node.joint < 0x7FFFFFFF && !node.name.empty()) {
+            model.places.insert_or_assign(lower(node.name), world[index]);
         }
         // A named shape node is a joint itself, which its shapes follow.
         const std::string next = (node.kind == sg::SceneNode::Kind::Transform || node.kind == sg::SceneNode::Kind::ShapeRef) &&
@@ -2405,7 +2395,7 @@ std::optional<SceneBuilder::ModelShapes> SceneBuilder::readModelShapes(const std
                 if (l < tree.container.links.size() && tree.container.links[l].type == kShpe) {
                     if (const auto data = assets_.byKey(tree.container.links[l])) {
                         try {
-                            model.shapes.push_back({readShape(*data), world[index], next, fromNode, restWorld[index]});
+                            model.shapes.push_back({readShape(*data), world[index], next, fromNode});
                             model.shapes.back().block = static_cast<int>(index);
                         } catch (const std::exception& ex) {
                             diag::warnOnce(std::string("models: a shape that can't be read is left out: ") + ex.what());
@@ -2415,11 +2405,11 @@ std::optional<SceneBuilder::ModelShapes> SceneBuilder::readModelShapes(const std
             }
         }
         for (const auto c : node.children) {
-            self(self, c, world[index], restWorld[index], next, depth + 1);
+            self(self, c, world[index], next, depth + 1);
         }
     };
     if (!tree.nodes.empty()) {
-        walk(walk, 0, Transform{}, Transform{}, {}, 0);
+        walk(walk, 0, Transform{}, {}, 0);
         // Nodes the root didn't reach: start from those no node lists as a child.
         std::vector<bool> isChild(tree.nodes.size(), false);
         for (const auto& n : tree.nodes) {
@@ -2431,7 +2421,7 @@ std::optional<SceneBuilder::ModelShapes> SceneBuilder::readModelShapes(const std
         }
         for (std::uint32_t i = 0; i < tree.nodes.size(); ++i) {
             if (!seen[i] && !isChild[i]) {
-                walk(walk, i, Transform{}, Transform{}, {}, 0);
+                walk(walk, i, Transform{}, {}, 0);
             }
         }
         // A mirror camera's plane moves with its glass node into the model.
@@ -2661,12 +2651,8 @@ std::optional<Primitive> SceneBuilder::groupPrimitive(const ModelRequest& reques
             p.tangents.clear();
         }
     }
-    if (request.pose != nullptr) {
-        skin(data, link, group, model.joints, *request.pose, p.positions, p.normals, p.tangents);
-    }
-    const bool followsJoints = request.pose == nullptr && !request.skinned && !model.savedMoves.empty() &&
-                               followSavedJoints(data, link, group, model.joints, model.savedMoves, placed.restPlace, p.positions, p.normals,
-                                                 p.tangents);
+    const Pose& pose = request.pose != nullptr ? *request.pose : model.places;
+    const bool followsJoints = !request.skinned && placeByJoints(data, link, group, model.joints, pose, xf, p.positions, p.normals, p.tangents);
     // Morphs move a vertex before its joints do, so a group posed here, to a fixed pose, keeps none.
     if (request.pose == nullptr) {
         morphData(data, link, mesh.morphs, p);
@@ -2681,11 +2667,9 @@ std::optional<Primitive> SceneBuilder::groupPrimitive(const ModelRequest& reques
             xf.apply(&p.positions[i], true);
         }
     }
-    // A group placed by its joints keeps its morphs turned as it sits at rest.
-    for (std::size_t i = 0; !skinnedHere && i + 2 < p.positionDeltas.size(); i += 3) {
-        const Transform& turn = followsJoints ? placed.restPlace : xf;
-        turn.apply(&p.positionDeltas[i], false);
-        turn.apply(&p.normalDeltas[i], false);
+    for (std::size_t i = 0; !skinnedHere && !followsJoints && i + 2 < p.positionDeltas.size(); i += 3) {
+        xf.apply(&p.positionDeltas[i], false);
+        xf.apply(&p.normalDeltas[i], false);
     }
     if (p.normals.size() == p.positions.size()) {
         for (std::size_t i = 0; !skinnedHere && !followsJoints && i + 2 < p.normals.size(); i += 3) {
@@ -2744,19 +2728,9 @@ void SceneBuilder::addPickMeshes(const ModelRequest& request, const ModelShapes&
             }
             const auto& bind = data.inverseBinds[*joint];
             const Transform inverse = Transform::of(bind.translation, bind.rotation);
-            // A hull is stored in its joint's own space. Placed where the joint sits at rest, it is
-            // then moved like the groups.
-            const Transform rest = inverse.rigidInverse();
-            for (std::size_t i = 0; i + 2 < p.positions.size(); i += 3) {
-                rest.apply(&p.positions[i], true);
-            }
-            std::optional<Transform> move;
-            if (request.pose != nullptr) {
-                if (const auto at = request.pose->find(name->second); at != request.pose->end()) {
-                    move = at->second * inverse;
-                }
-            } else if (request.skinned) {
-                const int entry = skinEntry(name->second, inverse, xf, model.rests, mesh.skin);
+            Transform hullPlace = inverse.rigidInverse();
+            if (request.skinned) {
+                const int entry = skinEntry(name->second, inverse, Transform{}, model.rests, mesh.skin);
                 if (entry < 0) {
                     return;
                 }
@@ -2766,16 +2740,15 @@ void SceneBuilder::addPickMeshes(const ModelRequest& request, const ModelShapes&
                     p.joints[v * 4] = static_cast<std::uint8_t>(entry);
                     p.weights[v * 4] = 1;
                 }
-                placedHere = true;
-            } else if (!model.savedMoves.empty()) {
-                // As followSavedJoints places a group: by how far the joint moved from rest.
-                const auto at = model.savedMoves.find(name->second);
-                move = at != model.savedMoves.end() ? at->second * placed.restPlace : placed.restPlace;
-                placedHere = true;
+            } else {
+                const Pose& pose = request.pose != nullptr ? *request.pose : model.places;
+                const auto at = pose.find(name->second);
+                hullPlace = at != pose.end() ? at->second : xf * hullPlace;
             }
-            for (std::size_t i = 0; move && i + 2 < p.positions.size(); i += 3) {
-                move->apply(&p.positions[i], true);
+            for (std::size_t i = 0; i + 2 < p.positions.size(); i += 3) {
+                hullPlace.apply(&p.positions[i], true);
             }
+            placedHere = true;
         } else if (request.skinned && !placed.node.empty()) {
             placedHere = skinToNode(placed.node, placed.fromNode, mesh.skin, p);
         }

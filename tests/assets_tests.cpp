@@ -3465,7 +3465,7 @@ void nullMaterialsDrawNothing() {
 void jointHullsAreClickedWhereTheirJointsRest() {
     testres::MeshSkin skin{0, 1, {0, 0, 1}, {-0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0, 0.5f, 0}};
     auto resources = testres::squareModel("chair");
-    resources[0].data = testres::jointedResourceNode("chair_cres", "chair_shpe", "Slot_Seat");
+    resources[0].data = testres::jointedResourceNode("chair_cres", "chair_shpe", "Slot_Seat", 1);
     resources[3].data = testres::mesh("chair_tslocator_gmdc", "square", {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}, {0, 1, 1, 1, 1, 0, 0, 0},
                                       {0, 1, 2, 0, 2, 3}, nullptr, &skin);
     const auto root = testres::gameFolder("neots2-builder-hull-test", resources);
@@ -3484,6 +3484,30 @@ void jointHullsAreClickedWhereTheirJointsRest() {
         }
     }
     std::filesystem::remove_all(root);
+}
+
+void skinnedGroupsStandWhereTheirBonesAre() {
+    for (const float bind : {1.0f, 0.0f}) {
+        const testres::MeshSkin skin{0, 1, {0, 0, bind}, {-0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0, 0.5f, 0}};
+        auto resources = testres::squareModel("sink");
+        resources[0].data = testres::jointedResourceNode("sink_cres", "sink_shpe", "Slot_Seat", 1);
+        resources[3].data = testres::mesh("sink_tslocator_gmdc", "square", {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}, {0, 1, 1, 1, 1, 0, 0, 0},
+                                          {0, 1, 2, 0, 2, 3}, nullptr, &skin);
+        const auto root = testres::gameFolder("neots2-builder-bones-test", resources);
+        {
+            ts2::scene::Assets assets(root);
+            ts2::scene::SceneBuilder builder(assets);
+            const int still = builder.model("sink", {}), moving = builder.skinnedModel("sink", {});
+            CHECK(still >= 0 && moving >= 0);
+            if (still >= 0 && moving >= 0) {
+                const auto& mesh = builder.scene().meshes[static_cast<std::size_t>(still)];
+                CHECK(mesh.primitives.front().positions[2] == 1 - bind && mesh.pick.size() == 1 && mesh.pick.front().positions[2] == 1);
+                const auto& skinned = builder.scene().meshes[static_cast<std::size_t>(moving)];
+                CHECK(skinned.skin.size() == 1 && skinned.skin.front().placement.m == ts2::scene::Transform{}.m);
+            }
+        }
+        std::filesystem::remove_all(root);
+    }
 }
 
 void modelsAreMadeAgainAtAnotherDetail() {
@@ -4933,6 +4957,7 @@ std::vector<Test> assetTests() {
         {"saved joints move the model", savedJointsMoveTheModel},
         {"saved joints move skinned groups", savedJointsMoveSkinnedGroups},
         {"joint hulls are clicked where their joints rest", jointHullsAreClickedWhereTheirJointsRest},
+        {"skinned groups stand where their bones are", skinnedGroupsStandWhereTheirBonesAre},
         {"models are made again at another detail", modelsAreMadeAgainAtAnotherDetail},
         {"a level without a click shape takes the first item's", aLevelWithoutAClickShapeTakesTheFirstItems},
         {"a hair's simpler twin is found by name", aHairsSimplerTwinIsFoundByName},
