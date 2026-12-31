@@ -146,6 +146,9 @@ bool Manager::makeRoom(Group group, float priority) {
     if (!groupFull && !allFull) {
         return true;
     }
+    if (away_) {
+        return false;
+    }
     Instance* victim = nullptr;
     float lowest = std::numeric_limits<float>::infinity();
     for (Instance& instance : instances_) {
@@ -206,7 +209,7 @@ std::optional<std::uint32_t> Manager::start(const Request& request, const TrackS
             }
             if (old.settings.instanceMode == 1) {
                 old.stopped = true;
-            } else if (old.settings.looping || old.gamePaused || old.outOfRange) {
+            } else if (old.settings.looping || old.gamePaused || away_ || old.outOfRange) {
                 end(old);
             } else {
                 old.loose = true;
@@ -228,7 +231,7 @@ std::optional<std::uint32_t> Manager::start(const Request& request, const TrackS
         return drop(Dropped::Chance);
     }
     const bool paused = groupPaused(request.group);
-    if (paused && droppedWhilePaused(request.group, settings)) {
+    if ((paused || away_) && droppedWhilePaused(request.group, settings)) {
         return drop(Dropped::GroupPaused);
     }
     const float primaryGain = gainAt(request, settings);
@@ -518,7 +521,7 @@ Manager::Output Manager::output(Instance& instance, double elapsedMs) {
         instance.fade = target < instance.fade ? std::max(target, instance.fade - step) : std::min(target, instance.fade + step);
     }
     // The fade-in waits for the first of the sample to play.
-    if (instance.risen < 1 && instance.playedMs > 0 && target > 0) {
+    if (instance.risen < 1 && instance.playedMs > 0 && target > 0 && !away_) {
         instance.risen = std::min(1.0f, instance.risen + static_cast<float>(elapsedMs / s.fadeInMs));
     }
     volume *= instance.fade * instance.risen;
@@ -540,7 +543,7 @@ Manager::Output Manager::output(Instance& instance, double elapsedMs) {
     if (instance.request.group == Group::Television && speed > 2) {
         out.tempo = static_cast<float>(kAnimationSpeeds[speed]);
     }
-    out.advancing = instance.fade > 0 || target > 0;
+    out.advancing = !away_ && (instance.fade > 0 || target > 0);
     out.mono = channelGains(azimuthRadians, 1)[0];
     out.stereo = channelGains(azimuthRadians, 2);
     for (EarGains* gains : {&out.mono, &out.stereo[0], &out.stereo[1]}) {

@@ -23,6 +23,7 @@ void System::stopObject(std::int16_t) {}
 void System::stopAll() {}
 std::vector<std::int16_t> System::takeMusicCues() { return {}; }
 void System::setPaused(bool) {}
+void System::setAway(bool) {}
 void System::setSpeed(int) {}
 const Tuning& System::tuning() const {
     static const Tuning defaults;

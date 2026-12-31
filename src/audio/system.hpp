@@ -63,6 +63,8 @@ public:
     void setGroupMuted(Group group, bool muted);
     // Silences everything; the levels still apply behind it.
     void setMuted(bool muted);
+    // Counts at once, so a game that stops while minimized is silent too.
+    void setAway(bool away);
 
     void play(const Event& event);
     // Stops every sound of one object, as Stop All Sounds does.

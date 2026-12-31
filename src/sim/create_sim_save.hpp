@@ -39,8 +39,9 @@ void dropOtherMadeSims(LotSimulation& simulation, std::span<const MadeFamilySim>
 // turn-ons. The typed names go in `language` only, the other languages keep the drawn ones.
 void joinMadeFamily(LotSimulation& simulation, std::span<const MadeFamilySim> sims, std::int16_t family, std::uint8_t language);
 
-// Call dropOtherMadeSims and joinMadeFamily first. After a throw `hood` is half written and must not be saved.
-void writeMadeFamily(dbpf::PackageImage& hood, LotSimulation& simulation, std::span<const MadeFamilySim> sims, std::int16_t family,
-                     const std::string& name, bool college, const ProductOf& productOf, const scene::OutfitCatalog& catalog);
+// Returns the number of the household's story album. Call dropOtherMadeSims and joinMadeFamily first.
+// After a throw `hood` is half written and must not be saved.
+std::uint32_t writeMadeFamily(dbpf::PackageImage& hood, LotSimulation& simulation, std::span<const MadeFamilySim> sims, std::int16_t family,
+                              const std::string& name, bool college, const ProductOf& productOf, const scene::OutfitCatalog& catalog);
 
 } // namespace ts2::sim

@@ -114,6 +114,10 @@ public:
     // and new others start paused.
     void setGamePaused(bool paused);
     [[nodiscard]] bool gamePaused() const { return gamePaused_; }
+    // While another program is in front every sound waits, without a fade. New ones are dropped or wait as
+    // in setGamePaused.
+    void setAway(bool away) { away_ = away; }
+    [[nodiscard]] bool away() const { return away_; }
     // The second listener weighs in on how loud and clear a sound is, not on its direction.
     void setListener(const Listener& listener, const std::optional<Vec3>& second = std::nullopt) {
         listener_ = listener;
@@ -202,6 +206,7 @@ private:
     int level_ = 1;
     int speedIndex_ = 2;
     bool gamePaused_ = false;
+    bool away_ = false;
     std::optional<int> viewedLevel_;
     std::uint32_t nextId_ = 1;
     std::array<float, kGroupCount> groupVolume_{1, 1, 1, 1, 1, 1, 1, 1, 1};

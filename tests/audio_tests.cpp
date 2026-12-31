@@ -23,6 +23,7 @@
 #include "audio/xa.hpp"
 #include "formats/anim.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -357,6 +358,57 @@ void pauseDropsOneShotsAndHoldsLoops() {
     manager.setGamePaused(false);
     outputs = manager.update(16);
     CHECK(outputs.size() == 2 && outputs[0].advancing);
+}
+
+void everySoundWaitsWhileThePlayerIsAway() {
+    const std::vector<SampleKey> samples{{1, 1}};
+    constexpr std::array kGroups{Group::Sfx, Group::Voice, Group::Music, Group::Ui, Group::Cinematic, Group::Stereo, Group::Television};
+    TrackSettings fading = oneShot();
+    fading.fadeOutMs = 1000;
+    Manager manager;
+    std::uint32_t track = 1;
+    for (const Group group : kGroups) {
+        CHECK(manager.start(request(track++, 0, group), fading, samples, 0));
+    }
+    const auto before = manager.update(16);
+    manager.setAway(true);
+    CHECK(manager.away());
+    for (const auto& output : manager.update(16)) {
+        CHECK(!output.advancing);
+    }
+    manager.setAway(false);
+    const auto after = manager.update(16);
+    CHECK(before.size() == kGroups.size() && after.size() == before.size());
+    for (std::size_t i = 0; i < after.size(); ++i) {
+        CHECK(after[i].advancing && near(after[i].mono.left, before[i].mono.left));
+    }
+}
+
+void soundsStartedWhileAwayWait() {
+    const std::vector<SampleKey> samples{{1, 1}};
+    Manager manager;
+    manager.setMuted(true);
+    manager.setAway(true);
+    Dropped why = Dropped::None;
+    CHECK(!manager.start(request(1, 0, Group::Ui), oneShot(), samples, 0, &why) && why == Dropped::GroupPaused);
+    TrackSettings loop;
+    loop.looping = true;
+    const auto held = manager.start(request(2, 1), loop, samples, 0);
+    const auto song = manager.start(request(3, 0, Group::Music), oneShot(), samples, 0);
+    const auto ended = manager.start(request(4, 2), loop, samples, 0);
+    CHECK(held && song && ended);
+    for (const auto& output : manager.update(16)) {
+        CHECK(!output.advancing);
+    }
+    manager.end(*ended);
+    manager.setGamePaused(true);
+    (void)manager.update(16);
+    manager.setAway(false);
+    const auto outputs = manager.update(16);
+    CHECK(outputs.size() == 2 && manager.find(*ended) == nullptr);
+    for (const auto& output : outputs) {
+        CHECK(output.advancing == (output.id == *song) && near(output.mono.left, 0));
+    }
 }
 
 void groupVolumesMutesAndDippingScaleTheMix() {
@@ -1806,6 +1858,8 @@ std::vector<Test> audioTests() {
         {"effective priority fades over the last quarter second", effectivePriorityFadesOverTheLastQuarterSecond},
         {"voice limit steals only lower priorities", voiceLimitStealsOnlyLowerPriorities},
         {"pause drops one-shots and holds loops", pauseDropsOneShotsAndHoldsLoops},
+        {"every sound waits while the player is away", everySoundWaitsWhileThePlayerIsAway},
+        {"sounds started while away wait", soundsStartedWhileAwayWait},
         {"group volumes, mutes and dipping scale the mix", groupVolumesMutesAndDippingScaleTheMix},
         {"cinematic dipping fades and comes back", cinematicDippingFadesAndComesBack},
         {"tv sound is silent past its range and follows speed", tvSoundIsSilentPastItsRangeAndFollowsSpeed},

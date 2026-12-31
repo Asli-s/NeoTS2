@@ -1493,6 +1493,16 @@ void System::setMuted(bool muted) {
     impl_->manager.setMuted(muted);
 }
 
+void System::setAway(bool away) {
+    if (away == impl_->manager.away()) {
+        return;
+    }
+    impl_->manager.setAway(away);
+    if (impl_->started) {
+        impl_->syncMixer(impl_->manager.update(0));
+    }
+}
+
 const Tuning& System::tuning() const {
     return impl_->currentTuning();
 }
@@ -1598,7 +1608,7 @@ void System::update() {
     }
     impl.updateMusic();
     impl.updateStereos();
-    impl.stitcher.update(impl.manager.gamePaused() ? 0 : elapsed, impl);
+    impl.stitcher.update(impl.manager.gamePaused() || impl.manager.away() ? 0 : elapsed, impl);
     if (impl.ambienceScene) {
         auto& scene = *impl.ambienceScene;
         scene.listener = impl.manager.listener().position;

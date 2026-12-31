@@ -107,7 +107,7 @@ void Game::finishCreateSimSave() {
     if (problem.empty()) {
         hoodSavedInLot_ = true;
         if (createSim_->family) {
-            madeFamily_ = MadeFamily{static_cast<std::uint32_t>(*createSim_->family), createSim_->window.familyName(), createSim_->college};
+            madeFamily_ = MadeFamily{static_cast<std::uint32_t>(*createSim_->family), createSim_->album, createSim_->window.familyName(), createSim_->college};
         }
         leaveFor(std::nullopt);
         return;
@@ -123,7 +123,7 @@ void Game::finishCreateSimSave() {
 void Game::openFamilyScreen(const MadeFamily& made) {
     constexpr std::uint32_t kVideo = 0x8DA3ADEB, kLoadingTexts = 0x7FA7DC7C;
     constexpr std::uint32_t kFamilyText = 0x00070004, kStudentsText = 0x00C80001;  // string ids, leakcheck: ok
-    familyScreen_ = FamilyScreen{made.family};
+    familyScreen_ = FamilyScreen{made.family, made.album};
     loadingScreen_.open(screen_, uiWidth_, uiHeight_,
                         {kVideo, 0, {}, ts2::content::formatted(data_.text(kLoadingTexts, made.college ? kStudentsText : kFamilyText), {made.name})},
                         ts2::platform::ticksNs());
@@ -134,7 +134,9 @@ void Game::updateFamilyScreen() {
     if (!familyScreen_->ready && read && !hoodSceneInUse()) {
         familyScreen_->ready = true;
         loadingScreen_.raise(screen_);
-        if (auto picture = drawNewFamilyPicture(familyScreen_->family)) {
+        auto picture = drawNewFamilyPicture(familyScreen_->family);
+        storeFamilySnapshot(familyScreen_->album, picture);
+        if (picture) {
             loadingScreen_.setPicture(screen_, std::move(*picture));
         }
     }
@@ -202,8 +204,8 @@ std::string Game::saveCreateSimFamily() {
             const auto* part = ts2::scene::findPart(catalog, outfit);
             return part != nullptr ? part->product : 1u;
         };
-        ts2::sim::writeMadeFamily(hood, simulation, sims, family, familyName, create.college, productOf, catalog);
-        ts2::sim::NewCharacterFiles made = lotLife_->newCharacterFiles(openFolder_, true);
+        create.album = ts2::sim::writeMadeFamily(hood, simulation, sims, family, familyName, create.college, productOf, catalog);
+        ts2::sim::NewCharacterFiles made = lotLife_->newCharacterFiles(openFolder_, packsRecord(), true);
         if (!made.problem.empty()) {
             return made.problem;
         }

@@ -743,6 +743,15 @@ bool Game::coveredFromView(std::int16_t id) const {
     return ts2::scene::floorBetween(lot_, surface, eye, middle, object->level, lotView_.view.level - lotView_.ground + 1);
 }
 
+void Game::followWindowFocus() {
+    const bool inFront = ts2::platform::firstWindowFocused() && !ts2::platform::firstWindowMinimized();
+    // Some systems never say which window has the keyboard, so sound waits only after it was in front once.
+    wasInFront_ = wasInFront_ || inFront;
+    if (audio_) {
+        audio_->setAway(wasInFront_ && !inFront);
+    }
+}
+
 void Game::updateAudio() {
     for (const std::string& sound : screen_.takeSounds()) {
         if (audio_) {

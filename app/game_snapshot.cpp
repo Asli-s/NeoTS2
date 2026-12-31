@@ -3,6 +3,7 @@
 #include "lot_life.hpp"
 #include "portraits.hpp"
 
+#include "content/family_snapshot.hpp"
 #include "content/lot_pictures.hpp"
 #include "content/pencil_sketch.hpp"
 #include "content/photo_album.hpp"
@@ -10,6 +11,7 @@
 #include "content/target_pictures.hpp"
 #include "content/ui_meters.hpp"
 #include "diag/log.hpp"
+#include "paths/any_case.hpp"
 #include "platform/platform.hpp"
 
 #include <algorithm>
@@ -339,6 +341,26 @@ void Game::takeAlbumSnapshot() {
         finishStoring(previous);
         if (ts2::content::storeSnapshot(folder, album, number, picture, quality)) {
             ts2::diag::info(std::format("snapshot {:08x} taken for the album {:08x}", number, album));
+        }
+    });
+}
+
+void Game::storeFamilySnapshot(std::uint32_t album, const std::optional<ts2::tga::Pixels>& family) {
+    if (options_.lock == nullptr || album == 0) {
+        return;
+    }
+    constexpr int kQuality = 90;  // whatever the Snapshot Quality option says
+    const unsigned height = ts2::content::snapshotSize(hoodUi_.cameraOptions().number("snapshotPictureSize", 2))[1];
+    snapshotStoring_ = std::async(std::launch::async, [previous = std::move(snapshotStoring_), folder = openPackage_.parent_path() / "Storytelling", album,
+                                                       number = uniqueNumber(), height, family,
+                                                       backgroundFile = options_.user / "Storytelling" / "CAS_auto_bg.jpg"]() mutable {
+        finishStoring(previous);
+        const auto background = ts2::content::readPhoto(ts2::paths::anyCase(backgroundFile));
+        const auto picture = background ? ts2::content::familySnapshot(*background, family ? &*family : nullptr, height) : std::nullopt;
+        if (!picture) {
+            ts2::diag::info("snapshot: the new household's album starts empty, as its background can't be read");
+        } else if (ts2::content::storeSnapshot(folder, album, number, *picture, kQuality)) {
+            ts2::diag::info(std::format("snapshot {:08x} of the new household stored for the album {:08x}", number, album));
         }
     });
 }

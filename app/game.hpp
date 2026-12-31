@@ -583,6 +583,7 @@ private:
     // where no household is played. The view flashes white meanwhile.
     void takeAlbumSnapshot();
     void finishSnapshot();
+    void storeFamilySnapshot(std::uint32_t album, const std::optional<ts2::tga::Pixels>& family);
     std::uint32_t snapshotAlbum();
     static std::uint32_t uniqueNumber();
     void showSnapshotHelp(std::uint32_t album);
@@ -1169,6 +1170,7 @@ private:
     void finishCreateSimSave();
     struct MadeFamily {
         std::uint32_t family = 0;
+        std::uint32_t album = 0;
         std::string name;
         bool college = false;
     };
@@ -1177,6 +1179,7 @@ private:
     std::optional<MadeFamily> madeFamily_;
     struct FamilyScreen {
         std::uint32_t family = 0;
+        std::uint32_t album = 0;
         bool ready = false;
     };
     std::optional<FamilyScreen> familyScreen_;
@@ -1622,6 +1625,8 @@ private:
     void playPuckSounds(bool zoomIn, bool zoomOut, bool turning);
     // Once a frame: the listener, pause and speed from the lot, then the sound system's update.
     void updateAudio();
+    // Call it every frame, before a minimized game stops.
+    void followWindowFocus();
     void followHeldSounds();
     void followMusic();
     // The birds, frogs, rain and wind of the lot shown (see ts2::audio::AmbiencePlayer).

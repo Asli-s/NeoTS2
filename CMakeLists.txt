@@ -314,6 +314,7 @@ add_library(ts2content
     src/content/cameras.cpp src/content/lot_snapshots.cpp
     src/content/story_album.cpp
     src/content/snapshot_files.cpp
+    src/content/family_snapshot.cpp
     src/content/photo_album.cpp
     src/content/video_capture.cpp
     src/content/user_props.cpp

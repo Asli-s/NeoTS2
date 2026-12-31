@@ -13,6 +13,7 @@
 #include "content/date_meter.hpp"
 #include "content/download_index.hpp"
 #include "content/family_friends.hpp"
+#include "content/family_snapshot.hpp"
 #include "content/floor_edit.hpp"
 #include "content/ground_paints.hpp"
 #include "content/storeys.hpp"
@@ -3220,6 +3221,33 @@ void drawingsArePencilSketches() {
     CHECK(ts2::content::pencilSketch({}).rgba.empty());
 }
 
+void familySnapshotShowsTheFamilyInTheMiddle() {
+    const auto plain = [](std::uint32_t width, std::uint32_t height, std::array<std::uint8_t, 4> colour) {
+        ts2::tga::Pixels picture{width, height, {}};
+        for (std::size_t i = 0; i < std::size_t{width} * height; ++i) {
+            picture.rgba.insert(picture.rgba.end(), colour.begin(), colour.end());
+        }
+        return picture;
+    };
+    const auto background = plain(60, 45, {200, 100, 50, 0});
+    const auto family = plain(32, 32, {0, 0, 100, 128});
+    const auto shown = ts2::content::familySnapshot(background, &family, 120);
+    CHECK(shown && shown->width == 160 && shown->height == 120 && shown->rgba.size() == std::size_t{160} * 120 * 4);
+    const auto at = [&](std::size_t x, std::size_t y) {
+        const std::uint8_t* pixel = shown->rgba.data() + (y * 160 + x) * 4;
+        return std::array<int, 4>{pixel[0], pixel[1], pixel[2], pixel[3]};
+    };
+    const std::array<int, 4> beside{200, 100, 50, 255}, over{100, 50, 125, 255};
+    CHECK(at(0, 0) == beside && at(19, 60) == beside && at(140, 119) == beside);
+    CHECK(at(20, 0) == over && at(139, 119) == over && at(80, 60) == over);
+
+    const auto alone = ts2::content::familySnapshot(background, nullptr, 120);
+    CHECK(alone && alone->rgba == plain(160, 120, {200, 100, 50, 255}).rgba);
+    const ts2::tga::Pixels broken{32, 32, {1, 2, 3}};
+    CHECK(!ts2::content::familySnapshot(broken, &family, 120) && !ts2::content::familySnapshot(background, &broken, 120));
+    CHECK(!ts2::content::familySnapshot(background, &family, 0) && !ts2::content::familySnapshot(background, &family, 100000));
+}
+
 void visitedNeighborhoodsAndStoryAlbumsAreReadAsTheGameWritesThem() {
     std::string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<cGZPropertySetString>\r\n"
                       "  <AnyStringSet key=\"visitedNeighborhoods\" type=\"0xad9a861e\">\r\n    <Element>N001_Neighborhood</Element>\r\n  </AnyStringSet>\r\n"
@@ -5971,5 +5999,6 @@ std::vector<Test> contentTests() {
         {"a date's score fills its meter", aDatesScoreFillsItsMeter},
         {"effects join with downloads", effectsJoinWithDownloads},
         {"game files are found in any case", gameFilesAreFoundInAnyCase},
+        {"family snapshot shows the family in the middle", familySnapshotShowsTheFamilyInTheMiddle},
     };
 }

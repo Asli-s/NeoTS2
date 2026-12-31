@@ -1956,6 +1956,7 @@ void Game::run() {
         runShownBulldoze();
         finishCollege();
         finishNewNeighborhood();
+        followWindowFocus();
         // A minimized game stops, unless Sim While Minimized is on.
         if (running_ && pf::firstWindowMinimized() && !simInBackground_) {
             pf::waitForEvent(kMinimizedWaitMs);

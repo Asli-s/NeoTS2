@@ -89,8 +89,8 @@ void joinMadeFamily(LotSimulation& simulation, std::span<const MadeFamilySim> si
     }
 }
 
-void writeMadeFamily(dbpf::PackageImage& hood, LotSimulation& simulation, std::span<const MadeFamilySim> sims, std::int16_t family,
-                     const std::string& name, bool college, const ProductOf& productOf, const scene::OutfitCatalog& catalog) {
+std::uint32_t writeMadeFamily(dbpf::PackageImage& hood, LotSimulation& simulation, std::span<const MadeFamilySim> sims, std::int16_t family,
+                              const std::string& name, bool college, const ProductOf& productOf, const scene::OutfitCatalog& catalog) {
     World& world = simulation.world();
     NewHousehold household;
     household.name = name;
@@ -115,6 +115,7 @@ void writeMadeFamily(dbpf::PackageImage& hood, LotSimulation& simulation, std::s
     addHousehold(hood, family, household);
     addWardrobe(hood, family, broughtOutfits(looks, catalog), newNumber(simulation), productOf);
     fillMadeHouseholdPackage(hood, world);
+    return household.album;
 }
 
 } // namespace ts2::sim
