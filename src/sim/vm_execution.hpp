@@ -1343,7 +1343,10 @@ public:
     WalkStep planRouteAgain(SimObject& sim, Walking& walk, SlotRouteCall& call, double now);
     std::optional<WalkStep> afterStair(SimObject& sim, Walking& walk, SlotRouteCall& call, double now);
     std::optional<WalkStep> walkRouteStep(SimObject& sim, Walking& walk, SlotRouteCall& call, double now);
-    WalkStep arriveOnRoute(SimObject& sim, Walking& walk, const Frame& f, std::size_t frame);
+    static PostRouteWait routeEnd(const Walking& walk, bool reached, std::int16_t reason);
+    WalkStep endRoute(SimObject& sim, const Walking& walk, bool reached, std::int16_t reason);
+    WalkStep finishRoute(SimObject& sim, PostRouteWait over);
+    std::optional<WalkStep> failureFeedback(SimObject& sim, PostRouteWait over, std::int16_t object);
     WalkStep climbStair(SimObject& sim, Walking& walk);
     std::optional<WalkStep> doorPortal(const StairCrossing& door);
     bool leadInDue(const Walking& walk, const SlotRouteCall& call, double now) const;
@@ -1384,6 +1387,7 @@ public:
     void routeEnded(const SimObject& sim);
     SweepPlace sweepPlace(const SimObject& who, double ms);
     std::int16_t sweepBlocker(SimObject& sim, Walking& walk, double now);
+    std::optional<WalkStep> treeOnRoute(std::uint32_t group, std::uint16_t tree, std::int16_t stackObject, std::span<const std::int16_t> args);
     std::optional<WalkStep> blockedTree(Walking& walk, RouteBlock::Step kind, std::uint32_t group, std::uint16_t tree,
                                         std::int16_t stackObject, std::span<const std::int16_t> args);
     bool turnOnTheSpot(SimObject& sim, Walking& walk, double now);
@@ -1414,7 +1418,7 @@ public:
     std::optional<WalkStep> goalCheck(SimObject& sim, const Frame& f, float remaining);
     // A route started inside another one's failure feedback goes on whatever its goal check says.
     static bool goalRefused(const SimObject& sim, const Walking& walk) { return !inRouteFeedback(sim) && !walk.goalCheck.value_or(true); }
-    static bool inRouteFeedback(const SimObject& sim) { return sim.postRoute && sim.postRoute->failed && !sim.postRoute->result; }
+    static bool inRouteFeedback(const SimObject& sim) { return sim.postRoute && sim.postRoute->runs == PostRouteWait::Runs::Feedback && !sim.postRoute->result; }
     static void refuseRouteInCallback(const SimObject& sim, const std::vector<Frame>& frames, std::size_t frame);
     // The goal check and my Along Route tree as I walk, and the object my eyes follow
     // (vm_along_route.cpp).

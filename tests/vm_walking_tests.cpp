@@ -402,9 +402,13 @@ void walksRunTheGoalCheckBeforeSettingOff() {
                                              expr(owner::kMyPersonData, 0xF2, op::kAssign, owner::kStackObjectId, 0, agrees ? T : F, E)}, 4));
         std::vector<ts2::objf::Function> functions(0x30);
         functions[0x27].action = 0x1300;
+        functions[0x26].action = 0x1301;
         code.addFunctions(kObjectGroup, functions);
+        code.add(kObjectGroup, 0x1301, bhav({expr(owner::kMyPersonData, 0xE2, op::kAssign, owner::kParam, 1, 1, E),
+                                             expr(owner::kMyPersonData, 0xE3, op::kAssign, owner::kMyPersonData, 0xE0, T, E)}, 4));
         code.add(ts2::sim::kGlobalGroup, 0x018E, bhav({expr(owner::kMyPersonData, 0xE0, op::kAssign, owner::kParam, 0, 1, E),
-                                                         expr(owner::kMyPersonData, 0xE1, op::kAssign, owner::kParam, 1, T, E)}, 4));
+                                                         expr(owner::kMyPersonData, 0xE1, op::kAssign, owner::kParam, 1, 2, E),
+                                                         expr(owner::kMyPersonData, 0x3E, op::kAssign, owner::kLiteral, 0, T, E)}, 4));
         ts2::slot::Entry slot;
         slot.type = ts2::slot::kRoutingSlot;
         code.addObjectType(kObjectGroup, typed(kChairGuid), {slot});
@@ -430,6 +434,7 @@ void walksRunTheGoalCheckBeforeSettingOff() {
         } else {
             CHECK(outcome == Outcome::False && !sim.walking && !sim.postRoute);
             CHECK(sim.personData[0x3E] == 13 && sim.personData[0xE0] == 13 && sim.personData[0xE1] == 0);
+            CHECK(sim.personData[0xE2] == 13 && sim.personData[0xE3] == 13);
         }
     }
 }
@@ -1037,7 +1042,8 @@ void walksPlannedAgainKeepTheirSlot() {
 
 // At the end of a walk the Sim's post-route tree (OBJf 0x26) runs on its stack, given the seat the
 // route reached (here the chair) and the route's result. It is what sits the Sim down. A false return
-// fails the route (result 12). A route that is already there runs neither route tree.
+// fails the route (result 12), with "CT - Route Failure Feedback". A route that is already there runs
+// neither route tree.
 void walksEndWithThePostRouteTree() {
     for (const bool agrees : {true, false}) {
         Instruction go;
@@ -1048,6 +1054,7 @@ void walksEndWithThePostRouteTree() {
         MemoryCodeSource code;
         code.add(kObjectGroup, 0x1100, bhav({go}));
         code.add(kObjectGroup, 0x1200, bhav({expr(owner::kMyPersonData, 0xF2, op::kAssign, owner::kLiteral, 1, T, E)}));
+        code.add(ts2::sim::kGlobalGroup, 0x018E, bhav({expr(owner::kMyPersonData, 0xE0, op::kAdd, owner::kParam, 0, T, E)}, 4));
         code.add(kObjectGroup, 0x1300, bhav({expr(owner::kMyPersonData, 0xF0, op::kAssign, owner::kParam, 0, 1, E),
                                              expr(owner::kMyPersonData, 0xF1, op::kAssign, owner::kParam, 1, agrees ? T : F, E)}));
         std::vector<ts2::objf::Function> functions(0x30);
@@ -1078,6 +1085,7 @@ void walksEndWithThePostRouteTree() {
         const auto outcome = vm.resume(sim).outcome;
         CHECK(sim.personData[0xF0] == chair.id && sim.personData[0xF1] == 0 && !sim.walking && !sim.postRoute);
         CHECK(agrees ? outcome == Outcome::True : (outcome == Outcome::False && sim.personData[0x3E] == 12));
+        CHECK(sim.personData[0xE0] == (agrees ? 0 : 12));
 
         sim.personData[0xF0] = sim.personData[0xF2] = 0;
         const float hereX = sim.x / 65536.0f, hereY = sim.y / 65536.0f;

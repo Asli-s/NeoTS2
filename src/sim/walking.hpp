@@ -71,7 +71,7 @@ inline constexpr std::int16_t kFirstGlobalSlot = 1000;
 struct RouteBlock {
     // The tree or wait a blocked walk is in.
     // Pause: "CT - Handle Pause Along Route" runs (see Generic Sims Call 0x43), or the tree was missing.
-    enum class Step { None, Animation, AskToMove, RouteBlocked, Feedback, Pause };
+    enum class Step { None, Animation, AskToMove, RouteBlocked, Pause };
     Step step = Step::None;
     std::optional<bool> returned;  // what the tree pushed for `step` returned, unset while it runs
     std::uint16_t tries = 0;       // blocks in a row by the same blocker
@@ -248,17 +248,21 @@ inline void cutAtStair(Walking& walk) {
     walk.ahead = std::move(rest);
 }
 
-// A Go To Routing Slot whose walk is over, waiting for the Sim's post-route tree to return: the
-// instruction (its frame, tree and node) and what the tree returned, unset while it runs. With
-// `failed`, the route has failed and the tree is "CT - Route Failure Feedback": the route is false
-// whatever it returns. A route started inside either tree is nested in this one.
+// A Go To Routing Slot whose walk is over, waiting for its post-route or feedback tree. `result` is unset
+// while the tree runs.
 struct PostRouteWait {
     std::size_t frame = 0;
     std::uint32_t group = 0;
     std::uint16_t tree = 0;
     std::uint16_t pc = 0;
     std::optional<bool> result;
-    bool failed = false;
+    enum class Runs { PostRoute, Feedback } runs = Runs::PostRoute;
+    bool reached = false;
+    std::int16_t reason = 0;  // person data 0x3E
+    std::int16_t seat = 0;       // the object the walk ends in, else 0
+    std::int16_t slotOwner = 0;
+    bool feedback = false;
+    bool postRoute = false;
 };
 
 // Where a walk gets `walked` tiles along its path from where it started.

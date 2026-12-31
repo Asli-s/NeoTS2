@@ -50,6 +50,15 @@ std::optional<std::int16_t> addTypeNeighbor(World& world, std::uint32_t guid);
 // the lot.
 bool sharedWithNeighbor(std::size_t index);
 
+// Whether Sims walk through it: its data 8 has bit 0x04 or 0x10, or it is a Sim with person data 0x44 bit
+// 0x08, such as a ghost. A Sim like that still stops an object being placed.
+bool passesOthers(const SimObject& object);
+// Whether nothing stops the Sim: passesOthers, or person data 0x44 bit 0x02.
+bool meetsNothing(const SimObject& sim);
+
+// Copies a Sim's shared person data to its neighbor, so the next save writes it.
+void giveToNeighbor(World& world, const SimObject& sim);
+
 // Gives a Sim the id of its neighbor (person data 0x1F) and the person data they share.
 void takeNeighborPersonData(SimObject& sim, std::int16_t id, std::span<const std::int16_t> data);
 

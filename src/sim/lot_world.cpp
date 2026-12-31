@@ -1104,6 +1104,31 @@ bool sharedWithNeighbor(std::size_t index) {
     return std::ranges::find(kNeighborPersonData, index) != kNeighborPersonData.end();
 }
 
+bool passesOthers(const SimObject& object) {
+    constexpr std::size_t kFlagsField = 8, kSimFlagsPersonData = 0x44;
+    constexpr std::int16_t kPassFlags = 0x14, kPassesOthers = 0x08;
+    return (object.data[kFlagsField] & kPassFlags) != 0 || (object.isPerson() && (object.personData[kSimFlagsPersonData] & kPassesOthers) != 0);
+}
+
+bool meetsNothing(const SimObject& sim) {
+    constexpr std::size_t kSimFlagsPersonData = 0x44;
+    constexpr std::int16_t kMeetsNothing = 0x02;
+    return passesOthers(sim) || (sim.isPerson() && (sim.personData[kSimFlagsPersonData] & kMeetsNothing) != 0);
+}
+
+void giveToNeighbor(World& world, const SimObject& sim) {
+    const std::int16_t id = world.neighborIdOf(sim);
+    std::vector<std::int16_t>* kept = id != 0 ? world.neighborPersonData(id) : nullptr;
+    if (kept == nullptr) {
+        return;
+    }
+    for (const std::size_t index : kNeighborPersonData) {
+        if (index < kept->size() && index < sim.personData.size()) {
+            (*kept)[index] = sim.personData[index];
+        }
+    }
+}
+
 void addTypeNeighbors(World& world, CodeSource& code) {
     const std::set<std::int16_t>* ids = world.neighbors();
     if (ids == nullptr) {

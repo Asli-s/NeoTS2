@@ -188,7 +188,8 @@ bool blocksSim(const RouteItem& item, std::uint32_t owner, const RouteIntersects
 
 } // namespace
 
-bool canStandAt(const RouteGrid& grid, float x, float y, std::uint32_t owner, const RouteIntersects& intersects, GoalFit fit) {
+bool canStandAt(const RouteGrid& grid, float x, float y, std::uint32_t owner, const RouteIntersects& intersects, GoalFit fit,
+                bool passesObjects) {
     const int leaf = std::isfinite(x) && std::isfinite(y) ? grid.leafAt(x, y) : -1;
     if (leaf < 0) {
         return false;
@@ -197,11 +198,11 @@ bool canStandAt(const RouteGrid& grid, float x, float y, std::uint32_t owner, co
     for (const int i : grid.cells()[static_cast<std::size_t>(leaf)].items) {
         const RouteItem& item = grid.items()[static_cast<std::size_t>(i)];
         floor |= item.makesFloor;
-        if (blocksSim(item, owner, intersects) && (fit == GoalFit::Point || item.kind != RouteItemKind::Object)) {
+        if (blocksSim(item, owner, intersects) && (item.kind != RouteItemKind::Object || (fit == GoalFit::Point && !passesObjects))) {
             return false;
         }
     }
-    if (!floor || fit == GoalFit::Point) {
+    if (!floor || fit == GoalFit::Point || passesObjects) {
         return floor;
     }
     return !objectInTheWayOfSim(grid, x, y, owner, intersects, fit);

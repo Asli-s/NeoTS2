@@ -259,7 +259,7 @@ Execution::WalkStep Execution::goToRoutingSlot(const bhav::Instruction& in, Fram
     if (auto step = walkRouteStep(sim, walk, call, now)) {
         return *step;
     }
-    return arriveOnRoute(sim, walk, f, call.frame);
+    return endRoute(sim, walk, true, 0);
 }
 
 void Execution::refuseRouteInCallback(const SimObject& sim, const std::vector<Frame>& frames, std::size_t frame) {
@@ -275,9 +275,8 @@ void Execution::refuseRouteInCallback(const SimObject& sim, const std::vector<Fr
     }
 }
 
-// Waiting for my post-route or failure feedback tree here: it has returned, and the route is over
-// (false when the tree said so, or after the feedback). A wait at this depth or deeper for another
-// instruction is left over from a tree left some other way.
+// A post-route tree that returns false fails the route. A wait at this depth or deeper for another
+// instruction is left over from a tree that ended some other way.
 std::optional<Execution::WalkStep> Execution::postRouteReturned(SimObject& sim, const Frame& f, std::size_t frame) {
     if (sim.postRoute && sim.postRoute->frame >= frame) {
         const bool here = sim.postRoute->frame == frame && sim.postRoute->group == f.group && sim.postRoute->tree == f.instance &&
@@ -289,19 +288,27 @@ std::optional<Execution::WalkStep> Execution::postRouteReturned(SimObject& sim, 
     if (!sim.postRoute || sim.postRoute->frame != frame) {
         return std::nullopt;
     }
-    const bool done = !sim.postRoute->failed && sim.postRoute->result.value_or(true);
-    if (!done && !sim.postRoute->failed) {
-        sim.personData[kRouteResultPersonData] = kPostRouteFailed;
-    }
+    PostRouteWait over = std::move(*sim.postRoute);
     sim.postRoute.reset();
-    return WalkStep{WalkStep::Kind::Done, done};
+    if (over.runs == PostRouteWait::Runs::PostRoute && !over.result.value_or(true)) {
+        over.reached = false;
+        over.reason = kPostRouteFailed;
+        if (auto step = failureFeedback(sim, over, 0)) {
+            return step;
+        }
+    }
+    if (over.runs == PostRouteWait::Runs::Feedback) {
+        // A route the feedback tree walked has left its own result there.
+        sim.personData[kRouteResultPersonData] = over.reason;
+    }
+    return finishRoute(sim, over);
 }
 
 // The route to the slot my operands name, planned from where I stand, none when there is none (my
 // person data 0x3E then says why). With `again`, the slot is the one the walk's first plan chose.
 std::optional<Execution::SlotPlan> Execution::planSlotRoute(SimObject& sim, SlotRouteCall& call, const Walking* again) {
-    constexpr std::uint8_t kNoFeedback = 0x01, kSlotFromTemp0 = 0x02, kAnyLevel = 0x08;
-    constexpr std::uint32_t kFailureTrees = 0x4000, kOtherLevels = 0x8000;
+    constexpr std::uint8_t kSlotFromTemp0 = 0x02, kAnyLevel = 0x08;
+    constexpr std::uint32_t kOtherLevels = 0x8000;
     call.noRoute.reset();
     const auto& o = call.in.operands;
     const SimObject* owner = world().find(again ? again->slotOwner : stackObject());
@@ -383,12 +390,19 @@ std::optional<Execution::SlotPlan> Execution::planSlotRoute(SimObject& sim, Slot
     return planned;
 }
 
-// A plan that found no route fails the route as a block does (see routeFailed), with the reason the
-// planner gave (1, unknown, when it gave none) and the object it found in the way, if any. A missing
-// or off-lot slot owner just makes the primitive false.
+// A slot owner missing before the walk began only makes the primitive false. One taken off the lot later
+// fails the route with 6, no valid goals.
 Execution::WalkStep Execution::slotRouteMissing(SimObject& sim, Walking& walk, const SlotRouteCall& call) {
     constexpr std::int16_t kUnknownReason = 1;
     if (!call.noRoute) {
+        if (walk.preRoute.value_or(false)) {
+            constexpr std::int16_t kNoValidGoals = 6;
+            if (world().find(walk.slotOwner) != nullptr) {
+                walk.route.goalObject = 0;
+                return routeFailed(sim, walk, kNoValidGoals, 0).step;
+            }
+            return endRoute(sim, walk, false, 0);
+        }
         dropWalk(sim);
         return WalkStep{WalkStep::Kind::Done, false};
     }
@@ -499,9 +513,7 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
 Execution::WalkStep Execution::setOffOnRoute(SimObject& sim, SlotRouteCall& call) {
     Walking& walk = *sim.walking;
     if (!walk.preRoute || !*walk.preRoute) {
-        sim.personData[kRouteResultPersonData] = kPreRouteFailed;
-        dropWalk(sim);
-        return WalkStep{WalkStep::Kind::Done, false};
+        return routeFailed(sim, walk, kPreRouteFailed, 0).step;
     }
     // When my pre-route tree has moved me (a seated Sim stands up), the route is planned again
     // from where I stand, as the game's router does after a move of more than 0.01 tiles. It
@@ -622,15 +634,14 @@ Execution::WalkStep Execution::nextAfterBlock(SimObject& sim, Walking& walk, Slo
     return step.planAgain ? planRouteAgain(sim, walk, call, now) : std::move(step.step);
 }
 
-// Back from a stair's Portal tree: false fails the route, interrupted by the tree (0x10). My data
-// 0x44 flag 0x40 set by the tree plans it again from where I stand, a walk of its own. Otherwise the
-// walk goes on from the stair's exit. None when the stair's exit is the route's end.
+// A Portal tree that returns false ends the route with 0x10 and no failure feedback. My data 0x44 flag 0x40
+// set by the tree plans the route again. None when the stair's exit is the route's end.
 std::optional<Execution::WalkStep> Execution::afterStair(SimObject& sim, Walking& walk, SlotRouteCall& call, double now) {
     walk.climbing = false;
     const bool climbed = walk.climbed.value_or(false);
     walk.climbed.reset();
     if (!climbed) {
-        return nextAfterBlock(sim, walk, call, routeFailed(sim, walk, kInterruptedByTree, 0), now);
+        return endRoute(sim, walk, false, kInterruptedByTree);
     }
     if (sim.data[kRouteFlagsField] & kPlanAgain) {
         sim.data[kRouteFlagsField] = static_cast<std::int16_t>(sim.data[kRouteFlagsField] & ~kPlanAgain);
@@ -670,7 +681,7 @@ std::optional<Execution::WalkStep> Execution::afterStair(SimObject& sim, Walking
 // other Sims and the step itself. None once the walk has got there and the post-route tree is next.
 std::optional<Execution::WalkStep> Execution::walkRouteStep(SimObject& sim, Walking& walk, SlotRouteCall& call, double now) {
     // Interrupted as I walk (see interruptPending), the walk stops soon (see interruptWalk) and the
-    // route then ends interrupted, with no goal checks, look-ahead or post-route tree.
+    // route then ends interrupted, with no goal checks or look-ahead.
     if (!cutShort(walk) && interruptPending(sim)) {
         interruptWalk(sim, walk, now);
         if (walk.stopped) {
@@ -769,22 +780,60 @@ std::optional<Execution::WalkStep> Execution::walkRouteStep(SimObject& sim, Walk
     return std::nullopt;
 }
 
-// My post-route tree then runs, after a walk my pre-route tree let start, given the seat reached
-// (which it sits me in) and the route's result.
-Execution::WalkStep Execution::arriveOnRoute(SimObject& sim, Walking& walk, const Frame& f, std::size_t frame) {
-    const bool nestedWalk = walk.nested;
-    const std::int16_t seat = walk.route.goalObject;
+PostRouteWait Execution::routeEnd(const Walking& walk, bool reached, std::int16_t reason) {
+    PostRouteWait over{walk.frame, walk.group, walk.tree, walk.pc, std::nullopt};
+    over.reached = reached;
+    over.reason = reason;
+    over.seat = walk.route.goalObject;
+    over.slotOwner = walk.slotOwner;
+    over.feedback = walk.feedback && !walk.nested;
+    over.postRoute = walk.preRoute.value_or(false) && !walk.nested;
+    return over;
+}
+
+Execution::WalkStep Execution::endRoute(SimObject& sim, const Walking& walk, bool reached, std::int16_t reason) {
+    PostRouteWait over = routeEnd(walk, reached, reason);
     dropWalk(sim);
-    if (auto post = nestedWalk ? std::nullopt : routeTree(sim, kPostRouteEntry)) {
-        sim.postRoute = PostRouteWait{frame, f.group, f.instance, f.pc, std::nullopt};
+    return finishRoute(sim, over);
+}
+
+// The post-route tree gets the seat and the route's result, 0 when I got there. A failed route is false
+// whatever the tree returns.
+Execution::WalkStep Execution::finishRoute(SimObject& sim, PostRouteWait over) {
+    constexpr std::int16_t kUnknownReason = 1;
+    if (auto post = over.postRoute ? routeTree(sim, kPostRouteEntry) : std::nullopt) {
+        over.postRoute = false;
+        over.runs = PostRouteWait::Runs::PostRoute;
+        over.result.reset();
         WalkStep step{WalkStep::Kind::PostRoute};
         step.group = post->group;
         step.instance = post->instance;
         step.code = std::move(post->code);
-        step.args = {seat, 0, 0, 0, 0, 0, 0};
+        step.args = {over.seat, over.reason, 0, 0, 0, 0, 0};
+        sim.postRoute = over;
         return step;
     }
-    return WalkStep{WalkStep::Kind::Done, true};
+    const std::int16_t failure = over.reason != 0 ? over.reason : kUnknownReason;
+    sim.personData[kRouteResultPersonData] = over.reached ? std::int16_t{0} : failure;
+    return WalkStep{WalkStep::Kind::Done, over.reached};
+}
+
+// Runs "CT - Route Failure Feedback". None for a nested route, when the route's flags turn it off or its
+// object is gone.
+std::optional<Execution::WalkStep> Execution::failureFeedback(SimObject& sim, PostRouteWait over, std::int16_t object) {
+    constexpr std::uint16_t kFailureFeedbackTree = 0x018E;
+    sim.personData[kRouteResultPersonData] = over.reason;
+    if (!over.feedback || world().find(over.slotOwner) == nullptr) {
+        return std::nullopt;
+    }
+    const std::int16_t args[] = {over.reason, object, 1, 1};
+    auto step = treeOnRoute(kGlobalGroup, kFailureFeedbackTree, over.slotOwner, args);
+    if (step) {
+        over.runs = PostRouteWait::Runs::Feedback;
+        over.result.reset();
+        sim.postRoute = over;
+    }
+    return step;
 }
 
 // A stair's Portal tree (OBJf entry 15 of its entry part, else its exit part) for me to run at its
@@ -804,9 +853,7 @@ Execution::WalkStep Execution::climbStair(SimObject& sim, Walking& walk) {
     const SimObject* owner = portalTree(entry) != 0 ? entry : exit;
     const std::uint16_t tree = portalTree(owner);
     if (entry == nullptr || exit == nullptr || tree == 0 || !walk.ahead || walk.ahead->points.empty() || walk.route.points.empty()) {
-        sim.personData[kRouteResultPersonData] = kInterruptedByTree;
-        dropWalk(sim);
-        return WalkStep{WalkStep::Kind::Done, false};
+        return endRoute(sim, walk, false, 0);
     }
     WalkStep step{WalkStep::Kind::Stair};
     step.instance = tree;
@@ -890,7 +937,7 @@ Execution::WalkStep Execution::goToRelativePosition(const bhav::Instruction& in,
     if (facing < -2 || facing > 7) {
         return WalkStep{WalkStep::Kind::Done, false};
     }
-    constexpr std::uint32_t kFailureTrees = 0x4000, kOtherLevels = 0x8000;
+    constexpr std::uint32_t kOtherLevels = 0x8000;
     slot::Entry entry;
     entry.type = slot::kRoutingSlot;
     entry.routingInts = {1, 0, 0};
@@ -1547,9 +1594,10 @@ Execution::WalkStep Execution::endCutShort(SimObject& sim, Walking& walk, SlotRo
 
 // My route ends interrupted (route result 3), with no failure feedback.
 Execution::WalkStep Execution::routeInterrupted(SimObject& sim) {
-    constexpr std::int16_t kInterrupted = 3;
-    sim.personData[kRouteResultPersonData] = kInterrupted;
-    dropWalk(sim);
+    if (sim.walking) {
+        return endRoute(sim, *sim.walking, false, kInterruptedRoute);
+    }
+    sim.personData[kRouteResultPersonData] = kInterruptedRoute;
     return WalkStep{WalkStep::Kind::Done, false};
 }
 

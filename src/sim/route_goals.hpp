@@ -116,13 +116,10 @@ struct GoalMisses {
 // The route result (person data 0x3E) for a goal builder that found no goal.
 std::int16_t noGoalReason(const GoalMisses& misses);
 
-// What a route grid says of a spot for SlotGoalWorld. canStandAt: whether a Sim can stand at (x, y),
-// with floor there, no route item of type 2 or more there other than an object's, and no object's
-// footprint in the way as `fit` tests it. `owner`'s items (its lead's id, as items are filed) and
-// dynamic ones `intersects` lets through don't count. floorCostAt: the floor's cost there (1 where
-// there is none to read).
+// Whether a Sim can stand at (x, y). The items of `owner` (its lead's id) and dynamic ones `intersects` lets
+// through don't count. floorCostAt is 1 where there is no floor to read.
 bool canStandAt(const RouteGrid& grid, float x, float y, std::uint32_t owner, const RouteIntersects& intersects = {},
-                GoalFit fit = GoalFit::Point);
+                GoalFit fit = GoalFit::Point, bool passesObjects = false);
 float floorCostAt(const RouteGrid& grid, float x, float y);
 bool floorAt(const RouteGrid& grid, float x, float y);
 // The game's eighth (0-7) of the way (dx, dy) in object coordinates: 0 toward lower y, 2 higher x,

@@ -15,6 +15,7 @@
 #include "sim/ground_click.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/lot_value.hpp"
+#include "sim/lot_world.hpp"
 #include "sim/shopping_cart.hpp"
 #include "formats/propset.hpp"
 #include "formats/array3d.hpp"
@@ -156,6 +157,19 @@ void onlyFullyControlledHumansObeyThePlayer() {
     }
     sim.personData[0x9E] = 1;
     CHECK(ts2::sim::obeysPlayer(sim));
+}
+
+void ghostsPassThroughOthers() {
+    ts2::sim::World world;
+    ts2::sim::SimObject& sim = world.create(kObjectGroup, typed(0x100, ts2::sim::kPersonType));
+    ts2::sim::SimObject& chair = world.create(kObjectGroup, typed(0x101));
+    CHECK(!ts2::sim::passesOthers(sim) && !ts2::sim::meetsNothing(sim) && !ts2::sim::passesOthers(chair));
+    sim.personData[0x44] = 0x08;
+    CHECK(ts2::sim::passesOthers(sim) && ts2::sim::meetsNothing(sim));
+    sim.personData[0x44] = 0x02;
+    CHECK(!ts2::sim::passesOthers(sim) && ts2::sim::meetsNothing(sim));
+    chair.data[8] = 0x10;
+    CHECK(ts2::sim::passesOthers(chair));
 }
 
 // With no Sim selected, as in a household just moved in, control goes to the first selectable Sim:
@@ -8458,6 +8472,7 @@ std::vector<Test> simulationTests() {
         {"saved room grid is read by quarter", savedRoomGridIsReadByQuarter},
         {"score curves interpolate and clamp", scoreCurvesInterpolateAndClamp},
         {"only fully controlled humans obey the player", onlyFullyControlledHumansObeyThePlayer},
+        {"ghosts pass through others", ghostsPassThroughOthers},
         {"selection passes to the next selectable Sim", selectionPassesToTheNextSelectableSim},
         {"family home flags are saved", familyHomeFlagsAreSaved},
         {"bulldozing a lot moves its graves", bulldozingALotMovesItsGraves},

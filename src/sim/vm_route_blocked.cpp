@@ -1,5 +1,6 @@
 #include "sim/ground_click.hpp"
 #include "sim/idle_spot.hpp"
+#include "sim/lot_world.hpp"
 #include "sim/motives.hpp"
 #include "sim/route_destinations.hpp"
 #include "sim/vm_execution.hpp"
@@ -13,7 +14,7 @@ namespace {
 // The route results a blocked route fails with (person data 0x3E).
 constexpr std::int16_t kUnknownReason = 1, kBlockedByPerson = 14, kBlockedByObject = 15;
 // The global trees a blocked or failed route runs on the Sim.
-constexpr std::uint16_t kFailureFeedbackTree = 0x018E, kBlockedAnimationTree = 0x01BB, kAskToMoveAnimationTree = 0x01BC,
+constexpr std::uint16_t kBlockedAnimationTree = 0x01BB, kAskToMoveAnimationTree = 0x01BC,
                         kWaitingAnimationTree = 0x01BD;
 constexpr const char* kRouteBlockedTree = "CT - Route Blocked";
 constexpr const char* kPauseAlongRouteTree = "CT - Handle Pause Along Route";
@@ -373,17 +374,12 @@ Execution::BlockedStep Execution::routeFailed(SimObject& sim, Walking& walk, std
         endAside(walk);
         return {true, {}};
     }
-    sim.personData[kRouteResultPersonData] = reason;
-    if (!walk.nested && walk.feedback && world().find(walk.slotOwner) != nullptr) {
-        const std::int16_t args[] = {reason, object, 1, 1};
-        if (auto step = blockedTree(walk, RouteBlock::Step::Feedback, kGlobalGroup, kFailureFeedbackTree, walk.slotOwner, args)) {
-            sim.postRoute = PostRouteWait{walk.frame, walk.group, walk.tree, walk.pc, std::nullopt, true};
-            dropWalk(sim);
-            return {false, std::move(*step)};
-        }
-    }
+    const PostRouteWait over = routeEnd(walk, false, reason);
     dropWalk(sim);
-    return {false, WalkStep{WalkStep::Kind::Done, false}};
+    if (auto step = failureFeedback(sim, over, object)) {
+        return {false, std::move(*step)};
+    }
+    return {false, finishRoute(sim, over)};
 }
 
 // The ask itself, when `other` takes it (see takesTheAsk) and its own route waits on no one: a
@@ -584,11 +580,10 @@ SweepPlace Execution::sweepPlace(const SimObject& who, double ms) {
 // sweepContact) or 0. It covers from the last check to ten sweep steps past now (see sweepStepMs),
 // cut at the walk's end, moving each Sim on my level that can reach me along its walk. One I touch at
 // the start is left out while we move apart. Sims in a container (data 2) or with data 8 bit 0x04 or
-// 0x10, on either side, don't count. Not known yet: one more person flag left out.
+// 0x10 or person data 0x44 bit 0x08, on either side, don't count.
 std::int16_t Execution::sweepBlocker(SimObject& sim, Walking& walk, double now) {
     constexpr std::size_t kContainerField = 2;
-    constexpr std::int16_t kPassFlags = 0x14;
-    const auto passes = [](const SimObject& o) { return o.data[kContainerField] != 0 || (o.data[8] & kPassFlags) != 0; };
+    const auto passes = [](const SimObject& o) { return o.data[kContainerField] != 0 || passesOthers(o); };
     if (!walk.started || walk.arrived || walk.turn || walk.climbing || passes(sim)) {
         return 0;
     }
@@ -659,6 +654,16 @@ std::int16_t Execution::sweepBlocker(SimObject& sim, Walking& walk, double now) 
 // One of the trees above, run on my stack with `stackObject`, none when the tree is missing.
 std::optional<Execution::WalkStep> Execution::blockedTree(Walking& walk, RouteBlock::Step kind, std::uint32_t group, std::uint16_t tree,
                                                           std::int16_t stackObject, std::span<const std::int16_t> args) {
+    auto step = treeOnRoute(group, tree, stackObject, args);
+    if (step) {
+        walk.block.step = kind;
+        walk.block.returned.reset();
+    }
+    return step;
+}
+
+std::optional<Execution::WalkStep> Execution::treeOnRoute(std::uint32_t group, std::uint16_t tree, std::int16_t stackObject,
+                                                          std::span<const std::int16_t> args) {
     auto code = code_.behavior(group, tree);
     if (!code) {
         return std::nullopt;
@@ -670,8 +675,6 @@ std::optional<Execution::WalkStep> Execution::blockedTree(Walking& walk, RouteBl
     step.codeOwner = me().group;
     step.stackObject = stackObject;
     std::copy_n(args.begin(), std::min(args.size(), step.args.size()), step.args.begin());
-    walk.block.step = kind;
-    walk.block.returned.reset();
     return step;
 }
 
