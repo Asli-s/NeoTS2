@@ -4071,11 +4071,12 @@ void LotUi::showBusiness(LotLife& life) {
 // contacts that aren't friends. The next level needs its career's constants 0x1003 entry, one more for
 // each Secret Network token saying so, and fewer for each token saying one less friend: one for a
 // token whose value 0 is 0 or 1, and one more (or, for value 0 being 2, only one) when values 1 and 2
-// name the Sim's career. It is never below 0.
+// name the Sim's career. It is never below 0, and Bigfoot needs none.
 JobPanel::Friends LotUi::jobFriends(LotLife& life, std::int16_t sim) {
     constexpr std::uint32_t kOneMoreFriend = 0x74BF3B69, kOneLessFriend = 0x53FEA775;
     constexpr std::uint16_t kFriendsNeeded = 0x1003;
     constexpr std::size_t kJobLevel = 0x39, kCareerLow = 0x59, kCareerHigh = 0x5A;
+    constexpr int kBigfoot = 0x200;
     const auto data = life.personData(sim);
     const auto value = [&](std::size_t index) -> std::int16_t { return index < data.size() ? data[index] : 0; };
     JobPanel::Friends friends;
@@ -4102,7 +4103,7 @@ JobPanel::Friends LotUi::jobFriends(LotLife& life, std::int16_t sim) {
     const auto* needs = code.constants(type->group, kFriendsNeeded);
     const auto next = static_cast<std::size_t>(value(kJobLevel) + 1);
     const int table = needs != nullptr && next < needs->size() ? (*needs)[next] : 0;
-    friends.need = std::max(0, table - bonus);
+    friends.need = (value(kPersonFlags) & kBigfoot) != 0 ? 0 : std::max(0, table - bonus);
     return friends;
 }
 
