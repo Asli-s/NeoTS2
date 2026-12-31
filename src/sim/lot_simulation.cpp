@@ -421,6 +421,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
                               return std::nullopt;
                           }
                       }).share();
+    std::map<std::int16_t, SimAsSaved> asSaved;
     takeLotShape(saved);
     world_.setNeighborRemap(saved.neighborRemap ? std::optional(saved.neighborRemap->neighborIds) : std::nullopt);
     world_.setLotRemap(saved.lotRemap);
@@ -476,6 +477,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             diag::warnOnce(std::string("household wardrobes can't be read, every household owns none: ") + ex.what());
         }
         addTypeNeighbors(world_, code_);
+        asSaved = simsAsSaved(world_);
         linkSimsToNeighbors(world_);
         world_.nextAfter(0, [&](const SimObject& object) {
             loadSimWants({world_, code_, vm_, installedPacks_}, object);
@@ -747,6 +749,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     if (movingIn_) {
         startMoveIn(*movingIn_);
     }
+    removeSimsWhoLeft(asSaved);
     freeLeftInUse();
     // What the load deleted is gone before Live mode starts, so the ids of the lot's unknown objects
     // are free for its tool and the first tick.
@@ -2515,6 +2518,18 @@ void LotSimulation::clearAfterMoveOut() {
     freeRemoved();
     makeGlobalObjects(world_, code_, vm_);
     diag::info(std::format("lot {}: cleared after its household moved out, {} objects", *lot, left.size()));
+}
+
+void LotSimulation::removeSimsWhoLeft(const std::map<std::int16_t, SimAsSaved>& saved) {
+    countInHousehold(world_);
+    const auto gone = simsWhoLeft(world_, saved, [this](const SimObject& sim) { return characterFiles_.contains(sim.definition.guid()); });
+    for (const std::int16_t id : gone) {
+        if (SimObject* sim = world_.find(id)) {
+            diag::info(std::format("lot: Sim {} ({}) doesn't belong here anymore and is taken off", id, sim->definition.name));
+            vm_.removeObject(*sim);
+        }
+    }
+    freeRemoved();
 }
 
 // Up to 0.4.3 a Sim that left the lot kept what it was using in use, so nobody could use it again.

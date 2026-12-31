@@ -13,6 +13,7 @@
 #include "sim/create_sim.hpp"
 #include "sim/lot_changes.hpp"
 #include "sim/lot_clearing.hpp"
+#include "sim/lot_residents.hpp"
 #include "sim/forget_object.hpp"
 #include "sim/global_objects.hpp"
 #include "sim/hood_save.hpp"
@@ -2125,6 +2126,86 @@ void neighborHouseNumberIsTheFamilysLot() {
     hood->familyLots[3] = 10;
     world.setNeighborhood(hood);
     CHECK(world.neighborData(8, 6) == std::int16_t{10} && world.neighborData(9, 6) == std::int16_t{0});
+}
+
+void neighborDataTellsTheHouseholdBeingPlayed() {
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {8, 9};
+    hood->neighbors[8].guid = 0x108;
+    hood->neighbors[9].guid = 0x109;
+    hood->familyLots = {{3, 10}, {4, 10}, {5, 11}};
+    hood->familyRanks = {{3, 1}, {4, 2}, {5, 3}};
+    hood->familyMembers = {{3, {0x109}}, {4, {0x108}}};
+    world.setNeighborhood(hood);
+    const auto played = [&](std::int32_t lot) {
+        world.setLotNumber(lot);
+        return std::array{world.neighborData(8, 1).value_or(-1), world.neighborData(9, 1).value_or(-1)};
+    };
+    CHECK((played(10) == std::array<std::int16_t, 2>{1, 0}));
+    CHECK((played(12) == std::array<std::int16_t, 2>{0, 0}));
+    world.setLotTrip({true, false, 2, 10});
+    CHECK((played(12) == std::array<std::int16_t, 2>{1, 0}));
+}
+
+void simsWhoMovedAwayLeaveTheLot() {
+    constexpr std::size_t kType = 0x20, kAge = 0x3A, kFamily = 0x3D, kHomeLot = 0x43, kFlags = 0x54;
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {1, 2, 3, 4, 5, 6, 7};
+    const std::array<std::int16_t, 7> families{3, 4, 5, 3, 0, 32001, 4};
+    const std::array<std::int16_t, 7> ages{30, 30, 30, 16, 30, 30, 30};
+    hood->familyLots = {{0, 0}, {3, 10}, {4, 11}, {5, 0}, {32001, 0}};
+    hood->familyMembers = {{3, {0x101, 0x104}}, {4, {0x102, 0x107}}, {5, {0x103}}};
+    std::vector<std::int16_t> ids;
+    for (std::int16_t i = 1; i <= 7; ++i) {
+        const auto at = static_cast<std::size_t>(i - 1);
+        const std::uint32_t guid = 0x100u + static_cast<std::uint32_t>(i);
+        auto& neighbor = hood->neighbors[i];
+        neighbor.guid = guid;
+        neighbor.personData.assign(231, 0);
+        neighbor.personData[kAge] = ages[at];
+        neighbor.personData[kFamily] = families[at];
+        auto& sim = world.create(kObjectGroup, typed(guid, ts2::sim::kPersonType));
+        sim.personData[kAge] = i == 4 ? 15 : 30;
+        sim.personData[kType] = i == 2 ? 0 : 1;
+        ids.push_back(sim.id);
+    }
+    world.setNeighborhood(hood);
+    world.setLotNumber(10);
+    const auto saved = ts2::sim::simsAsSaved(world);
+    ts2::sim::linkSimsToNeighbors(world);
+    ts2::sim::countInHousehold(world);
+    CHECK(world.find(ids[0])->personData[kType] == 0 && world.find(ids[6])->personData[kType] == 1);
+    const auto leaving = [&] { return ts2::sim::simsWhoLeft(world, saved, [](const ts2::sim::SimObject&) { return true; }); };
+    CHECK((leaving() == std::vector<std::int16_t>{ids[1], ids[2], ids[3], ids[4]}));
+    CHECK(ts2::sim::simsWhoLeft(world, saved, [](const ts2::sim::SimObject&) { return false; }).empty());
+    world.find(ids[4])->personData[kHomeLot] = 10;
+    world.find(ids[1])->personData[kFlags] = 0x800;
+    CHECK((leaving() == std::vector<std::int16_t>{ids[2], ids[3]}));
+    world.find(ids[1])->personData[kFlags] = 0;
+    world.setLotType(5);
+    CHECK((leaving() == std::vector<std::int16_t>{ids[2], ids[3]}));
+}
+
+void templatePeopleAndAbsentSimsAreNotKept() {
+    MemoryCodeSource code;
+    ts2::content::Lot lot;
+    const std::array<std::uint16_t, 4> kinds{0x10, 0x11, ts2::sim::kPersonType, 0};
+    for (std::size_t i = 0; i < kinds.size(); ++i) {
+        ts2::objt::Entry entry;
+        entry.guid = 0x1000 + static_cast<std::uint32_t>(i);
+        entry.index = static_cast<std::uint16_t>(i + 1);
+        code.addObjectType(kObjectGroup, typed(entry.guid, kinds[i]));
+        lot.types.entries.push_back(entry);
+        ts2::content::LotObject saved;
+        saved.id = static_cast<std::uint16_t>(i + 1);
+        saved.type = entry;
+        lot.objects.push_back(saved);
+    }
+    ts2::sim::World world;
+    ts2::sim::buildWorld(lot, code, world);
+    CHECK(world.find(1) == nullptr && world.find(2) == nullptr && world.find(3) != nullptr && world.find(4) != nullptr);
 }
 
 // "Neighbor in stack object" (owner 0x18): fields computed from the neighbor whose id is in the
@@ -9946,6 +10027,10 @@ std::vector<Test> vmObjectTests() {
         {"Lot value objects split furnishings from build objects", objectsValueSplitsFurnishingsFromBuildObjects},
         {"Lot value objects find the telephone, baby and computer", objectsValueFindsTelephoneBabyAndComputer},
         {"A neighbor's house number is its family's lot", neighborHouseNumberIsTheFamilysLot},
+        {"neighbor data tells the household being played", neighborDataTellsTheHouseholdBeingPlayed},
+        {"removed Sims keep what they gained", removedSimsKeepWhatTheyGained},
+        {"Sims who moved away leave the lot", simsWhoMovedAwayLeaveTheLot},
+        {"template people and absent Sims are not kept", templatePeopleAndAbsentSimsAreNotKept},
         {"neighbor object definition reads", neighborObjectDefinitionReads},
         {"Get Distance To measures in tiles", getDistanceToMeasuresInTiles},
         {"Test Object Type compares the original GUID", testObjectTypeComparesTheOriginalGuid},

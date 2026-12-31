@@ -835,6 +835,29 @@ void orderTiles(const content::Lot& lot, World& world) {
 
 } // namespace
 
+// Their ids stay taken until the load scripts have run.
+static void removeTemplatesAndAbsentSims(World& world) {
+    constexpr std::uint16_t kTemplateType = 0x10, kFamilyTreeOnlyType = 0x11;
+    constexpr std::uint32_t kTemplatePersonGuid = 0x7FD96B54;
+    constexpr std::size_t kPersonTypeField = 0x20;
+    constexpr std::int16_t kAbsentType = 3;
+    std::vector<std::int16_t> gone;
+    world.nextAfter(0, [&](const SimObject& o) {
+        const std::uint32_t guid = o.definition.guid();
+        const std::uint16_t type = o.definition.field(objd::field::kType);
+        const bool pattern = (type == kTemplateType || type == kFamilyTreeOnlyType) && guid != kPlaceholderGuid && guid != kTemplatePersonGuid;
+        if (pattern || (o.isPerson() && o.personData[kPersonTypeField] == kAbsentType && !o.tile)) {
+            gone.push_back(o.id);
+        }
+        return false;
+    });
+    for (const std::int16_t id : gone) {
+        if (SimObject* object = world.find(id)) {
+            world.remove(*object);
+        }
+    }
+}
+
 LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& world) {
     LotWorldReport report;
     world.setRooms(lotRooms(lot));
@@ -938,14 +961,21 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
     for (const auto& [number, ids] : lot.objectGroups.objectsByKey) {
         world.staircases[static_cast<std::int32_t>(number)] = {ids.begin(), ids.end()};
     }
-    // An interaction on an object saved after its Sim gets the object's code group now that every
-    // object is back.
+    // Only now that every object is back can an interaction get its object's code group and the flags
+    // of its table line, which aren't saved.
     for (const std::int16_t id : persons) {
         SimObject* sim = world.find(id);
         const auto fill = [&](QueuedInteraction& q) {
-            const SimObject* object = q.group == 0 ? world.find(q.object) : nullptr;
-            if (object != nullptr) {
+            const SimObject* object = world.find(q.object);
+            if (object == nullptr) {
+                return;
+            }
+            if (q.group == 0) {
                 q.group = object->group;
+            }
+            const auto table = q.ownTree ? nullptr : interactionsOf(code, *object).table;
+            if (const auto* line = table != nullptr ? ttab::find(*table, q.index) : nullptr) {
+                q.lineFlags = line->flags;
             }
         };
         if (sim == nullptr) {
@@ -1019,6 +1049,7 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
             }
         }
     }
+    removeTemplatesAndAbsentSims(world);
     // As the game reads the object map's wait table, a Placeholder or TemplatePerson among the ids it
     // covers is marked for delete instead. Scripts skip it from then on, but it stays until the lot
     // unloads.

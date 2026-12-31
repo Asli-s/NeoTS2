@@ -9,6 +9,7 @@
 #include "content/resource_index.hpp"
 #include "sim/clock.hpp"
 #include "sim/index_code_source.hpp"
+#include "sim/lot_residents.hpp"
 #include "sim/lot_world.hpp"
 #include "sim/motive_update.hpp"
 #include "sim/object_surroundings.hpp"
@@ -468,6 +469,7 @@ private:
     bool holdForDialog(const SimObject& object, const RunResult& r);
     // Clears the lot of what its old household left, when it moved out since the lot was last saved.
     void clearAfterMoveOut();
+    void removeSimsWhoLeft(const std::map<std::int16_t, SimAsSaved>& saved);
     void forgetRemoved();
     void purgeRemoved();
     void freeRemoved();

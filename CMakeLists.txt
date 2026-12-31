@@ -484,6 +484,8 @@ add_library(ts2sim
     src/sim/lot_class.cpp
     src/sim/build_limits.cpp
     src/sim/lot_clearing.cpp
+    src/sim/lot_residents.cpp
+    src/sim/empty_apartments.cpp
     src/sim/destinations.cpp
     src/sim/lot_businesses.cpp
     src/sim/own_texts.cpp
