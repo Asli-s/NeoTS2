@@ -211,7 +211,7 @@ bool LotLife::mayCancelActions(std::int16_t sim) {
 
 bool LotLife::cancelInteraction(std::int16_t sim, std::uint32_t id) {
     auto* person = sim_->world().find(sim);
-    if (person == nullptr || !mayCancelActions(sim) || !ts2::sim::cancelInteraction(sim_->world(), *person, id)) {
+    if (person == nullptr || !mayCancelActions(sim) || !sim_->vm().cancelInteraction(*person, id)) {
         return false;
     }
     ts2::diag::step(std::format("Sim {} is told to stop interaction {}", sim, id));

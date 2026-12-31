@@ -32,6 +32,9 @@ bool startsOverSeatLink(CodeSource& code, const World& world, const Walking& wal
 constexpr std::size_t kRouteFlagsField = 0x44;
 constexpr std::size_t kRunsField = 0x11;
 constexpr std::int16_t kPlanAgain = 0x40;
+constexpr std::int16_t kInterruptedRoute = 3;  // route result
+constexpr std::uint8_t kNoFeedback = 0x01;         // of Go To Routing Slot's byte 4
+constexpr std::uint32_t kFailureTrees = 0x4000;   // of a slot's routing flags
 
 bool hasMoved(const SimObject& sim, const Walking& walk) {
     constexpr float kRounding = 1.0f / 16384;
@@ -200,14 +203,17 @@ Execution::WalkStep Execution::goToRoutingSlot(const bhav::Instruction& in, Fram
                 dropWalk(sim);
             }
             sim.walking = std::move(checked);
+            noteRoute(sim);
             throw;
         }
         if (step && step->kind == WalkStep::Kind::Done && !sim.walking) {
             sim.walking = std::move(checked);
+            noteRoute(sim);
             return *step;
         }
         releaseWalk(*checked);
         (sim.walking ? sim.walking->outer : sim.walking) = std::move(checked->outer);
+        noteRoute(sim);
         if (step) {
             return *step;
         }
@@ -219,6 +225,7 @@ Execution::WalkStep Execution::goToRoutingSlot(const bhav::Instruction& in, Fram
         const bool inPortal = outer.has_value() || std::ranges::any_of(below, [](const Frame& b) { return b.resumedRoute.has_value(); });
         auto step = startSlotRoute(sim, call, nested || inPortal, inPortal);
         (sim.walking ? sim.walking->outer : sim.walking) = std::move(outer);
+        noteRoute(sim);
         if (step) {
             return *step;
         }
@@ -407,20 +414,29 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
     // A route saved part way through its walk picks up again without the pre-route tree.
     const auto resumed = std::exchange(call.f.resumedRoute, std::nullopt);
     const bool resumes = resumed.has_value();
+    if (resumes) {
+        noteRoute(sim);
+    }
     const auto resumedPause = std::exchange(call.f.resumedPause, std::nullopt);
     std::int16_t attractor = resumed ? savedEyeAttractor(world(), resumed->helper) : std::int16_t{0};
     // While I should be interrupted (see interruptPending) no route is planned: it ends interrupted.
-    if (interruptPending(sim)) {
+    const bool interrupted = interruptPending(sim);
+    if (interrupted && !resumes) {
         dropEyeAttractor(world(), attractor);
         return routeInterrupted(sim);
     }
-    auto planned = planSlotRoute(sim, call, nullptr);
+    auto planned = interrupted ? std::nullopt : planSlotRoute(sim, call, nullptr);
     if (!planned) {
         dropEyeAttractor(world(), attractor);
         Walking walk{call.frame, f.group, f.instance, f.pc, {}};
         walk.nested = nested;
         walk.slotOwner = stackObject();
-        return slotRouteMissing(sim, walk, call);
+        // Its pre-route tree ran before the save, so its post-route tree still has to.
+        if (resumes) {
+            walk.preRoute = true;
+            walk.feedback = call.relative != nullptr ? (call.relative->routingFlags & kFailureTrees) != 0 : (call.in.operands[4] & kNoFeedback) == 0;
+        }
+        return interrupted ? endRoute(sim, walk, false, kInterruptedRoute) : slotRouteMissing(sim, walk, call);
     }
     const SimObject* owner = world().find(planned->owner);
     const bool global = planned->global;
@@ -461,6 +477,7 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
         dropEyeAttractor(world(), sim.walking->eyeAttractor);
     }
     sim.walking = std::move(walk);
+    sim.personData[kOnRoutePersonData] = 1;
     // My pre-route tree runs first (it stops my idles and decides whether I run), given the
     // object, the slot as named, where the walk ends first (see firstEnd), the route's length rounded
     // to a tile, and 1 when I leave my seat over its link, where I must not stand up first.
@@ -479,8 +496,6 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
     return std::nullopt;
 }
 
-// Once my pre-route tree has returned: false gives up the walk, as it gives up a turn. Otherwise
-// the goal check runs and I set off.
 Execution::WalkStep Execution::setOffOnRoute(SimObject& sim, SlotRouteCall& call) {
     Walking& walk = *sim.walking;
     if (!walk.preRoute || !*walk.preRoute) {

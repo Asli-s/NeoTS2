@@ -236,7 +236,7 @@ void resetSim(World& world, SimObject& sim, const ObjectType& type, CodeSource& 
     sim.actionIconGuid = 0;
     sim.actionIconIndex = 0;
     sim.actionIconObject = 0;
-    sim.keepInterrupted();
+    sim.leaveInteraction();
     sim.running.reset();
     sim.runningSub.reset();
     sim.animation.reset();
@@ -248,6 +248,7 @@ void resetSim(World& world, SimObject& sim, const ObjectType& type, CodeSource& 
         sim.turning.reset();
         dropEyeAttractors(world, sim);
         sim.walking.reset();
+        sim.personData[vm_detail::kOnRoutePersonData] = 0;
         sim.postRoute.reset();
     }
     sim.walkTail.reset();

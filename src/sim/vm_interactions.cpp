@@ -500,11 +500,114 @@ void Execution::queueLast(SimObject& sim, const QueuedInteraction& interaction) 
 }
 
 void Execution::dropLinked(QueuedInteraction& ended, const SimObject* skip) {
-    dropLinkedInteractions(world(), ended, skip, [this](SimObject& sim, const QueuedInteraction& removed) {
-        if (SimObject* object = world().find(removed.object)) {
+    // A tree that can't run must not leave the others linked and waiting.
+    std::optional<Stop> stopped;
+    dropLinkedInteractions(world(), ended, skip, [&](SimObject& sim, const QueuedInteraction& removed) {
+        try {
+            if (SimObject* object = world().find(removed.object)) {
+                queueSkipped(sim, *object);
+            }
+        } catch (const Stop& stop) {
+            stopped = stop;
+        }
+    });
+    if (stopped) {
+        throw *stopped;
+    }
+}
+
+bool Execution::cancelInteraction(SimObject& sim, std::uint32_t id) {
+    const auto runs = [&] { return sim.running && sim.running->id == id; };
+    const auto skipTrees = [](const auto& trees) {
+        try {
+            trees();
+        } catch (const Stop& stop) {
+            diag::warnOnce("simulation: an interaction was cancelled without its Queue Skipped: " + stop.reason + " " + stop.detail);
+        }
+    };
+    if (runs()) {
+        sim.personData[kPriorityPersonData] = 0;
+        sim.running->cancelled = true;
+        if (sim.personData[kHoldInterruptsPersonData] != 0) {
+            queueCancelLine(sim);
+        }
+        if (sim.runningSub) {
+            sim.personData[kRunningIndexPersonData] = sim.personData[kCurrentIndexPersonData];
+            sim.personData[kRunningObjectPersonData] = sim.personData[kCurrentObjectPersonData];
+            cancelInteraction(sim, sim.runningSub->id);
+        }
+        // A Queue Skipped tree could queue another each time, so the rounds are limited.
+        for (std::size_t round = 0; round < kMaxQueuedWithContinuations; ++round) {
+            const auto inside = std::ranges::find_if(sim.queue, &QueuedInteraction::nested);
+            if (inside == sim.queue.end()) {
+                break;
+            }
+            cancelInteraction(sim, inside->id);
+        }
+        if (runs()) {
+            skipTrees([&] { dropLinked(*sim.running, &sim); });
+        }
+        return true;
+    }
+    if (sim.runningSub && sim.runningSub->id == id) {
+        sim.runningSub->cancelled = true;
+        skipTrees([&] { dropLinked(*sim.runningSub, &sim); });
+        return true;
+    }
+    const auto waiting = [&] { return std::ranges::find(sim.queue, id, &QueuedInteraction::id); };
+    const auto at = waiting();
+    if (at == sim.queue.end()) {
+        return false;
+    }
+    const bool nested = at->nested;
+    const std::int16_t objectId = at->object;
+    // The trees can change the queue, so it is looked up again after them.
+    skipTrees([&] {
+        dropLinked(*at, &sim);
+        if (SimObject* object = world().find(objectId)) {
             queueSkipped(sim, *object);
         }
     });
+    if (const auto left = waiting(); left != sim.queue.end()) {
+        sim.queue.erase(left);
+    }
+    if (nested) {
+        noteSubQueue(sim);
+    } else {
+        noteNextQueued(sim);
+    }
+    return true;
+}
+
+// "Cancel Interaction" (line 0x21 of the Sims' own table) asks an interaction that holds back interruptions
+// to end. The queue doesn't show it.
+void Execution::queueCancelLine(SimObject& sim) {
+    constexpr std::uint16_t kCancelLine = 0x21;
+    constexpr std::int16_t kCancelPriority = 20;
+    const auto table = interactionsOf(code_, sim).table;
+    const ttab::Interaction* line = table != nullptr ? ttab::find(*table, kCancelLine) : nullptr;
+    const auto waits = [](const QueuedInteraction& q) { return !q.nested; };
+    const auto givesWay = [](const QueuedInteraction& q) { return !q.nested && q.priority < kCancelPriority; };
+    if (line == nullptr || (static_cast<std::size_t>(std::ranges::count_if(sim.queue, waits)) >= kMaxQueuedInteractions &&
+                            std::ranges::none_of(sim.queue, givesWay))) {
+        return;
+    }
+    QueuedInteraction queued;
+    queued.object = sim.id;
+    queued.group = sim.group;
+    queued.index = kCancelLine;
+    queued.action = line->action;
+    queued.priority = kCancelPriority;
+    queued.lostIcon = queued.noIconObject = true;
+    queued.lineFlags = line->flags;
+    queued.attenuationCode = line->attenuationCode;
+    queued.lineAttenuation = line->attenuation;
+    queued.name = interactionName(code_, sim, kCancelLine);
+    try {
+        queueLast(sim, queued);
+    } catch (const Stop& stop) {
+        diag::warnOnce("simulation: an interaction made way for a cancel without its Queue Skipped: " + stop.reason + " " + stop.detail);
+    }
 }
 
 // Starting a line with flag 0x40000 on an object type that can be owned (object type field 0x19,

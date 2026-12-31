@@ -690,8 +690,10 @@ struct SimObject {
 
     bool isPerson() const { return definition.field(objd::field::kType) == kPersonType; }
 
-    // An interaction on no object leaves the interrupted one as it was.
-    void keepInterrupted() {
+    // Motive changes end with the interaction that added them. An interaction on no object leaves the
+    // interrupted one as it was.
+    void leaveInteraction() {
+        motiveChanges.clear();
         if (running && running->object != 0) {
             interrupted = running;
             interrupted->resultWhenLeft = thread.lastResult;
@@ -814,6 +816,7 @@ struct SavedNeighborhood {
     std::map<std::int32_t, Values> neighborhoodValues;
     std::map<std::uint32_t, std::int32_t> familyLots;  // each family's home lot (FAMI instance -> lot, 0 for none)
     std::map<std::uint32_t, std::string> familyNames;  // and its name
+    std::set<std::uint32_t> emptyFamilies;
     std::vector<std::string> groupNames;               // the outing groups' names (see content::Neighborhood)
     std::optional<std::int32_t> nextGroupNumber;       // and the number the next group gets
     std::map<std::int32_t, std::string> neighborhoodNames;  // each neighborhood's name by id

@@ -60,6 +60,7 @@ struct ScriptCall {
     std::function<std::int16_t(std::uint32_t guid)> createObject;
     // Runs what follows a change of the object's interaction table (see Execution::treeTableChanged).
     std::function<void(std::int16_t object)> treeTableChanged;
+    std::function<bool(std::int16_t sim, std::uint32_t id)> cancelInteraction;
     // The rooms the Sim with this id can reach from its own room (see Execution::accessibleRooms).
     std::function<std::set<std::int16_t>(std::int16_t sim)> accessibleRooms;
     // Puts the object at `target` and turns it to `facing` as the game's own moves do, with the object

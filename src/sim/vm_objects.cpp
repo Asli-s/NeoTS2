@@ -3058,6 +3058,10 @@ bool Execution::luaScript(const bhav::Instruction& in, Frame& f) {
             treeTableChanged(*object);
         }
     };
+    call.cancelInteraction = [this](std::int16_t id, std::uint32_t interaction) {
+        SimObject* sim = world().find(id);
+        return sim != nullptr && cancelInteraction(*sim, interaction);
+    };
     call.accessibleRooms = [this, &treeStop](std::int16_t id) -> std::set<std::int16_t> {
         SimObject* sim = world().find(id);
         if (sim == nullptr) {

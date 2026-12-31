@@ -2,6 +2,7 @@
 
 #include "sim/ground_click.hpp"
 #include "sim/object_reset.hpp"
+#include "sim/pie_menu.hpp"
 #include "sim/relationship_table.hpp"
 #include "sim/route_destinations.hpp"
 #include "sim/step_over.hpp"
@@ -282,6 +283,9 @@ std::optional<std::string> restoreStack(const content::Lot& lot, const content::
         if (const auto routes = lot.savedRoutes.find(object.id); routes != lot.savedRoutes.end()) {
             const auto pause = lot.savedRoutePauses.find(object.id);
             resumeRoutes(routes->second, pause != lot.savedRoutePauses.end() ? &pause->second : nullptr, frames);
+        }
+        if (object.isPerson() && std::ranges::any_of(frames, [](const Frame& f) { return f.resumedRoute.has_value(); })) {
+            object.personData[vm_detail::kOnRoutePersonData] = 1;
         }
         object.thread.frames = std::move(frames);
         object.thread.stackObjectId = saved.state.tail->stack.front().objectId;

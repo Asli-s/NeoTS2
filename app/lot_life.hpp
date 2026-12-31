@@ -420,7 +420,7 @@ public:
     std::vector<QueuedAction> queue(std::int16_t sim);
     // Pets and Sims without the player's full control need the petActionCancel cheat.
     bool mayCancelActions(std::int16_t sim);
-    // The player's click on a queue icon (see ts2::sim::cancelInteraction).
+    // The player's click on a queue icon (see ts2::sim::Vm::cancelInteraction).
     bool cancelInteraction(std::int16_t sim, std::uint32_t id);
     // How far a Sim is through its life stage.
     ts2::content::AgeProgress ageProgress(std::int16_t sim);
@@ -455,8 +455,7 @@ public:
     // Why the hand can't lift `object` (a multi-tile part counts as its lead), empty when it can.
     std::optional<HandRefusal> handRefusal(std::uint32_t object);
     bool handLiftable(std::uint32_t object) { return !handRefusal(object); }
-    // Whether a Sim sits in the slots of `object` or its other parts, slots inside slots too. The
-    // sledgehammer refuses such an object.
+    // Counts the object's other parts, and slots inside slots.
     bool simInSlots(std::uint32_t object);
     // Whether `object` belongs to the apartment building, where the lot is one or an apartment in one.
     bool partOfBuilding(std::uint32_t object);

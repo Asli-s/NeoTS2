@@ -1437,9 +1437,8 @@ int cachedPersonSubQueuedObjectId(lua_State* L) {
 int cachedPersonCancelQueued(lua_State* L) {
     const std::uint32_t id = queuedAt(L).id;
     const auto* self = selfInstance(L);
-    World& world = *call(L).world;
-    SimObject* sim = world.find(static_cast<std::int16_t>(self->id));
-    lua_pushnumber(L, sim != nullptr && cancelInteraction(world, *sim, id) ? 1 : 0);
+    const auto& cancel = call(L).cancelInteraction;
+    lua_pushnumber(L, cancel && cancel(static_cast<std::int16_t>(self->id), id) ? 1 : 0);
     return 1;
 }
 

@@ -71,6 +71,7 @@ void goToRoutingSlotWalksTheRoute() {
         return ts2::sim::LocoClip{name, 1000, 1.0f, 0, 0, 0.001f, 0};
     });
     CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::Sleeping && sim.walking && sim.personData[0x3E] == 0);
+    CHECK(sim.personData[0x27] == 1);
     CHECK(sim.animation && sim.animation->name == "a-female-walk-alt0-normal" && sim.animation->loops);
     const float total = sim.walking ? ts2::sim::walkMs(sim.walking->plan) : 0.0f;
     CHECK(total > 100 && total < 200);
@@ -80,6 +81,7 @@ void goToRoutingSlotWalksTheRoute() {
     world.advanceClock(total);
     CHECK(vm.resume(sim).outcome == Outcome::True && sim.y == static_cast<std::int32_t>(std::lround(5.08 * 65536)));
     CHECK(sim.data[1] == 6 && !sim.walking && sim.animation && sim.animation->name == "a-walkPose" && !sim.animation->loops);
+    CHECK(sim.personData[0x27] == 0);
 
     // Already on the goal: true at once when facing its way, else a turn on the spot first (with no
     // turn clip, the facing changes on the next tick), as the game turns a Sim back into a bed.
@@ -362,6 +364,24 @@ void savedWalksPickUpWithoutThePreRouteTree() {
     climber.thread.codeGroup = kObjectGroup;
     CHECK(vm.resume(climber).outcome == Outcome::Sleeping && climber.walking && climber.walking->nested && climber.personData[0xF0] == 0);
     CHECK(climber.walking && climber.walking->frame == 1 && climber.thread.frames[0].resumedRoute);
+
+    functions[0x26].action = 0x1300;
+    code.addFunctions(kObjectGroup, functions);
+    code.add(kObjectGroup, 0x1300, bhav({expr(owner::kMyPersonData, 0xF2, op::kAdd, owner::kLiteral, 1, T, E)}, 4));
+    for (const bool saved : {true, false}) {
+        auto& cancelled = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+        cancelled.x = cancelled.y = 5 << 16;
+        cancelled.running.emplace().cancelled = true;
+        frame.runningOnId = cancelled.id;
+        frame.resumedRoute.reset();
+        if (saved) {
+            frame.resumedRoute.emplace();
+        }
+        cancelled.thread.frames.push_back(frame);
+        cancelled.thread.codeGroup = kObjectGroup;
+        CHECK(vm.resume(cancelled).outcome == Outcome::False && !cancelled.walking);
+        CHECK(cancelled.personData[0xF2] == (saved ? 1 : 0) && cancelled.personData[0x3E] == 3);
+    }
 }
 
 // Before setting off, the goal check (OBJf 0x27) of the object the walking tree runs on runs on the

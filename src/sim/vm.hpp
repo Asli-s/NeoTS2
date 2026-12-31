@@ -170,14 +170,8 @@ struct OfferedAction {
     enum class Disabled { No, Propagating, NonPropagating } disabled = Disabled::No;
     InteractionIcon icon;
     std::optional<ttab::Interaction> line;
+    std::uint16_t menuIcons = 0;  // the Sim's object data 0x65, one icon per bit
 };
-
-// The player's click on a queue icon: a waiting interaction leaves the queue at once. The running
-// one is marked cancelled and the Sim's Priority (person data 0x21) drops to 0, which tells its
-// scripts to finish. Either way the interactions linked with it are dropped. False when the Sim
-// has no such interaction or it is cancelled already. The game also runs a waiting one's Queue
-// Skipped function, which is not done here yet.
-bool cancelInteraction(World& world, SimObject& sim, std::uint32_t id);
 
 // Person data "age" (0x3A) of a new character from its age flag: baby 0x20, toddler 1, child 2, teen 4,
 // adult 8, young adult 0x40, anything else an elder.
@@ -245,6 +239,9 @@ public:
 
     // The waiting interactions from the first less urgent one on are dropped.
     void queueInteraction(SimObject& sim, const QueuedInteraction& interaction);
+
+    // The player's click on a queue icon (see Execution::cancelInteraction).
+    bool cancelInteraction(SimObject& sim, std::uint32_t id);
 
     // Takes an object off the lot as Remove Object Instance does. It is deleted as the tick or load ends.
     void removeObject(SimObject& object);

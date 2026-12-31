@@ -198,8 +198,6 @@ Execution::BlockedStep Execution::blockedTreeReturned(SimObject& sim, Walking& w
         b.step = RouteBlock::Step::None;
         return goOn ? BlockedStep{true, {}} : routeFailed(sim, walk, kBlockedByPerson, b.blocker);
     }
-    case RouteBlock::Step::Feedback:
-        break;
     }
     dropWalk(sim);
     return {false, WalkStep{WalkStep::Kind::Done, false}};
@@ -306,7 +304,7 @@ Execution::WalkStep Execution::pauseOnRoute(SimObject& sim, Walking& walk) {
 void Execution::releaseWait(RouteBlock& block) {
     if (block.waitingOn != 0 && block.waitInteraction != 0) {
         if (SimObject* other = world().find(block.waitingOn)) {
-            cancelInteraction(world(), *other, block.waitInteraction);
+            cancelInteraction(*other, block.waitInteraction);
         }
     }
     block.waitingOn = 0;
@@ -321,6 +319,12 @@ void Execution::releaseWalk(Walking& walk) {
     dropEyeAttractor(world(), walk.eyeAttractor);
 }
 
+// A Sim saved on a route counts as on it even before it walks on.
+void Execution::noteRoute(SimObject& sim) {
+    const bool resumes = std::ranges::any_of(sim.thread.frames, [](const Frame& f) { return f.resumedRoute.has_value(); });
+    sim.personData[kOnRoutePersonData] = sim.walking || resumes ? 1 : 0;
+}
+
 void Execution::dropWalk(SimObject& sim) {
     if (sim.walking) {
         releaseWalk(*sim.walking);
@@ -330,6 +334,7 @@ void Execution::dropWalk(SimObject& sim) {
         sim.walking = std::move(outer);
         if (!sim.walking) {
             sim.routeEndedMs = world().clockMs();
+            noteRoute(sim);
         }
     }
 }
@@ -350,6 +355,7 @@ void Execution::leaveRoute(SimObject& sim, bool fades) {
     }
     sim.turning.reset();
     sim.postRoute.reset();
+    noteRoute(sim);
     cleanUpDestinations(world(), sim, false);
 }
 
@@ -358,11 +364,8 @@ void Execution::endAside(Walking& walk) {
     endStepAside(walk);
 }
 
-// My route fails with `reason` (person data 0x3E). On my only route "CT - Route Failure Feedback"
-// (global 0x018E) runs first with the object the route goes to as stack object, given the reason, the
-// blocker or object and 1, 1, unless the route's flags turn it off. A nested route's failure shows
-// none, and neither does one whose object is gone. The walk is over either way: a route the
-// feedback tree starts (it may walk me to a door that blocked me) is nested in this one.
+// `reason` is person data 0x3E. The walk is over before the feedback tree runs, so a route that tree starts
+// is nested in this one.
 Execution::BlockedStep Execution::routeFailed(SimObject& sim, Walking& walk, std::int16_t reason, std::int16_t object) {
     // A step-aside is quiet: when it fails it shows no feedback and leaves my route result as it is,
     // and the route it stepped aside from is planned again from here, its count of blocks kept.

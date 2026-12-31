@@ -118,8 +118,9 @@ constexpr std::int16_t kInteractionsWaitingBit = 0x40;
 constexpr std::size_t kPrimitiveResultField = 0x34;
 constexpr std::size_t kPriorityPersonData = 0x21;
 constexpr std::size_t kInteractionAutonomousPersonData = 0xA6;
-// Holds back interruptions (see interruptPending). Starting an interaction clears it, and what
-// sets it is not known yet.
+// 1 while the Sim is on a route.
+constexpr std::size_t kOnRoutePersonData = 0x27;
+// Scripts set it to hold back interruptions (see interruptPending). Starting an interaction clears it.
 constexpr std::size_t kHoldInterruptsPersonData = 0x47;
 // The running interaction's link number, or that of the blank one between two.
 constexpr std::size_t kCurrentLinkPersonData = 0x6D;
@@ -139,6 +140,8 @@ constexpr std::size_t kCarryFlagsSemiAttribute = 0x22;
 constexpr std::size_t kMaxQueuedWithContinuations = 64;
 // Interaction table line flag: the queue shows the interaction nested.
 constexpr std::uint32_t kNestedInteractionFlag = 0x8000;
+// Interaction table flag: as a sub-interaction it ends the Sim's motive changes.
+constexpr std::uint32_t kEndsMotiveChangesFlag = 0x80000;
 // Interaction table line flag: it runs at once instead of waiting in the queue.
 constexpr std::uint32_t kRunAtOnceInteractionFlag = 0x4;
 // The first waiting interaction, as the game shows it to scripts ("cn: Next Queued Interaction ...").
@@ -606,7 +609,10 @@ inline void notePriority(SimObject& sim, const QueuedInteraction* running) {
 // is not linked takes its link number from the simulator's id counter (`globals`) as it starts,
 // and drops only itself. A linked one keeps the numbers its link gave it.
 inline void startRunning(SimObject& sim, const QueuedInteraction& interaction, std::span<std::int16_t> globals) {
-    sim.keepInterrupted();
+    sim.leaveInteraction();
+    if (interaction.object != 0) {
+        sim.personData[kOnRoutePersonData] = 0;
+    }
     sim.running = interaction;
     sim.blankId = 0;  // the next blank gets an id of its own
     if (sim.running->linkId == 0) {
@@ -1364,6 +1370,7 @@ public:
     void releaseWait(RouteBlock& block);
     void releaseWalk(Walking& walk);
     void dropWalk(SimObject& sim);
+    void noteRoute(SimObject& sim);
     // Ends my walk or turn where I am. With `fades` the walk's clips fade out.
     void leaveRoute(SimObject& sim, bool fades);
     void endAside(Walking& walk);
@@ -1435,6 +1442,11 @@ public:
     void queueSkipped(const SimObject& sim, SimObject& object);
     // dropLinkedInteractions, with each dropped waiting interaction's Queue Skipped function run.
     void dropLinked(QueuedInteraction& ended, const SimObject* skip);
+    // Cancels as a click on the queue icon does. False when the Sim has no interaction with this id. A
+    // running one is only marked, and Priority (person data 0x21) drops to 0, which tells its scripts to
+    // finish.
+    bool cancelInteraction(SimObject& sim, std::uint32_t id);
+    void queueCancelLine(SimObject& sim);
     void noteOwnership(const SimObject& sim, const QueuedInteraction& started);
     void dropLessUrgent(SimObject& sim, bool nested, std::int16_t priority);
     void queueLast(SimObject& sim, const QueuedInteraction& interaction);

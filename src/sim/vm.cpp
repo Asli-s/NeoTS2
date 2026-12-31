@@ -703,7 +703,7 @@ void Vm::endRunningInteraction(SimObject& sim) {
     }
     if (sim.running) {
         dropLinkedInteractions(*world_, *sim.running, &sim, {});
-        sim.keepInterrupted();
+        sim.leaveInteraction();
         sim.running.reset();
     }
     sim.currentInteraction = SimObject::CurrentInteraction::Blank;
@@ -829,6 +829,16 @@ void Vm::queueInteraction(SimObject& sim, const QueuedInteraction& interaction) 
         diag::warnOnce("simulation: a waiting interaction was dropped without its Queue Skipped: " + stop.reason + " " + stop.detail);
         ex.queueLast(sim, interaction);
     }
+}
+
+bool Vm::cancelInteraction(SimObject& sim, std::uint32_t id) {
+    if (world_ == nullptr) {
+        return false;
+    }
+    ThreadState scratch;
+    Execution ex(code_, globals, scratch, world_, nullptr, rng);
+    connect(ex, scratch, nullptr);
+    return ex.cancelInteraction(sim, id);
 }
 
 void Vm::removeObject(SimObject& object) {
@@ -1139,7 +1149,7 @@ bool Vm::RunState::leaveTo(std::uint16_t target, bool emptyTree) {
                     if (startedOver()) {
                         return false;
                     }
-                    me_->keepInterrupted();
+                    me_->leaveInteraction();
                     me_->running.reset();
                     notePriority(*me_, nullptr);
                 }
@@ -1485,6 +1495,12 @@ Vm::RunState::Next Vm::RunState::idleForInput(const bhav::Instruction& in, Frame
                 }
             }
             me_->runningSub = started;
+            if (started.object != 0) {
+                me_->personData[kOnRoutePersonData] = 0;
+            }
+            if ((started.lineFlags & kEndsMotiveChangesFlag) != 0) {
+                me_->motiveChanges.clear();
+            }
             me_->personData[kHoldInterruptsPersonData] = 0;
             me_->personData[kLinkedDeletedPersonData] = 0;
             me_->personData[kSubQueueObjectPersonData] = started.object;
@@ -1751,43 +1767,6 @@ RunResult Vm::runThread(ThreadState& thread, std::uint32_t objectGroup, SimObjec
         thread.sleepTicks = 0;
     }
     return result;
-}
-
-bool cancelInteraction(World& world, SimObject& sim, std::uint32_t id) {
-    if (sim.running && sim.running->id == id) {
-        if (sim.running->cancelled) {
-            return false;
-        }
-        sim.running->cancelled = true;
-        if (sim.runningSub) {
-            sim.runningSub->cancelled = true;
-        }
-        sim.personData[kPriorityPersonData] = 0;
-        dropLinkedInteractions(world, *sim.running, &sim, {});
-        return true;
-    }
-    if (sim.runningSub && sim.runningSub->id == id) {
-        if (sim.runningSub->cancelled) {
-            return false;
-        }
-        sim.runningSub->cancelled = true;
-        dropLinkedInteractions(world, *sim.runningSub, &sim, {});
-        return true;
-    }
-    const auto it = std::find_if(sim.queue.begin(), sim.queue.end(), [id](const QueuedInteraction& q) { return q.id == id; });
-    if (it == sim.queue.end()) {
-        return false;
-    }
-    const bool nested = it->nested;
-    QueuedInteraction cancelled = *it;
-    sim.queue.erase(it);
-    dropLinkedInteractions(world, cancelled, &sim, {});
-    if (nested) {
-        noteSubQueue(sim);
-    } else {
-        noteNextQueued(sim);
-    }
-    return true;
 }
 
 } // namespace ts2::sim

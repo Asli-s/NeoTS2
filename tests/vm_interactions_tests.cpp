@@ -2893,7 +2893,7 @@ void linkedInteractionsDropEachOther() {
     }
     CHECK(carrier.queue[0].linkId != 0 && controller.thread.temps[3] == static_cast<std::int16_t>(carrier.queue[0].linkId));
     CHECK(baby.queue[0].linkedId == carrier.queue[0].linkId && carrier.queue[0].linkedId == baby.queue[0].linkId);
-    CHECK(ts2::sim::cancelInteraction(world, carrier, carrier.queue[0].id) && carrier.queue.empty() && baby.queue.empty());
+    CHECK(vm.cancelInteraction(carrier, carrier.queue[0].id) && carrier.queue.empty() && baby.queue.empty());
 
     // The carrier's runs and ends: the baby's waiting one leaves, and starting cleared 0x6E.
     pushPair(0x1110);
@@ -2913,7 +2913,7 @@ void linkedInteractionsDropEachOther() {
     pushPair(0x1110);
     baby.running = baby.queue[0];
     baby.queue.clear();
-    CHECK(ts2::sim::cancelInteraction(world, carrier, carrier.queue[0].id));
+    CHECK(vm.cancelInteraction(carrier, carrier.queue[0].id));
     CHECK(baby.running && baby.personData[0x6E] == 1 && baby.running->linkedId == 0);
 
     // A link number no interaction has links nothing.
@@ -2921,6 +2921,21 @@ void linkedInteractionsDropEachOther() {
     controller.thread.stackObjectId = baby.id;
     CHECK(vm.run(controller, kObjectGroup, 0x1111, onFridge).outcome == Outcome::True);
     CHECK(baby.queue.size() == 1 && baby.queue[0].linkId == 0 && baby.queue[0].linkedId == 0);
+
+    baby.queue.clear();
+    baby.running.reset();
+    pushPair(0x1110);
+    Instruction unknown;
+    unknown.opcode = 0x1FFF;
+    unknown.trueTarget = unknown.falseTarget = T;
+    code.add(kObjectGroup, 0x1003, bhav({unknown}));
+    std::vector<ts2::objf::Function> functions(8);
+    functions[4].action = 0x1003;
+    code.addFunctions(kObjectGroup, functions);
+    code.addObjectType(kObjectGroup, fridgeType);
+    carrier.running = carrier.queue[0];
+    carrier.queue.clear();
+    CHECK(vm.cancelInteraction(carrier, carrier.running->id) && carrier.running->cancelled && baby.queue.empty());
 }
 
 // What the queue shows: Push Interaction's icon (an object type from temps 4 and 5 with the index in
@@ -2978,9 +2993,9 @@ void queuedInteractionsShowAndCancel() {
     CHECK(sim.queue[0].id == 1 && sim.queue[1].id == 2 && sim.queue[2].id == 3);
 
     // A waiting one leaves at once.
-    CHECK(ts2::sim::cancelInteraction(world, sim, 2) && sim.queue.size() == 2 && sim.queue[1].id == 3);
-    CHECK(!ts2::sim::cancelInteraction(world, sim, 2));
-    CHECK(ts2::sim::cancelInteraction(world, sim, 3) && sim.queue.size() == 1);
+    CHECK(vm.cancelInteraction(sim, 2) && sim.queue.size() == 2 && sim.queue[1].id == 3);
+    CHECK(!vm.cancelInteraction(sim, 2));
+    CHECK(vm.cancelInteraction(sim, 3) && sim.queue.size() == 1);
 
     // The first starts: it runs until its tree returns, its icon the Sim's action icon.
     CHECK(vm.run(sim, kObjectGroup, 0x1102).outcome == Outcome::Sleeping);
@@ -2989,8 +3004,7 @@ void queuedInteractionsShowAndCancel() {
     // A pushed interaction is named from its line as it is made, as the game's saves show.
     CHECK(!sim.actionString.empty() && sim.actionString == sim.running->name);
     sim.personData[0x21] = 100;
-    CHECK(ts2::sim::cancelInteraction(world, sim, 1) && sim.running->cancelled && sim.personData[0x21] == 0);
-    CHECK(!ts2::sim::cancelInteraction(world, sim, 1));
+    CHECK(vm.cancelInteraction(sim, 1) && sim.running->cancelled && sim.personData[0x21] == 0);
     // Its Idle for Input is true at once now, so its tree finishes.
     CHECK(vm.resume(sim).outcome == Outcome::True && !sim.running);
 
@@ -3017,6 +3031,99 @@ void queuedInteractionsShowAndCancel() {
     CHECK(vm.run(controller, kObjectGroup, 0x1100, twoTicksOnFridge).outcome == Outcome::True);
     CHECK(vm.run(sim, kObjectGroup, 0x1102).outcome == Outcome::Sleeping);
     CHECK(sim.running && sim.personData[0x9D] == 0);
+}
+
+void cancellingRunsQueueSkippedFirst() {
+    constexpr std::uint32_t kSimGuid = 0x51515151;
+    MemoryCodeSource code;
+    auto fridgeType = typed(kFridgeGuid);
+    fridgeType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    auto simType = typed(kSimGuid, ts2::sim::kPersonType);
+    simType.fields[ts2::objd::field::kInteractionTableId] = 0x81;
+    ts2::ttab::InteractionTable own;
+    own.interactions.resize(1);
+    own.interactions[0].stringIndex = 0x21;
+    own.interactions[0].action = 0x1001;
+    code.addInteractionTable(kObjectGroup, 0x81, own);
+    std::vector<ts2::objf::Function> functions(5);
+    functions[4].action = 0x1000;
+    code.addFunctions(kObjectGroup, functions);
+    code.add(kObjectGroup, 0x1000,
+             bhav({expr(owner::kMyAttribute, 0, op::kAdd, owner::kLiteral, 1, 1, E),
+                   expr(owner::kMyAttribute, 1, op::kAssign, owner::kStackObjectPersonData, 0x4F, T, E)}));
+    code.addObjectType(kObjectGroup, fridgeType);
+    code.addObjectType(kObjectGroup, simType);
+
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, simType);
+    auto& fridge = world.create(kObjectGroup, fridgeType);
+    Vm vm(code, {}, &world);
+    const auto on = [&](bool nested, std::int16_t priority) {
+        ts2::sim::QueuedInteraction q;
+        q.object = fridge.id;
+        q.group = kObjectGroup;
+        q.priority = priority;
+        q.nested = nested;
+        return q;
+    };
+    vm.queueInteraction(sim, on(false, 50));
+    CHECK(vm.cancelInteraction(sim, sim.queue.back().id) && sim.queue.empty());
+    CHECK(fridge.attributes[0] == 1 && fridge.attributes[1] == fridge.id && sim.personData[0x4F] == 0);
+    CHECK(!vm.cancelInteraction(sim, 1));
+
+    sim.running = on(false, 50);
+    sim.running->id = 40;
+    sim.runningSub = on(true, 50);
+    sim.runningSub->id = 41;
+    sim.personData[0x15] = 7;
+    sim.personData[0x50] = fridge.id;
+    CHECK(vm.cancelInteraction(sim, 40) && sim.running->cancelled && sim.runningSub->cancelled);
+    CHECK(sim.personData[0x66] == 7 && sim.personData[0x67] == fridge.id);
+    vm.queueInteraction(sim, on(true, 50));
+    vm.queueInteraction(sim, on(true, 50));
+    vm.queueInteraction(sim, on(false, 50));
+    vm.queueInteraction(sim, on(false, 10));
+    CHECK(vm.cancelInteraction(sim, 40) && sim.queue.size() == 2 && !sim.queue[0].nested);
+    CHECK(fridge.attributes[0] == 3 && sim.personData[0x1A] == 0);
+
+    sim.personData[0x47] = 1;
+    CHECK(vm.cancelInteraction(sim, 40) && sim.queue.size() == 2 && fridge.attributes[0] == 4);
+    CHECK(sim.queue[0].priority == 50 && sim.queue[1].object == sim.id && sim.queue[1].index == 0x21 && sim.queue[1].priority == 20);
+    CHECK(sim.queue[1].icon() == 0 && sim.queue[1].iconGuid == 0);
+}
+
+void anInteractionsMotiveChangesEndWithIt() {
+    MemoryCodeSource code;
+    auto fridgeType = typed(kFridgeGuid);
+    fridgeType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    ts2::ttab::InteractionTable table;
+    table.interactions.resize(1);
+    table.interactions[0].action = 0x1000;
+    table.interactions[0].flags = 0x40;
+    code.addInteractionTable(kObjectGroup, 0x80, table);
+    code.add(kObjectGroup, 0x1000, bhav({idleForInput(0, false, false, T, E)}));
+    Instruction push = pushInteraction(0, 1, 1, T, F);
+    push.operands[14] = 0x01;
+    code.add(kObjectGroup, 0x1100, bhav({push}, 2));
+    code.add(kObjectGroup, 0x1102, bhav({idleForInput(0, true, false, T, E)}, 1));
+    ts2::sim::World world;
+    auto& controller = world.create(kObjectGroup, typed(0x0BADF00D));
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& fridge = world.create(kObjectGroup, fridgeType);
+    sim.personData[0x3A] = 30;
+    controller.thread.stackObjectId = sim.id;
+    Vm vm(code, {}, &world);
+    const std::array<std::int16_t, 2> onFridge{2, fridge.id};
+    CHECK(vm.run(controller, kObjectGroup, 0x1100, onFridge).outcome == Outcome::True);
+    sim.motiveChanges = {{5, 1.0f, 100.0f}};
+    sim.personData[0x27] = 1;
+    CHECK(vm.run(sim, kObjectGroup, 0x1102).outcome == Outcome::Sleeping && sim.running);
+    CHECK(sim.motiveChanges.empty() && sim.personData[0x27] == 0);
+    sim.motiveChanges = {{5, 1.0f, 100.0f}};
+    for (int i = 0; i < 4 && sim.running; ++i) {
+        vm.resume(sim);
+    }
+    CHECK(!sim.running && sim.motiveChanges.empty());
 }
 
 // Push Interaction counts each queue apart: 7 waiting interactions refuse another with object data
@@ -5869,6 +5976,8 @@ std::vector<Test> vmInteractionTests() {
         {"Push Interaction orders the queue", pushInteractionOrdersTheQueue},
         {"Give Birth is queued once", giveBirthIsQueuedOnce},
         {"queued interactions show and cancel", queuedInteractionsShowAndCancel},
+        {"cancelling runs Queue Skipped first", cancellingRunsQueueSkippedFirst},
+        {"an interaction's motive changes end with it", anInteractionsMotiveChangesEndWithIt},
         {"linked interactions drop each other", linkedInteractionsDropEachOther},
         {"On Timer sets, changes and removes timers", onTimerSetsChangesAndRemovesTimers},
         {"a tree run at once that fails leaves its object in error", aTreeRunAtOnceThatFailsLeavesItsObjectInError},
