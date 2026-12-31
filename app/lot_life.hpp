@@ -25,6 +25,7 @@
 #include "scene/sims.hpp"
 #include "sim/build_limits.hpp"
 #include "sim/character_look.hpp"
+#include "sim/chimney_plan.hpp"
 #include "sim/clock.hpp"
 #include "sim/family_picture.hpp"
 #include "content/ui_meters.hpp"
@@ -788,6 +789,27 @@ public:
     bool handIsFireplace(std::uint32_t object);
     // A sim::FireplacePiece, 0 for another object.
     std::int16_t fireplacePiece(ts2::sim::SimObject& part);
+    struct FireplaceLink {
+        std::uint32_t below = 0, above = 0;
+        ts2::sim::FireplacePiece kind = ts2::sim::FireplacePiece::None;
+    };
+    FireplaceLink fireplaceLink(std::uint32_t object);
+    // A click on the piece right above a mantle takes the mantle. Else the lead of `object`.
+    std::uint32_t firesideOf(std::uint32_t object);
+    // The leads of all linked pieces, from the bottom up.
+    std::vector<std::uint32_t> fireplaceChain(std::uint32_t object);
+    // Skips pieces no longer on the lot.
+    void linkFireplace(std::span<const std::uint32_t> chain);
+    // Pieces of `chimney` may share the tile.
+    bool chimneyTileFree(std::uint32_t piece, std::span<const std::uint32_t> chimney);
+    std::optional<std::uint32_t> addChimneyPiece(std::uint32_t guid, const HandSpot& spot, float elevation);
+    // The piece of a standing chimney right behind the mantle, 0 for none. Refused when it isn't behind
+    // every part of the mantle, or has a mantle there already.
+    struct StandingChimney {
+        std::uint32_t piece = 0;
+        bool refused = false;
+    };
+    StandingChimney chimneyBehind(std::uint32_t mantle);
     bool dormKeeps(const ts2::sim::SimObject& object);
     // Takes a purchase's `cost` from the funds, or nothing in free build.
     void handPay(std::int32_t cost) { changeFunds(-std::int64_t{cost}); }
@@ -802,8 +824,8 @@ public:
     std::int16_t handFacing(std::uint32_t object);
     // A step of (dx, dy) in the simulation's x and y as a direction in the scene.
     std::array<float, 3> sceneDirection(float dx, float dy) const;
-    // Deletes for good the sold objects undo could have brought back, as Buy mode's history ends.
-    void handFinishSales();
+    // Deletes the sold objects for good, except those in `held`, which the hand can still put back.
+    void handFinishSales(std::span<const std::uint32_t> held);
     // Draws `object` as the hand does over a spot where it can't stand (0 for none): red and see-through.
     void setHandRefused(std::uint32_t object);
     // Shows the hand's footprint marker under `object` and each of its other parts (0 for none): the
@@ -1530,6 +1552,7 @@ private:
         bool gone = false;
         ts2::sim::SimObject::DrawnOffset offset;
         float hangHeight = 0;
+        float elevation = 0;
         bool operator==(const ObjectPlace&) const = default;
     };
     // By object id, read for every object each frame. Ids stop at INT16_MAX, so this stays small.

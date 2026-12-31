@@ -57,11 +57,21 @@ std::optional<std::int32_t> LotUi::catalogItemPrice(LotLife& life, bool building
     if (const auto staircase = staircases_.find(item); building && staircase != staircases_.end()) {
         return staircasePrice(staircase->second);
     }
+    if (isFireplaceItem(building, item)) {
+        return scriptedItems_.at(item).price;
+    }
     const auto* goods = catalogObject(life, building, item);
     return goods != nullptr ? std::optional<std::int32_t>(goods->field(ts2::objd::field::kPrice)) : std::nullopt;
 }
 
+bool LotUi::isFireplaceItem(bool building, std::uint32_t item) const {
+    return building && buildPanel_.listing() == BuildPanel::Listing::Objects && scriptedItems_.contains(item) && !staircases_.contains(item);
+}
+
 const ts2::objd::ObjectDefinition* LotUi::catalogObject(LotLife& life, bool building, std::uint32_t item) const {
+    if (isFireplaceItem(building, item) || (building && staircases_.contains(item))) {
+        return nullptr;
+    }
     const auto listing = buildPanel_.listing();
     const bool objects = building ? listing == BuildPanel::Listing::Objects || (listing == BuildPanel::Listing::Greenhouse && !isGreenhousePart(item)) ||
                                         (listing == BuildPanel::Listing::Pools && !isPoolKind(item))
@@ -92,6 +102,10 @@ CatalogGrid::CellLook LotUi::catalogCellLook(LotLife& life, bool building, std::
 }
 
 bool LotUi::catalogAllows(LotLife& life, bool building, std::uint32_t item) {
+    // Every lot takes fireplaces. One that is too dear is refused when it is put down.
+    if (isFireplaceItem(building, item)) {
+        return true;
+    }
     const auto look = catalogCellLook(life, building, item);
     // A business on a community lot stocks up on goods for homes too.
     const bool stock = look.wholesale && ts2::sim::sortsByCommunity(life.simulation().world().lotType());

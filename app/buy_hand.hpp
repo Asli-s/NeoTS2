@@ -1,5 +1,6 @@
 #pragma once
 
+#include "chimney_hand.hpp"
 #include "lot_life.hpp"
 
 #include "scene/pick.hpp"
@@ -168,6 +169,7 @@ public:
         std::function<std::uint32_t()> keep;  // gives the id to record the plan with
     };
     void setLotPlan(LotPlan plan) { lotPlan_ = std::move(plan); }
+    void setChimneys(ChimneyHand::Planner planner) { chimney_.setPlanner(std::move(planner)); }
     // Notes floors laid or taken up for `cost` (negative for a refund), undone and redone as walls are.
     void recordFloors(std::uint32_t id, std::int32_t cost);
     void setFloors(std::function<void(std::uint32_t id, bool in)> floors) { floors_ = std::move(floors); }
@@ -219,6 +221,7 @@ private:
         std::int16_t owner = 0;      // the Sim whose panel gave a taken-out object or a career reward
         std::uint32_t career = 0;    // a career reward purchase's GUID
         std::vector<Change> changes;  // a group's, in the order they were made
+        ChimneyHand::Change chimney;
     };
     struct Smashing {
         std::vector<Change> changes;
@@ -251,16 +254,14 @@ private:
     // `spot` when that fits, or else stands out of the world, drawn at `shown`.
     void place(LotLife& lot, const LotLife::HandSpot& spot, const LotLife::HandSpot& shown);
     void record(const Change& change);
-    // Records a change to the held object with its shaft's walls, those taken out as it was lifted and,
-    // when it now `stands`, those built round it.
+    // Records a change to the held object together with its shaft's walls and its decks.
     void recordHeld(const Change& change, bool stands);
+    void recordChimney(std::optional<ChimneyHand::Change> chimney, std::int32_t cost);
     // Makes one group of the changes recorded since there were `count`.
     void groupSince(std::size_t count);
     // Takes one change back or makes it again. Returns false when it can't be.
-    void letGoOfInventoryItem(LotLife& lot);
     bool undoChange(LotLife& lot, const Change& change);
     bool redoChange(LotLife& lot, const Change& change);
-    // Notes a change recorded by id (walls, floors, platforms, roofs, awnings, paint, stairs, terrain) for `cost`.
     void recordById(Change::Kind kind, std::uint32_t id, std::int32_t cost);
     // The callback that takes such a change out (false) or puts it back (true). Empty for other kinds.
     const std::function<void(std::uint32_t, bool)>& toggleOf(Change::Kind kind) const;
@@ -297,6 +298,7 @@ private:
     std::function<void(std::uint32_t, bool)> walls_;
     std::function<std::optional<std::uint32_t>(std::uint32_t, bool)> shaft_;
     LotPlan lotPlan_;
+    ChimneyHand chimney_;
     std::optional<std::uint32_t> liftedShaft_;  // the shaft walls taken out as the held object was lifted
     std::function<void(std::uint32_t, bool)> floors_;
     std::function<void(std::uint32_t, bool)> platforms_;

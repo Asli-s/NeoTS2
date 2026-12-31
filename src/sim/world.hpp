@@ -491,6 +491,8 @@ struct SimObject {
     // and the height its step stands at (header value 3), which needn't be its storey's floor.
     std::int32_t staircase = -1;
     float stairHeight = 0;
+    // Height over the storey's floor of other objects (header value 3), such as a chimney's tops.
+    float elevation = 0;
     // Above its usual place, for objects with data 0x52 bit 0x200.
     float hangHeight = 0;
     bool rehung = false;  // the player changed hangHeight since the lot loaded
@@ -700,6 +702,12 @@ struct SimObject {
         }
     }
 };
+
+// Data 0x2A bit 0x2000, as fence lamps have.
+inline bool standsOnFencePost(const SimObject& object) {
+    constexpr std::uint16_t kOnFenceTop = 0x2000;
+    return (static_cast<std::uint16_t>(object.data[0x2A]) & kOnFenceTop) != 0;
+}
 
 // A sound a script starts or stops (Play/Stop Sound Event) on an object (its source).
 struct SoundEvent {
@@ -1218,8 +1226,7 @@ public:
         }
         return {};
     }
-    // How brightly a room's lights are set on this lot, in percent: what a script set (see
-    // setRoomLightPercent), else what the lot saved, else 100. Room 0, the outdoors, is always 100.
+    // The light percent of a region of room layer 0. Region 0, the outdoors, is always 100.
     std::int16_t roomLightPercent(std::int16_t room) const {
         constexpr std::int16_t kFull = 100;
         if (room == 0) {
@@ -1229,7 +1236,6 @@ public:
         const auto it = percents.find(room);
         return it != percents.end() ? it->second : kFull;
     }
-    // Every room with a light percent, by room: the lot's saved ones with what scripts set.
     const std::map<std::int16_t, std::int16_t>& roomLightPercents() const {
         if (roomLights_) {
             return *roomLights_;

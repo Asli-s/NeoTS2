@@ -303,7 +303,7 @@ public:
     std::vector<RouteRect> spanningFootprint(const SimObject& object);
     // Runs object function `entry` (an OBJf entry) of object `id` there and then, to its end within the
     // usual step limit. Nothing happens when the object is gone or the function or its tree is missing.
-    void runObjectFunction(std::int16_t id, std::uint16_t entry);
+    void runObjectFunction(std::int16_t id, std::uint16_t entry, std::span<const std::int16_t> args = {});
     // None when the object is gone or has no such check tree.
     std::optional<bool> checkObjectFunction(std::int16_t id, std::uint16_t entry);
     // OBJf entry 0x36, which gives a lit, broken or dirty object the new colour's material for that.

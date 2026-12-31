@@ -935,6 +935,8 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         if (state.header.value4 >= 0) {
             object.staircase = state.header.value4;
             object.stairHeight = state.header.value3;
+        } else if (!object.isPerson() && std::isfinite(state.header.value3)) {
+            object.elevation = state.header.value3;
         }
         if (const auto& h = state.header;
             h.location[0] >= 0 && h.location[0] < 256 && h.location[1] >= 0 && h.location[1] < 256) {

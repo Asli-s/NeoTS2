@@ -1383,6 +1383,11 @@ void theObjectRecordFollowsTheRunningObject() {
     const ts2::xobj::SavedObject step = ts2::sim::objectRecord(loaded, object, none);
     CHECK(record.header.value6 == 0 && step.header.value6 == 0.3f);
     CHECK(step.header.value4 == 3 && step.header.value3 == 2.8125f);
+    object.staircase = -1;
+    object.elevation = 2.0f;
+    loaded.header.value4 = -1;
+    const ts2::xobj::SavedObject top = ts2::sim::objectRecord(loaded, object, none);
+    CHECK(top.header.value4 == -1 && top.header.value3 == 2.0f);
 }
 
 // Wants an older game saved take the numbers they lack from their definitions as the neighborhood
@@ -7983,6 +7988,10 @@ void staircasePieceSceneHeightIsItsStep() {
     const auto floor = [](std::int32_t, float, float) { return 3.9375f; };
     CHECK(std::bit_cast<float>(ts2::sim::simScenePlace(piece, floor)[2]) == 3.5625f);
     piece.staircase = -1;
+    CHECK(std::bit_cast<float>(ts2::sim::simScenePlace(piece, floor)[2]) == 3.9375f);
+    piece.elevation = 2.0f;
+    CHECK(std::bit_cast<float>(ts2::sim::simScenePlace(piece, floor)[2]) == 5.9375f);
+    piece.data[0x2A] = 0x2000;
     CHECK(std::bit_cast<float>(ts2::sim::simScenePlace(piece, floor)[2]) == 3.9375f);
 }
 

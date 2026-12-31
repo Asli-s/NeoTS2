@@ -745,7 +745,10 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
     owners.objectHeight = [&simulation](const SimObject& object) {
         // The scene's x and y are the position's y and x.
         const float x = static_cast<float>(object.y) / 65536.0f, y = static_cast<float>(object.x) / 65536.0f;
-        return simulation.floorHeight(object.level, x, y) + simulation.standingRise(object, object.level, x, y) + simulation.fencePostLift(object);
+        // Shipped lots also have such lamps where no post stands, at the height they were saved with.
+        const float post = simulation.fencePostLift(object);
+        const float lift = post > 0 || !standsOnFencePost(object) ? post : object.elevation;
+        return simulation.floorHeight(object.level, x, y) + simulation.standingRise(object, object.level, x, y) + lift;
     };
     addNewTypes(package, simulation, owners);
     const LotSaveCounts counts =

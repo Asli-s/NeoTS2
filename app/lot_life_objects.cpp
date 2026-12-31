@@ -170,7 +170,7 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
             now.gone = true;
         } else {
             now = {object->x, object->y, object->level, object->data[kDirectionField], ts2::sim::slotHolder(sim_->world(), *object),
-                   object->data[kSlotField], false, object->drawnOffset, object->hangHeight};
+                   object->data[kSlotField], false, object->drawnOffset, object->hangHeight, object->elevation};
         }
         if (placed.object >= objectPlaces_.size()) {
             objectPlaces_.resize(std::size_t{placed.object} + 1);
@@ -253,10 +253,12 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
         } else {
             const float x = static_cast<float>(now.y) / 65536.0f;  // the lot's x and y are the position's y and x
             const float y = static_cast<float>(now.x) / 65536.0f;
+            const float post = sim_->fencePostLift(*object);
             const float z = object->staircase >= 0 ? object->stairHeight
                             : (scene.objectHeight ? scene.objectHeight(now.level, x, y, now.direction, object->data[kWallPlacementField], object->data[kPlacementField])
                                                   : scene.floorHeight(now.level, x, y)) +
-                                  sim_->standingRise(*object, now.level, x, y) + sim_->fencePostLift(*object);
+                                  sim_->standingRise(*object, now.level, x, y) +
+                                  (post > 0 ? post : now.elevation);
             const auto stands = ts2::scene::Transform::at(x, y, z, ts2::sim::compassHeading(now.direction));
             place = placed.lotFrame * ts2::scene::movedOnLot(stands, now.offset.x, now.offset.y, now.offset.height, now.offset.turn);
         }

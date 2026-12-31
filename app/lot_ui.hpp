@@ -769,7 +769,8 @@ private:
     const SharedButtons* sharedButtons() const;
     void showBuyTools();
     void showCatalog(LotLife& life, CatalogGrid& grid);
-    // Null for one a tool builds or paints.
+    bool isFireplaceItem(bool building, std::uint32_t item) const;
+    // Null for a fireplace, a connecting staircase and one a tool builds or paints.
     const ts2::objd::ObjectDefinition* catalogObject(LotLife& life, bool building, std::uint32_t item) const;
     // Before wholesale and the household's discount.
     std::optional<std::int32_t> catalogItemPrice(LotLife& life, bool building, std::uint32_t item) const;

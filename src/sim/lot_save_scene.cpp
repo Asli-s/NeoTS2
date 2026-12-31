@@ -484,7 +484,7 @@ cobject::Place simScenePlace(const SimObject& sim, const std::function<float(std
         return standingScenePlace(sim, sim.stairHeight);
     }
     const float x = static_cast<float>(sim.y) / 65536.0f, y = static_cast<float>(sim.x) / 65536.0f;
-    return standingScenePlace(sim, floorHeight ? floorHeight(sim.level, x, y) : 0.0f);
+    return standingScenePlace(sim, (floorHeight ? floorHeight(sim.level, x, y) : 0.0f) + (standsOnFencePost(sim) ? 0.0f : sim.elevation));
 }
 
 namespace {

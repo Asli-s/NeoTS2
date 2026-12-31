@@ -81,7 +81,8 @@ std::optional<LotLife::HandRefusal> LotLife::handRefusal(std::uint32_t object) {
             return HandRefusal{code, lead};
         }
     }
-    if ((o->data[kMoveFlagsField] & kNotMovable) != 0) {
+    // Fireplaces carry the flag, yet they can be moved with their chimney.
+    if ((o->data[kMoveFlagsField] & kNotMovable) != 0 && !handIsFireplace(lead)) {
         return HandRefusal{kCantMove, lead};
     }
     // Object data 0x71 is set on small things such as homework and the newspaper.
@@ -191,6 +192,7 @@ std::optional<LotLife::HandSpot> LotLife::handSpotOf(std::uint32_t object) {
         spot.container = o->data[kContainerField];
         spot.slot = o->data[kSlotField];
     }
+    spot.elevation = o->elevation;
     return spot;
 }
 
@@ -236,8 +238,6 @@ std::optional<LotLife::HandSpot> LotLife::handFencePostSpot(std::uint32_t object
 }
 
 bool LotLife::handStandsOnPosts(std::uint32_t object) {
-    constexpr std::size_t kPlacementFlagsField = 0x2A;
-    constexpr std::uint16_t kOnFenceTop = 0x2000;
     const auto* o = lotObject(object);
     return o != nullptr && ts2::sim::standsOnFencePost(*o);
 }
@@ -327,7 +327,15 @@ void LotLife::handMove(std::uint32_t object, const HandSpot& spot) {
     // What its seats faced and the eating surface bit go as it moves off.
     const auto left = sim_->leavingSpot(handGroup(object));
     const auto settleLeft = [&] { sim_->cameToSpot({}, left); };
+    const auto raise = [&](float elevation) {
+        for (const std::int16_t part : handGroup(object)) {
+            if (auto* p = world.find(part)) {
+                p->elevation = elevation;
+            }
+        }
+    };
     if (spot.container > 0) {
+        raise(0);
         // A broken save can name a slot the container doesn't have.
         auto* container = world.find(spot.container);
         if (container != nullptr && spot.slot >= 0 && static_cast<std::size_t>(spot.slot) < container->slots.size()) {
@@ -341,6 +349,9 @@ void LotLife::handMove(std::uint32_t object, const HandSpot& spot) {
     ts2::sim::snapTo(world, *o,
                      ts2::sim::SnapTarget{static_cast<std::int32_t>(std::lround(spot.x * kFixed)), static_cast<std::int32_t>(std::lround(spot.y * kFixed)),
                                           spot.storey, spot.facing, false, false});
+    // On a fence post it is the post's height, as the game saves it.
+    const float post = sim_->fencePostLift(*o);
+    raise(post > 0 ? post : spot.elevation);
     // A Sim's clips start again from its new spot, so none draws it back where it was.
     if (o->isPerson()) {
         if (const auto own = ownAnimations_.find(object); own != ownAnimations_.end()) {
@@ -1781,15 +1792,23 @@ bool LotLife::handRepeats(std::uint32_t object, std::uint32_t guid, bool always)
     return always || type->definition.field(kRepeatField) != 0;
 }
 
-void LotLife::handFinishSales() {
+void LotLife::handFinishSales(std::span<const std::uint32_t> held) {
     auto& world = sim_->world();
+    std::map<std::int16_t, std::vector<std::int16_t>> waiting;
+    std::set<std::int16_t> stay;
+    for (const std::uint32_t object : held) {
+        if (auto kept = handKeptWith_.extract(static_cast<std::int16_t>(object))) {
+            stay.insert(kept.mapped().begin(), kept.mapped().end());
+            waiting.insert(std::move(kept));
+        }
+    }
     for (const std::int16_t id : handSold_) {
-        if (auto* o = world.findIncludingRemoved(id)) {
+        if (auto* o = stay.contains(id) ? nullptr : world.findIncludingRemoved(id)) {
             world.remove(*o);
         }
     }
-    handSold_.clear();
-    handKeptWith_.clear();
+    handSold_ = std::move(stay);
+    handKeptWith_ = std::move(waiting);
 }
 
 namespace {

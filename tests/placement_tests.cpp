@@ -4,6 +4,8 @@
 #include "formats/walllayer.hpp"
 #include "sim/build_limits.hpp"
 #include "sim/cheats.hpp"
+#include "sim/chimney_plan.hpp"
+#include "sim/floor_check.hpp"
 #include "sim/floor_support.hpp"
 #include "sim/placement_errors.hpp"
 #include "sim/ground_click.hpp"
@@ -660,6 +662,73 @@ void apartmentBuildingsKeepTheirParts() {
     CHECK(!dorm.dormKeeps(object(1, 0), master));
 }
 
+using ts2::sim::ChimneyPart;
+using ts2::sim::ChimneyPiece;
+
+ts2::sim::ChimneySite chimneySite(int rooms) {
+    ts2::sim::ChimneySite site;
+    site.level = 1;
+    site.highest = 4;
+    site.heldUp = [rooms](int level) { return level <= rooms; };
+    site.floorHeight = [](int level) { return level == 0 ? 0.0f : 0.75f + 3.0f * static_cast<float>(level - 1); };
+    site.closed = [](int) { return false; };
+    return site;
+}
+
+void chimneysReachOverTheRoof() {
+    auto site = chimneySite(2);
+    const auto low = ts2::sim::planChimney(site);
+    CHECK(low && low->below == 1);
+    CHECK((low && low->pieces == std::vector<ChimneyPiece>{{ChimneyPart::Foundation, 0, 0},
+                                                           {ChimneyPart::Chimney, 1, 0},
+                                                           {ChimneyPart::TopFootprint, 2, 0},
+                                                           {ChimneyPart::Top, 2, 1},
+                                                           {ChimneyPart::Top, 2, 2}}));
+    site.roofHeight = 6.5f;
+    const auto high = ts2::sim::planChimney(site);
+    CHECK(high && high->pieces.size() == 7 && high->pieces.back() == (ChimneyPiece{ChimneyPart::Top, 2, 4}));
+    site.roofHeight = 1e30f;
+    const auto broken = ts2::sim::planChimney(site);
+    CHECK(broken && broken->pieces.size() == 67);
+}
+
+void chimneysStopAtRoomsBelow() {
+    auto site = chimneySite(2);
+    site.closed = [](int level) { return level == 0; };
+    const auto plan = ts2::sim::planChimney(site);
+    CHECK(plan && plan->below == 0 && plan->pieces.front() == (ChimneyPiece{ChimneyPart::Chimney, 1, 0}));
+    site = chimneySite(2);
+    site.joins = true;
+    const auto joined = ts2::sim::planChimney(site);
+    CHECK(joined && joined->below == 0 && joined->pieces.front() == (ChimneyPiece{ChimneyPart::Chimney, 1, 0}));
+}
+
+void chimneysWithNothingAboveGetOneCap() {
+    auto site = chimneySite(1);
+    const auto plan = ts2::sim::planChimney(site);
+    CHECK((plan && plan->pieces == std::vector<ChimneyPiece>{
+                                       {ChimneyPart::Foundation, 0, 0}, {ChimneyPart::Chimney, 1, 0}, {ChimneyPart::TopFootprint, 2, 0}}));
+    site.highest = 1;
+    const auto last = ts2::sim::planChimney(site);
+    CHECK(last && last->pieces.back() == (ChimneyPiece{ChimneyPart::Top, 1, 3}));
+    site.highest = 4;
+    site.floorHeight = [](int level) { return 2.0f * static_cast<float>(level); };
+    CHECK(!ts2::sim::planChimney(site));
+    site.joins = true;
+    CHECK(ts2::sim::planChimney(site).has_value());
+}
+
+void stovePipesStartAboveTheStove() {
+    auto site = chimneySite(1);
+    site.hearth = true;
+    const auto low = ts2::sim::planChimney(site);
+    CHECK((low && low->below == 0 && low->pieces == std::vector<ChimneyPiece>{{ChimneyPart::TopFootprint, 2, 0}}));
+    site = chimneySite(3);
+    site.hearth = true;
+    const auto high = ts2::sim::planChimney(site);
+    CHECK(high && high->below == 0 && high->pieces.front() == (ChimneyPiece{ChimneyPart::Chimney, 2, 0}));
+}
+
 } // namespace
 
 std::vector<Test> placementTests() {
@@ -677,5 +746,13 @@ std::vector<Test> placementTests() {
         {"round pool corners and awning posts block routes", roundPoolCornersBlockRoutes},
         {"placement roofs high up leave the ground free", roofsHighUpLeaveTheGroundFree},
         {"floors need support from below", floorsNeedSupport},
+        {"chimneys: end over the roof", chimneysReachOverTheRoof},
+        {"chimneys: stop at rooms below the mantle", chimneysStopAtRoomsBelow},
+        {"chimneys: one cap with nothing above", chimneysWithNothingAboveGetOneCap},
+        {"chimneys: a stove's pipes start above it", stovePipesStartAboveTheStove},
+        {"floor check: where a floor may be laid", floorsAreLaidWhereTheyMay},
+        {"floor check: objects in a floor's way", objectsKeepFloorsOff},
+        {"floor check: objects that need their floor", objectsKeepTheirFloor},
+        {"floor check: a whole floor", wholeFloorsHaveEveryQuarter},
     };
 }

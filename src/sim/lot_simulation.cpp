@@ -1334,11 +1334,9 @@ bool LotSimulation::objectFits(const SimObject& placed, float x, float y, std::i
 }
 
 std::optional<std::array<float, 2>> LotSimulation::fencePostSpot(const SimObject& placed, float x, float y, std::int32_t level) const {
-    constexpr std::size_t kPlacementFlagsField = 0x2A;
-    constexpr std::uint16_t kOnFenceTop = 0x2000;
     // A 16.16 position holds no corner past this, and NaN fails the test too.
     constexpr float kFarthest = 32767.0f;
-    if ((placed.data[kPlacementFlagsField] & kOnFenceTop) == 0 || !placementWalls_ || !(std::abs(x) < kFarthest) || !(std::abs(y) < kFarthest)) {
+    if (!standsOnFencePost(placed) || !placementWalls_ || !(std::abs(x) < kFarthest) || !(std::abs(y) < kFarthest)) {
         return std::nullopt;
     }
     const float cx = std::floor(x + 0.5f), cy = std::floor(y + 0.5f);
@@ -2792,7 +2790,7 @@ std::optional<std::array<std::int16_t, 3>> LotSimulation::askTree(SimObject& me,
     return r.outcome == Outcome::True ? std::optional(out) : std::nullopt;
 }
 
-void LotSimulation::runObjectFunction(std::int16_t id, std::uint16_t entry) {
+void LotSimulation::runObjectFunction(std::int16_t id, std::uint16_t entry, std::span<const std::int16_t> args) {
     SimObject* me = world_.find(id);
     const ObjectType* type = me ? code_.objectType(me->definition.guid()) : nullptr;
     const auto* functions = type ? code_.objectFunctions(*type) : nullptr;
@@ -2800,7 +2798,7 @@ void LotSimulation::runObjectFunction(std::int16_t id, std::uint16_t entry) {
         !vm_.hasTree(type->group, (*functions)[entry].action)) {
         return;
     }
-    note(vm_.runOnce(*me, type->group, (*functions)[entry].action), id);
+    note(vm_.runOnce(*me, type->group, (*functions)[entry].action, args), id);
 }
 
 std::optional<bool> LotSimulation::checkObjectFunction(std::int16_t id, std::uint16_t entry) {

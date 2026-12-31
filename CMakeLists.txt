@@ -498,6 +498,8 @@ add_library(ts2sim
     src/sim/pet_learning.cpp
     src/sim/talent_badges.cpp
     src/sim/floor_support.cpp
+    src/sim/chimney_plan.cpp
+    src/sim/floor_check.cpp
     src/sim/placement_ground.cpp
     src/sim/placement_errors.cpp
     src/sim/lot_simulation_placement.cpp

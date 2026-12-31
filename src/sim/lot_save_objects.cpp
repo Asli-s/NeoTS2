@@ -530,6 +530,8 @@ xobj::SavedObject objectRecord(const xobj::SavedObject& loaded, const SimObject&
     if (object.staircase >= 0) {
         record.header.value3 = object.stairHeight;
         record.header.value4 = object.staircase;
+    } else if (!object.isPerson() && record.header.value4 < 0) {
+        record.header.value3 = object.elevation;
     }
     const auto& source = object.tokenSource;
     record.tokenSource = {source.kind,     source.id,       source.counted, source.index,

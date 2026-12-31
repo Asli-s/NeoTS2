@@ -133,6 +133,8 @@ void BuyHand::dropPlan() {
 
 void BuyHand::release(LotLife& lot) {
     dropPlan();
+    chimney_.release(lot);
+    markSharing(lot, false);
     setBad(lot, std::nullopt);
     lot.setHandMarker(0, true);
     carried_ = 0;
@@ -160,6 +162,7 @@ void BuyHand::retest(LotLife& lot, std::int16_t facing, bool turnToWalls) {
         return;
     }
     spot->facing = facing;
+    chimney_.drop(lot);
     // A quarter turn at a time. When no facing fits, the item's other version (a door's diagonal one
     // over a diagonal wall, or its straight one again) tries the same facings and takes the hand's
     // place if one fits. A lifted object waits aside where it stood while its other version is held.
@@ -237,6 +240,7 @@ void BuyHand::retest(LotLife& lot, std::int16_t facing, bool turnToWalls) {
 // test and after the put for an object that asks for it (see handUserPlacementWhileCarried), and the
 // put's own Placement and User Placement. A refused spot runs Placement and Pickup once more.
 void BuyHand::place(LotLife& lot, const LotLife::HandSpot& spot, const LotLife::HandSpot& shown) {
+    chimney_.drop(lot);
     if (inWorld_) {
         lot.handLeave(carried_, false);
         inWorld_ = false;
@@ -281,6 +285,10 @@ void BuyHand::place(LotLife& lot, const LotLife::HandSpot& spot, const LotLife::
             refusal = lot.handPlaceRefusal(carried_, spot);
         }
     }
+    // Which message the original shows for a chimney that doesn't fit is not known yet, so there is none.
+    if (!refusal && !chimney_.show(lot, spot)) {
+        refusal = ts2::sim::LotSimulation::PlaceRefusal{};
+    }
     if (refusal) {
         if (planned_) {
             lotPlan_.refused();
@@ -308,6 +316,7 @@ void BuyHand::takeNew(LotLife& lot, std::optional<LotLife::HandSpot> at) {
     lot.handRecolour(carried_, colours_);
     // It stands at no spot until its first test.
     lot.handSettle(carried_);
+    chimney_.hold(lot, carried_);
     if (at) {
         // The last one may fill the slot at that spot, so this one looks for its own.
         at->container = 0;
@@ -331,13 +340,19 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
         if (bad_ || !to) {
             return {};
         }
+        if (!chimney_.settle(lot, *to)) {
+            return {};
+        }
+        const std::int32_t chimneyCost = chimney_.cost(lot);
+        const std::size_t before = undo_.size();
         const std::uint32_t sound = lot.handPutDownSound(carried_);
         if (buying_ != 0) {
-            const std::int32_t cost = lot.handPurchasePrice(carried_);
+            const std::int32_t price = lot.handPurchasePrice(carried_), cost = price + chimneyCost;
             if (!lot.canPay(cost)) {
+                chimney_.unsettle(lot);
                 return {Paid::What::CantAfford, cost};
             }
-            Change purchase{Change::Kind::Purchase, carried_, *to, *to, cost};
+            Change purchase{Change::Kind::Purchase, carried_, *to, *to, price};
             if (careerOwner_ != 0) {
                 purchase.owner = careerOwner_;
                 purchase.career = buying_;
@@ -346,6 +361,8 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
                 }
             }
             recordHeld(purchase, true);
+            recordChimney(chimney_.keep(), chimneyCost);
+            groupSince(before);
             lot.handPay(cost);
             lot.handComeAndSee(carried_, *to, false);
             lot.stockWholesale(carried_);
@@ -374,7 +391,14 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
             swap.replaced = lifted_;
             recordHeld(swap, true);
         } else if (from_) {
+            if (!lot.canPay(chimneyCost)) {
+                chimney_.unsettle(lot);
+                return {Paid::What::CantAfford, chimneyCost};
+            }
             recordHeld({Change::Kind::Move, carried_, *from_, *to, 0}, true);
+            recordChimney(chimney_.keep(), chimneyCost);
+            groupSince(before);
+            lot.handPay(chimneyCost);
         }
         release(lot);
         return {Paid::What::PutDown, 0, 0, 0, std::nullopt, sound};
@@ -382,8 +406,12 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
     if (object == 0) {
         return {};
     }
+    object = lot.firesideOf(object);
     if (const auto refusal = lot.handRefusal(object)) {
         return refusal->code != 0 ? Paid{Paid::What::Refused, 0, refusal->code, refusal->at} : Paid{};
+    }
+    if (constexpr int kCantMove = 0x26; chimney_.wouldStrand(lot, object)) {
+        return {Paid::What::Refused, 0, kCantMove, lot.handLead(object)};
     }
     carried_ = lot.handLead(object);
     lot.handUserPickup(carried_);
@@ -427,6 +455,7 @@ std::uint32_t BuyHand::putAway(LotLife& lot) {
     if (const auto at = lot.handSpotOf(carried_)) {
         lot.handMove(carried_, LotLife::HandSpot{-1, -1, at->storey, at->facing});
     }
+    chimney_.leaveStanding(lot);
     const std::uint32_t object = carried_;
     release(lot);
     return object;
@@ -451,6 +480,7 @@ void BuyHand::cancel(LotLife& lot) {
         return;
     }
     dropPlan();
+    chimney_.drop(lot);
     unswap(lot);
     if (buying_ != 0 || (takingOut_ && dropOnCancel_)) {
         // The hand lets the item go, then the delete takes it from its spot, each running Placement
@@ -471,6 +501,7 @@ void BuyHand::cancel(LotLife& lot) {
             lot.handLeave(carried_, false);
         }
         lot.handPut(carried_, *from_);
+        chimney_.putBack(lot);
         if (liftedShaft_ && walls_) {
             walls_(*liftedShaft_, false);
         }
@@ -514,6 +545,7 @@ BuyHand::Sold BuyHand::sell(LotLife& lot) {
         return {false, 0, code, carried_};
     }
     dropPlan();
+    chimney_.drop(lot);
     unswap(lot);
     const auto to = lot.handSpotOf(carried_);
     if (from_) {
@@ -525,6 +557,7 @@ BuyHand::Sold BuyHand::sell(LotLife& lot) {
         return {};
     }
     changedLot_ = true;
+    std::int32_t money = *sold;
     if (takingOut_ && !dropOnCancel_) {
         // An inventory item sold before it was put down leaves the inventory too, and undo puts it
         // back in the inventory, as in the game.
@@ -536,10 +569,16 @@ BuyHand::Sold BuyHand::sell(LotLife& lot) {
         change.owner = owner_;
         record(change);
     } else if (from_ && to) {
+        const std::size_t before = undo_.size();
+        const std::int32_t cost = chimney_.cost(lot);
+        recordChimney(chimney_.sell(lot), cost);
         recordHeld({Change::Kind::Sale, carried_, *from_, *to, *sold}, false);
+        groupSince(before);
+        lot.handPay(cost);
+        money -= cost;
     }
     release(lot);
-    return {true, *sold};
+    return {true, money};
 }
 
 // The object leaves its spot and its tiles and then its User Delete runs, as before the game
@@ -779,6 +818,17 @@ void BuyHand::recordHeld(const Change& change, bool stands) {
     groupSince(before);
 }
 
+void BuyHand::recordChimney(std::optional<ChimneyHand::Change> chimney, std::int32_t cost) {
+    if (!chimney) {
+        return;
+    }
+    Change change;
+    change.kind = Change::Kind::Chimney;
+    change.money = cost;
+    change.chimney = std::move(*chimney);
+    record(change);
+}
+
 void BuyHand::groupSince(std::size_t count) {
     if (undo_.size() < count + 2) {
         return;
@@ -871,6 +921,12 @@ bool BuyHand::undoChange(LotLife& lot, const Change& change) {
         }
         break;
     case Change::Kind::Swap: done = lot.handKeep(change.object, 0) && lot.handRestore(change.replaced, 0); break;
+    case Change::Kind::Chimney:
+        done = ChimneyHand::undo(lot, change.chimney);
+        if (done) {
+            lot.handPay(-change.money);
+        }
+        break;
     case Change::Kind::Recolour:
         lot.handRecolour(change.object, change.before);
         lot.handPay(-change.money);
@@ -958,6 +1014,12 @@ bool BuyHand::redoChange(LotLife& lot, const Change& change) {
         }
         break;
     case Change::Kind::Swap: done = lot.handKeep(change.replaced, 0) && lot.handRestore(change.object, 0); break;
+    case Change::Kind::Chimney:
+        done = ChimneyHand::redo(lot, change.chimney);
+        if (done) {
+            lot.handPay(change.money);
+        }
+        break;
     case Change::Kind::Recolour:
         lot.handRecolour(change.object, change.after);
         lot.handPay(change.money);
@@ -982,7 +1044,7 @@ bool BuyHand::redoChange(LotLife& lot, const Change& change) {
 void BuyHand::clearHistory(LotLife& lot) {
     undo_.clear();
     redo_.clear();
-    lot.handFinishSales();
+    lot.handFinishSales(chimney_.aside());
 }
 
 void BuyHand::moved(LotLife& lot, const FloorPoint& at) {
