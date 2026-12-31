@@ -18,7 +18,9 @@ private:
 
     int root_ = -1, controls_ = -1, pane_ = -1, pages_ = -1, tabs_ = -1, turnArea_ = -1;
     int bar_ = -1, column_ = -1;  // the pictures behind the name and behind the tabs
+    int cancel_ = -1, barWidth_ = 0;
     int shift_ = 0;
+    bool small_ = false;  // opened in the layout for small screens, which stays as the window grows
 };
 
 } // namespace app

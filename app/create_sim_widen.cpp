@@ -7,6 +7,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace app {
 
@@ -15,6 +16,7 @@ namespace {
 // The clothes page lays its items out on a plain window, not a script grid.
 constexpr std::uint32_t kClothesGrid = 0x0BD73DA0;
 constexpr std::uint32_t kCollectionTabs[] = {0x6CFD0000, 0x6CFD0001};
+constexpr std::uint32_t kFirstHairColor = 0x8800, kLastHairColor = 0x8805;
 // A child that ends this close to its parent's right edge, and starts in its left half, spans it.
 constexpr int kSpanSlack = 64;
 constexpr std::string_view kColumns = "Columns=", kPerPage = "PerPage=", kRows = "Rows=";
@@ -40,6 +42,14 @@ bool spans(const ts2::ui::Screen& screen, int child, int parentWidth) {
 bool isLabel(const ts2::ui::Screen& screen, int window) {
     return !screen.text(window).empty() && screen.imageSize(window)[0] == 0 && screen.children(window).empty() &&
            !isGrid(screen, window);
+}
+
+// A hair color's button, or the window that holds it with its picture.
+bool isHairColor(const ts2::ui::Screen& screen, int window) {
+    constexpr int kHolderBorder = 8;
+    const auto named = [&](int w) { return screen.id(w) >= kFirstHairColor && screen.id(w) <= kLastHairColor; };
+    const auto held = [&](int c) { return named(c) && screen.width(window) <= screen.width(c) + kHolderBorder; };
+    return named(window) || std::ranges::any_of(screen.children(window), held);
 }
 
 } // namespace
@@ -70,20 +80,43 @@ void PageWidening::undo(ts2::ui::Screen& screen) {
     changes_.clear();
 }
 
-void PageWidening::widen(ts2::ui::Screen& screen, int window, int by, std::set<int>& widened) {
-    const int width = screen.width(window);
+void PageWidening::centreHairColors(ts2::ui::Screen& screen, int window) {
+    std::vector<int> colors;
+    std::ranges::copy_if(screen.children(window), std::back_inserter(colors), [&](int c) { return isHairColor(screen, c); });
+    if (colors.empty()) {
+        return;
+    }
+    int left = screen.x(colors.front()), right = left;
+    for (const int color : colors) {
+        left = std::min(left, screen.x(color));
+        right = std::max(right, screen.x(color) + screen.width(color));
+    }
+    for (const int color : colors) {
+        shift(screen, color, (screen.width(window) - left - right) / 2);
+    }
+}
+
+void PageWidening::widen(ts2::ui::Screen& screen, int window, int by, int room, std::set<int>& widened) {
+    const int width = std::min(screen.width(window), room);
     widened.insert(window);
     // A picture as wide as its window stretches its middle. The corners stay no taller than half
     // the picture, as its height doesn't change.
-    if (const auto image = screen.imageSize(window); image[0] > 0 && std::abs(image[0] - width) <= 2) {
+    if (const auto image = screen.imageSize(window); image[0] > 0 && std::abs(image[0] - screen.width(window)) <= 2) {
         screen.setImageMargin(window, std::max(1, std::min(image[0] / 3, image[1] / 2)));
     }
     grow(screen, window, by);
     const auto& children = screen.children(window);
     const bool laidOut = std::any_of(children.begin(), children.end(),
                                      [&](int c) { return spans(screen, c, width) && !isLabel(screen, c); });
+    // What is beside the grid stays beside it.
+    int leftPart = width / 4;
     for (const int child : children) {
-        if (widened.contains(child)) {
+        if (isGrid(screen, child) && spans(screen, child, width)) {
+            leftPart = std::max(leftPart, screen.x(child));
+        }
+    }
+    for (const int child : children) {
+        if (widened.contains(child) || isHairColor(screen, child)) {
             continue;
         }
         const int centre = screen.x(child) + screen.width(child) / 2;
@@ -91,20 +124,21 @@ void PageWidening::widen(ts2::ui::Screen& screen, int window, int by, std::set<i
             continue;
         }
         if (spans(screen, child, width)) {
-            widen(screen, child, by, widened);
-        } else if (laidOut && centre < width / 4) {
+            widen(screen, child, by, width - screen.x(child), widened);
+        } else if (laidOut && centre < leftPart) {
             for (const int inner : screen.children(child)) {
                 const int left = screen.x(child) + screen.x(inner), right = left + screen.width(inner);
                 if (left < width / 2 && right >= width - kSpanSlack && screen.width(inner) >= width / 2) {
-                    widen(screen, inner, by, widened);
+                    widen(screen, inner, by, screen.width(inner), widened);
                 }
             }
         } else if (laidOut && centre > width * 3 / 4) {
             shift(screen, child, by);
-        } else if (!laidOut || centre >= width / 4) {
+        } else {
             shift(screen, child, by / 2);
         }
     }
+    centreHairColors(screen, window);
 }
 
 namespace {
@@ -193,7 +227,7 @@ void PageWidening::widenPage(ts2::ui::Screen& screen, int page, int by, const st
     }
     gridWidths_.clear();
     std::set<int> widened = kept;
-    widen(screen, page, by, widened);
+    widen(screen, page, by, screen.width(page), widened);
     addColumns(screen, page, by, widened);
 }
 

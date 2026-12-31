@@ -30,7 +30,9 @@ private:
 
     void shift(ts2::ui::Screen& screen, int window, int by);
     void setText(ts2::ui::Screen& screen, int window, const std::string& text);
-    void widen(ts2::ui::Screen& screen, int window, int by, std::set<int>& widened);
+    void centreHairColors(ts2::ui::Screen& screen, int window);
+    // `room` is how much of the window's width is on its page.
+    void widen(ts2::ui::Screen& screen, int window, int by, int room, std::set<int>& widened);
     void addColumns(ts2::ui::Screen& screen, int window, int by, const std::set<int>& widened);
 
     std::vector<Change> changes_;
