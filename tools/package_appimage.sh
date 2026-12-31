@@ -24,6 +24,22 @@ rm -rf "$app"
 cp -R "$packed" "$app"
 cp "$source/app/icon/neots2.svg" "$app/neots2.svg"
 
+# The runtime starts the AppImage and is part of it, so its licenses ship with the others.
+notice() {
+    rule="=============================================================================="
+    printf '\n%s\n%s\n%s\n\n' "$rule" "$1" "$rule"
+    cat "$source/third_party/licenses/appimage/$2"
+}
+{
+    notice "AppImage type2-runtime (MIT License), https://github.com/AppImage/type2-runtime" type2-runtime-LICENSE.txt
+    notice "libfuse 3.15.0 (LGPL 2.1), part of the AppImage runtime, https://github.com/libfuse/libfuse" libfuse-LGPL2.txt
+    notice "squashfuse 0.5.2 (BSD 2-Clause License), part of the AppImage runtime" squashfuse-LICENSE.txt
+    notice "musl (MIT License), part of the AppImage runtime" musl-COPYRIGHT.txt
+    notice "zstd (BSD 3-Clause License), part of the AppImage runtime" zstd-LICENSE.txt
+    notice "zlib (zlib License), part of the AppImage runtime" zlib-LICENSE.txt
+    notice "mimalloc (MIT License), part of the AppImage runtime" mimalloc-LICENSE.txt
+} >> "$app/THIRD-PARTY-NOTICES.txt"
+
 cat > "$app/neots2.desktop" <<'END'
 [Desktop Entry]
 Type=Application
