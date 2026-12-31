@@ -390,6 +390,15 @@ void animateSimUsesItsAgesList() {
     CHECK(plays(5) == "a-idle-breatheloop");
 
     using ts2::content::ageAnimationList;
+    using ts2::content::objectClipNames;
+    using Names = std::vector<std::string>;
+    CHECK((objectClipNames("a2o-plate-grasp", {0, 30}) == Names{"a2o-plate-grasp"}));
+    CHECK((objectClipNames("a2o-plate-grasp", {0, 10}) == Names{"c2o-plate-grasp"}));
+    CHECK((objectClipNames("c2o-homework-grasp", {0, 30}) == Names{"a2o-homework-grasp"}));
+    CHECK((objectClipNames("a2o-plate-grasp", {0, 17}) == Names{"t2o-plate-grasp", "a2o-plate-grasp"}));
+    CHECK((objectClipNames("plate-grasp", {0, 60}) == Names{"e2o-plate-grasp", "a2o-plate-grasp"}));
+    CHECK((objectClipNames("a2o-ball-grasp", {3, 60}) == Names{"g2o-ball-grasp", "f2o-ball-grasp"}));
+    CHECK((objectClipNames("a2o-ball-grasp", {1, 30}) == Names{"d2o-ball-grasp"}));
     CHECK(ageAnimationList(0x81, 0) == 0x91 && ageAnimationList(0x81, 2) == 0x89 && ageAnimationList(0x81, 3) == 0x82 &&
           ageAnimationList(0x81, 15) == 0x82 && ageAnimationList(0x81, 18) == 0x8A && ageAnimationList(0x81, 50) == 0x81 &&
           ageAnimationList(0x81, 51) == 0x8B && ageAnimationList(0x86, 16) == 0x86);

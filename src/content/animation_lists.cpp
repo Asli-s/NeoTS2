@@ -137,6 +137,18 @@ std::vector<std::string> socialPrefixes(SocialActor actor, SocialActor partner) 
     return out;
 }
 
+std::vector<std::string> objectClipNames(std::string_view clip, SocialActor actor) {
+    constexpr std::size_t kPrefixDash = 3;
+    constexpr std::int16_t kOldestAdult = 50;
+    const std::string rest = "2o-" + std::string(clip.find('-') == kPrefixDash ? clip.substr(kPrefixDash + 1) : clip);
+    const char mine = socialLetter(actor);
+    std::vector<std::string> names{mine + rest};
+    if (actor.species == 0 ? mine == 't' || mine == 'e' : actor.age > kOldestAdult) {
+        names.push_back((actor.species == 0 ? 'a' : otherPet(mine)) + rest);
+    }
+    return names;
+}
+
 std::int16_t ageValue(std::uint32_t ageFlag) {
     switch (ageFlag) {
     case 0x20: return 0;   // baby

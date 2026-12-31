@@ -890,7 +890,7 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
     const auto& lengths = world().animationLengths();
     const auto& events = world().animationEventTime();
     if (clip) {
-        clip = childClip(sim, *clip);
+        clip = clipForAge(sim, *clip);
     }
     const auto length = clip && lengths ? lengths(*clip) : std::nullopt;
     if (!length) {
@@ -1051,14 +1051,12 @@ void Execution::resetObjectPose(SimObject& object) {
     object.animation = std::move(play);
 }
 
-// Children take the children's clips ("c2o-" for "a2o-", assumed from the game's age prefixes).
-std::string Execution::childClip(const SimObject& sim, const std::string& clip) {
-    const std::int16_t stage = sim.personData[kLifeStagePersonData];
-    const auto& lengths = world().animationLengths();
-    if (stage >= 3 && stage <= 15 && clip.rfind("a2o-", 0) == 0 && lengths && lengths("c" + clip.substr(1))) {
-        return "c" + clip.substr(1);
-    }
-    return clip;
+// When the game has none of the names, the first comes back, and it has no length.
+std::string Execution::clipForAge(const SimObject& sim, std::string_view clip) const {
+    const auto names = content::objectClipNames(clip, {sim.personData[kSpeciesPersonData], sim.personData[kLifeStagePersonData]});
+    const auto& lengths = world_->animationLengths();
+    const auto found = std::ranges::find_if(names, [&](const std::string& name) { return lengths && lengths(name); });
+    return found != names.end() ? *found : names.front();
 }
 
 // The overlays Reach/Put lays over its reach clip (`length` ms, event at `event` ms), from the
@@ -1104,8 +1102,9 @@ void Execution::playReachStages(SimObject& sim, const SimObject& object, bool gr
     const auto reachObject = sim.animation ? sim.animation->ikObject : std::nullopt;
     const auto lay = [&](const std::string& entryText, std::uint8_t category, std::uint8_t priority, float startMs, float inMs,
                          float outMs, std::optional<float> envelopeMs, bool onTarget) {
-        const std::string name = childClip(sim, content::animationName(entryText));
-        if (name.empty() || (lengths && !lengths(name))) {
+        const std::string entryClip = content::animationName(entryText);
+        const std::string name = clipForAge(sim, entryClip);
+        if (entryClip.empty() || (lengths && !lengths(name))) {
             return;  // the game skips a stage whose clip is missing
         }
         PlayingOverlay overlay;
@@ -1130,7 +1129,7 @@ void Execution::playReachStages(SimObject& sim, const SimObject& object, bool gr
         constexpr float kUsualHeight = 0.125f, kMostExtra = 0.2f;    // tiles
         constexpr float kLeastShare = 0.17f, kSharePerTile = 1.65f;  // of the time to and from the event
         constexpr float kHoldMs = 25.0f;                             // held in full this long before and after the event
-        const float over = world().gripHeight()(childClip(sim, grip)).value_or(0.0f) - kUsualHeight;
+        const float over = world().gripHeight()(clipForAge(sim, grip)).value_or(0.0f) - kUsualHeight;
         const float share = kLeastShare + kSharePerTile * (namedClip ? 0.0f : std::clamp(over, 0.0f, kMostExtra));
         // Only a mod's clip is short enough for these to be under 0.
         const float in = std::max(0.0f, share * event - kHoldMs), out = std::max(0.0f, share * (length - event) - kHoldMs);

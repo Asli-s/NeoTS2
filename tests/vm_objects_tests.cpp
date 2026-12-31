@@ -3153,6 +3153,7 @@ void reachPutMovesTheObjectAtTheClipsEvent() {
         return id == 0 ? std::optional<float>(400.0f) : std::nullopt;
     });
     auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType), 2);
+    sim.personData[0x3A] = 30;
     auto& cup = world.create(kLampGroup, typed(kLampGuid));
     sim.x = 5 << 16;
     sim.y = 5 << 16;
@@ -3249,6 +3250,7 @@ void reachPutWithTheLeftHandPlaysMirrored() {
         return id == 0 ? std::optional<float>(400.0f) : std::nullopt;
     });
     auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType), 2);
+    sim.personData[0x3A] = 30;
     auto& cup = world.create(kLampGroup, typed(kLampGuid));
     sim.x = 5 << 16;
     sim.y = 5 << 16;
@@ -3289,6 +3291,7 @@ void theHandGoesToAnObjectsGrip() {
         world.setAnimationEventTime([](const std::string&, int) { return std::optional(400.0f); });
         world.setGripHeight([&](const std::string&) { return std::optional(height); });
         auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType), 2);
+        sim.personData[0x3A] = 30;
         auto& cup = world.create(kLampGroup, typed(kLampGuid));
         sim.x = sim.y = cup.x = 5 << 16;
         cup.y = (5 << 16) + 0x8000;
@@ -3342,6 +3345,7 @@ void reachPutMeasuresTheHeightThroughContainers() {
         return id == 0 && name != "a2o-barstool-seated-get" && name != "a2o-counter-book-get" ? std::optional<float>(400.0f) : std::nullopt;
     });
     auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType), 2);
+    sim.personData[0x3A] = 30;
     auto& glass = world.create(kLampGroup, typed(kLampGuid));
     auto& tray = world.create(kTrayGroup, typed(kTrayGuid), 1);
     auto& bar = world.create(kBarGroup, typed(kBarGuid), 1);
@@ -3403,6 +3407,7 @@ void reachPutAimsAtTheSlotsBoneAsDrawn() {
         return id == 0 ? std::optional<float>(400.0f) : std::nullopt;
     });
     auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType), 2);
+    sim.personData[0x3A] = 30;
     auto& glass = world.create(kLampGroup, typed(kLampGuid));
     auto& bar = world.create(kBarGroup, typed(kBarGuid), 2);
     sim.x = bar.x = glass.x = 5 << 16;
@@ -3436,6 +3441,7 @@ void reachPutAimsAtTheSlotsBoneAsDrawn() {
 
     code.addObjectType(kObjectGroup, typed(0x61616161, kPersonType), {}, {bone});
     auto& other = world.create(kObjectGroup, typed(0x61616161, kPersonType), 2);
+    other.personData[0x3A] = 30;
     other.x = bar.x;
     other.y = bar.y;
     world.setSlotBones([&](const SimObject& container, std::int16_t slot) -> std::optional<World::SlotBonePlace> {

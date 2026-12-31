@@ -43,6 +43,10 @@ struct SocialActor {
 // pet as an adult, then with the partner as another pet.
 std::vector<std::string> socialPrefixes(SocialActor actor, SocialActor partner);
 
+// The clips to try in order: the actor's own letter in place of "a2o-", then for a teen, an elder or an elder
+// pet its kind's adult clip.
+std::vector<std::string> objectClipNames(std::string_view clip, SocialActor actor);
+
 // The age value Sims of an age data age flag (SimLook::age) have in their person data.
 std::int16_t ageValue(std::uint32_t ageFlag);
 

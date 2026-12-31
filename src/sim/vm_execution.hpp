@@ -1308,7 +1308,7 @@ public:
     bool assignLocomotion(const bhav::Instruction& in, const Frame& f);
     std::optional<World::SlotBonePlace> slotBoneNow(const SimObject* container, std::int16_t slot);
     ReachStep reachPut(const bhav::Instruction& in, Frame& f);
-    std::string childClip(const SimObject& sim, const std::string& clip);
+    std::string clipForAge(const SimObject& sim, std::string_view clip) const;
     void playReachStages(SimObject& sim, const SimObject& object, bool grab, bool flipped, std::uint16_t entry, float length,
                          float event, bool namedClip, double now);
     static FloorSpot floorSpot(const SimObject& sim, const SimObject& object);
