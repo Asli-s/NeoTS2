@@ -53,6 +53,14 @@ Family parse(std::span<const std::uint8_t> data) {
     return f;
 }
 
+bool keepExistingMembers(std::uint32_t id, Family& family, const std::unordered_set<std::uint32_t>& sims) {
+    if (id == 0 || id >= kFirstGameFamily) {
+        return true;
+    }
+    std::erase_if(family.members, [&](std::uint32_t guid) { return !sims.contains(guid); });
+    return !family.members.empty();
+}
+
 std::vector<std::uint8_t> write(const Family& family) {
     BinaryWriter w;
     w.u32(kMagic);

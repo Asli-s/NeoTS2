@@ -128,6 +128,7 @@ struct Neighborhood {
     std::map<std::int32_t, std::string> lotNames;
     // The households (FAMI), by instance.
     std::map<std::uint32_t, fami::Family> families;
+    std::set<std::uint32_t> emptyFamilies;  // those left out, whose records stay in the package
     // Their names in the game's language: line 0 of the string table with the household's instance.
     std::map<std::uint32_t, std::string> familyNames;
     // The names of the outing groups, in the order the groups' tokens count them (from 1).
@@ -160,6 +161,9 @@ struct Neighborhood {
 };
 
 Neighborhood loadNeighborhood(const std::filesystem::path& neighborhoodPackage);
+
+// Throws when a family can't be read.
+std::map<std::uint32_t, fami::Family> loadFamilies(dbpf::Package& package);
 
 // None when the package has none. Throws when the package or the record is broken. The id is the
 // one the game's neighborhood list gives the package, as neighborhoodRecords says.

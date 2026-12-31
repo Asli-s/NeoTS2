@@ -1,5 +1,6 @@
 #include "content/neighborhood.hpp"
 
+#include "content/family_friends.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/famt.hpp"
@@ -26,6 +27,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <unordered_set>
 
 namespace ts2::content {
 
@@ -456,6 +458,24 @@ Neighborhood loadNeighborhood(const fs::path& neighborhoodPackage) {
             }
         }
     }
+    dropUnlistedRelationships(hood.relationships, [&](std::int16_t from) -> const std::vector<std::uint32_t>* {
+        const auto sim = hood.neighbors.find(from);
+        return sim != hood.neighbors.end() && sim->second.relationshipListRead ? &sim->second.relationshipList : nullptr;
+    });
+    // An unreadable Sim description may be any family's member, so then every member stays.
+    if (hood.neighbors.size() == hood.neighborIds.size()) {
+        std::unordered_set<std::uint32_t> sims;
+        for (const auto& [id, sim] : hood.neighbors) {
+            sims.insert(sim.guid);
+        }
+        std::erase_if(hood.families, [&](auto& family) {
+            const bool left = !fami::keepExistingMembers(family.first, family.second, sims);
+            if (left) {
+                hood.emptyFamilies.insert(family.first);
+            }
+            return left;
+        });
+    }
     const auto listed = listedIds(neighborhoodPackage.parent_path().parent_path());
     if (hood.identity) {
         if (const auto it = listed.find(listedKey(neighborhoodPackage)); it != listed.end()) {
@@ -471,6 +491,27 @@ Neighborhood loadNeighborhood(const fs::path& neighborhoodPackage) {
     addSubNeighborhoodLots(hood, neighborhoodPackage, listed);
     addNames(hood, package);
     return hood;
+}
+
+std::map<std::uint32_t, fami::Family> loadFamilies(dbpf::Package& package) {
+    std::map<std::uint32_t, fami::Family> families;
+    std::unordered_set<std::uint32_t> sims;
+    bool allRead = true;
+    for (const auto& e : package.entries()) {
+        if (e.key.type == types::kFamily) {
+            families[e.key.instance] = fami::parse(package.read(e));
+        } else if (e.key.type == types::kSimDescription) {
+            try {
+                sims.insert(sdsc::parse(package.read(e)).guid);
+            } catch (const std::exception&) {
+                allRead = false;
+            }
+        }
+    }
+    if (allRead) {
+        std::erase_if(families, [&](auto& family) { return !fami::keepExistingMembers(family.first, family.second, sims); });
+    }
+    return families;
 }
 
 NeighborhoodEntry neighborhoodEntry(const fs::path& folder) {

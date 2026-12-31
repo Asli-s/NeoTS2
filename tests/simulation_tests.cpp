@@ -2641,6 +2641,7 @@ void aSaveWritesFamiliesMadeInPlay() {
     hood->neighbors[9].guid = 0x109;
     hood->neighbors[10].guid = 0x10A;
     hood->familyRanks[40] = 7;
+    hood->emptyFamilies = {3};
     world.setNeighborhood(hood);
     const auto made = world.makeFamily("Rai", false, 20000);
     CHECK(world.savedNeighborhood()->familyRanks.at(1) == 8);
@@ -2664,6 +2665,7 @@ void aSaveWritesFamiliesMadeInPlay() {
     }
     world.removeFamily(1);
     CHECK(world.madeFamilies().empty() && world.makeFamily("Rai", true, 0) == 2u && world.studentHousehold(2));
+    CHECK(world.makeFamily("Rai", false, 0) == 4u);
 }
 
 void aSaveLetsGoOfAnUnlinkedSim() {
@@ -3671,6 +3673,12 @@ void aMovedHouseLeavesItsSimsForTheFamilyTrees() {
     family.members = {0x300, 0x400};
     family.funds = 500;
     put(ts2::fami::kType, 5, ts2::fami::write(family));
+    family.lot = family.currentLot = 14;
+    family.members = {0x900};
+    put(ts2::fami::kType, 6, ts2::fami::write(family));
+    CHECK(ts2::sim::householdOn(hood, 11).has_value() && !ts2::sim::householdOn(hood, 14));
+    hood.resources.pop_back();
+    hood.dataOrder.pop_back();
     for (const std::int32_t id : {12, 13}) {
         ts2::nhood::LotDescriptionRecord lot;
         lot.id = id;

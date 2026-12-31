@@ -30,6 +30,7 @@
 #include <set>
 #include <stdexcept>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 
 namespace ts2::sim {
@@ -367,13 +368,24 @@ std::map<std::uint32_t, std::filesystem::path> charactersByGuid(std::span<const 
 }
 
 std::optional<std::pair<std::int16_t, fami::Family>> householdOn(const dbpf::PackageImage& hood, std::int32_t lot) {
+    std::unordered_set<std::uint32_t> sims;
+    bool allRead = true;
+    for (const dbpf::StoredResource& r : hood.resources) {
+        if (r.key.type == sdsc::kType) {
+            try {
+                sims.insert(sdsc::parse(bodyOf(r)).guid);
+            } catch (const std::exception&) {
+                allRead = false;
+            }
+        }
+    }
     std::optional<std::pair<std::int16_t, fami::Family>> family;
     for (const dbpf::StoredResource& r : hood.resources) {
         if (r.key.type != fami::kType) {
             continue;
         }
         fami::Family read = fami::parse(bodyOf(r));
-        if (read.lot != lot) {
+        if (read.lot != lot || (allRead && !fami::keepExistingMembers(r.key.instance, read, sims))) {
             continue;
         }
         const auto id = static_cast<std::int16_t>(r.key.instance);

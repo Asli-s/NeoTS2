@@ -46,6 +46,9 @@
 #include "content/recolour_catalog.hpp"
 #include "content/resource_index.hpp"
 #include "content/lot_snapshots.hpp"
+#include "content/neighborhood.hpp"
+#include "formats/sdsc.hpp"
+#include "formats/srel.hpp"
 #include "content/round_pool_corner.hpp"
 #include "content/save_folder.hpp"
 #include "content/delete_neighborhood.hpp"
@@ -1612,6 +1615,67 @@ void scriptsIncludeFolders() {
     CHECK(lighting.light("mine_light") != nullptr && lighting.light("other_light") == nullptr);
     std::error_code ec;
     fs::remove_all(root, ec);
+}
+
+void aFamilyOfMissingSimsLivesNowhere() {
+    const auto folder = std::filesystem::temp_directory_path() / "neots2-missing-members" / "T001";
+    const auto file = folder / "T001_Neighborhood.package";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    ts2::sdsc::Record sim;
+    sim.neighborId = 4;
+    sim.guid = 0x400;
+    const auto family = [](std::int32_t lot, std::vector<std::uint32_t> members) {
+        ts2::fami::Family f;
+        f.lot = f.currentLot = lot;
+        f.members = std::move(members);
+        return ts2::fami::write(f);
+    };
+    const auto load = [&](const std::vector<std::uint8_t>& otherSim) {
+        testres::writeFile(file, testres::package({{{ts2::sdsc::kType, 0xFFFFFFFF, 4, 0}, ts2::sdsc::writeRecord(sim)},
+                                                   {{ts2::sdsc::kType, 0xFFFFFFFF, 5, 0}, otherSim},
+                                                   {{ts2::fami::kType, 0xFFFFFFFF, 0, 0}, family(0, {})},
+                                                   {{ts2::fami::kType, 0xFFFFFFFF, 1, 0}, family(11, {0x900, 0x400})},
+                                                   {{ts2::fami::kType, 0xFFFFFFFF, 2, 0}, family(12, {0x900})},
+                                                   {{ts2::fami::kType, 0xFFFFFFFF, 32767, 0}, family(0, {0x900})}}));
+        return ts2::content::loadNeighborhood(file);
+    };
+    ts2::sdsc::Record other = sim;
+    other.neighborId = 5;
+    other.guid = 0x500;
+    const auto hood = load(ts2::sdsc::writeRecord(other));
+    CHECK(hood.families.size() == 3 && hood.families.contains(0) && !hood.families.contains(2));
+    CHECK(hood.families.at(1).members == std::vector<std::uint32_t>{0x400});
+    CHECK(hood.families.at(32767).members.size() == 1);
+    CHECK(hood.emptyFamilies == std::set<std::uint32_t>{2});
+    {
+        ts2::dbpf::Package package{file};
+        const auto families = ts2::content::loadFamilies(package);
+        CHECK(families.size() == 3 && !families.contains(2) && families.at(1).members.size() == 1);
+    }
+    const auto unsure = load({1, 2, 3});
+    CHECK(unsure.families.size() == 4 && unsure.families.at(1).members.size() == 2 && unsure.emptyFamilies.empty());
+    std::filesystem::remove_all(folder);
+}
+
+void onlyListedRelationshipsLoad() {
+    const auto folder = std::filesystem::temp_directory_path() / "neots2-listed-relationships" / "T001";
+    const auto file = folder / "T001_Neighborhood.package";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    ts2::sdsc::Record sim;
+    sim.neighborId = 4;
+    sim.guid = 0x400;
+    sim.relationships = {5};
+    testres::writeFile(file, testres::package({{{ts2::sdsc::kType, 0xFFFFFFFF, 4, 0}, ts2::sdsc::writeRecord(sim)},
+                                               {{ts2::sdsc::kType, 0xFFFFFFFF, 7, 0}, {1, 2, 3}},
+                                               {{ts2::srel::kType, 0xFFFFFFFF, 0x40005, 0}, ts2::srel::writeRecord({{10}})},
+                                               {{ts2::srel::kType, 0xFFFFFFFF, 0x40006, 0}, ts2::srel::writeRecord({{20}})},
+                                               {{ts2::srel::kType, 0xFFFFFFFF, 0x70004, 0}, ts2::srel::writeRecord({{30}})}}));
+    const auto hood = ts2::content::loadNeighborhood(file);
+    CHECK(hood.relationships.size() == 2 && hood.relationships.contains({std::int16_t{4}, std::int16_t{5}}));
+    CHECK(hood.relationships.contains({std::int16_t{7}, std::int16_t{4}}));
+    std::filesystem::remove_all(folder);
 }
 
 namespace savefolder {
@@ -5731,6 +5795,8 @@ std::vector<Test> contentTests() {
         {"a deep pond reaches the storeys above it", aDeepPondReachesTheStoreysAboveIt},
         {"new save folder is filled as the game", newSaveFolderIsFilledAsTheGame},
         {"damaged game files fill no save folder", savefolder::damagedGameFilesFillNoSaveFolder},
+        {"a family of missing Sims lives nowhere", aFamilyOfMissingSimsLivesNowhere},
+        {"only listed relationships load", onlyListedRelationshipsLoad},
         {"save folders in use are left alone", saveFoldersInUseAreLeftAlone},
         {"stopped or broken fills leave the folder alone", stoppedOrBrokenFillsLeaveTheFolderAlone},
         {"modded installs are copied as they are", moddedInstallsAreCopiedAsTheyAre},

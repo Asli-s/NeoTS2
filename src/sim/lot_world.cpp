@@ -1248,6 +1248,7 @@ std::shared_ptr<const SavedNeighborhood> savedNeighborhood(const content::Neighb
         saved->lotRects[id] = {static_cast<std::int32_t>(shape.x), static_cast<std::int32_t>(shape.y), static_cast<std::int32_t>(shape.x + w),
                                static_cast<std::int32_t>(shape.y + d)};
     }
+    saved->emptyFamilies = hood.emptyFamilies;
     for (const auto& [instance, family] : hood.families) {
         saved->familyLots[instance] = family.lot;
         saved->familyCurrentLots[instance] = family.currentLot;

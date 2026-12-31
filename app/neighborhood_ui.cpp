@@ -379,13 +379,11 @@ std::vector<NeighborhoodUi::BinItem> homelessFamilies(const fs::path& folder, st
                     ts2::diag::warnOnce(std::string("neighborhood: a family's names that can't be read are left out: ") + ex.what());
                 }
             }
-            if (e.key.type != kFamilyType || e.key.instance == 0 || e.key.instance >= kFirstGameFamily) {
-                continue;
-            }
-            const auto family = ts2::fami::parse(package.read(e));
-            if (family.lot < 1 && family.value8 == kind && !family.members.empty()) {
+        }
+        for (const auto& [id, family] : ts2::content::loadFamilies(package)) {
+            if (id != 0 && id < kFirstGameFamily && family.lot < 1 && family.value8 == kind && !family.members.empty()) {
                 NeighborhoodUi::BinItem item;
-                item.household = e.key.instance;
+                item.household = id;
                 item.funds = family.funds;
                 placed.emplace_back(family, std::move(item));
             }
@@ -531,10 +529,8 @@ ts2::sim::HouseholdLimits readHouseholdLimits(const fs::path& install) {
     return limits;
 }
 
-// The cards of the lots a household lives on and of the community lots. The lots are those the
-// neighborhood's own package places (`hoodPackage`), and the households and Sims are the main
-// neighborhood's. A household's name is string 0 of its string table (instance = family id), its
-// bio string 1.
+// The lots are those of `hoodPackage`, the households and Sims the main neighborhood's. A household's name is
+// string 0 of its string table, its bio string 1.
 std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder, const fs::path& hoodPackage,
                                                           const ts2::nhoodid::NeighborhoodId& identity, const fs::path& install,
                                                           const std::shared_future<CharacterFiles>& characters) {
@@ -545,23 +541,31 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
         const fs::path mainPackage = ts2::content::neighborhoodPackage(folder);
         ts2::dbpf::Package package{mainPackage};
         std::map<std::uint32_t, ts2::nhood::LotDescription> lots;
-        std::map<std::uint32_t, ts2::fami::Family> families;
+        auto families = ts2::content::loadFamilies(package);
+        std::set<std::uint32_t> livedIn;
+        for (const auto& [id, family] : families) {
+            livedIn.insert(static_cast<std::uint32_t>(family.lot));
+        }
+        families.erase(families.lower_bound(kFirstGameFamily), families.end());
         std::map<std::uint32_t, ts2::str::StringTable> strings;
         std::map<std::int16_t, ts2::sdsc::SimDescription> sims;  // by neighbor id
         ts2::ngbh::Neighborhood record;
         ts2::content::RelationshipMap relationships;
+        std::map<std::int16_t, std::vector<std::uint32_t>> listed;  // by neighbor id
         for (const auto& e : package.entries()) {
             if (e.key.type == ts2::nhood::kLotDescriptionType) {
                 if (hoodPackage == mainPackage) {
                     lots[e.key.instance] = ts2::nhood::parseLotDescription(package.read(e));
                 }
-            } else if (e.key.type == kFamilyType && e.key.instance < kFirstGameFamily) {
-                families[e.key.instance] = ts2::fami::parse(package.read(e));
             } else if (e.key.type == kStringsType && e.key.instance < kFirstGameFamily) {
                 strings[e.key.instance] = ts2::str::parse(package.read(e));
             } else if (e.key.type == ts2::sdsc::kType) {
                 try {
-                    auto sim = ts2::sdsc::parse(package.read(e));
+                    const auto bytes = package.read(e);
+                    auto sim = ts2::sdsc::parse(bytes);
+                    if (auto whole = ts2::sdsc::readUpgradedRecord(bytes)) {
+                        listed[sim.neighborId] = std::move(whole->relationships);
+                    }
                     sims.insert_or_assign(sim.neighborId, std::move(sim));
                 } catch (const std::exception& ex) {
                     ts2::diag::warnOnce(std::string("neighborhood: a Sim description that can't be read is left out: ") + ex.what());
@@ -581,6 +585,10 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
                 }
             }
         }
+        ts2::content::dropUnlistedRelationships(relationships, [&](std::int16_t from) -> const std::vector<std::uint32_t>* {
+            const auto list = listed.find(from);
+            return list != listed.end() ? &list->second : nullptr;
+        });
         // Each Sim is the neighbor of its GUID with the highest id.
         const auto householdSims = [&](const ts2::fami::Family& family) {
             std::vector<CardSim> out;

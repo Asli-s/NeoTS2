@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <span>
+#include <unordered_set>
 #include <vector>
 
 namespace ts2::fami {
@@ -32,6 +33,13 @@ struct Family {
 };
 
 Family parse(std::span<const std::uint8_t> data);
+
+// Townies, service Sims and other families of the game's own start here.
+constexpr std::uint32_t kFirstGameFamily = 32000;
+
+// Drops members whose GUID isn't in `sims`. False when a household has none left, which the game then doesn't
+// load. The game's own families stay as they are.
+bool keepExistingMembers(std::uint32_t id, Family& family, const std::unordered_set<std::uint32_t>& sims);
 
 // The game's family list order. Where two families share a home lot, the first is the lot's household.
 inline bool comesBefore(const Family& a, std::uint32_t aId, const Family& b, std::uint32_t bId) {

@@ -977,8 +977,9 @@ std::optional<std::uint32_t> World::makeFamily(std::string name, bool college, s
         return std::nullopt;
     }
     // The next save still deletes the records of a family removed this run, so its number isn't free.
+    // Nor is that of a family without members, whose record is still there.
     std::uint32_t family = 1;
-    while (hasFamily(family) || removedFamilies_.contains(family)) {
+    while (hasFamily(family) || removedFamilies_.contains(family) || hood_->emptyFamilies.contains(family)) {
         ++family;
     }
     if (family >= kFirstSpecialFamily) {
