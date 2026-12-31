@@ -11,7 +11,7 @@ namespace ts2::sim {
 
 namespace {
 
-constexpr std::uint8_t kResidential = 0, kCommunity = 1;  // lot types
+constexpr std::uint8_t kResidential = 0, kCommunity = 1, kHotel = 5;  // lot types
 
 // Whether the lot being played can have a business that is the player's.
 bool playsBusinessLot(const World& world, std::span<const std::int16_t> globals) {
@@ -95,15 +95,34 @@ void World::startBusinessDay(const LotTrip& trip) {
 }
 
 bool World::tripOwnsLot(const LotTrip& trip) const {
-    return trip.onTrip && trip.homeLot != 0 && lotType_ == kCommunity && ownersHomeLot() == trip.homeLot;
+    return trip.onTrip && trip.homeLot != 0 && (lotType_ == kResidential || lotType_ == kCommunity) && ownersHomeLot() == trip.homeLot;
 }
 
-std::optional<World::LotTrip> World::resumedTrip() const {
-    if (!hood_ || !lotNumber_ || !hood_->visitedLots.contains(*lotNumber_) || (lotType_ != kResidential && lotType_ != kCommunity)) {
+std::optional<World::LotTrip> World::tripFromHome(std::optional<std::uint32_t> family) const {
+    const auto lots = family ? familyLotIds(*family) : std::nullopt;
+    if (!lots || lots->home == 0 || lots->home == lotNumber_) {
         return std::nullopt;
     }
-    const auto home = ownersHomeLot();
-    return home && *home != 0 && *home != *lotNumber_ ? std::optional(LotTrip{true, true, placedLotNeighborhood(*home).value_or(0), *home}) : std::nullopt;
+    // A broken save can name a home that isn't there, and the trip could never end.
+    const auto neighborhood = placedLotNeighborhood(lots->home);
+    return neighborhood ? std::optional(LotTrip{true, true, *neighborhood, lots->home}) : std::nullopt;
+}
+
+std::optional<World::LotTrip> World::resumedTrip(bool travelling, bool vacationPlace) const {
+    if (!hood_ || !lotNumber_) {
+        return std::nullopt;
+    }
+    if (lotType_ == kHotel) {
+        return travelling ? std::nullopt : tripFromHome(familyStayingAt(*lotNumber_));
+    }
+    if (lotType_ != kResidential && lotType_ != kCommunity) {
+        return std::nullopt;
+    }
+    if (hood_->visitedLots.contains(*lotNumber_)) {
+        return tripFromHome(ownersFamily(*lotNumber_));
+    }
+    const bool vacationHome = vacationPlace && lotType_ == kResidential && placedLotOwner(*lotNumber_) > 0;
+    return vacationHome && !travelling ? tripFromHome(familyStayingAt(*lotNumber_)) : std::nullopt;
 }
 
 std::optional<std::uint32_t> World::ownersFamily(std::int32_t lot) const {

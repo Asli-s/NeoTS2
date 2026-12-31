@@ -1174,6 +1174,7 @@ void Game::updateTravel() {
         other = neighborhoodById(to);
         if (!other) {
             ts2::diag::warnOnce(std::format("travel to neighborhood {} isn't done, as the lot's neighborhood has none with this id", to));
+            world.cancelTravel();
             return;
         }
     }
@@ -1188,6 +1189,7 @@ void Game::updateTravel() {
     }
     if (const std::string problem = saveLot((request->flags & kSavedFlags) == kSavedFlags); !problem.empty()) {
         ts2::diag::error("the lot could not be saved: " + problem);
+        world.cancelTravel();
         return;
     }
     if (lot != 0) {

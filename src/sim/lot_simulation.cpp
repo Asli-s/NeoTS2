@@ -732,7 +732,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     if (beforeLoad) {
         beforeLoad(*this);
     }
-    if (!world_.lotTrip().onTrip && !movingIn_ && world_.resumedTrip()) {
+    if (!world_.lotTrip().onTrip && !movingIn_ && world_.resumedTrip(false, inVacationPlace(vm_.globals))) {
         enterLot({});
     }
     if (world_.lotNumber()) {
@@ -2584,7 +2584,7 @@ void LotSimulation::runTreeOnObjects(const std::vector<std::int16_t>& ids, const
 
 void LotSimulation::enterLot(const World::LotTrip& trip) {
     constexpr std::size_t kLotEntryMethodGlobal = 0x2C;
-    const auto resumed = world_.resumedTrip();
+    const auto resumed = world_.resumedTrip(trip.onTrip, inVacationPlace(vm_.globals));
     World::LotTrip here = resumed.value_or(trip);
     here.ownsLot = resumed || world_.tripOwnsLot(trip);
     world_.setLotTrip(here);

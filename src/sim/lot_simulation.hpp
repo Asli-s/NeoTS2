@@ -93,7 +93,7 @@ public:
     // Gives the lot the trip under way, if any (see World::LotTrip). Call it from beforeLoad. On a
     // trip, global 0x2C "Lot Entry Method" becomes 1, which sends the arriving lot's scripts down
     // their path that brings the travellers in. Without a trip it keeps its saved value.
-    // A visit the lot was saved during goes on in place of `trip`.
+    // A visit the lot was saved during goes on in place of `trip` (see World::resumedTrip).
     void enterLot(const World::LotTrip& trip);
     // The lot was just built from its template and never entered before: a beach lot then gets the
     // objects along its sea (see makeBeachObjects). Call it from beforeLoad.

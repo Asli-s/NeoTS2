@@ -1589,7 +1589,8 @@ public:
     // What was given so since the neighborhood loaded, by family id and in key order, for a save to file.
     const std::map<std::uint32_t, std::vector<scenegraph::Link>>& addedToWardrobes() const { return addedToWardrobes_; }
     // The household of the lot being played: of the families whose home is this lot, the one the
-    // game lists first. On a hotel or its own business lot it is the household picked as it opened.
+    // game lists first. On a hotel, or on a trip to a lot that counts as the household's own, it is the
+    // one picked as the lot opened.
     std::optional<std::uint32_t> lotHousehold() const {
         if (!lotNumber_) {
             return std::nullopt;
@@ -1628,7 +1629,7 @@ public:
     }
     bool studentHousehold(std::uint32_t family) const { return hood_ && hood_->studentFamilies.contains(family); }
     // Picks the household of a lot that isn't its home, once as the lot opens: the trip's household on
-    // a business lot it owns, else on a hotel (lot type 5) the first family staying there. It stays
+    // a lot that counts as its own, else on a hotel (lot type 5) the first family staying there. It stays
     // picked when a script sends the family home, so the hotel's bill still comes from its funds.
     void pickGuestHousehold() {
         constexpr std::uint8_t kHotel = 5;
@@ -1675,6 +1676,7 @@ public:
     }
     // CachedFamily:setVacationLotId: the lot a family is on vacation at, 0 when it is back.
     void setFamilyVacationLot(std::uint32_t family, std::int32_t lot);
+    // The household is then at home when it goes there or has no vacation lot, else at its vacation lot.
     void endLotVisit(bool goingHome);
     // A household away from its own lots is noted at the one it stays at, else at home.
     void arriveOnLot(bool vacationPlace);
@@ -2998,16 +3000,18 @@ public:
     // The game also keeps the trip's start time and an error state, which nothing here reads.
     struct LotTrip {
         bool onTrip = false;
-        bool ownsLot = false;  // whether the trip's household owns the community lot it is on
+        bool ownsLot = false;  // the lot is played as the household's own: it owns it, or its stay goes on
         std::int32_t homeNeighborhood = 0;
         std::int32_t homeLot = 0;
     };
     const LotTrip& lotTrip() const { return lotTrip_; }
     void setLotTrip(const LotTrip& trip) { lotTrip_ = trip; }
-    // Whether this is a community lot whose owner's family lives on the trip's home lot.
+    // Whether this is a house or community lot whose owner's family lives on the trip's home lot.
     bool tripOwnsLot(const LotTrip& trip) const;
-    // Only a lot marked as visited has one, and never the owner's own home.
-    std::optional<LotTrip> resumedTrip() const;
+    // The trip that goes on as this lot opens: of the owner's family on a house or community lot marked as
+    // visited, else of the family staying at a hotel or an owned vacation house. With a household arriving
+    // now (`travelling`) only the first counts.
+    std::optional<LotTrip> resumedTrip(bool travelling, bool vacationPlace) const;
     // A trip to a lot with a business starts a new day in its books, unless the owner's own visit goes on
     // from a save.
     void startBusinessDay(const LotTrip& trip);
@@ -3044,11 +3048,12 @@ public:
     // Asks to go to `lot` in `neighborhood` as the game does. Refused (false) only when no trip is on
     // and the lot may not be saved. Leaving home starts the trip, from this lot and `current`
     // neighborhood. On a trip the family whose home lot is the trip's has its funds and last saved
-    // funds set to `funds`, the lot's funds. Going to the trip's home lot ends the trip. The game also
-    // sets that family's current lot back to its vacation or home lot and clears the visited flag of
-    // the lot left, which aren't done here yet.
+    // funds set to `funds`, the lot's funds, and its visit ends (see endLotVisit). Going to the trip's
+    // home lot ends the trip.
     bool requestTravel(std::int32_t lot, std::int32_t neighborhood, std::int16_t current, std::int32_t funds);
     std::optional<TravelRequest> takeTravel() { return std::exchange(travel_, std::nullopt); }
+    // Puts the trip and the visit back as they were before the request.
+    void cancelTravel();
     // Answers the shown request with the button pressed, counted from 0.
     void answerMessage(std::uint8_t button) { messages_.answer(button); }
     // The asker's answer once given: the button pressed (0 too for an asker with none).
@@ -3701,6 +3706,7 @@ private:
     std::map<std::uint32_t, std::vector<scenegraph::Link>> addedToWardrobes_;
     SavedNeighborhood& ownNeighborhood();
     std::optional<std::int32_t> ownersHomeLot() const;
+    std::optional<LotTrip> tripFromHome(std::optional<std::uint32_t> family) const;
     void closeGreekHouse(std::int32_t lot);
     std::set<std::int16_t> unlinkedNeighbors_;
     std::uint8_t lotType_ = 0;
@@ -3900,6 +3906,14 @@ private:
     bool tripEnded_ = false;
     std::int32_t transitionsCount_ = 1, saveCount_ = 1;
     std::optional<TravelRequest> travel_;
+    struct BeforeTravel {
+        LotTrip trip;
+        bool tripEnded = false;
+        bool visited = false;
+        std::optional<std::uint32_t> family;
+        std::int32_t currentLot = 0;
+    };
+    std::optional<BeforeTravel> beforeTravel_;
     // Shows the first waiting request when none is shown.
     void showNextNames();
     std::map<std::int16_t, std::string> firstNames_;

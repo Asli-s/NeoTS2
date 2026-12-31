@@ -3,6 +3,7 @@
 #include "sim/world.hpp"
 
 #include <algorithm>
+#include <utility>
 
 namespace ts2::sim {
 
@@ -215,7 +216,22 @@ void World::endLotVisit(bool goingHome) {
     if (staysAt != *lotNumber_ || goingHome) {
         setLotFlags(*lotNumber_, kVacationStay, false);
     }
-    ownNeighborhood().familyCurrentLots[*family] = staysAt;
+    ownNeighborhood().familyCurrentLots[*family] = goingHome ? lots->home : staysAt;
+}
+
+void World::cancelTravel() {
+    const auto before = std::exchange(beforeTravel_, std::nullopt);
+    if (!before) {
+        return;
+    }
+    lotTrip_ = before->trip;
+    tripEnded_ = before->tripEnded;
+    if (before->family && hasFamily(*before->family)) {
+        ownNeighborhood().familyCurrentLots[*before->family] = before->currentLot;
+    }
+    if (lotNumber_ && lotVisited(*lotNumber_) != before->visited) {
+        setLotFlags(*lotNumber_, kVacationStay, before->visited);
+    }
 }
 
 } // namespace ts2::sim

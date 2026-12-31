@@ -129,9 +129,17 @@ bool World::requestTravel(std::int32_t lot, std::int32_t neighborhood, std::int1
         if (!save) {
             return false;
         }
+        if (!travel_) {
+            beforeTravel_ = BeforeTravel{lotTrip_, tripEnded_, lotNumber_ && lotVisited(*lotNumber_), std::nullopt, 0};
+        }
         lotTrip_ = {true, false, current, lotNumber_.value_or(0)};
     } else {
-        if (const auto family = lotTrip_.homeLot != 0 ? familyAtHomeOn(lotTrip_.homeLot) : std::nullopt) {
+        const auto family = lotTrip_.homeLot != 0 ? familyAtHomeOn(lotTrip_.homeLot) : std::nullopt;
+        const auto lots = family ? familyLotIds(*family) : std::nullopt;
+        if (!travel_) {
+            beforeTravel_ = BeforeTravel{lotTrip_, tripEnded_, lotNumber_ && lotVisited(*lotNumber_), lots ? family : std::nullopt, lots ? lots->current : 0};
+        }
+        if (family) {
             setFamilyFunds(*family, funds);
             setFamilyLastSavedFunds(*family, funds);
         }

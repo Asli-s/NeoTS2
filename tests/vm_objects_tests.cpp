@@ -6373,7 +6373,25 @@ void householdsEndTheirVisitAsTheyLeave() {
     CHECK(leaves(0, 12, 10, false, 10));
     CHECK(leaves(0, 12, 11, false, 10));
     CHECK(leaves(40, 40, 41, true, 40));
-    CHECK(leaves(40, 40, 10, false, 40));
+    CHECK(leaves(40, 40, 10, false, 10));
+    CHECK(leaves(43, 43, 41, true, 43));
+    CHECK(leaves(43, 43, 10, false, 10));
+}
+
+void aTripThatCannotBeMadeChangesNothing() {
+    auto hood = hoodWithPlaces();
+    hood->familyVacationLots[6] = 40;
+    hood->familyCurrentLots[6] = 40;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.setLotNumber(40);
+    world.setLotFlags(40, 0x40, true);
+    world.setLotTrip({true, true, 1, 10});
+    world.requestTravel(10, 1, 1, 0);
+    world.requestTravel(10, 1, 1, 0);
+    CHECK(world.tripEnded() && world.familyLotIds(6)->current == 10 && !world.lotVisited(40));
+    world.cancelTravel();
+    CHECK(!world.tripEnded() && world.lotTrip().onTrip && world.familyLotIds(6)->current == 40 && world.lotVisited(40));
 }
 
 void householdsAreAtTheLotTheyVisit() {
@@ -6389,12 +6407,12 @@ void householdsAreAtTheLotTheyVisit() {
         ts2::sim::World::LotTrip trip{true, false, 1, 10};
         trip.ownsLot = world.tripOwnsLot(trip);
         world.setLotTrip(trip);
-        CHECK(!world.resumedTrip());
+        CHECK(!world.resumedTrip(true, vacationPlace));
         world.arriveOnLot(vacationPlace);
         const auto lots = *world.familyLotIds(6);
         const auto changes = world.lotChanges().find(lot);
         const bool marked = changes != world.lotChanges().end() && (changes->second.flagsSet & 0x40) != 0;
-        CHECK(world.resumedTrip().has_value() == marked);
+        CHECK(world.resumedTrip(true, vacationPlace).has_value() == marked);
         return std::array<std::int32_t, 3>{lots.current, lots.vacation, marked ? 1 : 0};
     };
     CHECK((arrives(12, 0, false) == std::array<std::int32_t, 3>{12, 0, 1}));
@@ -6407,11 +6425,11 @@ void householdsAreAtTheLotTheyVisit() {
     world.setNeighborhood(hood);
     world.setLotNumber(12);
     world.setLotType(1);
-    const auto trip = world.resumedTrip();
+    const auto trip = world.resumedTrip(false, false);
     CHECK(trip && trip->onTrip && trip->ownsLot && trip->homeLot == 10 && trip->homeNeighborhood == 1);
     world.setLotTrip(*trip);
     world.endLotVisit(true);
-    CHECK(!world.resumedTrip());
+    CHECK(!world.resumedTrip(false, false));
 
     hood->familyVacationLots[6] = 40;
     ts2::sim::World home;
@@ -6420,6 +6438,65 @@ void householdsAreAtTheLotTheyVisit() {
     home.setLotType(0);
     home.arriveOnLot(false);
     CHECK(home.familyLotIds(6)->vacation == 0);
+}
+
+void visitsGoOnWhenTheirLotOpens() {
+    struct Opened {
+        std::int32_t lot = 0;
+        bool visited = false, travelling = false, vacationPlace = true;
+    };
+    auto hood = hoodWithPlaces();
+    const auto goesOn = [&hood](const Opened& opened, std::int32_t neighborhood = 1) {
+        hood->visitedLots.clear();
+        if (opened.visited) {
+            hood->visitedLots.insert(opened.lot);
+        }
+        ts2::sim::World world;
+        world.setNeighborhood(hood);
+        world.setLotNumber(opened.lot);
+        world.setLotType(hood->lotTypes.at(opened.lot));
+        const auto trip = world.resumedTrip(opened.travelling, opened.vacationPlace);
+        CHECK(!trip || (trip->onTrip && trip->ownsLot && trip->homeNeighborhood == neighborhood));
+        return trip ? trip->homeLot : 0;
+    };
+    CHECK(goesOn({40}) == 0);
+    hood->familyCurrentLots[6] = 40;
+    CHECK(goesOn({40}) == 10 && goesOn({40, true}) == 10 && goesOn({40, false, true}) == 0);
+    CHECK(goesOn({43}) == 0);
+    hood->familyCurrentLots[6] = 43;
+    CHECK(goesOn({43}) == 10 && goesOn({43, false, false, false}) == 0 && goesOn({43, false, true}) == 0);
+    CHECK(goesOn({43, true, false, false}) == 10 && goesOn({43, true, true}) == 10);
+    hood->lotOwners.erase(43);
+    CHECK(goesOn({43}) == 0 && goesOn({43, true}) == 0);
+    hood->familyCurrentLots[6] = 12;
+    CHECK(goesOn({12, true}) == 0);
+    hood->lotOwners[12] = 9;
+    CHECK(goesOn({12}) == 0 && goesOn({12, true}) == 10);
+    hood->familyCurrentLots[6] = 42;
+    CHECK(goesOn({42, true}) == 0);
+    hood->familyCurrentLots[6] = 40;
+    hood->familyLots[6] = 30;
+    CHECK(goesOn({40}, 3) == 30);
+    for (const std::int32_t home : {99, 0, 40}) {
+        hood->familyLots[6] = home;
+        CHECK(goesOn({40}) == 0);
+    }
+    hood->familyLots[6] = 10;
+    hood->neighbors[9].personData[0x3D] = 7;
+    CHECK(goesOn({12, true}) == 0);
+}
+
+void householdsOwnTheirVacationHome() {
+    const auto owns = [](std::int32_t lot, std::int32_t home) {
+        const auto hood = hoodWithPlaces();
+        hood->lotOwners[40] = 9;
+        ts2::sim::World world;
+        world.setNeighborhood(hood);
+        world.setLotNumber(lot);
+        world.setLotType(hood->lotTypes.at(lot));
+        return world.tripOwnsLot({true, false, 1, home});
+    };
+    CHECK(owns(43, 10) && !owns(43, 20) && !owns(43, 0) && !owns(41, 10) && !owns(40, 10));
 }
 
 void gravesMoveToAnyNeighborhood() {
@@ -10385,7 +10462,10 @@ std::vector<Test> vmObjectTests() {
         {"a tile goes by the whole object's name", aTileGoesByTheWholeObjectsName},
         {"the hand goes to an object's grip", theHandGoesToAnObjectsGrip},
         {"households end their visit as they leave", householdsEndTheirVisitAsTheyLeave},
+        {"a trip that cannot be made changes nothing", aTripThatCannotBeMadeChangesNothing},
         {"households are at the lot they visit", householdsAreAtTheLotTheyVisit},
+        {"visits go on when their lot opens", visitsGoOnWhenTheirLotOpens},
+        {"households own their vacation home", householdsOwnTheirVacationHome},
         {"graves move to any neighborhood", gravesMoveToAnyNeighborhood},
         {"object type picker waits for the pick", typePickerWaitsForThePick},
         {"party guests are picked", partyGuestsArePicked},
