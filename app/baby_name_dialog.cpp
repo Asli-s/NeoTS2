@@ -1,5 +1,6 @@
 #include "baby_name_dialog.hpp"
 
+#include "content/ui_text.hpp"
 #include "edit_text.hpp"
 
 #include <algorithm>
@@ -11,13 +12,13 @@ namespace app {
 namespace {
 
 constexpr std::uint32_t kScriptGroup = 0xA99D8A11, kScript = 0x2D91050A;
-constexpr std::uint32_t kBabyPanel = 0xCDC2CAA5, kTwinsPanel = 0xCDC2CAA6;
-constexpr std::uint32_t kOk = 0xA000;
-// Each baby's box is 1-4, its girl icon 0x1A-0x1D and its boy icon 0x2A-0x2D.
+constexpr std::uint32_t kOk = 0xA000, kCancel = 0xA001;
+// The text some languages write the family's name in.
+constexpr std::uint32_t kArrivalText = 0x8DC2D562;
 constexpr std::uint32_t kFirstBox = 0x01, kFirstGirlIcon = 0x1A, kFirstBoyIcon = 0x2A;
 // The script's boxes hold at most 18 characters (maxtext).
 constexpr std::size_t kMaxCharacters = 18;
-// Every panel of the script is listed here so that only the one shown is visible.
+// The panels the game hides before it shows one. The script hides the others itself.
 constexpr std::array<std::uint32_t, 13> kPanels{0xCDC2CAA4, 0xCDC2CAA5, 0xCDC2CAA6, 0xCDC2CAA7, 0xCDC2CAA8, 0xCDC2CAA9, 0xCDC2CAAA,
                                                 0xCDC2CAAB, 0xCDC2CAAC, 0xCDC2CAAD, 0xCDC2CAAE, 0xCDC2CAAF, 0xCDC2CAB0};
 
@@ -36,28 +37,43 @@ std::array<int, 2> screenCorner(const ts2::ui::Screen& screen, int window) {
 
 } // namespace
 
-bool BabyNameDialog::open(ts2::ui::Screen& screen, int width, int height, const std::vector<Baby>& babies) {
+bool BabyNameDialog::open(ts2::ui::Screen& screen, int width, int height, const Naming& naming) {
     close(screen);
     root_ = screen.load(kScriptGroup, kScript, 0, 0);
     if (root_ < 0) {
+        return false;
+    }
+    const int panel = screen.find(root_, naming.panel.id);
+    if (panel < 0) {
+        screen.remove(root_);
+        root_ = -1;
         return false;
     }
     modalBefore_ = screen.modal();
     for (const std::uint32_t id : kPanels) {
         screen.setVisible(screen.find(root_, id), false);
     }
-    const int panel = screen.find(root_, babies.size() > 1 ? kTwinsPanel : kBabyPanel);
     screen.setVisible(panel, true);
+    ok_ = screen.find(panel, kOk);
+    if (const int arrival = screen.find(panel, kArrivalText); arrival >= 0) {
+        screen.setText(arrival, ts2::content::formatted(screen.text(arrival), {naming.surname}));
+    }
     boxes_.clear();
-    for (std::size_t i = 0; i < babies.size(); ++i) {
-        const auto n = static_cast<std::uint32_t>(i);
+    for (std::size_t i = 0; i < naming.sims.size(); ++i) {
         Box box;
-        if (i < 4) {
-            box.window = screen.find(panel, kFirstBox + n);
-            screen.setVisible(screen.find(panel, kFirstGirlIcon + n), babies[i].female);
-            screen.setVisible(screen.find(panel, kFirstBoyIcon + n), !babies[i].female);
+        if (!naming.sims[i]) {
+            boxes_.push_back(std::move(box));
+            continue;
         }
-        box.name = babies[i].firstName;
+        const Sim& sim = *naming.sims[i];
+        const auto n = static_cast<std::uint32_t>(i);
+        box.window = screen.find(panel, kFirstBox + n);
+        // A rename leaves the icons alone, so a spectral cat's window shows both, as in the game.
+        if (!naming.panel.renames) {
+            screen.setVisible(screen.find(panel, kFirstGirlIcon + n), sim.female);
+            screen.setVisible(screen.find(panel, kFirstBoyIcon + n), !sim.female);
+        }
+        box.name = naming.panel.keepsText ? screen.text(box.window) : sim.firstName;
         box.anchor = 0;
         box.caret = box.name.size();
         screen.setText(box.window, box.name);
@@ -82,19 +98,33 @@ void BabyNameDialog::close(ts2::ui::Screen& screen) {
     screen.remove(root_);
     screen.setModal(modalBefore_);
     root_ = -1;
+    ok_ = -1;
     modalBefore_ = -1;
     boxes_.clear();
     dragging_ = false;
 }
 
-bool BabyNameDialog::clickedOk(const ts2::ui::Screen& screen, int window) const {
-    return root_ >= 0 && window >= 0 && screen.id(window) == kOk && screen.visible(window);
+std::optional<bool> BabyNameDialog::clicked(const ts2::ui::Screen& screen, int window) const {
+    if (root_ < 0 || window < 0 || !screen.visible(window)) {
+        return std::nullopt;
+    }
+    const std::uint32_t id = screen.id(window);
+    return id == kOk || id == kCancel ? std::optional(id == kOk) : std::nullopt;
+}
+
+bool BabyNameDialog::takesNames() const {
+    return std::ranges::all_of(boxes_, [](const Box& box) { return box.window < 0 || ts2::sim::takesName(box.name); });
 }
 
 std::vector<std::string> BabyNameDialog::names() const {
+    // Sims past the panel's boxes keep their names.
+    std::size_t count = boxes_.size();
+    while (count > 0 && boxes_[count - 1].window < 0) {
+        --count;
+    }
     std::vector<std::string> out;
-    for (const Box& box : boxes_) {
-        out.push_back(box.name);
+    for (std::size_t i = 0; i < count; ++i) {
+        out.push_back(boxes_[i].name);
     }
     return out;
 }
@@ -129,8 +159,9 @@ void BabyNameDialog::text(ts2::ui::Screen& screen, const std::string& typed) {
     Box& box = boxes_[focus_];
     const std::size_t begin = std::min(box.anchor, box.caret);
     const std::size_t end = box.caret == box.anchor && box.overwrite ? next(box.name, box.caret) : std::max(box.anchor, box.caret);
+    const std::string nameBefore = box.name;
     box.replace(begin, end, edit_text::typedPart(typed, edit_text::roomFor(box.name, begin, end, kMaxCharacters)));
-    show(screen, focus_);
+    showEdited(screen, focus_, nameBefore);
 }
 
 void BabyNameDialog::key(ts2::ui::Screen& screen, ts2::platform::Key key, bool ctrl) {
@@ -140,6 +171,7 @@ void BabyNameDialog::key(ts2::ui::Screen& screen, ts2::platform::Key key, bool c
     }
     Box& box = boxes_[focus_];
     const std::pair before(box.anchor, box.caret);
+    const std::string nameBefore = box.name;
     switch (key) {
     case Key::Backspace:
         if (!eraseSelection() && box.caret > 0) {
@@ -169,7 +201,14 @@ void BabyNameDialog::key(ts2::ui::Screen& screen, ts2::platform::Key key, bool c
     if (moves && before != std::pair(box.anchor, box.caret)) {
         screen.showCaret(box.window);
     }
-    show(screen, focus_);
+    showEdited(screen, focus_, nameBefore);
+}
+
+void BabyNameDialog::showEdited(ts2::ui::Screen& screen, std::size_t box, const std::string& before) {
+    if (boxes_[box].name != before) {
+        screen.setEnabled(ok_, takesNames());
+    }
+    show(screen, box);
 }
 
 bool BabyNameDialog::eraseSelection() {

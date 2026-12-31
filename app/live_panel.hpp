@@ -87,8 +87,8 @@ public:
     }
     // Shows the selected Sim's skills and career from its person data.
     void setJob(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code,
-                const JobPanel::Friends& friends, const CollegePage::Sim& college) {
-        job_.show(personData, globals, code, friends, college);
+                const JobPanel::Friends& friends, const std::optional<std::string>& business, const CollegePage::Sim& college) {
+        job_.show(personData, globals, code, friends, business, college);
     }
     void setBadges(std::span<const std::int16_t> personData, const std::vector<ts2::sim::TalentBadge>& badges, const BadgeList::Picture& picture) {
         job_.showBadges(personData, badges, picture);

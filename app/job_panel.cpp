@@ -162,7 +162,7 @@ void JobPanel::setExpanded(bool expanded) {
 }
 
 void JobPanel::show(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code,
-                    const Friends& friends, const CollegePage::Sim& college) {
+                    const Friends& friends, const std::optional<std::string>& business, const CollegePage::Sim& college) {
     if (screen_ == nullptr) {
         return;
     }
@@ -215,7 +215,7 @@ void JobPanel::show(std::span<const std::int16_t> personData, std::span<const st
             showIcon(s.find(p, kTeenParts[4]), career, kButtonPicture, false);
         }
         if (atJob) {
-            showJob(s.find(p, kTeenParts[2]), personData, globals, career);
+            showJob(s.find(p, kTeenParts[2]), personData, globals, career, business);
             markerCareer = &career;
             performance = Performance{at(personData, kJobPerformance), -100, 100};
         } else {
@@ -223,7 +223,7 @@ void JobPanel::show(std::span<const std::int16_t> personData, std::span<const st
             performance = Performance{at(personData, kGradePoints), 0, 13};
         }
     } else if (page == kAdultPage) {
-        showJob(s.find(content_, kAdultPage), personData, globals, career);
+        showJob(s.find(content_, kAdultPage), personData, globals, career, business);
         markerCareer = &career;
         performance = Performance{at(personData, kJobPerformance), -100, 100};
     } else if (page == kElderPage) {
@@ -240,7 +240,7 @@ void JobPanel::show(std::span<const std::int16_t> personData, std::span<const st
             showIcon(s.find(p, kElderParts[4]), career, kButtonPicture, false);
         }
         if (atJob) {
-            showJob(s.find(p, kElderParts[2]), personData, globals, career);
+            showJob(s.find(p, kElderParts[2]), personData, globals, career, business);
             markerCareer = &career;
             performance = Performance{at(personData, kJobPerformance), -100, 100};
         } else {

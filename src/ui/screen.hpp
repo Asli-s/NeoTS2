@@ -158,6 +158,7 @@ public:
     void fitHeightToText(int window);
     // Makes the window as wide and high as its text plus its gutters.
     void fitToText(int window);
+    void fitToCaption(int window);
     // How wide and high a text is in a font (by name or GUID), in pixels.
     std::array<int, 2> textSize(const std::string& font, const std::string& text);
     // A text broken into lines no wider than `width` in a font, as wrapped windows break theirs.

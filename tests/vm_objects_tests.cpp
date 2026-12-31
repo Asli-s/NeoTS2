@@ -22,6 +22,7 @@
 #include "sim/lua_runtime.hpp"
 #include "sim/lifetime_benefits.hpp"
 #include "sim/made_person.hpp"
+#include "sim/naming_rules.hpp"
 #include "sim/object_model.hpp"
 #include "sim/object_reset.hpp"
 #include "sim/object_surroundings.hpp"
@@ -1252,6 +1253,8 @@ void neighborsHaveTheirHomeLotsName() {
     CHECK(w.world.homeLotName(1) == "165 Sim Lane" && w.world.homeLotName(2).empty());
     CHECK(w.world.homeLotName(3) == "Gothier Towers" && w.world.homeLotName(4) == "Flat 2");
     CHECK(w.world.homeLotName(5).empty() && w.world.homeLotName(6).empty());
+    CHECK(w.world.shownLotName(31) == "Gothier Towers" && w.world.shownLotName(32) == "Flat 2");
+    CHECK(w.world.shownLotName(12) == "165 Sim Lane" && !w.world.shownLotName(0) && !w.world.shownLotName(99));
 }
 
 void addToAnUnknownFamilyMakesANewOne() {
@@ -5991,6 +5994,7 @@ void setBabyNameWaitsForTheNames() {
     w.world.answerNames(true, {"  Ada\t", "Bo"});
     CHECK(vm.resume(*w.controller).outcome == Outcome::True);
     CHECK(w.world.neighborFirstName(9) == "Ada" && w.world.neighborFirstName(10) == "Bo");
+    CHECK(w.world.renamedFirstNames().contains(9) && w.world.renamedFirstNames().contains(10));
     CHECK(w.world.namesAsked().empty());
     CHECK(start(10, 0) == Outcome::Sleeping);
     w.world.answerNames(false, {"Cy"});
@@ -6015,6 +6019,53 @@ void setBabyNameWaitsForTheNames() {
     w.world.remove(*w.world.find(3));
     CHECK(w.world.namesAsked().empty());
     CHECK(start(0, 0) == Outcome::True);  // none to name
+}
+
+void namingPanelsFollowTheFirstSim() {
+    using ts2::sim::NamedSim;
+    using ts2::sim::namingPanel;
+    namespace panel = ts2::sim::naming_panel;
+    constexpr std::int16_t kBaby = 1, kAdult = 19, kDog = 1, kSmallDog = 2, kCat = 3, kPlayed = 5, kUnplayed = 0x7D00;
+    const auto sim = [](std::int16_t lifeStage, std::int16_t species) {
+        NamedSim s;
+        s.lifeStage = lifeStage;
+        s.species = species;
+        s.family = kPlayed;
+        s.onLot = true;
+        return s;
+    };
+    const NamedSim baby = sim(kBaby, 0), adult = sim(kAdult, 0);
+    CHECK(namingPanel(baby, {}).id == panel::kBaby && !namingPanel(baby, {}).renames);
+    CHECK(namingPanel(baby, {true, false, false}).id == panel::kTwins);
+    CHECK(namingPanel(baby, {false, true, true}).id == panel::kBaby);
+    CHECK(namingPanel(adult, {}).id == panel::kRenamedPerson && namingPanel(adult, {}).renames);
+    CHECK(!namingPanel(adult, {true, false, false}).renames);
+
+    CHECK(namingPanel(sim(kBaby, kDog), {}).id == panel::kPuppy);
+    CHECK(namingPanel(sim(kBaby, kSmallDog), {true, false, false}).id == panel::kPuppy + 1);
+    CHECK(namingPanel(sim(kBaby, kCat), {true, true, false}).id == panel::kKitten + 2);
+    CHECK(namingPanel(sim(kBaby, kCat), {false, false, true}).id == panel::kKitten + 3);
+    CHECK(namingPanel(sim(kAdult, kDog), {}).id == panel::kRenamedPet);
+
+    NamedSim servo = adult;
+    servo.servo = true;
+    CHECK(namingPanel(servo, {}).id == panel::kServo && namingPanel(servo, {true, false, false}).id == panel::kServo);
+
+    NamedSim cat = sim(kAdult, kCat);
+    cat.spectralCat = true;
+    CHECK(namingPanel(cat, {}).id == panel::kRenamedPet);
+    cat.family = kUnplayed;
+    CHECK(namingPanel(cat, {}).id == panel::kSpectralCat && namingPanel(cat, {}).keepsText);
+    cat.family = kPlayed;
+    cat.onLot = false;
+    CHECK(namingPanel(cat, {}).id == panel::kSpectralCat && !namingPanel(cat, {}).keepsText);
+}
+
+void namesNeedLettersAndNoFileMarks() {
+    using ts2::sim::takesName;
+    CHECK(takesName("Ada") && takesName(" Mary Sue ") && takesName("\"Bo\""));
+    CHECK(!takesName("") && !takesName(" \t "));
+    CHECK(!takesName("A/B") && !takesName("A\\B") && !takesName("Who?") && !takesName("A;B"));
 }
 
 // "Phone Invite" (the Personal Phonebook) asks for a pick among the stack object's array 0 once
@@ -10151,6 +10202,8 @@ std::vector<Test> vmObjectTests() {
         {"RayTrace asks the scene and writes temp 0", rayTraceAsksTheSceneAndWritesTemp0},
         {"dialogs answer as the game does headless", dialogsAnswerAsTheGameDoesHeadless},
         {"set baby name waits for the names", setBabyNameWaitsForTheNames},
+        {"naming panels follow the first Sim", namingPanelsFollowTheFirstSim},
+        {"names need letters and no file marks", namesNeedLettersAndNoFileMarks},
         {"phone invite waits for the pick", phoneInviteWaitsForThePick},
         {"destination box waits for the pick", destinationWaitsForThePick},
         {"destination box waits for the pick", graveDestinationWaitsForThePick},

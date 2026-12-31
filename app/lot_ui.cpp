@@ -4767,7 +4767,9 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
     if (college && person(kHoursLeft) <= 5) {
         student.finalText = college->tip;
     }
-    panel_.setJob(life.personData(sim), life.simulation().globals(), life.simulation().code(), shownJobFriends(life, sim), student);
+    constexpr std::size_t kEmployersLot = 0xC3;
+    panel_.setJob(life.personData(sim), life.simulation().globals(), life.simulation().code(), shownJobFriends(life, sim),
+                  life.simulation().world().shownLotName(person(kEmployersLot)), student);
     if (panel_.sub() == LivePanel::Sub::Job) {
         panel_.setBadges(life.personData(sim), talentBadges(life, life.neighborId(sim)),
                          [&](const ts2::sim::TalentBadge& badge) { return badgePicture(life, badge); });

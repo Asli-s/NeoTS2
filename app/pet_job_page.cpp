@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <format>
+#include <optional>
 
 namespace app {
 
@@ -70,7 +71,7 @@ void PetJobPage::show(std::span<const std::int16_t> personData, std::span<const 
     show(kCommandsPart, !young);
     if (hasJob) {
         const PetJob job{s.data().text(kCreateText, species == kCat ? kCatWord : kDog), joined(commands.needed)};
-        showJob(s.find(content_, kCareer), personData, globals, career, &job);
+        showJob(s.find(content_, kCareer), personData, globals, career, std::nullopt, &job);
         showPerformance(at(personData, kPerformanceValue), -100, 100);
         s.setTip(s.find(s.find(content_, kPerformance), kPerformanceTip), liveText(kPetTexts, kPerformanceLine));
     } else if (pension) {

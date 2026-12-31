@@ -38,9 +38,9 @@ protected:
     };
 
     void attachView(ts2::ui::Screen& screen, int content);
-    // The job on `page`, a window of the panel.
+    // `business` is the name of the lot whose Sim-owned business employs the Sim (person data 0xC3).
     void showJob(int page, std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, const ObjectData& career,
-                 const PetJob* pet = nullptr);
+                 const std::optional<std::string>& business, const PetJob* pet = nullptr);
     // The hours (in window `id`, its tip Live text 0x89 #`tip`) and days of a job level or a school
     // age, entry `entry` of the object's tables.
     void showTimes(int page, std::uint32_t id, std::size_t tip, const ObjectData& object, std::size_t entry, std::span<const std::int16_t> globals);
@@ -59,6 +59,7 @@ protected:
     int content_ = -1;
 
 private:
+    void showVacation(int page, std::span<const std::int16_t> personData, const std::optional<std::string>& business);
     void showDays(int page, int mask, std::span<const std::int16_t> globals);
 
     int performanceColumn_ = -1;

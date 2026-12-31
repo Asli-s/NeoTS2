@@ -1271,8 +1271,7 @@ void World::answerNames(bool ok, const std::vector<std::string>& names) {
             const std::string& name = names[i];
             const std::size_t first = name.find_first_not_of(" \t");
             const std::size_t last = name.find_last_not_of(" \t");
-            firstNames_[asked[i]] = first == std::string::npos ? std::string{} : name.substr(first, last - first + 1);
-            ++namesVersion_;
+            renameFirstName(asked[i], first == std::string::npos ? std::string{} : name.substr(first, last - first + 1));
         }
     }
     shown->state = ok ? NameRequest::State::Ok : NameRequest::State::Cancelled;

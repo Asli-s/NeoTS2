@@ -18,6 +18,8 @@
 #include "formats/lot_description.hpp"
 #include "platform/platform.hpp"
 #include "sim/lifetime_benefits.hpp"
+#include "sim/naming_rules.hpp"
+#include "sim/sim_kinds.hpp"
 
 #include <algorithm>
 #include <array>
@@ -29,6 +31,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -139,10 +142,51 @@ void Game::returnToMainNeighborhood() {
     askToLeave(openHood_);
 }
 
-// Asks for a newborn's name, paused. Only babies' panels show so far, others keep their names.
+namespace {
+
+ts2::sim::NamedSim namedSim(LotLife& life, std::int16_t neighbor) {
+    constexpr std::size_t kLifeStage = 0x3A, kFamily = 0x3D, kNpcType = 0x9B, kSpecies = 0xBA;
+    auto& world = life.simulation().world();
+    const std::span<const std::int16_t> globals = life.simulation().globals();
+    ts2::sim::NamedSim sim;
+    sim.lifeStage = world.neighborPersonValue(neighbor, kLifeStage);
+    sim.species = world.neighborPersonValue(neighbor, kSpecies);
+    if (const auto* person = world.find(world.neighborData(neighbor, 0).value_or(0))) {
+        sim.onLot = true;
+        sim.family = person->personData[kFamily];
+        sim.spectralCat = ts2::sim::isSpectralCat(person->personData, globals);
+    } else {
+        sim.spectralCat = ts2::sim::isSpectralCat(sim.species, world.neighborPersonValue(neighbor, kNpcType), globals);
+    }
+    if (const auto* saved = world.neighbor(neighbor)) {
+        const auto* type = life.simulation().code().objectType(saved->guid);
+        sim.servo = type != nullptr && ts2::sim::isServo(*type, globals);
+    }
+    return sim;
+}
+
+BabyNameDialog::Naming namingOf(LotLife& life, const std::vector<std::int16_t>& asked) {
+    constexpr std::size_t kGender = 0x41;
+    BabyNameDialog::Naming naming;
+    const auto idAt = [&](std::size_t i) { return i < asked.size() ? asked[i] : std::int16_t{0}; };
+    for (std::size_t i = 0; i < naming.sims.size(); ++i) {
+        const std::int16_t id = idAt(i);
+        if (id == 0) {
+            continue;
+        }
+        const auto name = life.neighborName(id);
+        naming.sims[i] = BabyNameDialog::Sim{life.simulation().world().neighborPersonValue(id, kGender) == 1, name ? name->first : std::string{}};
+        if (i == 0 && name) {
+            naming.surname = name->last;
+        }
+    }
+    naming.panel = ts2::sim::namingPanel(namedSim(life, idAt(0)), {idAt(1) != 0, idAt(2) != 0, idAt(3) != 0});
+    return naming;
+}
+
+} // namespace
+
 void Game::updateBabyNames() {
-    constexpr std::size_t kAge = 0x3A, kGender = 0x41, kSpecies = 0xBA;
-    constexpr std::int16_t kBaby = 1;
     auto& world = lotLife_->simulation().world();
     const std::vector<std::int16_t>& asked = world.namesAsked();
     if (asked.empty()) {
@@ -152,26 +196,12 @@ void Game::updateBabyNames() {
     if (babyNames_.isOpen()) {
         return;
     }
-    // The first Sim picks the panel: rename, pet, robot, baby, or twins with a second Sim. Only the
-    // panel's boxes are named.
-    const std::int16_t first = asked[0], second = asked.size() > 1 ? asked[1] : std::int16_t{0};
-    const bool onlyFirst = std::all_of(asked.begin() + 1, asked.end(), [](std::int16_t id) { return id == 0; });
-    const bool rename = first != 0 && onlyFirst && world.neighborPersonValue(first, kAge) > kBaby;
-    const bool pet = first != 0 && world.neighborPersonValue(first, kSpecies) != 0;
-    std::vector<app::BabyNameDialog::Baby> babies;
-    for (const std::int16_t id : {first, second}) {
-        if (id != 0) {
-            const auto name = lotLife_->neighborName(id);
-            babies.push_back({world.neighborPersonValue(id, kGender) == 1, name ? name->first : std::string{}});
-        }
-    }
-    // Robots get the baby panels for now.
-    if (first != 0 && !rename && !pet && babyNames_.open(screen_, uiWidth_, uiHeight_, babies)) {
+    if (asked[0] != 0 && babyNames_.open(screen_, uiWidth_, uiHeight_, namingOf(*lotLife_, asked))) {
         endCameraDrag();
         pausedBeforeBabyNames_ = lotLife_->paused();
         lotLife_->setPaused(true);
     } else {
-        ts2::diag::warnOnce("baby names: only the baby and twins panels are shown so far, other names are kept");
+        ts2::diag::warnOnce("names: the naming window can't be shown for some Sims, so they keep their names");
         world.answerNames(true, {});
     }
 }
@@ -238,9 +268,9 @@ void Game::resetObjectInError() {
     answerObjectError(kErrorReset);
 }
 
-void Game::answerBabyNames() {
+void Game::answerBabyNames(bool ok) {
     if (lotLife_) {
-        lotLife_->simulation().world().answerNames(true, babyNames_.names());
+        lotLife_->simulation().world().answerNames(ok, babyNames_.names());
         if (pausedBeforeBabyNames_) {
             lotLife_->setPaused(*pausedBeforeBabyNames_);
         }

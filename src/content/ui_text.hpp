@@ -27,6 +27,9 @@ std::string timeText(int hour, int minute = -1, std::uint8_t language = str::tex
 // An hour of the day on the whole hour, wrapping both ways: "12 am", "9 am", "12 pm", "1 pm".
 std::string hourText(int hour, std::uint8_t language = str::textLanguage());
 
+// True for both Englishes and Thai. Other languages start on Monday.
+bool weekStartsOnSunday(std::uint8_t language = str::textLanguage());
+
 // A Sim's first name and surname as the language writes them: "Bella Goth" in most, the surname
 // first in Japanese, Korean and both Chinese, with a middle dot between them in Simplified Chinese
 // and nothing in Traditional Chinese. Whichever name is there when the other is empty.

@@ -9,7 +9,9 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace app {
@@ -28,14 +30,12 @@ public:
     // Shows the expanded background (wants open) or the minimized one.
     void setExpanded(bool expanded);
 
-    // Shows a Sim from its person data, the Sim globals (the day of the week) and the game's objects
-    // (career and school tables and strings).
     // The family friends a job's promotion counts: those the Sim has and those the next level needs.
     struct Friends {
         int have = 0, need = 0;
     };
     void show(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code,
-              const Friends& friends, const CollegePage::Sim& college);
+              const Friends& friends, const std::optional<std::string>& business, const CollegePage::Sim& college);
 
     // Shows a Sim's badges on the talent badges page, with their pictures from `picture`.
     void showBadges(std::span<const std::int16_t> personData, const std::vector<ts2::sim::TalentBadge>& badges,

@@ -1602,17 +1602,21 @@ public:
         const auto it = hood_ ? hood_->lotNames.find(lot) : decltype(hood_->lotNames.end()){};
         return hood_ && it != hood_->lotNames.end() ? it->second : std::string();
     }
-    // The building's for an apartment.
-    std::string homeLotName(std::int16_t neighborId) const {
+    // The building's name for an apartment.
+    std::optional<std::string> shownLotName(std::int32_t lot) const {
         constexpr std::uint8_t kApartment = 9;
+        const std::int32_t building = placedLotType(lot) == kApartment ? placedLotBuilding(lot) : 0;
+        const std::int32_t named = placedLotType(building) ? building : lot;
+        return hood_ && hood_->lotNames.contains(named) ? std::optional(lotName(named)) : std::nullopt;
+    }
+    std::string homeLotName(std::int16_t neighborId) const {
         const SavedNeighbor* sim = neighbor(neighborId);
         const auto family = sim != nullptr ? familyWithMember(sim->guid) : std::nullopt;
         const auto lots = family ? familyLotIds(*family) : std::nullopt;
         if (!lots || lots->home == 0) {
             return {};
         }
-        const std::int32_t building = placedLotType(lots->home) == kApartment ? placedLotBuilding(lots->home) : 0;
-        return lotName(placedLotType(building) ? building : lots->home);
+        return shownLotName(lots->home).value_or(std::string());
     }
     bool studentHousehold(std::uint32_t family) const { return hood_ && hood_->studentFamilies.contains(family); }
     // Picks the household of a lot that isn't its home, once as the lot opens: the trip's household on

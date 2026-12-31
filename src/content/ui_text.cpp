@@ -85,6 +85,8 @@ std::string timeText(int hour, int minute, std::uint8_t language) {
 
 std::string hourText(int hour, std::uint8_t language) { return timeText(hour, -1, language); }
 
+bool weekStartsOnSunday(std::uint8_t language) { return among(language, {1, 2, 19}); }
+
 std::string fullName(const std::string& first, const std::string& last, std::uint8_t language) {
     if (first.empty() || last.empty()) {
         return last.empty() ? first : last;

@@ -2667,6 +2667,9 @@ void livePanelTextsAsTheGame() {
     CHECK(timeText(9, 5, kItalian) == "09:05" && hourText(9, kItalian) == "09:00" && timeText(9, 5, kUk) == "09:05");
     CHECK(timeText(9, 5, kFinnish) == "9.05" && hourText(21, kHungarian) == "21.00" && timeText(9, 5, kDanish) == "09.05");
     CHECK(timeText(18, 29, 0xFF) == "18:29");
+    constexpr std::uint8_t kThai = 19;
+    CHECK(weekStartsOnSunday(1) && weekStartsOnSunday(kUk) && weekStartsOnSunday(kThai));
+    CHECK(!weekStartsOnSunday(kFrench) && !weekStartsOnSunday(kItalian) && !weekStartsOnSunday(0));
     CHECK(moneyText(1234, kItalian) == "\xC2\xA7\xC2\xA0" "1.234" && moneyText(-1234, kItalian) == "-\xC2\xA7\xC2\xA0" "1.234");
     CHECK(moneyText(1234567, kFrench) == "1\xC2\xA0" "234\xC2\xA0" "567\xC2\xA0\xC2\xA7");
     CHECK(moneyText(-1234, kDanish) == "\xC2\xA7\xC2\xA0-1.234" && moneyText(-1234, kNorwegian) == "-1\xC2\xA0" "234\xC2\xA7");

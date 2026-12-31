@@ -16,14 +16,13 @@ constexpr std::uint32_t kJobTitle = 0x77E74B47, kSalary = 0x47E74B6D, kJobHours 
 // A job's picture and the button over it, whose tip names the career.
 constexpr std::uint32_t kJobIcon = 0x4C2D86DF, kJobIconButton = 0xCCC728CD;
 constexpr std::uint32_t kMaxPictureSide = 256;
-// The week: the days (Sunday first), the marker under today, and their holder.
 constexpr std::uint32_t kDays = 0x47E74B6E, kFirstDay = 0x0C1FC411, kToday = 0x0C1FC421;
 constexpr std::uint32_t kPension = 0x2D0A50A6;
 // The performance bar's fill and gradient (a column a value).
 constexpr std::uint32_t kPerformanceFill = 3, kPerformancePicture = 0xAB201875, kPerformanceGradient = 0xAB201876;
 
 constexpr std::size_t kJobLevel = 0x39, kGender = 0x41, kSpecies = 0xBA, kCareerLow = 0x59, kCareerHigh = 0x5A;
-constexpr std::size_t kVacationDays = 0x45, kPensionAmount = 0x7B, kOwnBusiness = 0xC3, kHourlyPay = 0xC4;
+constexpr std::size_t kVacationDays = 0x45, kPensionAmount = 0x7B, kBusinessLot = 0xC3, kHourlyPay = 0xC4;
 constexpr std::int16_t kCat = 3;
 // The Sim global the day marker follows (0 Monday).
 constexpr std::size_t kWeekdayGlobal = 0x22;
@@ -31,8 +30,8 @@ constexpr std::size_t kWeekdayGlobal = 0x22;
 // Career tables: pay (cats have their own), start hour, hours, work days (bit 0 Monday), the number of levels.
 constexpr std::uint16_t kPay = 0x1000, kCatPay = 0x1005, kStart = 0x1001, kHours = 0x1002, kWorkDays = 0x101A, kLevels = 0x1019;
 constexpr std::uint16_t kTitles = 0x93;
-// Live text tables (1-based entries): job texts, vacation and pets' dialogs.
-constexpr std::uint16_t kJobTexts = 0x89, kVacationText = 0x88, kPetTexts = 0xE6;
+// Live text tables, entries from 1. kDayTexts has the days' letters, then their names, both from Sunday on.
+constexpr std::uint16_t kJobTexts = 0x89, kVacationText = 0x88, kPetTexts = 0xE6, kDayTexts = 0x8A;
 constexpr std::size_t kHoursText = 0x0C, kHoursTip = 0x0E;
 // The job title's tip (the title and its description, shown in a popup), and a pet's, which also has
 // the commands its promotion needs.
@@ -82,7 +81,7 @@ void CareerView::attachView(ts2::ui::Screen& screen, int content) {
 }
 
 void CareerView::showJob(int page, std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, const ObjectData& career,
-                         const PetJob* pet) {
+                         const std::optional<std::string>& business, const PetJob* pet) {
     const auto level = static_cast<std::size_t>(std::max<int>(at(personData, kJobLevel), 0));
     showIcon(screen_->find(page, kJobIcon), career, kPagePicture);
     const std::size_t titleLine = career.titleLine(personData);
@@ -98,14 +97,27 @@ void CareerView::showJob(int page, std::span<const std::int16_t> personData, std
                                                             {title, description, ts2::content::formatted(liveText(kPetTexts, kCommandsNeeded), {pet->commands})})
                                   : ts2::content::formatted(liveText(kJobTexts, kTitleTip), {title, description}));
     screen_->setTip(screen_->find(page, kJobIconButton), career.name());
-    const bool ownBusiness = at(personData, kOwnBusiness) != 0;
+    const bool atBusiness = at(personData, kBusinessLot) != 0;
     const std::uint16_t payTable = at(personData, kSpecies) == kCat ? kCatPay : kPay;
-    setText(page, kSalary, ts2::content::moneyText(ownBusiness ? career.value(kHours, level) * at(personData, kHourlyPay) : career.value(payTable, level)));
-    // Vacation days are kept in hundredths. Its text for one's own business is not known yet.
-    const int vacation = std::max(0, at(personData, kVacationDays) / 100);
-    screen_->setVisible(screen_->find(page, kVacation), !ownBusiness);
-    setText(page, kVacation, ts2::content::formatted(liveText(kVacationText, 0x0C), {std::to_string(vacation)}));
+    setText(page, kSalary, ts2::content::moneyText(atBusiness ? career.value(kHours, level) * at(personData, kHourlyPay) : career.value(payTable, level)));
+    showVacation(page, personData, business);
     showTimes(page, kJobHours, kHoursTip, career, level, globals);
+}
+
+// A Sim employed at another Sim's business sees that lot's name in place of its vacation days.
+void CareerView::showVacation(int page, std::span<const std::int16_t> personData, const std::optional<std::string>& business) {
+    const int window = screen_->find(page, kVacation);
+    if (at(personData, kBusinessLot) != 0) {
+        setText(page, kVacation, business.value_or(""));
+        if (business) {
+            screen_->setTakesMouse(window, false);
+        }
+        return;
+    }
+    // Vacation days are kept in hundredths.
+    const int days = std::max(0, at(personData, kVacationDays) / 100);
+    screen_->setTakesMouse(window, true);
+    setText(page, kVacation, ts2::content::formatted(liveText(kVacationText, 0x0C), {std::to_string(days)}));
 }
 
 void CareerView::showTimes(int page, std::uint32_t id, std::size_t tip, const ObjectData& object, std::size_t entry, std::span<const std::int16_t> globals) {
@@ -123,23 +135,33 @@ void CareerView::showPension(int page, std::span<const std::int16_t> personData)
 }
 
 void CareerView::showDays(int page, int mask, std::span<const std::int16_t> globals) {
-    // US English weeks start on Sunday: button i is day d (1 Monday .. 7 Sunday), lit when bit d - 1
-    // of the mask is set. The marker sits under today.
+    // Bit 0 of the mask is Monday.
+    const bool sundayFirst = ts2::content::weekStartsOnSunday();
     const int days = screen_->find(page, kDays);
     const int today = kWeekdayGlobal < globals.size() ? globals[kWeekdayGlobal] : -1;
     const int marker = screen_->find(days, kToday);
     screen_->setVisible(marker, false);
+    int x = 0;
     for (int i = 0; i < 7; ++i) {
-        const int day = i == 0 ? 7 : i;
+        const int day = !sundayFirst ? i + 1 : i == 0 ? 7 : i;
         const int button = screen_->find(days, kFirstDay + static_cast<std::uint32_t>(i));
         if (button < 0) {
             continue;
         }
+        const auto line = static_cast<std::size_t>(day % 7 + 1);
+        screen_->setText(button, liveText(kDayTexts, line));
+        screen_->setTip(button, liveText(kDayTexts, line + 7));
+        screen_->fitToCaption(button);
+        screen_->move(button, x, 0);
         screen_->setEnabled(button, (mask & (1 << (day - 1))) != 0);
         if (day - 1 == today && marker >= 0) {
-            screen_->move(marker, screen_->x(button) + (screen_->width(button) - screen_->width(marker)) / 2, screen_->y(marker));
+            screen_->move(marker, x + (screen_->width(button) - screen_->width(marker)) / 2, screen_->y(marker));
             screen_->setVisible(marker, true);
         }
+        x += screen_->width(button);
+    }
+    if (days >= 0) {
+        screen_->resize(days, x, screen_->height(days));
     }
 }
 

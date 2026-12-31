@@ -1422,6 +1422,16 @@ void Screen::fitToText(int window) {
     resize(window, width, textHeight(window) + 2 * w.gutters[1]);
 }
 
+void Screen::fitToCaption(int window) {
+    if (window < 0) {
+        return;
+    }
+    const Window& w = windows_[static_cast<std::size_t>(window)];
+    const int width = w.captionLine && !w.text.empty() ? w.captionWidth : textWidth(window);
+    const int height = w.captionLine ? w.captionLine->height + w.gutters[1] + w.gutters[3] : w.h;
+    resize(window, width + w.gutters[0] + w.gutters[2], height);
+}
+
 int Screen::textWidth(int window) {
     if (window < 0) {
         return 0;

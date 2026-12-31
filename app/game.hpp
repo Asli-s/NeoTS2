@@ -434,13 +434,13 @@ private:
     void playNeighborLot(std::uint32_t lot, bool saves);
     void returnToMainNeighborhood();
     void askToCloseWindow();
-    // Shows the baby naming dialog when the lot's scripts ask for names, and closes it when answered.
+    // Shows the naming dialog when the lot's scripts ask for Sims' names, and closes it when answered.
     void updateBabyNames();
     // Shows the game's "Object Error" dialog for the oldest script error the lot holds for it.
     void updateObjectErrors();
     void answerObjectError(std::uint32_t button);
     void resetObjectInError();
-    void answerBabyNames();
+    void answerBabyNames(bool ok);
     // Shows the Personal Phonebook when a phone's script asks for a Sim, and closes it when answered.
     void updatePhoneBook();
     void answerPhoneBook(std::optional<std::int16_t> picked);

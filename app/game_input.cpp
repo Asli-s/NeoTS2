@@ -713,8 +713,10 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         } else if (e.type == pf::Event::Type::MouseMotion) {
             babyNames_.mouseMoved(screen_, ix, iy);
         }
-        if (const auto clicked = clickAt(ix, iy); clicked && babyNames_.clickedOk(screen_, *clicked)) {
-            answerBabyNames();
+        if (const auto clicked = clickAt(ix, iy)) {
+            if (const auto ok = babyNames_.clicked(screen_, *clicked)) {
+                answerBabyNames(*ok);
+            }
         }
         return true;
     }
@@ -1722,6 +1724,10 @@ bool Game::babyNamesEvent(const pf::Event& e) {
         e.type != pf::Event::Type::MouseDown && e.type != pf::Event::Type::MouseUp && e.type != pf::Event::Type::MouseWheel) {
         if (e.type == pf::Event::Type::Text) {
             babyNames_.text(screen_, e.text);
+        } else if (e.type == pf::Event::Type::KeyDown && e.key == pf::Key::Return) {
+            if (babyNames_.takesNames()) {
+                answerBabyNames(true);
+            }
         } else if (e.type == pf::Event::Type::KeyDown) {
             babyNames_.key(screen_, e.key, e.ctrl);
         } else if (e.type == pf::Event::Type::KeyUp && freeCam_) {

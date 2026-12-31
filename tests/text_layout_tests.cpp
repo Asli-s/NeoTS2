@@ -226,6 +226,20 @@ void buttonCaptionsTakeTheLineSpacing() {
     CHECK(!caption.rows.empty() && caption.rows.back() == 2 + (34 - 4 - m.height) / 2 + 3 + m.ascent - 1);
 }
 
+void buttonsFitTheirCaption() {
+    Rig rig("Button = \"NeoTS2 Test\", \"20\", \"bold\"\n");
+    Screen& s = rig.screen;
+    const int button = s.addWindows({window("IGZWinBtn", "(0,0,100,34)", "Button", "center", "")}, 0, 0);
+    s.setText(button, "H");
+    s.fitToCaption(button);
+    const int narrow = s.width(button);
+    CHECK(narrow == s.textWidth(button) + 4 && s.height(button) == measures(20).height + 4);
+    s.setText(button, "HHH");
+    s.fitToCaption(button);
+    CHECK(s.width(button) > narrow);
+    s.fitToCaption(-1);
+}
+
 // Styles with the same face, size and marks share their font as in the game: the last style that
 // sets a line spacing sets it for all, a style without one changes nothing, and a private style
 // or another size keeps its own.
@@ -704,6 +718,7 @@ std::vector<Test> textLayoutTests() {
         {"added styles need their font", addedStylesNeedTheirFont},
         {"text centres and sinks as the game", textCentresAndSinksAsTheGame},
         {"button captions take the line spacing", buttonCaptionsTakeTheLineSpacing},
+        {"buttons fit their caption", buttonsFitTheirCaption},
         {"font styles share their font", fontStylesShareTheirFont},
         {"text guards hold", textGuardsHold},
         {"removed windows free their slot once", removedWindowsFreeTheirSlotOnce},
