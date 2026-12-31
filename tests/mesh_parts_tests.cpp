@@ -322,6 +322,11 @@ void repeatedTexturesEnd() {
 }
 
 void emptyRowsEnd() {
+#ifdef __SANITIZE_ADDRESS__
+    constexpr std::chrono::seconds kLongest{150};
+#else
+    constexpr std::chrono::seconds kLongest{30};
+#endif
     const Image image = picture({}, 1024, 1024);
     Mesh mesh;
     mesh.primitives.push_back(primitive("wood"));
@@ -334,7 +339,7 @@ void emptyRowsEnd() {
     }
     const auto before = std::chrono::steady_clock::now();
     CHECK(partsOf(mesh, {{"wood", &image}}).parts.size() == 1);
-    CHECK(std::chrono::steady_clock::now() - before < std::chrono::seconds(30));
+    CHECK(std::chrono::steady_clock::now() - before < kLongest);
 }
 
 void picturesShowTheirPart() {
