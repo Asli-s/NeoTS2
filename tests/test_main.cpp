@@ -104,6 +104,7 @@ int main(int argc, char** argv) {
 #endif
     for (auto& t : pathsTests()) tests.push_back(t);
     for (auto& t : gamepadTests()) tests.push_back(t);
+    for (auto& t : wallToolTests()) tests.push_back(t);
     for (auto& t : placementTests()) tests.push_back(t);
     for (auto& t : fuzzRegressionTests()) tests.push_back(t);
     for (auto& t : audioTests()) tests.push_back(t);

@@ -67,14 +67,14 @@ bool onRun(const WallTool::Run& run, const WallTool::Corner& c) {
 
 } // namespace
 
-WallTool::Mode WallTool::modeFor(bool ctrl, bool shift, bool alt, Mode base) {
-    if (ctrl && !alt) {
-        return Mode::Demolish;
+std::optional<WallTool::Mode> WallTool::modeFor(bool ctrl, bool shift, bool alt, Mode base) {
+    if (ctrl) {
+        return alt && !shift ? Mode::DiagonalRoom : Mode::Demolish;
     }
-    if (ctrl && alt) {
-        return shift ? Mode::OctagonRoom : Mode::DiagonalRoom;
+    if (alt) {
+        return std::nullopt;
     }
-    return shift && !alt ? Mode::Room : base;
+    return shift ? Mode::Room : base;
 }
 
 WallTool::Mode WallTool::baseMode(int clone) {

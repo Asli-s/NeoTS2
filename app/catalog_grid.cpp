@@ -244,6 +244,27 @@ void CatalogGrid::fit() {
     showPage();
 }
 
+void CatalogGrid::turnPage(int way) {
+    page_ = std::max(0, page_ + way);
+    showPage();
+}
+
+void CatalogGrid::pageKey(int way) {
+    if (screen_ == nullptr || catalog_ < 0) {
+        return;
+    }
+    for (int w = catalog_; w >= 0; w = screen_->parent(w)) {
+        if (!screen_->visible(w)) {
+            return;
+        }
+    }
+    const std::size_t pageSize = std::max<std::size_t>(1, slots_[shownHalf()].size());
+    if (way < 0 ? page_ > 0 : items_.size() > pageSize * (static_cast<std::size_t>(page_) + 1)) {
+        closeDescription();
+        turnPage(way < 0 ? -1 : 1);
+    }
+}
+
 bool CatalogGrid::clicked(int window) {
     if (screen_ == nullptr || catalog_ < 0) {
         return false;
@@ -292,11 +313,9 @@ bool CatalogGrid::clicked(int window) {
     }
     closeDescription();
     if (id == here + kPrevious) {
-        page_ = std::max(0, page_ - 1);
-        showPage();
+        turnPage(-1);
     } else if (id == here + kNext) {
-        ++page_;
-        showPage();
+        turnPage(1);
     } else if (id == here + kResize) {
         expanded_ = !expanded_;
         if (expanded_) {

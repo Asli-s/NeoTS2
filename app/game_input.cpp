@@ -1094,7 +1094,7 @@ bool Game::buildToolMouse(const pf::Event& e, float x, float y) {
     }
     const auto [ix, iy] = toUi(x, y);
     switch (buyTool_) {
-    case Tool::Wall: return toolMouse(e, x, y, wallMouse_, wallStart_.has_value(), &Game::wallButton);
+    case Tool::Wall: return toolMouse(e, x, y, wallMouse_, wallPressed_, &Game::wallButton);
     case Tool::WallPaint: return toolMouse(e, x, y, paintMouse_, paintHeld_, &Game::paintButton);
     case Tool::Stairs:
         if (e.type == pf::Event::Type::MouseMotion && (!screen_.over(ix, iy) || stairsHeld_)) {
@@ -1982,10 +1982,10 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
         centreOnSim(lotLife_->selected());
     } else if (command == cmd::kCenterOnSim && !e.repeat && tools && lotUi_.liveMode()) {
         centreOnSim(lotLife_->selected());
-    } else if (command == cmd::kCancel && tools && buyHand_.carrying() && lotUi_.handMode()) {
-        buyHand_.raise(*lotLife_, 0);
-        buyHand_.cancel(*lotLife_);
-        cursors_.show(app::Cursors::kArrow);
+    } else if (command == cmd::kCancel && tools && (lotUi_.buyOrBuild() || (buyHand_.carrying() && lotUi_.handMode()))) {
+        cancelTool();
+    } else if (command == cmd::kCatalogPage && tools && lotUi_.buyOrBuild()) {
+        lotUi_.turnCatalogPage(static_cast<int>(binding.param));
     } else if ((command == cmd::kRaiseObject || command == cmd::kLowerObject) && tools && buyHand_.carrying() && lotUi_.handMode()) {
         buyHand_.raise(*lotLife_, command == cmd::kRaiseObject ? 1 : -1);
     } else if (command == cmd::kNextSlot && !e.repeat && tools && buyHand_.carrying() && lotUi_.handMode()) {
@@ -1999,7 +1999,7 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
         inventoryKey_ = true;
     } else if (command == cmd::kDeleteObject && !e.repeat && tools && buyHand_.carrying() && lotUi_.inventoryHand()) {
         deleteInInventoryHand();
-    } else if (!e.repeat && tools && wallKey(command)) {
+    } else if (!e.repeat && tools && wallKey(binding)) {
     } else if (command == cmd::kHandTool && !e.repeat && tools && lotUi_.buyOrBuild()) {
         lotAction(app::LotUi::Action::HandTool);
     } else if (command == cmd::kTakeSnapshot && !e.repeat && tools) {
@@ -2053,6 +2053,7 @@ void Game::handleEvent(const pf::Event& e) {
     if ((e.type == pf::Event::Type::MouseDown || e.type == pf::Event::Type::MouseUp) && e.button != pf::MouseButton::Other) {
         const auto bit = static_cast<std::uint8_t>(1u << static_cast<unsigned>(e.button));
         mouseHeld_ = e.type == pf::Event::Type::MouseDown ? mouseHeld_ | bit : mouseHeld_ & ~bit;
+        toolCancelled_ = toolCancelled_ && e.button != pf::MouseButton::Left;
     }
     if (blockedWhileLoading(e)) {
         return;

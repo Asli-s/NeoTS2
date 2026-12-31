@@ -4346,6 +4346,8 @@ void cheatWindowSetsTheHandsSnap() {
     CHECK(runCheat(properties, nullptr, "setQuarterTilePlacement off extra").ok && properties.quarterTilePlacement());
     CHECK(runCheat(properties, nullptr, "setQuarterTilePlacement off").ok && !properties.quarterTilePlacement());
     CHECK(runCheat(properties, nullptr, "boolProp quarterTilePlacementEnabled on").ok && properties.quarterTilePlacement());
+    CHECK(!properties.eighthTurns());
+    CHECK(runCheat(properties, nullptr, "boolProp allow45DegreeAngleOfRotation true").ok && properties.eighthTurns());
     CHECK(runCheat(properties, nullptr, "modifyNeighborhoodTerrain on").ok && properties.modifyNeighborhoodTerrain);
     CHECK(!runCheat(properties, nullptr, "modifyNeighborhoodTerrain maybe").ok && properties.modifyNeighborhoodTerrain);
     CHECK(runCheat(properties, nullptr, "modifyneighborhoodterrain off").ok && !properties.modifyNeighborhoodTerrain);

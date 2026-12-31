@@ -988,7 +988,7 @@ void Game::updateBuildTools(const std::vector<std::uint8_t>& shown) {
     using Tool = app::LotUi::Tool;
     using Mouse = std::optional<std::array<float, 2>>;
     const auto ray = [&](Tool tool, const Mouse& mouse) -> std::optional<std::array<float, 3>> {
-        if (!mouse || buyTool_ != tool) {
+        if (!mouse || buyTool_ != tool || toolCancelled_) {
             return std::nullopt;
         }
         return screenRay(orbit_.camera(), width_, height_, (*mouse)[0], (*mouse)[1]);
@@ -1298,6 +1298,7 @@ void Game::updateCatalogPicks() {
     const bool wallEntryClicked = lotUi_.takeWallToolClicked();
     if (lotUi_.takeWallPicked() || wallEntryClicked) {
         pickBuyTool(app::LotUi::Tool::Wall);
+        startWallTool();
     } else if (buyTool_ == app::LotUi::Tool::Wall && !lotUi_.wallCategoryOpen()) {
         buyTool_ = app::LotUi::Tool::Hand;
     }

@@ -302,6 +302,12 @@ public:
     bool takeInventoryOfferClicked() { return panel_.rewards().takeAddClicked(); }
     // Buy and Build mode share the hand, the tools, the views and the undo history.
     bool buyOrBuild() const { return mode_ == Mode::Buy || mode_ == Mode::Build; }
+    // `way` is 1 for the next page, -1 for the previous one.
+    void turnCatalogPage(int way) {
+        if (buyOrBuild()) {
+            (mode_ == Mode::Buy ? buyPanel_.grid() : buildPanel_.grid()).pageKey(way);
+        }
+    }
     void setMode(Mode mode);
     // Whether a family lives on the lot. Without one the puck's album is greyed.
     void setFamily(bool family);

@@ -524,6 +524,7 @@ std::vector<Test> textLayoutTests();
 #endif
 std::vector<Test> pathsTests();
 std::vector<Test> gamepadTests();
+std::vector<Test> wallToolTests();
 std::vector<Test> placementTests();
 std::vector<Test> fuzzRegressionTests();
 std::vector<Test> audioTests();

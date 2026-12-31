@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,7 +13,8 @@ namespace app {
 // plan of a drag.
 class WallTool {
 public:
-    // Ctrl demolishes, Shift draws rooms, Ctrl with Alt diagonal rooms, and Ctrl, Shift and Alt octagonal rooms.
+    // Ctrl demolishes, with Shift or with both Shift and Alt too. Shift draws rooms and Ctrl with Alt
+    // diagonal rooms. Octagonal rooms come only from the catalog and Ctrl+E.
     enum class Mode { Wall, Demolish, Room, DiagonalRoom, OctagonRoom };
     // In tiles across, also the size the tool starts with.
     static constexpr int kSmallestOctagon = 3;
@@ -41,8 +43,9 @@ public:
         Shape shape = Shape::Line;
     };
 
-    // With no keys held, and for Alt alone or Shift with Alt (not known yet), the mode is `base`.
-    static Mode modeFor(bool ctrl, bool shift, bool alt, Mode base);
+    // Empty for Alt alone and Shift with Alt, which leave the tool resting.
+    static std::optional<Mode> modeFor(bool ctrl, bool shift, bool alt, Mode base);
+    static Mode toggledBase(Mode base, Mode room) { return base == room ? Mode::Wall : room; }
     // By the catalog entry's clone: 0 Wall Tool, 1 Room Tool, 2 Diagonal Room Tool, 3 Octagonal Room Tool.
     static Mode baseMode(int clone);
     static Corner snap(float x, float y, int storey);

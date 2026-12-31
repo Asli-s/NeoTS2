@@ -245,9 +245,7 @@ void Game::sellHeld() {
 }
 
 void Game::undoHand(bool redo) {
-    // A garden plot drag hides plots the last step may have bought. A brush stroke is a step only once
-    // the button is let go.
-    if (!lotLife_ || plotStart_ || groundPaint_.held || sculptHeld_) {
+    if (!lotLife_ || groundPaint_.held || sculptHeld_) {
         return;
     }
     if (lotUi_.cartTab()) {
@@ -257,12 +255,8 @@ void Game::undoHand(bool redo) {
         }
         return;
     }
-    const bool takingOut = buyHand_.takingOut();
-    const bool done = redo ? buyHand_.redo(*lotLife_) : buyHand_.undo(*lotLife_);
-    if (takingOut && !buyHand_.carrying()) {
-        cursors_.show(app::Cursors::kArrow);
-    }
-    if (done) {
+    cancelTool();
+    if (redo ? buyHand_.redo(*lotLife_) : buyHand_.undo(*lotLife_)) {
         recutPending_ = true;
         if (audio_) {
             (void)audio_->playUi(redo ? "ui_redo" : "ui_undo");

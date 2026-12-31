@@ -46,6 +46,8 @@ public:
     const std::vector<std::uint32_t>& items() const { return items_; }
     // Handles a click on the catalog's windows (cells, page and expand buttons). Returns whether it was one.
     bool clicked(int window);
+    // `way` is 1 for the next page, -1 for the previous one.
+    void pageKey(int way);
     // Sizes the catalog's half to as many columns as its items need over its rows, at least three when
     // collapsed and at most as many as fit before the screen's right edge. Called after setItems.
     void fit();
@@ -126,6 +128,7 @@ public:
 private:
     void showCollectionButtons();
     void showPage();
+    void turnPage(int way);
     bool mouseOver(int window) const;
     // Turns to the page the scroll bar shows.
     void followBar();

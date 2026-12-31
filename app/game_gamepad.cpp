@@ -23,10 +23,10 @@ constexpr float kLongestFrame = 0.1f;
 
 } // namespace
 
-// Whether an object or a lot is held, so the turn keys turn it instead of the camera.
+// Whether an object, a lot or the wall tool's octagonal room takes the turn keys instead of the camera.
 bool Game::turnsHeld() const {
     if (inLot_) {
-        return lotLife_ && buyHand_.carrying() && lotUi_.handMode();
+        return (lotLife_ && buyHand_.carrying() && lotUi_.handMode()) || (wallToolOn() && wallTurnKeys_);
     }
     return inNeighborhood_ && (moveLot_.lot != 0 || placeLot_.carrying());
 }

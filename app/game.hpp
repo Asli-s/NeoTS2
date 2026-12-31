@@ -1270,7 +1270,7 @@ private:
     std::int16_t currentHoodId_ = -1;
     std::int16_t lastHoodId_ = -1;
     // What a key gives by the game's key tables for where the player is: the lot's tables (the
-    // object tools' first while the hand holds an object) or the neighborhood's, then the one shared
+    // object tools' first while they have the turn keys) or the neighborhood's, then the one shared
     // by most game modes. None for a key they don't bind.
     std::optional<ts2::ui::Accelerators::Binding> keyBinding(const ts2::platform::Event& e) const;
     // The controller, in game_gamepad.cpp.
@@ -1451,8 +1451,16 @@ private:
     void answerSecondaryAspiration(bool accepted);
     // Gives a click to the open benefits dialog or the chooser over it.
     void lifetimeBenefitsClicked(int window);
-    // Undoes (or redoes) Buy mode's last change, with the game's sound.
+    // As in the game, the tool in use is cancelled first, even with nothing to undo.
     void undoHand(bool redo);
+    // Escape in Buy and Build mode. Tools that act on a click give way to the hand, drawing tools only
+    // drop their drag.
+    void cancelTool();
+    void cancelHand();
+    void leaveTool();
+    void cancelStairs();
+    // The drawing tools do nothing until the left button is let go.
+    bool toolCancelled_ = false;
     // The sound and money text of a purchase the hand made, or the error sound when it couldn't pay.
     void paidHand(const app::BuyHand::Paid& paid);
     // Leaving Buy mode or saving: the hand puts a lifted object down where it stands (back where it
@@ -2288,6 +2296,7 @@ private:
     struct CreateSim {
         bool college = false;
         std::optional<std::int16_t> family;
+        std::uint32_t album = 0;
         bool closing = false;  // loaded, and the loading video plays its end
         bool failed = false;   // its lot or scripts could not load, and it is being left
         app::CreateSimWindow window;
@@ -2662,18 +2671,32 @@ private:
     // `ray` is the camera's ray through the mouse, while it is over the lot.
     void updateWallTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray);
     void wallButton(bool down);
-    // The wall tool's own key commands, true when `command` was one.
-    bool wallKey(std::uint32_t command);
+    // The octagonal room's keys call this without the button too. The room then only shows.
+    void pressWallCorner();
+    void dropShownRoom();
+    bool wallKey(const ts2::ui::Accelerators::Binding& binding);
+    [[nodiscard]] bool wallToolOn() const;
+    [[nodiscard]] int chosenWallEntry() const;
+    void startWallTool();
+    // `mode` shows at once, whatever modifier keys are held, until they change.
+    void setWallBase(app::WallTool::Mode mode);
+    void followWallKeys();
     void stopWallTool();
     // Starts the marker effect `name` at the corner, in place of the one shown.
     void showWallMarker(const std::string& name);
     std::optional<std::array<float, 2>> wallMouse_;  // the mouse in the window, while it is over the lot
     std::array<float, 2> wallPoint_{};               // the mouse on the lot, in tiles
     std::optional<app::WallTool::Corner> wallCorner_, wallStart_;
+    bool wallPressed_ = false;
     std::optional<app::WallTool::Plan> wallOctagon_;  // the octagonal room planned at the last press
     int wallOctagonSize_ = app::WallTool::kSmallestOctagon;
     int wallOctagonTurn_ = 0;  // the octagonal room's turn in eighths, 0, 2, 4 or 6
     app::WallTool::Mode wallMode_ = app::WallTool::Mode::Wall;
+    app::WallTool::Mode wallBase_ = app::WallTool::Mode::Wall;  // the mode without modifier keys
+    int wallEntry_ = 0;
+    std::array<bool, 3> wallKeys_{};  // Ctrl, Shift and Alt
+    bool wallRests_ = false;
+    bool wallTurnKeys_ = false;       // "," and "." turn the octagonal room instead of the camera
     app::WallTool::Mode wallPlanMode_ = app::WallTool::Mode::Wall;  // the mode the walls planned were planned in
     std::shared_ptr<ts2::scene::PlayingEffect> wallMarker_;
     std::string wallMarkerName_;

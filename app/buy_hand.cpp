@@ -791,17 +791,8 @@ void BuyHand::groupSince(std::size_t count) {
     undo_.push_back(std::move(group));
 }
 
-void BuyHand::letGoOfInventoryItem(LotLife& lot) {
-    if (takingOut() && !dropOnCancel_) {
-        cancel(lot);
-    }
-}
-
 bool BuyHand::undo(LotLife& lot) {
-    if (!undo_.empty()) {
-        letGoOfInventoryItem(lot);
-    }
-    if ((carried_ != 0 && buying_ == 0) || undo_.empty()) {
+    if (carried_ != 0 || undo_.empty()) {
         return false;
     }
     const Change change = undo_.back();
@@ -812,10 +803,6 @@ bool BuyHand::undo(LotLife& lot) {
         return false;
     }
     redo_.push_back(change);
-    // The change may have filled or freed the spot under a held catalog item.
-    if (carried_ != 0) {
-        retest(lot, lot.handFacing(carried_));
-    }
     return true;
 }
 
@@ -906,10 +893,7 @@ bool BuyHand::undoChange(LotLife& lot, const Change& change) {
 }
 
 bool BuyHand::redo(LotLife& lot) {
-    if (!redo_.empty()) {
-        letGoOfInventoryItem(lot);
-    }
-    if ((carried_ != 0 && buying_ == 0) || redo_.empty()) {
+    if (carried_ != 0 || redo_.empty()) {
         return false;
     }
     const Change change = redo_.back();
@@ -919,9 +903,6 @@ bool BuyHand::redo(LotLife& lot) {
         return false;
     }
     undo_.push_back(change);
-    if (carried_ != 0) {
-        retest(lot, lot.handFacing(carried_));
-    }
     return true;
 }
 
@@ -1106,10 +1087,10 @@ void BuyHand::raise(LotLife& lot, int way) {
     }
 }
 
-void BuyHand::turn(LotLife& lot, int way) {
-    constexpr int kQuarter = 2, kFacings = 8;
+void BuyHand::turn(LotLife& lot, int eighths) {
+    constexpr int kFacings = 8;
     if (carried_ != 0) {
-        retest(lot, static_cast<std::int16_t>(((lot.handFacing(carried_) + way * kQuarter) % kFacings + kFacings) % kFacings), true);
+        retest(lot, static_cast<std::int16_t>(((lot.handFacing(carried_) + eighths) % kFacings + kFacings) % kFacings), true);
     }
 }
 

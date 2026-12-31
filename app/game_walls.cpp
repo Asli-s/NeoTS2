@@ -80,6 +80,10 @@ ts2::content::WallSegment segmentOf(const WallTool::Section& s) {
     return {static_cast<float>(s[0].y), static_cast<float>(s[0].x), static_cast<float>(s[1].y), static_cast<float>(s[1].x), s[0].storey - 1};
 }
 
+std::array<bool, 3> modifiersHeld() {
+    return {ts2::platform::ctrlHeld(), ts2::platform::keyHeld(ts2::platform::Key::Shift), ts2::platform::altHeld()};
+}
+
 bool sameSegments(const std::vector<ts2::content::WallSegment>& a, const std::vector<ts2::content::WallSegment>& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const auto& l, const auto& r) {
         return l.ax == r.ax && l.ay == r.ay && l.bx == r.bx && l.by == r.by && l.level == r.level;
@@ -121,26 +125,74 @@ void Game::showWallMarker(const std::string& name) {
     }
 }
 
+bool Game::wallToolOn() const { return lotLife_ && buyTool_ == app::LotUi::Tool::Wall && lotUi_.mode() == app::LotUi::Mode::Build; }
+
+int Game::chosenWallEntry() const {
+    const auto choice = lotUi_.wallToolChoice();
+    return choice ? choice->clone : 0;
+}
+
+void Game::startWallTool() {
+    if (buyTool_ != app::LotUi::Tool::Wall) {
+        return;
+    }
+    wallEntry_ = chosenWallEntry();
+    setWallBase(app::WallTool::baseMode(wallEntry_));
+    wallTurnKeys_ = wallBase_ == app::WallTool::Mode::OctagonRoom;
+}
+
+void Game::setWallBase(app::WallTool::Mode mode) {
+    wallBase_ = wallMode_ = mode;
+    wallRests_ = false;
+    wallKeys_ = modifiersHeld();
+    dropShownRoom();
+}
+
+// BUGFIX: the original leaves the room standing in the new mode until the next drag or click.
+void Game::dropShownRoom() {
+    if (wallPressed_ || !wallStart_ || wallMode_ == app::WallTool::Mode::OctagonRoom) {
+        return;
+    }
+    wallStart_.reset();
+    wallOctagon_.reset();
+    showPlannedWalls({});
+}
+
+void Game::followWallKeys() {
+    const auto held = modifiersHeld();
+    if (held == wallKeys_) {
+        return;
+    }
+    wallKeys_ = held;
+    const auto mode = app::WallTool::modeFor(held[0], held[1], held[2], wallBase_);
+    wallRests_ = !mode;
+    wallMode_ = mode.value_or(wallBase_);
+    dropShownRoom();
+}
+
 void Game::updateWallTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray) {
-    using Tool = app::LotUi::Tool;
     std::erase_if(wallPoofs_, [](const auto& p) { return !p->running(); });
-    if (!lotLife_ || buyTool_ != Tool::Wall || lotUi_.mode() != app::LotUi::Mode::Build) {
+    if (!wallToolOn()) {
         stopWallTool();
         return;
     }
-    // The mode follows the keys, with the button up or held. With no keys held the catalog entry
-    // chosen gives it.
+    if (chosenWallEntry() != wallEntry_) {
+        startWallTool();
+    }
+    followWallKeys();
+    if (wallRests_) {
+        stopWallTool();
+        return;
+    }
     const auto choice = lotUi_.wallToolChoice();
-    const auto base = app::WallTool::baseMode(choice ? choice->clone : 0);
-    wallMode_ = app::WallTool::modeFor(ts2::platform::ctrlHeld(), ts2::platform::keyHeld(ts2::platform::Key::Shift), ts2::platform::altHeld(), base);
     if (ray && !freeCam_) {
         if (const auto floor = app::BuyHand::floorPoint(lot_, shown, lotPicker_, orbit_.camera().eye, *ray, lot_.groundLevel, lotContent_.get(), true)) {
             wallPoint_ = lotLife_->routePoint(floor->point);
-            const int storey = wallStart_ ? wallStart_->storey : floor->storey;
+            const int storey = wallPressed_ && wallStart_ ? wallStart_->storey : floor->storey;
             const auto corner = app::WallTool::snap(wallPoint_[0], wallPoint_[1], storey);
             // Each corner the drag reaches says so, while it builds. Demolishing says so only at a
             // corner a wall meets.
-            if (wallStart_ && wallCorner_ && corner != *wallCorner_ && audio_) {
+            if (wallPressed_ && wallCorner_ && corner != *wallCorner_ && audio_) {
                 if (wallMode_ != app::WallTool::Mode::Demolish) {
                     (void)audio_->playUi("ui_build_wall_section");
                 } else if (wallManager_ && !wallManager_->wallsAt(static_cast<float>(corner.y), static_cast<float>(corner.x), corner.storey - 1).empty()) {
@@ -184,7 +236,7 @@ void Game::updateWallTool(std::span<const std::uint8_t> shown, const std::option
         return;
     }
     const auto plan = wallPlan(wallMode_);
-    if (wallMarker_) {
+    if (wallMarker_ && wallPressed_) {
         wallMarker_->place(ts2::scene::EmitterPlace::at(lotLife_->scenePointAt(static_cast<float>(plan.end.x), static_cast<float>(plan.end.y), plan.end.storey, lot_)));
     }
     // The walls planned stand on the lot while the drag lasts, as the game puts them in. The price is
@@ -198,13 +250,19 @@ void Game::updateWallTool(std::span<const std::uint8_t> shown, const std::option
 }
 
 void Game::wallButton(bool down) {
-    if (!down) {
-        placeWalls();
-        wallStart_.reset();
-        wallOctagon_.reset();
-        wallLabels_.hide(screen_);
+    if (down) {
+        wallPressed_ = wallCorner_ && lotLife_;
+        pressWallCorner();
         return;
     }
+    placeWalls();
+    wallPressed_ = false;
+    wallStart_.reset();
+    wallOctagon_.reset();
+    wallLabels_.hide(screen_);
+}
+
+void Game::pressWallCorner() {
     if (!wallCorner_ || !lotLife_) {
         return;
     }
@@ -235,6 +293,7 @@ void Game::stopWallTool() {
     wallMarkerName_.clear();
     showPlannedWalls({});
     showDemolishPlan({});
+    wallPressed_ = false;
     wallStart_.reset();
     wallCorner_.reset();
     wallOctagon_.reset();
@@ -1693,25 +1752,33 @@ void Game::redrawLotWalls(bool roofsToo) {
     renderer_.show(lotShown());
 }
 
-bool Game::wallKey(std::uint32_t command) {
-    if (buyTool_ != app::LotUi::Tool::Wall || lotUi_.mode() != app::LotUi::Mode::Build) {
+bool Game::wallKey(const ts2::ui::Accelerators::Binding& binding) {
+    using Mode = app::WallTool::Mode;
+    if (!wallToolOn()) {
         return false;
+    }
+    const std::uint32_t command = binding.command;
+    if (command == app::command::kOctagonRoom) {
+        setWallBase(app::WallTool::toggledBase(wallBase_, Mode::OctagonRoom));
+        wallTurnKeys_ = wallBase_ == Mode::OctagonRoom;
+        return true;
+    }
+    if (command == app::command::kDiagonalRoom) {
+        // As in the game, the turn keys stay with the tool after an octagonal room.
+        setWallBase(app::WallTool::toggledBase(wallBase_, Mode::DiagonalRoom));
+        return true;
     }
     if (command == app::command::kDecreaseOctagon || command == app::command::kIncreaseOctagon) {
         // The lot keys "-" and "=" make the octagonal room smaller and bigger. Only the lot's edges
         // limit how big it gets.
         wallOctagonSize_ = std::max(app::WallTool::kSmallestOctagon, wallOctagonSize_ + (command == app::command::kIncreaseOctagon ? 1 : -1));
-    } else if (app::LotView::isTurn(command) && wallMode_ == app::WallTool::Mode::OctagonRoom) {
-        // The camera's turn keys "," and "." turn the octagonal room a quarter instead, as they turn
-        // a held object. Whether they turn the camera in the tool's other modes is not known yet.
-        const bool comma = (command == app::command::kStartRotateLeft) != sims1Turn_;
-        wallOctagonTurn_ = (wallOctagonTurn_ + (comma ? 2 : 6)) % 8;
+    } else if (command == app::command::kRotateObject) {
+        wallOctagonTurn_ = (wallOctagonTurn_ + ((binding.param > 0) != sims1Turn_ ? 2 : 6)) % 8;
     } else {
         return false;
     }
-    // A new size puts the room down again at the corner under the mouse.
-    if (wallMode_ == app::WallTool::Mode::OctagonRoom) {
-        wallButton(true);
+    if (wallMode_ == Mode::OctagonRoom) {
+        pressWallCorner();
     }
     return true;
 }

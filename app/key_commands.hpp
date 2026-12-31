@@ -44,6 +44,10 @@ constexpr std::uint32_t kInsertInInventory = 0x918C559D;
 constexpr std::uint32_t kDeleteObject = 0xECB3FB43;
 constexpr std::uint32_t kQuarterTileToggle = 0xB1265EF3;
 constexpr std::uint32_t kDecreaseOctagon = 0x51462721, kIncreaseOctagon = 0x9146274C;
+constexpr std::uint32_t kOctagonRoom = 0x314798AC, kDiagonalRoom = 0x714798EE;  // Ctrl+E and Ctrl+D
+constexpr std::uint32_t kCatalogPage = 0x8CA29B6B;  // parameter +1 next ("]"), -1 previous ("[")
+constexpr std::uint32_t kXRayCursor = 0xD25C46DD;  // U
+constexpr std::uint32_t kNextSlot = 0x7075D7EB;  // "M" tries the next container slot for a held object
 
 // The object tools' table: "," turns a held object clockwise (+1) and "." counterclockwise (-1).
 constexpr std::uint32_t kRotateObject = 0xACB3A629, kRotateObjectStop = 0x2FE3C0CE;
