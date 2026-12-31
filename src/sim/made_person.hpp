@@ -16,6 +16,7 @@ struct MadePerson {
 
     std::array<std::int16_t, 5> traits{};  // 0 to kMostTrait, in kPersonalityTraits' order
     std::int16_t sign = 0;                 // 1 to 12
+    std::array<std::int16_t, 5> traitCopy{};  // person data 0x2F to 0x33, in kCopiedTraits' order
     std::int16_t aspiration = 0;
     std::array<int, 3> turnOns{};          // two turn-ons and a turn-off by number, 0 for none
     std::string bio;
@@ -38,6 +39,8 @@ struct MadePerson {
     void setTrait(std::size_t trait, std::int16_t value);
     // Sets a sign and the personality that belongs to it.
     void setSign(std::int16_t newSign);
+    // Create a Sim's dice, besides the new look. The name, biography and turn-ons stay.
+    void startOver(std::int16_t drawnSign);
 };
 
 // Empty for 0 and between the ten steps.

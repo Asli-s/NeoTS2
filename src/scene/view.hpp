@@ -28,6 +28,7 @@ struct View {
     bool roofs = true;                  // roofs shown, those whose eaves rest at or below the storey looked at
     bool ceilings = false;              // the puck's Toggle Ceiling
     bool buildGrid = false;             // the tile grid of Buy and Build modes
+    bool buildMode = false;             // doors, gates and windows stay when their walls are down
     float eyeHeight = 1e9f;             // the camera's height in the lot
     // Where the camera is, in the walls' frame. Without it, cutaway takes the camera as far back along `facing`.
     std::optional<std::array<float, 2>> eye;
@@ -72,9 +73,9 @@ std::uint8_t wallShadowsAt(const Mesh& mesh, const Transform& inLot, int level, 
 
 // Which of the scene's instances a view shows, 0 for one not shown (see kShown). Roofs show only with
 // the walls up: those whose eaves rest on the storey looked at or below it. Attic walls go with the
-// storey their roof's eaves rest on, and doors and windows with the walls they sit in. Floors'
-// undersides show up to the storey looked at, and one storey above it while the ceilings are turned on
-// and the camera is below that storey's floor.
+// storey their roof's eaves rest on, and doors and windows with the walls they sit in, except in
+// Build mode, which always shows them. Floors' undersides show up to the storey looked at, and one
+// storey above it while the ceilings are turned on and the camera is below that storey's floor.
 std::vector<std::uint8_t> visibleInstances(const Scene& scene, const View& view);
 
 } // namespace ts2::scene

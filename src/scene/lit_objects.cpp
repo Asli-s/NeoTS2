@@ -2,6 +2,7 @@
 // objects send and how solid each cell is, which the scene shader traces cones through.
 
 #include "scene/lit_ground.hpp"
+#include "scene/lot_scene.hpp"
 
 #include "scene/scene.hpp"
 
@@ -242,12 +243,16 @@ ObjectSamples gatherObjects(const Scene& scene, const Transform& toLot) {
     }
     std::map<int, Look> imageLooks;
     std::map<std::pair<int, std::size_t>, std::size_t> shapes;  // by mesh and primitive, into out.shapes
+    // Sale colours don't change what an object gives off. A rug's is a second model over it, left out here.
+    const auto seeThrough = [](const Instance& instance) {
+        return instance.shapeColor && ((!instance.whiteAmbient && !instance.shapeSolid) || instance.shadowFacts.type == kRugType);
+    };
     // Doors and windows (object types 8 and 9) are left out: they stand in their walls and would
     // light them. So are fences and deck rails (tested above their box, as fences are): thin and
     // mostly gaps, they would light themselves.
     for (const Instance& instance : scene.instances) {
         if (instance.part != Part::Object || instance.objectType == 8 || instance.objectType == 9 || instance.sunTest == SunTest::AboveBox || instance.hidden ||
-            instance.lightGroup == LightGroup::Sims || instance.neighborHouse || instance.imposterLot || instance.refusedLook || instance.shapeColor ||
+            instance.lightGroup == LightGroup::Sims || instance.neighborHouse || instance.imposterLot || instance.refusedLook || seeThrough(instance) ||
             instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= scene.meshes.size()) {
             continue;
         }

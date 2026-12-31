@@ -288,6 +288,11 @@ std::shared_ptr<const faceshape::FaceShape> templateFaceShape(const SimTemplate&
     return nullptr;
 }
 
+std::optional<bool> givenBuild(std::uint32_t validParts, std::uint32_t fitness) {
+    constexpr std::uint32_t kFitnessPart = 0x40, kFat = 2;
+    return (validParts & kFitnessPart) != 0 ? std::optional(fitness == kFat) : std::nullopt;
+}
+
 std::optional<SimHead> readSimHead(const SimTemplate& sim) {
     try {
         TemplateFiles files(sim.package, sim.ageData.group);
@@ -310,6 +315,7 @@ std::optional<SimHead> readSimHead(const SimTemplate& sim) {
         };
         head.eyes = property("eyecolor");
         head.skinTone = property("skincolor");
+        head.fat = givenBuild(propset::number(data.properties, "validparts"), propset::number(data.properties, "fitness"));
         // The bare skin outfit is picked anew for the Sim's skin, so it isn't taken.
         constexpr std::uint32_t kClothingParts = 4 | 8 | 16, kSkinOutfit = 0x80;
         for (const auto& [key, list] : data.lists) {

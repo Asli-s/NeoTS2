@@ -1152,6 +1152,7 @@ void Game::runLotLife(std::uint64_t now) {
                                                                            : SimMode::Live);
     }
     lotLife_->setSummerLooks(lotUi_.buyOrBuild());
+    lotLife_->setSaleLooks(lotUi_.buyOrBuild(), shopFrom_.has_value());
     lotLife_->setLot(lotContent_);
     lotLife_->speedThroughSleep();
     lotLife_->update(std::min(100.0, static_cast<double>(now - lastFrame_) / 1e6), lot_);
@@ -1477,6 +1478,7 @@ void Game::updateLot(std::uint64_t now) {
     const float dt = std::min(0.1f, static_cast<float>(now - lastFrame_) / 1e9f);
     moveLotCamera(dt);
     lotView_.view.buildGrid = lotUi_.handMode();
+    lotView_.view.buildMode = lotUi_.mode() == app::LotUi::Mode::Build;
     const auto shown = lotShown();
     lotVisible_ = shown;
     renderer_.show(shown);
@@ -1571,6 +1573,7 @@ void Game::sendLotChanges() {
         renderer_.setShapeColor(instance, lot_.instances[instance].shapeColor);
         renderer_.setShapeAdds(instance, lot_.instances[instance].shapeAdds);
         renderer_.setRefusedLook(instance, lot_.instances[instance].refusedLook);
+        renderer_.setShapeLight(instance, lot_.instances[instance].whiteAmbient, lot_.instances[instance].shapeSolid);
     }
     for (const std::size_t instance : lotLife_->shaded()) {
         renderer_.setObjectShadow(instance, lot_.instances[instance].shadow);

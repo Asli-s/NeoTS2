@@ -251,6 +251,14 @@ bool ageChangeCutsTies(std::uint32_t before, std::uint32_t after) {
     return before != after && (wasAdult || isAdult);
 }
 
+bool hasParent(const std::map<std::int16_t, std::vector<famt::Tie>>* ties, std::int16_t neighbor) {
+    if (ties == nullptr) {
+        return false;
+    }
+    const auto own = ties->find(neighbor);
+    return own != ties->end() && std::ranges::any_of(own->second, [](const famt::Tie& t) { return t.type == kParent0 || t.type == kParent1; });
+}
+
 void apply(Household& household, std::int16_t source, std::int16_t target, Choice choice) {
     if (choice == Choice::None || !household.contains(source) || !household.contains(target)) {
         return;

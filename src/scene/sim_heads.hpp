@@ -39,7 +39,12 @@ struct SimHead {
     // For the Sim bin: tops, bodies and bottoms by age data list key (category << 16 | part).
     std::string skinTone;
     std::map<std::uint32_t, std::vector<scenegraph::Link>> clothes;
+    // None when it leaves the build alone.
+    std::optional<bool> fat;
 };
+
+// The build an age data's "validparts" and "fitness" give a Sim. A fit one counts as normal.
+std::optional<bool> givenBuild(std::uint32_t validParts, std::uint32_t fitness);
 
 // None, with a warning, when the template can't be read.
 std::optional<SimHead> readSimHead(const SimTemplate& sim);

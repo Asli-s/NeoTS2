@@ -10,6 +10,7 @@
 #include "../app/camera_height.hpp"
 #include "../app/free_camera.hpp"
 #include "../app/object_materials.hpp"
+#include "../app/sale_look.hpp"
 #include "scene/cas_picture.hpp"
 #include "scene/censor.hpp"
 #include "scene/composite_blocks.hpp"
@@ -3488,6 +3489,19 @@ void objectsKeepTheirSavedHeight() {
     CHECK(!ts2::scene::savedHeight(lot, shelf));
 }
 
+void saleColoursFollowTheBuildToolsPage() {
+    using namespace app;
+    CHECK(saleStyle(0, 1, false, true) == 0 && saleStyle(0, 2, false, false) == 0);
+    CHECK(saleStyle(0, 0, true, false) == 0 && saleStyle(0, 1, true, false) == 0 && saleStyle(0, 2, true, false) == kSoldOutStyle);
+    CHECK(saleStyle(0, 0, true, true) == kNotForSaleStyle && saleStyle(0, 1, true, true) == kForSaleStyle && saleStyle(0, 3, true, true) == kSoldOutStyle);
+    CHECK(saleStyle(0, 4, true, true) == 0);
+    CHECK(saleStyle(kFadingStyle, 2, true, true) == kFadingStyle && saleStyle(kGhostStyle, 0, true, true) == kNotForSaleStyle);
+    CHECK(!saleLook(0, false) && !saleLook(kGhostStyle, true));
+    const auto sold = saleLook(kSoldOutStyle, false), rug = saleLook(kForSaleStyle, true), kept = saleLook(kNotForSaleStyle, false);
+    CHECK(sold && sold->color[3] == 0.3f && sold->whiteAmbient && !sold->solid && !sold->adds);
+    CHECK(rug && rug->adds && !rug->solid && kept && !kept->whiteAmbient && kept->solid && kept->color[0] == 0.3f);
+}
+
 // What a view shows: nothing above its storey, roofs with walls up once their eaves' storey is looked at, a wall's
 // cut version in place of the full one, and a window gone with the wall it sits in.
 void sceneViewsShowStoreysWallsAndRoofs() {
@@ -3527,6 +3541,15 @@ void sceneViewsShowStoreysWallsAndRoofs() {
     CHECK((visibleInstances(scene, view) == std::vector<std::uint8_t>{1, 1, 0, 0, 1, 0, 1}));
     view.walls = WallView::Down;
     CHECK((visibleInstances(scene, view) == std::vector<std::uint8_t>{1, 1, 0, 0, 0, 1, 0}));
+    view.buildMode = true;
+    CHECK(visibleInstances(scene, view)[6] == 0);
+    for (const int type : {8, 9}) {
+        scene.instances[6].shadowFacts.type = type;
+        CHECK(visibleInstances(scene, view)[6] == 1);
+    }
+    view.buildMode = false;
+    CHECK(visibleInstances(scene, view)[6] == 0);
+    scene.instances[6].shadowFacts.type = 0;
     view.level = 2;
     CHECK((visibleInstances(scene, view) == std::vector<std::uint8_t>{1, 1, 1, 0, 1, 0, 1}));
     // An awning on the storey looked at goes with the walls down or cut away.
@@ -7786,6 +7809,7 @@ std::vector<Test> sceneTests() {
         {"wall mask names are built as the game builds them", wallMaskNamesAreBuiltAsTheGameBuildsThem},
         {"a bought door's tiles follow its facing", aBoughtDoorsTilesFollowItsFacing},
         {"scene views show storeys, walls and roofs", sceneViewsShowStoreysWallsAndRoofs},
+        {"sale colours follow the build tools page", saleColoursFollowTheBuildToolsPage},
         {"floor undersides show from below with Toggle Ceiling", floorUndersidesShowFromBelowWithToggleCeiling},
         {"a saved cutout stays on its mesh group", savedCutoutStaysOnItsGroup},
         {"ground is open where it has no surface", groundIsOpenWhereItHasNoSurface},

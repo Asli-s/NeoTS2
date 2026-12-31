@@ -43,6 +43,9 @@ Choice preselected(const Member& source, const Member& target);
 // ties: any change from an adult age, or into one. Changes among toddler, child and teen keep them.
 bool ageChangeCutsTies(std::uint32_t before, std::uint32_t after);
 
+// Whether a neighbor holds a tie to a father or mother in `ties`, null without a neighborhood.
+bool hasParent(const std::map<std::int16_t, std::vector<famt::Tie>>* ties, std::int16_t neighbor);
+
 // The source first loses every tie in the household, then takes the family the choice gives it.
 void apply(Household& household, std::int16_t source, std::int16_t target, Choice choice);
 

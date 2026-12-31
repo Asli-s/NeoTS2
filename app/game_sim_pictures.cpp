@@ -751,7 +751,23 @@ std::optional<ts2::tga::Pixels> Game::drawSimPortrait(std::int16_t sim, std::mt1
     if (actor) {
         return drawPictureSimPortrait(*actor, random);
     }
+    // Sale colours stay out of the portrait. A hidden Sim keeps its colour, so it still comes out empty.
+    std::vector<std::size_t> saleColored;
+    for (const auto& shown : lot_.actors) {
+        if (sim == 0 || shown.object != static_cast<std::uint32_t>(sim)) {
+            continue;
+        }
+        for (const auto& part : shown.skinned) {
+            if (part.instance < lot_.instances.size() && (lot_.instances[part.instance].whiteAmbient || lot_.instances[part.instance].shapeSolid)) {
+                saleColored.push_back(part.instance);
+                renderer_.setShapeColor(part.instance, std::nullopt);
+            }
+        }
+    }
     auto portrait = app::drawPortrait(lot_, renderer_, lotLife_->animations(), static_cast<std::uint32_t>(sim), random);
+    for (const std::size_t instance : saleColored) {
+        renderer_.setShapeColor(instance, lot_.instances[instance].shapeColor);
+    }
     // A Sim off the lot, or one whose model isn't on the lot yet, comes out empty and is drawn as a copy.
     if (!portrait || !app::showsSim(*portrait)) {
         if (const auto copy = lotLife_->addFamilyPictureSim(lot_, lotLife_->neighborId(sim), ts2::scene::Transform{})) {

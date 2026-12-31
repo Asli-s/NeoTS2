@@ -489,6 +489,8 @@ public:
     // Draws an uploaded instance in Buy mode's refused look from the next frame on, or stops (see
     // scene::Instance::refusedLook).
     virtual void setRefusedLook(std::size_t instance, bool on) = 0;
+    // See scene::Instance::whiteAmbient and shapeSolid.
+    virtual void setShapeLight(std::size_t instance, bool whiteAmbient, bool solid) = 0;
     // Leaves an uploaded instance out of reflections from the next frame on, or shows it there again
     // (see scene::Instance::noReflection).
     virtual void setNoReflection(std::size_t instance, bool on) = 0;

@@ -743,10 +743,12 @@ void FramePlan::collectDraws(const RendererState& s, const ResourceQuery& q, con
                 continue;
             }
             const auto alpha = m ? m->alpha : scene::AlphaMode::Opaque;
-            // A shape colour draws the materials that take it blended, as the game turns standard materials to blend mode.
+            // As in the game, a shape colour turns materials to blending. A solid one doesn't, unless its look
+            // is added to what is behind.
+            const bool shapeBlends = instance.shapeColor.has_value() && (!instance.shapeSolid || instance.refusedLook);
             const bool blends = alpha == scene::AlphaMode::Blend || alpha == scene::AlphaMode::Add || alpha == scene::AlphaMode::Sum ||
                                 alpha == scene::AlphaMode::Brighten ||
-                                (instance.shapeColor.has_value() && (!m || m->takesShapeColor));
+                                (shapeBlends && (!m || m->takesShapeColor));
             const float sortDepth = blends && p.hasBox ? nearestDepth(clip, p.low, p.high, f.nearZ) : clip.m[15];
             // Turned to blend mode, a material is drawn on its blended layer, 17 above its opaque one,
             // as the game's material scripts number it. So a fading object sorts by depth among the
@@ -1017,9 +1019,9 @@ void FramePlan::setLights(const RendererState& s, DrawUniforms& u, const Draw& d
             vu.frame.ambient[k] += s.highlightAmbient_;
         }
     }
-    // A refused object's shape-coloured surfaces get full white ambient. The rest, such as its ground
-    // shadow, draw as they are.
-    if (d.instance->refusedLook && (!d.material || d.material->takesShapeColor)) {
+    // The shape-coloured surfaces of a refused object, or one for sale, get full white ambient. The
+    // rest, such as its ground shadow, draw as they are.
+    if ((d.instance->refusedLook || (d.instance->whiteAmbient && d.instance->shapeColor)) && (!d.material || d.material->takesShapeColor)) {
         for (std::size_t k = 0; k < 3; ++k) {
             vu.frame.ambient[k] += 1.0f;
         }

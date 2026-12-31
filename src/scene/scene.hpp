@@ -563,8 +563,8 @@ struct Instance {
     // stands in (-1: the daylight). Used in place of `lightSet`.
     std::vector<int> partLightSets;
     // Lot objects: the game's shape colour while it has one (an object fading out, as a car leaving
-    // the lot does). Its materials then draw blended, without reflections, their colour and alpha
-    // times this.
+    // the lot does). Its materials then draw blended (see shapeSolid), without reflections, their
+    // colour and alpha times this.
     std::optional<std::array<float, 4>> shapeColor;
     // The shape colour is added to what is behind, as ghosts are drawn.
     bool shapeAdds = false;
@@ -573,6 +573,10 @@ struct Instance {
     // first, then are added to what is behind them, so only the nearest of them show. The Design
     // tool's hovered object is drawn the same way in grey.
     bool refusedLook = false;
+    // Full white ambient light is added while it has a shape colour.
+    bool whiteAmbient = false;
+    // The shape colour leaves its materials' blending as it is.
+    bool shapeSolid = false;
     // Left out of mirrors and the pools' reflections: vampires and the plumbobs (see LotLife::leaveOutOfReflections).
     bool noReflection = false;
     // A neighbor's house drawn for real around the lot, lit as the played lot is (its light maps lit

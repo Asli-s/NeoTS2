@@ -2563,6 +2563,12 @@ void editedSimsTakeAHead() {
     CHECK(sim.headName().empty() && !sim.look(catalog).faceShape);
 }
 
+void binSimsGiveTheirBuild() {
+    using ts2::scene::givenBuild;
+    CHECK(givenBuild(0xFFFF, 0) == false && givenBuild(0xFFFF, 1) == false && givenBuild(0x40, 2) == true);
+    CHECK(!givenBuild(0, 2) && !givenBuild(0xFFBF, 2));
+}
+
 // The working copy drops a body list beside a top or bottom (Johnny Smith's bath outfit) and keeps a
 // body worn alone.
 void workingCopiesDropABodyBesideSeparates() {
@@ -4907,6 +4913,7 @@ std::vector<Test> assetTests() {
         {"edited Sims wear clothes as the clothes page", editedSimsWearClothesAsTheClothesPage},
         {"the head bin lists fitting templates", headBinListsFittingTemplates},
         {"edited Sims take a head", editedSimsTakeAHead},
+        {"bin Sims give their build", binSimsGiveTheirBuild},
         {"edited Sims lose deleted parts", editedSimsLoseDeletedParts},
         {"working copies drop a body beside separates", workingCopiesDropABodyBesideSeparates},
         {"made Sims wear their uniform", madeSimsWearTheirUniform},

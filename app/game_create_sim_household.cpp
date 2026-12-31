@@ -1,6 +1,7 @@
 // The household being made in Create a Sim: its Sims and the checks before it is saved.
 #include "game.hpp"
 #include "game_shared.hpp"
+#include "sim/create_sim_ties.hpp"
 #include "sim/made_household.hpp"
 #include "sim/made_pet.hpp"
 
@@ -178,15 +179,16 @@ void Game::drawCreateSimPortrait() {
     }
 }
 
-// Otherwise a message says what is missing. No Sim has a parent yet, as the family relationships
-// page isn't done.
+// Otherwise a message says what is missing. A child made by Make a Child counts as having a parent, tied or not.
 bool Game::checkCreateSimFamily() {
     CreateSim& create = *createSim_;
     std::vector<ts2::sim::FamilySim> sims;
+    const auto* ties = lotLife_ ? lotLife_->simulation().world().allFamilyTies() : nullptr;
     for (const auto& member : create.members) {
         const auto& pet = member.state.pet;
-        sims.push_back(pet ? ts2::sim::FamilySim{static_cast<std::uint32_t>(ts2::sim::petAgeFlag(pet->age)), false, true}
-                           : ts2::sim::FamilySim{member.state.look.age(), member.state.fromParents});
+        const bool parent = member.state.fromParents || ts2::sim::castie::hasParent(ties, member.sim.neighbor);
+        sims.push_back(pet ? ts2::sim::FamilySim{static_cast<std::uint32_t>(ts2::sim::petAgeFlag(pet->age)), parent, true}
+                           : ts2::sim::FamilySim{member.state.look.age(), parent});
     }
     const auto problem = ts2::sim::madeFamilyProblem(sims, create.window.familyName());
     if (problem == MadeFamilyProblem::None) {

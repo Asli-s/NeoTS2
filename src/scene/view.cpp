@@ -245,6 +245,11 @@ std::vector<std::uint8_t> visibleInstances(const Scene& scene, const View& view)
                           scene.walls[static_cast<std::size_t>(wall)].level == view.level && !isCut(wall);
                }));
     };
+    // Build mode keeps doors, gates and windows in sight. Wall lamps still go.
+    const auto keptByBuildMode = [&](const Instance& instance) {
+        constexpr int kDoorType = 8, kWindowType = 9;
+        return view.buildMode && (instance.shadowFacts.type == kDoorType || instance.shadowFacts.type == kWindowType);
+    };
     // Whether the corner a hub's walls meet at is lowered.
     auto hubLowered = [&](const std::vector<int>& walls) {
         const auto known = [&](int wall) { return wall >= 0 && static_cast<std::size_t>(wall) < scene.walls.size(); };
@@ -294,7 +299,7 @@ std::vector<std::uint8_t> visibleInstances(const Scene& scene, const View& view)
             show = view.buildGrid && instance.level == view.level;
             break;
         case Part::Object:
-            show = show && !goneWithWalls(instance.walls) &&
+            show = show && (keptByBuildMode(instance) || !goneWithWalls(instance.walls)) &&
                    (!instance.needsWallsUp || instance.level < view.level || view.walls == WallView::Up || instance.neighborHouse) &&
                    (!instance.goneWithWallsDown || instance.level < view.level || view.walls != WallView::Down || instance.neighborHouse);
             break;

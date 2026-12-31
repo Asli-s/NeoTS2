@@ -5860,6 +5860,16 @@ void createSimFamilyTreeTies() {
     CHECK(copy.size() == 5 && copy[0].other == 6 && copy[1].other == 5 && copy[2].other == 7 && copy[3].other == 8 && copy[4].other == 9);
 }
 
+void parentsAreFoundAmongFamilyTies() {
+    using ts2::sim::castie::hasParent;
+    std::map<std::int16_t, std::vector<ts2::famt::Tie>> ties;
+    ties[1] = {{4, 2}, {2, 3}};
+    ties[2] = {{3, 5}, {0, 1}};
+    ties[4] = {{1, 99}};
+    CHECK(!hasParent(&ties, 1) && hasParent(&ties, 2) && hasParent(&ties, 4));
+    CHECK(!hasParent(&ties, 7) && !hasParent(nullptr, 2));
+}
+
 // An age event replaces one still waiting, and a new Sim clears all that wait.
 void createSimEventsReplaceWaitingOnes() {
     using ts2::sim::CreateSimEvent;
@@ -6090,6 +6100,7 @@ std::vector<Test> vmInteractionTests() {
         {"Create a Sim events replace waiting ones", createSimEventsReplaceWaitingOnes},
         {"Create a Pet events keep their parameter", createPetEventsKeepTheirParameter},
         {"Create a Sim family tree ties follow the game", createSimFamilyTreeTies},
+        {"parents are found among family ties", parentsAreFoundAmongFamilyTies},
         {"Create a Sim family tree is laid out as the game does", createSimFamilyTreeLayout},
     };
 }

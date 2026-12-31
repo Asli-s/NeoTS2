@@ -80,6 +80,10 @@ Genome petChildGenome(const Genome& a, const Genome& b, std::uint32_t species, c
 // A Sim's personality traits by person data index: 6 outgoing, 2 nice, 5 playful, 7 neat and 3
 // active, in points times 100 (0 to 1000).
 constexpr std::array<std::size_t, 5> kPersonalityTraits{6, 2, 5, 7, 3};
+// Person data 0x2F to 0x33 copy the personality a Sim was made with: neat, nice, active, outgoing and
+// playful, in that order.
+constexpr std::size_t kTraitCopies = 0x2F;
+constexpr std::array<std::size_t, 5> kCopiedTraits{7, 2, 3, 6, 5};
 using Personality = std::map<std::size_t, std::int16_t>;
 
 // A baby's personality, drawn right after its genes on the same generator. The traits go in a

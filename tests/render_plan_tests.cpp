@@ -820,6 +820,44 @@ void aFadingObjectSortsAndWritesDepthAsTheGames() {
     }
 }
 
+void aSolidShapeColourKeepsTheMaterialsBlending() {
+    scene::Scene s;
+    s.materials.emplace_back();
+    s.meshes = {quad(0)};
+    s.instances = {at(0, 0, 0, 0)};
+    s.instances[0].part = scene::Part::Object;
+    StateOnly r;
+    r.load(s);
+    r.setObjectLighting(scene::ObjectLighting{});
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    std::vector<Draw> draws, layers, blended;
+    FramePlan::collectDraws(r, r, f, draws, layers, blended);
+    CHECK(draws.size() == 1);
+    if (draws.size() != 1) return;
+    const float ambient = FramePlan::uniformsFor(r, r, f, draws[0], 1).vertex.frame.ambient[0];
+    const auto plan = [&] {
+        draws.clear();
+        layers.clear();
+        blended.clear();
+        FramePlan::collectDraws(r, r, f, draws, layers, blended);
+    };
+    r.setShapeColor(0, std::array<float, 4>{1, 1, 0, 1});
+    r.setShapeLight(0, true, true);
+    plan();
+    CHECK(draws.size() == 1 && blended.empty());
+    if (draws.size() != 1) return;
+    const DrawUniforms u = FramePlan::uniformsFor(r, r, f, draws[0], 1);
+    CHECK(std::fabs(u.vertex.frame.ambient[0] - ambient - 1) < 1e-5f && u.fragment.color[2] == 0 && u.fragment.color[3] == 1);
+    CHECK(!FramePlan::addsForLook(draws[0]));
+    r.setShapeLight(0, true, false);
+    plan();
+    CHECK(draws.empty() && blended.size() == 1);
+    r.setShapeColor(0, std::nullopt);
+    plan();
+    CHECK(draws.size() == 1 && FramePlan::uniformsFor(r, r, f, draws.at(0), 1).vertex.frame.ambient[0] == ambient);
+}
+
 void aGhostIsAddedToWhatIsBehind() {
     scene::Scene s;
     scene::Material skin, hair, groundShadow;
@@ -1659,6 +1697,7 @@ std::vector<Test> renderPlanTests() {
         {"A shape colour only changes the materials that take it", shapeColourOnlyChangesTheMaterialsThatTakeIt},
         {"A fading object sorts and writes depth as the game's", aFadingObjectSortsAndWritesDepthAsTheGames},
         {"A ghost is added to what is behind", aGhostIsAddedToWhatIsBehind},
+        {"A solid shape colour keeps the material's blending", aSolidShapeColourKeepsTheMaterialsBlending},
         {"A fading object sorts and writes depth as the game's", aVampireIsMarkedForReflectionsOnly},
         {"Tiled textures step through their frames", tiledTexturesStepThroughTheirFrames},
         {"Cel ramps filter as their material says", celRampsFilterAsTheirMaterialSays},

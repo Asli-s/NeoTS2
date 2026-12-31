@@ -109,6 +109,12 @@ public:
             instances_[instance].refusedLook = on;
         }
     }
+    void setShapeLight(std::size_t instance, bool whiteAmbient, bool solid) override {
+        if (instance < instances_.size()) {
+            instances_[instance].whiteAmbient = whiteAmbient;
+            instances_[instance].shapeSolid = solid;
+        }
+    }
     void setNoReflection(std::size_t instance, bool on) override {
         if (instance < instances_.size()) {
             instances_[instance].noReflection = on;

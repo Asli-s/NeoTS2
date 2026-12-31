@@ -58,6 +58,7 @@ std::vector<ts2::content::LotSnapshotFile> Game::drawLotPictures(int facing) {
         for (const std::size_t instance : lotLife_->shapeColored()) {
             renderer_.setShapeColor(instance, lot_.instances[instance].shapeColor);
             renderer_.setShapeAdds(instance, lot_.instances[instance].shapeAdds);
+            renderer_.setShapeLight(instance, lot_.instances[instance].whiteAmbient, lot_.instances[instance].shapeSolid);
         }
     };
     fade({});

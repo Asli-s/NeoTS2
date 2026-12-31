@@ -597,7 +597,7 @@ std::vector<std::uint8_t> Game::sunCasters() const {
     whole.level = ts2::scene::everyLevel(lot_);
     auto casters = lotShown(whole);
     // What is mostly see-through casts none, unless it only fades because the camera is near it, as
-    // everything around the lot does.
+    // everything around the lot does, or is sold out in Buy or Build mode.
     std::vector<std::uint8_t> nearCamera(casters.size());
     const auto mark = [&](std::size_t first, std::size_t count) {
         for (std::size_t i = first; i < first + count && i < nearCamera.size(); ++i) {
@@ -617,8 +617,12 @@ std::vector<std::uint8_t> Game::sunCasters() const {
         }
     }
     for (std::size_t i = 0; i < casters.size() && i < lot_.instances.size(); ++i) {
-        const auto& color = lot_.instances[i].shapeColor;
-        if (color && (*color)[3] < 0.5f && !nearCamera[i]) {
+        const auto& instance = lot_.instances[i];
+        const auto& color = instance.shapeColor;
+        if (color && (*color)[3] < 0.5f && !nearCamera[i] && !instance.whiteAmbient) {
+            casters[i] = 0;
+        }
+        if (instance.whiteAmbient && instance.shadowFacts.type == ts2::scene::kRugType) {
             casters[i] = 0;
         }
     }

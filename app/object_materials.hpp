@@ -143,6 +143,8 @@ public:
             versions_[static_cast<std::size_t>(object)] = 0;
         }
     }
+    // For an instance the last update doesn't know. Called after it.
+    void show(std::size_t instance, std::vector<int> materials) { changed_.emplace_back(instance, std::move(materials)); }
     // What the last update changed: scene instance and its materials (see Renderer::setMaterials).
     const std::vector<std::pair<std::size_t, std::vector<int>>>& changed() const { return changed_; }
 

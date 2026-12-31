@@ -15,7 +15,7 @@ namespace app {
 
 namespace {
 
-constexpr std::uint32_t kLookChanged = 1, kHairChanged = 8;
+constexpr std::uint32_t kLookChanged = 1, kHairChanged = 8, kBuildChanged = 0x80;
 
 } // namespace
 
@@ -103,9 +103,13 @@ void Game::editCreateSimFromBin(std::size_t i) {
         return;
     }
     auto& editing = *createSim_->editing;
-    if (editing.now.look.useSim(*head, lotLife_->outfitCatalog().get())) {
-        constexpr std::uint32_t kSkinChanged = 0x10;
-        redrawCreateSimSim(kLookChanged | kHairChanged | kSkinChanged);
+    constexpr std::uint32_t kSkinChanged = 0x10;
+    std::uint32_t changed = editing.now.look.useSim(*head, lotLife_->outfitCatalog().get()) ? kLookChanged | kHairChanged | kSkinChanged : 0;
+    if (head->fat && setCreateSimBuild(*head->fat)) {
+        changed |= kLookChanged | kBuildChanged;
+    }
+    if (changed != 0) {
+        redrawCreateSimSim(changed);
         createSim_->simBinPicked = true;
         createSim_->events.raise(ts2::sim::CreateSimEvent::UsedSimBin, editing.sim.object);
     }
@@ -141,9 +145,14 @@ void Game::editCreateSimHead(std::size_t i) {
         return;
     }
     auto& editing = *createSim_->editing;
-    if (editing.now.look.useHead(*head, lotLife_->outfitCatalog().get())) {
-        editing.history.push(editing.now, kLookChanged | kHairChanged);
-        redrawCreateSimSim(kLookChanged | kHairChanged);
+    std::uint32_t changed = editing.now.look.useHead(*head, lotLife_->outfitCatalog().get()) ? kLookChanged | kHairChanged : 0;
+    // Counts as a new look too, so that undo draws the Sim again.
+    if (head->fat && setCreateSimBuild(*head->fat)) {
+        changed |= kLookChanged | kBuildChanged;
+    }
+    if (changed != 0) {
+        editing.history.push(editing.now, changed);
+        redrawCreateSimSim(changed);
         createSim_->events.raise(ts2::sim::CreateSimEvent::UsedHeadBin, editing.sim.object);
     }
 }

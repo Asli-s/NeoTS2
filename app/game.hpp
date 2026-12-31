@@ -1119,6 +1119,8 @@ private:
     void showCreateSimHeadBin();
     void editCreateSimHead(std::size_t head);
     void editCreateSimClothes(const app::CreateSimClothes::Click& click);
+    // False when the Sim has that build already.
+    bool setCreateSimBuild(bool fat);
     void redrawCreateSimSim(std::uint32_t changed);
     void redrawCreateSimSim(std::optional<ts2::sim::CreateSimEvent> event);
     void cancelCreateSimSim();

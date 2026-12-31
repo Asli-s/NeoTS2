@@ -1,6 +1,7 @@
 // The lot's objects as scripts move, create, remove, animate and light them.
 #include "lot_life.hpp"
 #include "lot_life_clips.hpp"
+#include "sale_look.hpp"
 
 #include "diag/log.hpp"
 #include "scene/clock_hands.hpp"
@@ -1084,10 +1085,6 @@ bool LotLife::goneBeforeCamera(const ts2::scene::Scene& scene, const ts2::sim::S
     return alpha <= kGoes || (alpha < 1 && goneSims_.contains(sim.id));
 }
 
-// Object data 0x47, the draw style: 3 adds the shape colour to what is behind, 4 blends it over.
-constexpr std::size_t kDrawStyleField = 0x47;
-constexpr std::int16_t kGhostStyle = 3, kFadingStyle = 4;
-
 static std::array<float, 4> shapeColorOf(const ts2::sim::SimObject& object, float alpha) {
     constexpr std::size_t kRedField = 0x49, kGreenField = 0x4A, kBlueField = 0x4B;
     const auto share = [&](std::size_t field) { return static_cast<float>(static_cast<std::uint8_t>(object.data[field])) / 255.0f; };
@@ -1095,7 +1092,7 @@ static std::array<float, 4> shapeColorOf(const ts2::sim::SimObject& object, floa
 }
 
 // A Sim the cutscene's camera looks past goes whole when an object there would be down to three quarters, and
-// is back once nothing fades it at all.
+// is back once nothing fades it at all. In Buy and Build mode a Sim takes the sale colours as objects do.
 void LotLife::fadeSims(ts2::scene::Scene& scene) {
     const auto& cutscene = sim_->world().cutscene();
     const bool fading = cutscene && objectFade_ && objectFade_->subject;
@@ -1111,11 +1108,15 @@ void LotLife::fadeSims(ts2::scene::Scene& scene) {
             goneNow.insert(sim->id);
         }
         const std::uint8_t alpha = gone ? std::uint8_t{0} : ts2::sim::modelAlpha(*sim);
-        const bool ghost = sim->data[kDrawStyleField] == kGhostStyle;
-        if (alpha != 0 && !ghost && sim->data[kDrawStyleField] != kFadingStyle) {
+        const std::int16_t style = drawStyle(*sim);
+        const bool ghost = style == kGhostStyle;
+        const bool seeThrough = alpha == 0 || ghost || style == kFadingStyle;
+        const auto sale = seeThrough ? std::nullopt : saleLook(style, false);
+        if (!seeThrough && !sale) {
             continue;
         }
-        const auto color = shapeColorOf(*sim, static_cast<float>(alpha) / 255.0f);
+        const auto color = sale ? sale->color : shapeColorOf(*sim, static_cast<float>(alpha) / 255.0f);
+        const bool white = sale && sale->whiteAmbient, solid = sale && sale->solid;
         for (const auto& part : actor.skinned) {
             if (part.instance >= scene.instances.size()) {
                 continue;
@@ -1125,9 +1126,11 @@ void LotLife::fadeSims(ts2::scene::Scene& scene) {
                 fadedNearCamera_.push_back(part.instance);
             }
             auto& instance = scene.instances[part.instance];
-            if (instance.shapeColor != color || instance.shapeAdds != ghost) {
+            if (instance.shapeColor != color || instance.shapeAdds != ghost || instance.whiteAmbient != white || instance.shapeSolid != solid) {
                 instance.shapeColor = color;
                 instance.shapeAdds = ghost;
+                instance.whiteAmbient = white;
+                instance.shapeSolid = solid;
                 shapeColored_.push_back(part.instance);
             }
         }
@@ -1136,6 +1139,8 @@ void LotLife::fadeSims(ts2::scene::Scene& scene) {
         if (!faded.contains(instance) && instance < scene.instances.size()) {
             scene.instances[instance].shapeColor.reset();
             scene.instances[instance].shapeAdds = false;
+            scene.instances[instance].whiteAmbient = false;
+            scene.instances[instance].shapeSolid = false;
             shapeColored_.push_back(instance);
         }
     }
@@ -1155,7 +1160,8 @@ void LotLife::fadeObjects(ts2::scene::Scene& scene, const ts2::scene::ScenePose&
 // The shape colour is object data 0x49, 0x4A and 0x4B with the lower of 0x39 and 0x48 as alpha, each the low
 // byte in 255ths. Alpha 0 hides an object in any draw style. What Buy mode's hand can't put down is (1, 0.1,
 // 0.1) at 0.9 with white ambient, and what a Buy tool would take is grey (0.5, 0.5, 0.5) at 0.9. A rug in its
-// own colour (the dance floor) always takes it, solid.
+// own colour (the dance floor) always takes it, solid. The sale colours come before that one and after
+// the others. A laid rug's go over it instead (see showSaleRugs).
 void LotLife::shapeColors(ts2::scene::Scene& scene) {
     for (const auto& placed : scene.placedObjects) {
         if (placed.object > static_cast<std::uint32_t>(INT16_MAX) || placed.instance >= scene.instances.size()) {
@@ -1165,29 +1171,45 @@ void LotLife::shapeColors(ts2::scene::Scene& scene) {
         std::optional<std::array<float, 4>> color;
         const float nearness = object != nullptr && !object->removed ? nearFade(scene, placed, *object) : 1;
         const std::uint8_t alpha = object != nullptr ? ts2::sim::modelAlpha(*object) : std::uint8_t{255};
-        const bool ghost = object != nullptr && !object->removed && object->data[kDrawStyleField] == kGhostStyle;
-        if (object != nullptr && !object->removed && (nearness < 1 || alpha == 0 || ghost || object->data[kDrawStyleField] == kFadingStyle)) {
+        const std::int16_t style = object != nullptr && !object->removed ? drawStyle(*object) : std::int16_t{0};
+        const bool ghost = style == kGhostStyle;
+        std::optional<SaleLook> sale;
+        if (object != nullptr && !object->removed && !isLaidRug(scene, scene.instances[placed.instance])) {
+            sale = saleLook(style, object->definition.field(ts2::objd::field::kType) == ts2::scene::kRugType);
+        }
+        if (object != nullptr && !object->removed && (nearness < 1 || alpha == 0 || ghost || style == kFadingStyle)) {
+            sale.reset();
             color = shapeColorOf(*object, ts2::scene::objectfade::fadedByte(alpha, nearness));
             constexpr std::uint8_t kHalf = 128;
             if (nearness < 1 && alpha >= kHalf) {
                 fadedNearCamera_.push_back(placed.instance);
             }
+        } else if (sale) {
+            color = sale->color;
         } else if (object != nullptr && !object->removed && ts2::scene::showsOwnColor(object->definition)) {
             color = shapeColorOf(*object, 1.0f);
         }
         const bool designHover = designHovered_ != 0 && placed.object == designHovered_;
-        const bool refused = handRefusedParts_.contains(placed.object) || designHover;
+        const bool toolLook = handRefusedParts_.contains(placed.object) || designHover;
         if (designHover) {
             color = std::array<float, 4>{0.5f, 0.5f, 0.5f, 0.9f};
-        } else if (refused) {
+        } else if (toolLook) {
             color = std::array<float, 4>{1.0f, 0.1f, 0.1f, 0.9f};
         }
+        if (toolLook) {
+            sale.reset();
+        }
         auto& instance = scene.instances[placed.instance];
-        const bool adds = ghost && !refused;
-        if (instance.shapeColor != color || instance.shapeAdds != adds || instance.refusedLook != refused) {
+        const bool adds = ghost && !toolLook;
+        const bool refused = toolLook || (sale && sale->adds);
+        const bool white = sale && sale->whiteAmbient, solid = sale && sale->solid;
+        if (instance.shapeColor != color || instance.shapeAdds != adds || instance.refusedLook != refused || instance.whiteAmbient != white ||
+            instance.shapeSolid != solid) {
             instance.shapeColor = color;
             instance.shapeAdds = adds;
             instance.refusedLook = refused;
+            instance.whiteAmbient = white;
+            instance.shapeSolid = solid;
             shapeColored_.push_back(placed.instance);
         }
     }
@@ -1258,8 +1280,6 @@ void LotLife::relightAll(ts2::scene::Scene& scene) {
     relit_.erase(std::unique(relit_.begin(), relit_.end()), relit_.end());
 }
 
-// An object takes the sun that reaches it under the buildings' shadow where it stands now, and a
-// thing or a Sim the lights of the room it is in (doors and windows keep theirs).
 void LotLife::relight(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, int storey) {
     if (index >= scene.instances.size()) {
         return;

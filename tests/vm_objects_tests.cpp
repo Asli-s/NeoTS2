@@ -1088,6 +1088,23 @@ void madePersonKeepsItsPointsAndSign() {
     CHECK(few[2] == 900 && ts2::sim::MadePerson::fromPersonData(few).turnOns == (std::array<int, 3>{}));
 }
 
+void theDiceStartAPersonOver() {
+    ts2::sim::MadePerson person;
+    person.setSign(4);
+    person.setFitness(ts2::sim::MadePerson::kFatFitness);
+    person.aspiration = 4;
+    person.turnOns = {14, 34, 15};
+    person.bio = "Likes cake.";
+    person.startOver(1);
+    CHECK(person.sign == 1 && person.traits == (std::array<std::int16_t, 5>{800, 300, 300, 500, 600}));
+    CHECK(person.traitCopy == (std::array<std::int16_t, 5>{500, 300, 600, 800, 300}));
+    std::vector<std::int16_t> pd(0xCB, 0);
+    person.toPersonData(pd);
+    CHECK(pd[0x2F] == 500 && pd[0x33] == 300 && ts2::sim::MadePerson::fromPersonData(pd).traitCopy == person.traitCopy);
+    CHECK(person.aspiration == 0 && person.fitness == 500 && person.bodyFlags == 0);
+    CHECK(person.turnOns == (std::array<int, 3>{14, 34, 15}) && person.bio == "Likes cake.");
+}
+
 void eachPersonalityStepHasItsSound() {
     using ts2::sim::traitStepSound;
     CHECK(traitStepSound(0).empty() && traitStepSound(-100).empty() && traitStepSound(150).empty() && traitStepSound(1100).empty());
@@ -10401,6 +10418,7 @@ std::vector<Test> vmObjectTests() {
         {"loaded Placeholders and TemplatePersons are kept until unload", loadedPlaceholdersAreKeptUntilUnload},
         {"loaded objects keep their saved attributes", loadedObjectsKeepTheirSavedAttributes},
         {"a made person keeps its points and sign", madePersonKeepsItsPointsAndSign},
+        {"the dice start a person over", theDiceStartAPersonOver},
         {"each personality step has its sound", eachPersonalityStepHasItsSound},
         {"a made pet leaves the Sim's traits alone", madePetLeavesTheSimsTraitsAlone},
         {"a made Sim is checked in the game's order", madeSimIsCheckedInTheGamesOrder},

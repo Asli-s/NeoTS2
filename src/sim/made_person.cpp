@@ -32,6 +32,9 @@ MadePerson MadePerson::fromPersonData(std::span<const std::int16_t> personData) 
     for (std::size_t i = 0; i < person.traits.size(); ++i) {
         person.traits[i] = std::clamp<std::int16_t>(at(kPersonalityTraits[i]), 0, kMostTrait);
     }
+    for (std::size_t i = 0; i < person.traitCopy.size(); ++i) {
+        person.traitCopy[i] = at(kTraitCopies + i);
+    }
     person.sign = at(kSign);
     person.aspiration = at(kAspiration);
     person.fitness = at(kFitness);
@@ -44,6 +47,9 @@ MadePerson MadePerson::fromPersonData(std::span<const std::int16_t> personData) 
 void MadePerson::toPersonData(std::span<std::int16_t> personData) const {
     for (std::size_t i = 0; i < traits.size(); ++i) {
         set(personData, kPersonalityTraits[i], traits[i]);
+    }
+    for (std::size_t i = 0; i < traitCopy.size(); ++i) {
+        set(personData, kTraitCopies + i, traitCopy[i]);
     }
     set(personData, kSign, sign);
     set(personData, kAspiration, aspiration);
@@ -86,6 +92,16 @@ void MadePerson::setSign(std::int16_t newSign) {
         const auto it = own.find(kPersonalityTraits[i]);
         traits[i] = it != own.end() ? it->second : std::int16_t{0};
     }
+}
+
+void MadePerson::startOver(std::int16_t drawnSign) {
+    setSign(drawnSign);
+    for (std::size_t i = 0; i < traitCopy.size(); ++i) {
+        const auto trait = std::ranges::find(kPersonalityTraits, kCopiedTraits[i]);
+        traitCopy[i] = traits[static_cast<std::size_t>(trait - kPersonalityTraits.begin())];
+    }
+    aspiration = 0;
+    setFitness(kNormalFitness);
 }
 
 std::string_view traitStepSound(int value) {

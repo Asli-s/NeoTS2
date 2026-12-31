@@ -379,6 +379,11 @@ public:
     std::vector<ts2::sim::PieChoice> pieMenu(std::uint32_t object, bool shift = false);
     // Build and Buy modes show the lot's plants in their summer look, whatever the season.
     void setSummerLooks(bool on) { summerLooks_ = on; }
+    // `shop` is the business's build tools page being open (see saleStyle).
+    void setSaleLooks(bool buyOrBuild, bool shop) {
+        buyOrBuild_ = buyOrBuild;
+        shopOpen_ = shop;
+    }
     // The lot as it is built now.
     void setLot(std::shared_ptr<const ts2::content::Lot> lot) { lot_ = std::move(lot); }
     const ts2::content::Lot* lot() const { return lot_.get(); }
@@ -447,6 +452,7 @@ public:
         std::int16_t facing = 0;
         std::int16_t container = 0;  // the object whose container slot `slot` it is in, 0 on the floor
         std::int16_t slot = -1;
+        float elevation = 0;  // over the floor
     };
     // Why the hand can't lift an object: the game's placement error code (0x26 it can't be moved,
     // 0x27 a part of it is in use, 0x39 a Sim is in its slots, 0x3A something in its slots is in use)
@@ -1573,6 +1579,25 @@ private:
     std::map<std::int16_t, std::uint32_t> groupsCheckedAt_;
     std::set<std::int16_t> regroup_;
     bool summerLooks_ = false;
+    bool buyOrBuild_ = false, shopOpen_ = false;
+    // Its own style (data 0x47) or a sale style.
+    std::int16_t drawStyle(const ts2::sim::SimObject& object) const;
+    static bool isLaidRug(const ts2::scene::Scene& scene, const ts2::scene::Instance& instance);
+    // A laid rug's own model, drawn over it in its sale colour, and what it was last shown with.
+    struct SaleRug {
+        std::size_t instance = 0;
+        std::string model;
+        std::uint32_t materialVersion = 0;
+        std::int16_t style = 0;
+        ts2::scene::Transform place;
+        int level = 0, lightSet = -1;
+        bool shown = false;
+    };
+    std::map<std::uint32_t, SaleRug> saleRugs_;  // by object
+    // Called after the materials' update.
+    void showSaleRugs(ts2::scene::Scene& scene);
+    // False when the object is no laid rug or has no sale colour.
+    bool showSaleRug(ts2::scene::Scene& scene, const ts2::scene::PlacedObject& placed);
     std::shared_ptr<const ts2::content::Lot> lot_;
     std::optional<ts2::scene::SeasonLook> dressedFor_;  // the season the lot's objects wear
     std::map<std::int16_t, std::size_t> created_;  // created objects in the scene: id -> instance
@@ -1704,6 +1729,7 @@ private:
     struct HandSlotMemory {
         std::int16_t slot = -1;
         std::int16_t container = -1;
+        std::uint32_t skipped = 0;
     };
     HandSlotMemory handSlotMemory_;  // see handSlotAt
     bool moveObjects_ = false;

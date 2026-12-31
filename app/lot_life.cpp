@@ -978,6 +978,7 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
         list->erase(std::unique(list->begin(), list->end()), list->end());
     }
     objectMaterials_.update(sim_->world(), scene);
+    showSaleRugs(scene);
     lookHeads(scene, drawnMs());
 }
 

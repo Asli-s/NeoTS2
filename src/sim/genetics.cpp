@@ -429,7 +429,7 @@ std::int16_t signPetValue(std::int16_t sign) {
 }
 
 std::string fillMadeSimPersonData(std::span<std::int16_t> personData, std::uint32_t guid, SimRandom& random) {
-    constexpr std::size_t kZodiac = 0x46, kGuidLow = 0x58, kAspiration = 0x2E, kTraitCopy = 0x2F, kPetValue = 0xC7,
+    constexpr std::size_t kZodiac = 0x46, kGuidLow = 0x58, kAspiration = 0x2E, kPetValue = 0xC7,
                           kLifeStage = 0x3A, kSpecies = 0xBA, kGender = 0x41;
     if (personData.size() <= kPetValue) {
         return {};
@@ -446,10 +446,8 @@ std::string fillMadeSimPersonData(std::span<std::int16_t> personData, std::uint3
         personData[trait] = value;
     }
     personData[kAspiration] = signAspiration(sign, personData[kLifeStage]);
-    // The copy holds neat, nice, active, outgoing and playful, in that order.
-    static constexpr std::array<std::size_t, 5> kCopied{7, 2, 3, 6, 5};
-    for (std::size_t i = 0; i < kCopied.size(); ++i) {
-        personData[kTraitCopy + i] = personData[kCopied[i]];
+    for (std::size_t i = 0; i < kCopiedTraits.size(); ++i) {
+        personData[kTraitCopies + i] = personData[kCopiedTraits[i]];
     }
     return drawnFaceRegions(personData[kGender] == 1, random);
 }

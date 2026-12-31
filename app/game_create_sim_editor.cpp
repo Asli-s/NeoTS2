@@ -175,6 +175,19 @@ void Game::keepCreateSimNames() {
     }
 }
 
+bool Game::setCreateSimBuild(bool fat) {
+    using ts2::sim::MadePerson;
+    auto& editing = *createSim_->editing;
+    const std::int16_t fitness = fat ? MadePerson::kFatFitness : MadePerson::kNormalFitness;
+    if (editing.now.person.fitness == fitness) {
+        return false;
+    }
+    editing.now.person.setFitness(fitness);
+    editing.now.look.setFitness(fat ? 2 : 0);
+    ts2::sim::CreateSimLot(lotLife_->simulation(), createSim_->college).setPerson(editing.sim, editing.now.person);
+    return true;
+}
+
 // The scripts hear of the change once the new body is worn.
 void Game::redrawCreateSimSim(std::uint32_t changed) {
     constexpr std::uint32_t kPetLookChanged = 0x801;
@@ -243,21 +256,14 @@ void Game::editCreateSimSim(const app::CreateSimWindow::Click& click) {
         chooseCreateSimGene(ts2::sim::kSkinGene, click.tone);
         changed = editing.now.look.setSkin(click.tone, catalog) ? kSkinChanged : 0;
         break;
-    case Action::Fitness: {
+    case Action::Fitness:
         // No event is raised.
-        using ts2::sim::MadePerson;
-        const std::int16_t fitness = click.flag != 0 ? MadePerson::kFatFitness : MadePerson::kNormalFitness;
-        if (editing.now.person.fitness == fitness) {
-            break;
-        }
-        editing.now.person.setFitness(fitness);
-        editing.now.look.setFitness(click.flag != 0 ? 2 : 0);
-        // The body takes its shape from the person data.
-        ts2::sim::CreateSimLot(lotLife_->simulation(), createSim_->college).setPerson(editing.sim, editing.now.person);
-        changed = kFitnessChanged;
+        changed = setCreateSimBuild(click.flag != 0) ? kFitnessChanged : 0;
         break;
-    }
     case Action::Random:
+        editing.now.person.startOver(static_cast<std::int16_t>(std::uniform_int_distribution<int>(1, 12)(createSimRandom_)));
+        editing.now.look.setFitness(0);
+        ts2::sim::CreateSimLot(lotLife_->simulation(), createSim_->college).setPerson(editing.sim, editing.now.person);
         editing.now.look.randomize(EditedSim::kEverything, catalog, lookRandom_);
         editing.history.push(editing.now, kEverythingChanged);
         redrawCreateSimSim(CreateSimEvent::Age);
