@@ -16,6 +16,8 @@ public:
 
     // `panel` is the live panel's root window, which holds the meter and the popup's anchor.
     void attach(ts2::ui::Screen& screen, int panel, std::uint32_t script);
+    // Whether the button is a mood meter. A click on one opens and closes the needs.
+    static bool isMeter(std::uint32_t button);
     // The Sims' panel has a mood meter and an anchor for each state of the wants.
     void setWantsOpen(bool open);
     void mouseAt(int x, int y) { popup_.mouseAt(x, y); }

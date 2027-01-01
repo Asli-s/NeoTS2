@@ -114,7 +114,7 @@ public:
     // The sub-panel that is open, and closing it.
     Sub sub() const { return sub_; }
     void closeSub() {
-        sub_ = Sub::None;
+        openSub(Sub::None);
         layout();
     }
     // `flags9E` and `flags54` are the Sim's person data 0x9E and 0x54.
@@ -153,6 +153,7 @@ public:
         simology_.tickPopup();
         wantsTileFade_.tick();
         frontCapOpenFade_.tick();
+        wantsPopoutFade_.tick();
     }
     // The mouse is at (x, y): a want's or memory's popup closes when it leaves the wants or memories.
     void mouseMoved(int x, int y) {
@@ -227,9 +228,13 @@ private:
     bool playGlow(bool reverse);
     Sub sub_ = Sub::Needs;
     int thermometerShown_ = -1;  // the thermometer picture shown, -1 until set
-    // The wants' background tile and the open front cap. Their script turns fade effects on, so they
-    // fade in and out as the wants open and close.
-    PopupFade wantsTileFade_, frontCapOpenFade_;
+    // The wants' background tile, the open front cap, and the tall background that stands in for both.
+    // They fade as the frame grows and shrinks. Opening or closing the wants, or another Sim, changes them at once.
+    PopupFade wantsTileFade_, frontCapOpenFade_, wantsPopoutFade_;
+    void jumpWantsFrame();
+    // With the panel's sound when something opens from nothing or closes to nothing.
+    void openWants(bool open);
+    void openSub(Sub sub);
     NeedsPanel needs_;
     MoodMeter mood_;
     AspirationBars aspirationBars_;

@@ -4436,6 +4436,11 @@ void LotUi::showLife(LotLife& life) {
         showLivePanel(shown);
         portraitShown_ = -1;
     }
+    if (petShown_ && liveMode() && panel_.sub() == LivePanel::Sub::Rewards) {
+        panel_.closeSub();
+        rewardsPaused_ = false;
+        rewardsSwitched_ = Action::RewardsClosed;
+    }
     // Portraits are made with as much detail as the UI Size shows.
     for (auto* pictures : {&targets_, &relationshipPictures_, &customerPictures_, &employeePictures_, &memoryPortraits_, &wantPopupPortraits_, &queuePortraits_, &phoneBookPortraits_,
                            &notificationSmallPortraits_, &adoptionPortraits_}) {

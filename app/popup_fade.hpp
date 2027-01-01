@@ -6,6 +6,9 @@
 
 namespace app {
 
+// Plays when a part of a panel opens or closes, apart from the click of its button.
+constexpr const char* panelSound(bool open) { return open ? "ui_panel_open" : "ui_panel_close"; }
+
 // A popup that fades in when shown and out when hidden, as the game's popups do: their windows have
 // fade effects on, which take 500 ms each way at an even pace. A popup shown again while fading out
 // fades back in from where it was.

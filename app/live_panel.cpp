@@ -86,6 +86,7 @@ void LivePanel::attach(ts2::ui::Screen& screen, int panel) {
     screen.setVisible(screen.find(panel, kAspirations), true);
     wantsTileFade_.attach(screen, screen.find(panel, kWantsTile));
     frontCapOpenFade_.attach(screen, screen.find(panel, kFrontCapOpen));
+    wantsPopoutFade_.attach(screen, screen.find(panel, kWantsPopout));
     inventorySim_ = 0;
     screen.setVisible(screen.find(panel, kThermometer), true);
     thermometerShown_ = -1;
@@ -105,7 +106,7 @@ void LivePanel::setInventoryButton(std::int16_t sim, std::int16_t flags9E, std::
         screen_->setEnabled(screen_->find(c, kInventoryButton), !greyed);
     }
     if (greyed) {
-        sub_ = sub_ == Sub::Rewards ? Sub::None : sub_;
+        openSub(sub_ == Sub::Rewards ? Sub::None : sub_);
     } else if (sub_ == Sub::Rewards || sub_ == Sub::Roommate) {
         sub_ = roommate ? Sub::Roommate : Sub::Rewards;
     }
@@ -133,14 +134,20 @@ bool LivePanel::clicked(int window) {
         return false;
     }
     const std::uint32_t id = screen_->id(window);
-    auto toggle = [&](Sub sub) { sub_ = sub_ == sub ? Sub::None : sub; };
+    const bool wantsWereOpen = wantsOpen_;
+    auto toggle = [&](Sub sub) {
+        openSub(sub_ == sub ? Sub::None : sub);
+        if (sub_ != Sub::None && narrowScreen()) {
+            openWants(false);
+        }
+    };
     if (screen_->parent(window) == screen_->find(panel_, kAspirations) || id == AspirationPopup::kButton || id == InfluencePopup::kButton) {
-        wantsOpen_ = !wantsOpen_;
+        openWants(!wantsOpen_);
         if (wantsOpen_ && narrowScreen()) {
-            sub_ = Sub::None;
+            openSub(Sub::None);
         }
         setGrow(tallWants_ ? Grow::Tall : Grow::Short);
-    } else if (id == kNeedsButton) {
+    } else if (id == kNeedsButton || MoodPopup::isMeter(id)) {
         toggle(Sub::Needs);
     } else if (id == kRelationshipsButton) {
         toggle(Sub::Relationships);
@@ -157,7 +164,23 @@ bool LivePanel::clicked(int window) {
                rewards_.clicked(window);
     }
     layout();
+    if (wantsOpen_ != wantsWereOpen) {
+        jumpWantsFrame();
+    }
     return true;
+}
+
+void LivePanel::openWants(bool open) {
+    if (std::exchange(wantsOpen_, open) != open) {
+        screen_->queueSound(panelSound(open));
+    }
+}
+
+void LivePanel::openSub(Sub sub) {
+    const bool wasOpen = std::exchange(sub_, sub) != Sub::None;
+    if (const bool open = sub != Sub::None; open != wasOpen) {
+        screen_->queueSound(panelSound(open));
+    }
 }
 
 void LivePanel::setAspiration(std::int16_t aspiration) {
@@ -181,10 +204,8 @@ void LivePanel::setWants(const std::vector<WantsPanel::Want>& wants, const std::
     growSim_ = refill.sim;
     if (!sameSim || !wantsOpen_) {
         setGrow(tallWants_ ? Grow::Tall : Grow::Short);
-        // Another Sim's frame shows at once, without the tile and front cap fading.
         if (!sameSim) {
-            wantsTileFade_.jump();
-            frontCapOpenFade_.jump();
+            jumpWantsFrame();
         }
     } else if (!tallWants_) {
         setGrow(Grow::Short);
@@ -206,6 +227,12 @@ void LivePanel::setGrow(Grow grow) {
     grow_ = grow;
     if ((grow == Grow::GlowOut || grow == Grow::Tall) != wasTall) {
         layout();
+    }
+}
+
+void LivePanel::jumpWantsFrame() {
+    for (PopupFade* fade : {&wantsTileFade_, &frontCapOpenFade_, &wantsPopoutFade_}) {
+        fade->jump();
     }
 }
 
@@ -238,7 +265,7 @@ void LivePanel::layout() {
     wantsTileFade_.show(wantsOpen_ && !tall);
     place(kWantsTile, kClosedFrontX, kFrameY);
     s.resize(s.find(panel_, kWantsTile), kOpenFrontX - kClosedFrontX, s.height(s.find(panel_, kWantsTile)));
-    show(kWantsPopout, tall);
+    wantsPopoutFade_.show(tall);
     place(kWantsPopout, kClosedFrontX, s.y(s.find(panel_, kWantsPopout)));
     show(kFrontCapClosed, !wantsOpen_);
     frontCapOpenFade_.show(wantsOpen_ && !tall);

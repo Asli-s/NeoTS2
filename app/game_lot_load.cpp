@@ -942,6 +942,7 @@ void Game::startLotLife() {
             lotLife_->simulation().tick();
         }
         lotLife_->setPaused(!options_.unpaused && !movedIn);
+        pausedBeforeRewards_ = lotLife_->paused();
         if (options_.speed) {
             lotLife_->setSpeed(*options_.speed);
         }

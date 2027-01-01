@@ -20,6 +20,8 @@ void MoodPopup::attach(ts2::ui::Screen& screen, int panel, std::uint32_t script)
     popup_.setPlace(kMeter, kAnchor);
 }
 
+bool MoodPopup::isMeter(std::uint32_t button) { return button == kMeter || button == kMeter + 1; }
+
 void MoodPopup::setWantsOpen(bool open) {
     const std::uint32_t step = open ? 1 : 0;
     popup_.setPlace(kMeter + step, kAnchor + step);

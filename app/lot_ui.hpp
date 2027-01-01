@@ -261,7 +261,7 @@ public:
     Mode mode() const { return mode_; }
     bool liveMode() const { return mode_ == Mode::Live; }
     // Whether live mode's inventory and rewards panel is open, which gives the lot Buy mode's hand.
-    // Selecting a pet hides the panel.
+    // Selecting a pet closes the panel.
     bool inventoryHand() const { return liveMode() && !petShown_ && panel_.sub() == LivePanel::Sub::Rewards; }
     bool handMode() const { return buyOrBuild() || (inventoryHand() && buildBuyAllowed_); }
     bool handOff() const { return inventoryHand() && (!buildBuyAllowed_ || panel_.cartTab()); }

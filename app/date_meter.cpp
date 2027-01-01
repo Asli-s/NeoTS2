@@ -252,7 +252,7 @@ void DateMeter::showPartner(const Shown& shown) {
 
 void DateMeter::openWants(bool open) {
     if (open != wantsOpen_) {
-        sounds_.emplace_back(open ? "ui_panel_open" : "ui_panel_close");
+        sounds_.emplace_back(panelSound(open));
     }
     wantsOpen_ = open;
     if (!open) {

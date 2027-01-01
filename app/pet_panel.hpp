@@ -9,7 +9,6 @@
 #include "mood_popup.hpp"
 #include "needs_panel.hpp"
 #include "pet_job_page.hpp"
-#include "popup_fade.hpp"
 #include "relationships_panel.hpp"
 #include "ui/screen.hpp"
 
@@ -36,7 +35,6 @@ public:
     void attach(ts2::ui::Screen& screen, int panel);
     // Moves the panel's fades and its Mood Meter popup on. Call it every frame.
     void tick() {
-        endCapSubFade_.tick();
         moodPopup_.update();
         moodPopup_.tick();
         relationships_.tick();
@@ -126,8 +124,6 @@ private:
 
     ts2::ui::Screen* screen_ = nullptr;
     int panel_ = -1;
-    // The end cap shown with a sub-panel open. Its script turns fade effects on, so it fades in and out.
-    PopupFade endCapSubFade_;
     MoodPopup moodPopup_;
     // The sub-panels' contents, by Sub after None.
     std::array<int, 4> contents_{-1, -1, -1, -1};

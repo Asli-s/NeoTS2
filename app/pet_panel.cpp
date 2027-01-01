@@ -1,5 +1,6 @@
 #include "pet_panel.hpp"
 
+#include "popup_fade.hpp"
 #include "platform/platform.hpp"
 
 namespace app {
@@ -59,7 +60,6 @@ void PetPanel::attach(ts2::ui::Screen& screen, int panel) {
     mood_.attach(screen, panel);
     age_.attach(screen, panel, kAgeWindows);
     screen.setVisible(screen.find(panel, kButtonHolder), true);
-    endCapSubFade_.attach(screen, screen.find(panel, kEndCapSub));
     moodPopup_.attach(screen, panel, MoodPopup::kPetScript);
     layout();
 }
@@ -94,7 +94,11 @@ bool PetPanel::clicked(int window) {
         return relationships_.clicked(window) || behaviors_.clicked(window) || interests_.clicked(window) || memories_.clicked(window);
     }
     // A button opens its sub-panel, or closes it when it is open.
+    const bool wasOpen = sub_ != Sub::None;
     sub_ = sub_ == picked ? Sub::None : picked;
+    if (const bool open = sub_ != Sub::None; open != wasOpen) {
+        screen_->queueSound(panelSound(open));
+    }
     layout();
     return true;
 }
@@ -174,7 +178,7 @@ void PetPanel::layout() {
     s.move(holder, s.x(holder), s.height(panel_) - s.height(holder));
     // With a sub-panel open, its end cap closes the holder's right edge and the tile runs up to it.
     const int capSub = part(kEndCapSub), cap = part(kEndCap), tile = part(kSubTile);
-    endCapSubFade_.show(content >= 0);
+    s.setVisible(capSub, content >= 0);
     s.setVisible(tile, content >= 0);
     s.setVisible(cap, content < 0);
     s.setVisible(part(kNoSubPiece), content < 0);
