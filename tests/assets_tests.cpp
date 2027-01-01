@@ -1046,6 +1046,10 @@ void clothesAreDrawnOverTheSkinByGroup() {
         const int scalp = builder.material("_skin_plant_bare");
         CHECK(scalp >= 0 && builder.scene().materials[static_cast<std::size_t>(scalp)].image >= 0);
         CHECK(ts2::scene::hairOverScalp(builder, assets, look, "glass") == "glass");
+        ts2::scene::SimLook bare;
+        const auto head = [] { return std::vector<ts2::scenegraph::MaterialOverride>{{"skin", "hair"}}; };
+        CHECK(ts2::scene::hairOverScalp(builder, assets, bare, "bare", head) == "_skin_bare");
+        CHECK(ts2::scene::hairOverScalp(builder, assets, bare, "bare") == "bare");
     }
     std::filesystem::remove_all(root);
 }
@@ -1529,6 +1533,9 @@ void theDefaultSkinIsTheFirstMediumSkinPart() {
     const auto* teen = defaultSkinPart(catalog, kTeenAge, 1, 1);
     CHECK(teen && teen->key.instance == 4);
     CHECK(!defaultSkinPart(catalog, kElderAge, 1, 1) && !defaultSkinPart(catalog, kAdultAge, 2, 1));
+    catalog.parts.push_back(part(5, kHairPart, kAdultAge, medium));
+    const auto* head = defaultSkinPart(catalog, kYoungAdultAge, 1, 1, {kHairPart});
+    CHECK(head && head->key.instance == 5);
 }
 
 // A Sim wears the last of its outfit list's hairs, tops, bottoms and bodies, and every face and

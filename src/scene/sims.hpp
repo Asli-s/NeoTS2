@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -184,16 +185,21 @@ std::map<std::pair<std::size_t, std::size_t>, std::string> clothesComposites(
 // The part the game falls back to for a clothing group its Sim's skin set has no material for: the
 // first skin part the catalog lists in skin tone 2 (medium) for the Sim's age (a young adult's asked
 // as an adult's), gender and species, among full bodies, then bottoms, then tops. Null when there
-// is none.
-const CatalogPart* defaultSkinPart(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, std::uint32_t species);
+// is none. For the head under a hair, `parts` is kHairPart alone.
+const CatalogPart* defaultSkinPart(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, std::uint32_t species,
+                                   std::initializer_list<std::uint32_t> parts = {kBodyPart, kBottomPart, kTopPart});
 // That part's materials by subset name. Empty when there is none or it can't be read.
 std::vector<scenegraph::MaterialOverride> defaultSkinSet(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age,
-                                                         std::uint32_t gender, std::uint32_t species);
+                                                         std::uint32_t gender, std::uint32_t species,
+                                                         std::initializer_list<std::uint32_t> parts = {kBodyPart, kBottomPart, kTopPart});
 
 // The material for a hair's scalp (its "hair" subset) drawn over the Sim's bald head and plant head,
 // named as the game names the composite ("_amhairbald_skin_s5_amhairpompodore_grey"). A layer with
 // no texture is left out as in clothesComposites. `material` when it isn't SimSkin or no layer has a texture.
-std::string hairOverScalp(SceneBuilder& builder, Assets& assets, const SimLook& look, const std::string& material);
+// A Sim without a bald head of its own, such as one whose custom skin was removed, takes the medium
+// skin's: from `defaultHead` when given, otherwise from the assets' catalog.
+std::string hairOverScalp(SceneBuilder& builder, Assets& assets, const SimLook& look, const std::string& material,
+                          const std::function<std::vector<scenegraph::MaterialOverride>()>& defaultHead = {});
 
 // An empty tone takes any.
 struct FaceTones {

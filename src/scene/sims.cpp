@@ -31,6 +31,7 @@
 #include <map>
 #include <optional>
 #include <string_view>
+#include <utility>
 
 namespace sg = ts2::scenegraph;
 
@@ -1263,14 +1264,15 @@ std::vector<sg::MaterialOverride> skinSetUnder(const SimLook& look, std::uint32_
 
 } // namespace
 
-const CatalogPart* defaultSkinPart(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, std::uint32_t species) {
+const CatalogPart* defaultSkinPart(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, std::uint32_t species,
+                                   std::initializer_list<std::uint32_t> parts) {
     PartQuery query;
     query.age = age == kYoungAdultAge ? kAdultAge : age;
     query.gender = gender;
     query.species = species;
     query.category = kSkinCategory;
     query.skinTone = catalogGuid("00000002-0000-0000-0000-000000000000");
-    for (const std::uint32_t part : {kBodyPart, kBottomPart, kTopPart}) {
+    for (const std::uint32_t part : parts) {
         query.part = part;
         if (const auto found = findParts(catalog, query); !found.empty()) {
             return found.front();
@@ -1280,8 +1282,8 @@ const CatalogPart* defaultSkinPart(const OutfitCatalog& catalog, std::uint32_t a
 }
 
 std::vector<sg::MaterialOverride> defaultSkinSet(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age,
-                                                 std::uint32_t gender, std::uint32_t species) {
-    const CatalogPart* part = defaultSkinPart(catalog, age, gender, species);
+                                                 std::uint32_t gender, std::uint32_t species, std::initializer_list<std::uint32_t> parts) {
+    const CatalogPart* part = defaultSkinPart(catalog, age, gender, species, parts);
     if (part == nullptr) {
         return {};
     }
@@ -1660,16 +1662,23 @@ std::string faceWithOverlays(SceneBuilder& builder, const SimLook& look, const s
     return builder.layeredMaterial(name, material, {}, look.faceOverlays) >= 0 ? name : material;
 }
 
-std::string hairOverScalp(SceneBuilder& builder, Assets& assets, const SimLook& look, const std::string& material) {
+std::string hairOverScalp(SceneBuilder& builder, Assets& assets, const SimLook& look, const std::string& material,
+                          const std::function<std::vector<sg::MaterialOverride>()>& defaultHead) {
     // A scalp is composited as clothes are, and a layer without a texture it can find is left out.
     // The bald head's material is the base, so a scalp that blends is drawn solid.
     if (!isSimSkinMaterial(assets, material)) {
         return material;
     }
+    std::string head = look.skinHair;
+    if (head.empty()) {
+        const auto set = defaultHead ? defaultHead()
+                                     : defaultSkinSet(assets, assets.outfitCatalog(), look.age, look.gender, look.species, {kHairPart});
+        head = set.empty() ? std::string() : set.front().material;
+    }
     std::string name;
     std::vector<std::string> textures;
     std::size_t skinLayers = 0;
-    for (const std::string* layer : {&look.skinHair, &look.plantHead, &material}) {
+    for (const std::string* layer : {&std::as_const(head), &look.plantHead, &material}) {
         if (layer->empty()) {
             continue;
         }
@@ -1679,7 +1688,7 @@ std::string hairOverScalp(SceneBuilder& builder, Assets& assets, const SimLook& 
             skinLayers += layer != &material ? 1 : 0;
         }
     }
-    const std::string& base = look.skinHair.empty() ? material : look.skinHair;
+    const std::string& base = head.empty() ? material : head;
     if (textures.empty() || builder.compositeMaterial(name, base, textures, skinLayers, "SimSkin") < 0) {
         return material;
     }
