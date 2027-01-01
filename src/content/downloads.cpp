@@ -146,6 +146,9 @@ void walk(const fs::path& folder, int depth, bool inDownloads, Found& found) {
             items.push_back({folded(name), paths::listingKey(name), *it, isFolder});
         }
     }
+    if (error) {
+        diag::warning("downloads: a folder can't be read: " + diag::utf8(folder) + ": " + error.message());
+    }
     std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
         return a.order != b.order ? a.order < b.order : a.entry.path() < b.entry.path();
     });
@@ -301,18 +304,27 @@ void readFolder(const fs::path& saveFolder, const fs::path& indexFile) {
     for (IndexedPackage& p : saved) {
         savedByPath.emplace(folded(p.path), &p);
     }
+    // A package that couldn't be read last time is tried again, as it may only have been locked or still copying.
     std::vector<IndexedPackage*> toRead;
+    bool changed = saved.size() != list.size();
+    std::vector<const IndexedPackage*> triedAgain;
     for (IndexedPackage& p : list) {
         const auto it = savedByPath.find(folded(p.path));
-        if (it != savedByPath.end() && it->second->size == p.size && it->second->modified == p.modified) {
-            p.usable = it->second->usable;
+        const bool same = it != savedByPath.end() && it->second->size == p.size && it->second->modified == p.modified;
+        if (same && it->second->usable) {
+            p.usable = true;
             p.entries = std::move(it->second->entries);
-        } else {
-            toRead.push_back(&p);
+            continue;
         }
+        changed = changed || !same;
+        if (same) {
+            triedAgain.push_back(&p);
+        }
+        toRead.push_back(&p);
     }
     readAll(toRead);
-    if (!indexFile.empty() && (!toRead.empty() || saved.size() != list.size())) {
+    changed = changed || std::ranges::any_of(triedAgain, &IndexedPackage::usable);
+    if (!indexFile.empty() && changed) {
         saveIndex(indexFile, list);
     }
     std::size_t leftOut = 0, resources = 0;

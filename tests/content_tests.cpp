@@ -1242,6 +1242,18 @@ void downloadsLoadInTheGamesOrder() {
     const auto* left = third.find({kType, kUiText, 0x99, 0});
     CHECK(left != nullptr && third.read(*left) == std::vector<std::uint8_t>{6});
 
+    write("b.package", kUiText, 7);
+    CHECK(fs::file_size(downloads / "b.package") == bSize);
+    fs::last_write_time(downloads / "b.package", bTime + std::chrono::hours(1));
+    for (int start = 0; start < 2; ++start) {
+        ts2::content::loadDownloads(other, indexFile);
+        ts2::content::ResourceIndex readable;
+        CHECK(ts2::content::addDownloads(readable) == 2);
+    }
+    {
+        std::ofstream(downloads / "b.package", std::ios::binary) << "no package";
+    }
+
     // A damaged saved index only means the packages are read again.
     {
         std::ofstream(indexFile, std::ios::binary | std::ios::trunc) << "NDLI damaged";
