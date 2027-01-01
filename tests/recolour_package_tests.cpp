@@ -503,6 +503,14 @@ void otherDesignsComeFromTheCatalog() {
     }
 }
 
+void recolourRowsMatchInAnyLetterCase() {
+    const std::vector<std::string> rows{"showervalue_surfaces_clean", "showervalue_Surfaces_Dirty", "showerValue"};
+    CHECK(ts2::sim::recolourRow(rows, "showerValue_cres", "surfaces", "##0x1c050000!mine_Dirty") == 1u);
+    CHECK(ts2::sim::recolourRow(rows, "showerValue_cres", "Surfaces", "mine_clean") == 0u);
+    CHECK(ts2::sim::recolourRow(rows, "showerValue", "surfaces", "mine_clean") == 2u);
+    CHECK(!ts2::sim::recolourRow(rows, "showerValue_cres", "curtain", "mine_clean"));
+}
+
 void missingLooksComeFromTheObject() {
     Files files;
     const texture::Levels clean = noisyTexture(8, kDxt1, 1), dirty = noisyTexture(8, kDxt1, 2);
@@ -932,6 +940,7 @@ std::vector<Test> recolourPackageTests() {
         {"a lamp's recolour takes its looks and its frame", aLampTakesItsLooksAndItsFrame},
         {"a subset's other designs come from the catalog", otherDesignsComeFromTheCatalog},
         {"looks a colour lacks come from the object", missingLooksComeFromTheObject},
+        {"recolour rows match in any letter case", recolourRowsMatchInAnyLetterCase},
         {"a material's tint goes into the pixels", aTintGoesIntoThePixels},
         {"only drawn textures take colours", onlyDrawnTexturesTakeColours},
         {"a part two subsets share is written once", aSharedPartIsWrittenOnce},

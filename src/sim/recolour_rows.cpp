@@ -12,16 +12,9 @@ constexpr std::uint16_t kMaterialNames = 0x88;
 // A broken table can't make the object's names grow without end.
 constexpr std::size_t kMaxRows = 1024;
 
-bool endsWithIgnoringCase(const std::string& s, const std::string& end) {
-    if (s.size() < end.size()) {
-        return false;
-    }
-    for (std::size_t i = 0; i < end.size(); ++i) {
-        if (std::tolower(static_cast<unsigned char>(s[s.size() - end.size() + i])) != std::tolower(static_cast<unsigned char>(end[i]))) {
-            return false;
-        }
-    }
-    return true;
+std::string lowered(std::string s) {
+    std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
 }
 
 } // namespace
@@ -30,20 +23,21 @@ std::optional<std::size_t> recolourRow(std::span<const std::string> rows, const 
                                        const std::string& material) {
     static constexpr std::array<const char*, 4> kStates{"_dirty", "_clean", "_lit", "_unlit"};
     std::string state;
+    const std::string wanted = lowered(material);
     for (const char* s : kStates) {
-        if (material.find(s) != std::string::npos) {
+        if (wanted.find(s) != std::string::npos) {
             state = s;
             break;
         }
     }
-    const std::string bare = endsWithIgnoringCase(model, "_cres") ? model.substr(0, model.size() - 5) : model;
-    const std::string part = "_" + subset + "_";
+    const std::string bare = lowered(model.ends_with("_cres") ? model.substr(0, model.size() - 5) : model);
+    const std::string part = lowered("_" + subset + "_");
     std::optional<std::size_t> row;
     for (std::size_t i = 0; i < rows.size(); ++i) {
-        const std::string& r = rows[i];
-        if (r == model) {
+        if (rows[i] == model) {
             return i;
         }
+        const std::string r = lowered(rows[i]);
         if (r.find(bare) != std::string::npos && r.find(part) != std::string::npos && (state.empty() || r.find(state) != std::string::npos)) {
             row = i;
         }

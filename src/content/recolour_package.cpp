@@ -481,7 +481,7 @@ std::optional<RecolourSubset> gatherRecolourSubset(const RecolourCatalog& catalo
     out.subset = picked != nullptr ? picked->subset : worn.subset;
     out.guid = worn.guid;
     out.unsaved = picked != nullptr && picked->unsaved;
-    // The game compares the rows letter for letter and names nearly all its materials in lower case.
+    // Lower case, as in nearly all the game's materials, unless the only row that fits names the model in its own spelling.
     if (picked == nullptr && (rowOf(worn.rows, lower(out.model), lower(out.subset), {}) || !rowOf(worn.rows, out.model, out.subset, {}))) {
         out.model = lower(out.model);
         out.subset = lower(out.subset);
