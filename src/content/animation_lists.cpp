@@ -195,7 +195,13 @@ std::string animationName(std::string_view entry) {
     if (first == std::string_view::npos) {
         return {};
     }
-    return std::string(entry.substr(first, entry.find_last_not_of(' ') - first + 1));
+    entry = entry.substr(first, entry.find_last_not_of(' ') - first + 1);
+    // Some custom content writes the whole resource name.
+    constexpr std::string_view kResourceEnd = "_anim";
+    if (entry.ends_with(kResourceEnd)) {
+        entry.remove_suffix(kResourceEnd.size());
+    }
+    return std::string(entry);
 }
 
 } // namespace ts2::content

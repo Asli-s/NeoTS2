@@ -51,7 +51,7 @@ std::vector<std::string> objectClipNames(std::string_view clip, SocialActor acto
 std::int16_t ageValue(std::uint32_t ageFlag);
 
 // The animation an entry names: the entry without its kind ("a-idle-...-breatheloop(idle)" names
-// "a-idle-...-breatheloop").
+// "a-idle-...-breatheloop"), and without the "_anim" that ends every animation's resource name.
 std::string animationName(std::string_view entry);
 
 // What kind of animation an entry is, from the word in its "(...)" suffix (any case), as Animate Stop's category

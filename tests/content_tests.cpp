@@ -441,6 +441,8 @@ void animateSimUsesItsAgesList() {
     CHECK(ts2::content::animationName("a-x(idle)") == "a-x" && ts2::content::animationName("a-x") == "a-x" &&
           ts2::content::animationName("(idle)").empty());
     CHECK(ts2::content::animationName("a-x ") == "a-x" && ts2::content::animationName(" ").empty());
+    CHECK(ts2::content::animationName("a-x_anim") == "a-x" && ts2::content::animationName("a-x_anim(idle)") == "a-x" &&
+          ts2::content::animationName("a-x_Anim") == "a-x_Anim");
 }
 
 void objectsStandOnTheirStoreyWhenGridsStartBelowTheGround() {
