@@ -73,8 +73,9 @@ Nothing is sent unless you choose to.
 - **After a crash or freeze:** click **Send a report**.
 - **For anything else:** click **Report a problem** in the launcher.
 
-Reports include the game's log and, if there is one, a crash dump. These can contain file and folder
-names, but your user name is hidden in them. Reports go to [BugSplat](https://www.bugsplat.com), are
+Reports include the game's log, a crash dump if there is one, and the screenshots and text files you
+add. These can contain file and folder names. Your user name is hidden in them, but not in
+screenshots. Reports go to [BugSplat](https://www.bugsplat.com), are
 deleted after a month and are only used to fix problems. An email or name is optional, and only used
 to reply.
 
