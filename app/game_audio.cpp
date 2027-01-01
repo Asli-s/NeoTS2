@@ -327,8 +327,7 @@ void Game::settleHand(bool keepHistory, bool asEscape) {
         endAwningDrag(false);
     }
     if (buyHand_.carrying()) {
-        // What the game does with an inventory item or a reward not put down yet as its panel
-        // closes is not known yet. It is let go of as Esc does.
+        // An inventory item or a reward not put down yet goes back to its panel, as with Esc.
         if (asEscape || buyHand_.badSpot() || buyHand_.buying() || buyHand_.takingOut()) {
             buyHand_.cancel(*lotLife_);
         } else {
@@ -382,7 +381,6 @@ std::uint32_t Game::buyToolCursor() const {
     case Tool::Sculpt: break;     // the brushes name terrain_dig_cursor, which is not drawn yet
     case Tool::GroundPaint: break;  // the terrain paint tool's is not known yet
     }
-    return app::Cursors::kArrow;
 }
 
 void Game::toggleDayNight() {
@@ -493,8 +491,8 @@ void Game::useBuyTool(std::uint32_t object) {
 
 // The eyedropper on a staircase piece (OBJD type 11 or 12) hands the stairs tool the piece's catalog
 // item, which is the top step's for the top step. A step or bottom step names its staircase through
-// the staircase lists that hold it. When several do, which one the game picks is not known yet, and
-// the first listed is taken.
+// the staircase lists that hold it. The game's own staircases share no pieces. Custom ones may, and
+// then the first listed is taken.
 bool Game::eyedropStaircase(std::uint32_t object) {
     using Tool = app::LotUi::Tool;
     static constexpr int kStairTypes[] = {11, 12};

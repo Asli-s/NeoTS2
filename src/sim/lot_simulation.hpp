@@ -275,8 +275,8 @@ public:
     // The game's placement test for `placed` at (x, y) on `level` facing `direction`, the whole object
     // for a part of a multi-tile object. Every part is tested at its turned offset from `placed` (see
     // partSpots) as an object of one tile, and the parts must all stand on a stage or none of them.
-    // Windows and the parts of a master of object type 5 never count as on a stage. Neither do parts
-    // that stand on a fence or half wall (data 0x2A bit 0x2000), whose stage test is not known yet.
+    // Windows and the parts of a master of object type 5 never count as on a stage. One that stands on a
+    // fence or half wall (data 0x2A bit 0x2000) does when a stage touches its tile corner.
     // Every rule is tested, and the refusal is the one the game's message is about (see
     // PlacementErrors). With firstOnly the test stops at the first rule broken, when only whether the
     // object fits is asked. With fencesAllowed, fences and half walls don't count in the wall rules (see
@@ -292,7 +292,7 @@ public:
     // first part.
     bool mayStandOnStage(const SimObject& object);
     // `level` is 1 on the ground, with x and y as for World::standingLift. An object that floats on the ground
-    // storey (data 0x2A bit 0x4000) isn't raised. Not done yet: a stage door outside any platform's region.
+    // storey (data 0x2A bit 0x4000) isn't raised. Not done yet: a fence gate at a stage's edge.
     float standingRise(const SimObject& object, std::int32_t level, double x, double y);
     bool groupFits(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction) {
         return !groupRefusal(placed, x, y, level, direction, false, true);
@@ -353,6 +353,9 @@ public:
         }
     };
     std::optional<SlotRedirect> slotRedirection(std::int16_t object, std::int16_t held, std::int16_t lastSlot, std::int16_t lastContainer);
+    // An object's model: the one the lot saved for it, or for an object made since, the one it was made
+    // with (see createdModelName). Empty for none.
+    std::string modelOf(const SimObject& object);
 
 private:
     content::ResourceIndex index_;
@@ -539,6 +542,9 @@ private:
                                   const std::function<bool(const SimObject&)>& leaveOut) const;
     const SimObject& modelLead(const SimObject& object) const;
     std::vector<RouteRect> doorRoom(const SimObject& door, int graphic);
+    std::vector<RouteRect> doorRoomAt(const SimObject& door, int graphic, float x, float y, std::int16_t direction);
+    // The room a door keeps to open (data 0x0D bits 0x50), none for any other object.
+    std::optional<std::vector<RouteRect>> keptRoomAt(const SimObject& door, int type, float x, float y, std::int16_t direction);
     std::vector<RouteRect> clickFootprint(const SimObject& object);
     std::array<float, 2> clearSpot(const SimObject& sim, float x, float y, std::int32_t level);
     std::int16_t stepBlocker(const SimObject& sim, float x, float y, std::int32_t level);
@@ -555,9 +561,6 @@ private:
                                                      std::int16_t direction, bool fencesAllowed = false);
     // Whether the object at an id is still the one the lot saved there (ids are given to new objects).
     bool isSaved(const SimObject& object) const;
-    // An object's model: the one the lot saved for it, or for an object made since, the one it was made
-    // with (see createdModelName). Empty for none.
-    std::string modelOf(const SimObject& object);
     std::int16_t blockerObject(const RouteBlocker& blocker, std::span<const StairPortal> stairs) const;
     SlotRoute routeToSlot(const SimObject& sim, const SimObject& owner, const slot::Entry& slot,
                           const std::vector<std::optional<ModelBone>>& joints);

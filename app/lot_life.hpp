@@ -545,7 +545,7 @@ public:
     // Moves `object` to `spot`, with what sits in its slots.
     void handMove(std::uint32_t object, const HandSpot& spot);
     // Raises (`way` 1) or lowers (-1) an object with data 0x52 bit 0x200 by a tenth of a tile. 0 puts it back.
-    // The game's limit for some objects is not known yet.
+    // Its model stays between the floor and the ceiling.
     void handRaise(std::uint32_t object, int way);
     // Takes `object` out of the world, where the game keeps what the hand holds until a spot fits.
     void handLeaveLot(std::uint32_t object);
@@ -582,8 +582,7 @@ public:
     // display) first runs its Slot Redirection, which may send the hand to another object's slots
     // and say which slot to start from. A multi-tile part with OBJD field 0x1F above 0 offers the
     // slots of the part whose field 0x1F is its negative. The slot and container last found go to the
-    // next Slot Redirection, and handNextSlot moves the start on. Not done yet: the game's test of the
-    // slot's point against the world.
+    // next Slot Redirection, and handNextSlot moves the start on.
     std::optional<HandSpot> handSlotAt(std::uint32_t object, const HandSpot& spot);
     // The next slot search starts one slot further on. A search that finds no slot, or one of another
     // object than the last, starts from the first again.
@@ -755,6 +754,7 @@ public:
     void setDesignHovered(std::uint32_t object) { designHovered_ = object; }
     // Whether Buy mode's eyedropper, or its sledgehammer, takes `object` under the mouse.
     bool toolTakes(std::uint32_t object, bool sledgehammer);
+    bool toolTakesByData(const ts2::sim::SimObject& object, bool sledgehammer);
     // The colours `object` has that its catalog item doesn't start with, which a copy the eyedropper
     // takes gets.
     std::vector<ts2::content::RecolourChoice> eyedropColours(std::uint32_t object);
@@ -796,6 +796,7 @@ public:
     bool handRepeats(std::uint32_t object, std::uint32_t guid, bool always);
     // Whether `object` or another of its parts is a fireplace's mantle or hearth by its own code.
     bool handIsFireplace(std::uint32_t object);
+    bool isMantleOrHearth(ts2::sim::SimObject& part);
     // A sim::FireplacePiece, 0 for another object.
     std::int16_t fireplacePiece(ts2::sim::SimObject& part);
     struct FireplaceLink {

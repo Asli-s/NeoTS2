@@ -781,8 +781,7 @@ void Game::planDemolish(const std::vector<ts2::content::WallSegment>& wanted, bo
     // Then each wall standing on a section comes out in turn. Each gives back four fifths of its catalog
     // price, rounded down, and the objects hung on it are sold with it. A section without a wall adds a
     // refusal that is never shown. The plan fails at a refusal while the smallest code so far is not a
-    // missing wall. Fences, arches, stage sides and the platform pieces reshaped where a wall goes are
-    // not done yet.
+    // missing wall. Fences, half walls and arches come out the same way.
     constexpr int kNoWall = 0x42, kNoWallEither = 0x41;
     constexpr float kRefund = 0.8f;
     std::set<int> refusals;

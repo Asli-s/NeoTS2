@@ -2098,6 +2098,29 @@ void savingALotWritesTheTypesValuesNow() {
     CHECK(written.entries[1].unknown == entry.unknown && written.entries[1].index == 41);
 }
 
+void partsStandTogetherOnADiagonal() {
+    using ts2::sim::SnapTarget;
+    ts2::sim::World world;
+    std::vector<std::int16_t> ids;
+    for (std::uint16_t i = 0; i < 3; ++i) {
+        auto type = typed(0x3200u + i);
+        type.fields[ts2::objd::field::kMultiTileMasterId] = 1;
+        type.fields[ts2::objd::field::kMultiTileSubIndex] = static_cast<std::uint16_t>(i == 1 ? 0x0100 : 0);
+        type.fields[0x38] = static_cast<std::uint16_t>(i == 2 ? 1 : 0);
+        ids.push_back(static_cast<std::int16_t>(world.create(kObjectGroup, type).id));
+        world.find(ids.back())->data[ts2::sim::kLeadTileField] = ids.front();
+    }
+    const auto spots = [&](std::int16_t facing) {
+        return ts2::sim::partSpots(world, *world.find(ids.front()), SnapTarget{5 << 16, 6 << 16, 1, facing});
+    };
+    for (const std::int16_t facing : {std::int16_t{1}, std::int16_t{3}, std::int16_t{5}, std::int16_t{7}}) {
+        const auto found = spots(facing);
+        CHECK(found.size() == 2 && found[0].x == 5 << 16 && found[0].y == 6 << 16 && found[0].level == 1 && found[0].facing == facing);
+        CHECK(found[1].x == 5 << 16 && found[1].y == 6 << 16 && found[1].level == 2);
+    }
+    CHECK(spots(0)[0].x == 6 << 16 && spots(2)[0].y == 7 << 16 && spots(4)[0].x == 4 << 16 && spots(6)[0].y == 5 << 16);
+}
+
 void elevatorShaftsLineUp() {
     using ts2::sim::SnapTarget;
     ts2::sim::World world;
@@ -8465,6 +8488,7 @@ std::vector<Test> simulationTests() {
         {"saving a lot keeps what it does not fill", savingALotKeepsWhatItDoesNotFill},
         {"saving a lot gives new objects a record", savingALotGivesNewObjectsARecord},
         {"saving a lot lists only new objects with a record", savingALotListsOnlyNewObjectsWithARecord},
+        {"multi-tile parts stand together on a diagonal", partsStandTogetherOnADiagonal},
         {"elevator shafts line up", elevatorShaftsLineUp},
         {"driveways and garage doors go to the road", drivewaysAndGarageDoorsGoToTheRoad},
         {"a new multi-tile object is saved with its block", aNewMultiTileObjectIsSavedWithItsBlock},

@@ -430,7 +430,8 @@ std::array<int, 2> partOffset(const SimObject& moved, const SimObject& part, std
     case 0: return {a, b};
     case 2: return {-b, a};
     case 4: return {-a, -b};
-    default: return {b, -a};
+    case 6: return {b, -a};
+    default: return {0, 0};
     }
 }
 
@@ -441,10 +442,6 @@ std::vector<PartSpot> partSpots(const World& world, const SimObject& moved, cons
         return {};
     }
     const std::int16_t facing = at.facing.value_or(moved.data[1]);
-    if ((facing & 1) != 0) {
-        diag::warnOnce("multi-tile objects: parts don't follow a part turned diagonally yet");
-        return {};
-    }
     const std::int16_t lead = moved.data[kLeadTileField];
     const auto parts = world.idsIncludingRemoved([&](const SimObject& o) {
         return o.id != moved.id && !o.removed && o.data[kLeadTileField] == lead && o.definition.field(objd::field::kMultiTileMasterId) != 0;

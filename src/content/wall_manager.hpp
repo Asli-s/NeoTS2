@@ -250,7 +250,7 @@ public:
     PostChanges addRunPosts(std::uint32_t style, float ax, float ay, float bx, float by, std::int32_t level, int count,
                             const std::function<bool(float x, float y)>& built);
     // A fence corner's post changes to postStyleAt when that is another fence's. Returns the post as it
-    // was, when it changed. Arches and stages at the corner are not done yet.
+    // was, when it changed. Stages at the corner are not done yet.
     std::optional<fencepostlayer::Post> refreshPost(float x, float y, std::int32_t level);
     // False when there was nothing to change.
     bool addPost(const fencepostlayer::Post& post);
@@ -277,6 +277,8 @@ private:
     static void addPatternTo(std::map<std::uint16_t, stringmap::Entry>& patterns, const std::string& name);
     static std::uint16_t patternIdIn(const std::map<std::uint16_t, stringmap::Entry>& patterns, const std::string& name);
     static void releasePatternIn(std::map<std::uint16_t, stringmap::Entry>& patterns, std::uint16_t id);
+    static bool paintSide(std::vector<walllayer::Entry>& coverings, std::map<std::uint16_t, stringmap::Entry>& patterns, std::int32_t id, bool left,
+                          const std::string& name);
 
     std::map<std::uint32_t, wallgraph::WallGraph>& graphs_;
     std::vector<walllayer::Entry>& coverings_;

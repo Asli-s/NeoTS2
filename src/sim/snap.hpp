@@ -110,13 +110,13 @@ struct PartSpot {
     std::int32_t level = 1;
     std::int16_t facing = 0;
 };
-// How many tiles a part of a multi-tile object stands from another, `moved`, when both face `facing`
-// (0, 2, 4 or 6).
+// How many tiles a part of a multi-tile object stands from another, `moved`, when both face `facing`.
+// None when they face diagonally: the game then puts all parts on one spot.
 [[nodiscard]] std::array<int, 2> partOffset(const SimObject& moved, const SimObject& part, std::int16_t facing);
 // Where the other parts of `moved`'s multi-tile object go when `moved` stands at `at`, as the game
 // moves a multi-tile object as one: each at its offset from `moved`, turned with the facing, which
 // they all take. A part's offset is its sub-index x and y (OBJD field 0x0B) and its storey (field
-// 0x38). Empty for an object of one tile. Diagonal facings are not known yet and give none.
+// 0x38). Empty for an object of one tile.
 [[nodiscard]] std::vector<PartSpot> partSpots(const World& world, const SimObject& moved, const SnapTarget& at);
 
 // Puts the other parts of `moved`'s multi-tile object where they belong around it (see partSpots).

@@ -1481,20 +1481,22 @@ std::vector<RouteRect> LotSimulation::spanningFootprint(const SimObject& o) {
 
 // Whether something stands in the way of `placed` at (x, y) facing `direction` in the placement test.
 // An object on the same tile is tested first (see sameTileRefusal). Then objects on nearby tiles count
-// when their footprints overlap, a door that keeps room to open (data 0x0D bits 0x50) when one of its
-// clearance areas does, and Sims within 0.3 tiles. Left out: objects in a slot or a hand, pairs either
-// one's "allow intersection" (OBJf entry 5) lets through, pairs whose data 0x2A bit 0x1000 differs,
+// when their footprints overlap and Sims within 0.3 tiles. A door that keeps room to open (data 0x0D
+// bits 0x50) counts by that room instead of its footprint. Left out: objects in a slot or a hand, pairs
+// either one's "allow intersection" (OBJf entry 5) lets through, pairs whose data 0x2A bit 0x1000 differs,
 // parts of one multi-tile object, objects when either has data 8 bit 0x02 or 0x04 (except windows
 // with OBJD 0x4B 0x93), and Sims when the placed object has data 8 bit 0x04 or 0x10.
-// Sims with data 8 bit 0x01 or data 0x28 bit 0x1000 are left out too (one more Sim flag is not known
-// yet), and every Sim when the placed object has data 0x28 bit 0x4000 (the game then tests footprints).
+// Flying Sims (person data 0x44 bit 0x20) with data 8 bit 0x01 or data 0x28 bit 0x1000 are left out too. A
+// placed door that keeps room, or a placed object with data 0x28 bit 0x4000, is tested against the Sim's own
+// small square instead.
 std::optional<std::int16_t> LotSimulation::objectInTheWay(const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
                                                           std::int16_t direction, float border) {
     constexpr std::size_t kContainerField = 2, kFlagsField = 8, kFlags2Field = 0x28, kPlacementFlagsField = 0x2A, kLeadField = 0x13;
-    constexpr std::int16_t kSimGroupFlag = 0x1000, kIgnoresSims = 0x14, kIgnoresObjects = 0x06, kSkippedSim = 0x01;
+    constexpr std::int16_t kSimGroupFlag = 0x1000, kIgnoresSims = 0x14, kIgnoresObjects = 0x06, kMarked = 0x01, kFlies = 0x20;
+    constexpr std::size_t kSimFlagsPersonData = 0x44;
     constexpr std::uint16_t kSimsByFootprint = 0x4000;
     constexpr float kSimClearance = 0.3f;
-    constexpr int kDoorType = 8, kWindowType = 9;
+    constexpr int kWindowType = 9;
     const auto model = [&](const SimObject& o) -> const RouteModel* {
         const std::string name = modelOf(o);
         return !name.empty() && routeSources_ && routeSources_->models ? routeSources_->models(name) : nullptr;
@@ -1513,6 +1515,10 @@ std::optional<std::int16_t> LotSimulation::objectInTheWay(const SimObject& place
             x1 = std::max(x1, std::floor(r.x1));
             y1 = std::max(y1, std::floor(r.y1));
         }
+    }
+    const std::optional<std::vector<RouteRect>> kept = keptRoomAt(placed, type.definition.field(objd::field::kType), x, y, direction);
+    if (kept) {
+        mine = *kept;
     }
     for (RouteRect& r : mine) {
         r = {r.x0 - border, r.y0 - border, r.x1 + border, r.y1 + border};
@@ -1546,10 +1552,14 @@ std::optional<std::int16_t> LotSimulation::objectInTheWay(const SimObject& place
             return false;
         }
         if (o.isPerson()) {
-            if ((placed.data[kFlagsField] & kIgnoresSims) || (o.data[kFlagsField] & kSkippedSim) ||
-                (o.data[kFlags2Field] & kSimGroupFlag) || (static_cast<std::uint16_t>(placed.data[kFlags2Field]) & kSimsByFootprint) ||
-                passes(o)) {
+            const bool marked = (o.data[kFlagsField] & kMarked) != 0 || (o.data[kFlags2Field] & kSimGroupFlag) != 0;
+            if ((placed.data[kFlagsField] & kIgnoresSims) || (marked && (o.personData[kSimFlagsPersonData] & kFlies)) || passes(o)) {
                 return false;
+            }
+            if (kept || (static_cast<std::uint16_t>(placed.data[kFlags2Field]) & kSimsByFootprint)) {
+                return std::ranges::any_of(clickFootprint(o), [&](const RouteRect& t) {
+                    return std::ranges::any_of(mine, [&](const RouteRect& m) { return m.overlaps(t); });
+                }) && (code = kObjectInTheWay);
             }
             const float px = static_cast<float>(o.x) / 65536.0f, py = static_cast<float>(o.y) / 65536.0f;
             return std::ranges::any_of(mine, [&](const RouteRect& r) {
@@ -1575,17 +1585,10 @@ std::optional<std::int16_t> LotSimulation::objectInTheWay(const SimObject& place
             return false;
         }
         const float ox = static_cast<float>(o.x) / 65536.0f, oy = static_cast<float>(o.y) / 65536.0f;
-        // A door that keeps room to open is met only by that room.
-        constexpr std::size_t kWallFlagsField = 0x0D;
-        constexpr std::int16_t kKeepsRoom = 0x50;
-        std::vector<RouteRect> theirs;
-        if (otherType == kDoorType && (o.data[kWallFlagsField] & kKeepsRoom) != 0) {
-            theirs = doorRoom(o, 0);
-            const std::vector<RouteRect> more = doorRoom(o, 2);
-            theirs.insert(theirs.end(), more.begin(), more.end());
-        } else {
-            theirs = objectPlacementFootprintAt(o, modelLead(o), *other, model(modelLead(o)), ox, oy, o.data[1]);
-        }
+        // Of two doors only the placed one counts by its room.
+        std::optional<std::vector<RouteRect>> theirRoom = kept ? std::nullopt : keptRoomAt(o, otherType, ox, oy, o.data[1]);
+        const std::vector<RouteRect> theirs =
+            theirRoom ? std::move(*theirRoom) : objectPlacementFootprintAt(o, modelLead(o), *other, model(modelLead(o)), ox, oy, o.data[1]);
         return std::ranges::any_of(theirs, [&](const RouteRect& t) {
             return std::ranges::any_of(mine, [&](const RouteRect& m) { return m.overlaps(t); });
         }) && (code = kObjectInTheWay);

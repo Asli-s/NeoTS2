@@ -9,6 +9,7 @@
 #include "sim/come_and_see.hpp"
 #include "sim/delete_rules.hpp"
 #include "sim/elevator_shaft.hpp"
+#include "sim/object_model.hpp"
 #include "sim/recolour_rows.hpp"
 #include "sim/selection.hpp"
 #include "sim/snap.hpp"
@@ -370,7 +371,10 @@ void LotLife::handRaise(std::uint32_t object, int way) {
     constexpr float kStep = 0.1f;
     auto* o = lotObject(object);
     if (o != nullptr && (static_cast<std::uint16_t>(o->data[kFlags3Field]) & kHangsHigher) != 0) {
-        const float height = way == 0 ? 0.0f : o->hangHeight + static_cast<float>(way) * kStep;
+        float height = way == 0 ? 0.0f : o->hangHeight + static_cast<float>(way) * kStep;
+        if (const auto box = objectMaterials_.modelBox(ts2::sim::drawnModelName(sim_->modelOf(*o)))) {
+            height = std::min(std::max(height, -box->first[2]), ts2::scene::kLevelHeight - box->second[2]);
+        }
         o->rehung = o->rehung || height != o->hangHeight;
         o->hangHeight = height;
     }
@@ -1448,21 +1452,16 @@ bool LotLife::handTurnsToWalls(std::uint32_t object) {
 // data 0x2B is set and bit 0x20 is clear (the sledgehammer takes category 0xA7 either way), and never one
 // of category 0xB6. The eyedropper also needs it not a reward (OBJD 0x28 bits 0x0C00) and, unless its
 // OBJD field 206 is 0 (diagonal doors and windows), in its catalog (OBJD 0x45 above 0, or 0x28 and 0x5E
-// above 0, or 0x28 set, 0x5E clear and 0x64 above 0). In an apartment the sledgehammer stays in the
-// family's rooms, and neither tool takes what belongs to an apartment building. Not done yet: locked
-// tiles and the moveObjects cheat.
+// above 0, or 0x28 set, 0x5E clear and 0x64 above 0). Nor do they take what stands on a locked tile, such
+// as the road's, unless it belongs there. Garden plots, mantles and hearths skip these tests, and with the
+// moveObjects cheat every object does. In an apartment the sledgehammer stays in the family's rooms, and
+// neither tool takes what belongs to an apartment building.
 bool LotLife::toolTakes(std::uint32_t object, bool sledgehammer) {
-    constexpr std::size_t kMoveFlagsField = 0x2B, kCategoryField = 0x3B;
-    constexpr std::int16_t kMovable = 0x02, kNotMovable = 0x20;
-    constexpr std::int16_t kAlwaysSmashed = 0xA7, kNeverTaken = 0xB6;
     static constexpr int kOtherToolTypes[] = {11, 12};
-    constexpr std::size_t kBuildType = 0x45, kFunctionSort = 0x28, kSubsort = 0x5E, kOtherSort = 0x64;
-    constexpr std::uint16_t kRewardBits = 0x0C00;
-    const auto* o = lotObject(object);
+    auto* o = lotObject(object);
     if (o == nullptr || o->removed || o->isPerson() || o->x == ts2::sim::kOffLot) {
         return false;
     }
-    const std::int16_t category = o->data[kCategoryField], move = o->data[kMoveFlagsField];
     const int type = o->definition.field(ts2::objd::field::kType);
     if (ts2::sim::isElevator(*o)) {
         return !sledgehammer || !(partOfBuilding(object) || !inOwnRooms(standsAt(*o)));
@@ -1470,7 +1469,22 @@ bool LotLife::toolTakes(std::uint32_t object, bool sledgehammer) {
     if (std::find(std::begin(kOtherToolTypes), std::end(kOtherToolTypes), type) != std::end(kOtherToolTypes)) {
         return false;
     }
-    if (category == kNeverTaken || partOfBuilding(object) || (sledgehammer && !inOwnRooms(standsAt(*o)))) {
+    if (partOfBuilding(object) || (sledgehammer && !inOwnRooms(standsAt(*o)))) {
+        return false;
+    }
+    constexpr std::uint32_t kGardenPlotGuid = 0xD216BAAE;
+    return moveObjects_ || o->definition.guid() == kGardenPlotGuid || toolTakesByData(*o, sledgehammer) || isMantleOrHearth(*o);
+}
+
+bool LotLife::toolTakesByData(const ts2::sim::SimObject& object, bool sledgehammer) {
+    constexpr std::size_t kMoveFlagsField = 0x2B, kCategoryField = 0x3B;
+    constexpr std::int16_t kMovable = 0x02, kNotMovable = 0x20;
+    constexpr std::int16_t kAlwaysSmashed = 0xA7, kNeverTaken = 0xB6;
+    constexpr std::size_t kBuildType = 0x45, kFunctionSort = 0x28, kSubsort = 0x5E, kOtherSort = 0x64;
+    constexpr std::uint16_t kRewardBits = 0x0C00;
+    const std::int16_t category = object.data[kCategoryField], move = object.data[kMoveFlagsField];
+    const ts2::sim::SnapTarget here{object.x, object.y, object.level, object.data[kDirectionField]};
+    if (category == kNeverTaken || ts2::sim::lockedTileRefusal(sim_->world(), object, here)) {
         return false;
     }
     if (!(sledgehammer && category == kAlwaysSmashed) && ((move & kMovable) == 0 || (move & kNotMovable) != 0)) {
@@ -1479,10 +1493,10 @@ bool LotLife::toolTakes(std::uint32_t object, bool sledgehammer) {
     if (sledgehammer) {
         return true;
     }
-    if ((o->definition.field(kFunctionSort) & kRewardBits) != 0) {
+    if ((object.definition.field(kFunctionSort) & kRewardBits) != 0) {
         return false;
     }
-    const auto sale = handSale(object);
+    const auto sale = handSale(static_cast<std::uint32_t>(object.id));
     const auto* item = sale ? sim_->code().objectType(sale->guid) : nullptr;
     if (item == nullptr) {
         return false;
@@ -1800,12 +1814,16 @@ bool LotLife::inventoryPutIn(std::int16_t sim, std::uint32_t object) {
 // The game moves and copies a fireplace with a tool of its own, picked when the object's
 // "CT - Get Link Data" returns true with Temp 2, the piece's type, at 1 or 4 (a mantle or a hearth).
 bool LotLife::handIsFireplace(std::uint32_t object) {
-    constexpr std::int16_t kMantle = 1, kHearth = 4;
     return std::ranges::any_of(handGroup(object), [&](std::int16_t id) {
         auto* part = sim_->world().find(id);
-        const std::int16_t piece = part != nullptr ? fireplacePiece(*part) : std::int16_t{0};
-        return piece == kMantle || piece == kHearth;
+        return part != nullptr && isMantleOrHearth(*part);
     });
+}
+
+bool LotLife::isMantleOrHearth(ts2::sim::SimObject& part) {
+    constexpr std::int16_t kMantle = 1, kHearth = 4;
+    const std::int16_t piece = fireplacePiece(part);
+    return piece == kMantle || piece == kHearth;
 }
 
 std::int16_t LotLife::fireplacePiece(ts2::sim::SimObject& part) {
@@ -1823,16 +1841,14 @@ std::int16_t LotLife::fireplacePiece(ts2::sim::SimObject& part) {
 }
 
 // An item with OBJD field 0x60 set gives another copy, and so does any item when `always` is set.
-// Never a fireplace, whose tool never gives one, one with OBJD 0x28 bits 0x0C00, one whose lead part
-// has OBJD field 0x2E set, or straight stairs (object type 10). Whether the game's hand repeats
-// stairs is not known yet.
+// Never a fireplace, whose tool never gives one, one with OBJD 0x28 bits 0x0C00, or one whose lead part
+// has OBJD field 0x2E set, as all ready-made stairs do.
 bool LotLife::handRepeats(std::uint32_t object, std::uint32_t guid, bool always) {
     constexpr std::size_t kRepeatField = 0x60, kFunctionSortField = 0x28, kNoRepeatField = 0x2E;
     constexpr std::uint16_t kNoRepeatBits = 0x0C00;
-    constexpr int kStairsType = 10;
     const auto* type = sim_->code().objectType(guid);
     const auto* lead = lotObject(handLead(object));
-    if (type == nullptr || lead == nullptr || type->definition.field(ts2::objd::field::kType) == kStairsType ||
+    if (type == nullptr || lead == nullptr ||
         (type->definition.field(kFunctionSortField) & kNoRepeatBits) != 0 || lead->definition.field(kNoRepeatField) != 0 ||
         handIsFireplace(object)) {
         return false;

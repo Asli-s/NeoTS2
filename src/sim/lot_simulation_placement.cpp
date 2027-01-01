@@ -321,17 +321,32 @@ void LotSimulation::oneTileErrors(PlacementErrors& errors, const SimObject& plac
 
 // A door's model has this room as its masks for graphic 0 and 2.
 std::vector<RouteRect> LotSimulation::doorRoom(const SimObject& door, int graphic) {
+    return doorRoomAt(door, graphic, static_cast<float>(door.x) / 65536.0f, static_cast<float>(door.y) / 65536.0f, door.data[1]);
+}
+
+std::optional<std::vector<RouteRect>> LotSimulation::keptRoomAt(const SimObject& door, int type, float x, float y, std::int16_t direction) {
+    constexpr std::int16_t kKeepsRoom = 0x50;
+    if (type != kDoorType || (door.data[kWallFlagsField] & kKeepsRoom) == 0) {
+        return std::nullopt;
+    }
+    std::vector<RouteRect> room = doorRoomAt(door, 0, x, y, direction);
+    const std::vector<RouteRect> more = doorRoomAt(door, 2, x, y, direction);
+    room.insert(room.end(), more.begin(), more.end());
+    return room;
+}
+
+std::vector<RouteRect> LotSimulation::doorRoomAt(const SimObject& door, int graphic, float x, float y, std::int16_t direction) {
     const SimObject& lead = modelLead(door);
     const std::string name = modelOf(lead);
     const RouteModel* model = !name.empty() && routeSources_ && routeSources_->models ? routeSources_->models(name) : nullptr;
     const auto place = [](const SimObject& o) { return std::array{static_cast<float>(o.x) / 65536.0f, static_cast<float>(o.y) / 65536.0f}; };
-    const auto [x, y] = place(door);
+    const auto [doorX, doorY] = place(door);
     const auto [leadX, leadY] = place(lead);
     int tileX = 0, tileY = 0;
-    if (model == nullptr || !model->footprint || (&lead != &door && !footprintTileOf(leadX, leadY, lead.data[1], x, y, tileX, tileY))) {
+    if (model == nullptr || !model->footprint || (&lead != &door && !footprintTileOf(leadX, leadY, lead.data[1], doorX, doorY, tileX, tileY))) {
         return {};
     }
-    return placeFootprint(footprintTile(*model->footprint, graphic, tileX, tileY), x, y, door.data[1]);
+    return placeFootprint(footprintTile(*model->footprint, graphic, tileX, tileY), x, y, direction);
 }
 
 std::vector<RouteRect> LotSimulation::clickFootprint(const SimObject& object) {
@@ -435,10 +450,6 @@ std::optional<LotSimulation::PlaceRefusal> LotSimulation::groupRefusal(const Sim
     std::vector<PlacedPart> spots{{&placed, x, y, level, direction}};
     const SnapTarget at{static_cast<std::int32_t>(std::lround(x * kFixed)), static_cast<std::int32_t>(std::lround(y * kFixed)), level, direction,
                         false, false};
-    // Parts don't follow a diagonal turn yet, so their tiles couldn't be tested.
-    if ((direction & 1) != 0) {
-        return PlaceRefusal{0, x, y, level};
-    }
     for (const PartSpot& spot : partSpots(world_, placed, at)) {
         const SimObject* part = world_.find(spot.id);
         if (part == nullptr) {
@@ -452,8 +463,7 @@ std::optional<LotSimulation::PlaceRefusal> LotSimulation::groupRefusal(const Sim
     }
     const ObjectType* master = code_.multiTileMaster(*type);
     const bool masterCounts = master == nullptr || master->definition.field(objd::field::kType) != kUncountedMasterType;
-    const auto& region = world_.platformRegion();
-    std::size_t onStage = 0, countedParts = 0;
+    std::size_t partsOnStage = 0;
     for (const PlacedPart& spot : spots) {
         if (errors.enough()) {
             return errors.shown();
@@ -463,18 +473,16 @@ std::optional<LotSimulation::PlaceRefusal> LotSimulation::groupRefusal(const Sim
             return PlaceRefusal{0, spot.x, spot.y, spot.level};
         }
         oneTileErrors(errors, *spot.part, *own, spot.x, spot.y, spot.level, spot.facing, fencesAllowed);
-        const bool counted = masterCounts && own->definition.field(objd::field::kType) != kWindowType &&
-                             (spot.part->data[kPlacementFlagsField] & kOnFenceTop) == 0;
-        countedParts += counted ? 1 : 0;
+        if (!masterCounts || own->definition.field(objd::field::kType) == kWindowType) {
+            continue;
+        }
         // The platform grid runs along an object's y and x, from level 0 for the ground.
-        const float gx = spot.y, gy = spot.x;
-        const float tx = std::floor(gx), ty = std::floor(gy);
-        if (counted && region &&
-            region(spot.level - 1, static_cast<int>(tx), static_cast<int>(ty), World::pointQuarter(gx - tx, gy - ty)) == kStagePlatformRegion) {
-            ++onStage;
+        const bool onFence = (spot.part->data[kPlacementFlagsField] & kOnFenceTop) != 0;
+        if (onFence ? world_.stageAtCorner(spot.level - 1, spot.y, spot.x) : onStage(spot.x, spot.y, spot.level)) {
+            ++partsOnStage;
         }
     }
-    if (onStage != 0 && onStage != countedParts) {
+    if (partsOnStage != 0 && partsOnStage != spots.size()) {
         errors.add({kStage, x, y, level});
     }
     if (!errors.enough()) {
