@@ -788,8 +788,8 @@ void unlinkCharacterDeletesItsSims() {
     CHECK(w.world.neighborRelationshipSize(4, 3) == 1 && !w.world.unlinkedNeighbor(4));
     // A grave being deleted keeps its Sim.
     w.controller->thread.temps[0] = 3;
-    w.controller->definition.fields.resize(ts2::objd::field::kNamedAfterSim + 1, 0);
-    w.controller->definition.fields[ts2::objd::field::kNamedAfterSim] = 1;
+    w.controller->definition.fields.resize(ts2::objd::field::kShowsName + 1, 0);
+    w.controller->definition.fields[ts2::objd::field::kShowsName] = 1;
     w.controller->deleting = true;
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
     CHECK(w.world.find(5) != nullptr && w.world.neighborRelationshipSize(3, 4) == 1 && !w.world.unlinkedNeighbor(3));

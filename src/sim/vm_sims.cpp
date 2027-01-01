@@ -311,7 +311,7 @@ bool Execution::unlinkCharacter() {
     // BUGFIX: the game unlinks a dead Sim when its grave is deleted, so it loses its relationships and
     // its character file while its family still remembers it. Here the grave goes and the Sim stays.
     const SimObject& self = me();
-    if (self.deleting && self.definition.field(objd::field::kNamedAfterSim) == 1) {
+    if (self.deleting && self.definition.field(objd::field::kShowsName) == 1) {
         return true;
     }
     const std::uint32_t guid = neighbor->guid;

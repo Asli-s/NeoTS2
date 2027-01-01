@@ -72,19 +72,29 @@ bool Game::hidesNeighborLot(float x, float y, std::uint32_t lot, float distance)
     return lot_.terrain && ts2::scene::groundInFront(*lot_.terrain, eye, ray, distance, lots);
 }
 
-bool Game::clickNeighborLot(float x, float y) {
+std::optional<Game::NeighborLotHit> Game::neighborLotAt(float x, float y) {
     const auto around = surroundings_.find(margin_);
     if (!lotLife_ || around == surroundings_.end() || openFolder_.filename() == "Tutorial" || pickGround(x, y)) {
-        return false;
+        return std::nullopt;
     }
     const auto ray = screenRay(orbit_.camera(), width_, height_, x, y);
-    const auto hit = ts2::scene::imposterHit(around->second.imposters, orbit_.camera().eye, ray);
-    auto& simulation = lotLife_->simulation();
-    auto& world = simulation.world();
+    const auto& eye = orbit_.camera().eye;
+    const auto hit = ts2::scene::imposterHit(around->second.imposters, eye, ray);
     const auto lot = static_cast<std::int32_t>(hit ? hit->lot : 0);
-    if (!hit || !world.placedLotType(lot) || hidesNeighborLot(x, y, hit->lot, hit->distance)) {
+    if (!hit || !lotLife_->simulation().world().placedLotType(lot) || hidesNeighborLot(x, y, hit->lot, hit->distance)) {
+        return std::nullopt;
+    }
+    return NeighborLotHit{lot, {eye[0] + ray[0] * hit->distance, eye[1] + ray[1] * hit->distance, eye[2] + ray[2] * hit->distance}};
+}
+
+bool Game::clickNeighborLot(float x, float y) {
+    const auto hit = neighborLotAt(x, y);
+    if (!hit) {
         return false;
     }
+    const std::int32_t lot = hit->lot;
+    auto& simulation = lotLife_->simulation();
+    auto& world = simulation.world();
 
     auto* runner = taxiRunner(world);
     if (const auto test = simulation.code().behaviorByName(kTaxiGroup, "CT - Goto Community Lot TEST"); test && runner != nullptr) {

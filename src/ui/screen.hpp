@@ -211,10 +211,10 @@ public:
     void setTip(int window, const std::string& text);
     void hideTip();  // until the mouse moves again
     std::string tip(int window) const;
-    // A tip pointing at a spot rather than a window, as the game's tip over a Sim in the world: one
-    // line in the Default style, shown at once at the spot set by moveSpotTip. Empty text takes it
-    // away.
-    void setSpotTip(const std::string& text);
+    // A tip pointing at a spot rather than a window, as the game's tip over a Sim in the world: its
+    // text in the Default style, shown at once at the spot set by moveSpotTip, with the UI picture
+    // `picture` left of it when not 0. Empty text takes it away.
+    void setSpotTip(const std::string& text, std::uint32_t picture = 0);
     void moveSpotTip(int x, int y) { spotTip_.at = {x, y}; }
     // The balloon the game shows over a spot of the lot for a short message (see WorldTipLayout):
     // its text in the Default style, wrapped as a tooltip's, pointing at the spot set by
@@ -443,7 +443,9 @@ private:
     // A tip's frame, w by h at (x, y), and its text image with its baseline at `baselineY`. The frame
     // is a dark blue border and a see-through beige inside on all but its last 2 columns and 3 rows,
     // which hold a soft shadow.
-    void emitTip(int x, int y, int w, int h, int image, int baseline, int baselineY, std::vector<Quad>& out) const;
+    void emitTip(int x, int y, int w, int h, int image, int baseline, int baselineY, std::vector<Quad>& out, int indent = 0) const;
+    // All lines of a tip's text as one picture. `above` is how far it reaches over the first line's top.
+    int tipTextImage(const std::string& text, int& width, int& height, int& above);
     // The topmost shown window with a tip under the mouse, or -1 when none. With `within`, only
     // windows inside that one count.
     bool mouseOff(int window) const;
@@ -509,7 +511,9 @@ private:
     int hover_ = -1;          // the button with a tip, or else the window with a tip, the mouse is over
     struct SpotTip {
         std::string text;
-        int image = -1, width = 0, baseline = 0;
+        int image = -1, width = 0, height = 0, above = 0;
+        std::uint32_t pictureId = 0;
+        int picture = -1;
         std::array<int, 2> at{0, 0};
     } spotTip_;
     struct WorldTip {

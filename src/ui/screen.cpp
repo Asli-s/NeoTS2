@@ -720,7 +720,7 @@ void Screen::setTextSharpness(float sharpness) {
         release(w.tipImage);
         w.tipImage = -1;
     }
-    setSpotTip(std::exchange(spotTip_.text, {}));
+    setSpotTip(std::exchange(spotTip_.text, {}), spotTip_.pictureId);
     setWorldTip(std::exchange(worldTip_.text, {}));
 }
 
@@ -1709,21 +1709,40 @@ void Screen::setTip(int window, const std::string& text) {
     }
 }
 
-void Screen::setSpotTip(const std::string& text) {
-    if (text == spotTip_.text) {
+void Screen::setSpotTip(const std::string& text, std::uint32_t picture) {
+    if (text == spotTip_.text && picture == spotTip_.pictureId) {
         return;
     }
     release(spotTip_.image);
     spotTip_.image = -1;
     spotTip_.text = text;
+    spotTip_.pictureId = picture;
+    spotTip_.picture = -1;
     if (text.empty()) {
         return;
     }
-    TextImage line = fonts_.draw(fonts_.style("Default"), text, textSharpness_);
-    // As for window tips, a drawn line is 2 pixels wider than the text the game measures.
-    spotTip_.width = std::max(0, static_cast<int>(line.pixels.width) - 2);
-    spotTip_.baseline = line.baseline;
-    spotTip_.image = texture(std::move(line.pixels), std::move(line.sharp));
+    if (picture != 0) {
+        constexpr std::uint32_t kPictures = 0x499DB772;
+        spotTip_.picture = uiImage(kPictures, picture, true);
+    }
+    spotTip_.image = tipTextImage(text, spotTip_.width, spotTip_.height, spotTip_.above);
+}
+
+int Screen::tipTextImage(const std::string& text, int& width, int& height, int& above) {
+    // Each line's baseline is the font's ascent, as the game's font engine measures it, below the
+    // line's top, and the lines are a line height apart.
+    const FontStyle& style = fonts_.style("Default");
+    const std::vector<std::string> lines = tipLines(text, style, width);
+    const auto game = fonts_.gameLine(style);
+    const int ascent = game ? game->ascent : fonts_.ascent(style), advance = fonts_.lineHeight(style);
+    std::vector<PlacedLine> placed;
+    for (std::size_t k = 0; k < lines.size(); ++k) {
+        placed.push_back({fonts_.draw(style, lines[k], textSharpness_), ascent + static_cast<int>(k) * advance});
+    }
+    height = static_cast<int>(lines.size()) * advance;
+    tga::Pixels sharp;
+    tga::Pixels stacked = stackLines(placed, above, textSharpness_, sharp);
+    return texture(std::move(stacked), std::move(sharp));
 }
 
 void Screen::setWorldTip(const std::string& text) {
@@ -1741,20 +1760,7 @@ void Screen::setWorldTip(const std::string& text) {
         constexpr std::uint32_t kPictures = 0x499DB772, kCells = 0x14416191;
         worldTipCells_ = data_.image(kPictures, kCells).value_or(tga::Pixels{});
     }
-    // Each line's baseline is the font's ascent, as the game's font engine measures it, below the
-    // line's top, and the lines are a line height apart.
-    const FontStyle& style = fonts_.style("Default");
-    const std::vector<std::string> lines = tipLines(text, style, worldTip_.textWidth);
-    const auto game = fonts_.gameLine(style);
-    const int ascent = game ? game->ascent : fonts_.ascent(style), advance = fonts_.lineHeight(style);
-    std::vector<PlacedLine> placed;
-    for (std::size_t k = 0; k < lines.size(); ++k) {
-        placed.push_back({fonts_.draw(style, lines[k], textSharpness_), ascent + static_cast<int>(k) * advance});
-    }
-    worldTip_.textHeight = static_cast<int>(lines.size()) * advance;
-    tga::Pixels sharp;
-    tga::Pixels stacked = stackLines(placed, worldTip_.above, textSharpness_, sharp);
-    worldTip_.textImage = texture(std::move(stacked), std::move(sharp));
+    worldTip_.textImage = tipTextImage(text, worldTip_.textWidth, worldTip_.textHeight, worldTip_.above);
     worldTip_.layout = {};
     layWorldTip();
 }
@@ -1791,7 +1797,7 @@ void Screen::layWorldTip() {
     }
 }
 
-void Screen::emitTip(int x, int y, int w, int h, int image, int baseline, int baselineY, std::vector<Quad>& out) const {
+void Screen::emitTip(int x, int y, int w, int h, int image, int baseline, int baselineY, std::vector<Quad>& out, int indent) const {
     const auto& text = textures_[static_cast<std::size_t>(image)];
     const float l = static_cast<float>(x), t = static_cast<float>(y);
     const float r = static_cast<float>(x + w - 2), bt = static_cast<float>(y + h - 3);
@@ -1809,7 +1815,7 @@ void Screen::emitTip(int x, int y, int w, int h, int image, int baseline, int ba
     rect(l, bt - 1, r, bt, edge);
     rect(l, t + 1, l + 1, bt - 1, edge);
     rect(r - 1, t + 1, r, bt - 1, edge);
-    const float px = l + 12, py = static_cast<float>(baselineY - baseline);
+    const float px = l + 12 + static_cast<float>(indent), py = static_cast<float>(baselineY - baseline);
     out.push_back({px, py, px + static_cast<float>(text.width), py + static_cast<float>(text.height), 0, 0, 1, 1, image, {0, 0, 0, 1}});
 }
 
@@ -2710,19 +2716,23 @@ void Screen::quads(double seconds, std::vector<Quad>& out) const {
             emit(r, out);
         }
     }
-    // The tip over a Sim in the world: its text in the Default style, the box the text's width plus
-    // 20 by a line plus 12, kept 28 pixels from its spot, 8 from the screen's top and left edges and
-    // 16 from its others.
+    // The tip over something in the world: a picture, if it has one, then its text in the Default
+    // style, the box their width plus 20 by the taller one plus 12, kept 28 pixels from its spot, 8 from
+    // the screen's top and left edges and 16 from its others.
     if (spotTip_.image >= 0 && size_[0] > 0 && size_[1] > 0) {
         constexpr int kSpotGap = 28, kSpotInset = 8, kSpotFar = 16;
-        const FontStyle& style = fonts_.style("Default");
-        const TipBox box = placeTip(spotTip_.at[0], spotTip_.at[1], spotTip_.width + 20, fonts_.lineHeight(style) + 12,
+        std::array<int, 2> picture{0, 0};
+        if (spotTip_.picture >= 0) {
+            const auto& made = textures_[static_cast<std::size_t>(spotTip_.picture)];
+            picture = {static_cast<int>(made.width), static_cast<int>(made.height)};
+        }
+        const TipBox box = placeTip(spotTip_.at[0], spotTip_.at[1], picture[0] + spotTip_.width + 20, std::max(spotTip_.height, picture[1]) + 12,
                                     {kSpotInset, kSpotInset, size_[0] - kSpotFar, size_[1] - kSpotFar}, kSpotGap);
-        // The line's top is 6 pixels into the box, its baseline the font's ascent below as the game's
-        // font engine measures it (8 for the Default font, where the face itself says 11).
-        const auto line = fonts_.gameLine(style);
-        const int ascent = line ? line->ascent : fonts_.ascent(style);
-        emitTip(box.x, box.y, box.w, box.h, spotTip_.image, spotTip_.baseline, box.y + 6 + ascent, out);
+        emitTip(box.x, box.y, box.w, box.h, spotTip_.image, spotTip_.above, box.y + (box.h - spotTip_.height) / 2, out, picture[0]);
+        if (spotTip_.picture >= 0) {
+            const float l = static_cast<float>(box.x + 8), t = static_cast<float>(box.y + (box.h - picture[1]) / 2);
+            out.push_back({l, t, l + static_cast<float>(picture[0]), t + static_cast<float>(picture[1]), 0, 0, 1, 1, spotTip_.picture, {1, 1, 1, 1}});
+        }
     }
     // The balloon over a spot of the lot: its picture, then its text in black with the first line's
     // top at the layout's text spot.

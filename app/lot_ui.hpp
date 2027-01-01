@@ -303,6 +303,7 @@ public:
     bool inventoryOffered() { return panel_.rewards().adding(); }
     bool takeInventoryOfferClicked() { return panel_.rewards().takeAddClicked(); }
     // Buy and Build mode share the hand, the tools, the views and the undo history.
+    bool takeFirstSubsortOpened() { return buyPanel_.takeFirstSubsortOpened(); }
     bool buyOrBuild() const { return mode_ == Mode::Buy || mode_ == Mode::Build; }
     // `way` is 1 for the next page, -1 for the previous one.
     void turnCatalogPage(int way) {

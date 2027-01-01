@@ -258,6 +258,7 @@ bool BuyPanel::clickedOwn(int window) {
     for (const auto& c : kCategoryList) {
         if (id == c.button && parent == categories_) {
             function_ = c.function;
+            noteFirstSubsort();
             layout();
             return true;
         }
@@ -271,6 +272,7 @@ bool BuyPanel::clickedOwn(int window) {
         for (const auto& sub : kSubcategories) {
             if (id == sub.button) {
                 subsorts_[static_cast<std::size_t>(category)] = sub.subsort;
+                noteFirstSubsort();
                 layout();
                 return true;
             }
@@ -313,10 +315,19 @@ bool BuyPanel::showItem(std::uint32_t guid) {
     sort_ = Sort::Function;
     function_ = category->function;
     subsorts_[static_cast<std::size_t>(category - kCategoryList.begin())] = subsort;
+    noteFirstSubsort();
     grid_.closeDescription();
     layout();
     grid_.showItem(guid);
     return true;
+}
+
+void BuyPanel::noteFirstSubsort() {
+    constexpr int kFirst = 1;
+    const int category = indexOf(function_);
+    if (category >= 0 && subsorts_[static_cast<std::size_t>(category)] == kFirst && anyInFunction(function_, kFirst)) {
+        firstSubsortOpened_ = true;
+    }
 }
 
 bool BuyPanel::anyInFunction(int function, int subsort) const {

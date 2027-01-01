@@ -860,6 +860,9 @@ void Game::updateHand(const std::vector<std::uint8_t>& shown) {
         if (opened && lotUi_.buyOrBuild() && lotLife_->limits().apartments()) {
             (void)lotLife_->simulation().askGlobalTree("CT - EP8 - Gametips - Build Buy Mode", {});
         }
+        if (lotUi_.takeFirstSubsortOpened() && lotLife_->limits().apartments()) {
+            (void)lotLife_->simulation().askGlobalTree("CT - EP8 - Gametips - Paintings", {});
+        }
     }
     if (!buyHand_.carrying() || buyHand_.buying()) {
         buyGrab_.reset();
@@ -1026,7 +1029,7 @@ void Game::updateHover(const std::vector<std::uint8_t>& shown, std::uint64_t now
             cursors_.show(liveCursor_);
             hoverAt_.reset();
         }
-        if (spotTipObject_ != 0) {
+        if (spotTipObject_ != 0 || spotTipShown_) {
             spotTipObject_ = 0;
             screen_.setSpotTip({});
             spotTipShown_.reset();
@@ -1049,13 +1052,16 @@ void Game::updateHover(const std::vector<std::uint8_t>& shown, std::uint64_t now
         cursors_.show(liveCursor_);
         const bool seeThrough = snow_.byCursor && lotUi_.gameOptions().flag(app::GameOptionsPanel::kXRayCursor, true);
         clearSnowByCursor(seeThrough && hit && hit->object == 0 ? openGround(shown, ray) : std::nullopt);
-        // A Sim's name shows at once and stays until the mouse leaves it.
-        if (object != spotTipObject_) {
+        if (object == 0 && orders && tipOverNeighborLot((*hoverAt_)[0], (*hoverAt_)[1], now)) {
+            spotTipObject_ = 0;
+            liveCursor_ = app::Cursors::kLiveObjectAvailable;
+            cursors_.show(liveCursor_);
+        } else if (object != spotTipObject_ || object == 0) {
             spotTipObject_ = object;
             spotTipPoint_ = hoveredPoint_;
-            const bool sim = object != 0 && lotLife_->isSim(object);
-            screen_.setSpotTip(sim ? lotUi_.fullName(*lotLife_, static_cast<std::int16_t>(object)) : std::string());
-            spotTipShown_ = sim ? std::optional(now) : std::nullopt;
+            const HoverTip tip = hoverTip(object);
+            screen_.setSpotTip(tip.text, tip.picture);
+            spotTipShown_ = tip.text.empty() ? std::nullopt : std::optional(now);
         }
         hoverAt_.reset();
     }

@@ -351,7 +351,7 @@ std::string LotLife::shownObjectText(std::uint32_t object, std::uint16_t line,
     if (type == nullptr) {
         return {};
     }
-    if (type->definition.field(ts2::objd::field::kNamedAfterSim) != 1) {
+    if (type->definition.field(ts2::objd::field::kShowsName) != 1) {
         const auto set = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
         const std::string own = line == 0 ? ts2::sim::ownName(*o) : line == 1 ? ts2::sim::ownDescription(*o) : std::string();
         const std::string note = line == 1 ? ts2::sim::descriptionNote(*o) : std::string();
@@ -546,7 +546,7 @@ std::string LotLife::inventoryObjectName(const ts2::sim::InventoryToken& token, 
             stored = known->second;
         }
     }
-    if (type->definition.field(ts2::objd::field::kNamedAfterSim) == 1) {
+    if (type->definition.field(ts2::objd::field::kShowsName) == 1) {
         return textNamedAfter(*type, 0, stored.sim, title);
     }
     return stored.own.empty() ? objectName(token.guid) : stored.own;

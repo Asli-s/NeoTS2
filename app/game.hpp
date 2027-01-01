@@ -429,6 +429,12 @@ private:
     // its scripts have turned lot changes off, they warn that its changes will be lost.
     void askToQuitLot();
     void askToLeaveLot();
+    // The neighbor's house under the mouse, and the point hit. None when this lot hides it.
+    struct NeighborLotHit {
+        std::int32_t lot = 0;
+        std::array<float, 3> point{};
+    };
+    std::optional<NeighborLotHit> neighborLotAt(float x, float y);
     bool clickNeighborLot(float x, float y);
     bool hidesNeighborLot(float x, float y, std::uint32_t lot, float distance) const;
     std::string gameName();
@@ -1416,6 +1422,15 @@ private:
     void updateBuildTools(const std::vector<std::uint8_t>& shown);
     void updateHover(const std::vector<std::uint8_t>& shown, std::uint64_t now);
     void moveSpotTip(std::uint64_t now);
+    // `picture` is the UI picture of a plant's mood, 0 for none.
+    struct HoverTip {
+        std::string text;
+        std::uint32_t picture = 0;
+    };
+    HoverTip hoverTip(std::uint32_t object);
+    void addPlantMood(HoverTip& tip, const ts2::sim::SimObject& plant, std::size_t healthAttribute);
+    std::string doorTip(const ts2::sim::SimObject& door, std::string name);
+    bool tipOverNeighborLot(float x, float y, std::uint64_t now);
     // These need the lot's Sims to be loaded.
     void updatePortraits(std::uint64_t now);
     void pauseWithoutSims();
@@ -3482,7 +3497,7 @@ private:
     bool hoveredSim_ = false;  // the game never highlights a Sim
     std::array<float, 3> hoveredPoint_{};  // where the mouse's ray hit it, in the scene
     std::optional<std::array<float, 2>> hoverAt_;  // where the mouse moved to since the last frame
-    // The tip over a Sim in the world: the object the mouse last came to (a Sim or not), where the
+    // The tip over something in the world: the object the mouse last came to (with a tip or not), where the
     // ray hit it in the scene and when its tip showed (ns).
     std::uint32_t spotTipObject_ = 0;
     std::array<float, 3> spotTipPoint_{};
