@@ -716,9 +716,9 @@ bool Execution::animateStop(const bhav::Instruction& in, Frame& f) {
         target->ending.reset();
     }
     if (kind == 0 || kind == 2 || kind == 3 || kind >= kFirstCategoryKind) {
-        // A reach whose clip has stopped before its event 0 moves nothing.
+        // A reach whose clip has stopped before its event 0 moves nothing, and one past it tells nothing more.
         std::erase_if(target->leftReaches, [&](const Reaching& reach) {
-            return reach.transferMs > now + blendMs && matches(reach.clip, reach.flipped, kReachLayer, PlayingAnimation{}.category);
+            return (reach.transferred || reach.transferMs > now + blendMs) && matches(reach.clip, reach.flipped, kReachLayer, PlayingAnimation{}.category);
         });
     }
     for (const PlayingOverlay& overlay : killed) {
@@ -788,7 +788,7 @@ std::optional<World::SlotBonePlace> Execution::slotBoneNow(const SimObject* cont
 //   byte 15      with byte 9 bit 0x08, the reach clip's entry (a chess move's corner of the board)
 // Grabbing what that hand holds is true at once, putting with an empty hand false. Otherwise I play
 // STR# 0x92's clip for the height (floor, coffee table, table, counter), reach (over 0.8 tiles) and
-// grab or put, the object changes hands at event 0 (see runHandOffTrees), and it is true when the
+// grab or put, the object changes hands at event 0 (see handOver), and it is true when the
 // clip ends. It is false as soon as an object the reach needs is deleted. Bytes 11-12 name the grasp and carry poses laid over it (see playReachStages).
 // Not yet: a floor put's placement test (PR-29).
 Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) {
@@ -806,15 +806,13 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
         sim.reaching.reset();
     }
     if (sim.reaching) {
-        Reaching& reach = *sim.reaching;
-        if (reach.lost) {
+        if (sim.reaching->lost) {
             sim.reaching.reset();
             return ReachStep{ReachStep::Kind::Done, false};
         }
-        if (!reach.transferred && now >= reach.transferMs) {
-            reach.transferred = true;
-            const Reaching handOff = reach;
-            if (!handOver(sim, handOff)) {
+        while (const auto event = nextReachEvent(*sim.reaching)) {
+            const Reaching told = *sim.reaching;
+            if (!tellReachEvent(sim, told, *event)) {
                 sim.reaching.reset();
                 return ReachStep{ReachStep::Kind::Done, false};
             }
@@ -822,7 +820,7 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
                 return ReachStep{ReachStep::Kind::Done, true};
             }
         }
-        if (now < reach.endMs) {
+        if (now < sim.reaching->endMs) {
             return ReachStep{ReachStep::Kind::Wait};
         }
         sim.reaching.reset();
@@ -833,8 +831,8 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
     const auto mode = static_cast<Reaching::Mode>(o[10] <= 2 ? o[10] : 0);
     const std::int16_t hand = (flags & 0x02) ? (thread_.temps[3] != 0 ? 1 : 0) : 0;
     const std::int16_t id = read(o[3], static_cast<std::uint16_t>(o[4] | o[5] << 8), f);
-    SimObject* target = world().find(id);
-    if (mode != Reaching::Mode::PutOnFloor && (target == nullptr || target->removed)) {
+    SimObject* target = world().findIncludingRemoved(id);
+    if (mode != Reaching::Mode::PutOnFloor && target == nullptr) {
         throw Stop{Outcome::Error, "could not find object reference", std::to_string(id)};
     }
     if (static_cast<std::size_t>(hand) >= sim.slots.size()) {
@@ -920,6 +918,7 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
     if (!event) {
         throw Stop{Outcome::Error, "Reach animation does not contain event 0", *clip};
     }
+    reach.startMs = now;
     reach.transferMs = now + *event;
     reach.endMs = now + *length;
     reach.clip = *clip;
@@ -973,57 +972,94 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
     return ReachStep{ReachStep::Kind::Wait};
 }
 
-// What happens at the reach clip's event 0. False when the object could not change hands.
-bool Execution::handOver(SimObject& sim, const Reaching& reach) {
+// The next event of the reach clip that has come, which then counts as passed. Event 0 is the hand-off,
+// which comes once, even when the world knows no events of the clip.
+std::optional<Execution::ReachEvent> Execution::nextReachEvent(Reaching& reach) {
+    static const std::vector<AnimationEvent> kNone;
+    const auto& list = world().animationEvents();
+    const std::vector<AnimationEvent>& events = list && !reach.clip.empty() ? list(reach.clip) : kNone;
+    constexpr std::size_t kMostEvents = 64;  // more in one clip is a broken file
+    const std::size_t count = std::min(events.size(), kMostEvents);
+    const double now = world().clockMs();
+    while (true) {
+        const AnimationEvent* event = reach.eventsPassed < count ? &events[reach.eventsPassed] : nullptr;
+        const double at = event != nullptr ? reach.startMs + event->timeMs : 0;
+        const bool handOff = event == nullptr || at > reach.transferMs || (event->sound.empty() && event->id == 0);
+        if (!reach.transferred && handOff && now >= reach.transferMs) {
+            reach.transferred = true;
+            return ReachEvent{0, reach.transferMs};
+        }
+        if (event == nullptr || now < at) {
+            return std::nullopt;
+        }
+        ++reach.eventsPassed;
+        if (event->sound.empty() && event->id != 0) {
+            return ReachEvent{static_cast<std::int16_t>(event->id), at};
+        }
+    }
+}
+
+// Every numbered event of the reach clip goes to the container's "CT - Reach - Events", with the
+// container (the one grabbed from or put into, none on the floor) as stack object. That is how a child
+// steps up on a stool at a counter. False when the object could not change hands at event 0.
+bool Execution::tellReachEvent(SimObject& sim, const Reaching& reach, const ReachEvent& event) {
+    if (event.number == 0) {
+        return handOver(sim, reach, event);
+    }
+    struct EventClock {
+        World& world;
+        ~EventClock() { world.setEventClock(std::nullopt); }
+    } const clock{world()};
+    world().setEventClock(std::min(event.atMs, world().clockMs()));
+    runReachTree(reach.mode == Reaching::Mode::Grab ? reach.source : reach.container, "CT - Reach - Events", reach, event);
+    return true;
+}
+
+// What happens at the reach clip's event 0. False when the object could not change hands. Worked or not,
+// "CT - Reach - Events" runs first, then the moved object's "CT - Grab" after a grab that worked, else
+// its "CT - Put". This is how a serving bowl's hidden portion shows as a Sim takes it.
+bool Execution::handOver(SimObject& sim, const Reaching& reach, const ReachEvent& event) {
     const bool moved = reachTransfer(sim, reach);
-    runHandOffTrees(reach, moved);
+    runReachTree(reach.mode == Reaching::Mode::Grab ? reach.source : reach.container, "CT - Reach - Events", reach, event);
+    runReachTree(reach.object, moved && reach.mode == Reaching::Mode::Grab ? "CT - Grab" : "CT - Put", reach, event);
     if (moved) {
         playHandOffClip(reach);
     }
     return moved;
 }
 
-// Right after the hand-off at the reach clip's event 0, worked or not, the game runs two trees by
-// name at once on my stack, each in its own object's code with that object as stack object. First
-// "CT - Reach - Events" of the container (the one grabbed from or put into, none on the floor),
-// then the moved object's "CT - Grab" after a grab that worked, else its "CT - Put". Each gets the
-// event (0) and the stack object of the tree that ran Reach/Put. A name the code doesn't have runs
-// nothing. This is how a serving bowl's hidden portion shows as a Sim takes it.
-// Not known yet: params 2-4 (no shipped tree of these names reads them, so they stay 0) and what
-// the game does with a tree that waits or fails (the result is not used).
-void Execution::runHandOffTrees(const Reaching& reach, bool moved) {
+// Runs a tree by name at once on my stack, in the code of object `id` with it as stack object. The tree
+// gets the event, the stack object of the tree that ran Reach/Put, how much of the reach clip has played
+// in percent, its plays left (always 1) and whether it was stopped. A name the code doesn't have runs
+// nothing.
+void Execution::runReachTree(std::int16_t id, const char* name, const Reaching& reach, const ReachEvent& event) {
     constexpr std::size_t kSavedTemps = 8;
-    const std::int16_t container = reach.mode == Reaching::Mode::Grab ? reach.source : reach.container;
-    const std::array<std::int16_t, 5> args{0, reach.stackObject, 0, 0, 0};
-    const auto run = [&](std::int16_t id, const char* name) {
-        const SimObject* owner = id > 0 ? world().find(id) : nullptr;
-        if (owner == nullptr || owner->removed) {
-            return;
+    const SimObject* owner = id > 0 ? world().find(id) : nullptr;
+    if (owner == nullptr || owner->removed) {
+        return;
+    }
+    const double length = reach.endMs - reach.startMs;
+    const double percent = length > 0 ? std::clamp(100.0 * (event.atMs - reach.startMs) / length, 0.0, 100.0) : 100.0;
+    const std::array<std::int16_t, 5> args{event.number, reach.stackObject, static_cast<std::int16_t>(percent), 1, 0};
+    const std::uint32_t group = owner->group;
+    for (const std::uint32_t inGroup : {group, code_.semiGlobalGroup(group), kGlobalGroup}) {
+        const auto tree = inGroup != 0 ? code_.behaviorByName(inGroup, name) : std::nullopt;
+        if (!tree) {
+            continue;
         }
-        const std::uint32_t group = owner->group;
-        for (const std::uint32_t inGroup : {group, code_.semiGlobalGroup(group), kGlobalGroup}) {
-            const auto tree = inGroup != 0 ? code_.behaviorByName(inGroup, name) : std::nullopt;
-            if (!tree) {
-                continue;
-            }
-            // The game keeps my first eight temps across the run.
-            std::array<std::int16_t, kSavedTemps> temps{};
-            std::copy_n(thread_.temps.begin(), kSavedTemps, temps.begin());
-            const RunResult r = runOnMe(group, *tree, id, args);
-            std::copy_n(temps.begin(), kSavedTemps, thread_.temps.begin());
-            if (r.outcome == Outcome::Unsupported || r.outcome == Outcome::MissingCode) {
-                throw Stop{r.outcome, std::string(name) + ": " + r.reason, r.detail};
-            }
-            return;
-        }
-    };
-    run(container, "CT - Reach - Events");
-    run(reach.object, moved && reach.mode == Reaching::Mode::Grab ? "CT - Grab" : "CT - Put");
+        // The game keeps my first eight temps across the run.
+        std::array<std::int16_t, kSavedTemps> temps{};
+        std::copy_n(thread_.temps.begin(), kSavedTemps, temps.begin());
+        const RunResult r = runOnMe(group, *tree, id, args);
+        std::copy_n(temps.begin(), kSavedTemps, thread_.temps.begin());
+        endRunAtOnce(me(), r, name);
+        return;
+    }
 }
 
 // The clip a reach names for the object it moves starts on that object as it changes hands and
-// replaces the object's own clip. How the game blends it is not known yet, so it plays once with
-// Animate Object's usual fades. A clip the game doesn't have plays nothing.
+// replaces the object's own clip. It plays once with Animate Object's usual fades. A pose of no
+// length is taken at once, while the game fades it in. A clip the game doesn't have plays nothing.
 void Execution::playHandOffClip(const Reaching& reach) {
     SimObject* object = world().find(reach.object);
     const auto& lengths = world().animationLengths();

@@ -647,7 +647,7 @@ struct SimObject {
     Boxed<PostRouteWait> postRoute;
     Boxed<Reaching> reaching;
     // Reaches whose script is gone because the Sim started over. Their objects still change hands
-    // when the clip gets there. They aren't saved.
+    // when the clip gets there, and its other events still come. They aren't saved.
     std::vector<Reaching> leftReaches;
     // The object my last animation was aimed at or played on, 0 for none. Some of its sounds are named after it.
     std::int16_t handling = 0;

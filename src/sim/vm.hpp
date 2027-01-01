@@ -215,7 +215,7 @@ public:
     }
     void fulfilWant(std::int16_t neighbor, const swaf::Want& want);
     // Moves the objects of a Sim's reaches that lost their script (see SimObject::leftReaches) once
-    // the reach clip gets there. True unless a tree it ran stopped.
+    // the reach clip gets there, and tells its other events. True unless a tree it ran stopped.
     RunResult finishLeftReaches(SimObject& sim);
     // Whether tree `tree` exists for code of `codeGroup` (global, the group's own or its semi-global).
     bool hasTree(std::uint32_t codeGroup, std::uint16_t tree);

@@ -939,9 +939,15 @@ public:
     float* motiveDestination(std::uint8_t owner, std::uint16_t data);
     bool motiveExpression(const bhav::ExpressionOperands& x, float& level, std::int16_t value);
     void showGraphic(SimObject& object);
-    bool handOver(SimObject& sim, const Reaching& reach);
+    struct ReachEvent {
+        std::int16_t number = 0;
+        double atMs = 0;
+    };
+    std::optional<ReachEvent> nextReachEvent(Reaching& reach);
+    bool tellReachEvent(SimObject& sim, const Reaching& reach, const ReachEvent& event);
+    bool handOver(SimObject& sim, const Reaching& reach, const ReachEvent& event);
+    void runReachTree(std::int16_t id, const char* name, const Reaching& reach, const ReachEvent& event);
     void playHandOffClip(const Reaching& reach);
-    void runHandOffTrees(const Reaching& reach, bool moved);
     void resetObjectPose(SimObject& object);
     struct WordPlace {
         std::uint8_t owner;

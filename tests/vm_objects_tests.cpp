@@ -4887,8 +4887,76 @@ void aReachOutlastsAStartOver() {
 
     startOverMidReach();
     world.advanceClock(450);
+    CHECK(vm.finishLeftReaches(sim).outcome == Outcome::True && sim.slots[0] == cup.id && cup.data[2] == sim.id);
+    world.advanceClock(600);
     CHECK(vm.finishLeftReaches(sim).outcome == Outcome::True && sim.leftReaches.empty());
-    CHECK(sim.slots[0] == cup.id && cup.data[2] == sim.id);
+}
+
+void aReachTellsItsContainerEveryEvent() {
+    using namespace ts2::sim;
+    MemoryCodeSource code;
+    Behavior told = bhav({expr(owner::kStackObjectData, 0x31, op::kAssign, owner::kParam, 0, 1, F),
+                          expr(owner::kStackObjectData, 0x32, op::kAssign, owner::kParam, 2, T, F)}, 5);
+    told.name = "CT - Reach - Events";
+    code.add(kObjectGroup, 0x1002, std::move(told));
+    code.addObjectType(kLampGroup, typed(kLampGuid));
+    World world;
+    world.setAnimationEvents([](const std::string&) -> const std::vector<AnimationEvent>& {
+        static const std::vector<AnimationEvent> events{{100, 101, {}}, {200, 0, "step"}, {400, 0, {}}, {700, 102, {}}};
+        return events;
+    });
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType), 2);
+    auto& counter = world.create(kObjectGroup, typed(kFridgeGuid));
+    auto& cup = world.create(kLampGroup, typed(kLampGuid));
+    Vm vm(code, {}, &world);
+    Reaching reach;
+    reach.object = cup.id;
+    reach.source = counter.id;
+    reach.clip = "c2o-counter-get";
+    reach.startMs = world.clockMs();
+    reach.transferMs = reach.startMs + 400;
+    reach.endMs = reach.startMs + 1000;
+    sim.leftReaches.push_back(reach);
+    const auto at = [&](double ms) {
+        world.advanceClock(ms);
+        return vm.finishLeftReaches(sim).outcome == Outcome::True;
+    };
+    counter.data[0x31] = -1;
+    CHECK(at(50) && counter.data[0x31] == -1);
+    CHECK(at(100) && counter.data[0x31] == 101 && counter.data[0x32] == 10 && sim.slots[0] == 0);
+    counter.data[0x31] = -1;
+    CHECK(at(100) && counter.data[0x31] == -1);
+    CHECK(at(200) && counter.data[0x31] == 0 && counter.data[0x32] == 40 && sim.slots[0] == cup.id);
+    CHECK(at(300) && counter.data[0x31] == 102 && sim.leftReaches.size() == 1);
+    CHECK(at(300) && sim.leftReaches.empty());
+}
+
+void aReachTreeThatWaitsResetsTheSim() {
+    using namespace ts2::sim;
+    MemoryCodeSource code;
+    Behavior waits = bhav({expr(owner::kMyData, 0x31, op::kAssign, owner::kLiteral, 1, 1, F), call(0x0000, T, F)});
+    waits.name = "CT - Reach - Events";
+    code.add(kObjectGroup, 0x1002, std::move(waits));
+    World world;
+    world.setAnimationEvents([](const std::string&) -> const std::vector<AnimationEvent>& {
+        static const std::vector<AnimationEvent> events{{100, 101, {}}, {200, 103, {}}};
+        return events;
+    });
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType), 2);
+    auto& counter = world.create(kObjectGroup, typed(kFridgeGuid));
+    Vm vm(code, {}, &world);
+    Reaching reach;
+    reach.source = counter.id;
+    reach.clip = "c2o-counter-get";
+    reach.startMs = world.clockMs();
+    reach.transferMs = reach.startMs + 400;
+    reach.endMs = reach.startMs + 1000;
+    sim.leftReaches.push_back(reach);
+    world.advanceClock(50);
+    CHECK(vm.finishLeftReaches(sim).outcome == Outcome::True && !sim.failedRun);
+    world.advanceClock(100);
+    static_cast<void>(vm.finishLeftReaches(sim));
+    CHECK(sim.data[0x31] == 1 && sim.failedRun && sim.failedRun->why == kCheckTreeBlocked && sim.failedRun->instance == 0x1002);
 }
 
 // With flag 0x02, A and B are neighbor ids and the variables are A's saved list towards B.
@@ -10509,6 +10577,8 @@ std::vector<Test> vmObjectTests() {
         {"a Sim started over as its interaction ends runs its new Main once", aSimStartedOverAsItsInteractionEndsRunsItsNewMainOnce},
         {"a reset waits for a tree run at once", aResetWaitsForATreeRunAtOnce},
         {"a reach outlasts a start over", aReachOutlastsAStartOver},
+        {"A reach tells its container every event of its clip", aReachTellsItsContainerEveryEvent},
+        {"A reach tree that waits resets the Sim", aReachTreeThatWaitsResetsTheSim},
         {"Change Outfit asks the Sim", changeOutfitAsksTheSim},
         {"Age sets the life stage", ageSetsTheLifeStage},
         {"Relationship between Sims uses their neighbors", relationshipBetweenSimsUsesTheirNeighbors},

@@ -641,9 +641,9 @@ void Vm::startOver(std::int16_t id) {
     }
     if (object->isPerson()) {
         endRunningInteraction(*object);
-        // The hand-off comes with the reach clip, not with the script.
+        // The hand-off and the clip's other events come with the reach clip, not with the script.
         constexpr std::size_t kMostLeftReaches = 8;
-        if (object->reaching && !object->reaching->transferred && object->leftReaches.size() < kMostLeftReaches) {
+        if (object->reaching && object->leftReaches.size() < kMostLeftReaches) {
             object->leftReaches.push_back(*object->reaching);
         }
         object->reaching.reset();
@@ -680,21 +680,24 @@ bool Vm::inOutermostRun(const SimObject& object) const {
 RunResult Vm::finishLeftReaches(SimObject& sim) {
     RunResult result;
     result.outcome = Outcome::True;
-    // A tree run at a hand-off can change the list, so it is looked through again after each.
-    for (std::size_t left = sim.leftReaches.size(); left > 0; --left) {
-        const auto due = std::ranges::find_if(sim.leftReaches, [now = world_->clockMs()](const Reaching& r) { return now >= r.transferMs; });
-        if (due == sim.leftReaches.end()) {
-            break;
-        }
-        const Reaching reach = std::move(*due);
-        sim.leftReaches.erase(due);
-        if (reach.lost) {
+    Execution ex(code_, globals, sim.thread, world_, &sim, rng);
+    connect(ex, sim.thread, &sim);
+    // A tree run at an event can change the list, so it is looked through again after each.
+    for (std::size_t i = 0; i < sim.leftReaches.size();) {
+        Reaching& left = sim.leftReaches[i];
+        const auto event = left.lost ? std::nullopt : ex.nextReachEvent(left);
+        if (!event) {
+            if (left.lost || (left.transferred && world_->clockMs() >= left.endMs)) {
+                sim.leftReaches.erase(sim.leftReaches.begin() + static_cast<std::ptrdiff_t>(i));
+            } else {
+                ++i;
+            }
             continue;
         }
-        Execution ex(code_, globals, sim.thread, world_, &sim, rng);
-        connect(ex, sim.thread, &sim);
+        const Reaching reach = left;
+        i = 0;
         try {
-            ex.handOver(sim, reach);
+            ex.tellReachEvent(sim, reach, *event);
         } catch (const Stop& stop) {
             result.outcome = stop.outcome;
             result.reason = stop.reason;

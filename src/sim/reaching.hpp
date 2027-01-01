@@ -19,6 +19,7 @@ struct Reaching {
     std::int16_t slot = 0;       // the hand to grab into, or the target's slot
     std::int16_t source = 0;     // a grab's: the object it is in as the reach starts, 0 for none
     std::int16_t stackObject = 0;  // the stack object of the tree that ran Reach/Put
+    double startMs = 0;
     double transferMs = 0;       // the reach clip's event 0: the object changes hands
     double endMs = 0;            // the reach clip's end
     bool transferred = false;
@@ -28,6 +29,7 @@ struct Reaching {
     // The reach clip, and whether it plays mirrored (the left hand).
     std::string clip;
     bool flipped = false;
+    std::size_t eventsPassed = 0;
 };
 
 } // namespace ts2::sim
