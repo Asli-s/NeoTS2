@@ -11,6 +11,8 @@
 
 namespace ts2::content {
 
+struct Product;
+
 // Each definition with this name changes what it states, in the order cameras.txt includes the files. Files it
 // doesn't include are never read.
 void readCamera(const std::filesystem::path& folder, std::string_view name, std::optional<camera::Config>& camera);
@@ -18,6 +20,8 @@ void readCamera(const std::filesystem::path& folder, std::string_view name, std:
 // The newest product with the camera gives it, then the save folder's Cameras, where players put camera mods,
 // changes what its files state.
 [[nodiscard]] std::optional<camera::Config> findCamera(const std::filesystem::path& installRoot, std::string_view name,
+                                                       const std::filesystem::path& saveFolder = {});
+[[nodiscard]] std::optional<camera::Config> findCamera(const std::vector<Product>& products, std::string_view name,
                                                        const std::filesystem::path& saveFolder = {});
 
 // By file name without the extension, from the newest product that has it.

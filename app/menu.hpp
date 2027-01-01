@@ -35,7 +35,7 @@ struct MenuOptions {
     std::vector<std::array<double, 3>> timedClicks;
     // Mouse events on the lot while it runs, as the window gets them: seconds into the run, the kind
     // (0 left button down, 1 a move, 2 left button up), x and y, in time order. Kind 3 types the
-    // character whose code x gives.
+    // character whose code x gives. 4 and 5 are the right button down and up.
     std::vector<std::array<double, 4>> timedMouse;
     std::optional<std::array<float, 3>> view;  // the picture's camera: yaw, pitch (radians), distance
     // A point of the lot clicked before its picture (x, y) and the menu choice made (-1: left open).

@@ -439,7 +439,12 @@ void ObjectMaterials::dressLater(OutfitJob job) {
     }
     {
         const std::lock_guard lock(dresser_->mutex);
-        dresser_->jobs.push_back(std::move(job));
+        auto& jobs = dresser_->jobs;
+        if (const auto waiting = std::ranges::find(jobs, job.sim, &OutfitJob::sim); waiting != jobs.end()) {
+            std::swap(*waiting, job);
+        } else {
+            jobs.insert(job.sim == 0 ? jobs.begin() : jobs.end(), std::move(job));
+        }
     }
     dresser_->wake.notify_all();
 }

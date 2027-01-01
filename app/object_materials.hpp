@@ -103,8 +103,9 @@ public:
         ts2::scene::Actor actor;
         std::string error;
     };
-    // Makes outfits on a worker thread in the order asked. `look` may read Assets, which threads
-    // share, and must hold copies of all else it uses.
+    // Makes outfits on a worker thread. A newer one for the same Sim takes the place of one still waiting, and a Sim
+    // being created (sim 0) goes first. `look` may read Assets, which threads share, and must hold copies of all else
+    // it uses.
     void dressLater(OutfitJob job);
     // An outfit the worker has made, moved into the scene as sim() moves its parts. Empty while none
     // is ready.

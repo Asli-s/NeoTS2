@@ -410,7 +410,7 @@ void Game::setLotCamera(LotCamera camera) {
     auto& next = lotCameras_[static_cast<std::size_t>(camera)];
     if (!next.used) {
         // The first time on, a camera starts at its first zoom level and its least pitch.
-        next.rig = ts2::content::findCamera(install_, camera == LotCamera::TopDown ? "Build" : "Ceiling", options_.user);
+        next.rig = ts2::content::findCamera(lotUi_.products(), camera == LotCamera::TopDown ? "Build" : "Ceiling", options_.user);
         if (!next.rig || next.rig->levels.empty()) {
             return;
         }

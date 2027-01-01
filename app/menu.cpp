@@ -1723,7 +1723,7 @@ void Game::tickPanels(std::uint64_t now) {
     if (!inLot_ && !inNeighborhood_) {
         cursors_.show(app::Cursors::kArrow);
     }
-    cursors_.setBusy(loadingScene());
+    cursors_.setBusy(loadingScene() || (createSim_ && createSim_->making));
     cursors_.animate(static_cast<double>(now) / 1e9);
     cheatConsole_.tick(screen_, now / 1'000'000);
     tickGraphicsOptions(now / 1'000'000);
@@ -2219,8 +2219,10 @@ bool Game::takePicture() {
             const auto& m = options_.timedMouse[timedMouseDone_++];
             pf::Event e;
             const int kind = static_cast<int>(m[1]);
-            e.type = kind == 0 ? pf::Event::Type::MouseDown : kind == 2 ? pf::Event::Type::MouseUp : pf::Event::Type::MouseMotion;
-            e.button = pf::MouseButton::Left;
+            e.type = kind == 0 || kind == 4   ? pf::Event::Type::MouseDown
+                     : kind == 2 || kind == 5 ? pf::Event::Type::MouseUp
+                                              : pf::Event::Type::MouseMotion;
+            e.button = kind == 4 || kind == 5 ? pf::MouseButton::Right : pf::MouseButton::Left;
             e.x = static_cast<float>(m[2]);
             e.y = static_cast<float>(m[3]);
             if (kind == 1 && (mouseHeld_ & (1u << static_cast<unsigned>(pf::MouseButton::Left))) != 0) {

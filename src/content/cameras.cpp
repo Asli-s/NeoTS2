@@ -148,8 +148,12 @@ void readCamera(const fs::path& folder, std::string_view name, std::optional<cam
 }
 
 std::optional<camera::Config> findCamera(const fs::path& installRoot, std::string_view name, const fs::path& saveFolder) {
+    return findCamera(findProducts(installRoot), name, saveFolder);
+}
+
+std::optional<camera::Config> findCamera(const std::vector<Product>& products, std::string_view name, const fs::path& saveFolder) {
     std::optional<camera::Config> found;
-    const auto folders = resFolders(findProducts(installRoot));
+    const auto folders = resFolders(products);
     for (auto res = folders.rbegin(); res != folders.rend() && !found; ++res) {
         readCamera(paths::anyCase(*res / "UserData" / "Cameras"), name, found);
     }
