@@ -376,6 +376,7 @@ add_library(ts2content
     src/content/ui_queue.cpp
     src/content/ui_text.cpp
     src/content/target_pictures.cpp
+    src/audio/wav.cpp
     src/audio/xa.cpp
     src/audio/movie_sound.cpp
     src/audio/spx.cpp
@@ -754,6 +755,8 @@ if(NEOTS2_FUZZ)
     # Engine code that is not a file reader but takes values from lots and objects.
     add_executable(xa_fuzz fuzz/xa_fuzz.cpp src/audio/xa.cpp)
     target_link_libraries(xa_fuzz PRIVATE ts2formats project_warnings)
+    add_executable(wav_fuzz fuzz/wav_fuzz.cpp src/audio/wav.cpp)
+    target_link_libraries(wav_fuzz PRIVATE ts2formats project_warnings)
     add_executable(movie_fuzz fuzz/movie_fuzz.cpp src/audio/movie_sound.cpp)
     target_link_libraries(movie_fuzz PRIVATE ts2formats project_warnings)
     add_executable(spx_fuzz fuzz/spx_fuzz.cpp src/audio/spx.cpp)

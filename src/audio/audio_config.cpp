@@ -1,6 +1,9 @@
 #include "audio/audio_config.hpp"
 
+#include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <system_error>
 
 namespace ts2::audio {
 
@@ -76,6 +79,36 @@ std::vector<std::string> packedSegments(std::string_view ini) {
         }
     }
     return out;
+}
+
+void addSoundGroups(SoundGroups& groups, std::string_view ini) {
+    std::vector<std::uint32_t>* section = nullptr;
+    while (!ini.empty()) {
+        const std::size_t end = ini.find('\n');
+        const std::string_view line = trim(ini.substr(0, end));
+        ini.remove_prefix(end == std::string_view::npos ? ini.size() : end + 1);
+        if (line.empty() || line.front() == ';') {
+            continue;
+        }
+        if (line.front() == '[') {
+            const std::string name = lower(line);
+            section = name == "[trackdefsegments]" ? &groups.tracks : name == "[sampledatasegments]" ? &groups.samples : nullptr;
+            continue;
+        }
+        if (section == nullptr || section->size() >= kMaxSegments) {
+            continue;
+        }
+        const std::string number = lower(trim(line.substr(0, line.find('='))));
+        if (!number.starts_with("0x")) {
+            continue;
+        }
+        std::uint32_t group = 0;
+        const char* last = number.data() + number.size();
+        const auto [stop, error] = std::from_chars(number.data() + 2, last, group, 16);
+        if (error == std::errc() && stop == last && std::ranges::find(*section, group) == section->end()) {
+            section->push_back(group);
+        }
+    }
 }
 
 } // namespace ts2::audio

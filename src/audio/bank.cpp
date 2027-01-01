@@ -1,6 +1,7 @@
 #include "audio/bank.hpp"
 
 #include "audio/audio_config.hpp"
+#include "content/added_packages.hpp"
 #include "content/install.hpp"
 #include "diag/log.hpp"
 #include "formats/hash.hpp"
@@ -26,8 +27,9 @@ namespace {
 
 constexpr std::uint32_t kTrackSettings = 0x0B9EB87E;
 constexpr std::uint32_t kHitList = 0x7B1ACFCD;
-constexpr std::uint32_t kSample = 0x2026960B;
+constexpr std::uint32_t kSample = kSampleType;
 constexpr std::uint32_t kPropertySet = 0xEBFEE33F;
+constexpr std::uint32_t kAudioRecordGroup = 0xADD550A7;
 
 // The sound manager's and the listener's tuning sets in Misc.package.
 constexpr SoundKey kManagerTuning{0xFF11CE39, 0x067B4265};
@@ -47,6 +49,10 @@ constexpr std::size_t kMaxPackages = 4096;
 constexpr std::size_t kMaxSampleListEntries = 4u << 20;
 // The TSAudio files are a few kilobytes.
 constexpr std::uintmax_t kMaxIniBytes = 1u << 20;
+// The most of one package of Downloads, far above any known one, so a broken one can't keep the sounds from loading.
+constexpr std::size_t kMaxRecords = 16, kMaxDownloadTracks = 8192;
+
+bool isSmall(const dbpf::IndexEntry& entry) { return entry.size <= kMaxIniBytes && entry.uncompressedSize <= kMaxIniBytes; }
 
 namespace fs = std::filesystem;
 
@@ -99,19 +105,24 @@ std::map<std::string, fs::path> productPackages(const fs::path& data) {
     return out;
 }
 
-// What the product's TSAudioPacked*.ini files name, in file order.
-std::vector<std::string> namedSegments(const fs::path& data) {
+// `start` is in lowercase.
+std::vector<fs::path> audioInis(const fs::path& data, std::string_view start) {
     std::vector<fs::path> inis;
     std::error_code error;
     for (const auto& item : fs::directory_iterator(paths::anyCase(data / "Sys"), error)) {
         const std::string name = lower(item.path().filename().string());
-        if (item.is_regular_file() && name.starts_with("tsaudiopacked") && name.ends_with(".ini")) {
+        if (item.is_regular_file() && name.starts_with(start) && name.ends_with(".ini")) {
             inis.push_back(item.path());
         }
     }
     std::sort(inis.begin(), inis.end());
+    return inis;
+}
+
+// What the product's TSAudioPacked*.ini files name, in file order.
+std::vector<std::string> namedSegments(const fs::path& data) {
     std::vector<std::string> out;
-    for (const auto& ini : inis) {
+    for (const auto& ini : audioInis(data, "tsaudiopacked")) {
         for (auto& path : packedSegments(readSmallFile(ini))) {
             out.push_back(std::move(path));
         }
@@ -182,7 +193,75 @@ std::vector<fs::path> soundPackageOrder(const fs::path& installRoot) {
     return out;
 }
 
-void Bank::load(const fs::path& installRoot) {
+void Bank::addDownloads(const fs::path& installRoot, std::span<const fs::path> downloads, KeyMap& definitions, KeyMap& hitLists) {
+    struct Opened {
+        std::unique_ptr<dbpf::Package> package;
+        fs::path path;
+    };
+    std::vector<Opened> opened;
+    // Every record adds to one list of groups, so a download may use a group that only the game or
+    // another download lists.
+    std::set<std::uint32_t> tracks, samples;
+    const auto list = [&](const SoundGroups& groups) {
+        tracks.insert(groups.tracks.begin(), groups.tracks.end());
+        samples.insert(groups.samples.begin(), groups.samples.end());
+    };
+    for (auto path = downloads.rbegin(); path != downloads.rend() && opened.size() < kMaxPackages; ++path) {
+        try {
+            auto package = std::make_unique<dbpf::Package>(*path);
+            std::size_t records = 0;
+            SoundGroups own;
+            for (const dbpf::IndexEntry& entry : package->entries()) {
+                if (entry.key.type == kSample && entry.key.group == kAudioRecordGroup && isSmall(entry) && records < kMaxRecords) {
+                    ++records;
+                    const auto text = package->read(entry);
+                    addSoundGroups(own, {reinterpret_cast<const char*>(text.data()), text.size()});
+                }
+            }
+            package->close();
+            if (records > 0) {
+                list(own);
+                opened.push_back({std::move(package), *path});
+            }
+        } catch (const std::exception& ex) {
+            diag::warnOnce("sounds of " + utf8Name(path->filename()) + ": " + ex.what());
+        }
+    }
+    if (opened.empty()) {
+        return;
+    }
+    SoundGroups game;
+    for (const auto& product : content::findProducts(installRoot)) {
+        if (const fs::path data = dataFolder(product); !data.empty()) {
+            for (const auto& ini : audioInis(data, "tsaudio")) {
+                addSoundGroups(game, readSmallFile(ini));
+            }
+        }
+    }
+    list(game);
+    const std::size_t samplesBefore = samples_.size();
+    for (auto& [package, path] : opened) {
+        std::vector<dbpf::IndexEntry> entries;
+        std::size_t trackResources = 0;
+        for (const dbpf::IndexEntry& entry : package->entries()) {
+            const dbpf::ResourceKey key = content::packageKey(path, entry.key);
+            const bool sample = key.type == kSample && samples.contains(key.group);
+            const bool track = (key.type == kHitList || key.type == kTrackSettings) && tracks.contains(key.group) && isSmall(entry);
+            if (sample || (track && trackResources++ < kMaxDownloadTracks)) {
+                entries.push_back(entry);
+            }
+        }
+        const auto index = static_cast<std::uint32_t>(packages_.size());
+        addSamples(index, entries);
+        addSegment(hitLists, index, entries, kHitList);
+        addSegment(definitions, index, entries, kTrackSettings);
+        package->forgetEntries();
+        packages_.push_back(std::move(package));
+    }
+    diag::info("sounds: " + std::to_string(samples_.size() - samplesBefore) + " samples from " + std::to_string(opened.size()) + " packages of Downloads");
+}
+
+void Bank::load(const fs::path& installRoot, std::span<const fs::path> downloads) {
     KeyMap definitions, hitLists;
     for (const auto& path : soundPackageOrder(installRoot)) {
         try {
@@ -203,6 +282,8 @@ void Bank::load(const fs::path& installRoot) {
             diag::warnOnce("sound package " + path.filename().string() + ": " + ex.what());
         }
     }
+    gamePackages_ = packages_.size();
+    addDownloads(installRoot, downloads, definitions, hitLists);
     readTracks(definitions, hitLists);
     readPropertySets();
     readAmbience();
@@ -215,7 +296,13 @@ void Bank::load(const fs::path& installRoot) {
 std::vector<std::uint8_t> Bank::read(const Location& location) {
     const std::lock_guard lock(readMutex_);
     try {
-        return packages_[location.package]->read(location.entry);
+        auto& package = *packages_[location.package];
+        auto bytes = package.read(location.entry);
+        // There can be more of these than files that may be open at once.
+        if (fromDownloads(location)) {
+            package.close();
+        }
+        return bytes;
     } catch (const std::exception& ex) {
         diag::warnOnce(std::string("sound resource: ") + ex.what());
         return {};
@@ -240,7 +327,8 @@ void Bank::readTracks(const KeyMap& definitions, const KeyMap& hitLists) {
     for (const auto& [key, at] : hitLists) {
         const auto [kept, added] = listsByInstance.try_emplace(static_cast<std::uint32_t>(key), key);
         if (!added) {
-            kept->second = std::min(kept->second, key);
+            const auto order = [&](std::uint64_t k) { return std::pair(fromDownloads(hitLists.at(k)), k); };
+            kept->second = std::min(kept->second, key, [&](std::uint64_t a, std::uint64_t b) { return order(a) < order(b); });
         }
     }
     // The list a track's settings name wins over the one under its own key. Without an instance high
@@ -278,23 +366,27 @@ void Bank::readTracks(const KeyMap& definitions, const KeyMap& hitLists) {
 }
 
 void Bank::findNamedByInstance() {
-    std::unordered_map<std::uint32_t, std::uint32_t> highs;
+    struct High {
+        std::uint32_t value = 0;
+        bool ofGame = false;  // the game's own sample wins over one of Downloads
+    };
+    std::unordered_map<std::uint32_t, High> highs;
     for (const SampleKey& sample : sampleLists_) {
         if (sample.instanceHigh == 0) {
-            highs.emplace(sample.instance, 0);
+            highs.try_emplace(sample.instance);
         }
     }
     if (highs.empty()) {
         return;
     }
     for (const auto& [key, location] : samples_) {
-        if (const auto it = highs.find(location.entry.key.instance); it != highs.end()) {
-            it->second = location.entry.key.instanceHigh;
+        if (const auto it = highs.find(location.entry.key.instance); it != highs.end() && !(it->second.ofGame && fromDownloads(location))) {
+            it->second = {location.entry.key.instanceHigh, !fromDownloads(location)};
         }
     }
     for (SampleKey& sample : sampleLists_) {
         if (sample.instanceHigh == 0) {
-            sample.instanceHigh = highs.at(sample.instance);
+            sample.instanceHigh = highs.at(sample.instance).value;
         }
     }
 }
@@ -422,7 +514,8 @@ std::vector<fs::path> folderSongFiles(const fs::path& folder) {
     std::error_code error;
     for (fs::directory_iterator it(folder, error), end; !error && it != end && files.size() < kMaxFolderSongs; it.increment(error)) {
         std::error_code fileError;
-        if (lower(utf8Name(it->path().extension())) == ".mp3" && it->is_regular_file(fileError) &&
+        const std::string extension = lower(utf8Name(it->path().extension()));
+        if ((extension == ".mp3" || extension == ".wav") && it->is_regular_file(fileError) &&
             it->file_size(fileError) <= kMaxSongBytes) {
             files.push_back(it->path());
         }

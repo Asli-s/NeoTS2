@@ -5,6 +5,7 @@
 // decides which wins.
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,5 +18,13 @@ namespace ts2::audio {
 // At most kMaxSegments are read.
 constexpr std::size_t kMaxSegments = 1024;
 std::vector<std::string> packedSegments(std::string_view ini);
+
+// The resource groups a TSAudio file or a package's own audio record lists: those of its tracks
+// ([TrackDefSegments]) and those of its samples ([SampleDataSegments]). A sound of Downloads
+// outside every listed group is never found. At most kMaxSegments of each are read.
+struct SoundGroups {
+    std::vector<std::uint32_t> tracks, samples;
+};
+void addSoundGroups(SoundGroups& groups, std::string_view ini);
 
 } // namespace ts2::audio

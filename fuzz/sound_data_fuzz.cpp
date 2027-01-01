@@ -23,6 +23,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             std::abort();
         }
     }
+    ts2::audio::SoundGroups groups;
+    ts2::audio::addSoundGroups(groups, text);
+    if (groups.tracks.size() > ts2::audio::kMaxSegments || groups.samples.size() > ts2::audio::kMaxSegments) {
+        std::abort();
+    }
     if (ts2::audio::hitListSamples(std::span<const std::uint8_t>(data, size)).size() > ts2::audio::kMaxHitListSamples) {
         std::abort();
     }

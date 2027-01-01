@@ -10,7 +10,9 @@
 #include "audio/spx.hpp"
 #include "audio/stitcher.hpp"
 #include "audio/time_stretch.hpp"
+#include "audio/wav.hpp"
 #include "audio/xa.hpp"
+#include "content/downloads.hpp"
 #include "diag/log.hpp"
 #include "formats/str.hpp"
 
@@ -23,6 +25,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstring>
 #include <deque>
 #include <fstream>
 #include <iterator>
@@ -33,6 +36,9 @@
 #include <random>
 #include <set>
 #include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -266,6 +272,23 @@ void mixVoices(std::span<MixVoice> voices, float* out, std::size_t frames) {
     }
 }
 
+Pcm decodeSample(std::vector<std::uint8_t> bytes) {
+    const auto startsWith = [&](std::string_view mark) { return bytes.size() >= mark.size() && std::memcmp(bytes.data(), mark.data(), mark.size()) == 0; };
+    if (startsWith("XA")) {
+        return decodeXa(bytes);
+    }
+    if (startsWith("SPX1")) {
+        return decodeSpx(bytes);
+    }
+    if (startsWith("RIFF")) {
+        return decodeWav(bytes);
+    }
+    if (startsWith("ID3") || (bytes.size() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)) {
+        return openMp3(std::move(bytes));
+    }
+    throw std::runtime_error("format not supported yet");
+}
+
 } // namespace
 
 struct System::Impl : SectionVoices, AmbienceVoices, MusicGroups {
@@ -484,27 +507,12 @@ void System::Impl::decodeLoop() {
         }
         std::shared_ptr<const Pcm> pcm;
         auto bytes = bank.readSample(key);
-        if (bytes.size() >= 2 && bytes[0] == 'X' && bytes[1] == 'A') {
+        if (!bytes.empty()) {
             try {
-                pcm = std::make_shared<const Pcm>(decodeXa(bytes));
+                pcm = std::make_shared<const Pcm>(decodeSample(std::move(bytes)));
             } catch (const std::exception& ex) {
                 diag::warnOnce(std::string("sound sample: ") + ex.what());
             }
-        } else if (bytes.size() >= 4 && bytes[0] == 'S' && bytes[1] == 'P' && bytes[2] == 'X' && bytes[3] == '1') {
-            try {
-                pcm = std::make_shared<const Pcm>(decodeSpx(bytes));
-            } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("sound sample: ") + ex.what());
-            }
-        } else if ((bytes.size() >= 3 && bytes[0] == 'I' && bytes[1] == 'D' && bytes[2] == '3') ||
-                   (bytes.size() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)) {
-            try {
-                pcm = std::make_shared<const Pcm>(openMp3(std::move(bytes)));
-            } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("sound sample: ") + ex.what());
-            }
-        } else if (!bytes.empty()) {
-            diag::warnOnce("sound sample format not supported yet");
         }
         std::lock_guard lock(decodeMutex);
         decoded.emplace_back(sampleId(key), std::move(pcm));
@@ -1153,9 +1161,11 @@ void System::addInstall(const std::filesystem::path& installRoot) {
     }
     // Indexing reads about 40,000 small resources, so it runs beside the menu at low priority.
     impl_->loader = std::thread([impl = impl_.get(), installRoot] {
-        SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
         try {
-            impl->bank.load(installRoot);
+            // Asked before the priority drops, as the main thread may wait for the same list.
+            const auto downloads = content::downloadsWith(kSampleType);
+            SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
+            impl->bank.load(installRoot, downloads);
         } catch (const std::exception& ex) {
             diag::warnOnce(std::string("sound packages: ") + ex.what());
         }

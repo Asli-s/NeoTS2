@@ -20,8 +20,10 @@
 #include "audio/stitcher.hpp"
 #include "audio/time_stretch.hpp"
 #include "audio/track.hpp"
+#include "audio/wav.hpp"
 #include "audio/xa.hpp"
 #include "formats/anim.hpp"
+#include "formats/dbpf_writer.hpp"
 
 #include <array>
 #include <cmath>
@@ -714,8 +716,61 @@ void aStationNameIsCheckedAndNumbered() {
     CHECK(putCustomStation(stations, 99, {"Last", {}}) == "Last" && stations.size() == 7);
 }
 
-// The player's own songs: only a folder's mp3 files, in name order, with the id the game gives them.
-void aFolderGivesItsMp3FilesAsThePlayersSongs() {
+std::vector<std::uint8_t> wavFile(int kind, int channels, int bits, const std::vector<std::uint8_t>& sound, bool unknownSize = false) {
+    std::vector<std::uint8_t> file;
+    const auto text = [&](const char* name) { file.insert(file.end(), name, name + 4); };
+    const auto number = [&](std::size_t value, int bytes) {
+        for (int i = 0; i < bytes; ++i) {
+            file.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+        }
+    };
+    text("RIFF");
+    number(0, 4);
+    text("WAVE");
+    text("LIST");
+    number(3, 4);
+    number(0, 4);
+    text("fmt ");
+    number(16, 4);
+    number(static_cast<std::size_t>(kind), 2);
+    number(static_cast<std::size_t>(channels), 2);
+    number(22050, 4);
+    number(static_cast<std::size_t>(22050 * channels * bits / 8), 4);
+    number(static_cast<std::size_t>(channels * bits / 8), 2);
+    number(static_cast<std::size_t>(bits), 2);
+    text("data");
+    number(unknownSize ? 0 : sound.size(), 4);
+    file.insert(file.end(), sound.begin(), sound.end());
+    return file;
+}
+
+void wavFilesDecode() {
+    const Pcm stereo = decodeWav(wavFile(1, 2, 16, {0x01, 0x00, 0xFF, 0xFF, 0x00, 0x80, 0xFF, 0x7F, 0x55}));
+    CHECK(stereo.channels == 2 && stereo.sampleRate == 22050);
+    CHECK((stereo.samples == std::vector<std::int16_t>{1, -1, -32768, 32767}));
+    const Pcm mono = decodeWav(wavFile(1, 1, 8, {128, 0, 255}, true));
+    CHECK(mono.channels == 1 && (mono.samples == std::vector<std::int16_t>{0, -32768, 32512}));
+}
+
+void wavRejectsWhatItCantPlay() {
+    const std::vector<std::uint8_t> sound(16, 1);
+    auto cut = wavFile(1, 2, 16, sound);
+    cut.resize(30);
+    auto other = wavFile(1, 2, 16, sound);
+    other[0] = 'X';
+    for (const auto& file : {wavFile(3, 2, 16, sound), wavFile(1, 2, 24, sound), wavFile(1, 0, 16, sound), wavFile(1, 6, 16, sound),
+                             wavFile(1, 2, 16, {}), cut, other, std::vector<std::uint8_t>{}}) {
+        bool refused = false;
+        try {
+            (void)decodeWav(file);
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+        CHECK(refused);
+    }
+}
+
+void aFolderGivesItsMp3AndWavFilesAsThePlayersSongs() {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / "neots2-folder-songs-test";
     fs::remove_all(root);
@@ -726,8 +781,8 @@ void aFolderGivesItsMp3FilesAsThePlayersSongs() {
         std::ofstream(root / "pop" / name) << "x";
     }
     const auto files = folderSongFiles(root / "pop");
-    CHECK(files.size() == 3);
-    CHECK(files.size() == 3 && files[0].filename() == "A Song.mp3" && files[1].filename() == "b side.MP3");
+    CHECK(files.size() == 4);
+    CHECK(files.size() == 4 && files[0].filename() == "A Song.mp3" && files[1].filename() == "b side.MP3" && files[2].filename() == "clip.wav");
     CHECK(folderSongFiles(root / "missing").empty());
     // The ids the game wrote for two songs of these names: the name is hashed as written, not in
     // lowercase.
@@ -1239,6 +1294,64 @@ void packedSegmentsKeepTheFilesOrder() {
                                       ";;0x00000041 = 0x086d4a89;%DataDirectory%Res\\Sound\\HipHop.package\r\n"
                                       "[ResourceFactories]\r\n0x0b8d821a = 0x5b945038;%DataDirectory%Res\\Sound\\No.package\r\n");
     CHECK(paths == (std::vector<std::string>{"res/sound/sfx1.package", "res/sound/misc.package"}));
+}
+
+void soundGroupsComeFromTheirSections() {
+    SoundGroups groups;
+    addSoundGroups(groups, "0x00000009=0x00000009\r\n[TrackDefSegments]\r\n0xEB8AB356 = 0xeb8ab356\r\n;0x00000001=0x00000001\r\n"
+                           "no number\r\n0x123456789=1\r\n[sampledatasegments]\r\n0x0b8ab3cd\r\n0x0b8ab3cd=0x0b8ab3cd\r\n[Other]\r\n0x00000002=0x00000002");
+    addSoundGroups(groups, "[TrackDefSegments]\n0x00000003=0x00000003\n");
+    CHECK((groups.tracks == std::vector<std::uint32_t>{0xEB8AB356, 3}));
+    CHECK((groups.samples == std::vector<std::uint32_t>{0x0B8AB3CD}));
+}
+
+std::filesystem::path soundDownload(const std::filesystem::path& folder, const char* name, SoundKey sound, std::uint32_t sampleGroup, bool record,
+                                    std::uint8_t mark) {
+    std::vector<std::uint8_t> list;
+    for (const std::uint32_t number : {56u, 1u, sound.instance, sound.instanceHigh}) {
+        for (int shift = 0; shift < 32; shift += 8) {
+            list.push_back(static_cast<std::uint8_t>(number >> shift));
+        }
+    }
+    const std::string_view text = "[TrackDefSegments]\n0xeb8ab356=1\n[SampleDataSegments]\n0x0b8ab3cd=1\n";
+    const std::vector<std::uint8_t> sample{0xFF, 0xFB, mark}, ini(text.begin(), text.end());
+    const std::filesystem::path path = folder / name;
+    std::ofstream out(path, std::ios::binary);
+    ts2::dbpf::PackageWriter writer(out);
+    const auto add = [&](const ts2::dbpf::ResourceKey& key, const std::vector<std::uint8_t>& bytes) {
+        writer.add(key, bytes, false, static_cast<std::uint32_t>(bytes.size()));
+    };
+    add({kSampleType, sampleGroup, sound.instance, sound.instanceHigh}, sample);
+    add({0x7B1ACFCD, 0xEB8AB356, sound.instance, sound.instanceHigh}, list);
+    if (record) {
+        add({kSampleType, 0xADD550A7, 1, 2}, ini);
+    }
+    writer.finish(0);
+    return path;
+}
+
+void downloadsWithAnAudioRecordAddTheirSounds() {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "neots2-sound-downloads-test";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder / "install");
+    const SoundKey horn = soundKey("a_mods_horn"), bell = soundKey("a_mods_bell"), drum = soundKey("a_mods_drum");
+    const std::vector<std::filesystem::path> downloads{
+        soundDownload(folder, "a.package", horn, 0x0B8AB3CD, true, 1), soundDownload(folder, "b.package", horn, 0x0B8AB3CD, true, 2),
+        soundDownload(folder, "c.package", bell, 0x0B8AB3CD, false, 3), soundDownload(folder, "d.package", drum, 0x12345678, true, 4)};
+    {
+        Bank bank;
+        bank.load(folder / "install", downloads);
+        const Bank::Track* track = bank.track(horn);
+        CHECK(track != nullptr);
+        if (track != nullptr) {
+            const auto samples = bank.samples(*track);
+            CHECK(samples.size() == 1);
+            CHECK((!samples.empty() && bank.readSample(samples[0]) == std::vector<std::uint8_t>{0xFF, 0xFB, 2}));
+        }
+        CHECK(bank.track(bell) == nullptr);
+        CHECK(bank.readSample({drum.instance, drum.instanceHigh}).empty());
+    }
+    std::filesystem::remove_all(folder);
 }
 
 void firstPackageWinsAndLastEntryInOne() {
@@ -1875,7 +1988,9 @@ std::vector<Test> audioTests() {
         {"a playlist plays every song before repeating", playlistPlaysEverySongBeforeRepeatingAndNeverTwiceInARow},
         {"custom stations are found by name and play their installed songs", customStationsAreFoundByNameAndPlayTheirInstalledSongs},
         {"a custom station's name is checked and numbered", aStationNameIsCheckedAndNumbered},
-        {"a folder gives its mp3 files as the player's songs", aFolderGivesItsMp3FilesAsThePlayersSongs},
+        {"a folder gives its mp3 and wav files as the player's songs", aFolderGivesItsMp3AndWavFilesAsThePlayersSongs},
+        {"WAV files decode", wavFilesDecode},
+        {"WAV rejects what it can't play", wavRejectsWhatItCantPlay},
         {"stops fade over the track", stopsFadeOverTheTrack},
         {"events start again", eventsStartAgain},
         {"a hit list plays all its samples before any again", aHitListPlaysAllItsSamplesBeforeAnyAgain},
@@ -1896,6 +2011,8 @@ std::vector<Test> audioTests() {
         {"track settings read their keys", trackSettingsReadTheirKeys},
         {"hit lists read their samples", hitListsReadTheirSamples},
         {"packed segments keep the file's order", packedSegmentsKeepTheFilesOrder},
+        {"sound groups come from their sections", soundGroupsComeFromTheirSections},
+        {"downloads with an audio record add their sounds", downloadsWithAnAudioRecordAddTheirSounds},
         {"first sound package wins, last entry in one", firstPackageWinsAndLastEntryInOne},
         {"ambient scores read their grid", ambientScoresReadTheirGrid},
         {"ambient scores play once a bar and never the same twice", ambientScoresPlayOnceABarAndNeverTheSameTwice},

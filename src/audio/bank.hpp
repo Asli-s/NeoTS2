@@ -1,7 +1,6 @@
 #pragma once
 
-// The install's sound resources: track settings, hit lists, samples and the sound property sets,
-// indexed once in the game's package order.
+// The sound resources of the install and of Downloads, indexed once in the game's package order.
 
 #include "audio/ambience.hpp"
 #include "audio/custom_stations.hpp"
@@ -32,6 +31,8 @@ struct Location {
     std::uint32_t package = 0;
     dbpf::IndexEntry entry;
 };
+constexpr std::uint32_t kSampleType = 0x2026960B;
+
 // Resources of one type by instance and instance high. The group is not part of the key.
 using KeyMap = std::unordered_map<std::uint64_t, Location>;
 constexpr std::uint64_t mapKey(std::uint32_t instance, std::uint32_t instanceHigh) {
@@ -52,7 +53,7 @@ std::vector<std::filesystem::path> soundPackageOrder(const std::filesystem::path
 // The key halves of a player's song by its file name without the extension: eight hex digits at its end or start
 // and 0, else the hashes of the name as it is and in lowercase.
 CustomSong playerSongIds(std::string_view name);
-// A folder's .mp3 files in name order, at most 4096 and none over 128 MB.
+// A folder's .mp3 and .wav files in name order, at most 4096 and none over 128 MB.
 std::vector<std::filesystem::path> folderSongFiles(const std::filesystem::path& folder);
 
 class Bank {
@@ -65,7 +66,10 @@ public:
 
     // Indexes the install's sound packages and reads every track's settings and hit list. Slow:
     // run it off the main thread. Packages that fail to open are logged and left out.
-    void load(const std::filesystem::path& installRoot);
+    // `downloads` are packages of Downloads that hold samples, a later one winning over an earlier one.
+    // One takes part only when it has an audio record (resource 0x2026960B in group 0xADD550A7), and it
+    // only adds sounds: the game's own win over a download's of the same key.
+    void load(const std::filesystem::path& installRoot, std::span<const std::filesystem::path> downloads = {});
 
     // The track filed under a key: the exact key, or with instance high 0 the first track with
     // that instance. None when there is neither a track nor a hit list of that key.
@@ -87,7 +91,7 @@ public:
     [[nodiscard]] std::span<const SampleKey> songs(std::string_view category) const;
     // The song whose key halves are these (see CustomSong), none when no installed song has them.
     [[nodiscard]] std::optional<SampleKey> findSong(std::uint32_t id1, std::uint32_t id2) const;
-    // Adds the .mp3 files in each folder of `root` named after a music category, titled by file name.
+    // Adds the .mp3 and .wav files in each folder of `root` named after a music category, titled by file name.
     // Call once the packages are loaded.
     void addFolderSongs(const std::filesystem::path& root);
     // The id a song is known by in titles and settings files, 0 for a key that is not a song.
@@ -110,6 +114,8 @@ public:
 private:
     [[nodiscard]] std::vector<std::uint8_t> read(const Location& location);
     [[nodiscard]] std::map<std::string, std::string> propertySet(SoundKey key);
+    void addDownloads(const std::filesystem::path& installRoot, std::span<const std::filesystem::path> downloads, KeyMap& definitions, KeyMap& hitLists);
+    [[nodiscard]] bool fromDownloads(const Location& location) const { return location.package >= gamePackages_; }
     void readTracks(const KeyMap& definitions, const KeyMap& hitLists);
     // Completes the samples a list names by their instance alone.
     void findNamedByInstance();
@@ -124,6 +130,7 @@ private:
     std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> songSeen_;  // group, instance, instance high
 
     std::vector<std::unique_ptr<dbpf::Package>> packages_;
+    std::size_t gamePackages_ = 0;  // how many of packages_ are the game's, the rest are of Downloads
     KeyMap samples_;
     KeyMap propertySets_;
     // Samples whose key an earlier one of another group has. Only those of the ambience are kept, each
