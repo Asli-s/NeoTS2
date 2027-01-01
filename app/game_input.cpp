@@ -1626,7 +1626,7 @@ bool Game::bioEvent(const pf::Event& e) {
     if (auto* bio = inNeighborhood_ ? hoodUi_.textBox() : nullptr) {
         const auto [ux, uy] = scriptedMouse_ ? toUi(e.x, e.y) : mouseOnUi();
         const bool taken = textBoxEvent(*bio, e, ux, uy);
-        hoodUi_.followCardText();
+        hoodUi_.followTypedText();
         if (taken) {
             return true;
         }
@@ -1940,10 +1940,7 @@ bool Game::hoodKey(const pf::Event& e, const std::optional<ts2::ui::Accelerators
         // Whether the game's Delete key works here is not known yet.
         deleteHeldDecoration();
     } else if (command == app::command::kRotateObject) {
-        // Whether a held key keeps turning the lot in the game is not known yet.
-        if (!e.repeat) {
-            turnCarriedLot(binding->param);
-        }
+        turnCarriedLot(binding->param);
     } else if (press && (command == app::command::kEyedropperTool || command == app::command::kHandTool) && !dialogOpen()) {
         hoodUi_.decorationToolKey(command == app::command::kEyedropperTool);
     } else if (press && command == app::command::kHoodTab && !dialogOpen()) {

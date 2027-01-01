@@ -2181,7 +2181,11 @@ void NeighborhoodUi::watchCardText(DescriptionBox& box, bool hint) {
     cardTextSeen_ = box.text();
 }
 
-void NeighborhoodUi::followCardText() {
+void NeighborhoodUi::followTypedText() {
+    if (cardBio() == nullptr) {
+        followFamilyPopupText();
+        return;
+    }
     const auto found = cards_.find(cardLot_);
     if (shownBio_ == nullptr || found == cards_.end()) {
         return;
@@ -2212,6 +2216,18 @@ void NeighborhoodUi::followCardText() {
             household->bio = text;
             typed_.bios[household->family] = text;
         }
+    }
+}
+
+void NeighborhoodUi::followFamilyPopupText() {
+    if (!popupShown_ || popupBox_ != &familyPopupBio_ || familyPopupBio_.text() == popupTextSeen_) {
+        return;
+    }
+    popupTextSeen_ = familyPopupBio_.text();
+    typed_.bios[popupHousehold_] = popupTextSeen_;
+    const auto item = std::ranges::find(familyStrip_.items, popupHousehold_, &BinItem::household);
+    if (item != familyStrip_.items.end()) {
+        item->familyBio = popupTextSeen_;
     }
 }
 
@@ -3101,7 +3117,7 @@ void NeighborhoodUi::fillPopup(const BinItem& item) {
         screen_.setVisible(screen_.find(popup_, id), id == layoutId);
     }
     // A household's bio and a community lot's description are text boxes that can be scrolled and
-    // typed in. What is typed isn't kept yet, as saving the lot catalog is not ported.
+    // typed in. What is typed isn't kept, as in the game.
     if (popupBox_ != nullptr) {
         popupBox_->unfocus(screen_);
         popupBox_ = nullptr;
@@ -3184,8 +3200,7 @@ void NeighborhoodUi::usePopup(bool family) {
 }
 
 // The family bin's popup: the family's name, funds, family friends and picture, fitted to the
-// picture's window, and its bio, a text box that can be scrolled and typed in. What is typed isn't
-// kept yet.
+// picture's window, and its bio, a text box that can be scrolled and typed in.
 void NeighborhoodUi::fillFamilyPopup(const BinItem& item) {
     if (popupBox_ != nullptr) {
         popupBox_->unfocus(screen_);
@@ -3197,7 +3212,10 @@ void NeighborhoodUi::fillFamilyPopup(const BinItem& item) {
         screen_.setImage(picture, ts2::content::scaled(item.full, screen_.width(picture), screen_.height(picture)));
     }
     popupBox_ = &familyPopupBio_;
-    popupBox_->setText(screen_, item.familyBio);
+    popupHousehold_ = item.household;
+    const auto typed = typed_.bios.find(item.household);
+    popupBox_->setText(screen_, typed != typed_.bios.end() ? typed->second : item.familyBio);
+    popupTextSeen_ = popupBox_->text();
 }
 
 // Places the popup on its strip's tile area with its pointer under it, kept on the screen.

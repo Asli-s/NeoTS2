@@ -117,20 +117,24 @@ std::vector<std::filesystem::path> catalogCharacterFiles(const std::filesystem::
     return out;
 }
 
-// The name the Rename dialog starts with: the house's own, or when a lot has that name already the
-// first of "<name>_000" to "<name>_999" no lot has. The house's own when all are taken (what the game
-// does then is not known yet).
-std::string defaultLotName(const ts2::sim::MoveHood& hood, std::int32_t self, const std::string& name) {
+// The name a house from the bin gets: its own, or when a lot has that name already the second free one of
+// "<name>_000" to "<name>_999". The game keeps the carried house under the first. None without a second.
+std::optional<std::string> defaultLotName(const ts2::sim::MoveHood& hood, std::int32_t self, const std::string& name) {
     if (!ts2::sim::lotNameTaken(hood, name, self)) {
         return name;
     }
+    bool carriedNamed = false;
     for (int n = 0; n < 1000; ++n) {
         std::string numbered = std::format("{}_{:03}", name, n);
-        if (!ts2::sim::lotNameTaken(hood, numbered, self)) {
+        if (ts2::sim::lotNameTaken(hood, numbered, self)) {
+            continue;
+        }
+        if (carriedNamed) {
             return numbered;
         }
+        carriedNamed = true;
     }
-    return name;
+    return std::nullopt;
 }
 
 } // namespace
@@ -170,7 +174,6 @@ void Game::startPlacingLot(const app::NeighborhoodUi::PlaceChoice& choice) {
             tool.size.reset();
             return;
         }
-        // The facing an empty lot starts at is not known yet.
         tool.spot = {0, 0, 0};
     } else {
         std::optional<ts2::nhood::LotInfoRecord> info;
@@ -195,7 +198,6 @@ void Game::startPlacingLot(const app::NeighborhoodUi::PlaceChoice& choice) {
         }
         ts2::sim::addCatalogLot(*hood, *id, *info);
         tool.catalogLot = choice.catalogLot;
-        // The facing a house starts at is not known yet. It starts at the one it was built at.
         tool.spot = {0, 0, info->ownFacing};
     }
     tool.hood = std::move(hood);
@@ -271,18 +273,20 @@ void Game::placeLotMouse(const ts2::platform::Event& e, float x, float y, const 
             return;
         }
         endCameraDrag();
+        std::optional<std::string> name;
+        if (!tool.size && !(name = defaultLotName(*tool.hood, tool.id, tool.hood->lots.at(tool.id).own.name))) {
+            return;
+        }
         if (!tool.size && (tool.household || tool.specialty)) {
-            // A house with its household or a specialty lot is placed at once under its own name, as
-            // the game asks for none. What it does when another lot has that name is not known yet.
-            savePlacedLot(tool.hood->lots.at(tool.id).own.name, 0);
+            // The game asks no name for a house with its household or a specialty lot.
+            savePlacedLot(*name, 0);
             return;
         }
         bool open = false;
         if (tool.size) {
             open = placeLotDialog_.open(screen_, uiWidth_, uiHeight_, app::PlaceLotDialog::Kind::ChooseLotType, data_.text(kNeighborhoodText, kEnterLotName));
         } else {
-            const auto& own = tool.hood->lots.at(tool.id).own;
-            open = placeLotDialog_.open(screen_, uiWidth_, uiHeight_, app::PlaceLotDialog::Kind::Rename, defaultLotName(*tool.hood, tool.id, own.name));
+            open = placeLotDialog_.open(screen_, uiWidth_, uiHeight_, app::PlaceLotDialog::Kind::Rename, *name);
         }
         if (!open) {
             ts2::diag::error("the lot naming dialog is missing");
@@ -577,8 +581,6 @@ void Game::savePlacedLot(const std::string& name, std::uint8_t type) {
     });
     tool.hood.reset();
     tool.package = {};
-    // The tool ends once the lot is placed. The game ends it after an empty lot. Whether it ends
-    // after a house is not known yet.
     hoodUi_.setTool(app::NeighborhoodUi::Tool::None);
     showHoodInstances();
 }

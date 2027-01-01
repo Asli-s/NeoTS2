@@ -305,7 +305,7 @@ public:
     std::optional<Visit> visitOfChosen() const;
     DescriptionBox* cardBio() { return cardLot_ != 0 ? shownBio_ : nullptr; }
     // Call it after each event the text box took.
-    void followCardText();
+    void followTypedText();
     // Not in the neighborhood's files yet.
     struct TypedTexts {
         std::map<std::uint32_t, std::string> bios;          // by family id
@@ -441,6 +441,7 @@ private:
     std::uint32_t cardButton(int window) const;
     void watchCardText(DescriptionBox& box, bool hint);
     void keepTypedTexts();
+    void followFamilyPopupText();
     void giveAspiration(std::uint32_t guid, std::int16_t aspiration);
     void surroundCard(std::uint32_t layout);
     void refillCard();
@@ -546,6 +547,8 @@ private:
     DescriptionBox bio_;
     DescriptionBox popupBio_, popupDescription_;  // the lot description popup's household bio and community description
     DescriptionBox familyPopupBio_;               // the family bin popup's bio
+    std::uint32_t popupHousehold_ = 0;
+    std::string popupTextSeen_;
     DescriptionBox* popupBox_ = nullptr;  // the one of them the popup shows, if any
     std::array<DescriptionBox, 4> lotTexts_;  // by sim::EmptyLotCard
     std::string lotTextHint_;
